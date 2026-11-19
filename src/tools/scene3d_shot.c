@@ -53,7 +53,9 @@
  *  turns the tank the camera follows (0..255, 0 is north).
  *  --scene models stands every model in rows on a floor.
  *  --eye and --target replace the rig's camera when given.
- *  --time sets the frame's clock, in seconds.
+ *  --time sets the frame's clock, in seconds. --all-live
+ *  draws no ground as remembered, and --plain turns shadows
+ *  and the tile sheet's smaller copies off.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -876,6 +878,7 @@ typedef struct Options {
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
+  bool        plain;      /* no shadows and no smaller copies of the tiles */
 } Options;
 
 static bool parseVec3(const char *text, Vec3 *out) {
@@ -891,7 +894,8 @@ static int usage(void) {
           "                   [--compose]\n"
           "       Scene3dShot --scene sample|models [--slide 0..1]\n"
           "                   [--heading 0..255] [--time seconds]\n"
-          "                   [--all-live] [--out file.png] [--size WxH]\n"
+          "                   [--all-live] [--plain] [--out file.png]\n"
+          "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my] ...\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
@@ -921,6 +925,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->eyeGiven = false;
   o->allLive = false;
   o->time = 0.0f;
+  o->plain = false;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -930,6 +935,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--compose") == 0) {
       o->compose = true;
+      continue;
+    }
+    if (strcmp(arg, "--plain") == 0) {
+      o->plain = true;
       continue;
     }
     if (strcmp(arg, "--all-live") == 0) {
@@ -1150,8 +1159,11 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok) {
       shotFillOverview(om, &map, o->allLive);
       shotBuildAtlas(&atlas, sheetW, sheetH);
-      scene.atlasTex =
-          scene3dGpuTextureCreate(gpu, sheetPixels, sheetW, sheetH, false);
+      scene.atlasTex = o->plain
+                           ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
+                                                     sheetH, false)
+                           : scene3dGpuTextureCreateAtlas(
+                                 gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
       ok = scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, &atlas);
     }
@@ -1177,6 +1189,12 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                      o->height);
     }
     mapSceneLook(&frame, o, &cam);
+    if (!o->plain) {
+      frame.time = o->time;
+      frame.shadowStrength = 0.75f;
+      memcpy(frame.shadowCentre, cam.target, sizeof frame.shadowCentre);
+      frame.shadowRadius = 16.0f + 10.0f * o->slide;
+    }
     printf("scene: %u triangles, %d models\n", (unsigned)scene.triangles,
            scene.modelCount);
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&

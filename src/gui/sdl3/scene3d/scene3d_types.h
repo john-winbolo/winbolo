@@ -43,6 +43,17 @@
  *    u right, v down, 0..1 across the whole atlas texture. A
  *    vertex that takes no texture uses SCENE3D_UV_NONE for
  *    both and is drawn in its colour alone.
+ *
+ *  Materials
+ *    The length of a vertex's normal names the surface it
+ *    belongs to, one of SCENE3D_MATERIAL_*. The builders
+ *    make unit normals, which is the plain material, and
+ *    scene3dMeshSetMaterial lengthens them. The drawer
+ *    lights every material from the normal's direction and
+ *    adds the material's pattern: ripples that move with the
+ *    frame's time on water, a mottle on ground, brick
+ *    courses on the upright faces of masonry. A zero normal
+ *    is drawn unlit.
  *********************************************************/
 
 #ifndef SCENE3D_TYPES_H
@@ -56,6 +67,12 @@ extern "C" {
 
 #define SCENE3D_WALL_HEIGHT 1.0f
 #define SCENE3D_UV_NONE     (-1.0f)
+
+#define SCENE3D_MATERIAL_UNLIT   0.0f
+#define SCENE3D_MATERIAL_PLAIN   1.0f
+#define SCENE3D_MATERIAL_WATER   2.0f
+#define SCENE3D_MATERIAL_GROUND  3.0f
+#define SCENE3D_MATERIAL_MASONRY 4.0f
 
 /* 36 bytes, no padding. rgba multiplies the texture sample, or is the whole
  * colour where the vertex takes no texture. */

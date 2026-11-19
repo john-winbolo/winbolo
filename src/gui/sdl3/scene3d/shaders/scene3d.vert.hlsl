@@ -19,7 +19,8 @@
  * block is Scene3dVertexUniforms in scene3d_gpu.c and must match it byte for
  * byte. Matrices arrive column-major and multiply column vectors.
  *
- * Regenerate scene3d_shaders.inc with build_shaders.sh after any change. */
+ * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
+ * any change. */
 
 cbuffer VertexUniforms : register(b0, space1) {
   float4x4 uViewProj;

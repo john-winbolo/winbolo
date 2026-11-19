@@ -69,12 +69,25 @@ typedef struct Scene3dGpuFrame {
   float fogStart;       /* distance at which haze begins */
   float fogEnd;         /* distance at which it is complete; at or below
                            fogStart turns distance haze off */
+  /* Everything below may be left at zero, which draws as before they
+   * existed: still water and no shadows. */
+  float time;           /* seconds, any origin; moves the water */
+  float shadowStrength; /* how much of the light a shadow takes away, 0..1;
+                           0 draws no shadows */
+  float shadowCentre[3]; /* the middle of the ground that gets shadows:
+                            where the camera looks */
+  float shadowRadius;   /* how far from the centre shadows reach, in
+                           squares; 0 means SCENE3D_SHADOW_RADIUS */
 } Scene3dGpuFrame;
+
+#define SCENE3D_SHADOW_RADIUS 24.0f
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */
 #define SCENE3D_DRAW_BLEND     0x2u /* alpha blend and leave depth unwritten;
-                                       draw these last, far to near */
+                                       draw these last, far to near. Casts
+                                       no shadow */
+#define SCENE3D_DRAW_NO_SHADOW 0x4u /* casts no shadow (a marker, a flash) */
 
 /* One mesh drawn once. */
 typedef struct Scene3dGpuDraw {
@@ -111,6 +124,16 @@ void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh);
 Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
                                            const uint8_t *rgba, int width,
                                            int height, bool smooth);
+/* A sheet of square pixel-art tiles, each cellSize pixels across and packed
+ * edge to edge, as R, G, B, A bytes like scene3dGpuTextureCreate. It is drawn
+ * crisp close up and, from smaller copies of itself, steady far away. The
+ * copies stop at one pixel for each tile and every pixel of a copy is made
+ * from one tile alone, so neighbouring tiles never mix. A sheet whose width
+ * or height is not a multiple of cellSize, or a cellSize that is not a power
+ * of two, gets no copies and draws as scene3dGpuTextureCreate(.., false). */
+Scene3dGpuTexture *scene3dGpuTextureCreateAtlas(Scene3dGpu *gpu,
+                                                const uint8_t *rgba, int width,
+                                                int height, int cellSize);
 void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
 
 /* An off-screen colour target with its depth buffer. To change size, destroy
@@ -130,7 +153,9 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
                                 const Scene3dGpuTarget *target,
                                 uint8_t *rgbaOut);
 
-/* Starts a frame: clears the target's colour and depth. */
+/* Starts a frame: clears the target's colour and depth. With
+ * frame->shadowStrength above zero every draw is also drawn into a shadow map
+ * as the light sees it, which the frame's own picture then reads. */
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame);
 void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw);
