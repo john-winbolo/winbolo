@@ -92,7 +92,7 @@ VertexOutput main(VertexInput input) {
     float gust = 0.6 + 0.4 * sin(t * 0.31 + world.x * 0.11 + world.z * 0.07);
     float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
                          cos(t * 1.3 + world.x * 0.4 - world.z * 0.8));
-    world.xz += lean * (carried * 0.075 * gust * uClock.y);
+    world.xz += lean * (carried * 0.045 * gust * uClock.y);
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
     float t = uClock.x;
