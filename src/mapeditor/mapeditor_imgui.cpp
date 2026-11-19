@@ -866,6 +866,41 @@ bool mapEditorImguiToolbar(int *activeTool,
     ImGui::SameLine();
     ImGui::RadioButton(langGetText(STR_MAPEDIT_BRUSH_CIRCLE), brushShape, ME_BRUSH_CIRCLE);
 
+    /* Ground height brushes — use the brush size and shape above */
+    ImGui::Separator();
+    ImGui::TextUnformatted("Height");
+    {
+        static const struct { int toolIdx; const char *label; const char *tip; } heightTools[] = {
+            { ME_TOOL_RAISE, "Raise", "Raise the ground a unit under the brush (hold or drag for more)" },
+            { ME_TOOL_LOWER, "Lower", "Lower the ground a unit under the brush (hold or drag for more)" },
+        };
+        for (int i = 0; i < 2; i++) {
+            ImGui::PushID(300 + i);
+            bool selected = (*activeTool == heightTools[i].toolIdx);
+            if (selected) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.45f, 0.95f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f, 0.55f, 1.0f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.35f, 0.85f, 1.0f));
+            }
+            if (ImGui::Button(heightTools[i].label, ImVec2(btnSize + 16, btnSize))) {
+                *activeTool = heightTools[i].toolIdx;
+                changed = true;
+            }
+            if (selected) {
+                ImVec2 rMin = ImGui::GetItemRectMin();
+                ImVec2 rMax = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddRect(rMin, rMax,
+                    IM_COL32(80, 160, 255, 255), 0.0f, 0, 2.0f);
+                ImGui::PopStyleColor(3);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", heightTools[i].tip);
+            }
+            ImGui::PopID();
+            if (i == 0) ImGui::SameLine();
+        }
+    }
+
     /* Object placement tools — icon buttons from tile atlas */
     ImGui::Separator();
     ImGui::TextUnformatted(langGetText(STR_MAPEDIT_WIN_OBJECTS));

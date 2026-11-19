@@ -3173,6 +3173,12 @@ int run_height_recording_flat(void);
  * (test_height_mapgen.c). */
 int run_height_mapgen_no_shut_in(void);
 int run_height_mapgen_symmetric(void);
+/* Ground heights in the map editor's undo, mirror and rotate
+ * (test_mapeditor_height.c). */
+int run_mapedit_height_undo(void);
+int run_mapedit_height_flat(void);
+int run_mapedit_height_mirror(void);
+int run_mapedit_height_rotate(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

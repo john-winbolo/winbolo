@@ -5018,6 +5018,12 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_recording.c
     # The generator's hills: ramps off every hilltop, and symmetry.
     tests/unit/test_height_mapgen.c
+    # Ground heights in the map editor's undo, mirror and rotate. The undo
+    # stack and the symmetry operations are plain C over the map struct, so
+    # they compile in here as they stand.
+    tests/unit/test_mapeditor_height.c
+    src/mapeditor/mapeditor_undo.c
+    src/mapeditor/mapeditor_symmetry.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6727,6 +6733,10 @@ set(_unit_test_names
     height_recording_flat
     height_mapgen_no_shut_in
     height_mapgen_symmetric
+    mapedit_height_undo
+    mapedit_height_flat
+    mapedit_height_mirror
+    mapedit_height_rotate
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
