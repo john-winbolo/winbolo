@@ -4028,7 +4028,7 @@ static bool meTouchTakeEvent(MapEditorState *ed, const SDL_Event *ev, float pxSc
  * environment and from nowhere else: WINBOLO_EDITOR_SCRIPT holds steps
  * "seconds:op" joined by ';', each run once when the editor has been up that
  * long. The ops are move=x,y  down=x,y  rdown=x,y  up  rup  click=x,y
- * wheel=amount  key=[ctrl+][shift+]name (an SDL key name)  shot=file.bmp
+ * wheel=amount  ctrlwheel=amount  key=[ctrl+][shift+]name (an SDL key name)  shot=file.bmp
  * save=file.map and quit. Pointer positions are window points. A press
  * follows its pointer move by a frame, as a hand's does, so that the panels
  * have been told where the pointer is before the button goes down. */
@@ -4155,12 +4155,18 @@ static void meScriptStep(MapEditorState *ed) {
                 meScriptPushButton(win, SDL_BUTTON_RIGHT, false);
             } else if (SDL_strncmp(op, "up", 2) == 0) {
                 meScriptPushButton(win, SDL_BUTTON_LEFT, false);
-            } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
+            } else if (SDL_strncmp(op, "wheel=", 6) == 0 || SDL_strncmp(op, "ctrlwheel=", 10) == 0) {
                 SDL_Event ev;
+                bool ctrl = op[0] == 'c';
                 SDL_zero(ev);
                 ev.type = SDL_EVENT_MOUSE_WHEEL;
                 ev.wheel.windowID = win;
-                ev.wheel.y = (float)SDL_atof(op + 6);
+                ev.wheel.y = (float)SDL_atof(op + (ctrl ? 10 : 6));
+                if (ctrl) {
+                    SDL_SetModState(SDL_KMOD_LCTRL);
+                    s_meScript.modsSet = true;
+                    stop = true;
+                }
                 ev.wheel.mouse_x = s_meScript.x;
                 ev.wheel.mouse_y = s_meScript.y;
                 SDL_PushEvent(&ev);
