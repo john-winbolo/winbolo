@@ -208,7 +208,8 @@ static const Rgb kGrass = { 104, 152, 70 };
 static const Rgb kSwamp = { 92, 104, 58 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
-static const Rgb kCraterFloor = { 70, 58, 48 };
+static const Rgb kCraterFloor = { 104, 84, 62 };
+static const Rgb kCraterLip = { 172, 148, 108 };
 static const Rgb kRubbleGround = { 132, 118, 100 };
 static const Rgb kSand = { 184, 170, 122 };
 static const Rgb kBankLow = { 104, 118, 96 };
@@ -1785,12 +1786,17 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     float fx = v->pos[0] - (float)mx, fz = v->pos[2] - (float)my;
     softGroundColour(paint, fx, fz, rgb);
     if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
-      /* The dish is scorched, most in its middle; its rim keeps the
-         ground's colour. */
-      float in = (fabsf(fx - 0.5f) < 0.01f ? 0.5f : 0.0f) +
-                 (fabsf(fz - 0.5f) < 0.01f ? 0.5f : 0.0f);
+      /* A ring of thrown-up earth, paler than the ground, round a dish
+         that darkens to its middle: a hole with a lip, where one dark patch
+         from edge to edge looked like a slab lying on the grass. */
+      float out = sqrtf((fx - 0.5f) * (fx - 0.5f) + (fz - 0.5f) * (fz - 0.5f)) /
+                  0.45f;
+      float in = out >= 1.0f ? 0.0f : 1.0f - out;
       for (k = 0; k < 3; k++) {
-        rgb[k] += ((float)kCraterFloor[k] - rgb[k]) * (0.45f + 0.55f * in);
+        float earth = (float)kCraterLip[k] +
+                      ((float)kCraterFloor[k] - (float)kCraterLip[k]) *
+                          sqrtf(in);
+        rgb[k] += (earth - rgb[k]) * 0.92f;
       }
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
@@ -2490,8 +2496,14 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     for (j = 0; j <= SOFT_CELLS; j++) {
       softVert(ctx, mx, my, i, j, &v[i][j]);
       if (paint->crater && i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) {
+        /* The corners of the inner ring are the lip, a little above the
+           ground; between them the sides fall to the middle, the deepest. */
         uint32_t h = hashSquare(mx, my, 103u + (uint32_t)(i * 7 + j));
-        v[i][j].pos[1] -= 0.06f + 0.06f * hashUnit(h);
+        bool across = i == SOFT_CELLS / 2, down = j == SOFT_CELLS / 2;
+        float own = 0.02f * hashUnit(h);
+        v[i][j].pos[1] += across && down    ? -0.09f - own
+                          : across || down ? -0.04f - own
+                                           : 0.025f + own;
       }
     }
   }
