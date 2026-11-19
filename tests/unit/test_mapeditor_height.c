@@ -19,6 +19,10 @@
  *   mapedit_height_rotate   - turning a quarter moves the heights with the
  *     terrain and leaves the uncovered part flat; turning a half swaps them;
  *     undo puts both back.
+ *   mapedit_height_brushes  - the Raise and Lower step stops at 0 and at
+ *     the most a square can hold; the Smooth brush gives the rounded mean
+ *     of a square and the squares around it, counts only squares on the
+ *     map at an edge, and leaves flat ground flat.
  */
 
 #include <stdbool.h>
@@ -30,6 +34,7 @@
 #include "types.h"
 #include "mapeditor_undo.h"
 #include "mapeditor_symmetry.h"
+#include "mapeditor_height.h"
 #include "test_harness.h"
 
 static struct mapObj    gMap;
@@ -281,6 +286,46 @@ int run_mapedit_height_rotate(void) {
     }
     UT_ASSERT(mehUndo());
     UT_ASSERT(memcmp(before, gMap.height, sizeof(before)) == 0);
+
+    undoStackClear(&gUndo);
+    return 0;
+}
+
+int run_mapedit_height_brushes(void) {
+    mehReset();
+
+    UT_ASSERT(meHeightStepped(0, -1) == 0);
+    UT_ASSERT(meHeightStepped(0, 1) == 1);
+    UT_ASSERT(meHeightStepped(MAP_HEIGHT_MAX, 1) == MAP_HEIGHT_MAX);
+    UT_ASSERT(meHeightStepped(MAP_HEIGHT_MAX, -1) == MAP_HEIGHT_MAX - 1);
+
+    /* Flat ground, low or high, stays as it is. */
+    UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 0);
+    memset(gMap.height, 40, sizeof(gMap.height));
+    UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 40);
+    UT_ASSERT(meHeightSmoothed(gMap.height, 0, 0) == 40);
+    UT_ASSERT(meHeightSmoothed(gMap.height, 255, 255) == 40);
+
+    /* A lone square of 90 is shared among nine: 10 for it and for each
+     * square beside it, nothing two squares away. */
+    memset(gMap.height, 0, sizeof(gMap.height));
+    gMap.height[100][100] = 90;
+    UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 10);
+    UT_ASSERT(meHeightSmoothed(gMap.height, 101, 99) == 10);
+    UT_ASSERT(meHeightSmoothed(gMap.height, 102, 100) == 0);
+
+    /* The mean is rounded to the nearest unit: 4/9 down, 5/9 up. */
+    gMap.height[100][100] = 4;
+    UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 0);
+    gMap.height[100][100] = 5;
+    UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 1);
+
+    /* In a corner only the four squares on the map count. */
+    memset(gMap.height, 0, sizeof(gMap.height));
+    gMap.height[0][0] = 40;
+    UT_ASSERT(meHeightSmoothed(gMap.height, 0, 0) == 10);
+    gMap.height[255][0] = 60;
+    UT_ASSERT(meHeightSmoothed(gMap.height, 255, 1) == 10);
 
     undoStackClear(&gUndo);
     return 0;

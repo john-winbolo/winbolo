@@ -60,6 +60,7 @@
 #include "../gui/lang.h"
 #include "../gui/sdl3/minimap_render.h"
 #include "../gui/sdl3/height_shade.h"
+#include "mapeditor_height.h"
 #ifdef MAPEDITOR_VIEW3D
 #include "mapeditor_view3d.h"
 #endif
@@ -199,6 +200,10 @@ typedef struct {
     int   paintLastY;
     /* When the Raise or Lower brush, held still, next steps the ground */
     Uint64 heightRepeatTime;
+    /* The Smooth brush reads the ground as it was before its stamp, and the
+       Flatten brush sets the height its stroke began on. */
+    BYTE   smoothFrom[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+    BYTE   flattenHeight;
     /* The map is drawn through the 3D view in place of the canvas. */
     bool showView3d;
     bool view3dLeft, view3dRight; /* buttons that went down over it */
@@ -735,23 +740,40 @@ static bool meSetTile(MapEditorState *ed, int x, int y, BYTE terrain) {
     return meSetTileHeight(ed, x, y, terrain, height);
 }
 
-/* Move a square's ground height by delta units, held to 0..MAP_HEIGHT_MAX,
- * with undo recording. Squares outside the editable area and water squares
- * are left as they are. Returns true if the height changed. */
-static bool meStepHeight(MapEditorState *ed, int x, int y, int delta) {
+/* Set a square's ground height, with undo recording. Squares outside the
+ * editable area and water squares are left as they are. Returns true if the
+ * height changed. */
+static bool meSetHeight(MapEditorState *ed, int x, int y, BYTE h) {
     if (!meIsEditable(x, y)) return false;
     BYTE terrain = ed->mp->mapItem[x][y];
     if (meIsFlatWater(terrain)) return false;
-    int h = (int)ed->mp->height[x][y] + delta;
-    if (h < 0) h = 0;
-    if (h > MAP_HEIGHT_MAX) h = MAP_HEIGHT_MAX;
-    if (h == (int)ed->mp->height[x][y]) return false;
-    undoRecordHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, (BYTE)h);
-    ed->mp->height[x][y] = (BYTE)h;
+    if (h == ed->mp->height[x][y]) return false;
+    undoRecordHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, h);
+    ed->mp->height[x][y] = h;
     ed->dirty = true;
     ed->minimapDirty = true;
     ed->statsDirty = true;
     return true;
+}
+
+/* Move a square's ground height by delta units, held to 0..MAP_HEIGHT_MAX. */
+static bool meStepHeight(MapEditorState *ed, int x, int y, int delta) {
+    if (!meIsInMap(x, y)) return false;
+    return meSetHeight(ed, x, y, meHeightStepped(ed->mp->height[x][y], delta));
+}
+
+/* True for the brushes that change the ground height. */
+static bool meIsHeightTool(int tool) {
+    return tool == ME_TOOL_RAISE || tool == ME_TOOL_LOWER ||
+           tool == ME_TOOL_SMOOTH || tool == ME_TOOL_FLATTEN;
+}
+
+/* Copy the ground for the Smooth brush to read while one stamp of it
+ * writes. */
+static void meSmoothBegin(MapEditorState *ed) {
+    if (ed->activeTool == ME_TOOL_SMOOTH) {
+        memcpy(ed->smoothFrom, ed->mp->height, sizeof(ed->smoothFrom));
+    }
 }
 
 /* -------------------------------------------------------
@@ -775,12 +797,18 @@ static void meBresenhamLine(int x0, int y0, int x1, int y1,
 }
 
 /* What the brush does to one square: the Raise and Lower brushes move its
- * height a unit, the pencil paints it with the active terrain. */
+ * height a unit, Smooth moves it to the average around it, Flatten sets it
+ * to the height the stroke began on, the pencil paints it with the active
+ * terrain. */
 static void meBrushApply(MapEditorState *ed, int x, int y) {
     if (ed->activeTool == ME_TOOL_RAISE) {
         meStepHeight(ed, x, y, 1);
     } else if (ed->activeTool == ME_TOOL_LOWER) {
         meStepHeight(ed, x, y, -1);
+    } else if (ed->activeTool == ME_TOOL_SMOOTH) {
+        if (meIsInMap(x, y)) meSetHeight(ed, x, y, meHeightSmoothed(ed->smoothFrom, x, y));
+    } else if (ed->activeTool == ME_TOOL_FLATTEN) {
+        meSetHeight(ed, x, y, ed->flattenHeight);
     } else {
         meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
     }
@@ -788,12 +816,13 @@ static void meBrushApply(MapEditorState *ed, int x, int y) {
 
 /* True for the tools that paint with the brush as the mouse is dragged. */
 static bool meIsBrushTool(int tool) {
-    return tool == ME_TOOL_PENCIL || tool == ME_TOOL_RAISE || tool == ME_TOOL_LOWER;
+    return tool == ME_TOOL_PENCIL || meIsHeightTool(tool);
 }
 
 /* Paint a brush-sized stamp centered on (cx, cy). */
 static void meBrushStamp(MapEditorState *ed, int cx, int cy) {
     int size = ME_BRUSH_SIZES[ed->brushSize];
+    meSmoothBegin(ed);
     if (size == 1) {
         meBrushApply(ed, cx, cy);
         return;
@@ -4684,10 +4713,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                         }
                         /* Raise and Lower: a unit each time the brush reaches
                            a new square, none for a move within one */
-                        if (ed->isPainting &&
-                            (ed->activeTool == ME_TOOL_RAISE || ed->activeTool == ME_TOOL_LOWER) &&
+                        if (ed->isPainting && meIsHeightTool(ed->activeTool) &&
                             (mx != ed->paintLastX || my != ed->paintLastY)) {
                             memset(ed->brushSeen, 0, 256 * 256 * sizeof(bool));
+                            meSmoothBegin(ed);
                             meBresenhamLine(ed->paintLastX, ed->paintLastY, mx, my,
                                             meHeightDragCallback, ed);
                             ed->paintLastX = mx;
@@ -4910,6 +4939,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     case ME_TOOL_PENCIL:
                     case ME_TOOL_RAISE:
                     case ME_TOOL_LOWER:
+                    case ME_TOOL_SMOOTH:
+                    case ME_TOOL_FLATTEN:
+                        if (meIsInMap(mx, my)) ed->flattenHeight = ed->mp->height[mx][my];
                         undoBeginCommand(&ed->undoStack);
                         meBrushStamp(ed, mx, my);
                         ed->isPainting = true;
@@ -5195,8 +5227,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 
         /* Raise or Lower held still: another unit at each repeat */
-        if (ed->isPainting &&
-            (ed->activeTool == ME_TOOL_RAISE || ed->activeTool == ME_TOOL_LOWER)) {
+        if (ed->isPainting && meIsHeightTool(ed->activeTool)) {
             Uint64 now = SDL_GetTicks();
             if (now >= ed->heightRepeatTime) {
                 meBrushStamp(ed, ed->paintLastX, ed->paintLastY);

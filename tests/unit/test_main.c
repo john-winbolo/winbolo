@@ -1624,6 +1624,7 @@ static const UnitTestEntry s_tests[] = {
     { "mapedit_height_flat", run_mapedit_height_flat },
     { "mapedit_height_mirror", run_mapedit_height_mirror },
     { "mapedit_height_rotate", run_mapedit_height_rotate },
+    { "mapedit_height_brushes", run_mapedit_height_brushes },
     { "teleport_erases_tank_rewind_record",      run_teleport_erases_tank_rewind_record      },
     { "teleport_shell_hits_new_place",           run_teleport_shell_hits_new_place           },
     { "teleport_rewind_refills",                 run_teleport_rewind_refills                 },

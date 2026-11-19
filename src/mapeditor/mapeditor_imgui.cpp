@@ -893,8 +893,10 @@ bool mapEditorImguiToolbar(int *activeTool,
         static const struct { int toolIdx; const char *label; const char *tip; } heightTools[] = {
             { ME_TOOL_RAISE, "Raise", "Raise the ground a unit under the brush (hold or drag for more)" },
             { ME_TOOL_LOWER, "Lower", "Lower the ground a unit under the brush (hold or drag for more)" },
+            { ME_TOOL_SMOOTH, "Smooth", "Even the ground out under the brush: each square moves to the average of itself and the squares around it (hold or drag for more)" },
+            { ME_TOOL_FLATTEN, "Flatten", "Set the ground under the brush to the height of the square first clicked" },
         };
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 4; i++) {
             ImGui::PushID(300 + i);
             bool selected = (*activeTool == heightTools[i].toolIdx);
             if (selected) {
@@ -918,7 +920,7 @@ bool mapEditorImguiToolbar(int *activeTool,
                 ImGui::SetTooltip("%s", heightTools[i].tip);
             }
             ImGui::PopID();
-            if (i == 0) ImGui::SameLine();
+            if (i % 2 == 0) ImGui::SameLine();
         }
     }
 

@@ -167,7 +167,9 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
 #define ME_TOOL_WAND        13
 #define ME_TOOL_RAISE       14  /* brush that raises the ground a unit */
 #define ME_TOOL_LOWER       15  /* brush that lowers the ground a unit */
-#define ME_TOOL_COUNT       16
+#define ME_TOOL_SMOOTH      16  /* brush that evens the ground out with what is around it */
+#define ME_TOOL_FLATTEN     17  /* brush that sets the ground to the height first clicked */
+#define ME_TOOL_COUNT       18
 
 /* Mine pattern modes for the mine tool */
 #define ME_MINE_CHECKER     0   /* Checkerboard pattern */

@@ -6840,6 +6840,7 @@ set(_unit_test_names
     mapedit_height_flat
     mapedit_height_mirror
     mapedit_height_rotate
+    mapedit_height_brushes
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills

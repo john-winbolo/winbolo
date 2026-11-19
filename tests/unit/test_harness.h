@@ -3193,6 +3193,7 @@ int run_mapedit_height_undo(void);
 int run_mapedit_height_flat(void);
 int run_mapedit_height_mirror(void);
 int run_mapedit_height_rotate(void);
+int run_mapedit_height_brushes(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
