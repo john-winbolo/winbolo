@@ -1703,6 +1703,11 @@ bool         clientSimTankScroll(ClientSim *cs);
 void         clientSimCenterTank(ClientSim *cs);
 void         clientSimSetAutoScroll(ClientSim *cs, bool isAuto);
 void         clientSimSetAutoScrollOverride(ClientSim *cs, bool value);
+/* While suspended the window is not moved to follow the tank by any scroll
+   mechanism: a view that places the window itself (the 3D view) is the only
+   thing moving it. Ending the suspension puts the manual hold back as it was
+   when it began and drops any slide or look towards a threat under way. */
+void         clientSimSetScrollSuspended(ClientSim *cs, bool suspended);
 /* Scroll-method selector. Values match ScrollMechanism (0 = winbolo v1 manual,
    1 = winbolo v1 autoscroll, 2 = enhanced, 3 = andrew enhanced). Exposed as
    int so GUI callers needn't include the internal scroll header. Process-global. */

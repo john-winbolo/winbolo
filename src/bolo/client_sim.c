@@ -4222,6 +4222,10 @@ void clientSimSetAutoScrollOverride(ClientSim *cs, bool value) {
   cs->scroll.autoScrollOverRide = value;
 }
 
+void clientSimSetScrollSuspended(ClientSim *cs, bool suspended) {
+  scrollSetSuspended(&cs->scroll, suspended);
+}
+
 bool clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY) {
   if (!clientSimIsMyTankAlive(cs)) return false;
   if (mapX) *mapX = tankGetMX(&MY_TANK(cs));

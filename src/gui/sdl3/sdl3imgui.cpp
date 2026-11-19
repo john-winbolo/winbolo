@@ -1847,7 +1847,6 @@ static void view3dPlaceWindow(ClientSim *cs) {
         if (dx > 1 || dx < -1 || dy > 1 || dy < -1) {
             clientSimPanX(cs, dx);
             clientSimPanY(cs, dy);
-            clientSimSetAutoScrollOverride(cs, TRUE);
         }
     }
     clientMutexRelease();
@@ -1957,6 +1956,13 @@ static void view3dFrame(ClientSim *cs) {
         s_view3dApplied = want;
     }
     if (!running) s_view3dHaveScroll = false;
+    /* The classic scroll does not follow the tank while the 3D view places
+       the window. */
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        clientSimSetScrollSuspended(cs, want);
+        clientMutexRelease();
+    }
     if (want) view3dPlaceWindow(cs);
 
     {
