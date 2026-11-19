@@ -1356,11 +1356,14 @@ int run_scene3d_entities_false(void) {
     tanks.pos[0].frame = TANK_EVIL_0;
     tanks.numTanksScreen = 1;
 
-    /* A tank's fireball is listed at its middle, a shell's explosion at its
-     * corner: one on the square's corner where a tank has just gone is drawn
-     * there, and one with no tank gone near it half a square on. */
+    /* A shell's explosion is listed at the corner of a square round it and
+     * drawn half a square on, whether or not a tank has just gone from under
+     * it. A tank's fireball is listed at its middle and carries its place
+     * more finely than a sixteenth of a square, which nothing else does: it
+     * is drawn as listed, and so is the trail it leaves, which is listed
+     * like a shell's explosion a step behind it. */
     {
-        struct screenBulletsObj ball;
+        struct screenBulletsObj ball, trail;
         screenBullets one = &ball;
         memset(&ball, 0, sizeof(ball));
         ball.mx = 100;
@@ -1387,12 +1390,58 @@ int run_scene3d_entities_false(void) {
         x = 0;
         for (i = 0; i < count; i++) {
             if (out[i].kind == SCENE3D_MODEL_EXPLOSION) {
-                UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 0.02f);
-                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.02f);
+                UT_ASSERT(fabsf(out[i].pos[0] - 101.0f) < 0.02f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 101.0f) < 0.02f);
                 x++;
             }
         }
         UT_ASSERT(x == 1);
+        /* The fireball, a step on from its trail, which comes first in the
+         * list, and a shell's explosion two squares off. */
+        memset(&trail, 0, sizeof(trail));
+        trail.mx = 100;
+        trail.my = 100;
+        trail.wx = 128;
+        trail.wy = 96;
+        trail.frame = SHELL_EXPLOSION1;
+        trail.next = &ball;
+        ball.wx = 131;
+        ball.wy = 120;
+        ball.next = &bang;
+        bang.mx = 102;
+        one = &trail;
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        x = 0;
+        for (i = 0; i < count; i++) {
+            if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+            if (x == 0) {
+                UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.375f) < 0.01f);
+            } else if (x == 1) {
+                UT_ASSERT(fabsf(out[i].pos[0] - (100.0f + 131.0f / 256.0f)) <
+                          0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - (100.0f + 120.0f / 256.0f)) <
+                          0.01f);
+            } else {
+                UT_ASSERT(fabsf(out[i].pos[0] - 102.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.01f);
+            }
+            x++;
+        }
+        UT_ASSERT(x == 3);
+        /* With no memory kept the fireball is still told by its own entry. */
+        scene3dEntitiesSetEffects(false);
+        one = &ball;
+        ball.next = NULL;
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        UT_ASSERT(count == 1 &&
+                  fabsf(out[0].pos[0] - (100.0f + 131.0f / 256.0f)) < 0.01f);
+        scene3dEntitiesSetEffects(true);
+        bang.mx = 100;
+        bang.next = NULL;
         tanks.numTanksScreen = 1;
     }
 
