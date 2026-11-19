@@ -123,15 +123,17 @@ float4 main(FragmentInput input) : SV_Target0 {
      * runs high, so the pools ignore the squares' edges. */
     float2 p = input.worldPos.xz;
     float lie = valueNoise(p * 1.25 + 31.7) * 0.7 + valueNoise(p * 3.1) * 0.3;
-    float pool = smoothstep(0.55, 0.61, lie);
+    float pool = smoothstep(0.62, 0.67, lie);
     float fine = valueNoise(p * 11.0);
     fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
     float3 mud = colour.rgb * (0.90 + 0.20 * fine);
     float time = uShadow.z;
     float ripple = valueNoise(p * 4.0 + float2(time * 0.2, -time * 0.15));
-    float3 water = float3(0.13, 0.25, 0.27) * (0.85 + 0.35 * ripple);
+    /* The water takes the mud's brightness, so remembered swamp dims
+     * with the rest of its square. */
+    float3 water = colour.rgb * float3(0.34, 0.60, 0.96) * (0.85 + 0.35 * ripple);
     /* A darker wet rim round each pool. */
-    float rim = smoothstep(0.47, 0.55, lie) * (1.0 - pool);
+    float rim = smoothstep(0.54, 0.62, lie) * (1.0 - pool);
     colour.rgb = lerp(mud * (1.0 - 0.22 * rim), water, pool);
   } else if (material > 3.5 && material < 4.5) {
     if (abs(normal.y) < 0.5) {
