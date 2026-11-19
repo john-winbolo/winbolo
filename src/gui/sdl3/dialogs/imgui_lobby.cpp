@@ -3205,6 +3205,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                 SDL_DestroySurface(shot);
             }
         }
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);

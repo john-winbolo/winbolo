@@ -1710,6 +1710,7 @@ static bool        s_view3dKeyWasDown  = false;
 static bool view3dKeyDown(int scancode) {
     int count = 0;
     const bool *state = SDL_GetKeyboardState(&count);
+    if (sdl3DrawDebugUiKeyHeld(scancode)) return true;
     return scancode > 0 && scancode < count && state != nullptr && state[scancode];
 }
 

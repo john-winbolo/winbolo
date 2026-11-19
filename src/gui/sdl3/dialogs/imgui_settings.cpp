@@ -2996,6 +2996,7 @@ static void settingsShowLoop(bool inEditor) {
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);

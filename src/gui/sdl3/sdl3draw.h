@@ -137,6 +137,8 @@ void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
    set to a .bmp path, saves the picture about to be presented, once, on the
    180th call. Called just before SDL_RenderPresent by the welcome screen and
    the in-game loop; does nothing without the variable. */
+/* True while the WINBOLO_DEBUG_UI script holds the key with that scancode. */
+bool sdl3DrawDebugUiKeyHeld(int scancode);
 void sdl3DrawDebugFrameDump(void);
 /* Saves the picture about to be presented to a .bmp path, now. */
 bool sdl3DrawDebugDumpTo(const char *path);

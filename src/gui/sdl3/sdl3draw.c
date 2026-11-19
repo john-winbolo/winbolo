@@ -2220,9 +2220,133 @@ bool sdl3DrawDebugDumpTo(const char *path) {
   return ok;
 }
 
+/* A check for machines with nobody at them. WINBOLO_DEBUG_UI is a list of
+ * "seconds:step" items separated by semicolons, each done once when the
+ * program has been up that long, in whatever screen is showing: the menu, a
+ * dialog, the lobby or a game. The steps are
+ *     click=x,y    the left button pressed at that window pixel and let go
+ *                  two frames later
+ *     move=x,y     the pointer moved there
+ *     down=x,y     the left button down there, and "up" lets it go
+ *     wheel=n      the wheel turned n steps
+ *     key=n,secs   the key with SDL scancode n held for that long, for the
+ *                  keys read through sdl3DrawDebugUiKeyHeld
+ *     shot=path    the frame written to that file as a BMP
+ * The pointer and the wheel go in as SDL events, so every screen's own event
+ * loop takes them as it takes a person's. Run once a frame, just before the
+ * frame is presented. */
+#define DEBUG_UI_MAX_STEPS 160
+static int    gDebugUiKey = 0;
+static Uint64 gDebugUiKeyUntil = 0;
+
+bool sdl3DrawDebugUiKeyHeld(int scancode) {
+  return scancode > 0 && scancode == gDebugUiKey &&
+         SDL_GetTicks() < gDebugUiKeyUntil;
+}
+
+static void debugUiPushMotion(SDL_WindowID win, float x, float y) {
+  SDL_Event ev;
+  SDL_zero(ev);
+  ev.type = SDL_EVENT_MOUSE_MOTION;
+  ev.motion.windowID = win;
+  ev.motion.x = x;
+  ev.motion.y = y;
+  SDL_PushEvent(&ev);
+}
+
+static void debugUiPushButton(SDL_WindowID win, float x, float y, bool down) {
+  SDL_Event ev;
+  SDL_zero(ev);
+  ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+  ev.button.windowID = win;
+  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.down = down;
+  ev.button.clicks = 1;
+  ev.button.x = x;
+  ev.button.y = y;
+  SDL_PushEvent(&ev);
+}
+
+static void debugUiStep(void) {
+  static const char *script = NULL;
+  static bool read = false, done[DEBUG_UI_MAX_STEPS];
+  static bool havePointer = false;
+  static float pointerX = 0.0f, pointerY = 0.0f;
+  static int releaseIn = 0;
+  if (!read) {
+    read = true;
+    script = SDL_getenv("WINBOLO_DEBUG_UI");
+    if (script != NULL && script[0] == '\0') script = NULL;
+  }
+  if (script == NULL || gRenderer == NULL) {
+    return;
+  }
+  SDL_WindowID win = SDL_GetWindowID(SDL_GetRenderWindow(gRenderer));
+  double now = (double)SDL_GetTicks() / 1000.0;
+  if (releaseIn > 0 && --releaseIn == 0) {
+    debugUiPushButton(win, pointerX, pointerY, false);
+  }
+  int index = 0;
+  for (const char *p = script; p != NULL && *p != '\0'; index++) {
+    const char *end = SDL_strchr(p, ';');
+    const char *op = SDL_strchr(p, ':');
+    float x = 0.0f, y = 0.0f;
+    if (index < DEBUG_UI_MAX_STEPS && !done[index] && op != NULL &&
+        (end == NULL || op < end) && SDL_atof(p) <= now) {
+      done[index] = true;
+      op++;
+      if (SDL_strncmp(op, "click=", 6) == 0 &&
+          SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+        pointerX = x; pointerY = y; havePointer = true;
+        debugUiPushMotion(win, x, y);
+        debugUiPushButton(win, x, y, true);
+        releaseIn = 2;
+      } else if (SDL_strncmp(op, "move=", 5) == 0 &&
+                 SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+        pointerX = x; pointerY = y; havePointer = true;
+        debugUiPushMotion(win, x, y);
+      } else if (SDL_strncmp(op, "down=", 5) == 0 &&
+                 SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+        pointerX = x; pointerY = y; havePointer = true;
+        debugUiPushMotion(win, x, y);
+        debugUiPushButton(win, x, y, true);
+      } else if (SDL_strncmp(op, "up", 2) == 0) {
+        debugUiPushButton(win, pointerX, pointerY, false);
+      } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
+        SDL_Event ev;
+        SDL_zero(ev);
+        ev.type = SDL_EVENT_MOUSE_WHEEL;
+        ev.wheel.windowID = win;
+        ev.wheel.y = (float)SDL_atof(op + 6);
+        ev.wheel.mouse_x = pointerX;
+        ev.wheel.mouse_y = pointerY;
+        SDL_PushEvent(&ev);
+      } else if (SDL_strncmp(op, "key=", 4) == 0) {
+        int code = 0;
+        float secs = 0.1f;
+        if (SDL_sscanf(op + 4, "%d,%f", &code, &secs) >= 1) {
+          gDebugUiKey = code;
+          gDebugUiKeyUntil = SDL_GetTicks() + (Uint64)(secs * 1000.0f);
+        }
+      } else if (SDL_strncmp(op, "shot=", 5) == 0) {
+        char path[FILENAME_MAX];
+        size_t len = end != NULL ? (size_t)(end - (op + 5)) : SDL_strlen(op + 5);
+        if (len < sizeof(path)) {
+          SDL_memcpy(path, op + 5, len);
+          path[len] = '\0';
+          sdl3DrawDebugDumpTo(path);
+        }
+      }
+    }
+    p = end != NULL ? end + 1 : NULL;
+  }
+  (void)havePointer;
+}
+
 void sdl3DrawDebugFrameDump(void) {
   static int frames = 0;
   static bool done = false;
+  debugUiStep();
   if (done || gRenderer == NULL) {
     return;
   }
