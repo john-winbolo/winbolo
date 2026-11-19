@@ -123,7 +123,10 @@ void lv_view3dReset(void) {
   s_lastNs = 0;
 }
 
+static void dropCapture(void);
+
 void lv_view3dShutdown(void) {
+  dropCapture();
   scene3dViewDestroy(s_view);
   s_view = NULL;
   s_haveTiles = false;
@@ -535,6 +538,59 @@ bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {
     if (outH != NULL) *outH = height;
   }
   return saved;
+}
+
+/* The copy of the scene a GIF's frames are read from. */
+static SDL_Texture *s_capture = NULL;
+static int          s_captureW = 0, s_captureH = 0;
+
+static void dropCapture(void) {
+  if (s_capture != NULL) {
+    SDL_DestroyTexture(s_capture);
+  }
+  s_capture = NULL;
+  s_captureW = s_captureH = 0;
+}
+
+bool lv_view3dCaptureSize(int *w, int *h) {
+  if (!s_on || !s_haveRect) {
+    return false;
+  }
+  if (w != NULL) *w = (int)s_rect.w;
+  if (h != NULL) *h = (int)s_rect.h;
+  return true;
+}
+
+SDL_Texture *lv_view3dCaptureFrame(float dt) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  int width = 0, height = 0;
+  if (renderer == NULL || !lv_view3dCaptureSize(&width, &height)) {
+    return NULL;
+  }
+  SDL_Texture *scene = renderScene(width, height, dt);
+  if (scene == NULL) {
+    return NULL;
+  }
+  if (s_capture == NULL || s_captureW != width || s_captureH != height) {
+    dropCapture();
+    s_capture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                  SDL_TEXTUREACCESS_TARGET, width, height);
+    if (s_capture == NULL) {
+      return NULL;
+    }
+    s_captureW = width;
+    s_captureH = height;
+  }
+  SDL_Texture *before = SDL_GetRenderTarget(renderer);
+  if (!SDL_SetRenderTarget(renderer, s_capture)) {
+    return NULL;
+  }
+  SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+  SDL_RenderTexture(renderer, scene, NULL, NULL);
+  SDL_SetRenderTarget(renderer, before);
+  /* The window's own frame carries on from this one. */
+  s_lastNs = SDL_GetTicksNS();
+  return s_capture;
 }
 
 #else

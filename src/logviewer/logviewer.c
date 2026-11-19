@@ -2016,6 +2016,28 @@ static void lvHostDebugShots(void) {
         lvHostSetView3d(FALSE);
         return;
     }
+    /* WINBOLO_DEBUG_LV_GIF=1 makes a GIF during the 3d-050 picture's wait,
+     * as the GIF button would, and the pictures carry on when it is done. */
+    {
+        static int gifStage = -1;   /* -1 not looked, 0 off, 1 to start, 2 making */
+        if (gifStage == -1) {
+            const char *gif = SDL_getenv("WINBOLO_DEBUG_LV_GIF");
+            gifStage = (gif != NULL && SDL_strcmp(gif, "1") == 0) ? 1 : 0;
+        }
+        if (gifStage == 1 && SDL_strcmp(steps[step].name, "3d-050") == 0 &&
+            framesIn == 10) {
+            lv_clip_gif_debug_make();
+            gifStage = 2;
+            fprintf(stderr, "debug shots: GIF started, active %d\n",
+                    (int)lv_clip_gif_active());
+        }
+        if (gifStage == 2) {
+            if (lv_clip_gif_active()) return;
+            fprintf(stderr, "debug shots: GIF finished\n");
+            gifStage = 0;
+            lv_windowPause();
+        }
+    }
     /* Long enough for the view to come up and its camera to settle. */
     if (framesIn == 6) {
         /* WINBOLO_DEBUG_LV_FLASH=x,y starts the ring of an event at that

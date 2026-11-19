@@ -107,6 +107,16 @@ int lv_view3dTankAt(float px, float py);
 #define LV_VIEW3D_PICTURE_MAX_SCALE 2
 bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH);
 
+/* For a GIF of the 3D scene. CaptureSize is the size of the scene on the
+ * window, which is the size of a frame; false while the view is off or has
+ * not drawn. CaptureFrame draws the scene of the present moment, dt seconds
+ * on from the last, into a texture of that size the renderer can read back,
+ * and returns it: the same texture each time while the size stays. NULL when
+ * it cannot. Render thread. */
+struct SDL_Texture;
+bool lv_view3dCaptureSize(int *w, int *h);
+struct SDL_Texture *lv_view3dCaptureFrame(float dt);
+
 /* Photo mode (logviewer.c): the scene over the whole window with every panel,
  * label and mark left off and the camera free. Turning it on turns the 3D
  * view on; turning it off puts the 3D view and the camera back as they were.
@@ -154,6 +164,14 @@ static inline bool lv_view3dSavePng(const char *path, int scale, int *outW,
                                     int *outH) {
   (void)path; (void)scale; (void)outW; (void)outH;
   return false;
+}
+static inline bool lv_view3dCaptureSize(int *w, int *h) {
+  (void)w; (void)h;
+  return false;
+}
+static inline struct SDL_Texture *lv_view3dCaptureFrame(float dt) {
+  (void)dt;
+  return 0;
 }
 static inline bool lvHostPhotoMode(void) { return false; }
 static inline void lvHostSetPhotoMode(bool on) { (void)on; }
