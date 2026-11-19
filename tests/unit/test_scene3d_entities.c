@@ -1340,6 +1340,43 @@ int run_scene3d_entities_false(void) {
     scene3dEntitiesAdvance(0.05f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* Lost on the water, it leaves a hull that goes under within a few
+     * seconds, lower at each build, and spray, where on land the wreck
+     * burns for longer. */
+    om->tile[100][100] = RIVER_SOLID;
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_FLAME) == 0);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) >= 8);
+    {
+        float last = 1000.0f;
+        for (i = 0; i < 40; i++) {
+            int k;
+            scene3dEntitiesAdvance(0.05f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                         NULL);
+            for (k = 0; k < count; k++) {
+                if (out[k].kind != SCENE3D_MODEL_WRECK) continue;
+                UT_ASSERT(out[k].pos[1] < last && out[k].pitch > 0.0f);
+                last = out[k].pos[1];
+            }
+        }
+        for (i = 0; i < 4; i++) {
+            scene3dEntitiesAdvance(0.2f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                         NULL);
+        }
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+        UT_ASSERT(last < 1000.0f);
+    }
+    om->tile[100][100] = GRASS;
     /* After a pause nothing is made of it, said dead or not: the player may
      * have died and come back long ago. */
     scene3dEntitiesReset();

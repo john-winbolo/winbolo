@@ -220,6 +220,8 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   drawn at work */
 #define FX_SHELLS        64
 #define FX_WRECK_LIFE    7.0f
+#define FX_SINK_LIFE     2.4f  /* seconds a tank lost on the water takes to
+                                  go under */
 #define FX_FELL_TIME     0.9f  /* seconds a tree takes to fall */
 #define FX_FELL_LIFE     1.7f  /* and until it has sunk away */
 #define FX_DEBRIS_LIFE   0.65f
@@ -637,7 +639,9 @@ static float fxClamp01(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; 
 
 static bool fxLowQuality(const Scene3dEntityState *es) {
   return es->quality == SCENE3D_QUALITY_LOW;
-}  static FxPuff *fxAddPuff(Scene3dEntityState *es,
+}
+
+static FxPuff *fxAddPuff(Scene3dEntityState *es,
                          float x, float y, float z, float rise, float spread,
                          float life, const uint8_t rgba[4]) {
   FxPuff *p = NULL;
@@ -1131,12 +1135,25 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     es->selfWreckPos[1] = t->y;
     es->selfWreckPos[2] = t->z;
   }
-  /* On the water it sinks and leaves nothing. */
-  if ((t->flags & SCENE3D_ENT_ON_BOAT) || isWaterKind(kindAt(om, t->x, t->z))) {
-    return;
-  }
   w = fxSpot(es, es->wreck, FX_WRECKS, t->x, t->y, t->z);
   w->heading = t->heading;
+  /* On the water there is nothing for it to lie on: the hull goes down by
+     the stern in a burst of spray and leaves a ring. */
+  if ((t->flags & SCENE3D_ENT_ON_BOAT) || isWaterKind(kindAt(om, t->x, t->z))) {
+    FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, t->x, t->y, t->z);
+    int k;
+    r->born = es->clock + 0.2f;
+    w->param = 1;
+    for (k = 0; k < 8; k++) {
+      float turn = (float)k * (TWO_PI_F / 8.0f) + fxRandom(es) * 0.5f;
+      FxPuff *s = fxAddPuff(es, t->x + sinf(turn) * 0.26f, t->y + 0.05f,
+                            t->z - cosf(turn) * 0.26f, 0.95f, 0.30f, 0.80f,
+                            kWake);
+      s->scale = 0.70f;
+      s->drift[0] += sinf(turn) * 0.45f;
+      s->drift[2] -= cosf(turn) * 0.45f;
+    }
+  }
 }
 
 /* An explosion in the lists. The first time one is seen it scorches the
@@ -1808,13 +1825,31 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     int k;
     if (!w->used) continue;
     age = es->clock - w->born;
-    if (age >= FX_WRECK_LIFE) {
+    if (age >= (w->param == 1 ? FX_SINK_LIFE : FX_WRECK_LIFE)) {
       w->used = false;
       continue;
     }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK, 0, kChar);
     memcpy(p->pos, w->pos, sizeof(p->pos));
     p->heading = w->heading;
+    if (w->param == 1) {
+      /* Lost on the water: it settles, tips its bow up and slides under,
+         with white water round it until it has gone. */
+      float part = age / FX_SINK_LIFE;
+      p->pos[1] -= 0.06f + 0.50f * part * part;
+      p->pitch = 0.75f * part;
+      p->roll = 0.25f * part;
+      w->scale -= dt; /* here: seconds until the next spray */
+      if (w->scale <= 0.0f && part < 0.8f) {
+        float turn = fxRandom(es) * TWO_PI_F;
+        FxPuff *s = fxAddPuff(es, w->pos[0] + sinf(turn) * 0.22f,
+                              w->pos[1] + 0.04f, w->pos[2] - cosf(turn) * 0.22f,
+                              0.45f, 0.30f, 0.55f, kWake);
+        s->scale = 0.55f;
+        w->scale = 0.12f;
+      }
+      continue;
+    }
     /* It sinks into the ground over its last second. */
     if (age > FX_WRECK_LIFE - 1.0f) {
       p->pos[1] -= 0.30f * (age - (FX_WRECK_LIFE - 1.0f));
