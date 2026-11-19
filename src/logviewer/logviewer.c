@@ -307,6 +307,8 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
         float startX, startY, lenX, lenY;
         lvHostVisibleMap(&startX, &startY, &lenX, &lenY);
         lv_screenCentreCellIn(mapX, mapY, startX, startY, lenX, lenY, lv_drawGetZoomLevel());
+        /* The 3D view's camera goes there too, and is then the viewer's. */
+        if (lv_view3dIsOn()) lv_view3dLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
         /* After the seek: the ring is tied to the seek count as it is now. */
         lv_drawEventFlashStart(mapX, mapY, team);
     } else if (hasCell && view == LV_JUMP_VIEW_SHOW) {
@@ -322,6 +324,7 @@ static void lvWindowJumpToEvent(uint32_t ms, int hasCell, int mapX, int mapY, in
                           (float)(winH - (int)lv_imgui_get_menu_bar_height() -
                                   dock.top - dock.bottom),
                           lv_drawGetZoomLevel());
+        if (lv_view3dIsOn()) lv_view3dLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
         /* After the seek: the ring is tied to the seek count as it is now. */
         lv_drawEventFlashStart(mapX, mapY, team);
     } else if (hasCell) {
@@ -1228,12 +1231,31 @@ void lv_windowSaveLog(void) {
 /* --------------------------------------------------------------------------
  * Preferences
  * -------------------------------------------------------------------------- */
+#if defined(LV_SCENE3D)
+/* Photo mode, and what it puts back when it goes off. */
+static bool   s_photoMode = FALSE;
+static bool   s_photoWas3d = FALSE;
+/* The saved 3D setting was on: the view is turned on at the first frame,
+ * when there is a renderer to ask whether it can be. */
+static bool s_view3dFromPrefs = FALSE;
+#endif
+
 static void loadPreferences(void) {
     char line[FILENAME_MAX];
     char def[FILENAME_MAX];
     char val[FILENAME_MAX];
     bool dns;
     BYTE count;
+
+#if defined(LV_SCENE3D)
+    /* The 3D view: on or off, and where its camera was left. */
+    lv_platform_config_get_string("LOGVIEWER", "3D View", "No", line, sizeof(line));
+    s_view3dFromPrefs = (tolower((unsigned char)line[0]) == 'y') ? TRUE : FALSE;
+    lv_platform_config_get_string("LOGVIEWER", "3D View Slide", "0.30", line, sizeof(line));
+    lv_view3dSetSlide((float)SDL_atof(line));
+    lv_platform_config_get_string("LOGVIEWER", "3D View Zoom", "1.00", line, sizeof(line));
+    lv_view3dSetZoom((float)SDL_atof(line));
+#endif
 
     /* Tank Centred */
     lv_platform_config_get_string("LOGVIEWER", "Tank Centred", "No", line, sizeof(line));
@@ -1345,6 +1367,17 @@ static void savePreferences(void) {
     /* ImGui module save (mode, dns, tank centred, window visibility) */
     lv_imgui_main_menu_save();
     lv_imgui_dialogs_save();
+
+#if defined(LV_SCENE3D)
+    /* The 3D view. Photo mode is not a setting: what it will put back is
+     * what is saved. */
+    lv_platform_config_set_string("LOGVIEWER", "3D View",
+                                  (s_photoMode ? s_photoWas3d : lv_view3dIsOn()) ? "Yes" : "No");
+    snprintf(val, sizeof(val), "%.2f", (double)lv_view3dSlide());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Slide", val);
+    snprintf(val, sizeof(val), "%.2f", (double)lv_view3dZoom());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Zoom", val);
+#endif
 
     /* Sound Effects */
     lv_platform_config_set_string("LOGVIEWER", "Sounds", g_lv->isSoundsPlaying ? "Yes" : "No");
@@ -1817,9 +1850,6 @@ void lvHostSetView3d(bool on) {
 #endif
 
 #if defined(LV_SCENE3D)
-/* Photo mode, and what it puts back when it goes off. */
-static bool   s_photoMode = FALSE;
-static bool   s_photoWas3d = FALSE;
 static int    s_photoWasCamera = LV_VIEW3D_CAMERA_FOLLOW;
 /* A picture asked for and not yet written: 0 for none, else its scale. */
 static int    s_pictureWanted = 0;
@@ -1917,6 +1947,10 @@ static bool lvHostDrawView3d(void) {
     if (s_photoMode && (!lv_view3dIsOn() || g_lv->gameView)) {
         /* The 3D view went off under it. */
         s_photoMode = FALSE;
+    }
+    if (s_view3dFromPrefs && g_lv->isLoaded) {
+        s_view3dFromPrefs = FALSE;
+        if (!g_lv->gameView) lvHostSetView3d(TRUE);
     }
 #endif
     if (!lv_view3dIsOn() || g_lv->gameView) {
@@ -2092,6 +2126,23 @@ static void lvHostDebugShots(void) {
         lv_view3dTurn(steps[step].turn);
     }
     lv_view3dSetCameraMode(steps[step].mode);
+}
+
+/* The wheel over the 3D view, for both of the viewer's loops: it slides the
+ * camera between the chase position and straight down, as in the game, and
+ * with Ctrl it moves the eye nearer or further. FALSE when the 3D view is
+ * not what the wheel is over, and the 2D map's zoom has it. */
+static bool lvHostWheelView3d(const SDL_Event *sdlEvent) {
+    if (lv_imgui_want_capture_mouse() || g_lv->gameView || !lv_view3dIsOn()) {
+        return FALSE;
+    }
+    if (SDL_GetModState() & SDL_KMOD_CTRL) {
+        lv_view3dSetZoom(lv_view3dZoom() *
+                         (sdlEvent->wheel.y > 0.0f ? 1.0f / 1.15f : 1.15f));
+    } else {
+        lv_view3dSetSlide(lv_view3dSlide() - sdlEvent->wheel.y * 0.08f);
+    }
+    return TRUE;
 }
 
 static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
@@ -2847,17 +2898,8 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
                  * game-view mode — the trailer window size is fixed and
                  * mouse-wheel zoom would invalidate the saved teardown
                  * dimensions. */
-                if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
-                    lv_view3dIsOn()) {
-                    /* The 3D view: the wheel slides the camera between the
-                     * chase position and straight down, as in the game, and
-                     * with Ctrl it moves the eye nearer or further. */
-                    if (SDL_GetModState() & SDL_KMOD_CTRL) {
-                        lv_view3dSetZoom(lv_view3dZoom() *
-                                         (sdlEvent.wheel.y > 0.0f ? 1.0f / 1.15f : 1.15f));
-                    } else {
-                        lv_view3dSetSlide(lv_view3dSlide() - sdlEvent.wheel.y * 0.08f);
-                    }
+                if (lvHostWheelView3d(&sdlEvent)) {
+                    /* The 3D view took it. */
                 } else if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
                     !lv_clip_gif_active()) {
                     int mx = (int)sdlEvent.wheel.mouse_x;
@@ -3223,7 +3265,9 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
              * (cursor over a panel) and in game view (fixed size; 1-4 keys
              * zoom there). */
             if (sdlEvent.type == SDL_EVENT_MOUSE_WHEEL) {
-                if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
+                if (lvHostWheelView3d(&sdlEvent)) {
+                    /* The 3D view took it, as in logViewerRun. */
+                } else if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
                     !lv_clip_gif_active()) {
                     int mx = (int)sdlEvent.wheel.mouse_x;
                     int my = (int)sdlEvent.wheel.mouse_y;

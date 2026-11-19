@@ -211,6 +211,13 @@ void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   if (s_focusY > (float)MAP_ARRAY_SIZE) s_focusY = (float)MAP_ARRAY_SIZE;
 }
 
+void lv_view3dLookAt(float mapX, float mapY) {
+  s_mode = LV_VIEW3D_CAMERA_FREE;
+  s_focusX = mapX;
+  s_focusY = mapY;
+  s_haveFocus = true;
+}
+
 void lv_view3dTurn(float radians) {
   const float turn = 6.2831853f;
   s_mode = LV_VIEW3D_CAMERA_FREE;

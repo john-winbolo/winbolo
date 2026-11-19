@@ -95,6 +95,9 @@ void  lv_view3dSetZoom(float zoom);
 void lv_view3dPan(float fromX, float fromY, float toX, float toY);
 /* Turns the free camera clockwise by radians. Changes to the free camera. */
 void lv_view3dTurn(float radians);
+/* Puts the camera over a point of the map, in squares. Changes to the free
+ * camera. */
+void lv_view3dLookAt(float mapX, float mapY);
 
 /* The player whose tank is drawn at pixel (px, py) of the scene, or -1. */
 int lv_view3dTankAt(float px, float py);
@@ -156,6 +159,7 @@ static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) 
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }
 static inline void lv_view3dTurn(float radians) { (void)radians; }
+static inline void lv_view3dLookAt(float mapX, float mapY) { (void)mapX; (void)mapY; }
 static inline int lv_view3dTankAt(float px, float py) {
   (void)px; (void)py;
   return -1;
