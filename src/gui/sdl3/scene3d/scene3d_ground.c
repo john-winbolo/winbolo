@@ -1406,11 +1406,10 @@ static const float kSoftAt[SOFT_CELLS + 1] = { 0.0f, 0.18f, 0.5f, 0.82f,
 #define SOFT_NORMAL_STEP 0.06f /* how far apart the surface is read to find
                                   which way it faces */
 
-/* Where the squares' kinds come from: the map being built, or the table
- * scene3dGroundSync keeps, or neither, which is grass everywhere. */
+/* Where the squares' kinds come from: the map being built, or a record of
+ * one, or neither, which is grass everywhere. */
 typedef struct SoftCtx {
   const OverviewMap *om;
-  const uint8_t     *kinds;
   const Scene3dGroundSeen *seen; /* a view's own record of its map, read
                                     where there is no om */
   const uint8_t     *heights;
@@ -1472,8 +1471,6 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
     kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
   } else if (ctx->seen != NULL) {
     kind = scene3dGroundKindOfTile(ctx->seen->tile[mx][my]);
-  } else if (ctx->kinds != NULL) {
-    kind = (Scene3dGroundKind)ctx->kinds[mx * MAP_ARRAY_SIZE + my];
   }
   /* Ground nobody has seen is taken for grass at its own height. */
   n->unknown = kind == SCENE3D_GROUND_UNSEEN;
@@ -1595,10 +1592,19 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   }
 }
 
-/* The kinds of the map scene3dGroundSync last compared, for
- * scene3dGroundHeightAt. One table for the process. */
-static uint8_t gKinds[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
-static bool gHaveKinds = false;
+/* What a call that names no record reads: a copy of the record
+ * scene3dGroundSync last compared, whole, and the style of the chunk built
+ * last. Every record holds its own tiles, wall tops and style, so nothing a
+ * view reads through its own record comes from here. */
+static Scene3dGroundSeen gLast;
+static bool gHaveLast = false;
+/* Whose copy gLast is. Only ever compared, never read through, so it may
+ * outlive the record. */
+static const Scene3dGroundSeen *gLastOf = NULL;
+static bool gLastTiles = false;
+
+/* A record's style as it is kept in it: 0 for not said. */
+#define SEEN_STYLE_OF(style) ((uint8_t)((int)(style) + 1))
 
 /* Which of a square's SOFT_CELLS pieces along one side holds fraction f, and
  * how far through the piece it is. */
@@ -1608,11 +1614,6 @@ static int softPiece(float f, float *through) {
   *through = (f - kSoftAt[c]) / (kSoftAt[c + 1] - kSoftAt[c]);
   return c;
 }
-
-/* Whether the chunk built last was drawn from a tile sheet: the ground then
- * has square corners, and its height is read the same way. One for the
- * process, as the tables above are. */
-static bool gTileSurface = false;
 
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   return scene3dGroundHeightAtIn(NULL, heights, x, z);
@@ -1625,17 +1626,23 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   SoftSample s;
   float tx, tz, y[2][2];
   int mx, my, cx, cz, a, b;
+  /* Ground drawn from a tile sheet has square corners and its height is
+     read the same way. A record says which its view draws; one that has not
+     said, and a call with no record, go by the chunk built last. */
+  bool tiles = seen != NULL && seen->style != 0
+                   ? seen->style == SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_TILES)
+                   : gLastTiles;
 
+  if (seen == NULL && gHaveLast) seen = &gLast;
   ctx.om = NULL;
   ctx.tintX = ctx.tintY = -1;
   ctx.tintState = 0;
-  ctx.kinds = gHaveKinds ? gKinds : NULL;
   ctx.seen = seen;
   ctx.heights = heights;
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
-  if (heights == NULL && ctx.kinds == NULL && seen == NULL) return 0.0f;
+  if (heights == NULL && seen == NULL) return 0.0f;
   /* Compared as floats first: a number too big for an int, or none at all,
      is not converted. */
   if (!(x >= 0.0f && x < (float)MAP_ARRAY_SIZE && z >= 0.0f &&
@@ -1644,7 +1651,7 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   }
   mx = (int)x;
   my = (int)z;
-  if (gTileSurface) {
+  if (tiles) {
     /* Ground drawn from a tile sheet: each square a face between its four
        corners, as buildSquare makes it. */
     float corner[4];
@@ -3295,7 +3302,6 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                my + kDiagonal[i][1]);
   }
   ctx.om = om;
-  ctx.kinds = NULL;
   ctx.seen = NULL;
   ctx.heights = heights;
   ctx.kept = kept;
@@ -3628,6 +3634,25 @@ bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                                        SCENE3D_GROUND_STYLE_PAINTED);
 }
 
+void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
+                               Scene3dGroundStyle style) {
+  if (seen != NULL) seen->style = SEEN_STYLE_OF(style);
+}
+
+bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
+                               const OverviewMap *om,
+                               const Scene3dAtlas *atlas,
+                               const uint8_t *heights, int chunkX, int chunkY,
+                               Scene3dGroundStyle style) {
+  /* The style the chunk is really built in: tiles need a sheet. */
+  scene3dGroundSeenSetStyle(seen,
+                            style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
+                                ? SCENE3D_GROUND_STYLE_TILES
+                                : SCENE3D_GROUND_STYLE_PAINTED);
+  return scene3dGroundBuildChunkStyled(out, om, atlas, heights, chunkX, chunkY,
+                                       style);
+}
+
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
@@ -3648,7 +3673,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   }
   memset(&scratch, 0, sizeof(scratch));
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
-  gTileSurface = atlas != NULL;
+  gLastTiles = atlas != NULL;
   if (atlas == NULL) {
     /* Every square the painted surface reads, read once. Without the
        memory for it each is read as it is wanted. */
@@ -3666,7 +3691,6 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
       ctx.om = om;
       ctx.tintX = ctx.tintY = -1;
       ctx.tintState = 0;
-      ctx.kinds = NULL;
       ctx.seen = NULL;
       ctx.heights = heights;
       ctx.kept = NULL;
@@ -3740,19 +3764,13 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   }
 }
 
-/* What stands on each square of the map scene3dGroundSync last compared, in
- * height units, for picking. One table for the process. */
-static uint8_t gTops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
-static bool gHaveTops = false;
-/* Whose map that table and the table of kinds hold: the record last synced.
- * Only ever compared, never read through, so it may outlive the record. A
- * sync from another record writes both tables whole, and a reset of another
- * record leaves them alone, so two views of different maps never leave a
- * mixture of the two here. */
-static const Scene3dGroundSeen *gTablesOf = NULL;
-
 const uint8_t *scene3dGroundTops(void) {
-  return gHaveTops ? gTops : NULL;
+  return gHaveLast ? gLast.tops : NULL;
+}
+
+const uint8_t *scene3dGroundTopsIn(const Scene3dGroundSeen *seen) {
+  if (seen == NULL) return scene3dGroundTops();
+  return seen->synced ? seen->tops : NULL;
 }
 
 uint8_t scene3dGroundTopOfTile(uint8_t tile) {
@@ -3769,10 +3787,14 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile) {
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
   memset(seen->look, 0, sizeof(seen->look));
-  if (gTablesOf == seen || gTablesOf == NULL) {
-    gHaveTops = false;
-    gHaveKinds = false;
-    gTablesOf = NULL;
+  memset(seen->tops, 0, sizeof(seen->tops));
+  seen->synced = 0;
+  seen->style = 0;
+  /* The process's copy goes with the record it is a copy of. A reset of any
+     other record leaves it alone. */
+  if (gLastOf == seen || gLastOf == NULL) {
+    gHaveLast = false;
+    gLastOf = NULL;
   }
 }
 
@@ -3781,12 +3803,6 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
   int changed = 0;
   int x, y;
 
-  if (gTablesOf != seen) {
-    /* The tables hold another record's map: all of this one goes in. */
-    gHaveTops = false;
-    gHaveKinds = false;
-    gTablesOf = seen;
-  }
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t tile = om->tile[x][y];
@@ -3796,9 +3812,8 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
         if (scene3dGroundIsRemembered(flags)) look |= LOOK_REMEMBERED;
         if (flags & OVERVIEW_F_MINE) look |= LOOK_MINE;
       }
-      if (!gHaveTops || seen->tile[x][y] != tile) {
-        gTops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(tile);
-        gKinds[x * MAP_ARRAY_SIZE + y] = (uint8_t)scene3dGroundKindOfTile(tile);
+      if (!seen->synced || seen->tile[x][y] != tile) {
+        seen->tops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(tile);
       }
       if (seen->tile[x][y] == tile && seen->look[x][y] == look) continue;
       seen->tile[x][y] = tile;
@@ -3807,7 +3822,13 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       changed++;
     }
   }
-  gHaveTops = true;
-  gHaveKinds = true;
+  seen->synced = 1;
+  /* What a call with no record reads is this record from now on: all of it,
+     so that two views of different maps never leave a mixture of the two. */
+  if (changed > 0 || gLastOf != seen || !gHaveLast) {
+    memcpy(&gLast, seen, sizeof(gLast));
+    gLastOf = seen;
+    gHaveLast = true;
+  }
   return changed;
 }

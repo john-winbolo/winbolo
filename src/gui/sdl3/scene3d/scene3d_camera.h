@@ -164,6 +164,10 @@ typedef struct Scene3dCamera {
    * False, which scene3dCameraInit leaves, is a tank. */
   bool  item;
   float itemBlend;  /* 0 a tank's framing .. 1 an item's; eased by updates */
+  /* The record of the ground a pick is made against: the one the view that
+   * owns this camera syncs (scene3d_ground.h). NULL, which scene3dCameraInit
+   * leaves, is the map of whichever record was synced last in the process. */
+  const struct Scene3dGroundSeen *ground;
 } Scene3dCamera;
 
 /* A camera at slide 0 with a 16:9 view, waiting for its first update. */
@@ -220,9 +224,10 @@ bool scene3dCameraPickSurface(const Scene3dCamera *cam, float px, float py,
                               const uint8_t *heights, const uint8_t *tops,
                               float hit[3], int *mapX, int *mapY);
 
-/* The same against the walls of the map the ground builder last compared:
- * scene3dCameraPickSurface with scene3dGroundTops() from scene3d_ground.h,
- * which is nothing until scene3dGroundSync has run. */
+/* The same against the walls of the camera's own ground:
+ * scene3dCameraPickSurface with scene3dGroundTopsIn(cam->ground) from
+ * scene3d_ground.h, which is nothing until scene3dGroundSync has run. Both
+ * read the ground's height from cam->ground as well. */
 bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
                              const uint8_t *heights, float hit[3], int *mapX,
                              int *mapY);

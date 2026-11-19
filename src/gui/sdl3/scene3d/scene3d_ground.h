@@ -164,14 +164,43 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
 void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
                              int my);
 
-/* What the meshes were last built from, so that changes can be found. */
+/* A view's record of its ground: what its meshes were last built from, so
+ * that changes can be found, and with that everything else that is read
+ * about the ground it draws, so that two views in one process (a game and
+ * the welcome background, a replay, the lobby's reel) never read each
+ * other's. Made by the caller (one is about 200 KB) and readied by
+ * scene3dGroundSeenReset; one that is all zeroes is ready too. */
 typedef struct Scene3dGroundSeen {
   uint8_t tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   uint8_t look[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* How far a wall stands above each square, in height units, at
+     tops[mx * 256 + my]: scene3dGroundTopsIn. Filled by scene3dGroundSync. */
+  uint8_t tops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  uint8_t synced; /* a sync has run since the last reset */
+  uint8_t style;  /* 0 until the view says how its ground is drawn, then the
+                     Scene3dGroundStyle plus one: scene3dGroundBuildChunkIn
+                     and scene3dGroundSeenSetStyle */
 } Scene3dGroundSeen;
 
-/* Forgets everything, so the next sync marks every chunk that has ground. */
+/* Forgets everything, the style as well, so the next sync marks every chunk
+ * that has ground. */
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
+
+/* scene3dGroundBuildChunkStyled for a view that keeps a record: the same
+ * chunk, and the record is told the style the chunk was built in, so that
+ * scene3dGroundHeightAtIn with that record reads the ground as that view
+ * draws it whatever another view built since. A NULL record is
+ * scene3dGroundBuildChunkStyled. */
+bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
+                               const OverviewMap *om,
+                               const Scene3dAtlas *atlas,
+                               const uint8_t *heights, int chunkX, int chunkY,
+                               Scene3dGroundStyle style);
+
+/* Tells a record its view's style without building anything. A reset forgets
+ * it. */
+void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
+                               Scene3dGroundStyle style);
 
 /* Compares the map memory with what was seen last, marks the chunks that
  * need rebuilding (entries already set stay set) and remembers the new
@@ -185,14 +214,14 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
  * building, a half building, and 0 for everything else. */
 uint8_t scene3dGroundTopOfTile(uint8_t tile);
 
-/* The same for every square of the map scene3dGroundSync last compared,
- * tops[mx * 256 + my], for scene3dCameraPickSurface: what a click can land
- * on besides the ground. NULL until a sync has run and again after
- * scene3dGroundSeenReset of that same record. There is one table for the
- * process and it holds the whole map of whichever record synced last, never
- * part of one and part of another; a view that shares the process with
- * another keeps its own (scene3dGroundTopOfTile over its record's tiles) and
- * reads heights with scene3dGroundHeightAtIn. */
+/* The same for every square of a record's map, tops[mx * 256 + my], for
+ * scene3dCameraPickSurface: what a click can land on besides the ground.
+ * NULL until the record has been synced and again after its reset. */
+const uint8_t *scene3dGroundTopsIn(const Scene3dGroundSeen *seen);
+
+/* The same with no record: the map of whichever record was synced last in
+ * the process, whole. Right while one view draws. NULL until a sync has run
+ * and again after scene3dGroundSeenReset of that same record. */
 const uint8_t *scene3dGroundTops(void);
 
 /* The trees a forest square is drawn with: where each stands in the square
@@ -229,21 +258,22 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
 void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
                                 float corners[4]);
 
-/* The height of the painted ground under world point (x, z), as it is drawn.
- * Shores and the squares that stay square depend on what each square is,
- * which is taken from the map scene3dGroundSync last compared, or is all
- * grass before any sync. After a chunk has been built from a tile sheet it
- * is that ground instead, flat between each square's four corners
- * (scene3dGroundCornerHeights), until a chunk is next built painted. In a water square it is the height the water's
- * level is measured from, not the bed. Zero for a point off the map, and for
- * NULL heights before any sync. */
-float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
-
-/* The same with what each square is taken from `seen`, a view's own record of
- * the map it last synced, so that two views of different maps in one process
- * each read their own ground. NULL for seen is scene3dGroundHeightAt. */
+/* The height of the ground under world point (x, z), as the view that keeps
+ * `seen` draws it. Shores and the squares that stay square depend on what
+ * each square is, which is taken from the record. For a record whose view
+ * draws from a tile sheet it is that ground instead, flat between each
+ * square's four corners (scene3dGroundCornerHeights). In a water square it is
+ * the height the water's level is measured from, not the bed. Zero for a
+ * point off the map.
+ *
+ * A record that has not been told its style goes by the chunk built last in
+ * the process. A NULL record is the process's own: the map of whichever
+ * record was synced last (all grass before any sync, and zero for NULL
+ * heights then), in the style of the chunk built last. That is right while
+ * one view draws and is what scene3dGroundHeightAt reads. */
 float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                               const uint8_t *heights, float x, float z);
+float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
 
 #ifdef __cplusplus
 }
