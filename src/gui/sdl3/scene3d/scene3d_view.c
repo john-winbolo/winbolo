@@ -170,8 +170,10 @@ struct Scene3dView {
   float         focusX, focusZ, focusHeading;
   float         lastX, lastZ, lastHeading;
   bool          haveLast;
-  /* When the last render started, 0 before the first. */
+  /* When the last render started, 0 before the first, and whether it was of
+   * the blackout. */
   Uint64        lastRenderNs;
+  bool          lastBlackout;
 
   /* The eye's distance from what it looks at, as a multiple of the rig's
    * own. 1 leaves the rig as it is. */
@@ -446,6 +448,7 @@ void scene3dViewReset(Scene3dView *v) {
   v->haveLast = false;
   v->trackCount = 0;
   v->lastRenderNs = 0;
+  v->lastBlackout = false;
 }
 
 void scene3dViewSetSlide(Scene3dView *v, float slide) {
@@ -1369,18 +1372,20 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->lastHeights = heights;
   bool blackout = in->blackout;
 
-  /* A stretch in which the view was not drawn leaves the entity builder
-   * comparing the lists with what it remembers from before it: every shell in
+  /* A stretch in which the view was not drawn, or drew only the black of a
+   * player waiting to come back, leaves the entity builder comparing the
+   * lists with what it remembers from before the stretch: every shell in
    * flight would be new and flash, every changed square fall at once, and a
    * tank that has gone could be given a wreck. The memory is dropped, and
    * the first build after the stretch starts from what is there. */
   bool gap = v->lastRenderNs != 0 &&
              startNs - v->lastRenderNs > VIEW_GAP_NS;
-  if (gap) {
+  if (gap || (v->lastBlackout && !blackout)) {
     scene3dEntitiesResetIn(v->entities);
     v->trackCount = 0;
   }
   v->lastRenderNs = startNs;
+  v->lastBlackout = blackout;
 
   v->sightDrawn = false;
   v->labelCount = 0;
