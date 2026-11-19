@@ -1608,6 +1608,8 @@ static const UnitTestEntry s_tests[] = {
     { "height_sight_ridge", run_height_sight_ridge },
     { "height_sight_valley", run_height_sight_valley },
     { "height_sight_plateau", run_height_sight_plateau },
+    { "height_recording_hilly", run_height_recording_hilly },
+    { "height_recording_flat", run_height_recording_flat },
     { "teleport_erases_tank_rewind_record",      run_teleport_erases_tank_rewind_record      },
     { "teleport_shell_hits_new_place",           run_teleport_shell_hits_new_place           },
     { "teleport_rewind_refills",                 run_teleport_rewind_refills                 },

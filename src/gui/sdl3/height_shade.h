@@ -255,7 +255,7 @@ static inline void heightShadeDraw(SDL_Renderer *renderer, const HeightShade *hs
         float sx = originX + (float) x * tileW;
         for (y = top; y <= bottom; y++) {
             float sy = originY + (float) y * tileH;
-            int   here, level, east, south;
+            int   here, level;
 
             if (hs->skipTiles != NULL &&
                 hs->skipTiles[(x * HEIGHT_SHADE_SIDE) + y] == hs->skipValue) {
@@ -270,42 +270,46 @@ static inline void heightShadeDraw(SDL_Renderer *renderer, const HeightShade *hs
                                 tileW, tileH);
             }
 
-            /* The east and south edges belong to this square, so every edge
-               in the picture is looked at once. A cliff's band is drawn in
-               whichever of the two squares is the low one. */
-            east = heightShadeEdge(here, heightShadeAt(hs->heights, x + 1, y),
-                                   hs->stepBlock);
-            if (x == HEIGHT_SHADE_SIDE - 1) east = HEIGHT_SHADE_EDGE_NONE;
-            if (east == HEIGHT_SHADE_EDGE_CONTOUR) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CONTOUR,
-                                sx + tileW - line, sy, line, tileH);
-            } else if (east == HEIGHT_SHADE_EDGE_CLIFF_LOW) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CLIFF,
-                                sx + tileW - band, sy, band, tileH);
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_BRINK,
-                                sx + tileW, sy, line, tileH);
-            } else if (east == HEIGHT_SHADE_EDGE_CLIFF_HIGH) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CLIFF,
-                                sx + tileW, sy, band, tileH);
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_BRINK,
-                                sx + tileW - line, sy, line, tileH);
-            }
-            south = heightShadeEdge(here, heightShadeAt(hs->heights, x, y + 1),
-                                    hs->stepBlock);
-            if (y == HEIGHT_SHADE_SIDE - 1) south = HEIGHT_SHADE_EDGE_NONE;
-            if (south == HEIGHT_SHADE_EDGE_CONTOUR) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CONTOUR,
-                                sx, sy + tileH - line, tileW, line);
-            } else if (south == HEIGHT_SHADE_EDGE_CLIFF_LOW) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CLIFF,
-                                sx, sy + tileH - band, tileW, band);
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_BRINK,
-                                sx, sy + tileH, tileW, line);
-            } else if (south == HEIGHT_SHADE_EDGE_CLIFF_HIGH) {
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_CLIFF,
-                                sx, sy + tileH, tileW, band);
-                heightShadePush(&batch, HEIGHT_SHADE_BUCKET_BRINK,
-                                sx, sy + tileH - line, tileW, line);
+            /* All four edges of the square, and everything drawn stays
+               inside it, so a view that draws one square at a time gets the
+               same picture as one that draws them all. A contour is drawn
+               once, by the square to its west or north. A cliff puts its
+               dark band along the edge of the low square and a pale line
+               along the edge of the high one. */
+            for (k = 0; k < 4; k++) {
+                static const int kDx[4] = { 1, 0, -1, 0 };
+                static const int kDy[4] = { 0, 1, 0, -1 };
+                int   nx = x + kDx[k];
+                int   ny = y + kDy[k];
+                int   edge, bucket;
+                float thick;
+
+                if (nx < 0 || ny < 0 || nx >= HEIGHT_SHADE_SIDE || ny >= HEIGHT_SHADE_SIDE) {
+                    continue;
+                }
+                edge = heightShadeEdge(here, heightShadeAt(hs->heights, nx, ny),
+                                       hs->stepBlock);
+                if (edge == HEIGHT_SHADE_EDGE_NONE) continue;
+                if (edge == HEIGHT_SHADE_EDGE_CONTOUR) {
+                    if (k >= 2) continue;
+                    bucket = HEIGHT_SHADE_BUCKET_CONTOUR;
+                    thick = line;
+                } else if (edge == HEIGHT_SHADE_EDGE_CLIFF_LOW) {
+                    bucket = HEIGHT_SHADE_BUCKET_CLIFF;
+                    thick = band;
+                } else {
+                    bucket = HEIGHT_SHADE_BUCKET_BRINK;
+                    thick = line;
+                }
+                if (k == 0) {
+                    heightShadePush(&batch, bucket, sx + tileW - thick, sy, thick, tileH);
+                } else if (k == 1) {
+                    heightShadePush(&batch, bucket, sx, sy + tileH - thick, tileW, thick);
+                } else if (k == 2) {
+                    heightShadePush(&batch, bucket, sx, sy, thick, tileH);
+                } else {
+                    heightShadePush(&batch, bucket, sx, sy, tileW, thick);
+                }
             }
         }
     }

@@ -3165,6 +3165,9 @@ int run_height_sight_flat(void);
 int run_height_sight_ridge(void);
 int run_height_sight_valley(void);
 int run_height_sight_plateau(void);
+/* Ground heights in a recording (test_height_recording.c). */
+int run_height_recording_hilly(void);
+int run_height_recording_flat(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

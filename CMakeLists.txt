@@ -5014,6 +5014,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_shade.c
     # height_sight: line of sight over the ground.
     tests/unit/test_height_sight.c
+    # The heights member of a recording, written and read back.
+    tests/unit/test_height_recording.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6718,6 +6720,8 @@ set(_unit_test_names
     height_sight_ridge
     height_sight_valley
     height_sight_plateau
+    height_recording_hilly
+    height_recording_flat
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
