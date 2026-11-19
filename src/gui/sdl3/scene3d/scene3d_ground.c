@@ -2804,16 +2804,155 @@ int scene3dGroundTreesAt(int mx, int my,
   return count;
 }
 
-static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+static bool isForestAt(const OverviewMap *om, int mx, int my) {
+  return inMap(mx, my) &&
+         scene3dGroundKindOfTile(om->tile[mx][my]) == SCENE3D_GROUND_FOREST;
+}
+
+bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+
+  for (dy = -1; dy <= 1; dy++) {
+    for (dx = -1; dx <= 1; dx++) {
+      if (!isForestAt(om, mx + dx, my + dy)) return false;
+    }
+  }
+  return true;
+}
+
+/* How much of the wind a leaf this far above its tree's foot takes: what a
+ * SCENE3D_MATERIAL_LEAVES vertex carries. */
+static float leafCarry(float up) {
+  up = (up - 0.08f) / 0.72f;
+  if (up < 0.0f) up = 0.0f;
+  if (up > 1.0f) up = 1.0f;
+  return up * sqrtf(up);
+}
+
+/* The trees of a forest square with forest all round it: nothing under them
+ * can be seen, so they are drawn as one roof of leaves, four triangles to a
+ * square, that joins its neighbours' at the corners. A corner stands high
+ * where the four squares round it are all deep forest and comes down to the
+ * ground where one is not, behind the trees of the forest's edge. Some
+ * squares have a crown standing up through the roof. */
+static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
+                      const OverviewMap *om, int mx, int my,
+                      const float corner[4], const SoftCtx *soft,
+                      const uint8_t tint[4]) {
+  static const Rgb kLeaf[4] = { { 62, 132, 58 }, { 46, 112, 64 },
+                                { 80, 138, 54 }, { 52, 120, 50 } };
+  static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
+  float p[5][3], up[5];
+  uint8_t col[5][4];
+  uint32_t hm = hashSquare(mx, my, 37u);
+  int high = 0, i, k;
+
+  for (i = 0; i < 4; i++) {
+    int cx = mx + kAt[i][0], cy = my + kAt[i][1];
+    uint32_t hc = hashSquare(cx, cy, 31u);
+    bool tall = scene3dGroundForestIsDeep(om, cx - 1, cy - 1) &&
+                scene3dGroundForestIsDeep(om, cx, cy - 1) &&
+                scene3dGroundForestIsDeep(om, cx - 1, cy) &&
+                scene3dGroundForestIsDeep(om, cx, cy);
+    up[i] = tall ? 0.32f + 0.40f * hashUnit(hc >> 9) : 0.05f;
+    p[i][0] = (float)cx + (tall ? (hashUnit(hc) - 0.5f) * 0.44f : 0.0f);
+    p[i][1] = corner[i] + up[i];
+    p[i][2] = (float)cy + (tall ? (hashUnit(hc >> 5) - 0.5f) * 0.44f : 0.0f);
+    shaded(col[i], kLeaf[(hc >> 3) & 3u],
+           tall ? 0.70f + 0.34f * hashUnit(hc >> 13) : 0.56f, tint);
+    if (tall) high++;
+  }
+  {
+    float fx = 0.34f + 0.32f * hashUnit(hm);
+    float fz = 0.34f + 0.32f * hashUnit(hm >> 7);
+    up[4] = 0.44f + 0.36f * hashUnit(hm >> 11);
+    p[4][0] = (float)mx + fx;
+    p[4][1] = (soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                            : withinSquare(corner, fx, fz)) + up[4];
+    p[4][2] = (float)my + fz;
+    shaded(col[4], kLeaf[(hm >> 3) & 3u], 0.76f + 0.36f * hashUnit(hm >> 15),
+           tint);
+  }
+  if (!scene3dMeshReserve(out, 12, 12)) return false;
+  for (i = 0; i < 4; i++) {
+    static const int kNext[4] = { 1, 2, 3, 0 };
+    int tri[3];
+    float n[3], e1[3], e2[3], len;
+
+    tri[0] = 4;
+    tri[1] = i;
+    tri[2] = kNext[i];
+    for (k = 0; k < 3; k++) {
+      e1[k] = p[tri[1]][k] - p[4][k];
+      e2[k] = p[tri[2]][k] - p[4][k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-9f) {
+      n[0] = 0.0f;
+      n[1] = 1.0f;
+      n[2] = 0.0f;
+    } else {
+      for (k = 0; k < 3; k++) n[k] /= len;
+    }
+    for (k = 0; k < 3; k++) {
+      Scene3dVertex *v = &out->verts[out->vertCount];
+      memcpy(v->pos, p[tri[k]], sizeof(v->pos));
+      memcpy(v->normal, n, sizeof(v->normal));
+      v->uv[0] = SCENE3D_UV_CARRY(leafCarry(up[tri[k]]));
+      v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+      memcpy(v->rgba, col[tri[k]], 4);
+      out->indices[out->indexCount++] = out->vertCount++;
+    }
+  }
+
+  /* A crown through the roof: on most squares of its rim, where the roof
+     comes down, and on half of the rest. */
+  if (hashUnit(hm >> 4) < (high < 4 ? 0.8f : 0.5f)) {
+    unsigned variant = (hm >> 9) % SCENE3D_TREE_VARIANTS;
+    float fx = 0.25f + 0.5f * hashUnit(hm >> 2);
+    float fz = 0.25f + 0.5f * hashUnit(hm >> 6);
+    float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                           : withinSquare(corner, fx, fz);
+    uint32_t first = out->vertCount, v;
+
+    if (!scratch->haveTree[variant]) {
+      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
+          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
+        return false;
+      }
+      scratch->haveTree[variant] = true;
+    }
+    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant], (float)mx + fx,
+                             y + 0.10f, (float)my + fz,
+                             hashUnit(hm >> 1) * 2.0f * PI_F,
+                             0.95f + 0.22f * hashUnit(hm >> 8), tint)) {
+      return false;
+    }
+    for (v = first; v < out->vertCount; v++) {
+      out->verts[v].uv[1] = SCENE3D_MATERIAL_CANOPY;
+    }
+  }
+  return true;
+}
+
+static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
+                     const OverviewMap *om, int mx, int my,
                      const float corner[4], const SoftCtx *soft,
                      const uint8_t tint[4]) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count = scene3dGroundTreesAt(mx, my, tree);
-  int t;
+  int count, t;
 
+  if (scene3dGroundForestIsDeep(om, mx, my)) {
+    return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
+  }
+  count = scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
+    uint32_t first = out->vertCount, v;
 
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
@@ -2834,6 +2973,13 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
+    }
+    /* A square's third tree is spare: a frame at low quality leaves it
+       out. */
+    if (t >= 2) {
+      for (v = first; v < out->vertCount; v++) {
+        out->verts[v].uv[0] -= SCENE3D_CARRY_SPARE;
+      }
     }
   }
   return true;
@@ -3067,7 +3213,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_FOREST:
-      ok = ok && addTrees(out, scratch, mx, my, corner, &ctx, tint);
+      ok = ok && addTrees(out, scratch, om, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_ROAD:
       /* A centre line where the road runs straight on or ends, and none
@@ -3188,7 +3334,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                                   (const uint8_t (*)[4])cornerCol, tint);
       break;
     case SCENE3D_GROUND_FOREST:
-      ok = SOFT_SURFACE() && addTrees(out, scratch, mx, my, mine.corner, NULL, tint);
+      ok = SOFT_SURFACE() &&
+           addTrees(out, scratch, om, mx, my, mine.corner, NULL, tint);
       break;
     case SCENE3D_GROUND_ROAD:
       ok = uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,

@@ -106,7 +106,8 @@ typedef enum Scene3dGroundKind {
                                 or a flat quad at ground level (tiles) */
   SCENE3D_GROUND_CRATER,     /* dished patch */
   SCENE3D_GROUND_RUBBLE,     /* flat ground strewn with small blocks */
-  SCENE3D_GROUND_FOREST,     /* flat quad and two to four trees */
+  SCENE3D_GROUND_FOREST,     /* flat quad and two or three trees, or a roof
+                                of leaves (scene3dGroundForestIsDeep) */
   SCENE3D_GROUND_RIVER,      /* water at SCENE3D_RIVER_LEVEL, banked */
   SCENE3D_GROUND_DEEP_SEA,   /* darker water at SCENE3D_SEA_LEVEL */
   SCENE3D_GROUND_BOAT,       /* river quad and a moored boat */
@@ -204,6 +205,13 @@ typedef struct Scene3dGroundTree {
 #define SCENE3D_TREES_PER_SQUARE 4
 int scene3dGroundTreesAt(int mx, int my,
                          Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
+
+/* Whether a square is forest with forest on all eight sides. Such a square
+ * is built with no trees of its own: a roof of leaves
+ * (SCENE3D_MATERIAL_CANOPY) covers it and joins its neighbours', with a crown
+ * standing up through it here and there. A forest square that is not deep
+ * keeps its trees. */
+bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
 
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL

@@ -25,7 +25,7 @@
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
- * 13 leaves from far off.
+ * 13 leaves from far off, 15 a forest's roof.
  * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
  * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
@@ -51,7 +51,9 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uCameraPos;   /* xyz */
   float4   uParams;      /* x fog start, y fog end, z alpha cutoff, w haze */
   float4   uShadow;      /* x strength (0: no shadows), y one shadow map
-                            texel in uv, z the time in seconds */
+                            texel in uv, z the time in seconds, w the
+                            distance at which a mesh's leaves give way to
+                            what stands in for them (0: neither is thinned) */
   float4   uSky;         /* rgb: the sky overhead; w: how many times over its
                             colour a glowing surface is drawn */
   float4   uMore;        /* x: shadow samples each side of the middle one,
@@ -67,6 +69,7 @@ struct FragmentInput {
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4;
   float2 extra    : TEXCOORD5; /* a track's links and their blur */
+  float4 pixelPos : SV_Position;
 };
 
 /* A hash of whole numbers, done in integers: every GPU gets the same value
@@ -135,6 +138,21 @@ float4 main(FragmentInput input) : SV_Target0 {
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
   float distance = length(toCamera);
+  if (uShadow.w > 0.0 && ((material > 8.5 && material < 9.5) ||
+                          (material > 12.5 && material < 13.5))) {
+    /* Leaves give way to what stands in for them over the last quarter of the
+     * way to uShadow.w: each pixel draws one or the other, by a pattern of
+     * sixteen levels that repeats every four pixels, and more of them draw
+     * the stand-in the further off they are. */
+    uint2 at = uint2(input.pixelPos.xy) & 3u;
+    uint level = ((at.x ^ at.y) & 1u) * 8u + (at.y & 1u) * 4u +
+                 (((at.x ^ at.y) >> 1) & 1u) * 2u + ((at.y >> 1) & 1u);
+    float gone = smoothstep(uShadow.w * 0.75, uShadow.w, distance);
+    bool standIn = (float(level) + 0.5) / 16.0 < gone;
+    if (standIn != (material > 12.0)) {
+      discard;
+    }
+  }
   /* How much of a square one pixel covers here: patterns finer than a pixel
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);
@@ -320,6 +338,17 @@ float4 main(FragmentInput input) : SV_Target0 {
     float link = smoothstep(0.30 - width, 0.30 + width, within);
     float show = saturate(1.0 - width * 1.2) * (1.0 - saturate(input.extra.y));
     colour.rgb *= lerp(1.25, lerp(0.55, 1.75, link), show);
+  } else if (material > 14.5 && material < 15.5) {
+    /* A forest's roof: clumps of leaves, paler on top and dark between,
+     * which is what makes a few big faces read as many trees. */
+    float2 p = input.worldPos.xz;
+    float clump = valueNoise(p * 1.7 + 11.0);
+    float leaf = lerp(0.5, valueNoise(p * 5.3 + 3.0), saturate(1.0 - pixel * 7.0));
+    float fleck = lerp(0.5, valueNoise(p * 17.0), saturate(1.0 - pixel * 20.0));
+    float tone = clump * 0.40 + leaf * 0.40 + fleck * 0.20;
+    colour.rgb *= 0.58 + 0.84 * tone;
+    colour.rgb *= 1.0 - 0.30 * (1.0 - smoothstep(0.30, 0.42,
+                                                 leaf * 0.65 + clump * 0.35));
   } else if (material > 11.5 && material < 12.5) {
     /* Bow wave: broken white water that slides back along the hull. */
     float time = uShadow.z;
