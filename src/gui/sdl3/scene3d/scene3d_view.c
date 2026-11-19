@@ -1523,6 +1523,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         if (dist > drawReach * drawReach) {
           continue;
         }
+        /* The draw below leaves out a chunk behind the eye, and one it
+         * leaves out is not built: listed here it would stay changed and
+         * hold its place in the list every frame, in front of changed
+         * ground the camera does show. */
+        float along = (mx - cam->eye[0]) * forward[0] +
+                      (0.0f - cam->eye[1]) * forward[1] +
+                      (mz - cam->eye[2]) * forward[2];
+        if (along < -VIEW_CHUNK_RADIUS) {
+          continue;
+        }
         int at = rebuildCount;
         while (at > 0 && rebuildDist[at - 1] > dist) {
           at--;
