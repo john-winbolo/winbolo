@@ -84,7 +84,7 @@ extern "C" {
                                              water with the river */
 #define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
                                              surface, away from any land */
-#define SCENE3D_SEA_DEPTH        0.42f
+#define SCENE3D_SEA_DEPTH        0.32f
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
