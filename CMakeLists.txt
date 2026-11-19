@@ -3433,6 +3433,8 @@ target_link_libraries(scene3d PUBLIC SDL3::SDL3)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
+    # The menu's background game drawn through the same view.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls

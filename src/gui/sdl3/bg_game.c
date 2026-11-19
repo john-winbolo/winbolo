@@ -28,6 +28,9 @@
 #include "tileloader.h"
 #include "sdl3draw.h"             /* sdl3DrawGetRenderer */
 #include "gfx_settings.h"         /* gfxGetTextureFilter */
+#if defined(WINBOLO_SCENE3D)
+#include "bg_game3d.h"            /* the same game drawn through the 3D view */
+#endif
 #include "../../common/wb_log.h"
 #include "bolo_rand.h"
 #include "global.h"
@@ -353,6 +356,9 @@ bool bgGameCreate(BgGame *bg, const char *mapFile, SDL_Renderer *renderer) {
 void bgGameReleaseScene(BgGame *bg) {
     if (!bg) return;
     bgFrameDrop(bg, bg->frameRenderer == sdl3DrawGetRenderer());
+#if defined(WINBOLO_SCENE3D)
+    bgGame3dRelease();
+#endif
 }
 
 void bgGameDestroy(BgGame *bg) {
@@ -970,6 +976,23 @@ static bool bgFrameRender(BgGame *bg, SDL_Renderer *renderer,
 
 void bgGameRender(BgGame *bg, SDL_Renderer *renderer, int screenW, int screenH) {
     if (!bg || !bg->valid) return;
+#if defined(WINBOLO_SCENE3D)
+    /* With the 3D setting on and a GPU renderer, the scene is the 3D view's
+     * and none of the flat map below is drawn. */
+    if (bgGame3dWanted()) {
+        const int box[4] = { bg->mapMinX, bg->mapMinY, bg->mapMaxX, bg->mapMaxY };
+        threadsWaitForMutex();
+        bgGame3dFeed(bg->sim, box, bg->cameraPlayer, bg->numTeams);
+        threadsReleaseMutex();
+        if (bgGame3dDraw(renderer, screenW, screenH)) {
+            bgFrameDrop(bg, bg->frameRenderer == renderer);
+            bgGameRenderMapName(bg, renderer, screenW, screenH);
+            return;
+        }
+    } else {
+        bgGame3dRelease();
+    }
+#endif
     bgGameEnsureTexture(bg);
 
     /* Pick zoom factor so the map content area fits the screen.
