@@ -247,8 +247,11 @@ int run_scene3d_ground_counts(void) {
         OverviewMap *sea = makeMap();
         int x, y;
         UT_ASSERT(sea != NULL);
-        for (x = X0 - 1; x <= X0 + SCENE3D_CHUNK_SQUARES; x++) {
-            for (y = Y0 - 1; y <= Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+        /* Two squares of sea beyond the chunk all round: a square whose
+         * neighbour is on the edge of what has been seen shares that
+         * neighbour's extra vertices. */
+        for (x = X0 - 2; x <= X0 + SCENE3D_CHUNK_SQUARES + 1; x++) {
+            for (y = Y0 - 2; y <= Y0 + SCENE3D_CHUNK_SQUARES + 1; y++) {
                 sea->tile[x][y] = DEEP_SEA_SOLID;
             }
         }

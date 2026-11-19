@@ -1868,7 +1868,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
 static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
                       const SoftVert *centre) {
   static const float up[3] = { 0.0f, 1.0f, 0.0f };
-  const SoftVert *all[10];
+  const SoftVert *all[17];
   float level = 0.0f, deepest = -1.0f;
   uint32_t base;
   int wet = 0, total = count, i, k;
@@ -1946,31 +1946,64 @@ static bool softIsPlain(const SoftCtx *ctx, int mx, int my) {
   return true;
 }
 
-/* A plain square's surface: triangles round its middle, with a vertex in
- * the middle of an edge only where the edge bends there. */
+/* Whether a square's ground is drawn in full, with every place along its
+ * edges a vertex. */
+static bool softDrawnInFull(const SoftCtx *ctx, int mx, int my) {
+  Scene3dGroundKind kind;
+  if (!inMap(mx, my)) return false;
+  kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
+  switch (kind) {
+    case SCENE3D_GROUND_UNSEEN:
+    case SCENE3D_GROUND_BUILDING:
+    case SCENE3D_GROUND_HALF_BUILDING:
+      return false; /* no ground is drawn there at all */
+    case SCENE3D_GROUND_ROAD:
+    case SCENE3D_GROUND_CRATER:
+      return true;
+    default:
+      return !softIsPlain(ctx, mx, my);
+  }
+}
+
+/* A plain square's surface: triangles round its middle. An edge shared with
+ * a square drawn in full has that square's vertices along it, so the two
+ * meet point for point; any other edge has a vertex in its middle only
+ * where it bends there. */
 static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
                          const SoftPaint *paint, int mx, int my) {
-  /* Round the square counter-clockwise seen from above. */
-  static const int kRing[8][2] = { { 0, 0 }, { 0, 2 }, { 0, 4 }, { 2, 4 },
-                                   { 4, 4 }, { 4, 2 }, { 4, 0 }, { 2, 0 } };
-  SoftVert ring[8], centre;
-  const SoftVert *use[8], *tri[3];
+  /* The four edges round the square counter-clockwise seen from above:
+     west, south, east, north. Each starts at a corner and runs to the
+     next. */
+  static const int kStart[4][2] = { { 0, 0 }, { 0, 4 }, { 4, 4 }, { 4, 0 } };
+  static const int kStep[4][2] = { { 0, 1 }, { 1, 0 }, { 0, -1 }, { -1, 0 } };
+  static const int kNext[4][2] = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } };
+  SoftVert ring[16], centre;
+  const SoftVert *use[16], *tri[3];
   bool ok = true;
-  int count = 0, i;
+  int count = 0, e, k, i;
 
   softVert(ctx, mx, my, 2, 2, &centre);
-  for (i = 0; i < 8; i += 2) softVert(ctx, mx, my, kRing[i][0], kRing[i][1], &ring[i]);
-  for (i = 0; i < 8; i++) {
-    if (i & 1) {
-      const SoftVert *a = &ring[i - 1], *b = &ring[(i + 1) & 7];
-      SoftSample s;
-      softEval(ctx, (float)mx + kSoftAt[kRing[i][0]],
-               (float)my + kSoftAt[kRing[i][1]], &s);
-      if (fabsf(s.y - (a->pos[1] + b->pos[1]) * 0.5f) < 1e-4f) continue;
-      softVert(ctx, mx, my, kRing[i][0], kRing[i][1], &ring[i]);
+  for (e = 0; e < 4; e++) {
+    bool full = softDrawnInFull(ctx, mx + kNext[e][0], my + kNext[e][1]);
+    softVert(ctx, mx, my, kStart[e][0], kStart[e][1], &ring[count]);
+    count++;
+    for (k = 1; k < SOFT_CELLS; k++) {
+      int li = kStart[e][0] + kStep[e][0] * k, lj = kStart[e][1] + kStep[e][1] * k;
+      if (!full) {
+        SoftSample ends[2], mid;
+        if (k != SOFT_CELLS / 2) continue;
+        softEval(ctx, (float)mx + kSoftAt[kStart[e][0]],
+                 (float)my + kSoftAt[kStart[e][1]], &ends[0]);
+        softEval(ctx, (float)mx + kSoftAt[kStart[(e + 1) & 3][0]],
+                 (float)my + kSoftAt[kStart[(e + 1) & 3][1]], &ends[1]);
+        softEval(ctx, (float)mx + kSoftAt[li], (float)my + kSoftAt[lj], &mid);
+        if (fabsf(mid.y - (ends[0].y + ends[1].y) * 0.5f) < 1e-4f) continue;
+      }
+      softVert(ctx, mx, my, li, lj, &ring[count]);
+      count++;
     }
-    use[count++] = &ring[i];
   }
+  for (i = 0; i < count; i++) use[i] = &ring[i];
   if (count == 4 && centre.s.wet >= 1.0f &&
       fabsf(centre.pos[1] - (use[0]->pos[1] + use[2]->pos[1]) * 0.5f) < 1e-4f) {
     /* The bed of open water is one colour: two triangles. */
