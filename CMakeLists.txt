@@ -8277,6 +8277,7 @@ set(_unit_test_names
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_entities_motion
+    scene3d_entities_false
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
 # regenerate fixtures and is invoked on demand via

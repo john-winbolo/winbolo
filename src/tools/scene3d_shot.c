@@ -651,6 +651,10 @@ static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
 static uint8_t *gHeights = NULL;
 /* --chunks: print what every ground chunk is made of and costs. */
 static bool gChunkStats = false;
+/* The triangles of the ground built so far, by what they are: painted
+ * ground, rock, water, leaves, the crowns that stand in for leaves far off,
+ * and everything else. */
+static uint32_t gBuiltParts[6];
 
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
@@ -811,6 +815,9 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
       moved.pos[i].wx = (BYTE)((x - floorf(x)) * 256.0f);
       moved.pos[i].wy = (BYTE)((z - floorf(z)) * 256.0f);
     }
+    /* The ally's shell is new in the last steps: a flash is drawn only for
+     * a shell that was not there the build before. */
+    shell.next = step <= 1 ? &fired : &bangs[0];
     scene3dEntitiesAdvance(0.05f);
     count = scene3dEntitiesBuild(placed, 96, &moved, &lgms, &bullets, om,
                                  gHeights);
@@ -868,6 +875,27 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
         ok = scene->chunk[i] != NULL;
         scene->triangles += mesh.indexCount / 3;
+        for (uint32_t t = 0; t + 2 < mesh.indexCount; t += 3) {
+          const Scene3dVertex *a = &mesh.verts[mesh.indices[t]];
+          const Scene3dVertex *b = &mesh.verts[mesh.indices[t + 1]];
+          const Scene3dVertex *c = &mesh.verts[mesh.indices[t + 2]];
+          bool named = a->uv[0] <= SCENE3D_UV_MATERIAL;
+          int part = 5;
+          if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
+            part = 2;
+          } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+            part = 3;
+          } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
+            part = 4;
+          } else if (named && a->uv[1] == SCENE3D_MATERIAL_ROCK) {
+            part = 1;
+          } else if (named && (a->uv[1] == SCENE3D_MATERIAL_GROUND ||
+                               a->uv[1] == SCENE3D_MATERIAL_SWAMP ||
+                               a->uv[1] == SCENE3D_MATERIAL_PLAIN)) {
+            part = 0;
+          }
+          gBuiltParts[part]++;
+        }
         if (gChunkStats) {
           /* What the chunk is made of, beside what it costs. */
           int forest = 0, walls = 0, water = 0;
@@ -893,7 +921,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   }
   if (built > 0) {
     printf("ground: %d chunks built in %.1f ms, %.2f ms each\n", built,
-           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);
+           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);    printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
+           "%u other triangles\n",
+           gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],
+           gBuiltParts[4], gBuiltParts[5]);
   }
   scene3dMeshFree(&mesh);
   return ok;

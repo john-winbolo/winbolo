@@ -2949,6 +2949,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_heading",              run_scene3d_entities_heading                },
     { "scene3d_entities_lists",                run_scene3d_entities_lists                  },
     { "scene3d_entities_motion",               run_scene3d_entities_motion                 },
+    { "scene3d_entities_false",                run_scene3d_entities_false                  },
 #ifdef WB_NETDEBUG
     { "netdebug_commanded_vs_executed",          run_netdebug_commanded_vs_executed          },
     { "netdebug_overshoot_under_loss",           run_netdebug_overshoot_under_loss           },

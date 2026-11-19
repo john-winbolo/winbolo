@@ -58,20 +58,43 @@
  *
  *  Motion. Nothing in the lists says that anything happened;
  *  what moves is worked out from the lists changing between
- *  one build and the next, with a memory this module keeps
- *  (one for the process). A tank's tracks run by how far it
- *  moved and turned, its gun recoils when a flash appears at
- *  its muzzle, and a tank that leaves the lists beside an
- *  explosion leaves a burning wreck for a few seconds. A
- *  builder faces the way it last moved, strides by distance,
- *  and hammers once it has stopped. A forest square in view
- *  that turns to open ground drops its trees, and a wall in
- *  view that turns to rubble throws bits. Tanks leave track
- *  marks on grass, swamp and rubble, and explosions scorch
- *  marks, both kept as one mesh (scene3dEntitiesMarks) and
- *  fading out over a minute. Only what was in the lists or
- *  in view leaves any of this: nothing is drawn for what the
- *  player could not see.
+ *  one build and the next, with a memory this module keeps.
+ *  Each thing worked out is held to what nothing else could
+ *  have caused, and where that cannot be had it is left out:
+ *    Tracks   run by how far a listed tank moved and turned.
+ *    Marks    are laid only between two places a tank was
+ *             listed at in builds one after the other, a
+ *             short step apart.
+ *    Flash    a shell that was in no list the build before
+ *             appears just ahead of a tank, going its way.
+ *             A shell passing from behind was never new.
+ *    Wreck    the player's own tank is listed dead with a
+ *             frame of its own (TANK_TRANSPARENT) after
+ *             being listed whole: that is told, not worked
+ *             out. Any other tank leaves a wreck only if it
+ *             leaves the lists from open ground in plain
+ *             sight (its square and the eight round it live,
+ *             in sight, not hidden and not forest, then and
+ *             now) within FX_WRECK_WAIT of an explosion
+ *             that was seen from its start and lies on the
+ *             tank itself. A tank that drives out of sight
+ *             or into trees leaves nothing, and so does one
+ *             that dies where that could have happened.
+ *    Trees    a forest square that has been live and in
+ *    Walls    sight for a moment and still is turns to open
+ *             ground, or a wall so seen to rubble. A square
+ *             that has just come into sight is not watched
+ *             yet: the server puts it right a moment later.
+ *    Builder  faces the way it last moved, strides by
+ *             distance, and is drawn at work for a moment
+ *             after it stops walking.
+ *    Shake    an explosion seen from its start, near the
+ *             player's own listed tank.
+ *  A build more than a quarter of a second after the one
+ *  before, and the first build, compare nothing. Tanks leave
+ *  track marks on grass, swamp and rubble, and explosions
+ *  scorch marks, both kept as one mesh
+ *  (scene3dEntitiesMarks) and fading out over a minute.
  *
  *  Effects. After the three lists come things nothing in
  *  the snapshot names: the flash at a gun that has just

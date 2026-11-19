@@ -168,9 +168,24 @@ static float tankOnGround(const uint8_t *heights, float x, float z,
 #define FX_MARK_LIFE     60.0f /* seconds a mark lasts */
 #define FX_MARK_LIFT     0.014f /* how far over the ground a mark lies */
 #define FX_SCORCH_MAX    48    /* scorch marks kept; the rest are tracks */
-#define FX_WRECK_NEAR    1.3f  /* how close an explosion is to a tank that
-                                  has gone for the tank to have blown up */
+#define FX_WRECK_NEAR    0.55f /* how close an explosion is to a tank that
+                                  has gone for the tank to have blown up:
+                                  on the tank itself */
 #define FX_WRECK_WAIT    0.6f  /* seconds either may come before the other */
+#define FX_BANG_NEW      2     /* an explosion first seen at a later stage
+                                  than this was already burning when it came
+                                  into the lists, and starts nothing */
+#define FX_GAP           0.25f /* a build this long after the one before
+                                  compares nothing with it */
+#define FX_STEP_MAX      0.5f  /* a tank that moved further in one build
+                                  lays no mark across the gap */
+#define FX_LOOK_EVERY    0.4f  /* seconds between looks at the whole map */
+#define FX_LOOKS_SEEN    2     /* looks a square must have been in sight
+                                  for before a change to it is an event */
+#define FX_FLASH_TIME    0.35f /* seconds a muzzle flash may last */
+#define FX_WORK_TIME     1.6f  /* seconds a builder that has stopped is
+                                  drawn at work */
+#define FX_SHELLS        64
 #define FX_WRECK_LIFE    7.0f
 #define FX_FELL_TIME     0.9f  /* seconds a tree takes to fall */
 #define FX_FELL_LIFE     1.7f  /* and until it has sunk away */
@@ -201,7 +216,10 @@ typedef struct FxPuff {
 /* What is remembered of each tank from one build to the next. */
 typedef struct FxTank {
   bool    seen;      /* it was in the last build */
-  bool    flashed;   /* its gun was flashing in the last build */
+  bool    inSight;   /* when it was last listed, it stood where it could
+                        not have gone out of the player's sight by moving */
+  float   firedAt;   /* the clock when a new shell appeared at its muzzle; 0
+                        for never */
   uint8_t flags;
   float   x, y, z, heading;
   float   owed;      /* distance moved that has not made a puff yet */
@@ -241,6 +259,15 @@ static struct {
   bool     effectsOff;
   bool     haveDt;
   bool     built;
+  bool     gap;     /* too long has passed since the last build to compare
+                       this one with it */
+  bool     started; /* there has been a build since the last reset */
+  /* The shells in flight in the last build, to tell a new one. */
+  struct {
+    float   x, z;
+    uint8_t frame;
+  } shell[FX_SHELLS];
+  int      shellCount;
   uint32_t quality;
   float    dt;
   float    clock;
@@ -251,6 +278,7 @@ static struct {
     float x, z;
     float seenAt; /* the clock when it was first seen, 0 for an empty slot */
     bool  smoked;
+    bool  fresh;  /* it was first seen as it went off */
   } bang[FX_BANGS];
   FxSpot   wreck[FX_WRECKS];
   FxSpot   felled[FX_FELLED];
@@ -271,12 +299,13 @@ static struct {
   const OverviewMap *pillMap;
   int      pillAge;
   /* What stood on every square at the last look, to find what has changed:
-     the Scene3dGroundKind, with FX_KIND_LIVE added while it is in view. */
+     the Scene3dGroundKind, with FX_KIND_LIVE added while it is in sight and
+     in FX_KIND_LOOKS how many looks it has been in sight for. */
   uint8_t  kind[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   const OverviewMap *kindMap;
   unsigned kindGeneration;
   bool     haveKinds;
-  int      kindAge;
+  float    kindLookAt; /* the clock at the last look that counted */
   /* Marks on the ground and the mesh made of them. */
   FxMark   mark[FX_MARKS];
   int      markNext;
@@ -295,7 +324,10 @@ static struct {
   float    selfWreckPos[3];
 } gFx;
 
-#define FX_KIND_LIVE 0x80
+#define FX_KIND_LIVE  0x80
+#define FX_KIND_LOOKS 0x30 /* two bits: 0..3 looks */
+#define FX_KIND_LOOK  0x10
+#define FX_KIND_MASK  0x0F
 
 void scene3dEntitiesLeanInMatrix(bool on) { gFx.leanInMatrix = on; }
 
@@ -305,6 +337,7 @@ void scene3dEntitiesSetQuality(uint32_t quality) { gFx.quality = quality; }
 
 void scene3dEntitiesAdvance(float dt) {
   gFx.haveDt = true;
+  gFx.gap = dt > FX_GAP;
   gFx.dt = dt > 0.0f ? (dt < 0.25f ? dt : 0.25f) : 0.0f;
 }
 
@@ -636,7 +669,7 @@ static void fxTankMoved(Scene3dPlacement *p, const OverviewMap *om,
   const uint8_t *colour;
   FxTank *t;
   Scene3dGroundKind kind;
-  float dx, dz, moved, life, rise, forward, turned, ease, pace;
+  float dx, dz, moved, step, life, rise, forward, turned, ease, pace;
   float fx = sinf(p->heading), fz = -cosf(p->heading);
   bool boat = (p->flags & SCENE3D_ENT_ON_BOAT) != 0;
   int made = 0, side;
@@ -646,6 +679,7 @@ static void fxTankMoved(Scene3dPlacement *p, const OverviewMap *om,
   dx = p->pos[0] - t->x;
   dz = p->pos[2] - t->z;
   moved = sqrtf(dx * dx + dz * dz);
+  step = moved;
   turned = remainderf(p->heading - t->heading, TWO_PI_F);
   if (!t->seen || moved > FX_JUMP) {
     moved = 0.0f;
@@ -718,6 +752,11 @@ static void fxTankMoved(Scene3dPlacement *p, const OverviewMap *om,
     t->marking = true;
     t->markX = p->pos[0];
     t->markZ = p->pos[2];
+  } else if (step > FX_STEP_MAX || gFx.gap) {
+    /* It was put here, or nobody was looking while it came: the ground
+       between is not known to have had it on it. */
+    t->markX = p->pos[0];
+    t->markZ = p->pos[2];
   } else {
     float mx = p->pos[0] - t->markX, mz = p->pos[2] - t->markZ;
     if (mx * mx + mz * mz >= FX_MARK_EVERY * FX_MARK_EVERY) {
@@ -779,6 +818,36 @@ static void fxTankMoved(Scene3dPlacement *p, const OverviewMap *om,
   if (t->owed > FX_DUST_EVERY) t->owed = FX_DUST_EVERY;
 }
 
+/* Whether the player can see what stands on a square in this frame. */
+static bool fxInSight(const OverviewMap *om, int mx, int my) {
+  uint8_t flags;
+  if (om == NULL || mx < 0 || mx >= MAP_ARRAY_SIZE || my < 0 ||
+      my >= MAP_ARRAY_SIZE) {
+    return false;
+  }
+  flags = om->flags[mx][my];
+  return (flags & OVERVIEW_F_LIVE) != 0 && (flags & OVERVIEW_F_SIGHT) != 0 &&
+         (flags & OVERVIEW_F_HIDDEN) == 0;
+}
+
+/* Whether a tank at (x, z) that is in the lists now would still be in them
+ * after one more step whichever way it went: its square and the eight round
+ * it are all in sight and none is forest, which hides a tank. A tank that
+ * leaves the lists from such a place did not drive out of sight. */
+static bool fxCannotHide(const OverviewMap *om, float x, float z) {
+  int mx = (int)floorf(x), my = (int)floorf(z), i, j;
+  for (i = -1; i <= 1; i++) {
+    for (j = -1; j <= 1; j++) {
+      if (!fxInSight(om, mx + i, my + j)) return false;
+      if (scene3dGroundKindOfTile(om->tile[mx + i][my + j]) ==
+          SCENE3D_GROUND_FOREST) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /* A tank has blown up: what is left of it burns where it stood. */
 static void fxWreck(FxTank *t, const OverviewMap *om) {
   FxSpot *w;
@@ -817,6 +886,9 @@ static bool fxBang(float x, float y, float z, int stage, bool onWater,
     gFx.bang[slot].z = z;
     gFx.bang[slot].seenAt = gFx.clock;
     gFx.bang[slot].smoked = false;
+    /* One that is part burnt already came into the lists late, and one seen
+       after a gap may have: neither is known to have gone off just now. */
+    gFx.bang[slot].fresh = stage <= FX_BANG_NEW && !gFx.gap && gFx.started;
   }
   i = found >= 0 ? found : slot;
   if (!gFx.bang[i].smoked && stage >= 5 && !onWater) {
@@ -833,12 +905,16 @@ static bool fxBang(float x, float y, float z, int stage, bool onWater,
   } else {
     fxScorchMark(heights, om, x, z);
   }
-  /* A tank that left the lists a moment ago beside this blew up. */
+  if (!gFx.bang[slot].fresh) return true;
+  /* A tank that left the lists a moment ago with this on top of it, from
+     where it could not have gone out of sight and where the player can
+     still see, blew up. */
   for (i = 0; i < MAX_TANKS; i++) {
     FxTank *t = &gFx.tank[i];
     float dx = t->x - x, dz = t->z - z;
     if (t->goneAt > 0.0f && gFx.clock - t->goneAt <= FX_WRECK_WAIT &&
-        dx * dx + dz * dz <= FX_WRECK_NEAR * FX_WRECK_NEAR) {
+        dx * dx + dz * dz <= FX_WRECK_NEAR * FX_WRECK_NEAR && t->inSight &&
+        fxCannotHide(om, t->x, t->z)) {
       fxWreck(t, om);
     }
   }
@@ -922,44 +998,66 @@ static void fxBreakWall(int mx, int my, const uint8_t *heights, bool whole) {
 }
 
 /* Compares what stands on each square with the last look and starts what a
- * change in view sets off. A square counts only if it was in view before and
- * still is: what changed while nobody was looking is simply different now. */
+ * change in sight sets off. A square counts only if it has been in sight for
+ * FX_LOOKS_SEEN looks and still is. One that has just come into sight is
+ * often changed a moment later, as the server sends what happened there
+ * while nobody was looking: that is the memory being put right, not anything
+ * happening. So is a great many squares changing at once. */
 static void fxWatchGround(const OverviewMap *om, const uint8_t *heights) {
-  int x, y, events = 0;
-  bool first = !gFx.haveKinds || om != gFx.kindMap;
+  struct {
+    uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls */
+  } event[13];
+  int x, y, events = 0, i;
+  bool first = !gFx.haveKinds || om != gFx.kindMap || gFx.gap;
+  bool counted = first || gFx.clock - gFx.kindLookAt >= FX_LOOK_EVERY;
 
-  gFx.kindAge++;
-  if (!first && om->generation == gFx.kindGeneration && gFx.kindAge < 45) {
-    return;
-  }
+  if (!counted && om->generation == gFx.kindGeneration) return;
   gFx.kindMap = om;
   gFx.kindGeneration = om->generation;
-  gFx.kindAge = 0;
+  if (counted) gFx.kindLookAt = gFx.clock;
   gFx.haveKinds = true;
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-      uint8_t was = gFx.kind[x][y];
+      uint8_t before = gFx.kind[x][y];
+      uint8_t was = (uint8_t)(before & FX_KIND_MASK);
       uint8_t kind = (uint8_t)scene3dGroundKindOfTile(om->tile[x][y]);
-      bool live = !scene3dGroundIsRemembered(om->flags[x][y]) &&
-                  kind != SCENE3D_GROUND_UNSEEN;
-      uint8_t now = (uint8_t)(kind | (live ? FX_KIND_LIVE : 0));
-      if (now == was) continue;
-      gFx.kind[x][y] = now;
-      if (first || !live || !(was & FX_KIND_LIVE) || events >= 12) continue;
-      was &= (uint8_t)~FX_KIND_LIVE;
-      if (was == SCENE3D_GROUND_FOREST && kind != SCENE3D_GROUND_FOREST) {
-        fxFellTrees(x, y, heights);
-        events++;
+      bool live = kind != SCENE3D_GROUND_UNSEEN && fxInSight(om, x, y);
+      int looks = (before & FX_KIND_LOOKS) / FX_KIND_LOOK;
+      bool watched = !first && (before & FX_KIND_LIVE) != 0 &&
+                     looks >= FX_LOOKS_SEEN;
+
+      if (!live || first || !(before & FX_KIND_LIVE)) {
+        looks = 0;
+      } else if (counted && looks < 3) {
+        looks++;
+      }
+      gFx.kind[x][y] = (uint8_t)(kind | (live ? FX_KIND_LIVE : 0) |
+                                 (looks * FX_KIND_LOOK));
+      if (kind == was || !live || !watched) continue;
+      i = events < 13 ? events : 12;
+      event[i].x = (uint8_t)x;
+      event[i].y = (uint8_t)y;
+      if (was == SCENE3D_GROUND_FOREST) {
+        event[i].what = 1;
       } else if (was == SCENE3D_GROUND_BUILDING &&
                  (kind == SCENE3D_GROUND_HALF_BUILDING ||
                   kind == SCENE3D_GROUND_RUBBLE)) {
-        fxBreakWall(x, y, heights, true);
-        events++;
+        event[i].what = 2;
       } else if (was == SCENE3D_GROUND_HALF_BUILDING &&
                  kind == SCENE3D_GROUND_RUBBLE) {
-        fxBreakWall(x, y, heights, false);
-        events++;
+        event[i].what = 3;
+      } else {
+        continue;
       }
+      events++;
+    }
+  }
+  if (events > 12) return;
+  for (i = 0; i < events; i++) {
+    if (event[i].what == 1) {
+      fxFellTrees(event[i].x, event[i].y, heights);
+    } else {
+      fxBreakWall(event[i].x, event[i].y, heights, event[i].what == 2);
     }
   }
 }
@@ -1019,12 +1117,16 @@ static void fxBuilder(Scene3dPlacement *p, float dt) {
   if (chute) {
     p->roll = 0.16f * sinf(gFx.clock * 2.3f + (float)best);
     p->pitch = 0.09f * sinf(gFx.clock * 1.7f + 1.0f + (float)best);
-  } else if (gFx.builder[best].still > 0.35f) {
-    /* Stopped: it is at its work. */
+  } else if (gFx.builder[best].still > 0.12f &&
+             gFx.builder[best].still <= FX_WORK_TIME &&
+             gFx.builder[best].walked > 0.0f) {
+    /* It walked here and has just stopped: it is at its work, which takes
+       under a second. One that goes on standing is waiting for its tank,
+       and one that has not been seen to walk anywhere was found standing. */
     p->param = (uint8_t)(fmodf(gFx.clock * 2.6f, 1.0f) < 0.5f
                              ? SCENE3D_BUILDER_WORK_A
                              : SCENE3D_BUILDER_WORK_B);
-  } else if (gFx.builder[best].still > 0.12f) {
+  } else if (gFx.builder[best].still > 0.06f) {
     p->param = SCENE3D_BUILDER_STAND;
   } else {
     /* A stride is two steps. */
@@ -1062,9 +1164,16 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
     float pos[3], heading, pitch;
     int   flash; /* stage, or -1 for none */
     int   slot;  /* its placement in `out`, or -1 */
+    bool  fired; /* a new shell is at its muzzle */
     uint8_t player;
   } gun[MAX_TANKS];
   bool present[MAX_TANKS];
+  /* The shells in flight in this build, for the next to compare with. */
+  struct {
+    float   x, z;
+    uint8_t frame;
+  } shell[FX_SHELLS];
+  int shells = 0;
   Scene3dPlacement spare;
   bool effects = !gFx.effectsOff;
   float dt = gFx.haveDt ? gFx.dt : FX_DEFAULT_DT;
@@ -1072,6 +1181,9 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
   int count = 0;
   int i;
 
+  if (!gFx.haveDt) gFx.gap = false;
+  /* The first build has nothing before it to compare with. */
+  if (!gFx.started) gFx.gap = true;
   gFx.haveDt = false;
   gFx.built = true;
   if (effects) gFx.clock += dt;
@@ -1087,7 +1199,21 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       uint8_t flags = 0;
       float x, z;
 
-      if (!scene3dEntityTankFrame(t->frame, NULL, &flags)) continue;
+      if (!scene3dEntityTankFrame(t->frame, NULL, &flags)) {
+        /* The player's own tank is listed while it is dead, with a frame
+           that draws nothing: that it was whole in the last build and is
+           this now is the one death the lists do tell. */
+        FxTank *own = t->playerNum < MAX_TANKS ? &gFx.tank[t->playerNum] : NULL;
+        if (effects && own != NULL && t->frame == TANK_TRANSPARENT &&
+            own->seen && (own->flags & SCENE3D_ENT_SELF) && !gFx.gap) {
+          fxWreck(own, om);
+        }
+        if (own != NULL) {
+          own->seen = false;
+          own->goneAt = 0.0f;
+        }
+        continue;
+      }
       x = (float)t->mx + ((float)t->wx + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
       z = (float)t->my + ((float)t->wy + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
       if (kindAt(om, x, z) == SCENE3D_GROUND_FOREST) {
@@ -1130,7 +1256,10 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       }
       if (effects) {
         fxTankMoved(p, om, heights, dt);
-        if (p->playerNum < MAX_TANKS) present[p->playerNum] = true;
+        if (p->playerNum < MAX_TANKS) {
+          present[p->playerNum] = true;
+          gFx.tank[p->playerNum].inSight = fxCannotHide(om, x, z);
+        }
       }
       memcpy(gun[guns].pos, p->pos, sizeof(gun[guns].pos));
       if (flags & SCENE3D_ENT_ON_BOAT) {
@@ -1139,21 +1268,28 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       gun[guns].heading = p->heading;
       gun[guns].pitch = p->pitch;
       gun[guns].flash = -1;
+      gun[guns].fired = false;
       gun[guns].player = p->playerNum;
       guns++;
     }
   }
-  /* A tank that was in the last build and is not in this one has gone: out
-     of sight, or blown up if there is an explosion where it was. */
+  /* A tank that was in the last build and is not in this one has gone. Most
+     that go have driven out of sight, into trees or out of the ground the
+     player is shown, and those leave nothing. One that went from open ground
+     in plain sight, which is still in plain sight, with an explosion that
+     has just gone off on top of it, blew up. A tank that dies any other way
+     leaves no wreck, which is better than a wreck where no tank died. */
   for (i = 0; effects && i < MAX_TANKS; i++) {
     FxTank *t = &gFx.tank[i];
     int k;
     if (present[i] || !t->seen) continue;
     t->seen = false;
+    t->goneAt = 0.0f;
+    if (gFx.gap || !t->inSight || !fxCannotHide(om, t->x, t->z)) continue;
     t->goneAt = gFx.clock;
     for (k = 0; k < FX_BANGS; k++) {
       float dx = gFx.bang[k].x - t->x, dz = gFx.bang[k].z - t->z;
-      if (gFx.bang[k].seenAt > 0.0f &&
+      if (gFx.bang[k].seenAt > 0.0f && gFx.bang[k].fresh &&
           gFx.clock - gFx.bang[k].seenAt <= FX_WRECK_WAIT &&
           dx * dx + dz * dz <= FX_WRECK_NEAR * FX_WRECK_NEAR) {
         fxWreck(t, om);
@@ -1201,6 +1337,7 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       Scene3dPlacement *p;
       float x = (float)q->mx + (float)q->wx / WORLD_PER_SQUARE;
       float z = (float)q->my + (float)q->wy / WORLD_PER_SQUARE;
+      bool isNew;
 
       if (q->frame >= SHELL_DIR0 && q->frame <= SHELL_DIR15) {
         p = nextSlot(out, maxOut, count, &spare);
@@ -1208,8 +1345,29 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
         p->kind = SCENE3D_MODEL_SHELL;
         p->heading = (float)(q->frame - SHELL_DIR0) * (TWO_PI_F / 16.0f);
         p->pos[1] = scene3dGroundHeightAt(heights, x, z) + SCENE3D_SHELL_HEIGHT;
-        /* A shell just ahead of a tank and going the way it faces was fired
-           by it a moment ago. */
+        /* Whether it is new: no shell of the last build lies a step behind
+           it on its own line. */
+        {
+          float sx = sinf(p->heading), sz = -cosf(p->heading);
+          isNew = !gFx.gap;
+          for (i = 0; i < gFx.shellCount && isNew; i++) {
+            float bx = x - gFx.shell[i].x, bz = z - gFx.shell[i].z;
+            float along = bx * sx + bz * sz;
+            if (gFx.shell[i].frame == q->frame && along > -0.1f &&
+                along < 1.5f && fabsf(bx * sz - bz * sx) < 0.2f) {
+              isNew = false;
+            }
+          }
+          if (shells < FX_SHELLS) {
+            shell[shells].x = x;
+            shell[shells].z = z;
+            shell[shells].frame = q->frame;
+            shells++;
+          }
+        }
+        /* A shell just ahead of a tank and going the way it faces is that
+           tank's while it is new, and for a moment after. A shell that
+           passes a tank from behind was never new there. */
         for (i = 0; i < guns; i++) {
           float fx = sinf(gun[i].heading), fz = -cosf(gun[i].heading);
           float dx = x - gun[i].pos[0], dz = z - gun[i].pos[2];
@@ -1227,6 +1385,7 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
             stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
           }
           if (gun[i].flash < 0 || stage < gun[i].flash) gun[i].flash = stage;
+          if (isNew) gun[i].fired = true;
         }
       } else if (q->frame >= SHELL_EXPLOSION8 && q->frame <= SHELL_EXPLOSION1) {
         int stage = SHELL_EXPLOSION1 - q->frame;
@@ -1256,6 +1415,11 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
     }
   }
 
+  if (effects) {
+    memcpy(gFx.shell, shell, sizeof(gFx.shell[0]) * (size_t)shells);
+    gFx.shellCount = shells;
+    gFx.started = true;
+  }
   if (!effects) return count;
 
   for (i = 0; i < guns; i++) {
@@ -1263,15 +1427,23 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
     float reach = FX_MUZZLE_AHEAD;
     FxTank *t = gun[i].player < MAX_TANKS ? &gFx.tank[gun[i].player] : NULL;
     if (t != NULL) {
-      /* The gun runs back as the flash appears and out again after. */
-      if (gun[i].flash >= 0 && !t->flashed) t->recoil = 1.0f;
-      t->flashed = gun[i].flash >= 0;
+      /* The gun runs back as it fires and out again after. */
+      if (gun[i].fired) {
+        if (t->firedAt <= 0.0f || gFx.clock - t->firedAt > FX_FLASH_TIME) {
+          t->recoil = 1.0f;
+        }
+        t->firedAt = gFx.clock;
+      }
+      if (t->firedAt <= 0.0f || gFx.clock - t->firedAt > FX_FLASH_TIME) {
+        gun[i].flash = -1;
+      }
       if (gun[i].slot >= 0) {
         out[gun[i].slot].anim[SCENE3D_ANIM_RECOIL] = t->recoil * t->recoil;
       }
       t->recoil -= dt / FX_RECOIL_TIME;
       if (t->recoil < 0.0f) t->recoil = 0.0f;
     }
+    if (t == NULL) gun[i].flash = -1;
     if (gun[i].flash < 0) continue;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_MUZZLE_FLASH,
                 gun[i].flash, kScene3dColourPlain);
