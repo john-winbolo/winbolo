@@ -1706,6 +1706,10 @@ static bool        s_view3dOpened      = false;
 static bool        s_view3dKeyWasDown  = false;
 /* Whether a picture of this game has been drawn. */
 static bool        s_view3dGameDrawn   = false;
+/* Whether the classic scroll was last told to stand still, and whether a
+   game was running at the last frame. */
+static bool        s_view3dScrollHeld  = false;
+static bool        s_view3dWasRunning  = false;
 
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
  * never is. */
@@ -1752,6 +1756,7 @@ static void view3dGameOver(void) {
     s_view3dApplied = false;
     s_view3dOpened  = false;
     s_view3dGameDrawn = false;
+    s_view3dWasRunning = false;
 }
 
 /* The game's picture is drawn before the frame's overlay, and the overlay is
@@ -1923,6 +1928,22 @@ static void view3dFrame(ClientSim *cs) {
     }
     s_view3dKeyWasDown = keyDown;
 
+    /* The manual hold kept for when the 3D view is left belongs to the game
+       it was kept in. A game that ends in the 3D view, and one that starts
+       with the scroll still standing from the game before, drops it, so the
+       next leaving of the 3D view does not bring back a hold from an earlier
+       game. */
+    if (running != s_view3dWasRunning) {
+        if (s_view3dScrollHeld && cs != nullptr) {
+            clientMutexWaitFor();
+            clientSimSetScrollSuspended(cs, false);
+            clientSimSetAutoScrollOverride(cs, FALSE);
+            clientMutexRelease();
+            s_view3dScrollHeld = false;
+        }
+        s_view3dWasRunning = running;
+    }
+
     bool asked = running && gameFrontView3d && view3dOffered();
     const char *why = nullptr;
     bool unavailable = false;
@@ -1974,6 +1995,7 @@ static void view3dFrame(ClientSim *cs) {
         clientMutexWaitFor();
         clientSimSetScrollSuspended(cs, want);
         clientMutexRelease();
+        s_view3dScrollHeld = want;
     }
     if (want) view3dPlaceWindow(cs);
 
