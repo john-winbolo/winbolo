@@ -882,6 +882,18 @@ int run_scene3d_entities_motion(void) {
         tanks.pos[0].mx = 30;
         scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, NULL, om, heights);
         UT_ASSERT(out[0].param == 0 && out[0].pitch > 0.05f);
+        {
+            /* The matrix that places it without its motion is the other
+             * with the motion taken out. */
+            float with[16], without[16], taken[SCENE3D_ANIM_COUNT];
+            out[0].anim[SCENE3D_ANIM_RECOIL] = 0.5f;
+            scene3dEntityModelMatrixIn(a, &out[0], with);
+            scene3dEntityPlaceMatrixIn(a, &out[0], without);
+            UT_ASSERT(with[11] == 0.5f && without[11] == 0.0f);
+            UT_ASSERT(without[15] == 1.0f);
+            scene3dMatTakeAnim(with, taken);
+            UT_ASSERT(memcmp(with, without, sizeof(with)) == 0);
+        }
         scene3dEntitiesBuildIn(b, out, 128, &tanks, NULL, NULL, om, heights);
         UT_ASSERT(out[0].param != 0);
         /* A state given its view's record of the ground stands its tanks on

@@ -261,6 +261,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            const OverviewMap *om, const uint8_t *heights);
 void scene3dEntityModelMatrixIn(const Scene3dEntityState *state,
                                 const Scene3dPlacement *p, float out[16]);
+/* The same matrix with nothing in its bottom row: the placement's motion is
+ * left in p->anim for the caller to hand the drawer in Scene3dGpuDraw.anim
+ * with SCENE3D_DRAW_ANIM, which is the way that does not depend on what kind
+ * of matrix places the model. */
+void scene3dEntityPlaceMatrixIn(const Scene3dEntityState *state,
+                                const Scene3dPlacement *p, float out[16]);
 void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);

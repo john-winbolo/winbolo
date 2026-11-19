@@ -158,7 +158,7 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_DUST_EVERY    0.16f /* squares a tank moves for each puff of dust */
 #define FX_DUST_LIFE     0.85f /* seconds */
 #define FX_WAKE_LIFE     1.20f
-#define FX_HANG_LIFE     1.70f /* smoke left by an explosion */
+#define FX_HANG_LIFE     1.15f /* smoke left by an explosion */
 #define FX_JUMP          3.0f  /* a tank that moved further was put there */
 #define FX_SMOKE_ARMOUR  5     /* a pillbox with this much or less smokes */
 #define FX_FIRE_ARMOUR   3     /* and with this much or less burns */
@@ -206,7 +206,7 @@ static const uint8_t kDust[4] = { 176, 156, 118, 255 };
 static const uint8_t kMud[4] = { 96, 90, 62, 255 };
 static const uint8_t kGrit[4] = { 146, 136, 124, 255 };
 static const uint8_t kWake[4] = { 232, 240, 246, 255 };
-static const uint8_t kHangSmoke[4] = { 76, 72, 70, 255 };
+static const uint8_t kHangSmoke[4] = { 148, 142, 136, 255 };
 static const uint8_t kPillSmoke[4] = { 104, 100, 98, 255 };
 static const uint8_t kPillSmokeDead[4] = { 44, 42, 42, 255 };
 static const uint8_t kBrick[4] = { 150, 96, 74, 255 };
@@ -405,6 +405,15 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
 
 void scene3dEntityModelMatrixIn(const Scene3dEntityState *state,
                                 const Scene3dPlacement *p, float out[16]) {
+  scene3dEntityPlaceMatrixIn(state, p, out);
+  if (p->anim[0] != 0.0f || p->anim[1] != 0.0f || p->anim[2] != 0.0f ||
+      p->anim[3] != 0.0f) {
+    scene3dMatSetAnim(out, p->anim);
+  }
+}
+
+void scene3dEntityPlaceMatrixIn(const Scene3dEntityState *state,
+                                const Scene3dPlacement *p, float out[16]) {
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
   float lean[16];
   bool tank = p->kind == SCENE3D_MODEL_TANK;
@@ -415,10 +424,6 @@ void scene3dEntityModelMatrixIn(const Scene3dEntityState *state,
   if ((es->leanInMatrix || !tank) && (p->pitch != 0.0f || p->roll != 0.0f)) {
     scene3dModelLeanMatrix(lean, p->pitch, p->roll);
     scene3dMatMul(out, out, lean);
-  }
-  if (p->anim[0] != 0.0f || p->anim[1] != 0.0f || p->anim[2] != 0.0f ||
-      p->anim[3] != 0.0f) {
-    scene3dMatSetAnim(out, p->anim);
   }
 }
 
@@ -992,9 +997,13 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   i = found >= 0 ? found : slot;
   if (!es->bang[i].smoked && stage >= 5 && !onWater) {
     es->bang[i].smoked = true;
-    fxAddPuff(es, x, y + 0.10f, z, 0.42f, 0.16f, FX_HANG_LIFE, kHangSmoke);
-    fxAddPuff(es, x + 0.08f, y + 0.22f, z - 0.05f, 0.52f, 0.16f, FX_HANG_LIFE,
-              kHangSmoke);
+    /* Two small pale wisps that climb away and thin out. */
+    FxPuff *wisp = fxAddPuff(es, x, y + 0.10f, z, 0.75f, 0.16f, FX_HANG_LIFE,
+                             kHangSmoke);
+    wisp->scale = 0.62f;
+    wisp = fxAddPuff(es, x + 0.08f, y + 0.22f, z - 0.05f, 0.90f, 0.16f,
+                     FX_HANG_LIFE, kHangSmoke);
+    wisp->scale = 0.50f;
   }
   if (found >= 0) return false;
 
