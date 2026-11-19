@@ -1743,6 +1743,10 @@ bool         clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY);
  * BYTE version; the map overview's follow camera glides on this where the
  * whole-square read would step a square at a time. */
 bool         clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY);
+/* The local player's builder while it is out of the tank, on foot or under
+   its parachute, in map squares and fractions of one. False, with nothing
+   written, while it is in the tank or there is none. */
+bool         clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY);
 
 /* Where inside its square the local tank is standing, in world units across
  * the square - the fraction the F version returns, as the whole number it is

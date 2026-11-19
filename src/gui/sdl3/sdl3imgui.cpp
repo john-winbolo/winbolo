@@ -1897,13 +1897,207 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
     }
 }
 
+/* How far inside the scene's edge an arrow sits, the most arrows drawn at
+ * once, and how far away a pillbox or base may be and still get one, in
+ * squares. */
+#define VIEW3D_ARROW_INSET  34.0f
+#define VIEW3D_ARROW_MOST   10
+#define VIEW3D_ARROW_RANGE  90.0f
+
+/* Where this frame's arrows are, so the next can tell it is beside one. */
+static ImVec2 s_view3dArrowAt[VIEW3D_ARROW_MOST + MAX_TANKS + 1];
+static int    s_view3dArrowCount = 0;
+
+/* An arrow at the scene's edge towards a point of the map that is out of the
+ * picture, with a few letters beside it. Nothing is drawn for a point in the
+ * picture. */
+static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
+                            float ry, float rw, float rh, const float clear[4],
+                            float mapX, float mapY, ImU32 colour,
+                            const char *text) {
+    float sx = 0.0f, sy = 0.0f;
+    if (scene3dViewProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
+        sy >= 0.0f && sx <= rw && sy <= rh) {
+        return;
+    }
+    float dx = 0.0f, dy = 0.0f;
+    if (!scene3dViewDirection(view, mapX, mapY, &dx, &dy)) return;
+    /* From the middle of the scene along (dx, dy) to the edge of the part
+       the HUD panels leave clear, a little inside it. */
+    float cx = rw * 0.5f, cy = rh * 0.5f;
+    float toX = dx > 0.0f ? clear[2] - VIEW3D_ARROW_INSET - cx
+                          : cx - clear[0] - VIEW3D_ARROW_INSET;
+    float toY = dy > 0.0f ? clear[3] - VIEW3D_ARROW_INSET - cy
+                          : cy - clear[1] - VIEW3D_ARROW_INSET;
+    if (toX < 8.0f || toY < 8.0f) return;
+    float tx = SDL_fabsf(dx) > 1.0e-4f ? toX / SDL_fabsf(dx) : 1.0e9f;
+    float ty = SDL_fabsf(dy) > 1.0e-4f ? toY / SDL_fabsf(dy) : 1.0e9f;
+    float t  = tx < ty ? tx : ty;
+    ImVec2 at(rx + cx + dx * t, ry + cy + dy * t);
+    const float len = 13.0f, half = 8.0f;
+    ImVec2 tip(at.x + dx * len, at.y + dy * len);
+    ImVec2 a(at.x - dy * half, at.y + dx * half);
+    ImVec2 b(at.x + dy * half, at.y - dx * half);
+    dl->AddTriangleFilled(tip, a, b, colour);
+    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+    /* The words are left off an arrow that sits beside one drawn already
+       this frame, where they would lie over each other. */
+    bool crowded = false;
+    for (int i = 0; i < s_view3dArrowCount; i++) {
+        if (SDL_fabsf(s_view3dArrowAt[i].x - at.x) < 64.0f &&
+            SDL_fabsf(s_view3dArrowAt[i].y - at.y) < 18.0f) {
+            crowded = true;
+            break;
+        }
+    }
+    if (s_view3dArrowCount < VIEW3D_ARROW_MOST + MAX_TANKS + 1) {
+        s_view3dArrowAt[s_view3dArrowCount++] = at;
+    }
+    if (!crowded && text != nullptr && text[0] != '\0') {
+        view3dText(dl, at.x - dx * 16.0f, at.y - dy * 14.0f,
+                   IM_COL32(255, 255, 255, 255), text);
+    }
+}
+
+/* The marks over the 3D scene: the armour bar over the player's own tank,
+ * the arrows at the edge and the marker over the builder. Each has a setting.
+ * A client is told the armour of its own tank only, so no other tank gets a
+ * bar; and the allied tanks it gets arrows to are the ones the server is
+ * showing it, which the view drew. */
+static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
+                      float rx, float ry, float rw, float rh,
+                      const float clear[4]) {
+    struct Item { float x, y, d2; BYTE number; bool base; };
+    Item  items[MAX_TANKS * 2 + 4];
+    int   itemCount = 0;
+    BYTE  armour = 0, armourFull = 0;
+    bool  alive = false, builderOut = false;
+    float builderX = 0.0f, builderY = 0.0f, selfX = 0.0f, selfY = 0.0f;
+    s_view3dArrowCount = 0;
+    if (cs == nullptr || view == nullptr) return;
+    if (!gameFrontView3dHudArmour && !gameFrontView3dHudArrows &&
+        !gameFrontView3dHudBuilder) {
+        return;
+    }
+
+    clientMutexWaitFor();
+    alive = clientSimIsMyTankAlive(cs);
+    if (alive) {
+        BYTE shells = 0, mines = 0, trees = 0;
+        clientSimGetTankStats(cs, &shells, &mines, &armour, &trees);
+        clientSimGetTankFullStats(cs, &shells, &mines, &armourFull, &trees);
+        clientSimGetMyTankMapPosF(cs, &selfX, &selfY);
+        builderOut = clientSimGetMyLgmMapPosF(cs, &builderX, &builderY);
+    }
+    if (alive && gameFrontView3dHudArrows) {
+        BYTE me = clientSimGetMyPlayerNum(cs);
+        for (int pass = 0; pass < 2; pass++) {
+            BYTE count = pass == 0 ? clientSimGetPillCount(cs)
+                                   : clientSimGetBaseCount(cs);
+            for (BYTE i = 1; i <= count; i++) {
+                BYTE x = 0, y = 0, owner = NEUTRAL, pillArmour = 0;
+                bool inTank = false;
+                bool have = pass == 0
+                    ? clientSimGetPill(cs, i, &x, &y, &owner, &pillArmour, &inTank)
+                    : clientSimGetBase(cs, i, &x, &y, &owner);
+                if (!have || inTank || owner == NEUTRAL ||
+                    (owner != me && !clientSimIsPlayerAlly(cs, owner, me))) {
+                    continue;
+                }
+                if (itemCount >= (int)(sizeof(items) / sizeof(items[0]))) break;
+                Item *it = &items[itemCount++];
+                it->x = (float)x + 0.5f;
+                it->y = (float)y + 0.5f;
+                it->d2 = (it->x - selfX) * (it->x - selfX) +
+                         (it->y - selfY) * (it->y - selfY);
+                it->number = (BYTE)(i - 1);
+                it->base = pass == 1;
+            }
+        }
+    }
+    clientMutexRelease();
+
+    int tankCount = scene3dViewTankCount(view);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+
+    if (gameFrontView3dHudArrows) {
+        int drawn = 0;
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_ALLY || t->inView) continue;
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, t->mapX, t->mapY,
+                            IM_COL32(110, 230, 120, 240), t->name);
+            drawn++;
+        }
+        /* The player's pillboxes and bases, and allies', nearest first. */
+        for (int n = 0; n < itemCount && drawn < VIEW3D_ARROW_MOST; n++) {
+            int best = -1;
+            for (int i = 0; i < itemCount; i++) {
+                if (items[i].d2 >= 0.0f && (best < 0 || items[i].d2 < items[best].d2)) {
+                    best = i;
+                }
+            }
+            if (best < 0 ||
+                items[best].d2 > VIEW3D_ARROW_RANGE * VIEW3D_ARROW_RANGE) {
+                break;
+            }
+            char text[12];
+            SDL_snprintf(text, sizeof(text), "%s %d",
+                         items[best].base ? "Base" : "Pill", (int)items[best].number);
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, items[best].x, items[best].y,
+                            items[best].base ? IM_COL32(250, 220, 90, 240)
+                                             : IM_COL32(240, 140, 70, 240),
+                            text);
+            items[best].d2 = -1.0f;
+            drawn++;
+        }
+    }
+
+    if (gameFrontView3dHudArmour && alive && armourFull > 0) {
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+            float frac = (float)armour / (float)armourFull;
+            if (frac > 1.0f) frac = 1.0f;
+            const float w = 46.0f, h = 6.0f;
+            ImVec2 p0(SDL_floorf(rx + t->x - w * 0.5f), SDL_floorf(ry + t->y + 9.0f));
+            ImVec2 p1(p0.x + w, p0.y + h);
+            ImU32 fill = frac > 0.5f  ? IM_COL32(90, 220, 100, 255)
+                       : frac > 0.25f ? IM_COL32(240, 200, 70, 255)
+                                      : IM_COL32(235, 80, 70, 255);
+            dl->AddRectFilled(ImVec2(p0.x - 1.0f, p0.y - 1.0f),
+                              ImVec2(p1.x + 1.0f, p1.y + 1.0f),
+                              IM_COL32(0, 0, 0, 200), 2.0f);
+            dl->AddRectFilled(p0, ImVec2(p0.x + w * frac, p1.y), fill, 1.0f);
+            break;
+        }
+    }
+
+    if (gameFrontView3dHudBuilder && builderOut) {
+        float sx = 0.0f, sy = 0.0f;
+        if (scene3dViewProject(view, builderX, builderY, 0.75f, &sx, &sy) &&
+            sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh) {
+            /* A pointer that bobs over the builder's head. */
+            float bob = 3.0f * SDL_sinf((float)SDL_GetTicks() * 0.006f);
+            ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
+            ImVec2 a(tip.x - 7.0f, tip.y - 12.0f), b(tip.x + 7.0f, tip.y - 12.0f);
+            dl->AddTriangleFilled(tip, a, b, IM_COL32(255, 236, 120, 255));
+            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+        } else if (gameFrontView3dHudArrows) {
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, builderX, builderY,
+                            IM_COL32(255, 236, 120, 240), "Builder");
+        }
+    }
+}
+
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
  * scene was drawn at (rx, ry), rw x rh. The radar's top left corner goes at
  * (radarLeft, radarTop). */
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
-                        float rh, float radarLeft, float radarTop) {
+                        float rh, float radarLeft, float radarTop,
+                        const float clear[4]) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
@@ -1964,6 +2158,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         }
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
+    view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
     if (gameFrontView3dSlide < 0.9f) {
         view3dRadar(dl, view, radarLeft, radarTop);
     }
@@ -3287,8 +3482,18 @@ static void renderOverviewInWindow(ClientSim *cs) {
             float radarTop = haveHud
                 ? ry + hud.buildY + hud.buildH + 10.0f
                 : ry + rh - 2.0f * VIEW3D_RADAR_HALF - 10.0f;
+            /* The part of the scene no panel covers, as left, top, right
+               and bottom from the scene's corner: the build strip is on the
+               left, the status column on the right and the newswire along
+               the bottom. */
+            float clear[4] = { 0.0f, 0.0f, rw, rh };
+            if (haveHud) {
+                if (hud.buildW > 0.0f) clear[0] = hud.buildX + hud.buildW;
+                if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
+                if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
+            }
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, rx + 10.0f,
-                        radarTop);
+                        radarTop, clear);
             ImGui::End();
             return;
         }

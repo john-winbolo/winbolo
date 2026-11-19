@@ -438,6 +438,9 @@ bool  gameFrontView3d = FALSE;
 float gameFrontView3dSlide = 0.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
 bool  gameFrontView3dTiles = FALSE;
+bool  gameFrontView3dHudArmour = TRUE;
+bool  gameFrontView3dHudArrows = TRUE;
+bool  gameFrontView3dHudBuilder = TRUE;
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -2472,6 +2475,13 @@ bool gameFrontSetDlgState(openingStates newState) {
             if (autoStart != NULL && autoStart[0] != '\0') {
               gameFrontBotSetupData.count              = 2;
               gameFrontBotSetupData.bots[1].teamNumber = 2;
+              /* WINBOLO_DEBUG_ALLY=1 puts both on the player's team, so
+               * the pictures have allies in them. */
+              const char *ally = SDL_getenv("WINBOLO_DEBUG_ALLY");
+              if (ally != NULL && SDL_strcmp(ally, "1") == 0) {
+                gameFrontBotSetupData.bots[0].teamNumber = 1;
+                gameFrontBotSetupData.bots[1].teamNumber = 1;
+              }
             }
           }
         }
@@ -5428,6 +5438,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudArmour = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Edge Arrows", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudArrows = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Builder Marker", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -6027,6 +6043,12 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",
                  TRUEFALSE_TO_STR(gameFrontView3dTiles));
+  prefsSetString("WINDOW", "3D View Armour Bar",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudArmour));
+  prefsSetString("WINDOW", "3D View Edge Arrows",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudArrows));
+  prefsSetString("WINDOW", "3D View Builder Marker",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);

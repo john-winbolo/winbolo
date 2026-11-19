@@ -81,6 +81,27 @@ typedef struct Scene3dViewBlip {
   bool    self;
 } Scene3dViewBlip;
 
+/* A tank in the last picture, for a host that draws its own marks over or
+ * towards it: an armour bar, an arrow at the picture's edge. (x, y) is the
+ * point over the tank a name is centred on, in pixels from the picture's top
+ * left; it is meaningful only while inFront is set, and inView says it also
+ * lies inside the picture. */
+typedef struct Scene3dViewTank {
+  float   mapX, mapY;  /* the tank's centre, in map squares */
+  float   x, y;
+  bool    inFront;
+  bool    inView;
+  uint8_t relation;    /* SCENE3D_VIEW_TANK_* */
+  uint8_t playerNum;
+  uint8_t rgba[4];
+  char    name[SCENE3D_VIEW_LABEL_TEXT];
+} Scene3dViewTank;
+
+#define SCENE3D_VIEW_TANK_OTHER 0
+#define SCENE3D_VIEW_TANK_SELF  1
+#define SCENE3D_VIEW_TANK_ALLY  2
+#define SCENE3D_VIEW_TANK_ENEMY 3
+
 /* How far from the focus the radar reaches, in squares: the half width of
  * the block of squares a client is sent round its tank. */
 #define SCENE3D_VIEW_RADAR_RANGE 14.5f
@@ -199,6 +220,24 @@ bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
 /* What the last render left for the host to draw as text. */
 int                     scene3dViewLabelCount(const Scene3dView *v);
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
+
+/* Every tank the last render drew. */
+int                    scene3dViewTankCount(const Scene3dView *v);
+const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
+
+/* Where the point `lift` squares above the ground at (mapX, mapY) is in the
+ * last picture, in pixels from its top left. False for a point behind the
+ * camera; one in front but outside the picture returns true with coordinates
+ * outside it. */
+bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
+                        float lift, float *sx, float *sy);
+
+/* The way from the middle of the last picture towards a point of the map
+ * that may be outside it or behind the camera, as a unit vector in the
+ * picture (x right, y down): what an arrow at the picture's edge points
+ * along. False when the point is where the camera looks. */
+bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
+                          float *dx, float *dy);
 
 /* The tanks within SCENE3D_VIEW_RADAR_RANGE of the focus at the last
  * render. */

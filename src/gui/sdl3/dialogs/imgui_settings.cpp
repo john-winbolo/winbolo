@@ -1100,6 +1100,24 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             }
             imguiHelpTooltip("Off, the 3D ground is painted. On, each square "
                              "wears the tile the classic view draws.");
+            bool armour = (bool)gameFrontView3dHudArmour;
+            if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
+                gameFrontView3dHudArmour = armour;
+                gameFrontSaveCurrentPrefs();
+            }
+            bool arrows = (bool)gameFrontView3dHudArrows;
+            if (ImGui::Checkbox("Arrows to allies and to my pillboxes and bases", &arrows)) {
+                gameFrontView3dHudArrows = arrows;
+                gameFrontSaveCurrentPrefs();
+            }
+            imguiHelpTooltip("At the edge of the 3D scene, pointing to allied "
+                             "tanks you are being shown and to your own "
+                             "pillboxes and bases that are out of the picture.");
+            bool builder = (bool)gameFrontView3dHudBuilder;
+            if (ImGui::Checkbox("Marker over my builder", &builder)) {
+                gameFrontView3dHudBuilder = builder;
+                gameFrontSaveCurrentPrefs();
+            }
         }
     }
 #endif

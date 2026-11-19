@@ -1188,6 +1188,13 @@ extern int   gameFrontView3dOpen;
 /* Whether the 3D ground wears the classic tiles in place of the painted
    style. */
 extern bool  gameFrontView3dTiles;
+/* The marks drawn over the 3D scene: an armour bar over the player's own
+   tank, arrows at the scene's edge towards allied tanks and the player's
+   pillboxes and bases that are out of the picture, and a marker over the
+   builder while it is out of the tank. */
+extern bool  gameFrontView3dHudArmour;
+extern bool  gameFrontView3dHudArrows;
+extern bool  gameFrontView3dHudBuilder;
 
 extern bool gameFrontUseUpnp;
 extern bool gameFrontUseNatTraversal;

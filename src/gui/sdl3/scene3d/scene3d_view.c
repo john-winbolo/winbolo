@@ -162,6 +162,8 @@ struct Scene3dView {
   bool             smoothMotion;
   Scene3dViewLabel labels[VIEW_MAX_LABELS];
   int              labelCount;
+  Scene3dViewTank  tanks[MAX_TANKS];
+  int              tankCount;
   Scene3dViewBlip  blips[VIEW_MAX_BLIPS];
   int              blipCount;
   Scene3dViewRadarCell radarCells[SCENE3D_VIEW_RADAR_CELLS];
@@ -769,6 +771,39 @@ static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
   b->self = (p->flags & SCENE3D_ENT_SELF) != 0;
 }
 
+/* How far up the picture, in pixels, a name over a tank is moved so that it
+ * sits clear of the hull when the camera looks down on it. */
+static float viewNameRaise(const Scene3dCamera *cam) {
+  float above = sinf(cam->pitch);
+  return above * above * above * VIEW_NAME_TOP_RAISE * cam->viewH /
+         (cam->distance * tanf(cam->fovY * 0.5f) * 2.0f);
+}
+
+static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
+  if (v->tankCount >= MAX_TANKS) {
+    return;
+  }
+  const Scene3dCamera *cam = &v->camera;
+  const float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
+  Scene3dViewTank *t = &v->tanks[v->tankCount++];
+  memset(t, 0, sizeof *t);
+  t->mapX = p->pos[0];
+  t->mapY = p->pos[2];
+  t->inFront = scene3dCameraWorldToScreen(cam, world, &t->x, &t->y);
+  if (t->inFront) {
+    t->y -= viewNameRaise(cam);
+  }
+  t->inView = t->inFront && t->x >= 0.0f && t->y >= 0.0f &&
+              t->x <= cam->viewW && t->y <= cam->viewH;
+  t->relation = (p->flags & SCENE3D_ENT_SELF) ? SCENE3D_VIEW_TANK_SELF
+              : (p->flags & SCENE3D_ENT_ALLY) ? SCENE3D_VIEW_TANK_ALLY
+              : (p->flags & SCENE3D_ENT_ENEMY) ? SCENE3D_VIEW_TANK_ENEMY
+              : SCENE3D_VIEW_TANK_OTHER;
+  t->playerNum = p->playerNum;
+  memcpy(t->rgba, p->rgba, 4);
+  snprintf(t->name, sizeof t->name, "%s", p->name);
+}
+
 /* A flat colour for a kind of ground, for the radar's plot. */
 static void viewRadarColour(Scene3dGroundKind kind, uint8_t rgba[4]) {
   static const uint8_t colours[][3] = {
@@ -933,6 +968,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   bool blackout = in->blackout;
 
   v->labelCount = 0;
+  v->tankCount = 0;
   v->blipCount = 0;
   v->radarCellCount = 0;
   v->statChunks = 0;
@@ -1034,6 +1070,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                   !(p->flags & SCENE3D_ENT_EFFECT);
       if (tank) {
         viewAddBlip(v, p);
+        viewAddTank(v, p);
         if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
           float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
           int before = v->labelCount;
@@ -1041,9 +1078,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
           if (v->labelCount > before) {
             /* From above, a point over the tank is drawn on the tank: the
              * name is moved up the picture so it sits clear of the hull. */
-            float above = sinf(cam->pitch);
-            v->labels[before].y -= above * above * above * VIEW_NAME_TOP_RAISE *
-                                   cam->viewH / (cam->distance * tanf(cam->fovY * 0.5f) * 2.0f);
+            v->labels[before].y -= viewNameRaise(cam);
           }
         }
       }
@@ -1217,6 +1252,59 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
   return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
                                   v->haveTops ? v->tops : NULL, NULL, mapX,
                                   mapY);
+}
+
+int scene3dViewTankCount(const Scene3dView *v) {
+  return v != NULL ? v->tankCount : 0;
+}
+
+const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v) {
+  return v != NULL ? v->tanks : NULL;
+}
+
+bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
+                        float lift, float *sx, float *sy) {
+  float x = 0.0f, y = 0.0f;
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  const float world[3] = {
+      mapX, scene3dGroundHeightAt(v->lastHeights, mapX, mapY) + lift, mapY};
+  if (!scene3dCameraWorldToScreen(&v->camera, world, &x, &y)) {
+    return false;
+  }
+  if (sx != NULL) *sx = x;
+  if (sy != NULL) *sy = y;
+  return true;
+}
+
+bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
+                          float *dx, float *dy) {
+  float x = 0.0f, y = 0.0f;
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  const Scene3dCamera *cam = &v->camera;
+  if (scene3dViewProject(v, mapX, mapY, 0.0f, &x, &y)) {
+    /* In front of the camera: the way to where it would be drawn. */
+    x -= cam->viewW * 0.5f;
+    y -= cam->viewH * 0.5f;
+  } else {
+    /* Behind it: the way round, as the radar plots it, and always towards
+       the bottom of the picture. */
+    float gx = mapX - cam->eye[0], gz = mapY - cam->eye[2];
+    float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+    x = gx * cy + gz * sy;
+    y = -(gx * sy - gz * cy);
+    if (y < 0.0f) y = -y;
+  }
+  float len = sqrtf(x * x + y * y);
+  if (len < 1.0e-4f) {
+    return false;
+  }
+  if (dx != NULL) *dx = x / len;
+  if (dy != NULL) *dy = y / len;
+  return true;
 }
 
 int scene3dViewLabelCount(const Scene3dView *v) {

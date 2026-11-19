@@ -4235,6 +4235,13 @@ bool clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY) {
   return true;
 }
 
+bool clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY) {
+  if (!cs || MY_LGM(cs) == NULL || !lgmIsOut(&MY_LGM(cs))) return false;
+  if (mapX) *mapX = (float)lgmGetWX(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  if (mapY) *mapY = (float)lgmGetWY(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  return true;
+}
+
 bool clientSimGetMyTankSubPos(ClientSim *cs, BYTE *subX, BYTE *subY) {
   WORLD wx = 0, wy = 0;
   if (!clientSimIsMyTankAlive(cs)) return false;
