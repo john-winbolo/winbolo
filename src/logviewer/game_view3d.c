@@ -381,7 +381,10 @@ static void moveFocus(int followSlot) {
   }
 }
 
-bool lv_view3dFrame(float x, float y, float w, float h) {
+/* Draws the scene of the present moment at width x height pixels and returns
+ * the view's picture, or NULL. dt is the time since the last picture; 0
+ * draws everything exactly where the replayed world has it. */
+static SDL_Texture *renderScene(int width, int height, float dt) {
   SDL_Renderer *renderer = lv_drawGetSDLRenderer();
   screenLgm lgms = NULL;
   screenBullets bullets = NULL;
@@ -389,8 +392,8 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   int followSlot;
   bool fed;
 
-  if (!s_on || renderer == NULL || w < 1.0f || h < 1.0f) {
-    return false;
+  if (!s_on || renderer == NULL || width < 1 || height < 1) {
+    return NULL;
   }
   if (s_view == NULL) {
     s_view = scene3dViewCreate(lv_drawGetGpuDevice(), renderer);
@@ -398,7 +401,7 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
     s_lastNs = 0;
     if (s_view == NULL) {
       s_on = false;
-      return false;
+      return NULL;
     }
     scene3dViewSetFocusFirst(s_view, true);
     scene3dViewSetLabelSelf(s_view, true);
@@ -409,7 +412,7 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
     if (s_map != NULL) memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
   }
   if (s_feed == NULL || s_map == NULL) {
-    return false;
+    return NULL;
   }
   syncTiles();
 
@@ -434,17 +437,12 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
     s_box[3] = s_feed->landY1;
   }
   if (!fed) {
-    return false;
+    return NULL;
   }
   s_feedWhole = false;
   feedToMap();
   feedToLists(&lgms, &bullets);
   moveFocus(followSlot);
-
-  Uint64 now = SDL_GetTicksNS();
-  float dt = (s_lastNs == 0) ? 0.0f : (float)(now - s_lastNs) / 1.0e9f;
-  if (dt > 0.25f) dt = 0.25f;
-  s_lastNs = now;
 
   scene3dViewSetSlide(s_view, s_slide);
   scene3dViewSetZoom(s_view, s_zoom);
@@ -458,7 +456,20 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   parts.tanks = &s_tanks;
   parts.lgms = &lgms;
   parts.bullets = &bullets;
-  SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, (int)w, (int)h, dt);
+  return scene3dViewRenderParts(s_view, &parts, width, height, dt);
+}
+
+bool lv_view3dFrame(float x, float y, float w, float h) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  if (!s_on || renderer == NULL || w < 1.0f || h < 1.0f) {
+    return false;
+  }
+  Uint64 now = SDL_GetTicksNS();
+  float dt = (s_lastNs == 0) ? 0.0f : (float)(now - s_lastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  s_lastNs = now;
+
+  SDL_Texture *tex = renderScene((int)w, (int)h, dt);
   if (tex == NULL) {
     return false;
   }
@@ -468,6 +479,58 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   s_rect = dest;
   s_haveRect = true;
   return true;
+}
+
+bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  bool saved = false;
+  if (!s_on || !s_haveRect || renderer == NULL || path == NULL) {
+    return false;
+  }
+  if (scale < 1) scale = 1;
+  if (scale > LV_VIEW3D_PICTURE_MAX_SCALE) scale = LV_VIEW3D_PICTURE_MAX_SCALE;
+  /* A size the renderer cannot make a texture of is brought down to the
+     scene's own. */
+  Sint64 most = SDL_GetNumberProperty(SDL_GetRendererProperties(renderer),
+                                      SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER,
+                                      0);
+  int width = (int)s_rect.w * scale, height = (int)s_rect.h * scale;
+  if (most > 0 && (width > most || height > most)) {
+    width = (int)s_rect.w;
+    height = (int)s_rect.h;
+  }
+
+  /* The scene drawn again at the picture's size, with nothing eased, then
+     copied through a texture the renderer can read back. */
+  SDL_Texture *scene = renderScene(width, height, 0.0f);
+  SDL_Texture *copy = scene == NULL ? NULL
+      : SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                          SDL_TEXTUREACCESS_TARGET, width, height);
+  if (copy != NULL) {
+    SDL_Texture *before = SDL_GetRenderTarget(renderer);
+    if (SDL_SetRenderTarget(renderer, copy)) {
+      SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+      SDL_RenderTexture(renderer, scene, NULL, NULL);
+      SDL_Surface *pixels = SDL_RenderReadPixels(renderer, NULL);
+      /* Without the scene's alpha, which is not a picture's. */
+      SDL_Surface *opaque = pixels == NULL ? NULL
+          : SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGB24);
+      if (opaque != NULL) {
+        saved = SDL_SavePNG(opaque, path);
+        SDL_DestroySurface(opaque);
+      }
+      SDL_DestroySurface(pixels);
+    }
+    SDL_SetRenderTarget(renderer, before);
+    SDL_DestroyTexture(copy);
+  }
+  /* The next frame's scene is drawn afresh at the window's size. */
+  s_lastNs = 0;
+  if (saved) {
+    if (outW != NULL) *outW = width;
+    if (outH != NULL) *outH = height;
+  }
+  return saved;
 }
 
 #else

@@ -99,6 +99,24 @@ void lv_view3dTurn(float radians);
 /* The player whose tank is drawn at pixel (px, py) of the scene, or -1. */
 int lv_view3dTankAt(float px, float py);
 
+/* Saves the scene of the present moment as a PNG, with no panel, label or
+ * mark on it: the scene's own size on the window times scale (1 or 2). A
+ * size the renderer cannot make is saved at 1. The size saved goes in
+ * *outW and *outH. false when the view is off or the file could not be
+ * written. Render thread, between frames' drawing. */
+#define LV_VIEW3D_PICTURE_MAX_SCALE 2
+bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH);
+
+/* Photo mode (logviewer.c): the scene over the whole window with every panel,
+ * label and mark left off and the camera free. Turning it on turns the 3D
+ * view on; turning it off puts the 3D view and the camera back as they were.
+ * lvHostSavePicture asks for a PNG of the scene in the folder GIFs are saved
+ * to, at scale 1 or 2; it is written at the next frame and a note on the
+ * window says where. */
+bool lvHostPhotoMode(void);
+void lvHostSetPhotoMode(bool on);
+void lvHostSavePicture(int scale);
+
 #else
 
 /* A build without the 3D view (the client's embedded copy of the viewer):
@@ -132,6 +150,14 @@ static inline int lv_view3dTankAt(float px, float py) {
   (void)px; (void)py;
   return -1;
 }
+static inline bool lv_view3dSavePng(const char *path, int scale, int *outW,
+                                    int *outH) {
+  (void)path; (void)scale; (void)outW; (void)outH;
+  return false;
+}
+static inline bool lvHostPhotoMode(void) { return false; }
+static inline void lvHostSetPhotoMode(bool on) { (void)on; }
+static inline void lvHostSavePicture(int scale) { (void)scale; }
 
 #endif /* LV_SCENE3D */
 

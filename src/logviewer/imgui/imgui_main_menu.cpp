@@ -712,6 +712,21 @@ int lv_imgui_main_menu_bar(void) {
                                                : LV_VIEW3D_CAMERA_FOLLOW);
                     clicked = 1;
                 }
+                if (ImGui::MenuItem("Photo Mode", "F8", lvHostPhotoMode(),
+                                    s_lv->isLoaded && !s_lv->gameView)) {
+                    lvHostSetPhotoMode(!lvHostPhotoMode());
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("Save Picture of 3D Scene", "F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(1);
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("Save Picture at Twice the Size", "Shift+F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(2);
+                    clicked = 1;
+                }
             }
             if (ImGui::MenuItem(langGetText(STR_LV_TANK_CENTRED), "Ctrl+T", s_tank_centred)) {
                 s_tank_centred = !s_tank_centred;

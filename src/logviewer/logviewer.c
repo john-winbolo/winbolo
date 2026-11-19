@@ -1816,16 +1816,123 @@ void lvHostSetView3d(bool on) {
 }
 #endif
 
+#if defined(LV_SCENE3D)
+/* Photo mode, and what it puts back when it goes off. */
+static bool   s_photoMode = FALSE;
+static bool   s_photoWas3d = FALSE;
+static int    s_photoWasCamera = LV_VIEW3D_CAMERA_FOLLOW;
+/* A picture asked for and not yet written: 0 for none, else its scale. */
+static int    s_pictureWanted = 0;
+static int    s_pictureCount = 0;
+/* A line of words over the top of the map for a few seconds. */
+static char   s_noteText[FILENAME_MAX + 64];
+static Uint64 s_noteUntil = 0;
+
+static void lvHostNote(const char *text, Uint32 ms) {
+    SDL_strlcpy(s_noteText, text, sizeof(s_noteText));
+    s_noteUntil = SDL_GetTicks() + ms;
+}
+
+bool lvHostPhotoMode(void) {
+    return s_photoMode;
+}
+
+void lvHostSetPhotoMode(bool on) {
+    if (on == s_photoMode) {
+        return;
+    }
+    if (on) {
+        if (g_lv == NULL || !g_lv->isLoaded || g_lv->gameView ||
+            !lv_view3dAvailable()) {
+            return;
+        }
+        s_photoWas3d = lv_view3dIsOn();
+        s_photoWasCamera = lv_view3dCameraMode();
+        lvHostSetView3d(TRUE);
+        if (!lv_view3dIsOn()) {
+            return;
+        }
+        lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_FREE);
+        s_photoMode = TRUE;
+        lvHostNote("Photo mode. F9 saves a picture, Shift+F9 one twice the "
+                   "size. F8 or Esc leaves.", 5000);
+    } else {
+        s_photoMode = FALSE;
+        lv_view3dSetCameraMode(s_photoWasCamera);
+        if (!s_photoWas3d) {
+            lvHostSetView3d(FALSE);
+        }
+        s_noteUntil = 0;
+    }
+}
+
+void lvHostSavePicture(int scale) {
+    if (lv_view3dIsOn() && g_lv != NULL && !g_lv->gameView) {
+        s_pictureWanted = scale < 1 ? 1 : scale;
+    }
+}
+
+/* Writes the picture that was asked for into <pref folder>/clips, where the
+ * viewer's GIFs go, and says where on the window. */
+static void lvHostWritePicture(void) {
+    char dir[FILENAME_MAX], path[FILENAME_MAX], note[FILENAME_MAX + 64];
+    const char *prefDir;
+    SDL_DateTime dt;
+    SDL_Time now = 0;
+    int scale = s_pictureWanted, w = 0, h = 0;
+
+    s_pictureWanted = 0;
+    if (scale == 0 || !lv_view3dIsOn()) {
+        return;
+    }
+    prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
+    SDL_snprintf(dir, sizeof(dir), "%sclips", prefDir != NULL ? prefDir : "");
+    SDL_free((void *)prefDir);
+    SDL_CreateDirectory(dir);
+    SDL_zero(dt);
+    if (SDL_GetCurrentTime(&now)) {
+        SDL_TimeToDateTime(now, &dt, true);
+    }
+    SDL_snprintf(path, sizeof(path),
+                 "%s/winbolo-%04d%02d%02d-%02d%02d%02d-%d.png", dir, dt.year,
+                 dt.month, dt.day, dt.hour, dt.minute, dt.second,
+                 ++s_pictureCount);
+    if (lv_view3dSavePng(path, scale, &w, &h)) {
+        SDL_snprintf(note, sizeof(note), "Saved a %d x %d picture to %s", w, h, path);
+    } else {
+        SDL_snprintf(note, sizeof(note), "The picture could not be saved to %s", path);
+    }
+    lvHostNote(note, 5000);
+    fprintf(stderr, "%s\n", note);
+}
+#endif /* LV_SCENE3D */
+
 /* The 3D view in place of the 2D map: over the part of the window the
- * sidebars and the menu bar leave. FALSE when it is off or could not be
- * drawn. */
+ * sidebars and the menu bar leave, or over all of it in photo mode. FALSE
+ * when it is off or could not be drawn. */
 static bool lvHostDrawView3d(void) {
     float x, y, w, h, density;
 
+#if defined(LV_SCENE3D)
+    if (s_photoMode && (!lv_view3dIsOn() || g_lv->gameView)) {
+        /* The 3D view went off under it. */
+        s_photoMode = FALSE;
+    }
+#endif
     if (!lv_view3dIsOn() || g_lv->gameView) {
         return FALSE;
     }
+#if defined(LV_SCENE3D)
+    lvHostWritePicture();
+#endif
     lvHostMapArea(&x, &y, &w, &h);
+    if (lvHostPhotoMode()) {
+        int winW = 0, winH = 0;
+        SDL_GetWindowSize(g_lv->window, &winW, &winH);
+        x = y = 0.0f;
+        w = (float)winW;
+        h = (float)winH;
+    }
     density = SDL_GetWindowPixelDensity(g_lv->window);
     if (!(density > 0.0f)) density = 1.0f;
     SDL_SetRenderTarget(g_lv->renderer, NULL);
@@ -1848,7 +1955,7 @@ static bool lvHostDrawView3d(void) {
  *   <prefix>-3d-far.bmp   the free camera straight down from far off
  * Called just before the frame is presented. */
 static void lvHostDebugShots(void) {
-    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; };
+    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; bool photo; };
     static const struct Step steps[] = {
         { "2d",      FALSE, LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
         { "3d-000",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
@@ -1856,6 +1963,10 @@ static void lvHostDebugShots(void) {
         { "3d-100",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 1.0f,  1.0f, 0.0f },
         { "3d-free", TRUE,  LV_VIEW3D_CAMERA_FREE,   0.2f,  1.5f, 2.2f },
         { "3d-far",  TRUE,  LV_VIEW3D_CAMERA_FREE,   1.0f,  2.5f, 0.0f },
+        /* Photo mode, with a picture saved at each size into the clips
+         * folder, and then the panels as they come back. */
+        { "photo",   TRUE,  LV_VIEW3D_CAMERA_FREE,   0.25f, 1.3f, 0.9f, TRUE },
+        { "after",   TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.4f,  1.0f, 0.0f },
     };
     static int step = -2;      /* -2 not looked yet, -1 off or finished */
     static int framesIn = 0;
@@ -1887,6 +1998,8 @@ static void lvHostDebugShots(void) {
         return;
     }
     /* Long enough for the view to come up and its camera to settle. */
+    if (steps[step].photo && framesIn == 8) lvHostSavePicture(1);
+    if (steps[step].photo && framesIn == 10) lvHostSavePicture(2);
     if (++framesIn < 14) return;
     {
         char path[FILENAME_MAX];
@@ -1908,6 +2021,7 @@ static void lvHostDebugShots(void) {
         g_lv->quit = TRUE;
         return;
     }
+    lvHostSetPhotoMode(steps[step].photo);
     lvHostSetView3d(steps[step].view3d);
     lv_view3dSetSlide(steps[step].slide);
     lv_view3dSetZoom(steps[step].zoom);
@@ -1959,6 +2073,20 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         !sdlEvent.key.repeat && !g_lv->gameView && lv_view3dAvailable()) {
         lvHostSetView3d(!lv_view3dIsOn());
         return TRUE;
+    }
+    /* F8 is photo mode, which Esc also leaves, and F9 saves the 3D scene as a
+     * picture: with Shift, at twice the size. */
+    if (sdlEvent.type == SDL_EVENT_KEY_DOWN && !sdlEvent.key.repeat &&
+        !g_lv->gameView && lv_view3dAvailable() && g_lv->isLoaded) {
+        if (sdlEvent.key.key == SDLK_F8 ||
+            (sdlEvent.key.key == SDLK_ESCAPE && lvHostPhotoMode())) {
+            lvHostSetPhotoMode(!lvHostPhotoMode());
+            return TRUE;
+        }
+        if (sdlEvent.key.key == SDLK_F9 && lv_view3dIsOn()) {
+            lvHostSavePicture((sdlEvent.key.mod & SDL_KMOD_SHIFT) ? 2 : 1);
+            return TRUE;
+        }
     }
 
     /* Tab cycles cameraSlot to the next in-use player. Run BEFORE
@@ -2372,7 +2500,7 @@ static void lvHostRenderFrame(const char *overlay) {
     } else {
         bool compact = (uiModeIsTablet() || uiModeIsSteamDeck());
         const unsigned panels = lvPanelSetDesktop(lv_screenSpecIsLiveMode() ? 1 : 0);
-        if (compact) {
+        if (compact && !lvHostPhotoMode()) {
             /* Start opens the popup menu — replaces the desktop top
              * menu bar in tablet/Deck compact mode. */
             lvMenuPollOpenInput();
@@ -2424,6 +2552,8 @@ static void lvHostRenderFrame(const char *overlay) {
             lv_g_show_game_info_window = save_gi;
             lv_g_show_item_info_window = save_ii;
             lv_g_show_comments_window  = save_cmt;
+        } else if (lvHostPhotoMode()) {
+            /* Only the scene: no menu bar and no panel. */
         } else {
             lv_imgui_main_menu_bar();
             lv_imgui_cache_menu_bar_height();
@@ -2454,9 +2584,13 @@ static void lvHostRenderFrame(const char *overlay) {
             /* Whose screen the map shows, while the lag view is on. */
             float mapX, mapY, mapW, mapH;
             lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
-            lv_imgui_lag_banner_at(mapX, mapY, mapW);
+            if (!lvHostPhotoMode()) {
+                lv_imgui_lag_banner_at(mapX, mapY, mapW);
+            }
         }
-        if ((panels & LV_PANEL_SET_SPEC_BADGE) || overlay != NULL) {
+        if (lvHostPhotoMode()) {
+            /* No badge either. */
+        } else if ((panels & LV_PANEL_SET_SPEC_BADGE) || overlay != NULL) {
             float mapX, mapY, mapW, mapH;
             lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
             if (panels & LV_PANEL_SET_SPEC_BADGE) {
@@ -2468,12 +2602,27 @@ static void lvHostRenderFrame(const char *overlay) {
         }
         lv_g_reset_window_positions = false;
         /* Popup stacks over panels, under blocking modal dialogs. */
-        if (compact) {
+        if (compact && !lvHostPhotoMode()) {
             lvMenuRender(g_lv);
         }
-        lv_imgui_zoom_label();
-        lv_imgui_game_viewport_draw_marks();
-        lv_imgui_game_viewport_hover();
+        if (!lvHostPhotoMode()) {
+            lv_imgui_zoom_label();
+            lv_imgui_game_viewport_draw_marks();
+            lv_imgui_game_viewport_hover();
+        }
+#if defined(LV_SCENE3D)
+        if (SDL_GetTicks() < s_noteUntil) {
+            float mapX, mapY, mapW, mapH;
+            lvHostMapArea(&mapX, &mapY, &mapW, &mapH);
+            if (lvHostPhotoMode()) {
+                int winW = 0, winH = 0;
+                SDL_GetWindowSize(g_lv->window, &winW, &winH);
+                mapX = mapY = 0.0f;
+                mapW = (float)winW;
+            }
+            lv_imgui_center_message_at(s_noteText, mapX, mapY, mapW, 60.0f);
+        }
+#endif
         lvHostDrawLoadProgress();
         /* Recording mode's crop frame, a GIF's progress and the Clips
          * window. */
