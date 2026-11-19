@@ -26,6 +26,7 @@
 #include "scene3d_ground.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "global.h"
@@ -1406,7 +1407,14 @@ typedef struct SoftCtx {
   const OverviewMap *om;
   const uint8_t     *kinds;
   const uint8_t     *heights;
+  /* The squares of the chunk being built and SOFT_KEPT_MARGIN round it,
+     read once. NULL when nothing is kept. */
+  const struct SoftNode *kept;
+  int                    keptX, keptY; /* the first kept square */
 } SoftCtx;
+
+#define SOFT_KEPT_MARGIN 3
+#define SOFT_KEPT_ACROSS (SCENE3D_CHUNK_SQUARES + 2 * SOFT_KEPT_MARGIN)
 
 typedef struct SoftNode {
   int   units;  /* the square's height units */
@@ -1415,6 +1423,8 @@ typedef struct SoftNode {
   float level;  /* the water's surface, for a water square */
   float weight;
   bool  water, wall, deep;
+  bool  unknown; /* nobody has seen the square: grass, unless it is beside
+                    water, which it then carries on */
 } SoftNode;
 
 /* What the surface is at one point. */
@@ -1433,6 +1443,13 @@ typedef struct SoftSample {
 static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   Scene3dGroundKind kind = SCENE3D_GROUND_GRASS;
 
+  if (ctx->kept != NULL) {
+    int kx = mx - ctx->keptX, ky = my - ctx->keptY;
+    if (kx >= 0 && kx < SOFT_KEPT_ACROSS && ky >= 0 && ky < SOFT_KEPT_ACROSS) {
+      *n = ctx->kept[kx * SOFT_KEPT_ACROSS + ky];
+      return;
+    }
+  }
   if (mx < 0) mx = 0;
   if (mx > MAP_ARRAY_SIZE - 1) mx = MAP_ARRAY_SIZE - 1;
   if (my < 0) my = 0;
@@ -1443,7 +1460,8 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
     kind = (Scene3dGroundKind)ctx->kinds[mx * MAP_ARRAY_SIZE + my];
   }
   /* Ground nobody has seen is taken for grass at its own height. */
-  if (kind == SCENE3D_GROUND_UNSEEN) kind = SCENE3D_GROUND_GRASS;
+  n->unknown = kind == SCENE3D_GROUND_UNSEEN;
+  if (n->unknown) kind = SCENE3D_GROUND_GRASS;
   n->units = ctx->heights != NULL ? SCENE3D_HEIGHT_AT(ctx->heights, mx, my) : 0;
   n->h = (float)n->units * SCENE3D_HEIGHT_STEP;
   n->water = isWater(kind);
@@ -1483,6 +1501,23 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   softNode(ctx, i + 1, j, &n[1]);
   softNode(ctx, i, j + 1, &n[2]);
   softNode(ctx, i + 1, j + 1, &n[3]);
+  for (k = 0; k < 4; k++) {
+    /* A square nobody has seen carries on the water beside it, so the edge
+       of what is known is not drawn as a shore. */
+    static const int kBeside[4][3] = {
+      { 1, 2, 3 }, { 0, 3, 2 }, { 0, 3, 1 }, { 1, 2, 0 }
+    };
+    if (!n[k].unknown) continue;
+    for (c = 0; c < 3; c++) {
+      const SoftNode *from = &n[kBeside[k][c]];
+      if (from->unknown) continue;
+      if (from->water) {
+        n[k] = *from;
+        n[k].unknown = true;
+      }
+      break;
+    }
+  }
   b[0] = (1.0f - u) * (1.0f - v);
   b[1] = u * (1.0f - v);
   b[2] = (1.0f - u) * v;
@@ -1568,6 +1603,8 @@ float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   ctx.om = NULL;
   ctx.kinds = gHaveKinds ? gKinds : NULL;
   ctx.heights = heights;
+  ctx.kept = NULL;
+  ctx.keptX = ctx.keptY = 0;
   if (heights == NULL && ctx.kinds == NULL) return 0.0f;
   mx = (int)floorf(x);
   my = (int)floorf(z);
@@ -1712,8 +1749,13 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     float fx = v->pos[0] - (float)mx, fz = v->pos[2] - (float)my;
     softGroundColour(paint, fx, fz, rgb);
     if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
-      /* The dish is scorched; its rim keeps the ground's colour. */
-      for (k = 0; k < 3; k++) rgb[k] = (float)kCraterFloor[k];
+      /* The dish is scorched, most in its middle; its rim keeps the
+         ground's colour. */
+      float in = (fabsf(fx - 0.5f) < 0.01f ? 0.5f : 0.0f) +
+                 (fabsf(fz - 0.5f) < 0.01f ? 0.5f : 0.0f);
+      for (k = 0; k < 3; k++) {
+        rgb[k] += ((float)kCraterFloor[k] - rgb[k]) * (0.45f + 0.55f * in);
+      }
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
       float t = (v->s.water - v->s.y) / 0.30f;
@@ -1778,7 +1820,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
         water = t[i]->s.water;
       }
     }
-    rock = !wet || top > water + 0.22f;
+    rock = !wet || top > water + 0.60f;
   }
   if (!scene3dMeshReserve(out, 3, 3)) return false;
   for (i = 0; i < 3; i++) {
@@ -1883,10 +1925,18 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
  * them from each other, so that its surface is a plain blend. */
 static bool softIsPlain(const SoftCtx *ctx, int mx, int my) {
   SoftNode n[3][3];
+  bool unknown = false, water = false;
   int i, j;
   for (i = 0; i < 3; i++) {
-    for (j = 0; j < 3; j++) softNode(ctx, mx + i - 1, my + j - 1, &n[i][j]);
+    for (j = 0; j < 3; j++) {
+      softNode(ctx, mx + i - 1, my + j - 1, &n[i][j]);
+      unknown = unknown || n[i][j].unknown;
+      water = water || n[i][j].water;
+    }
   }
+  /* Unseen squares beside water are read as water, which this does not
+     follow: such a square is drawn in full. */
+  if (unknown && water) return false;
   for (i = 0; i < 3; i++) {
     for (j = 0; j < 2; j++) {
       if (softSplit(&n[i][j], &n[i][j + 1])) return false;
@@ -2316,6 +2366,7 @@ static bool addRoadLine(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 /* One square of painted ground. */
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
+                            const SoftNode *kept, int keptX, int keptY,
                             int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
@@ -2341,6 +2392,9 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   ctx.om = om;
   ctx.kinds = NULL;
   ctx.heights = heights;
+  ctx.kept = kept;
+  ctx.keptX = keptX;
+  ctx.keptY = keptY;
   softNode(&ctx, mx, my, &own);
   corner[NW] = softHeightIn(&ctx, mx, my, 0.0f, 0.0f);
   corner[SW] = softHeightIn(&ctx, mx, my, 0.0f, 1.0f);
@@ -2659,6 +2713,9 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
   GroundScratch scratch;
+  SoftNode *kept = NULL;
+  int keptX = chunkX * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
+  int keptY = chunkY * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   bool ok = true;
   int x, y, i;
 
@@ -2669,19 +2726,41 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   }
   memset(&scratch, 0, sizeof(scratch));
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
+  if (atlas == NULL) {
+    /* Every square the painted surface reads, read once. Without the
+       memory for it each is read as it is wanted. */
+    kept = (SoftNode *)malloc(sizeof(SoftNode) * SOFT_KEPT_ACROSS *
+                              SOFT_KEPT_ACROSS);
+    if (kept != NULL) {
+      SoftCtx ctx;
+      ctx.om = om;
+      ctx.kinds = NULL;
+      ctx.heights = heights;
+      ctx.kept = NULL;
+      ctx.keptX = ctx.keptY = 0;
+      for (x = 0; x < SOFT_KEPT_ACROSS; x++) {
+        for (y = 0; y < SOFT_KEPT_ACROSS; y++) {
+          softNode(&ctx, keptX + x, keptY + y,
+                   &kept[x * SOFT_KEPT_ACROSS + y]);
+        }
+      }
+    }
+  }
 
   for (y = chunkY * SCENE3D_CHUNK_SQUARES;
        ok && y < (chunkY + 1) * SCENE3D_CHUNK_SQUARES; y++) {
     for (x = chunkX * SCENE3D_CHUNK_SQUARES;
          ok && x < (chunkX + 1) * SCENE3D_CHUNK_SQUARES; x++) {
       ok = atlas != NULL ? buildSquare(out, &scratch, om, atlas, heights, x, y)
-                         : buildSquareSoft(out, &scratch, om, heights, x, y);
+                         : buildSquareSoft(out, &scratch, om, heights, kept,
+                                           keptX, keptY, x, y);
     }
   }
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) scene3dMeshFree(&scratch.tree[i]);
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);
+  free(kept);
   return ok;
 }
 
