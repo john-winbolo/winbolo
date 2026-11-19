@@ -66,6 +66,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
 
+#include "../gui/sdl3/gpu_renderer.h"
+
 #define TEAM_IMAGE_SIZE_X (16 * 16)
 #define TEAM_IMAGE_SIZE_Y (17 * 16)
 #define ITEM_IMAGE_SIZE_X (17 * 16)
@@ -1035,7 +1037,18 @@ BYTE lv_drawSetup(void) {
         }
     }
 
-    sdlRenderer = SDL_CreateRenderer(sdlWindow, NULL);
+    /* The same choice the game client makes at its own start-up: SDL's GPU
+       2D renderer with WINBOLO_GPU_RENDERER=1, which is what the 3D view
+       needs, and the default renderer otherwise or where no GPU device can
+       be made. */
+    {
+        bool fellBack = false;
+        sdlRenderer = gpuRendererCreate(sdlWindow, gpuRendererEnvWanted(), NULL, &fellBack);
+        if (fellBack) {
+            fprintf(stderr, "Log Viewer: the GPU renderer was asked for but none "
+                            "could be made; using the default renderer\n");
+        }
+    }
     if (!sdlRenderer) {
         SDL_DestroyWindow(sdlWindow); TTF_Quit(); SDL_Quit();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating SDL renderer", NULL);
@@ -2875,6 +2888,13 @@ SDL_Window* lv_drawGetSDLWindow(void) {
 *********************************************************/
 SDL_Renderer* lv_drawGetSDLRenderer(void) {
     return sdlRenderer;
+}
+
+/* The GPU device behind the renderer, which the 3D view draws with. NULL on
+ * any renderer but SDL's GPU one: the standalone viewer started without
+ * WINBOLO_GPU_RENDERER=1, or a host whose own renderer is not the GPU one. */
+SDL_GPUDevice* lv_drawGetGpuDevice(void) {
+    return (sdlRenderer != NULL) ? SDL_GetGPURendererDevice(sdlRenderer) : NULL;
 }
 
 /*********************************************************

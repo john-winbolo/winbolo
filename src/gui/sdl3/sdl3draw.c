@@ -59,6 +59,7 @@
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
 #endif
+#include "gpu_renderer.h"
 #include "../clientmutex.h"
 #include "../tiles.h"
 #include "../ui_mode.h"
@@ -1925,38 +1926,25 @@ static void tabletNewswireDraw(void) {
    GPU device can be made, it is the renderer SDL picks by default, as it
    always was. The choice is made once here and never changes. */
 static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
-  const char *choice = SDL_getenv("WINBOLO_GPU_RENDERER");
-  gGpuDevice = NULL;
-  bool wanted = (choice != NULL && SDL_strcmp(choice, "1") == 0);
+  bool wanted = gpuRendererEnvWanted();
 #if defined(WINBOLO_SCENE3D)
   /* The 3D view draws with the GPU renderer's device, so a player who has the
      3D view turned on gets that renderer without setting the variable. */
   if (gameFrontView3d) wanted = true;
 #endif
-  if (wanted) {
-    SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
-    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
-    /* Name the shader formats the 3D view carries, so the device SDL makes
-       for the renderer takes them. */
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
-    SDL_Renderer *renderer = SDL_CreateRendererWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (renderer != NULL) {
-      gGpuDevice = SDL_GetGPURendererDevice(renderer);
-      WB_LOG_INFO(WB_LOG_CAT_GUI,
-                  "sdl3DrawSetup: GPU renderer on the %s driver",
-                  gGpuDevice ? SDL_GetGPUDeviceDriver(gGpuDevice) : "?");
-      return renderer;
-    }
+  bool fellBack = false;
+  gGpuDevice = NULL;
+  SDL_Renderer *renderer = gpuRendererCreate(window, wanted, &gGpuDevice, &fellBack);
+  if (fellBack) {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
                 "sdl3DrawSetup: the GPU renderer was asked for but none "
-                "could be made (%s); using the default renderer",
-                SDL_GetError());
+                "could be made; using the default renderer");
+  } else if (gGpuDevice != NULL) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI,
+                "sdl3DrawSetup: GPU renderer on the %s driver",
+                SDL_GetGPUDeviceDriver(gGpuDevice));
   }
-  return SDL_CreateRenderer(window, NULL);
+  return renderer;
 }
 
 SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {

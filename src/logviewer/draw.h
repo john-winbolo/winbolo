@@ -265,6 +265,10 @@ struct SDL_Window* lv_drawGetSDLWindow(void);
 *********************************************************/
 struct SDL_Renderer* lv_drawGetSDLRenderer(void);
 
+/* The GPU device behind the renderer, which the 3D view draws with. NULL on
+ * any renderer but SDL's GPU one. */
+struct SDL_GPUDevice* lv_drawGetGpuDevice(void);
+
 /*********************************************************
 *NAME:          lv_drawGetGameTexture
 *AUTHOR:        ImGui Migration
