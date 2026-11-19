@@ -57,7 +57,8 @@ typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
-  float clock[4]; /* the time, how hard the wind blows */
+  float clock[4]; /* the time, how hard the wind blows, how many of clear */
+  float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are drawn low */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
@@ -1225,6 +1226,8 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
   SDL_memcpy(gpu->shadowVertexUniforms.clock, gpu->vertexUniforms.clock,
              sizeof gpu->shadowVertexUniforms.clock);
+  SDL_memcpy(gpu->shadowVertexUniforms.clear, gpu->vertexUniforms.clear,
+             sizeof gpu->shadowVertexUniforms.clear);
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
@@ -1323,7 +1326,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* The entity builder makes fewer effects at low quality, and its marks are
    * drawn in a frame it was built for. */
   scene3dEntitiesSetQuality(quality);
-  gpu->marksThisFrame = scene3dEntitiesTakeBuilt() && !gpu->marksOff;
+  bool built = scene3dEntitiesTakeBuilt();
+  gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
   gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
@@ -1427,6 +1431,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   SDL_zeroa(gpu->vertexUniforms.anim);
   gpu->vertexUniforms.clock[0] = fu->shadow[2];
   gpu->vertexUniforms.clock[1] = 1.0f;
+  /* Where the entity builder has tanks and builders standing, the trees are
+   * drawn low. */
+  gpu->vertexUniforms.clock[2] =
+      gpu->marksThisFrame || built
+          ? (float)scene3dEntitiesClearings(gpu->vertexUniforms.clear,
+                                            SCENE3D_CLEARINGS_MAX)
+          : 0.0f;
 
   /* The sky overhead is the haze's colour made deeper and bluer. */
   float zenith[3];

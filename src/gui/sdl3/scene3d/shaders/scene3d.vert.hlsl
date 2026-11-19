@@ -29,7 +29,12 @@ cbuffer VertexUniforms : register(b0, space1) {
                       right tracks have run (see SCENE3D_ANIM_* in
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
-  float4   uClock; /* x: the time in seconds; y: how hard the wind blows */
+  float4   uClock; /* x: the time in seconds; y: how hard the wind blows;
+                      z: how many of uClear are in use */
+  float4   uClear[16]; /* places where trees are drawn low so that what
+                          stands among them shows: x and z in world space,
+                          and in w how far out the trees are at their
+                          lowest */
 };
 
 struct VertexInput {
@@ -93,6 +98,20 @@ VertexOutput main(VertexInput input) {
     float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
                          cos(t * 1.3 + world.x * 0.4 - world.z * 0.8));
     world.xz += lean * (carried * 0.045 * gust * uClock.y);
+    /* A tank or a builder among the trees is one the player may see, so
+     * the trees round it are drawn as low scrub, growing back to their
+     * height a little way off. `carried` rises with height, which gives
+     * back how far up the tree this vertex is. */
+    float low = 0.0;
+    int count = int(uClock.z + 0.5);
+    for (int i = 0; i < count && i < 16; i++) {
+      float away = length(world.xz - uClear[i].xz);
+      low = max(low, 1.0 - smoothstep(uClear[i].w, uClear[i].w + 0.75, away));
+    }
+    if (low > 0.0) {
+      float up = pow(carried, 0.6667) * 0.66;
+      world.y -= up * 0.78 * low;
+    }
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
     float t = uClock.x;

@@ -284,6 +284,9 @@ static struct {
   float    marksBuiltAt;
   Scene3dMesh marksMesh;
   uint32_t marksRevision;
+  /* Where tanks and builders stood in the last build. */
+  float    clear[SCENE3D_CLEARINGS_MAX][4];
+  int      clearCount;
   /* For the camera. */
   float    shake;
   bool     selfSeen;
@@ -599,6 +602,22 @@ static void fxBuildMarks(void) {
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision) {
   if (revision != NULL) *revision = gFx.marksRevision;
   return gFx.marksMesh.indexCount > 0 ? &gFx.marksMesh : NULL;
+}
+
+int scene3dEntitiesClearings(float (*clear)[4], int max) {
+  int count = gFx.clearCount < max ? gFx.clearCount : max;
+  if (count > 0) memcpy(clear, gFx.clear, (size_t)count * sizeof(gFx.clear[0]));
+  return count;
+}
+
+static void fxClearing(float x, float z, float reach) {
+  float *c;
+  if (gFx.clearCount >= SCENE3D_CLEARINGS_MAX) return;
+  c = gFx.clear[gFx.clearCount++];
+  c[0] = x;
+  c[1] = 0.0f;
+  c[2] = z;
+  c[3] = reach;
 }
 
 bool scene3dEntitiesTakeBuilt(void) {
@@ -1058,6 +1077,7 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
   if (effects) gFx.clock += dt;
   memset(present, 0, sizeof(present));
   gFx.selfSeen = false;
+  gFx.clearCount = 0;
   if (effects && om != NULL) fxWatchGround(om, heights);
 
   if (tanks != NULL) {
@@ -1103,6 +1123,7 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
+      fxClearing(x, z, 0.75f);
       if (flags & SCENE3D_ENT_SELF) {
         gFx.selfSeen = true;
         memcpy(gFx.selfPos, p->pos, sizeof(gFx.selfPos));
@@ -1166,6 +1187,7 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
       }
       p->pos[0] = x;
       p->pos[2] = z;
+      fxClearing(x, z, 0.30f);
       if (effects) fxBuilder(p, dt);
     }
   }

@@ -170,7 +170,8 @@ typedef struct Scene3dAtlas {
  * so that marks on the ground and the quality level need nothing from
  * whoever joins the two.
  *
- * scene3dEntitiesMarks is the track and scorch marks as one mesh in world
+ * scene3dEntitiesClearings is described below. scene3dEntitiesMarks is the
+ * track and scorch marks as one mesh in world
  * space, every triangle see-through, to be blended over the ground before
  * anything else see-through; NULL when there are none. *revision changes
  * whenever the mesh does. scene3dEntitiesTakeBuilt is true once after each
@@ -178,6 +179,12 @@ typedef struct Scene3dAtlas {
  * picture) shows no marks. scene3dEntitiesSetQuality takes a
  * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust and no
  * camera shake. */
+#define SCENE3D_CLEARINGS_MAX 16
+/* Where the last build had a tank or a builder standing, so the drawer can
+ * draw the trees there low and whatever the lists name is never hidden by a
+ * forest: for each, x, z, nothing, and how far out the trees are at their
+ * lowest. Returns how many were written, at most `max`. */
+int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
