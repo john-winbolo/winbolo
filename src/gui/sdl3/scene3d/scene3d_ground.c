@@ -1408,6 +1408,8 @@ static const float kSoftAt[SOFT_CELLS + 1] = { 0.0f, 0.18f, 0.5f, 0.82f,
 typedef struct SoftCtx {
   const OverviewMap *om;
   const uint8_t     *kinds;
+  const Scene3dGroundSeen *seen; /* a view's own record of its map, read
+                                    where there is no om */
   const uint8_t     *heights;
   /* The squares of the chunk being built and SOFT_KEPT_MARGIN round it,
      read once. NULL when nothing is kept. */
@@ -1461,6 +1463,8 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   if (my > MAP_ARRAY_SIZE - 1) my = MAP_ARRAY_SIZE - 1;
   if (ctx->om != NULL) {
     kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
+  } else if (ctx->seen != NULL) {
+    kind = scene3dGroundKindOfTile(ctx->seen->tile[mx][my]);
   } else if (ctx->kinds != NULL) {
     kind = (Scene3dGroundKind)ctx->kinds[mx * MAP_ARRAY_SIZE + my];
   }
@@ -1599,6 +1603,11 @@ static int softPiece(float f, float *through) {
 }
 
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
+  return scene3dGroundHeightAtIn(NULL, heights, x, z);
+}
+
+float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
+                              const uint8_t *heights, float x, float z) {
   SoftCtx ctx;
   SoftNode own;
   SoftSample s;
@@ -1607,11 +1616,12 @@ float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
 
   ctx.om = NULL;
   ctx.kinds = gHaveKinds ? gKinds : NULL;
+  ctx.seen = seen;
   ctx.heights = heights;
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
-  if (heights == NULL && ctx.kinds == NULL) return 0.0f;
+  if (heights == NULL && ctx.kinds == NULL && seen == NULL) return 0.0f;
   mx = (int)floorf(x);
   my = (int)floorf(z);
   if (!inMap(mx, my)) return 0.0f;
@@ -2527,6 +2537,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   }
   ctx.om = om;
   ctx.kinds = NULL;
+  ctx.seen = NULL;
   ctx.heights = heights;
   ctx.kept = kept;
   ctx.keptX = keptX;
@@ -2879,6 +2890,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
       SoftCtx ctx;
       ctx.om = om;
       ctx.kinds = NULL;
+      ctx.seen = NULL;
       ctx.heights = heights;
       ctx.kept = NULL;
       ctx.keptX = ctx.keptY = 0;

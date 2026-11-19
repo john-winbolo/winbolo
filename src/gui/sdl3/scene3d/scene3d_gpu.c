@@ -175,6 +175,9 @@ struct Scene3dGpu {
   bool                    marksThisFrame;
   struct Scene3dGpuMesh  *marksMesh;
   uint32_t                marksRevision;
+  /* The entity state asked for marks, clearings and whether it was built,
+   * and told the quality. NULL is the one the process keeps. */
+  Scene3dEntityState     *entities;
 };
 
 /* One blended draw waiting for the frame's end. */
@@ -1345,11 +1348,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
   /* The entity builder makes fewer effects at low quality, and its marks are
    * drawn in a frame it was built for. */
-  scene3dEntitiesSetQuality(quality);
+  scene3dEntitiesSetQualityIn(gpu->entities, quality);
   gpu->detailDistance = quality == SCENE3D_QUALITY_LOW    ? 10.0f
                         : quality == SCENE3D_QUALITY_HIGH ? 36.0f
                                                           : 18.0f;
-  bool built = scene3dEntitiesTakeBuilt();
+  bool built = scene3dEntitiesTakeBuiltIn(gpu->entities);
   gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
   gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
@@ -1458,8 +1461,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * drawn low. */
   gpu->vertexUniforms.clock[2] =
       gpu->marksThisFrame || built
-          ? (float)scene3dEntitiesClearings(gpu->vertexUniforms.clear,
-                                            SCENE3D_CLEARINGS_MAX)
+          ? (float)scene3dEntitiesClearingsIn(gpu->entities,
+                                              gpu->vertexUniforms.clear,
+                                              SCENE3D_CLEARINGS_MAX)
           : 0.0f;
 
   /* The sky overhead is the haze's colour made deeper and bluer. */
@@ -1920,7 +1924,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   /* The marks on the ground, under everything else see-through. */
   if (gpu->marksThisFrame) {
     uint32_t revision = 0;
-    const Scene3dMesh *marks = scene3dEntitiesMarks(&revision);
+    const Scene3dMesh *marks = scene3dEntitiesMarksIn(gpu->entities, &revision);
     if (marks != NULL && (gpu->marksMesh == NULL ||
                           revision != gpu->marksRevision)) {
       if (gpu->marksMesh == NULL) {
@@ -1978,6 +1982,14 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                  SDL_GetError());
   }
   return ok;
+}
+
+void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state) {
+  if (gpu != NULL && gpu->entities != state) {
+    gpu->entities = state;
+    /* Another state's marks: its revisions are not this one's. */
+    gpu->marksRevision = 0xFFFFFFFFu;
+  }
 }
 
 void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on) {

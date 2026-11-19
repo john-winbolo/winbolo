@@ -318,14 +318,14 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   float dx, dy, dz, wreck[3], taken;
   bool cut;
 
-  taken = scene3dEntitiesTakeShake();
+  taken = scene3dEntitiesTakeShakeIn(cam->entities);
   if (taken > cam->shake) cam->shake = taken;
   if (dt > 0.0f) {
     cam->shake *= expf(-SCENE3D_CAM_SHAKE_RATE * dt);
     cam->shakeClock += dt;
     if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
   }
-  if (cam->placed && scene3dEntitiesSelfWreck(wreck, NULL)) {
+  if (cam->placed && scene3dEntitiesSelfWreckIn(cam->entities, wreck, NULL)) {
     float wx = wreck[0] - cam->focus[0], wz = wreck[2] - cam->focus[2];
     if (wx * wx + wz * wz < 4.0f) {
       /* The player's tank has just blown up here: stay and look. */

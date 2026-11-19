@@ -820,6 +820,115 @@ int run_scene3d_entities_motion(void) {
     /* Water takes no scorch mark. */
     UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
 
+    /* A state of its own keeps its own memory: marks laid in one are not
+     * in another or in the process's, each has its own shake to take and
+     * its own setting for the lean, and a camera asks the one it is given. */
+    {
+        Scene3dEntityState *a = scene3dEntityStateCreate();
+        Scene3dEntityState *b = scene3dEntityStateCreate();
+        Scene3dGroundSeen *seen = calloc(1, sizeof(*seen));
+        Scene3dCamera cam;
+        uint8_t *heights = calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+        float clear[SCENE3D_CLEARINGS_MAX][4];
+
+        UT_ASSERT(a != NULL && b != NULL && seen != NULL && heights != NULL);
+        scene3dEntitiesReset();
+        om->tile[110][110] = GRASS;
+        memset(&tanks, 0, sizeof(tanks));
+        tanks.numTanksScreen = 1;
+        tanks.pos[0].mx = 100;
+        tanks.pos[0].my = 100;
+        tanks.pos[0].frame = TANK_SELF_0;
+        tanks.pos[0].playerNum = 3;
+        scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, NULL, om, NULL);
+        for (i = 1; i <= 20; i++) {
+            tanks.pos[0].my = (BYTE)(100 - i / 8);
+            tanks.pos[0].wy = (BYTE)(255 - (i % 8) * 32);
+            scene3dEntitiesAdvanceIn(a, 0.05f);
+            scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, NULL, om, NULL);
+        }
+        UT_ASSERT(scene3dEntitiesMarksIn(a, NULL) != NULL);
+        UT_ASSERT(scene3dEntitiesMarksIn(b, NULL) == NULL);
+        UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
+        UT_ASSERT(scene3dEntitiesClearingsIn(a, clear, SCENE3D_CLEARINGS_MAX) == 1);
+        UT_ASSERT(scene3dEntitiesClearingsIn(b, clear, SCENE3D_CLEARINGS_MAX) == 0);
+        UT_ASSERT(scene3dEntitiesTakeBuiltIn(a) && !scene3dEntitiesTakeBuiltIn(a));
+        UT_ASSERT(!scene3dEntitiesTakeBuiltIn(b) && !scene3dEntitiesTakeBuilt());
+        /* The player's tank blows up in a: a's camera shakes, b's does not. */
+        bang.mx = tanks.pos[0].mx;
+        bang.my = tanks.pos[0].my;
+        bang.frame = SHELL_EXPLOSION1;
+        scene3dEntitiesAdvanceIn(a, 0.05f);
+        scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, &bullets, om, NULL);
+        scene3dCameraInit(&cam);
+        UT_ASSERT(cam.entities == NULL);
+        cam.entities = b;
+        scene3dCameraUpdate(&cam, 100.5f, 0.0f, 98.0f, 0.0f, 0.0f);
+        scene3dCameraUpdate(&cam, 100.5f, 0.0f, 98.0f, 0.0f, 0.02f);
+        UT_ASSERT(cam.shake == 0.0f);
+        cam.entities = a;
+        scene3dCameraUpdate(&cam, 100.5f, 0.0f, 98.0f, 0.0f, 0.02f);
+        UT_ASSERT(cam.shake > 0.0f);
+        UT_ASSERT(scene3dEntitiesTakeShakeIn(a) == 0.0f);
+        /* The lean is in the matrix for one and not for the other. */
+        scene3dEntitiesLeanInMatrixIn(a, true);
+        scene3dEntitiesLeanInMatrixIn(b, false);
+        for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+            for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+                SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)x;
+            }
+        }
+        tanks.pos[0].angle = BRADIANS_EAST;
+        tanks.pos[0].mx = 30;
+        scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, NULL, om, heights);
+        UT_ASSERT(out[0].param == 0 && out[0].pitch > 0.05f);
+        scene3dEntitiesBuildIn(b, out, 128, &tanks, NULL, NULL, om, heights);
+        UT_ASSERT(out[0].param != 0);
+        /* A state given its view's record of the ground stands its tanks on
+         * that map: in a river there, the tank wades, whatever the process's
+         * table holds. */
+        scene3dGroundSeenReset(seen);
+        memset(seen->tile, GRASS, sizeof(seen->tile));
+        for (x = 60; x < 70; x++) {
+            for (y = 60; y < 70; y++) seen->tile[x][y] = RIVER_SOLID;
+        }
+        UT_ASSERT(scene3dGroundHeightAtIn(seen, NULL, 80.5f, 80.5f) == 0.0f);
+        UT_ASSERT(scene3dGroundHeightAtIn(seen, heights, 64.5f, 64.5f) ==
+                  64.0f * SCENE3D_HEIGHT_STEP);
+        /* Beside the river the bank keeps its own level in that map, where
+         * with no river the ground slopes on through. */
+        UT_ASSERT(fabsf(scene3dGroundHeightAtIn(seen, heights, 59.95f, 64.5f) -
+                        scene3dGroundHeightAtIn(NULL, heights, 59.95f, 64.5f)) >
+                  0.02f);
+        scene3dEntityStateSetGround(a, seen);
+        scene3dEntitiesResetIn(a);
+        scene3dEntitiesResetIn(b);
+        scene3dEntitiesLeanInMatrixIn(b, true);
+        {
+            /* A shell flies at a set height over the ground under it. */
+            struct screenBulletsObj over;
+            screenBullets flying = &over;
+            float inA, inB;
+            memset(&over, 0, sizeof(over));
+            over.mx = 59;
+            over.my = 64;
+            over.wx = 243; /* 59.95 */
+            over.wy = 128;
+            over.frame = SHELL_DIR0;
+            scene3dEntitiesBuildIn(a, out, 128, NULL, NULL, &flying, om, heights);
+            inA = out[0].pos[1];
+            scene3dEntitiesBuildIn(b, out, 128, NULL, NULL, &flying, om, heights);
+            inB = out[0].pos[1];
+            UT_ASSERT(fabsf(inA - inB) > 0.02f);
+        }
+        scene3dEntityStateSetGround(a, NULL);
+        scene3dEntityStateDestroy(a);
+        scene3dEntityStateDestroy(b);
+        scene3dEntityStateDestroy(NULL);
+        free(seen);
+        free(heights);
+    }
+
     scene3dEntitiesLeanInMatrix(false);
     scene3dEntitiesReset();
     free(om);

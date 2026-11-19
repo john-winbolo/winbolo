@@ -217,6 +217,12 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
  * NULL heights before any sync. */
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
 
+/* The same with what each square is taken from `seen`, a view's own record of
+ * the map it last synced, so that two views of different maps in one process
+ * each read their own ground. NULL for seen is scene3dGroundHeightAt. */
+float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
+                              const uint8_t *heights, float x, float z);
+
 #ifdef __cplusplus
 }
 #endif

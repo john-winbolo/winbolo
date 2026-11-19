@@ -138,6 +138,10 @@ typedef struct Scene3dCamera {
   float shake;      /* 0 still .. 1 the hardest */
   float shakeClock; /* seconds, for the wobble */
   bool  shakeOff;   /* set to keep this camera still */
+  /* The entity state the shake and the player's own wreck are asked of: the
+   * one the view that owns this camera builds its placements with. NULL,
+   * which scene3dCameraInit leaves, is the one the process keeps. */
+  struct Scene3dEntityState *entities;
 } Scene3dCamera;
 
 /* A camera at slide 0 with a 16:9 view, waiting for its first update. */

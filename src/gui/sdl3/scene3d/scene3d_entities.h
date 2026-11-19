@@ -58,7 +58,9 @@
  *
  *  Motion. Nothing in the lists says that anything happened;
  *  what moves is worked out from the lists changing between
- *  one build and the next, with a memory this module keeps.
+ *  one build and the next, with a memory this module keeps
+ *  (a Scene3dEntityState: one for the process unless a view
+ *  makes its own, see the end of this file).
  *  Each thing worked out is held to what nothing else could
  *  have caused, and where that cannot be had it is left out:
  *    Tracks   run by how far a listed tank moved and turned.
@@ -227,6 +229,46 @@ bool scene3dEntitiesSelfWreck(float pos[3], float *age);
 /* Forgets the dust and smoke in the air, the marks on the ground and where
  * everything was: for a new game. */
 void scene3dEntitiesReset(void);
+
+/* ---- a state for each view ----
+ *
+ * Everything this module remembers between builds (where things were, the
+ * dust and smoke in the air, the marks on the ground, the trees drawn low,
+ * the camera's shake, the quality) is one Scene3dEntityState. The calls
+ * above work on a state the process keeps, which is right while one view
+ * draws. Two views in one process, a game and a replay say, each make their
+ * own and use the calls below, which are the calls above with the state in
+ * front; NULL for the state is the process's own.
+ *
+ * A view that owns a state also tells its drawer and its camera, which ask
+ * the entity builder things by themselves: scene3dGpuSetEntities in
+ * scene3d_gpu.h and Scene3dCamera.entities in scene3d_camera.h. And it may
+ * give the state its own record of the ground (the Scene3dGroundSeen it
+ * syncs), so that heights are read from its map and not from whichever map
+ * was synced last in the process. */
+struct Scene3dGroundSeen;
+Scene3dEntityState *scene3dEntityStateCreate(void);
+void scene3dEntityStateDestroy(Scene3dEntityState *state);
+/* seen must outlive the state or be set back to NULL first. */
+void scene3dEntityStateSetGround(Scene3dEntityState *state,
+                                 const struct Scene3dGroundSeen *seen);
+
+int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
+                           int maxOut, const screenTanks *tanks,
+                           const screenLgm *lgms, const screenBullets *bullets,
+                           const OverviewMap *om, const uint8_t *heights);
+void scene3dEntityModelMatrixIn(const Scene3dEntityState *state,
+                                const Scene3dPlacement *p, float out[16]);
+void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
+void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
+void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);
+float scene3dEntitiesTakeShakeIn(Scene3dEntityState *state);
+bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],
+                                float *age);
+void scene3dEntitiesResetIn(Scene3dEntityState *state);
+/* scene3dEntitiesMarksIn, scene3dEntitiesClearingsIn,
+ * scene3dEntitiesTakeBuiltIn and scene3dEntitiesSetQualityIn are declared in
+ * scene3d_types.h. */
 
 #ifdef __cplusplus
 }

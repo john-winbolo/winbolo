@@ -196,6 +196,16 @@ const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
 
+/* The same four for a state a view owns (scene3d_entities.h); NULL is the
+ * process's own, which the four above work on. */
+typedef struct Scene3dEntityState Scene3dEntityState;
+int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
+                               float (*clear)[4], int max);
+const struct Scene3dMesh *scene3dEntitiesMarksIn(
+    const Scene3dEntityState *state, uint32_t *revision);
+bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);
+void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality);
+
 #ifdef __cplusplus
 }
 #endif

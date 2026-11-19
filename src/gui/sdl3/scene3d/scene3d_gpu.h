@@ -266,6 +266,12 @@ typedef struct Scene3dGpuStats {
  * gets fewer effects and no camera shake. */
 void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on);
 
+/* Which entity state the drawer asks and tells those things. NULL, which is
+ * how a drawer starts, is the one the process keeps; a view that builds its
+ * placements with a state of its own (scene3d_entities.h) names it here once,
+ * and names NULL again before it destroys the state. */
+void scene3dGpuSetEntities(Scene3dGpu *gpu, Scene3dEntityState *state);
+
 /* The frame in progress so far, or the last one once it has ended. */
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out);
 
