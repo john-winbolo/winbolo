@@ -3444,6 +3444,11 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
     # The menu's background game drawn through the same view.
     target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+    # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
+    # window, so it draws a recording through the view as the standalone
+    # viewer does.
+    target_sources(WinBolo PRIVATE src/logviewer/game_view3d.c)
+    target_compile_definitions(WinBolo PRIVATE LV_SCENE3D=1)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls

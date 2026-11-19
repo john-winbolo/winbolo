@@ -1381,6 +1381,20 @@ static bool gameFrontDialogs(void) {
     switch (dlgState) {
     case openStart:
       dlgState = openWelcome;
+      /* A check for machines with nobody at them: WINBOLO_DEBUG_WATCH_LOG is
+       * a recording, opened in the viewer as "Watch a Log" opens one, with
+       * no list of WinBolo.net's games before it. WinBolo quits when the
+       * viewer closes. */
+      {
+        const char *watch = SDL_getenv("WINBOLO_DEBUG_WATCH_LOG");
+        if (watch != NULL && watch[0] != '\0') {
+          char watchPath[FILENAME_MAX];
+          SDL_strlcpy(watchPath, watch, sizeof(watchPath));
+          logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), watchPath, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
       break;
     case openWelcome: {
       const DialogBackend *db = dialogBackendGet();
