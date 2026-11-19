@@ -2119,6 +2119,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   extern bool labelSelf;
   scene3dViewSetLabelSelf(gScene3dView, labelSelf);
   scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
+  scene3dViewSetQuality(gScene3dView, gameFrontView3dQuality);
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }

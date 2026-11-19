@@ -1255,6 +1255,8 @@ static void loadPreferences(void) {
     lv_view3dSetSlide((float)SDL_atof(line));
     lv_platform_config_get_string("LOGVIEWER", "3D View Zoom", "1.00", line, sizeof(line));
     lv_view3dSetZoom((float)SDL_atof(line));
+    lv_platform_config_get_string("LOGVIEWER", "3D View Quality", "1", line, sizeof(line));
+    lv_view3dSetQuality(SDL_atoi(line));
 #endif
 
     /* Tank Centred */
@@ -1377,6 +1379,8 @@ static void savePreferences(void) {
     lv_platform_config_set_string("LOGVIEWER", "3D View Slide", val);
     snprintf(val, sizeof(val), "%.2f", (double)lv_view3dZoom());
     lv_platform_config_set_string("LOGVIEWER", "3D View Zoom", val);
+    snprintf(val, sizeof(val), "%d", lv_view3dQuality());
+    lv_platform_config_set_string("LOGVIEWER", "3D View Quality", val);
 #endif
 
     /* Sound Effects */

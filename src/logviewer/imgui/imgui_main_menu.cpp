@@ -726,6 +726,17 @@ int lv_imgui_main_menu_bar(void) {
                                                : LV_VIEW3D_CAMERA_FOLLOW);
                     clicked = 1;
                 }
+                if (ImGui::BeginMenu("3D Quality")) {
+                    const char *levels[] = { "Low", "Medium", "High" };
+                    for (int level = 0; level < 3; level++) {
+                        if (ImGui::MenuItem(levels[level], nullptr,
+                                            lv_view3dQuality() == level)) {
+                            lv_view3dSetQuality(level);
+                            clicked = 1;
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
                 if (ImGui::MenuItem("Photo Mode", "F8", lvHostPhotoMode(),
                                     s_lv->isLoaded && !s_lv->gameView)) {
                     lvHostSetPhotoMode(!lvHostPhotoMode());

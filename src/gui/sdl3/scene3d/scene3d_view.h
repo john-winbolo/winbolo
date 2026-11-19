@@ -253,6 +253,14 @@ int   scene3dViewRadarCellCount(const Scene3dView *v);
 const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v);
 float scene3dViewRadarTurn(const Scene3dView *v);
 
+/* What a frame spends on its looks: low leaves out the glow, the shading of
+ * creases, the blur and the tone curve; high adds to medium. Medium until
+ * set. */
+#define SCENE3D_VIEW_QUALITY_LOW    0
+#define SCENE3D_VIEW_QUALITY_MEDIUM 1
+#define SCENE3D_VIEW_QUALITY_HIGH   2
+void scene3dViewSetQuality(Scene3dView *v, int level);
+
 /* How long the last render took on the CPU, in milliseconds, and how many
  * chunks and models it drew. Any pointer may be NULL. */
 void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,

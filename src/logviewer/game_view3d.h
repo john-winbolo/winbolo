@@ -89,6 +89,9 @@ float lv_view3dSlide(void);
 void  lv_view3dSetSlide(float slide);
 float lv_view3dZoom(void);
 void  lv_view3dSetZoom(float zoom);
+/* What the view spends on its looks: 0 low, 1 medium, 2 high. */
+int   lv_view3dQuality(void);
+void  lv_view3dSetQuality(int level);
 
 /* Moves the free camera so the ground that was under pixel (fromX, fromY) of
  * the scene is under (toX, toY): a drag. Changes to the free camera. */
@@ -155,6 +158,8 @@ static inline float lv_view3dSlide(void) { return 0.0f; }
 static inline void  lv_view3dSetSlide(float slide) { (void)slide; }
 static inline float lv_view3dZoom(void) { return 1.0f; }
 static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
+static inline int   lv_view3dQuality(void) { return 1; }
+static inline void  lv_view3dSetQuality(int level) { (void)level; }
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }

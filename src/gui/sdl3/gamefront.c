@@ -438,6 +438,7 @@ bool  gameFrontView3d = FALSE;
 float gameFrontView3dSlide = 0.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
 bool  gameFrontView3dTiles = FALSE;
+int   gameFrontView3dQuality = 1;
 bool  gameFrontView3dHudArmour = TRUE;
 bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
@@ -5446,6 +5447,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Quality", "1", buff, FILENAME_MAX);
+  gameFrontView3dQuality = atoi(buff);
+  if (gameFrontView3dQuality < 0 || gameFrontView3dQuality > 2) {
+    gameFrontView3dQuality = 1;
+  }
   prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudArmour = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Edge Arrows", "Yes", buff, FILENAME_MAX);
@@ -6051,6 +6057,8 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",
                  TRUEFALSE_TO_STR(gameFrontView3dTiles));
+  intToStr(gameFrontView3dQuality, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Quality", buff);
   prefsSetString("WINDOW", "3D View Armour Bar",
                  TRUEFALSE_TO_STR(gameFrontView3dHudArmour));
   prefsSetString("WINDOW", "3D View Edge Arrows",

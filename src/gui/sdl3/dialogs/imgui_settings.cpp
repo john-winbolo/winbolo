@@ -1093,6 +1093,13 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dOpen = open;
                 gameFrontSaveCurrentPrefs();
             }
+            const char *levels[] = { "Low", "Medium", "High" };
+            int quality = gameFrontView3dQuality;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::Combo("3D quality", &quality, levels, 3)) {
+                gameFrontView3dQuality = quality;
+                gameFrontSaveCurrentPrefs();
+            }
             bool tiles = (bool)gameFrontView3dTiles;
             if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
                 gameFrontView3dTiles = tiles;

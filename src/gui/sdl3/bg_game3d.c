@@ -412,6 +412,7 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
 
   scene3dViewSetPlayerColours(s_view, s_colours, MAX_TANKS);
   scene3dViewSetGroundTiles(s_view, gameFrontView3dTiles);
+  scene3dViewSetQuality(s_view, gameFrontView3dQuality);
   scene3dViewSetSlide(s_view, BG3D_SLIDE);
   scene3dViewSetZoom(s_view, BG3D_ZOOM);
   scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_turn);

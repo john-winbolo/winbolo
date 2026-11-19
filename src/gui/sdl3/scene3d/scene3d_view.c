@@ -142,6 +142,8 @@ struct Scene3dView {
   int     markPlayer;  /* SCENE3D_VIEW_MARK_* or a player number */
   /* The ground wears the classic tiles in place of the painted style. */
   bool    groundTiles;
+  /* What a frame spends on its looks: SCENE3D_QUALITY_*. */
+  uint32_t quality;
   Scene3dGpuMesh *selfMesh;
 
   int hoverX, hoverY;
@@ -282,6 +284,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->zoom = 1.0f;
   v->markPlayer = SCENE3D_VIEW_MARK_SELF;
   v->smoothMotion = true;
+  v->quality = SCENE3D_QUALITY_MEDIUM;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
   if (v->seen == NULL || v->gpu == NULL) {
@@ -909,7 +912,8 @@ static float viewSquareTop(const OverviewMap *om, int mx, int my) {
 /* ---- one frame ---- */
 
 static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
-  static const float sky[3] = {0.47f, 0.56f, 0.66f};
+  /* The sky takes its horizon from this. */
+  static const float sky[3] = {0.62f, 0.74f, 0.86f};
   const Scene3dCamera *cam = &v->camera;
   memset(frame, 0, sizeof *frame);
   memcpy(frame->viewProj, cam->viewProj, sizeof frame->viewProj);
@@ -936,6 +940,13 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   frame->shadowStrength = 0.75f;
   memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
   frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
+  frame->quality = v->quality;
+  /* The blur at the top and bottom of the picture is for a camera pulled
+   * back to look at the land. At the rig's own distance the picture is what
+   * a player reads the game from, edge to edge, and stays sharp. */
+  if (v->zoom < 1.5f) {
+    frame->flags |= SCENE3D_FRAME_NO_TILT_SHIFT;
+  }
 }
 
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
@@ -1007,6 +1018,26 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
+  {
+    /* The blur at the top and bottom of a picture taken from far above
+     * leaves the tank the view is about sharp: the player's own, or the one
+     * a host marked. */
+    const Scene3dPlacement *sharp =
+        v->markPlayer == SCENE3D_VIEW_MARK_SELF ? self : NULL;
+    for (int i = 0; i < total && v->markPlayer >= 0; i++) {
+      const Scene3dPlacement *p = &v->placements[i];
+      if ((p->kind == SCENE3D_MODEL_TANK || p->kind == SCENE3D_MODEL_TANK_BOAT) &&
+          !(p->flags & SCENE3D_ENT_EFFECT) && (int)p->playerNum == v->markPlayer) {
+        sharp = p;
+        break;
+      }
+    }
+    if (sharp == NULL) sharp = self;
+    if (sharp != NULL) {
+      frame.flags |= SCENE3D_FRAME_FOCUS;
+      memcpy(frame.focus, sharp->pos, sizeof frame.focus);
+    }
+  }
   if (!scene3dGpuFrameBegin(v->gpu, v->target, &frame)) {
     return NULL;
   }
@@ -1195,6 +1226,14 @@ void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {
 
 bool scene3dViewGroundTiles(const Scene3dView *v) {
   return v != NULL && v->groundTiles;
+}
+
+void scene3dViewSetQuality(Scene3dView *v, int level) {
+  if (v != NULL) {
+    v->quality = level <= SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_QUALITY_LOW
+               : level >= SCENE3D_VIEW_QUALITY_HIGH ? SCENE3D_QUALITY_HIGH
+                                                     : SCENE3D_QUALITY_MEDIUM;
+  }
 }
 
 void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {
