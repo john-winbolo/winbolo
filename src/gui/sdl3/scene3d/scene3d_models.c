@@ -678,7 +678,7 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
   }
   /* The pad: a wide disc in the owner's colour with a pale middle, which is
      what a base looks like from straight above. */
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f, 0.33f, 0.31f,
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f, 0.39f, 0.37f,
                                    12, 0.0f, padCol, SCENE3D_CAP_END);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f, 0.17f,
                                    0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);

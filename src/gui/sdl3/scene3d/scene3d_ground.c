@@ -58,7 +58,9 @@ static const uint8_t kRemembered[4] = { SCENE3D_REMEMBERED_R,
 static const uint8_t kEarth[4] = { 116, 94, 68, 255 };
 static const uint8_t kFriendly[4] = { 70, 168, 82, 255 };
 static const uint8_t kHostile[4] = { 190, 60, 50, 255 };
-static const uint8_t kNeutral[4] = { 188, 188, 178, 255 };
+/* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
+ * it was, was lost on a road and on its own pad. */
+static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 
 /* The models a chunk places many times, built once for each build. */
 typedef struct GroundScratch {

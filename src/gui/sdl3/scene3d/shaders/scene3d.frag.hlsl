@@ -277,7 +277,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* The sun's glitter: where the level water would throw the sun at the
      * eye, the tops of the ripples flash brighter than white. */
     float3 halfway = normalize(toCamera / max(distance, 0.001) - uLightDir.xyz);
-    float sun = pow(saturate(halfway.y), 120.0) * glint * 2.0 * input.colour.b;
+    /* Kept under white: brighter, the glow round it joined the flashes into
+     * white patches that lay on the water like ice. */
+    float sun = pow(saturate(halfway.y), 120.0) * glint * 0.45 * input.colour.b;
     float3 mirrored = lerp(uFogColour.rgb, uSky.rgb, 0.5 * saturate(1.0 - low));
     if (input.uv.x > -0.5 || input.colour.a > 0.998) {
       /* Solid water, as a tile sheet's is. */
