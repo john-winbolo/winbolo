@@ -501,8 +501,8 @@ static void fxWrapClock(Scene3dEntityState *es) {
 
 /* What one build compares with the next is forgotten, so the build after a
  * pause starts from nothing as the first build does: no tank was seen, no
- * explosion or shell was in the lists, no window is open. What is already
- * drawn, wrecks and marks and smoke, stays. keepSelf leaves the player's own
+ * shell was in the lists, no window is open, and no explosion is one that has
+ * just gone off. What is already drawn, wrecks and marks and smoke, stays. keepSelf leaves the player's own
  * tank as it was seen. */
 static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   int i;
@@ -517,8 +517,11 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     es->tank[i].firedAt = 0.0f;
     es->tank[i].marking = false;
   }
-  for (i = 0; i < FX_BANGS; i++) es->bang[i].seenAt = 0.0f;
-  for (i = 0; i < FX_FIRES; i++) es->fire[i].at = 0.0f;
+  /* An explosion remembered stays remembered, as one that went off unseen:
+     still in the lists at the next build it is the same explosion, which
+     leaves no second mark and starts nothing. Where a fireball has been is
+     kept too, so the rest of its trail is still placed as its trail. */
+  for (i = 0; i < FX_BANGS; i++) es->bang[i].fresh = false;
   es->shellCount = 0;
   es->started = false;
 }

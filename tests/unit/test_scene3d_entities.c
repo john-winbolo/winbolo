@@ -1582,6 +1582,27 @@ int run_scene3d_entities_false(void) {
     scene3dEntitiesAdvance(2.0f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    /* An explosion in the lists on both sides of a long step is one
+     * explosion: one mark on the ground, and no shake from it afterwards. */
+    {
+        const Scene3dMesh *soot;
+        uint32_t marked;
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &bullets, om, NULL);
+        soot = scene3dEntitiesMarks(NULL);
+        UT_ASSERT(soot != NULL && soot->indexCount > 0);
+        marked = soot->indexCount;
+        scene3dEntitiesTakeShake();
+        bang.frame = SHELL_EXPLOSION3;
+        scene3dEntitiesAdvance(0.25f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &bullets, om, NULL);
+        soot = scene3dEntitiesMarks(NULL);
+        UT_ASSERT(soot != NULL && soot->indexCount == marked);
+        UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
+        bang.frame = SHELL_EXPLOSION1;
+    }
     /* Nor does the very first build compare with anything. */
     scene3dEntitiesReset();
     tanks.pos[0].frame = TANK_SELF_0;
