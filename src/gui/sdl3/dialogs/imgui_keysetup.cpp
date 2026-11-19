@@ -731,6 +731,13 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
                           GP_ACT_BUILD_CANCEL);
             controllerRow(langGetText(STR_GP_ACTION_VIEW_CYCLE),          GP_ACT_VIEW_CYCLE);
             controllerRow("Tank view",                                    GP_ACT_TANK_VIEW);
+#if defined(WINBOLO_SCENE3D)
+            /* The 3D view: its switch, and the two that move its camera
+               while held. Unbound until the player binds them. */
+            controllerRow("3D view",                                      GP_ACT_VIEW3D_TOGGLE);
+            controllerRow("3D camera towards straight above",             GP_ACT_VIEW3D_SLIDE_UP);
+            controllerRow("3D camera towards behind the tank",            GP_ACT_VIEW3D_SLIDE_DOWN);
+#endif
             controllerRow(langGetText(STR_GP_ACTION_VIEW_PLAYERS),        GP_ACT_VIEW_PLAYERS);
             controllerRow(langGetText(STR_GP_ACTION_QUICK_CHAT),          GP_ACT_QUICK_CHAT);
             controllerRow(langGetText(STR_GP_ACTION_PAUSE),               GP_ACT_PAUSE);

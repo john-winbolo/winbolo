@@ -1778,8 +1778,12 @@ static void view3dFrame(ClientSim *cs) {
     keyItems keys;
     windowGetKeys(&keys);
     bool keyDown = view3dKeyDown(keys.kiView3d);
+    /* The controller's binding is read every frame so a press made outside
+       a game is not kept for the next one. */
+    bool padPressed = inputGamepadIsView3dToggleEdge();
     if (running && view3dOffered() && !io.WantTextInput &&
-        !imguiKeySetupIsCapturingInGameKey() && keyDown && !s_view3dKeyWasDown) {
+        !imguiKeySetupIsCapturingInGameKey() &&
+        ((keyDown && !s_view3dKeyWasDown) || padPressed)) {
         view3dToggle();
     }
     s_view3dKeyWasDown = keyDown;
@@ -2110,6 +2114,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
         if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
     }
+    /* The controller's two slide bindings, held, at the keys' rate. */
+    slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
     if (slide < 0.0f) slide = 0.0f;
     if (slide > 1.0f) slide = 1.0f;
     if (slide != gameFrontView3dSlide) {

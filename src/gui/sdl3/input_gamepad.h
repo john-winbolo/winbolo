@@ -80,6 +80,13 @@ typedef enum {
   GP_ACT_PING_ATTACK,
   GP_ACT_PING_ON_MY_WAY,
   GP_ACT_PING_BOT_COMMAND,
+  /* The 3D view. The two slide actions are held: the camera moves towards
+     straight down, or back towards the chase position, for as long as one
+     is. The third switches the view on and off. All unbound by default:
+     the pad has no spare button. */
+  GP_ACT_VIEW3D_SLIDE_UP,
+  GP_ACT_VIEW3D_SLIDE_DOWN,
+  GP_ACT_VIEW3D_TOGGLE,
   GP_ACT_COUNT
 } GamepadAction;
 
@@ -142,6 +149,12 @@ bool inputGamepadIsBuildCancelEdge(void);       /* Cancel-build press, consumed 
 bool inputGamepadIsLockHeadingHeld(void);       /* Lock-direction held (live state) */
 bool inputGamepadIsTankViewEdge(void);          /* Tank-view press, consumed on read */
 bool inputGamepadIsViewPlayersEdge(void);      /* D-pad Right press, consumed on read */
+/* The 3D view's camera slide: +1 while the towards-straight-down binding is
+   held, -1 while the towards-chase one is, 0 otherwise. Live held state; the
+   caller moves the camera at its own rate. Bindings of the SDL gamepad table
+   only: Steam Input has no action for it and reads 0. */
+int  inputGamepadGetView3dSlide(void);
+bool inputGamepadIsView3dToggleEdge(void);     /* 3D view press, consumed on read */
 
 /* --- Smart ping --- */
 /* Is the pie-menu binding held? The pie opens while it is and sends what the
