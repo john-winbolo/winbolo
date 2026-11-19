@@ -102,6 +102,11 @@ struct Scene3dView {
   bool          haveLast;
 
   int hoverX, hoverY;
+  /* The heights the last render used, for picking between renders. They are
+   * the snapshot's, so they last as long as the host keeps the snapshot. */
+  const uint8_t *lastHeights;
+  uint32_t       heightsSum;
+  bool           hadHeights;
 
   Scene3dPlacement placements[VIEW_MAX_PLACEMENTS];
   Scene3dViewLabel labels[VIEW_MAX_LABELS];
@@ -117,8 +122,7 @@ struct Scene3dView {
 /* The ground heights the scene is built, placed and picked against: 256x256
  * bytes, or NULL for a flat map. */
 static const uint8_t *viewHeights(const OverviewSnapshot *snap) {
-  (void)snap;
-  return NULL;
+  return overviewSnapshotHeights(snap);
 }
 
 /* ---- markers ---- */
@@ -282,6 +286,7 @@ void scene3dViewReset(Scene3dView *v) {
     return;
   }
   viewDropChunks(v);
+  v->lastHeights = NULL;
   v->camera.placed = false;
   v->haveLast = false;
 }
@@ -395,7 +400,19 @@ static Scene3dGpuMesh *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
 
 /* ---- the ground ---- */
 
-static void viewSyncGround(Scene3dView *v, const OverviewMap *om) {
+/* A sum over the heights that changes when they do. */
+static uint32_t viewHeightsSum(const uint8_t *heights) {
+  uint32_t sum = 2166136261u;
+  if (heights != NULL) {
+    for (int i = 0; i < MAP_ARRAY_SIZE * MAP_ARRAY_SIZE; i++) {
+      sum = (sum ^ heights[i]) * 16777619u;
+    }
+  }
+  return sum;
+}
+
+static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
+                           const uint8_t *heights) {
   /* The generation says when the memory changed. It restarts with a new
    * round and can then repeat a value already seen, so the comparison is
    * also made every so often regardless. */
@@ -404,6 +421,15 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om) {
       v->framesSinceSync < 30) {
     return;
   }
+  /* The ground sync compares tiles, and the heights under them can differ
+   * from one map to the next with the tiles alike: every chunk is built
+   * again when they do. */
+  uint32_t sum = viewHeightsSum(heights);
+  if (v->synced && (sum != v->heightsSum || (heights != NULL) != v->hadHeights)) {
+    viewDropChunks(v);
+  }
+  v->heightsSum = sum;
+  v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
   v->syncedGeneration = om->generation;
   v->synced = true;
@@ -608,6 +634,7 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
 
   const OverviewMap *om = overviewSnapshotMap(snap);
   const uint8_t *heights = viewHeights(snap);
+  v->lastHeights = heights;
   bool blackout = overviewSnapshotBlackout(snap);
 
   v->labelCount = 0;
@@ -649,7 +676,7 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
       forward[c] = (cam->target[c] - cam->eye[c]) / cam->distance;
     }
 
-    viewSyncGround(v, om);
+    viewSyncGround(v, om, heights);
     Scene3dGpuDraw draw;
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
@@ -745,7 +772,7 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
   if (v == NULL || !v->camera.placed) {
     return false;
   }
-  return scene3dCameraPickGround(&v->camera, px, py, viewHeights(NULL), NULL,
+  return scene3dCameraPickGround(&v->camera, px, py, v->lastHeights, NULL,
                                  mapX, mapY);
 }
 

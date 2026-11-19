@@ -1696,6 +1696,7 @@ static bool panelsShareKeyboard(void) {
 #define VIEW3D_WHEEL_STEP     0.08f
 #define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
 #define VIEW3D_NOTICE_MS      6000
+#define VIEW3D_RADAR_HALF     46.0f  /* half the radar's side, in pixels */
 
 static bool        s_view3dApplied     = false;
 static bool        s_view3dTold        = false;
@@ -1789,9 +1790,9 @@ static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
 /* The radar: the tanks in the block of squares round the player, plotted
  * with the way the camera looks at the top. */
 static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
-                        float bottom) {
-    const float half = 46.0f;
-    ImVec2 centre(left + half, bottom - half);
+                        float top) {
+    const float half = VIEW3D_RADAR_HALF;
+    ImVec2 centre(left + half, top + half);
     dl->AddRectFilled(ImVec2(centre.x - half, centre.y - half),
                       ImVec2(centre.x + half, centre.y + half),
                       IM_COL32(10, 16, 22, 150), 3.0f);
@@ -1816,10 +1817,10 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
- * scene was drawn at (rx, ry), rw x rh. radarBottom is the lowest the radar
- * may reach. */
+ * scene was drawn at (rx, ry), rw x rh. The radar's top left corner goes at
+ * (radarLeft, radarTop). */
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
-                        float rh, float radarLeft, float radarBottom) {
+                        float rh, float radarLeft, float radarTop) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
@@ -1869,7 +1870,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
     if (gameFrontView3dSlide < 0.9f) {
-        view3dRadar(dl, view, radarLeft, radarBottom);
+        view3dRadar(dl, view, radarLeft, radarTop);
     }
     dl->PopClipRect();
 }
@@ -3186,9 +3187,13 @@ static void renderOverviewInWindow(ClientSim *cs) {
         /* The 3D view is on the frame in the map's place, and takes its own
            input: the map's pan, zoom, pings and readout mean nothing to it. */
         if (sdl3DrawIsScene3d()) {
-            float radarBottom = ry + (haveHud ? hud.newswireY : rh) - 10.0f;
+            /* Under the build strip where there is one, and in the bottom
+               left corner where there is not. */
+            float radarTop = haveHud
+                ? ry + hud.buildY + hud.buildH + 10.0f
+                : ry + rh - 2.0f * VIEW3D_RADAR_HALF - 10.0f;
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, rx + 10.0f,
-                        radarBottom);
+                        radarTop);
             ImGui::End();
             return;
         }
@@ -12613,6 +12618,8 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static Uint64 nextAt   = 0;
     static int    framesIn = 0;
     static const char *prefix = nullptr;
+    static bool   savedView3d = false;
+    static float  savedSlide  = 0.0f;
     if (step == -1) return;
     if (cs == nullptr || !clientSimIsRunning(cs)) return;
     Uint64 now = SDL_GetTicks();
@@ -12625,12 +12632,38 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
         nextAt   = now + (Uint64)(secs * 1000.0);
         step     = 0;
         framesIn = 0;
+        savedView3d = gameFrontView3d;
+        savedSlide  = gameFrontView3dSlide;
         gameFrontView3d      = steps[0].view3d;
         gameFrontView3dSlide = steps[0].slide;
         return;
     }
     /* Long enough in each view for it to come up and its camera to settle. */
     framesIn++;
+    /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
+       and clicks once in each 3D picture's wait, so the square marker and the
+       builder's errand show. */
+    if (steps[step].view3d) {
+        static float clickX = -1.0f, clickY = -1.0f;
+        static bool  clickRead = false;
+        if (!clickRead) {
+            clickRead = true;
+            const char *click = SDL_getenv("WINBOLO_DEBUG_CLICK");
+            if (click != nullptr) SDL_sscanf(click, "%f,%f", &clickX, &clickY);
+        }
+        if (clickX >= 0.0f && clickY >= 0.0f) {
+            ImGuiIO &io = ImGui::GetIO();
+            /* Every frame: with no real pointer in the window the platform
+               layer keeps reporting it as outside. */
+            io.AddMousePosEvent(clickX * io.DisplaySize.x,
+                                clickY * io.DisplaySize.y);
+            if (framesIn == 5) {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+            } else if (framesIn == 7) {
+                io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+            }
+        }
+    }
     if (now < nextAt || framesIn < 12) return;
     char path[FILENAME_MAX];
     SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
@@ -12638,6 +12671,10 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     step++;
     if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
         step = -1;
+        /* The setting goes back to what it was, so the run leaves the
+           player's file as it found it. */
+        gameFrontView3d      = savedView3d;
+        gameFrontView3dSlide = savedSlide;
         windowSetQuitting();
         return;
     }
