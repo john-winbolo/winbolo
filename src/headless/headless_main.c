@@ -303,12 +303,13 @@ static void logNetTick(int tickNum) {
     fprintf(logNetFile,
             "{\"type\":\"stat\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
             "\"alive\":%s,\"x\":%.3f,\"y\":%.3f,\"kills\":%d,\"deaths\":%d,"
-            "\"replays\":%d,\"net\":%d,"
+            "\"replays\":%d,\"net\":%d,\"resyncs\":%d,"
             "\"slope\":%d,\"step\":%d,\"sight\":%d,\"hhash\":%u,"
             "\"hills\":%s}\n",
             tickNum, (unsigned)serverTick, (unsigned)count,
             alive ? "true" : "false", (double)mx, (double)my, kills, deaths,
             reconPerSec, (int)clientSimGetNetStatus(humanSim),
+            clientSimGetMapResyncCount(humanSim),
             clientSimGetHeightSlopeSpeed(humanSim),
             clientSimGetHeightStepBlock(humanSim),
             clientSimGetHeightSight(humanSim) ? 1 : 0,
