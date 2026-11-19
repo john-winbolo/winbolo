@@ -27,20 +27,31 @@
  *  layer: one byte for each square at heights[mx * 256 + my],
  *  the same order as OverviewMap.tile[mx][my], or NULL for a
  *  flat map. SCENE3D_HEIGHT_AT reads one. One height unit is
- *  SCENE3D_HEIGHT_STEP of a square, eight to a wall. A
- *  square's corner is the average of the squares round that
- *  corner that are within SCENE3D_CLIFF_STEP units of the
- *  square itself, so a gentle change is a slope and a bigger
- *  one leaves the two squares at different levels with a
- *  face between them. A tall face is a cliff: rock that
- *  leans out to a dark foot, with a shade on the ground
- *  below it and a pale edge on the ground above, which are
- *  what show it from straight overhead.
+ *  SCENE3D_HEIGHT_STEP of a square, eight to a wall.
+ *
+ *  Painted ground is one continuous surface. A square's own
+ *  height is the surface at its middle, and between four
+ *  middles the surface is their blend, so a gentle change is
+ *  a slope. Two squares side by side that differ by more
+ *  than SCENE3D_CLIFF_STEP units, or of which one is water,
+ *  each keep their level, and the change between them is a
+ *  short steep band: rock for a cliff, a bank for a shore.
+ *  The band follows the line where the two sides weigh the
+ *  same, which cuts across corners, so a diagonal run of
+ *  steps is one slanted cliff and a river bend is round. A
+ *  square with a road, a wall, a pillbox or a base outweighs
+ *  its neighbours and stays square. The ground is darkened
+ *  below a cliff and beside a wall. scene3dGroundHeightAt
+ *  is this surface. Ground drawn from a tile sheet keeps
+ *  square corners (scene3dGroundCornerHeights) with a face
+ *  between two levels.
  *
  *  Remembered ground. A square that is not live, or is
  *  hidden, has its vertex colours multiplied by
  *  SCENE3D_REMEMBERED_RGB, so the drawer dims it by doing
- *  nothing at all.
+ *  nothing at all. On painted ground the vertices along the
+ *  line between live and remembered squares are dimmed half
+ *  way, so the line is a short fade.
  *********************************************************/
 
 #ifndef SCENE3D_GROUND_H
@@ -183,8 +194,12 @@ const uint8_t *scene3dGroundTops(void);
 void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
                                 float corners[4]);
 
-/* The ground height under world point (x, z). Zero for NULL heights or a
- * point off the map. */
+/* The height of the painted ground under world point (x, z), as it is drawn.
+ * Shores and the squares that stay square depend on what each square is,
+ * which is taken from the map scene3dGroundSync last compared, or is all
+ * grass before any sync. In a water square it is the height the water's
+ * level is measured from, not the bed. Zero for a point off the map, and for
+ * NULL heights before any sync. */
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
 
 #ifdef __cplusplus

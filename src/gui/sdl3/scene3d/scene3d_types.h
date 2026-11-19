@@ -81,6 +81,12 @@ extern "C" {
 
 #define SCENE3D_WALL_HEIGHT 1.0f
 #define SCENE3D_UV_NONE     (-1.0f)
+/* A vertex whose u is this takes no texture either, and its v is its
+ * material in place of its normal's length. Its normal is then free to be
+ * any direction at each corner of a triangle, which is how rounded ground is
+ * lit smoothly: normals of one length that point different ways shorten
+ * between the corners, and a length could not name the material. */
+#define SCENE3D_UV_MATERIAL (-2.0f)
 
 #define SCENE3D_MATERIAL_UNLIT   0.0f
 #define SCENE3D_MATERIAL_PLAIN   1.0f

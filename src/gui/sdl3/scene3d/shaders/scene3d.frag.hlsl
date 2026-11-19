@@ -105,6 +105,10 @@ float4 main(FragmentInput input) : SV_Target0 {
 
   float normalLength = length(input.normal);
   float material = floor(normalLength + 0.5);
+  if (input.uv.x < -1.5) {
+    /* SCENE3D_UV_MATERIAL: the material is in v. */
+    material = floor(input.uv.y + 0.5);
+  }
   float3 normal = normalLength > 0.001 ? input.normal / normalLength
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
