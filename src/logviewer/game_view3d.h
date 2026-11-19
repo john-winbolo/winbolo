@@ -58,6 +58,10 @@ struct Scene3dView;
 /* Whether the 3D view can be drawn: the viewer's renderer is SDL's GPU one. */
 bool lv_view3dAvailable(void);
 
+/* Turns the view on or off and has the 2D map drawn afresh when it comes
+ * back (logviewer.c). What the viewer's controls call. */
+void lvHostSetView3d(bool on);
+
 /* The switch. Turning it on where the view is not available does nothing. */
 bool lv_view3dIsOn(void);
 void lv_view3dSetOn(bool on);
@@ -100,6 +104,7 @@ int lv_view3dTankAt(float px, float py);
 /* A build without the 3D view (the client's embedded copy of the viewer):
  * the same calls, doing nothing. */
 static inline bool lv_view3dAvailable(void) { return false; }
+static inline void lvHostSetView3d(bool on) { (void)on; }
 static inline bool lv_view3dIsOn(void) { return false; }
 static inline void lv_view3dSetOn(bool on) { (void)on; }
 static inline void lv_view3dShutdown(void) {}

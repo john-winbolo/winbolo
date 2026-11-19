@@ -3422,6 +3422,10 @@ set(SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_view.c
     src/gui/sdl3/scene3d/scene3d_view_snapshot.c
     ${WINBOLO_SCENE3D_SOURCES})
+# Desktop only. This is already the desktop half of the file (the iOS targets
+# are in the other), and the web and Android builds have CMake roots of their
+# own; the test below is for a configure of this file with either toolchain.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
                            PRIVATE src/bolo/public src/gui/sdl3)
@@ -3445,6 +3449,7 @@ add_custom_command(TARGET Scene3dShot POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/data/tile.bmp
         $<TARGET_FILE_DIR:Scene3dShot>/data/tile.bmp)
+endif() # NOT EMSCRIPTEN AND NOT ANDROID
 
 # ---------------------------------------------------------------------------
 # BrainTest (standalone brain debug viewer with overlays)

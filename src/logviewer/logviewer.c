@@ -1804,7 +1804,9 @@ static void lvHostHandleFullScreenChange(const SDL_Event *e) {
  * live feed can change between the views and step through time as a log
  * file can. */
 /* Turns the 3D view on or off. The 2D map is drawn afresh when it comes
- * back, since nothing kept its picture up to date meanwhile. */
+ * back, since nothing kept its picture up to date meanwhile. A build without
+ * the view has game_view3d.h's call that does nothing. */
+#if defined(LV_SCENE3D)
 void lvHostSetView3d(bool on) {
     lv_view3dSetOn(on);
     lv_drawDirtyScreen();
@@ -1812,6 +1814,7 @@ void lvHostSetView3d(bool on) {
         g_lv->wantScreenUpdate = TRUE;
     }
 }
+#endif
 
 /* The 3D view in place of the 2D map: over the part of the window the
  * sidebars and the menu bar leave. FALSE when it is off or could not be

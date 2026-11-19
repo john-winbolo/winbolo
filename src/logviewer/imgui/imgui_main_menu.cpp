@@ -52,7 +52,6 @@ extern "C" {
     void lv_soundSetVolume(int pct);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
-    void lvHostSetView3d(bool on);
     #include "../game_view3d.h"
 }
 

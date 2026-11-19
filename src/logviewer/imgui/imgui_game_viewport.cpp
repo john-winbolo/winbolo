@@ -46,7 +46,6 @@ extern "C" {
     void lv_windowPause(void);
     void lv_screenGetSubOffset(int *x, int *y);
     void lv_screenPanToTotalPixels(int totalPxX, int totalPxY);
-    void lvHostSetView3d(bool on);
     #include "../game_view3d.h"
 }
 #if defined(LV_SCENE3D)

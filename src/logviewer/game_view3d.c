@@ -29,6 +29,12 @@
  *  plain bytes in an LvSceneFeed.
  *********************************************************/
 
+/* A build without the 3D view (LV_SCENE3D unset: the client's embedded copy
+ * of the viewer, and the web viewer, whose source list takes every .c file
+ * here) compiles nothing below: game_view3d.h gives those builds calls that
+ * do nothing. */
+#if defined(LV_SCENE3D)
+
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <stdlib.h>
@@ -463,3 +469,9 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   s_haveRect = true;
   return true;
 }
+
+#else
+
+typedef int LvView3dNotBuilt;
+
+#endif /* LV_SCENE3D */
