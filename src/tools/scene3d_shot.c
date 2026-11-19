@@ -1060,6 +1060,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->hills = false;
   o->plain = false;
   o->tiles = false;
+  o->quality = SCENE3D_QUALITY_DEFAULT;
+  o->frameFlags = 0;
+  o->frames = 0;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -1393,6 +1396,17 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       printf("frame: %.1f ms each over %d frames\n",
              (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
              o->frames);
+      /* The same again with the picture read back once, after the last
+       * frame: on a real GPU the reading back above is most of the time, and
+       * this is the drawing alone. */
+      began = SDL_GetTicksNS();
+      for (int i = 0; ok && i < o->frames; i++) {
+        ok = mapSceneDraw(gpu, target, &scene, &frame);
+      }
+      ok = ok && scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+      printf("drawing: %.2f ms each over %d frames read back once\n",
+             (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
+             o->frames);
     }
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
@@ -1569,6 +1583,7 @@ static bool checkPicture(const uint8_t *rgba, int width, int height,
 
 int main(int argc, char **argv) {
   Options o;
+  memset(&o, 0, sizeof o);
   if (!parseOptions(argc, argv, &o)) {
     return usage();
   }
