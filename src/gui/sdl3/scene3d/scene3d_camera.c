@@ -321,56 +321,89 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
 
 void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
                       float origin[3], float dir[3]) {
-  float right[3], up[3], forward[3];
-  const float halfH = tanf(cam->fovY * 0.5f);
-  const float halfW = halfH * (cam->viewW / cam->viewH);
-  const float nx = (2.0f * px / cam->viewW - 1.0f) * halfW;
-  const float ny = (1.0f - 2.0f * py / cam->viewH) * halfH;
+  /* Both ends come from the matrices as they stand, not from the rig's
+     pitch and yaw, so a caller that has moved the eye and worked the
+     matrices out again still gets the ray through the pixel it drew. */
+  const float nx = 2.0f * px / cam->viewW - 1.0f;
+  const float ny = 1.0f - 2.0f * py / cam->viewH;
+  float nearP[4], farP[4];
   int c;
 
-  cameraAxes(cam, right, up, forward);
+  scene3dMatTransform(nearP, cam->invViewProj, nx, ny, 0.0f, 1.0f);
+  scene3dMatTransform(farP, cam->invViewProj, nx, ny, 1.0f, 1.0f);
+  if (fabsf(nearP[3]) < 1e-12f || fabsf(farP[3]) < 1e-12f) {
+    /* No inverse to go by: the rig's own axes. */
+    float right[3], up[3], forward[3];
+    const float halfH = tanf(cam->fovY * 0.5f);
+    const float halfW = halfH * (cam->viewW / cam->viewH);
+    cameraAxes(cam, right, up, forward);
+    for (c = 0; c < 3; c++) {
+      origin[c] = cam->eye[c];
+      dir[c] = forward[c] + right[c] * nx * halfW + up[c] * ny * halfH;
+    }
+    normalise3(dir);
+    return;
+  }
   for (c = 0; c < 3; c++) {
-    origin[c] = cam->eye[c];
-    dir[c] = forward[c] + right[c] * nx + up[c] * ny;
+    origin[c] = nearP[c] / nearP[3];
+    dir[c] = farP[c] / farP[3] - origin[c];
   }
   normalise3(dir);
 }
 
-/* The ray's height above the ground at distance t along it. */
-static float aboveGround(const uint8_t *heights, const float origin[3],
-                         const float dir[3], float t) {
-  return origin[1] + dir[1] * t -
-         scene3dGroundHeightAt(heights, origin[0] + dir[0] * t,
-                               origin[2] + dir[2] * t);
+/* The top of whatever stands at (x, z): the ground, or the roof of the wall
+ * on that square. */
+static float surfaceAt(const uint8_t *heights, const uint8_t *tops, float x,
+                       float z) {
+  if (tops != NULL) {
+    int mx = (int)floorf(x), my = (int)floorf(z);
+    if (mx >= 0 && mx < 256 && my >= 0 && my < 256 && tops[mx * 256 + my] > 0) {
+      float base = heights != NULL
+                       ? (float)heights[mx * 256 + my] * SCENE3D_HEIGHT_STEP
+                       : 0.0f;
+      return base + (float)tops[mx * 256 + my] * SCENE3D_HEIGHT_STEP;
+    }
+  }
+  return scene3dGroundHeightAt(heights, x, z);
 }
 
-bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
-                             const uint8_t *heights, float hit[3], int *mapX,
-                             int *mapY) {
+/* The ray's height above the surface at distance t along it. */
+static float aboveSurface(const uint8_t *heights, const uint8_t *tops,
+                          const float origin[3], const float dir[3], float t) {
+  return origin[1] + dir[1] * t -
+         surfaceAt(heights, tops, origin[0] + dir[0] * t,
+                   origin[2] + dir[2] * t);
+}
+
+bool scene3dCameraPickSurface(const Scene3dCamera *cam, float px, float py,
+                              const uint8_t *heights, const uint8_t *tops,
+                              float hit[3], int *mapX, int *mapY) {
   float origin[3], dir[3];
   float t;
   int mx, my;
 
   scene3dCameraRay(cam, px, py, origin, dir);
 
-  if (heights == NULL) {
+  if (heights == NULL && tops == NULL) {
     if (dir[1] > -1e-6f) return false;
     t = -origin[1] / dir[1];
     if (t < 0.0f) return false;
   } else {
+    /* Nothing is taller than this, so the search starts where the ray
+       comes down to it. */
+    float ceiling = (heights != NULL ? PICK_MAX_HEIGHT : 0.0f) +
+                    (tops != NULL ? PICK_MAX_HEIGHT : 0.0f);
     float lo = 0.0f, hi, step;
     bool found = false;
     int i;
-    /* Nothing is taller than the height field's top, so start where the
-       ray comes down to it. */
-    if (origin[1] > PICK_MAX_HEIGHT) {
+    if (origin[1] > ceiling) {
       if (dir[1] > -1e-6f) return false;
-      lo = (PICK_MAX_HEIGHT - origin[1]) / dir[1];
+      lo = (ceiling - origin[1]) / dir[1];
     }
-    if (aboveGround(heights, origin, dir, lo) < 0.0f) return false;
+    if (aboveSurface(heights, tops, origin, dir, lo) < 0.0f) return false;
     hi = lo;
     for (step = lo + PICK_STEP; step <= cam->farZ; step += PICK_STEP) {
-      if (aboveGround(heights, origin, dir, step) <= 0.0f) {
+      if (aboveSurface(heights, tops, origin, dir, step) <= 0.0f) {
         hi = step;
         found = true;
         break;
@@ -378,9 +411,11 @@ bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
       lo = step;
     }
     if (!found) return false;
-    for (i = 0; i < 16; i++) {
+    /* Closing in from the far side leaves the point just inside whatever
+       the ray met, so a wall's side picks the wall's own square. */
+    for (i = 0; i < 20; i++) {
       float mid = (lo + hi) * 0.5f;
-      if (aboveGround(heights, origin, dir, mid) <= 0.0f) {
+      if (aboveSurface(heights, tops, origin, dir, mid) <= 0.0f) {
         hi = mid;
       } else {
         lo = mid;
@@ -405,6 +440,13 @@ bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
   if (mapX != NULL) *mapX = mx;
   if (mapY != NULL) *mapY = my;
   return true;
+}
+
+bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
+                             const uint8_t *heights, float hit[3], int *mapX,
+                             int *mapY) {
+  return scene3dCameraPickSurface(cam, px, py, heights, scene3dGroundTops(),
+                                  hit, mapX, mapY);
 }
 
 bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],

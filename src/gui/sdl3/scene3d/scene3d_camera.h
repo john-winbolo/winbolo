@@ -158,15 +158,29 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
  * of slide or view size with no update in between. */
 void scene3dCameraRefresh(Scene3dCamera *cam);
 
-/* The ray through view pixel (px, py), measured from the view's top left.
- * dir is unit length. */
+/* The ray through view pixel (px, py), measured from the view's top left:
+ * it starts on the near plane and dir is unit length. Both are worked out
+ * from invViewProj, so they follow the matrices as they stand: a caller that
+ * moves eye must work out view, viewProj and invViewProj again, and the ray
+ * is then right for the picture those draw. */
 void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
                       float origin[3], float dir[3]);
 
-/* Where the ray through a pixel meets the ground, and the map square that
- * is. With NULL heights the ground is the plane y = 0; otherwise it is the
- * height field of scene3d_ground.h. False when the ray misses the ground or
- * meets it off the map. hit and the square pointers may each be NULL. */
+/* Where the ray through a pixel first meets the ground or a wall, and the
+ * map square that is. With NULL heights the ground is the plane y = 0;
+ * otherwise it is the height field of scene3d_ground.h. tops is what stands
+ * on each square, tops[mx * 256 + my] height units above the square's own
+ * height, or NULL for nothing: a ray that meets a wall's side or roof stops
+ * there and picks the wall's square, not the ground behind it. False when
+ * the ray meets nothing or meets it off the map. hit and the square pointers
+ * may each be NULL. */
+bool scene3dCameraPickSurface(const Scene3dCamera *cam, float px, float py,
+                              const uint8_t *heights, const uint8_t *tops,
+                              float hit[3], int *mapX, int *mapY);
+
+/* The same against the walls of the map the ground builder last compared:
+ * scene3dCameraPickSurface with scene3dGroundTops() from scene3d_ground.h,
+ * which is nothing until scene3dGroundSync has run. */
 bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
                              const uint8_t *heights, float hit[3], int *mapX,
                              int *mapY);

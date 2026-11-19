@@ -31,6 +31,7 @@
 #include "global.h"
 #include "tilenum.h"
 
+#include "scene3d_camera.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 
@@ -70,8 +71,11 @@ typedef struct GroundScratch {
 /* One square as the builder reads it. */
 typedef struct GroundSquare {
   Scene3dGroundKind kind;
-  float             corner[4]; /* surface heights, water level included */
-  float             ground[4]; /* the same without the water level */
+  float             corner[4]; /* the solid surface: the ground, a wall's
+                                  footing, painted water's bed, or a tile
+                                  sheet's water at its level */
+  float             ground[4]; /* the height field alone */
+  float             water[4];  /* the water's surface, for a water square */
   int               height;    /* the square's own height units */
   int               mx, my;
 } GroundSquare;
@@ -221,8 +225,8 @@ static const Rgb kAsphalt = { 82, 84, 90 };
 static const Rgb kRoadLine = { 214, 208, 182 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
-static const Rgb kShallow = { 112, 182, 194 };
 static const Rgb kSea = { 26, 72, 138 };
+static const Rgb kSeaBed = { 54, 74, 92 };
 static const Rgb kBrick = { 172, 112, 82 };
 static const Rgb kBrickBase = { 112, 78, 62 };
 static const Rgb kRoof = { 192, 156, 116 };
@@ -263,6 +267,12 @@ static float levelOfKind(Scene3dGroundKind kind, bool painted) {
   }
 }
 
+/* How far under its surface painted water's bed lies. */
+static float depthOfKind(Scene3dGroundKind kind) {
+  return kind == SCENE3D_GROUND_DEEP_SEA ? SCENE3D_SEA_DEPTH
+                                         : SCENE3D_RIVER_DEPTH;
+}
+
 /* Reads one square. Off the map and never seen both come back as unseen. */
 static void readSquare(GroundSquare *sq, const OverviewMap *om,
                        const uint8_t *heights, bool painted, int mx, int my) {
@@ -272,7 +282,7 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
   sq->height = 0;
   sq->mx = mx;
   sq->my = my;
-  for (i = 0; i < 4; i++) sq->corner[i] = sq->ground[i] = 0.0f;
+  for (i = 0; i < 4; i++) sq->corner[i] = sq->ground[i] = sq->water[i] = 0.0f;
   if (!inMap(mx, my)) {
     sq->kind = SCENE3D_GROUND_UNSEEN;
     return;
@@ -284,7 +294,37 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
     sq->height = SCENE3D_HEIGHT_AT(heights, mx, my);
     scene3dGroundCornerHeights(heights, mx, my, sq->ground);
   }
-  for (i = 0; i < 4; i++) sq->corner[i] = sq->ground[i] + level;
+  for (i = 0; i < 4; i++) {
+    sq->water[i] = sq->corner[i] = sq->ground[i] + level;
+  }
+  if (painted && isWater(sq->kind)) {
+    /* Painted water lies over a bed. A corner that any land shares is at the
+       ground's own height, so the bed runs up into the land with no step;
+       any other is as deep as the water round it. */
+    for (i = 0; i < 4; i++) {
+      int cx = (i == SE || i == NE) ? 1 : 0, cy = (i == SW || i == SE) ? 1 : 0;
+      float depth = 0.0f;
+      int count = 0, dx, dy;
+      bool land = false;
+      for (dy = -1; dy <= 0 && !land; dy++) {
+        for (dx = -1; dx <= 0 && !land; dx++) {
+          int x = mx + cx + dx, y = my + cy + dy;
+          Scene3dGroundKind k;
+          if (!inMap(x, y)) continue;
+          k = scene3dGroundKindOfTile(om->tile[x][y]);
+          if (k == SCENE3D_GROUND_UNSEEN) continue;
+          if (!isWater(k)) {
+            land = true;
+          } else {
+            depth += depthOfKind(k);
+            count++;
+          }
+        }
+      }
+      sq->corner[i] = land ? sq->ground[i]
+                           : sq->water[i] - depth / (float)count;
+    }
+  }
   if (sq->kind == SCENE3D_GROUND_BUILDING ||
       sq->kind == SCENE3D_GROUND_HALF_BUILDING) {
     /* A wall stands on a level footing at its square's lowest corner, so
@@ -713,31 +753,294 @@ static const GroundEdge kEdges[4] = {
   { -1, 0, NW, SW, NE, SE, SCENE3D_FACE_WEST }
 };
 
-/* The vertical face that closes the gap where this square's edge stands
- * above the neighbour's: a river bank, a sea shelf or a cliff. Each square
- * closes only the part where it is the higher of the two. */
+/* A triangle with a colour for each corner, counter-clockwise seen from its
+ * front. */
+static bool addTriCols(Scene3dMesh *out, const float p[3][3],
+                       const uint8_t col[3][4], float material) {
+  float d1[3], d2[3], n[3], len;
+  uint32_t base;
+  int i, k;
+
+  if (!scene3dMeshReserve(out, 3, 3)) return false;
+  for (k = 0; k < 3; k++) {
+    d1[k] = p[1][k] - p[0][k];
+    d2[k] = p[2][k] - p[0][k];
+  }
+  n[0] = d1[1] * d2[2] - d1[2] * d2[1];
+  n[1] = d1[2] * d2[0] - d1[0] * d2[2];
+  n[2] = d1[0] * d2[1] - d1[1] * d2[0];
+  len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (len < 1e-12f) return true;
+  for (k = 0; k < 3; k++) n[k] /= len;
+  base = out->vertCount;
+  for (i = 0; i < 3; i++) putVert(out, p[i], n, material, col[i]);
+  for (i = 0; i < 3; i++) out->indices[out->indexCount++] = base + (uint32_t)i;
+  return true;
+}
+
+#define CLIFF_FACE_MIN 0.30f /* a step this tall or taller is a rock face */
+#define CLIFF_BATTER   0.15f /* how far a rock face's foot stands out */
+#define CLIFF_FOOT     0.24f /* the dark band at a rock face's foot */
+#define CLIFF_SINK     0.07f /* a rock face's foot goes this far into the
+                                ground, which may fall away from it */
+#define CLIFF_SHADE    0.55f /* how far towards the square's middle the
+                                shade at a cliff's foot reaches */
+#define CLIFF_LIP      0.17f /* the same for the pale edge along its top */
+#define CLIFF_LIFT     0.02f /* the shade and the edge lie this far above
+                                the ground they are drawn over */
+
+static const Rgb kRock = { 168, 152, 132 };
+static const Rgb kRockFoot = { 62, 56, 52 };
+
+/* Where the foot of one edge's rock face ends at each of the edge's two
+ * corners, kept so the gap between two faces that meet at an outward corner
+ * can be filled. */
+typedef struct CliffFoot {
+  bool  rock;
+  float a[3], b[3];
+} CliffFoot;
+
+/* The face that closes the gap where this square's edge stands above the
+ * neighbour's. Each square closes only the part where it is the higher of the
+ * two. A short step is a plain earth face. A tall one is a cliff: rock that
+ * leans out to its foot, where it darkens, so that it shows from straight
+ * above as well as from the side. */
 static bool addStepFace(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
                         const GroundSquare *mine, const GroundSquare *next,
-                        const uint8_t rgba[4]) {
+                        const uint8_t tint[4], CliffFoot *foot) {
   const float eps = 0.0005f;
   float topA = mine->corner[e->a], topB = mine->corner[e->b];
   float lowA = next->corner[e->na], lowB = next->corner[e->nb];
-  float p0[3], p1[3], p2[3], p3[3];
-  bool openA, openB;
+  float gapA, gapB, outA, outB, bandA, bandB;
+  float p[4][3], top[2][3], mid[2][3], low[2][3];
+  uint8_t col[4][4], rockCol[4], midCol[4], footCol[4], earthCol[4];
+  bool lean;
+  int k;
 
+  foot->rock = false;
   if (lowA > topA) lowA = topA;
   if (lowB > topB) lowB = topB;
-  openA = topA - lowA > eps;
-  openB = topB - lowB > eps;
-  if (!openA && !openB) return true;
+  gapA = topA - lowA;
+  gapB = topB - lowB;
+  if (gapA <= eps && gapB <= eps) return true;
 
-  cornerPoint(p0, mx, my, e->a, topA);
-  cornerPoint(p1, mx, my, e->a, lowA);
-  cornerPoint(p2, mx, my, e->b, lowB);
-  cornerPoint(p3, mx, my, e->b, topB);
-  if (!openA) return scene3dMeshAddTri(out, p0, p2, p3, NULL, rgba);
-  if (!openB) return scene3dMeshAddTri(out, p0, p1, p2, NULL, rgba);
-  return scene3dMeshAddQuad(out, p0, p1, p2, p3, NULL, rgba);
+  cornerPoint(top[0], mx, my, e->a, topA);
+  cornerPoint(top[1], mx, my, e->b, topB);
+  if (gapA < CLIFF_FACE_MIN && gapB < CLIFF_FACE_MIN) {
+    tinted(earthCol, kEarth, tint);
+    cornerPoint(low[0], mx, my, e->a, lowA);
+    cornerPoint(low[1], mx, my, e->b, lowB);
+    if (gapA <= eps) {
+      return scene3dMeshAddTri(out, top[0], low[1], top[1], NULL, earthCol);
+    }
+    if (gapB <= eps) {
+      return scene3dMeshAddTri(out, top[0], low[0], low[1], NULL, earthCol);
+    }
+    return scene3dMeshAddQuad(out, top[0], low[0], low[1], top[1], NULL,
+                              earthCol);
+  }
+
+  /* A wall stands in the way of a foot that leans out. */
+  lean = next->kind != SCENE3D_GROUND_BUILDING &&
+         next->kind != SCENE3D_GROUND_HALF_BUILDING;
+  outA = lean ? fminf(CLIFF_BATTER, gapA * 0.3f) : 0.0f;
+  outB = lean ? fminf(CLIFF_BATTER, gapB * 0.3f) : 0.0f;
+  cornerPoint(low[0], mx, my, e->a, lowA - (gapA > eps ? CLIFF_SINK : 0.0f));
+  cornerPoint(low[1], mx, my, e->b, lowB - (gapB > eps ? CLIFF_SINK : 0.0f));
+  low[0][0] += (float)e->dx * outA;
+  low[0][2] += (float)e->dy * outA;
+  low[1][0] += (float)e->dx * outB;
+  low[1][2] += (float)e->dy * outB;
+  /* The dark band's top, as a part of the way up from the foot. */
+  bandA = gapA > eps ? fminf(CLIFF_FOOT, gapA * 0.45f) / gapA : 0.0f;
+  bandB = gapB > eps ? fminf(CLIFF_FOOT, gapB * 0.45f) / gapB : 0.0f;
+  for (k = 0; k < 3; k++) {
+    float fromA = k == 1 ? lowA : low[0][k];
+    float fromB = k == 1 ? lowB : low[1][k];
+    mid[0][k] = fromA + (top[0][k] - fromA) * bandA;
+    mid[1][k] = fromB + (top[1][k] - fromB) * bandB;
+  }
+  shaded(rockCol, kRock, 1.0f, tint);
+  shaded(footCol, kRockFoot, 1.0f, tint);
+  shaded(midCol, kRock, 0.78f, tint);
+
+  memcpy(p[0], top[0], sizeof(p[0]));
+  memcpy(p[1], mid[0], sizeof(p[0]));
+  memcpy(p[2], mid[1], sizeof(p[0]));
+  memcpy(p[3], top[1], sizeof(p[0]));
+  memcpy(col[0], rockCol, 4);
+  memcpy(col[1], midCol, 4);
+  memcpy(col[2], midCol, 4);
+  memcpy(col[3], rockCol, 4);
+  if (!addQuadCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
+                   SCENE3D_MATERIAL_ROCK, false)) {
+    return false;
+  }
+  memcpy(p[0], mid[0], sizeof(p[0]));
+  memcpy(p[1], low[0], sizeof(p[0]));
+  memcpy(p[2], low[1], sizeof(p[0]));
+  memcpy(p[3], mid[1], sizeof(p[0]));
+  memcpy(col[0], midCol, 4);
+  memcpy(col[1], footCol, 4);
+  memcpy(col[2], footCol, 4);
+  memcpy(col[3], midCol, 4);
+  if (!addQuadCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
+                   SCENE3D_MATERIAL_ROCK, false)) {
+    return false;
+  }
+  /* A leaning face is closed at each end, seen from either side, since the
+     face that carries on from it may lean differently or not at all. */
+  for (k = 0; k < 2 && lean; k++) {
+    float cheek[3][3];
+    uint8_t cheekCol[3][4];
+    float t;
+    int j;
+    if ((k == 0 ? outA : outB) <= 0.0f) continue;
+    memcpy(cheek[0], top[k], sizeof(cheek[0]));
+    memcpy(cheek[1], low[k], sizeof(cheek[1]));
+    memcpy(cheek[2], top[k], sizeof(cheek[2]));
+    cheek[2][1] = low[k][1];
+    memcpy(cheekCol[0], rockCol, 4);
+    memcpy(cheekCol[1], footCol, 4);
+    memcpy(cheekCol[2], footCol, 4);
+    if (!addTriCols(out, (const float (*)[3])cheek,
+                    (const uint8_t (*)[4])cheekCol, SCENE3D_MATERIAL_ROCK)) {
+      return false;
+    }
+    for (j = 0; j < 3; j++) {
+      t = cheek[1][j];
+      cheek[1][j] = cheek[2][j];
+      cheek[2][j] = t;
+    }
+    if (!addTriCols(out, (const float (*)[3])cheek,
+                    (const uint8_t (*)[4])cheekCol, SCENE3D_MATERIAL_ROCK)) {
+      return false;
+    }
+  }
+  foot->rock = lean;
+  memcpy(foot->a, low[0], sizeof(foot->a));
+  memcpy(foot->b, low[1], sizeof(foot->b));
+  return true;
+}
+
+/* Fills the wedge left open at a corner where two of a square's rock faces
+ * lean out in different directions. */
+static bool addCliffCorners(Scene3dMesh *out, int mx, int my,
+                            const GroundSquare *mine, const CliffFoot foot[4],
+                            const uint8_t tint[4]) {
+  uint8_t col[3][4];
+  bool ok = true;
+  int c, i, j, k;
+
+  shaded(col[0], kRock, 0.9f, tint);
+  shaded(col[1], kRockFoot, 1.0f, tint);
+  memcpy(col[2], col[1], 4);
+  for (c = 0; c < 4 && ok; c++) {
+    const float *feet[2];
+    float p[3][3], centre[3], n[3], d1[3], d2[3];
+    int found = 0;
+    for (i = 0; i < 4 && found < 2; i++) {
+      if (!foot[i].rock) continue;
+      if (kEdges[i].a == c) feet[found++] = foot[i].a;
+      else if (kEdges[i].b == c) feet[found++] = foot[i].b;
+    }
+    if (found < 2) continue;
+    cornerPoint(p[0], mx, my, c, mine->corner[c]);
+    memcpy(p[1], feet[0], sizeof(p[1]));
+    memcpy(p[2], feet[1], sizeof(p[2]));
+    /* Wound so that it faces away from the square. */
+    centre[0] = (float)mx + 0.5f;
+    centre[1] = p[0][1];
+    centre[2] = (float)my + 0.5f;
+    for (k = 0; k < 3; k++) {
+      d1[k] = p[1][k] - p[0][k];
+      d2[k] = p[2][k] - p[0][k];
+    }
+    n[0] = d1[1] * d2[2] - d1[2] * d2[1];
+    n[2] = d1[0] * d2[1] - d1[1] * d2[0];
+    if (n[0] * (p[0][0] - centre[0]) + n[2] * (p[0][2] - centre[2]) < 0.0f) {
+      for (j = 0; j < 3; j++) {
+        float t = p[1][j];
+        p[1][j] = p[2][j];
+        p[2][j] = t;
+      }
+    }
+    ok = addTriCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
+                    SCENE3D_MATERIAL_ROCK);
+  }
+  return ok;
+}
+
+/* What shows a cliff from straight above, where its face cannot be seen: on
+ * the square at its foot a shade that fades towards the square's middle, and
+ * on the square at its top a pale edge. Both are see-through and lie just
+ * over the ground. `towards` is how far to the middle the strip reaches. */
+static bool addEdgeStrip(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
+                         const float corner[4], float towards,
+                         const uint8_t atEdge[4], const uint8_t inside[4]) {
+  float p[4][3], centre[3];
+  uint8_t col[4][4];
+  int k;
+
+  centre[0] = (float)mx + 0.5f;
+  centre[1] = withinSquare(corner, 0.5f, 0.5f) + CLIFF_LIFT;
+  centre[2] = (float)my + 0.5f;
+  /* e->a is on the left seen from outside, so from above the order b, a and
+     then inward is counter-clockwise. */
+  cornerPoint(p[0], mx, my, e->b, corner[e->b] + CLIFF_LIFT);
+  cornerPoint(p[1], mx, my, e->a, corner[e->a] + CLIFF_LIFT);
+  for (k = 0; k < 3; k++) {
+    p[2][k] = p[1][k] + (centre[k] - p[1][k]) * towards;
+    p[3][k] = p[0][k] + (centre[k] - p[0][k]) * towards;
+  }
+  memcpy(col[0], atEdge, 4);
+  memcpy(col[1], atEdge, 4);
+  memcpy(col[2], inside, 4);
+  memcpy(col[3], inside, 4);
+  return addQuadCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
+                     SCENE3D_MATERIAL_PLAIN, true);
+}
+
+/* The shade and the pale edge for each of a square's edges that is the foot
+ * or the top of a cliff. */
+static bool addCliffMarks(Scene3dMesh *out, int mx, int my,
+                          const GroundSquare *mine, const GroundSquare next[8],
+                          const uint8_t tint[4]) {
+  static const Rgb kLip = { 232, 226, 196 };
+  uint8_t shade[4] = { 0, 0, 0, 150 }, clear[4] = { 0, 0, 0, 0 };
+  uint8_t lip[4], lipClear[4];
+  bool ok = true;
+  int i;
+
+  if (mine->kind == SCENE3D_GROUND_BUILDING ||
+      mine->kind == SCENE3D_GROUND_HALF_BUILDING || isWater(mine->kind)) {
+    return true;
+  }
+  shaded(lip, kLip, 1.0f, tint);
+  lip[3] = 150;
+  memcpy(lipClear, lip, 4);
+  lipClear[3] = 0;
+  for (i = 0; i < 4 && ok; i++) {
+    const GroundEdge *e = &kEdges[i];
+    const GroundSquare *n = &next[i];
+    float upA, upB;
+    if (n->kind == SCENE3D_GROUND_UNSEEN) continue;
+    if (n->kind == SCENE3D_GROUND_BUILDING ||
+        n->kind == SCENE3D_GROUND_HALF_BUILDING) {
+      continue;
+    }
+    /* How far the neighbour stands above this square along the edge. */
+    upA = n->corner[e->na] - mine->corner[e->a];
+    upB = n->corner[e->nb] - mine->corner[e->b];
+    if (upA >= CLIFF_FACE_MIN || upB >= CLIFF_FACE_MIN) {
+      ok = addEdgeStrip(out, mx, my, e, mine->corner, CLIFF_SHADE, shade,
+                        clear);
+    } else if (-upA >= CLIFF_FACE_MIN || -upB >= CLIFF_FACE_MIN) {
+      ok = addEdgeStrip(out, mx, my, e, mine->corner, CLIFF_LIP, lip,
+                        lipClear);
+    }
+  }
+  return ok;
 }
 
 /* ---- roads and bridges ---- */
@@ -844,7 +1147,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   uint8_t asphaltCol[4], lineCol[4], kerbCol[4], railCol[4], underCol[4];
   float deck[4];
   float deckY = withinSquare(mine->ground, 0.5f, 0.5f);
-  float waterY = deckY + SCENE3D_RIVER_LEVEL;
+  float waterY = deckY + SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH;
   bool ok;
   int i;
 
@@ -870,7 +1173,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
            addBoxIn(out, mx, my, 0.0f, 0.0f, 1.0f, 1.0f, deckY - DECK_THICK,
                     deckY, underCol, SCENE3D_FACE_SIDES | SCENE3D_FACE_DOWN,
                     SCENE3D_MATERIAL_PLAIN) &&
-           addBoxIn(out, mx, my, 0.38f, 0.38f, 0.62f, 0.62f, waterY - 0.3f,
+           addBoxIn(out, mx, my, 0.38f, 0.38f, 0.62f, 0.62f, waterY,
                     deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
                     SCENE3D_MATERIAL_PLAIN);
   }
@@ -891,7 +1194,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
                   1.0f - DECK_EDGE, deckY, deckY + RAIL_HIGH, railCol,
                   SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
                   SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.40f, 0.16f, 0.60f, 0.84f, waterY - 0.3f,
+         addBoxIn(out, mx, my, 0.40f, 0.16f, 0.60f, 0.84f, waterY,
                   deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
                   SCENE3D_MATERIAL_PLAIN);
   } else {
@@ -908,7 +1211,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
                   1.0f - DECK_EDGE, 1.0f, deckY, deckY + RAIL_HIGH, railCol,
                   SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
                   SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.16f, 0.40f, 0.84f, 0.60f, waterY - 0.3f,
+         addBoxIn(out, mx, my, 0.16f, 0.40f, 0.84f, 0.60f, waterY,
                   deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
                   SCENE3D_MATERIAL_PLAIN);
   }
@@ -917,113 +1220,169 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
 
 /* ---- water ---- */
 
-#define BANK_WIDTH 0.24f /* how far a bank reaches into its water square */
-#define BANK_DROP  0.14f /* how far below the surface its foot is */
-
 static const uint8_t *waterColour(Scene3dGroundKind kind) {
   return kind == SCENE3D_GROUND_DEEP_SEA ? kSea : kRiver;
 }
 
-/* Painted water: the surface, paler over the shallows along any land, and a
- * sloping bank down from each edge and corner that land stands on. */
-static bool addWater(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
-                     const GroundSquare next[8], const uint8_t tint[4]) {
-  uint8_t cornerCol[4][4], midCol[4], sandCol[4], lowCol[4];
-  bool bank[4];
-  bool ok;
-  int c, i, k;
+/* One point of a water square: a corner, the middle of an edge, or the
+ * square's own middle. */
+typedef struct WaterPoint {
+  float   x, z;
+  float   bed, top;    /* heights of the bed and of the water over it */
+  uint8_t bedCol[4];
+  uint8_t topCol[4];   /* alpha is the depth, SCENE3D_WATER_ALPHA */
+} WaterPoint;
 
-  for (c = 0; c < 4; c++) {
-    float sum[3];
-    Rgb mixed;
-    int count = 1;
-    bool shallow = false;
-    for (k = 0; k < 3; k++) sum[k] = (float)waterColour(mine->kind)[k];
-    for (i = 0; i < 3; i++) {
-      const GroundSquare *n = &next[kCornerShare[c][i]];
-      if (n->kind == SCENE3D_GROUND_UNSEEN) continue;
-      if (!isWater(n->kind)) {
-        shallow = true;
-        break;
-      }
-      for (k = 0; k < 3; k++) sum[k] += (float)waterColour(n->kind)[k];
-      count++;
-    }
-    if (shallow) {
-      shaded(cornerCol[c], kShallow, 1.0f, tint);
-    } else {
-      for (k = 0; k < 3; k++) {
-        mixed[k] = (uint8_t)(sum[k] / (float)count + 0.5f);
-      }
-      shaded(cornerCol[c], mixed, 1.0f, tint);
-    }
-  }
-  shaded(midCol, waterColour(mine->kind), 1.0f, tint);
-  ok = addFan(out, mx, my, mine->corner, (const uint8_t (*)[4])cornerCol,
-              midCol, SCENE3D_MATERIAL_WATER);
+static void waterPointFinish(WaterPoint *w, const float rgb[3],
+                             const uint8_t tint[4]) {
+  Rgb c;
+  int k;
+  for (k = 0; k < 3; k++) c[k] = (uint8_t)(rgb[k] + 0.5f);
+  shaded(w->topCol, c, 1.0f, tint);
+  w->topCol[3] = SCENE3D_WATER_ALPHA(w->top - w->bed);
+}
+
+/* Painted water: a bed that runs up to meet any land beside it, and over it
+ * a see-through surface that knows how deep it is at every point, so the
+ * drawer can make the shallows pale and put foam along the shore. A square in
+ * open water is two flat quads; one beside land is a fan of eight, so that a
+ * river one square wide is a channel and not a row of ponds. */
+static bool addWater(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
+                     const GroundSquare next[8], const uint8_t tint[4],
+                     const uint8_t cornerCol[4][4]) {
+  /* Round the square from the north west, counter-clockwise seen from
+     above: corner, then the middle of the edge that follows it. */
+  static const int kRingCorner[4] = { NW, SW, SE, NE };
+  static const int kRingEdge[4] = { 3, 1, 2, 0 }; /* W, S, E, N in kEdges */
+  WaterPoint ring[8], centre;
+  uint8_t sandCol[4], deepCol[4];
+  float own[3], rgb[3];
+  float ownDepth = depthOfKind(mine->kind);
+  bool anyRaised = false;
+  bool ok = true;
+  int i, k;
 
   shaded(sandCol, kSand, 1.0f, tint);
-  shaded(lowCol, kBankLow, 1.0f, tint);
-  for (i = 0; i < 4; i++) {
-    bank[i] = next[i].kind != SCENE3D_GROUND_UNSEEN && !isWater(next[i].kind);
-  }
-  for (i = 0; i < 4 && ok; i++) {
-    const GroundEdge *e = &kEdges[i];
-    float p[4][3], along[2], inward[2];
-    uint8_t col[4][4];
-    bool mitreA = false, mitreB = false;
-    int j;
+  shaded(deepCol, mine->kind == SCENE3D_GROUND_DEEP_SEA ? kSeaBed : kBankLow,
+         1.0f, tint);
+  for (k = 0; k < 3; k++) own[k] = (float)waterColour(mine->kind)[k];
 
-    if (!bank[i]) continue;
-    /* The edge's other ends: a bank there too means the two meet at a
-       mitre. */
-    for (j = 0; j < 4; j++) {
-      if (j == i || !bank[j]) continue;
-      if (kEdges[j].a == e->a || kEdges[j].b == e->a) mitreA = true;
-      if (kEdges[j].a == e->b || kEdges[j].b == e->b) mitreB = true;
+  for (i = 0; i < 4; i++) {
+    int c = kRingCorner[i];
+    WaterPoint *w = &ring[i * 2];
+    int count = 1, j;
+    bool raised;
+    w->x = (float)(mx + ((c == SE || c == NE) ? 1 : 0));
+    w->z = (float)(my + ((c == SW || c == SE) ? 1 : 0));
+    w->bed = mine->corner[c];
+    w->top = mine->water[c];
+    raised = w->bed > w->top;
+    anyRaised = anyRaised || raised;
+    memcpy(w->bedCol, raised ? cornerCol[c] : deepCol, 4);
+    for (k = 0; k < 3; k++) rgb[k] = own[k];
+    for (j = 0; j < 3; j++) {
+      const GroundSquare *n = &next[kCornerShare[c][j]];
+      if (n->kind == SCENE3D_GROUND_UNSEEN || !isWater(n->kind)) continue;
+      for (k = 0; k < 3; k++) rgb[k] += (float)waterColour(n->kind)[k];
+      count++;
     }
-    cornerPoint(p[0], mx, my, e->a,
-                fmaxf(mine->corner[e->a], next[i].corner[e->na]));
-    cornerPoint(p[3], mx, my, e->b,
-                fmaxf(mine->corner[e->b], next[i].corner[e->nb]));
-    along[0] = p[3][0] - p[0][0];
-    along[1] = p[3][2] - p[0][2];
-    inward[0] = -(float)e->dx;
-    inward[1] = -(float)e->dy;
-    p[1][0] = p[0][0] + (inward[0] + (mitreA ? along[0] : 0.0f)) * BANK_WIDTH;
-    p[1][1] = mine->corner[e->a] - BANK_DROP;
-    p[1][2] = p[0][2] + (inward[1] + (mitreA ? along[1] : 0.0f)) * BANK_WIDTH;
-    p[2][0] = p[3][0] + (inward[0] - (mitreB ? along[0] : 0.0f)) * BANK_WIDTH;
-    p[2][1] = mine->corner[e->b] - BANK_DROP;
-    p[2][2] = p[3][2] + (inward[1] - (mitreB ? along[1] : 0.0f)) * BANK_WIDTH;
-    memcpy(col[0], sandCol, 4);
-    memcpy(col[1], lowCol, 4);
-    memcpy(col[2], lowCol, 4);
-    memcpy(col[3], sandCol, 4);
-    ok = addQuadCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
-                     SCENE3D_MATERIAL_GROUND, true);
+    for (k = 0; k < 3; k++) rgb[k] /= (float)count;
+    waterPointFinish(w, rgb, tint);
   }
-  /* Land that touches at a corner alone: a small fan of bank round it. */
-  for (c = 0; c < 4 && ok; c++) {
-    const GroundSquare *across = &next[kCornerShare[c][2]];
+  for (i = 0; i < 4; i++) {
+    const GroundEdge *e = &kEdges[kRingEdge[i]];
+    const GroundSquare *n = &next[kRingEdge[i]];
+    WaterPoint *w = &ring[i * 2 + 1];
+    bool seen = n->kind != SCENE3D_GROUND_UNSEEN;
+    bool land = seen && !isWater(n->kind);
+    w->x = (float)mx + 0.5f + 0.5f * (float)e->dx;
+    w->z = (float)my + 0.5f + 0.5f * (float)e->dy;
+    w->top = (mine->water[e->a] + mine->water[e->b]) * 0.5f;
+    if (land) {
+      w->bed = (mine->corner[e->a] + mine->corner[e->b]) * 0.5f;
+      memcpy(w->bedCol, sandCol, 4);
+      anyRaised = true;
+    } else {
+      float depth = seen ? (ownDepth + depthOfKind(n->kind)) * 0.5f : ownDepth;
+      w->bed = w->top - depth;
+      memcpy(w->bedCol, deepCol, 4);
+    }
+    for (k = 0; k < 3; k++) {
+      rgb[k] = seen && !land ? (own[k] + (float)waterColour(n->kind)[k]) * 0.5f
+                             : own[k];
+    }
+    waterPointFinish(w, rgb, tint);
+  }
+  centre.x = (float)mx + 0.5f;
+  centre.z = (float)my + 0.5f;
+  centre.top = withinSquare(mine->water, 0.5f, 0.5f);
+  centre.bed = centre.top - ownDepth;
+  memcpy(centre.bedCol, deepCol, 4);
+  waterPointFinish(&centre, own, tint);
+
+  if (!anyRaised) {
     float p[4][3];
     uint8_t col[4][4];
-    float sx = (c == SE || c == NE) ? -1.0f : 1.0f;
-    float sz = (c == SW || c == SE) ? -1.0f : 1.0f;
-    if (across->kind == SCENE3D_GROUND_UNSEEN || isWater(across->kind)) continue;
-    if (bank[kCornerShare[c][0]] || bank[kCornerShare[c][1]]) continue;
-    cornerPoint(p[0], mx, my, c,
-                fmaxf(mine->corner[c], across->corner[(c + 2) & 3]));
-    for (k = 1; k < 4; k++) memcpy(p[k], p[0], sizeof(p[0]));
-    p[1][0] += sx * BANK_WIDTH;
-    p[2][0] += sx * BANK_WIDTH * 0.7f;
-    p[2][2] += sz * BANK_WIDTH * 0.7f;
-    p[3][2] += sz * BANK_WIDTH;
-    p[1][1] = p[2][1] = p[3][1] = mine->corner[c] - BANK_DROP;
-    memcpy(col[0], sandCol, 4);
-    for (k = 1; k < 4; k++) memcpy(col[k], lowCol, 4);
+    for (i = 0; i < 4; i++) {
+      const WaterPoint *w = &ring[i * 2];
+      p[i][0] = w->x;
+      p[i][1] = w->bed;
+      p[i][2] = w->z;
+      memcpy(col[i], w->bedCol, 4);
+    }
     ok = addQuadCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
-                     SCENE3D_MATERIAL_GROUND, true);
+                     SCENE3D_MATERIAL_GROUND, false);
+    for (i = 0; i < 4; i++) {
+      p[i][1] = ring[i * 2].top;
+      memcpy(col[i], ring[i * 2].topCol, 4);
+    }
+    return ok && addQuadCols(out, (const float (*)[3])p,
+                             (const uint8_t (*)[4])col,
+                             SCENE3D_MATERIAL_WATER, false);
+  }
+
+  /* The bed: eight flat triangles round the middle. */
+  for (i = 0; i < 8 && ok; i++) {
+    const WaterPoint *a = &ring[i], *b = &ring[(i + 1) & 7];
+    float p[3][3];
+    uint8_t col[3][4];
+    p[0][0] = centre.x;
+    p[0][1] = centre.bed;
+    p[0][2] = centre.z;
+    p[1][0] = a->x;
+    p[1][1] = a->bed;
+    p[1][2] = a->z;
+    p[2][0] = b->x;
+    p[2][1] = b->bed;
+    p[2][2] = b->z;
+    memcpy(col[0], centre.bedCol, 4);
+    memcpy(col[1], a->bedCol, 4);
+    memcpy(col[2], b->bedCol, 4);
+    ok = addTriCols(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
+                    SCENE3D_MATERIAL_GROUND);
+  }
+  /* The surface: the same eight, sharing their points. */
+  if (ok && scene3dMeshReserve(out, 9, 24)) {
+    static const float up[3] = { 0.0f, 1.0f, 0.0f };
+    uint32_t base = out->vertCount;
+    float pos[3];
+    for (i = 0; i < 8; i++) {
+      pos[0] = ring[i].x;
+      pos[1] = ring[i].top;
+      pos[2] = ring[i].z;
+      putVert(out, pos, up, SCENE3D_MATERIAL_WATER, ring[i].topCol);
+    }
+    pos[0] = centre.x;
+    pos[1] = centre.top;
+    pos[2] = centre.z;
+    putVert(out, pos, up, SCENE3D_MATERIAL_WATER, centre.topCol);
+    for (i = 0; i < 8; i++) {
+      out->indices[out->indexCount++] = base + 8;
+      out->indices[out->indexCount++] = base + (uint32_t)i;
+      out->indices[out->indexCount++] = base + (uint32_t)((i + 1) & 7);
+    }
+  } else {
+    ok = false;
   }
   return ok;
 }
@@ -1240,15 +1599,36 @@ static float boatHeading(uint8_t tile) {
   }
 }
 
+/* Appends a model at the middle of a square, turned to a heading and leaned
+ * over to lie along the square's slope: every point keeps its place seen from
+ * above and is raised or lowered by the ground under it, so the model's foot
+ * meets the ground all round and its uprights stay upright. */
+static bool appendOnSlope(Scene3dMesh *out, const Scene3dMesh *model, int mx,
+                          int my, const float corner[4], float heading,
+                          const uint8_t tint[4]) {
+  float m[16];
+  float eastward = (corner[NE] + corner[SE] - corner[NW] - corner[SW]) * 0.5f;
+  float southward = (corner[SW] + corner[SE] - corner[NW] - corner[NE]) * 0.5f;
+  int col;
+
+  scene3dMatModel(m, 0.0f, 0.0f, 0.0f, heading, 1.0f);
+  for (col = 0; col < 3; col++) {
+    m[col * 4 + 1] += eastward * m[col * 4] + southward * m[col * 4 + 2];
+  }
+  m[12] = (float)mx + 0.5f;
+  m[13] = withinSquare(corner, 0.5f, 0.5f);
+  m[14] = (float)my + 0.5f;
+  return scene3dMeshAppend(out, model, m, tint);
+}
+
 /* Builds one model into the scratch mesh and places it on the square. */
 static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
-                     float y, Scene3dModelKind kind, int param,
+                     const float corner[4], Scene3dModelKind kind, int param,
                      const uint8_t colour[4], float heading,
                      const uint8_t tint[4]) {
   scene3dMeshClear(&scratch->one);
   if (!scene3dModelBuild(&scratch->one, kind, param, colour)) return false;
-  return scene3dMeshAppendAt(out, &scratch->one, (float)mx + 0.5f, y,
-                             (float)my + 0.5f, heading, 1.0f, tint);
+  return appendOnSlope(out, &scratch->one, mx, my, corner, heading, tint);
 }
 
 /* ---- one square ---- */
@@ -1264,8 +1644,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   bool painted = atlas == NULL;
   const Scene3dUvRect *uv;
   GroundSquare mine, next[8];
-  uint8_t cornerCol[4][4], midCol[4], earthCol[4];
-  float midY;
+  uint8_t cornerCol[4][4], midCol[4];
+  CliffFoot foot[4];
   bool ok = true;
   int i;
 
@@ -1277,7 +1657,6 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
     readSquare(&next[4 + i], om, heights, painted, mx + kDiagonal[i][0],
                my + kDiagonal[i][1]);
   }
-  midY = withinSquare(mine.corner, 0.5f, 0.5f);
   groundColours(&mine, next, tint, cornerCol, midCol);
 
   /* A pillbox stands on grass and a boat floats on plain river; everything
@@ -1331,11 +1710,13 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
     case SCENE3D_GROUND_DEEP_SEA:
       ok = uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,
                                    SCENE3D_MATERIAL_WATER)
-                      : addWater(out, mx, my, &mine, next, tint);
+                      : addWater(out, mx, my, &mine, next, tint,
+                                 (const uint8_t (*)[4])cornerCol);
       break;
     case SCENE3D_GROUND_BRIDGE:
       if (painted) {
-        ok = addWater(out, mx, my, &mine, next, tint) &&
+        ok = addWater(out, mx, my, &mine, next, tint,
+                      (const uint8_t (*)[4])cornerCol) &&
              addBridge(out, mx, my, &mine, next, tint);
       } else {
         ok = SOFT_SURFACE();
@@ -1344,16 +1725,17 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
     case SCENE3D_GROUND_BOAT:
       ok = (uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,
                                     SCENE3D_MATERIAL_WATER)
-                       : addWater(out, mx, my, &mine, next, tint)) &&
-           addModel(out, scratch, mx, my, midY, SCENE3D_MODEL_BOAT, 0, NULL,
-                    boatHeading(tile), tint);
+                       : addWater(out, mx, my, &mine, next, tint,
+                                  (const uint8_t (*)[4])cornerCol)) &&
+           addModel(out, scratch, mx, my, mine.water, SCENE3D_MODEL_BOAT, 0,
+                    NULL, boatHeading(tile), tint);
       break;
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
       bool friendly = false;
       scene3dGroundPillOfTile(tile, &armour, &friendly);
       ok = SOFT_SURFACE() &&
-           addModel(out, scratch, mx, my, midY, SCENE3D_MODEL_PILL,
+           addModel(out, scratch, mx, my, mine.corner, SCENE3D_MODEL_PILL,
                     SCENE3D_PILL_DAMAGE_MAX - armour,
                     friendly ? kFriendly : kHostile, 0.0f, tint);
       break;
@@ -1371,8 +1753,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
         ok = addCell(out, mx, my, mine.corner, 0.0f, 0.0f, 1.0f, 1.0f, padCol,
                      SCENE3D_MATERIAL_GROUND);
       }
-      ok = ok && addModel(out, scratch, mx, my, midY, SCENE3D_MODEL_BASE, 0,
-                          owner, 0.0f, tint);
+      ok = ok && addModel(out, scratch, mx, my, mine.corner,
+                          SCENE3D_MODEL_BASE, 0, owner, 0.0f, tint);
       break;
     }
     case SCENE3D_GROUND_SWAMP:
@@ -1390,11 +1772,13 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
 
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */
-  tinted(earthCol, kEarth, tint);
   for (i = 0; i < 4 && ok; i++) {
+    foot[i].rock = false;
     if (next[i].kind == SCENE3D_GROUND_UNSEEN) continue;
-    ok = addStepFace(out, mx, my, &kEdges[i], &mine, &next[i], earthCol);
+    ok = addStepFace(out, mx, my, &kEdges[i], &mine, &next[i], tint, &foot[i]);
   }
+  ok = ok && addCliffCorners(out, mx, my, &mine, foot, tint) &&
+       addCliffMarks(out, mx, my, &mine, next, tint);
 
   if (ok && (flags & OVERVIEW_F_MINE) != 0 &&
       mine.kind != SCENE3D_GROUND_BUILDING &&
@@ -1403,8 +1787,9 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       ok = scene3dModelMine(&scratch->mine);
       scratch->haveMine = ok;
     }
-    ok = ok && scene3dMeshAppendAt(out, &scratch->mine, (float)mx + 0.5f,
-                                   midY, (float)my + 0.5f, 0.0f, 1.0f, tint);
+    ok = ok && appendOnSlope(out, &scratch->mine, mx, my,
+                             isWater(mine.kind) ? mine.water : mine.corner,
+                             0.0f, tint);
   }
   return ok;
 }
@@ -1464,9 +1849,30 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   }
 }
 
+/* What stands on each square of the map scene3dGroundSync last compared, in
+ * height units, for picking. One table for the process. */
+static uint8_t gTops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static bool gHaveTops = false;
+
+const uint8_t *scene3dGroundTops(void) {
+  return gHaveTops ? gTops : NULL;
+}
+
+uint8_t scene3dGroundTopOfTile(uint8_t tile) {
+  switch (scene3dGroundKindOfTile(tile)) {
+    case SCENE3D_GROUND_BUILDING:
+      return (uint8_t)(SCENE3D_WALL_HEIGHT / SCENE3D_HEIGHT_STEP + 0.5f);
+    case SCENE3D_GROUND_HALF_BUILDING:
+      return (uint8_t)(SCENE3D_HALF_WALL_HEIGHT / SCENE3D_HEIGHT_STEP + 0.5f);
+    default:
+      return 0;
+  }
+}
+
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
   memset(seen->look, 0, sizeof(seen->look));
+  gHaveTops = false;
 }
 
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
@@ -1483,6 +1889,9 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
         if (scene3dGroundIsRemembered(flags)) look |= LOOK_REMEMBERED;
         if (flags & OVERVIEW_F_MINE) look |= LOOK_MINE;
       }
+      if (!gHaveTops || seen->tile[x][y] != tile) {
+        gTops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(tile);
+      }
       if (seen->tile[x][y] == tile && seen->look[x][y] == look) continue;
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;
@@ -1490,5 +1899,6 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       changed++;
     }
   }
+  gHaveTops = true;
   return changed;
 }

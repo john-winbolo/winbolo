@@ -43,7 +43,8 @@ extern "C" {
 #endif
 
 typedef enum Scene3dModelKind {
-  SCENE3D_MODEL_TANK = 0,
+  SCENE3D_MODEL_TANK = 0,      /* param: 0 level, or a lean from
+                                  scene3dModelTankLeanParam */
   SCENE3D_MODEL_TANK_BOAT,     /* a tank riding a boat; y = 0 is the waterline */
   SCENE3D_MODEL_BOAT,          /* an empty boat; y = 0 is the waterline */
   SCENE3D_MODEL_BUILDER,
@@ -54,6 +55,13 @@ typedef enum Scene3dModelKind {
   SCENE3D_MODEL_MINE,
   SCENE3D_MODEL_SHELL,
   SCENE3D_MODEL_EXPLOSION,     /* param: stage 0 (first) .. 7 (last) */
+  SCENE3D_MODEL_PUFF,          /* smoke, dust or spray in the colour given.
+                                  param: stage 0 (new) ..
+                                  SCENE3D_PUFF_STAGES - 1 (nearly gone) */
+  SCENE3D_MODEL_MUZZLE_FLASH,  /* param: stage 0 (just fired) ..
+                                  SCENE3D_MUZZLE_FLASH_STAGES - 1 */
+  SCENE3D_MODEL_SPLASH,        /* a shell landing in water; y = 0 is the
+                                  surface. param: stage as an explosion's */
   SCENE3D_MODEL_COUNT
 } Scene3dModelKind;
 
@@ -66,6 +74,13 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_PILL_DAMAGE_MAX    15
 #define SCENE3D_TREE_VARIANTS      4
 #define SCENE3D_EXPLOSION_STAGES   8
+#define SCENE3D_PUFF_STAGES        6
+#define SCENE3D_MUZZLE_FLASH_STAGES 3
+/* A tank model can be built already leaning, for a drawer that places models
+ * by position and heading alone: SCENE3D_TANK_LEAN_LEVELS steps of
+ * SCENE3D_TANK_LEAN_STEP radians each way of level, in pitch and in roll. */
+#define SCENE3D_TANK_LEAN_LEVELS   5
+#define SCENE3D_TANK_LEAN_STEP     0.17f
 
 /* Hull, two tracks with guards over them, an engine deck, a turret with a
  * hatch and a fixed barrel pointing the way the tank faces. team colours the
@@ -104,14 +119,40 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant);
 
 bool scene3dModelMine(Scene3dMesh *out);
 
-/* A shell pointing north, centred on the origin, with a short pale streak
- * behind it. */
+/* A shell pointing north, centred on the origin, with a bright glow at its
+ * tail and a see-through trail of smoke a square long behind it. */
 bool scene3dModelShell(Scene3dMesh *out);
 
-/* A burst centred on the origin. stage 0 is the small bright first frame,
- * the fire and its spikes are biggest at 2 and 3, and by 7 only spreading
+/* A burst centred on the origin, a quarter of a square above the ground.
+ * stage 0 is the small bright first frame; the fire and its spikes, which
+ * glow whatever the light, are biggest at 2 and 3; a ring of light runs out
+ * along the ground and bits are thrown up and fall back; by 7 only thinning
  * smoke is left. */
 bool scene3dModelExplosion(Scene3dMesh *out, int stage);
+
+/* A small see-through cloud centred on the origin in `colour`, which grows
+ * and thins with its stage: smoke, dust, a boat's wake. */
+bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage);
+
+/* The flash at a gun's muzzle: at the origin, pointing north, glowing. It
+ * shrinks and fades with its stage. */
+bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage);
+
+/* A shell landing in water: a column of spray, drops and a spreading ring,
+ * with y = 0 at the surface. Stages as an explosion's. */
+bool scene3dModelSplash(Scene3dMesh *out, int stage);
+
+/* The tank turned nose up by `pitch` radians and right side down by `roll`,
+ * about the middle of the ground under it. */
+bool scene3dModelTankLeaning(Scene3dMesh *out, const uint8_t team[4],
+                             float pitch, float roll);
+/* The param that builds SCENE3D_MODEL_TANK leaning nearest to this, 0 for
+ * level, and the lean a param stands for. */
+int scene3dModelTankLeanParam(float pitch, float roll);
+void scene3dModelTankLeanOfParam(int param, float *pitch, float *roll);
+/* The turn that leans a model facing north: nose up by pitch, right side
+ * down by roll. Column-major. */
+void scene3dModelLeanMatrix(float out[16], float pitch, float roll);
 
 /* Any of the above by kind, for a drawer that keeps a table of built
  * models. param is the kind's argument where it has one; colour is the team

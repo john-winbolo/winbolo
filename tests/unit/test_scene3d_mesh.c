@@ -56,6 +56,11 @@ static int firstBadNormal(const Scene3dMesh *m) {
         n[2] = e1[0] * e2[1] - e1[1] * e2[0];
         len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len < 1e-9f) continue;
+        /* No normal at all is a face that glows: drawn unlit. */
+        if (a->normal[0] == 0.0f && a->normal[1] == 0.0f &&
+            a->normal[2] == 0.0f) {
+            continue;
+        }
         if ((n[0] * a->normal[0] + n[1] * a->normal[1] + n[2] * a->normal[2]) /
                 len < 0.5f) {
             return (int)(i / 3) + 1;
@@ -217,7 +222,20 @@ int run_scene3d_models(void) {
         int params = kind == SCENE3D_MODEL_PILL ? SCENE3D_PILL_DAMAGE_MAX + 1
                      : kind == SCENE3D_MODEL_TREE ? SCENE3D_TREE_VARIANTS
                      : kind == SCENE3D_MODEL_EXPLOSION ? SCENE3D_EXPLOSION_STAGES
+                     : kind == SCENE3D_MODEL_SPLASH ? SCENE3D_EXPLOSION_STAGES
+                     : kind == SCENE3D_MODEL_PUFF ? SCENE3D_PUFF_STAGES
+                     : kind == SCENE3D_MODEL_MUZZLE_FLASH
+                           ? SCENE3D_MUZZLE_FLASH_STAGES
+                     : kind == SCENE3D_MODEL_TANK
+                           ? SCENE3D_TANK_LEAN_LEVELS * SCENE3D_TANK_LEAN_LEVELS + 1
                      : 1;
+        /* Things in the air: they are placed by their middle and may reach
+         * past the square, a shell's trail and an explosion's ring most. */
+        bool inAir = kind == SCENE3D_MODEL_SHELL ||
+                     kind == SCENE3D_MODEL_EXPLOSION ||
+                     kind == SCENE3D_MODEL_PUFF ||
+                     kind == SCENE3D_MODEL_MUZZLE_FLASH ||
+                     kind == SCENE3D_MODEL_SPLASH;
         for (param = 0; param < params; param++) {
             int bad;
             scene3dMeshClear(&m);
@@ -233,11 +251,25 @@ int run_scene3d_models(void) {
                           "kind %d param %d volume %f", kind, param,
                           (double)scene3dMeshSignedVolume(&m));
             UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
-            UT_ASSERT_MSG(lo[0] >= -0.56f && hi[0] <= 0.56f &&
-                          lo[2] >= -0.56f && hi[2] <= 0.56f && hi[1] <= 1.05f,
-                          "kind %d param %d is too big", kind, param);
-            if (kind != SCENE3D_MODEL_SHELL && kind != SCENE3D_MODEL_EXPLOSION &&
-                kind != SCENE3D_MODEL_BOAT && kind != SCENE3D_MODEL_TANK_BOAT) {
+            if (kind == SCENE3D_MODEL_TANK && param != 0) {
+                /* Leaning, its barrel reaches a little further. */
+                UT_ASSERT_MSG(lo[0] >= -0.66f && hi[0] <= 0.66f &&
+                              lo[2] >= -0.66f && hi[2] <= 0.66f &&
+                              hi[1] <= 1.05f,
+                              "kind %d param %d is too big", kind, param);
+            } else if (inAir) {
+                UT_ASSERT_MSG(lo[0] >= -1.2f && hi[0] <= 1.2f &&
+                              lo[2] >= -1.2f && hi[2] <= 1.2f && hi[1] <= 1.2f,
+                              "kind %d param %d is too big", kind, param);
+            } else {
+                UT_ASSERT_MSG(lo[0] >= -0.56f && hi[0] <= 0.56f &&
+                              lo[2] >= -0.56f && hi[2] <= 0.56f &&
+                              hi[1] <= 1.05f,
+                              "kind %d param %d is too big", kind, param);
+            }
+            if (!inAir && kind != SCENE3D_MODEL_BOAT &&
+                kind != SCENE3D_MODEL_TANK_BOAT &&
+                !(kind == SCENE3D_MODEL_TANK && param != 0)) {
                 UT_ASSERT_MSG(fabsf(lo[1]) < 1e-5f, "kind %d stands at %f",
                               kind, (double)lo[1]);
             }
@@ -256,6 +288,65 @@ int run_scene3d_models(void) {
     UT_ASSERT(fabsf(hi[0] - SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
     UT_ASSERT(fabsf(lo[0] + SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
     UT_ASSERT(fabsf(hi[1] - SCENE3D_TANK_HEIGHT) < 1e-5f);
+
+    /* A tank built leaning: every lean within reach has a param, the param
+     * gives back the nearest step, level is 0, and nose up lifts the barrel
+     * while right side down lowers the right track. */
+    {
+        float pitch = 9.0f, roll = 9.0f;
+        float m4[16];
+        UT_ASSERT(scene3dModelTankLeanParam(0.0f, 0.0f) == 0);
+        UT_ASSERT(scene3dModelTankLeanParam(SCENE3D_TANK_LEAN_STEP * 0.4f,
+                                            -SCENE3D_TANK_LEAN_STEP * 0.4f) == 0);
+        scene3dModelTankLeanOfParam(0, &pitch, &roll);
+        UT_ASSERT(pitch == 0.0f && roll == 0.0f);
+        param = scene3dModelTankLeanParam(SCENE3D_TANK_LEAN_STEP * 1.1f,
+                                          -SCENE3D_TANK_LEAN_STEP * 2.3f);
+        UT_ASSERT(param > 0 && param <= 255);
+        scene3dModelTankLeanOfParam(param, &pitch, &roll);
+        UT_ASSERT(fabsf(pitch - SCENE3D_TANK_LEAN_STEP) < 1e-6f);
+        UT_ASSERT(fabsf(roll + SCENE3D_TANK_LEAN_STEP * 2.0f) < 1e-6f);
+        /* Past the last step it stays at the last step. */
+        scene3dModelTankLeanOfParam(scene3dModelTankLeanParam(3.0f, 0.0f),
+                                    &pitch, &roll);
+        UT_ASSERT(fabsf(pitch - SCENE3D_TANK_LEAN_STEP *
+                                    (float)(SCENE3D_TANK_LEAN_LEVELS / 2)) < 1e-6f);
+        scene3dModelLeanMatrix(m4, 0.3f, 0.0f);
+        UT_ASSERT(m4[8] * 0.0f - m4[9] > 0.0f); /* (0, 0, -1) goes up */
+        scene3dModelLeanMatrix(m4, 0.0f, 0.3f);
+        UT_ASSERT(m4[1] < 0.0f); /* (1, 0, 0) goes down */
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelTankLeaning(&m, team, 0.3f, 0.0f));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] > SCENE3D_TANK_HEIGHT && lo[1] < -0.05f);
+    }
+
+    /* Smoke and dust are see-through and thin out; a flash and the fire of
+     * an explosion glow, which is a vertex with no normal. */
+    {
+        int last = 256;
+        uint32_t i, glow = 0, clear = 0;
+        for (param = 0; param < SCENE3D_PUFF_STAGES; param++) {
+            scene3dMeshClear(&m);
+            UT_ASSERT(scene3dModelPuff(&m, team, param));
+            UT_ASSERT(m.verts[0].rgba[3] < last && m.verts[0].rgba[3] > 0);
+            last = m.verts[0].rgba[3];
+        }
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelMuzzleFlash(&m, 0));
+        for (i = 0; i < m.vertCount; i++) {
+            const float *n = m.verts[i].normal;
+            UT_ASSERT(n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f);
+        }
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelExplosion(&m, 5));
+        for (i = 0; i < m.vertCount; i++) {
+            const float *n = m.verts[i].normal;
+            if (n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f) glow++;
+            if (m.verts[i].rgba[3] < 255) clear++;
+        }
+        UT_ASSERT(glow > 0 && clear > 0 && glow < m.vertCount);
+    }
 
     /* A builder is a small thing; the parachute puts a canopy over it. */
     scene3dMeshClear(&m);

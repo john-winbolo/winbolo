@@ -46,6 +46,27 @@
  *             (8, drawn first) down to SHELL_EXPLOSION8 (1)
  *             are an explosion, a whole-square sprite drawn
  *             from its corner.
+ *
+ *  Leaning. A tank on a slope is given a pitch and a roll
+ *  from the ground under its four corners. Nothing in the
+ *  sim leans; it is for the picture alone. A drawer that
+ *  places models with scene3dEntityModelMatrix gets the lean
+ *  exactly. One that only knows position and heading still
+ *  gets it in steps, since until scene3dEntitiesLeanInMatrix
+ *  is switched on a tank's param names a model built already
+ *  leaning.
+ *
+ *  Effects. After the three lists come things nothing in
+ *  the snapshot names: the flash at a gun that has just
+ *  fired, dust behind a moving tank and a wake behind one on
+ *  a boat, a splash where an explosion is over water, smoke
+ *  that hangs after an explosion and smoke from a pillbox
+ *  with little armour left. The first, the splash and the
+ *  pillbox smoke are worked out from the one snapshot; dust
+ *  and hanging smoke come from a short memory this module
+ *  keeps between builds, so there is one such memory for the
+ *  process. scene3dEntitiesAdvance tells it how much time
+ *  has passed.
  *********************************************************/
 
 #ifndef SCENE3D_ENTITIES_H
@@ -78,17 +99,28 @@ extern "C" {
 #define SCENE3D_SHELL_HEIGHT     0.34f /* a shell in flight: muzzle height */
 #define SCENE3D_EXPLOSION_HEIGHT 0.25f /* an explosion's centre */
 #define SCENE3D_CHUTE_HEIGHT     0.90f /* a parachuting builder's feet */
+#define SCENE3D_WADE_DEPTH       0.06f /* how far under the water's surface a
+                                          tank with no boat stands in a river
+                                          or the sea */
 
 typedef struct Scene3dPlacement {
   uint8_t kind;      /* Scene3dModelKind */
-  uint8_t param;     /* an explosion's stage 0..7; otherwise 0 */
+  uint8_t param;     /* the model's param: an explosion's, puff's or
+                        flash's stage, a tank's lean; otherwise 0 */
   uint8_t flags;     /* SCENE3D_ENT_* */
   uint8_t playerNum; /* a tank's player, or SCENE3D_NO_PLAYER */
   float   pos[3];    /* world space */
   float   heading;   /* radians clockwise from north seen from above */
   uint8_t rgba[4];   /* the colour to build or tint the model with */
   char    name[PLAYER_NAME_LEN]; /* a tank's label; empty otherwise */
+  float   pitch;     /* radians nose up: a tank on a slope; otherwise 0 */
+  float   roll;      /* radians right side down */
 } Scene3dPlacement;
+
+#define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */
+
+/* The steepest a tank is drawn leaning, each way. */
+#define SCENE3D_TANK_LEAN_MAX 0.62f
 
 /* The colours placements are given, so a drawer can build its models in the
  * same ones. */
@@ -105,14 +137,38 @@ float scene3dEntityHeadingFromAngle(uint8_t angle);
 bool scene3dEntityTankFrame(uint8_t frame, int *dir, uint8_t *flags);
 
 /* Fills `out` with up to maxOut placements and returns how many there were
- * to write (which can be more than maxOut). Any list may be NULL. om is used
- * only to set SCENE3D_ENT_IN_TREES and may be NULL. heights is as in
- * scene3d_ground.h and may be NULL. Tanks come first, then builders, then
- * shells and explosions. */
+ * to write (which can be more than maxOut). Any list may be NULL. om says
+ * what ground things are on (trees, water, damaged pillboxes) and may be
+ * NULL. heights is as in scene3d_ground.h and may be NULL. Tanks come first,
+ * then builders, then shells and explosions, then effects, each of which has
+ * SCENE3D_ENT_EFFECT set. */
 int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
                          const screenTanks *tanks, const screenLgm *lgms,
                          const screenBullets *bullets, const OverviewMap *om,
                          const uint8_t *heights);
+
+/* The model matrix for a placement: turned to its heading, leaned by its
+ * pitch and roll, and moved to its position. For a placement built while
+ * scene3dEntitiesLeanInMatrix is off this is scene3dMatModel and no more,
+ * since the lean is then in the model its param names. */
+void scene3dEntityModelMatrix(const Scene3dPlacement *p, float out[16]);
+
+/* On: a tank's lean is left to scene3dEntityModelMatrix and its param is 0,
+ * so one model serves every slope and the lean is smooth. Off, which is how
+ * it starts: the param names a model built leaning, in steps. */
+void scene3dEntitiesLeanInMatrix(bool on);
+
+/* Whether effects are added to what scene3dEntitiesBuild returns. On at the
+ * start. */
+void scene3dEntitiesSetEffects(bool on);
+
+/* Tells the effects how many seconds have passed since the last build. A
+ * build with no call before it counts as a sixtieth of a second. */
+void scene3dEntitiesAdvance(float dt);
+
+/* Forgets the dust and smoke in the air and where every tank was: for a new
+ * game. */
+void scene3dEntitiesReset(void);
 
 #ifdef __cplusplus
 }

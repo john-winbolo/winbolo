@@ -32,7 +32,10 @@
  *  corner that are within SCENE3D_CLIFF_STEP units of the
  *  square itself, so a gentle change is a slope and a bigger
  *  one leaves the two squares at different levels with a
- *  vertical face between them.
+ *  face between them. A tall face is a cliff: rock that
+ *  leans out to a dark foot, with a shade on the ground
+ *  below it and a pale edge on the ground above, which are
+ *  what show it from straight overhead.
  *
  *  Remembered ground. A square that is not live, or is
  *  hidden, has its vertex colours multiplied by
@@ -68,6 +71,9 @@ extern "C" {
 #define SCENE3D_RIVER_LEVEL      (-0.10f) /* river and boat squares */
 #define SCENE3D_SEA_LEVEL        (-0.10f) /* deep sea squares: one sheet of
                                              water with the river */
+#define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
+                                             surface, away from any land */
+#define SCENE3D_SEA_DEPTH        0.42f
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
@@ -111,9 +117,10 @@ bool scene3dGroundIsRemembered(uint8_t flags);
  * trees and the models standing on squares are the same in both. */
 typedef enum Scene3dGroundStyle {
   /* Untextured and coloured by vertex: ground colours that run into each
-   * other at square corners, roads as asphalt with a centre line, water with
-   * sloping banks and pale shallows, a bridge as a deck with rails and piers
-   * over the water, buildings with a rimmed roof. Needs no atlas. */
+   * other at square corners, roads as asphalt with a centre line, water as a
+   * see-through surface over a bed that runs up into the land beside it, a
+   * bridge as a deck with rails and piers over the water, buildings with a
+   * rimmed roof. Needs no atlas. */
   SCENE3D_GROUND_STYLE_PAINTED = 0,
   /* Each square's top is its classic tile from the atlas, which is what the
    * classic view shows. A tile the atlas lacks is painted. */
@@ -158,6 +165,17 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
  * om->generation has moved. */
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]);
+
+/* How far a tile's wall stands above its square, in height units: a
+ * building, a half building, and 0 for everything else. */
+uint8_t scene3dGroundTopOfTile(uint8_t tile);
+
+/* The same for every square of the map scene3dGroundSync last compared,
+ * tops[mx * 256 + my], for scene3dCameraPickSurface: what a click can land
+ * on besides the ground. NULL until a sync has run and again after
+ * scene3dGroundSeenReset. There is one table for the process, so it follows
+ * whichever view synced last. */
+const uint8_t *scene3dGroundTops(void);
 
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
