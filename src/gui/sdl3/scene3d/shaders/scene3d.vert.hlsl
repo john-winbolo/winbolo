@@ -89,8 +89,9 @@ VertexOutput main(VertexInput input) {
   pos.z += uAnim.z * 0.025;
 
   float4 world = mul(uModel, float4(pos, 1.0));
-  if (material > 8.5 && material < 9.5) {
-    /* Leaves: the wind leans a crown one way and back, more the higher up
+  if ((material > 8.5 && material < 9.5) ||
+      (material > 12.5 && material < 13.5)) {
+    /* Leaves, whole or as they are drawn far off: the wind leans a crown one way and back, more the higher up
      * it is, in gusts that cross the map. Squares are small numbers, so the
      * sines here are of small numbers too. */
     float t = uClock.x;

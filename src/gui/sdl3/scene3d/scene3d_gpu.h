@@ -157,6 +157,12 @@ typedef struct Scene3dGpuFrame {
  * shows its bed and how smoke and dust are drawn, with nothing for the caller
  * to do. See-through triangles cast no shadow.
  *
+ * A mesh may have detail: its SCENE3D_MATERIAL_LEAVES triangles are drawn
+ * only while the mesh is within a distance that goes with the frame's
+ * quality, 10, 18 or 36 squares, and its SCENE3D_MATERIAL_LEAVES_FAR
+ * triangles stand in for them beyond it. The stand-ins are also what casts
+ * the leaves' shadow at any distance. A forest's trees are built that way.
+ *
  * The drawer keeps a ball round each mesh and leaves out a draw that is
  * wholly outside the picture, so a caller may draw everything near the
  * camera without working out what shows. */

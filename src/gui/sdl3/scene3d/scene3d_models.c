@@ -769,27 +769,40 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
 
 bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
   static const uint8_t kLeaf[SCENE3D_TREE_VARIANTS][4] = {
-    { 60, 130, 58, 255 },
+    { 62, 132, 58, 255 },
     { 42, 106, 64, 255 },
-    { 84, 138, 54, 255 },
+    { 86, 140, 54, 255 },
     { 52, 118, 50, 255 }
   };
-  /* The widest the crown is, where, and its top. */
+  /* The widest the crown is, how high that is, and its top: each a little
+     inside the whole tree's, since this is also what casts its shadow. */
   static const float kShape[SCENE3D_TREE_VARIANTS][3] = {
-    { 0.25f, 0.50f, 0.75f }, { 0.25f, 0.34f, 0.82f },
-    { 0.28f, 0.46f, 0.65f }, { 0.19f, 0.48f, 0.84f }
+    { 0.23f, 0.50f, 0.73f }, { 0.22f, 0.36f, 0.79f },
+    { 0.26f, 0.47f, 0.63f }, { 0.175f, 0.48f, 0.81f }
   };
+  static const float kTurn[SCENE3D_TREE_VARIANTS] = { 0.3f, 0.0f, 0.2f, 0.9f };
+  uint32_t first = out->vertCount, k;
+  uint8_t low[4];
+  bool ok;
+
   variant %= SCENE3D_TREE_VARIANTS;
-  /* From far off a tree is its crown: two rings of four faces. */
-  return scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.10f, kShape[variant][1],
-                               0.05f, kShape[variant][0], 4, 0.3f,
-                               kLeaf[variant], 0) &&
-         scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
-                               kShape[variant][2], kShape[variant][0], 0.0f, 4,
-                               0.3f, kLeaf[variant], 0);
+  darken(low, kLeaf[variant], 0.16f);
+  /* From far off a tree is its crown: two rings of five faces. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.09f,
+                             kShape[variant][0], 5, kTurn[variant], low, 0) &&
+       scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
+                             kShape[variant][2], kShape[variant][0], 0.0f, 5,
+                             kTurn[variant], kLeaf[variant], 0);
+  /* It moves with the wind as the whole tree does. */
+  for (k = first; ok && k < out->vertCount; k++) {
+    float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
+    if (up < 0.0f) up = 0.0f;
+    if (up > 1.0f) up = 1.0f;
+    out->verts[k].uv[0] = SCENE3D_UV_CARRY(up * sqrtf(up));
+    out->verts[k].uv[1] = SCENE3D_MATERIAL_LEAVES_FAR;
+  }
+  return ok;
 }
-
-
 
 bool scene3dModelMine(Scene3dMesh *out) {
   static const float kProng[4][2] = {

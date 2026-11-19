@@ -147,8 +147,8 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
  * a forest covers a tank from above and still shows it from behind. */
 bool scene3dModelTree(Scene3dMesh *out, unsigned variant);
 
-/* The same tree as it is drawn far off: its crown alone, in eight faces,
- * which does not sway. */
+/* The same tree as it is drawn far off and as it casts its shadow: its
+ * crown alone, in ten faces, a little inside the whole tree's. */
 bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant);
 
 bool scene3dModelMine(Scene3dMesh *out);

@@ -24,7 +24,8 @@
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
- * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave.
+ * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
+ * 13 leaves from far off.
  * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
  * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
@@ -146,8 +147,12 @@ float4 main(FragmentInput input) : SV_Target0 {
   if (material > 2.5 && material < 3.5) {
     /* Ground: a soft mottle and a finer grain. */
     float broad = valueNoise(input.worldPos.xz * 1.9);
-    float fine = valueNoise(input.worldPos.xz * 11.0);
-    fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
+    /* The grain is only worked out where it is coarser than a pixel. */
+    float fine = 0.5;
+    float grain = saturate(1.0 - pixel * 14.0);
+    if (grain > 0.0) {
+      fine = lerp(0.5, valueNoise(input.worldPos.xz * 11.0), grain);
+    }
     colour.rgb *= 0.90 + 0.13 * broad + 0.09 * fine;
 
     /* Close to, grass shows tufts: a few darker and paler flecks to a
@@ -260,8 +265,12 @@ float4 main(FragmentInput input) : SV_Target0 {
     float time = uShadow.z;
     float2 p = input.worldPos.xz;
     float slow = valueNoise(p * 1.6 + float2(time * 0.21, time * 0.15));
-    float quick = valueNoise(p * 4.3 + float2(-time * 0.34, time * 0.27));
-    quick = lerp(0.5, quick, saturate(1.0 - pixel * 6.0));
+    float quick = 0.5;
+    float fineness = saturate(1.0 - pixel * 6.0);
+    if (fineness > 0.0) {
+      quick = lerp(0.5, valueNoise(p * 4.3 + float2(-time * 0.34, time * 0.27)),
+                   fineness);
+    }
     float ripple = slow * 0.6 + quick * 0.4;
     float glint = smoothstep(0.66, 0.74, ripple) * saturate(1.0 - pixel * 4.0);
     float low = 1.0 - saturate(toCamera.y / max(distance, 0.001));

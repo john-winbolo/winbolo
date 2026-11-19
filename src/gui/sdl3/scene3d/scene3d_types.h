@@ -116,6 +116,13 @@ extern "C" {
                                           Carries 1 */
 #define SCENE3D_MATERIAL_BOW_WAVE 12.0f /* white water that shows only while
                                            a boat is under way */
+#define SCENE3D_MATERIAL_LEAVES_FAR 13.0f /* leaves that stand in for a
+                                             mesh's SCENE3D_MATERIAL_LEAVES
+                                             from far off and cast their
+                                             shadow at any distance; a mesh
+                                             with none has its leaves drawn
+                                             at every distance. Carries what
+                                             leaves carry */
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))

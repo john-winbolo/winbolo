@@ -63,7 +63,9 @@ static const uint8_t kNeutral[4] = { 188, 188, 178, 255 };
 /* The models a chunk places many times, built once for each build. */
 typedef struct GroundScratch {
   Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
+  Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
+
   Scene3dMesh mine;
   bool        haveMine;
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
@@ -2381,15 +2383,24 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
 
+    float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                           : withinSquare(corner, fx, fz);
+
     if (!scratch->haveTree[variant]) {
-      if (!scene3dModelTree(&scratch->tree[variant], variant)) return false;
+      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
+          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
+        return false;
+      }
       scratch->haveTree[variant] = true;
     }
-    if (!scene3dMeshAppendAt(out, &scratch->tree[variant], (float)mx + fx,
-                             soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
-                                          : withinSquare(corner, fx, fz),
-                             (float)my + fz, tree[t].heading, tree[t].scale,
-                             tint)) {
+    /* Whole, and as it is drawn far off and casts its shadow: the drawer
+       tells the two apart by their material. */
+    if (!scene3dMeshAppendAt(out, &scratch->tree[variant],
+                             (float)mx + fx, y, (float)my + fz,
+                             tree[t].heading, tree[t].scale, tint) ||
+        !scene3dMeshAppendAt(out, &scratch->treeFar[variant],
+                             (float)mx + fx, y, (float)my + fz,
+                             tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
   }
@@ -2891,7 +2902,10 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     }
   }
 
-  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) scene3dMeshFree(&scratch.tree[i]);
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    scene3dMeshFree(&scratch.tree[i]);
+    scene3dMeshFree(&scratch.treeFar[i]);
+  }
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);
   free(kept);
