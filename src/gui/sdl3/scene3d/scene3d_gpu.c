@@ -1812,6 +1812,8 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
     scene3dScreenPass(gpu, target->open[0], gpu->contactPipeline,
                       &target->bright, 1, &gpu->contactUniforms,
                       sizeof gpu->contactUniforms);
+    /* Smeared, or each sample would show as a faint copy of whatever it
+     * found. */
     scene3dSmear(gpu, target->open[0], target->open[1], target->openWidth,
                  target->openHeight, 0.8f);
   }
