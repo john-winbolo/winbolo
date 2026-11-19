@@ -98,6 +98,7 @@ static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 typedef struct GroundScratch {
   Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
   Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
+  Scene3dMesh treeEdge[SCENE3D_TREE_VARIANTS]; /* treeFar on a trunk */
   Scene3dMesh treeTop[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
 
@@ -2951,6 +2952,7 @@ static bool makeTrees(GroundScratch *scratch, unsigned variant) {
   if (scratch->haveTree[variant]) return true;
   if (!scene3dModelTree(&scratch->tree[variant], variant) ||
       !scene3dModelTreeFar(&scratch->treeFar[variant], variant) ||
+      !scene3dModelTreeFarTrunk(&scratch->treeEdge[variant], variant) ||
       !scene3dModelTreeTop(&scratch->treeTop[variant], variant)) {
     return false;
   }
@@ -3093,10 +3095,18 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
                      const float corner[4], const SoftCtx *soft,
                      const uint8_t tint[4]) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count, t;
+  bool edge = false;
+  int count, t, ex, ey;
 
   if (isRoofed(om, mx, my)) {
     return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
+  }
+  /* A forest's outermost row: its trees keep a trunk at any distance, so
+     the edge of a forest stands on the ground from a low camera. */
+  for (ey = -1; ey <= 1; ey++) {
+    for (ex = -1; ex <= 1; ex++) {
+      if (!isForestAt(om, mx + ex, my + ey)) edge = true;
+    }
   }
   count = scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
@@ -3116,7 +3126,9 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       return false;
     }
     whole = out->vertCount;
-    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant],
+    if (!scene3dMeshAppendAt(out,
+                             edge ? &scratch->treeEdge[variant]
+                                  : &scratch->treeFar[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
@@ -3967,6 +3979,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
     scene3dMeshFree(&scratch.treeFar[i]);
+    scene3dMeshFree(&scratch.treeEdge[i]);
     scene3dMeshFree(&scratch.treeTop[i]);
   }
   scene3dMeshFree(&scratch.mine);
