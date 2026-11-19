@@ -31,6 +31,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 
+#include "scene3d_camera.h"
 #include "scene3d_shaders.inc"
 
 /* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
@@ -86,7 +87,21 @@ struct Scene3dGpu {
   SDL_GPURenderPass      *shadowPass;
   Scene3dVertexUniforms   shadowVertexUniforms;
   Scene3dFragmentUniforms shadowFragmentUniforms;
+  /* What is blended once the solid picture is done: the see-through part of
+   * each mesh drawn this frame and every draw that asked for blending. */
+  struct Scene3dKept     *kept;
+  int                     keptCount;
+  int                     keptCap;
+  float                   cameraPos[3];
+  Scene3dGpuStats         stats; /* the frame in progress, then the last one */
 };
+
+/* One blended draw waiting for the frame's end. */
+typedef struct Scene3dKept {
+  Scene3dGpuDraw draw;
+  Uint32         first, count; /* the indices of the mesh to draw */
+  float          rank;         /* bigger is drawn sooner */
+} Scene3dKept;
 
 struct Scene3dGpuMesh {
   SDL_GPUBuffer *vertexBuffer;
@@ -94,6 +109,8 @@ struct Scene3dGpuMesh {
   Uint32         vertexBytes; /* buffer sizes, not what is in use */
   Uint32         indexBytes;
   Uint32         indexCount;
+  Uint32         solidCount;  /* the first this many indices are the solid
+                                 triangles; the rest are blended */
 };
 
 struct Scene3dGpuTexture {
@@ -456,6 +473,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUTexture(gpu->device, gpu->white);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
   SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMap);
+  SDL_free(gpu->kept);
   SDL_free(gpu);
 }
 
@@ -505,13 +523,41 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
     return false;
   }
-  if (!scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
-                     NULL, 0, 0, 0) ||
-      !scene3dUpload(gpu, mesh->indices, indexBytes, gpuMesh->indexBuffer,
-                     NULL, 0, 0, 0)) {
+  /* Solid triangles first, then the see-through ones, each kind in the
+   * order the mesh has them. */
+  uint32_t *ordered = SDL_malloc(indexBytes);
+  if (ordered == NULL) {
     return false;
   }
-  gpuMesh->indexCount = mesh->indexCount;
+  Uint32 solid = 0, total = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    for (Uint32 i = 0; i + 2 < mesh->indexCount; i += 3) {
+      const uint32_t *t = &mesh->indices[i];
+      bool clear = t[0] >= mesh->vertCount || t[1] >= mesh->vertCount ||
+                   t[2] >= mesh->vertCount ||
+                   mesh->verts[t[0]].rgba[3] < 255 ||
+                   mesh->verts[t[1]].rgba[3] < 255 ||
+                   mesh->verts[t[2]].rgba[3] < 255;
+      if (clear == (pass == 1)) {
+        ordered[total++] = t[0];
+        ordered[total++] = t[1];
+        ordered[total++] = t[2];
+      }
+    }
+    if (pass == 0) {
+      solid = total;
+    }
+  }
+  bool ok = scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
+                          NULL, 0, 0, 0) &&
+            scene3dUpload(gpu, ordered, total * (Uint32)sizeof(uint32_t),
+                          gpuMesh->indexBuffer, NULL, 0, 0, 0);
+  SDL_free(ordered);
+  if (!ok) {
+    return false;
+  }
+  gpuMesh->indexCount = total;
+  gpuMesh->solidCount = solid;
   return true;
 }
 
@@ -787,14 +833,13 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
   return ok;
 }
 
-/* Works out the matrix that looks along the light at the ground round
- * frame->shadowCentre and opens the pass that draws the shadow map. On any
+/* Works out the matrix that looks along the light at the ground within
+ * `radius` of `centre` and opens the pass that draws the shadow map. On any
  * failure the frame simply has no shadows. fu->lightDir is already unit
  * length. */
-static void scene3dShadowBegin(Scene3dGpu *gpu, const Scene3dGpuFrame *frame) {
+static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
+                               const float centre[3], float radius) {
   Scene3dFragmentUniforms *fu = &gpu->fragmentUniforms;
-  float radius =
-      frame->shadowRadius > 0.0f ? frame->shadowRadius : SCENE3D_SHADOW_RADIUS;
   /* Far enough along the light to hold anything that can cast into the
    * area or be cast on inside it. */
   float reach = radius * 3.0f + 40.0f;
@@ -819,7 +864,7 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, const Scene3dGpuFrame *frame) {
   /* The centre moves a whole map pixel at a time, so a shadow's edge does
    * not shimmer as the camera glides. */
   float texel = 2.0f * radius / (float)SCENE3D_SHADOW_MAP_SIZE;
-  const float *c = frame->shadowCentre;
+  const float *c = centre;
   float cr = SDL_floorf((rx * c[0] + ry * c[1] + rz * c[2]) / texel) * texel;
   float cu = SDL_floorf((ux * c[0] + uy * c[1] + uz * c[2]) / texel) * texel;
   float cf = f[0] * c[0] + f[1] * c[1] + f[2] * c[2];
@@ -866,9 +911,44 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, const Scene3dGpuFrame *frame) {
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
   SDL_zero(gpu->shadowFragmentUniforms);
 
-  float strength = frame->shadowStrength > 1.0f ? 1.0f : frame->shadowStrength;
-  fu->shadow[0] = strength;
+  fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
   fu->shadow[1] = 1.0f / (float)SCENE3D_SHADOW_MAP_SIZE;
+}
+
+/* Where the middle of the picture meets the ground, for a frame that names no
+ * shadow centre: along the eye's line to the level y = 0, or a fixed way along
+ * it when that is far off or the eye looks at the sky. */
+static void scene3dShadowCentre(const Scene3dGpuFrame *frame, float centre[3]) {
+  const float reach = 40.0f;
+  float inverse[16], far[4], dir[3];
+  const float *eye = frame->cameraPos;
+  SDL_memcpy(centre, eye, 3 * sizeof(float));
+  if (!scene3dMatInvert(inverse, frame->viewProj)) {
+    return;
+  }
+  scene3dMatTransform(far, inverse, 0.0f, 0.0f, 1.0f, 1.0f);
+  if (SDL_fabsf(far[3]) < 1e-12f) {
+    return;
+  }
+  float len = 0.0f;
+  for (int i = 0; i < 3; i++) {
+    dir[i] = far[i] / far[3] - eye[i];
+    len += dir[i] * dir[i];
+  }
+  len = SDL_sqrtf(len);
+  if (len < 1e-6f) {
+    return;
+  }
+  float along = reach * 0.5f;
+  if (dir[1] / len < -1e-4f) {
+    along = -eye[1] / (dir[1] / len);
+    if (along > reach) {
+      along = reach;
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    centre[i] = eye[i] + dir[i] / len * along;
+  }
 }
 
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -923,6 +1003,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     return false;
   }
   gpu->boundPipeline = -1;
+  gpu->keptCount = 0;
+  SDL_zero(gpu->stats);
+  SDL_memcpy(gpu->cameraPos, frame->cameraPos, sizeof gpu->cameraPos);
 
   SDL_memcpy(gpu->vertexUniforms.viewProj, frame->viewProj,
              sizeof gpu->vertexUniforms.viewProj);
@@ -944,20 +1027,39 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
   fu->params[0] = frame->fogStart;
   fu->params[1] = frame->fogEnd;
-  fu->shadow[2] = frame->time;
+  /* A frame that gives no time is drawn by this clock, kept under an hour so
+   * the float holds a millisecond. */
+  fu->shadow[2] = frame->time != 0.0f
+                      ? frame->time
+                      : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
 
-  if (frame->shadowStrength > 0.0f && gpu->shadowMap != NULL && len > 0.0f) {
-    scene3dShadowBegin(gpu, frame);
+  float strength = frame->shadowStrength;
+  float radius = frame->shadowRadius;
+  float centre[3];
+  SDL_memcpy(centre, frame->shadowCentre, sizeof centre);
+  if (strength <= 0.0f && radius <= 0.0f) {
+    strength = SCENE3D_SHADOW_STRENGTH;
+    scene3dShadowCentre(frame, centre);
+  }
+  if (radius <= 0.0f) {
+    radius = SCENE3D_SHADOW_RADIUS;
+  }
+  if (!(frame->flags & SCENE3D_FRAME_NO_SHADOWS) && strength > 0.0f &&
+      gpu->shadowMap != NULL && len > 0.0f) {
+    scene3dShadowBegin(gpu, strength, centre, radius);
   }
   return true;
 }
 
-void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
-  if (gpu == NULL || gpu->pass == NULL || draw == NULL ||
-      draw->mesh == NULL || draw->mesh->indexCount == 0) {
-    return;
-  }
-  int pipeline = (int)(draw->flags & (SCENE3D_PIPELINE_COUNT - 1));
+/* Draws `count` indices of a draw's mesh from `first` into the frame, through
+ * the pipeline its flags pick, with `blend` added to them. */
+static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+                             uint32_t blend, Uint32 first, Uint32 count,
+                             SDL_GPUTextureSamplerBinding samplers[2],
+                             SDL_GPUBufferBinding *vertexBinding,
+                             SDL_GPUBufferBinding *indexBinding) {
+  int pipeline =
+      (int)((draw->flags | blend) & (SCENE3D_PIPELINE_COUNT - 1));
   if (pipeline != gpu->boundPipeline) {
     SDL_BindGPUGraphicsPipeline(gpu->pass, gpu->pipelines[pipeline]);
     gpu->boundPipeline = pipeline;
@@ -974,8 +1076,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
 
   /* The draw's texture, then the shadow map (plain white, which reads as
    * nothing in the way, in a frame without shadows). */
-  SDL_GPUTextureSamplerBinding samplers[2];
-  SDL_zeroa(samplers);
+  SDL_memset(samplers, 0, 2 * sizeof samplers[0]);
   if (draw->texture != NULL) {
     samplers[0].texture = draw->texture->texture;
     samplers[0].sampler = draw->texture->sampler;
@@ -987,19 +1088,76 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   samplers[1].sampler = gpu->samplerNearest;
   SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 2);
 
-  SDL_GPUBufferBinding vertexBinding;
-  SDL_GPUBufferBinding indexBinding;
-  SDL_zero(vertexBinding);
-  SDL_zero(indexBinding);
-  vertexBinding.buffer = draw->mesh->vertexBuffer;
-  indexBinding.buffer = draw->mesh->indexBuffer;
-  SDL_BindGPUVertexBuffers(gpu->pass, 0, &vertexBinding, 1);
-  SDL_BindGPUIndexBuffer(gpu->pass, &indexBinding,
+  SDL_zerop(vertexBinding);
+  SDL_zerop(indexBinding);
+  vertexBinding->buffer = draw->mesh->vertexBuffer;
+  indexBinding->buffer = draw->mesh->indexBuffer;
+  SDL_BindGPUVertexBuffers(gpu->pass, 0, vertexBinding, 1);
+  SDL_BindGPUIndexBuffer(gpu->pass, indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
-  SDL_DrawGPUIndexedPrimitives(gpu->pass, draw->mesh->indexCount, 1, 0, 0, 0);
+  SDL_DrawGPUIndexedPrimitives(gpu->pass, count, 1, first, 0, 0);
+  gpu->stats.draws++;
+  gpu->stats.triangles += count / 3;
+}
 
-  if (gpu->shadowPass == NULL ||
-      (draw->flags & (SCENE3D_DRAW_BLEND | SCENE3D_DRAW_NO_SHADOW)) != 0) {
+/* Keeps part of a draw for the end of the frame. */
+static void scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+                        Uint32 first, Uint32 count, float rank) {
+  if (gpu->keptCount == gpu->keptCap) {
+    int cap = gpu->keptCap > 0 ? gpu->keptCap * 2 : 64;
+    Scene3dKept *grown = SDL_realloc(gpu->kept, (size_t)cap * sizeof *grown);
+    if (grown == NULL) {
+      return;
+    }
+    gpu->kept = grown;
+    gpu->keptCap = cap;
+  }
+  Scene3dKept *k = &gpu->kept[gpu->keptCount++];
+  k->draw = *draw;
+  k->first = first;
+  k->count = count;
+  k->rank = rank;
+}
+
+/* Ranks that put the ground's water first and a caller's own blended draws
+ * last, with the see-through parts of models between them by distance. */
+#define SCENE3D_RANK_GROUND 1.0e30f
+#define SCENE3D_RANK_ASKED  (-1.0f)
+
+void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
+  if (gpu == NULL || gpu->pass == NULL || draw == NULL ||
+      draw->mesh == NULL || draw->mesh->indexCount == 0) {
+    return;
+  }
+  const Scene3dGpuMesh *mesh = draw->mesh;
+  if (draw->flags & SCENE3D_DRAW_BLEND) {
+    /* Later ones get a lower rank, so they keep the order they came in. */
+    scene3dKeep(gpu, draw, 0, mesh->indexCount,
+                SCENE3D_RANK_ASKED - (float)gpu->keptCount);
+    return;
+  }
+  if (mesh->indexCount > mesh->solidCount) {
+    /* A mesh that is not moved is ground, already in world space. */
+    const float *m = draw->model;
+    float rank = SCENE3D_RANK_GROUND;
+    if (m[12] != 0.0f || m[13] != 0.0f || m[14] != 0.0f) {
+      float dx = m[12] - gpu->cameraPos[0], dy = m[13] - gpu->cameraPos[1];
+      float dz = m[14] - gpu->cameraPos[2];
+      rank = dx * dx + dy * dy + dz * dz;
+    }
+    scene3dKeep(gpu, draw, mesh->solidCount,
+                mesh->indexCount - mesh->solidCount, rank);
+  }
+  if (mesh->solidCount == 0) {
+    return;
+  }
+
+  SDL_GPUTextureSamplerBinding samplers[2];
+  SDL_GPUBufferBinding vertexBinding, indexBinding;
+  scene3dDrawRange(gpu, draw, 0, 0, mesh->solidCount, samplers,
+                   &vertexBinding, &indexBinding);
+
+  if (gpu->shadowPass == NULL || (draw->flags & SCENE3D_DRAW_NO_SHADOW) != 0) {
     return;
   }
   /* The same mesh as the light sees it. */
@@ -1016,14 +1174,34 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   SDL_BindGPUVertexBuffers(gpu->shadowPass, 0, &vertexBinding, 1);
   SDL_BindGPUIndexBuffer(gpu->shadowPass, &indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
-  SDL_DrawGPUIndexedPrimitives(gpu->shadowPass, draw->mesh->indexCount, 1, 0,
-                               0, 0);
+  SDL_DrawGPUIndexedPrimitives(gpu->shadowPass, mesh->solidCount, 1, 0, 0, 0);
+  gpu->stats.shadowDraws++;
+}
+
+static int scene3dKeptCompare(const void *a, const void *b) {
+  float ra = ((const Scene3dKept *)a)->rank, rb = ((const Scene3dKept *)b)->rank;
+  return ra > rb ? -1 : ra < rb ? 1 : 0;
 }
 
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   if (gpu == NULL || gpu->cmd == NULL) {
     return false;
   }
+  /* Everything see-through, over the finished solid picture. */
+  if (gpu->keptCount > 1) {
+    SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
+              scene3dKeptCompare);
+  }
+  for (int i = 0; i < gpu->keptCount; i++) {
+    const Scene3dKept *k = &gpu->kept[i];
+    SDL_GPUTextureSamplerBinding samplers[2];
+    SDL_GPUBufferBinding vertexBinding, indexBinding;
+    scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first, k->count,
+                     samplers, &vertexBinding, &indexBinding);
+  }
+  gpu->stats.blendedDraws = gpu->keptCount;
+  gpu->keptCount = 0;
+
   /* The shadow map goes to the GPU first: the frame reads it. */
   if (gpu->shadowCmd != NULL) {
     SDL_EndGPURenderPass(gpu->shadowPass);
@@ -1043,4 +1221,15 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                  SDL_GetError());
   }
   return ok;
+}
+
+void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out) {
+  if (out == NULL) {
+    return;
+  }
+  if (gpu == NULL) {
+    SDL_zerop(out);
+    return;
+  }
+  *out = gpu->stats;
 }

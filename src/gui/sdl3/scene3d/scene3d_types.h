@@ -53,7 +53,21 @@
  *    adds the material's pattern: ripples that move with the
  *    frame's time on water, a mottle on ground, brick
  *    courses on the upright faces of masonry, pools of
- *    water in swamp. A zero normal is drawn unlit.
+ *    water in swamp, beds and cracks on rock. Ground is
+ *    also tinted by how high it is and how steep, and
+ *    carries faint contour lines. A zero normal is drawn
+ *    unlit.
+ *
+ *  See-through
+ *    A vertex's alpha under 255 makes its triangles
+ *    see-through: the drawer blends them over everything
+ *    solid (scene3d_gpu.h). On water the alpha has a second
+ *    meaning, how deep the water is at that vertex:
+ *    SCENE3D_WATER_ALPHA(depth) for a depth in squares. The
+ *    drawer makes shallow water pale and clear, deep water
+ *    dark, and puts foam where the depth is near zero. Water
+ *    with an alpha of 255 is drawn solid, as a tile sheet's
+ *    water is.
  *********************************************************/
 
 #ifndef SCENE3D_TYPES_H
@@ -74,6 +88,21 @@ extern "C" {
 #define SCENE3D_MATERIAL_GROUND  3.0f
 #define SCENE3D_MATERIAL_MASONRY 4.0f
 #define SCENE3D_MATERIAL_SWAMP   5.0f
+#define SCENE3D_MATERIAL_ROCK    6.0f
+
+/* The alpha, 0..254, that tells the drawer water is `depth` squares deep:
+ * depths from -SCENE3D_WATER_DEPTH_BIAS (a bed that far above the surface)
+ * to SCENE3D_WATER_DEPTH_SPAN - SCENE3D_WATER_DEPTH_BIAS. */
+#define SCENE3D_WATER_DEPTH_BIAS 0.10f
+#define SCENE3D_WATER_DEPTH_SPAN 0.70f
+#define SCENE3D_WATER_ALPHA(depth)                                         \
+  ((uint8_t)(((depth) + SCENE3D_WATER_DEPTH_BIAS) <= 0.0f                  \
+                 ? 0                                                       \
+                 : ((depth) + SCENE3D_WATER_DEPTH_BIAS) >=                 \
+                           SCENE3D_WATER_DEPTH_SPAN                        \
+                       ? 254                                               \
+                       : (int)(((depth) + SCENE3D_WATER_DEPTH_BIAS) /      \
+                               SCENE3D_WATER_DEPTH_SPAN * 254.0f + 0.5f)))
 
 /* 36 bytes, no padding. rgba multiplies the texture sample, or is the whole
  * colour where the vertex takes no texture. */

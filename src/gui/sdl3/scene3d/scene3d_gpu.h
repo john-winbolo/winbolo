@@ -69,27 +69,48 @@ typedef struct Scene3dGpuFrame {
   float fogStart;       /* distance at which haze begins */
   float fogEnd;         /* distance at which it is complete; at or below
                            fogStart turns distance haze off */
-  /* Everything below may be left at zero, which draws as before they
-   * existed: still water and no shadows. */
-  float time;           /* seconds, any origin; moves the water */
-  float shadowStrength; /* how much of the light a shadow takes away, 0..1;
-                           0 draws no shadows */
+  /* Everything below may be left at zero, and zero is what a caller that
+   * does not care should leave: the water moves by the drawer's own clock and
+   * shadows are drawn at SCENE3D_SHADOW_STRENGTH round the ground the middle
+   * of the picture looks at. */
+  float time;           /* seconds, any origin; moves the water. 0 means the
+                           drawer's own clock */
+  float shadowStrength; /* how much of the light a shadow takes away, 0..1.
+                           0 with a shadowRadius of 0 means
+                           SCENE3D_SHADOW_STRENGTH and a centre the drawer
+                           works out; 0 with a radius draws no shadows */
   float shadowCentre[3]; /* the middle of the ground that gets shadows:
                             where the camera looks */
   float shadowRadius;   /* how far from the centre shadows reach, in
                            squares; 0 means SCENE3D_SHADOW_RADIUS */
+  uint32_t flags;       /* SCENE3D_FRAME_* */
 } Scene3dGpuFrame;
 
-#define SCENE3D_SHADOW_RADIUS 24.0f
+#define SCENE3D_SHADOW_RADIUS   24.0f
+#define SCENE3D_SHADOW_STRENGTH 0.62f
+
+/* Scene3dGpuFrame.flags */
+#define SCENE3D_FRAME_NO_SHADOWS 0x1u /* draw no shadows whatever the shadow
+                                         fields hold */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */
-#define SCENE3D_DRAW_BLEND     0x2u /* alpha blend and leave depth unwritten;
-                                       draw these last, far to near. Casts
-                                       no shadow */
+#define SCENE3D_DRAW_BLEND     0x2u /* alpha blend the whole mesh and leave
+                                       depth unwritten. The drawer keeps it
+                                       until the frame ends and draws it
+                                       after everything solid, in the order
+                                       these were given. Casts no shadow */
 #define SCENE3D_DRAW_NO_SHADOW 0x4u /* casts no shadow (a marker, a flash) */
 
-/* One mesh drawn once. */
+/* One mesh drawn once.
+ *
+ * A mesh may hold see-through triangles among its solid ones: any triangle
+ * with a vertex whose alpha is under 255. The drawer draws the solid ones
+ * when asked and keeps the others until the frame ends, when it blends them
+ * over the finished solid picture, ground first and then models from the
+ * furthest to the nearest, leaving depth unwritten. That is how painted water
+ * shows its bed and how smoke and dust are drawn, with nothing for the caller
+ * to do. See-through triangles cast no shadow. */
 typedef struct Scene3dGpuDraw {
   const Scene3dGpuMesh    *mesh;
   const Scene3dGpuTexture *texture;     /* NULL: vertex colours alone */
@@ -153,15 +174,26 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
                                 const Scene3dGpuTarget *target,
                                 uint8_t *rgbaOut);
 
-/* Starts a frame: clears the target's colour and depth. With
- * frame->shadowStrength above zero every draw is also drawn into a shadow map
- * as the light sees it, which the frame's own picture then reads. */
+/* Starts a frame: clears the target's colour and depth. Unless the frame
+ * turns shadows off, every solid draw is also drawn into a shadow map as the
+ * light sees it, which the frame's own picture then reads. */
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame);
 void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw);
 /* Ends the frame and hands it to the GPU. The target's colour image holds
  * the picture for anything submitted after this returns. */
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu);
+
+/* What a frame cost. */
+typedef struct Scene3dGpuStats {
+  int      draws;        /* draw calls into the picture, blended ones too */
+  int      blendedDraws; /* how many of them were blended at the end */
+  int      shadowDraws;  /* draw calls into the shadow map */
+  uint32_t triangles;    /* triangles sent to the picture */
+} Scene3dGpuStats;
+
+/* The frame in progress so far, or the last one once it has ended. */
+void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out);
 
 #ifdef __cplusplus
 }

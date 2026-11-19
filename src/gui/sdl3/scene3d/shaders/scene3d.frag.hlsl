@@ -24,7 +24,7 @@
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
- * 5 swamp.
+ * 5 swamp, 6 rock.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -112,12 +112,55 @@ float4 main(FragmentInput input) : SV_Target0 {
   float2 across = fwidth(input.worldPos.xz);
   float pixel = max(max(across.x, across.y), fwidth(input.worldPos.y));
 
+  /* The normal the light is worked out from. Ground leans further than it
+   * is built, so a gentle slope is lit like a steeper one. */
+  float3 lightNormal = normal;
+
   if (material > 2.5 && material < 3.5) {
     /* Ground: a soft mottle and a finer grain. */
     float broad = valueNoise(input.worldPos.xz * 1.9);
     float fine = valueNoise(input.worldPos.xz * 11.0);
     fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
     colour.rgb *= 0.90 + 0.13 * broad + 0.09 * fine;
+
+    /* Height: level ground at 0 keeps its colour, higher ground dries out
+     * to a pale olive and then goes to grey stone. The tints keep the
+     * colour's own brightness so remembered ground stays dim. */
+    float height = input.worldPos.y + (broad - 0.5) * 0.5;
+    float bright = dot(colour.rgb, float3(0.30, 0.50, 0.20));
+    float dry = smoothstep(1.0, 4.0, height);
+    float stone = smoothstep(4.4, 7.0, height);
+    colour.rgb = lerp(colour.rgb, float3(1.16, 1.12, 0.70) * bright, 0.50 * dry);
+    colour.rgb = lerp(colour.rgb, float3(1.04, 1.02, 0.98) * bright * 1.12,
+                      0.75 * stone);
+
+    /* Slope: steep ground shows bare earth and is darker. */
+    float slope = 1.0 - normal.y;
+    float bare = smoothstep(0.05, 0.20, slope);
+    colour.rgb = lerp(colour.rgb, float3(1.10, 0.92, 0.70) * bright, 0.55 * bare);
+    colour.rgb *= 1.0 - 0.30 * saturate(slope * 2.2);
+
+    /* Contours: a faint dark line every four height units, set between the
+     * whole units so that level ground never lies on one. */
+    float units = input.worldPos.y * 8.0;
+    float spread = fwidth(units);
+    float toLine = abs(frac((units - 2.5) / 4.0 + 0.5) - 0.5) * 4.0;
+    float contour = 1.0 - smoothstep(0.6 * spread, 1.6 * spread, toLine);
+    contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
+    colour.rgb *= 1.0 - 0.20 * contour;
+
+    lightNormal = normalize(float3(normal.x * 2.4, normal.y, normal.z * 2.4));
+  } else if (material > 5.5 && material < 6.5) {
+    /* Rock: level beds that wander a little, and darker cracks down it. */
+    float2 p = abs(normal.x) > abs(normal.z) ? input.worldPos.zy
+                                             : input.worldPos.xy;
+    float show = saturate(1.0 - pixel * 9.0);
+    float wander = valueNoise(p * float2(1.3, 0.7)) * 0.30;
+    float beds = valueNoise(float2(p.x * 0.8, (p.y + wander) * 7.5));
+    float lumps = valueNoise(p * 2.3 + 9.1);
+    float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
+    colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
+    colour.rgb *= 1.0 - 0.28 * crack * show;
   } else if (material > 4.5 && material < 5.5) {
     /* Swamp: mud with pools of dark water lying in it wherever a slow noise
      * runs high, so the pools ignore the squares' edges. */
@@ -164,25 +207,50 @@ float4 main(FragmentInput input) : SV_Target0 {
     float quick = valueNoise(p * 4.3 + float2(-time * 0.34, time * 0.27));
     quick = lerp(0.5, quick, saturate(1.0 - pixel * 6.0));
     float ripple = slow * 0.6 + quick * 0.4;
-    colour.rgb *= 0.90 + 0.20 * ripple;
     float glint = smoothstep(0.66, 0.74, ripple) * saturate(1.0 - pixel * 4.0);
-    colour.rgb += 0.07 * glint;
     float low = 1.0 - saturate(toCamera.y / max(distance, 0.001));
-    colour.rgb = lerp(colour.rgb, uFogColour.rgb, 0.38 * low * low * low);
+    if (input.uv.x > -0.5 || input.colour.a > 0.998) {
+      /* Solid water, as a tile sheet's is. */
+      colour.rgb *= 0.90 + 0.20 * ripple;
+      colour.rgb += 0.07 * glint;
+      colour.rgb = lerp(colour.rgb, uFogColour.rgb, 0.38 * low * low * low);
+    } else {
+      /* See-through water over its bed. The alpha is the depth:
+       * SCENE3D_WATER_ALPHA in scene3d_types.h. Shallow water is pale and
+       * clear, deep water keeps its colour and hides the bed, and foam
+       * lies along the line where the bed comes up through the surface. */
+      float depth = input.colour.a * (254.0 / 255.0) * 0.70 - 0.10;
+      float deep = saturate(depth / 0.36);
+      float3 pale = saturate(colour.rgb * float3(1.75, 1.42, 1.12));
+      colour.rgb = lerp(pale, colour.rgb, deep);
+      colour.rgb *= 0.90 + 0.20 * ripple;
+      colour.rgb += 0.07 * glint * deep;
+      colour.rgb = lerp(colour.rgb, uFogColour.rgb, 0.38 * low * low * low);
+      float wash = valueNoise(p * 3.1 + float2(time * 0.25, -time * 0.19));
+      float reach = 0.035 + 0.045 * wash + 0.012 * sin(time * 1.3 + p.x + p.y);
+      float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
+                   (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4));
+      float brightness = dot(input.colour.rgb, float3(0.3, 0.5, 0.2));
+      colour.rgb = lerp(colour.rgb, saturate(float3(1.0, 1.0, 1.0) *
+                                             (0.45 + 1.1 * brightness)),
+                        foam * 0.85);
+      colour.a = max(lerp(0.34, 0.93, sqrt(deep)), foam * 0.9);
+    }
     normal = float3(0.0, 1.0, 0.0);
+    lightNormal = normal;
   }
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
    * at full brightness. */
   if (normalLength > 0.001) {
-    float facing = max(dot(normal, -uLightDir.xyz), 0.0);
+    float facing = max(dot(lightNormal, -uLightDir.xyz), 0.0);
     if (uShadow.x > 0.0 && facing > 0.0) {
       facing *= 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
     }
     /* Faces turned from the sky get a little less of the ambient light, and
      * the two shaded sides of a box differ slightly. */
-    float sky = 0.86 + 0.14 * normal.y +
-                0.05 * dot(normal, float3(0.6, 0.0, -0.8));
+    float sky = 0.86 + 0.14 * lightNormal.y +
+                0.05 * dot(lightNormal, float3(0.6, 0.0, -0.8));
     colour.rgb *= saturate(uAmbient.rgb * sky + uLightColour.rgb * facing);
   }
 

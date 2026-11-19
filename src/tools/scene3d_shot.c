@@ -640,6 +640,10 @@ static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
 
 /* ---- the map scene on the GPU ---- */
 
+/* The height layer the map scenes are built on: heights[mx * 256 + my], or
+ * NULL for flat ground. */
+static uint8_t *gHeights = NULL;
+
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
@@ -750,8 +754,33 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
   }
 
   int count = scene3dEntitiesBuild(placed, 32, &tanks, &lgms, &bullets, om,
-                                   NULL);
+                                   gHeights);
   for (int i = 0; i < count && i < 32; i++) {
+    const Scene3dPlacement *p = &placed[i];
+    if (!mapSceneAddModel(gpu, scene, (Scene3dModelKind)p->kind, p->param,
+                          p->rgba, p->pos[0], p->pos[1], p->pos[2],
+                          p->heading)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The followed tank of a map file's picture, standing at the focus, through
+ * the placement code the game uses. */
+static bool mapSceneAddMapTank(Scene3dGpu *gpu, MapScene *scene,
+                               const OverviewMap *om, const ShotMap *map,
+                               uint8_t heading) {
+  static screenTanks tanks;
+  Scene3dPlacement placed[8];
+  memset(&tanks, 0, sizeof tanks);
+  tanks.numTanksScreen = 1;
+  tanks.pos[0].mx = (BYTE)map->focusX;
+  tanks.pos[0].my = (BYTE)map->focusY;
+  tanks.pos[0].angle = heading;
+  tanks.pos[0].frame = TANK_SELF_2;
+  int count = scene3dEntitiesBuild(placed, 8, &tanks, NULL, NULL, om, gHeights);
+  for (int i = 0; i < count && i < 8; i++) {
     const Scene3dPlacement *p = &placed[i];
     if (!mapSceneAddModel(gpu, scene, (Scene3dModelKind)p->kind, p->param,
                           p->rgba, p->pos[0], p->pos[1], p->pos[2],
@@ -772,7 +801,7 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
       ok = scene3dGroundBuildChunkStyled(
-          &mesh, om, atlas, NULL, cx, cy,
+          &mesh, om, atlas, gHeights, cx, cy,
           atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                         : SCENE3D_GROUND_STYLE_PAINTED);
       if (ok && mesh.indexCount > 0) {
@@ -885,7 +914,9 @@ typedef struct Options {
   float       time;       /* the frame's clock, seconds */
   bool        plain;      /* no shadows and no smaller copies of the tiles */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
+  const char *heights;    /* a file of 256x256 height bytes, or NULL */
 } Options;
+
 
 static bool parseVec3(const char *text, Vec3 *out) {
   return sscanf(text, "%f,%f,%f", &out->x, &out->y, &out->z) == 3;
@@ -903,7 +934,8 @@ static int usage(void) {
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
-          "       Scene3dShot --map file.map [--focus mx,my] ...\n"
+          "       Scene3dShot --map file.map [--focus mx,my]\n"
+          "                   [--heights file.raw] ...\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -932,6 +964,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->eyeGiven = false;
   o->allLive = false;
   o->time = 0.0f;
+  o->heights = NULL;
   o->plain = false;
   o->tiles = false;
   for (int i = 1; i < argc; i++) {
@@ -988,6 +1021,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->slide = (float)atof(value);
     } else if (strcmp(arg, "--heading") == 0) {
       o->heading = atoi(value) & 255;
+    } else if (strcmp(arg, "--heights") == 0) {
+      o->heights = value;
     } else if (strcmp(arg, "--time") == 0) {
       o->time = (float)atof(value);
     } else if (strcmp(arg, "--focus") == 0) {
@@ -1168,6 +1203,15 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       map.focusX = o->focusX;
       map.focusY = o->focusY;
     }
+    if (ok && o->heights != NULL) {
+      size_t size = 0;
+      gHeights = SDL_LoadFile(o->heights, &size);
+      if (gHeights == NULL || size != MAP_ARRAY_SIZE * MAP_ARRAY_SIZE) {
+        fprintf(stderr, "Scene3dShot: %s is not 256x256 height bytes\n",
+                o->heights);
+        ok = false;
+      }
+    }
     if (ok) {
       shotFillOverview(om, &map, o->allLive);
       shotBuildAtlas(&atlas, sheetW, sheetH);
@@ -1182,12 +1226,12 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok && o->map == NULL) {
       ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading);
     } else if (ok) {
-      ok = mapSceneAddModel(gpu, &scene, SCENE3D_MODEL_TANK, 0,
-                            kScene3dColourSelf, (float)map.focusX + 0.5f,
-                            0.0f, (float)map.focusY + 0.5f,
-                            scene3dEntityHeadingFromAngle((uint8_t)o->heading));
+      ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
     }
-    scene3dCameraUpdate(&cam, (float)map.focusX + 0.5f, 0.0f,
+    scene3dCameraUpdate(&cam, (float)map.focusX + 0.5f,
+                        scene3dGroundHeightAt(gHeights,
+                                              (float)map.focusX + 0.5f,
+                                              (float)map.focusY + 0.5f),
                         (float)map.focusY + 0.5f,
                         scene3dEntityHeadingFromAngle((uint8_t)o->heading),
                         0.0f);
@@ -1201,16 +1245,22 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                      o->height);
     }
     mapSceneLook(&frame, o, &cam);
-    if (!o->plain) {
-      frame.time = o->time;
-      frame.shadowStrength = 0.75f;
-      memcpy(frame.shadowCentre, cam.target, sizeof frame.shadowCentre);
-      frame.shadowRadius = 16.0f + 10.0f * o->slide;
+    /* A time of exactly 0 would be the drawer's own clock, and a picture
+     * must come out the same every run. Shadows are left to the drawer's
+     * defaults, as the game leaves them. */
+    frame.time = o->time != 0.0f ? o->time : 0.001f;
+    if (o->plain) {
+      frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
     }
-    printf("scene: %u triangles, %d models\n", (unsigned)scene.triangles,
-           scene.modelCount);
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&
          scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+    Scene3dGpuStats stats;
+    scene3dGpuFrameStats(gpu, &stats);
+    printf("scene: %u triangles built, %d models; drawn %u triangles in %d "
+           "draws (%d blended), %d shadow draws\n",
+           (unsigned)scene.triangles, scene.modelCount,
+           (unsigned)stats.triangles, stats.draws, stats.blendedDraws,
+           stats.shadowDraws);
   }
   mapSceneFree(gpu, &scene);
   free(om);
@@ -1500,6 +1550,9 @@ int main(int argc, char **argv) {
   }
   frame.fogStart = o.fogStart;
   frame.fogEnd = o.fogEnd;
+  /* The board draws its own blended shadow and is checked pixel by pixel. */
+  frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
+  frame.time = 0.001f;
 
   pixels = malloc((size_t)o.width * (size_t)o.height * 4);
   if (pixels == NULL) {
