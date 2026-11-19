@@ -2922,39 +2922,71 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   return ok;
 }
 
-/* A half building: four stumps of wall of different heights, one of them
- * down to a heap, on a floor of dust. */
+#define HALF_WALL_THICK 0.20f /* how thick a half building's walls are */
+#define HALF_WALL_FILL  0.17f /* how deep the fallen masonry inside lies */
+
+/* A half building: what is left of a wall round the edge of its square, one
+ * length to a side, each broken off at its own height and one of them down
+ * to a few courses, with its top open on fallen masonry that fills the inside
+ * well above the ground, so that nobody takes the inside for somewhere to
+ * drive. The broken tops are brick. A length against an intact building has
+ * no face on that side, which nothing could look at. */
 static bool addHalfBuilding(Scene3dMesh *out, int mx, int my,
-                            const GroundSquare *mine, const uint8_t tint[4]) {
+                            const GroundSquare *mine,
+                            const GroundSquare next[8],
+                            const uint8_t tint[4]) {
+  /* Each side's length as fractions of the square, x0, z0, x1, z1, in kEdges
+     order: each runs from one corner to short of the next. */
+  static const float kLength[4][4] = {
+    { 0.0f, 0.0f, 1.0f - HALF_WALL_THICK, HALF_WALL_THICK },
+    { HALF_WALL_THICK, 1.0f - HALF_WALL_THICK, 1.0f, 1.0f },
+    { 1.0f - HALF_WALL_THICK, 0.0f, 1.0f, 1.0f - HALF_WALL_THICK },
+    { 0.0f, HALF_WALL_THICK, HALF_WALL_THICK, 1.0f }
+  };
+  static const unsigned kOuter[4] = { SCENE3D_FACE_NORTH, SCENE3D_FACE_SOUTH,
+                                      SCENE3D_FACE_EAST, SCENE3D_FACE_WEST };
+  static const Rgb kBlock[2] = { { 150, 104, 80 }, { 156, 150, 142 } };
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   float lowY = mine->corner[0];
+  float fillY = baseY + HALF_WALL_FILL;
   uint32_t h = hashSquare(mx, my, 31u);
   int fallen = (int)(h & 3u);
-  uint8_t topCol[4], sideCol[4], baseCol[4];
+  uint8_t col[4];
   bool ok = true;
-  int q;
+  int q, b;
 
-  shaded(baseCol, kBrickBase, 1.0f, tint);
   for (q = 0; q < 4 && ok; q++) {
     uint32_t hq = hashSquare(mx, my, 37u + (uint32_t)q);
-    float fx0 = (q & 1) ? 0.5f : 0.0f, fz0 = (q & 2) ? 0.5f : 0.0f;
-    float top = q == fallen ? 0.07f + 0.06f * hashUnit(hq)
-                            : SCENE3D_HALF_WALL_HEIGHT - 0.20f +
-                                  0.40f * hashUnit(hq);
-    float shade = 0.90f + 0.16f * hashUnit(hq >> 8);
-    float course = top < WALL_BASE_COURSE ? top : WALL_BASE_COURSE;
+    const float *at = kLength[q];
+    float top = q == fallen ? 0.08f + 0.06f * hashUnit(hq)
+                            : SCENE3D_HALF_WALL_HEIGHT - 0.16f +
+                                  0.34f * hashUnit(hq);
+    unsigned faces = SCENE3D_FACE_SIDES | SCENE3D_FACE_UP;
 
-    shaded(topCol, kBrokenTop, shade, tint);
-    shaded(sideCol, kBrokenSide, shade, tint);
-    ok = addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f, lowY,
-                  baseY + course, baseCol, SCENE3D_FACE_SIDES,
-                  SCENE3D_MATERIAL_MASONRY) &&
-         addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f,
-                  baseY + course, baseY + top, sideCol, SCENE3D_FACE_SIDES,
-                  SCENE3D_MATERIAL_MASONRY) &&
-         addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f, baseY + top,
-                  baseY + top, topCol, SCENE3D_FACE_UP,
-                  SCENE3D_MATERIAL_GROUND);
+    if (next[q].kind == SCENE3D_GROUND_BUILDING &&
+        next[q].height >= mine->height) {
+      faces &= ~kOuter[q];
+    }
+    shaded(col, kBrokenSide, 0.92f + 0.14f * hashUnit(hq >> 8), tint);
+    ok = addBoxIn(out, mx, my, at[0], at[1], at[2], at[3], lowY, baseY + top,
+                  col, faces, SCENE3D_MATERIAL_MASONRY);
+  }
+  shaded(col, kBrokenTop, 0.84f, tint);
+  ok = ok && addBoxIn(out, mx, my, HALF_WALL_THICK, HALF_WALL_THICK,
+                      1.0f - HALF_WALL_THICK, 1.0f - HALF_WALL_THICK, baseY,
+                      fillY, col, SCENE3D_FACE_SIDES | SCENE3D_FACE_UP,
+                      SCENE3D_MATERIAL_GROUND);
+  for (b = 0; b < 2 && ok; b++) {
+    uint32_t hb = hashSquare(mx, my, 47u + (uint32_t)b);
+    float fx = 0.34f + 0.32f * hashUnit(hb);
+    float fz = 0.34f + 0.32f * hashUnit(hb >> 7);
+    float half = 0.05f + 0.05f * hashUnit(hb >> 13);
+    shaded(col, kBlock[b & 1], 0.9f + 0.2f * hashUnit(hb >> 17), tint);
+    ok = addBoxIn(out, mx, my, fx - half, fz - half * 0.7f, fx + half,
+                  fz + half * 0.7f, fillY,
+                  fillY + 0.04f + 0.07f * hashUnit(hb >> 3), col,
+                  SCENE3D_FACE_SIDES | SCENE3D_FACE_UP,
+                  SCENE3D_MATERIAL_PLAIN);
   }
   return ok;
 }
@@ -3660,7 +3692,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     for (i = 0; i < 4; i++) mine.corner[i] = low;
     return mine.kind == SCENE3D_GROUND_BUILDING
                ? addBuilding(out, mx, my, &mine, next, om, heights, NULL, tint)
-               : addHalfBuilding(out, mx, my, &mine, tint);
+               : addHalfBuilding(out, mx, my, &mine, next, tint);
   }
 
   groundColours(&mine, next, kWhite, cornerCol, midCol);
@@ -3877,7 +3909,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       ok = addBuilding(out, mx, my, &mine, next, om, heights, uv, tint);
       break;
     case SCENE3D_GROUND_HALF_BUILDING:
-      ok = addHalfBuilding(out, mx, my, &mine, tint);
+      ok = addHalfBuilding(out, mx, my, &mine, next, tint);
       break;
     case SCENE3D_GROUND_RUBBLE:
       ok = (uv != NULL ? addPatch(out, mx, my, mine.corner, uv, tint, 0.02f,
