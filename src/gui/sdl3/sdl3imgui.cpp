@@ -1770,6 +1770,31 @@ static void view3dToggle(void) {
     s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
 }
 
+/* The menu's Save Picture: the scene of the next frame, without the panels,
+ * as a PNG in <pref folder>/clips, where the GIFs go. The message that says
+ * where comes up when it is written (view3dFrame). */
+static char s_view3dPicturePath[1024];
+static char s_view3dPictureNote[1100];
+static int  s_view3dPictureCount = 0;
+static Uint64 s_view3dPictureNoteUntil = 0;
+
+static void view3dSavePicture(void) {
+    char dir[900];
+    char *prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
+    SDL_DateTime dt;
+    SDL_Time now = 0;
+    SDL_snprintf(dir, sizeof(dir), "%sclips", prefDir != nullptr ? prefDir : "");
+    SDL_free(prefDir);
+    SDL_CreateDirectory(dir);
+    SDL_zero(dt);
+    if (SDL_GetCurrentTime(&now)) SDL_TimeToDateTime(now, &dt, true);
+    SDL_snprintf(s_view3dPicturePath, sizeof(s_view3dPicturePath),
+                 "%s/winbolo-%04d%02d%02d-%02d%02d%02d-%d.png", dir, dt.year,
+                 dt.month, dt.day, dt.hour, dt.minute, dt.second,
+                 ++s_view3dPictureCount);
+    sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
+}
+
 /* Once a frame in a game: the switch key, bringing the view in line with the
  * setting, and the message that says why the view did not come up. */
 static void view3dFrame(ClientSim *cs) {
@@ -1828,7 +1853,26 @@ static void view3dFrame(ClientSim *cs) {
         s_view3dApplied = want;
     }
 
-    if (s_view3dNoticeText != nullptr && SDL_GetTicks() < s_view3dNoticeUntil) {
+    {
+        int saved = sdl3DrawScene3dTakePictureResult();
+        if (saved != 0) {
+            SDL_snprintf(s_view3dPictureNote, sizeof(s_view3dPictureNote),
+                         saved > 0 ? "Saved a picture to %s"
+                                   : "The picture could not be saved to %s",
+                         s_view3dPicturePath);
+            s_view3dPictureNoteUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+        }
+    }
+    if (SDL_GetTicks() < s_view3dPictureNoteUntil) {
+        ImDrawList *dl   = ImGui::GetForegroundDrawList();
+        ImVec2      size = ImGui::CalcTextSize(s_view3dPictureNote);
+        ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
+                        (float)MENU_BAR_HEIGHT + 12.0f);
+        dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
+                          ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
+                          IM_COL32(0, 0, 0, 200), 4.0f);
+        dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dPictureNote);
+    } else if (s_view3dNoticeText != nullptr && SDL_GetTicks() < s_view3dNoticeUntil) {
         ImDrawList *dl   = ImGui::GetForegroundDrawList();
         ImVec2      size = ImGui::CalcTextSize(s_view3dNoticeText);
         ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
@@ -8620,6 +8664,10 @@ static void renderMenuBar(ClientSim *cs) {
                                 cs != nullptr && clientSimIsRunning(cs))) {
                 view3dToggle();
             }
+            if (ImGui::MenuItem("Save Picture of 3D Scene", nullptr, false,
+                                sdl3DrawIsScene3d())) {
+                view3dSavePicture();
+            }
 #endif
             if (noOverviewMenu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("%s", langGetText(STR_MENU_CLASSIC_MODE_TIP));
@@ -12989,6 +13037,12 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     }
     /* Long enough in each view for it to come up and its camera to settle. */
     framesIn++;
+    /* WINBOLO_DEBUG_PICTURE=1 saves the scene as the menu's Save Picture
+       does, early in each 3D picture's wait. */
+    if (steps[step].view3d && framesIn == 4) {
+        const char *picture = SDL_getenv("WINBOLO_DEBUG_PICTURE");
+        if (picture != nullptr && SDL_strcmp(picture, "1") == 0) view3dSavePicture();
+    }
     /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
        and clicks once in each 3D picture's wait, so the square marker and the
        builder's errand show. */

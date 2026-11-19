@@ -125,6 +125,12 @@ int  sdl3DrawScene3dWhyNot(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);
+/* Asks for the 3D scene, as the next frame draws it and with no panel over
+   it, to be saved as a PNG at path. Does nothing while the 3D view is off.
+   TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0
+   nothing to tell. */
+void sdl3DrawScene3dRequestPicture(const char *path);
+int  sdl3DrawScene3dTakePictureResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
 /* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP

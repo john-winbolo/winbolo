@@ -211,6 +211,10 @@ static bool          gScene3dHaveTiles  = FALSE;
    could be made. */
 static bool          gScene3dTried      = FALSE;
 static bool          gScene3dWorks      = FALSE;
+/* A picture of the scene asked for and not yet saved, and how the last one
+   went: 1 saved, -1 failed, 0 nothing to tell. */
+static char          gScene3dPicturePath[FILENAME_MAX] = "";
+static int           gScene3dPictureResult = 0;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 static int           gScene3dHoverX     = -1;
@@ -2015,6 +2019,26 @@ struct Scene3dView *sdl3DrawScene3dView(void) {
 #endif
 }
 
+void sdl3DrawScene3dRequestPicture(const char *path) {
+#if defined(WINBOLO_SCENE3D)
+  if (path != NULL && gScene3dOn) {
+    SDL_strlcpy(gScene3dPicturePath, path, sizeof(gScene3dPicturePath));
+  }
+#else
+  (void)path;
+#endif
+}
+
+int sdl3DrawScene3dTakePictureResult(void) {
+#if defined(WINBOLO_SCENE3D)
+  int result = gScene3dPictureResult;
+  gScene3dPictureResult = 0;
+  return result;
+#else
+  return 0;
+#endif
+}
+
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
@@ -2097,6 +2121,34 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
+}
+
+/* Saves the scene just drawn, before any panel goes over it, to the path a
+   picture was asked for at: copied through a texture the renderer can read
+   back, and written without the scene's alpha. */
+static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
+  bool saved = FALSE;
+  SDL_Texture *copy = SDL_CreateTexture(gRenderer, SDL_PIXELFORMAT_RGBA32,
+                                        SDL_TEXTUREACCESS_TARGET, w, h);
+  if (copy != NULL) {
+    SDL_Texture *before = SDL_GetRenderTarget(gRenderer);
+    if (SDL_SetRenderTarget(gRenderer, copy)) {
+      SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+      SDL_RenderTexture(gRenderer, scene, NULL, NULL);
+      SDL_Surface *pixels = SDL_RenderReadPixels(gRenderer, NULL);
+      SDL_Surface *opaque = pixels == NULL ? NULL
+          : SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGB24);
+      if (opaque != NULL) {
+        saved = SDL_SavePNG(opaque, gScene3dPicturePath);
+        SDL_DestroySurface(opaque);
+      }
+      SDL_DestroySurface(pixels);
+    }
+    SDL_SetRenderTarget(gRenderer, before);
+    SDL_DestroyTexture(copy);
+  }
+  gScene3dPicturePath[0] = '\0';
+  gScene3dPictureResult = saved ? 1 : -1;
 }
 
 static void scene3dDestroyView(void) {
@@ -3082,6 +3134,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
   SDL_Texture *sceneTex = NULL;
 #if defined(WINBOLO_SCENE3D)
   if (gScene3dOn) sceneTex = scene3dFrame(w, h);
+  if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
+    scene3dSavePicture(sceneTex, w, h);
+  }
 #endif
   if (sceneTex == NULL) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
