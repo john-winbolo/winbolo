@@ -2556,6 +2556,33 @@ int lv_drawEventFlashActive(void) {
 /* One band of the ring: the part between two radii, as a strip of
    triangles. */
 #define LV_FLASH_SEGMENTS 48
+
+#if defined(LV_SCENE3D)
+/* Set by the 3D view's overlays while they draw the ring: the ring then lies
+   on the ground of the scene, each point of it put through the camera, in
+   place of a circle on the screen. NULL everywhere else. */
+static const struct Scene3dView *s_ringGroundView = NULL;
+static float s_ringGroundX = 0.0f, s_ringGroundY = 0.0f; /* the scene's corner */
+static float s_ringGroundSquarePx = 1.0f; /* pixels to a map square at the place */
+static bool lvRingGroundPoint(float c, float s, float r, float *x, float *y);
+#endif
+
+/* One point of the ring: r pixels from the middle the way (c, s). */
+static void lvRingPoint(float cx, float cy, float c, float s, float r,
+                        SDL_FPoint *out) {
+    out->x = cx + c * r;
+    out->y = cy + s * r;
+#if defined(LV_SCENE3D)
+    if (s_ringGroundView != NULL) {
+        float x = 0.0f, y = 0.0f;
+        if (lvRingGroundPoint(c, s, r, &x, &y)) {
+            out->x = x;
+            out->y = y;
+        }
+    }
+#endif
+}
+
 static void lvDrawRingBand(float cx, float cy, float rIn, float rOut, SDL_FColor col) {
     SDL_Vertex v[(LV_FLASH_SEGMENTS + 1) * 2];
     int idx[LV_FLASH_SEGMENTS * 6];
@@ -2566,13 +2593,11 @@ static void lvDrawRingBand(float cx, float cy, float rIn, float rOut, SDL_FColor
     for (i = 0; i <= LV_FLASH_SEGMENTS; i++) {
         float a = (float)i * (2.0f * SDL_PI_F / (float)LV_FLASH_SEGMENTS);
         float c = SDL_cosf(a), s = SDL_sinf(a);
-        v[i * 2].position.x = cx + c * rIn;
-        v[i * 2].position.y = cy + s * rIn;
+        lvRingPoint(cx, cy, c, s, rIn, &v[i * 2].position);
         v[i * 2].color = col;
         v[i * 2].tex_coord.x = 0.0f;
         v[i * 2].tex_coord.y = 0.0f;
-        v[i * 2 + 1].position.x = cx + c * rOut;
-        v[i * 2 + 1].position.y = cy + s * rOut;
+        lvRingPoint(cx, cy, c, s, rOut, &v[i * 2 + 1].position);
         v[i * 2 + 1].color = col;
         v[i * 2 + 1].tex_coord.x = 0.0f;
         v[i * 2 + 1].tex_coord.y = 0.0f;
@@ -2995,6 +3020,9 @@ int lv_drawGetSheetScale(void) {
 }
 
 #if defined(LV_SCENE3D)
+/* The fewest points a map square counts as when the event's ring is sized. */
+#define LV_VIEW3D_RING_MIN_SQUARE_PT 9.0f
+
 /* ---- The overlays over the 3D view ----------------------------------------
    What the 2D map draws over its blit, drawn over the 3D scene: the same
    lists, read the same way, with each place put through the view's camera
@@ -3002,6 +3030,21 @@ int lv_drawGetSheetScale(void) {
    (rx, ry), rw x rh, in framebuffer pixels. The players' names are the
    host's (imgui_game_viewport.cpp). */
 #include "../gui/sdl3/scene3d/scene3d_view.h"
+
+/* A point of the event's ring on the ground of the scene: r pixels at the
+   place's own scale, as map squares from the middle of the event's square. */
+static bool lvRingGroundPoint(float c, float s, float r, float *x, float *y) {
+    float squares = r / s_ringGroundSquarePx;
+    if (!scene3dViewProject(s_ringGroundView,
+                            (float)s_eventFlash.mapX + 0.5f + c * squares,
+                            (float)s_eventFlash.mapY + 0.5f + s * squares,
+                            0.05f, x, y)) {
+        return FALSE;
+    }
+    *x += s_ringGroundX;
+    *y += s_ringGroundY;
+    return TRUE;
+}
 
 /* A point `lift` squares over the ground of the map, as a pixel of the
    window. FALSE when it is behind the camera. */
@@ -3142,29 +3185,71 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
     /* The number of each pillbox that stands on the map, over its top. */
     if (s_pillNumbers) {
         LvPillSpot spots[MAX_PILLS];
+        char texts[MAX_PILLS][LV_PILL_NUMBER_TEXT_MAX];
+        SDL_FRect boxes[MAX_PILLS];
+        float nearness[MAX_PILLS];
+        bool shown[MAX_PILLS], placed[MAX_PILLS];
         BYTE offX = 0, offY = 0;
         int n;
         lv_clientMutexWaitFor();
         n = lv_screenPillSpots(spots, MAX_PILLS);
         lv_screenGetOffsets(&offX, &offY);
         lv_clientMutexRelease();
+        SDL_memset(placed, 0, sizeof(placed));
+        /* Where each number goes, and how large its pillbox's square is in
+           the picture, which is larger the nearer the camera it stands. */
+        for (i = 0; i < n; i++) {
+            float mx = (float)(spots[i].viewX + (int)offX) + 0.5f;
+            float my = (float)(spots[i].viewY + (int)offY) + 0.5f;
+            float x, y, w;
+            shown[i] = FALSE;
+            if (lvPillNumberText(spots[i].number, texts[i], sizeof(texts[i])) == 0) continue;
+            if (!lvView3dPoint(view, rx, ry, mx, my, 0.85f, &x, &y)) continue;
+            w = (float)lvBuilderTextCells(texts[i]) * cell;
+            boxes[i].x = SDL_floorf(x - w * 0.5f);
+            boxes[i].y = SDL_floorf(y - cell * 5.0f);
+            boxes[i].w = w;
+            boxes[i].h = cell * 5.0f;
+            if (boxes[i].x + boxes[i].w < rx || boxes[i].x > rx + rw ||
+                boxes[i].y + boxes[i].h < ry || boxes[i].y > ry + rh) {
+                continue;
+            }
+            nearness[i] = lvView3dSquarePx(view, mx, my);
+            shown[i] = TRUE;
+        }
+        /* The nearest pillbox keeps its number; one further off whose number
+           would lie on a number already kept goes without. */
+        for (;;) {
+            int best = -1, k;
+            SDL_FRect grown;
+            for (i = 0; i < n; i++) {
+                if (shown[i] && !placed[i] &&
+                    (best < 0 || nearness[i] > nearness[best])) {
+                    best = i;
+                }
+            }
+            if (best < 0) break;
+            placed[best] = TRUE;
+            grown = boxes[best];
+            grown.x -= cell * 2.0f;
+            grown.w += cell * 4.0f;
+            grown.y -= cell;
+            grown.h += cell * 2.0f;
+            for (k = 0; k < n; k++) {
+                if (k != best && shown[k] && placed[k] &&
+                    SDL_HasRectIntersectionFloat(&grown, &boxes[k])) {
+                    shown[best] = FALSE;
+                    break;
+                }
+            }
+        }
         for (pass = 0; pass < 2; pass++) {
             LvBuilderColour c = (pass == 0) ? lvBuilderEdgeColour()
                                             : lvBuilderMarkColour(false, 0);
             SDL_SetRenderDrawColorFloat(sdlRenderer, c.r, c.g, c.b, c.a);
             for (i = 0; i < n; i++) {
-                char text[LV_PILL_NUMBER_TEXT_MAX];
-                float x, y, w;
-                if (lvPillNumberText(spots[i].number, text, sizeof(text)) == 0) continue;
-                if (!lvView3dPoint(view, rx, ry,
-                                   (float)(spots[i].viewX + (int)offX) + 0.5f,
-                                   (float)(spots[i].viewY + (int)offY) + 0.5f,
-                                   0.85f, &x, &y)) {
-                    continue;
-                }
-                w = (float)lvBuilderTextCells(text) * cell;
-                lvDrawBuilderText(text, SDL_floorf(x - w * 0.5f),
-                                  SDL_floorf(y - cell * 5.0f), cell,
+                if (!shown[i]) continue;
+                lvDrawBuilderText(texts[i], boxes[i].x, boxes[i].y, cell,
                                   (pass == 0) ? edge : 0.0f);
             }
         }
@@ -3308,8 +3393,23 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
             cx = rx + rw * 0.5f + dx * (rw + rh) * 4.0f;
             cy = ry + rh * 0.5f + dy * (rw + rh) * 4.0f;
         }
-        if (side < 12.0f) side = 12.0f;
+        /* The ring is LV_FLASH_RADIUS_TILES squares of the ground wide, laid
+           on the ground, so it is the same part of the map from any camera.
+           From far off a square is a few pixels, and the ring is then drawn
+           as if a square were LV_VIEW3D_RING_MIN_SQUARE_PT points, which
+           makes it wider on the ground and keeps it in sight. */
+        if (side > 0.0f) {
+            s_ringGroundView = view;
+            s_ringGroundX = rx;
+            s_ringGroundY = ry;
+            s_ringGroundSquarePx = side;
+        }
+        {
+            float least = LV_VIEW3D_RING_MIN_SQUARE_PT * pxScale;
+            if (side < least) side = least;
+        }
         lv_drawEventFlashAt(cx, cy, side, &clip);
+        s_ringGroundView = NULL;
     }
 }
 #endif /* LV_SCENE3D */
