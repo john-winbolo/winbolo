@@ -695,8 +695,11 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
      * lists, and not the square it is on, which moves a square at a time. */
     for (int i = 0; i < total && !item; i++) {
       const Scene3dPlacement *p = &v->placements[i];
+      /* Only where the lists have it by the square the view is on: an ally
+       * that is dead comes in them at a place off the map. */
       if (viewKindIsTank(p->kind) && !(p->flags & SCENE3D_ENT_EFFECT) &&
-          (int)p->playerNum == in->itemViewPlayer) {
+          (int)p->playerNum == in->itemViewPlayer &&
+          fabsf(p->pos[0] - x) < 3.0f && fabsf(p->pos[2] - z) < 3.0f) {
         x = p->pos[0];
         z = p->pos[2];
         heading = p->heading;
