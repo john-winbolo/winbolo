@@ -208,7 +208,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* Contours: a faint dark line every four height units, set between the
      * whole units so that level ground never lies on one. */
     float units = input.worldPos.y * 8.0;
-    float spread = fwidth(units);
+    /* Never nothing: level ground has no change from pixel to pixel, and a
+     * smoothstep between two equal edges is undefined. */
+    float spread = max(fwidth(units), 1e-4);
     float toLine = abs(frac((units - 2.5) / 4.0 + 0.5) - 0.5) * 4.0;
     float contour = 1.0 - smoothstep(0.6 * spread, 1.6 * spread, toLine);
     contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
@@ -262,7 +264,7 @@ float4 main(FragmentInput input) : SV_Target0 {
       /* Masonry: courses of bricks, every other course half a brick along. */
       float along = abs(normal.x) > 0.5 ? input.worldPos.z : input.worldPos.x;
       float2 brick = float2(along * 5.0, input.worldPos.y * 10.0);
-      float2 width = fwidth(brick);
+      float2 width = max(fwidth(brick), 1e-4);
       brick.x += 0.5 * fmod(floor(brick.y) + 64.0, 2.0);
       float2 cell = floor(brick);
       float2 within = frac(brick);
@@ -333,7 +335,7 @@ float4 main(FragmentInput input) : SV_Target0 {
      * into one grey as the track runs faster than a frame can show, and
      * where they are finer than a pixel. */
     float along = input.extra.x;
-    float width = fwidth(along);
+    float width = max(fwidth(along), 1e-4);
     float within = abs(frac(along) - 0.5) * 2.0;
     float link = smoothstep(0.30 - width, 0.30 + width, within);
     float show = saturate(1.0 - width * 1.2) * (1.0 - saturate(input.extra.y));
