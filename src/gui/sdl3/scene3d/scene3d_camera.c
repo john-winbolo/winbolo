@@ -25,6 +25,8 @@
 
 #include "scene3d_camera.h"
 
+#include "scene3d_entities.h"
+
 #include <math.h>
 #include <string.h>
 
@@ -282,6 +284,23 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->eye[0] = cam->target[0] - forward[0] * cam->distance;
   cam->eye[1] = cam->target[1] - forward[1] * cam->distance;
   cam->eye[2] = cam->target[2] - forward[2] * cam->distance;
+  if (cam->shake > 0.001f && !cam->shakeOff) {
+    /* Across and up the picture, the two out of step, and the eye further
+       than what it looks at so the picture turns a little as well. */
+    float reach = cam->distance * SCENE3D_CAM_SHAKE_MOVE;
+    float t = cam->shakeClock;
+    float across, upward;
+    int c;
+    if (reach > SCENE3D_CAM_SHAKE_MAX) reach = SCENE3D_CAM_SHAKE_MAX;
+    reach *= cam->shake > 1.0f ? 1.0f : cam->shake;
+    across = reach * sinf(t * 53.0f);
+    upward = reach * sinf(t * 67.0f + 1.3f);
+    for (c = 0; c < 3; c++) {
+      float off = right[c] * across + up[c] * upward;
+      cam->eye[c] += off;
+      cam->target[c] += off * 0.55f;
+    }
+  }
 
   scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
   scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
@@ -296,8 +315,30 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   /* Scaling the heading towards 0 is what turns the camera to north as the
      follow weight falls away. */
   float wantYaw = wrapPi(heading) * scene3dCameraFollowWeight(cam->slide);
-  float dx = x - cam->focus[0], dy = y - cam->focus[1], dz = z - cam->focus[2];
-  bool cut = !cam->placed || !(dt > 0.0f) ||
+  float dx, dy, dz, wreck[3], taken;
+  bool cut;
+
+  taken = scene3dEntitiesTakeShake();
+  if (taken > cam->shake) cam->shake = taken;
+  if (dt > 0.0f) {
+    cam->shake *= expf(-SCENE3D_CAM_SHAKE_RATE * dt);
+    cam->shakeClock += dt;
+    if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
+  }
+  if (cam->placed && scene3dEntitiesSelfWreck(wreck, NULL)) {
+    float wx = wreck[0] - cam->focus[0], wz = wreck[2] - cam->focus[2];
+    if (wx * wx + wz * wz < 4.0f) {
+      /* The player's tank has just blown up here: stay and look. */
+      x = wreck[0];
+      y = wreck[1];
+      z = wreck[2];
+      wantYaw = cam->yaw;
+    }
+  }
+  dx = x - cam->focus[0];
+  dy = y - cam->focus[1];
+  dz = z - cam->focus[2];
+  cut = !cam->placed || !(dt > 0.0f) ||
              dx * dx + dy * dy + dz * dz >
                  SCENE3D_CAM_CUT_DISTANCE * SCENE3D_CAM_CUT_DISTANCE;
 
@@ -458,4 +499,31 @@ bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],
   if (sx != NULL) *sx = (clip[0] / clip[3] * 0.5f + 0.5f) * cam->viewW;
   if (sy != NULL) *sy = (0.5f - clip[1] / clip[3] * 0.5f) * cam->viewH;
   return true;
+}
+
+float scene3dAnimTrack(float links, float blur) {
+  float part = links - floorf(links);
+  int level = (int)(blur * 8.0f + 0.5f);
+  if (level < 0) level = 0;
+  if (level > 8) level = 8;
+  /* The shader halves the number: the whole part is the blur, the rest the
+     place within one link. */
+  if (part > 0.999f) part = 0.999f;
+  return (float)(2 * level) + part;
+}
+
+void scene3dMatSetAnim(float m[16], const float anim[SCENE3D_ANIM_COUNT]) {
+  m[3] = anim[0];
+  m[7] = anim[1];
+  m[11] = anim[2];
+  m[15] = 1.0f + anim[3];
+}
+
+void scene3dMatTakeAnim(float m[16], float anim[SCENE3D_ANIM_COUNT]) {
+  anim[0] = m[3];
+  anim[1] = m[7];
+  anim[2] = m[11];
+  anim[3] = m[15] - 1.0f;
+  m[3] = m[7] = m[11] = 0.0f;
+  m[15] = 1.0f;
 }

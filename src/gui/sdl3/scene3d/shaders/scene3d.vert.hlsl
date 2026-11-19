@@ -25,6 +25,11 @@
 cbuffer VertexUniforms : register(b0, space1) {
   float4x4 uViewProj;
   float4x4 uModel;
+  float4   uAnim;  /* this draw's own motion: x and y how far the left and
+                      right tracks have run (see SCENE3D_ANIM_* in
+                      scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
+                      boat is pushing through the water 0..1 */
+  float4   uClock; /* x: the time in seconds; y: how hard the wind blows */
 };
 
 struct VertexInput {
@@ -40,18 +45,67 @@ struct VertexOutput {
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4; /* from the eye, along the way it looks */
+  float2 extra    : TEXCOORD5; /* a track's links: how far round the loop this
+                                  point has come, in links, and how blurred
+                                  they are by speed, 0..1 */
   float4 clipPos  : SV_Position;
 };
 
 VertexOutput main(VertexInput input) {
   VertexOutput output;
-  float4 world = mul(uModel, float4(input.pos, 1.0));
+  float3 pos = input.pos;
+  float4 colour = input.colour;
+  /* A vertex that names its material in v (SCENE3D_UV_MATERIAL) carries one
+   * more number in u, counted down from -2: what it is depends on the
+   * material. */
+  float material = -1.0;
+  float carried = 0.0;
+  if (input.uv.x < -1.5) {
+    material = floor(input.uv.y + 0.5);
+    carried = -2.0 - input.uv.x;
+  }
+  output.extra = float2(0.0, 0.0);
+
+  if (material > 7.5 && material < 8.5) {
+    /* Track: the links run round the loop as the track does. */
+    float run = pos.x < 0.0 ? uAnim.x : uAnim.y;
+    float blur = floor(run * 0.5);
+    output.extra = float2(carried * 12.0 + (run - 2.0 * blur), blur / 8.0);
+  } else if (material > 10.5 && material < 11.5) {
+    /* Gun: the barrel slides back into its mount. */
+    pos.z += uAnim.z * 0.09 * carried;
+  } else if (material > 11.5 && material < 12.5) {
+    /* Bow wave: nothing of it shows on a boat that is not moving. */
+    colour.a *= saturate(uAnim.w);
+    pos.x *= 0.55 + 0.45 * saturate(uAnim.w);
+  }
+  /* A gun going off rocks the whole model back on its tracks. */
+  pos.y -= pos.z * uAnim.z * 0.05;
+  pos.z += uAnim.z * 0.025;
+
+  float4 world = mul(uModel, float4(pos, 1.0));
+  if (material > 8.5 && material < 9.5) {
+    /* Leaves: the wind leans a crown one way and back, more the higher up
+     * it is, in gusts that cross the map. Squares are small numbers, so the
+     * sines here are of small numbers too. */
+    float t = uClock.x;
+    float gust = 0.6 + 0.4 * sin(t * 0.31 + world.x * 0.11 + world.z * 0.07);
+    float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
+                         cos(t * 1.3 + world.x * 0.4 - world.z * 0.8));
+    world.xz += lean * (carried * 0.075 * gust * uClock.y);
+  } else if (material > 9.5 && material < 10.5) {
+    /* Cloth: a wave runs along a flag from its pole, which stays still. */
+    float t = uClock.x;
+    float wave = sin(t * 7.0 - carried * 24.0 + world.x * 1.3);
+    world.z += wave * carried * 0.32 * uClock.y;
+    world.y += cos(t * 5.0 - carried * 17.0) * carried * 0.10 * uClock.y;
+  }
   output.worldPos = world.xyz;
   /* The model matrices the view uses turn, move and scale evenly, so the
    * upper 3x3 is enough for a normal. */
   output.normal = mul((float3x3)uModel, input.normal);
   output.uv = input.uv;
-  output.colour = input.colour;
+  output.colour = colour;
   output.clipPos = mul(uViewProj, world);
   output.distance = output.clipPos.w;
   return output;

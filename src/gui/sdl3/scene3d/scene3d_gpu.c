@@ -56,6 +56,8 @@
 typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
+  float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
+  float clock[4]; /* the time, how hard the wind blows */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
@@ -165,6 +167,11 @@ struct Scene3dGpu {
                                            positive */
   float                   shadowRadius; /* what the shadow map covers */
   Scene3dGpuStats         stats; /* the frame in progress, then the last one */
+  /* The marks on the ground, which the entity builder keeps as a mesh. */
+  bool                    marksOff;
+  bool                    marksThisFrame;
+  struct Scene3dGpuMesh  *marksMesh;
+  uint32_t                marksRevision;
 };
 
 /* One blended draw waiting for the frame's end. */
@@ -684,6 +691,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
     SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
   }
+  scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
   SDL_free(gpu->kept);
   SDL_free(gpu);
 }
@@ -756,7 +764,8 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           *v2 = &mesh->verts[t[2]];
       if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
         kind = 2;
-      } else if (v0->uv[0] == SCENE3D_UV_MATERIAL) {
+      } else if (v0->uv[0] == SCENE3D_UV_MATERIAL &&
+                 v0->uv[1] < SCENE3D_MATERIAL_GLOW) {
         float e1[3], e2[3];
         for (int k = 0; k < 3; k++) {
           e1[k] = v1->pos[k] - v0->pos[k];
@@ -1214,6 +1223,8 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   /* The light's own pass uses the same shaders with the light's matrix and
    * everything but the alpha test turned off. */
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
+  SDL_memcpy(gpu->shadowVertexUniforms.clock, gpu->vertexUniforms.clock,
+             sizeof gpu->shadowVertexUniforms.clock);
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
@@ -1309,6 +1320,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
     quality = SCENE3D_QUALITY_MEDIUM;
   }
+  /* The entity builder makes fewer effects at low quality, and its marks are
+   * drawn in a frame it was built for. */
+  scene3dEntitiesSetQuality(quality);
+  gpu->marksThisFrame = scene3dEntitiesTakeBuilt() && !gpu->marksOff;
   gpu->target = target;
   gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
@@ -1409,6 +1424,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->shadow[2] = frame->time != 0.0f
                       ? frame->time
                       : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+  SDL_zeroa(gpu->vertexUniforms.anim);
+  gpu->vertexUniforms.clock[0] = fu->shadow[2];
+  gpu->vertexUniforms.clock[1] = 1.0f;
 
   /* The sky overhead is the haze's colour made deeper and bluer. */
   float zenith[3];
@@ -1577,6 +1595,7 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 
   SDL_memcpy(gpu->vertexUniforms.model, draw->model,
              sizeof gpu->vertexUniforms.model);
+  scene3dMatTakeAnim(gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -1727,6 +1746,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   /* The same mesh as the light sees it. */
   SDL_memcpy(gpu->shadowVertexUniforms.model, draw->model,
              sizeof gpu->shadowVertexUniforms.model);
+  scene3dMatTakeAnim(gpu->shadowVertexUniforms.model,
+                     gpu->shadowVertexUniforms.anim);
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
@@ -1844,6 +1865,30 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_DrawGPUPrimitives(gpu->pass, 3, 1, 0, 0);
     gpu->stats.draws++;
   }
+  /* The marks on the ground, under everything else see-through. */
+  if (gpu->marksThisFrame) {
+    uint32_t revision = 0;
+    const Scene3dMesh *marks = scene3dEntitiesMarks(&revision);
+    if (marks != NULL && (gpu->marksMesh == NULL ||
+                          revision != gpu->marksRevision)) {
+      if (gpu->marksMesh == NULL) {
+        gpu->marksMesh = scene3dGpuMeshCreate(gpu, marks);
+      } else {
+        scene3dGpuMeshUpdate(gpu, gpu->marksMesh, marks);
+      }
+      gpu->marksRevision = revision;
+    }
+    if (marks != NULL && gpu->marksMesh != NULL &&
+        gpu->marksMesh->indexCount > 0) {
+      Scene3dGpuDraw draw;
+      SDL_zero(draw);
+      draw.mesh = gpu->marksMesh;
+      draw.model[0] = draw.model[5] = draw.model[10] = draw.model[15] = 1.0f;
+      draw.flags = SCENE3D_DRAW_TWO_SIDED;
+      scene3dKeep(gpu, &draw, 0, gpu->marksMesh->indexCount,
+                  SCENE3D_RANK_GROUND * 2.0f);
+    }
+  }
   /* Everything see-through, over the finished solid picture. */
   if (gpu->keptCount > 1) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
@@ -1881,6 +1926,12 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                  SDL_GetError());
   }
   return ok;
+}
+
+void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on) {
+  if (gpu != NULL) {
+    gpu->marksOff = !on;
+  }
 }
 
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out) {

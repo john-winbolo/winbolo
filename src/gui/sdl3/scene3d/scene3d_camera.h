@@ -132,6 +132,12 @@ typedef struct Scene3dCamera {
   float proj[16];
   float viewProj[16];
   float invViewProj[16];
+  /* A shake, which every update takes from the entity builder's explosions
+   * (scene3dEntitiesTakeShake) and runs down: both the eye and what it looks
+   * at are moved a little, more the further the eye stands off. */
+  float shake;      /* 0 still .. 1 the hardest */
+  float shakeClock; /* seconds, for the wobble */
+  bool  shakeOff;   /* set to keep this camera still */
 } Scene3dCamera;
 
 /* A camera at slide 0 with a 16:9 view, waiting for its first update. */
@@ -150,7 +156,17 @@ float scene3dCameraFollowWeight(float slide);
 /* Moves the camera towards where the tank at world (x, y, z), facing
  * `heading`, puts it, by dt seconds' worth, and works the matrices out.
  * The first update, a dt of 0 or less, and a jump of more than
- * SCENE3D_CAM_CUT_DISTANCE all put the camera straight there. */
+ * SCENE3D_CAM_CUT_DISTANCE all put the camera straight there.
+ *
+ * Two things come from the entity builder with no word from the caller. An
+ * explosion near the player's tank shakes the camera (SCENE3D_CAM_SHAKE_*),
+ * unless shakeOff is set. And for a moment after the player's own tank blows
+ * up, the camera stays on the wreck whatever it is told to follow
+ * (scene3dEntitiesSelfWreck), so long as it was there already. */
+#define SCENE3D_CAM_SHAKE_RATE 4.5f   /* how fast a shake dies, per second */
+#define SCENE3D_CAM_SHAKE_MOVE 0.011f /* the furthest the eye moves, for each
+                                         square it stands from its target */
+#define SCENE3D_CAM_SHAKE_MAX  0.22f  /* and the furthest in all, squares */
 void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          float heading, float dt);
 
@@ -190,6 +206,26 @@ bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
  * returns true with coordinates outside 0..viewW, 0..viewH. */
 bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],
                                 float *sx, float *sy);
+
+/* What a model's own motion is, beside where it stands: four numbers the
+ * drawer hands to the vertex shader with the draw. */
+#define SCENE3D_ANIM_TRACK_LEFT  0 /* how far the left track has run, as
+                                      scene3dAnimTrack packs it */
+#define SCENE3D_ANIM_TRACK_RIGHT 1
+#define SCENE3D_ANIM_RECOIL      2 /* 1 as the gun fires, back to 0 */
+#define SCENE3D_ANIM_BOW_WAVE    3 /* 0 for a boat lying still, 1 at speed */
+#define SCENE3D_ANIM_COUNT       4
+
+/* A track's place in its run and how blurred its links are, as one number:
+ * `links` is how many links have gone by (any size, either sign) and `blur`
+ * is 0 for links drawn sharp to 1 for a track too fast to show them. */
+float scene3dAnimTrack(float links, float blur);
+
+/* Puts a draw's motion into the bottom row of the matrix that places it,
+ * which is otherwise 0 0 0 1, and takes it out again leaving that row as it
+ * should be. A matrix nobody put any into gives four zeroes. */
+void scene3dMatSetAnim(float m[16], const float anim[SCENE3D_ANIM_COUNT]);
+void scene3dMatTakeAnim(float m[16], float anim[SCENE3D_ANIM_COUNT]);
 
 #ifdef __cplusplus
 }

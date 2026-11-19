@@ -997,6 +997,12 @@ typedef struct Options {
   float       time;       /* the frame's clock, seconds */
   bool        plain;      /* no shadows and no smaller copies of the tiles */
   uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
+  int         play;       /* draw this many frames of the sample map's short
+                             play, each to its own file */
+  float       playStep;   /* seconds between them */
+  bool        playDie;    /* the player's own tank is the one blown up */
+  int         playEvery;  /* write every this many frames; the rest are
+                             played and not written */
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
   int         frames;     /* draw the scene this many times and print how
                              long one took */
@@ -1028,6 +1034,10 @@ static int usage(void) {
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high; --frames N times N frames;\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
+          "       --play N draws N frames of a short play on the sample\n"
+          "       map, --step seconds apart, to out-000.png and on;\n"
+          "       --every K writes one frame in K; --die blows up the\n"
+          "       player's own tank\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1063,6 +1073,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->quality = SCENE3D_QUALITY_DEFAULT;
   o->frameFlags = 0;
   o->frames = 0;
+  o->play = 0;
+  o->playStep = 0.05f;
+  o->playDie = false;
+  o->playEvery = 1;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -1088,6 +1102,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hills") == 0) {
       o->hills = true;
+      continue;
+    }
+    if (strcmp(arg, "--die") == 0) {
+      o->playDie = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -1136,6 +1154,12 @@ static bool parseOptions(int argc, char **argv, Options *o) {
                                                   : SCENE3D_QUALITY_DEFAULT;
     } else if (strcmp(arg, "--flags") == 0) {
       o->frameFlags = (uint32_t)strtoul(value, NULL, 0);
+    } else if (strcmp(arg, "--play") == 0) {
+      o->play = atoi(value);
+    } else if (strcmp(arg, "--step") == 0) {
+      o->playStep = (float)atof(value);
+    } else if (strcmp(arg, "--every") == 0) {
+      o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
       o->frames = atoi(value);
     } else if (strcmp(arg, "--focus") == 0) {
@@ -1281,6 +1305,210 @@ static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
   }
 }
 
+/* ---- a short play on the sample map ---- */
+
+/* Puts a list entry at a point given in squares. */
+static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
+                      float z) {
+  *mx = (BYTE)floorf(x);
+  *my = (BYTE)floorf(z);
+  *wx = (BYTE)((x - floorf(x)) * 256.0f);
+  *wy = (BYTE)((z - floorf(z)) * 256.0f);
+}
+
+/* An explosion's frame `since` seconds after it began, or 0 once it is over
+ * or before it has begun. */
+static BYTE playBangFrame(float since) {
+  int stage = (int)floorf(since / 0.05f);
+  if (since < 0.0f || stage >= 8) return 0;
+  return (BYTE)(SHELL_EXPLOSION1 - stage);
+}
+
+/* The lists as they stand `t` seconds into the play, and the map changed to
+ * match. Things happen that the 3D view has to work out for itself: the
+ * player's tank drives north over grass, fires and turns; an enemy drives
+ * east and is blown up; an ally sails down the river; a builder walks west
+ * and stops; a tree is felled and two walls are knocked down; a shell lands
+ * in the river. Returns true when the map changed at this step. */
+static bool playLists(float t, float step, bool die, ShotMap *map,
+                      screenTanks *tanks, struct screenLgmObj lgm[2],
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  const float dieAt = 2.2f, killAt = 1.6f;
+  bool changed = false;
+  int n = 0, b = 0;
+  float x, z, heading;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(lgm, 0, 2 * sizeof lgm[0]);
+  memset(shot, 0, 6 * sizeof shot[0]);
+
+  /* The player: north at 1.4 squares a second, then a turn on the spot,
+     then on the way it faces. */
+  x = 41.5f;
+  z = 41.4f - 1.4f * (t < 2.0f ? t : 2.0f);
+  heading = t < 2.0f ? 0.0f : t < 3.0f ? (t - 2.0f) * 0.9f : 0.9f;
+  if (t > 3.0f) {
+    x += sinf(heading) * 1.4f * (t - 3.0f);
+    z -= cosf(heading) * 1.4f * (t - 3.0f);
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+            &tanks->pos[n].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[n].angle = (BYTE)(heading * 256.0f / 6.2831853f);
+  tanks->pos[n].frame = (die && t >= dieAt + 0.05f) ? 255 : TANK_SELF_2;
+  tanks->pos[n].playerNum = 0;
+  n++;
+  /* An enemy heading east along the grass, gone once it has blown up. */
+  if (t < killAt + 0.05f) {
+    playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+              &tanks->pos[n].wy, 42.2f + 1.3f * t - 0.5f, 39.5f - 0.5f);
+    tanks->pos[n].angle = 64;
+    tanks->pos[n].frame = TANK_EVIL_9;
+    tanks->pos[n].playerNum = 1;
+    n++;
+  }
+  /* An ally on a boat, south down the river, slowing to a stop. */
+  playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+            &tanks->pos[n].wy, 47.5f - 0.5f,
+            30.0f + 1.2f * (t < 2.5f ? t : 2.5f) - 0.5f);
+  tanks->pos[n].angle = 128;
+  tanks->pos[n].frame = TANK_GOODBOAT_8;
+  tanks->pos[n].playerNum = 2;
+  n++;
+  tanks->numTanksScreen = (BYTE)n;
+
+  /* A builder walking west and stopping to work, and one coming down. */
+  playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
+            40.6f - 0.8f * (t < 1.5f ? t : 1.5f), 39.3f);
+  lgm[0].frame = LGM0;
+  lgm[0].next = &lgm[1];
+  playPlace(&lgm[1].mx, &lgm[1].my, &lgm[1].wx, &lgm[1].wy, 39.0f, 37.0f);
+  lgm[1].frame = LGM3;
+
+  /* The player fires at 0.6 s: a shell north at 7 squares a second for half
+     a second, and an explosion where it stops. */
+  *bullets = NULL;
+  if (t >= 0.6f && t < 1.1f) {
+    playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy, 41.5f,
+              41.4f - 1.4f * 0.6f - 0.55f - 7.0f * (t - 0.6f));
+    shot[b].frame = SHELL_DIR0;
+    b++;
+  }
+  {
+    /* Where each explosion is and when it begins: the shell's, one in the
+       river, the enemy's and, with --die, the player's own. */
+    const float at[4][3] = {
+      {41.0f, 41.4f - 1.4f * 0.6f - 0.55f - 3.5f - 0.5f, 1.1f},
+      {47.0f, 32.0f, 0.8f},
+      {42.2f + 1.3f * killAt - 0.5f, 39.0f, killAt},
+      {41.0f, 41.4f - 2.8f - 0.5f, die ? dieAt : -100.0f},
+    };
+    for (int i = 0; i < 4; i++) {
+      BYTE frame = playBangFrame(t - at[i][2]);
+      if (frame == 0) continue;
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy, at[i][0],
+                at[i][1]);
+      shot[b].frame = frame;
+      b++;
+    }
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+
+  /* The ground: a tree goes at 1 s, a wall at 1.4 s and another, half way,
+     at 2.4 s. Each is done in the one step that crosses its time. */
+  if (t >= 1.0f && t - step < 1.0f) {
+    map->terrain[38][39] = GRASS;
+    changed = true;
+  }
+  if (t >= 1.4f && t - step < 1.4f) {
+    map->terrain[43][37] = RUBBLE;
+    changed = true;
+  }
+  if (t >= 2.4f && t - step < 2.4f) {
+    map->terrain[43][38] = HALFBUILDING;
+    changed = true;
+  }
+  return changed;
+}
+
+/* Plays the sample map's short play and writes its frames. The scene's
+ * ground must be built already. */
+static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                    MapScene *scene, const Options *o, ShotMap *map,
+                    OverviewMap *om, const Scene3dAtlas *atlas,
+                    Scene3dCamera *cam, uint8_t *rgbaOut) {
+  static struct screenLgmObj lgm[2];
+  static struct screenBulletsObj shot[6];
+  static screenTanks tanks;
+  static Scene3dPlacement placed[400];
+  Scene3dMesh mesh;
+  char path[1024];
+  size_t stem = strlen(o->out);
+  bool ok = true;
+
+  if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
+  if (stem > sizeof path - 16) return false;
+  scene3dMeshInit(&mesh);
+  scene3dEntitiesReset();
+  for (int k = 0; ok && k < o->play; k++) {
+    float t = (float)k * o->playStep;
+    float self[3];
+    screenLgm lgms = &lgm[0];
+    screenBullets bullets = NULL;
+    Scene3dGpuFrame frame;
+
+    if (playLists(t, o->playStep, o->playDie, map, &tanks, lgm, shot, &bullets,
+                  self)) {
+      unsigned generation = om->generation + 1u;
+      shotFillOverview(om, map, o->allLive);
+      om->generation = generation;
+      /* Everything that changes is in the one chunk. */
+      ok = scene3dGroundBuildChunkStyled(
+               &mesh, om, atlas, gHeights, 2, 2,
+               atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
+                             : SCENE3D_GROUND_STYLE_PAINTED) &&
+           scene3dGpuMeshUpdate(gpu, scene->chunk[SCENE3D_CHUNK_INDEX(2, 2)],
+                                &mesh);
+    }
+    for (int i = 0; i < scene->modelCount; i++) {
+      scene3dGpuMeshDestroy(gpu, scene->model[i]);
+    }
+    scene->modelCount = 0;
+    scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
+    int count = scene3dEntitiesBuild(placed, 400, &tanks, &lgms, &bullets, om,
+                                     gHeights);
+    for (int i = 0; ok && i < count && i < 400 && i < MAP_MODELS_MAX; i++) {
+      ok = mapSceneAddPlacement(gpu, scene, &placed[i]);
+    }
+    scene3dCameraUpdate(cam, self[0],
+                        scene3dGroundHeightAt(gHeights, self[0], self[1]),
+                        self[1], self[2], k == 0 ? 0.0f : o->playStep);
+    memset(&frame, 0, sizeof frame);
+    memcpy(frame.viewProj, cam->viewProj, sizeof frame.viewProj);
+    memcpy(frame.cameraPos, cam->eye, sizeof frame.cameraPos);
+    mapSceneLook(&frame, o, cam);
+    frame.time = 10.0f + t;
+    frame.quality = o->quality;
+    frame.flags |= o->frameFlags;
+    ok = ok && mapSceneDraw(gpu, target, scene, &frame);
+    if (ok && k % o->playEvery == 0) {
+      memcpy(path, o->out, stem);
+      snprintf(path + stem, sizeof path - stem, "-%03d.png", k);
+      ok = scene3dGpuTargetReadPixels(gpu, target, rgbaOut) &&
+           stbi_write_png(path, o->width, o->height, 4, rgbaOut,
+                          o->width * 4) != 0;
+    }
+  }
+  scene3dMeshFree(&mesh);
+  return ok;
+}
+
 /* Draws the sample map, a map file or the model sheet and leaves the picture
  * in rgbaOut. */
 static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -1366,6 +1594,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                         0.0f);
   }
 
+  if (ok && o->play > 0 && o->scene == SCENE_SAMPLE && o->map == NULL) {
+    ok = playRun(gpu, target, &scene, o, &map, om, o->tiles ? &atlas : NULL,
+                 &cam, rgbaOut);
+  }
   if (ok) {
     memcpy(frame.viewProj, cam.viewProj, sizeof frame.viewProj);
     memcpy(frame.cameraPos, cam.eye, sizeof frame.cameraPos);

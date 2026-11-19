@@ -188,6 +188,20 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile);
  * whichever view synced last. */
 const uint8_t *scene3dGroundTops(void);
 
+/* The trees a forest square is drawn with: where each stands in the square
+ * (0..1 across and down), its SCENE3D_MODEL_TREE variant, its size and the
+ * way it is turned. The same every time for the same square. Returns how
+ * many, 2 or 3. */
+typedef struct Scene3dGroundTree {
+  float    fx, fz;
+  float    scale;
+  float    heading;
+  unsigned variant;
+} Scene3dGroundTree;
+#define SCENE3D_TREES_PER_SQUARE 4
+int scene3dGroundTreesAt(int mx, int my,
+                         Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
+
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
  * heights. The water levels are not included. */

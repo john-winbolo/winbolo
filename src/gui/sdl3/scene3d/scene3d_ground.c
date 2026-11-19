@@ -2334,9 +2334,8 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
 
 /* ---- things standing on a square ---- */
 
-static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
-                     const float corner[4], const SoftCtx *soft,
-                     const uint8_t tint[4]) {
+int scene3dGroundTreesAt(int mx, int my,
+                         Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
   static const float kSlot[4][2] = {
     { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
   };
@@ -2348,11 +2347,25 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
   for (t = 0; t < count; t++) {
     uint32_t ht = hashSquare(mx, my, 17u + (uint32_t)t);
     const float *slot = kSlot[(firstSlot + t) & 3];
-    unsigned variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
-    float fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
-    float fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
-    float scale = 0.78f + 0.30f * hashUnit(ht >> 16);
-    float heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+    out[t].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    out[t].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
+    out[t].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
+    out[t].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
+    out[t].heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+  }
+  return count;
+}
+
+static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+                     const float corner[4], const SoftCtx *soft,
+                     const uint8_t tint[4]) {
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  int count = scene3dGroundTreesAt(mx, my, tree);
+  int t;
+
+  for (t = 0; t < count; t++) {
+    unsigned variant = tree[t].variant;
+    float fx = tree[t].fx, fz = tree[t].fz;
 
     if (!scratch->haveTree[variant]) {
       if (!scene3dModelTree(&scratch->tree[variant], variant)) return false;
@@ -2361,7 +2374,8 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
     if (!scene3dMeshAppendAt(out, &scratch->tree[variant], (float)mx + fx,
                              soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                                           : withinSquare(corner, fx, fz),
-                             (float)my + fz, heading, scale, tint)) {
+                             (float)my + fz, tree[t].heading, tree[t].scale,
+                             tint)) {
       return false;
     }
   }

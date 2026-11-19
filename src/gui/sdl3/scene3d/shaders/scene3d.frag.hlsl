@@ -24,8 +24,10 @@
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
- * 5 swamp, 6 rock, 7 glow. A vertex whose u is SCENE3D_UV_MATERIAL (-2) has
- * its material in v instead.
+ * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave.
+ * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
+ * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
+ * here as plain.
  *
  * Colours may come out brighter than white: a face in full sun, a glint on
  * water, anything that glows. A frame drawn for finishing keeps that and the
@@ -63,6 +65,7 @@ struct FragmentInput {
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4;
+  float2 extra    : TEXCOORD5; /* a track's links and their blur */
 };
 
 /* A hash of whole numbers, done in integers: every GPU gets the same value
@@ -282,11 +285,29 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+  } else if (material > 7.5 && material < 8.5) {
+    /* Track: a dark gap between each link and the next. The links smear
+     * into one grey as the track runs faster than a frame can show, and
+     * where they are finer than a pixel. */
+    float along = input.extra.x;
+    float width = fwidth(along);
+    float within = abs(frac(along) - 0.5) * 2.0;
+    float link = smoothstep(0.30 - width, 0.30 + width, within);
+    float show = saturate(1.0 - width * 1.2) * (1.0 - saturate(input.extra.y));
+    colour.rgb *= lerp(1.25, lerp(0.55, 1.75, link), show);
+  } else if (material > 11.5 && material < 12.5) {
+    /* Bow wave: broken white water that slides back along the hull. */
+    float time = uShadow.z;
+    float2 p = input.worldPos.xz;
+    float froth = valueNoise(p * 9.0 + float2(time * 1.1, -time * 0.8));
+    colour.a *= 0.45 + 0.75 * froth;
+    normal = float3(0.0, 1.0, 0.0);
+    lightNormal = normal;
   }
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
    * at full brightness. */
-  if (material > 6.5) {
+  if (material > 6.5 && material < 7.5) {
     /* Glow: its own colour, several times over, whatever the light. */
     colour.rgb *= uSky.w;
   } else if (normalLength > 0.001) {

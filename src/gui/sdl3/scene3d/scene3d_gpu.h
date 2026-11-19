@@ -163,7 +163,14 @@ typedef struct Scene3dGpuFrame {
 typedef struct Scene3dGpuDraw {
   const Scene3dGpuMesh    *mesh;
   const Scene3dGpuTexture *texture;     /* NULL: vertex colours alone */
-  float                    model[16];   /* column-major */
+  float                    model[16];   /* column-major. Its bottom row, which
+                                           a matrix that places a model
+                                           leaves at 0 0 0 1, may carry the
+                                           draw's own motion: see
+                                           scene3dMatSetAnim in
+                                           scene3d_camera.h. The drawer takes
+                                           that out before it uses the
+                                           matrix */
   float                    alphaCutoff; /* a pixel with alpha below this is
                                            not drawn; 0 keeps every pixel */
   float                    haze;        /* 0..1 mixed toward the fog colour
@@ -243,6 +250,15 @@ typedef struct Scene3dGpuStats {
   int      leftOut;      /* draws asked for that were wholly outside both
                             the picture and the shadow map's ground */
 } Scene3dGpuStats;
+
+/* The drawer asks the entity builder for two things by itself, so a caller
+ * has nothing to do for either. When a frame ends it draws the marks on the
+ * ground (scene3dEntitiesMarks) if the entities were built since the frame
+ * before; scene3dGpuSetMarks(gpu, false) stops that for a caller that draws
+ * them itself or wants none. And when a frame begins it tells the builder
+ * the quality in use (scene3dEntitiesSetQuality), which is how low quality
+ * gets fewer effects and no camera shake. */
+void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on);
 
 /* The frame in progress so far, or the last one once it has ended. */
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out);

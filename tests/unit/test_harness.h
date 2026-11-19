@@ -5157,6 +5157,7 @@ int run_scene3d_camera_pick(void);
 int run_scene3d_camera_rig(void);
 int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
+int run_scene3d_entities_motion(void);
 
 #ifdef __cplusplus
 }

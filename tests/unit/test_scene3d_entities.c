@@ -29,6 +29,7 @@
 #include "tilenum.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_entities.h"
+#include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_ground.h"
 #include "scene3d/scene3d_mesh.h"
 
@@ -332,6 +333,8 @@ static int entitiesEffects(void) {
     scene3dEntitiesReset();
     scene3dEntitiesSetEffects(true);
     scene3dEntitiesLeanInMatrix(false);
+    /* Low quality has no exhaust, so a tank's dust can be counted. */
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_LOW);
 
     /* Ground that climbs one unit a square going east. */
     for (x = 0; x < MAP_ARRAY_SIZE; x++) {
@@ -483,20 +486,322 @@ static int entitiesEffects(void) {
     om->flags[121][130] = OVERVIEW_F_LIVE;
     om->generation++;
     count = scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL);
-    UT_ASSERT(count == 4);
+    /* With this little armour it burns as well: two tongues of fire. */
+    UT_ASSERT(count == 6);
     for (i = 0; i < count; i++) {
-        UT_ASSERT(out[i].kind == SCENE3D_MODEL_PUFF);
+        UT_ASSERT(out[i].kind == (i < 4 ? SCENE3D_MODEL_PUFF
+                                        : SCENE3D_MODEL_FLAME));
+        UT_ASSERT(out[i].flags == SCENE3D_ENT_EFFECT);
         UT_ASSERT(out[i].pos[0] > 120.0f && out[i].pos[0] < 121.2f);
-        UT_ASSERT(out[i].pos[1] > 0.25f);
+        UT_ASSERT(out[i].pos[1] > (i < 4 ? 0.25f : 0.05f));
     }
 
     /* With effects off there is none of it. */
     scene3dEntitiesSetEffects(false);
     UT_ASSERT(scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL) == 0);
     scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
     scene3dEntitiesReset();
 
     free(heights);
+    free(om);
+    return 0;
+}
+
+static int countKind(const Scene3dPlacement *out, int count, int kind) {
+    int i, n = 0;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == kind) n++;
+    }
+    return n;
+}
+
+/* What the entity builder works out from the lists and the map changing
+ * between one build and the next. */
+int run_scene3d_entities_motion(void) {
+    OverviewMap *om = calloc(1, sizeof(*om));
+    static Scene3dPlacement out[128];
+    screenTanks tanks;
+    struct screenBulletsObj bang;
+    struct screenLgmObj man;
+    screenBullets bullets;
+    screenLgm lgms;
+    float anim[SCENE3D_ANIM_COUNT], m[16], pos[3], age = -1.0f, left, right;
+    uint32_t revision = 0, before;
+    const Scene3dMesh *marks;
+    int count, i, x, y;
+
+    UT_ASSERT(om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) om->flags[x][y] = OVERVIEW_F_LIVE;
+    }
+    scene3dEntitiesReset();
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+    scene3dEntitiesLeanInMatrix(true);
+
+    /* The motion a matrix carries comes back out and leaves it a plain
+     * placing matrix. */
+    scene3dMatModel(m, 1.0f, 2.0f, 3.0f, 0.5f, 1.0f);
+    anim[0] = scene3dAnimTrack(-3.25f, 0.5f);
+    anim[1] = 0.25f;
+    anim[2] = 1.0f;
+    anim[3] = 0.5f;
+    scene3dMatSetAnim(m, anim);
+    memset(anim, 0, sizeof(anim));
+    scene3dMatTakeAnim(m, anim);
+    UT_ASSERT(fabsf(anim[0] - 8.75f) < 1e-5f && anim[1] == 0.25f);
+    UT_ASSERT(anim[2] == 1.0f && fabsf(anim[3] - 0.5f) < 1e-6f);
+    UT_ASSERT(m[3] == 0.0f && m[7] == 0.0f && m[11] == 0.0f && m[15] == 1.0f);
+    UT_ASSERT(m[12] == 1.0f && m[13] == 2.0f && m[14] == 3.0f);
+
+    /* A tank driving north: both tracks run, the same way and as far, and
+     * it leaves track marks behind it on grass. */
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 100;
+    tanks.pos[0].my = 100;
+    tanks.pos[0].frame = TANK_SELF_0;
+    tanks.pos[0].playerNum = 3;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(out[0].anim[SCENE3D_ANIM_TRACK_LEFT] == 0.0f);
+    UT_ASSERT(scene3dEntitiesMarks(&revision) == NULL);
+    before = revision;
+    for (i = 1; i <= 20; i++) {
+        tanks.pos[0].my = (BYTE)(100 - i / 8);
+        tanks.pos[0].wy = (BYTE)(255 - (i % 8) * 32);
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    }
+    left = out[0].anim[SCENE3D_ANIM_TRACK_LEFT];
+    right = out[0].anim[SCENE3D_ANIM_TRACK_RIGHT];
+    UT_ASSERT(left != 0.0f && fabsf(left - right) < 1e-4f);
+    marks = scene3dEntitiesMarks(&revision);
+    UT_ASSERT(marks != NULL && revision != before);
+    /* Two strips to a piece, every vertex see-through and just over the
+     * ground. */
+    UT_ASSERT(marks->indexCount >= 12 && marks->indexCount % 12 == 0);
+    for (i = 0; i < (int)marks->vertCount; i++) {
+        UT_ASSERT(marks->verts[i].rgba[3] < 255);
+        UT_ASSERT(marks->verts[i].pos[1] > 0.0f && marks->verts[i].pos[1] < 0.05f);
+        UT_ASSERT(fabsf(marks->verts[i].pos[0] - 100.5f) < 0.35f);
+    }
+    /* It also smokes from its exhaust, which low quality leaves out. */
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) > 0);
+    /* Turning on the spot, the two tracks run opposite ways. */
+    {
+        float l0 = left, r0 = right;
+        for (i = 0; i < 4; i++) {
+            tanks.pos[0].angle = (BYTE)(tanks.pos[0].angle + 6);
+            scene3dEntitiesAdvance(0.05f);
+            scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        }
+        /* The numbers wrap each link, so compare the placement's own eased
+         * speeds through how its matrix carries them: both changed. */
+        UT_ASSERT(out[0].anim[SCENE3D_ANIM_TRACK_LEFT] != l0 ||
+                  out[0].anim[SCENE3D_ANIM_TRACK_RIGHT] != r0);
+        UT_ASSERT(fabsf(out[0].anim[SCENE3D_ANIM_TRACK_LEFT] -
+                        out[0].anim[SCENE3D_ANIM_TRACK_RIGHT]) > 1e-3f);
+    }
+    /* On a road it leaves no marks. */
+    scene3dEntitiesReset();
+    for (y = 0; y < MAP_ARRAY_SIZE; y++) om->tile[100][y] = ROAD_VERT;
+    tanks.pos[0].angle = 0;
+    for (i = 0; i <= 20; i++) {
+        tanks.pos[0].my = (BYTE)(100 - i / 8);
+        tanks.pos[0].wy = (BYTE)(255 - (i % 8) * 32);
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    }
+    UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
+    for (y = 0; y < MAP_ARRAY_SIZE; y++) om->tile[100][y] = GRASS;
+
+    /* A tank that leaves the lists with no explosion by it has only gone
+     * out of sight: nothing is left. */
+    scene3dEntitiesReset();
+    tanks.pos[0].my = 100;
+    tanks.pos[0].wy = 0;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+
+    /* One that leaves beside an explosion blew up: a wreck where it stood,
+     * burning, a scorch mark under it, and the camera is told to stay. */
+    scene3dEntitiesReset();
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    memset(&bang, 0, sizeof(bang));
+    bang.mx = 100;
+    bang.my = 100;
+    bang.frame = SHELL_EXPLOSION1;
+    bullets = &bang;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(scene3dEntitiesTakeShake() == 1.0f);
+    UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
+    tanks.pos[0].frame = 255; /* the player's own tank, dead */
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_FLAME) == 2);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_TANK) == 0);
+    for (i = 0; i < count; i++) {
+        if (out[i].kind != SCENE3D_MODEL_WRECK) continue;
+        UT_ASSERT(out[i].flags == SCENE3D_ENT_EFFECT);
+        UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 1e-4f);
+        UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 1e-4f);
+    }
+    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    UT_ASSERT(fabsf(pos[0] - 100.5f) < 1e-4f && age >= 0.0f && age < 0.2f);
+    marks = scene3dEntitiesMarks(NULL);
+    UT_ASSERT(marks != NULL && marks->indexCount == 24);
+    /* The explosion is the other way round too: seen after the tank went. */
+    scene3dEntitiesReset();
+    tanks.pos[0].frame = TANK_EVIL_0;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* An enemy's wreck does not hold the camera. */
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    /* It is gone after a few seconds. */
+    for (i = 0; i < 40; i++) {
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    }
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    /* One far from where the tank was is somebody else's. */
+    scene3dEntitiesReset();
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    bang.mx = 104;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+
+    /* A forest square in view that becomes grass drops its trees; one that
+     * was only remembered, or changes while out of view, drops none. */
+    scene3dEntitiesReset();
+    om->tile[50][50] = FOREST;
+    om->tile[60][50] = FOREST;
+    om->flags[60][50] = 0;
+    om->generation++;
+    count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 0);
+    om->tile[50][50] = GRASS;
+    om->tile[60][50] = GRASS;
+    om->generation++;
+    scene3dEntitiesAdvance(0.5f);
+    count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    {
+        Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+        int trees = scene3dGroundTreesAt(50, 50, tree);
+        UT_ASSERT(trees >= 2 && count == trees);
+        for (i = 0; i < count; i++) {
+            UT_ASSERT(out[i].kind == SCENE3D_MODEL_TREE);
+            UT_ASSERT(out[i].flags == SCENE3D_ENT_EFFECT);
+            UT_ASSERT(out[i].pos[0] > 50.0f && out[i].pos[0] < 51.0f);
+            UT_ASSERT(out[i].param == tree[i].variant);
+            UT_ASSERT(out[i].scale == tree[i].scale);
+        }
+        /* They start upright; soon after the first is part of the way
+         * over, and then they are all gone. */
+        UT_ASSERT(out[0].pitch == 0.0f);
+        scene3dEntitiesAdvance(0.2f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        UT_ASSERT(count == trees);
+        UT_ASSERT(out[0].pitch < -0.1f && out[0].pitch > -1.5f);
+    }
+    for (i = 0; i < 12; i++) {
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    }
+    UT_ASSERT(count == 0);
+
+    /* A wall in view knocked down to rubble throws bits and dust. */
+    scene3dEntitiesReset();
+    om->tile[70][70] = BUILD_SINGLE;
+    om->generation++;
+    UT_ASSERT(scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL) == 0);
+    om->tile[70][70] = RUBBLE;
+    om->generation++;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_DEBRIS) == 1);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 3);
+    /* Grass turning to road, which a builder does, throws nothing. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    om->tile[80][80] = ROAD_HORZ;
+    om->generation++;
+    UT_ASSERT(scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL) == 0);
+
+    /* A builder faces the way it moves, strides as it goes and works once
+     * it has stopped. */
+    scene3dEntitiesReset();
+    memset(&man, 0, sizeof(man));
+    man.mx = 90;
+    man.my = 90;
+    man.frame = LGM0;
+    lgms = &man;
+    count = scene3dEntitiesBuild(out, 128, NULL, &lgms, NULL, om, NULL);
+    UT_ASSERT(count == 1 && out[0].heading == 0.0f);
+    {
+        bool sawA = false, sawB = false;
+        for (i = 1; i <= 12; i++) {
+            man.wx = (BYTE)(i * 16); /* east, a game pixel a step */
+            scene3dEntitiesAdvance(0.05f);
+            scene3dEntitiesBuild(out, 128, NULL, &lgms, NULL, om, NULL);
+            sawA = sawA || out[0].param == SCENE3D_BUILDER_WALK_A;
+            sawB = sawB || out[0].param == SCENE3D_BUILDER_WALK_B;
+        }
+        UT_ASSERT(sawA && sawB);
+        UT_ASSERT(fabsf(out[0].heading - 1.5707963f) < 1e-3f);
+    }
+    for (i = 0; i < 12; i++) {
+        man.wy = (BYTE)(i * 16 + 16); /* then south */
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, &lgms, NULL, om, NULL);
+    }
+    UT_ASSERT(fabsf(out[0].heading - 3.1415927f) < 1e-3f);
+    for (i = 0; i < 12; i++) {
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, &lgms, NULL, om, NULL);
+    }
+    UT_ASSERT(out[0].param == SCENE3D_BUILDER_WORK_A ||
+              out[0].param == SCENE3D_BUILDER_WORK_B);
+    /* It still faces the way it came. */
+    UT_ASSERT(fabsf(out[0].heading - 3.1415927f) < 1e-3f);
+
+    /* An explosion in a river leaves rings on the water after it. */
+    scene3dEntitiesReset();
+    om->tile[110][110] = RIVER_SOLID;
+    bang.mx = 110;
+    bang.my = 110;
+    bang.frame = SHELL_EXPLOSION1;
+    count = scene3dEntitiesBuild(out, 128, NULL, NULL, &bullets, om, NULL);
+    UT_ASSERT(count == 1 && out[0].kind == SCENE3D_MODEL_SPLASH);
+    scene3dEntitiesAdvance(0.25f);
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    scene3dEntitiesAdvance(0.25f);
+    count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 1 && out[0].kind == SCENE3D_MODEL_RIPPLE);
+    /* Water takes no scorch mark. */
+    UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
+
+    scene3dEntitiesLeanInMatrix(false);
+    scene3dEntitiesReset();
     free(om);
     return 0;
 }

@@ -56,6 +56,23 @@
  *  is switched on a tank's param names a model built already
  *  leaning.
  *
+ *  Motion. Nothing in the lists says that anything happened;
+ *  what moves is worked out from the lists changing between
+ *  one build and the next, with a memory this module keeps
+ *  (one for the process). A tank's tracks run by how far it
+ *  moved and turned, its gun recoils when a flash appears at
+ *  its muzzle, and a tank that leaves the lists beside an
+ *  explosion leaves a burning wreck for a few seconds. A
+ *  builder faces the way it last moved, strides by distance,
+ *  and hammers once it has stopped. A forest square in view
+ *  that turns to open ground drops its trees, and a wall in
+ *  view that turns to rubble throws bits. Tanks leave track
+ *  marks on grass, swamp and rubble, and explosions scorch
+ *  marks, both kept as one mesh (scene3dEntitiesMarks) and
+ *  fading out over a minute. Only what was in the lists or
+ *  in view leaves any of this: nothing is drawn for what the
+ *  player could not see.
+ *
  *  Effects. After the three lists come things nothing in
  *  the snapshot names: the flash at a gun that has just
  *  fired, dust behind a moving tank and a wake behind one on
@@ -115,6 +132,10 @@ typedef struct Scene3dPlacement {
   char    name[PLAYER_NAME_LEN]; /* a tank's label; empty otherwise */
   float   pitch;     /* radians nose up: a tank on a slope; otherwise 0 */
   float   roll;      /* radians right side down */
+  float   scale;     /* how big it is drawn; 0 means 1 */
+  float   anim[4];   /* its own motion, SCENE3D_ANIM_* of scene3d_camera.h:
+                        a tank's tracks and recoil, a boat's bow wave. All
+                        zero for anything that has none */
 } Scene3dPlacement;
 
 #define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */
@@ -166,8 +187,22 @@ void scene3dEntitiesSetEffects(bool on);
  * build with no call before it counts as a sixtieth of a second. */
 void scene3dEntitiesAdvance(float dt);
 
-/* Forgets the dust and smoke in the air and where every tank was: for a new
- * game. */
+/* How hard the camera should shake for the explosions first seen since this
+ * was last called: 0 for none, 1 for one on the player's own tank, less with
+ * distance. Asking clears it. Always 0 at low quality. */
+float scene3dEntitiesTakeShake(void);
+
+/* Whether the player's own tank blew up a moment ago and has not come back:
+ * where its wreck is and how many seconds ago. scene3dCameraUpdate stays
+ * there for that moment whatever it is told to follow. */
+bool scene3dEntitiesSelfWreck(float pos[3], float *age);
+
+/* scene3dEntitiesMarks, scene3dEntitiesTakeBuilt and
+ * scene3dEntitiesSetQuality are declared in scene3d_types.h, where the drawer
+ * finds them. */
+
+/* Forgets the dust and smoke in the air, the marks on the ground and where
+ * everything was: for a new game. */
 void scene3dEntitiesReset(void);
 
 #ifdef __cplusplus

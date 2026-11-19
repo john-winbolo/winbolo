@@ -29,6 +29,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "scene3d_camera.h"
 #include "scene3d_mesh.h"
 
 #define PI_F 3.14159265359f
@@ -136,6 +137,113 @@ static bool addGem(Scene3dMesh *out, float cx, float cy, float cz, float r,
                                rgba, 0);
 }
 
+/* Names the material of every vertex from firstVert on in its texture
+ * coordinate, with `carried` beside it (SCENE3D_UV_CARRY). */
+static void setCarry(Scene3dMesh *m, uint32_t firstVert, float material,
+                     float carried) {
+  uint32_t i;
+  for (i = firstVert; i < m->vertCount; i++) {
+    m->verts[i].uv[0] = SCENE3D_UV_CARRY(carried);
+    m->verts[i].uv[1] = material;
+  }
+}
+
+/* A quad of track, wound whichever way faces it away from `inside`, whose
+ * corners carry how far round the loop they are: `a` at p0 and p3, `b` at p1
+ * and p2. */
+static bool addTrackQuad(Scene3dMesh *out, const float p0[3], const float p1[3],
+                         const float p2[3], const float p3[3],
+                         const float inside[3], float a, float b,
+                         const uint8_t rgba[4]) {
+  float e1[3], e2[3], n[3], to[3];
+  uint32_t first = out->vertCount;
+  bool flip, ok;
+  int c;
+  for (c = 0; c < 3; c++) {
+    e1[c] = p1[c] - p0[c];
+    e2[c] = p3[c] - p0[c];
+    to[c] = p0[c] - inside[c];
+  }
+  n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+  n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+  n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+  flip = n[0] * to[0] + n[1] * to[1] + n[2] * to[2] < 0.0f;
+  ok = flip ? scene3dMeshAddQuad(out, p0, p3, p2, p1, NULL, rgba)
+            : scene3dMeshAddQuad(out, p0, p1, p2, p3, NULL, rgba);
+  if (!ok) return false;
+  setCarry(out, first, SCENE3D_MATERIAL_TRACK, a);
+  out->verts[first + (flip ? 3u : 1u)].uv[0] = SCENE3D_UV_CARRY(b);
+  out->verts[first + 2u].uv[0] = SCENE3D_UV_CARRY(b);
+  return true;
+}
+
+/* One track: the band of links that runs round the loop, and on the side
+ * away from the hull the same band seen edge on round a dark plate. `loop`
+ * is the track from its side, (z, y) pairs from the front of the bottom run
+ * back along the ground and forward again over the top. */
+static bool addTrack(Scene3dMesh *out, const float (*loop)[2], int n,
+                     float inner, float outer, const uint8_t rgba[4],
+                     const uint8_t plateCol[4]) {
+  /* Links to a square; the shader draws this many. */
+  const float perSquare = 12.0f;
+  float at[SCENE3D_MAX_RING + 1], round = 0.0f, fit;
+  float midZ = 0.0f, midY = 0.0f;
+  float inside[3], hub[3];
+  bool ok = true;
+  int i;
+
+  if (n > SCENE3D_MAX_RING) return false;
+  for (i = 0; i < n; i++) {
+    int j = (i + 1) % n;
+    float dz = loop[j][0] - loop[i][0], dy = loop[j][1] - loop[i][1];
+    at[i] = round;
+    round += sqrtf(dz * dz + dy * dy);
+    midZ += loop[i][0] / (float)n;
+    midY += loop[i][1] / (float)n;
+  }
+  /* A whole number of links round the loop, so the last meets the first. */
+  fit = floorf(round * perSquare + 0.5f) / (round * perSquare);
+  for (i = 0; i < n; i++) at[i] *= fit;
+  at[n] = round * fit;
+  inside[0] = (inner + outer) * 0.5f;
+  inside[1] = midY;
+  inside[2] = midZ;
+  hub[0] = outer;
+  hub[1] = midY;
+  hub[2] = midZ;
+
+  for (i = 0; i < n && ok; i++) {
+    int j = (i + 1) % n;
+    float p0[3], p1[3], p2[3], p3[3], q0[3], q1[3], away[3];
+    const float keep = 0.60f; /* how far in the band's inner edge is */
+    p0[0] = inner;
+    p0[1] = loop[i][1];
+    p0[2] = loop[i][0];
+    p1[0] = inner;
+    p1[1] = loop[j][1];
+    p1[2] = loop[j][0];
+    p2[0] = outer;
+    p2[1] = loop[j][1];
+    p2[2] = loop[j][0];
+    p3[0] = outer;
+    p3[1] = loop[i][1];
+    p3[2] = loop[i][0];
+    ok = addTrackQuad(out, p0, p1, p2, p3, inside, at[i], at[i + 1], rgba);
+    /* The band on the outer side, and the plate inside it. */
+    q0[0] = q1[0] = outer;
+    q0[1] = midY + (loop[i][1] - midY) * keep;
+    q0[2] = midZ + (loop[i][0] - midZ) * (1.0f - (1.0f - keep) * 0.22f);
+    q1[1] = midY + (loop[j][1] - midY) * keep;
+    q1[2] = midZ + (loop[j][0] - midZ) * (1.0f - (1.0f - keep) * 0.22f);
+    away[0] = inner;
+    away[1] = midY;
+    away[2] = midZ;
+    ok = ok && addTrackQuad(out, p3, p2, q1, q0, away, at[i], at[i + 1], rgba);
+    ok = ok && addTriAwayFrom(out, hub, q0, q1, away, plateCol);
+  }
+  return ok;
+}
+
 /* The tank, lifted by baseY so the same parts stand on a boat's deck. */
 static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
   static const float track[8][2] = {
@@ -154,6 +262,7 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
   uint8_t trackCol[4], wheelCol[4], gunCol[4], turretCol[4], guardCol[4];
   uint8_t deckCol[4], hatchCol[4], grilleCol[4];
   const float muzzle = baseY + SCENE3D_TANK_MUZZLE_HEIGHT;
+  uint32_t first;
   bool ok = true;
   int i, side;
 
@@ -181,18 +290,22 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
 
   for (side = -1; side <= 1 && ok; side += 2) {
     float inner = (float)side * 0.17f, outer = (float)side * 0.31f;
-    float x0 = inner < outer ? inner : outer, x1 = inner < outer ? outer : inner;
     /* The track, three wheels showing through its side, and a guard over it
        in a pale shade of the team colour, which is what marks the tank out
-       from above. */
-    ok = addProfileX(out, (const float (*)[2])trackAt, 8, x0, x1, trackCol);
+       from above. The guard stops short of the track's outer edge, so the
+       links running under it show from above too. */
+    float guardEdge = (float)side * 0.275f;
+    ok = addTrack(out, (const float (*)[2])trackAt, 8, inner, outer, trackCol,
+                  grilleCol);
     for (i = -1; i <= 1 && ok; i++) {
       float z = (float)i * 0.24f;
       float w0 = (float)side * 0.300f, w1 = (float)side * 0.316f;
-      ok = addBox(out, w0 < w1 ? w0 : w1, baseY + 0.045f, z - 0.065f,
-                  w0 < w1 ? w1 : w0, baseY + 0.135f, z + 0.065f, wheelCol);
+      ok = addBox(out, w0 < w1 ? w0 : w1, baseY + 0.055f, z - 0.055f,
+                  w0 < w1 ? w1 : w0, baseY + 0.125f, z + 0.055f, wheelCol);
     }
-    ok = ok && addBox(out, x0, baseY + 0.18f, -0.39f, x1, baseY + 0.205f,
+    ok = ok && addBox(out, inner < guardEdge ? inner : guardEdge,
+                      baseY + 0.18f, -0.39f,
+                      inner < guardEdge ? guardEdge : inner, baseY + 0.205f,
                       0.39f, guardCol);
   }
   ok = ok && addProfileX(out, (const float (*)[2])hullAt, 7, -0.19f, 0.19f,
@@ -211,10 +324,18 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
      muzzle. */
   ok = ok && addBox(out, -0.06f, muzzle - 0.045f, -0.215f, 0.06f,
                     muzzle + 0.04f, -0.15f, gunCol);
+  first = out->vertCount;
   ok = ok && addBox(out, -0.022f, muzzle - 0.022f, -0.50f, 0.022f,
                     muzzle + 0.022f, -0.215f, gunCol);
   ok = ok && addBox(out, -0.032f, muzzle - 0.032f, -0.56f, 0.032f,
                     muzzle + 0.032f, -0.49f, gunCol);
+  /* The barrel slides back when the gun fires. */
+  if (ok) setCarry(out, first, SCENE3D_MATERIAL_GUN, 1.0f);
+  /* Two exhaust pipes at the back of the engine deck. */
+  ok = ok && addBox(out, -0.13f, baseY + 0.24f, 0.37f, -0.09f, baseY + 0.33f,
+                    0.40f, grilleCol);
+  ok = ok && addBox(out, 0.09f, baseY + 0.24f, 0.37f, 0.13f, baseY + 0.33f,
+                    0.40f, grilleCol);
   return ok;
 }
 
@@ -263,36 +384,142 @@ bool scene3dModelBoat(Scene3dMesh *out) {
   return ok;
 }
 
-bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]) {
-  return scene3dModelBoat(out) && tankAt(out, team, SCENE3D_BOAT_DECK_HEIGHT);
+/* White water a boat under way pushes up: a strip down each side from the
+ * bow, spreading and thinning, and the churned water astern. The drawer shows
+ * none of it for a boat lying still. */
+static bool addBowWave(Scene3dMesh *out) {
+  static const uint8_t kWhite[4] = { 244, 250, 255, 255 };
+  /* Down one side: (x, z) of the strip's inner and outer edge, and how much
+     of it shows there. */
+  static const float kArm[5][5] = {
+    { 0.00f, -0.60f, 0.03f, -0.66f, 235.0f },
+    { 0.30f, -0.26f, 0.42f, -0.34f, 215.0f },
+    { 0.36f, 0.26f, 0.56f, 0.22f, 150.0f },
+    { 0.44f, 0.80f, 0.74f, 0.80f, 80.0f },
+    { 0.52f, 1.35f, 0.92f, 1.40f, 0.0f }
+  };
+  static const float kStern[3][3] = { /* z, half width, alpha */
+    { 0.46f, 0.22f, 200.0f }, { 0.95f, 0.27f, 110.0f }, { 1.55f, 0.30f, 0.0f }
+  };
+  const float y = 0.012f;
+  uint32_t first = out->vertCount;
+  bool ok = true;
+  int i, side;
+
+  for (side = -1; side <= 1 && ok; side += 2) {
+    for (i = 0; i < 4 && ok; i++) {
+      float p[4][3];
+      uint32_t at = out->vertCount;
+      int k;
+      p[0][0] = (float)side * kArm[i][0];
+      p[0][2] = kArm[i][1];
+      p[1][0] = (float)side * kArm[i + 1][0];
+      p[1][2] = kArm[i + 1][1];
+      p[2][0] = (float)side * kArm[i + 1][2];
+      p[2][2] = kArm[i + 1][3];
+      p[3][0] = (float)side * kArm[i][2];
+      p[3][2] = kArm[i][3];
+      for (k = 0; k < 4; k++) p[k][1] = y;
+      ok = side > 0 ? scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL,
+                                         kWhite)
+                    : scene3dMeshAddQuad(out, p[3], p[2], p[1], p[0], NULL,
+                                         kWhite);
+      if (!ok) break;
+      for (k = 0; k < 4; k++) {
+        /* Corners 1 and 2 are the far end of the piece, whichever way round
+           it was wound. */
+        bool farEnd = k == 1 || k == 2;
+        out->verts[at + (uint32_t)k].rgba[3] =
+            (uint8_t)kArm[farEnd ? i + 1 : i][4];
+      }
+    }
+  }
+  for (i = 0; i < 2 && ok; i++) {
+    float p[4][3];
+    uint32_t at = out->vertCount;
+    p[0][0] = -kStern[i][1];
+    p[0][2] = kStern[i][0];
+    p[1][0] = -kStern[i + 1][1];
+    p[1][2] = kStern[i + 1][0];
+    p[2][0] = kStern[i + 1][1];
+    p[2][2] = kStern[i + 1][0];
+    p[3][0] = kStern[i][1];
+    p[3][2] = kStern[i][0];
+    p[0][1] = p[1][1] = p[2][1] = p[3][1] = y;
+    ok = scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL, kWhite);
+    if (!ok) break;
+    out->verts[at].rgba[3] = out->verts[at + 3u].rgba[3] =
+        (uint8_t)kStern[i][2];
+    out->verts[at + 1u].rgba[3] = out->verts[at + 2u].rgba[3] =
+        (uint8_t)kStern[i + 1][2];
+  }
+  if (ok) setCarry(out, first, SCENE3D_MATERIAL_BOW_WAVE, 0.0f);
+  return ok;
 }
 
-bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
-                         bool parachute) {
+bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]) {
+  return scene3dModelBoat(out) && tankAt(out, team, SCENE3D_BOAT_DECK_HEIGHT) &&
+         addBowWave(out);
+}
+
+bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
+                             bool parachute, int pose) {
   uint8_t legCol[4], skinCol[4], armCol[4], canopyCol[4], cordCol[4];
-  uint8_t hatCol[4], packCol[4], bootCol[4];
+  uint8_t hatCol[4], packCol[4], bootCol[4], toolCol[4];
   bool ok = true;
   int i;
 
   if (team == NULL) team = kGrey;
+  if (pose < 0 || pose >= SCENE3D_BUILDER_POSES || parachute) {
+    pose = SCENE3D_BUILDER_STAND;
+  }
   setRgb(legCol, 58, 62, 84);
   setRgb(bootCol, 40, 36, 34);
   setRgb(skinCol, 226, 190, 150);
   setRgb(hatCol, 236, 196, 52);
   setRgb(packCol, 112, 92, 62);
+  setRgb(toolCol, 70, 70, 76);
   darken(armCol, team, 0.25f);
 
   for (i = -1; i <= 1 && ok; i += 2) {
     float x0 = i < 0 ? -0.058f : 0.008f;
-    ok = addBox(out, x0, 0.00f, -0.034f, x0 + 0.05f, 0.03f, 0.026f, bootCol) &&
-         addBox(out, x0, 0.03f, -0.024f, x0 + 0.05f, 0.12f, 0.024f, legCol);
+    /* Walking, one leg is a step ahead with its foot off the ground and the
+       other a step behind; the arms swing the other way. North is ahead. */
+    float step = 0.0f, lift = 0.0f, swing = 0.0f;
+    if (pose == SCENE3D_BUILDER_WALK_A || pose == SCENE3D_BUILDER_WALK_B) {
+      bool ahead = (pose == SCENE3D_BUILDER_WALK_A) == (i < 0);
+      step = ahead ? -0.045f : 0.040f;
+      lift = ahead ? 0.018f : 0.0f;
+      swing = -step * 0.9f;
+    }
+    ok = addBox(out, x0, lift, -0.034f + step, x0 + 0.05f, 0.03f + lift,
+                0.026f + step, bootCol) &&
+         addBox(out, x0, 0.03f + lift, -0.024f + step * 0.6f, x0 + 0.05f,
+                0.12f, 0.024f + step * 0.6f, legCol);
+    if (pose == SCENE3D_BUILDER_WORK_A || pose == SCENE3D_BUILDER_WORK_B) {
+      /* Working, both arms reach forward, up with a hammer and then down. */
+      float ax = i < 0 ? -0.092f : 0.064f;
+      float y = pose == SCENE3D_BUILDER_WORK_A ? 0.215f : 0.135f;
+      ok = ok && addBox(out, ax, y, -0.105f, ax + 0.028f, y + 0.04f, 0.0f,
+                        armCol);
+    } else {
+      float ax = i < 0 ? -0.092f : 0.064f;
+      ok = ok && addBox(out, ax, 0.13f, -0.024f + swing, ax + 0.028f, 0.23f,
+                        0.024f + swing, armCol);
+    }
+  }
+  if (pose == SCENE3D_BUILDER_WORK_A || pose == SCENE3D_BUILDER_WORK_B) {
+    float y = pose == SCENE3D_BUILDER_WORK_A ? 0.235f : 0.10f;
+    ok = ok && addBox(out, -0.012f, y, -0.125f, 0.012f, y + 0.085f, -0.10f,
+                      packCol);
+    ok = ok && addBox(out, -0.035f, y + (pose == SCENE3D_BUILDER_WORK_A
+                                             ? 0.07f : -0.02f),
+                      -0.135f, 0.035f,
+                      y + (pose == SCENE3D_BUILDER_WORK_A ? 0.11f : 0.02f),
+                      -0.09f, toolCol);
   }
   ok = ok && addBox(out, -0.064f, 0.12f, -0.036f, 0.064f, 0.235f, 0.036f, team);
   ok = ok && addBox(out, -0.045f, 0.13f, 0.036f, 0.045f, 0.22f, 0.07f, packCol);
-  ok = ok && addBox(out, -0.092f, 0.13f, -0.024f, -0.064f, 0.23f, 0.024f,
-                    armCol);
-  ok = ok && addBox(out, 0.064f, 0.13f, -0.024f, 0.092f, 0.23f, 0.024f,
-                    armCol);
   ok = ok && addBox(out, -0.036f, 0.235f, -0.036f, 0.036f, 0.295f, 0.036f,
                     skinCol);
   /* A hard hat, so the man can be picked out from above. */
@@ -323,6 +550,11 @@ bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
                                      SCENE3D_CAP_END);
   }
   return ok;
+}
+
+bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
+                         bool parachute) {
+  return scene3dModelBuilderPose(out, team, parachute, SCENE3D_BUILDER_STAND);
 }
 
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
@@ -443,8 +675,19 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
                                    0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);
   /* A flag on the north west post. */
   ok = ok && addBox(out, -0.42f, 0.28f, -0.42f, -0.40f, 0.78f, -0.40f, poleCol);
-  ok = ok && addBox(out, -0.40f, 0.62f, -0.415f, -0.18f, 0.77f, -0.405f,
-                    colour);
+  /* The flag is cloth: four pieces along its length, each further from the
+     pole than the last, which the drawer waves. */
+  for (i = 0; i < 4 && ok; i++) {
+    const float piece = 0.26f / 4.0f;
+    float x0 = -0.40f + piece * (float)i;
+    uint32_t first = out->vertCount, k;
+    ok = addBox(out, x0, 0.60f, -0.414f, x0 + piece, 0.77f, -0.406f, colour);
+    for (k = first; ok && k < out->vertCount; k++) {
+      float along = out->verts[k].pos[0] + 0.40f;
+      out->verts[k].uv[0] = SCENE3D_UV_CARRY(along > 0.0f ? along : 0.0f);
+      out->verts[k].uv[1] = SCENE3D_MATERIAL_CLOTH;
+    }
+  }
   return ok;
 }
 
@@ -457,6 +700,7 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
   };
   uint8_t trunkCol[4], lowCol[4], highCol[4];
   const uint8_t *leaf;
+  uint32_t first = out->vertCount, k;
   bool ok;
 
   variant %= SCENE3D_TREE_VARIANTS;
@@ -502,8 +746,41 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
                                        0.0f, 5, 0.9f, leaf, 0);
       break;
   }
+  /* The wind moves a tree more the higher up it is, and its foot not at
+     all. */
+  for (k = first; ok && k < out->vertCount; k++) {
+    float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
+    if (up < 0.0f) up = 0.0f;
+    if (up > 1.0f) up = 1.0f;
+    out->verts[k].uv[0] = SCENE3D_UV_CARRY(up * sqrtf(up));
+    out->verts[k].uv[1] = SCENE3D_MATERIAL_LEAVES;
+  }
   return ok;
 }
+
+bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
+  static const uint8_t kLeaf[SCENE3D_TREE_VARIANTS][4] = {
+    { 60, 130, 58, 255 },
+    { 42, 106, 64, 255 },
+    { 84, 138, 54, 255 },
+    { 52, 118, 50, 255 }
+  };
+  /* The widest the crown is, where, and its top. */
+  static const float kShape[SCENE3D_TREE_VARIANTS][3] = {
+    { 0.25f, 0.50f, 0.75f }, { 0.25f, 0.34f, 0.82f },
+    { 0.28f, 0.46f, 0.65f }, { 0.19f, 0.48f, 0.84f }
+  };
+  variant %= SCENE3D_TREE_VARIANTS;
+  /* From far off a tree is its crown: two rings of four faces. */
+  return scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.10f, kShape[variant][1],
+                               0.05f, kShape[variant][0], 4, 0.3f,
+                               kLeaf[variant], 0) &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
+                               kShape[variant][2], kShape[variant][0], 0.0f, 4,
+                               0.3f, kLeaf[variant], 0);
+}
+
+
 
 bool scene3dModelMine(Scene3dMesh *out) {
   static const float kProng[4][2] = {
@@ -828,6 +1105,120 @@ bool scene3dModelSplash(Scene3dMesh *out, int stage) {
   return ok;
 }
 
+bool scene3dModelFlame(Scene3dMesh *out, int stage) {
+  static const uint8_t kCore[4] = { 255, 236, 150, 255 };
+  static const uint8_t kFire[4] = { 255, 150, 40, 255 };
+  static const uint8_t kTip[4] = { 232, 84, 26, 255 };
+  /* How tall each stage stands and which way its tip leans: a flicker. */
+  static const float kTall[SCENE3D_FLAME_STAGES] = { 0.30f, 0.38f, 0.26f,
+                                                     0.34f };
+  static const float kLean[SCENE3D_FLAME_STAGES][2] = {
+    { 0.03f, 0.00f }, { -0.02f, 0.03f }, { 0.00f, -0.03f }, { -0.03f, -0.01f }
+  };
+  uint32_t first = out->vertCount;
+  float tall;
+  bool ok;
+
+  if (stage < 0) stage = 0;
+  stage %= SCENE3D_FLAME_STAGES;
+  tall = kTall[stage];
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, tall * 0.35f, 0.07f, 0.11f,
+                             5, 0.4f * (float)stage, kFire, 0) &&
+       scene3dMeshAddFrustum(out, kLean[stage][0], kLean[stage][1],
+                             tall * 0.35f, tall, 0.11f, 0.0f, 5,
+                             0.4f * (float)stage, kTip, 0) &&
+       addGem(out, 0.0f, tall * 0.30f, 0.0f, 0.06f, tall * 0.28f, 4,
+              0.7f * (float)stage, kCore);
+  if (ok) {
+    setGlow(out, first);
+    setAlpha(out, first, 225);
+  }
+  return ok;
+}
+
+bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  /* Which way each piece is thrown and how hard, the same every time. */
+  static const float kThrow[8][3] = {
+    { 0.85f, 1.00f, 0.20f },  { -0.70f, 1.30f, 0.45f }, { 0.25f, 0.80f, 0.90f },
+    { -0.35f, 1.10f, -0.85f }, { 0.60f, 1.45f, -0.55f }, { -0.90f, 0.70f, -0.10f },
+    { 0.10f, 1.60f, 0.15f },  { -0.20f, 0.90f, 0.60f }
+  };
+  uint8_t dark[4];
+  float t;
+  bool ok = true;
+  int i;
+
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_DEBRIS_STAGES) stage = SCENE3D_DEBRIS_STAGES - 1;
+  t = ((float)stage + 0.5f) / (float)SCENE3D_DEBRIS_STAGES;
+  darken(dark, colour, 0.22f);
+  for (i = 0; i < 8 && ok; i++) {
+    float away = 0.75f * t;
+    float x = kThrow[i][0] * away, z = kThrow[i][2] * away;
+    /* Up and back down again by the last stage. */
+    float y = 0.04f + kThrow[i][1] * 1.9f * t * (1.0f - t);
+    float half = 0.028f + 0.010f * (float)(i % 3);
+    ok = addBox(out, x - half, y - half * 0.7f, z - half * 0.8f, x + half,
+                y + half * 0.7f, z + half * 0.8f, (i & 1) ? dark : colour);
+  }
+  return ok;
+}
+
+bool scene3dModelRipple(Scene3dMesh *out, int stage) {
+  static const uint8_t kPale[4] = { 226, 240, 250, 255 };
+  uint32_t first = out->vertCount, start = out->vertCount;
+  float t, r;
+  bool ok;
+
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_RIPPLE_STAGES) stage = SCENE3D_RIPPLE_STAGES - 1;
+  t = (float)stage / (float)SCENE3D_RIPPLE_STAGES;
+  r = 0.22f + 0.85f * t;
+  /* One ring that widens and thins, and a fainter one inside it. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.004f, 0.012f, r, r - 0.07f, 14,
+                             0.0f, kPale, 0);
+  if (ok) setAlpha(out, first, (int)(150.0f * (1.0f - t)));
+  first = out->vertCount;
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.004f, 0.010f, r * 0.55f,
+                                   r * 0.55f - 0.05f, 12, 0.0f, kPale, 0);
+  if (ok) {
+    setAlpha(out, first, (int)(90.0f * (1.0f - t)));
+    setUnlit(out, start);
+  }
+  return ok;
+}
+
+bool scene3dModelWreck(Scene3dMesh *out) {
+  static const uint8_t kChar[4] = { 34, 31, 30, 255 };
+  static const uint8_t kAsh[4] = { 62, 58, 54, 255 };
+  static const float hull[7][2] = {
+    { -0.38f, 0.11f }, { -0.32f, 0.04f }, { 0.36f, 0.04f }, { 0.38f, 0.10f },
+    { 0.38f, 0.20f },  { -0.14f, 0.22f }, { -0.38f, 0.15f }
+  };
+  Scene3dMesh top;
+  float m[16], lean[16];
+  bool ok;
+
+  /* A burnt hull sunk on what is left of its tracks, the turret thrown off
+     its ring and lying askew with the barrel down. Nothing of the owner's
+     colour is left, so it cannot be taken for a tank. */
+  ok = addProfileX(out, hull, 7, -0.19f, 0.19f, kChar) &&
+       addBox(out, -0.31f, 0.0f, -0.36f, -0.18f, 0.10f, 0.30f, kAsh) &&
+       addBox(out, 0.18f, 0.0f, -0.30f, 0.31f, 0.08f, 0.38f, kAsh) &&
+       scene3dMeshAddFrustum(out, 0.0f, 0.04f, 0.20f, 0.225f, 0.13f, 0.12f, 6,
+                             0.0f, kAsh, SCENE3D_CAP_END);
+  scene3dMeshInit(&top);
+  ok = ok && addBox(&top, -0.14f, 0.0f, -0.17f, 0.14f, 0.10f, 0.17f, kChar) &&
+       addBox(&top, -0.02f, 0.03f, -0.46f, 0.02f, 0.07f, -0.17f, kAsh);
+  scene3dMatModel(m, 0.17f, 0.17f, -0.05f, 0.9f, 1.0f);
+  scene3dModelLeanMatrix(lean, -0.30f, 0.35f);
+  scene3dMatMul(m, m, lean);
+  ok = ok && scene3dMeshAppend(out, &top, m, NULL);
+  scene3dMeshFree(&top);
+  return ok;
+}
+
 int scene3dModelTankLeanParam(float pitch, float roll) {
   const int half = SCENE3D_TANK_LEAN_LEVELS / 2;
   int p = (int)floorf(pitch / SCENE3D_TANK_LEAN_STEP + 0.5f);
@@ -896,7 +1287,7 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     case SCENE3D_MODEL_BOAT:
       return scene3dModelBoat(out);
     case SCENE3D_MODEL_BUILDER:
-      return scene3dModelBuilder(out, colour, false);
+      return scene3dModelBuilderPose(out, colour, false, param);
     case SCENE3D_MODEL_BUILDER_CHUTE:
       return scene3dModelBuilder(out, colour, true);
     case SCENE3D_MODEL_PILL:
@@ -917,6 +1308,14 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       return scene3dModelMuzzleFlash(out, param);
     case SCENE3D_MODEL_SPLASH:
       return scene3dModelSplash(out, param);
+    case SCENE3D_MODEL_FLAME:
+      return scene3dModelFlame(out, param);
+    case SCENE3D_MODEL_DEBRIS:
+      return scene3dModelDebris(out, colour, param);
+    case SCENE3D_MODEL_RIPPLE:
+      return scene3dModelRipple(out, param);
+    case SCENE3D_MODEL_WRECK:
+      return scene3dModelWreck(out);
     default:
       return false;
   }

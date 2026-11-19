@@ -224,6 +224,10 @@ int run_scene3d_models(void) {
                      : kind == SCENE3D_MODEL_EXPLOSION ? SCENE3D_EXPLOSION_STAGES
                      : kind == SCENE3D_MODEL_SPLASH ? SCENE3D_EXPLOSION_STAGES
                      : kind == SCENE3D_MODEL_PUFF ? SCENE3D_PUFF_STAGES
+                     : kind == SCENE3D_MODEL_BUILDER ? SCENE3D_BUILDER_POSES
+                     : kind == SCENE3D_MODEL_FLAME ? SCENE3D_FLAME_STAGES
+                     : kind == SCENE3D_MODEL_DEBRIS ? SCENE3D_DEBRIS_STAGES
+                     : kind == SCENE3D_MODEL_RIPPLE ? SCENE3D_RIPPLE_STAGES
                      : kind == SCENE3D_MODEL_MUZZLE_FLASH
                            ? SCENE3D_MUZZLE_FLASH_STAGES
                      : kind == SCENE3D_MODEL_TANK
@@ -235,7 +239,9 @@ int run_scene3d_models(void) {
                      kind == SCENE3D_MODEL_EXPLOSION ||
                      kind == SCENE3D_MODEL_PUFF ||
                      kind == SCENE3D_MODEL_MUZZLE_FLASH ||
-                     kind == SCENE3D_MODEL_SPLASH;
+                     kind == SCENE3D_MODEL_SPLASH ||
+                     kind == SCENE3D_MODEL_DEBRIS ||
+                     kind == SCENE3D_MODEL_RIPPLE;
         for (param = 0; param < params; param++) {
             int bad;
             scene3dMeshClear(&m);
@@ -255,6 +261,12 @@ int run_scene3d_models(void) {
                 /* Leaning, its barrel reaches a little further. */
                 UT_ASSERT_MSG(lo[0] >= -0.66f && hi[0] <= 0.66f &&
                               lo[2] >= -0.66f && hi[2] <= 0.66f &&
+                              hi[1] <= 1.05f,
+                              "kind %d param %d is too big", kind, param);
+            } else if (kind == SCENE3D_MODEL_TANK_BOAT) {
+                /* The white water it pushes up spreads out astern. */
+                UT_ASSERT_MSG(lo[0] >= -1.0f && hi[0] <= 1.0f &&
+                              lo[2] >= -0.70f && hi[2] <= 1.6f &&
                               hi[1] <= 1.05f,
                               "kind %d param %d is too big", kind, param);
             } else if (inAir) {
@@ -285,8 +297,9 @@ int run_scene3d_models(void) {
     UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
     UT_ASSERT(fabsf(hi[2] - SCENE3D_TANK_LENGTH * 0.5f) < 1e-5f);
     UT_ASSERT(lo[2] < -SCENE3D_TANK_LENGTH * 0.5f - 0.05f);
-    UT_ASSERT(fabsf(hi[0] - SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
-    UT_ASSERT(fabsf(lo[0] + SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
+    /* The wheel plates stand a few thousandths proud of the tracks. */
+    UT_ASSERT(fabsf(hi[0] - SCENE3D_TANK_WIDTH * 0.5f) < 0.01f);
+    UT_ASSERT(fabsf(lo[0] + SCENE3D_TANK_WIDTH * 0.5f) < 0.01f);
     UT_ASSERT(fabsf(hi[1] - SCENE3D_TANK_HEIGHT) < 1e-5f);
 
     /* A tank built leaning: every lean within reach has a param, the param
