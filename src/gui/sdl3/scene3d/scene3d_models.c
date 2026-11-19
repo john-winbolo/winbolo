@@ -791,11 +791,13 @@ static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole,
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
   setRgb(trunkCol, 92, 66, 42);
-  /* Three sides with no ends, inside the whole tree's trunk, so it shows
-     only once that has shrunk away. */
+  /* Three faces that come to a point up inside the crown, which is half
+     the triangles of a trunk with a top and all that shows of one from far
+     off; inside the whole tree's trunk, so it shows only once that has
+     shrunk away. */
   if (trunk) {
-    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.38f, 0.034f, 0.024f,
-                               3, kTurn[variant], trunkCol, 0);
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.55f, 0.038f, 0.0f, 3,
+                               kTurn[variant], trunkCol, 0);
   }
   /* From far off a tree is its crown: two cones of five faces, base to
      base. */
