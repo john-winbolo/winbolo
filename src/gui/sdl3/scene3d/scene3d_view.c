@@ -115,6 +115,12 @@ typedef struct ViewModel {
  * off: twice the longest step its hosts pass on. */
 #define VIEW_GAP_NS 500000000ull
 #define VIEW_LABEL_LEADER_MIN 6.0f
+/* Below this slide a label is left out when its owner is further from the
+ * eye than the camera's own distance and this many squares more, a number
+ * that grows with the slide. */
+#define VIEW_LABEL_FAR_SLIDE     0.6f
+#define VIEW_LABEL_FAR_LOW       11.0f
+#define VIEW_LABEL_FAR_PER_SLIDE 30.0f
 
 /* What a label was collected with, beside the label itself: who it names,
  * how far that is from the eye, and the owner's box in the picture as an
@@ -889,9 +895,19 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
   float dx = world[0] - v->camera.eye[0];
   float dy = world[1] - v->camera.eye[1];
   float dz = world[2] - v->camera.eye[2];
+  float dist2 = dx * dx + dy * dy + dz * dz;
+  if (v->camera.slide < VIEW_LABEL_FAR_SLIDE) {
+    /* A low camera looks along the ground, and the names of everything far
+     * off would come together in a row under the horizon. */
+    float reach = v->camera.distance + VIEW_LABEL_FAR_LOW +
+                  VIEW_LABEL_FAR_PER_SLIDE * v->camera.slide;
+    if (dist2 > reach * reach) {
+      return;
+    }
+  }
   ViewLabelWant *w = &v->labelWants[v->labelCount];
   w->key = key;
-  w->dist = dx * dx + dy * dy + dz * dz;
+  w->dist = dist2;
   w->owner = owner;
   Scene3dViewLabel *l = &v->labels[v->labelCount++];
   memset(l, 0, sizeof *l);

@@ -3215,6 +3215,11 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
                 continue;
             }
             nearness[i] = lvView3dSquarePx(view, mx, my);
+            /* A low camera looks along the ground, and the numbers of
+               everything far off would stand in a row under the horizon: a
+               pillbox whose square is drawn smaller than a twentieth of the
+               picture's width goes without its number there. */
+            if (scene3dViewSlide(view) < 0.6f && nearness[i] < rw / 20.0f) continue;
             shown[i] = TRUE;
         }
         /* The nearest pillbox keeps its number; one further off whose number
