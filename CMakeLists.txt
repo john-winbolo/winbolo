@@ -5018,6 +5018,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_recording.c
     # The generator's hills: ramps off every hilltop, and symmetry.
     tests/unit/test_height_mapgen.c
+    # Heights too close to noise to send, and the bytes that tell two maps apart.
+    tests/unit/test_height_limits.c
     # Ground heights in the map editor's undo, mirror and rotate. The undo
     # stack and the symmetry operations are plain C over the map struct, so
     # they compile in here as they stand.
@@ -6721,6 +6723,8 @@ set(_unit_test_names
     height_lobby_map_file
     height_lobby_map_upload
     height_rules_mod_round
+    height_map_unsendable_refused
+    height_lobby_file_then_flat_random
     height_shade_light
     height_shade_edges
     height_shade_pixel

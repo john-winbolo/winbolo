@@ -1601,6 +1601,8 @@ static const UnitTestEntry s_tests[] = {
     { "height_lobby_map_file", run_height_lobby_map_file },
     { "height_lobby_map_upload", run_height_lobby_map_upload },
     { "height_rules_mod_round", run_height_rules_mod_round },
+    { "height_map_unsendable_refused", run_height_map_unsendable_refused },
+    { "height_lobby_file_then_flat_random", run_height_lobby_file_then_flat_random },
     { "height_shade_light", run_height_shade_light },
     { "height_shade_edges", run_height_shade_edges },
     { "height_shade_pixel", run_height_shade_pixel },

@@ -254,6 +254,24 @@ static bool mapHeightChunkApply(map *value, const BYTE *payload, size_t len) {
   return ok;
 }
 
+int mapSaveCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE *output, int outputCap);
+
+bool mapHeightsCanBeSent(map *value, pillboxes *pb, bases *bs, starts *ss) {
+  BYTE *blob;
+  int len;
+
+  if (mapHasHeights(value) == FALSE) {
+    return TRUE;
+  }
+  blob = (BYTE *) malloc(MAP_COMPRESSED_MAX_SIZE);
+  if (blob == NULL) {
+    return FALSE;
+  }
+  len = mapSaveCompressedMap(value, pb, bs, ss, blob, MAP_COMPRESSED_MAX_SIZE);
+  free(blob);
+  return (len > 0 && len <= MAP_HEIGHT_BLOB_MAX) ? TRUE : FALSE;
+}
+
 /*********************************************************
 *NAME:          mapDestroy
 *AUTHOR:        John Morrison
@@ -798,6 +816,13 @@ static bool mapReadStream(MapReader *r, map *value, pillboxes *pb, bases *bs, st
   /* Before the centring below, which moves the heights with the terrain. */
   if (returnValue == TRUE) {
     mapReadChunks(r, value);
+  }
+  /* Heights that read but could not be sent to a client make a map nobody
+   * could join, so the map is refused here, where every load comes through,
+   * the same as a map whose body does not read. */
+  if (returnValue == TRUE && mapHeightsCanBeSent(value, pb, bs, ss) == FALSE) {
+    mapClearHeights(value);
+    returnValue = FALSE;
   }
 
   if (returnValue == TRUE) {
@@ -1458,10 +1483,12 @@ bool mapWrite(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) 
      stops. A flat map writes nothing, so its file is the bytes it
      always was. */
   if (returnValue == TRUE && fp && mapHasHeights(value) == TRUE) {
-    BYTE *chunk;
+    BYTE *chunk = NULL;
     size_t chunkLen;
 
-    if (mapHeightChunkBuild(value, &chunk, &chunkLen) == FALSE ||
+    /* A map mapRead would refuse is not written. */
+    if (mapHeightsCanBeSent(value, pb, bs, ss) == FALSE ||
+        mapHeightChunkBuild(value, &chunk, &chunkLen) == FALSE ||
         fwrite(chunk, 1, chunkLen, fp) != chunkLen) {
       returnValue = FALSE;
     }
