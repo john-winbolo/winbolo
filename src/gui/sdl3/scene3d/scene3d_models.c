@@ -557,11 +557,20 @@ bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
   return scene3dModelBuilderPose(out, team, parachute, SCENE3D_BUILDER_STAND);
 }
 
+/* How high one of a pillbox's eight wall pieces stands when the pillbox is
+ * `hurt`, 0 whole to 1 dead. The pieces go one at a time, each down to a
+ * stump, in an order that takes them from all round: how many still stand is
+ * how much armour is left, and a dead pillbox is a ring of stumps. */
+static float pillWallTop(int piece, float hurt) {
+  static const int kTurn[8] = { 2, 6, 0, 4, 7, 3, 1, 5 };
+  float stump = 0.07f + 0.035f * (float)(piece % 3);
+  float gone = hurt * 8.0f - (float)kTurn[piece & 7];
+  if (gone <= 0.0f) return SCENE3D_PILL_HEIGHT;
+  if (gone >= 1.0f) return stump;
+  return SCENE3D_PILL_HEIGHT + (stump - SCENE3D_PILL_HEIGHT) * gone;
+}
+
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
-  /* How much of its height each of the eight wall pieces loses by the time
-     the pillbox is dead. Uneven on purpose: that is the broken look. */
-  static const float kLoss[8] = { 0.78f, 0.36f, 0.90f, 0.52f,
-                                  0.82f, 0.30f, 0.66f, 0.46f };
   static const uint8_t concrete[4] = { 162, 160, 152, 255 };
   static const uint8_t slit[4] = { 30, 30, 34, 255 };
   const float radius = 0.37f;
@@ -601,7 +610,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
                                    8, PI_F / 8.0f, skirtCol, SCENE3D_CAP_END);
   for (i = 0; i < 8 && ok; i++) {
     float wedge[3][2];
-    float top = SCENE3D_PILL_HEIGHT * (1.0f - hurt * kLoss[i]);
+    float top = pillWallTop(i, hurt);
     uint8_t col[4];
     /* Alternate pieces a shade apart so the breaks read from a distance. */
     if (i & 1) {
@@ -624,7 +633,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
     static const float kOut[4][2] = {
       { 1.0f, 0.0f }, { 0.0f, 1.0f }, { -1.0f, 0.0f }, { 0.0f, -1.0f }
     };
-    float top = SCENE3D_PILL_HEIGHT * (1.0f - hurt * kLoss[kPiece[i]]);
+    float top = pillWallTop(kPiece[i], hurt);
     float reach = radius * 0.92388f;
     float cx = kOut[i][0] * reach, cz = kOut[i][1] * reach;
     float hx = kOut[i][0] != 0.0f ? 0.012f : 0.10f;
@@ -632,7 +641,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
     if (top < 0.36f) continue;
     ok = addBox(out, cx - hx, 0.25f, cz - hz, cx + hx, 0.32f, cz + hz, slit);
   }
-  capTop = (SCENE3D_PILL_HEIGHT + 0.10f) * (1.0f - 0.78f * hurt);
+  capTop = (SCENE3D_PILL_HEIGHT + 0.10f) * (1.0f - 0.80f * hurt);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, capTop * 0.35f, capTop,
                                    0.24f - 0.07f * hurt, 0.19f - 0.07f * hurt,
                                    8, PI_F / 8.0f, capCol, SCENE3D_CAP_BOTH);

@@ -129,9 +129,11 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
 
 /* An eight-sided pillbox with a firing slit in each compass face, on a wide
  * footing in the owner's colour and under a cap in it. damage runs 0 to
- * SCENE3D_PILL_DAMAGE_MAX: each step lowers the wall unevenly, scorches it
- * and shrinks the cap, and both the footing and the cap are there at every
- * step, so the owner can be read from straight above. */
+ * SCENE3D_PILL_DAMAGE_MAX: the wall's eight pieces fall one after another to
+ * stumps, so the pieces still standing show the armour left and a dead
+ * pillbox is a ring of stumps; the wall scorches and the cap sinks and
+ * shrinks. Both the footing and the cap are there at every step, so the
+ * owner can be read from straight above. */
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
 
 /* A base: a kerb round the square, four corner posts topped in the owner's
