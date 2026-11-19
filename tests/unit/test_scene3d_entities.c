@@ -1414,6 +1414,27 @@ int run_scene3d_entities_false(void) {
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    /* A long step alone is a slow frame, not a pause: said dead on one, its
+     * going is still its death. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.25f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    /* Said alive, or said nothing, on such a step: nothing. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.25f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     om->tile[101][101] = GRASS;
     tanks.pos[0].frame = TANK_EVIL_0;
     tanks.numTanksScreen = 1;

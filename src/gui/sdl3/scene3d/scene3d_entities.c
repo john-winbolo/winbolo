@@ -502,11 +502,17 @@ static void fxWrapClock(Scene3dEntityState *es) {
 /* What one build compares with the next is forgotten, so the build after a
  * pause starts from nothing as the first build does: no tank was seen, no
  * explosion or shell was in the lists, no window is open. What is already
- * drawn, wrecks and marks and smoke, stays. */
-static void fxForget(Scene3dEntityState *es) {
+ * drawn, wrecks and marks and smoke, stays. keepSelf leaves the player's own
+ * tank as it was seen. */
+static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   int i;
   for (i = 0; i < MAX_TANKS; i++) {
-    es->tank[i].seen = false;
+    /* The player's own tank stays seen for a build told it is dead, which
+       is then its death whatever the step was. */
+    if (!(keepSelf && es->tank[i].seen &&
+          (es->tank[i].flags & SCENE3D_ENT_SELF))) {
+      es->tank[i].seen = false;
+    }
     es->tank[i].goneAt = 0.0f;
     es->tank[i].firedAt = 0.0f;
     es->tank[i].marking = false;
@@ -1507,6 +1513,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   float dt = es->haveDt ? es->dt : FX_DEFAULT_DT;
   int guns = 0;
   int count = 0;
+  /* The caller said the player's own tank is dead, and no build was missed:
+     a long step alone, which a slow frame is, does not lose that death. */
+  bool toldDead = es->selfTold && !es->selfAlive;
   int i;
 
   if (!es->haveDt) es->gap = false;
@@ -1518,11 +1527,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (es->gapNoted ||
         (es->builtWall > 0.0 && wall - es->builtWall > FX_GAP_WALL)) {
       es->gap = true;
+      toldDead = false;
     }
     es->gapNoted = false;
     es->builtWall = wall;
   }
-  if (es->gap) fxForget(es);
+  if (es->gap) fxForget(es, toldDead);
   /* The first build has nothing before it to compare with. */
   if (!es->started) es->gap = true;
   /* Times kept from the clock read 0 as never, so it starts above that. */
@@ -1549,7 +1559,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
            this now is the one death the lists do tell. */
         FxTank *own = t->playerNum < MAX_TANKS ? &es->tank[t->playerNum] : NULL;
         if (effects && own != NULL && t->frame == TANK_TRANSPARENT &&
-            own->seen && (own->flags & SCENE3D_ENT_SELF) && !es->gap) {
+            own->seen && (own->flags & SCENE3D_ENT_SELF) &&
+            (!es->gap || toldDead)) {
           fxWreck(es, own, om);
         }
         if (own != NULL) {
@@ -1633,7 +1644,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (present[i] || !t->seen) continue;
     t->seen = false;
     t->goneAt = 0.0f;
-    if (es->gap) continue;
+    if (es->gap && !(toldDead && (t->flags & SCENE3D_ENT_SELF))) continue;
     /* The player's own tank is not in every list while it lives: the lists
        hold only what stands on ground shown live, and while the player
        watches a pillbox, a base or an ally under a rule that shows the one
