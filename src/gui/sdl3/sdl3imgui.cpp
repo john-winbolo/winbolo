@@ -2444,6 +2444,11 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                               clientSimGetCurrentBuildSelect(cs));
         clientMutexRelease();
         buildCursorSetTile((BYTE)mx, (BYTE)my);
+        /* With a WINBOLO_DEBUG_UI script running, the square its click sent
+           the builder to is printed, to be checked against the map. */
+        if (SDL_getenv("WINBOLO_DEBUG_UI") != nullptr) {
+            fprintf(stderr, "debug click: builder sent to %d,%d\n", mx, my);
+        }
     }
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
