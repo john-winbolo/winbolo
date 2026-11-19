@@ -97,6 +97,14 @@ bool scene3dMeshAddQuad(Scene3dMesh *m, const float p0[3], const float p1[3],
                         const float p2[3], const float p3[3],
                         const Scene3dUvRect *uv, const uint8_t rgba[4]);
 
+/* Gives every vertex from firstVert to the end the material `material`, one
+ * of SCENE3D_MATERIAL_*, by making its normal that long. Call it straight
+ * after adding the faces it is for. A vertex with no normal is left unlit.
+ * scene3dMeshAppend makes normals unit length again, so what it appends is
+ * plain. */
+void scene3dMeshSetMaterial(Scene3dMesh *m, uint32_t firstVert,
+                            float material);
+
 /* The chosen faces of an axis-aligned box, untextured. */
 bool scene3dMeshAddBox(Scene3dMesh *m, const float lo[3], const float hi[3],
                        const uint8_t rgba[4], unsigned faces);

@@ -66,14 +66,15 @@ extern "C" {
 #define SCENE3D_HEIGHT_AT(heights, mx, my) \
   ((heights)[(mx) * MAP_ARRAY_SIZE + (my)])
 #define SCENE3D_RIVER_LEVEL      (-0.10f) /* river and boat squares */
-#define SCENE3D_SEA_LEVEL        (-0.16f) /* deep sea squares */
+#define SCENE3D_SEA_LEVEL        (-0.10f) /* deep sea squares: one sheet of
+                                             water with the river */
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's roof */
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 128
-#define SCENE3D_REMEMBERED_G 138
-#define SCENE3D_REMEMBERED_B 158
+#define SCENE3D_REMEMBERED_R 150
+#define SCENE3D_REMEMBERED_G 160
+#define SCENE3D_REMEMBERED_B 178
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {

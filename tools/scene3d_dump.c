@@ -27,8 +27,8 @@
  *
  *  Usage: Scene3dDump [output directory]
  *
- *  The ground is drawn in its flat fallback colours, since
- *  there is no tile atlas here.
+ *  The ground is the painted one, built with no tile atlas,
+ *  without the patterns and shadows the GPU drawer adds.
  *********************************************************/
 
 #include <math.h>
@@ -130,8 +130,12 @@ static void imageDrawMesh(Image *img, const Scene3dMesh *m,
     area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
     if (area >= 0.0f) continue;
 
+    /* A normal's length is its material, so only its direction is used. */
     shade = v[0]->normal[0] * kLight[0] + v[0]->normal[1] * kLight[1] +
             v[0]->normal[2] * kLight[2];
+    shade /= fmaxf(1e-6f, sqrtf(v[0]->normal[0] * v[0]->normal[0] +
+                                v[0]->normal[1] * v[0]->normal[1] +
+                                v[0]->normal[2] * v[0]->normal[2]));
     if (shade < 0.0f) shade = 0.0f;
     shade = 0.45f + 0.55f * shade;
 

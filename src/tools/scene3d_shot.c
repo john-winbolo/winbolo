@@ -54,8 +54,10 @@
  *  --scene models stands every model in rows on a floor.
  *  --eye and --target replace the rig's camera when given.
  *  --time sets the frame's clock, in seconds. --all-live
- *  draws no ground as remembered, and --plain turns shadows
- *  and the tile sheet's smaller copies off.
+ *  draws no ground as remembered. The ground is painted
+ *  unless --tiles asks for it to be drawn from the tile
+ *  sheet, and --plain turns shadows and the tile sheet's
+ *  smaller copies off.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -879,6 +881,7 @@ typedef struct Options {
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
   bool        plain;      /* no shadows and no smaller copies of the tiles */
+  bool        tiles;      /* ground drawn from the tile sheet, not painted */
 } Options;
 
 static bool parseVec3(const char *text, Vec3 *out) {
@@ -894,7 +897,8 @@ static int usage(void) {
           "                   [--compose]\n"
           "       Scene3dShot --scene sample|models [--slide 0..1]\n"
           "                   [--heading 0..255] [--time seconds]\n"
-          "                   [--all-live] [--plain] [--out file.png]\n"
+          "                   [--all-live] [--tiles] [--plain]\n"
+          "                   [--out file.png]\n"
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my] ...\n"
           "       Scene3dShot --selftest [--out file.png]\n");
@@ -926,6 +930,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->allLive = false;
   o->time = 0.0f;
   o->plain = false;
+  o->tiles = false;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -935,6 +940,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--compose") == 0) {
       o->compose = true;
+      continue;
+    }
+    if (strcmp(arg, "--tiles") == 0) {
+      o->tiles = true;
       continue;
     }
     if (strcmp(arg, "--plain") == 0) {
@@ -1165,7 +1174,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                            : scene3dGpuTextureCreateAtlas(
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
       ok = scene.atlasTex != NULL &&
-           mapSceneBuildGround(gpu, &scene, om, &atlas);
+           mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
     }
     if (ok && o->map == NULL) {
       ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading);
