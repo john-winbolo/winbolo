@@ -138,6 +138,7 @@ struct Scene3dView {
   uint8_t playerRgba[MAX_TANKS][4];
   bool    havePlayerRgba;
   bool    labelSelf;
+  int     markPlayer;  /* SCENE3D_VIEW_MARK_* or a player number */
   /* The ground wears the classic tiles in place of the painted style. */
   bool    groundTiles;
   Scene3dGpuMesh *selfMesh;
@@ -271,6 +272,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->renderer = renderer;
   v->hoverX = v->hoverY = -1;
   v->zoom = 1.0f;
+  v->markPlayer = SCENE3D_VIEW_MARK_SELF;
   v->smoothMotion = true;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
@@ -1024,11 +1026,22 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     viewItemLabels(v, in);
     viewRadarGround(v, om);
 
-    if (self != NULL) {
-      viewDrawMarker(v, v->selfMesh, self->pos[0],
-                     scene3dGroundHeightAt(heights, self->pos[0], self->pos[2]) +
+    const Scene3dPlacement *marked =
+        v->markPlayer == SCENE3D_VIEW_MARK_SELF ? self : NULL;
+    for (int i = 0; i < total && v->markPlayer >= 0; i++) {
+      const Scene3dPlacement *p = &v->placements[i];
+      if ((p->kind == SCENE3D_MODEL_TANK || p->kind == SCENE3D_MODEL_TANK_BOAT) &&
+          (int)p->playerNum == v->markPlayer) {
+        marked = p;
+        break;
+      }
+    }
+    if (marked != NULL) {
+      viewDrawMarker(v, v->selfMesh, marked->pos[0],
+                     scene3dGroundHeightAt(heights, marked->pos[0],
+                                           marked->pos[2]) +
                          VIEW_MARKER_LIFT,
-                     self->pos[2]);
+                     marked->pos[2]);
     }
 
     if (self != NULL && in->haveGunsight) {
@@ -1122,6 +1135,12 @@ void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {
 
 bool scene3dViewGroundTiles(const Scene3dView *v) {
   return v != NULL && v->groundTiles;
+}
+
+void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {
+  if (v != NULL) {
+    v->markPlayer = playerNum;
+  }
 }
 
 void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {

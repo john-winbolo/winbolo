@@ -83,6 +83,10 @@ static float s_zoom = 1.0f;
 static float s_focusX = 128.0f, s_focusY = 128.0f, s_focusHeading = 0.0f;
 static bool  s_haveFocus = false;
 
+/* The land box of the last feed. */
+static bool s_boxHave = false;
+static int  s_box[4];
+
 static SDL_FRect s_rect;
 static bool      s_haveRect = false;
 
@@ -405,8 +409,24 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
 
   lv_clientMutexWaitFor();
   fed = lv_screenSceneFeed(s_feed, s_feedWhole);
+  if (fed && !s_feedWhole &&
+      (s_feed->haveLand != s_boxHave || s_feed->landX0 != s_box[0] ||
+       s_feed->landY0 != s_box[1] || s_feed->landX1 != s_box[2] ||
+       s_feed->landY1 != s_box[3])) {
+    /* The land has a different outline: another round's map, or a seek
+       across one. The squares outside the new outline still hold the old
+       map, so every square is worked out again. */
+    fed = lv_screenSceneFeed(s_feed, true);
+  }
   followSlot = lv_screenScene3dFollowSlot();
   lv_clientMutexRelease();
+  if (fed) {
+    s_boxHave = s_feed->haveLand;
+    s_box[0] = s_feed->landX0;
+    s_box[1] = s_feed->landY0;
+    s_box[2] = s_feed->landX1;
+    s_box[3] = s_feed->landY1;
+  }
   if (!fed) {
     return false;
   }
@@ -423,6 +443,9 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   scene3dViewSetSlide(s_view, s_slide);
   scene3dViewSetZoom(s_view, s_zoom);
   scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_focusHeading);
+  /* The ring goes round the tank the viewer has picked. */
+  scene3dViewSetMarkedPlayer(s_view, followSlot >= 0 ? followSlot
+                                                     : SCENE3D_VIEW_MARK_NONE);
 
   memset(&parts, 0, sizeof parts);
   parts.map = s_map;

@@ -151,6 +151,13 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
 void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles);
 bool scene3dViewGroundTiles(const Scene3dView *v);
 
+/* Which tank the ring on the ground marks. SCENE3D_VIEW_MARK_SELF, which is
+ * how the view starts, is the player's own; a host with no player of its own
+ * names the one its viewer has picked, or SCENE3D_VIEW_MARK_NONE. */
+#define SCENE3D_VIEW_MARK_SELF (-2)
+#define SCENE3D_VIEW_MARK_NONE (-1)
+void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum);
+
 /* Whether tanks, builders and shells are drawn moving every frame, part of
  * the way each frame to where the lists have them, in place of stepping
  * once a sim tick. On unless set; off draws them exactly where the lists
