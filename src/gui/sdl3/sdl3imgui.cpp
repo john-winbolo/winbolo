@@ -13181,6 +13181,14 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             if (stripAt == -3) {
                 const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
                 stripNext = stripNow + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
+                /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size for
+                   the whole run. */
+                const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+                int rw = 0, rh = 0;
+                if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
+                    rw > 0 && rh > 0) {
+                    SDL_SetWindowSize(s_window, rw, rh);
+                }
                 stripAt = 0;
                 step = -1;
                 return;
