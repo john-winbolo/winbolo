@@ -2307,6 +2307,16 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             dl->AddPolyline(pts, 4, IM_COL32(255, 255, 255, 110),
                             ImDrawFlags_Closed, 1.5f);
         }
+        /* The gunsight the same way: at long range it lies among trees or
+           behind a wall as often as not. */
+        float arms[16];
+        if (scene3dViewGunsightOutline(view, arms)) {
+            for (int i = 0; i < 4; i++) {
+                dl->AddLine(ImVec2(rx + arms[i * 4], ry + arms[i * 4 + 1]),
+                            ImVec2(rx + arms[i * 4 + 2], ry + arms[i * 4 + 3]),
+                            IM_COL32(255, 255, 255, 120), 1.5f);
+            }
+        }
     }
     int count = scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);

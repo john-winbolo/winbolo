@@ -195,6 +195,11 @@ void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
  * picture, so the square still shows where a wall or trees hide the marker. */
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]);
 
+/* The gunsight's marker in the last picture, for the same faint outline: its
+ * four arms, each the inner end's x and y and then the outer end's. False
+ * when no gunsight was drawn or part of it is behind the camera. */
+bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]);
+
 /* Whether an explosion near the followed tank shakes the camera. On unless
  * set: a player is in the tank, a viewer of a recording or of the menu's
  * background game is not. */

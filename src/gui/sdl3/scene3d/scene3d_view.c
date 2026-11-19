@@ -149,6 +149,10 @@ struct Scene3dView {
   Scene3dGpuMesh *selfMesh;
 
   int hoverX, hoverY;
+  /* Where the gunsight's marker was drawn in the last picture: its middle
+   * in map squares and its height over the ground there. */
+  bool  sightDrawn;
+  float sightX, sightZ, sightLift;
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
   const uint8_t *lastHeights;
@@ -991,6 +995,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->lastHeights = heights;
   bool blackout = in->blackout;
 
+  v->sightDrawn = false;
   v->labelCount = 0;
   v->tankCount = 0;
   v->blipCount = 0;
@@ -1218,6 +1223,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                      scene3dGroundHeightAt(heights, x, z) + top +
                          VIEW_MARKER_LIFT,
                      z);
+      v->sightDrawn = true;
+      v->sightX = x;
+      v->sightZ = z;
+      v->sightLift = top + VIEW_MARKER_LIFT;
     }
     if (v->hoverX >= 0) {
       float x = (float)v->hoverX, z = (float)v->hoverY;
@@ -1315,6 +1324,26 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->smoothMotion = on;
   }
+}
+
+bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
+  /* The marker's four arms (buildGunsightMesh): west, east, north, south. */
+  static const float arm[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+  const float inner = 0.12f, outer = 0.5f;
+  if (v == NULL || !v->sightDrawn) {
+    return false;
+  }
+  for (int i = 0; i < 4; i++) {
+    if (!scene3dViewProject(v, v->sightX + arm[i][0] * inner,
+                            v->sightZ + arm[i][1] * inner, v->sightLift,
+                            &xy[i * 4], &xy[i * 4 + 1]) ||
+        !scene3dViewProject(v, v->sightX + arm[i][0] * outer,
+                            v->sightZ + arm[i][1] * outer, v->sightLift,
+                            &xy[i * 4 + 2], &xy[i * 4 + 3])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]) {
