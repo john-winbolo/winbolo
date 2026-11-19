@@ -395,8 +395,11 @@ int run_height_rule_reaches_client(void) {
     CTRL_SIM_RULES_ALL_FIELDS(HR_FILL)
 #undef HR_FILL
     UT_ASSERT(enc(&evt, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == CTRL_SIM_RULES_MAX_BODY_LEN);
+    /* The tail stops at the last rule that is not classic: height_sight,
+       after these two, is left off. */
+    UT_ASSERT(len == CTRL_SIM_RULES_MAX_BODY_LEN - 1);
     UT_ASSERT(dec(buf, len, &back));
+    UT_ASSERT(back.u.simRules.height_sight == 0);
     UT_ASSERT_MSG(back.u.simRules.height_slope_speed == 10 &&
                       back.u.simRules.height_step_block == 6,
                   "the rules event carried slope %d and step %d",

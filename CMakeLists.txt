@@ -5012,6 +5012,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_lobby.c
     # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
     tests/unit/test_height_shade.c
+    # height_sight: line of sight over the ground.
+    tests/unit/test_height_sight.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6711,6 +6713,11 @@ set(_unit_test_names
     height_shade_light
     height_shade_edges
     height_shade_pixel
+    height_sight_rules
+    height_sight_flat
+    height_sight_ridge
+    height_sight_valley
+    height_sight_plateau
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills

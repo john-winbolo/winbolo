@@ -259,8 +259,9 @@ static const BYTE *overviewFarewellMask(const OverviewMap *om,
     return NULL;
   }
   memset(vis, 1, SIGHT_MASK_BYTES);
-  sightBuildMask(&sim->mp, &sim->pb, r->originX, r->originY, SIGHT_SUB_CENTRE,
-                 SIGHT_SUB_CENTRE, r, vis);
+  sightBuildMaskRules(&sim->mp, &sim->pb, r->originX, r->originY,
+                      SIGHT_SUB_CENTRE, SIGHT_SUB_CENTRE, r, vis,
+                      om->sightRules);
   return vis;
 }
 
@@ -857,7 +858,8 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
    *
    * With sight off nothing is masked at all and no square ever carries the
    * flag, which is the picture the map has always drawn. */
-  hideOn = (in->lineOfSight != lineOfSightOff && om->liveCount > 0);
+  om->sightRules = (BYTE)sightRulesFor(sim, (BYTE)in->lineOfSight);
+  hideOn = (om->sightRules != 0 && om->liveCount > 0);
   om->hiddenActive = hideOn;
 
   /* Build this frame's union before stamping any live region. A blocked line
@@ -878,9 +880,9 @@ void overviewMapUpdate(OverviewMap *om, struct GameSim *sim, BYTE myPlayerNum,
        * refuse for width: the static assertions at the top of this file pin
        * both halves inside SIGHT_MAX_SIDE. */
       memset(vis, 1, sizeof(vis));
-      sightBuildMask(&sim->mp, &sim->pb, om->live[i].originX,
-                     om->live[i].originY, SIGHT_SUB_CENTRE, SIGHT_SUB_CENTRE,
-                     &om->live[i], vis);
+      sightBuildMaskRules(&sim->mp, &sim->pb, om->live[i].originX,
+                          om->live[i].originY, SIGHT_SUB_CENTRE,
+                          SIGHT_SUB_CENTRE, &om->live[i], vis, om->sightRules);
       for (y = r->top; y <= r->bottom; y++) {
         for (x = r->left; x <= r->right; x++, pos++) {
           int square = y * MAP_ARRAY_SIZE + x;

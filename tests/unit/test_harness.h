@@ -3159,6 +3159,12 @@ int run_height_lobby_map_upload(void);
 int run_height_shade_light(void);
 int run_height_shade_edges(void);
 int run_height_shade_pixel(void);
+/* Line of sight over ground height (test_height_sight.c). */
+int run_height_sight_rules(void);
+int run_height_sight_flat(void);
+int run_height_sight_ridge(void);
+int run_height_sight_valley(void);
+int run_height_sight_plateau(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

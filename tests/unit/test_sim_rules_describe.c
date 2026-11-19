@@ -144,13 +144,13 @@ int run_sim_rules_describe_names(void) {
                   (double)classic.turn_road);
 
     /* The last row, which is where a list one short of the struct shows. */
-    UT_ASSERT(SIM_RULE_height_step_block == SIM_RULE_COUNT - 1);
+    UT_ASSERT(SIM_RULE_height_sight == SIM_RULE_COUNT - 1);
     UT_ASSERT_MSG(srdSame(simRulesClassicValue((int)SIM_RULE_COUNT - 1),
-                          (double)classic.height_step_block),
-                  "the last rule reads %.4f and height_step_block "
+                          (double)classic.height_sight),
+                  "the last rule reads %.4f and height_sight "
                   "holds %ld",
                   simRulesClassicValue((int)SIM_RULE_COUNT - 1),
-                  (long)classic.height_step_block);
+                  (long)classic.height_sight);
 
     /* The tags and widths the list carries, on one row of each width. */
     UT_ASSERT_MSG(simRulesRuleValueKind(SIM_RULE_tank_reload_ticks) ==

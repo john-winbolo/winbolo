@@ -270,6 +270,7 @@ void simRulesClassic(SimRules *out) {
      * their own. */
     out->height_slope_speed = 0;
     out->height_step_block  = 0;
+    out->height_sight       = 0;
 
 }
 
@@ -665,7 +666,8 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
        tank at the first unit of climb; the step is in height units and one  \
        byte wide, like the heights it is held against. */                    \
     X(height_slope_speed,        INT,    0,      100)                        \
-    X(height_step_block,         INT,    0,      255)
+    X(height_step_block,         INT,    0,      255)                        \
+    X(height_sight,              INT,    0,      1)
 
 /* The rules a single other rule also caps, as the pairs below hold them.
  * Only a direct field against other_field test is here: where a ceiling is
