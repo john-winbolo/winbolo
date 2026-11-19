@@ -50,8 +50,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uFogColour;   /* rgb */
   float4   uCameraPos;   /* xyz */
   float4   uParams;      /* x fog start, y fog end, z alpha cutoff, w haze */
-  float4   uShadow;      /* x strength (0: no shadows), y one shadow map
-                            texel in uv, z the time in seconds, w the
+  float4   uShadow;      /* x strength (0: no shadows), y how far apart the
+                            shadow map is sampled, in uv, z the time in seconds, w the
                             distance at which a mesh's leaves give way to
                             what stands in for them (0: neither is thinned) */
   float4   uSky;         /* rgb: the sky overhead; w: how many times over its
@@ -203,7 +203,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     float slope = 1.0 - normal.y;
     float bare = smoothstep(0.05, 0.20, slope);
     colour.rgb = lerp(colour.rgb, float3(1.10, 0.92, 0.70) * bright, 0.55 * bare);
-    colour.rgb *= 1.0 - 0.30 * saturate(slope * 2.2);
+    colour.rgb *= 1.0 - 0.14 * saturate(slope * 2.2);
 
     /* Contours: a faint dark line every four height units, set between the
      * whole units so that level ground never lies on one. */
@@ -214,7 +214,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
     colour.rgb *= 1.0 - 0.20 * contour;
 
-    lightNormal = normalize(float3(normal.x * 2.4, normal.y, normal.z * 2.4));
+    lightNormal = normalize(float3(normal.x * 1.7, normal.y, normal.z * 1.7));
   } else if (material > 5.5 && material < 6.5) {
     /* Rock: level beds that wander a little, and darker cracks down it. */
     float2 p = abs(normal.x) > abs(normal.z) ? input.worldPos.zy

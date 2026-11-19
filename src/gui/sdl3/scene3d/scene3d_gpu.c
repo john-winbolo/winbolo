@@ -1413,7 +1413,14 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
-  fu->shadow[1] = 1.0f / (float)gpu->shadowSize;
+  /* How far apart the fragment shader's samples of the map are: as wide on
+   * the ground whatever the radius, so a shadow's edge is as soft when the
+   * radius steps as the camera slides, and never closer than the map's own
+   * pixels. */
+  fu->shadow[1] = 0.13f / (5.6f * radius);
+  if (fu->shadow[1] < 1.0f / (float)gpu->shadowSize) {
+    fu->shadow[1] = 1.0f / (float)gpu->shadowSize;
+  }
 }
 
 /* Which way the middle of the picture looks, and how far along that line the
