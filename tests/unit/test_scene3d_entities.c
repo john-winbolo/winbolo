@@ -1523,6 +1523,67 @@ int run_scene3d_entities_false(void) {
         UT_ASSERT(count == 1 &&
                   fabsf(out[0].pos[0] - (100.0f + 131.0f / 256.0f)) < 0.01f);
         scene3dEntitiesSetEffects(true);
+        /* A fireball from a tank that died on a sixteenth of a square
+         * facing east stays on sixteenths, so its entry alone does not tell
+         * it. From its first step on it is told by the trail one step
+         * behind it and by having moved, and it and its trail are drawn as
+         * listed, at every step of its flight. */
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        ball.wx = 128;
+        ball.wy = 128;
+        ball.next = NULL;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        trail.wy = 128;
+        trail.next = &ball;
+        one = &trail;
+        for (y = 1; y <= 3; y++) {
+            float ballAt = 100.0f + (float)(128 + 48 * y - (y > 2 ? 256 : 0)) /
+                                        256.0f + (y > 2 ? 1.0f : 0.0f);
+            trail.mx = ball.mx;
+            trail.wx = ball.wx;
+            ball.wx = (BYTE)(ball.wx + 48);
+            if (ball.wx < 48) ball.mx++;
+            scene3dEntitiesAdvance(0.05f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+            x = 0;
+            for (i = 0; i < count; i++) {
+                if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[0] -
+                                (ballAt - (x == 0 ? 48.0f / 256.0f : 0.0f))) <
+                          0.01f);
+                x++;
+            }
+            UT_ASSERT(x == 2);
+        }
+        /* With no memory kept, the trail alone tells it. */
+        scene3dEntitiesSetEffects(false);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        UT_ASSERT(count == 2 && fabsf(out[1].pos[2] - 100.5f) < 0.01f);
+        scene3dEntitiesSetEffects(true);
+        /* An explosion in its first frame that stays where it was listed is
+         * no fireball, another a step along the row from it or not. */
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        ball.mx = 100;
+        ball.wx = 128;
+        ball.next = NULL;
+        one = &ball;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        trail.mx = 100;
+        trail.wx = 80;
+        trail.frame = SHELL_EXPLOSION3;
+        trail.next = &ball;
+        one = &trail;
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        for (i = 0; i < count; i++) {
+            if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+            UT_ASSERT(fabsf(out[i].pos[2] - 101.0f) < 0.01f);
+        }
         bang.mx = 100;
         bang.next = NULL;
         tanks.numTanksScreen = 1;

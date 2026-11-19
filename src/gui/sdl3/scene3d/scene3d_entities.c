@@ -231,6 +231,10 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   the fireball's (48 of 256 to a square) and
                                   the sixteenth an explosion is kept to */
 #define FX_FIRE_LIFE     3.0f
+#define FX_FIRE_STEP     48    /* how far a fireball moves at a step, of 256
+                                  to a square */
+#define FX_LISTED        64    /* explosions of the last build remembered by
+                                  where they were listed */
 #define FX_STEP_MAX      0.5f  /* a tank that moved further in one build
                                   lays no mark across the gap */
 #define FX_LOOK_EVERY    0.4f  /* seconds between looks at the whole map */
@@ -335,6 +339,11 @@ struct Scene3dEntityState {
     uint8_t frame;
   } shell[FX_SHELLS];
   int      shellCount;
+  /* Where the last build's explosions were listed, 256 to a square. */
+  struct {
+    uint16_t x, z;
+  } listed[FX_LISTED];
+  int      listedCount;
   uint32_t quality;
   float    dt;
   float    clock;
@@ -523,6 +532,7 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
      kept too, so the rest of its trail is still placed as its trail. */
   for (i = 0; i < FX_BANGS; i++) es->bang[i].fresh = false;
   es->shellCount = 0;
+  es->listedCount = 0;
   es->started = false;
 }
 
@@ -538,8 +548,19 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
  * its position: every other explosion is kept by the game pixel, a sixteenth
  * of a square, so its two sub-square numbers are multiples of 16. An entry
  * with either one not a multiple of 16 is therefore a fireball for certain.
- * A fireball that happens to lie on a sixteenth both ways, one build in 256
- * while it flies, cannot be told from the entry.
+ *
+ * That test alone misses a fireball whose every place is on a sixteenth both
+ * ways, which is not rare: a step is 48 of 256 along the heading, so a tank
+ * that dies on a sixteenth facing a compass point, as one does on the middle
+ * of the square it started on, throws a fireball that stays on sixteenths for
+ * its whole flight. Such a one is told by two things together
+ * (fxIsAlignedFireball): it is in an explosion's first frame with another
+ * explosion listed exactly one step from it along a row or a column, which is
+ * its trail, and the last build listed nothing where it is, since a fireball
+ * moves and an explosion in its first frame stays for several builds. What
+ * neither test can tell is a fireball on a sixteenth before it has made its
+ * first step, for that one step; and a shell that lands exactly a step along
+ * a row or column from an explosion still listed is taken for one.
  *
  * The trail a fireball leaves (tkExplosionUpdate) is ordinary explosions,
  * each made at the fireball's middle a step before where it is listed next,
@@ -550,6 +571,37 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
  * lands that close to a flying fireball is drawn half a square out. */
 static bool fxIsFireballEntry(uint8_t wx, uint8_t wy) {
   return (wx & 15) != 0 || (wy & 15) != 0;
+}
+
+static bool fxIsExplosionFrame(uint8_t frame) {
+  return frame >= SHELL_EXPLOSION8 && frame <= SHELL_EXPLOSION1;
+}
+
+/* Whether an entry that lies on a sixteenth both ways is a fireball all the
+ * same: see above. remembered is false for a build that keeps no memory,
+ * which goes by the trail alone. */
+static bool fxIsAlignedFireball(const Scene3dEntityState *es,
+                                screenBullets list,
+                                const struct screenBulletsObj *q,
+                                bool remembered) {
+  int x = (int)q->mx * 256 + (int)q->wx, z = (int)q->my * 256 + (int)q->wy;
+  bool trail = false;
+  screenBullets o;
+  int i;
+
+  if (q->frame != SHELL_EXPLOSION1) return false;
+  for (o = list; o != NULL && !trail; o = o->next) {
+    int dx, dz;
+    if (o == q || !fxIsExplosionFrame(o->frame)) continue;
+    dx = abs((int)o->mx * 256 + (int)o->wx - x);
+    dz = abs((int)o->my * 256 + (int)o->wy - z);
+    trail = (dx == FX_FIRE_STEP && dz == 0) || (dx == 0 && dz == FX_FIRE_STEP);
+  }
+  if (!trail) return false;
+  for (i = 0; remembered && i < es->listedCount; i++) {
+    if ((int)es->listed[i].x == x && (int)es->listed[i].z == z) return false;
+  }
+  return true;
 }
 
 /* A fireball is listed at (x, z): remembered as a place it has been. */
@@ -1717,8 +1769,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     /* The fireballs first, wherever they come in the list, so that a trail
        listed before its fireball is known for one. */
     for (q = *bullets; effects && q != NULL; q = q->next) {
-      if (q->frame >= SHELL_EXPLOSION8 && q->frame <= SHELL_EXPLOSION1 &&
-          !offMap(q->mx, q->my) && fxIsFireballEntry(q->wx, q->wy)) {
+      if (fxIsExplosionFrame(q->frame) && !offMap(q->mx, q->my) &&
+          (fxIsFireballEntry(q->wx, q->wy) ||
+           fxIsAlignedFireball(es, *bullets, q, true))) {
         fxFireAt(es, (float)q->mx + (float)q->wx / WORLD_PER_SQUARE,
                  (float)q->my + (float)q->wy / WORLD_PER_SQUARE);
       }
@@ -1786,7 +1839,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
            square round it. A tank's fireball and the trail it leaves are
            listed at their middle, in the same frames. */
         if (!fxIsFireballEntry(q->wx, q->wy) &&
-            !(effects && fxIsFireball(es, x, z))) {
+            !(effects ? fxIsFireball(es, x, z)
+                      : fxIsAlignedFireball(es, *bullets, q, false))) {
           x += 0.5f;
           z += 0.5f;
         }
@@ -1816,6 +1870,19 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (effects) {
     memcpy(es->shell, shell, sizeof(es->shell[0]) * (size_t)shells);
     es->shellCount = shells;
+    es->listedCount = 0;
+    if (bullets != NULL) {
+      screenBullets q;
+      for (q = *bullets; q != NULL && es->listedCount < FX_LISTED;
+           q = q->next) {
+        if (!fxIsExplosionFrame(q->frame)) continue;
+        es->listed[es->listedCount].x =
+            (uint16_t)((unsigned)q->mx * 256u + (unsigned)q->wx);
+        es->listed[es->listedCount].z =
+            (uint16_t)((unsigned)q->my * 256u + (unsigned)q->wy);
+        es->listedCount++;
+      }
+    }
     es->started = true;
   }
   if (!effects) return count;
