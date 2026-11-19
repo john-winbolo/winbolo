@@ -147,6 +147,21 @@ float4 main(FragmentInput input) : SV_Target0 {
     fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
     colour.rgb *= 0.90 + 0.13 * broad + 0.09 * fine;
 
+    /* Close to, grass shows tufts: a few darker and paler flecks to a
+     * square, gone before they would be smaller than a pixel. */
+    float closeBy = saturate(1.0 - pixel * 45.0);
+    if (closeBy > 0.0 && colour.g > colour.r * 1.15 &&
+        colour.g > colour.b * 1.25) {
+      float2 grid = input.worldPos.xz * 7.0;
+      float2 cell = floor(grid);
+      float pick = hash21(cell);
+      float2 at = float2(hash21(cell + 17.0), hash21(cell + 43.0)) * 0.6 + 0.2;
+      float2 from = (frac(grid) - at) * float2(1.0, 1.8);
+      float tuft = 1.0 - smoothstep(0.06, 0.17, length(from));
+      float tone = pick > 0.65 ? 1.17 : 0.82;
+      colour.rgb *= lerp(1.0, tone, tuft * closeBy * step(0.30, pick));
+    }
+
     /* Height: level ground at 0 keeps its colour, higher ground dries out
      * to a pale olive and then goes to grey stone. The tints keep the
      * colour's own brightness so remembered ground stays dim. */
