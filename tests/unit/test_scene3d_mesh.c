@@ -1,0 +1,300 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The 3D view's mesh helpers and its models
+ * (scene3d_mesh.c, scene3d_models.c).
+ *
+ * A solid wound the wrong way round is invisible from
+ * outside once the drawer culls back faces, so the cases
+ * here are about winding: each solid's triangles must
+ * enclose its volume with a positive sign, and every
+ * triangle's stored normal must agree with the way its
+ * corners turn.
+ *********************************************************/
+
+#include <math.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "scene3d/scene3d_mesh.h"
+#include "scene3d/scene3d_models.h"
+
+static const uint8_t kRed[4] = { 200, 40, 40, 255 };
+
+/* 0 when every triangle with any area has its stored normal on the side its
+ * corners turn towards; otherwise the 1-based number of the first that does
+ * not. */
+static int firstBadNormal(const Scene3dMesh *m) {
+    uint32_t i;
+    for (i = 0; i + 2 < m->indexCount; i += 3) {
+        const Scene3dVertex *a = &m->verts[m->indices[i]];
+        const Scene3dVertex *b = &m->verts[m->indices[i + 1]];
+        const Scene3dVertex *c = &m->verts[m->indices[i + 2]];
+        float e1[3], e2[3], n[3], len;
+        int k;
+        for (k = 0; k < 3; k++) {
+            e1[k] = b->pos[k] - a->pos[k];
+            e2[k] = c->pos[k] - a->pos[k];
+        }
+        n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+        n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+        n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len < 1e-9f) continue;
+        if ((n[0] * a->normal[0] + n[1] * a->normal[1] + n[2] * a->normal[2]) /
+                len < 0.5f) {
+            return (int)(i / 3) + 1;
+        }
+    }
+    return 0;
+}
+
+int run_scene3d_mesh_primitives(void) {
+    Scene3dMesh m, copy;
+    float lo[3] = { 1.0f, 2.0f, 3.0f }, hi[3] = { 3.0f, 5.0f, 7.0f };
+    /* A 2 x 3 rectangle, counter-clockwise. */
+    static const float rect[4][2] = {
+        { 0.0f, 0.0f }, { 2.0f, 0.0f }, { 2.0f, 3.0f }, { 0.0f, 3.0f }
+    };
+    float blo[3], bhi[3];
+    int axis;
+    uint32_t i;
+
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&copy);
+
+    /* A box: six faces, the volume of its sides, and each face's normal
+     * pointing out of the box along one axis. */
+    UT_ASSERT(scene3dMeshAddBox(&m, lo, hi, kRed, SCENE3D_FACE_ALL));
+    UT_ASSERT(m.vertCount == 24 && m.indexCount == 36);
+    UT_ASSERT(fabsf(scene3dMeshSignedVolume(&m) - 24.0f) < 1e-3f);
+    UT_ASSERT(firstBadNormal(&m) == 0);
+    for (i = 0; i < m.vertCount; i++) {
+        const Scene3dVertex *v = &m.verts[i];
+        float mid[3] = { 2.0f, 3.5f, 5.0f };
+        float out = (v->pos[0] - mid[0]) * v->normal[0] +
+                    (v->pos[1] - mid[1]) * v->normal[1] +
+                    (v->pos[2] - mid[2]) * v->normal[2];
+        UT_ASSERT_MSG(out > 0.9f, "vertex %u faces inward", (unsigned)i);
+        UT_ASSERT(v->uv[0] == SCENE3D_UV_NONE && v->uv[1] == SCENE3D_UV_NONE);
+        UT_ASSERT(memcmp(v->rgba, kRed, 4) == 0);
+    }
+    UT_ASSERT(scene3dMeshBounds(&m, blo, bhi));
+    UT_ASSERT(blo[0] == 1.0f && blo[1] == 2.0f && blo[2] == 3.0f);
+    UT_ASSERT(bhi[0] == 3.0f && bhi[1] == 5.0f && bhi[2] == 7.0f);
+
+    /* Only the faces asked for. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dMeshAddBox(&m, lo, hi, kRed,
+                                SCENE3D_FACE_NORTH | SCENE3D_FACE_UP));
+    UT_ASSERT(m.vertCount == 8 && m.indexCount == 12);
+    UT_ASSERT(m.verts[0].normal[1] > 0.99f);  /* up is added first */
+    UT_ASSERT(m.verts[4].normal[2] < -0.99f); /* north is -Z */
+
+    /* A prism along each axis encloses outline area times length. */
+    for (axis = SCENE3D_AXIS_X; axis <= SCENE3D_AXIS_Z; axis++) {
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dMeshAddPrism(&m, rect, 4, axis, -1.0f, 4.0f, kRed,
+                                      SCENE3D_CAP_BOTH));
+        UT_ASSERT(m.vertCount == 16 + 12 && m.indexCount == 24 + 12);
+        UT_ASSERT_MSG(fabsf(scene3dMeshSignedVolume(&m) - 30.0f) < 1e-3f,
+                      "axis %d volume %f", axis,
+                      (double)scene3dMeshSignedVolume(&m));
+        UT_ASSERT(firstBadNormal(&m) == 0);
+        UT_ASSERT(scene3dMeshBounds(&m, blo, bhi));
+        UT_ASSERT(blo[axis] == -1.0f && bhi[axis] == 4.0f);
+    }
+    scene3dMeshClear(&m);
+    UT_ASSERT(!scene3dMeshAddPrism(&m, rect, 2, SCENE3D_AXIS_Y, 0.0f, 1.0f,
+                                   kRed, SCENE3D_CAP_BOTH));
+    UT_ASSERT(m.vertCount == 0);
+
+    /* A four-sided frustum is a square pyramid's stump: h/3 (A + a +
+     * sqrt(Aa)) with side r * sqrt(2). A cone has no top face at all. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dMeshAddFrustum(&m, 5.0f, 6.0f, 1.0f, 4.0f, 2.0f, 1.0f, 4,
+                                    0.3f, kRed, SCENE3D_CAP_BOTH));
+    UT_ASSERT(fabsf(scene3dMeshSignedVolume(&m) - 14.0f) < 1e-3f);
+    UT_ASSERT(firstBadNormal(&m) == 0);
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dMeshAddFrustum(&m, 0.0f, 0.0f, 0.0f, 3.0f, 1.0f, 0.0f, 4,
+                                    0.0f, kRed, SCENE3D_CAP_BOTH));
+    UT_ASSERT(m.vertCount == 4 * 3 + 4 * 3);
+    UT_ASSERT(fabsf(scene3dMeshSignedVolume(&m) - 2.0f) < 1e-3f);
+    UT_ASSERT(firstBadNormal(&m) == 0);
+    /* Point down. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dMeshAddFrustum(&m, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 1.0f, 4,
+                                    0.0f, kRed, SCENE3D_CAP_BOTH));
+    UT_ASSERT(fabsf(scene3dMeshSignedVolume(&m) - 2.0f) < 1e-3f);
+    UT_ASSERT(firstBadNormal(&m) == 0);
+
+    /* A quad's uv corners go round with its positions. */
+    {
+        float p0[3] = { 0, 0, 0 }, p1[3] = { 0, 0, 1 }, p2[3] = { 1, 0, 1 },
+              p3[3] = { 1, 0, 0 };
+        Scene3dUvRect uv = { 0.25f, 0.5f, 0.375f, 0.625f };
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dMeshAddQuad(&m, p0, p1, p2, p3, &uv, NULL));
+        UT_ASSERT(m.verts[0].normal[1] > 0.99f);
+        UT_ASSERT(m.verts[0].uv[0] == 0.25f && m.verts[0].uv[1] == 0.5f);
+        UT_ASSERT(m.verts[1].uv[0] == 0.25f && m.verts[1].uv[1] == 0.625f);
+        UT_ASSERT(m.verts[2].uv[0] == 0.375f && m.verts[2].uv[1] == 0.625f);
+        UT_ASSERT(m.verts[3].uv[0] == 0.375f && m.verts[3].uv[1] == 0.5f);
+        UT_ASSERT(m.verts[0].rgba[0] == 255 && m.verts[0].rgba[3] == 255);
+    }
+
+    /* Appending at a heading of a quarter turn takes north to east, keeps
+     * the solid the right way out, scales its volume and tints it. */
+    {
+        float nlo[3] = { -0.1f, 0.0f, -1.0f }, nhi[3] = { 0.1f, 0.2f, 0.0f };
+        static const uint8_t half[4] = { 128, 128, 128, 255 };
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dMeshAddBox(&m, nlo, nhi, kRed, SCENE3D_FACE_ALL));
+        UT_ASSERT(scene3dMeshAppendAt(&copy, &m, 10.0f, 1.0f, 20.0f,
+                                      3.14159265f * 0.5f, 2.0f, half));
+        UT_ASSERT(copy.vertCount == 24 && copy.indexCount == 36);
+        UT_ASSERT(scene3dMeshBounds(&copy, blo, bhi));
+        UT_ASSERT(fabsf(blo[0] - 10.0f) < 1e-4f && fabsf(bhi[0] - 12.0f) < 1e-4f);
+        UT_ASSERT(fabsf(blo[2] - 19.8f) < 1e-4f && fabsf(bhi[2] - 20.2f) < 1e-4f);
+        UT_ASSERT(fabsf(blo[1] - 1.0f) < 1e-4f && fabsf(bhi[1] - 1.4f) < 1e-4f);
+        UT_ASSERT(firstBadNormal(&copy) == 0);
+        UT_ASSERT(copy.verts[0].rgba[0] == 100 && copy.verts[0].rgba[1] == 20);
+        /* A second append goes after the first with its indices moved on. */
+        UT_ASSERT(scene3dMeshAppend(&copy, &m, NULL, NULL));
+        UT_ASSERT(copy.vertCount == 48 && copy.indices[36] == 24);
+        UT_ASSERT(firstBadNormal(&copy) == 0);
+    }
+
+    /* Light from straight above leaves a roof alone and takes a floor down
+     * to the ambient share. */
+    {
+        float up[3] = { 0.0f, 3.0f, 0.0f };
+        static const uint8_t white[4] = { 200, 200, 200, 255 };
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dMeshAddBox(&m, lo, hi, white,
+                                    SCENE3D_FACE_UP | SCENE3D_FACE_DOWN));
+        scene3dMeshBakeLight(&m, up, 0.25f);
+        UT_ASSERT(m.verts[0].rgba[0] == 200);
+        UT_ASSERT(m.verts[4].rgba[0] == 50);
+        UT_ASSERT(m.verts[4].rgba[3] == 255);
+    }
+
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&copy);
+    UT_ASSERT(m.verts == NULL && m.vertCap == 0);
+    return 0;
+}
+
+int run_scene3d_models(void) {
+    static const uint8_t team[4] = { 40, 90, 200, 255 };
+    Scene3dMesh m;
+    float lo[3], hi[3];
+    int kind, param;
+
+    scene3dMeshInit(&m);
+
+    /* Every model, at every argument that changes its shape: something is
+     * built, it is the right way out, and it fits the square it stands on
+     * (the tall tree and the parachute are the two that rise above a
+     * wall). */
+    for (kind = 0; kind < SCENE3D_MODEL_COUNT; kind++) {
+        int params = kind == SCENE3D_MODEL_PILL ? SCENE3D_PILL_DAMAGE_MAX + 1
+                     : kind == SCENE3D_MODEL_TREE ? SCENE3D_TREE_VARIANTS
+                     : kind == SCENE3D_MODEL_EXPLOSION ? SCENE3D_EXPLOSION_STAGES
+                     : 1;
+        for (param = 0; param < params; param++) {
+            int bad;
+            scene3dMeshClear(&m);
+            UT_ASSERT_MSG(scene3dModelBuild(&m, (Scene3dModelKind)kind, param,
+                                            team),
+                          "kind %d param %d", kind, param);
+            UT_ASSERT_MSG(m.vertCount > 0 && m.indexCount % 3 == 0,
+                          "kind %d param %d", kind, param);
+            bad = firstBadNormal(&m);
+            UT_ASSERT_MSG(bad == 0, "kind %d param %d triangle %d", kind,
+                          param, bad);
+            UT_ASSERT_MSG(scene3dMeshSignedVolume(&m) > 0.0f,
+                          "kind %d param %d volume %f", kind, param,
+                          (double)scene3dMeshSignedVolume(&m));
+            UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+            UT_ASSERT_MSG(lo[0] >= -0.56f && hi[0] <= 0.56f &&
+                          lo[2] >= -0.56f && hi[2] <= 0.56f && hi[1] <= 1.05f,
+                          "kind %d param %d is too big", kind, param);
+            if (kind != SCENE3D_MODEL_SHELL && kind != SCENE3D_MODEL_EXPLOSION &&
+                kind != SCENE3D_MODEL_BOAT && kind != SCENE3D_MODEL_TANK_BOAT) {
+                UT_ASSERT_MSG(fabsf(lo[1]) < 1e-5f, "kind %d stands at %f",
+                              kind, (double)lo[1]);
+            }
+        }
+    }
+    UT_ASSERT(!scene3dModelBuild(&m, SCENE3D_MODEL_COUNT, 0, team));
+
+    /* The tank: its hull is SCENE3D_TANK_LENGTH long, and the barrel is the
+     * only thing in front of the hull, so it reaches further north than
+     * south. NULL takes the default colour. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dModelTank(&m, NULL));
+    UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+    UT_ASSERT(fabsf(hi[2] - SCENE3D_TANK_LENGTH * 0.5f) < 1e-5f);
+    UT_ASSERT(lo[2] < -SCENE3D_TANK_LENGTH * 0.5f - 0.05f);
+    UT_ASSERT(fabsf(hi[0] - SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
+    UT_ASSERT(fabsf(lo[0] + SCENE3D_TANK_WIDTH * 0.5f) < 1e-5f);
+    UT_ASSERT(fabsf(hi[1] - SCENE3D_TANK_HEIGHT) < 1e-5f);
+
+    /* A builder is a small thing; the parachute puts a canopy over it. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dModelBuilder(&m, team, false));
+    UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+    UT_ASSERT(hi[1] < 0.35f);
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dModelBuilder(&m, team, true));
+    UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+    UT_ASSERT(hi[1] > 0.6f);
+
+    /* Damage lowers a pillbox and never raises it. */
+    {
+        float last = 10.0f, lastVolume = 10.0f;
+        for (param = 0; param <= SCENE3D_PILL_DAMAGE_MAX; param++) {
+            float volume;
+            scene3dMeshClear(&m);
+            UT_ASSERT(scene3dModelPill(&m, team, param));
+            UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+            volume = scene3dMeshSignedVolume(&m);
+            UT_ASSERT_MSG(hi[1] <= last + 1e-6f && volume < lastVolume,
+                          "damage %d", param);
+            last = hi[1];
+            lastVolume = volume;
+        }
+        UT_ASSERT(last < SCENE3D_PILL_HEIGHT * 0.75f);
+    }
+
+    /* Builders append: a second model leaves the first in place. */
+    {
+        uint32_t first;
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelMine(&m));
+        first = m.vertCount;
+        UT_ASSERT(scene3dModelShell(&m));
+        UT_ASSERT(m.vertCount > first);
+        UT_ASSERT(m.indices[m.indexCount - 1] >= first);
+    }
+
+    scene3dMeshFree(&m);
+    return 0;
+}

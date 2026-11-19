@@ -1,0 +1,147 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Ground
+ *Filename:      scene3d_ground.h
+ *Purpose:
+ *  Turns the map memory into triangle meshes, one for each
+ *  16x16-square chunk of the 256x256 map. Vertices are in
+ *  world space, so a chunk is drawn with no model matrix.
+ *
+ *  Heights. Every builder takes `heights`, one byte for each
+ *  square at heights[my * 256 + mx], or NULL for a flat map.
+ *  One height unit is SCENE3D_HEIGHT_STEP of a square. A
+ *  square's corner is the average of the squares round that
+ *  corner that are within SCENE3D_CLIFF_STEP units of the
+ *  square itself, so a gentle change is a slope and a bigger
+ *  one leaves the two squares at different levels with a
+ *  vertical face between them.
+ *
+ *  Remembered ground. A square that is not live, or is
+ *  hidden, has its vertex colours multiplied by
+ *  SCENE3D_REMEMBERED_RGB, so the drawer dims it by doing
+ *  nothing at all.
+ *********************************************************/
+
+#ifndef SCENE3D_GROUND_H
+#define SCENE3D_GROUND_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "overview_types.h"
+#include "scene3d_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SCENE3D_CHUNK_SQUARES  16  /* squares along a chunk's side */
+#define SCENE3D_CHUNKS_ACROSS  16  /* chunks along the map's side */
+#define SCENE3D_CHUNK_COUNT    (SCENE3D_CHUNKS_ACROSS * SCENE3D_CHUNKS_ACROSS)
+/* A chunk's place in a dirty list or a table of built meshes. */
+#define SCENE3D_CHUNK_INDEX(chunkX, chunkY) \
+  ((chunkY) * SCENE3D_CHUNKS_ACROSS + (chunkX))
+
+#define SCENE3D_HEIGHT_STEP      0.25f    /* world units to one height unit */
+#define SCENE3D_CLIFF_STEP       2        /* a bigger difference is a cliff */
+#define SCENE3D_RIVER_LEVEL      (-0.10f) /* river and boat squares */
+#define SCENE3D_SEA_LEVEL        (-0.16f) /* deep sea squares */
+#define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's roof */
+
+/* What multiplies the colour of a remembered square, out of 255. Slightly
+ * blue so that remembered ground looks hazy and not just dark. */
+#define SCENE3D_REMEMBERED_R 128
+#define SCENE3D_REMEMBERED_G 138
+#define SCENE3D_REMEMBERED_B 158
+
+/* What a tilenum index is built as. */
+typedef enum Scene3dGroundKind {
+  SCENE3D_GROUND_UNSEEN = 0, /* no geometry */
+  SCENE3D_GROUND_GRASS,      /* flat quad; also any index not listed below */
+  SCENE3D_GROUND_SWAMP,      /* flat quad */
+  SCENE3D_GROUND_ROAD,       /* flat quad */
+  SCENE3D_GROUND_BRIDGE,     /* road over water: flat quad at ground level */
+  SCENE3D_GROUND_CRATER,     /* dished patch */
+  SCENE3D_GROUND_RUBBLE,     /* low uneven mound */
+  SCENE3D_GROUND_FOREST,     /* flat quad and two to four trees */
+  SCENE3D_GROUND_RIVER,      /* flat quad at SCENE3D_RIVER_LEVEL */
+  SCENE3D_GROUND_DEEP_SEA,   /* flat quad at SCENE3D_SEA_LEVEL */
+  SCENE3D_GROUND_BOAT,       /* river quad and a moored boat */
+  SCENE3D_GROUND_BUILDING,   /* box SCENE3D_WALL_HEIGHT tall, tile on roof */
+  SCENE3D_GROUND_HALF_BUILDING, /* lower box with broken stumps */
+  SCENE3D_GROUND_PILL,       /* grass quad and a pillbox */
+  SCENE3D_GROUND_BASE        /* the base tile as a quad and a base */
+} Scene3dGroundKind;
+
+Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile);
+
+/* For a pillbox tile, its armour 0..15 and whether it is friendly. False for
+ * any other tile. */
+bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly);
+
+/* Whether a square with these OVERVIEW_F_* flags is drawn dimmed: not live,
+ * or hidden. */
+bool scene3dGroundIsRemembered(uint8_t flags);
+
+/* Clears `out` and builds chunk (chunkX, chunkY), each 0..15, which covers
+ * squares chunkX * 16 .. chunkX * 16 + 15 and likewise down. atlas may be
+ * NULL, and so may any rect in it be all zero: those squares are drawn in a
+ * flat colour. False only when memory ran out; `out` is then incomplete. */
+bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
+                             const Scene3dAtlas *atlas, const uint8_t *heights,
+                             int chunkX, int chunkY);
+
+/* Marks, in a SCENE3D_CHUNK_COUNT array, every chunk whose mesh depends on
+ * square (mx, my): its own, and the neighbours when it is on a chunk edge,
+ * since side faces and corner heights read the squares next door. */
+void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
+                             int my);
+
+/* What the meshes were last built from, so that changes can be found. */
+typedef struct Scene3dGroundSeen {
+  uint8_t tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  uint8_t look[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+} Scene3dGroundSeen;
+
+/* Forgets everything, so the next sync marks every chunk that has ground. */
+void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
+
+/* Compares the map memory with what was seen last, marks the chunks that
+ * need rebuilding (entries already set stay set) and remembers the new
+ * state. A square counts as changed when its tile, its mine or whether it is
+ * dimmed changed. Returns how many squares changed. Worth calling only when
+ * om->generation has moved. */
+int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
+                      uint8_t dirty[SCENE3D_CHUNK_COUNT]);
+
+/* The ground's four corner heights for one square, in world units, in the
+ * order north west, south west, south east, north east. All zero for NULL
+ * heights. The water levels are not included. */
+void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
+                                float corners[4]);
+
+/* The ground height under world point (x, z). Zero for NULL heights or a
+ * point off the map. */
+float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCENE3D_GROUND_H */

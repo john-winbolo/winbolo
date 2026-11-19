@@ -5087,6 +5087,25 @@ int ut_status_tank_last_alliance(void);
 const char *ut_messages_last_top(void);
 const char *ut_messages_last_bottom(void);
 
+/* The 3D view's renderer-free half (test_scene3d_mesh.c, _ground.c,
+ * _camera.c, _entities.c): solids wound the right way out, the ground mesh a
+ * hand-made map memory builds, the camera rig and its picking, and where the
+ * entity lists put things. */
+int run_scene3d_mesh_primitives(void);
+int run_scene3d_models(void);
+int run_scene3d_ground_tiles(void);
+int run_scene3d_ground_counts(void);
+int run_scene3d_ground_winding(void);
+int run_scene3d_ground_remembered(void);
+int run_scene3d_ground_dirty(void);
+int run_scene3d_ground_heights(void);
+int run_scene3d_camera_matrices(void);
+int run_scene3d_camera_project(void);
+int run_scene3d_camera_pick(void);
+int run_scene3d_camera_rig(void);
+int run_scene3d_entities_heading(void);
+int run_scene3d_entities_lists(void);
+
 #ifdef __cplusplus
 }
 #endif
