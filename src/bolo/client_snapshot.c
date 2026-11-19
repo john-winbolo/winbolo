@@ -1378,6 +1378,13 @@ void clientApplySnapshot(ClientSim *csPtr,
                                    : CLIENT_ERR_POS_CLAMP;
               tankGetWorld(&MY_TANK(csPtr), &postX, &postY);
               postAngle = tankGetAngle(&MY_TANK(csPtr));
+              if (postX != predX || postY != predY) {
+                csPtr->predCorrCount++;
+                csPtr->predCorrPredX = predX;
+                csPtr->predCorrPredY = predY;
+                csPtr->predCorrPostX = postX;
+                csPtr->predCorrPostY = postY;
+              }
               clientErrSmoothAccumulate(&csPtr->errX, &csPtr->errY,
                                         &csPtr->errAngle,
                                         (float)predX - (float)postX,

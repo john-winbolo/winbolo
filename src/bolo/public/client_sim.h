@@ -1951,6 +1951,8 @@ bool           clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out,
  * either is the rule off, and what a NULL sim answers. */
 int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
 int            clientSimGetHeightStepBlock(const ClientSim *cs);
+/* Whether the height_sight rule is on in this client's game. */
+bool           clientSimGetHeightSight(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);
