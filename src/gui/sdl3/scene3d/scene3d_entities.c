@@ -86,11 +86,13 @@ static Scene3dPlacement *nextSlot(Scene3dPlacement *out, int maxOut, int count,
 }
 
 static Scene3dGroundKind kindAt(const OverviewMap *om, float x, float z) {
-  int mx = (int)floorf(x), my = (int)floorf(z);
-  if (om == NULL || mx < 0 || mx >= MAP_ARRAY_SIZE || my < 0 ||
-      my >= MAP_ARRAY_SIZE) {
+  int mx, my;
+  if (om == NULL || !(x >= 0.0f && x < (float)MAP_ARRAY_SIZE && z >= 0.0f &&
+                      z < (float)MAP_ARRAY_SIZE)) {
     return SCENE3D_GROUND_UNSEEN;
   }
+  mx = (int)x;
+  my = (int)z;
   return scene3dGroundKindOfTile(om->tile[mx][my]);
 }
 
