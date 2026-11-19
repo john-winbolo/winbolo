@@ -13002,12 +13002,32 @@ static bool s_debugShotsGameGone = false;
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
 #if defined(WINBOLO_SCENE3D)
     struct Step { const char *name; bool view3d; float slide; };
-    static const Step steps[] = {
+    static const Step stepsClassicFirst[] = {
         { "classic", false, 0.0f },
         { "3d-000",  true,  0.0f },
         { "3d-050",  true,  0.5f },
         { "3d-100",  true,  1.0f },
     };
+    /* WINBOLO_DEBUG_SHOTS_CLASSIC_LAST=1 takes the classic picture straight
+       after the 3D one from above, the two that are compared square for
+       square, and WINBOLO_DEBUG_SHOTS_GAP is the wait before each picture
+       after the first in milliseconds, 1500 when unset. */
+    static const Step stepsClassicLast[] = {
+        { "3d-000",  true,  0.0f },
+        { "3d-050",  true,  0.5f },
+        { "3d-100",  true,  1.0f },
+        { "classic", false, 0.0f },
+    };
+    static const Step *steps = nullptr;
+    static Uint64 gapMs = 1500;
+    const int stepCount = 4;
+    if (steps == nullptr) {
+        const char *last = SDL_getenv("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
+        const char *gap  = SDL_getenv("WINBOLO_DEBUG_SHOTS_GAP");
+        steps = (last != nullptr && SDL_strcmp(last, "1") == 0) ? stepsClassicLast
+                                                                 : stepsClassicFirst;
+        if (gap != nullptr && SDL_atoi(gap) > 0) gapMs = (Uint64)SDL_atoi(gap);
+    }
     static int    step     = -2;   /* -2 not looked yet, -1 off or finished */
     static Uint64 nextAt   = 0;
     static int    framesIn = 0;
@@ -13125,7 +13145,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
     sdl3DrawDebugDumpTo(path);
     step++;
-    if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
+    if (step >= stepCount) {
         step = -1;
         /* The setting goes back to what it was, so the run leaves the
            player's file as it found it. */
@@ -13151,7 +13171,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             }
         }
     }
-    nextAt   = now + 1500;
+    nextAt   = now + gapMs;
     framesIn = 0;
 #else
     (void)cs;
