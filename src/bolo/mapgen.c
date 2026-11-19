@@ -4562,9 +4562,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                 if (coast[x][y] == 0) continue;
                 for (int n = 0; n < 8; n++) {
                     int nx = x + kDx[n], ny = y + kDy[n];
-                    uint16_t near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                    uint16_t beside = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
                                         ? 0 : coast[nx][ny];
-                    if (near + 1 < coast[x][y]) coast[x][y] = (uint16_t)(near + 1);
+                    if (beside + 1 < coast[x][y]) coast[x][y] = (uint16_t)(beside + 1);
                 }
             }
         }
@@ -4672,9 +4672,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                     if (coast[x][y] == 0) continue;
                     for (int n = 0; n < 8; n++) {
                         int nx = x + kDx[n], ny = y + kDy[n];
-                        int near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                        int beside = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
                                        ? 0 : raw[nx][ny];
-                        if (near < lowest) lowest = near;
+                        if (beside < lowest) lowest = beside;
                     }
                     if (raw[x][y] > lowest + limit[x][y]) {
                         raw[x][y] = (int16_t)(lowest + limit[x][y]);
