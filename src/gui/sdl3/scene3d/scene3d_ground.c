@@ -3127,13 +3127,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       Scene3dVertex *vert = &out->verts[v];
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
-      float len = sqrtf(vert->normal[0] * vert->normal[0] +
-                        vert->normal[1] * vert->normal[1] +
-                        vert->normal[2] * vert->normal[2]);
-      float to = len > 1e-6f ? SCENE3D_LEAF_ANCHOR(dx, dz) / len : 0.0f;
-      vert->normal[0] *= to;
-      vert->normal[1] *= to;
-      vert->normal[2] *= to;
+      vert->uv[1] += SCENE3D_LEAF_ANCHOR(dx, dz);
     }
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */

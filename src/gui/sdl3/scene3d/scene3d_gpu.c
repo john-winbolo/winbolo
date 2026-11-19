@@ -936,7 +936,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       kind = KIND_LEVEL;
     } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
                (v0->uv[1] == SCENE3D_MATERIAL_TUFT ||
-                (standIns && v0->uv[1] == SCENE3D_MATERIAL_LEAVES))) {
+                (standIns && SCENE3D_VERTEX_MATERIAL(v0->uv[1]) ==
+                                SCENE3D_MATERIAL_LEAVES))) {
       int cx = cellW > 1e-6f ? (int)((v0->pos[0] - lo[0]) / cellW) : 0;
       int cz = cellD > 1e-6f ? (int)((v0->pos[2] - lo[2]) / cellD) : 0;
       if (cx < 0) cx = 0;

@@ -69,9 +69,17 @@ VertexOutput main(VertexInput input) {
    * material. */
   float material = -1.0;
   float carried = 0.0;
+  /* Leaves may have where their tree's trunk is added to v
+   * (SCENE3D_LEAF_ANCHOR): 32 times a whole number, read back here by a
+   * division by a power of two, which is exact on any hardware. */
+  float anchor = 0.0;
+  float2 uv = input.uv;
   if (input.uv.x < -1.5) {
-    material = floor(input.uv.y + 0.5);
+    float named = floor(input.uv.y + 0.5);
+    anchor = floor(named / 32.0);
+    material = named - anchor * 32.0;
     carried = -2.0 - input.uv.x;
+    uv.y = material;
   }
   output.extra = float2(0.0, 0.0);
 
@@ -111,20 +119,18 @@ VertexOutput main(VertexInput input) {
       /* A whole tree shrinks towards the middle of its crown over the last
        * part of the way to uEye.w, where it is no longer drawn, so that it
        * goes into the crown that stands in for it and nothing changes at
-       * once. Where its trunk is comes in the length of its normal
-       * (SCENE3D_LEAF_ANCHOR): two whole numbers under 128, small enough to
-       * come through a square root exactly. */
-      float packed = floor((length(input.normal) - 1.0) * 16384.0 + 0.5);
-      float east = floor(packed / 128.0);
-      float south = packed - east * 128.0;
+       * once. Where its trunk is comes beside its material: two whole
+       * numbers under 128. */
+      float east = floor(anchor / 128.0);
+      float south = anchor - east * 128.0;
       if (east > 0.5) {
         float up = 0.08 + 0.72 * pow(carried, 0.6667);
-        float3 anchor = world.xyz - float3((east - 64.0) / 128.0,
+        float3 trunk = world.xyz - float3((east - 64.0) / 128.0,
                                            (up - 0.5) * 0.93,
                                            (south - 64.0) / 128.0);
-        float away = length(anchor - uEye.xyz);
+        float away = length(trunk - uEye.xyz);
         float keep = 1.0 - smoothstep(uEye.w * 0.65, uEye.w, away);
-        world.xyz = lerp(anchor, world.xyz, keep);
+        world.xyz = lerp(trunk, world.xyz, keep);
       }
     }
     /* Leaves, whole, as they are drawn far off, or in a forest's middle: the
@@ -172,7 +178,7 @@ VertexOutput main(VertexInput input) {
   /* The model matrices the view uses turn, move and scale evenly, so the
    * upper 3x3 is enough for a normal. */
   output.normal = mul((float3x3)uModel, input.normal);
-  output.uv = input.uv;
+  output.uv = uv;
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);
   output.distance = output.clipPos.w;

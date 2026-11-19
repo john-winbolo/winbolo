@@ -349,11 +349,16 @@ int run_scene3d_ground_counts(void) {
                     UT_ASSERT(v->pos[0] > (float)X0 + 4.6f &&
                               v->pos[0] < (float)X0 + 6.4f);
                 }
-            } else if (v->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+            } else if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) ==
+                       SCENE3D_MATERIAL_LEAVES) {
                 float len = sqrtf(v->normal[0] * v->normal[0] +
                                   v->normal[1] * v->normal[1] +
                                   v->normal[2] * v->normal[2]);
-                float packed = floorf((len - 1.0f) * 16384.0f + 0.5f);
+                float packed = (v->uv[1] - SCENE3D_MATERIAL_LEAVES) /
+                               SCENE3D_LEAF_ANCHOR_STEP;
+                /* The offset is beside the material, and the normal is left
+                   as the model made it. */
+                UT_ASSERT(fabsf(len - 1.0f) < 1e-3f);
                 float east = floorf(packed / 128.0f);
                 float south = packed - east * 128.0f;
                 leaves++;

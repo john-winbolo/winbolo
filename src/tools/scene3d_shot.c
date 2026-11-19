@@ -884,7 +884,8 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
           int part = 5;
           if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
             part = 2;
-          } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+                                  SCENE3D_MATERIAL_LEAVES) {
             part = 3;
           } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
             part = 4;
