@@ -169,7 +169,7 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_DEFAULT_DT    (1.0f / 60.0f)
 #define FX_DUST_EVERY    0.16f /* squares a tank moves for each puff of dust */
 #define FX_DUST_LIFE     0.85f /* seconds */
-#define FX_WAKE_LIFE     1.20f
+#define FX_WAKE_LIFE     2.60f /* a boat's wake lies on the water this long */
 #define FX_HANG_LIFE     1.15f /* smoke left by an explosion */
 #define FX_JUMP          3.0f  /* a tank that moved further was put there */
 #define FX_SMOKE_ARMOUR  5     /* a pillbox with this much or less smokes */
@@ -1046,6 +1046,12 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   while (t->owed >= FX_DUST_EVERY && made < 2) {
     float back = 0.36f + 0.10f * fxRandom(es);
     float sideways = (fxRandom(es) - 0.5f) * 0.44f;
+    if (boat) {
+      /* A wake is two lines of white water that open out behind the boat,
+         one from each side of the stern. */
+      sideways = (made == 0 ? 0.24f : -0.24f) + (fxRandom(es) - 0.5f) * 0.08f;
+      back = 0.50f;
+    }
     t->owed -= FX_DUST_EVERY;
     fxAddPuff(es, p->pos[0] - fx * back - fz * sideways, p->pos[1] + 0.07f,
               p->pos[2] - fz * back + fx * sideways, rise, 0.25f, life, colour);
