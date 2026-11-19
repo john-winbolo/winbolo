@@ -25,6 +25,11 @@
  *     server's three height rules: none of either in the flat round.
  *   height_round_change_udp_lossy - the same over a path that delays,
  *     reorders and drops packets.
+ *   height_hill_prediction_udp - a client 80ms each way from the server
+ *     drives up a steep hill, into the cliff at the top of it and round
+ *     along the cliff, under harsh height rules. Slope speed and the blocked
+ *     step are both worked out by the client for its own tank, so no
+ *     snapshot may move the tank off where the client predicted it.
  */
 
 #include <stdbool.h>
@@ -45,6 +50,13 @@
 #include "client_sim_internal.h"   /* clientState.hasPredictedTank */
 #include "client_connect_state.h"
 #include "everard_map.h"
+#include "game_sim.h"
+#include "bolo_map.h"
+#include "starts.h"
+#include "pillbox.h"
+#include "tank.h"
+#include "client_enums.h"          /* tankButton */
+#include "input_packet.h"
 #include "threads.h"
 #include "scenario_host.h"
 #include "loopback_harness.h"
@@ -215,4 +227,217 @@ int run_height_round_change_udp(void) {
  * rules event and the round's first snapshot can arrive in either order. */
 int run_height_round_change_udp_lossy(void) {
     return hnRoundChange("delay=40,jitter=30,loss=15");
+}
+
+/* ── Driving a hill under delay ──────────────────────────────────────── */
+
+#define HP_SPEC "delay=80"
+#define HP_SEED 0x4117u
+/* Squares from the start to the foot of the hill, and to the cliff. The ground
+ * is level out to HP_FLAT, climbs HP_RISE a square from there, and stands
+ * HP_CLIFF above the last climbing square from HP_WALL outwards. */
+#define HP_FLAT  2
+#define HP_WALL  6
+#define HP_RISE  2
+#define HP_CLIFF 14
+#define HP_ARENA 10   /* Half the side of the grass square, in map squares */
+#define HP_SLOPE_RULE 30
+#define HP_STEP_RULE  3
+
+typedef struct {
+    bool ok;
+    BYTE startX, startY;
+} HpArena;
+
+static uint32_t hpClientTick;
+
+/* How far (x, y) is from the start, in squares, counting a diagonal as one. */
+static int hpRing(const HpArena *a, int x, int y) {
+    int dx = x - (int) a->startX;
+    int dy = y - (int) a->startY;
+
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    return dx > dy ? dx : dy;
+}
+
+/* A square of grass round one start, with a hill rising away from the start
+ * on every side and a cliff round the top of it. No pillbox is left to shoot
+ * at the tank and every slot is sent to that start. */
+static void hpBuildArena(LoopbackHarness *h, void *user) {
+    HpArena *a = (HpArena *) user;
+    GameSim *gs = &h->sim->sim;
+    BYTE     n = startsGetNumStarts(&gs->ss);
+    BYTE     i;
+    int      x, y;
+
+    a->ok = false;
+    for (i = 1; i <= n; i++) {
+        start s;
+
+        memset(&s, 0, sizeof(s));
+        startsGetStartStruct(&gs->ss, &s, i);
+        if ((int) s.x - HP_ARENA < 20 || (int) s.x + HP_ARENA > 235 ||
+            (int) s.y - HP_ARENA < 20 || (int) s.y + HP_ARENA > 235) {
+            continue;
+        }
+        a->startX = s.x;
+        a->startY = s.y;
+        a->ok = true;
+        break;
+    }
+    if (!a->ok) {
+        return;
+    }
+    for (x = 0; x < MAX_TANKS; x++) {
+        gs->scenarioStartIdx[x] = (BYTE) (i - 1);
+    }
+    for (x = (int) a->startX - HP_ARENA; x <= (int) a->startX + HP_ARENA; x++) {
+        for (y = (int) a->startY - HP_ARENA; y <= (int) a->startY + HP_ARENA; y++) {
+            int ring = hpRing(a, x, y);
+            int height = 0;
+
+            if (ring > HP_FLAT) {
+                height = (ring < HP_WALL ? ring - HP_FLAT : HP_WALL - 1 - HP_FLAT) * HP_RISE;
+            }
+            if (ring >= HP_WALL) {
+                height += HP_CLIFF;
+            }
+            mapSetPos(gs, &gs->mp, (BYTE) x, (BYTE) y, GRASS, FALSE, TRUE);
+            mapSetHeight(&gs->mp, (BYTE) x, (BYTE) y, (BYTE) height);
+        }
+    }
+    /* What a joiner is sent is each client's copy of the map, which takes the
+     * heights when a map loads; take them again now they have changed. */
+    serverSimShadowSeedAll(h->sim);
+    gs->pb->numPills = 0;
+    gs->rules.height_slope_speed = HP_SLOPE_RULE;
+    gs->rules.height_step_block = HP_STEP_RULE;
+}
+
+static bool hpHaveTank(LoopbackHarness *h, void *user) {
+    BYTE mx = 0, my = 0;
+    (void) user;
+    return clientSimGetConnectState(h->cs) == CLIENT_CONNECT_CONNECTED &&
+           clientSimGetMyTankMapPos(h->cs, &mx, &my) == TRUE;
+}
+
+/* One frame the way a frontend runs it: the keys half then the game half. */
+static void hpFeedFrame(LoopbackHarness *h, tankButton tb) {
+    int half;
+
+    for (half = 0; half < 2; half++) {
+        InputPacket pkt;
+        bool isGameTick = (half == 1);
+
+        clientBuildInputPacket(h->cs, &pkt, tb, false, false, false, isGameTick,
+                               clientSimGetMyPlayerNum(h->cs), hpClientTick);
+        if (isGameTick) {
+            clientSimGameTick(h->cs, &pkt, false);
+        } else {
+            clientSimKeysTick(h->cs, &pkt);
+        }
+        clientSimNetSendInput(h->cs, &pkt);
+        hpClientTick++;
+    }
+}
+
+int run_height_hill_prediction_udp(void) {
+    /* What the tank is told to do, in frames: up the hill and into the cliff,
+     * round along the cliff both ways, back down and up again. */
+    static const struct { tankButton tb; int frames; } plan[] = {
+        { TACCEL, 300 }, { TRIGHTACCEL, 200 }, { TACCEL, 200 },
+        { TLEFTACCEL, 260 }, { TACCEL, 200 }, { TDECEL, 60 },
+        { TRIGHT, 40 }, { TACCEL, 300 }, { TNONE, 80 },
+    };
+    LoopbackHarness h;
+    HpArena  a;
+    uint32_t before, after;
+    WORLD    predX = 0, predY = 0, postX = 0, postY = 0;
+    int      farthest = 0;
+    size_t   step;
+    int      i;
+    BYTE     slot;
+
+    memset(&h, 0, sizeof(h));
+    memset(&a, 0, sizeof(a));
+    hpClientTick = 1;
+    if (!loopbackHarnessStartPrepared(&h, "Climber", false, HP_SPEC, HP_SEED,
+                                      hpBuildArena, &a) || !a.ok) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the harness did not start, or no start had room for the hill");
+    }
+    loopbackHarnessUseVirtualClock(&h, true);
+    if (loopbackHarnessPumpUntil(&h, 4000, hpHaveTank, NULL) < 0) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client never got a tank");
+    }
+    slot = clientSimGetMyPlayerNum(h.cs);
+    if (slot >= MAX_TANKS || h.sim->sim.tanks[slot] == NULL) {
+        loopbackHarnessStop(&h);
+        UT_FAIL("no tank for the joined slot");
+    }
+    /* A tank comes up on water beside its start, which the grass has pushed
+     * out of the arena; put it on the start itself, on land, facing east. */
+    threadsWaitForMutex();
+    tankSetWorld(&h.sim->sim, &h.sim->sim.tanks[slot],
+                 (WORLD) (((int) a.startX << TANK_SHIFT_MAPSIZE) + MAP_SQUARE_MIDDLE),
+                 (WORLD) (((int) a.startY << TANK_SHIFT_MAPSIZE) + MAP_SQUARE_MIDDLE),
+                 (TURNTYPE) BRADIANS_EAST, false);
+    tankSetOnBoat(&h.sim->sim.tanks[slot], FALSE);
+    threadsReleaseMutex();
+    for (i = 0; i < 600; i++) {
+        hpFeedFrame(&h, TNONE);
+        loopbackHarnessPump(&h);
+        if (h.cs->projectionPingMs != 0 && h.sim->lastProcessedInput[slot] > 0) {
+            break;
+        }
+    }
+    for (i = 0; i < 80; i++) {
+        hpFeedFrame(&h, TNONE);
+        loopbackHarnessPump(&h);
+    }
+    if (clientSimGetHeightSlopeSpeed(h.cs) != HP_SLOPE_RULE ||
+        clientSimGetHeightStepBlock(h.cs) != HP_STEP_RULE ||
+        clientSimGetMapHeight(h.cs, (BYTE) (a.startX + HP_WALL), a.startY) !=
+            (HP_WALL - 1 - HP_FLAT) * HP_RISE + HP_CLIFF) {
+        int slope = clientSimGetHeightSlopeSpeed(h.cs);
+        int stepRule = clientSimGetHeightStepBlock(h.cs);
+        int wall = (int) clientSimGetMapHeight(h.cs, (BYTE) (a.startX + HP_WALL), a.startY);
+        int srvSlope = (int) h.sim->sim.rules.height_slope_speed;
+
+        loopbackHarnessStop(&h);
+        UT_FAIL("the client joined with slope %d, step %d and a cliff of %d; "
+                "the server runs slope %d", slope, stepRule, wall, srvSlope);
+    }
+
+    before = clientSimGetPredictionCorrections(h.cs, NULL, NULL, NULL, NULL);
+    for (step = 0; step < sizeof(plan) / sizeof(plan[0]); step++) {
+        for (i = 0; i < plan[step].frames; i++) {
+            BYTE mx = 0, my = 0;
+            int  ring;
+
+            hpFeedFrame(&h, plan[step].tb);
+            loopbackHarnessPump(&h);
+            if (clientSimGetMyTankMapPos(h.cs, &mx, &my) == TRUE) {
+                ring = hpRing(&a, (int) mx, (int) my);
+                if (ring > farthest) farthest = ring;
+            }
+        }
+    }
+    after = clientSimGetPredictionCorrections(h.cs, &predX, &predY, &postX, &postY);
+    fprintf(stderr, "  hill: the tank got %d square(s) from the start, %u "
+            "correction(s)\n", farthest, (unsigned) (after - before));
+
+    loopbackHarnessStop(&h);
+    UT_ASSERT_MSG(farthest == HP_WALL - 1,
+                  "the tank got %d squares from the start; the top of the hill "
+                  "is %d away and the cliff stands at %d", farthest,
+                  HP_WALL - 1, HP_WALL);
+    UT_ASSERT_MSG(after == before,
+                  "%u snapshot(s) moved the tank off its predicted position; "
+                  "the last from (%u,%u) to (%u,%u)",
+                  (unsigned) (after - before), (unsigned) predX,
+                  (unsigned) predY, (unsigned) postX, (unsigned) postY);
+    return 0;
 }

@@ -3169,6 +3169,7 @@ int run_height_lobby_file_then_flat_random(void);
  * (test_height_net.c). */
 int run_height_round_change_udp(void);
 int run_height_round_change_udp_lossy(void);
+int run_height_hill_prediction_udp(void);
 /* How a top-down view shades ground height (test_height_shade.c). */
 int run_height_shade_light(void);
 int run_height_shade_edges(void);
