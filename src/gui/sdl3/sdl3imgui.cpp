@@ -2395,7 +2395,10 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     int mx = -1, my = -1;
     ImVec2 mouse = ImGui::GetMousePos();
-    bool picked = onMap &&
+    /* No square is picked while the player waits to come back: there is no
+       builder to send, and the picture is black with nothing to point at. */
+    bool waiting = cs != nullptr && clientSimTankIsDead(cs);
+    bool picked = onMap && !waiting &&
                   scene3dViewPickSquare(view, mouse.x - rx, mouse.y - ry, &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
     /* The same request the full screen map's click makes: the build action
