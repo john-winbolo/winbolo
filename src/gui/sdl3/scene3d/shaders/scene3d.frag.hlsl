@@ -45,7 +45,8 @@ SamplerState uShadowSampler : register(s1, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
-                            space; w: where small things on the ground end */
+                            space; w: where small things on the ground end,
+                            which the vertex shader now sees to: not used */
   float4   uLightColour; /* rgb */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
@@ -138,19 +139,6 @@ float4 main(FragmentInput input) : SV_Target0 {
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
   float distance = length(toCamera);
-  if (material > 15.5 && material < 16.5) {
-    /* Small things on the ground thin out, pixel by pixel, over the last
-     * part of the way to uLightDir.w, and are lit as the ground they stand
-     * on is. */
-    uint2 at = uint2(input.pixelPos.xy) & 3u;
-    uint level = ((at.x ^ at.y) & 1u) * 8u + (at.y & 1u) * 4u +
-                 (((at.x ^ at.y) >> 1) & 1u) * 2u + ((at.y >> 1) & 1u);
-    float ends = max(uLightDir.w, 0.01);
-    float gone = smoothstep(ends * 0.6, ends, distance);
-    if ((float(level) + 0.5) / 16.0 < gone) {
-      discard;
-    }
-  }
   /* How much of a square one pixel covers here: patterns finer than a pixel
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);

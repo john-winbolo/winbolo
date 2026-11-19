@@ -328,7 +328,7 @@ int run_scene3d_ground_counts(void) {
             const Scene3dVertex *v = &m.verts[i];
             int sx = (int)v->pos[0], sy = (int)v->pos[2];
             if (v->uv[0] > SCENE3D_UV_MATERIAL) continue;
-            if (v->uv[1] == SCENE3D_MATERIAL_TUFT) {
+            if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) == SCENE3D_MATERIAL_TUFT) {
                 tufts++;
                 UT_ASSERT(v->pos[1] <= 0.2f);
                 UT_ASSERT(sx != X0 + 12);

@@ -3159,7 +3159,10 @@ static bool gDetail = true;
 void scene3dGroundSetDetail(bool on) { gDetail = on; }
 
 /* A thin upright spike of three faces, its foot at (x, y, z), leaning by
- * (lx, lz) at its tip. */
+ * (lx, lz) at its tip. Each vertex says where it stands from a point just
+ * under the foot, east and south beside its material (SCENE3D_LEAF_ANCHOR)
+ * and up in what it carries, so the drawer can shrink the spike into the
+ * ground as it nears the distance where it is no longer drawn. */
 static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
                      float tall, float lx, float lz, float turn,
                      const uint8_t foot[4], const uint8_t tip[4]) {
@@ -3200,8 +3203,9 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
       v->normal[0] = n[0] / len;
       v->normal[1] = n[1] / len;
       v->normal[2] = n[2] / len;
-      v->uv[0] = SCENE3D_UV_MATERIAL;
-      v->uv[1] = SCENE3D_MATERIAL_TUFT;
+      v->uv[0] = SCENE3D_UV_CARRY(v->pos[1] - (y - 0.02f));
+      v->uv[1] = SCENE3D_MATERIAL_TUFT +
+                 SCENE3D_LEAF_ANCHOR(v->pos[0] - x, v->pos[2] - z);
       memcpy(v->rgba, k == 2 ? tip : foot, 4);
       out->indices[out->indexCount++] = out->vertCount++;
     }

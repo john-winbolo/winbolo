@@ -96,12 +96,15 @@ typedef struct Scene3dVertexUniforms {
   float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are drawn low */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
+  float more[4];  /* x: the distance at which the small things on the ground
+                     have shrunk into it; 0 for none. The rest not used */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
   float lightDir[4]; /* w: for a draw with small things on the ground, the
-                        distance they end at */
+                        distance they end at; the fragment shader no longer
+                        reads it */
   float lightColour[4];
   float ambient[4];
   float fogColour[4];
@@ -209,8 +212,8 @@ struct Scene3dGpu {
   float                   shadowRadius; /* what the shadow map covers */
   Scene3dGpuStats         stats; /* the frame in progress, then the last one */
   float                   detailDistance; /* detail is drawn nearer than
-                                             this, thinning out over the
-                                             last part of the way */
+                                             this, shrinking over the last
+                                             part of the way */
   bool                    fewerTrees;     /* leave out the spare part of what
                                              stands in for detail */
   float                   tuftDistance;   /* the small things on the ground
@@ -935,7 +938,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
          level ground, which is not in the shadow map. */
       kind = KIND_LEVEL;
     } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               (v0->uv[1] == SCENE3D_MATERIAL_TUFT ||
+               (SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_TUFT ||
                 (standIns && SCENE3D_VERTEX_MATERIAL(v0->uv[1]) ==
                                 SCENE3D_MATERIAL_LEAVES))) {
       int cx = cellW > 1e-6f ? (int)((v0->pos[0] - lo[0]) / cellW) : 0;
@@ -945,7 +948,9 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       if (cx >= SCENE3D_DETAIL_ACROSS) cx = SCENE3D_DETAIL_ACROSS - 1;
       if (cz >= SCENE3D_DETAIL_ACROSS) cz = SCENE3D_DETAIL_ACROSS - 1;
       kind = cz * SCENE3D_DETAIL_ACROSS + cx +
-             (v0->uv[1] == SCENE3D_MATERIAL_TUFT ? 0 : SCENE3D_DETAIL_CELLS);
+             (SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_TUFT
+                  ? 0
+                  : SCENE3D_DETAIL_CELLS);
       for (int corner = 0; corner < 3; corner++) {
         const float *p = mesh->verts[t[corner]].pos;
         for (int k = 0; k < 3; k++) {
@@ -1458,6 +1463,7 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
              sizeof gpu->shadowVertexUniforms.clear);
   /* Whole trees are not in the shadow map, so nothing in it shrinks. */
   SDL_zeroa(gpu->shadowVertexUniforms.eye);
+  SDL_zeroa(gpu->shadowVertexUniforms.more);
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
@@ -1688,6 +1694,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[1] = frame->cameraPos[1];
   gpu->vertexUniforms.eye[2] = frame->cameraPos[2];
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
+  gpu->vertexUniforms.more[0] = gpu->tuftDistance;
   /* Where the entity builder has tanks and builders standing, the trees are
    * drawn low. */
   gpu->vertexUniforms.clock[2] =
@@ -2129,9 +2136,9 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     /* Everything solid but the detail, with what stands in for it. Where the
      * mesh comes within the detail's distance the two are drawn together.
      * The vertex shader shrinks a whole tree into the crown that stands in
-     * for it over the last part of that distance, and the fragment shader
-     * thins the small things on the ground out pixel by pixel over the last
-     * part of theirs, so neither a tree nor a whole mesh changes at once. */
+     * for it over the last part of that distance, and shrinks the small
+     * things on the ground into it over the last part of theirs, so neither
+     * a tree nor a whole mesh changes at once. */
     float ex = centre[0] - gpu->cameraPos[0], ey = centre[1] - gpu->cameraPos[1];
     float ez = centre[2] - gpu->cameraPos[2];
     float reachOut = gpu->tuftDistance > gpu->detailDistance

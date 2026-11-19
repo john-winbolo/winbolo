@@ -140,9 +140,15 @@ extern "C" {
 #define SCENE3D_MATERIAL_TUFT 16.0f /* small things on the ground: tufts of
                                        grass, reeds, stones, flowers. Drawn
                                        only within a few squares of the eye,
-                                       thinning out with distance, and not
-                                       at all at low quality. Casts no
-                                       shadow. Carries nothing */
+                                       shrinking into the ground with
+                                       distance, and not at all at low
+                                       quality. Casts no shadow. Carries how
+                                       far the vertex is above the point it
+                                       shrinks to, with where that point is
+                                       east and south of it beside the
+                                       material as SCENE3D_LEAF_ANCHOR has
+                                       it; a vertex with neither is not
+                                       shrunk */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -150,7 +156,8 @@ extern "C" {
  * triangle out of the shadow map: the middle of a forest casts on nothing
  * but itself. */
 #define SCENE3D_CARRY_NO_SHADOW 4.0f
-/* What to add to the v of a SCENE3D_MATERIAL_LEAVES vertex that stands dx
+/* What to add to the v of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
+ * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
  * squares east and dz south of its tree's trunk, each within 0.49: the
  * drawer shrinks a whole tree towards its trunk, into the crown that stands
  * in for it from far off, as it nears the distance where only that crown is

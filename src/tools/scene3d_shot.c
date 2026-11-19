@@ -891,7 +891,8 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
             part = 4;
           } else if (named && a->uv[1] == SCENE3D_MATERIAL_CANOPY) {
             part = 6;
-          } else if (named && a->uv[1] == SCENE3D_MATERIAL_TUFT) {
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+                                  SCENE3D_MATERIAL_TUFT) {
             part = 7;
           } else if (named && a->uv[1] == SCENE3D_MATERIAL_ROCK) {
             part = 1;

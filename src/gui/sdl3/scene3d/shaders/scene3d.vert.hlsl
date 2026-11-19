@@ -39,6 +39,8 @@ cbuffer VertexUniforms : register(b0, space1) {
   float4   uEye;   /* xyz: the eye, in world space; w: how far from it a
                       whole tree has shrunk away into the crown that stands
                       in for it (0: trees are not shrunk) */
+  float4   uMore;  /* x: how far from the eye the small things on the ground
+                      have shrunk into it (0: they are not shrunk) */
 };
 
 struct VertexInput {
@@ -166,6 +168,20 @@ VertexOutput main(VertexInput input) {
         colour.rgb *= lerp(float3(1.0, 1.0, 1.0), float3(2.0, 1.8, 1.4),
                            low * shade);
       }
+    }
+  } else if (material > 15.5 && material < 16.5) {
+    /* Small things on the ground shrink into it over the last part of the
+     * way to uMore.x, each to a point just under its foot: where that is
+     * comes as a tree's trunk does, and how far up the vertex is in what it
+     * carries. */
+    float east = floor(anchor / 128.0);
+    float south = anchor - east * 128.0;
+    if (east > 0.5 && uMore.x > 0.0) {
+      float3 foot = world.xyz - float3((east - 64.0) / 128.0, carried,
+                                       (south - 64.0) / 128.0);
+      float away = length(foot - uEye.xyz);
+      float gone = smoothstep(uMore.x * 0.6, uMore.x, away);
+      world.xyz = lerp(world.xyz, foot, gone);
     }
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
