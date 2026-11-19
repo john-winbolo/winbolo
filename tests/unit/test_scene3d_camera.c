@@ -440,5 +440,21 @@ int run_scene3d_camera_rig(void) {
         }
         UT_ASSERT(fabsf(lastPitch - PI_F * 0.5f) < 1e-5f);
     }
+    /* The first half of the slide stays close to the tank, and most of the
+     * pull-out to the whole block is in the last third. */
+    {
+        float top, half, twoThirds;
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraRefresh(&cam);
+        top = cam.distance;
+        scene3dCameraSetSlide(&cam, 0.5f);
+        scene3dCameraRefresh(&cam);
+        half = cam.distance;
+        scene3dCameraSetSlide(&cam, 2.0f / 3.0f);
+        scene3dCameraRefresh(&cam);
+        twoThirds = cam.distance;
+        UT_ASSERT_MSG(half >= 12.0f && half <= 16.0f, "%f", (double)half);
+        UT_ASSERT(top > 40.0f && twoThirds < top * 0.5f);
+    }
     return 0;
 }

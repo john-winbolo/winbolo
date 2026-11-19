@@ -32,9 +32,13 @@
  *    1  straight down on the tank with north up, far
  *       enough away to show most of the 29x29 squares the
  *       server feeds a client.
- *  Between the two the pitch, distance, field of view and
- *  how far ahead of the tank the camera looks all move in a
- *  straight line with slide, and from
+ *  Between the two the camera stays close for the first
+ *  half of the slide (about 14 squares from what it looks
+ *  at when slide is 0.5) and pulls out to the whole block
+ *  over the last third: distance, pitch and field of view
+ *  each follow slide raised to a power, SCENE3D_CAM_*_EASE.
+ *  How far ahead of the tank it looks moves in a straight
+ *  line with slide, and from
  *  SCENE3D_CAM_FOLLOW_FADE_START to
  *  SCENE3D_CAM_FOLLOW_FADE_END the camera stops turning
  *  with the tank and settles on north.
@@ -59,6 +63,10 @@ extern "C" {
 #define SCENE3D_CAM_CHASE_LOOK_AHEAD 3.0f  /* looked-at point, ahead of tank */
 #define SCENE3D_CAM_TOP_SPAN         26.0f /* squares across the shorter side
                                               of the view at slide 1 */
+/* The powers slide is raised to for each of these; 1 is a straight line. */
+#define SCENE3D_CAM_DISTANCE_EASE    2.6f
+#define SCENE3D_CAM_PITCH_EASE       1.3f
+#define SCENE3D_CAM_FOV_EASE         1.5f
 #define SCENE3D_CAM_FOLLOW_FADE_START 0.55f
 #define SCENE3D_CAM_FOLLOW_FADE_END   0.95f
 #define SCENE3D_CAM_NEAR_CHASE        0.1f
