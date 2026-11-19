@@ -3404,13 +3404,30 @@ endif()
 #   Scene3dShot --out shot.png --eye 4,7,13 --target 4,0,4
 #   Scene3dShot --selftest
 # ---------------------------------------------------------------------------
+# The half with no GPU in it: mesh helpers, the ground and model builders,
+# entity placements and the camera. Plain C over src/bolo/public headers and
+# the C library, so the unit tests compile these files directly.
+set(WINBOLO_SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_mesh.c
+    src/gui/sdl3/scene3d/scene3d_models.c
+    src/gui/sdl3/scene3d/scene3d_ground.c
+    src/gui/sdl3/scene3d/scene3d_entities.c
+    src/gui/sdl3/scene3d/scene3d_camera.c
+)
+# scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
+# the model table and the camera, and turns an overview snapshot into a
+# texture. The client and the Log Viewer both draw through it.
 set(SCENE3D_SOURCES
-    src/gui/sdl3/scene3d/scene3d_gpu.c)
+    src/gui/sdl3/scene3d/scene3d_gpu.c
+    src/gui/sdl3/scene3d/scene3d_view.c
+    ${WINBOLO_SCENE3D_SOURCES})
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
-target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d)
+target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
+                           PRIVATE src/bolo/public src/gui/sdl3)
 target_link_libraries(scene3d PUBLIC SDL3::SDL3)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
+    target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
@@ -8173,18 +8190,8 @@ set(_unit_test_names
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
-# The 3D view's renderer-free half: mesh helpers, the ground and model
-# builders, entity placements and the camera. Plain C over src/bolo/public
-# headers and the C library, so it links into the unit tests as it stands. A
-# target that draws the 3D view adds ${WINBOLO_SCENE3D_SOURCES} to its own
-# sources.
-set(WINBOLO_SCENE3D_SOURCES
-    src/gui/sdl3/scene3d/scene3d_mesh.c
-    src/gui/sdl3/scene3d/scene3d_models.c
-    src/gui/sdl3/scene3d/scene3d_ground.c
-    src/gui/sdl3/scene3d/scene3d_entities.c
-    src/gui/sdl3/scene3d/scene3d_camera.c
-)
+# The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set beside
+# the scene3d library) and their tests.
 target_sources(WinBoloUnitTests PRIVATE
     ${WINBOLO_SCENE3D_SOURCES}
     tests/unit/test_scene3d_mesh.c
