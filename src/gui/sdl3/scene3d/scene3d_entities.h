@@ -273,18 +273,32 @@ void scene3dEntitiesAdvance(float dt);
  * the picture was blacked out. The next build then compares nothing with the
  * one before it, as the first build does. A build that comes two seconds
  * or more after the last by the clock on the wall, or after a time step of a
- * quarter of a second or more, is taken the same way without being told. */
+ * quarter of a second or more, is taken the same way without being told.
+ * None of the three loses the death of the player's own tank when the
+ * builds are told of it (scene3dEntitiesNoteSelfAlive). */
 void scene3dEntitiesNoteGap(void);
 void scene3dEntitiesNoteGapIn(Scene3dEntityState *state);
+
+/* Whether the clock on the wall is read to find missed builds. On at the
+ * start, and kept across a reset. A host that steps its own time, a tool
+ * that writes a picture at every step or a test, turns it off: its steps
+ * may take any time by the clock and none of them is a pause. */
+void scene3dEntitiesSetWallClock(bool on);
+void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on);
 
 /* Says, for the next build only, whether the player's own tank is alive
  * (overviewSnapshotTankAlive). The lists do not tell: they hold what stands
  * on ground shown live, and in Pillbox View, Base View or Allied Tank View
  * under a rule that shows only the thing watched, the ground round the
  * player's living tank is not, so the tank is in no list. Told alive, the own
- * tank leaving the lists makes nothing. Told dead, it leaves a wreck. A build
- * with no call before it leaves a wreck only if an explosion goes off on the
- * tank's place within a moment either way. */
+ * tank leaving the lists makes nothing. Told dead where the last build told
+ * anything was told alive, the tank has died and leaves its wreck where it
+ * was last listed: once for each death, on that build, pause or no pause.
+ * Told dead again, nothing is made, whatever the lists hold. What was told
+ * last is kept until a reset; told dead with nothing told since one, it
+ * leaves a wreck only on a build that follows the last with no pause. A
+ * build with no call before it leaves a wreck only if an explosion goes off
+ * on the tank's place within a moment either way. */
 void scene3dEntitiesNoteSelfAlive(bool alive);
 void scene3dEntitiesNoteSelfAliveIn(Scene3dEntityState *state, bool alive);
 

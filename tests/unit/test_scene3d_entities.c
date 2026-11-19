@@ -743,6 +743,40 @@ int run_scene3d_entities_motion(void) {
         UT_ASSERT(count == trees);
         UT_ASSERT(out[0].pitch < -0.1f && out[0].pitch > -1.5f);
     }
+    /* In a forest's middle a square is drawn with three crowns larger than
+     * the trees at its edge, and those are what fall. */
+    {
+        Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+        int trees, bx, by;
+        scene3dEntitiesReset();
+        for (bx = 68; bx <= 72; bx++) {
+            for (by = 48; by <= 52; by++) om->tile[bx][by] = FOREST;
+        }
+        om->generation++;
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        UT_ASSERT(settle(om) == 0);
+        UT_ASSERT(scene3dGroundForestIsRoofed(om, 70, 50));
+        om->tile[70][50] = GRASS;
+        om->generation++;
+        UT_ASSERT(!scene3dGroundForestIsRoofed(om, 70, 50));
+        UT_ASSERT(scene3dGroundForestWasRoofed(om, 70, 50));
+        UT_ASSERT(!scene3dGroundForestWasRoofed(om, 69, 50));
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        trees = scene3dGroundRoofTreesAt(70, 50, tree);
+        UT_ASSERT(trees == 3 && count == 3);
+        for (i = 0; i < count; i++) {
+            UT_ASSERT(out[i].kind == SCENE3D_MODEL_TREE);
+            UT_ASSERT(out[i].param == tree[i].variant);
+            UT_ASSERT(out[i].scale == tree[i].scale);
+            UT_ASSERT(out[i].scale > 0.78f * 1.04f);
+        }
+        for (bx = 68; bx <= 72; bx++) {
+            for (by = 48; by <= 52; by++) om->tile[bx][by] = GRASS;
+        }
+        om->generation++;
+        scene3dEntitiesReset();
+    }
     for (i = 0; i < 12; i++) {
         scene3dEntitiesAdvance(0.2f);
         count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
@@ -1414,6 +1448,92 @@ int run_scene3d_entities_false(void) {
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    /* Said alive at the last build and dead at this one, it has died, and
+     * leaves its wreck however long the step and whether or not builds were
+     * missed between the two. */
+    for (i = 0; i < 2; i++) {
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 1;
+        scene3dEntitiesNoteSelfAlive(true);
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 0;
+        if (i == 0) {
+            scene3dEntitiesAdvance(0.25f);
+        } else {
+            scene3dEntitiesNoteGap();
+        }
+        scene3dEntitiesNoteSelfAlive(false);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+        UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    }
+    /* Dead and said dead across a pause, it makes nothing new: not when it
+     * is in no list on the build after, not when it is listed with the frame
+     * that draws nothing, and not when it shows in the lists for one build,
+     * as it may on the way back, and is gone again. One death, one wreck. */
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    {
+        BYTE was = tanks.pos[0].frame;
+        tanks.pos[0].frame = TANK_TRANSPARENT;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesNoteSelfAlive(false);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+        tanks.pos[0].frame = was;
+    }
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* Alive again and then dead again is a second death. */
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 2);
+    /* Not reading the clock on the wall changes none of that, and a reset
+     * keeps the choice. */
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesSetWallClock(true);
+    /* Said alive, or said nothing, on such a step: nothing. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.25f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     om->tile[101][101] = GRASS;
     tanks.pos[0].frame = TANK_EVIL_0;
     tanks.numTanksScreen = 1;
@@ -1502,6 +1622,118 @@ int run_scene3d_entities_false(void) {
         UT_ASSERT(count == 1 &&
                   fabsf(out[0].pos[0] - (100.0f + 131.0f / 256.0f)) < 0.01f);
         scene3dEntitiesSetEffects(true);
+        /* A fireball from a tank that died on a sixteenth of a square
+         * facing east stays on sixteenths, so its entry alone does not tell
+         * it. From its first step on it is told by the trail one step
+         * behind it and by having moved, and it and its trail are drawn as
+         * listed, at every step of its flight. */
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        ball.wx = 128;
+        ball.wy = 128;
+        ball.next = NULL;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        trail.wy = 128;
+        trail.next = &ball;
+        one = &trail;
+        for (y = 1; y <= 3; y++) {
+            float ballAt = 100.0f + (float)(128 + 48 * y - (y > 2 ? 256 : 0)) /
+                                        256.0f + (y > 2 ? 1.0f : 0.0f);
+            trail.mx = ball.mx;
+            trail.wx = ball.wx;
+            ball.wx = (BYTE)(ball.wx + 48);
+            if (ball.wx < 48) ball.mx++;
+            scene3dEntitiesAdvance(0.05f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+            x = 0;
+            for (i = 0; i < count; i++) {
+                if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[0] -
+                                (ballAt - (x == 0 ? 48.0f / 256.0f : 0.0f))) <
+                          0.01f);
+                x++;
+            }
+            UT_ASSERT(x == 2);
+        }
+        /* Two fireballs in flight at once, forty steps each: the places
+         * each has been are all still known at the end, so an explosion of
+         * either trail's, wherever along it, is drawn as listed. */
+        {
+            struct screenBulletsObj other, late;
+            screenBullets both = &ball;
+            int step;
+            scene3dEntitiesReset();
+            scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+            memset(&other, 0, sizeof(other));
+            other.frame = SHELL_EXPLOSION1;
+            ball.next = &other;
+            for (step = 0; step < 40; step++) {
+                int along = 8 + step * 47; /* never on a sixteenth both ways */
+                ball.mx = (BYTE)(100 + along / 256);
+                ball.wx = (BYTE)(along % 256);
+                ball.my = 100;
+                ball.wy = 131;
+                other.mx = 96;
+                other.wx = 131;
+                other.my = (BYTE)(100 + along / 256);
+                other.wy = (BYTE)(along % 256);
+                scene3dEntitiesAdvance(0.02f);
+                scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            }
+            /* The first place of each, listed alone as a trail's explosion
+             * on a sixteenth. */
+            memset(&late, 0, sizeof(late));
+            late.frame = SHELL_EXPLOSION5;
+            late.mx = 100;
+            late.wx = 16;
+            late.my = 100;
+            late.wy = 128;
+            both = &late;
+            scene3dEntitiesAdvance(0.02f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            UT_ASSERT(count >= 1 && out[0].kind == SCENE3D_MODEL_EXPLOSION);
+            UT_ASSERT(fabsf(out[0].pos[0] - (100.0f + 16.0f / 256.0f)) < 0.01f);
+            late.mx = 96;
+            late.wx = 128;
+            late.wy = 16;
+            scene3dEntitiesAdvance(0.02f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            UT_ASSERT(count >= 1 && out[0].kind == SCENE3D_MODEL_EXPLOSION);
+            UT_ASSERT(fabsf(out[0].pos[2] - (100.0f + 16.0f / 256.0f)) < 0.01f);
+            ball.mx = 101;
+            ball.my = 100;
+            ball.wx = 16;
+            ball.wy = 128;
+            ball.next = NULL;
+        }
+        /* With no memory kept, the trail alone tells it. */
+        scene3dEntitiesSetEffects(false);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        UT_ASSERT(count == 2 && fabsf(out[1].pos[2] - 100.5f) < 0.01f);
+        scene3dEntitiesSetEffects(true);
+        /* An explosion in its first frame that stays where it was listed is
+         * no fireball, another a step along the row from it or not. */
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        ball.mx = 100;
+        ball.wx = 128;
+        ball.next = NULL;
+        one = &ball;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        trail.mx = 100;
+        trail.wx = 80;
+        trail.frame = SHELL_EXPLOSION3;
+        trail.next = &ball;
+        one = &trail;
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        for (i = 0; i < count; i++) {
+            if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+            UT_ASSERT(fabsf(out[i].pos[2] - 101.0f) < 0.01f);
+        }
         bang.mx = 100;
         bang.next = NULL;
         tanks.numTanksScreen = 1;
@@ -1561,6 +1793,27 @@ int run_scene3d_entities_false(void) {
     scene3dEntitiesAdvance(2.0f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    /* An explosion in the lists on both sides of a long step is one
+     * explosion: one mark on the ground, and no shake from it afterwards. */
+    {
+        const Scene3dMesh *soot;
+        uint32_t marked;
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &bullets, om, NULL);
+        soot = scene3dEntitiesMarks(NULL);
+        UT_ASSERT(soot != NULL && soot->indexCount > 0);
+        marked = soot->indexCount;
+        scene3dEntitiesTakeShake();
+        bang.frame = SHELL_EXPLOSION3;
+        scene3dEntitiesAdvance(0.25f);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, &bullets, om, NULL);
+        soot = scene3dEntitiesMarks(NULL);
+        UT_ASSERT(soot != NULL && soot->indexCount == marked);
+        UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
+        bang.frame = SHELL_EXPLOSION1;
+    }
     /* Nor does the very first build compare with anything. */
     scene3dEntitiesReset();
     tanks.pos[0].frame = TANK_SELF_0;

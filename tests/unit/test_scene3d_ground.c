@@ -298,6 +298,69 @@ int run_scene3d_ground_counts(void) {
 
     UT_ASSERT(badNormals(&m) == 0);
 
+    /* Painted, a field of road five squares each way is paving and a road
+     * two squares wide is not; both are on one map here, apart. */
+    {
+        OverviewMap *town = makeMap();
+        uint32_t paving = 0, onRoad = 0;
+        int x, y;
+        UT_ASSERT(town != NULL);
+        for (x = X0 + 1; x < X0 + 6; x++) {
+            for (y = Y0 + 1; y < Y0 + 6; y++) town->tile[x][y] = ROAD_SOLID;
+        }
+        for (y = Y0; y < Y0 + 16; y++) {
+            town->tile[X0 + 10][y] = ROAD_VERT;
+            town->tile[X0 + 11][y] = ROAD_VERT;
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            if (v->uv[0] > -1.5f ||
+                SCENE3D_VERTEX_MATERIAL(v->uv[1]) != SCENE3D_MATERIAL_PAVING) {
+                continue;
+            }
+            paving++;
+            UT_ASSERT(v->pos[0] >= (float)(X0 + 1) && v->pos[0] <= (float)(X0 + 6));
+            UT_ASSERT(v->pos[2] >= (float)(Y0 + 1) && v->pos[2] <= (float)(Y0 + 6));
+            if (v->pos[0] >= (float)(X0 + 10)) onRoad++;
+        }
+        UT_ASSERT(paving >= 25 * 6);
+        UT_ASSERT(onRoad == 0);
+        UT_ASSERT(badNormals(&m) == 0);
+        free(town);
+    }
+
+    /* Painted, a wall one square thick has a level top at the wall's height
+     * and a block of building squares has a parapet a little over it, with
+     * no face between two squares of the block. */
+    {
+        OverviewMap *town = makeMap();
+        float lo[3], hi[3];
+        int x, y, upright;
+        UT_ASSERT(town != NULL);
+        for (x = X0 + 2; x < X0 + 9; x++) town->tile[x][Y0 + 2] = BUILDING;
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] == SCENE3D_WALL_HEIGHT);
+        UT_ASSERT(badNormals(&m) == 0);
+        for (x = X0 + 2; x < X0 + 9; x++) town->tile[x][Y0 + 2] = GRASS;
+        for (x = X0 + 2; x < X0 + 7; x++) {
+            for (y = Y0 + 6; y < Y0 + 11; y++) town->tile[x][y] = BUILDING;
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] > SCENE3D_WALL_HEIGHT &&
+                  hi[1] < SCENE3D_WALL_HEIGHT + 0.15f);
+        UT_ASSERT(badNormals(&m) == 0);
+        upright = uprightTriangles(&m);
+        /* The square in the middle has roof all round it: taking it away
+         * opens four wall faces and adds parapet, never fewer faces. */
+        town->tile[X0 + 4][Y0 + 8] = GRASS;
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(uprightTriangles(&m) > upright);
+        free(town);
+    }
+
     /* A forest's two outermost rows are whole trees. Further in a square has
      * no whole tree: its trees' crowns stand over the shade under them, out
      * of the shadow map except along the rim. And with the small things on,
@@ -346,6 +409,13 @@ int run_scene3d_ground_counts(void) {
                                                 SCENE3D_GROUND_STYLE_PAINTED));
             UT_ASSERT(m.indexCount == bare);
             scene3dGroundSeenReset(rec);
+            /* A reset keeps the style the record's chunks were built in,
+             * which its heights are read in until the next is built, and
+             * clears what is no style. */
+            UT_ASSERT(rec->style == SCENE3D_GROUND_STYLE_PAINTED + 1);
+            rec->style = 77;
+            scene3dGroundSeenReset(rec);
+            UT_ASSERT(rec->style == 0);
             UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
                                                 CY,
                                                 SCENE3D_GROUND_STYLE_PAINTED));

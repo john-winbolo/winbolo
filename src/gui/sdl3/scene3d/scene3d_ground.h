@@ -185,8 +185,10 @@ typedef struct Scene3dGroundSeen {
                      scene3dGroundSeenSetDetail */
 } Scene3dGroundSeen;
 
-/* Forgets everything, the style and the choice of small things as well, so
- * the next sync marks every chunk that has ground. */
+/* Forgets everything but the style, the choice of small things as well, so
+ * the next sync marks every chunk that has ground. The style stays, so that
+ * heights read between a reset and the view's next chunk are still read in
+ * that view's own style. */
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
 
 /* scene3dGroundBuildChunkStyled for a view that keeps a record: the same
@@ -262,6 +264,16 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
  * other forest square has its trees, so a forest's two outermost rows are
  * whole trees. */
 bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my);
+
+/* Whether a square would be one of those were it forest itself: the question
+ * for a square whose trees have just gone. */
+bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my);
+
+/* The crowns such a square is built with: scene3dGroundTreesAt's and, where
+ * that gives two, one more in the slot they leave free, each a little taller
+ * and wider than it stands at a forest's edge. Always three. */
+int scene3dGroundRoofTreesAt(int mx, int my,
+                             Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL

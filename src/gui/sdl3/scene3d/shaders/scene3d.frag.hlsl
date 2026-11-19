@@ -25,7 +25,8 @@
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
- * 13 leaves from far off, 15 a forest's middle, 16 small things on the ground.
+ * 13 leaves from far off, 15 a forest's middle, 16 small things on the ground,
+ * 17 paving.
  * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
  * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
@@ -284,6 +285,27 @@ float4 main(FragmentInput input) : SV_Target0 {
     } else {
       float fine = valueNoise(input.worldPos.xz * 9.0);
       colour.rgb *= 0.94 + 0.10 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0));
+    }
+  } else if (material > 16.5 && material < 17.5) {
+    if (normal.y > 0.5) {
+      /* Paving: two rows of slabs to a square, every other row half a slab
+       * along, each slab a little paler or darker than the next, with a dark
+       * joint between them. Squares are small whole numbers, so the slabs
+       * are counted in integers. Finer than a pixel, it is its average. */
+      float2 slab = input.worldPos.xz * 2.0;
+      float2 width = max(fwidth(slab), 1e-4);
+      slab.x += 0.5 * fmod(floor(slab.y) + 64.0, 2.0);
+      float2 cell = floor(slab);
+      float2 within = frac(slab);
+      float2 toEdge = min(within, 1.0 - within);
+      float2 joint = float2(0.03, 0.03);
+      float2 solid = smoothstep(joint - width, joint + width, toEdge);
+      float tone = 0.95 + 0.10 * hash21(cell);
+      float pattern = lerp(0.76, tone, solid.x * solid.y);
+      float show = saturate(1.0 - max(width.x, width.y) * 2.2);
+      float fine = valueNoise(input.worldPos.xz * 9.0);
+      colour.rgb *= lerp(0.972, pattern, show) *
+                    (0.97 + 0.06 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0)));
     }
   } else if (material > 1.5 && material < 2.5) {
     /* Water: two sheets of ripples sliding over each other, a glint where

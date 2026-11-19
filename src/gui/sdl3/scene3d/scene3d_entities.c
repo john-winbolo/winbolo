@@ -225,12 +225,20 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_CLOCK_WRAP    4000.0f /* the clock is taken back by this, with
                                     every time kept from it, before a float
                                     holds it too coarsely */
-#define FX_FIRES         16
+#define FX_FIRES         192   /* places a fireball has been that are kept:
+                                  one flies 40 steps and its trail burns on
+                                  behind it, so this is four in flight at
+                                  once. The oldest goes first, and none is
+                                  kept longer than FX_FIRE_LIFE */
 #define FX_FIRE_NEAR     0.3f  /* how far from where a fireball has been an
                                   explosion is still its trail: a step of
                                   the fireball's (48 of 256 to a square) and
                                   the sixteenth an explosion is kept to */
 #define FX_FIRE_LIFE     3.0f
+#define FX_FIRE_STEP     48    /* how far a fireball moves at a step, of 256
+                                  to a square */
+#define FX_LISTED        64    /* explosions of the last build remembered by
+                                  where they were listed */
 #define FX_STEP_MAX      0.5f  /* a tank that moved further in one build
                                   lays no mark across the gap */
 #define FX_LOOK_EVERY    0.4f  /* seconds between looks at the whole map */
@@ -319,9 +327,16 @@ struct Scene3dEntityState {
                        this one with it */
   bool     started; /* there has been a build since the last reset */
   bool     gapNoted; /* the caller said builds were missed */
+  bool     wallOff;  /* the clock on the wall is not read: the host steps
+                        its own time */
   bool     selfTold; /* the caller said, for the next build, whether the
                         player's own tank is alive */
   bool     selfAlive;
+  bool     saidKnown; /* a build has been told whether the own tank is
+                         alive, and saidAlive is what the last one told was.
+                         The caller's word, not anything made out from the
+                         lists: a pause does not forget it */
+  bool     saidAlive;
   double   builtWall; /* the clock on the wall at the last build, seconds; 0
                          for none */
   /* Where a tank's fireball has been listed (fxIsFireballEntry). */
@@ -335,6 +350,11 @@ struct Scene3dEntityState {
     uint8_t frame;
   } shell[FX_SHELLS];
   int      shellCount;
+  /* Where the last build's explosions were listed, 256 to a square. */
+  struct {
+    uint16_t x, z;
+  } listed[FX_LISTED];
+  int      listedCount;
   uint32_t quality;
   float    dt;
   float    clock;
@@ -435,6 +455,14 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->effectsOff = !on;
 }
 
+void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->wallOff = !on;
+}
+
+void scene3dEntitiesSetWallClock(bool on) {
+  scene3dEntitiesSetWallClockIn(NULL, on);
+}
+
 void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
   fxOf(state)->quality = quality;
 }
@@ -501,19 +529,29 @@ static void fxWrapClock(Scene3dEntityState *es) {
 
 /* What one build compares with the next is forgotten, so the build after a
  * pause starts from nothing as the first build does: no tank was seen, no
- * explosion or shell was in the lists, no window is open. What is already
- * drawn, wrecks and marks and smoke, stays. */
-static void fxForget(Scene3dEntityState *es) {
+ * shell was in the lists, no window is open, and no explosion is one that has
+ * just gone off. What is already drawn, wrecks and marks and smoke, stays. keepSelf leaves the player's own
+ * tank as it was seen. */
+static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   int i;
   for (i = 0; i < MAX_TANKS; i++) {
-    es->tank[i].seen = false;
+    /* The player's own tank stays seen for the build told that it has
+       died, which leaves its wreck whatever the step was. */
+    if (!(keepSelf && es->tank[i].seen &&
+          (es->tank[i].flags & SCENE3D_ENT_SELF))) {
+      es->tank[i].seen = false;
+    }
     es->tank[i].goneAt = 0.0f;
     es->tank[i].firedAt = 0.0f;
     es->tank[i].marking = false;
   }
-  for (i = 0; i < FX_BANGS; i++) es->bang[i].seenAt = 0.0f;
-  for (i = 0; i < FX_FIRES; i++) es->fire[i].at = 0.0f;
+  /* An explosion remembered stays remembered, as one that went off unseen:
+     still in the lists at the next build it is the same explosion, which
+     leaves no second mark and starts nothing. Where a fireball has been is
+     kept too, so the rest of its trail is still placed as its trail. */
+  for (i = 0; i < FX_BANGS; i++) es->bang[i].fresh = false;
   es->shellCount = 0;
+  es->listedCount = 0;
   es->started = false;
 }
 
@@ -529,8 +567,19 @@ static void fxForget(Scene3dEntityState *es) {
  * its position: every other explosion is kept by the game pixel, a sixteenth
  * of a square, so its two sub-square numbers are multiples of 16. An entry
  * with either one not a multiple of 16 is therefore a fireball for certain.
- * A fireball that happens to lie on a sixteenth both ways, one build in 256
- * while it flies, cannot be told from the entry.
+ *
+ * That test alone misses a fireball whose every place is on a sixteenth both
+ * ways, which is not rare: a step is 48 of 256 along the heading, so a tank
+ * that dies on a sixteenth facing a compass point, as one does on the middle
+ * of the square it started on, throws a fireball that stays on sixteenths for
+ * its whole flight. Such a one is told by two things together
+ * (fxIsAlignedFireball): it is in an explosion's first frame with another
+ * explosion listed exactly one step from it along a row or a column, which is
+ * its trail, and the last build listed nothing where it is, since a fireball
+ * moves and an explosion in its first frame stays for several builds. What
+ * neither test can tell is a fireball on a sixteenth before it has made its
+ * first step, for that one step; and a shell that lands exactly a step along
+ * a row or column from an explosion still listed is taken for one.
  *
  * The trail a fireball leaves (tkExplosionUpdate) is ordinary explosions,
  * each made at the fireball's middle a step before where it is listed next,
@@ -541,6 +590,37 @@ static void fxForget(Scene3dEntityState *es) {
  * lands that close to a flying fireball is drawn half a square out. */
 static bool fxIsFireballEntry(uint8_t wx, uint8_t wy) {
   return (wx & 15) != 0 || (wy & 15) != 0;
+}
+
+static bool fxIsExplosionFrame(uint8_t frame) {
+  return frame >= SHELL_EXPLOSION8 && frame <= SHELL_EXPLOSION1;
+}
+
+/* Whether an entry that lies on a sixteenth both ways is a fireball all the
+ * same: see above. remembered is false for a build that keeps no memory,
+ * which goes by the trail alone. */
+static bool fxIsAlignedFireball(const Scene3dEntityState *es,
+                                screenBullets list,
+                                const struct screenBulletsObj *q,
+                                bool remembered) {
+  int x = (int)q->mx * 256 + (int)q->wx, z = (int)q->my * 256 + (int)q->wy;
+  bool trail = false;
+  screenBullets o;
+  int i;
+
+  if (q->frame != SHELL_EXPLOSION1) return false;
+  for (o = list; o != NULL && !trail; o = o->next) {
+    int dx, dz;
+    if (o == q || !fxIsExplosionFrame(o->frame)) continue;
+    dx = abs((int)o->mx * 256 + (int)o->wx - x);
+    dz = abs((int)o->my * 256 + (int)o->wy - z);
+    trail = (dx == FX_FIRE_STEP && dz == 0) || (dx == 0 && dz == FX_FIRE_STEP);
+  }
+  if (!trail) return false;
+  for (i = 0; remembered && i < es->listedCount; i++) {
+    if ((int)es->listed[i].x == x && (int)es->listed[i].z == z) return false;
+  }
+  return true;
 }
 
 /* A fireball is listed at (x, z): remembered as a place it has been. */
@@ -576,13 +656,14 @@ static bool fxIsFireball(Scene3dEntityState *es, float x, float z) {
 
 void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
-  bool lean = es->leanInMatrix, off = es->effectsOff;
+  bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
   uint32_t quality = es->quality, revision = es->marksRevision;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh;
   memset(es, 0, sizeof(*es));
   es->leanInMatrix = lean;
   es->effectsOff = off;
+  es->wallOff = wallOff;
   es->quality = quality;
   es->ground = ground;
   es->marksMesh = mesh;
@@ -1165,7 +1246,10 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     int k;
     r->born = es->clock + 0.2f;
     /* 2: it was on a boat, and the boat goes down under it. */
-    w->param = (t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1;
+    w->param = (uint8_t)((t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1);
+    /* A wreck on the water keeps the seconds to its next spray in its scale,
+       which a new spot has at 1: the spray starts with the sinking. */
+    w->scale = 0.0f;
     for (k = 0; k < 8; k++) {
       float turn = (float)k * (TWO_PI_F / 8.0f) + fxRandom(es) * 0.5f;
       FxPuff *s = fxAddPuff(es, t->x + sinf(turn) * 0.26f, t->y + 0.05f,
@@ -1290,11 +1374,15 @@ static void fxFindPills(Scene3dEntityState *es, const OverviewMap *om) {
   }
 }
 
-/* A forest square in view has become open ground: its trees fall. */
-static void fxFellTrees(Scene3dEntityState *es, int mx, int my,
-                        const uint8_t *heights) {
+/* A forest square in view has become open ground: its trees fall, the ones
+ * that were drawn on it, which in a forest's middle are three crowns larger
+ * than the trees at its edge. */
+static void fxFellTrees(Scene3dEntityState *es, const OverviewMap *om, int mx,
+                        int my, const uint8_t *heights) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count = scene3dGroundTreesAt(mx, my, tree);
+  int count = scene3dGroundForestWasRoofed(om, mx, my)
+                  ? scene3dGroundRoofTreesAt(mx, my, tree)
+                  : scene3dGroundTreesAt(mx, my, tree);
   int i;
   for (i = 0; i < count; i++) {
     float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
@@ -1382,7 +1470,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   if (events > 12) return;
   for (i = 0; i < events; i++) {
     if (event[i].what == 1) {
-      fxFellTrees(es, event[i].x, event[i].y, heights);
+      fxFellTrees(es, om, event[i].x, event[i].y, heights);
     } else {
       fxBreakWall(es, event[i].x, event[i].y, heights, event[i].what == 2);
     }
@@ -1507,22 +1595,36 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   float dt = es->haveDt ? es->dt : FX_DEFAULT_DT;
   int guns = 0;
   int count = 0;
+  /* The player's own tank has died: the caller says it is dead where the
+     last build that was told anything was told it was alive. That makes its
+     wreck, once, on this build whatever the step and whether or not builds
+     were missed. Dead and said dead before, it makes nothing however the
+     lists look. Said dead with nothing said before is a death only when
+     this build can be compared with the last. */
+  bool died;
   int i;
 
   if (!es->haveDt) es->gap = false;
   /* A pause is told three ways, any of which is enough: the caller's time
      step, the caller saying so, and the clock on the wall, which no caller
-     can get wrong. The build after one starts from nothing. */
+     can get wrong but one that steps its own time may turn off. The build
+     after one starts from nothing. */
   {
     double wall = fxWallNow();
-    if (es->gapNoted ||
-        (es->builtWall > 0.0 && wall - es->builtWall > FX_GAP_WALL)) {
+    if (es->gapNoted || (!es->wallOff && es->builtWall > 0.0 &&
+                         wall - es->builtWall > FX_GAP_WALL)) {
       es->gap = true;
     }
     es->gapNoted = false;
     es->builtWall = wall;
   }
-  if (es->gap) fxForget(es);
+  died = es->selfTold && !es->selfAlive &&
+         (es->saidKnown ? es->saidAlive : !es->gap && es->started);
+  if (es->selfTold) {
+    es->saidKnown = true;
+    es->saidAlive = es->selfAlive;
+  }
+  if (es->gap) fxForget(es, died);
   /* The first build has nothing before it to compare with. */
   if (!es->started) es->gap = true;
   /* Times kept from the clock read 0 as never, so it starts above that. */
@@ -1549,7 +1651,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
            this now is the one death the lists do tell. */
         FxTank *own = t->playerNum < MAX_TANKS ? &es->tank[t->playerNum] : NULL;
         if (effects && own != NULL && t->frame == TANK_TRANSPARENT &&
-            own->seen && (own->flags & SCENE3D_ENT_SELF) && !es->gap) {
+            own->seen && (own->flags & SCENE3D_ENT_SELF) &&
+            (es->selfTold ? died : !es->gap)) {
           fxWreck(es, own, om);
         }
         if (own != NULL) {
@@ -1633,19 +1736,18 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (present[i] || !t->seen) continue;
     t->seen = false;
     t->goneAt = 0.0f;
-    if (es->gap) continue;
+    if (es->gap && !(died && (t->flags & SCENE3D_ENT_SELF))) continue;
     /* The player's own tank is not in every list while it lives: the lists
        hold only what stands on ground shown live, and while the player
        watches a pillbox, a base or an ally under a rule that shows the one
        thing watched, the ground round their own tank is not. So its going is
-       its death only when the caller says the tank is dead. Told it is
-       alive, nothing happened. Told nothing, it is held to an explosion on
+       its death only when the caller says the tank is dead and had not
+       said so before. Told it is alive, or dead still, nothing happened. Told nothing, it is held to an explosion on
        its place like any other tank, without the tests for driving out of
        sight, which the player's own tank cannot do. */
     own = (t->flags & SCENE3D_ENT_SELF) != 0;
-    if (own && es->selfTold && es->selfAlive) continue;
     if (own && es->selfTold) {
-      fxWreck(es, t, om);
+      if (died) fxWreck(es, t, om);
       continue;
     }
     if (!own && (!t->inSight || !fxCannotHide(om, t->x, t->z))) continue;
@@ -1703,8 +1805,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     /* The fireballs first, wherever they come in the list, so that a trail
        listed before its fireball is known for one. */
     for (q = *bullets; effects && q != NULL; q = q->next) {
-      if (q->frame >= SHELL_EXPLOSION8 && q->frame <= SHELL_EXPLOSION1 &&
-          !offMap(q->mx, q->my) && fxIsFireballEntry(q->wx, q->wy)) {
+      if (fxIsExplosionFrame(q->frame) && !offMap(q->mx, q->my) &&
+          (fxIsFireballEntry(q->wx, q->wy) ||
+           fxIsAlignedFireball(es, *bullets, q, true))) {
         fxFireAt(es, (float)q->mx + (float)q->wx / WORLD_PER_SQUARE,
                  (float)q->my + (float)q->wy / WORLD_PER_SQUARE);
       }
@@ -1772,7 +1875,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
            square round it. A tank's fireball and the trail it leaves are
            listed at their middle, in the same frames. */
         if (!fxIsFireballEntry(q->wx, q->wy) &&
-            !(effects && fxIsFireball(es, x, z))) {
+            !(effects ? fxIsFireball(es, x, z)
+                      : fxIsAlignedFireball(es, *bullets, q, false))) {
           x += 0.5f;
           z += 0.5f;
         }
@@ -1802,6 +1906,19 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (effects) {
     memcpy(es->shell, shell, sizeof(es->shell[0]) * (size_t)shells);
     es->shellCount = shells;
+    es->listedCount = 0;
+    if (bullets != NULL) {
+      screenBullets q;
+      for (q = *bullets; q != NULL && es->listedCount < FX_LISTED;
+           q = q->next) {
+        if (!fxIsExplosionFrame(q->frame)) continue;
+        es->listed[es->listedCount].x =
+            (uint16_t)((unsigned)q->mx * 256u + (unsigned)q->wx);
+        es->listed[es->listedCount].z =
+            (uint16_t)((unsigned)q->my * 256u + (unsigned)q->wy);
+        es->listedCount++;
+      }
+    }
     es->started = true;
   }
   if (!effects) return count;
