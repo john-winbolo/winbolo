@@ -70,6 +70,24 @@
 #define VIEW_EYE_CLEARANCE      0.6f
 #define VIEW_EYE_LIFT_MAX_PITCH 1.2f
 
+/* Where a moving thing was drawn last frame, so this frame can draw it part
+ * of the way to where the sim now has it. */
+typedef struct ViewTrack {
+  uint8_t kind;
+  uint8_t playerNum;
+  bool    taken;
+  float   pos[3];
+  float   heading;
+} ViewTrack;
+
+/* How quickly a drawn thing closes on its place in the sim, per second (the
+ * gap shrinks by 1 - exp(-rate * dt) a frame), and the jump past which it is
+ * put straight there: a respawn, or a seek in a recording. */
+#define VIEW_TRACK_RATE       28.0f
+#define VIEW_TRACK_SHELL_RATE 55.0f
+#define VIEW_TRACK_TURN_RATE  16.0f
+#define VIEW_TRACK_CUT        1.5f
+
 typedef struct ViewModel {
   uint8_t         kind;
   uint8_t         param;
@@ -132,10 +150,16 @@ struct Scene3dView {
   bool           hadHeights;
 
   Scene3dPlacement placements[VIEW_MAX_PLACEMENTS];
+  ViewTrack        tracks[VIEW_MAX_PLACEMENTS];
+  int              trackCount;
+  bool             smoothMotion;
   Scene3dViewLabel labels[VIEW_MAX_LABELS];
   int              labelCount;
   Scene3dViewBlip  blips[VIEW_MAX_BLIPS];
   int              blipCount;
+  Scene3dViewRadarCell radarCells[SCENE3D_VIEW_RADAR_CELLS];
+  int                  radarCellCount;
+  float                radarTurn;
 
   float statMs;
   int   statChunks;
@@ -247,6 +271,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->renderer = renderer;
   v->hoverX = v->hoverY = -1;
   v->zoom = 1.0f;
+  v->smoothMotion = true;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
   if (v->seen == NULL || v->gpu == NULL) {
@@ -332,6 +357,7 @@ void scene3dViewReset(Scene3dView *v) {
   v->lastHeights = NULL;
   v->camera.placed = false;
   v->haveLast = false;
+  v->trackCount = 0;
 }
 
 void scene3dViewSetSlide(Scene3dView *v, float slide) {
@@ -598,6 +624,86 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   viewLiftEye(&v->camera, heights);
 }
 
+/* ---- motion between sim ticks ---- */
+
+static bool viewKindIsTank(uint8_t kind) {
+  return kind == SCENE3D_MODEL_TANK || kind == SCENE3D_MODEL_TANK_BOAT;
+}
+
+static bool viewKindMoves(uint8_t kind) {
+  return viewKindIsTank(kind) || kind == SCENE3D_MODEL_BUILDER ||
+         kind == SCENE3D_MODEL_BUILDER_CHUTE || kind == SCENE3D_MODEL_SHELL;
+}
+
+/* The track a placement carries on from: a tank's by its player, anything
+ * else's the nearest of its kind that nothing has claimed yet. */
+static ViewTrack *viewFindTrack(Scene3dView *v, const Scene3dPlacement *p) {
+  ViewTrack *best = NULL;
+  float bestD = VIEW_TRACK_CUT * VIEW_TRACK_CUT;
+  bool tank = viewKindIsTank(p->kind);
+  for (int i = 0; i < v->trackCount; i++) {
+    ViewTrack *t = &v->tracks[i];
+    if (t->taken) {
+      continue;
+    }
+    if (tank ? (!viewKindIsTank(t->kind) || t->playerNum != p->playerNum)
+             : t->kind != p->kind) {
+      continue;
+    }
+    float dx = t->pos[0] - p->pos[0], dz = t->pos[2] - p->pos[2];
+    float d = dx * dx + dz * dz;
+    if (d < bestD) {
+      bestD = d;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/* The sim moves things once a tick, and a recording in sixteenths of a
+ * square and of a turn; the picture is drawn more often than either. Each
+ * moving thing is drawn part of the way from where it was drawn last frame
+ * to where the lists now have it, so it moves every frame. */
+static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
+  const float pi = 3.14159265f;
+  ViewTrack next[VIEW_MAX_PLACEMENTS];
+  int nextCount = 0;
+  bool blend = v->smoothMotion && dt > 0.0f;
+  float move = 1.0f - expf(-VIEW_TRACK_RATE * dt);
+  float shell = 1.0f - expf(-VIEW_TRACK_SHELL_RATE * dt);
+  float turn = 1.0f - expf(-VIEW_TRACK_TURN_RATE * dt);
+
+  for (int i = 0; i < v->trackCount; i++) {
+    v->tracks[i].taken = false;
+  }
+  for (int i = 0; i < total; i++) {
+    Scene3dPlacement *p = &v->placements[i];
+    if (!viewKindMoves(p->kind)) {
+      continue;
+    }
+    ViewTrack *t = blend ? viewFindTrack(v, p) : NULL;
+    if (t != NULL) {
+      float a = p->kind == SCENE3D_MODEL_SHELL ? shell : move;
+      t->taken = true;
+      for (int c = 0; c < 3; c++) {
+        p->pos[c] = t->pos[c] + (p->pos[c] - t->pos[c]) * a;
+      }
+      float gap = p->heading - t->heading;
+      while (gap > pi) gap -= 2.0f * pi;
+      while (gap < -pi) gap += 2.0f * pi;
+      p->heading = t->heading + gap * (p->kind == SCENE3D_MODEL_SHELL ? 1.0f : turn);
+    }
+    ViewTrack *n = &next[nextCount++];
+    n->kind = p->kind;
+    n->playerNum = p->playerNum;
+    n->taken = false;
+    memcpy(n->pos, p->pos, sizeof n->pos);
+    n->heading = p->heading;
+  }
+  memcpy(v->tracks, next, (size_t)nextCount * sizeof next[0]);
+  v->trackCount = nextCount;
+}
+
 /* ---- labels and the radar ---- */
 
 static void viewAddLabel(Scene3dView *v, const float world[3], uint8_t kind,
@@ -636,6 +742,63 @@ static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
   b->ahead = dx * sy - dz * cy;
   memcpy(b->rgba, p->rgba, 4);
   b->self = (p->flags & SCENE3D_ENT_SELF) != 0;
+}
+
+/* A flat colour for a kind of ground, for the radar's plot. */
+static void viewRadarColour(Scene3dGroundKind kind, uint8_t rgba[4]) {
+  static const uint8_t colours[][3] = {
+      [SCENE3D_GROUND_UNSEEN] = {0, 0, 0},
+      [SCENE3D_GROUND_GRASS] = {86, 142, 62},
+      [SCENE3D_GROUND_SWAMP] = {74, 104, 86},
+      [SCENE3D_GROUND_ROAD] = {96, 96, 100},
+      [SCENE3D_GROUND_BRIDGE] = {120, 112, 100},
+      [SCENE3D_GROUND_CRATER] = {96, 84, 60},
+      [SCENE3D_GROUND_RUBBLE] = {128, 112, 96},
+      [SCENE3D_GROUND_FOREST] = {34, 88, 40},
+      [SCENE3D_GROUND_RIVER] = {60, 130, 200},
+      [SCENE3D_GROUND_DEEP_SEA] = {24, 70, 150},
+      [SCENE3D_GROUND_BOAT] = {150, 110, 70},
+      [SCENE3D_GROUND_BUILDING] = {150, 86, 62},
+      [SCENE3D_GROUND_HALF_BUILDING] = {130, 96, 80},
+      [SCENE3D_GROUND_PILL] = {220, 70, 60},
+      [SCENE3D_GROUND_BASE] = {230, 230, 235},
+  };
+  unsigned k = (unsigned)kind;
+  if (k >= sizeof colours / sizeof colours[0]) {
+    k = SCENE3D_GROUND_GRASS;
+  }
+  memcpy(rgba, colours[k], 3);
+  rgba[3] = 255;
+}
+
+/* The live squares round the focus, for the radar to plot under its dots. */
+static void viewRadarGround(Scene3dView *v, const OverviewMap *om) {
+  const int reach = (int)SCENE3D_VIEW_RADAR_RANGE;
+  int fx = (int)floorf(v->camera.focus[0]);
+  int fz = (int)floorf(v->camera.focus[2]);
+  float cy = cosf(v->camera.yaw), sy = sinf(v->camera.yaw);
+  v->radarTurn = v->camera.yaw;
+  for (int mz = fz - reach; mz <= fz + reach; mz++) {
+    for (int mx = fx - reach; mx <= fx + reach; mx++) {
+      if (mx < 0 || mz < 0 || mx >= MAP_ARRAY_SIZE || mz >= MAP_ARRAY_SIZE ||
+          v->radarCellCount >= SCENE3D_VIEW_RADAR_CELLS) {
+        continue;
+      }
+      if (scene3dGroundIsRemembered(om->flags[mx][mz])) {
+        continue;
+      }
+      Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[mx][mz]);
+      if (kind == SCENE3D_GROUND_UNSEEN) {
+        continue;
+      }
+      float dx = (float)mx + 0.5f - v->camera.focus[0];
+      float dz = (float)mz + 0.5f - v->camera.focus[2];
+      Scene3dViewRadarCell *c = &v->radarCells[v->radarCellCount++];
+      c->right = dx * cy + dz * sy;
+      c->ahead = dx * sy - dz * cy;
+      viewRadarColour(kind, c->rgba);
+    }
+  }
 }
 
 static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
@@ -746,6 +909,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   v->labelCount = 0;
   v->blipCount = 0;
+  v->radarCellCount = 0;
   v->statChunks = 0;
   v->statModels = 0;
 
@@ -767,6 +931,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
     }
   }
+  viewSmoothPlacements(v, total, dt);
   const Scene3dPlacement *self = NULL;
   for (int i = 0; i < total; i++) {
     if (v->placements[i].flags & SCENE3D_ENT_SELF) {
@@ -857,6 +1022,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
     }
     viewItemLabels(v, in);
+    viewRadarGround(v, om);
 
     if (self != NULL) {
       viewDrawMarker(v, v->selfMesh, self->pos[0],
@@ -958,6 +1124,12 @@ bool scene3dViewGroundTiles(const Scene3dView *v) {
   return v != NULL && v->groundTiles;
 }
 
+void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->smoothMotion = on;
+  }
+}
+
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->labelSelf = on;
@@ -1007,6 +1179,18 @@ int scene3dViewLabelCount(const Scene3dView *v) {
 
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v) {
   return v != NULL ? v->labels : NULL;
+}
+
+int scene3dViewRadarCellCount(const Scene3dView *v) {
+  return v != NULL ? v->radarCellCount : 0;
+}
+
+const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v) {
+  return v != NULL ? v->radarCells : NULL;
+}
+
+float scene3dViewRadarTurn(const Scene3dView *v) {
+  return v != NULL ? v->radarTurn : 0.0f;
 }
 
 int scene3dViewBlipCount(const Scene3dView *v) {

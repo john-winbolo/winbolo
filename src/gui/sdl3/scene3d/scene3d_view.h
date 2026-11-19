@@ -85,6 +85,15 @@ typedef struct Scene3dViewBlip {
  * the block of squares a client is sent round its tank. */
 #define SCENE3D_VIEW_RADAR_RANGE 14.5f
 
+/* One live square of ground under the radar's dots: its middle, placed as a
+ * blip is, and a flat colour for what stands on it. */
+typedef struct Scene3dViewRadarCell {
+  float   right, ahead;
+  uint8_t rgba[4];
+} Scene3dViewRadarCell;
+
+#define SCENE3D_VIEW_RADAR_CELLS (29 * 29)
+
 /* device is the GPU device behind renderer (SDL_GetGPURendererDevice); the
  * caller keeps both alive until scene3dViewDestroy. NULL when either is NULL
  * or the drawer cannot be made on this device. */
@@ -142,6 +151,12 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
 void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles);
 bool scene3dViewGroundTiles(const Scene3dView *v);
 
+/* Whether tanks, builders and shells are drawn moving every frame, part of
+ * the way each frame to where the lists have them, in place of stepping
+ * once a sim tick. On unless set; off draws them exactly where the lists
+ * say, which a picture of one moment wants. */
+void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
+
 /* Whether the player's own tank gets a name label as the others do. Off
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
@@ -182,6 +197,15 @@ const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
  * render. */
 int                    scene3dViewBlipCount(const Scene3dView *v);
 const Scene3dViewBlip *scene3dViewBlips(const Scene3dView *v);
+
+/* The live squares within the radar's range at the last render, and the
+ * camera's turn (radians clockwise from north) they were placed with: a
+ * square's east side lies along (cos turn, sin turn) in (right, ahead) and
+ * its south side along (sin turn, -cos turn). Squares the player only
+ * remembers are left out, so the plot shows the live block's shape. */
+int   scene3dViewRadarCellCount(const Scene3dView *v);
+const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v);
+float scene3dViewRadarTurn(const Scene3dView *v);
 
 /* How long the last render took on the CPU, in milliseconds, and how many
  * chunks and models it drew. Any pointer may be NULL. */
