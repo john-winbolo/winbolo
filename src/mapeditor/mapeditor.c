@@ -4513,6 +4513,15 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_KEY_DOWN: {
                 if (ev.key.repeat) break;
+#ifdef MAPEDITOR_VIEW3D
+                /* F3 is no panel's key, so it works whichever of them has
+                   the keyboard; a panel has it from the moment the editor
+                   opens until the canvas is clicked. */
+                if (ev.key.key == SDLK_F3) {
+                    meToggleView3d(ed);
+                    break;
+                }
+#endif
                 if (mapEditorImguiWantKeyboard()) break;
 
                 SDL_Keymod mod = SDL_GetModState();
@@ -4658,9 +4667,6 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     break;
                 case SDLK_N: ed->mineMode = !ed->mineMode; break;
                 case SDLK_H: ed->showHeightsOnly = !ed->showHeightsOnly; break;
-#ifdef MAPEDITOR_VIEW3D
-                case SDLK_F3: meToggleView3d(ed); break;
-#endif
                 /* Terrain tool shortcuts */
                 case SDLK_P: ed->activeTool = ME_TOOL_PENCIL; break;
                 case SDLK_L: ed->activeTool = ME_TOOL_LINE; break;
