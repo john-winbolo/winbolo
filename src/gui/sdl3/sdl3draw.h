@@ -85,6 +85,30 @@ SDL_Window *sdl3DrawGetWindow(void);
 SDL_Renderer *sdl3DrawGetRenderer(void);
 SDL_Texture *sdl3DrawGetTilesTexture(void);
 
+/* The GPU device the window's renderer draws with, for the 3D view to draw
+   with too. NULL when the renderer is not SDL's GPU 2D renderer: the game was
+   started without WINBOLO_GPU_RENDERER=1, or no GPU device could be made. The
+   renderer owns the device; never destroy it. Render thread only. */
+SDL_GPUDevice *sdl3DrawGetGpuDevice(void);
+/* Makes a texture the window's renderer can draw from a GPU colour texture
+   the 3D view drew into, with no copy: pass scene3dGpuTargetColourTexture
+   and the target's size. The texture shows whatever the last finished 3D
+   frame left there, so make it once per target, not once per frame. Destroy
+   it with SDL_DestroyTexture before the target is destroyed; that does not
+   free the GPU texture. NULL when sdl3DrawGetGpuDevice is NULL.
+
+   Order in one frame: scene3dGpuFrameBegin, the draws, scene3dGpuFrameEnd,
+   then SDL_RenderTexture of this texture anywhere before SDL_RenderPresent.
+   The 2D renderer hands its drawing to the GPU at present time, after the
+   scene, so the picture is the one just drawn. */
+SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
+                                    int height);
+/* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
+   set to a .bmp path, saves the picture about to be presented, once, on the
+   180th call. Called just before SDL_RenderPresent by the welcome screen and
+   the in-game loop; does nothing without the variable. */
+void sdl3DrawDebugFrameDump(void);
+
 /* In-window Map Overview mode: the overview fills the game window and the
    classic 15x15 view and chrome are not drawn. */
 void sdl3DrawSetOverviewInWindow(bool active);

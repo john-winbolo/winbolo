@@ -521,6 +521,9 @@ static TURNTYPE     gManStatusAngle = 0;
    drawing choke points; sim-tick callbacks that used to draw directly now
    only update caches, and the per-frame render pass repaints from them. */
 static SDL_ThreadID gRenderThread = 0;
+/* The GPU device behind gRenderer when it is SDL's GPU 2D renderer, else
+   NULL. The renderer owns it and destroys it. */
+static SDL_GPUDevice *gGpuDevice = NULL;
 
 bool sdl3DrawOnRenderThread(void) {
   /* Before the renderer exists (startup) there is no wrong thread yet. */
@@ -1900,6 +1903,92 @@ static void tabletNewswireDraw(void) {
                         gTabletNewswireText, gTabletNewswireBack);
 }
 
+/* Creates the window's one renderer. With WINBOLO_GPU_RENDERER=1 in the
+   environment it is SDL's GPU 2D renderer, whose GPU device the 3D view
+   draws with too (see sdl3DrawGetGpuDevice); with that unset, or where no
+   GPU device can be made, it is the renderer SDL picks by default, as it
+   always was. The choice is made once here and never changes. */
+static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
+  const char *choice = SDL_getenv("WINBOLO_GPU_RENDERER");
+  gGpuDevice = NULL;
+  if (choice != NULL && SDL_strcmp(choice, "1") == 0) {
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
+    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+    /* Name the shader formats the 3D view carries, so the device SDL makes
+       for the renderer takes them. */
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
+    SDL_Renderer *renderer = SDL_CreateRendererWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (renderer != NULL) {
+      gGpuDevice = SDL_GetGPURendererDevice(renderer);
+      WB_LOG_INFO(WB_LOG_CAT_GUI,
+                  "sdl3DrawSetup: GPU renderer on the %s driver",
+                  gGpuDevice ? SDL_GetGPUDeviceDriver(gGpuDevice) : "?");
+      return renderer;
+    }
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "sdl3DrawSetup: WINBOLO_GPU_RENDERER=1 but no GPU renderer "
+                "could be made (%s); using the default renderer",
+                SDL_GetError());
+  }
+  return SDL_CreateRenderer(window, NULL);
+}
+
+SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {
+  return gGpuDevice;
+}
+
+SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
+                                    int height) {
+  if (gGpuDevice == NULL || gRenderer == NULL || colour == NULL) {
+    return NULL;
+  }
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, colour);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, SDL_TEXTUREACCESS_STATIC);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, width);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, height);
+  SDL_Texture *texture = SDL_CreateTextureWithProperties(gRenderer, props);
+  SDL_DestroyProperties(props);
+  if (texture == NULL) {
+    WB_LOG_ERROR(WB_LOG_CAT_GUI, "sdl3DrawWrapGpuTexture: %s", SDL_GetError());
+    return NULL;
+  }
+  /* The scene is a finished opaque picture: copy it, do not blend it. */
+  SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+  return texture;
+}
+
+void sdl3DrawDebugFrameDump(void) {
+  static int frames = 0;
+  static bool done = false;
+  if (done || gRenderer == NULL) {
+    return;
+  }
+  const char *path = SDL_getenv("WINBOLO_FRAME_DUMP");
+  if (path == NULL || path[0] == '\0') {
+    done = true;
+    return;
+  }
+  /* Late enough for the menu's background game to be running. */
+  if (++frames < 180) {
+    return;
+  }
+  done = true;
+  SDL_Surface *shot = SDL_RenderReadPixels(gRenderer, NULL);
+  if (shot == NULL || !SDL_SaveBMP(shot, path)) {
+    WB_LOG_WARN(WB_LOG_CAT_GUI, "sdl3DrawDebugFrameDump: %s", SDL_GetError());
+  } else {
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "sdl3DrawDebugFrameDump: wrote %s (%s renderer)",
+                path, SDL_GetRendererName(gRenderer));
+  }
+  SDL_DestroySurface(shot);
+}
+
 bool sdl3DrawSetup(int zoomFactor) {
   gZoomFactor = zoomFactor;
   sdl3DrawStatusSetZoom(gZoomFactor);
@@ -1972,7 +2061,7 @@ bool sdl3DrawSetup(int zoomFactor) {
   /* Aspect ratio is enforced dynamically in sdl3imgui.cpp resize handler
      to account for the fixed 22px menu bar. */
 
-  gRenderer = SDL_CreateRenderer(gWindow, NULL);
+  gRenderer = sdl3DrawCreateRenderer(gWindow);
   if (gRenderer == NULL) {
     WB_LOG_ERROR(WB_LOG_CAT_GUI, "sdl3DrawSetup: SDL_CreateRenderer failed: %s", SDL_GetError());
     SDL_DestroyWindow(gWindow);
@@ -2208,6 +2297,7 @@ void sdl3DrawCleanup(void) {
   if (gRenderer) {
     SDL_DestroyRenderer(gRenderer);
     gRenderer = NULL;
+    gGpuDevice = NULL;
   }
   macOSPinchZoomDestroy();
   if (gWindow) {

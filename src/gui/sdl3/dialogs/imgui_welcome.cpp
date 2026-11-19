@@ -850,6 +850,7 @@ extern "C" int imguiWelcomeShow(void) {
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump();
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);

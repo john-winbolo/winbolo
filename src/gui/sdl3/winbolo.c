@@ -888,6 +888,7 @@ int main(int argc, char *argv[]) {
         sdl3ImguiPumpAndRender(cs);
         {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
+          sdl3DrawDebugFrameDump();
           if (ren) SDL_RenderPresent(ren);
         }
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */
