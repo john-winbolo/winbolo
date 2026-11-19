@@ -195,6 +195,13 @@ struct Scene3dGpu {
   Uint32                  batchCount, batchCap;
   SDL_GPUBuffer          *batchBuffer;
   Uint32                  batchBytes;
+  /* What every upload goes through. */
+  SDL_GPUTransferBuffer  *transfer;
+  Uint32                  transferBytes;
+  /* What uploads made as a frame ends are recorded into: handed to the GPU
+   * before the frame itself. The shadow map's command buffer when the frame
+   * has one, since that goes first anyway. NULL until one is wanted. */
+  SDL_GPUCommandBuffer   *lateCmd;
   /* The entity state asked for marks, clearings and whether it was built,
    * and told the quality. NULL is the one the process keeps. */
   Scene3dEntityState     *entities;
@@ -283,35 +290,49 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
   }
 }
 
-/* Copies bytes into a GPU buffer or texture through a transfer buffer, in a
- * command buffer of its own so it can run in the middle of a frame. Exactly
- * one of buffer and texture is set. */
+/* Copies bytes into a GPU buffer or texture through the drawer's one transfer
+ * buffer, which is made bigger when it must be and is otherwise kept: making
+ * one for each upload cost a third of a millisecond a frame on Direct3D 12.
+ * Mapping it with cycling gives fresh storage while an earlier copy is still
+ * waiting. The copy is recorded into `into`, which the caller hands to the
+ * GPU before anything that reads the result, or with NULL into a command
+ * buffer of its own that is handed over here. Exactly one of buffer and
+ * texture is set. */
 static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
                           SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
-                          Uint32 width, Uint32 height, Uint32 mipLevel) {
-  SDL_GPUTransferBufferCreateInfo tbInfo;
-  SDL_zero(tbInfo);
-  tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-  tbInfo.size = size;
-  SDL_GPUTransferBuffer *transfer =
-      SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
-  if (transfer == NULL) {
-    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
-                 SDL_GetError());
-    return false;
+                          Uint32 width, Uint32 height, Uint32 mipLevel,
+                          SDL_GPUCommandBuffer *into) {
+  if (gpu->transfer == NULL || gpu->transferBytes < size) {
+    SDL_GPUTransferBufferCreateInfo tbInfo;
+    SDL_zero(tbInfo);
+    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbInfo.size = size + size / 2;
+    if (tbInfo.size < 65536u) tbInfo.size = 65536u;
+    SDL_GPUTransferBuffer *grown =
+        SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+    if (grown == NULL) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
+                   SDL_GetError());
+      return false;
+    }
+    /* A copy already recorded keeps the old one alive until it is done. */
+    SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
+    gpu->transfer = grown;
+    gpu->transferBytes = tbInfo.size;
   }
-  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, false);
+  SDL_GPUTransferBuffer *transfer = gpu->transfer;
+  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, true);
   if (mapped == NULL) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
                  SDL_GetError());
-    SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
     return false;
   }
   SDL_memcpy(mapped, bytes, size);
   SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
 
   bool ok = false;
-  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  SDL_GPUCommandBuffer *cmd =
+      into != NULL ? into : SDL_AcquireGPUCommandBuffer(gpu->device);
   if (cmd != NULL) {
     SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
     if (buffer != NULL) {
@@ -339,13 +360,12 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_UploadToGPUTexture(copy, &src, &dst, false);
     }
     SDL_EndGPUCopyPass(copy);
-    ok = SDL_SubmitGPUCommandBuffer(cmd);
+    ok = into != NULL ? true : SDL_SubmitGPUCommandBuffer(cmd);
   }
   if (!ok) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: upload: %s",
                  SDL_GetError());
   }
-  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
   return ok;
 }
 
@@ -710,7 +730,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
           gpu->samplerAtlas != NULL && gpu->white != NULL &&
           scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
-                        1, 1, 0));
+                        1, 1, 0, NULL));
     if (!ok) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
                    SDL_GetError());
@@ -747,6 +767,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   }
   scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
   SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
+  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
   SDL_free(gpu);
@@ -781,8 +802,20 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
   return true;
 }
 
+static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                              const Scene3dMesh *mesh,
+                              SDL_GPUCommandBuffer *into);
+
 bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           const Scene3dMesh *mesh) {
+  return scene3dMeshUpload(gpu, gpuMesh, mesh, NULL);
+}
+
+/* scene3dGpuMeshUpdate with its copies recorded into `into`, or handed to the
+ * GPU by themselves for NULL. */
+static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                              const Scene3dMesh *mesh,
+                              SDL_GPUCommandBuffer *into) {
   if (gpu == NULL || gpuMesh == NULL || mesh == NULL) {
     return false;
   }
@@ -919,9 +952,9 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     gpuMesh->detailRadius[cell] = SDL_sqrtf(square);
   }
   bool ok = scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
-                          NULL, 0, 0, 0) &&
+                          NULL, 0, 0, 0, into) &&
             scene3dUpload(gpu, ordered, total * (Uint32)sizeof(uint32_t),
-                          gpuMesh->indexBuffer, NULL, 0, 0, 0);
+                          gpuMesh->indexBuffer, NULL, 0, 0, 0, into);
   if (!ok) {
     SDL_free(ordered);
     return false;
@@ -1047,7 +1080,8 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
   texture->sampler = sampler;
   bool ok = texture->texture != NULL &&
             scene3dUpload(gpu, rgba, (Uint32)width * (Uint32)height * 4, NULL,
-                          texture->texture, (Uint32)width, (Uint32)height, 0);
+                          texture->texture, (Uint32)width, (Uint32)height, 0,
+                          NULL);
   if (ok && levels > 1) {
     /* Two buffers, each level made from the one before. */
     uint8_t *a = SDL_malloc((size_t)width * (size_t)height);
@@ -1062,7 +1096,7 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
       h /= 2;
       ok = scene3dUpload(gpu, to, (Uint32)w * (Uint32)h * 4, NULL,
                          texture->texture, (Uint32)w, (Uint32)h,
-                         (Uint32)level);
+                         (Uint32)level, NULL);
       from = to;
     }
     SDL_free(a);
@@ -1799,7 +1833,7 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
     samplers[0].texture = gpu->white;
     samplers[0].sampler = gpu->samplerNearest;
   }
-  samplers[1].texture = gpu->shadowPass != NULL ? gpu->shadowMap : gpu->white;
+  samplers[1].texture = gpu->shadowCmd != NULL ? gpu->shadowMap : gpu->white;
   samplers[1].sampler = gpu->samplerNearest;
   SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 2);
 
@@ -2216,6 +2250,26 @@ static int scene3dKeptCompare(const void *a, const void *b) {
   return ra > rb ? -1 : ra < rb ? 1 : 0;
 }
 
+/* The command buffer for an upload made as the frame ends. Nothing more is
+ * drawn into the shadow map by then, so its pass is closed and its command
+ * buffer, which goes to the GPU before the frame's, takes the copies; a frame
+ * with no shadows gets one for the purpose. NULL when none can be had, which
+ * leaves the upload to hand itself over. */
+static SDL_GPUCommandBuffer *scene3dLateCmd(Scene3dGpu *gpu) {
+  if (gpu->lateCmd == NULL) {
+    if (gpu->shadowCmd != NULL) {
+      if (gpu->shadowPass != NULL) {
+        SDL_EndGPURenderPass(gpu->shadowPass);
+        gpu->shadowPass = NULL;
+      }
+      gpu->lateCmd = gpu->shadowCmd;
+    } else {
+      gpu->lateCmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+    }
+  }
+  return gpu->lateCmd;
+}
+
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   if (gpu == NULL || gpu->cmd == NULL) {
     return false;
@@ -2237,9 +2291,10 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     if (marks != NULL && (gpu->marksMesh == NULL ||
                           revision != gpu->marksRevision)) {
       if (gpu->marksMesh == NULL) {
-        gpu->marksMesh = scene3dGpuMeshCreate(gpu, marks);
-      } else {
-        scene3dGpuMeshUpdate(gpu, gpu->marksMesh, marks);
+        gpu->marksMesh = SDL_calloc(1, sizeof *gpu->marksMesh);
+      }
+      if (gpu->marksMesh != NULL) {
+        scene3dMeshUpload(gpu, gpu->marksMesh, marks, scene3dLateCmd(gpu));
       }
       gpu->marksRevision = revision;
     }
@@ -2301,7 +2356,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, bytes,
                             SDL_GPU_BUFFERUSAGE_VERTEX) ||
         !scene3dUpload(gpu, gpu->batchVerts, bytes, gpu->batchBuffer, NULL, 0,
-                       0, 0)) {
+                       0, 0, scene3dLateCmd(gpu))) {
       gpu->batchCount = 0;
     }
   }
@@ -2318,16 +2373,25 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   gpu->stats.blendedDraws = blended;
   gpu->keptCount = 0;
 
-  /* The shadow map goes to the GPU first: the frame reads it. */
+  /* The shadow map goes to the GPU first: the frame reads it. So does
+   * anything uploaded as the frame ended. */
   if (gpu->shadowCmd != NULL) {
-    SDL_EndGPURenderPass(gpu->shadowPass);
-    gpu->shadowPass = NULL;
+    if (gpu->shadowPass != NULL) {
+      SDL_EndGPURenderPass(gpu->shadowPass);
+      gpu->shadowPass = NULL;
+    }
     if (!SDL_SubmitGPUCommandBuffer(gpu->shadowCmd)) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit shadows: %s",
                    SDL_GetError());
     }
     gpu->shadowCmd = NULL;
+  } else if (gpu->lateCmd != NULL) {
+    if (!SDL_SubmitGPUCommandBuffer(gpu->lateCmd)) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit uploads: %s",
+                   SDL_GetError());
+    }
   }
+  gpu->lateCmd = NULL;
   SDL_EndGPURenderPass(gpu->pass);
   gpu->pass = NULL;
   if (gpu->finish) {
