@@ -106,7 +106,9 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
 /* The 3D view, which is drawn where the full screen map is: with it set, the
    in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
    same HUD panels. Available is false unless the window's renderer is the
-   GPU one. Setting it on where it is not available does nothing. IsScene3d
+   GPU one and the view could be made on its device, which the first call
+   finds out by making it. Setting it on where it is not available does
+   nothing. IsScene3d
    is true while the 3D scene is what the window shows. The view is NULL until
    the first 3D frame has been drawn. */
 struct Scene3dView;
