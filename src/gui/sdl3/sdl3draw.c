@@ -2042,6 +2042,11 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (dt > 0.25f) dt = 0.25f;
   gScene3dLastNs = now;
   scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+  /* The Edit menu's Label Own Tank setting, which the classic view's own
+     label follows too (winbolo.c). */
+  extern bool labelSelf;
+  scene3dViewSetLabelSelf(gScene3dView, labelSelf);
+  scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }

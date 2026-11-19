@@ -1078,6 +1078,22 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
             ImGui::TextDisabled("Restart WinBolo to use the 3D view.");
         }
+        {
+            const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
+            int open = gameFrontView3dOpen;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::Combo("Camera when a game opens", &open, opens, 3)) {
+                gameFrontView3dOpen = open;
+                gameFrontSaveCurrentPrefs();
+            }
+            bool tiles = (bool)gameFrontView3dTiles;
+            if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
+                gameFrontView3dTiles = tiles;
+                gameFrontSaveCurrentPrefs();
+            }
+            imguiHelpTooltip("Off, the 3D ground is painted. On, each square "
+                             "wears the tile the classic view draws.");
+        }
     }
 #endif
 

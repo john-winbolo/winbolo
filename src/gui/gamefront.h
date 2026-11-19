@@ -71,6 +71,11 @@
 #define DEFAULT_OVERVIEW_ZOOMIN   46  /* SDL_SCANCODE_EQUALS */
 #define DEFAULT_OVERVIEW_ZOOMOUT  45  /* SDL_SCANCODE_MINUS */
 
+/* The 3D view's switch and its camera's slide. */
+#define DEFAULT_VIEW3D            60  /* SDL_SCANCODE_F3 */
+#define DEFAULT_VIEW3D_SLIDE_UP   75  /* SDL_SCANCODE_PAGEUP */
+#define DEFAULT_VIEW3D_SLIDE_DOWN 78  /* SDL_SCANCODE_PAGEDOWN */
+
 /* Quick-build keys — number row 1-5 */
 #define DEFAULT_QUICKTREE    30   /* SDL_SCANCODE_1 */
 #define DEFAULT_QUICKROAD    31   /* SDL_SCANCODE_2 */
@@ -1174,6 +1179,15 @@ extern bool  gameFrontFullScreen;
    the GPU renderer at the next start, which the view needs. */
 extern bool  gameFrontView3d;
 extern float gameFrontView3dSlide;
+/* Where the 3D camera is when a game opens: where it was last left, the
+   chase position, or straight down. */
+#define VIEW3D_OPEN_AS_LEFT  0
+#define VIEW3D_OPEN_CHASE    1
+#define VIEW3D_OPEN_TOP_DOWN 2
+extern int   gameFrontView3dOpen;
+/* Whether the 3D ground wears the classic tiles in place of the painted
+   style. */
+extern bool  gameFrontView3dTiles;
 
 extern bool gameFrontUseUpnp;
 extern bool gameFrontUseNatTraversal;

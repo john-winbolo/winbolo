@@ -87,6 +87,12 @@ typedef struct {
      PING_KIND_*, so the slot's index is the kind it sends. */
   int kiPing[PING_BIND_SLOTS];
   int kiPingDirect[PING_BIND_DIRECT_SLOTS];
+  /* The 3D view: the key that changes between it and the classic view in a
+     game, and the two that slide its camera towards straight down and
+     towards the chase position. Scancodes. */
+  int kiView3d;
+  int kiView3dSlideUp;
+  int kiView3dSlideDown;
 } keyItems;
 
 

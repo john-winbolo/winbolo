@@ -1687,12 +1687,10 @@ static bool panelsShareKeyboard(void) {
  * The 3D main view
  * ------------------------------------------------------- */
 
-/* F3 switches the view in a game; Page Up and Page Down, or the mouse wheel
- * over the scene, slide the camera between the chase position and straight
- * down. */
-#define VIEW3D_KEY_TOGGLE     ImGuiKey_F3
-#define VIEW3D_KEY_SLIDE_UP   ImGuiKey_PageUp
-#define VIEW3D_KEY_SLIDE_DOWN ImGuiKey_PageDown
+/* A key switches the view in a game (F3 unless rebound); two more (Page Up
+ * and Page Down), or the mouse wheel over the scene, slide the camera
+ * between the chase position and straight down. The three are in the key
+ * setup dialog. */
 #define VIEW3D_WHEEL_STEP     0.08f
 #define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
 #define VIEW3D_NOTICE_MS      6000
@@ -1703,6 +1701,26 @@ static bool        s_view3dTold        = false;
 static Uint64      s_view3dNoticeUntil = 0;
 static const char *s_view3dNoticeText  = nullptr;
 static Uint64      s_view3dSlideSaveAt = 0;
+/* Whether this game has put the camera where the "opens in" setting says. */
+static bool        s_view3dOpened      = false;
+static bool        s_view3dKeyWasDown  = false;
+
+/* Whether the key bound to a 3D view action is held. An unbound action (0)
+ * never is. */
+static bool view3dKeyDown(int scancode) {
+    int count = 0;
+    const bool *state = SDL_GetKeyboardState(&count);
+    return scancode > 0 && scancode < count && state != nullptr && state[scancode];
+}
+
+/* The name of the key that switches the view, for the menu. */
+static const char *view3dKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *name = keys.kiView3d > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3d) : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
 
 static bool view3dOffered(void) {
     return !uiModeIsTablet();
@@ -1729,6 +1747,7 @@ static void view3dApply(bool on) {
 static void view3dGameOver(void) {
     sdl3DrawSetScene3d(false);
     s_view3dApplied = false;
+    s_view3dOpened  = false;
 }
 
 /* Once a frame in a game: the switch key, bringing the view in line with the
@@ -1736,11 +1755,15 @@ static void view3dGameOver(void) {
 static void view3dFrame(ClientSim *cs) {
     bool running = (cs != nullptr && clientSimIsRunning(cs));
     ImGuiIO &io = ImGui::GetIO();
+    keyItems keys;
+    windowGetKeys(&keys);
+    bool keyDown = view3dKeyDown(keys.kiView3d);
     if (running && view3dOffered() && !io.WantTextInput &&
-        ImGui::IsKeyPressed(VIEW3D_KEY_TOGGLE, false)) {
+        !imguiKeySetupIsCapturingInGameKey() && keyDown && !s_view3dKeyWasDown) {
         gameFrontView3d = !gameFrontView3d;
         gameFrontSaveCurrentPrefs();
     }
+    s_view3dKeyWasDown = keyDown;
 
     bool asked = running && gameFrontView3d && view3dOffered();
     const char *why = nullptr;
@@ -1761,6 +1784,16 @@ static void view3dFrame(ClientSim *cs) {
     }
 
     bool want = asked && why == nullptr;
+    if (want && !s_view3dOpened) {
+        /* The first 3D frame of a game: the camera goes where the setting
+           says a game opens, and stays the player's to move after that. */
+        s_view3dOpened = true;
+        if (gameFrontView3dOpen == VIEW3D_OPEN_CHASE) {
+            gameFrontView3dSlide = 0.0f;
+        } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
+            gameFrontView3dSlide = 1.0f;
+        }
+    }
     if (want != s_view3dApplied) {
         view3dApply(want);
         s_view3dApplied = want;
@@ -1799,6 +1832,31 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
     dl->AddRect(ImVec2(centre.x - half, centre.y - half),
                 ImVec2(centre.x + half, centre.y + half),
                 IM_COL32(200, 210, 220, 170), 3.0f);
+    float perSquareG = (half - 4.0f) / SCENE3D_VIEW_RADAR_RANGE;
+    {
+        /* The live block's ground, faint, under the dots: each square a
+           small quad turned with the camera as the dots are. */
+        int cells = scene3dViewRadarCellCount(view);
+        const Scene3dViewRadarCell *cell = scene3dViewRadarCells(view);
+        float turn = scene3dViewRadarTurn(view);
+        float h  = perSquareG * 0.5f;
+        /* A square's east and south sides, in the radar's right and down. */
+        ImVec2 east(SDL_cosf(turn) * h, -SDL_sinf(turn) * h);
+        ImVec2 south(SDL_sinf(turn) * h, SDL_cosf(turn) * h);
+        dl->PushClipRect(ImVec2(centre.x - half + 1.0f, centre.y - half + 1.0f),
+                         ImVec2(centre.x + half - 1.0f, centre.y + half - 1.0f), true);
+        for (int i = 0; i < cells; i++) {
+            ImVec2 c(centre.x + cell[i].right * perSquareG,
+                     centre.y - cell[i].ahead * perSquareG);
+            ImU32 col = IM_COL32(cell[i].rgba[0], cell[i].rgba[1], cell[i].rgba[2], 120);
+            dl->AddQuadFilled(ImVec2(c.x - east.x - south.x, c.y - east.y - south.y),
+                              ImVec2(c.x + east.x - south.x, c.y + east.y - south.y),
+                              ImVec2(c.x + east.x + south.x, c.y + east.y + south.y),
+                              ImVec2(c.x - east.x + south.x, c.y - east.y + south.y),
+                              col);
+        }
+        dl->PopClipRect();
+    }
     dl->AddLine(ImVec2(centre.x, centre.y - half + 3.0f),
                 ImVec2(centre.x, centre.y - half + 10.0f),
                 IM_COL32(200, 210, 220, 170));
@@ -1827,9 +1885,11 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     float slide = gameFrontView3dSlide;
     if (onMap && io.MouseWheel != 0.0f) slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
-    if (!io.WantTextInput) {
-        if (ImGui::IsKeyDown(VIEW3D_KEY_SLIDE_UP))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-        if (ImGui::IsKeyDown(VIEW3D_KEY_SLIDE_DOWN)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+    if (!io.WantTextInput && !imguiKeySetupIsCapturingInGameKey()) {
+        keyItems keys;
+        windowGetKeys(&keys);
+        if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
+        if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
     }
     if (slide < 0.0f) slide = 0.0f;
     if (slide > 1.0f) slide = 1.0f;
@@ -1867,6 +1927,16 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         ImU32 colour = (l->kind == SCENE3D_LABEL_TANK)
                            ? IM_COL32(255, 255, 255, 255)
                            : IM_COL32(255, 240, 150, 255);
+        if (l->kind != SCENE3D_LABEL_TANK) {
+            /* A pill's or a base's number sits on its own model, whose top
+               is pale from above: a dark plate under it keeps it readable. */
+            ImVec2 size = ImGui::CalcTextSize(l->text);
+            float halfW = SDL_floorf(size.x * 0.5f) + 3.0f;
+            float halfH = SDL_floorf(size.y * 0.5f);
+            dl->AddRectFilled(ImVec2(rx + l->x - halfW, ry + l->y - halfH),
+                              ImVec2(rx + l->x + halfW, ry + l->y + halfH),
+                              IM_COL32(12, 16, 22, 170), 3.0f);
+        }
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
     if (gameFrontView3dSlide < 0.9f) {
@@ -8309,7 +8379,7 @@ static void renderMenuBar(ClientSim *cs) {
                 overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
 #if defined(WINBOLO_SCENE3D)
-            if (ImGui::MenuItem("3D View", "F3", (bool)gameFrontView3d,
+            if (ImGui::MenuItem("3D View", view3dKeyName(), (bool)gameFrontView3d,
                                 cs != nullptr && clientSimIsRunning(cs))) {
                 gameFrontView3d = !gameFrontView3d;
                 gameFrontSaveCurrentPrefs();
