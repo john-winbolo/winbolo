@@ -205,6 +205,51 @@ void sightBuildMask(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
                     BYTE offsetX, BYTE offsetY, const OverviewRect *block,
                     BYTE *vis);
 
+/* What is allowed to stop a line, for sightBuildMaskRules. The two are
+ * separate switches: the first is the lobby's Line Of Sight setting and the
+ * second the height_sight rule.
+ *
+ * SIGHT_RULE_WALLS   - buildings, live pillboxes and woods, as sightBuildMask
+ *                      has always answered them.
+ * SIGHT_RULE_HEIGHTS - the ground itself. The eye is SIGHT_EYE_HEIGHT above
+ *                      the ground of its square and looks at a point the same
+ *                      height above the ground of the square asked about, so
+ *                      two tanks either both see each other or neither does.
+ *                      One line is drawn between the two, from the middle of
+ *                      one square to the middle of the other, and the square
+ *                      is hidden when the ground of any square in between
+ *                      stands above that line. A ridge hides what is behind
+ *                      it, the far side of a valley is seen from the near
+ *                      side, and the top of a plateau is hidden from below
+ *                      past its edge.
+ *
+ * With both on, height also takes a wall away: a square the walls hide is
+ * seen after all when the same line passes over the top of every building
+ * and pillbox it crosses, each of which stands MAP_HEIGHT_PER_WALL above its
+ * own ground. A wood is not seen over. On flat ground the line is half a
+ * wall up from end to end, so it clears no building and no ground stands
+ * above it: a flat map is masked exactly as it is with heights off. */
+#define SIGHT_RULE_WALLS   0x1u
+#define SIGHT_RULE_HEIGHTS 0x2u
+
+/* How far above the ground an eye is, and how far above the ground the point
+ * it looks at is: half a wall, in MAP_HEIGHT_PER_WALL units. */
+#define SIGHT_EYE_HEIGHT (MAP_HEIGHT_PER_WALL / 2)
+
+/* Which of the two a game is playing under: lineOfSight is the lobby setting
+ * (a LineOfSightMode) and the height rule is read from the sim. 0 says
+ * nothing stops a line, and the caller builds no mask at all. */
+struct GameSim;
+unsigned sightRulesFor(const struct GameSim *sim, BYTE lineOfSight);
+
+/* sightBuildMask with the rules named. SIGHT_RULE_WALLS alone is
+ * sightBuildMask exactly. With no rule at all every square of the block on
+ * the map is seen. The buffer, the block and the origin are as they are for
+ * sightBuildMask. */
+void sightBuildMaskRules(map *mp, pillboxes *pb, BYTE originX, BYTE originY,
+                         BYTE offsetX, BYTE offsetY, const OverviewRect *block,
+                         BYTE *vis, unsigned rules);
+
 /* The rule as it stood before the shadows: one line from the middle of the
  * origin square to the middle of every square of the block, and the square is
  * seen when the line arrives. It is kept because the tests pin what the change

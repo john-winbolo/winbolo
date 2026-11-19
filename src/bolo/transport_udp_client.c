@@ -6402,13 +6402,19 @@ bool transportUdpClientStartLobbyMapUploadFromPath(Transport *t,
        compared. */
     bodyLen = fileLen;
     if (haveRelPath) {
-        size_t trimmed = 0;
-        if (boloMapBodyLength((const unsigned char *)fileData, fileLen,
-                              &trimmed) &&
-            trimmed > 0 && trimmed <= fileLen) {
-            bodyLen = trimmed;
+        /* The map and its ground heights, which is what the server answers
+           about: a file with the same body and other heights, or none, is
+           another map. A flat map's bytes here are its body alone. */
+        unsigned char *identity = NULL;
+        size_t identityLen = 0;
+        if (boloMapIdentityBytes((const unsigned char *)fileData, fileLen,
+                                 &identity, &identityLen)) {
+            bodyLen = identityLen;
+            md5Compute(identity, identityLen, md5);
+            free(identity);
+        } else {
+            md5Compute(fileData, bodyLen, md5);
         }
-        md5Compute(fileData, bodyLen, md5);
         md5ToHex(md5, md5Hex);
     }
 

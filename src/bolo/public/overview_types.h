@@ -102,6 +102,8 @@ typedef struct OverviewMap {
      * reads the squares it was handed and cannot be caught out by a mode
      * changed between the update and the drawing of it. */
     bool         hiddenActive;
+    BYTE         sightRules;   /* the SIGHT_RULE_* bits the last update masked
+                                  its blocks under; 0 with nothing hiding */
     OverviewRect live[OVERVIEW_MAX_REGIONS];             /* regions used by the latest update */
     int          liveCount;
     OverviewRect prevLive[OVERVIEW_MAX_REGIONS];         /* regions used by the update before it */

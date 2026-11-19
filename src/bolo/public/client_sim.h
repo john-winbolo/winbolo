@@ -1819,6 +1819,9 @@ const OverviewMap   *overviewSnapshotMap(const OverviewSnapshot *s);
    here whatever the player has seen: they come with the map file, as the
    terrain the memory is seeded from does. */
 const uint8_t       *overviewSnapshotHeights(const OverviewSnapshot *s);
+/* The height_step_block rule as it stood at the same fill: the tallest step
+   a tank can cross, 0 with the rule off or for a NULL snapshot. */
+int                  overviewSnapshotHeightStepBlock(const OverviewSnapshot *s);
 const screenTanks   *overviewSnapshotTanks(const OverviewSnapshot *s);
 const screenLgm     *overviewSnapshotLgms(const OverviewSnapshot *s);
 const screenBullets *overviewSnapshotBullets(const OverviewSnapshot *s);

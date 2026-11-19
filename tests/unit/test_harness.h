@@ -3149,6 +3149,41 @@ int run_height_rule_step_block(void);
 int run_height_rule_builder(void);
 int run_height_rule_pathfinder(void);
 int run_height_rule_reaches_client(void);
+/* Ground heights from the lobby: the seed string and the map changes
+ * (test_height_lobby.c). */
+int run_height_seed_round_trip(void);
+int run_height_lobby_random_map(void);
+int run_height_lobby_map_file(void);
+int run_height_lobby_map_upload(void);
+int run_height_rules_mod_round(void);
+/* Heights that cannot be sent, and what two ends compare to tell a map
+ * (test_height_limits.c). */
+int run_height_map_unsendable_refused(void);
+int run_height_map_identity(void);
+int run_height_lobby_file_then_flat_random(void);
+/* How a top-down view shades ground height (test_height_shade.c). */
+int run_height_shade_light(void);
+int run_height_shade_edges(void);
+int run_height_shade_pixel(void);
+/* Line of sight over ground height (test_height_sight.c). */
+int run_height_sight_rules(void);
+int run_height_sight_flat(void);
+int run_height_sight_ridge(void);
+int run_height_sight_valley(void);
+int run_height_sight_plateau(void);
+/* Ground heights in a recording (test_height_recording.c). */
+int run_height_recording_hilly(void);
+int run_height_recording_flat(void);
+/* The generator's hills: no shut-in hilltops, and symmetry
+ * (test_height_mapgen.c). */
+int run_height_mapgen_no_shut_in(void);
+int run_height_mapgen_symmetric(void);
+/* Ground heights in the map editor's undo, mirror and rotate
+ * (test_mapeditor_height.c). */
+int run_mapedit_height_undo(void);
+int run_mapedit_height_flat(void);
+int run_mapedit_height_mirror(void);
+int run_mapedit_height_rotate(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

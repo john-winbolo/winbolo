@@ -384,8 +384,37 @@ bool startsExistPos(starts *value, BYTE xValue, BYTE yValue) {
 *  mx  - Map X coordinate
 *  my  - Map Y coordinate
 *********************************************************/
+static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my);
+
 static bool startsIsValidSquare(GameSim *sim, BYTE mx, BYTE my) {
-  return (mapGetPos(&sim->mp, mx, my) == DEEP_SEA && mapIsMine(&sim->mp, mx, my) == FALSE);
+  return (mapGetPos(&sim->mp, mx, my) == DEEP_SEA && mapIsMine(&sim->mp, mx, my) == FALSE &&
+          startsHasWayOff(sim, mx, my) == TRUE);
+}
+
+/* Whether a tank put on the square could drive off it: under the
+   height_step_block rule, whether the step to at least one of the four
+   squares beside it is one a tank can cross. With the rule off, and on a
+   flat map at any value, every square has a way off. */
+static bool startsHasWayOff(GameSim *sim, BYTE mx, BYTE my) {
+  static const int kDx[4] = { -1, 1, 0, 0 };
+  static const int kDy[4] = { 0, 0, -1, 1 };
+  int n; /* Looping variable */
+
+  if (sim->rules.height_step_block == 0) {
+    return TRUE;
+  }
+  for (n = 0; n < 4; n++) {
+    int nx = (int)mx + kDx[n];
+    int ny = (int)my + kDy[n];
+
+    if (nx < 0 || nx >= MAP_ARRAY_SIZE || ny < 0 || ny >= MAP_ARRAY_SIZE) {
+      continue;
+    }
+    if (mapHeightStepBlocks(sim, &sim->mp, mx, my, (BYTE)nx, (BYTE)ny) == FALSE) {
+      return TRUE;
+    }
+  }
+  return FALSE;
 }
 
 /* A start the placement passes may put a tank on: a live slot whose square is

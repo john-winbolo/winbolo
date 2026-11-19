@@ -58,6 +58,9 @@
  * The same ladder is mirrored in src/logviewer/lv_log.h, which is what
  * reads the files; keep the two in step. */
 #define LOG_HEADER "WBOLOMOV"
+
+/* The heights member logStop writes beside log.dat. */
+#include "log_heights.h"
 #define LOG_VERSION_V0 0
 #define LOG_VERSION_V1 1
 #define LOG_VERSION_V2 2

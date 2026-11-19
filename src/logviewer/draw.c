@@ -60,6 +60,8 @@
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
 #include "../gui/sdl3/map_markers.h"   /* the shapes a thing becomes when small */
+#include "../gui/sdl3/height_shade.h"  /* hill shading, contours and cliff edges */
+#include "blocks.h"                    /* lv_blocksGetHeights */
 #include "../third_party/stb/stb_image.h"
 
 /* Must be included after global.h to avoid bool type conflict */
@@ -1452,6 +1454,12 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
     SDL_Texture *prevTarget = SDL_GetRenderTarget(sdlRenderer);
     SDL_SetRenderTarget(sdlRenderer, textureTarget);
 
+    /* The recording's ground heights, and the map square the buffer's
+       square 0,0 holds. */
+    HeightShade shade = { lv_blocksGetHeights(), 0, NULL, 0 };
+    BYTE shadeLeft = 0, shadeTop = 0;
+    lv_screenGetOffsets(&shadeLeft, &shadeTop);
+
     for (x = 0, y = 0, done = FALSE; !done; ) {
         pos = lv_screenGetPos(value, x, y);
         shouldDraw = (lv_drawLast[x][y] == 10000) ||
@@ -1555,6 +1563,21 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
                     zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y,
                     zoomFactor * (x * TILE_SIZE_X), zoomFactor * (y * TILE_SIZE_Y));
                 lv_drawLast[x][y] = -pos;
+            }
+
+            /* Hill shading, contours and cliff edges over the square just
+               drawn, as the game's own views shade it. Every mark a square
+               gets is inside it, so shading the squares one at a time as
+               they are redrawn gives the picture shading them all would.
+               Nothing for a recording with no heights. */
+            if (shade.heights != NULL) {
+                float tile = (float)(zoomFactor * TILE_SIZE_X);
+                int   mapX = (int)shadeLeft + x;
+                int   mapY = (int)shadeTop + y;
+                heightShadeDraw(sdlRenderer, &shade, mapX, mapY, mapX, mapY,
+                                (float)(zoomFactor * (x * TILE_SIZE_X)) - (float)mapX * tile,
+                                (float)(zoomFactor * (y * TILE_SIZE_Y)) - (float)mapY * tile,
+                                tile, tile);
             }
         }
         

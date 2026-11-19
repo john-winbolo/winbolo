@@ -328,7 +328,9 @@ typedef enum {
     /* What ground height does to movement: the speed a slope costs, and    \
        the step that is too tall to cross. Last for the same reason. */     \
     X(height_slope_speed, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_PERCENT)         \
-    X(height_step_block, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_COUNT)
+    X(height_step_block, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_COUNT)            \
+    /* Whether the ground hides what is behind it. */                        \
+    X(height_sight, SIM_RULE_VALUE_INT, SIM_RULE_UNIT_FLAG)
 
 /* One member per rule, in the struct's own field order. SIM_RULE_COUNT is
  * one past the last, and an index at or above it names no rule. A rule's

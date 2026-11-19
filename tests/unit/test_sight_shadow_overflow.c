@@ -33,6 +33,8 @@
  * the one that ships rather than clashing with it. */
 #define sightBuildMask           sightTinyPileBuildMask
 #define sightBuildMaskCentreLine sightTinyPileBuildMaskCentreLine
+#define sightBuildMaskRules      sightTinyPileBuildMaskRules
+#define sightRulesFor            sightTinyPileRulesFor
 
 #include "sight.c"
 

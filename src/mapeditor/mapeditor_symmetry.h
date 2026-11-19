@@ -7,8 +7,8 @@
  * Name:          mapeditor_symmetry.h
  * Purpose:
  *   Symmetry operations for the map editor. Pure logic
- *   functions that transform terrain and objects within
- *   a rectangular region.
+ *   functions that transform terrain, ground heights and
+ *   objects within a rectangular region.
  *********************************************************/
 
 #ifndef MAPEDITOR_SYMMETRY_H
