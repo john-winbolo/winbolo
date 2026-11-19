@@ -55,6 +55,10 @@
 #include "newswire_slide.h"
 #include "overview_hud_layout.h"
 #include "overview_view.h"
+#if defined(WINBOLO_SCENE3D)
+#include "sprite_positions.h"
+#include "scene3d/scene3d_view.h"
+#endif
 #include "../clientmutex.h"
 #include "../tiles.h"
 #include "../ui_mode.h"
@@ -194,6 +198,18 @@ static float        gGameScale    = 1.0f;    /* Scale factor from RT to dest */
    is on screen. */
 static bool          gOverviewInWindow = FALSE;
 static OverviewView *gOverviewView     = NULL;
+#if defined(WINBOLO_SCENE3D)
+/* The 3D view, which takes the full screen map's place in the window while
+   gScene3dOn is set. It is made on the first 3D frame and lives until the
+   renderer goes. */
+static Scene3dView  *gScene3dView       = NULL;
+static bool          gScene3dOn         = FALSE;
+static bool          gScene3dHaveTiles  = FALSE;
+static unsigned int  gScene3dTilesGen   = 0;
+static Uint64        gScene3dLastNs     = 0;
+static int           gScene3dHoverX     = -1;
+static int           gScene3dHoverY     = -1;
+#endif
 static SDL_FRect     gOverviewRect     = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 /* The in-window frame is drawn in two halves. The first runs inside the
@@ -1911,7 +1927,13 @@ static void tabletNewswireDraw(void) {
 static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
   const char *choice = SDL_getenv("WINBOLO_GPU_RENDERER");
   gGpuDevice = NULL;
-  if (choice != NULL && SDL_strcmp(choice, "1") == 0) {
+  bool wanted = (choice != NULL && SDL_strcmp(choice, "1") == 0);
+#if defined(WINBOLO_SCENE3D)
+  /* The 3D view draws with the GPU renderer's device, so a player who has the
+     3D view turned on gets that renderer without setting the variable. */
+  if (gameFrontView3d) wanted = true;
+#endif
+  if (wanted) {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
     SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
@@ -1930,7 +1952,7 @@ static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
       return renderer;
     }
     WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "sdl3DrawSetup: WINBOLO_GPU_RENDERER=1 but no GPU renderer "
+                "sdl3DrawSetup: the GPU renderer was asked for but none "
                 "could be made (%s); using the default renderer",
                 SDL_GetError());
   }
@@ -1940,6 +1962,108 @@ static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
 SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {
   return gGpuDevice;
 }
+
+bool sdl3DrawScene3dAvailable(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gGpuDevice != NULL;
+#else
+  return false;
+#endif
+}
+
+void sdl3DrawSetScene3d(bool on) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dOn = on && gGpuDevice != NULL;
+  if (!gScene3dOn) {
+    gScene3dHoverX = gScene3dHoverY = -1;
+  }
+#else
+  (void)on;
+#endif
+}
+
+bool sdl3DrawIsScene3d(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gScene3dOn && gOverviewInWindow;
+#else
+  return false;
+#endif
+}
+
+struct Scene3dView *sdl3DrawScene3dView(void) {
+#if defined(WINBOLO_SCENE3D)
+  return gScene3dOn ? gScene3dView : NULL;
+#else
+  return NULL;
+#endif
+}
+
+void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dHoverX = mapX;
+  gScene3dHoverY = mapY;
+#else
+  (void)mapX;
+  (void)mapY;
+#endif
+}
+
+#if defined(WINBOLO_SCENE3D)
+/* Hands the 3D view the tile sheet the 2D views draw from, built again at
+   the sheet's own scale, whenever the view is new or the skin has changed. */
+static void scene3dSyncTiles(void) {
+  if (gScene3dHaveTiles && gScene3dTilesGen == gTilesGeneration) return;
+  gScene3dHaveTiles = TRUE;
+  gScene3dTilesGen  = gTilesGeneration;
+  int scale = gSheetScale;
+  if (scale < 1) scale = 1;
+  if (scale > 4) scale = 4;
+  SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
+  if (sheet == NULL) return;
+  SDL_Surface *rgba = SDL_ConvertSurface(sheet, SDL_PIXELFORMAT_RGBA32);
+  SDL_DestroySurface(sheet);
+  if (rgba == NULL) return;
+  uint8_t *pixels = SDL_malloc((size_t)rgba->w * (size_t)rgba->h * 4);
+  if (pixels != NULL) {
+    for (int y = 0; y < rgba->h; y++) {
+      SDL_memcpy(pixels + (size_t)y * (size_t)rgba->w * 4,
+                 (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+                 (size_t)rgba->w * 4);
+    }
+    mapViewInit();
+    scene3dViewSetTileSheet(gScene3dView, pixels, rgba->w, rgba->h,
+                            mapViewPosX, mapViewPosY, scale);
+    SDL_free(pixels);
+  }
+  SDL_DestroySurface(rgba);
+}
+
+/* Draws the 3D scene for the prepared snapshot and returns the picture, or
+   NULL when the view cannot be made. */
+static SDL_Texture *scene3dFrame(int w, int h) {
+  if (gScene3dView == NULL) {
+    gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
+    gScene3dHaveTiles = FALSE;
+    gScene3dLastNs = 0;
+  }
+  if (gScene3dView == NULL) return NULL;
+  scene3dSyncTiles();
+  Uint64 now = SDL_GetTicksNS();
+  float dt = (gScene3dLastNs == 0) ? 0.0f
+                                   : (float)(now - gScene3dLastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  gScene3dLastNs = now;
+  scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+  scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
+  return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
+}
+
+static void scene3dDestroyView(void) {
+  scene3dViewDestroy(gScene3dView);
+  gScene3dView = NULL;
+  gScene3dHaveTiles = FALSE;
+}
+#endif
 
 SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
                                     int height) {
@@ -1961,6 +2085,22 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
   /* The scene is a finished opaque picture: copy it, do not blend it. */
   SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
   return texture;
+}
+
+bool sdl3DrawDebugDumpTo(const char *path) {
+  if (gRenderer == NULL || path == NULL || path[0] == '\0') {
+    return false;
+  }
+  SDL_Surface *shot = SDL_RenderReadPixels(gRenderer, NULL);
+  bool ok = shot != NULL && SDL_SaveBMP(shot, path);
+  if (!ok) {
+    WB_LOG_WARN(WB_LOG_CAT_GUI, "sdl3DrawDebugDumpTo: %s", SDL_GetError());
+  } else {
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "sdl3DrawDebugDumpTo: wrote %s (%s renderer)",
+                path, SDL_GetRendererName(gRenderer));
+  }
+  SDL_DestroySurface(shot);
+  return ok;
 }
 
 void sdl3DrawDebugFrameDump(void) {
@@ -2290,6 +2430,10 @@ void sdl3DrawCleanup(void) {
      before the renderer does. */
   overviewViewDestroy(gOverviewView);
   gOverviewView = NULL;
+#if defined(WINBOLO_SCENE3D)
+  scene3dDestroyView();
+  gScene3dOn = FALSE;
+#endif
   overviewSnapshotDestroy(gOverviewSnapshot);
   gOverviewSnapshot    = NULL;
   gOverviewPrepPending = FALSE;
@@ -2892,8 +3036,14 @@ void sdl3DrawFlushOverviewInWindow(void) {
   bool  voiceWanted   = gOverviewPrepVoiceWanted;
   OverviewHudLayout hud = gOverviewPrepHud;
 
-  overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
-                              gCrosshairTex, w, h, gOverviewSnapshot, true);
+  SDL_Texture *sceneTex = NULL;
+#if defined(WINBOLO_SCENE3D)
+  if (gScene3dOn) sceneTex = scene3dFrame(w, h);
+#endif
+  if (sceneTex == NULL) {
+    overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
+                                gCrosshairTex, w, h, gOverviewSnapshot, true);
+  }
 
   if (drawHud) {
     Uint64 now = SDL_GetTicks();
@@ -2924,7 +3074,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
     SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
   }
 
-  SDL_Texture *tex = overviewViewGetTexture(gOverviewView);
+  SDL_Texture *tex = sceneTex ? sceneTex : overviewViewGetTexture(gOverviewView);
   if (tex) {
     SDL_FRect dest = { mapX, menuBarHeight, (float)w, (float)h };
     /* BLENDMODE_NONE for the same reason the classic blit uses it: alpha
@@ -4469,6 +4619,10 @@ void sdl3DrawNewGame(buildSelect value) {
      made again on the first full screen frame. */
   overviewViewDestroy(gOverviewView);
   gOverviewView = NULL;
+#if defined(WINBOLO_SCENE3D)
+  /* The 3D view keeps its meshes of the last game's ground the same way. */
+  scene3dViewReset(gScene3dView);
+#endif
   /* Its copy of the map memory goes with it. The copy is refreshed when the
      memory's change count differs from the one it was taken at, and each
      game's memory counts up from 0 again: an idle start reaches the same

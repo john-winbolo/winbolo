@@ -434,6 +434,8 @@ bool  gameFrontShowMapOverview = FALSE;
 
 /* App full screen mode, and with it the in-window Full Screen Map view. */
 bool  gameFrontFullScreen = FALSE;
+bool  gameFrontView3d = FALSE;
+float gameFrontView3dSlide = 0.0f;
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -2461,6 +2463,15 @@ bool gameFrontSetDlgState(openingStates newState) {
           gameFrontBotSetupData.playerTeamNumber   = 1;
           gameFrontBotSetupData.bots[0].teamNumber = 2;
           /* brainPath left empty -> the bot loop falls back to spBrainPath. */
+          /* WINBOLO_DEBUG_AUTOSTART (winbolo.c) seats a second one, so the
+           * pictures it is for have more than one tank to show. */
+          {
+            const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+            if (autoStart != NULL && autoStart[0] != '\0') {
+              gameFrontBotSetupData.count              = 2;
+              gameFrontBotSetupData.bots[1].teamNumber = 2;
+            }
+          }
         }
         if (isScenarioTutorial && !scenarioHostMapCarriesScript(fileName)) {
           /* The Tutorial is its script: without one beside the map the round
@@ -5392,6 +5403,12 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontOverviewZoom = (float)atof(buff);
   prefsGetString("WINDOW", "Overview Follow", "Yes", buff, FILENAME_MAX);
   gameFrontOverviewFollow = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View", "No", buff, FILENAME_MAX);
+  gameFrontView3d = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Slide", "0", buff, FILENAME_MAX);
+  gameFrontView3dSlide = (float)atof(buff);
+  if (!(gameFrontView3dSlide > 0.0f)) gameFrontView3dSlide = 0.0f;
+  if (gameFrontView3dSlide > 1.0f) gameFrontView3dSlide = 1.0f;
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -5978,6 +5995,9 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "Overview Zoom", buff);
   prefsSetString("WINDOW", "Overview Follow",
                  TRUEFALSE_TO_STR(gameFrontOverviewFollow));
+  prefsSetString("WINDOW", "3D View", TRUEFALSE_TO_STR(gameFrontView3d));
+  SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dSlide);
+  prefsSetString("WINDOW", "3D View Slide", buff);
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);
