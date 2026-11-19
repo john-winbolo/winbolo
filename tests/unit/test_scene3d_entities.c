@@ -1115,16 +1115,75 @@ int run_scene3d_entities_false(void) {
     scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
 
-    /* The player's own tank leaving the lists is its death, forest beside it
-     * or not, since it is in every list while it lives. After a pause it is
-     * not: the player may have died and come back long ago. */
+    /* The player's own tank leaving the lists is not its death by itself:
+     * while the player watches a pillbox, a base or an ally the ground round
+     * their living tank may not be shown, and the tank is then in no list.
+     * With nothing said about it and no explosion on its place: nothing. */
     om->tile[101][101] = FOREST;
     scene3dEntitiesReset();
     scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
     scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     tanks.numTanksScreen = 0;
+    for (i = 0; i < 20; i++) {
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+        UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    }
+    /* The ground round it going dark with it, as it does on the way into an
+     * item view, changes nothing. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    for (x = 93; x <= 107; x++) {
+        for (y = 93; y <= 107; y++) om->flags[x][y] = 0;
+    }
     scene3dEntitiesAdvance(0.05f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    for (x = 93; x <= 107; x++) {
+        for (y = 93; y <= 107; y++) {
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    /* Said to be alive, it leaves nothing even with an explosion on its
+     * place, which is then a shell landing where it stands unseen. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(true);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    /* Said to be dead, its going is its death, forest beside it or not and
+     * with no explosion listed. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    /* With nothing said, an explosion on its place is enough, forest beside
+     * it or not, whichever of the two comes first. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
     UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
     scene3dEntitiesReset();
@@ -1132,7 +1191,21 @@ int run_scene3d_entities_false(void) {
     tanks.numTanksScreen = 1;
     scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* After a pause nothing is made of it, said dead or not: the player may
+     * have died and come back long ago. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
     scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));

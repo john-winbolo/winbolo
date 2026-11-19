@@ -294,6 +294,9 @@ struct Scene3dEntityState {
                        this one with it */
   bool     started; /* there has been a build since the last reset */
   bool     gapNoted; /* the caller said builds were missed */
+  bool     selfTold; /* the caller said, for the next build, whether the
+                        player's own tank is alive */
+  bool     selfAlive;
   double   builtWall; /* the clock on the wall at the last build, seconds; 0
                          for none */
   /* Where a tank's fireball has been: a tank that left the lists, and each
@@ -425,6 +428,16 @@ void scene3dEntitiesNoteGapIn(Scene3dEntityState *state) {
 }
 
 void scene3dEntitiesNoteGap(void) { scene3dEntitiesNoteGapIn(NULL); }
+
+void scene3dEntitiesNoteSelfAliveIn(Scene3dEntityState *state, bool alive) {
+  Scene3dEntityState *es = fxOf(state);
+  es->selfTold = true;
+  es->selfAlive = alive;
+}
+
+void scene3dEntitiesNoteSelfAlive(bool alive) {
+  scene3dEntitiesNoteSelfAliveIn(NULL, alive);
+}
 
 /* Seconds by the clock on the wall, for telling a pause between builds. In
  * whole seconds, which is all the standard library has everywhere this is
@@ -1157,14 +1170,15 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   if (!es->bang[slot].fresh) return true;
   /* A tank that left the lists a moment ago with this on top of it, from
      where it could not have gone out of sight and where the player can
-     still see, blew up. */
+     still see, blew up. The player's own tank does not hide from the
+     player, so for it the explosion is enough. */
   for (i = 0; i < MAX_TANKS; i++) {
     FxTank *t = &es->tank[i];
     float dx = t->x - x, dz = t->z - z;
     if (t->goneAt > 0.0f && es->clock - t->goneAt <= FX_WRECK_WAIT &&
         fabsf(dx) <= FX_WRECK_NEAR && fabsf(dz) <= FX_WRECK_NEAR &&
-        t->inSight &&
-        fxCannotHide(om, t->x, t->z)) {
+        ((t->flags & SCENE3D_ENT_SELF) != 0 ||
+         (t->inSight && fxCannotHide(om, t->x, t->z)))) {
       fxWreck(es, t, om);
     }
   }
@@ -1557,19 +1571,28 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
      leaves no wreck, which is better than a wreck where no tank died. */
   for (i = 0; effects && i < MAX_TANKS; i++) {
     FxTank *t = &es->tank[i];
+    bool own;
     int k;
     if (present[i] || !t->seen) continue;
     t->seen = false;
     t->goneAt = 0.0f;
     if (es->gap) continue;
+    /* The player's own tank is not in every list while it lives: the lists
+       hold only what stands on ground shown live, and while the player
+       watches a pillbox, a base or an ally under a rule that shows the one
+       thing watched, the ground round their own tank is not. So its going is
+       its death only when the caller says the tank is dead. Told it is
+       alive, nothing happened. Told nothing, it is held to an explosion on
+       its place like any other tank, without the tests for driving out of
+       sight, which the player's own tank cannot do. */
+    own = (t->flags & SCENE3D_ENT_SELF) != 0;
+    if (own && es->selfTold && es->selfAlive) continue;
     fxFireStart(es, t->x, t->z);
-    /* The player's own tank is in every list while it lives, so its going
-       is its death and nothing has to be worked out. */
-    if (t->flags & SCENE3D_ENT_SELF) {
+    if (own && es->selfTold) {
       fxWreck(es, t, om);
       continue;
     }
-    if (!t->inSight || !fxCannotHide(om, t->x, t->z)) continue;
+    if (!own && (!t->inSight || !fxCannotHide(om, t->x, t->z))) continue;
     t->goneAt = es->clock;
     for (k = 0; k < FX_BANGS; k++) {
       float dx = es->bang[k].x - t->x, dz = es->bang[k].z - t->z;
@@ -1709,6 +1732,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
 
+  es->selfTold = false;
   if (effects) {
     memcpy(es->shell, shell, sizeof(es->shell[0]) * (size_t)shells);
     es->shellCount = shells;

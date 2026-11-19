@@ -70,13 +70,16 @@
  *    Flash    a shell that was in no list the build before
  *             appears just ahead of a tank, going its way.
  *             A shell passing from behind was never new.
- *    Wreck    the player's own tank is in every list while
- *             it lives, so its leaving the lists (as the
- *             game's client has it) or being listed with the
+ *    Wreck    the player's own tank being listed with the
  *             frame that draws nothing (TANK_TRANSPARENT)
  *             after being listed whole is its death: that is
- *             told, not worked out. Any other tank leaves a
- *             wreck only if it
+ *             told, not worked out. Its leaving the lists is
+ *             not, since a living tank on ground that is not
+ *             shown live is in no list (see
+ *             scene3dEntitiesNoteSelfAlive): it leaves a
+ *             wreck when the caller says it is dead, or, with
+ *             nothing said, when an explosion goes off on its
+ *             place. Any other tank leaves a wreck only if it
  *             leaves the lists from open ground in plain
  *             sight (its square and the eight round it live,
  *             in sight, not hidden and not forest, then and
@@ -224,6 +227,17 @@ void scene3dEntitiesAdvance(float dt);
  * quarter of a second or more, is taken the same way without being told. */
 void scene3dEntitiesNoteGap(void);
 void scene3dEntitiesNoteGapIn(Scene3dEntityState *state);
+
+/* Says, for the next build only, whether the player's own tank is alive
+ * (overviewSnapshotTankAlive). The lists do not tell: they hold what stands
+ * on ground shown live, and in Pillbox View, Base View or Allied Tank View
+ * under a rule that shows only the thing watched, the ground round the
+ * player's living tank is not, so the tank is in no list. Told alive, the own
+ * tank leaving the lists makes nothing. Told dead, it leaves a wreck. A build
+ * with no call before it leaves a wreck only if an explosion goes off on the
+ * tank's place within a moment either way. */
+void scene3dEntitiesNoteSelfAlive(bool alive);
+void scene3dEntitiesNoteSelfAliveIn(Scene3dEntityState *state, bool alive);
 
 /* How hard the camera should shake for the explosions first seen since this
  * was last called: 0 for none, 1 for one on the player's own tank, less with
