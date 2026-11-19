@@ -263,7 +263,7 @@ static const Rgb kSeaBed = { 70, 100, 118 };
 static const Rgb kBrick = { 172, 112, 82 };
 static const Rgb kBrickBase = { 112, 78, 62 };
 static const Rgb kRoof = { 192, 156, 116 };
-static const Rgb kRoofRim = { 136, 92, 70 };
+static const Rgb kWallCap = { 204, 192, 170 };
 static const Rgb kBrokenTop = { 168, 146, 124 };
 static const Rgb kBrokenSide = { 146, 100, 76 };
 static const Rgb kDeckKerb = { 168, 164, 154 };
@@ -2728,7 +2728,11 @@ static float softHeightIn(const SoftCtx *ctx, int mx, int my, float fx,
 /* ---- buildings ---- */
 
 #define WALL_BASE_COURSE 0.14f /* the darker band at a wall's foot */
-#define ROOF_RIM         0.12f /* the darker border round a roof */
+#define ROOF_RIM         0.12f /* how wide a roof's parapet is */
+#define ROOF_PARAPET     0.07f /* how far a parapet stands over its roof */
+#define ROOF_VENT        0.11f /* how tall the tallest thing on a roof is */
+#define WALL_CAP         0.10f /* the stone course at a building's top */
+#define WALL_CAP_THIN    0.05f /* and at the top of a wall one square thick */
 
 /* Whether the neighbour is a wall at least as tall, so the face between the
  * two can never be seen. */
@@ -2743,41 +2747,107 @@ static bool wallHidden(const GroundSquare *mine, const GroundSquare *next,
 
 /* One upright wall face along an edge from y0 to y1. */
 static bool addWallFace(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
-                        float y0, float y1, const uint8_t rgba[4]) {
+                        float y0, float y1, const uint8_t rgba[4],
+                        float material) {
   float p[4][3];
   if (y1 - y0 < 1e-5f) return true;
   cornerPoint(p[0], mx, my, e->a, y1);
   cornerPoint(p[1], mx, my, e->a, y0);
   cornerPoint(p[2], mx, my, e->b, y0);
   cornerPoint(p[3], mx, my, e->b, y1);
-  return addQuadCol(out, (const float (*)[3])p, rgba, SCENE3D_MATERIAL_MASONRY,
-                    false);
+  return addQuadCol(out, (const float (*)[3])p, rgba, material, false);
 }
 
+static bool isBuildingAt(const OverviewMap *om, int mx, int my) {
+  return inMap(mx, my) && scene3dGroundKindOfTile(om->tile[mx][my]) ==
+                              SCENE3D_GROUND_BUILDING;
+}
+
+/* Whether a building square is a wall and not part of a building: it lies in
+ * no block of two squares by two that is all building, so it stands alone or
+ * in a line one square thick. */
+static bool buildingIsWall(const OverviewMap *om, int mx, int my) {
+  int bx, by;
+
+  for (by = my - 1; by <= my; by++) {
+    for (bx = mx - 1; bx <= mx; bx++) {
+      if (isBuildingAt(om, bx, by) && isBuildingAt(om, bx + 1, by) &&
+          isBuildingAt(om, bx, by + 1) && isBuildingAt(om, bx + 1, by + 1)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* Something small on a building's roof, on one square in five that has roof
+ * all round it: a vent, a skylight or a darker panel, each a low block well
+ * inside the square. */
+static bool addRoofFurniture(Scene3dMesh *out, int mx, int my, float roofY,
+                             const uint8_t tint[4]) {
+  static const Rgb kVent = { 150, 148, 142 };
+  static const Rgb kSkylight = { 104, 116, 124 };
+  static const Rgb kPanel = { 160, 128, 96 };
+  uint32_t h = hashSquare(mx, my, 53u);
+  float cx = 0.36f + 0.28f * hashUnit(h >> 4);
+  float cz = 0.36f + 0.28f * hashUnit(h >> 11);
+  unsigned faces = SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN;
+  uint8_t col[4];
+
+  if (h % 5u != 0u) return true;
+  switch ((h >> 20) % 3u) {
+    case 0:
+      shaded(col, kVent, 1.0f, tint);
+      return addBoxIn(out, mx, my, cx - 0.10f, cz - 0.10f, cx + 0.10f,
+                      cz + 0.10f, roofY, roofY + ROOF_VENT, col, faces,
+                      SCENE3D_MATERIAL_PLAIN);
+    case 1:
+      shaded(col, kSkylight, 1.0f, tint);
+      return addBoxIn(out, mx, my, cx - 0.20f, cz - 0.13f, cx + 0.20f,
+                      cz + 0.13f, roofY, roofY + 0.05f, col, faces,
+                      SCENE3D_MATERIAL_PLAIN);
+    default:
+      shaded(col, kPanel, 1.0f, tint);
+      return addBoxIn(out, mx, my, 0.14f, 0.14f, 0.86f, 0.86f, roofY,
+                      roofY + 0.02f, col, faces, SCENE3D_MATERIAL_MASONRY);
+  }
+}
+
+/* A building square. From a tile sheet it is a brick box under the sheet's
+ * roof. Painted, a square that is part of a building has a roof inside a low
+ * parapet along every open side, capped in stone, and a square that is a wall
+ * one square thick has a level stone top and a thinner cap; om tells the two
+ * apart and is not read for a tile sheet's. */
 static bool addBuilding(Scene3dMesh *out, int mx, int my,
                         const GroundSquare *mine, const GroundSquare next[8],
-                        const uint8_t *heights, const Scene3dUvRect *uv,
-                        const uint8_t tint[4]) {
+                        const OverviewMap *om, const uint8_t *heights,
+                        const Scene3dUvRect *uv, const uint8_t tint[4]) {
+  static const float kCut[4] = { 0.0f, ROOF_RIM, 1.0f - ROOF_RIM, 1.0f };
+  static const float kTone[4] = { 1.0f, 0.95f, 1.04f, 0.98f };
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   float roofY = baseY + SCENE3D_WALL_HEIGHT;
   float lowY = mine->corner[0]; /* readSquare levelled the four */
-  float roof[4], cut[2][4];
-  uint8_t brickCol[4], baseCol[4], roofCol[4], rimCol[4];
-  bool open[4];
+  bool wall = uv == NULL && buildingIsWall(om, mx, my);
+  float topY = roofY + (uv != NULL || wall ? 0.0f : ROOF_PARAPET);
+  float capY = topY - (uv != NULL ? 0.0f : wall ? WALL_CAP_THIN : WALL_CAP);
+  float roof[4];
+  uint8_t brickCol[4], baseCol[4], roofCol[4], capCol[4];
+  bool open[8], raised[3][3], any = false;
   bool ok = true;
   int i, j;
 
   shaded(brickCol, kBrick, 1.0f, tint);
   shaded(baseCol, kBrickBase, 1.0f, tint);
-  shaded(roofCol, kRoof, 1.0f, tint);
-  shaded(rimCol, kRoofRim, 1.0f, tint);
+  shaded(capCol, kWallCap, wall ? 0.93f : 1.0f, tint);
+  for (i = 0; i < 8; i++) open[i] = !wallHidden(mine, &next[i], heights);
   for (i = 0; i < 4 && ok; i++) {
-    open[i] = !wallHidden(mine, &next[i], heights);
     if (!open[i]) continue;
     ok = addWallFace(out, mx, my, &kEdges[i], lowY, baseY + WALL_BASE_COURSE,
-                     baseCol) &&
-         addWallFace(out, mx, my, &kEdges[i], baseY + WALL_BASE_COURSE, roofY,
-                     brickCol);
+                     baseCol, SCENE3D_MATERIAL_MASONRY) &&
+         addWallFace(out, mx, my, &kEdges[i], baseY + WALL_BASE_COURSE, capY,
+                     brickCol, SCENE3D_MATERIAL_MASONRY) &&
+         addWallFace(out, mx, my, &kEdges[i], capY, topY, capCol,
+                     SCENE3D_MATERIAL_PLAIN);
   }
   if (!ok) return false;
 
@@ -2785,21 +2855,68 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   if (uv != NULL) {
     return addSurface(out, mx, my, roof, uv, tint, SCENE3D_MATERIAL_PLAIN);
   }
-  /* The roof: a paler middle inside a rim along every open side, so a run
-     of wall reads as one roof from above. kEdges order is N, S, E, W. */
-  cut[0][0] = 0.0f;
-  cut[0][1] = open[3] ? ROOF_RIM : 0.0f;
-  cut[0][2] = open[2] ? 1.0f - ROOF_RIM : 1.0f;
-  cut[0][3] = 1.0f;
-  cut[1][0] = 0.0f;
-  cut[1][1] = open[0] ? ROOF_RIM : 0.0f;
-  cut[1][2] = open[1] ? 1.0f - ROOF_RIM : 1.0f;
-  cut[1][3] = 1.0f;
+  if (wall) {
+    return addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, capCol,
+                   SCENE3D_MATERIAL_MASONRY);
+  }
+  /* The parapet: the strip along each open side, and a corner piece where
+     either side at the corner is open or the square across the corner is no
+     building, so the parapet turns an inside corner whole. kEdges order is
+     N, S, E, W; the diagonals after them are NW, NE, SE, SW. */
+  for (i = 0; i < 3; i++) {
+    for (j = 0; j < 3; j++) {
+      bool we = i == 0 ? open[3] : open[2];
+      bool ns = j == 0 ? open[0] : open[1];
+      int diag = i == 0 ? (j == 0 ? 4 : 7) : (j == 0 ? 5 : 6);
+      if (i == 1 && j == 1) {
+        raised[i][j] = false;
+      } else if (i == 1) {
+        raised[i][j] = ns;
+      } else if (j == 1) {
+        raised[i][j] = we;
+      } else {
+        raised[i][j] = we || ns || open[diag];
+      }
+      any = any || raised[i][j];
+    }
+  }
+  /* A few tones of roof, each over a block of squares two by two. */
+  shaded(roofCol, kRoof,
+         kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u], tint);
+  if (!any) {
+    return addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, roofCol,
+                   SCENE3D_MATERIAL_MASONRY) &&
+           addRoofFurniture(out, mx, my, roofY, tint);
+  }
   for (i = 0; i < 3 && ok; i++) {
     for (j = 0; j < 3 && ok; j++) {
-      ok = addCell(out, mx, my, roof, cut[0][i], cut[1][j], cut[0][i + 1],
-                   cut[1][j + 1], (i == 1 && j == 1) ? roofCol : rimCol,
-                   SCENE3D_MATERIAL_MASONRY);
+      unsigned faces = SCENE3D_FACE_UP;
+      if (!raised[i][j]) {
+        ok = addCell(out, mx, my, roof, kCut[i], kCut[j], kCut[i + 1],
+                     kCut[j + 1], roofCol, SCENE3D_MATERIAL_MASONRY);
+        continue;
+      }
+      /* Its inner faces, down to the roof, and its end where the parapet
+         stops against a wall one square thick, whose top is lower. An open
+         side's own face is the wall's, drawn above. */
+      if (i > 0 ? !raised[i - 1][j]
+                : !open[3] && buildingIsWall(om, mx - 1, my)) {
+        faces |= SCENE3D_FACE_WEST;
+      }
+      if (i < 2 ? !raised[i + 1][j]
+                : !open[2] && buildingIsWall(om, mx + 1, my)) {
+        faces |= SCENE3D_FACE_EAST;
+      }
+      if (j > 0 ? !raised[i][j - 1]
+                : !open[0] && buildingIsWall(om, mx, my - 1)) {
+        faces |= SCENE3D_FACE_NORTH;
+      }
+      if (j < 2 ? !raised[i][j + 1]
+                : !open[1] && buildingIsWall(om, mx, my + 1)) {
+        faces |= SCENE3D_FACE_SOUTH;
+      }
+      ok = addBoxIn(out, mx, my, kCut[i], kCut[j], kCut[i + 1], kCut[j + 1],
+                    roofY, topY, capCol, faces, SCENE3D_MATERIAL_PLAIN);
     }
   }
   return ok;
@@ -3542,7 +3659,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     }
     for (i = 0; i < 4; i++) mine.corner[i] = low;
     return mine.kind == SCENE3D_GROUND_BUILDING
-               ? addBuilding(out, mx, my, &mine, next, heights, NULL, tint)
+               ? addBuilding(out, mx, my, &mine, next, om, heights, NULL, tint)
                : addHalfBuilding(out, mx, my, &mine, tint);
   }
 
@@ -3757,7 +3874,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
 
   switch (mine.kind) {
     case SCENE3D_GROUND_BUILDING:
-      ok = addBuilding(out, mx, my, &mine, next, heights, uv, tint);
+      ok = addBuilding(out, mx, my, &mine, next, om, heights, uv, tint);
       break;
     case SCENE3D_GROUND_HALF_BUILDING:
       ok = addHalfBuilding(out, mx, my, &mine, tint);

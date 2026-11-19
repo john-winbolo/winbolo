@@ -330,6 +330,37 @@ int run_scene3d_ground_counts(void) {
         free(town);
     }
 
+    /* Painted, a wall one square thick has a level top at the wall's height
+     * and a block of building squares has a parapet a little over it, with
+     * no face between two squares of the block. */
+    {
+        OverviewMap *town = makeMap();
+        float lo[3], hi[3];
+        int x, y, upright;
+        UT_ASSERT(town != NULL);
+        for (x = X0 + 2; x < X0 + 9; x++) town->tile[x][Y0 + 2] = BUILDING;
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] == SCENE3D_WALL_HEIGHT);
+        UT_ASSERT(badNormals(&m) == 0);
+        for (x = X0 + 2; x < X0 + 9; x++) town->tile[x][Y0 + 2] = GRASS;
+        for (x = X0 + 2; x < X0 + 7; x++) {
+            for (y = Y0 + 6; y < Y0 + 11; y++) town->tile[x][y] = BUILDING;
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] > SCENE3D_WALL_HEIGHT &&
+                  hi[1] < SCENE3D_WALL_HEIGHT + 0.15f);
+        UT_ASSERT(badNormals(&m) == 0);
+        upright = uprightTriangles(&m);
+        /* The square in the middle has roof all round it: taking it away
+         * opens four wall faces and adds parapet, never fewer faces. */
+        town->tile[X0 + 4][Y0 + 8] = GRASS;
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        UT_ASSERT(uprightTriangles(&m) > upright);
+        free(town);
+    }
+
     /* A forest's two outermost rows are whole trees. Further in a square has
      * no whole tree: its trees' crowns stand over the shade under them, out
      * of the shadow map except along the rim. And with the small things on,
