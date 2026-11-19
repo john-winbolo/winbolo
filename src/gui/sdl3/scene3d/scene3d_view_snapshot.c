@@ -26,6 +26,7 @@
 
 #include <string.h>
 
+#include "client_command.h"
 #include "client_sim.h"
 
 #include "scene3d_view.h"
@@ -45,6 +46,10 @@ struct SDL_Texture *scene3dViewRender(Scene3dView *v,
   in.inItemView = overviewSnapshotInItemView(snap);
   if (in.inItemView) {
     overviewSnapshotItemViewSquare(snap, &in.itemViewX, &in.itemViewY);
+    uint8_t kind = overviewSnapshotViewKind(snap);
+    in.itemViewPlace = kind == VIEW_KIND_PILL || kind == VIEW_KIND_BASE;
+    in.itemViewPlayer = in.itemViewPlace ? -1
+                                         : (int)overviewSnapshotViewTarget(snap);
   }
   in.haveWindowCentre = overviewSnapshotWindowCentre(snap, &in.windowCentreX,
                                                      &in.windowCentreY);

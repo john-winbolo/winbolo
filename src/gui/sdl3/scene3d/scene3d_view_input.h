@@ -52,6 +52,10 @@ typedef struct Scene3dViewInput {
   /* The square an item view watches. */
   bool                     inItemView;
   int                      itemViewX, itemViewY;
+  /* Whether what is watched is a pillbox or a base, which stays where it
+   * is; otherwise the player whose tank is watched. */
+  bool                     itemViewPlace;
+  int                      itemViewPlayer;
   /* The middle of the classic view's window, for when there is no tank. */
   bool                     haveWindowCentre;
   float                    windowCentreX, windowCentreY;
