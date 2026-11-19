@@ -4017,6 +4017,179 @@ static bool meTouchTakeEvent(MapEditorState *ed, const SDL_Event *ev, float pxSc
 /* -------------------------------------------------------
  * Main editor loop
  * ------------------------------------------------------- */
+/* A script for running the editor with no window, read from the process
+ * environment and from nowhere else: WINBOLO_EDITOR_SCRIPT holds steps
+ * "seconds:op" joined by ';', each run once when the editor has been up that
+ * long. The ops are move=x,y  down=x,y  rdown=x,y  up  rup  click=x,y
+ * wheel=amount  key=[ctrl+][shift+]name (an SDL key name)  shot=file.bmp
+ * save=file.map and quit. Pointer positions are window points. A press
+ * follows its pointer move by a frame, as a hand's does, so that the panels
+ * have been told where the pointer is before the button goes down. */
+#define ME_SCRIPT_MAX_STEPS 256
+
+static struct {
+    const char *text;
+    bool read;
+    bool done[ME_SCRIPT_MAX_STEPS];
+    float x, y;
+    int pressIn, releaseIn;
+    Uint8 pressButton;
+    bool modsSet;
+    char shotPath[ME_PATH_MAX];
+} s_meScript;
+
+static void meScriptPushMotion(SDL_WindowID win, float x, float y) {
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.windowID = win;
+    ev.motion.x = x;
+    ev.motion.y = y;
+    ev.motion.xrel = x - s_meScript.x;
+    ev.motion.yrel = y - s_meScript.y;
+    s_meScript.x = x;
+    s_meScript.y = y;
+    SDL_PushEvent(&ev);
+}
+
+static void meScriptPushButton(SDL_WindowID win, Uint8 button, bool down) {
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    ev.button.windowID = win;
+    ev.button.button = button;
+    ev.button.down = down;
+    ev.button.clicks = 1;
+    ev.button.x = s_meScript.x;
+    ev.button.y = s_meScript.y;
+    SDL_PushEvent(&ev);
+}
+
+static void meScriptPushKey(SDL_WindowID win, const char *name, size_t len) {
+    char buf[64];
+    SDL_Keymod mods = SDL_KMOD_NONE;
+    if (len >= sizeof(buf)) return;
+    SDL_memcpy(buf, name, len);
+    buf[len] = '\0';
+    const char *key = buf;
+    for (;;) {
+        if (SDL_strncmp(key, "ctrl+", 5) == 0) { mods |= SDL_KMOD_LCTRL; key += 5; }
+        else if (SDL_strncmp(key, "shift+", 6) == 0) { mods |= SDL_KMOD_LSHIFT; key += 6; }
+        else break;
+    }
+    SDL_Keycode code = SDL_GetKeyFromName(key);
+    if (code == SDLK_UNKNOWN) return;
+    SDL_SetModState(mods);
+    s_meScript.modsSet = true;
+    for (int i = 0; i < 2; i++) {
+        SDL_Event ev;
+        SDL_zero(ev);
+        ev.type = i == 0 ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.windowID = win;
+        ev.key.key = code;
+        ev.key.scancode = SDL_GetScancodeFromKey(code, NULL);
+        ev.key.mod = mods;
+        ev.key.down = i == 0;
+        SDL_PushEvent(&ev);
+    }
+}
+
+static bool meSaveToPath(MapEditorState *ed, const char *path);
+
+/* Run the steps that have come due. Called once a frame before the events
+ * are read. A key step ends the frame's steps, so that the modifier state
+ * it set is still there when its events are read. */
+static void meScriptStep(MapEditorState *ed) {
+    if (!s_meScript.read) {
+        s_meScript.read = true;
+        s_meScript.text = SDL_getenv("WINBOLO_EDITOR_SCRIPT");
+        if (s_meScript.text != NULL && s_meScript.text[0] == '\0') s_meScript.text = NULL;
+    }
+    if (s_meScript.text == NULL) return;
+    SDL_WindowID win = SDL_GetWindowID(ed->window);
+    double now = (double)SDL_GetTicks() / 1000.0;
+    if (s_meScript.modsSet) {
+        SDL_SetModState(SDL_KMOD_NONE);
+        s_meScript.modsSet = false;
+    }
+    if (s_meScript.pressIn > 0 && --s_meScript.pressIn == 0) {
+        meScriptPushButton(win, s_meScript.pressButton, true);
+    }
+    if (s_meScript.releaseIn > 0 && --s_meScript.releaseIn == 0) {
+        meScriptPushButton(win, SDL_BUTTON_LEFT, false);
+    }
+    int index = 0;
+    for (const char *p = s_meScript.text; p != NULL && *p != '\0'; index++) {
+        const char *end = SDL_strchr(p, ';');
+        const char *op = SDL_strchr(p, ':');
+        float x = 0.0f, y = 0.0f;
+        bool stop = false;
+        if (index < ME_SCRIPT_MAX_STEPS && !s_meScript.done[index] && op != NULL &&
+            (end == NULL || op < end) && SDL_atof(p) <= now) {
+            s_meScript.done[index] = true;
+            op++;
+            size_t rest = end != NULL ? (size_t)(end - op) : SDL_strlen(op);
+            if (SDL_strncmp(op, "click=", 6) == 0 && SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_LEFT;
+                s_meScript.pressIn = 1;
+                s_meScript.releaseIn = 3;
+            } else if (SDL_strncmp(op, "move=", 5) == 0 && SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+            } else if (SDL_strncmp(op, "down=", 5) == 0 && SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_LEFT;
+                s_meScript.pressIn = 1;
+            } else if (SDL_strncmp(op, "rdown=", 6) == 0 && SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                meScriptPushMotion(win, x, y);
+                s_meScript.pressButton = SDL_BUTTON_RIGHT;
+                s_meScript.pressIn = 1;
+            } else if (SDL_strncmp(op, "rup", 3) == 0) {
+                meScriptPushButton(win, SDL_BUTTON_RIGHT, false);
+            } else if (SDL_strncmp(op, "up", 2) == 0) {
+                meScriptPushButton(win, SDL_BUTTON_LEFT, false);
+            } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
+                SDL_Event ev;
+                SDL_zero(ev);
+                ev.type = SDL_EVENT_MOUSE_WHEEL;
+                ev.wheel.windowID = win;
+                ev.wheel.y = (float)SDL_atof(op + 6);
+                ev.wheel.mouse_x = s_meScript.x;
+                ev.wheel.mouse_y = s_meScript.y;
+                SDL_PushEvent(&ev);
+            } else if (SDL_strncmp(op, "key=", 4) == 0 && rest > 4) {
+                meScriptPushKey(win, op + 4, rest - 4);
+                stop = true;
+            } else if (SDL_strncmp(op, "shot=", 5) == 0 && rest - 5 < sizeof(s_meScript.shotPath)) {
+                SDL_memcpy(s_meScript.shotPath, op + 5, rest - 5);
+                s_meScript.shotPath[rest - 5] = '\0';
+            } else if (SDL_strncmp(op, "save=", 5) == 0 && rest - 5 < ME_PATH_MAX) {
+                char path[ME_PATH_MAX];
+                SDL_memcpy(path, op + 5, rest - 5);
+                path[rest - 5] = '\0';
+                bool saved = meSaveToPath(ed, path);
+                WB_LOG_INFO(WB_LOG_CAT_GUI, "editor script: save %s %s", path,
+                            saved ? "succeeded" : "failed");
+            } else if (SDL_strncmp(op, "quit", 4) == 0) {
+                ed->quit = true;
+            }
+        }
+        p = (end != NULL && !stop) ? end + 1 : NULL;
+    }
+}
+
+/* Write the finished frame to the file a shot step named. Called after the
+ * frame is drawn and before it is presented. */
+static void meScriptShot(SDL_Renderer *renderer) {
+    if (s_meScript.shotPath[0] == '\0') return;
+    SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+    if (shot == NULL || !SDL_SaveBMP(shot, s_meScript.shotPath)) {
+        WB_LOG_WARN(WB_LOG_CAT_GUI, "editor script: shot %s: %s", s_meScript.shotPath, SDL_GetError());
+    }
+    SDL_DestroySurface(shot);
+    s_meScript.shotPath[0] = '\0';
+}
+
 void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPath, bool fromMainMenu) {
     MapEditorState *ed = calloc(1, sizeof(*ed));
     ed->window = window;
@@ -4190,6 +4363,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            events so anything that hit-tests this frame sees it; the atlas that
            matches is rasterized below, after any zoom change has landed. */
         ed->zoomFactor = meRenderZoom(ed, pxScale);
+
+        meScriptStep(ed);
 
         /* Process events */
         SDL_Event ev;
@@ -5849,6 +6024,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #endif
 
         mapEditorImguiRender();
+        meScriptShot(renderer);
         SDL_RenderPresent(renderer);
 
         if (ed->wantSettings) {
