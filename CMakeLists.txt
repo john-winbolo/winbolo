@@ -8182,6 +8182,15 @@ list(APPEND _unit_test_names
     scene3d_entities_heading
     scene3d_entities_lists
 )
+# Writes the 3D view's models and a sample piece of map as OBJ files and as
+# pictures from a software rasteriser, for looking at the meshes with no GPU.
+# Built on request only: cmake --build <dir> --target Scene3dDump.
+add_executable(Scene3dDump EXCLUDE_FROM_ALL
+    tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES})
+target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3)
+if(UNIX)
+    target_link_libraries(Scene3dDump PRIVATE m)
+endif()
 foreach(_name IN LISTS _unit_test_names)
     add_test(NAME unit.${_name}
              COMMAND $<TARGET_FILE:WinBoloUnitTests> --test ${_name})
