@@ -54,6 +54,7 @@
 #include "lv_pill_numbers.h"
 #include "lv_zoom_text.h"
 #include "clientmutex.h"
+#include "platform/platform_config.h"
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
@@ -1045,7 +1046,29 @@ BYTE lv_drawSetup(void) {
        be made. */
     {
         bool fellBack = false;
-        sdlRenderer = gpuRendererCreate(sdlWindow, gpuRendererEnvWanted(), NULL, &fellBack);
+        bool wanted = gpuRendererEnvWanted();
+#if defined(LV_SCENE3D)
+        /* The 3D view draws with the GPU renderer's device, so a viewer whose
+           3D view was left on, one asked to start with it (the Options menu),
+           and one beside a game whose 3D setting is on all get that renderer
+           without the variable. */
+        {
+            static const char *const where[][2] = {
+                { "LOGVIEWER", "3D View" },
+                { "LOGVIEWER", "3D View Renderer" },
+                { "WINDOW", "3D View" },
+            };
+            size_t i;
+            for (i = 0; i < sizeof(where) / sizeof(where[0]); i++) {
+                char value[16];
+                value[0] = '\0';
+                lv_platform_config_get_string(where[i][0], where[i][1], "No", value,
+                                              sizeof(value));
+                if (value[0] == 'Y' || value[0] == 'y') wanted = true;
+            }
+        }
+#endif
+        sdlRenderer = gpuRendererCreate(sdlWindow, wanted, NULL, &fellBack);
         if (fellBack) {
             fprintf(stderr, "Log Viewer: the GPU renderer was asked for but none "
                             "could be made; using the default renderer\n");
