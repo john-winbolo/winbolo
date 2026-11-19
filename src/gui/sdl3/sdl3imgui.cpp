@@ -2318,14 +2318,46 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             }
         }
     }
+    {
+        /* What the view lays the next frame's labels out with: the size of
+           this font's text, and the panels and the radar to keep clear of. */
+        ImVec2 sample = ImGui::CalcTextSize("Mn0e");
+        scene3dViewSetLabelMetrics(view, sample.x * 0.25f, sample.y);
+        float avoid[VIEW3D_PANELS + 1][4];
+        for (int i = 0; i < VIEW3D_PANELS; i++) {
+            SDL_memcpy(avoid[i], s_view3dPanel[i], sizeof(avoid[i]));
+        }
+        avoid[VIEW3D_PANELS][0] = radarLeft - rx;
+        avoid[VIEW3D_PANELS][1] = radarTop - ry;
+        avoid[VIEW3D_PANELS][2] = radarLeft - rx + 2.0f * VIEW3D_RADAR_HALF;
+        avoid[VIEW3D_PANELS][3] = radarTop - ry + 2.0f * VIEW3D_RADAR_HALF;
+        scene3dViewSetLabelAvoid(view, avoid,
+                                 gameFrontView3dSlide < 0.9f ? VIEW3D_PANELS + 1
+                                                             : VIEW3D_PANELS);
+    }
     int count = scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);
+    /* A label moved aside to make room has a thin line back to what it
+       names. The lines go down first, so that none crosses a word. */
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        if (!l->moved || view3dUnderPanel(l->ownerX, l->ownerY, VIEW3D_PANEL_BUILD,
+                                          VIEW3D_PANEL_STATUS)) {
+            continue;
+        }
+        ImVec2 a(rx + l->lineX0, ry + l->lineY0), b(rx + l->lineX1, ry + l->lineY1);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
+        dl->AddLine(a, b, (l->kind == SCENE3D_LABEL_TANK)
+                              ? IM_COL32(255, 255, 255, 200)
+                              : IM_COL32(255, 240, 150, 200), 1.0f);
+    }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
         /* The build strip and the status column are drawn over the scene and
            these words over them: a name or a number whose owner is under one
            would be left lying on the panel. */
-        if (view3dUnderPanel(l->x, l->y, VIEW3D_PANEL_BUILD, VIEW3D_PANEL_STATUS)) {
+        if (view3dUnderPanel(l->ownerX, l->ownerY, VIEW3D_PANEL_BUILD,
+                             VIEW3D_PANEL_STATUS)) {
             continue;
         }
         ImU32 colour = (l->kind == SCENE3D_LABEL_TANK)

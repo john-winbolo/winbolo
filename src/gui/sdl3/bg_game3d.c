@@ -370,6 +370,7 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     }
     scene3dViewSetFocusFirst(s_view, true);
     scene3dViewSetLabelSelf(s_view, true);
+    scene3dViewSetLabelMetrics(s_view, 8.0f, 8.0f);
     scene3dViewSetShake(s_view, false);
     scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   }
@@ -444,6 +445,10 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     }
     float w = (float)SDL_strlen(l->text) * 8.0f;
     float x = SDL_floorf(l->x - w * 0.5f), y = SDL_floorf(l->y - 4.0f);
+    if (l->moved) {
+      SDL_SetRenderDrawColor(renderer, 255, 255, 255, 170);
+      SDL_RenderLine(renderer, l->lineX0, l->lineY0, l->lineX1, l->lineY1);
+    }
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 200);
     SDL_RenderDebugText(renderer, x + 1.0f, y + 1.0f, l->text);
     SDL_SetRenderDrawColor(renderer, 255, 255, 255, 235);

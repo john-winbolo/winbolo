@@ -380,8 +380,24 @@ static void view3d_draw_labels(void) {
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     dl->PushClipRect(ImVec2(rx / scale, ry / scale),
                      ImVec2((rx + rw) / scale, (ry + rh) / scale), true);
+    {
+        /* What the view lays the next frame's labels out with. */
+        const ImVec2 sample = ImGui::CalcTextSize("Mn0e");
+        scene3dViewSetLabelMetrics(lv_view3dView(), sample.x * 0.25f * scale,
+                                   (sample.y + 2.0f) * scale);
+    }
     const int count = scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);
+    /* A label moved aside to make room has a thin line back to what it
+       names. The lines go down first, so that none crosses a word. */
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        if (!l->moved) continue;
+        const ImVec2 a((rx + l->lineX0) / scale, (ry + l->lineY0) / scale);
+        const ImVec2 b((rx + l->lineX1) / scale, (ry + l->lineY1) / scale);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
+        dl->AddLine(a, b, IM_COL32(255, 255, 255, 200), 1.0f);
+    }
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
         const ImVec2 size = ImGui::CalcTextSize(l->text);

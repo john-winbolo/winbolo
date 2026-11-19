@@ -65,9 +65,17 @@ typedef struct Scene3dView Scene3dView;
 #define SCENE3D_LABEL_BASE 2 /* a base's number */
 
 /* Text for the host to draw over the picture, centred on (x, y), which are
- * pixels from the top left of the texture scene3dViewRender returned. */
+ * pixels from the top left of the texture scene3dViewRender returned. The
+ * view has laid the labels out so that none lies on another or on a tank,
+ * pillbox or base. (ownerX, ownerY) is the label's own place over what it
+ * names; one that was moved from there to make room has moved set, and the
+ * host draws a thin line from (lineX0, lineY0) at its owner to (lineX1,
+ * lineY1) at the label's edge. */
 typedef struct Scene3dViewLabel {
   float   x, y;
+  float   ownerX, ownerY;
+  bool    moved;
+  float   lineX0, lineY0, lineX1, lineY1;
   uint8_t kind;    /* SCENE3D_LABEL_* */
   uint8_t rgba[4];
   char    text[SCENE3D_VIEW_LABEL_TEXT];
@@ -188,6 +196,18 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
 /* Whether the player's own tank gets a name label as the others do. Off
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
+
+/* How big the host draws a label's text, in the picture's pixels: about how
+ * wide one character is and how tall a line. The layout sizes each label by
+ * these. 7 by 13 unless set. */
+void scene3dViewSetLabelMetrics(Scene3dView *v, float charWidth,
+                                float lineHeight);
+
+/* Rectangles of the picture the layout keeps labels out of, each as left,
+ * top, right and bottom in pixels from its top left: the panels a host draws
+ * over the scene. Copies them; at most 8 are kept. None unless set. */
+void scene3dViewSetLabelAvoid(Scene3dView *v, const float (*rects)[4],
+                              int count);
 
 /* The four corners of the hover square's marker in the last picture, x then
  * y for each, going round it. False with no hover square or with a corner

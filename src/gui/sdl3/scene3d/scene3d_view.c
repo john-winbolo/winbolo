@@ -98,6 +98,41 @@ typedef struct ViewModel {
   Scene3dGpuMesh *mesh;
 } ViewModel;
 
+/* How many places round its owner a label may be given, and how many
+ * rectangles of the picture a host may keep labels out of. */
+#define VIEW_LABEL_SLOTS 9
+#define VIEW_LABEL_AVOID 8
+/* The gap kept between two labels and between a label and a thing, in
+ * pixels; how much clearer than that a label's own place must be before it
+ * goes back there, and for how many seconds; and how fast a label moves to a
+ * new place. */
+#define VIEW_LABEL_GAP        2.0f
+#define VIEW_LABEL_BACK_GAP   8.0f
+#define VIEW_LABEL_BACK_AFTER 0.7f
+#define VIEW_LABEL_MOVE_RATE  20.0f
+/* A leader line shorter than this is not drawn. */
+#define VIEW_LABEL_LEADER_MIN 6.0f
+
+/* What a label was collected with, beside the label itself: who it names,
+ * how far that is from the eye, and the owner's box in the picture as an
+ * index into the list of boxes. */
+typedef struct ViewLabelWant {
+  uint16_t key;
+  float    dist;
+  int      owner;
+} ViewLabelWant;
+
+/* Where a label was put in the frames before, by who it names, so that it
+ * stays there until it has to move. */
+typedef struct ViewLabelMemo {
+  uint16_t key;
+  uint8_t  slot;
+  bool     seen;
+  bool     fresh;     /* made this frame: nothing to move from */
+  float    ox, oy;    /* the label's middle from its own place, as drawn */
+  float    freeFor;   /* seconds its own place has been clear */
+} ViewLabelMemo;
+
 struct Scene3dView {
   SDL_GPUDevice *device;
   SDL_Renderer  *renderer;
@@ -170,6 +205,15 @@ struct Scene3dView {
   bool             smoothMotion;
   Scene3dViewLabel labels[VIEW_MAX_LABELS];
   int              labelCount;
+  ViewLabelWant    labelWants[VIEW_MAX_LABELS];
+  float            labelOwners[VIEW_MAX_LABELS + MAX_TANKS][4];
+  bool             labelOwnerTank[VIEW_MAX_LABELS + MAX_TANKS];
+  int              labelOwnerCount;
+  ViewLabelMemo    labelMemos[VIEW_MAX_LABELS];
+  int              labelMemoCount;
+  float            labelAvoid[VIEW_LABEL_AVOID][4];
+  int              labelAvoidCount;
+  float            labelCharW, labelLineH;
   Scene3dViewTank  tanks[MAX_TANKS];
   int              tankCount;
   Scene3dViewBlip  blips[VIEW_MAX_BLIPS];
@@ -290,6 +334,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->zoom = 1.0f;
   v->markPlayer = SCENE3D_VIEW_MARK_SELF;
   v->smoothMotion = true;
+  v->labelCharW = 7.0f;
+  v->labelLineH = 13.0f;
   v->quality = SCENE3D_QUALITY_MEDIUM;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
@@ -747,8 +793,50 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
 
 /* ---- labels and the radar ---- */
 
-static void viewAddLabel(Scene3dView *v, const float world[3], uint8_t kind,
-                         const uint8_t rgba[4], const char *text) {
+/* The box in the picture round a thing `half` squares each way from `pos`
+ * along the ground and `height` squares tall, as left, top, right, bottom.
+ * False when any of it is behind the camera. */
+static bool viewOwnerBox(const Scene3dCamera *cam, const float pos[3],
+                         float half, float height, float box[4]) {
+  box[0] = box[1] = 1.0e9f;
+  box[2] = box[3] = -1.0e9f;
+  for (int i = 0; i < 8; i++) {
+    const float world[3] = {pos[0] + ((i & 1) ? half : -half),
+                            pos[1] + ((i & 2) ? height : 0.0f),
+                            pos[2] + ((i & 4) ? half : -half)};
+    float sx = 0.0f, sy = 0.0f;
+    if (!scene3dCameraWorldToScreen(cam, world, &sx, &sy)) {
+      return false;
+    }
+    if (sx < box[0]) box[0] = sx;
+    if (sy < box[1]) box[1] = sy;
+    if (sx > box[2]) box[2] = sx;
+    if (sy > box[3]) box[3] = sy;
+  }
+  return true;
+}
+
+/* Records a thing's box. Every label keeps off a tank's; a pillbox's or a
+ * base's is kept off by its own number alone, since a name over a base hides
+ * nothing that matters. Returns its index, or -1. */
+static int viewAddLabelOwner(Scene3dView *v, const float pos[3], float half,
+                             float height, bool tank) {
+  float box[4];
+  if (v->labelOwnerCount >= VIEW_MAX_LABELS + MAX_TANKS ||
+      !viewOwnerBox(&v->camera, pos, half, height, box)) {
+    return -1;
+  }
+  memcpy(v->labelOwners[v->labelOwnerCount], box, sizeof box);
+  v->labelOwnerTank[v->labelOwnerCount] = tank;
+  return v->labelOwnerCount++;
+}
+
+/* Collects a label centred on where `world` is in the picture, moved `raise`
+ * pixels up it. key names its owner from frame to frame and owner is the
+ * owner's box from viewAddLabelOwner. viewLayoutLabels gives it its place. */
+static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
+                         uint8_t kind, const uint8_t rgba[4], const char *text,
+                         uint16_t key, int owner) {
   float sx = 0.0f, sy = 0.0f;
   if (v->labelCount >= VIEW_MAX_LABELS || text == NULL || text[0] == '\0') {
     return;
@@ -759,12 +847,258 @@ static void viewAddLabel(Scene3dView *v, const float world[3], uint8_t kind,
   if (sx < 0.0f || sy < 0.0f || sx > v->camera.viewW || sy > v->camera.viewH) {
     return;
   }
+  float dx = world[0] - v->camera.eye[0];
+  float dy = world[1] - v->camera.eye[1];
+  float dz = world[2] - v->camera.eye[2];
+  ViewLabelWant *w = &v->labelWants[v->labelCount];
+  w->key = key;
+  w->dist = dx * dx + dy * dy + dz * dz;
+  w->owner = owner;
   Scene3dViewLabel *l = &v->labels[v->labelCount++];
+  memset(l, 0, sizeof *l);
   l->x = sx;
-  l->y = sy;
+  l->y = sy - raise;
+  l->ownerX = l->x;
+  l->ownerY = l->y;
   l->kind = kind;
   memcpy(l->rgba, rgba, 4);
   snprintf(l->text, sizeof l->text, "%s", text);
+}
+
+static bool viewBoxesMeet(const float a[4], const float b[4], float gap) {
+  return a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] + gap &&
+         b[1] < a[3] + gap;
+}
+
+/* The middle of a label in place `slot`: 0 is its own place over its owner,
+ * the others are further up, to either side and last of all below. */
+static void viewLabelSlot(const Scene3dViewLabel *l, const float *owner,
+                          float halfW, float halfH, int slot, float *cx,
+                          float *cy) {
+  float line = halfH * 2.0f + VIEW_LABEL_GAP + 1.0f;
+  float ax = l->ownerX, ay = l->ownerY;
+  float left = owner != NULL ? owner[0] : ax - halfH;
+  float right = owner != NULL ? owner[2] : ax + halfH;
+  float mid = owner != NULL ? (owner[1] + owner[3]) * 0.5f : ay + line;
+  float bottom = owner != NULL ? owner[3] : ay + line * 2.0f;
+  switch (slot) {
+    default:
+    case 0: *cx = ax; *cy = ay; break;
+    case 1: *cx = ax; *cy = ay - line; break;
+    case 2: *cx = right + 8.0f + halfW; *cy = mid; break;
+    case 3: *cx = left - 8.0f - halfW; *cy = mid; break;
+    case 4: *cx = ax; *cy = ay - line * 2.0f; break;
+    case 5: *cx = ax + halfW + 10.0f; *cy = ay - line; break;
+    case 6: *cx = ax - halfW - 10.0f; *cy = ay - line; break;
+    case 7: *cx = ax; *cy = ay - line * 3.0f; break;
+    case 8: *cx = ax; *cy = bottom + 4.0f + halfH; break;
+  }
+}
+
+/* Whether a label with its middle at (cx, cy) lies clear of the labels
+ * already placed, of every tank's box and its own owner's, of the
+ * rectangles the host keeps clear and, for a place other than its own, of the picture's edge. In its
+ * own place a label is over its owner by the way that place is chosen, so
+ * its owner's box is not held against it there. */
+static bool viewLabelFits(const Scene3dView *v, const float (*placed)[4],
+                          int placedCount, int ownOwner, int slot, float cx,
+                          float cy, float halfW, float halfH, float gap) {
+  const float box[4] = {cx - halfW, cy - halfH, cx + halfW, cy + halfH};
+  if (slot != 0 && (box[0] < 0.0f || box[1] < 0.0f ||
+                    box[2] > v->camera.viewW || box[3] > v->camera.viewH)) {
+    return false;
+  }
+  for (int i = 0; i < placedCount; i++) {
+    if (viewBoxesMeet(box, placed[i], gap)) {
+      return false;
+    }
+  }
+  for (int i = 0; i < v->labelOwnerCount; i++) {
+    if (i == ownOwner ? slot == 0 : !v->labelOwnerTank[i]) {
+      continue;
+    }
+    if (viewBoxesMeet(box, v->labelOwners[i], gap)) {
+      return false;
+    }
+  }
+  for (int i = 0; i < v->labelAvoidCount; i++) {
+    if (viewBoxesMeet(box, v->labelAvoid[i], gap)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The point where the way from a box's middle towards (tx, ty) leaves it. */
+static void viewBoxEdge(float cx, float cy, float halfW, float halfH, float tx,
+                        float ty, float *x, float *y) {
+  float dx = tx - cx, dy = ty - cy;
+  float t = 1.0f;
+  if (fabsf(dx) * halfH > fabsf(dy) * halfW) {
+    t = fabsf(dx) > 0.001f ? halfW / fabsf(dx) : 1.0f;
+  } else {
+    t = fabsf(dy) > 0.001f ? halfH / fabsf(dy) : 1.0f;
+  }
+  if (t > 1.0f) t = 1.0f;
+  *x = cx + dx * t;
+  *y = cy + dy * t;
+}
+
+/* Gives every collected label its place, so that none lies on another or on
+ * a tank, pillbox or base. Names come before numbers and the nearest to the
+ * eye before the further. A label keeps the place it had in the last frame
+ * while that is still clear, and goes back to its own place only once that
+ * has been well clear for a while, so it does not go to and fro as tanks
+ * move. A label moved from its own place gets a line back to its owner. A
+ * number with no clear place is left out. */
+static void viewLayoutLabels(Scene3dView *v, float dt) {
+  int   order[VIEW_MAX_LABELS];
+  float placed[VIEW_MAX_LABELS][4];
+  bool  keep[VIEW_MAX_LABELS];
+  int   placedCount = 0;
+  int   count = v->labelCount;
+
+  for (int i = 0; i < count; i++) {
+    int at = i;
+    bool name = v->labels[i].kind == SCENE3D_LABEL_TANK;
+    while (at > 0) {
+      int other = order[at - 1];
+      bool otherName = v->labels[other].kind == SCENE3D_LABEL_TANK;
+      if (otherName != name ? otherName
+                            : v->labelWants[other].dist <= v->labelWants[i].dist) {
+        break;
+      }
+      order[at] = other;
+      at--;
+    }
+    order[at] = i;
+  }
+  for (int m = 0; m < v->labelMemoCount; m++) {
+    v->labelMemos[m].seen = false;
+  }
+
+  float ease = (v->smoothMotion && dt > 0.0f)
+                   ? 1.0f - expf(-VIEW_LABEL_MOVE_RATE * dt) : 1.0f;
+  for (int n = 0; n < count; n++) {
+    int i = order[n];
+    Scene3dViewLabel *l = &v->labels[i];
+    const ViewLabelWant *w = &v->labelWants[i];
+    const float *owner = w->owner >= 0 ? v->labelOwners[w->owner] : NULL;
+    float halfW = (float)strlen(l->text) * v->labelCharW * 0.5f + 4.0f;
+    float halfH = v->labelLineH * 0.5f + 1.0f;
+
+    ViewLabelMemo *memo = NULL;
+    for (int m = 0; m < v->labelMemoCount; m++) {
+      if (v->labelMemos[m].key == w->key) {
+        memo = &v->labelMemos[m];
+        break;
+      }
+    }
+    if (memo == NULL && v->labelMemoCount < VIEW_MAX_LABELS) {
+      memo = &v->labelMemos[v->labelMemoCount++];
+      memset(memo, 0, sizeof *memo);
+      memo->key = w->key;
+      memo->fresh = true;
+    }
+    int slot = memo != NULL ? memo->slot : 0;
+    float cx = 0.0f, cy = 0.0f;
+    viewLabelSlot(l, owner, halfW, halfH, slot, &cx, &cy);
+    bool fits = viewLabelFits(v, placed, placedCount, w->owner, slot, cx, cy,
+                              halfW, halfH, VIEW_LABEL_GAP);
+    if (fits && slot != 0 && memo != NULL) {
+      /* Back to its own place once that has stayed well clear. */
+      if (viewLabelFits(v, placed, placedCount, w->owner, 0, l->ownerX,
+                        l->ownerY, halfW, halfH, VIEW_LABEL_BACK_GAP)) {
+        memo->freeFor += dt;
+        if (memo->freeFor >= VIEW_LABEL_BACK_AFTER || dt <= 0.0f) {
+          slot = 0;
+          cx = l->ownerX;
+          cy = l->ownerY;
+        }
+      } else {
+        memo->freeFor = 0.0f;
+      }
+    }
+    if (!fits) {
+      for (slot = 0; slot < VIEW_LABEL_SLOTS; slot++) {
+        viewLabelSlot(l, owner, halfW, halfH, slot, &cx, &cy);
+        if (viewLabelFits(v, placed, placedCount, w->owner, slot, cx, cy,
+                          halfW, halfH, VIEW_LABEL_GAP)) {
+          fits = true;
+          break;
+        }
+      }
+    }
+    keep[i] = fits || l->kind == SCENE3D_LABEL_TANK;
+    if (!fits) {
+      slot = 0;
+      cx = l->ownerX;
+      cy = l->ownerY;
+    }
+    if (memo != NULL) {
+      memo->seen = keep[i];
+      if (slot != memo->slot) {
+        memo->freeFor = 0.0f;
+      }
+      memo->slot = (uint8_t)slot;
+    }
+    if (!keep[i]) {
+      continue;
+    }
+    placed[placedCount][0] = cx - halfW;
+    placed[placedCount][1] = cy - halfH;
+    placed[placedCount][2] = cx + halfW;
+    placed[placedCount][3] = cy + halfH;
+    placedCount++;
+
+    /* The label is drawn part of the way to a new place each frame. */
+    float ox = cx - l->ownerX, oy = cy - l->ownerY;
+    if (memo != NULL) {
+      if (memo->fresh) {
+        memo->fresh = false;
+        memo->ox = ox;
+        memo->oy = oy;
+      } else {
+        memo->ox += (ox - memo->ox) * ease;
+        memo->oy += (oy - memo->oy) * ease;
+      }
+      ox = memo->ox;
+      oy = memo->oy;
+    }
+    l->x = l->ownerX + ox;
+    l->y = l->ownerY + oy;
+    if (slot != 0 && owner != NULL) {
+      float ocx = (owner[0] + owner[2]) * 0.5f, ocy = (owner[1] + owner[3]) * 0.5f;
+      viewBoxEdge(ocx, ocy, (owner[2] - owner[0]) * 0.5f + 1.0f,
+                  (owner[3] - owner[1]) * 0.5f + 1.0f, l->x, l->y, &l->lineX0,
+                  &l->lineY0);
+      viewBoxEdge(l->x, l->y, halfW, halfH, ocx, ocy, &l->lineX1, &l->lineY1);
+      float lx = l->lineX1 - l->lineX0, ly = l->lineY1 - l->lineY0;
+      l->moved = lx * lx + ly * ly >=
+                 VIEW_LABEL_LEADER_MIN * VIEW_LABEL_LEADER_MIN;
+    }
+  }
+
+  int out = 0;
+  for (int i = 0; i < count; i++) {
+    if (keep[i]) {
+      if (out != i) {
+        v->labels[out] = v->labels[i];
+      }
+      out++;
+    }
+  }
+  v->labelCount = out;
+  out = 0;
+  for (int m = 0; m < v->labelMemoCount; m++) {
+    if (v->labelMemos[m].seen) {
+      if (out != m) {
+        v->labelMemos[out] = v->labelMemos[m];
+      }
+      out++;
+    }
+  }
+  v->labelMemoCount = out;
 }
 
 static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
@@ -902,14 +1236,14 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
                VIEW_NUMBER_HEIGHT;
     char text[8];
     snprintf(text, sizeof text, "%d", (int)l->number);
-    int before = v->labelCount;
-    viewAddLabel(v, world, l->isBase ? SCENE3D_LABEL_BASE : SCENE3D_LABEL_PILL,
-                 white, text);
-    if (v->labelCount > before) {
-      /* From above the number would lie on the pillbox or base itself and
-       * hide whose it is: it is moved up the picture as a tank's name is. */
-      v->labels[before].y -= viewNameRaise(&v->camera);
-    }
+    const float ground[3] = {world[0], world[1] - VIEW_NUMBER_HEIGHT, world[2]};
+    int owner = viewAddLabelOwner(v, ground, 0.5f, 0.7f, false);
+    /* From above the number would lie on the pillbox or base itself and hide
+     * whose it is: it is moved up the picture as a tank's name is. */
+    viewAddLabel(v, world, viewNameRaise(&v->camera),
+                 l->isBase ? SCENE3D_LABEL_BASE : SCENE3D_LABEL_PILL, white,
+                 text,
+                 (uint16_t)((l->isBase ? 0x200 : 0x100) | l->number), owner);
   }
 }
 
@@ -997,6 +1331,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   v->sightDrawn = false;
   v->labelCount = 0;
+  v->labelOwnerCount = 0;
   v->tankCount = 0;
   v->blipCount = 0;
   v->radarCellCount = 0;
@@ -1176,19 +1511,18 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       if (tank) {
         viewAddBlip(v, p);
         viewAddTank(v, p);
+        int owner = viewAddLabelOwner(v, p->pos, 0.65f, 0.75f, true);
         if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
           float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
-          int before = v->labelCount;
-          viewAddLabel(v, world, SCENE3D_LABEL_TANK, p->rgba, p->name);
-          if (v->labelCount > before) {
-            /* From above, a point over the tank is drawn on the tank: the
-             * name is moved up the picture so it sits clear of the hull. */
-            v->labels[before].y -= viewNameRaise(cam);
-          }
+          /* From above, a point over the tank is drawn on the tank: the name
+           * is moved up the picture so it sits clear of the hull. */
+          viewAddLabel(v, world, viewNameRaise(cam), SCENE3D_LABEL_TANK,
+                       p->rgba, p->name, (uint16_t)p->playerNum, owner);
         }
       }
     }
     viewItemLabels(v, in);
+    viewLayoutLabels(v, dt);
     viewRadarGround(v, om);
 
     const Scene3dPlacement *marked =
@@ -1473,6 +1807,28 @@ bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
   if (dx != NULL) *dx = x / len;
   if (dy != NULL) *dy = y / len;
   return true;
+}
+
+void scene3dViewSetLabelMetrics(Scene3dView *v, float charWidth,
+                                float lineHeight) {
+  if (v != NULL && charWidth > 0.0f && lineHeight > 0.0f) {
+    v->labelCharW = charWidth;
+    v->labelLineH = lineHeight;
+  }
+}
+
+void scene3dViewSetLabelAvoid(Scene3dView *v, const float (*rects)[4],
+                              int count) {
+  if (v == NULL) {
+    return;
+  }
+  v->labelAvoidCount = 0;
+  for (int i = 0; i < count && rects != NULL; i++) {
+    if (v->labelAvoidCount < VIEW_LABEL_AVOID && rects[i][2] > rects[i][0] &&
+        rects[i][3] > rects[i][1]) {
+      memcpy(v->labelAvoid[v->labelAvoidCount++], rects[i], sizeof rects[i]);
+    }
+  }
 }
 
 int scene3dViewLabelCount(const Scene3dView *v) {
