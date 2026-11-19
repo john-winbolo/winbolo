@@ -205,23 +205,53 @@ int run_scene3d_ground_counts(void) {
                                             SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 48 + 24);
 
-    /* Painted, the same water has a sloping bank inside each square along
-     * every side that land stands on, and its surface is marked as water. */
+    /* Painted, the same water is a see-through surface, nine points to a
+     * square beside land, over a bed that comes up to the ground at the
+     * land and goes down to the square's depth in its middle. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     {
-        uint32_t water = 0;
+        uint32_t water = 0, clear = 0, atShore = 0;
         float lo[3], hi[3];
         for (i = 0; i < m.vertCount; i++) {
             const float *n = m.verts[i].normal;
             float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (m.verts[i].rgba[3] < 255) clear++;
             if (fabsf(len - SCENE3D_MATERIAL_WATER) < 1e-3f) {
                 UT_ASSERT(fabsf(m.verts[i].pos[1] - SCENE3D_RIVER_LEVEL) < 1e-6f);
+                UT_ASSERT(m.verts[i].rgba[3] < 255);
+                if (m.verts[i].rgba[3] == 0) atShore++;
                 water++;
             }
         }
-        UT_ASSERT(water == 2 * 5);
+        UT_ASSERT(water == 2 * 9);
+        UT_ASSERT(clear == water);
+        /* Every point on the land's edge: all but the two middles and the
+         * middle of the edge the two squares share, counted from each. */
+        UT_ASSERT(atShore == 2 * 7);
+        UT_ASSERT(SCENE3D_WATER_ALPHA(-1.0f) == 0);
+        UT_ASSERT(SCENE3D_WATER_ALPHA(0.0f) > 0);
+        UT_ASSERT(SCENE3D_WATER_ALPHA(SCENE3D_SEA_DEPTH) >
+                  SCENE3D_WATER_ALPHA(SCENE3D_RIVER_DEPTH));
+        UT_ASSERT(SCENE3D_WATER_ALPHA(10.0f) == 254);
         UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
-        UT_ASSERT(lo[1] < SCENE3D_RIVER_LEVEL - 0.05f);
+        UT_ASSERT(fabsf(lo[1] - (SCENE3D_RIVER_LEVEL - SCENE3D_SEA_DEPTH)) <
+                  1e-6f);
+    }
+    /* Open water needs no fan: a square with water all round it is one flat
+     * quad of bed and one of surface. */
+    {
+        OverviewMap *sea = makeMap();
+        int x, y;
+        UT_ASSERT(sea != NULL);
+        for (x = X0 - 1; x <= X0 + SCENE3D_CHUNK_SQUARES; x++) {
+            for (y = Y0 - 1; y <= Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+                sea->tile[x][y] = DEEP_SEA_SOLID;
+            }
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, sea, NULL, NULL, CX, CY));
+        UT_ASSERT(m.vertCount == 256 * 8 && m.indexCount == 256 * 12);
+        free(sea);
+        UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     }
     UT_ASSERT(badNormals(&m) == 0);
     UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
@@ -511,18 +541,34 @@ int run_scene3d_ground_heights(void) {
     }
     UT_ASSERT(SCENE3D_CLIFF_STEP < 10);
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
-    UT_ASSERT(m.vertCount == 256 * 5 + 16 * 4);
-    UT_ASSERT(uprightTriangles(&m) == 32);
+    /* Each face is two quads, the rock and its dark foot, closed at both
+     * ends by a triangle seen from either side; and every square along the
+     * step carries one see-through strip, a shade at the foot or a pale
+     * edge at the top. */
+    UT_ASSERT(m.vertCount == 256 * 5 + 16 * (8 + 12) + 32 * 4);
     scene3dGroundCornerHeights(heights, X0 + 7, Y0 + 3, c);
     scene3dGroundCornerHeights(heights, X0 + 8, Y0 + 3, d);
     UT_ASSERT(c[3] == 2.0f * SCENE3D_HEIGHT_STEP);
     UT_ASSERT(d[0] == 12.0f * SCENE3D_HEIGHT_STEP);
-    /* The cliff's faces look west, towards the low ground. */
-    for (i = 0; i < m.vertCount; i++) {
-        if (fabsf(m.verts[i].normal[1]) < 0.5f) {
-            UT_ASSERT(m.verts[i].normal[0] < -0.99f);
-            UT_ASSERT(m.verts[i].pos[0] == (float)(X0 + 8));
+    /* The cliff is rock, its faces look west towards the low ground, and
+     * its foot stands out over it a little way. */
+    {
+        uint32_t rock = 0, clear = 0;
+        float farthest = (float)(X0 + 8);
+        for (i = 0; i < m.vertCount; i++) {
+            const float *n = m.verts[i].normal;
+            float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (m.verts[i].rgba[3] < 255) clear++;
+            if (fabsf(len - SCENE3D_MATERIAL_ROCK) > 1e-3f) continue;
+            rock++;
+            if (fabsf(n[2]) / len < 0.5f) UT_ASSERT(n[0] / len < -0.9f);
+            UT_ASSERT(m.verts[i].pos[0] <= (float)(X0 + 8));
+            if (m.verts[i].pos[0] < farthest) farthest = m.verts[i].pos[0];
         }
+        UT_ASSERT(rock == 16 * (8 + 12));
+        UT_ASSERT(clear == 32 * 4);
+        UT_ASSERT(farthest < (float)(X0 + 8) - 0.1f &&
+                  farthest > (float)(X0 + 8) - 0.3f);
     }
 
     /* A building on raised ground stands on it. */
