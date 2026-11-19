@@ -60,6 +60,11 @@
 /* The gunsight's sprite is 17 game pixels wide and placed by its corner. */
 #define VIEW_GUNSIGHT_HALF   (8.5f / 16.0f)
 #define VIEW_MARKER_LIFT     0.03f
+/* The least the eye is kept above the ground under it, and the pitch (radians
+ * below the horizon) past which the camera is too near straight down for the
+ * ground to reach it. */
+#define VIEW_EYE_CLEARANCE      0.6f
+#define VIEW_EYE_LIFT_MAX_PITCH 1.2f
 
 typedef struct ViewModel {
   uint8_t         kind;
@@ -459,6 +464,26 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
 
 /* ---- the camera ---- */
 
+/* Raises the chase camera's eye where a hill behind the tank would otherwise
+ * put it under the ground, and works the matrices out again from there. */
+static void viewLiftEye(Scene3dCamera *cam, const uint8_t *heights) {
+  static const float up[3] = {0.0f, 1.0f, 0.0f};
+  if (heights == NULL || cam->pitch > VIEW_EYE_LIFT_MAX_PITCH) {
+    return;
+  }
+  float floor = scene3dGroundHeightAt(heights, cam->eye[0], cam->eye[2]) +
+                VIEW_EYE_CLEARANCE;
+  if (cam->eye[1] >= floor) {
+    return;
+  }
+  cam->eye[1] = floor;
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
 static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
                            const OverviewMap *om, const uint8_t *heights,
                            const Scene3dPlacement *self, float dt) {
@@ -497,6 +522,7 @@ static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
   v->haveLast = true;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAt(heights, x, z), z,
                       heading, dt);
+  viewLiftEye(&v->camera, heights);
 }
 
 /* ---- labels and the radar ---- */
