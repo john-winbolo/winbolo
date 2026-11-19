@@ -49,6 +49,9 @@ typedef struct Scene3dViewInput {
   const screenBullets     *bullets;
   const uint8_t           *heights;
   bool                     blackout;
+  /* Whether the host can tell that the player's own tank is alive, and
+   * whether it is. A tank that is alive and in no list has not died. */
+  bool                     haveSelfAlive, selfAlive;
   /* The square an item view watches. */
   bool                     inItemView;
   int                      itemViewX, itemViewY;

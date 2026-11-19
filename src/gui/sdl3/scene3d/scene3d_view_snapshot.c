@@ -43,6 +43,8 @@ struct SDL_Texture *scene3dViewRender(Scene3dView *v,
   in.bullets = overviewSnapshotBullets(snap);
   in.heights = overviewSnapshotHeights(snap);
   in.blackout = overviewSnapshotBlackout(snap);
+  in.haveSelfAlive = snap != NULL;
+  in.selfAlive = overviewSnapshotTankAlive(snap);
   in.inItemView = overviewSnapshotInItemView(snap);
   if (in.inItemView) {
     overviewSnapshotItemViewSquare(snap, &in.itemViewX, &in.itemViewY);

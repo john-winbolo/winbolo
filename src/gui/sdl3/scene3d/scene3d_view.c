@@ -212,11 +212,6 @@ struct Scene3dView {
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
   const uint8_t *lastHeights;
-  /* What stands on each square of the ground last synced, for picking: this
-   * view's own, so two views in one process do not pick against each
-   * other's walls. */
-  uint8_t  tops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
-  bool     haveTops;
   uint32_t       heightsSum;
   bool           hadHeights;
 
@@ -367,6 +362,9 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   scene3dGroundSeenReset(v->seen);
   scene3dMeshInit(&v->scratch);
   scene3dCameraInit(&v->camera);
+  /* Picks are made against this view's own ground, so two views in one
+   * process do not pick against each other's walls. */
+  v->camera.ground = v->seen;
   v->entities = scene3dEntityStateCreate();
   if (v->entities == NULL) {
     scene3dViewDestroy(v);
@@ -454,7 +452,6 @@ void scene3dViewReset(Scene3dView *v) {
   }
   viewDropChunks(v);
   v->lastHeights = NULL;
-  v->haveTops = false;
   scene3dEntitiesResetIn(v->entities);
   v->camera.placed = false;
   v->haveLast = false;
@@ -605,12 +602,6 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
-  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
-      v->tops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(om->tile[x][y]);
-    }
-  }
-  v->haveTops = true;
   v->syncedGeneration = om->generation;
   v->synced = true;
   v->framesSinceSync = 0;
@@ -624,12 +615,12 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   if (v->dirty[index] && (mayRebuild || v->chunk[index] == NULL)) {
     scene3dMeshClear(&v->scratch);
-    if (scene3dGroundBuildChunkStyled(&v->scratch, om,
-                                      v->haveAtlas ? &v->atlas : NULL, heights,
-                                      cx, cy,
-                                      v->groundTiles
-                                          ? SCENE3D_GROUND_STYLE_TILES
-                                          : SCENE3D_GROUND_STYLE_PAINTED)) {
+    if (scene3dGroundBuildChunkIn(v->seen, &v->scratch, om,
+                                  v->haveAtlas ? &v->atlas : NULL, heights,
+                                  cx, cy,
+                                  v->groundTiles
+                                      ? SCENE3D_GROUND_STYLE_TILES
+                                      : SCENE3D_GROUND_STYLE_PAINTED)) {
       if (v->chunk[index] == NULL) {
         v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
       } else {
@@ -1443,6 +1434,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   int total = 0;
   if (om != NULL && !blackout) {
     scene3dEntitiesAdvanceIn(v->entities, dt);
+    if (in->haveSelfAlive) {
+      scene3dEntitiesNoteSelfAliveIn(v->entities, in->selfAlive);
+    }
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);
@@ -1799,10 +1793,11 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]) {
 
 bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]) {
   static const float corner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-  if (v == NULL || v->hoverX < 0 || !v->haveTops) {
+  const uint8_t *tops = v != NULL ? scene3dGroundTopsIn(v->seen) : NULL;
+  if (tops == NULL || v->hoverX < 0) {
     return false;
   }
-  float top = (float)v->tops[v->hoverX * MAP_ARRAY_SIZE + v->hoverY] *
+  float top = (float)tops[v->hoverX * MAP_ARRAY_SIZE + v->hoverY] *
               SCENE3D_HEIGHT_STEP;
   for (int i = 0; i < 4; i++) {
     if (!scene3dViewProject(v, (float)v->hoverX + corner[i][0],
@@ -1843,7 +1838,7 @@ bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
   /* The plane y = 0 when the ray misses the ground or meets it off the map,
    * so a drag that leaves the map still has a point to hold on to. */
   if (!scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
-                                v->haveTops ? v->tops : NULL, hit, NULL,
+                                scene3dGroundTopsIn(v->seen), hit, NULL,
                                 NULL)) {
     float origin[3], dir[3];
     scene3dCameraRay(&v->camera, px, py, origin, dir);
@@ -1869,7 +1864,7 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
     return false;
   }
   return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
-                                  v->haveTops ? v->tops : NULL, NULL, mapX,
+                                  scene3dGroundTopsIn(v->seen), NULL, mapX,
                                   mapY);
 }
 
