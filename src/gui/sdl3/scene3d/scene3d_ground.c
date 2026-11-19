@@ -1670,8 +1670,14 @@ typedef struct SoftPaint {
 /* How far from a point a square still counts towards its tint, in squares
  * from the square's middle. The line where live ground meets remembered
  * ground is not a line on the ground, so the one fades into the other over
- * a couple of squares and reads as haze. */
-#define SOFT_TINT_REACH 2.0f
+ * several squares and reads as haze. Two squares was a soft line from
+ * behind the tank and still the plain outline of a rectangle from straight
+ * above, where the whole block is in the picture. */
+#define SOFT_TINT_REACH 4.0f
+#define SOFT_TINT_SQUARES 4 /* SOFT_TINT_REACH in whole squares: how far a
+                               square's being live or not changes the ground
+                               round it, which scene3dGroundMarkSquare must
+                               reach as well */
 
 /* The tint at the place (i, j) of a square's five by five, each 0..4: live
  * ground's or remembered ground's, or between the two by how much of the
@@ -1683,8 +1689,8 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
   float dim = 0.0f, all = 0.0f, part;
   int x, y;
 
-  for (x = mx - 2; x <= mx + 2; x++) {
-    for (y = my - 2; y <= my + 2; y++) {
+  for (x = mx - SOFT_TINT_SQUARES; x <= mx + SOFT_TINT_SQUARES; x++) {
+    for (y = my - SOFT_TINT_SQUARES; y <= my + SOFT_TINT_SQUARES; y++) {
       float wx = 1.0f - fabsf(px - ((float)x + 0.5f)) / SOFT_TINT_REACH;
       float wz = 1.0f - fabsf(pz - ((float)y + 0.5f)) / SOFT_TINT_REACH;
       float w;
@@ -2734,7 +2740,11 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             int keptX, int keptY, int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
-  const uint8_t *tint = scene3dGroundIsRemembered(flags) ? kRemembered : kWhite;
+  /* What stands on the square is dimmed as the ground under its middle is,
+     so trees and walls fade with the ground and do not step at the edge of
+     the live block. */
+  uint8_t tint[4];
+  float fade[3];
   GroundSquare mine, next[8];
   SoftCtx ctx;
   SoftNode own;
@@ -2747,6 +2757,9 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   readSquare(&mine, om, heights, true, mx, my);
   if (mine.kind == SCENE3D_GROUND_UNSEEN) return true;
+  softTint(om, mx, my, SOFT_CELLS / 2, SOFT_CELLS / 2, fade);
+  for (i = 0; i < 3; i++) tint[i] = (uint8_t)(fade[i] * 255.0f + 0.5f);
+  tint[3] = 255;
   for (i = 0; i < 4; i++) {
     readSquare(&next[i], om, heights, true, mx + kEdges[i].dx,
                my + kEdges[i].dy);
@@ -3148,14 +3161,18 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   int cx, cy, x0, x1, y0, y1;
 
   if (!inMap(mx, my)) return;
-  /* The chunks holding the squares within two of it: side faces and corner
+  /* The chunks holding the squares within four of it: side faces and corner
      heights read the squares next door, and the fade between live and
-     remembered ground reaches two squares. */
-  x0 = (mx > 1 ? mx - 2 : 0) / SCENE3D_CHUNK_SQUARES;
-  x1 = (mx < MAP_ARRAY_SIZE - 2 ? mx + 2 : MAP_ARRAY_SIZE - 1) /
+     remembered ground reaches SOFT_TINT_SQUARES. */
+  x0 = (mx > SOFT_TINT_SQUARES ? mx - SOFT_TINT_SQUARES : 0) /
        SCENE3D_CHUNK_SQUARES;
-  y0 = (my > 1 ? my - 2 : 0) / SCENE3D_CHUNK_SQUARES;
-  y1 = (my < MAP_ARRAY_SIZE - 2 ? my + 2 : MAP_ARRAY_SIZE - 1) /
+  x1 = (mx < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? mx + SOFT_TINT_SQUARES
+                                                : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
+  y0 = (my > SOFT_TINT_SQUARES ? my - SOFT_TINT_SQUARES : 0) /
+       SCENE3D_CHUNK_SQUARES;
+  y1 = (my < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? my + SOFT_TINT_SQUARES
+                                                : MAP_ARRAY_SIZE - 1) /
        SCENE3D_CHUNK_SQUARES;
   for (cy = y0; cy <= y1; cy++) {
     for (cx = x0; cx <= x1; cx++) {
