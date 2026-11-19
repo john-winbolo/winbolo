@@ -15,6 +15,8 @@
  *   height_lobby_map_file    - a map file with hills picked in the lobby has
  *     them, and a flat file after it has none.
  *   height_lobby_map_upload  - the same file uploaded by a client over UDP.
+ *   height_rules_mod_round   - the shipped Height Rules mod, picked for a
+ *     round, turns the three height rules on at its own defaults.
  */
 
 #include <stdbool.h>
@@ -39,6 +41,8 @@
 #include "client_sim_internal.h"   /* ClientSim::transport */
 #include "transport_udp.h"         /* transportUdpClientStartLobbyMapUploadFromBytes */
 #include "server_sim_lifecycle.h"  /* serverSimSetOpenHost */
+#include "scenario_host.h"
+#include "server_sim_lifecycle.h"  /* serverSimApplyInstanceConfig */
 #include "test_harness.h"
 
 int run_height_seed_round_trip(void) {
@@ -250,5 +254,51 @@ int run_height_lobby_map_upload(void) {
         UT_FAIL("the client's copy of the uploaded map is flat");
     }
     loopbackHarnessStop(&h);
+    return 0;
+}
+
+int run_height_rules_mod_round(void) {
+    BYTE                 emap[6000] = E_MAP;
+    ServerInstanceConfig cfg;
+    ServerSim           *sim;
+    ScenarioHost        *h;
+    const char          *base = SDL_GetBasePath();
+    char                 dir[512];
+    char                 err[512];
+
+    UT_ASSERT_MSG(base != NULL, "SDL cannot say where the executable is");
+    snprintf(dir, sizeof(dir), "%sdata/mods", base);
+
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                    gameOpen, false, 0, -1);
+    UT_ASSERT(sim != NULL);
+    serverSimSetActive(sim);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.botAiType = (BYTE) aiNone;
+    serverSimApplyInstanceConfig(sim, &cfg);
+    UT_ASSERT(sim->sim.rules.height_slope_speed == 0 &&
+              sim->sim.rules.height_step_block == 0 &&
+              sim->sim.rules.height_sight == 0);
+
+    err[0] = '\0';
+    h = scenarioHostAttachMod(sim, dir, "HeightRules.scenario.lua", err,
+                              sizeof(err));
+    UT_ASSERT_MSG(h != NULL, "HeightRules.scenario.lua under \"%s\" was "
+                  "refused: %s", dir, err);
+    serverSimAddPlayer(sim, 0, "A", false);
+    serverSimStartGame(sim);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    serverSimTick(sim);
+    UT_ASSERT_MSG(sim->sim.rules.height_slope_speed == 10 &&
+                      sim->sim.rules.height_step_block == 6 &&
+                      sim->sim.rules.height_sight == 1,
+                  "with the Height Rules mod on the round runs slope %d, "
+                  "step %d, sight %d",
+                  (int) sim->sim.rules.height_slope_speed,
+                  (int) sim->sim.rules.height_step_block,
+                  (int) sim->sim.rules.height_sight);
+
+    scenarioHostDetach(h);
+    serverSimDestroy(sim);
     return 0;
 }

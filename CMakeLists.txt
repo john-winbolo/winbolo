@@ -5016,6 +5016,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_sight.c
     # The heights member of a recording, written and read back.
     tests/unit/test_height_recording.c
+    # The generator's hills: ramps off every hilltop, and symmetry.
+    tests/unit/test_height_mapgen.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6712,6 +6714,7 @@ set(_unit_test_names
     height_lobby_random_map
     height_lobby_map_file
     height_lobby_map_upload
+    height_rules_mod_round
     height_shade_light
     height_shade_edges
     height_shade_pixel
@@ -6722,6 +6725,8 @@ set(_unit_test_names
     height_sight_plateau
     height_recording_hilly
     height_recording_flat
+    height_mapgen_no_shut_in
+    height_mapgen_symmetric
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills

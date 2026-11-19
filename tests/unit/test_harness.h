@@ -3155,6 +3155,7 @@ int run_height_seed_round_trip(void);
 int run_height_lobby_random_map(void);
 int run_height_lobby_map_file(void);
 int run_height_lobby_map_upload(void);
+int run_height_rules_mod_round(void);
 /* How a top-down view shades ground height (test_height_shade.c). */
 int run_height_shade_light(void);
 int run_height_shade_edges(void);
@@ -3168,6 +3169,10 @@ int run_height_sight_plateau(void);
 /* Ground heights in a recording (test_height_recording.c). */
 int run_height_recording_hilly(void);
 int run_height_recording_flat(void);
+/* The generator's hills: no shut-in hilltops, and symmetry
+ * (test_height_mapgen.c). */
+int run_height_mapgen_no_shut_in(void);
+int run_height_mapgen_symmetric(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
