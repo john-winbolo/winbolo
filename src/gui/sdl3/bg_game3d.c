@@ -362,10 +362,17 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     return false;
   }
   if (s_view == NULL) {
+    /* Whether a view can be made on this device is found out once, by the
+       game's own check, and a failure here is remembered too. */
+    static bool failed = false;
+    if (failed || !sdl3DrawScene3dAvailable()) {
+      return false;
+    }
     s_view = scene3dViewCreate(sdl3DrawGetGpuDevice(), renderer);
     s_haveTiles = false;
     s_lastNs = 0;
     if (s_view == NULL) {
+      failed = true;
       return false;
     }
     scene3dViewSetFocusFirst(s_view, true);

@@ -664,7 +664,10 @@ static void lobbyReelDrawTankLabels(ImVec2 imgMin, ImVec2 imgSize,
  * can draw it: the picture at the rect's size in the rect's place, or NULL
  * to have the 2D reel drawn. The live spectator feed stays 2D. */
 static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
-    if (!wanted || !gameFrontView3d || !lv_view3dAvailable()) {
+    /* The game's own check of whether a view can be made on this device is
+     * made once; the reel draws on the same device and goes by it. */
+    if (!wanted || !gameFrontView3d || !lv_view3dAvailable() ||
+        !sdl3DrawScene3dAvailable()) {
         if (lv_view3dIsOn() && lv_view3dCameraMode() == LV_VIEW3D_CAMERA_REEL) {
             lv_view3dSetOn(false);
         }
@@ -1379,7 +1382,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     bool gifTakes2d = false;
 #if BOLO_RECAP_CLIP_GIF
     gifTakes2d = transport && gameFrontView3d && lv_view3dAvailable() &&
-                 lobbyReelGifToolsShown();
+                 sdl3DrawScene3dAvailable() && lobbyReelGifToolsShown();
 #endif
     SDL_Texture *scene3d =
         have2d ? lobbyReelScene3d(rect, transport && !gifTakes2d) : NULL;

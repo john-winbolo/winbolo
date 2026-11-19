@@ -124,8 +124,13 @@ static float  s_reelDt = 0.0f;
 static SDL_FRect s_rect;
 static bool      s_haveRect = false;
 
+/* The device the view could not be made on, so that it is tried once and
+ * not again on every frame a host asks for it. */
+static SDL_GPUDevice *s_failedDevice = NULL;
+
 bool lv_view3dAvailable(void) {
-  return lv_drawGetGpuDevice() != NULL;
+  SDL_GPUDevice *device = lv_drawGetGpuDevice();
+  return device != NULL && device != s_failedDevice;
 }
 
 bool lv_view3dIsOn(void) {
@@ -549,6 +554,7 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
     s_haveTiles = false;
     s_lastNs = 0;
     if (s_view == NULL) {
+      s_failedDevice = lv_drawGetGpuDevice();
       s_on = false;
       return NULL;
     }
