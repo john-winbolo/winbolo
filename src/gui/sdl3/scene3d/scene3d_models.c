@@ -188,7 +188,7 @@ static bool tankAt(Scene3dMesh *out, const uint8_t team[4], float baseY) {
     ok = addProfileX(out, (const float (*)[2])trackAt, 8, x0, x1, trackCol);
     for (i = -1; i <= 1 && ok; i++) {
       float z = (float)i * 0.24f;
-      float w0 = (float)side * 0.300f, w1 = (float)side * 0.310f;
+      float w0 = (float)side * 0.300f, w1 = (float)side * 0.316f;
       ok = addBox(out, w0 < w1 ? w0 : w1, baseY + 0.045f, z - 0.065f,
                   w0 < w1 ? w1 : w0, baseY + 0.135f, z + 0.065f, wheelCol);
     }
