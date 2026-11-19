@@ -36,6 +36,9 @@ cbuffer VertexUniforms : register(b0, space1) {
                           stands among them shows: x and z in world space,
                           and in w how far out the trees are at their
                           lowest */
+  float4   uEye;   /* xyz: the eye, in world space; w: how far from it a
+                      whole tree has shrunk away into the crown that stands
+                      in for it (0: trees are not shrunk) */
 };
 
 struct VertexInput {
@@ -92,15 +95,39 @@ VertexOutput main(VertexInput input) {
   float4 world = mul(uModel, float4(pos, 1.0));
   bool hidden = false;
   bool canopy = material > 14.5 && material < 15.5;
-  if ((material > 8.5 && material < 9.5) ||
-      (material > 12.5 && material < 13.5) || canopy) {
+  bool leaves = material > 8.5 && material < 9.5;
+  if (leaves || (material > 12.5 && material < 13.5) || canopy) {
+    /* SCENE3D_CARRY_NO_SHADOW is for whoever sorts the triangles. */
+    if (canopy && carried > 3.5) {
+      carried -= 4.0;
+    }
     /* A spare tree (SCENE3D_CARRY_SPARE) is left out of a frame that draws
      * fewer of them. */
     if (carried > 1.5) {
       carried -= 2.0;
       hidden = uClock.w > 0.5;
     }
-    /* Leaves, whole, as they are drawn far off, or as a forest's roof: the
+    if (leaves && uEye.w > 0.0) {
+      /* A whole tree shrinks towards the middle of its crown over the last
+       * part of the way to uEye.w, where it is no longer drawn, so that it
+       * goes into the crown that stands in for it and nothing changes at
+       * once. Where its trunk is comes in the length of its normal
+       * (SCENE3D_LEAF_ANCHOR): two whole numbers under 128, small enough to
+       * come through a square root exactly. */
+      float packed = floor((length(input.normal) - 1.0) * 16384.0 + 0.5);
+      float east = floor(packed / 128.0);
+      float south = packed - east * 128.0;
+      if (east > 0.5) {
+        float up = 0.08 + 0.72 * pow(carried, 0.6667);
+        float3 anchor = world.xyz - float3((east - 64.0) / 128.0,
+                                           (up - 0.5) * 0.93,
+                                           (south - 64.0) / 128.0);
+        float away = length(anchor - uEye.xyz);
+        float keep = 1.0 - smoothstep(uEye.w * 0.65, uEye.w, away);
+        world.xyz = lerp(anchor, world.xyz, keep);
+      }
+    }
+    /* Leaves, whole, as they are drawn far off, or in a forest's middle: the
      * wind leans a crown one way and back, more the higher up it is, in
      * gusts that cross the map. Squares are small numbers, so the sines here
      * are of small numbers too. */
@@ -120,7 +147,8 @@ VertexOutput main(VertexInput input) {
       low = max(low, 1.0 - smoothstep(uClear[i].w, uClear[i].w + 0.75, away));
     }
     if (low > 0.0) {
-      /* A forest's roof goes right down, since nothing shows through it. */
+      /* A forest's middle goes right down, since nothing shows through
+       * it. */
       float up = pow(carried, 0.6667) * (canopy ? 0.72 : 0.66);
       world.y -= up * (canopy ? 0.97 : 0.78) * low;
     }

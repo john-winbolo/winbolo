@@ -767,7 +767,8 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
   return ok;
 }
 
-bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
+/* The crown that stands in for a tree: both halves, or its top half alone. */
+static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole) {
   static const uint8_t kLeaf[SCENE3D_TREE_VARIANTS][4] = {
     { 62, 132, 58, 255 },
     { 42, 106, 64, 255 },
@@ -783,17 +784,20 @@ bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
   static const float kTurn[SCENE3D_TREE_VARIANTS] = { 0.3f, 0.0f, 0.2f, 0.9f };
   uint32_t first = out->vertCount, k;
   uint8_t low[4];
-  bool ok;
+  bool ok = true;
 
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
   /* From far off a tree is its crown: two cones of five faces, base to
      base. */
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.0f,
-                             kShape[variant][0], 5, kTurn[variant], low, 0) &&
-       scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
-                             kShape[variant][2], kShape[variant][0], 0.0f, 5,
-                             kTurn[variant], kLeaf[variant], 0);
+  if (whole) {
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1],
+                               0.0f, kShape[variant][0], 5, kTurn[variant],
+                               low, 0);
+  }
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
+                                   kShape[variant][2], kShape[variant][0],
+                                   0.0f, 5, kTurn[variant], kLeaf[variant], 0);
   /* It moves with the wind as the whole tree does. */
   for (k = first; ok && k < out->vertCount; k++) {
     float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
@@ -803,6 +807,14 @@ bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
     out->verts[k].uv[1] = SCENE3D_MATERIAL_LEAVES_FAR;
   }
   return ok;
+}
+
+bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
+  return treeCrown(out, variant, true);
+}
+
+bool scene3dModelTreeTop(Scene3dMesh *out, unsigned variant) {
+  return treeCrown(out, variant, false);
 }
 
 bool scene3dModelMine(Scene3dMesh *out) {

@@ -109,7 +109,10 @@ extern "C" {
                                           round it. Carries how far round the
                                           loop the vertex is, in squares */
 #define SCENE3D_MATERIAL_LEAVES  9.0f  /* sways in the wind. Carries how far
-                                          the vertex sways, 0 for none */
+                                          the vertex sways, 0 for none. The
+                                          length of its normal may say where
+                                          its tree's trunk is: see
+                                          SCENE3D_LEAF_ANCHOR */
 #define SCENE3D_MATERIAL_CLOTH   10.0f /* a flag. Carries how far the vertex
                                           is from the pole, in squares */
 #define SCENE3D_MATERIAL_GUN     11.0f /* slides back when the gun fires.
@@ -127,10 +130,10 @@ extern "C" {
                                          its x and y, that the drawer turns
                                          to face the eye when it batches it:
                                          a puff of smoke. Drawn as plain */
-#define SCENE3D_MATERIAL_CANOPY 15.0f /* the roof of leaves over the middle
-                                         of a forest, and a crown that stands
-                                         up through it: sways as leaves do,
-                                         is drawn at every distance, and goes
+#define SCENE3D_MATERIAL_CANOPY 15.0f /* the middle of a forest: the shade
+                                         under its crowns and the crowns
+                                         themselves. Sways as leaves do, is
+                                         drawn at every distance, and goes
                                          right down to the ground round a
                                          tank or a builder. Carries what
                                          leaves carry */
@@ -143,6 +146,22 @@ extern "C" {
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
+/* Added to what a SCENE3D_MATERIAL_CANOPY vertex carries, this keeps its
+ * triangle out of the shadow map: the middle of a forest casts on nothing
+ * but itself. */
+#define SCENE3D_CARRY_NO_SHADOW 4.0f
+/* The length to give the normal of a SCENE3D_MATERIAL_LEAVES vertex that
+ * stands dx squares east and dz south of its tree's trunk, each within 0.49:
+ * the drawer shrinks a whole tree towards its trunk, into the crown that
+ * stands in for it from far off, as it nears the distance where only that
+ * crown is drawn, so no tree changes at once. A length of 1 says nothing and
+ * the tree is never shrunk. Each offset is kept in 128ths of a square. */
+#define SCENE3D_LEAF_ANCHOR_PART(d)                                  \
+  ((d) <= -0.49f ? 1.0f : (d) >= 0.49f ? 127.0f                      \
+                                       : (float)(int)((d) * 128.0f + 64.5f))
+#define SCENE3D_LEAF_ANCHOR(dx, dz)                                  \
+  (1.0f + (SCENE3D_LEAF_ANCHOR_PART(dx) * 128.0f +                   \
+           SCENE3D_LEAF_ANCHOR_PART(dz)) / 16384.0f)
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))

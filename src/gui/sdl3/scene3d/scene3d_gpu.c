@@ -66,6 +66,8 @@ typedef struct Scene3dVertexUniforms {
   float clock[4]; /* the time, how hard the wind blows, how many of clear,
                      1 to leave out the spare trees */
   float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are drawn low */
+  float eye[4];   /* the eye, and the distance at which a whole tree has
+                     shrunk away into what stands in for it; 0 for none */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
@@ -77,8 +79,8 @@ typedef struct Scene3dFragmentUniforms {
   float fogColour[4];
   float cameraPos[4];
   float params[4]; /* fog start, fog end, alpha cutoff, haze */
-  float shadow[4]; /* strength, one shadow map texel in uv, time, and for a
-                      draw with detail the distance its detail ends at */
+  float shadow[4]; /* strength, one shadow map texel in uv, time, and one
+                      not used */
   float sky[4];    /* the sky overhead; how many times over a glow is drawn */
   float more[4];   /* shadow samples each side, haze lying low, 1 for a solid
                       draw whose alpha is its distance, 1 for a blended draw */
@@ -898,6 +900,12 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                         *v2 = &mesh->verts[t[2]];
     if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
       kind = KIND_SOFT;
+    } else if (v0->uv[1] == SCENE3D_MATERIAL_CANOPY &&
+               v0->uv[0] <=
+                   SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f)) {
+      /* The middle of a forest casts on nothing but itself: drawn with the
+         level ground, which is not in the shadow map. */
+      kind = KIND_LEVEL;
     } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
                (v0->uv[1] == SCENE3D_MATERIAL_TUFT ||
                 (standIns && v0->uv[1] == SCENE3D_MATERIAL_LEAVES))) {
@@ -1419,6 +1427,8 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
              sizeof gpu->shadowVertexUniforms.clock);
   SDL_memcpy(gpu->shadowVertexUniforms.clear, gpu->vertexUniforms.clear,
              sizeof gpu->shadowVertexUniforms.clear);
+  /* Whole trees are not in the shadow map, so nothing in it shrinks. */
+  SDL_zeroa(gpu->shadowVertexUniforms.eye);
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
@@ -1643,6 +1653,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
   gpu->vertexUniforms.clock[1] = 1.0f;
   gpu->vertexUniforms.clock[3] = gpu->fewerTrees ? 1.0f : 0.0f;
+  /* A whole tree has shrunk into its far crown by the distance at which it
+   * is no longer drawn. */
+  gpu->vertexUniforms.eye[0] = frame->cameraPos[0];
+  gpu->vertexUniforms.eye[1] = frame->cameraPos[1];
+  gpu->vertexUniforms.eye[2] = frame->cameraPos[2];
+  gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   /* Where the entity builder has tanks and builders standing, the trees are
    * drawn low. */
   gpu->vertexUniforms.clock[2] =
@@ -2082,10 +2098,11 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   bool drew = false;
   if (inView) {
     /* Everything solid but the detail, with what stands in for it. Where the
-     * mesh comes within the detail's distance the two are drawn together:
-     * the fragment shader thins the detail out over the last part of that
-     * distance and thins what stands in for it in step, pixel by pixel, so
-     * neither a tree nor a whole mesh changes at once. */
+     * mesh comes within the detail's distance the two are drawn together.
+     * The vertex shader shrinks a whole tree into the crown that stands in
+     * for it over the last part of that distance, and the fragment shader
+     * thins the small things on the ground out pixel by pixel over the last
+     * part of theirs, so neither a tree nor a whole mesh changes at once. */
     float ex = centre[0] - gpu->cameraPos[0], ey = centre[1] - gpu->cameraPos[1];
     float ez = centre[2] - gpu->cameraPos[2];
     float reachOut = gpu->tuftDistance > gpu->detailDistance
@@ -2095,7 +2112,6 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                  SDL_sqrtf(ex * ex + ey * ey + ez * ez) - radius < reachOut;
     Uint32 first = mesh->detailCount;
     Uint32 count = mesh->levelCount + mesh->casterCount + simpleCount;
-    gpu->fragmentUniforms.shadow[3] = close ? gpu->detailDistance : 0.0f;
     gpu->fragmentUniforms.lightDir[3] = close ? gpu->tuftDistance : 0.0f;
     if (close) {
       /* The detail's parts that come within its distance, each run of them
@@ -2145,7 +2161,6 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                        &indexBinding);
       drew = true;
     }
-    gpu->fragmentUniforms.shadow[3] = 0.0f;
     gpu->fragmentUniforms.lightDir[3] = 0.0f;
   }
   if (!drew) {

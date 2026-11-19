@@ -66,6 +66,7 @@ static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 typedef struct GroundScratch {
   Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
   Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
+  Scene3dMesh treeTop[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
 
   Scene3dMesh mine;
@@ -2854,118 +2855,141 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my) {
   return true;
 }
 
-/* How much of the wind a leaf this far above its tree's foot takes: what a
- * SCENE3D_MATERIAL_LEAVES vertex carries. */
-static float leafCarry(float up) {
-  up = (up - 0.08f) / 0.72f;
-  if (up < 0.0f) up = 0.0f;
-  if (up > 1.0f) up = 1.0f;
-  return up * sqrtf(up);
+/* Whether a square is forest with forest two squares out all round. Such a
+ * square has no trees of its own: see addCanopy. */
+static bool isRoofed(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+
+  for (dy = -2; dy <= 2; dy++) {
+    for (dx = -2; dx <= 2; dx++) {
+      if (!isForestAt(om, mx + dx, my + dy)) return false;
+    }
+  }
+  return true;
 }
 
-/* The trees of a forest square with forest all round it: nothing under them
- * can be seen, so they are drawn as one roof of leaves, four triangles to a
- * square, that joins its neighbours' at the corners. A corner stands high
- * where the four squares round it are all deep forest and comes down to the
- * ground where one is not, behind the trees of the forest's edge. Some
- * squares have a crown standing up through the roof. */
+bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my) {
+  return isRoofed(om, mx, my);
+}
+
+/* What a SCENE3D_MATERIAL_CANOPY vertex carries to be drawn `drop` lower
+ * round a tank or a builder: the drawer lowers one by 0.97 * 0.72 of what it
+ * carries to the power two thirds. */
+static float canopyCarry(float drop) {
+  float t = drop / (0.97f * 0.72f);
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  return t * sqrtf(t);
+}
+
+#define ROOF_SHADE_HEIGHT 0.30f /* how far over the ground the shade under a
+                                   forest's crowns lies: below where a crown
+                                   is widest, above a trunk's bare part */
+#define ROOF_SCRUB_HEIGHT 0.10f /* how high the middle of a forest stands
+                                   round a tank or a builder, at most */
+
+static bool makeTrees(GroundScratch *scratch, unsigned variant) {
+  if (scratch->haveTree[variant]) return true;
+  if (!scene3dModelTree(&scratch->tree[variant], variant) ||
+      !scene3dModelTreeFar(&scratch->treeFar[variant], variant) ||
+      !scene3dModelTreeTop(&scratch->treeTop[variant], variant)) {
+    return false;
+  }
+  scratch->haveTree[variant] = true;
+  return true;
+}
+
+/* The trees of a forest square with forest two squares out all round. A low
+ * camera sees the two rows of whole trees in front of it and, behind and
+ * over them, only crowns; so the square is built as its trees' crowns, each
+ * where its tree would stand and as tall, over one dark face that is the
+ * shade under them and hides the ground. Against the sky and against a
+ * clearing its outline is the crowns'. The shade lies ROOF_SHADE_HEIGHT up
+ * at a corner whose four squares are all such squares and comes down to the
+ * ground, and to the ground's colour, at any other, so along the rim it is a
+ * slope seen between the trunks of the whole trees and nothing stands up
+ * like a wall. A square on the rim has whole crowns, since their undersides
+ * show there; further in only the top halves are built. None of it is in the
+ * shadow map but the rim's crowns, which is all that casts on anything but
+ * the forest itself. */
 static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
                       const OverviewMap *om, int mx, int my,
                       const float corner[4], const SoftCtx *soft,
                       const uint8_t tint[4]) {
-  static const Rgb kLeaf[4] = { { 62, 132, 58 }, { 46, 112, 64 },
-                                { 80, 138, 54 }, { 52, 120, 50 } };
+  static const Rgb kShade = { 26, 58, 36 };
+  static const Rgb kFloor = { 52, 104, 50 };
   static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
-  float p[5][3], up[5];
-  uint8_t col[5][4];
-  uint32_t hm = hashSquare(mx, my, 37u);
-  int high = 0, i, k;
+  static const int kTri[6] = { 0, 1, 2, 0, 2, 3 };
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  uint32_t first = out->vertCount;
+  bool rim = false;
+  int count, i, t;
 
+  if (!scene3dMeshReserve(out, 4, 6)) return false;
   for (i = 0; i < 4; i++) {
     int cx = mx + kAt[i][0], cy = my + kAt[i][1];
-    uint32_t hc = hashSquare(cx, cy, 31u);
-    bool tall = scene3dGroundForestIsDeep(om, cx - 1, cy - 1) &&
-                scene3dGroundForestIsDeep(om, cx, cy - 1) &&
-                scene3dGroundForestIsDeep(om, cx - 1, cy) &&
-                scene3dGroundForestIsDeep(om, cx, cy);
-    up[i] = tall ? 0.32f + 0.40f * hashUnit(hc >> 9) : 0.05f;
-    p[i][0] = (float)cx + (tall ? (hashUnit(hc) - 0.5f) * 0.44f : 0.0f);
-    p[i][1] = corner[i] + up[i];
-    p[i][2] = (float)cy + (tall ? (hashUnit(hc >> 5) - 0.5f) * 0.44f : 0.0f);
-    shaded(col[i], kLeaf[(hc >> 3) & 3u],
-           tall ? 0.70f + 0.34f * hashUnit(hc >> 13) : 0.70f, tint);
-    if (tall) high++;
+    bool high = isRoofed(om, cx - 1, cy - 1) && isRoofed(om, cx, cy - 1) &&
+                isRoofed(om, cx - 1, cy) && isRoofed(om, cx, cy);
+    float up = high ? ROOF_SHADE_HEIGHT : 0.02f;
+    Scene3dVertex *v = &out->verts[out->vertCount++];
+    v->pos[0] = (float)cx;
+    v->pos[1] = corner[i] + up;
+    v->pos[2] = (float)cy;
+    v->normal[0] = 0.0f;
+    v->normal[1] = 1.0f;
+    v->normal[2] = 0.0f;
+    v->uv[0] = SCENE3D_UV_CARRY(canopyCarry(up - 0.02f) +
+                                SCENE3D_CARRY_NO_SHADOW);
+    v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+    shaded(v->rgba, high ? kShade : kFloor, 1.0f, tint);
+    if (!high) rim = true;
   }
-  {
-    float fx = 0.34f + 0.32f * hashUnit(hm);
-    float fz = 0.34f + 0.32f * hashUnit(hm >> 7);
-    up[4] = 0.44f + 0.36f * hashUnit(hm >> 11);
-    p[4][0] = (float)mx + fx;
-    p[4][1] = (soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
-                            : withinSquare(corner, fx, fz)) + up[4];
-    p[4][2] = (float)my + fz;
-    shaded(col[4], kLeaf[(hm >> 3) & 3u], 0.76f + 0.36f * hashUnit(hm >> 15),
-           tint);
-  }
-  if (!scene3dMeshReserve(out, 12, 12)) return false;
-  for (i = 0; i < 4; i++) {
-    static const int kNext[4] = { 1, 2, 3, 0 };
-    int tri[3];
-    float n[3], e1[3], e2[3], len;
-
-    tri[0] = 4;
-    tri[1] = i;
-    tri[2] = kNext[i];
-    for (k = 0; k < 3; k++) {
-      e1[k] = p[tri[1]][k] - p[4][k];
-      e2[k] = p[tri[2]][k] - p[4][k];
-    }
-    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
-    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
-    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
-    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    if (len < 1e-9f) {
-      n[0] = 0.0f;
-      n[1] = 1.0f;
-      n[2] = 0.0f;
-    } else {
-      for (k = 0; k < 3; k++) n[k] /= len;
-    }
-    for (k = 0; k < 3; k++) {
-      Scene3dVertex *v = &out->verts[out->vertCount];
-      memcpy(v->pos, p[tri[k]], sizeof(v->pos));
-      memcpy(v->normal, n, sizeof(v->normal));
-      v->uv[0] = SCENE3D_UV_CARRY(leafCarry(up[tri[k]]));
-      v->uv[1] = SCENE3D_MATERIAL_CANOPY;
-      memcpy(v->rgba, col[tri[k]], 4);
-      out->indices[out->indexCount++] = out->vertCount++;
-    }
+  for (i = 0; i < 6; i++) {
+    out->indices[out->indexCount++] = first + (uint32_t)kTri[i];
   }
 
-  /* A crown through the roof: on most squares of its rim, where the roof
-     comes down, and on half of the rest. */
-  if (hashUnit(hm >> 4) < (high < 4 ? 0.8f : 0.5f)) {
-    unsigned variant = (hm >> 9) % SCENE3D_TREE_VARIANTS;
-    float fx = 0.25f + 0.5f * hashUnit(hm >> 2);
-    float fz = 0.25f + 0.5f * hashUnit(hm >> 6);
+  /* Its trees' crowns: the same trees a square at the forest's edge has, so
+     the two look alike from above, and all three of them, since from here
+     in nothing else covers the ground. */
+  count = scene3dGroundTreesAt(mx, my, tree);
+  if (count < 3) {
+    /* The slot the square's own trees leave free. */
+    static const float kSlot[4][2] = {
+      { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
+    };
+    uint32_t h = hashSquare(mx, my, 11u);
+    uint32_t ht = hashSquare(mx, my, 41u);
+    const float *slot = kSlot[(((h >> 4) & 3u) + 2u) & 3u];
+    tree[2].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    tree[2].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
+    tree[2].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
+    tree[2].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
+    tree[2].heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+    count = 3;
+  }
+  for (t = 0; t < count; t++) {
+    unsigned variant = tree[t].variant;
+    float fx = tree[t].fx, fz = tree[t].fz;
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
-    uint32_t first = out->vertCount, v;
+    /* Crowns in the middle of a forest stand a little taller and wider than
+       at its edge, by different amounts, which is what breaks its top up. */
+    uint32_t ht = hashSquare(mx, my, 43u + (uint32_t)t);
+    float scale = tree[t].scale * (1.05f + 0.30f * hashUnit(ht >> 4));
+    uint32_t from = out->vertCount, v;
 
-    if (!scratch->haveTree[variant]) {
-      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
-          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
-        return false;
-      }
-      scratch->haveTree[variant] = true;
-    }
-    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant], (float)mx + fx,
-                             y + 0.10f, (float)my + fz,
-                             hashUnit(hm >> 1) * 2.0f * PI_F,
-                             0.95f + 0.22f * hashUnit(hm >> 8), tint)) {
+    if (!makeTrees(scratch, variant) ||
+        !scene3dMeshAppendAt(out,
+                             rim ? &scratch->treeFar[variant]
+                                 : &scratch->treeTop[variant],
+                             (float)mx + fx, y, (float)my + fz,
+                             tree[t].heading, scale, tint)) {
       return false;
     }
-    for (v = first; v < out->vertCount; v++) {
+    for (v = from; v < out->vertCount; v++) {
+      out->verts[v].uv[0] = SCENE3D_UV_CARRY(
+          canopyCarry(out->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
+          (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW));
       out->verts[v].uv[1] = SCENE3D_MATERIAL_CANOPY;
     }
   }
@@ -2979,34 +3003,45 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   int count, t;
 
-  if (scene3dGroundForestIsDeep(om, mx, my)) {
+  if (isRoofed(om, mx, my)) {
     return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
   }
   count = scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
-    uint32_t first = out->vertCount, v;
+    uint32_t first = out->vertCount, whole, v;
 
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
 
-    if (!scratch->haveTree[variant]) {
-      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
-          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
-        return false;
-      }
-      scratch->haveTree[variant] = true;
-    }
+    if (!makeTrees(scratch, variant)) return false;
     /* Whole, and as it is drawn far off and casts its shadow: the drawer
        tells the two apart by their material. */
     if (!scene3dMeshAppendAt(out, &scratch->tree[variant],
                              (float)mx + fx, y, (float)my + fz,
-                             tree[t].heading, tree[t].scale, tint) ||
-        !scene3dMeshAppendAt(out, &scratch->treeFar[variant],
+                             tree[t].heading, tree[t].scale, tint)) {
+      return false;
+    }
+    whole = out->vertCount;
+    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
+    }
+    /* Each vertex of the whole tree says where the trunk is, so the drawer
+       can shrink the tree into its far crown (SCENE3D_LEAF_ANCHOR). */
+    for (v = first; v < whole; v++) {
+      Scene3dVertex *vert = &out->verts[v];
+      float dx = vert->pos[0] - ((float)mx + fx);
+      float dz = vert->pos[2] - ((float)my + fz);
+      float len = sqrtf(vert->normal[0] * vert->normal[0] +
+                        vert->normal[1] * vert->normal[1] +
+                        vert->normal[2] * vert->normal[2]);
+      float to = len > 1e-6f ? SCENE3D_LEAF_ANCHOR(dx, dz) / len : 0.0f;
+      vert->normal[0] *= to;
+      vert->normal[1] *= to;
+      vert->normal[2] *= to;
     }
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */
@@ -3731,6 +3766,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
     scene3dMeshFree(&scratch.treeFar[i]);
+    scene3dMeshFree(&scratch.treeTop[i]);
   }
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);

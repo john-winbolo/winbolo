@@ -298,13 +298,14 @@ int run_scene3d_ground_counts(void) {
 
     UT_ASSERT(badNormals(&m) == 0);
 
-    /* A forest with forest all round it has a roof of leaves and no trees
-     * of its own; its edge keeps its trees. And with the small things on,
+    /* A forest's two outermost rows are whole trees. Further in a square has
+     * no whole tree: its trees' crowns stand over the shade under them, out
+     * of the shadow map except along the rim. And with the small things on,
      * open grass has tufts no taller than a fifth of a square, a road and a
      * square with a mine have none, and the budget holds. */
     {
         OverviewMap *wood = makeMap();
-        uint32_t tufts = 0, roof = 0, leaves = 0;
+        uint32_t tufts = 0, roof = 0, leaves = 0, unshadowed = 0;
         int x, y;
         UT_ASSERT(wood != NULL);
         for (x = X0 + 2; x < X0 + 9; x++) {
@@ -316,6 +317,10 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(scene3dGroundForestIsDeep(wood, X0 + 3, Y0 + 3));
         UT_ASSERT(scene3dGroundForestIsDeep(wood, X0 + 7, Y0 + 7));
         UT_ASSERT(!scene3dGroundForestIsDeep(wood, X0 + 8, Y0 + 7));
+        UT_ASSERT(!scene3dGroundForestIsRoofed(wood, X0 + 3, Y0 + 3));
+        UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 4, Y0 + 4));
+        UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 6, Y0 + 6));
+        UT_ASSERT(!scene3dGroundForestIsRoofed(wood, X0 + 7, Y0 + 6));
         scene3dGroundSetDetail(true);
         UT_ASSERT(scene3dGroundBuildChunk(&m, wood, NULL, NULL, CX, CY));
         scene3dGroundSetDetail(false);
@@ -331,19 +336,50 @@ int run_scene3d_ground_counts(void) {
                 UT_ASSERT(!(sx >= X0 + 2 && sx < X0 + 9 && sy >= Y0 + 2 &&
                             sy < Y0 + 9));
             } else if (v->uv[1] == SCENE3D_MATERIAL_CANOPY) {
+                bool noShadow =
+                    v->uv[0] <=
+                    SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f);
                 roof++;
-                UT_ASSERT(v->pos[0] > (float)(X0 + 2) &&
-                          v->pos[0] < (float)(X0 + 9));
+                UT_ASSERT(v->pos[0] > (float)(X0 + 3) &&
+                          v->pos[0] < (float)(X0 + 8));
+                if (noShadow) unshadowed++;
+                /* A crown that is out of the shadow map stands on the one
+                 * square with the shade at its full height all round. */
+                if (noShadow && v->pos[1] > 0.4f) {
+                    UT_ASSERT(v->pos[0] > (float)X0 + 4.6f &&
+                              v->pos[0] < (float)X0 + 6.4f);
+                }
             } else if (v->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+                float len = sqrtf(v->normal[0] * v->normal[0] +
+                                  v->normal[1] * v->normal[1] +
+                                  v->normal[2] * v->normal[2]);
+                float packed = floorf((len - 1.0f) * 16384.0f + 0.5f);
+                float east = floorf(packed / 128.0f);
+                float south = packed - east * 128.0f;
                 leaves++;
-                /* No whole tree stands well inside the deep part. */
-                UT_ASSERT(!(v->pos[0] > (float)X0 + 3.6f &&
-                            v->pos[0] < (float)X0 + 7.4f &&
-                            v->pos[2] > (float)Y0 + 3.6f &&
-                            v->pos[2] < (float)Y0 + 7.4f));
+                /* No whole tree stands well inside the middle. */
+                UT_ASSERT(!(v->pos[0] > (float)X0 + 4.4f &&
+                            v->pos[0] < (float)X0 + 6.6f &&
+                            v->pos[2] > (float)Y0 + 4.4f &&
+                            v->pos[2] < (float)Y0 + 6.6f));
+                /* Each of a whole tree's vertices says where its trunk is,
+                 * within a tree's width of itself and inside its square. */
+                UT_ASSERT(east >= 1.0f && east <= 127.0f && south >= 1.0f &&
+                          south <= 127.0f);
+                UT_ASSERT(fabsf((east - 64.0f) / 128.0f) < 0.35f &&
+                          fabsf((south - 64.0f) / 128.0f) < 0.35f);
+                {
+                    float tx = v->pos[0] - (east - 64.0f) / 128.0f;
+                    float tz = v->pos[2] - (south - 64.0f) / 128.0f;
+                    UT_ASSERT(tx - floorf(tx) > 0.15f && tx - floorf(tx) < 0.86f);
+                    UT_ASSERT(tz - floorf(tz) > 0.15f && tz - floorf(tz) < 0.86f);
+                }
             }
         }
-        UT_ASSERT(roof >= 25 * 12);
+        /* Nine squares of it, each the shade and three crowns of five
+         * faces or ten. */
+        UT_ASSERT(roof >= 9 * (4 + 3 * 15));
+        UT_ASSERT(unshadowed >= 9 * 4 + 3 * 15 && unshadowed < roof);
         UT_ASSERT(leaves > 0);
         UT_ASSERT(tufts > 0 && tufts <= 256 * 21 * 3 / 4);
         free(wood);

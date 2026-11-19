@@ -151,6 +151,10 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant);
  * crown alone, in ten faces, a little inside the whole tree's. */
 bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant);
 
+/* The top half of that crown alone, five faces from its widest ring up: a
+ * tree in the middle of a forest, where nothing below the ring shows. */
+bool scene3dModelTreeTop(Scene3dMesh *out, unsigned variant);
+
 bool scene3dModelMine(Scene3dMesh *out);
 
 /* A shell pointing north, centred on the origin, with a bright glow at its
