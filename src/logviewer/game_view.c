@@ -43,6 +43,7 @@
 
 #include "global.h"
 #include "../gui/sdl3/mapview.h"
+#include "../gui/sdl3/height_shade.h"
 #include "../gui/sdl3/sdl3draw_status.h"
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/positions.h"
@@ -181,6 +182,9 @@ extern BYTE lv_screenGetYOffset(void);
  * than snapping by tiles. The dead-zone autoscroll and arrow-key pan
  * both update this via lv_screenPanToTotalPixels. */
 extern void lv_screenGetSubOffset(int *x, int *y);
+extern void lv_screenGetOffsets(BYTE *x, BYTE *y);
+/* The recording's ground heights, or NULL for a flat map (blocks.h). */
+extern const uint8_t *lv_blocksGetHeights(void);
 
 /* --- Module statics ----------------------------------------------- */
 
@@ -944,6 +948,17 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
   mapViewDrawTiles(&ctx, view, mines, NULL,
                    originX, originY, tileW, tileH,
                    edgeX, edgeY);
+
+  /* Hill shading, contours and cliff edges, as the game draws them over its
+   * own classic view. Nothing for a recording with no heights. */
+  {
+    HeightShade hs = { lv_blocksGetHeights(), 0, NULL, 0 };
+    BYTE bufferLeft = 0, bufferTop = 0;
+    lv_screenGetOffsets(&bufferLeft, &bufferTop);
+    heightShadeDrawBuffer(renderer, &hs, bufferLeft, bufferTop,
+                          MAIN_BACK_BUFFER_SIZE_X, MAIN_BACK_BUFFER_SIZE_Y,
+                          originX, originY, tileW, tileH, edgeX, edgeY);
+  }
 
   /* Smart pings: on the ground, under everything that moves. Inside the
    * step-3 clip so a marker near the edge of the view is trimmed at the

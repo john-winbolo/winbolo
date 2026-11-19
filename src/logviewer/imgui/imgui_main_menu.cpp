@@ -52,6 +52,7 @@ extern "C" {
     void lv_soundSetVolume(int pct);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+    #include "../game_view3d.h"
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -697,6 +698,49 @@ int lv_imgui_main_menu_bar(void) {
                                 !s_lv->gameView)) {
                 s_lv->useTeamColours = s_lv->useTeamColours ? 0 : 1;
                 clicked = 1;
+            }
+#if defined(LV_SCENE3D)
+            if (!lv_view3dAvailable() && s_lv->ownsWindow) {
+                /* The viewer is on the plain renderer, which cannot draw the
+                   3D view: the item asks for the other one at the next
+                   start. */
+                const bool asked = lv_platform_config_get_bool("LOGVIEWER", "3D View Renderer", 0) != 0;
+                if (ImGui::MenuItem("3D View (from the next start)", nullptr, asked)) {
+                    lv_platform_config_set_bool("LOGVIEWER", "3D View Renderer", asked ? 0 : 1);
+                    lv_platform_config_set_bool("LOGVIEWER", "3D View", asked ? 0 : 1);
+                    lv_platform_config_save();
+                    clicked = 1;
+                }
+            }
+#endif
+            if (lv_view3dAvailable()) {
+                if (ImGui::MenuItem("3D View", "F3", lv_view3dIsOn(), !s_lv->gameView)) {
+                    lvHostSetView3d(!lv_view3dIsOn());
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("3D Camera Follows Tank", "F4",
+                                    lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW,
+                                    lv_view3dIsOn())) {
+                    lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
+                                               ? LV_VIEW3D_CAMERA_FREE
+                                               : LV_VIEW3D_CAMERA_FOLLOW);
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("Photo Mode", "F8", lvHostPhotoMode(),
+                                    s_lv->isLoaded && !s_lv->gameView)) {
+                    lvHostSetPhotoMode(!lvHostPhotoMode());
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("Save Picture of 3D Scene", "F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(1);
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("Save Picture at Twice the Size", "Shift+F9", false,
+                                    lv_view3dIsOn())) {
+                    lvHostSavePicture(2);
+                    clicked = 1;
+                }
             }
             if (ImGui::MenuItem(langGetText(STR_LV_TANK_CENTRED), "Ctrl+T", s_tank_centred)) {
                 s_tank_centred = !s_tank_centred;

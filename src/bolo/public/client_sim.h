@@ -1743,6 +1743,10 @@ bool         clientSimGetMyTankMapPos(ClientSim *cs, BYTE *mapX, BYTE *mapY);
  * BYTE version; the map overview's follow camera glides on this where the
  * whole-square read would step a square at a time. */
 bool         clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY);
+/* The local player's builder while it is out of the tank, on foot or under
+   its parachute, in map squares and fractions of one. False, with nothing
+   written, while it is in the tank or there is none. */
+bool         clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY);
 
 /* Where inside its square the local tank is standing, in world units across
  * the square - the fraction the F version returns, as the whole number it is
@@ -1815,6 +1819,9 @@ const OverviewMap   *overviewSnapshotMap(const OverviewSnapshot *s);
    here whatever the player has seen: they come with the map file, as the
    terrain the memory is seeded from does. */
 const uint8_t       *overviewSnapshotHeights(const OverviewSnapshot *s);
+/* The height_step_block rule as it stood at the same fill: the tallest step
+   a tank can cross, 0 with the rule off or for a NULL snapshot. */
+int                  overviewSnapshotHeightStepBlock(const OverviewSnapshot *s);
 const screenTanks   *overviewSnapshotTanks(const OverviewSnapshot *s);
 const screenLgm     *overviewSnapshotLgms(const OverviewSnapshot *s);
 const screenBullets *overviewSnapshotBullets(const OverviewSnapshot *s);

@@ -269,6 +269,19 @@ bool mapHasHeights(map *value);
 void mapClearHeights(map *value);
 void mapCopyHeights(map *dest, map *src);
 
+/* The most a map with heights may come to as the compressed map a client is
+ * sent. It is under the 65,536 bytes a map download carries by enough for
+ * the terrain to change during a round - craters, roads, buildings - and
+ * still go to a player who joins late.
+ *
+ * mapHeightsCanBeSent - whether the map, as it stands, is inside that. Always
+ *   TRUE for a flat map, which is sent as it always was. mapRead and
+ *   mapReadFromMemory refuse a file that fails it, and mapWrite will not
+ *   write one, so a map that loads can always be joined. Heights a generator
+ *   makes are a few kilobytes; it takes heights close to noise to fail. */
+#define MAP_HEIGHT_BLOB_MAX (65536 - 8192)
+bool mapHeightsCanBeSent(map *value, pillboxes *pb, bases *bs, starts *ss);
+
 /* The least and the most of its speed a slope leaves a tank or a builder,
  * in percent, whatever height_slope_speed is set to. */
 #define MAP_SLOPE_PCT_MIN 25

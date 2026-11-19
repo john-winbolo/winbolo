@@ -74,6 +74,7 @@ enum KeySetupField {
     ksScrollUp, ksScrollDown, ksScrollLeft, ksScrollRight,
     ksQuickTree, ksQuickRoad, ksQuickWall, ksQuickPillbox, ksQuickMine,
     ksPushToTalk, ksMuteMic,
+    ksView3d, ksView3dSlideUp, ksView3dSlideDown,
 };
 
 static keyItems      s_keys;
@@ -116,6 +117,9 @@ static int *fieldPtr(KeySetupField f, keyItems *ki) {
         case ksQuickMine:   return &ki->kiQuickMine;
         case ksPushToTalk:  return &ki->kiPushToTalk;
         case ksMuteMic:     return &ki->kiMuteMic;
+        case ksView3d:          return &ki->kiView3d;
+        case ksView3dSlideUp:   return &ki->kiView3dSlideUp;
+        case ksView3dSlideDown: return &ki->kiView3dSlideDown;
         default:            return nullptr;
     }
 }
@@ -610,6 +614,11 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWZOOMIN),  ksOverviewZoomIn);
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWZOOMOUT), ksOverviewZoomOut);
             keyRow(langGetText(STR_DLGKEYSETUP_OVERVIEWFOLLOW),  ksOverviewFollow);
+#if defined(WINBOLO_SCENE3D)
+            keyRow("3D view on / off",           ksView3d);
+            keyRow("3D camera towards top-down", ksView3dSlideUp);
+            keyRow("3D camera towards chase",    ksView3dSlideDown);
+#endif
             endSection();
 
             section(langGetText(STR_DLGKEYSETUP_SCROLL));
@@ -722,6 +731,13 @@ static void renderKeyRows(float extraFooterReserve = 0.0f) {
                           GP_ACT_BUILD_CANCEL);
             controllerRow(langGetText(STR_GP_ACTION_VIEW_CYCLE),          GP_ACT_VIEW_CYCLE);
             controllerRow("Tank view",                                    GP_ACT_TANK_VIEW);
+#if defined(WINBOLO_SCENE3D)
+            /* The 3D view: its switch, and the two that move its camera
+               while held. Unbound until the player binds them. */
+            controllerRow("3D view",                                      GP_ACT_VIEW3D_TOGGLE);
+            controllerRow("3D camera towards straight above",             GP_ACT_VIEW3D_SLIDE_UP);
+            controllerRow("3D camera towards behind the tank",            GP_ACT_VIEW3D_SLIDE_DOWN);
+#endif
             controllerRow(langGetText(STR_GP_ACTION_VIEW_PLAYERS),        GP_ACT_VIEW_PLAYERS);
             controllerRow(langGetText(STR_GP_ACTION_QUICK_CHAT),          GP_ACT_QUICK_CHAT);
             controllerRow(langGetText(STR_GP_ACTION_PAUSE),               GP_ACT_PAUSE);

@@ -1687,12 +1687,10 @@ static bool panelsShareKeyboard(void) {
  * The 3D main view
  * ------------------------------------------------------- */
 
-/* F3 switches the view in a game; Page Up and Page Down, or the mouse wheel
- * over the scene, slide the camera between the chase position and straight
- * down. */
-#define VIEW3D_KEY_TOGGLE     ImGuiKey_F3
-#define VIEW3D_KEY_SLIDE_UP   ImGuiKey_PageUp
-#define VIEW3D_KEY_SLIDE_DOWN ImGuiKey_PageDown
+/* A key switches the view in a game (F3 unless rebound); two more (Page Up
+ * and Page Down), or the mouse wheel over the scene, slide the camera
+ * between the chase position and straight down. The three are in the key
+ * setup dialog. */
 #define VIEW3D_WHEEL_STEP     0.08f
 #define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
 #define VIEW3D_NOTICE_MS      6000
@@ -1703,6 +1701,26 @@ static bool        s_view3dTold        = false;
 static Uint64      s_view3dNoticeUntil = 0;
 static const char *s_view3dNoticeText  = nullptr;
 static Uint64      s_view3dSlideSaveAt = 0;
+/* Whether this game has put the camera where the "opens in" setting says. */
+static bool        s_view3dOpened      = false;
+static bool        s_view3dKeyWasDown  = false;
+
+/* Whether the key bound to a 3D view action is held. An unbound action (0)
+ * never is. */
+static bool view3dKeyDown(int scancode) {
+    int count = 0;
+    const bool *state = SDL_GetKeyboardState(&count);
+    return scancode > 0 && scancode < count && state != nullptr && state[scancode];
+}
+
+/* The name of the key that switches the view, for the menu. */
+static const char *view3dKeyName(void) {
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *name = keys.kiView3d > 0
+                           ? SDL_GetScancodeName((SDL_Scancode)keys.kiView3d) : "";
+    return (name != nullptr && name[0] != '\0') ? name : nullptr;
+}
 
 static bool view3dOffered(void) {
     return !uiModeIsTablet();
@@ -1729,6 +1747,89 @@ static void view3dApply(bool on) {
 static void view3dGameOver(void) {
     sdl3DrawSetScene3d(false);
     s_view3dApplied = false;
+    s_view3dOpened  = false;
+}
+
+static const char *const kView3dNever =
+    "The 3D view is not available on this computer.";
+static bool s_view3dToldNever = false;
+
+/* The switch key and the menu item. Where the view is available it changes
+ * the setting and saves it. Where it is not, it says why and changes nothing:
+ * the saved setting decides which renderer the next start makes, and only
+ * the Settings dialog changes that. */
+static void view3dToggle(void) {
+    if (sdl3DrawScene3dAvailable()) {
+        gameFrontView3d = !gameFrontView3d;
+        gameFrontSaveCurrentPrefs();
+        return;
+    }
+    s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
+        ? kView3dNever
+        : "Turn the 3D view on in Settings, then restart WinBolo to use it.";
+    s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+}
+
+/* The menu's Save Picture: the scene of the next frame, without the panels,
+ * as a PNG in <pref folder>/clips, where the GIFs go. The message that says
+ * where comes up when it is written (view3dFrame). */
+static char s_view3dPicturePath[1024];
+static char s_view3dPictureNote[1100];
+static int  s_view3dPictureCount = 0;
+static Uint64 s_view3dPictureNoteUntil = 0;
+
+static void view3dSavePicture(void) {
+    char dir[900];
+    char *prefDir = SDL_GetPrefPath("WinBolo", "WinBolo");
+    SDL_DateTime dt;
+    SDL_Time now = 0;
+    SDL_snprintf(dir, sizeof(dir), "%sclips", prefDir != nullptr ? prefDir : "");
+    SDL_free(prefDir);
+    SDL_CreateDirectory(dir);
+    SDL_zero(dt);
+    if (SDL_GetCurrentTime(&now)) SDL_TimeToDateTime(now, &dt, true);
+    SDL_snprintf(s_view3dPicturePath, sizeof(s_view3dPicturePath),
+                 "%s/winbolo-%04d%02d%02d-%02d%02d%02d-%d.png", dir, dt.year,
+                 dt.month, dt.day, dt.hour, dt.minute, dt.second,
+                 ++s_view3dPictureCount);
+    sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
+}
+
+/* How far ahead of the tank, in squares, the middle of the classic view's
+ * window is put while the chase camera is behind the tank. The tank stays
+ * three squares inside the window's trailing edge, clear of the two at which
+ * the classic scroll takes over. */
+#define VIEW3D_WINDOW_LEAD 4.0f
+
+/* Where the classic view's window sits decides which squares are live when
+ * the server's overview window is the classic one, and in the 3D view nobody
+ * can see that window: left to the classic scroll it trails with the tank two
+ * squares from its leading edge, so the camera looks out over remembered
+ * ground with no tanks drawn on it. While the 3D view is up the window is
+ * put round the tank instead, moved ahead of it by as much as the camera
+ * looks ahead: all the way at the chase position, not at all from straight
+ * above. A window a square off is left alone so it does not move back and
+ * forth as the tank turns. */
+static void view3dPlaceWindow(ClientSim *cs) {
+    float tankX = 0.0f, tankY = 0.0f;
+    clientMutexWaitFor();
+    if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
+        clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+        float angle = (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+        float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
+        int midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
+        int midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
+        /* The view's offset is the square before its first column and row,
+           and the window is fifteen squares across. */
+        int dx = (midX - 8) - (int)clientSimGetXOffset(cs);
+        int dy = (midY - 8) - (int)clientSimGetYOffset(cs);
+        if (dx > 1 || dx < -1 || dy > 1 || dy < -1) {
+            clientSimPanX(cs, dx);
+            clientSimPanY(cs, dy);
+            clientSimSetAutoScrollOverride(cs, TRUE);
+        }
+    }
+    clientMutexRelease();
 }
 
 /* Once a frame in a game: the switch key, bringing the view in line with the
@@ -1736,37 +1837,80 @@ static void view3dGameOver(void) {
 static void view3dFrame(ClientSim *cs) {
     bool running = (cs != nullptr && clientSimIsRunning(cs));
     ImGuiIO &io = ImGui::GetIO();
+    keyItems keys;
+    windowGetKeys(&keys);
+    bool keyDown = view3dKeyDown(keys.kiView3d);
+    /* The controller's binding is read every frame so a press made outside
+       a game is not kept for the next one. */
+    bool padPressed = inputGamepadIsView3dToggleEdge();
     if (running && view3dOffered() && !io.WantTextInput &&
-        ImGui::IsKeyPressed(VIEW3D_KEY_TOGGLE, false)) {
-        gameFrontView3d = !gameFrontView3d;
-        gameFrontSaveCurrentPrefs();
+        !imguiKeySetupIsCapturingInGameKey() &&
+        ((keyDown && !s_view3dKeyWasDown) || padPressed)) {
+        view3dToggle();
     }
+    s_view3dKeyWasDown = keyDown;
 
     bool asked = running && gameFrontView3d && view3dOffered();
     const char *why = nullptr;
+    bool unavailable = false;
     if (asked && !sdl3DrawScene3dAvailable()) {
-        why = "The 3D view starts with the next launch of WinBolo. Restart to use it.";
+        unavailable = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+        why = unavailable
+                  ? kView3dNever
+                  : "The 3D view starts with the next launch of WinBolo. Restart to use it.";
     } else if (asked && overviewSuppressed()) {
         why = "This server does not allow the 3D view.";
     }
     if (why != nullptr) {
-        if (!s_view3dTold) {
+        /* A computer that cannot draw the view is told once, not every game. */
+        if (!s_view3dTold && !(unavailable && s_view3dToldNever)) {
             s_view3dNoticeText  = why;
             s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
-            s_view3dTold        = true;
+            if (unavailable) s_view3dToldNever = true;
         }
+        s_view3dTold = true;
     } else {
         s_view3dTold = false;
         if (asked) s_view3dNoticeUntil = 0;
     }
 
     bool want = asked && why == nullptr;
+    if (want && !s_view3dOpened) {
+        /* The first 3D frame of a game: the camera goes where the setting
+           says a game opens, and stays the player's to move after that. */
+        s_view3dOpened = true;
+        if (gameFrontView3dOpen == VIEW3D_OPEN_CHASE) {
+            gameFrontView3dSlide = 0.0f;
+        } else if (gameFrontView3dOpen == VIEW3D_OPEN_TOP_DOWN) {
+            gameFrontView3dSlide = 1.0f;
+        }
+    }
     if (want != s_view3dApplied) {
         view3dApply(want);
         s_view3dApplied = want;
     }
+    if (want) view3dPlaceWindow(cs);
 
-    if (s_view3dNoticeText != nullptr && SDL_GetTicks() < s_view3dNoticeUntil) {
+    {
+        int saved = sdl3DrawScene3dTakePictureResult();
+        if (saved != 0) {
+            SDL_snprintf(s_view3dPictureNote, sizeof(s_view3dPictureNote),
+                         saved > 0 ? "Saved a picture to %s"
+                                   : "The picture could not be saved to %s",
+                         s_view3dPicturePath);
+            s_view3dPictureNoteUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+        }
+    }
+    if (SDL_GetTicks() < s_view3dPictureNoteUntil) {
+        ImDrawList *dl   = ImGui::GetForegroundDrawList();
+        ImVec2      size = ImGui::CalcTextSize(s_view3dPictureNote);
+        ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
+                        (float)MENU_BAR_HEIGHT + 12.0f);
+        dl->AddRectFilled(ImVec2(pos.x - 8.0f, pos.y - 5.0f),
+                          ImVec2(pos.x + size.x + 8.0f, pos.y + size.y + 5.0f),
+                          IM_COL32(0, 0, 0, 200), 4.0f);
+        dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dPictureNote);
+    } else if (s_view3dNoticeText != nullptr && SDL_GetTicks() < s_view3dNoticeUntil) {
         ImDrawList *dl   = ImGui::GetForegroundDrawList();
         ImVec2      size = ImGui::CalcTextSize(s_view3dNoticeText);
         ImVec2      pos((io.DisplaySize.x - size.x) * 0.5f,
@@ -1799,6 +1943,31 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
     dl->AddRect(ImVec2(centre.x - half, centre.y - half),
                 ImVec2(centre.x + half, centre.y + half),
                 IM_COL32(200, 210, 220, 170), 3.0f);
+    float perSquareG = (half - 4.0f) / SCENE3D_VIEW_RADAR_RANGE;
+    {
+        /* The live block's ground, faint, under the dots: each square a
+           small quad turned with the camera as the dots are. */
+        int cells = scene3dViewRadarCellCount(view);
+        const Scene3dViewRadarCell *cell = scene3dViewRadarCells(view);
+        float turn = scene3dViewRadarTurn(view);
+        float h  = perSquareG * 0.5f;
+        /* A square's east and south sides, in the radar's right and down. */
+        ImVec2 east(SDL_cosf(turn) * h, -SDL_sinf(turn) * h);
+        ImVec2 south(SDL_sinf(turn) * h, SDL_cosf(turn) * h);
+        dl->PushClipRect(ImVec2(centre.x - half + 1.0f, centre.y - half + 1.0f),
+                         ImVec2(centre.x + half - 1.0f, centre.y + half - 1.0f), true);
+        for (int i = 0; i < cells; i++) {
+            ImVec2 c(centre.x + cell[i].right * perSquareG,
+                     centre.y - cell[i].ahead * perSquareG);
+            ImU32 col = IM_COL32(cell[i].rgba[0], cell[i].rgba[1], cell[i].rgba[2], 120);
+            dl->AddQuadFilled(ImVec2(c.x - east.x - south.x, c.y - east.y - south.y),
+                              ImVec2(c.x + east.x - south.x, c.y + east.y - south.y),
+                              ImVec2(c.x + east.x + south.x, c.y + east.y + south.y),
+                              ImVec2(c.x - east.x + south.x, c.y - east.y + south.y),
+                              col);
+        }
+        dl->PopClipRect();
+    }
     dl->AddLine(ImVec2(centre.x, centre.y - half + 3.0f),
                 ImVec2(centre.x, centre.y - half + 10.0f),
                 IM_COL32(200, 210, 220, 170));
@@ -1814,23 +1983,221 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
     }
 }
 
+/* How far inside the scene's edge an arrow sits, the most arrows drawn at
+ * once, and how far away a pillbox or base may be and still get one, in
+ * squares. */
+#define VIEW3D_ARROW_INSET  34.0f
+#define VIEW3D_ARROW_MOST   10
+#define VIEW3D_ARROW_RANGE  90.0f
+
+/* Where this frame's arrows are, so the next can tell it is beside one. */
+static ImVec2 s_view3dArrowAt[VIEW3D_ARROW_MOST + MAX_TANKS + 1];
+static int    s_view3dArrowCount = 0;
+
+/* An arrow at the scene's edge towards a point of the map that is out of the
+ * picture, with a few letters beside it. Nothing is drawn for a point in the
+ * picture. */
+static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
+                            float ry, float rw, float rh, const float clear[4],
+                            float mapX, float mapY, ImU32 colour,
+                            const char *text) {
+    float sx = 0.0f, sy = 0.0f;
+    if (scene3dViewProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
+        sy >= 0.0f && sx <= rw && sy <= rh) {
+        return;
+    }
+    float dx = 0.0f, dy = 0.0f;
+    if (!scene3dViewDirection(view, mapX, mapY, &dx, &dy)) return;
+    /* From the middle of the scene along (dx, dy) to the edge of the part
+       the HUD panels leave clear, a little inside it. */
+    float cx = rw * 0.5f, cy = rh * 0.5f;
+    float toX = dx > 0.0f ? clear[2] - VIEW3D_ARROW_INSET - cx
+                          : cx - clear[0] - VIEW3D_ARROW_INSET;
+    float toY = dy > 0.0f ? clear[3] - VIEW3D_ARROW_INSET - cy
+                          : cy - clear[1] - VIEW3D_ARROW_INSET;
+    if (toX < 8.0f || toY < 8.0f) return;
+    float tx = SDL_fabsf(dx) > 1.0e-4f ? toX / SDL_fabsf(dx) : 1.0e9f;
+    float ty = SDL_fabsf(dy) > 1.0e-4f ? toY / SDL_fabsf(dy) : 1.0e9f;
+    float t  = tx < ty ? tx : ty;
+    ImVec2 at(rx + cx + dx * t, ry + cy + dy * t);
+    const float len = 13.0f, half = 8.0f;
+    ImVec2 tip(at.x + dx * len, at.y + dy * len);
+    ImVec2 a(at.x - dy * half, at.y + dx * half);
+    ImVec2 b(at.x + dy * half, at.y - dx * half);
+    dl->AddTriangleFilled(tip, a, b, colour);
+    dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+    /* The words are left off an arrow that sits beside one drawn already
+       this frame, where they would lie over each other. */
+    bool crowded = false;
+    for (int i = 0; i < s_view3dArrowCount; i++) {
+        if (SDL_fabsf(s_view3dArrowAt[i].x - at.x) < 64.0f &&
+            SDL_fabsf(s_view3dArrowAt[i].y - at.y) < 18.0f) {
+            crowded = true;
+            break;
+        }
+    }
+    if (s_view3dArrowCount < VIEW3D_ARROW_MOST + MAX_TANKS + 1) {
+        s_view3dArrowAt[s_view3dArrowCount++] = at;
+    }
+    if (!crowded && text != nullptr && text[0] != '\0') {
+        view3dText(dl, at.x - dx * 16.0f, at.y - dy * 14.0f,
+                   IM_COL32(255, 255, 255, 255), text);
+    }
+}
+
+/* The marks over the 3D scene: the armour bar over the player's own tank,
+ * the arrows at the edge and the marker over the builder. Each has a setting.
+ * A client is told the armour of its own tank only, so no other tank gets a
+ * bar; and the allied tanks it gets arrows to are the ones the server is
+ * showing it, which the view drew. */
+static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
+                      float rx, float ry, float rw, float rh,
+                      const float clear[4]) {
+    struct Item { float x, y, d2; BYTE number; bool base; };
+    Item  items[MAX_TANKS * 2 + 4];
+    int   itemCount = 0;
+    BYTE  armour = 0, armourFull = 0;
+    bool  alive = false, builderOut = false;
+    float builderX = 0.0f, builderY = 0.0f, selfX = 0.0f, selfY = 0.0f;
+    s_view3dArrowCount = 0;
+    if (cs == nullptr || view == nullptr) return;
+    if (!gameFrontView3dHudArmour && !gameFrontView3dHudArrows &&
+        !gameFrontView3dHudBuilder) {
+        return;
+    }
+
+    clientMutexWaitFor();
+    alive = clientSimIsMyTankAlive(cs);
+    if (alive) {
+        BYTE shells = 0, mines = 0, trees = 0;
+        clientSimGetTankStats(cs, &shells, &mines, &armour, &trees);
+        clientSimGetTankFullStats(cs, &shells, &mines, &armourFull, &trees);
+        clientSimGetMyTankMapPosF(cs, &selfX, &selfY);
+        builderOut = clientSimGetMyLgmMapPosF(cs, &builderX, &builderY);
+    }
+    if (alive && gameFrontView3dHudArrows) {
+        BYTE me = clientSimGetMyPlayerNum(cs);
+        for (int pass = 0; pass < 2; pass++) {
+            BYTE count = pass == 0 ? clientSimGetPillCount(cs)
+                                   : clientSimGetBaseCount(cs);
+            for (BYTE i = 1; i <= count; i++) {
+                BYTE x = 0, y = 0, owner = NEUTRAL, pillArmour = 0;
+                bool inTank = false;
+                bool have = pass == 0
+                    ? clientSimGetPill(cs, i, &x, &y, &owner, &pillArmour, &inTank)
+                    : clientSimGetBase(cs, i, &x, &y, &owner);
+                if (!have || inTank || owner == NEUTRAL ||
+                    (owner != me && !clientSimIsPlayerAlly(cs, owner, me))) {
+                    continue;
+                }
+                if (itemCount >= (int)(sizeof(items) / sizeof(items[0]))) break;
+                Item *it = &items[itemCount++];
+                it->x = (float)x + 0.5f;
+                it->y = (float)y + 0.5f;
+                it->d2 = (it->x - selfX) * (it->x - selfX) +
+                         (it->y - selfY) * (it->y - selfY);
+                it->number = (BYTE)(i - 1);
+                it->base = pass == 1;
+            }
+        }
+    }
+    clientMutexRelease();
+
+    int tankCount = scene3dViewTankCount(view);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+
+    if (gameFrontView3dHudArrows) {
+        int drawn = 0;
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_ALLY || t->inView) continue;
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, t->mapX, t->mapY,
+                            IM_COL32(110, 230, 120, 240), t->name);
+            drawn++;
+        }
+        /* The player's pillboxes and bases, and allies', nearest first. */
+        for (int n = 0; n < itemCount && drawn < VIEW3D_ARROW_MOST; n++) {
+            int best = -1;
+            for (int i = 0; i < itemCount; i++) {
+                if (items[i].d2 >= 0.0f && (best < 0 || items[i].d2 < items[best].d2)) {
+                    best = i;
+                }
+            }
+            if (best < 0 ||
+                items[best].d2 > VIEW3D_ARROW_RANGE * VIEW3D_ARROW_RANGE) {
+                break;
+            }
+            char text[12];
+            SDL_snprintf(text, sizeof(text), "%s %d",
+                         items[best].base ? "Base" : "Pill", (int)items[best].number);
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, items[best].x, items[best].y,
+                            items[best].base ? IM_COL32(250, 220, 90, 240)
+                                             : IM_COL32(240, 140, 70, 240),
+                            text);
+            items[best].d2 = -1.0f;
+            drawn++;
+        }
+    }
+
+    if (gameFrontView3dHudArmour && alive && armourFull > 0) {
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+            float frac = (float)armour / (float)armourFull;
+            if (frac > 1.0f) frac = 1.0f;
+            const float w = 46.0f, h = 6.0f;
+            ImVec2 p0(SDL_floorf(rx + t->x - w * 0.5f), SDL_floorf(ry + t->y + 9.0f));
+            ImVec2 p1(p0.x + w, p0.y + h);
+            ImU32 fill = frac > 0.5f  ? IM_COL32(90, 220, 100, 255)
+                       : frac > 0.25f ? IM_COL32(240, 200, 70, 255)
+                                      : IM_COL32(235, 80, 70, 255);
+            dl->AddRectFilled(ImVec2(p0.x - 1.0f, p0.y - 1.0f),
+                              ImVec2(p1.x + 1.0f, p1.y + 1.0f),
+                              IM_COL32(0, 0, 0, 200), 2.0f);
+            dl->AddRectFilled(p0, ImVec2(p0.x + w * frac, p1.y), fill, 1.0f);
+            break;
+        }
+    }
+
+    if (gameFrontView3dHudBuilder && builderOut) {
+        float sx = 0.0f, sy = 0.0f;
+        if (scene3dViewProject(view, builderX, builderY, 0.75f, &sx, &sy) &&
+            sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh) {
+            /* A pointer that bobs over the builder's head. */
+            float bob = 3.0f * SDL_sinf((float)SDL_GetTicks() * 0.006f);
+            ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
+            ImVec2 a(tip.x - 7.0f, tip.y - 12.0f), b(tip.x + 7.0f, tip.y - 12.0f);
+            dl->AddTriangleFilled(tip, a, b, IM_COL32(255, 236, 120, 255));
+            dl->AddTriangle(tip, a, b, IM_COL32(0, 0, 0, 220), 1.5f);
+        } else if (gameFrontView3dHudArrows) {
+            view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, builderX, builderY,
+                            IM_COL32(255, 236, 120, 240), "Builder");
+        }
+    }
+}
+
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
  * scene was drawn at (rx, ry), rw x rh. The radar's top left corner goes at
  * (radarLeft, radarTop). */
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
-                        float rh, float radarLeft, float radarTop) {
+                        float rh, float radarLeft, float radarTop,
+                        const float clear[4]) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
 
     float slide = gameFrontView3dSlide;
     if (onMap && io.MouseWheel != 0.0f) slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
-    if (!io.WantTextInput) {
-        if (ImGui::IsKeyDown(VIEW3D_KEY_SLIDE_UP))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-        if (ImGui::IsKeyDown(VIEW3D_KEY_SLIDE_DOWN)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+    if (!io.WantTextInput && !imguiKeySetupIsCapturingInGameKey()) {
+        keyItems keys;
+        windowGetKeys(&keys);
+        if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
+        if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
     }
+    /* The controller's two slide bindings, held, at the keys' rate. */
+    slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
     if (slide < 0.0f) slide = 0.0f;
     if (slide > 1.0f) slide = 1.0f;
     if (slide != gameFrontView3dSlide) {
@@ -1867,8 +2234,19 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         ImU32 colour = (l->kind == SCENE3D_LABEL_TANK)
                            ? IM_COL32(255, 255, 255, 255)
                            : IM_COL32(255, 240, 150, 255);
+        if (l->kind != SCENE3D_LABEL_TANK) {
+            /* A pill's or a base's number sits on its own model, whose top
+               is pale from above: a dark plate under it keeps it readable. */
+            ImVec2 size = ImGui::CalcTextSize(l->text);
+            float halfW = SDL_floorf(size.x * 0.5f) + 3.0f;
+            float halfH = SDL_floorf(size.y * 0.5f);
+            dl->AddRectFilled(ImVec2(rx + l->x - halfW, ry + l->y - halfH),
+                              ImVec2(rx + l->x + halfW, ry + l->y + halfH),
+                              IM_COL32(12, 16, 22, 170), 3.0f);
+        }
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
+    view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
     if (gameFrontView3dSlide < 0.9f) {
         view3dRadar(dl, view, radarLeft, radarTop);
     }
@@ -3192,8 +3570,18 @@ static void renderOverviewInWindow(ClientSim *cs) {
             float radarTop = haveHud
                 ? ry + hud.buildY + hud.buildH + 10.0f
                 : ry + rh - 2.0f * VIEW3D_RADAR_HALF - 10.0f;
+            /* The part of the scene no panel covers, as left, top, right
+               and bottom from the scene's corner: the build strip is on the
+               left, the status column on the right and the newswire along
+               the bottom. */
+            float clear[4] = { 0.0f, 0.0f, rw, rh };
+            if (haveHud) {
+                if (hud.buildW > 0.0f) clear[0] = hud.buildX + hud.buildW;
+                if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
+                if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
+            }
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, rx + 10.0f,
-                        radarTop);
+                        radarTop, clear);
             ImGui::End();
             return;
         }
@@ -8309,10 +8697,14 @@ static void renderMenuBar(ClientSim *cs) {
                 overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
 #if defined(WINBOLO_SCENE3D)
-            if (ImGui::MenuItem("3D View", "F3", (bool)gameFrontView3d,
+            if (ImGui::MenuItem("3D View", view3dKeyName(),
+                                gameFrontView3d && sdl3DrawScene3dAvailable(),
                                 cs != nullptr && clientSimIsRunning(cs))) {
-                gameFrontView3d = !gameFrontView3d;
-                gameFrontSaveCurrentPrefs();
+                view3dToggle();
+            }
+            if (ImGui::MenuItem("Save Picture of 3D Scene", nullptr, false,
+                                sdl3DrawIsScene3d())) {
+                view3dSavePicture();
             }
 #endif
             if (noOverviewMenu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -12605,30 +12997,93 @@ void sdl3ImguiShowKeySetup(void) {
  * camera at slide 0, 0.5 and 1 as <prefix>-3d-000.bmp, -050 and -100.
  * WINBOLO_DEBUG_SHOTS_AT is how many seconds into the game the first is
  * taken, 6 when unset. Called just before the frame is presented. */
+static bool s_debugShotsGameGone = false;
+
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
 #if defined(WINBOLO_SCENE3D)
     struct Step { const char *name; bool view3d; float slide; };
-    static const Step steps[] = {
+    static const Step stepsClassicFirst[] = {
         { "classic", false, 0.0f },
         { "3d-000",  true,  0.0f },
         { "3d-050",  true,  0.5f },
         { "3d-100",  true,  1.0f },
     };
+    /* WINBOLO_DEBUG_SHOTS_CLASSIC_LAST=1 takes the classic picture straight
+       after the 3D one from above, the two that are compared square for
+       square, and WINBOLO_DEBUG_SHOTS_GAP is the wait before each picture
+       after the first in milliseconds, 1500 when unset. */
+    static const Step stepsClassicLast[] = {
+        { "3d-000",  true,  0.0f },
+        { "3d-050",  true,  0.5f },
+        { "3d-100",  true,  1.0f },
+        { "classic", false, 0.0f },
+    };
+    static const Step *steps = nullptr;
+    static Uint64 gapMs = 1500;
+    const int stepCount = 4;
+    if (steps == nullptr) {
+        const char *last = SDL_getenv("WINBOLO_DEBUG_SHOTS_CLASSIC_LAST");
+        const char *gap  = SDL_getenv("WINBOLO_DEBUG_SHOTS_GAP");
+        steps = (last != nullptr && SDL_strcmp(last, "1") == 0) ? stepsClassicLast
+                                                                 : stepsClassicFirst;
+        if (gap != nullptr && SDL_atoi(gap) > 0) gapMs = (Uint64)SDL_atoi(gap);
+    }
     static int    step     = -2;   /* -2 not looked yet, -1 off or finished */
     static Uint64 nextAt   = 0;
     static int    framesIn = 0;
     static const char *prefix = nullptr;
     static bool   savedView3d = false;
     static float  savedSlide  = 0.0f;
+    /* WINBOLO_DEBUG_LIFE=1 puts two whole rounds in front of the pictures,
+       all with the 3D view on: the first game is left by the vote to go back
+       to the lobby, whose game starts again by itself; the second is left for
+       the menu, which goes straight back to single player; the pictures are
+       then of the third game. */
+    static int lifeStage = -1;   /* -1 not looked yet; 0, 1 the two games
+                                    before the pictures; 2 the pictures */
     if (step == -1) return;
+    if (step == -4) {
+        /* Left a game: the game's teardown (sdl3ImguiCleanup) says when it
+           has gone, and the next call here is in the next game. */
+        if (!s_debugShotsGameGone) return;
+        step = -2;
+    }
+    s_debugShotsGameGone = false;
     if (cs == nullptr || !clientSimIsRunning(cs)) return;
     Uint64 now = SDL_GetTicks();
+    if (step == -3) {
+        if (now < nextAt) return;
+        if (lifeStage == 0) {
+            fprintf(stderr, "debug life: voting to go back to the lobby\n");
+            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
+        } else {
+            fprintf(stderr, "debug life: leaving for the menu\n");
+            gameFrontRequestTransition(openSetup);
+            windowNewGame();
+        }
+        lifeStage++;
+        step = -4;
+        return;
+    }
     if (step == -2) {
         prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
         if (prefix == nullptr || prefix[0] == '\0') { step = -1; return; }
         const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
         double secs = (at != nullptr) ? SDL_atof(at) : 6.0;
         if (secs < 0.5) secs = 0.5;
+        if (lifeStage == -1) {
+            const char *life = SDL_getenv("WINBOLO_DEBUG_LIFE");
+            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0) ? 0 : 2;
+        }
+        if (lifeStage < 2) {
+            fprintf(stderr, "debug life: game %d running\n", lifeStage + 1);
+            gameFrontView3d      = true;
+            gameFrontView3dSlide = 0.3f;
+            nextAt = now + (Uint64)(secs * 1000.0);
+            step   = -3;
+            return;
+        }
         nextAt   = now + (Uint64)(secs * 1000.0);
         step     = 0;
         framesIn = 0;
@@ -12640,6 +13095,12 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     }
     /* Long enough in each view for it to come up and its camera to settle. */
     framesIn++;
+    /* WINBOLO_DEBUG_PICTURE=1 saves the scene as the menu's Save Picture
+       does, early in each 3D picture's wait. */
+    if (steps[step].view3d && framesIn == 4) {
+        const char *picture = SDL_getenv("WINBOLO_DEBUG_PICTURE");
+        if (picture != nullptr && SDL_strcmp(picture, "1") == 0) view3dSavePicture();
+    }
     /* WINBOLO_DEBUG_CLICK=x,y puts the pointer at that fraction of the window
        and clicks once in each 3D picture's wait, so the square marker and the
        builder's errand show. */
@@ -12684,7 +13145,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
     sdl3DrawDebugDumpTo(path);
     step++;
-    if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
+    if (step >= stepCount) {
         step = -1;
         /* The setting goes back to what it was, so the run leaves the
            player's file as it found it. */
@@ -12695,7 +13156,22 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     }
     gameFrontView3d      = steps[step].view3d;
     gameFrontView3dSlide = steps[step].slide;
-    nextAt   = now + 1500;
+    /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size before the second
+       3D picture and presses the full screen key before the third, so the
+       two show the 3D view after each. */
+    {
+        const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+        int rw = 0, rh = 0;
+        if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
+            rw > 0 && rh > 0) {
+            if (step == 2) {
+                SDL_SetWindowSize(s_window, rw, rh);
+            } else if (step == 3) {
+                sdl3ImguiToggleFullScreen(cs);
+            }
+        }
+    }
+    nextAt   = now + gapMs;
     framesIn = 0;
 #else
     (void)cs;
@@ -12703,6 +13179,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
 }
 
 void sdl3ImguiCleanup(void) {
+    s_debugShotsGameGone = true;
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next

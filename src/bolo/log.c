@@ -537,6 +537,24 @@ void logStop() {
          * would clear it for, records none. */
         serverSimSetScenarioRecordText(logSsim, NULL, 0);
       }
+      /* Fourth member: the ground heights of the map the round was played
+       * on, for the viewer to shade the replay with. Heights do not change
+       * during a round, so the ones the sim holds now are the ones it
+       * started with. A flat map writes none. */
+      if (serverSimMapHasHeights(logSsim)) {
+        BYTE *heights = (BYTE *)malloc(LOG_HEIGHTS_MEMBER_LEN);
+        zip_fileinfo hi;
+        memset(&hi, 0, sizeof hi);
+        if (heights != NULL &&
+            serverSimCopyMapHeights(logSsim, heights, LOG_HEIGHTS_MEMBER_LEN) &&
+            zipOpenNewFileInZip(logFile, LOG_HEIGHTS_MEMBER, &hi,
+                                NULL, 0, NULL, 0, "",
+                                Z_DEFLATED, Z_DEFAULT_COMPRESSION) == Z_OK) {
+          zipWriteInFileInZip(logFile, heights, LOG_HEIGHTS_MEMBER_LEN);
+          zipCloseFileInZip(logFile);
+        }
+        free(heights);
+      }
     }
     zipClose(logFile, "WinBolo Log File");
   }

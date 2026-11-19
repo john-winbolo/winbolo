@@ -3420,7 +3420,12 @@ set(WINBOLO_SCENE3D_SOURCES
 set(SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_gpu.c
     src/gui/sdl3/scene3d/scene3d_view.c
+    src/gui/sdl3/scene3d/scene3d_view_snapshot.c
     ${WINBOLO_SCENE3D_SOURCES})
+# Desktop only. This is already the desktop half of the file (the iOS targets
+# are in the other), and the web and Android builds have CMake roots of their
+# own; the test below is for a configure of this file with either toolchain.
+if(NOT EMSCRIPTEN AND NOT ANDROID)
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
                            PRIVATE src/bolo/public src/gui/sdl3)
@@ -3428,6 +3433,15 @@ target_link_libraries(scene3d PUBLIC SDL3::SDL3)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
+    # The menu's background game drawn through the same view.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+endif()
+# The standalone Log Viewer draws a recording through the same view
+# (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
+# it, which the client's embedded copy of the viewer is built without.
+if(TARGET LogViewer)
+    target_link_libraries(LogViewer PRIVATE scene3d)
+    target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
@@ -3437,6 +3451,7 @@ add_custom_command(TARGET Scene3dShot POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/data/tile.bmp
         $<TARGET_FILE_DIR:Scene3dShot>/data/tile.bmp)
+endif() # NOT EMSCRIPTEN AND NOT ANDROID
 
 # ---------------------------------------------------------------------------
 # BrainTest (standalone brain debug viewer with overlays)
@@ -5051,6 +5066,24 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_height.c
     # height_slope_speed and height_step_block (test_height_rules.c).
     tests/unit/test_height_rules.c
+    # Heights from the lobby: the seed string and the lobby's map changes.
+    tests/unit/test_height_lobby.c
+    # The shading, contours and cliff marks of src/gui/sdl3/height_shade.h.
+    tests/unit/test_height_shade.c
+    # height_sight: line of sight over the ground.
+    tests/unit/test_height_sight.c
+    # The heights member of a recording, written and read back.
+    tests/unit/test_height_recording.c
+    # The generator's hills: ramps off every hilltop, and symmetry.
+    tests/unit/test_height_mapgen.c
+    # Heights too close to noise to send, and the bytes that tell two maps apart.
+    tests/unit/test_height_limits.c
+    # Ground heights in the map editor's undo, mirror and rotate. The undo
+    # stack and the symmetry operations are plain C over the map struct, so
+    # they compile in here as they stand.
+    tests/unit/test_mapeditor_height.c
+    src/mapeditor/mapeditor_undo.c
+    src/mapeditor/mapeditor_symmetry.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6743,6 +6776,30 @@ set(_unit_test_names
     height_rule_builder
     height_rule_pathfinder
     height_rule_reaches_client
+    height_seed_round_trip
+    height_lobby_random_map
+    height_lobby_map_file
+    height_lobby_map_upload
+    height_rules_mod_round
+    height_map_unsendable_refused
+    height_map_identity
+    height_lobby_file_then_flat_random
+    height_shade_light
+    height_shade_edges
+    height_shade_pixel
+    height_sight_rules
+    height_sight_flat
+    height_sight_ridge
+    height_sight_valley
+    height_sight_plateau
+    height_recording_hilly
+    height_recording_flat
+    height_mapgen_no_shut_in
+    height_mapgen_symmetric
+    mapedit_height_undo
+    mapedit_height_flat
+    mapedit_height_mirror
+    mapedit_height_rotate
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills

@@ -3259,6 +3259,7 @@
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_height_slope_speed         3429
 #define STR_RULE_DESC_height_step_block          3430
+#define STR_RULE_DESC_height_sight               3431
 
 /* Rule range wording */
 

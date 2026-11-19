@@ -106,14 +106,31 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
 /* The 3D view, which is drawn where the full screen map is: with it set, the
    in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
    same HUD panels. Available is false unless the window's renderer is the
-   GPU one. Setting it on where it is not available does nothing. IsScene3d
+   GPU one and the view could be made on its device, which the first call
+   finds out by making it. Setting it on where it is not available does
+   nothing. IsScene3d
    is true while the 3D scene is what the window shows. The view is NULL until
    the first 3D frame has been drawn. */
 struct Scene3dView;
 bool sdl3DrawScene3dAvailable(void);
+/* Why the 3D view is not available. NEXT_START: the window has the plain
+   renderer and the GPU one was not asked for, so a start with the 3D setting
+   on can bring it. NEVER: the GPU renderer was tried at this start and could
+   not be made, or the view could not be made on its device; a restart
+   changes nothing. */
+#define SDL3DRAW_SCENE3D_OK         0
+#define SDL3DRAW_SCENE3D_NEXT_START 1
+#define SDL3DRAW_SCENE3D_NEVER      2
+int  sdl3DrawScene3dWhyNot(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);
+/* Asks for the 3D scene, as the next frame draws it and with no panel over
+   it, to be saved as a PNG at path. Does nothing while the 3D view is off.
+   TakePictureResult says how the last one went, once: 1 saved, -1 failed, 0
+   nothing to tell. */
+void sdl3DrawScene3dRequestPicture(const char *path);
+int  sdl3DrawScene3dTakePictureResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
 /* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP

@@ -68,6 +68,7 @@ extern "C" {
 #include "tilenum.h"
 #include "mapview.h"         /* MapViewCtx */
 #include "mapview_overlay.h" /* mapViewDrawOverlay — the whole entity layer */
+#include "height_shade.h"    /* hill shading, contours and cliff edges */
 #include "gfx_settings.h"    /* gfxGetFogStyle — the player's fog of war look */
 #include "../ping_kinds.h"   /* pingDisplayAlpha */
 #include "gfx_settings.h"   /* the simplified view setting */
@@ -1290,6 +1291,23 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
                                        &left, &top, &right, &bottom)) {
             overviewViewDrawTerrain(r, tiles, sheetScale, &v->cam, w, h, om,
                                     left, top, right, bottom, simple);
+            /* The hills, over the ground and under the fog, so remembered
+             * ground keeps its shape and is dimmed with the rest. Squares
+             * the player has never seen stay black. Nothing on a flat map. */
+            {
+                HeightShade hs = { overviewSnapshotHeights(snap),
+                                   overviewSnapshotHeightStepBlock(snap),
+                                   &om->tile[0][0], OVERVIEW_UNSEEN };
+                if (hs.heights != NULL) {
+                    float zeroX = 0.0f, zeroY = 0.0f;
+                    float tilePx = (float)OVERVIEW_TILE_PX *
+                                   overviewCameraZoomScale(&v->cam);
+                    overviewCameraWorldToScreen(&v->cam, w, h, 0.0f, 0.0f,
+                                                &zeroX, &zeroY);
+                    heightShadeDraw(r, &hs, left, top, right, bottom,
+                                    zeroX, zeroY, tilePx, tilePx);
+                }
+            }
             overviewViewDrawFog(v, r, &v->cam, w, h, om,
                                 left, top, right, bottom);
         }

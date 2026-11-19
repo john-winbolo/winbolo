@@ -81,9 +81,39 @@ typedef struct Scene3dViewBlip {
   bool    self;
 } Scene3dViewBlip;
 
+/* A tank in the last picture, for a host that draws its own marks over or
+ * towards it: an armour bar, an arrow at the picture's edge. (x, y) is the
+ * point over the tank a name is centred on, in pixels from the picture's top
+ * left; it is meaningful only while inFront is set, and inView says it also
+ * lies inside the picture. */
+typedef struct Scene3dViewTank {
+  float   mapX, mapY;  /* the tank's centre, in map squares */
+  float   x, y;
+  bool    inFront;
+  bool    inView;
+  uint8_t relation;    /* SCENE3D_VIEW_TANK_* */
+  uint8_t playerNum;
+  uint8_t rgba[4];
+  char    name[SCENE3D_VIEW_LABEL_TEXT];
+} Scene3dViewTank;
+
+#define SCENE3D_VIEW_TANK_OTHER 0
+#define SCENE3D_VIEW_TANK_SELF  1
+#define SCENE3D_VIEW_TANK_ALLY  2
+#define SCENE3D_VIEW_TANK_ENEMY 3
+
 /* How far from the focus the radar reaches, in squares: the half width of
  * the block of squares a client is sent round its tank. */
 #define SCENE3D_VIEW_RADAR_RANGE 14.5f
+
+/* One live square of ground under the radar's dots: its middle, placed as a
+ * blip is, and a flat colour for what stands on it. */
+typedef struct Scene3dViewRadarCell {
+  float   right, ahead;
+  uint8_t rgba[4];
+} Scene3dViewRadarCell;
+
+#define SCENE3D_VIEW_RADAR_CELLS (29 * 29)
 
 /* device is the GPU device behind renderer (SDL_GetGPURendererDevice); the
  * caller keeps both alive until scene3dViewDestroy. NULL when either is NULL
@@ -117,6 +147,48 @@ void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading);
 void scene3dViewClearFocus(Scene3dView *v);
 
+/* With first set, the focus comes before the snapshot's own tank and item
+ * view too: a host that moves the camera itself, as the Log Viewer does. */
+void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
+
+/* How far the eye stands from what it looks at, as a multiple of the rig's
+ * own distance at the present slide: below 1 is nearer, above 1 further and
+ * showing more of the map. 1 unless set. Held to the two limits. */
+#define SCENE3D_VIEW_ZOOM_MIN 0.4f
+#define SCENE3D_VIEW_ZOOM_MAX 6.0f
+void  scene3dViewSetZoom(Scene3dView *v, float zoom);
+float scene3dViewZoom(const Scene3dView *v);
+
+/* The colour each player's tank is drawn in, by player number, in place of
+ * the self, ally and enemy colours: a recording's team colours. count is how
+ * many entries rgba holds; players past it are grey. NULL goes back to the
+ * three colours. */
+void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
+                                 int count);
+
+/* The ground's style: painted, which is how it starts, or with each square
+ * wearing its classic tile from the tile sheet. Every chunk is rebuilt on a
+ * change. */
+void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles);
+bool scene3dViewGroundTiles(const Scene3dView *v);
+
+/* Which tank the ring on the ground marks. SCENE3D_VIEW_MARK_SELF, which is
+ * how the view starts, is the player's own; a host with no player of its own
+ * names the one its viewer has picked, or SCENE3D_VIEW_MARK_NONE. */
+#define SCENE3D_VIEW_MARK_SELF (-2)
+#define SCENE3D_VIEW_MARK_NONE (-1)
+void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum);
+
+/* Whether tanks, builders and shells are drawn moving every frame, part of
+ * the way each frame to where the lists have them, in place of stepping
+ * once a sim tick. On unless set; off draws them exactly where the lists
+ * say, which a picture of one moment wants. */
+void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
+
+/* Whether the player's own tank gets a name label as the others do. Off
+ * unless set. */
+void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
+
 /* The square a marker is drawn on, usually the one under the mouse.
  * Negative mapX for none. */
 void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);
@@ -139,14 +211,47 @@ const Scene3dCamera *scene3dViewCamera(const Scene3dView *v);
 bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                            int *mapX, int *mapY);
 
+/* The point of the ground under pixel (px, py) of the last picture, in map
+ * squares and fractions of one. Off the map it is the point of the plane the
+ * flat ground lies in. False when the pixel shows sky. */
+bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
+                          float *mapX, float *mapY);
+
 /* What the last render left for the host to draw as text. */
 int                     scene3dViewLabelCount(const Scene3dView *v);
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
+
+/* Every tank the last render drew. */
+int                    scene3dViewTankCount(const Scene3dView *v);
+const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
+
+/* Where the point `lift` squares above the ground at (mapX, mapY) is in the
+ * last picture, in pixels from its top left. False for a point behind the
+ * camera; one in front but outside the picture returns true with coordinates
+ * outside it. */
+bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
+                        float lift, float *sx, float *sy);
+
+/* The way from the middle of the last picture towards a point of the map
+ * that may be outside it or behind the camera, as a unit vector in the
+ * picture (x right, y down): what an arrow at the picture's edge points
+ * along. False when the point is where the camera looks. */
+bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
+                          float *dx, float *dy);
 
 /* The tanks within SCENE3D_VIEW_RADAR_RANGE of the focus at the last
  * render. */
 int                    scene3dViewBlipCount(const Scene3dView *v);
 const Scene3dViewBlip *scene3dViewBlips(const Scene3dView *v);
+
+/* The live squares within the radar's range at the last render, and the
+ * camera's turn (radians clockwise from north) they were placed with: a
+ * square's east side lies along (cos turn, sin turn) in (right, ahead) and
+ * its south side along (sin turn, -cos turn). Squares the player only
+ * remembers are left out, so the plot shows the live block's shape. */
+int   scene3dViewRadarCellCount(const Scene3dView *v);
+const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v);
+float scene3dViewRadarTurn(const Scene3dView *v);
 
 /* How long the last render took on the CPU, in milliseconds, and how many
  * chunks and models it drew. Any pointer may be NULL. */

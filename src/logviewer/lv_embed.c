@@ -38,6 +38,7 @@
 #include "tiles.h"
 #include "logviewer.h"
 #include "lv_host.h"
+#include "game_view3d.h"
 #include "lv_lag.h"        /* LV_LAG_PREF_KEY, lv_lagPrefIsOn */
 #include "lv_spec_feed.h"   /* the embedded spectator's seed and records */
 
@@ -371,6 +372,8 @@ bool lvHostSetupCore(SDL_Window *window, SDL_Renderer *renderer,
  * never brought up. Ordering matches the standalone shutdown exactly.
  * -------------------------------------------------------------------------- */
 void lvHostTeardownCommon(bool withImGui) {
+    /* The 3D view's textures and meshes are made on the renderer's device. */
+    lv_view3dShutdown();
     lv_windowStop(FALSE);
     if (withImGui) {
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* iOS has no menu bar */

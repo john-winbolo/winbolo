@@ -1,0 +1,190 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Game View 3D
+ *Filename:      game_view3d.h
+ *Purpose:
+ *  The Log Viewer's host for the 3D view (scene3d_view.h):
+ *  the replayed world drawn as a 3D scene in place of the
+ *  2D map, with a camera the viewer moves.
+ *
+ *  The camera has two modes. Follow keeps it on a tank: the
+ *  one selected, or the one whose view is on. Free leaves
+ *  it where the viewer puts it: a drag moves it over the
+ *  map and a right drag turns it. In both the slide runs
+ *  from a low camera behind the tank (0) to straight down
+ *  with north up (1), and the zoom moves the eye nearer or
+ *  further.
+ *
+ *  A recording has no fog: every square is drawn as live,
+ *  and every tank, builder and shell the 2D map draws is in
+ *  the scene.
+ *
+ *  This header names no type of the viewer's or the game's,
+ *  so both sides include it.
+ *********************************************************/
+
+#ifndef LV_GAME_VIEW3D_H
+#define LV_GAME_VIEW3D_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct Scene3dView;
+
+#define LV_VIEW3D_CAMERA_FOLLOW 0
+#define LV_VIEW3D_CAMERA_FREE   1
+
+#if defined(LV_SCENE3D)
+
+/* Whether the 3D view can be drawn: the viewer's renderer is SDL's GPU one. */
+bool lv_view3dAvailable(void);
+
+/* Turns the view on or off and has the 2D map drawn afresh when it comes
+ * back (logviewer.c). What the viewer's controls call. */
+void lvHostSetView3d(bool on);
+
+/* The switch. Turning it on where the view is not available does nothing. */
+bool lv_view3dIsOn(void);
+void lv_view3dSetOn(bool on);
+
+/* Before the renderer goes, and whenever a log is opened or closed. */
+void lv_view3dShutdown(void);
+void lv_view3dReset(void);
+
+/* Draws the scene of the present moment over the rectangle (x, y, w, h) of
+ * the window, in pixels. Takes the client mutex itself while it reads the
+ * replayed world. false when nothing was drawn, and the caller draws the 2D
+ * map instead. */
+bool lv_view3dFrame(float x, float y, float w, float h);
+
+/* The rectangle the last frame was drawn over, in pixels. false before the
+ * first. */
+bool lv_view3dRect(float *x, float *y, float *w, float *h);
+
+/* The view itself, for its labels. NULL while the 3D view is off. */
+struct Scene3dView *lv_view3dView(void);
+
+int   lv_view3dCameraMode(void);
+void  lv_view3dSetCameraMode(int mode);
+float lv_view3dSlide(void);
+void  lv_view3dSetSlide(float slide);
+float lv_view3dZoom(void);
+void  lv_view3dSetZoom(float zoom);
+
+/* Moves the free camera so the ground that was under pixel (fromX, fromY) of
+ * the scene is under (toX, toY): a drag. Changes to the free camera. */
+void lv_view3dPan(float fromX, float fromY, float toX, float toY);
+/* Turns the free camera clockwise by radians. Changes to the free camera. */
+void lv_view3dTurn(float radians);
+/* Puts the camera over a point of the map, in squares. Changes to the free
+ * camera. */
+void lv_view3dLookAt(float mapX, float mapY);
+
+/* The player whose tank is drawn at pixel (px, py) of the scene, or -1. */
+int lv_view3dTankAt(float px, float py);
+
+/* Saves the scene of the present moment as a PNG, with no panel, label or
+ * mark on it: the scene's own size on the window times scale (1 or 2). A
+ * size the renderer cannot make is saved at 1. The size saved goes in
+ * *outW and *outH. false when the view is off or the file could not be
+ * written. Render thread, between frames' drawing. */
+#define LV_VIEW3D_PICTURE_MAX_SCALE 2
+bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH);
+
+/* For a GIF of the 3D scene. CaptureSize is the size of the scene on the
+ * window, which is the size of a frame; false while the view is off or has
+ * not drawn. CaptureFrame draws the scene of the present moment, dt seconds
+ * on from the last, into a texture of that size the renderer can read back,
+ * and returns it: the same texture each time while the size stays. NULL when
+ * it cannot. Render thread. */
+struct SDL_Texture;
+bool lv_view3dCaptureSize(int *w, int *h);
+struct SDL_Texture *lv_view3dCaptureFrame(float dt);
+
+/* Photo mode (logviewer.c): the scene over the whole window with every panel,
+ * label and mark left off and the camera free. Turning it on turns the 3D
+ * view on; turning it off puts the 3D view and the camera back as they were.
+ * lvHostSavePicture asks for a PNG of the scene in the folder GIFs are saved
+ * to, at scale 1 or 2; it is written at the next frame and a note on the
+ * window says where. */
+bool lvHostPhotoMode(void);
+void lvHostSetPhotoMode(bool on);
+void lvHostSavePicture(int scale);
+
+#else
+
+/* A build without the 3D view (the client's embedded copy of the viewer):
+ * the same calls, doing nothing. */
+static inline bool lv_view3dAvailable(void) { return false; }
+static inline void lvHostSetView3d(bool on) { (void)on; }
+static inline bool lv_view3dIsOn(void) { return false; }
+static inline void lv_view3dSetOn(bool on) { (void)on; }
+static inline void lv_view3dShutdown(void) {}
+static inline void lv_view3dReset(void) {}
+static inline bool lv_view3dFrame(float x, float y, float w, float h) {
+  (void)x; (void)y; (void)w; (void)h;
+  return false;
+}
+static inline bool lv_view3dRect(float *x, float *y, float *w, float *h) {
+  (void)x; (void)y; (void)w; (void)h;
+  return false;
+}
+static inline struct Scene3dView *lv_view3dView(void) { return 0; }
+static inline int   lv_view3dCameraMode(void) { return LV_VIEW3D_CAMERA_FOLLOW; }
+static inline void  lv_view3dSetCameraMode(int mode) { (void)mode; }
+static inline float lv_view3dSlide(void) { return 0.0f; }
+static inline void  lv_view3dSetSlide(float slide) { (void)slide; }
+static inline float lv_view3dZoom(void) { return 1.0f; }
+static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
+static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
+  (void)fromX; (void)fromY; (void)toX; (void)toY;
+}
+static inline void lv_view3dTurn(float radians) { (void)radians; }
+static inline void lv_view3dLookAt(float mapX, float mapY) { (void)mapX; (void)mapY; }
+static inline int lv_view3dTankAt(float px, float py) {
+  (void)px; (void)py;
+  return -1;
+}
+static inline bool lv_view3dSavePng(const char *path, int scale, int *outW,
+                                    int *outH) {
+  (void)path; (void)scale; (void)outW; (void)outH;
+  return false;
+}
+static inline bool lv_view3dCaptureSize(int *w, int *h) {
+  (void)w; (void)h;
+  return false;
+}
+static inline struct SDL_Texture *lv_view3dCaptureFrame(float dt) {
+  (void)dt;
+  return 0;
+}
+static inline bool lvHostPhotoMode(void) { return false; }
+static inline void lvHostSetPhotoMode(bool on) { (void)on; }
+static inline void lvHostSavePicture(int scale) { (void)scale; }
+
+#endif /* LV_SCENE3D */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* LV_GAME_VIEW3D_H */

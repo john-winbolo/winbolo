@@ -454,11 +454,25 @@ static bool makerStyleSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     return true;
 }
 
+static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen);
+
 void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
-    MapGenConfig c;
     if (!out || outLen == 0) return;
     out[0] = '\0';
     if (!cfg) return;
+    configToSeedFlat(cfg, out, outLen);
+    /* Hills travel as "Y" and one hex digit at the very end, after any
+     * Size, so a flat map keeps the seed it had before hills existed. */
+    if (cfg->hills > 0 && out[0] != '\0') {
+        int hills = cfg->hills > MAPGEN_HILLS_MAX ? MAPGEN_HILLS_MAX : cfg->hills;
+        size_t len = strlen(out);
+        if (len + 3 <= outLen) snprintf(out + len, outLen - len, "Y%X", (unsigned int)hills);
+        else out[0] = '\0'; /* the hills do not fit: write nothing */
+    }
+}
+
+static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen) {
+    MapGenConfig c;
     c = *cfg;
     if (c.genType == MAPGEN_MAKER) mapGenClampConfig(&c);
     if (c.genType == MAPGEN_MAKER && makerAnyStyle(&c)) {
@@ -691,13 +705,37 @@ static bool seedToConfigBase(const char *seedStr, MapGenConfig *cfg) {
     }
 }
 
+static bool seedToConfigFlat(char *buf, MapGenConfig *cfg);
+
 bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     char buf[64];
-    char *z;
-    int size = MAPGEN_SIZE_FULL;
+    size_t len;
+    int hills = 0;
+    bool plainNumber;
     if (!seedStr || !seedStr[0] || !cfg) return false;
     if (strlen(seedStr) >= sizeof(buf)) return false;
     strcpy(buf, seedStr);
+    /* An optional "Y" and one hex digit at the very end carry the hills.
+     * No seed form uses the letter Y anywhere else. */
+    len = strlen(buf);
+    if (len >= 3 && (buf[len - 2] == 'Y' || buf[len - 2] == 'y')) {
+        int ch = toupper((unsigned char)buf[len - 1]);
+        if (!isxdigit(ch)) return false;
+        hills = isdigit(ch) ? ch - '0' : ch - 'A' + 10;
+        if (hills < 1 || hills > MAPGEN_HILLS_MAX) return false;
+        buf[len - 2] = '\0';
+    }
+    plainNumber = isdigit((unsigned char)buf[0]) != 0;
+    if (!seedToConfigFlat(buf, cfg)) return false;
+    /* A plain number only sets the seed; it keeps the hills it had. A full
+     * seed names the whole map, so one with no "Y" is a flat map. */
+    if (!plainNumber) cfg->hills = hills;
+    return true;
+}
+
+static bool seedToConfigFlat(char *buf, MapGenConfig *cfg) {
+    char *z;
+    int size = MAPGEN_SIZE_FULL;
     /* A Map Maker seed with style levers holds its own size. */
     if (buf[0] == 'S' || buf[0] == 's') return makerStyleSeedToConfig(buf, cfg);
     /* A sized Natural seed: see mapGenConfigToSeed. */
@@ -4167,6 +4205,9 @@ static void mapGenFractal(struct mapObj *mp, struct basesObj *bs,
  *   - other land may rise MAPGEN_HILL_STEP a square;
  *   - a ridge may rise MAPGEN_RIDGE_STEP a square, which leaves a cliff on
  *     each side of it, except where a road or a river cuts through.
+ * Last, every hilltop a cliff shuts in is given a ramp, so no land is cut
+ * off from the shore by steps taller than MAPGEN_REACH_STEP, and a map whose
+ * terrain is mirrored or turned about its middle has hills that are too.
  * Heights are in MAP_HEIGHT_PER_WALL units. */
 
 #define MAPGEN_HILL_STEP        3   /* rise a square on open land, at hills 5 */
@@ -4175,6 +4216,9 @@ static void mapGenFractal(struct mapObj *mp, struct basesObj *bs,
 #define MAPGEN_RIDGE_HEIGHT     28  /* what a ridge adds along its line */
 #define MAPGEN_RIDGE_HALF_WIDTH 24  /* where a ridge's flank ends, in 16ths of a square */
 #define MAPGEN_RIDGE_STEP       14  /* rise a square on a ridge, at hills 5: a cliff */
+#define MAPGEN_REACH_STEP       6   /* the step every hilltop is left a way down by */
+#define MAPGEN_REACH_ROUNDS     64  /* most times the ramps and the allowances are settled */
+#define MAPGEN_REACH_CUTS       20000 /* most squares one settling lowers for ramps */
 
 static uint32_t heightHash(uint32_t seed, int a, int b, uint32_t salt) {
     uint32_t h = seed ^ salt;
@@ -4265,6 +4309,200 @@ static void heightMarkGentle(BYTE (*limit)[256], int cx, int cy) {
     }
 }
 
+/* The ways a generated map can be the same as itself turned or mirrored
+ * about the middle of its region. (sx, sy) is the sum of the region's first
+ * and last column and of its first and last row, so the middle is half of
+ * each and may fall between two squares. */
+#define MAPGEN_SYM_FOLDS 4
+
+static bool heightSymImage(int fold, int sx, int sy, int x, int y, int *tx,
+                           int *ty) {
+    switch (fold) {
+        case 0: *tx = sx - x; *ty = y; break;        /* mirrored left to right */
+        case 1: *tx = x; *ty = sy - y; break;        /* mirrored top to bottom */
+        case 2: *tx = sx - x; *ty = sy - y; break;   /* half a turn */
+        default:
+            /* A quarter turn, which only a region with a middle on the same
+             * kind of point both ways has. */
+            if (((sx + sy) & 1) != 0) return false;
+            *tx = (sx + sy) / 2 - y;
+            *ty = x + (sy - sx) / 2;
+            break;
+    }
+    return *tx >= 0 && *tx <= 255 && *ty >= 0 && *ty <= 255;
+}
+
+/* Whether the terrain the generator made is the same under a fold: nearly
+ * every square of the region that is not deep sea has the same terrain as
+ * its image. Asked of the map rather than of the config, so it is true of
+ * whatever a generator made symmetric and of nothing else. A handful of
+ * squares may differ - a mine, a start's boat - without the answer changing. */
+static bool heightTerrainFolds(struct mapObj *mp, int fold, int x1, int y1,
+                               int x2, int y2) {
+    int land = 0;
+    int same = 0;
+
+    for (int x = x1; x <= x2; x++) {
+        for (int y = y1; y <= y2; y++) {
+            int tx, ty;
+            BYTE t = mp->mapItem[x][y];
+
+            if (t == DEEP_SEA) continue;
+            land++;
+            if (heightSymImage(fold, x1 + x2, y1 + y2, x, y, &tx, &ty) &&
+                mp->mapItem[tx][ty] == t) {
+                same++;
+            }
+        }
+    }
+    return land > 0 && same * 100 >= land * 97;
+}
+
+/* Makes the raw heights and the allowances the same under every fold the
+ * terrain has, by giving each square the lowest of itself and its images.
+ * Run until nothing changes, so a map with two folds is the same under what
+ * the two make together. */
+static void heightSymmetrise(int16_t (*raw)[256], BYTE (*limit)[256],
+                             const bool *folds, int x1, int y1, int x2, int y2) {
+    bool changed = true;
+
+    while (changed) {
+        changed = false;
+        for (int fold = 0; fold < MAPGEN_SYM_FOLDS; fold++) {
+            if (!folds[fold]) continue;
+            for (int x = x1; x <= x2; x++) {
+                for (int y = y1; y <= y2; y++) {
+                    int tx, ty;
+
+                    if (!heightSymImage(fold, x1 + x2, y1 + y2, x, y, &tx, &ty)) {
+                        continue;
+                    }
+                    if (raw[tx][ty] < raw[x][y]) {
+                        raw[x][y] = raw[tx][ty];
+                        changed = true;
+                    } else if (raw[x][y] < raw[tx][ty]) {
+                        raw[tx][ty] = raw[x][y];
+                        changed = true;
+                    }
+                    if (limit[tx][ty] < limit[x][y]) {
+                        limit[x][y] = limit[tx][ty];
+                        changed = true;
+                    } else if (limit[x][y] < limit[tx][ty]) {
+                        limit[tx][ty] = limit[x][y];
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Leaves no land a tank could be shut in on. Starting from every square of
+ * land beside water, walks to each neighbour whose ground is within
+ * MAPGEN_REACH_STEP of the square it is on - a step a tank can cross under
+ * the Height Rules mod's own setting. Land the walk cannot get to is the top
+ * of a hill with a cliff all round it, or a hollow with one. Where such land
+ * meets land the walk did reach, the higher of the two squares is brought
+ * down to one step above the lower, at the pair with the least to change:
+ * the start of a ramp, which the next look carries on. Squares are only ever
+ * lowered, as the allowances only ever lower them, so settling the two
+ * against each other comes to an end. Returns whether any square was
+ * changed. */
+static bool heightOpenPlateaus(const uint16_t (*coast)[256], int16_t (*raw)[256]) {
+    static const int kDx[4] = { -1, 1, 0, 0 };
+    static const int kDy[4] = { 0, 0, -1, 1 };
+    BYTE *reached = calloc(256 * 256, 1);
+    int  *queue = malloc(sizeof(int) * 256 * 256);
+    int   head = 0, tail = 0;
+    int   cuts = 0;
+    bool  restart = true;
+
+    if (reached == NULL || queue == NULL) {
+        free(reached);
+        free(queue);
+        return false;
+    }
+    while (cuts < MAPGEN_REACH_CUTS) {
+        int bestHigh = -1, bestTo = 0, bestCost = 0;
+        bool bestHighReached = false;
+
+        if (restart) {
+            /* From the shore again: a square that was reached has been
+             * lowered, and what was reached through it may not be now. */
+            memset(reached, 0, 256 * 256);
+            head = 0;
+            tail = 0;
+            for (int x = 0; x < 256; x++) {
+                for (int y = 0; y < 256; y++) {
+                    if (coast[x][y] == 1) {
+                        reached[x * 256 + y] = 1;
+                        queue[tail++] = x * 256 + y;
+                    }
+                }
+            }
+            restart = false;
+        }
+        while (head < tail) {
+            int at = queue[head++];
+            int x = at / 256, y = at % 256;
+
+            for (int n = 0; n < 4; n++) {
+                int nx = x + kDx[n], ny = y + kDy[n];
+                int step;
+
+                if (nx < 0 || nx > 255 || ny < 0 || ny > 255) continue;
+                if (coast[nx][ny] == 0 || reached[nx * 256 + ny]) continue;
+                step = raw[nx][ny] - raw[x][y];
+                if (step < 0) step = -step;
+                if (step > MAPGEN_REACH_STEP) continue;
+                reached[nx * 256 + ny] = 1;
+                queue[tail++] = nx * 256 + ny;
+            }
+        }
+
+        /* The pair to cut a step of the ramp at: land not reached beside
+         * land that is, with the least between them. The first found on a
+         * tie. */
+        for (int x = 0; x < 256; x++) {
+            for (int y = 0; y < 256; y++) {
+                if (coast[x][y] == 0 || reached[x * 256 + y]) continue;
+                for (int n = 0; n < 4; n++) {
+                    int nx = x + kDx[n], ny = y + kDy[n];
+                    int step;
+
+                    if (nx < 0 || nx > 255 || ny < 0 || ny > 255) continue;
+                    if (coast[nx][ny] == 0 || !reached[nx * 256 + ny]) continue;
+                    step = raw[x][y] - raw[nx][ny];
+                    if (bestHigh < 0 || (step < 0 ? -step : step) < bestCost) {
+                        bestCost = step < 0 ? -step : step;
+                        if (step > 0) {
+                            bestHigh = x * 256 + y;
+                            bestTo = raw[nx][ny] + MAPGEN_REACH_STEP;
+                            bestHighReached = false;
+                        } else {
+                            bestHigh = nx * 256 + ny;
+                            bestTo = raw[x][y] + MAPGEN_REACH_STEP;
+                            bestHighReached = true;
+                        }
+                    }
+                }
+            }
+        }
+        if (bestHigh < 0) break;
+        raw[bestHigh / 256][bestHigh % 256] = (int16_t)bestTo;
+        cuts++;
+        if (bestHighReached) {
+            restart = true;
+        } else {
+            reached[bestHigh] = 1;
+            queue[tail++] = bestHigh;
+        }
+    }
+    free(reached);
+    free(queue);
+    return cuts > 0;
+}
+
 static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                           struct pillsObj *pb, struct startsObj *ss,
                           const MapGenConfig *cfg, int x1, int y1, int x2,
@@ -4284,6 +4522,8 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
     int hillStep;
     int ridgeStep;
     bool changed;
+    bool folds[MAPGEN_SYM_FOLDS];
+    bool symmetric;
 
     if (hills <= 0) return;
     if (hills > MAPGEN_HILLS_MAX) hills = MAPGEN_HILLS_MAX;
@@ -4322,9 +4562,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                 if (coast[x][y] == 0) continue;
                 for (int n = 0; n < 8; n++) {
                     int nx = x + kDx[n], ny = y + kDy[n];
-                    uint16_t near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
-                                        ? 0 : coast[nx][ny];
-                    if (near + 1 < coast[x][y]) coast[x][y] = (uint16_t)(near + 1);
+                    uint16_t around = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                          ? 0 : coast[nx][ny];
+                    if (around + 1 < coast[x][y]) coast[x][y] = (uint16_t)(around + 1);
                 }
             }
         }
@@ -4403,6 +4643,20 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
         heightMarkGentle(limit, ss->item[i].x, ss->item[i].y);
     }
 
+    /* A map the generator made the same on both sides, or the same turned,
+     * gets hills that are too: the bumps and the ridges are not, so each
+     * square takes the lowest of itself and its images. */
+    {
+        int folded = 0;
+        for (int fold = 0; fold < MAPGEN_SYM_FOLDS; fold++) {
+            folds[fold] = heightTerrainFolds(mp, fold, x1, y1, x2, y2);
+            if (folds[fold]) folded++;
+        }
+        symmetric = folded > 0;
+    }
+    if (symmetric) heightSymmetrise(raw, limit, folds, x1, y1, x2, y2);
+
+    for (int round = 0; ; round++) {
     /* Cut every square down to its allowance above its lowest neighbour,
      * sweeping both ways until a whole pass changes nothing. Water is at 0
      * and outside the allowance table, so it is never raised and everything
@@ -4418,9 +4672,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                     if (coast[x][y] == 0) continue;
                     for (int n = 0; n < 8; n++) {
                         int nx = x + kDx[n], ny = y + kDy[n];
-                        int near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
-                                       ? 0 : raw[nx][ny];
-                        if (near < lowest) lowest = near;
+                        int around = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                         ? 0 : raw[nx][ny];
+                        if (around < lowest) lowest = around;
                     }
                     if (raw[x][y] > lowest + limit[x][y]) {
                         raw[x][y] = (int16_t)(lowest + limit[x][y]);
@@ -4430,6 +4684,17 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
             }
         }
     } while (changed);
+
+    /* Then a way down from every hilltop. A ramp changes heights the
+     * allowances were settled against, and on a symmetric map it is cut on
+     * one side only, so both are settled again; a round that had no ramp to
+     * cut is the last. The cut above is always the last thing done. */
+    if (round >= MAPGEN_REACH_ROUNDS ||
+        !heightOpenPlateaus((const uint16_t (*)[256])coast, raw)) {
+        break;
+    }
+    if (symmetric) heightSymmetrise(raw, limit, folds, x1, y1, x2, y2);
+    }
 
     for (int x = x1; x <= x2; x++) {
         for (int y = y1; y <= y2; y++) {

@@ -1066,17 +1066,58 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     if (!uiModeIsTablet()) {
         ImGui::SeparatorText("3D View");
         bool view3d = (bool)gameFrontView3d;
+        /* Tried at this start and it cannot be drawn here: the control is
+           shown but cannot be changed, with the reason under it. */
+        bool never = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+        ImGui::BeginDisabled(never);
         if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
             gameFrontView3d = view3d;
             gameFrontSaveCurrentPrefs();
         }
+        ImGui::EndDisabled();
         imguiHelpTooltip("Shows the game in 3D with a camera that follows your "
                          "tank. F3 switches it in a game; Page Up, Page Down "
                          "and the mouse wheel move the camera between behind "
                          "the tank and straight above it. Needs a restart the "
                          "first time it is turned on.");
-        if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
+        if (never) {
+            ImGui::TextDisabled("The 3D view is not available on this computer.");
+        } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
             ImGui::TextDisabled("Restart WinBolo to use the 3D view.");
+        }
+        {
+            const char *opens[] = { "Where I left it", "Behind the tank", "Straight above" };
+            int open = gameFrontView3dOpen;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::Combo("Camera when a game opens", &open, opens, 3)) {
+                gameFrontView3dOpen = open;
+                gameFrontSaveCurrentPrefs();
+            }
+            bool tiles = (bool)gameFrontView3dTiles;
+            if (ImGui::Checkbox("Classic tiles on the 3D ground", &tiles)) {
+                gameFrontView3dTiles = tiles;
+                gameFrontSaveCurrentPrefs();
+            }
+            imguiHelpTooltip("Off, the 3D ground is painted. On, each square "
+                             "wears the tile the classic view draws.");
+            bool armour = (bool)gameFrontView3dHudArmour;
+            if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
+                gameFrontView3dHudArmour = armour;
+                gameFrontSaveCurrentPrefs();
+            }
+            bool arrows = (bool)gameFrontView3dHudArrows;
+            if (ImGui::Checkbox("Arrows to allies and to my pillboxes and bases", &arrows)) {
+                gameFrontView3dHudArrows = arrows;
+                gameFrontSaveCurrentPrefs();
+            }
+            imguiHelpTooltip("At the edge of the 3D scene, pointing to allied "
+                             "tanks you are being shown and to your own "
+                             "pillboxes and bases that are out of the picture.");
+            bool builder = (bool)gameFrontView3dHudBuilder;
+            if (ImGui::Checkbox("Marker over my builder", &builder)) {
+                gameFrontView3dHudBuilder = builder;
+                gameFrontSaveCurrentPrefs();
+            }
         }
     }
 #endif

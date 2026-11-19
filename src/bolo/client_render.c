@@ -161,8 +161,11 @@ static const ViewSight *clientRenderBuildSight(ClientSim *csPtr, ViewSight *out,
   BYTE my;
   BYTE sx; /* Where inside that square the eye is */
   BYTE sy;
+  unsigned rules; /* What stops a line in this game: walls, the ground */
 
-  if (clientSimGetLineOfSight(csPtr) == (uint8_t)lineOfSightOff) {
+  rules = sightRulesFor(clientSimGetGameSim(csPtr),
+                        clientSimGetLineOfSight(csPtr));
+  if (rules == 0) {
     return NULL;
   }
   /* The middle of the square until something better is known. An item view has
@@ -190,8 +193,9 @@ static const ViewSight *clientRenderBuildSight(ClientSim *csPtr, ViewSight *out,
   out->block.right = out->block.left + MAIN_BACK_BUFFER_SIZE_X - 1;
   out->block.bottom = out->block.top + MAIN_BACK_BUFFER_SIZE_Y - 1;
   memset(vis, 1, SIGHT_MASK_BYTES);
-  sightBuildMask(&clientSimGetGameSim(csPtr)->mp, &clientSimGetGameSim(csPtr)->pb,
-                 mx, my, sx, sy, &out->block, vis);
+  sightBuildMaskRules(&clientSimGetGameSim(csPtr)->mp,
+                      &clientSimGetGameSim(csPtr)->pb, mx, my, sx, sy,
+                      &out->block, vis, rules);
   out->vis = vis;
   return out;
 }
@@ -475,7 +479,8 @@ void clientRenderFrame(ClientSim *csPtr, updateType value) {
     /* Nothing moving is drawn on a square the player cannot see into. The view
      * fill above decided which squares those are; with sight off none of them
      * is, and the three lists go through untouched. */
-    if (clientSimGetLineOfSight(csPtr) != (uint8_t)lineOfSightOff) {
+    if (sightRulesFor(clientSimGetGameSim(csPtr),
+                      clientSimGetLineOfSight(csPtr)) != 0) {
       const screenHidden *hidden = clientSimGetHiddenView(csPtr);
       clientRenderDropHiddenTanks(&scnTnk, hidden,
                                   clientSimGetMyPlayerNum(csPtr));

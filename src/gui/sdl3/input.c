@@ -628,6 +628,118 @@ static void buildCursorEnd(ClientSim *cs, bool execute, bool momentary) {
   buildCursorExit();
 }
 
+/* A check for machines with nobody at them. WINBOLO_DEBUG_KEYS is a list of
+ * "from-to:letters" items separated by commas, the times in seconds since
+ * the game took its first key sample: A accelerate, D decelerate, L left,
+ * R right, F fire, M lay a mine. "0-4:A,4-5.5:AL,6-20:F" drives for four
+ * seconds, turns left while driving, then fires. While it is set the keyboard
+ * does not move the tank. */
+static Uint64 s_debugKeysStart = 0;
+
+static const char *debugKeysText(void) {
+  static const char *text = NULL;
+  static bool read = false;
+  if (!read) {
+    read = true;
+    text = SDL_getenv("WINBOLO_DEBUG_KEYS");
+    if (text != NULL && text[0] == '\0') text = NULL;
+  }
+  return text;
+}
+
+static bool debugKeysOn(void) {
+  return debugKeysText() != NULL || SDL_getenv("WINBOLO_DEBUG_DO") != NULL;
+}
+
+static double debugKeysSeconds(void) {
+  if (s_debugKeysStart == 0) s_debugKeysStart = SDL_GetTicks();
+  return (double)(SDL_GetTicks() - s_debugKeysStart) / 1000.0;
+}
+
+static bool debugKeysHeld(char letter) {
+  const char *p = debugKeysText();
+  double now;
+  if (p == NULL) return false;
+  now = debugKeysSeconds();
+  while (*p != '\0') {
+    double from = 0.0, to = 0.0;
+    const char *colon = SDL_strchr(p, ':');
+    const char *end = SDL_strchr(p, ',');
+    if (colon == NULL) break;
+    if (end == NULL) end = p + SDL_strlen(p);
+    if (SDL_sscanf(p, "%lf-%lf", &from, &to) == 2 && now >= from && now < to) {
+      const char *c;
+      for (c = colon + 1; c < end; c++) {
+        if (*c == letter) return true;
+      }
+    }
+    p = (*end == ',') ? end + 1 : end;
+  }
+  return false;
+}
+
+/* WINBOLO_DEBUG_DO is a list of "time:what" items separated by semicolons, each
+ * done once when the game is that many seconds old: "road@x,y", "wall@x,y",
+ * "mine@x,y", "pill@x,y" and "trees@x,y" send the builder to that map square;
+ * "pillview", "baseview" and "allyview" enter that item view and "tankview"
+ * leaves it. Once a second it also prints where the tank is, which is how the
+ * squares for a script are found. */
+static void debugKeysActions(ClientSim *cs) {
+  static const char *text = NULL;
+  static bool read = false;
+  static double lastDone = -1.0, lastPrint = -10.0;
+  double now = debugKeysSeconds();
+  const char *p;
+  if (!read) {
+    read = true;
+    text = SDL_getenv("WINBOLO_DEBUG_DO");
+  }
+  if (now - lastPrint >= 1.0) {
+    BYTE tx = 0, ty = 0;
+    lastPrint = now;
+    if (clientSimGetMyTankMapPos(cs, &tx, &ty)) {
+      fprintf(stderr, "debug keys: %.1f s tank at %d,%d heading %d%s\n", now,
+              (int)tx, (int)ty, (int)clientSimGetTank256Dir(cs),
+              clientSimTankIsDead(cs) ? " dead" : "");
+    }
+  }
+  for (p = text; p != NULL && *p != '\0';) {
+    double at = 0.0;
+    char what[32];
+    int mx = 0, my = 0;
+    const char *end = SDL_strchr(p, ';');
+    if (end == NULL) end = p + SDL_strlen(p);
+    what[0] = '\0';
+    if (SDL_sscanf(p, "%lf:%31[a-z]@%d,%d", &at, what, &mx, &my) >= 2 &&
+        at > lastDone && at <= now) {
+      buildSelect bs = BsTrees;
+      bool build = true;
+      if (SDL_strcmp(what, "road") == 0) bs = BsRoad;
+      else if (SDL_strcmp(what, "wall") == 0) bs = BsBuilding;
+      else if (SDL_strcmp(what, "mine") == 0) bs = BsMine;
+      else if (SDL_strcmp(what, "pill") == 0) bs = BsPillbox;
+      else if (SDL_strcmp(what, "trees") == 0) bs = BsTrees;
+      else build = false;
+      fprintf(stderr, "debug keys: %.1f s doing %s\n", now, what);
+      if (build) {
+        clientMutexWaitFor();
+        clientSimManMoveToMap(cs, (BYTE)mx, (BYTE)my, bs);
+        clientMutexRelease();
+      } else if (SDL_strcmp(what, "pillview") == 0) {
+        clientSimPillView(cs, 0, 0);
+      } else if (SDL_strcmp(what, "baseview") == 0) {
+        clientSimBaseView(cs, 0, 0);
+      } else if (SDL_strcmp(what, "allyview") == 0) {
+        clientSimAllyView(cs, 0, 0);
+      } else if (SDL_strcmp(what, "tankview") == 0) {
+        clientSimTankView(cs);
+      }
+    }
+    p = (*end == ';') ? end + 1 : end;
+  }
+  lastDone = now;
+}
+
 /*********************************************************
 *NAME:          inputGetKeys
 *PURPOSE:
@@ -645,7 +757,8 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
 
   /* A check for machines with nobody at them: WINBOLO_DEBUG_DRIVE=1 holds
      the accelerator down, so the pictures WINBOLO_DEBUG_SHOTS writes show a
-     tank that is moving. */
+     tank that is moving. WINBOLO_DEBUG_KEYS holds keys down by the clock
+     instead (see debugKeysHeld). */
   {
     static int debugDrive = -1;
     if (debugDrive < 0) {
@@ -654,6 +767,20 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
     }
     if (debugDrive == 1 && isMenu != TRUE) {
       return TACCEL;
+    }
+    if (isMenu != TRUE && debugKeysOn()) {
+      bool fwd = debugKeysHeld('A'), back = debugKeysHeld('D');
+      bool left = debugKeysHeld('L'), right = debugKeysHeld('R');
+      debugKeysActions(cs);
+      if (fwd && left) return TLEFTACCEL;
+      if (fwd && right) return TRIGHTACCEL;
+      if (back && left) return TLEFTDECEL;
+      if (back && right) return TRIGHTDECEL;
+      if (fwd) return TACCEL;
+      if (back) return TDECEL;
+      if (left) return TLEFT;
+      if (right) return TRIGHT;
+      return TNONE;
     }
   }
 
@@ -1007,6 +1134,7 @@ void inputScroll(ClientSim *cs, keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
+  if (isMenu != TRUE && debugKeysHeld('F')) return TRUE;
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsFirePressed() : FALSE;
   }
@@ -1028,6 +1156,7 @@ bool inputIsFireKeyPressed(keyItems *setKeys, bool isMenu) {
 *  isMenu  - TRUE if we are in a menu
 *********************************************************/
 bool inputIsMineKeyPressed(keyItems *setKeys, bool isMenu) {
+  if (isMenu != TRUE && debugKeysHeld('M')) return TRUE;
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     return inputTouchControlsShown() ? inputTouchIsMinePressed() : FALSE;
   }

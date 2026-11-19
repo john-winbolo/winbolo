@@ -59,6 +59,7 @@ static bool s_buildCursorToggleEdge = false;
 static bool s_viewPlayersEdge   = false;
 static bool s_buildCancelEdge   = false;
 static bool s_tankViewEdge      = false;
+static bool s_view3dToggleEdge  = false;
 /* The direct ping whose button just went down (a PING_KIND_*), or -1. One
    slot: a pad cannot press two of them in a frame in any way worth
    answering, and the newest press is the one the player meant. */
@@ -175,6 +176,9 @@ static const char *kActionNames[GP_ACT_COUNT] = {
   "ping_attack",
   "ping_on_my_way",
   "ping_bot_command",
+  "view3d_slide_up",
+  "view3d_slide_down",
+  "view3d_toggle",
 };
 
 const char *inputGamepadActionName(GamepadAction a) {
@@ -317,6 +321,7 @@ static void fireEdgeForAction(GamepadAction a) {
     case GP_ACT_VIEW_PLAYERS:       s_viewPlayersEdge      = true; break;
     case GP_ACT_BUILD_CANCEL:        s_buildCancelEdge       = true; break;
     case GP_ACT_TANK_VIEW:           s_tankViewEdge          = true; break;
+    case GP_ACT_VIEW3D_TOGGLE:       s_view3dToggleEdge      = true; break;
     default: break;
   }
 }
@@ -374,6 +379,7 @@ void inputGamepadInit(void) {
   s_viewPlayersEdge   = false;
   s_buildCancelEdge   = false;
   s_tankViewEdge      = false;
+  s_view3dToggleEdge  = false;
   s_pingDirectEdgeKind = -1;
   s_activeDisconnectedEdge = false;
   s_triggerWasPressed[0] = false;
@@ -890,6 +896,21 @@ bool inputGamepadIsTankViewEdge(void) {
 
   bool v = s_tankViewEdge;
   s_tankViewEdge = false;
+  return v;
+}
+
+int inputGamepadGetView3dSlide(void) {
+  /* Steam Input owns the pad on a Steam launch and has no action for this. */
+  if (path_a_active() || !s_activeGamepad) return 0;
+  bool up = actionIsHeld(GP_ACT_VIEW3D_SLIDE_UP);
+  bool down = actionIsHeld(GP_ACT_VIEW3D_SLIDE_DOWN);
+  if (up == down) return 0;
+  return up ? 1 : -1;
+}
+
+bool inputGamepadIsView3dToggleEdge(void) {
+  bool v = s_view3dToggleEdge;
+  s_view3dToggleEdge = false;
   return v;
 }
 

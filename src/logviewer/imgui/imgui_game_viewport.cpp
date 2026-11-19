@@ -46,7 +46,11 @@ extern "C" {
     void lv_windowPause(void);
     void lv_screenGetSubOffset(int *x, int *y);
     void lv_screenPanToTotalPixels(int totalPxX, int totalPxY);
+    #include "../game_view3d.h"
 }
+#if defined(LV_SCENE3D)
+#include "scene3d_view.h"
+#endif
 
 static LogViewerState *s_lv = nullptr;
 
@@ -235,8 +239,167 @@ static int screen_to_game_coords(float screen_x, float screen_y,
     return 1;
 }
 
+/* ---- the 3D view ----
+ * The scene is drawn by game_view3d.c over the map's part of the window.
+ * Here: the mouse and keys that move its camera, and the tank names over it.
+ *
+ *   drag            moves the camera over the map (and frees it from a tank)
+ *   right drag      turns the camera
+ *   wheel           slides between the chase position and straight down
+ *   Ctrl + wheel    nearer or further (both in logviewer.c's event loop)
+ *   Page Up / Down  the slide, as in the game
+ *   arrow keys      move the camera
+ *   click on a tank selects it, and the camera follows it
+ *   F4              follow the selected tank / leave the camera free */
+#define VIEW3D_KEY_RATE   0.8f    /* slide per second while a key is held */
+#define VIEW3D_TURN_RATE  0.008f  /* radians per point of a right drag */
+#define VIEW3D_ARROW_RATE 420.0f  /* points per second an arrow key drags */
+
+static bool s_v3d_left_down = false;
+static bool s_v3d_dragging = false;
+static bool s_v3d_right_down = false;
+static ImVec2 s_v3d_press;
+static ImVec2 s_v3d_last;
+
+/* A point of the window, in points, as a pixel of the scene. false when the
+ * scene has not been drawn or the point is outside it. */
+static bool view3d_local(const ImVec2 &p, float *lx, float *ly) {
+    float rx, ry, rw, rh;
+    const float scale = ImGui::GetIO().DisplayFramebufferScale.x > 0.0f
+                            ? ImGui::GetIO().DisplayFramebufferScale.x : 1.0f;
+    if (!lv_view3dRect(&rx, &ry, &rw, &rh)) return false;
+    *lx = p.x * scale - rx;
+    *ly = p.y * scale - ry;
+    return *lx >= 0.0f && *ly >= 0.0f && *lx < rw && *ly < rh;
+}
+
+static int view3d_process_input(ImGuiIO &io) {
+    int processed = 0;
+    float lx = 0.0f, ly = 0.0f;
+    const bool overUi = io.WantCaptureMouse;
+
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && s_v3d_left_down) {
+        /* Released: a press that never became a drag is a click. */
+        if (!s_v3d_dragging && !overUi && view3d_local(io.MousePos, &lx, &ly)) {
+            const int tank = lv_view3dTankAt(lx, ly);
+            if (tank >= 0) {
+                lv_clientMutexWaitFor();
+                lv_screenSelectTank(tank);
+                lv_clientMutexRelease();
+                lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_FOLLOW);
+            }
+            processed = 1;
+        }
+        s_v3d_left_down = false;
+        s_v3d_dragging = false;
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        s_v3d_right_down = false;
+    }
+
+    if (!overUi && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        view3d_local(io.MousePos, &lx, &ly)) {
+        s_v3d_left_down = true;
+        s_v3d_dragging = false;
+        s_v3d_press = s_v3d_last = io.MousePos;
+    } else if (s_v3d_left_down) {
+        const float dx = io.MousePos.x - s_v3d_press.x;
+        const float dy = io.MousePos.y - s_v3d_press.y;
+        if (!s_v3d_dragging && (fabsf(dx) >= DRAG_THRESHOLD || fabsf(dy) >= DRAG_THRESHOLD)) {
+            s_v3d_dragging = true;
+        }
+        if (s_v3d_dragging &&
+            (io.MousePos.x != s_v3d_last.x || io.MousePos.y != s_v3d_last.y)) {
+            float fx, fy, tx, ty;
+            view3d_local(s_v3d_last, &fx, &fy);
+            view3d_local(io.MousePos, &tx, &ty);
+            lv_view3dPan(fx, fy, tx, ty);
+            s_v3d_last = io.MousePos;
+            processed = 1;
+        }
+    }
+
+    if (!overUi && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+        view3d_local(io.MousePos, &lx, &ly)) {
+        s_v3d_right_down = true;
+        s_v3d_last = io.MousePos;
+    } else if (s_v3d_right_down && io.MouseDelta.x != 0.0f) {
+        /* The ground goes the way the mouse does. */
+        lv_view3dTurn(-io.MouseDelta.x * VIEW3D_TURN_RATE);
+        processed = 1;
+    }
+
+    if (!io.WantCaptureKeyboard) {
+        float slide = lv_view3dSlide();
+        if (ImGui::IsKeyDown(ImGuiKey_PageUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
+        if (ImGui::IsKeyDown(ImGuiKey_PageDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+        if (slide != lv_view3dSlide()) {
+            lv_view3dSetSlide(slide);
+            processed = 1;
+        }
+        float ax = 0.0f, ay = 0.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  ax += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) ax -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    ay += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  ay -= 1.0f;
+        float rx, ry, rw, rh;
+        if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(&rx, &ry, &rw, &rh)) {
+            /* A drag from the middle of the lower half of the scene, where
+             * the ground is near in every slide. */
+            const float cx = rw * 0.5f, cy = rh * 0.7f;
+            const float step = VIEW3D_ARROW_RATE * io.DeltaTime * io.DisplayFramebufferScale.x;
+            lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
+            processed = 1;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
+            lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
+                                       ? LV_VIEW3D_CAMERA_FREE
+                                       : LV_VIEW3D_CAMERA_FOLLOW);
+            processed = 1;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+            if (s_lv->playIsPlaying) {
+                lv_windowPause();
+            } else {
+                lv_windowPlay();
+            }
+            processed = 1;
+        }
+    }
+    return processed;
+}
+
+/* The names over the scene's tanks, under the panels. */
+static void view3d_draw_labels(void) {
+#if defined(LV_SCENE3D)
+    const Scene3dView *view = lv_view3dView();
+    float rx, ry, rw, rh;
+    if (view == nullptr || !lv_view3dRect(&rx, &ry, &rw, &rh)) return;
+    const float scale = ImGui::GetIO().DisplayFramebufferScale.x > 0.0f
+                            ? ImGui::GetIO().DisplayFramebufferScale.x : 1.0f;
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    dl->PushClipRect(ImVec2(rx / scale, ry / scale),
+                     ImVec2((rx + rw) / scale, (ry + rh) / scale), true);
+    const int count = scene3dViewLabelCount(view);
+    const Scene3dViewLabel *labels = scene3dViewLabels(view);
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        const ImVec2 size = ImGui::CalcTextSize(l->text);
+        const ImVec2 pos(floorf((rx + l->x) / scale - size.x * 0.5f),
+                         floorf((ry + l->y) / scale - size.y * 0.5f));
+        dl->AddRectFilled(ImVec2(pos.x - 3.0f, pos.y - 1.0f),
+                          ImVec2(pos.x + size.x + 3.0f, pos.y + size.y + 1.0f),
+                          IM_COL32(0, 0, 0, 120), 3.0f);
+        dl->AddText(pos, IM_COL32(255, 255, 255, 255), l->text);
+    }
+    dl->PopClipRect();
+#endif
+}
+
 void lv_imgui_game_viewport_hover(void) {
     ImGuiIO& io = ImGui::GetIO();
+    /* The 2D map's pillbox tooltip asks which square the mouse is over. */
+    if (lv_view3dIsOn()) return;
     int game_x, game_y;
     int number, team = -1, colour = -1;
     unsigned char owner = NEUTRAL, armour = 0;
@@ -277,6 +440,11 @@ int lv_imgui_game_viewport_process_input(void) {
     /* Only process input if a log is loaded */
     if (s_lv->isLoaded == 0) {
         return 0;
+    }
+    if (lv_view3dIsOn() && !s_lv->gameView) {
+        s_is_mouse_down = false;
+        s_is_dragging = false;
+        return view3d_process_input(io);
     }
     
     /* A line being drawn on the map has the left button until it comes up:
@@ -490,6 +658,11 @@ void lv_imgui_game_viewport_draw_marks(void) {
     int i, j;
 
     if (s_lv == nullptr || s_lv->isLoaded == 0 || s_lv->gameView) return;
+    if (lv_view3dIsOn()) {
+        /* The lines are drawn on the 2D map's squares. */
+        view3d_draw_labels();
+        return;
+    }
     lvMarksPrune(&s_marks, now);
     if (s_marks.count == 0) return;
 

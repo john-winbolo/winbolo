@@ -82,6 +82,10 @@ bool lv_clip_gif_tools_shown(void);
  * lv_clip_gif_can_toggle_mode, and the map (not the game view) is shown. */
 bool lv_clip_gif_can_make(void);
 
+/* For a check with nobody at the machine: turns recording mode on and starts
+ * a GIF of what the map shows, as the GIF button does. */
+void lv_clip_gif_debug_make(void);
+
 /* True while a GIF is being made. The viewer takes no keys and no zoom then:
  * the frames are read from a fixed part of the map. */
 bool lv_clip_gif_active(void);
@@ -137,6 +141,7 @@ void lv_clip_gif_session_end(void);
  * build imgui_clip_gif.cpp. These do nothing, so the callers need no test
  * of their own. They are static inline, so they need no C linkage. */
 static inline bool lv_clip_gif_available(void) { return false; }
+static inline void lv_clip_gif_debug_make(void) {}
 static inline bool lv_clip_gif_can_toggle_mode(void) { return false; }
 static inline bool lv_clip_gif_mode_on(void) { return false; }
 static inline void lv_clip_gif_toggle_mode(void) {}

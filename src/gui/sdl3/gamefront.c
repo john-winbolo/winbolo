@@ -436,6 +436,11 @@ bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
 bool  gameFrontView3d = FALSE;
 float gameFrontView3dSlide = 0.0f;
+int   gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
+bool  gameFrontView3dTiles = FALSE;
+bool  gameFrontView3dHudArmour = TRUE;
+bool  gameFrontView3dHudArrows = TRUE;
+bool  gameFrontView3dHudBuilder = TRUE;
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -1012,7 +1017,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       BgGame *bg = (BgGame *)SDL_calloc(1, sizeof(BgGame));
       if (bg != NULL) {
         char mapPath[512];
-        if (pickRandomMap(mapPath, sizeof(mapPath)) &&
+        /* A check for machines with nobody at them: WINBOLO_DEBUG_BG_MAP
+         * names the map the menu's game is played on. */
+        const char *debugMap = SDL_getenv("WINBOLO_DEBUG_BG_MAP");
+        bool picked = pickRandomMap(mapPath, sizeof(mapPath));
+        if (debugMap != NULL && debugMap[0] != '\0') {
+          SDL_strlcpy(mapPath, debugMap, sizeof(mapPath));
+          picked = TRUE;
+        }
+        if (picked &&
             bgGameCreate(bg, mapPath, sdl3DrawGetRenderer())) {
           bgGameSetShared(bg);
         } else {
@@ -2470,6 +2483,13 @@ bool gameFrontSetDlgState(openingStates newState) {
             if (autoStart != NULL && autoStart[0] != '\0') {
               gameFrontBotSetupData.count              = 2;
               gameFrontBotSetupData.bots[1].teamNumber = 2;
+              /* WINBOLO_DEBUG_ALLY=1 puts both on the player's team, so
+               * the pictures have allies in them. */
+              const char *ally = SDL_getenv("WINBOLO_DEBUG_ALLY");
+              if (ally != NULL && SDL_strcmp(ally, "1") == 0) {
+                gameFrontBotSetupData.bots[0].teamNumber = 1;
+                gameFrontBotSetupData.bots[1].teamNumber = 1;
+              }
             }
           }
         }
@@ -4753,6 +4773,15 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   intToStr(DEFAULT_OVERVIEW_FOLLOW, def, sizeof(def));
   prefsGetString("KEYS", "Overview Follow", def, buff, FILENAME_MAX);
   keys->kiOverviewFollow = atoi(buff);
+  intToStr(DEFAULT_VIEW3D, def, sizeof(def));
+  prefsGetString("KEYS", "3D View", def, buff, FILENAME_MAX);
+  keys->kiView3d = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_UP, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Up", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideUp = atoi(buff);
+  intToStr(DEFAULT_VIEW3D_SLIDE_DOWN, def, sizeof(def));
+  prefsGetString("KEYS", "3D View Slide Down", def, buff, FILENAME_MAX);
+  keys->kiView3dSlideDown = atoi(buff);
   intToStr(DEFAULT_OVERVIEW_ZOOMIN, def, sizeof(def));
   prefsGetString("KEYS", "Overview Zoom In", def, buff, FILENAME_MAX);
   keys->kiOverviewZoomIn = atoi(buff);
@@ -5409,6 +5438,20 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dSlide = (float)atof(buff);
   if (!(gameFrontView3dSlide > 0.0f)) gameFrontView3dSlide = 0.0f;
   if (gameFrontView3dSlide > 1.0f) gameFrontView3dSlide = 1.0f;
+  prefsGetString("WINDOW", "3D View Opens", "0", buff, FILENAME_MAX);
+  gameFrontView3dOpen = atoi(buff);
+  if (gameFrontView3dOpen < VIEW3D_OPEN_AS_LEFT ||
+      gameFrontView3dOpen > VIEW3D_OPEN_TOP_DOWN) {
+    gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
+  }
+  prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
+  gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudArmour = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Edge Arrows", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudArrows = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Builder Marker", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -5675,6 +5718,12 @@ void gameFrontPutPrefs(keyItems *keys) {
   prefsSetString("KEYS", "Overview Zoom", buff);
   intToStr(keys->kiOverviewFollow, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Follow", buff);
+  intToStr(keys->kiView3d, buff, sizeof(buff));
+  prefsSetString("KEYS", "3D View", buff);
+  intToStr(keys->kiView3dSlideUp, buff, sizeof(buff));
+  prefsSetString("KEYS", "3D View Slide Up", buff);
+  intToStr(keys->kiView3dSlideDown, buff, sizeof(buff));
+  prefsSetString("KEYS", "3D View Slide Down", buff);
   intToStr(keys->kiOverviewZoomIn, buff, sizeof(buff));
   prefsSetString("KEYS", "Overview Zoom In", buff);
   intToStr(keys->kiOverviewZoomOut, buff, sizeof(buff));
@@ -5998,6 +6047,16 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View", TRUEFALSE_TO_STR(gameFrontView3d));
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dSlide);
   prefsSetString("WINDOW", "3D View Slide", buff);
+  intToStr(gameFrontView3dOpen, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Opens", buff);
+  prefsSetString("WINDOW", "3D View Classic Tiles",
+                 TRUEFALSE_TO_STR(gameFrontView3dTiles));
+  prefsSetString("WINDOW", "3D View Armour Bar",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudArmour));
+  prefsSetString("WINDOW", "3D View Edge Arrows",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudArrows));
+  prefsSetString("WINDOW", "3D View Builder Marker",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);

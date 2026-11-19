@@ -259,7 +259,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   /* Each of these keeps near its chase value over the first half of the
      slide and does most of its moving at the end: the pull-out to the whole
      block is the last third. */
-  const float far = powf(s, SCENE3D_CAM_DISTANCE_EASE);
+  const float pullOut = powf(s, SCENE3D_CAM_DISTANCE_EASE);
   cam->pitch = lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_TOP_PITCH,
                     powf(s, SCENE3D_CAM_PITCH_EASE)) *
                DEG_TO_RAD;
@@ -270,8 +270,8 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   topDistance = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
                 tanf(SCENE3D_CAM_TOP_FOV * DEG_TO_RAD * 0.5f);
   if (aspect < 1.0f) topDistance /= aspect;
-  cam->distance = lerp(SCENE3D_CAM_CHASE_DISTANCE, topDistance, far);
-  cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, far);
+  cam->distance = lerp(SCENE3D_CAM_CHASE_DISTANCE, topDistance, pullOut);
+  cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, pullOut);
   cam->farZ = SCENE3D_CAM_FAR;
 
   cameraAxes(cam, right, up, forward);

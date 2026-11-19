@@ -2429,6 +2429,7 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_RULE_DESC_grass_life", STR_RULE_DESC_grass_life },
     { "STR_RULE_DESC_gunsight_max", STR_RULE_DESC_gunsight_max },
     { "STR_RULE_DESC_gunsight_min", STR_RULE_DESC_gunsight_min },
+    { "STR_RULE_DESC_height_sight", STR_RULE_DESC_height_sight },
     { "STR_RULE_DESC_height_slope_speed", STR_RULE_DESC_height_slope_speed },
     { "STR_RULE_DESC_height_step_block", STR_RULE_DESC_height_step_block },
     { "STR_RULE_DESC_just_fired_ticks", STR_RULE_DESC_just_fired_ticks },
@@ -2700,4 +2701,4 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_YES", STR_YES },
 };
 
-#define K_LANG_NAME_TABLE_SIZE  2687
+#define K_LANG_NAME_TABLE_SIZE  2688

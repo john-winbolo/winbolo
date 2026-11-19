@@ -54,17 +54,22 @@
 #include "lv_pill_numbers.h"
 #include "lv_zoom_text.h"
 #include "clientmutex.h"
+#include "platform/platform_config.h"
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
 #include "../gui/sdl3/map_markers.h"   /* the shapes a thing becomes when small */
+#include "../gui/sdl3/height_shade.h"  /* hill shading, contours and cliff edges */
+#include "blocks.h"                    /* lv_blocksGetHeights */
 #include "../third_party/stb/stb_image.h"
 
 /* Must be included after global.h to avoid bool type conflict */
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
+
+#include "../gui/sdl3/gpu_renderer.h"
 
 #define TEAM_IMAGE_SIZE_X (16 * 16)
 #define TEAM_IMAGE_SIZE_Y (17 * 16)
@@ -1035,7 +1040,40 @@ BYTE lv_drawSetup(void) {
         }
     }
 
-    sdlRenderer = SDL_CreateRenderer(sdlWindow, NULL);
+    /* The same choice the game client makes at its own start-up: SDL's GPU
+       2D renderer with WINBOLO_GPU_RENDERER=1, which is what the 3D view
+       needs, and the default renderer otherwise or where no GPU device can
+       be made. */
+    {
+        bool fellBack = false;
+        bool wanted = gpuRendererEnvWanted();
+#if defined(LV_SCENE3D)
+        /* The 3D view draws with the GPU renderer's device, so a viewer whose
+           3D view was left on, one asked to start with it (the Options menu),
+           and one beside a game whose 3D setting is on all get that renderer
+           without the variable. */
+        {
+            static const char *const where[][2] = {
+                { "LOGVIEWER", "3D View" },
+                { "LOGVIEWER", "3D View Renderer" },
+                { "WINDOW", "3D View" },
+            };
+            size_t i;
+            for (i = 0; i < sizeof(where) / sizeof(where[0]); i++) {
+                char value[16];
+                value[0] = '\0';
+                lv_platform_config_get_string(where[i][0], where[i][1], "No", value,
+                                              sizeof(value));
+                if (value[0] == 'Y' || value[0] == 'y') wanted = true;
+            }
+        }
+#endif
+        sdlRenderer = gpuRendererCreate(sdlWindow, wanted, NULL, &fellBack);
+        if (fellBack) {
+            fprintf(stderr, "Log Viewer: the GPU renderer was asked for but none "
+                            "could be made; using the default renderer\n");
+        }
+    }
     if (!sdlRenderer) {
         SDL_DestroyWindow(sdlWindow); TTF_Quit(); SDL_Quit();
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, DIALOG_BOX_TITLE, "Error creating SDL renderer", NULL);
@@ -1439,6 +1477,12 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
     SDL_Texture *prevTarget = SDL_GetRenderTarget(sdlRenderer);
     SDL_SetRenderTarget(sdlRenderer, textureTarget);
 
+    /* The recording's ground heights, and the map square the buffer's
+       square 0,0 holds. */
+    HeightShade shade = { lv_blocksGetHeights(), 0, NULL, 0 };
+    BYTE shadeLeft = 0, shadeTop = 0;
+    lv_screenGetOffsets(&shadeLeft, &shadeTop);
+
     for (x = 0, y = 0, done = FALSE; !done; ) {
         pos = lv_screenGetPos(value, x, y);
         shouldDraw = (lv_drawLast[x][y] == 10000) ||
@@ -1542,6 +1586,21 @@ void lv_drawMainScreen(screen *value, screenMines *mineView, screenTanks *tks, s
                     zoomFactor * TILE_SIZE_X, zoomFactor * TILE_SIZE_Y,
                     zoomFactor * (x * TILE_SIZE_X), zoomFactor * (y * TILE_SIZE_Y));
                 lv_drawLast[x][y] = -pos;
+            }
+
+            /* Hill shading, contours and cliff edges over the square just
+               drawn, as the game's own views shade it. Every mark a square
+               gets is inside it, so shading the squares one at a time as
+               they are redrawn gives the picture shading them all would.
+               Nothing for a recording with no heights. */
+            if (shade.heights != NULL) {
+                float tile = (float)(zoomFactor * TILE_SIZE_X);
+                int   mapX = (int)shadeLeft + x;
+                int   mapY = (int)shadeTop + y;
+                heightShadeDraw(sdlRenderer, &shade, mapX, mapY, mapX, mapY,
+                                (float)(zoomFactor * (x * TILE_SIZE_X)) - (float)mapX * tile,
+                                (float)(zoomFactor * (y * TILE_SIZE_Y)) - (float)mapY * tile,
+                                tile, tile);
             }
         }
         
@@ -2877,6 +2936,13 @@ SDL_Renderer* lv_drawGetSDLRenderer(void) {
     return sdlRenderer;
 }
 
+/* The GPU device behind the renderer, which the 3D view draws with. NULL on
+ * any renderer but SDL's GPU one: the standalone viewer started without
+ * WINBOLO_GPU_RENDERER=1, or a host whose own renderer is not the GPU one. */
+SDL_GPUDevice* lv_drawGetGpuDevice(void) {
+    return (sdlRenderer != NULL) ? SDL_GetGPURendererDevice(sdlRenderer) : NULL;
+}
+
 /*********************************************************
 *NAME:          lv_drawGetGameTexture
 *PURPOSE:
@@ -2927,3 +2993,323 @@ SDL_Texture* lv_drawGetStatusBackgroundTexture(void) {
 int lv_drawGetSheetScale(void) {
     return 1;
 }
+
+#if defined(LV_SCENE3D)
+/* ---- The overlays over the 3D view ----------------------------------------
+   What the 2D map draws over its blit, drawn over the 3D scene: the same
+   lists, read the same way, with each place put through the view's camera
+   (scene3dViewProject) in place of the blit's sums. The scene lies over
+   (rx, ry), rw x rh, in framebuffer pixels. The players' names are the
+   host's (imgui_game_viewport.cpp). */
+#include "../gui/sdl3/scene3d/scene3d_view.h"
+
+/* A point `lift` squares over the ground of the map, as a pixel of the
+   window. FALSE when it is behind the camera. */
+static bool lvView3dPoint(const Scene3dView *view, float rx, float ry,
+                          float mapX, float mapY, float lift, float *x,
+                          float *y) {
+    if (!scene3dViewProject(view, mapX, mapY, lift, x, y)) return FALSE;
+    *x += rx;
+    *y += ry;
+    return TRUE;
+}
+
+/* How many pixels a map square measures on the window at a place: the
+   longer of its two sides as the camera draws them. 0 when it cannot be
+   told. */
+static float lvView3dSquarePx(const Scene3dView *view, float mapX, float mapY) {
+    float x0, y0, x1, y1, x2, y2, a, b;
+    if (!scene3dViewProject(view, mapX - 0.5f, mapY - 0.5f, 0.0f, &x0, &y0) ||
+        !scene3dViewProject(view, mapX + 0.5f, mapY - 0.5f, 0.0f, &x1, &y1) ||
+        !scene3dViewProject(view, mapX - 0.5f, mapY + 0.5f, 0.0f, &x2, &y2)) {
+        return 0.0f;
+    }
+    a = SDL_sqrtf((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+    b = SDL_sqrtf((x2 - x0) * (x2 - x0) + (y2 - y0) * (y2 - y0));
+    return a > b ? a : b;
+}
+
+/* One side of a region, from one corner to the next, a square at a time so
+   it follows the ground and stops where it passes behind the camera. */
+static void lvView3dRegionSide(const Scene3dView *view, float rx, float ry,
+                               float ax, float ay, float bx, float by) {
+    float len = SDL_fabsf(bx - ax) + SDL_fabsf(by - ay);
+    int steps = (int)len, i;
+    if (steps < 1) steps = 1;
+    for (i = 0; i < steps; i++) {
+        float t0 = (float)i / (float)steps, t1 = (float)(i + 1) / (float)steps;
+        float x0, y0, x1, y1;
+        if (!lvView3dPoint(view, rx, ry, ax + (bx - ax) * t0, ay + (by - ay) * t0,
+                           0.06f, &x0, &y0) ||
+            !lvView3dPoint(view, rx, ry, ax + (bx - ax) * t1, ay + (by - ay) * t1,
+                           0.06f, &x1, &y1)) {
+            continue;
+        }
+        SDL_RenderLine(sdlRenderer, x0, y0, x1, y1);
+        SDL_RenderLine(sdlRenderer, x0, y0 + 1.0f, x1, y1 + 1.0f);
+    }
+}
+
+void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
+                           float rw, float rh) {
+    LogViewerState *lv = lv_screenGetState();
+    SDL_Rect clip, oldClip;
+    bool hadClip;
+    SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
+    Uint8 oldR, oldG, oldB, oldA;
+    float pxScale = lvDrawPixelScale();
+    float edge = lvTankBarPointsToPixels(LV_BUILDER_EDGE_POINTS, pxScale);
+    float cell = lvTankBarPointsToPixels(1.5f, pxScale);
+    const Scene3dViewTank *tanks = scene3dViewTanks(view);
+    int tankCount = scene3dViewTankCount(view);
+    int i, pass;
+
+    if (view == NULL || lv == NULL || sdlRenderer == NULL || !lv->isLoaded ||
+        rw < 1.0f || rh < 1.0f) {
+        return;
+    }
+    hadClip = SDL_RenderClipEnabled(sdlRenderer);
+    SDL_GetRenderClipRect(sdlRenderer, &oldClip);
+    clip.x = (int)rx;
+    clip.y = (int)ry;
+    clip.w = (int)rw;
+    clip.h = (int)rh;
+    SDL_SetRenderClipRect(sdlRenderer, &clip);
+    SDL_GetRenderDrawBlendMode(sdlRenderer, &oldBlend);
+    SDL_GetRenderDrawColor(sdlRenderer, &oldR, &oldG, &oldB, &oldA);
+    SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+
+    /* The recording's declared regions, while Options -> Regions is on: the
+       outline on the ground and the name at its first corner. */
+    {
+        const LvScripts *scripts = lv_screenGetScripts();
+        int count = (lv_g_show_regions && scripts != NULL) ? scripts->regionCount : 0;
+        if (count > LV_SCRIPTS_REGIONS_MAX) count = LV_SCRIPTS_REGIONS_MAX;
+        for (i = 0; i < count; i++) {
+            const LvScriptRegion *r = &scripts->regions[i];
+            LvRegionName *label = &lvRegionNames[i];
+            float x0 = (float)r->x, y0 = (float)r->y;
+            float x1 = x0 + (float)r->w, y1 = y0 + (float)r->h;
+            float nx, ny;
+            SDL_SetRenderDrawColor(sdlRenderer, LV_REGION_COLOUR_R, LV_REGION_COLOUR_G,
+                                   LV_REGION_COLOUR_B, 255);
+            lvView3dRegionSide(view, rx, ry, x0, y0, x1, y0);
+            lvView3dRegionSide(view, rx, ry, x1, y0, x1, y1);
+            lvView3dRegionSide(view, rx, ry, x1, y1, x0, y1);
+            lvView3dRegionSide(view, rx, ry, x0, y1, x0, y0);
+            if (label->tex == NULL || SDL_strcmp(label->name, r->name) != 0) {
+                if (label->tex != NULL) SDL_DestroyTexture(label->tex);
+                label->tex = lv_drawRegionName(sdlRenderer, labelFont, r->name,
+                                               &label->w, &label->h);
+                SDL_strlcpy(label->name, r->name, sizeof(label->name));
+            }
+            if (label->tex != NULL &&
+                lvView3dPoint(view, rx, ry, x0, y0, 0.06f, &nx, &ny)) {
+                SDL_FRect back, dst;
+                dst.x = SDL_floorf(nx) + 3.0f;
+                dst.y = SDL_floorf(ny) + 2.0f;
+                dst.w = (float)label->w;
+                dst.h = (float)label->h;
+                back = dst;
+                back.x -= 1.0f;
+                back.w += 2.0f;
+                SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, LV_REGION_LABEL_BACK);
+                SDL_RenderFillRect(sdlRenderer, &back);
+                SDL_RenderTexture(sdlRenderer, label->tex, NULL, &dst);
+            }
+        }
+    }
+
+    /* The scenario's markers, each on the middle of its square. */
+    {
+        uint32_t now = (uint32_t)SDL_GetTicks();
+        BYTE id;
+        for (id = 0; id < SCN_MARKERS_MAX; id++) {
+            BYTE mx, my, colour;
+            float cx, cy, side;
+            if (!lv_screenMarkerPlace(id, &mx, &my, &colour)) continue;
+            if (!lvView3dPoint(view, rx, ry, (float)mx + 0.5f, (float)my + 0.5f,
+                               0.0f, &cx, &cy)) {
+                continue;
+            }
+            side = lvView3dSquarePx(view, (float)mx + 0.5f, (float)my + 0.5f);
+            if (side < 6.0f) side = 6.0f;
+            lv_drawScnMarker(sdlRenderer, colour, cx, cy, side, side, now);
+        }
+        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+    }
+
+    /* The number of each pillbox that stands on the map, over its top. */
+    if (s_pillNumbers) {
+        LvPillSpot spots[MAX_PILLS];
+        BYTE offX = 0, offY = 0;
+        int n;
+        lv_clientMutexWaitFor();
+        n = lv_screenPillSpots(spots, MAX_PILLS);
+        lv_screenGetOffsets(&offX, &offY);
+        lv_clientMutexRelease();
+        for (pass = 0; pass < 2; pass++) {
+            LvBuilderColour c = (pass == 0) ? lvBuilderEdgeColour()
+                                            : lvBuilderMarkColour(false, 0);
+            SDL_SetRenderDrawColorFloat(sdlRenderer, c.r, c.g, c.b, c.a);
+            for (i = 0; i < n; i++) {
+                char text[LV_PILL_NUMBER_TEXT_MAX];
+                float x, y, w;
+                if (lvPillNumberText(spots[i].number, text, sizeof(text)) == 0) continue;
+                if (!lvView3dPoint(view, rx, ry,
+                                   (float)(spots[i].viewX + (int)offX) + 0.5f,
+                                   (float)(spots[i].viewY + (int)offY) + 0.5f,
+                                   0.85f, &x, &y)) {
+                    continue;
+                }
+                w = (float)lvBuilderTextCells(text) * cell;
+                lvDrawBuilderText(text, SDL_floorf(x - w * 0.5f),
+                                  SDL_floorf(y - cell * 5.0f), cell,
+                                  (pass == 0) ? edge : 0.0f);
+            }
+        }
+    }
+
+    /* Over each tank in the picture, under its name: the armour and shells
+       bars, and above the name the builder's marker and the time until he is
+       back. Read under the client mutex and drawn from the copy, as the 2D
+       map's are. */
+    if ((s_tankBars || s_builderStatus) && tankCount > 0) {
+        struct {
+            bool alive;
+            int armour, shells;
+            LvBuilderState state;
+            bool hasTime, approx;
+            long remainMs;
+        } held[MAX_TANKS];
+        int fullArmour, fullShells;
+        bool hasStock;
+        float barW = lvTankBarPointsToPixels(34.0f, pxScale);
+        float barH = lvTankBarPointsToPixels(3.0f, pxScale);
+
+        lv_clientMutexWaitFor();
+        hasStock = lv_screenHasTankStock() != 0;
+        fullArmour = lv->rules.tankFullArmour;
+        fullShells = lv->rules.tankFullShells;
+        for (i = 0; i < MAX_TANKS; i++) {
+            bool isOut = FALSE, isDead = FALSE;
+            long remain = 0;
+            int approx = 0;
+            held[i].alive = lv->gameViewHud[i].alive;
+            held[i].armour = lv->tankInv[i].armour;
+            held[i].shells = lv->tankInv[i].shells;
+            lv_playersGetLgmStatus((BYTE)i, &isOut, &isDead);
+            held[i].state = lvBuilderState(isOut != FALSE, isDead != FALSE);
+            held[i].hasTime = FALSE;
+            held[i].approx = FALSE;
+            held[i].remainMs = 0;
+            if (held[i].alive && held[i].state != LV_BUILDER_IN &&
+                lv_screenBuilderReturn(i, &remain, &approx)) {
+                held[i].hasTime = TRUE;
+                held[i].approx = approx != 0;
+                held[i].remainMs = remain;
+            }
+        }
+        lv_clientMutexRelease();
+
+        for (i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            int slot = t->playerNum;
+            float cx = rx + t->x, cy = ry + t->y;
+            if (!t->inView || slot >= MAX_TANKS || !held[slot].alive) continue;
+            if (s_tankBars && hasStock) {
+                LvTankBarRect bar;
+                Uint8 r, g, b;
+                bar.x = SDL_floorf(cx - barW * 0.5f);
+                bar.y = SDL_floorf(cy + lvTankBarPointsToPixels(9.0f, pxScale));
+                bar.w = barW;
+                bar.h = barH;
+                lvTankBarArmourColour(lvTankBarFraction(held[slot].armour, fullArmour),
+                                      &r, &g, &b);
+                lvDrawOneTankBar(&bar, held[slot].armour, fullArmour, r, g, b);
+                bar.y += barH + 1.0f;
+                lvDrawOneTankBar(&bar, held[slot].shells, fullShells,
+                                 LV_TANK_BARS_SHELLS_R, LV_TANK_BARS_SHELLS_G,
+                                 LV_TANK_BARS_SHELLS_B);
+            }
+            if (s_builderStatus && held[slot].state != LV_BUILDER_IN) {
+                char text[LV_BUILDER_TEXT_MAX];
+                float rowW, x, y;
+                lvBuilderDeadText(held[slot].hasTime, held[slot].remainMs,
+                                  held[slot].approx, text, sizeof(text));
+                rowW = (float)lvBuilderRowCells(text) * cell;
+                x = SDL_floorf(cx - rowW * 0.5f);
+                y = SDL_floorf(cy - lvTankBarPointsToPixels(11.0f, pxScale) -
+                               (float)LV_BUILDER_CELLS * cell);
+                for (pass = 0; pass < 2; pass++) {
+                    float grow = (pass == 0) ? edge : 0.0f;
+                    LvBuilderColour c = (pass == 0) ? lvBuilderEdgeColour()
+                                                    : lvBuilderMarkColour(false, 0);
+                    SDL_SetRenderDrawColorFloat(sdlRenderer, c.r, c.g, c.b, c.a);
+                    /* The scene shows where the builder is, so the marker
+                       says only that he is out: the dot, or the parachute
+                       for one on his way in. */
+                    if (held[slot].state == LV_BUILDER_FLYING) {
+                        lvDrawBuilderGlyph(lvBuilderParachute(), x, y, cell, grow);
+                    } else {
+                        lvDrawBuilderGlyph(lvBuilderDot(), x + cell * 2.0f,
+                                           y + cell * 2.0f, cell, grow);
+                    }
+                    if (text[0] != '\0') {
+                        lvDrawBuilderText(text, x + (float)(LV_BUILDER_CELLS + 1) * cell,
+                                          y + cell, cell, grow);
+                    }
+                }
+            }
+        }
+    }
+
+    /* The pings on the map at the playback's time, with the game's marker. */
+    {
+        LvPingShown pings[LV_PING_SHOWN_MAX];
+        char names[LV_PING_SHOWN_MAX][PLAYER_NAME_LEN];
+        int count;
+        lv_clientMutexWaitFor();
+        count = lv_screenGetPings(pings, LV_PING_SHOWN_MAX);
+        for (i = 0; i < count; i++) {
+            names[i][0] = '\0';
+            lv_playersGetPlayerName(pings[i].sender, names[i], sizeof(names[i]));
+        }
+        lv_clientMutexRelease();
+        for (i = 0; i < count; i++) {
+            float mx = (float)(pings[i].worldX >> 8) + 0.5f;
+            float my = (float)(pings[i].worldY >> 8) + 0.5f;
+            float cx, cy, side;
+            if (!lvView3dPoint(view, rx, ry, mx, my, 0.0f, &cx, &cy)) continue;
+            side = lvView3dSquarePx(view, mx, my);
+            if (side < 8.0f) side = 8.0f;
+            lv_drawOverviewPing(cx, cy, side, pings[i].kind, pings[i].sender,
+                                names[i], pings[i].ageMs, lvPingNameFont());
+        }
+        SDL_SetRenderDrawBlendMode(sdlRenderer, SDL_BLENDMODE_BLEND);
+    }
+
+    SDL_SetRenderDrawColor(sdlRenderer, oldR, oldG, oldB, oldA);
+    SDL_SetRenderDrawBlendMode(sdlRenderer, oldBlend);
+    SDL_SetRenderClipRect(sdlRenderer, hadClip ? &oldClip : NULL);
+
+    /* The ring round the place of an event the viewer went to, or the arrow
+       at the scene's edge when the place is out of the picture. */
+    if (s_eventFlash.on) {
+        float mx = (float)s_eventFlash.mapX + 0.5f, my = (float)s_eventFlash.mapY + 0.5f;
+        float cx = 0.0f, cy = 0.0f, side = 0.0f;
+        if (lvView3dPoint(view, rx, ry, mx, my, 0.0f, &cx, &cy)) {
+            side = lvView3dSquarePx(view, mx, my);
+        } else {
+            /* Behind the camera: a point far outside the scene the way the
+               place lies, which draws as the arrow. */
+            float dx = 0.0f, dy = 1.0f;
+            scene3dViewDirection(view, mx, my, &dx, &dy);
+            cx = rx + rw * 0.5f + dx * (rw + rh) * 4.0f;
+            cy = ry + rh * 0.5f + dy * (rw + rh) * 4.0f;
+        }
+        if (side < 12.0f) side = 12.0f;
+        lv_drawEventFlashAt(cx, cy, side, &clip);
+    }
+}
+#endif /* LV_SCENE3D */

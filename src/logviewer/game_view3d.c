@@ -1,0 +1,607 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Game View 3D
+ *Filename:      game_view3d.c
+ *Purpose:
+ *  See game_view3d.h.
+ *
+ *  Like game_view.c, this file is on the game's side of the
+ *  type names the viewer and the game share: it includes
+ *  the game's public headers, which the 3D view reads its
+ *  lists through, and none of the viewer's that pull in
+ *  backend.h. What it needs of the replayed world comes as
+ *  plain bytes in an LvSceneFeed.
+ *********************************************************/
+
+/* A build without the 3D view (LV_SCENE3D unset: the client's embedded copy
+ * of the viewer, and the web viewer, whose source list takes every .c file
+ * here) compiles nothing below: game_view3d.h gives those builds calls that
+ * do nothing. */
+#if defined(LV_SCENE3D)
+
+#include <SDL3/SDL.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "global.h"
+#include "overview_types.h"
+#include "screenbullet.h"
+#include "screenlgm.h"
+#include "screentank.h"
+
+#include "../gui/tiles.h"
+#include "../gui/sdl3/map_colours.h"
+#include "../gui/sdl3/sprite_positions.h"
+#include "../gui/sdl3/tileloader.h"
+#include "../gui/sdl3/scene3d/scene3d_entities.h"
+#include "../gui/sdl3/scene3d/scene3d_view.h"
+#include "../gui/sdl3/scene3d/scene3d_view_parts.h"
+
+#include "game_view3d.h"
+#include "lv_scene_feed.h"
+
+extern SDL_Renderer  *lv_drawGetSDLRenderer(void);
+extern SDL_GPUDevice *lv_drawGetGpuDevice(void);
+extern void lv_clientMutexWaitFor(void);
+extern void lv_clientMutexRelease(void);
+/* blocks.c: the open recording's ground heights, laid out as the view reads
+ * them, or NULL for a flat map. */
+extern const uint8_t *lv_blocksGetHeights(void);
+/* screen.c: the tank the camera follows, or -1. */
+extern int lv_screenScene3dFollowSlot(void);
+
+/* The tile sheet is built this many times the game's 16 pixel tile, so the
+ * ground holds up with the camera close to it. */
+#define VIEW3D_SHEET_SCALE 4
+#define VIEW3D_DEFAULT_SLIDE 0.30f
+
+static Scene3dView *s_view = NULL;
+static bool         s_on = false;
+static bool         s_haveTiles = false;
+static Uint64       s_lastNs = 0;
+
+static LvSceneFeed *s_feed = NULL;
+static OverviewMap *s_map = NULL;
+static bool         s_feedWhole = true;  /* the next feed works out every square */
+static screenTanks  s_tanks;
+static struct screenLgmObj     s_lgmNodes[LV_SCENE_MAX_TANKS];
+static struct screenBulletsObj s_bulletNodes[LV_SCENE_MAX_THINGS];
+
+static int   s_mode = LV_VIEW3D_CAMERA_FOLLOW;
+static float s_slide = VIEW3D_DEFAULT_SLIDE;
+static float s_zoom = 1.0f;
+/* Where the camera looks: the followed tank while there is one, and the
+ * place the viewer left it otherwise. Map squares and radians. */
+static float s_focusX = 128.0f, s_focusY = 128.0f, s_focusHeading = 0.0f;
+static bool  s_haveFocus = false;
+
+/* The land box of the last feed. */
+static bool s_boxHave = false;
+static int  s_box[4];
+
+static SDL_FRect s_rect;
+static bool      s_haveRect = false;
+
+bool lv_view3dAvailable(void) {
+  return lv_drawGetGpuDevice() != NULL;
+}
+
+bool lv_view3dIsOn(void) {
+  return s_on;
+}
+
+void lv_view3dSetOn(bool on) {
+  s_on = on && lv_view3dAvailable();
+  if (!s_on) {
+    s_haveRect = false;
+  }
+  s_lastNs = 0;
+}
+
+void lv_view3dReset(void) {
+  /* The view picks against the heights and ground of its last render. */
+  scene3dViewReset(s_view);
+  s_feedWhole = true;
+  s_haveFocus = false;
+  s_lastNs = 0;
+}
+
+static void dropCapture(void);
+
+void lv_view3dShutdown(void) {
+  dropCapture();
+  scene3dViewDestroy(s_view);
+  s_view = NULL;
+  s_haveTiles = false;
+  s_on = false;
+  s_haveRect = false;
+  free(s_feed);
+  s_feed = NULL;
+  free(s_map);
+  s_map = NULL;
+  s_feedWhole = true;
+  s_haveFocus = false;
+}
+
+struct Scene3dView *lv_view3dView(void) {
+  return s_on ? s_view : NULL;
+}
+
+bool lv_view3dRect(float *x, float *y, float *w, float *h) {
+  if (!s_haveRect) {
+    return false;
+  }
+  if (x != NULL) *x = s_rect.x;
+  if (y != NULL) *y = s_rect.y;
+  if (w != NULL) *w = s_rect.w;
+  if (h != NULL) *h = s_rect.h;
+  return true;
+}
+
+int lv_view3dCameraMode(void) {
+  return s_mode;
+}
+
+void lv_view3dSetCameraMode(int mode) {
+  s_mode = (mode == LV_VIEW3D_CAMERA_FREE) ? LV_VIEW3D_CAMERA_FREE
+                                           : LV_VIEW3D_CAMERA_FOLLOW;
+}
+
+float lv_view3dSlide(void) {
+  return s_slide;
+}
+
+void lv_view3dSetSlide(float slide) {
+  if (!(slide > 0.0f)) slide = 0.0f;
+  if (slide > 1.0f) slide = 1.0f;
+  s_slide = slide;
+}
+
+float lv_view3dZoom(void) {
+  return s_zoom;
+}
+
+void lv_view3dSetZoom(float zoom) {
+  if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
+  if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
+  s_zoom = zoom;
+}
+
+void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
+  float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+  if (s_view == NULL || !s_haveFocus) {
+    return;
+  }
+  s_mode = LV_VIEW3D_CAMERA_FREE;
+  if (!scene3dViewPickPoint(s_view, fromX, fromY, &ax, &ay) ||
+      !scene3dViewPickPoint(s_view, toX, toY, &bx, &by)) {
+    return;
+  }
+  /* A pixel near the horizon is a long way off; one drag step is held to a
+     few squares so the camera cannot be thrown across the map. */
+  float dx = ax - bx, dy = ay - by;
+  float len = sqrtf(dx * dx + dy * dy);
+  float most = 8.0f * (s_zoom > 1.0f ? s_zoom : 1.0f);
+  if (len > most) {
+    dx *= most / len;
+    dy *= most / len;
+  }
+  s_focusX += dx;
+  s_focusY += dy;
+  if (s_focusX < 0.0f) s_focusX = 0.0f;
+  if (s_focusY < 0.0f) s_focusY = 0.0f;
+  if (s_focusX > (float)MAP_ARRAY_SIZE) s_focusX = (float)MAP_ARRAY_SIZE;
+  if (s_focusY > (float)MAP_ARRAY_SIZE) s_focusY = (float)MAP_ARRAY_SIZE;
+}
+
+void lv_view3dLookAt(float mapX, float mapY) {
+  s_mode = LV_VIEW3D_CAMERA_FREE;
+  s_focusX = mapX;
+  s_focusY = mapY;
+  s_haveFocus = true;
+}
+
+void lv_view3dTurn(float radians) {
+  const float turn = 6.2831853f;
+  s_mode = LV_VIEW3D_CAMERA_FREE;
+  s_focusHeading = fmodf(s_focusHeading + radians, turn);
+  if (s_focusHeading < 0.0f) s_focusHeading += turn;
+}
+
+/* A tank's centre in map squares: the listed place is the picture's corner. */
+static void tankCentre(const LvSceneTank *t, float *x, float *y) {
+  *x = (float)t->mx + (float)t->wx / 256.0f + 0.5f;
+  *y = (float)t->my + (float)t->wy / 256.0f + 0.5f;
+}
+
+int lv_view3dTankAt(float px, float py) {
+  float x = 0.0f, y = 0.0f;
+  int best = -1;
+  float bestD = 0.9f * 0.9f;
+  if (s_view == NULL || s_feed == NULL ||
+      !scene3dViewPickPoint(s_view, px, py, &x, &y)) {
+    return -1;
+  }
+  for (int i = 0; i < s_feed->tankCount; i++) {
+    float tx, ty;
+    tankCentre(&s_feed->tanks[i], &tx, &ty);
+    float d = (tx - x) * (tx - x) + (ty - y) * (ty - y);
+    if (d < bestD) {
+      bestD = d;
+      best = s_feed->tanks[i].slot;
+    }
+  }
+  return best;
+}
+
+/* Hands the view the tile sheet the 2D map is drawn from, built larger. */
+static void syncTiles(void) {
+  if (s_haveTiles) {
+    return;
+  }
+  s_haveTiles = true;
+  int scale = VIEW3D_SHEET_SCALE;
+  SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
+  if (sheet == NULL) {
+    scale = 1;
+    sheet = tileLoaderBuildSheet(TILE_SIZE_X);
+  }
+  if (sheet == NULL) {
+    return;
+  }
+  SDL_Surface *rgba = SDL_ConvertSurface(sheet, SDL_PIXELFORMAT_RGBA32);
+  SDL_DestroySurface(sheet);
+  if (rgba == NULL) {
+    return;
+  }
+  uint8_t *pixels = SDL_malloc((size_t)rgba->w * (size_t)rgba->h * 4);
+  if (pixels != NULL) {
+    for (int y = 0; y < rgba->h; y++) {
+      SDL_memcpy(pixels + (size_t)y * (size_t)rgba->w * 4,
+                 (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+                 (size_t)rgba->w * 4);
+    }
+    mapViewInit();
+    scene3dViewSetTileSheet(s_view, pixels, rgba->w, rgba->h, mapViewPosX,
+                            mapViewPosY, scale);
+    SDL_free(pixels);
+  }
+  SDL_DestroySurface(rgba);
+}
+
+/* The feed's squares into the map the view reads, every one of them live. */
+static void feedToMap(void) {
+  bool changed = false;
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      BYTE tile = s_feed->tile[x][y];
+      BYTE flags = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
+                   (s_feed->mine[x][y] ? OVERVIEW_F_MINE : 0);
+      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags) {
+        s_map->tile[x][y] = tile;
+        s_map->flags[x][y] = flags;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    s_map->generation++;
+  }
+  s_map->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+}
+
+/* The feed's lists into the game's own list types, which the view reads as
+ * plain data. */
+static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
+  uint8_t colours[MAX_TANKS][4];
+  bool haveColours = s_feed->teamColours;
+
+  memset(&s_tanks, 0, sizeof s_tanks);
+  memset(colours, 160, sizeof colours);
+  for (int i = 0; i < s_feed->tankCount && i < MAX_TANKS; i++) {
+    const LvSceneTank *t = &s_feed->tanks[i];
+    screenPosTank *p = &s_tanks.pos[s_tanks.numTanksScreen++];
+    p->mx = t->mx;
+    p->my = t->my;
+    p->px = t->px;
+    p->py = t->py;
+    p->wx = t->wx;
+    p->wy = t->wy;
+    p->angle = t->angle;
+    p->frame = t->frame;
+    p->playerNum = t->slot;
+    SDL_strlcpy(p->playerName, t->name, sizeof p->playerName);
+    if (t->slot < MAX_TANKS) {
+      SDL_FColor c = mapColourTeam(t->colour);
+      colours[t->slot][0] = (uint8_t)(c.r * 255.0f + 0.5f);
+      colours[t->slot][1] = (uint8_t)(c.g * 255.0f + 0.5f);
+      colours[t->slot][2] = (uint8_t)(c.b * 255.0f + 0.5f);
+      colours[t->slot][3] = 255;
+    }
+  }
+  scene3dViewSetPlayerColours(s_view, haveColours ? colours : NULL, MAX_TANKS);
+
+  *lgms = NULL;
+  for (int i = s_feed->lgmCount - 1; i >= 0; i--) {
+    const LvSceneThing *t = &s_feed->lgms[i];
+    struct screenLgmObj *n = &s_lgmNodes[i];
+    n->next = *lgms;
+    n->mx = t->mx;
+    n->my = t->my;
+    n->px = t->px;
+    n->py = t->py;
+    n->wx = t->wx;
+    n->wy = t->wy;
+    n->frame = t->frame;
+    *lgms = n;
+  }
+  *bullets = NULL;
+  for (int i = s_feed->bulletCount - 1; i >= 0; i--) {
+    const LvSceneThing *t = &s_feed->bullets[i];
+    struct screenBulletsObj *n = &s_bulletNodes[i];
+    n->next = *bullets;
+    n->mx = t->mx;
+    n->my = t->my;
+    n->px = t->px;
+    n->py = t->py;
+    n->wx = t->wx;
+    n->wy = t->wy;
+    n->frame = t->frame;
+    *bullets = n;
+  }
+}
+
+/* Where the camera looks this frame. */
+static void moveFocus(int followSlot) {
+  if (s_mode == LV_VIEW3D_CAMERA_FOLLOW) {
+    for (int i = 0; i < s_feed->tankCount; i++) {
+      const LvSceneTank *t = &s_feed->tanks[i];
+      if ((int)t->slot == followSlot) {
+        tankCentre(t, &s_focusX, &s_focusY);
+        s_focusHeading = scene3dEntityHeadingFromAngle(t->angle);
+        s_haveFocus = true;
+        return;
+      }
+    }
+  }
+  if (!s_haveFocus) {
+    /* Nothing followed yet and nowhere left: the middle of the land. */
+    if (s_feed->haveLand) {
+      s_focusX = (float)(s_feed->landX0 + s_feed->landX1 + 1) * 0.5f;
+      s_focusY = (float)(s_feed->landY0 + s_feed->landY1 + 1) * 0.5f;
+    } else {
+      s_focusX = s_focusY = (float)MAP_ARRAY_SIZE * 0.5f;
+    }
+    s_focusHeading = 0.0f;
+    s_haveFocus = true;
+  }
+}
+
+/* Draws the scene of the present moment at width x height pixels and returns
+ * the view's picture, or NULL. dt is the time since the last picture; 0
+ * draws everything exactly where the replayed world has it. */
+static SDL_Texture *renderScene(int width, int height, float dt) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  screenLgm lgms = NULL;
+  screenBullets bullets = NULL;
+  Scene3dViewParts parts;
+  int followSlot;
+  bool fed;
+
+  if (!s_on || renderer == NULL || width < 1 || height < 1) {
+    return NULL;
+  }
+  if (s_view == NULL) {
+    s_view = scene3dViewCreate(lv_drawGetGpuDevice(), renderer);
+    s_haveTiles = false;
+    s_lastNs = 0;
+    if (s_view == NULL) {
+      s_on = false;
+      return NULL;
+    }
+    scene3dViewSetFocusFirst(s_view, true);
+    scene3dViewSetLabelSelf(s_view, true);
+  }
+  if (s_feed == NULL) s_feed = calloc(1, sizeof *s_feed);
+  if (s_map == NULL) {
+    s_map = calloc(1, sizeof *s_map);
+    if (s_map != NULL) memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
+  }
+  if (s_feed == NULL || s_map == NULL) {
+    return NULL;
+  }
+  syncTiles();
+
+  lv_clientMutexWaitFor();
+  fed = lv_screenSceneFeed(s_feed, s_feedWhole);
+  if (fed && !s_feedWhole &&
+      (s_feed->haveLand != s_boxHave || s_feed->landX0 != s_box[0] ||
+       s_feed->landY0 != s_box[1] || s_feed->landX1 != s_box[2] ||
+       s_feed->landY1 != s_box[3])) {
+    /* The land has a different outline: another round's map, or a seek
+       across one. The squares outside the new outline still hold the old
+       map, so every square is worked out again. */
+    fed = lv_screenSceneFeed(s_feed, true);
+  }
+  followSlot = lv_screenScene3dFollowSlot();
+  lv_clientMutexRelease();
+  if (fed) {
+    s_boxHave = s_feed->haveLand;
+    s_box[0] = s_feed->landX0;
+    s_box[1] = s_feed->landY0;
+    s_box[2] = s_feed->landX1;
+    s_box[3] = s_feed->landY1;
+  }
+  if (!fed) {
+    return NULL;
+  }
+  s_feedWhole = false;
+  feedToMap();
+  feedToLists(&lgms, &bullets);
+  moveFocus(followSlot);
+
+  scene3dViewSetSlide(s_view, s_slide);
+  scene3dViewSetZoom(s_view, s_zoom);
+  scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_focusHeading);
+  /* The ring goes round the tank the viewer has picked. */
+  scene3dViewSetMarkedPlayer(s_view, followSlot >= 0 ? followSlot
+                                                     : SCENE3D_VIEW_MARK_NONE);
+
+  memset(&parts, 0, sizeof parts);
+  parts.map = s_map;
+  parts.tanks = &s_tanks;
+  parts.lgms = &lgms;
+  parts.bullets = &bullets;
+  parts.heights = lv_blocksGetHeights();
+  return scene3dViewRenderParts(s_view, &parts, width, height, dt);
+}
+
+bool lv_view3dFrame(float x, float y, float w, float h) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  if (!s_on || renderer == NULL || w < 1.0f || h < 1.0f) {
+    return false;
+  }
+  Uint64 now = SDL_GetTicksNS();
+  float dt = (s_lastNs == 0) ? 0.0f : (float)(now - s_lastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  s_lastNs = now;
+
+  SDL_Texture *tex = renderScene((int)w, (int)h, dt);
+  if (tex == NULL) {
+    return false;
+  }
+  SDL_FRect dest = { x, y, (float)(int)w, (float)(int)h };
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+  SDL_RenderTexture(renderer, tex, NULL, &dest);
+  s_rect = dest;
+  s_haveRect = true;
+  return true;
+}
+
+bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  bool saved = false;
+  if (!s_on || !s_haveRect || renderer == NULL || path == NULL) {
+    return false;
+  }
+  if (scale < 1) scale = 1;
+  if (scale > LV_VIEW3D_PICTURE_MAX_SCALE) scale = LV_VIEW3D_PICTURE_MAX_SCALE;
+  /* A size the renderer cannot make a texture of is brought down to the
+     scene's own. */
+  Sint64 most = SDL_GetNumberProperty(SDL_GetRendererProperties(renderer),
+                                      SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER,
+                                      0);
+  int width = (int)s_rect.w * scale, height = (int)s_rect.h * scale;
+  if (most > 0 && (width > most || height > most)) {
+    width = (int)s_rect.w;
+    height = (int)s_rect.h;
+  }
+
+  /* The scene drawn again at the picture's size, with nothing eased, then
+     copied through a texture the renderer can read back. */
+  SDL_Texture *scene = renderScene(width, height, 0.0f);
+  SDL_Texture *copy = scene == NULL ? NULL
+      : SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                          SDL_TEXTUREACCESS_TARGET, width, height);
+  if (copy != NULL) {
+    SDL_Texture *before = SDL_GetRenderTarget(renderer);
+    if (SDL_SetRenderTarget(renderer, copy)) {
+      SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+      SDL_RenderTexture(renderer, scene, NULL, NULL);
+      SDL_Surface *pixels = SDL_RenderReadPixels(renderer, NULL);
+      /* Without the scene's alpha, which is not a picture's. */
+      SDL_Surface *opaque = pixels == NULL ? NULL
+          : SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGB24);
+      if (opaque != NULL) {
+        saved = SDL_SavePNG(opaque, path);
+        SDL_DestroySurface(opaque);
+      }
+      SDL_DestroySurface(pixels);
+    }
+    SDL_SetRenderTarget(renderer, before);
+    SDL_DestroyTexture(copy);
+  }
+  /* The next frame's scene is drawn afresh at the window's size. */
+  s_lastNs = 0;
+  if (saved) {
+    if (outW != NULL) *outW = width;
+    if (outH != NULL) *outH = height;
+  }
+  return saved;
+}
+
+/* The copy of the scene a GIF's frames are read from. */
+static SDL_Texture *s_capture = NULL;
+static int          s_captureW = 0, s_captureH = 0;
+
+static void dropCapture(void) {
+  if (s_capture != NULL) {
+    SDL_DestroyTexture(s_capture);
+  }
+  s_capture = NULL;
+  s_captureW = s_captureH = 0;
+}
+
+bool lv_view3dCaptureSize(int *w, int *h) {
+  if (!s_on || !s_haveRect) {
+    return false;
+  }
+  if (w != NULL) *w = (int)s_rect.w;
+  if (h != NULL) *h = (int)s_rect.h;
+  return true;
+}
+
+SDL_Texture *lv_view3dCaptureFrame(float dt) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  int width = 0, height = 0;
+  if (renderer == NULL || !lv_view3dCaptureSize(&width, &height)) {
+    return NULL;
+  }
+  SDL_Texture *scene = renderScene(width, height, dt);
+  if (scene == NULL) {
+    return NULL;
+  }
+  if (s_capture == NULL || s_captureW != width || s_captureH != height) {
+    dropCapture();
+    s_capture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                  SDL_TEXTUREACCESS_TARGET, width, height);
+    if (s_capture == NULL) {
+      return NULL;
+    }
+    s_captureW = width;
+    s_captureH = height;
+  }
+  SDL_Texture *before = SDL_GetRenderTarget(renderer);
+  if (!SDL_SetRenderTarget(renderer, s_capture)) {
+    return NULL;
+  }
+  SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+  SDL_RenderTexture(renderer, scene, NULL, NULL);
+  SDL_SetRenderTarget(renderer, before);
+  /* The window's own frame carries on from this one. */
+  s_lastNs = SDL_GetTicksNS();
+  return s_capture;
+}
+
+#else
+
+typedef int LvView3dNotBuilt;
+
+#endif /* LV_SCENE3D */

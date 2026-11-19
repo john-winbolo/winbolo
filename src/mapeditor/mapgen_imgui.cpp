@@ -651,6 +651,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
         int savedPills = cfg->pills;
         int savedStarts = cfg->starts;
         int savedSize = cfg->size;
+        int savedHills = cfg->hills;
         int savedX1 = cfg->x1, savedY1 = cfg->y1;
         int savedX2 = cfg->x2, savedY2 = cfg->y2;
 
@@ -675,6 +676,7 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
         }
         cfg->x1 = savedX1; cfg->y1 = savedY1;
         cfg->x2 = savedX2; cfg->y2 = savedY2;
+        cfg->hills = savedHills;
     }
 
     /* The style choices of each type. */
@@ -775,6 +777,20 @@ bool mapGenImguiControls(MapGenConfig *cfg) {
     ImGui::SliderInt(langGetText(STR_TABLET_BASES), &cfg->bases, 0, 16);
     ImGui::SliderInt(langGetText(STR_TABLET_PILLBOXES), &cfg->pills, 0, 16);
     ImGui::SliderInt(langGetText(STR_MAPEDIT_STATS_STARTS), &cfg->starts, 0, 16);
+
+    /* Hills, for every generator type: 0 leaves the ground flat. They are
+     * raised after the terrain is made, so the squares stay the same. */
+    {
+        if (cfg->hills < 0) cfg->hills = 0;
+        if (cfg->hills > MAPGEN_HILLS_MAX) cfg->hills = MAPGEN_HILLS_MAX;
+        ImGui::SliderInt("Hills", &cfg->hills, 0, MAPGEN_HILLS_MAX,
+                         cfg->hills == 0 ? "Flat" : "%d");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", "Raises hills on the land: 0 is flat ground, 5 gives hills "
+                                    "four or five walls high. Hills only change the game when "
+                                    "the hill rules are on.");
+        }
+    }
 
     /* Matched with the pushControlWidth above. */
     ImGui::PopItemWidth();

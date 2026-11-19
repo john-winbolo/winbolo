@@ -4235,6 +4235,13 @@ bool clientSimGetMyTankMapPosF(ClientSim *cs, float *mapX, float *mapY) {
   return true;
 }
 
+bool clientSimGetMyLgmMapPosF(ClientSim *cs, float *mapX, float *mapY) {
+  if (!cs || MY_LGM(cs) == NULL || !lgmIsOut(&MY_LGM(cs))) return false;
+  if (mapX) *mapX = (float)lgmGetWX(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  if (mapY) *mapY = (float)lgmGetWY(&MY_LGM(cs)) / (float)(1 << TANK_SHIFT_MAPSIZE);
+  return true;
+}
+
 bool clientSimGetMyTankSubPos(ClientSim *cs, BYTE *subX, BYTE *subY) {
   WORLD wx = 0, wy = 0;
   if (!clientSimIsMyTankAlive(cs)) return false;
@@ -4433,6 +4440,9 @@ struct OverviewSnapshot {
    * NULL. */
   BYTE          heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
   bool          hasHeights;
+  /* The game's height_step_block when the copy was taken, for a drawer that
+   * marks the steps a tank cannot cross. */
+  int           heightStepBlock;
 
   /* The per-frame lists, already through the live-square filter. The two
    * linked lists are emptied and rebuilt on every fill. */
@@ -4630,6 +4640,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
 
   /* The heights. One compare of 64 KB a fill, and a copy and a scan only on
    * the fill after a map with different heights went in. */
+  s->heightStepBlock = clientSimGetHeightStepBlock(cs);
   {
     const uint8_t *live = clientSimGetMapHeights(cs);
 
@@ -4744,6 +4755,10 @@ const OverviewMap *overviewSnapshotMap(const OverviewSnapshot *s) {
 const uint8_t *overviewSnapshotHeights(const OverviewSnapshot *s) {
   if (s == NULL || !s->haveMap || !s->hasHeights) return NULL;
   return s->heights;
+}
+
+int overviewSnapshotHeightStepBlock(const OverviewSnapshot *s) {
+  return s != NULL ? s->heightStepBlock : 0;
 }
 
 const screenTanks *overviewSnapshotTanks(const OverviewSnapshot *s) {

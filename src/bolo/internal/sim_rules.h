@@ -273,6 +273,9 @@ typedef struct SimRules {
     int32_t height_step_block;   /* a step between two squares of more than
                                     this many units is a wall to tanks and
                                     builders; 0 blocks none */
+    int32_t height_sight;        /* whether ground standing between a player
+                                    and a square hides it, and high ground
+                                    sees over buildings (sight.h) */
 
 } SimRules;
 

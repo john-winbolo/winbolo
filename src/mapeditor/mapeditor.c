@@ -59,6 +59,7 @@
 #include "../gui/tiles.h"
 #include "../gui/lang.h"
 #include "../gui/sdl3/minimap_render.h"
+#include "../gui/sdl3/height_shade.h"
 #include "../gui/sdl3/sprite_positions.h"
 
 /* From tileloader.h */
@@ -76,6 +77,10 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_ATLAS_MAX_SCALE 4
 #define ME_MAX_RECENT_FILES 10
 #define ME_FILL_LIMIT 65536
+/* The Raise and Lower brushes, held still, step the ground again after the
+   first delay and then at the repeat interval. */
+#define ME_HEIGHT_REPEAT_DELAY_MS 350
+#define ME_HEIGHT_REPEAT_MS       100
 
 /* Sub-1x zoom support: stepped zoom table from 0.5x to 16x */
 static const float zoomSteps[] = {
@@ -185,10 +190,12 @@ typedef struct {
     /* Active drawing tool */
     int   activeTool;   /* ME_TOOL_* */
 
-    /* Pencil tool state */
+    /* Pencil tool state (also the Raise and Lower brushes) */
     bool  isPainting;
     int   paintLastX;
     int   paintLastY;
+    /* When the Raise or Lower brush, held still, next steps the ground */
+    Uint64 heightRepeatTime;
 
     /* Shape tool state (line, rect, oval) */
     bool  isDrawing;
@@ -215,6 +222,11 @@ typedef struct {
     bool  hasClipboard;
     int   clipW, clipH;
     BYTE  clipTerrain[ME_CLIP_MAX][ME_CLIP_MAX];
+    /* The ground height of each square in clipTerrain. Only a copy or cut
+       fills it; a clipboard made by the text tool, an image import or a stamp
+       has no heights, and pasting one leaves the heights under it alone. */
+    BYTE  clipHeight[ME_CLIP_MAX][ME_CLIP_MAX];
+    bool  clipHasHeights;
     /* Object arrays in clipboard (full structs with x/y as relative offsets) */
     int      clipNumPills;
     pillbox  clipPills[MAX_PILLS];
@@ -286,6 +298,7 @@ typedef struct {
     int        genPreviewX[ME_FILL_LIMIT];
     int        genPreviewY[ME_FILL_LIMIT];
     BYTE       genPreviewTerrain[ME_FILL_LIMIT];
+    BYTE       genPreviewHeight[ME_FILL_LIMIT];
 
     /* Panel visibility */
     bool showTerrain;
@@ -687,12 +700,47 @@ static bool meIsInMap(int x, int y) {
     return x >= 0 && x <= 255 && y >= 0 && y <= 255;
 }
 
+/* Water that is always at sea level: painting a square to one of these
+ * flattens it, as the map generator keeps its water at height 0. */
+static bool meIsFlatWater(BYTE terrain) {
+    return terrain == DEEP_SEA || terrain == RIVER || terrain == BOAT;
+}
+
+/* Set a single map tile and its ground height if it's in the editable area,
+ * with undo recording. Returns true if modified. */
+static bool meSetTileHeight(MapEditorState *ed, int x, int y, BYTE terrain, BYTE height) {
+    if (!meIsEditable(x, y)) return false;
+    undoRecordTileHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, terrain, height);
+    ed->mp->mapItem[x][y] = terrain;
+    ed->mp->height[x][y] = height;
+    ed->dirty = true;
+    ed->minimapDirty = true;
+    ed->statsDirty = true;
+    return true;
+}
+
 /* Set a single map tile if it's in the editable area, with undo recording.
- * Returns true if modified. */
+ * The square keeps its height, unless the terrain is deep sea, river or
+ * boat, which puts it at 0. Returns true if modified. */
 static bool meSetTile(MapEditorState *ed, int x, int y, BYTE terrain) {
     if (!meIsEditable(x, y)) return false;
-    undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, terrain);
-    ed->mp->mapItem[x][y] = terrain;
+    BYTE height = meIsFlatWater(terrain) ? 0 : ed->mp->height[x][y];
+    return meSetTileHeight(ed, x, y, terrain, height);
+}
+
+/* Move a square's ground height by delta units, held to 0..MAP_HEIGHT_MAX,
+ * with undo recording. Squares outside the editable area and water squares
+ * are left as they are. Returns true if the height changed. */
+static bool meStepHeight(MapEditorState *ed, int x, int y, int delta) {
+    if (!meIsEditable(x, y)) return false;
+    BYTE terrain = ed->mp->mapItem[x][y];
+    if (meIsFlatWater(terrain)) return false;
+    int h = (int)ed->mp->height[x][y] + delta;
+    if (h < 0) h = 0;
+    if (h > MAP_HEIGHT_MAX) h = MAP_HEIGHT_MAX;
+    if (h == (int)ed->mp->height[x][y]) return false;
+    undoRecordHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, (BYTE)h);
+    ed->mp->height[x][y] = (BYTE)h;
     ed->dirty = true;
     ed->minimapDirty = true;
     ed->statsDirty = true;
@@ -719,11 +767,28 @@ static void meBresenhamLine(int x0, int y0, int x1, int y1,
     }
 }
 
+/* What the brush does to one square: the Raise and Lower brushes move its
+ * height a unit, the pencil paints it with the active terrain. */
+static void meBrushApply(MapEditorState *ed, int x, int y) {
+    if (ed->activeTool == ME_TOOL_RAISE) {
+        meStepHeight(ed, x, y, 1);
+    } else if (ed->activeTool == ME_TOOL_LOWER) {
+        meStepHeight(ed, x, y, -1);
+    } else {
+        meSetTile(ed, x, y, meEffectiveTerrainAt(ed, x, y));
+    }
+}
+
+/* True for the tools that paint with the brush as the mouse is dragged. */
+static bool meIsBrushTool(int tool) {
+    return tool == ME_TOOL_PENCIL || tool == ME_TOOL_RAISE || tool == ME_TOOL_LOWER;
+}
+
 /* Paint a brush-sized stamp centered on (cx, cy). */
 static void meBrushStamp(MapEditorState *ed, int cx, int cy) {
     int size = ME_BRUSH_SIZES[ed->brushSize];
     if (size == 1) {
-        meSetTile(ed, cx, cy, meEffectiveTerrainAt(ed, cx, cy));
+        meBrushApply(ed, cx, cy);
         return;
     }
     int r = size / 2;
@@ -738,7 +803,7 @@ static void meBrushStamp(MapEditorState *ed, int cx, int cy) {
                     if (dx * dx + dy * dy > r * r) continue;
                 }
             }
-            meSetTile(ed, cx + dx, cy + dy, meEffectiveTerrainAt(ed, cx + dx, cy + dy));
+            meBrushApply(ed, cx + dx, cy + dy);
         }
     }
 }
@@ -761,9 +826,17 @@ static void meBrushPaintCallback(int x, int y, void *ud) {
             }
             if (ed->brushSeen[ty * 256 + tx]) continue;
             ed->brushSeen[ty * 256 + tx] = true;
-            meSetTile(ed, tx, ty, meEffectiveTerrainAt(ed, tx, ty));
+            meBrushApply(ed, tx, ty);
         }
     }
+}
+
+/* Callback for a Raise or Lower drag: the brush at each point of the line
+ * except the square it last stepped, which took its unit then. */
+static void meHeightDragCallback(int x, int y, void *ud) {
+    MapEditorState *ed = (MapEditorState *)ud;
+    if (x == ed->paintLastX && y == ed->paintLastY) return;
+    meBrushPaintCallback(x, y, ud);
 }
 
 /* Callback: add tile to preview buffer */
@@ -1421,6 +1494,7 @@ static void meBuildGenPreview(MapEditorState *ed, int x0, int y0, int x1, int y1
             ed->genPreviewX[count] = x;
             ed->genPreviewY[count] = y;
             ed->genPreviewTerrain[count] = tmpMap->mapItem[x][y];
+            ed->genPreviewHeight[count] = tmpMap->height[x][y];
             count++;
         }
     }
@@ -1664,20 +1738,23 @@ static void meCopySelection(MapEditorState *ed) {
     ed->clipW = w;
     ed->clipH = h;
 
-    /* Copy terrain — mask-aware for wand selections */
+    /* Copy terrain and heights — mask-aware for wand selections */
     for (int cx = 0; cx < w; cx++) {
         for (int cy = 0; cy < h; cy++) {
             int mx = x0 + cx;
             int my = y0 + cy;
+            ed->clipHeight[cx][cy] = 0;
             if (ed->hasSelMask && !ed->selMask[mx][my]) {
                 ed->clipTerrain[cx][cy] = ME_TRANSPARENT;
             } else if (meIsInMap(mx, my)) {
                 ed->clipTerrain[cx][cy] = ed->mp->mapItem[mx][my];
+                ed->clipHeight[cx][cy] = ed->mp->height[mx][my];
             } else {
                 ed->clipTerrain[cx][cy] = DEEP_SEA;
             }
         }
     }
+    ed->clipHasHeights = true;
 
     /* Copy objects within selection (full structs, x/y as relative offsets) */
     ed->clipNumPills = 0;
@@ -1787,14 +1864,19 @@ static void meCommitPaste(MapEditorState *ed, int originX, int originY) {
 
     undoBeginCommand(&ed->undoStack);
 
-    /* Paste terrain (skip ME_TRANSPARENT cells, e.g. from text tool or wand) */
+    /* Paste terrain, and heights when the clipboard has them (skip
+       ME_TRANSPARENT cells, e.g. from text tool or wand) */
     for (int cx = 0; cx < ed->clipW; cx++) {
         for (int cy = 0; cy < ed->clipH; cy++) {
             BYTE t = ed->clipTerrain[cx][cy];
             if (t == ME_TRANSPARENT) continue;
             int mx = originX + cx;
             int my = originY + cy;
-            meSetTile(ed, mx, my, t);
+            if (ed->clipHasHeights) {
+                meSetTileHeight(ed, mx, my, t, ed->clipHeight[cx][cy]);
+            } else {
+                meSetTile(ed, mx, my, t);
+            }
         }
     }
 
@@ -2099,90 +2181,6 @@ static int meCountInvalidObjects(MapEditorState *ed, int x1, int y1, int x2, int
     return count;
 }
 
-/* Record undo for all tiles in the region that will change due to mirror H. */
-static void meUndoRecordMirrorH(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    for (int y = y1; y <= y2; y++) {
-        for (int i = 0; i <= (x2 - x1) / 2; i++) {
-            int lx = x1 + i, rx = x2 - i;
-            if (lx >= rx) break;
-            BYTE lT = ed->mp->mapItem[lx][y];
-            BYTE rT = ed->mp->mapItem[rx][y];
-            if (lT != rT) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)lx, (BYTE)y, rT);
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)rx, (BYTE)y, lT);
-            }
-        }
-    }
-}
-
-/* Record undo for all tiles in the region that will change due to mirror V. */
-static void meUndoRecordMirrorV(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    for (int x = x1; x <= x2; x++) {
-        for (int j = 0; j <= (y2 - y1) / 2; j++) {
-            int ty = y1 + j, by = y2 - j;
-            if (ty >= by) break;
-            BYTE tT = ed->mp->mapItem[x][ty];
-            BYTE bT = ed->mp->mapItem[x][by];
-            if (tT != bT) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)ty, bT);
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)by, tT);
-            }
-        }
-    }
-}
-
-/* Record undo for all tiles in the region that will change due to rotate 90. */
-static void meUndoRecordRotate90(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    int w = x2 - x1 + 1;
-    int h = y2 - y1 + 1;
-    int clearN = w > h ? w : h;
-
-    /* Build a temporary buffer with the post-rotation state for the affected area.
-       The union of old (w×h) and new (h×w) regions is clearN×clearN. */
-    BYTE *post = (BYTE *)malloc((size_t)clearN * (size_t)clearN);
-    if (!post) return;
-
-    /* Initialize to DEEP_SEA (cleared area) */
-    memset(post, DEEP_SEA, (size_t)clearN * (size_t)clearN);
-
-    /* Compute rotated values: src(sx,sy) -> dest(sy, w-1-sx) */
-    for (int sx = 0; sx < w; sx++)
-        for (int sy = 0; sy < h; sy++)
-            post[sy * clearN + (w - 1 - sx)] = ed->mp->mapItem[x1 + sx][y1 + sy];
-
-    /* Record each tile in the union that changes */
-    for (int dx = 0; dx < clearN && (x1 + dx) <= 255; dx++) {
-        for (int dy = 0; dy < clearN && (y1 + dy) <= 255; dy++) {
-            BYTE cur = ed->mp->mapItem[x1 + dx][y1 + dy];
-            BYTE newVal = post[dx * clearN + dy];
-            if (cur != newVal) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)(x1 + dx), (BYTE)(y1 + dy), newVal);
-            }
-        }
-    }
-
-    free(post);
-}
-
-/* Record undo for all tiles in the region that will change due to rotate 180. */
-static void meUndoRecordRotate180(MapEditorState *ed, int x1, int y1, int x2, int y2) {
-    int w = x2 - x1 + 1;
-    int h = y2 - y1 + 1;
-    int total = w * h;
-    for (int idx = 0; idx < total / 2; idx++) {
-        int ix = idx % w;
-        int iy = idx / w;
-        int ax = x1 + ix, ay = y1 + iy;
-        int bx = x2 - ix, by = y2 - iy;
-        BYTE aT = ed->mp->mapItem[ax][ay];
-        BYTE bT = ed->mp->mapItem[bx][by];
-        if (aT != bT) {
-            undoRecordTile(&ed->undoStack, ed->mp, (BYTE)ax, (BYTE)ay, bT);
-            undoRecordTile(&ed->undoStack, ed->mp, (BYTE)bx, (BYTE)by, aT);
-        }
-    }
-}
-
 /* Record undo for all objects in the region for a given symmetry operation.
  * opType: 0=mirrorH, 1=mirrorV, 2=rotate90, 3=rotate180 */
 static void meUndoRecordSymObjects(MapEditorState *ed, int x1, int y1, int x2, int y2, int opType) {
@@ -2243,10 +2241,12 @@ static void meEditorMirrorH(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordMirrorH(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 0);
     symmetryMirrorH(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
@@ -2259,10 +2259,12 @@ static void meEditorMirrorV(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordMirrorV(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 1);
     symmetryMirrorV(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
@@ -2278,8 +2280,12 @@ static void meEditorRotate90(MapEditorState *ed) {
     int w = x2 - x1 + 1;
     int h = y2 - y1 + 1;
 
+    /* The rotation rewrites the square that holds both the old and the
+       rotated rectangle. */
+    int side = w > h ? w : h;
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordRotate90(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x1 + side - 1, y1 + side - 1);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 2);
     if (symmetryRotate90(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2)) {
         /* Update selection bounds to the new rotated dimensions */
@@ -2288,6 +2294,7 @@ static void meEditorRotate90(MapEditorState *ed) {
             ed->selY2 = ed->selY1 + w - 1;
         }
     }
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
@@ -2300,10 +2307,12 @@ static void meEditorRotate180(MapEditorState *ed) {
     int x1, y1, x2, y2;
     meSymmetryRegion(ed, &x1, &y1, &x2, &y2);
 
+    UndoRegion region;
     undoBeginCommand(&ed->undoStack);
-    meUndoRecordRotate180(ed, x1, y1, x2, y2);
+    undoRegionSave(&region, ed->mp, x1, y1, x2, y2);
     meUndoRecordSymObjects(ed, x1, y1, x2, y2, 3);
     symmetryRotate180(ed->mp, ed->bs, ed->pb, ed->ss, x1, y1, x2, y2);
+    undoRegionRecord(&ed->undoStack, ed->mp, &region);
     undoEndCommand(&ed->undoStack);
 
     ed->dirty = true;
@@ -2784,6 +2793,29 @@ static void meRenderTiles(MapEditorState *ed, int screenW, int screenH) {
             }
         }
     }
+}
+
+/* Shade the ground heights over the tiles: slopes, contours and cliffs.
+ * Draws nothing on a flat map. */
+static void meRenderHeights(MapEditorState *ed, int screenW, int screenH) {
+    int zf = ed->zoomFactor;
+    int tileSize = TILE_SIZE_X;
+    int scaledTile = tileSize * zf;
+
+    int centerPX = ((int)ed->viewCenterX * tileSize) >> 8;
+    int centerPY = ((int)ed->viewCenterY * tileSize) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+
+    int left = camPX / tileSize - 1;
+    int top = camPY / tileSize - 1;
+    int right = left + screenW / scaledTile + 3;
+    int bottom = top + screenH / scaledTile + 3;
+
+    HeightShade hs = { &ed->mp->height[0][0], 0, NULL, 0 };
+    heightShadeDraw(ed->renderer, &hs, left, top, right, bottom,
+                    (float)(-camPX * zf), (float)(-camPY * zf),
+                    (float)scaledTile, (float)scaledTile);
 }
 
 /* Render grid lines between tiles. */
@@ -3594,15 +3626,21 @@ static void meCenterMapContents(MapEditorState *ed) {
         return;
     }
 
-    /* Build shifted tile map in a temp buffer */
+    /* Build shifted tile map and heights in temp buffers */
     BYTE (*temp)[MAP_ARRAY_SIZE] = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
-    if (!temp) {
+    BYTE (*tempHeight)[MAP_ARRAY_SIZE] = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    if (!temp || !tempHeight) {
+        free(temp);
+        free(tempHeight);
         meSetStatus(ed, "Center failed — out of memory");
         return;
     }
-    for (int x = 0; x < MAP_ARRAY_SIZE; x++)
-        for (int y = 0; y < MAP_ARRAY_SIZE; y++)
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
             temp[x][y] = DEEP_SEA;
+            tempHeight[x][y] = 0;
+        }
+    }
 
     /* Preserve mine border */
     for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
@@ -3610,16 +3648,18 @@ static void meCenterMapContents(MapEditorState *ed) {
             if (x <= MAP_MINE_EDGE_LEFT || x >= MAP_MINE_EDGE_RIGHT ||
                 y <= MAP_MINE_EDGE_TOP  || y >= MAP_MINE_EDGE_BOTTOM) {
                 temp[x][y] = ed->mp->mapItem[x][y];
+                tempHeight[x][y] = ed->mp->height[x][y];
             }
         }
     }
 
-    /* Copy shifted content */
+    /* Copy shifted content, the heights with the terrain */
     for (int x = MAP_MINE_EDGE_LEFT + 1; x < MAP_MINE_EDGE_RIGHT; x++) {
         for (int y = MAP_MINE_EDGE_TOP + 1; y < MAP_MINE_EDGE_BOTTOM; y++) {
             BYTE t = ed->mp->mapItem[x][y];
             if (t != DEEP_SEA) {
                 temp[x + dx][y + dy] = t;
+                tempHeight[x + dx][y + dy] = ed->mp->height[x][y];
             }
         }
     }
@@ -3628,15 +3668,19 @@ static void meCenterMapContents(MapEditorState *ed) {
     undoBeginCommand(&ed->undoStack);
     for (int x = MAP_MINE_EDGE_LEFT + 1; x < MAP_MINE_EDGE_RIGHT; x++) {
         for (int y = MAP_MINE_EDGE_TOP + 1; y < MAP_MINE_EDGE_BOTTOM; y++) {
-            if (temp[x][y] != ed->mp->mapItem[x][y]) {
-                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, temp[x][y]);
+            if (temp[x][y] != ed->mp->mapItem[x][y] ||
+                tempHeight[x][y] != ed->mp->height[x][y]) {
+                undoRecordTileHeight(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y,
+                                     temp[x][y], tempHeight[x][y]);
             }
         }
     }
 
     /* Apply the new tile data */
     memcpy(ed->mp->mapItem, temp, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    memcpy(ed->mp->height, tempHeight, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
     free(temp);
+    free(tempHeight);
 
     /* Record old object states, shift, then record new states */
     for (int i = 0; i < ed->pb->numPills; i++) {
@@ -4418,6 +4462,18 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                             ed->paintLastX = mx;
                             ed->paintLastY = my;
                         }
+                        /* Raise and Lower: a unit each time the brush reaches
+                           a new square, none for a move within one */
+                        if (ed->isPainting &&
+                            (ed->activeTool == ME_TOOL_RAISE || ed->activeTool == ME_TOOL_LOWER) &&
+                            (mx != ed->paintLastX || my != ed->paintLastY)) {
+                            memset(ed->brushSeen, 0, 256 * 256 * sizeof(bool));
+                            meBresenhamLine(ed->paintLastX, ed->paintLastY, mx, my,
+                                            meHeightDragCallback, ed);
+                            ed->paintLastX = mx;
+                            ed->paintLastY = my;
+                            ed->heightRepeatTime = SDL_GetTicks() + ME_HEIGHT_REPEAT_DELAY_MS;
+                        }
                         /* Shape tools: update preview */
                         if (ed->isDrawing) {
                             ed->drawCurX = mx;
@@ -4625,11 +4681,14 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
                     switch (ed->activeTool) {
                     case ME_TOOL_PENCIL:
+                    case ME_TOOL_RAISE:
+                    case ME_TOOL_LOWER:
                         undoBeginCommand(&ed->undoStack);
                         meBrushStamp(ed, mx, my);
                         ed->isPainting = true;
                         ed->paintLastX = mx;
                         ed->paintLastY = my;
+                        ed->heightRepeatTime = SDL_GetTicks() + ME_HEIGHT_REPEAT_DELAY_MS;
                         break;
                     case ME_TOOL_LINE:
                     case ME_TOOL_RECT:
@@ -4775,9 +4834,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                                 /* Commit generate preview with per-tile terrain */
                                 undoBeginCommand(&ed->undoStack);
                                 for (int i = 0; i < ed->genPreviewCount; i++) {
-                                    meSetTile(ed, ed->genPreviewX[i],
-                                              ed->genPreviewY[i],
-                                              ed->genPreviewTerrain[i]);
+                                    meSetTileHeight(ed, ed->genPreviewX[i],
+                                                    ed->genPreviewY[i],
+                                                    ed->genPreviewTerrain[i],
+                                                    ed->genPreviewHeight[i]);
                                 }
                                 undoEndCommand(&ed->undoStack);
                             }
@@ -4886,6 +4946,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
+        /* Raise or Lower held still: another unit at each repeat */
+        if (ed->isPainting &&
+            (ed->activeTool == ME_TOOL_RAISE || ed->activeTool == ME_TOOL_LOWER)) {
+            Uint64 now = SDL_GetTicks();
+            if (now >= ed->heightRepeatTime) {
+                meBrushStamp(ed, ed->paintLastX, ed->paintLastY);
+                ed->heightRepeatTime = now + ME_HEIGHT_REPEAT_MS;
+            }
+        }
+
         /* Rebuild minimap if dirty */
         if (ed->minimapDirty && ed->minimapTex) {
             mapEditorRebuildMinimap(ed);
@@ -4937,6 +5007,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
         meRenderTiles(ed, renderW, renderH);
+        meRenderHeights(ed, renderW, renderH);
         if (ed->showGrid) meRenderGrid(ed, renderW, renderH);
         meRenderStarts(ed, renderW, renderH);
         meRenderPillRanges(ed, renderW, renderH);
@@ -4956,8 +5027,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         meRenderObjSelection(ed, renderW, renderH);
         meRenderObjPreview(ed, renderW, renderH, hoverMX, hoverMY);
 
-        /* Brush cursor preview for pencil tool */
-        if (ed->activeTool == ME_TOOL_PENCIL && ed->brushSize > 0 &&
+        /* Brush cursor preview for the pencil, Raise and Lower */
+        if (meIsBrushTool(ed->activeTool) && ed->brushSize > 0 &&
             hoverMX >= 0 && hoverMY >= 0 && !mapEditorImguiWantMouse()) {
             int zf = ed->zoomFactor;
             int tileSize = TILE_SIZE_X;
@@ -5390,18 +5461,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
                 undoBeginCommand(&ed->undoStack);
 
-                /* Snapshot old terrain for undo */
+                /* Snapshot old terrain and heights for undo */
                 int gx1 = ed->genConfig.x1, gy1 = ed->genConfig.y1;
                 int gx2 = ed->genConfig.x2, gy2 = ed->genConfig.y2;
-                int gw = gx2 - gx1 + 1, gh = gy2 - gy1 + 1;
-                BYTE *oldTerrain = (BYTE *)malloc((size_t)gw * (size_t)gh);
-                if (oldTerrain) {
-                    for (int x = gx1; x <= gx2; x++) {
-                        for (int y = gy1; y <= gy2; y++) {
-                            oldTerrain[(x - gx1) * gh + (y - gy1)] = ed->mp->mapItem[x][y];
-                        }
-                    }
-                }
+                UndoRegion genRegion;
+                undoRegionSave(&genRegion, ed->mp, gx1, gy1, gx2, gy2);
 
                 /* Record undo for objects that will be removed */
                 for (int i = ed->bs->numBases - 1; i >= 0; i--) {
@@ -5426,23 +5490,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 /* Run the generator */
                 mapGenRun(ed->mp, ed->bs, ed->pb, ed->ss, &ed->genConfig);
 
-                /* Record tile changes with correct new terrain for redo */
-                if (oldTerrain) {
-                    for (int x = gx1; x <= gx2; x++) {
-                        for (int y = gy1; y <= gy2; y++) {
-                            BYTE oldT = oldTerrain[(x - gx1) * gh + (y - gy1)];
-                            BYTE newT = ed->mp->mapItem[x][y];
-                            if (oldT != newT) {
-                                /* Temporarily restore old value so undoRecordTile
-                                 * captures it, then put the new value back. */
-                                ed->mp->mapItem[x][y] = oldT;
-                                undoRecordTile(&ed->undoStack, ed->mp, (BYTE)x, (BYTE)y, newT);
-                                ed->mp->mapItem[x][y] = newT;
-                            }
-                        }
-                    }
-                    free(oldTerrain);
-                }
+                /* Record tile and height changes with the new values for redo */
+                undoRegionRecord(&ed->undoStack, ed->mp, &genRegion);
 
                 /* Record undo for newly-added objects */
                 for (int i = 0; i < (int)ed->bs->numBases; i++) {
@@ -5525,6 +5574,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     ed->clipNumBases = 0;
                     ed->clipNumStarts = 0;
                     ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
                     ed->isPasting = true;
                 }
             }
@@ -5565,6 +5615,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 ed->clipNumBases = 0;
                 ed->clipNumStarts = 0;
                 ed->hasClipboard = true;
+                ed->clipHasHeights = false;
                 ed->isPasting = true;
                 imageImportFree(&ed->imageImportCfg);
             }
@@ -5697,6 +5748,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                               ed->clipBases, &ed->clipNumBases,
                               ed->clipStarts, &ed->clipNumStarts)) {
                     ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
                     ed->isPasting = true;
                     meSetStatus(ed, "Loaded stamp: %s", ed->stampLib.entries[stampIdx].name);
                 }

@@ -23,6 +23,8 @@
  *********************************************************/
 
 #include "scene3d_view.h"
+#include "scene3d_view_parts.h"
+#include "scene3d_view_input.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -31,7 +33,6 @@
 
 #include <SDL3/SDL.h>
 
-#include "client_sim.h"
 #include "overview_types.h"
 
 #include "scene3d_camera.h"
@@ -44,7 +45,7 @@
 
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
-#define VIEW_MAX_MODELS      160
+#define VIEW_MAX_MODELS      256
 #define VIEW_MAX_LABELS      96
 #define VIEW_MAX_BLIPS       32
 /* Chunks whose centre is further than this from the point the camera looks
@@ -55,6 +56,9 @@
 /* How far above the ground a name is anchored, and a pill or base number. */
 #define VIEW_NAME_HEIGHT     0.95f
 #define VIEW_NUMBER_HEIGHT   0.80f
+/* How far up the picture, in squares of ground, a tank's name is moved when
+ * the camera looks straight down. */
+#define VIEW_NAME_TOP_RAISE  0.85f
 /* Numbers further than this from the focus are left out. */
 #define VIEW_NUMBER_RANGE    24.0f
 /* The gunsight's sprite is 17 game pixels wide and placed by its corner. */
@@ -65,6 +69,25 @@
  * ground to reach it. */
 #define VIEW_EYE_CLEARANCE      0.6f
 #define VIEW_EYE_LIFT_MAX_PITCH 1.2f
+
+/* Where a moving thing was drawn last frame, so this frame can draw it part
+ * of the way to where the sim now has it. */
+typedef struct ViewTrack {
+  uint8_t kind;
+  uint8_t playerNum;
+  bool    taken;
+  float   pos[3];
+  float   heading;
+  float   pitch, roll;
+} ViewTrack;
+
+/* How quickly a drawn thing closes on its place in the sim, per second (the
+ * gap shrinks by 1 - exp(-rate * dt) a frame), and the jump past which it is
+ * put straight there: a respawn, or a seek in a recording. */
+#define VIEW_TRACK_RATE       28.0f
+#define VIEW_TRACK_SHELL_RATE 55.0f
+#define VIEW_TRACK_TURN_RATE  16.0f
+#define VIEW_TRACK_CUT        1.5f
 
 typedef struct ViewModel {
   uint8_t         kind;
@@ -106,29 +129,51 @@ struct Scene3dView {
   float         lastX, lastZ, lastHeading;
   bool          haveLast;
 
+  /* The eye's distance from what it looks at, as a multiple of the rig's
+   * own. 1 leaves the rig as it is. */
+  float zoom;
+  /* Whether a focus the host set comes before the snapshot's own tank. */
+  bool  focusFirst;
+  /* Colours a host gave for the players' tanks, in place of the self, ally
+   * and enemy ones. */
+  uint8_t playerRgba[MAX_TANKS][4];
+  bool    havePlayerRgba;
+  bool    labelSelf;
+  int     markPlayer;  /* SCENE3D_VIEW_MARK_* or a player number */
+  /* The ground wears the classic tiles in place of the painted style. */
+  bool    groundTiles;
+  Scene3dGpuMesh *selfMesh;
+
   int hoverX, hoverY;
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
   const uint8_t *lastHeights;
+  /* What stands on each square of the ground last synced, for picking: this
+   * view's own, so two views in one process do not pick against each
+   * other's walls. */
+  uint8_t  tops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool     haveTops;
   uint32_t       heightsSum;
   bool           hadHeights;
 
   Scene3dPlacement placements[VIEW_MAX_PLACEMENTS];
+  ViewTrack        tracks[VIEW_MAX_PLACEMENTS];
+  int              trackCount;
+  bool             smoothMotion;
   Scene3dViewLabel labels[VIEW_MAX_LABELS];
   int              labelCount;
+  Scene3dViewTank  tanks[MAX_TANKS];
+  int              tankCount;
   Scene3dViewBlip  blips[VIEW_MAX_BLIPS];
   int              blipCount;
+  Scene3dViewRadarCell radarCells[SCENE3D_VIEW_RADAR_CELLS];
+  int                  radarCellCount;
+  float                radarTurn;
 
   float statMs;
   int   statChunks;
   int   statModels;
 };
-
-/* The ground heights the scene is built, placed and picked against: 256x256
- * bytes, or NULL for a flat map. */
-static const uint8_t *viewHeights(const OverviewSnapshot *snap) {
-  return overviewSnapshotHeights(snap);
-}
 
 /* ---- markers ---- */
 
@@ -174,6 +219,29 @@ static Scene3dGpuMesh *buildGunsightMesh(Scene3dGpu *gpu) {
   return out;
 }
 
+/* A ring lying on y = 0 round the origin, wider than a tank: it marks the
+ * player's own tank, whose dark hull is hard to find on a road from above. */
+static Scene3dGpuMesh *buildSelfMesh(Scene3dGpu *gpu) {
+  static const uint8_t colour[4] = {255, 236, 120, 200};
+  const int steps = 24;
+  const float inner = 0.58f, outer = 0.68f;
+  Scene3dMesh m;
+  Scene3dGpuMesh *out;
+  scene3dMeshInit(&m);
+  for (int i = 0; i < steps; i++) {
+    float a0 = 6.2831853f * (float)i / (float)steps;
+    float a1 = 6.2831853f * (float)(i + 1) / (float)steps;
+    const float p0[3] = {cosf(a0) * inner, 0.0f, sinf(a0) * inner};
+    const float p1[3] = {cosf(a0) * outer, 0.0f, sinf(a0) * outer};
+    const float p2[3] = {cosf(a1) * outer, 0.0f, sinf(a1) * outer};
+    const float p3[3] = {cosf(a1) * inner, 0.0f, sinf(a1) * inner};
+    scene3dMeshAddQuad(&m, p0, p1, p2, p3, NULL, colour);
+  }
+  out = scene3dGpuMeshCreate(gpu, &m);
+  scene3dMeshFree(&m);
+  return out;
+}
+
 /* ---- create and destroy ---- */
 
 static void viewDropTarget(Scene3dView *v) {
@@ -211,6 +279,9 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->device = device;
   v->renderer = renderer;
   v->hoverX = v->hoverY = -1;
+  v->zoom = 1.0f;
+  v->markPlayer = SCENE3D_VIEW_MARK_SELF;
+  v->smoothMotion = true;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
   if (v->seen == NULL || v->gpu == NULL) {
@@ -220,8 +291,12 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   scene3dGroundSeenReset(v->seen);
   scene3dMeshInit(&v->scratch);
   scene3dCameraInit(&v->camera);
+  /* A tank's lean comes in its model matrix, so one model serves every
+   * slope. */
+  scene3dEntitiesLeanInMatrix(true);
   v->hoverMesh = buildHoverMesh(v->gpu);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
+  v->selfMesh = buildSelfMesh(v->gpu);
   return v;
 }
 
@@ -241,6 +316,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     }
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
+    if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
     if (v->atlasTex != NULL) scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
     scene3dGpuDestroy(v->gpu);
   }
@@ -255,8 +331,8 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
   if (v == NULL || rgba == NULL || width <= 0 || height <= 0 || scale < 1) {
     return false;
   }
-  Scene3dGpuTexture *tex =
-      scene3dGpuTextureCreate(v->gpu, rgba, width, height, false);
+  Scene3dGpuTexture *tex = scene3dGpuTextureCreateAtlas(
+      v->gpu, rgba, width, height, 16 * scale);
   if (tex == NULL) {
     return false;
   }
@@ -292,8 +368,11 @@ void scene3dViewReset(Scene3dView *v) {
   }
   viewDropChunks(v);
   v->lastHeights = NULL;
+  v->haveTops = false;
+  scene3dEntitiesReset();
   v->camera.placed = false;
   v->haveLast = false;
+  v->trackCount = 0;
 }
 
 void scene3dViewSetSlide(Scene3dView *v, float slide) {
@@ -436,6 +515,12 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      v->tops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(om->tile[x][y]);
+    }
+  }
+  v->haveTops = true;
   v->syncedGeneration = om->generation;
   v->synced = true;
   v->framesSinceSync = 0;
@@ -448,9 +533,12 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   if (v->dirty[index]) {
     scene3dMeshClear(&v->scratch);
-    if (scene3dGroundBuildChunk(&v->scratch, om,
-                                v->haveAtlas ? &v->atlas : NULL, heights, cx,
-                                cy)) {
+    if (scene3dGroundBuildChunkStyled(&v->scratch, om,
+                                      v->haveAtlas ? &v->atlas : NULL, heights,
+                                      cx, cy,
+                                      v->groundTiles
+                                          ? SCENE3D_GROUND_STYLE_TILES
+                                          : SCENE3D_GROUND_STYLE_PAINTED)) {
       if (v->chunk[index] == NULL) {
         v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
       } else {
@@ -484,18 +572,49 @@ static void viewLiftEye(Scene3dCamera *cam, const uint8_t *heights) {
   }
 }
 
-static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
-                           const OverviewMap *om, const uint8_t *heights,
+/* Moves the eye along its line of sight to the view's zoom, and works the
+ * matrices out again from there. The near and far planes move with it so the
+ * ground stays inside them. */
+static void viewZoomEye(Scene3dCamera *cam, float zoom) {
+  if (zoom > 0.999f && zoom < 1.001f) {
+    return;
+  }
+  for (int c = 0; c < 3; c++) {
+    cam->eye[c] = cam->target[c] + (cam->eye[c] - cam->target[c]) * zoom;
+  }
+  cam->distance *= zoom;
+  if (zoom > 1.0f) {
+    cam->farZ *= zoom;
+    cam->nearZ *= zoom;
+  }
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  /* The rig's own up: square to its line of sight at every pitch, straight
+   * down included. */
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                            const Scene3dPlacement *self, float dt) {
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
   float x, z, heading;
-  float cx = 0.0f, cy = 0.0f;
 
   heading = v->haveLast ? v->lastHeading : 0.0f;
-  if (overviewSnapshotInItemView(snap)) {
-    int ix = 0, iy = 0;
-    overviewSnapshotItemViewSquare(snap, &ix, &iy);
-    x = (float)ix + 0.5f;
-    z = (float)iy + 0.5f;
+  if (v->focusFirst && v->haveFocus) {
+    x = v->focusX;
+    z = v->focusZ;
+    heading = v->focusHeading;
+  } else if (in->inItemView) {
+    x = (float)in->itemViewX + 0.5f;
+    z = (float)in->itemViewY + 0.5f;
   } else if (self != NULL) {
     x = self->pos[0];
     z = self->pos[2];
@@ -507,9 +626,9 @@ static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
   } else if (v->haveLast) {
     x = v->lastX;
     z = v->lastZ;
-  } else if (overviewSnapshotWindowCentre(snap, &cx, &cy)) {
-    x = cx;
-    z = cy;
+  } else if (in->haveWindowCentre) {
+    x = in->windowCentreX;
+    z = in->windowCentreY;
   } else if (om != NULL && om->haveLastTank) {
     x = (float)om->lastTankMX + 0.5f;
     z = (float)om->lastTankMY + 0.5f;
@@ -522,7 +641,94 @@ static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
   v->haveLast = true;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAt(heights, x, z), z,
                       heading, dt);
+  viewZoomEye(&v->camera, v->zoom);
   viewLiftEye(&v->camera, heights);
+}
+
+/* ---- motion between sim ticks ---- */
+
+static bool viewKindIsTank(uint8_t kind) {
+  return kind == SCENE3D_MODEL_TANK || kind == SCENE3D_MODEL_TANK_BOAT;
+}
+
+static bool viewKindMoves(uint8_t kind) {
+  return viewKindIsTank(kind) || kind == SCENE3D_MODEL_BUILDER ||
+         kind == SCENE3D_MODEL_BUILDER_CHUTE || kind == SCENE3D_MODEL_SHELL;
+}
+
+/* The track a placement carries on from: a tank's by its player, anything
+ * else's the nearest of its kind that nothing has claimed yet. */
+static ViewTrack *viewFindTrack(Scene3dView *v, const Scene3dPlacement *p) {
+  ViewTrack *best = NULL;
+  float bestD = VIEW_TRACK_CUT * VIEW_TRACK_CUT;
+  bool tank = viewKindIsTank(p->kind);
+  for (int i = 0; i < v->trackCount; i++) {
+    ViewTrack *t = &v->tracks[i];
+    if (t->taken) {
+      continue;
+    }
+    if (tank ? (!viewKindIsTank(t->kind) || t->playerNum != p->playerNum)
+             : t->kind != p->kind) {
+      continue;
+    }
+    float dx = t->pos[0] - p->pos[0], dz = t->pos[2] - p->pos[2];
+    float d = dx * dx + dz * dz;
+    if (d < bestD) {
+      bestD = d;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/* The sim moves things once a tick, and a recording in sixteenths of a
+ * square and of a turn; the picture is drawn more often than either. Each
+ * moving thing is drawn part of the way from where it was drawn last frame
+ * to where the lists now have it, so it moves every frame. */
+static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
+  const float pi = 3.14159265f;
+  ViewTrack next[VIEW_MAX_PLACEMENTS];
+  int nextCount = 0;
+  bool blend = v->smoothMotion && dt > 0.0f;
+  float move = 1.0f - expf(-VIEW_TRACK_RATE * dt);
+  float shell = 1.0f - expf(-VIEW_TRACK_SHELL_RATE * dt);
+  float turn = 1.0f - expf(-VIEW_TRACK_TURN_RATE * dt);
+
+  for (int i = 0; i < v->trackCount; i++) {
+    v->tracks[i].taken = false;
+  }
+  for (int i = 0; i < total; i++) {
+    Scene3dPlacement *p = &v->placements[i];
+    if (!viewKindMoves(p->kind) || (p->flags & SCENE3D_ENT_EFFECT)) {
+      continue;
+    }
+    ViewTrack *t = blend ? viewFindTrack(v, p) : NULL;
+    if (t != NULL) {
+      float a = p->kind == SCENE3D_MODEL_SHELL ? shell : move;
+      t->taken = true;
+      for (int c = 0; c < 3; c++) {
+        p->pos[c] = t->pos[c] + (p->pos[c] - t->pos[c]) * a;
+      }
+      float gap = p->heading - t->heading;
+      while (gap > pi) gap -= 2.0f * pi;
+      while (gap < -pi) gap += 2.0f * pi;
+      p->heading = t->heading + gap * (p->kind == SCENE3D_MODEL_SHELL ? 1.0f : turn);
+      /* The lean follows the ground under the listed place; it is eased the
+         same way so a tank does not snap as it crosses a ridge. */
+      p->pitch = t->pitch + (p->pitch - t->pitch) * turn;
+      p->roll = t->roll + (p->roll - t->roll) * turn;
+    }
+    ViewTrack *n = &next[nextCount++];
+    n->kind = p->kind;
+    n->playerNum = p->playerNum;
+    n->taken = false;
+    memcpy(n->pos, p->pos, sizeof n->pos);
+    n->heading = p->heading;
+    n->pitch = p->pitch;
+    n->roll = p->roll;
+  }
+  memcpy(v->tracks, next, (size_t)nextCount * sizeof next[0]);
+  v->trackCount = nextCount;
 }
 
 /* ---- labels and the radar ---- */
@@ -565,11 +771,102 @@ static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
   b->self = (p->flags & SCENE3D_ENT_SELF) != 0;
 }
 
-static void viewItemLabels(Scene3dView *v, const OverviewSnapshot *snap,
-                           const OverviewMap *om, const uint8_t *heights) {
+/* How far up the picture, in pixels, a name over a tank is moved so that it
+ * sits clear of the hull when the camera looks down on it. */
+static float viewNameRaise(const Scene3dCamera *cam) {
+  float above = sinf(cam->pitch);
+  return above * above * above * VIEW_NAME_TOP_RAISE * cam->viewH /
+         (cam->distance * tanf(cam->fovY * 0.5f) * 2.0f);
+}
+
+static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
+  if (v->tankCount >= MAX_TANKS) {
+    return;
+  }
+  const Scene3dCamera *cam = &v->camera;
+  const float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
+  Scene3dViewTank *t = &v->tanks[v->tankCount++];
+  memset(t, 0, sizeof *t);
+  t->mapX = p->pos[0];
+  t->mapY = p->pos[2];
+  t->inFront = scene3dCameraWorldToScreen(cam, world, &t->x, &t->y);
+  if (t->inFront) {
+    t->y -= viewNameRaise(cam);
+  }
+  t->inView = t->inFront && t->x >= 0.0f && t->y >= 0.0f &&
+              t->x <= cam->viewW && t->y <= cam->viewH;
+  t->relation = (p->flags & SCENE3D_ENT_SELF) ? SCENE3D_VIEW_TANK_SELF
+              : (p->flags & SCENE3D_ENT_ALLY) ? SCENE3D_VIEW_TANK_ALLY
+              : (p->flags & SCENE3D_ENT_ENEMY) ? SCENE3D_VIEW_TANK_ENEMY
+              : SCENE3D_VIEW_TANK_OTHER;
+  t->playerNum = p->playerNum;
+  memcpy(t->rgba, p->rgba, 4);
+  snprintf(t->name, sizeof t->name, "%s", p->name);
+}
+
+/* A flat colour for a kind of ground, for the radar's plot. */
+static void viewRadarColour(Scene3dGroundKind kind, uint8_t rgba[4]) {
+  static const uint8_t colours[][3] = {
+      [SCENE3D_GROUND_UNSEEN] = {0, 0, 0},
+      [SCENE3D_GROUND_GRASS] = {86, 142, 62},
+      [SCENE3D_GROUND_SWAMP] = {74, 104, 86},
+      [SCENE3D_GROUND_ROAD] = {96, 96, 100},
+      [SCENE3D_GROUND_BRIDGE] = {120, 112, 100},
+      [SCENE3D_GROUND_CRATER] = {96, 84, 60},
+      [SCENE3D_GROUND_RUBBLE] = {128, 112, 96},
+      [SCENE3D_GROUND_FOREST] = {34, 88, 40},
+      [SCENE3D_GROUND_RIVER] = {60, 130, 200},
+      [SCENE3D_GROUND_DEEP_SEA] = {24, 70, 150},
+      [SCENE3D_GROUND_BOAT] = {150, 110, 70},
+      [SCENE3D_GROUND_BUILDING] = {150, 86, 62},
+      [SCENE3D_GROUND_HALF_BUILDING] = {130, 96, 80},
+      [SCENE3D_GROUND_PILL] = {220, 70, 60},
+      [SCENE3D_GROUND_BASE] = {230, 230, 235},
+  };
+  unsigned k = (unsigned)kind;
+  if (k >= sizeof colours / sizeof colours[0]) {
+    k = SCENE3D_GROUND_GRASS;
+  }
+  memcpy(rgba, colours[k], 3);
+  rgba[3] = 255;
+}
+
+/* The live squares round the focus, for the radar to plot under its dots. */
+static void viewRadarGround(Scene3dView *v, const OverviewMap *om) {
+  const int reach = (int)SCENE3D_VIEW_RADAR_RANGE;
+  int fx = (int)floorf(v->camera.focus[0]);
+  int fz = (int)floorf(v->camera.focus[2]);
+  float cy = cosf(v->camera.yaw), sy = sinf(v->camera.yaw);
+  v->radarTurn = v->camera.yaw;
+  for (int mz = fz - reach; mz <= fz + reach; mz++) {
+    for (int mx = fx - reach; mx <= fx + reach; mx++) {
+      if (mx < 0 || mz < 0 || mx >= MAP_ARRAY_SIZE || mz >= MAP_ARRAY_SIZE ||
+          v->radarCellCount >= SCENE3D_VIEW_RADAR_CELLS) {
+        continue;
+      }
+      if (scene3dGroundIsRemembered(om->flags[mx][mz])) {
+        continue;
+      }
+      Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[mx][mz]);
+      if (kind == SCENE3D_GROUND_UNSEEN) {
+        continue;
+      }
+      float dx = (float)mx + 0.5f - v->camera.focus[0];
+      float dz = (float)mz + 0.5f - v->camera.focus[2];
+      Scene3dViewRadarCell *c = &v->radarCells[v->radarCellCount++];
+      c->right = dx * cy + dz * sy;
+      c->ahead = dx * sy - dz * cy;
+      viewRadarColour(kind, c->rgba);
+    }
+  }
+}
+
+static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
   static const uint8_t white[4] = {255, 255, 255, 255};
-  int count = overviewSnapshotItemLabelCount(snap);
-  const OverviewItemLabel *items = overviewSnapshotItemLabels(snap);
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
+  int count = in->itemLabelCount;
+  const OverviewItemLabel *items = in->itemLabels;
   for (int i = 0; i < count && items != NULL; i++) {
     const OverviewItemLabel *l = &items[i];
     if ((om->flags[l->mapX][l->mapY] & OVERVIEW_F_LIVE) == 0) {
@@ -631,8 +928,14 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   /* Measured from the eye, so it is pushed out by the eye's own distance
    * from what it looks at: the chase view hazes over within a few tens of
    * squares, and from straight above nothing in the picture is hazed. */
-  frame->fogStart = cam->distance + 13.0f + 12.0f * cam->slide;
-  frame->fogEnd = cam->distance + 30.0f + 30.0f * cam->slide;
+  float reach = v->zoom > 1.0f ? v->zoom : 1.0f;
+  frame->fogStart = cam->distance + (13.0f + 12.0f * cam->slide) * reach;
+  frame->fogEnd = cam->distance + (30.0f + 30.0f * cam->slide) * reach;
+  /* Moving water, and shadows on the ground round what the camera looks at. */
+  frame->time = (float)SDL_GetTicks() / 1000.0f;
+  frame->shadowStrength = 0.75f;
+  memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
+  frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
 }
 
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
@@ -644,13 +947,14 @@ static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
   memset(&draw, 0, sizeof draw);
   draw.mesh = mesh;
   scene3dMatModel(draw.model, x, y, z, 0.0f, 1.0f);
-  draw.flags = SCENE3D_DRAW_BLEND | SCENE3D_DRAW_TWO_SIDED;
+  draw.flags = SCENE3D_DRAW_BLEND | SCENE3D_DRAW_TWO_SIDED |
+               SCENE3D_DRAW_NO_SHADOW;
   scene3dGpuFrameDraw(v->gpu, &draw);
 }
 
-SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
-                               int width, int height, float dt) {
-  if (v == NULL || width < 1 || height < 1) {
+SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
+                                    int width, int height, float dt) {
+  if (v == NULL || in == NULL || width < 1 || height < 1) {
     return NULL;
   }
   Uint64 startNs = SDL_GetTicksNS();
@@ -658,26 +962,38 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
     return NULL;
   }
 
-  const OverviewMap *om = overviewSnapshotMap(snap);
-  const uint8_t *heights = viewHeights(snap);
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
   v->lastHeights = heights;
-  bool blackout = overviewSnapshotBlackout(snap);
+  bool blackout = in->blackout;
 
   v->labelCount = 0;
+  v->tankCount = 0;
   v->blipCount = 0;
+  v->radarCellCount = 0;
   v->statChunks = 0;
   v->statModels = 0;
 
   int total = 0;
   if (om != NULL && !blackout) {
+    scene3dEntitiesAdvance(dt);
     total = scene3dEntitiesBuild(v->placements, VIEW_MAX_PLACEMENTS,
-                                 overviewSnapshotTanks(snap),
-                                 overviewSnapshotLgms(snap),
-                                 overviewSnapshotBullets(snap), om, heights);
+                                 in->tanks, in->lgms, in->bullets, om, heights);
     if (total > VIEW_MAX_PLACEMENTS) {
       total = VIEW_MAX_PLACEMENTS;
     }
+    if (v->havePlayerRgba) {
+      for (int i = 0; i < total; i++) {
+        Scene3dPlacement *p = &v->placements[i];
+        if (p->playerNum < MAX_TANKS &&
+            (p->kind == SCENE3D_MODEL_TANK ||
+             p->kind == SCENE3D_MODEL_TANK_BOAT)) {
+          memcpy(p->rgba, v->playerRgba[p->playerNum], 4);
+        }
+      }
+    }
   }
+  viewSmoothPlacements(v, total, dt);
   const Scene3dPlacement *self = NULL;
   for (int i = 0; i < total; i++) {
     if (v->placements[i].flags & SCENE3D_ENT_SELF) {
@@ -687,7 +1003,7 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
   }
 
   scene3dCameraSetViewport(&v->camera, (float)width, (float)height);
-  viewMoveCamera(v, snap, om, heights, self, dt);
+  viewMoveCamera(v, in, self, dt);
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
@@ -706,13 +1022,14 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
     Scene3dGpuDraw draw;
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
-    draw.texture = v->atlasTex;
+    draw.texture = v->groundTiles ? v->atlasTex : NULL;
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
         float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float dx = mx - cam->target[0], dz = mz - cam->target[2];
-        float reach = VIEW_DRAW_RADIUS + VIEW_CHUNK_RADIUS;
+        float reach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
+                      VIEW_CHUNK_RADIUS;
         if (dx * dx + dz * dz > reach * reach) {
           continue;
         }
@@ -740,28 +1057,58 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
       }
       memset(&draw, 0, sizeof draw);
       draw.mesh = mesh;
-      scene3dMatModel(draw.model, p->pos[0], p->pos[1], p->pos[2], p->heading,
-                      1.0f);
+      scene3dEntityModelMatrix(p, draw.model);
+      if (p->kind == SCENE3D_MODEL_EXPLOSION ||
+          (p->flags & SCENE3D_ENT_EFFECT)) {
+        draw.flags = SCENE3D_DRAW_NO_SHADOW;
+      }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
 
-      bool tank = p->kind == SCENE3D_MODEL_TANK ||
-                  p->kind == SCENE3D_MODEL_TANK_BOAT;
+      bool tank = (p->kind == SCENE3D_MODEL_TANK ||
+                   p->kind == SCENE3D_MODEL_TANK_BOAT) &&
+                  !(p->flags & SCENE3D_ENT_EFFECT);
       if (tank) {
         viewAddBlip(v, p);
-        if (!(p->flags & SCENE3D_ENT_SELF)) {
+        viewAddTank(v, p);
+        if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
           float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
+          int before = v->labelCount;
           viewAddLabel(v, world, SCENE3D_LABEL_TANK, p->rgba, p->name);
+          if (v->labelCount > before) {
+            /* From above, a point over the tank is drawn on the tank: the
+             * name is moved up the picture so it sits clear of the hull. */
+            v->labels[before].y -= viewNameRaise(cam);
+          }
         }
       }
     }
-    viewItemLabels(v, snap, om, heights);
+    viewItemLabels(v, in);
+    viewRadarGround(v, om);
 
-    BYTE gx = 0, gy = 0, gpx = 0, gpy = 0;
-    if (self != NULL &&
-        overviewSnapshotGunsight(snap, &gx, &gy, &gpx, &gpy)) {
-      float x = (float)gx + (float)gpx / 16.0f + VIEW_GUNSIGHT_HALF;
-      float z = (float)gy + (float)gpy / 16.0f + VIEW_GUNSIGHT_HALF;
+    const Scene3dPlacement *marked =
+        v->markPlayer == SCENE3D_VIEW_MARK_SELF ? self : NULL;
+    for (int i = 0; i < total && v->markPlayer >= 0; i++) {
+      const Scene3dPlacement *p = &v->placements[i];
+      if ((p->kind == SCENE3D_MODEL_TANK || p->kind == SCENE3D_MODEL_TANK_BOAT) &&
+          (int)p->playerNum == v->markPlayer) {
+        marked = p;
+        break;
+      }
+    }
+    if (marked != NULL) {
+      viewDrawMarker(v, v->selfMesh, marked->pos[0],
+                     scene3dGroundHeightAt(heights, marked->pos[0],
+                                           marked->pos[2]) +
+                         VIEW_MARKER_LIFT,
+                     marked->pos[2]);
+    }
+
+    if (self != NULL && in->haveGunsight) {
+      float x = (float)in->gunsightX + (float)in->gunsightPx / 16.0f +
+                VIEW_GUNSIGHT_HALF;
+      float z = (float)in->gunsightY + (float)in->gunsightPy / 16.0f +
+                VIEW_GUNSIGHT_HALF;
       float top = 0.0f;
       int sx = (int)x, sz = (int)z;
       if (sx >= 0 && sz >= 0 && sx < MAP_ARRAY_SIZE && sz < MAP_ARRAY_SIZE) {
@@ -789,6 +1136,110 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
   return v->targetTex;
 }
 
+SDL_Texture *scene3dViewRenderParts(Scene3dView *v,
+                                    const Scene3dViewParts *parts, int width,
+                                    int height, float dt) {
+  Scene3dViewInput in;
+  if (parts == NULL) {
+    return NULL;
+  }
+  memset(&in, 0, sizeof in);
+  in.om = parts->map;
+  in.tanks = parts->tanks;
+  in.lgms = parts->lgms;
+  in.bullets = parts->bullets;
+  in.heights = parts->heights;
+  return scene3dViewRenderInput(v, &in, width, height, dt);
+}
+
+void scene3dViewSetFocusFirst(Scene3dView *v, bool first) {
+  if (v != NULL) {
+    v->focusFirst = first;
+  }
+}
+
+void scene3dViewSetZoom(Scene3dView *v, float zoom) {
+  if (v == NULL) {
+    return;
+  }
+  if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
+  if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
+  v->zoom = zoom;
+}
+
+float scene3dViewZoom(const Scene3dView *v) {
+  return v != NULL ? v->zoom : 1.0f;
+}
+
+void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
+                                 int count) {
+  if (v == NULL) {
+    return;
+  }
+  v->havePlayerRgba = rgba != NULL && count > 0;
+  if (!v->havePlayerRgba) {
+    return;
+  }
+  for (int i = 0; i < MAX_TANKS; i++) {
+    static const uint8_t grey[4] = {160, 160, 160, 255};
+    memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
+  }
+}
+
+void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {
+  if (v != NULL && v->groundTiles != tiles) {
+    v->groundTiles = tiles;
+    viewDropChunks(v);
+  }
+}
+
+bool scene3dViewGroundTiles(const Scene3dView *v) {
+  return v != NULL && v->groundTiles;
+}
+
+void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {
+  if (v != NULL) {
+    v->markPlayer = playerNum;
+  }
+}
+
+void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->smoothMotion = on;
+  }
+}
+
+void scene3dViewSetLabelSelf(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->labelSelf = on;
+  }
+}
+
+bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
+                          float *mapX, float *mapY) {
+  float hit[3];
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  /* The plane y = 0 when the ray misses the ground or meets it off the map,
+   * so a drag that leaves the map still has a point to hold on to. */
+  if (!scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
+                                v->haveTops ? v->tops : NULL, hit, NULL,
+                                NULL)) {
+    float origin[3], dir[3];
+    scene3dCameraRay(&v->camera, px, py, origin, dir);
+    if (dir[1] > -1.0e-4f) {
+      return false;
+    }
+    float t = -origin[1] / dir[1];
+    hit[0] = origin[0] + dir[0] * t;
+    hit[2] = origin[2] + dir[2] * t;
+  }
+  if (mapX != NULL) *mapX = hit[0];
+  if (mapY != NULL) *mapY = hit[2];
+  return true;
+}
+
 const Scene3dCamera *scene3dViewCamera(const Scene3dView *v) {
   return v != NULL ? &v->camera : NULL;
 }
@@ -798,8 +1249,62 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
   if (v == NULL || !v->camera.placed) {
     return false;
   }
-  return scene3dCameraPickGround(&v->camera, px, py, v->lastHeights, NULL,
-                                 mapX, mapY);
+  return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
+                                  v->haveTops ? v->tops : NULL, NULL, mapX,
+                                  mapY);
+}
+
+int scene3dViewTankCount(const Scene3dView *v) {
+  return v != NULL ? v->tankCount : 0;
+}
+
+const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v) {
+  return v != NULL ? v->tanks : NULL;
+}
+
+bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
+                        float lift, float *sx, float *sy) {
+  float x = 0.0f, y = 0.0f;
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  const float world[3] = {
+      mapX, scene3dGroundHeightAt(v->lastHeights, mapX, mapY) + lift, mapY};
+  if (!scene3dCameraWorldToScreen(&v->camera, world, &x, &y)) {
+    return false;
+  }
+  if (sx != NULL) *sx = x;
+  if (sy != NULL) *sy = y;
+  return true;
+}
+
+bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
+                          float *dx, float *dy) {
+  float x = 0.0f, y = 0.0f;
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  const Scene3dCamera *cam = &v->camera;
+  if (scene3dViewProject(v, mapX, mapY, 0.0f, &x, &y)) {
+    /* In front of the camera: the way to where it would be drawn. */
+    x -= cam->viewW * 0.5f;
+    y -= cam->viewH * 0.5f;
+  } else {
+    /* Behind it: the way round, as the radar plots it, and always towards
+       the bottom of the picture. */
+    float gx = mapX - cam->eye[0], gz = mapY - cam->eye[2];
+    float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+    x = gx * cy + gz * sy;
+    y = -(gx * sy - gz * cy);
+    if (y < 0.0f) y = -y;
+  }
+  float len = sqrtf(x * x + y * y);
+  if (len < 1.0e-4f) {
+    return false;
+  }
+  if (dx != NULL) *dx = x / len;
+  if (dy != NULL) *dy = y / len;
+  return true;
 }
 
 int scene3dViewLabelCount(const Scene3dView *v) {
@@ -808,6 +1313,18 @@ int scene3dViewLabelCount(const Scene3dView *v) {
 
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v) {
   return v != NULL ? v->labels : NULL;
+}
+
+int scene3dViewRadarCellCount(const Scene3dView *v) {
+  return v != NULL ? v->radarCellCount : 0;
+}
+
+const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v) {
+  return v != NULL ? v->radarCells : NULL;
+}
+
+float scene3dViewRadarTurn(const Scene3dView *v) {
+  return v != NULL ? v->radarTurn : 0.0f;
 }
 
 int scene3dViewBlipCount(const Scene3dView *v) {

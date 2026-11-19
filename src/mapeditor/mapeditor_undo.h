@@ -21,12 +21,16 @@
 extern "C" {
 #endif
 
-/* A single tile change within a command. */
+/* A single square's change within a command: its terrain and its ground
+ * height, before and after. A change to one leaves the other's old and new
+ * values equal. */
 typedef struct {
     BYTE x;
     BYTE y;
     BYTE oldTerrain;
     BYTE newTerrain;
+    BYTE oldHeight;
+    BYTE newHeight;
 } TileChange;
 
 /* Object change types. */
@@ -83,8 +87,39 @@ typedef struct {
 void undoBeginCommand(UndoStack *stack);
 
 /* Record a tile change. Call BEFORE writing to mapItem.
- * Deduplicates: if (x,y) already recorded, updates newTerrain only. */
+ * The square's height is recorded as unchanged.
+ * Deduplicates: if (x,y) already recorded, only the new values are updated. */
 void undoRecordTile(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newTerrain);
+
+/* Record a change to a square's ground height and not its terrain. Call
+ * BEFORE writing to height. Deduplicates as undoRecordTile does. */
+void undoRecordHeight(UndoStack *stack, map mp, BYTE x, BYTE y, BYTE newHeight);
+
+/* Record a change to both a square's terrain and its height. Call BEFORE
+ * writing either. Deduplicates as undoRecordTile does. */
+void undoRecordTileHeight(UndoStack *stack, map mp, BYTE x, BYTE y,
+                          BYTE newTerrain, BYTE newHeight);
+
+/* A copy of the terrain and heights of a rectangle of the map, taken before
+ * an operation that rewrites the rectangle in place, so the squares it
+ * changed can be recorded afterwards. */
+typedef struct {
+    int   x1, y1, x2, y2;
+    BYTE *terrain; /* [(x - x1) * h + (y - y1)] */
+    BYTE *height;
+} UndoRegion;
+
+/* Copy the rectangle x1..x2 by y1..y2, both ends included and clipped to the
+ * map. Returns false, holding nothing, when out of memory. */
+bool undoRegionSave(UndoRegion *region, map mp, int x1, int y1, int x2, int y2);
+
+/* Record every square of a saved rectangle whose terrain or height is no
+ * longer what was saved, with the saved values as the old ones, then free
+ * the copy. Call after the operation has written the map. */
+void undoRegionRecord(UndoStack *stack, map mp, UndoRegion *region);
+
+/* Free a saved rectangle without recording anything. */
+void undoRegionFree(UndoRegion *region);
 
 /* Record object changes. */
 void undoRecordObjAdd(UndoStack *stack, ObjKind kind, int index, const void *data);

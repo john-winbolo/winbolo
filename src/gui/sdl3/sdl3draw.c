@@ -51,6 +51,7 @@
 #endif
 #include "cursor.h"
 #include "mapview.h"
+#include "height_shade.h"
 #include "mapview_overlay.h"
 #include "newswire_slide.h"
 #include "overview_hud_layout.h"
@@ -59,6 +60,7 @@
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
 #endif
+#include "gpu_renderer.h"
 #include "../clientmutex.h"
 #include "../tiles.h"
 #include "../ui_mode.h"
@@ -205,6 +207,14 @@ static OverviewView *gOverviewView     = NULL;
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
 static bool          gScene3dHaveTiles  = FALSE;
+/* Whether making the view has been tried on this device, and whether it
+   could be made. */
+static bool          gScene3dTried      = FALSE;
+static bool          gScene3dWorks      = FALSE;
+/* A picture of the scene asked for and not yet saved, and how the last one
+   went: 1 saved, -1 failed, 0 nothing to tell. */
+static char          gScene3dPicturePath[FILENAME_MAX] = "";
+static int           gScene3dPictureResult = 0;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 static int           gScene3dHoverX     = -1;
@@ -540,6 +550,8 @@ static SDL_ThreadID gRenderThread = 0;
 /* The GPU device behind gRenderer when it is SDL's GPU 2D renderer, else
    NULL. The renderer owns it and destroys it. */
 static SDL_GPUDevice *gGpuDevice = NULL;
+/* The GPU renderer was asked for at this start and could not be made. */
+static bool gGpuFellBack = FALSE;
 
 bool sdl3DrawOnRenderThread(void) {
   /* Before the renderer exists (startup) there is no wrong thread yet. */
@@ -1925,55 +1937,64 @@ static void tabletNewswireDraw(void) {
    GPU device can be made, it is the renderer SDL picks by default, as it
    always was. The choice is made once here and never changes. */
 static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
-  const char *choice = SDL_getenv("WINBOLO_GPU_RENDERER");
-  gGpuDevice = NULL;
-  bool wanted = (choice != NULL && SDL_strcmp(choice, "1") == 0);
+  bool wanted = gpuRendererEnvWanted();
 #if defined(WINBOLO_SCENE3D)
   /* The 3D view draws with the GPU renderer's device, so a player who has the
      3D view turned on gets that renderer without setting the variable. */
   if (gameFrontView3d) wanted = true;
 #endif
-  if (wanted) {
-    SDL_PropertiesID props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
-    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
-    /* Name the shader formats the 3D view carries, so the device SDL makes
-       for the renderer takes them. */
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
-    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
-    SDL_Renderer *renderer = SDL_CreateRendererWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (renderer != NULL) {
-      gGpuDevice = SDL_GetGPURendererDevice(renderer);
-      WB_LOG_INFO(WB_LOG_CAT_GUI,
-                  "sdl3DrawSetup: GPU renderer on the %s driver",
-                  gGpuDevice ? SDL_GetGPUDeviceDriver(gGpuDevice) : "?");
-      return renderer;
-    }
+  bool fellBack = false;
+  gGpuDevice = NULL;
+  SDL_Renderer *renderer = gpuRendererCreate(window, wanted, &gGpuDevice, &fellBack);
+  gGpuFellBack = fellBack;
+  if (fellBack) {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
                 "sdl3DrawSetup: the GPU renderer was asked for but none "
-                "could be made (%s); using the default renderer",
-                SDL_GetError());
+                "could be made; using the default renderer");
+  } else if (gGpuDevice != NULL) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI,
+                "sdl3DrawSetup: GPU renderer on the %s driver",
+                SDL_GetGPUDeviceDriver(gGpuDevice));
   }
-  return SDL_CreateRenderer(window, NULL);
+  return renderer;
 }
 
 SDL_GPUDevice *sdl3DrawGetGpuDevice(void) {
   return gGpuDevice;
 }
 
+#if defined(WINBOLO_SCENE3D)
+static void scene3dMakeView(void);
+#endif
+
 bool sdl3DrawScene3dAvailable(void) {
 #if defined(WINBOLO_SCENE3D)
-  return gGpuDevice != NULL;
+  if (gGpuDevice == NULL || gRenderer == NULL) return false;
+  /* A device is not enough: the view has shaders for some kinds of device
+     only (not Metal). Making the view is the test, made once; the view is
+     kept for the first 3D frame. */
+  if (!gScene3dTried) scene3dMakeView();
+  return gScene3dWorks;
 #else
   return false;
 #endif
 }
 
+int sdl3DrawScene3dWhyNot(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (sdl3DrawScene3dAvailable()) return SDL3DRAW_SCENE3D_OK;
+  /* The plain renderer, with no GPU one tried: a start with the setting on
+     tries it. Anything else has been tried at this start and failed. */
+  if (gGpuDevice == NULL && !gGpuFellBack) return SDL3DRAW_SCENE3D_NEXT_START;
+  return SDL3DRAW_SCENE3D_NEVER;
+#else
+  return SDL3DRAW_SCENE3D_NEVER;
+#endif
+}
+
 void sdl3DrawSetScene3d(bool on) {
 #if defined(WINBOLO_SCENE3D)
-  gScene3dOn = on && gGpuDevice != NULL;
+  gScene3dOn = on && sdl3DrawScene3dAvailable();
   if (!gScene3dOn) {
     gScene3dHoverX = gScene3dHoverY = -1;
   }
@@ -1995,6 +2016,26 @@ struct Scene3dView *sdl3DrawScene3dView(void) {
   return gScene3dOn ? gScene3dView : NULL;
 #else
   return NULL;
+#endif
+}
+
+void sdl3DrawScene3dRequestPicture(const char *path) {
+#if defined(WINBOLO_SCENE3D)
+  if (path != NULL && gScene3dOn) {
+    SDL_strlcpy(gScene3dPicturePath, path, sizeof(gScene3dPicturePath));
+  }
+#else
+  (void)path;
+#endif
+}
+
+int sdl3DrawScene3dTakePictureResult(void) {
+#if defined(WINBOLO_SCENE3D)
+  int result = gScene3dPictureResult;
+  gScene3dPictureResult = 0;
+  return result;
+#else
+  return 0;
 #endif
 }
 
@@ -2038,15 +2079,34 @@ static void scene3dSyncTiles(void) {
   SDL_DestroySurface(rgba);
 }
 
+/* Makes the view, and records whether this device can draw it at all. One
+   failure is the answer for the rest of the run: it is not tried again. */
+static void scene3dMakeView(void) {
+  gScene3dTried = TRUE;
+  gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
+  gScene3dWorks = gScene3dView != NULL;
+  gScene3dHaveTiles = FALSE;
+  gScene3dLastNs = 0;
+  if (!gScene3dWorks) {
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "the 3D view cannot be drawn on the %s GPU driver; the "
+                "classic view is used",
+                SDL_GetGPUDeviceDriver(gGpuDevice));
+  }
+}
+
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
    NULL when the view cannot be made. */
 static SDL_Texture *scene3dFrame(int w, int h) {
-  if (gScene3dView == NULL) {
-    gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
-    gScene3dHaveTiles = FALSE;
-    gScene3dLastNs = 0;
+  if (gScene3dView == NULL && (!gScene3dTried || gScene3dWorks)) {
+    scene3dMakeView();
   }
-  if (gScene3dView == NULL) return NULL;
+  if (gScene3dView == NULL) {
+    /* It cannot be made on this device: the view goes off, and the client
+       takes its frame down when it next asks whether the view is available. */
+    gScene3dOn = FALSE;
+    return NULL;
+  }
   scene3dSyncTiles();
   Uint64 now = SDL_GetTicksNS();
   float dt = (gScene3dLastNs == 0) ? 0.0f
@@ -2054,8 +2114,64 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (dt > 0.25f) dt = 0.25f;
   gScene3dLastNs = now;
   scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+  /* The Edit menu's Label Own Tank setting, which the classic view's own
+     label follows too (winbolo.c). */
+  extern bool labelSelf;
+  scene3dViewSetLabelSelf(gScene3dView, labelSelf);
+  scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
+}
+
+/* Saves the scene just drawn, before any panel goes over it, to the path a
+   picture was asked for at: copied through a texture the renderer can read
+   back, and written without the scene's alpha. */
+static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
+  bool saved = FALSE;
+  SDL_Texture *copy = SDL_CreateTexture(gRenderer, SDL_PIXELFORMAT_RGBA32,
+                                        SDL_TEXTUREACCESS_TARGET, w, h);
+  if (copy != NULL) {
+    SDL_Texture *before = SDL_GetRenderTarget(gRenderer);
+    if (SDL_SetRenderTarget(gRenderer, copy)) {
+      SDL_SetTextureBlendMode(scene, SDL_BLENDMODE_NONE);
+      SDL_RenderTexture(gRenderer, scene, NULL, NULL);
+      SDL_Surface *pixels = SDL_RenderReadPixels(gRenderer, NULL);
+      SDL_Surface *opaque = pixels == NULL ? NULL
+          : SDL_ConvertSurface(pixels, SDL_PIXELFORMAT_RGB24);
+      if (opaque != NULL) {
+        saved = SDL_SavePNG(opaque, gScene3dPicturePath);
+        SDL_DestroySurface(opaque);
+      }
+      SDL_DestroySurface(pixels);
+    }
+    SDL_SetRenderTarget(gRenderer, before);
+    SDL_DestroyTexture(copy);
+  }
+  gScene3dPicturePath[0] = '\0';
+  gScene3dPictureResult = saved ? 1 : -1;
+}
+
+/* The 3D scene is not drawn in the last part of a death, which leaves its
+   picture the bare colour of the sky. The full screen map goes to black
+   there, and so does this: over the same 700 ms, held until the tank is
+   back. */
+static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
+  static Uint64 since = 0;
+  Uint64 now = SDL_GetTicks();
+  Uint8 alpha = 255;
+  SDL_BlendMode was = SDL_BLENDMODE_NONE;
+
+  if (!overviewSnapshotBlackout(gOverviewSnapshot)) {
+    since = 0;
+    return;
+  }
+  if (since == 0) since = now;
+  if (now - since < 700) alpha = (Uint8)(255 * (now - since) / 700);
+  SDL_GetRenderDrawBlendMode(gRenderer, &was);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, alpha);
+  SDL_RenderFillRect(gRenderer, dest);
+  SDL_SetRenderDrawBlendMode(gRenderer, was);
 }
 
 static void scene3dDestroyView(void) {
@@ -2433,6 +2549,8 @@ void sdl3DrawCleanup(void) {
 #if defined(WINBOLO_SCENE3D)
   scene3dDestroyView();
   gScene3dOn = FALSE;
+  gScene3dTried = FALSE;
+  gScene3dWorks = FALSE;
 #endif
   overviewSnapshotDestroy(gOverviewSnapshot);
   gOverviewSnapshot    = NULL;
@@ -3039,6 +3157,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
   SDL_Texture *sceneTex = NULL;
 #if defined(WINBOLO_SCENE3D)
   if (gScene3dOn) sceneTex = scene3dFrame(w, h);
+  if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
+    scene3dSavePicture(sceneTex, w, h);
+  }
 #endif
   if (sceneTex == NULL) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
@@ -3081,6 +3202,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
        below 255 left in a render target would composite semi-transparent. */
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     SDL_RenderTexture(gRenderer, tex, NULL, &dest);
+#if defined(WINBOLO_SCENE3D)
+    if (sceneTex != NULL) scene3dDrawDeathBlackout(&dest);
+#endif
     /* Both halves work from this rect: the ImGui side puts its pan item and
        status strip over exactly these numbers. */
     gOverviewRect = dest;
@@ -3639,6 +3763,16 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                            (float)gZoomFactor, gSpritesTex, gSpriteAtlas };
       mapViewDrawTiles(&mvCtx, value, mineView, clientSimGetHiddenView(cs),
                        originX, originY, tileW, tileH, edgeX, edgeY);
+      /* Hill shading, contours and cliff edges over the ground. Draws
+         nothing on a flat map. */
+      {
+        HeightShade hs = { clientSimGetMapHeights(cs),
+                           clientSimGetHeightStepBlock(cs), NULL, 0 };
+        heightShadeDrawBuffer(gRenderer, &hs, clientSimGetXOffset(cs),
+                              clientSimGetYOffset(cs), MAIN_BACK_BUFFER_SIZE_X,
+                              MAIN_BACK_BUFFER_SIZE_Y, originX, originY, tileW,
+                              tileH, edgeX, edgeY);
+      }
 
       /* Smart pings, on the ground: after the terrain and before every
          sprite pass, so the tanks, shells and builders a ping points at stay
