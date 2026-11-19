@@ -12605,6 +12605,8 @@ void sdl3ImguiShowKeySetup(void) {
  * camera at slide 0, 0.5 and 1 as <prefix>-3d-000.bmp, -050 and -100.
  * WINBOLO_DEBUG_SHOTS_AT is how many seconds into the game the first is
  * taken, 6 when unset. Called just before the frame is presented. */
+static bool s_debugShotsGameGone = false;
+
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
 #if defined(WINBOLO_SCENE3D)
     struct Step { const char *name; bool view3d; float slide; };
@@ -12620,15 +12622,56 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     static const char *prefix = nullptr;
     static bool   savedView3d = false;
     static float  savedSlide  = 0.0f;
+    /* WINBOLO_DEBUG_LIFE=1 puts two whole rounds in front of the pictures,
+       all with the 3D view on: the first game is left by the vote to go back
+       to the lobby, whose game starts again by itself; the second is left for
+       the menu, which goes straight back to single player; the pictures are
+       then of the third game. */
+    static int lifeStage = -1;   /* -1 not looked yet; 0, 1 the two games
+                                    before the pictures; 2 the pictures */
     if (step == -1) return;
+    if (step == -4) {
+        /* Left a game: the game's teardown (sdl3ImguiCleanup) says when it
+           has gone, and the next call here is in the next game. */
+        if (!s_debugShotsGameGone) return;
+        step = -2;
+    }
+    s_debugShotsGameGone = false;
     if (cs == nullptr || !clientSimIsRunning(cs)) return;
     Uint64 now = SDL_GetTicks();
+    if (step == -3) {
+        if (now < nextAt) return;
+        if (lifeStage == 0) {
+            fprintf(stderr, "debug life: voting to go back to the lobby\n");
+            clientSimNetSendGameVoteToggle(cs, GAME_VOTE_KIND_BACK_TO_LOBBY,
+                                           GAME_VOTE_TOGGLE_OPEN_ONLY);
+        } else {
+            fprintf(stderr, "debug life: leaving for the menu\n");
+            gameFrontRequestTransition(openSetup);
+            windowNewGame();
+        }
+        lifeStage++;
+        step = -4;
+        return;
+    }
     if (step == -2) {
         prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
         if (prefix == nullptr || prefix[0] == '\0') { step = -1; return; }
         const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
         double secs = (at != nullptr) ? SDL_atof(at) : 6.0;
         if (secs < 0.5) secs = 0.5;
+        if (lifeStage == -1) {
+            const char *life = SDL_getenv("WINBOLO_DEBUG_LIFE");
+            lifeStage = (life != nullptr && SDL_strcmp(life, "1") == 0) ? 0 : 2;
+        }
+        if (lifeStage < 2) {
+            fprintf(stderr, "debug life: game %d running\n", lifeStage + 1);
+            gameFrontView3d      = true;
+            gameFrontView3dSlide = 0.3f;
+            nextAt = now + (Uint64)(secs * 1000.0);
+            step   = -3;
+            return;
+        }
         nextAt   = now + (Uint64)(secs * 1000.0);
         step     = 0;
         framesIn = 0;
@@ -12695,6 +12738,21 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
     }
     gameFrontView3d      = steps[step].view3d;
     gameFrontView3dSlide = steps[step].slide;
+    /* WINBOLO_DEBUG_RESIZE=WxH gives the window that size before the second
+       3D picture and presses the full screen key before the third, so the
+       two show the 3D view after each. */
+    {
+        const char *resize = SDL_getenv("WINBOLO_DEBUG_RESIZE");
+        int rw = 0, rh = 0;
+        if (resize != nullptr && SDL_sscanf(resize, "%dx%d", &rw, &rh) == 2 &&
+            rw > 0 && rh > 0) {
+            if (step == 2) {
+                SDL_SetWindowSize(s_window, rw, rh);
+            } else if (step == 3) {
+                sdl3ImguiToggleFullScreen(cs);
+            }
+        }
+    }
     nextAt   = now + 1500;
     framesIn = 0;
 #else
@@ -12703,6 +12761,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
 }
 
 void sdl3ImguiCleanup(void) {
+    s_debugShotsGameGone = true;
     if (!s_window) return;
     /* Runs on return-to-lobby, end-of-game and process exit, so it is the last
        chance to drop the in-window map view: neither the lobby nor the next
