@@ -2151,6 +2151,29 @@ static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
   gScene3dPictureResult = saved ? 1 : -1;
 }
 
+/* The 3D scene is not drawn in the last part of a death, which leaves its
+   picture the bare colour of the sky. The full screen map goes to black
+   there, and so does this: over the same 700 ms, held until the tank is
+   back. */
+static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
+  static Uint64 since = 0;
+  Uint64 now = SDL_GetTicks();
+  Uint8 alpha = 255;
+  SDL_BlendMode was = SDL_BLENDMODE_NONE;
+
+  if (!overviewSnapshotBlackout(gOverviewSnapshot)) {
+    since = 0;
+    return;
+  }
+  if (since == 0) since = now;
+  if (now - since < 700) alpha = (Uint8)(255 * (now - since) / 700);
+  SDL_GetRenderDrawBlendMode(gRenderer, &was);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, alpha);
+  SDL_RenderFillRect(gRenderer, dest);
+  SDL_SetRenderDrawBlendMode(gRenderer, was);
+}
+
 static void scene3dDestroyView(void) {
   scene3dViewDestroy(gScene3dView);
   gScene3dView = NULL;
@@ -3179,6 +3202,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
        below 255 left in a render target would composite semi-transparent. */
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     SDL_RenderTexture(gRenderer, tex, NULL, &dest);
+#if defined(WINBOLO_SCENE3D)
+    if (sceneTex != NULL) scene3dDrawDeathBlackout(&dest);
+#endif
     /* Both halves work from this rect: the ImGui side puts its pan item and
        status strip over exactly these numbers. */
     gOverviewRect = dest;
