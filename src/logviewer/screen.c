@@ -77,6 +77,7 @@
 #include "lv_first_view.h"       /* the box round everything that is not deep sea */
 #include "lv_pill_numbers.h"     /* the number of each pillbox on the map */
 #include "lv_lag.h"              /* each player's lag and the lag view's history */
+#include "lv_scene_feed.h"       /* the whole world as plain bytes, for the 3D view */
 
 /* The middle of the visible map from the start of the view (defined with
  * lv_screenSetViewInset). */
@@ -897,7 +898,23 @@ void lv_windowEventsRewound(void);
 *  xValue - The x co-ordinate
 *  yValue - The y co-ordinate
 *********************************************************/
+static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut);
+
 BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
+/* Stride is sizeX+1 (not sizeX) because the screen buffer carries a
+ * one-tile margin column/row beyond the visible viewport, used by the
+ * sub-tile-scrolling blit to avoid the trailing-edge bleed. */
+  int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
+  bool mine = FALSE;
+  BYTE returnValue = lv_screenCalcSquareMine(xValue, yValue, &mine);
+
+  *((*g_lv->mineView).mineItem+a) = mine;
+  return returnValue;
+}
+
+/* The tile a square is drawn with, and in *mineOut whether a mine shows on
+ * it. Writes nothing else, so it can be asked about any square of the map. */
+static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
   baseAlliance ba;  /* The allience of a base */
   BYTE returnValue; /* Value to return */
   BYTE currentPos;
@@ -910,15 +927,7 @@ BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
   BYTE below;
   BYTE belowRight;
 
-/* Stride is sizeX+1 (not sizeX) because the screen buffer carries a
- * one-tile margin column/row beyond the visible viewport, used by the
- * sub-tile-scrolling blit to avoid the trailing-edge bleed. */
-int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
-
-  if (a > 1989) {
-    above = 1;
-  }
-  *((*g_lv->mineView).mineItem+a) = FALSE;
+  *mineOut = FALSE;
   /* Set up Items */
   if ((lv_pillsExistPos(&g_lv->pb,xValue,yValue)) == TRUE) {
     returnValue = lv_pillsGetScreenHealth(&g_lv->pb, xValue, yValue,
@@ -950,12 +959,10 @@ int a = (scrY*(lv_screenGetSizeX()+1))+scrX ;
   }  else {
     currentPos = lv_mapGetPos(&g_lv->mp,xValue,yValue);
     if (lv_mapIsMine(&g_lv->mp, xValue, yValue) == TRUE) {
-      *((*g_lv->mineView).mineItem+a) = TRUE;
+      *mineOut = TRUE;
       if (currentPos != DEEP_SEA) {
         currentPos = currentPos - MINE_SUBTRACT;
       }
-    } else {
-      *((*g_lv->mineView).mineItem+a) = FALSE;
     }
 
     if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue-1)) == TRUE) {
@@ -1307,6 +1314,116 @@ void lv_screenUpdate(updateType value) {
   lv_screenTanksDestroy(&st);
   lv_screenBulletsDestroy(&sb);
   lv_screenLgmDestroy(&sl);
+}
+
+/* The 3D view's feed (lv_scene_feed.h): the lists lv_screenUpdate builds for
+ * the part of the map the 2D view shows, built for the whole map, and every
+ * square's tile. */
+bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
+  screenTanks st;
+  screenBullets sb;
+  screenLgm sl;
+  const LvLagFrame *lagFrame;
+  shells lagShells = NULL;
+  int x0 = 0, y0 = 0, x1 = LV_SCENE_MAP - 1, y1 = LV_SCENE_MAP - 1;
+  int x, y, i, n;
+
+  if (g_lv == NULL || out == NULL || g_lv->logLoaded == FALSE) {
+    return FALSE;
+  }
+
+  out->haveLand = lv_screenLandBox(&out->landX0, &out->landY0, &out->landX1,
+                                   &out->landY1) != 0;
+  if (!whole) {
+    if (out->haveLand) {
+      /* A square's tile depends on its eight neighbours, and a shell can
+         make a crater a little way off the land. */
+      x0 = out->landX0 - 3; y0 = out->landY0 - 3;
+      x1 = out->landX1 + 3; y1 = out->landY1 + 3;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > LV_SCENE_MAP - 1) x1 = LV_SCENE_MAP - 1;
+      if (y1 > LV_SCENE_MAP - 1) y1 = LV_SCENE_MAP - 1;
+    } else {
+      x1 = y1 = -1;
+    }
+  }
+  for (x = x0; x <= x1; x++) {
+    for (y = y0; y <= y1; y++) {
+      bool mine = FALSE;
+      out->tile[x][y] = lv_screenCalcSquareMine((BYTE) x, (BYTE) y, &mine);
+      out->mine[x][y] = mine ? 1 : 0;
+    }
+  }
+
+  out->teamColours = g_lv->useTeamColours && lv_playersHasPerspective() == FALSE;
+
+  lv_screenLgmCreate(&sl);
+  sb = lv_screenBulletsCreate();
+  lv_screenTanksCreate(&st);
+  lagFrame = lv_lagViewFrame(NULL);
+  if (lagFrame != NULL) {
+    lv_playersSetLagFrame(lagFrame, s_lagViewSlot);
+    lagShells = lv_shellsCreate();
+    for (i = 0; i < lagFrame->shellCount; i++) {
+      const LvLagShell *sh = &lagFrame->shells[i];
+      lv_shellsAddItem(&lagShells, sh->mx, sh->my, sh->px, sh->py, sh->frame);
+    }
+  }
+  lv_playersMakeScreenLgm(&sl, 0, 255, 0, 255);
+  lv_shellsCalcScreenBullets(lagFrame != NULL ? &lagShells : &g_lv->shs, &sb, 0, 255, 0, 255);
+  lv_playersMakeScreenTanks(&st, 0, 255, 0, 255);
+  if (lagFrame != NULL) {
+    lv_playersSetLagFrame(NULL, -1);
+    lv_shellsDestroy(&lagShells);
+  }
+
+  out->tankCount = 0;
+  n = lv_screenTanksGetNumEntries(&st);
+  for (i = 1; i <= n && out->tankCount < LV_SCENE_MAX_TANKS; i++) {
+    LvSceneTank *t = &out->tanks[out->tankCount++];
+    char name[FILENAME_MAX];
+    BYTE team = 0, dir = 0;
+    bool onBoat = FALSE;
+    name[0] = '\0';
+    lv_screenTanksGetItem(&st, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame, &team, &dir, &onBoat, name);
+    lv_screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
+    t->slot = lv_screenTanksGetSlot(&st, (BYTE) i);
+    t->colour = lv_screenTeamColour(team);
+    /* The bare name: the screen name carries the player's address too. */
+    name[0] = '\0';
+    lv_playersGetPlayerName(t->slot, name, sizeof(name));
+    snprintf(t->name, sizeof(t->name), "%s", name);
+  }
+  out->lgmCount = 0;
+  n = lv_screenLgmGetNumEntries(&sl);
+  for (i = 1; i <= n && out->lgmCount < LV_SCENE_MAX_TANKS; i++) {
+    LvSceneThing *t = &out->lgms[out->lgmCount++];
+    lv_screenLgmGetItem(&sl, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    lv_screenLgmGetSubPixel(&sl, (BYTE) i, &t->wx, &t->wy);
+  }
+  out->bulletCount = 0;
+  n = lv_screenBulletsGetNumEntries(&sb);
+  for (i = 1; i <= n && out->bulletCount < LV_SCENE_MAX_THINGS; i++) {
+    LvSceneThing *t = &out->bullets[out->bulletCount++];
+    lv_screenBulletsGetItem(&sb, i, &t->mx, &t->my, &t->px, &t->py, &t->frame);
+    lv_screenBulletsGetSubPixel(&sb, i, &t->wx, &t->wy);
+  }
+
+  lv_screenTanksDestroy(&st);
+  lv_screenBulletsDestroy(&sb);
+  lv_screenLgmDestroy(&sl);
+  return TRUE;
+}
+
+/* The tank the 3D view's camera follows: the one selected, else the one
+ * whose view the map shows. -1 when that player has no tank to follow. */
+int lv_screenScene3dFollowSlot(void) {
+  int slot = lv_screenSelectedTank();
+  if (slot < 0) {
+    slot = lv_screenFollowedSlot();
+  }
+  return (slot >= 0 && slot < MAX_TANKS) ? slot : -1;
 }
 
 /*********************************************************

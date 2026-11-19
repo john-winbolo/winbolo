@@ -117,6 +117,29 @@ void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading);
 void scene3dViewClearFocus(Scene3dView *v);
 
+/* With first set, the focus comes before the snapshot's own tank and item
+ * view too: a host that moves the camera itself, as the Log Viewer does. */
+void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
+
+/* How far the eye stands from what it looks at, as a multiple of the rig's
+ * own distance at the present slide: below 1 is nearer, above 1 further and
+ * showing more of the map. 1 unless set. Held to the two limits. */
+#define SCENE3D_VIEW_ZOOM_MIN 0.4f
+#define SCENE3D_VIEW_ZOOM_MAX 6.0f
+void  scene3dViewSetZoom(Scene3dView *v, float zoom);
+float scene3dViewZoom(const Scene3dView *v);
+
+/* The colour each player's tank is drawn in, by player number, in place of
+ * the self, ally and enemy colours: a recording's team colours. count is how
+ * many entries rgba holds; players past it are grey. NULL goes back to the
+ * three colours. */
+void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
+                                 int count);
+
+/* Whether the player's own tank gets a name label as the others do. Off
+ * unless set. */
+void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
+
 /* The square a marker is drawn on, usually the one under the mouse.
  * Negative mapX for none. */
 void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);
@@ -138,6 +161,12 @@ const Scene3dCamera *scene3dViewCamera(const Scene3dView *v);
  * pixel shows sky or ground off the map. */
 bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
                            int *mapX, int *mapY);
+
+/* The point of the ground under pixel (px, py) of the last picture, in map
+ * squares and fractions of one. Off the map it is the point of the plane the
+ * flat ground lies in. False when the pixel shows sky. */
+bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
+                          float *mapX, float *mapY);
 
 /* What the last render left for the host to draw as text. */
 int                     scene3dViewLabelCount(const Scene3dView *v);

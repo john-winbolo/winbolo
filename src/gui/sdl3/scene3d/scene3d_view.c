@@ -23,6 +23,8 @@
  *********************************************************/
 
 #include "scene3d_view.h"
+#include "scene3d_view_parts.h"
+#include "scene3d_view_input.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -31,7 +33,6 @@
 
 #include <SDL3/SDL.h>
 
-#include "client_sim.h"
 #include "overview_types.h"
 
 #include "scene3d_camera.h"
@@ -106,6 +107,17 @@ struct Scene3dView {
   float         lastX, lastZ, lastHeading;
   bool          haveLast;
 
+  /* The eye's distance from what it looks at, as a multiple of the rig's
+   * own. 1 leaves the rig as it is. */
+  float zoom;
+  /* Whether a focus the host set comes before the snapshot's own tank. */
+  bool  focusFirst;
+  /* Colours a host gave for the players' tanks, in place of the self, ally
+   * and enemy ones. */
+  uint8_t playerRgba[MAX_TANKS][4];
+  bool    havePlayerRgba;
+  bool    labelSelf;
+
   int hoverX, hoverY;
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
@@ -123,12 +135,6 @@ struct Scene3dView {
   int   statChunks;
   int   statModels;
 };
-
-/* The ground heights the scene is built, placed and picked against: 256x256
- * bytes, or NULL for a flat map. */
-static const uint8_t *viewHeights(const OverviewSnapshot *snap) {
-  return overviewSnapshotHeights(snap);
-}
 
 /* ---- markers ---- */
 
@@ -211,6 +217,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->device = device;
   v->renderer = renderer;
   v->hoverX = v->hoverY = -1;
+  v->zoom = 1.0f;
   v->seen = malloc(sizeof *v->seen);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
   if (v->seen == NULL || v->gpu == NULL) {
@@ -484,18 +491,49 @@ static void viewLiftEye(Scene3dCamera *cam, const uint8_t *heights) {
   }
 }
 
-static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
-                           const OverviewMap *om, const uint8_t *heights,
+/* Moves the eye along its line of sight to the view's zoom, and works the
+ * matrices out again from there. The near and far planes move with it so the
+ * ground stays inside them. */
+static void viewZoomEye(Scene3dCamera *cam, float zoom) {
+  if (zoom > 0.999f && zoom < 1.001f) {
+    return;
+  }
+  for (int c = 0; c < 3; c++) {
+    cam->eye[c] = cam->target[c] + (cam->eye[c] - cam->target[c]) * zoom;
+  }
+  cam->distance *= zoom;
+  if (zoom > 1.0f) {
+    cam->farZ *= zoom;
+    cam->nearZ *= zoom;
+  }
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  /* The rig's own up: square to its line of sight at every pitch, straight
+   * down included. */
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                            const Scene3dPlacement *self, float dt) {
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
   float x, z, heading;
-  float cx = 0.0f, cy = 0.0f;
 
   heading = v->haveLast ? v->lastHeading : 0.0f;
-  if (overviewSnapshotInItemView(snap)) {
-    int ix = 0, iy = 0;
-    overviewSnapshotItemViewSquare(snap, &ix, &iy);
-    x = (float)ix + 0.5f;
-    z = (float)iy + 0.5f;
+  if (v->focusFirst && v->haveFocus) {
+    x = v->focusX;
+    z = v->focusZ;
+    heading = v->focusHeading;
+  } else if (in->inItemView) {
+    x = (float)in->itemViewX + 0.5f;
+    z = (float)in->itemViewY + 0.5f;
   } else if (self != NULL) {
     x = self->pos[0];
     z = self->pos[2];
@@ -507,9 +545,9 @@ static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
   } else if (v->haveLast) {
     x = v->lastX;
     z = v->lastZ;
-  } else if (overviewSnapshotWindowCentre(snap, &cx, &cy)) {
-    x = cx;
-    z = cy;
+  } else if (in->haveWindowCentre) {
+    x = in->windowCentreX;
+    z = in->windowCentreY;
   } else if (om != NULL && om->haveLastTank) {
     x = (float)om->lastTankMX + 0.5f;
     z = (float)om->lastTankMY + 0.5f;
@@ -522,6 +560,7 @@ static void viewMoveCamera(Scene3dView *v, const OverviewSnapshot *snap,
   v->haveLast = true;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAt(heights, x, z), z,
                       heading, dt);
+  viewZoomEye(&v->camera, v->zoom);
   viewLiftEye(&v->camera, heights);
 }
 
@@ -565,11 +604,12 @@ static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
   b->self = (p->flags & SCENE3D_ENT_SELF) != 0;
 }
 
-static void viewItemLabels(Scene3dView *v, const OverviewSnapshot *snap,
-                           const OverviewMap *om, const uint8_t *heights) {
+static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
   static const uint8_t white[4] = {255, 255, 255, 255};
-  int count = overviewSnapshotItemLabelCount(snap);
-  const OverviewItemLabel *items = overviewSnapshotItemLabels(snap);
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
+  int count = in->itemLabelCount;
+  const OverviewItemLabel *items = in->itemLabels;
   for (int i = 0; i < count && items != NULL; i++) {
     const OverviewItemLabel *l = &items[i];
     if ((om->flags[l->mapX][l->mapY] & OVERVIEW_F_LIVE) == 0) {
@@ -631,8 +671,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   /* Measured from the eye, so it is pushed out by the eye's own distance
    * from what it looks at: the chase view hazes over within a few tens of
    * squares, and from straight above nothing in the picture is hazed. */
-  frame->fogStart = cam->distance + 13.0f + 12.0f * cam->slide;
-  frame->fogEnd = cam->distance + 30.0f + 30.0f * cam->slide;
+  float reach = v->zoom > 1.0f ? v->zoom : 1.0f;
+  frame->fogStart = cam->distance + (13.0f + 12.0f * cam->slide) * reach;
+  frame->fogEnd = cam->distance + (30.0f + 30.0f * cam->slide) * reach;
 }
 
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
@@ -648,9 +689,9 @@ static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
   scene3dGpuFrameDraw(v->gpu, &draw);
 }
 
-SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
-                               int width, int height, float dt) {
-  if (v == NULL || width < 1 || height < 1) {
+SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
+                                    int width, int height, float dt) {
+  if (v == NULL || in == NULL || width < 1 || height < 1) {
     return NULL;
   }
   Uint64 startNs = SDL_GetTicksNS();
@@ -658,10 +699,10 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
     return NULL;
   }
 
-  const OverviewMap *om = overviewSnapshotMap(snap);
-  const uint8_t *heights = viewHeights(snap);
+  const OverviewMap *om = in->om;
+  const uint8_t *heights = in->heights;
   v->lastHeights = heights;
-  bool blackout = overviewSnapshotBlackout(snap);
+  bool blackout = in->blackout;
 
   v->labelCount = 0;
   v->blipCount = 0;
@@ -671,11 +712,19 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
   int total = 0;
   if (om != NULL && !blackout) {
     total = scene3dEntitiesBuild(v->placements, VIEW_MAX_PLACEMENTS,
-                                 overviewSnapshotTanks(snap),
-                                 overviewSnapshotLgms(snap),
-                                 overviewSnapshotBullets(snap), om, heights);
+                                 in->tanks, in->lgms, in->bullets, om, heights);
     if (total > VIEW_MAX_PLACEMENTS) {
       total = VIEW_MAX_PLACEMENTS;
+    }
+    if (v->havePlayerRgba) {
+      for (int i = 0; i < total; i++) {
+        Scene3dPlacement *p = &v->placements[i];
+        if (p->playerNum < MAX_TANKS &&
+            (p->kind == SCENE3D_MODEL_TANK ||
+             p->kind == SCENE3D_MODEL_TANK_BOAT)) {
+          memcpy(p->rgba, v->playerRgba[p->playerNum], 4);
+        }
+      }
     }
   }
   const Scene3dPlacement *self = NULL;
@@ -687,7 +736,7 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
   }
 
   scene3dCameraSetViewport(&v->camera, (float)width, (float)height);
-  viewMoveCamera(v, snap, om, heights, self, dt);
+  viewMoveCamera(v, in, self, dt);
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
@@ -712,7 +761,8 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
         float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float dx = mx - cam->target[0], dz = mz - cam->target[2];
-        float reach = VIEW_DRAW_RADIUS + VIEW_CHUNK_RADIUS;
+        float reach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
+                      VIEW_CHUNK_RADIUS;
         if (dx * dx + dz * dz > reach * reach) {
           continue;
         }
@@ -749,19 +799,19 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
                   p->kind == SCENE3D_MODEL_TANK_BOAT;
       if (tank) {
         viewAddBlip(v, p);
-        if (!(p->flags & SCENE3D_ENT_SELF)) {
+        if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
           float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
           viewAddLabel(v, world, SCENE3D_LABEL_TANK, p->rgba, p->name);
         }
       }
     }
-    viewItemLabels(v, snap, om, heights);
+    viewItemLabels(v, in);
 
-    BYTE gx = 0, gy = 0, gpx = 0, gpy = 0;
-    if (self != NULL &&
-        overviewSnapshotGunsight(snap, &gx, &gy, &gpx, &gpy)) {
-      float x = (float)gx + (float)gpx / 16.0f + VIEW_GUNSIGHT_HALF;
-      float z = (float)gy + (float)gpy / 16.0f + VIEW_GUNSIGHT_HALF;
+    if (self != NULL && in->haveGunsight) {
+      float x = (float)in->gunsightX + (float)in->gunsightPx / 16.0f +
+                VIEW_GUNSIGHT_HALF;
+      float z = (float)in->gunsightY + (float)in->gunsightPy / 16.0f +
+                VIEW_GUNSIGHT_HALF;
       float top = 0.0f;
       int sx = (int)x, sz = (int)z;
       if (sx >= 0 && sz >= 0 && sx < MAP_ARRAY_SIZE && sz < MAP_ARRAY_SIZE) {
@@ -787,6 +837,86 @@ SDL_Texture *scene3dViewRender(Scene3dView *v, const OverviewSnapshot *snap,
   }
   v->statMs = (float)(SDL_GetTicksNS() - startNs) / 1.0e6f;
   return v->targetTex;
+}
+
+SDL_Texture *scene3dViewRenderParts(Scene3dView *v,
+                                    const Scene3dViewParts *parts, int width,
+                                    int height, float dt) {
+  Scene3dViewInput in;
+  if (parts == NULL) {
+    return NULL;
+  }
+  memset(&in, 0, sizeof in);
+  in.om = parts->map;
+  in.tanks = parts->tanks;
+  in.lgms = parts->lgms;
+  in.bullets = parts->bullets;
+  in.heights = parts->heights;
+  return scene3dViewRenderInput(v, &in, width, height, dt);
+}
+
+void scene3dViewSetFocusFirst(Scene3dView *v, bool first) {
+  if (v != NULL) {
+    v->focusFirst = first;
+  }
+}
+
+void scene3dViewSetZoom(Scene3dView *v, float zoom) {
+  if (v == NULL) {
+    return;
+  }
+  if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
+  if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
+  v->zoom = zoom;
+}
+
+float scene3dViewZoom(const Scene3dView *v) {
+  return v != NULL ? v->zoom : 1.0f;
+}
+
+void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
+                                 int count) {
+  if (v == NULL) {
+    return;
+  }
+  v->havePlayerRgba = rgba != NULL && count > 0;
+  if (!v->havePlayerRgba) {
+    return;
+  }
+  for (int i = 0; i < MAX_TANKS; i++) {
+    static const uint8_t grey[4] = {160, 160, 160, 255};
+    memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
+  }
+}
+
+void scene3dViewSetLabelSelf(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->labelSelf = on;
+  }
+}
+
+bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
+                          float *mapX, float *mapY) {
+  float hit[3];
+  if (v == NULL || !v->camera.placed) {
+    return false;
+  }
+  /* The plane y = 0 when the ray misses the ground or meets it off the map,
+   * so a drag that leaves the map still has a point to hold on to. */
+  if (!scene3dCameraPickGround(&v->camera, px, py, v->lastHeights, hit, NULL,
+                               NULL)) {
+    float origin[3], dir[3];
+    scene3dCameraRay(&v->camera, px, py, origin, dir);
+    if (dir[1] > -1.0e-4f) {
+      return false;
+    }
+    float t = -origin[1] / dir[1];
+    hit[0] = origin[0] + dir[0] * t;
+    hit[2] = origin[2] + dir[2] * t;
+  }
+  if (mapX != NULL) *mapX = hit[0];
+  if (mapY != NULL) *mapY = hit[2];
+  return true;
 }
 
 const Scene3dCamera *scene3dViewCamera(const Scene3dView *v) {

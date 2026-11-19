@@ -3420,6 +3420,7 @@ set(WINBOLO_SCENE3D_SOURCES
 set(SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_gpu.c
     src/gui/sdl3/scene3d/scene3d_view.c
+    src/gui/sdl3/scene3d/scene3d_view_snapshot.c
     ${WINBOLO_SCENE3D_SOURCES})
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
@@ -3428,6 +3429,13 @@ target_link_libraries(scene3d PUBLIC SDL3::SDL3)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
+endif()
+# The standalone Log Viewer draws a recording through the same view
+# (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
+# it, which the client's embedded copy of the viewer is built without.
+if(TARGET LogViewer)
+    target_link_libraries(LogViewer PRIVATE scene3d)
+    target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
