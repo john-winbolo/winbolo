@@ -203,7 +203,7 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 typedef uint8_t Rgb[3];
 
 static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 104, 112, 70 };
+static const Rgb kSwamp = { 92, 104, 58 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
 static const Rgb kCraterFloor = { 70, 58, 48 };
