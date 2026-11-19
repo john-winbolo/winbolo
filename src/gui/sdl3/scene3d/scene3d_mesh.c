@@ -380,6 +380,8 @@ bool scene3dMeshAppend(Scene3dMesh *dst, const Scene3dMesh *src,
   uint32_t base = dst->vertCount;
   uint32_t i;
 
+  /* A mesh appended to itself would be read while it is moved to grow. */
+  if (dst == src) return false;
   if (src->vertCount == 0) return true;
   if (!scene3dMeshReserve(dst, src->vertCount, src->indexCount)) return false;
 
@@ -394,7 +396,8 @@ bool scene3dMeshAppend(Scene3dMesh *dst, const Scene3dMesh *src,
       v.normal[0] = mat[0] * nx + mat[4] * ny + mat[8] * nz;
       v.normal[1] = mat[1] * nx + mat[5] * ny + mat[9] * nz;
       v.normal[2] = mat[2] * nx + mat[6] * ny + mat[10] * nz;
-      vecNormalise(v.normal);
+      /* No normal is the unlit material, and stays none. */
+      if (nx != 0.0f || ny != 0.0f || nz != 0.0f) vecNormalise(v.normal);
     }
     if (tint != NULL) {
       int c;

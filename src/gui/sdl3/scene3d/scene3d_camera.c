@@ -325,6 +325,12 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   float dx, dy, dz, wreck[3], taken;
   bool cut;
 
+  /* A place or a heading that is not a number would stay in the camera for
+     good, since nothing compares with it: the camera keeps what it had. */
+  if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading) ||
+      !isfinite(dt)) {
+    return;
+  }
   taken = scene3dEntitiesTakeShakeIn(cam->entities);
   if (taken > cam->shake) cam->shake = taken;
   if (dt > 0.0f) {
@@ -406,7 +412,10 @@ void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
 static float surfaceAt(const uint8_t *heights, const uint8_t *tops, float x,
                        float z) {
   if (tops != NULL) {
-    int mx = (int)floorf(x), my = (int)floorf(z);
+    /* Compared as floats first: a number too big for an int, or none at
+       all, is not converted. */
+    int mx = x >= 0.0f && x < 256.0f ? (int)x : -1;
+    int my = z >= 0.0f && z < 256.0f ? (int)z : -1;
     if (mx >= 0 && mx < 256 && my >= 0 && my < 256 && tops[mx * 256 + my] > 0) {
       float base = heights != NULL
                        ? (float)heights[mx * 256 + my] * SCENE3D_HEIGHT_STEP
@@ -478,9 +487,9 @@ bool scene3dCameraPickSurface(const Scene3dCamera *cam, float px, float py,
     float x = origin[0] + dir[0] * t;
     float y = origin[1] + dir[1] * t;
     float z = origin[2] + dir[2] * t;
-    mx = (int)floorf(x);
-    my = (int)floorf(z);
-    if (mx < 0 || mx > 255 || my < 0 || my > 255) return false;
+    if (!(x >= 0.0f && x < 256.0f && z >= 0.0f && z < 256.0f)) return false;
+    mx = (int)x;
+    my = (int)z;
     if (hit != NULL) {
       hit[0] = x;
       hit[1] = y;

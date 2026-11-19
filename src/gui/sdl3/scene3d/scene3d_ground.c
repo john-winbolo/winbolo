@@ -56,8 +56,8 @@ static const uint8_t kRemembered[4] = { SCENE3D_REMEMBERED_R,
                                         SCENE3D_REMEMBERED_G,
                                         SCENE3D_REMEMBERED_B, 255 };
 static const uint8_t kEarth[4] = { 116, 94, 68, 255 };
-static const uint8_t kFriendly[4] = { 70, 168, 82, 255 };
-static const uint8_t kHostile[4] = { 190, 60, 50, 255 };
+static const uint8_t kFriendly[4] = { 40, 184, 96, 255 };
+static const uint8_t kHostile[4] = { 214, 50, 40, 255 };
 /* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
  * it was, was lost on a road and on its own pad. */
 static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
@@ -207,20 +207,20 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 typedef uint8_t Rgb[3];
 
 static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 92, 104, 58 };
+static const Rgb kSwamp = { 92, 126, 92 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
-static const Rgb kCraterFloor = { 104, 84, 62 };
+static const Rgb kCraterFloor = { 70, 56, 44 };
 static const Rgb kCraterLip = { 172, 148, 108 };
 static const Rgb kRubbleGround = { 132, 118, 100 };
 static const Rgb kSand = { 184, 170, 122 };
 static const Rgb kBankLow = { 104, 118, 96 };
-static const Rgb kAsphalt = { 82, 84, 90 };
+static const Rgb kAsphalt = { 86, 90, 98 };
 static const Rgb kRoadLine = { 214, 208, 182 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
-static const Rgb kSea = { 40, 100, 162 };
-static const Rgb kSeaBed = { 62, 88, 108 };
+static const Rgb kSea = { 50, 120, 178 };
+static const Rgb kSeaBed = { 70, 100, 118 };
 static const Rgb kBrick = { 172, 112, 82 };
 static const Rgb kBrickBase = { 112, 78, 62 };
 static const Rgb kRoof = { 192, 156, 116 };
@@ -1609,6 +1609,11 @@ static int softPiece(float f, float *through) {
   return c;
 }
 
+/* Whether the chunk built last was drawn from a tile sheet: the ground then
+ * has square corners, and its height is read the same way. One for the
+ * process, as the tables above are. */
+static bool gTileSurface = false;
+
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   return scene3dGroundHeightAtIn(NULL, heights, x, z);
 }
@@ -1631,9 +1636,21 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
   if (heights == NULL && ctx.kinds == NULL && seen == NULL) return 0.0f;
-  mx = (int)floorf(x);
-  my = (int)floorf(z);
-  if (!inMap(mx, my)) return 0.0f;
+  /* Compared as floats first: a number too big for an int, or none at all,
+     is not converted. */
+  if (!(x >= 0.0f && x < (float)MAP_ARRAY_SIZE && z >= 0.0f &&
+        z < (float)MAP_ARRAY_SIZE)) {
+    return 0.0f;
+  }
+  mx = (int)x;
+  my = (int)z;
+  if (gTileSurface) {
+    /* Ground drawn from a tile sheet: each square a face between its four
+       corners, as buildSquare makes it. */
+    float corner[4];
+    scene3dGroundCornerHeights(heights, mx, my, corner);
+    return withinSquare(corner, x - (float)mx, z - (float)my);
+  }
   softNode(&ctx, mx, my, &own);
   if (own.water) {
     softEval(&ctx, x, z, &s);
@@ -1822,6 +1839,14 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     for (k = 0; k < 3; k++) rgb[k] = paint->flatCol[k];
   } else {
     float fx = v->pos[0] - (float)mx, fz = v->pos[2] - (float)my;
+    /* A run of even squares drawn as one rectangle is coloured as its first
+       square, which reaches past that square: held to the square's own
+       edge, where the colour is the one all of them have, it does not run
+       on out to black or white. */
+    if (fx < 0.0f) fx = 0.0f;
+    if (fx > 1.0f) fx = 1.0f;
+    if (fz < 0.0f) fz = 0.0f;
+    if (fz > 1.0f) fz = 1.0f;
     softGroundColour(paint, fx, fz, rgb);
     if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
@@ -1838,7 +1863,7 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
       }
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
-      float t = (v->s.water - v->s.y) / 0.30f;
+      float t = (v->s.water - v->s.y) / 0.26f;
       if (t > 1.0f) t = 1.0f;
       for (k = 0; k < 3; k++) {
         float deep = (float)kBankLow[k] +
@@ -2534,14 +2559,16 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     for (j = 0; j <= SOFT_CELLS; j++) {
       softVert(ctx, mx, my, i, j, &v[i][j]);
       if (paint->crater && i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) {
-        /* The corners of the inner ring are the lip, a little above the
-           ground; between them the sides fall to the middle, the deepest. */
+        /* The corners of the inner ring are the lip, level with the ground;
+           between them the sides fall to the middle, the deepest. Nothing
+           stands above the ground: from a low camera a raised lip made the
+           whole thing a mound. */
         uint32_t h = hashSquare(mx, my, 103u + (uint32_t)(i * 7 + j));
         bool across = i == SOFT_CELLS / 2, down = j == SOFT_CELLS / 2;
-        float own = 0.02f * hashUnit(h);
-        v[i][j].pos[1] += across && down    ? -0.09f - own
-                          : across || down ? -0.04f - own
-                                           : 0.025f + own;
+        float own = 0.03f * hashUnit(h);
+        v[i][j].pos[1] += across && down    ? -0.20f - own
+                          : across || down ? -0.11f - own
+                                           : -0.01f - own;
       }
     }
   }
@@ -2804,16 +2831,155 @@ int scene3dGroundTreesAt(int mx, int my,
   return count;
 }
 
-static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+static bool isForestAt(const OverviewMap *om, int mx, int my) {
+  return inMap(mx, my) &&
+         scene3dGroundKindOfTile(om->tile[mx][my]) == SCENE3D_GROUND_FOREST;
+}
+
+bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+
+  for (dy = -1; dy <= 1; dy++) {
+    for (dx = -1; dx <= 1; dx++) {
+      if (!isForestAt(om, mx + dx, my + dy)) return false;
+    }
+  }
+  return true;
+}
+
+/* How much of the wind a leaf this far above its tree's foot takes: what a
+ * SCENE3D_MATERIAL_LEAVES vertex carries. */
+static float leafCarry(float up) {
+  up = (up - 0.08f) / 0.72f;
+  if (up < 0.0f) up = 0.0f;
+  if (up > 1.0f) up = 1.0f;
+  return up * sqrtf(up);
+}
+
+/* The trees of a forest square with forest all round it: nothing under them
+ * can be seen, so they are drawn as one roof of leaves, four triangles to a
+ * square, that joins its neighbours' at the corners. A corner stands high
+ * where the four squares round it are all deep forest and comes down to the
+ * ground where one is not, behind the trees of the forest's edge. Some
+ * squares have a crown standing up through the roof. */
+static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
+                      const OverviewMap *om, int mx, int my,
+                      const float corner[4], const SoftCtx *soft,
+                      const uint8_t tint[4]) {
+  static const Rgb kLeaf[4] = { { 62, 132, 58 }, { 46, 112, 64 },
+                                { 80, 138, 54 }, { 52, 120, 50 } };
+  static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
+  float p[5][3], up[5];
+  uint8_t col[5][4];
+  uint32_t hm = hashSquare(mx, my, 37u);
+  int high = 0, i, k;
+
+  for (i = 0; i < 4; i++) {
+    int cx = mx + kAt[i][0], cy = my + kAt[i][1];
+    uint32_t hc = hashSquare(cx, cy, 31u);
+    bool tall = scene3dGroundForestIsDeep(om, cx - 1, cy - 1) &&
+                scene3dGroundForestIsDeep(om, cx, cy - 1) &&
+                scene3dGroundForestIsDeep(om, cx - 1, cy) &&
+                scene3dGroundForestIsDeep(om, cx, cy);
+    up[i] = tall ? 0.32f + 0.40f * hashUnit(hc >> 9) : 0.05f;
+    p[i][0] = (float)cx + (tall ? (hashUnit(hc) - 0.5f) * 0.44f : 0.0f);
+    p[i][1] = corner[i] + up[i];
+    p[i][2] = (float)cy + (tall ? (hashUnit(hc >> 5) - 0.5f) * 0.44f : 0.0f);
+    shaded(col[i], kLeaf[(hc >> 3) & 3u],
+           tall ? 0.70f + 0.34f * hashUnit(hc >> 13) : 0.70f, tint);
+    if (tall) high++;
+  }
+  {
+    float fx = 0.34f + 0.32f * hashUnit(hm);
+    float fz = 0.34f + 0.32f * hashUnit(hm >> 7);
+    up[4] = 0.44f + 0.36f * hashUnit(hm >> 11);
+    p[4][0] = (float)mx + fx;
+    p[4][1] = (soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                            : withinSquare(corner, fx, fz)) + up[4];
+    p[4][2] = (float)my + fz;
+    shaded(col[4], kLeaf[(hm >> 3) & 3u], 0.76f + 0.36f * hashUnit(hm >> 15),
+           tint);
+  }
+  if (!scene3dMeshReserve(out, 12, 12)) return false;
+  for (i = 0; i < 4; i++) {
+    static const int kNext[4] = { 1, 2, 3, 0 };
+    int tri[3];
+    float n[3], e1[3], e2[3], len;
+
+    tri[0] = 4;
+    tri[1] = i;
+    tri[2] = kNext[i];
+    for (k = 0; k < 3; k++) {
+      e1[k] = p[tri[1]][k] - p[4][k];
+      e2[k] = p[tri[2]][k] - p[4][k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-9f) {
+      n[0] = 0.0f;
+      n[1] = 1.0f;
+      n[2] = 0.0f;
+    } else {
+      for (k = 0; k < 3; k++) n[k] /= len;
+    }
+    for (k = 0; k < 3; k++) {
+      Scene3dVertex *v = &out->verts[out->vertCount];
+      memcpy(v->pos, p[tri[k]], sizeof(v->pos));
+      memcpy(v->normal, n, sizeof(v->normal));
+      v->uv[0] = SCENE3D_UV_CARRY(leafCarry(up[tri[k]]));
+      v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+      memcpy(v->rgba, col[tri[k]], 4);
+      out->indices[out->indexCount++] = out->vertCount++;
+    }
+  }
+
+  /* A crown through the roof: on most squares of its rim, where the roof
+     comes down, and on half of the rest. */
+  if (hashUnit(hm >> 4) < (high < 4 ? 0.8f : 0.5f)) {
+    unsigned variant = (hm >> 9) % SCENE3D_TREE_VARIANTS;
+    float fx = 0.25f + 0.5f * hashUnit(hm >> 2);
+    float fz = 0.25f + 0.5f * hashUnit(hm >> 6);
+    float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                           : withinSquare(corner, fx, fz);
+    uint32_t first = out->vertCount, v;
+
+    if (!scratch->haveTree[variant]) {
+      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
+          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
+        return false;
+      }
+      scratch->haveTree[variant] = true;
+    }
+    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant], (float)mx + fx,
+                             y + 0.10f, (float)my + fz,
+                             hashUnit(hm >> 1) * 2.0f * PI_F,
+                             0.95f + 0.22f * hashUnit(hm >> 8), tint)) {
+      return false;
+    }
+    for (v = first; v < out->vertCount; v++) {
+      out->verts[v].uv[1] = SCENE3D_MATERIAL_CANOPY;
+    }
+  }
+  return true;
+}
+
+static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
+                     const OverviewMap *om, int mx, int my,
                      const float corner[4], const SoftCtx *soft,
                      const uint8_t tint[4]) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count = scene3dGroundTreesAt(mx, my, tree);
-  int t;
+  int count, t;
 
+  if (scene3dGroundForestIsDeep(om, mx, my)) {
+    return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
+  }
+  count = scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
+    uint32_t first = out->vertCount, v;
 
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
@@ -2835,8 +3001,167 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
+    /* A square's third tree is spare: a frame at low quality leaves it
+       out. */
+    if (t >= 2) {
+      for (v = first; v < out->vertCount; v++) {
+        out->verts[v].uv[0] -= SCENE3D_CARRY_SPARE;
+      }
+    }
   }
   return true;
+}
+
+/* Whether the small things on the ground are built: on unless a caller
+ * that counts triangles turns them off. */
+static bool gDetail = true;
+
+void scene3dGroundSetDetail(bool on) { gDetail = on; }
+
+/* A thin upright spike of three faces, its foot at (x, y, z), leaning by
+ * (lx, lz) at its tip. */
+static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
+                     float tall, float lx, float lz, float turn,
+                     const uint8_t foot[4], const uint8_t tip[4]) {
+  float base[3][3], top[3];
+  int i, k;
+
+  if (!scene3dMeshReserve(out, 9, 9)) return false;
+  for (i = 0; i < 3; i++) {
+    float a = turn + (float)i * (2.0f * PI_F / 3.0f);
+    base[i][0] = x + cosf(a) * half;
+    base[i][1] = y - 0.01f;
+    base[i][2] = z + sinf(a) * half;
+  }
+  top[0] = x + lx;
+  top[1] = y + tall;
+  top[2] = z + lz;
+  for (i = 0; i < 3; i++) {
+    /* Counter-clockwise seen from outside: the ring runs clockwise seen
+       from above as the angle grows (z is south). */
+    const float *p0 = base[(i + 1) % 3], *p1 = base[i];
+    float e1[3], e2[3], n[3], len;
+    const float *corner[3];
+    for (k = 0; k < 3; k++) {
+      e1[k] = p1[k] - p0[k];
+      e2[k] = top[k] - p0[k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-12f) len = 1.0f;
+    corner[0] = p0;
+    corner[1] = p1;
+    corner[2] = top;
+    for (k = 0; k < 3; k++) {
+      Scene3dVertex *v = &out->verts[out->vertCount];
+      memcpy(v->pos, corner[k], sizeof(v->pos));
+      v->normal[0] = n[0] / len;
+      v->normal[1] = n[1] / len;
+      v->normal[2] = n[2] / len;
+      v->uv[0] = SCENE3D_UV_MATERIAL;
+      v->uv[1] = SCENE3D_MATERIAL_TUFT;
+      memcpy(v->rgba, k == 2 ? tip : foot, 4);
+      out->indices[out->indexCount++] = out->vertCount++;
+    }
+  }
+  return true;
+}
+
+/* The small things that stand on open ground, drawn only from close by
+ * (SCENE3D_MATERIAL_TUFT): tufts on grass, with a flower here and there,
+ * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
+ * builder or wide enough to hide a mine, and a square with a mine has none.
+ * At most twenty one triangles to a square and about four on average. */
+static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
+                            const GroundSquare next[8], uint8_t flags,
+                            const float corner[4], const SoftCtx *soft,
+                            const uint8_t tint[4]) {
+  static const Rgb kTuftLow = { 56, 106, 44 }, kTuftTip = { 156, 196, 92 };
+  static const Rgb kReedLow = { 84, 100, 50 }, kReedTip = { 150, 150, 84 };
+  static const Rgb kStone = { 138, 134, 126 };
+  static const Rgb kPetal[3] = { { 244, 240, 226 }, { 240, 214, 96 },
+                                 { 176, 150, 214 } };
+  int mx = mine->mx, my = mine->my;
+  uint32_t h = hashSquare(mx, my, 53u);
+  uint8_t low[4], tip[4];
+  bool ok = true;
+  int count, i;
+
+  if (!gDetail || (flags & OVERVIEW_F_MINE) != 0) return true;
+#define DETAIL_Y(fx, fz)                                         \
+  (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
+                : withinSquare(corner, (fx), (fz)))
+  if (mine->kind == SCENE3D_GROUND_SWAMP) {
+    /* Reeds: on two squares in three, a clump of two or three. */
+    if (hashUnit(h) > 0.66f) return true;
+    count = 2 + (int)((h >> 9) & 1u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
+      float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
+      float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
+      shaded(low, kReedLow, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
+      shaded(tip, kReedTip, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
+      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                    0.026f, 0.14f + 0.08f * hashUnit(hr >> 11),
+                    (hashUnit(hr >> 4) - 0.5f) * 0.07f,
+                    (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
+                    low, tip);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_GRASS) {
+    /* Stones where a neighbour stands a cliff above. */
+    for (i = 0; i < 4 && ok; i++) {
+      uint32_t hs = hashSquare(mx, my, 67u + (uint32_t)i);
+      float fx, fz, size;
+      if (next[i].kind == SCENE3D_GROUND_UNSEEN ||
+          next[i].height - mine->height <= SCENE3D_CLIFF_STEP ||
+          hashUnit(hs) > 0.6f) {
+        continue;
+      }
+      fx = 0.5f + (float)kEdges[i].dx * 0.24f + (hashUnit(hs >> 4) - 0.5f) * 0.4f *
+                                                    (kEdges[i].dx == 0 ? 1.0f : 0.2f);
+      fz = 0.5f + (float)kEdges[i].dy * 0.24f + (hashUnit(hs >> 8) - 0.5f) * 0.4f *
+                                                    (kEdges[i].dy == 0 ? 1.0f : 0.2f);
+      size = 0.045f + 0.04f * hashUnit(hs >> 12);
+      shaded(low, kStone, 0.78f + 0.2f * hashUnit(hs >> 2), tint);
+      shaded(tip, kStone, 1.0f + 0.12f * hashUnit(hs >> 6), tint);
+      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                    size, size * 0.9f, size * 0.3f, 0.0f, hashUnit(hs) * PI_F,
+                    low, tip);
+    }
+    /* Tufts: on one square in three, three blades that lean apart. */
+    if (hashUnit(h) < 0.34f) {
+      uint32_t ht = hashSquare(mx, my, 71u);
+      float fx = 0.14f + 0.72f * hashUnit(ht);
+      float fz = 0.14f + 0.72f * hashUnit(ht >> 7);
+      float y = DETAIL_Y(fx, fz);
+      float tall = 0.11f + 0.07f * hashUnit(ht >> 11);
+      float turn = hashUnit(ht >> 5) * 2.0f * PI_F;
+      shaded(low, kTuftLow, 0.9f + 0.2f * hashUnit(ht >> 3), tint);
+      shaded(tip, kTuftTip, 0.9f + 0.2f * hashUnit(ht >> 9), tint);
+      for (i = 0; i < 3 && ok; i++) {
+        float a = turn + (float)i * 2.1f;
+        ok = addSpike(out, (float)mx + fx + cosf(a) * 0.03f, y,
+                      (float)my + fz + sinf(a) * 0.04f, 0.045f,
+                      tall * (i == 0 ? 1.0f : 0.78f), cosf(a) * 0.09f,
+                      sinf(a) * 0.09f, a, low, tip);
+      }
+    } else if (hashUnit(h) > 0.93f) {
+      /* A flower: a stalk with a small pale head. */
+      float fx = 0.15f + 0.7f * hashUnit(h >> 4);
+      float fz = 0.15f + 0.7f * hashUnit(h >> 10);
+      float y = DETAIL_Y(fx, fz);
+      shaded(low, kTuftLow, 1.0f, tint);
+      shaded(tip, kPetal[(h >> 13) % 3u], 1.0f, tint);
+      ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.014f, 0.08f,
+                    0.0f, 0.0f, 0.0f, low, low) &&
+           addSpike(out, (float)mx + fx, y + 0.065f, (float)my + fz, 0.045f,
+                    0.04f, 0.0f, 0.0f, 0.5f, tip, tip);
+    }
+  }
+#undef DETAIL_Y
+  return ok;
 }
 
 /* Which way a moored boat points: its bow away from the bank the tile was
@@ -3027,6 +3352,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     /* Asphalt down the middle towards every neighbour the road joins, and
        verge in what is left. */
     for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kAsphalt[k];
+    /* A fine grain, so a wide field of road is a surface and not a hole. */
+    paint.flatMaterial = SCENE3D_MATERIAL_MASONRY;
     for (i = 0; i < SOFT_CELLS; i++) {
       for (j = 0; j < SOFT_CELLS; j++) {
         int a = i == 0 ? 0 : i == SOFT_CELLS - 1 ? 2 : 1;
@@ -3062,12 +3389,13 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
+  ok = ok && addGroundDetail(out, &mine, next, flags, corner, &ctx, tint);
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_FOREST:
-      ok = ok && addTrees(out, scratch, mx, my, corner, &ctx, tint);
+      ok = ok && addTrees(out, scratch, om, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_ROAD:
       /* A centre line where the road runs straight on or ends, and none
@@ -3188,7 +3516,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                                   (const uint8_t (*)[4])cornerCol, tint);
       break;
     case SCENE3D_GROUND_FOREST:
-      ok = SOFT_SURFACE() && addTrees(out, scratch, mx, my, mine.corner, NULL, tint);
+      ok = SOFT_SURFACE() &&
+           addTrees(out, scratch, om, mx, my, mine.corner, NULL, tint);
       break;
     case SCENE3D_GROUND_ROAD:
       ok = uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,
@@ -3262,6 +3591,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   }
 #undef SOFT_SURFACE
 
+  ok = ok && addGroundDetail(out, &mine, next, flags, mine.corner, NULL, tint);
+
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */
   for (i = 0; i < 4 && ok; i++) {
@@ -3317,6 +3648,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   }
   memset(&scratch, 0, sizeof(scratch));
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
+  gTileSurface = atlas != NULL;
   if (atlas == NULL) {
     /* Every square the painted surface reads, read once. Without the
        memory for it each is read as it is wanted. */
@@ -3412,6 +3744,12 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
  * height units, for picking. One table for the process. */
 static uint8_t gTops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
 static bool gHaveTops = false;
+/* Whose map that table and the table of kinds hold: the record last synced.
+ * Only ever compared, never read through, so it may outlive the record. A
+ * sync from another record writes both tables whole, and a reset of another
+ * record leaves them alone, so two views of different maps never leave a
+ * mixture of the two here. */
+static const Scene3dGroundSeen *gTablesOf = NULL;
 
 const uint8_t *scene3dGroundTops(void) {
   return gHaveTops ? gTops : NULL;
@@ -3431,8 +3769,11 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile) {
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
   memset(seen->look, 0, sizeof(seen->look));
-  gHaveTops = false;
-  gHaveKinds = false;
+  if (gTablesOf == seen || gTablesOf == NULL) {
+    gHaveTops = false;
+    gHaveKinds = false;
+    gTablesOf = NULL;
+  }
 }
 
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
@@ -3440,6 +3781,12 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
   int changed = 0;
   int x, y;
 
+  if (gTablesOf != seen) {
+    /* The tables hold another record's map: all of this one goes in. */
+    gHaveTops = false;
+    gHaveKinds = false;
+    gTablesOf = seen;
+  }
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t tile = om->tile[x][y];

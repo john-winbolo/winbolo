@@ -172,10 +172,13 @@ typedef struct Scene3dGpuFrame {
  * eye.
  *
  * A mesh may have detail: its SCENE3D_MATERIAL_LEAVES triangles are drawn
- * only while the mesh is within a distance that goes with the frame's
- * quality, 10, 18 or 36 squares, and its SCENE3D_MATERIAL_LEAVES_FAR
- * triangles stand in for them beyond it. The stand-ins are also what casts
- * the leaves' shadow at any distance. A forest's trees are built that way.
+ * only within a distance of the eye that goes with the frame's quality, 8,
+ * 12 or 18 squares, and its SCENE3D_MATERIAL_LEAVES_FAR triangles stand in
+ * for them beyond it. Over the last quarter of that distance each pixel
+ * draws one or the other, more of them the stand-in the further off, so no
+ * tree changes at once. The stand-ins are also what casts the leaves' shadow
+ * at any distance. A forest's trees are built that way. A frame at low
+ * quality leaves out the trees marked SCENE3D_CARRY_SPARE.
  *
  * The drawer keeps a ball round each mesh and leaves out a draw that is
  * wholly outside the picture, so a caller may draw everything near the

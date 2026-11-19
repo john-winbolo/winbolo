@@ -30,7 +30,8 @@ cbuffer VertexUniforms : register(b0, space1) {
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
   float4   uClock; /* x: the time in seconds; y: how hard the wind blows;
-                      z: how many of uClear are in use */
+                      z: how many of uClear are in use; w: 1 leaves out
+                      the spare trees */
   float4   uClear[16]; /* places where trees are drawn low so that what
                           stands among them shows: x and z in world space,
                           and in w how far out the trees are at their
@@ -89,11 +90,20 @@ VertexOutput main(VertexInput input) {
   pos.z += uAnim.z * 0.025;
 
   float4 world = mul(uModel, float4(pos, 1.0));
+  bool hidden = false;
+  bool canopy = material > 14.5 && material < 15.5;
   if ((material > 8.5 && material < 9.5) ||
-      (material > 12.5 && material < 13.5)) {
-    /* Leaves, whole or as they are drawn far off: the wind leans a crown one way and back, more the higher up
-     * it is, in gusts that cross the map. Squares are small numbers, so the
-     * sines here are of small numbers too. */
+      (material > 12.5 && material < 13.5) || canopy) {
+    /* A spare tree (SCENE3D_CARRY_SPARE) is left out of a frame that draws
+     * fewer of them. */
+    if (carried > 1.5) {
+      carried -= 2.0;
+      hidden = uClock.w > 0.5;
+    }
+    /* Leaves, whole, as they are drawn far off, or as a forest's roof: the
+     * wind leans a crown one way and back, more the higher up it is, in
+     * gusts that cross the map. Squares are small numbers, so the sines here
+     * are of small numbers too. */
     float t = uClock.x;
     float gust = 0.6 + 0.4 * sin(t * 0.31 + world.x * 0.11 + world.z * 0.07);
     float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
@@ -110,8 +120,9 @@ VertexOutput main(VertexInput input) {
       low = max(low, 1.0 - smoothstep(uClear[i].w, uClear[i].w + 0.75, away));
     }
     if (low > 0.0) {
-      float up = pow(carried, 0.6667) * 0.66;
-      world.y -= up * 0.78 * low;
+      /* A forest's roof goes right down, since nothing shows through it. */
+      float up = pow(carried, 0.6667) * (canopy ? 0.72 : 0.66);
+      world.y -= up * (canopy ? 0.97 : 0.78) * low;
     }
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
@@ -128,5 +139,9 @@ VertexOutput main(VertexInput input) {
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);
   output.distance = output.clipPos.w;
+  if (hidden) {
+    /* Every corner of its triangles at one point outside the picture. */
+    output.clipPos = float4(2.0, 2.0, 2.0, 1.0);
+  }
   return output;
 }

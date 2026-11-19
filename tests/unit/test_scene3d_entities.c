@@ -634,17 +634,19 @@ int run_scene3d_entities_motion(void) {
     UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
     for (y = 0; y < MAP_ARRAY_SIZE; y++) om->tile[100][y] = GRASS;
 
-    /* A tank that leaves the lists with no explosion by it has only gone
-     * out of sight: nothing is left. */
+    /* Another player's tank that leaves the lists with no explosion by it
+     * has only gone out of sight: nothing is left. */
     scene3dEntitiesReset();
     tanks.pos[0].my = 100;
     tanks.pos[0].wy = 0;
+    tanks.pos[0].frame = TANK_EVIL_0;
     scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     tanks.numTanksScreen = 0;
     scene3dEntitiesAdvance(0.05f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    tanks.pos[0].frame = TANK_SELF_0;
 
     /* One that leaves beside an explosion blew up: a wreck where it stood,
      * burning, a scorch mark under it, and the camera is told to stay. */
@@ -1021,6 +1023,162 @@ int run_scene3d_entities_false(void) {
     om->flags[99][100] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT | OVERVIEW_F_HIDDEN;
     GONE_WITH_BANG(0);
     om->flags[99][100] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+
+    /* A tank waiting to come back is listed at the map's far corner or its
+     * origin: nothing stands there, and going there from where it was is the
+     * tank leaving, not a drive across the map, so no dust and no marks. */
+    {
+        uint32_t before = 0, after = 0;
+        static const int kAway[2] = { 255, 0 };
+        int a;
+        for (a = 0; a < 2; a++) {
+            scene3dEntitiesReset();
+            scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+            tanks.numTanksScreen = 1;
+            scene3dEntitiesAdvance(0.05f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+            UT_ASSERT(countKind(out, count, SCENE3D_MODEL_TANK) == 1);
+            scene3dEntitiesMarks(&before);
+            tanks.pos[0].mx = (BYTE)kAway[a];
+            tanks.pos[0].my = (BYTE)kAway[a];
+            for (i = 0; i < 4; i++) {
+                scene3dEntitiesAdvance(0.05f);
+                count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                             NULL);
+                UT_ASSERT(count == 0);
+            }
+            scene3dEntitiesMarks(&after);
+            UT_ASSERT(after == before);
+            tanks.pos[0].mx = 100;
+            tanks.pos[0].my = 100;
+        }
+        /* A builder and a shell listed there are left out the same way. */
+        memset(&man, 0, sizeof(man));
+        man.mx = 255;
+        man.my = 255;
+        man.frame = LGM0;
+        lgms = &man;
+        memset(&shell, 0, sizeof(shell));
+        shell.frame = SHELL_DIR0;
+        {
+            screenBullets away = &shell;
+            tanks.numTanksScreen = 0;
+            scene3dEntitiesReset();
+            count = scene3dEntitiesBuild(out, 128, &tanks, &lgms, &away, om,
+                                         NULL);
+            UT_ASSERT(count == 0);
+        }
+        tanks.numTanksScreen = 1;
+    }
+
+    /* Builds were missed between the tank being listed and its being gone:
+     * the caller said so, or the time step it gave is as long as a pause,
+     * clamped or not. Whatever happened in between, nothing is made of it. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteGap();
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.25f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    /* An explosion that was already going before the pause is not new after
+     * it, and neither is a shell: no wreck from a tank that leaves next. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    scene3dEntitiesNoteGap();
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    tanks.numTanksScreen = 1;
+
+    /* An explosion in the very first build is not new in the second: the
+     * camera does not shake for it then. */
+    scene3dEntitiesReset();
+    tanks.pos[0].frame = TANK_SELF_0;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    scene3dEntitiesTakeShake();
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
+
+    /* The player's own tank leaving the lists is its death, forest beside it
+     * or not, since it is in every list while it lives. After a pause it is
+     * not: the player may have died and come back long ago. */
+    om->tile[101][101] = FOREST;
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesNoteGap();
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    om->tile[101][101] = GRASS;
+    tanks.pos[0].frame = TANK_EVIL_0;
+    tanks.numTanksScreen = 1;
+
+    /* A tank's fireball is listed at its middle, a shell's explosion at its
+     * corner: one on the square's corner where a tank has just gone is drawn
+     * there, and one with no tank gone near it half a square on. */
+    {
+        struct screenBulletsObj ball;
+        screenBullets one = &ball;
+        memset(&ball, 0, sizeof(ball));
+        ball.mx = 100;
+        ball.my = 100;
+        ball.wx = 128;
+        ball.wy = 128;
+        ball.frame = SHELL_EXPLOSION1;
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        UT_ASSERT(count >= 1);
+        for (i = 0; i < count; i++) {
+            if (out[i].kind == SCENE3D_MODEL_EXPLOSION) {
+                UT_ASSERT(fabsf(out[i].pos[0] - 101.0f) < 0.02f);
+            }
+        }
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 0;
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &one, om, NULL);
+        x = 0;
+        for (i = 0; i < count; i++) {
+            if (out[i].kind == SCENE3D_MODEL_EXPLOSION) {
+                UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 0.02f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.02f);
+                x++;
+            }
+        }
+        UT_ASSERT(x == 1);
+        tanks.numTanksScreen = 1;
+    }
 
     /* The ground it stood on has gone out of sight since. */
     scene3dEntitiesReset();

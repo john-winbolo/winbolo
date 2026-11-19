@@ -127,6 +127,22 @@ extern "C" {
                                          its x and y, that the drawer turns
                                          to face the eye when it batches it:
                                          a puff of smoke. Drawn as plain */
+#define SCENE3D_MATERIAL_CANOPY 15.0f /* the roof of leaves over the middle
+                                         of a forest, and a crown that stands
+                                         up through it: sways as leaves do,
+                                         is drawn at every distance, and goes
+                                         right down to the ground round a
+                                         tank or a builder. Carries what
+                                         leaves carry */
+#define SCENE3D_MATERIAL_TUFT 16.0f /* small things on the ground: tufts of
+                                       grass, reeds, stones, flowers. Drawn
+                                       only within a few squares of the eye,
+                                       thinning out with distance, and not
+                                       at all at low quality. Casts no
+                                       shadow. Carries nothing */
+/* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
+ * marks a spare tree: one a frame at low quality leaves out. */
+#define SCENE3D_CARRY_SPARE 2.0f
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))

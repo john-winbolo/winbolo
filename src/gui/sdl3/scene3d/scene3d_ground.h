@@ -86,7 +86,7 @@ extern "C" {
                                              water with the river */
 #define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
                                              surface, away from any land */
-#define SCENE3D_SEA_DEPTH        0.32f
+#define SCENE3D_SEA_DEPTH        0.27f
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
@@ -106,7 +106,8 @@ typedef enum Scene3dGroundKind {
                                 or a flat quad at ground level (tiles) */
   SCENE3D_GROUND_CRATER,     /* dished patch */
   SCENE3D_GROUND_RUBBLE,     /* flat ground strewn with small blocks */
-  SCENE3D_GROUND_FOREST,     /* flat quad and two to four trees */
+  SCENE3D_GROUND_FOREST,     /* flat quad and two or three trees, or a roof
+                                of leaves (scene3dGroundForestIsDeep) */
   SCENE3D_GROUND_RIVER,      /* water at SCENE3D_RIVER_LEVEL, banked */
   SCENE3D_GROUND_DEEP_SEA,   /* darker water at SCENE3D_SEA_LEVEL */
   SCENE3D_GROUND_BOAT,       /* river quad and a moored boat */
@@ -187,8 +188,11 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile);
 /* The same for every square of the map scene3dGroundSync last compared,
  * tops[mx * 256 + my], for scene3dCameraPickSurface: what a click can land
  * on besides the ground. NULL until a sync has run and again after
- * scene3dGroundSeenReset. There is one table for the process, so it follows
- * whichever view synced last. */
+ * scene3dGroundSeenReset of that same record. There is one table for the
+ * process and it holds the whole map of whichever record synced last, never
+ * part of one and part of another; a view that shares the process with
+ * another keeps its own (scene3dGroundTopOfTile over its record's tiles) and
+ * reads heights with scene3dGroundHeightAtIn. */
 const uint8_t *scene3dGroundTops(void);
 
 /* The trees a forest square is drawn with: where each stands in the square
@@ -205,6 +209,20 @@ typedef struct Scene3dGroundTree {
 int scene3dGroundTreesAt(int mx, int my,
                          Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
+/* Whether chunks are built with the small things that stand on open ground:
+ * tufts and a few flowers on grass, reeds in swamp, stones at a cliff's
+ * foot (SCENE3D_MATERIAL_TUFT, which the drawer shows only within a few
+ * squares of the eye and not at low quality). On to begin with. For the
+ * process: a caller that counts a chunk's triangles turns it off. */
+void scene3dGroundSetDetail(bool on);
+
+/* Whether a square is forest with forest on all eight sides. Such a square
+ * is built with no trees of its own: a roof of leaves
+ * (SCENE3D_MATERIAL_CANOPY) covers it and joins its neighbours', with a crown
+ * standing up through it here and there. A forest square that is not deep
+ * keeps its trees. */
+bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
+
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
  * heights. The water levels are not included. */
@@ -214,7 +232,9 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
 /* The height of the painted ground under world point (x, z), as it is drawn.
  * Shores and the squares that stay square depend on what each square is,
  * which is taken from the map scene3dGroundSync last compared, or is all
- * grass before any sync. In a water square it is the height the water's
+ * grass before any sync. After a chunk has been built from a tile sheet it
+ * is that ground instead, flat between each square's four corners
+ * (scene3dGroundCornerHeights), until a chunk is next built painted. In a water square it is the height the water's
  * level is measured from, not the bed. Zero for a point off the map, and for
  * NULL heights before any sync. */
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);

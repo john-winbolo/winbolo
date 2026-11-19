@@ -653,8 +653,9 @@ static uint8_t *gHeights = NULL;
 static bool gChunkStats = false;
 /* The triangles of the ground built so far, by what they are: painted
  * ground, rock, water, leaves, the crowns that stand in for leaves far off,
- * and everything else. */
-static uint32_t gBuiltParts[6];
+ * everything else, a deep forest's roof of leaves, and the small things on
+ * the ground. */
+static uint32_t gBuiltParts[8];
 
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
@@ -887,6 +888,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
             part = 3;
           } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
             part = 4;
+          } else if (named && a->uv[1] == SCENE3D_MATERIAL_CANOPY) {
+            part = 6;
+          } else if (named && a->uv[1] == SCENE3D_MATERIAL_TUFT) {
+            part = 7;
           } else if (named && a->uv[1] == SCENE3D_MATERIAL_ROCK) {
             part = 1;
           } else if (named && (a->uv[1] == SCENE3D_MATERIAL_GROUND ||
@@ -921,10 +926,11 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   }
   if (built > 0) {
     printf("ground: %d chunks built in %.1f ms, %.2f ms each\n", built,
-           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);    printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
-           "%u other triangles\n",
+           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);
+    printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
+           "%u forest roof, %u ground detail, %u other triangles\n",
            gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],
-           gBuiltParts[4], gBuiltParts[5]);
+           gBuiltParts[4], gBuiltParts[6], gBuiltParts[7], gBuiltParts[5]);
   }
   scene3dMeshFree(&mesh);
   return ok;

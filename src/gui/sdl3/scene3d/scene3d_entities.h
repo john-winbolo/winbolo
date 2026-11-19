@@ -70,10 +70,13 @@
  *    Flash    a shell that was in no list the build before
  *             appears just ahead of a tank, going its way.
  *             A shell passing from behind was never new.
- *    Wreck    the player's own tank is listed dead with a
- *             frame of its own (TANK_TRANSPARENT) after
- *             being listed whole: that is told, not worked
- *             out. Any other tank leaves a wreck only if it
+ *    Wreck    the player's own tank is in every list while
+ *             it lives, so its leaving the lists (as the
+ *             game's client has it) or being listed with the
+ *             frame that draws nothing (TANK_TRANSPARENT)
+ *             after being listed whole is its death: that is
+ *             told, not worked out. Any other tank leaves a
+ *             wreck only if it
  *             leaves the lists from open ground in plain
  *             sight (its square and the eight round it live,
  *             in sight, not hidden and not forest, then and
@@ -92,8 +95,8 @@
  *             after it stops walking.
  *    Shake    an explosion seen from its start, near the
  *             player's own listed tank.
- *  A build more than a quarter of a second after the one
- *  before, and the first build, compare nothing. Tanks leave
+ *  A build after a pause (scene3dEntitiesNoteGap) and the
+ *  first build compare nothing. Tanks leave
  *  track marks on grass, swamp and rubble, and explosions
  *  a faint stain of soot, both kept as one mesh
  *  (scene3dEntitiesMarks). Track marks fade out over a
@@ -213,6 +216,14 @@ void scene3dEntitiesSetEffects(bool on);
 /* Tells the effects how many seconds have passed since the last build. A
  * build with no call before it counts as a sixtieth of a second. */
 void scene3dEntitiesAdvance(float dt);
+
+/* Says that builds were missed before the next one: the view was not up, or
+ * the picture was blacked out. The next build then compares nothing with the
+ * one before it, as the first build does. A build that comes two seconds
+ * or more after the last by the clock on the wall, or after a time step of a
+ * quarter of a second or more, is taken the same way without being told. */
+void scene3dEntitiesNoteGap(void);
+void scene3dEntitiesNoteGapIn(Scene3dEntityState *state);
 
 /* How hard the camera should shake for the explosions first seen since this
  * was last called: 0 for none, 1 for one on the player's own tank, less with
