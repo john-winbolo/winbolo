@@ -479,7 +479,7 @@ void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
      * for, which is how a seed reaches the players in a game:
      *   - a Natural seed, sized ('Q', 30 characters) or not ('N', 29), has
      *     no room for a suffix. It is written in the 'Q' layout, a size of
-     *     0 standing for full size, and its first letter says how hilly:
+     *     0 standing for full size, and its first letter gives the hills:
      *     one of kHillyNatural, for hills 1 to MAPGEN_HILLS_MAX.
      *   - a 'K' seed with its size suffix is 30 characters too. Its last hex
      *     digit is four of the seven bits it does not use, and holds the

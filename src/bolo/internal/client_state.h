@@ -67,7 +67,7 @@ typedef struct {
                                      * connection state by clientStateCreate. */
     /* The predicted tank's residual speed after each input in history was
      * applied, in the same slots. A tank under tank_min_move moves only on
-     * the ticks its saved-up speed reaches it, and no snapshot says how much
+     * the ticks its saved-up speed reaches it, and no snapshot carries how much
      * the server's tank has saved, so a replay starts from what this client
      * had saved after the input the snapshot acknowledges. Starting it from
      * the newest tick's value instead put the replayed tank a tick out of

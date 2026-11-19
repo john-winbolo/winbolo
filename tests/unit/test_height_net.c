@@ -93,7 +93,7 @@ static bool hnRoundRunning(LoopbackHarness *h, void *user) {
 }
 
 /* Plays one round and checks what the client holds once its tank is on the
- * map. hillyPath NULL is the flat round. Returns 0, or 1 having said why. */
+ * map. hillyPath NULL is the flat round. Returns 0, or 1 having printed why. */
 static int hnRound(LoopbackHarness *h, const char *tag, const char *hillyPath,
                    const char *modDir) {
     static BYTE   serverHeights[SERVER_SIM_HEIGHT_BYTES];
