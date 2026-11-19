@@ -1049,6 +1049,8 @@ typedef struct Options {
                              play, each to its own file */
   float       playStep;   /* seconds between them */
   bool        playDie;    /* the player's own tank is the one blown up */
+  bool        playSink;   /* the ally on the boat is blown up, and the camera
+                             is on it */
   int         playEvery;  /* write every this many frames; the rest are
                              played and not written */
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
@@ -1088,7 +1090,8 @@ static int usage(void) {
           "       --play N draws N frames of a short play on the sample\n"
           "       map, --step seconds apart, to out-000.png and on;\n"
           "       --every K writes one frame in K; --die blows up the\n"
-          "       player's own tank\n"
+          "       player's own tank; --sink blows up the ally on its\n"
+          "       boat and puts the camera there\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1130,6 +1133,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->play = 0;
   o->playStep = 0.05f;
   o->playDie = false;
+  o->playSink = false;
   o->playEvery = 1;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
@@ -1156,6 +1160,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hills") == 0) {
       o->hills = true;
+      continue;
+    }
+    if (strcmp(arg, "--sink") == 0) {
+      o->playSink = true;
       continue;
     }
     if (strcmp(arg, "--die") == 0) {
@@ -1392,11 +1400,11 @@ static BYTE playBangFrame(float since) {
  * east and is blown up; an ally sails down the river; a builder walks west
  * and stops; a tree is felled and two walls are knocked down; a shell lands
  * in the river. Returns true when the map changed at this step. */
-static bool playLists(float t, float step, bool die, ShotMap *map,
+static bool playLists(float t, float step, bool die, bool sink, ShotMap *map,
                       screenTanks *tanks, struct screenLgmObj lgm[2],
                       struct screenBulletsObj shot[6], screenBullets *bullets,
                       float self[3]) {
-  const float dieAt = 2.2f, killAt = 1.6f;
+  const float dieAt = 2.2f, killAt = 1.6f, sinkAt = 0.8f;
   bool changed = false;
   int n = 0, b = 0;
   float x, z, heading;
@@ -1433,14 +1441,22 @@ static bool playLists(float t, float step, bool die, ShotMap *map,
     tanks->pos[n].playerNum = 1;
     n++;
   }
-  /* An ally on a boat, south down the river, slowing to a stop. */
-  playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
-            &tanks->pos[n].wy, 47.5f - 0.5f,
-            30.0f + 1.2f * (t < 2.5f ? t : 2.5f) - 0.5f);
-  tanks->pos[n].angle = 128;
-  tanks->pos[n].frame = TANK_GOODBOAT_8;
-  tanks->pos[n].playerNum = 2;
-  n++;
+  /* An ally on a boat, south down the river, slowing to a stop; with
+     --sink it is blown up on the way and the camera is on it. */
+  if (!sink || t < sinkAt + 0.05f) {
+    playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+              &tanks->pos[n].wy, 47.5f - 0.5f,
+              30.0f + 1.2f * (t < 2.5f ? t : 2.5f) - 0.5f);
+    tanks->pos[n].angle = 128;
+    tanks->pos[n].frame = TANK_GOODBOAT_8;
+    tanks->pos[n].playerNum = 2;
+    n++;
+  }
+  if (sink) {
+    self[0] = 47.5f;
+    self[1] = 30.0f + 1.2f * sinkAt + 0.6f;
+    self[2] = 0.0f;
+  }
   tanks->numTanksScreen = (BYTE)n;
 
   /* A builder walking west and stopping to work, and one coming down. */
@@ -1463,13 +1479,14 @@ static bool playLists(float t, float step, bool die, ShotMap *map,
   {
     /* Where each explosion is and when it begins: the shell's, one in the
        river, the enemy's and, with --die, the player's own. */
-    const float at[4][3] = {
+    const float at[5][3] = {
       {41.0f, 41.4f - 1.4f * 0.6f - 0.55f - 3.5f - 0.5f, 1.1f},
       {47.0f, 32.0f, 0.8f},
       {42.2f + 1.3f * killAt - 0.5f, 39.0f, killAt},
       {41.0f, 41.4f - 2.8f - 0.5f, die ? dieAt : -100.0f},
+      {47.0f, 30.0f + 1.2f * sinkAt - 0.5f, sink ? sinkAt : -100.0f},
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
       BYTE frame = playBangFrame(t - at[i][2]);
       if (frame == 0) continue;
       playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy, at[i][0],
@@ -1526,8 +1543,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     screenBullets bullets = NULL;
     Scene3dGpuFrame frame;
 
-    if (playLists(t, o->playStep, o->playDie, map, &tanks, lgm, shot, &bullets,
-                  self)) {
+    if (playLists(t, o->playStep, o->playDie, o->playSink, map, &tanks, lgm,
+                  shot, &bullets, self)) {
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive);
       om->generation = generation;
