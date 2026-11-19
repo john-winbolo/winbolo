@@ -447,7 +447,9 @@ int run_scene3d_camera_rig(void) {
     /* How much of the heading is followed: all of it in chase, none at the
      * top, and never more as the slide goes up. */
     UT_ASSERT(scene3dCameraFollowWeight(0.0f) == 1.0f);
-    UT_ASSERT(scene3dCameraFollowWeight(SCENE3D_CAM_FOLLOW_FADE_START) == 1.0f);
+    UT_ASSERT(scene3dCameraFollowWeight(SCENE3D_CAM_FOLLOW_UNTIL - 0.01f) ==
+              1.0f);
+    UT_ASSERT(scene3dCameraFollowWeight(SCENE3D_CAM_FOLLOW_UNTIL) == 0.0f);
     UT_ASSERT(scene3dCameraFollowWeight(1.0f) == 0.0f);
     last = 1.0f;
     for (i = 0; i <= 100; i++) {
@@ -594,6 +596,87 @@ int run_scene3d_camera_rig(void) {
         twoThirds = cam.distance;
         UT_ASSERT_MSG(half >= 12.0f && half <= 16.0f, "%f", (double)half);
         UT_ASSERT(top > 40.0f && twoThirds < top * 0.5f);
+    }
+
+    /* ---- the tank turning right round ---- */
+    /* At every slide, as the heading goes through a whole turn a degree at
+     * a time, the camera's yaw moves by no more than the heading did: the
+     * picture never jumps, whichever way the tank faces. Past
+     * SCENE3D_CAM_FOLLOW_UNTIL it does not move at all. Both placed straight
+     * there and eased from frame to frame. */
+    {
+        static const float kSlide[9] = { 0.0f, 0.3f, 0.55f, 0.59f, 0.6f,
+                                         0.7f, 0.8f,  0.9f,  1.0f };
+        const float degree = PI_F / 180.0f;
+        int s, eased;
+        for (s = 0; s < 9; s++) {
+            for (eased = 0; eased < 2; eased++) {
+                float before, step, most = 0.0f;
+                scene3dCameraInit(&cam);
+                scene3dCameraSetSlide(&cam, kSlide[s]);
+                scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+                before = cam.yaw;
+                /* Twice round, and on through south both ways. */
+                for (i = 1; i <= 1080; i++) {
+                    float heading = (float)(i <= 720 ? i : 1440 - i) * degree;
+                    scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2],
+                                        heading, eased ? 1.0f / 60.0f : 0.0f);
+                    step = fabsf(remainderf(cam.yaw - before, 2.0f * PI_F));
+                    if (step > most) most = step;
+                    before = cam.yaw;
+                }
+                UT_ASSERT_MSG(most <= degree * 1.01f,
+                              "slide %f eased %d: yaw moved %f degrees for one "
+                              "of heading", (double)kSlide[s], eased,
+                              (double)(most / degree));
+                if (kSlide[s] >= SCENE3D_CAM_FOLLOW_UNTIL) {
+                    UT_ASSERT(most == 0.0f && cam.yaw == 0.0f);
+                }
+            }
+        }
+        /* Crossing the slide where the following stops, the camera turns to
+         * north over a moment and not at once. */
+        scene3dCameraInit(&cam);
+        scene3dCameraSetSlide(&cam, 0.5f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.5f, 0.0f);
+        UT_ASSERT(fabsf(cam.yaw - 2.5f) < 1e-6f);
+        scene3dCameraSetSlide(&cam, 0.7f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.5f, 1.0f / 60.0f);
+        UT_ASSERT(cam.yaw < 2.5f && cam.yaw > 2.2f);
+        for (i = 0; i < 180; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.5f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(fabsf(cam.yaw) < 0.01f);
+    }
+
+    /* ---- a thing that stands still ---- */
+    /* A pillbox or a base has no heading: the camera looks north whatever
+     * it is told, with the thing in the middle of the picture, from higher
+     * than it sits behind a tank. */
+    {
+        float tankPitch;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.0f, 0.0f);
+        tankPitch = cam.pitch;
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+        UT_ASSERT(ty > 420.0f);
+        cam.item = true;
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.0f, 0.0f);
+        UT_ASSERT(cam.yaw == 0.0f && cam.pitch > tankPitch + 0.2f);
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+        UT_ASSERT(fabsf(tx - 640.0f) < 0.5f && fabsf(ty - 360.0f) < 0.5f);
+        /* At the top of the slide it is the same picture as a tank's. */
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.0f, 0.0f);
+        UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+        /* Back on a tank, the framing eases back and does not jump. */
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        cam.item = false;
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 1.0f / 60.0f);
+        UT_ASSERT(cam.itemBlend < 1.0f && cam.itemBlend > 0.8f);
     }
     return 0;
 }

@@ -38,10 +38,16 @@
  *  over the last third: distance, pitch and field of view
  *  each follow slide raised to a power, SCENE3D_CAM_*_EASE.
  *  How far ahead of the tank it looks moves in a straight
- *  line with slide, and from
- *  SCENE3D_CAM_FOLLOW_FADE_START to
- *  SCENE3D_CAM_FOLLOW_FADE_END the camera stops turning
- *  with the tank and settles on north.
+ *  line with slide. Below SCENE3D_CAM_FOLLOW_UNTIL the
+ *  camera turns with the tank; from there up it looks
+ *  north, and never part way between, so the map never
+ *  swings as the tank turns.
+ *
+ *  What is watched may be a thing that stands still and
+ *  faces no way, a pillbox or a base in an item view. Set
+ *  Scene3dCamera.item for it: the camera then looks north,
+ *  straight at it with it in the middle of the picture,
+ *  from higher and further off at the low end of the slide.
  *********************************************************/
 
 #ifndef SCENE3D_CAMERA_H
@@ -67,8 +73,19 @@ extern "C" {
 #define SCENE3D_CAM_DISTANCE_EASE    2.6f
 #define SCENE3D_CAM_PITCH_EASE       1.3f
 #define SCENE3D_CAM_FOV_EASE         1.5f
+/* Below this slide the camera turns with the tank's heading, all of it; at
+ * or above, it looks north. Passing it either way, the camera turns to the
+ * new direction in its own time (SCENE3D_CAM_YAW_RATE). */
+#define SCENE3D_CAM_FOLLOW_UNTIL      0.60f
+/* The ends of the fade there used to be between the two. Nothing reads them
+ * now; they stay for anything that was written against them. */
 #define SCENE3D_CAM_FOLLOW_FADE_START 0.55f
 #define SCENE3D_CAM_FOLLOW_FADE_END   0.95f
+/* The low end of the slide round a thing that stands still (Scene3dCamera's
+ * item): higher and further off than behind a tank, and looking straight at
+ * it. */
+#define SCENE3D_CAM_ITEM_PITCH        42.0f
+#define SCENE3D_CAM_ITEM_DISTANCE     9.5f
 #define SCENE3D_CAM_NEAR_CHASE        0.1f
 #define SCENE3D_CAM_NEAR_TOP          4.0f
 #define SCENE3D_CAM_FAR               420.0f
@@ -142,6 +159,11 @@ typedef struct Scene3dCamera {
    * one the view that owns this camera builds its placements with. NULL,
    * which scene3dCameraInit leaves, is the one the process keeps. */
   struct Scene3dEntityState *entities;
+  /* Set by the caller, before an update, while what the camera is given to
+   * follow is not a tank: it stands still and its heading means nothing.
+   * False, which scene3dCameraInit leaves, is a tank. */
+  bool  item;
+  float itemBlend;  /* 0 a tank's framing .. 1 an item's; eased by updates */
 } Scene3dCamera;
 
 /* A camera at slide 0 with a 16:9 view, waiting for its first update. */
@@ -153,8 +175,8 @@ void scene3dCameraSetViewport(Scene3dCamera *cam, float width, float height);
 /* Held to 0..1. Takes effect at the next update or refresh. */
 void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
 
-/* How much of the tank's heading the camera takes at this slide: 1 in chase,
- * 0 at top-down. */
+/* How much of the tank's heading the camera takes at this slide: 1 below
+ * SCENE3D_CAM_FOLLOW_UNTIL, 0 from there up, and nothing between. */
 float scene3dCameraFollowWeight(float slide);
 
 /* Moves the camera towards where the tank at world (x, y, z), facing
