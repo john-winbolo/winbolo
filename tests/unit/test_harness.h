@@ -3155,6 +3155,10 @@ int run_height_seed_round_trip(void);
 int run_height_lobby_random_map(void);
 int run_height_lobby_map_file(void);
 int run_height_lobby_map_upload(void);
+/* How a top-down view shades ground height (test_height_shade.c). */
+int run_height_shade_light(void);
+int run_height_shade_edges(void);
+int run_height_shade_pixel(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

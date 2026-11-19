@@ -51,6 +51,7 @@
 #endif
 #include "cursor.h"
 #include "mapview.h"
+#include "height_shade.h"
 #include "mapview_overlay.h"
 #include "newswire_slide.h"
 #include "overview_hud_layout.h"
@@ -3399,6 +3400,16 @@ void sdl3DrawMainScreen(ClientSim *cs, screen *value, screenMines *mineView, scr
                            (float)gZoomFactor, gSpritesTex, gSpriteAtlas };
       mapViewDrawTiles(&mvCtx, value, mineView, clientSimGetHiddenView(cs),
                        originX, originY, tileW, tileH, edgeX, edgeY);
+      /* Hill shading, contours and cliff edges over the ground. Draws
+         nothing on a flat map. */
+      {
+        HeightShade hs = { clientSimGetMapHeights(cs),
+                           clientSimGetHeightStepBlock(cs), NULL, 0 };
+        heightShadeDrawBuffer(gRenderer, &hs, clientSimGetXOffset(cs),
+                              clientSimGetYOffset(cs), MAIN_BACK_BUFFER_SIZE_X,
+                              MAIN_BACK_BUFFER_SIZE_Y, originX, originY, tileW,
+                              tileH, edgeX, edgeY);
+      }
 
       /* Smart pings, on the ground: after the terrain and before every
          sprite pass, so the tanks, shells and builders a ping points at stay
