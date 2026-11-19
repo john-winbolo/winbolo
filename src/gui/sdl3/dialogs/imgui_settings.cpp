@@ -826,6 +826,20 @@ extern "C" void imguiSettingsVoiceMicTest(float barWidth) {
  * written to the preferences once it is let go. The web shows none of
  * them. */
 #if !defined(__EMSCRIPTEN__)
+#if defined(WINBOLO_SCENE3D)
+/* A tooltip for the 3D view's settings, wrapped: their sentences are longer
+   than the window is wide. */
+static void view3dHelpTooltip(const char *text) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+#endif
+
 static void renderFullScreenPanelSettings(bool touchLayout) {
     int trans = sdl3DrawGetNewswireTransparency();
     ImGui::SetNextItemWidth(dialogFontW(200.0f));
@@ -1075,11 +1089,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             gameFrontSaveCurrentPrefs();
         }
         ImGui::EndDisabled();
-        imguiHelpTooltip("Shows the game in 3D with a camera that follows your "
+        view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
                          "tank. F3 switches it in a game; Page Up, Page Down "
                          "and the mouse wheel move the camera between behind "
-                         "the tank and straight above it. Needs a restart the "
-                         "first time it is turned on.");
+                         "the tank and straight above it.");
         if (never) {
             ImGui::TextDisabled("The 3D view is not available on this computer.");
         } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
@@ -1105,7 +1118,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dTiles = tiles;
                 gameFrontSaveCurrentPrefs();
             }
-            imguiHelpTooltip("Off, the 3D ground is painted. On, each square "
+            view3dHelpTooltip("Off, the 3D ground is painted. On, each square "
                              "wears the tile the classic view draws.");
             bool armour = (bool)gameFrontView3dHudArmour;
             if (ImGui::Checkbox("Armour bar over my tank", &armour)) {
@@ -1117,7 +1130,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dHudArrows = arrows;
                 gameFrontSaveCurrentPrefs();
             }
-            imguiHelpTooltip("At the edge of the 3D scene, pointing to allied "
+            view3dHelpTooltip("At the edge of the 3D scene, pointing to allied "
                              "tanks you are being shown and to your own "
                              "pillboxes and bases that are out of the picture.");
             bool builder = (bool)gameFrontView3dHudBuilder;
