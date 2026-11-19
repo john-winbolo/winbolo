@@ -1704,6 +1704,8 @@ static Uint64      s_view3dSlideSaveAt = 0;
 /* Whether this game has put the camera where the "opens in" setting says. */
 static bool        s_view3dOpened      = false;
 static bool        s_view3dKeyWasDown  = false;
+/* Whether a picture of this game has been drawn. */
+static bool        s_view3dGameDrawn   = false;
 
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
  * never is. */
@@ -1749,24 +1751,33 @@ static void view3dGameOver(void) {
     sdl3DrawSetScene3d(false);
     s_view3dApplied = false;
     s_view3dOpened  = false;
+    s_view3dGameDrawn = false;
 }
 
 /* The game's picture is drawn before the frame's overlay, and the overlay is
  * where the 3D view is put up: left alone, the first picture of a game would
  * be the classic view's. True while a running game is about to open in the
  * 3D view and has not yet, for the frame loop to leave that picture out. It
- * is true for two frames on end at most, so nothing that keeps the view from
- * coming up can leave the game undrawn. */
+ * is true for a game's first two frames at most, so nothing that keeps the
+ * view from coming up can leave the game undrawn, and never once a picture
+ * of the game has been drawn: the view turned on in the middle of a game
+ * follows the classic picture with no black one between. */
 bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
     static int held = 0;
-    bool pending = cs != nullptr && clientSimIsRunning(cs) && gameFrontView3d &&
-                   view3dOffered() && sdl3DrawScene3dAvailable() &&
-                   !overviewSuppressed() && !s_view3dApplied;
-    if (!pending) {
+    if (cs == nullptr || !clientSimIsRunning(cs)) {
+        s_view3dGameDrawn = false;
         held = 0;
         return false;
     }
-    if (held >= 2) return false;
+    if (s_view3dGameDrawn) return false;
+    bool pending = gameFrontView3d && view3dOffered() &&
+                   sdl3DrawScene3dAvailable() && !overviewSuppressed() &&
+                   !s_view3dApplied;
+    if (!pending || held >= 2) {
+        s_view3dGameDrawn = true;
+        held = 0;
+        return false;
+    }
     held++;
     return true;
 }
@@ -13308,13 +13319,17 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
        slide for that picture, or c for the classic view; the game is in the
        first one from its start, and changes to the next as each picture is
        written. It shows what the camera does over time and what a change of
-       view leaves behind. */
+       view leaves behind. WINBOLO_DEBUG_STRIP_FRAMES is the fewest frames
+       between two pictures, 3 unless set; 1 with a gap of 1 ms writes every
+       frame, which shows the frames a change of view goes through. */
     {
         static int stripAt = -2;       /* -2 not looked yet, -1 off or done */
         static const char *strip = nullptr, *stripView = nullptr;
         static Uint64 stripGap = 250, stripNext = 0;
-        static int stripWait = 0;
+        static int stripWait = 0, stripFrames = 3;
         if (stripAt == -2) {
+            const char *frames = SDL_getenv("WINBOLO_DEBUG_STRIP_FRAMES");
+            if (frames != nullptr && SDL_atoi(frames) > 0) stripFrames = SDL_atoi(frames);
             strip  = SDL_getenv("WINBOLO_DEBUG_STRIP");
             prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
             stripView = (strip != nullptr) ? SDL_strchr(strip, ':') : nullptr;
@@ -13348,7 +13363,7 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
                 return;
             }
             stripWait++;
-            if (stripNow < stripNext || stripWait < 3) return;
+            if (stripNow < stripNext || stripWait < stripFrames) return;
             char stripPath[FILENAME_MAX];
             SDL_snprintf(stripPath, sizeof(stripPath), "%s-s%02d.bmp", prefix, stripAt);
             sdl3DrawDebugDumpTo(stripPath);
