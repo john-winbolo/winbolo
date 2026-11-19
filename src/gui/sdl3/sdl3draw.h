@@ -113,6 +113,15 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
    the first 3D frame has been drawn. */
 struct Scene3dView;
 bool sdl3DrawScene3dAvailable(void);
+/* Why the 3D view is not available. NEXT_START: the window has the plain
+   renderer and the GPU one was not asked for, so a start with the 3D setting
+   on can bring it. NEVER: the GPU renderer was tried at this start and could
+   not be made, or the view could not be made on its device; a restart
+   changes nothing. */
+#define SDL3DRAW_SCENE3D_OK         0
+#define SDL3DRAW_SCENE3D_NEXT_START 1
+#define SDL3DRAW_SCENE3D_NEVER      2
+int  sdl3DrawScene3dWhyNot(void);
 void sdl3DrawSetScene3d(bool on);
 bool sdl3DrawIsScene3d(void);
 struct Scene3dView *sdl3DrawScene3dView(void);

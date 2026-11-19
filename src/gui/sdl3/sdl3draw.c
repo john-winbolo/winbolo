@@ -545,6 +545,8 @@ static SDL_ThreadID gRenderThread = 0;
 /* The GPU device behind gRenderer when it is SDL's GPU 2D renderer, else
    NULL. The renderer owns it and destroys it. */
 static SDL_GPUDevice *gGpuDevice = NULL;
+/* The GPU renderer was asked for at this start and could not be made. */
+static bool gGpuFellBack = FALSE;
 
 bool sdl3DrawOnRenderThread(void) {
   /* Before the renderer exists (startup) there is no wrong thread yet. */
@@ -1939,6 +1941,7 @@ static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
   bool fellBack = false;
   gGpuDevice = NULL;
   SDL_Renderer *renderer = gpuRendererCreate(window, wanted, &gGpuDevice, &fellBack);
+  gGpuFellBack = fellBack;
   if (fellBack) {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
                 "sdl3DrawSetup: the GPU renderer was asked for but none "
@@ -1969,6 +1972,18 @@ bool sdl3DrawScene3dAvailable(void) {
   return gScene3dWorks;
 #else
   return false;
+#endif
+}
+
+int sdl3DrawScene3dWhyNot(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (sdl3DrawScene3dAvailable()) return SDL3DRAW_SCENE3D_OK;
+  /* The plain renderer, with no GPU one tried: a start with the setting on
+     tries it. Anything else has been tried at this start and failed. */
+  if (gGpuDevice == NULL && !gGpuFellBack) return SDL3DRAW_SCENE3D_NEXT_START;
+  return SDL3DRAW_SCENE3D_NEVER;
+#else
+  return SDL3DRAW_SCENE3D_NEVER;
 #endif
 }
 

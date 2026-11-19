@@ -1750,6 +1750,26 @@ static void view3dGameOver(void) {
     s_view3dOpened  = false;
 }
 
+static const char *const kView3dNever =
+    "The 3D view is not available on this computer.";
+static bool s_view3dToldNever = false;
+
+/* The switch key and the menu item. Where the view is available it changes
+ * the setting and saves it. Where it is not, it says why and changes nothing:
+ * the saved setting decides which renderer the next start makes, and only
+ * the Settings dialog changes that. */
+static void view3dToggle(void) {
+    if (sdl3DrawScene3dAvailable()) {
+        gameFrontView3d = !gameFrontView3d;
+        gameFrontSaveCurrentPrefs();
+        return;
+    }
+    s_view3dNoticeText = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER
+        ? kView3dNever
+        : "Turn the 3D view on in Settings, then restart WinBolo to use it.";
+    s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
+}
+
 /* Once a frame in a game: the switch key, bringing the view in line with the
  * setting, and the message that says why the view did not come up. */
 static void view3dFrame(ClientSim *cs) {
@@ -1760,24 +1780,29 @@ static void view3dFrame(ClientSim *cs) {
     bool keyDown = view3dKeyDown(keys.kiView3d);
     if (running && view3dOffered() && !io.WantTextInput &&
         !imguiKeySetupIsCapturingInGameKey() && keyDown && !s_view3dKeyWasDown) {
-        gameFrontView3d = !gameFrontView3d;
-        gameFrontSaveCurrentPrefs();
+        view3dToggle();
     }
     s_view3dKeyWasDown = keyDown;
 
     bool asked = running && gameFrontView3d && view3dOffered();
     const char *why = nullptr;
+    bool unavailable = false;
     if (asked && !sdl3DrawScene3dAvailable()) {
-        why = "The 3D view starts with the next launch of WinBolo. Restart to use it.";
+        unavailable = sdl3DrawScene3dWhyNot() == SDL3DRAW_SCENE3D_NEVER;
+        why = unavailable
+                  ? kView3dNever
+                  : "The 3D view starts with the next launch of WinBolo. Restart to use it.";
     } else if (asked && overviewSuppressed()) {
         why = "This server does not allow the 3D view.";
     }
     if (why != nullptr) {
-        if (!s_view3dTold) {
+        /* A computer that cannot draw the view is told once, not every game. */
+        if (!s_view3dTold && !(unavailable && s_view3dToldNever)) {
             s_view3dNoticeText  = why;
             s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
-            s_view3dTold        = true;
+            if (unavailable) s_view3dToldNever = true;
         }
+        s_view3dTold = true;
     } else {
         s_view3dTold = false;
         if (asked) s_view3dNoticeUntil = 0;
@@ -8379,10 +8404,10 @@ static void renderMenuBar(ClientSim *cs) {
                 overviewInWindowChoose(!sdl3ImguiIsOverviewInWindowOpen());
             }
 #if defined(WINBOLO_SCENE3D)
-            if (ImGui::MenuItem("3D View", view3dKeyName(), (bool)gameFrontView3d,
+            if (ImGui::MenuItem("3D View", view3dKeyName(),
+                                gameFrontView3d && sdl3DrawScene3dAvailable(),
                                 cs != nullptr && clientSimIsRunning(cs))) {
-                gameFrontView3d = !gameFrontView3d;
-                gameFrontSaveCurrentPrefs();
+                view3dToggle();
             }
 #endif
             if (noOverviewMenu && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
