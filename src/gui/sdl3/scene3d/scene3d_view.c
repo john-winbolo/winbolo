@@ -56,6 +56,9 @@
 /* How far above the ground a name is anchored, and a pill or base number. */
 #define VIEW_NAME_HEIGHT     0.95f
 #define VIEW_NUMBER_HEIGHT   0.80f
+/* How far up the picture, in squares of ground, a tank's name is moved when
+ * the camera looks straight down. */
+#define VIEW_NAME_TOP_RAISE  0.85f
 /* Numbers further than this from the focus are left out. */
 #define VIEW_NUMBER_RANGE    24.0f
 /* The gunsight's sprite is 17 game pixels wide and placed by its corner. */
@@ -841,7 +844,15 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         viewAddBlip(v, p);
         if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
           float world[3] = {p->pos[0], p->pos[1] + VIEW_NAME_HEIGHT, p->pos[2]};
+          int before = v->labelCount;
           viewAddLabel(v, world, SCENE3D_LABEL_TANK, p->rgba, p->name);
+          if (v->labelCount > before) {
+            /* From above, a point over the tank is drawn on the tank: the
+             * name is moved up the picture so it sits clear of the hull. */
+            float above = sinf(cam->pitch);
+            v->labels[before].y -= above * above * above * VIEW_NAME_TOP_RAISE *
+                                   cam->viewH / (cam->distance * tanf(cam->fovY * 0.5f) * 2.0f);
+          }
         }
       }
     }

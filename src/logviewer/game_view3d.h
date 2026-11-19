@@ -53,6 +53,8 @@ struct Scene3dView;
 #define LV_VIEW3D_CAMERA_FOLLOW 0
 #define LV_VIEW3D_CAMERA_FREE   1
 
+#if defined(LV_SCENE3D)
+
 /* Whether the 3D view can be drawn: the viewer's renderer is SDL's GPU one. */
 bool lv_view3dAvailable(void);
 
@@ -92,6 +94,41 @@ void lv_view3dTurn(float radians);
 
 /* The player whose tank is drawn at pixel (px, py) of the scene, or -1. */
 int lv_view3dTankAt(float px, float py);
+
+#else
+
+/* A build without the 3D view (the client's embedded copy of the viewer):
+ * the same calls, doing nothing. */
+static inline bool lv_view3dAvailable(void) { return false; }
+static inline bool lv_view3dIsOn(void) { return false; }
+static inline void lv_view3dSetOn(bool on) { (void)on; }
+static inline void lv_view3dShutdown(void) {}
+static inline void lv_view3dReset(void) {}
+static inline bool lv_view3dFrame(float x, float y, float w, float h) {
+  (void)x; (void)y; (void)w; (void)h;
+  return false;
+}
+static inline bool lv_view3dRect(float *x, float *y, float *w, float *h) {
+  (void)x; (void)y; (void)w; (void)h;
+  return false;
+}
+static inline struct Scene3dView *lv_view3dView(void) { return 0; }
+static inline int   lv_view3dCameraMode(void) { return LV_VIEW3D_CAMERA_FOLLOW; }
+static inline void  lv_view3dSetCameraMode(int mode) { (void)mode; }
+static inline float lv_view3dSlide(void) { return 0.0f; }
+static inline void  lv_view3dSetSlide(float slide) { (void)slide; }
+static inline float lv_view3dZoom(void) { return 1.0f; }
+static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
+static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
+  (void)fromX; (void)fromY; (void)toX; (void)toY;
+}
+static inline void lv_view3dTurn(float radians) { (void)radians; }
+static inline int lv_view3dTankAt(float px, float py) {
+  (void)px; (void)py;
+  return -1;
+}
+
+#endif /* LV_SCENE3D */
 
 #ifdef __cplusplus
 }

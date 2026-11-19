@@ -59,6 +59,8 @@ extern "C" {
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
     void lv_drawDirtyScreen(void);
+    void lvHostSetView3d(bool on);
+    #include "../game_view3d.h"
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -448,6 +450,10 @@ void lv_imgui_controls_window(void) {
          * movie camera of recording mode where this build makes GIFs. */
         const bool recordButton = !live && lv_clip_gif_available();
         topIn.buttons = (live || recordButton) ? 4 : 3;
+        /* One more where the 3D view can be drawn: its switch. */
+        const bool view3dButton = lv_view3dAvailable() && !s_lv->gameView;
+        const int view3dIndex = topIn.buttons;
+        if (view3dButton) topIn.buttons++;
         topIn.btnSide = btn;
         topIn.btnGap = style.ItemInnerSpacing.x;
         topIn.labelW = ImGui::CalcTextSize(speedLbl).x + style.ItemSpacing.x;
@@ -537,6 +543,30 @@ void lv_imgui_controls_window(void) {
             controls_key_tip(langGetText(STR_LV_RECORD_MODE_TIP), "Ctrl+G", tip,
                              sizeof(tip));
             controls_tooltip(tip, canToggle);
+        }
+
+        /* The 3D view's switch: the 2D map, or the same moment as a 3D scene
+         * with a camera the viewer moves. Lit while the 3D view is on. */
+        if (view3dButton) {
+            controls_place(topX, &topLine, top.btnLine[view3dIndex], top.btnX[view3dIndex]);
+            const bool on = lv_view3dIsOn();
+            if (on) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.62f, 0.32f, 1.0f));
+            }
+            ImGui::BeginDisabled(!loaded);
+            if (ImGui::Button("3D##view3d", ImVec2(top.btnW, btn))) {
+                lvHostSetView3d(!on);
+            }
+            ImGui::EndDisabled();
+            if (on) {
+                ImGui::PopStyleColor();
+            }
+            controls_tooltip(on ? "3D view (F3)\n"
+                                  "Drag: move the camera   Right drag: turn it\n"
+                                  "Wheel, Page Up/Down: chase to top-down   Ctrl+wheel: nearer, further\n"
+                                  "Click a tank: follow it   F4: follow / free camera"
+                                : "3D view (F3)",
+                             loaded);
         }
 
         /* The speed: its label and a slider. In a panel too narrow for both

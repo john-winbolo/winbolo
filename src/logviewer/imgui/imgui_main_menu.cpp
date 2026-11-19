@@ -52,6 +52,8 @@ extern "C" {
     void lv_soundSetVolume(int pct);
     void lv_clientMutexWaitFor(void);
     void lv_clientMutexRelease(void);
+    void lvHostSetView3d(bool on);
+    #include "../game_view3d.h"
 }
 
 static LogViewerState *s_lv = nullptr;
@@ -697,6 +699,20 @@ int lv_imgui_main_menu_bar(void) {
                                 !s_lv->gameView)) {
                 s_lv->useTeamColours = s_lv->useTeamColours ? 0 : 1;
                 clicked = 1;
+            }
+            if (lv_view3dAvailable()) {
+                if (ImGui::MenuItem("3D View", "F3", lv_view3dIsOn(), !s_lv->gameView)) {
+                    lvHostSetView3d(!lv_view3dIsOn());
+                    clicked = 1;
+                }
+                if (ImGui::MenuItem("3D Camera Follows Tank", "F4",
+                                    lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW,
+                                    lv_view3dIsOn())) {
+                    lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
+                                               ? LV_VIEW3D_CAMERA_FREE
+                                               : LV_VIEW3D_CAMERA_FOLLOW);
+                    clicked = 1;
+                }
             }
             if (ImGui::MenuItem(langGetText(STR_LV_TANK_CENTRED), "Ctrl+T", s_tank_centred)) {
                 s_tank_centred = !s_tank_centred;

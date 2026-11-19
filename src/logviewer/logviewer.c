@@ -81,6 +81,7 @@
 #include "imgui/imgui_game_view.h"
 #include "imgui/imgui_logviewer_menu.h"
 #include "game_view.h"
+#include "game_view3d.h"
 
 /* Platform abstraction */
 #include "platform/platform_config.h"
@@ -692,6 +693,8 @@ static void lvHostLoadBegin(void) {
     g_lv->isLoaded = FALSE;
     s_loading = begun;
     s_loadStartMs = SDL_GetTicks();
+    /* The 3D view starts over with the new log's map. */
+    lv_view3dReset();
 }
 
 /* Give the load in progress this frame's share of work. The log is loaded
@@ -1800,6 +1803,121 @@ static void lvHostHandleFullScreenChange(const SDL_Event *e) {
  * ,-. seek. Both hosts, the viewer and the spectator, pass TRUE for both: a
  * live feed can change between the views and step through time as a log
  * file can. */
+/* Turns the 3D view on or off. The 2D map is drawn afresh when it comes
+ * back, since nothing kept its picture up to date meanwhile. */
+void lvHostSetView3d(bool on) {
+    lv_view3dSetOn(on);
+    lv_drawDirtyScreen();
+    if (g_lv != NULL) {
+        g_lv->wantScreenUpdate = TRUE;
+    }
+}
+
+/* The 3D view in place of the 2D map: over the part of the window the
+ * sidebars and the menu bar leave. FALSE when it is off or could not be
+ * drawn. */
+static bool lvHostDrawView3d(void) {
+    float x, y, w, h, density;
+
+    if (!lv_view3dIsOn() || g_lv->gameView) {
+        return FALSE;
+    }
+    lvHostMapArea(&x, &y, &w, &h);
+    density = SDL_GetWindowPixelDensity(g_lv->window);
+    if (!(density > 0.0f)) density = 1.0f;
+    SDL_SetRenderTarget(g_lv->renderer, NULL);
+    return lv_view3dFrame(SDL_floorf(x * density), SDL_floorf(y * density),
+                          SDL_floorf(w * density), SDL_floorf(h * density));
+}
+
+/* A check for machines with nobody at them, in the style of the client's
+ * WINBOLO_DEBUG_SHOTS. With WINBOLO_DEBUG_LV_SHOTS set to a path prefix, the
+ * viewer waits for the log named on its command line to open, pauses it at
+ * WINBOLO_DEBUG_LV_SEEK seconds (5 when unset), selects the tank of player
+ * WINBOLO_DEBUG_LV_FOLLOW (0 when unset), writes one picture of the 2D map
+ * and then the 3D view of the same moment with its camera in several places,
+ * and quits:
+ *   <prefix>-2d.bmp       the 2D map
+ *   <prefix>-3d-000.bmp   following the tank, slide 0 (chase)
+ *   <prefix>-3d-050.bmp   following, slide 0.5
+ *   <prefix>-3d-100.bmp   following, slide 1 (top-down)
+ *   <prefix>-3d-free.bmp  the free camera, moved, turned and low
+ *   <prefix>-3d-far.bmp   the free camera straight down from far off
+ * Called just before the frame is presented. */
+static void lvHostDebugShots(void) {
+    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; };
+    static const struct Step steps[] = {
+        { "2d",      FALSE, LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
+        { "3d-000",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
+        { "3d-050",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.5f,  1.0f, 0.0f },
+        { "3d-100",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 1.0f,  1.0f, 0.0f },
+        { "3d-free", TRUE,  LV_VIEW3D_CAMERA_FREE,   0.2f,  1.5f, 2.2f },
+        { "3d-far",  TRUE,  LV_VIEW3D_CAMERA_FREE,   1.0f,  2.5f, 0.0f },
+    };
+    static int step = -2;      /* -2 not looked yet, -1 off or finished */
+    static int framesIn = 0;
+    static const char *prefix = NULL;
+
+    if (step == -1 || g_lv == NULL) return;
+    if (step == -2) {
+        prefix = SDL_getenv("WINBOLO_DEBUG_LV_SHOTS");
+        if (prefix == NULL || prefix[0] == '\0') { step = -1; return; }
+        step = -3;
+    }
+    if (!g_lv->isLoaded || s_loading) return;
+    if (step == -3) {
+        const char *at = SDL_getenv("WINBOLO_DEBUG_LV_SEEK");
+        const char *who = SDL_getenv("WINBOLO_DEBUG_LV_FOLLOW");
+        double secs = (at != NULL) ? SDL_atof(at) : 5.0;
+        if (secs < 0.0) secs = 0.0;
+        lv_windowPause();
+        lv_clientMutexWaitFor();
+        lv_drawDirtyScreen();
+        lv_screenSeekToTimeMs((uint32_t)(secs * 1000.0));
+        lv_screenSelectTank(who != NULL ? SDL_atoi(who) : 0);
+        lv_clientMutexRelease();
+        lv_windowNeedRedraw();
+        g_lv->wantScreenUpdate = TRUE;
+        step = 0;
+        framesIn = 0;
+        lvHostSetView3d(FALSE);
+        return;
+    }
+    /* Long enough for the view to come up and its camera to settle. */
+    if (++framesIn < 14) return;
+    {
+        char path[FILENAME_MAX];
+        SDL_Surface *shot = SDL_RenderReadPixels(g_lv->renderer, NULL);
+        SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
+        if (shot != NULL) {
+            SDL_SaveBMP(shot, path);
+            SDL_DestroySurface(shot);
+        }
+        if (steps[step].view3d && !lv_view3dIsOn()) {
+            fprintf(stderr, "debug shots: %s was asked for with the 3D view off "
+                            "(no GPU renderer?)\n", steps[step].name);
+        }
+    }
+    step++;
+    framesIn = 0;
+    if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
+        step = -1;
+        g_lv->quit = TRUE;
+        return;
+    }
+    lvHostSetView3d(steps[step].view3d);
+    lv_view3dSetSlide(steps[step].slide);
+    lv_view3dSetZoom(steps[step].zoom);
+    if (steps[step].mode == LV_VIEW3D_CAMERA_FREE) {
+        float x, y, w, h;
+        if (steps[step].turn != 0.0f && lv_view3dRect(&x, &y, &w, &h)) {
+            lv_view3dPan(w * 0.5f, h * 0.6f, w * 0.35f, h * 0.7f);
+        }
+        lv_view3dTurn(steps[step].turn);
+    }
+    lv_view3dSetCameraMode(steps[step].mode);
+}
+
 static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
                                     bool allowSeek) {
     /* While a GIF is made, the view stays as it was when it started: the
@@ -1829,6 +1947,14 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         g_lv->gameView = !g_lv->gameView;
         lv_drawDirtyScreen();
         g_lv->wantScreenUpdate = TRUE;
+        return TRUE;
+    }
+
+    /* F3 changes between the 2D map and the 3D view, as it does in the game.
+     * Not in the game view, which is the game's own 2D screen. */
+    if (sdlEvent.type == SDL_EVENT_KEY_DOWN && sdlEvent.key.key == SDLK_F3 &&
+        !sdlEvent.key.repeat && !g_lv->gameView && lv_view3dAvailable()) {
+        lvHostSetView3d(!lv_view3dIsOn());
         return TRUE;
     }
 
@@ -2105,7 +2231,10 @@ static void lvHostRenderFrame(const char *overlay) {
             }
             lv_clientMutexRelease();
         }
-        if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
+        if (lvHostDrawView3d()) {
+            /* The scene is drawn afresh every frame; the 2D map is left as
+             * it was and redrawn whole when the 3D view goes off. */
+        } else if (g_lv->wantScreenUpdate == TRUE || g_lv->gameView) {
             BYTE savedSelf = 0;
             bool didSetSelf = FALSE;
             if (g_lv->gameView) {
@@ -2352,6 +2481,7 @@ static void lvHostRenderFrame(const char *overlay) {
         lv_imgui_game_viewport_process_input();
     }
 
+    lvHostDebugShots();
     SDL_RenderPresent(g_lv->renderer);
 }
 
@@ -2507,6 +2637,17 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
                  * mouse-wheel zoom would invalidate the saved teardown
                  * dimensions. */
                 if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
+                    lv_view3dIsOn()) {
+                    /* The 3D view: the wheel slides the camera between the
+                     * chase position and straight down, as in the game, and
+                     * with Ctrl it moves the eye nearer or further. */
+                    if (SDL_GetModState() & SDL_KMOD_CTRL) {
+                        lv_view3dSetZoom(lv_view3dZoom() *
+                                         (sdlEvent.wheel.y > 0.0f ? 1.0f / 1.15f : 1.15f));
+                    } else {
+                        lv_view3dSetSlide(lv_view3dSlide() - sdlEvent.wheel.y * 0.08f);
+                    }
+                } else if (!lv_imgui_want_capture_mouse() && !g_lv->gameView &&
                     !lv_clip_gif_active()) {
                     int mx = (int)sdlEvent.wheel.mouse_x;
                     int my = (int)sdlEvent.wheel.mouse_y;

@@ -44,6 +44,9 @@ bool lvHostSetupCore(struct SDL_Window *window, struct SDL_Renderer *renderer,
                      bool fromMainMenu);
 void lvHostTeardownCommon(bool withImGui);
 
+/* Turns the viewer's 3D view on or off (logviewer.c). */
+void lvHostSetView3d(bool on);
+
 /* Host entry points the embed drives. Callers outside this pair of TUs
  * hand-declare these as extern (draw.c, imgui_controls.cpp,
  * imgui_main_menu.cpp); keep the signatures identical to those. */
