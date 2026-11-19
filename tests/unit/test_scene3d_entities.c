@@ -1558,6 +1558,57 @@ int run_scene3d_entities_false(void) {
             }
             UT_ASSERT(x == 2);
         }
+        /* Two fireballs in flight at once, forty steps each: the places
+         * each has been are all still known at the end, so an explosion of
+         * either trail's, wherever along it, is drawn as listed. */
+        {
+            struct screenBulletsObj other, late;
+            screenBullets both = &ball;
+            int step;
+            scene3dEntitiesReset();
+            scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+            memset(&other, 0, sizeof(other));
+            other.frame = SHELL_EXPLOSION1;
+            ball.next = &other;
+            for (step = 0; step < 40; step++) {
+                int along = 8 + step * 47; /* never on a sixteenth both ways */
+                ball.mx = (BYTE)(100 + along / 256);
+                ball.wx = (BYTE)(along % 256);
+                ball.my = 100;
+                ball.wy = 131;
+                other.mx = 96;
+                other.wx = 131;
+                other.my = (BYTE)(100 + along / 256);
+                other.wy = (BYTE)(along % 256);
+                scene3dEntitiesAdvance(0.02f);
+                scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            }
+            /* The first place of each, listed alone as a trail's explosion
+             * on a sixteenth. */
+            memset(&late, 0, sizeof(late));
+            late.frame = SHELL_EXPLOSION5;
+            late.mx = 100;
+            late.wx = 16;
+            late.my = 100;
+            late.wy = 128;
+            both = &late;
+            scene3dEntitiesAdvance(0.02f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            UT_ASSERT(count >= 1 && out[0].kind == SCENE3D_MODEL_EXPLOSION);
+            UT_ASSERT(fabsf(out[0].pos[0] - (100.0f + 16.0f / 256.0f)) < 0.01f);
+            late.mx = 96;
+            late.wx = 128;
+            late.wy = 16;
+            scene3dEntitiesAdvance(0.02f);
+            count = scene3dEntitiesBuild(out, 128, NULL, NULL, &both, om, NULL);
+            UT_ASSERT(count >= 1 && out[0].kind == SCENE3D_MODEL_EXPLOSION);
+            UT_ASSERT(fabsf(out[0].pos[2] - (100.0f + 16.0f / 256.0f)) < 0.01f);
+            ball.mx = 101;
+            ball.my = 100;
+            ball.wx = 16;
+            ball.wy = 128;
+            ball.next = NULL;
+        }
         /* With no memory kept, the trail alone tells it. */
         scene3dEntitiesSetEffects(false);
         count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);

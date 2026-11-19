@@ -225,7 +225,11 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_CLOCK_WRAP    4000.0f /* the clock is taken back by this, with
                                     every time kept from it, before a float
                                     holds it too coarsely */
-#define FX_FIRES         16
+#define FX_FIRES         192   /* places a fireball has been that are kept:
+                                  one flies 40 steps and its trail burns on
+                                  behind it, so this is four in flight at
+                                  once. The oldest goes first, and none is
+                                  kept longer than FX_FIRE_LIFE */
 #define FX_FIRE_NEAR     0.3f  /* how far from where a fireball has been an
                                   explosion is still its trail: a step of
                                   the fireball's (48 of 256 to a square) and
