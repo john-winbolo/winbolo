@@ -2058,9 +2058,17 @@ static bool view3dUnderPanel(float sx, float sy, int first, int last) {
 static ImVec2 s_view3dArrowAt[VIEW3D_ARROW_MOST + MAX_TANKS + 1];
 static int    s_view3dArrowCount = 0;
 
+/* The part of the picture the player's own tank and the marks over it take,
+ * as left, top, right and bottom on the screen: the tank's name point is
+ * over its hull, so the box reaches further down than up. No arrow is drawn
+ * in it. */
+static float s_view3dOwnTank[4];
+static bool  s_view3dOwnTankShown = false;
+
 /* An arrow at the scene's edge towards a point of the map that is out of the
  * picture or under a HUD panel, with a few letters beside it. Nothing is
- * drawn for a point that shows in the picture. */
+ * drawn for a point that shows in the picture. An arrow whose place is on
+ * the player's own tank goes along its edge to the tank's nearer side. */
 static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
                             float ry, float rw, float rh, const float clear[4],
                             float mapX, float mapY, ImU32 colour,
@@ -2085,6 +2093,24 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
     float ty = SDL_fabsf(dy) > 1.0e-4f ? toY / SDL_fabsf(dy) : 1.0e9f;
     float t  = tx < ty ? tx : ty;
     ImVec2 at(rx + cx + dx * t, ry + cy + dy * t);
+    if (s_view3dOwnTankShown) {
+        /* The words sit 14 to 16 pixels in from the arrow, so the test is of
+           a point between the two. */
+        float px = at.x - dx * 8.0f, py = at.y - dy * 7.0f;
+        const float *k = s_view3dOwnTank;
+        if (px > k[0] && px < k[2] && py > k[1] && py < k[3]) {
+            if (ty <= tx) {
+                float mid = (k[0] + k[2]) * 0.5f;
+                at.x = at.x < mid ? k[0] - 24.0f : k[2] + 24.0f;
+                float lo = rx + clear[0] + VIEW3D_ARROW_INSET;
+                float hi = rx + clear[2] - VIEW3D_ARROW_INSET;
+                if (at.x < lo || at.x > hi) return;
+            } else {
+                at.y = k[1];
+                if (at.y < ry + clear[1] + VIEW3D_ARROW_INSET) return;
+            }
+        }
+    }
     const float len = 13.0f, half = 8.0f;
     ImVec2 tip(at.x + dx * len, at.y + dy * len);
     ImVec2 a(at.x - dy * half, at.y + dx * half);
@@ -2170,6 +2196,18 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
 
     int tankCount = scene3dViewTankCount(view);
     const Scene3dViewTank *tanks = scene3dViewTanks(view);
+
+    s_view3dOwnTankShown = false;
+    for (int i = 0; i < tankCount; i++) {
+        const Scene3dViewTank *t = &tanks[i];
+        if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+        s_view3dOwnTank[0] = rx + t->x - 96.0f;
+        s_view3dOwnTank[1] = ry + t->y - 30.0f;
+        s_view3dOwnTank[2] = rx + t->x + 96.0f;
+        s_view3dOwnTank[3] = ry + t->y + 200.0f;
+        s_view3dOwnTankShown = true;
+        break;
+    }
 
     if (gameFrontView3dHudArrows) {
         int drawn = 0;
