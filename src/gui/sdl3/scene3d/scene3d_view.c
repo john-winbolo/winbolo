@@ -114,6 +114,9 @@ typedef struct ViewModel {
 /* Longer than this between two renders and the view counts as having been
  * off: twice the longest step its hosts pass on. */
 #define VIEW_GAP_NS 500000000ull
+/* How long after an item view starts, ends or goes to another thing the
+ * lists may still be the ones from before. */
+#define VIEW_WATCH_CHANGE_NS 750000000ull
 #define VIEW_LABEL_LEADER_MIN 6.0f
 /* Below this slide a label is left out when its owner is further from the
  * eye than the camera's own distance and this many squares more, a number
@@ -180,6 +183,9 @@ struct Scene3dView {
    * the blackout. */
   Uint64        lastRenderNs;
   bool          lastBlackout;
+  /* What the last render's item view watched; see the render. */
+  int           lastWatched;
+  Uint64        watchChangeNs;
 
   /* The eye's distance from what it looks at, as a multiple of the rig's
    * own. 1 leaves the rig as it is. */
@@ -455,6 +461,8 @@ void scene3dViewReset(Scene3dView *v) {
   v->trackCount = 0;
   v->lastRenderNs = 0;
   v->lastBlackout = false;
+  v->lastWatched = 0;
+  v->watchChangeNs = 0;
 }
 
 void scene3dViewSetSlide(Scene3dView *v, float slide) {
@@ -1394,16 +1402,34 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
    * player waiting to come back, leaves the entity builder comparing the
    * lists with what it remembers from before the stretch: every shell in
    * flight would be new and flash, every changed square fall at once, and a
-   * tank that has gone could be given a wreck. The memory is dropped, and
-   * the first build after the stretch starts from what is there. */
+   * tank that has gone could be given a wreck. The builder is told, and its
+   * first build after the stretch compares nothing with the one before. */
   bool gap = v->lastRenderNs != 0 &&
              startNs - v->lastRenderNs > VIEW_GAP_NS;
-  if (gap || (v->lastBlackout && !blackout)) {
-    scene3dEntitiesResetIn(v->entities);
+  /* What an item view watches, as one number: 0 for the player's own tank.
+   * A change of it changes the lists wholesale. The player's tank is not in
+   * the lists of a pillbox far from it, and the builder reads the player's
+   * tank leaving the lists as its death. */
+  int watched = 0;
+  if (in->inItemView) {
+    watched = in->itemViewPlace
+                  ? 0x10000 + in->itemViewX * 256 + in->itemViewY
+                  : 0x20000 + in->itemViewPlayer;
+  }
+  if (watched != v->lastWatched) {
+    /* The lists follow the change a few frames later, when the server has
+     * answered, so the builder is told for a while after it. */
+    v->watchChangeNs = startNs;
+  }
+  bool listsChanging = v->watchChangeNs != 0 &&
+                       startNs - v->watchChangeNs < VIEW_WATCH_CHANGE_NS;
+  if (gap || (v->lastBlackout && !blackout) || listsChanging) {
+    scene3dEntitiesNoteGapIn(v->entities);
     v->trackCount = 0;
   }
   v->lastRenderNs = startNs;
   v->lastBlackout = blackout;
+  v->lastWatched = watched;
 
   v->sightDrawn = false;
   v->labelCount = 0;
