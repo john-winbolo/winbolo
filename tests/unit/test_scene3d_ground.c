@@ -1,0 +1,538 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The 3D view's ground builder (scene3d_ground.c), driven
+ * with hand-made map memories and no sim.
+ *********************************************************/
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "global.h"
+#include "tilenum.h"
+#include "overview_types.h"
+#include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_mesh.h"
+
+/* The chunk the cases build, away from the map's edge. */
+#define CX 2
+#define CY 3
+#define X0 (CX * SCENE3D_CHUNK_SQUARES)
+#define Y0 (CY * SCENE3D_CHUNK_SQUARES)
+
+#define LIVE (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT)
+
+/* A map memory with nothing seen but one chunk of live grass. */
+static OverviewMap *makeMap(void) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    int x, y;
+    if (om == NULL) return NULL;
+    memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
+    for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+            om->tile[x][y] = GRASS;
+            om->flags[x][y] = LIVE;
+        }
+    }
+    return om;
+}
+
+/* The geometric normal of triangle t, not normalised. */
+static void triNormal(const Scene3dMesh *m, uint32_t t, float n[3]) {
+    const float *a = m->verts[m->indices[t * 3]].pos;
+    const float *b = m->verts[m->indices[t * 3 + 1]].pos;
+    const float *c = m->verts[m->indices[t * 3 + 2]].pos;
+    float e1[3], e2[3];
+    int k;
+    for (k = 0; k < 3; k++) {
+        e1[k] = b[k] - a[k];
+        e2[k] = c[k] - a[k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+}
+
+/* How many triangles have a stored normal that disagrees with the way their
+ * corners turn. */
+static int badNormals(const Scene3dMesh *m) {
+    uint32_t t;
+    int bad = 0;
+    for (t = 0; t < m->indexCount / 3; t++) {
+        const float *vn = m->verts[m->indices[t * 3]].normal;
+        float n[3], len;
+        triNormal(m, t, n);
+        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len < 1e-9f) continue;
+        if ((n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2]) / len < 0.5f) bad++;
+    }
+    return bad;
+}
+
+/* How many triangles stand upright: a wall, a bank or a cliff. */
+static int uprightTriangles(const Scene3dMesh *m) {
+    uint32_t t;
+    int count = 0;
+    for (t = 0; t < m->indexCount / 3; t++) {
+        float n[3], len;
+        triNormal(m, t, n);
+        len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len > 1e-9f && fabsf(n[1]) / len < 1e-4f) count++;
+    }
+    return count;
+}
+
+int run_scene3d_ground_counts(void) {
+    OverviewMap *om = makeMap();
+    Scene3dMesh m;
+    Scene3dAtlas atlas;
+    uint32_t i;
+
+    UT_ASSERT(om != NULL);
+    scene3dMeshInit(&m);
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+
+    /* A chunk nothing has been seen in is empty, and so is one off the
+     * grid. */
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, 0, 0));
+    UT_ASSERT(m.vertCount == 0 && m.indexCount == 0);
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, 16, 0));
+    UT_ASSERT(m.vertCount == 0);
+
+    /* 256 flat squares: a quad each, in world space, textured from the
+     * grass rect and left white. */
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4 && m.indexCount == 256 * 6);
+    for (i = 0; i < m.vertCount; i++) {
+        const Scene3dVertex *v = &m.verts[i];
+        UT_ASSERT(v->pos[1] == 0.0f);
+        UT_ASSERT(v->pos[0] >= (float)X0 && v->pos[0] <= (float)(X0 + 16));
+        UT_ASSERT(v->pos[2] >= (float)Y0 && v->pos[2] <= (float)(Y0 + 16));
+        UT_ASSERT(v->uv[0] >= 0.125f && v->uv[0] <= 0.1875f);
+        UT_ASSERT(v->uv[1] >= 0.25f && v->uv[1] <= 0.3125f);
+        UT_ASSERT(v->rgba[0] == 255 && v->rgba[1] == 255 && v->rgba[2] == 255);
+    }
+    /* The first square built is the chunk's north west one, and its first
+     * corner is its north west, which takes the rect's top left. */
+    UT_ASSERT(m.verts[0].pos[0] == (float)X0 && m.verts[0].pos[2] == (float)Y0);
+    UT_ASSERT(m.verts[0].uv[0] == 0.125f && m.verts[0].uv[1] == 0.25f);
+    UT_ASSERT(m.verts[2].pos[0] == (float)(X0 + 1) &&
+              m.verts[2].pos[2] == (float)(Y0 + 1));
+    UT_ASSERT(m.verts[2].uv[0] == 0.1875f && m.verts[2].uv[1] == 0.3125f);
+
+    /* No atlas: the same geometry in a flat colour with no texture. */
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE);
+    UT_ASSERT(m.verts[0].rgba[1] > m.verts[0].rgba[0]); /* green */
+
+    /* One building: its ground quad becomes a roof one wall height up and
+     * four walls are added. */
+    om->tile[X0 + 5][Y0 + 5] = BUILD_SINGLE;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4 + 16 && m.indexCount == 256 * 6 + 24);
+    UT_ASSERT(uprightTriangles(&m) == 8);
+    {
+        float lo[3], hi[3];
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(lo[1] == 0.0f && hi[1] == SCENE3D_WALL_HEIGHT);
+    }
+
+    /* A second building beside it: the wall between the two is left out on
+     * both sides. */
+    om->tile[X0 + 6][Y0 + 5] = BUILD_HORZ;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4 + 12 + 12);
+    UT_ASSERT(uprightTriangles(&m) == 12);
+
+    /* A river square in the grass sits lower, and each of its four
+     * neighbours grows a bank down to it. */
+    om->tile[X0 + 10][Y0 + 10] = RIVER_SOLID;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4 + 24 + 16);
+    UT_ASSERT(uprightTriangles(&m) == 12 + 8);
+    {
+        float lo[3], hi[3];
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(fabsf(lo[1] - SCENE3D_RIVER_LEVEL) < 1e-6f);
+    }
+
+    /* Deep sea beside the river is lower again, and the river grows the
+     * step between them. */
+    om->tile[X0 + 11][Y0 + 10] = DEEP_SEA_SOLID;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    /* The river's east neighbour is no longer grass (one bank fewer); the
+     * sea has three grass neighbours and the river. */
+    UT_ASSERT(m.vertCount == 256 * 4 + 24 + 12 + 16);
+
+    /* A mine adds a model on its square and nothing else moves. */
+    {
+        uint32_t before = m.vertCount;
+        om->flags[X0 + 2][Y0 + 12] |= OVERVIEW_F_MINE;
+        UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+        UT_ASSERT(m.vertCount > before);
+    }
+
+    UT_ASSERT(badNormals(&m) == 0);
+    scene3dMeshFree(&m);
+    free(om);
+    return 0;
+}
+
+int run_scene3d_ground_winding(void) {
+    /* One of everything the builder knows, repeated down the chunk. */
+    static const BYTE kTiles[] = {
+        GRASS, SWAMP, ROAD_HORZ, ROAD_WATER9, CRATER_SINGLE, RUBBLE,
+        FOREST_SINGLE, RIVER_SOLID, DEEP_SEA_SOLID, BOAT_3, BUILD_SOLID,
+        HALFBUILDING, PILL_EVIL_15, PILL_GOOD_3, BASE_NEUTRAL, PILL_EVIL_0
+    };
+    OverviewMap *om = makeMap();
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    Scene3dMesh m, flat;
+    uint32_t t;
+    int x, y, pass;
+
+    UT_ASSERT(om != NULL && heights != NULL);
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&flat);
+
+    /* Flat ground: every triangle of grass, road and swamp faces straight
+     * up. */
+    for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+            om->tile[x][y] = (BYTE)((x + y) % 3 == 0 ? ROAD_CROSS
+                                    : (x + y) % 3 == 1 ? SWAMP : GRASS);
+        }
+    }
+    UT_ASSERT(scene3dGroundBuildChunk(&flat, om, NULL, NULL, CX, CY));
+    UT_ASSERT(flat.indexCount == 256 * 6);
+    for (t = 0; t < flat.indexCount / 3; t++) {
+        float n[3];
+        triNormal(&flat, t, n);
+        UT_ASSERT_MSG(n[1] > 0.0f && n[0] == 0.0f && n[2] == 0.0f,
+                      "triangle %u does not face up", (unsigned)t);
+        UT_ASSERT(flat.verts[flat.indices[t * 3]].normal[1] > 0.99f);
+    }
+
+    /* Everything at once, flat and then on rough ground: nothing is wound
+     * against its own normal. */
+    for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+            om->tile[x][y] = kTiles[(x * 5 + y * 3) % 16];
+            if ((x + y) % 7 == 0) om->flags[x][y] |= OVERVIEW_F_MINE;
+        }
+    }
+    for (pass = 0; pass < 2; pass++) {
+        UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, pass ? heights : NULL,
+                                          CX, CY));
+        UT_ASSERT(m.vertCount > 256 * 4);
+        UT_ASSERT_MSG(badNormals(&m) == 0, "pass %d: %d bad", pass,
+                      badNormals(&m));
+        for (t = 0; t < m.indexCount; t++) {
+            UT_ASSERT(m.indices[t] < m.vertCount);
+        }
+        /* A height field with slopes and cliffs for the second pass. */
+        for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+            for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+                heights[y * MAP_ARRAY_SIZE + x] =
+                    (uint8_t)(((x * 7 + y * 13) % 5) + ((x / 4) % 2) * 6);
+            }
+        }
+    }
+
+    /* The same map builds the same mesh twice: the trees and mounds come
+     * from the square, not from a counter. */
+    UT_ASSERT(scene3dGroundBuildChunk(&flat, om, NULL, heights, CX, CY));
+    UT_ASSERT(flat.vertCount == m.vertCount);
+    UT_ASSERT(memcmp(flat.verts, m.verts,
+                     m.vertCount * sizeof(Scene3dVertex)) == 0);
+
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&flat);
+    free(heights);
+    free(om);
+    return 0;
+}
+
+int run_scene3d_ground_remembered(void) {
+    OverviewMap *om = makeMap();
+    Scene3dMesh m;
+    uint32_t i;
+    int dimmed = 0, bright = 0;
+
+    UT_ASSERT(om != NULL);
+    scene3dMeshInit(&m);
+
+    UT_ASSERT(!scene3dGroundIsRemembered(LIVE));
+    UT_ASSERT(scene3dGroundIsRemembered(0));
+    UT_ASSERT(scene3dGroundIsRemembered(OVERVIEW_F_MINE));
+    UT_ASSERT(scene3dGroundIsRemembered(OVERVIEW_F_HIDDEN));
+    UT_ASSERT(scene3dGroundIsRemembered(LIVE | OVERVIEW_F_HIDDEN));
+
+    /* The west half of the chunk is remembered: one square by not being
+     * live and the rest by being hidden. Its vertices carry the dimming and
+     * the live half stays white. */
+    {
+        int x, y;
+        for (x = X0; x < X0 + 8; x++) {
+            for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+                om->flags[x][y] = OVERVIEW_F_HIDDEN;
+            }
+        }
+        om->flags[X0][Y0] = 0;
+    }
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
+    for (i = 0; i < m.vertCount; i += 4) {
+        const Scene3dVertex *nw = &m.verts[i];
+        const Scene3dVertex *lit = &m.verts[m.vertCount - 1];
+        if (nw->pos[0] < (float)(X0 + 8)) {
+            UT_ASSERT(nw->rgba[0] < lit->rgba[0] && nw->rgba[1] < lit->rgba[1]);
+            UT_ASSERT(nw->rgba[3] == 255);
+            dimmed++;
+        } else {
+            UT_ASSERT(memcmp(nw->rgba, lit->rgba, 4) == 0);
+            bright++;
+        }
+    }
+    UT_ASSERT(dimmed == 128 && bright == 128);
+
+    scene3dMeshFree(&m);
+    free(om);
+    return 0;
+}
+
+static int countDirty(const uint8_t *dirty) {
+    int i, count = 0;
+    for (i = 0; i < SCENE3D_CHUNK_COUNT; i++) count += dirty[i] ? 1 : 0;
+    return count;
+}
+
+int run_scene3d_ground_dirty(void) {
+    OverviewMap *om = makeMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+
+    UT_ASSERT(om != NULL && seen != NULL);
+
+    /* A square in the middle of a chunk dirties that chunk alone. */
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundMarkSquare(dirty, X0 + 7, Y0 + 7);
+    UT_ASSERT(countDirty(dirty) == 1);
+    UT_ASSERT(dirty[SCENE3D_CHUNK_INDEX(CX, CY)] == 1);
+
+    /* On an edge, the chunk across it as well; in a corner, all four. */
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundMarkSquare(dirty, X0 + 15, Y0 + 7);
+    UT_ASSERT(countDirty(dirty) == 2);
+    UT_ASSERT(dirty[SCENE3D_CHUNK_INDEX(CX + 1, CY)] == 1);
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundMarkSquare(dirty, X0, Y0);
+    UT_ASSERT(countDirty(dirty) == 4);
+    UT_ASSERT(dirty[SCENE3D_CHUNK_INDEX(CX - 1, CY - 1)] == 1);
+
+    /* The map's own corners and anything off the map. */
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundMarkSquare(dirty, 0, 0);
+    scene3dGroundMarkSquare(dirty, 255, 255);
+    UT_ASSERT(countDirty(dirty) == 2);
+    UT_ASSERT(dirty[0] == 1 && dirty[SCENE3D_CHUNK_COUNT - 1] == 1);
+    scene3dGroundMarkSquare(dirty, -1, 5);
+    scene3dGroundMarkSquare(dirty, 5, 256);
+    UT_ASSERT(countDirty(dirty) == 2);
+
+    /* The first sync after a reset finds every seen square: the chunk and
+     * the eight round it, whose edges read it. */
+    scene3dGroundSeenReset(seen);
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 256);
+    UT_ASSERT(countDirty(dirty) == 9);
+
+    /* Nothing changed, nothing dirty. */
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
+    UT_ASSERT(countDirty(dirty) == 0);
+
+    /* A tile change, a square going out of sight and a mine appearing are
+     * each a change; the sight bit on its own is not. */
+    om->tile[X0 + 4][Y0 + 4] = CRATER_SINGLE;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+    om->flags[X0 + 4][Y0 + 4] = 0;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+    om->flags[X0 + 4][Y0 + 4] = OVERVIEW_F_MINE;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+    om->flags[X0 + 9][Y0 + 9] = OVERVIEW_F_LIVE;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
+    UT_ASSERT(countDirty(dirty) == 1);
+
+    free(seen);
+    free(om);
+    return 0;
+}
+
+int run_scene3d_ground_heights(void) {
+    OverviewMap *om = makeMap();
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    Scene3dMesh m;
+    float c[4], d[4];
+    uint32_t i;
+    int x, y;
+
+    UT_ASSERT(om != NULL && heights != NULL);
+    scene3dMeshInit(&m);
+
+    /* No heights: flat everywhere. */
+    scene3dGroundCornerHeights(NULL, 40, 50, c);
+    UT_ASSERT(c[0] == 0.0f && c[1] == 0.0f && c[2] == 0.0f && c[3] == 0.0f);
+    UT_ASSERT(scene3dGroundHeightAt(NULL, 40.5f, 50.5f) == 0.0f);
+
+    /* A level field is level at its own height and adds no geometry. */
+    memset(heights, 4, (size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4);
+    for (i = 0; i < m.vertCount; i++) {
+        UT_ASSERT(m.verts[i].pos[1] == 4.0f * SCENE3D_HEIGHT_STEP);
+    }
+    UT_ASSERT(scene3dGroundHeightAt(heights, 40.5f, 50.5f) ==
+              4.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(scene3dGroundHeightAt(heights, -3.0f, 50.5f) == 0.0f);
+
+    /* A gentle slope, one unit a square going east: corners are shared, so
+     * the surface has no gaps and needs no upright faces. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)(x / 2 + (x % 2));
+        }
+    }
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4);
+    UT_ASSERT(uprightTriangles(&m) == 0);
+    for (x = X0; x < X0 + 15; x++) {
+        scene3dGroundCornerHeights(heights, x, Y0 + 3, c);
+        scene3dGroundCornerHeights(heights, x + 1, Y0 + 3, d);
+        /* This square's east corners are the next one's west corners. */
+        UT_ASSERT(c[3] == d[0] && c[2] == d[1]);
+    }
+    /* The height under a point is between its square's corners, and at a
+     * corner it is the corner. */
+    scene3dGroundCornerHeights(heights, X0 + 3, Y0 + 3, c);
+    UT_ASSERT(fabsf(scene3dGroundHeightAt(heights, (float)(X0 + 3),
+                                          (float)(Y0 + 3)) - c[0]) < 1e-5f);
+    {
+        float mid = scene3dGroundHeightAt(heights, (float)X0 + 3.5f,
+                                          (float)Y0 + 3.5f);
+        UT_ASSERT(fabsf(mid - (c[0] + c[1] + c[2] + c[3]) * 0.25f) < 1e-5f);
+    }
+
+    /* A step of four units down the middle of the chunk is over the cliff
+     * threshold: each side stays level and the high side grows one face a
+     * square along the step. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)(x < X0 + 8 ? 2 : 6);
+        }
+    }
+    UT_ASSERT(SCENE3D_CLIFF_STEP < 4);
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 4 + 16 * 4);
+    UT_ASSERT(uprightTriangles(&m) == 32);
+    scene3dGroundCornerHeights(heights, X0 + 7, Y0 + 3, c);
+    scene3dGroundCornerHeights(heights, X0 + 8, Y0 + 3, d);
+    UT_ASSERT(c[3] == 2.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(d[0] == 6.0f * SCENE3D_HEIGHT_STEP);
+    /* The cliff's faces look west, towards the low ground. */
+    for (i = 0; i < m.vertCount; i++) {
+        if (fabsf(m.verts[i].normal[1]) < 0.5f) {
+            UT_ASSERT(m.verts[i].normal[0] < -0.99f);
+            UT_ASSERT(m.verts[i].pos[0] == (float)(X0 + 8));
+        }
+    }
+
+    /* A building on raised ground stands on it. */
+    om->tile[X0 + 12][Y0 + 12] = BUILD_SINGLE;
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
+    {
+        float lo[3], hi[3];
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(hi[1] == 6.0f * SCENE3D_HEIGHT_STEP + SCENE3D_WALL_HEIGHT);
+    }
+
+    scene3dMeshFree(&m);
+    free(heights);
+    free(om);
+    return 0;
+}
+
+int run_scene3d_ground_tiles(void) {
+    int armour = -1;
+    bool friendly = false;
+    int tile;
+
+    UT_ASSERT(scene3dGroundKindOfTile(OVERVIEW_UNSEEN) == SCENE3D_GROUND_UNSEEN);
+    UT_ASSERT(scene3dGroundKindOfTile(GRASS) == SCENE3D_GROUND_GRASS);
+    UT_ASSERT(scene3dGroundKindOfTile(SWAMP) == SCENE3D_GROUND_SWAMP);
+    UT_ASSERT(scene3dGroundKindOfTile(RUBBLE) == SCENE3D_GROUND_RUBBLE);
+    UT_ASSERT(scene3dGroundKindOfTile(HALFBUILDING) ==
+              SCENE3D_GROUND_HALF_BUILDING);
+    UT_ASSERT(scene3dGroundKindOfTile(ROAD_HORZ) == SCENE3D_GROUND_ROAD);
+    UT_ASSERT(scene3dGroundKindOfTile(ROAD_T4) == SCENE3D_GROUND_ROAD);
+    UT_ASSERT(scene3dGroundKindOfTile(ROAD_SIDE4) == SCENE3D_GROUND_ROAD);
+    UT_ASSERT(scene3dGroundKindOfTile(ROAD_WATER1) == SCENE3D_GROUND_BRIDGE);
+    UT_ASSERT(scene3dGroundKindOfTile(ROAD_WATER11) == SCENE3D_GROUND_BRIDGE);
+    UT_ASSERT(scene3dGroundKindOfTile(BUILD_SINGLE) == SCENE3D_GROUND_BUILDING);
+    UT_ASSERT(scene3dGroundKindOfTile(BUILD_MOST4) == SCENE3D_GROUND_BUILDING);
+    UT_ASSERT(scene3dGroundKindOfTile(RIVER_END1) == SCENE3D_GROUND_RIVER);
+    UT_ASSERT(scene3dGroundKindOfTile(RIVER_CORN4) == SCENE3D_GROUND_RIVER);
+    UT_ASSERT(scene3dGroundKindOfTile(DEEP_SEA_SOLID) == SCENE3D_GROUND_DEEP_SEA);
+    UT_ASSERT(scene3dGroundKindOfTile(DEEP_SEA_SIDE4) == SCENE3D_GROUND_DEEP_SEA);
+    UT_ASSERT(scene3dGroundKindOfTile(BOAT_0) == SCENE3D_GROUND_BOAT);
+    UT_ASSERT(scene3dGroundKindOfTile(BOAT_7) == SCENE3D_GROUND_BOAT);
+    UT_ASSERT(scene3dGroundKindOfTile(FOREST_SINGLE) == SCENE3D_GROUND_FOREST);
+    UT_ASSERT(scene3dGroundKindOfTile(FOREST_RIGHT) == SCENE3D_GROUND_FOREST);
+    UT_ASSERT(scene3dGroundKindOfTile(CRATER_SINGLE) == SCENE3D_GROUND_CRATER);
+    UT_ASSERT(scene3dGroundKindOfTile(CRATER_RIGHT) == SCENE3D_GROUND_CRATER);
+    UT_ASSERT(scene3dGroundKindOfTile(BASE_GOOD) == SCENE3D_GROUND_BASE);
+    UT_ASSERT(scene3dGroundKindOfTile(BASE_NEUTRAL) == SCENE3D_GROUND_BASE);
+    UT_ASSERT(scene3dGroundKindOfTile(BASE_EVIL) == SCENE3D_GROUND_BASE);
+
+    /* Every pillbox tile reads back as the armour and side in its name. */
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_EVIL_15, &armour, &friendly));
+    UT_ASSERT(armour == 15 && !friendly);
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_EVIL_14, &armour, &friendly));
+    UT_ASSERT(armour == 14 && !friendly);
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_EVIL_0, &armour, &friendly));
+    UT_ASSERT(armour == 0 && !friendly);
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_GOOD_15, &armour, &friendly));
+    UT_ASSERT(armour == 15 && friendly);
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_GOOD_7, &armour, &friendly));
+    UT_ASSERT(armour == 7 && friendly);
+    UT_ASSERT(scene3dGroundPillOfTile(PILL_GOOD_0, NULL, NULL));
+    UT_ASSERT(!scene3dGroundPillOfTile(BASE_GOOD, &armour, &friendly));
+    UT_ASSERT(!scene3dGroundPillOfTile(GRASS, &armour, &friendly));
+    for (tile = 0; tile < 256; tile++) {
+        bool isPill = scene3dGroundKindOfTile((uint8_t)tile) ==
+                      SCENE3D_GROUND_PILL;
+        UT_ASSERT(isPill == scene3dGroundPillOfTile((uint8_t)tile, NULL, NULL));
+    }
+    return 0;
+}

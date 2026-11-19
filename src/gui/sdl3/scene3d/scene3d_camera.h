@@ -1,0 +1,176 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Camera
+ *Filename:      scene3d_camera.h
+ *Purpose:
+ *  The 3D view's matrix arithmetic and its one camera rig.
+ *
+ *  Matrices are float[16], column-major, for column
+ *  vectors, with clip depth 0 at the near plane and 1 at
+ *  the far plane, as scene3d_types.h lays down.
+ *
+ *  The rig has one control, `slide`:
+ *    0  a low chase camera behind the tank, turning with
+ *       the tank's heading, looking over it at the ground
+ *       ahead;
+ *    1  straight down on the tank with north up, far
+ *       enough away to show most of the 29x29 squares the
+ *       server feeds a client.
+ *  Between the two the pitch, distance, field of view and
+ *  how far ahead of the tank the camera looks all move in a
+ *  straight line with slide, and from
+ *  SCENE3D_CAM_FOLLOW_FADE_START to
+ *  SCENE3D_CAM_FOLLOW_FADE_END the camera stops turning
+ *  with the tank and settles on north.
+ *********************************************************/
+
+#ifndef SCENE3D_CAMERA_H
+#define SCENE3D_CAMERA_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The rig at slide 0 and at slide 1. Angles in degrees, lengths in squares. */
+#define SCENE3D_CAM_CHASE_PITCH      24.0f /* below the horizon */
+#define SCENE3D_CAM_TOP_PITCH        90.0f
+#define SCENE3D_CAM_CHASE_DISTANCE   7.0f  /* eye to the point looked at */
+#define SCENE3D_CAM_CHASE_FOV        58.0f /* vertical */
+#define SCENE3D_CAM_TOP_FOV          30.0f
+#define SCENE3D_CAM_CHASE_LOOK_AHEAD 3.0f  /* looked-at point, ahead of tank */
+#define SCENE3D_CAM_TOP_SPAN         26.0f /* squares across the shorter side
+                                              of the view at slide 1 */
+#define SCENE3D_CAM_FOLLOW_FADE_START 0.55f
+#define SCENE3D_CAM_FOLLOW_FADE_END   0.95f
+#define SCENE3D_CAM_NEAR_CHASE        0.1f
+#define SCENE3D_CAM_NEAR_TOP          4.0f
+#define SCENE3D_CAM_FAR               420.0f
+/* How quickly the camera closes on where it should be, per second: the gap
+ * shrinks by 1 - exp(-rate * dt) each update. */
+#define SCENE3D_CAM_YAW_RATE          5.0f
+#define SCENE3D_CAM_MOVE_RATE         14.0f
+/* A tank that moves further than this in one update has respawned or been
+ * swapped for another, and the camera cuts to it. */
+#define SCENE3D_CAM_CUT_DISTANCE      6.0f
+
+/* ---- matrices ---- */
+
+void scene3dMatIdentity(float out[16]);
+
+/* out = a * b. out may be a or b. */
+void scene3dMatMul(float out[16], const float a[16], const float b[16]);
+
+/* Right-handed, looking down -Z, y up, depth 0..1. fovY in radians. */
+void scene3dMatPerspective(float out[16], float fovY, float aspect,
+                           float nearZ, float farZ);
+
+/* Right-handed view matrix. up need not be exactly square to the view
+ * direction but must not be along it. */
+void scene3dMatLookAt(float out[16], const float eye[3], const float target[3],
+                      const float up[3]);
+
+/* False, with out untouched, for a matrix that has no inverse. out may be
+ * m. */
+bool scene3dMatInvert(float out[16], const float m[16]);
+
+/* Places a model: turned to a heading (radians clockwise from north seen
+ * from above), scaled evenly, then moved to (x, y, z). */
+void scene3dMatModel(float out[16], float x, float y, float z, float heading,
+                     float scale);
+
+/* out = m * (x, y, z, w). */
+void scene3dMatTransform(float out[4], const float m[16], float x, float y,
+                         float z, float w);
+
+/* ---- the camera rig ---- */
+
+typedef struct Scene3dCamera {
+  /* Set by the caller through the functions below. */
+  float slide;      /* 0 chase .. 1 top-down */
+  float viewW;      /* the view's size in pixels */
+  float viewH;
+  /* Smoothed state. */
+  float focus[3];   /* where the tank is taken to be */
+  float yaw;        /* the way the camera looks along the ground, radians
+                       clockwise from north, in -pi..pi */
+  bool  placed;     /* false until the first update */
+  /* Worked out by every update and by scene3dCameraRefresh. */
+  float pitch;      /* radians below the horizon */
+  float distance;   /* eye to target */
+  float fovY;       /* radians */
+  float nearZ, farZ;
+  float eye[3];
+  float target[3];
+  float view[16];
+  float proj[16];
+  float viewProj[16];
+  float invViewProj[16];
+} Scene3dCamera;
+
+/* A camera at slide 0 with a 16:9 view, waiting for its first update. */
+void scene3dCameraInit(Scene3dCamera *cam);
+
+/* The view's size in pixels. Takes effect at the next update or refresh. */
+void scene3dCameraSetViewport(Scene3dCamera *cam, float width, float height);
+
+/* Held to 0..1. Takes effect at the next update or refresh. */
+void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
+
+/* How much of the tank's heading the camera takes at this slide: 1 in chase,
+ * 0 at top-down. */
+float scene3dCameraFollowWeight(float slide);
+
+/* Moves the camera towards where the tank at world (x, y, z), facing
+ * `heading`, wants it, by dt seconds' worth, and works the matrices out.
+ * The first update, a dt of 0 or less, and a jump of more than
+ * SCENE3D_CAM_CUT_DISTANCE all put the camera straight there. */
+void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
+                         float heading, float dt);
+
+/* Works the matrices out again from the state as it stands, after a change
+ * of slide or view size with no update in between. */
+void scene3dCameraRefresh(Scene3dCamera *cam);
+
+/* The ray through view pixel (px, py), measured from the view's top left.
+ * dir is unit length. */
+void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
+                      float origin[3], float dir[3]);
+
+/* Where the ray through a pixel meets the ground, and the map square that
+ * is. With NULL heights the ground is the plane y = 0; otherwise it is the
+ * height field of scene3d_ground.h. False when the ray misses the ground or
+ * meets it off the map. hit and the square pointers may each be NULL. */
+bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
+                             const uint8_t *heights, float hit[3], int *mapX,
+                             int *mapY);
+
+/* Where a world point lands in the view, in pixels from its top left. False
+ * for a point behind the camera; a point in front but outside the view
+ * returns true with coordinates outside 0..viewW, 0..viewH. */
+bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],
+                                float *sx, float *sy);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCENE3D_CAMERA_H */

@@ -1,0 +1,309 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The 3D view's entity placements (scene3d_entities.c),
+ * from hand-made tank, builder and shell lists.
+ *********************************************************/
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "global.h"
+#include "tilenum.h"
+#include "scene3d/scene3d_camera.h"
+#include "scene3d/scene3d_entities.h"
+#include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_mesh.h"
+
+#define PI_F 3.14159265359f
+
+int run_scene3d_entities_heading(void) {
+    int frame;
+
+    /* A 0..255 angle is a turn clockwise from north. */
+    UT_ASSERT(scene3dEntityHeadingFromAngle(BRADIANS_NORTH) == 0.0f);
+    UT_ASSERT(fabsf(scene3dEntityHeadingFromAngle(BRADIANS_EAST) -
+                    PI_F * 0.5f) < 1e-6f);
+    UT_ASSERT(fabsf(scene3dEntityHeadingFromAngle(BRADIANS_SOUTH) - PI_F) <
+              1e-6f);
+    UT_ASSERT(fabsf(scene3dEntityHeadingFromAngle(BRADIANS_WEST) -
+                    PI_F * 1.5f) < 1e-6f);
+
+    /* A model is built facing north (-Z). Placed at each compass heading
+     * it faces the way the 2D sprite of that heading does: north up the
+     * map (-Z), east to +X, south to +Z, west to -X. */
+    {
+        static const struct { BYTE angle; float x, z; } kFacing[] = {
+            { BRADIANS_NORTH, 0.0f, -1.0f }, { BRADIANS_EAST, 1.0f, 0.0f },
+            { BRADIANS_SOUTH, 0.0f, 1.0f },  { BRADIANS_WEST, -1.0f, 0.0f },
+            { BRADIANS_NEAST, 0.70711f, -0.70711f },
+            { BRADIANS_SWEST, -0.70711f, 0.70711f }
+        };
+        size_t i;
+        for (i = 0; i < sizeof(kFacing) / sizeof(kFacing[0]); i++) {
+            float m[16], v[4];
+            scene3dMatModel(m, 0.0f, 0.0f, 0.0f,
+                            scene3dEntityHeadingFromAngle(kFacing[i].angle),
+                            1.0f);
+            scene3dMatTransform(v, m, 0.0f, 0.0f, -1.0f, 0.0f);
+            UT_ASSERT_MSG(fabsf(v[0] - kFacing[i].x) < 1e-4f &&
+                          fabsf(v[2] - kFacing[i].z) < 1e-4f,
+                          "angle %d faces (%f, %f)", (int)kFacing[i].angle,
+                          (double)v[0], (double)v[2]);
+        }
+    }
+
+    /* The mesh helper that places a model agrees with the model matrix. */
+    {
+        Scene3dMesh one, viaAppend, viaMatrix;
+        float lo[3] = { -0.1f, 0.0f, -0.4f }, hi[3] = { 0.2f, 0.3f, 0.1f };
+        float m[16];
+        uint32_t i;
+        scene3dMeshInit(&one);
+        scene3dMeshInit(&viaAppend);
+        scene3dMeshInit(&viaMatrix);
+        UT_ASSERT(scene3dMeshAddBox(&one, lo, hi, NULL, SCENE3D_FACE_ALL));
+        UT_ASSERT(scene3dMeshAppendAt(&viaAppend, &one, 5.0f, 1.0f, 9.0f, 2.2f,
+                                      1.5f, NULL));
+        scene3dMatModel(m, 5.0f, 1.0f, 9.0f, 2.2f, 1.5f);
+        UT_ASSERT(scene3dMeshAppend(&viaMatrix, &one, m, NULL));
+        UT_ASSERT(viaAppend.vertCount == viaMatrix.vertCount);
+        for (i = 0; i < viaAppend.vertCount; i++) {
+            UT_ASSERT(fabsf(viaAppend.verts[i].pos[0] -
+                            viaMatrix.verts[i].pos[0]) < 1e-5f);
+            UT_ASSERT(fabsf(viaAppend.verts[i].pos[2] -
+                            viaMatrix.verts[i].pos[2]) < 1e-5f);
+        }
+        scene3dMeshFree(&one);
+        scene3dMeshFree(&viaAppend);
+        scene3dMeshFree(&viaMatrix);
+    }
+
+    /* Tank frames: sixteen facings, then the same on a boat, for the
+     * player's own tank, then allies, then enemies. Anything past that
+     * draws nothing. */
+    for (frame = 0; frame < 256; frame++) {
+        int dir = -1;
+        uint8_t flags = 0xFF;
+        bool drawn = scene3dEntityTankFrame((uint8_t)frame, &dir, &flags);
+        if (frame >= TANK_EVILBOAT_15 + 1) {
+            UT_ASSERT(!drawn);
+            continue;
+        }
+        UT_ASSERT(drawn);
+        UT_ASSERT(dir == frame % 16);
+        UT_ASSERT(((flags & SCENE3D_ENT_ON_BOAT) != 0) == ((frame / 16) % 2 == 1));
+        UT_ASSERT(((flags & SCENE3D_ENT_SELF) != 0) == (frame < TANK_GOOD_0));
+        UT_ASSERT(((flags & SCENE3D_ENT_ALLY) != 0) ==
+                  (frame >= TANK_GOOD_0 && frame < TANK_EVIL_0));
+        UT_ASSERT(((flags & SCENE3D_ENT_ENEMY) != 0) == (frame >= TANK_EVIL_0));
+    }
+    UT_ASSERT(!scene3dEntityTankFrame(TANK_TRANSPARENT, NULL, NULL));
+    return 0;
+}
+
+int run_scene3d_entities_lists(void) {
+    screenTanks tanks;
+    struct screenLgmObj walker, chute;
+    struct screenBulletsObj shell, bang, lastBang, junk;
+    screenLgm lgms;
+    screenBullets bullets;
+    Scene3dPlacement out[16];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    int count;
+
+    UT_ASSERT(om != NULL && heights != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    om->tile[11][20] = FOREST_SINGLE;
+
+    /* Nothing in, nothing out. */
+    UT_ASSERT(scene3dEntitiesBuild(out, 16, NULL, NULL, NULL, NULL, NULL) == 0);
+
+    /* Three tanks. The list holds each sprite's top left corner, half a
+     * square before the tank's centre. */
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 4;
+    /* The player's own, facing east, a quarter of a square into (30, 40). */
+    tanks.pos[0].mx = 29;
+    tanks.pos[0].my = 39;
+    tanks.pos[0].wx = 192;
+    tanks.pos[0].wy = 192;
+    tanks.pos[0].angle = BRADIANS_EAST;
+    tanks.pos[0].frame = TANK_SELF_4;
+    tanks.pos[0].playerNum = 2;
+    strcpy(tanks.pos[0].playerName, "Me");
+    /* An enemy on a boat, facing just west of south, centred on the line
+     * between squares 10 and 11 across and in the middle of row 20. */
+    tanks.pos[1].mx = 10;
+    tanks.pos[1].my = 20;
+    tanks.pos[1].wx = 128;
+    tanks.pos[1].wy = 0;
+    tanks.pos[1].angle = 144;
+    tanks.pos[1].frame = TANK_EVILBOAT_9;
+    tanks.pos[1].playerNum = 7;
+    strcpy(tanks.pos[1].playerName, "Them");
+    /* An ally. */
+    tanks.pos[2].mx = 50;
+    tanks.pos[2].my = 60;
+    tanks.pos[2].wx = 0;
+    tanks.pos[2].wy = 64;
+    tanks.pos[2].angle = 0;
+    tanks.pos[2].frame = TANK_GOOD_0;
+    tanks.pos[2].playerNum = 3;
+    /* The player's own tank while dead: drawn as nothing. */
+    tanks.pos[3].frame = TANK_TRANSPARENT;
+
+    count = scene3dEntitiesBuild(out, 16, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 3);
+
+    UT_ASSERT(out[0].kind == SCENE3D_MODEL_TANK);
+    UT_ASSERT(out[0].flags == SCENE3D_ENT_SELF);
+    UT_ASSERT(out[0].playerNum == 2);
+    UT_ASSERT(fabsf(out[0].pos[0] - 30.25f) < 1e-5f);
+    UT_ASSERT(fabsf(out[0].pos[2] - 40.25f) < 1e-5f);
+    UT_ASSERT(out[0].pos[1] == 0.0f);
+    UT_ASSERT(fabsf(out[0].heading - PI_F * 0.5f) < 1e-6f);
+    UT_ASSERT(strcmp(out[0].name, "Me") == 0);
+    UT_ASSERT(memcmp(out[0].rgba, kScene3dColourSelf, 4) == 0);
+
+    UT_ASSERT(out[1].kind == SCENE3D_MODEL_TANK_BOAT);
+    UT_ASSERT(out[1].flags ==
+              (SCENE3D_ENT_ENEMY | SCENE3D_ENT_ON_BOAT | SCENE3D_ENT_IN_TREES));
+    UT_ASSERT(out[1].playerNum == 7);
+    UT_ASSERT(fabsf(out[1].pos[0] - 11.0f) < 1e-5f);
+    UT_ASSERT(fabsf(out[1].pos[2] - 20.5f) < 1e-5f);
+    UT_ASSERT(fabsf(out[1].pos[1] - SCENE3D_RIVER_LEVEL) < 1e-6f);
+    UT_ASSERT(fabsf(out[1].heading - 144.0f * 2.0f * PI_F / 256.0f) < 1e-5f);
+    UT_ASSERT(strcmp(out[1].name, "Them") == 0);
+    UT_ASSERT(memcmp(out[1].rgba, kScene3dColourEnemy, 4) == 0);
+
+    UT_ASSERT(out[2].kind == SCENE3D_MODEL_TANK);
+    UT_ASSERT(out[2].flags == SCENE3D_ENT_ALLY);
+    UT_ASSERT(fabsf(out[2].pos[0] - 50.5f) < 1e-5f);
+    UT_ASSERT(fabsf(out[2].pos[2] - 60.75f) < 1e-5f);
+    UT_ASSERT(out[2].heading == 0.0f);
+    UT_ASSERT(memcmp(out[2].rgba, kScene3dColourAlly, 4) == 0);
+
+    /* Without the map nothing is said about trees. */
+    count = scene3dEntitiesBuild(out, 16, &tanks, NULL, NULL, NULL, NULL);
+    UT_ASSERT(count == 3 && (out[1].flags & SCENE3D_ENT_IN_TREES) == 0);
+
+    /* Builders. On foot the list names a game pixel and the man is at its
+     * middle; the parachute is a square-sized sprite from its corner. */
+    memset(&walker, 0, sizeof(walker));
+    memset(&chute, 0, sizeof(chute));
+    walker.mx = 5;
+    walker.my = 6;
+    walker.wx = 32; /* game pixel 2 */
+    walker.wy = 240; /* game pixel 15 */
+    walker.frame = LGM1;
+    walker.next = &chute;
+    chute.mx = 8;
+    chute.my = 9;
+    chute.wx = 0;
+    chute.wy = 128;
+    chute.frame = LGM3;
+    chute.next = NULL;
+    lgms = &walker;
+
+    count = scene3dEntitiesBuild(out, 16, NULL, &lgms, NULL, om, NULL);
+    UT_ASSERT(count == 2);
+    UT_ASSERT(out[0].kind == SCENE3D_MODEL_BUILDER);
+    UT_ASSERT(out[0].playerNum == SCENE3D_NO_PLAYER && out[0].name[0] == '\0');
+    UT_ASSERT(fabsf(out[0].pos[0] - (5.0f + 2.5f / 16.0f)) < 1e-5f);
+    UT_ASSERT(fabsf(out[0].pos[2] - (6.0f + 15.5f / 16.0f)) < 1e-5f);
+    UT_ASSERT(out[0].pos[1] == 0.0f);
+    UT_ASSERT(out[1].kind == SCENE3D_MODEL_BUILDER_CHUTE);
+    UT_ASSERT(fabsf(out[1].pos[0] - (8.5f + 0.5f / 16.0f)) < 1e-5f);
+    UT_ASSERT(fabsf(out[1].pos[2] - (10.0f + 0.5f / 16.0f)) < 1e-5f);
+    UT_ASSERT(out[1].pos[1] == SCENE3D_CHUTE_HEIGHT);
+
+    /* Shells and explosions share a list. A shell is at exactly its listed
+     * point, facing a sixteenth of a turn for each frame; explosion frames
+     * count down from 8, the first, to 1, the last. */
+    memset(&shell, 0, sizeof(shell));
+    memset(&bang, 0, sizeof(bang));
+    memset(&lastBang, 0, sizeof(lastBang));
+    memset(&junk, 0, sizeof(junk));
+    shell.mx = 70;
+    shell.my = 80;
+    shell.wx = 64;
+    shell.wy = 192;
+    shell.frame = SHELL_DIR4; /* east */
+    shell.next = &bang;
+    bang.mx = 71;
+    bang.my = 81;
+    bang.wx = 16;
+    bang.wy = 32;
+    bang.frame = SHELL_EXPLOSION1;
+    bang.next = &junk;
+    junk.frame = 200; /* not a frame the painter draws */
+    junk.next = &lastBang;
+    lastBang.mx = 72;
+    lastBang.my = 82;
+    lastBang.frame = SHELL_EXPLOSION8;
+    lastBang.next = NULL;
+    bullets = &shell;
+
+    count = scene3dEntitiesBuild(out, 16, NULL, NULL, &bullets, om, NULL);
+    UT_ASSERT(count == 3);
+    UT_ASSERT(out[0].kind == SCENE3D_MODEL_SHELL);
+    UT_ASSERT(fabsf(out[0].pos[0] - 70.25f) < 1e-5f);
+    UT_ASSERT(fabsf(out[0].pos[2] - 80.75f) < 1e-5f);
+    UT_ASSERT(out[0].pos[1] == SCENE3D_SHELL_HEIGHT);
+    UT_ASSERT(fabsf(out[0].heading - PI_F * 0.5f) < 1e-6f);
+    UT_ASSERT(out[1].kind == SCENE3D_MODEL_EXPLOSION && out[1].param == 0);
+    UT_ASSERT(fabsf(out[1].pos[0] - (71.5f + 1.0f / 16.0f)) < 1e-5f);
+    UT_ASSERT(fabsf(out[1].pos[2] - (81.5f + 2.0f / 16.0f)) < 1e-5f);
+    UT_ASSERT(out[1].pos[1] == SCENE3D_EXPLOSION_HEIGHT);
+    UT_ASSERT(out[2].kind == SCENE3D_MODEL_EXPLOSION && out[2].param == 7);
+    UT_ASSERT(out[2].param < SCENE3D_EXPLOSION_STAGES);
+
+    /* All three lists together come out tanks, builders, shells; a short
+     * array is filled and the full count still comes back. */
+    count = scene3dEntitiesBuild(out, 16, &tanks, &lgms, &bullets, om, NULL);
+    UT_ASSERT(count == 8);
+    UT_ASSERT(out[0].kind == SCENE3D_MODEL_TANK &&
+              out[3].kind == SCENE3D_MODEL_BUILDER &&
+              out[5].kind == SCENE3D_MODEL_SHELL);
+    memset(out, 0xEE, sizeof(out));
+    count = scene3dEntitiesBuild(out, 4, &tanks, &lgms, &bullets, om, NULL);
+    UT_ASSERT(count == 8);
+    UT_ASSERT(out[3].kind == SCENE3D_MODEL_BUILDER);
+    UT_ASSERT(out[4].kind == 0xEE);
+    UT_ASSERT(scene3dEntitiesBuild(NULL, 0, &tanks, &lgms, &bullets, om,
+                                   NULL) == 8);
+
+    /* On a height field everything stands on the ground under it. */
+    memset(heights, 8, (size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+    count = scene3dEntitiesBuild(out, 16, &tanks, &lgms, &bullets, om, heights);
+    UT_ASSERT(count == 8);
+    UT_ASSERT(out[0].pos[1] == 8.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(fabsf(out[1].pos[1] -
+                    (8.0f * SCENE3D_HEIGHT_STEP + SCENE3D_RIVER_LEVEL)) < 1e-6f);
+    UT_ASSERT(out[3].pos[1] == 8.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(out[5].pos[1] ==
+              8.0f * SCENE3D_HEIGHT_STEP + SCENE3D_SHELL_HEIGHT);
+
+    free(heights);
+    free(om);
+    return 0;
+}

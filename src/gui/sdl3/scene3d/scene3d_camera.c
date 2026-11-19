@@ -1,0 +1,412 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Camera
+ *Filename:      scene3d_camera.c
+ *Purpose:
+ *  The 3D view's matrix arithmetic and its camera rig. See
+ *  scene3d_camera.h.
+ *********************************************************/
+
+#include "scene3d_camera.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "scene3d_ground.h"
+
+#define PI_F      3.14159265359f
+#define TWO_PI_F  6.28318530718f
+#define DEG_TO_RAD (PI_F / 180.0f)
+
+/* How far apart the samples are when a ray is walked over a height field,
+ * and the tallest the field can be. */
+#define PICK_STEP       0.25f
+#define PICK_MAX_HEIGHT (255.0f * SCENE3D_HEIGHT_STEP)
+
+/* ---- vectors ---- */
+
+static float dot3(const float a[3], const float b[3]) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+static void cross3(float out[3], const float a[3], const float b[3]) {
+  out[0] = a[1] * b[2] - a[2] * b[1];
+  out[1] = a[2] * b[0] - a[0] * b[2];
+  out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+static void normalise3(float v[3]) {
+  float len = sqrtf(dot3(v, v));
+  if (len < 1e-12f) return;
+  v[0] /= len;
+  v[1] /= len;
+  v[2] /= len;
+}
+
+static float lerp(float a, float b, float t) {
+  return a + (b - a) * t;
+}
+
+/* An angle brought into -pi..pi. */
+static float wrapPi(float a) {
+  a = fmodf(a + PI_F, TWO_PI_F);
+  if (a < 0.0f) a += TWO_PI_F;
+  return a - PI_F;
+}
+
+/* ---- matrices ---- */
+
+void scene3dMatIdentity(float out[16]) {
+  memset(out, 0, 16 * sizeof(float));
+  out[0] = out[5] = out[10] = out[15] = 1.0f;
+}
+
+void scene3dMatMul(float out[16], const float a[16], const float b[16]) {
+  float r[16];
+  int col, row;
+  for (col = 0; col < 4; col++) {
+    for (row = 0; row < 4; row++) {
+      r[col * 4 + row] = a[0 * 4 + row] * b[col * 4 + 0] +
+                         a[1 * 4 + row] * b[col * 4 + 1] +
+                         a[2 * 4 + row] * b[col * 4 + 2] +
+                         a[3 * 4 + row] * b[col * 4 + 3];
+    }
+  }
+  memcpy(out, r, sizeof(r));
+}
+
+void scene3dMatPerspective(float out[16], float fovY, float aspect,
+                           float nearZ, float farZ) {
+  float f = 1.0f / tanf(fovY * 0.5f);
+  memset(out, 0, 16 * sizeof(float));
+  out[0] = f / aspect;
+  out[5] = f;
+  out[10] = farZ / (nearZ - farZ);
+  out[11] = -1.0f;
+  out[14] = nearZ * farZ / (nearZ - farZ);
+}
+
+void scene3dMatLookAt(float out[16], const float eye[3], const float target[3],
+                      const float up[3]) {
+  float f[3], s[3], u[3];
+  f[0] = target[0] - eye[0];
+  f[1] = target[1] - eye[1];
+  f[2] = target[2] - eye[2];
+  normalise3(f);
+  cross3(s, f, up);
+  normalise3(s);
+  cross3(u, s, f);
+
+  out[0] = s[0];
+  out[1] = u[0];
+  out[2] = -f[0];
+  out[3] = 0.0f;
+  out[4] = s[1];
+  out[5] = u[1];
+  out[6] = -f[1];
+  out[7] = 0.0f;
+  out[8] = s[2];
+  out[9] = u[2];
+  out[10] = -f[2];
+  out[11] = 0.0f;
+  out[12] = -dot3(s, eye);
+  out[13] = -dot3(u, eye);
+  out[14] = dot3(f, eye);
+  out[15] = 1.0f;
+}
+
+bool scene3dMatInvert(float out[16], const float m[16]) {
+  double a[16], inv[16], det;
+  int i;
+
+  for (i = 0; i < 16; i++) a[i] = (double)m[i];
+
+  inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] +
+           a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+  inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] -
+           a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+  inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] +
+           a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+  inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] -
+            a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+  inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] -
+           a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+  inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] +
+           a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+  inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] -
+           a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+  inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] +
+            a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+  inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] +
+           a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+  inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] -
+           a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+  inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] +
+            a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+  inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] -
+            a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+  inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] -
+           a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+  inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] +
+           a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+  inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] -
+            a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+  inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] +
+            a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+
+  det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+  if (fabs(det) < 1e-30) return false;
+  det = 1.0 / det;
+  for (i = 0; i < 16; i++) out[i] = (float)(inv[i] * det);
+  return true;
+}
+
+void scene3dMatModel(float out[16], float x, float y, float z, float heading,
+                     float scale) {
+  const float c = cosf(heading), s = sinf(heading);
+  out[0] = c * scale;
+  out[1] = 0.0f;
+  out[2] = s * scale;
+  out[3] = 0.0f;
+  out[4] = 0.0f;
+  out[5] = scale;
+  out[6] = 0.0f;
+  out[7] = 0.0f;
+  out[8] = -s * scale;
+  out[9] = 0.0f;
+  out[10] = c * scale;
+  out[11] = 0.0f;
+  out[12] = x;
+  out[13] = y;
+  out[14] = z;
+  out[15] = 1.0f;
+}
+
+void scene3dMatTransform(float out[4], const float m[16], float x, float y,
+                         float z, float w) {
+  float r[4];
+  int row;
+  for (row = 0; row < 4; row++) {
+    r[row] = m[row] * x + m[4 + row] * y + m[8 + row] * z + m[12 + row] * w;
+  }
+  memcpy(out, r, sizeof(r));
+}
+
+/* ---- the camera rig ---- */
+
+void scene3dCameraInit(Scene3dCamera *cam) {
+  memset(cam, 0, sizeof(*cam));
+  cam->viewW = 1280.0f;
+  cam->viewH = 720.0f;
+  scene3dCameraRefresh(cam);
+}
+
+void scene3dCameraSetViewport(Scene3dCamera *cam, float width, float height) {
+  cam->viewW = width < 1.0f ? 1.0f : width;
+  cam->viewH = height < 1.0f ? 1.0f : height;
+}
+
+void scene3dCameraSetSlide(Scene3dCamera *cam, float slide) {
+  if (!(slide > 0.0f)) slide = 0.0f;
+  if (slide > 1.0f) slide = 1.0f;
+  cam->slide = slide;
+}
+
+float scene3dCameraFollowWeight(float slide) {
+  float t = (slide - SCENE3D_CAM_FOLLOW_FADE_START) /
+            (SCENE3D_CAM_FOLLOW_FADE_END - SCENE3D_CAM_FOLLOW_FADE_START);
+  if (t <= 0.0f) return 1.0f;
+  if (t >= 1.0f) return 0.0f;
+  return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+/* The three directions of the view: right, up and forward. */
+static void cameraAxes(const Scene3dCamera *cam, float right[3], float up[3],
+                       float forward[3]) {
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  right[0] = cy;
+  right[1] = 0.0f;
+  right[2] = sy;
+  forward[0] = sy * cp;
+  forward[1] = -sp;
+  forward[2] = -cy * cp;
+  cross3(up, right, forward);
+}
+
+void scene3dCameraRefresh(Scene3dCamera *cam) {
+  const float s = cam->slide;
+  const float aspect = cam->viewW / cam->viewH;
+  float right[3], up[3], forward[3];
+  float topDistance, ahead;
+
+  cam->pitch = lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_TOP_PITCH, s) *
+               DEG_TO_RAD;
+  cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV, s) * DEG_TO_RAD;
+  /* Far enough at the top that the span fits the view's shorter side. */
+  topDistance = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
+                tanf(SCENE3D_CAM_TOP_FOV * DEG_TO_RAD * 0.5f);
+  if (aspect < 1.0f) topDistance /= aspect;
+  cam->distance = lerp(SCENE3D_CAM_CHASE_DISTANCE, topDistance, s);
+  cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, s);
+  cam->farZ = SCENE3D_CAM_FAR;
+
+  cameraAxes(cam, right, up, forward);
+  ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, s);
+  cam->target[0] = cam->focus[0] + sinf(cam->yaw) * ahead;
+  cam->target[1] = cam->focus[1];
+  cam->target[2] = cam->focus[2] - cosf(cam->yaw) * ahead;
+  cam->eye[0] = cam->target[0] - forward[0] * cam->distance;
+  cam->eye[1] = cam->target[1] - forward[1] * cam->distance;
+  cam->eye[2] = cam->target[2] - forward[2] * cam->distance;
+
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
+                         float heading, float dt) {
+  /* Scaling the heading towards 0 is what turns the camera to north as the
+     follow weight falls away. */
+  float wantYaw = wrapPi(heading) * scene3dCameraFollowWeight(cam->slide);
+  float dx = x - cam->focus[0], dy = y - cam->focus[1], dz = z - cam->focus[2];
+  bool cut = !cam->placed || !(dt > 0.0f) ||
+             dx * dx + dy * dy + dz * dz >
+                 SCENE3D_CAM_CUT_DISTANCE * SCENE3D_CAM_CUT_DISTANCE;
+
+  if (cut) {
+    cam->focus[0] = x;
+    cam->focus[1] = y;
+    cam->focus[2] = z;
+    cam->yaw = wantYaw;
+    cam->placed = true;
+  } else {
+    float move = 1.0f - expf(-SCENE3D_CAM_MOVE_RATE * dt);
+    float turn = 1.0f - expf(-SCENE3D_CAM_YAW_RATE * dt);
+    cam->focus[0] += dx * move;
+    cam->focus[1] += dy * move;
+    cam->focus[2] += dz * move;
+    /* Turn the short way round. */
+    cam->yaw = wrapPi(cam->yaw + wrapPi(wantYaw - cam->yaw) * turn);
+  }
+  scene3dCameraRefresh(cam);
+}
+
+void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
+                      float origin[3], float dir[3]) {
+  float right[3], up[3], forward[3];
+  const float halfH = tanf(cam->fovY * 0.5f);
+  const float halfW = halfH * (cam->viewW / cam->viewH);
+  const float nx = (2.0f * px / cam->viewW - 1.0f) * halfW;
+  const float ny = (1.0f - 2.0f * py / cam->viewH) * halfH;
+  int c;
+
+  cameraAxes(cam, right, up, forward);
+  for (c = 0; c < 3; c++) {
+    origin[c] = cam->eye[c];
+    dir[c] = forward[c] + right[c] * nx + up[c] * ny;
+  }
+  normalise3(dir);
+}
+
+/* The ray's height above the ground at distance t along it. */
+static float aboveGround(const uint8_t *heights, const float origin[3],
+                         const float dir[3], float t) {
+  return origin[1] + dir[1] * t -
+         scene3dGroundHeightAt(heights, origin[0] + dir[0] * t,
+                               origin[2] + dir[2] * t);
+}
+
+bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
+                             const uint8_t *heights, float hit[3], int *mapX,
+                             int *mapY) {
+  float origin[3], dir[3];
+  float t;
+  int mx, my;
+
+  scene3dCameraRay(cam, px, py, origin, dir);
+
+  if (heights == NULL) {
+    if (dir[1] > -1e-6f) return false;
+    t = -origin[1] / dir[1];
+    if (t < 0.0f) return false;
+  } else {
+    float lo = 0.0f, hi, step;
+    bool found = false;
+    int i;
+    /* Nothing is taller than the height field's top, so start where the
+       ray comes down to it. */
+    if (origin[1] > PICK_MAX_HEIGHT) {
+      if (dir[1] > -1e-6f) return false;
+      lo = (PICK_MAX_HEIGHT - origin[1]) / dir[1];
+    }
+    if (aboveGround(heights, origin, dir, lo) < 0.0f) return false;
+    hi = lo;
+    for (step = lo + PICK_STEP; step <= cam->farZ; step += PICK_STEP) {
+      if (aboveGround(heights, origin, dir, step) <= 0.0f) {
+        hi = step;
+        found = true;
+        break;
+      }
+      lo = step;
+    }
+    if (!found) return false;
+    for (i = 0; i < 16; i++) {
+      float mid = (lo + hi) * 0.5f;
+      if (aboveGround(heights, origin, dir, mid) <= 0.0f) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    t = hi;
+  }
+
+  {
+    float x = origin[0] + dir[0] * t;
+    float y = origin[1] + dir[1] * t;
+    float z = origin[2] + dir[2] * t;
+    mx = (int)floorf(x);
+    my = (int)floorf(z);
+    if (mx < 0 || mx > 255 || my < 0 || my > 255) return false;
+    if (hit != NULL) {
+      hit[0] = x;
+      hit[1] = y;
+      hit[2] = z;
+    }
+  }
+  if (mapX != NULL) *mapX = mx;
+  if (mapY != NULL) *mapY = my;
+  return true;
+}
+
+bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],
+                                float *sx, float *sy) {
+  float clip[4];
+
+  scene3dMatTransform(clip, cam->viewProj, world[0], world[1], world[2], 1.0f);
+  if (clip[3] <= 1e-5f) return false;
+  if (sx != NULL) *sx = (clip[0] / clip[3] * 0.5f + 0.5f) * cam->viewW;
+  if (sy != NULL) *sy = (0.5f - clip[1] / clip[3] * 0.5f) * cam->viewH;
+  return true;
+}

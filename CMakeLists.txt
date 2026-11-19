@@ -8147,6 +8147,41 @@ set(_unit_test_names
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
+# The 3D view's renderer-free half: mesh helpers, the ground and model
+# builders, entity placements and the camera. Plain C over src/bolo/public
+# headers and the C library, so it links into the unit tests as it stands. A
+# target that draws the 3D view adds ${WINBOLO_SCENE3D_SOURCES} to its own
+# sources.
+set(WINBOLO_SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_mesh.c
+    src/gui/sdl3/scene3d/scene3d_models.c
+    src/gui/sdl3/scene3d/scene3d_ground.c
+    src/gui/sdl3/scene3d/scene3d_entities.c
+    src/gui/sdl3/scene3d/scene3d_camera.c
+)
+target_sources(WinBoloUnitTests PRIVATE
+    ${WINBOLO_SCENE3D_SOURCES}
+    tests/unit/test_scene3d_mesh.c
+    tests/unit/test_scene3d_ground.c
+    tests/unit/test_scene3d_camera.c
+    tests/unit/test_scene3d_entities.c
+)
+list(APPEND _unit_test_names
+    scene3d_mesh_primitives
+    scene3d_models
+    scene3d_ground_tiles
+    scene3d_ground_counts
+    scene3d_ground_winding
+    scene3d_ground_remembered
+    scene3d_ground_dirty
+    scene3d_ground_heights
+    scene3d_camera_matrices
+    scene3d_camera_project
+    scene3d_camera_pick
+    scene3d_camera_rig
+    scene3d_entities_heading
+    scene3d_entities_lists
+)
 foreach(_name IN LISTS _unit_test_names)
     add_test(NAME unit.${_name}
              COMMAND $<TARGET_FILE:WinBoloUnitTests> --test ${_name})

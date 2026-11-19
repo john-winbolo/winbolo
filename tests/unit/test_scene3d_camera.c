@@ -1,0 +1,444 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The 3D view's matrices and camera rig (scene3d_camera.c).
+ *********************************************************/
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "scene3d/scene3d_camera.h"
+#include "scene3d/scene3d_ground.h"
+
+#define PI_F 3.14159265359f
+
+static float maxDiff(const float a[16], const float b[16]) {
+    float worst = 0.0f;
+    int i;
+    for (i = 0; i < 16; i++) {
+        float d = fabsf(a[i] - b[i]);
+        if (d > worst) worst = d;
+    }
+    return worst;
+}
+
+int run_scene3d_camera_matrices(void) {
+    float id[16], a[16], b[16], c[16], v[4];
+    float eye[3] = { 3.0f, 4.0f, 5.0f }, target[3] = { 3.0f, 4.0f, -2.0f };
+    float up[3] = { 0.0f, 1.0f, 0.0f };
+
+    scene3dMatIdentity(id);
+    UT_ASSERT(id[0] == 1.0f && id[5] == 1.0f && id[10] == 1.0f &&
+              id[15] == 1.0f && id[1] == 0.0f && id[12] == 0.0f);
+
+    /* Identity on either side changes nothing, and the product may be
+     * written over an operand. */
+    scene3dMatModel(a, 7.0f, 2.0f, -3.0f, 0.7f, 1.5f);
+    scene3dMatMul(b, a, id);
+    UT_ASSERT(maxDiff(a, b) == 0.0f);
+    scene3dMatMul(b, id, a);
+    UT_ASSERT(maxDiff(a, b) == 0.0f);
+    memcpy(b, a, sizeof(b));
+    scene3dMatMul(b, b, id);
+    UT_ASSERT(maxDiff(a, b) == 0.0f);
+
+    /* Column-major, column vectors: the translation is in 12..14 and a
+     * product applies its right-hand matrix first. */
+    scene3dMatModel(a, 10.0f, 20.0f, 30.0f, 0.0f, 1.0f);
+    UT_ASSERT(a[12] == 10.0f && a[13] == 20.0f && a[14] == 30.0f);
+    scene3dMatModel(b, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f);
+    scene3dMatMul(c, a, b); /* scale, then move */
+    scene3dMatTransform(v, c, 1.0f, 1.0f, 1.0f, 1.0f);
+    UT_ASSERT(v[0] == 12.0f && v[1] == 22.0f && v[2] == 32.0f && v[3] == 1.0f);
+
+    /* A model facing north (-Z) turned to a heading of a quarter turn
+     * faces east (+X); half a turn, south. */
+    scene3dMatModel(a, 0.0f, 0.0f, 0.0f, PI_F * 0.5f, 1.0f);
+    scene3dMatTransform(v, a, 0.0f, 0.0f, -1.0f, 0.0f);
+    UT_ASSERT(fabsf(v[0] - 1.0f) < 1e-6f && fabsf(v[2]) < 1e-6f);
+    scene3dMatModel(a, 0.0f, 0.0f, 0.0f, PI_F, 1.0f);
+    scene3dMatTransform(v, a, 0.0f, 0.0f, -1.0f, 0.0f);
+    UT_ASSERT(fabsf(v[0]) < 1e-6f && fabsf(v[2] - 1.0f) < 1e-6f);
+
+    /* A matrix times its inverse is the identity, both ways round. */
+    scene3dMatModel(a, 7.0f, 2.0f, -3.0f, 0.7f, 1.5f);
+    UT_ASSERT(scene3dMatInvert(b, a));
+    scene3dMatMul(c, a, b);
+    UT_ASSERT(maxDiff(c, id) < 1e-5f);
+    scene3dMatMul(c, b, a);
+    UT_ASSERT(maxDiff(c, id) < 1e-5f);
+    /* In place. */
+    memcpy(c, a, sizeof(c));
+    UT_ASSERT(scene3dMatInvert(c, c));
+    UT_ASSERT(maxDiff(c, b) == 0.0f);
+    /* No inverse. */
+    memset(c, 0, sizeof(c));
+    memcpy(b, id, sizeof(b));
+    UT_ASSERT(!scene3dMatInvert(b, c));
+    UT_ASSERT(maxDiff(b, id) == 0.0f);
+
+    /* Look-at: the eye lands on the origin, the target straight ahead down
+     * -Z, and east is to the right when looking north. */
+    scene3dMatLookAt(a, eye, target, up);
+    scene3dMatTransform(v, a, eye[0], eye[1], eye[2], 1.0f);
+    UT_ASSERT(fabsf(v[0]) < 1e-5f && fabsf(v[1]) < 1e-5f && fabsf(v[2]) < 1e-5f);
+    scene3dMatTransform(v, a, target[0], target[1], target[2], 1.0f);
+    UT_ASSERT(fabsf(v[0]) < 1e-5f && fabsf(v[1]) < 1e-5f &&
+              fabsf(v[2] + 7.0f) < 1e-5f);
+    scene3dMatTransform(v, a, 1.0f, 0.0f, 0.0f, 0.0f);
+    UT_ASSERT(fabsf(v[0] - 1.0f) < 1e-6f);
+    scene3dMatTransform(v, a, 0.0f, 1.0f, 0.0f, 0.0f);
+    UT_ASSERT(fabsf(v[1] - 1.0f) < 1e-6f);
+
+    /* Perspective: depth 0 on the near plane and 1 on the far plane, y up,
+     * and a point on the edge of the field of view on the edge of clip
+     * space. */
+    scene3dMatPerspective(a, PI_F * 0.5f, 2.0f, 0.5f, 100.0f);
+    scene3dMatTransform(v, a, 0.0f, 0.0f, -0.5f, 1.0f);
+    UT_ASSERT(fabsf(v[2] / v[3]) < 1e-6f);
+    scene3dMatTransform(v, a, 0.0f, 0.0f, -100.0f, 1.0f);
+    UT_ASSERT(fabsf(v[2] / v[3] - 1.0f) < 1e-5f);
+    scene3dMatTransform(v, a, 0.0f, 10.0f, -10.0f, 1.0f);
+    UT_ASSERT(fabsf(v[1] / v[3] - 1.0f) < 1e-5f);
+    scene3dMatTransform(v, a, 20.0f, 0.0f, -10.0f, 1.0f);
+    UT_ASSERT(fabsf(v[0] / v[3] - 1.0f) < 1e-5f);
+    scene3dMatTransform(v, a, 0.0f, 0.0f, -10.0f, 1.0f);
+    UT_ASSERT(v[2] / v[3] > 0.0f && v[2] / v[3] < 1.0f);
+
+    /* A whole camera: view-projection times its stored inverse. */
+    {
+        Scene3dCamera cam;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetSlide(&cam, 0.3f);
+        scene3dCameraUpdate(&cam, 120.5f, 0.0f, 88.25f, 1.1f, 0.0f);
+        scene3dMatMul(c, cam.viewProj, cam.invViewProj);
+        UT_ASSERT_MSG(maxDiff(c, id) < 1e-3f, "off by %f",
+                      (double)maxDiff(c, id));
+    }
+    return 0;
+}
+
+int run_scene3d_camera_project(void) {
+    static const float kSlides[] = { 0.0f, 0.2f, 0.5f, 0.8f, 1.0f };
+    static const float kHeadings[] = { 0.0f, 0.9f, PI_F * 0.5f, 2.6f, -1.3f };
+    /* Ground points round the tank: under it, ahead-ish and to each side. */
+    static const float kOffsets[][2] = { { 0.0f, 0.0f },  { 1.25f, -2.3f },
+                                         { -3.3f, 0.75f }, { 2.0f, 3.2f },
+                                         { -0.4f, -4.6f } };
+    Scene3dCamera cam;
+    size_t s, h, o;
+
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1280.0f, 800.0f);
+
+    for (s = 0; s < sizeof(kSlides) / sizeof(kSlides[0]); s++) {
+        for (h = 0; h < sizeof(kHeadings) / sizeof(kHeadings[0]); h++) {
+            scene3dCameraSetSlide(&cam, kSlides[s]);
+            scene3dCameraUpdate(&cam, 100.5f, 0.0f, 60.5f, kHeadings[h], 0.0f);
+            for (o = 0; o < sizeof(kOffsets) / sizeof(kOffsets[0]); o++) {
+                float world[3], hit[3], sx = 0.0f, sy = 0.0f;
+                int mx = -1, my = -1;
+                world[0] = 100.5f + kOffsets[o][0];
+                world[1] = 0.0f;
+                world[2] = 60.5f + kOffsets[o][1];
+                /* Out to the screen and back down the ray through that
+                 * pixel: the same point, and so the same square. */
+                if (!scene3dCameraWorldToScreen(&cam, world, &sx, &sy)) {
+                    /* Only a point behind a low camera may have no place on
+                     * the screen; the tank itself always has one. */
+                    UT_ASSERT_MSG(o != 0 && kSlides[s] < 0.5f,
+                                  "slide %f heading %f point %d is behind",
+                                  (double)kSlides[s], (double)kHeadings[h],
+                                  (int)o);
+                    continue;
+                }
+                UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, hit, &mx,
+                                                  &my));
+                UT_ASSERT_MSG(fabsf(hit[0] - world[0]) < 0.02f &&
+                              fabsf(hit[2] - world[2]) < 0.02f &&
+                              fabsf(hit[1]) < 1e-4f,
+                              "slide %f heading %f point %d: (%f, %f) not (%f, %f)",
+                              (double)kSlides[s], (double)kHeadings[h], (int)o,
+                              (double)hit[0], (double)hit[2], (double)world[0],
+                              (double)world[2]);
+                UT_ASSERT(mx == (int)floorf(world[0]) &&
+                          my == (int)floorf(world[2]));
+            }
+        }
+    }
+
+    /* A point behind a chase camera has no place on the screen. */
+    {
+        float behind[3] = { 100.5f, 0.0f, 90.5f }; /* south, camera faces north */
+        float sx, sy;
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, 100.5f, 0.0f, 60.5f, 0.0f, 0.0f);
+        UT_ASSERT(!scene3dCameraWorldToScreen(&cam, behind, &sx, &sy));
+        /* A pixel in the sky meets no ground. */
+        UT_ASSERT(!scene3dCameraPickGround(&cam, 640.0f, 1.0f, NULL, NULL, NULL,
+                                           NULL));
+    }
+    return 0;
+}
+
+int run_scene3d_camera_pick(void) {
+    static const float kSlides[] = { 0.0f, 0.35f, 0.7f, 1.0f };
+    Scene3dCamera cam;
+    uint8_t *heights = (uint8_t *)calloc(256, 256);
+    size_t s;
+    int x, y;
+
+    UT_ASSERT(heights != NULL);
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1024.0f, 768.0f);
+
+    for (s = 0; s < sizeof(kSlides) / sizeof(kSlides[0]); s++) {
+        float sx, sy, world[3];
+        int mx = -1, my = -1;
+        scene3dCameraSetSlide(&cam, kSlides[s]);
+        /* A tank in the middle of square (40, 70), facing north east. */
+        scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, PI_F * 0.25f, 0.0f);
+
+        /* The pixel the tank is drawn at picks the tank's square. */
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, cam.focus, &sx, &sy));
+        UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, NULL, &mx, &my));
+        UT_ASSERT_MSG(mx == 40 && my == 70, "slide %f picked (%d, %d)",
+                      (double)kSlides[s], mx, my);
+
+        /* So do pixels over the middles of squares near it: every square of
+         * a 5x5 block is picked by its own middle. */
+        for (y = 68; y <= 72; y++) {
+            for (x = 38; x <= 42; x++) {
+                world[0] = (float)x + 0.5f;
+                world[1] = 0.0f;
+                world[2] = (float)y + 0.5f;
+                if (!scene3dCameraWorldToScreen(&cam, world, &sx, &sy)) continue;
+                UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, NULL, &mx,
+                                                  &my));
+                UT_ASSERT_MSG(mx == x && my == y,
+                              "slide %f: (%d, %d) picked (%d, %d)",
+                              (double)kSlides[s], x, y, mx, my);
+            }
+        }
+    }
+
+    /* Straight down, the middle of the view is the tank, whatever its
+     * heading. */
+    {
+        int mx = -1, my = -1;
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 2.2f, 0.0f);
+        UT_ASSERT(scene3dCameraPickGround(&cam, 512.0f, 384.0f, NULL, NULL, &mx,
+                                          &my));
+        UT_ASSERT(mx == 40 && my == 70);
+    }
+
+    /* Off the map is no square. */
+    {
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, 0.5f, 0.0f, 0.5f, 0.0f, 0.0f);
+        UT_ASSERT(scene3dCameraPickGround(&cam, 512.0f, 384.0f, NULL, NULL, NULL,
+                                          NULL));
+        UT_ASSERT(!scene3dCameraPickGround(&cam, 100.0f, 384.0f, NULL, NULL,
+                                           NULL, NULL));
+    }
+
+    /* Over a height field the ray stops at the ground, not at y = 0: on a
+     * plateau two world units up, seen from a slant, the flat-plane answer
+     * would be squares further on. */
+    {
+        float hit[3], sx, sy, world[3];
+        int mx = -1, my = -1;
+        memset(heights, 8, 256 * 256);
+        scene3dCameraSetSlide(&cam, 0.3f);
+        scene3dCameraUpdate(&cam, 40.5f, 8.0f * SCENE3D_HEIGHT_STEP, 70.5f,
+                            0.0f, 0.0f);
+        world[0] = 42.5f;
+        world[1] = 8.0f * SCENE3D_HEIGHT_STEP;
+        world[2] = 66.5f;
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+        UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, heights, hit, &mx, &my));
+        UT_ASSERT_MSG(mx == 42 && my == 66, "picked (%d, %d)", mx, my);
+        UT_ASSERT(fabsf(hit[1] - 2.0f) < 0.01f);
+        UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, hit, &mx, &my));
+        UT_ASSERT(my < 66);
+
+        /* A hill in the way is picked before the low ground behind it. */
+        memset(heights, 0, 256 * 256);
+        for (x = 30; x < 50; x++) heights[64 * 256 + x] = 40;
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 0.0f, 0.0f);
+        world[0] = 40.5f;
+        world[1] = 0.0f;
+        world[2] = 55.5f; /* beyond the ridge on row 64 */
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+        UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, heights, hit, &mx, &my));
+        UT_ASSERT_MSG(mx == 40 && my >= 64 && my <= 65 && hit[1] > 0.0f,
+                      "picked (%d, %d) at height %f", mx, my, (double)hit[1]);
+    }
+
+    free(heights);
+    return 0;
+}
+
+int run_scene3d_camera_rig(void) {
+    Scene3dCamera cam;
+    float tank[3] = { 128.5f, 0.0f, 128.5f };
+    float p[3], sx, sy, tx, ty;
+    float last;
+    int i;
+
+    /* How much of the heading is followed: all of it in chase, none at the
+     * top, and never more as the slide goes up. */
+    UT_ASSERT(scene3dCameraFollowWeight(0.0f) == 1.0f);
+    UT_ASSERT(scene3dCameraFollowWeight(SCENE3D_CAM_FOLLOW_FADE_START) == 1.0f);
+    UT_ASSERT(scene3dCameraFollowWeight(1.0f) == 0.0f);
+    last = 1.0f;
+    for (i = 0; i <= 100; i++) {
+        float w = scene3dCameraFollowWeight((float)i / 100.0f);
+        UT_ASSERT(w <= last && w >= 0.0f);
+        last = w;
+    }
+
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+    scene3dCameraSetSlide(&cam, 7.0f);
+    UT_ASSERT(cam.slide == 1.0f);
+    scene3dCameraSetSlide(&cam, -2.0f);
+    UT_ASSERT(cam.slide == 0.0f);
+
+    /* ---- slide 1: straight down, north up ---- */
+    scene3dCameraSetSlide(&cam, 1.0f);
+    scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 2.0f, 0.0f);
+    UT_ASSERT(cam.yaw == 0.0f);
+    UT_ASSERT(fabsf(cam.eye[0] - tank[0]) < 1e-3f &&
+              fabsf(cam.eye[2] - tank[2]) < 1e-3f && cam.eye[1] > 20.0f);
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+    UT_ASSERT(fabsf(tx - 640.0f) < 0.5f && fabsf(ty - 360.0f) < 0.5f);
+    /* North is up the screen and east is to the right. */
+    p[0] = tank[0];
+    p[1] = 0.0f;
+    p[2] = tank[2] - 5.0f;
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+    UT_ASSERT(fabsf(sx - tx) < 0.5f && sy < ty - 50.0f);
+    p[0] = tank[0] + 5.0f;
+    p[2] = tank[2];
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+    UT_ASSERT(fabsf(sy - ty) < 0.5f && sx > tx + 50.0f);
+    /* Most of the 29x29 block the server feeds is in view: 12 squares out
+     * on every side at least, and all 14 across the wider way. */
+    {
+        static const float kOut[6][2] = { { 0.0f, -12.5f }, { 0.0f, 12.5f },
+                                          { -14.5f, 0.0f }, { 14.5f, 0.0f },
+                                          { -14.5f, -12.5f }, { 14.5f, 12.5f } };
+        for (i = 0; i < 6; i++) {
+            p[0] = tank[0] + kOut[i][0];
+            p[1] = 0.0f;
+            p[2] = tank[2] + kOut[i][1];
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+            UT_ASSERT_MSG(sx >= 0.0f && sx <= 1280.0f && sy >= 0.0f &&
+                          sy <= 720.0f,
+                          "corner %d is off the view at (%f, %f)", i,
+                          (double)sx, (double)sy);
+        }
+        /* And not much more than the block: 20 squares out is off it. */
+        p[0] = tank[0];
+        p[2] = tank[2] - 20.0f;
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+        UT_ASSERT(sy < 0.0f);
+    }
+    /* A tall narrow view backs off far enough to keep the same span across
+     * its width. */
+    scene3dCameraSetViewport(&cam, 600.0f, 1200.0f);
+    scene3dCameraRefresh(&cam);
+    p[0] = tank[0] + 12.5f;
+    p[2] = tank[2];
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+    UT_ASSERT(sx <= 600.0f && sx > 500.0f);
+    scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+
+    /* ---- slide 0: chase ---- */
+    scene3dCameraSetSlide(&cam, 0.0f);
+    /* Heading east: the camera is behind the tank, to its west, and low. */
+    scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], PI_F * 0.5f, 0.0f);
+    UT_ASSERT(fabsf(cam.yaw - PI_F * 0.5f) < 1e-6f);
+    UT_ASSERT(cam.eye[0] < tank[0] - 2.0f);
+    UT_ASSERT(fabsf(cam.eye[2] - tank[2]) < 1e-3f);
+    UT_ASSERT(cam.eye[1] > 1.0f && cam.eye[1] < 5.0f);
+    /* The tank is in the lower half of the view, in the middle. */
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+    UT_ASSERT(fabsf(tx - 640.0f) < 0.5f && ty > 360.0f && ty < 720.0f);
+    /* The ground ahead is in view above it, well out to the edge of the
+     * block the server feeds. */
+    for (i = 2; i <= 14; i += 4) {
+        p[0] = tank[0] + (float)i;
+        p[1] = 0.0f;
+        p[2] = tank[2];
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+        UT_ASSERT_MSG(fabsf(sx - 640.0f) < 0.5f && sy < ty && sy > 0.0f,
+                      "%d squares ahead is at (%f, %f)", i, (double)sx,
+                      (double)sy);
+    }
+    /* South is on the right when facing east. */
+    p[0] = tank[0] + 4.0f;
+    p[2] = tank[2] + 2.0f;
+    UT_ASSERT(scene3dCameraWorldToScreen(&cam, p, &sx, &sy));
+    UT_ASSERT(sx > 640.0f + 20.0f);
+
+    /* ---- smoothing ---- */
+    /* A turn is followed part of the way in one frame and nearly all of the
+     * way in a second, by the short way round. */
+    scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 3.0f, 0.0f);
+    scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], -3.0f, 1.0f / 60.0f);
+    /* From 3.0 to -3.0 the short way is on through pi, so yaw goes up. */
+    UT_ASSERT(cam.yaw > 3.0f && cam.yaw < 3.0f + 0.1f);
+    for (i = 0; i < 120; i++) {
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], -3.0f,
+                            1.0f / 60.0f);
+    }
+    UT_ASSERT(fabsf(cam.yaw + 3.0f) < 0.01f);
+    /* A small move is followed smoothly; a big one is a cut. */
+    scene3dCameraUpdate(&cam, tank[0] + 1.0f, tank[1], tank[2], -3.0f,
+                        1.0f / 60.0f);
+    UT_ASSERT(cam.focus[0] > tank[0] && cam.focus[0] < tank[0] + 1.0f);
+    scene3dCameraUpdate(&cam, tank[0] + 60.0f, tank[1], tank[2], -3.0f,
+                        1.0f / 60.0f);
+    UT_ASSERT(cam.focus[0] == tank[0] + 60.0f);
+
+    /* ---- in between ---- */
+    /* Going up the slide, the camera only ever climbs and tips further
+     * down, and the eye never goes under the ground. */
+    {
+        float lastPitch = 0.0f, lastHeight = 0.0f;
+        for (i = 0; i <= 20; i++) {
+            scene3dCameraSetSlide(&cam, (float)i / 20.0f);
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 0.0f);
+            UT_ASSERT(cam.pitch > lastPitch && cam.eye[1] > lastHeight);
+            UT_ASSERT(cam.nearZ > 0.0f && cam.farZ > cam.distance * 2.0f);
+            lastPitch = cam.pitch;
+            lastHeight = cam.eye[1];
+            /* The tank is always in view. */
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+            UT_ASSERT(tx > 0.0f && tx < 1280.0f && ty > 0.0f && ty < 720.0f);
+        }
+        UT_ASSERT(fabsf(lastPitch - PI_F * 0.5f) < 1e-5f);
+    }
+    return 0;
+}
