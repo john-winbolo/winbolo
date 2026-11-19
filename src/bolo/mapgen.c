@@ -456,18 +456,52 @@ static bool makerStyleSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
 
 static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen);
 
+/* The first letter of a hilly Natural seed, for hills 1 to MAPGEN_HILLS_MAX.
+ * None of them starts any other seed form, is a hex digit, or is the "Y" or
+ * "Z" of a suffix. */
+static const char kHillyNatural[MAPGEN_HILLS_MAX + 1] = "GHIJLOPRUV";
+
+/* The value of a hex digit, or -1. */
+static int seedHexDigit(int ch) {
+    ch = toupper((unsigned char)ch);
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
 void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
     if (!out || outLen == 0) return;
     out[0] = '\0';
     if (!cfg) return;
     configToSeedFlat(cfg, out, outLen);
-    /* Hills travel as "Y" and one hex digit at the very end, after any
-     * Size, so a flat map keeps the seed it had before hills existed. */
+    /* Hills. A flat map keeps the seed it had before hills existed, and a
+     * hilly one still fits the 30 characters a "rand_" map name has room
+     * for, which is how a seed reaches the players in a game:
+     *   - a Natural seed, sized ('Q', 30 characters) or not ('N', 29), has
+     *     no room for a suffix. It is written in the 'Q' layout, a size of
+     *     0 standing for full size, and its first letter gives the hills:
+     *     one of kHillyNatural, for hills 1 to MAPGEN_HILLS_MAX.
+     *   - a 'K' seed with its size suffix is 30 characters too. Its last hex
+     *     digit is four of the seven bits it does not use, and holds the
+     *     hills.
+     *   - every other form takes "Y" and one hex digit at the very end,
+     *     after any Size. */
     if (cfg->hills > 0 && out[0] != '\0') {
         int hills = cfg->hills > MAPGEN_HILLS_MAX ? MAPGEN_HILLS_MAX : cfg->hills;
         size_t len = strlen(out);
-        if (len + 3 <= outLen) snprintf(out + len, outLen - len, "Y%X", (unsigned int)hills);
-        else out[0] = '\0'; /* the hills do not fit: write nothing */
+        if (out[0] == 'Q' && len == 30) {
+            out[0] = kHillyNatural[hills - 1];
+        } else if (out[0] == 'N' && len == 29 && len + 2 <= outLen) {
+            out[0] = kHillyNatural[hills - 1];
+            out[29] = '0';
+            out[30] = '\0';
+        } else if (out[0] == 'K' && len >= 27 && out[26] == '0') {
+            out[26] = "0123456789ABCDEF"[hills];
+        } else if (len + 3 <= outLen) {
+            snprintf(out + len, outLen - len, "Y%X", (unsigned int)hills);
+        } else {
+            out[0] = '\0'; /* the hills do not fit: write nothing */
+        }
     }
 }
 
@@ -711,6 +745,7 @@ bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     char buf[64];
     size_t len;
     int hills = 0;
+    bool hasHills = false;
     bool plainNumber;
     if (!seedStr || !seedStr[0] || !cfg) return false;
     if (strlen(seedStr) >= sizeof(buf)) return false;
@@ -724,12 +759,45 @@ bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
         hills = isdigit(ch) ? ch - '0' : ch - 'A' + 10;
         if (hills < 1 || hills > MAPGEN_HILLS_MAX) return false;
         buf[len - 2] = '\0';
+        hasHills = true;
+    }
+    /* The two forms that hold their hills inside: see mapGenConfigToSeed. */
+    if (!hasHills) {
+        int first = toupper((unsigned char)buf[0]);
+        const char *letter = strchr(kHillyNatural, first);
+        len = strlen(buf);
+        if (first != '\0' && letter != NULL) {
+            int spare, last, low;
+            if (len != 30) return false;
+            spare = seedHexDigit(buf[27]);
+            last = seedHexDigit(buf[28]);
+            low = seedHexDigit(buf[29]);
+            if (spare < 0 || last < 0 || low < 0) return false;
+            hills = (int)(letter - kHillyNatural) + 1;
+            hasHills = true;
+            if ((spare & 1) == 0 && last == 0 && low == 0) {
+                /* Size 0: the full size map, which is an 'N' seed. */
+                buf[0] = 'N';
+                buf[29] = '\0';
+            } else {
+                buf[0] = 'Q';
+            }
+        } else if (first == 'K' && len >= 27) {
+            int packed = seedHexDigit(buf[26]);
+            if (packed > MAPGEN_HILLS_MAX) return false;
+            if (packed > 0) {
+                hills = packed;
+                hasHills = true;
+                buf[26] = '0';
+            }
+        }
     }
     plainNumber = isdigit((unsigned char)buf[0]) != 0;
     if (!seedToConfigFlat(buf, cfg)) return false;
-    /* A plain number only sets the seed; it keeps the hills it had. A full
-     * seed names the whole map, so one with no "Y" is a flat map. */
-    if (!plainNumber) cfg->hills = hills;
+    /* A plain number only sets the seed, so with no "Y" it keeps the hills
+     * it had, and with one it takes them, as it takes a Size from a "Z". A
+     * full seed names the whole map, so one with no "Y" is a flat map. */
+    if (!plainNumber || hasHills) cfg->hills = hills;
     return true;
 }
 
@@ -4562,9 +4630,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                 if (coast[x][y] == 0) continue;
                 for (int n = 0; n < 8; n++) {
                     int nx = x + kDx[n], ny = y + kDy[n];
-                    uint16_t around = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
-                                          ? 0 : coast[nx][ny];
-                    if (around + 1 < coast[x][y]) coast[x][y] = (uint16_t)(around + 1);
+                    uint16_t beside = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                        ? 0 : coast[nx][ny];
+                    if (beside + 1 < coast[x][y]) coast[x][y] = (uint16_t)(beside + 1);
                 }
             }
         }
@@ -4672,9 +4740,9 @@ static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
                     if (coast[x][y] == 0) continue;
                     for (int n = 0; n < 8; n++) {
                         int nx = x + kDx[n], ny = y + kDy[n];
-                        int around = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
-                                         ? 0 : raw[nx][ny];
-                        if (around < lowest) lowest = around;
+                        int beside = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                       ? 0 : raw[nx][ny];
+                        if (beside < lowest) lowest = beside;
                     }
                     if (raw[x][y] > lowest + limit[x][y]) {
                         raw[x][y] = (int16_t)(lowest + limit[x][y]);

@@ -1064,6 +1064,11 @@ file(GLOB IOS_DATA_MAPS_TUTORIALS
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.map"
     "${CMAKE_SOURCE_DIR}/data/maps/tutorials/*.lua"
 )
+# The maps with ground heights have a folder of their own too, so that no
+# random pick from data/maps, which does not look into folders, plays one.
+file(GLOB IOS_DATA_MAPS_HILLS
+    "${CMAKE_SOURCE_DIR}/data/maps/hills/*.map"
+)
 file(GLOB IOS_DATA_SOUNDS "${CMAKE_SOURCE_DIR}/data/sounds/*.wav")
 file(GLOB IOS_DATA_SVG "${CMAKE_SOURCE_DIR}/data/svg/*.png" "${CMAKE_SOURCE_DIR}/data/svg/*.svg")
 file(GLOB IOS_DATA_UI "${CMAKE_SOURCE_DIR}/data/ui/*.svg")
@@ -1242,6 +1247,7 @@ add_executable(WinBoloIOS MACOSX_BUNDLE
     ${IOS_DATA_ROOT_MAPS}
     ${IOS_DATA_MAPS}
     ${IOS_DATA_MAPS_TUTORIALS}
+    ${IOS_DATA_MAPS_HILLS}
     ${IOS_DATA_MODS}
     ${IOS_DATA_FLAGS}
     ${IOS_DATA_FONT}
@@ -1272,6 +1278,9 @@ set_source_files_properties(${IOS_DATA_MAPS} PROPERTIES
 )
 set_source_files_properties(${IOS_DATA_MAPS_TUTORIALS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/maps/tutorials"
+)
+set_source_files_properties(${IOS_DATA_MAPS_HILLS} PROPERTIES
+    MACOSX_PACKAGE_LOCATION "data/maps/hills"
 )
 set_source_files_properties(${IOS_DATA_MODS} PROPERTIES
     MACOSX_PACKAGE_LOCATION "data/mods"
@@ -1311,7 +1320,7 @@ set_source_files_properties(${IOS_ASSET_CATALOG} PROPERTIES
 )
 
 # Organize in Xcode sidebar
-source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
+source_group("Resources" FILES ${IOS_INFO_PLIST} ${IOS_DATA_BMP} ${IOS_DATA_FONT} ${IOS_DATA_MAPS} ${IOS_DATA_MAPS_TUTORIALS} ${IOS_DATA_MAPS_HILLS} ${IOS_DATA_MODS} ${IOS_DATA_FLAGS} ${IOS_DATA_SOUNDS} ${IOS_DATA_SVG} ${IOS_DATA_UI} ${IOS_DATA_UI_PING})
 source_group("Brains" FILES ${IOS_BRAIN_SCRIPTS})
 source_group("Bolo Engine" FILES ${IOS_BOLO_SOURCES})
 source_group("Server" FILES ${IOS_SERVER_SOURCES})
@@ -4805,6 +4814,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # A server hitch and its catch-up burst, over an impaired path: the slot
     # it locks out has to start applying real inputs again and keep doing it.
     tests/unit/test_loopback_hitch.c
+    tests/unit/test_prediction_slow_tank.c
     # A client-initiated quit while a peer is playing: the peer keeps its
     # session and its inputs keep applying.
     tests/unit/test_loopback_quit_keeps_peer.c
@@ -5078,6 +5088,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_mapgen.c
     # Heights too close to noise to send, and the bytes that tell two maps apart.
     tests/unit/test_height_limits.c
+    tests/unit/test_height_net.c
     # Ground heights in the map editor's undo, mirror and rotate. The undo
     # stack and the symmetry operations are plain C over the map struct, so
     # they compile in here as they stand.
@@ -6792,6 +6803,9 @@ set(_unit_test_names
     height_sight_ridge
     height_sight_valley
     height_sight_plateau
+    height_round_change_udp
+    height_round_change_udp_lossy
+    height_hill_prediction_udp
     height_recording_hilly
     height_recording_flat
     height_mapgen_no_shut_in
@@ -6832,6 +6846,7 @@ set(_unit_test_names
     loopback_command_submitted_during_rejoin
     loopback_channel
     loopback_hitch_recovers
+    prediction_slow_tank_no_corrections
     loopback_quit_keeps_peer
     loopback_join_accept_lost_ready
     send_drains_channels_multi_frame

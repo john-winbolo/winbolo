@@ -2623,6 +2623,10 @@ int run_loopback_channel(void);
  * value no substitute can invent has to reach the server again and keep
  * reaching it as the client changes it. */
 int run_loopback_hitch_recovers(void);
+/* A tank moving slower than tank_min_move, under 80ms of delay each way, is
+ * never moved off its predicted position by a snapshot
+ * (test_prediction_slow_tank.c). */
+int run_prediction_slow_tank_no_corrections(void);
 /* One client quits while another keeps playing (test_loopback_quit_keeps_peer.c):
  * the peer sees the slot leave its roster, stays connected for 600 pumps, and
  * its own inputs keep being applied on tick numbers it actually sent. */
@@ -3161,6 +3165,11 @@ int run_height_rules_mod_round(void);
 int run_height_map_unsendable_refused(void);
 int run_height_map_identity(void);
 int run_height_lobby_file_then_flat_random(void);
+/* Heights and the height rules over the real transport, round after round
+ * (test_height_net.c). */
+int run_height_round_change_udp(void);
+int run_height_round_change_udp_lossy(void);
+int run_height_hill_prediction_udp(void);
 /* How a top-down view shades ground height (test_height_shade.c). */
 int run_height_shade_light(void);
 int run_height_shade_edges(void);

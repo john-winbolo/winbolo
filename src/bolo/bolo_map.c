@@ -1419,6 +1419,14 @@ bool mapWrite(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) 
   numBases = basesGetNumActive(bs);
   numStarts = startsGetNumActive(ss);
 
+  /* A map mapRead would refuse is not written, and is refused before the
+     file is opened: opening it empties it, and the file there before may be
+     the last good copy of the map. */
+  if (mapHasHeights(value) == TRUE &&
+      mapHeightsCanBeSent(value, pb, bs, ss) == FALSE) {
+    return FALSE;
+  }
+
   fp = fopen(fileName,"wb");
   if (fp == NULL) {
     returnValue = FALSE;
@@ -1486,9 +1494,7 @@ bool mapWrite(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) 
     BYTE *chunk = NULL;
     size_t chunkLen;
 
-    /* A map mapRead would refuse is not written. */
-    if (mapHeightsCanBeSent(value, pb, bs, ss) == FALSE ||
-        mapHeightChunkBuild(value, &chunk, &chunkLen) == FALSE ||
+    if (mapHeightChunkBuild(value, &chunk, &chunkLen) == FALSE ||
         fwrite(chunk, 1, chunkLen, fp) != chunkLen) {
       returnValue = FALSE;
     }

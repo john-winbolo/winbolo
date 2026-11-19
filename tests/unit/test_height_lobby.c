@@ -46,8 +46,11 @@
 #include "test_harness.h"
 
 int run_height_seed_round_trip(void) {
+    /* The last entry is the Map Maker again, with a style lever set, which
+     * writes the longer 'S' seed. */
     static const int kTypes[] = { MAPGEN_TOURNAMENT, MAPGEN_NATURAL,
-                                  MAPGEN_MAZE, MAPGEN_FRACTAL, MAPGEN_MAKER };
+                                  MAPGEN_MAZE, MAPGEN_FRACTAL, MAPGEN_MAKER,
+                                  MAPGEN_MAKER };
     int t, hills, sized;
 
     for (t = 0; t < (int) (sizeof(kTypes) / sizeof(kTypes[0])); t++) {
@@ -56,6 +59,13 @@ int run_height_seed_round_trip(void) {
             char         flatSeed[64];
 
             flat.seed = 0xC0FFEE01u + (uint32_t) t;
+            if (t == 5) {
+                int lever;
+                for (lever = 0; lever < MAPGEN_KSTYLE_COUNT; lever++) {
+                    flat.params.maker.style[lever] = 1;
+                }
+                mapGenClampConfig(&flat);
+            }
             if (sized) flat.size = 96;
             mapGenConfigToSeed(&flat, flatSeed, sizeof(flatSeed));
             UT_ASSERT_MSG(flatSeed[0] != '\0' && strchr(flatSeed, 'Y') == NULL,
@@ -68,8 +78,10 @@ int run_height_seed_round_trip(void) {
 
                 cfg.hills = hills;
                 mapGenConfigToSeed(&cfg, seed, sizeof(seed));
-                UT_ASSERT_MSG(strncmp(seed, flatSeed, strlen(flatSeed)) == 0 &&
-                                  strlen(seed) == strlen(flatSeed) + 2,
+                /* A seed reaches the players as the map name "rand_<seed>",
+                 * which has room for 30 characters of it. */
+                UT_ASSERT_MSG(seed[0] != '\0' && strlen(seed) <= 30 &&
+                                  strcmp(seed, flatSeed) != 0,
                               "hills %d turned the seed '%s' into '%s'", hills,
                               flatSeed, seed);
                 UT_ASSERT_MSG(mapGenSeedToConfig(seed, &back),
@@ -100,6 +112,11 @@ int run_height_seed_round_trip(void) {
         cfg.hills = 4;
         UT_ASSERT(mapGenSeedToConfig("12345", &cfg));
         UT_ASSERT(cfg.hills == 4 && cfg.seed == 12345u);
+        /* With a hills suffix it takes the hills too. */
+        UT_ASSERT_MSG(mapGenSeedToConfig("123Y5", &cfg) && cfg.hills == 5 &&
+                          cfg.seed == 123u,
+                      "'123Y5' read as hills %d, seed %u", cfg.hills,
+                      (unsigned) cfg.seed);
         cfg.hills = 0;
         mapGenConfigToSeed(&cfg, seed, sizeof(seed));
         strcat(seed, "Y0");
@@ -151,6 +168,29 @@ int run_height_lobby_random_map(void) {
     UT_ASSERT(serverSimReloadRandomMap(sim, &cfg));
     UT_ASSERT_MSG(!serverSimMapHasHeights(sim),
                   "a flat random map kept the hills of the map before it");
+
+    /* The map's name is how the seed reaches a player, who copies it from
+     * the Game Info panel. The longest seed there is, a sized Natural map,
+     * must come back out of the name with its hills. */
+    {
+        MapGenConfig named = mapGenDefaultConfig(MAPGEN_TOURNAMENT);
+
+        cfg.hills = 10;
+        cfg.size = 96;
+        cfg.seed = 779;
+        /* A server started on a random map is the one that names it so. */
+        sim->randomMapEnabled = true;
+        sim->randomMapFixedSeed = true;
+        sim->randomMapConfig = cfg;
+        UT_ASSERT(serverSimRandomMapRegenerate(sim));
+        UT_ASSERT_MSG(strncmp(sim->mapName, "rand_", 5) == 0 &&
+                          mapGenSeedToConfig(sim->mapName + 5, &named) &&
+                          named.hills == 10 && named.size == 96 &&
+                          named.seed == 779u &&
+                          named.genType == MAPGEN_NATURAL,
+                      "the map name '%s' does not hold the seed of a sized "
+                      "Natural map with hills 10", sim->mapName);
+    }
 
     serverSimDestroy(sim);
     return 0;

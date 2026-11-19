@@ -106,7 +106,7 @@ static void hlNoise(HlWorld *w) {
 
 int run_height_map_unsendable_refused(void) {
     HlWorld  w, back;
-    char     flatPath[512], noisyPath[512], refusedPath[512];
+    char     flatPath[512], noisyPath[512], refusedPath[512], goodPath[512];
     uint8_t *flat;
     size_t   flatLen = 0;
     static BYTE blob[MAP_COMPRESSED_MAX_SIZE];
@@ -115,6 +115,7 @@ int run_height_map_unsendable_refused(void) {
     UT_ASSERT(utScratchPath(flatPath, sizeof(flatPath), "hl_flat.map"));
     UT_ASSERT(utScratchPath(noisyPath, sizeof(noisyPath), "hl_noisy.map"));
     UT_ASSERT(utScratchPath(refusedPath, sizeof(refusedPath), "hl_refused.map"));
+    UT_ASSERT(utScratchPath(goodPath, sizeof(goodPath), "hl_good.map"));
 
     /* Hills as a generator makes them go through every door. */
     {
@@ -144,6 +145,10 @@ int run_height_map_unsendable_refused(void) {
     }
     UT_ASSERT(mapHeightsCanBeSent(&w.mp, &w.pb, &w.bs, &w.ss) == TRUE);
     UT_ASSERT(mapWrite(flatPath, &w.mp, &w.pb, &w.bs, &w.ss) == TRUE);
+    /* One hill on it is fine too, and makes a file the flat body alone
+       would not match. */
+    mapSetHeight(&w.mp, 100, 100, 5);
+    UT_ASSERT(mapWrite(goodPath, &w.mp, &w.pb, &w.bs, &w.ss) == TRUE);
     /* ...and with the heights on it the map cannot be sent, so it is not
        written. */
     hlNoise(&w);
@@ -154,6 +159,26 @@ int run_height_map_unsendable_refused(void) {
     UT_ASSERT(mapHeightsCanBeSent(&w.mp, &w.pb, &w.bs, &w.ss) == FALSE);
     UT_ASSERT_MSG(mapWrite(refusedPath, &w.mp, &w.pb, &w.bs, &w.ss) == FALSE,
                   "a map whose heights cannot be sent was written");
+    /* Refused over a file that is already there, the good file is left as
+       it was: a save that fails must not cost the last save that worked. */
+    {
+        size_t   beforeLen = 0, afterLen = 0;
+        uint8_t *before = hlReadFile(goodPath, &beforeLen);
+        uint8_t *after;
+        bool     refused;
+        bool     same;
+
+        UT_ASSERT(before != NULL && beforeLen > 0);
+        refused = mapWrite(goodPath, &w.mp, &w.pb, &w.bs, &w.ss) == FALSE;
+        after = hlReadFile(goodPath, &afterLen);
+        same = after != NULL && afterLen == beforeLen &&
+               memcmp(before, after, beforeLen) == 0;
+        free(before);
+        free(after);
+        UT_ASSERT_MSG(refused, "the unsendable map was written over a good file");
+        UT_ASSERT_MSG(same, "a refused save left %u bytes of a %u byte file",
+                      (unsigned) afterLen, (unsigned) beforeLen);
+    }
 
     /* A file that carries them anyway, made by hand: the flat file and a
        height chunk of the same noise. It is refused, not read flat. */

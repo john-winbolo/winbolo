@@ -833,7 +833,7 @@ static bool sightHeightLine(map *mp, pillboxes *pb, int x0, int y0, int x1,
   int n;     /* Steps in the whole walk */
   int i;     /* Steps taken */
   long eye;  /* Height of the line at its start */
-  long far;  /* Height of the line at its end */
+  long end;  /* Height of the line at its end */
   long line; /* Height of the line here, times n */
 
   *wallsOnLine = 0;
@@ -845,7 +845,7 @@ static bool sightHeightLine(map *mp, pillboxes *pb, int x0, int y0, int x1,
   err = dx + dy;
   n = (dx > -dy) ? dx : -dy;
   eye = (long)mapGetHeight(mp, (BYTE)x0, (BYTE)y0) + SIGHT_EYE_HEIGHT;
-  far = (long)mapGetHeight(mp, (BYTE)x1, (BYTE)y1) + SIGHT_EYE_HEIGHT;
+  end = (long)mapGetHeight(mp, (BYTE)x1, (BYTE)y1) + SIGHT_EYE_HEIGHT;
   x = x0;
   y = y0;
   i = 0;
@@ -863,7 +863,7 @@ static bool sightHeightLine(map *mp, pillboxes *pb, int x0, int y0, int x1,
       stepY = sy;
     }
     i++;
-    line = eye * (long)(n - i) + far * (long)i;
+    line = eye * (long)(n - i) + end * (long)i;
 
     if (stepX != 0 && stepY != 0 &&
         sightBlocks(mp, pb, x + stepX, y) == TRUE &&
