@@ -189,6 +189,12 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
 
+/* The four corners of the hover square's marker in the last picture, x then
+ * y for each, going round it. False with no hover square or with a corner
+ * behind the camera. A host draws a faint outline through them over the
+ * picture, so the square still shows where a wall or trees hide the marker. */
+bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]);
+
 /* Whether an explosion near the followed tank shakes the camera. On unless
  * set: a player is in the tank, a viewer of a recording or of the menu's
  * background game is not. */

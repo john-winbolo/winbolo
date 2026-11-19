@@ -2247,6 +2247,20 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(ImVec2(rx, ry), ImVec2(rx + rw, ry + rh), true);
+    {
+        /* The square under the pointer has a marker in the scene, which a
+           wall or a forest in front of it hides. A faint outline over the
+           picture keeps the square in sight there. */
+        float corners[8];
+        if (picked && scene3dViewHoverOutline(view, corners)) {
+            ImVec2 pts[4];
+            for (int i = 0; i < 4; i++) {
+                pts[i] = ImVec2(rx + corners[i * 2], ry + corners[i * 2 + 1]);
+            }
+            dl->AddPolyline(pts, 4, IM_COL32(255, 255, 255, 110),
+                            ImDrawFlags_Closed, 1.5f);
+        }
+    }
     int count = scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);
     for (int i = 0; i < count; i++) {

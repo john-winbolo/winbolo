@@ -1317,6 +1317,24 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {
   }
 }
 
+bool scene3dViewHoverOutline(const Scene3dView *v, float xy[8]) {
+  static const float corner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+  if (v == NULL || v->hoverX < 0 || !v->haveTops) {
+    return false;
+  }
+  float top = (float)v->tops[v->hoverX * MAP_ARRAY_SIZE + v->hoverY] *
+              SCENE3D_HEIGHT_STEP;
+  for (int i = 0; i < 4; i++) {
+    if (!scene3dViewProject(v, (float)v->hoverX + corner[i][0],
+                            (float)v->hoverY + corner[i][1],
+                            top + VIEW_MARKER_LIFT, &xy[i * 2],
+                            &xy[i * 2 + 1])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void scene3dViewSetShake(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->camera.shakeOff = !on;
