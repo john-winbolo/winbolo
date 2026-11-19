@@ -21,11 +21,13 @@
 #ifndef _TYPES_H
 #define _TYPES_H
 
+/* global.h pulls in the Windows headers, which must see the default packing */
+#include "global.h"
+#include <stddef.h>
+
 /* Ensure this header is isolated from ambient pack state */
 #pragma pack(push, 4)
 
-#include "global.h"
-#include <stddef.h>
 /* Defines */
 #define MAX_BASES 16
 
