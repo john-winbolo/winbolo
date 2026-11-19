@@ -850,12 +850,12 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   int built = 0;
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
-      Uint64 start = SDL_GetTicksNS();
+      Uint64 began = SDL_GetTicksNS();
       ok = scene3dGroundBuildChunkStyled(
           &mesh, om, atlas, gHeights, cx, cy,
           atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                         : SCENE3D_GROUND_STYLE_PAINTED);
-      building += SDL_GetTicksNS() - start;
+      building += SDL_GetTicksNS() - began;
       built += mesh.indexCount > 0 ? 1 : 0;
       if (ok && mesh.indexCount > 0) {
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
@@ -1385,13 +1385,13 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok && o->frames > 0) {
       /* Reading the picture back waits for the GPU, so each turn is a whole
        * frame. */
-      Uint64 start = SDL_GetTicksNS();
+      Uint64 began = SDL_GetTicksNS();
       for (int i = 0; ok && i < o->frames; i++) {
         ok = mapSceneDraw(gpu, target, &scene, &frame) &&
              scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
       }
       printf("frame: %.1f ms each over %d frames\n",
-             (double)(SDL_GetTicksNS() - start) / 1.0e6 / (double)o->frames,
+             (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
              o->frames);
     }
     Scene3dGpuStats stats;
