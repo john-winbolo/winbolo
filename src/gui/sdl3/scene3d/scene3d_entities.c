@@ -1241,7 +1241,10 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     int k;
     r->born = es->clock + 0.2f;
     /* 2: it was on a boat, and the boat goes down under it. */
-    w->param = (t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1;
+    w->param = (uint8_t)((t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1);
+    /* A wreck on the water keeps the seconds to its next spray in its scale,
+       which a new spot has at 1: the spray starts with the sinking. */
+    w->scale = 0.0f;
     for (k = 0; k < 8; k++) {
       float turn = (float)k * (TWO_PI_F / 8.0f) + fxRandom(es) * 0.5f;
       FxPuff *s = fxAddPuff(es, t->x + sinf(turn) * 0.26f, t->y + 0.05f,
