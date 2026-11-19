@@ -349,7 +349,15 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     haze = 1.0 - (1.0 - haze) * (1.0 - fog);
   }
-  colour.rgb = lerp(colour.rgb, uFogColour.rgb, saturate(haze));
+  float3 hazeColour = uFogColour.rgb;
+  if (uMore.y > 0.5) {
+    /* What stands up past the horizon fades into the sky behind it, which
+     * is bluer the higher it is, and not into the horizon's colour: a far
+     * flag or wall would otherwise show as a pale shape against the sky. */
+    float up = saturate(-toCamera.y / max(distance, 0.001));
+    hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
+  }
+  colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
   if (uMore.z > 0.5) {
     /* A solid surface in a frame that is finished afterwards: its alpha is
      * how far it is from the eye, which the pass that finds creases reads. */
