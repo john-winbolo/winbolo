@@ -1849,9 +1849,30 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   }
 }
 
+/* What stands on each square of the map scene3dGroundSync last compared, in
+ * height units, for picking. One table for the process. */
+static uint8_t gTops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static bool gHaveTops = false;
+
+const uint8_t *scene3dGroundTops(void) {
+  return gHaveTops ? gTops : NULL;
+}
+
+uint8_t scene3dGroundTopOfTile(uint8_t tile) {
+  switch (scene3dGroundKindOfTile(tile)) {
+    case SCENE3D_GROUND_BUILDING:
+      return (uint8_t)(SCENE3D_WALL_HEIGHT / SCENE3D_HEIGHT_STEP + 0.5f);
+    case SCENE3D_GROUND_HALF_BUILDING:
+      return (uint8_t)(SCENE3D_HALF_WALL_HEIGHT / SCENE3D_HEIGHT_STEP + 0.5f);
+    default:
+      return 0;
+  }
+}
+
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
   memset(seen->look, 0, sizeof(seen->look));
+  gHaveTops = false;
 }
 
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
@@ -1868,6 +1889,9 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
         if (scene3dGroundIsRemembered(flags)) look |= LOOK_REMEMBERED;
         if (flags & OVERVIEW_F_MINE) look |= LOOK_MINE;
       }
+      if (!gHaveTops || seen->tile[x][y] != tile) {
+        gTops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(tile);
+      }
       if (seen->tile[x][y] == tile && seen->look[x][y] == look) continue;
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;
@@ -1875,5 +1899,6 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       changed++;
     }
   }
+  gHaveTops = true;
   return changed;
 }

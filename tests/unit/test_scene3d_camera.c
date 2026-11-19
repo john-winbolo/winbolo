@@ -26,6 +26,7 @@
 #include "test_harness.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_ground.h"
+#include "tilenum.h"
 
 #define PI_F 3.14159265359f
 
@@ -208,6 +209,98 @@ int run_scene3d_camera_pick(void) {
     UT_ASSERT(heights != NULL);
     scene3dCameraInit(&cam);
     scene3dCameraSetViewport(&cam, 1024.0f, 768.0f);
+    /* No walls left over from a map another test compared. */
+    {
+        Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+        UT_ASSERT(seen != NULL);
+        scene3dGroundSeenReset(seen);
+        free(seen);
+        UT_ASSERT(scene3dGroundTops() == NULL);
+    }
+
+    /* A wall stops the ray. Looking north from the chase camera at a wall
+     * two squares ahead of the tank: the pixel over the middle of its south
+     * face, half way up, picks the wall and not the ground beyond it, and
+     * so does the pixel over its roof; the ground in front is still the
+     * ground. With hills under it the wall stands on its square's height. */
+    {
+        uint8_t *tops = (uint8_t *)calloc(256, 256);
+        float sx, sy, world[3], hit[3];
+        int mx = -1, my = -1, pass;
+        UT_ASSERT(tops != NULL);
+        tops[40 * 256 + 68] = 8;
+        for (pass = 0; pass < 2; pass++) {
+            const uint8_t *h = pass == 0 ? NULL : heights;
+            float base = pass == 0 ? 0.0f : 5.0f * SCENE3D_HEIGHT_STEP;
+            memset(heights, pass == 0 ? 0 : 5, 256 * 256);
+            scene3dCameraSetSlide(&cam, 0.0f);
+            scene3dCameraUpdate(&cam, 40.5f, base, 70.5f, 0.0f, 0.0f);
+            world[0] = 40.5f;
+            world[1] = base + 0.5f;
+            world[2] = 69.0f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, NULL, NULL, &mx,
+                                               &my));
+            UT_ASSERT_MSG(mx == 40 && my < 68, "no wall: picked (%d, %d)", mx,
+                          my);
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, tops, hit, &mx,
+                                               &my));
+            UT_ASSERT_MSG(mx == 40 && my == 68, "wall: picked (%d, %d)", mx, my);
+            UT_ASSERT(fabsf(hit[1] - (base + 0.5f)) < 0.05f);
+            UT_ASSERT(fabsf(hit[2] - 69.0f) < 0.01f);
+            world[1] = base + 1.0f;
+            world[2] = 68.5f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, tops, hit, &mx,
+                                               &my));
+            UT_ASSERT(mx == 40 && my == 68);
+            UT_ASSERT(fabsf(hit[1] - (base + 1.0f)) < 0.01f);
+            world[1] = base;
+            world[2] = 69.5f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, h, tops, NULL, &mx,
+                                               &my));
+            UT_ASSERT(mx == 40 && my == 69);
+        }
+        memset(heights, 0, 256 * 256);
+        /* Once the ground builder has compared a map, the plain pick stops
+         * at that map's walls, and stops again when the map is forgotten. */
+        {
+            OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+            Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+            uint8_t *dirty = (uint8_t *)calloc(SCENE3D_CHUNK_COUNT, 1);
+            UT_ASSERT(om != NULL && seen != NULL && dirty != NULL);
+            memset(om->tile, GRASS, sizeof(om->tile));
+            om->tile[40][68] = BUILD_SINGLE;
+            scene3dGroundSeenReset(seen);
+            scene3dGroundSync(seen, om, dirty);
+            UT_ASSERT(scene3dGroundTops() != NULL);
+            UT_ASSERT(scene3dGroundTops()[40 * 256 + 68] == 8);
+            UT_ASSERT(scene3dGroundTops()[40 * 256 + 69] == 0);
+            scene3dCameraSetSlide(&cam, 0.0f);
+            scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 0.0f, 0.0f);
+            world[0] = 40.5f;
+            world[1] = 0.5f;
+            world[2] = 69.0f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+            UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, NULL, &mx,
+                                              &my));
+            UT_ASSERT(mx == 40 && my == 68);
+            scene3dGroundSeenReset(seen);
+            UT_ASSERT(scene3dGroundTops() == NULL);
+            UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, NULL, NULL, &mx,
+                                              &my));
+            UT_ASSERT(mx == 40 && my < 68);
+            free(dirty);
+            free(seen);
+            free(om);
+        }
+        UT_ASSERT(scene3dGroundTopOfTile(BUILD_SINGLE) == 8);
+        UT_ASSERT(scene3dGroundTopOfTile(HALFBUILDING) > 0 &&
+                  scene3dGroundTopOfTile(HALFBUILDING) < 8);
+        UT_ASSERT(scene3dGroundTopOfTile(GRASS) == 0);
+        free(tops);
+    }
 
     for (s = 0; s < sizeof(kSlides) / sizeof(kSlides[0]); s++) {
         float sx, sy, world[3];

@@ -166,6 +166,17 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]);
 
+/* How far a tile's wall stands above its square, in height units: a
+ * building, a half building, and 0 for everything else. */
+uint8_t scene3dGroundTopOfTile(uint8_t tile);
+
+/* The same for every square of the map scene3dGroundSync last compared,
+ * tops[mx * 256 + my], for scene3dCameraPickSurface: what a click can land
+ * on besides the ground. NULL until a sync has run and again after
+ * scene3dGroundSeenReset. There is one table for the process, so it follows
+ * whichever view synced last. */
+const uint8_t *scene3dGroundTops(void);
+
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
  * heights. The water levels are not included. */
