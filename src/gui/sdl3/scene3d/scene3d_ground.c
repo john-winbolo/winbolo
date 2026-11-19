@@ -1892,13 +1892,51 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
   return true;
 }
 
+/* The triangles that fill a rectangle from the points round its edge alone,
+ * every one of which is a corner of some triangle, so that whatever shares
+ * an edge with the rectangle meets it point for point. The ring runs
+ * counter-clockwise seen from above from the north west corner: down the
+ * west side in `down` steps, along the south side in `across`, up the east
+ * and back along the north. Writes three ring numbers for each triangle and
+ * returns how many triangles: two fewer than there are points. */
+#define SOFT_RING_MAX 64
+static int softRingTris(int across, int down, int tri[][3]) {
+  int n = 2 * (across + down), count = 0, k;
+  int south = down + 1;             /* the first point along the south side */
+  int east = 2 * down + across - 1; /* the last point up the east side */
+
+  /* The west side, from the first point of the south side. */
+  for (k = 0; k < down; k++) {
+    tri[count][0] = south;
+    tri[count][1] = k;
+    tri[count][2] = k + 1;
+    count++;
+  }
+  /* The south and east sides, from the north west corner. */
+  for (k = south; k < east; k++) {
+    tri[count][0] = 0;
+    tri[count][1] = k;
+    tri[count][2] = k + 1;
+    count++;
+  }
+  /* The north side, from the last point of the east side. */
+  for (k = east + 1; k < n; k++) {
+    tri[count][0] = east;
+    tri[count][1] = k;
+    tri[count][2] = (k + 1) % n;
+    count++;
+  }
+  return count;
+}
+
 /* The water over the surface between some of a square's vertices, given
  * counter-clockwise seen from above. Nothing where the bed stands clear of
- * it everywhere. */
+ * it everywhere. With `across` above 0 the vertices are the ring round a
+ * rectangle that many steps wide, filled as softRingTris fills it. */
 static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
-                      const SoftVert *centre) {
+                      const SoftVert *centre, int across) {
   static const float up[3] = { 0.0f, 1.0f, 0.0f };
-  const SoftVert *all[17];
+  const SoftVert *all[SOFT_RING_MAX + 1];
   float level = 0.0f, deepest = -1.0f;
   uint32_t base;
   int wet = 0, total = count, i, k;
@@ -1935,7 +1973,15 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
   }
-  if (centre != NULL) {
+  if (across > 0) {
+    int tri[SOFT_RING_MAX][3];
+    int tris = softRingTris(across, count / 2 - across, tri);
+    for (i = 0; i < tris; i++) {
+      for (k = 0; k < 3; k++) {
+        out->indices[out->indexCount++] = base + (uint32_t)tri[i][k];
+      }
+    }
+  } else if (centre != NULL) {
     for (i = 0; i < count; i++) {
       out->indices[out->indexCount++] = base + (uint32_t)count;
       out->indices[out->indexCount++] = base + (uint32_t)i;
@@ -2111,16 +2157,178 @@ static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
   }
   if (ok && centre.s.wet > 0.0f) {
     /* Level water with nothing in it is two triangles. */
-    ok = softWater(out, use, count, count > 4 ? &centre : NULL);
+    ok = softWater(out, use, count, count > 4 ? &centre : NULL, 0);
   }
   return ok;
 }
 
+/* How far a place in the middle of a flat face may stand from the face, and
+ * how far its colour (out of 255), its direction and its water may be from
+ * the face's own there, for the face to be drawn without it. */
+#define SOFT_FLAT_Y      0.0015f
+#define SOFT_FLAT_RGB    2.0f
+#define SOFT_FLAT_NORMAL 0.03f
+
+/* What softTri and softWater would make of one of a square's places. */
+typedef struct SoftLook {
+  float a[10]; /* height, colour as ground, the way it faces, the water's
+                  level, how deep, how much of it is sea */
+  float flatRgb[3];
+  bool  wet;
+} SoftLook;
+
+static const float kSoftLookTol[10] = {
+  SOFT_FLAT_Y, SOFT_FLAT_RGB, SOFT_FLAT_RGB, SOFT_FLAT_RGB, SOFT_FLAT_NORMAL,
+  SOFT_FLAT_NORMAL, SOFT_FLAT_NORMAL, SOFT_FLAT_Y, SOFT_FLAT_Y * 2.0f, 0.02f
+};
+
+/* Whether the pieces from place (i0, j0) to place (i1, j1) of a square lie
+ * in one flat face: every place among them is where the four corners put
+ * it, in height, colour, direction and water, and the corners are not
+ * twisted out of a plane. */
+static bool softRectFlat(const SoftPaint *paint,
+                         SoftLook look[SOFT_CELLS + 1][SOFT_CELLS + 1], int i0,
+                         int j0, int i1, int j1) {
+  const SoftLook *c00 = &look[i0][j0], *c10 = &look[i1][j0];
+  const SoftLook *c01 = &look[i0][j1], *c11 = &look[i1][j1];
+  bool flat = paint->flat[i0][j0];
+  float slopeX, slopeZ;
+  int i, j, k;
+
+  for (i = i0; i < i1; i++) {
+    for (j = j0; j < j1; j++) {
+      if (paint->flat[i][j] != flat) return false;
+    }
+  }
+  for (k = 0; k < 10; k++) {
+    if (fabsf(c00->a[k] + c11->a[k] - c10->a[k] - c01->a[k]) >
+        kSoftLookTol[k]) {
+      return false;
+    }
+  }
+  /* Steep enough to be rock, which is coloured place by place. */
+  slopeX = (c10->a[0] - c00->a[0]) / (kSoftAt[i1] - kSoftAt[i0]);
+  slopeZ = (c01->a[0] - c00->a[0]) / (kSoftAt[j1] - kSoftAt[j0]);
+  if (1.0f / sqrtf(1.0f + slopeX * slopeX + slopeZ * slopeZ) <
+      SOFT_ROCK_SLOPE + 0.05f) {
+    return false;
+  }
+  for (i = i0; i <= i1; i++) {
+    float u = (kSoftAt[i] - kSoftAt[i0]) / (kSoftAt[i1] - kSoftAt[i0]);
+    for (j = j0; j <= j1; j++) {
+      float w = (kSoftAt[j] - kSoftAt[j0]) / (kSoftAt[j1] - kSoftAt[j0]);
+      const SoftLook *at = &look[i][j];
+      if (at->wet != c00->wet) return false;
+      for (k = 0; k < 10; k++) {
+        float want = (c00->a[k] * (1.0f - u) + c10->a[k] * u) * (1.0f - w) +
+                     (c01->a[k] * (1.0f - u) + c11->a[k] * u) * w;
+        /* A flat piece takes its colour from flatRgb, compared below. */
+        if (flat && k >= 1 && k <= 3) {
+          want = (c00->flatRgb[k - 1] * (1.0f - u) + c10->flatRgb[k - 1] * u) *
+                     (1.0f - w) +
+                 (c01->flatRgb[k - 1] * (1.0f - u) + c11->flatRgb[k - 1] * u) *
+                     w;
+          if (fabsf(at->flatRgb[k - 1] - want) > kSoftLookTol[k]) return false;
+          continue;
+        }
+        if (fabsf(at->a[k] - want) > kSoftLookTol[k]) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* Finds the flat faces among a square's sixteen pieces: rect holds each as
+ * the places of its north west and south east corners, and used marks the
+ * pieces they cover. A face of one piece, or a single row of them, is left
+ * to be drawn piece by piece, which takes no more triangles. */
+static void softFlatRects(const SoftPaint *paint, int mx, int my,
+                          SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1],
+                          bool used[SOFT_CELLS][SOFT_CELLS],
+                          int rect[SOFT_CELLS * SOFT_CELLS][4], int *rects) {
+  SoftLook look[SOFT_CELLS + 1][SOFT_CELLS + 1];
+  int i, j, k, a, b;
+
+  *rects = 0;
+  memset(used, 0, sizeof(bool) * SOFT_CELLS * SOFT_CELLS);
+  if (paint->crater) return;
+  for (i = 0; i <= SOFT_CELLS; i++) {
+    for (j = 0; j <= SOFT_CELLS; j++) {
+      const SoftVert *p = &v[i][j];
+      SoftLook *l = &look[i][j];
+      l->a[0] = p->pos[1];
+      softSolidColour(paint, p, mx, my, false, &l->a[1]);
+      softSolidColour(paint, p, mx, my, true, l->flatRgb);
+      for (k = 0; k < 3; k++) l->a[4 + k] = p->n[k];
+      l->wet = p->s.wet > 0.0f;
+      l->a[7] = l->wet ? p->s.water : 0.0f;
+      l->a[8] = l->wet ? p->s.water - p->pos[1] : 0.0f;
+      l->a[9] = l->wet ? p->s.sea : 0.0f;
+    }
+  }
+  for (j = 0; j < SOFT_CELLS; j++) {
+    for (i = 0; i < SOFT_CELLS; i++) {
+      int wide = 1, tall = 1;
+      bool clear;
+      if (used[i][j]) continue;
+      while (i + wide < SOFT_CELLS && !used[i + wide][j] &&
+             softRectFlat(paint, look, i, j, i + wide + 1, j + 1)) {
+        wide++;
+      }
+      for (;;) {
+        if (j + tall >= SOFT_CELLS) break;
+        clear = true;
+        for (a = i; a < i + wide; a++) clear = clear && !used[a][j + tall];
+        if (!clear || !softRectFlat(paint, look, i, j, i + wide, j + tall + 1)) {
+          break;
+        }
+        tall++;
+      }
+      if (wide < 2 || tall < 2) continue;
+      for (a = i; a < i + wide; a++) {
+        for (b = j; b < j + tall; b++) used[a][b] = true;
+      }
+      rect[*rects][0] = i;
+      rect[*rects][1] = j;
+      rect[*rects][2] = i + wide;
+      rect[*rects][3] = j + tall;
+      (*rects)++;
+    }
+  }
+}
+
+/* One flat face of a square, from place (i0, j0) to place (i1, j1), with
+ * the water over it. */
+static bool softRect(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
+                     SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1], int i0, int j0,
+                     int i1, int j1) {
+  const SoftVert *ring[SOFT_RING_MAX], *t[3];
+  int tri[SOFT_RING_MAX][3];
+  int count = 0, tris, i, j, k;
+  bool ok = true;
+
+  for (j = j0; j < j1; j++) ring[count++] = &v[i0][j];
+  for (i = i0; i < i1; i++) ring[count++] = &v[i][j1];
+  for (j = j1; j > j0; j--) ring[count++] = &v[i1][j];
+  for (i = i1; i > i0; i--) ring[count++] = &v[i][j0];
+  tris = softRingTris(i1 - i0, j1 - j0, tri);
+  for (k = 0; k < tris && ok; k++) {
+    t[0] = ring[tri[k][0]];
+    t[1] = ring[tri[k][1]];
+    t[2] = ring[tri[k][2]];
+    ok = softTri(out, paint, mx, my, t, paint->flat[i0][j0]);
+  }
+  return ok && softWater(out, ring, count, NULL, i1 - i0);
+}
+
 /* A square's surface in full: sixteen pieces, each two triangles cut along
- * whichever of its diagonals is nearer level. */
+ * whichever of its diagonals is nearer level, but for the flat faces among
+ * them. */
 static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
                         const SoftPaint *paint, int mx, int my) {
   SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1];
+  bool used[SOFT_CELLS][SOFT_CELLS];
+  int rect[SOFT_CELLS * SOFT_CELLS][4], rects = 0;
   bool ok = true, level = true, stripsX = true, stripsZ = true;
   int i, j;
 
@@ -2168,11 +2376,21 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     }
     return ok;
   }
+  /* Most of a shore or cliff square is as flat as open ground: the band
+     takes one side or one corner of it. Pieces that lie in one flat face,
+     coloured evenly across it, are drawn as that face from the points round
+     its edge, which looks the same for about half the triangles. */
+  softFlatRects(paint, mx, my, v, used, rect, &rects);
+  for (i = 0; i < rects && ok; i++) {
+    ok = softRect(out, paint, mx, my, v, rect[i][0], rect[i][1], rect[i][2],
+                  rect[i][3]);
+  }
   for (i = 0; i < SOFT_CELLS && ok; i++) {
     for (j = 0; j < SOFT_CELLS && ok; j++) {
       /* North west, south west, south east, north east. */
       const SoftVert *q[4], *tri[3];
       bool flat = paint->flat[i][j];
+      if (used[i][j]) continue;
       q[0] = &v[i][j];
       q[1] = &v[i][j + 1];
       q[2] = &v[i + 1][j + 1];
@@ -2189,7 +2407,7 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
         tri[0] = q[1]; tri[1] = q[2]; tri[2] = q[3];
         ok = ok && softTri(out, paint, mx, my, tri, flat);
       }
-      ok = ok && softWater(out, q, 4, NULL);
+      ok = ok && softWater(out, q, 4, NULL, 0);
     }
   }
   return ok;
