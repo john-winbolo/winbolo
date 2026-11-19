@@ -362,7 +362,7 @@ static uint8_t *loadBmpRgba(const char *path, int *w, int *h) {
 /* How far from the focus square the ground is built, and how far it is live:
  * the same 29x29 block the server feeds a client. */
 #define MAP_BUILD_HALF 56
-#define MAP_MODELS_MAX 96
+#define MAP_MODELS_MAX 160
 
 /* Terrain the way a map file holds it, before any square is given a tile. */
 typedef struct ShotMap {
@@ -664,11 +664,10 @@ static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
   memset(scene, 0, sizeof *scene);
 }
 
-/* Builds and uploads one model at a place. */
-static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
-                             Scene3dModelKind kind, int param,
-                             const uint8_t rgba[4], float x, float y, float z,
-                             float heading) {
+/* Builds and uploads one model, placed by a model matrix. */
+static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
+                               Scene3dModelKind kind, int param,
+                               const uint8_t rgba[4], const float mat[16]) {
   if (scene->modelCount >= MAP_MODELS_MAX) {
     return false;
   }
@@ -678,7 +677,7 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
   if (ok) {
     int i = scene->modelCount;
     scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
-    scene3dMatModel(scene->modelMat[i], x, y, z, heading, 1.0f);
+    memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
     ok = scene->model[i] != NULL;
     if (ok) {
       scene->modelCount++;
@@ -689,16 +688,35 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
   return ok;
 }
 
+/* Builds and uploads one model at a place. */
+static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
+                             Scene3dModelKind kind, int param,
+                             const uint8_t rgba[4], float x, float y, float z,
+                             float heading) {
+  float mat[16];
+  scene3dMatModel(mat, x, y, z, heading, 1.0f);
+  return mapSceneAddModelAt(gpu, scene, kind, param, rgba, mat);
+}
+
+/* One placement from the entity builder, lean and all. */
+static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
+                                 const Scene3dPlacement *p) {
+  float mat[16];
+  scene3dEntityModelMatrix(p, mat);
+  return mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
+                            p->rgba, mat);
+}
+
 /* The tanks, builders, shells and explosions that stand on the sample map,
  * through the same placement code the game uses. */
 static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
                                       const OverviewMap *om, uint8_t heading) {
   static struct screenLgmObj walker, chute;
-  static struct screenBulletsObj shell, bangs[3];
+  static struct screenBulletsObj shell, fired, bangs[4];
   static screenTanks tanks;
   screenLgm lgms = &walker;
   screenBullets bullets = &shell;
-  Scene3dPlacement placed[32];
+  Scene3dPlacement placed[96];
 
   memset(&tanks, 0, sizeof tanks);
   tanks.numTanksScreen = 5;
@@ -721,6 +739,9 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
   tanks.pos[3].wy = 128;
   tanks.pos[3].angle = 64;
   tanks.pos[3].frame = 32 + 4; /* an ally heading east */
+  for (int i = 0; i < 5; i++) {
+    tanks.pos[i].playerNum = (BYTE)i;
+  }
   tanks.pos[4].mx = 29;
   tanks.pos[4].my = 46;
   tanks.pos[4].angle = 200;
@@ -743,23 +764,51 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
   shell.my = 39;
   shell.wx = 200;
   shell.frame = SHELL_DIR2;
-  shell.next = &bangs[0];
-  for (int i = 0; i < 3; i++) {
-    static const BYTE kFrame[3] = {SHELL_EXPLOSION1, SHELL_EXPLOSION4,
-                                   SHELL_EXPLOSION8};
+  shell.next = &fired;
+  /* One the ally has just fired, for the flash at its muzzle. */
+  memset(&fired, 0, sizeof fired);
+  fired.mx = 39;
+  fired.my = 42;
+  fired.wx = 60;
+  fired.frame = SHELL_DIR4;
+  fired.next = &bangs[0];
+  for (int i = 0; i < 4; i++) {
+    static const BYTE kFrame[4] = {SHELL_EXPLOSION1, SHELL_EXPLOSION4,
+                                   SHELL_EXPLOSION8, SHELL_EXPLOSION4};
     bangs[i].mx = (BYTE)(38 + i * 2);
     bangs[i].my = 35;
     bangs[i].frame = kFrame[i];
-    bangs[i].next = i < 2 ? &bangs[i + 1] : NULL;
+    bangs[i].next = i < 3 ? &bangs[i + 1] : NULL;
   }
+  /* The last is over the river: a splash. */
+  bangs[3].mx = 47;
+  bangs[3].my = 32;
 
-  int count = scene3dEntitiesBuild(placed, 32, &tanks, &lgms, &bullets, om,
-                                   gHeights);
-  for (int i = 0; i < count && i < 32; i++) {
-    const Scene3dPlacement *p = &placed[i];
-    if (!mapSceneAddModel(gpu, scene, (Scene3dModelKind)p->kind, p->param,
-                          p->rgba, p->pos[0], p->pos[1], p->pos[2],
-                          p->heading)) {
+  /* The tanks drive up to where they stand over a second or so, which
+   * leaves their dust and wake in the air; the smoke of the dying explosion
+   * and of the damaged pillboxes has the same time to rise. */
+  int count = 0;
+  const int steps = 24;
+  for (int step = steps; step >= 0; step--) {
+    screenTanks moved = tanks;
+    for (int i = 0; i < moved.numTanksScreen; i++) {
+      float back = (float)step * 0.07f;
+      float heading = scene3dEntityHeadingFromAngle(moved.pos[i].angle);
+      float x = (float)moved.pos[i].mx + (float)moved.pos[i].wx / 256.0f -
+                sinf(heading) * back;
+      float z = (float)moved.pos[i].my + (float)moved.pos[i].wy / 256.0f +
+                cosf(heading) * back;
+      moved.pos[i].mx = (BYTE)floorf(x);
+      moved.pos[i].my = (BYTE)floorf(z);
+      moved.pos[i].wx = (BYTE)((x - floorf(x)) * 256.0f);
+      moved.pos[i].wy = (BYTE)((z - floorf(z)) * 256.0f);
+    }
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(placed, 96, &moved, &lgms, &bullets, om,
+                                 gHeights);
+  }
+  for (int i = 0; i < count && i < 96; i++) {
+    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
       return false;
     }
   }
@@ -781,10 +830,7 @@ static bool mapSceneAddMapTank(Scene3dGpu *gpu, MapScene *scene,
   tanks.pos[0].frame = TANK_SELF_2;
   int count = scene3dEntitiesBuild(placed, 8, &tanks, NULL, NULL, om, gHeights);
   for (int i = 0; i < count && i < 8; i++) {
-    const Scene3dPlacement *p = &placed[i];
-    if (!mapSceneAddModel(gpu, scene, (Scene3dModelKind)p->kind, p->param,
-                          p->rgba, p->pos[0], p->pos[1], p->pos[2],
-                          p->heading)) {
+    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
       return false;
     }
   }
@@ -835,11 +881,15 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
     {SCENE3D_MODEL_TREE, 2},       {SCENE3D_MODEL_TREE, 3},
     {SCENE3D_MODEL_EXPLOSION, 2},  {SCENE3D_MODEL_EXPLOSION, 4},
     {SCENE3D_MODEL_EXPLOSION, 7},
+    {SCENE3D_MODEL_MUZZLE_FLASH, 0}, {SCENE3D_MODEL_SPLASH, 2},
+    {SCENE3D_MODEL_SPLASH, 5},     {SCENE3D_MODEL_PUFF, 0},
+    {SCENE3D_MODEL_PUFF, 3},       {SCENE3D_MODEL_PUFF, 5},
+    {SCENE3D_MODEL_TANK, 8},
   };
   static const uint8_t kFloor[4] = {150, 158, 140, 255};
   const int perRow = 7;
   Scene3dMesh floor;
-  float lo[3] = {-1.0f, -0.02f, -1.0f}, hi[3] = {9.4f, 0.0f, 4.0f};
+  float lo[3] = {-1.0f, -0.02f, -1.0f}, hi[3] = {9.4f, 0.0f, 5.4f};
 
   scene3dMeshInit(&floor);
   bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
@@ -850,7 +900,9 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
   scene3dMeshFree(&floor);
   for (int i = 0; ok && i < (int)SDL_arraysize(kModels); i++) {
     bool inAir = kModels[i].kind == SCENE3D_MODEL_SHELL ||
-                 kModels[i].kind == SCENE3D_MODEL_EXPLOSION;
+                 kModels[i].kind == SCENE3D_MODEL_EXPLOSION ||
+                 kModels[i].kind == SCENE3D_MODEL_MUZZLE_FLASH ||
+                 kModels[i].kind == SCENE3D_MODEL_PUFF;
     const uint8_t *colour = (i % 3) == 0   ? kScene3dColourSelf
                             : (i % 3) == 1 ? kScene3dColourEnemy
                                            : kScene3dColourAlly;
@@ -915,6 +967,7 @@ typedef struct Options {
   bool        plain;      /* no shadows and no smaller copies of the tiles */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
+  bool        hills;      /* made-up hills and a cliff under the sample map */
 } Options;
 
 
@@ -936,6 +989,7 @@ static int usage(void) {
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my]\n"
           "                   [--heights file.raw] ...\n"
+          "       --hills puts made-up hills under the sample map\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -965,6 +1019,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->allLive = false;
   o->time = 0.0f;
   o->heights = NULL;
+  o->hills = false;
   o->plain = false;
   o->tiles = false;
   for (int i = 1; i < argc; i++) {
@@ -988,6 +1043,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--all-live") == 0) {
       o->allLive = true;
+      continue;
+    }
+    if (strcmp(arg, "--hills") == 0) {
+      o->hills = true;
       continue;
     }
     if (value == NULL) {
@@ -1186,6 +1245,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dCameraInit(&cam);
   scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
   scene3dCameraSetSlide(&cam, o->slide);
+  /* Tanks lean smoothly here, through scene3dEntityModelMatrix. */
+  scene3dEntitiesLeanInMatrix(true);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
@@ -1202,6 +1263,20 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok && o->focusGiven) {
       map.focusX = o->focusX;
       map.focusY = o->focusY;
+    }
+    if (ok && o->hills && o->heights == NULL) {
+      /* Rolling ground, level along the river, with a block of high ground
+       * north east of the tank to make cliffs. */
+      gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+      ok = gHeights != NULL;
+      for (int x = 0; ok && x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+          float h = 7.0f + 7.0f * sinf((float)x * 0.33f) * cosf((float)y * 0.29f);
+          if (x >= 41 && x <= 42 && y >= 32 && y <= 33) h += 14.0f;
+          if (x >= 26 && x <= 28 && y >= 40 && y <= 41) h += 11.0f;
+          SCENE3D_HEIGHT_AT(gHeights, x, y) = (uint8_t)(h < 0.0f ? 0.0f : h);
+        }
+      }
     }
     if (ok && o->heights != NULL) {
       size_t size = 0;

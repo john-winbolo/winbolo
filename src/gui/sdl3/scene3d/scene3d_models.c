@@ -577,30 +577,60 @@ static bool addSpike(Scene3dMesh *out, const float from[3], const float tip[3],
   return ok;
 }
 
+/* Gives every vertex from firstVert on the same alpha. */
+static void setAlpha(Scene3dMesh *m, uint32_t firstVert, int alpha) {
+  uint32_t i;
+  for (i = firstVert; i < m->vertCount; i++) m->verts[i].rgba[3] = (uint8_t)alpha;
+}
+
+/* Makes every vertex from firstVert on glow: drawn at full brightness,
+ * whatever the light and the shadows. */
+static void setGlow(Scene3dMesh *m, uint32_t firstVert) {
+  scene3dMeshSetMaterial(m, firstVert, SCENE3D_MATERIAL_UNLIT);
+}
+
 bool scene3dModelShell(Scene3dMesh *out) {
   static const float kNose[3] = { 0.0f, 0.0f, -0.17f };
   static const float kShoulder[3] = { 0.0f, 0.0f, -0.07f };
   static const float kTail[3] = { 0.0f, 0.0f, 0.07f };
-  static const float kTrailEnd[3] = { 0.0f, 0.0f, 0.52f };
-  uint8_t caseCol[4], tipCol[4], trailCol[4];
+  static const float kTrailEnd[3] = { 0.0f, 0.0f, 1.05f };
+  static const float kGlowEnd[3] = { 0.0f, 0.0f, 0.30f };
+  uint8_t caseCol[4], tipCol[4], trailCol[4], glowCol[4];
   float lo[3] = { -0.035f, -0.035f, -0.07f };
   float hi[3] = { 0.035f, 0.035f, 0.07f };
+  uint32_t first, i;
 
   setRgb(caseCol, 232, 198, 84);
   setRgb(tipCol, 80, 78, 80);
-  setRgb(trailCol, 255, 238, 176);
-  /* The case, a dark nose, and a pale streak tapering away behind it. */
-  return scene3dMeshAddBox(out, lo, hi, caseCol, SCENE3D_FACE_ALL) &&
-         addSpike(out, kShoulder, kNose, 0.035f, tipCol) &&
-         addSpike(out, kTail, kTrailEnd, 0.024f, trailCol);
+  setRgb(trailCol, 236, 232, 222);
+  setRgb(glowCol, 255, 226, 150);
+  /* The case and a dark nose; behind them a short bright glow and a long
+     trail of smoke that thins out to nothing. */
+  if (!scene3dMeshAddBox(out, lo, hi, caseCol, SCENE3D_FACE_ALL) ||
+      !addSpike(out, kShoulder, kNose, 0.035f, tipCol)) {
+    return false;
+  }
+  first = out->vertCount;
+  if (!addSpike(out, kTail, kGlowEnd, 0.030f, glowCol)) return false;
+  setGlow(out, first);
+  first = out->vertCount;
+  if (!addSpike(out, kTail, kTrailEnd, 0.045f, trailCol)) return false;
+  setGlow(out, first);
+  for (i = first; i < out->vertCount; i++) {
+    float along = (out->verts[i].pos[2] - kTail[2]) / (kTrailEnd[2] - kTail[2]);
+    out->verts[i].rgba[3] = (uint8_t)(150.0f * (1.0f - along));
+  }
+  return true;
 }
 
 bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
-  static const uint8_t kFlash[4] = { 255, 248, 200, 255 };
-  static const uint8_t kFire[4] = { 250, 150, 44, 255 };
-  static const uint8_t kEmber[4] = { 196, 70, 30, 255 };
-  static const uint8_t kSmoke[4] = { 168, 162, 154, 255 };
-  static const uint8_t kSoot[4] = { 104, 100, 98, 255 };
+  static const uint8_t kFlash[4] = { 255, 250, 214, 255 };
+  static const uint8_t kFire[4] = { 255, 164, 48, 255 };
+  static const uint8_t kEmber[4] = { 206, 76, 30, 255 };
+  static const uint8_t kSmoke[4] = { 150, 144, 138, 255 };
+  static const uint8_t kSoot[4] = { 74, 70, 70, 255 };
+  static const uint8_t kDebris[4] = { 58, 50, 44, 255 };
+  static const uint8_t kRing[4] = { 255, 236, 190, 255 };
   /* Where the spikes point and where the smoke goes: spread round the
      compass and tipped up, the same every time. */
   static const float kRay[7][3] = {
@@ -609,8 +639,12 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
     { 0.05f, 1.00f, 0.08f }
   };
   static const float kOrigin[3] = { 0.0f, 0.0f, 0.0f };
+  /* The ground is this far under the burst's centre: where the entity
+     builder puts an explosion. */
+  const float ground = -0.24f;
   uint8_t fireCol[4], coreCol[4], smokeCol[4];
   float t, fire, reach, puff;
+  uint32_t first;
   bool ok = true;
   int i;
 
@@ -620,9 +654,9 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
 
   /* The fire swells until just before the middle stage and then dies; its
      spikes are longest early; the smoke starts late and keeps growing. */
-  fire = t < 0.43f ? 0.11f + 0.30f * t : 0.24f * (1.0f - t) / 0.57f;
-  reach = t < 0.3f ? 0.24f + 0.9f * t : 0.51f * (1.0f - t) / 0.7f;
-  puff = t < 0.28f ? 0.0f : 0.10f + 0.10f * (t - 0.28f) / 0.72f;
+  fire = t < 0.43f ? 0.13f + 0.36f * t : 0.28f * (1.0f - t) / 0.57f;
+  reach = t < 0.3f ? 0.28f + 1.0f * t : 0.58f * (1.0f - t) / 0.7f;
+  puff = t < 0.28f ? 0.0f : 0.12f + 0.14f * (t - 0.28f) / 0.72f;
   if (t < 0.3f) {
     mixRgb(fireCol, kFlash, kFire, t / 0.3f);
   } else {
@@ -631,6 +665,8 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
   lighten(coreCol, fireCol, 0.45f);
   mixRgb(smokeCol, kSmoke, kSoot, t);
 
+  /* The fire and its spikes glow. */
+  first = out->vertCount;
   if (fire > 0.02f) {
     ok = addGem(out, 0.0f, 0.0f, 0.0f, fire, fire * 0.9f, 6, 0.0f, fireCol) &&
          addGem(out, 0.0f, 0.02f, 0.0f, fire * 0.62f, fire * 1.2f, 5, 0.6f,
@@ -646,24 +682,209 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
     ok = addSpike(out, kOrigin, tip, 0.03f + fire * 0.22f,
                   (i & 1) ? fireCol : coreCol);
   }
+  if (ok) setGlow(out, first);
+
+  /* A ring of light that runs out along the ground and fades. */
+  if (ok && t < 0.75f) {
+    float r = 0.18f + 0.95f * t;
+    first = out->vertCount;
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, ground + 0.02f, ground + 0.035f,
+                               r, r * 0.72f, 12, 0.0f, kRing, 0);
+    if (ok) {
+      setGlow(out, first);
+      setAlpha(out, first, (int)(150.0f * (1.0f - t / 0.75f)));
+    }
+  }
+
+  /* Bits thrown out and up, which fall back as the fire dies. */
+  for (i = 0; i < 6 && ok && t > 0.05f && t < 0.9f; i++) {
+    float away = 0.16f + 0.62f * t;
+    float x = kRay[i][0] * away, z = kRay[i][2] * away;
+    float y = (0.5f + kRay[i][1]) * 1.5f * t * (1.0f - t) - 0.06f;
+    float half = 0.022f + 0.008f * (float)(i % 3);
+    uint8_t col[4];
+    darken(col, kDebris, 0.12f * (float)(i % 2));
+    ok = addBox(out, x - half, y - half, z - half, x + half, y + half,
+                z + half, col);
+  }
+
+  /* Smoke: close enough together to overlap into one cloud that lifts and
+     thins as it spreads. */
+  first = out->vertCount;
   for (i = 0; i < 5 && ok && puff > 0.0f; i++) {
-    /* Close enough together to overlap into one cloud that lifts as it
-       spreads. */
-    float out2 = 0.06f + 0.12f * t;
+    float out2 = 0.07f + 0.16f * t;
     uint8_t col[4];
     darken(col, smokeCol, 0.07f * (float)(i % 3));
-    ok = addGem(out, kRay[i][0] * out2, 0.02f + 0.16f * t + kRay[i][1] * out2,
+    ok = addGem(out, kRay[i][0] * out2, 0.04f + 0.24f * t + kRay[i][1] * out2,
                 kRay[i][2] * out2, puff * (1.0f + 0.15f * (float)(i % 2)),
                 puff * 0.8f, 6, 0.4f * (float)i, col);
   }
+  if (ok) setAlpha(out, first, (int)(215.0f - 120.0f * t));
+  return ok;
+}
+
+bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  uint8_t col[4], low[4];
+  uint32_t first = out->vertCount;
+  float t, r;
+  bool ok;
+
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_PUFF_STAGES - 1);
+  r = 0.09f + 0.21f * t;
+  memcpy(col, colour, 4);
+  darken(low, colour, 0.14f);
+  /* Two lumps, one a little up and to one side of the other. */
+  ok = addGem(out, 0.0f, 0.0f, 0.0f, r, r * 0.8f, 6, 0.3f, low) &&
+       addGem(out, r * 0.45f, r * 0.4f, r * 0.2f, r * 0.72f, r * 0.62f, 5,
+              1.1f, col);
+  /* It thins as it grows, to nothing just after its last stage. */
+  if (ok) setAlpha(out, first, (int)(195.0f * (1.0f - t * t * 0.80f)));
+  return ok;
+}
+
+bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {
+  static const uint8_t kHot[4] = { 255, 252, 224, 255 };
+  static const uint8_t kWarm[4] = { 255, 190, 70, 255 };
+  /* Forward, and four ways out to the sides. */
+  static const float kRay[5][3] = {
+    { 0.0f, 0.0f, -1.0f },   { 0.55f, 0.20f, -0.55f }, { -0.55f, 0.20f, -0.55f },
+    { 0.0f, 0.60f, -0.45f }, { 0.0f, -0.45f, -0.50f }
+  };
+  static const float kOrigin[3] = { 0.0f, 0.0f, 0.0f };
+  uint32_t first = out->vertCount;
+  float size;
+  bool ok;
+  int i;
+
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_MUZZLE_FLASH_STAGES) {
+    stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
+  }
+  size = 0.46f - 0.14f * (float)stage;
+  ok = addGem(out, 0.0f, 0.0f, -size * 0.18f, size * 0.20f, size * 0.20f, 5,
+              0.0f, kHot);
+  for (i = 0; i < 5 && ok; i++) {
+    float len = size * (i == 0 ? 1.0f : 0.55f);
+    float tip[3];
+    tip[0] = kRay[i][0] * len;
+    tip[1] = kRay[i][1] * len;
+    tip[2] = kRay[i][2] * len;
+    ok = addSpike(out, kOrigin, tip, size * 0.12f, i == 0 ? kHot : kWarm);
+  }
+  if (ok) {
+    setGlow(out, first);
+    setAlpha(out, first, 235 - 55 * stage);
+  }
+  return ok;
+}
+
+bool scene3dModelSplash(Scene3dMesh *out, int stage) {
+  static const uint8_t kSpray[4] = { 238, 246, 252, 255 };
+  static const uint8_t kFoam[4] = { 214, 232, 244, 255 };
+  static const float kDrop[6][2] = {
+    { 0.95f, 0.20f }, { -0.70f, 0.60f }, { 0.25f, 0.95f },
+    { -0.40f, -0.90f }, { 0.70f, -0.65f }, { -0.95f, -0.15f }
+  };
+  uint32_t first = out->vertCount;
+  float t, tall, wide, ring;
+  bool ok = true;
+  int i;
+
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_EXPLOSION_STAGES) stage = SCENE3D_EXPLOSION_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_EXPLOSION_STAGES - 1);
+
+  /* A column of spray that jumps up and falls back, drops thrown out round
+     it, and a ring that spreads over the water. y = 0 is the surface. */
+  tall = 0.75f * sinf(PI_F * (0.12f + 0.88f * t));
+  wide = 0.10f + 0.14f * t;
+  if (tall > 0.05f) {
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, tall * 0.6f, wide,
+                               wide * 0.75f, 7, 0.0f, kSpray, 0) &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, tall * 0.6f, tall, wide * 0.75f,
+                               0.0f, 7, 0.0f, kSpray, 0);
+  }
+  for (i = 0; i < 6 && ok && t < 0.9f; i++) {
+    float away = 0.10f + 0.50f * t;
+    float y = 0.05f + 2.0f * t * (1.0f - t) * (0.5f + 0.1f * (float)(i % 3));
+    ok = addGem(out, kDrop[i][0] * away, y, kDrop[i][1] * away, 0.03f, 0.04f, 4,
+                0.0f, kSpray);
+  }
+  if (ok) setAlpha(out, first, (int)(225.0f - 110.0f * t));
+  first = out->vertCount;
+  ring = 0.15f + 0.55f * t;
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.005f, 0.02f, ring,
+                                   ring * 0.78f, 12, 0.0f, kFoam, 0);
+  if (ok) setAlpha(out, first, (int)(190.0f * (1.0f - t)));
+  return ok;
+}
+
+int scene3dModelTankLeanParam(float pitch, float roll) {
+  const int half = SCENE3D_TANK_LEAN_LEVELS / 2;
+  int p = (int)floorf(pitch / SCENE3D_TANK_LEAN_STEP + 0.5f);
+  int r = (int)floorf(roll / SCENE3D_TANK_LEAN_STEP + 0.5f);
+  if (p < -half) p = -half;
+  if (p > half) p = half;
+  if (r < -half) r = -half;
+  if (r > half) r = half;
+  if (p == 0 && r == 0) return 0;
+  return (p + half) * SCENE3D_TANK_LEAN_LEVELS + (r + half) + 1;
+}
+
+void scene3dModelTankLeanOfParam(int param, float *pitch, float *roll) {
+  const int half = SCENE3D_TANK_LEAN_LEVELS / 2;
+  int p = 0, r = 0;
+  if (param > 0 &&
+      param <= SCENE3D_TANK_LEAN_LEVELS * SCENE3D_TANK_LEAN_LEVELS) {
+    p = (param - 1) / SCENE3D_TANK_LEAN_LEVELS - half;
+    r = (param - 1) % SCENE3D_TANK_LEAN_LEVELS - half;
+  }
+  if (pitch != NULL) *pitch = (float)p * SCENE3D_TANK_LEAN_STEP;
+  if (roll != NULL) *roll = (float)r * SCENE3D_TANK_LEAN_STEP;
+}
+
+void scene3dModelLeanMatrix(float out[16], float pitch, float roll) {
+  float cp = cosf(pitch), sp = sinf(pitch);
+  float cr = cosf(-roll), sr = sinf(-roll);
+  /* Nose up about the x axis, times right side down about the z axis. */
+  memset(out, 0, 16 * sizeof(float));
+  out[0] = cr;
+  out[1] = cp * sr;
+  out[2] = sp * sr;
+  out[4] = -sr;
+  out[5] = cp * cr;
+  out[6] = sp * cr;
+  out[9] = -sp;
+  out[10] = cp;
+  out[15] = 1.0f;
+}
+
+bool scene3dModelTankLeaning(Scene3dMesh *out, const uint8_t team[4],
+                             float pitch, float roll) {
+  Scene3dMesh level;
+  float m[16];
+  bool ok;
+
+  if (pitch == 0.0f && roll == 0.0f) return scene3dModelTank(out, team);
+  scene3dMeshInit(&level);
+  scene3dModelLeanMatrix(m, pitch, roll);
+  ok = scene3dModelTank(&level, team) &&
+       scene3dMeshAppend(out, &level, m, NULL);
+  scene3dMeshFree(&level);
   return ok;
 }
 
 bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
                        const uint8_t colour[4]) {
   switch (kind) {
-    case SCENE3D_MODEL_TANK:
-      return scene3dModelTank(out, colour);
+    case SCENE3D_MODEL_TANK: {
+      float pitch, roll;
+      scene3dModelTankLeanOfParam(param, &pitch, &roll);
+      return scene3dModelTankLeaning(out, colour, pitch, roll);
+    }
     case SCENE3D_MODEL_TANK_BOAT:
       return scene3dModelTankOnBoat(out, colour);
     case SCENE3D_MODEL_BOAT:
@@ -684,6 +905,12 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       return scene3dModelShell(out);
     case SCENE3D_MODEL_EXPLOSION:
       return scene3dModelExplosion(out, param);
+    case SCENE3D_MODEL_PUFF:
+      return scene3dModelPuff(out, colour, param);
+    case SCENE3D_MODEL_MUZZLE_FLASH:
+      return scene3dModelMuzzleFlash(out, param);
+    case SCENE3D_MODEL_SPLASH:
+      return scene3dModelSplash(out, param);
     default:
       return false;
   }

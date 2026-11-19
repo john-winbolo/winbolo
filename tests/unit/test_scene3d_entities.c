@@ -119,6 +119,8 @@ int run_scene3d_entities_heading(void) {
     return 0;
 }
 
+static int entitiesEffects(void);
+
 int run_scene3d_entities_lists(void) {
     screenTanks tanks;
     struct screenLgmObj walker, chute;
@@ -133,6 +135,11 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(om != NULL && heights != NULL);
     memset(om->tile, GRASS, sizeof(om->tile));
     om->tile[11][20] = FOREST_SINGLE;
+
+    /* The three lists first, with nothing added to them. */
+    scene3dEntitiesReset();
+    scene3dEntitiesSetEffects(false);
+    scene3dEntitiesLeanInMatrix(false);
 
     /* Nothing in, nothing out. */
     UT_ASSERT(scene3dEntitiesBuild(out, 16, NULL, NULL, NULL, NULL, NULL) == 0);
@@ -302,6 +309,181 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(out[3].pos[1] == 8.0f * SCENE3D_HEIGHT_STEP);
     UT_ASSERT(out[5].pos[1] ==
               8.0f * SCENE3D_HEIGHT_STEP + SCENE3D_SHELL_HEIGHT);
+
+    scene3dEntitiesSetEffects(true);
+    free(heights);
+    free(om);
+    return entitiesEffects();
+}
+
+/* What the builder adds to the lists: leaning, and the effects. Run as the
+ * second half of run_scene3d_entities_lists. */
+static int entitiesEffects(void) {
+    screenTanks tanks;
+    struct screenBulletsObj shell, bang;
+    screenBullets bullets;
+    Scene3dPlacement out[32];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    int count, i, x, y;
+
+    UT_ASSERT(om != NULL && heights != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    scene3dEntitiesReset();
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesLeanInMatrix(false);
+
+    /* Ground that climbs one unit a square going east. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)x;
+        }
+    }
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 30;
+    tanks.pos[0].my = 40;
+    tanks.pos[0].angle = BRADIANS_EAST;
+    tanks.pos[0].frame = TANK_SELF_4;
+    tanks.pos[0].playerNum = 2;
+
+    /* Facing up the slope the tank is nose up and level across; its param
+     * names a model built leaning, since the lean is not in the matrix. */
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, heights);
+    UT_ASSERT(count == 1);
+    UT_ASSERT(fabsf(out[0].pitch - atanf(SCENE3D_HEIGHT_STEP)) < 1e-3f);
+    UT_ASSERT(fabsf(out[0].roll) < 1e-4f);
+    UT_ASSERT(out[0].param ==
+              scene3dModelTankLeanParam(out[0].pitch, out[0].roll));
+    UT_ASSERT(out[0].param != 0);
+    UT_ASSERT(fabsf(out[0].pos[1] -
+                    scene3dGroundHeightAt(heights, 30.5f, 40.5f)) < 1e-4f);
+    {
+        float m[16], plain[16];
+        scene3dEntityModelMatrix(&out[0], m);
+        scene3dMatModel(plain, out[0].pos[0], out[0].pos[1], out[0].pos[2],
+                        out[0].heading, 1.0f);
+        UT_ASSERT(memcmp(m, plain, sizeof(m)) == 0);
+    }
+    /* Facing north, the high ground is on its right: right side up. */
+    tanks.pos[0].angle = 0;
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, heights);
+    UT_ASSERT(fabsf(out[0].pitch) < 1e-4f);
+    UT_ASSERT(fabsf(out[0].roll + atanf(SCENE3D_HEIGHT_STEP)) < 1e-3f);
+    /* With the lean in the matrix the param stays 0 and the matrix lifts
+     * the nose of a tank facing up the slope. */
+    scene3dEntitiesLeanInMatrix(true);
+    tanks.pos[0].angle = BRADIANS_EAST;
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, heights);
+    UT_ASSERT(count == 1 && out[0].param == 0 && out[0].pitch > 0.1f);
+    {
+        float m[16], nose[4];
+        scene3dEntityModelMatrix(&out[0], m);
+        scene3dMatTransform(nose, m, 0.0f, 0.0f, -1.0f, 0.0f);
+        UT_ASSERT(nose[0] > 0.9f && nose[1] > 0.1f);
+    }
+    scene3dEntitiesLeanInMatrix(false);
+    /* On flat ground and on a boat nothing leans. */
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(out[0].pitch == 0.0f && out[0].roll == 0.0f && out[0].param == 0);
+
+    /* A shell just ahead of the tank and going its way: a flash at the
+     * muzzle, after the lists, marked as an effect. */
+    scene3dEntitiesReset();
+    memset(&shell, 0, sizeof(shell));
+    shell.mx = 31;
+    shell.my = 40;
+    shell.wx = 0;
+    shell.wy = 128;
+    shell.frame = SHELL_DIR4;
+    bullets = &shell;
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(count == 3);
+    UT_ASSERT(out[1].kind == SCENE3D_MODEL_SHELL && out[1].flags == 0);
+    UT_ASSERT(out[2].kind == SCENE3D_MODEL_MUZZLE_FLASH);
+    UT_ASSERT(out[2].flags == SCENE3D_ENT_EFFECT);
+    UT_ASSERT(out[2].pos[0] > 30.9f && out[2].pos[0] < 31.1f);
+    UT_ASSERT(fabsf(out[2].pos[2] - 40.5f) < 1e-4f);
+    UT_ASSERT(fabsf(out[2].pos[1] - SCENE3D_TANK_MUZZLE_HEIGHT) < 1e-4f);
+    UT_ASSERT(fabsf(out[2].heading - out[0].heading) < 1e-6f);
+    /* A shell going the other way, or one far ahead, is somebody else's. */
+    shell.frame = SHELL_DIR12;
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, &tanks, NULL, &bullets, om, NULL) == 2);
+    shell.frame = SHELL_DIR4;
+    shell.mx = 34;
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, &tanks, NULL, &bullets, om, NULL) == 2);
+
+    /* A tank that moves leaves dust behind it, which rises and is gone in
+     * a couple of seconds. On a road it leaves none. */
+    scene3dEntitiesReset();
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL) == 1);
+    tanks.pos[0].wx = 128; /* half a square east */
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(count > 1);
+    for (i = 1; i < count; i++) {
+        UT_ASSERT(out[i].kind == SCENE3D_MODEL_PUFF);
+        UT_ASSERT(out[i].flags == SCENE3D_ENT_EFFECT);
+        UT_ASSERT(out[i].pos[0] < out[0].pos[0]);
+        UT_ASSERT(out[i].param == 0);
+    }
+    {
+        float before = out[1].pos[1];
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(count > 1 && out[1].pos[1] > before && out[1].param > 0);
+    }
+    for (i = 0; i < 20; i++) {
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL);
+    }
+    UT_ASSERT(count == 1);
+    om->tile[31][40] = ROAD_HORZ;
+    tanks.pos[0].mx = 31;
+    tanks.pos[0].wx = 0;
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL) == 1);
+
+    /* An explosion over water is a splash at the water's level. */
+    scene3dEntitiesReset();
+    om->tile[71][81] = RIVER_SOLID;
+    memset(&bang, 0, sizeof(bang));
+    bang.mx = 71;
+    bang.my = 81;
+    bang.frame = SHELL_EXPLOSION7;
+    bullets = &bang;
+    count = scene3dEntitiesBuild(out, 32, NULL, NULL, &bullets, om, NULL);
+    UT_ASSERT(count == 1 && out[0].kind == SCENE3D_MODEL_SPLASH);
+    UT_ASSERT(out[0].param == 6);
+    UT_ASSERT(fabsf(out[0].pos[1] - SCENE3D_RIVER_LEVEL) < 1e-6f);
+    /* One over land that is dying leaves smoke hanging, once. */
+    bang.mx = 90;
+    count = scene3dEntitiesBuild(out, 32, NULL, NULL, &bullets, om, NULL);
+    UT_ASSERT(count == 3 && out[0].kind == SCENE3D_MODEL_EXPLOSION);
+    UT_ASSERT(out[1].kind == SCENE3D_MODEL_PUFF &&
+              out[2].kind == SCENE3D_MODEL_PUFF);
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, NULL, NULL, &bullets, om, NULL) == 3);
+
+    /* A live pillbox with little armour left smokes; a whole one, and one
+     * that is only remembered, do not. */
+    scene3dEntitiesReset();
+    om->tile[120][130] = PILL_EVIL_0 - 2;
+    om->tile[121][130] = PILL_EVIL_15;
+    om->tile[122][130] = PILL_EVIL_0 - 2;
+    om->flags[120][130] = OVERVIEW_F_LIVE;
+    om->flags[121][130] = OVERVIEW_F_LIVE;
+    om->generation++;
+    count = scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 4);
+    for (i = 0; i < count; i++) {
+        UT_ASSERT(out[i].kind == SCENE3D_MODEL_PUFF);
+        UT_ASSERT(out[i].pos[0] > 120.0f && out[i].pos[0] < 121.2f);
+        UT_ASSERT(out[i].pos[1] > 0.25f);
+    }
+
+    /* With effects off there is none of it. */
+    scene3dEntitiesSetEffects(false);
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL) == 0);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesReset();
 
     free(heights);
     free(om);
