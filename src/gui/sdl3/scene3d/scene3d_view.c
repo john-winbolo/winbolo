@@ -891,8 +891,14 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
                VIEW_NUMBER_HEIGHT;
     char text[8];
     snprintf(text, sizeof text, "%d", (int)l->number);
+    int before = v->labelCount;
     viewAddLabel(v, world, l->isBase ? SCENE3D_LABEL_BASE : SCENE3D_LABEL_PILL,
                  white, text);
+    if (v->labelCount > before) {
+      /* From above the number would lie on the pillbox or base itself and
+       * hide whose it is: it is moved up the picture as a tank's name is. */
+      v->labels[before].y -= viewNameRaise(&v->camera);
+    }
   }
 }
 
