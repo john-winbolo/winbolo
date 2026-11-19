@@ -151,6 +151,15 @@ VertexOutput main(VertexInput input) {
        * it. */
       float up = pow(carried, 0.6667) * (canopy ? 0.72 : 0.66);
       world.y -= up * (canopy ? 0.97 : 0.78) * low;
+      if (canopy) {
+        /* The shade under a forest's crowns says how dark it is in the
+         * length of its normal, 1 for the ground's own colour to 2 for full
+         * shade: lowered, it goes back to the ground's colour, so the
+         * hollow round a tank has no dark edge. */
+        float shade = saturate(length(input.normal) - 1.0);
+        colour.rgb *= lerp(float3(1.0, 1.0, 1.0), float3(2.0, 1.8, 1.4),
+                           low * shade);
+      }
     }
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */

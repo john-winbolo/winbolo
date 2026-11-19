@@ -2946,33 +2946,66 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
   static const Rgb kShade = { 26, 58, 36 };
   static const Rgb kFloor = { 52, 104, 50 };
   static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
-  static const int kTri[6] = { 0, 1, 2, 0, 2, 3 };
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   uint32_t first = out->vertCount;
   bool rim = false;
   int count, i, t;
 
-  if (!scene3dMeshReserve(out, 4, 6)) return false;
-  for (i = 0; i < 4; i++) {
-    int cx = mx + kAt[i][0], cy = my + kAt[i][1];
-    bool high = isRoofed(om, cx - 1, cy - 1) && isRoofed(om, cx, cy - 1) &&
-                isRoofed(om, cx - 1, cy) && isRoofed(om, cx, cy);
-    float up = high ? ROOF_SHADE_HEIGHT : 0.02f;
-    Scene3dVertex *v = &out->verts[out->vertCount++];
-    v->pos[0] = (float)cx;
-    v->pos[1] = corner[i] + up;
-    v->pos[2] = (float)cy;
+  /* Four faces round a point in the middle, so that where the drawer lowers
+     it round a tank or a builder the hollow is not square. The length of a
+     corner's normal says how much of the full shade it is, 1 for none to 2
+     for all: as the drawer lowers the shade it gives it back the ground's
+     colour by that much, and the hollow has no dark edge. */
+  if (!scene3dMeshReserve(out, 5, 12)) return false;
+  {
+    float sum = 0.0f, mid[3] = { 0.0f, 0.0f, 0.0f }, part;
+    Scene3dVertex *v;
+    for (i = 0; i < 4; i++) {
+      int cx = mx + kAt[i][0], cy = my + kAt[i][1];
+      bool high = isRoofed(om, cx - 1, cy - 1) && isRoofed(om, cx, cy - 1) &&
+                  isRoofed(om, cx - 1, cy) && isRoofed(om, cx, cy);
+      float up = high ? ROOF_SHADE_HEIGHT : 0.02f;
+      v = &out->verts[out->vertCount++];
+      v->pos[0] = (float)cx;
+      v->pos[1] = corner[i] + up;
+      v->pos[2] = (float)cy;
+      v->normal[0] = 0.0f;
+      v->normal[1] = high ? 2.0f : 1.0f;
+      v->normal[2] = 0.0f;
+      v->uv[0] = SCENE3D_UV_CARRY(canopyCarry(up - 0.02f) +
+                                  SCENE3D_CARRY_NO_SHADOW);
+      v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+      shaded(v->rgba, high ? kShade : kFloor, 1.0f, tint);
+      if (high) sum += 1.0f;
+      else rim = true;
+    }
+    part = sum / 4.0f;
+    for (i = 0; i < 3; i++) {
+      mid[i] = (float)kShade[i] * part + (float)kFloor[i] * (1.0f - part);
+    }
+    v = &out->verts[out->vertCount++];
+    v->pos[0] = (float)mx + 0.5f;
+    v->pos[1] = (soft != NULL ? softHeightIn(soft, mx, my, 0.5f, 0.5f)
+                              : withinSquare(corner, 0.5f, 0.5f)) +
+                0.02f + (ROOF_SHADE_HEIGHT - 0.02f) * part;
+    v->pos[2] = (float)my + 0.5f;
     v->normal[0] = 0.0f;
-    v->normal[1] = 1.0f;
+    v->normal[1] = 1.0f + part;
     v->normal[2] = 0.0f;
-    v->uv[0] = SCENE3D_UV_CARRY(canopyCarry(up - 0.02f) +
-                                SCENE3D_CARRY_NO_SHADOW);
+    v->uv[0] = SCENE3D_UV_CARRY(
+        canopyCarry((ROOF_SHADE_HEIGHT - 0.02f) * part) +
+        SCENE3D_CARRY_NO_SHADOW);
     v->uv[1] = SCENE3D_MATERIAL_CANOPY;
-    shaded(v->rgba, high ? kShade : kFloor, 1.0f, tint);
-    if (!high) rim = true;
-  }
-  for (i = 0; i < 6; i++) {
-    out->indices[out->indexCount++] = first + (uint32_t)kTri[i];
+    {
+      Rgb mixed;
+      for (i = 0; i < 3; i++) mixed[i] = (uint8_t)(mid[i] + 0.5f);
+      shaded(v->rgba, mixed, 1.0f, tint);
+    }
+    for (i = 0; i < 4; i++) {
+      out->indices[out->indexCount++] = first + 4;
+      out->indices[out->indexCount++] = first + (uint32_t)i;
+      out->indices[out->indexCount++] = first + (uint32_t)((i + 1) & 3);
+    }
   }
 
   /* Its trees' crowns: the same trees a square at the forest's edge has, so
