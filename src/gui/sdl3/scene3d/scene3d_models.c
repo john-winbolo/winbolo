@@ -787,8 +787,9 @@ bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
 
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
-  /* From far off a tree is its crown: two rings of five faces. */
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.09f,
+  /* From far off a tree is its crown: two cones of five faces, base to
+     base. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.0f,
                              kShape[variant][0], 5, kTurn[variant], low, 0) &&
        scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
                              kShape[variant][2], kShape[variant][0], 0.0f, 5,
