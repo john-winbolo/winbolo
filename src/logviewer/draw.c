@@ -3307,6 +3307,12 @@ void lv_drawView3dOverlays(const Scene3dView *view, float rx, float ry,
             int slot = t->playerNum;
             float cx = rx + t->x, cy = ry + t->y;
             if (!t->inView || slot >= MAX_TANKS || !held[slot].alive) continue;
+            /* Far from a low camera the tank's name is left off, and so are
+               its bars, by the rule the pillbox numbers go by. */
+            if (scene3dViewSlide(view) < 0.6f &&
+                lvView3dSquarePx(view, t->mapX, t->mapY) < rw / 20.0f) {
+                continue;
+            }
             if (s_tankBars && hasStock) {
                 LvTankBarRect bar;
                 Uint8 r, g, b;
