@@ -239,6 +239,17 @@ int lv_drawEventFlashCell(int *mapX, int *mapY);
 struct SDL_Rect;
 void lv_drawEventFlashAt(float cx, float cy, float tilePx, const struct SDL_Rect *view);
 
+#if defined(LV_SCENE3D)
+/* What the 2D map draws over its picture, drawn over the 3D scene the view
+ * last drew, which lies over (rx, ry), rw x rh, in framebuffer pixels: pillbox
+ * numbers, the tanks' bars, the builders' markers, pings, the scenario's
+ * markers, the declared regions and the ring of an event. Each follows the
+ * option the 2D map draws it by. After lv_view3dFrame and before the panels. */
+struct Scene3dView;
+void lv_drawView3dOverlays(const struct Scene3dView *view, float rx, float ry,
+                           float rw, float rh);
+#endif
+
 /*********************************************************
 *NAME:          lv_drawGetSDLWindow
 *AUTHOR:        ImGui Migration

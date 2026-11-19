@@ -1936,8 +1936,17 @@ static bool lvHostDrawView3d(void) {
     density = SDL_GetWindowPixelDensity(g_lv->window);
     if (!(density > 0.0f)) density = 1.0f;
     SDL_SetRenderTarget(g_lv->renderer, NULL);
-    return lv_view3dFrame(SDL_floorf(x * density), SDL_floorf(y * density),
-                          SDL_floorf(w * density), SDL_floorf(h * density));
+    if (!lv_view3dFrame(SDL_floorf(x * density), SDL_floorf(y * density),
+                        SDL_floorf(w * density), SDL_floorf(h * density))) {
+        return FALSE;
+    }
+#if defined(LV_SCENE3D)
+    /* Photo mode is the scene alone. */
+    if (!lvHostPhotoMode() && lv_view3dRect(&x, &y, &w, &h)) {
+        lv_drawView3dOverlays(lv_view3dView(), x, y, w, h);
+    }
+#endif
+    return TRUE;
 }
 
 /* A check for machines with nobody at them, in the style of the client's
@@ -1990,6 +1999,16 @@ static void lvHostDebugShots(void) {
         lv_screenSeekToTimeMs((uint32_t)(secs * 1000.0));
         lv_screenSelectTank(who != NULL ? SDL_atoi(who) : 0);
         lv_clientMutexRelease();
+        {
+            /* WINBOLO_DEBUG_LV_BARS=1 turns on the tanks' bars and the
+             * builders' markers, which are off unless the viewer's menu
+             * turned them on. */
+            const char *bars = SDL_getenv("WINBOLO_DEBUG_LV_BARS");
+            if (bars != NULL && SDL_strcmp(bars, "1") == 0) {
+                lv_drawSetTankBars(TRUE);
+                lv_drawSetBuilderStatus(TRUE);
+            }
+        }
         lv_windowNeedRedraw();
         g_lv->wantScreenUpdate = TRUE;
         step = 0;
@@ -1998,6 +2017,24 @@ static void lvHostDebugShots(void) {
         return;
     }
     /* Long enough for the view to come up and its camera to settle. */
+    if (framesIn == 6) {
+        /* WINBOLO_DEBUG_LV_FLASH=x,y starts the ring of an event at that
+         * map square in every picture. */
+        const char *flash = SDL_getenv("WINBOLO_DEBUG_LV_FLASH");
+        int fx = 0, fy = 0;
+        if (flash != NULL && SDL_strcmp(flash, "tank") == 0) {
+            /* Three squares east of the selected tank. */
+            BYTE tx = 0, ty = 0, tpx = 0, tpy = 0, tframe = 0;
+            bool onBoat = FALSE;
+            int slot = lv_screenSelectedTank();
+            if (slot >= 0) {
+                lv_playersGetTankDetails((BYTE)slot, &tx, &ty, &tpx, &tpy, &tframe, &onBoat);
+                lv_drawEventFlashStart((int)tx + 3, (int)ty, -1);
+            }
+        } else if (flash != NULL && SDL_sscanf(flash, "%d,%d", &fx, &fy) == 2) {
+            lv_drawEventFlashStart(fx, fy, -1);
+        }
+    }
     if (steps[step].photo && framesIn == 8) lvHostSavePicture(1);
     if (steps[step].photo && framesIn == 10) lvHostSavePicture(2);
     if (++framesIn < 14) return;
