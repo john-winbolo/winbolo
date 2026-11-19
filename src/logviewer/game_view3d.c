@@ -99,6 +99,28 @@ static bool  s_haveFocus = false;
 static bool s_boxHave = false;
 static int  s_box[4];
 
+/* The reel camera: how far down the slide it sits and how far back, how fast
+ * it turns (radians a second), how long it stays with one tank, how long it
+ * waits on one that has gone, how long it stays on a place it was sent to,
+ * and how the looked-at point closes on where it is going (a rate a second
+ * and the most squares in one frame, which keeps a change a glide). */
+#define REEL_SLIDE      0.22f
+#define REEL_ZOOM       1.9f
+#define REEL_TURN_RATE  0.10f
+#define REEL_STAY_MS    15000
+#define REEL_GONE_MS    3000
+#define REEL_LOOK_MS    9000
+#define REEL_GLIDE_RATE 1.6f
+#define REEL_GLIDE_STEP 3.0f
+
+static int    s_reelSlot = -1;      /* the tank the reel camera is with */
+static int    s_reelAsked = -1;     /* the followed slot last adopted */
+static Uint64 s_reelSinceMs = 0;
+static Uint64 s_reelGoneMs = 0;
+static Uint64 s_reelLookUntilMs = 0;
+static float  s_reelLookX = 0.0f, s_reelLookY = 0.0f;
+static float  s_reelDt = 0.0f;
+
 static SDL_FRect s_rect;
 static bool      s_haveRect = false;
 
@@ -135,6 +157,11 @@ void lv_view3dShutdown(void) {
   s_haveTiles = false;
   s_on = false;
   s_haveRect = false;
+  if (s_mode == LV_VIEW3D_CAMERA_REEL) {
+    /* The next host starts with the viewer's own camera and zoom. */
+    s_mode = LV_VIEW3D_CAMERA_FOLLOW;
+    s_zoom = 1.0f;
+  }
   free(s_feed);
   s_feed = NULL;
   free(s_map);
@@ -163,8 +190,20 @@ int lv_view3dCameraMode(void) {
 }
 
 void lv_view3dSetCameraMode(int mode) {
-  s_mode = (mode == LV_VIEW3D_CAMERA_FREE) ? LV_VIEW3D_CAMERA_FREE
-                                           : LV_VIEW3D_CAMERA_FOLLOW;
+  s_mode = (mode == LV_VIEW3D_CAMERA_FREE || mode == LV_VIEW3D_CAMERA_REEL)
+               ? mode : LV_VIEW3D_CAMERA_FOLLOW;
+  if (mode == LV_VIEW3D_CAMERA_REEL) {
+    s_reelSlot = -1;
+    s_reelAsked = -1;
+    s_reelLookUntilMs = 0;
+    s_haveFocus = false;
+  }
+}
+
+void lv_view3dReelLookAt(float mapX, float mapY) {
+  s_reelLookX = mapX;
+  s_reelLookY = mapY;
+  s_reelLookUntilMs = SDL_GetTicks() + REEL_LOOK_MS;
 }
 
 int lv_view3dQuality(void) {
@@ -381,8 +420,92 @@ static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
   }
 }
 
+/* The reel camera's frame: which tank it is with and where it looks. A slot
+ * the host newly follows (a name clicked in the lobby) is gone to at once. */
+static void moveReelFocus(int followSlot) {
+  Uint64 now = SDL_GetTicks();
+  const LvSceneTank *with = NULL;
+  if (followSlot != s_reelAsked) {
+    s_reelAsked = followSlot;
+    if (followSlot >= 0) {
+      s_reelSlot = followSlot;
+      s_reelSinceMs = now;
+      s_reelLookUntilMs = 0;
+    }
+  }
+  for (int i = 0; i < s_feed->tankCount; i++) {
+    if ((int)s_feed->tanks[i].slot == s_reelSlot) {
+      with = &s_feed->tanks[i];
+    }
+  }
+  if (with != NULL) {
+    s_reelGoneMs = 0;
+  } else if (s_reelGoneMs == 0) {
+    s_reelGoneMs = now;
+  }
+  if (now >= s_reelLookUntilMs &&
+      (with != NULL ? now - s_reelSinceMs > REEL_STAY_MS
+                    : now - s_reelGoneMs > REEL_GONE_MS || s_reelSlot < 0)) {
+    /* The next tank on the map after this one, by slot. */
+    const LvSceneTank *next = NULL;
+    int nextGap = 0;
+    for (int i = 0; i < s_feed->tankCount; i++) {
+      const LvSceneTank *t = &s_feed->tanks[i];
+      int gap = ((int)t->slot - s_reelSlot + 2 * MAX_TANKS) % MAX_TANKS;
+      if (gap != 0 && (next == NULL || gap < nextGap)) {
+        next = t;
+        nextGap = gap;
+      }
+    }
+    if (next != NULL) {
+      with = next;
+      s_reelSlot = next->slot;
+      s_reelGoneMs = 0;
+    }
+    s_reelSinceMs = now;
+  }
+
+  float toX = s_focusX, toY = s_focusY;
+  if (now < s_reelLookUntilMs) {
+    toX = s_reelLookX;
+    toY = s_reelLookY;
+  } else if (with != NULL) {
+    tankCentre(with, &toX, &toY);
+  } else if (!s_haveFocus) {
+    if (s_feed->haveLand) {
+      toX = (float)(s_feed->landX0 + s_feed->landX1 + 1) * 0.5f;
+      toY = (float)(s_feed->landY0 + s_feed->landY1 + 1) * 0.5f;
+    } else {
+      toX = toY = (float)MAP_ARRAY_SIZE * 0.5f;
+    }
+  }
+  if (!s_haveFocus) {
+    s_focusX = toX;
+    s_focusY = toY;
+    s_focusHeading = 0.6f;
+    s_haveFocus = true;
+  } else {
+    float dx = toX - s_focusX, dy = toY - s_focusY;
+    float a = 1.0f - expf(-REEL_GLIDE_RATE * s_reelDt);
+    dx *= a;
+    dy *= a;
+    float len = sqrtf(dx * dx + dy * dy);
+    if (len > REEL_GLIDE_STEP) {
+      dx *= REEL_GLIDE_STEP / len;
+      dy *= REEL_GLIDE_STEP / len;
+    }
+    s_focusX += dx;
+    s_focusY += dy;
+  }
+  s_focusHeading = fmodf(s_focusHeading + REEL_TURN_RATE * s_reelDt, 6.2831853f);
+}
+
 /* Where the camera looks this frame. */
 static void moveFocus(int followSlot) {
+  if (s_mode == LV_VIEW3D_CAMERA_REEL) {
+    moveReelFocus(followSlot);
+    return;
+  }
   if (s_mode == LV_VIEW3D_CAMERA_FOLLOW) {
     for (int i = 0; i < s_feed->tankCount; i++) {
       const LvSceneTank *t = &s_feed->tanks[i];
@@ -479,10 +602,15 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   s_feedWhole = false;
   feedToMap();
   feedToLists(&lgms, &bullets);
+  s_reelDt = dt;
   moveFocus(followSlot);
 
-  scene3dViewSetSlide(s_view, s_slide);
-  scene3dViewSetZoom(s_view, s_zoom);
+  bool reel = s_mode == LV_VIEW3D_CAMERA_REEL;
+  if (reel) {
+    followSlot = -1;
+  }
+  scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_slide);
+  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_zoom : s_zoom);
   scene3dViewSetQuality(s_view, s_quality);
   scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_focusHeading);
   /* The ring goes round the tank the viewer has picked. */
@@ -518,6 +646,27 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   s_rect = dest;
   s_haveRect = true;
   return true;
+}
+
+SDL_Texture *lv_view3dReelFrame(int width, int height) {
+  if (!s_on || width < 1 || height < 1) {
+    return NULL;
+  }
+  Uint64 now = SDL_GetTicksNS();
+  float dt = (s_lastNs == 0) ? 0.0f : (float)(now - s_lastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  s_lastNs = now;
+
+  SDL_Texture *tex = renderScene(width, height, dt);
+  if (tex == NULL) {
+    return NULL;
+  }
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+  s_rect.x = s_rect.y = 0.0f;
+  s_rect.w = (float)width;
+  s_rect.h = (float)height;
+  s_haveRect = true;
+  return tex;
 }
 
 bool lv_view3dSavePng(const char *path, int scale, int *outW, int *outH) {

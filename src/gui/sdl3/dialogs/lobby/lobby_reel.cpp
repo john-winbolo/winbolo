@@ -65,6 +65,8 @@ extern "C" {
 #include "../../macos_pinch.h"   /* macOSPinchZoomConsume — trackpad pinch over the reel */
 #include "../../../lang.h"       /* langGetText / langGetTextFmt / MessageArgs / STR_DLGLOBBY_REEL_* / STR_LV_* */
 #include "../../../gamefront.h"  /* gameFrontHasLocalServer — only a round this process recorded plays from file */
+#include "../../../../logviewer/game_view3d.h"  /* lv_view3dReelFrame — the reel as a 3D scene */
+#include "../../scene3d/scene3d_view.h"         /* scene3dViewLabels — the names over that scene */
 #include "../../../../logviewer/lv_controls_layout.h"  /* LvFineDrag / lvFineDragStep — Shift and a drag of the seek bar; lvPlayToggle */
 #include "../../../../common/wb_log.h"  /* WB_LOG_INFO / WB_LOG_CAT_GUI — the transfer trace */
 #include "../../../../server/server_dedicated_log.h"  /* serverDedicatedLogLastRoundFile — the last completed round's .wbv */
@@ -654,6 +656,61 @@ static void lobbyReelDrawTankLabels(ImVec2 imgMin, ImVec2 imgSize,
                      IM_COL32(0, 0, 0, 255));
         dl->AddImage((ImTextureID)tex, ImVec2(x, y), ImVec2(x + w, y + h),
                      ImVec2(0, 0), ImVec2(1, 1), IM_COL32(200, 200, 200, 255));
+    }
+    dl->PopClipRect();
+}
+
+/* The reel as a 3D scene, when the player has the 3D view on and the renderer
+ * can draw it: the picture at the rect's size in the rect's place, or NULL
+ * to have the 2D reel drawn. The live spectator feed stays 2D. */
+static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
+    if (!wanted || !gameFrontView3d || !lv_view3dAvailable()) {
+        if (lv_view3dIsOn() && lv_view3dCameraMode() == LV_VIEW3D_CAMERA_REEL) {
+            lv_view3dSetOn(false);
+        }
+        return NULL;
+    }
+    if (!lv_view3dIsOn() || lv_view3dCameraMode() != LV_VIEW3D_CAMERA_REEL) {
+        lv_view3dSetOn(true);
+        lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_REEL);
+        lv_view3dSetZoom(1.0f);
+    }
+    lv_view3dSetQuality(gameFrontView3dQuality);
+    float fb = ImGui::GetIO().DisplayFramebufferScale.x;
+    if (fb <= 0.0f) fb = 1.0f;
+    return lv_view3dReelFrame((int)(rect.x * fb), (int)(rect.y * fb));
+}
+
+/* The names over the 3D reel, laid out by the view, with a thin line back to
+ * its tank from one the layout moved. */
+static void lobbyReelDrawScene3dLabels(ImVec2 imgMin, ImVec2 imgSize) {
+    Scene3dView *view = lv_view3dView();
+    if (view == NULL) return;
+    float fb = ImGui::GetIO().DisplayFramebufferScale.x;
+    if (fb <= 0.0f) fb = 1.0f;
+    const ImVec2 sample = ImGui::CalcTextSize("Mn0e");
+    scene3dViewSetLabelMetrics(view, sample.x * 0.25f * fb, sample.y * fb);
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->PushClipRect(imgMin, ImVec2(imgMin.x + imgSize.x, imgMin.y + imgSize.y), true);
+    int count = scene3dViewLabelCount(view);
+    const Scene3dViewLabel *labels = scene3dViewLabels(view);
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        if (l->kind != SCENE3D_LABEL_TANK || !l->moved) continue;
+        ImVec2 a(imgMin.x + l->lineX0 / fb, imgMin.y + l->lineY0 / fb);
+        ImVec2 b(imgMin.x + l->lineX1 / fb, imgMin.y + l->lineY1 / fb);
+        dl->AddLine(a, b, IM_COL32(0, 0, 0, 150), 2.5f);
+        dl->AddLine(a, b, IM_COL32(230, 230, 230, 200), 1.0f);
+    }
+    for (int i = 0; i < count; i++) {
+        const Scene3dViewLabel *l = &labels[i];
+        if (l->kind != SCENE3D_LABEL_TANK) continue;
+        ImVec2 size = ImGui::CalcTextSize(l->text);
+        ImVec2 pos(floorf(imgMin.x + l->x / fb - size.x * 0.5f),
+                   floorf(imgMin.y + l->y / fb - size.y * 0.5f));
+        dl->AddText(ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 255), l->text);
+        dl->AddText(pos, IM_COL32(230, 230, 230, 255), l->text);
     }
     dl->PopClipRect();
 }
@@ -1312,8 +1369,15 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     ImVec2 imgMin = ImGui::GetCursorScreenPos();
     float  blockTopY = ImGui::GetCursorPosY();
     ImVec2 imgSize = rect;
-    if (lvEmbedFrameTexture(&tex, &texW, &texH, &srcX, &srcY, &srcW, &srcH) &&
-        tex && texW > 0 && texH > 0) {
+    /* The 2D reel is kept up to date either way: its picture is what a GIF
+     * is made from. */
+    bool have2d = lvEmbedFrameTexture(&tex, &texW, &texH, &srcX, &srcY, &srcW, &srcH) &&
+                  tex && texW > 0 && texH > 0;
+    SDL_Texture *scene3d = have2d ? lobbyReelScene3d(rect, transport) : NULL;
+    if (scene3d != NULL) {
+        ImGui::Image((ImTextureID)scene3d, rect);
+        lobbyReelDrawScene3dLabels(imgMin, rect);
+    } else if (have2d) {
         /* The tile grid is fitted to the rect by rounding to whole tiles, so
          * the slice it reports rarely lands on the rect exactly. Trim the
          * visible slice down to whole source pixels and take the drawn size
@@ -1375,7 +1439,16 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
          * window from scrolling under the reel as it zooms. */
         ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, ImGui::GetItemID());
     }
-    lobbyReelZoomInput(reelHovered, imgMin);
+    if (scene3d != NULL) {
+        /* The wheel moves the eye nearer or further; the camera finds its
+         * own way round the map. */
+        float wheel = ImGui::GetIO().MouseWheel;
+        if (reelHovered && wheel != 0.0f) {
+            lv_view3dSetZoom(lv_view3dZoom() * (wheel > 0.0f ? 0.88f : 1.0f / 0.88f));
+        }
+    } else {
+        lobbyReelZoomInput(reelHovered, imgMin);
+    }
     const bool reelPanActivated = ImGui::IsItemActivated();
     const bool reelPanActive =
         ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
@@ -1389,7 +1462,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     /* The crop frame is a GIF control, so it is drawn whenever they are:
      * a GIF always takes the part of the view in the frame. It is fitted to
      * the slice the blit above used, as the capture fits it. */
-    if (lobbyReelGifToolsShown()) {
+    if (scene3d == NULL && lobbyReelGifToolsShown()) {
         static ClipGifCropDrag s_cropDrag = { 0, false };
         cropTookMouse = clipGifCropFrame(
             "##ReelCropGrab", ImGui::GetWindowDrawList(), imgMin, imgSize,
@@ -1398,7 +1471,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     }
 #endif
 
-    if (!cropTookMouse) {
+    if (!cropTookMouse && scene3d == NULL) {
         if (reelPanActivated) {
             lvEmbedPanBegin();
         }

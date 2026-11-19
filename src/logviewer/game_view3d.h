@@ -52,6 +52,9 @@ struct Scene3dView;
 
 #define LV_VIEW3D_CAMERA_FOLLOW 0
 #define LV_VIEW3D_CAMERA_FREE   1
+/* The camera of a reel nobody steers: low, turning slowly round a tank, and
+ * going to another after a while or when that one dies. */
+#define LV_VIEW3D_CAMERA_REEL   2
 
 #if defined(LV_SCENE3D)
 
@@ -75,6 +78,16 @@ void lv_view3dReset(void);
  * replayed world. false when nothing was drawn, and the caller draws the 2D
  * map instead. */
 bool lv_view3dFrame(float x, float y, float w, float h);
+
+/* For a host that lays the scene out itself, as the lobby's reel does: draws
+ * the scene of the present moment at width x height pixels and returns the
+ * picture, which stays good until the next frame is drawn. NULL when nothing
+ * was drawn. */
+struct SDL_Texture *lv_view3dReelFrame(int width, int height);
+/* Takes the reel camera to a point of the map, in squares, and keeps it
+ * there for a few seconds before it goes back to the tanks: a highlight's
+ * place. */
+void lv_view3dReelLookAt(float mapX, float mapY);
 
 /* The rectangle the last frame was drawn over, in pixels. false before the
  * first. */
@@ -146,6 +159,13 @@ static inline void lv_view3dReset(void) {}
 static inline bool lv_view3dFrame(float x, float y, float w, float h) {
   (void)x; (void)y; (void)w; (void)h;
   return false;
+}
+static inline struct SDL_Texture *lv_view3dReelFrame(int width, int height) {
+  (void)width; (void)height;
+  return 0;
+}
+static inline void lv_view3dReelLookAt(float mapX, float mapY) {
+  (void)mapX; (void)mapY;
 }
 static inline bool lv_view3dRect(float *x, float *y, float *w, float *h) {
   (void)x; (void)y; (void)w; (void)h;

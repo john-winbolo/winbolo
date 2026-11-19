@@ -2928,6 +2928,8 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
     int debugAutoStartFrames = 0;
     int debugScriptFrame = 0;
+    static int debugLobbyVisit = 0;
+    debugLobbyVisit++;
     while (running) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         /* WINBOLO_DEBUG_LOBBY works the lobby with nobody at it. It is a
@@ -2941,7 +2943,10 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
              wheel=n          the wheel turned n steps
              start            starts the game, as WINBOLO_DEBUG_AUTOSTART
                               does on its own when this is not set
-           A click is the button down on its frame and up on the next. */
+           A click is the button down on its frame and up on the next.
+           "frame@n:step" is done only in the n-th lobby of the run, counted
+           from 1, so a script can start a game from the first lobby and take
+           its pictures in the one the round comes back to. */
         const char *debugScript = SDL_getenv("WINBOLO_DEBUG_LOBBY");
         const char *debugShotPath = nullptr;
         size_t debugShotLen = 0;
@@ -2956,6 +2961,11 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                 size_t len = end != nullptr ? (size_t)(end - p) : SDL_strlen(p);
                 int frame = SDL_atoi(p);
                 const char *op = SDL_strchr(p, ':');
+                const char *visit = SDL_strchr(p, '@');
+                if (visit != nullptr && op != nullptr && visit < op &&
+                    SDL_atoi(visit + 1) != debugLobbyVisit) {
+                    op = nullptr;
+                }
                 float x = 0.0f, y = 0.0f;
                 if (op != nullptr && op < p + len) {
                     op++;

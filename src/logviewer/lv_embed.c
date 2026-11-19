@@ -905,6 +905,8 @@ bool lvEmbedFocusPlayerByName(const char *name) {
 /* A clip names a place as well as a moment, so the view follows it there. */
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY) {
     lvEmbedSeekWindowMs(roundRelMs, true, mapX, mapY);
+    /* And the 3D reel's camera, which has its own. */
+    lv_view3dReelLookAt((float)mapX + 0.5f, (float)mapY + 0.5f);
 }
 
 /* A timestamp names only a moment — the view stays where the player left it. */
