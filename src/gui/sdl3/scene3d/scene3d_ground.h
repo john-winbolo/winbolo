@@ -86,7 +86,7 @@ extern "C" {
                                              water with the river */
 #define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
                                              surface, away from any land */
-#define SCENE3D_SEA_DEPTH        0.32f
+#define SCENE3D_SEA_DEPTH        0.27f
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
@@ -98,7 +98,8 @@ extern "C" {
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
-  SCENE3D_GROUND_UNSEEN = 0, /* no geometry */
+  SCENE3D_GROUND_UNSEEN = 0, /* a plain dark face in a chunk that has other
+                                ground, and nothing in one that has none */
   SCENE3D_GROUND_GRASS,      /* flat quad; also any index not listed below */
   SCENE3D_GROUND_SWAMP,      /* flat quad */
   SCENE3D_GROUND_ROAD,       /* flat quad */
@@ -222,7 +223,9 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
 /* The height of the painted ground under world point (x, z), as it is drawn.
  * Shores and the squares that stay square depend on what each square is,
  * which is taken from the map scene3dGroundSync last compared, or is all
- * grass before any sync. In a water square it is the height the water's
+ * grass before any sync. After a chunk has been built from a tile sheet it
+ * is that ground instead, flat between each square's four corners
+ * (scene3dGroundCornerHeights), until a chunk is next built painted. In a water square it is the height the water's
  * level is measured from, not the bed. Zero for a point off the map, and for
  * NULL heights before any sync. */
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);

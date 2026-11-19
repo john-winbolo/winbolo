@@ -210,7 +210,7 @@ static const Rgb kGrass = { 104, 152, 70 };
 static const Rgb kSwamp = { 92, 104, 58 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
-static const Rgb kCraterFloor = { 104, 84, 62 };
+static const Rgb kCraterFloor = { 70, 56, 44 };
 static const Rgb kCraterLip = { 172, 148, 108 };
 static const Rgb kRubbleGround = { 132, 118, 100 };
 static const Rgb kSand = { 184, 170, 122 };
@@ -219,8 +219,8 @@ static const Rgb kAsphalt = { 82, 84, 90 };
 static const Rgb kRoadLine = { 214, 208, 182 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
-static const Rgb kSea = { 40, 100, 162 };
-static const Rgb kSeaBed = { 62, 88, 108 };
+static const Rgb kSea = { 50, 120, 178 };
+static const Rgb kSeaBed = { 70, 100, 118 };
 static const Rgb kBrick = { 172, 112, 82 };
 static const Rgb kBrickBase = { 112, 78, 62 };
 static const Rgb kRoof = { 192, 156, 116 };
@@ -1609,6 +1609,11 @@ static int softPiece(float f, float *through) {
   return c;
 }
 
+/* Whether the chunk built last was drawn from a tile sheet: the ground then
+ * has square corners, and its height is read the same way. One for the
+ * process, as the tables above are. */
+static bool gTileSurface = false;
+
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   return scene3dGroundHeightAtIn(NULL, heights, x, z);
 }
@@ -1634,6 +1639,13 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   mx = (int)floorf(x);
   my = (int)floorf(z);
   if (!inMap(mx, my)) return 0.0f;
+  if (gTileSurface) {
+    /* Ground drawn from a tile sheet: each square a face between its four
+       corners, as buildSquare makes it. */
+    float corner[4];
+    scene3dGroundCornerHeights(heights, mx, my, corner);
+    return withinSquare(corner, x - (float)mx, z - (float)my);
+  }
   softNode(&ctx, mx, my, &own);
   if (own.water) {
     softEval(&ctx, x, z, &s);
@@ -1838,7 +1850,7 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
       }
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
-      float t = (v->s.water - v->s.y) / 0.30f;
+      float t = (v->s.water - v->s.y) / 0.26f;
       if (t > 1.0f) t = 1.0f;
       for (k = 0; k < 3; k++) {
         float deep = (float)kBankLow[k] +
@@ -2534,14 +2546,16 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     for (j = 0; j <= SOFT_CELLS; j++) {
       softVert(ctx, mx, my, i, j, &v[i][j]);
       if (paint->crater && i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) {
-        /* The corners of the inner ring are the lip, a little above the
-           ground; between them the sides fall to the middle, the deepest. */
+        /* The corners of the inner ring are the lip, level with the ground;
+           between them the sides fall to the middle, the deepest. Nothing
+           stands above the ground: from a low camera a raised lip made the
+           whole thing a mound. */
         uint32_t h = hashSquare(mx, my, 103u + (uint32_t)(i * 7 + j));
         bool across = i == SOFT_CELLS / 2, down = j == SOFT_CELLS / 2;
-        float own = 0.02f * hashUnit(h);
-        v[i][j].pos[1] += across && down    ? -0.09f - own
-                          : across || down ? -0.04f - own
-                                           : 0.025f + own;
+        float own = 0.03f * hashUnit(h);
+        v[i][j].pos[1] += across && down    ? -0.20f - own
+                          : across || down ? -0.11f - own
+                                           : -0.01f - own;
       }
     }
   }
@@ -3436,6 +3450,41 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
+/* The squares of a chunk nothing has been seen of, in a chunk that has some
+ * ground: a plain dark surface, so that a remembered wall at the edge of
+ * what is known stands beside something and not over the sea behind the
+ * map. On level ground each run of them along a row is one face. */
+static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
+                      const uint8_t *heights, int chunkX, int chunkY) {
+  static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
+  int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
+  int x, y;
+
+  for (y = y0; y < y0 + SCENE3D_CHUNK_SQUARES; y++) {
+    for (x = x0; x < x0 + SCENE3D_CHUNK_SQUARES; x++) {
+      float corner[4], p[4][3];
+      int end = x + 1, i;
+
+      if (om->tile[x][y] != OVERVIEW_UNSEEN) continue;
+      scene3dGroundCornerHeights(heights, x, y, corner);
+      if (heights == NULL) {
+        while (end < x0 + SCENE3D_CHUNK_SQUARES &&
+               om->tile[end][y] == OVERVIEW_UNSEEN) {
+          end++;
+        }
+      }
+      for (i = 0; i < 4; i++) cornerPoint(p[i], x, y, i, corner[i]);
+      p[SE][0] = p[NE][0] = (float)end;
+      if (!addQuadCol(out, (const float (*)[3])p, kUnseen,
+                      SCENE3D_MATERIAL_PLAIN, true)) {
+        return false;
+      }
+      x = end - 1;
+    }
+  }
+  return true;
+}
+
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY) {
@@ -3464,6 +3513,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   }
   memset(&scratch, 0, sizeof(scratch));
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
+  gTileSurface = atlas != NULL;
   if (atlas == NULL) {
     /* Every square the painted surface reads, read once. Without the
        memory for it each is read as it is wanted. */
@@ -3518,6 +3568,9 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                      chunkY * SCENE3D_CHUNK_SQUARES);
   }
   free(even);
+  if (ok && out->indexCount > 0) {
+    ok = addUnseen(out, om, heights, chunkX, chunkY);
+  }
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
