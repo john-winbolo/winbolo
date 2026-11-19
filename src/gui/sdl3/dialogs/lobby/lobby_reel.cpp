@@ -1373,7 +1373,16 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * is made from. */
     bool have2d = lvEmbedFrameTexture(&tex, &texW, &texH, &srcX, &srcY, &srcW, &srcH) &&
                   tex && texW > 0 && texH > 0;
-    SDL_Texture *scene3d = have2d ? lobbyReelScene3d(rect, transport) : NULL;
+    /* A GIF is made from the 2D picture, and its crop frame is fitted to that
+     * picture. While the GIF controls are up the reel shows the 2D picture,
+     * with a line that says why, so what is recorded is what is shown. */
+    bool gifTakes2d = false;
+#if BOLO_RECAP_CLIP_GIF
+    gifTakes2d = transport && gameFrontView3d && lv_view3dAvailable() &&
+                 lobbyReelGifToolsShown();
+#endif
+    SDL_Texture *scene3d =
+        have2d ? lobbyReelScene3d(rect, transport && !gifTakes2d) : NULL;
     if (scene3d != NULL) {
         ImGui::Image((ImTextureID)scene3d, rect);
         lobbyReelDrawScene3dLabels(imgMin, rect);
@@ -1411,6 +1420,16 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
         ImGui::Image((ImTextureID)tex, imgSize, uv0, uv1);
         imguiPopNearestSampling();
         lobbyReelDrawTankLabels(imgMin, imgSize, srcX, srcY, zoom);
+        if (gifTakes2d) {
+            const char *note = "A GIF is made from the 2D view";
+            ImVec2 size = ImGui::CalcTextSize(note);
+            ImVec2 pos(imgMin.x + 6.0f, imgMin.y + 5.0f);
+            ImDrawList *dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(ImVec2(pos.x - 4.0f, pos.y - 2.0f),
+                              ImVec2(pos.x + size.x + 4.0f, pos.y + size.y + 2.0f),
+                              IM_COL32(0, 0, 0, 170), 3.0f);
+            dl->AddText(pos, IM_COL32(255, 255, 255, 255), note);
+        }
 #if BOLO_RECAP_CLIP_GIF
         /* Publish the exact slice this blit used. The crop frame is normalized
          * against it, so an export maps the frame back through the same
