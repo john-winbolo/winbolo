@@ -12664,7 +12664,22 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
             }
         }
     }
+    static Uint64 stepStart = 0;
+    if (framesIn == 3) stepStart = SDL_GetTicksNS();
     if (now < nextAt || framesIn < 12) return;
+    /* How long a frame took in this view, for comparing the views' cost. */
+    {
+        double perFrame = (double)(SDL_GetTicksNS() - stepStart) / 1.0e6 /
+                          (double)(framesIn - 3);
+        float sceneMs = 0.0f;
+        int chunks = 0, models = 0;
+        scene3dViewStats(sdl3DrawScene3dView(), &sceneMs, &chunks, &models);
+        fprintf(stderr,
+                "debug shots: %s %.1f ms a frame over %d frames; the 3D scene "
+                "took %.1f ms of the last one (%d chunks, %d models)\n",
+                steps[step].name, perFrame, framesIn - 3, (double)sceneMs,
+                chunks, models);
+    }
     char path[FILENAME_MAX];
     SDL_snprintf(path, sizeof(path), "%s-%s.bmp", prefix, steps[step].name);
     sdl3DrawDebugDumpTo(path);
