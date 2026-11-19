@@ -41,7 +41,19 @@
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
  *                [--compose]
+ *    Scene3dShot --scene sample|models [--slide 0..1] ...
+ *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
+ *
+ *  --scene sample draws a hand-made piece of map with one of
+ *  everything on it, and --map a map file, both built by the
+ *  3D view's own ground and model builders, textured from
+ *  the tile sheet and seen through its camera rig: --slide 0
+ *  is the chase camera and 1 is straight down. --heading
+ *  turns the tank the camera follows (0..255, 0 is north).
+ *  --scene models stands every model in rows on a floor.
+ *  --eye and --target replace the rig's camera when given.
+ *  --time sets the frame's clock, in seconds.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -62,7 +74,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "global.h"
+#include "tilenum.h"
+#include "overview_types.h"
+#include "screenbullet.h"
+#include "screencalc.h"
+#include "screenlgm.h"
+#include "screentank.h"
+
+#include "sprite_positions.h"
+#include "../gui/tiles.h"
+#include "../gui/sdl3/scene3d/scene3d_camera.h"
+#include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
+#include "../gui/sdl3/scene3d/scene3d_ground.h"
+#include "../gui/sdl3/scene3d/scene3d_mesh.h"
+#include "../gui/sdl3/scene3d/scene3d_models.h"
 #include "../third_party/stb/stb_image_write.h"
 
 #define BOARD_SIZE 8
@@ -326,7 +353,508 @@ static uint8_t *loadBmpRgba(const char *path, int *w, int *h) {
   return out;
 }
 
+/* ---- a piece of map, as terrain ---- */
+
+/* How far from the focus square the ground is built, and how far it is live:
+ * the same 29x29 block the server feeds a client. */
+#define MAP_BUILD_HALF 56
+#define MAP_MODELS_MAX 96
+
+/* Terrain the way a map file holds it, before any square is given a tile. */
+typedef struct ShotMap {
+  uint8_t terrain[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* [x][y], mines taken off */
+  uint8_t mine[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  uint8_t item[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];    /* a pill or base tile, or
+                                                      0 for neither */
+  int     focusX, focusY; /* the square the camera's tank stands on */
+} ShotMap;
+
+static bool shotIsBaseTile(uint8_t tile) {
+  return tile == BASE_GOOD || tile == BASE_NEUTRAL || tile == BASE_EVIL;
+}
+
+/* A square's terrain as its neighbours read it: off the map is deep sea and a
+ * base counts as road, as in the game. */
+static uint8_t shotTerrainAt(const ShotMap *m, int x, int y) {
+  if (x < 0 || x >= MAP_ARRAY_SIZE || y < 0 || y >= MAP_ARRAY_SIZE) {
+    return DEEP_SEA;
+  }
+  if (shotIsBaseTile(m->item[x][y])) {
+    return ROAD;
+  }
+  return m->terrain[x][y];
+}
+
+/* The tile the game would draw on a square: the terrain and its eight
+ * neighbours through the same calculators the game uses. */
+static uint8_t shotTileAt(const ShotMap *m, int x, int y) {
+  if (m->item[x][y] != 0) {
+    return m->item[x][y];
+  }
+  uint8_t al = shotTerrainAt(m, x - 1, y - 1), a = shotTerrainAt(m, x, y - 1);
+  uint8_t ar = shotTerrainAt(m, x + 1, y - 1), l = shotTerrainAt(m, x - 1, y);
+  uint8_t r = shotTerrainAt(m, x + 1, y), bl = shotTerrainAt(m, x - 1, y + 1);
+  uint8_t b = shotTerrainAt(m, x, y + 1), br = shotTerrainAt(m, x + 1, y + 1);
+  switch (m->terrain[x][y]) {
+    case ROAD:     return screenCalcRoad(al, a, ar, l, r, bl, b, br);
+    case BUILDING: return screenCalcBuilding(al, a, ar, l, r, bl, b, br);
+    case FOREST:   return screenCalcForest(al, a, ar, l, r, bl, b, br);
+    case RIVER:    return screenCalcRiver(al, a, ar, l, r, bl, b, br);
+    case DEEP_SEA: return screenCalcDeepSea(al, a, ar, l, r, bl, b, br);
+    case BOAT:     return screenCalcBoat(al, a, ar, l, r, bl, b, br);
+    case CRATER:   return screenCalcCrater(al, a, ar, l, r, bl, b, br);
+    default:       return m->terrain[x][y];
+  }
+}
+
+static void shotFill(ShotMap *m, int x0, int y0, int x1, int y1,
+                     uint8_t terrain) {
+  for (int x = x0; x <= x1; x++) {
+    for (int y = y0; y <= y1; y++) {
+      m->terrain[x][y] = terrain;
+    }
+  }
+}
+
+/* Where the sample map's tank stands. */
+#define SAMPLE_TANK_MX 40
+#define SAMPLE_TANK_MY 40
+
+/* An island about 60 squares across with one of everything on it, arranged
+ * round the tank at (40, 40) so that the chase camera, looking north, and the
+ * top-down camera both have most of it in view. */
+static void shotSampleMap(ShotMap *m) {
+  memset(m, 0, sizeof *m);
+  memset(m->terrain, DEEP_SEA, sizeof m->terrain);
+  m->focusX = SAMPLE_TANK_MX;
+  m->focusY = SAMPLE_TANK_MY;
+
+  shotFill(m, 6, 6, 62, 62, GRASS);
+  /* A river down the east side with a bend, a pond, and a lake of deep sea
+   * with river round it. */
+  shotFill(m, 47, 6, 48, 34, RIVER);
+  shotFill(m, 49, 33, 51, 34, RIVER);
+  shotFill(m, 50, 35, 51, 62, RIVER);
+  shotFill(m, 30, 27, 32, 28, RIVER);
+  shotFill(m, 53, 20, 60, 28, RIVER);
+  shotFill(m, 55, 22, 58, 26, DEEP_SEA);
+  /* Roads: one east to west across the river, one north from it, one round
+   * the buildings. */
+  shotFill(m, 14, 42, 62, 42, ROAD);
+  shotFill(m, 40, 24, 40, 42, ROAD);
+  shotFill(m, 40, 30, 47, 30, ROAD);
+  shotFill(m, 46, 30, 49, 30, ROAD);
+  shotFill(m, 24, 42, 24, 56, ROAD);
+  /* A fort north west of the tank: a walled yard with a gap, damaged on its
+   * east side. */
+  shotFill(m, 31, 31, 37, 31, BUILDING);
+  shotFill(m, 31, 32, 31, 37, BUILDING);
+  shotFill(m, 31, 37, 35, 37, BUILDING);
+  shotFill(m, 37, 32, 37, 33, BUILDING);
+  m->terrain[37][34] = HALFBUILDING;
+  m->terrain[37][35] = HALFBUILDING;
+  m->terrain[37][36] = RUBBLE;
+  m->terrain[36][37] = RUBBLE;
+  m->terrain[37][37] = HALFBUILDING;
+  shotFill(m, 33, 33, 34, 34, BUILDING);
+  /* Walls on their own: a single block, a row, an L. */
+  m->terrain[43][35] = BUILDING;
+  shotFill(m, 42, 26, 45, 26, BUILDING);
+  shotFill(m, 43, 37, 43, 38, BUILDING);
+  m->terrain[44][38] = BUILDING;
+  m->terrain[36][41] = HALFBUILDING;
+  m->terrain[34][40] = RUBBLE;
+  /* Forest: a big block south west, a strip north, scattered single trees. */
+  shotFill(m, 26, 44, 34, 51, FOREST);
+  shotFill(m, 28, 52, 32, 54, FOREST);
+  shotFill(m, 33, 22, 38, 25, FOREST);
+  m->terrain[38][39] = FOREST;
+  m->terrain[42][44] = FOREST;
+  m->terrain[44][33] = FOREST;
+  m->terrain[45][34] = FOREST;
+  /* The road runs through the big forest's edge. */
+  shotFill(m, 36, 46, 38, 48, SWAMP);
+  shotFill(m, 41, 36, 42, 36, CRATER);
+  m->terrain[42][39] = CRATER;
+  m->terrain[39][34] = CRATER;
+  /* Boats moored on the river and one in the lake. */
+  m->terrain[47][36] = RIVER;
+  m->terrain[48][36] = RIVER;
+  m->terrain[47][28] = BOAT;
+  m->terrain[50][46] = BOAT;
+  m->terrain[54][24] = BOAT;
+
+  m->item[37][45] = PILL_EVIL_15;
+  m->item[39][45] = PILL_EVIL_14 + 6; /* armour 8 */
+  m->item[41][45] = PILL_EVIL_14 + 11; /* armour 3 */
+  m->item[43][45] = PILL_EVIL_0;
+  m->item[45][45] = PILL_GOOD_15;
+  m->item[45][40] = PILL_GOOD_15 + 8; /* armour 7 */
+  m->item[39][28] = PILL_EVIL_15;
+  m->item[36][39] = BASE_GOOD;
+  m->item[44][41] = BASE_NEUTRAL;
+  m->item[53][38] = BASE_EVIL;
+  m->item[34][35] = BASE_EVIL;
+
+  m->mine[41][41] = 1;
+  m->mine[38][43] = 1;
+  m->mine[40][37] = 1;
+}
+
+/* Reads a map file's terrain, pillboxes and bases. The squares are left
+ * where the file puts them (the game moves a map to the middle on loading).
+ * Pillboxes are drawn hostile and bases neutral. */
+static bool shotLoadMap(ShotMap *m, const char *path) {
+  size_t size = 0;
+  uint8_t *bytes = SDL_LoadFile(path, &size);
+  if (bytes == NULL) {
+    return false;
+  }
+  bool ok = false;
+  memset(m, 0, sizeof *m);
+  memset(m->terrain, DEEP_SEA, sizeof m->terrain);
+  if (size < 12 || memcmp(bytes, "BMAPBOLO", 8) != 0 || bytes[8] != 1) {
+    goto out;
+  }
+  size_t pills = bytes[9], bases = bytes[10], starts = bytes[11];
+  size_t at = 12;
+  if (at + pills * 5 + bases * 6 + starts * 3 > size) {
+    goto out;
+  }
+  const uint8_t *pill = bytes + at;
+  const uint8_t *base = pill + pills * 5;
+  at += pills * 5 + bases * 6 + starts * 3;
+
+  /* Runs: length, row, first column, column after the last, then nibbles. A
+   * nibble under 8 starts that many + 1 squares each with its own terrain
+   * nibble; 8 and over repeats the next nibble that many - 6 times. */
+  for (;;) {
+    if (at + 4 > size) goto out;
+    uint8_t len = bytes[at], y = bytes[at + 1], x = bytes[at + 2];
+    uint8_t endX = bytes[at + 3];
+    if (len == 4 && y == 0xFF && x == 0xFF && endX == 0xFF) break;
+    if (len < 4 || at + len > size) goto out;
+    size_t nibbles = (size_t)(len - 4) * 2, n = 0;
+    const uint8_t *data = bytes + at + 4;
+#define NIBBLE(i) (((i) & 1) ? (data[(i) / 2] & 0x0F) : (data[(i) / 2] >> 4))
+    int col = x;
+    while (n < nibbles && col < endX) {
+      int count = NIBBLE(n);
+      n++;
+      if (count < 8) {
+        for (count++; count > 0 && n < nibbles && col < MAP_ARRAY_SIZE;
+             count--, n++, col++) {
+          m->terrain[col][y] = (uint8_t)NIBBLE(n);
+        }
+      } else if (n < nibbles) {
+        uint8_t value = (uint8_t)NIBBLE(n);
+        n++;
+        for (count -= 6; count > 0 && col < MAP_ARRAY_SIZE; count--, col++) {
+          m->terrain[col][y] = value;
+        }
+      }
+    }
+#undef NIBBLE
+    at += len;
+  }
+
+  int minX = MAP_ARRAY_SIZE, minY = MAP_ARRAY_SIZE, maxX = -1, maxY = -1;
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      uint8_t t = m->terrain[x][y];
+      if (t >= MINE_START && t <= MINE_END) {
+        m->terrain[x][y] = (uint8_t)(t - MINE_SUBTRACT);
+        m->mine[x][y] = 1;
+      }
+      if (t != DEEP_SEA) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  for (size_t i = 0; i < bases; i++) {
+    m->item[base[i * 6]][base[i * 6 + 1]] = BASE_NEUTRAL;
+  }
+  for (size_t i = 0; i < pills; i++) {
+    int armour = pill[i * 5 + 3] > 15 ? 15 : pill[i * 5 + 3];
+    m->item[pill[i * 5]][pill[i * 5 + 1]] =
+        armour == 15 ? PILL_EVIL_15 : (uint8_t)(PILL_EVIL_0 - armour);
+  }
+  m->focusX = maxX >= 0 ? (minX + maxX) / 2 : MAP_ARRAY_SIZE / 2;
+  m->focusY = maxY >= 0 ? (minY + maxY) / 2 : MAP_ARRAY_SIZE / 2;
+  ok = true;
+
+out:
+  SDL_free(bytes);
+  return ok;
+}
+
+/* Fills the map memory the ground builder reads: tiles for every square
+ * within MAP_BUILD_HALF of the focus, live inside the block the server would
+ * feed and remembered outside it. */
+static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive) {
+  memset(om, 0, sizeof *om);
+  memset(om->tile, OVERVIEW_UNSEEN, sizeof om->tile);
+  for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+    for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+      int dx = abs(x - m->focusX), dy = abs(y - m->focusY);
+      if (dx > MAP_BUILD_HALF || dy > MAP_BUILD_HALF) {
+        continue;
+      }
+      om->tile[x][y] = shotTileAt(m, x, y);
+      bool live = allLive ||
+                  (dx <= OVERVIEW_TANK_HALF && dy <= OVERVIEW_TANK_HALF);
+      om->flags[x][y] = (uint8_t)((live ? (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT)
+                                        : 0) |
+                                  (m->mine[x][y] ? OVERVIEW_F_MINE : 0));
+    }
+  }
+}
+
+/* The tile sheet's layout as uv rects, one for each tilenum index. */
+static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
+  memset(atlas, 0, sizeof *atlas);
+  mapViewInit();
+  for (int t = 0; t < 256; t++) {
+    int x = mapViewPosX[t], y = mapViewPosY[t];
+    /* The table leaves an index it has no tile for at 0,0, which is where
+     * ROAD_HORZ is. */
+    if (x == 0 && y == 0 && t != ROAD_HORZ) {
+      continue;
+    }
+    if (x + TILE_SIZE_X > sheetW || y + TILE_SIZE_Y > sheetH) {
+      continue;
+    }
+    atlas->tile[t].u0 = (float)x / (float)sheetW;
+    atlas->tile[t].v0 = (float)y / (float)sheetH;
+    atlas->tile[t].u1 = (float)(x + TILE_SIZE_X) / (float)sheetW;
+    atlas->tile[t].v1 = (float)(y + TILE_SIZE_Y) / (float)sheetH;
+  }
+}
+
+/* ---- the map scene on the GPU ---- */
+
+typedef struct MapScene {
+  Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
+  Scene3dGpuMesh    *model[MAP_MODELS_MAX];
+  float              modelMat[MAP_MODELS_MAX][16];
+  int                modelCount;
+  Scene3dGpuTexture *atlasTex;
+  uint32_t           triangles;
+} MapScene;
+
+static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+    scene3dGpuMeshDestroy(gpu, scene->chunk[i]);
+  }
+  for (int i = 0; i < scene->modelCount; i++) {
+    scene3dGpuMeshDestroy(gpu, scene->model[i]);
+  }
+  scene3dGpuTextureDestroy(gpu, scene->atlasTex);
+  memset(scene, 0, sizeof *scene);
+}
+
+/* Builds and uploads one model at a place. */
+static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
+                             Scene3dModelKind kind, int param,
+                             const uint8_t rgba[4], float x, float y, float z,
+                             float heading) {
+  if (scene->modelCount >= MAP_MODELS_MAX) {
+    return false;
+  }
+  Scene3dMesh mesh;
+  scene3dMeshInit(&mesh);
+  bool ok = scene3dModelBuild(&mesh, kind, param, rgba);
+  if (ok) {
+    int i = scene->modelCount;
+    scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
+    scene3dMatModel(scene->modelMat[i], x, y, z, heading, 1.0f);
+    ok = scene->model[i] != NULL;
+    if (ok) {
+      scene->modelCount++;
+      scene->triangles += mesh.indexCount / 3;
+    }
+  }
+  scene3dMeshFree(&mesh);
+  return ok;
+}
+
+/* The tanks, builders, shells and explosions that stand on the sample map,
+ * through the same placement code the game uses. */
+static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
+                                      const OverviewMap *om, uint8_t heading) {
+  static struct screenLgmObj walker, chute;
+  static struct screenBulletsObj shell, bangs[3];
+  static screenTanks tanks;
+  screenLgm lgms = &walker;
+  screenBullets bullets = &shell;
+  Scene3dPlacement placed[32];
+
+  memset(&tanks, 0, sizeof tanks);
+  tanks.numTanksScreen = 5;
+  tanks.pos[0].mx = SAMPLE_TANK_MX;
+  tanks.pos[0].my = SAMPLE_TANK_MY;
+  tanks.pos[0].angle = heading;
+  tanks.pos[0].frame = TANK_SELF_2;
+  tanks.pos[1].mx = 42;
+  tanks.pos[1].my = 34;
+  tanks.pos[1].wx = 100;
+  tanks.pos[1].angle = 150;
+  tanks.pos[1].frame = TANK_EVIL_9;
+  tanks.pos[2].mx = 47;
+  tanks.pos[2].my = 37;
+  tanks.pos[2].wx = 128;
+  tanks.pos[2].angle = 128;
+  tanks.pos[2].frame = TANK_GOODBOAT_8;
+  tanks.pos[3].mx = 38;
+  tanks.pos[3].my = 41;
+  tanks.pos[3].wy = 128;
+  tanks.pos[3].angle = 64;
+  tanks.pos[3].frame = 32 + 4; /* an ally heading east */
+  tanks.pos[4].mx = 29;
+  tanks.pos[4].my = 46;
+  tanks.pos[4].angle = 200;
+  tanks.pos[4].frame = TANK_EVIL_9; /* an enemy in the forest */
+
+  memset(&walker, 0, sizeof walker);
+  memset(&chute, 0, sizeof chute);
+  walker.mx = 41;
+  walker.my = 38;
+  walker.wx = 120;
+  walker.frame = LGM0;
+  walker.next = &chute;
+  chute.mx = 38;
+  chute.my = 38;
+  chute.frame = LGM3;
+
+  memset(&shell, 0, sizeof shell);
+  memset(bangs, 0, sizeof bangs);
+  shell.mx = 41;
+  shell.my = 39;
+  shell.wx = 200;
+  shell.frame = SHELL_DIR2;
+  shell.next = &bangs[0];
+  for (int i = 0; i < 3; i++) {
+    static const BYTE kFrame[3] = {SHELL_EXPLOSION1, SHELL_EXPLOSION4,
+                                   SHELL_EXPLOSION8};
+    bangs[i].mx = (BYTE)(38 + i * 2);
+    bangs[i].my = 35;
+    bangs[i].frame = kFrame[i];
+    bangs[i].next = i < 2 ? &bangs[i + 1] : NULL;
+  }
+
+  int count = scene3dEntitiesBuild(placed, 32, &tanks, &lgms, &bullets, om,
+                                   NULL);
+  for (int i = 0; i < count && i < 32; i++) {
+    const Scene3dPlacement *p = &placed[i];
+    if (!mapSceneAddModel(gpu, scene, (Scene3dModelKind)p->kind, p->param,
+                          p->rgba, p->pos[0], p->pos[1], p->pos[2],
+                          p->heading)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Builds the ground chunks round the focus and uploads them. */
+static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
+                                const OverviewMap *om,
+                                const Scene3dAtlas *atlas) {
+  Scene3dMesh mesh;
+  scene3dMeshInit(&mesh);
+  bool ok = true;
+  for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
+    for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
+      ok = scene3dGroundBuildChunk(&mesh, om, atlas, NULL, cx, cy);
+      if (ok && mesh.indexCount > 0) {
+        int i = SCENE3D_CHUNK_INDEX(cx, cy);
+        scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        ok = scene->chunk[i] != NULL;
+        scene->triangles += mesh.indexCount / 3;
+      }
+    }
+  }
+  scene3dMeshFree(&mesh);
+  return ok;
+}
+
+/* Every model in rows on a floor, each turned a little so that fronts and
+ * sides both show. The floor is one chunk-sized mesh in slot 0. */
+static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
+  static const struct {
+    Scene3dModelKind kind;
+    int              param;
+  } kModels[] = {
+    {SCENE3D_MODEL_TANK, 0},       {SCENE3D_MODEL_TANK_BOAT, 0},
+    {SCENE3D_MODEL_BOAT, 0},       {SCENE3D_MODEL_BUILDER, 0},
+    {SCENE3D_MODEL_BUILDER_CHUTE, 0},
+    {SCENE3D_MODEL_BASE, 0},       {SCENE3D_MODEL_MINE, 0},
+    {SCENE3D_MODEL_PILL, 0},       {SCENE3D_MODEL_PILL, 4},
+    {SCENE3D_MODEL_PILL, 8},       {SCENE3D_MODEL_PILL, 12},
+    {SCENE3D_MODEL_PILL, 15},      {SCENE3D_MODEL_SHELL, 0},
+    {SCENE3D_MODEL_EXPLOSION, 0},
+    {SCENE3D_MODEL_TREE, 0},       {SCENE3D_MODEL_TREE, 1},
+    {SCENE3D_MODEL_TREE, 2},       {SCENE3D_MODEL_TREE, 3},
+    {SCENE3D_MODEL_EXPLOSION, 2},  {SCENE3D_MODEL_EXPLOSION, 4},
+    {SCENE3D_MODEL_EXPLOSION, 7},
+  };
+  static const uint8_t kFloor[4] = {150, 158, 140, 255};
+  const int perRow = 7;
+  Scene3dMesh floor;
+  float lo[3] = {-1.0f, -0.02f, -1.0f}, hi[3] = {9.4f, 0.0f, 4.0f};
+
+  scene3dMeshInit(&floor);
+  bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
+  if (ok) {
+    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    ok = scene->chunk[0] != NULL;
+  }
+  scene3dMeshFree(&floor);
+  for (int i = 0; ok && i < (int)SDL_arraysize(kModels); i++) {
+    bool inAir = kModels[i].kind == SCENE3D_MODEL_SHELL ||
+                 kModels[i].kind == SCENE3D_MODEL_EXPLOSION;
+    const uint8_t *colour = (i % 3) == 0   ? kScene3dColourSelf
+                            : (i % 3) == 1 ? kScene3dColourEnemy
+                                           : kScene3dColourAlly;
+    ok = mapSceneAddModel(gpu, scene, kModels[i].kind, kModels[i].param,
+                          colour, (float)(i % perRow) * 1.4f,
+                          inAir ? 0.5f : 0.0f, (float)(i / perRow) * 1.35f,
+                          -0.6f);
+  }
+  return ok;
+}
+
+static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                         const MapScene *scene, const Scene3dGpuFrame *frame) {
+  if (!scene3dGpuFrameBegin(gpu, target, frame)) {
+    return false;
+  }
+  Scene3dGpuDraw draw;
+  memset(&draw, 0, sizeof draw);
+  matIdentity(draw.model);
+  draw.texture = scene->atlasTex;
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+    if (scene->chunk[i] != NULL) {
+      draw.mesh = scene->chunk[i];
+      scene3dGpuFrameDraw(gpu, &draw);
+    }
+  }
+  draw.texture = NULL;
+  for (int i = 0; i < scene->modelCount; i++) {
+    draw.mesh = scene->model[i];
+    memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
+    scene3dGpuFrameDraw(gpu, &draw);
+  }
+  return scene3dGpuFrameEnd(gpu);
+}
+
 /* ---- options ---- */
+
+#define SCENE_BOARD  0 /* the built-in orientation board */
+#define SCENE_SAMPLE 1 /* the hand-made piece of map */
+#define SCENE_MODELS 2 /* every model on a floor */
 
 typedef struct Options {
   const char *out;
@@ -339,6 +867,15 @@ typedef struct Options {
   float       fogStart, fogEnd;
   bool        selftest;
   bool        compose;
+  int         scene;      /* SCENE_* */
+  const char *map;        /* a map file, or NULL */
+  float       slide;      /* the camera rig's slide for the map scenes */
+  int         heading;    /* the followed tank's facing, 0..255 */
+  int         focusX, focusY;
+  bool        focusGiven;
+  bool        eyeGiven;   /* --eye replaces the rig's camera */
+  bool        allLive;    /* no remembered ground */
+  float       time;       /* the frame's clock, seconds */
 } Options;
 
 static bool parseVec3(const char *text, Vec3 *out) {
@@ -352,6 +889,10 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose]\n"
+          "       Scene3dShot --scene sample|models [--slide 0..1]\n"
+          "                   [--heading 0..255] [--time seconds]\n"
+          "                   [--all-live] [--out file.png] [--size WxH]\n"
+          "       Scene3dShot --map file.map [--focus mx,my] ...\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -371,6 +912,15 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->fogEnd = 0.0f;
   o->selftest = false;
   o->compose = false;
+  o->scene = SCENE_BOARD;
+  o->map = NULL;
+  o->slide = 0.0f;
+  o->heading = 0;
+  o->focusX = o->focusY = 0;
+  o->focusGiven = false;
+  o->eyeGiven = false;
+  o->allLive = false;
+  o->time = 0.0f;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -380,6 +930,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--compose") == 0) {
       o->compose = true;
+      continue;
+    }
+    if (strcmp(arg, "--all-live") == 0) {
+      o->allLive = true;
       continue;
     }
     if (value == NULL) {
@@ -396,8 +950,35 @@ static bool parseOptions(int argc, char **argv, Options *o) {
           o->height > 8192) {
         return false;
       }
+    } else if (strcmp(arg, "--scene") == 0) {
+      if (strcmp(value, "sample") == 0) {
+        o->scene = SCENE_SAMPLE;
+      } else if (strcmp(value, "models") == 0) {
+        o->scene = SCENE_MODELS;
+      } else if (strcmp(value, "board") == 0) {
+        o->scene = SCENE_BOARD;
+      } else {
+        return false;
+      }
+    } else if (strcmp(arg, "--map") == 0) {
+      o->map = value;
+      o->scene = SCENE_SAMPLE;
+    } else if (strcmp(arg, "--slide") == 0) {
+      o->slide = (float)atof(value);
+    } else if (strcmp(arg, "--heading") == 0) {
+      o->heading = atoi(value) & 255;
+    } else if (strcmp(arg, "--time") == 0) {
+      o->time = (float)atof(value);
+    } else if (strcmp(arg, "--focus") == 0) {
+      if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
+          o->focusX < 1 || o->focusX > MAP_ARRAY_SIZE - 2 || o->focusY < 1 ||
+          o->focusY > MAP_ARRAY_SIZE - 2) {
+        return false;
+      }
+      o->focusGiven = true;
     } else if (strcmp(arg, "--eye") == 0) {
       if (!parseVec3(value, &o->eye)) return false;
+      o->eyeGiven = true;
     } else if (strcmp(arg, "--target") == 0) {
       if (!parseVec3(value, &o->target)) return false;
     } else if (strcmp(arg, "--up") == 0) {
@@ -426,6 +1007,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     o->fogStart = 0.0f;
     o->fogEnd = 0.0f;
     o->compose = false;
+    o->scene = SCENE_BOARD;
+    o->map = NULL;
   }
   if (!o->upGiven) {
     /* Looking straight up or down leaves "up" with no meaning; use north,
@@ -497,6 +1080,111 @@ static void frameSetCamera(Scene3dGpuFrame *frame, Vec3 eye, Vec3 target,
   frame->cameraPos[0] = eye.x;
   frame->cameraPos[1] = eye.y;
   frame->cameraPos[2] = eye.z;
+}
+
+/* Fills in the light, sky and haze the map scenes are drawn with. */
+static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
+                         const Scene3dCamera *cam) {
+  static const float kSky[3] = {0.62f, 0.74f, 0.86f};
+  /* The sun is in the south-west and fairly high. */
+  frame->lightDir[0] = 0.40f;
+  frame->lightDir[1] = -0.80f;
+  frame->lightDir[2] = -0.45f;
+  frame->lightColour[0] = 0.62f;
+  frame->lightColour[1] = 0.60f;
+  frame->lightColour[2] = 0.54f;
+  frame->ambient[0] = 0.46f;
+  frame->ambient[1] = 0.48f;
+  frame->ambient[2] = 0.54f;
+  for (int i = 0; i < 3; i++) {
+    frame->clearColour[i] = kSky[i];
+    frame->fogColour[i] = kSky[i];
+  }
+  frame->clearColour[3] = 1.0f;
+  if (o->fogEnd > o->fogStart) {
+    frame->fogStart = o->fogStart;
+    frame->fogEnd = o->fogEnd;
+  } else {
+    /* Haze begins past the live block and is complete where the built
+     * ground runs out, measured from wherever the camera is. */
+    frame->fogStart = cam->distance + 22.0f;
+    frame->fogEnd = cam->distance + 60.0f;
+  }
+}
+
+/* Draws the sample map, a map file or the model sheet and leaves the picture
+ * in rgbaOut. */
+static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                        const Options *o, const uint8_t *sheetPixels,
+                        int sheetW, int sheetH, uint8_t *rgbaOut) {
+  static ShotMap map;
+  MapScene scene;
+  Scene3dAtlas atlas;
+  Scene3dCamera cam;
+  Scene3dGpuFrame frame;
+  OverviewMap *om = calloc(1, sizeof *om);
+  bool ok = om != NULL;
+
+  memset(&scene, 0, sizeof scene);
+  memset(&frame, 0, sizeof frame);
+  scene3dCameraInit(&cam);
+  scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
+  scene3dCameraSetSlide(&cam, o->slide);
+
+  if (ok && o->scene == SCENE_MODELS) {
+    ok = mapSceneBuildModelSheet(gpu, &scene);
+    scene3dCameraUpdate(&cam, 4.2f, 0.0f, 1.6f, 0.0f, 0.0f);
+  } else if (ok) {
+    if (o->map != NULL) {
+      ok = shotLoadMap(&map, o->map);
+      if (!ok) {
+        fprintf(stderr, "Scene3dShot: could not read map %s\n", o->map);
+      }
+    } else {
+      shotSampleMap(&map);
+    }
+    if (ok && o->focusGiven) {
+      map.focusX = o->focusX;
+      map.focusY = o->focusY;
+    }
+    if (ok) {
+      shotFillOverview(om, &map, o->allLive);
+      shotBuildAtlas(&atlas, sheetW, sheetH);
+      scene.atlasTex =
+          scene3dGpuTextureCreate(gpu, sheetPixels, sheetW, sheetH, false);
+      ok = scene.atlasTex != NULL &&
+           mapSceneBuildGround(gpu, &scene, om, &atlas);
+    }
+    if (ok && o->map == NULL) {
+      ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading);
+    } else if (ok) {
+      ok = mapSceneAddModel(gpu, &scene, SCENE3D_MODEL_TANK, 0,
+                            kScene3dColourSelf, (float)map.focusX + 0.5f,
+                            0.0f, (float)map.focusY + 0.5f,
+                            scene3dEntityHeadingFromAngle((uint8_t)o->heading));
+    }
+    scene3dCameraUpdate(&cam, (float)map.focusX + 0.5f, 0.0f,
+                        (float)map.focusY + 0.5f,
+                        scene3dEntityHeadingFromAngle((uint8_t)o->heading),
+                        0.0f);
+  }
+
+  if (ok) {
+    memcpy(frame.viewProj, cam.viewProj, sizeof frame.viewProj);
+    memcpy(frame.cameraPos, cam.eye, sizeof frame.cameraPos);
+    if (o->eyeGiven) {
+      frameSetCamera(&frame, o->eye, o->target, o->up, o->fov, o->width,
+                     o->height);
+    }
+    mapSceneLook(&frame, o, &cam);
+    printf("scene: %u triangles, %d models\n", (unsigned)scene.triangles,
+           scene.modelCount);
+    ok = mapSceneDraw(gpu, target, &scene, &frame) &&
+         scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+  }
+  mapSceneFree(gpu, &scene);
+  free(om);
+  return ok;
 }
 
 /* Draws the scene the way the game will show it: into the off-screen target,
@@ -725,6 +1413,19 @@ int main(int argc, char **argv) {
   if (sheetPixels == NULL) {
     fprintf(stderr, "Scene3dShot: could not load the tile sheet (%s); pass "
                     "--tile path/to/tile.bmp\n", SDL_GetError());
+    goto done;
+  }
+  if (o.scene != SCENE_BOARD) {
+    pixels = malloc((size_t)o.width * (size_t)o.height * 4);
+    if (pixels != NULL &&
+        runMapScene(gpu, target, &o, sheetPixels, sheetW, sheetH, pixels) &&
+        stbi_write_png(o.out, o.width, o.height, 4, pixels, o.width * 4)) {
+      printf("wrote %s (%dx%d)\n", o.out, o.width, o.height);
+      exitCode = 0;
+    } else {
+      fprintf(stderr, "Scene3dShot: could not draw or write the picture\n");
+    }
+    free(sheetPixels);
     goto done;
   }
   sheetTex = scene3dGpuTextureCreate(gpu, sheetPixels, sheetW, sheetH, false);

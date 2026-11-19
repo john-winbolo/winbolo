@@ -8217,6 +8217,13 @@ target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
 endif()
+# Scene3dShot also draws a piece of map through the builders above, with
+# tiles picked by the game's own neighbour rules.
+target_sources(Scene3dShot PRIVATE
+    ${WINBOLO_SCENE3D_SOURCES}
+    src/bolo/screencalc.c
+    src/gui/sdl3/sprite_positions.c)
+target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
 foreach(_name IN LISTS _unit_test_names)
     add_test(NAME unit.${_name}
              COMMAND $<TARGET_FILE:WinBoloUnitTests> --test ${_name})
