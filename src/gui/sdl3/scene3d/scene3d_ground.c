@@ -3661,6 +3661,58 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
+/* The squares of a chunk nothing has been seen of that lie within
+ * SOFT_TINT_SQUARES of ground that has: a plain dark surface, so that a
+ * remembered wall at the edge of what is known stands beside something and
+ * not over the sea behind the map. That is as far as scene3dGroundMarkSquare
+ * reaches, so a chunk is built again when a square near it is first seen. On
+ * level ground each run of them along a row is one face. */
+static bool unseenNearKnown(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+
+  if (om->tile[mx][my] != OVERVIEW_UNSEEN) return false;
+  for (dy = -SOFT_TINT_SQUARES; dy <= SOFT_TINT_SQUARES; dy++) {
+    for (dx = -SOFT_TINT_SQUARES; dx <= SOFT_TINT_SQUARES; dx++) {
+      if (inMap(mx + dx, my + dy) &&
+          om->tile[mx + dx][my + dy] != OVERVIEW_UNSEEN) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
+                      const uint8_t *heights, int chunkX, int chunkY) {
+  static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
+  int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
+  int x, y;
+
+  for (y = y0; y < y0 + SCENE3D_CHUNK_SQUARES; y++) {
+    for (x = x0; x < x0 + SCENE3D_CHUNK_SQUARES; x++) {
+      float corner[4], p[4][3];
+      int end = x + 1, i;
+
+      if (!unseenNearKnown(om, x, y)) continue;
+      scene3dGroundCornerHeights(heights, x, y, corner);
+      if (heights == NULL) {
+        while (end < x0 + SCENE3D_CHUNK_SQUARES &&
+               unseenNearKnown(om, end, y)) {
+          end++;
+        }
+      }
+      for (i = 0; i < 4; i++) cornerPoint(p[i], x, y, i, corner[i]);
+      p[SE][0] = p[NE][0] = (float)end;
+      if (!addQuadCol(out, (const float (*)[3])p, kUnseen,
+                      SCENE3D_MATERIAL_PLAIN, true)) {
+        return false;
+      }
+      x = end - 1;
+    }
+  }
+  return true;
+}
+
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY) {
@@ -3762,6 +3814,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                      chunkY * SCENE3D_CHUNK_SQUARES);
   }
   free(even);
+  if (ok) ok = addUnseen(out, om, heights, chunkX, chunkY);
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);

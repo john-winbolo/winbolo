@@ -384,6 +384,43 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(tufts > 0 && tufts <= 256 * 21 * 3 / 4);
         free(wood);
     }
+    /* Squares nobody has seen have a plain dark face within four squares of
+     * ground that has been seen, in the chunk next door as well, and nothing
+     * further out: a wall at the edge of what is known stands beside
+     * something. */
+    {
+        OverviewMap *edge = makeMap();
+        uint32_t faces = 0;
+        int x, y;
+        UT_ASSERT(edge != NULL);
+        for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+            for (y = Y0; y < Y0 + 8; y++) {
+                edge->tile[x][y] = OVERVIEW_UNSEEN;
+                edge->flags[x][y] = 0;
+            }
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, edge, NULL, NULL, CX, CY));
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            if (v->pos[2] < (float)(Y0 + 8) - 0.01f) {
+                UT_ASSERT(v->pos[2] >= (float)(Y0 + 4) - 0.01f);
+                UT_ASSERT(v->pos[1] == 0.0f);
+                faces++;
+            }
+        }
+        UT_ASSERT(faces > 0);
+        /* The chunk to the west has no ground at all, and its four columns
+         * beside this one have the face. */
+        UT_ASSERT(scene3dGroundBuildChunk(&m, edge, NULL, NULL, CX - 1, CY));
+        UT_ASSERT(m.indexCount > 0);
+        for (i = 0; i < m.vertCount; i++) {
+            UT_ASSERT(m.verts[i].pos[0] >= (float)(X0 - 4) - 0.01f);
+        }
+        /* And one out of reach of any has nothing. */
+        UT_ASSERT(scene3dGroundBuildChunk(&m, edge, NULL, NULL, CX - 2, CY));
+        UT_ASSERT(m.indexCount == 0);
+        free(edge);
+    }
     scene3dMeshFree(&m);
     free(om);
     return 0;
