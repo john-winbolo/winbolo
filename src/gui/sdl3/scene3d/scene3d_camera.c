@@ -231,11 +231,10 @@ void scene3dCameraSetSlide(Scene3dCamera *cam, float slide) {
 }
 
 float scene3dCameraFollowWeight(float slide) {
-  float t = (slide - SCENE3D_CAM_FOLLOW_FADE_START) /
-            (SCENE3D_CAM_FOLLOW_FADE_END - SCENE3D_CAM_FOLLOW_FADE_START);
-  if (t <= 0.0f) return 1.0f;
-  if (t >= 1.0f) return 0.0f;
-  return 1.0f - t * t * (3.0f - 2.0f * t);
+  /* All or nothing. A heading goes round a circle and a part of a heading
+     does not: any rule that takes a fraction of it must jump somewhere, and
+     the old one jumped as the tank faced south. */
+  return slide < SCENE3D_CAM_FOLLOW_UNTIL ? 1.0f : 0.0f;
 }
 
 /* The three directions of the view: right, up and forward. */
@@ -262,8 +261,11 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
      slide and does most of its moving at the end: the pull-out to the whole
      block is the last third. */
   const float pullOut = powf(s, SCENE3D_CAM_DISTANCE_EASE);
-  cam->pitch = lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_TOP_PITCH,
-                    powf(s, SCENE3D_CAM_PITCH_EASE)) *
+  /* Round a thing that stands still the low end of the slide is higher and
+     further off, and looks straight at it. */
+  const float item = cam->itemBlend;
+  cam->pitch = lerp(lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_ITEM_PITCH, item),
+                    SCENE3D_CAM_TOP_PITCH, powf(s, SCENE3D_CAM_PITCH_EASE)) *
                DEG_TO_RAD;
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
                    powf(s, SCENE3D_CAM_FOV_EASE)) *
@@ -272,12 +274,14 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   topDistance = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
                 tanf(SCENE3D_CAM_TOP_FOV * DEG_TO_RAD * 0.5f);
   if (aspect < 1.0f) topDistance /= aspect;
-  cam->distance = lerp(SCENE3D_CAM_CHASE_DISTANCE, topDistance, pullOut);
+  cam->distance = lerp(lerp(SCENE3D_CAM_CHASE_DISTANCE,
+                            SCENE3D_CAM_ITEM_DISTANCE, item),
+                       topDistance, pullOut);
   cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, pullOut);
   cam->farZ = SCENE3D_CAM_FAR;
 
   cameraAxes(cam, right, up, forward);
-  ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, s);
+  ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, s) * (1.0f - item);
   cam->target[0] = cam->focus[0] + sinf(cam->yaw) * ahead;
   cam->target[1] = cam->focus[1];
   cam->target[2] = cam->focus[2] - cosf(cam->yaw) * ahead;
@@ -312,20 +316,23 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
 
 void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          float heading, float dt) {
-  /* Scaling the heading towards 0 is what turns the camera to north as the
-     follow weight falls away. */
-  float wantYaw = wrapPi(heading) * scene3dCameraFollowWeight(cam->slide);
+  /* Behind a tank while the slide is low, and north up once it is past
+     SCENE3D_CAM_FOLLOW_UNTIL or when what is watched faces no way at all.
+     The turn from the one to the other is the same eased turn as any. */
+  float wantYaw = cam->item ? 0.0f
+                            : wrapPi(heading) *
+                                  scene3dCameraFollowWeight(cam->slide);
   float dx, dy, dz, wreck[3], taken;
   bool cut;
 
-  taken = scene3dEntitiesTakeShake();
+  taken = scene3dEntitiesTakeShakeIn(cam->entities);
   if (taken > cam->shake) cam->shake = taken;
   if (dt > 0.0f) {
     cam->shake *= expf(-SCENE3D_CAM_SHAKE_RATE * dt);
     cam->shakeClock += dt;
     if (cam->shakeClock > 600.0f) cam->shakeClock -= 600.0f;
   }
-  if (cam->placed && scene3dEntitiesSelfWreck(wreck, NULL)) {
+  if (cam->placed && scene3dEntitiesSelfWreckIn(cam->entities, wreck, NULL)) {
     float wx = wreck[0] - cam->focus[0], wz = wreck[2] - cam->focus[2];
     if (wx * wx + wz * wz < 4.0f) {
       /* The player's tank has just blown up here: stay and look. */
@@ -347,6 +354,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] = y;
     cam->focus[2] = z;
     cam->yaw = wantYaw;
+    cam->itemBlend = cam->item ? 1.0f : 0.0f;
     cam->placed = true;
   } else {
     float move = 1.0f - expf(-SCENE3D_CAM_MOVE_RATE * dt);
@@ -356,6 +364,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[2] += dz * move;
     /* Turn the short way round. */
     cam->yaw = wrapPi(cam->yaw + wrapPi(wantYaw - cam->yaw) * turn);
+    cam->itemBlend += ((cam->item ? 1.0f : 0.0f) - cam->itemBlend) * turn;
   }
   scene3dCameraRefresh(cam);
 }

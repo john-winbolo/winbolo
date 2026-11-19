@@ -678,7 +678,7 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
   }
   /* The pad: a wide disc in the owner's colour with a pale middle, which is
      what a base looks like from straight above. */
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f, 0.33f, 0.31f,
+  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.025f, 0.39f, 0.37f,
                                    12, 0.0f, padCol, SCENE3D_CAP_END);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f, 0.17f,
                                    0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);
@@ -787,8 +787,9 @@ bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
 
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
-  /* From far off a tree is its crown: two rings of five faces. */
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.09f,
+  /* From far off a tree is its crown: two cones of five faces, base to
+     base. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1], 0.0f,
                              kShape[variant][0], 5, kTurn[variant], low, 0) &&
        scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
                              kShape[variant][2], kShape[variant][0], 0.0f, 5,
@@ -808,15 +809,46 @@ bool scene3dModelMine(Scene3dMesh *out) {
   static const float kProng[4][2] = {
     { 0.10f, 0.0f }, { -0.10f, 0.0f }, { 0.0f, 0.10f }, { 0.0f, -0.10f }
   };
-  uint8_t bodyCol[4], rimCol[4], buttonCol[4], prongCol[4];
-  bool ok;
+  uint8_t bodyCol[4], rimCol[4], buttonCol[4], prongCol[4], crossCol[4];
+  uint8_t edgeCol[4];
+  uint32_t first = out->vertCount;
+  bool ok = true;
   int i;
 
   setRgb(bodyCol, 54, 54, 58);
   setRgb(rimCol, 96, 96, 100);
   setRgb(buttonCol, 222, 48, 36);
   setRgb(prongCol, 190, 190, 184);
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.03f, 0.17f, 0.16f, 8,
+  setRgb(crossCol, 255, 226, 40);
+  setRgb(edgeCol, 34, 28, 8);
+  /* Under it, the classic view's sign for a mine: a yellow cross nearly a
+     square across, flat on the ground, dark edged so that it shows on any
+     ground, and unlit so that neither shade nor a low sun dulls it. From
+     straight above and far off, where the mine itself is a few pixels, the
+     cross is what is seen. */
+  for (i = 0; i < 4 && ok; i++) {
+    /* Two bars crossing, each a dark bar with a bright one lying on it. */
+    bool edge = i < 2;
+    float dx = (i & 1) ? 0.70711f : -0.70711f, dz = 0.70711f;
+    float reach = edge ? 0.45f : 0.42f, half = edge ? 0.085f : 0.052f;
+    float y = edge ? 0.010f : 0.016f;
+    float ax = dx * reach, az = dz * reach, nx = dz * half, nz = -dx * half;
+    float p[4][3], up;
+    p[0][0] = -ax - nx; p[0][1] = y; p[0][2] = -az - nz;
+    p[1][0] = -ax + nx; p[1][1] = y; p[1][2] = -az + nz;
+    p[2][0] = ax + nx;  p[2][1] = y; p[2][2] = az + nz;
+    p[3][0] = ax - nx;  p[3][1] = y; p[3][2] = az - nz;
+    /* Wound to face up whichever way the bar runs. */
+    up = (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]) -
+         (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]);
+    ok = up > 0.0f ? scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL,
+                                        edge ? edgeCol : crossCol)
+                   : scene3dMeshAddQuad(out, p[3], p[2], p[1], p[0], NULL,
+                                        edge ? edgeCol : crossCol);
+  }
+  if (ok) scene3dMeshSetMaterial(out, first, SCENE3D_MATERIAL_UNLIT);
+  ok = ok &&
+       scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.03f, 0.17f, 0.16f, 8,
                              0.0f, rimCol, SCENE3D_CAP_END) &&
        scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.03f, 0.065f, 0.13f, 0.10f, 8,
                              0.0f, bodyCol, SCENE3D_CAP_END) &&
@@ -1028,26 +1060,62 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
   return ok;
 }
 
+/* A flat disc in x and y, whole at its middle and clear at its rim. */
+static bool addSoftDisc(Scene3dMesh *out, float cx, float cy, float cz,
+                        float r, int sides, float turn, const uint8_t rgb[4],
+                        int alpha) {
+  uint32_t base;
+  int i;
+  if (!scene3dMeshReserve(out, (uint32_t)sides + 1u, (uint32_t)sides * 3u)) {
+    return false;
+  }
+  base = out->vertCount;
+  for (i = 0; i <= sides; i++) {
+    Scene3dVertex *v = &out->verts[out->vertCount++];
+    float a = turn + (float)i * (2.0f * PI_F / (float)sides);
+    bool middle = i == sides;
+    v->pos[0] = cx + (middle ? 0.0f : cosf(a) * r);
+    v->pos[1] = cy + (middle ? 0.0f : sinf(a) * r);
+    v->pos[2] = cz;
+    v->normal[0] = 0.0f;
+    v->normal[1] = 0.0f;
+    v->normal[2] = 1.0f;
+    /* Turned to face the eye by the drawer. */
+    v->uv[0] = SCENE3D_UV_MATERIAL;
+    v->uv[1] = SCENE3D_MATERIAL_FACING;
+    v->rgba[0] = rgb[0];
+    v->rgba[1] = rgb[1];
+    v->rgba[2] = rgb[2];
+    v->rgba[3] = (uint8_t)(middle ? alpha : 0);
+  }
+  for (i = 0; i < sides; i++) {
+    out->indices[out->indexCount++] = base + (uint32_t)sides;
+    out->indices[out->indexCount++] = base + (uint32_t)i;
+    out->indices[out->indexCount++] = base + (uint32_t)((i + 1) % sides);
+  }
+  return true;
+}
+
 bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   uint8_t col[4], low[4];
-  uint32_t first = out->vertCount;
   float t, r;
-  bool ok;
+  int alpha;
 
   if (colour == NULL) colour = kGrey;
   if (stage < 0) stage = 0;
   if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
   t = (float)stage / (float)(SCENE3D_PUFF_STAGES - 1);
-  r = 0.09f + 0.21f * t;
+  r = 0.10f + 0.20f * t;
   memcpy(col, colour, 4);
   darken(low, colour, 0.14f);
-  /* Two lumps, one a little up and to one side of the other. */
-  ok = addGem(out, 0.0f, 0.0f, 0.0f, r, r * 0.8f, 6, 0.3f, low) &&
-       addGem(out, r * 0.45f, r * 0.4f, r * 0.2f, r * 0.72f, r * 0.62f, 5,
-              1.1f, col);
-  /* It thins as it grows, to nothing just after its last stage. */
-  if (ok) setAlpha(out, first, (int)(195.0f * (1.0f - t * t * 0.80f)));
-  return ok;
+  /* It thins as it grows, to very little at its last stage. */
+  alpha = (int)(215.0f * (1.0f - t) * (1.0f - t * 0.3f)) + 18;
+  /* Two soft discs that face the eye, one a little up and to one side of
+     the other and in front of it: smoke with no edge to it. A solid lump
+     with flat sides, which this was, showed as a dark box close to. */
+  return addSoftDisc(out, 0.0f, 0.0f, 0.0f, r, 9, 0.3f, low, alpha) &&
+         addSoftDisc(out, r * 0.42f, r * 0.38f, 0.01f, r * 0.74f, 8, 1.1f, col,
+                     alpha);
 }
 
 bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {

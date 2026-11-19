@@ -58,7 +58,9 @@ static const uint8_t kRemembered[4] = { SCENE3D_REMEMBERED_R,
 static const uint8_t kEarth[4] = { 116, 94, 68, 255 };
 static const uint8_t kFriendly[4] = { 70, 168, 82, 255 };
 static const uint8_t kHostile[4] = { 190, 60, 50, 255 };
-static const uint8_t kNeutral[4] = { 188, 188, 178, 255 };
+/* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
+ * it was, was lost on a road and on its own pad. */
+static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 
 /* The models a chunk places many times, built once for each build. */
 typedef struct GroundScratch {
@@ -208,7 +210,8 @@ static const Rgb kGrass = { 104, 152, 70 };
 static const Rgb kSwamp = { 92, 104, 58 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
-static const Rgb kCraterFloor = { 70, 58, 48 };
+static const Rgb kCraterFloor = { 104, 84, 62 };
+static const Rgb kCraterLip = { 172, 148, 108 };
 static const Rgb kRubbleGround = { 132, 118, 100 };
 static const Rgb kSand = { 184, 170, 122 };
 static const Rgb kBankLow = { 104, 118, 96 };
@@ -1408,6 +1411,8 @@ static const float kSoftAt[SOFT_CELLS + 1] = { 0.0f, 0.18f, 0.5f, 0.82f,
 typedef struct SoftCtx {
   const OverviewMap *om;
   const uint8_t     *kinds;
+  const Scene3dGroundSeen *seen; /* a view's own record of its map, read
+                                    where there is no om */
   const uint8_t     *heights;
   /* The squares of the chunk being built and SOFT_KEPT_MARGIN round it,
      read once. NULL when nothing is kept. */
@@ -1416,6 +1421,10 @@ typedef struct SoftCtx {
   /* For each kept square, whether softIsPlain found it plain: 1, 0, or -1
      for not yet asked. NULL when nothing is kept. */
   signed char           *keptPlain;
+  /* For the square (tintX, tintY), what softTintState found: every place on
+     it is live ground's tint (1), remembered ground's (2), or must be worked
+     out (0). Anything else, or any other square, is worked out. */
+  int                    tintX, tintY, tintState;
 } SoftCtx;
 
 #define SOFT_KEPT_MARGIN 3
@@ -1461,6 +1470,8 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   if (my > MAP_ARRAY_SIZE - 1) my = MAP_ARRAY_SIZE - 1;
   if (ctx->om != NULL) {
     kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
+  } else if (ctx->seen != NULL) {
+    kind = scene3dGroundKindOfTile(ctx->seen->tile[mx][my]);
   } else if (ctx->kinds != NULL) {
     kind = (Scene3dGroundKind)ctx->kinds[mx * MAP_ARRAY_SIZE + my];
   }
@@ -1599,6 +1610,11 @@ static int softPiece(float f, float *through) {
 }
 
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
+  return scene3dGroundHeightAtIn(NULL, heights, x, z);
+}
+
+float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
+                              const uint8_t *heights, float x, float z) {
   SoftCtx ctx;
   SoftNode own;
   SoftSample s;
@@ -1606,12 +1622,15 @@ float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   int mx, my, cx, cz, a, b;
 
   ctx.om = NULL;
+  ctx.tintX = ctx.tintY = -1;
+  ctx.tintState = 0;
   ctx.kinds = gHaveKinds ? gKinds : NULL;
+  ctx.seen = seen;
   ctx.heights = heights;
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
-  if (heights == NULL && ctx.kinds == NULL) return 0.0f;
+  if (heights == NULL && ctx.kinds == NULL && seen == NULL) return 0.0f;
   mx = (int)floorf(x);
   my = (int)floorf(z);
   if (!inMap(mx, my)) return 0.0f;
@@ -1660,8 +1679,14 @@ typedef struct SoftPaint {
 /* How far from a point a square still counts towards its tint, in squares
  * from the square's middle. The line where live ground meets remembered
  * ground is not a line on the ground, so the one fades into the other over
- * a couple of squares and reads as haze. */
-#define SOFT_TINT_REACH 2.0f
+ * several squares and reads as haze. Two squares was a soft line from
+ * behind the tank and still the plain outline of a rectangle from straight
+ * above, where the whole block is in the picture. */
+#define SOFT_TINT_REACH 4.0f
+#define SOFT_TINT_SQUARES 4 /* SOFT_TINT_REACH in whole squares: how far a
+                               square's being live or not changes the ground
+                               round it, which scene3dGroundMarkSquare must
+                               reach as well */
 
 /* The tint at the place (i, j) of a square's five by five, each 0..4: live
  * ground's or remembered ground's, or between the two by how much of the
@@ -1673,8 +1698,8 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
   float dim = 0.0f, all = 0.0f, part;
   int x, y;
 
-  for (x = mx - 2; x <= mx + 2; x++) {
-    for (y = my - 2; y <= my + 2; y++) {
+  for (x = mx - SOFT_TINT_SQUARES; x <= mx + SOFT_TINT_SQUARES; x++) {
+    for (y = my - SOFT_TINT_SQUARES; y <= my + SOFT_TINT_SQUARES; y++) {
       float wx = 1.0f - fabsf(px - ((float)x + 0.5f)) / SOFT_TINT_REACH;
       float wz = 1.0f - fabsf(pz - ((float)y + 0.5f)) / SOFT_TINT_REACH;
       float w;
@@ -1691,6 +1716,36 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
   tint[0] = 1.0f + ((float)SCENE3D_REMEMBERED_R / 255.0f - 1.0f) * part;
   tint[1] = 1.0f + ((float)SCENE3D_REMEMBERED_G / 255.0f - 1.0f) * part;
   tint[2] = 1.0f + ((float)SCENE3D_REMEMBERED_B / 255.0f - 1.0f) * part;
+}
+
+/* Whether everything within the tint's reach of a square is live, or all of
+ * it remembered: most squares, and their tint is then the same at every
+ * place and needs no working out. */
+static int softTintState(const OverviewMap *om, int mx, int my) {
+  int x, y, live = 0, dim = 0;
+  for (x = mx - SOFT_TINT_SQUARES; x <= mx + SOFT_TINT_SQUARES; x++) {
+    for (y = my - SOFT_TINT_SQUARES; y <= my + SOFT_TINT_SQUARES; y++) {
+      if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
+      if (scene3dGroundIsRemembered(om->flags[x][y])) dim++;
+      else live++;
+      if (dim > 0 && live > 0) return 0;
+    }
+  }
+  return dim > 0 ? 2 : 1;
+}
+
+/* softTint for the square a SoftCtx is building. */
+static void softTintOf(const SoftCtx *ctx, int mx, int my, int i, int j,
+                       float tint[3]) {
+  if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 1) {
+    tint[0] = tint[1] = tint[2] = 1.0f;
+  } else if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 2) {
+    tint[0] = (float)SCENE3D_REMEMBERED_R / 255.0f;
+    tint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
+    tint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
+  } else {
+    softTint(ctx->om, mx, my, i, j, tint);
+  }
 }
 
 static void softVert(const SoftCtx *ctx, int mx, int my, int i, int j,
@@ -1714,7 +1769,7 @@ static void softVert(const SoftCtx *ctx, int mx, int my, int i, int j,
   v->n[0] = nx / len;
   v->n[1] = 1.0f / len;
   v->n[2] = nz / len;
-  softTint(ctx->om, mx, my, i, j, v->tint);
+  softTintOf(ctx, mx, my, i, j, v->tint);
 }
 
 /* A vertex whose material is in its texture coordinate, so its normal can
@@ -1769,12 +1824,17 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     float fx = v->pos[0] - (float)mx, fz = v->pos[2] - (float)my;
     softGroundColour(paint, fx, fz, rgb);
     if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
-      /* The dish is scorched, most in its middle; its rim keeps the
-         ground's colour. */
-      float in = (fabsf(fx - 0.5f) < 0.01f ? 0.5f : 0.0f) +
-                 (fabsf(fz - 0.5f) < 0.01f ? 0.5f : 0.0f);
+      /* A ring of thrown-up earth, paler than the ground, round a dish
+         that darkens to its middle: a hole with a lip, where one dark patch
+         from edge to edge looked like a slab lying on the grass. */
+      float out = sqrtf((fx - 0.5f) * (fx - 0.5f) + (fz - 0.5f) * (fz - 0.5f)) /
+                  0.45f;
+      float in = out >= 1.0f ? 0.0f : 1.0f - out;
       for (k = 0; k < 3; k++) {
-        rgb[k] += ((float)kCraterFloor[k] - rgb[k]) * (0.45f + 0.55f * in);
+        float earth = (float)kCraterLip[k] +
+                      ((float)kCraterFloor[k] - (float)kCraterLip[k]) *
+                          sqrtf(in);
+        rgb[k] += (earth - rgb[k]) * 0.92f;
       }
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
@@ -1882,13 +1942,51 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
   return true;
 }
 
+/* The triangles that fill a rectangle from the points round its edge alone,
+ * every one of which is a corner of some triangle, so that whatever shares
+ * an edge with the rectangle meets it point for point. The ring runs
+ * counter-clockwise seen from above from the north west corner: down the
+ * west side in `down` steps, along the south side in `across`, up the east
+ * and back along the north. Writes three ring numbers for each triangle and
+ * returns how many triangles: two fewer than there are points. */
+#define SOFT_RING_MAX 64
+static int softRingTris(int across, int down, int tri[][3]) {
+  int n = 2 * (across + down), count = 0, k;
+  int south = down + 1;             /* the first point along the south side */
+  int east = 2 * down + across - 1; /* the last point up the east side */
+
+  /* The west side, from the first point of the south side. */
+  for (k = 0; k < down; k++) {
+    tri[count][0] = south;
+    tri[count][1] = k;
+    tri[count][2] = k + 1;
+    count++;
+  }
+  /* The south and east sides, from the north west corner. */
+  for (k = south; k < east; k++) {
+    tri[count][0] = 0;
+    tri[count][1] = k;
+    tri[count][2] = k + 1;
+    count++;
+  }
+  /* The north side, from the last point of the east side. */
+  for (k = east + 1; k < n; k++) {
+    tri[count][0] = east;
+    tri[count][1] = k;
+    tri[count][2] = (k + 1) % n;
+    count++;
+  }
+  return count;
+}
+
 /* The water over the surface between some of a square's vertices, given
  * counter-clockwise seen from above. Nothing where the bed stands clear of
- * it everywhere. */
+ * it everywhere. With `across` above 0 the vertices are the ring round a
+ * rectangle that many steps wide, filled as softRingTris fills it. */
 static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
-                      const SoftVert *centre) {
+                      const SoftVert *centre, int across) {
   static const float up[3] = { 0.0f, 1.0f, 0.0f };
-  const SoftVert *all[17];
+  const SoftVert *all[SOFT_RING_MAX + 1];
   float level = 0.0f, deepest = -1.0f;
   uint32_t base;
   int wet = 0, total = count, i, k;
@@ -1925,7 +2023,15 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
   }
-  if (centre != NULL) {
+  if (across > 0) {
+    int tri[SOFT_RING_MAX][3];
+    int tris = softRingTris(across, count / 2 - across, tri);
+    for (i = 0; i < tris; i++) {
+      for (k = 0; k < 3; k++) {
+        out->indices[out->indexCount++] = base + (uint32_t)tri[i][k];
+      }
+    }
+  } else if (centre != NULL) {
     for (i = 0; i < count; i++) {
       out->indices[out->indexCount++] = base + (uint32_t)count;
       out->indices[out->indexCount++] = base + (uint32_t)i;
@@ -2014,7 +2120,7 @@ static void softVertLevel(const SoftCtx *ctx, const SoftNode *own, int mx,
   v->n[0] = 0.0f;
   v->n[1] = 1.0f;
   v->n[2] = 0.0f;
-  softTint(ctx->om, mx, my, i, j, v->tint);
+  softTintOf(ctx, mx, my, i, j, v->tint);
 }
 
 /* Whether a square's ground is drawn in full, with every place along its
@@ -2034,6 +2140,154 @@ static bool softDrawnInFull(const SoftCtx *ctx, int mx, int my) {
     default:
       return !softIsPlain(ctx, mx, my);
   }
+}
+
+/* A level square that is one colour all over, with nothing along its edges
+ * but its corners: open sea, mostly. Runs of such squares that match are
+ * drawn as one rectangle. */
+typedef struct SoftEven {
+  bool      even;
+  bool      used;
+  bool      flat;
+  SoftPaint paint;
+  SoftNode  own;
+  float     tint[3];
+  float     rgb[3]; /* what softTri colours every place of it */
+} SoftEven;
+
+/* Whether a plain square is level and even, and what it looks like if so. */
+static bool softIsEven(const SoftCtx *ctx, const SoftPaint *paint, int mx,
+                       int my, SoftEven *out) {
+  static const int kAt[5][2] = { { 2, 2 }, { 0, 0 }, { 0, 4 }, { 4, 4 },
+                                 { 4, 0 } };
+  static const int kNext[4][2] = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } };
+  SoftVert v;
+  float rgb[3];
+  int i, k;
+
+  out->even = false;
+  if (!softIsLevel(ctx, mx, my, &out->own)) return false;
+  for (i = 0; i < 4; i++) {
+    /* A neighbour drawn in full puts its own points along the edge. */
+    if (softDrawnInFull(ctx, mx + kNext[i][0], my + kNext[i][1])) return false;
+  }
+  out->flat = paint->flat[0][0];
+  for (i = 0; i < 5; i++) {
+    softVertLevel(ctx, &out->own, mx, my, kAt[i][0], kAt[i][1], &v);
+    softSolidColour(paint, &v, mx, my, out->flat, rgb);
+    if (i == 0) {
+      memcpy(out->rgb, rgb, sizeof(rgb));
+      memcpy(out->tint, v.tint, sizeof(v.tint));
+      continue;
+    }
+    for (k = 0; k < 3; k++) {
+      if (fabsf(rgb[k] - out->rgb[k]) > 0.5f ||
+          fabsf(v.tint[k] - out->tint[k]) > 0.002f) {
+        return false;
+      }
+    }
+  }
+  out->paint = *paint;
+  out->even = true;
+  return true;
+}
+
+static bool softEvenMatch(const SoftEven *a, const SoftEven *b) {
+  int k;
+  if (!b->even || b->used || a->flat != b->flat ||
+      a->own.bed != b->own.bed || a->own.water != b->own.water ||
+      a->own.deep != b->own.deep || a->own.level != b->own.level ||
+      a->own.h != b->own.h ||
+      (a->flat ? a->paint.flatMaterial : a->paint.material) !=
+          (b->flat ? b->paint.flatMaterial : b->paint.material)) {
+    return false;
+  }
+  for (k = 0; k < 3; k++) {
+    if (fabsf(a->rgb[k] - b->rgb[k]) > 0.5f ||
+        fabsf(a->tint[k] - b->tint[k]) > 0.002f) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The even squares of a chunk, as few rectangles as a simple search finds:
+ * each filled from the points round its edge, a point at every corner of
+ * every square along it, so that it meets whatever lies beside it. */
+static bool addSoftEven(Scene3dMesh *out,
+                        SoftEven even[SCENE3D_CHUNK_SQUARES]
+                                     [SCENE3D_CHUNK_SQUARES],
+                        int x0, int y0) {
+  SoftVert ring[SOFT_RING_MAX];
+  const SoftVert *use[SOFT_RING_MAX], *t[3];
+  int tri[SOFT_RING_MAX][3];
+  int x, y, i, k;
+  bool ok = true;
+
+  for (y = 0; y < SCENE3D_CHUNK_SQUARES && ok; y++) {
+    for (x = 0; x < SCENE3D_CHUNK_SQUARES && ok; x++) {
+      SoftEven *e = &even[x][y];
+      int wide = 1, tall = 1, count = 0, tris;
+      bool fits = true;
+      if (!e->even || e->used) continue;
+      while (x + wide < SCENE3D_CHUNK_SQUARES &&
+             softEvenMatch(e, &even[x + wide][y])) {
+        wide++;
+      }
+      while (y + tall < SCENE3D_CHUNK_SQUARES && fits) {
+        for (i = x; i < x + wide; i++) {
+          fits = fits && softEvenMatch(e, &even[i][y + tall]);
+        }
+        if (fits) tall++;
+      }
+      for (i = x; i < x + wide; i++) {
+        for (k = y; k < y + tall; k++) even[i][k].used = true;
+      }
+      /* Down the west side, along the south, up the east, back along the
+         north. */
+      for (k = 0; k < 2 * (wide + tall); k++) {
+        SoftVert *v = &ring[count];
+        int px, pz;
+        if (k < tall) {
+          px = 0;
+          pz = k;
+        } else if (k < tall + wide) {
+          px = k - tall;
+          pz = tall;
+        } else if (k < 2 * tall + wide) {
+          px = wide;
+          pz = tall - (k - tall - wide);
+        } else {
+          px = wide - (k - 2 * tall - wide);
+          pz = 0;
+        }
+        memset(v, 0, sizeof(*v));
+        v->pos[0] = (float)(x0 + x + px);
+        v->pos[1] = e->own.bed;
+        v->pos[2] = (float)(y0 + y + pz);
+        v->n[1] = 1.0f;
+        memcpy(v->tint, e->tint, sizeof(v->tint));
+        v->s.y = e->own.bed;
+        if (e->own.water) {
+          v->s.wet = 1.0f;
+          v->s.ground = e->own.h;
+          v->s.water = e->own.level;
+          v->s.sea = e->own.deep ? 1.0f : 0.0f;
+        }
+        use[count] = v;
+        count++;
+      }
+      tris = softRingTris(wide, tall, tri);
+      for (k = 0; k < tris && ok; k++) {
+        t[0] = use[tri[k][0]];
+        t[1] = use[tri[k][1]];
+        t[2] = use[tri[k][2]];
+        ok = softTri(out, &e->paint, x0 + x, y0 + y, t, e->flat);
+      }
+      if (ok && e->own.water) ok = softWater(out, use, count, NULL, wide);
+    }
+  }
+  return ok;
 }
 
 /* A plain square's surface: triangles round its middle. An edge shared with
@@ -2101,16 +2355,178 @@ static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
   }
   if (ok && centre.s.wet > 0.0f) {
     /* Level water with nothing in it is two triangles. */
-    ok = softWater(out, use, count, count > 4 ? &centre : NULL);
+    ok = softWater(out, use, count, count > 4 ? &centre : NULL, 0);
   }
   return ok;
 }
 
+/* How far a place in the middle of a flat face may stand from the face, and
+ * how far its colour (out of 255), its direction and its water may be from
+ * the face's own there, for the face to be drawn without it. */
+#define SOFT_FLAT_Y      0.0015f
+#define SOFT_FLAT_RGB    2.0f
+#define SOFT_FLAT_NORMAL 0.03f
+
+/* What softTri and softWater would make of one of a square's places. */
+typedef struct SoftLook {
+  float a[10]; /* height, colour as ground, the way it faces, the water's
+                  level, how deep, how much of it is sea */
+  float flatRgb[3];
+  bool  wet;
+} SoftLook;
+
+static const float kSoftLookTol[10] = {
+  SOFT_FLAT_Y, SOFT_FLAT_RGB, SOFT_FLAT_RGB, SOFT_FLAT_RGB, SOFT_FLAT_NORMAL,
+  SOFT_FLAT_NORMAL, SOFT_FLAT_NORMAL, SOFT_FLAT_Y, SOFT_FLAT_Y * 2.0f, 0.02f
+};
+
+/* Whether the pieces from place (i0, j0) to place (i1, j1) of a square lie
+ * in one flat face: every place among them is where the four corners put
+ * it, in height, colour, direction and water, and the corners are not
+ * twisted out of a plane. */
+static bool softRectFlat(const SoftPaint *paint,
+                         SoftLook look[SOFT_CELLS + 1][SOFT_CELLS + 1], int i0,
+                         int j0, int i1, int j1) {
+  const SoftLook *c00 = &look[i0][j0], *c10 = &look[i1][j0];
+  const SoftLook *c01 = &look[i0][j1], *c11 = &look[i1][j1];
+  bool flat = paint->flat[i0][j0];
+  float slopeX, slopeZ;
+  int i, j, k;
+
+  for (i = i0; i < i1; i++) {
+    for (j = j0; j < j1; j++) {
+      if (paint->flat[i][j] != flat) return false;
+    }
+  }
+  for (k = 0; k < 10; k++) {
+    if (fabsf(c00->a[k] + c11->a[k] - c10->a[k] - c01->a[k]) >
+        kSoftLookTol[k]) {
+      return false;
+    }
+  }
+  /* Steep enough to be rock, which is coloured place by place. */
+  slopeX = (c10->a[0] - c00->a[0]) / (kSoftAt[i1] - kSoftAt[i0]);
+  slopeZ = (c01->a[0] - c00->a[0]) / (kSoftAt[j1] - kSoftAt[j0]);
+  if (1.0f / sqrtf(1.0f + slopeX * slopeX + slopeZ * slopeZ) <
+      SOFT_ROCK_SLOPE + 0.05f) {
+    return false;
+  }
+  for (i = i0; i <= i1; i++) {
+    float u = (kSoftAt[i] - kSoftAt[i0]) / (kSoftAt[i1] - kSoftAt[i0]);
+    for (j = j0; j <= j1; j++) {
+      float w = (kSoftAt[j] - kSoftAt[j0]) / (kSoftAt[j1] - kSoftAt[j0]);
+      const SoftLook *at = &look[i][j];
+      if (at->wet != c00->wet) return false;
+      for (k = 0; k < 10; k++) {
+        float want = (c00->a[k] * (1.0f - u) + c10->a[k] * u) * (1.0f - w) +
+                     (c01->a[k] * (1.0f - u) + c11->a[k] * u) * w;
+        /* A flat piece takes its colour from flatRgb, compared below. */
+        if (flat && k >= 1 && k <= 3) {
+          want = (c00->flatRgb[k - 1] * (1.0f - u) + c10->flatRgb[k - 1] * u) *
+                     (1.0f - w) +
+                 (c01->flatRgb[k - 1] * (1.0f - u) + c11->flatRgb[k - 1] * u) *
+                     w;
+          if (fabsf(at->flatRgb[k - 1] - want) > kSoftLookTol[k]) return false;
+          continue;
+        }
+        if (fabsf(at->a[k] - want) > kSoftLookTol[k]) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* Finds the flat faces among a square's sixteen pieces: rect holds each as
+ * the places of its north west and south east corners, and used marks the
+ * pieces they cover. A face of one piece, or a single row of them, is left
+ * to be drawn piece by piece, which takes no more triangles. */
+static void softFlatRects(const SoftPaint *paint, int mx, int my,
+                          SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1],
+                          bool used[SOFT_CELLS][SOFT_CELLS],
+                          int rect[SOFT_CELLS * SOFT_CELLS][4], int *rects) {
+  SoftLook look[SOFT_CELLS + 1][SOFT_CELLS + 1];
+  int i, j, k, a, b;
+
+  *rects = 0;
+  memset(used, 0, sizeof(bool) * SOFT_CELLS * SOFT_CELLS);
+  if (paint->crater) return;
+  for (i = 0; i <= SOFT_CELLS; i++) {
+    for (j = 0; j <= SOFT_CELLS; j++) {
+      const SoftVert *p = &v[i][j];
+      SoftLook *l = &look[i][j];
+      l->a[0] = p->pos[1];
+      softSolidColour(paint, p, mx, my, false, &l->a[1]);
+      softSolidColour(paint, p, mx, my, true, l->flatRgb);
+      for (k = 0; k < 3; k++) l->a[4 + k] = p->n[k];
+      l->wet = p->s.wet > 0.0f;
+      l->a[7] = l->wet ? p->s.water : 0.0f;
+      l->a[8] = l->wet ? p->s.water - p->pos[1] : 0.0f;
+      l->a[9] = l->wet ? p->s.sea : 0.0f;
+    }
+  }
+  for (j = 0; j < SOFT_CELLS; j++) {
+    for (i = 0; i < SOFT_CELLS; i++) {
+      int wide = 1, tall = 1;
+      bool clear;
+      if (used[i][j]) continue;
+      while (i + wide < SOFT_CELLS && !used[i + wide][j] &&
+             softRectFlat(paint, look, i, j, i + wide + 1, j + 1)) {
+        wide++;
+      }
+      for (;;) {
+        if (j + tall >= SOFT_CELLS) break;
+        clear = true;
+        for (a = i; a < i + wide; a++) clear = clear && !used[a][j + tall];
+        if (!clear || !softRectFlat(paint, look, i, j, i + wide, j + tall + 1)) {
+          break;
+        }
+        tall++;
+      }
+      if (wide < 2 || tall < 2) continue;
+      for (a = i; a < i + wide; a++) {
+        for (b = j; b < j + tall; b++) used[a][b] = true;
+      }
+      rect[*rects][0] = i;
+      rect[*rects][1] = j;
+      rect[*rects][2] = i + wide;
+      rect[*rects][3] = j + tall;
+      (*rects)++;
+    }
+  }
+}
+
+/* One flat face of a square, from place (i0, j0) to place (i1, j1), with
+ * the water over it. */
+static bool softRect(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
+                     SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1], int i0, int j0,
+                     int i1, int j1) {
+  const SoftVert *ring[SOFT_RING_MAX], *t[3];
+  int tri[SOFT_RING_MAX][3];
+  int count = 0, tris, i, j, k;
+  bool ok = true;
+
+  for (j = j0; j < j1; j++) ring[count++] = &v[i0][j];
+  for (i = i0; i < i1; i++) ring[count++] = &v[i][j1];
+  for (j = j1; j > j0; j--) ring[count++] = &v[i1][j];
+  for (i = i1; i > i0; i--) ring[count++] = &v[i][j0];
+  tris = softRingTris(i1 - i0, j1 - j0, tri);
+  for (k = 0; k < tris && ok; k++) {
+    t[0] = ring[tri[k][0]];
+    t[1] = ring[tri[k][1]];
+    t[2] = ring[tri[k][2]];
+    ok = softTri(out, paint, mx, my, t, paint->flat[i0][j0]);
+  }
+  return ok && softWater(out, ring, count, NULL, i1 - i0);
+}
+
 /* A square's surface in full: sixteen pieces, each two triangles cut along
- * whichever of its diagonals is nearer level. */
+ * whichever of its diagonals is nearer level, but for the flat faces among
+ * them. */
 static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
                         const SoftPaint *paint, int mx, int my) {
   SoftVert v[SOFT_CELLS + 1][SOFT_CELLS + 1];
+  bool used[SOFT_CELLS][SOFT_CELLS];
+  int rect[SOFT_CELLS * SOFT_CELLS][4], rects = 0;
   bool ok = true, level = true, stripsX = true, stripsZ = true;
   int i, j;
 
@@ -2118,8 +2534,14 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     for (j = 0; j <= SOFT_CELLS; j++) {
       softVert(ctx, mx, my, i, j, &v[i][j]);
       if (paint->crater && i > 0 && i < SOFT_CELLS && j > 0 && j < SOFT_CELLS) {
+        /* The corners of the inner ring are the lip, a little above the
+           ground; between them the sides fall to the middle, the deepest. */
         uint32_t h = hashSquare(mx, my, 103u + (uint32_t)(i * 7 + j));
-        v[i][j].pos[1] -= 0.06f + 0.06f * hashUnit(h);
+        bool across = i == SOFT_CELLS / 2, down = j == SOFT_CELLS / 2;
+        float own = 0.02f * hashUnit(h);
+        v[i][j].pos[1] += across && down    ? -0.09f - own
+                          : across || down ? -0.04f - own
+                                           : 0.025f + own;
       }
     }
   }
@@ -2158,11 +2580,21 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
     }
     return ok;
   }
+  /* Most of a shore or cliff square is as flat as open ground: the band
+     takes one side or one corner of it. Pieces that lie in one flat face,
+     coloured evenly across it, are drawn as that face from the points round
+     its edge, which looks the same for about half the triangles. */
+  softFlatRects(paint, mx, my, v, used, rect, &rects);
+  for (i = 0; i < rects && ok; i++) {
+    ok = softRect(out, paint, mx, my, v, rect[i][0], rect[i][1], rect[i][2],
+                  rect[i][3]);
+  }
   for (i = 0; i < SOFT_CELLS && ok; i++) {
     for (j = 0; j < SOFT_CELLS && ok; j++) {
       /* North west, south west, south east, north east. */
       const SoftVert *q[4], *tri[3];
       bool flat = paint->flat[i][j];
+      if (used[i][j]) continue;
       q[0] = &v[i][j];
       q[1] = &v[i][j + 1];
       q[2] = &v[i + 1][j + 1];
@@ -2179,7 +2611,7 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
         tri[0] = q[1]; tri[1] = q[2]; tri[2] = q[3];
         ok = ok && softTri(out, paint, mx, my, tri, flat);
       }
-      ok = ok && softWater(out, q, 4, NULL);
+      ok = ok && softWater(out, q, 4, NULL, 0);
     }
   }
   return ok;
@@ -2503,10 +2935,15 @@ static bool addRoadLine(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
                             const SoftNode *kept, signed char *keptPlain,
-                            int keptX, int keptY, int mx, int my) {
+                            int keptX, int keptY, int mx, int my,
+                            SoftEven *even) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
-  const uint8_t *tint = scene3dGroundIsRemembered(flags) ? kRemembered : kWhite;
+  /* What stands on the square is dimmed as the ground under its middle is,
+     so trees and walls fade with the ground and do not step at the edge of
+     the live block. */
+  uint8_t tint[4];
+  float fade[3];
   GroundSquare mine, next[8];
   SoftCtx ctx;
   SoftNode own;
@@ -2519,6 +2956,13 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   readSquare(&mine, om, heights, true, mx, my);
   if (mine.kind == SCENE3D_GROUND_UNSEEN) return true;
+  ctx.om = om;
+  ctx.tintX = mx;
+  ctx.tintY = my;
+  ctx.tintState = softTintState(om, mx, my);
+  softTintOf(&ctx, mx, my, SOFT_CELLS / 2, SOFT_CELLS / 2, fade);
+  for (i = 0; i < 3; i++) tint[i] = (uint8_t)(fade[i] * 255.0f + 0.5f);
+  tint[3] = 255;
   for (i = 0; i < 4; i++) {
     readSquare(&next[i], om, heights, true, mx + kEdges[i].dx,
                my + kEdges[i].dy);
@@ -2527,6 +2971,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   }
   ctx.om = om;
   ctx.kinds = NULL;
+  ctx.seen = NULL;
   ctx.heights = heights;
   ctx.kept = kept;
   ctx.keptX = keptX;
@@ -2609,8 +3054,13 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   plain = mine.kind != SCENE3D_GROUND_ROAD &&
           mine.kind != SCENE3D_GROUND_CRATER && softIsPlain(&ctx, mx, my);
-  ok = plain ? addSoftPlain(out, &ctx, &paint, mx, my)
-             : addSoftFull(out, &ctx, &paint, mx, my);
+  if (plain && even != NULL && softIsEven(&ctx, &paint, mx, my, even)) {
+    /* Its surface is drawn with its like, once the chunk's squares have all
+       been read. */
+  } else {
+    ok = plain ? addSoftPlain(out, &ctx, &paint, mx, my)
+               : addSoftFull(out, &ctx, &paint, mx, my);
+  }
 
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
@@ -2853,6 +3303,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    int chunkY, Scene3dGroundStyle style) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
+  SoftEven *even = NULL;
   signed char *keptPlain = NULL;
   int keptX = chunkX * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   int keptY = chunkY * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
@@ -2872,13 +3323,19 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     kept = (SoftNode *)malloc(sizeof(SoftNode) * SOFT_KEPT_ACROSS *
                               SOFT_KEPT_ACROSS);
     keptPlain = (signed char *)malloc(SOFT_KEPT_ACROSS * SOFT_KEPT_ACROSS);
+    /* Without the memory for this, every square is drawn by itself. */
+    even = (SoftEven *)calloc(SCENE3D_CHUNK_SQUARES * SCENE3D_CHUNK_SQUARES,
+                              sizeof(SoftEven));
     if (keptPlain != NULL) {
       memset(keptPlain, -1, SOFT_KEPT_ACROSS * SOFT_KEPT_ACROSS);
     }
     if (kept != NULL) {
       SoftCtx ctx;
       ctx.om = om;
+      ctx.tintX = ctx.tintY = -1;
+      ctx.tintState = 0;
       ctx.kinds = NULL;
+      ctx.seen = NULL;
       ctx.heights = heights;
       ctx.kept = NULL;
       ctx.keptX = ctx.keptY = 0;
@@ -2897,10 +3354,23 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     for (x = chunkX * SCENE3D_CHUNK_SQUARES;
          ok && x < (chunkX + 1) * SCENE3D_CHUNK_SQUARES; x++) {
       ok = atlas != NULL ? buildSquare(out, &scratch, om, atlas, heights, x, y)
-                         : buildSquareSoft(out, &scratch, om, heights, kept,
-                                           keptPlain, keptX, keptY, x, y);
+                         : buildSquareSoft(
+                               out, &scratch, om, heights, kept, keptPlain,
+                               keptX, keptY, x, y,
+                               even != NULL
+                                   ? &even[(x - chunkX * SCENE3D_CHUNK_SQUARES) *
+                                               SCENE3D_CHUNK_SQUARES +
+                                           (y - chunkY * SCENE3D_CHUNK_SQUARES)]
+                                   : NULL);
     }
   }
+  if (ok && even != NULL) {
+    ok = addSoftEven(out,
+                     (SoftEven (*)[SCENE3D_CHUNK_SQUARES])(void *)even,
+                     chunkX * SCENE3D_CHUNK_SQUARES,
+                     chunkY * SCENE3D_CHUNK_SQUARES);
+  }
+  free(even);
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
@@ -2918,14 +3388,18 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   int cx, cy, x0, x1, y0, y1;
 
   if (!inMap(mx, my)) return;
-  /* The chunks holding the squares within two of it: side faces and corner
+  /* The chunks holding the squares within four of it: side faces and corner
      heights read the squares next door, and the fade between live and
-     remembered ground reaches two squares. */
-  x0 = (mx > 1 ? mx - 2 : 0) / SCENE3D_CHUNK_SQUARES;
-  x1 = (mx < MAP_ARRAY_SIZE - 2 ? mx + 2 : MAP_ARRAY_SIZE - 1) /
+     remembered ground reaches SOFT_TINT_SQUARES. */
+  x0 = (mx > SOFT_TINT_SQUARES ? mx - SOFT_TINT_SQUARES : 0) /
        SCENE3D_CHUNK_SQUARES;
-  y0 = (my > 1 ? my - 2 : 0) / SCENE3D_CHUNK_SQUARES;
-  y1 = (my < MAP_ARRAY_SIZE - 2 ? my + 2 : MAP_ARRAY_SIZE - 1) /
+  x1 = (mx < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? mx + SOFT_TINT_SQUARES
+                                                : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
+  y0 = (my > SOFT_TINT_SQUARES ? my - SOFT_TINT_SQUARES : 0) /
+       SCENE3D_CHUNK_SQUARES;
+  y1 = (my < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? my + SOFT_TINT_SQUARES
+                                                : MAP_ARRAY_SIZE - 1) /
        SCENE3D_CHUNK_SQUARES;
   for (cy = y0; cy <= y1; cy++) {
     for (cx = x0; cx <= x1; cx++) {

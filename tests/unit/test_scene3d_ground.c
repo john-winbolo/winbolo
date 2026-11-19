@@ -255,8 +255,27 @@ int run_scene3d_ground_counts(void) {
                 sea->tile[x][y] = DEEP_SEA_SOLID;
             }
         }
+        /* All of it live: where live ground fades into remembered ground
+         * the colour changes from square to square and nothing is merged. */
+        memset(sea->flags, LIVE, sizeof(sea->flags));
         UT_ASSERT(scene3dGroundBuildChunk(&m, sea, NULL, NULL, CX, CY));
-        UT_ASSERT(m.vertCount == 256 * 10 && m.indexCount == 256 * 12);
+        /* And a whole chunk of it, all one depth and colour, is one
+         * rectangle of bed and one of surface, each filled from the 64
+         * points round its edge: 62 triangles. The bed's vertices are three
+         * to a triangle and the surface's are shared. */
+        UT_ASSERT_MSG(m.indexCount == 2 * 62 * 3, "%u indices %u vertices",
+                      (unsigned)m.indexCount, (unsigned)m.vertCount);
+        UT_ASSERT(m.vertCount == 62 * 3 + 64);
+        {
+            /* Every corner of every square along the chunk's edge is a
+             * vertex, so the chunk next door meets it point for point. */
+            uint32_t k;
+            int onWest = 0;
+            for (k = 62 * 3; k < m.vertCount; k++) {
+                if (m.verts[k].pos[0] == (float)X0) onWest++;
+            }
+            UT_ASSERT(onWest == SCENE3D_CHUNK_SQUARES + 1);
+        }
         free(sea);
         UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     }
@@ -386,34 +405,38 @@ int run_scene3d_ground_remembered(void) {
      * middle. Squares differ a little in shade, but far less than the
      * dimming. */
     UT_ASSERT(m.vertCount == 256 * 12);
-    for (i = 0; i < m.vertCount; i += 12) {
-        const Scene3dVertex *nw = &m.verts[i];
-        const Scene3dVertex *lit = &m.verts[m.vertCount - 1];
-        if (nw->pos[0] < (float)(X0 + 8)) {
-            UT_ASSERT(nw->rgba[0] < lit->rgba[0] - 20 &&
-                      nw->rgba[1] < lit->rgba[1] - 20);
-            UT_ASSERT(nw->rgba[3] == 255);
-            dimmed++;
-        } else {
-            UT_ASSERT(abs((int)nw->rgba[1] - (int)lit->rgba[1]) < 20);
-            bright++;
-        }
-    }
-    UT_ASSERT(dimmed == 128 && bright == 128);
-    /* Along the line where the two halves meet the dimming is half done, so
-     * the line is a short fade and not an edge. */
+    /* The dimming fades in over four squares either side of the line
+     * between the halves, so that the live block has no outline: squares
+     * well into the remembered half are dimmed in full, squares well into
+     * the live half not at all, and between them each square going east is
+     * no dimmer than the one before. */
     {
-        const Scene3dVertex *lit = &m.verts[m.vertCount - 1];
-        const Scene3dVertex *dim = &m.verts[12 * 20];
-        int onLine = 0;
-        for (i = 0; i < m.vertCount; i++) {
-            const Scene3dVertex *v = &m.verts[i];
-            if (v->pos[0] != (float)(X0 + 8)) continue;
-            UT_ASSERT(v->rgba[1] > dim->rgba[1] + 8 &&
-                      v->rgba[1] < lit->rgba[1] - 8);
-            onLine++;
+        const Scene3dVertex *lit = &m.verts[12 * (16 * 7 + 13)];
+        int row[SCENE3D_CHUNK_SQUARES];
+        int x;
+        UT_ASSERT(lit->pos[0] == (float)(X0 + 13) + 0.5f);
+        for (i = 0; i < m.vertCount; i += 12) {
+            const Scene3dVertex *mid = &m.verts[i];
+            UT_ASSERT(mid->rgba[3] == 255);
+            if (mid->pos[0] < (float)(X0 + 3)) {
+                UT_ASSERT(mid->rgba[0] < lit->rgba[0] - 15 &&
+                          mid->rgba[1] < lit->rgba[1] - 15);
+                dimmed++;
+            } else if (mid->pos[0] > (float)(X0 + 12)) {
+                UT_ASSERT(abs((int)mid->rgba[1] - (int)lit->rgba[1]) < 20);
+                bright++;
+            }
         }
-        UT_ASSERT(onLine > 0);
+        UT_ASSERT(dimmed == 48 && bright == 64);
+        /* One row across the middle of the chunk: the middles of its
+         * squares, which are each a shade of their own by up to an eighth. */
+        for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) {
+            row[x] = m.verts[12 * (16 * 7 + x)].rgba[1];
+        }
+        for (x = 4; x < 12; x++) {
+            UT_ASSERT(row[x] > row[1] - 22 && row[x] < row[14] + 22);
+        }
+        UT_ASSERT(row[8] > row[1] + 6 && row[8] < row[14] - 6);
     }
 
     scene3dMeshFree(&m);

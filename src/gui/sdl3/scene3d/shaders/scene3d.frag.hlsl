@@ -277,7 +277,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* The sun's glitter: where the level water would throw the sun at the
      * eye, the tops of the ripples flash brighter than white. */
     float3 halfway = normalize(toCamera / max(distance, 0.001) - uLightDir.xyz);
-    float sun = pow(saturate(halfway.y), 120.0) * glint * 2.0 * input.colour.b;
+    /* Kept under white: brighter, the glow round it joined the flashes into
+     * white patches that lay on the water like ice. */
+    float sun = pow(saturate(halfway.y), 120.0) * glint * 0.45 * input.colour.b;
     float3 mirrored = lerp(uFogColour.rgb, uSky.rgb, 0.5 * saturate(1.0 - low));
     if (input.uv.x > -0.5 || input.colour.a > 0.998) {
       /* Solid water, as a tile sheet's is. */
@@ -367,6 +369,12 @@ float4 main(FragmentInput input) : SV_Target0 {
     hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
   }
   colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
+  if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5))) {
+    /* Smoke, dust and fire thin out as they come close to the eye, where a
+     * puff would otherwise fill the picture and hide what the player is
+     * looking at. */
+    colour.a *= smoothstep(0.7, 2.6, distance);
+  }
   if (uMore.z > 0.5) {
     /* A solid surface in a frame that is finished afterwards: its alpha is
      * how far it is from the eye, which the pass that finds creases reads. */

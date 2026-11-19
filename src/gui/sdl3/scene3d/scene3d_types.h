@@ -123,6 +123,10 @@ extern "C" {
                                              with none has its leaves drawn
                                              at every distance. Carries what
                                              leaves carry */
+#define SCENE3D_MATERIAL_FACING 14.0f /* a flat see-through shape, drawn in
+                                         its x and y, that the drawer turns
+                                         to face the eye when it batches it:
+                                         a puff of smoke. Drawn as plain */
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))
@@ -195,6 +199,16 @@ int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
+
+/* The same four for a state a view owns (scene3d_entities.h); NULL is the
+ * process's own, which the four above work on. */
+typedef struct Scene3dEntityState Scene3dEntityState;
+int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
+                               float (*clear)[4], int max);
+const struct Scene3dMesh *scene3dEntitiesMarksIn(
+    const Scene3dEntityState *state, uint32_t *revision);
+bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);
+void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality);
 
 #ifdef __cplusplus
 }

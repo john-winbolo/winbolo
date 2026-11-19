@@ -5498,6 +5498,13 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/gui/sdl3/dialogs/imgui_nav_outline.cpp
     # The recap clip GIF rules, for test_clip_gif_core.c.
     src/gui/sdl3/dialogs/clip_gif_core.c
+    # The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set
+    # beside the scene3d library) and their tests.
+    ${WINBOLO_SCENE3D_SOURCES}
+    tests/unit/test_scene3d_mesh.c
+    tests/unit/test_scene3d_ground.c
+    tests/unit/test_scene3d_camera.c
+    tests/unit/test_scene3d_entities.c
 )
 
 if(WB_NETDEBUG)
@@ -8274,28 +8281,7 @@ set(_unit_test_names
     workshop_map_dir_absent
     workshop_use_local_rel_path
     workshop_use_local
-)
-# wire_corpus_capture is intentionally omitted: it runs a loopback session to
-# regenerate fixtures and is invoked on demand via
-# `WinBoloUnitTests --test wire_corpus_capture`, not under CTest.
-# spectator_seed_capture is omitted for the same reason: it regenerates the
-# committed spectator_seed.bin fixture on demand.
-# wbv_v2_capture is omitted for the same reason: it (re)writes the committed
-# spectator_v2.wbv fixture and is invoked on demand via
-# `WinBoloUnitTests --test wbv_v2_capture`; CTest only runs wbv_reader_v1/v2.
-# wbv_summary_capture is omitted for the same reason: it (re)writes the
-# committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
-# compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
-# The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set beside
-# the scene3d library) and their tests.
-target_sources(WinBoloUnitTests PRIVATE
-    ${WINBOLO_SCENE3D_SOURCES}
-    tests/unit/test_scene3d_mesh.c
-    tests/unit/test_scene3d_ground.c
-    tests/unit/test_scene3d_camera.c
-    tests/unit/test_scene3d_entities.c
-)
-list(APPEND _unit_test_names
+    # The 3D view's files with no GPU in them.
     scene3d_mesh_primitives
     scene3d_models
     scene3d_ground_tiles
@@ -8311,7 +8297,19 @@ list(APPEND _unit_test_names
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_entities_motion
+    scene3d_entities_false
 )
+# wire_corpus_capture is intentionally omitted: it runs a loopback session to
+# regenerate fixtures and is invoked on demand via
+# `WinBoloUnitTests --test wire_corpus_capture`, not under CTest.
+# spectator_seed_capture is omitted for the same reason: it regenerates the
+# committed spectator_seed.bin fixture on demand.
+# wbv_v2_capture is omitted for the same reason: it (re)writes the committed
+# spectator_v2.wbv fixture and is invoked on demand via
+# `WinBoloUnitTests --test wbv_v2_capture`; CTest only runs wbv_reader_v1/v2.
+# wbv_summary_capture is omitted for the same reason: it (re)writes the
+# committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
+# compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
 # Writes the 3D view's models and a sample piece of map as OBJ files and as
 # pictures from a software rasteriser, for looking at the meshes with no GPU.
 # Built on request only: cmake --build <dir> --target Scene3dDump.

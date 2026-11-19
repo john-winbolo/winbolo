@@ -49,9 +49,11 @@
  *  Remembered ground. A square that is not live, or is
  *  hidden, has its vertex colours multiplied by
  *  SCENE3D_REMEMBERED_RGB, so the drawer dims it by doing
- *  nothing at all. On painted ground the vertices along the
- *  line between live and remembered squares are dimmed half
- *  way, so the line is a short fade.
+ *  nothing at all. On painted ground the one fades into the
+ *  other over four squares either side of the line between
+ *  them, and what stands on a square fades with the ground
+ *  under it, so the live block has no outline even from
+ *  straight above.
  *********************************************************/
 
 #ifndef SCENE3D_GROUND_H
@@ -90,9 +92,9 @@ extern "C" {
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 172
-#define SCENE3D_REMEMBERED_G 182
-#define SCENE3D_REMEMBERED_B 200
+#define SCENE3D_REMEMBERED_R 184
+#define SCENE3D_REMEMBERED_G 192
+#define SCENE3D_REMEMBERED_B 208
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
@@ -155,9 +157,9 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    int chunkY, Scene3dGroundStyle style);
 
 /* Marks, in a SCENE3D_CHUNK_COUNT array, every chunk whose mesh depends on
- * square (mx, my): its own, and the neighbours when it is within two squares
+ * square (mx, my): its own, and the neighbours when it is within four squares
  * of a chunk edge, since side faces and corner heights read the squares next
- * door and the fade into remembered ground reaches two squares. */
+ * door and the fade into remembered ground reaches four squares. */
 void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
                              int my);
 
@@ -216,6 +218,12 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
  * level is measured from, not the bed. Zero for a point off the map, and for
  * NULL heights before any sync. */
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
+
+/* The same with what each square is taken from `seen`, a view's own record of
+ * the map it last synced, so that two views of different maps in one process
+ * each read their own ground. NULL for seen is scene3dGroundHeightAt. */
+float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
+                              const uint8_t *heights, float x, float z);
 
 #ifdef __cplusplus
 }

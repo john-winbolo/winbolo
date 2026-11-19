@@ -343,8 +343,17 @@ int run_scene3d_models(void) {
         for (param = 0; param < SCENE3D_PUFF_STAGES; param++) {
             scene3dMeshClear(&m);
             UT_ASSERT(scene3dModelPuff(&m, team, param));
-            UT_ASSERT(m.verts[0].rgba[3] < last && m.verts[0].rgba[3] > 0);
-            last = m.verts[0].rgba[3];
+            /* A soft disc: clear at its rim, which comes first, and
+             * thickest at its middle, the last vertex of the first disc.
+             * Every vertex asks to be turned to face the eye. */
+            UT_ASSERT(m.verts[0].rgba[3] == 0);
+            UT_ASSERT(m.verts[9].rgba[3] < last && m.verts[9].rgba[3] > 0);
+            last = m.verts[9].rgba[3];
+            for (i = 0; i < m.vertCount; i++) {
+                UT_ASSERT(m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
+                          m.verts[i].uv[1] == SCENE3D_MATERIAL_FACING);
+                UT_ASSERT(m.verts[i].rgba[3] < 255);
+            }
         }
         scene3dMeshClear(&m);
         UT_ASSERT(scene3dModelMuzzleFlash(&m, 0));
