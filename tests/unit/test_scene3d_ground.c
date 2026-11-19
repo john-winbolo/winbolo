@@ -255,8 +255,27 @@ int run_scene3d_ground_counts(void) {
                 sea->tile[x][y] = DEEP_SEA_SOLID;
             }
         }
+        /* All of it live: where live ground fades into remembered ground
+         * the colour changes from square to square and nothing is merged. */
+        memset(sea->flags, LIVE, sizeof(sea->flags));
         UT_ASSERT(scene3dGroundBuildChunk(&m, sea, NULL, NULL, CX, CY));
-        UT_ASSERT(m.vertCount == 256 * 10 && m.indexCount == 256 * 12);
+        /* And a whole chunk of it, all one depth and colour, is one
+         * rectangle of bed and one of surface, each filled from the 64
+         * points round its edge: 62 triangles. The bed's vertices are three
+         * to a triangle and the surface's are shared. */
+        UT_ASSERT_MSG(m.indexCount == 2 * 62 * 3, "%u indices %u vertices",
+                      (unsigned)m.indexCount, (unsigned)m.vertCount);
+        UT_ASSERT(m.vertCount == 62 * 3 + 64);
+        {
+            /* Every corner of every square along the chunk's edge is a
+             * vertex, so the chunk next door meets it point for point. */
+            uint32_t k;
+            int onWest = 0;
+            for (k = 62 * 3; k < m.vertCount; k++) {
+                if (m.verts[k].pos[0] == (float)X0) onWest++;
+            }
+            UT_ASSERT(onWest == SCENE3D_CHUNK_SQUARES + 1);
+        }
         free(sea);
         UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     }
