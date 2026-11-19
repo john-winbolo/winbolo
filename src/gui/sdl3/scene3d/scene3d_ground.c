@@ -1411,6 +1411,9 @@ typedef struct SoftCtx {
      read once. NULL when nothing is kept. */
   const struct SoftNode *kept;
   int                    keptX, keptY; /* the first kept square */
+  /* For each kept square, whether softIsPlain found it plain: 1, 0, or -1
+     for not yet asked. NULL when nothing is kept. */
+  signed char           *keptPlain;
 } SoftCtx;
 
 #define SOFT_KEPT_MARGIN 3
@@ -1605,6 +1608,7 @@ float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
   ctx.heights = heights;
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
+  ctx.keptPlain = NULL;
   if (heights == NULL && ctx.kinds == NULL) return 0.0f;
   mx = (int)floorf(x);
   my = (int)floorf(z);
@@ -1925,8 +1929,18 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
  * them from each other, so that its surface is a plain blend. */
 static bool softIsPlain(const SoftCtx *ctx, int mx, int my) {
   SoftNode n[3][3];
+  signed char *known = NULL;
   bool unknown = false, water = false;
   int i, j;
+
+  if (ctx->keptPlain != NULL) {
+    int kx = mx - ctx->keptX, ky = my - ctx->keptY;
+    if (kx >= 0 && kx < SOFT_KEPT_ACROSS && ky >= 0 && ky < SOFT_KEPT_ACROSS) {
+      known = &ctx->keptPlain[kx * SOFT_KEPT_ACROSS + ky];
+      if (*known >= 0) return *known != 0;
+      *known = 0;
+    }
+  }
   for (i = 0; i < 3; i++) {
     for (j = 0; j < 3; j++) {
       softNode(ctx, mx + i - 1, my + j - 1, &n[i][j]);
@@ -1943,7 +1957,48 @@ static bool softIsPlain(const SoftCtx *ctx, int mx, int my) {
       if (softSplit(&n[j][i], &n[j + 1][i])) return false;
     }
   }
+  if (known != NULL) *known = 1;
   return true;
+}
+
+/* Whether a plain square and its eight neighbours are all at one level with
+ * no wall among them and one kind of water or none: its surface is then
+ * level and every place on it reads the same. */
+static bool softIsLevel(const SoftCtx *ctx, int mx, int my, SoftNode *own) {
+  SoftNode n;
+  int i, j;
+  softNode(ctx, mx, my, own);
+  if (own->wall) return false;
+  for (i = -1; i <= 1; i++) {
+    for (j = -1; j <= 1; j++) {
+      softNode(ctx, mx + i, my + j, &n);
+      if (n.wall || n.bed != own->bed || n.deep != own->deep ||
+          n.water != own->water) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* softVert for a square softIsLevel passed. */
+static void softVertLevel(const SoftCtx *ctx, const SoftNode *own, int mx,
+                          int my, int i, int j, SoftVert *v) {
+  memset(&v->s, 0, sizeof(v->s));
+  v->s.y = own->bed;
+  if (own->water) {
+    v->s.wet = 1.0f;
+    v->s.ground = own->h;
+    v->s.water = own->level;
+    v->s.sea = own->deep ? 1.0f : 0.0f;
+  }
+  v->pos[0] = (float)mx + kSoftAt[i];
+  v->pos[1] = own->bed;
+  v->pos[2] = (float)my + kSoftAt[j];
+  v->n[0] = 0.0f;
+  v->n[1] = 1.0f;
+  v->n[2] = 0.0f;
+  softTint(ctx->om, mx, my, i, j, v->tint);
 }
 
 /* Whether a square's ground is drawn in full, with every place along its
@@ -1979,19 +2034,27 @@ static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
   static const int kNext[4][2] = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } };
   SoftVert ring[16], centre;
   const SoftVert *use[16], *tri[3];
+  SoftNode own;
+  bool level = softIsLevel(ctx, mx, my, &own);
   bool ok = true;
   int count = 0, e, k, i;
 
-  softVert(ctx, mx, my, 2, 2, &centre);
+  if (level) softVertLevel(ctx, &own, mx, my, 2, 2, &centre);
+  else softVert(ctx, mx, my, 2, 2, &centre);
   for (e = 0; e < 4; e++) {
     bool full = softDrawnInFull(ctx, mx + kNext[e][0], my + kNext[e][1]);
-    softVert(ctx, mx, my, kStart[e][0], kStart[e][1], &ring[count]);
+    if (level) {
+      softVertLevel(ctx, &own, mx, my, kStart[e][0], kStart[e][1],
+                    &ring[count]);
+    } else {
+      softVert(ctx, mx, my, kStart[e][0], kStart[e][1], &ring[count]);
+    }
     count++;
     for (k = 1; k < SOFT_CELLS; k++) {
       int li = kStart[e][0] + kStep[e][0] * k, lj = kStart[e][1] + kStep[e][1] * k;
       if (!full) {
         SoftSample ends[2], mid;
-        if (k != SOFT_CELLS / 2) continue;
+        if (level || k != SOFT_CELLS / 2) continue;
         softEval(ctx, (float)mx + kSoftAt[kStart[e][0]],
                  (float)my + kSoftAt[kStart[e][1]], &ends[0]);
         softEval(ctx, (float)mx + kSoftAt[kStart[(e + 1) & 3][0]],
@@ -1999,7 +2062,8 @@ static bool addSoftPlain(Scene3dMesh *out, const SoftCtx *ctx,
         softEval(ctx, (float)mx + kSoftAt[li], (float)my + kSoftAt[lj], &mid);
         if (fabsf(mid.y - (ends[0].y + ends[1].y) * 0.5f) < 1e-4f) continue;
       }
-      softVert(ctx, mx, my, li, lj, &ring[count]);
+      if (level) softVertLevel(ctx, &own, mx, my, li, lj, &ring[count]);
+      else softVert(ctx, mx, my, li, lj, &ring[count]);
       count++;
     }
   }
@@ -2399,8 +2463,8 @@ static bool addRoadLine(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 /* One square of painted ground. */
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
-                            const SoftNode *kept, int keptX, int keptY,
-                            int mx, int my) {
+                            const SoftNode *kept, signed char *keptPlain,
+                            int keptX, int keptY, int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
   const uint8_t *tint = scene3dGroundIsRemembered(flags) ? kRemembered : kWhite;
@@ -2428,6 +2492,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   ctx.kept = kept;
   ctx.keptX = keptX;
   ctx.keptY = keptY;
+  ctx.keptPlain = kept != NULL ? keptPlain : NULL;
   softNode(&ctx, mx, my, &own);
   corner[NW] = softHeightIn(&ctx, mx, my, 0.0f, 0.0f);
   corner[SW] = softHeightIn(&ctx, mx, my, 0.0f, 1.0f);
@@ -2747,6 +2812,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    int chunkY, Scene3dGroundStyle style) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
+  signed char *keptPlain = NULL;
   int keptX = chunkX * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   int keptY = chunkY * SCENE3D_CHUNK_SQUARES - SOFT_KEPT_MARGIN;
   bool ok = true;
@@ -2764,6 +2830,10 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
        memory for it each is read as it is wanted. */
     kept = (SoftNode *)malloc(sizeof(SoftNode) * SOFT_KEPT_ACROSS *
                               SOFT_KEPT_ACROSS);
+    keptPlain = (signed char *)malloc(SOFT_KEPT_ACROSS * SOFT_KEPT_ACROSS);
+    if (keptPlain != NULL) {
+      memset(keptPlain, -1, SOFT_KEPT_ACROSS * SOFT_KEPT_ACROSS);
+    }
     if (kept != NULL) {
       SoftCtx ctx;
       ctx.om = om;
@@ -2771,6 +2841,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
       ctx.heights = heights;
       ctx.kept = NULL;
       ctx.keptX = ctx.keptY = 0;
+  ctx.keptPlain = NULL;
       for (x = 0; x < SOFT_KEPT_ACROSS; x++) {
         for (y = 0; y < SOFT_KEPT_ACROSS; y++) {
           softNode(&ctx, keptX + x, keptY + y,
@@ -2786,7 +2857,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
          ok && x < (chunkX + 1) * SCENE3D_CHUNK_SQUARES; x++) {
       ok = atlas != NULL ? buildSquare(out, &scratch, om, atlas, heights, x, y)
                          : buildSquareSoft(out, &scratch, om, heights, kept,
-                                           keptX, keptY, x, y);
+                                           keptPlain, keptX, keptY, x, y);
     }
   }
 
@@ -2794,6 +2865,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);
   free(kept);
+  free(keptPlain);
   return ok;
 }
 
