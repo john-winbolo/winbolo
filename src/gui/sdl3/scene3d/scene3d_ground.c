@@ -1405,6 +1405,15 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY) {
+  (void)atlas;
+  return scene3dGroundBuildChunkStyled(out, om, NULL, heights, chunkX, chunkY,
+                                       SCENE3D_GROUND_STYLE_PAINTED);
+}
+
+bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
+                                   const Scene3dAtlas *atlas,
+                                   const uint8_t *heights, int chunkX,
+                                   int chunkY, Scene3dGroundStyle style) {
   GroundScratch scratch;
   bool ok = true;
   int x, y, i;
@@ -1415,6 +1424,7 @@ bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
+  if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
 
   for (y = chunkY * SCENE3D_CHUNK_SQUARES;
        ok && y < (chunkY + 1) * SCENE3D_CHUNK_SQUARES; y++) {

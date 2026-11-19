@@ -771,7 +771,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   bool ok = true;
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
-      ok = scene3dGroundBuildChunk(&mesh, om, atlas, NULL, cx, cy);
+      ok = scene3dGroundBuildChunkStyled(
+          &mesh, om, atlas, NULL, cx, cy,
+          atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
+                        : SCENE3D_GROUND_STYLE_PAINTED);
       if (ok && mesh.indexCount > 0) {
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);

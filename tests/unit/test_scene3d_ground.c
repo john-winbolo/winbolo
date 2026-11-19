@@ -121,14 +121,17 @@ int run_scene3d_ground_counts(void) {
 
     /* A chunk nothing has been seen in is empty, and so is one off the
      * grid. */
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, 0, 0));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, 0, 0,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 0 && m.indexCount == 0);
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, 16, 0));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, 16, 0,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 0);
 
     /* 256 flat squares: a quad each, in world space, textured from the
      * grass rect and left white. */
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 && m.indexCount == 256 * 6);
     for (i = 0; i < m.vertCount; i++) {
         const Scene3dVertex *v = &m.verts[i];
@@ -147,6 +150,11 @@ int run_scene3d_ground_counts(void) {
               m.verts[2].pos[2] == (float)(Y0 + 1));
     UT_ASSERT(m.verts[2].uv[0] == 0.1875f && m.verts[2].uv[1] == 0.3125f);
 
+    /* The plain builder paints whether or not it is handed an atlas. */
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(m.vertCount == 256 * 5);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE);
+
     /* No atlas: painted ground with no texture, each square four triangles
      * round its middle, marked as ground for the drawer. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
@@ -158,7 +166,8 @@ int run_scene3d_ground_counts(void) {
     /* One building: its ground quad becomes a roof one wall height up and
      * four walls are added, each a base course and the wall above it. */
     om->tile[X0 + 5][Y0 + 5] = BUILD_SINGLE;
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 32 && m.indexCount == 256 * 6 + 48);
     UT_ASSERT(uprightTriangles(&m) == 16);
     {
@@ -170,14 +179,16 @@ int run_scene3d_ground_counts(void) {
     /* A second building beside it: the wall between the two is left out on
      * both sides. */
     om->tile[X0 + 6][Y0 + 5] = BUILD_HORZ;
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 24 + 24);
     UT_ASSERT(uprightTriangles(&m) == 24);
 
     /* A river square in the grass sits lower, and each of its four
      * neighbours grows a bank down to it. */
     om->tile[X0 + 10][Y0 + 10] = RIVER_SOLID;
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 48 + 16);
     UT_ASSERT(uprightTriangles(&m) == 24 + 8);
     {
@@ -190,7 +201,8 @@ int run_scene3d_ground_counts(void) {
      * between the two, and a bank from each of the six grass squares round
      * the pair. */
     om->tile[X0 + 11][Y0 + 10] = DEEP_SEA_SOLID;
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 48 + 24);
 
     /* Painted, the same water has a sloping bank inside each square along
@@ -212,13 +224,15 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(lo[1] < SCENE3D_RIVER_LEVEL - 0.05f);
     }
     UT_ASSERT(badNormals(&m) == 0);
-    UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
 
     /* A mine adds a model on its square and nothing else moves. */
     {
         uint32_t before = m.vertCount;
         om->flags[X0 + 2][Y0 + 12] |= OVERVIEW_F_MINE;
-        UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
         UT_ASSERT(m.vertCount > before);
     }
 
