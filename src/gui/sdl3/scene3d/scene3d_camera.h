@@ -140,7 +140,7 @@ void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
 float scene3dCameraFollowWeight(float slide);
 
 /* Moves the camera towards where the tank at world (x, y, z), facing
- * `heading`, wants it, by dt seconds' worth, and works the matrices out.
+ * `heading`, puts it, by dt seconds' worth, and works the matrices out.
  * The first update, a dt of 0 or less, and a jump of more than
  * SCENE3D_CAM_CUT_DISTANCE all put the camera straight there. */
 void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
@@ -163,7 +163,7 @@ bool scene3dCameraPickGround(const Scene3dCamera *cam, float px, float py,
                              const uint8_t *heights, float hit[3], int *mapX,
                              int *mapY);
 
-/* Where a world point lands in the view, in pixels from its top left. False
+/* Where a world point is drawn in the view, in pixels from its top left. False
  * for a point behind the camera; a point in front but outside the view
  * returns true with coordinates outside 0..viewW, 0..viewH. */
 bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],

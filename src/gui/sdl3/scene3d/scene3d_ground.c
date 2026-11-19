@@ -341,7 +341,7 @@ static bool addSurface(Scene3dMesh *out, int mx, int my, const float corner[4],
 
 /* The square's surface as a patch whose inside is pushed up (a mound) or
  * down (a dish) by hashed amounts between lowAmount and highAmount. The edge
- * stays where the neighbours expect it. */
+ * stays level with the neighbours' edges. */
 static bool addPatch(Scene3dMesh *out, int mx, int my, const float corner[4],
                      const Scene3dUvRect *uv, const uint8_t rgba[4],
                      float lowAmount, float highAmount, uint32_t salt) {

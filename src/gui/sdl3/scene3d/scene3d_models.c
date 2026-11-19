@@ -90,9 +90,9 @@ static bool addProfileX(Scene3dMesh *out, const float (*zy)[2], int n,
                              x0, x1, rgba, SCENE3D_CAP_BOTH);
 }
 
-/* A plan view pushed up from y0 to y1. The outline is (x, z) pairs,
+/* A view from above pushed up from y0 to y1. The outline is (x, z) pairs,
  * counter-clockwise as drawn on the map with north up. */
-static bool addPlanY(Scene3dMesh *out, const float (*xz)[2], int n, float y0,
+static bool addOutlineY(Scene3dMesh *out, const float (*xz)[2], int n, float y0,
                      float y1, const uint8_t rgba[4]) {
   float uv[SCENE3D_MAX_RING][2];
   int i;
@@ -191,8 +191,8 @@ bool scene3dModelBoat(Scene3dMesh *out) {
     deck[i][0] = hull[i][0] * 0.84f;
     deck[i][1] = hull[i][1] * 0.88f;
   }
-  return addPlanY(out, hull, 7, -0.05f, 0.09f, hullCol) &&
-         addPlanY(out, (const float (*)[2])deck, 7, 0.09f,
+  return addOutlineY(out, hull, 7, -0.05f, 0.09f, hullCol) &&
+         addOutlineY(out, (const float (*)[2])deck, 7, 0.09f,
                   SCENE3D_BOAT_DECK_HEIGHT, deckCol);
 }
 
@@ -296,7 +296,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
     wedge[1][1] = cornerZ[i + 1];
     wedge[2][0] = cornerX[i];
     wedge[2][1] = cornerZ[i];
-    ok = addPlanY(out, (const float (*)[2])wedge, 3, 0.0f, top, col);
+    ok = addOutlineY(out, (const float (*)[2])wedge, 3, 0.0f, top, col);
   }
   if (damage < 6) {
     ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f,

@@ -28,7 +28,7 @@
  *  Positions use the lists' 0..255 world offsets, so things
  *  move as finely as the sim reports them.
  *
- *  What the lists say and how it is read:
+ *  What the lists hold and how it is read:
  *    Tank     mx/my + wx/wy is the sprite's top left corner,
  *             half a square before the tank's centre. angle
  *             is the heading, 256 to a turn clockwise from

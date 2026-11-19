@@ -175,7 +175,7 @@ int run_scene3d_mesh_primitives(void) {
         UT_ASSERT(fabsf(blo[1] - 1.0f) < 1e-4f && fabsf(bhi[1] - 1.4f) < 1e-4f);
         UT_ASSERT(firstBadNormal(&copy) == 0);
         UT_ASSERT(copy.verts[0].rgba[0] == 100 && copy.verts[0].rgba[1] == 20);
-        /* A second append lands after the first with its indices moved on. */
+        /* A second append goes after the first with its indices moved on. */
         UT_ASSERT(scene3dMeshAppend(&copy, &m, NULL, NULL));
         UT_ASSERT(copy.vertCount == 48 && copy.indices[36] == 24);
         UT_ASSERT(firstBadNormal(&copy) == 0);

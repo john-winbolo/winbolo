@@ -94,7 +94,7 @@ int run_scene3d_camera_matrices(void) {
     UT_ASSERT(!scene3dMatInvert(b, c));
     UT_ASSERT(maxDiff(b, id) == 0.0f);
 
-    /* Look-at: the eye lands on the origin, the target straight ahead down
+    /* Look-at: the eye goes to the origin, the target straight ahead down
      * -Z, and east is to the right when looking north. */
     scene3dMatLookAt(a, eye, target, up);
     scene3dMatTransform(v, a, eye[0], eye[1], eye[2], 1.0f);

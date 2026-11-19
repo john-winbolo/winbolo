@@ -202,7 +202,7 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(out[2].heading == 0.0f);
     UT_ASSERT(memcmp(out[2].rgba, kScene3dColourAlly, 4) == 0);
 
-    /* Without the map nothing is said about trees. */
+    /* Without the map the trees flag is never set. */
     count = scene3dEntitiesBuild(out, 16, &tanks, NULL, NULL, NULL, NULL);
     UT_ASSERT(count == 3 && (out[1].flags & SCENE3D_ENT_IN_TREES) == 0);
 

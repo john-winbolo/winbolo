@@ -303,7 +303,7 @@ bool scene3dMeshAddPrism(Scene3dMesh *m, const float (*outline)[2], int n,
 
 bool scene3dMeshAddFrustum(Scene3dMesh *m, float cx, float cz, float y0,
                            float y1, float r0, float r1, int sides,
-                           float phase, const uint8_t rgba[4], unsigned caps) {
+                           float turn, const uint8_t rgba[4], unsigned caps) {
   float ringX[SCENE3D_MAX_RING + 1], ringZ[SCENE3D_MAX_RING + 1];
   float bottomC[3], topC[3];
   int i;
@@ -316,7 +316,7 @@ bool scene3dMeshAddFrustum(Scene3dMesh *m, float cx, float cz, float y0,
   }
 
   for (i = 0; i <= sides; i++) {
-    float a = phase + (float)(i % sides) * (6.28318530718f / (float)sides);
+    float a = turn + (float)(i % sides) * (6.28318530718f / (float)sides);
     ringX[i] = cosf(a);
     ringZ[i] = sinf(a);
   }

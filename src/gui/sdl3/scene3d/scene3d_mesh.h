@@ -110,11 +110,11 @@ bool scene3dMeshAddPrism(Scene3dMesh *m, const float (*outline)[2], int n,
                          unsigned caps);
 
 /* An upright ring of `sides` flat faces round (cx, cz), radius r0 at y0 and
- * r1 at y1 (y0 < y1). Either radius may be 0, which makes a cone. phase
+ * r1 at y1 (y0 < y1). Either radius may be 0, which makes a cone. turn
  * turns the ring: at 0 the first corner is due east. */
 bool scene3dMeshAddFrustum(Scene3dMesh *m, float cx, float cz, float y0,
                            float y1, float r0, float r1, int sides,
-                           float phase, const uint8_t rgba[4], unsigned caps);
+                           float turn, const uint8_t rgba[4], unsigned caps);
 
 /* Appends src to dst through a column-major 4x4 matrix (NULL for none).
  * Normals go through its upper 3x3 and are made unit length again, which is

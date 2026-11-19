@@ -201,7 +201,7 @@ int run_scene3d_ground_counts(void) {
 }
 
 int run_scene3d_ground_winding(void) {
-    /* One of everything the builder knows, repeated down the chunk. */
+    /* One of every kind of square, repeated down the chunk. */
     static const BYTE kTiles[] = {
         GRASS, SWAMP, ROAD_HORZ, ROAD_WATER9, CRATER_SINGLE, RUBBLE,
         FOREST_SINGLE, RIVER_SOLID, DEEP_SEA_SOLID, BOAT_3, BUILD_SOLID,
