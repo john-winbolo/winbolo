@@ -442,6 +442,17 @@ static int entitiesEffects(void) {
     tanks.pos[0].wx = 0;
     UT_ASSERT(scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL) == 1);
 
+    /* A tank in a river with no boat stands in the water, not on it. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = RIVER_SOLID;
+    tanks.pos[0].mx = 60;
+    tanks.pos[0].my = 60;
+    tanks.pos[0].wx = 0;
+    count = scene3dEntitiesBuild(out, 32, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(count >= 1 && out[0].kind == SCENE3D_MODEL_TANK);
+    UT_ASSERT(fabsf(out[0].pos[1] -
+                    (SCENE3D_RIVER_LEVEL - SCENE3D_WADE_DEPTH)) < 1e-6f);
+
     /* An explosion over water is a splash at the water's level. */
     scene3dEntitiesReset();
     om->tile[71][81] = RIVER_SOLID;

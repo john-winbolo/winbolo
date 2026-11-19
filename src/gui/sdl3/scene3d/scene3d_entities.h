@@ -99,6 +99,9 @@ extern "C" {
 #define SCENE3D_SHELL_HEIGHT     0.34f /* a shell in flight: muzzle height */
 #define SCENE3D_EXPLOSION_HEIGHT 0.25f /* an explosion's centre */
 #define SCENE3D_CHUTE_HEIGHT     0.90f /* a parachuting builder's feet */
+#define SCENE3D_WADE_DEPTH       0.06f /* how far under the water's surface a
+                                          tank with no boat stands in a river
+                                          or the sea */
 
 typedef struct Scene3dPlacement {
   uint8_t kind;      /* Scene3dModelKind */

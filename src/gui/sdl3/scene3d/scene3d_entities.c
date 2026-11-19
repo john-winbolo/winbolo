@@ -413,6 +413,10 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
         p->kind = SCENE3D_MODEL_TANK;
         p->pos[1] = tankOnGround(heights, x, z, p->heading, &p->pitch,
                                  &p->roll);
+        if (isWaterKind(kindAt(om, x, z))) {
+          /* Wading: its tracks are under the water, on the bed's slope. */
+          p->pos[1] += SCENE3D_RIVER_LEVEL - SCENE3D_WADE_DEPTH;
+        }
         if (!gFx.leanInMatrix) {
           p->param = (uint8_t)scene3dModelTankLeanParam(p->pitch, p->roll);
         }
