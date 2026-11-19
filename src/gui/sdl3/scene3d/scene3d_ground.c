@@ -50,7 +50,9 @@
  *  back about that view's ground.
  *
  *  Kept for the process, not for a view: whether the small
- *  things on the ground are built (scene3dGroundSetDetail),
+ *  things on the ground are built where no record says
+ *  (scene3dGroundSetDetail; a view's own choice is in its
+ *  record, scene3dGroundSeenSetDetail),
  *  and, for a caller that names no record, a copy of the
  *  record synced last and the style built last.
  *********************************************************/
@@ -98,12 +100,14 @@ static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 typedef struct GroundScratch {
   Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
   Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
+  Scene3dMesh treeEdge[SCENE3D_TREE_VARIANTS]; /* treeFar on a trunk */
   Scene3dMesh treeTop[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
 
   Scene3dMesh mine;
   bool        haveMine;
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
+  bool        detail; /* the small things on the ground are built */
 } GroundScratch;
 
 /* One square as the builder reads it. */
@@ -2951,6 +2955,7 @@ static bool makeTrees(GroundScratch *scratch, unsigned variant) {
   if (scratch->haveTree[variant]) return true;
   if (!scene3dModelTree(&scratch->tree[variant], variant) ||
       !scene3dModelTreeFar(&scratch->treeFar[variant], variant) ||
+      !scene3dModelTreeFarTrunk(&scratch->treeEdge[variant], variant) ||
       !scene3dModelTreeTop(&scratch->treeTop[variant], variant)) {
     return false;
   }
@@ -3093,10 +3098,18 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
                      const float corner[4], const SoftCtx *soft,
                      const uint8_t tint[4]) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count, t;
+  bool edge = false;
+  int count, t, ex, ey;
 
   if (isRoofed(om, mx, my)) {
     return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
+  }
+  /* A forest's outermost row: its trees keep a trunk at any distance, so
+     the edge of a forest stands on the ground from a low camera. */
+  for (ey = -1; ey <= 1; ey++) {
+    for (ex = -1; ex <= 1; ex++) {
+      if (!isForestAt(om, mx + ex, my + ey)) edge = true;
+    }
   }
   count = scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
@@ -3116,7 +3129,9 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       return false;
     }
     whole = out->vertCount;
-    if (!scene3dMeshAppendAt(out, &scratch->treeFar[variant],
+    if (!scene3dMeshAppendAt(out,
+                             edge ? &scratch->treeEdge[variant]
+                                  : &scratch->treeFar[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
@@ -3127,13 +3142,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       Scene3dVertex *vert = &out->verts[v];
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
-      float len = sqrtf(vert->normal[0] * vert->normal[0] +
-                        vert->normal[1] * vert->normal[1] +
-                        vert->normal[2] * vert->normal[2]);
-      float to = len > 1e-6f ? SCENE3D_LEAF_ANCHOR(dx, dz) / len : 0.0f;
-      vert->normal[0] *= to;
-      vert->normal[1] *= to;
-      vert->normal[2] *= to;
+      vert->uv[1] += SCENE3D_LEAF_ANCHOR(dx, dz);
     }
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */
@@ -3146,14 +3155,24 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   return true;
 }
 
-/* Whether the small things on the ground are built: on unless a caller
- * that counts triangles turns them off. */
+/* Whether the small things on the ground are built for a chunk with no
+ * record, or with a record that has not been told: on unless a caller that
+ * counts triangles turns them off. */
 static bool gDetail = true;
 
 void scene3dGroundSetDetail(bool on) { gDetail = on; }
 
+/* A record's own choice is 0 until it is told, then 1 for off and 2 for
+ * on. */
+void scene3dGroundSeenSetDetail(Scene3dGroundSeen *seen, bool on) {
+  if (seen != NULL) seen->detail = (uint8_t)(on ? 2 : 1);
+}
+
 /* A thin upright spike of three faces, its foot at (x, y, z), leaning by
- * (lx, lz) at its tip. */
+ * (lx, lz) at its tip. Each vertex says where it stands from a point just
+ * under the foot, east and south beside its material (SCENE3D_LEAF_ANCHOR)
+ * and up in what it carries, so the drawer can shrink the spike into the
+ * ground as it nears the distance where it is no longer drawn. */
 static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
                      float tall, float lx, float lz, float turn,
                      const uint8_t foot[4], const uint8_t tip[4]) {
@@ -3194,8 +3213,9 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
       v->normal[0] = n[0] / len;
       v->normal[1] = n[1] / len;
       v->normal[2] = n[2] / len;
-      v->uv[0] = SCENE3D_UV_MATERIAL;
-      v->uv[1] = SCENE3D_MATERIAL_TUFT;
+      v->uv[0] = SCENE3D_UV_CARRY(v->pos[1] - (y - 0.02f));
+      v->uv[1] = SCENE3D_MATERIAL_TUFT +
+                 SCENE3D_LEAF_ANCHOR(v->pos[0] - x, v->pos[2] - z);
       memcpy(v->rgba, k == 2 ? tip : foot, 4);
       out->indices[out->indexCount++] = out->vertCount++;
     }
@@ -3208,7 +3228,8 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
  * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
  * builder or wide enough to hide a mine, and a square with a mine has none.
  * At most twenty one triangles to a square and about four on average. */
-static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
+static bool addGroundDetail(Scene3dMesh *out, bool detail,
+                            const GroundSquare *mine,
                             const GroundSquare next[8], uint8_t flags,
                             const float corner[4], const SoftCtx *soft,
                             const uint8_t tint[4]) {
@@ -3223,7 +3244,7 @@ static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
   bool ok = true;
   int count, i;
 
-  if (!gDetail || (flags & OVERVIEW_F_MINE) != 0) return true;
+  if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
 #define DETAIL_Y(fx, fz)                                         \
   (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
                 : withinSquare(corner, (fx), (fz)))
@@ -3535,7 +3556,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
-  ok = ok && addGroundDetail(out, &mine, next, flags, corner, &ctx, tint);
+  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags, corner,
+                             &ctx, tint);
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
@@ -3737,7 +3759,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   }
 #undef SOFT_SURFACE
 
-  ok = ok && addGroundDetail(out, &mine, next, flags, mine.corner, NULL, tint);
+  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags,
+                             mine.corner, NULL, tint);
 
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */
@@ -3772,37 +3795,84 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
  * not over the sea behind the map. That is as far as scene3dGroundMarkSquare
  * reaches, so a chunk is built again when a square near it is first seen. On
  * level ground each run of them along a row is one face. */
-static bool unseenNearKnown(const OverviewMap *om, int mx, int my) {
-  int dx, dy;
+/* How many squares an unseen square lies from the nearest known one, going
+ * by rows and columns: 0 for a known square, SOFT_TINT_SQUARES + 1 for one
+ * further off than the dark face reaches or off the map. */
+static int unseenRing(const OverviewMap *om, int mx, int my) {
+  int r, dx, dy;
 
-  if (om->tile[mx][my] != OVERVIEW_UNSEEN) return false;
-  for (dy = -SOFT_TINT_SQUARES; dy <= SOFT_TINT_SQUARES; dy++) {
-    for (dx = -SOFT_TINT_SQUARES; dx <= SOFT_TINT_SQUARES; dx++) {
-      if (inMap(mx + dx, my + dy) &&
-          om->tile[mx + dx][my + dy] != OVERVIEW_UNSEEN) {
-        return true;
+  if (!inMap(mx, my)) return SOFT_TINT_SQUARES + 1;
+  if (om->tile[mx][my] != OVERVIEW_UNSEEN) return 0;
+  for (r = 1; r <= SOFT_TINT_SQUARES; r++) {
+    for (dy = -r; dy <= r; dy++) {
+      for (dx = -r; dx <= r; dx++) {
+        if ((dx == -r || dx == r || dy == -r || dy == r) &&
+            inMap(mx + dx, my + dy) &&
+            om->tile[mx + dx][my + dy] != OVERVIEW_UNSEEN) {
+          return r;
+        }
       }
     }
   }
-  return false;
+  return SOFT_TINT_SQUARES + 1;
 }
 
+/* The dark face is whole out to two squares short of where it ends and fades
+ * to nothing over those two, so it has no outer edge against the sea. A
+ * corner is as near known ground as the nearest of its four squares. */
 static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
                       const uint8_t *heights, int chunkX, int chunkY) {
   static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
+  enum { ACROSS = SCENE3D_CHUNK_SQUARES + 2 };
+  uint8_t ring[ACROSS * ACROSS];
   int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
   int x, y;
 
+  for (y = 0; y < ACROSS; y++) {
+    for (x = 0; x < ACROSS; x++) {
+      ring[y * ACROSS + x] = (uint8_t)unseenRing(om, x0 + x - 1, y0 + y - 1);
+    }
+  }
+#define UNSEEN_RING(sx, sy) ring[((sy) - y0 + 1) * ACROSS + ((sx) - x0 + 1)]
+#define UNSEEN_WHOLE(sx, sy) \
+  (UNSEEN_RING(sx, sy) >= 1 && UNSEEN_RING(sx, sy) <= SOFT_TINT_SQUARES - 2)
   for (y = y0; y < y0 + SCENE3D_CHUNK_SQUARES; y++) {
     for (x = x0; x < x0 + SCENE3D_CHUNK_SQUARES; x++) {
       float corner[4], p[4][3];
       int end = x + 1, i;
+      int mine = UNSEEN_RING(x, y);
 
-      if (!unseenNearKnown(om, x, y)) continue;
+      if (mine < 1 || mine > SOFT_TINT_SQUARES) continue;
       scene3dGroundCornerHeights(heights, x, y, corner);
+      if (!UNSEEN_WHOLE(x, y)) {
+        /* One of the two squares it fades over: see-through by how far out
+           each corner is. */
+        uint8_t col[4][4], mid[4];
+        int sum = 0;
+        for (i = 0; i < 4; i++) {
+          int cx = x + (i == NE || i == SE ? 1 : 0);
+          int cy = y + (i == SW || i == SE ? 1 : 0);
+          int nearest = UNSEEN_RING(cx, cy), left;
+          if (UNSEEN_RING(cx - 1, cy) < nearest) nearest = UNSEEN_RING(cx - 1, cy);
+          if (UNSEEN_RING(cx, cy - 1) < nearest) nearest = UNSEEN_RING(cx, cy - 1);
+          if (UNSEEN_RING(cx - 1, cy - 1) < nearest) {
+            nearest = UNSEEN_RING(cx - 1, cy - 1);
+          }
+          left = SOFT_TINT_SQUARES - nearest;
+          memcpy(col[i], kUnseen, 4);
+          col[i][3] = (uint8_t)(left >= 2 ? 255 : left == 1 ? 128 : 0);
+          sum += col[i][3];
+        }
+        memcpy(mid, kUnseen, 4);
+        mid[3] = (uint8_t)(sum / 4);
+        if (!addFan(out, x, y, corner, (const uint8_t (*)[4])col, mid,
+                    SCENE3D_MATERIAL_PLAIN)) {
+          return false;
+        }
+        continue;
+      }
       if (heights == NULL) {
-        while (end < x0 + SCENE3D_CHUNK_SQUARES &&
-               unseenNearKnown(om, end, y)) {
+        while (end < x0 + SCENE3D_CHUNK_SQUARES && UNSEEN_WHOLE(end, y)) {
           end++;
         }
       }
@@ -3815,8 +3885,15 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       x = end - 1;
     }
   }
+#undef UNSEEN_WHOLE
+#undef UNSEEN_RING
   return true;
 }
+
+static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
+                       const Scene3dAtlas *atlas, const uint8_t *heights,
+                       int chunkX, int chunkY, Scene3dGroundStyle style,
+                       bool detail);
 
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
@@ -3841,14 +3918,22 @@ bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
                             style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
                                 ? SCENE3D_GROUND_STYLE_TILES
                                 : SCENE3D_GROUND_STYLE_PAINTED);
-  return scene3dGroundBuildChunkStyled(out, om, atlas, heights, chunkX, chunkY,
-                                       style);
+  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style,
+                    seen != NULL && seen->detail != 0 ? seen->detail == 2
+                                                      : gDetail);
 }
 
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
+  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail);
+}
+
+static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
+                       const Scene3dAtlas *atlas, const uint8_t *heights,
+                       int chunkX, int chunkY, Scene3dGroundStyle style,
+                       bool detail) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
@@ -3864,6 +3949,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
+  scratch.detail = detail;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
@@ -3924,6 +4010,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
     scene3dMeshFree(&scratch.treeFar[i]);
+    scene3dMeshFree(&scratch.treeEdge[i]);
     scene3dMeshFree(&scratch.treeTop[i]);
   }
   scene3dMeshFree(&scratch.mine);
@@ -3984,6 +4071,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tops, 0, sizeof(seen->tops));
   seen->synced = 0;
   seen->style = 0;
+  seen->detail = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {

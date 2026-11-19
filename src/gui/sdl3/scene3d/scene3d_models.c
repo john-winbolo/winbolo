@@ -767,8 +767,10 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
   return ok;
 }
 
-/* The crown that stands in for a tree: both halves, or its top half alone. */
-static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole) {
+/* The crown that stands in for a tree: both halves, or its top half alone,
+ * and under both halves a trunk where one is asked for. */
+static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole,
+                      bool trunk) {
   static const uint8_t kLeaf[SCENE3D_TREE_VARIANTS][4] = {
     { 62, 132, 58, 255 },
     { 42, 106, 64, 255 },
@@ -783,15 +785,25 @@ static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole) {
   };
   static const float kTurn[SCENE3D_TREE_VARIANTS] = { 0.3f, 0.0f, 0.2f, 0.9f };
   uint32_t first = out->vertCount, k;
-  uint8_t low[4];
+  uint8_t low[4], trunkCol[4];
   bool ok = true;
 
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
+  setRgb(trunkCol, 92, 66, 42);
+  /* Three faces that come to a point up inside the crown, which is half
+     the triangles of a trunk with a top and all that shows of one from far
+     off; inside the whole tree's trunk, so it shows only once that has
+     shrunk away. */
+  if (trunk) {
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.55f, 0.038f, 0.0f, 3,
+                               kTurn[variant], trunkCol, 0);
+  }
   /* From far off a tree is its crown: two cones of five faces, base to
      base. */
   if (whole) {
-    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1],
+    ok = ok &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1],
                                0.0f, kShape[variant][0], 5, kTurn[variant],
                                low, 0);
   }
@@ -810,11 +822,15 @@ static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole) {
 }
 
 bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant) {
-  return treeCrown(out, variant, true);
+  return treeCrown(out, variant, true, false);
+}
+
+bool scene3dModelTreeFarTrunk(Scene3dMesh *out, unsigned variant) {
+  return treeCrown(out, variant, true, true);
 }
 
 bool scene3dModelTreeTop(Scene3dMesh *out, unsigned variant) {
-  return treeCrown(out, variant, false);
+  return treeCrown(out, variant, false, false);
 }
 
 bool scene3dModelMine(Scene3dMesh *out) {

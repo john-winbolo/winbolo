@@ -1376,6 +1376,31 @@ int run_scene3d_entities_false(void) {
         UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
         UT_ASSERT(last < 1000.0f);
     }
+    /* Lost on a boat, the boat's hull goes down with it; a tank that was
+     * not on one leaves no boat. */
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_BOAT) == 0);
+    {
+        BYTE was = tanks.pos[0].frame;
+        scene3dEntitiesReset();
+        scene3dEntitiesNoteSelfAlive(true);
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        tanks.pos[0].frame = TANK_SELFBOAT_0;
+        tanks.numTanksScreen = 1;
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 0;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesNoteSelfAlive(false);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_BOAT) == 1);
+        for (i = 0; i < 14; i++) {
+            scene3dEntitiesAdvance(0.2f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                         NULL);
+        }
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_BOAT) == 0);
+        tanks.pos[0].frame = was;
+    }
     om->tile[100][100] = GRASS;
     /* After a pause nothing is made of it, said dead or not: the player may
      * have died and come back long ago. */

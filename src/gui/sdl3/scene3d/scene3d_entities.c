@@ -1164,7 +1164,8 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, t->x, t->y, t->z);
     int k;
     r->born = es->clock + 0.2f;
-    w->param = 1;
+    /* 2: it was on a boat, and the boat goes down under it. */
+    w->param = (t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1;
     for (k = 0; k < 8; k++) {
       float turn = (float)k * (TWO_PI_F / 8.0f) + fxRandom(es) * 0.5f;
       FxPuff *s = fxAddPuff(es, t->x + sinf(turn) * 0.26f, t->y + 0.05f,
@@ -1846,20 +1847,32 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     int k;
     if (!w->used) continue;
     age = es->clock - w->born;
-    if (age >= (w->param == 1 ? FX_SINK_LIFE : FX_WRECK_LIFE)) {
+    if (age >= (w->param != 0 ? FX_SINK_LIFE : FX_WRECK_LIFE)) {
       w->used = false;
       continue;
     }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK, 0, kChar);
     memcpy(p->pos, w->pos, sizeof(p->pos));
     p->heading = w->heading;
-    if (w->param == 1) {
+    if (w->param != 0) {
       /* Lost on the water: it settles, tips its bow up and slides under,
          with white water round it until it has gone. */
       float part = age / FX_SINK_LIFE;
       p->pos[1] -= 0.06f + 0.50f * part * part;
       p->pitch = 0.75f * part;
       p->roll = 0.25f * part;
+      if (w->param == 2) {
+        /* Lost on a boat: the boat's hull goes down the same way with the
+           wreck on its deck, so what sinks is a boat with a tank on it. */
+        Scene3dPlacement *hull = fxPlace(out, maxOut, &count, &spare,
+                                         SCENE3D_MODEL_BOAT, 0,
+                                         kScene3dColourPlain);
+        memcpy(hull->pos, p->pos, sizeof(hull->pos));
+        hull->heading = p->heading;
+        hull->pitch = p->pitch;
+        hull->roll = p->roll;
+        p->pos[1] += SCENE3D_BOAT_DECK_HEIGHT * cosf(p->pitch);
+      }
       w->scale -= dt; /* here: seconds until the next spray */
       if (w->scale <= 0.0f && part < 0.8f) {
         float turn = fxRandom(es) * TWO_PI_F;

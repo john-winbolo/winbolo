@@ -109,9 +109,9 @@ extern "C" {
                                           round it. Carries how far round the
                                           loop the vertex is, in squares */
 #define SCENE3D_MATERIAL_LEAVES  9.0f  /* sways in the wind. Carries how far
-                                          the vertex sways, 0 for none. The
-                                          length of its normal may say where
-                                          its tree's trunk is: see
+                                          the vertex sways, 0 for none. Its v
+                                          may also say where its tree's
+                                          trunk is: see
                                           SCENE3D_LEAF_ANCHOR */
 #define SCENE3D_MATERIAL_CLOTH   10.0f /* a flag. Carries how far the vertex
                                           is from the pole, in squares */
@@ -140,9 +140,15 @@ extern "C" {
 #define SCENE3D_MATERIAL_TUFT 16.0f /* small things on the ground: tufts of
                                        grass, reeds, stones, flowers. Drawn
                                        only within a few squares of the eye,
-                                       thinning out with distance, and not
-                                       at all at low quality. Casts no
-                                       shadow. Carries nothing */
+                                       shrinking into the ground with
+                                       distance, and not at all at low
+                                       quality. Casts no shadow. Carries how
+                                       far the vertex is above the point it
+                                       shrinks to, with where that point is
+                                       east and south of it beside the
+                                       material as SCENE3D_LEAF_ANCHOR has
+                                       it; a vertex with neither is not
+                                       shrunk */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -150,18 +156,27 @@ extern "C" {
  * triangle out of the shadow map: the middle of a forest casts on nothing
  * but itself. */
 #define SCENE3D_CARRY_NO_SHADOW 4.0f
-/* The length to give the normal of a SCENE3D_MATERIAL_LEAVES vertex that
- * stands dx squares east and dz south of its tree's trunk, each within 0.49:
- * the drawer shrinks a whole tree towards its trunk, into the crown that
- * stands in for it from far off, as it nears the distance where only that
- * crown is drawn, so no tree changes at once. A length of 1 says nothing and
- * the tree is never shrunk. Each offset is kept in 128ths of a square. */
+/* What to add to the v of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
+ * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
+ * squares east and dz south of its tree's trunk, each within 0.49: the
+ * drawer shrinks a whole tree towards its trunk, into the crown that stands
+ * in for it from far off, as it nears the distance where only that crown is
+ * drawn, so no tree changes at once. Nothing added says nothing and the tree
+ * is never shrunk. Each offset is kept in 128ths of a square, and the two
+ * are whole numbers in a float that the drawer reads back as they are, with
+ * no arithmetic that could round: v is the material plus
+ * SCENE3D_LEAF_ANCHOR_STEP times a whole number under 16384, exact in a
+ * float. SCENE3D_VERTEX_MATERIAL gives back the material of any v. */
+#define SCENE3D_LEAF_ANCHOR_STEP 32.0f
 #define SCENE3D_LEAF_ANCHOR_PART(d)                                  \
   ((d) <= -0.49f ? 1.0f : (d) >= 0.49f ? 127.0f                      \
                                        : (float)(int)((d) * 128.0f + 64.5f))
 #define SCENE3D_LEAF_ANCHOR(dx, dz)                                  \
-  (1.0f + (SCENE3D_LEAF_ANCHOR_PART(dx) * 128.0f +                   \
-           SCENE3D_LEAF_ANCHOR_PART(dz)) / 16384.0f)
+  (SCENE3D_LEAF_ANCHOR_STEP * (SCENE3D_LEAF_ANCHOR_PART(dx) * 128.0f + \
+                               SCENE3D_LEAF_ANCHOR_PART(dz)))
+#define SCENE3D_VERTEX_MATERIAL(v)                                   \
+  ((v) - SCENE3D_LEAF_ANCHOR_STEP *                                  \
+             (float)(int)((v) / SCENE3D_LEAF_ANCHOR_STEP))
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))

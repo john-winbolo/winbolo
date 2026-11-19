@@ -321,6 +321,37 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 4, Y0 + 4));
         UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 6, Y0 + 6));
         UT_ASSERT(!scene3dGroundForestIsRoofed(wood, X0 + 7, Y0 + 6));
+        /* A record's own choice of the small things on the ground is what
+         * its chunks are built by; one that has not been told, or has been
+         * reset, goes by the process's. */
+        {
+            Scene3dGroundSeen *rec =
+                (Scene3dGroundSeen *)calloc(1, sizeof(Scene3dGroundSeen));
+            uint32_t bare, full;
+            UT_ASSERT(rec != NULL);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            bare = m.indexCount;
+            scene3dGroundSeenSetDetail(rec, true);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            full = m.indexCount;
+            UT_ASSERT(full > bare);
+            scene3dGroundSetDetail(true);
+            scene3dGroundSeenSetDetail(rec, false);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            UT_ASSERT(m.indexCount == bare);
+            scene3dGroundSeenReset(rec);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            UT_ASSERT(m.indexCount == full);
+            free(rec);
+        }
         scene3dGroundSetDetail(true);
         UT_ASSERT(scene3dGroundBuildChunk(&m, wood, NULL, NULL, CX, CY));
         scene3dGroundSetDetail(false);
@@ -328,7 +359,7 @@ int run_scene3d_ground_counts(void) {
             const Scene3dVertex *v = &m.verts[i];
             int sx = (int)v->pos[0], sy = (int)v->pos[2];
             if (v->uv[0] > SCENE3D_UV_MATERIAL) continue;
-            if (v->uv[1] == SCENE3D_MATERIAL_TUFT) {
+            if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) == SCENE3D_MATERIAL_TUFT) {
                 tufts++;
                 UT_ASSERT(v->pos[1] <= 0.2f);
                 UT_ASSERT(sx != X0 + 12);
@@ -349,11 +380,16 @@ int run_scene3d_ground_counts(void) {
                     UT_ASSERT(v->pos[0] > (float)X0 + 4.6f &&
                               v->pos[0] < (float)X0 + 6.4f);
                 }
-            } else if (v->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+            } else if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) ==
+                       SCENE3D_MATERIAL_LEAVES) {
                 float len = sqrtf(v->normal[0] * v->normal[0] +
                                   v->normal[1] * v->normal[1] +
                                   v->normal[2] * v->normal[2]);
-                float packed = floorf((len - 1.0f) * 16384.0f + 0.5f);
+                float packed = (v->uv[1] - SCENE3D_MATERIAL_LEAVES) /
+                               SCENE3D_LEAF_ANCHOR_STEP;
+                /* The offset is beside the material, and the normal is left
+                   as the model made it. */
+                UT_ASSERT(fabsf(len - 1.0f) < 1e-3f);
                 float east = floorf(packed / 128.0f);
                 float south = packed - east * 128.0f;
                 leaves++;

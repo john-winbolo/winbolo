@@ -45,7 +45,8 @@ SamplerState uShadowSampler : register(s1, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
-                            space; w: where small things on the ground end */
+                            space; w: where small things on the ground end,
+                            which the vertex shader now sees to: not used */
   float4   uLightColour; /* rgb */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
@@ -138,19 +139,6 @@ float4 main(FragmentInput input) : SV_Target0 {
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
   float distance = length(toCamera);
-  if (material > 15.5 && material < 16.5) {
-    /* Small things on the ground thin out, pixel by pixel, over the last
-     * part of the way to uLightDir.w, and are lit as the ground they stand
-     * on is. */
-    uint2 at = uint2(input.pixelPos.xy) & 3u;
-    uint level = ((at.x ^ at.y) & 1u) * 8u + (at.y & 1u) * 4u +
-                 (((at.x ^ at.y) >> 1) & 1u) * 2u + ((at.y >> 1) & 1u);
-    float ends = max(uLightDir.w, 0.01);
-    float gone = smoothstep(ends * 0.6, ends, distance);
-    if ((float(level) + 0.5) / 16.0 < gone) {
-      discard;
-    }
-  }
   /* How much of a square one pixel covers here: patterns finer than a pixel
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);
@@ -319,6 +307,7 @@ float4 main(FragmentInput input) : SV_Target0 {
      * white patches that lay on the water like ice. */
     float sun = pow(saturate(halfway.y), 120.0) * glint * 0.45 * input.colour.b;
     float3 mirrored = lerp(uFogColour.rgb, uSky.rgb, 0.5 * saturate(1.0 - low));
+    float open = 1.0; /* how far from a shore's shallows this water is */
     if (input.uv.x > -0.5 || input.colour.a > 0.998) {
       /* Solid water, as a tile sheet's is. */
       colour.rgb *= 0.90 + 0.20 * ripple;
@@ -331,6 +320,7 @@ float4 main(FragmentInput input) : SV_Target0 {
        * lies along the line where the bed comes up through the surface. */
       float depth = input.colour.a * (254.0 / 255.0) * 0.70 - 0.10;
       float deep = saturate(depth / 0.36);
+      open = deep;
       float3 pale = saturate(colour.rgb * float3(1.75, 1.42, 1.12));
       colour.rgb = lerp(pale, colour.rgb, deep);
       colour.rgb *= 0.90 + 0.20 * ripple;
@@ -348,6 +338,21 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+    if (uMore.x > 1.5) {
+      /* At high quality open water has a slow swell: two long waves that
+       * cross, which lean the surface the light falls on and move nothing.
+       * It dies away towards a shore, where waves finer than a pixel would
+       * crawl, and with distance, so the sea beyond the map, which has
+       * none, joins on. */
+      float swell = open * saturate(1.0 - pixel * 2.5) *
+                    (1.0 - smoothstep(16.0, 30.0, distance));
+      if (swell > 0.0) {
+        float2 one = float2(0.62, 0.78), two = float2(-0.81, 0.59);
+        float2 lean = one * (cos(dot(p, one) * 0.85 + time * 0.55) * 0.42) +
+                      two * (cos(dot(p, two) * 1.35 - time * 0.42) * 0.28);
+        lightNormal = normalize(float3(-lean.x * swell, 1.0, -lean.y * swell));
+      }
+    }
   } else if (material > 7.5 && material < 8.5) {
     /* Track: a dark gap between each link and the next. The links smear
      * into one grey as the track runs faster than a frame can show, and
