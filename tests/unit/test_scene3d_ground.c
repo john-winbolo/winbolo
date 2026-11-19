@@ -83,6 +83,8 @@ static int badNormals(const Scene3dMesh *m) {
         triNormal(m, t, n);
         len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len < 1e-9f) continue;
+        /* No normal at all is the unlit material: a mine's cross. */
+        if (vn[0] == 0.0f && vn[1] == 0.0f && vn[2] == 0.0f) continue;
         if ((n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2]) / len < 0.15f) bad++;
     }
     return bad;
