@@ -2946,6 +2946,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_ground_remembered",             run_scene3d_ground_remembered               },
     { "scene3d_ground_dirty",                  run_scene3d_ground_dirty                    },
     { "scene3d_ground_heights",                run_scene3d_ground_heights                  },
+    { "scene3d_ground_overlap",                run_scene3d_ground_overlap                  },
     { "scene3d_camera_matrices",               run_scene3d_camera_matrices                 },
     { "scene3d_camera_project",                run_scene3d_camera_project                  },
     { "scene3d_camera_pick",                   run_scene3d_camera_pick                     },

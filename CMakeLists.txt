@@ -8290,6 +8290,7 @@ set(_unit_test_names
     scene3d_ground_remembered
     scene3d_ground_dirty
     scene3d_ground_heights
+    scene3d_ground_overlap
     scene3d_camera_matrices
     scene3d_camera_project
     scene3d_camera_pick

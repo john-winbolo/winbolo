@@ -928,3 +928,160 @@ int run_scene3d_ground_tiles(void) {
     }
     return 0;
 }
+
+/* ---- no two level surfaces in one plane over the same ground ---- */
+
+/* Whether two triangles overlap seen from above, by more than a sliver:
+ * no side of either has the whole of the other outside it. Triangles that
+ * only share a side or a corner do not overlap. */
+static bool trianglesOverlapXZ(const float a[3][2], const float b[3][2]) {
+    const float (*tri[2])[2] = { a, b };
+    const float eps = 1e-3f;
+    int t, e, k;
+    for (t = 0; t < 2; t++) {
+        const float (*p)[2] = tri[t];
+        const float (*q)[2] = tri[1 - t];
+        float turn = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) -
+                     (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+        for (e = 0; e < 3; e++) {
+            const float *from = p[e], *to = p[(e + 1) % 3];
+            float nx = to[1] - from[1], nz = from[0] - to[0];
+            float len = sqrtf(nx * nx + nz * nz);
+            bool outside = true;
+            if (len < 1e-9f) continue;
+            /* The normal points away from the triangle's third corner. */
+            if (turn < 0.0f) { nx = -nx; nz = -nz; }
+            for (k = 0; k < 3; k++) {
+                float d = ((q[k][0] - from[0]) * nx + (q[k][1] - from[1]) * nz) / len;
+                if (d < -eps) outside = false;
+            }
+            if (outside) return false;
+        }
+    }
+    return true;
+}
+
+/* How many pairs of level triangles that face up lie in one plane, or within
+ * less than the lift a road's centre line and a kerb are given, and overlap.
+ * Which of such a pair is drawn is up to the graphics card. Prints the first
+ * few. */
+static int levelOverlaps(const Scene3dMesh *m) {
+    uint32_t count = m->indexCount / 3, t, u, n = 0;
+    uint32_t *level = (uint32_t *)malloc(sizeof(uint32_t) * (count + 1));
+    int pairs = 0, k;
+
+    if (level == NULL) return -1;
+    for (t = 0; t < count; t++) {
+        float nrm[3], len;
+        const float *a = m->verts[m->indices[t * 3]].pos;
+        const float *b = m->verts[m->indices[t * 3 + 1]].pos;
+        const float *c = m->verts[m->indices[t * 3 + 2]].pos;
+        triNormal(m, t, nrm);
+        len = sqrtf(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+        if (len < 1e-7f || nrm[1] / len < 0.999f) continue;
+        if (fabsf(a[1] - b[1]) > 1e-3f || fabsf(a[1] - c[1]) > 1e-3f) continue;
+        level[n++] = t;
+    }
+    for (t = 0; t < n; t++) {
+        float a[3][2], ya = m->verts[m->indices[level[t] * 3]].pos[1];
+        for (k = 0; k < 3; k++) {
+            a[k][0] = m->verts[m->indices[level[t] * 3 + k]].pos[0];
+            a[k][1] = m->verts[m->indices[level[t] * 3 + k]].pos[2];
+        }
+        for (u = t + 1; u < n; u++) {
+            float b[3][2], yb = m->verts[m->indices[level[u] * 3]].pos[1];
+            if (fabsf(ya - yb) > 0.002f) continue;
+            for (k = 0; k < 3; k++) {
+                b[k][0] = m->verts[m->indices[level[u] * 3 + k]].pos[0];
+                b[k][1] = m->verts[m->indices[level[u] * 3 + k]].pos[2];
+            }
+            if (!trianglesOverlapXZ((const float (*)[2])a, (const float (*)[2])b)) {
+                continue;
+            }
+            if (pairs < 12) {
+                printf("  overlap at height %.4f and %.4f: (%.2f,%.2f) (%.2f,%.2f) "
+                       "(%.2f,%.2f) with (%.2f,%.2f) (%.2f,%.2f) (%.2f,%.2f)\n",
+                       (double)ya, (double)yb, (double)a[0][0] - X0,
+                       (double)a[0][1] - Y0, (double)a[1][0] - X0,
+                       (double)a[1][1] - Y0, (double)a[2][0] - X0,
+                       (double)a[2][1] - Y0, (double)b[0][0] - X0,
+                       (double)b[0][1] - Y0, (double)b[1][0] - X0,
+                       (double)b[1][1] - Y0, (double)b[2][0] - X0,
+                       (double)b[2][1] - Y0);
+            }
+            pairs++;
+        }
+    }
+    free(level);
+    return pairs;
+}
+
+/* Roads, paving and bridges on flat ground: a corner, a T junction, a
+ * crossing, a road's end, a paved field with a pillbox in it and open ground
+ * round it, a road leading out of the field, and bridges over a river, one
+ * of them leading on to the paving, a bridge that is a corner between
+ * buildings and one along a bank. Nothing level lies over anything else level
+ * at the same height. */
+int run_scene3d_ground_overlap(void) {
+    OverviewMap *om = makeMap();
+    Scene3dMesh m;
+    int x, y, pairs;
+
+    UT_ASSERT(om != NULL);
+    scene3dMeshInit(&m);
+
+    /* A road along row 2 with a crossing at column 3, a T junction at column
+       7 and a corner at column 11, where it turns south. */
+    for (x = 1; x <= 11; x++) om->tile[X0 + x][Y0 + 2] = ROAD_HORZ;
+    for (y = 0; y <= 4; y++) om->tile[X0 + 3][Y0 + y] = ROAD_VERT;
+    om->tile[X0 + 7][Y0 + 3] = ROAD_VERT;
+    for (y = 3; y <= 5; y++) om->tile[X0 + 11][Y0 + y] = ROAD_VERT;
+    /* Buildings in the corners of the crossing and round the T junction, as
+       a road through a town has them. */
+    om->tile[X0 + 2][Y0 + 1] = om->tile[X0 + 4][Y0 + 1] = BUILDING;
+    om->tile[X0 + 2][Y0 + 3] = om->tile[X0 + 4][Y0 + 3] = BUILDING;
+    for (x = 6; x <= 8; x++) om->tile[X0 + x][Y0 + 1] = BUILDING;
+    om->tile[X0 + 6][Y0 + 3] = om->tile[X0 + 8][Y0 + 3] = BUILDING;
+    /* A river along row 6, bridged where the corner's road and the T
+       junction's road would cross it, and once more out in the open. */
+    for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) om->tile[X0 + x][Y0 + 6] = RIVER;
+    om->tile[X0 + 11][Y0 + 6] = ROAD_WATER10;
+    om->tile[X0 + 14][Y0 + 6] = ROAD_WATER10;
+    om->tile[X0 + 11][Y0 + 7] = ROAD_VERT;
+    /* A paved field five squares by four with a pillbox in it, the road from
+       the bridge running into its top side. */
+    for (x = 9; x <= 13; x++) {
+        for (y = 8; y <= 11; y++) om->tile[X0 + x][Y0 + y] = ROAD_SOLID;
+    }
+    om->tile[X0 + 10][Y0 + 9] = PILL_EVIL_15;
+    /* A road out of the field's west side, and a bridge straight off its
+       south side. */
+    for (x = 5; x <= 8; x++) om->tile[X0 + x][Y0 + 10] = ROAD_HORZ;
+    for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) om->tile[X0 + x][Y0 + 12] = RIVER;
+    om->tile[X0 + 12][Y0 + 12] = ROAD_WATER10;
+    om->tile[X0 + 12][Y0 + 13] = ROAD_VERT;
+
+    /* A bridge that is a corner, with a road to its west and north, a
+       building east of it and across its corners, and water to the south;
+       and a bridge that runs along a bank, land north of it and water
+       south. */
+    om->tile[X0 + 1][Y0 + 8] = om->tile[X0 + 3][Y0 + 8] = BUILDING;
+    om->tile[X0 + 2][Y0 + 8] = ROAD_VERT;
+    om->tile[X0 + 1][Y0 + 9] = ROAD_HORZ;
+    om->tile[X0 + 2][Y0 + 9] = ROAD_WATER5;
+    om->tile[X0 + 3][Y0 + 9] = BUILDING;
+    for (x = 0; x <= 4; x++) om->tile[X0 + x][Y0 + 10] = RIVER;
+    om->tile[X0 + 5][Y0 + 14] = om->tile[X0 + 7][Y0 + 14] = ROAD_HORZ;
+    om->tile[X0 + 6][Y0 + 14] = ROAD_WATER9;
+    for (x = 5; x <= 7; x++) om->tile[X0 + x][Y0 + 15] = RIVER;
+
+    UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
+    UT_ASSERT(m.indexCount > 0);
+    pairs = levelOverlaps(&m);
+    UT_ASSERT_MSG(pairs == 0, "%d pairs of level triangles overlap",
+                  pairs);
+
+    scene3dMeshFree(&m);
+    free(om);
+    return 0;
+}

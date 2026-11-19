@@ -1741,6 +1741,11 @@ typedef struct SoftPaint {
   float flatCol[3];
   float flatMaterial;
   bool  crater;               /* the inside is a scorched dish */
+  bool  decked;               /* a bridge's deck lies over the square: the
+                                 ground inside it is held down to deckUnder,
+                                 under the deck's own underside, so that none
+                                 of it lies in the deck's plane */
+  float deckUnder;
 } SoftPaint;
 
 /* How far from a point a square still counts towards its tint, in squares
@@ -2645,6 +2650,18 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
       }
     }
   }
+  if (paint->decked) {
+    /* The bank beside a bridge comes up to the level of the land, which is
+       the deck's own, and would lie in one plane with the deck. The places
+       along the square's edges stay, to meet the squares beside it. */
+    for (i = 1; i < SOFT_CELLS; i++) {
+      for (j = 1; j < SOFT_CELLS; j++) {
+        if (v[i][j].pos[1] > paint->deckUnder) {
+          v[i][j].pos[1] = paint->deckUnder;
+        }
+      }
+    }
+  }
   /* A level square painted in strips from side to side, a straight road on
      flat ground, needs one piece for each strip. */
   for (i = 0; i <= SOFT_CELLS; i++) {
@@ -2694,13 +2711,22 @@ static bool addSoftFull(Scene3dMesh *out, const SoftCtx *ctx,
       /* North west, south west, south east, north east. */
       const SoftVert *q[4], *tri[3];
       bool flat = paint->flat[i][j];
+      bool nearer;
       if (used[i][j]) continue;
       q[0] = &v[i][j];
       q[1] = &v[i][j + 1];
       q[2] = &v[i + 1][j + 1];
       q[3] = &v[i + 1][j];
-      if (fabsf(q[0]->pos[1] - q[2]->pos[1]) <=
-          fabsf(q[1]->pos[1] - q[3]->pos[1])) {
+      nearer = fabsf(q[0]->pos[1] - q[2]->pos[1]) <=
+               fabsf(q[1]->pos[1] - q[3]->pos[1]);
+      if (paint->decked && (i == 0 || i == SOFT_CELLS - 1) &&
+          (j == 0 || j == SOFT_CELLS - 1)) {
+        /* A corner piece under a deck is cut through its one place inside
+           the square, which is held down: cut the other way, the half along
+           the square's two edges could lie level at the deck's height. */
+        nearer = (i == 0) == (j == 0);
+      }
+      if (nearer) {
         tri[0] = q[0]; tri[1] = q[1]; tri[2] = q[2];
         ok = softTri(out, paint, mx, my, tri, flat);
         tri[0] = q[0]; tri[1] = q[2]; tri[2] = q[3];
@@ -3582,10 +3608,22 @@ static bool roadIsPaved(const OverviewMap *om, int mx, int my) {
   return false;
 }
 
+/* Whether a paved square has a kerb along the side this kind of square is
+ * beside: open ground, and not more road, water, a pillbox or a wall. */
+static bool kerbSide(Scene3dGroundKind beside) {
+  return !(isRoadLike(beside) || isWater(beside) ||
+           beside == SCENE3D_GROUND_PILL ||
+           beside == SCENE3D_GROUND_BUILDING ||
+           beside == SCENE3D_GROUND_HALF_BUILDING ||
+           beside == SCENE3D_GROUND_UNSEEN);
+}
+
 /* The kerb along one side of a paved square, kEdges order: a pale strip
- * lying just over the paving, inside the square. */
+ * lying just over the paving, inside the square, from `from` to `to` along
+ * the side. Two kerbs that meet at a corner of the square are at one height,
+ * so the caller stops one short of the other. */
 static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
-                    int side, const uint8_t rgba[4]) {
+                    int side, float from, float to, const uint8_t rgba[4]) {
   const float lift = 0.008f;
   bool alongX = side < 2; /* north and south sides run east to west */
   float w0 = (side == 0 || side == 3) ? 0.0f : 1.0f - KERB_WIDTH;
@@ -3597,6 +3635,9 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
     /* North west, south west, south east, north east of the piece. */
     float f[4][2], p[4][3];
     float a0 = kSoftAt[s], a1 = kSoftAt[s + 1];
+    if (a0 < from) a0 = from;
+    if (a1 > to) a1 = to;
+    if (a1 <= a0) continue;
     f[0][0] = alongX ? a0 : w0;
     f[0][1] = alongX ? w0 : a0;
     f[1][0] = alongX ? a0 : w0;
@@ -3710,6 +3751,12 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   }
   paint.flatMaterial = SCENE3D_MATERIAL_PLAIN;
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
+  if (mine.kind == SCENE3D_GROUND_BRIDGE) {
+    /* Two hundredths under the deck addBridge puts over the square. */
+    paint.decked = true;
+    paint.deckUnder = withinSquare(mine.ground, 0.5f, 0.5f) - DECK_THICK -
+                      0.02f;
+  }
   north = isRoadLike(next[0].kind);
   south = isRoadLike(next[1].kind);
   east = isRoadLike(next[2].kind);
@@ -3788,15 +3835,14 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
         uint8_t kerbCol[4];
         shaded(kerbCol, kKerb, 1.0f, tint);
         for (i = 0; i < 4 && ok; i++) {
-          Scene3dGroundKind beside = next[i].kind;
-          if (isRoadLike(beside) || isWater(beside) ||
-              beside == SCENE3D_GROUND_PILL ||
-              beside == SCENE3D_GROUND_BUILDING ||
-              beside == SCENE3D_GROUND_HALF_BUILDING ||
-              beside == SCENE3D_GROUND_UNSEEN) {
-            continue;
-          }
-          ok = addKerb(out, &ctx, mx, my, i, kerbCol);
+          if (!kerbSide(next[i].kind)) continue;
+          /* The north and south kerbs run the whole side; an east or west
+             one stops against them. */
+          ok = addKerb(out, &ctx, mx, my, i,
+                       i >= 2 && kerbSide(next[0].kind) ? KERB_WIDTH : 0.0f,
+                       i >= 2 && kerbSide(next[1].kind) ? 1.0f - KERB_WIDTH
+                                                        : 1.0f,
+                       kerbCol);
         }
         break;
       }
