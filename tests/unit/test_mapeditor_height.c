@@ -23,6 +23,9 @@
  *     the most a square can hold; the Smooth brush gives the rounded mean
  *     of a square and the squares around it, counts only squares on the
  *     map at an edge, and leaves flat ground flat.
+ *   mapedit_height_regenerate - generating over a rectangle with no hills
+ *     leaves that rectangle flat and the ground outside it as it was, and
+ *     undo of the recorded region puts the old heights back.
  */
 
 #include <stdbool.h>
@@ -35,6 +38,7 @@
 #include "mapeditor_undo.h"
 #include "mapeditor_symmetry.h"
 #include "mapeditor_height.h"
+#include "mapgen.h"
 #include "test_harness.h"
 
 static struct mapObj    gMap;
@@ -326,6 +330,45 @@ int run_mapedit_height_brushes(void) {
     UT_ASSERT(meHeightSmoothed(gMap.height, 0, 0) == 10);
     gMap.height[255][0] = 60;
     UT_ASSERT(meHeightSmoothed(gMap.height, 255, 1) == 10);
+
+    undoStackClear(&gUndo);
+    return 0;
+}
+
+int run_mapedit_height_regenerate(void) {
+    static BYTE before[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+    UndoRegion region;
+    MapGenConfig cfg = mapGenDefaultConfig(MAPGEN_NATURAL);
+
+    mehReset();
+    memset(gMap.mapItem, GRASS, sizeof(gMap.mapItem));
+    mehHill(90, 90, 170, 170);
+    memcpy(before, gMap.height, sizeof(before));
+
+    cfg.x1 = 100; cfg.y1 = 100; cfg.x2 = 150; cfg.y2 = 150;
+    cfg.seed = 1234;
+    cfg.hills = 0;
+    cfg.bases = 0; cfg.pills = 0; cfg.starts = 0;
+
+    undoBeginCommand(&gUndo);
+    UT_ASSERT(undoRegionSave(&region, &gMap, cfg.x1, cfg.y1, cfg.x2, cfg.y2));
+    mapGenRun(&gMap, &gBases, &gPills, &gStarts, &cfg);
+    undoRegionRecord(&gUndo, &gMap, &region);
+    undoEndCommand(&gUndo);
+
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+            bool inside = x >= cfg.x1 && x <= cfg.x2 && y >= cfg.y1 && y <= cfg.y2;
+            UT_ASSERT(gMap.height[x][y] == (inside ? 0 : before[x][y]));
+        }
+    }
+    UT_ASSERT(before[120][120] != 0);
+
+    UT_ASSERT(mehUndo());
+    UT_ASSERT(memcmp(before, gMap.height, sizeof(before)) == 0);
+    UT_ASSERT(mehRedo());
+    UT_ASSERT(gMap.height[120][120] == 0);
+    UT_ASSERT(gMap.height[95][95] == before[95][95]);
 
     undoStackClear(&gUndo);
     return 0;
