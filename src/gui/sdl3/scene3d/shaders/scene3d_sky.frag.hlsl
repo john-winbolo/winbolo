@@ -34,7 +34,9 @@ cbuffer SkyUniforms : register(b0, space3) {
                             w: 1 draws clouds */
   float4   uZenith;      /* rgb: the sky overhead; w: the time in seconds */
   float4   uSea;         /* rgb: the sea; w: its level */
-  float4   uSunColour;   /* rgb */
+  float4   uSunColour;   /* rgb; w: the alpha to write, which in a frame
+                            finished afterwards is a distance beyond
+                            everything */
 };
 
 struct FragmentInput {
@@ -119,5 +121,5 @@ float4 main(FragmentInput input) : SV_Target0 {
   if (above < 1.0) {
     colour += groundColour(dir) * (1.0 - above);
   }
-  return float4(colour, 1.0);
+  return float4(colour, uSunColour.w);
 }

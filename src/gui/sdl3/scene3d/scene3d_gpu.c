@@ -41,6 +41,9 @@
 /* What a frame that is finished afterwards is drawn into: colours that may
  * go over white. */
 #define SCENE3D_BRIGHT_FORMAT SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+/* In such a frame the alpha of what is solid is its distance from the eye,
+ * for finding creases, and this is the alpha where nothing solid is. */
+#define SCENE3D_DISTANCE_NOTHING 60000.0f
 
 /* How many times over its own colour a glowing surface is drawn in a frame
  * that is finished afterwards. */
@@ -85,6 +88,11 @@ typedef struct Scene3dBloomUniforms {
   float step[4];   /* the smear's step in uv (2) */
 } Scene3dBloomUniforms;
 
+typedef struct Scene3dContactUniforms {
+  float reach[4]; /* a sample's distance in uv at one unit (2), least, most */
+  float depth[4]; /* full crease, ignore beyond, leave alone beyond, strength */
+} Scene3dContactUniforms;
+
 typedef struct Scene3dFinalUniforms {
   float picture[4]; /* width over height, glow added, fold start, exposure */
   float blur[4];    /* widest radius, half the sharp band, sharp place (2) */
@@ -107,6 +115,7 @@ struct Scene3dGpu {
    * picture. */
   SDL_GPUGraphicsPipeline *bloomPipeline;
   SDL_GPUGraphicsPipeline *finalPipeline;
+  SDL_GPUGraphicsPipeline *contactPipeline;
   SDL_GPUSampler          *samplerNearest;
   SDL_GPUSampler          *samplerLinear;
   SDL_GPUSampler          *samplerAtlas; /* nearest, blending between sizes */
@@ -135,6 +144,8 @@ struct Scene3dGpu {
   bool                    skyOn;
   bool                    glowOn;
   int                     glowRounds;
+  bool                    contactOn;
+  Scene3dContactUniforms  contactUniforms;
   Scene3dSkyUniforms      skyUniforms;
   Scene3dFinalUniforms    finalUniforms;
   /* The same frame as the light sees it, recorded beside the frame itself
@@ -193,6 +204,11 @@ struct Scene3dGpuTarget {
   SDL_GPUTexture *glow[2];
   int             glowWidth;
   int             glowHeight;
+  /* Two half-size images for the creases found in the bright image's
+   * distances. Present whenever `bright` is. */
+  SDL_GPUTexture *open[2];
+  int             openWidth;
+  int             openHeight;
   int             width;
   int             height;
 };
@@ -347,7 +363,8 @@ static SDL_GPUGraphicsPipeline *scene3dCreateScreenPipeline(
 /* shadow makes the pipeline that draws depth alone into the shadow map. */
 static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
     Scene3dGpu *gpu, SDL_GPUShader *vertex, SDL_GPUShader *fragment,
-    uint32_t flags, bool shadow, SDL_GPUTextureFormat colourFormat) {
+    uint32_t flags, bool shadow, SDL_GPUTextureFormat colourFormat,
+    bool distance) {
   SDL_GPUVertexBufferDescription bufferDesc;
   SDL_zero(bufferDesc);
   bufferDesc.slot = 0;
@@ -382,6 +399,12 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
     colourDesc.blend_state.dst_alpha_blendfactor =
         SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     colourDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+    if (distance) {
+      /* Alpha here is the distance of what is solid, and what is
+       * see-through leaves it as it is. */
+      colourDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+      colourDesc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    }
   }
 
   SDL_GPUGraphicsPipelineCreateInfo info;
@@ -499,7 +522,9 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kBloomCode =
       SCENE3D_SHADER_CODE(kScene3dBloomFrag, 1, 1);
   static const Scene3dShaderCode kFinalCode =
-      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 2, 1);
+      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 3, 1);
+  static const Scene3dShaderCode kContactCode =
+      SCENE3D_SHADER_CODE(kScene3dContactFrag, 1, 1);
 
   /* Whether frames can be drawn bright and finished afterwards. */
   bool bright =
@@ -521,10 +546,12 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
       device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kBloomCode);
   SDL_GPUShader *final = scene3dCreateShader(
       device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kFinalCode);
+  SDL_GPUShader *contact = scene3dCreateShader(
+      device, format, SDL_GPU_SHADERSTAGE_FRAGMENT, &kContactCode);
   bool ok = (vertex != NULL && fragment != NULL);
   for (uint32_t i = 0; ok && i < SCENE3D_PIPELINE_COUNT; i++) {
-    gpu->pipelines[0][i] = scene3dCreatePipeline(gpu, vertex, fragment, i,
-                                                 false, SCENE3D_COLOUR_FORMAT);
+    gpu->pipelines[0][i] = scene3dCreatePipeline(
+        gpu, vertex, fragment, i, false, SCENE3D_COLOUR_FORMAT, false);
     ok = (gpu->pipelines[0][i] != NULL);
   }
   /* The sky and the finishing passes are extras: without them a frame is
@@ -537,7 +564,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     bool all = true;
     for (uint32_t i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
       gpu->pipelines[1][i] = scene3dCreatePipeline(
-          gpu, vertex, fragment, i, false, SCENE3D_BRIGHT_FORMAT);
+          gpu, vertex, fragment, i, false, SCENE3D_BRIGHT_FORMAT, true);
       all = all && gpu->pipelines[1][i] != NULL;
     }
     if (sky != NULL) {
@@ -548,6 +575,10 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
         gpu, screen, bloom, SCENE3D_BRIGHT_FORMAT, false);
     gpu->finalPipeline = scene3dCreateScreenPipeline(
         gpu, screen, final, SCENE3D_COLOUR_FORMAT, false);
+    if (contact != NULL) {
+      gpu->contactPipeline = scene3dCreateScreenPipeline(
+          gpu, screen, contact, SCENE3D_BRIGHT_FORMAT, false);
+    }
     if (!all || gpu->bloomPipeline == NULL || gpu->finalPipeline == NULL) {
       SDL_ReleaseGPUGraphicsPipeline(device, gpu->bloomPipeline);
       SDL_ReleaseGPUGraphicsPipeline(device, gpu->finalPipeline);
@@ -571,8 +602,8 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     }
   }
   if (ok && gpu->shadowFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
-    gpu->shadowPipeline = scene3dCreatePipeline(gpu, vertex, fragment, 0, true,
-                                                SCENE3D_COLOUR_FORMAT);
+    gpu->shadowPipeline = scene3dCreatePipeline(
+        gpu, vertex, fragment, 0, true, SCENE3D_COLOUR_FORMAT, false);
   }
   /* A pipeline keeps what it needs of its shaders. */
   SDL_ReleaseGPUShader(device, vertex);
@@ -581,6 +612,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   SDL_ReleaseGPUShader(device, sky);
   SDL_ReleaseGPUShader(device, bloom);
   SDL_ReleaseGPUShader(device, final);
+  SDL_ReleaseGPUShader(device, contact);
 
   if (ok) {
     SDL_GPUSamplerCreateInfo samplerInfo;
@@ -643,6 +675,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->skyPipelines[1]);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->bloomPipeline);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->finalPipeline);
+  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->contactPipeline);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
@@ -992,13 +1025,26 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
       target->glow[i] = SDL_CreateGPUTexture(gpu->device, &info);
       all = target->glow[i] != NULL;
     }
+    {
+      target->openWidth = width / 2 > 0 ? width / 2 : 1;
+      target->openHeight = height / 2 > 0 ? height / 2 : 1;
+      info.width = (Uint32)target->openWidth;
+      info.height = (Uint32)target->openHeight;
+      for (int i = 0; all && i < 2; i++) {
+        target->open[i] = SDL_CreateGPUTexture(gpu->device, &info);
+        all = target->open[i] != NULL;
+      }
+    }
     if (!all) {
       SDL_ReleaseGPUTexture(gpu->device, target->bright);
       SDL_ReleaseGPUTexture(gpu->device, target->msaaBright);
       SDL_ReleaseGPUTexture(gpu->device, target->glow[0]);
       SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
+      SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
+      SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
       target->bright = target->msaaBright = NULL;
       target->glow[0] = target->glow[1] = NULL;
+      target->open[0] = target->open[1] = NULL;
     }
   }
   return target;
@@ -1015,6 +1061,8 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   SDL_ReleaseGPUTexture(gpu->device, target->msaaBright);
   SDL_ReleaseGPUTexture(gpu->device, target->glow[0]);
   SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
+  SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
+  SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
   SDL_free(target);
 }
 
@@ -1264,6 +1312,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->target = target;
   gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
+  gpu->contactOn = false;
   SDL_GPUTexture *single = gpu->finish ? target->bright : target->colour;
   SDL_GPUTexture *multi = gpu->finish ? target->msaaBright : target->msaaColour;
 
@@ -1272,7 +1321,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   colour.clear_color.r = frame->clearColour[0];
   colour.clear_color.g = frame->clearColour[1];
   colour.clear_color.b = frame->clearColour[2];
-  colour.clear_color.a = frame->clearColour[3];
+  colour.clear_color.a =
+      gpu->finish ? SCENE3D_DISTANCE_NOTHING : frame->clearColour[3];
   colour.load_op = SDL_GPU_LOADOP_CLEAR;
   if (multi != NULL) {
     colour.texture = multi;
@@ -1399,6 +1449,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                             : 1.0f);
     }
     su->toSun[3] = gpu->finish ? 6.0f : 1.0f;
+    su->sunColour[3] = gpu->finish ? SCENE3D_DISTANCE_NOTHING : 1.0f;
     su->horizon[3] = (quality != SCENE3D_QUALITY_LOW &&
                       !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
                          ? 1.0f
@@ -1426,6 +1477,23 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
       away = away < 0.0f ? 0.0f : away > 1.0f ? 1.0f : away;
       amount = down * down * (3.0f - 2.0f * down) * away;
+    }
+    /* Creases are looked for half a square round each pixel. */
+    gpu->contactOn = gpu->contactPipeline != NULL && haveLook &&
+                     !(frame->flags & SCENE3D_FRAME_NO_CONTACT);
+    if (gpu->contactOn) {
+      Scene3dContactUniforms *cu = &gpu->contactUniforms;
+      float aspect = ff->picture[0];
+      float halfUp = spread / SDL_sqrtf(1.0f + aspect * aspect);
+      SDL_zerop(cu);
+      cu->reach[1] = 0.30f / (2.0f * halfUp);
+      cu->reach[0] = cu->reach[1] / aspect;
+      cu->reach[2] = 3.0f / (float)target->height;
+      cu->reach[3] = 0.05f;
+      cu->depth[0] = 0.30f;
+      cu->depth[1] = 0.6f;
+      cu->depth[2] = frame->fogEnd > frame->fogStart ? frame->fogEnd : 200.0f;
+      cu->depth[3] = 0.50f;
     }
     ff->blur[0] = amount * 0.0050f;
     ff->blur[1] = 0.29f;
@@ -1511,6 +1579,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
              sizeof gpu->vertexUniforms.model);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
+  gpu->fragmentUniforms.more[2] =
+      gpu->finish && !(pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
   SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
                                sizeof gpu->vertexUniforms);
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
@@ -1674,10 +1744,10 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
 }
 
 /* One pass that covers the whole of `into` with a screen pipeline reading
- * up to two images. */
+ * `count` images. */
 static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                               SDL_GPUGraphicsPipeline *pipeline,
-                              SDL_GPUTexture *first, SDL_GPUTexture *second,
+                              SDL_GPUTexture *const *images, Uint32 count,
                               const void *uniforms, Uint32 uniformSize) {
   SDL_GPUColorTargetInfo colour;
   SDL_zero(colour);
@@ -1691,22 +1761,37 @@ static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                  SDL_GetError());
     return;
   }
-  SDL_GPUTextureSamplerBinding samplers[2];
+  SDL_GPUTextureSamplerBinding samplers[3];
   SDL_zeroa(samplers);
-  samplers[0].texture = first;
-  samplers[0].sampler = gpu->samplerLinear;
-  samplers[1].texture = second != NULL ? second : gpu->white;
-  samplers[1].sampler = gpu->samplerLinear;
+  for (Uint32 i = 0; i < count && i < 3; i++) {
+    samplers[i].texture = images[i];
+    samplers[i].sampler = gpu->samplerLinear;
+  }
   SDL_BindGPUGraphicsPipeline(pass, pipeline);
-  SDL_BindGPUFragmentSamplers(pass, 0, samplers, second != NULL ? 2 : 1);
+  SDL_BindGPUFragmentSamplers(pass, 0, samplers, count);
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, uniforms, uniformSize);
   SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
   SDL_EndGPURenderPass(pass);
 }
 
+/* Smears `image` across and then down by way of `spare`, both `width` by
+ * `height`, `reach` pixels at a step. */
+static void scene3dSmear(Scene3dGpu *gpu, SDL_GPUTexture *image,
+                         SDL_GPUTexture *spare, int width, int height,
+                         float reach) {
+  Scene3dBloomUniforms bu;
+  SDL_zero(bu);
+  bu.params[2] = 1.0f;
+  bu.step[0] = reach / (float)width;
+  scene3dScreenPass(gpu, spare, gpu->bloomPipeline, &image, 1, &bu, sizeof bu);
+  bu.step[0] = 0.0f;
+  bu.step[1] = reach / (float)height;
+  scene3dScreenPass(gpu, image, gpu->bloomPipeline, &spare, 1, &bu, sizeof bu);
+}
+
 /* Turns the bright image of the scene into the picture: the glow of what is
- * brighter than white, the blur at the top and bottom, and the fold back
- * under white. */
+ * brighter than white, the creases where things meet, the blur at the top
+ * and bottom, and the fold back under white. */
 static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   if (gpu->glowOn) {
     Scene3dBloomUniforms bu;
@@ -1715,25 +1800,26 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
     bu.params[1] = 1.0f / (float)target->height;
     bu.params[2] = 0.0f;
     bu.params[3] = 1.0f;
-    scene3dScreenPass(gpu, target->glow[0], gpu->bloomPipeline, target->bright,
-                      NULL, &bu, sizeof bu);
-    /* Smeared across and down; at high quality twice, the second time
-     * wider. */
+    scene3dScreenPass(gpu, target->glow[0], gpu->bloomPipeline,
+                      &target->bright, 1, &bu, sizeof bu);
+    /* At high quality smeared twice, the second time wider. */
     for (int round = 0; round < gpu->glowRounds; round++) {
-      float reach = round == 0 ? 1.4f : 2.6f;
-      bu.params[2] = 1.0f;
-      bu.step[0] = reach / (float)target->glowWidth;
-      bu.step[1] = 0.0f;
-      scene3dScreenPass(gpu, target->glow[1], gpu->bloomPipeline,
-                        target->glow[0], NULL, &bu, sizeof bu);
-      bu.step[0] = 0.0f;
-      bu.step[1] = reach / (float)target->glowHeight;
-      scene3dScreenPass(gpu, target->glow[0], gpu->bloomPipeline,
-                        target->glow[1], NULL, &bu, sizeof bu);
+      scene3dSmear(gpu, target->glow[0], target->glow[1], target->glowWidth,
+                   target->glowHeight, round == 0 ? 1.4f : 2.6f);
     }
   }
-  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, target->bright,
-                    gpu->glowOn ? target->glow[0] : gpu->white,
+  if (gpu->contactOn) {
+    scene3dScreenPass(gpu, target->open[0], gpu->contactPipeline,
+                      &target->bright, 1, &gpu->contactUniforms,
+                      sizeof gpu->contactUniforms);
+    scene3dSmear(gpu, target->open[0], target->open[1], target->openWidth,
+                 target->openHeight, 0.8f);
+  }
+  SDL_GPUTexture *images[3];
+  images[0] = target->bright;
+  images[1] = gpu->glowOn ? target->glow[0] : gpu->white;
+  images[2] = gpu->contactOn ? target->open[0] : gpu->white;
+  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, images, 3,
                     &gpu->finalUniforms, sizeof gpu->finalUniforms);
 }
 

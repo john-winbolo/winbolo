@@ -49,6 +49,7 @@ SHADERS = [
     ("scene3d_sky.frag.hlsl", "frag", "ps_6_0", "kScene3dSkyFrag"),
     ("scene3d_bloom.frag.hlsl", "frag", "ps_6_0", "kScene3dBloomFrag"),
     ("scene3d_final.frag.hlsl", "frag", "ps_6_0", "kScene3dFinalFrag"),
+    ("scene3d_contact.frag.hlsl", "frag", "ps_6_0", "kScene3dContactFrag"),
 ]
 
 BYTES_PER_LINE = 12

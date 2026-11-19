@@ -52,7 +52,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uSky;         /* rgb: the sky overhead; w: how many times over its
                             colour a glowing surface is drawn */
   float4   uMore;        /* x: shadow samples each side of the middle one,
-                            1 or 2; y: 1 thickens haze in low ground */
+                            1 or 2; y: 1 thickens haze in low ground; z: 1
+                            writes the distance from the eye as alpha */
   float4x4 uShadowViewProj; /* world to the shadow map's clip space */
 };
 
@@ -61,6 +62,7 @@ struct FragmentInput {
   float3 normal   : TEXCOORD1;
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
+  float  distance : TEXCOORD4;
 };
 
 /* A hash of whole numbers, done in integers: every GPU gets the same value
@@ -298,5 +300,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     haze = 1.0 - (1.0 - haze) * (1.0 - fog);
   }
   colour.rgb = lerp(colour.rgb, uFogColour.rgb, saturate(haze));
+  if (uMore.z > 0.5) {
+    /* A solid surface in a frame that is finished afterwards: its alpha is
+     * how far it is from the eye, which the pass that finds creases reads. */
+    colour.a = input.distance;
+  }
   return colour;
 }

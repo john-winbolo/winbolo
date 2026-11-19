@@ -39,6 +39,7 @@ struct VertexOutput {
   float3 normal   : TEXCOORD1;
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
+  float  distance : TEXCOORD4; /* from the eye, along the way it looks */
   float4 clipPos  : SV_Position;
 };
 
@@ -52,5 +53,6 @@ VertexOutput main(VertexInput input) {
   output.uv = input.uv;
   output.colour = input.colour;
   output.clipPos = mul(uViewProj, world);
+  output.distance = output.clipPos.w;
   return output;
 }
