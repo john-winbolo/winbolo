@@ -180,10 +180,13 @@ typedef struct Scene3dGroundSeen {
   uint8_t style;  /* 0 until the view says how its ground is drawn, then the
                      Scene3dGroundStyle plus one: scene3dGroundBuildChunkIn
                      and scene3dGroundSeenSetStyle */
+  uint8_t detail; /* 0 until the view says whether its ground has the small
+                     things on it, then 1 for no and 2 for yes:
+                     scene3dGroundSeenSetDetail */
 } Scene3dGroundSeen;
 
-/* Forgets everything, the style as well, so the next sync marks every chunk
- * that has ground. */
+/* Forgets everything, the style and the choice of small things as well, so
+ * the next sync marks every chunk that has ground. */
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
 
 /* scene3dGroundBuildChunkStyled for a view that keeps a record: the same
@@ -241,8 +244,13 @@ int scene3dGroundTreesAt(int mx, int my,
 /* Whether chunks are built with the small things that stand on open ground:
  * tufts and a few flowers on grass, reeds in swamp, stones at a cliff's
  * foot (SCENE3D_MATERIAL_TUFT, which the drawer shows only within a few
- * squares of the eye and not at low quality). On to begin with. For the
- * process: a caller that counts a chunk's triangles turns it off. */
+ * squares of the eye and not at low quality). On to begin with.
+ * scene3dGroundSeenSetDetail is one view's choice, kept in its record and
+ * read by scene3dGroundBuildChunkIn with that record; a reset forgets it.
+ * scene3dGroundSetDetail is for the process: what a chunk built with no
+ * record, or with a record that has not been told, goes by. A caller that
+ * counts a chunk's triangles turns it off. */
+void scene3dGroundSeenSetDetail(Scene3dGroundSeen *seen, bool on);
 void scene3dGroundSetDetail(bool on);
 
 /* Whether a square is forest with forest on all eight sides. */

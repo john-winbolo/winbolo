@@ -50,7 +50,9 @@
  *  back about that view's ground.
  *
  *  Kept for the process, not for a view: whether the small
- *  things on the ground are built (scene3dGroundSetDetail),
+ *  things on the ground are built where no record says
+ *  (scene3dGroundSetDetail; a view's own choice is in its
+ *  record, scene3dGroundSeenSetDetail),
  *  and, for a caller that names no record, a copy of the
  *  record synced last and the style built last.
  *********************************************************/
@@ -105,6 +107,7 @@ typedef struct GroundScratch {
   Scene3dMesh mine;
   bool        haveMine;
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
+  bool        detail; /* the small things on the ground are built */
 } GroundScratch;
 
 /* One square as the builder reads it. */
@@ -3152,11 +3155,18 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   return true;
 }
 
-/* Whether the small things on the ground are built: on unless a caller
- * that counts triangles turns them off. */
+/* Whether the small things on the ground are built for a chunk with no
+ * record, or with a record that has not been told: on unless a caller that
+ * counts triangles turns them off. */
 static bool gDetail = true;
 
 void scene3dGroundSetDetail(bool on) { gDetail = on; }
+
+/* A record's own choice is 0 until it is told, then 1 for off and 2 for
+ * on. */
+void scene3dGroundSeenSetDetail(Scene3dGroundSeen *seen, bool on) {
+  if (seen != NULL) seen->detail = (uint8_t)(on ? 2 : 1);
+}
 
 /* A thin upright spike of three faces, its foot at (x, y, z), leaning by
  * (lx, lz) at its tip. Each vertex says where it stands from a point just
@@ -3218,7 +3228,8 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
  * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
  * builder or wide enough to hide a mine, and a square with a mine has none.
  * At most twenty one triangles to a square and about four on average. */
-static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
+static bool addGroundDetail(Scene3dMesh *out, bool detail,
+                            const GroundSquare *mine,
                             const GroundSquare next[8], uint8_t flags,
                             const float corner[4], const SoftCtx *soft,
                             const uint8_t tint[4]) {
@@ -3233,7 +3244,7 @@ static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
   bool ok = true;
   int count, i;
 
-  if (!gDetail || (flags & OVERVIEW_F_MINE) != 0) return true;
+  if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
 #define DETAIL_Y(fx, fz)                                         \
   (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
                 : withinSquare(corner, (fx), (fz)))
@@ -3545,7 +3556,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
-  ok = ok && addGroundDetail(out, &mine, next, flags, corner, &ctx, tint);
+  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags, corner,
+                             &ctx, tint);
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
@@ -3747,7 +3759,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   }
 #undef SOFT_SURFACE
 
-  ok = ok && addGroundDetail(out, &mine, next, flags, mine.corner, NULL, tint);
+  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags,
+                             mine.corner, NULL, tint);
 
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */
@@ -3877,6 +3890,11 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
   return true;
 }
 
+static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
+                       const Scene3dAtlas *atlas, const uint8_t *heights,
+                       int chunkX, int chunkY, Scene3dGroundStyle style,
+                       bool detail);
+
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY) {
@@ -3900,14 +3918,22 @@ bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
                             style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
                                 ? SCENE3D_GROUND_STYLE_TILES
                                 : SCENE3D_GROUND_STYLE_PAINTED);
-  return scene3dGroundBuildChunkStyled(out, om, atlas, heights, chunkX, chunkY,
-                                       style);
+  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style,
+                    seen != NULL && seen->detail != 0 ? seen->detail == 2
+                                                      : gDetail);
 }
 
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
+  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail);
+}
+
+static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
+                       const Scene3dAtlas *atlas, const uint8_t *heights,
+                       int chunkX, int chunkY, Scene3dGroundStyle style,
+                       bool detail) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
@@ -3923,6 +3949,7 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
+  scratch.detail = detail;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
@@ -4044,6 +4071,7 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tops, 0, sizeof(seen->tops));
   seen->synced = 0;
   seen->style = 0;
+  seen->detail = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {

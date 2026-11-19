@@ -321,6 +321,37 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 4, Y0 + 4));
         UT_ASSERT(scene3dGroundForestIsRoofed(wood, X0 + 6, Y0 + 6));
         UT_ASSERT(!scene3dGroundForestIsRoofed(wood, X0 + 7, Y0 + 6));
+        /* A record's own choice of the small things on the ground is what
+         * its chunks are built by; one that has not been told, or has been
+         * reset, goes by the process's. */
+        {
+            Scene3dGroundSeen *rec =
+                (Scene3dGroundSeen *)calloc(1, sizeof(Scene3dGroundSeen));
+            uint32_t bare, full;
+            UT_ASSERT(rec != NULL);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            bare = m.indexCount;
+            scene3dGroundSeenSetDetail(rec, true);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            full = m.indexCount;
+            UT_ASSERT(full > bare);
+            scene3dGroundSetDetail(true);
+            scene3dGroundSeenSetDetail(rec, false);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            UT_ASSERT(m.indexCount == bare);
+            scene3dGroundSeenReset(rec);
+            UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
+                                                CY,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            UT_ASSERT(m.indexCount == full);
+            free(rec);
+        }
         scene3dGroundSetDetail(true);
         UT_ASSERT(scene3dGroundBuildChunk(&m, wood, NULL, NULL, CX, CY));
         scene3dGroundSetDetail(false);
