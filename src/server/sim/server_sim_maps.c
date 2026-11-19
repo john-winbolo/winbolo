@@ -2505,13 +2505,17 @@ bool serverSimReadMapFile(ServerSim *sim, const char *relPath,
        the over-cap file, which only ever got this far because its front
        might have been a map: with no map in it there is nothing to trim it
        to, so it is refused, as an over-cap file always has been. */
-    size_t bodyLen = 0;
-    if (boloMapBodyLength(buf, got, &bodyLen)) {
-        if (bodyLen < got) {
-            uint8_t *trimmed = (uint8_t *)realloc(buf, bodyLen);
-            if (trimmed != NULL) buf = trimmed;
-        }
-        got = bodyLen;
+    /* The map's ground heights are part of the map, not a chunk beside it:
+       they are kept, straight after the body, so a preview shows the hills
+       and the "server already has this map" check tells a hilly map from its
+       flat copy. boloMapIdentityBytes is the one place that says what those
+       bytes are, and the client hashes the same ones. */
+    unsigned char *identity = NULL;
+    size_t identityLen = 0;
+    if (boloMapIdentityBytes(buf, got, &identity, &identityLen)) {
+        free(buf);
+        buf = identity;
+        got = identityLen;
     } else if (overCap) {
         free(buf);
         return false;

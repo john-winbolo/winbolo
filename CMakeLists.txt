@@ -6724,6 +6724,7 @@ set(_unit_test_names
     height_lobby_map_upload
     height_rules_mod_round
     height_map_unsendable_refused
+    height_map_identity
     height_lobby_file_then_flat_random
     height_shade_light
     height_shade_edges

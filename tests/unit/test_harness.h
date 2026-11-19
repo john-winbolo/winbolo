@@ -3159,6 +3159,7 @@ int run_height_rules_mod_round(void);
 /* Heights that cannot be sent, and what two ends compare to tell a map
  * (test_height_limits.c). */
 int run_height_map_unsendable_refused(void);
+int run_height_map_identity(void);
 int run_height_lobby_file_then_flat_random(void);
 /* How a top-down view shades ground height (test_height_shade.c). */
 int run_height_shade_light(void);

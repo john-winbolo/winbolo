@@ -200,6 +200,89 @@ int run_height_map_unsendable_refused(void) {
     return 0;
 }
 
+int run_height_map_identity(void) {
+    char     hilly[1024];
+    uint8_t *file, *id = NULL, *flatId = NULL;
+    size_t   fileLen = 0, idLen = 0, flatIdLen = 0, body = 0, at = 0, chunkLen = 0;
+
+    snprintf(hilly, sizeof(hilly), "%s/hills_small.map", WB_MAP_FIXTURE_DIR);
+    file = hlReadFile(hilly, &fileLen);
+    UT_ASSERT_MSG(file != NULL && fileLen > 0, "%s could not be read", hilly);
+    UT_ASSERT(boloMapBodyLength(file, fileLen, &body));
+    UT_ASSERT(boloMapFindChunk(file, fileLen, BOLO_MAP_HEIGHT_CHUNK_MAGIC, &at,
+                               &chunkLen));
+
+    /* The hilly file: body, then the chunk. */
+    UT_ASSERT(boloMapIdentityBytes(file, fileLen, &id, &idLen));
+    UT_ASSERT_MSG(idLen == body + chunkLen && memcmp(id, file, body) == 0 &&
+                      memcmp(id + body, file + at, chunkLen) == 0,
+                  "the bytes are %lu long, not the body's %lu and the chunk's %lu",
+                  (unsigned long) idLen, (unsigned long) body,
+                  (unsigned long) chunkLen);
+
+    /* Its flat copy: the body alone, which is not the same map. */
+    UT_ASSERT(boloMapIdentityBytes(file, body, &flatId, &flatIdLen));
+    UT_ASSERT(flatIdLen == body && memcmp(flatId, file, body) == 0);
+    UT_ASSERT_MSG(flatIdLen != idLen, "a hilly map and its flat copy compare "
+                  "as the same map");
+
+    /* A chunk the buffer cuts short is left out rather than half used. */
+    {
+        uint8_t *cutId = NULL;
+        size_t   cutLen = 0;
+
+        UT_ASSERT(boloMapIdentityBytes(file, at + chunkLen - 5, &cutId, &cutLen));
+        UT_ASSERT(cutLen == body);
+        free(cutId);
+    }
+    /* Not a map at all. */
+    {
+        uint8_t *none = (uint8_t *) 1;
+        size_t   noneLen = 9;
+        static const unsigned char junk[] = "this is not a map file";
+
+        UT_ASSERT(!boloMapIdentityBytes(junk, sizeof(junk), &none, &noneLen));
+        UT_ASSERT(none == NULL && noneLen == 0);
+    }
+
+    /* The server's read of a map file hands back the same bytes, for the
+       hilly file and for its flat copy. */
+    {
+        BYTE       emap[6000] = E_MAP;
+        ServerSim *sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                                   gameOpen, false, 0, -1);
+        char       dir[512], path[768];
+        uint8_t   *got = NULL;
+        size_t     gotLen = 0;
+
+        UT_ASSERT(sim != NULL);
+        UT_ASSERT(utScratchPath(dir, sizeof(dir), "hl_maps"));
+        SDL_CreateDirectory(dir);
+        snprintf(path, sizeof(path), "%s/hilly.map", dir);
+        UT_ASSERT(hlWriteFile(path, file, fileLen, NULL, 0));
+        snprintf(path, sizeof(path), "%s/flat.map", dir);
+        UT_ASSERT(hlWriteFile(path, file, body, NULL, 0));
+        UT_ASSERT(serverSimMapDirBuild(sim, dir));
+
+        UT_ASSERT(serverSimReadMapFile(sim, "hilly.map", &got, &gotLen));
+        UT_ASSERT_MSG(gotLen == idLen && memcmp(got, id, idLen) == 0,
+                      "the server reads the hilly file as %lu bytes, not the "
+                      "%lu a client hashes", (unsigned long) gotLen,
+                      (unsigned long) idLen);
+        free(got);
+        got = NULL;
+        UT_ASSERT(serverSimReadMapFile(sim, "flat.map", &got, &gotLen));
+        UT_ASSERT(gotLen == body && memcmp(got, file, body) == 0);
+        free(got);
+        serverSimDestroy(sim);
+    }
+
+    free(flatId);
+    free(id);
+    free(file);
+    return 0;
+}
+
 int run_height_lobby_file_then_flat_random(void) {
     BYTE         emap[6000] = E_MAP;
     ServerSim   *sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",

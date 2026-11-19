@@ -2465,3 +2465,42 @@ bool boloMapFindChunk(const unsigned char *data, size_t len, const char *magic,
   }
   return false;
 }
+
+bool boloMapIdentityBytes(const unsigned char *data, size_t len,
+                          unsigned char **out, size_t *outLen) {
+  size_t body = 0;
+  size_t at = 0;
+  size_t chunkLen = 0;
+  bool hasHeights;
+  unsigned char *buf;
+
+  if (out != NULL) *out = NULL;
+  if (outLen != NULL) *outLen = 0;
+  if (data == NULL || out == NULL || outLen == NULL) {
+    return false;
+  }
+  if (!boloMapBodyLength(data, len, &body) || body == 0 || body > len) {
+    return false;
+  }
+  /* Only a whole chunk counts: one the buffer cuts short is left out, and
+     the two ends of a comparison then differ unless both were cut. */
+  hasHeights = boloMapFindChunk(data, len, BOLO_MAP_HEIGHT_CHUNK_MAGIC, &at,
+                                &chunkLen) &&
+               chunkLen >= BOLO_MAP_CHUNK_HEADER_LEN &&
+               chunkLen == BOLO_MAP_CHUNK_HEADER_LEN +
+                               (size_t) byteOrderGetLe32(data + at + 6);
+  if (!hasHeights) {
+    chunkLen = 0;
+  }
+  buf = (unsigned char *) malloc(body + chunkLen);
+  if (buf == NULL) {
+    return false;
+  }
+  memcpy(buf, data, body);
+  if (chunkLen > 0) {
+    memcpy(buf + body, data + at, chunkLen);
+  }
+  *out = buf;
+  *outLen = body + chunkLen;
+  return true;
+}
