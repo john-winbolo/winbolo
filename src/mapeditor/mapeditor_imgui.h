@@ -72,6 +72,7 @@ typedef struct {
     bool toggleGrid;
     bool toggleMines;
     bool togglePillRanges;
+    bool toggleView3d;  /* Options > 3D Preview */
     bool wantCut;
     bool wantCopy;
     bool wantPaste;
@@ -112,6 +113,11 @@ typedef struct {
  * recentFiles/numRecent: array of recent file paths for the submenu.
  * showGrid/showMines: current toggle state for checkmarks.
  * dirty: true if map has unsaved changes (affects exit/new/open prompts). */
+/* What the Options menu's 3D Preview item shows: whether the preview is on,
+ * and why it cannot be when it cannot (NULL when it can). The item is left
+ * out of the menu until this has been called. */
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason);
+
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
                            const char recentFiles[][ME_PATH_MAX],
                            int numRecent,

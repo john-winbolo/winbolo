@@ -3692,6 +3692,15 @@ target_include_directories(MapEditor PRIVATE
     src/third_party/ImGuiColorTextEdit
 )
 bolo_apply_include_rules(MapEditor mapeditor)
+# The standalone editor's 3D preview of the map being edited
+# (src/mapeditor/mapeditor_view3d.c). MAPEDITOR_VIEW3D marks the editor code
+# that calls it, which the client's embedded copy of the editor is built
+# without.
+if(TARGET scene3d)
+    target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c)
+    target_link_libraries(MapEditor PRIVATE scene3d)
+    target_compile_definitions(MapEditor PRIVATE MAPEDITOR_VIEW3D=1)
+endif()
 
 if(WIN32)
     target_sources(MapEditor PRIVATE src/res/mapeditor.rc)

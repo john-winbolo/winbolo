@@ -60,6 +60,9 @@
 #include "../gui/lang.h"
 #include "../gui/sdl3/minimap_render.h"
 #include "../gui/sdl3/height_shade.h"
+#ifdef MAPEDITOR_VIEW3D
+#include "mapeditor_view3d.h"
+#endif
 #include "../gui/sdl3/sprite_positions.h"
 
 /* From tileloader.h */
@@ -196,6 +199,10 @@ typedef struct {
     int   paintLastY;
     /* When the Raise or Lower brush, held still, next steps the ground */
     Uint64 heightRepeatTime;
+    /* The map is drawn through the 3D view in place of the canvas. */
+    bool showView3d;
+    bool view3dLeft, view3dRight; /* buttons that went down over it */
+    bool view3dMoved;             /* the left button has dragged since */
 
     /* Shape tool state (line, rect, oval) */
     bool  isDrawing;
@@ -4190,6 +4197,19 @@ static void meScriptShot(SDL_Renderer *renderer) {
     s_meScript.shotPath[0] = '\0';
 }
 
+#ifdef MAPEDITOR_VIEW3D
+/* Switch the 3D preview on or off. Switched on, its camera starts over the
+ * square the canvas is centred on. */
+static void meToggleView3d(MapEditorState *ed) {
+    if (!ed->showView3d && !meView3dAvailable(ed->renderer)) return;
+    ed->showView3d = !ed->showView3d;
+    if (ed->showView3d) {
+        meView3dMapChanged();
+        meView3dResetCamera((int)(ed->viewCenterX >> 8), (int)(ed->viewCenterY >> 8));
+    }
+}
+#endif
+
 void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPath, bool fromMainMenu) {
     MapEditorState *ed = calloc(1, sizeof(*ed));
     ed->window = window;
@@ -4548,6 +4568,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     }
                     break;
                 case SDLK_N: ed->mineMode = !ed->mineMode; break;
+#ifdef MAPEDITOR_VIEW3D
+                case SDLK_F3: meToggleView3d(ed); break;
+#endif
                 /* Terrain tool shortcuts */
                 case SDLK_P: ed->activeTool = ME_TOOL_PENCIL; break;
                 case SDLK_L: ed->activeTool = ME_TOOL_LINE; break;
@@ -4621,6 +4644,22 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 float motionY = ev.motion.y * pxScale;
                 ed->mouseX = motionX;
                 ed->mouseY = motionY;
+#ifdef MAPEDITOR_VIEW3D
+                /* Over the 3D preview a drag moves its camera and the
+                   canvas tools are left alone. */
+                if (ed->showView3d) {
+                    if (!mapEditorImguiWantMouse()) {
+                        bool leftHeld = (ev.motion.state & SDL_BUTTON_LMASK) != 0 || ed->view3dLeft;
+                        bool rightHeld = (ev.motion.state & SDL_BUTTON_RMASK) != 0 || ed->view3dRight;
+                        if (leftHeld || rightHeld) {
+                            ed->view3dMoved = true;
+                            meView3dPointer(ev.motion.xrel * pxScale, ev.motion.yrel * pxScale,
+                                            leftHeld, rightHeld);
+                        }
+                    }
+                    break;
+                }
+#endif
 
                 /* Tool-specific mouse motion handling */
                 if (!mapEditorImguiWantMouse()) {
@@ -4714,6 +4753,13 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN: {
                 if (mapEditorImguiWantMouse()) break;
+#ifdef MAPEDITOR_VIEW3D
+                if (ed->showView3d) {
+                    if (ev.button.button == SDL_BUTTON_LEFT) { ed->view3dLeft = true; ed->view3dMoved = false; }
+                    if (ev.button.button == SDL_BUTTON_RIGHT) ed->view3dRight = true;
+                    break;
+                }
+#endif
                 if (ev.button.button == SDL_BUTTON_MIDDLE) {
                     ed->dragging = true;
                     ed->dragLastX = ev.button.x * pxScale;
@@ -4933,6 +4979,21 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
 
             case SDL_EVENT_MOUSE_BUTTON_UP:
+#ifdef MAPEDITOR_VIEW3D
+                if (ed->showView3d) {
+                    /* A click that did not drag puts the canvas on the
+                       square under it, ready for when the preview closes. */
+                    int pickX = 0, pickY = 0;
+                    if (ev.button.button == SDL_BUTTON_LEFT && ed->view3dLeft && !ed->view3dMoved &&
+                        meView3dPickSquare(ev.button.x * pxScale, ev.button.y * pxScale, &pickX, &pickY)) {
+                        ed->viewCenterX = (WORLD)((pickX << 8) + 128);
+                        ed->viewCenterY = (WORLD)((pickY << 8) + 128);
+                    }
+                    if (ev.button.button == SDL_BUTTON_LEFT) ed->view3dLeft = false;
+                    if (ev.button.button == SDL_BUTTON_RIGHT) ed->view3dRight = false;
+                    break;
+                }
+#endif
                 if (ev.button.button == SDL_BUTTON_MIDDLE) {
                     ed->dragging = false;
                 }
@@ -5039,6 +5100,12 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_MOUSE_WHEEL:
                 if (mapEditorImguiWantMouse()) break;
+#ifdef MAPEDITOR_VIEW3D
+                if (ed->showView3d) {
+                    meView3dWheel(ev.wheel.y, (SDL_GetModState() & SDL_KMOD_CTRL) != 0);
+                    break;
+                }
+#endif
                 if (ev.wheel.y > 0) {
                     if (ed->zoomStepIndex < (int)ZOOM_STEP_COUNT - 1) ed->zoomStepIndex++;
                 } else if (ev.wheel.y < 0) {
@@ -5132,6 +5199,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 
         /* Rebuild minimap if dirty */
+#ifdef MAPEDITOR_VIEW3D
+        /* Whatever marks the overview map stale has changed the map. */
+        if (ed->minimapDirty) meView3dMapChanged();
+#endif
         if (ed->minimapDirty && ed->minimapTex) {
             mapEditorRebuildMinimap(ed);
             ed->minimapDirty = false;
@@ -5250,6 +5321,15 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                               (float)renderH * ed->zoomLevel };
             SDL_RenderTexture(renderer, ed->offscreenTex, &src, &dst);
         }
+
+#ifdef MAPEDITOR_VIEW3D
+        /* The 3D preview covers the canvas; the panels are drawn over it. */
+        if (ed->showView3d) {
+            meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH);
+        }
+        mapEditorImguiSetView3d(ed->showView3d,
+                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
+#endif
 
         /* ImGui overlay */
         mapEditorImguiNewFrame();
@@ -5382,6 +5462,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         if (menuAction.wantPointStarts) {
             mePointStartsToLand(ed);
         }
+#ifdef MAPEDITOR_VIEW3D
+        if (menuAction.toggleView3d) meToggleView3d(ed);
+#endif
         if (menuAction.toggleGrid) {
             ed->showGrid = !ed->showGrid;
         }
@@ -6060,6 +6143,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
     /* Restore the previously-installed NSMenu (WinBolo's, when embedded;
      * empty stub when standalone since the process is exiting). */
     me_mac_menubar_uninstall();
+#endif
+#ifdef MAPEDITOR_VIEW3D
+    meView3dShutdown();
 #endif
     mapEditorImguiShutdown();
     s_appQuitRequested = ed->exitIsAppQuit;

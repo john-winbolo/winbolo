@@ -205,6 +205,16 @@ void mapEditorImguiNewFrame(void) {
     meApplyScriptTextInput(mapEditorImguiScriptViewDrew());
 }
 
+static bool s_view3dOffered = false;
+static bool s_view3dShown = false;
+static const char *s_view3dReason = nullptr;
+
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason) {
+    s_view3dOffered = true;
+    s_view3dShown = shown;
+    s_view3dReason = unavailableReason;
+}
+
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
                            const char recentFiles[][ME_PATH_MAX],
                            int numRecent,
@@ -397,6 +407,16 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             bool pillRanges = showPillRanges;
             if (ImGui::MenuItem(langGetText(STR_MAPEDIT_MENU_SHOWPILLRANGES), NULL, &pillRanges)) {
                 action->togglePillRanges = true;
+            }
+            if (s_view3dOffered) {
+                bool view3d = s_view3dShown;
+                if (ImGui::MenuItem("3D Preview", "F3", &view3d, s_view3dReason == nullptr)) {
+                    action->toggleView3d = true;
+                }
+                if (s_view3dReason != nullptr &&
+                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", s_view3dReason);
+                }
             }
             if (hasSettings) {
                 ImGui::Separator();
