@@ -1460,6 +1460,19 @@ int run_scene3d_entities_false(void) {
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
     UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    /* Not reading the clock on the wall changes none of that, and a reset
+     * keeps the choice. */
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesSetWallClock(true);
     /* Said alive, or said nothing, on such a step: nothing. */
     scene3dEntitiesReset();
     scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);

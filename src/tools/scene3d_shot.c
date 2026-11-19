@@ -1537,6 +1537,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (stem > sizeof path - 16) return false;
   scene3dMeshInit(&mesh);
   scene3dEntitiesReset();
+  /* The play steps its own time, and writing a picture may take seconds. */
+  scene3dEntitiesSetWallClock(false);
   for (int k = 0; ok && k < o->play; k++) {
     float t = (float)k * o->playStep;
     float self[3];

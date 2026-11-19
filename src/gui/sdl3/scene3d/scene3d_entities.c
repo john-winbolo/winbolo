@@ -327,6 +327,8 @@ struct Scene3dEntityState {
                        this one with it */
   bool     started; /* there has been a build since the last reset */
   bool     gapNoted; /* the caller said builds were missed */
+  bool     wallOff;  /* the clock on the wall is not read: the host steps
+                        its own time */
   bool     selfTold; /* the caller said, for the next build, whether the
                         player's own tank is alive */
   bool     selfAlive;
@@ -446,6 +448,14 @@ void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on) {
 
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->effectsOff = !on;
+}
+
+void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->wallOff = !on;
+}
+
+void scene3dEntitiesSetWallClock(bool on) {
+  scene3dEntitiesSetWallClockIn(NULL, on);
 }
 
 void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
@@ -641,13 +651,14 @@ static bool fxIsFireball(Scene3dEntityState *es, float x, float z) {
 
 void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
-  bool lean = es->leanInMatrix, off = es->effectsOff;
+  bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
   uint32_t quality = es->quality, revision = es->marksRevision;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh;
   memset(es, 0, sizeof(*es));
   es->leanInMatrix = lean;
   es->effectsOff = off;
+  es->wallOff = wallOff;
   es->quality = quality;
   es->ground = ground;
   es->marksMesh = mesh;
@@ -1584,11 +1595,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (!es->haveDt) es->gap = false;
   /* A pause is told three ways, any of which is enough: the caller's time
      step, the caller saying so, and the clock on the wall, which no caller
-     can get wrong. The build after one starts from nothing. */
+     can get wrong but one that steps its own time may turn off. The build
+     after one starts from nothing. */
   {
     double wall = fxWallNow();
-    if (es->gapNoted ||
-        (es->builtWall > 0.0 && wall - es->builtWall > FX_GAP_WALL)) {
+    if (es->gapNoted || (!es->wallOff && es->builtWall > 0.0 &&
+                         wall - es->builtWall > FX_GAP_WALL)) {
       es->gap = true;
       toldDead = false;
     }

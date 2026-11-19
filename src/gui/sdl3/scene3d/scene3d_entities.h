@@ -273,9 +273,18 @@ void scene3dEntitiesAdvance(float dt);
  * the picture was blacked out. The next build then compares nothing with the
  * one before it, as the first build does. A build that comes two seconds
  * or more after the last by the clock on the wall, or after a time step of a
- * quarter of a second or more, is taken the same way without being told. */
+ * quarter of a second or more, is taken the same way without being told,
+ * but that a long time step alone does not lose the death of the player's
+ * own tank when the build is told of it (scene3dEntitiesNoteSelfAlive). */
 void scene3dEntitiesNoteGap(void);
 void scene3dEntitiesNoteGapIn(Scene3dEntityState *state);
+
+/* Whether the clock on the wall is read to find missed builds. On at the
+ * start, and kept across a reset. A host that steps its own time, a tool
+ * that writes a picture at every step or a test, turns it off: its steps
+ * may take any time by the clock and none of them is a pause. */
+void scene3dEntitiesSetWallClock(bool on);
+void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on);
 
 /* Says, for the next build only, whether the player's own tank is alive
  * (overviewSnapshotTankAlive). The lists do not tell: they hold what stands
