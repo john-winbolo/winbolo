@@ -13077,6 +13077,63 @@ void sdl3ImguiDebugShots(struct ClientSim *cs) {
        then of the third game. */
     static int lifeStage = -1;   /* -1 not looked yet; 0, 1 the two games
                                     before the pictures; 2 the pictures */
+    /* WINBOLO_DEBUG_STRIP="ms:view,view,..." takes a run of pictures in
+       place of the four: one every ms milliseconds from WINBOLO_DEBUG_SHOTS_AT
+       on, as <prefix>-s00.bmp, -s01 and so on. Each view is the 3D camera's
+       slide for that picture, or c for the classic view; the game is in the
+       first one from its start, and changes to the next as each picture is
+       written. It shows what the camera does over time and what a change of
+       view leaves behind. */
+    {
+        static int stripAt = -2;       /* -2 not looked yet, -1 off or done */
+        static const char *strip = nullptr, *stripView = nullptr;
+        static Uint64 stripGap = 250, stripNext = 0;
+        static int stripWait = 0;
+        if (stripAt == -2) {
+            strip  = SDL_getenv("WINBOLO_DEBUG_STRIP");
+            prefix = SDL_getenv("WINBOLO_DEBUG_SHOTS");
+            stripView = (strip != nullptr) ? SDL_strchr(strip, ':') : nullptr;
+            if (stripView == nullptr || prefix == nullptr || prefix[0] == '\0') {
+                stripAt = -1;
+            } else {
+                stripGap = (Uint64)SDL_max(SDL_atoi(strip), 1);
+                stripView++;
+                stripAt = -3;
+            }
+        }
+        if (stripAt != -1) {
+            if (cs == nullptr || !clientSimIsRunning(cs)) return;
+            Uint64 stripNow = SDL_GetTicks();
+            bool classic = (stripView[0] == 'c');
+            gameFrontView3d = !classic;
+            if (!classic) gameFrontView3dSlide = (float)SDL_atof(stripView);
+            if (stripAt == -3) {
+                const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+                stripNext = stripNow + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
+                stripAt = 0;
+                step = -1;
+                return;
+            }
+            stripWait++;
+            if (stripNow < stripNext || stripWait < 3) return;
+            char stripPath[FILENAME_MAX];
+            SDL_snprintf(stripPath, sizeof(stripPath), "%s-s%02d.bmp", prefix, stripAt);
+            sdl3DrawDebugDumpTo(stripPath);
+            fprintf(stderr, "debug strip: s%02d at %u ms, heading %d\n", stripAt,
+                    (unsigned)stripNow, (int)clientSimGetTank256Dir(cs));
+            stripAt++;
+            stripWait = 0;
+            stripNext += stripGap;
+            stripView = SDL_strchr(stripView, ',');
+            if (stripView == nullptr) {
+                stripAt = -1;
+                windowSetQuitting();
+            } else {
+                stripView++;
+            }
+            return;
+        }
+    }
     if (step == -1) return;
     if (step == -4) {
         /* Left a game: the game's teardown (sdl3ImguiCleanup) says when it

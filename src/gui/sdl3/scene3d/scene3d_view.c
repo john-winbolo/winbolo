@@ -1024,6 +1024,16 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
+  if (blackout) {
+    /* Nothing of the world is drawn while the player waits to come back, and
+     * the picture is black, not an empty sky. */
+    for (int i = 0; i < 3; i++) {
+      frame.clearColour[i] = 0.0f;
+      frame.fogColour[i] = 0.0f;
+      frame.lightColour[i] = 0.0f;
+      frame.ambient[i] = 0.0f;
+    }
+  }
   {
     /* The blur at the top and bottom of a picture taken from far above
      * leaves the tank the view is about sharp: the player's own, or the one

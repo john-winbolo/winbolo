@@ -631,7 +631,7 @@ static void buildCursorEnd(ClientSim *cs, bool execute, bool momentary) {
 /* A check for machines with nobody at them. WINBOLO_DEBUG_KEYS is a list of
  * "from-to:letters" items separated by commas, the times in seconds since
  * the game took its first key sample: A accelerate, D decelerate, L left,
- * R right, F fire, M lay a mine. "0-4:A,4-5.5:AL,6-20:F" drives for four
+ * R right, F fire, M lay a mine, G gunsight further, g gunsight nearer. "0-4:A,4-5.5:AL,6-20:F" drives for four
  * seconds, turns left while driving, then fires. While it is set the keyboard
  * does not move the tank. */
 static Uint64 s_debugKeysStart = 0;
@@ -772,6 +772,22 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
       bool fwd = debugKeysHeld('A'), back = debugKeysHeld('D');
       bool left = debugKeysHeld('L'), right = debugKeysHeld('R');
       debugKeysActions(cs);
+      /* G lengthens the gunsight's range and g shortens it, a step at the
+         rate the keys give. */
+      {
+        static BYTE debugSightCount = 0;
+        if (++debugSightCount >= INPUT_GUNSIGHT_WAIT_TIME) {
+          if (debugKeysHeld('G')) {
+            lastGunsightAdj = 1;
+            debugSightCount = 0;
+          } else if (debugKeysHeld('g')) {
+            lastGunsightAdj = 2;
+            debugSightCount = 0;
+          } else {
+            debugSightCount = INPUT_GUNSIGHT_WAIT_TIME;
+          }
+        }
+      }
       if (fwd && left) return TLEFTACCEL;
       if (fwd && right) return TRIGHTACCEL;
       if (back && left) return TLEFTDECEL;
