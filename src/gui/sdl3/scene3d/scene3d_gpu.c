@@ -56,6 +56,9 @@
 typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
+  float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
+  float clock[4]; /* the time, how hard the wind blows, how many of clear */
+  float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are drawn low */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
@@ -165,6 +168,13 @@ struct Scene3dGpu {
                                            positive */
   float                   shadowRadius; /* what the shadow map covers */
   Scene3dGpuStats         stats; /* the frame in progress, then the last one */
+  float                   detailDistance; /* a mesh nearer than this is
+                                             drawn with its detail */
+  /* The marks on the ground, which the entity builder keeps as a mesh. */
+  bool                    marksOff;
+  bool                    marksThisFrame;
+  struct Scene3dGpuMesh  *marksMesh;
+  uint32_t                marksRevision;
 };
 
 /* One blended draw waiting for the frame's end. */
@@ -180,10 +190,15 @@ struct Scene3dGpuMesh {
   Uint32         vertexBytes; /* buffer sizes, not what is in use */
   Uint32         indexBytes;
   Uint32         indexCount;
-  Uint32         solidCount;  /* the first this many indices are the solid
-                                 triangles; the rest are blended */
-  Uint32         casterCount; /* the first this many of the solid ones cast
-                                 shadows; the rest are ground too level to */
+  /* The indices in the order they are kept: what is drawn only from close
+   * by, the solid ground too level to cast a shadow, everything else solid,
+   * what stands in for the first from far off and casts its shadow, and
+   * last the see-through triangles. */
+  Uint32         detailCount;
+  Uint32         levelCount;
+  Uint32         casterCount;
+  Uint32         simpleCount;
+  Uint32         solidCount;  /* the four together: where the blended start */
   float          centre[3];   /* a ball round every vertex, in the mesh's */
   float          radius;      /* own space, for leaving out what cannot show */
 };
@@ -684,6 +699,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
     SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
   }
+  scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
   SDL_free(gpu->kept);
   SDL_free(gpu);
 }
@@ -734,20 +750,28 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
     return false;
   }
-  /* Solid triangles that cast shadows first, then the solid ground that is
-   * too level to cast one, then the see-through ones, each kind in the order
-   * the mesh has them. Ground here is a triangle whose vertices name their
+  /* Five kinds of triangle, each kept together in the order the mesh has
+   * them: detail drawn only from close by, solid ground too level to cast a
+   * shadow, everything else solid, what stands in for the detail, and the
+   * see-through ones. Ground here is a triangle whose vertices name their
    * material in their texture coordinate; it casts when it is steeper than
    * the sun is ever likely to be high. */
   uint32_t *ordered = SDL_malloc(indexBytes);
   if (ordered == NULL) {
     return false;
   }
-  Uint32 solid = 0, casters = 0, total = 0;
-  for (int pass = 0; pass < 3; pass++) {
+  Uint32 ends[5] = {0, 0, 0, 0, 0}, total = 0;
+  /* Leaves are detail only in a mesh that has something to stand in for
+   * them. */
+  bool standIns = false;
+  for (Uint32 i = 0; i < mesh->vertCount && !standIns; i++) {
+    standIns = mesh->verts[i].uv[0] <= SCENE3D_UV_MATERIAL &&
+               mesh->verts[i].uv[1] == SCENE3D_MATERIAL_LEAVES_FAR;
+  }
+  for (int pass = 0; pass < 5; pass++) {
     for (Uint32 i = 0; i + 2 < mesh->indexCount; i += 3) {
       const uint32_t *t = &mesh->indices[i];
-      int kind = 0;
+      int kind = 2;
       if (t[0] >= mesh->vertCount || t[1] >= mesh->vertCount ||
           t[2] >= mesh->vertCount) {
         continue;
@@ -755,8 +779,15 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       const Scene3dVertex *v0 = &mesh->verts[t[0]], *v1 = &mesh->verts[t[1]],
                           *v2 = &mesh->verts[t[2]];
       if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
-        kind = 2;
-      } else if (v0->uv[0] == SCENE3D_UV_MATERIAL) {
+        kind = 4;
+      } else if (standIns && v0->uv[0] <= SCENE3D_UV_MATERIAL &&
+                 v0->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+        kind = 0;
+      } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
+                 v0->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
+        kind = 3;
+      } else if (v0->uv[0] == SCENE3D_UV_MATERIAL &&
+                 v0->uv[1] < SCENE3D_MATERIAL_GLOW) {
         float e1[3], e2[3];
         for (int k = 0; k < 3; k++) {
           e1[k] = v1->pos[k] - v0->pos[k];
@@ -775,11 +806,7 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
         ordered[total++] = t[2];
       }
     }
-    if (pass == 0) {
-      casters = total;
-    } else if (pass == 1) {
-      solid = total;
-    }
+    ends[pass] = total;
   }
   bool ok = scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
                           NULL, 0, 0, 0) &&
@@ -790,8 +817,11 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     return false;
   }
   gpuMesh->indexCount = total;
-  gpuMesh->solidCount = solid;
-  gpuMesh->casterCount = casters;
+  gpuMesh->detailCount = ends[0];
+  gpuMesh->levelCount = ends[1] - ends[0];
+  gpuMesh->casterCount = ends[2] - ends[1];
+  gpuMesh->simpleCount = ends[3] - ends[2];
+  gpuMesh->solidCount = ends[3];
 
   float lo[3], hi[3];
   for (int k = 0; k < 3; k++) {
@@ -1214,6 +1244,10 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   /* The light's own pass uses the same shaders with the light's matrix and
    * everything but the alpha test turned off. */
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
+  SDL_memcpy(gpu->shadowVertexUniforms.clock, gpu->vertexUniforms.clock,
+             sizeof gpu->shadowVertexUniforms.clock);
+  SDL_memcpy(gpu->shadowVertexUniforms.clear, gpu->vertexUniforms.clear,
+             sizeof gpu->shadowVertexUniforms.clear);
   SDL_zero(gpu->shadowFragmentUniforms);
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
@@ -1309,6 +1343,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
     quality = SCENE3D_QUALITY_MEDIUM;
   }
+  /* The entity builder makes fewer effects at low quality, and its marks are
+   * drawn in a frame it was built for. */
+  scene3dEntitiesSetQuality(quality);
+  gpu->detailDistance = quality == SCENE3D_QUALITY_LOW    ? 10.0f
+                        : quality == SCENE3D_QUALITY_HIGH ? 36.0f
+                                                          : 18.0f;
+  bool built = scene3dEntitiesTakeBuilt();
+  gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
   gpu->finish = target->bright != NULL && quality != SCENE3D_QUALITY_LOW &&
                 !(frame->flags & SCENE3D_FRAME_NO_FINISH);
@@ -1409,6 +1451,16 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->shadow[2] = frame->time != 0.0f
                       ? frame->time
                       : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+  SDL_zeroa(gpu->vertexUniforms.anim);
+  gpu->vertexUniforms.clock[0] = fu->shadow[2];
+  gpu->vertexUniforms.clock[1] = 1.0f;
+  /* Where the entity builder has tanks and builders standing, the trees are
+   * drawn low. */
+  gpu->vertexUniforms.clock[2] =
+      gpu->marksThisFrame || built
+          ? (float)scene3dEntitiesClearings(gpu->vertexUniforms.clear,
+                                            SCENE3D_CLEARINGS_MAX)
+          : 0.0f;
 
   /* The sky overhead is the haze's colour made deeper and bluer. */
   float zenith[3];
@@ -1577,6 +1629,7 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 
   SDL_memcpy(gpu->vertexUniforms.model, draw->model,
              sizeof gpu->vertexUniforms.model);
+  scene3dMatTakeAnim(gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -1666,9 +1719,9 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     inView = plane[0] * centre[0] + plane[1] * centre[1] +
              plane[2] * centre[2] + plane[3] >= -radius;
   }
+  Uint32 castCount = mesh->casterCount + mesh->simpleCount;
   bool casts = gpu->shadowPass != NULL &&
-               (draw->flags & SCENE3D_DRAW_NO_SHADOW) == 0 &&
-               mesh->casterCount > 0;
+               (draw->flags & SCENE3D_DRAW_NO_SHADOW) == 0 && castCount > 0;
   if (casts) {
     const float *sm = gpu->fragmentUniforms.shadowViewProj;
     float reach = 1.0f + radius / gpu->shadowRadius;
@@ -1705,10 +1758,25 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
 
   SDL_GPUTextureSamplerBinding samplers[2];
   SDL_GPUBufferBinding vertexBinding, indexBinding;
+  bool drew = false;
   if (inView) {
-    scene3dDrawRange(gpu, draw, 0, 0, mesh->solidCount, samplers,
-                     &vertexBinding, &indexBinding);
-  } else {
+    /* From far enough off, a mesh that has detail is drawn with what stands
+     * in for it. */
+    float ex = centre[0] - gpu->cameraPos[0], ey = centre[1] - gpu->cameraPos[1];
+    float ez = centre[2] - gpu->cameraPos[2];
+    bool simple = mesh->simpleCount > 0 &&
+                  SDL_sqrtf(ex * ex + ey * ey + ez * ez) - radius >
+                      gpu->detailDistance;
+    Uint32 first = simple ? mesh->detailCount : 0;
+    Uint32 count = mesh->levelCount + mesh->casterCount +
+                   (simple ? mesh->simpleCount : mesh->detailCount);
+    if (count > 0) {
+      scene3dDrawRange(gpu, draw, 0, first, count, samplers, &vertexBinding,
+                       &indexBinding);
+      drew = true;
+    }
+  }
+  if (!drew) {
     SDL_memset(samplers, 0, sizeof samplers);
     samplers[0].texture =
         draw->texture != NULL ? draw->texture->texture : gpu->white;
@@ -1727,6 +1795,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   /* The same mesh as the light sees it. */
   SDL_memcpy(gpu->shadowVertexUniforms.model, draw->model,
              sizeof gpu->shadowVertexUniforms.model);
+  scene3dMatTakeAnim(gpu->shadowVertexUniforms.model,
+                     gpu->shadowVertexUniforms.anim);
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
@@ -1738,9 +1808,12 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   SDL_BindGPUVertexBuffers(gpu->shadowPass, 0, &vertexBinding, 1);
   SDL_BindGPUIndexBuffer(gpu->shadowPass, &indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
-  SDL_DrawGPUIndexedPrimitives(gpu->shadowPass, mesh->casterCount, 1, 0, 0, 0);
+  /* What casts: everything solid that is not level ground, with what stands
+   * in for the detail in the detail's place. */
+  SDL_DrawGPUIndexedPrimitives(gpu->shadowPass, castCount, 1,
+                               mesh->detailCount + mesh->levelCount, 0, 0);
   gpu->stats.shadowDraws++;
-  gpu->stats.shadowTriangles += mesh->casterCount / 3;
+  gpu->stats.shadowTriangles += castCount / 3;
 }
 
 /* One pass that covers the whole of `into` with a screen pipeline reading
@@ -1844,6 +1917,30 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_DrawGPUPrimitives(gpu->pass, 3, 1, 0, 0);
     gpu->stats.draws++;
   }
+  /* The marks on the ground, under everything else see-through. */
+  if (gpu->marksThisFrame) {
+    uint32_t revision = 0;
+    const Scene3dMesh *marks = scene3dEntitiesMarks(&revision);
+    if (marks != NULL && (gpu->marksMesh == NULL ||
+                          revision != gpu->marksRevision)) {
+      if (gpu->marksMesh == NULL) {
+        gpu->marksMesh = scene3dGpuMeshCreate(gpu, marks);
+      } else {
+        scene3dGpuMeshUpdate(gpu, gpu->marksMesh, marks);
+      }
+      gpu->marksRevision = revision;
+    }
+    if (marks != NULL && gpu->marksMesh != NULL &&
+        gpu->marksMesh->indexCount > 0) {
+      Scene3dGpuDraw draw;
+      SDL_zero(draw);
+      draw.mesh = gpu->marksMesh;
+      draw.model[0] = draw.model[5] = draw.model[10] = draw.model[15] = 1.0f;
+      draw.flags = SCENE3D_DRAW_TWO_SIDED;
+      scene3dKeep(gpu, &draw, 0, gpu->marksMesh->indexCount,
+                  SCENE3D_RANK_GROUND * 2.0f);
+    }
+  }
   /* Everything see-through, over the finished solid picture. */
   if (gpu->keptCount > 1) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
@@ -1881,6 +1978,12 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                  SDL_GetError());
   }
   return ok;
+}
+
+void scene3dGpuSetMarks(Scene3dGpu *gpu, bool on) {
+  if (gpu != NULL) {
+    gpu->marksOff = !on;
+  }
 }
 
 void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out) {

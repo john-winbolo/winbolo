@@ -8305,6 +8305,7 @@ list(APPEND _unit_test_names
     scene3d_camera_rig
     scene3d_entities_heading
     scene3d_entities_lists
+    scene3d_entities_motion
 )
 # Writes the 3D view's models and a sample piece of map as OBJ files and as
 # pictures from a software rasteriser, for looking at the meshes with no GPU.

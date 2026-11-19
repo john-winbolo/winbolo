@@ -63,7 +63,9 @@ static const uint8_t kNeutral[4] = { 188, 188, 178, 255 };
 /* The models a chunk places many times, built once for each build. */
 typedef struct GroundScratch {
   Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
+  Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
+
   Scene3dMesh mine;
   bool        haveMine;
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
@@ -203,7 +205,7 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 typedef uint8_t Rgb[3];
 
 static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 104, 112, 70 };
+static const Rgb kSwamp = { 92, 104, 58 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
 static const Rgb kCraterFloor = { 70, 58, 48 };
@@ -214,8 +216,8 @@ static const Rgb kAsphalt = { 82, 84, 90 };
 static const Rgb kRoadLine = { 214, 208, 182 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
-static const Rgb kSea = { 26, 72, 138 };
-static const Rgb kSeaBed = { 54, 74, 92 };
+static const Rgb kSea = { 40, 100, 162 };
+static const Rgb kSeaBed = { 62, 88, 108 };
 static const Rgb kBrick = { 172, 112, 82 };
 static const Rgb kBrickBase = { 112, 78, 62 };
 static const Rgb kRoof = { 192, 156, 116 };
@@ -1655,23 +1657,37 @@ typedef struct SoftPaint {
   bool  crater;               /* the inside is a scorched dish */
 } SoftPaint;
 
-/* The tint at the place (i, j) of a square's five by five, each 0..4: on an
- * edge or a corner it is the mean of the squares that share the place. */
+/* How far from a point a square still counts towards its tint, in squares
+ * from the square's middle. The line where live ground meets remembered
+ * ground is not a line on the ground, so the one fades into the other over
+ * a couple of squares and reads as haze. */
+#define SOFT_TINT_REACH 2.0f
+
+/* The tint at the place (i, j) of a square's five by five, each 0..4: live
+ * ground's or remembered ground's, or between the two by how much of the
+ * ground close by is remembered. It depends on where the place is and not
+ * on which square asks, so squares agree along their edges. */
 static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
                      float tint[3]) {
-  int x0 = i == 0 ? mx - 1 : mx, x1 = i == SOFT_CELLS ? mx + 1 : mx;
-  int y0 = j == 0 ? my - 1 : my, y1 = j == SOFT_CELLS ? my + 1 : my;
-  int dim = 0, count = 0, x, y;
-  float part;
+  float px = (float)mx + kSoftAt[i], pz = (float)my + kSoftAt[j];
+  float dim = 0.0f, all = 0.0f, part;
+  int x, y;
 
-  for (x = x0; x <= x1; x++) {
-    for (y = y0; y <= y1; y++) {
+  for (x = mx - 2; x <= mx + 2; x++) {
+    for (y = my - 2; y <= my + 2; y++) {
+      float wx = 1.0f - fabsf(px - ((float)x + 0.5f)) / SOFT_TINT_REACH;
+      float wz = 1.0f - fabsf(pz - ((float)y + 0.5f)) / SOFT_TINT_REACH;
+      float w;
+      if (wx <= 0.0f || wz <= 0.0f) continue;
       if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
-      count++;
-      if (scene3dGroundIsRemembered(om->flags[x][y])) dim++;
+      w = wx * wz;
+      all += w;
+      if (scene3dGroundIsRemembered(om->flags[x][y])) dim += w;
     }
   }
-  part = count > 0 ? (float)dim / (float)count : 0.0f;
+  part = all > 0.0f ? dim / all : 0.0f;
+  /* Eased, so the fade has no edge of its own at either end. */
+  part = part * part * (3.0f - 2.0f * part);
   tint[0] = 1.0f + ((float)SCENE3D_REMEMBERED_R / 255.0f - 1.0f) * part;
   tint[1] = 1.0f + ((float)SCENE3D_REMEMBERED_G / 255.0f - 1.0f) * part;
   tint[2] = 1.0f + ((float)SCENE3D_REMEMBERED_B / 255.0f - 1.0f) * part;
@@ -2334,9 +2350,8 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
 
 /* ---- things standing on a square ---- */
 
-static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
-                     const float corner[4], const SoftCtx *soft,
-                     const uint8_t tint[4]) {
+int scene3dGroundTreesAt(int mx, int my,
+                         Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
   static const float kSlot[4][2] = {
     { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
   };
@@ -2348,20 +2363,44 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
   for (t = 0; t < count; t++) {
     uint32_t ht = hashSquare(mx, my, 17u + (uint32_t)t);
     const float *slot = kSlot[(firstSlot + t) & 3];
-    unsigned variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
-    float fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
-    float fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
-    float scale = 0.78f + 0.30f * hashUnit(ht >> 16);
-    float heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+    out[t].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    out[t].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
+    out[t].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
+    out[t].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
+    out[t].heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+  }
+  return count;
+}
+
+static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+                     const float corner[4], const SoftCtx *soft,
+                     const uint8_t tint[4]) {
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  int count = scene3dGroundTreesAt(mx, my, tree);
+  int t;
+
+  for (t = 0; t < count; t++) {
+    unsigned variant = tree[t].variant;
+    float fx = tree[t].fx, fz = tree[t].fz;
+
+    float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                           : withinSquare(corner, fx, fz);
 
     if (!scratch->haveTree[variant]) {
-      if (!scene3dModelTree(&scratch->tree[variant], variant)) return false;
+      if (!scene3dModelTree(&scratch->tree[variant], variant) ||
+          !scene3dModelTreeFar(&scratch->treeFar[variant], variant)) {
+        return false;
+      }
       scratch->haveTree[variant] = true;
     }
-    if (!scene3dMeshAppendAt(out, &scratch->tree[variant], (float)mx + fx,
-                             soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
-                                          : withinSquare(corner, fx, fz),
-                             (float)my + fz, heading, scale, tint)) {
+    /* Whole, and as it is drawn far off and casts its shadow: the drawer
+       tells the two apart by their material. */
+    if (!scene3dMeshAppendAt(out, &scratch->tree[variant],
+                             (float)mx + fx, y, (float)my + fz,
+                             tree[t].heading, tree[t].scale, tint) ||
+        !scene3dMeshAppendAt(out, &scratch->treeFar[variant],
+                             (float)mx + fx, y, (float)my + fz,
+                             tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
   }
@@ -2548,11 +2587,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
         int a = i == 0 ? 0 : i == SOFT_CELLS - 1 ? 2 : 1;
         int b = j == 0 ? 0 : j == SOFT_CELLS - 1 ? 2 : 1;
         bool road;
-        if (!east && !west) {
-          road = a == 1;
-        } else if (!north && !south) {
-          road = b == 1;
-        } else if (a == 1 && b == 1) {
+        /* The middle is always road; an arm runs out to each side the road
+           goes on from, so a road stops where it ends, turns a corner as
+           one piece, and a square on its own is a patch. */
+        if (a == 1 && b == 1) {
           road = true;
         } else if (a == 1) {
           road = b == 0 ? north : south;
@@ -2582,7 +2620,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       ok = ok && addTrees(out, scratch, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_ROAD:
-      if ((!east && !west) || (!north && !south)) {
+      /* A centre line where the road runs straight on or ends, and none
+         on a corner, a junction or a square by itself. */
+      if (((north || south) && !east && !west) ||
+          ((east || west) && !north && !south)) {
         uint8_t lineCol[4];
         shaded(lineCol, kRoadLine, 1.0f, tint);
         ok = ok && addRoadLine(out, &ctx, mx, my, east || west, lineCol);
@@ -2861,7 +2902,10 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     }
   }
 
-  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) scene3dMeshFree(&scratch.tree[i]);
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    scene3dMeshFree(&scratch.tree[i]);
+    scene3dMeshFree(&scratch.treeFar[i]);
+  }
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);
   free(kept);
@@ -2874,11 +2918,15 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   int cx, cy, x0, x1, y0, y1;
 
   if (!inMap(mx, my)) return;
-  /* The chunks holding the square and its eight neighbours. */
-  x0 = (mx > 0 ? mx - 1 : mx) / SCENE3D_CHUNK_SQUARES;
-  x1 = (mx < MAP_ARRAY_SIZE - 1 ? mx + 1 : mx) / SCENE3D_CHUNK_SQUARES;
-  y0 = (my > 0 ? my - 1 : my) / SCENE3D_CHUNK_SQUARES;
-  y1 = (my < MAP_ARRAY_SIZE - 1 ? my + 1 : my) / SCENE3D_CHUNK_SQUARES;
+  /* The chunks holding the squares within two of it: side faces and corner
+     heights read the squares next door, and the fade between live and
+     remembered ground reaches two squares. */
+  x0 = (mx > 1 ? mx - 2 : 0) / SCENE3D_CHUNK_SQUARES;
+  x1 = (mx < MAP_ARRAY_SIZE - 2 ? mx + 2 : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
+  y0 = (my > 1 ? my - 2 : 0) / SCENE3D_CHUNK_SQUARES;
+  y1 = (my < MAP_ARRAY_SIZE - 2 ? my + 2 : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
   for (cy = y0; cy <= y1; cy++) {
     for (cx = x0; cx <= x1; cx++) {
       dirty[SCENE3D_CHUNK_INDEX(cx, cy)] = 1;

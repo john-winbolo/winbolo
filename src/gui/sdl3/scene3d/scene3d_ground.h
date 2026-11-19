@@ -84,15 +84,15 @@ extern "C" {
                                              water with the river */
 #define SCENE3D_RIVER_DEPTH      0.20f    /* painted water's bed, below its
                                              surface, away from any land */
-#define SCENE3D_SEA_DEPTH        0.42f
+#define SCENE3D_SEA_DEPTH        0.32f
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
                                              or take 0.2 */
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 150
-#define SCENE3D_REMEMBERED_G 160
-#define SCENE3D_REMEMBERED_B 178
+#define SCENE3D_REMEMBERED_R 172
+#define SCENE3D_REMEMBERED_G 182
+#define SCENE3D_REMEMBERED_B 200
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
@@ -155,8 +155,9 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    int chunkY, Scene3dGroundStyle style);
 
 /* Marks, in a SCENE3D_CHUNK_COUNT array, every chunk whose mesh depends on
- * square (mx, my): its own, and the neighbours when it is on a chunk edge,
- * since side faces and corner heights read the squares next door. */
+ * square (mx, my): its own, and the neighbours when it is within two squares
+ * of a chunk edge, since side faces and corner heights read the squares next
+ * door and the fade into remembered ground reaches two squares. */
 void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
                              int my);
 
@@ -187,6 +188,20 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile);
  * scene3dGroundSeenReset. There is one table for the process, so it follows
  * whichever view synced last. */
 const uint8_t *scene3dGroundTops(void);
+
+/* The trees a forest square is drawn with: where each stands in the square
+ * (0..1 across and down), its SCENE3D_MODEL_TREE variant, its size and the
+ * way it is turned. The same every time for the same square. Returns how
+ * many, 2 or 3. */
+typedef struct Scene3dGroundTree {
+  float    fx, fz;
+  float    scale;
+  float    heading;
+  unsigned variant;
+} Scene3dGroundTree;
+#define SCENE3D_TREES_PER_SQUARE 4
+int scene3dGroundTreesAt(int mx, int my,
+                         Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL

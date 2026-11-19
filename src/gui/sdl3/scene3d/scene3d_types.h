@@ -78,6 +78,7 @@
 #ifndef SCENE3D_TYPES_H
 #define SCENE3D_TYPES_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -101,6 +102,30 @@ extern "C" {
 #define SCENE3D_MATERIAL_SWAMP   5.0f
 #define SCENE3D_MATERIAL_ROCK    6.0f
 #define SCENE3D_MATERIAL_GLOW    7.0f /* brighter than its own colour */
+/* The materials below move, and are only ever named through
+ * SCENE3D_UV_MATERIAL, with one more number carried beside the material:
+ * SCENE3D_UV_CARRY. A drawer that knows none of them draws them as plain. */
+#define SCENE3D_MATERIAL_TRACK   8.0f  /* a tank's track: links that run
+                                          round it. Carries how far round the
+                                          loop the vertex is, in squares */
+#define SCENE3D_MATERIAL_LEAVES  9.0f  /* sways in the wind. Carries how far
+                                          the vertex sways, 0 for none */
+#define SCENE3D_MATERIAL_CLOTH   10.0f /* a flag. Carries how far the vertex
+                                          is from the pole, in squares */
+#define SCENE3D_MATERIAL_GUN     11.0f /* slides back when the gun fires.
+                                          Carries 1 */
+#define SCENE3D_MATERIAL_BOW_WAVE 12.0f /* white water that shows only while
+                                           a boat is under way */
+#define SCENE3D_MATERIAL_LEAVES_FAR 13.0f /* leaves that stand in for a
+                                             mesh's SCENE3D_MATERIAL_LEAVES
+                                             from far off and cast their
+                                             shadow at any distance; a mesh
+                                             with none has its leaves drawn
+                                             at every distance. Carries what
+                                             leaves carry */
+/* The u of a vertex that names its material in v and carries `carried`, which
+ * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
+#define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))
 
 /* The alpha, 0..254, that tells the drawer water is `depth` squares deep:
  * depths from -SCENE3D_WATER_DEPTH_BIAS (a bed that far above the surface)
@@ -147,6 +172,29 @@ typedef struct Scene3dUvRect {
 typedef struct Scene3dAtlas {
   Scene3dUvRect tile[256];
 } Scene3dAtlas;
+
+/* What the drawer asks the entity builder (scene3d_entities.c) by itself,
+ * so that marks on the ground and the quality level need nothing from
+ * whoever joins the two.
+ *
+ * scene3dEntitiesClearings is described below. scene3dEntitiesMarks is the
+ * track and scorch marks as one mesh in world
+ * space, every triangle see-through, to be blended over the ground before
+ * anything else see-through; NULL when there are none. *revision changes
+ * whenever the mesh does. scene3dEntitiesTakeBuilt is true once after each
+ * scene3dEntitiesBuild: a frame drawn with no build before it (a blacked-out
+ * picture) shows no marks. scene3dEntitiesSetQuality takes a
+ * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust and no
+ * camera shake. */
+#define SCENE3D_CLEARINGS_MAX 16
+/* Where the last build had a tank or a builder standing, so the drawer can
+ * draw the trees there low and whatever the lists name is never hidden by a
+ * forest: for each, x, z, nothing, and how far out the trees are at their
+ * lowest. Returns how many were written, at most `max`. */
+int scene3dEntitiesClearings(float (*clear)[4], int max);
+const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
+bool scene3dEntitiesTakeBuilt(void);
+void scene3dEntitiesSetQuality(uint32_t quality);
 
 #ifdef __cplusplus
 }

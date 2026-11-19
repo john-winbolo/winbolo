@@ -47,7 +47,7 @@ typedef enum Scene3dModelKind {
                                   scene3dModelTankLeanParam */
   SCENE3D_MODEL_TANK_BOAT,     /* a tank riding a boat; y = 0 is the waterline */
   SCENE3D_MODEL_BOAT,          /* an empty boat; y = 0 is the waterline */
-  SCENE3D_MODEL_BUILDER,
+  SCENE3D_MODEL_BUILDER,       /* param: SCENE3D_BUILDER_* pose */
   SCENE3D_MODEL_BUILDER_CHUTE, /* the builder under a parachute */
   SCENE3D_MODEL_PILL,          /* param: damage 0 (whole) .. 15 (dead) */
   SCENE3D_MODEL_BASE,
@@ -62,6 +62,16 @@ typedef enum Scene3dModelKind {
                                   SCENE3D_MUZZLE_FLASH_STAGES - 1 */
   SCENE3D_MODEL_SPLASH,        /* a shell landing in water; y = 0 is the
                                   surface. param: stage as an explosion's */
+  SCENE3D_MODEL_FLAME,         /* a tongue of fire standing on y = 0, which
+                                  glows. param: 0 .. SCENE3D_FLAME_STAGES - 1,
+                                  shown in turn to make it flicker */
+  SCENE3D_MODEL_DEBRIS,        /* bits thrown up from the origin in the
+                                  colour given. param: stage 0 (just thrown)
+                                  .. SCENE3D_DEBRIS_STAGES - 1 (landed) */
+  SCENE3D_MODEL_RIPPLE,        /* rings spreading on water; y = 0 is the
+                                  surface. param: stage 0 ..
+                                  SCENE3D_RIPPLE_STAGES - 1 */
+  SCENE3D_MODEL_WRECK,         /* what is left of a tank */
   SCENE3D_MODEL_COUNT
 } Scene3dModelKind;
 
@@ -76,14 +86,26 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_EXPLOSION_STAGES   8
 #define SCENE3D_PUFF_STAGES        6
 #define SCENE3D_MUZZLE_FLASH_STAGES 3
+#define SCENE3D_FLAME_STAGES       4
+#define SCENE3D_DEBRIS_STAGES      6
+#define SCENE3D_RIPPLE_STAGES      6
+/* A builder on foot. */
+#define SCENE3D_BUILDER_STAND      0
+#define SCENE3D_BUILDER_WALK_A     1 /* left foot forward */
+#define SCENE3D_BUILDER_WALK_B     2 /* right foot forward */
+#define SCENE3D_BUILDER_WORK_A     3 /* hammer up */
+#define SCENE3D_BUILDER_WORK_B     4 /* hammer down */
+#define SCENE3D_BUILDER_POSES      5
 /* A tank model can be built already leaning, for a drawer that places models
  * by position and heading alone: SCENE3D_TANK_LEAN_LEVELS steps of
  * SCENE3D_TANK_LEAN_STEP radians each way of level, in pitch and in roll. */
 #define SCENE3D_TANK_LEAN_LEVELS   5
 #define SCENE3D_TANK_LEAN_STEP     0.17f
 
-/* Hull, two tracks with guards over them, an engine deck, a turret with a
- * hatch and a fixed barrel pointing the way the tank faces. team colours the
+/* Hull, two tracks with guards over them, an engine deck with two exhaust
+ * pipes, a turret with a hatch and a fixed barrel pointing the way the tank
+ * faces. The tracks are SCENE3D_MATERIAL_TRACK and the barrel
+ * SCENE3D_MATERIAL_GUN, which a draw's motion moves (scene3dMatSetAnim). team colours the
  * hull and turret, and the track guards are a paler shade of it so the tank
  * stands out from above. */
 bool scene3dModelTank(Scene3dMesh *out, const uint8_t team[4]);
@@ -91,7 +113,8 @@ bool scene3dModelTank(Scene3dMesh *out, const uint8_t team[4]);
 /* A wooden hull with its bow to the north, a gunwale and a stern bench. */
 bool scene3dModelBoat(Scene3dMesh *out);
 
-/* The boat with the tank standing on its deck. */
+/* The boat with the tank standing on its deck, and the white water it
+ * pushes up when it is under way (SCENE3D_MATERIAL_BOW_WAVE). */
 bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]);
 
 /* A small standing figure in a yellow hard hat, its body in the team colour.
@@ -99,11 +122,18 @@ bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
                          bool parachute);
 
+/* The same in one of the SCENE3D_BUILDER_* poses, facing north. A pose out
+ * of range, or any pose under a parachute, is standing. */
+bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
+                             bool parachute, int pose);
+
 /* An eight-sided pillbox with a firing slit in each compass face, on a wide
  * footing in the owner's colour and under a cap in it. damage runs 0 to
- * SCENE3D_PILL_DAMAGE_MAX: each step lowers the wall unevenly, scorches it
- * and shrinks the cap, and both the footing and the cap are there at every
- * step, so the owner can be read from straight above. */
+ * SCENE3D_PILL_DAMAGE_MAX: the wall's eight pieces fall one after another to
+ * stumps, so the pieces still standing show the armour left and a dead
+ * pillbox is a ring of stumps; the wall scorches and the cap sinks and
+ * shrinks. Both the footing and the cap are there at every step, so the
+ * owner can be read from straight above. */
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
 
 /* A base: a kerb round the square, four corner posts topped in the owner's
@@ -116,6 +146,10 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
  * wall's height and its crown starts about where a tank's turret roof is, so
  * a forest covers a tank from above and still shows it from behind. */
 bool scene3dModelTree(Scene3dMesh *out, unsigned variant);
+
+/* The same tree as it is drawn far off and as it casts its shadow: its
+ * crown alone, in ten faces, a little inside the whole tree's. */
+bool scene3dModelTreeFar(Scene3dMesh *out, unsigned variant);
 
 bool scene3dModelMine(Scene3dMesh *out);
 
@@ -141,6 +175,13 @@ bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage);
 /* A shell landing in water: a column of spray, drops and a spreading ring,
  * with y = 0 at the surface. Stages as an explosion's. */
 bool scene3dModelSplash(Scene3dMesh *out, int stage);
+
+/* A tongue of fire, the bits a wall or a tree throws up when it is hit,
+ * rings on water and a burnt-out tank: see Scene3dModelKind. */
+bool scene3dModelFlame(Scene3dMesh *out, int stage);
+bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage);
+bool scene3dModelRipple(Scene3dMesh *out, int stage);
+bool scene3dModelWreck(Scene3dMesh *out);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */

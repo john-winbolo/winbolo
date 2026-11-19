@@ -24,8 +24,11 @@
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
- * 5 swamp, 6 rock, 7 glow. A vertex whose u is SCENE3D_UV_MATERIAL (-2) has
- * its material in v instead.
+ * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
+ * 13 leaves from far off.
+ * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
+ * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
+ * here as plain.
  *
  * Colours may come out brighter than white: a face in full sun, a glint on
  * water, anything that glows. A frame drawn for finishing keeps that and the
@@ -63,6 +66,7 @@ struct FragmentInput {
   float2 uv       : TEXCOORD2;
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4;
+  float2 extra    : TEXCOORD5; /* a track's links and their blur */
 };
 
 /* A hash of whole numbers, done in integers: every GPU gets the same value
@@ -143,8 +147,12 @@ float4 main(FragmentInput input) : SV_Target0 {
   if (material > 2.5 && material < 3.5) {
     /* Ground: a soft mottle and a finer grain. */
     float broad = valueNoise(input.worldPos.xz * 1.9);
-    float fine = valueNoise(input.worldPos.xz * 11.0);
-    fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
+    /* The grain is only worked out where it is coarser than a pixel. */
+    float fine = 0.5;
+    float grain = saturate(1.0 - pixel * 14.0);
+    if (grain > 0.0) {
+      fine = lerp(0.5, valueNoise(input.worldPos.xz * 11.0), grain);
+    }
     colour.rgb *= 0.90 + 0.13 * broad + 0.09 * fine;
 
     /* Close to, grass shows tufts: a few darker and paler flecks to a
@@ -201,22 +209,36 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
   } else if (material > 4.5 && material < 5.5) {
-    /* Swamp: mud with pools of dark water lying in it wherever a slow noise
-     * runs high, so the pools ignore the squares' edges. */
+    /* Swamp: wet ground a tank drives over, not water. Dark mud with
+     * tussocks of reed standing in it and, here and there, a small dull
+     * puddle the colour of the mud itself, which nobody could take for a
+     * river. The puddles lie wherever a slow noise runs high, so they
+     * ignore the squares' edges. */
     float2 p = input.worldPos.xz;
-    float lie = valueNoise(p * 1.25 + 31.7) * 0.7 + valueNoise(p * 3.1) * 0.3;
-    float pool = smoothstep(0.66, 0.71, lie);
+    float lie = valueNoise(p * 1.9 + 31.7) * 0.7 + valueNoise(p * 4.3) * 0.3;
+    float pool = smoothstep(0.735, 0.765, lie);
     float fine = valueNoise(p * 11.0);
     fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
-    float3 mud = colour.rgb * (0.90 + 0.20 * fine);
+    float broad = valueNoise(p * 1.3 + 7.0);
+    float3 mud = colour.rgb * (0.80 + 0.20 * fine + 0.16 * broad);
+    /* Tussocks: a clump in most cells of a grid, each off centre, fading
+     * to the average of mud and reed before they are finer than a pixel. */
+    float2 grid = p * 4.0;
+    float2 cell = floor(grid);
+    float pick = hash21(cell + 71.0);
+    float2 at = float2(hash21(cell + 5.0), hash21(cell + 23.0)) * 0.5 + 0.25;
+    float clump = 1.0 - smoothstep(0.13, 0.26, length(frac(grid) - at));
+    clump *= step(0.30, pick);
+    float sharp = saturate(1.0 - pixel * 9.0);
+    float3 reed = colour.rgb * float3(0.66, 1.06, 0.50) * (0.85 + 0.3 * pick);
+    mud = lerp(mud, reed, lerp(0.16, clump, sharp) * (1.0 - pool));
     float time = uShadow.z;
-    float ripple = valueNoise(p * 4.0 + float2(time * 0.2, -time * 0.15));
-    /* The water takes the mud's brightness, so remembered swamp dims
-     * with the rest of its square. */
-    float3 water = colour.rgb * float3(0.34, 0.60, 0.96) * (0.85 + 0.35 * ripple);
-    /* A darker wet rim round each pool. */
-    float rim = smoothstep(0.58, 0.66, lie) * (1.0 - pool);
-    colour.rgb = lerp(mud * (1.0 - 0.22 * rim), water, pool);
+    float ripple = valueNoise(p * 5.0 + float2(time * 0.2, -time * 0.15));
+    /* The puddle takes the mud's own colour, darker and a little greyer,
+     * so remembered swamp dims with the rest of its square. */
+    float3 puddle = colour.rgb * float3(0.50, 0.60, 0.62) * (0.9 + 0.2 * ripple);
+    float rim = smoothstep(0.68, 0.735, lie) * (1.0 - pool);
+    colour.rgb = lerp(mud * (1.0 - 0.18 * rim), puddle, pool);
   } else if (material > 3.5 && material < 4.5) {
     if (abs(normal.y) < 0.5) {
       /* Masonry: courses of bricks, every other course half a brick along. */
@@ -243,8 +265,12 @@ float4 main(FragmentInput input) : SV_Target0 {
     float time = uShadow.z;
     float2 p = input.worldPos.xz;
     float slow = valueNoise(p * 1.6 + float2(time * 0.21, time * 0.15));
-    float quick = valueNoise(p * 4.3 + float2(-time * 0.34, time * 0.27));
-    quick = lerp(0.5, quick, saturate(1.0 - pixel * 6.0));
+    float quick = 0.5;
+    float fineness = saturate(1.0 - pixel * 6.0);
+    if (fineness > 0.0) {
+      quick = lerp(0.5, valueNoise(p * 4.3 + float2(-time * 0.34, time * 0.27)),
+                   fineness);
+    }
     float ripple = slow * 0.6 + quick * 0.4;
     float glint = smoothstep(0.66, 0.74, ripple) * saturate(1.0 - pixel * 4.0);
     float low = 1.0 - saturate(toCamera.y / max(distance, 0.001));
@@ -282,11 +308,29 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+  } else if (material > 7.5 && material < 8.5) {
+    /* Track: a dark gap between each link and the next. The links smear
+     * into one grey as the track runs faster than a frame can show, and
+     * where they are finer than a pixel. */
+    float along = input.extra.x;
+    float width = fwidth(along);
+    float within = abs(frac(along) - 0.5) * 2.0;
+    float link = smoothstep(0.30 - width, 0.30 + width, within);
+    float show = saturate(1.0 - width * 1.2) * (1.0 - saturate(input.extra.y));
+    colour.rgb *= lerp(1.25, lerp(0.55, 1.75, link), show);
+  } else if (material > 11.5 && material < 12.5) {
+    /* Bow wave: broken white water that slides back along the hull. */
+    float time = uShadow.z;
+    float2 p = input.worldPos.xz;
+    float froth = valueNoise(p * 9.0 + float2(time * 1.1, -time * 0.8));
+    colour.a *= 0.45 + 0.75 * froth;
+    normal = float3(0.0, 1.0, 0.0);
+    lightNormal = normal;
   }
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
    * at full brightness. */
-  if (material > 6.5) {
+  if (material > 6.5 && material < 7.5) {
     /* Glow: its own colour, several times over, whatever the light. */
     colour.rgb *= uSky.w;
   } else if (normalLength > 0.001) {
@@ -314,7 +358,15 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     haze = 1.0 - (1.0 - haze) * (1.0 - fog);
   }
-  colour.rgb = lerp(colour.rgb, uFogColour.rgb, saturate(haze));
+  float3 hazeColour = uFogColour.rgb;
+  if (uMore.y > 0.5) {
+    /* What stands up past the horizon fades into the sky behind it, which
+     * is bluer the higher it is, and not into the horizon's colour: a far
+     * flag or wall would otherwise show as a pale shape against the sky. */
+    float up = saturate(-toCamera.y / max(distance, 0.001));
+    hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
+  }
+  colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
   if (uMore.z > 0.5) {
     /* A solid surface in a frame that is finished afterwards: its alpha is
      * how far it is from the eye, which the pass that finds creases reads. */
