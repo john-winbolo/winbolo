@@ -935,6 +935,149 @@ int run_scene3d_entities_motion(void) {
             inB = out[0].pos[1];
             UT_ASSERT(fabsf(inA - inB) > 0.02f);
         }
+        /* Two records of the ground, on different maps and drawn in
+         * different styles, as a game and a replay in one process keep them:
+         * each reads its own walls, its own heights and its own style,
+         * whichever was synced or built last. */
+        {
+            Scene3dGroundSeen *one = malloc(sizeof(*one));
+            Scene3dGroundSeen *two = malloc(sizeof(*two));
+            OverviewMap *mapOne = calloc(1, sizeof(*mapOne));
+            OverviewMap *mapTwo = calloc(1, sizeof(*mapTwo));
+            uint8_t *bump = calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+            uint8_t *dirty = calloc(SCENE3D_CHUNK_COUNT, 1);
+            Scene3dMesh mesh;
+            Scene3dAtlas atlas;
+            Scene3dCamera pick;
+            float sx, sy, world[3], inOne, inTwo;
+            int mx = -1, my = -1;
+
+            UT_ASSERT(one != NULL && two != NULL && mapOne != NULL &&
+                      mapTwo != NULL && bump != NULL && dirty != NULL);
+            scene3dMeshInit(&mesh);
+            memset(&atlas, 0, sizeof(atlas));
+            atlas.tile[GRASS].u1 = 0.0625f;
+            atlas.tile[GRASS].v1 = 0.0625f;
+            atlas.tile[BUILD_SINGLE] = atlas.tile[GRASS];
+            memset(mapOne->tile, GRASS, sizeof(mapOne->tile));
+            memset(mapTwo->tile, GRASS, sizeof(mapTwo->tile));
+            mapOne->tile[40][68] = BUILD_SINGLE;
+            mapTwo->tile[41][68] = BUILD_SINGLE;
+            /* One square stands four units over the rest: half a square high
+             * at its middle on painted ground, and an eighth where the
+             * ground is flat faces between corners shared with three level
+             * neighbours. */
+            SCENE3D_HEIGHT_AT(bump, 30, 30) = 4;
+            scene3dGroundSeenReset(one);
+            scene3dGroundSeenReset(two);
+            UT_ASSERT(scene3dGroundTopsIn(one) == NULL);
+            scene3dGroundSync(one, mapOne, dirty);
+            UT_ASSERT(scene3dGroundTopsIn(two) == NULL);
+            scene3dGroundSync(two, mapTwo, dirty);
+            UT_ASSERT(scene3dGroundTopsIn(one)[40 * 256 + 68] == 8);
+            UT_ASSERT(scene3dGroundTopsIn(one)[41 * 256 + 68] == 0);
+            UT_ASSERT(scene3dGroundTopsIn(two)[40 * 256 + 68] == 0);
+            UT_ASSERT(scene3dGroundTopsIn(two)[41 * 256 + 68] == 8);
+            /* With no record named it is the one synced last, whole, and a
+             * sync that finds nothing changed still makes it that one's. */
+            UT_ASSERT(scene3dGroundTops()[41 * 256 + 68] == 8);
+            UT_ASSERT(scene3dGroundTops()[40 * 256 + 68] == 0);
+            UT_ASSERT(scene3dGroundSync(one, mapOne, dirty) == 0);
+            UT_ASSERT(scene3dGroundTops()[40 * 256 + 68] == 8);
+            UT_ASSERT(scene3dGroundTops()[41 * 256 + 68] == 0);
+            UT_ASSERT(scene3dGroundTopsIn(NULL) == scene3dGroundTops());
+
+            /* One is built painted and two from a tile sheet. */
+            UT_ASSERT(scene3dGroundBuildChunkIn(one, &mesh, mapOne, NULL, bump,
+                                                1, 1,
+                                                SCENE3D_GROUND_STYLE_PAINTED));
+            UT_ASSERT(scene3dGroundBuildChunkIn(two, &mesh, mapTwo, &atlas,
+                                                bump, 1, 1,
+                                                SCENE3D_GROUND_STYLE_TILES));
+            for (i = 0; i < 2; i++) {
+                inOne = scene3dGroundHeightAtIn(one, bump, 30.5f, 30.5f);
+                inTwo = scene3dGroundHeightAtIn(two, bump, 30.5f, 30.5f);
+                UT_ASSERT_MSG(fabsf(inOne - 0.5f) < 0.01f, "painted: %f",
+                              (double)inOne);
+                UT_ASSERT_MSG(fabsf(inTwo - 0.125f) < 0.01f, "tiles: %f",
+                              (double)inTwo);
+                /* With no record it is the style built last. */
+                UT_ASSERT(fabsf(scene3dGroundHeightAt(bump, 30.5f, 30.5f) -
+                                (i == 0 ? inTwo : inOne)) < 1e-5f);
+                /* And the other way round: one builds last. */
+                UT_ASSERT(scene3dGroundBuildChunkIn(
+                    one, &mesh, mapOne, NULL, bump, 1, 1,
+                    SCENE3D_GROUND_STYLE_PAINTED));
+            }
+            /* Asked for tiles with no sheet, a chunk is painted, and the
+             * record is told so. */
+            UT_ASSERT(scene3dGroundBuildChunkIn(two, &mesh, mapTwo, NULL, bump,
+                                                1, 1,
+                                                SCENE3D_GROUND_STYLE_TILES));
+            UT_ASSERT(fabsf(scene3dGroundHeightAtIn(two, bump, 30.5f, 30.5f) -
+                            0.5f) < 0.01f);
+            scene3dGroundSeenSetStyle(two, SCENE3D_GROUND_STYLE_TILES);
+
+            /* An entity state stands its tank on its own view's ground. */
+            scene3dEntityStateSetGround(a, one);
+            scene3dEntityStateSetGround(b, two);
+            scene3dEntitiesResetIn(a);
+            scene3dEntitiesResetIn(b);
+            tanks.pos[0].mx = 30;
+            tanks.pos[0].my = 30;
+            tanks.pos[0].wx = 0;
+            tanks.pos[0].wy = 0;
+            scene3dEntitiesBuildIn(a, out, 128, &tanks, NULL, NULL, mapOne,
+                                   bump);
+            inOne = out[0].pos[1];
+            scene3dEntitiesBuildIn(b, out, 128, &tanks, NULL, NULL, mapTwo,
+                                   bump);
+            inTwo = out[0].pos[1];
+            UT_ASSERT_MSG(inOne - inTwo > 0.1f, "tank at %f and %f",
+                          (double)inOne, (double)inTwo);
+            scene3dEntityStateSetGround(a, NULL);
+            scene3dEntityStateSetGround(b, NULL);
+
+            /* A camera picks against its own view's walls. */
+            scene3dCameraInit(&pick);
+            UT_ASSERT(pick.ground == NULL);
+            scene3dCameraSetViewport(&pick, 1024.0f, 768.0f);
+            scene3dCameraSetSlide(&pick, 0.0f);
+            pick.shakeOff = true;
+            scene3dCameraUpdate(&pick, 40.5f, 0.0f, 70.5f, 0.0f, 0.0f);
+            world[0] = 40.5f;
+            world[1] = 0.5f;
+            world[2] = 69.0f;
+            UT_ASSERT(scene3dCameraWorldToScreen(&pick, world, &sx, &sy));
+            pick.ground = one;
+            UT_ASSERT(scene3dCameraPickGround(&pick, sx, sy, NULL, NULL, &mx,
+                                              &my));
+            UT_ASSERT(mx == 40 && my == 68);
+            pick.ground = two;
+            UT_ASSERT(scene3dCameraPickGround(&pick, sx, sy, NULL, NULL, &mx,
+                                              &my));
+            UT_ASSERT(mx == 40 && my < 68);
+
+            /* Forgetting one leaves the other, and the process's copy when
+             * it is the other's. */
+            scene3dGroundSync(two, mapTwo, dirty);
+            scene3dGroundSeenReset(one);
+            UT_ASSERT(scene3dGroundTopsIn(one) == NULL);
+            UT_ASSERT(scene3dGroundTopsIn(two) != NULL);
+            UT_ASSERT(scene3dGroundTops() != NULL);
+            UT_ASSERT(scene3dGroundTops()[41 * 256 + 68] == 8);
+            scene3dGroundSeenReset(two);
+            UT_ASSERT(scene3dGroundTops() == NULL);
+            /* Left painted for whatever is built next with no record. */
+            UT_ASSERT(scene3dGroundBuildChunk(&mesh, mapOne, NULL, NULL, 1, 1));
+            scene3dMeshFree(&mesh);
+            free(dirty);
+            free(bump);
+            free(mapTwo);
+            free(mapOne);
+            free(two);
+            free(one);
+        }
         scene3dEntityStateSetGround(a, NULL);
         scene3dEntityStateDestroy(a);
         scene3dEntityStateDestroy(b);
@@ -1115,16 +1258,75 @@ int run_scene3d_entities_false(void) {
     scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(scene3dEntitiesTakeShake() == 0.0f);
 
-    /* The player's own tank leaving the lists is its death, forest beside it
-     * or not, since it is in every list while it lives. After a pause it is
-     * not: the player may have died and come back long ago. */
+    /* The player's own tank leaving the lists is not its death by itself:
+     * while the player watches a pillbox, a base or an ally the ground round
+     * their living tank may not be shown, and the tank is then in no list.
+     * With nothing said about it and no explosion on its place: nothing. */
     om->tile[101][101] = FOREST;
     scene3dEntitiesReset();
     scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
     scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     tanks.numTanksScreen = 0;
+    for (i = 0; i < 20; i++) {
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+        UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    }
+    /* The ground round it going dark with it, as it does on the way into an
+     * item view, changes nothing. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    for (x = 93; x <= 107; x++) {
+        for (y = 93; y <= 107; y++) om->flags[x][y] = 0;
+    }
     scene3dEntitiesAdvance(0.05f);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    for (x = 93; x <= 107; x++) {
+        for (y = 93; y <= 107; y++) {
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    /* Said to be alive, it leaves nothing even with an explosion on its
+     * place, which is then a shell landing where it stands unseen. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(true);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
+    /* Said to be dead, its going is its death, forest beside it or not and
+     * with no explosion listed. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    /* With nothing said, an explosion on its place is enough, forest beside
+     * it or not, whichever of the two comes first. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
     UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
     scene3dEntitiesReset();
@@ -1132,7 +1334,58 @@ int run_scene3d_entities_false(void) {
     tanks.numTanksScreen = 1;
     scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+    scene3dEntitiesAdvance(0.05f);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, &bullets, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* Lost on the water, it leaves a hull that goes under within a few
+     * seconds, lower at each build, and spray, where on land the wreck
+     * burns for longer. */
+    om->tile[100][100] = RIVER_SOLID;
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_FLAME) == 0);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) >= 8);
+    {
+        float last = 1000.0f;
+        for (i = 0; i < 40; i++) {
+            int k;
+            scene3dEntitiesAdvance(0.05f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                         NULL);
+            for (k = 0; k < count; k++) {
+                if (out[k].kind != SCENE3D_MODEL_WRECK) continue;
+                UT_ASSERT(out[k].pos[1] < last && out[k].pitch > 0.0f);
+                last = out[k].pos[1];
+            }
+        }
+        for (i = 0; i < 4; i++) {
+            scene3dEntitiesAdvance(0.2f);
+            count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om,
+                                         NULL);
+        }
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
+        UT_ASSERT(last < 1000.0f);
+    }
+    om->tile[100][100] = GRASS;
+    /* After a pause nothing is made of it, said dead or not: the player may
+     * have died and come back long ago. */
+    scene3dEntitiesReset();
+    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
     scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
@@ -1140,11 +1393,14 @@ int run_scene3d_entities_false(void) {
     tanks.pos[0].frame = TANK_EVIL_0;
     tanks.numTanksScreen = 1;
 
-    /* A tank's fireball is listed at its middle, a shell's explosion at its
-     * corner: one on the square's corner where a tank has just gone is drawn
-     * there, and one with no tank gone near it half a square on. */
+    /* A shell's explosion is listed at the corner of a square round it and
+     * drawn half a square on, whether or not a tank has just gone from under
+     * it. A tank's fireball is listed at its middle and carries its place
+     * more finely than a sixteenth of a square, which nothing else does: it
+     * is drawn as listed, and so is the trail it leaves, which is listed
+     * like a shell's explosion a step behind it. */
     {
-        struct screenBulletsObj ball;
+        struct screenBulletsObj ball, trail;
         screenBullets one = &ball;
         memset(&ball, 0, sizeof(ball));
         ball.mx = 100;
@@ -1171,12 +1427,58 @@ int run_scene3d_entities_false(void) {
         x = 0;
         for (i = 0; i < count; i++) {
             if (out[i].kind == SCENE3D_MODEL_EXPLOSION) {
-                UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 0.02f);
-                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.02f);
+                UT_ASSERT(fabsf(out[i].pos[0] - 101.0f) < 0.02f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 101.0f) < 0.02f);
                 x++;
             }
         }
         UT_ASSERT(x == 1);
+        /* The fireball, a step on from its trail, which comes first in the
+         * list, and a shell's explosion two squares off. */
+        memset(&trail, 0, sizeof(trail));
+        trail.mx = 100;
+        trail.my = 100;
+        trail.wx = 128;
+        trail.wy = 96;
+        trail.frame = SHELL_EXPLOSION1;
+        trail.next = &ball;
+        ball.wx = 131;
+        ball.wy = 120;
+        ball.next = &bang;
+        bang.mx = 102;
+        one = &trail;
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        scene3dEntitiesAdvance(0.05f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        x = 0;
+        for (i = 0; i < count; i++) {
+            if (out[i].kind != SCENE3D_MODEL_EXPLOSION) continue;
+            if (x == 0) {
+                UT_ASSERT(fabsf(out[i].pos[0] - 100.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.375f) < 0.01f);
+            } else if (x == 1) {
+                UT_ASSERT(fabsf(out[i].pos[0] - (100.0f + 131.0f / 256.0f)) <
+                          0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - (100.0f + 120.0f / 256.0f)) <
+                          0.01f);
+            } else {
+                UT_ASSERT(fabsf(out[i].pos[0] - 102.5f) < 0.01f);
+                UT_ASSERT(fabsf(out[i].pos[2] - 100.5f) < 0.01f);
+            }
+            x++;
+        }
+        UT_ASSERT(x == 3);
+        /* With no memory kept the fireball is still told by its own entry. */
+        scene3dEntitiesSetEffects(false);
+        one = &ball;
+        ball.next = NULL;
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, &one, om, NULL);
+        UT_ASSERT(count == 1 &&
+                  fabsf(out[0].pos[0] - (100.0f + 131.0f / 256.0f)) < 0.01f);
+        scene3dEntitiesSetEffects(true);
+        bang.mx = 100;
+        bang.next = NULL;
         tanks.numTanksScreen = 1;
     }
 
