@@ -1694,6 +1694,10 @@ typedef struct SoftPaint {
   float corner[4][3], mid[3]; /* the ground's colour at the corners and the
                                  middle */
   float material;             /* the ground's material */
+  float wet[4], wetMid;       /* how much of a swamp the ground is at the
+                                 corners and the middle, 0..1: a corner is
+                                 as much swamp as the squares that share
+                                 it */
   bool  flat[SOFT_CELLS][SOFT_CELLS]; /* pieces in flatCol and flatMaterial
                                          in place of the ground's */
   float flatCol[3];
@@ -1828,6 +1832,19 @@ static void softGroundColour(const SoftPaint *paint, float fx, float fz,
                  paint->corner[SE][k] * fx * fz;
     rgb[k] = edge + (paint->mid[k] - edge) * own;
   }
+}
+
+/* How much of a swamp the ground is at a place in the square: the corners'
+ * shares run together and the middle is the square's own, as its colour is.
+ * It goes to the drawer as the length of the vertex's normal, 1 for none to
+ * 2 for all swamp, so the mud and reeds fade out over the squares beside a
+ * swamp and do not stop at a square's edge. */
+static float softGroundWet(const SoftPaint *paint, float fx, float fz) {
+  float ax = 1.0f - fabsf(2.0f * fx - 1.0f), az = 1.0f - fabsf(2.0f * fz - 1.0f);
+  float edge = paint->wet[NW] * (1.0f - fx) * (1.0f - fz) +
+               paint->wet[NE] * fx * (1.0f - fz) +
+               paint->wet[SW] * (1.0f - fx) * fz + paint->wet[SE] * fx * fz;
+  return edge + (paint->wetMid - edge) * ax * az;
 }
 
 /* How much of its light a place keeps beside higher ground and walls. */
@@ -1967,6 +1984,14 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
         for (k = 0; k < 3; k++) n[k] /= nl;
       }
       softSolidColour(paint, t[i], mx, my, flat, rgb);
+      if (!flat) {
+        float fx = t[i]->pos[0] - (float)mx, fz = t[i]->pos[2] - (float)my;
+        float wet;
+        fx = fx < 0.0f ? 0.0f : fx > 1.0f ? 1.0f : fx;
+        fz = fz < 0.0f ? 0.0f : fz > 1.0f ? 1.0f : fz;
+        wet = softGroundWet(paint, fx, fz);
+        for (k = 0; k < 3; k++) n[k] *= 1.0f + wet;
+      }
     }
     out->indices[out->indexCount++] = out->vertCount;
     putSoftVert(out, t[i]->pos, n, rock ? SCENE3D_MATERIAL_ROCK : material,
@@ -2208,6 +2233,8 @@ static bool softIsEven(const SoftCtx *ctx, const SoftPaint *paint, int mx,
   for (i = 0; i < 5; i++) {
     softVertLevel(ctx, &out->own, mx, my, kAt[i][0], kAt[i][1], &v);
     softSolidColour(paint, &v, mx, my, out->flat, rgb);
+    /* Part swamp at a corner, it is not the same all over. */
+    if (i > 0 && !out->flat && paint->wet[i - 1] != paint->wetMid) return false;
     if (i == 0) {
       memcpy(out->rgb, rgb, sizeof(rgb));
       memcpy(out->tint, v.tint, sizeof(v.tint));
@@ -3377,6 +3404,19 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   for (k = 0; k < 3; k++) paint.mid[k] = (float)midCol[k];
   paint.material = mine.kind == SCENE3D_GROUND_SWAMP ? SCENE3D_MATERIAL_SWAMP
                                                      : SCENE3D_MATERIAL_GROUND;
+  paint.wetMid = mine.kind == SCENE3D_GROUND_SWAMP ? 1.0f : 0.0f;
+  for (i = 0; i < 4; i++) {
+    /* Of the squares round the corner that are ground at all, as the
+       corner's colour is worked out. */
+    float swamp = paint.wetMid, count = 1.0f, lent[3];
+    for (k = 0; k < 3; k++) {
+      const GroundSquare *other = &next[kCornerShare[i][k]];
+      if (!softColour(other, lent)) continue;
+      count += 1.0f;
+      if (other->kind == SCENE3D_GROUND_SWAMP) swamp += 1.0f;
+    }
+    paint.wet[i] = swamp / count;
+  }
   paint.flatMaterial = SCENE3D_MATERIAL_PLAIN;
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
   north = isRoadLike(next[0].kind);
