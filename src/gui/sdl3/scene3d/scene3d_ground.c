@@ -210,7 +210,7 @@ float scene3dGroundHeightAt(const uint8_t *heights, float x, float z) {
 typedef uint8_t Rgb[3];
 
 static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 76, 106, 84 };
+static const Rgb kSwamp = { 104, 112, 70 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
 static const Rgb kCraterFloor = { 70, 58, 48 };
@@ -832,7 +832,7 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
 
 #define DECK_EDGE  0.10f /* water left showing each side of a bridge */
 #define DECK_THICK 0.06f
-#define RAIL_HIGH  0.10f
+#define RAIL_HIGH  0.14f
 
 /* A bridge's deck, rails and piers over the water already drawn. */
 static bool addBridge(Scene3dMesh *out, int mx, int my,
@@ -1189,7 +1189,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
     { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
   };
   uint32_t h = hashSquare(mx, my, 11u);
-  int count = 3 + (int)(h % 2u);
+  int count = 2 + (int)(h % 2u);
   int firstSlot = (int)((h >> 4) & 3u);
   int t;
 
@@ -1199,7 +1199,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
     unsigned variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
     float fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
     float fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
-    float scale = 0.84f + 0.30f * hashUnit(ht >> 16);
+    float scale = 0.78f + 0.30f * hashUnit(ht >> 16);
     float heading = hashUnit(ht >> 5) * 2.0f * PI_F;
 
     if (!scratch->haveTree[variant]) {
@@ -1375,6 +1375,13 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                           owner, 0.0f, tint);
       break;
     }
+    case SCENE3D_GROUND_SWAMP:
+      ok = uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,
+                                   SCENE3D_MATERIAL_PLAIN)
+                      : addFan(out, mx, my, mine.corner,
+                               (const uint8_t (*)[4])cornerCol, midCol,
+                               SCENE3D_MATERIAL_SWAMP);
+      break;
     default:
       ok = SOFT_SURFACE();
       break;

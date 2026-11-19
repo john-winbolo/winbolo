@@ -52,8 +52,8 @@
  *    lights every material from the normal's direction and
  *    adds the material's pattern: ripples that move with the
  *    frame's time on water, a mottle on ground, brick
- *    courses on the upright faces of masonry. A zero normal
- *    is drawn unlit.
+ *    courses on the upright faces of masonry, pools of
+ *    water in swamp. A zero normal is drawn unlit.
  *********************************************************/
 
 #ifndef SCENE3D_TYPES_H
@@ -73,6 +73,7 @@ extern "C" {
 #define SCENE3D_MATERIAL_WATER   2.0f
 #define SCENE3D_MATERIAL_GROUND  3.0f
 #define SCENE3D_MATERIAL_MASONRY 4.0f
+#define SCENE3D_MATERIAL_SWAMP   5.0f
 
 /* 36 bytes, no padding. rgba multiplies the texture sample, or is the whole
  * colour where the vertex takes no texture. */

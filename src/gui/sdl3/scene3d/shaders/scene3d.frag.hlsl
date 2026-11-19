@@ -23,7 +23,8 @@
  * scene3d_gpu.c and must match it byte for byte.
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
- * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry.
+ * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
+ * 5 swamp.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -117,11 +118,26 @@ float4 main(FragmentInput input) : SV_Target0 {
     float fine = valueNoise(input.worldPos.xz * 11.0);
     fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
     colour.rgb *= 0.90 + 0.13 * broad + 0.09 * fine;
+  } else if (material > 4.5 && material < 5.5) {
+    /* Swamp: mud with pools of dark water lying in it wherever a slow noise
+     * runs high, so the pools ignore the squares' edges. */
+    float2 p = input.worldPos.xz;
+    float lie = valueNoise(p * 1.25 + 31.7) * 0.7 + valueNoise(p * 3.1) * 0.3;
+    float pool = smoothstep(0.55, 0.61, lie);
+    float fine = valueNoise(p * 11.0);
+    fine = lerp(0.5, fine, saturate(1.0 - pixel * 14.0));
+    float3 mud = colour.rgb * (0.90 + 0.20 * fine);
+    float time = uShadow.z;
+    float ripple = valueNoise(p * 4.0 + float2(time * 0.2, -time * 0.15));
+    float3 water = float3(0.13, 0.25, 0.27) * (0.85 + 0.35 * ripple);
+    /* A darker wet rim round each pool. */
+    float rim = smoothstep(0.47, 0.55, lie) * (1.0 - pool);
+    colour.rgb = lerp(mud * (1.0 - 0.22 * rim), water, pool);
   } else if (material > 3.5 && material < 4.5) {
     if (abs(normal.y) < 0.5) {
       /* Masonry: courses of bricks, every other course half a brick along. */
       float along = abs(normal.x) > 0.5 ? input.worldPos.z : input.worldPos.x;
-      float2 brick = float2(along * 4.0, input.worldPos.y * 8.0);
+      float2 brick = float2(along * 5.0, input.worldPos.y * 10.0);
       float2 width = fwidth(brick);
       brick.x += 0.5 * fmod(floor(brick.y) + 64.0, 2.0);
       float2 cell = floor(brick);
@@ -129,8 +145,8 @@ float4 main(FragmentInput input) : SV_Target0 {
       float2 toEdge = min(within, 1.0 - within);
       float2 joint = float2(0.045, 0.085);
       float2 solid = smoothstep(joint - width, joint + width, toEdge);
-      float face = 0.90 + 0.20 * hash21(cell);
-      float pattern = lerp(0.60, face, solid.x * solid.y);
+      float face = 0.93 + 0.14 * hash21(cell);
+      float pattern = lerp(0.70, face, solid.x * solid.y);
       float show = saturate(1.0 - max(width.x, width.y) * 1.3);
       colour.rgb *= lerp(0.94, pattern, show);
     } else {
