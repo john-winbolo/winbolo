@@ -298,6 +298,38 @@ int run_scene3d_ground_counts(void) {
 
     UT_ASSERT(badNormals(&m) == 0);
 
+    /* Painted, a field of road five squares each way is paving and a road
+     * two squares wide is not; both are on one map here, apart. */
+    {
+        OverviewMap *town = makeMap();
+        uint32_t paving = 0, onRoad = 0;
+        int x, y;
+        UT_ASSERT(town != NULL);
+        for (x = X0 + 1; x < X0 + 6; x++) {
+            for (y = Y0 + 1; y < Y0 + 6; y++) town->tile[x][y] = ROAD_SOLID;
+        }
+        for (y = Y0; y < Y0 + 16; y++) {
+            town->tile[X0 + 10][y] = ROAD_VERT;
+            town->tile[X0 + 11][y] = ROAD_VERT;
+        }
+        UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            if (v->uv[0] > -1.5f ||
+                SCENE3D_VERTEX_MATERIAL(v->uv[1]) != SCENE3D_MATERIAL_PAVING) {
+                continue;
+            }
+            paving++;
+            UT_ASSERT(v->pos[0] >= (float)(X0 + 1) && v->pos[0] <= (float)(X0 + 6));
+            UT_ASSERT(v->pos[2] >= (float)(Y0 + 1) && v->pos[2] <= (float)(Y0 + 6));
+            if (v->pos[0] >= (float)(X0 + 10)) onRoad++;
+        }
+        UT_ASSERT(paving >= 25 * 6);
+        UT_ASSERT(onRoad == 0);
+        UT_ASSERT(badNormals(&m) == 0);
+        free(town);
+    }
+
     /* A forest's two outermost rows are whole trees. Further in a square has
      * no whole tree: its trees' crowns stand over the shade under them, out
      * of the shadow map except along the rim. And with the small things on,

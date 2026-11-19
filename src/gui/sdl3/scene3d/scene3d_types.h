@@ -149,6 +149,11 @@ extern "C" {
                                        material as SCENE3D_LEAF_ANCHOR has
                                        it; a vertex with neither is not
                                        shrunk */
+#define SCENE3D_MATERIAL_PAVING 17.0f /* a paved field of road: slabs with
+                                         darker joints, patterned on faces
+                                         that look up. Does not move, carries
+                                         nothing, and may be named either
+                                         way */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f

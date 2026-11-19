@@ -254,6 +254,8 @@ static const Rgb kSand = { 184, 170, 122 };
 static const Rgb kBankLow = { 104, 118, 96 };
 static const Rgb kAsphalt = { 86, 90, 98 };
 static const Rgb kRoadLine = { 214, 208, 182 };
+static const Rgb kPaving = { 116, 112, 106 };
+static const Rgb kKerb = { 186, 182, 170 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
 static const Rgb kSea = { 50, 120, 178 };
@@ -3411,6 +3413,68 @@ static bool addRoadLine(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
   return ok;
 }
 
+#define KERB_WIDTH 0.07f /* the kerb along a paved field's open side */
+
+/* Whether a road square is part of a paved field and not of a road through
+ * open country: it lies in some block of three squares by three that is all
+ * road, bridge, base or pillbox. A road two squares wide is in none. */
+static bool roadIsPaved(const OverviewMap *om, int mx, int my) {
+  int bx, by, dx, dy;
+
+  for (by = my - 2; by <= my; by++) {
+    for (bx = mx - 2; bx <= mx; bx++) {
+      bool all = true;
+      for (dy = 0; dy < 3 && all; dy++) {
+        for (dx = 0; dx < 3 && all; dx++) {
+          Scene3dGroundKind kind;
+          if (!inMap(bx + dx, by + dy)) {
+            all = false;
+            break;
+          }
+          kind = scene3dGroundKindOfTile(om->tile[bx + dx][by + dy]);
+          all = isRoadLike(kind) || kind == SCENE3D_GROUND_PILL;
+        }
+      }
+      if (all) return true;
+    }
+  }
+  return false;
+}
+
+/* The kerb along one side of a paved square, kEdges order: a pale strip
+ * lying just over the paving, inside the square. */
+static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
+                    int side, const uint8_t rgba[4]) {
+  const float lift = 0.008f;
+  bool alongX = side < 2; /* north and south sides run east to west */
+  float w0 = (side == 0 || side == 3) ? 0.0f : 1.0f - KERB_WIDTH;
+  float w1 = w0 + KERB_WIDTH;
+  bool ok = true;
+  int s, c;
+
+  for (s = 0; s < SOFT_CELLS && ok; s++) {
+    /* North west, south west, south east, north east of the piece. */
+    float f[4][2], p[4][3];
+    float a0 = kSoftAt[s], a1 = kSoftAt[s + 1];
+    f[0][0] = alongX ? a0 : w0;
+    f[0][1] = alongX ? w0 : a0;
+    f[1][0] = alongX ? a0 : w0;
+    f[1][1] = alongX ? w1 : a1;
+    f[2][0] = alongX ? a1 : w1;
+    f[2][1] = alongX ? w1 : a1;
+    f[3][0] = alongX ? a1 : w1;
+    f[3][1] = alongX ? w0 : a0;
+    for (c = 0; c < 4; c++) {
+      p[c][0] = (float)mx + f[c][0];
+      p[c][1] = softHeightIn(ctx, mx, my, f[c][0], f[c][1]) + lift;
+      p[c][2] = (float)my + f[c][1];
+    }
+    ok = addQuadCol(out, (const float (*)[3])p, rgba, SCENE3D_MATERIAL_PLAIN,
+                    true);
+  }
+  return ok;
+}
+
 /* One square of painted ground. */
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
@@ -3430,7 +3494,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   SoftPaint paint;
   uint8_t cornerCol[4][4], midCol[4];
   float corner[4], level[4], centreY;
-  bool plain, ok = true;
+  bool plain, paved = false, ok = true;
   bool north, south, east, west;
   int i, j, k;
 
@@ -3521,6 +3585,18 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kAsphalt[k];
     /* A fine grain, so a wide field of road is a surface and not a hole. */
     paint.flatMaterial = SCENE3D_MATERIAL_MASONRY;
+    paved = roadIsPaved(om, mx, my);
+    if (paved) {
+      /* A paved field: slabs out to every side of the square but one that
+         goes down into water, with a kerb, added below, where the paving
+         stops at open ground. */
+      for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kPaving[k];
+      paint.flatMaterial = SCENE3D_MATERIAL_PAVING;
+      north = north || !isWater(next[0].kind);
+      south = south || !isWater(next[1].kind);
+      east = east || !isWater(next[2].kind);
+      west = west || !isWater(next[3].kind);
+    }
     for (i = 0; i < SOFT_CELLS; i++) {
       for (j = 0; j < SOFT_CELLS; j++) {
         int a = i == 0 ? 0 : i == SOFT_CELLS - 1 ? 2 : 1;
@@ -3539,7 +3615,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
           /* A corner is road only inside a field of road. */
           int diag = a == 0 ? (b == 0 ? 4 : 7) : (b == 0 ? 5 : 6);
           road = (a == 0 ? west : east) && (b == 0 ? north : south) &&
-                 isRoadLike(next[diag].kind);
+                 (isRoadLike(next[diag].kind) ||
+                  (paved && !isWater(next[diag].kind)));
         }
         paint.flat[i][j] = road;
       }
@@ -3566,6 +3643,22 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       ok = ok && addTrees(out, scratch, om, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_ROAD:
+      if (paved) {
+        uint8_t kerbCol[4];
+        shaded(kerbCol, kKerb, 1.0f, tint);
+        for (i = 0; i < 4 && ok; i++) {
+          Scene3dGroundKind beside = next[i].kind;
+          if (isRoadLike(beside) || isWater(beside) ||
+              beside == SCENE3D_GROUND_PILL ||
+              beside == SCENE3D_GROUND_BUILDING ||
+              beside == SCENE3D_GROUND_HALF_BUILDING ||
+              beside == SCENE3D_GROUND_UNSEEN) {
+            continue;
+          }
+          ok = addKerb(out, &ctx, mx, my, i, kerbCol);
+        }
+        break;
+      }
       /* A centre line where the road runs straight on or ends, and none
          on a corner, a junction or a square by itself. */
       if (((north || south) && !east && !west) ||
