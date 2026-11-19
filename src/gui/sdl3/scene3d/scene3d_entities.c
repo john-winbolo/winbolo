@@ -93,6 +93,15 @@ static Scene3dGroundKind kindAt(const OverviewMap *om, float x, float z) {
   return scene3dGroundKindOfTile(om->tile[mx][my]);
 }
 
+/* Whether a list entry's square is no place a thing can be: the map's corner
+ * squares and its outermost ring. A tank waiting to come back reports the
+ * map's origin or its far corner, and such an entry is the tank being away,
+ * not a tank standing there. */
+static bool offMap(int mx, int my) {
+  return mx <= 0 || my <= 0 || mx >= MAP_ARRAY_SIZE - 1 ||
+         my >= MAP_ARRAY_SIZE - 1;
+}
+
 static bool isWaterKind(Scene3dGroundKind kind) {
   return kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_DEEP_SEA;
 }
@@ -1331,6 +1340,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         }
         continue;
       }
+      /* Away: nothing is placed and nothing is made of how it got there. It
+         is not in this build, which the loop below reads as a tank gone. */
+      if (offMap(t->mx, t->my)) continue;
       x = (float)t->mx + ((float)t->wx + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
       z = (float)t->my + ((float)t->wy + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
       if (kindAt(om, x, z) == SCENE3D_GROUND_FOREST) {
@@ -1419,13 +1431,15 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (lgms != NULL) {
     screenLgm q;
     for (q = *lgms; q != NULL; q = q->next) {
-      Scene3dPlacement *p = nextSlot(out, maxOut, count, &spare);
+      Scene3dPlacement *p;
       /* The list rounds down to a game pixel, so the man is taken to be at
          the middle of it, as the 2D painter does. */
       float x = (float)q->mx +
                 ((float)q->wx + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
       float z = (float)q->my +
                 ((float)q->wy + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
+      if (offMap(q->mx, q->my)) continue;
+      p = nextSlot(out, maxOut, count, &spare);
       count++;
       setColour(p, kScene3dColourPlain);
       if (q->frame == LGM0 || q->frame == LGM1 || q->frame == LGM2) {
@@ -1455,6 +1469,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       float x = (float)q->mx + (float)q->wx / WORLD_PER_SQUARE;
       float z = (float)q->my + (float)q->wy / WORLD_PER_SQUARE;
       bool isNew;
+
+      if (offMap(q->mx, q->my)) continue;
 
       if (q->frame >= SHELL_DIR0 && q->frame <= SHELL_DIR15) {
         p = nextSlot(out, maxOut, count, &spare);
