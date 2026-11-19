@@ -6131,6 +6131,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
+        mapEditorImguiSetHoverHeight(meIsInMap(hoverMX, hoverMY) && !ed->showView3d
+                                         ? (int)ed->mp->height[hoverMX][hoverMY] : -1);
         mapEditorImguiStatusBar(hoverMX, hoverMY, ed->zoomLevel, ed->dirty, startInfoPtr);
 
 #if defined(__IPHONEOS__) || defined(__ANDROID__)

@@ -484,6 +484,12 @@ bool mapEditorImguiErrorModal(const char *message) {
     return dismissed;
 }
 
+static int s_hoverHeight = -1;
+
+void mapEditorImguiSetHoverHeight(int height) {
+    s_hoverHeight = height;
+}
+
 void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
                              bool dirty, const char *startInfo) {
     ImGuiIO &io = ImGui::GetIO();
@@ -510,6 +516,10 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
         args.number = tileX;
         args.number2 = tileY;
         ImGui::TextUnformatted(langGetTextFmt(STR_MAPEDIT_STATUS_TILE, &args));
+        if (s_hoverHeight >= 0) {
+            ImGui::SameLine(winW * 0.15f);
+            ImGui::Text("Height: %d", s_hoverHeight);
+        }
     } else {
         ImGui::TextUnformatted(langGetText(STR_MAPEDIT_STATUS_TILE_NONE));
     }

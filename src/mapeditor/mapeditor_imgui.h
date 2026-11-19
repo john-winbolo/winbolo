@@ -113,6 +113,10 @@ typedef struct {
  * recentFiles/numRecent: array of recent file paths for the submenu.
  * showGrid/showMines: current toggle state for checkmarks.
  * dirty: true if map has unsaved changes (affects exit/new/open prompts). */
+/* The ground height the status bar shows beside the square under the
+ * pointer, or -1 for none. */
+void mapEditorImguiSetHoverHeight(int height);
+
 /* What the Options menu's 3D Preview item shows: whether the preview is on,
  * and why it cannot be when it cannot (NULL when it can). The item is left
  * out of the menu until this has been called. */
