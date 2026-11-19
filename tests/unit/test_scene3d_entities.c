@@ -1448,18 +1448,70 @@ int run_scene3d_entities_false(void) {
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 0);
     UT_ASSERT(!scene3dEntitiesSelfWreck(pos, &age));
-    /* A long step alone is a slow frame, not a pause: said dead on one, its
-     * going is still its death. */
-    scene3dEntitiesReset();
-    scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
-    tanks.numTanksScreen = 1;
-    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
-    tanks.numTanksScreen = 0;
-    scene3dEntitiesAdvance(0.25f);
+    /* Said alive at the last build and dead at this one, it has died, and
+     * leaves its wreck however long the step and whether or not builds were
+     * missed between the two. */
+    for (i = 0; i < 2; i++) {
+        scene3dEntitiesReset();
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 1;
+        scene3dEntitiesNoteSelfAlive(true);
+        scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        tanks.numTanksScreen = 0;
+        if (i == 0) {
+            scene3dEntitiesAdvance(0.25f);
+        } else {
+            scene3dEntitiesNoteGap();
+        }
+        scene3dEntitiesNoteSelfAlive(false);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+        UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    }
+    /* Dead and said dead across a pause, it makes nothing new: not when it
+     * is in no list on the build after, not when it is listed with the frame
+     * that draws nothing, and not when it shows in the lists for one build,
+     * as it may on the way back, and is gone again. One death, one wreck. */
+    scene3dEntitiesAdvance(0.05f);
     scene3dEntitiesNoteSelfAlive(false);
     count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
     UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
-    UT_ASSERT(scene3dEntitiesSelfWreck(pos, &age));
+    scene3dEntitiesNoteGap();
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    {
+        BYTE was = tanks.pos[0].frame;
+        tanks.pos[0].frame = TANK_TRANSPARENT;
+        scene3dEntitiesAdvance(0.05f);
+        scene3dEntitiesNoteSelfAlive(false);
+        count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+        tanks.pos[0].frame = was;
+    }
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 1);
+    /* Alive again and then dead again is a second death. */
+    tanks.numTanksScreen = 1;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(true);
+    scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvance(0.05f);
+    scene3dEntitiesNoteSelfAlive(false);
+    count = scene3dEntitiesBuild(out, 128, &tanks, NULL, NULL, om, NULL);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_WRECK) == 2);
     /* Not reading the clock on the wall changes none of that, and a reset
      * keeps the choice. */
     scene3dEntitiesSetWallClock(false);

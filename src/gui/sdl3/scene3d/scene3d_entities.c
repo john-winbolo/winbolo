@@ -332,6 +332,11 @@ struct Scene3dEntityState {
   bool     selfTold; /* the caller said, for the next build, whether the
                         player's own tank is alive */
   bool     selfAlive;
+  bool     saidKnown; /* a build has been told whether the own tank is
+                         alive, and saidAlive is what the last one told was.
+                         The caller's word, not anything made out from the
+                         lists: a pause does not forget it */
+  bool     saidAlive;
   double   builtWall; /* the clock on the wall at the last build, seconds; 0
                          for none */
   /* Where a tank's fireball has been listed (fxIsFireballEntry). */
@@ -530,8 +535,8 @@ static void fxWrapClock(Scene3dEntityState *es) {
 static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   int i;
   for (i = 0; i < MAX_TANKS; i++) {
-    /* The player's own tank stays seen for a build told it is dead, which
-       is then its death whatever the step was. */
+    /* The player's own tank stays seen for the build told that it has
+       died, which leaves its wreck whatever the step was. */
     if (!(keepSelf && es->tank[i].seen &&
           (es->tank[i].flags & SCENE3D_ENT_SELF))) {
       es->tank[i].seen = false;
@@ -1590,9 +1595,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   float dt = es->haveDt ? es->dt : FX_DEFAULT_DT;
   int guns = 0;
   int count = 0;
-  /* The caller said the player's own tank is dead, and no build was missed:
-     a long step alone, which a slow frame is, does not lose that death. */
-  bool toldDead = es->selfTold && !es->selfAlive;
+  /* The player's own tank has died: the caller says it is dead where the
+     last build that was told anything was told it was alive. That makes its
+     wreck, once, on this build whatever the step and whether or not builds
+     were missed. Dead and said dead before, it makes nothing however the
+     lists look. Said dead with nothing said before is a death only when
+     this build can be compared with the last. */
+  bool died;
   int i;
 
   if (!es->haveDt) es->gap = false;
@@ -1605,12 +1614,17 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (es->gapNoted || (!es->wallOff && es->builtWall > 0.0 &&
                          wall - es->builtWall > FX_GAP_WALL)) {
       es->gap = true;
-      toldDead = false;
     }
     es->gapNoted = false;
     es->builtWall = wall;
   }
-  if (es->gap) fxForget(es, toldDead);
+  died = es->selfTold && !es->selfAlive &&
+         (es->saidKnown ? es->saidAlive : !es->gap && es->started);
+  if (es->selfTold) {
+    es->saidKnown = true;
+    es->saidAlive = es->selfAlive;
+  }
+  if (es->gap) fxForget(es, died);
   /* The first build has nothing before it to compare with. */
   if (!es->started) es->gap = true;
   /* Times kept from the clock read 0 as never, so it starts above that. */
@@ -1638,7 +1652,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         FxTank *own = t->playerNum < MAX_TANKS ? &es->tank[t->playerNum] : NULL;
         if (effects && own != NULL && t->frame == TANK_TRANSPARENT &&
             own->seen && (own->flags & SCENE3D_ENT_SELF) &&
-            (!es->gap || toldDead)) {
+            (es->selfTold ? died : !es->gap)) {
           fxWreck(es, own, om);
         }
         if (own != NULL) {
@@ -1722,19 +1736,18 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (present[i] || !t->seen) continue;
     t->seen = false;
     t->goneAt = 0.0f;
-    if (es->gap && !(toldDead && (t->flags & SCENE3D_ENT_SELF))) continue;
+    if (es->gap && !(died && (t->flags & SCENE3D_ENT_SELF))) continue;
     /* The player's own tank is not in every list while it lives: the lists
        hold only what stands on ground shown live, and while the player
        watches a pillbox, a base or an ally under a rule that shows the one
        thing watched, the ground round their own tank is not. So its going is
-       its death only when the caller says the tank is dead. Told it is
-       alive, nothing happened. Told nothing, it is held to an explosion on
+       its death only when the caller says the tank is dead and had not
+       said so before. Told it is alive, or dead still, nothing happened. Told nothing, it is held to an explosion on
        its place like any other tank, without the tests for driving out of
        sight, which the player's own tank cannot do. */
     own = (t->flags & SCENE3D_ENT_SELF) != 0;
-    if (own && es->selfTold && es->selfAlive) continue;
     if (own && es->selfTold) {
-      fxWreck(es, t, om);
+      if (died) fxWreck(es, t, om);
       continue;
     }
     if (!own && (!t->inSight || !fxCannotHide(om, t->x, t->z))) continue;
