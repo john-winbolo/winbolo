@@ -3766,37 +3766,84 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
  * not over the sea behind the map. That is as far as scene3dGroundMarkSquare
  * reaches, so a chunk is built again when a square near it is first seen. On
  * level ground each run of them along a row is one face. */
-static bool unseenNearKnown(const OverviewMap *om, int mx, int my) {
-  int dx, dy;
+/* How many squares an unseen square lies from the nearest known one, going
+ * by rows and columns: 0 for a known square, SOFT_TINT_SQUARES + 1 for one
+ * further off than the dark face reaches or off the map. */
+static int unseenRing(const OverviewMap *om, int mx, int my) {
+  int r, dx, dy;
 
-  if (om->tile[mx][my] != OVERVIEW_UNSEEN) return false;
-  for (dy = -SOFT_TINT_SQUARES; dy <= SOFT_TINT_SQUARES; dy++) {
-    for (dx = -SOFT_TINT_SQUARES; dx <= SOFT_TINT_SQUARES; dx++) {
-      if (inMap(mx + dx, my + dy) &&
-          om->tile[mx + dx][my + dy] != OVERVIEW_UNSEEN) {
-        return true;
+  if (!inMap(mx, my)) return SOFT_TINT_SQUARES + 1;
+  if (om->tile[mx][my] != OVERVIEW_UNSEEN) return 0;
+  for (r = 1; r <= SOFT_TINT_SQUARES; r++) {
+    for (dy = -r; dy <= r; dy++) {
+      for (dx = -r; dx <= r; dx++) {
+        if ((dx == -r || dx == r || dy == -r || dy == r) &&
+            inMap(mx + dx, my + dy) &&
+            om->tile[mx + dx][my + dy] != OVERVIEW_UNSEEN) {
+          return r;
+        }
       }
     }
   }
-  return false;
+  return SOFT_TINT_SQUARES + 1;
 }
 
+/* The dark face is whole out to two squares short of where it ends and fades
+ * to nothing over those two, so it has no outer edge against the sea. A
+ * corner is as near known ground as the nearest of its four squares. */
 static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
                       const uint8_t *heights, int chunkX, int chunkY) {
   static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
+  enum { ACROSS = SCENE3D_CHUNK_SQUARES + 2 };
+  uint8_t ring[ACROSS * ACROSS];
   int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
   int x, y;
 
+  for (y = 0; y < ACROSS; y++) {
+    for (x = 0; x < ACROSS; x++) {
+      ring[y * ACROSS + x] = (uint8_t)unseenRing(om, x0 + x - 1, y0 + y - 1);
+    }
+  }
+#define UNSEEN_RING(sx, sy) ring[((sy) - y0 + 1) * ACROSS + ((sx) - x0 + 1)]
+#define UNSEEN_WHOLE(sx, sy) \
+  (UNSEEN_RING(sx, sy) >= 1 && UNSEEN_RING(sx, sy) <= SOFT_TINT_SQUARES - 2)
   for (y = y0; y < y0 + SCENE3D_CHUNK_SQUARES; y++) {
     for (x = x0; x < x0 + SCENE3D_CHUNK_SQUARES; x++) {
       float corner[4], p[4][3];
       int end = x + 1, i;
+      int mine = UNSEEN_RING(x, y);
 
-      if (!unseenNearKnown(om, x, y)) continue;
+      if (mine < 1 || mine > SOFT_TINT_SQUARES) continue;
       scene3dGroundCornerHeights(heights, x, y, corner);
+      if (!UNSEEN_WHOLE(x, y)) {
+        /* One of the two squares it fades over: see-through by how far out
+           each corner is. */
+        uint8_t col[4][4], mid[4];
+        int sum = 0;
+        for (i = 0; i < 4; i++) {
+          int cx = x + (i == NE || i == SE ? 1 : 0);
+          int cy = y + (i == SW || i == SE ? 1 : 0);
+          int nearest = UNSEEN_RING(cx, cy), left;
+          if (UNSEEN_RING(cx - 1, cy) < nearest) nearest = UNSEEN_RING(cx - 1, cy);
+          if (UNSEEN_RING(cx, cy - 1) < nearest) nearest = UNSEEN_RING(cx, cy - 1);
+          if (UNSEEN_RING(cx - 1, cy - 1) < nearest) {
+            nearest = UNSEEN_RING(cx - 1, cy - 1);
+          }
+          left = SOFT_TINT_SQUARES - nearest;
+          memcpy(col[i], kUnseen, 4);
+          col[i][3] = (uint8_t)(left >= 2 ? 255 : left == 1 ? 128 : 0);
+          sum += col[i][3];
+        }
+        memcpy(mid, kUnseen, 4);
+        mid[3] = (uint8_t)(sum / 4);
+        if (!addFan(out, x, y, corner, (const uint8_t (*)[4])col, mid,
+                    SCENE3D_MATERIAL_PLAIN)) {
+          return false;
+        }
+        continue;
+      }
       if (heights == NULL) {
-        while (end < x0 + SCENE3D_CHUNK_SQUARES &&
-               unseenNearKnown(om, end, y)) {
+        while (end < x0 + SCENE3D_CHUNK_SQUARES && UNSEEN_WHOLE(end, y)) {
           end++;
         }
       }
@@ -3809,6 +3856,8 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       x = end - 1;
     }
   }
+#undef UNSEEN_WHOLE
+#undef UNSEEN_RING
   return true;
 }
 
