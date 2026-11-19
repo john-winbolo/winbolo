@@ -2576,11 +2576,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
         int a = i == 0 ? 0 : i == SOFT_CELLS - 1 ? 2 : 1;
         int b = j == 0 ? 0 : j == SOFT_CELLS - 1 ? 2 : 1;
         bool road;
-        if (!east && !west) {
-          road = a == 1;
-        } else if (!north && !south) {
-          road = b == 1;
-        } else if (a == 1 && b == 1) {
+        /* The middle is always road; an arm runs out to each side the road
+           goes on from, so a road stops where it ends, turns a corner as
+           one piece, and a square on its own is a patch. */
+        if (a == 1 && b == 1) {
           road = true;
         } else if (a == 1) {
           road = b == 0 ? north : south;
@@ -2610,7 +2609,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       ok = ok && addTrees(out, scratch, mx, my, corner, &ctx, tint);
       break;
     case SCENE3D_GROUND_ROAD:
-      if ((!east && !west) || (!north && !south)) {
+      /* A centre line where the road runs straight on or ends, and none
+         on a corner, a junction or a square by itself. */
+      if (((north || south) && !east && !west) ||
+          ((east || west) && !north && !south)) {
         uint8_t lineCol[4];
         shaded(lineCol, kRoadLine, 1.0f, tint);
         ok = ok && addRoadLine(out, &ctx, mx, my, east || west, lineCol);

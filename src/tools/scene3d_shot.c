@@ -500,6 +500,12 @@ static void shotSampleMap(ShotMap *m) {
   m->item[53][38] = BASE_EVIL;
   m->item[34][35] = BASE_EVIL;
 
+  /* Roads as a builder leaves them: a corner, a dead end and one square by
+     itself. */
+  shotFill(m, 18, 36, 18, 38, ROAD);
+  shotFill(m, 19, 38, 21, 38, ROAD);
+  m->terrain[21][35] = ROAD;
+
   m->mine[41][41] = 1;
   m->mine[38][43] = 1;
   m->mine[40][37] = 1;
