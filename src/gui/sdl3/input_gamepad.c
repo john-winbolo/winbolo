@@ -547,7 +547,8 @@ bool inputGamepadActivityDetected(void) {
       SI_ACTION_BUILD_CANCEL, SI_ACTION_LOCK_HEADING, SI_ACTION_TANK_VIEW,
       SI_ACTION_PING_MENU, SI_ACTION_PING_STANDARD, SI_ACTION_PING_CAUTION,
       SI_ACTION_PING_ASSIST, SI_ACTION_PING_ATTACK, SI_ACTION_PING_ON_MY_WAY,
-      SI_ACTION_PING_BOT_COMMAND,
+      SI_ACTION_PING_BOT_COMMAND, SI_ACTION_VIEW3D_TOGGLE,
+      SI_ACTION_VIEW3D_SLIDE_UP, SI_ACTION_VIEW3D_SLIDE_DOWN,
     };
     for (size_t i = 0; i < sizeof(kDigital) / sizeof(kDigital[0]); i++) {
       if (steam_input_is_action_pressed(kDigital[i])) return true;
@@ -900,15 +901,29 @@ bool inputGamepadIsTankViewEdge(void) {
 }
 
 int inputGamepadGetView3dSlide(void) {
-  /* Steam Input owns the pad on a Steam launch and has no action for this. */
-  if (path_a_active() || !s_activeGamepad) return 0;
-  bool up = actionIsHeld(GP_ACT_VIEW3D_SLIDE_UP);
-  bool down = actionIsHeld(GP_ACT_VIEW3D_SLIDE_DOWN);
+  bool up, down;
+  if (path_a_active()) {
+    up = steam_input_is_action_pressed(SI_ACTION_VIEW3D_SLIDE_UP);
+    down = steam_input_is_action_pressed(SI_ACTION_VIEW3D_SLIDE_DOWN);
+  } else if (s_activeGamepad) {
+    up = actionIsHeld(GP_ACT_VIEW3D_SLIDE_UP);
+    down = actionIsHeld(GP_ACT_VIEW3D_SLIDE_DOWN);
+  } else {
+    return 0;
+  }
   if (up == down) return 0;
   return up ? 1 : -1;
 }
 
 bool inputGamepadIsView3dToggleEdge(void) {
+  if (path_a_active()) {
+    static bool last = false;
+    bool now = steam_input_is_action_pressed(SI_ACTION_VIEW3D_TOGGLE);
+    bool edge = now && !last;
+    last = now;
+    return edge;
+  }
+
   bool v = s_view3dToggleEdge;
   s_view3dToggleEdge = false;
   return v;

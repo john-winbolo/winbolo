@@ -46,6 +46,9 @@
 				"quick_chat"		"#act_quick_chat"
 				"pause"		"#act_pause"
 				"view_players"		"#act_view_players"
+				"view3d_toggle"		"#act_view3d_toggle"
+				"view3d_slide_up"		"#act_view3d_slide_up"
+				"view3d_slide_down"		"#act_view3d_slide_down"
 			}
 		}
 		"Menu"
@@ -88,6 +91,9 @@
 			"act_quick_chat"		"Quick Chat"
 			"act_pause"		"Pause Menu"
 			"act_view_players"		"View Players"
+			"act_view3d_toggle"		"Switch 3D / Classic View"
+			"act_view3d_slide_up"		"3D Camera Towards Overhead"
+			"act_view3d_slide_down"		"3D Camera Towards Chase"
 			"act_menu_accept"		"Accept"
 			"act_menu_cancel"		"Back / Cancel"
 			"act_menu_nav_up"		"Navigate Up"
@@ -572,6 +578,54 @@
 						"bindings"
 						{
 							"binding"		"game_action InGame gunsight_dec, Gunsight Range -1, , "
+						}
+					}
+				}
+				"disabled_activators"
+				{
+				}
+			}
+			"button_back_left"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"game_action InGame view3d_toggle, Switch 3D / Classic View, , "
+						}
+					}
+				}
+				"disabled_activators"
+				{
+				}
+			}
+			"button_back_right_upper"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"game_action InGame view3d_slide_up, 3D Camera Towards Overhead, , "
+						}
+					}
+				}
+				"disabled_activators"
+				{
+				}
+			}
+			"button_back_right"
+			{
+				"activators"
+				{
+					"Full_Press"
+					{
+						"bindings"
+						{
+							"binding"		"game_action InGame view3d_slide_down, 3D Camera Towards Chase, , "
 						}
 					}
 				}

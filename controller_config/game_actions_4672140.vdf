@@ -87,6 +87,9 @@
                 "ping_attack"    "#act_ping_attack"
                 "ping_on_my_way" "#act_ping_on_my_way"
                 "ping_bot_command" "#act_ping_bot_command"
+                "view3d_toggle"     "#act_view3d_toggle"
+                "view3d_slide_up"   "#act_view3d_slide_up"
+                "view3d_slide_down" "#act_view3d_slide_down"
             }
         }
 
@@ -139,6 +142,9 @@
             "act_ping_attack"   "Attack"
             "act_ping_on_my_way" "On My Way"
             "act_ping_bot_command" "Bot Command"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Accept"
             "act_menu_cancel"   "Back / Cancel"

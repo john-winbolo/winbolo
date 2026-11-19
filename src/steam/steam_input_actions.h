@@ -44,6 +44,13 @@
 #define SI_ACTION_PING_ATTACK      "ping_attack"
 #define SI_ACTION_PING_ON_MY_WAY   "ping_on_my_way"
 #define SI_ACTION_PING_BOT_COMMAND "ping_bot_command"
+/* The 3D view: one switches between it and the classic view, the other two
+ * are held and move its camera towards straight down or back to the low
+ * position behind the tank. The Steam Deck's config binds them to three of
+ * its back buttons; the others leave them for the player to bind. */
+#define SI_ACTION_VIEW3D_TOGGLE     "view3d_toggle"
+#define SI_ACTION_VIEW3D_SLIDE_UP   "view3d_slide_up"
+#define SI_ACTION_VIEW3D_SLIDE_DOWN "view3d_slide_down"
 
 /* Analog actions — InGame set */
 #define SI_ANALOG_TANK_MOVE     "tank_move"       /* Left stick */
