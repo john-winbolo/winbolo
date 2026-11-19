@@ -221,10 +221,10 @@ static CmdStdin *cmdStream = NULL;
  * left the player's own tank somewhere other than where it was predicted,
  * with both positions in world units (256 to a map square) and the distance
  * between them. When two corrections fall inside one tick the line carries
- * the later one, and "n" still counts both. A "stat" line is written once a
- * second: where the tank is, the totals, and what the client holds of the
- * map's heights and the three height rules, so a reader can tell whether a
- * joiner had them before its tank moved.
+ * the later one, and "n" still counts both. A "stat" line is written on the
+ * first tick and then once a second: where the tank is, the totals, and what
+ * the client holds of the map's heights and the three height rules, so a
+ * reader can tell whether a joiner had them before its tank moved.
  */
 static FILE *logNetFile = NULL;
 static uint32_t logNetLastCount = 0;
@@ -284,13 +284,16 @@ static void logNetTick(int tickNum) {
     fprintf(logNetFile,
             "{\"type\":\"corr\",\"tick\":%d,\"stick\":%u,\"n\":%u,"
             "\"predx\":%u,\"predy\":%u,\"postx\":%u,\"posty\":%u,"
-            "\"err\":%.1f}\n",
+            "\"err\":%.1f,\"slope\":%d,\"step\":%d,\"hills\":%s}\n",
             tickNum, (unsigned)serverTick, (unsigned)count,
             (unsigned)predX, (unsigned)predY, (unsigned)postX, (unsigned)postY,
-            sqrt(dx * dx + dy * dy));
+            sqrt(dx * dx + dy * dy),
+            clientSimGetHeightSlopeSpeed(humanSim),
+            clientSimGetHeightStepBlock(humanSim),
+            clientSimMapHasHeights(humanSim) ? "true" : "false");
     logNetLastCount = count;
   }
-  if (tickNum % 50 == 0) {
+  if (tickNum == 1 || tickNum % 50 == 0) {
     float mx = 0.0f, my = 0.0f;
     int kills = 0, deaths = 0;
     int reconPerSec = 0;
