@@ -105,7 +105,7 @@ static bool packReadWhole(const char *path, uint8_t **out, size_t *outLen,
  * A body of length 0 writes the container on its own, which is what a
  * .scenario file is. The tail is whatever else the map carried after its
  * body that the write has to keep - its height chunk - and goes after the
- * container, where a reader that knows only the container still finds it
+ * container, where a reader that reads only the container still finds it
  * first. */
 static bool packWriteMap(const char *path, const uint8_t *body, size_t bodyLen,
                          const uint8_t *container, size_t containerLen,

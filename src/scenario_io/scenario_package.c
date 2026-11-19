@@ -500,10 +500,10 @@ const char *scnPackageBrainName(const ScnPackage *p, int i) {
     return p->brainNames[i];
 }
 
-/* The chunks written on to a map start where the map stops and each says how
- * long it is, so this asks boloMapFindChunk to walk them for the container's
+/* The chunks written on to a map start where the map stops and each carries
+ * its own length, so this asks boloMapFindChunk to walk them for the container's
  * magic: a height chunk may sit either side of it. The container is not
- * opened here: a caller that wants what is inside it calls scnPackageOpen on
+ * opened here: a caller that needs what is inside it calls scnPackageOpen on
  * what comes back. */
 bool scnPackageFindInMap(const uint8_t *file, size_t len,
                          const uint8_t **outChunk, size_t *outChunkLen) {

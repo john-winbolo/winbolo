@@ -693,7 +693,7 @@ static bool mapReadRuns(MapReader *fp, map *value) {
 }
 
 /* Reads what follows the map body: any number of framed chunks, of which the
- * height chunk is the one this file knows. Every other chunk - the scenario
+ * height chunk is the one this file reads. Every other chunk - the scenario
  * container is one - is stepped over by the length in its frame, so the
  * height chunk is found whichever side of it the other was written. Nothing
  * here fails the map: a file that ends, a frame that does not add up or a
@@ -1454,8 +1454,8 @@ bool mapWrite(char *fileName, map *value, pillboxes *pb, bases *bs, starts *ss) 
   if (returnValue == TRUE && fp) {
     returnValue = mapWriteRuns(fp,value);
   }
-  /* The heights, after the map body where a reader that has never heard of
-     them stops. A flat map writes nothing, so its file is the bytes it
+  /* The heights, after the map body, where a reader written before them
+     stops. A flat map writes nothing, so its file is the bytes it
      always was. */
   if (returnValue == TRUE && fp && mapHasHeights(value) == TRUE) {
     BYTE *chunk;
@@ -2017,7 +2017,7 @@ bool mapLoadCompressedMap(map *value, pillboxes *pb, bases *bs, starts *ss, BYTE
         free(deltas);
       }
     } else if (ret == Z_OK || ret == Z_BUF_ERROR) {
-      /* Nothing came out and the stream has not said it is over: ask for
+      /* Nothing came out and the stream has not ended: ask for
          its end, as the flat read always has. */
       ret = inflate(&z, Z_FINISH);
       if (z.avail_out != 1) {
@@ -2424,9 +2424,9 @@ bool boloMapFindChunk(const unsigned char *data, size_t len, const char *magic,
     size_t room = len - pos - BOLO_MAP_CHUNK_HEADER_LEN;
 
     if (memcmp(data + pos, magic, 4) == 0) {
-      /* A frame that says more than the file holds is still handed over, cut
-         to what is there: whoever opens the chunk is who says what is wrong
-         with it. */
+      /* A frame that gives a length longer than the file holds is still
+         handed over, cut to what is there: reporting what is wrong with a
+         chunk is left to whoever opens it. */
       *outOffset = pos;
       *outLen = BOLO_MAP_CHUNK_HEADER_LEN + (payload < room ? payload : room);
       return true;

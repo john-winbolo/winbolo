@@ -103,7 +103,7 @@ static WORLD hrSquareMiddle(int square) {
 }
 
 /* Put the tank in the middle of (startX, HR_Y) facing `angle`, hold the
- * accelerator for `ticks` ticks and say where it got to. */
+ * accelerator for `ticks` ticks and return where it got to. */
 static WORLD hrDrive(ServerSim *sim, int startX, TURNTYPE angle, int ticks) {
     GameSim *gs = &sim->sim;
     WORLD    x = 0;

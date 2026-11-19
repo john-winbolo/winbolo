@@ -4427,10 +4427,10 @@ struct OverviewSnapshot {
   bool          haveMap;
 
   /* The ground heights, copied whenever they differ from the sim's. They
-   * belong to the map and not to the memory, so the memory's generation says
-   * nothing about them: a map installed over another can leave it where it
-   * was. hasHeights is false for a flat map, which is what the reader's NULL
-   * says. */
+   * belong to the map and not to the memory, so the memory's generation
+   * does not cover them: a map installed over another can leave it where it
+   * was. hasHeights is false for a flat map, which the reader answers with
+   * NULL. */
   BYTE          heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
   bool          hasHeights;
 

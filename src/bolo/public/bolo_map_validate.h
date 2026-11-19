@@ -32,7 +32,7 @@ bool boloMapBodyLength(const unsigned char *data, size_t len, size_t *outLen);
  * four bytes of magic, a little-endian u16 version and a little-endian u32
  * giving the length of the payload after the frame. The scenario container
  * (WBSC) and the height chunk below are the two there are. A reader steps
- * over a chunk it does not know by that length, so they may sit in either
+ * over a chunk it does not read by that length, so they may sit in either
  * order, and a reader older than both stops at the end of the map body. */
 #define BOLO_MAP_CHUNK_HEADER_LEN 10
 

@@ -48,7 +48,7 @@
 #include "loopback_harness.h"
 #include "test_harness.h"
 
-/* A patch of grass whose bounding box is centred where mapCenter wants it,
+/* A patch of grass whose bounding box is centred where mapCenter puts one,
  * so a read leaves it where it was written. */
 #define MH_LEFT   100
 #define MH_RIGHT  152
@@ -497,7 +497,7 @@ int run_map_height_local_join(void) {
                   "the overview snapshot has no heights on a map with hills");
     UT_ASSERT(memcmp(heights, copy, CLIENT_SIM_HEIGHT_BYTES) == 0);
 
-    /* The map goes flat under the same snapshot: the next fill says so. */
+    /* The map goes flat under the same snapshot: the next fill has none. */
     mapClearHeights(&clientSimGetGameSim(cs)->mp);
     clientSimFillOverviewSnapshot(cs, snap);
     UT_ASSERT_MSG(overviewSnapshotHeights(snap) == NULL,
