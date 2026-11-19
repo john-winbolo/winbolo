@@ -5021,6 +5021,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_mapgen.c
     # Heights too close to noise to send, and the bytes that tell two maps apart.
     tests/unit/test_height_limits.c
+    tests/unit/test_height_net.c
     # Ground heights in the map editor's undo, mirror and rotate. The undo
     # stack and the symmetry operations are plain C over the map struct, so
     # they compile in here as they stand.
@@ -6735,6 +6736,8 @@ set(_unit_test_names
     height_sight_ridge
     height_sight_valley
     height_sight_plateau
+    height_round_change_udp
+    height_round_change_udp_lossy
     height_recording_hilly
     height_recording_flat
     height_mapgen_no_shut_in

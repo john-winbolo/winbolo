@@ -1613,6 +1613,8 @@ static const UnitTestEntry s_tests[] = {
     { "height_sight_ridge", run_height_sight_ridge },
     { "height_sight_valley", run_height_sight_valley },
     { "height_sight_plateau", run_height_sight_plateau },
+    { "height_round_change_udp", run_height_round_change_udp },
+    { "height_round_change_udp_lossy", run_height_round_change_udp_lossy },
     { "height_recording_hilly", run_height_recording_hilly },
     { "height_recording_flat", run_height_recording_flat },
     { "height_mapgen_no_shut_in", run_height_mapgen_no_shut_in },

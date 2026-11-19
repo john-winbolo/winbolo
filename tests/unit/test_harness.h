@@ -3165,6 +3165,10 @@ int run_height_rules_mod_round(void);
 int run_height_map_unsendable_refused(void);
 int run_height_map_identity(void);
 int run_height_lobby_file_then_flat_random(void);
+/* Heights and the height rules over the real transport, round after round
+ * (test_height_net.c). */
+int run_height_round_change_udp(void);
+int run_height_round_change_udp_lossy(void);
 /* How a top-down view shades ground height (test_height_shade.c). */
 int run_height_shade_light(void);
 int run_height_shade_edges(void);
