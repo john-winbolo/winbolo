@@ -61,6 +61,9 @@ extern SDL_Renderer  *lv_drawGetSDLRenderer(void);
 extern SDL_GPUDevice *lv_drawGetGpuDevice(void);
 extern void lv_clientMutexWaitFor(void);
 extern void lv_clientMutexRelease(void);
+/* blocks.c: the open recording's ground heights, laid out as the view reads
+ * them, or NULL for a flat map. */
+extern const uint8_t *lv_blocksGetHeights(void);
 /* screen.c: the tank the camera follows, or -1. */
 extern int lv_screenScene3dFollowSlot(void);
 
@@ -456,6 +459,7 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   parts.tanks = &s_tanks;
   parts.lgms = &lgms;
   parts.bullets = &bullets;
+  parts.heights = lv_blocksGetHeights();
   return scene3dViewRenderParts(s_view, &parts, width, height, dt);
 }
 

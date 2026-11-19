@@ -87,6 +87,7 @@ static BYTE   s_lastPrefer = 0xFF;
 static Uint64 s_followSinceMs = 0;
 static Uint64 s_deadSinceMs = 0;
 static bool   s_followAlive = false;
+static bool   s_followPlaced = false;
 static float  s_followX = 128.0f, s_followY = 128.0f;
 static float  s_focusX = 128.0f, s_focusY = 128.0f;
 static bool   s_haveFocus = false;
@@ -109,6 +110,7 @@ void bgGame3dRelease(void) {
   s_scannedSim = NULL;
   s_fed = false;
   s_haveFocus = false;
+  s_followPlaced = false;
   s_follow = -1;
   s_lastNs = 0;
 }
@@ -216,6 +218,11 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot,
   if (s_followAlive) {
     s_followX = (float)info.world_x / 256.0f;
     s_followY = (float)info.world_y / 256.0f;
+    s_followPlaced = true;
+  } else if (!s_followPlaced) {
+    /* No tank has been followed yet: the middle of the land. */
+    s_followX = (float)(box[0] + box[2] + 1) * 0.5f;
+    s_followY = (float)(box[1] + box[3] + 1) * 0.5f;
   }
   BYTE self = s_follow >= 0 ? (BYTE)s_follow : NEUTRAL;
 

@@ -1017,7 +1017,15 @@ bool gameFrontStart(const char *cmdLine, keyItems *keys, bool isLoaded, ClientSi
       BgGame *bg = (BgGame *)SDL_calloc(1, sizeof(BgGame));
       if (bg != NULL) {
         char mapPath[512];
-        if (pickRandomMap(mapPath, sizeof(mapPath)) &&
+        /* A check for machines with nobody at them: WINBOLO_DEBUG_BG_MAP
+         * names the map the menu's game is played on. */
+        const char *debugMap = SDL_getenv("WINBOLO_DEBUG_BG_MAP");
+        bool picked = pickRandomMap(mapPath, sizeof(mapPath));
+        if (debugMap != NULL && debugMap[0] != '\0') {
+          SDL_strlcpy(mapPath, debugMap, sizeof(mapPath));
+          picked = TRUE;
+        }
+        if (picked &&
             bgGameCreate(bg, mapPath, sdl3DrawGetRenderer())) {
           bgGameSetShared(bg);
         } else {
