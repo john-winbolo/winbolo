@@ -466,45 +466,40 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
   lighten(highCol, leaf, 0.14f);
 
   /* Small enough that a tank among them still shows from behind, with the
-     crown starting about where its turret roof is. */
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.40f, 0.045f, 0.03f, 5,
+     crown starting about where its turret roof is. A forest is thousands of
+     these, so each is two or three rings of five or six faces and a square
+     trunk with no ends, which the ground and the crown hide. A crown has no
+     underside: the camera is never under one. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.40f, 0.045f, 0.03f, 4,
                              0.0f, trunkCol, 0);
   switch (variant) {
     case 0: /* a round crown */
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.34f, 0.46f, 0.12f,
-                                       0.25f, 6, 0.3f, lowCol,
-                                       SCENE3D_CAP_START);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.46f, 0.62f, 0.25f,
-                                       0.21f, 6, 0.3f, leaf, 0);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.62f, 0.74f, 0.21f,
-                                       0.07f, 6, 0.3f, highCol,
-                                       SCENE3D_CAP_END);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.34f, 0.50f, 0.12f,
+                                       0.25f, 5, 0.3f, lowCol, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.50f, 0.74f, 0.25f,
+                                       0.08f, 5, 0.3f, leaf, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.74f, 0.75f, 0.08f,
+                                       0.0f, 5, 0.3f, highCol, 0);
       break;
     case 1: /* a fir: two skirts */
       ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.32f, 0.60f, 0.25f,
-                                       0.07f, 6, 0.0f, lowCol,
-                                       SCENE3D_CAP_START);
+                                       0.07f, 5, 0.0f, lowCol, 0);
       ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.50f, 0.82f, 0.17f,
-                                       0.0f, 6, 0.5f, leaf, SCENE3D_CAP_START);
+                                       0.0f, 5, 0.5f, leaf, 0);
       break;
     case 2: /* a wide low crown, flat on top */
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.34f, 0.44f, 0.15f,
-                                       0.28f, 7, 0.2f, lowCol,
-                                       SCENE3D_CAP_START);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.44f, 0.56f, 0.28f,
-                                       0.24f, 7, 0.2f, leaf, 0);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.56f, 0.64f, 0.24f,
-                                       0.11f, 7, 0.2f, highCol,
-                                       SCENE3D_CAP_END);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.34f, 0.46f, 0.15f,
+                                       0.28f, 6, 0.2f, lowCol, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.46f, 0.64f, 0.28f,
+                                       0.13f, 6, 0.2f, leaf, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.64f, 0.65f, 0.13f,
+                                       0.0f, 6, 0.2f, highCol, 0);
       break;
     default: /* a tall narrow crown */
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, 0.46f, 0.10f,
-                                       0.19f, 5, 0.9f, lowCol,
-                                       SCENE3D_CAP_START);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.46f, 0.68f, 0.19f,
-                                       0.14f, 5, 0.9f, leaf, 0);
-      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.68f, 0.84f, 0.14f,
-                                       0.0f, 5, 0.9f, highCol, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, 0.48f, 0.10f,
+                                       0.19f, 5, 0.9f, lowCol, 0);
+      ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.48f, 0.84f, 0.19f,
+                                       0.0f, 5, 0.9f, leaf, 0);
       break;
   }
   return ok;

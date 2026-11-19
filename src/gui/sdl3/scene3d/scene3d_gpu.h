@@ -110,7 +110,11 @@ typedef struct Scene3dGpuFrame {
  * over the finished solid picture, ground first and then models from the
  * furthest to the nearest, leaving depth unwritten. That is how painted water
  * shows its bed and how smoke and dust are drawn, with nothing for the caller
- * to do. See-through triangles cast no shadow. */
+ * to do. See-through triangles cast no shadow.
+ *
+ * The drawer keeps a ball round each mesh and leaves out a draw that is
+ * wholly outside the picture, so a caller may draw everything near the
+ * camera without working out what shows. */
 typedef struct Scene3dGpuDraw {
   const Scene3dGpuMesh    *mesh;
   const Scene3dGpuTexture *texture;     /* NULL: vertex colours alone */
@@ -190,6 +194,9 @@ typedef struct Scene3dGpuStats {
   int      blendedDraws; /* how many of them were blended at the end */
   int      shadowDraws;  /* draw calls into the shadow map */
   uint32_t triangles;    /* triangles sent to the picture */
+  uint32_t shadowTriangles; /* triangles sent to the shadow map */
+  int      leftOut;      /* draws asked for that were wholly outside both
+                            the picture and the shadow map's ground */
 } Scene3dGpuStats;
 
 /* The frame in progress so far, or the last one once it has ended. */

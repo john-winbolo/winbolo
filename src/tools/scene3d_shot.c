@@ -643,6 +643,8 @@ static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
 /* The height layer the map scenes are built on: heights[mx * 256 + my], or
  * NULL for flat ground. */
 static uint8_t *gHeights = NULL;
+/* --chunks: print what every ground chunk is made of and costs. */
+static bool gChunkStats = false;
 
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
@@ -855,6 +857,26 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
         ok = scene->chunk[i] != NULL;
         scene->triangles += mesh.indexCount / 3;
+        if (gChunkStats) {
+          /* What the chunk is made of, beside what it costs. */
+          int forest = 0, walls = 0, water = 0;
+          for (int x = cx * 16; x < cx * 16 + 16; x++) {
+            for (int y = cy * 16; y < cy * 16 + 16; y++) {
+              switch (scene3dGroundKindOfTile(om->tile[x][y])) {
+                case SCENE3D_GROUND_FOREST: forest++; break;
+                case SCENE3D_GROUND_BUILDING:
+                case SCENE3D_GROUND_HALF_BUILDING: walls++; break;
+                case SCENE3D_GROUND_RIVER:
+                case SCENE3D_GROUND_DEEP_SEA: water++; break;
+                default: break;
+              }
+            }
+          }
+          printf("chunk %2d,%2d: %6u triangles %6u vertices; %3d forest "
+                 "%3d wall %3d water squares\n",
+                 cx, cy, (unsigned)(mesh.indexCount / 3),
+                 (unsigned)mesh.vertCount, forest, walls, water);
+        }
       }
     }
   }
@@ -990,6 +1012,7 @@ static int usage(void) {
           "       Scene3dShot --map file.map [--focus mx,my]\n"
           "                   [--heights file.raw] ...\n"
           "       --hills puts made-up hills under the sample map\n"
+          "       --chunks prints each ground chunk's triangles\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1047,6 +1070,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hills") == 0) {
       o->hills = true;
+      continue;
+    }
+    if (strcmp(arg, "--chunks") == 0) {
+      gChunkStats = true;
       continue;
     }
     if (value == NULL) {
@@ -1332,10 +1359,11 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
     printf("scene: %u triangles built, %d models; drawn %u triangles in %d "
-           "draws (%d blended), %d shadow draws\n",
+           "draws (%d blended), %u triangles in %d shadow draws, %d draws "
+           "left out\n",
            (unsigned)scene.triangles, scene.modelCount,
            (unsigned)stats.triangles, stats.draws, stats.blendedDraws,
-           stats.shadowDraws);
+           (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
   }
   mapSceneFree(gpu, &scene);
   free(om);
