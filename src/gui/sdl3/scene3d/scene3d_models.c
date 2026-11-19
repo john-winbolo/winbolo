@@ -1059,26 +1059,62 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
   return ok;
 }
 
+/* A flat disc in x and y, whole at its middle and clear at its rim. */
+static bool addSoftDisc(Scene3dMesh *out, float cx, float cy, float cz,
+                        float r, int sides, float turn, const uint8_t rgb[4],
+                        int alpha) {
+  uint32_t base;
+  int i;
+  if (!scene3dMeshReserve(out, (uint32_t)sides + 1u, (uint32_t)sides * 3u)) {
+    return false;
+  }
+  base = out->vertCount;
+  for (i = 0; i <= sides; i++) {
+    Scene3dVertex *v = &out->verts[out->vertCount++];
+    float a = turn + (float)i * (2.0f * PI_F / (float)sides);
+    bool middle = i == sides;
+    v->pos[0] = cx + (middle ? 0.0f : cosf(a) * r);
+    v->pos[1] = cy + (middle ? 0.0f : sinf(a) * r);
+    v->pos[2] = cz;
+    v->normal[0] = 0.0f;
+    v->normal[1] = 0.0f;
+    v->normal[2] = 1.0f;
+    /* Turned to face the eye by the drawer. */
+    v->uv[0] = SCENE3D_UV_MATERIAL;
+    v->uv[1] = SCENE3D_MATERIAL_FACING;
+    v->rgba[0] = rgb[0];
+    v->rgba[1] = rgb[1];
+    v->rgba[2] = rgb[2];
+    v->rgba[3] = (uint8_t)(middle ? alpha : 0);
+  }
+  for (i = 0; i < sides; i++) {
+    out->indices[out->indexCount++] = base + (uint32_t)sides;
+    out->indices[out->indexCount++] = base + (uint32_t)i;
+    out->indices[out->indexCount++] = base + (uint32_t)((i + 1) % sides);
+  }
+  return true;
+}
+
 bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   uint8_t col[4], low[4];
-  uint32_t first = out->vertCount;
   float t, r;
-  bool ok;
+  int alpha;
 
   if (colour == NULL) colour = kGrey;
   if (stage < 0) stage = 0;
   if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
   t = (float)stage / (float)(SCENE3D_PUFF_STAGES - 1);
-  r = 0.09f + 0.21f * t;
+  r = 0.10f + 0.20f * t;
   memcpy(col, colour, 4);
   darken(low, colour, 0.14f);
-  /* Two lumps, one a little up and to one side of the other. */
-  ok = addGem(out, 0.0f, 0.0f, 0.0f, r, r * 0.8f, 6, 0.3f, low) &&
-       addGem(out, r * 0.45f, r * 0.4f, r * 0.2f, r * 0.72f, r * 0.62f, 5,
-              1.1f, col);
-  /* It thins as it grows, to nothing just after its last stage. */
-  if (ok) setAlpha(out, first, (int)(195.0f * (1.0f - t * t * 0.80f)));
-  return ok;
+  /* It thins as it grows, to very little at its last stage. */
+  alpha = (int)(215.0f * (1.0f - t) * (1.0f - t * 0.3f)) + 18;
+  /* Two soft discs that face the eye, one a little up and to one side of
+     the other and in front of it: smoke with no edge to it. A solid lump
+     with flat sides, which this was, showed as a dark box close to. */
+  return addSoftDisc(out, 0.0f, 0.0f, 0.0f, r, 9, 0.3f, low, alpha) &&
+         addSoftDisc(out, r * 0.42f, r * 0.38f, 0.01f, r * 0.74f, 8, 1.1f, col,
+                     alpha);
 }
 
 bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {

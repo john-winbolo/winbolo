@@ -89,7 +89,9 @@ typedef struct Scene3dGpuFrame {
    * shadows are drawn at SCENE3D_SHADOW_STRENGTH round the ground the middle
    * of the picture looks at. */
   float time;           /* seconds, any origin; moves the water. 0 means the
-                           drawer's own clock */
+                           drawer's own clock. Keep it under an hour or so
+                           (wrap it): a float holding many hours of seconds
+                           moves in steps the water shows */
   float shadowStrength; /* how much of the light a shadow takes away, 0..1.
                            0 with a shadowRadius of 0 means
                            SCENE3D_SHADOW_STRENGTH and a centre the drawer
@@ -146,6 +148,9 @@ typedef struct Scene3dGpuFrame {
                                        after everything solid, in the order
                                        these were given. Casts no shadow */
 #define SCENE3D_DRAW_NO_SHADOW 0x4u /* casts no shadow (a marker, a flash) */
+#define SCENE3D_DRAW_ANIM      0x8u /* the draw's own motion is in `anim`, and
+                                       `model` is used whole, bottom row and
+                                       all */
 
 /* One mesh drawn once.
  *
@@ -156,6 +161,15 @@ typedef struct Scene3dGpuFrame {
  * furthest to the nearest, leaving depth unwritten. That is how painted water
  * shows its bed and how smoke and dust are drawn, with nothing for the caller
  * to do. See-through triangles cast no shadow.
+ *
+ * Small see-through things are batched. A mesh with no more than 160
+ * see-through triangles, none of a material the vertex shader moves, drawn
+ * with no texture, cutoff, haze or motion of its own, is not drawn by itself:
+ * the drawer puts its triangles where the draw places them and draws every
+ * run of such things, furthest first, as one draw from one buffer. A frame
+ * with a hundred puffs of smoke in it is a draw or two more than a frame with
+ * none. In such a mesh a SCENE3D_MATERIAL_FACING vertex is turned to face the
+ * eye.
  *
  * A mesh may have detail: its SCENE3D_MATERIAL_LEAVES triangles are drawn
  * only while the mesh is within a distance that goes with the frame's
@@ -169,19 +183,29 @@ typedef struct Scene3dGpuFrame {
 typedef struct Scene3dGpuDraw {
   const Scene3dGpuMesh    *mesh;
   const Scene3dGpuTexture *texture;     /* NULL: vertex colours alone */
-  float                    model[16];   /* column-major. Its bottom row, which
-                                           a matrix that places a model
+  float                    model[16];   /* column-major. Without
+                                           SCENE3D_DRAW_ANIM its bottom row,
+                                           which a matrix that places a model
                                            leaves at 0 0 0 1, may carry the
-                                           draw's own motion: see
+                                           draw's own motion (see
                                            scene3dMatSetAnim in
-                                           scene3d_camera.h. The drawer takes
-                                           that out before it uses the
-                                           matrix */
+                                           scene3d_camera.h), and the drawer
+                                           takes that out before it uses the
+                                           matrix: such a matrix must be one
+                                           that only turns, scales and moves.
+                                           With the flag the matrix is used
+                                           as it is */
   float                    alphaCutoff; /* a pixel with alpha below this is
                                            not drawn; 0 keeps every pixel */
   float                    haze;        /* 0..1 mixed toward the fog colour
                                            on top of distance haze */
   uint32_t                 flags;
+  float                    anim[4];     /* with SCENE3D_DRAW_ANIM, the draw's
+                                           own motion, SCENE3D_ANIM_* of
+                                           scene3d_camera.h. Without the flag
+                                           it is not read, so a draw that was
+                                           zeroed and knows nothing of it
+                                           draws as it always did */
 } Scene3dGpuDraw;
 
 /* Builds the shaders, pipelines and samplers on a device the caller owns and

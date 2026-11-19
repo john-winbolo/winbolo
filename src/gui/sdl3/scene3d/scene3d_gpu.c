@@ -52,6 +52,12 @@
  * builder's sea level. */
 #define SCENE3D_BACKDROP_SEA_LEVEL (-0.10f)
 
+/* 200 pi seconds, about ten and a half minutes. The vertex shader's rates
+ * (0.31, 1.3, 1.7, 5 and 7 radians a second) are all whole hundredths, so
+ * each makes a whole number of turns in it. A rate added to
+ * scene3d.vert.hlsl must be a whole hundredth too. */
+#define SCENE3D_SWAY_PERIOD 628.3185307179586
+
 /* The vertex shader's cbuffer, byte for byte. */
 typedef struct Scene3dVertexUniforms {
   float viewProj[16];
@@ -71,7 +77,8 @@ typedef struct Scene3dFragmentUniforms {
   float params[4]; /* fog start, fog end, alpha cutoff, haze */
   float shadow[4]; /* strength, one shadow map texel in uv, time, unused */
   float sky[4];    /* the sky overhead; how many times over a glow is drawn */
-  float more[4];   /* shadow samples each side, haze lying low, unused */
+  float more[4];   /* shadow samples each side, haze lying low, 1 for a solid
+                      draw whose alpha is its distance, 1 for a blended draw */
   float shadowViewProj[16];
 } Scene3dFragmentUniforms;
 
@@ -175,6 +182,14 @@ struct Scene3dGpu {
   bool                    marksThisFrame;
   struct Scene3dGpuMesh  *marksMesh;
   uint32_t                marksRevision;
+  /* Small see-through things, smoke and fire and flying bits, are not
+   * drawn one by one: when the frame ends their triangles are put where
+   * each draw places them, in one list from the furthest to the nearest,
+   * and drawn from one buffer. */
+  Scene3dVertex          *batchVerts;
+  Uint32                  batchCount, batchCap;
+  SDL_GPUBuffer          *batchBuffer;
+  Uint32                  batchBytes;
   /* The entity state asked for marks, clearings and whether it was built,
    * and told the quality. NULL is the one the process keeps. */
   Scene3dEntityState     *entities;
@@ -183,8 +198,11 @@ struct Scene3dGpu {
 /* One blended draw waiting for the frame's end. */
 typedef struct Scene3dKept {
   Scene3dGpuDraw draw;
-  Uint32         first, count; /* the indices of the mesh to draw */
+  Uint32         first, count; /* the indices of the mesh to draw; for a run
+                                  of batched ones, the vertices of the batch */
   float          rank;         /* bigger is drawn sooner */
+  float          anim[SCENE3D_ANIM_COUNT];
+  bool           batch;        /* its triangles go into the frame's batch */
 } Scene3dKept;
 
 struct Scene3dGpuMesh {
@@ -204,7 +222,15 @@ struct Scene3dGpuMesh {
   Uint32         solidCount;  /* the four together: where the blended start */
   float          centre[3];   /* a ball round every vertex, in the mesh's */
   float          radius;      /* own space, for leaving out what cannot show */
+  /* The see-through triangles again, three vertices each, kept on this side
+   * when there are few of them and none moves by itself: what the frame's
+   * batch is made from. NULL otherwise. */
+  Scene3dVertex *soft;
+  Uint32         softCount;
 };
+
+/* The most see-through triangles a mesh may have and still be batched. */
+#define SCENE3D_BATCH_TRIANGLES 160u
 
 struct Scene3dGpuTexture {
   SDL_GPUTexture *texture;
@@ -703,6 +729,8 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
     SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
   }
   scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
+  SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
+  SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
   SDL_free(gpu);
 }
@@ -815,10 +843,37 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           NULL, 0, 0, 0) &&
             scene3dUpload(gpu, ordered, total * (Uint32)sizeof(uint32_t),
                           gpuMesh->indexBuffer, NULL, 0, 0, 0);
-  SDL_free(ordered);
   if (!ok) {
+    SDL_free(ordered);
     return false;
   }
+  /* A copy of the see-through triangles for batching. */
+  SDL_free(gpuMesh->soft);
+  gpuMesh->soft = NULL;
+  gpuMesh->softCount = 0;
+  {
+    Uint32 softIndices = total - ends[3];
+    bool still = softIndices > 0 &&
+                 softIndices <= SCENE3D_BATCH_TRIANGLES * 3u;
+    for (Uint32 i = ends[3]; still && i < total; i++) {
+      const Scene3dVertex *v = &mesh->verts[ordered[i]];
+      /* Tracks, leaves, cloth, a gun and a bow wave are moved by the
+       * vertex shader with the draw's own motion. */
+      still = !(v->uv[0] <= SCENE3D_UV_MATERIAL &&
+                v->uv[1] >= SCENE3D_MATERIAL_TRACK &&
+                v->uv[1] != SCENE3D_MATERIAL_FACING);
+    }
+    if (still) {
+      gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
+      if (gpuMesh->soft != NULL) {
+        for (Uint32 i = 0; i < softIndices; i++) {
+          gpuMesh->soft[i] = mesh->verts[ordered[ends[3] + i]];
+        }
+        gpuMesh->softCount = softIndices;
+      }
+    }
+  }
+  SDL_free(ordered);
   gpuMesh->indexCount = total;
   gpuMesh->detailCount = ends[0];
   gpuMesh->levelCount = ends[1] - ends[0];
@@ -867,6 +922,7 @@ void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh) {
   }
   SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->vertexBuffer);
   SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->indexBuffer);
+  SDL_free(gpuMesh->soft);
   SDL_free(gpuMesh);
 }
 
@@ -1455,7 +1511,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                       ? frame->time
                       : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
   SDL_zeroa(gpu->vertexUniforms.anim);
-  gpu->vertexUniforms.clock[0] = fu->shadow[2];
+  /* The vertex shader takes sines of the time at several rates, and a float
+   * holding hours of seconds steps too coarsely for those to run smoothly.
+   * It is handed the time wrapped to SCENE3D_SWAY_PERIOD, which every one of
+   * its rates goes into a whole number of times, so nothing jumps at the
+   * wrap. */
+  gpu->vertexUniforms.clock[0] =
+      (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
   gpu->vertexUniforms.clock[1] = 1.0f;
   /* Where the entity builder has tanks and builders standing, the trees are
    * drawn low. */
@@ -1616,6 +1678,20 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   return true;
 }
 
+/* A draw's own motion and the matrix that places it. A draw that says its
+ * motion is in its own field is taken at its word and its matrix left as it
+ * is, whatever its bottom row holds; any other may carry the motion in that
+ * row, as scene3dMatSetAnim puts it there, and has it taken out. */
+static void scene3dDrawMotion(const Scene3dGpuDraw *draw, float model[16],
+                              float anim[SCENE3D_ANIM_COUNT]) {
+  SDL_memcpy(model, draw->model, 16 * sizeof(float));
+  if (draw->flags & SCENE3D_DRAW_ANIM) {
+    SDL_memcpy(anim, draw->anim, SCENE3D_ANIM_COUNT * sizeof(float));
+  } else {
+    scene3dMatTakeAnim(model, anim);
+  }
+}
+
 /* Draws `count` indices of a draw's mesh from `first` into the frame, through
  * the pipeline its flags pick, with `blend` added to them. */
 static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
@@ -1631,13 +1707,12 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
     gpu->boundPipeline = pipeline;
   }
 
-  SDL_memcpy(gpu->vertexUniforms.model, draw->model,
-             sizeof gpu->vertexUniforms.model);
-  scene3dMatTakeAnim(gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
+  scene3dDrawMotion(draw, gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
       gpu->finish && !(pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
+  gpu->fragmentUniforms.more[3] = (pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
   SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
                                sizeof gpu->vertexUniforms);
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
@@ -1659,12 +1734,19 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 
   SDL_zerop(vertexBinding);
   SDL_zerop(indexBinding);
-  vertexBinding->buffer = draw->mesh->vertexBuffer;
-  indexBinding->buffer = draw->mesh->indexBuffer;
-  SDL_BindGPUVertexBuffers(gpu->pass, 0, vertexBinding, 1);
-  SDL_BindGPUIndexBuffer(gpu->pass, indexBinding,
-                         SDL_GPU_INDEXELEMENTSIZE_32BIT);
-  SDL_DrawGPUIndexedPrimitives(gpu->pass, count, 1, first, 0, 0);
+  if (draw->mesh == NULL) {
+    /* The frame's batch: plain triangles, three vertices each. */
+    vertexBinding->buffer = gpu->batchBuffer;
+    SDL_BindGPUVertexBuffers(gpu->pass, 0, vertexBinding, 1);
+    SDL_DrawGPUPrimitives(gpu->pass, count, 1, first, 0);
+  } else {
+    vertexBinding->buffer = draw->mesh->vertexBuffer;
+    indexBinding->buffer = draw->mesh->indexBuffer;
+    SDL_BindGPUVertexBuffers(gpu->pass, 0, vertexBinding, 1);
+    SDL_BindGPUIndexBuffer(gpu->pass, indexBinding,
+                           SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    SDL_DrawGPUIndexedPrimitives(gpu->pass, count, 1, first, 0, 0);
+  }
   gpu->stats.draws++;
   gpu->stats.triangles += count / 3;
 }
@@ -1686,6 +1768,107 @@ static void scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->first = first;
   k->count = count;
   k->rank = rank;
+  k->batch = false;
+}
+
+/* Whether the see-through part of a draw can go into the frame's batch: a
+ * mesh that kept its triangles, drawn with nothing the batch cannot carry,
+ * which is a texture, a cutoff, haze of its own or motion of its own. */
+static bool scene3dBatches(const Scene3dGpuDraw *draw) {
+  float model[16], anim[SCENE3D_ANIM_COUNT];
+  if (draw->mesh->soft == NULL || draw->texture != NULL ||
+      draw->alphaCutoff != 0.0f || draw->haze != 0.0f) {
+    return false;
+  }
+  scene3dDrawMotion(draw, model, anim);
+  return anim[0] == 0.0f && anim[1] == 0.0f && anim[2] == 0.0f &&
+         anim[3] == 0.0f;
+}
+
+/* Puts a kept draw's see-through triangles into the batch where the draw
+ * places them. A SCENE3D_MATERIAL_FACING vertex is turned to face the eye:
+ * its x and y are laid across and up the picture round the place the draw
+ * puts the mesh's origin, turned in that plane by the draw's heading. */
+static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
+  const Scene3dGpuMesh *mesh = k->draw.mesh;
+  float m[16], anim[SCENE3D_ANIM_COUNT];
+  if (gpu->batchCount + mesh->softCount > gpu->batchCap) {
+    Uint32 cap = gpu->batchCap > 0 ? gpu->batchCap * 2 : 4096;
+    while (cap < gpu->batchCount + mesh->softCount) cap *= 2;
+    Scene3dVertex *grown =
+        SDL_realloc(gpu->batchVerts, (size_t)cap * sizeof *grown);
+    if (grown == NULL) {
+      return false;
+    }
+    gpu->batchVerts = grown;
+    gpu->batchCap = cap;
+  }
+  scene3dDrawMotion(&k->draw, m, anim);
+  float scale = SDL_sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+  float inverse = scale > 1e-9f ? 1.0f / scale : 1.0f;
+  /* Across and up the picture at the mesh's origin, as the eye sees it. */
+  float toEye[3], right[3], up[3];
+  for (int c = 0; c < 3; c++) {
+    toEye[c] = gpu->cameraPos[c] - m[12 + c];
+  }
+  float len = SDL_sqrtf(toEye[0] * toEye[0] + toEye[1] * toEye[1] +
+                        toEye[2] * toEye[2]);
+  if (len < 1e-6f) {
+    toEye[0] = 0.0f;
+    toEye[1] = 1.0f;
+    toEye[2] = 0.0f;
+    len = 1.0f;
+  }
+  for (int c = 0; c < 3; c++) {
+    toEye[c] /= len;
+  }
+  /* right = up-of-the-world x toEye, or east when looking straight down. */
+  right[0] = toEye[2];
+  right[1] = 0.0f;
+  right[2] = -toEye[0];
+  len = SDL_sqrtf(right[0] * right[0] + right[2] * right[2]);
+  if (len < 1e-4f) {
+    right[0] = 1.0f;
+    right[2] = 0.0f;
+    len = 1.0f;
+  }
+  right[0] /= len;
+  right[2] /= len;
+  up[0] = toEye[1] * right[2] - toEye[2] * right[1];
+  up[1] = toEye[2] * right[0] - toEye[0] * right[2];
+  up[2] = toEye[0] * right[1] - toEye[1] * right[0];
+  float turnCos = m[0] * inverse, turnSin = m[2] * inverse;
+
+  for (Uint32 i = 0; i < mesh->softCount; i++) {
+    const Scene3dVertex *in = &mesh->soft[i];
+    Scene3dVertex *out = &gpu->batchVerts[gpu->batchCount++];
+    *out = *in;
+    if (in->uv[0] <= SCENE3D_UV_MATERIAL &&
+        in->uv[1] == SCENE3D_MATERIAL_FACING) {
+      float x = (in->pos[0] * turnCos - in->pos[1] * turnSin) * scale;
+      float y = (in->pos[0] * turnSin + in->pos[1] * turnCos) * scale;
+      float z = in->pos[2] * scale;
+      for (int c = 0; c < 3; c++) {
+        out->pos[c] = m[12 + c] + right[c] * x + up[c] * y + toEye[c] * z;
+      }
+      /* Lit as something that faces the sky, so smoke is one brightness
+       * from every side. */
+      out->normal[0] = 0.0f;
+      out->normal[1] = 1.0f;
+      out->normal[2] = 0.0f;
+      out->uv[0] = SCENE3D_UV_MATERIAL;
+      out->uv[1] = SCENE3D_MATERIAL_PLAIN;
+      continue;
+    }
+    for (int c = 0; c < 3; c++) {
+      out->pos[c] = m[c] * in->pos[0] + m[4 + c] * in->pos[1] +
+                    m[8 + c] * in->pos[2] + m[12 + c];
+      /* Turned and not stretched: a normal's length may be its material. */
+      out->normal[c] = (m[c] * in->normal[0] + m[4 + c] * in->normal[1] +
+                        m[8 + c] * in->normal[2]) * inverse;
+    }
+  }
+  return true;
 }
 
 /* Ranks that put the ground's water first and a caller's own blended draws
@@ -1755,6 +1938,10 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     }
     scene3dKeep(gpu, draw, mesh->solidCount,
                 mesh->indexCount - mesh->solidCount, rank);
+    if (rank != SCENE3D_RANK_GROUND && scene3dBatches(draw) &&
+        gpu->keptCount > 0) {
+      gpu->kept[gpu->keptCount - 1].batch = true;
+    }
   }
   if (mesh->solidCount == 0) {
     return;
@@ -1797,10 +1984,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     return;
   }
   /* The same mesh as the light sees it. */
-  SDL_memcpy(gpu->shadowVertexUniforms.model, draw->model,
-             sizeof gpu->shadowVertexUniforms.model);
-  scene3dMatTakeAnim(gpu->shadowVertexUniforms.model,
-                     gpu->shadowVertexUniforms.anim);
+  scene3dDrawMotion(draw, gpu->shadowVertexUniforms.model,
+                    gpu->shadowVertexUniforms.anim);
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
@@ -1950,14 +2135,63 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
               scene3dKeptCompare);
   }
+  /* Runs of batched ones, one after another in that order, become one draw
+   * each: their triangles go into the batch and the first of the run is
+   * left to draw them all. A run ends where something that cannot be batched
+   * comes between, or where the sides drawn change. */
+  gpu->batchCount = 0;
+  int blended = 0;
+  for (int i = 0; i < gpu->keptCount;) {
+    Scene3dKept *k = &gpu->kept[i];
+    if (!k->batch) {
+      i++;
+      blended++;
+      continue;
+    }
+    Uint32 first = gpu->batchCount;
+    uint32_t sides = k->draw.flags & SCENE3D_DRAW_TWO_SIDED;
+    int j = i;
+    while (j < gpu->keptCount && gpu->kept[j].batch &&
+           (gpu->kept[j].draw.flags & SCENE3D_DRAW_TWO_SIDED) == sides) {
+      if (!scene3dBatchAdd(gpu, &gpu->kept[j])) {
+        break;
+      }
+      gpu->kept[j].count = 0;
+      j++;
+    }
+    if (j == i) {
+      /* No memory for it: drawn by itself after all. */
+      k->batch = false;
+      continue;
+    }
+    k->first = first;
+    k->count = gpu->batchCount - first;
+    k->draw.mesh = NULL;
+    k->draw.flags = sides;
+    scene3dMatIdentity(k->draw.model);
+    blended++;
+    i = j;
+  }
+  if (gpu->batchCount > 0) {
+    Uint32 bytes = gpu->batchCount * (Uint32)sizeof(Scene3dVertex);
+    if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, bytes,
+                            SDL_GPU_BUFFERUSAGE_VERTEX) ||
+        !scene3dUpload(gpu, gpu->batchVerts, bytes, gpu->batchBuffer, NULL, 0,
+                       0, 0)) {
+      gpu->batchCount = 0;
+    }
+  }
   for (int i = 0; i < gpu->keptCount; i++) {
     const Scene3dKept *k = &gpu->kept[i];
     SDL_GPUTextureSamplerBinding samplers[2];
     SDL_GPUBufferBinding vertexBinding, indexBinding;
+    if (k->count == 0 || (k->draw.mesh == NULL && gpu->batchCount == 0)) {
+      continue;
+    }
     scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first, k->count,
                      samplers, &vertexBinding, &indexBinding);
   }
-  gpu->stats.blendedDraws = gpu->keptCount;
+  gpu->stats.blendedDraws = blended;
   gpu->keptCount = 0;
 
   /* The shadow map goes to the GPU first: the frame reads it. */

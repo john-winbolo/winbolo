@@ -123,6 +123,10 @@ extern "C" {
                                              with none has its leaves drawn
                                              at every distance. Carries what
                                              leaves carry */
+#define SCENE3D_MATERIAL_FACING 14.0f /* a flat see-through shape, drawn in
+                                         its x and y, that the drawer turns
+                                         to face the eye when it batches it:
+                                         a puff of smoke. Drawn as plain */
 /* The u of a vertex that names its material in v and carries `carried`, which
  * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
 #define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))

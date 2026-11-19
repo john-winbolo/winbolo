@@ -367,6 +367,12 @@ float4 main(FragmentInput input) : SV_Target0 {
     hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
   }
   colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
+  if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5))) {
+    /* Smoke, dust and fire thin out as they come close to the eye, where a
+     * puff would otherwise fill the picture and hide what the player is
+     * looking at. */
+    colour.a *= smoothstep(0.7, 2.6, distance);
+  }
   if (uMore.z > 0.5) {
     /* A solid surface in a frame that is finished afterwards: its alpha is
      * how far it is from the eye, which the pass that finds creases reads. */
