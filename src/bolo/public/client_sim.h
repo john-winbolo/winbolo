@@ -1807,6 +1807,14 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s);
 
 /* Readers for the render. Each takes a NULL snapshot as nothing to draw. */
 const OverviewMap   *overviewSnapshotMap(const OverviewSnapshot *s);
+/* The ground heights as they stood when the map copy above was taken:
+   MAP_ARRAY_SIZE x MAP_ARRAY_SIZE bytes in MAP_HEIGHT_PER_WALL units, indexed
+   the way OverviewMap.tile is, heights[(x * MAP_ARRAY_SIZE) + y]. NULL when
+   the map is flat, and for a NULL snapshot or one filled from no sim, so a
+   drawer can skip its height work on one test. The whole map's heights are
+   here whatever the player has seen: they come with the map file, as the
+   terrain the memory is seeded from does. */
+const uint8_t       *overviewSnapshotHeights(const OverviewSnapshot *s);
 const screenTanks   *overviewSnapshotTanks(const OverviewSnapshot *s);
 const screenLgm     *overviewSnapshotLgms(const OverviewSnapshot *s);
 const screenBullets *overviewSnapshotBullets(const OverviewSnapshot *s);
@@ -1907,6 +1915,39 @@ BYTE         clientSimGetBaseNumPos(ClientSim *cs, BYTE mx, BYTE my);
  * broadcast); these report counts and per-position state from the
  * live ClientSim. */
 BYTE         clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y);
+
+/* --- Ground heights ---
+ * One byte a square, in MAP_HEIGHT_PER_WALL units (types.h): 8 is the height
+ * of one wall, 0 the flat ground of a map with no heights. A tank has no
+ * height of its own; it stands at the height of the square under it.
+ *
+ * Every whole-array reader here uses one layout, the one OverviewMap.tile
+ * has: heights[(x * MAP_ARRAY_SIZE) + y] is the square at (x, y).
+ *
+ * clientSimGetMapHeight       - one square; 0 for a NULL sim.
+ * clientSimMapHasHeights      - whether any square is above 0. Walks the
+ *                               array; ask once per map, not per frame.
+ * clientSimGetMapHeights      - the sim's own array, CLIENT_SIM_HEIGHT_BYTES
+ *                               long. Valid only while the caller holds the
+ *                               client mutex; NULL for a NULL sim or one with
+ *                               no map.
+ * clientSimCopyMapHeights     - the same bytes copied into out, for a caller
+ *                               that draws with the mutex released. False,
+ *                               copying nothing, for a NULL sim or out, or a
+ *                               cap under CLIENT_SIM_HEIGHT_BYTES.
+ * A 3D view that already holds an OverviewSnapshot reads
+ * overviewSnapshotHeights instead and needs none of these. */
+#define CLIENT_SIM_HEIGHT_BYTES (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+BYTE           clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y);
+bool           clientSimMapHasHeights(const ClientSim *cs);
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs);
+bool           clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out,
+                                       size_t cap);
+/* The two height rules this client's game is running on: the percent of
+ * speed a unit of climb costs, and the tallest step a tank can cross. 0 for
+ * either is the rule off, and what a NULL sim answers. */
+int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
+int            clientSimGetHeightStepBlock(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);

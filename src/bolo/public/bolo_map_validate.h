@@ -28,4 +28,27 @@ bool boloMapValidate(const char *path, char *outMapName, size_t outMapNameSize);
  * past the end. */
 bool boloMapBodyLength(const unsigned char *data, size_t len, size_t *outLen);
 
+/* What follows the map body is a run of chunks, each led by the same frame:
+ * four bytes of magic, a little-endian u16 version and a little-endian u32
+ * giving the length of the payload after the frame. The scenario container
+ * (WBSC) and the height chunk below are the two there are. A reader steps
+ * over a chunk it does not read by that length, so they may sit in either
+ * order, and a reader older than both stops at the end of the map body. */
+#define BOLO_MAP_CHUNK_HEADER_LEN 10
+
+/* The height chunk: one byte of ground height a square, 256 x 256 in the
+ * order the terrain array is held ([x][y], x outermost), each byte stored
+ * less the one before it and the whole deflated. A map without the chunk is
+ * flat. */
+#define BOLO_MAP_HEIGHT_CHUNK_MAGIC   "WBHT"
+#define BOLO_MAP_HEIGHT_CHUNK_VERSION 1
+
+/* Finds the chunk with this magic among those after the map body. *outOffset
+ * is where its frame starts in data and *outLen the frame plus its payload,
+ * cut to the end of the buffer when the frame claims more than is there.
+ * False when data is not a map or carries no such chunk. Nothing is copied
+ * and the chunk is not opened. */
+bool boloMapFindChunk(const unsigned char *data, size_t len, const char *magic,
+                      size_t *outOffset, size_t *outLen);
+
 #endif

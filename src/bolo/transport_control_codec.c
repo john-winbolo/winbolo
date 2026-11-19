@@ -1734,9 +1734,9 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  *   [four bytes per F32 entry — the float's own bit pattern, most
  *    significant byte first]
  *   [the optional tail, one byte per rule: the CTRL_SIM_RULES_EXT_U8_FIELDS
- *    entries, then the CTRL_SIM_RULES_EXT2_U8_FIELDS entries, up to the
- *    last one that is not at its classic value; none at all when every
- *    one is classic]
+ *    entries, then the CTRL_SIM_RULES_EXT2_U8_FIELDS entries, then the
+ *    CTRL_SIM_RULES_EXT3_U8_FIELDS entries, up to the last one that is not
+ *    at its classic value; none at all when every one is classic]
  *
  * Every rule the event carries is written and every one is read back: both
  * halves are generated from the lists in control_event.h, so a rule the
@@ -1749,8 +1749,10 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  * classic at zero; building_life is classic at
  * CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC, and an unfilled zero counts as
  * classic too. So a classic game sends exactly the base body, and a game
- * that changes only building_life sends the whole tail with the first-list
- * rules at zero.
+ * that changes only building_life sends the tail as far as it, with the
+ * first-list rules at zero. The third list holds the two ground height
+ * rules, classic at zero like the first; a game with either on sends the
+ * tail through it, with building_life at whatever it holds.
  *
  * The base is fixed length, so the decoder rejects a body shorter than it,
  * or longer than the base and the whole tail, rather than reading a
@@ -1803,6 +1805,7 @@ static EncodeResult encodeSimRulesBody(const ControlEvent *evt,
         extCount = extIdx;
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_EXT_LAST)
     CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_EXT2_LAST)
+    CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_EXT_LAST)
 #undef SIM_RULES_EXT_LAST
 #undef SIM_RULES_EXT2_LAST
     bodyLen = CTRL_SIM_RULES_BASE_BODY_LEN + extCount;
@@ -1824,9 +1827,20 @@ static EncodeResult encodeSimRulesBody(const ControlEvent *evt,
     extIdx = 0;
 #define SIM_RULES_PACK_EXT_U8(name)                                          \
     if (extIdx++ < extCount) { SIM_RULES_PACK_U8(name) }
+    /* building_life left at the zero of an event nobody filled goes out as
+       its classic value once a rule after it puts it on the wire: zero is
+       not a value its row allows, and the receiver would refuse the table. */
+#define SIM_RULES_PACK_EXT2_U8(name)                                         \
+    if (extIdx++ < extCount) {                                               \
+        buf[pos++] = (uint8_t)(evt->u.simRules.name != 0                     \
+                                   ? evt->u.simRules.name                    \
+                                   : CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC);  \
+    }
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
-    CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
+    CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_PACK_EXT2_U8)
+    CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_PACK_EXT_U8)
 #undef SIM_RULES_PACK_EXT_U8
+#undef SIM_RULES_PACK_EXT2_U8
 
 #undef SIM_RULES_PACK_U8
 #undef SIM_RULES_PACK_U16
@@ -1846,7 +1860,7 @@ static bool decodeSimRulesBody(const uint8_t *buf, size_t len,
        last rule it needs to send, and an older sender stops short of the
        rules added after it. Those keep their classic values. */
     if (len < CTRL_SIM_RULES_BASE_BODY_LEN ||
-        len > CTRL_SIM_RULES_EXT2_BODY_LEN) return false;
+        len > CTRL_SIM_RULES_MAX_BODY_LEN) return false;
     extCount = len - CTRL_SIM_RULES_BASE_BODY_LEN;
     memset(outEvt, 0, sizeof(*outEvt));
     outEvt->type = CTRL_SIM_RULES;
@@ -1869,6 +1883,7 @@ static bool decodeSimRulesBody(const uint8_t *buf, size_t len,
     if (extIdx++ < extCount) { SIM_RULES_UNPACK_U8(name) }
     CTRL_SIM_RULES_EXT_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
     CTRL_SIM_RULES_EXT2_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
+    CTRL_SIM_RULES_EXT3_U8_FIELDS(SIM_RULES_UNPACK_EXT_U8)
 #undef SIM_RULES_UNPACK_EXT_U8
 
 #undef SIM_RULES_UNPACK_U8

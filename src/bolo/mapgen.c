@@ -4148,6 +4148,299 @@ static void mapGenFractal(struct mapObj *mp, struct basesObj *bs,
     free(heights);
 }
 
+
+/* ── Ground heights ──────────────────────────────────────────────────────
+ *
+ * Hills for a map a generator has just made, when the config asks for them.
+ * Whole numbers throughout, and random numbers from a hash of the seed and
+ * the square rather than from the generator's own sequence, so the heights
+ * are the same on every compiler and the terrain under them is the terrain
+ * the same seed makes with no hills at all.
+ *
+ * The ground rises inland from the coast, with two sizes of bump on it and
+ * a few straight ridges across it. That is then cut down until no square
+ * stands more than its allowance above any neighbour:
+ *   - water, boats and deep sea are at 0;
+ *   - roads, buildings, rubble, craters, swamp and the ground round every
+ *     base, pillbox and start may rise 1 a square, so a tank is never asked
+ *     to climb where the map sends it;
+ *   - other land may rise MAPGEN_HILL_STEP a square;
+ *   - a ridge may rise MAPGEN_RIDGE_STEP a square, which leaves a cliff on
+ *     each side of it, except where a road or a river cuts through.
+ * Heights are in MAP_HEIGHT_PER_WALL units. */
+
+#define MAPGEN_HILL_STEP        3   /* rise a square on open land, at hills 5 */
+#define MAPGEN_GENTLE_STEP      1   /* rise a square on ground a tank is sent over */
+#define MAPGEN_GENTLE_RADIUS    3   /* squares round a base, pill or start kept gentle */
+#define MAPGEN_RIDGE_HEIGHT     28  /* what a ridge adds along its line */
+#define MAPGEN_RIDGE_HALF_WIDTH 24  /* where a ridge's flank ends, in 16ths of a square */
+#define MAPGEN_RIDGE_STEP       14  /* rise a square on a ridge, at hills 5: a cliff */
+
+static uint32_t heightHash(uint32_t seed, int a, int b, uint32_t salt) {
+    uint32_t h = seed ^ salt;
+
+    h ^= (uint32_t)a * 0x9E3779B1u;
+    h = (h << 13) | (h >> 19);
+    h ^= (uint32_t)b * 0x85EBCA77u;
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    return h;
+}
+
+/* A smooth 0..255 value at (x, y): random numbers on a grid `cell` squares
+ * apart, blended across each cell. */
+static int heightNoise(uint32_t seed, int x, int y, int cell, uint32_t salt) {
+    int gx = x / cell;
+    int gy = y / cell;
+    int fx = x % cell;
+    int fy = y % cell;
+    int v00 = (int)(heightHash(seed, gx, gy, salt) & 0xFF);
+    int v10 = (int)(heightHash(seed, gx + 1, gy, salt) & 0xFF);
+    int v01 = (int)(heightHash(seed, gx, gy + 1, salt) & 0xFF);
+    int v11 = (int)(heightHash(seed, gx + 1, gy + 1, salt) & 0xFF);
+    /* How far across the cell, 0..256, eased at both ends so the blend has
+     * no crease where one cell meets the next. */
+    int sx = fx * 256 / cell;
+    int sy = fy * 256 / cell;
+    int top, bottom;
+
+    sx = sx * sx * (768 - 2 * sx) / 65536;
+    sy = sy * sy * (768 - 2 * sy) / 65536;
+    top = v00 * (256 - sx) + v10 * sx;
+    bottom = v01 * (256 - sx) + v11 * sx;
+    return (top / 256 * (256 - sy) + bottom / 256 * sy) / 256;
+}
+
+static uint32_t heightIsqrt(uint32_t v) {
+    uint32_t r = 0;
+    uint32_t bit = 1u << 30;
+
+    while (bit > v) bit >>= 2;
+    while (bit != 0) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return r;
+}
+
+/* Distance from the middle of square (x, y) to the segment a-b, in 16ths of
+ * a square. */
+static int heightSegmentDistance(int x, int y, int ax, int ay, int bx, int by) {
+    int64_t px = (int64_t)(x - ax) * 16;
+    int64_t py = (int64_t)(y - ay) * 16;
+    int64_t dx = (int64_t)(bx - ax) * 16;
+    int64_t dy = (int64_t)(by - ay) * 16;
+    int64_t len2 = dx * dx + dy * dy;
+    int64_t t = 0;   /* 0..1024 along the segment */
+    int64_t cx, cy;
+
+    if (len2 > 0) {
+        t = ((px * dx + py * dy) * 1024) / len2;
+        if (t < 0) t = 0;
+        if (t > 1024) t = 1024;
+    }
+    cx = px - (dx * t) / 1024;
+    cy = py - (dy * t) / 1024;
+    return (int)heightIsqrt((uint32_t)(cx * cx + cy * cy));
+}
+
+static bool heightIsWater(BYTE terrain) {
+    return terrain == DEEP_SEA || terrain == RIVER || terrain == BOAT;
+}
+
+static void heightMarkGentle(BYTE (*limit)[256], int cx, int cy) {
+    for (int x = cx - MAPGEN_GENTLE_RADIUS; x <= cx + MAPGEN_GENTLE_RADIUS; x++) {
+        for (int y = cy - MAPGEN_GENTLE_RADIUS; y <= cy + MAPGEN_GENTLE_RADIUS; y++) {
+            if (x < 0 || x > 255 || y < 0 || y > 255) continue;
+            limit[x][y] = MAPGEN_GENTLE_STEP;
+        }
+    }
+}
+
+static void mapGenHeights(struct mapObj *mp, struct basesObj *bs,
+                          struct pillsObj *pb, struct startsObj *ss,
+                          const MapGenConfig *cfg, int x1, int y1, int x2,
+                          int y2) {
+    static const int kDx[8] = { -1, 1, 0, 0, -1, 1, -1, 1 };
+    static const int kDy[8] = { 0, 0, -1, 1, -1, -1, 1, 1 };
+    int hills = cfg->hills;
+    uint32_t seed = cfg->seed != 0 ? cfg->seed : 1;
+    /* Per square: squares to the nearest water, the raw height, and how far
+     * the square may stand above a neighbour. Too big for the stack of the
+     * threads this runs on. */
+    uint16_t (*coast)[256] = NULL;
+    int16_t  (*raw)[256] = NULL;
+    BYTE     (*limit)[256] = NULL;
+    int ridges[4][4];
+    int ridgeCount;
+    int hillStep;
+    int ridgeStep;
+    bool changed;
+
+    if (hills <= 0) return;
+    if (hills > MAPGEN_HILLS_MAX) hills = MAPGEN_HILLS_MAX;
+    /* The two allowances grow with the hills, or taller hills would only be
+     * cut back to the same slopes. */
+    hillStep = MAPGEN_HILL_STEP * hills / 5;
+    if (hillStep < 1) hillStep = 1;
+    ridgeStep = MAPGEN_RIDGE_STEP * hills / 5;
+    if (ridgeStep < hillStep) ridgeStep = hillStep;
+
+    coast = malloc(sizeof(uint16_t[256][256]));
+    raw = malloc(sizeof(int16_t[256][256]));
+    limit = malloc(sizeof(BYTE[256][256]));
+    if (coast == NULL || raw == NULL || limit == NULL) {
+        free(coast);
+        free(raw);
+        free(limit);
+        return;
+    }
+
+    /* How far inland each square is. Everything outside the region counts as
+     * water, so a hill never stands against the edge of what was generated.
+     * Two sweeps, each square taking one more than its lowest neighbour, give
+     * the count of king's moves to water. */
+    for (int x = 0; x < 256; x++) {
+        for (int y = 0; y < 256; y++) {
+            bool inside = x >= x1 && x <= x2 && y >= y1 && y <= y2;
+            coast[x][y] = (inside && !heightIsWater(mp->mapItem[x][y])) ? 1000 : 0;
+        }
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 256; i++) {
+            for (int j = 0; j < 256; j++) {
+                int x = pass == 0 ? i : 255 - i;
+                int y = pass == 0 ? j : 255 - j;
+                if (coast[x][y] == 0) continue;
+                for (int n = 0; n < 8; n++) {
+                    int nx = x + kDx[n], ny = y + kDy[n];
+                    uint16_t near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                        ? 0 : coast[nx][ny];
+                    if (near + 1 < coast[x][y]) coast[x][y] = (uint16_t)(near + 1);
+                }
+            }
+        }
+    }
+
+    /* The ridges: two to four straight lines, each from a square well inland
+     * towards a point up to 40 squares off. A start is looked for a fixed
+     * number of times; a map with no land that far from water gets its
+     * ridges wherever the last look fell, which is usually nowhere. */
+    ridgeCount = 2 + (int)(heightHash(seed, 0, 0, 0x52494447u) % 3);
+    for (int r = 0; r < ridgeCount; r++) {
+        int w = x2 - x1 + 1;
+        int h = y2 - y1 + 1;
+        for (int attempt = 0; attempt < 64; attempt++) {
+            ridges[r][0] = x1 + (int)(heightHash(seed, r, attempt * 4,
+                                                 0x52494401u) % (uint32_t)w);
+            ridges[r][1] = y1 + (int)(heightHash(seed, r, attempt * 4 + 1,
+                                                 0x52494401u) % (uint32_t)h);
+            if (coast[ridges[r][0]][ridges[r][1]] >= 8) break;
+        }
+        ridges[r][2] = ridges[r][0] + (int)(heightHash(seed, r, 2, 0x52494402u) % 81) - 40;
+        ridges[r][3] = ridges[r][1] + (int)(heightHash(seed, r, 3, 0x52494402u) % 81) - 40;
+    }
+
+    /* The raw height and each square's allowance. */
+    for (int x = 0; x < 256; x++) {
+        for (int y = 0; y < 256; y++) {
+            int d = coast[x][y];
+            BYTE t = mp->mapItem[x][y];
+            int inland, bumps, ridge, height;
+
+            raw[x][y] = 0;
+            limit[x][y] = 0;
+            if (d == 0) continue;
+
+            /* A rise of 1 a square from the coast up to a plateau, bumps
+             * that grow over the first 8 squares in, and ridges over the
+             * first 6, so the shore itself is always low. The bumps are
+             * broad enough that the allowance below seldom cuts them, which
+             * is what leaves the hills round rather than pointed. */
+            inland = d - 1;
+            if (inland > 20) inland = 20;
+            bumps = (heightNoise(seed, x, y, 16, 0x42554d50u) * 30 +
+                     heightNoise(seed, x, y, 7, 0x62756d70u) * 8) / 255;
+            bumps = bumps * (d > 8 ? 8 : d) / 8;
+            ridge = 0;
+            limit[x][y] = (BYTE)hillStep;
+            for (int r = 0; r < ridgeCount; r++) {
+                int dist = heightSegmentDistance(x, y, ridges[r][0], ridges[r][1],
+                                                 ridges[r][2], ridges[r][3]);
+                if (dist < MAPGEN_RIDGE_HALF_WIDTH && d > 3) {
+                    int add = MAPGEN_RIDGE_HEIGHT;
+                    if (add > ridge) ridge = add;
+                    limit[x][y] = (BYTE)ridgeStep;
+                }
+            }
+            ridge = ridge * (d > 6 ? 6 : d) / 6;
+            height = (inland + bumps + ridge) * hills / 5;
+            if (height > MAP_HEIGHT_MAX) height = MAP_HEIGHT_MAX;
+            raw[x][y] = (int16_t)height;
+
+            if (t == ROAD || t == BUILDING || t == HALFBUILDING ||
+                t == RUBBLE || t == CRATER || t == SWAMP ||
+                (t >= MINE_START && t <= MINE_END)) {
+                limit[x][y] = MAPGEN_GENTLE_STEP;
+            }
+        }
+    }
+    for (int i = 0; i < bs->numBases; i++) {
+        heightMarkGentle(limit, bs->item[i].x, bs->item[i].y);
+    }
+    for (int i = 0; i < pb->numPills; i++) {
+        heightMarkGentle(limit, pb->item[i].x, pb->item[i].y);
+    }
+    for (int i = 0; i < ss->numStarts; i++) {
+        heightMarkGentle(limit, ss->item[i].x, ss->item[i].y);
+    }
+
+    /* Cut every square down to its allowance above its lowest neighbour,
+     * sweeping both ways until a whole pass changes nothing. Water is at 0
+     * and outside the allowance table, so it is never raised and everything
+     * is measured up from it. */
+    do {
+        changed = false;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < 256; i++) {
+                for (int j = 0; j < 256; j++) {
+                    int x = pass == 0 ? i : 255 - i;
+                    int y = pass == 0 ? j : 255 - j;
+                    int lowest = 32767;
+                    if (coast[x][y] == 0) continue;
+                    for (int n = 0; n < 8; n++) {
+                        int nx = x + kDx[n], ny = y + kDy[n];
+                        int near = (nx < 0 || nx > 255 || ny < 0 || ny > 255)
+                                       ? 0 : raw[nx][ny];
+                        if (near < lowest) lowest = near;
+                    }
+                    if (raw[x][y] > lowest + limit[x][y]) {
+                        raw[x][y] = (int16_t)(lowest + limit[x][y]);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    } while (changed);
+
+    for (int x = x1; x <= x2; x++) {
+        for (int y = y1; y <= y2; y++) {
+            mp->height[x][y] = (BYTE)raw[x][y];
+        }
+    }
+    free(coast);
+    free(raw);
+    free(limit);
+}
+
 void mapGenRun(struct mapObj *mp, struct basesObj *bs,
                struct pillsObj *pb, struct startsObj *ss,
                const MapGenConfig *cfgIn) {
@@ -4159,6 +4452,15 @@ void mapGenRun(struct mapObj *mp, struct basesObj *bs,
 
     /* Clear existing objects in the region */
     clearObjectsInRegion(bs, pb, ss, cfgIn);
+
+    /* And the heights in it: a generated map is flat unless the config asks
+     * for hills, which are raised at the end. */
+    for (int x = cfgIn->x1; x <= cfgIn->x2; x++) {
+        for (int y = cfgIn->y1; y <= cfgIn->y2; y++) {
+            if (x < 0 || x > 255 || y < 0 || y > 255) continue;
+            mp->height[x][y] = 0;
+        }
+    }
 
     /* Size: generate into a smaller square in the middle of the region
      * and leave the rest of the region as deep sea. At full size the
@@ -4256,6 +4558,11 @@ void mapGenRun(struct mapObj *mp, struct basesObj *bs,
     for (int i = 0; i < bs->numBases;  i++) bs->active[i] = TRUE;
     for (int i = 0; i < pb->numPills;  i++) pb->active[i] = TRUE;
     for (int i = 0; i < ss->numStarts; i++) ss->active[i] = TRUE;
+
+    /* Last, so the hills are shaped round the roads and items now in
+     * place. Does nothing for a config that asks for none. */
+    mapGenHeights(mp, bs, pb, ss, cfgIn, cfgIn->x1, cfgIn->y1, cfgIn->x2,
+                  cfgIn->y2);
 }
 
 MapGenConfig mapGenDefaultConfig(int genType) {

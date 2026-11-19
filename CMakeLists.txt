@@ -5046,6 +5046,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # man_dead_pill_terrain_speed: the builder's speed on the square of a
     # dead pillbox.
     tests/unit/test_man_dead_pill_speed.c
+    # Ground heights: the map array, the file chunk, the compressed map and
+    # the readers (test_map_height.c).
+    tests/unit/test_map_height.c
+    # height_slope_speed and height_step_block (test_height_rules.c).
+    tests/unit/test_height_rules.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6724,6 +6729,20 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
+    map_height_chunk_round_trip
+    map_height_chunk_beside_scenario
+    map_height_absent_reads_flat
+    map_height_blob_round_trip
+    map_height_local_join
+    map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills

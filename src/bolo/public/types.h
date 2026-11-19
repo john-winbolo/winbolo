@@ -87,8 +87,19 @@ struct basesObj {
 typedef struct mapObj *map;
 #endif
 
+/* Ground height. One unit is an eighth of a wall, so a building stands
+ * MAP_HEIGHT_PER_WALL units above the square it is on and the tallest hill a
+ * map can hold is just under 32 walls. 0 is the flat ground every map had
+ * before heights, and what water and deep sea sit at. */
+#define MAP_HEIGHT_PER_WALL 8
+#define MAP_HEIGHT_MAX 255
+
 struct mapObj {
 	BYTE mapItem[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* The actual map */
+	/* Ground height of each square, [x][y] like mapItem, in the units above.
+	 * All zero on a map with no heights. Part of the map rather than of the
+	 * round: nothing changes it once the map is loaded. */
+	BYTE height[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
 };
 
 
@@ -263,16 +274,23 @@ struct tankObj {
 #define MAX_STARTS 16
 #define SIZEOF_STARTS 49
 
-/* Uncompressed size of a map serialised by mapSaveCompressedMap: the
+/* Uncompressed size of a flat map serialised by mapSaveCompressedMap: the
  * bases/pills/starts structs followed by the terrain array. */
 #define MAP_UNCOMPRESSED_SIZE \
     (SIZEOF_BASES + SIZEOF_PILLS + SIZEOF_STARTS + (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE))
 
-/* Worst-case size of a map serialised by mapSaveCompressedMap, and therefore
- * the size any buffer handed to it should be. This is zlib's compressBound()
- * for MAP_UNCOMPRESSED_SIZE, written out so it can size a static array:
- * deflate stores an input that does not compress in raw blocks, which cost a
- * few bytes of framing on top of the input and never more than this. */
+/* Worst-case size of a flat map serialised by mapSaveCompressedMap, and
+ * therefore the size any buffer handed to it should be. This is zlib's
+ * compressBound() for MAP_UNCOMPRESSED_SIZE, written out so it can size a
+ * static array: deflate stores an input that does not compress in raw blocks,
+ * which cost a few bytes of framing on top of the input and never more than
+ * this.
+ *
+ * A map with heights puts the height array after the terrain in the same
+ * stream and has to fit the same buffer, which it does unless both arrays
+ * are close to noise: a blob over MAP_DOWNLOAD_MAX_SIZE could not be sent to
+ * a client whatever buffer built it. A flat map leaves the heights out, so
+ * its blob is the bytes it always was. */
 #define MAP_COMPRESSED_MAX_SIZE                                       \
     (MAP_UNCOMPRESSED_SIZE + (MAP_UNCOMPRESSED_SIZE >> 12) +          \
      (MAP_UNCOMPRESSED_SIZE >> 14) + (MAP_UNCOMPRESSED_SIZE >> 25) + 13)

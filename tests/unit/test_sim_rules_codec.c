@@ -168,7 +168,7 @@ int run_sim_rules_codec_roundtrip(void) {
                       "the decoder accepted a truncated base body");
         UT_ASSERT(shortOut.u.simRules.building_life ==
                   CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC);
-        UT_ASSERT(!dec(buf, CTRL_SIM_RULES_EXT2_BODY_LEN + 1, &shortOut));
+        UT_ASSERT(!dec(buf, CTRL_SIM_RULES_MAX_BODY_LEN + 1, &shortOut));
         UT_ASSERT_MSG(!dec(buf, 0, &shortOut),
                       "the decoder accepted an empty body");
     }

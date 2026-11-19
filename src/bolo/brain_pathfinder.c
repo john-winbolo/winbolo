@@ -73,6 +73,30 @@ static double bp_now_us(void) {
 /* 8-directional neighbor offsets: N, NE, E, SE, S, SW, W, NW */
 static const int DX8[8] = { 0,  1,  1,  1,  0, -1, -1, -1 };
 static const int DY8[8] = {-1, -1,  0,  1,  1,  1,  0, -1 };
+
+/* Whether the step in the ground between (cx, cy) and its neighbour in
+ * direction d is one height_step_block makes a wall of, which the sim will
+ * not let a tank across (mapHeightStepBlocks). A diagonal is blocked by the
+ * step to either square it passes beside as well, the way a solid corner
+ * blocks one. Never blocked while the rule is off or no heights were given,
+ * which is every game on a flat map. */
+static inline int step_blocked(const BrainPathfinder *pf, int cx, int cy, int d) {
+  int nx, ny, here, limit;
+
+  if (pf->step_block <= 0 || pf->heights == NULL) return 0;
+  nx = cx + DX8[d];
+  ny = cy + DY8[d];
+  if (cx < 0 || cx > 255 || cy < 0 || cy > 255 ||
+      nx < 0 || nx > 255 || ny < 0 || ny > 255) return 0;
+  limit = pf->step_block;
+  here = pf->heights[(cx * MAP_SIZE) + cy];
+  if (abs((int)pf->heights[(nx * MAP_SIZE) + ny] - here) > limit) return 1;
+  if (DX8[d] != 0 && DY8[d] != 0) {
+    if (abs((int)pf->heights[(nx * MAP_SIZE) + cy] - here) > limit) return 1;
+    if (abs((int)pf->heights[(cx * MAP_SIZE) + ny] - here) > limit) return 1;
+  }
+  return 0;
+}
 /* Cost multiplier: 1.0 for cardinal, ~1.41 for diagonal */
 static const float DMUL8[8] = { 1.0f, 1.41f, 1.0f, 1.41f, 1.0f, 1.41f, 1.0f, 1.41f };
 
@@ -506,6 +530,7 @@ void brainPathfinderDestroy(BrainPathfinder *pf) {
   if (!pf) return;
   free(pf->heap);
   free(pf->edge_cost);
+  free(pf->heights);
   for (int i = 0; i < DIJKSTRA_NUM_SLATES; i++) {
     DijkstraSlate *s = &pf->dij_slates[i];
     free(s->g_cost);
@@ -661,6 +686,37 @@ void brainPathfinderSetBoatCost(BrainPathfinder *pf, int type, float cost) {
       pf->cache_dirty = 1;
     }
     pf->terrain_cost_boat_table[type] = cost;
+  }
+}
+
+void brainPathfinderSetHeights(BrainPathfinder *pf, const BYTE *heights,
+                               int stepBlock) {
+  int fresh = 0;
+
+  if (!pf) return;
+  if (heights == NULL || stepBlock <= 0) {
+    /* The rule is off: no edge is blocked by a step, and the heights are
+       not looked at again until it comes on. */
+    if (pf->step_block != 0) {
+      pf->step_block = 0;
+      pf->edge_cost_valid = 0;
+      pf->cache_dirty = 1;
+    }
+    return;
+  }
+  if (pf->heights == NULL) {
+    pf->heights = (BYTE *)malloc(65536);
+    if (pf->heights == NULL) return;
+    fresh = 1;
+  }
+  /* A copy, so a map that changes under the caller's pointer is noticed
+     here and the cached edge costs are thrown away with it. */
+  if (fresh || pf->step_block != stepBlock ||
+      memcmp(pf->heights, heights, 65536) != 0) {
+    memcpy(pf->heights, heights, 65536);
+    pf->step_block = stepBlock;
+    pf->edge_cost_valid = 0;
+    pf->cache_dirty = 1;
   }
 }
 
@@ -1614,6 +1670,7 @@ do_search:
        * wall and a passable-but-overlaid tile (e.g. a live pill, which is
        * grass-like terrain + a danger overlay, not solid in the grid).
        * Boats keep the both-zero rule plus the land-clip checks below. */
+      if (step_blocked(pf, cx, cy, d)) continue;
       if (DX8[d] != 0 && DY8[d] != 0) {
         int adj_x_type = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
         int adj_y_type = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
@@ -1980,6 +2037,7 @@ float brainPathfinderCostToEx(BrainPathfinder *pf,
        * brainPathfinderPathTo: on foot, EITHER solid cardinal corner
        * blocks the diagonal (a full-tile tank can't cut it); boats keep
        * the both-zero rule. This copy had the old BOTH-corners rule. */
+      if (step_blocked(pf, cx, cy, d)) continue;
       if (DX8[d] != 0 && DY8[d] != 0) {
         int adj_x_type = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
         int adj_y_type = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
@@ -2104,6 +2162,9 @@ static inline float edge_cost_entry(const BrainPathfinder *pf,
   int ny = cy + DY8[d];
 
   if (nx < 0 || nx > 255 || ny < 0 || ny > 255) {
+    return COST_INF;
+  }
+  if (step_blocked(pf, cx, cy, d)) {
     return COST_INF;
   }
 
@@ -3484,6 +3545,7 @@ double brainPathfinderDijkstraFrom(BrainPathfinder *pf,
        * blocks the diagonal (a full-tile tank can't cut it); boats keep
        * the both-zero rule plus the water/land clip checks. This copy
        * had drifted back to the old BOTH-corners rule. */
+      if (step_blocked(pf, cx, cy, d)) continue;
       if (DX8[d] != 0 && DY8[d] != 0) {
         int adj_x_type = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
         int adj_y_type = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;
@@ -3638,6 +3700,7 @@ float brainPathfinderCostToIncremental(BrainPathfinder *pf,
       /* Diagonal corner rule — on foot EITHER solid corner blocks (see
        * brainPathfinderPathTo); boats keep the both-zero rule. This copy
        * had the old BOTH-corners rule. */
+      if (step_blocked(pf, cx, cy, d)) continue;
       if (DX8[d] != 0 && DY8[d] != 0) {
         int adj_x_type = pf->map[(cy * MAP_SIZE) + (cx + DX8[d])] & 0x0F;
         int adj_y_type = pf->map[((cy + DY8[d]) * MAP_SIZE) + cx] & 0x0F;

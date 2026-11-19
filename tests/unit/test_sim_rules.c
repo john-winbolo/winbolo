@@ -359,6 +359,10 @@ int run_sim_rules_classic_defaults(void) {
     /* Dead pillbox builder speed */
     SR_EQ(man_dead_pill_terrain_speed, 0);
 
+    /* Ground height */
+    SR_EQ(height_slope_speed, 0);
+    SR_EQ(height_step_block, 0);
+
     return 0;
 }
 

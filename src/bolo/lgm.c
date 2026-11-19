@@ -695,6 +695,35 @@ BYTE lgmRequestRefusal(GameSim *sim, lgm *lgman, tank *tnk, BYTE mapX, BYTE mapY
 *          tank's centre with destX/destY set
 *  tnk   - Pointer to the tank structure
 *********************************************************/
+/* height_slope_speed for the builder: his walking speed cut going uphill and
+ * raised a little going down, by the rise from the square he is on to the
+ * square one square's length away along the way he is walking. A speed that
+ * was above nothing stays above nothing. With the rule at 0 the speed comes
+ * back as it went in. */
+static BYTE lgmSlopeSpeed(GameSim *sim, lgm *lgman, TURNTYPE angle, BYTE speed) {
+  int aheadX;
+  int aheadY;
+  int scaled;
+
+  if (sim->rules.height_slope_speed == 0 || speed == 0) {
+    return speed;
+  }
+  utilCalcDistance(&aheadX, &aheadY, angle, 1 << TANK_SHIFT_MAPSIZE);
+  aheadX += (int) (*lgman)->x;
+  aheadY += (int) (*lgman)->y;
+  if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
+  if (aheadY < 0) aheadY = 0; else if (aheadY > WORLD_MAX) aheadY = WORLD_MAX;
+  scaled = (int) speed *
+           mapHeightSlopePct(sim, &sim->mp,
+                             (BYTE) ((*lgman)->x >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) ((*lgman)->y >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (aheadX >> TANK_SHIFT_MAPSIZE),
+                             (BYTE) (aheadY >> TANK_SHIFT_MAPSIZE)) / 100;
+  if (scaled < 1) scaled = 1;
+  if (scaled > 255) scaled = 255;
+  return (BYTE) scaled;
+}
+
 static void lgmApplyStartOffset(GameSim *sim, lgm *lgman, tank *tnk) {
   int dx = (int) (*lgman)->destX - (int) (*lgman)->x;
   int dy = (int) (*lgman)->destY - (int) (*lgman)->y;
@@ -911,6 +940,8 @@ void lgmMoveAway(GameSim *sim, lgm *lgman, tank *tnk) {
   int yAdd;
   bool noGo;      /* Set to true if one drection couldn't move */
   bool onBoat;    /* Is the tank on a boat */
+  bool stepY;     /* A step in the ground too tall to cross, on each axis */
+  bool stepX;
 
   /* Deal with the tank being on a boat */
   onBoat = lgmCheckTankBoat(lgman, tnk,
@@ -944,6 +975,9 @@ void lgmMoveAway(GameSim *sim, lgm *lgman, tank *tnk) {
     }
   }
 
+  if (onBoat == FALSE) {
+    speed = lgmSlopeSpeed(sim, lgman, angle, speed);
+  }
   utilCalcDistance(&xAdd, &yAdd, angle, speed);
   newmx = (WORLD) ((*lgman)->x + xAdd);
   newmy = (WORLD) ((*lgman)->y + yAdd);
@@ -952,6 +986,9 @@ void lgmMoveAway(GameSim *sim, lgm *lgman, tank *tnk) {
   newmy >>= TANK_SHIFT_MAPSIZE;
   newbmx = (BYTE) newmx;
   newbmy = (BYTE) newmy;
+  /* height_step_block: a step too tall to walk over stops him on that axis
+     as ground he cannot walk on does, the square he was sent to included. */
+  stepY = mapHeightStepBlocks(sim, mp, bmx, bmy, bmx, newbmy);
 
   /* Huh? */
   if ((mapGetManSpeed(sim, mp, pb, bs, bmx, newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE) {
@@ -968,9 +1005,9 @@ void lgmMoveAway(GameSim *sim, lgm *lgman, tank *tnk) {
   newbmx = (BYTE) newmx;
   newbmy = (BYTE) newmy; */
 
-  if ((mapGetManSpeed(sim, mp, pb, bs, bmx, newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE) {
+  if (stepY == FALSE && ((mapGetManSpeed(sim, mp, pb, bs, bmx, newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE)) {
     (*lgman)->y = (WORLD) ((*lgman)->y  + yAdd);
-  } else if (bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY && lgmCheckBlessedSquare(bmx, newbmy, (*lgman)->action, mp, pb, bs, tnk) == TRUE) {
+  } else if (stepY == FALSE && bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY && lgmCheckBlessedSquare(bmx, newbmy, (*lgman)->action, mp, pb, bs, tnk) == TRUE) {
     (*lgman)->y = (WORLD) ((*lgman)->y + yAdd);
     
 //  } else if (bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
@@ -980,9 +1017,10 @@ void lgmMoveAway(GameSim *sim, lgm *lgman, tank *tnk) {
     noGo = TRUE;
     newbmy = bmy;
   }
-  if ((((mapGetManSpeed(sim, mp, pb, bs, newbmx, newbmy,(*lgman)->playerNum) )) > 0 && xAdd != 0) || onBoat == TRUE) {
+  stepX = mapHeightStepBlocks(sim, mp, bmx, newbmy, newbmx, newbmy);
+  if (stepX == FALSE && ((((mapGetManSpeed(sim, mp, pb, bs, newbmx, newbmy,(*lgman)->playerNum) )) > 0 && xAdd != 0) || onBoat == TRUE)) {
     (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
-  } else if (newbmx == (*lgman)->blessX && bmy == (*lgman)->blessY && lgmCheckBlessedSquare(newbmx, newbmy, (*lgman)->action, mp, pb, bs, tnk) == TRUE) {
+  } else if (stepX == FALSE && newbmx == (*lgman)->blessX && bmy == (*lgman)->blessY && lgmCheckBlessedSquare(newbmx, newbmy, (*lgman)->action, mp, pb, bs, tnk) == TRUE) {
     (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
 //  } else if (newbmx == (*lgman)->blessX && bmy == (*lgman)->blessY) {
 //    (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
@@ -1087,6 +1125,8 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
   int xAdd;       /* Add amounts */
   int yAdd;
   bool onBoat;    /* Is the tank on a boat */
+  bool stepY;     /* A step in the ground too tall to cross, on each axis */
+  bool stepX;
 
   tankGetWorld(tnk, &newmx, &newmy);
 
@@ -1119,6 +1159,9 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
     /* Do Nothing */
 
   }
+  if (onBoat == FALSE) {
+    speed = lgmSlopeSpeed(sim, lgman, angle, speed);
+  }
   utilCalcDistance(&xAdd, &yAdd, angle, speed);
   newmx = (WORLD) ((*lgman)->x + xAdd);
   newmy = (WORLD) ((*lgman)->y + yAdd);
@@ -1128,17 +1171,20 @@ void lgmReturn(GameSim *sim, lgm *lgman, tank *tnk) {
   newbmx = (BYTE) newmx;
   newbmy = (BYTE) newmy;
 
-  if ((mapGetManSpeed(sim,mp,pb,bs,bmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE) {
+  /* height_step_block stops him here as it does on the way out. */
+  stepY = mapHeightStepBlocks(sim, mp, bmx, bmy, bmx, newbmy);
+  if (stepY == FALSE && ((mapGetManSpeed(sim,mp,pb,bs,bmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE)) {
     (*lgman)->y = (WORLD) ((*lgman)->y + yAdd);
-  } else if (bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
+  } else if (stepY == FALSE && bmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
     (*lgman)->y = (WORLD) ((*lgman)->y + yAdd);
   } else {
     (*lgman)->obstructed = LGM_BRAIN_PARTIAL;
     newbmy = bmy;
   }
-  if ((mapGetManSpeed(sim,mp,pb,bs,newbmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE) {
+  stepX = mapHeightStepBlocks(sim, mp, bmx, newbmy, newbmx, newbmy);
+  if (stepX == FALSE && ((mapGetManSpeed(sim,mp,pb,bs,newbmx,newbmy, (*lgman)->playerNum)) > 0 || onBoat == TRUE)) {
     (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
-  } else if (newbmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
+  } else if (stepX == FALSE && newbmx == (*lgman)->blessX && newbmy == (*lgman)->blessY) {
     (*lgman)->x = (WORLD) ((*lgman)->x + xAdd);
   } else {
     /* Totally obstructed */
