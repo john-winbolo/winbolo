@@ -1750,6 +1750,26 @@ static void view3dGameOver(void) {
     s_view3dOpened  = false;
 }
 
+/* The game's picture is drawn before the frame's overlay, and the overlay is
+ * where the 3D view is put up: left alone, the first picture of a game would
+ * be the classic view's. True while a running game is about to open in the
+ * 3D view and has not yet, for the frame loop to leave that picture out. It
+ * is true for two frames on end at most, so nothing that keeps the view from
+ * coming up can leave the game undrawn. */
+bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs) {
+    static int held = 0;
+    bool pending = cs != nullptr && clientSimIsRunning(cs) && gameFrontView3d &&
+                   view3dOffered() && sdl3DrawScene3dAvailable() &&
+                   !overviewSuppressed() && !s_view3dApplied;
+    if (!pending) {
+        held = 0;
+        return false;
+    }
+    if (held >= 2) return false;
+    held++;
+    return true;
+}
+
 static const char *const kView3dNever =
     "The 3D view is not available on this computer.";
 static bool s_view3dToldNever = false;

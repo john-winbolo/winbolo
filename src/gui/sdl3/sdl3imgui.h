@@ -108,6 +108,9 @@ void sdl3ImguiCleanup(void);
 /* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
    variable. Called just before the in-game frame is presented. */
 void sdl3ImguiDebugShots(struct ClientSim *cs);
+/* True while a running game is about to open in the 3D view and has not yet:
+   the frame loop leaves the classic picture out of that frame. */
+bool sdl3ImguiView3dAboutToOpen(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          sdl3ImguiShowSysInfo / ShowNetInfo / ShowGameInfo

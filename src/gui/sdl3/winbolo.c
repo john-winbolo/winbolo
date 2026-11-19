@@ -886,8 +886,21 @@ int main(int argc, char *argv[]) {
           DWORD tick = SDL_GetTicks();
           clientMutexWaitFor();
           if (finishedLoop == FALSE) {
-            clientFrontRenderPrepare(cs, tick);
-            clientRenderFrame(cs, redraw);
+#if defined(WINBOLO_SCENE3D)
+            if (sdl3ImguiView3dAboutToOpen(cs)) {
+              /* A game that opens in the 3D view: its first picture is
+                 black, not the classic view's. */
+              SDL_Renderer *ren = sdl3DrawGetRenderer();
+              if (ren) {
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                SDL_RenderClear(ren);
+              }
+            } else
+#endif
+            {
+              clientFrontRenderPrepare(cs, tick);
+              clientRenderFrame(cs, redraw);
+            }
           }
           clientMutexRelease();
           /* The in-window map overview draws from the snapshot the frame
