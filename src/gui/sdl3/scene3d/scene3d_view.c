@@ -111,6 +111,9 @@ typedef struct ViewModel {
 #define VIEW_LABEL_BACK_AFTER 0.7f
 #define VIEW_LABEL_MOVE_RATE  20.0f
 /* A leader line shorter than this is not drawn. */
+/* Longer than this between two renders and the view counts as having been
+ * off: twice the longest step its hosts pass on. */
+#define VIEW_GAP_NS 500000000ull
 #define VIEW_LABEL_LEADER_MIN 6.0f
 
 /* What a label was collected with, beside the label itself: who it names,
@@ -167,6 +170,8 @@ struct Scene3dView {
   float         focusX, focusZ, focusHeading;
   float         lastX, lastZ, lastHeading;
   bool          haveLast;
+  /* When the last render started, 0 before the first. */
+  Uint64        lastRenderNs;
 
   /* The eye's distance from what it looks at, as a multiple of the rig's
    * own. 1 leaves the rig as it is. */
@@ -440,6 +445,7 @@ void scene3dViewReset(Scene3dView *v) {
   v->camera.placed = false;
   v->haveLast = false;
   v->trackCount = 0;
+  v->lastRenderNs = 0;
 }
 
 void scene3dViewSetSlide(Scene3dView *v, float slide) {
@@ -1362,6 +1368,19 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   const uint8_t *heights = in->heights;
   v->lastHeights = heights;
   bool blackout = in->blackout;
+
+  /* A stretch in which the view was not drawn leaves the entity builder
+   * comparing the lists with what it remembers from before it: every shell in
+   * flight would be new and flash, every changed square fall at once, and a
+   * tank that has gone could be given a wreck. The memory is dropped, and
+   * the first build after the stretch starts from what is there. */
+  bool gap = v->lastRenderNs != 0 &&
+             startNs - v->lastRenderNs > VIEW_GAP_NS;
+  if (gap) {
+    scene3dEntitiesResetIn(v->entities);
+    v->trackCount = 0;
+  }
+  v->lastRenderNs = startNs;
 
   v->sightDrawn = false;
   v->labelCount = 0;
