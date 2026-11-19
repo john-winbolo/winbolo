@@ -236,6 +236,16 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
   if (level != 0.0f) {
     for (i = 0; i < 4; i++) sq->corner[i] += level;
   }
+  if (sq->kind == SCENE3D_GROUND_BUILDING ||
+      sq->kind == SCENE3D_GROUND_HALF_BUILDING) {
+    /* A wall stands on a level footing at its square's lowest corner, so
+       the faces below it start where the wall stops. */
+    float low = sq->corner[0];
+    for (i = 1; i < 4; i++) {
+      if (sq->corner[i] < low) low = sq->corner[i];
+    }
+    for (i = 0; i < 4; i++) sq->corner[i] = low;
+  }
 }
 
 static uint32_t hashSquare(int mx, int my, uint32_t salt) {
@@ -446,16 +456,13 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   bool half = mine->kind == SCENE3D_GROUND_HALF_BUILDING;
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   float roofY = baseY + (half ? SCENE3D_HALF_WALL_HEIGHT : SCENE3D_WALL_HEIGHT);
-  float lowY = mine->corner[0];
+  float lowY = mine->corner[0]; /* readSquare levelled the four */
   float roof[4], lo[3], hi[3];
   uint8_t roofCol[4], nsCol[4], ewCol[4];
   unsigned ns = 0, ew = 0;
   bool ok;
   int i;
 
-  for (i = 1; i < 4; i++) {
-    if (mine->corner[i] < lowY) lowY = mine->corner[i];
-  }
   for (i = 0; i < 4; i++) {
     if (wallHidden(mine, &next[i], heights)) continue;
     if (kEdges[i].face & (SCENE3D_FACE_NORTH | SCENE3D_FACE_SOUTH)) {

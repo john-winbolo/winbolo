@@ -256,8 +256,10 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
   if (damage < 0) damage = 0;
   if (damage > SCENE3D_PILL_DAMAGE_MAX) damage = SCENE3D_PILL_DAMAGE_MAX;
   hurt = (float)damage / (float)SCENE3D_PILL_DAMAGE_MAX;
-  mixRgb(wallCol, concrete, colour, 0.30f);
-  darken(skirtCol, wallCol, 0.25f);
+  mixRgb(wallCol, concrete, colour, 0.14f);
+  /* The footing carries the owner's colour, since the roof piece that also
+     does is the first thing damage takes away. */
+  darken(skirtCol, colour, 0.12f);
   lighten(roofCol, colour, 0.10f);
 
   /* Flat sides face the four compass points. Corner i + 1 is clockwise of
