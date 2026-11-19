@@ -808,15 +808,46 @@ bool scene3dModelMine(Scene3dMesh *out) {
   static const float kProng[4][2] = {
     { 0.10f, 0.0f }, { -0.10f, 0.0f }, { 0.0f, 0.10f }, { 0.0f, -0.10f }
   };
-  uint8_t bodyCol[4], rimCol[4], buttonCol[4], prongCol[4];
-  bool ok;
+  uint8_t bodyCol[4], rimCol[4], buttonCol[4], prongCol[4], crossCol[4];
+  uint8_t edgeCol[4];
+  uint32_t first = out->vertCount;
+  bool ok = true;
   int i;
 
   setRgb(bodyCol, 54, 54, 58);
   setRgb(rimCol, 96, 96, 100);
   setRgb(buttonCol, 222, 48, 36);
   setRgb(prongCol, 190, 190, 184);
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.03f, 0.17f, 0.16f, 8,
+  setRgb(crossCol, 255, 226, 40);
+  setRgb(edgeCol, 34, 28, 8);
+  /* Under it, the classic view's sign for a mine: a yellow cross nearly a
+     square across, flat on the ground, dark edged so that it shows on any
+     ground, and unlit so that neither shade nor a low sun dulls it. From
+     straight above and far off, where the mine itself is a few pixels, the
+     cross is what is seen. */
+  for (i = 0; i < 4 && ok; i++) {
+    /* Two bars crossing, each a dark bar with a bright one lying on it. */
+    bool edge = i < 2;
+    float dx = (i & 1) ? 0.70711f : -0.70711f, dz = 0.70711f;
+    float reach = edge ? 0.45f : 0.42f, half = edge ? 0.085f : 0.052f;
+    float y = edge ? 0.010f : 0.016f;
+    float ax = dx * reach, az = dz * reach, nx = dz * half, nz = -dx * half;
+    float p[4][3], up;
+    p[0][0] = -ax - nx; p[0][1] = y; p[0][2] = -az - nz;
+    p[1][0] = -ax + nx; p[1][1] = y; p[1][2] = -az + nz;
+    p[2][0] = ax + nx;  p[2][1] = y; p[2][2] = az + nz;
+    p[3][0] = ax - nx;  p[3][1] = y; p[3][2] = az - nz;
+    /* Wound to face up whichever way the bar runs. */
+    up = (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]) -
+         (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]);
+    ok = up > 0.0f ? scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL,
+                                        edge ? edgeCol : crossCol)
+                   : scene3dMeshAddQuad(out, p[3], p[2], p[1], p[0], NULL,
+                                        edge ? edgeCol : crossCol);
+  }
+  if (ok) scene3dMeshSetMaterial(out, first, SCENE3D_MATERIAL_UNLIT);
+  ok = ok &&
+       scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.03f, 0.17f, 0.16f, 8,
                              0.0f, rimCol, SCENE3D_CAP_END) &&
        scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.03f, 0.065f, 0.13f, 0.10f, 8,
                              0.0f, bodyCol, SCENE3D_CAP_END) &&
