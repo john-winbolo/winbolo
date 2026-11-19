@@ -185,6 +185,9 @@
             "act_ping_attack"   "Angriff"
             "act_ping_on_my_way" "Bin unterwegs"
             "act_ping_bot_command" "Bot-Befehl"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Bestätigen"
             "act_menu_cancel"   "Zurück / Abbrechen"
@@ -225,6 +228,9 @@
             "act_ping_attack"   "Attaque"
             "act_ping_on_my_way" "J'arrive"
             "act_ping_bot_command" "Commande de bot"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Valider"
             "act_menu_cancel"   "Retour / Annuler"
@@ -265,6 +271,9 @@
             "act_ping_attack"   "Ataque"
             "act_ping_on_my_way" "Voy en camino"
             "act_ping_bot_command" "Comando de bot"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Aceptar"
             "act_menu_cancel"   "Atrás / Cancelar"
@@ -305,6 +314,9 @@
             "act_ping_attack"   "Attacco"
             "act_ping_on_my_way" "Sto arrivando"
             "act_ping_bot_command" "Comando bot"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Conferma"
             "act_menu_cancel"   "Indietro / Annulla"
@@ -345,6 +357,9 @@
             "act_ping_attack"   "Aanval"
             "act_ping_on_my_way" "Ik kom eraan"
             "act_ping_bot_command" "Botopdracht"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Bevestigen"
             "act_menu_cancel"   "Terug / Annuleren"
@@ -385,6 +400,9 @@
             "act_ping_attack"   "Atak"
             "act_ping_on_my_way" "Już idę"
             "act_ping_bot_command" "Polecenie bota"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Zatwierdź"
             "act_menu_cancel"   "Wstecz / Anuluj"
@@ -425,6 +443,9 @@
             "act_ping_attack"   "Útok"
             "act_ping_on_my_way" "Už jdu"
             "act_ping_bot_command" "Příkaz botovi"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Potvrdit"
             "act_menu_cancel"   "Zpět / Zrušit"
@@ -465,6 +486,9 @@
             "act_ping_attack"   "Anfall"
             "act_ping_on_my_way" "Jag kommer"
             "act_ping_bot_command" "Botkommando"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Bekräfta"
             "act_menu_cancel"   "Tillbaka / Avbryt"
@@ -505,6 +529,9 @@
             "act_ping_attack"   "Saldırı"
             "act_ping_on_my_way" "Geliyorum"
             "act_ping_bot_command" "Bot komutu"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Onayla"
             "act_menu_cancel"   "Geri / İptal"
@@ -545,6 +572,9 @@
             "act_ping_attack"   "Атака"
             "act_ping_on_my_way" "Иду"
             "act_ping_bot_command" "Команда боту"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Принять"
             "act_menu_cancel"   "Назад / Отмена"
@@ -585,6 +615,9 @@
             "act_ping_attack"   "Атака"
             "act_ping_on_my_way" "Іду"
             "act_ping_bot_command" "Команда боту"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Прийняти"
             "act_menu_cancel"   "Назад / Скасувати"
@@ -625,6 +658,9 @@
             "act_ping_attack"   "攻撃"
             "act_ping_on_my_way" "向かっている"
             "act_ping_bot_command" "ボット命令"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "決定"
             "act_menu_cancel"   "戻る / キャンセル"
@@ -665,6 +701,9 @@
             "act_ping_attack"   "공격"
             "act_ping_on_my_way" "가는 중"
             "act_ping_bot_command" "봇 명령"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "확인"
             "act_menu_cancel"   "뒤로 / 취소"
@@ -705,6 +744,9 @@
             "act_ping_attack"   "进攻"
             "act_ping_on_my_way" "正在赶来"
             "act_ping_bot_command" "机器人指令"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "确认"
             "act_menu_cancel"   "返回 / 取消"
@@ -745,6 +787,9 @@
             "act_ping_attack"   "進攻"
             "act_ping_on_my_way" "正在趕來"
             "act_ping_bot_command" "機器人指令"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "確認"
             "act_menu_cancel"   "返回 / 取消"
@@ -785,6 +830,9 @@
             "act_ping_attack"   "Ataque"
             "act_ping_on_my_way" "Estou a caminho"
             "act_ping_bot_command" "Comando de bot"
+            "act_view3d_toggle"     "Switch 3D / Classic View"
+            "act_view3d_slide_up"   "3D Camera Towards Overhead"
+            "act_view3d_slide_down" "3D Camera Towards Chase"
 
             "act_menu_accept"   "Confirmar"
             "act_menu_cancel"   "Voltar / Cancelar"
