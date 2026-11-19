@@ -1329,8 +1329,10 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
       cam->distance + (13.0f + 12.0f * cam->slide + clearing) * reach;
   frame->fogEnd =
       cam->distance + (30.0f + 30.0f * cam->slide + clearing * 2.0f) * reach;
-  /* Moving water, and shadows on the ground round what the camera looks at. */
-  frame->time = (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+  /* The water moves by the drawer's own clock, which comes round at a point
+   * where every motion in the shaders meets its start. Shadows lie on the
+   * ground round what the camera looks at. */
+  frame->time = 0.0f;
   frame->shadowStrength = 0.75f;
   memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
   frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
