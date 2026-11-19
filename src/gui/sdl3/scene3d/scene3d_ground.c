@@ -1636,9 +1636,14 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
   if (heights == NULL && ctx.kinds == NULL && seen == NULL) return 0.0f;
-  mx = (int)floorf(x);
-  my = (int)floorf(z);
-  if (!inMap(mx, my)) return 0.0f;
+  /* Compared as floats first: a number too big for an int, or none at all,
+     is not converted. */
+  if (!(x >= 0.0f && x < (float)MAP_ARRAY_SIZE && z >= 0.0f &&
+        z < (float)MAP_ARRAY_SIZE)) {
+    return 0.0f;
+  }
+  mx = (int)x;
+  my = (int)z;
   if (gTileSurface) {
     /* Ground drawn from a tile sheet: each square a face between its four
        corners, as buildSquare makes it. */
@@ -1834,6 +1839,14 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     for (k = 0; k < 3; k++) rgb[k] = paint->flatCol[k];
   } else {
     float fx = v->pos[0] - (float)mx, fz = v->pos[2] - (float)my;
+    /* A run of even squares drawn as one rectangle is coloured as its first
+       square, which reaches past that square: held to the square's own
+       edge, where the colour is the one all of them have, it does not run
+       on out to black or white. */
+    if (fx < 0.0f) fx = 0.0f;
+    if (fx > 1.0f) fx = 1.0f;
+    if (fz < 0.0f) fz = 0.0f;
+    if (fz > 1.0f) fz = 1.0f;
     softGroundColour(paint, fx, fz, rgb);
     if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
@@ -3612,6 +3625,12 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
  * height units, for picking. One table for the process. */
 static uint8_t gTops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
 static bool gHaveTops = false;
+/* Whose map that table and the table of kinds hold: the record last synced.
+ * Only ever compared, never read through, so it may outlive the record. A
+ * sync from another record writes both tables whole, and a reset of another
+ * record leaves them alone, so two views of different maps never leave a
+ * mixture of the two here. */
+static const Scene3dGroundSeen *gTablesOf = NULL;
 
 const uint8_t *scene3dGroundTops(void) {
   return gHaveTops ? gTops : NULL;
@@ -3631,8 +3650,11 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile) {
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
   memset(seen->look, 0, sizeof(seen->look));
-  gHaveTops = false;
-  gHaveKinds = false;
+  if (gTablesOf == seen || gTablesOf == NULL) {
+    gHaveTops = false;
+    gHaveKinds = false;
+    gTablesOf = NULL;
+  }
 }
 
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
@@ -3640,6 +3662,12 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
   int changed = 0;
   int x, y;
 
+  if (gTablesOf != seen) {
+    /* The tables hold another record's map: all of this one goes in. */
+    gHaveTops = false;
+    gHaveKinds = false;
+    gTablesOf = seen;
+  }
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t tile = om->tile[x][y];

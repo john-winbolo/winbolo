@@ -189,8 +189,11 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile);
 /* The same for every square of the map scene3dGroundSync last compared,
  * tops[mx * 256 + my], for scene3dCameraPickSurface: what a click can land
  * on besides the ground. NULL until a sync has run and again after
- * scene3dGroundSeenReset. There is one table for the process, so it follows
- * whichever view synced last. */
+ * scene3dGroundSeenReset of that same record. There is one table for the
+ * process and it holds the whole map of whichever record synced last, never
+ * part of one and part of another; a view that shares the process with
+ * another keeps its own (scene3dGroundTopOfTile over its record's tiles) and
+ * reads heights with scene3dGroundHeightAtIn. */
 const uint8_t *scene3dGroundTops(void);
 
 /* The trees a forest square is drawn with: where each stands in the square
