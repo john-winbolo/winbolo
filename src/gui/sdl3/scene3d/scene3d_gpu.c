@@ -945,19 +945,19 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
  * it when that is far off or the eye looks at the sky. */
 static void scene3dShadowCentre(const Scene3dGpuFrame *frame, float centre[3]) {
   const float reach = 40.0f;
-  float inverse[16], far[4], dir[3];
+  float inverse[16], farPoint[4], dir[3];
   const float *eye = frame->cameraPos;
   SDL_memcpy(centre, eye, 3 * sizeof(float));
   if (!scene3dMatInvert(inverse, frame->viewProj)) {
     return;
   }
-  scene3dMatTransform(far, inverse, 0.0f, 0.0f, 1.0f, 1.0f);
-  if (SDL_fabsf(far[3]) < 1e-12f) {
+  scene3dMatTransform(farPoint, inverse, 0.0f, 0.0f, 1.0f, 1.0f);
+  if (SDL_fabsf(farPoint[3]) < 1e-12f) {
     return;
   }
   float len = 0.0f;
   for (int i = 0; i < 3; i++) {
-    dir[i] = far[i] / far[3] - eye[i];
+    dir[i] = farPoint[i] / farPoint[3] - eye[i];
     len += dir[i] * dir[i];
   }
   len = SDL_sqrtf(len);

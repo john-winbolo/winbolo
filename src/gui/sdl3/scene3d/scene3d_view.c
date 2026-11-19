@@ -45,7 +45,7 @@
 
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
-#define VIEW_MAX_MODELS      160
+#define VIEW_MAX_MODELS      256
 #define VIEW_MAX_LABELS      96
 #define VIEW_MAX_BLIPS       32
 /* Chunks whose centre is further than this from the point the camera looks
@@ -78,6 +78,7 @@ typedef struct ViewTrack {
   bool    taken;
   float   pos[3];
   float   heading;
+  float   pitch, roll;
 } ViewTrack;
 
 /* How quickly a drawn thing closes on its place in the sim, per second (the
@@ -147,6 +148,11 @@ struct Scene3dView {
   /* The heights the last render used, for picking between renders. They are
    * the snapshot's, so they last as long as the host keeps the snapshot. */
   const uint8_t *lastHeights;
+  /* What stands on each square of the ground last synced, for picking: this
+   * view's own, so two views in one process do not pick against each
+   * other's walls. */
+  uint8_t  tops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool     haveTops;
   uint32_t       heightsSum;
   bool           hadHeights;
 
@@ -283,6 +289,9 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   scene3dGroundSeenReset(v->seen);
   scene3dMeshInit(&v->scratch);
   scene3dCameraInit(&v->camera);
+  /* A tank's lean comes in its model matrix, so one model serves every
+   * slope. */
+  scene3dEntitiesLeanInMatrix(true);
   v->hoverMesh = buildHoverMesh(v->gpu);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
   v->selfMesh = buildSelfMesh(v->gpu);
@@ -357,6 +366,8 @@ void scene3dViewReset(Scene3dView *v) {
   }
   viewDropChunks(v);
   v->lastHeights = NULL;
+  v->haveTops = false;
+  scene3dEntitiesReset();
   v->camera.placed = false;
   v->haveLast = false;
   v->trackCount = 0;
@@ -502,6 +513,12 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      v->tops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(om->tile[x][y]);
+    }
+  }
+  v->haveTops = true;
   v->syncedGeneration = om->generation;
   v->synced = true;
   v->framesSinceSync = 0;
@@ -680,7 +697,7 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
   }
   for (int i = 0; i < total; i++) {
     Scene3dPlacement *p = &v->placements[i];
-    if (!viewKindMoves(p->kind)) {
+    if (!viewKindMoves(p->kind) || (p->flags & SCENE3D_ENT_EFFECT)) {
       continue;
     }
     ViewTrack *t = blend ? viewFindTrack(v, p) : NULL;
@@ -694,6 +711,10 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
       while (gap > pi) gap -= 2.0f * pi;
       while (gap < -pi) gap += 2.0f * pi;
       p->heading = t->heading + gap * (p->kind == SCENE3D_MODEL_SHELL ? 1.0f : turn);
+      /* The lean follows the ground under the listed place; it is eased the
+         same way so a tank does not snap as it crosses a ridge. */
+      p->pitch = t->pitch + (p->pitch - t->pitch) * turn;
+      p->roll = t->roll + (p->roll - t->roll) * turn;
     }
     ViewTrack *n = &next[nextCount++];
     n->kind = p->kind;
@@ -701,6 +722,8 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
     n->taken = false;
     memcpy(n->pos, p->pos, sizeof n->pos);
     n->heading = p->heading;
+    n->pitch = p->pitch;
+    n->roll = p->roll;
   }
   memcpy(v->tracks, next, (size_t)nextCount * sizeof next[0]);
   v->trackCount = nextCount;
@@ -917,6 +940,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   int total = 0;
   if (om != NULL && !blackout) {
+    scene3dEntitiesAdvance(dt);
     total = scene3dEntitiesBuild(v->placements, VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);
     if (total > VIEW_MAX_PLACEMENTS) {
@@ -997,16 +1021,17 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       memset(&draw, 0, sizeof draw);
       draw.mesh = mesh;
-      scene3dMatModel(draw.model, p->pos[0], p->pos[1], p->pos[2], p->heading,
-                      1.0f);
-      if (p->kind == SCENE3D_MODEL_EXPLOSION) {
+      scene3dEntityModelMatrix(p, draw.model);
+      if (p->kind == SCENE3D_MODEL_EXPLOSION ||
+          (p->flags & SCENE3D_ENT_EFFECT)) {
         draw.flags = SCENE3D_DRAW_NO_SHADOW;
       }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
 
-      bool tank = p->kind == SCENE3D_MODEL_TANK ||
-                  p->kind == SCENE3D_MODEL_TANK_BOAT;
+      bool tank = (p->kind == SCENE3D_MODEL_TANK ||
+                   p->kind == SCENE3D_MODEL_TANK_BOAT) &&
+                  !(p->flags & SCENE3D_ENT_EFFECT);
       if (tank) {
         viewAddBlip(v, p);
         if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
@@ -1163,8 +1188,9 @@ bool scene3dViewPickPoint(const Scene3dView *v, float px, float py,
   }
   /* The plane y = 0 when the ray misses the ground or meets it off the map,
    * so a drag that leaves the map still has a point to hold on to. */
-  if (!scene3dCameraPickGround(&v->camera, px, py, v->lastHeights, hit, NULL,
-                               NULL)) {
+  if (!scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
+                                v->haveTops ? v->tops : NULL, hit, NULL,
+                                NULL)) {
     float origin[3], dir[3];
     scene3dCameraRay(&v->camera, px, py, origin, dir);
     if (dir[1] > -1.0e-4f) {
@@ -1188,8 +1214,9 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
   if (v == NULL || !v->camera.placed) {
     return false;
   }
-  return scene3dCameraPickGround(&v->camera, px, py, v->lastHeights, NULL,
-                                 mapX, mapY);
+  return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
+                                  v->haveTops ? v->tops : NULL, NULL, mapX,
+                                  mapY);
 }
 
 int scene3dViewLabelCount(const Scene3dView *v) {
