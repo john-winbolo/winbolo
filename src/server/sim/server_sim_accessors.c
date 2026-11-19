@@ -422,6 +422,24 @@ BYTE serverSimGetMapTerrain(const ServerSim *sim, BYTE x, BYTE y) {
     return mapGetPos(&((ServerSim *)sim)->sim.mp, x, y);
 }
 
+BYTE serverSimGetMapHeight(const ServerSim *sim, BYTE x, BYTE y) {
+    if (sim == NULL || sim->sim.mp == NULL) return 0;
+    return mapGetHeight(&((ServerSim *)sim)->sim.mp, x, y);
+}
+
+bool serverSimMapHasHeights(const ServerSim *sim) {
+    if (sim == NULL || sim->sim.mp == NULL) return false;
+    return mapHasHeights(&((ServerSim *)sim)->sim.mp) == TRUE;
+}
+
+bool serverSimCopyMapHeights(const ServerSim *sim, BYTE *out, size_t cap) {
+    if (sim == NULL || sim->sim.mp == NULL || out == NULL) return false;
+    if (cap < (size_t)SERVER_SIM_HEIGHT_BYTES) return false;
+    memcpy(out, mapGetHeights(&((ServerSim *)sim)->sim.mp),
+           SERVER_SIM_HEIGHT_BYTES);
+    return true;
+}
+
 /* Shots a wall square still takes before it is rubble, or 0 for a square
  * that is not a wall. A wall the shells have not touched has no entry in
  * the building list: its first hit makes the entry with building_life left,

@@ -4426,6 +4426,14 @@ struct OverviewSnapshot {
   bool          mapValid;
   bool          haveMap;
 
+  /* The ground heights, copied whenever they differ from the sim's. They
+   * belong to the map and not to the memory, so the memory's generation says
+   * nothing about them: a map installed over another can leave it where it
+   * was. hasHeights is false for a flat map, which is what the reader's NULL
+   * says. */
+  BYTE          heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool          hasHeights;
+
   /* The per-frame lists, already through the live-square filter. The two
    * linked lists are emptied and rebuilt on every fill. */
   screenTanks   tks;
@@ -4615,7 +4623,23 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
   s->pingCount     = 0;
   memset(s->scnMarkers, 0, sizeof(s->scnMarkers));
   s->haveMap       = (cs != NULL);
-  if (cs == NULL) return;
+  if (cs == NULL) {
+    s->hasHeights = false;
+    return;
+  }
+
+  /* The heights. One compare of 64 KB a fill, and a copy and a scan only on
+   * the fill after a map with different heights went in. */
+  {
+    const uint8_t *live = clientSimGetMapHeights(cs);
+
+    if (live == NULL) {
+      s->hasHeights = false;
+    } else if (!s->mapValid || memcmp(s->heights, live, sizeof(s->heights)) != 0) {
+      memcpy(s->heights, live, sizeof(s->heights));
+      s->hasHeights = clientSimMapHasHeights(cs);
+    }
+  }
 
   /* The pings, on the clock the drawer ages them against. Sampled here rather
    * than in the render so the ring — written from the network thread — is
@@ -4715,6 +4739,11 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
 const OverviewMap *overviewSnapshotMap(const OverviewSnapshot *s) {
   if (s == NULL || !s->haveMap) return NULL;
   return &s->map;
+}
+
+const uint8_t *overviewSnapshotHeights(const OverviewSnapshot *s) {
+  if (s == NULL || !s->haveMap || !s->hasHeights) return NULL;
+  return s->heights;
 }
 
 const screenTanks *overviewSnapshotTanks(const OverviewSnapshot *s) {
@@ -5211,6 +5240,44 @@ bool clientSaveMap(ClientSim *csPtr, char *fileName) {
 
 BYTE clientSimGetMapTerrain(const ClientSim *cs, BYTE x, BYTE y) {
   return mapGetPos(&clientSimGetGameSim((ClientSim *)cs)->mp, x, y);
+}
+
+/* The map a height reader works on, or NULL when there is none to read. */
+static map *clientSimHeightMap(const ClientSim *cs) {
+  GameSim *gs;
+
+  if (cs == NULL) return NULL;
+  gs = clientSimGetGameSim((ClientSim *)cs);
+  if (gs == NULL || gs->mp == NULL) return NULL;
+  return &gs->mp;
+}
+
+BYTE clientSimGetMapHeight(const ClientSim *cs, BYTE x, BYTE y) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeight(mp, x, y) : 0;
+}
+
+bool clientSimMapHasHeights(const ClientSim *cs) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL && mapHasHeights(mp) == TRUE;
+}
+
+const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
+  map *mp = clientSimHeightMap(cs);
+
+  return mp != NULL ? mapGetHeights(mp) : NULL;
+}
+
+bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {
+  map *mp = clientSimHeightMap(cs);
+
+  if (mp == NULL || out == NULL || cap < (size_t)CLIENT_SIM_HEIGHT_BYTES) {
+    return false;
+  }
+  memcpy(out, mapGetHeights(mp), CLIENT_SIM_HEIGHT_BYTES);
+  return true;
 }
 
 bool clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y) {

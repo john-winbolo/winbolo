@@ -253,6 +253,22 @@ BYTE mapGetPos(map *value, BYTE xValue, BYTE yValue);
  * the two apart, and treats the whole border as open ground. */
 bool mapPosInBounds(BYTE xValue, BYTE yValue);
 
+/* Bytes in a map's height array. */
+#define MAP_HEIGHT_ARRAY_LEN (MAP_ARRAY_SIZE * MAP_ARRAY_SIZE)
+
+/* Ground height of a square, in MAP_HEIGHT_PER_WALL units (types.h). Every
+ * x and y names a square the array holds; the mined border reads 0 because
+ * nothing raises it. mapGetHeights is the whole array, [x][y] with x
+ * outermost, for a caller that copies it. */
+BYTE mapGetHeight(map *value, BYTE xValue, BYTE yValue);
+void mapSetHeight(map *value, BYTE xValue, BYTE yValue, BYTE height);
+const BYTE *mapGetHeights(map *value);
+/* Whether any square is above 0. Walks the array, so not for a per-tick
+ * question. */
+bool mapHasHeights(map *value);
+void mapClearHeights(map *value);
+void mapCopyHeights(map *dest, map *src);
+
 /*********************************************************
 *NAME:          mapGetSpeed
 *AUTHOR:        John Morrison
