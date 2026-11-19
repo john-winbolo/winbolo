@@ -1,0 +1,767 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D GPU
+ *Filename:      scene3d_gpu.c
+ *Purpose:
+ *  The 3D view's drawer on the SDL3 GPU API. See
+ *  scene3d_gpu.h for the calls and scene3d_types.h for the
+ *  world space, matrix and winding rules they follow.
+ *********************************************************/
+
+#include "scene3d_gpu.h"
+
+#include <stddef.h>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
+
+#include "scene3d_shaders.inc"
+
+/* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
+#define SCENE3D_PIPELINE_COUNT 4
+
+#define SCENE3D_COLOUR_FORMAT SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+
+/* The vertex shader's cbuffer, byte for byte. */
+typedef struct Scene3dVertexUniforms {
+  float viewProj[16];
+  float model[16];
+} Scene3dVertexUniforms;
+
+/* The fragment shader's cbuffer, byte for byte. */
+typedef struct Scene3dFragmentUniforms {
+  float lightDir[4];
+  float lightColour[4];
+  float ambient[4];
+  float fogColour[4];
+  float cameraPos[4];
+  float params[4]; /* fog start, fog end, alpha cutoff, haze */
+} Scene3dFragmentUniforms;
+
+struct Scene3dGpu {
+  SDL_GPUDevice           *device;
+  SDL_GPUGraphicsPipeline *pipelines[SCENE3D_PIPELINE_COUNT];
+  SDL_GPUSampler          *samplerNearest;
+  SDL_GPUSampler          *samplerLinear;
+  SDL_GPUTexture          *white; /* bound where a draw has no texture */
+  SDL_GPUTextureFormat     depthFormat;
+  SDL_GPUSampleCount       sampleCount;
+
+  /* The frame in progress, between FrameBegin and FrameEnd. */
+  SDL_GPUCommandBuffer   *cmd;
+  SDL_GPURenderPass      *pass;
+  Scene3dVertexUniforms   vertexUniforms;
+  Scene3dFragmentUniforms fragmentUniforms;
+  int                     boundPipeline;
+};
+
+struct Scene3dGpuMesh {
+  SDL_GPUBuffer *vertexBuffer;
+  SDL_GPUBuffer *indexBuffer;
+  Uint32         vertexBytes; /* buffer sizes, not what is in use */
+  Uint32         indexBytes;
+  Uint32         indexCount;
+};
+
+struct Scene3dGpuTexture {
+  SDL_GPUTexture *texture;
+  bool            smooth;
+};
+
+struct Scene3dGpuTarget {
+  SDL_GPUTexture *colour;     /* single sample; what readers take */
+  SDL_GPUTexture *msaaColour; /* NULL without multisampling */
+  SDL_GPUTexture *depth;
+  int             width;
+  int             height;
+};
+
+static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
+  switch (count) {
+    case SDL_GPU_SAMPLECOUNT_2: return 2;
+    case SDL_GPU_SAMPLECOUNT_4: return 4;
+    case SDL_GPU_SAMPLECOUNT_8: return 8;
+    default:                    return 1;
+  }
+}
+
+/* Copies bytes into a GPU buffer or texture through a transfer buffer, in a
+ * command buffer of its own so it can run in the middle of a frame. Exactly
+ * one of buffer and texture is set. */
+static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
+                          SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
+                          Uint32 width, Uint32 height) {
+  SDL_GPUTransferBufferCreateInfo tbInfo;
+  SDL_zero(tbInfo);
+  tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+  tbInfo.size = size;
+  SDL_GPUTransferBuffer *transfer =
+      SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+  if (transfer == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
+                 SDL_GetError());
+    return false;
+  }
+  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, false);
+  if (mapped == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
+                 SDL_GetError());
+    SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+    return false;
+  }
+  SDL_memcpy(mapped, bytes, size);
+  SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
+
+  bool ok = false;
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  if (cmd != NULL) {
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    if (buffer != NULL) {
+      SDL_GPUTransferBufferLocation src;
+      SDL_GPUBufferRegion dst;
+      SDL_zero(src);
+      SDL_zero(dst);
+      src.transfer_buffer = transfer;
+      dst.buffer = buffer;
+      dst.size = size;
+      /* Cycling gives the buffer fresh storage when a frame already
+       * submitted still reads the old contents. */
+      SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+    } else {
+      SDL_GPUTextureTransferInfo src;
+      SDL_GPUTextureRegion dst;
+      SDL_zero(src);
+      SDL_zero(dst);
+      src.transfer_buffer = transfer;
+      dst.texture = texture;
+      dst.w = width;
+      dst.h = height;
+      dst.d = 1;
+      SDL_UploadToGPUTexture(copy, &src, &dst, false);
+    }
+    SDL_EndGPUCopyPass(copy);
+    ok = SDL_SubmitGPUCommandBuffer(cmd);
+  }
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: upload: %s",
+                 SDL_GetError());
+  }
+  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  return ok;
+}
+
+static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
+                                          SDL_GPUShaderFormat format,
+                                          SDL_GPUShaderStage stage) {
+  SDL_GPUShaderCreateInfo info;
+  SDL_zero(info);
+  bool spirv = (format == SDL_GPU_SHADERFORMAT_SPIRV);
+  if (stage == SDL_GPU_SHADERSTAGE_VERTEX) {
+    info.code = spirv ? kScene3dVertSpirv : kScene3dVertDxil;
+    info.code_size = spirv ? sizeof kScene3dVertSpirv : sizeof kScene3dVertDxil;
+    info.num_uniform_buffers = 1;
+  } else {
+    info.code = spirv ? kScene3dFragSpirv : kScene3dFragDxil;
+    info.code_size = spirv ? sizeof kScene3dFragSpirv : sizeof kScene3dFragDxil;
+    info.num_samplers = 1;
+    info.num_uniform_buffers = 1;
+  }
+  info.entrypoint = "main";
+  info.format = format;
+  info.stage = stage;
+  SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+  if (shader == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: shader: %s",
+                 SDL_GetError());
+  }
+  return shader;
+}
+
+static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
+    Scene3dGpu *gpu, SDL_GPUShader *vertex, SDL_GPUShader *fragment,
+    uint32_t flags) {
+  SDL_GPUVertexBufferDescription bufferDesc;
+  SDL_zero(bufferDesc);
+  bufferDesc.slot = 0;
+  bufferDesc.pitch = sizeof(Scene3dVertex);
+  bufferDesc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+  SDL_GPUVertexAttribute attrs[4];
+  SDL_zeroa(attrs);
+  attrs[0].location = 0;
+  attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+  attrs[0].offset = offsetof(Scene3dVertex, pos);
+  attrs[1].location = 1;
+  attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+  attrs[1].offset = offsetof(Scene3dVertex, normal);
+  attrs[2].location = 2;
+  attrs[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+  attrs[2].offset = offsetof(Scene3dVertex, uv);
+  attrs[3].location = 3;
+  attrs[3].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
+  attrs[3].offset = offsetof(Scene3dVertex, rgba);
+
+  SDL_GPUColorTargetDescription colourDesc;
+  SDL_zero(colourDesc);
+  colourDesc.format = SCENE3D_COLOUR_FORMAT;
+  if (flags & SCENE3D_DRAW_BLEND) {
+    colourDesc.blend_state.enable_blend = true;
+    colourDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    colourDesc.blend_state.dst_color_blendfactor =
+        SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colourDesc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    colourDesc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    colourDesc.blend_state.dst_alpha_blendfactor =
+        SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    colourDesc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+  }
+
+  SDL_GPUGraphicsPipelineCreateInfo info;
+  SDL_zero(info);
+  info.vertex_shader = vertex;
+  info.fragment_shader = fragment;
+  info.vertex_input_state.vertex_buffer_descriptions = &bufferDesc;
+  info.vertex_input_state.num_vertex_buffers = 1;
+  info.vertex_input_state.vertex_attributes = attrs;
+  info.vertex_input_state.num_vertex_attributes = SDL_arraysize(attrs);
+  info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+  info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+  info.rasterizer_state.cull_mode = (flags & SCENE3D_DRAW_TWO_SIDED)
+                                        ? SDL_GPU_CULLMODE_NONE
+                                        : SDL_GPU_CULLMODE_BACK;
+  /* scene3d_types.h: a front face is counter-clockwise seen from outside. */
+  info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+  info.rasterizer_state.enable_depth_clip = true;
+  info.multisample_state.sample_count = gpu->sampleCount;
+  info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+  info.depth_stencil_state.enable_depth_test = true;
+  info.depth_stencil_state.enable_depth_write = !(flags & SCENE3D_DRAW_BLEND);
+  info.target_info.color_target_descriptions = &colourDesc;
+  info.target_info.num_color_targets = 1;
+  info.target_info.depth_stencil_format = gpu->depthFormat;
+  info.target_info.has_depth_stencil_target = true;
+
+  SDL_GPUGraphicsPipeline *pipeline =
+      SDL_CreateGPUGraphicsPipeline(gpu->device, &info);
+  if (pipeline == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: pipeline %u: %s",
+                 (unsigned)flags, SDL_GetError());
+  }
+  return pipeline;
+}
+
+Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
+  if (device == NULL) {
+    return NULL;
+  }
+
+  SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
+  SDL_GPUShaderFormat format;
+  if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
+    format = SDL_GPU_SHADERFORMAT_SPIRV;
+  } else if (formats & SDL_GPU_SHADERFORMAT_DXIL) {
+    format = SDL_GPU_SHADERFORMAT_DXIL;
+  } else {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: GPU driver %s takes neither SPIR-V nor DXIL shaders",
+                 SDL_GetGPUDeviceDriver(device));
+    return NULL;
+  }
+
+  Scene3dGpu *gpu = SDL_calloc(1, sizeof *gpu);
+  if (gpu == NULL) {
+    return NULL;
+  }
+  gpu->device = device;
+
+  gpu->depthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+  if (!SDL_GPUTextureSupportsFormat(device, gpu->depthFormat,
+                                    SDL_GPU_TEXTURETYPE_2D,
+                                    SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+    gpu->depthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+  }
+
+  SDL_GPUSampleCount wanted = SDL_GPU_SAMPLECOUNT_1;
+  if (msaaSamples >= 8) {
+    wanted = SDL_GPU_SAMPLECOUNT_8;
+  } else if (msaaSamples >= 4) {
+    wanted = SDL_GPU_SAMPLECOUNT_4;
+  } else if (msaaSamples >= 2) {
+    wanted = SDL_GPU_SAMPLECOUNT_2;
+  }
+  while (wanted != SDL_GPU_SAMPLECOUNT_1 &&
+         !(SDL_GPUTextureSupportsSampleCount(device, SCENE3D_COLOUR_FORMAT,
+                                             wanted) &&
+           SDL_GPUTextureSupportsSampleCount(device, gpu->depthFormat,
+                                             wanted))) {
+    wanted = (SDL_GPUSampleCount)(wanted - 1);
+  }
+  gpu->sampleCount = wanted;
+
+  SDL_GPUShader *vertex =
+      scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX);
+  SDL_GPUShader *fragment =
+      scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT);
+  bool ok = (vertex != NULL && fragment != NULL);
+  for (uint32_t i = 0; ok && i < SCENE3D_PIPELINE_COUNT; i++) {
+    gpu->pipelines[i] = scene3dCreatePipeline(gpu, vertex, fragment, i);
+    ok = (gpu->pipelines[i] != NULL);
+  }
+  /* A pipeline keeps what it needs of its shaders. */
+  SDL_ReleaseGPUShader(device, vertex);
+  SDL_ReleaseGPUShader(device, fragment);
+
+  if (ok) {
+    SDL_GPUSamplerCreateInfo samplerInfo;
+    SDL_zero(samplerInfo);
+    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    gpu->samplerNearest = SDL_CreateGPUSampler(device, &samplerInfo);
+    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    gpu->samplerLinear = SDL_CreateGPUSampler(device, &samplerInfo);
+
+    SDL_GPUTextureCreateInfo texInfo;
+    SDL_zero(texInfo);
+    texInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    texInfo.format = SCENE3D_COLOUR_FORMAT;
+    texInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    texInfo.width = 1;
+    texInfo.height = 1;
+    texInfo.layer_count_or_depth = 1;
+    texInfo.num_levels = 1;
+    gpu->white = SDL_CreateGPUTexture(device, &texInfo);
+
+    static const Uint8 whitePixel[4] = {255, 255, 255, 255};
+    ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
+          gpu->white != NULL &&
+          scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
+                        1, 1));
+    if (!ok) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
+                   SDL_GetError());
+    }
+  }
+
+  if (!ok) {
+    scene3dGpuDestroy(gpu);
+    return NULL;
+  }
+  return gpu;
+}
+
+void scene3dGpuDestroy(Scene3dGpu *gpu) {
+  if (gpu == NULL) {
+    return;
+  }
+  for (int i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
+    SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[i]);
+  }
+  SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
+  SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
+  SDL_ReleaseGPUTexture(gpu->device, gpu->white);
+  SDL_free(gpu);
+}
+
+int scene3dGpuSamples(const Scene3dGpu *gpu) {
+  return gpu != NULL ? scene3dSampleCountNumber(gpu->sampleCount) : 1;
+}
+
+/* Makes one of a mesh's two buffers at least `needed` bytes, with room to
+ * grow so a mesh that gains a few triangles does not reallocate each time. */
+static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
+                               Uint32 *capacity, Uint32 needed,
+                               SDL_GPUBufferUsageFlags usage) {
+  if (needed <= *capacity) {
+    return true;
+  }
+  SDL_GPUBufferCreateInfo info;
+  SDL_zero(info);
+  info.usage = usage;
+  info.size = needed + needed / 4;
+  SDL_GPUBuffer *grown = SDL_CreateGPUBuffer(gpu->device, &info);
+  if (grown == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: mesh buffer: %s",
+                 SDL_GetError());
+    return false;
+  }
+  /* A frame already submitted keeps the old buffer alive until it is done. */
+  SDL_ReleaseGPUBuffer(gpu->device, *buffer);
+  *buffer = grown;
+  *capacity = info.size;
+  return true;
+}
+
+bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                          const Scene3dMesh *mesh) {
+  if (gpu == NULL || gpuMesh == NULL || mesh == NULL) {
+    return false;
+  }
+  gpuMesh->indexCount = 0;
+  if (mesh->vertCount == 0 || mesh->indexCount == 0) {
+    return true;
+  }
+  Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
+  Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
+  if (!scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer, &gpuMesh->vertexBytes,
+                          vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
+      !scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
+                          indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
+    return false;
+  }
+  if (!scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
+                     NULL, 0, 0) ||
+      !scene3dUpload(gpu, mesh->indices, indexBytes, gpuMesh->indexBuffer,
+                     NULL, 0, 0)) {
+    return false;
+  }
+  gpuMesh->indexCount = mesh->indexCount;
+  return true;
+}
+
+Scene3dGpuMesh *scene3dGpuMeshCreate(Scene3dGpu *gpu, const Scene3dMesh *mesh) {
+  if (gpu == NULL || mesh == NULL) {
+    return NULL;
+  }
+  Scene3dGpuMesh *gpuMesh = SDL_calloc(1, sizeof *gpuMesh);
+  if (gpuMesh == NULL) {
+    return NULL;
+  }
+  if (!scene3dGpuMeshUpdate(gpu, gpuMesh, mesh)) {
+    scene3dGpuMeshDestroy(gpu, gpuMesh);
+    return NULL;
+  }
+  return gpuMesh;
+}
+
+void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh) {
+  if (gpu == NULL || gpuMesh == NULL) {
+    return;
+  }
+  SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->vertexBuffer);
+  SDL_ReleaseGPUBuffer(gpu->device, gpuMesh->indexBuffer);
+  SDL_free(gpuMesh);
+}
+
+Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
+                                           const uint8_t *rgba, int width,
+                                           int height, bool smooth) {
+  if (gpu == NULL || rgba == NULL || width <= 0 || height <= 0) {
+    return NULL;
+  }
+  Scene3dGpuTexture *texture = SDL_calloc(1, sizeof *texture);
+  if (texture == NULL) {
+    return NULL;
+  }
+  SDL_GPUTextureCreateInfo info;
+  SDL_zero(info);
+  info.type = SDL_GPU_TEXTURETYPE_2D;
+  info.format = SCENE3D_COLOUR_FORMAT;
+  info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.width = (Uint32)width;
+  info.height = (Uint32)height;
+  info.layer_count_or_depth = 1;
+  info.num_levels = 1;
+  texture->texture = SDL_CreateGPUTexture(gpu->device, &info);
+  texture->smooth = smooth;
+  if (texture->texture == NULL ||
+      !scene3dUpload(gpu, rgba, (Uint32)width * (Uint32)height * 4, NULL,
+                     texture->texture, (Uint32)width, (Uint32)height)) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: texture %dx%d: %s", width,
+                 height, SDL_GetError());
+    scene3dGpuTextureDestroy(gpu, texture);
+    return NULL;
+  }
+  return texture;
+}
+
+void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture) {
+  if (gpu == NULL || texture == NULL) {
+    return;
+  }
+  SDL_ReleaseGPUTexture(gpu->device, texture->texture);
+  SDL_free(texture);
+}
+
+Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
+                                         int height) {
+  if (gpu == NULL || width <= 0 || height <= 0) {
+    return NULL;
+  }
+  Scene3dGpuTarget *target = SDL_calloc(1, sizeof *target);
+  if (target == NULL) {
+    return NULL;
+  }
+  target->width = width;
+  target->height = height;
+
+  SDL_GPUTextureCreateInfo info;
+  SDL_zero(info);
+  info.type = SDL_GPU_TEXTURETYPE_2D;
+  info.format = SCENE3D_COLOUR_FORMAT;
+  info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.width = (Uint32)width;
+  info.height = (Uint32)height;
+  info.layer_count_or_depth = 1;
+  info.num_levels = 1;
+  info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  target->colour = SDL_CreateGPUTexture(gpu->device, &info);
+
+  bool ok = (target->colour != NULL);
+  if (ok && gpu->sampleCount != SDL_GPU_SAMPLECOUNT_1) {
+    info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    info.sample_count = gpu->sampleCount;
+    target->msaaColour = SDL_CreateGPUTexture(gpu->device, &info);
+    ok = (target->msaaColour != NULL);
+  }
+  if (ok) {
+    info.format = gpu->depthFormat;
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    info.sample_count = gpu->sampleCount;
+    target->depth = SDL_CreateGPUTexture(gpu->device, &info);
+    ok = (target->depth != NULL);
+  }
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: target %dx%d: %s", width,
+                 height, SDL_GetError());
+    scene3dGpuTargetDestroy(gpu, target);
+    return NULL;
+  }
+  return target;
+}
+
+void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
+  if (gpu == NULL || target == NULL) {
+    return;
+  }
+  SDL_ReleaseGPUTexture(gpu->device, target->colour);
+  SDL_ReleaseGPUTexture(gpu->device, target->msaaColour);
+  SDL_ReleaseGPUTexture(gpu->device, target->depth);
+  SDL_free(target);
+}
+
+int scene3dGpuTargetWidth(const Scene3dGpuTarget *target) {
+  return target != NULL ? target->width : 0;
+}
+
+int scene3dGpuTargetHeight(const Scene3dGpuTarget *target) {
+  return target != NULL ? target->height : 0;
+}
+
+SDL_GPUTexture *scene3dGpuTargetColourTexture(const Scene3dGpuTarget *target) {
+  return target != NULL ? target->colour : NULL;
+}
+
+bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
+                                const Scene3dGpuTarget *target,
+                                uint8_t *rgbaOut) {
+  if (gpu == NULL || target == NULL || rgbaOut == NULL) {
+    return false;
+  }
+  Uint32 size = (Uint32)target->width * (Uint32)target->height * 4;
+  SDL_GPUTransferBufferCreateInfo tbInfo;
+  SDL_zero(tbInfo);
+  tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+  tbInfo.size = size;
+  SDL_GPUTransferBuffer *transfer =
+      SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+  if (transfer == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: read pixels: %s",
+                 SDL_GetError());
+    return false;
+  }
+
+  bool ok = false;
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  if (cmd != NULL) {
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTextureRegion src;
+    SDL_GPUTextureTransferInfo dst;
+    SDL_zero(src);
+    SDL_zero(dst);
+    src.texture = target->colour;
+    src.w = (Uint32)target->width;
+    src.h = (Uint32)target->height;
+    src.d = 1;
+    dst.transfer_buffer = transfer;
+    SDL_DownloadFromGPUTexture(copy, &src, &dst);
+    SDL_EndGPUCopyPass(copy);
+
+    /* The bytes are in the transfer buffer only once the GPU has run the
+     * copy, so wait for it. */
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (fence != NULL) {
+      ok = SDL_WaitForGPUFences(gpu->device, true, &fence, 1);
+      SDL_ReleaseGPUFence(gpu->device, fence);
+    }
+  }
+  if (ok) {
+    void *mapped = SDL_MapGPUTransferBuffer(gpu->device, transfer, false);
+    ok = (mapped != NULL);
+    if (ok) {
+      SDL_memcpy(rgbaOut, mapped, size);
+      SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
+    }
+  }
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: read pixels: %s",
+                 SDL_GetError());
+  }
+  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  return ok;
+}
+
+bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                          const Scene3dGpuFrame *frame) {
+  if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
+    return false;
+  }
+  gpu->cmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  if (gpu->cmd == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: command buffer: %s",
+                 SDL_GetError());
+    return false;
+  }
+
+  SDL_GPUColorTargetInfo colour;
+  SDL_zero(colour);
+  colour.clear_color.r = frame->clearColour[0];
+  colour.clear_color.g = frame->clearColour[1];
+  colour.clear_color.b = frame->clearColour[2];
+  colour.clear_color.a = frame->clearColour[3];
+  colour.load_op = SDL_GPU_LOADOP_CLEAR;
+  if (target->msaaColour != NULL) {
+    colour.texture = target->msaaColour;
+    colour.store_op = SDL_GPU_STOREOP_RESOLVE;
+    colour.resolve_texture = target->colour;
+    colour.cycle = true;
+    colour.cycle_resolve_texture = true;
+  } else {
+    colour.texture = target->colour;
+    colour.store_op = SDL_GPU_STOREOP_STORE;
+    /* Cycling gives this frame fresh storage when the 2D renderer has not
+     * finished with the last one. */
+    colour.cycle = true;
+  }
+
+  SDL_GPUDepthStencilTargetInfo depth;
+  SDL_zero(depth);
+  depth.texture = target->depth;
+  depth.clear_depth = 1.0f;
+  depth.load_op = SDL_GPU_LOADOP_CLEAR;
+  depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+  depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+  depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+  depth.cycle = true;
+
+  gpu->pass = SDL_BeginGPURenderPass(gpu->cmd, &colour, 1, &depth);
+  if (gpu->pass == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: render pass: %s",
+                 SDL_GetError());
+    SDL_CancelGPUCommandBuffer(gpu->cmd);
+    gpu->cmd = NULL;
+    return false;
+  }
+  gpu->boundPipeline = -1;
+
+  SDL_memcpy(gpu->vertexUniforms.viewProj, frame->viewProj,
+             sizeof gpu->vertexUniforms.viewProj);
+
+  Scene3dFragmentUniforms *fu = &gpu->fragmentUniforms;
+  SDL_zerop(fu);
+  float lx = frame->lightDir[0], ly = frame->lightDir[1], lz = frame->lightDir[2];
+  float len = SDL_sqrtf(lx * lx + ly * ly + lz * lz);
+  if (len > 0.0f) {
+    fu->lightDir[0] = lx / len;
+    fu->lightDir[1] = ly / len;
+    fu->lightDir[2] = lz / len;
+  }
+  for (int i = 0; i < 3; i++) {
+    fu->lightColour[i] = frame->lightColour[i];
+    fu->ambient[i] = frame->ambient[i];
+    fu->fogColour[i] = frame->fogColour[i];
+    fu->cameraPos[i] = frame->cameraPos[i];
+  }
+  fu->params[0] = frame->fogStart;
+  fu->params[1] = frame->fogEnd;
+  return true;
+}
+
+void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
+  if (gpu == NULL || gpu->pass == NULL || draw == NULL ||
+      draw->mesh == NULL || draw->mesh->indexCount == 0) {
+    return;
+  }
+  int pipeline = (int)(draw->flags & (SCENE3D_PIPELINE_COUNT - 1));
+  if (pipeline != gpu->boundPipeline) {
+    SDL_BindGPUGraphicsPipeline(gpu->pass, gpu->pipelines[pipeline]);
+    gpu->boundPipeline = pipeline;
+  }
+
+  SDL_memcpy(gpu->vertexUniforms.model, draw->model,
+             sizeof gpu->vertexUniforms.model);
+  gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
+  gpu->fragmentUniforms.params[3] = draw->haze;
+  SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
+                               sizeof gpu->vertexUniforms);
+  SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
+                                 sizeof gpu->fragmentUniforms);
+
+  SDL_GPUTextureSamplerBinding sampler;
+  SDL_zero(sampler);
+  if (draw->texture != NULL) {
+    sampler.texture = draw->texture->texture;
+    sampler.sampler =
+        draw->texture->smooth ? gpu->samplerLinear : gpu->samplerNearest;
+  } else {
+    sampler.texture = gpu->white;
+    sampler.sampler = gpu->samplerNearest;
+  }
+  SDL_BindGPUFragmentSamplers(gpu->pass, 0, &sampler, 1);
+
+  SDL_GPUBufferBinding vertexBinding;
+  SDL_GPUBufferBinding indexBinding;
+  SDL_zero(vertexBinding);
+  SDL_zero(indexBinding);
+  vertexBinding.buffer = draw->mesh->vertexBuffer;
+  indexBinding.buffer = draw->mesh->indexBuffer;
+  SDL_BindGPUVertexBuffers(gpu->pass, 0, &vertexBinding, 1);
+  SDL_BindGPUIndexBuffer(gpu->pass, &indexBinding,
+                         SDL_GPU_INDEXELEMENTSIZE_32BIT);
+  SDL_DrawGPUIndexedPrimitives(gpu->pass, draw->mesh->indexCount, 1, 0, 0, 0);
+}
+
+bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
+  if (gpu == NULL || gpu->cmd == NULL) {
+    return false;
+  }
+  SDL_EndGPURenderPass(gpu->pass);
+  gpu->pass = NULL;
+  bool ok = SDL_SubmitGPUCommandBuffer(gpu->cmd);
+  gpu->cmd = NULL;
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit: %s",
+                 SDL_GetError());
+  }
+  return ok;
+}

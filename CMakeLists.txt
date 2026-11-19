@@ -3396,6 +3396,32 @@ if(WIN32)
 endif()
 
 # ---------------------------------------------------------------------------
+# scene3d — the 3D view. scene3d_gpu.c is its drawer on the SDL3 GPU API and
+# knows nothing of the sim; the shaders it loads are committed as
+# scene3d_shaders.inc (tools/build_scene3d_shaders.py regenerates them), so
+# no shader compiler is needed here. Scene3dShot draws a built-in scene with
+# no window and writes a PNG:
+#   Scene3dShot --out shot.png --eye 4,7,13 --target 4,0,4
+#   Scene3dShot --selftest
+# ---------------------------------------------------------------------------
+set(SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_gpu.c)
+add_library(scene3d STATIC ${SCENE3D_SOURCES})
+target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d)
+target_link_libraries(scene3d PUBLIC SDL3::SDL3)
+if(TARGET WinBolo)
+    target_link_libraries(WinBolo PRIVATE scene3d)
+endif()
+add_executable(Scene3dShot
+    src/tools/scene3d_shot.c
+    src/third_party/stb/stb_image_write_impl.c)
+target_link_libraries(Scene3dShot PRIVATE scene3d ${MATH_LIB})
+add_custom_command(TARGET Scene3dShot POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/data/tile.bmp
+        $<TARGET_FILE_DIR:Scene3dShot>/data/tile.bmp)
+
+# ---------------------------------------------------------------------------
 # BrainTest (standalone brain debug viewer with overlays)
 # ---------------------------------------------------------------------------
 

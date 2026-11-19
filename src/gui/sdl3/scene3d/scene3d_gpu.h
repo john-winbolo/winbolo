@@ -1,0 +1,145 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D GPU
+ *Filename:      scene3d_gpu.h
+ *Purpose:
+ *  The 3D view's drawer. It takes the plain triangle meshes
+ *  of scene3d_types.h, uploads them and draws them into an
+ *  off-screen colour target with a depth buffer. Every SDL
+ *  GPU call the 3D view makes is in scene3d_gpu.c, so a
+ *  different backend can replace that one file.
+ *
+ *  One frame:
+ *    scene3dGpuFrameBegin(gpu, target, &frame);
+ *    scene3dGpuFrameDraw(gpu, &draw);      any number of times
+ *    scene3dGpuFrameEnd(gpu);
+ *  Mesh and texture uploads may happen at any time, between
+ *  frames or inside one.
+ *
+ *  Every call here belongs on the thread that created the
+ *  device. Failures are logged through SDL_LogError.
+ *********************************************************/
+
+#ifndef SCENE3D_GPU_H
+#define SCENE3D_GPU_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "scene3d_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct SDL_GPUDevice;
+struct SDL_GPUTexture;
+
+typedef struct Scene3dGpu        Scene3dGpu;
+typedef struct Scene3dGpuMesh    Scene3dGpuMesh;
+typedef struct Scene3dGpuTexture Scene3dGpuTexture;
+typedef struct Scene3dGpuTarget  Scene3dGpuTarget;
+
+/* What stays the same for every draw in one frame. Directions and positions
+ * are in world space; colours are 0..1. */
+typedef struct Scene3dGpuFrame {
+  float viewProj[16];   /* proj * view, column-major */
+  float cameraPos[3];   /* fog distance is measured from here */
+  float lightDir[3];    /* the direction the light travels; any length */
+  float lightColour[3]; /* added where a face looks straight at the light */
+  float ambient[3];     /* the brightness of a face turned away from it */
+  float clearColour[4]; /* what the target shows where nothing is drawn */
+  float fogColour[3];
+  float fogStart;       /* distance at which haze begins */
+  float fogEnd;         /* distance at which it is complete; at or below
+                           fogStart turns distance haze off */
+} Scene3dGpuFrame;
+
+/* Scene3dGpuDraw.flags */
+#define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */
+#define SCENE3D_DRAW_BLEND     0x2u /* alpha blend and leave depth unwritten;
+                                       draw these last, far to near */
+
+/* One mesh drawn once. */
+typedef struct Scene3dGpuDraw {
+  const Scene3dGpuMesh    *mesh;
+  const Scene3dGpuTexture *texture;     /* NULL: vertex colours alone */
+  float                    model[16];   /* column-major */
+  float                    alphaCutoff; /* a pixel with alpha below this is
+                                           not drawn; 0 keeps every pixel */
+  float                    haze;        /* 0..1 mixed toward the fog colour
+                                           on top of distance haze */
+  uint32_t                 flags;
+} Scene3dGpuDraw;
+
+/* Builds the shaders, pipelines and samplers on a device the caller owns and
+ * keeps alive until scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is
+ * lowered to what the device supports. NULL when the device takes neither
+ * shader format this module carries (SPIR-V and DXIL). */
+Scene3dGpu *scene3dGpuCreate(struct SDL_GPUDevice *device, int msaaSamples);
+void scene3dGpuDestroy(Scene3dGpu *gpu);
+
+/* The sample count in use after the device's limits were applied. */
+int scene3dGpuSamples(const Scene3dGpu *gpu);
+
+/* Uploads a mesh. The Scene3dMesh is copied and may be freed or reused
+ * straight after. An empty mesh is allowed and draws nothing. */
+Scene3dGpuMesh *scene3dGpuMeshCreate(Scene3dGpu *gpu, const Scene3dMesh *mesh);
+/* Replaces the whole contents, growing the buffers when the mesh has. */
+bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                          const Scene3dMesh *mesh);
+void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh);
+
+/* A texture from width * height * 4 bytes of R, G, B, A, top row first.
+ * smooth picks linear filtering; pixel art wants false. */
+Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
+                                           const uint8_t *rgba, int width,
+                                           int height, bool smooth);
+void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
+
+/* An off-screen colour target with its depth buffer. To change size, destroy
+ * it and create another. */
+Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
+                                         int height);
+void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target);
+int scene3dGpuTargetWidth(const Scene3dGpuTarget *target);
+int scene3dGpuTargetHeight(const Scene3dGpuTarget *target);
+/* The colour image as an SDL GPU texture, R8G8B8A8_UNORM, usable as a
+ * sampler source. sdl3DrawGpuTargetTexture wraps it for the 2D renderer. */
+struct SDL_GPUTexture *scene3dGpuTargetColourTexture(
+    const Scene3dGpuTarget *target);
+/* Copies the colour image out as width * height * 4 bytes of R, G, B, A, top
+ * row first. Waits for the GPU, so it is for screenshots and tests. */
+bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
+                                const Scene3dGpuTarget *target,
+                                uint8_t *rgbaOut);
+
+/* Starts a frame: clears the target's colour and depth. */
+bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                          const Scene3dGpuFrame *frame);
+void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw);
+/* Ends the frame and hands it to the GPU. The target's colour image holds
+ * the picture for anything submitted after this returns. */
+bool scene3dGpuFrameEnd(Scene3dGpu *gpu);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCENE3D_GPU_H */
