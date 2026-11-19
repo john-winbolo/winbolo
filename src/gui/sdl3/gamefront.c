@@ -442,6 +442,7 @@ int   gameFrontView3dQuality = 1;
 bool  gameFrontView3dHudArmour = TRUE;
 bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
+bool  gameFrontView3dHintShown = FALSE;
 
 /* Dialog states */
 openingStates dlgState = openStart;
@@ -5472,6 +5473,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dHudArrows = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Builder Marker", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Hint Shown", "No", buff, FILENAME_MAX);
+  gameFrontView3dHintShown = YESNO_TO_TRUEFALSE(buff[0]);
 
   /* The scenario panel's place inside the main window, the size the player
      has dragged it to, and how opaque its backing and its drawing are. -1
@@ -6079,6 +6082,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dHudArrows));
   prefsSetString("WINDOW", "3D View Builder Marker",
                  TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
+  prefsSetString("WINDOW", "3D View Hint Shown",
+                 TRUEFALSE_TO_STR(gameFrontView3dHintShown));
 
   intToStr(gameFrontScnPanelX, buff, sizeof(buff));
   prefsSetString("WINDOW", "Scenario Panel X", buff);

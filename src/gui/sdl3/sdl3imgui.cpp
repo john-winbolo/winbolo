@@ -2243,6 +2243,57 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     }
 }
 
+/* A note on the 3D view's keys, over the top of the scene for a quarter of a
+ * minute the first time the view comes up in a game, and never again: the
+ * prefs remember it was shown. */
+#define VIEW3D_HINT_MS 15000
+static void view3dHint(ImDrawList *dl, float rx, float ry, float rw,
+                       const float clear[4]) {
+    static Uint64 until = 0;
+    Uint64 now = SDL_GetTicks();
+    if (until == 0) {
+        if (gameFrontView3dHintShown) return;
+        gameFrontView3dHintShown = true;
+        gameFrontSaveCurrentPrefs();
+        until = now + VIEW3D_HINT_MS;
+    }
+    if (now >= until) return;
+
+    keyItems keys;
+    windowGetKeys(&keys);
+    const char *names[3];
+    const int codes[3] = { keys.kiView3d, keys.kiView3dSlideUp, keys.kiView3dSlideDown };
+    for (int i = 0; i < 3; i++) {
+        const char *name = codes[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)codes[i]) : "";
+        names[i] = (name != nullptr && name[0] != '\0') ? name : "(no key)";
+    }
+    char lines[3][96];
+    SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
+    SDL_snprintf(lines[1], sizeof(lines[1]), "%s and %s, or the wheel, raise and lower the camera",
+                 names[1], names[2]);
+    SDL_snprintf(lines[2], sizeof(lines[2]), "A left click sends the builder to that square");
+
+    float lineH = ImGui::GetTextLineHeightWithSpacing();
+    float widest = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        widest = SDL_max(widest, ImGui::CalcTextSize(lines[i]).x);
+    }
+    /* Fades out over its last second. */
+    float left = (float)(until - now) / 1000.0f;
+    int alpha = (int)(255.0f * SDL_min(left, 1.0f));
+    float cx = SDL_floorf(rx + (clear[0] + clear[2]) * 0.5f);
+    if (widest + 24.0f > rw) return;
+    float top = ry + 14.0f;
+    dl->AddRectFilled(ImVec2(cx - widest * 0.5f - 12.0f, top - 6.0f),
+                      ImVec2(cx + widest * 0.5f + 12.0f, top + lineH * 3.0f + 4.0f),
+                      IM_COL32(12, 16, 22, (alpha * 190) / 255), 5.0f);
+    for (int i = 0; i < 3; i++) {
+        ImVec2 size = ImGui::CalcTextSize(lines[i]);
+        dl->AddText(ImVec2(SDL_floorf(cx - size.x * 0.5f), top + lineH * (float)i),
+                    IM_COL32(255, 255, 255, alpha), lines[i]);
+    }
+}
+
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
@@ -2376,6 +2427,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
+    view3dHint(dl, rx, ry, rw, clear);
     if (gameFrontView3dSlide < 0.9f) {
         view3dRadar(dl, view, radarLeft, radarTop);
     }

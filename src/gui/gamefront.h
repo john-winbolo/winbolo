@@ -1197,6 +1197,8 @@ extern int   gameFrontView3dQuality;
 extern bool  gameFrontView3dHudArmour;
 extern bool  gameFrontView3dHudArrows;
 extern bool  gameFrontView3dHudBuilder;
+/* Whether the note on the 3D view's keys has been shown: it is shown once. */
+extern bool  gameFrontView3dHintShown;
 
 extern bool gameFrontUseUpnp;
 extern bool gameFrontUseNatTraversal;
