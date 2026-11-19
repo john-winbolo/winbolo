@@ -90,9 +90,9 @@ extern "C" {
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 150
-#define SCENE3D_REMEMBERED_G 160
-#define SCENE3D_REMEMBERED_B 178
+#define SCENE3D_REMEMBERED_R 172
+#define SCENE3D_REMEMBERED_G 182
+#define SCENE3D_REMEMBERED_B 200
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
@@ -155,8 +155,9 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    int chunkY, Scene3dGroundStyle style);
 
 /* Marks, in a SCENE3D_CHUNK_COUNT array, every chunk whose mesh depends on
- * square (mx, my): its own, and the neighbours when it is on a chunk edge,
- * since side faces and corner heights read the squares next door. */
+ * square (mx, my): its own, and the neighbours when it is within two squares
+ * of a chunk edge, since side faces and corner heights read the squares next
+ * door and the fade into remembered ground reaches two squares. */
 void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
                              int my);
 

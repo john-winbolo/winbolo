@@ -1655,23 +1655,37 @@ typedef struct SoftPaint {
   bool  crater;               /* the inside is a scorched dish */
 } SoftPaint;
 
-/* The tint at the place (i, j) of a square's five by five, each 0..4: on an
- * edge or a corner it is the mean of the squares that share the place. */
+/* How far from a point a square still counts towards its tint, in squares
+ * from the square's middle. The line where live ground meets remembered
+ * ground is not a line on the ground, so the one fades into the other over
+ * a couple of squares and reads as haze. */
+#define SOFT_TINT_REACH 2.0f
+
+/* The tint at the place (i, j) of a square's five by five, each 0..4: live
+ * ground's or remembered ground's, or between the two by how much of the
+ * ground close by is remembered. It depends on where the place is and not
+ * on which square asks, so squares agree along their edges. */
 static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
                      float tint[3]) {
-  int x0 = i == 0 ? mx - 1 : mx, x1 = i == SOFT_CELLS ? mx + 1 : mx;
-  int y0 = j == 0 ? my - 1 : my, y1 = j == SOFT_CELLS ? my + 1 : my;
-  int dim = 0, count = 0, x, y;
-  float part;
+  float px = (float)mx + kSoftAt[i], pz = (float)my + kSoftAt[j];
+  float dim = 0.0f, all = 0.0f, part;
+  int x, y;
 
-  for (x = x0; x <= x1; x++) {
-    for (y = y0; y <= y1; y++) {
+  for (x = mx - 2; x <= mx + 2; x++) {
+    for (y = my - 2; y <= my + 2; y++) {
+      float wx = 1.0f - fabsf(px - ((float)x + 0.5f)) / SOFT_TINT_REACH;
+      float wz = 1.0f - fabsf(pz - ((float)y + 0.5f)) / SOFT_TINT_REACH;
+      float w;
+      if (wx <= 0.0f || wz <= 0.0f) continue;
       if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
-      count++;
-      if (scene3dGroundIsRemembered(om->flags[x][y])) dim++;
+      w = wx * wz;
+      all += w;
+      if (scene3dGroundIsRemembered(om->flags[x][y])) dim += w;
     }
   }
-  part = count > 0 ? (float)dim / (float)count : 0.0f;
+  part = all > 0.0f ? dim / all : 0.0f;
+  /* Eased, so the fade has no edge of its own at either end. */
+  part = part * part * (3.0f - 2.0f * part);
   tint[0] = 1.0f + ((float)SCENE3D_REMEMBERED_R / 255.0f - 1.0f) * part;
   tint[1] = 1.0f + ((float)SCENE3D_REMEMBERED_G / 255.0f - 1.0f) * part;
   tint[2] = 1.0f + ((float)SCENE3D_REMEMBERED_B / 255.0f - 1.0f) * part;
@@ -2888,11 +2902,15 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   int cx, cy, x0, x1, y0, y1;
 
   if (!inMap(mx, my)) return;
-  /* The chunks holding the square and its eight neighbours. */
-  x0 = (mx > 0 ? mx - 1 : mx) / SCENE3D_CHUNK_SQUARES;
-  x1 = (mx < MAP_ARRAY_SIZE - 1 ? mx + 1 : mx) / SCENE3D_CHUNK_SQUARES;
-  y0 = (my > 0 ? my - 1 : my) / SCENE3D_CHUNK_SQUARES;
-  y1 = (my < MAP_ARRAY_SIZE - 1 ? my + 1 : my) / SCENE3D_CHUNK_SQUARES;
+  /* The chunks holding the squares within two of it: side faces and corner
+     heights read the squares next door, and the fade between live and
+     remembered ground reaches two squares. */
+  x0 = (mx > 1 ? mx - 2 : 0) / SCENE3D_CHUNK_SQUARES;
+  x1 = (mx < MAP_ARRAY_SIZE - 2 ? mx + 2 : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
+  y0 = (my > 1 ? my - 2 : 0) / SCENE3D_CHUNK_SQUARES;
+  y1 = (my < MAP_ARRAY_SIZE - 2 ? my + 2 : MAP_ARRAY_SIZE - 1) /
+       SCENE3D_CHUNK_SQUARES;
   for (cy = y0; cy <= y1; cy++) {
     for (cx = x0; cx <= x1; cx++) {
       dirty[SCENE3D_CHUNK_INDEX(cx, cy)] = 1;
