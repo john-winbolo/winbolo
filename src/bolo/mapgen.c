@@ -711,6 +711,7 @@ bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     char buf[64];
     size_t len;
     int hills = 0;
+    bool hasHills = false;
     bool plainNumber;
     if (!seedStr || !seedStr[0] || !cfg) return false;
     if (strlen(seedStr) >= sizeof(buf)) return false;
@@ -724,12 +725,14 @@ bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
         hills = isdigit(ch) ? ch - '0' : ch - 'A' + 10;
         if (hills < 1 || hills > MAPGEN_HILLS_MAX) return false;
         buf[len - 2] = '\0';
+        hasHills = true;
     }
     plainNumber = isdigit((unsigned char)buf[0]) != 0;
     if (!seedToConfigFlat(buf, cfg)) return false;
-    /* A plain number only sets the seed; it keeps the hills it had. A full
-     * seed names the whole map, so one with no "Y" is a flat map. */
-    if (!plainNumber) cfg->hills = hills;
+    /* A plain number only sets the seed, so with no "Y" it keeps the hills
+     * it had, and with one it takes them, as it takes a Size from a "Z". A
+     * full seed names the whole map, so one with no "Y" is a flat map. */
+    if (!plainNumber || hasHills) cfg->hills = hills;
     return true;
 }
 

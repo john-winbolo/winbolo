@@ -100,6 +100,11 @@ int run_height_seed_round_trip(void) {
         cfg.hills = 4;
         UT_ASSERT(mapGenSeedToConfig("12345", &cfg));
         UT_ASSERT(cfg.hills == 4 && cfg.seed == 12345u);
+        /* With a hills suffix it takes the hills too. */
+        UT_ASSERT_MSG(mapGenSeedToConfig("123Y5", &cfg) && cfg.hills == 5 &&
+                          cfg.seed == 123u,
+                      "'123Y5' read as hills %d, seed %u", cfg.hills,
+                      (unsigned) cfg.seed);
         cfg.hills = 0;
         mapGenConfigToSeed(&cfg, seed, sizeof(seed));
         strcat(seed, "Y0");
