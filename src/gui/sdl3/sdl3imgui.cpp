@@ -1796,10 +1796,11 @@ static void view3dSavePicture(void) {
 }
 
 /* How far ahead of the tank, in squares, the middle of the classic view's
- * window is put while the chase camera is behind the tank. The tank stays
- * three squares inside the window's trailing edge, clear of the two at which
- * the classic scroll takes over. */
-#define VIEW3D_WINDOW_LEAD 4.0f
+ * window is put while the chase camera is behind the tank. That leaves four
+ * live squares behind the tank, which is as far back as the chase camera
+ * shows the ground, and keeps the tank clear of the two squares from the
+ * window's edge at which the classic scroll takes over. */
+#define VIEW3D_WINDOW_LEAD 3.0f
 
 /* Where the classic view's window sits decides which squares are live when
  * the server's overview window is the classic one, and in the 3D view nobody
@@ -1990,20 +1991,37 @@ static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
 #define VIEW3D_ARROW_MOST   10
 #define VIEW3D_ARROW_RANGE  90.0f
 
+/* The HUD panels over the scene, each as left, top, right and bottom from
+ * the scene's corner: the build strip, the status column and the newswire.
+ * A thing drawn under one of them is not in sight, whatever the camera says. */
+enum { VIEW3D_PANEL_BUILD, VIEW3D_PANEL_STATUS, VIEW3D_PANEL_NEWSWIRE, VIEW3D_PANELS };
+static float s_view3dPanel[VIEW3D_PANELS][4];
+
+static bool view3dUnderPanel(float sx, float sy, int first, int last) {
+    for (int i = first; i <= last; i++) {
+        const float *r = s_view3dPanel[i];
+        if (r[2] > r[0] && sx >= r[0] && sx <= r[2] && sy >= r[1] && sy <= r[3]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Where this frame's arrows are, so the next can tell it is beside one. */
 static ImVec2 s_view3dArrowAt[VIEW3D_ARROW_MOST + MAX_TANKS + 1];
 static int    s_view3dArrowCount = 0;
 
 /* An arrow at the scene's edge towards a point of the map that is out of the
- * picture, with a few letters beside it. Nothing is drawn for a point in the
- * picture. */
+ * picture or under a HUD panel, with a few letters beside it. Nothing is
+ * drawn for a point that shows in the picture. */
 static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
                             float ry, float rw, float rh, const float clear[4],
                             float mapX, float mapY, ImU32 colour,
                             const char *text) {
     float sx = 0.0f, sy = 0.0f;
     if (scene3dViewProject(view, mapX, mapY, 0.4f, &sx, &sy) && sx >= 0.0f &&
-        sy >= 0.0f && sx <= rw && sy <= rh) {
+        sy >= 0.0f && sx <= rw && sy <= rh &&
+        !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
         return;
     }
     float dx = 0.0f, dy = 0.0f;
@@ -2110,7 +2128,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
         int drawn = 0;
         for (int i = 0; i < tankCount; i++) {
             const Scene3dViewTank *t = &tanks[i];
-            if (t->relation != SCENE3D_VIEW_TANK_ALLY || t->inView) continue;
+            if (t->relation != SCENE3D_VIEW_TANK_ALLY) continue;
+            if (t->inView && !view3dUnderPanel(t->x, t->y, 0, VIEW3D_PANELS - 1)) continue;
             view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, t->mapX, t->mapY,
                             IM_COL32(110, 230, 120, 240), t->name);
             drawn++;
@@ -2162,7 +2181,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     if (gameFrontView3dHudBuilder && builderOut) {
         float sx = 0.0f, sy = 0.0f;
         if (scene3dViewProject(view, builderX, builderY, 0.75f, &sx, &sy) &&
-            sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh) {
+            sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh &&
+            !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
             /* A pointer that bobs over the builder's head. */
             float bob = 3.0f * SDL_sinf((float)SDL_GetTicks() * 0.006f);
             ImVec2 tip(rx + sx, ry + sy - 4.0f + bob);
@@ -2231,6 +2251,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     const Scene3dViewLabel *labels = scene3dViewLabels(view);
     for (int i = 0; i < count; i++) {
         const Scene3dViewLabel *l = &labels[i];
+        /* The build strip and the status column are drawn over the scene and
+           these words over them: a name or a number whose owner is under one
+           would be left lying on the panel. */
+        if (view3dUnderPanel(l->x, l->y, VIEW3D_PANEL_BUILD, VIEW3D_PANEL_STATUS)) {
+            continue;
+        }
         ImU32 colour = (l->kind == SCENE3D_LABEL_TANK)
                            ? IM_COL32(255, 255, 255, 255)
                            : IM_COL32(255, 240, 150, 255);
@@ -3575,7 +3601,17 @@ static void renderOverviewInWindow(ClientSim *cs) {
                left, the status column on the right and the newswire along
                the bottom. */
             float clear[4] = { 0.0f, 0.0f, rw, rh };
+            SDL_zeroa(s_view3dPanel);
             if (haveHud) {
+                float *b = s_view3dPanel[VIEW3D_PANEL_BUILD];
+                float *c = s_view3dPanel[VIEW3D_PANEL_STATUS];
+                float *n = s_view3dPanel[VIEW3D_PANEL_NEWSWIRE];
+                b[0] = hud.buildX;    b[1] = hud.buildY;
+                b[2] = hud.buildX + hud.buildW;       b[3] = hud.buildY + hud.buildH;
+                c[0] = hud.columnX;   c[1] = hud.columnY;
+                c[2] = hud.columnX + hud.columnW;     c[3] = hud.columnY + hud.columnH;
+                n[0] = hud.newswireX; n[1] = hud.newswireY;
+                n[2] = hud.newswireX + hud.newswireW; n[3] = hud.newswireY + hud.newswireH;
                 if (hud.buildW > 0.0f) clear[0] = hud.buildX + hud.buildW;
                 if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
                 if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
