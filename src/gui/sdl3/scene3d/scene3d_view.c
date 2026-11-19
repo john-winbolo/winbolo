@@ -117,6 +117,9 @@ struct Scene3dView {
   uint8_t playerRgba[MAX_TANKS][4];
   bool    havePlayerRgba;
   bool    labelSelf;
+  /* The ground wears the classic tiles in place of the painted style. */
+  bool    groundTiles;
+  Scene3dGpuMesh *selfMesh;
 
   int hoverX, hoverY;
   /* The heights the last render used, for picking between renders. They are
@@ -180,6 +183,29 @@ static Scene3dGpuMesh *buildGunsightMesh(Scene3dGpu *gpu) {
   return out;
 }
 
+/* A ring lying on y = 0 round the origin, wider than a tank: it marks the
+ * player's own tank, whose dark hull is hard to find on a road from above. */
+static Scene3dGpuMesh *buildSelfMesh(Scene3dGpu *gpu) {
+  static const uint8_t colour[4] = {255, 236, 120, 200};
+  const int steps = 24;
+  const float inner = 0.58f, outer = 0.68f;
+  Scene3dMesh m;
+  Scene3dGpuMesh *out;
+  scene3dMeshInit(&m);
+  for (int i = 0; i < steps; i++) {
+    float a0 = 6.2831853f * (float)i / (float)steps;
+    float a1 = 6.2831853f * (float)(i + 1) / (float)steps;
+    const float p0[3] = {cosf(a0) * inner, 0.0f, sinf(a0) * inner};
+    const float p1[3] = {cosf(a0) * outer, 0.0f, sinf(a0) * outer};
+    const float p2[3] = {cosf(a1) * outer, 0.0f, sinf(a1) * outer};
+    const float p3[3] = {cosf(a1) * inner, 0.0f, sinf(a1) * inner};
+    scene3dMeshAddQuad(&m, p0, p1, p2, p3, NULL, colour);
+  }
+  out = scene3dGpuMeshCreate(gpu, &m);
+  scene3dMeshFree(&m);
+  return out;
+}
+
 /* ---- create and destroy ---- */
 
 static void viewDropTarget(Scene3dView *v) {
@@ -229,6 +255,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   scene3dCameraInit(&v->camera);
   v->hoverMesh = buildHoverMesh(v->gpu);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
+  v->selfMesh = buildSelfMesh(v->gpu);
   return v;
 }
 
@@ -248,6 +275,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     }
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
+    if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
     if (v->atlasTex != NULL) scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
     scene3dGpuDestroy(v->gpu);
   }
@@ -262,8 +290,8 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
   if (v == NULL || rgba == NULL || width <= 0 || height <= 0 || scale < 1) {
     return false;
   }
-  Scene3dGpuTexture *tex =
-      scene3dGpuTextureCreate(v->gpu, rgba, width, height, false);
+  Scene3dGpuTexture *tex = scene3dGpuTextureCreateAtlas(
+      v->gpu, rgba, width, height, 16 * scale);
   if (tex == NULL) {
     return false;
   }
@@ -455,9 +483,12 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   if (v->dirty[index]) {
     scene3dMeshClear(&v->scratch);
-    if (scene3dGroundBuildChunk(&v->scratch, om,
-                                v->haveAtlas ? &v->atlas : NULL, heights, cx,
-                                cy)) {
+    if (scene3dGroundBuildChunkStyled(&v->scratch, om,
+                                      v->haveAtlas ? &v->atlas : NULL, heights,
+                                      cx, cy,
+                                      v->groundTiles
+                                          ? SCENE3D_GROUND_STYLE_TILES
+                                          : SCENE3D_GROUND_STYLE_PAINTED)) {
       if (v->chunk[index] == NULL) {
         v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
       } else {
@@ -674,6 +705,11 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   float reach = v->zoom > 1.0f ? v->zoom : 1.0f;
   frame->fogStart = cam->distance + (13.0f + 12.0f * cam->slide) * reach;
   frame->fogEnd = cam->distance + (30.0f + 30.0f * cam->slide) * reach;
+  /* Moving water, and shadows on the ground round what the camera looks at. */
+  frame->time = (float)SDL_GetTicks() / 1000.0f;
+  frame->shadowStrength = 0.75f;
+  memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
+  frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
 }
 
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
@@ -685,7 +721,8 @@ static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
   memset(&draw, 0, sizeof draw);
   draw.mesh = mesh;
   scene3dMatModel(draw.model, x, y, z, 0.0f, 1.0f);
-  draw.flags = SCENE3D_DRAW_BLEND | SCENE3D_DRAW_TWO_SIDED;
+  draw.flags = SCENE3D_DRAW_BLEND | SCENE3D_DRAW_TWO_SIDED |
+               SCENE3D_DRAW_NO_SHADOW;
   scene3dGpuFrameDraw(v->gpu, &draw);
 }
 
@@ -755,7 +792,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     Scene3dGpuDraw draw;
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
-    draw.texture = v->atlasTex;
+    draw.texture = v->groundTiles ? v->atlasTex : NULL;
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
         float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
@@ -792,6 +829,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       draw.mesh = mesh;
       scene3dMatModel(draw.model, p->pos[0], p->pos[1], p->pos[2], p->heading,
                       1.0f);
+      if (p->kind == SCENE3D_MODEL_EXPLOSION) {
+        draw.flags = SCENE3D_DRAW_NO_SHADOW;
+      }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
 
@@ -806,6 +846,13 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
     }
     viewItemLabels(v, in);
+
+    if (self != NULL) {
+      viewDrawMarker(v, v->selfMesh, self->pos[0],
+                     scene3dGroundHeightAt(heights, self->pos[0], self->pos[2]) +
+                         VIEW_MARKER_LIFT,
+                     self->pos[2]);
+    }
 
     if (self != NULL && in->haveGunsight) {
       float x = (float)in->gunsightX + (float)in->gunsightPx / 16.0f +
@@ -887,6 +934,17 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
     static const uint8_t grey[4] = {160, 160, 160, 255};
     memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
   }
+}
+
+void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {
+  if (v != NULL && v->groundTiles != tiles) {
+    v->groundTiles = tiles;
+    viewDropChunks(v);
+  }
+}
+
+bool scene3dViewGroundTiles(const Scene3dView *v) {
+  return v != NULL && v->groundTiles;
 }
 
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on) {

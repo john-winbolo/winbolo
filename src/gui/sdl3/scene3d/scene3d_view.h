@@ -136,6 +136,12 @@ float scene3dViewZoom(const Scene3dView *v);
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
                                  int count);
 
+/* The ground's style: painted, which is how it starts, or with each square
+ * wearing its classic tile from the tile sheet. Every chunk is rebuilt on a
+ * change. */
+void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles);
+bool scene3dViewGroundTiles(const Scene3dView *v);
+
 /* Whether the player's own tank gets a name label as the others do. Off
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
