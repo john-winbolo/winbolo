@@ -23,9 +23,11 @@
  *  16x16-square chunk of the 256x256 map. Vertices are in
  *  world space, so a chunk is drawn with no model matrix.
  *
- *  Heights. Every builder takes `heights`, one byte for each
- *  square at heights[my * 256 + mx], or NULL for a flat map.
- *  One height unit is SCENE3D_HEIGHT_STEP of a square. A
+ *  Heights. Every builder takes `heights`, the sim's height
+ *  layer: one byte for each square at heights[mx * 256 + my],
+ *  the same order as OverviewMap.tile[mx][my], or NULL for a
+ *  flat map. SCENE3D_HEIGHT_AT reads one. One height unit is
+ *  SCENE3D_HEIGHT_STEP of a square, eight to a wall. A
  *  square's corner is the average of the squares round that
  *  corner that are within SCENE3D_CLIFF_STEP units of the
  *  square itself, so a gentle change is a slope and a bigger
@@ -58,8 +60,11 @@ extern "C" {
 #define SCENE3D_CHUNK_INDEX(chunkX, chunkY) \
   ((chunkY) * SCENE3D_CHUNKS_ACROSS + (chunkX))
 
-#define SCENE3D_HEIGHT_STEP      0.25f    /* world units to one height unit */
-#define SCENE3D_CLIFF_STEP       2        /* a bigger difference is a cliff */
+#define SCENE3D_HEIGHT_STEP      0.125f   /* world units to one height unit */
+#define SCENE3D_CLIFF_STEP       6        /* a bigger difference is a cliff */
+/* The height units of square (mx, my) in a height layer. */
+#define SCENE3D_HEIGHT_AT(heights, mx, my) \
+  ((heights)[(mx) * MAP_ARRAY_SIZE + (my)])
 #define SCENE3D_RIVER_LEVEL      (-0.10f) /* river and boat squares */
 #define SCENE3D_SEA_LEVEL        (-0.16f) /* deep sea squares */
 #define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's roof */

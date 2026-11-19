@@ -255,8 +255,8 @@ int run_scene3d_ground_winding(void) {
         /* A height field with slopes and cliffs for the second pass. */
         for (x = 0; x < MAP_ARRAY_SIZE; x++) {
             for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-                heights[y * MAP_ARRAY_SIZE + x] =
-                    (uint8_t)(((x * 7 + y * 13) % 5) + ((x / 4) % 2) * 6);
+                SCENE3D_HEIGHT_AT(heights, x, y) =
+                    (uint8_t)(((x * 7 + y * 13) % 5) + ((x / 4) % 2) * 14);
             }
         }
     }
@@ -417,11 +417,21 @@ int run_scene3d_ground_heights(void) {
               4.0f * SCENE3D_HEIGHT_STEP);
     UT_ASSERT(scene3dGroundHeightAt(heights, -3.0f, 50.5f) == 0.0f);
 
+    /* The layer is the sim's: square (mx, my) is at mx * 256 + my. A lone
+     * raised square far over the cliff threshold stays a level block. */
+    heights[(X0 + 5) * 256 + (Y0 + 9)] = 40;
+    UT_ASSERT(scene3dGroundHeightAt(heights, (float)X0 + 5.5f,
+                                    (float)Y0 + 9.5f) ==
+              40.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(scene3dGroundHeightAt(heights, (float)X0 + 9.5f,
+                                    (float)Y0 + 5.5f) ==
+              4.0f * SCENE3D_HEIGHT_STEP);
+
     /* A gentle slope, one unit a square going east: corners are shared, so
      * the surface has no gaps and needs no upright faces. */
     for (x = 0; x < MAP_ARRAY_SIZE; x++) {
         for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-            heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)(x / 2 + (x % 2));
+            SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)(x / 2 + (x % 2));
         }
     }
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
@@ -444,22 +454,22 @@ int run_scene3d_ground_heights(void) {
         UT_ASSERT(fabsf(mid - (c[0] + c[1] + c[2] + c[3]) * 0.25f) < 1e-5f);
     }
 
-    /* A step of four units down the middle of the chunk is over the cliff
+    /* A step of ten units down the middle of the chunk is over the cliff
      * threshold: each side stays level and the high side grows one face a
      * square along the step. */
     for (x = 0; x < MAP_ARRAY_SIZE; x++) {
         for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-            heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)(x < X0 + 8 ? 2 : 6);
+            SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)(x < X0 + 8 ? 2 : 12);
         }
     }
-    UT_ASSERT(SCENE3D_CLIFF_STEP < 4);
+    UT_ASSERT(SCENE3D_CLIFF_STEP < 10);
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
     UT_ASSERT(m.vertCount == 256 * 4 + 16 * 4);
     UT_ASSERT(uprightTriangles(&m) == 32);
     scene3dGroundCornerHeights(heights, X0 + 7, Y0 + 3, c);
     scene3dGroundCornerHeights(heights, X0 + 8, Y0 + 3, d);
     UT_ASSERT(c[3] == 2.0f * SCENE3D_HEIGHT_STEP);
-    UT_ASSERT(d[0] == 6.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(d[0] == 12.0f * SCENE3D_HEIGHT_STEP);
     /* The cliff's faces look west, towards the low ground. */
     for (i = 0; i < m.vertCount; i++) {
         if (fabsf(m.verts[i].normal[1]) < 0.5f) {
@@ -474,7 +484,7 @@ int run_scene3d_ground_heights(void) {
     {
         float lo[3], hi[3];
         UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
-        UT_ASSERT(hi[1] == 6.0f * SCENE3D_HEIGHT_STEP + SCENE3D_WALL_HEIGHT);
+        UT_ASSERT(hi[1] == 12.0f * SCENE3D_HEIGHT_STEP + SCENE3D_WALL_HEIGHT);
     }
 
     scene3dMeshFree(&m);

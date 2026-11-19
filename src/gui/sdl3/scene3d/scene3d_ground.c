@@ -163,7 +163,7 @@ static float levelOfKind(Scene3dGroundKind kind) {
  * of its north west corner. heights is never NULL here. */
 static float cornerHeight(const uint8_t *heights, int mx, int my, int cx,
                           int cy) {
-  int self = heights[my * MAP_ARRAY_SIZE + mx];
+  int self = SCENE3D_HEIGHT_AT(heights, mx, my);
   int sum = 0, count = 0;
   int dx, dy;
 
@@ -172,7 +172,7 @@ static float cornerHeight(const uint8_t *heights, int mx, int my, int cx,
       int x = mx + cx + dx, y = my + cy + dy;
       int value, diff;
       if (!inMap(x, y)) continue;
-      value = heights[y * MAP_ARRAY_SIZE + x];
+      value = SCENE3D_HEIGHT_AT(heights, x, y);
       diff = value - self;
       if (diff < 0) diff = -diff;
       if (diff > SCENE3D_CLIFF_STEP) continue;
@@ -230,7 +230,7 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
   if (sq->kind == SCENE3D_GROUND_UNSEEN) return;
   level = levelOfKind(sq->kind);
   if (heights != NULL) {
-    sq->height = heights[my * MAP_ARRAY_SIZE + mx];
+    sq->height = SCENE3D_HEIGHT_AT(heights, mx, my);
     scene3dGroundCornerHeights(heights, mx, my, sq->corner);
   }
   if (level != 0.0f) {

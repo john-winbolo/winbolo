@@ -223,10 +223,10 @@ static void sampleHeights(uint8_t *heights) {
   int x, y;
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-      float wave = 3.0f + 2.5f * sinf((float)x * 0.35f) * cosf((float)y * 0.3f);
+      float wave = 6.0f + 5.0f * sinf((float)x * 0.35f) * cosf((float)y * 0.3f);
       int h = (int)(wave + 0.5f);
-      if (x >= 30 && x <= 38 && y >= 30 && y <= 38) h = 12;
-      heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)h;
+      if (x >= 30 && x <= 38 && y >= 30 && y <= 38) h = 24;
+      SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)h;
     }
   }
 }
