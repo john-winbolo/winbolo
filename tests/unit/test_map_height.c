@@ -18,6 +18,10 @@
  *   map_height_local_join          - a client joining in process holds the
  *     server's heights, and the overview snapshot hands them on.
  *   map_height_udp_join            - the same over UDP.
+ *   map_height_mapgen              - the generator's hills: off unless asked
+ *     for, the same for a seed, water flat, roads and items on gentle ground.
+ *   map_height_fixture             - the committed map with hills reads with
+ *     them.
  */
 
 #include <stddef.h>
@@ -39,6 +43,7 @@
 #include "client_sim.h"
 #include "client_net.h"
 #include "game_sim.h"
+#include "mapgen.h"
 #include "scenario_package.h"
 #include "loopback_harness.h"
 #include "test_harness.h"
@@ -537,5 +542,139 @@ int run_map_height_udp_join(void) {
         return 1;
     }
     loopbackHarnessStop(&h);
+    return 0;
+}
+
+/* ── The generator's hills ───────────────────────────────────────────── */
+
+static void mhGenerate(MhWorld *w, int hills) {
+    MapGenConfig cfg = mapGenDefaultConfig(MAPGEN_NATURAL);
+
+    cfg.seed = 12345;
+    cfg.hills = hills;
+    mhCreate(w);
+    mapGenRun(w->mp, w->bs, w->pb, w->ss, &cfg);
+}
+
+/* Whether (x, y) stands no more than `step` above its lowest neighbour. */
+static bool mhGentle(MhWorld *w, int x, int y, int step) {
+    int dx, dy;
+    int lowest = 255;
+
+    for (dx = -1; dx <= 1; dx++) {
+        for (dy = -1; dy <= 1; dy++) {
+            int h = mapGetHeight(&w->mp, (BYTE) (x + dx), (BYTE) (y + dy));
+            if (h < lowest) {
+                lowest = h;
+            }
+        }
+    }
+    return mapGetHeight(&w->mp, (BYTE) x, (BYTE) y) <= lowest + step;
+}
+
+int run_map_height_mapgen(void) {
+    MhWorld flat, a, b;
+    int     x, y, i;
+    int     land = 0;
+    int     raised = 0;
+    int     tallest = 0;
+
+    /* No hills asked for: a flat map, as every generated map was. */
+    mhGenerate(&flat, 0);
+    UT_ASSERT_MSG(mapHasHeights(&flat.mp) == FALSE,
+                  "a config with hills 0 generated heights");
+
+    /* Hills leave the terrain and the items exactly where they were, and
+       the same seed gives the same heights twice. */
+    mhGenerate(&a, 5);
+    mhGenerate(&b, 5);
+    UT_ASSERT(mapHasHeights(&a.mp) == TRUE);
+    UT_ASSERT_MSG(memcmp(a.mp->mapItem, flat.mp->mapItem,
+                         sizeof(a.mp->mapItem)) == 0,
+                  "asking for hills changed the terrain");
+    UT_ASSERT(a.pb->numPills == flat.pb->numPills &&
+              a.bs->numBases == flat.bs->numBases &&
+              a.ss->numStarts == flat.ss->numStarts);
+    UT_ASSERT_MSG(memcmp(a.mp->height, b.mp->height,
+                         sizeof(a.mp->height)) == 0,
+                  "one seed gave two different sets of heights");
+
+    for (x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+        for (y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+            BYTE t = a.mp->mapItem[x][y];
+            int  h = mapGetHeight(&a.mp, (BYTE) x, (BYTE) y);
+
+            if (t == DEEP_SEA || t == RIVER || t == BOAT) {
+                UT_ASSERT_MSG(h == 0, "water at (%d,%d) is at height %d", x,
+                              y, h);
+                continue;
+            }
+            land++;
+            if (h > 0) {
+                raised++;
+            }
+            if (h > tallest) {
+                tallest = h;
+            }
+            if (t == ROAD || t == BUILDING || t == HALFBUILDING) {
+                UT_ASSERT_MSG(mhGentle(&a, x, y, 1),
+                              "the road or building at (%d,%d) stands more "
+                              "than 1 above the ground beside it", x, y);
+            }
+        }
+    }
+    UT_ASSERT_MSG(land > 0 && raised * 2 > land,
+                  "only %d of %d land squares were raised", raised, land);
+    UT_ASSERT_MSG(tallest >= 3 * MAP_HEIGHT_PER_WALL,
+                  "the tallest hill is %d, under three walls", tallest);
+
+    for (i = 0; i < a.bs->numBases; i++) {
+        UT_ASSERT_MSG(mhGentle(&a, a.bs->item[i].x, a.bs->item[i].y, 1),
+                      "base %d is on steep ground", i);
+    }
+    for (i = 0; i < a.pb->numPills; i++) {
+        UT_ASSERT_MSG(mhGentle(&a, a.pb->item[i].x, a.pb->item[i].y, 1),
+                      "pillbox %d is on steep ground", i);
+    }
+    for (i = 0; i < a.ss->numStarts; i++) {
+        UT_ASSERT_MSG(mhGentle(&a, a.ss->item[i].x, a.ss->item[i].y, 1),
+                      "start %d is on steep ground", i);
+    }
+
+    mhDestroy(&b);
+    mhDestroy(&a);
+    mhDestroy(&flat);
+    return 0;
+}
+
+/* The committed map with hills reads with them, and its water is flat. */
+int run_map_height_fixture(void) {
+    MhWorld w;
+    char    path[1024];
+    int     x, y;
+    int     tallest = 0;
+
+    snprintf(path, sizeof(path), "%s/hills_small.map", WB_MAP_FIXTURE_DIR);
+    mhCreate(&w);
+    UT_ASSERT_MSG(mapRead(path, &w.mp, &w.pb, &w.bs, &w.ss) == TRUE,
+                  "mapRead failed on %s", path);
+    UT_ASSERT_MSG(mapHasHeights(&w.mp) == TRUE, "%s read flat", path);
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            BYTE t = w.mp->mapItem[x][y];
+            int  h = mapGetHeight(&w.mp, (BYTE) x, (BYTE) y);
+
+            if (t == DEEP_SEA || t == RIVER || t == BOAT) {
+                UT_ASSERT_MSG(h == 0, "water at (%d,%d) is at height %d", x,
+                              y, h);
+            }
+            if (h > tallest) {
+                tallest = h;
+            }
+        }
+    }
+    UT_ASSERT_MSG(tallest >= MAP_HEIGHT_PER_WALL,
+                  "the fixture's tallest hill is %d, under one wall", tallest);
+    mhDestroy(&w);
     return 0;
 }

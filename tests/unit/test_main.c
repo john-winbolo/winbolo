@@ -1588,6 +1588,8 @@ static const UnitTestEntry s_tests[] = {
     { "map_height_blob_round_trip", run_map_height_blob_round_trip },
     { "map_height_local_join", run_map_height_local_join },
     { "map_height_udp_join", run_map_height_udp_join },
+    { "map_height_mapgen", run_map_height_mapgen },
+    { "map_height_fixture", run_map_height_fixture },
     { "teleport_erases_tank_rewind_record",      run_teleport_erases_tank_rewind_record      },
     { "teleport_shell_hits_new_place",           run_teleport_shell_hits_new_place           },
     { "teleport_rewind_refills",                 run_teleport_rewind_refills                 },

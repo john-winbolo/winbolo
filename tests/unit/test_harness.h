@@ -3140,6 +3140,8 @@ int run_map_height_absent_reads_flat(void);
 int run_map_height_blob_round_trip(void);
 int run_map_height_local_join(void);
 int run_map_height_udp_join(void);
+int run_map_height_mapgen(void);
+int run_map_height_fixture(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

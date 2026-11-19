@@ -6690,6 +6690,8 @@ set(_unit_test_names
     map_height_blob_round_trip
     map_height_local_join
     map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
