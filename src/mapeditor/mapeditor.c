@@ -206,6 +206,8 @@ typedef struct {
     BYTE   flattenHeight;
     /* The map is drawn through the 3D view in place of the canvas. */
     bool showView3d;
+    /* The canvas paints each square by its height alone, with no terrain. */
+    bool showHeightsOnly;
     bool view3dLeft, view3dRight; /* buttons that went down over it */
     bool view3dMoved;             /* the left button has dragged since */
 
@@ -2854,6 +2856,48 @@ static void meRenderHeights(MapEditorState *ed, int screenW, int screenH) {
                     (float)scaledTile, (float)scaledTile);
 }
 
+/* Paint the squares by ground height alone, in place of the tiles: black at
+ * 0 up to white at the map's highest square, and sea, river and boat squares
+ * in blue so that the coast can still be found. */
+static void meRenderHeightsOnly(MapEditorState *ed, int screenW, int screenH) {
+    int zf = ed->zoomFactor;
+    int tileSize = TILE_SIZE_X;
+    int scaledTile = tileSize * zf;
+
+    int centerPX = ((int)ed->viewCenterX * tileSize) >> 8;
+    int centerPY = ((int)ed->viewCenterY * tileSize) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+
+    int left = camPX / tileSize - 1;
+    int top = camPY / tileSize - 1;
+    int right = left + screenW / scaledTile + 3;
+    int bottom = top + screenH / scaledTile + 3;
+
+    BYTE highest = 0;
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+            if (ed->mp->height[x][y] > highest) highest = ed->mp->height[x][y];
+        }
+    }
+
+    for (int x = left; x <= right; x++) {
+        for (int y = top; y <= bottom; y++) {
+            if (!meIsInMap(x, y)) continue;
+            SDL_FRect dst = { (float)((x * tileSize - camPX) * zf),
+                              (float)((y * tileSize - camPY) * zf),
+                              (float)scaledTile, (float)scaledTile };
+            if (meIsFlatWater(ed->mp->mapItem[x][y])) {
+                SDL_SetRenderDrawColor(ed->renderer, 0, 40, 90, 255);
+            } else {
+                BYTE grey = meHeightGrey(ed->mp->height[x][y], highest);
+                SDL_SetRenderDrawColor(ed->renderer, grey, grey, grey, 255);
+            }
+            SDL_RenderFillRect(ed->renderer, &dst);
+        }
+    }
+}
+
 /* Render grid lines between tiles. */
 static void meRenderGrid(MapEditorState *ed, int screenW, int screenH) {
     int zf = ed->zoomFactor;
@@ -4603,6 +4647,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     }
                     break;
                 case SDLK_N: ed->mineMode = !ed->mineMode; break;
+                case SDLK_H: ed->showHeightsOnly = !ed->showHeightsOnly; break;
 #ifdef MAPEDITOR_VIEW3D
                 case SDLK_F3: meToggleView3d(ed); break;
 #endif
@@ -5289,8 +5334,12 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
            dark grid between tiles. */
         SDL_SetTextureScaleMode(ed->tilesTex, SDL_SCALEMODE_NEAREST);
 
-        meRenderTiles(ed, renderW, renderH);
-        meRenderHeights(ed, renderW, renderH);
+        if (ed->showHeightsOnly) {
+            meRenderHeightsOnly(ed, renderW, renderH);
+        } else {
+            meRenderTiles(ed, renderW, renderH);
+            meRenderHeights(ed, renderW, renderH);
+        }
         if (ed->showGrid) meRenderGrid(ed, renderW, renderH);
         meRenderStarts(ed, renderW, renderH);
         meRenderPillRanges(ed, renderW, renderH);
@@ -5367,6 +5416,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         mapEditorImguiSetView3d(ed->showView3d,
                                 meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
 #endif
+
+        mapEditorImguiSetHeightsOnly(ed->showHeightsOnly);
 
         /* ImGui overlay */
         mapEditorImguiNewFrame();
@@ -5502,6 +5553,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #ifdef MAPEDITOR_VIEW3D
         if (menuAction.toggleView3d) meToggleView3d(ed);
 #endif
+        if (menuAction.toggleHeightsOnly) {
+            ed->showHeightsOnly = !ed->showHeightsOnly;
+        }
         if (menuAction.toggleGrid) {
             ed->showGrid = !ed->showGrid;
         }

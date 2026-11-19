@@ -46,4 +46,13 @@ static inline BYTE meHeightStepped(BYTE height, int delta) {
     return (BYTE)h;
 }
 
+/* The grey, 0..255, that the height-only view paints a square of this
+ * height on a map whose highest square is highest: black at 0, white at
+ * the top, and never less than a step of 8 units for the whole range so
+ * that a nearly flat map is not stretched to full contrast. */
+static inline BYTE meHeightGrey(BYTE height, BYTE highest) {
+    int top = highest < 8 ? 8 : (int)highest;
+    return (BYTE)(((int)height * 255) / top);
+}
+
 #endif /* MAPEDITOR_HEIGHT_H */

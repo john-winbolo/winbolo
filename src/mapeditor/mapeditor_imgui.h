@@ -73,6 +73,7 @@ typedef struct {
     bool toggleMines;
     bool togglePillRanges;
     bool toggleView3d;  /* Options > 3D Preview */
+    bool toggleHeightsOnly; /* Options > Show Heights Only */
     bool wantCut;
     bool wantCopy;
     bool wantPaste;
@@ -116,6 +117,9 @@ typedef struct {
 /* The ground height the status bar shows beside the square under the
  * pointer, or -1 for none. */
 void mapEditorImguiSetHoverHeight(int height);
+
+/* Whether the Options menu's Show Heights Only item is ticked. */
+void mapEditorImguiSetHeightsOnly(bool shown);
 
 /* What the Options menu's 3D Preview item shows: whether the preview is on,
  * and why it cannot be when it cannot (NULL when it can). The item is left

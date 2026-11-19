@@ -22,7 +22,8 @@
  *   mapedit_height_brushes  - the Raise and Lower step stops at 0 and at
  *     the most a square can hold; the Smooth brush gives the rounded mean
  *     of a square and the squares around it, counts only squares on the
- *     map at an edge, and leaves flat ground flat.
+ *     map at an edge, and leaves flat ground flat; the height-only view's
+ *     grey runs from black at 0 to white at the map's highest square.
  *   mapedit_height_regenerate - generating over a rectangle with no hills
  *     leaves that rectangle flat and the ground outside it as it was, and
  *     undo of the recorded region puts the old heights back.
@@ -302,6 +303,15 @@ int run_mapedit_height_brushes(void) {
     UT_ASSERT(meHeightStepped(0, 1) == 1);
     UT_ASSERT(meHeightStepped(MAP_HEIGHT_MAX, 1) == MAP_HEIGHT_MAX);
     UT_ASSERT(meHeightStepped(MAP_HEIGHT_MAX, -1) == MAP_HEIGHT_MAX - 1);
+
+    /* The height-only view's grey: black at 0, white at the map's highest
+     * square, and a map lower than 8 units is not stretched to white. */
+    UT_ASSERT(meHeightGrey(0, 40) == 0);
+    UT_ASSERT(meHeightGrey(40, 40) == 255);
+    UT_ASSERT(meHeightGrey(20, 40) == 127);
+    UT_ASSERT(meHeightGrey(255, 255) == 255);
+    UT_ASSERT(meHeightGrey(0, 0) == 0);
+    UT_ASSERT(meHeightGrey(2, 2) == 63);
 
     /* Flat ground, low or high, stays as it is. */
     UT_ASSERT(meHeightSmoothed(gMap.height, 100, 100) == 0);
