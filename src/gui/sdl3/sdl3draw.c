@@ -2156,6 +2156,11 @@ static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
    picture the bare colour of the sky. The full screen map goes to black
    there, and so does this: over the same 700 ms, held until the tank is
    back. */
+/* The smallest scale the 3D view takes the status panels at, where the
+   full screen map stops at three quarters. Half is the least at which the
+   digits and the bars' levels can still be told apart. */
+#define SCENE3D_HUD_MIN_SCALE 0.5f
+
 static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
   static Uint64 since = 0;
   Uint64 now = SDL_GetTicks();
@@ -3210,6 +3215,15 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
   /* The tablet layout has its own controls, status grids and newswire round
      the game view, so the map there carries no HUD of its own. */
   bool haveHud = !inTablet && overviewHudLayout(w, h, voiceWanted, &hud);
+#if defined(WINBOLO_SCENE3D)
+  /* The full screen map goes without its panels in a window too small for
+     them at a scale that reads well, since the classic view is a key away.
+     The 3D view is played in, so it takes them smaller over not at all. */
+  if (!haveHud && !inTablet && gScene3dOn) {
+    haveHud = overviewHudLayoutMinScale(w, h, voiceWanted,
+                                        SCENE3D_HUD_MIN_SCALE, &hud);
+  }
+#endif
   if (haveHud) {
     overviewViewSetHudInsets(gOverviewView,
                              hud.buildX + hud.buildW,

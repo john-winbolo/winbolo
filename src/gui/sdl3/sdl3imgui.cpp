@@ -2343,19 +2343,19 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
 
 /* A note on the 3D view's keys, over the top of the scene for a quarter of a
  * minute the first time the view comes up in a game, and never again: the
- * prefs remember it was shown. */
+ * prefs remember it was shown. Where the scene clear of the panels is too
+ * narrow or too short for the full sentences without their covering much of
+ * it, the note is three short lines and stays for less time. */
 #define VIEW3D_HINT_MS 15000
-static void view3dHint(ImDrawList *dl, float rx, float ry, float rw,
+#define VIEW3D_HINT_SHORT_MS 7000
+#define VIEW3D_HINT_SHORT_BELOW_H 420.0f
+static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
                        const float clear[4]) {
     static Uint64 until = 0;
+    static bool shortNote = false;
     Uint64 now = SDL_GetTicks();
-    if (until == 0) {
-        if (gameFrontView3dHintShown) return;
-        gameFrontView3dHintShown = true;
-        gameFrontSaveCurrentPrefs();
-        until = now + VIEW3D_HINT_MS;
-    }
-    if (now >= until) return;
+    if (until != 0 && now >= until) return;
+    if (until == 0 && gameFrontView3dHintShown) return;
 
     keyItems keys;
     windowGetKeys(&keys);
@@ -2366,16 +2366,39 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw,
         names[i] = (name != nullptr && name[0] != '\0') ? name : "(no key)";
     }
     char lines[3][96];
-    SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
-    SDL_snprintf(lines[1], sizeof(lines[1]), "%s and %s, or the wheel, raise and lower the camera",
-                 names[1], names[2]);
-    SDL_snprintf(lines[2], sizeof(lines[2]), "A left click sends the builder to that square");
+    float clearW = clear[2] - clear[0];
+    float widest = 0.0f;
+    for (int pass = 0; pass < 2; pass++) {
+        bool brief = pass == 1;
+        if (brief && !shortNote) break;
+        if (brief) {
+            SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s leaves it", names[0]);
+            SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: camera", names[1], names[2]);
+            SDL_snprintf(lines[2], sizeof(lines[2]), "Left click: send builder");
+        } else {
+            SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
+            SDL_snprintf(lines[1], sizeof(lines[1]), "%s and %s, or the wheel, raise and lower the camera",
+                         names[1], names[2]);
+            SDL_snprintf(lines[2], sizeof(lines[2]), "A left click sends the builder to that square");
+        }
+        widest = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            widest = SDL_max(widest, ImGui::CalcTextSize(lines[i]).x);
+        }
+        /* Which note it is is settled once, when it first comes up, so it
+           does not change under the reader as the window is resized. */
+        if (until == 0 && !brief) {
+            shortNote = widest + 24.0f > clearW * 0.75f ||
+                        rh < VIEW3D_HINT_SHORT_BELOW_H;
+        }
+    }
+    if (until == 0) {
+        gameFrontView3dHintShown = true;
+        gameFrontSaveCurrentPrefs();
+        until = now + (shortNote ? VIEW3D_HINT_SHORT_MS : VIEW3D_HINT_MS);
+    }
 
     float lineH = ImGui::GetTextLineHeightWithSpacing();
-    float widest = 0.0f;
-    for (int i = 0; i < 3; i++) {
-        widest = SDL_max(widest, ImGui::CalcTextSize(lines[i]).x);
-    }
     /* Fades out over its last second. */
     float left = (float)(until - now) / 1000.0f;
     int alpha = (int)(255.0f * SDL_min(left, 1.0f));
@@ -2535,7 +2558,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         view3dText(dl, rx + l->x, ry + l->y, colour, l->text);
     }
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
-    view3dHint(dl, rx, ry, rw, clear);
+    view3dHint(dl, rx, ry, rw, rh, clear);
     if (gameFrontView3dSlide < 0.9f) {
         view3dRadar(dl, view, radarLeft, radarTop);
     }
@@ -3879,7 +3902,21 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
                 if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
             }
-            view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, rx + 10.0f,
+            /* In a short window the strip leaves no room under it above the
+               newswire, and the radar stands beside it, their bottoms level.
+               The newswire is taken where the layout has it and not where
+               its slide has it, so the radar does not move as it comes and
+               goes. */
+            float radarLeft = rx + 10.0f;
+            if (haveHud) {
+                float newsTop = rh - hud.newswireH;
+                if (radarTop + 2.0f * VIEW3D_RADAR_HALF > ry + newsTop - 4.0f) {
+                    radarLeft = rx + hud.buildX + hud.buildW + 10.0f;
+                    radarTop  = ry + hud.buildY + hud.buildH -
+                                2.0f * VIEW3D_RADAR_HALF;
+                }
+            }
+            view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, radarLeft,
                         radarTop, clear);
             ImGui::End();
             return;

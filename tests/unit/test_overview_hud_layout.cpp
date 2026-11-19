@@ -446,6 +446,37 @@ static int hud_layout_rejects_tiny_window(void) {
                   "a NULL out pointer should be refused");
     UT_ASSERT_MSG(!overviewHudLayout(0, 0, false, &lay),
                   "a degenerate view size should be refused");
+
+    /* The smallest desktop window, less its menu bar: refused at the usual
+       smallest scale, laid out inside the view for a caller that takes the
+       panels down to half size, and refused again below what that caller
+       takes. */
+    UT_ASSERT_MSG(!overviewHudLayout(515, 325, false, &lay),
+                  "515x325 should be below the usual smallest scale");
+    UT_ASSERT_MSG(lay.scale == -1.0f, "a rejected layout wrote its scale");
+    UT_ASSERT_MSG(overviewHudLayoutMinScale(515, 325, false, 0.5f, &lay),
+                  "515x325 should lay out for a caller that takes half size");
+    UT_ASSERT_MSG(lay.scale >= 0.5f && lay.scale < 0.75f,
+                  "scale %.4f is outside 0.5 to 0.75", (double)lay.scale);
+    UT_ASSERT_MSG(lay.columnY >= 0.0f &&
+                      lay.columnX + lay.columnW <= 515.0f &&
+                      lay.columnY + lay.columnH <= 325.0f &&
+                      lay.newswireY + lay.newswireH <= 325.0f,
+                  "the half-size layout runs off a 515x325 view");
+    UT_ASSERT_MSG(!overviewHudLayoutMinScale(320, 200, false, 0.5f, &lay),
+                  "320x200 is too small even at half size");
+
+    /* With the usual smallest scale passed in, it is overviewHudLayout. */
+    {
+        OverviewHudLayout plain, same;
+        UT_ASSERT(overviewHudLayout(1920, 1058, true, &plain));
+        UT_ASSERT(overviewHudLayoutMinScale(1920, 1058, true, 0.75f, &same));
+        UT_ASSERT_MSG(plain.scale == same.scale &&
+                          plain.columnX == same.columnX &&
+                          plain.columnY == same.columnY &&
+                          plain.newswireW == same.newswireW,
+                      "the two entry points disagree at the usual scale");
+    }
     return 0;
 }
 
