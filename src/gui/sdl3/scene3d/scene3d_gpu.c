@@ -22,6 +22,34 @@
  *  The 3D view's drawer on the SDL3 GPU API. See
  *  scene3d_gpu.h for the calls and scene3d_types.h for the
  *  world space, matrix and winding rules they follow.
+ *
+ *  A mesh's triangles are sorted when it is uploaded
+ *  (scene3dGpuMeshUpdate): the small things on the ground
+ *  and whole trees' leaves into a grid of cells, each drawn
+ *  only near the eye; then level ground and the middle of a
+ *  forest, which cast no shadow; then everything else
+ *  solid; then the crowns that stand in for trees; then
+ *  what is see-through.
+ *
+ *  A frame (scene3dGpuFrameBegin, FrameDraw, FrameEnd) is
+ *  two passes recorded side by side: the picture, and the
+ *  shadow map as the sun sees it, in a command buffer of
+ *  its own with the same shaders. A draw is left out when
+ *  it is outside both. Solid triangles are drawn as they
+ *  come. See-through ones are kept, and at the frame's end
+ *  drawn furthest first after the sky and the marks on the
+ *  ground, smoke and the like gathered into one buffer and
+ *  turned to face the eye. A frame that is finished then
+ *  goes through the screen passes: the glow round bright
+ *  things, the darkened creases, and the last pass that
+ *  folds the brightness back and blurs the far edges.
+ *
+ *  What a frame draws at each quality is decided in
+ *  scene3dGpuFrameBegin. The vertex shader moves tracks,
+ *  guns, flags and leaves, lowers trees round tanks and
+ *  shrinks a far tree into its crown; its uniform block and
+ *  the fragment shader's are the two structs below, byte
+ *  for byte.
  *********************************************************/
 
 #include "scene3d_gpu.h"

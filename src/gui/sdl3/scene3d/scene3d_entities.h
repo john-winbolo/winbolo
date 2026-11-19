@@ -60,48 +60,97 @@
  *  what moves is worked out from the lists changing between
  *  one build and the next, with a memory this module keeps
  *  (a Scene3dEntityState: one for the process unless a view
- *  makes its own, see the end of this file).
- *  Each thing worked out is held to what nothing else could
- *  have caused, and where that cannot be had it is left out:
- *    Tracks   run by how far a listed tank moved and turned.
- *    Marks    are laid only between two places a tank was
- *             listed at in builds one after the other, a
- *             short step apart.
- *    Flash    a shell that was in no list the build before
- *             appears just ahead of a tank, going its way.
- *             A shell passing from behind was never new.
- *    Wreck    the player's own tank being listed with the
- *             frame that draws nothing (TANK_TRANSPARENT)
- *             after being listed whole is its death: that is
- *             told, not worked out. Its leaving the lists is
- *             not, since a living tank on ground that is not
- *             shown live is in no list (see
- *             scene3dEntitiesNoteSelfAlive): it leaves a
- *             wreck when the caller says it is dead, or, with
- *             nothing said, when an explosion goes off on its
- *             place. Any other tank leaves a wreck only if it
- *             leaves the lists from open ground in plain
- *             sight (its square and the eight round it live,
- *             in sight, not hidden and not forest, then and
- *             now) within FX_WRECK_WAIT of an explosion
- *             that was seen from its start and lies on the
- *             tank itself. A tank that drives out of sight
- *             or into trees leaves nothing, and so does one
- *             that dies where that could have happened.
- *    Trees    a forest square that has been live and in
- *    Walls    sight for a moment and still is turns to open
- *             ground, or a wall so seen to rubble. A square
- *             that has just come into sight is not watched
- *             yet: the server puts it right a moment later.
- *    Builder  faces the way it last moved, strides by
- *             distance, and is drawn at work for a moment
- *             after it stops walking.
- *    Shake    an explosion seen from its start, near the
- *             player's own listed tank.
- *  A build after a pause (scene3dEntitiesNoteGap) and the
- *  first build compare nothing. Tanks leave
- *  track marks on grass, swamp and rubble, and explosions
- *  a faint stain of soot, both kept as one mesh
+ *  makes its own, see the end of this file). Each thing is
+ *  held to what nothing else could have caused, and where
+ *  that cannot be had it is left out. A build after a pause
+ *  (scene3dEntitiesNoteGap) and the first build compare
+ *  nothing, so whatever happened across a pause is missed.
+ *  For each: the change that makes it, then what is missed.
+ *
+ *    Tracks, dust, wake, exhaust
+ *             A tank listed in two builds running: how far
+ *             it moved and turned. Missed: nothing known.
+ *    Track marks
+ *             A tank listed in two builds running, under
+ *             half a square apart, on ground that takes a
+ *             mark. Missed: the ground crossed between two
+ *             builds further apart than that.
+ *    Flash and recoil
+ *             A shell in no list the build before, within
+ *             1.3 squares ahead of a listed tank and going
+ *             its way. Missed: a shot whose shell is first
+ *             listed further out (a slow frame), and one by
+ *             a tank that is not listed. A shell passing a
+ *             tank from behind was never new and makes
+ *             none.
+ *    Own wreck
+ *             The player's own tank listed with the frame
+ *             that draws nothing (TANK_TRANSPARENT) after
+ *             being listed whole; or its leaving the lists
+ *             when the caller says it is dead
+ *             (scene3dEntitiesNoteSelfAlive); or, with
+ *             nothing said, its leaving the lists within
+ *             0.6 s of an explosion seen from its start on
+ *             its place. Leaving the lists alone is not
+ *             enough: a living tank on ground that is not
+ *             shown live is in no list. Missed: a death
+ *             while the tank is not listed (the player is
+ *             watching a pillbox, a base or an ally), and,
+ *             with nothing said, one with no explosion on
+ *             it, such as sinking in deep sea.
+ *    Other wreck
+ *             A tank leaves the lists from open ground in
+ *             plain sight (its square and the eight round
+ *             it live, in sight, not hidden and not forest,
+ *             then and now) within 0.6 s of an explosion
+ *             seen from its start within 0.55 of it each
+ *             way. Missed: a death beside or in forest, at
+ *             the edge of what is shown, with no explosion
+ *             on the tank, or with one first listed part
+ *             burnt. A tank that drives out of sight leaves
+ *             nothing, which is the point.
+ *    On the water
+ *             Either wreck, where the tank was on a boat or
+ *             its square is water: a hull that goes under
+ *             in spray, in place of one that burns.
+ *    Fireball A tank's fireball is told from a shell's
+ *             explosion by its own entry: it alone has
+ *             sub-square numbers that are not multiples of
+ *             16. Its trail is explosions listed within 0.3
+ *             of where a fireball is or has been. Both are
+ *             placed as listed, anything else half a square
+ *             on. Missed: a fireball on a sixteenth both
+ *             ways with none remembered near it, and a
+ *             shell that lands within 0.3 of a fireball's
+ *             path, each drawn half a square out.
+ *    Soot, splash, hanging smoke
+ *             Every explosion listed: a stain where it is
+ *             first seen on land, a splash and rings on
+ *             water, and two wisps of smoke once it is half
+ *             burnt. Nothing is worked out. Missed: none
+ *             that is listed.
+ *    Shake    An explosion first listed in its first three
+ *             stages, within seven squares of the player's
+ *             own listed tank. Missed: one first listed
+ *             later, and all of them while the own tank is
+ *             not listed or at low quality.
+ *    Trees, walls
+ *             A square that has been live and in sight for
+ *             two looks (0.4 s apart) and still is turns
+ *             from forest to open ground, or from wall to
+ *             rubble: a tree falls, brick flies. Missed: a
+ *             change on a square less than two looks in
+ *             sight, which the server may only just have
+ *             put right, and the first of two changes to
+ *             one square between two looks.
+ *    Builder  A listed man's place from build to build: it
+ *             faces the way it last moved, strides by
+ *             distance, and is drawn at work for 1.6 s
+ *             after it stops. Missed: which man is which
+ *             when two are within a step of each other.
+ *
+ *  Tanks leave track marks on grass, swamp and rubble, and
+ *  explosions a faint stain of soot, both kept as one mesh
  *  (scene3dEntitiesMarks). Track marks fade out over a
  *  minute and soot in a few seconds: a dark patch that
  *  stayed would be taken for a crater.

@@ -19,8 +19,29 @@
  *Name:          Scene3D Entities
  *Filename:      scene3d_entities.c
  *Purpose:
- *  Turns the overview snapshot's entity lists into
- *  placements. See scene3d_entities.h.
+ *  Turns the overview snapshot's tank, builder and shell
+ *  lists into placements, and adds what the lists do not
+ *  name. scene3d_entities.h says what each list entry means
+ *  and, for everything worked out from the lists changing,
+ *  what change makes it and what is missed.
+ *
+ *  All of what is remembered from one build to the next is
+ *  a Scene3dEntityState: one the process keeps, or one a
+ *  view makes. In the order of the file:
+ *
+ *  Leaning: a tank's pitch and roll from the ground under
+ *  it.
+ *  Effects: the state, the clock every age is kept on, the
+ *  pause that makes a build compare nothing, where a tank's
+ *  fireball has been, and puffs of smoke, dust and spray.
+ *  Marks on the ground: track marks and soot as one mesh.
+ *  Tanks: tracks, recoil, exhaust, dust and wake from how a
+ *  listed tank moved; wrecks, on land and on the water;
+ *  explosions first seen, and the camera's shake.
+ *  The ground changing: smoking pillboxes, and trees and
+ *  walls that went while in sight.
+ *  Builders, then scene3dEntitiesBuildIn, which walks the
+ *  three lists and then places everything remembered.
  *********************************************************/
 
 #include "scene3d_entities.h"

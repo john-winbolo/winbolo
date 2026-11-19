@@ -19,8 +19,40 @@
  *Name:          Scene3D Ground
  *Filename:      scene3d_ground.c
  *Purpose:
- *  Turns the map memory into triangle meshes, a chunk at a
- *  time. See scene3d_ground.h.
+ *  Turns the map memory into triangle meshes, one for each
+ *  16x16-square chunk. scene3d_ground.h says what the
+ *  meshes are; this is how the file is laid out.
+ *
+ *  Reading the map: what each tile is built as, and one
+ *  square with its eight neighbours (GroundSquare).
+ *
+ *  The soft ground: the painted style's surface. Every
+ *  square is read at a five by five grid of places
+ *  (softEval), which is where slopes, cliffs, banks and the
+ *  water's bed come from. A square with nothing to round is
+ *  drawn plain, level runs of evenly coloured squares are
+ *  merged into rectangles, and the rest are drawn in full.
+ *  scene3dGroundHeightAt reads the same surface, so things
+ *  stand on the ground as it is drawn.
+ *
+ *  Roads, bridges, water, buildings and what stands on a
+ *  square: a forest's trees, or its crowns over shade
+ *  where it is forest two squares out all round
+ *  (addCanopy), small things on open ground, and the
+ *  pillbox, base, boat and mine models.
+ *
+ *  One square: buildSquareSoft for the painted style and
+ *  buildSquare for ground drawn from a tile sheet, then the
+ *  chunk builder, the dark face on squares nobody has seen
+ *  beside known ground, and the record a view keeps of what
+ *  its meshes were built from (Scene3dGroundSeen), which
+ *  finds the chunks to build again and holds what is read
+ *  back about that view's ground.
+ *
+ *  Kept for the process, not for a view: whether the small
+ *  things on the ground are built (scene3dGroundSetDetail),
+ *  and, for a caller that names no record, a copy of the
+ *  record synced last and the style built last.
  *********************************************************/
 
 #include "scene3d_ground.h"

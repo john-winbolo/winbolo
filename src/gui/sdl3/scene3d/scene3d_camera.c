@@ -21,6 +21,19 @@
  *Purpose:
  *  The 3D view's matrix arithmetic and its camera rig. See
  *  scene3d_camera.h.
+ *
+ *  Matrices: column-major 4x4, with the model matrix that
+ *  places a thing by position and heading.
+ *  The rig: one camera that slides from a chase view behind
+ *  the tank to straight down, eased towards where it is told
+ *  to be, shaken by explosions and held on the player's own
+ *  wreck for a moment, both asked of the entity builder.
+ *  Picking: the ray through a pixel, stepped along until it
+ *  meets the ground or a wall of the camera's own record of
+ *  the ground, and a world point's place in the view.
+ *  Last, the helpers that pack a draw's motion (tracks,
+ *  recoil, bow wave) into the bottom row of a model matrix
+ *  and take it out again.
  *********************************************************/
 
 #include "scene3d_camera.h"
