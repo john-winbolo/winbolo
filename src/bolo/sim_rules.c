@@ -264,6 +264,13 @@ void simRulesClassic(SimRules *out) {
      * under the pillbox. This rule has no constant of its own. */
     out->man_dead_pill_terrain_speed = 0;
 
+    /* ---- Ground height ---- */
+    /* 0: a slope costs no speed and no step is too tall, so a map with
+     * heights plays as its flat copy does. These rules have no constants of
+     * their own. */
+    out->height_slope_speed = 0;
+    out->height_step_block  = 0;
+
 }
 
 /* ---- Against the classic table -------------------------------------------
@@ -653,7 +660,12 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
     /* Tank hit mines */                                                    \
     X(tank_hit_sets_off_mines,   INT,    0,      1)                          \
     /* Dead pillbox builder speed */                                        \
-    X(man_dead_pill_terrain_speed, INT,  0,      1)
+    X(man_dead_pill_terrain_speed, INT,  0,      1)                          \
+    /* Ground height. The slope cost is a percent a unit, so 100 stops a     \
+       tank at the first unit of climb; the step is in height units and one  \
+       byte wide, like the heights it is held against. */                    \
+    X(height_slope_speed,        INT,    0,      100)                        \
+    X(height_step_block,         INT,    0,      255)
 
 /* The rules a single other rule also caps, as the pairs below hold them.
  * Only a direct field against other_field test is here: where a ceiling is

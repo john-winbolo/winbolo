@@ -130,6 +130,43 @@ void mapCopyHeights(map *dest, map *src) {
   memcpy((*dest)->height, (*src)->height, sizeof((*dest)->height));
 }
 
+int mapHeightSlopePct(GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY) {
+  int rule = (int) sim->rules.height_slope_speed;
+  int rise;
+  int pct;
+
+  if (rule <= 0) {
+    return 100;
+  }
+  rise = (int) (*value)->height[toX][toY] - (int) (*value)->height[fromX][fromY];
+  if (rise > 0) {
+    pct = 100 - rule * rise;
+    if (pct < MAP_SLOPE_PCT_MIN) {
+      pct = MAP_SLOPE_PCT_MIN;
+    }
+  } else {
+    pct = 100 + (rule * -rise) / 2;
+    if (pct > MAP_SLOPE_PCT_MAX) {
+      pct = MAP_SLOPE_PCT_MAX;
+    }
+  }
+  return pct;
+}
+
+bool mapHeightStepBlocks(GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY) {
+  int limit = (int) sim->rules.height_step_block;
+  int step;
+
+  if (limit <= 0) {
+    return FALSE;
+  }
+  step = (int) (*value)->height[toX][toY] - (int) (*value)->height[fromX][fromY];
+  if (step < 0) {
+    step = -step;
+  }
+  return step > limit;
+}
+
 /* The height array as it is stored in a file and sent to a client: each byte
  * less the one before it, wrapping. Hills are smooth, so the differences are
  * mostly 0, 1 and 255 and deflate packs them far smaller than the heights

@@ -269,6 +269,25 @@ bool mapHasHeights(map *value);
 void mapClearHeights(map *value);
 void mapCopyHeights(map *dest, map *src);
 
+/* The least and the most of its speed a slope leaves a tank or a builder,
+ * in percent, whatever height_slope_speed is set to. */
+#define MAP_SLOPE_PCT_MIN 25
+#define MAP_SLOPE_PCT_MAX 125
+
+/* What the ground between two squares does to something moving from the
+ * first to the second, under the sim's height rules. Both answer for a flat
+ * map, and for the classic rules, exactly as if there were no heights.
+ *
+ * mapHeightSlopePct  - the percent of its speed the mover keeps: 100 on the
+ *   level or with height_slope_speed 0, less going up by that rule's percent
+ *   a unit of rise, more going down by half as much, held inside the two
+ *   bounds above.
+ * mapHeightStepBlocks - whether the step is taller than height_step_block
+ *   allows, so that nothing drives or walks across it either way. FALSE
+ *   with the rule at 0. */
+int mapHeightSlopePct(struct GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY);
+bool mapHeightStepBlocks(struct GameSim *sim, map *value, BYTE fromX, BYTE fromY, BYTE toX, BYTE toY);
+
 /*********************************************************
 *NAME:          mapGetSpeed
 *AUTHOR:        John Morrison

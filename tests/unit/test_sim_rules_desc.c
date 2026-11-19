@@ -77,7 +77,8 @@ static const langid srdDescIds[] = {
 #define SRD_FIRST_ID6 3042u
 #define SRD_LAST_ID6  3042u
 #define SRD_FIRST_ID7 3428u
-#define SRD_LAST_ID7  3428u
+/* The two height rules took the next two after that. */
+#define SRD_LAST_ID7  3430u
 
 /* ── 1. A description id per rule ──────────────────────────────────────── */
 

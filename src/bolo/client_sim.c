@@ -5270,6 +5270,16 @@ const uint8_t *clientSimGetMapHeights(const ClientSim *cs) {
   return mp != NULL ? mapGetHeights(mp) : NULL;
 }
 
+int clientSimGetHeightSlopeSpeed(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) clientSimGetGameSim((ClientSim *)cs)->rules.height_slope_speed;
+}
+
+int clientSimGetHeightStepBlock(const ClientSim *cs) {
+  if (cs == NULL) return 0;
+  return (int) clientSimGetGameSim((ClientSim *)cs)->rules.height_step_block;
+}
+
 bool clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out, size_t cap) {
   map *mp = clientSimHeightMap(cs);
 

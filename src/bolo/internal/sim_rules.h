@@ -263,6 +263,17 @@ typedef struct SimRules {
                                             square walks at the speed of the
                                             terrain under it, not road */
 
+    /* ---- Ground height ---- appended to preserve rule indices.
+     * Both are 0 in the classic table, where a height does nothing; on a
+     * flat map they do nothing at any value. Heights are in
+     * MAP_HEIGHT_PER_WALL units (types.h). */
+    int32_t height_slope_speed;  /* percent of its speed a tank or a builder
+                                    loses for each unit the ground rises over
+                                    the next square */
+    int32_t height_step_block;   /* a step between two squares of more than
+                                    this many units is a wall to tanks and
+                                    builders; 0 blocks none */
+
 } SimRules;
 
 /*********************************************************

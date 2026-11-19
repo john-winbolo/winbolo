@@ -1943,6 +1943,11 @@ bool           clientSimMapHasHeights(const ClientSim *cs);
 const uint8_t *clientSimGetMapHeights(const ClientSim *cs);
 bool           clientSimCopyMapHeights(const ClientSim *cs, uint8_t *out,
                                        size_t cap);
+/* The two height rules this client's game is running on: the percent of
+ * speed a unit of climb costs, and the tallest step a tank can cross. 0 for
+ * either is the rule off, and what a NULL sim answers. */
+int            clientSimGetHeightSlopeSpeed(const ClientSim *cs);
+int            clientSimGetHeightStepBlock(const ClientSim *cs);
 bool         clientSimMapIsMine(const ClientSim *cs, BYTE x, BYTE y);
 bool         clientSimPillExistsAt(const ClientSim *cs, BYTE x, BYTE y);
 BYTE         clientSimPillGetScreenHealthAt(ClientSim *cs, BYTE x, BYTE y);

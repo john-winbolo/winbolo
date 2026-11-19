@@ -5006,6 +5006,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Ground heights: the map array, the file chunk, the compressed map and
     # the readers (test_map_height.c).
     tests/unit/test_map_height.c
+    # height_slope_speed and height_step_block (test_height_rules.c).
+    tests/unit/test_height_rules.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6692,6 +6694,12 @@ set(_unit_test_names
     map_height_udp_join
     map_height_mapgen
     map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
