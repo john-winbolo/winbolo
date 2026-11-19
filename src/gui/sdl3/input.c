@@ -725,12 +725,23 @@ static void debugKeysActions(ClientSim *cs) {
         clientMutexWaitFor();
         clientSimManMoveToMap(cs, (BYTE)mx, (BYTE)my, bs);
         clientMutexRelease();
-      } else if (SDL_strcmp(what, "pillview") == 0) {
-        clientSimPillView(cs, 0, 0);
-      } else if (SDL_strcmp(what, "baseview") == 0) {
-        clientSimBaseView(cs, 0, 0);
-      } else if (SDL_strcmp(what, "allyview") == 0) {
-        clientSimAllyView(cs, 0, 0);
+      } else if (SDL_strcmp(what, "pillview") == 0 ||
+                 SDL_strcmp(what, "baseview") == 0 ||
+                 SDL_strcmp(what, "allyview") == 0) {
+        /* As the view keys do: nothing where the game's policy for that
+           view is Off. */
+        ViewCategory category = what[0] == 'p' ? viewCategoryPill
+                              : what[0] == 'b' ? viewCategoryBase
+                                               : viewCategoryAlly;
+        if (clientSimGetViewPolicy(cs, category) == viewPolicyOff) {
+          fprintf(stderr, "debug keys: %s is off in this game\n", what);
+        } else if (what[0] == 'p') {
+          clientSimPillView(cs, 0, 0);
+        } else if (what[0] == 'b') {
+          clientSimBaseView(cs, 0, 0);
+        } else {
+          clientSimAllyView(cs, 0, 0);
+        }
       } else if (SDL_strcmp(what, "tankview") == 0) {
         clientSimTankView(cs);
       }
