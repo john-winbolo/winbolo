@@ -315,6 +315,8 @@ void lv_imgui_zoom_label(void) {
     }
     const float alpha = lvZoomLabelAlpha((float)(now - s_changedAt));
     if (alpha <= 0.0f) return;
+    /* The 3D view is not drawn at the 2D map's zoom. */
+    if (lv_view3dIsOn()) return;
 
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     ImFont *font = ImGui::GetFont();
