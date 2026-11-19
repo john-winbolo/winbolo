@@ -1059,6 +1059,28 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
     }
 #endif
 
+#if defined(WINBOLO_SCENE3D)
+    /* ---- 3D view ---- The game reads the setting each frame, so a tick in a
+       game changes the view at once where the GPU renderer is running; where
+       it is not, the renderer is chosen at the next start. */
+    if (!uiModeIsTablet()) {
+        ImGui::SeparatorText("3D View");
+        bool view3d = (bool)gameFrontView3d;
+        if (ImGui::Checkbox("3D view (prototype)", &view3d)) {
+            gameFrontView3d = view3d;
+            gameFrontSaveCurrentPrefs();
+        }
+        imguiHelpTooltip("Shows the game in 3D with a camera that follows your "
+                         "tank. F3 switches it in a game; Page Up, Page Down "
+                         "and the mouse wheel move the camera between behind "
+                         "the tank and straight above it. Needs a restart the "
+                         "first time it is turned on.");
+        if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {
+            ImGui::TextDisabled("Restart WinBolo to use the 3D view.");
+        }
+    }
+#endif
+
     /* ---- Skin ---- */
     ImGui::SeparatorText(langGetText(STR_DLGSETTINGS_SKIN));
     {

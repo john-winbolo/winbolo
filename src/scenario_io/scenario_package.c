@@ -500,29 +500,26 @@ const char *scnPackageBrainName(const ScnPackage *p, int i) {
     return p->brainNames[i];
 }
 
-/* Where the map stops is the only thing that says where the chunk starts, so
- * this asks boloMapBodyLength and then looks for the magic at the byte after.
- * The container is not opened here: a caller that wants what is inside it
- * calls scnPackageOpen on what comes back. */
+/* The chunks written on to a map start where the map stops and each carries
+ * its own length, so this asks boloMapFindChunk to walk them for the container's
+ * magic: a height chunk may sit either side of it. The container is not
+ * opened here: a caller that needs what is inside it calls scnPackageOpen on
+ * what comes back. */
 bool scnPackageFindInMap(const uint8_t *file, size_t len,
                          const uint8_t **outChunk, size_t *outChunkLen) {
-    size_t body = 0;
+    size_t offset = 0;
+    size_t chunkLen = 0;
 
     if (outChunk != NULL) *outChunk = NULL;
     if (outChunkLen != NULL) *outChunkLen = 0;
     if (file == NULL || outChunk == NULL || outChunkLen == NULL) return false;
 
-    if (!boloMapBodyLength((const unsigned char *)file, len, &body)) {
+    if (!boloMapFindChunk((const unsigned char *)file, len, SCN_PACKAGE_MAGIC,
+                          &offset, &chunkLen)) {
         return false;
     }
-    if (len - body < SCN_PACKAGE_HEADER_LEN) {
-        return false;
-    }
-    if (memcmp(file + body, SCN_PACKAGE_MAGIC, 4) != 0) {
-        return false;
-    }
-    *outChunk = file + body;
-    *outChunkLen = len - body;
+    *outChunk = file + offset;
+    *outChunkLen = chunkLen;
     return true;
 }
 

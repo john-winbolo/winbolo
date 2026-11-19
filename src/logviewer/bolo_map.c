@@ -81,6 +81,7 @@ void lv_mapCreate(map *value) {
   int count2; /* Looping variable */
   New(*value);
   lv_mapForgetRuns();
+  memset((*value)->height, 0, sizeof((*value)->height));
   for (count=0;count<MAP_ARRAY_SIZE ;count++) {
     for (count2=0;count2<MAP_ARRAY_SIZE;count2++) {
       ((*value)->mapItem[count][count2]) = DEEP_SEA;

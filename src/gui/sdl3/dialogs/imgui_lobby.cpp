@@ -2926,8 +2926,20 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
      * address current. */
     gameFrontSetSteamPresenceLobby(cs);
 
+    int debugAutoStartFrames = 0;
     while (running) {
         Uint64 frameCapStart = dialogFrameCapBegin();
+        /* WINBOLO_DEBUG_AUTOSTART (winbolo.c): a single-player lobby starts
+           its game a moment after it opens, with nobody to click Start. */
+        if (debugAutoStartFrames >= 0 && clientSimIsSinglePlayer(cs)) {
+            const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+            if (autoStart == nullptr || autoStart[0] == '\0') {
+                debugAutoStartFrames = -1;
+            } else if (++debugAutoStartFrames == 45) {
+                lobbySendReadyToggle(cs, true);
+                debugAutoStartFrames = -1;
+            }
+        }
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
 #if !BOLO_MOBILE && !defined(__EMSCRIPTEN__)

@@ -103,11 +103,26 @@ SDL_GPUDevice *sdl3DrawGetGpuDevice(void);
    scene, so the picture is the one just drawn. */
 SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
                                     int height);
+/* The 3D view, which is drawn where the full screen map is: with it set, the
+   in-window frame (sdl3DrawSetOverviewInWindow) shows the 3D scene under the
+   same HUD panels. Available is false unless the window's renderer is the
+   GPU one. Setting it on where it is not available does nothing. IsScene3d
+   is true while the 3D scene is what the window shows. The view is NULL until
+   the first 3D frame has been drawn. */
+struct Scene3dView;
+bool sdl3DrawScene3dAvailable(void);
+void sdl3DrawSetScene3d(bool on);
+bool sdl3DrawIsScene3d(void);
+struct Scene3dView *sdl3DrawScene3dView(void);
+/* The square the 3D view marks as under the mouse; negative for none. */
+void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
 /* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
    set to a .bmp path, saves the picture about to be presented, once, on the
    180th call. Called just before SDL_RenderPresent by the welcome screen and
    the in-game loop; does nothing without the variable. */
 void sdl3DrawDebugFrameDump(void);
+/* Saves the picture about to be presented to a .bmp path, now. */
+bool sdl3DrawDebugDumpTo(const char *path);
 
 /* In-window Map Overview mode: the overview fills the game window and the
    classic 15x15 view and chrome are not drawn. */

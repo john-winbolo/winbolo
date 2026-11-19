@@ -1,0 +1,160 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D View
+ *Filename:      scene3d_view.h
+ *Purpose:
+ *  The whole 3D view as one object. It owns the drawer, the
+ *  tile atlas texture, the 256 ground chunk meshes and the
+ *  record of which need rebuilding, the table of built
+ *  models and the camera. A host gives it an overview
+ *  snapshot each frame and draws the texture it returns.
+ *
+ *  Nothing here reads the game client's globals: the tile
+ *  sheet, the snapshot and the camera's focus all come in
+ *  through calls, so the game and the Log Viewer host it
+ *  the same way.
+ *
+ *  One frame for a host:
+ *    fill the snapshot (under the client mutex, in the game)
+ *    tex = scene3dViewRender(view, snap, w, h, dt);
+ *    SDL_RenderTexture(renderer, tex, NULL, &dest);
+ *    draw scene3dViewLabels() as text at their positions
+ *
+ *  Every call belongs on the thread that owns the renderer.
+ *********************************************************/
+
+#ifndef SCENE3D_VIEW_H
+#define SCENE3D_VIEW_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "scene3d_camera.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct SDL_GPUDevice;
+struct SDL_Renderer;
+struct SDL_Texture;
+struct OverviewSnapshot;
+
+typedef struct Scene3dView Scene3dView;
+
+#define SCENE3D_VIEW_LABEL_TEXT 40
+
+#define SCENE3D_LABEL_TANK 0 /* a player's name above a tank */
+#define SCENE3D_LABEL_PILL 1 /* a pillbox's number */
+#define SCENE3D_LABEL_BASE 2 /* a base's number */
+
+/* Text for the host to draw over the picture, centred on (x, y), which are
+ * pixels from the top left of the texture scene3dViewRender returned. */
+typedef struct Scene3dViewLabel {
+  float   x, y;
+  uint8_t kind;    /* SCENE3D_LABEL_* */
+  uint8_t rgba[4];
+  char    text[SCENE3D_VIEW_LABEL_TEXT];
+} Scene3dViewLabel;
+
+/* A tank as the radar plots it: squares from the camera's focus, turned so
+ * that up on the radar is the way the camera looks. */
+typedef struct Scene3dViewBlip {
+  float   right, ahead;
+  uint8_t rgba[4];
+  bool    self;
+} Scene3dViewBlip;
+
+/* How far from the focus the radar reaches, in squares: the half width of
+ * the block of squares a client is sent round its tank. */
+#define SCENE3D_VIEW_RADAR_RANGE 14.5f
+
+/* device is the GPU device behind renderer (SDL_GetGPURendererDevice); the
+ * caller keeps both alive until scene3dViewDestroy. NULL when either is NULL
+ * or the drawer cannot be made on this device. */
+Scene3dView *scene3dViewCreate(struct SDL_GPUDevice *device,
+                               struct SDL_Renderer *renderer);
+void scene3dViewDestroy(Scene3dView *v);
+
+/* The tile sheet the ground is textured from: width * height * 4 bytes of
+ * R, G, B, A, top row first. posX / posY give each tilenum index's top left
+ * corner in the sheet at 1x, and scale is how many sheet pixels there are to
+ * one of those (the sheet's tile is 16 * scale pixels). Copies what it needs.
+ * May be called again when the skin or the scale changes; every chunk is
+ * then rebuilt. Until the first call the ground is drawn in flat colours. */
+bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
+                             int height, const int posX[256],
+                             const int posY[256], int scale);
+
+/* Forgets the ground it has built, for a new map or a new game. */
+void scene3dViewReset(Scene3dView *v);
+
+/* 0 is the chase camera and 1 is top-down with north up. Held to 0..1. */
+void  scene3dViewSetSlide(Scene3dView *v, float slide);
+float scene3dViewSlide(const Scene3dView *v);
+
+/* Where the camera sits when the snapshot has no living local tank and no
+ * item view to follow: map squares, and a heading in radians clockwise from
+ * north. A host with no local player (the Log Viewer) calls this every frame
+ * with the tank it is following. Cleared by scene3dViewClearFocus. */
+void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
+                         float heading);
+void scene3dViewClearFocus(Scene3dView *v);
+
+/* The square a marker is drawn on, usually the one under the mouse.
+ * Negative mapX for none. */
+void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);
+
+/* Draws the scene for this snapshot at width x height pixels and returns the
+ * finished picture as a texture of the renderer given at creation. dt is the
+ * time since the last call in seconds and moves the camera. The texture
+ * belongs to the view and stays valid until the next call with a different
+ * size, or scene3dViewDestroy. NULL when nothing could be drawn. */
+struct SDL_Texture *scene3dViewRender(Scene3dView *v,
+                                      const struct OverviewSnapshot *snap,
+                                      int width, int height, float dt);
+
+/* The camera as the last render left it, for a host that projects its own
+ * overlays with scene3dCameraWorldToScreen. */
+const Scene3dCamera *scene3dViewCamera(const Scene3dView *v);
+
+/* The map square under pixel (px, py) of the last picture. False when the
+ * pixel shows sky or ground off the map. */
+bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
+                           int *mapX, int *mapY);
+
+/* What the last render left for the host to draw as text. */
+int                     scene3dViewLabelCount(const Scene3dView *v);
+const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
+
+/* The tanks within SCENE3D_VIEW_RADAR_RANGE of the focus at the last
+ * render. */
+int                    scene3dViewBlipCount(const Scene3dView *v);
+const Scene3dViewBlip *scene3dViewBlips(const Scene3dView *v);
+
+/* How long the last render took on the CPU, in milliseconds, and how many
+ * chunks and models it drew. Any pointer may be NULL. */
+void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,
+                      int *modelsDrawn);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCENE3D_VIEW_H */

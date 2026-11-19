@@ -3257,6 +3257,8 @@
 #define STR_RULE_DESC_tank_deep_sea_safe         2760
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
+#define STR_RULE_DESC_height_slope_speed         3429
+#define STR_RULE_DESC_height_step_block          3430
 
 /* Rule range wording */
 

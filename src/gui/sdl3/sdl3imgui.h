@@ -105,6 +105,9 @@ void sdl3ImguiSetExtraRenderCallback(sdl3ImguiExtraRenderFn fn);
 *  Shutdown ImGui backends and destroy the ImGui context.
 *********************************************************/
 void sdl3ImguiCleanup(void);
+/* Writes the WINBOLO_DEBUG_SHOTS pictures; does nothing without the
+   variable. Called just before the in-game frame is presented. */
+void sdl3ImguiDebugShots(struct ClientSim *cs);
 
 /*********************************************************
 *NAME:          sdl3ImguiShowSysInfo / ShowNetInfo / ShowGameInfo

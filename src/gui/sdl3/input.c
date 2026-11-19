@@ -643,6 +643,20 @@ tankButton inputGetKeys(ClientSim *cs, keyItems *setKeys, bool isMenu) {
   tankButton tb;
   buildSelect curSelect;
 
+  /* A check for machines with nobody at them: WINBOLO_DEBUG_DRIVE=1 holds
+     the accelerator down, so the pictures WINBOLO_DEBUG_SHOTS writes show a
+     tank that is moving. */
+  {
+    static int debugDrive = -1;
+    if (debugDrive < 0) {
+      const char *drive = SDL_getenv("WINBOLO_DEBUG_DRIVE");
+      debugDrive = (drive != NULL && SDL_strcmp(drive, "1") == 0) ? 1 : 0;
+    }
+    if (debugDrive == 1 && isMenu != TRUE) {
+      return TACCEL;
+    }
+  }
+
   if (isMenu == TRUE || sdl3ImguiWantsKeyboard() || !appHasFocus()) {
     turnTapReset(&leftTurnTap);
     turnTapReset(&rightTurnTap);

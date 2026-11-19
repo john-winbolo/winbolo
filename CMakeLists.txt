@@ -3404,13 +3404,30 @@ endif()
 #   Scene3dShot --out shot.png --eye 4,7,13 --target 4,0,4
 #   Scene3dShot --selftest
 # ---------------------------------------------------------------------------
+# The half with no GPU in it: mesh helpers, the ground and model builders,
+# entity placements and the camera. Plain C over src/bolo/public headers and
+# the C library, so the unit tests compile these files directly.
+set(WINBOLO_SCENE3D_SOURCES
+    src/gui/sdl3/scene3d/scene3d_mesh.c
+    src/gui/sdl3/scene3d/scene3d_models.c
+    src/gui/sdl3/scene3d/scene3d_ground.c
+    src/gui/sdl3/scene3d/scene3d_entities.c
+    src/gui/sdl3/scene3d/scene3d_camera.c
+)
+# scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
+# the model table and the camera, and turns an overview snapshot into a
+# texture. The client and the Log Viewer both draw through it.
 set(SCENE3D_SOURCES
-    src/gui/sdl3/scene3d/scene3d_gpu.c)
+    src/gui/sdl3/scene3d/scene3d_gpu.c
+    src/gui/sdl3/scene3d/scene3d_view.c
+    ${WINBOLO_SCENE3D_SOURCES})
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
-target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d)
+target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
+                           PRIVATE src/bolo/public src/gui/sdl3)
 target_link_libraries(scene3d PUBLIC SDL3::SDL3)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
+    target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
@@ -5029,6 +5046,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # man_dead_pill_terrain_speed: the builder's speed on the square of a
     # dead pillbox.
     tests/unit/test_man_dead_pill_speed.c
+    # Ground heights: the map array, the file chunk, the compressed map and
+    # the readers (test_map_height.c).
+    tests/unit/test_map_height.c
+    # height_slope_speed and height_step_block (test_height_rules.c).
+    tests/unit/test_height_rules.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6707,6 +6729,20 @@ set(_unit_test_names
     man_dead_pill_walk_across_water
     man_dead_pill_lifted_waits_for_tank
     man_dead_pill_brain_walk
+    map_height_chunk_round_trip
+    map_height_chunk_beside_scenario
+    map_height_absent_reads_flat
+    map_height_blob_round_trip
+    map_height_local_join
+    map_height_udp_join
+    map_height_mapgen
+    map_height_fixture
+    height_rules_classic_inert
+    height_rule_slope_speed
+    height_rule_step_block
+    height_rule_builder
+    height_rule_pathfinder
+    height_rule_reaches_client
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
@@ -8173,18 +8209,8 @@ set(_unit_test_names
 # wbv_summary_capture is omitted for the same reason: it (re)writes the
 # committed tests/fixtures/wbv/*.summary files that wbv_fixture_summaries
 # compares against, via `WinBoloUnitTests --test wbv_summary_capture`.
-# The 3D view's renderer-free half: mesh helpers, the ground and model
-# builders, entity placements and the camera. Plain C over src/bolo/public
-# headers and the C library, so it links into the unit tests as it stands. A
-# target that draws the 3D view adds ${WINBOLO_SCENE3D_SOURCES} to its own
-# sources.
-set(WINBOLO_SCENE3D_SOURCES
-    src/gui/sdl3/scene3d/scene3d_mesh.c
-    src/gui/sdl3/scene3d/scene3d_models.c
-    src/gui/sdl3/scene3d/scene3d_ground.c
-    src/gui/sdl3/scene3d/scene3d_entities.c
-    src/gui/sdl3/scene3d/scene3d_camera.c
-)
+# The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set beside
+# the scene3d library) and their tests.
 target_sources(WinBoloUnitTests PRIVATE
     ${WINBOLO_SCENE3D_SOURCES}
     tests/unit/test_scene3d_mesh.c

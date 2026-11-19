@@ -1169,6 +1169,11 @@ extern bool  gameFrontScnPanelCloseAsk;
  * out. It survives the automatic exit from the in-window map view at the end
  * of a game and is cleared only by the player turning full screen off. */
 extern bool  gameFrontFullScreen;
+/* The 3D main view: whether a game opens in it, and where its camera sits
+   between the chase position (0) and straight down (1). The first also picks
+   the GPU renderer at the next start, which the view needs. */
+extern bool  gameFrontView3d;
+extern float gameFrontView3dSlide;
 
 extern bool gameFrontUseUpnp;
 extern bool gameFrontUseNatTraversal;

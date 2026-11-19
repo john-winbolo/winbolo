@@ -467,6 +467,20 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  /* A check for machines with nobody at them: WINBOLO_DEBUG_AUTOSTART opens
+   * single player the way -spmap does, and the lobby then starts the game
+   * itself. Its value is a map file, or 1 for the map single player would
+   * open on anyway. */
+  {
+    const char *autoStart = SDL_getenv("WINBOLO_DEBUG_AUTOSTART");
+    if (autoStart != NULL && autoStart[0] != '\0') {
+      if (SDL_strcmp(autoStart, "1") != 0) {
+        cmdLine = autoStart;
+      }
+      spMapStart = TRUE;
+    }
+  }
+
   sentryInit("WinBolo", argc, argv);
 
   /* Print a symbolized C stack trace on a fatal native exception. Installed
@@ -889,6 +903,7 @@ int main(int argc, char *argv[]) {
         {
           SDL_Renderer *ren = sdl3DrawGetRenderer();
           sdl3DrawDebugFrameDump();
+          sdl3ImguiDebugShots(cs);
           if (ren) SDL_RenderPresent(ren);
         }
         clientFrontPollScenarioPlayer();  /* tutorial finished; language, input */

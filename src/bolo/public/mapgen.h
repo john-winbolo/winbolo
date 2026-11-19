@@ -186,6 +186,9 @@ extern "C" {
 #define MAPGEN_ROADS_RING       5
 #define MAPGEN_ROADS_COUNT      6
 
+/* The largest MapGenConfig.hills. */
+#define MAPGEN_HILLS_MAX 10
+
 typedef struct MapGenConfig {
     /* Region to generate into (playable area or selection, pre-normalized) */
     int x1, y1, x2, y2;
@@ -211,6 +214,15 @@ typedef struct MapGenConfig {
      * Shared by every generator type; travels in the seed string as an
      * optional "Z" suffix so seeds written before it read as full. */
     int size;
+
+    /* Ground heights. 0, the default, leaves the map flat, which is what
+     * every generator made before heights. 1 to MAPGEN_HILLS_MAX raises
+     * hills on the land the generator made, taller for a bigger number; 5
+     * gives hills four or five walls high. The terrain and the objects are
+     * the same squares either way: the heights are worked out afterwards,
+     * from the seed, on their own sequence of random numbers. Not in the
+     * seed string. */
+    int hills;
 
     /* Generator-specific parameters */
     union {
