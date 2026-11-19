@@ -1355,11 +1355,15 @@ static void fxFindPills(Scene3dEntityState *es, const OverviewMap *om) {
   }
 }
 
-/* A forest square in view has become open ground: its trees fall. */
-static void fxFellTrees(Scene3dEntityState *es, int mx, int my,
-                        const uint8_t *heights) {
+/* A forest square in view has become open ground: its trees fall, the ones
+ * that were drawn on it, which in a forest's middle are three crowns larger
+ * than the trees at its edge. */
+static void fxFellTrees(Scene3dEntityState *es, const OverviewMap *om, int mx,
+                        int my, const uint8_t *heights) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count = scene3dGroundTreesAt(mx, my, tree);
+  int count = scene3dGroundForestWasRoofed(om, mx, my)
+                  ? scene3dGroundRoofTreesAt(mx, my, tree)
+                  : scene3dGroundTreesAt(mx, my, tree);
   int i;
   for (i = 0; i < count; i++) {
     float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
@@ -1447,7 +1451,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   if (events > 12) return;
   for (i = 0; i < events; i++) {
     if (event[i].what == 1) {
-      fxFellTrees(es, event[i].x, event[i].y, heights);
+      fxFellTrees(es, om, event[i].x, event[i].y, heights);
     } else {
       fxBreakWall(es, event[i].x, event[i].y, heights, event[i].what == 2);
     }

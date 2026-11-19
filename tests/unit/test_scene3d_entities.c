@@ -743,6 +743,40 @@ int run_scene3d_entities_motion(void) {
         UT_ASSERT(count == trees);
         UT_ASSERT(out[0].pitch < -0.1f && out[0].pitch > -1.5f);
     }
+    /* In a forest's middle a square is drawn with three crowns larger than
+     * the trees at its edge, and those are what fall. */
+    {
+        Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+        int trees, bx, by;
+        scene3dEntitiesReset();
+        for (bx = 68; bx <= 72; bx++) {
+            for (by = 48; by <= 52; by++) om->tile[bx][by] = FOREST;
+        }
+        om->generation++;
+        scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        UT_ASSERT(settle(om) == 0);
+        UT_ASSERT(scene3dGroundForestIsRoofed(om, 70, 50));
+        om->tile[70][50] = GRASS;
+        om->generation++;
+        UT_ASSERT(!scene3dGroundForestIsRoofed(om, 70, 50));
+        UT_ASSERT(scene3dGroundForestWasRoofed(om, 70, 50));
+        UT_ASSERT(!scene3dGroundForestWasRoofed(om, 69, 50));
+        scene3dEntitiesAdvance(0.2f);
+        count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);
+        trees = scene3dGroundRoofTreesAt(70, 50, tree);
+        UT_ASSERT(trees == 3 && count == 3);
+        for (i = 0; i < count; i++) {
+            UT_ASSERT(out[i].kind == SCENE3D_MODEL_TREE);
+            UT_ASSERT(out[i].param == tree[i].variant);
+            UT_ASSERT(out[i].scale == tree[i].scale);
+            UT_ASSERT(out[i].scale > 0.78f * 1.04f);
+        }
+        for (bx = 68; bx <= 72; bx++) {
+            for (by = 48; by <= 52; by++) om->tile[bx][by] = GRASS;
+        }
+        om->generation++;
+        scene3dEntitiesReset();
+    }
     for (i = 0; i < 12; i++) {
         scene3dEntitiesAdvance(0.2f);
         count = scene3dEntitiesBuild(out, 128, NULL, NULL, NULL, om, NULL);

@@ -265,6 +265,16 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
  * whole trees. */
 bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my);
 
+/* Whether a square would be one of those were it forest itself: the question
+ * for a square whose trees have just gone. */
+bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my);
+
+/* The crowns such a square is built with: scene3dGroundTreesAt's and, where
+ * that gives two, one more in the slot they leave free, each a little taller
+ * and wider than it stands at a forest's edge. Always three. */
+int scene3dGroundRoofTreesAt(int mx, int my,
+                             Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
+
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
  * heights. The water levels are not included. */

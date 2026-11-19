@@ -3086,6 +3086,48 @@ bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my) {
   return isRoofed(om, mx, my);
 }
 
+bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+
+  for (dy = -2; dy <= 2; dy++) {
+    for (dx = -2; dx <= 2; dx++) {
+      if ((dx != 0 || dy != 0) && !isForestAt(om, mx + dx, my + dy)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+int scene3dGroundRoofTreesAt(int mx, int my,
+                             Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
+  int count = scene3dGroundTreesAt(mx, my, out);
+  int t;
+
+  if (count < 3) {
+    /* The slot the square's own trees leave free. */
+    static const float kSlot[4][2] = {
+      { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
+    };
+    uint32_t h = hashSquare(mx, my, 11u);
+    uint32_t ht = hashSquare(mx, my, 41u);
+    const float *slot = kSlot[(((h >> 4) & 3u) + 2u) & 3u];
+    out[2].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    out[2].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
+    out[2].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
+    out[2].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
+    out[2].heading = hashUnit(ht >> 5) * 2.0f * PI_F;
+    count = 3;
+  }
+  /* Crowns in the middle of a forest stand a little taller and wider than
+     at its edge, by different amounts, which is what breaks its top up. */
+  for (t = 0; t < count; t++) {
+    uint32_t ht = hashSquare(mx, my, 43u + (uint32_t)t);
+    out[t].scale *= 1.05f + 0.30f * hashUnit(ht >> 4);
+  }
+  return count;
+}
+
 /* What a SCENE3D_MATERIAL_CANOPY vertex carries to be drawn `drop` lower
  * round a tank or a builder: the drawer lowers one by 0.97 * 0.72 of what it
  * carries to the power two thirds. */
@@ -3199,31 +3241,13 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
   /* Its trees' crowns: the same trees a square at the forest's edge has, so
      the two look alike from above, and all three of them, since from here
      in nothing else covers the ground. */
-  count = scene3dGroundTreesAt(mx, my, tree);
-  if (count < 3) {
-    /* The slot the square's own trees leave free. */
-    static const float kSlot[4][2] = {
-      { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
-    };
-    uint32_t h = hashSquare(mx, my, 11u);
-    uint32_t ht = hashSquare(mx, my, 41u);
-    const float *slot = kSlot[(((h >> 4) & 3u) + 2u) & 3u];
-    tree[2].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
-    tree[2].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
-    tree[2].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
-    tree[2].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
-    tree[2].heading = hashUnit(ht >> 5) * 2.0f * PI_F;
-    count = 3;
-  }
+  count = scene3dGroundRoofTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
-    /* Crowns in the middle of a forest stand a little taller and wider than
-       at its edge, by different amounts, which is what breaks its top up. */
-    uint32_t ht = hashSquare(mx, my, 43u + (uint32_t)t);
-    float scale = tree[t].scale * (1.05f + 0.30f * hashUnit(ht >> 4));
+    float scale = tree[t].scale;
     uint32_t from = out->vertCount, v;
 
     if (!makeTrees(scratch, variant) ||
