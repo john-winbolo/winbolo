@@ -1365,7 +1365,8 @@ static bool playLists(float t, float step, bool die, ShotMap *map,
   playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
             &tanks->pos[n].wy, x - 0.5f, z - 0.5f);
   tanks->pos[n].angle = (BYTE)(heading * 256.0f / 6.2831853f);
-  tanks->pos[n].frame = (die && t >= dieAt + 0.05f) ? 255 : TANK_SELF_2;
+  tanks->pos[n].frame =
+      (BYTE)((die && t >= dieAt + 0.05f) ? 255 : TANK_SELF_2);
   tanks->pos[n].playerNum = 0;
   n++;
   /* An enemy heading east along the grass, gone once it has blown up. */
