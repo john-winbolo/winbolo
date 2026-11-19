@@ -332,6 +332,52 @@ int run_scene3d_camera_pick(void) {
         }
     }
 
+    /* The eye moved and the matrices worked out again, as the view does to
+     * keep the chase camera out of a hill: a point still picks itself. */
+    {
+        static const float up[3] = { 0.0f, 1.0f, 0.0f };
+        float sx, sy, world[3], hit[3], origin[3], dir[3];
+        int mx = -1, my = -1;
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, PI_F * 0.25f, 0.0f);
+        cam.eye[1] += 3.0f;
+        scene3dMatLookAt(cam.view, cam.eye, cam.target, up);
+        scene3dMatMul(cam.viewProj, cam.proj, cam.view);
+        UT_ASSERT(scene3dMatInvert(cam.invViewProj, cam.viewProj));
+        for (y = 66; y <= 72; y += 2) {
+            for (x = 38; x <= 44; x += 2) {
+                world[0] = (float)x + 0.3f;
+                world[1] = 0.0f;
+                world[2] = (float)y + 0.7f;
+                if (!scene3dCameraWorldToScreen(&cam, world, &sx, &sy)) continue;
+                UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, NULL, NULL, hit,
+                                                   &mx, &my));
+                UT_ASSERT_MSG(fabsf(hit[0] - world[0]) < 0.02f &&
+                              fabsf(hit[2] - world[2]) < 0.02f &&
+                              mx == x && my == y,
+                              "lifted eye: (%f, %f) picked (%f, %f)",
+                              (double)world[0], (double)world[2],
+                              (double)hit[0], (double)hit[2]);
+            }
+        }
+        /* The ray leaves from in front of the moved eye and passes through
+         * the point looked at. */
+        scene3dCameraRay(&cam, cam.viewW * 0.5f, cam.viewH * 0.5f, origin, dir);
+        {
+            float to[3], len = 0.0f, dot = 0.0f;
+            int k;
+            for (k = 0; k < 3; k++) {
+                to[k] = cam.target[k] - cam.eye[k];
+                len += to[k] * to[k];
+                UT_ASSERT(fabsf(origin[k] - cam.eye[k]) < 0.2f);
+            }
+            len = sqrtf(len);
+            for (k = 0; k < 3; k++) dot += dir[k] * to[k] / len;
+            UT_ASSERT(dot > 0.9999f);
+        }
+        memset(heights, 0, 256 * 256);
+    }
+
     /* Straight down, the middle of the view is the tank, whatever its
      * heading. */
     {

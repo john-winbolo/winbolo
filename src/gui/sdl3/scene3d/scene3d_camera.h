@@ -158,8 +158,11 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
  * of slide or view size with no update in between. */
 void scene3dCameraRefresh(Scene3dCamera *cam);
 
-/* The ray through view pixel (px, py), measured from the view's top left.
- * dir is unit length. */
+/* The ray through view pixel (px, py), measured from the view's top left:
+ * it starts on the near plane and dir is unit length. Both are worked out
+ * from invViewProj, so they follow the matrices as they stand: a caller that
+ * moves eye must work out view, viewProj and invViewProj again, and the ray
+ * is then right for the picture those draw. */
 void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
                       float origin[3], float dir[3]);
 

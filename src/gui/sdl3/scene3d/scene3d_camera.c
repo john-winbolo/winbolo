@@ -321,17 +321,32 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
 
 void scene3dCameraRay(const Scene3dCamera *cam, float px, float py,
                       float origin[3], float dir[3]) {
-  float right[3], up[3], forward[3];
-  const float halfH = tanf(cam->fovY * 0.5f);
-  const float halfW = halfH * (cam->viewW / cam->viewH);
-  const float nx = (2.0f * px / cam->viewW - 1.0f) * halfW;
-  const float ny = (1.0f - 2.0f * py / cam->viewH) * halfH;
+  /* Both ends come from the matrices as they stand, not from the rig's
+     pitch and yaw, so a caller that has moved the eye and worked the
+     matrices out again still gets the ray through the pixel it drew. */
+  const float nx = 2.0f * px / cam->viewW - 1.0f;
+  const float ny = 1.0f - 2.0f * py / cam->viewH;
+  float nearP[4], farP[4];
   int c;
 
-  cameraAxes(cam, right, up, forward);
+  scene3dMatTransform(nearP, cam->invViewProj, nx, ny, 0.0f, 1.0f);
+  scene3dMatTransform(farP, cam->invViewProj, nx, ny, 1.0f, 1.0f);
+  if (fabsf(nearP[3]) < 1e-12f || fabsf(farP[3]) < 1e-12f) {
+    /* No inverse to go by: the rig's own axes. */
+    float right[3], up[3], forward[3];
+    const float halfH = tanf(cam->fovY * 0.5f);
+    const float halfW = halfH * (cam->viewW / cam->viewH);
+    cameraAxes(cam, right, up, forward);
+    for (c = 0; c < 3; c++) {
+      origin[c] = cam->eye[c];
+      dir[c] = forward[c] + right[c] * nx * halfW + up[c] * ny * halfH;
+    }
+    normalise3(dir);
+    return;
+  }
   for (c = 0; c < 3; c++) {
-    origin[c] = cam->eye[c];
-    dir[c] = forward[c] + right[c] * nx + up[c] * ny;
+    origin[c] = nearP[c] / nearP[3];
+    dir[c] = farP[c] / farP[3] - origin[c];
   }
   normalise3(dir);
 }
