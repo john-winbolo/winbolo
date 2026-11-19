@@ -170,7 +170,10 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_LINKS         12.0f /* track links to a square: the tank model's */
 #define FX_RECOIL_TIME   0.28f /* seconds a gun takes to run back out */
 #define FX_MARK_EVERY    0.30f /* squares of track mark to a piece */
-#define FX_MARK_LIFE     60.0f /* seconds a mark lasts */
+#define FX_MARK_LIFE     60.0f /* seconds a track mark lasts */
+#define FX_SCORCH_LIFE   12.0f /* and a scorch mark: soot that blows away,
+                                  since a dark patch that stayed would be
+                                  taken for a crater, which is ground */
 #define FX_MARK_LIFT     0.014f /* how far over the ground a mark lies */
 #define FX_SCORCH_MAX    48    /* scorch marks kept; the rest are tracks */
 #define FX_WRECK_NEAR    0.55f /* how close an explosion is to a tank that
@@ -630,7 +633,8 @@ static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
 
 static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
                          const OverviewMap *om, float x, float z) {
-  static const uint8_t kScorch[4] = { 22, 20, 18, 170 };
+  /* A thin stain of soot, small and pale beside a crater's dark dish. */
+  static const uint8_t kScorch[4] = { 46, 42, 38, 84 };
   float xz[8][2];
   FxMark *m;
   int i;
@@ -638,7 +642,7 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
   m = fxNewMark(es, 2);
   m->ax = x;
   m->az = z;
-  m->bx = 0.34f + 0.10f * fxRandom(es);
+  m->bx = 0.20f + 0.07f * fxRandom(es);
   memcpy(m->rgba, kScorch, 4);
   fxScorchRim(m, xz);
   for (i = 0; i < 8; i++) {
@@ -676,17 +680,18 @@ static void fxBuildMarks(Scene3dEntityState *es) {
   scene3dMeshClear(mesh);
   for (i = 0; i < FX_MARKS; i++) {
     FxMark *m = &es->mark[i];
-    float age, fade, xz[8][2];
+    float age, fade, life, xz[8][2];
     uint32_t base;
     int alpha;
     if (m->kind == 0) continue;
     age = es->clock - m->born;
-    if (age >= FX_MARK_LIFE) {
+    life = m->kind == 2 ? FX_SCORCH_LIFE : FX_MARK_LIFE;
+    if (age >= life) {
       m->kind = 0;
       continue;
     }
     /* Whole for the first half of its life, then fading away. */
-    fade = fxClamp01((FX_MARK_LIFE - age) / (FX_MARK_LIFE * 0.5f));
+    fade = fxClamp01((life - age) / (life * 0.5f));
     alpha = (int)((float)m->rgba[3] * fade);
     if (!scene3dMeshReserve(mesh, 9, 24)) return;
     base = mesh->vertCount;
@@ -993,6 +998,8 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   }
   if (found >= 0) return false;
 
+  /* Marks are left only by an explosion that is in the lists, here and
+     now: this is the one place a scorch or a ring is made. */
   if (onWater) {
     FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, x, y, z);
     r->born = es->clock + 0.25f; /* once the splash is up */

@@ -95,8 +95,10 @@
  *  A build more than a quarter of a second after the one
  *  before, and the first build, compare nothing. Tanks leave
  *  track marks on grass, swamp and rubble, and explosions
- *  scorch marks, both kept as one mesh
- *  (scene3dEntitiesMarks) and fading out over a minute.
+ *  a faint stain of soot, both kept as one mesh
+ *  (scene3dEntitiesMarks). Track marks fade out over a
+ *  minute and soot in a few seconds: a dark patch that
+ *  stayed would be taken for a crater.
  *
  *  Effects. After the three lists come things nothing in
  *  the snapshot names: the flash at a gun that has just
