@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # build_scene3d_shaders.py
 #
-# Compiles the 3D view's two HLSL shaders and writes their outputs as byte
+# Compiles the 3D view's HLSL shaders and writes their outputs as byte
 # arrays into src/gui/sdl3/scene3d/scene3d_shaders.inc.
 #
 # Like tools/embed_lua.py, this is run by hand and its output is committed.
@@ -45,6 +45,10 @@ OUTPUT = REPO_ROOT / "src/gui/sdl3/scene3d/scene3d_shaders.inc"
 SHADERS = [
     ("scene3d.vert.hlsl", "vert", "vs_6_0", "kScene3dVert"),
     ("scene3d.frag.hlsl", "frag", "ps_6_0", "kScene3dFrag"),
+    ("scene3d_screen.vert.hlsl", "vert", "vs_6_0", "kScene3dScreenVert"),
+    ("scene3d_sky.frag.hlsl", "frag", "ps_6_0", "kScene3dSkyFrag"),
+    ("scene3d_bloom.frag.hlsl", "frag", "ps_6_0", "kScene3dBloomFrag"),
+    ("scene3d_final.frag.hlsl", "frag", "ps_6_0", "kScene3dFinalFrag"),
 ]
 
 BYTES_PER_LINE = 12

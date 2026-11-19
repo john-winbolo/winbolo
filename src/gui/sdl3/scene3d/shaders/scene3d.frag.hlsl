@@ -24,7 +24,13 @@
  *
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
- * 5 swamp, 6 rock.
+ * 5 swamp, 6 rock, 7 glow. A vertex whose u is SCENE3D_UV_MATERIAL (-2) has
+ * its material in v instead.
+ *
+ * Colours may come out brighter than white: a face in full sun, a glint on
+ * water, anything that glows. A frame drawn for finishing keeps that and the
+ * last pass folds it back; a frame drawn straight to the picture loses it at
+ * white.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -43,6 +49,10 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uParams;      /* x fog start, y fog end, z alpha cutoff, w haze */
   float4   uShadow;      /* x strength (0: no shadows), y one shadow map
                             texel in uv, z the time in seconds */
+  float4   uSky;         /* rgb: the sky overhead; w: how many times over its
+                            colour a glowing surface is drawn */
+  float4   uMore;        /* x: shadow samples each side of the middle one,
+                            1 or 2; y: 1 thickens haze in low ground */
   float4x4 uShadowViewProj; /* world to the shadow map's clip space */
 };
 
@@ -82,15 +92,21 @@ float sunReaching(float3 worldPos, float3 normal) {
   }
   float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
   float lit = 0.0;
-  for (int dy = -1; dy <= 1; dy++) {
-    for (int dx = -1; dx <= 1; dx++) {
-      float2 at = uv + float2(dx, dy) * uShadow.y * 1.4;
+  int each = uMore.x > 1.5 ? 2 : 1;
+  /* The samples reach the same way out whatever their number, so more of
+   * them make a smoother edge of the same width. */
+  float spread = uShadow.y * 2.8 / float(each);
+  for (int dy = -each; dy <= each; dy++) {
+    for (int dx = -each; dx <= each; dx++) {
+      float2 at = uv + float2(dx, dy) * spread;
       float nearest = uShadowMap.SampleLevel(uShadowSampler, at, 0.0).r;
       lit += (clip.z - 0.00015 <= nearest) ? 1.0 : 0.0;
     }
   }
+  lit /= float((2 * each + 1) * (2 * each + 1));
+  lit = smoothstep(0.0, 1.0, lit);
   /* Shadows fade out towards the edge of the area the map covers. */
-  return lerp(lit / 9.0, 1.0, smoothstep(0.86, 1.0, edge));
+  return lerp(lit, 1.0, smoothstep(0.86, 1.0, edge));
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
@@ -215,11 +231,16 @@ float4 main(FragmentInput input) : SV_Target0 {
     float ripple = slow * 0.6 + quick * 0.4;
     float glint = smoothstep(0.66, 0.74, ripple) * saturate(1.0 - pixel * 4.0);
     float low = 1.0 - saturate(toCamera.y / max(distance, 0.001));
+    /* The sun's glitter: where the level water would throw the sun at the
+     * eye, the tops of the ripples flash brighter than white. */
+    float3 halfway = normalize(toCamera / max(distance, 0.001) - uLightDir.xyz);
+    float sun = pow(saturate(halfway.y), 120.0) * glint * 2.0 * input.colour.b;
+    float3 mirrored = lerp(uFogColour.rgb, uSky.rgb, 0.5 * saturate(1.0 - low));
     if (input.uv.x > -0.5 || input.colour.a > 0.998) {
       /* Solid water, as a tile sheet's is. */
       colour.rgb *= 0.90 + 0.20 * ripple;
-      colour.rgb += 0.07 * glint;
-      colour.rgb = lerp(colour.rgb, uFogColour.rgb, 0.38 * low * low * low);
+      colour.rgb += 0.07 * glint + sun;
+      colour.rgb = lerp(colour.rgb, mirrored, 0.38 * low * low * low);
     } else {
       /* See-through water over its bed. The alpha is the depth:
        * SCENE3D_WATER_ALPHA in scene3d_types.h. Shallow water is pale and
@@ -230,8 +251,8 @@ float4 main(FragmentInput input) : SV_Target0 {
       float3 pale = saturate(colour.rgb * float3(1.75, 1.42, 1.12));
       colour.rgb = lerp(pale, colour.rgb, deep);
       colour.rgb *= 0.90 + 0.20 * ripple;
-      colour.rgb += 0.07 * glint * deep;
-      colour.rgb = lerp(colour.rgb, uFogColour.rgb, 0.38 * low * low * low);
+      colour.rgb += (0.07 * glint + sun) * deep;
+      colour.rgb = lerp(colour.rgb, mirrored, 0.38 * low * low * low);
       float wash = valueNoise(p * 3.1 + float2(time * 0.25, -time * 0.19));
       float reach = 0.035 + 0.045 * wash + 0.012 * sin(time * 1.3 + p.x + p.y);
       float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
@@ -248,7 +269,10 @@ float4 main(FragmentInput input) : SV_Target0 {
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
    * at full brightness. */
-  if (normalLength > 0.001) {
+  if (material > 6.5) {
+    /* Glow: its own colour, several times over, whatever the light. */
+    colour.rgb *= uSky.w;
+  } else if (normalLength > 0.001) {
     float facing = max(dot(lightNormal, -uLightDir.xyz), 0.0);
     if (uShadow.x > 0.0 && facing > 0.0) {
       facing *= 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
@@ -257,12 +281,20 @@ float4 main(FragmentInput input) : SV_Target0 {
      * the two shaded sides of a box differ slightly. */
     float sky = 0.86 + 0.14 * lightNormal.y +
                 0.05 * dot(lightNormal, float3(0.6, 0.0, -0.8));
-    colour.rgb *= saturate(uAmbient.rgb * sky + uLightColour.rgb * facing);
+    colour.rgb *= uAmbient.rgb * sky + uLightColour.rgb * facing;
   }
 
   float haze = uParams.w;
   if (uParams.y > uParams.x) {
     float fog = saturate((distance - uParams.x) / (uParams.y - uParams.x));
+    if (uMore.y > 0.5) {
+      /* Haze lies in low ground: it begins sooner in a valley and later on
+       * a ridge, and all of it is complete at the same distance. */
+      float lying = exp(-max(input.worldPos.y, 0.0) * 0.30);
+      fog = saturate(fog * (0.55 + 0.85 * lying));
+      fog = max(fog, saturate((distance - uParams.x) / (uParams.y - uParams.x) *
+                              4.0 - 3.0));
+    }
     haze = 1.0 - (1.0 - haze) * (1.0 - fog);
   }
   colour.rgb = lerp(colour.rgb, uFogColour.rgb, saturate(haze));

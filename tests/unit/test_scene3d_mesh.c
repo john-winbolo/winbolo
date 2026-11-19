@@ -322,7 +322,8 @@ int run_scene3d_models(void) {
     }
 
     /* Smoke and dust are see-through and thin out; a flash and the fire of
-     * an explosion glow, which is a vertex with no normal. */
+     * an explosion glow, which is a vertex whose texture coordinate names
+     * the glow material. */
     {
         int last = 256;
         uint32_t i, glow = 0, clear = 0;
@@ -335,14 +336,16 @@ int run_scene3d_models(void) {
         scene3dMeshClear(&m);
         UT_ASSERT(scene3dModelMuzzleFlash(&m, 0));
         for (i = 0; i < m.vertCount; i++) {
-            const float *n = m.verts[i].normal;
-            UT_ASSERT(n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f);
+            UT_ASSERT(m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
+                      m.verts[i].uv[1] == SCENE3D_MATERIAL_GLOW);
         }
         scene3dMeshClear(&m);
         UT_ASSERT(scene3dModelExplosion(&m, 5));
         for (i = 0; i < m.vertCount; i++) {
-            const float *n = m.verts[i].normal;
-            if (n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f) glow++;
+            if (m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
+                m.verts[i].uv[1] == SCENE3D_MATERIAL_GLOW) {
+                glow++;
+            }
             if (m.verts[i].rgba[3] < 255) clear++;
         }
         UT_ASSERT(glow > 0 && clear > 0 && glow < m.vertCount);
