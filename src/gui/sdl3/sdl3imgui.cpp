@@ -1833,6 +1833,47 @@ static void view3dPlaceWindow(ClientSim *cs) {
     clientMutexRelease();
 }
 
+/* Where the classic view's window stood when the 3D view came up, to put it
+ * back when the 3D view goes. */
+static bool s_view3dHaveScroll = false;
+static int  s_view3dScrollX = 0, s_view3dScrollY = 0;
+
+static void view3dSaveWindow(ClientSim *cs) {
+    clientMutexWaitFor();
+    s_view3dScrollX = (int)clientSimGetXOffset(cs);
+    s_view3dScrollY = (int)clientSimGetYOffset(cs);
+    s_view3dHaveScroll = true;
+    clientMutexRelease();
+}
+
+/* Puts the classic view's window back where it stood before the 3D view
+ * moved it. A tank that has driven on since then is brought two squares
+ * inside the window's edge, which is where the classic scroll would have
+ * carried the window to as the tank drove. */
+static void view3dRestoreWindow(ClientSim *cs) {
+    float tankX = 0.0f, tankY = 0.0f;
+    if (!s_view3dHaveScroll) return;
+    s_view3dHaveScroll = false;
+    clientMutexWaitFor();
+    if (!clientSimIsInItemView(cs)) {
+        int offX = s_view3dScrollX, offY = s_view3dScrollY;
+        if (clientSimIsMyTankAlive(cs) &&
+            clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+            int tx = (int)SDL_floorf(tankX), ty = (int)SDL_floorf(tankY);
+            /* The window is the fifteen squares after its offset. */
+            if (tx < offX + 3)  offX = tx - 3;
+            if (tx > offX + 13) offX = tx - 13;
+            if (ty < offY + 3)  offY = ty - 3;
+            if (ty > offY + 13) offY = ty - 13;
+        }
+        int dx = offX - (int)clientSimGetXOffset(cs);
+        int dy = offY - (int)clientSimGetYOffset(cs);
+        if (dx != 0) clientSimPanX(cs, dx);
+        if (dy != 0) clientSimPanY(cs, dy);
+    }
+    clientMutexRelease();
+}
+
 /* Once a frame in a game: the switch key, bringing the view in line with the
  * setting, and the message that says why the view did not come up. */
 static void view3dFrame(ClientSim *cs) {
@@ -1887,9 +1928,15 @@ static void view3dFrame(ClientSim *cs) {
         }
     }
     if (want != s_view3dApplied) {
+        if (want) {
+            view3dSaveWindow(cs);
+        } else if (running) {
+            view3dRestoreWindow(cs);
+        }
         view3dApply(want);
         s_view3dApplied = want;
     }
+    if (!running) s_view3dHaveScroll = false;
     if (want) view3dPlaceWindow(cs);
 
     {
