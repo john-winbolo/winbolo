@@ -266,12 +266,12 @@ int run_scene3d_camera_pick(void) {
     {
         float hit[3], sx, sy, world[3];
         int mx = -1, my = -1;
-        memset(heights, 8, 256 * 256);
+        memset(heights, 16, 256 * 256);
         scene3dCameraSetSlide(&cam, 0.3f);
-        scene3dCameraUpdate(&cam, 40.5f, 8.0f * SCENE3D_HEIGHT_STEP, 70.5f,
+        scene3dCameraUpdate(&cam, 40.5f, 16.0f * SCENE3D_HEIGHT_STEP, 70.5f,
                             0.0f, 0.0f);
         world[0] = 42.5f;
-        world[1] = 8.0f * SCENE3D_HEIGHT_STEP;
+        world[1] = 16.0f * SCENE3D_HEIGHT_STEP;
         world[2] = 66.5f;
         UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
         UT_ASSERT(scene3dCameraPickGround(&cam, sx, sy, heights, hit, &mx, &my));
@@ -282,7 +282,7 @@ int run_scene3d_camera_pick(void) {
 
         /* A hill in the way is picked before the low ground behind it. */
         memset(heights, 0, 256 * 256);
-        for (x = 30; x < 50; x++) heights[64 * 256 + x] = 40;
+        for (x = 30; x < 50; x++) SCENE3D_HEIGHT_AT(heights, x, 64) = 80;
         scene3dCameraSetSlide(&cam, 0.0f);
         scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 0.0f, 0.0f);
         world[0] = 40.5f;
@@ -439,6 +439,22 @@ int run_scene3d_camera_rig(void) {
             UT_ASSERT(tx > 0.0f && tx < 1280.0f && ty > 0.0f && ty < 720.0f);
         }
         UT_ASSERT(fabsf(lastPitch - PI_F * 0.5f) < 1e-5f);
+    }
+    /* The first half of the slide stays close to the tank, and most of the
+     * pull-out to the whole block is in the last third. */
+    {
+        float top, half, twoThirds;
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraRefresh(&cam);
+        top = cam.distance;
+        scene3dCameraSetSlide(&cam, 0.5f);
+        scene3dCameraRefresh(&cam);
+        half = cam.distance;
+        scene3dCameraSetSlide(&cam, 2.0f / 3.0f);
+        scene3dCameraRefresh(&cam);
+        twoThirds = cam.distance;
+        UT_ASSERT_MSG(half >= 12.0f && half <= 16.0f, "%f", (double)half);
+        UT_ASSERT(top > 40.0f && twoThirds < top * 0.5f);
     }
     return 0;
 }

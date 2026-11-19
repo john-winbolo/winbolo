@@ -67,40 +67,50 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_TREE_VARIANTS      4
 #define SCENE3D_EXPLOSION_STAGES   8
 
-/* Hull, two tracks, a turret and a fixed barrel pointing the way the tank
- * faces. team colours the hull and turret. */
+/* Hull, two tracks with guards over them, an engine deck, a turret with a
+ * hatch and a fixed barrel pointing the way the tank faces. team colours the
+ * hull and turret, and the track guards are a paler shade of it so the tank
+ * stands out from above. */
 bool scene3dModelTank(Scene3dMesh *out, const uint8_t team[4]);
 
-/* A wooden hull with its bow to the north. */
+/* A wooden hull with its bow to the north, a gunwale and a stern bench. */
 bool scene3dModelBoat(Scene3dMesh *out);
 
 /* The boat with the tank standing on its deck. */
 bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]);
 
-/* A small standing figure, its body in the team colour. With parachute it
- * hangs under a canopy, feet still at y = 0. */
+/* A small standing figure in a yellow hard hat, its body in the team colour.
+ * With parachute it hangs under a canopy, feet still at y = 0. */
 bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
                          bool parachute);
 
-/* An eight-sided pillbox. damage runs 0 to SCENE3D_PILL_DAMAGE_MAX: each
- * step lowers the wall unevenly, and the roof piece is gone from 6 up. */
+/* An eight-sided pillbox with a firing slit in each compass face, on a wide
+ * footing in the owner's colour and under a cap in it. damage runs 0 to
+ * SCENE3D_PILL_DAMAGE_MAX: each step lowers the wall unevenly, scorches it
+ * and shrinks the cap, and both the footing and the cap are there at every
+ * step, so the owner can be read from straight above. */
 bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
 
-/* A base: a low rim round the square, four posts and a small depot, open
- * enough that the ground under it shows. */
+/* A base: a kerb round the square, four corner posts topped in the owner's
+ * colour, a wide flat disc in that colour with a pale middle, and a flag.
+ * Everything a tank drives over is under 0.05 high. */
 bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
 
-/* One tree. variant picks the shape (cone, two cones, blob, tall cone) and
- * wraps past SCENE3D_TREE_VARIANTS. */
+/* One tree. variant picks the shape (round crown, fir, wide low crown, tall
+ * narrow crown) and wraps past SCENE3D_TREE_VARIANTS. A tree is under a
+ * wall's height and its crown starts about where a tank's turret roof is, so
+ * a forest covers a tank from above and still shows it from behind. */
 bool scene3dModelTree(Scene3dMesh *out, unsigned variant);
 
 bool scene3dModelMine(Scene3dMesh *out);
 
-/* A shell pointing north, centred on the origin. */
+/* A shell pointing north, centred on the origin, with a short pale streak
+ * behind it. */
 bool scene3dModelShell(Scene3dMesh *out);
 
-/* A burst centred on the origin. stage 0 is the small bright first frame and
- * 7 the wide grey last one. */
+/* A burst centred on the origin. stage 0 is the small bright first frame,
+ * the fire and its spikes are biggest at 2 and 3, and by 7 only spreading
+ * smoke is left. */
 bool scene3dModelExplosion(Scene3dMesh *out, int stage);
 
 /* Any of the above by kind, for a drawer that keeps a table of built

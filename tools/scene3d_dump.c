@@ -27,8 +27,8 @@
  *
  *  Usage: Scene3dDump [output directory]
  *
- *  The ground is drawn in its flat fallback colours, since
- *  there is no tile atlas here.
+ *  The ground is the painted one, built with no tile atlas,
+ *  without the patterns and shadows the GPU drawer adds.
  *********************************************************/
 
 #include <math.h>
@@ -130,8 +130,12 @@ static void imageDrawMesh(Image *img, const Scene3dMesh *m,
     area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
     if (area >= 0.0f) continue;
 
+    /* A normal's length is its material, so only its direction is used. */
     shade = v[0]->normal[0] * kLight[0] + v[0]->normal[1] * kLight[1] +
             v[0]->normal[2] * kLight[2];
+    shade /= fmaxf(1e-6f, sqrtf(v[0]->normal[0] * v[0]->normal[0] +
+                                v[0]->normal[1] * v[0]->normal[1] +
+                                v[0]->normal[2] * v[0]->normal[2]));
     if (shade < 0.0f) shade = 0.0f;
     shade = 0.45f + 0.55f * shade;
 
@@ -223,10 +227,10 @@ static void sampleHeights(uint8_t *heights) {
   int x, y;
   for (x = 0; x < MAP_ARRAY_SIZE; x++) {
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
-      float wave = 3.0f + 2.5f * sinf((float)x * 0.35f) * cosf((float)y * 0.3f);
+      float wave = 6.0f + 5.0f * sinf((float)x * 0.35f) * cosf((float)y * 0.3f);
       int h = (int)(wave + 0.5f);
-      if (x >= 30 && x <= 38 && y >= 30 && y <= 38) h = 12;
-      heights[y * MAP_ARRAY_SIZE + x] = (uint8_t)h;
+      if (x >= 30 && x <= 38 && y >= 30 && y <= 38) h = 24;
+      SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)h;
     }
   }
 }

@@ -23,9 +23,11 @@
  *  16x16-square chunk of the 256x256 map. Vertices are in
  *  world space, so a chunk is drawn with no model matrix.
  *
- *  Heights. Every builder takes `heights`, one byte for each
- *  square at heights[my * 256 + mx], or NULL for a flat map.
- *  One height unit is SCENE3D_HEIGHT_STEP of a square. A
+ *  Heights. Every builder takes `heights`, the sim's height
+ *  layer: one byte for each square at heights[mx * 256 + my],
+ *  the same order as OverviewMap.tile[mx][my], or NULL for a
+ *  flat map. SCENE3D_HEIGHT_AT reads one. One height unit is
+ *  SCENE3D_HEIGHT_STEP of a square, eight to a wall. A
  *  square's corner is the average of the squares round that
  *  corner that are within SCENE3D_CLIFF_STEP units of the
  *  square itself, so a gentle change is a slope and a bigger
@@ -58,17 +60,22 @@ extern "C" {
 #define SCENE3D_CHUNK_INDEX(chunkX, chunkY) \
   ((chunkY) * SCENE3D_CHUNKS_ACROSS + (chunkX))
 
-#define SCENE3D_HEIGHT_STEP      0.25f    /* world units to one height unit */
-#define SCENE3D_CLIFF_STEP       2        /* a bigger difference is a cliff */
+#define SCENE3D_HEIGHT_STEP      0.125f   /* world units to one height unit */
+#define SCENE3D_CLIFF_STEP       6        /* a bigger difference is a cliff */
+/* The height units of square (mx, my) in a height layer. */
+#define SCENE3D_HEIGHT_AT(heights, mx, my) \
+  ((heights)[(mx) * MAP_ARRAY_SIZE + (my)])
 #define SCENE3D_RIVER_LEVEL      (-0.10f) /* river and boat squares */
-#define SCENE3D_SEA_LEVEL        (-0.16f) /* deep sea squares */
-#define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's roof */
+#define SCENE3D_SEA_LEVEL        (-0.10f) /* deep sea squares: one sheet of
+                                             water with the river */
+#define SCENE3D_HALF_WALL_HEIGHT 0.45f    /* a half building's stumps, give
+                                             or take 0.2 */
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 128
-#define SCENE3D_REMEMBERED_G 138
-#define SCENE3D_REMEMBERED_B 158
+#define SCENE3D_REMEMBERED_R 150
+#define SCENE3D_REMEMBERED_G 160
+#define SCENE3D_REMEMBERED_B 178
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
@@ -76,15 +83,16 @@ typedef enum Scene3dGroundKind {
   SCENE3D_GROUND_GRASS,      /* flat quad; also any index not listed below */
   SCENE3D_GROUND_SWAMP,      /* flat quad */
   SCENE3D_GROUND_ROAD,       /* flat quad */
-  SCENE3D_GROUND_BRIDGE,     /* road over water: flat quad at ground level */
+  SCENE3D_GROUND_BRIDGE,     /* road over water: a deck over river (painted)
+                                or a flat quad at ground level (tiles) */
   SCENE3D_GROUND_CRATER,     /* dished patch */
-  SCENE3D_GROUND_RUBBLE,     /* low uneven mound */
+  SCENE3D_GROUND_RUBBLE,     /* flat ground strewn with small blocks */
   SCENE3D_GROUND_FOREST,     /* flat quad and two to four trees */
-  SCENE3D_GROUND_RIVER,      /* flat quad at SCENE3D_RIVER_LEVEL */
-  SCENE3D_GROUND_DEEP_SEA,   /* flat quad at SCENE3D_SEA_LEVEL */
+  SCENE3D_GROUND_RIVER,      /* water at SCENE3D_RIVER_LEVEL, banked */
+  SCENE3D_GROUND_DEEP_SEA,   /* darker water at SCENE3D_SEA_LEVEL */
   SCENE3D_GROUND_BOAT,       /* river quad and a moored boat */
-  SCENE3D_GROUND_BUILDING,   /* box SCENE3D_WALL_HEIGHT tall, tile on roof */
-  SCENE3D_GROUND_HALF_BUILDING, /* lower box with broken stumps */
+  SCENE3D_GROUND_BUILDING,   /* brick box SCENE3D_WALL_HEIGHT tall */
+  SCENE3D_GROUND_HALF_BUILDING, /* four broken stumps of wall */
   SCENE3D_GROUND_PILL,       /* grass quad and a pillbox */
   SCENE3D_GROUND_BASE        /* the base tile as a quad and a base */
 } Scene3dGroundKind;
@@ -99,13 +107,34 @@ bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly);
  * or hidden. */
 bool scene3dGroundIsRemembered(uint8_t flags);
 
+/* How the ground's surface is drawn. Walls, half buildings, rubble blocks,
+ * trees and the models standing on squares are the same in both. */
+typedef enum Scene3dGroundStyle {
+  /* Untextured and coloured by vertex: ground colours that run into each
+   * other at square corners, roads as asphalt with a centre line, water with
+   * sloping banks and pale shallows, a bridge as a deck with rails and piers
+   * over the water, buildings with a rimmed roof. Needs no atlas. */
+  SCENE3D_GROUND_STYLE_PAINTED = 0,
+  /* Each square's top is its classic tile from the atlas, which is what the
+   * classic view shows. A tile the atlas lacks is painted. */
+  SCENE3D_GROUND_STYLE_TILES
+} Scene3dGroundStyle;
+
 /* Clears `out` and builds chunk (chunkX, chunkY), each 0..15, which covers
- * squares chunkX * 16 .. chunkX * 16 + 15 and likewise down. atlas may be
- * NULL, and so may any rect in it be all zero: those squares are drawn in a
- * flat colour. False only when memory ran out; `out` is then incomplete. */
+ * squares chunkX * 16 .. chunkX * 16 + 15 and likewise down, in the painted
+ * style. atlas is not used and may be NULL. False only when memory ran out;
+ * `out` is then incomplete. */
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY);
+
+/* The same in a chosen style. SCENE3D_GROUND_STYLE_TILES with a NULL atlas
+ * is the painted style. A painted mesh takes no texture, and drawing it with
+ * the atlas texture bound does no harm. */
+bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
+                                   const Scene3dAtlas *atlas,
+                                   const uint8_t *heights, int chunkX,
+                                   int chunkY, Scene3dGroundStyle style);
 
 /* Marks, in a SCENE3D_CHUNK_COUNT array, every chunk whose mesh depends on
  * square (mx, my): its own, and the neighbours when it is on a chunk edge,

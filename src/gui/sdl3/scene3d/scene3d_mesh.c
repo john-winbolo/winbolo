@@ -182,6 +182,19 @@ bool scene3dMeshAddQuad(Scene3dMesh *m, const float p0[3], const float p1[3],
   return true;
 }
 
+void scene3dMeshSetMaterial(Scene3dMesh *m, uint32_t firstVert,
+                            float material) {
+  uint32_t i;
+  for (i = firstVert; i < m->vertCount; i++) {
+    float *n = m->verts[i].normal;
+    float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-12f) continue;
+    n[0] *= material / len;
+    n[1] *= material / len;
+    n[2] *= material / len;
+  }
+}
+
 bool scene3dMeshAddBox(Scene3dMesh *m, const float lo[3], const float hi[3],
                        const uint8_t rgba[4], unsigned faces) {
   float p[4][3];

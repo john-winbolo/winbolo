@@ -52,14 +52,25 @@ typedef struct Scene3dFragmentUniforms {
   float fogColour[4];
   float cameraPos[4];
   float params[4]; /* fog start, fog end, alpha cutoff, haze */
+  float shadow[4]; /* strength, one shadow map texel in uv, time, unused */
+  float shadowViewProj[16];
 } Scene3dFragmentUniforms;
+
+/* The shadow map is square, this many pixels a side. */
+#define SCENE3D_SHADOW_MAP_SIZE 2048
 
 struct Scene3dGpu {
   SDL_GPUDevice           *device;
   SDL_GPUGraphicsPipeline *pipelines[SCENE3D_PIPELINE_COUNT];
   SDL_GPUSampler          *samplerNearest;
   SDL_GPUSampler          *samplerLinear;
+  SDL_GPUSampler          *samplerAtlas; /* nearest, blending between sizes */
   SDL_GPUTexture          *white; /* bound where a draw has no texture */
+  /* Shadows. All NULL on a device with no depth format that can be both
+   * drawn to and sampled; frames then draw without them. */
+  SDL_GPUGraphicsPipeline *shadowPipeline;
+  SDL_GPUTexture          *shadowMap;
+  SDL_GPUTextureFormat     shadowFormat;
   SDL_GPUTextureFormat     depthFormat;
   SDL_GPUSampleCount       sampleCount;
 
@@ -69,6 +80,12 @@ struct Scene3dGpu {
   Scene3dVertexUniforms   vertexUniforms;
   Scene3dFragmentUniforms fragmentUniforms;
   int                     boundPipeline;
+  /* The same frame as the light sees it, recorded beside the frame itself
+   * and handed to the GPU first. NULL in a frame with no shadows. */
+  SDL_GPUCommandBuffer   *shadowCmd;
+  SDL_GPURenderPass      *shadowPass;
+  Scene3dVertexUniforms   shadowVertexUniforms;
+  Scene3dFragmentUniforms shadowFragmentUniforms;
 };
 
 struct Scene3dGpuMesh {
@@ -81,7 +98,7 @@ struct Scene3dGpuMesh {
 
 struct Scene3dGpuTexture {
   SDL_GPUTexture *texture;
-  bool            smooth;
+  SDL_GPUSampler *sampler; /* one of the drawer's; not owned */
 };
 
 struct Scene3dGpuTarget {
@@ -106,7 +123,7 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
  * one of buffer and texture is set. */
 static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
                           SDL_GPUBuffer *buffer, SDL_GPUTexture *texture,
-                          Uint32 width, Uint32 height) {
+                          Uint32 width, Uint32 height, Uint32 mipLevel) {
   SDL_GPUTransferBufferCreateInfo tbInfo;
   SDL_zero(tbInfo);
   tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -150,6 +167,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
       SDL_zero(dst);
       src.transfer_buffer = transfer;
       dst.texture = texture;
+      dst.mip_level = mipLevel;
       dst.w = width;
       dst.h = height;
       dst.d = 1;
@@ -179,7 +197,7 @@ static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
   } else {
     info.code = spirv ? kScene3dFragSpirv : kScene3dFragDxil;
     info.code_size = spirv ? sizeof kScene3dFragSpirv : sizeof kScene3dFragDxil;
-    info.num_samplers = 1;
+    info.num_samplers = 2;
     info.num_uniform_buffers = 1;
   }
   info.entrypoint = "main";
@@ -193,9 +211,10 @@ static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
   return shader;
 }
 
+/* shadow makes the pipeline that draws depth alone into the shadow map. */
 static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
     Scene3dGpu *gpu, SDL_GPUShader *vertex, SDL_GPUShader *fragment,
-    uint32_t flags) {
+    uint32_t flags, bool shadow) {
   SDL_GPUVertexBufferDescription bufferDesc;
   SDL_zero(bufferDesc);
   bufferDesc.slot = 0;
@@ -256,6 +275,18 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   info.target_info.num_color_targets = 1;
   info.target_info.depth_stencil_format = gpu->depthFormat;
   info.target_info.has_depth_stencil_target = true;
+  if (shadow) {
+    /* Both sides of every face cast, and depth is pushed away from the
+     * light a little so a lit face does not shadow itself. */
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.rasterizer_state.enable_depth_bias = true;
+    info.rasterizer_state.depth_bias_constant_factor = 1.5f;
+    info.rasterizer_state.depth_bias_slope_factor = 2.0f;
+    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    info.target_info.color_target_descriptions = NULL;
+    info.target_info.num_color_targets = 0;
+    info.target_info.depth_stencil_format = gpu->shadowFormat;
+  }
 
   SDL_GPUGraphicsPipeline *pipeline =
       SDL_CreateGPUGraphicsPipeline(gpu->device, &info);
@@ -320,8 +351,44 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
       scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_FRAGMENT);
   bool ok = (vertex != NULL && fragment != NULL);
   for (uint32_t i = 0; ok && i < SCENE3D_PIPELINE_COUNT; i++) {
-    gpu->pipelines[i] = scene3dCreatePipeline(gpu, vertex, fragment, i);
+    gpu->pipelines[i] = scene3dCreatePipeline(gpu, vertex, fragment, i, false);
     ok = (gpu->pipelines[i] != NULL);
+  }
+
+  /* The shadow map: a depth image the light draws into and the frame reads.
+   * Without a format that does both there are no shadows. */
+  static const SDL_GPUTextureFormat shadowFormats[] = {
+      SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D16_UNORM};
+  gpu->shadowFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+  for (size_t i = 0; ok && i < SDL_arraysize(shadowFormats); i++) {
+    if (SDL_GPUTextureSupportsFormat(
+            device, shadowFormats[i], SDL_GPU_TEXTURETYPE_2D,
+            SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+      gpu->shadowFormat = shadowFormats[i];
+      break;
+    }
+  }
+  if (ok && gpu->shadowFormat != SDL_GPU_TEXTUREFORMAT_INVALID) {
+    SDL_GPUTextureCreateInfo mapInfo;
+    SDL_zero(mapInfo);
+    mapInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    mapInfo.format = gpu->shadowFormat;
+    mapInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET |
+                    SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    mapInfo.width = SCENE3D_SHADOW_MAP_SIZE;
+    mapInfo.height = SCENE3D_SHADOW_MAP_SIZE;
+    mapInfo.layer_count_or_depth = 1;
+    mapInfo.num_levels = 1;
+    gpu->shadowMap = SDL_CreateGPUTexture(device, &mapInfo);
+    gpu->shadowPipeline =
+        gpu->shadowMap != NULL
+            ? scene3dCreatePipeline(gpu, vertex, fragment, 0, true)
+            : NULL;
+    if (gpu->shadowPipeline == NULL) {
+      SDL_ReleaseGPUTexture(device, gpu->shadowMap);
+      gpu->shadowMap = NULL;
+    }
   }
   /* A pipeline keeps what it needs of its shaders. */
   SDL_ReleaseGPUShader(device, vertex);
@@ -340,6 +407,12 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
     samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
     gpu->samplerLinear = SDL_CreateGPUSampler(device, &samplerInfo);
+    /* A tile sheet: the nearest pixel of the two nearest sizes, mixed. */
+    samplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    samplerInfo.max_lod = 16.0f;
+    gpu->samplerAtlas = SDL_CreateGPUSampler(device, &samplerInfo);
 
     SDL_GPUTextureCreateInfo texInfo;
     SDL_zero(texInfo);
@@ -354,9 +427,9 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
 
     static const Uint8 whitePixel[4] = {255, 255, 255, 255};
     ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
-          gpu->white != NULL &&
+          gpu->samplerAtlas != NULL && gpu->white != NULL &&
           scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
-                        1, 1));
+                        1, 1, 0));
     if (!ok) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
                    SDL_GetError());
@@ -379,7 +452,10 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   }
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
+  SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
   SDL_ReleaseGPUTexture(gpu->device, gpu->white);
+  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
+  SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMap);
   SDL_free(gpu);
 }
 
@@ -430,9 +506,9 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     return false;
   }
   if (!scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
-                     NULL, 0, 0) ||
+                     NULL, 0, 0, 0) ||
       !scene3dUpload(gpu, mesh->indices, indexBytes, gpuMesh->indexBuffer,
-                     NULL, 0, 0)) {
+                     NULL, 0, 0, 0)) {
     return false;
   }
   gpuMesh->indexCount = mesh->indexCount;
@@ -463,9 +539,38 @@ void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh) {
   SDL_free(gpuMesh);
 }
 
-Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
-                                           const uint8_t *rgba, int width,
-                                           int height, bool smooth) {
+/* Halves a picture: each pixel of dst is the mean of a 2x2 block of src,
+ * colours weighted by alpha so that clear pixels add no colour. */
+static void scene3dHalve(uint8_t *dst, const uint8_t *src, int srcW, int srcH) {
+  int dstW = srcW / 2, dstH = srcH / 2;
+  for (int y = 0; y < dstH; y++) {
+    for (int x = 0; x < dstW; x++) {
+      unsigned sum[3] = {0, 0, 0}, alpha = 0;
+      for (int k = 0; k < 4; k++) {
+        const uint8_t *px =
+            &src[((size_t)(y * 2 + (k >> 1)) * (size_t)srcW +
+                  (size_t)(x * 2 + (k & 1))) * 4];
+        sum[0] += (unsigned)px[0] * px[3];
+        sum[1] += (unsigned)px[1] * px[3];
+        sum[2] += (unsigned)px[2] * px[3];
+        alpha += px[3];
+      }
+      uint8_t *out = &dst[((size_t)y * (size_t)dstW + (size_t)x) * 4];
+      for (int c = 0; c < 3; c++) {
+        out[c] = alpha > 0 ? (uint8_t)((sum[c] + alpha / 2) / alpha) : 0;
+      }
+      out[3] = (uint8_t)((alpha + 2) / 4);
+    }
+  }
+}
+
+/* A texture with `levels` sizes, each half the one before, made here from
+ * the full-size pixels. */
+static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
+                                                     const uint8_t *rgba,
+                                                     int width, int height,
+                                                     int levels,
+                                                     SDL_GPUSampler *sampler) {
   if (gpu == NULL || rgba == NULL || width <= 0 || height <= 0) {
     return NULL;
   }
@@ -481,18 +586,69 @@ Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
   info.width = (Uint32)width;
   info.height = (Uint32)height;
   info.layer_count_or_depth = 1;
-  info.num_levels = 1;
+  info.num_levels = (Uint32)levels;
   texture->texture = SDL_CreateGPUTexture(gpu->device, &info);
-  texture->smooth = smooth;
-  if (texture->texture == NULL ||
-      !scene3dUpload(gpu, rgba, (Uint32)width * (Uint32)height * 4, NULL,
-                     texture->texture, (Uint32)width, (Uint32)height)) {
+  texture->sampler = sampler;
+  bool ok = texture->texture != NULL &&
+            scene3dUpload(gpu, rgba, (Uint32)width * (Uint32)height * 4, NULL,
+                          texture->texture, (Uint32)width, (Uint32)height, 0);
+  if (ok && levels > 1) {
+    /* Two buffers, each level made from the one before. */
+    uint8_t *a = SDL_malloc((size_t)width * (size_t)height);
+    uint8_t *b = SDL_malloc((size_t)width * (size_t)height / 4);
+    const uint8_t *from = rgba;
+    int w = width, h = height;
+    ok = (a != NULL && b != NULL);
+    for (int level = 1; ok && level < levels; level++) {
+      uint8_t *to = (level & 1) ? a : b;
+      scene3dHalve(to, from, w, h);
+      w /= 2;
+      h /= 2;
+      ok = scene3dUpload(gpu, to, (Uint32)w * (Uint32)h * 4, NULL,
+                         texture->texture, (Uint32)w, (Uint32)h,
+                         (Uint32)level);
+      from = to;
+    }
+    SDL_free(a);
+    SDL_free(b);
+  }
+  if (!ok) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: texture %dx%d: %s", width,
                  height, SDL_GetError());
     scene3dGpuTextureDestroy(gpu, texture);
     return NULL;
   }
   return texture;
+}
+
+Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
+                                           const uint8_t *rgba, int width,
+                                           int height, bool smooth) {
+  if (gpu == NULL) {
+    return NULL;
+  }
+  return scene3dTextureCreateLevels(
+      gpu, rgba, width, height, 1,
+      smooth ? gpu->samplerLinear : gpu->samplerNearest);
+}
+
+Scene3dGpuTexture *scene3dGpuTextureCreateAtlas(Scene3dGpu *gpu,
+                                                const uint8_t *rgba, int width,
+                                                int height, int cellSize) {
+  if (gpu == NULL) {
+    return NULL;
+  }
+  /* One level for each halving of a tile, down to a single pixel. */
+  int levels = 1;
+  if (cellSize > 1 && (cellSize & (cellSize - 1)) == 0 && width > 0 &&
+      height > 0 && width % cellSize == 0 && height % cellSize == 0) {
+    for (int size = cellSize; size > 1; size /= 2) {
+      levels++;
+    }
+  }
+  return scene3dTextureCreateLevels(
+      gpu, rgba, width, height, levels,
+      levels > 1 ? gpu->samplerAtlas : gpu->samplerNearest);
 }
 
 void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture) {
@@ -631,6 +787,90 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
   return ok;
 }
 
+/* Works out the matrix that looks along the light at the ground round
+ * frame->shadowCentre and opens the pass that draws the shadow map. On any
+ * failure the frame simply has no shadows. fu->lightDir is already unit
+ * length. */
+static void scene3dShadowBegin(Scene3dGpu *gpu, const Scene3dGpuFrame *frame) {
+  Scene3dFragmentUniforms *fu = &gpu->fragmentUniforms;
+  float radius =
+      frame->shadowRadius > 0.0f ? frame->shadowRadius : SCENE3D_SHADOW_RADIUS;
+  /* Far enough along the light to hold anything that can cast into the
+   * area or be cast on inside it. */
+  float reach = radius * 3.0f + 40.0f;
+  const float *f = fu->lightDir;
+  /* The map's x and y: square to the light and to each other. */
+  float ux = 0.0f, uy = 1.0f, uz = 0.0f;
+  if (SDL_fabsf(f[1]) > 0.98f) {
+    uy = 0.0f;
+    uz = -1.0f;
+  }
+  float rx = f[1] * uz - f[2] * uy;
+  float ry = f[2] * ux - f[0] * uz;
+  float rz = f[0] * uy - f[1] * ux;
+  float rl = SDL_sqrtf(rx * rx + ry * ry + rz * rz);
+  rx /= rl;
+  ry /= rl;
+  rz /= rl;
+  ux = ry * f[2] - rz * f[1];
+  uy = rz * f[0] - rx * f[2];
+  uz = rx * f[1] - ry * f[0];
+
+  /* The centre moves a whole map pixel at a time, so a shadow's edge does
+   * not shimmer as the camera glides. */
+  float texel = 2.0f * radius / (float)SCENE3D_SHADOW_MAP_SIZE;
+  const float *c = frame->shadowCentre;
+  float cr = SDL_floorf((rx * c[0] + ry * c[1] + rz * c[2]) / texel) * texel;
+  float cu = SDL_floorf((ux * c[0] + uy * c[1] + uz * c[2]) / texel) * texel;
+  float cf = f[0] * c[0] + f[1] * c[1] + f[2] * c[2];
+
+  float *m = fu->shadowViewProj;
+  SDL_memset(m, 0, 16 * sizeof(float));
+  m[0] = rx / radius;
+  m[4] = ry / radius;
+  m[8] = rz / radius;
+  m[12] = -cr / radius;
+  m[1] = ux / radius;
+  m[5] = uy / radius;
+  m[9] = uz / radius;
+  m[13] = -cu / radius;
+  m[2] = f[0] / (2.0f * reach);
+  m[6] = f[1] / (2.0f * reach);
+  m[10] = f[2] / (2.0f * reach);
+  m[14] = 0.5f - cf / (2.0f * reach);
+  m[15] = 1.0f;
+
+  gpu->shadowCmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  if (gpu->shadowCmd == NULL) {
+    return;
+  }
+  SDL_GPUDepthStencilTargetInfo depth;
+  SDL_zero(depth);
+  depth.texture = gpu->shadowMap;
+  depth.clear_depth = 1.0f;
+  depth.load_op = SDL_GPU_LOADOP_CLEAR;
+  depth.store_op = SDL_GPU_STOREOP_STORE;
+  depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+  depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+  depth.cycle = true;
+  gpu->shadowPass = SDL_BeginGPURenderPass(gpu->shadowCmd, NULL, 0, &depth);
+  if (gpu->shadowPass == NULL) {
+    SDL_CancelGPUCommandBuffer(gpu->shadowCmd);
+    gpu->shadowCmd = NULL;
+    return;
+  }
+  SDL_BindGPUGraphicsPipeline(gpu->shadowPass, gpu->shadowPipeline);
+
+  /* The light's own pass uses the same shaders with the light's matrix and
+   * everything but the alpha test turned off. */
+  SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
+  SDL_zero(gpu->shadowFragmentUniforms);
+
+  float strength = frame->shadowStrength > 1.0f ? 1.0f : frame->shadowStrength;
+  fu->shadow[0] = strength;
+  fu->shadow[1] = 1.0f / (float)SCENE3D_SHADOW_MAP_SIZE;
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
@@ -704,6 +944,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
   fu->params[0] = frame->fogStart;
   fu->params[1] = frame->fogEnd;
+  fu->shadow[2] = frame->time;
+
+  if (frame->shadowStrength > 0.0f && gpu->shadowMap != NULL && len > 0.0f) {
+    scene3dShadowBegin(gpu, frame);
+  }
   return true;
 }
 
@@ -727,17 +972,20 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
                                  sizeof gpu->fragmentUniforms);
 
-  SDL_GPUTextureSamplerBinding sampler;
-  SDL_zero(sampler);
+  /* The draw's texture, then the shadow map (plain white, which reads as
+   * nothing in the way, in a frame without shadows). */
+  SDL_GPUTextureSamplerBinding samplers[2];
+  SDL_zeroa(samplers);
   if (draw->texture != NULL) {
-    sampler.texture = draw->texture->texture;
-    sampler.sampler =
-        draw->texture->smooth ? gpu->samplerLinear : gpu->samplerNearest;
+    samplers[0].texture = draw->texture->texture;
+    samplers[0].sampler = draw->texture->sampler;
   } else {
-    sampler.texture = gpu->white;
-    sampler.sampler = gpu->samplerNearest;
+    samplers[0].texture = gpu->white;
+    samplers[0].sampler = gpu->samplerNearest;
   }
-  SDL_BindGPUFragmentSamplers(gpu->pass, 0, &sampler, 1);
+  samplers[1].texture = gpu->shadowPass != NULL ? gpu->shadowMap : gpu->white;
+  samplers[1].sampler = gpu->samplerNearest;
+  SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 2);
 
   SDL_GPUBufferBinding vertexBinding;
   SDL_GPUBufferBinding indexBinding;
@@ -749,11 +997,42 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   SDL_BindGPUIndexBuffer(gpu->pass, &indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
   SDL_DrawGPUIndexedPrimitives(gpu->pass, draw->mesh->indexCount, 1, 0, 0, 0);
+
+  if (gpu->shadowPass == NULL ||
+      (draw->flags & (SCENE3D_DRAW_BLEND | SCENE3D_DRAW_NO_SHADOW)) != 0) {
+    return;
+  }
+  /* The same mesh as the light sees it. */
+  SDL_memcpy(gpu->shadowVertexUniforms.model, draw->model,
+             sizeof gpu->shadowVertexUniforms.model);
+  gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
+  SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
+                               sizeof gpu->shadowVertexUniforms);
+  SDL_PushGPUFragmentUniformData(gpu->shadowCmd, 0,
+                                 &gpu->shadowFragmentUniforms,
+                                 sizeof gpu->shadowFragmentUniforms);
+  samplers[1].texture = gpu->white;
+  SDL_BindGPUFragmentSamplers(gpu->shadowPass, 0, samplers, 2);
+  SDL_BindGPUVertexBuffers(gpu->shadowPass, 0, &vertexBinding, 1);
+  SDL_BindGPUIndexBuffer(gpu->shadowPass, &indexBinding,
+                         SDL_GPU_INDEXELEMENTSIZE_32BIT);
+  SDL_DrawGPUIndexedPrimitives(gpu->shadowPass, draw->mesh->indexCount, 1, 0,
+                               0, 0);
 }
 
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   if (gpu == NULL || gpu->cmd == NULL) {
     return false;
+  }
+  /* The shadow map goes to the GPU first: the frame reads it. */
+  if (gpu->shadowCmd != NULL) {
+    SDL_EndGPURenderPass(gpu->shadowPass);
+    gpu->shadowPass = NULL;
+    if (!SDL_SubmitGPUCommandBuffer(gpu->shadowCmd)) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit shadows: %s",
+                   SDL_GetError());
+    }
+    gpu->shadowCmd = NULL;
   }
   SDL_EndGPURenderPass(gpu->pass);
   gpu->pass = NULL;
