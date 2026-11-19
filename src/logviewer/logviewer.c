@@ -1945,8 +1945,9 @@ static bool lvHostDrawView3d(void) {
 
 #if defined(LV_SCENE3D)
     if (s_photoMode && (!lv_view3dIsOn() || g_lv->gameView)) {
-        /* The 3D view went off under it. */
-        s_photoMode = FALSE;
+        /* The 3D view went off under it: the camera goes back to what it was
+           doing, as it does when photo mode is left by its own key. */
+        lvHostSetPhotoMode(FALSE);
     }
     if (s_view3dFromPrefs && g_lv->isLoaded) {
         s_view3dFromPrefs = FALSE;
