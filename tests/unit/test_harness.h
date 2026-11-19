@@ -3149,6 +3149,12 @@ int run_height_rule_step_block(void);
 int run_height_rule_builder(void);
 int run_height_rule_pathfinder(void);
 int run_height_rule_reaches_client(void);
+/* Ground heights from the lobby: the seed string and the map changes
+ * (test_height_lobby.c). */
+int run_height_seed_round_trip(void);
+int run_height_lobby_random_map(void);
+int run_height_lobby_map_file(void);
+int run_height_lobby_map_upload(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);

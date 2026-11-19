@@ -220,8 +220,9 @@ typedef struct MapGenConfig {
      * hills on the land the generator made, taller for a bigger number; 5
      * gives hills four or five walls high. The terrain and the objects are
      * the same squares either way: the heights are worked out afterwards,
-     * from the seed, on their own sequence of random numbers. Not in the
-     * seed string. */
+     * from the seed, on their own sequence of random numbers. Travels in
+     * the seed string as an optional "Y" suffix, so a flat map's seed is
+     * the one it always had. */
     int hills;
 
     /* Generator-specific parameters */
@@ -351,7 +352,8 @@ void mapGenEffectiveRegion(const MapGenConfig *cfg,
  * 'S' and holds the size too, in base 32 (0-9 and A-V), 27 characters.
  * A Size that is not full adds "Z" and two hex digits, except on a
  * Natural seed, which then starts with 'Q' and gains one digit, so that
- * every seed fits in 30 characters. out must be at least 32 bytes. */
+ * every flat seed fits in 30 characters. Hills add "Y" and one hex digit
+ * after all of that. out must be at least 34 bytes. */
 void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen);
 
 /* Composite seed decoding: parses a seed string back into a config struct.

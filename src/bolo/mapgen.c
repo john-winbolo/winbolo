@@ -454,11 +454,25 @@ static bool makerStyleSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     return true;
 }
 
+static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen);
+
 void mapGenConfigToSeed(const MapGenConfig *cfg, char *out, size_t outLen) {
-    MapGenConfig c;
     if (!out || outLen == 0) return;
     out[0] = '\0';
     if (!cfg) return;
+    configToSeedFlat(cfg, out, outLen);
+    /* Hills travel as "Y" and one hex digit at the very end, after any
+     * Size, so a flat map keeps the seed it had before hills existed. */
+    if (cfg->hills > 0 && out[0] != '\0') {
+        int hills = cfg->hills > MAPGEN_HILLS_MAX ? MAPGEN_HILLS_MAX : cfg->hills;
+        size_t len = strlen(out);
+        if (len + 3 <= outLen) snprintf(out + len, outLen - len, "Y%X", (unsigned int)hills);
+        else out[0] = '\0'; /* the hills do not fit: write nothing */
+    }
+}
+
+static void configToSeedFlat(const MapGenConfig *cfg, char *out, size_t outLen) {
+    MapGenConfig c;
     c = *cfg;
     if (c.genType == MAPGEN_MAKER) mapGenClampConfig(&c);
     if (c.genType == MAPGEN_MAKER && makerAnyStyle(&c)) {
@@ -691,13 +705,37 @@ static bool seedToConfigBase(const char *seedStr, MapGenConfig *cfg) {
     }
 }
 
+static bool seedToConfigFlat(char *buf, MapGenConfig *cfg);
+
 bool mapGenSeedToConfig(const char *seedStr, MapGenConfig *cfg) {
     char buf[64];
-    char *z;
-    int size = MAPGEN_SIZE_FULL;
+    size_t len;
+    int hills = 0;
+    bool plainNumber;
     if (!seedStr || !seedStr[0] || !cfg) return false;
     if (strlen(seedStr) >= sizeof(buf)) return false;
     strcpy(buf, seedStr);
+    /* An optional "Y" and one hex digit at the very end carry the hills.
+     * No seed form uses the letter Y anywhere else. */
+    len = strlen(buf);
+    if (len >= 3 && (buf[len - 2] == 'Y' || buf[len - 2] == 'y')) {
+        int ch = toupper((unsigned char)buf[len - 1]);
+        if (!isxdigit(ch)) return false;
+        hills = isdigit(ch) ? ch - '0' : ch - 'A' + 10;
+        if (hills < 1 || hills > MAPGEN_HILLS_MAX) return false;
+        buf[len - 2] = '\0';
+    }
+    plainNumber = isdigit((unsigned char)buf[0]) != 0;
+    if (!seedToConfigFlat(buf, cfg)) return false;
+    /* A plain number only sets the seed; it keeps the hills it had. A full
+     * seed names the whole map, so one with no "Y" is a flat map. */
+    if (!plainNumber) cfg->hills = hills;
+    return true;
+}
+
+static bool seedToConfigFlat(char *buf, MapGenConfig *cfg) {
+    char *z;
+    int size = MAPGEN_SIZE_FULL;
     /* A Map Maker seed with style levers holds its own size. */
     if (buf[0] == 'S' || buf[0] == 's') return makerStyleSeedToConfig(buf, cfg);
     /* A sized Natural seed: see mapGenConfigToSeed. */

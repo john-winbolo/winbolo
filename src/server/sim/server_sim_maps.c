@@ -95,6 +95,8 @@ bool serverSimRandomMapRegenerate(ServerSim *sim) {
     sim->sim.pb->numPills = 0;
     sim->sim.bs->numBases = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, &cfg);
 
     /* Run generated objects through the same init path as file-loaded maps */
@@ -1203,6 +1205,8 @@ static bool serverSimApplyRandomMapConfig(ServerSim *sim,
     sim->sim.pb->numPills  = 0;
     sim->sim.bs->numBases  = 0;
     sim->sim.ss->numStarts = 0;
+    /* The map before this one may have had hills; a flat config raises none. */
+    mapClearHeights(&sim->sim.mp);
     mapGenRun(sim->sim.mp, sim->sim.bs, sim->sim.pb, sim->sim.ss, cfg);
 
     {
