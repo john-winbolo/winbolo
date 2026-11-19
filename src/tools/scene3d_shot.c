@@ -1036,6 +1036,9 @@ typedef struct Options {
   int         heading;    /* the followed tank's facing, 0..255 */
   int         focusX, focusY;
   bool        focusGiven;
+  int         unseen[4]; /* a block of squares nobody has seen: x0, y0, x1, y1 */
+  bool        unseenGiven;
+  const char *terrainOut; /* where to write the map's terrain as text */
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
@@ -1074,6 +1077,9 @@ static int usage(void) {
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my]\n"
           "                   [--heights file.raw] ...\n"
+          "       --unseen x0,y0,x1,y1 makes a block of squares ones\n"
+          "       nobody has seen; --terrain file.txt writes the map's\n"
+          "       terrain, a hex digit to a square\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high; --frames N times N frames;\n"
@@ -1107,6 +1113,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heading = 0;
   o->focusX = o->focusY = 0;
   o->focusGiven = false;
+  memset(o->unseen, 0, sizeof o->unseen);
+  o->unseenGiven = false;
+  o->terrainOut = NULL;
   o->eyeGiven = false;
   o->allLive = false;
   o->time = 0.0f;
@@ -1213,6 +1222,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         return false;
       }
       o->focusGiven = true;
+    } else if (strcmp(arg, "--unseen") == 0) {
+      if (sscanf(value, "%d,%d,%d,%d", &o->unseen[0], &o->unseen[1],
+                 &o->unseen[2], &o->unseen[3]) != 4) {
+        return false;
+      }
+      o->unseenGiven = true;
+    } else if (strcmp(arg, "--terrain") == 0) {
+      o->terrainOut = value;
     } else if (strcmp(arg, "--eye") == 0) {
       if (!parseVec3(value, &o->eye)) return false;
       o->eyeGiven = true;
@@ -1614,8 +1631,33 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
         ok = false;
       }
     }
+    if (ok && o->terrainOut != NULL) {
+      /* One line for each row of the map, one hex digit for each square's
+         terrain, to find a place worth a picture. */
+      FILE *text = fopen(o->terrainOut, "w");
+      if (text != NULL) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+          for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+            fputc("0123456789abcdef"[map.terrain[x][y] & 15], text);
+          }
+          fputc('\n', text);
+        }
+        fclose(text);
+      }
+    }
     if (ok) {
       shotFillOverview(om, &map, o->allLive);
+      if (o->unseenGiven) {
+        for (int x = o->unseen[0]; x <= o->unseen[2]; x++) {
+          for (int y = o->unseen[1]; y <= o->unseen[3]; y++) {
+            if (x < 0 || x >= MAP_ARRAY_SIZE || y < 0 || y >= MAP_ARRAY_SIZE) {
+              continue;
+            }
+            om->tile[x][y] = OVERVIEW_UNSEEN;
+            om->flags[x][y] = 0;
+          }
+        }
+      }
       shotBuildAtlas(&atlas, sheetW, sheetH);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
