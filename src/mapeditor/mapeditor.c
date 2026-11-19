@@ -2387,6 +2387,16 @@ static bool meValidateForSave(MapEditorState *ed) {
  * ------------------------------------------------------- */
 static bool meSaveToPath(MapEditorState *ed, const char *path) {
     if (!meValidateForSave(ed)) return false;
+    /* mapWrite refuses a map whose heights, packed, are more than a server
+       can send a joining player. Give the reason here, where the generic
+       message below would name only the file. */
+    if (!mapHeightsCanBeSent(&ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
+        snprintf(ed->errorMessage, sizeof(ed->errorMessage),
+                 "This map was not saved: its ground heights are too uneven.\n"
+                 "Packed, they are more than a game can send to a player.\n"
+                 "Even the hills out with the Smooth brush and save again.");
+        return false;
+    }
     if (!mapWrite((char *)path, &ed->mp, &ed->pb, &ed->bs, &ed->ss)) {
         snprintf(ed->errorMessage, sizeof(ed->errorMessage),
                  "Failed to write map file:\n%s", path);
