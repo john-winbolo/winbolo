@@ -32,6 +32,21 @@
  *  Mesh and texture uploads may happen at any time, between
  *  frames or inside one.
  *
+ *  What a frame looks like. Behind the scene the drawer puts
+ *  a sky, and outside the map a sea, in the haze's colour at
+ *  the horizon. The scene itself is drawn with brightness
+ *  that may go over white and is then finished into the
+ *  picture: a glow round what is brighter than white, the
+ *  creases where things meet the ground darkened, a slight
+ *  blur at the top and bottom when the camera looks down
+ *  from far off, and the brightness folded back under white.
+ *  A frame that sets none of the fields for this gets all of
+ *  it at medium quality; Scene3dGpuFrame.quality and the
+ *  SCENE3D_FRAME_NO_* flags turn parts of it off. On a
+ *  device that cannot draw into a 16-bit float image, a
+ *  frame is drawn straight into the picture as at low
+ *  quality.
+ *
  *  Every call here belongs on the thread that created the
  *  device. Failures are logged through SDL_LogError.
  *********************************************************/
@@ -84,7 +99,24 @@ typedef struct Scene3dGpuFrame {
   float shadowRadius;   /* how far from the centre shadows reach, in
                            squares; 0 means SCENE3D_SHADOW_RADIUS */
   uint32_t flags;       /* SCENE3D_FRAME_* */
+  uint32_t quality;     /* SCENE3D_QUALITY_*; 0 is medium */
+  float focus[3];       /* with SCENE3D_FRAME_FOCUS, a place the blur at the
+                           top and bottom of the picture leaves sharp: the
+                           player's tank. Without it, the middle of the
+                           picture */
+  float exposure;       /* multiplies a finished frame's brightness; 0 is 1 */
 } Scene3dGpuFrame;
+
+/* Scene3dGpuFrame.quality: what a frame spends on its looks.
+ *   low     no finishing (see SCENE3D_FRAME_NO_FINISH: no glow, no creases
+ *           darkened, no blur), no clouds, a 1024-pixel shadow map
+ *   medium  everything, with a 2048-pixel shadow map
+ *   high    the same with a 4096-pixel shadow map and smoother shadow edges
+ */
+#define SCENE3D_QUALITY_DEFAULT 0u /* medium */
+#define SCENE3D_QUALITY_LOW     1u
+#define SCENE3D_QUALITY_MEDIUM  2u
+#define SCENE3D_QUALITY_HIGH    3u
 
 #define SCENE3D_SHADOW_RADIUS   24.0f
 #define SCENE3D_SHADOW_STRENGTH 0.62f
@@ -92,6 +124,19 @@ typedef struct Scene3dGpuFrame {
 /* Scene3dGpuFrame.flags */
 #define SCENE3D_FRAME_NO_SHADOWS 0x1u /* draw no shadows whatever the shadow
                                          fields hold */
+#define SCENE3D_FRAME_NO_SKY     0x2u /* leave clearColour where nothing is
+                                         drawn, with no sky, no sea beyond
+                                         the map and no haze lying low */
+#define SCENE3D_FRAME_NO_FINISH  0x4u /* draw straight into the picture: no
+                                         glow, no blur and colours cut off at
+                                         white, as at low quality */
+#define SCENE3D_FRAME_NO_BLOOM   0x8u /* no glow round what is brighter than
+                                         white */
+#define SCENE3D_FRAME_NO_TILT_SHIFT 0x10u /* no blur at the top and bottom */
+#define SCENE3D_FRAME_NO_CLOUDS  0x20u
+#define SCENE3D_FRAME_FOCUS      0x40u /* focus is set */
+#define SCENE3D_FRAME_NO_CONTACT 0x80u /* no darkening of the creases where
+                                          things meet the ground */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */

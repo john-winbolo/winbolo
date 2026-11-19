@@ -71,7 +71,9 @@ static void triNormal(const Scene3dMesh *m, uint32_t t, float n[3]) {
 }
 
 /* How many triangles have a stored normal that disagrees with the way their
- * corners turn. */
+ * corners turn. Rounded ground stores the way the surface faces at each
+ * vertex, which may lean a long way from its triangle's own direction, so
+ * only a normal on the wrong side is counted. */
 static int badNormals(const Scene3dMesh *m) {
     uint32_t t;
     int bad = 0;
@@ -81,7 +83,7 @@ static int badNormals(const Scene3dMesh *m) {
         triNormal(m, t, n);
         len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (len < 1e-9f) continue;
-        if ((n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2]) / len < 0.5f) bad++;
+        if ((n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2]) / len < 0.15f) bad++;
     }
     return bad;
 }
@@ -152,16 +154,18 @@ int run_scene3d_ground_counts(void) {
 
     /* The plain builder paints whether or not it is handed an atlas. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
-    UT_ASSERT(m.vertCount == 256 * 5);
-    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE);
+    UT_ASSERT(m.indexCount == 256 * 12);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_MATERIAL);
 
     /* No atlas: painted ground with no texture, each square four triangles
-     * round its middle, marked as ground for the drawer. */
+     * round its middle, marked as ground for the drawer in its texture
+     * coordinate with a unit normal. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
-    UT_ASSERT(m.vertCount == 256 * 5 && m.indexCount == 256 * 12);
-    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE);
+    UT_ASSERT(m.vertCount == 256 * 12 && m.indexCount == 256 * 12);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_MATERIAL);
+    UT_ASSERT(m.verts[0].uv[1] == SCENE3D_MATERIAL_GROUND);
     UT_ASSERT(m.verts[0].rgba[1] > m.verts[0].rgba[0]); /* green */
-    UT_ASSERT(fabsf(m.verts[0].normal[1] - SCENE3D_MATERIAL_GROUND) < 1e-4f);
+    UT_ASSERT(fabsf(m.verts[0].normal[1] - 1.0f) < 1e-4f);
 
     /* One building: its ground quad becomes a roof one wall height up and
      * four walls are added, each a base course and the wall above it. */
@@ -205,9 +209,10 @@ int run_scene3d_ground_counts(void) {
                                             SCENE3D_GROUND_STYLE_TILES));
     UT_ASSERT(m.vertCount == 256 * 4 + 48 + 24);
 
-    /* Painted, the same water is a see-through surface, nine points to a
-     * square beside land, over a bed that comes up to the ground at the
-     * land and goes down to the square's depth in its middle. */
+    /* Painted, the same water is a see-through surface over a bed that
+     * comes up through it at the land and goes down to the square's depth
+     * in its middle. The shore is rounded, so the surface also covers the
+     * corners of the land squares that the water cuts off. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     {
         uint32_t water = 0, clear = 0, atShore = 0;
@@ -223,11 +228,10 @@ int run_scene3d_ground_counts(void) {
                 water++;
             }
         }
-        UT_ASSERT(water == 2 * 9);
+        UT_ASSERT(water > 2 * 9);
         UT_ASSERT(clear == water);
-        /* Every point on the land's edge: all but the two middles and the
-         * middle of the edge the two squares share, counted from each. */
-        UT_ASSERT(atShore == 2 * 7);
+        /* Some of it lies over a bed that stands clear of the water. */
+        UT_ASSERT(atShore > 0 && atShore < water);
         UT_ASSERT(SCENE3D_WATER_ALPHA(-1.0f) == 0);
         UT_ASSERT(SCENE3D_WATER_ALPHA(0.0f) > 0);
         UT_ASSERT(SCENE3D_WATER_ALPHA(SCENE3D_SEA_DEPTH) >
@@ -243,13 +247,16 @@ int run_scene3d_ground_counts(void) {
         OverviewMap *sea = makeMap();
         int x, y;
         UT_ASSERT(sea != NULL);
-        for (x = X0 - 1; x <= X0 + SCENE3D_CHUNK_SQUARES; x++) {
-            for (y = Y0 - 1; y <= Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+        /* Two squares of sea beyond the chunk all round: a square whose
+         * neighbour is on the edge of what has been seen shares that
+         * neighbour's extra vertices. */
+        for (x = X0 - 2; x <= X0 + SCENE3D_CHUNK_SQUARES + 1; x++) {
+            for (y = Y0 - 2; y <= Y0 + SCENE3D_CHUNK_SQUARES + 1; y++) {
                 sea->tile[x][y] = DEEP_SEA_SOLID;
             }
         }
         UT_ASSERT(scene3dGroundBuildChunk(&m, sea, NULL, NULL, CX, CY));
-        UT_ASSERT(m.vertCount == 256 * 8 && m.indexCount == 256 * 12);
+        UT_ASSERT(m.vertCount == 256 * 10 && m.indexCount == 256 * 12);
         free(sea);
         UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     }
@@ -375,11 +382,11 @@ int run_scene3d_ground_remembered(void) {
         om->flags[X0][Y0] = 0;
     }
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
-    /* Painted grass is five vertices a square, the first its north west
-     * corner. Squares differ a little in shade, but far less than the
+    /* Painted grass is four triangles a square, the first vertex its
+     * middle. Squares differ a little in shade, but far less than the
      * dimming. */
-    UT_ASSERT(m.vertCount == 256 * 5);
-    for (i = 0; i < m.vertCount; i += 5) {
+    UT_ASSERT(m.vertCount == 256 * 12);
+    for (i = 0; i < m.vertCount; i += 12) {
         const Scene3dVertex *nw = &m.verts[i];
         const Scene3dVertex *lit = &m.verts[m.vertCount - 1];
         if (nw->pos[0] < (float)(X0 + 8)) {
@@ -393,6 +400,21 @@ int run_scene3d_ground_remembered(void) {
         }
     }
     UT_ASSERT(dimmed == 128 && bright == 128);
+    /* Along the line where the two halves meet the dimming is half done, so
+     * the line is a short fade and not an edge. */
+    {
+        const Scene3dVertex *lit = &m.verts[m.vertCount - 1];
+        const Scene3dVertex *dim = &m.verts[12 * 20];
+        int onLine = 0;
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            if (v->pos[0] != (float)(X0 + 8)) continue;
+            UT_ASSERT(v->rgba[1] > dim->rgba[1] + 8 &&
+                      v->rgba[1] < lit->rgba[1] - 8);
+            onLine++;
+        }
+        UT_ASSERT(onLine > 0);
+    }
 
     scene3dMeshFree(&m);
     free(om);
@@ -486,7 +508,7 @@ int run_scene3d_ground_heights(void) {
     /* A level field is level at its own height and adds no geometry. */
     memset(heights, 4, (size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
-    UT_ASSERT(m.vertCount == 256 * 5);
+    UT_ASSERT(m.vertCount == 256 * 12);
     for (i = 0; i < m.vertCount; i++) {
         UT_ASSERT(m.verts[i].pos[1] == 4.0f * SCENE3D_HEIGHT_STEP);
     }
@@ -512,7 +534,7 @@ int run_scene3d_ground_heights(void) {
         }
     }
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
-    UT_ASSERT(m.vertCount == 256 * 5);
+    UT_ASSERT(m.vertCount >= 256 * 12);
     UT_ASSERT(uprightTriangles(&m) == 0);
     for (x = X0; x < X0 + 15; x++) {
         scene3dGroundCornerHeights(heights, x, Y0 + 3, c);
@@ -520,20 +542,22 @@ int run_scene3d_ground_heights(void) {
         /* This square's east corners are the next one's west corners. */
         UT_ASSERT(c[3] == d[0] && c[2] == d[1]);
     }
-    /* The height under a point is between its square's corners, and at a
-     * corner it is the corner. */
+    /* The height under a square's corner is the corner, and under its
+     * middle the square's own height. */
     scene3dGroundCornerHeights(heights, X0 + 3, Y0 + 3, c);
     UT_ASSERT(fabsf(scene3dGroundHeightAt(heights, (float)(X0 + 3),
                                           (float)(Y0 + 3)) - c[0]) < 1e-5f);
     {
         float mid = scene3dGroundHeightAt(heights, (float)X0 + 3.5f,
                                           (float)Y0 + 3.5f);
-        UT_ASSERT(fabsf(mid - (c[0] + c[1] + c[2] + c[3]) * 0.25f) < 1e-5f);
+        UT_ASSERT(fabsf(mid - (float)SCENE3D_HEIGHT_AT(heights, X0 + 3, Y0 + 3) *
+                                  SCENE3D_HEIGHT_STEP) < 1e-5f);
     }
 
     /* A step of ten units down the middle of the chunk is over the cliff
-     * threshold: each side stays level and the high side grows one face a
-     * square along the step. */
+     * threshold: each side stays level and the change between them is a
+     * short steep band of rock along the step, with no upright face and
+     * nothing see-through. */
     for (x = 0; x < MAP_ARRAY_SIZE; x++) {
         for (y = 0; y < MAP_ARRAY_SIZE; y++) {
             SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)(x < X0 + 8 ? 2 : 12);
@@ -541,34 +565,42 @@ int run_scene3d_ground_heights(void) {
     }
     UT_ASSERT(SCENE3D_CLIFF_STEP < 10);
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, heights, CX, CY));
-    /* Each face is two quads, the rock and its dark foot, closed at both
-     * ends by a triangle seen from either side; and every square along the
-     * step carries one see-through strip, a shade at the foot or a pale
-     * edge at the top. */
-    UT_ASSERT(m.vertCount == 256 * 5 + 16 * (8 + 12) + 32 * 4);
-    scene3dGroundCornerHeights(heights, X0 + 7, Y0 + 3, c);
-    scene3dGroundCornerHeights(heights, X0 + 8, Y0 + 3, d);
-    UT_ASSERT(c[3] == 2.0f * SCENE3D_HEIGHT_STEP);
-    UT_ASSERT(d[0] == 12.0f * SCENE3D_HEIGHT_STEP);
-    /* The cliff is rock, its faces look west towards the low ground, and
-     * its foot stands out over it a little way. */
+    UT_ASSERT(uprightTriangles(&m) == 0);
+    UT_ASSERT(scene3dGroundHeightAt(heights, (float)X0 + 7.5f,
+                                    (float)Y0 + 3.5f) ==
+              2.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(scene3dGroundHeightAt(heights, (float)X0 + 8.5f,
+                                    (float)Y0 + 3.5f) ==
+              12.0f * SCENE3D_HEIGHT_STEP);
+    UT_ASSERT(fabsf(scene3dGroundHeightAt(heights, (float)X0 + 8.0f,
+                                          (float)Y0 + 3.5f) -
+                    7.0f * SCENE3D_HEIGHT_STEP) < 1e-4f);
+    /* Most of each side is still level: a quarter of a square from the
+     * step the ground is within a twentieth of a square of its own height. */
+    UT_ASSERT(fabsf(scene3dGroundHeightAt(heights, (float)X0 + 7.75f,
+                                          (float)Y0 + 3.5f) -
+                    2.0f * SCENE3D_HEIGHT_STEP) < 0.05f);
+    UT_ASSERT(fabsf(scene3dGroundHeightAt(heights, (float)X0 + 8.25f,
+                                          (float)Y0 + 3.5f) -
+                    12.0f * SCENE3D_HEIGHT_STEP) < 0.05f);
+    /* The band is rock, it looks west towards the low ground, and it lies
+     * within a fifth of a square of the step. */
     {
         uint32_t rock = 0, clear = 0;
-        float farthest = (float)(X0 + 8);
         for (i = 0; i < m.vertCount; i++) {
-            const float *n = m.verts[i].normal;
-            float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            if (m.verts[i].rgba[3] < 255) clear++;
-            if (fabsf(len - SCENE3D_MATERIAL_ROCK) > 1e-3f) continue;
+            const Scene3dVertex *v = &m.verts[i];
+            if (v->rgba[3] < 255) clear++;
+            if (v->uv[0] != SCENE3D_UV_MATERIAL ||
+                v->uv[1] != SCENE3D_MATERIAL_ROCK) {
+                continue;
+            }
             rock++;
-            if (fabsf(n[2]) / len < 0.5f) UT_ASSERT(n[0] / len < -0.9f);
-            UT_ASSERT(m.verts[i].pos[0] <= (float)(X0 + 8));
-            if (m.verts[i].pos[0] < farthest) farthest = m.verts[i].pos[0];
+            UT_ASSERT(v->normal[0] < -0.5f);
+            UT_ASSERT(v->pos[0] > (float)(X0 + 8) - 0.2f &&
+                      v->pos[0] < (float)(X0 + 8) + 0.2f);
         }
-        UT_ASSERT(rock == 16 * (8 + 12));
-        UT_ASSERT(clear == 32 * 4);
-        UT_ASSERT(farthest < (float)(X0 + 8) - 0.1f &&
-                  farthest > (float)(X0 + 8) - 0.3f);
+        UT_ASSERT(rock >= 16 * 4 * 3);
+        UT_ASSERT(clear == 0);
     }
 
     /* A building on raised ground stands on it. */

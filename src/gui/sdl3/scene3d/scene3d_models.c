@@ -578,9 +578,20 @@ static void setAlpha(Scene3dMesh *m, uint32_t firstVert, int alpha) {
   for (i = firstVert; i < m->vertCount; i++) m->verts[i].rgba[3] = (uint8_t)alpha;
 }
 
-/* Makes every vertex from firstVert on glow: drawn at full brightness,
- * whatever the light and the shadows. */
+/* Makes every vertex from firstVert on glow: drawn brighter than its own
+ * colour whatever the light and the shadows, which the drawer turns into a
+ * glow round it. */
 static void setGlow(Scene3dMesh *m, uint32_t firstVert) {
+  uint32_t i;
+  for (i = firstVert; i < m->vertCount; i++) {
+    m->verts[i].uv[0] = SCENE3D_UV_MATERIAL;
+    m->verts[i].uv[1] = SCENE3D_MATERIAL_GLOW;
+  }
+}
+
+/* Makes every vertex from firstVert on unlit: drawn in its own colour
+ * whatever the light and the shadows. */
+static void setUnlit(Scene3dMesh *m, uint32_t firstVert) {
   scene3dMeshSetMaterial(m, firstVert, SCENE3D_MATERIAL_UNLIT);
 }
 
@@ -610,7 +621,7 @@ bool scene3dModelShell(Scene3dMesh *out) {
   setGlow(out, first);
   first = out->vertCount;
   if (!addSpike(out, kTail, kTrailEnd, 0.045f, trailCol)) return false;
-  setGlow(out, first);
+  setUnlit(out, first);
   for (i = first; i < out->vertCount; i++) {
     float along = (out->verts[i].pos[2] - kTail[2]) / (kTrailEnd[2] - kTail[2]);
     out->verts[i].rgba[3] = (uint8_t)(150.0f * (1.0f - along));
@@ -686,7 +697,7 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
     ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, ground + 0.02f, ground + 0.035f,
                                r, r * 0.72f, 12, 0.0f, kRing, 0);
     if (ok) {
-      setGlow(out, first);
+      setUnlit(out, first);
       setAlpha(out, first, (int)(150.0f * (1.0f - t / 0.75f)));
     }
   }

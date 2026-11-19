@@ -53,7 +53,12 @@
  *    adds the material's pattern: ripples that move with the
  *    frame's time on water, a mottle on ground, brick
  *    courses on the upright faces of masonry, pools of
- *    water in swamp, beds and cracks on rock. Ground is
+ *    water in swamp, beds and cracks on rock. A glowing
+ *    surface (fire, a muzzle flash, a shell's tracer) is
+ *    not lit at all: it is drawn several times brighter
+ *    than its colour, which a frame that is finished
+ *    afterwards shows as a glow round it and any other
+ *    frame cuts off at white. Ground is
  *    also tinted by how high it is and how steep, and
  *    carries faint contour lines. A zero normal is drawn
  *    unlit.
@@ -81,6 +86,12 @@ extern "C" {
 
 #define SCENE3D_WALL_HEIGHT 1.0f
 #define SCENE3D_UV_NONE     (-1.0f)
+/* A vertex whose u is this takes no texture either, and its v is its
+ * material in place of its normal's length. Its normal is then free to be
+ * any direction at each corner of a triangle, which is how rounded ground is
+ * lit smoothly: normals of one length that point different ways shorten
+ * between the corners, and a length could not name the material. */
+#define SCENE3D_UV_MATERIAL (-2.0f)
 
 #define SCENE3D_MATERIAL_UNLIT   0.0f
 #define SCENE3D_MATERIAL_PLAIN   1.0f
@@ -89,6 +100,7 @@ extern "C" {
 #define SCENE3D_MATERIAL_MASONRY 4.0f
 #define SCENE3D_MATERIAL_SWAMP   5.0f
 #define SCENE3D_MATERIAL_ROCK    6.0f
+#define SCENE3D_MATERIAL_GLOW    7.0f /* brighter than its own colour */
 
 /* The alpha, 0..254, that tells the drawer water is `depth` squares deep:
  * depths from -SCENE3D_WATER_DEPTH_BIAS (a bed that far above the surface)

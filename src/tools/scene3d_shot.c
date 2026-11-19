@@ -846,12 +846,17 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   Scene3dMesh mesh;
   scene3dMeshInit(&mesh);
   bool ok = true;
+  Uint64 building = 0;
+  int built = 0;
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
+      Uint64 began = SDL_GetTicksNS();
       ok = scene3dGroundBuildChunkStyled(
           &mesh, om, atlas, gHeights, cx, cy,
           atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                         : SCENE3D_GROUND_STYLE_PAINTED);
+      building += SDL_GetTicksNS() - began;
+      built += mesh.indexCount > 0 ? 1 : 0;
       if (ok && mesh.indexCount > 0) {
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
@@ -879,6 +884,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         }
       }
     }
+  }
+  if (built > 0) {
+    printf("ground: %d chunks built in %.1f ms, %.2f ms each\n", built,
+           (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);
   }
   scene3dMeshFree(&mesh);
   return ok;
@@ -987,6 +996,10 @@ typedef struct Options {
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
   bool        plain;      /* no shadows and no smaller copies of the tiles */
+  uint32_t    quality;    /* SCENE3D_QUALITY_*; 0 leaves it to the drawer */
+  uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
+  int         frames;     /* draw the scene this many times and print how
+                             long one took */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
@@ -1013,6 +1026,8 @@ static int usage(void) {
           "                   [--heights file.raw] ...\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --chunks prints each ground chunk's triangles\n"
+          "       --quality low|medium|high; --frames N times N frames;\n"
+          "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1111,6 +1126,15 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->heights = value;
     } else if (strcmp(arg, "--time") == 0) {
       o->time = (float)atof(value);
+    } else if (strcmp(arg, "--quality") == 0) {
+      o->quality = strcmp(value, "low") == 0      ? SCENE3D_QUALITY_LOW
+                   : strcmp(value, "medium") == 0 ? SCENE3D_QUALITY_MEDIUM
+                   : strcmp(value, "high") == 0   ? SCENE3D_QUALITY_HIGH
+                                                  : SCENE3D_QUALITY_DEFAULT;
+    } else if (strcmp(arg, "--flags") == 0) {
+      o->frameFlags = (uint32_t)strtoul(value, NULL, 0);
+    } else if (strcmp(arg, "--frames") == 0) {
+      o->frames = atoi(value);
     } else if (strcmp(arg, "--focus") == 0) {
       if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
           o->focusX < 1 || o->focusX > MAP_ARRAY_SIZE - 2 || o->focusY < 1 ||
@@ -1354,8 +1378,22 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (o->plain) {
       frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
     }
+    frame.quality = o->quality;
+    frame.flags |= o->frameFlags;
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&
          scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+    if (ok && o->frames > 0) {
+      /* Reading the picture back waits for the GPU, so each turn is a whole
+       * frame. */
+      Uint64 began = SDL_GetTicksNS();
+      for (int i = 0; ok && i < o->frames; i++) {
+        ok = mapSceneDraw(gpu, target, &scene, &frame) &&
+             scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+      }
+      printf("frame: %.1f ms each over %d frames\n",
+             (double)(SDL_GetTicksNS() - began) / 1.0e6 / (double)o->frames,
+             o->frames);
+    }
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
     printf("scene: %u triangles built, %d models; drawn %u triangles in %d "
@@ -1654,7 +1692,10 @@ int main(int argc, char **argv) {
   frame.fogStart = o.fogStart;
   frame.fogEnd = o.fogEnd;
   /* The board draws its own blended shadow and is checked pixel by pixel. */
-  frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
+  /* The board is checked pixel by pixel: it is drawn straight into the
+   * picture with nothing behind it. */
+  frame.flags |= SCENE3D_FRAME_NO_SHADOWS | SCENE3D_FRAME_NO_SKY |
+                 SCENE3D_FRAME_NO_FINISH;
   frame.time = 0.001f;
 
   pixels = malloc((size_t)o.width * (size_t)o.height * 4);
