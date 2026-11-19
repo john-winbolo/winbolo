@@ -2170,7 +2170,10 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                   mm[12 + k] - gpu->cameraPos[k];
           away += at[k] * at[k];
         }
-        if (SDL_sqrtf(away) - mesh->detailRadius[cell] * grow >= within) {
+        /* A distance of nothing draws none of them, not those the eye is
+         * inside. */
+        if (within <= 0.0f ||
+            SDL_sqrtf(away) - mesh->detailRadius[cell] * grow >= within) {
           continue;
         }
         if (runEnd > runFirst && start != runEnd) {
