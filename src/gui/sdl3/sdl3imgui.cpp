@@ -1795,6 +1795,43 @@ static void view3dSavePicture(void) {
     sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
 }
 
+/* How far ahead of the tank, in squares, the middle of the classic view's
+ * window is put while the chase camera is behind the tank. The tank stays
+ * three squares inside the window's trailing edge, clear of the two at which
+ * the classic scroll takes over. */
+#define VIEW3D_WINDOW_LEAD 4.0f
+
+/* Where the classic view's window sits decides which squares are live when
+ * the server's overview window is the classic one, and in the 3D view nobody
+ * can see that window: left to the classic scroll it trails with the tank two
+ * squares from its leading edge, so the camera looks out over remembered
+ * ground with no tanks drawn on it. While the 3D view is up the window is
+ * put round the tank instead, moved ahead of it by as much as the camera
+ * looks ahead: all the way at the chase position, not at all from straight
+ * above. A window a square off is left alone so it does not move back and
+ * forth as the tank turns. */
+static void view3dPlaceWindow(ClientSim *cs) {
+    float tankX = 0.0f, tankY = 0.0f;
+    clientMutexWaitFor();
+    if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
+        clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
+        float angle = (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+        float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
+        int midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
+        int midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
+        /* The view's offset is the square before its first column and row,
+           and the window is fifteen squares across. */
+        int dx = (midX - 8) - (int)clientSimGetXOffset(cs);
+        int dy = (midY - 8) - (int)clientSimGetYOffset(cs);
+        if (dx > 1 || dx < -1 || dy > 1 || dy < -1) {
+            clientSimPanX(cs, dx);
+            clientSimPanY(cs, dy);
+            clientSimSetAutoScrollOverride(cs, TRUE);
+        }
+    }
+    clientMutexRelease();
+}
+
 /* Once a frame in a game: the switch key, bringing the view in line with the
  * setting, and the message that says why the view did not come up. */
 static void view3dFrame(ClientSim *cs) {
@@ -1852,6 +1889,7 @@ static void view3dFrame(ClientSim *cs) {
         view3dApply(want);
         s_view3dApplied = want;
     }
+    if (want) view3dPlaceWindow(cs);
 
     {
         int saved = sdl3DrawScene3dTakePictureResult();
