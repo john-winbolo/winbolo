@@ -134,6 +134,12 @@ extern "C" {
                                          right down to the ground round a
                                          tank or a builder. Carries what
                                          leaves carry */
+#define SCENE3D_MATERIAL_TUFT 16.0f /* small things on the ground: tufts of
+                                       grass, reeds, stones, flowers. Drawn
+                                       only within a few squares of the eye,
+                                       thinning out with distance, and not
+                                       at all at low quality. Casts no
+                                       shadow. Carries nothing */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f

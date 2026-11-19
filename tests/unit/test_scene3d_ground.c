@@ -44,6 +44,8 @@ static OverviewMap *makeMap(void) {
     OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
     int x, y;
     if (om == NULL) return NULL;
+    /* The counts below are of the ground itself. */
+    scene3dGroundSetDetail(false);
     memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
     for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
         for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
@@ -295,6 +297,57 @@ int run_scene3d_ground_counts(void) {
     }
 
     UT_ASSERT(badNormals(&m) == 0);
+
+    /* A forest with forest all round it has a roof of leaves and no trees
+     * of its own; its edge keeps its trees. And with the small things on,
+     * open grass has tufts no taller than a fifth of a square, a road and a
+     * square with a mine have none, and the budget holds. */
+    {
+        OverviewMap *wood = makeMap();
+        uint32_t tufts = 0, roof = 0, leaves = 0;
+        int x, y;
+        UT_ASSERT(wood != NULL);
+        for (x = X0 + 2; x < X0 + 9; x++) {
+            for (y = Y0 + 2; y < Y0 + 9; y++) wood->tile[x][y] = FOREST;
+        }
+        for (y = Y0; y < Y0 + 16; y++) wood->tile[X0 + 12][y] = ROAD_VERT;
+        wood->flags[X0 + 14][Y0 + 3] |= OVERVIEW_F_MINE;
+        UT_ASSERT(!scene3dGroundForestIsDeep(wood, X0 + 2, Y0 + 2));
+        UT_ASSERT(scene3dGroundForestIsDeep(wood, X0 + 3, Y0 + 3));
+        UT_ASSERT(scene3dGroundForestIsDeep(wood, X0 + 7, Y0 + 7));
+        UT_ASSERT(!scene3dGroundForestIsDeep(wood, X0 + 8, Y0 + 7));
+        scene3dGroundSetDetail(true);
+        UT_ASSERT(scene3dGroundBuildChunk(&m, wood, NULL, NULL, CX, CY));
+        scene3dGroundSetDetail(false);
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            int sx = (int)v->pos[0], sy = (int)v->pos[2];
+            if (v->uv[0] > SCENE3D_UV_MATERIAL) continue;
+            if (v->uv[1] == SCENE3D_MATERIAL_TUFT) {
+                tufts++;
+                UT_ASSERT(v->pos[1] <= 0.2f);
+                UT_ASSERT(sx != X0 + 12);
+                UT_ASSERT(!(sx == X0 + 14 && sy == Y0 + 3));
+                UT_ASSERT(!(sx >= X0 + 2 && sx < X0 + 9 && sy >= Y0 + 2 &&
+                            sy < Y0 + 9));
+            } else if (v->uv[1] == SCENE3D_MATERIAL_CANOPY) {
+                roof++;
+                UT_ASSERT(v->pos[0] > (float)(X0 + 2) &&
+                          v->pos[0] < (float)(X0 + 9));
+            } else if (v->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+                leaves++;
+                /* No whole tree stands well inside the deep part. */
+                UT_ASSERT(!(v->pos[0] > (float)X0 + 3.6f &&
+                            v->pos[0] < (float)X0 + 7.4f &&
+                            v->pos[2] > (float)Y0 + 3.6f &&
+                            v->pos[2] < (float)Y0 + 7.4f));
+            }
+        }
+        UT_ASSERT(roof >= 25 * 12);
+        UT_ASSERT(leaves > 0);
+        UT_ASSERT(tufts > 0 && tufts <= 256 * 21 * 3 / 4);
+        free(wood);
+    }
     scene3dMeshFree(&m);
     free(om);
     return 0;

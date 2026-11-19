@@ -25,7 +25,7 @@
  * A vertex's material is the length of its normal, a SCENE3D_MATERIAL_*
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
- * 13 leaves from far off, 15 a forest's roof.
+ * 13 leaves from far off, 15 a forest's roof, 16 small things on the ground.
  * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
  * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
@@ -44,7 +44,8 @@ Texture2D    uShadowMap     : register(t1, space2);
 SamplerState uShadowSampler : register(s1, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
-  float4   uLightDir;    /* xyz: the direction the light travels, world space */
+  float4   uLightDir;    /* xyz: the direction the light travels, world
+                            space; w: where small things on the ground end */
   float4   uLightColour; /* rgb */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
@@ -138,6 +139,19 @@ float4 main(FragmentInput input) : SV_Target0 {
                                        : float3(0.0, 1.0, 0.0);
   float3 toCamera = uCameraPos.xyz - input.worldPos;
   float distance = length(toCamera);
+  if (material > 15.5 && material < 16.5) {
+    /* Small things on the ground thin out, pixel by pixel, over the last
+     * part of the way to uLightDir.w, and are lit as the ground they stand
+     * on is. */
+    uint2 at = uint2(input.pixelPos.xy) & 3u;
+    uint level = ((at.x ^ at.y) & 1u) * 8u + (at.y & 1u) * 4u +
+                 (((at.x ^ at.y) >> 1) & 1u) * 2u + ((at.y >> 1) & 1u);
+    float ends = max(uLightDir.w, 0.01);
+    float gone = smoothstep(ends * 0.6, ends, distance);
+    if ((float(level) + 0.5) / 16.0 < gone) {
+      discard;
+    }
+  }
   if (uShadow.w > 0.0 && ((material > 8.5 && material < 9.5) ||
                           (material > 12.5 && material < 13.5))) {
     /* Leaves give way to what stands in for them over the last quarter of the
@@ -161,6 +175,9 @@ float4 main(FragmentInput input) : SV_Target0 {
   /* The normal the light is worked out from. Ground leans further than it
    * is built, so a gentle slope is lit like a steeper one. */
   float3 lightNormal = normal;
+  if (material > 15.5 && material < 16.5) {
+    lightNormal = normalize(normal + float3(0.0, 1.6, 0.0));
+  }
 
   if (material > 2.5 && material < 3.5) {
     /* Ground: a soft mottle and a finer grain. */

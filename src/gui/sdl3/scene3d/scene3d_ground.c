@@ -3012,6 +3012,158 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   return true;
 }
 
+/* Whether the small things on the ground are built: on unless a caller
+ * that counts triangles turns them off. */
+static bool gDetail = true;
+
+void scene3dGroundSetDetail(bool on) { gDetail = on; }
+
+/* A thin upright spike of three faces, its foot at (x, y, z), leaning by
+ * (lx, lz) at its tip. */
+static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
+                     float tall, float lx, float lz, float turn,
+                     const uint8_t foot[4], const uint8_t tip[4]) {
+  float base[3][3], top[3];
+  int i, k;
+
+  if (!scene3dMeshReserve(out, 9, 9)) return false;
+  for (i = 0; i < 3; i++) {
+    float a = turn + (float)i * (2.0f * PI_F / 3.0f);
+    base[i][0] = x + cosf(a) * half;
+    base[i][1] = y - 0.01f;
+    base[i][2] = z + sinf(a) * half;
+  }
+  top[0] = x + lx;
+  top[1] = y + tall;
+  top[2] = z + lz;
+  for (i = 0; i < 3; i++) {
+    /* Counter-clockwise seen from outside: the ring runs clockwise seen
+       from above as the angle grows (z is south). */
+    const float *p0 = base[(i + 1) % 3], *p1 = base[i];
+    float e1[3], e2[3], n[3], len;
+    const float *corner[3];
+    for (k = 0; k < 3; k++) {
+      e1[k] = p1[k] - p0[k];
+      e2[k] = top[k] - p0[k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-12f) len = 1.0f;
+    corner[0] = p0;
+    corner[1] = p1;
+    corner[2] = top;
+    for (k = 0; k < 3; k++) {
+      Scene3dVertex *v = &out->verts[out->vertCount];
+      memcpy(v->pos, corner[k], sizeof(v->pos));
+      v->normal[0] = n[0] / len;
+      v->normal[1] = n[1] / len;
+      v->normal[2] = n[2] / len;
+      v->uv[0] = SCENE3D_UV_MATERIAL;
+      v->uv[1] = SCENE3D_MATERIAL_TUFT;
+      memcpy(v->rgba, k == 2 ? tip : foot, 4);
+      out->indices[out->indexCount++] = out->vertCount++;
+    }
+  }
+  return true;
+}
+
+/* The small things that stand on open ground, drawn only from close by
+ * (SCENE3D_MATERIAL_TUFT): tufts on grass, with a flower here and there,
+ * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
+ * builder or wide enough to hide a mine, and a square with a mine has none.
+ * At most twenty one triangles to a square and about four on average. */
+static bool addGroundDetail(Scene3dMesh *out, const GroundSquare *mine,
+                            const GroundSquare next[8], uint8_t flags,
+                            const float corner[4], const SoftCtx *soft,
+                            const uint8_t tint[4]) {
+  static const Rgb kTuftLow = { 56, 106, 44 }, kTuftTip = { 156, 196, 92 };
+  static const Rgb kReedLow = { 84, 100, 50 }, kReedTip = { 150, 150, 84 };
+  static const Rgb kStone = { 138, 134, 126 };
+  static const Rgb kPetal[3] = { { 244, 240, 226 }, { 240, 214, 96 },
+                                 { 176, 150, 214 } };
+  int mx = mine->mx, my = mine->my;
+  uint32_t h = hashSquare(mx, my, 53u);
+  uint8_t low[4], tip[4];
+  bool ok = true;
+  int count, i;
+
+  if (!gDetail || (flags & OVERVIEW_F_MINE) != 0) return true;
+#define DETAIL_Y(fx, fz)                                         \
+  (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
+                : withinSquare(corner, (fx), (fz)))
+  if (mine->kind == SCENE3D_GROUND_SWAMP) {
+    /* Reeds: on two squares in three, a clump of two or three. */
+    if (hashUnit(h) > 0.66f) return true;
+    count = 2 + (int)((h >> 9) & 1u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
+      float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
+      float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
+      shaded(low, kReedLow, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
+      shaded(tip, kReedTip, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
+      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                    0.026f, 0.14f + 0.08f * hashUnit(hr >> 11),
+                    (hashUnit(hr >> 4) - 0.5f) * 0.07f,
+                    (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
+                    low, tip);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_GRASS) {
+    /* Stones where a neighbour stands a cliff above. */
+    for (i = 0; i < 4 && ok; i++) {
+      uint32_t hs = hashSquare(mx, my, 67u + (uint32_t)i);
+      float fx, fz, size;
+      if (next[i].kind == SCENE3D_GROUND_UNSEEN ||
+          next[i].height - mine->height <= SCENE3D_CLIFF_STEP ||
+          hashUnit(hs) > 0.6f) {
+        continue;
+      }
+      fx = 0.5f + (float)kEdges[i].dx * 0.24f + (hashUnit(hs >> 4) - 0.5f) * 0.4f *
+                                                    (kEdges[i].dx == 0 ? 1.0f : 0.2f);
+      fz = 0.5f + (float)kEdges[i].dy * 0.24f + (hashUnit(hs >> 8) - 0.5f) * 0.4f *
+                                                    (kEdges[i].dy == 0 ? 1.0f : 0.2f);
+      size = 0.045f + 0.04f * hashUnit(hs >> 12);
+      shaded(low, kStone, 0.78f + 0.2f * hashUnit(hs >> 2), tint);
+      shaded(tip, kStone, 1.0f + 0.12f * hashUnit(hs >> 6), tint);
+      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                    size, size * 0.9f, size * 0.3f, 0.0f, hashUnit(hs) * PI_F,
+                    low, tip);
+    }
+    /* Tufts: on one square in three, three blades that lean apart. */
+    if (hashUnit(h) < 0.34f) {
+      uint32_t ht = hashSquare(mx, my, 71u);
+      float fx = 0.14f + 0.72f * hashUnit(ht);
+      float fz = 0.14f + 0.72f * hashUnit(ht >> 7);
+      float y = DETAIL_Y(fx, fz);
+      float tall = 0.11f + 0.07f * hashUnit(ht >> 11);
+      float turn = hashUnit(ht >> 5) * 2.0f * PI_F;
+      shaded(low, kTuftLow, 0.9f + 0.2f * hashUnit(ht >> 3), tint);
+      shaded(tip, kTuftTip, 0.9f + 0.2f * hashUnit(ht >> 9), tint);
+      for (i = 0; i < 3 && ok; i++) {
+        float a = turn + (float)i * 2.1f;
+        ok = addSpike(out, (float)mx + fx + cosf(a) * 0.03f, y,
+                      (float)my + fz + sinf(a) * 0.04f, 0.045f,
+                      tall * (i == 0 ? 1.0f : 0.78f), cosf(a) * 0.09f,
+                      sinf(a) * 0.09f, a, low, tip);
+      }
+    } else if (hashUnit(h) > 0.93f) {
+      /* A flower: a stalk with a small pale head. */
+      float fx = 0.15f + 0.7f * hashUnit(h >> 4);
+      float fz = 0.15f + 0.7f * hashUnit(h >> 10);
+      float y = DETAIL_Y(fx, fz);
+      shaded(low, kTuftLow, 1.0f, tint);
+      shaded(tip, kPetal[(h >> 13) % 3u], 1.0f, tint);
+      ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.014f, 0.08f,
+                    0.0f, 0.0f, 0.0f, low, low) &&
+           addSpike(out, (float)mx + fx, y + 0.065f, (float)my + fz, 0.045f,
+                    0.04f, 0.0f, 0.0f, 0.5f, tip, tip);
+    }
+  }
+#undef DETAIL_Y
+  return ok;
+}
+
 /* Which way a moored boat points: its bow away from the bank the tile was
  * chosen for. */
 static float boatHeading(uint8_t tile) {
@@ -3235,6 +3387,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
+  ok = ok && addGroundDetail(out, &mine, next, flags, corner, &ctx, tint);
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
@@ -3435,6 +3588,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       break;
   }
 #undef SOFT_SURFACE
+
+  ok = ok && addGroundDetail(out, &mine, next, flags, mine.corner, NULL, tint);
 
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */

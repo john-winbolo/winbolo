@@ -210,6 +210,13 @@ typedef struct Scene3dGroundTree {
 int scene3dGroundTreesAt(int mx, int my,
                          Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
+/* Whether chunks are built with the small things that stand on open ground:
+ * tufts and a few flowers on grass, reeds in swamp, stones at a cliff's
+ * foot (SCENE3D_MATERIAL_TUFT, which the drawer shows only within a few
+ * squares of the eye and not at low quality). On to begin with. For the
+ * process: a caller that counts a chunk's triangles turns it off. */
+void scene3dGroundSetDetail(bool on);
+
 /* Whether a square is forest with forest on all eight sides. Such a square
  * is built with no trees of its own: a roof of leaves
  * (SCENE3D_MATERIAL_CANOPY) covers it and joins its neighbours', with a crown

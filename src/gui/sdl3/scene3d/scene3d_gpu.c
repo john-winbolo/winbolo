@@ -70,7 +70,8 @@ typedef struct Scene3dVertexUniforms {
 
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
-  float lightDir[4];
+  float lightDir[4]; /* w: for a draw with small things on the ground, the
+                        distance they end at */
   float lightColour[4];
   float ambient[4];
   float fogColour[4];
@@ -182,6 +183,9 @@ struct Scene3dGpu {
                                              last part of the way */
   bool                    fewerTrees;     /* leave out the spare part of what
                                              stands in for detail */
+  float                   tuftDistance;   /* the small things on the ground
+                                             are drawn nearer than this; 0
+                                             for not at all */
   /* The marks on the ground, which the entity builder keeps as a mesh. */
   bool                    marksOff;
   bool                    marksThisFrame;
@@ -220,6 +224,9 @@ typedef struct Scene3dKept {
 /* A mesh's detail is kept in a grid this many cells across and down. */
 #define SCENE3D_DETAIL_ACROSS 4
 #define SCENE3D_DETAIL_CELLS  (SCENE3D_DETAIL_ACROSS * SCENE3D_DETAIL_ACROSS)
+/* Two grids' worth of parts: the small things on the ground, which show only
+ * from very close, and then the leaves. */
+#define SCENE3D_DETAIL_PARTS  (2 * SCENE3D_DETAIL_CELLS)
 
 struct Scene3dGpuMesh {
   SDL_GPUBuffer *vertexBuffer;
@@ -241,9 +248,9 @@ struct Scene3dGpuMesh {
   /* The detail is kept in SCENE3D_DETAIL_CELLS parts, one for each cell of a
    * grid over the mesh from above, so that a frame draws only the parts close
    * to the eye: where each part ends, and a ball round it. */
-  Uint32         detailEnd[SCENE3D_DETAIL_CELLS];
-  float          detailCentre[SCENE3D_DETAIL_CELLS][3];
-  float          detailRadius[SCENE3D_DETAIL_CELLS];
+  Uint32         detailEnd[SCENE3D_DETAIL_PARTS];
+  float          detailCentre[SCENE3D_DETAIL_PARTS][3];
+  float          detailRadius[SCENE3D_DETAIL_PARTS];
   float          centre[3];   /* a ball round every vertex, in the mesh's */
   float          radius;      /* own space, for leaving out what cannot show */
   /* The see-through triangles again, three vertices each, kept on this side
@@ -852,7 +859,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
    * material in their texture coordinate; it casts when it is steeper than
    * the sun is ever likely to be high. */
   enum {
-    KIND_LEVEL = SCENE3D_DETAIL_CELLS,
+    KIND_LEVEL = SCENE3D_DETAIL_PARTS,
     KIND_CASTER,
     KIND_SIMPLE,
     KIND_SPARE,
@@ -867,8 +874,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     return false;
   }
   Uint32 ends[KIND_COUNT], total = 0;
-  float cellLo[SCENE3D_DETAIL_CELLS][3], cellHi[SCENE3D_DETAIL_CELLS][3];
-  bool cellUsed[SCENE3D_DETAIL_CELLS];
+  float cellLo[SCENE3D_DETAIL_PARTS][3], cellHi[SCENE3D_DETAIL_PARTS][3];
+  bool cellUsed[SCENE3D_DETAIL_PARTS];
   SDL_zeroa(cellUsed);
   /* Leaves are detail only in a mesh that has something to stand in for
    * them. */
@@ -891,15 +898,17 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                         *v2 = &mesh->verts[t[2]];
     if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
       kind = KIND_SOFT;
-    } else if (standIns && v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               v0->uv[1] == SCENE3D_MATERIAL_LEAVES) {
+    } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
+               (v0->uv[1] == SCENE3D_MATERIAL_TUFT ||
+                (standIns && v0->uv[1] == SCENE3D_MATERIAL_LEAVES))) {
       int cx = cellW > 1e-6f ? (int)((v0->pos[0] - lo[0]) / cellW) : 0;
       int cz = cellD > 1e-6f ? (int)((v0->pos[2] - lo[2]) / cellD) : 0;
       if (cx < 0) cx = 0;
       if (cz < 0) cz = 0;
       if (cx >= SCENE3D_DETAIL_ACROSS) cx = SCENE3D_DETAIL_ACROSS - 1;
       if (cz >= SCENE3D_DETAIL_ACROSS) cz = SCENE3D_DETAIL_ACROSS - 1;
-      kind = cz * SCENE3D_DETAIL_ACROSS + cx;
+      kind = cz * SCENE3D_DETAIL_ACROSS + cx +
+             (v0->uv[1] == SCENE3D_MATERIAL_TUFT ? 0 : SCENE3D_DETAIL_CELLS);
       for (int corner = 0; corner < 3; corner++) {
         const float *p = mesh->verts[t[corner]].pos;
         for (int k = 0; k < 3; k++) {
@@ -940,7 +949,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     ends[pass] = total;
   }
   SDL_free(kinds);
-  for (int cell = 0; cell < SCENE3D_DETAIL_CELLS; cell++) {
+  for (int cell = 0; cell < SCENE3D_DETAIL_PARTS; cell++) {
     float square = 0.0f;
     gpuMesh->detailEnd[cell] = ends[cell];
     for (int k = 0; k < 3; k++) {
@@ -987,8 +996,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   }
   SDL_free(ordered);
   gpuMesh->indexCount = total;
-  gpuMesh->detailCount = ends[SCENE3D_DETAIL_CELLS - 1];
-  gpuMesh->levelCount = ends[KIND_LEVEL] - ends[SCENE3D_DETAIL_CELLS - 1];
+  gpuMesh->detailCount = ends[SCENE3D_DETAIL_PARTS - 1];
+  gpuMesh->levelCount = ends[KIND_LEVEL] - ends[SCENE3D_DETAIL_PARTS - 1];
   gpuMesh->casterCount = ends[KIND_CASTER] - ends[KIND_LEVEL];
   gpuMesh->simpleCount = ends[KIND_SPARE] - ends[KIND_CASTER];
   gpuMesh->simpleSpare = ends[KIND_SPARE] - ends[KIND_SIMPLE];
@@ -1519,6 +1528,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                         : quality == SCENE3D_QUALITY_HIGH ? 18.0f
                                                           : 12.0f;
   gpu->fewerTrees = quality == SCENE3D_QUALITY_LOW;
+  gpu->tuftDistance = quality == SCENE3D_QUALITY_LOW    ? 0.0f
+                      : quality == SCENE3D_QUALITY_HIGH ? 16.0f
+                                                        : 11.0f;
   bool built = scene3dEntitiesTakeBuiltIn(gpu->entities);
   gpu->marksThisFrame = built && !gpu->marksOff;
   gpu->target = target;
@@ -2076,22 +2088,24 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
      * neither a tree nor a whole mesh changes at once. */
     float ex = centre[0] - gpu->cameraPos[0], ey = centre[1] - gpu->cameraPos[1];
     float ez = centre[2] - gpu->cameraPos[2];
-    bool close = mesh->detailCount > 0 && simpleCount > 0 &&
-                 SDL_sqrtf(ex * ex + ey * ey + ez * ez) - radius <
-                     gpu->detailDistance;
+    float reachOut = gpu->tuftDistance > gpu->detailDistance
+                         ? gpu->tuftDistance
+                         : gpu->detailDistance;
+    bool close = mesh->detailCount > 0 &&
+                 SDL_sqrtf(ex * ex + ey * ey + ez * ez) - radius < reachOut;
     Uint32 first = mesh->detailCount;
     Uint32 count = mesh->levelCount + mesh->casterCount + simpleCount;
-    if (mesh->simpleCount == 0) {
-      /* Nothing stands in: the detail is drawn at every distance. */
-      first = 0;
-      count += mesh->detailCount;
-    }
     gpu->fragmentUniforms.shadow[3] = close ? gpu->detailDistance : 0.0f;
+    gpu->fragmentUniforms.lightDir[3] = close ? gpu->tuftDistance : 0.0f;
     if (close) {
       /* The detail's parts that come within its distance, each run of them
        * one draw, the last run in one with the rest when it reaches it. */
       Uint32 runFirst = 0, runEnd = 0;
-      for (int cell = 0; cell < SCENE3D_DETAIL_CELLS; cell++) {
+      for (int cell = 0; cell < SCENE3D_DETAIL_PARTS; cell++) {
+        /* The small things first, then the leaves, each to its own
+         * distance. */
+        float within = cell < SCENE3D_DETAIL_CELLS ? gpu->tuftDistance
+                                                   : gpu->detailDistance;
         Uint32 start = cell > 0 ? mesh->detailEnd[cell - 1] : 0;
         Uint32 end = mesh->detailEnd[cell];
         const float *c = mesh->detailCentre[cell];
@@ -2104,8 +2118,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                   mm[12 + k] - gpu->cameraPos[k];
           away += at[k] * at[k];
         }
-        if (SDL_sqrtf(away) - mesh->detailRadius[cell] * grow >=
-            gpu->detailDistance) {
+        if (SDL_sqrtf(away) - mesh->detailRadius[cell] * grow >= within) {
           continue;
         }
         if (runEnd > runFirst && start != runEnd) {
@@ -2133,6 +2146,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
       drew = true;
     }
     gpu->fragmentUniforms.shadow[3] = 0.0f;
+    gpu->fragmentUniforms.lightDir[3] = 0.0f;
   }
   if (!drew) {
     SDL_memset(samplers, 0, sizeof samplers);
