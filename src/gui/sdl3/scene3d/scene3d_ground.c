@@ -56,8 +56,8 @@ static const uint8_t kRemembered[4] = { SCENE3D_REMEMBERED_R,
                                         SCENE3D_REMEMBERED_G,
                                         SCENE3D_REMEMBERED_B, 255 };
 static const uint8_t kEarth[4] = { 116, 94, 68, 255 };
-static const uint8_t kFriendly[4] = { 70, 168, 82, 255 };
-static const uint8_t kHostile[4] = { 190, 60, 50, 255 };
+static const uint8_t kFriendly[4] = { 40, 184, 96, 255 };
+static const uint8_t kHostile[4] = { 214, 50, 40, 255 };
 /* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
  * it was, was lost on a road and on its own pad. */
 static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
@@ -207,7 +207,7 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 typedef uint8_t Rgb[3];
 
 static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 92, 104, 58 };
+static const Rgb kSwamp = { 92, 126, 92 };
 static const Rgb kForestFloor = { 62, 104, 52 };
 static const Rgb kDirt = { 124, 104, 76 };
 static const Rgb kCraterFloor = { 70, 56, 44 };
@@ -215,7 +215,7 @@ static const Rgb kCraterLip = { 172, 148, 108 };
 static const Rgb kRubbleGround = { 132, 118, 100 };
 static const Rgb kSand = { 184, 170, 122 };
 static const Rgb kBankLow = { 104, 118, 96 };
-static const Rgb kAsphalt = { 82, 84, 90 };
+static const Rgb kAsphalt = { 86, 90, 98 };
 static const Rgb kRoadLine = { 214, 208, 182 };
 static const Rgb kPad = { 170, 166, 150 };
 static const Rgb kRiver = { 58, 132, 186 };
@@ -2886,7 +2886,7 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     p[i][1] = corner[i] + up[i];
     p[i][2] = (float)cy + (tall ? (hashUnit(hc >> 5) - 0.5f) * 0.44f : 0.0f);
     shaded(col[i], kLeaf[(hc >> 3) & 3u],
-           tall ? 0.70f + 0.34f * hashUnit(hc >> 13) : 0.56f, tint);
+           tall ? 0.70f + 0.34f * hashUnit(hc >> 13) : 0.70f, tint);
     if (tall) high++;
   }
   {
@@ -3352,6 +3352,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     /* Asphalt down the middle towards every neighbour the road joins, and
        verge in what is left. */
     for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kAsphalt[k];
+    /* A fine grain, so a wide field of road is a surface and not a hole. */
+    paint.flatMaterial = SCENE3D_MATERIAL_MASONRY;
     for (i = 0; i < SOFT_CELLS; i++) {
       for (j = 0; j < SOFT_CELLS; j++) {
         int a = i == 0 ? 0 : i == SOFT_CELLS - 1 ? 2 : 1;
@@ -3618,41 +3620,6 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
-/* The squares of a chunk nothing has been seen of, in a chunk that has some
- * ground: a plain dark surface, so that a remembered wall at the edge of
- * what is known stands beside something and not over the sea behind the
- * map. On level ground each run of them along a row is one face. */
-static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
-                      const uint8_t *heights, int chunkX, int chunkY) {
-  static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
-  int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
-  int x, y;
-
-  for (y = y0; y < y0 + SCENE3D_CHUNK_SQUARES; y++) {
-    for (x = x0; x < x0 + SCENE3D_CHUNK_SQUARES; x++) {
-      float corner[4], p[4][3];
-      int end = x + 1, i;
-
-      if (om->tile[x][y] != OVERVIEW_UNSEEN) continue;
-      scene3dGroundCornerHeights(heights, x, y, corner);
-      if (heights == NULL) {
-        while (end < x0 + SCENE3D_CHUNK_SQUARES &&
-               om->tile[end][y] == OVERVIEW_UNSEEN) {
-          end++;
-        }
-      }
-      for (i = 0; i < 4; i++) cornerPoint(p[i], x, y, i, corner[i]);
-      p[SE][0] = p[NE][0] = (float)end;
-      if (!addQuadCol(out, (const float (*)[3])p, kUnseen,
-                      SCENE3D_MATERIAL_PLAIN, true)) {
-        return false;
-      }
-      x = end - 1;
-    }
-  }
-  return true;
-}
-
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
                              int chunkX, int chunkY) {
@@ -3736,9 +3703,6 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                      chunkY * SCENE3D_CHUNK_SQUARES);
   }
   free(even);
-  if (ok && out->indexCount > 0) {
-    ok = addUnseen(out, om, heights, chunkX, chunkY);
-  }
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);

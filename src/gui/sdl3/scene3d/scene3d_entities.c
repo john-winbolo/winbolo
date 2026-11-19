@@ -45,9 +45,9 @@
 /* A tank is listed by its sprite's corner, this far before its centre. */
 #define TANK_CENTRE_OFFSET 128.0f
 
-const uint8_t kScene3dColourSelf[4] = { 58, 62, 74, 255 };
-const uint8_t kScene3dColourAlly[4] = { 62, 158, 74, 255 };
-const uint8_t kScene3dColourEnemy[4] = { 192, 58, 46, 255 };
+const uint8_t kScene3dColourSelf[4] = { 104, 110, 126, 255 };
+const uint8_t kScene3dColourAlly[4] = { 40, 184, 96, 255 };
+const uint8_t kScene3dColourEnemy[4] = { 214, 50, 40, 255 };
 const uint8_t kScene3dColourPlain[4] = { 214, 206, 186, 255 };
 
 float scene3dEntityHeadingFromAngle(uint8_t angle) {

@@ -212,7 +212,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     float bright = dot(colour.rgb, float3(0.30, 0.50, 0.20));
     float dry = smoothstep(1.0, 4.0, height);
     float stone = smoothstep(4.4, 7.0, height);
-    colour.rgb = lerp(colour.rgb, float3(1.16, 1.12, 0.70) * bright, 0.50 * dry);
+    colour.rgb = lerp(colour.rgb, float3(1.14, 1.16, 0.72) * bright, 0.32 * dry);
     colour.rgb = lerp(colour.rgb, float3(1.04, 1.02, 0.98) * bright * 1.12,
                       0.75 * stone);
 

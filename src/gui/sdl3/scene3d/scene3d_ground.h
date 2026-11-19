@@ -98,8 +98,7 @@ extern "C" {
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
-  SCENE3D_GROUND_UNSEEN = 0, /* a plain dark face in a chunk that has other
-                                ground, and nothing in one that has none */
+  SCENE3D_GROUND_UNSEEN = 0, /* no geometry */
   SCENE3D_GROUND_GRASS,      /* flat quad; also any index not listed below */
   SCENE3D_GROUND_SWAMP,      /* flat quad */
   SCENE3D_GROUND_ROAD,       /* flat quad */
