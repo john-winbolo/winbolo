@@ -1421,6 +1421,10 @@ typedef struct SoftCtx {
   /* For each kept square, whether softIsPlain found it plain: 1, 0, or -1
      for not yet asked. NULL when nothing is kept. */
   signed char           *keptPlain;
+  /* For the square (tintX, tintY), what softTintState found: every place on
+     it is live ground's tint (1), remembered ground's (2), or must be worked
+     out (0). Anything else, or any other square, is worked out. */
+  int                    tintX, tintY, tintState;
 } SoftCtx;
 
 #define SOFT_KEPT_MARGIN 3
@@ -1618,6 +1622,8 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   int mx, my, cx, cz, a, b;
 
   ctx.om = NULL;
+  ctx.tintX = ctx.tintY = -1;
+  ctx.tintState = 0;
   ctx.kinds = gHaveKinds ? gKinds : NULL;
   ctx.seen = seen;
   ctx.heights = heights;
@@ -1712,6 +1718,36 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
   tint[2] = 1.0f + ((float)SCENE3D_REMEMBERED_B / 255.0f - 1.0f) * part;
 }
 
+/* Whether everything within the tint's reach of a square is live, or all of
+ * it remembered: most squares, and their tint is then the same at every
+ * place and needs no working out. */
+static int softTintState(const OverviewMap *om, int mx, int my) {
+  int x, y, live = 0, dim = 0;
+  for (x = mx - SOFT_TINT_SQUARES; x <= mx + SOFT_TINT_SQUARES; x++) {
+    for (y = my - SOFT_TINT_SQUARES; y <= my + SOFT_TINT_SQUARES; y++) {
+      if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
+      if (scene3dGroundIsRemembered(om->flags[x][y])) dim++;
+      else live++;
+      if (dim > 0 && live > 0) return 0;
+    }
+  }
+  return dim > 0 ? 2 : 1;
+}
+
+/* softTint for the square a SoftCtx is building. */
+static void softTintOf(const SoftCtx *ctx, int mx, int my, int i, int j,
+                       float tint[3]) {
+  if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 1) {
+    tint[0] = tint[1] = tint[2] = 1.0f;
+  } else if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 2) {
+    tint[0] = (float)SCENE3D_REMEMBERED_R / 255.0f;
+    tint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
+    tint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
+  } else {
+    softTint(ctx->om, mx, my, i, j, tint);
+  }
+}
+
 static void softVert(const SoftCtx *ctx, int mx, int my, int i, int j,
                      SoftVert *v) {
   const float e = SOFT_NORMAL_STEP;
@@ -1733,7 +1769,7 @@ static void softVert(const SoftCtx *ctx, int mx, int my, int i, int j,
   v->n[0] = nx / len;
   v->n[1] = 1.0f / len;
   v->n[2] = nz / len;
-  softTint(ctx->om, mx, my, i, j, v->tint);
+  softTintOf(ctx, mx, my, i, j, v->tint);
 }
 
 /* A vertex whose material is in its texture coordinate, so its normal can
@@ -2084,7 +2120,7 @@ static void softVertLevel(const SoftCtx *ctx, const SoftNode *own, int mx,
   v->n[0] = 0.0f;
   v->n[1] = 1.0f;
   v->n[2] = 0.0f;
-  softTint(ctx->om, mx, my, i, j, v->tint);
+  softTintOf(ctx, mx, my, i, j, v->tint);
 }
 
 /* Whether a square's ground is drawn in full, with every place along its
@@ -2920,7 +2956,11 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   readSquare(&mine, om, heights, true, mx, my);
   if (mine.kind == SCENE3D_GROUND_UNSEEN) return true;
-  softTint(om, mx, my, SOFT_CELLS / 2, SOFT_CELLS / 2, fade);
+  ctx.om = om;
+  ctx.tintX = mx;
+  ctx.tintY = my;
+  ctx.tintState = softTintState(om, mx, my);
+  softTintOf(&ctx, mx, my, SOFT_CELLS / 2, SOFT_CELLS / 2, fade);
   for (i = 0; i < 3; i++) tint[i] = (uint8_t)(fade[i] * 255.0f + 0.5f);
   tint[3] = 255;
   for (i = 0; i < 4; i++) {
@@ -3292,6 +3332,8 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
     if (kept != NULL) {
       SoftCtx ctx;
       ctx.om = om;
+      ctx.tintX = ctx.tintY = -1;
+      ctx.tintState = 0;
       ctx.kinds = NULL;
       ctx.seen = NULL;
       ctx.heights = heights;
