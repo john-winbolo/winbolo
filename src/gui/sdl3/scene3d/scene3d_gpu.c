@@ -297,22 +297,22 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     gpu->depthFormat = SDL_GPU_TEXTUREFORMAT_D24_UNORM;
   }
 
-  SDL_GPUSampleCount wanted = SDL_GPU_SAMPLECOUNT_1;
+  SDL_GPUSampleCount count = SDL_GPU_SAMPLECOUNT_1;
   if (msaaSamples >= 8) {
-    wanted = SDL_GPU_SAMPLECOUNT_8;
+    count = SDL_GPU_SAMPLECOUNT_8;
   } else if (msaaSamples >= 4) {
-    wanted = SDL_GPU_SAMPLECOUNT_4;
+    count = SDL_GPU_SAMPLECOUNT_4;
   } else if (msaaSamples >= 2) {
-    wanted = SDL_GPU_SAMPLECOUNT_2;
+    count = SDL_GPU_SAMPLECOUNT_2;
   }
-  while (wanted != SDL_GPU_SAMPLECOUNT_1 &&
+  while (count != SDL_GPU_SAMPLECOUNT_1 &&
          !(SDL_GPUTextureSupportsSampleCount(device, SCENE3D_COLOUR_FORMAT,
-                                             wanted) &&
+                                             count) &&
            SDL_GPUTextureSupportsSampleCount(device, gpu->depthFormat,
-                                             wanted))) {
-    wanted = (SDL_GPUSampleCount)(wanted - 1);
+                                             count))) {
+    count = (SDL_GPUSampleCount)(count - 1);
   }
-  gpu->sampleCount = wanted;
+  gpu->sampleCount = count;
 
   SDL_GPUShader *vertex =
       scene3dCreateShader(device, format, SDL_GPU_SHADERSTAGE_VERTEX);

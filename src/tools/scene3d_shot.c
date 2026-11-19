@@ -40,7 +40,13 @@
  *                [--eye x,y,z] [--target x,y,z] [--up x,y,z]
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
+ *                [--compose]
  *    Scene3dShot --selftest [--out file.png]
+ *
+ *  --compose shows the scene the way the game will: an SDL
+ *  GPU 2D renderer on the same device draws the off-screen
+ *  target as an ordinary texture, with 2D drawing over it,
+ *  and the PNG is that renderer's picture.
  *
  *  --selftest draws the board from straight above with north
  *  up and exits non-zero when the picture is blank, or when
@@ -332,6 +338,7 @@ typedef struct Options {
   int         msaa;
   float       fogStart, fogEnd;
   bool        selftest;
+  bool        compose;
 } Options;
 
 static bool parseVec3(const char *text, Vec3 *out) {
@@ -344,6 +351,7 @@ static int usage(void) {
           "                   [--eye x,y,z] [--target x,y,z] [--up x,y,z]\n"
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
+          "                   [--compose]\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -362,11 +370,16 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->fogStart = 0.0f;
   o->fogEnd = 0.0f;
   o->selftest = false;
+  o->compose = false;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
     if (strcmp(arg, "--selftest") == 0) {
       o->selftest = true;
+      continue;
+    }
+    if (strcmp(arg, "--compose") == 0) {
+      o->compose = true;
       continue;
     }
     if (value == NULL) {
@@ -412,6 +425,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     o->fov = 50.0f;
     o->fogStart = 0.0f;
     o->fogEnd = 0.0f;
+    o->compose = false;
   }
   if (!o->upGiven) {
     /* Looking straight up or down leaves "up" with no meaning; use north,
@@ -422,6 +436,172 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
   }
   return true;
+}
+
+/* ---- drawing the scene ---- */
+
+/* The scene once uploaded. */
+typedef struct ShotScene {
+  Scene3dGpuMesh    *solid, *sheet, *sprite, *shadow;
+  Scene3dGpuTexture *sheetTex, *discTex;
+} ShotScene;
+
+/* Draws one frame of the scene into the target. */
+static bool drawScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                      const ShotScene *scene, const Scene3dGpuFrame *frame) {
+  if (!scene3dGpuFrameBegin(gpu, target, frame)) {
+    return false;
+  }
+  Scene3dGpuDraw draw;
+  memset(&draw, 0, sizeof draw);
+  matIdentity(draw.model);
+
+  draw.mesh = scene->solid;
+  scene3dGpuFrameDraw(gpu, &draw);
+
+  draw.mesh = scene->sheet;
+  draw.texture = scene->sheetTex;
+  scene3dGpuFrameDraw(gpu, &draw);
+
+  draw.mesh = scene->sprite;
+  draw.texture = scene->discTex;
+  draw.alphaCutoff = 0.5f;
+  draw.flags = SCENE3D_DRAW_TWO_SIDED;
+  scene3dGpuFrameDraw(gpu, &draw);
+
+  /* The same sprite again through the model matrix: moved two squares east
+   * and one south, and hazed halfway to the fog colour. */
+  draw.model[12] = 2.0f;
+  draw.model[14] = 1.0f;
+  draw.haze = 0.5f;
+  scene3dGpuFrameDraw(gpu, &draw);
+
+  matIdentity(draw.model);
+  draw.mesh = scene->shadow;
+  draw.texture = NULL;
+  draw.alphaCutoff = 0.0f;
+  draw.haze = 0.0f;
+  draw.flags = SCENE3D_DRAW_BLEND;
+  scene3dGpuFrameDraw(gpu, &draw);
+
+  return scene3dGpuFrameEnd(gpu);
+}
+
+/* Fills in a frame's matrix and camera position for one camera. */
+static void frameSetCamera(Scene3dGpuFrame *frame, Vec3 eye, Vec3 target,
+                           Vec3 up, float fov, int width, int height) {
+  float view[16], proj[16];
+  matLookAt(view, eye, target, up);
+  matPerspective(proj, fov, (float)width / (float)height, 0.1f, 200.0f);
+  matMul(frame->viewProj, proj, view);
+  frame->cameraPos[0] = eye.x;
+  frame->cameraPos[1] = eye.y;
+  frame->cameraPos[2] = eye.z;
+}
+
+/* Draws the scene the way the game will show it: into the off-screen target,
+ * which an SDL GPU 2D renderer on the same device then draws as an ordinary
+ * texture with 2D drawing over it, all in one frame. Two frames are drawn so
+ * the second has to replace the first. Leaves the finished 2D picture in
+ * rgbaOut. */
+static bool composeThroughRenderer(SDL_GPUDevice *device, Scene3dGpu *gpu,
+                                   Scene3dGpuTarget *target,
+                                   const ShotScene *scene,
+                                   Scene3dGpuFrame *frame, const Options *o,
+                                   uint8_t *rgbaOut);
+
+/* ---- through the 2D renderer ---- */
+
+static bool composeThroughRenderer(SDL_GPUDevice *device, Scene3dGpu *gpu,
+                                   Scene3dGpuTarget *target,
+                                   const ShotScene *scene,
+                                   Scene3dGpuFrame *frame, const Options *o,
+                                   uint8_t *rgbaOut) {
+  bool ok = false;
+  SDL_Texture *page = NULL, *wrapped = NULL;
+  /* No window: the renderer draws into a texture of its own. */
+  SDL_Renderer *renderer = SDL_CreateGPURenderer(device, NULL);
+  if (renderer == NULL) {
+    return false;
+  }
+  page = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                           SDL_TEXTUREACCESS_TARGET, o->width, o->height);
+  if (page == NULL || !SDL_SetRenderTarget(renderer, page)) {
+    goto out;
+  }
+
+  /* The same wrapping sdl3DrawWrapGpuTexture does in the game. */
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER,
+                         scene3dGpuTargetColourTexture(target));
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                        SDL_PIXELFORMAT_RGBA32);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                        SDL_TEXTUREACCESS_STATIC);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, o->width);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER,
+                        o->height);
+  wrapped = SDL_CreateTextureWithProperties(renderer, props);
+  SDL_DestroyProperties(props);
+  if (wrapped == NULL) {
+    goto out;
+  }
+  SDL_SetTextureBlendMode(wrapped, SDL_BLENDMODE_NONE);
+
+  for (int pass = 0; pass < 2; pass++) {
+    /* The first frame looks from the north-east; the second is the camera
+     * asked for and is the one that must be in the picture. */
+    if (pass == 0) {
+      frameSetCamera(frame, v3(12.0f, 6.0f, -4.0f), v3(4.0f, 0.0f, 4.0f),
+                     v3(0.0f, 1.0f, 0.0f), o->fov, o->width, o->height);
+    } else {
+      frameSetCamera(frame, o->eye, o->target, o->up, o->fov, o->width,
+                     o->height);
+    }
+    if (!drawScene(gpu, target, scene, frame)) {
+      goto out;
+    }
+
+    /* A stand-in for the game's frame: a border, the scene inset in it, a
+     * panel and some text over the scene. */
+    SDL_SetRenderDrawColor(renderer, 90, 60, 20, 255);
+    SDL_RenderClear(renderer);
+    SDL_FRect inset = {16.0f, 16.0f, (float)o->width - 32.0f,
+                       (float)o->height - 32.0f};
+    SDL_RenderTexture(renderer, wrapped, NULL, &inset);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 160);
+    SDL_FRect panel = {32.0f, 32.0f, 330.0f, 28.0f};
+    SDL_RenderFillRect(renderer, &panel);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderDebugText(renderer, 42.0f, 42.0f,
+                        "2D renderer drawing over the 3D scene");
+
+    if (pass == 1) {
+      SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+      SDL_Surface *rgba =
+          shot != NULL ? SDL_ConvertSurface(shot, SDL_PIXELFORMAT_RGBA32)
+                       : NULL;
+      SDL_DestroySurface(shot);
+      if (rgba == NULL) {
+        goto out;
+      }
+      for (int y = 0; y < o->height && y < rgba->h; y++) {
+        memcpy(rgbaOut + (size_t)y * (size_t)o->width * 4,
+               (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+               (size_t)o->width * 4);
+      }
+      SDL_DestroySurface(rgba);
+    }
+    SDL_RenderPresent(renderer);
+  }
+  ok = true;
+
+out:
+  SDL_DestroyTexture(wrapped);
+  SDL_DestroyTexture(page);
+  SDL_DestroyRenderer(renderer);
+  return ok;
 }
 
 /* ---- self test ---- */
@@ -484,8 +664,8 @@ int main(int argc, char **argv) {
     return usage();
   }
 
-  /* No window is wanted, so ask for SDL's off-screen video driver unless
-   * the caller chose one. The Vulkan GPU driver still needs a video driver
+  /* This program opens no window, so ask for SDL's off-screen video driver
+   * unless the caller chose one. The Vulkan GPU driver still needs a video driver
    * to load the Vulkan library through. */
   if (SDL_getenv("SDL_VIDEODRIVER") == NULL &&
       SDL_getenv("SDL_VIDEO_DRIVER") == NULL) {
@@ -568,15 +748,11 @@ int main(int argc, char **argv) {
     goto done;
   }
 
+  ShotScene scene = {solidGpu, sheetGpu, spriteGpu, shadowGpu, sheetTex,
+                     discTex};
   Scene3dGpuFrame frame;
   memset(&frame, 0, sizeof frame);
-  float view[16], proj[16];
-  matLookAt(view, o.eye, o.target, o.up);
-  matPerspective(proj, o.fov, (float)o.width / (float)o.height, 0.1f, 200.0f);
-  matMul(frame.viewProj, proj, view);
-  frame.cameraPos[0] = o.eye.x;
-  frame.cameraPos[1] = o.eye.y;
-  frame.cameraPos[2] = o.eye.z;
+  frameSetCamera(&frame, o.eye, o.target, o.up, o.fov, o.width, o.height);
   /* The sun is in the south-west: light travels east, down and north, so
    * south and west faces are lit and north and east faces are in shade. */
   frame.lightDir[0] = 0.35f;
@@ -594,48 +770,21 @@ int main(int argc, char **argv) {
   frame.fogStart = o.fogStart;
   frame.fogEnd = o.fogEnd;
 
-  if (!scene3dGpuFrameBegin(gpu, target, &frame)) {
-    goto done;
-  }
-  Scene3dGpuDraw draw;
-  memset(&draw, 0, sizeof draw);
-  matIdentity(draw.model);
-
-  draw.mesh = solidGpu;
-  scene3dGpuFrameDraw(gpu, &draw);
-
-  draw.mesh = sheetGpu;
-  draw.texture = sheetTex;
-  scene3dGpuFrameDraw(gpu, &draw);
-
-  draw.mesh = spriteGpu;
-  draw.texture = discTex;
-  draw.alphaCutoff = 0.5f;
-  draw.flags = SCENE3D_DRAW_TWO_SIDED;
-  scene3dGpuFrameDraw(gpu, &draw);
-
-  /* The same sprite again through the model matrix: moved two squares east
-   * and one south, and hazed halfway to the fog colour. */
-  draw.model[12] = 2.0f;
-  draw.model[14] = 1.0f;
-  draw.haze = 0.5f;
-  scene3dGpuFrameDraw(gpu, &draw);
-
-  matIdentity(draw.model);
-  draw.mesh = shadowGpu;
-  draw.texture = NULL;
-  draw.alphaCutoff = 0.0f;
-  draw.haze = 0.0f;
-  draw.flags = SCENE3D_DRAW_BLEND;
-  scene3dGpuFrameDraw(gpu, &draw);
-
-  if (!scene3dGpuFrameEnd(gpu)) {
-    goto done;
-  }
-
   pixels = malloc((size_t)o.width * (size_t)o.height * 4);
-  if (pixels == NULL || !scene3dGpuTargetReadPixels(gpu, target, pixels)) {
-    fprintf(stderr, "Scene3dShot: could not read the picture back\n");
+  if (pixels == NULL) {
+    goto done;
+  }
+  if (o.compose) {
+    if (!composeThroughRenderer(device, gpu, target, &scene, &frame, &o,
+                                pixels)) {
+      fprintf(stderr, "Scene3dShot: could not draw through the 2D renderer: "
+                      "%s\n", SDL_GetError());
+      goto done;
+    }
+  } else if (!drawScene(gpu, target, &scene, &frame) ||
+             !scene3dGpuTargetReadPixels(gpu, target, pixels)) {
+    fprintf(stderr, "Scene3dShot: could not draw the picture or read it "
+                    "back\n");
     goto done;
   }
   if (!stbi_write_png(o.out, o.width, o.height, 4, pixels, o.width * 4)) {

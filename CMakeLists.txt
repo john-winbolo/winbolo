@@ -3397,7 +3397,7 @@ endif()
 
 # ---------------------------------------------------------------------------
 # scene3d — the 3D view. scene3d_gpu.c is its drawer on the SDL3 GPU API and
-# knows nothing of the sim; the shaders it loads are committed as
+# includes no sim header; the shaders it loads are committed as
 # scene3d_shaders.inc (tools/build_scene3d_shaders.py regenerates them), so
 # no shader compiler is needed here. Scene3dShot draws a built-in scene with
 # no window and writes a PNG:

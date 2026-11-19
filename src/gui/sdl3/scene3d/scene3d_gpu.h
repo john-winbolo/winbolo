@@ -107,7 +107,7 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
 void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh);
 
 /* A texture from width * height * 4 bytes of R, G, B, A, top row first.
- * smooth picks linear filtering; pixel art wants false. */
+ * smooth picks linear filtering; pass false for pixel art. */
 Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
                                            const uint8_t *rgba, int width,
                                            int height, bool smooth);
@@ -121,7 +121,7 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target);
 int scene3dGpuTargetWidth(const Scene3dGpuTarget *target);
 int scene3dGpuTargetHeight(const Scene3dGpuTarget *target);
 /* The colour image as an SDL GPU texture, R8G8B8A8_UNORM, usable as a
- * sampler source. sdl3DrawGpuTargetTexture wraps it for the 2D renderer. */
+ * sampler source. sdl3DrawWrapGpuTexture wraps it for the 2D renderer. */
 struct SDL_GPUTexture *scene3dGpuTargetColourTexture(
     const Scene3dGpuTarget *target);
 /* Copies the colour image out as width * height * 4 bytes of R, G, B, A, top
