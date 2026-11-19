@@ -2927,8 +2927,66 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
     gameFrontSetSteamPresenceLobby(cs);
 
     int debugAutoStartFrames = 0;
+    int debugScriptFrame = 0;
     while (running) {
         Uint64 frameCapStart = dialogFrameCapBegin();
+        /* WINBOLO_DEBUG_LOBBY works the lobby with nobody at it. It is a
+           list of "frame:step" joined by ';', each step done on that frame
+           of the lobby, counted from 1:
+             shot=<file.bmp>  writes the frame as it is presented
+             click=x,y        a left click at that pixel of the picture
+             press=x,y        the left button down there
+             move=x,y         the pointer moved there
+             release          the left button up
+             wheel=n          the wheel turned n steps
+             start            starts the game, as WINBOLO_DEBUG_AUTOSTART
+                              does on its own when this is not set
+           A click is the button down on its frame and up on the next. */
+        const char *debugScript = SDL_getenv("WINBOLO_DEBUG_LOBBY");
+        const char *debugShotPath = nullptr;
+        size_t debugShotLen = 0;
+        if (debugScript != nullptr && debugScript[0] != '\0') {
+            ImGuiIO &dio = ImGui::GetIO();
+            float sx = dio.DisplayFramebufferScale.x > 0.0f ? dio.DisplayFramebufferScale.x : 1.0f;
+            float sy = dio.DisplayFramebufferScale.y > 0.0f ? dio.DisplayFramebufferScale.y : 1.0f;
+            debugAutoStartFrames = -1;
+            debugScriptFrame++;
+            for (const char *p = debugScript; p != nullptr && *p != '\0';) {
+                const char *end = SDL_strchr(p, ';');
+                size_t len = end != nullptr ? (size_t)(end - p) : SDL_strlen(p);
+                int frame = SDL_atoi(p);
+                const char *op = SDL_strchr(p, ':');
+                float x = 0.0f, y = 0.0f;
+                if (op != nullptr && op < p + len) {
+                    op++;
+                    size_t opLen = len - (size_t)(op - p);
+                    bool click = SDL_strncmp(op, "click=", 6) == 0;
+                    if (click && frame + 1 == debugScriptFrame) {
+                        dio.AddMouseButtonEvent(0, false);
+                    }
+                    if (frame == debugScriptFrame) {
+                        if ((click || SDL_strncmp(op, "press=", 6) == 0) &&
+                            SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                            dio.AddMouseButtonEvent(0, true);
+                        } else if (SDL_strncmp(op, "move=", 5) == 0 &&
+                                   SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                        } else if (SDL_strncmp(op, "release", 7) == 0) {
+                            dio.AddMouseButtonEvent(0, false);
+                        } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
+                            dio.AddMouseWheelEvent(0.0f, (float)SDL_atof(op + 6));
+                        } else if (SDL_strncmp(op, "start", 5) == 0) {
+                            lobbySendReadyToggle(cs, true);
+                        } else if (SDL_strncmp(op, "shot=", 5) == 0) {
+                            debugShotPath = op + 5;
+                            debugShotLen = opLen - 5;
+                        }
+                    }
+                }
+                p = end != nullptr ? end + 1 : nullptr;
+            }
+        }
         /* WINBOLO_DEBUG_AUTOSTART (winbolo.c): a single-player lobby starts
            its game a moment after it opens, with nobody to click Start. */
         if (debugAutoStartFrames >= 0 && clientSimIsSinglePlayer(cs)) {
@@ -3127,6 +3185,16 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
         SDL_SetRenderDrawColor(renderer, 30, 30, 30, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        if (debugShotPath != nullptr && debugShotLen > 0 && debugShotLen < FILENAME_MAX) {
+            char path[FILENAME_MAX];
+            SDL_memcpy(path, debugShotPath, debugShotLen);
+            path[debugShotLen] = '\0';
+            SDL_Surface *shot = SDL_RenderReadPixels(renderer, NULL);
+            if (shot != nullptr) {
+                SDL_SaveBMP(shot, path);
+                SDL_DestroySurface(shot);
+            }
+        }
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);
