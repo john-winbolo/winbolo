@@ -1864,13 +1864,13 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 }
 
 /* Keeps part of a draw for the end of the frame. */
-static void scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                         Uint32 first, Uint32 count, float rank) {
   if (gpu->keptCount == gpu->keptCap) {
     int cap = gpu->keptCap > 0 ? gpu->keptCap * 2 : 64;
     Scene3dKept *grown = SDL_realloc(gpu->kept, (size_t)cap * sizeof *grown);
     if (grown == NULL) {
-      return;
+      return false;
     }
     gpu->kept = grown;
     gpu->keptCap = cap;
@@ -1881,6 +1881,7 @@ static void scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->count = count;
   k->rank = rank;
   k->batch = false;
+  return true;
 }
 
 /* Whether the see-through part of a draw can go into the frame's batch: a
@@ -2052,10 +2053,11 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
       float dz = m[14] - gpu->cameraPos[2];
       rank = dx * dx + dy * dy + dz * dz;
     }
-    scene3dKeep(gpu, draw, mesh->solidCount,
-                mesh->indexCount - mesh->solidCount, rank);
-    if (rank != SCENE3D_RANK_GROUND && scene3dBatches(draw) &&
-        gpu->keptCount > 0) {
+    /* Only the entry just kept is marked: with no memory for it there is
+       none, and the last one in the list is some other draw. */
+    if (scene3dKeep(gpu, draw, mesh->solidCount,
+                    mesh->indexCount - mesh->solidCount, rank) &&
+        rank != SCENE3D_RANK_GROUND && scene3dBatches(draw)) {
       gpu->kept[gpu->keptCount - 1].batch = true;
     }
   }
