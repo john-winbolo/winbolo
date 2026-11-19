@@ -189,6 +189,16 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
 
+/* Whether an explosion near the followed tank shakes the camera. On unless
+ * set: a player is in the tank, a viewer of a recording or of the menu's
+ * background game is not. */
+void scene3dViewSetShake(Scene3dView *v, bool on);
+
+/* Drops the tracks, scorch marks, wrecks and other effects remembered from
+ * earlier frames and keeps the ground: for a jump in time, where what is
+ * remembered did not lead up to the moment now shown. */
+void scene3dViewForgetEffects(Scene3dView *v);
+
 /* The square a marker is drawn on, usually the one under the mouse.
  * Negative mapX for none. */
 void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY);

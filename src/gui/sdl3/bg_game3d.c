@@ -370,6 +370,7 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     }
     scene3dViewSetFocusFirst(s_view, true);
     scene3dViewSetLabelSelf(s_view, true);
+    scene3dViewSetShake(s_view, false);
     scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   }
   syncTiles();

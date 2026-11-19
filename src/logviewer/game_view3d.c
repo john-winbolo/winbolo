@@ -64,6 +64,8 @@ extern void lv_clientMutexRelease(void);
 /* blocks.c: the open recording's ground heights, laid out as the view reads
  * them, or NULL for a flat map. */
 extern const uint8_t *lv_blocksGetHeights(void);
+/* screen.c: a count that moves on with every jump in the recording. */
+extern uint32_t lv_screenSeekSerial(void);
 /* screen.c: the tank the camera follows, or -1. */
 extern int lv_screenScene3dFollowSlot(void);
 
@@ -429,6 +431,17 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
     }
     scene3dViewSetFocusFirst(s_view, true);
     scene3dViewSetLabelSelf(s_view, true);
+    scene3dViewSetShake(s_view, false);
+  }
+  {
+    /* A jump to another moment of the recording: the marks and wrecks the
+       view remembers are of the moments before the jump. */
+    static uint32_t lastSeek = 0;
+    uint32_t seek = lv_screenSeekSerial();
+    if (seek != lastSeek) {
+      lastSeek = seek;
+      scene3dViewForgetEffects(s_view);
+    }
   }
   if (s_feed == NULL) s_feed = calloc(1, sizeof *s_feed);
   if (s_map == NULL) {

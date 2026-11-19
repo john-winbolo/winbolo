@@ -64,6 +64,8 @@
 /* The gunsight's sprite is 17 game pixels wide and placed by its corner. */
 #define VIEW_GUNSIGHT_HALF   (8.5f / 16.0f)
 #define VIEW_MARKER_LIFT     0.03f
+/* How many chunks whose ground changed are built again in one frame. */
+#define VIEW_REBUILDS_A_FRAME 3
 /* The least the eye is kept above the ground under it, and the pitch (radians
  * below the horizon) past which the camera is too near straight down for the
  * ground to reach it. */
@@ -297,6 +299,9 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   /* A tank's lean comes in its model matrix, so one model serves every
    * slope. */
   scene3dEntitiesLeanInMatrix(true);
+  /* The marks and effects are remembered once for the whole program: a new
+   * view starts without those of whatever view came before it. */
+  scene3dEntitiesReset();
   v->hoverMesh = buildHoverMesh(v->gpu);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
   v->selfMesh = buildSelfMesh(v->gpu);
@@ -307,6 +312,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
     return;
   }
+  scene3dEntitiesReset();
   if (v->gpu != NULL) {
     /* The 2D renderer may still hold drawing that reads the target. */
     SDL_FlushRenderer(v->renderer);
@@ -532,9 +538,10 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
 /* Builds the chunk if it is waiting to be, and says whether there is
  * anything of it to draw. */
 static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
-                           const uint8_t *heights, int cx, int cy) {
+                           const uint8_t *heights, int cx, int cy,
+                           bool mayRebuild) {
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
-  if (v->dirty[index]) {
+  if (v->dirty[index] && (mayRebuild || v->chunk[index] == NULL)) {
     scene3dMeshClear(&v->scratch);
     if (scene3dGroundBuildChunkStyled(&v->scratch, om,
                                       v->haveAtlas ? &v->atlas : NULL, heights,
@@ -1070,13 +1077,53 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
     draw.texture = v->groundTiles ? v->atlasTex : NULL;
+    /* A chunk whose ground changed is built again, and a tank crossing a
+     * square changes several at once. Only the VIEW_REBUILDS_A_FRAME nearest
+     * what the camera looks at are built this frame; the others are drawn as
+     * they were and wait for a later one. A chunk with nothing built yet
+     * does not wait. */
+    int rebuild[VIEW_REBUILDS_A_FRAME];
+    float rebuildDist[VIEW_REBUILDS_A_FRAME];
+    int rebuildCount = 0;
+    float drawReach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
+                      VIEW_CHUNK_RADIUS;
+    for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
+      for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
+        int index = SCENE3D_CHUNK_INDEX(cx, cy);
+        if (!v->dirty[index] || v->chunk[index] == NULL) {
+          continue;
+        }
+        float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
+        float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
+        float dx = mx - cam->target[0], dz = mz - cam->target[2];
+        float dist = dx * dx + dz * dz;
+        if (dist > drawReach * drawReach) {
+          continue;
+        }
+        int at = rebuildCount;
+        while (at > 0 && rebuildDist[at - 1] > dist) {
+          at--;
+        }
+        if (at >= VIEW_REBUILDS_A_FRAME) {
+          continue;
+        }
+        if (rebuildCount < VIEW_REBUILDS_A_FRAME) {
+          rebuildCount++;
+        }
+        for (int k = rebuildCount - 1; k > at; k--) {
+          rebuild[k] = rebuild[k - 1];
+          rebuildDist[k] = rebuildDist[k - 1];
+        }
+        rebuild[at] = index;
+        rebuildDist[at] = dist;
+      }
+    }
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
         float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
         float dx = mx - cam->target[0], dz = mz - cam->target[2];
-        float reach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
-                      VIEW_CHUNK_RADIUS;
+        float reach = drawReach;
         if (dx * dx + dz * dz > reach * reach) {
           continue;
         }
@@ -1087,7 +1134,13 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         if (along < -VIEW_CHUNK_RADIUS) {
           continue;
         }
-        if (!viewChunkReady(v, om, heights, cx, cy)) {
+        bool mayRebuild = false;
+        for (int k = 0; k < rebuildCount; k++) {
+          if (rebuild[k] == SCENE3D_CHUNK_INDEX(cx, cy)) {
+            mayRebuild = true;
+          }
+        }
+        if (!viewChunkReady(v, om, heights, cx, cy, mayRebuild)) {
           continue;
         }
         draw.mesh = v->chunk[SCENE3D_CHUNK_INDEX(cx, cy)];
@@ -1261,6 +1314,19 @@ void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {
 void scene3dViewSetSmoothMotion(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->smoothMotion = on;
+  }
+}
+
+void scene3dViewSetShake(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->camera.shakeOff = !on;
+  }
+}
+
+void scene3dViewForgetEffects(Scene3dView *v) {
+  if (v != NULL) {
+    scene3dEntitiesReset();
+    v->trackCount = 0;
   }
 }
 
