@@ -409,6 +409,13 @@ int run_scene3d_ground_counts(void) {
                                                 SCENE3D_GROUND_STYLE_PAINTED));
             UT_ASSERT(m.indexCount == bare);
             scene3dGroundSeenReset(rec);
+            /* A reset keeps the style the record's chunks were built in,
+             * which its heights are read in until the next is built, and
+             * clears what is no style. */
+            UT_ASSERT(rec->style == SCENE3D_GROUND_STYLE_PAINTED + 1);
+            rec->style = 77;
+            scene3dGroundSeenReset(rec);
+            UT_ASSERT(rec->style == 0);
             UT_ASSERT(scene3dGroundBuildChunkIn(rec, &m, wood, NULL, NULL, CX,
                                                 CY,
                                                 SCENE3D_GROUND_STYLE_PAINTED));

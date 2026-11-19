@@ -4312,7 +4312,15 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->look, 0, sizeof(seen->look));
   memset(seen->tops, 0, sizeof(seen->tops));
   seen->synced = 0;
-  seen->style = 0;
+  /* The style its chunks were built in last stays: its view goes on reading
+     heights in it until it builds a chunk, where with none it would read
+     them in whatever style the process built last, another view's perhaps.
+     A record that was never zeroed may hold anything here; what is no style
+     is cleared. */
+  if (seen->style != SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_TILES) &&
+      seen->style != SEEN_STYLE_OF(SCENE3D_GROUND_STYLE_PAINTED)) {
+    seen->style = 0;
+  }
   seen->detail = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */

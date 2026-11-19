@@ -185,8 +185,10 @@ typedef struct Scene3dGroundSeen {
                      scene3dGroundSeenSetDetail */
 } Scene3dGroundSeen;
 
-/* Forgets everything, the style and the choice of small things as well, so
- * the next sync marks every chunk that has ground. */
+/* Forgets everything but the style, the choice of small things as well, so
+ * the next sync marks every chunk that has ground. The style stays, so that
+ * heights read between a reset and the view's next chunk are still read in
+ * that view's own style. */
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen);
 
 /* scene3dGroundBuildChunkStyled for a view that keeps a record: the same
