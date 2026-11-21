@@ -280,6 +280,14 @@ const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
 bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
                         float lift, float *sx, float *sy);
 
+/* Where the number over the pillbox or base on the square whose middle is
+ * (mapX, mapY) is centred in the last picture before the labels are laid
+ * out: its own place, which a label moved aside to make room is drawn away
+ * from. For a host that draws its own marks over the number. False for a
+ * point behind the camera, as scene3dViewProject. */
+bool scene3dViewNumberPoint(const Scene3dView *v, float mapX, float mapY,
+                            float *sx, float *sy);
+
 /* The way from the middle of the last picture towards a point of the map
  * that may be outside it or behind the camera, as a unit vector in the
  * picture (x right, y down): what an arrow at the picture's edge points

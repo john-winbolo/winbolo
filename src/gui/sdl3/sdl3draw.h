@@ -358,6 +358,22 @@ void sdl3DrawReloadTiles(void);
 void sdl3DrawReloadBackground(void);
 
 /*********************************************************
+*NAME:          sdl3DrawGetBaseStockIcon
+*PURPOSE:
+*  The icon the status panel draws beside a base bar, for
+*  drawing it elsewhere: item 0 is shells, 1 mines and 2
+*  armour.  Returns the game background the icon is cut
+*  from, loading it first if it is not yet, and fills uv
+*  with the icon's left, top, right and bottom in it as
+*  fractions of its size, and w and h with the icon's
+*  size in the classic frame's pixels.  NULL for any
+*  other item or when no background loads.
+*  Render thread only; a skin change drops the texture
+*  between frames.
+*********************************************************/
+SDL_Texture *sdl3DrawGetBaseStockIcon(int item, float uv[4], int *w, int *h);
+
+/*********************************************************
 *NAME:          sdl3DrawScaleModeForFilter
 *PURPOSE:
 *  Turns the player's texture filter setting into the SDL

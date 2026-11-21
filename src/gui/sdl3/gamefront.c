@@ -442,6 +442,7 @@ int   gameFrontView3dQuality = 1;
 bool  gameFrontView3dHudArmour = TRUE;
 bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
+bool  gameFrontView3dHudBaseStock = TRUE;
 bool  gameFrontView3dHintShown = FALSE;
 
 /* Dialog states */
@@ -5473,6 +5474,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dHudArrows = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Builder Marker", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Base Stock", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudBaseStock = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Hint Shown", "No", buff, FILENAME_MAX);
   gameFrontView3dHintShown = YESNO_TO_TRUEFALSE(buff[0]);
 
@@ -6082,6 +6085,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dHudArrows));
   prefsSetString("WINDOW", "3D View Builder Marker",
                  TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
+  prefsSetString("WINDOW", "3D View Base Stock",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudBaseStock));
   prefsSetString("WINDOW", "3D View Hint Shown",
                  TRUEFALSE_TO_STR(gameFrontView3dHintShown));
 

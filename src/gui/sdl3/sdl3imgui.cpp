@@ -2127,6 +2127,11 @@ static int    s_view3dArrowCount = 0;
 static float s_view3dOwnTank[4];
 static bool  s_view3dOwnTankShown = false;
 
+/* Where the last frame's base stock marks were, as left, top, right and
+ * bottom from the scene's corner, for the next frame's labels to keep off. */
+static float s_view3dStockBox[4];
+static bool  s_view3dStockShown = false;
+
 /* An arrow at the scene's edge towards a point of the map that is out of the
  * picture or under a HUD panel, with a few letters beside it. Nothing is
  * drawn for a point that shows in the picture. An arrow whose place is on
@@ -2198,11 +2203,61 @@ static void view3dEdgeArrow(ImDrawList *dl, const Scene3dView *view, float rx,
     }
 }
 
+/* Whether a rectangle of the scene, as left, top, right and bottom from its
+ * corner, meets any of the HUD panels over it. */
+static bool view3dMeetsPanel(const float r[4]) {
+    for (int i = 0; i < VIEW3D_PANELS; i++) {
+        const float *p = s_view3dPanel[i];
+        if (p[2] > p[0] && r[0] < p[2] && p[0] < r[2] && r[1] < p[3] && p[1] < r[3]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The colour of a mark's bar for how full it is: the armour bar over the
+ * player's own tank and the base stock bars share it. */
+static ImU32 view3dBarColour(float frac) {
+    return frac > 0.5f  ? IM_COL32(90, 220, 100, 255)
+         : frac > 0.25f ? IM_COL32(240, 200, 70, 255)
+                        : IM_COL32(235, 80, 70, 255);
+}
+
+/* A bar of a mark, w by h from (x, y) on the screen, frac of it filled, on a
+ * dark frame a pixel wider all round. */
+static void view3dBar(ImDrawList *dl, float x, float y, float w, float h,
+                      float frac) {
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    dl->AddRectFilled(ImVec2(x - 1.0f, y - 1.0f), ImVec2(x + w + 1.0f, y + h + 1.0f),
+                      IM_COL32(0, 0, 0, 200), 2.0f);
+    if (frac > 0.0f) {
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w * frac, y + h),
+                          view3dBarColour(frac), 1.0f);
+    }
+}
+
+/* The length and height of a mark's bar: the armour bar over the player's
+ * own tank and each of the base stock bars. */
+#define VIEW3D_BAR_W 46.0f
+#define VIEW3D_BAR_H 6.0f
+
+/* The base stock marks: a bar each for shells, mines and armour, shells at
+ * the top as in the status panel, each with the icon the status panel draws
+ * beside it at twice the classic frame's size, on a dark plate. */
+#define VIEW3D_STOCK_ICON_SCALE 2.0f
+#define VIEW3D_STOCK_PAD        3.0f
+#define VIEW3D_STOCK_ROW_GAP    1.0f
+#define VIEW3D_STOCK_ICON_GAP   4.0f
+
 /* The marks over the 3D scene: the armour bar over the player's own tank,
- * the arrows at the edge and the marker over the builder. Each has a setting.
- * A client is told the armour of its own tank only, so no other tank gets a
- * bar; and the allied tanks it gets arrows to are the ones the server is
- * showing it, which the view drew. */
+ * the arrows at the edge, the marker over the builder and the stock bars
+ * over a base. Each has a setting. A client is told the armour of its own
+ * tank only, so no other tank gets a bar; and the allied tanks it gets
+ * arrows to are the ones the server is showing it, which the view drew. The
+ * one base that gets stock bars is the one whose stock the status panel
+ * shows, read as the panel reads it, so the bars show nothing the panel does
+ * not. */
 static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
                       float rx, float ry, float rw, float rh,
                       const float clear[4]) {
@@ -2212,10 +2267,14 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
     BYTE  armour = 0, armourFull = 0;
     bool  alive = false, builderOut = false;
     float builderX = 0.0f, builderY = 0.0f, selfX = 0.0f, selfY = 0.0f;
+    bool  stockShown = false;
+    float stockX = 0.0f, stockY = 0.0f;
+    BYTE  stock[3] = { 0, 0, 0 }, stockFull[3] = { 0, 0, 0 };
     s_view3dArrowCount = 0;
+    s_view3dStockShown = false;
     if (cs == nullptr || view == nullptr) return;
     if (!gameFrontView3dHudArmour && !gameFrontView3dHudArrows &&
-        !gameFrontView3dHudBuilder) {
+        !gameFrontView3dHudBuilder && !gameFrontView3dHudBaseStock) {
         return;
     }
 
@@ -2227,6 +2286,17 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
         clientSimGetTankFullStats(cs, &shells, &mines, &armourFull, &trees);
         clientSimGetMyTankMapPosF(cs, &selfX, &selfY);
         builderOut = clientSimGetMyLgmMapPosF(cs, &builderX, &builderY);
+    }
+    if (alive && gameFrontView3dHudBaseStock) {
+        BYTE b = clientSimGetStatusBase(cs);
+        BYTE x = 0, y = 0, owner = NEUTRAL;
+        if (b != 0 && clientSimGetBase(cs, b, &x, &y, &owner) &&
+            clientSimGetBaseStats(cs, b, &stock[0], &stock[1], &stock[2])) {
+            clientSimGetBaseFullStats(cs, &stockFull[0], &stockFull[1], &stockFull[2]);
+            stockX = (float)x + 0.5f;
+            stockY = (float)y + 0.5f;
+            stockShown = true;
+        }
     }
     if (alive && gameFrontView3dHudArrows) {
         BYTE me = clientSimGetMyPlayerNum(cs);
@@ -2310,18 +2380,109 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             const Scene3dViewTank *t = &tanks[i];
             if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
             float frac = (float)armour / (float)armourFull;
-            if (frac > 1.0f) frac = 1.0f;
-            const float w = 46.0f, h = 6.0f;
-            ImVec2 p0(SDL_floorf(rx + t->x - w * 0.5f), SDL_floorf(ry + t->y + 9.0f));
-            ImVec2 p1(p0.x + w, p0.y + h);
-            ImU32 fill = frac > 0.5f  ? IM_COL32(90, 220, 100, 255)
-                       : frac > 0.25f ? IM_COL32(240, 200, 70, 255)
-                                      : IM_COL32(235, 80, 70, 255);
-            dl->AddRectFilled(ImVec2(p0.x - 1.0f, p0.y - 1.0f),
-                              ImVec2(p1.x + 1.0f, p1.y + 1.0f),
-                              IM_COL32(0, 0, 0, 200), 2.0f);
-            dl->AddRectFilled(p0, ImVec2(p0.x + w * frac, p1.y), fill, 1.0f);
+            const float w = VIEW3D_BAR_W, h = VIEW3D_BAR_H;
+            view3dBar(dl, SDL_floorf(rx + t->x - w * 0.5f),
+                      SDL_floorf(ry + t->y + 9.0f), w, h, frac);
             break;
+        }
+    }
+
+    float nx = 0.0f, ny = 0.0f;
+    if (stockShown && scene3dViewNumberPoint(view, stockX, stockY, &nx, &ny)) {
+        float uv[3][4];
+        SDL_Texture *icon[3];
+        int iconW = 0, iconH = 0;
+        for (int k = 0; k < 3; k++) {
+            icon[k] = sdl3DrawGetBaseStockIcon(k, uv[k], &iconW, &iconH);
+        }
+        float iw = (float)iconW * VIEW3D_STOCK_ICON_SCALE;
+        float ih = (float)iconH * VIEW3D_STOCK_ICON_SCALE;
+        float rowH = ih > VIEW3D_BAR_H + 2.0f ? ih : VIEW3D_BAR_H + 2.0f;
+        float bw = 2.0f * VIEW3D_STOCK_PAD + (iw > 0.0f ? iw + VIEW3D_STOCK_ICON_GAP : 0.0f) +
+                   VIEW3D_BAR_W;
+        float bh = 2.0f * VIEW3D_STOCK_PAD + 3.0f * rowH + 2.0f * VIEW3D_STOCK_ROW_GAP;
+        float halfLine = ImGui::GetTextLineHeight() * 0.5f;
+        /* The base in the picture: its middle on the ground, and about how
+           far it reaches from there, taken as the height of its number over
+           the ground, never less than 16 pixels. */
+        float gx = nx, gy = ny;
+        scene3dViewProject(view, stockX, stockY, 0.0f, &gx, &gy);
+        float reach = gy - ny > 16.0f ? gy - ny : 16.0f;
+        /* The player's own tank, when it is in the picture: from a little
+           over its name point down to its foot, and 1.2 times as wide as it
+           is tall there, never narrower than its armour bar. */
+        bool  haveKeep = false;
+        float keep[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (int i = 0; i < tankCount; i++) {
+            const Scene3dViewTank *t = &tanks[i];
+            if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
+            float tx = 0.0f, ty = 0.0f;
+            float tall = 16.0f;
+            if (scene3dViewProject(view, t->mapX, t->mapY, 0.0f, &tx, &ty) &&
+                ty - t->y > tall) {
+                tall = ty - t->y;
+            }
+            float half = tall * 0.6f > VIEW3D_BAR_W * 0.5f + 4.0f
+                             ? tall * 0.6f : VIEW3D_BAR_W * 0.5f + 4.0f;
+            keep[0] = t->x - half;
+            keep[1] = t->y - halfLine - 8.0f;
+            keep[2] = t->x + half;
+            keep[3] = t->y + 1.6f * tall;
+            haveKeep = true;
+            break;
+        }
+        /* The places tried, first to last, as left and top: over the base's
+           number; to the right of the base, then to its left, then under it;
+           and last over the player's own tank, which is the only one tried
+           when the tank is on the base. The first that lies in the picture,
+           clear of the HUD panels and, but for the last, clear of the tank
+           is taken. The labels are kept off the marks, and a label moved
+           aside goes back to its own place only with 8 pixels clear round
+           it, so the marks stand 10 pixels off the number's text. */
+        float places[5][2] = {
+            { nx - bw * 0.5f, ny - halfLine - 10.0f - bh },
+            { gx + reach * 0.6f + 6.0f, gy - bh * 0.5f },
+            { gx - reach * 0.6f - 6.0f - bw, gy - bh * 0.5f },
+            { gx - bw * 0.5f, gy + reach * 0.6f + 6.0f },
+            { (keep[0] + keep[2]) * 0.5f - bw * 0.5f, keep[1] - 2.0f - bh },
+        };
+        int placeCount = haveKeep ? 5 : 1;
+        bool onBase = haveKeep && gx >= keep[0] && gx <= keep[2] &&
+                      gy >= keep[1] && gy <= keep[3];
+        bool placed = false;
+        float box[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        for (int n = onBase ? placeCount - 1 : 0; n < placeCount && !placed; n++) {
+            box[0] = SDL_floorf(places[n][0]);
+            box[1] = SDL_floorf(places[n][1]);
+            box[2] = box[0] + bw;
+            box[3] = box[1] + bh;
+            bool onTank = haveKeep && n < placeCount - 1 && box[0] < keep[2] &&
+                          keep[0] < box[2] && box[1] < keep[3] && keep[1] < box[3];
+            placed = !onTank && box[0] >= 0.0f && box[1] >= 0.0f &&
+                     box[2] <= rw && box[3] <= rh && !view3dMeetsPanel(box);
+        }
+        if (placed) {
+            SDL_memcpy(s_view3dStockBox, box, sizeof(s_view3dStockBox));
+            s_view3dStockShown = true;
+            float x0 = rx + box[0], y0 = ry + box[1];
+            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(rx + box[2], ry + box[3]),
+                              IM_COL32(0, 0, 0, 190), 3.0f);
+            for (int k = 0; k < 3; k++) {
+                float rowTop = y0 + VIEW3D_STOCK_PAD + (float)k * (rowH + VIEW3D_STOCK_ROW_GAP);
+                float barX = x0 + VIEW3D_STOCK_PAD;
+                if (iw > 0.0f) {
+                    if (icon[k] != nullptr) {
+                        dl->AddImage((ImTextureID)icon[k], ImVec2(barX, rowTop),
+                                     ImVec2(barX + iw, rowTop + ih),
+                                     ImVec2(uv[k][0], uv[k][1]),
+                                     ImVec2(uv[k][2], uv[k][3]));
+                    }
+                    barX += iw + VIEW3D_STOCK_ICON_GAP;
+                }
+                float frac = stockFull[k] > 0 ? (float)stock[k] / (float)stockFull[k] : 0.0f;
+                view3dBar(dl, barX, SDL_floorf(rowTop + (rowH - VIEW3D_BAR_H) * 0.5f),
+                          VIEW3D_BAR_W, VIEW3D_BAR_H, frac);
+            }
         }
     }
 
@@ -2523,17 +2684,23 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
            this font's text, and the panels and the radar to keep clear of. */
         ImVec2 sample = ImGui::CalcTextSize("Mn0e");
         scene3dViewSetLabelMetrics(view, sample.x * 0.25f, sample.y);
-        float avoid[VIEW3D_PANELS + 1][4];
+        float avoid[VIEW3D_PANELS + 2][4];
+        int avoidCount = 0;
         for (int i = 0; i < VIEW3D_PANELS; i++) {
-            SDL_memcpy(avoid[i], s_view3dPanel[i], sizeof(avoid[i]));
+            SDL_memcpy(avoid[avoidCount++], s_view3dPanel[i], sizeof(avoid[i]));
         }
-        avoid[VIEW3D_PANELS][0] = radarLeft - rx;
-        avoid[VIEW3D_PANELS][1] = radarTop - ry;
-        avoid[VIEW3D_PANELS][2] = radarLeft - rx + 2.0f * VIEW3D_RADAR_HALF;
-        avoid[VIEW3D_PANELS][3] = radarTop - ry + 2.0f * VIEW3D_RADAR_HALF;
-        scene3dViewSetLabelAvoid(view, avoid,
-                                 gameFrontView3dSlide < 0.9f ? VIEW3D_PANELS + 1
-                                                             : VIEW3D_PANELS);
+        if (gameFrontView3dSlide < 0.9f) {
+            float *r = avoid[avoidCount++];
+            r[0] = radarLeft - rx;
+            r[1] = radarTop - ry;
+            r[2] = radarLeft - rx + 2.0f * VIEW3D_RADAR_HALF;
+            r[3] = radarTop - ry + 2.0f * VIEW3D_RADAR_HALF;
+        }
+        /* The base stock marks as the last frame drew them. */
+        if (s_view3dStockShown) {
+            SDL_memcpy(avoid[avoidCount++], s_view3dStockBox, sizeof(avoid[0]));
+        }
+        scene3dViewSetLabelAvoid(view, avoid, avoidCount);
     }
     int count = scene3dViewLabelCount(view);
     const Scene3dViewLabel *labels = scene3dViewLabels(view);

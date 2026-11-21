@@ -1892,6 +1892,18 @@ bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,
   return true;
 }
 
+bool scene3dViewNumberPoint(const Scene3dView *v, float mapX, float mapY,
+                            float *sx, float *sy) {
+  float y = 0.0f;
+  /* As viewItemLabels places a number: VIEW_NUMBER_HEIGHT above the ground,
+   * then moved up the picture by viewNameRaise. */
+  if (!scene3dViewProject(v, mapX, mapY, VIEW_NUMBER_HEIGHT, sx, &y)) {
+    return false;
+  }
+  if (sy != NULL) *sy = y - viewNameRaise(&v->camera);
+  return true;
+}
+
 bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
                           float *dx, float *dy) {
   float x = 0.0f, y = 0.0f;

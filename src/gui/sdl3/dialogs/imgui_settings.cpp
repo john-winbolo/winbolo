@@ -1138,6 +1138,15 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dHudBuilder = builder;
                 gameFrontSaveCurrentPrefs();
             }
+            bool baseStock = (bool)gameFrontView3dHudBaseStock;
+            if (ImGui::Checkbox("Stock bars over the nearest base", &baseStock)) {
+                gameFrontView3dHudBaseStock = baseStock;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("Shells, mines and armour, each with its icon, "
+                             "over the base whose stock the status panel "
+                             "shows: the nearest neutral or allied base in "
+                             "reach.");
         }
     }
 #endif

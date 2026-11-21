@@ -5079,6 +5079,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Ground heights: the map array, the file chunk, the compressed map and
     # the readers (test_map_height.c).
     tests/unit/test_map_height.c
+    # status_base_pick: the base whose stock the status panel and the 3D
+    # view's stock bars show (test_status_base.c).
+    tests/unit/test_status_base.c
     # height_slope_speed and height_step_block (test_height_rules.c).
     tests/unit/test_height_rules.c
     # Heights from the lobby: the seed string and the lobby's map changes.
@@ -8299,6 +8302,7 @@ set(_unit_test_names
     scene3d_entities_lists
     scene3d_entities_motion
     scene3d_entities_false
+    status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
 # regenerate fixtures and is invoked on demand via

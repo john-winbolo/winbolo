@@ -1983,6 +1983,11 @@ bool         clientSimGetBase(ClientSim *cs, BYTE i,
                               BYTE *x, BYTE *y, BYTE *owner);
 bool         clientSimGetBaseStats(ClientSim *cs, BYTE i,
                                    BYTE *shells, BYTE *mines, BYTE *armour);
+/* The base whose stock the status panel's base bars show: the nearest
+   neutral or allied base nearer the player's own tank than the
+   base_status_range rule allows. 0 when no base is that near or there is no
+   tank. */
+BYTE         clientSimGetStatusBase(ClientSim *cs);
 bool         clientSimGetStart(ClientSim *cs, BYTE i,
                                BYTE *x, BYTE *y, BYTE *dir);
 

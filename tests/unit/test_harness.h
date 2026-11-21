@@ -5169,6 +5169,9 @@ int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
 int run_scene3d_entities_motion(void);
 int run_scene3d_entities_false(void);
+/* The base whose stock the status panel and the 3D view's stock bars show
+ * (test_status_base.c). */
+int run_status_base_pick(void);
 
 #ifdef __cplusplus
 }

@@ -970,6 +970,25 @@ static bool sdl3LoadBackground(void) {
   return TRUE;
 }
 
+SDL_Texture *sdl3DrawGetBaseStockIcon(int item, float uv[4], int *w, int *h) {
+  if (item < 0 || item > 2 || !gRenderer || !sdl3LoadBackground()) {
+    return NULL;
+  }
+  /* The background is laid over SDL3_SCREEN_W by SDL3_SCREEN_H whatever its
+     own size, so the icon is found as a fraction of those. The bars are
+     STATUS_BASE_MINES apart, the shells bar first. */
+  float left = (float)STATUS_BASE_ICON_LEFT;
+  float top  = (float)(STATUS_BASE_BARS_TOP + item * STATUS_BASE_MINES -
+                       STATUS_BASE_ICON_RAISE);
+  uv[0] = left / (float)SDL3_SCREEN_W;
+  uv[1] = top / (float)SDL3_SCREEN_H;
+  uv[2] = (left + (float)STATUS_BASE_ICON_W) / (float)SDL3_SCREEN_W;
+  uv[3] = (top + (float)STATUS_BASE_ICON_H) / (float)SDL3_SCREEN_H;
+  if (w) *w = STATUS_BASE_ICON_W;
+  if (h) *h = STATUS_BASE_ICON_H;
+  return gBackgroundTex;
+}
+
 /*********************************************************
 *NAME:          sdl3CreateRenderTarget
 *PURPOSE:

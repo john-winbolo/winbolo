@@ -5396,6 +5396,19 @@ bool clientSimGetBaseStats(ClientSim *cs, BYTE i,
   return true;
 }
 
+BYTE clientSimGetStatusBase(ClientSim *cs) {
+  WORLD wx = 0, wy = 0;
+  GameSim *gs;
+  BYTE b;
+  if (cs == NULL || MY_TANK(cs) == NULL) return 0;
+  gs = clientSimGetGameSim(cs);
+  /* The same pick client_ui_events.c makes each tick for the status panel. */
+  tankGetWorld(&MY_TANK(cs), &wx, &wy);
+  b = basesGetClosest(gs, wx, wy);
+  if (b == 0 || b > basesGetNumBases(&gs->bs)) return 0;
+  return b;
+}
+
 bool clientSimGetStart(ClientSim *cs, BYTE i,
                        BYTE *x, BYTE *y, BYTE *dir) {
   GameSim *gs = clientSimGetGameSim(cs);
