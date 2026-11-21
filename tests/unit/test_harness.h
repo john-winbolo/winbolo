@@ -5201,6 +5201,7 @@ int run_scene3d_reveal_rates(void);
 int run_scene3d_reveal_spread(void);
 int run_scene3d_reveal_waits(void);
 int run_scene3d_reveal_texels(void);
+int run_scene3d_reveal_front(void);
 int run_scene3d_ground_lit_by_drawer(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */

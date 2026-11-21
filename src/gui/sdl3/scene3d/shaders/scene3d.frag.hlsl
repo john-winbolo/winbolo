@@ -39,8 +39,10 @@
  * A draw of ground built with every square live (SCENE3D_DRAW_LIT) is
  * coloured here as the ground builder would have coloured remembered ground,
  * by how lit the lit map says the ground under the pixel is, so that it can
- * brighten and dim as it comes into sight and goes out of it. The same draw
- * shows the squares a host has marked (markSquares).
+ * brighten and dim as it comes into sight and goes out of it, and made a
+ * little brighter where the lit map's blue says light coming into sight has
+ * just reached it. In a frame that shows a host's marks the blue is the
+ * squares marked instead (markSquares).
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -74,8 +76,10 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             each square's own amount (green) in place of the
                             share round it (red), for ground from a tile
                             sheet; z: how much of its colour remembered ground
-                            loses; w: 1 when squares are marked in the lit
-                            map's blue */
+                            loses; w: how much brighter the front of light
+                            coming into sight (255 less the blue) makes it,
+                            or 2 when the blue is the squares a host has
+                            marked */
   float4   uLitTint;     /* rgb: what multiplies remembered ground's colour */
 };
 
@@ -136,12 +140,11 @@ float sunReaching(float3 worldPos, float3 normal) {
 }
 
 /* How remembered the ground under a point is, 0 in sight to 1 remembered,
- * from the lit map: one texel to a square, read between the squares'
- * middles. Painted ground reads the share of the ground round it that is
- * lit, eased as the ground builder eases it, so the change runs over
+ * from the lit map read there: one texel to a square, read between the
+ * squares' middles. Painted ground reads the share of the ground round it
+ * that is lit, eased as the ground builder eases it, so the change runs over
  * several squares; ground from a tile sheet reads its square's own. */
-float rememberedAt(float3 worldPos) {
-  float4 lit = uLitMap.SampleLevel(uLitSampler, worldPos.xz / 256.0, 0.0);
+float rememberedAt(float4 lit) {
   float part = 1.0 - (uLit.y > 0.5 ? lit.g : lit.r);
   if (uLit.y < 0.5) {
     part = part * part * (3.0 - 2.0 * part);
@@ -217,12 +220,21 @@ float4 main(FragmentInput input) : SV_Target0 {
      * darkened, a little towards blue, before any texture, so a tile sheet's
      * own colours are only darkened. Changed where it comes in, as the
      * ground builder's colour was, for everything below that reads it. */
-    float part = rememberedAt(input.worldPos);
+    float4 litHere = uLitMap.SampleLevel(uLitSampler,
+                                         input.worldPos.xz / 256.0, 0.0);
+    float part = rememberedAt(litHere);
     if (part > 0.0) {
       float3 rgb = input.colour.rgb;
       float grey = dot(rgb, float3(0.30, 0.59, 0.11));
       rgb = grey + (rgb - grey) * (1.0 - uLit.z * part);
       input.colour.rgb = rgb * lerp(float3(1.0, 1.0, 1.0), uLitTint.rgb, part);
+    }
+    /* The front of the light coming into sight: brighter, a touch warm,
+     * fading behind it. */
+    float glow = uLit.w < 1.5 ? (1.0 - litHere.b) * uLit.w : 0.0;
+    if (glow > 0.0) {
+      input.colour.rgb = lerp(input.colour.rgb * (1.0 + glow),
+                              float3(1.0, 0.95, 0.82), glow * 0.12);
     }
   }
   float4 colour = input.colour;
@@ -540,7 +552,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= uAmbient.rgb * sky + uLightColour.rgb * facing;
   }
 
-  if (uLit.x > 0.5 && uLit.w > 0.5) {
+  if (uLit.x > 0.5 && uLit.w > 1.5) {
     /* Squares the host has marked: a selection, or ground waiting to be
      * placed. The hatch's stripes run corner to corner, three to a square,
      * and fade out where they would be finer than a pixel. */

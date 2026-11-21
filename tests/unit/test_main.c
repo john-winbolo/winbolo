@@ -2979,6 +2979,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_reveal_spread",                 run_scene3d_reveal_spread                   },
     { "scene3d_reveal_waits",                  run_scene3d_reveal_waits                    },
     { "scene3d_reveal_texels",                 run_scene3d_reveal_texels                   },
+    { "scene3d_reveal_front",                  run_scene3d_reveal_front                    },
     { "scene3d_ground_lit_by_drawer",          run_scene3d_ground_lit_by_drawer            },
     { "scene3d_overlay_chunks",                run_scene3d_overlay_chunks                  },
     { "scene3d_overlay_apply",                 run_scene3d_overlay_apply                   },

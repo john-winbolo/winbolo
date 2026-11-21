@@ -18,9 +18,10 @@
 /*********************************************************
  * How lit the 3D view draws each square over time
  * (scene3d_reveal.c): the rates squares brighten and dim
- * at, light running out from lit squares, squares cut off
- * from it, every square settling exactly at its end, and
- * the lit map handed to the drawer.
+ * at, light running out from the square a block is looked
+ * out of, the longest a square waits, every square settling
+ * exactly at its end, the lit map handed to the drawer and
+ * the front of the light in it.
  *********************************************************/
 
 #include <math.h>
@@ -170,8 +171,8 @@ int run_scene3d_reveal_rates(void) {
     UT_ASSERT(scene3dRevealLitAt(r, 50, 50) == 0.0f);
     UT_ASSERT(t >= SCENE3D_REVEAL_OUT_SECS - 1e-3f &&
               t <= SCENE3D_REVEAL_OUT_SECS + FRAME + 1e-3f);
-    /* Going out is slower than coming in. */
-    UT_ASSERT(SCENE3D_REVEAL_OUT_SECS > SCENE3D_REVEAL_IN_SECS);
+    /* Coming in is slow enough to be seen. */
+    UT_ASSERT(SCENE3D_REVEAL_IN_SECS >= 0.5f);
 
     /* A hidden square inside a live block is out of sight. */
     liveBlock(om, 60, 60, 62, 62, 61, 61);
@@ -186,15 +187,37 @@ int run_scene3d_reveal_rates(void) {
     return 0;
 }
 
-/* Ground that opens up beside lit ground lights from that side outwards: the
- * square beside the lit ground starts at once, each square further out later,
- * at SCENE3D_REVEAL_SPREAD squares a second, and all of it ends lit. */
+/* Steps until nothing moves, at most `seconds`, noting when each square of
+ * the w by h block at (x0, y0) first brightens; -1 for never. */
+static float runNoting(Scene3dReveal *r, float seconds, int x0, int y0, int w,
+                      int h, float *started) {
+    float t = 0.0f;
+    int i;
+    for (i = 0; i < w * h; i++) started[i] = -1.0f;
+    while (scene3dRevealMoving(r) && t < seconds) {
+        scene3dRevealStep(r, FRAME);
+        t += FRAME;
+        for (i = 0; i < w * h; i++) {
+            if (started[i] < 0.0f &&
+                scene3dRevealLitAt(r, x0 + i % w, y0 + i / w) > 0.0f) {
+                started[i] = t;
+            }
+        }
+    }
+    return t;
+}
+
+/* Ground that comes into sight lights from the square its block is looked
+ * out of outwards: the light crosses ground already lit at once and the rest
+ * at SCENE3D_REVEAL_SPREAD squares a second, so a square starts once the
+ * light has crossed the dark between it and that square, and all of it ends
+ * lit. */
 int run_scene3d_reveal_spread(void) {
     OverviewMap *om = makeMap();
     Scene3dReveal *r = (Scene3dReveal *)malloc(sizeof(*r));
-    float started[12];
-    float t = 0.0f;
-    int x;
+    float started[12 * 11];
+    float t;
+    int x, y;
 
     UT_ASSERT(om != NULL && r != NULL);
     /* Lit already: x 100..104 of row 80, looked out of from x 100. */
@@ -202,59 +225,77 @@ int run_scene3d_reveal_spread(void) {
     scene3dRevealReset(r);
     scene3dRevealAim(r, om);
 
-    /* Round the corner: x 105..116 of the same row come into sight. */
+    /* Further along the row: x 105..116 come into sight. The light crosses
+     * the lit squares at once, so the first new square starts when it has
+     * crossed half of that square, and each further one a square later. */
     for (x = 105; x <= 116; x++) om->flags[x][80] = LIVE;
     om->live[0].right = 116;
     scene3dRevealAim(r, om);
-    for (x = 0; x < 12; x++) started[x] = -1.0f;
-    while (scene3dRevealMoving(r) && t < 5.0f) {
-        scene3dRevealStep(r, FRAME);
-        t += FRAME;
-        for (x = 0; x < 12; x++) {
-            if (started[x] < 0.0f && scene3dRevealLitAt(r, 105 + x, 80) > 0.0f) {
-                started[x] = t;
-            }
-        }
-    }
+    t = runNoting(r, 5.0f, 105, 80, 12, 1, started);
     UT_ASSERT(t < 5.0f);
-    /* The square beside the lit ground starts on the first step. */
-    UT_ASSERT(about(started[0], FRAME));
-    for (x = 1; x < 12; x++) {
-        float gap = started[x] - started[x - 1];
-        UT_ASSERT_MSG(started[x] > started[x - 1], "square %d started at %f",
-                      x, (double)started[x]);
-        /* Steps are whole frames, so a square starts on the frame after the
-         * light would reach it, now and then one more. */
-        UT_ASSERT_MSG(gap < 1.0f / SCENE3D_REVEAL_SPREAD + 2.0f * FRAME + 1e-4f,
-                      "square %d gap %f", x, (double)gap);
-    }
-    /* Across the eleven squares light runs at SCENE3D_REVEAL_SPREAD squares a
-     * second, give or take that frame. */
-    {
-        float each = (started[11] - started[0]) / 11.0f;
-        UT_ASSERT_MSG(each > 1.0f / SCENE3D_REVEAL_SPREAD - 1e-4f &&
-                          each < 1.0f / SCENE3D_REVEAL_SPREAD + FRAME + 1e-4f,
-                      "a square every %f s", (double)each);
+    for (x = 0; x < 12; x++) {
+        float due = ((float)x + 0.5f) / SCENE3D_REVEAL_SPREAD;
+        UT_ASSERT_MSG(started[x] > due - 1e-4f &&
+                          started[x] < due + 2.0f * FRAME + 1e-4f,
+                      "square %d started at %f, due at %f", x,
+                      (double)started[x], (double)due);
+        if (x > 0) UT_ASSERT(started[x] >= started[x - 1]);
     }
     for (x = 100; x <= 116; x++) {
         UT_ASSERT(scene3dRevealLitAt(r, x, 80) == 1.0f);
     }
     /* Along the row the light has reached, nearer squares are always at
      * least as lit as further ones. */
-    for (x = 105; x <= 116; x++) {
-        om->flags[x][80] = 0;
-    }
+    for (x = 105; x <= 116; x++) om->flags[x][80] = 0;
     om->live[0].right = 104;
     scene3dRevealAim(r, om);
     runOut(r, 3.0f);
     for (x = 105; x <= 116; x++) om->flags[x][80] = LIVE;
     om->live[0].right = 116;
     scene3dRevealAim(r, om);
-    for (t = 0.0f; t < 0.4f; t += FRAME) {
+    for (t = 0.0f; t < 1.5f; t += FRAME) {
         scene3dRevealStep(r, FRAME);
         for (x = 106; x <= 116; x++) {
             UT_ASSERT(scene3dRevealLitAt(r, x, 80) <=
                       scene3dRevealLitAt(r, x - 1, 80));
+        }
+    }
+
+    /* Round a corner: a field north of the lit row comes into sight, x
+     * 100..111 and rows 70..79. It lights from the block's square at x 100
+     * outwards, not from the lit row it lies along: the far end of the
+     * field's first row, beside the lit row, starts well after the near end,
+     * and each square starts no sooner than the squares between it and the
+     * block's square. */
+    scene3dRevealReset(r);
+    om->liveCount = 0;
+    memset(om->flags, 0, sizeof(om->flags));
+    liveBlock(om, 100, 80, 111, 80, 100, 80);
+    scene3dRevealAim(r, om);
+    liveBlock(om, 100, 70, 111, 79, 100, 80);
+    om->liveCount = 1;
+    om->live[0].top = 70;
+    scene3dRevealAim(r, om);
+    t = runNoting(r, 5.0f, 100, 70, 12, 10, started);
+    UT_ASSERT(t < 5.0f);
+#define STARTED(px, py) started[((py) - 70) * 12 + ((px) - 100)]
+    UT_ASSERT(STARTED(100, 79) > 0.0f &&
+              STARTED(100, 79) < 1.0f / SCENE3D_REVEAL_SPREAD + 2.0f * FRAME);
+    UT_ASSERT_MSG(STARTED(111, 79) > STARTED(100, 79) + 0.15f,
+                  "far end of the first row at %f, near end at %f",
+                  (double)STARTED(111, 79), (double)STARTED(100, 79));
+    UT_ASSERT(STARTED(100, 70) > STARTED(100, 75));
+    UT_ASSERT(STARTED(100, 75) > STARTED(100, 79));
+    UT_ASSERT(STARTED(106, 74) > STARTED(103, 77));
+    /* About ten squares out, straight up: a second at
+     * SCENE3D_REVEAL_SPREAD. */
+    UT_ASSERT_MSG(fabsf(STARTED(100, 70) - 9.5f / SCENE3D_REVEAL_SPREAD) <
+                      3.0f * FRAME,
+                  "ten squares out at %f", (double)STARTED(100, 70));
+#undef STARTED
+    for (x = 100; x <= 111; x++) {
+        for (y = 70; y <= 80; y++) {
+            UT_ASSERT(scene3dRevealLitAt(r, x, y) == 1.0f);
         }
     }
 
@@ -263,13 +304,14 @@ int run_scene3d_reveal_spread(void) {
     return 0;
 }
 
-/* Ground in sight that no light can reach - nothing lit beside it and not
- * the square its block is looked out of - waits SCENE3D_REVEAL_WAIT_SECS and
- * then brightens by itself, so nothing waits for ever. */
+/* No square waits longer than SCENE3D_REVEAL_WAIT_SECS, however much dark
+ * lies between it and the square its block is looked out of; with no block
+ * to look out of, ground in sight starts at once. */
 int run_scene3d_reveal_waits(void) {
     OverviewMap *om = makeMap();
     Scene3dReveal *r = (Scene3dReveal *)malloc(sizeof(*r));
-    float t = 0.0f, first = -1.0f;
+    float started[9];
+    float t;
     int x, y;
 
     UT_ASSERT(om != NULL && r != NULL);
@@ -278,26 +320,39 @@ int run_scene3d_reveal_waits(void) {
     /* A block looked out of a square that is not in sight itself. */
     liveBlock(om, 140, 140, 143, 143, 141, 141);
     om->flags[141][141] |= OVERVIEW_F_HIDDEN;
-    /* Away from it, a patch that nothing lights. */
-    for (x = 150; x <= 152; x++) {
-        for (y = 150; y <= 152; y++) om->flags[x][y] = LIVE;
+    /* Thirty squares away, a patch that comes into sight with it: dark all
+     * the way. */
+    for (x = 170; x <= 172; x++) {
+        for (y = 170; y <= 172; y++) om->flags[x][y] = LIVE;
     }
     scene3dRevealAim(r, om);
-    while (scene3dRevealMoving(r) && t < 5.0f) {
-        scene3dRevealStep(r, FRAME);
-        t += FRAME;
-        if (first < 0.0f && scene3dRevealLitAt(r, 151, 151) > 0.0f) first = t;
-    }
+    t = runNoting(r, 5.0f, 170, 170, 3, 3, started);
     UT_ASSERT(t < 5.0f);
-    UT_ASSERT(first >= SCENE3D_REVEAL_WAIT_SECS - 1e-3f &&
-              first <= SCENE3D_REVEAL_WAIT_SECS + 2.0f * FRAME + 1e-3f);
-    for (x = 150; x <= 152; x++) {
-        for (y = 150; y <= 152; y++) {
+    for (x = 0; x < 9; x++) {
+        UT_ASSERT_MSG(started[x] >= SCENE3D_REVEAL_WAIT_SECS - 1e-3f &&
+                          started[x] <= SCENE3D_REVEAL_WAIT_SECS + 2.0f * FRAME,
+                      "square %d started at %f", x, (double)started[x]);
+    }
+    for (x = 170; x <= 172; x++) {
+        for (y = 170; y <= 172; y++) {
             UT_ASSERT(scene3dRevealLitAt(r, x, y) == 1.0f);
         }
     }
     UT_ASSERT(scene3dRevealLitAt(r, 140, 140) == 1.0f);
     UT_ASSERT(scene3dRevealLitAt(r, 141, 141) == 0.0f);
+
+    /* No block at all: a patch that comes into sight starts on the first
+     * step. */
+    scene3dRevealReset(r);
+    memset(om->flags, 0, sizeof(om->flags));
+    om->liveCount = 0;
+    scene3dRevealAim(r, om);
+    for (x = 200; x <= 202; x++) {
+        for (y = 200; y <= 202; y++) om->flags[x][y] = LIVE;
+    }
+    scene3dRevealAim(r, om);
+    runNoting(r, 5.0f, 200, 200, 3, 3, started);
+    for (x = 0; x < 9; x++) UT_ASSERT(about(started[x], FRAME));
 
     free(r);
     free(om);
@@ -328,6 +383,7 @@ int run_scene3d_reveal_texels(void) {
     for (x = 0; x < 256; x++) {
         for (y = 0; y < 256; y++) {
             t = TEXEL(x, y);
+            /* No front anywhere: nothing is on its way into sight. */
             UT_ASSERT(t[2] == 255 && t[3] == 255);
         }
     }
@@ -370,6 +426,98 @@ int run_scene3d_reveal_texels(void) {
     UT_ASSERT(t[3] == 7);
 
 #undef TEXEL
+    free(rgba);
+    free(r);
+    free(om);
+    return 0;
+}
+
+/* The front of the light, in the lit map's blue (255 less its brightness):
+ * on the squares the light has just reached as it runs out into ground
+ * coming into sight, brightest near the leading edge and fading behind it,
+ * gone once a square is lit; never on ground going out of sight, never on
+ * ground put straight in sight by the first aim, and faint where the light
+ * crossed little dark to reach a square. */
+int run_scene3d_reveal_front(void) {
+    OverviewMap *om = makeMap();
+    Scene3dReveal *r = (Scene3dReveal *)malloc(sizeof(*r));
+    uint8_t *rgba = (uint8_t *)malloc(256 * 256 * 4);
+    float t;
+    int x, best = -1, bestFront = 0, seen = 0;
+
+#define FRONT(px, py) (255 - (int)rgba[((size_t)(py) * 256 + (size_t)(px)) * 4 + 2])
+
+    UT_ASSERT(om != NULL && r != NULL && rgba != NULL);
+    /* The whole row in sight from the start: no front. */
+    liveBlock(om, 100, 80, 130, 80, 100, 80);
+    scene3dRevealReset(r);
+    scene3dRevealAim(r, om);
+    UT_ASSERT(scene3dRevealTexels(r, rgba));
+    for (x = 95; x <= 135; x++) UT_ASSERT(FRONT(x, 80) == 0);
+
+    /* Out of sight past x 104: going out has no front. */
+    for (x = 105; x <= 130; x++) om->flags[x][80] = 0;
+    om->live[0].right = 104;
+    scene3dRevealAim(r, om);
+    for (t = 0.0f; t < 1.0f; t += FRAME) {
+        scene3dRevealStep(r, FRAME);
+        scene3dRevealTexels(r, rgba);
+        for (x = 105; x <= 130; x++) UT_ASSERT(FRONT(x, 80) == 0);
+    }
+
+    /* And back into sight: a front runs out along the row. Part way, the
+     * brightest square is ahead of the squares already lit and behind the
+     * squares not reached, and squares well behind it have none left. */
+    for (x = 105; x <= 130; x++) om->flags[x][80] = LIVE;
+    om->live[0].right = 130;
+    scene3dRevealAim(r, om);
+    for (t = 0.0f; t < 1.4f; t += FRAME) {
+        scene3dRevealStep(r, FRAME);
+        scene3dRevealTexels(r, rgba);
+    }
+    for (x = 105; x <= 130; x++) {
+        if (FRONT(x, 80) > bestFront) {
+            bestFront = FRONT(x, 80);
+            best = x;
+        }
+    }
+    UT_ASSERT_MSG(best > 108 && best < 125, "brightest at %d", best);
+    UT_ASSERT(bestFront > 128);
+    UT_ASSERT(scene3dRevealLitAt(r, best + 3, 80) == 0.0f);
+    UT_ASSERT(FRONT(best + 3, 80) == 0);
+    UT_ASSERT(FRONT(best - 6, 80) < bestFront / 3);
+    for (x = best + 1; x <= best + 3; x++) {
+        UT_ASSERT(FRONT(x, 80) <= FRONT(x - 1, 80) || FRONT(x, 80) == 0);
+    }
+    /* It moves out as time goes on, and is gone once all of it is lit. */
+    for (t = 0.0f; t < 0.3f; t += FRAME) {
+        scene3dRevealStep(r, FRAME);
+        scene3dRevealTexels(r, rgba);
+    }
+    for (x = best + 1; x <= 130; x++) {
+        if (FRONT(x, 80) > FRONT(best, 80)) seen = 1;
+    }
+    UT_ASSERT(seen);
+    runOut(r, 5.0f);
+    scene3dRevealTexels(r, rgba);
+    for (x = 95; x <= 135; x++) UT_ASSERT(FRONT(x, 80) == 0);
+
+    /* Beside lit ground, with no dark to cross: the square next to the lit
+     * row on the far side of the block's square is reached at once and has
+     * only a faint front. */
+    om->flags[99][80] = LIVE;
+    om->live[0].left = 99;
+    scene3dRevealAim(r, om);
+    bestFront = 0;
+    for (t = 0.0f; t < 1.0f; t += FRAME) {
+        scene3dRevealStep(r, FRAME);
+        scene3dRevealTexels(r, rgba);
+        if (FRONT(99, 80) > bestFront) bestFront = FRONT(99, 80);
+    }
+    UT_ASSERT_MSG(bestFront > 0 && bestFront < 128, "front beside lit ground %d",
+                  bestFront);
+
+#undef FRONT
     free(rgba);
     free(r);
     free(om);

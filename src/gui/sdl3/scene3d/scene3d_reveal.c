@@ -25,14 +25,19 @@
 
 #include "scene3d_reveal.h"
 
+#include <math.h>
 #include <string.h>
 
 /* Bits of Scene3dReveal.state. */
 #define REVEAL_WANT  0x01 /* in sight: the amount is heading for 1 */
 #define REVEAL_KNOWN 0x02 /* seen at all: the tile is not OVERVIEW_UNSEEN */
 #define REVEAL_SEED  0x04 /* a square a live block is looked out of */
+#define REVEAL_NEW   0x08 /* came into sight at this aim: for the aim alone */
 
-#define REVEAL_SQRT2 1.41421356f
+/* How finely the line from a block's square to a square coming into sight is
+ * walked, in squares, and how lit a square on it must be to count as lit. */
+#define REVEAL_WALK      0.25f
+#define REVEAL_LIT_ENOUGH 0.5f
 
 static bool inMap(int mx, int my) {
   return mx >= 0 && mx < MAP_ARRAY_SIZE && my >= 0 && my < MAP_ARRAY_SIZE;
@@ -59,6 +64,7 @@ void scene3dRevealReset(Scene3dReveal *r) {
   if (r == NULL) return;
   memset(r->lit, 0, sizeof r->lit);
   memset(r->wait, 0, sizeof r->wait);
+  memset(r->front, 0, sizeof r->front);
   memset(r->state, 0, sizeof r->state);
   r->seedCount = 0;
   r->moveX0 = r->moveY0 = 0;
@@ -70,8 +76,49 @@ void scene3dRevealReset(Scene3dReveal *r) {
   r->aimed = false;
 }
 
+/* How far, in squares, the light crosses ground that is not lit on the
+ * straight line from the middle of (fromX, fromY) to the middle of (x, y):
+ * the ground it must cross at SCENE3D_REVEAL_SPREAD. The square it starts
+ * from gives the light and is not counted. */
+static float darkBetween(const Scene3dReveal *r, int fromX, int fromY, int x,
+                         int y) {
+  float dx = (float)(x - fromX), dy = (float)(y - fromY);
+  float length = sqrtf(dx * dx + dy * dy);
+  float dark = 0.0f;
+  int steps = (int)ceilf(length / REVEAL_WALK), k;
+  for (k = 1; k <= steps; k++) {
+    float along = (float)k / (float)steps;
+    int sx = (int)floorf((float)fromX + 0.5f + dx * along);
+    int sy = (int)floorf((float)fromY + 0.5f + dy * along);
+    if ((sx == fromX && sy == fromY) || !inMap(sx, sy)) continue;
+    if (r->lit[sx][sy] < REVEAL_LIT_ENOUGH) dark += length / (float)steps;
+  }
+  return dark;
+}
+
+/* Works out how long a square that has just come into sight waits for the
+ * light, and how strong its front is: from whichever block's square the
+ * light reaches it soonest. */
+static void startWaiting(Scene3dReveal *r, int x, int y) {
+  float dark = 0.0f, wait;
+  int i;
+  if ((r->state[x][y] & REVEAL_SEED) == 0 && r->seedCount > 0) {
+    dark = -1.0f;
+    for (i = 0; i < r->seedCount; i++) {
+      float d = darkBetween(r, r->seedX[i], r->seedY[i], x, y);
+      if (dark < 0.0f || d < dark) dark = d;
+    }
+  }
+  wait = dark / SCENE3D_REVEAL_SPREAD;
+  r->wait[x][y] = wait < SCENE3D_REVEAL_WAIT_SECS ? wait
+                                                  : SCENE3D_REVEAL_WAIT_SECS;
+  dark /= SCENE3D_REVEAL_FRONT_SQUARES;
+  r->front[x][y] = (uint8_t)(dark >= 1.0f ? 255 : (int)(dark * 255.0f + 0.5f));
+}
+
 void scene3dRevealAim(Scene3dReveal *r, const OverviewMap *om) {
   int x, y, i;
+  int newX0 = 0, newY0 = 0, newX1 = -1, newY1 = -1;
 
   if (r == NULL || om == NULL) return;
 
@@ -102,17 +149,32 @@ void scene3dRevealAim(Scene3dReveal *r, const OverviewMap *om) {
           now |= REVEAL_WANT;
         }
       }
+      if (r->aimed && (now & REVEAL_WANT) && !(was & REVEAL_WANT) &&
+          lit < 1.0f) {
+        now |= REVEAL_NEW;
+        growRect(&newX0, &newY0, &newX1, &newY1, x, y);
+      }
       r->state[x][y] = now;
       if ((now & REVEAL_KNOWN) != (was & REVEAL_KNOWN)) growDirty(r, x, y);
       if (!r->aimed) {
         /* Straight there. */
         r->lit[x][y] = (now & REVEAL_WANT) ? 1.0f : 0.0f;
         r->wait[x][y] = 0.0f;
+        r->front[x][y] = 0;
         continue;
       }
       if ((now & REVEAL_WANT) ? lit < 1.0f : lit > 0.0f) {
         growRect(&r->moveX0, &r->moveY0, &r->moveX1, &r->moveY1, x, y);
       }
+    }
+  }
+  /* What came into sight waits for the light, read from the amounts as
+   * they stand, before any of it has moved. */
+  for (x = newX0; x <= newX1; x++) {
+    for (y = newY0; y <= newY1; y++) {
+      if ((r->state[x][y] & REVEAL_NEW) == 0) continue;
+      r->state[x][y] &= (uint8_t)~REVEAL_NEW;
+      startWaiting(r, x, y);
     }
   }
   if (!r->aimed) {
@@ -147,58 +209,26 @@ float scene3dRevealLitAt(const Scene3dReveal *r, int mx, int my) {
   return r->lit[mx][my];
 }
 
-/* How lit a square in sight may be by now, from the light its neighbours had
- * before this step: as lit as the brightest of them once that one is `lag`
- * on its way, rising as it does and reaching 1 when it does. */
-static float lightFromNeighbours(const Scene3dReveal *r, int x, int y,
-                                 float lag, float lagCorner) {
-  float most = 0.0f;
-  int dx, dy;
-  for (dx = -1; dx <= 1; dx++) {
-    for (dy = -1; dy <= 1; dy++) {
-      float l, v;
-      if (dx == 0 && dy == 0) continue;
-      if (!inMap(x + dx, y + dy)) continue;
-      l = (dx != 0 && dy != 0) ? lagCorner : lag;
-      v = (r->prev[x + dx][y + dy] - l) / (1.0f - l);
-      if (v > most) most = v;
-    }
-  }
-  return most > 1.0f ? 1.0f : most;
-}
-
 bool scene3dRevealStep(Scene3dReveal *r, float dt) {
   int x0, y0, x1, y1, x, y;
-  float up, down, lag, lagCorner;
+  float up, down;
   bool changed = false;
 
   if (r == NULL || !scene3dRevealMoving(r) || !(dt > 0.0f)) return false;
   if (dt > SCENE3D_REVEAL_STEP_MAX) dt = SCENE3D_REVEAL_STEP_MAX;
   up = dt / SCENE3D_REVEAL_IN_SECS;
   down = dt / SCENE3D_REVEAL_OUT_SECS;
-  lag = 1.0f / (SCENE3D_REVEAL_SPREAD * SCENE3D_REVEAL_IN_SECS);
-  if (lag > 0.5f) lag = 0.5f;
-  lagCorner = lag * REVEAL_SQRT2;
-  if (lagCorner > 0.75f) lagCorner = 0.75f;
 
   x0 = r->moveX0;
   y0 = r->moveY0;
   x1 = r->moveX1;
   y1 = r->moveY1;
-  /* Every square reads its neighbours as they were before the step, so light
-   * moves one square a step at most whatever order they are visited in. */
-  for (x = x0 > 0 ? x0 - 1 : 0; x <= x1 + 1 && x < MAP_ARRAY_SIZE; x++) {
-    int ya = y0 > 0 ? y0 - 1 : 0;
-    int yb = y1 + 1 < MAP_ARRAY_SIZE ? y1 + 1 : MAP_ARRAY_SIZE - 1;
-    memcpy(&r->prev[x][ya], &r->lit[x][ya], sizeof(float) * (size_t)(yb - ya + 1));
-  }
-
   r->moveX0 = r->moveY0 = 0;
   r->moveX1 = r->moveY1 = -1;
   for (x = x0; x <= x1; x++) {
     for (y = y0; y <= y1; y++) {
       uint8_t st = r->state[x][y];
-      float a = r->prev[x][y], next = a;
+      float a = r->lit[x][y], next = a;
       if ((st & REVEAL_WANT) == 0) {
         r->wait[x][y] = 0.0f;
         if (a > 0.0f) {
@@ -206,19 +236,19 @@ bool scene3dRevealStep(Scene3dReveal *r, float dt) {
           if (next < 0.0f) next = 0.0f;
         }
       } else if (a < 1.0f) {
-        float most = 1.0f;
-        if ((st & REVEAL_SEED) == 0 &&
-            r->wait[x][y] < SCENE3D_REVEAL_WAIT_SECS) {
-          most = lightFromNeighbours(r, x, y, lag, lagCorner);
+        if (r->wait[x][y] > 0.0f) {
+          /* The light has not reached it yet; once it does, the rest of the
+             step brightens it. */
+          float left = dt - r->wait[x][y];
+          r->wait[x][y] -= dt;
+          if (left > 0.0f) {
+            r->wait[x][y] = 0.0f;
+            next = a + up * (left / dt);
+          }
+        } else {
+          next = a + up;
         }
-        next = a + up;
-        if (next > most) next = most > a ? most : a;
-        if (next >= 1.0f) {
-          next = 1.0f;
-          r->wait[x][y] = 0.0f;
-        } else if (next <= a) {
-          r->wait[x][y] += dt;
-        }
+        if (next >= 1.0f) next = 1.0f;
       } else {
         r->wait[x][y] = 0.0f;
       }
@@ -244,6 +274,22 @@ static uint8_t toByte(float v) {
   if (v <= 0.0f) return 0;
   if (v >= 1.0f) return 255;
   return (uint8_t)(v * 255.0f + 0.5f);
+}
+
+/* How bright the front is on a square on its way into sight, 0..1, from how
+ * lit it is: up quickly as the light reaches it, then fading as it
+ * brightens, gone once it is lit. Nothing on a square not reached yet, or
+ * one going out of sight. */
+static float frontOf(const Scene3dReveal *r, int x, int y) {
+  float a = r->lit[x][y], rise, fall;
+  if ((r->state[x][y] & REVEAL_WANT) == 0 || r->front[x][y] == 0 ||
+      a <= 0.0f || a >= 1.0f) {
+    return 0.0f;
+  }
+  rise = a < 0.08f ? a / 0.08f : 1.0f;
+  rise = rise * rise * (3.0f - 2.0f * rise);
+  fall = 1.0f - a;
+  return rise * fall * fall * fall * ((float)r->front[x][y] / 255.0f);
 }
 
 bool scene3dRevealTexels(Scene3dReveal *r, uint8_t *rgba) {
@@ -278,7 +324,7 @@ bool scene3dRevealTexels(Scene3dReveal *r, uint8_t *rgba) {
       }
       t[0] = all > 0.0f ? toByte(lit / all) : 255;
       t[1] = (r->state[x][y] & REVEAL_KNOWN) ? toByte(r->lit[x][y]) : 255;
-      t[2] = 255;
+      t[2] = (uint8_t)(255 - toByte(frontOf(r, x, y)));
       t[3] = 255;
     }
   }

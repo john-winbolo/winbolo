@@ -25,13 +25,20 @@
  *  square that comes into sight brightens over
  *  SCENE3D_REVEAL_IN_SECS and one that goes out of it dims
  *  over SCENE3D_REVEAL_OUT_SECS. A square that comes into
- *  sight waits for light to reach it from a lit square next
- *  to it, so ground that opens up round a corner lights from
- *  the side already in sight outwards, at
- *  SCENE3D_REVEAL_SPREAD squares a second. The square a live
- *  block is looked out of (the tank's, a pillbox's) needs no
- *  neighbour, so a block that appears away from any lit
- *  ground spreads from there.
+ *  sight first waits for the light to reach it from the
+ *  square its block is looked out of (the tank's, a
+ *  pillbox's): the light crosses ground already lit at once
+ *  and ground that is not at SCENE3D_REVEAL_SPREAD squares a
+ *  second, along the straight line from that square. So
+ *  ground that opens up round a corner lights from the tank
+ *  outwards, and a strip that comes into sight at the edge of
+ *  what is lit starts almost at once.
+ *
+ *  Where the light is on its way into such ground, the
+ *  squares just reached are drawn a little brighter than in
+ *  sight (the front: see scene3dRevealTexels), which fades as
+ *  they brighten, so the light is seen running out across the
+ *  ground. Ground going out of sight has none.
  *
  *  Only how the ground is coloured moves. Which tanks, shells
  *  and builders are drawn is not touched: they come and go
@@ -57,20 +64,24 @@ extern "C" {
 
 /* Seconds a square takes to brighten from remembered to in sight, and to dim
  * back again. */
-#define SCENE3D_REVEAL_IN_SECS  0.35f
+#define SCENE3D_REVEAL_IN_SECS  0.7f
 #define SCENE3D_REVEAL_OUT_SECS 0.6f
 /* How fast light runs into ground that has just come into sight, in squares a
- * second: a square starts to brighten 1/SCENE3D_REVEAL_SPREAD seconds after
- * the lit square beside it did, and a square corner to corner with it the
- * square root of two times that. Steps are whole frames, so a square starts
- * on the frame after that, which at 60 frames a second makes it about 30. */
-#define SCENE3D_REVEAL_SPREAD   40.0f
-/* A square in sight that light has not reached after this many seconds
- * brightens by itself: ground cut off from every lit square and from the
- * square its block is looked out of. What a block can see is seen out of
- * that square, so such ground is rare, and light crosses a whole block in
- * less than this. */
-#define SCENE3D_REVEAL_WAIT_SECS 1.0f
+ * second: a square starts to brighten once the light has crossed the ground
+ * between it and the square its block is looked out of that was not lit
+ * already, at this speed. */
+#define SCENE3D_REVEAL_SPREAD   10.0f
+/* The longest a square in sight waits for the light: ground a long way into
+ * the dark, or cut off by ground out of sight, starts by itself then. */
+#define SCENE3D_REVEAL_WAIT_SECS 1.6f
+/* The front: how much brighter than in sight the squares the light has just
+ * reached are drawn at most (the drawer's own scale, see SCENE3D_DRAW_LIT),
+ * and how many squares of dark ground the light must have crossed to a
+ * square for its front there to be drawn at full strength. A strip that
+ * comes into sight beside lit ground has a faint one; a sweep round a
+ * corner brightens to full as it runs out. */
+#define SCENE3D_REVEAL_FRONT_GLOW    0.6f
+#define SCENE3D_REVEAL_FRONT_SQUARES 3.0f
 /* The longest step taken at once. A longer frame moves the amounts by this
  * much, so that one slow frame does not light a whole block at once. */
 #define SCENE3D_REVEAL_STEP_MAX 0.1f
@@ -80,13 +91,16 @@ extern "C" {
  * (scene3d_ground.h, "Remembered ground"). */
 #define SCENE3D_REVEAL_SOFT_SQUARES 3
 
-/* One view's amounts. Made by the caller (about 850 KB) and readied by
+/* One view's amounts. Made by the caller (about 640 KB) and readied by
  * scene3dRevealReset. */
 typedef struct Scene3dReveal {
   float   lit[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];  /* [x][y], 0..1 */
-  float   wait[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* seconds a square in sight
-                                                   has waited for light */
-  float   prev[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* lit before this step */
+  float   wait[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* seconds before a square
+                                                   that came into sight starts
+                                                   to brighten */
+  uint8_t front[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* how strong the front is on
+                                                    a square, 0..255: see
+                                                    SCENE3D_REVEAL_FRONT_SQUARES */
   uint8_t state[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE]; /* REVEAL_* bits in the .c */
   /* The squares a live block is looked out of, set by the last aim. */
   uint8_t seedX[OVERVIEW_MAX_REGIONS], seedY[OVERVIEW_MAX_REGIONS];
@@ -137,7 +151,11 @@ float scene3dRevealLitAt(const Scene3dReveal *r, int mx, int my);
  * the painted ground fades between live and remembered; squares never seen
  * count for nothing, and a square with none known round it reads 255. G is
  * the square's own amount (255 for one never seen), for ground drawn from a
- * tile sheet. B and A are 255. */
+ * tile sheet. B is 255 less the front's brightness on the square: 255 for
+ * none, which is every square not on its way into sight, every square never
+ * seen and every square of a view that marks all ground in sight; it rises
+ * as the light reaches a square and fades as the square brightens. A is 255.
+ * A drawer with no lit map reads white: all in sight, with no front. */
 bool scene3dRevealTexels(Scene3dReveal *r, uint8_t *rgba);
 
 #ifdef __cplusplus

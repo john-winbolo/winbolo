@@ -8356,6 +8356,7 @@ set(_unit_test_names
     scene3d_overlay_chunks
     scene3d_overlay_apply
     scene3d_overlay_marks
+    scene3d_reveal_front
     scene3d_ground_lit_by_drawer
     status_base_pick
 )
