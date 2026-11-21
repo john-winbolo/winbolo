@@ -451,6 +451,21 @@ static void shotSampleMap(ShotMap *m) {
   shotFill(m, 40, 30, 47, 30, ROAD);
   shotFill(m, 46, 30, 49, 30, ROAD);
   shotFill(m, 24, 42, 24, 56, ROAD);
+  /* A bridge on its own, from grass to grass. */
+  shotFill(m, 47, 14, 48, 14, ROAD);
+  /* Two side by side along a river one square wide. */
+  shotFill(m, 44, 8, 44, 20, RIVER);
+  shotFill(m, 44, 13, 44, 14, ROAD);
+  /* Three side by side on another; and on a wide river a row across, a run
+   * with two corners in it, and a block of four with water all round. */
+  shotFill(m, 20, 8, 20, 24, RIVER);
+  shotFill(m, 20, 13, 20, 15, ROAD);
+  shotFill(m, 10, 8, 13, 24, RIVER);
+  shotFill(m, 10, 10, 13, 10, ROAD);
+  shotFill(m, 10, 14, 12, 14, ROAD);
+  shotFill(m, 12, 15, 12, 16, ROAD);
+  m->terrain[13][16] = ROAD;
+  shotFill(m, 11, 20, 12, 21, ROAD);
   /* A fort north west of the tank: a walled yard with a gap, damaged on its
    * east side. */
   shotFill(m, 31, 31, 37, 31, BUILDING);

@@ -919,6 +919,48 @@ int run_scene3d_ground_heights(void) {
         UT_ASSERT(hi[1] == 12.0f * SCENE3D_HEIGHT_STEP + SCENE3D_WALL_HEIGHT);
     }
 
+    /* A bridge over a river one square wide, from grass to grass: the land
+     * at each end keeps its height right up to the deck, across the whole
+     * width of the square, so a tank drives on without dipping. Along the
+     * rest of the river the bank still falls to the water. */
+    {
+        Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+        uint8_t dirty[SCENE3D_CHUNK_COUNT];
+        OverviewMap *river = makeMap();
+        float z, across;
+
+        UT_ASSERT(seen != NULL && river != NULL);
+        for (x = 0; x < SCENE3D_CHUNK_SQUARES; x++) {
+            river->tile[X0 + x][Y0 + 6] = RIVER;
+        }
+        river->tile[X0 + 8][Y0 + 6] = ROAD_WATER10;
+        memset(seen, 0, sizeof(*seen));
+        memset(dirty, 0, sizeof(dirty));
+        scene3dGroundSeenReset(seen);
+        scene3dGroundSeenSetStyle(seen, SCENE3D_GROUND_STYLE_PAINTED);
+        scene3dGroundSync(seen, river, dirty);
+        for (across = 0.02f; across < 1.0f; across += 0.12f) {
+            for (z = 5.5f; z <= 7.5f; z += 0.05f) {
+                UT_ASSERT(fabsf(scene3dGroundHeightAtIn(
+                              seen, NULL, (float)X0 + 8.0f + across,
+                              (float)Y0 + z)) < 1e-4f);
+            }
+        }
+        UT_ASSERT(scene3dGroundHeightAtIn(seen, NULL, (float)X0 + 3.5f,
+                                          (float)Y0 + 5.99f) < -0.05f);
+        UT_ASSERT(scene3dGroundHeightAtIn(seen, NULL, (float)X0 + 3.5f,
+                                          (float)Y0 + 7.01f) < -0.05f);
+        /* A step in height between the land and the bridge is left as it
+         * was: the land there is not held to the deck. */
+        memset(heights, 0, (size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+        SCENE3D_HEIGHT_AT(heights, X0 + 8, Y0 + 5) = 2;
+        UT_ASSERT(scene3dGroundHeightAtIn(seen, heights, (float)X0 + 8.5f,
+                                          (float)Y0 + 5.99f) <
+                  2.0f * SCENE3D_HEIGHT_STEP - 0.05f);
+        free(river);
+        free(seen);
+    }
+
     scene3dMeshFree(&m);
     free(heights);
     free(om);

@@ -1130,10 +1130,12 @@ static bool addCliffMarks(Scene3dMesh *out, int mx, int my,
 
 /* A straight piece of road across the whole square: verge (or a bridge's
  * kerb), asphalt and one dash of centre line. alongX is a road running east
- * to west. outer is where the outer strips start, 0 for a road's verge. */
+ * to west. outer is where the outer strips start, 0 for a road's verge;
+ * outerCol is the first strip's colour and outerCol2 the last's. */
 static bool addRoadStraight(Scene3dMesh *out, int mx, int my,
                             const float corner[4], bool alongX, float outer,
                             const uint8_t outerCol[4],
+                            const uint8_t outerCol2[4],
                             const uint8_t asphaltCol[4],
                             const uint8_t lineCol[4]) {
   /* Strips across the road, then the middle strip in three along it. */
@@ -1144,7 +1146,7 @@ static bool addRoadStraight(Scene3dMesh *out, int mx, int my,
   int s, a;
 
   for (s = 0; s < 5 && ok; s++) {
-    const uint8_t *col = (s == 0 || s == 4) ? outerCol : asphaltCol;
+    const uint8_t *col = s == 0 ? outerCol : s == 4 ? outerCol2 : asphaltCol;
     float mat = (s == 0 || s == 4) && outer == 0.0f ? SCENE3D_MATERIAL_GROUND
                                                     : SCENE3D_MATERIAL_PLAIN;
     if (s == 2) {
@@ -1184,11 +1186,11 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   shaded(lineCol, kRoadLine, 1.0f, tint);
   if (!east && !west) {
     return addRoadStraight(out, mx, my, mine->corner, false, 0.0f, midCol,
-                           asphaltCol, lineCol);
+                           midCol, asphaltCol, lineCol);
   }
   if (!north && !south) {
     return addRoadStraight(out, mx, my, mine->corner, true, 0.0f, midCol,
-                           asphaltCol, lineCol);
+                           midCol, asphaltCol, lineCol);
   }
   for (i = 0; i < 3 && ok; i++) {
     for (j = 0; j < 3 && ok; j++) {
@@ -1217,83 +1219,149 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
 #define DECK_THICK 0.06f
 #define RAIL_HIGH  0.14f
 
-/* A bridge's deck, rails and piers over the water already drawn. */
+#define RAIL_WIDE   0.05f
+
+/* A bridge's deck, rails and pier over the water already drawn. Each side of
+ * the square is settled on its own by what lies past it. Past water the deck
+ * stops DECK_EDGE short and has a kerb and a rail. Past anything else,
+ * another bridge, a road, a base or land, the deck runs to the edge with
+ * nothing on it, so that bridges beside each other are one deck whatever
+ * shape they make and the rails follow the water round it. A deck open at
+ * two opposite sides and railed along the other two is a road and has a
+ * centre line. */
 static bool addBridge(Scene3dMesh *out, int mx, int my,
                       const GroundSquare *mine, const GroundSquare next[8],
                       const uint8_t tint[4]) {
-  bool north = isRoadLike(next[0].kind), south = isRoadLike(next[1].kind);
-  bool east = isRoadLike(next[2].kind), west = isRoadLike(next[3].kind);
-  bool alongX, alongZ;
+  /* Round the square's corners: north west, north east, south east, south
+     west, as next has them from 4, and the two sides that meet at each. */
+  static const int kCornerSides[4][2] = { { 3, 0 }, { 2, 0 }, { 2, 1 }, { 3, 1 } };
+  bool rail[4]; /* north, south, east, west, as next has them */
   uint8_t asphaltCol[4], lineCol[4], kerbCol[4], railCol[4], underCol[4];
-  float deck[4];
+  float deck[4], cutX[4], cutZ[4];
   float deckY = withinSquare(mine->ground, 0.5f, 0.5f);
   float waterY = deckY + SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH;
-  bool ok;
-  int i;
+  float x0, x1, z0, z1;
+  uint32_t faces = SCENE3D_FACE_DOWN;
+  bool roadX, roadZ, ok = true;
+  int i, j;
 
-  /* The deck runs the way the road does; with no road to go by, towards
-     whichever banks there are. */
-  alongX = east || west;
-  alongZ = north || south;
-  if (!alongX && !alongZ) {
-    alongX = !isWater(next[2].kind) || !isWater(next[3].kind);
-    alongZ = !alongX;
+  for (i = 0; i < 4; i++) {
+    rail[i] = isWater(next[i].kind) && next[i].kind != SCENE3D_GROUND_BRIDGE;
+    deck[i] = deckY;
   }
-  for (i = 0; i < 4; i++) deck[i] = deckY;
+  z0 = rail[0] ? DECK_EDGE : 0.0f;
+  z1 = rail[1] ? 1.0f - DECK_EDGE : 1.0f;
+  x1 = rail[2] ? 1.0f - DECK_EDGE : 1.0f;
+  x0 = rail[3] ? DECK_EDGE : 0.0f;
+  roadX = rail[0] && rail[1] && !rail[2] && !rail[3];
+  roadZ = rail[2] && rail[3] && !rail[0] && !rail[1];
   shaded(asphaltCol, kAsphalt, 1.0f, tint);
   shaded(lineCol, kRoadLine, 1.0f, tint);
   shaded(kerbCol, kDeckKerb, 1.0f, tint);
   shaded(railCol, kDeckRail, 1.0f, tint);
   shaded(underCol, kDeckUnder, 1.0f, tint);
 
-  if (alongX && alongZ) {
-    /* A crossing over water: one slab and a pier. */
-    return addCell(out, mx, my, deck, 0.0f, 0.0f, 1.0f, 1.0f, asphaltCol,
-                   SCENE3D_MATERIAL_PLAIN) &&
-           addBoxIn(out, mx, my, 0.0f, 0.0f, 1.0f, 1.0f, deckY - DECK_THICK,
-                    deckY, underCol, SCENE3D_FACE_SIDES | SCENE3D_FACE_DOWN,
-                    SCENE3D_MATERIAL_PLAIN) &&
-           addBoxIn(out, mx, my, 0.38f, 0.38f, 0.62f, 0.62f, waterY,
-                    deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
-                    SCENE3D_MATERIAL_PLAIN);
+  /* The top: kerb along the railed sides and asphalt inside them. */
+  if (roadX || roadZ) {
+    ok = addRoadStraight(out, mx, my, deck, roadX, DECK_EDGE, kerbCol, kerbCol,
+                         asphaltCol, lineCol);
+  } else {
+    cutX[0] = x0;
+    cutX[1] = rail[3] ? ROAD_EDGE : x0;
+    cutX[2] = rail[2] ? 1.0f - ROAD_EDGE : x1;
+    cutX[3] = x1;
+    cutZ[0] = z0;
+    cutZ[1] = rail[0] ? ROAD_EDGE : z0;
+    cutZ[2] = rail[1] ? 1.0f - ROAD_EDGE : z1;
+    cutZ[3] = z1;
+    for (i = 0; i < 3 && ok; i++) {
+      for (j = 0; j < 3 && ok; j++) {
+        if (cutX[i + 1] <= cutX[i] || cutZ[j + 1] <= cutZ[j]) continue;
+        ok = addCell(out, mx, my, deck, cutX[i], cutZ[j], cutX[i + 1],
+                     cutZ[j + 1], (i == 1 && j == 1) ? asphaltCol : kerbCol,
+                     SCENE3D_MATERIAL_PLAIN);
+      }
+    }
   }
 
-  ok = addRoadStraight(out, mx, my, deck, alongX, DECK_EDGE, kerbCol,
-                       asphaltCol, lineCol);
-  if (alongX) {
-    ok = ok &&
-         addBoxIn(out, mx, my, 0.0f, DECK_EDGE, 1.0f, 1.0f - DECK_EDGE,
-                  deckY - DECK_THICK, deckY, underCol,
-                  SCENE3D_FACE_NORTH | SCENE3D_FACE_SOUTH | SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.0f, DECK_EDGE, 1.0f, DECK_EDGE + 0.05f, deckY,
-                  deckY + RAIL_HIGH, railCol,
-                  SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.0f, 1.0f - DECK_EDGE - 0.05f, 1.0f,
-                  1.0f - DECK_EDGE, deckY, deckY + RAIL_HIGH, railCol,
-                  SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.40f, 0.16f, 0.60f, 0.84f, waterY,
-                  deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
-                  SCENE3D_MATERIAL_PLAIN);
+  /* The slab under it, with a face wherever its side shows over water. */
+  if (rail[0]) faces |= SCENE3D_FACE_NORTH;
+  if (rail[1]) faces |= SCENE3D_FACE_SOUTH;
+  if (rail[2]) faces |= SCENE3D_FACE_EAST;
+  if (rail[3]) faces |= SCENE3D_FACE_WEST;
+  ok = ok && addBoxIn(out, mx, my, x0, z0, x1, z1, deckY - DECK_THICK, deckY,
+                      underCol, faces, SCENE3D_MATERIAL_PLAIN);
+
+  /* The rails: those north and south run the deck's whole width, and those
+     east and west fit between them. */
+  {
+    float railZ0 = rail[0] ? z0 + RAIL_WIDE : z0;
+    float railZ1 = rail[1] ? z1 - RAIL_WIDE : z1;
+    const uint32_t all = SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN;
+    if (rail[0]) {
+      ok = ok && addBoxIn(out, mx, my, x0, z0, x1, z0 + RAIL_WIDE, deckY,
+                          deckY + RAIL_HIGH, railCol, all,
+                          SCENE3D_MATERIAL_PLAIN);
+    }
+    if (rail[1]) {
+      ok = ok && addBoxIn(out, mx, my, x0, z1 - RAIL_WIDE, x1, z1, deckY,
+                          deckY + RAIL_HIGH, railCol, all,
+                          SCENE3D_MATERIAL_PLAIN);
+    }
+    if (rail[2]) {
+      ok = ok && addBoxIn(out, mx, my, x1 - RAIL_WIDE, railZ0, x1, railZ1,
+                          deckY, deckY + RAIL_HIGH, railCol, all,
+                          SCENE3D_MATERIAL_PLAIN);
+    }
+    if (rail[3]) {
+      ok = ok && addBoxIn(out, mx, my, x0, railZ0, x0 + RAIL_WIDE, railZ1,
+                          deckY, deckY + RAIL_HIGH, railCol, all,
+                          SCENE3D_MATERIAL_PLAIN);
+    }
+  }
+
+  /* A corner with a bridge past each of its two sides and water across it:
+     the rails of those two bridges stop at this square's edges, and a piece
+     of rail round the corner joins them. */
+  for (i = 0; i < 4 && ok; i++) {
+    Scene3dGroundKind across = next[4 + i].kind;
+    bool east = i == 1 || i == 2, south = i == 2 || i == 3;
+    float ax0, ax1, az0, az1, bx0, bx1, bz0, bz1;
+    const uint32_t all = SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN;
+    if (next[kCornerSides[i][0]].kind != SCENE3D_GROUND_BRIDGE ||
+        next[kCornerSides[i][1]].kind != SCENE3D_GROUND_BRIDGE ||
+        !isWater(across) || across == SCENE3D_GROUND_BRIDGE) {
+      continue;
+    }
+    /* One piece along the east-to-west rail's line out to the edge, one
+       along the north-to-south rail's from there to the other edge. */
+    az0 = south ? 1.0f - DECK_EDGE - RAIL_WIDE : DECK_EDGE;
+    az1 = az0 + RAIL_WIDE;
+    bx0 = east ? 1.0f - DECK_EDGE - RAIL_WIDE : DECK_EDGE;
+    bx1 = bx0 + RAIL_WIDE;
+    ax0 = east ? bx0 : 0.0f;
+    ax1 = east ? 1.0f : bx1;
+    bz0 = south ? az1 : 0.0f;
+    bz1 = south ? 1.0f : az0;
+    ok = addBoxIn(out, mx, my, ax0, az0, ax1, az1, deckY, deckY + RAIL_HIGH,
+                  railCol, all, SCENE3D_MATERIAL_PLAIN) &&
+         addBoxIn(out, mx, my, bx0, bz0, bx1, bz1, deckY, deckY + RAIL_HIGH,
+                  railCol, all, SCENE3D_MATERIAL_PLAIN);
+  }
+
+  /* The pier: long across a road, square under anything else. */
+  if (roadX) {
+    ok = ok && addBoxIn(out, mx, my, 0.40f, 0.16f, 0.60f, 0.84f, waterY,
+                        deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
+                        SCENE3D_MATERIAL_PLAIN);
+  } else if (roadZ) {
+    ok = ok && addBoxIn(out, mx, my, 0.16f, 0.40f, 0.84f, 0.60f, waterY,
+                        deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
+                        SCENE3D_MATERIAL_PLAIN);
   } else {
-    ok = ok &&
-         addBoxIn(out, mx, my, DECK_EDGE, 0.0f, 1.0f - DECK_EDGE, 1.0f,
-                  deckY - DECK_THICK, deckY, underCol,
-                  SCENE3D_FACE_EAST | SCENE3D_FACE_WEST | SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, DECK_EDGE, 0.0f, DECK_EDGE + 0.05f, 1.0f, deckY,
-                  deckY + RAIL_HIGH, railCol,
-                  SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 1.0f - DECK_EDGE - 0.05f, 0.0f,
-                  1.0f - DECK_EDGE, 1.0f, deckY, deckY + RAIL_HIGH, railCol,
-                  SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
-                  SCENE3D_MATERIAL_PLAIN) &&
-         addBoxIn(out, mx, my, 0.16f, 0.40f, 0.84f, 0.60f, waterY,
-                  deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
-                  SCENE3D_MATERIAL_PLAIN);
+    ok = ok && addBoxIn(out, mx, my, 0.38f, 0.38f, 0.62f, 0.62f, waterY,
+                        deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
+                        SCENE3D_MATERIAL_PLAIN);
   }
   return ok;
 }
@@ -1524,6 +1592,7 @@ typedef struct SoftNode {
   bool  water, wall, deep;
   bool  unknown; /* nobody has seen the square: grass, unless it is beside
                     water, which it then carries on */
+  bool  deck;    /* a bridge: water with a deck over it */
 } SoftNode;
 
 /* What the surface is at one point. */
@@ -1573,6 +1642,74 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
                kind == SCENE3D_GROUND_PILL || kind == SCENE3D_GROUND_BASE)
                   ? SOFT_HARD_WEIGHT
                   : 1.0f;
+  n->deck = kind == SCENE3D_GROUND_BRIDGE;
+}
+
+/* ---- where a bridge lands ---- */
+
+/* A bridge's deck rests on any land beside it: there the land keeps its own
+ * height right up to the edge of its square, the whole width of the square,
+ * and does not fall away into a bank as it does beside open water. The deck
+ * then meets ground at its own level and a tank drives from one to the
+ * other without dipping. Under the deck the ground falls from
+ * that edge to the bed, and to either side of the square the bank comes
+ * back within ABUT_SIDE. Only where land and bridge are at one height. */
+#define ABUT_BACK 0.18f /* how far into the land its full strength holds, and
+                           how far under the deck it runs out */
+#define ABUT_SIDE 0.18f /* how far past the square's sides it runs out */
+
+/* How strongly a bridge's landing holds the surface at a point between the
+ * middles of a bridge square and a land square beside it: `along` is how far
+ * the point is from the bridge's middle towards the land's, 0..1, and `off`
+ * how far it is to one side of the line between them. */
+static float abutStrength(float along, float off) {
+  float s = along - 0.5f, f, g;
+  if (s >= 0.0f) {
+    f = s <= ABUT_BACK ? 1.0f : 1.0f - (s - ABUT_BACK) / (0.5f - ABUT_BACK);
+  } else {
+    f = 1.0f + s / ABUT_BACK;
+  }
+  g = off <= 0.5f ? 1.0f : 1.0f - (off - 0.5f) / ABUT_SIDE;
+  if (f <= 0.0f || g <= 0.0f) return 0.0f;
+  return f * g;
+}
+
+/* Lifts the surface at a point among four squares' middles (north west,
+ * north east, south west, south east; u and v are how far the point is from
+ * the first towards the east and the south) to the land wherever a bridge
+ * among them lands on land among them. Gives back how strongly it did. */
+static float abutLift(const SoftNode n[4], float u, float v, float *y) {
+  /* Each pair of squares side by side: the two, whether they lie east to
+     west, and which of u and v runs along them. */
+  static const int kSide[4][3] = {
+    { 0, 1, 1 }, { 2, 3, 1 }, { 0, 2, 0 }, { 1, 3, 0 }
+  };
+  float most = 0.0f;
+  int k;
+
+  for (k = 0; k < 4; k++) {
+    const SoftNode *a = &n[kSide[k][0]], *b = &n[kSide[k][1]];
+    bool eastWest = kSide[k][2] != 0;
+    float along = eastWest ? u : v;
+    float off = eastWest ? (k == 0 ? v : 1.0f - v) : (k == 2 ? u : 1.0f - u);
+    const SoftNode *land;
+    float strength;
+
+    if (a->deck && !b->water) {
+      land = b;
+    } else if (b->deck && !a->water) {
+      land = a;
+      along = 1.0f - along;
+    } else {
+      continue;
+    }
+    if (a->units != b->units) continue;
+    strength = abutStrength(along, off);
+    if (strength <= 0.0f) continue;
+    *y += (land->h - *y) * strength;
+    if (strength > most) most = strength;
+  }
+  return most;
 }
 
 /* Whether two squares side by side keep their own levels: land against
@@ -1613,6 +1750,7 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
       if (from->water) {
         n[k] = *from;
         n[k].unknown = true;
+        n[k].deck = false;
       }
       break;
     }
@@ -1675,6 +1813,12 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
     d = bedSum[c] / share[c] - s->y;
     if (d > 0.0f) s->above += share[c] * (d > 1.5f ? 1.5f : d);
     else s->below += share[c] * (d < -1.5f ? 1.5f : -d);
+  }
+  {
+    /* Where a bridge lands the ground is level, and is not a bank's lip. */
+    float held = abutLift(n, u, v, &s->y);
+    s->above *= 1.0f - held;
+    s->below *= 1.0f - held;
   }
 }
 
