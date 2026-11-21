@@ -229,6 +229,8 @@ int run_scene3d_models(void) {
                      : kind == SCENE3D_MODEL_FLAME ? SCENE3D_FLAME_STAGES
                      : kind == SCENE3D_MODEL_DEBRIS ? SCENE3D_DEBRIS_STAGES
                      : kind == SCENE3D_MODEL_RIPPLE ? SCENE3D_RIPPLE_STAGES
+                     : kind == SCENE3D_MODEL_SCAFFOLD ? SCENE3D_SCAFFOLD_PARAMS
+                     : kind == SCENE3D_MODEL_SPARKS ? SCENE3D_SPARK_STAGES
                      : kind == SCENE3D_MODEL_MUZZLE_FLASH
                            ? SCENE3D_MUZZLE_FLASH_STAGES
                      : kind == SCENE3D_MODEL_TANK
@@ -242,7 +244,8 @@ int run_scene3d_models(void) {
                      kind == SCENE3D_MODEL_MUZZLE_FLASH ||
                      kind == SCENE3D_MODEL_SPLASH ||
                      kind == SCENE3D_MODEL_DEBRIS ||
-                     kind == SCENE3D_MODEL_RIPPLE;
+                     kind == SCENE3D_MODEL_RIPPLE ||
+                     kind == SCENE3D_MODEL_SPARKS;
         for (param = 0; param < params; param++) {
             int bad;
             scene3dMeshClear(&m);

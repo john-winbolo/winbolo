@@ -2002,3 +2002,347 @@ int run_scene3d_entities_false(void) {
     free(om);
     return 0;
 }
+
+/* One build of the building tests, `dt` after the one before. */
+static int buildAfter(Scene3dPlacement *out, int max, screenLgm *lgms,
+                     const OverviewMap *om, const uint8_t *heights, float dt) {
+    scene3dEntitiesAdvance(dt);
+    return scene3dEntitiesBuild(out, max, NULL, lgms, NULL, om, heights);
+}
+
+/* The builder's placement among `count`, or NULL. */
+static const Scene3dPlacement *builderOf(const Scene3dPlacement *out,
+                                         int count) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_BUILDER) return &out[i];
+    }
+    return NULL;
+}
+
+/* The lowest course of boarding placed, or 100 for none. */
+static float lowestCourse(const Scene3dPlacement *out, int count) {
+    float low = 100.0f;
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_SCAFFOLD &&
+            !(out[i].param & SCENE3D_SCAFFOLD_TOP) && out[i].pos[1] < low) {
+            low = out[i].pos[1];
+        }
+    }
+    return low;
+}
+
+/* A man on foot standing on the middle of square (60, 60) for a few builds,
+ * so that what is under him is known. */
+static void standOn(struct screenLgmObj *man, Scene3dPlacement *out, int max,
+                    screenLgm *lgms, const OverviewMap *om,
+                    const uint8_t *heights) {
+    int i;
+    memset(man, 0, sizeof(*man));
+    man->mx = 60;
+    man->my = 60;
+    man->wx = 120; /* the middle of the square */
+    man->wy = 120;
+    man->frame = LGM0;
+    *lgms = man;
+    for (i = 0; i < 4; i++) buildAfter(out, max, lgms, om, heights, 0.05f);
+}
+
+/* What the entity builder makes of a builder's square changing under him:
+ * the work starting, going on, ending, and being cut short. */
+int run_scene3d_entities_building(void) {
+    OverviewMap *om = calloc(1, sizeof(*om));
+    uint8_t *heights = calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    static Scene3dPlacement out[160];
+    struct screenLgmObj man;
+    screenLgm lgms = NULL;
+    const Scene3dPlacement *b;
+    float lastLow = -1.0f;
+    int count, i, x, y;
+    bool sparks = false;
+
+    UT_ASSERT(om != NULL && heights != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+
+    /* A man standing on grass makes nothing, and nor does one on a wall
+     * that was there before him. */
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    b = builderOf(out, count);
+    /* He stands on its top, not inside it. */
+    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+
+    /* The square becomes a wall under him: it stands boarded up from the
+     * ground to just over its top, with him on the boards at work. */
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    /* Nine courses of SCENE3D_SCAFFOLD_COURSE from the ground to 1.005, and
+       the boarded top. */
+    UT_ASSERT_MSG(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 10, "%d",
+                  countKind(out, count, SCENE3D_MODEL_SCAFFOLD));
+    UT_ASSERT(lowestCourse(out, count) < 0.0f);
+    for (i = 0; i < count; i++) {
+        if (out[i].kind != SCENE3D_MODEL_SCAFFOLD) continue;
+        UT_ASSERT(!(out[i].param & SCENE3D_SCAFFOLD_SMALL));
+        UT_ASSERT(out[i].pos[0] == 60.5f && out[i].pos[2] == 60.5f);
+        if (out[i].param & SCENE3D_SCAFFOLD_TOP) {
+            UT_ASSERT(fabsf(out[i].pos[1] - 1.005f) < 1e-4f);
+        }
+    }
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL);
+    UT_ASSERT(fabsf(b->pos[1] - (1.005f + SCENE3D_SCAFFOLD_DECK)) < 1e-4f);
+    UT_ASSERT(b->param == SCENE3D_BUILDER_WORK_A);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 4);
+    /* The boards come off from the foot up while he hammers, with sparks
+     * off his hammer, and the top stays on to the end. */
+    for (i = 0; i < 9; i++) {
+        float low;
+        count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+        sparks = sparks || countKind(out, count, SCENE3D_MODEL_SPARKS) > 0;
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) >= 1);
+        low = lowestCourse(out, count);
+        UT_ASSERT(low >= lastLow);
+        lastLow = low;
+        b = builderOf(out, count);
+        UT_ASSERT(b != NULL && (b->param == SCENE3D_BUILDER_WORK_A ||
+                                b->param == SCENE3D_BUILDER_WORK_B));
+        UT_ASSERT(b->pos[1] > 1.0f);
+    }
+    UT_ASSERT(sparks);
+    UT_ASSERT(lastLow > 0.5f);
+    /* Done: the boards are gone, with a last puff of dust and bits of
+     * timber, and he stands on the wall itself. */
+    for (i = 0; i < 3; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_DEBRIS) == 1);
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+    /* And nothing is left once the dust has settled. */
+    for (i = 0; i < 30; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1);
+
+    /* The man shot off the wall while it is boarded: the boards come off at
+     * once, and after their dust nothing is left. */
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 10);
+    count = buildAfter(out, 160, NULL, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_BUILDER) == 0);
+    for (i = 0; i < 40; i++) count = buildAfter(out, 160, NULL, om, NULL, 0.05f);
+    UT_ASSERT(count == 0);
+
+    /* The wall shot down to half a wall before it is done: the boards go at
+     * once, with nothing of their own, and he is on the ground again. */
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 10);
+    om->tile[60][60] = HALFBUILDING;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    for (i = 0; i < count; i++) {
+        /* Brick off the wall, if anything, and no timber off the boards. */
+        UT_ASSERT(out[i].kind != SCENE3D_MODEL_DEBRIS || out[i].rgba[0] == 150);
+    }
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && fabsf(b->pos[1]) < 1e-4f);
+    /* Mending that half wall is building a wall again. */
+    for (i = 0; i < 4; i++) buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 10);
+
+    /* With the effects off there is no work to see, and none is left to go
+     * on when they come back. */
+    scene3dEntitiesSetEffects(false);
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && fabsf(b->pos[1] - SCENE3D_WALL_HEIGHT) < 1e-4f);
+    scene3dEntitiesSetEffects(true);
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    scene3dEntitiesSetEffects(false);
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1);
+    scene3dEntitiesSetEffects(true);
+
+    /* A square that changes as he steps onto it was not seen to change
+     * under him, and one out of the player's sight is not watched. */
+    om->tile[60][60] = GRASS;
+    om->tile[61][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[61][60] = BUILD_SINGLE;
+    om->generation++;
+    man.mx = 61;
+    man.wx = 8;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    om->tile[61][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->flags[60][60] = OVERVIEW_F_LIVE;
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+
+    /* A pillbox put down is boarded the smaller size, up to just over its
+     * cap; given armour, it is worked on with no boards; losing armour is
+     * nothing of his. */
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = PILL_GOOD_15 + 9; /* armour 6 */
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    /* Five courses from the ground to 0.62, and the top. */
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 6);
+    for (i = 0; i < count; i++) {
+        if (out[i].kind != SCENE3D_MODEL_SCAFFOLD) continue;
+        UT_ASSERT(out[i].param & SCENE3D_SCAFFOLD_SMALL);
+        if (out[i].param & SCENE3D_SCAFFOLD_TOP) {
+            UT_ASSERT(out[i].pos[1] > 0.6f && out[i].pos[1] < 0.7f);
+        }
+    }
+    for (i = 0; i < 14; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL &&
+              fabsf(b->pos[1] - (SCENE3D_PILL_HEIGHT + 0.10f)) < 1e-4f);
+    om->tile[60][60] = PILL_GOOD_15 + 4; /* armour 11 */
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && b->param == SCENE3D_BUILDER_WORK_A);
+    sparks = false;
+    for (i = 0; i < 6; i++) {
+        count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+        sparks = sparks || countKind(out, count, SCENE3D_MODEL_SPARKS) > 0;
+    }
+    UT_ASSERT(sparks);
+    for (i = 0; i < 40; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1);
+    om->tile[60][60] = PILL_GOOD_15 + 8; /* armour 7: shot */
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1 && out[0].param != SCENE3D_BUILDER_WORK_A);
+
+    /* Trees cut down: chips fly at his blows, with no boards and no sparks;
+     * a road throws grit. */
+    om->tile[60][60] = FOREST;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, NULL);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    sparks = false;
+    {
+        bool chips = false;
+        for (i = 0; i < 6; i++) {
+            count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+            sparks = sparks || countKind(out, count, SCENE3D_MODEL_SPARKS) > 0;
+            chips = chips || countKind(out, count, SCENE3D_MODEL_DEBRIS) > 0;
+            UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+        }
+        UT_ASSERT(chips && !sparks);
+    }
+    for (i = 0; i < 50; i++) count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    UT_ASSERT(count == 1);
+    om->tile[60][60] = ROAD_HORZ;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && b->param == SCENE3D_BUILDER_WORK_A);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_PUFF) == 3);
+
+    /* On a slope the boards run from the square's lowest corner, below the
+     * ground the wall stands on, to just over the wall's top, which is its
+     * square's own height up. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)(x / 4 + y / 8);
+        }
+    }
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    scene3dEntitiesReset();
+    standOn(&man, out, 160, &lgms, om, heights);
+    om->tile[60][60] = BUILD_SINGLE;
+    om->generation++;
+    count = buildAfter(out, 160, &lgms, om, heights, 0.05f);
+    {
+        float corner[4], low, top;
+        top = (float)SCENE3D_HEIGHT_AT(heights, 60, 60) * SCENE3D_HEIGHT_STEP +
+              SCENE3D_WALL_HEIGHT;
+        scene3dGroundCornerHeights(heights, 60, 60, corner);
+        low = corner[0];
+        for (i = 1; i < 4; i++) {
+            if (corner[i] < low) low = corner[i];
+        }
+        UT_ASSERT(lowestCourse(out, count) <= low);
+        b = builderOf(out, count);
+        UT_ASSERT(b != NULL &&
+                  fabsf(b->pos[1] - (top + 0.005f + SCENE3D_SCAFFOLD_DECK)) <
+                      1e-4f);
+        for (i = 0; i < 16; i++) {
+            count = buildAfter(out, 160, &lgms, om, heights, 0.05f);
+        }
+        UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+        b = builderOf(out, count);
+        UT_ASSERT(b != NULL && fabsf(b->pos[1] - top) < 1e-4f);
+    }
+
+    scene3dEntitiesSetWallClock(true);
+    scene3dEntitiesReset();
+    free(heights);
+    free(om);
+    return 0;
+}

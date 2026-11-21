@@ -1428,6 +1428,95 @@ bool scene3dModelWreck(Scene3dMesh *out) {
   return ok;
 }
 
+bool scene3dModelScaffold(Scene3dMesh *out, int param) {
+  static const uint8_t kBoard[4] = { 204, 170, 118, 255 };
+  static const uint8_t kPost[4] = { 124, 94, 62, 255 };
+  float half = (param & SCENE3D_SCAFFOLD_SMALL) ? SCENE3D_SCAFFOLD_SMALL_HALF
+                                                : SCENE3D_SCAFFOLD_HALF;
+  const float post = 0.035f, board = 0.02f;
+  uint8_t col[4];
+  bool ok = true;
+  int i;
+
+  if (param & SCENE3D_SCAFFOLD_TOP) {
+    /* Boards laid across the top, every other one a shade darker, and a post
+       standing up at each corner. */
+    const float deck = SCENE3D_SCAFFOLD_DECK;
+    const int boards = 5;
+    float wide = 2.0f * half / (float)boards;
+    for (i = 0; i < boards && ok; i++) {
+      float x0 = -half + wide * (float)i;
+      if (i & 1) {
+        darken(col, kBoard, 0.12f);
+      } else {
+        memcpy(col, kBoard, 4);
+      }
+      ok = addBox(out, x0, 0.0f, -half, x0 + wide, deck, half, col);
+    }
+    for (i = 0; i < 4 && ok; i++) {
+      float x = (i & 1) ? half - post : -half;
+      float z = (i & 2) ? half - post : -half;
+      ok = addBox(out, x, 0.0f, z, x + post, 0.16f, z + post, kPost);
+    }
+    return ok;
+  }
+  /* A course: a board along each side and a post at each corner. */
+  if (param & SCENE3D_SCAFFOLD_SHADE) {
+    darken(col, kBoard, 0.14f);
+  } else {
+    memcpy(col, kBoard, 4);
+  }
+  {
+    const float c = SCENE3D_SCAFFOLD_COURSE;
+    float in = half - board;
+    ok = addBox(out, -in, 0.0f, -half, in, c, -in, col) &&
+         addBox(out, -in, 0.0f, in, in, c, half, col) &&
+         addBox(out, -half, 0.0f, -in, -in, c, in, col) &&
+         addBox(out, in, 0.0f, -in, half, c, in, col);
+    for (i = 0; i < 4 && ok; i++) {
+      float x = (i & 1) ? half - post : -half;
+      float z = (i & 2) ? half - post : -half;
+      ok = addBox(out, x - 0.004f, 0.0f, z - 0.004f, x + post + 0.004f, c,
+                  z + post + 0.004f, kPost);
+    }
+  }
+  return ok;
+}
+
+bool scene3dModelSparks(Scene3dMesh *out, int stage) {
+  static const uint8_t kHot[4] = { 255, 246, 200, 255 };
+  static const uint8_t kWarm[4] = { 255, 176, 60, 255 };
+  /* Out and up, each its own way, the same every time. */
+  static const float kFly[6][3] = {
+    { 0.90f, 0.70f, 0.20f },   { -0.75f, 0.85f, 0.35f }, { 0.20f, 1.00f, -0.80f },
+    { -0.35f, 0.60f, -0.90f }, { 0.65f, 0.95f, -0.45f }, { -0.15f, 0.75f, 0.95f }
+  };
+  uint32_t first = out->vertCount;
+  float t;
+  bool ok = true;
+  int i;
+
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_SPARK_STAGES) stage = SCENE3D_SPARK_STAGES - 1;
+  t = ((float)stage + 1.0f) / (float)SCENE3D_SPARK_STAGES;
+  for (i = 0; i < 6 && ok; i++) {
+    /* Each a short streak along the way it flies, further out each stage. */
+    float from[3], tip[3];
+    float away = 0.04f + 0.16f * t;
+    int k;
+    for (k = 0; k < 3; k++) {
+      from[k] = kFly[i][k] * away;
+      tip[k] = kFly[i][k] * (away + 0.06f);
+    }
+    ok = addSpike(out, from, tip, 0.008f, (i & 1) ? kWarm : kHot);
+  }
+  if (ok) {
+    setGlow(out, first);
+    setAlpha(out, first, 240 - 70 * stage);
+  }
+  return ok;
+}
+
 int scene3dModelTankLeanParam(float pitch, float roll) {
   const int half = SCENE3D_TANK_LEAN_LEVELS / 2;
   int p = (int)floorf(pitch / SCENE3D_TANK_LEAN_STEP + 0.5f);
@@ -1525,6 +1614,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       return scene3dModelRipple(out, param);
     case SCENE3D_MODEL_WRECK:
       return scene3dModelWreck(out);
+    case SCENE3D_MODEL_SCAFFOLD:
+      return scene3dModelScaffold(out, param);
+    case SCENE3D_MODEL_SPARKS:
+      return scene3dModelSparks(out, param);
     default:
       return false;
   }

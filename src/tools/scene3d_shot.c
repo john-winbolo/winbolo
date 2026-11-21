@@ -1117,6 +1117,10 @@ typedef struct Options {
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
   bool        noBeams;    /* no beams over the bases */
+  const char *build;      /* the play is instead a builder making this on a
+                             square ahead of the player's tank: wall, half
+                             (a half building made whole), pill, repair,
+                             road or trees; NULL for the usual play */
 } Options;
 
 
@@ -1150,7 +1154,9 @@ static int usage(void) {
           "       map, --step seconds apart, to out-000.png and on;\n"
           "       --every K writes one frame in K; --die blows up the\n"
           "       player's own tank; --sink blows up the ally on its\n"
-          "       boat and puts the camera there\n"
+          "       boat and puts the camera there; --build wall|half|\n"
+          "       pill|repair|road|trees plays a builder making that\n"
+          "       on a square ahead of the tank instead\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1195,6 +1201,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playDie = false;
   o->playSink = false;
   o->playEvery = 1;
+  o->build = NULL;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -1284,6 +1291,13 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->play = atoi(value);
     } else if (strcmp(arg, "--step") == 0) {
       o->playStep = (float)atof(value);
+    } else if (strcmp(arg, "--build") == 0) {
+      if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
+          strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
+          strcmp(value, "road") != 0 && strcmp(value, "trees") != 0) {
+        return false;
+      }
+      o->build = value;
     } else if (strcmp(arg, "--every") == 0) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
@@ -1581,6 +1595,83 @@ static bool playLists(float t, float step, bool die, bool sink, ShotMap *map,
   return changed;
 }
 
+/* The square the builder of --build works on, and where he sets out from:
+ * north of the player's tank, which stands still facing it. */
+#define BUILD_SQUARE_X   41
+#define BUILD_SQUARE_Y   38
+#define BUILD_FROM_Z     39.9f
+#define BUILD_WALK       1.2f  /* squares a second, as a builder on grass */
+#define BUILD_STAND      0.4f  /* seconds he stands on the square: 20 game
+                                  ticks (lgm_build_ticks) */
+
+/* The lists as they stand `t` seconds into a builder's errand, and the map
+ * changed to match: he walks north from in front of the tank to the square,
+ * the square becomes what --build names the moment he reaches its middle, as
+ * it does in the game, he stands there BUILD_STAND seconds and then walks
+ * back. Returns true when the map changed at this step. */
+static bool buildLists(float t, float step, const char *what, ShotMap *map,
+                       screenTanks *tanks, struct screenLgmObj lgm[2],
+                       float self[3]) {
+  const float there = (float)BUILD_SQUARE_Y + 0.5f;
+  const float arrive = (BUILD_FROM_Z - there) / BUILD_WALK;
+  const float leave = arrive + BUILD_STAND;
+  uint8_t *terrain = &map->terrain[BUILD_SQUARE_X][BUILD_SQUARE_Y];
+  uint8_t *item = &map->item[BUILD_SQUARE_X][BUILD_SQUARE_Y];
+  bool changed = false;
+  float z;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(lgm, 0, 2 * sizeof lgm[0]);
+  self[0] = 41.5f;
+  self[1] = 41.2f;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+
+  z = t < arrive ? BUILD_FROM_Z - BUILD_WALK * t
+      : t < leave ? there
+                  : there + BUILD_WALK * (t - leave);
+  if (z < BUILD_FROM_Z + 0.3f) {
+    /* The list gives a builder by the game pixel he stands on. */
+    playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy, 41.5f - 1.0f / 32.0f,
+              z - 1.0f / 32.0f);
+    lgm[0].frame = (BYTE)((int)(t * 50.0f) % 3);
+  } else {
+    /* Back in the tank: off the list. */
+    lgm[0].mx = 0;
+    lgm[0].my = 0;
+  }
+
+  if (t < step * 0.5f) {
+    /* What stands there before he comes. */
+    *terrain = GRASS;
+    *item = 0;
+    if (strcmp(what, "half") == 0) *terrain = HALFBUILDING;
+    if (strcmp(what, "trees") == 0) *terrain = FOREST;
+    if (strcmp(what, "repair") == 0) *item = PILL_GOOD_15 + 9; /* armour 6 */
+    changed = true;
+  }
+  if (t >= arrive && t - step < arrive) {
+    if (strcmp(what, "wall") == 0 || strcmp(what, "half") == 0) {
+      *terrain = BUILDING;
+    } else if (strcmp(what, "pill") == 0) {
+      *item = PILL_GOOD_15;
+    } else if (strcmp(what, "repair") == 0) {
+      *item = PILL_GOOD_15 + 4; /* armour 11 */
+    } else if (strcmp(what, "road") == 0) {
+      *terrain = ROAD;
+    } else {
+      *terrain = GRASS;
+    }
+    changed = true;
+  }
+  return changed;
+}
+
 /* Plays the sample map's short play and writes its frames. The scene's
  * ground must be built already. */
 static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -1609,8 +1700,13 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     screenBullets bullets = NULL;
     Scene3dGpuFrame frame;
 
-    if (playLists(t, o->playStep, o->playDie, o->playSink, map, &tanks, lgm,
-                  shot, &bullets, self)) {
+    bool changed =
+        o->build != NULL
+            ? buildLists(t, o->playStep, o->build, map, &tanks, lgm, self)
+            : playLists(t, o->playStep, o->playDie, o->playSink, map, &tanks,
+                        lgm, shot, &bullets, self);
+    if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
+    if (changed) {
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive);
       om->generation = generation;

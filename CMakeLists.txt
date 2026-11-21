@@ -8328,6 +8328,7 @@ set(_unit_test_names
     scene3d_entities_lists
     scene3d_entities_motion
     scene3d_entities_false
+    scene3d_entities_building
     scene3d_inset_size
     scene3d_inset_wedge
     status_base_pick

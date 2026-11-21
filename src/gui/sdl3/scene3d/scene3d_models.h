@@ -72,6 +72,11 @@ typedef enum Scene3dModelKind {
                                   surface. param: stage 0 ..
                                   SCENE3D_RIPPLE_STAGES - 1 */
   SCENE3D_MODEL_WRECK,         /* what is left of a tank */
+  SCENE3D_MODEL_SCAFFOLD,      /* boarding round something being built.
+                                  param: SCENE3D_SCAFFOLD_* bits */
+  SCENE3D_MODEL_SPARKS,        /* sparks off a hammer, which glow. param:
+                                  stage 0 (struck) ..
+                                  SCENE3D_SPARK_STAGES - 1 */
   SCENE3D_MODEL_COUNT
 } Scene3dModelKind;
 
@@ -89,6 +94,23 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_FLAME_STAGES       4
 #define SCENE3D_DEBRIS_STAGES      6
 #define SCENE3D_RIPPLE_STAGES      6
+#define SCENE3D_SPARK_STAGES       3
+/* Scaffold params. A course is a ring of boards SCENE3D_SCAFFOLD_COURSE tall
+ * standing on y = 0, SCENE3D_SCAFFOLD_HALF out from the middle each way (a
+ * whole square and a little over, round a wall); with SCENE3D_SCAFFOLD_SMALL
+ * it is SCENE3D_SCAFFOLD_SMALL_HALF, round a pillbox. SCENE3D_SCAFFOLD_SHADE
+ * is a course of darker boards, so that courses stacked one on another can be
+ * told apart. SCENE3D_SCAFFOLD_TOP is the boarded top laid over the courses
+ * instead: SCENE3D_SCAFFOLD_DECK thick, with a post standing up at each
+ * corner. */
+#define SCENE3D_SCAFFOLD_SHADE      1
+#define SCENE3D_SCAFFOLD_TOP        2
+#define SCENE3D_SCAFFOLD_SMALL      4
+#define SCENE3D_SCAFFOLD_PARAMS     8
+#define SCENE3D_SCAFFOLD_COURSE     0.125f
+#define SCENE3D_SCAFFOLD_DECK       0.03f
+#define SCENE3D_SCAFFOLD_HALF       0.53f
+#define SCENE3D_SCAFFOLD_SMALL_HALF 0.42f
 /* A builder on foot. */
 #define SCENE3D_BUILDER_STAND      0
 #define SCENE3D_BUILDER_WALK_A     1 /* left foot forward */
@@ -237,6 +259,14 @@ bool scene3dModelFlame(Scene3dMesh *out, int stage);
 bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage);
 bool scene3dModelRipple(Scene3dMesh *out, int stage);
 bool scene3dModelWreck(Scene3dMesh *out);
+
+/* Boarding round a wall or a pillbox while it is being built: a course of
+ * boards, or the boarded top, as SCENE3D_MODEL_SCAFFOLD's param says. */
+bool scene3dModelScaffold(Scene3dMesh *out, int param);
+
+/* A few short sparks flying out and up from the origin, glowing, which fly
+ * further and fade with their stage. */
+bool scene3dModelSparks(Scene3dMesh *out, int stage);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */

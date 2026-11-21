@@ -2659,7 +2659,11 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
 
     if (gameFrontView3dHudBuilder && builderOut) {
         float sx = 0.0f, sy = 0.0f;
-        if (scene3dViewProject(view, builderX, builderY, 0.75f, &sx, &sy) &&
+        /* Over his head wherever he stands: up on a wall or a pillbox, or
+           on the boards round one he is building, a pointer at a man's
+           height over the ground would be drawn over him. */
+        float lift = 0.75f + scene3dViewBuilderLift(view, builderX, builderY);
+        if (scene3dViewProject(view, builderX, builderY, lift, &sx, &sy) &&
             sx >= 0.0f && sy >= 0.0f && sx <= rw && sy <= rh &&
             !view3dUnderPanel(sx, sy, 0, VIEW3D_PANELS - 1)) {
             /* A pointer that bobs over the builder's head. */

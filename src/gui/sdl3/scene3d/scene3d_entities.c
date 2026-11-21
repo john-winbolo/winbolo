@@ -40,8 +40,9 @@
  *  explosions first seen, and the camera's shake.
  *  The ground changing: smoking pillboxes, and trees and
  *  walls that went while in sight.
- *  Builders, then scene3dEntitiesBuildIn, which walks the
- *  three lists and then places everything remembered.
+ *  Builders, and the squares they are building on.
+ *  Then scene3dEntitiesBuildIn, which walks the three lists
+ *  and then places everything remembered.
  *********************************************************/
 
 #include "scene3d_entities.h"
@@ -257,6 +258,25 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_RIPPLE_LIFE   1.5f
 #define FX_SHAKE_REACH   7.0f  /* an explosion further off shakes nothing */
 #define FX_HOLD_TIME     1.6f  /* seconds the camera stays on its own wreck */
+#define FX_SITES         8     /* squares being built on at once */
+#define FX_SPARKS        16
+#define FX_RAISE_TIME    0.55f /* seconds the boarding round a new wall or
+                                  pillbox takes to come away from its foot
+                                  to its top, course by course. The builder
+                                  stands on the square for 20 game ticks
+                                  (lgm_build_ticks), 0.4 s, from the moment
+                                  the square changes, and takes a little
+                                  longer to walk off it */
+#define FX_RAISE_WAIT    0.06f /* and how long it stands whole first */
+#define FX_WORK_LIFE     0.45f /* seconds the work on a square that is not
+                                  boarded goes on: the builder's stand */
+#define FX_SITE_NEAR     0.9f  /* the work stops early once no builder on
+                                  foot is this near the square's middle */
+#define FX_HAMMER_RATE   2.6f  /* hammer blows a second */
+#define FX_SPARK_LIFE    0.16f
+#define FX_WORK_REACH    0.3f  /* a builder this near the middle of a square
+                                  being built, each way, is at work on it */
+#define FX_FEET          16    /* builders on foot looked at for each site */
 
 static const uint8_t kDust[4] = { 176, 156, 118, 255 };
 static const uint8_t kMud[4] = { 96, 90, 62, 255 };
@@ -266,6 +286,31 @@ static const uint8_t kHangSmoke[4] = { 148, 142, 136, 255 };
 static const uint8_t kPillSmoke[4] = { 104, 100, 98, 255 };
 static const uint8_t kPillSmokeDead[4] = { 12, 11, 11, 255 };
 static const uint8_t kBrick[4] = { 150, 96, 74, 255 };
+static const uint8_t kTimber[4] = { 176, 140, 92, 255 };
+static const uint8_t kChips[4] = { 150, 112, 66, 255 };
+
+/* What a builder is making on a square, from what the square was and is. */
+typedef enum FxMake {
+  FX_MAKE_NONE = 0,
+  FX_MAKE_WALL,   /* a wall, new or mended: boarded */
+  FX_MAKE_PILL,   /* a pillbox put down: boarded */
+  FX_MAKE_REPAIR, /* a pillbox given armour */
+  FX_MAKE_ROAD,
+  FX_MAKE_BRIDGE,
+  FX_MAKE_BOAT,
+  FX_MAKE_FARM    /* trees cut down */
+} FxMake;
+
+/* A square a builder is at work on. */
+typedef struct FxSite {
+  bool    used;
+  uint8_t mx, my;
+  uint8_t make;     /* FxMake */
+  uint8_t kind;     /* the Scene3dGroundKind the square was made into */
+  float   born;
+  float   blow;     /* the hammer blows struck so far */
+  float   puffAt;   /* the clock at its last puff of dust */
+} FxSite;
 
 typedef struct FxPuff {
   bool    used;
@@ -376,7 +421,13 @@ struct Scene3dEntityState {
     float x, z, heading;
     float walked;  /* squares, for the stride */
     float still;   /* seconds since it last moved */
+    bool  knowsTile; /* tile is what stood on the square (tileX, tileY) it
+                        was on in the last build */
+    uint8_t tileX, tileY, tile;
   } builder[FX_BUILDERS];
+  const OverviewMap *tileMap; /* the map the builders' tiles were read from */
+  FxSite   site[FX_SITES];
+  FxSpot   spark[FX_SPARKS];
   /* The pillboxes with little armour, found again when the map changes. */
   struct {
     uint8_t mx, my, armour;
@@ -522,6 +573,11 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_MARKS; i++) es->mark[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_SPARKS; i++) es->spark[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_SITES; i++) {
+    es->site[i].born -= FX_CLOCK_WRAP;
+    es->site[i].puffAt -= FX_CLOCK_WRAP;
+  }
   es->kindLookAt -= FX_CLOCK_WRAP;
   es->marksBuiltAt -= FX_CLOCK_WRAP;
   fxWrapTime(&es->selfWreckAt);
@@ -550,6 +606,8 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
      leaves no second mark and starts nothing. Where a fireball has been is
      kept too, so the rest of its trail is still placed as its trail. */
   for (i = 0; i < FX_BANGS; i++) es->bang[i].fresh = false;
+  /* What stood under each builder is not compared across the pause. */
+  for (i = 0; i < FX_BUILDERS; i++) es->builder[i].knowsTile = false;
   es->shellCount = 0;
   es->listedCount = 0;
   es->started = false;
@@ -1482,8 +1540,10 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
 
 /* Which way a builder faces, which pose it is in and how its parachute
  * swings, from how it has moved since the last build. The lists give a
- * builder no name, so each is taken to be the nearest one remembered. */
-static void fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
+ * builder no name, so each is taken to be the nearest one remembered.
+ * Returns the one it is taken to be, or -1 when there is no room to remember
+ * it. */
+static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
   int i, best = -1, spare = -1;
   float bestD = 2.0f * 2.0f;
   bool chute = p->kind == SCENE3D_MODEL_BUILDER_CHUTE;
@@ -1505,7 +1565,7 @@ static void fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
     }
   }
   if (best < 0) {
-    if (spare < 0) return;
+    if (spare < 0) return -1;
     best = spare;
     memset(&es->builder[best], 0, sizeof(es->builder[best]));
     es->builder[best].used = true;
@@ -1550,6 +1610,251 @@ static void fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
                              ? SCENE3D_BUILDER_WALK_A
                              : SCENE3D_BUILDER_WALK_B);
   }
+  return best;
+}
+
+/* ---- building ---- */
+
+/* What a builder has made of a square that was `before` and is now `after`,
+ * as tiles. Only a builder makes a square into a wall, a pillbox, a road, a
+ * bridge or a boat, and only a builder gives a pillbox armour; forest that
+ * becomes grass under him is trees he has cut down. */
+static FxMake fxWhatIsMade(uint8_t before, uint8_t after) {
+  Scene3dGroundKind was = scene3dGroundKindOfTile(before);
+  Scene3dGroundKind now = scene3dGroundKindOfTile(after);
+  if (was == SCENE3D_GROUND_UNSEEN || now == SCENE3D_GROUND_UNSEEN) {
+    return FX_MAKE_NONE;
+  }
+  if (now == SCENE3D_GROUND_PILL) {
+    int armourWas = 0, armourNow = 0;
+    if (was != SCENE3D_GROUND_PILL) return FX_MAKE_PILL;
+    scene3dGroundPillOfTile(before, &armourWas, NULL);
+    scene3dGroundPillOfTile(after, &armourNow, NULL);
+    return armourNow > armourWas ? FX_MAKE_REPAIR : FX_MAKE_NONE;
+  }
+  if (now == was) return FX_MAKE_NONE;
+  switch (now) {
+    case SCENE3D_GROUND_BUILDING:
+      return FX_MAKE_WALL;
+    case SCENE3D_GROUND_ROAD:
+      return FX_MAKE_ROAD;
+    case SCENE3D_GROUND_BRIDGE:
+      return FX_MAKE_BRIDGE;
+    case SCENE3D_GROUND_BOAT:
+      return was == SCENE3D_GROUND_RIVER ? FX_MAKE_BOAT : FX_MAKE_NONE;
+    case SCENE3D_GROUND_GRASS:
+      return was == SCENE3D_GROUND_FOREST ? FX_MAKE_FARM : FX_MAKE_NONE;
+    default:
+      return FX_MAKE_NONE;
+  }
+}
+
+static bool fxIsBoarded(uint8_t make) {
+  return make == FX_MAKE_WALL || make == FX_MAKE_PILL;
+}
+
+/* How long the work on a square goes on. */
+static float fxSiteLife(const FxSite *s) {
+  return fxIsBoarded(s->make) ? FX_RAISE_TIME : FX_WORK_LIFE;
+}
+
+/* The top of a wall on square (mx, my), as the ground draws it: a wall stands
+ * its full height above its square's own height, whatever the slope round
+ * it. */
+static float fxWallTop(const uint8_t *heights, int mx, int my) {
+  float base = 0.0f;
+  if (heights != NULL && mx >= 0 && my >= 0 && mx < MAP_ARRAY_SIZE &&
+      my < MAP_ARRAY_SIZE) {
+    base = (float)SCENE3D_HEIGHT_AT(heights, mx, my) * SCENE3D_HEIGHT_STEP;
+  }
+  return base + SCENE3D_WALL_HEIGHT;
+}
+
+/* Where the boarding round a square being built runs from and to: from the
+ * lowest the ground is round what is built, so that none of it shows below
+ * the boards, up to just over its top. A wall stands level from its square's
+ * lowest corner; a pillbox is leaned over to lie along the slope, so its top
+ * is as much higher on its uphill side. */
+static void fxBoardedSpan(const Scene3dEntityState *es, const uint8_t *heights,
+                          const FxSite *s, float *low, float *top) {
+  float cx = (float)s->mx + 0.5f, cz = (float)s->my + 0.5f;
+  int i;
+  if (s->make == FX_MAKE_WALL) {
+    float corner[4];
+    scene3dGroundCornerHeights(heights, s->mx, s->my, corner);
+    *low = corner[0];
+    for (i = 1; i < 4; i++) {
+      if (corner[i] < *low) *low = corner[i];
+    }
+    *top = fxWallTop(heights, s->mx, s->my) + 0.005f;
+    if (*low > *top - SCENE3D_SCAFFOLD_COURSE) {
+      *low = *top - SCENE3D_SCAFFOLD_COURSE;
+    }
+  } else {
+    const float h = SCENE3D_SCAFFOLD_SMALL_HALF;
+    float centre = fxHeightAt(es, heights, cx, cz);
+    float lo = centre, hi = centre;
+    for (i = 0; i < 4; i++) {
+      float y = fxHeightAt(es, heights, cx + ((i & 1) ? h : -h),
+                           cz + ((i & 2) ? h : -h));
+      if (y < lo) lo = y;
+      if (y > hi) hi = y;
+    }
+    *low = lo;
+    *top = hi + SCENE3D_PILL_HEIGHT + 0.12f;
+  }
+}
+
+/* The work going on at square (mx, my), or NULL. */
+static FxSite *fxSiteAt(Scene3dEntityState *es, int mx, int my) {
+  int i;
+  for (i = 0; i < FX_SITES; i++) {
+    if (es->site[i].used && es->site[i].mx == mx && es->site[i].my == my) {
+      return &es->site[i];
+    }
+  }
+  return NULL;
+}
+
+/* A builder on foot has stood on square (mx, my) since the last build, and
+ * its tile has gone from `before` to `after` under him. Starts the work on it
+ * if that is something a builder makes. */
+static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
+                        int mx, int my, uint8_t before, uint8_t after) {
+  FxMake make = fxWhatIsMade(before, after);
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float y;
+  FxSite *s = NULL;
+  int i;
+
+  if (make == FX_MAKE_NONE) return;
+  /* The same square again is the work on it started over; otherwise a free
+     slot, or the oldest. */
+  s = fxSiteAt(es, mx, my);
+  for (i = 0; i < FX_SITES && s == NULL; i++) {
+    if (!es->site[i].used) s = &es->site[i];
+  }
+  if (s == NULL) {
+    s = &es->site[0];
+    for (i = 1; i < FX_SITES; i++) {
+      if (es->site[i].born < s->born) s = &es->site[i];
+    }
+  }
+  memset(s, 0, sizeof(*s));
+  s->used = true;
+  s->mx = (uint8_t)mx;
+  s->my = (uint8_t)my;
+  s->make = (uint8_t)make;
+  s->kind = (uint8_t)scene3dGroundKindOfTile(after);
+  s->born = es->clock;
+  s->puffAt = es->clock;
+  y = fxHeightAt(es, heights, cx, cz);
+  if (fxIsBoarded(make)) {
+    float low, top;
+    fxBoardedSpan(es, heights, s, &low, &top);
+    /* Dust kicked up round the foot as the boards go up. */
+    for (i = 0; i < 4; i++) {
+      float ox = (i & 1) ? 0.45f : -0.45f, oz = (i & 2) ? 0.45f : -0.45f;
+      fxAddPuff(es, cx + ox, low + 0.12f, cz + oz, 0.25f, 0.35f, 0.9f, kDust);
+    }
+  } else if (make == FX_MAKE_BOAT || make == FX_MAKE_BRIDGE) {
+    fxSpot(es, es->ripple, FX_RIPPLES, cx, y + SCENE3D_RIVER_LEVEL, cz);
+    fxAddPuff(es, cx, y + 0.05f, cz, 0.20f, 0.40f, 0.6f, kWake);
+  } else {
+    for (i = 0; i < 3; i++) {
+      fxAddPuff(es, cx + (fxRandom(es) - 0.5f) * 0.6f, y + 0.06f,
+                cz + (fxRandom(es) - 0.5f) * 0.6f, 0.18f, 0.35f, 0.8f,
+                make == FX_MAKE_ROAD ? kGrit : kDust);
+    }
+  }
+}
+
+/* The boards come off a finished wall or pillbox: dust off its top and a
+ * few bits of timber. */
+static void fxFinishSite(Scene3dEntityState *es, const uint8_t *heights,
+                         FxSite *s) {
+  if (fxIsBoarded(s->make)) {
+    float cx = (float)s->mx + 0.5f, cz = (float)s->my + 0.5f;
+    float low, top;
+    int i;
+    fxBoardedSpan(es, heights, s, &low, &top);
+    for (i = 0; i < (fxLowQuality(es) ? 2 : 4); i++) {
+      float turn = (float)i * (TWO_PI_F / 4.0f) + 0.6f;
+      fxAddPuff(es, cx + sinf(turn) * 0.38f, top + 0.05f,
+                cz - cosf(turn) * 0.38f, 0.30f, 0.30f, 0.8f, kDust);
+    }
+    {
+      FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, top, cz);
+      memcpy(d->rgba, kTimber, 4);
+      d->heading = fxRandom(es) * TWO_PI_F;
+      d->scale = 0.7f;
+    }
+  }
+  s->used = false;
+}
+
+/* Ends the work on every square that has been made into something else
+ * again, has no builder near it any more, or is done. A square changed again
+ * leaves nothing: whatever changed it shows for itself. feet holds where the
+ * builders on foot are, in x and z. */
+static void fxCheckSites(Scene3dEntityState *es, const OverviewMap *om,
+                         const uint8_t *heights, const float (*feet)[2],
+                         int feetCount) {
+  int i, k;
+  for (i = 0; i < FX_SITES; i++) {
+    FxSite *s = &es->site[i];
+    float cx = (float)s->mx + 0.5f, cz = (float)s->my + 0.5f;
+    bool beside = false;
+    if (!s->used) continue;
+    if (om == NULL ||
+        (uint8_t)scene3dGroundKindOfTile(om->tile[s->mx][s->my]) != s->kind) {
+      s->used = false;
+      continue;
+    }
+    for (k = 0; k < feetCount && !beside; k++) {
+      float dx = feet[k][0] - cx, dz = feet[k][1] - cz;
+      beside = dx * dx + dz * dz <= FX_SITE_NEAR * FX_SITE_NEAR;
+    }
+    if (!beside || es->clock - s->born >= fxSiteLife(s)) {
+      fxFinishSite(es, heights, s);
+    }
+  }
+}
+
+/* A builder at work on a site: up and down with his hammer, and at each blow
+ * sparks off it, or chips of wood off a tree, or grit off a road. Stood on a
+ * boarded square he stands on its boards. */
+static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p, FxSite *s,
+                     const uint8_t *heights) {
+  float swing = (es->clock - s->born) * FX_HAMMER_RATE;
+  float due = floorf(swing + 0.5f);
+  float ahead = 0.12f;
+
+  if (fxIsBoarded(s->make)) {
+    float low, top;
+    fxBoardedSpan(es, heights, s, &low, &top);
+    p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
+  }
+  p->param = (uint8_t)(swing - floorf(swing) < 0.5f ? SCENE3D_BUILDER_WORK_A
+                                                    : SCENE3D_BUILDER_WORK_B);
+  if (due <= s->blow) return;
+  s->blow = due;
+  {
+    float x = p->pos[0] + sinf(p->heading) * ahead;
+    float z = p->pos[2] - cosf(p->heading) * ahead;
+    float y = p->pos[1] + 0.04f;
+    if (s->make == FX_MAKE_FARM || s->make == FX_MAKE_ROAD ||
+        s->make == FX_MAKE_BOAT || s->make == FX_MAKE_BRIDGE) {
+      FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, x, y, z);
+      memcpy(d->rgba, s->make == FX_MAKE_ROAD ? kGrit
+                      : s->make == FX_MAKE_FARM ? kChips : kTimber, 4);
+      d->heading = fxRandom(es) * TWO_PI_F;
+      d->scale = 0.35f;
+    } else {
+      FxSpot *k = fxSpot(es, es->spark, FX_SPARKS, x, y, z);
+      k->heading = fxRandom(es) * TWO_PI_F;
+    }
+  }
 }
 
 static Scene3dPlacement *fxPlace(Scene3dPlacement *out, int maxOut, int *count,
@@ -1569,6 +1874,53 @@ static int puffStage(float part) {
   if (stage < 0) stage = 0;
   if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
   return stage;
+}
+
+/* The boarding round a wall or a pillbox being built, from its top down to
+ * where the work has reached: whole at first, and then a course at a time
+ * off its foot, as if what it hides were going up inside it, with dust where
+ * the boards come away. The builder stands on its boarded top. */
+static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
+                       Scene3dPlacement *out, int maxOut, int *count,
+                       Scene3dPlacement *spare, const uint8_t *heights) {
+  const float course = SCENE3D_SCAFFOLD_COURSE;
+  float cx = (float)s->mx + 0.5f, cz = (float)s->my + 0.5f;
+  float low, top, done, reached;
+  int lesser, courses, k;
+  Scene3dPlacement *p;
+
+  if (!s->used || !fxIsBoarded(s->make)) return;
+  lesser = s->make == FX_MAKE_PILL ? SCENE3D_SCAFFOLD_SMALL : 0;
+  fxBoardedSpan(es, heights, s, &low, &top);
+  done = fxClamp01((es->clock - s->born - FX_RAISE_WAIT) /
+                   (FX_RAISE_TIME - FX_RAISE_WAIT));
+  reached = low + (top - low) * done;
+  courses = (int)ceilf((top - reached) / course - 0.001f);
+  for (k = 0; k < courses; k++) {
+    p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_SCAFFOLD,
+                lesser | ((k & 1) ? SCENE3D_SCAFFOLD_SHADE : 0),
+                kScene3dColourPlain);
+    p->pos[0] = cx;
+    p->pos[1] = top - (float)(k + 1) * course;
+    p->pos[2] = cz;
+  }
+  p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_SCAFFOLD,
+              lesser | SCENE3D_SCAFFOLD_TOP, kScene3dColourPlain);
+  p->pos[0] = cx;
+  p->pos[1] = top;
+  p->pos[2] = cz;
+  /* Dust off the boards as they come away, now and then. */
+  if (done > 0.0f && done < 1.0f && !fxLowQuality(es) &&
+      es->clock - s->puffAt >= 0.11f) {
+    float along = (fxRandom(es) - 0.5f) * 0.9f;
+    float side = lesser ? SCENE3D_SCAFFOLD_SMALL_HALF : SCENE3D_SCAFFOLD_HALF;
+    int face = (int)(fxRandom(es) * 4.0f) & 3;
+    float x = cx + (face == 0 ? side : face == 1 ? -side : along);
+    float z = cz + (face == 2 ? side : face == 3 ? -side : along);
+    FxPuff *f = fxAddPuff(es, x, reached + 0.04f, z, 0.20f, 0.30f, 0.7f, kDust);
+    f->scale = 0.7f;
+    s->puffAt = es->clock;
+  }
 }
 
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
@@ -1767,6 +2119,36 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   }
 
   for (i = 0; i < FX_BUILDERS; i++) es->builder[i].claimed = false;
+  /* The tiles each builder stood on were read from another map: there is
+     nothing to compare them with. */
+  if (om != es->tileMap) {
+    for (i = 0; i < FX_BUILDERS; i++) es->builder[i].knowsTile = false;
+    es->tileMap = om;
+  }
+  /* The work on a square goes on only while a builder on foot is near it,
+     and is ended before anyone is placed on it. */
+  if (effects) {
+    float feet[FX_FEET][2];
+    int feetCount = 0;
+    screenLgm q;
+    for (q = lgms != NULL ? *lgms : NULL; q != NULL && feetCount < FX_FEET;
+         q = q->next) {
+      if (offMap(q->mx, q->my) ||
+          !(q->frame == LGM0 || q->frame == LGM1 || q->frame == LGM2)) {
+        continue;
+      }
+      feet[feetCount][0] =
+          (float)q->mx + ((float)q->wx + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
+      feet[feetCount][1] =
+          (float)q->my + ((float)q->wy + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
+      feetCount++;
+    }
+    fxCheckSites(es, om, heights, (const float (*)[2])feet, feetCount);
+  } else {
+    /* With the effects off nothing is being built, and nothing is left to
+       go on once they are on again. */
+    memset(es->site, 0, sizeof(es->site));
+  }
   if (lgms != NULL) {
     screenLgm q;
     for (q = *lgms; q != NULL; q = q->next) {
@@ -1777,18 +2159,20 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 ((float)q->wx + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
       float z = (float)q->my +
                 ((float)q->wy + WORLD_PER_PIXEL * 0.5f) / WORLD_PER_SQUARE;
+      bool onFoot = q->frame == LGM0 || q->frame == LGM1 || q->frame == LGM2;
+      int slot;
       if (offMap(q->mx, q->my)) continue;
       p = nextSlot(out, maxOut, count, &spare);
       count++;
       setColour(p, kScene3dColourPlain);
-      if (q->frame == LGM0 || q->frame == LGM1 || q->frame == LGM2) {
+      if (onFoot) {
         Scene3dGroundKind under = kindAt(om, x, z);
         p->kind = SCENE3D_MODEL_BUILDER;
         p->pos[1] = fxHeightAt(es, heights, x, z);
         /* On a wall or a pillbox, which is where he is once he has built
            one, he stands on top of it and not inside it out of sight. */
         if (under == SCENE3D_GROUND_BUILDING) {
-          p->pos[1] += SCENE3D_WALL_HEIGHT;
+          p->pos[1] = fxWallTop(heights, (int)x, (int)z);
         } else if (under == SCENE3D_GROUND_PILL) {
           p->pos[1] += SCENE3D_PILL_HEIGHT + 0.10f;
         }
@@ -1802,7 +2186,38 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p->pos[0] = x;
       p->pos[2] = z;
       fxClearing(es, x, z, 0.30f, SCENE3D_CLEARING_NO_FACING);
-      if (effects) fxBuilder(es, p, dt);
+      if (!effects) continue;
+      slot = fxBuilder(es, p, dt);
+      if (slot < 0 || om == NULL) continue;
+      if (onFoot) {
+        /* The square under him changed while he stood on it: he has built
+           something there. Both are on the player's screen. */
+        int mx = (int)x, my = (int)z;
+        uint8_t tile = om->tile[mx][my];
+        FxSite *site;
+        if (es->builder[slot].knowsTile && es->builder[slot].tileX == mx &&
+            es->builder[slot].tileY == my &&
+            es->builder[slot].tile != tile && fxInSight(om, mx, my)) {
+          fxStartSite(es, heights, mx, my, es->builder[slot].tile, tile);
+        }
+        es->builder[slot].knowsTile = true;
+        es->builder[slot].tileX = (uint8_t)mx;
+        es->builder[slot].tileY = (uint8_t)my;
+        es->builder[slot].tile = tile;
+        /* At work while he stands on the middle of a square being built. */
+        site = fxSiteAt(es, mx, my);
+        if (site != NULL &&
+            fabsf(x - ((float)mx + 0.5f)) < FX_WORK_REACH &&
+            fabsf(z - ((float)my + 0.5f)) < FX_WORK_REACH) {
+          fxAtWork(es, p, site, heights);
+        } else if (site != NULL && fxIsBoarded(site->make)) {
+          float low, top;
+          fxBoardedSpan(es, heights, site, &low, &top);
+          p->pos[1] = top + SCENE3D_SCAFFOLD_DECK;
+        }
+      } else {
+        es->builder[slot].knowsTile = false;
+      }
     }
   }
   for (i = 0; i < FX_BUILDERS; i++) {
@@ -2073,6 +2488,28 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 d->rgba);
     memcpy(p->pos, d->pos, sizeof(p->pos));
     p->heading = d->heading;
+    p->scale = d->scale;
+  }
+
+  for (i = 0; i < FX_SPARKS; i++) {
+    FxSpot *k = &es->spark[i];
+    Scene3dPlacement *p;
+    float age;
+    if (!k->used) continue;
+    age = es->clock - k->born;
+    if (age >= FX_SPARK_LIFE) {
+      k->used = false;
+      continue;
+    }
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_SPARKS,
+                (int)(age / FX_SPARK_LIFE * (float)SCENE3D_SPARK_STAGES),
+                kScene3dColourPlain);
+    memcpy(p->pos, k->pos, sizeof(p->pos));
+    p->heading = k->heading;
+  }
+
+  for (i = 0; i < FX_SITES; i++) {
+    fxDrawSite(es, &es->site[i], out, maxOut, &count, &spare, heights);
   }
 
   for (i = 0; i < FX_RIPPLES; i++) {

@@ -269,6 +269,10 @@ struct Scene3dView {
   float            labelCharW, labelLineH;
   Scene3dViewTank  tanks[MAX_TANKS];
   int              tankCount;
+  /* Each builder on foot the last render drew: x, z, and how far above the
+     ground there he stood. */
+  float            builderLift[MAX_TANKS][3];
+  int              builderCount;
 
   float statMs;
   int   statChunks;
@@ -1540,6 +1544,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->labelCount = 0;
   v->labelOwnerCount = 0;
   v->tankCount = 0;
+  v->builderCount = 0;
   v->statChunks = 0;
   v->statModels = 0;
 
@@ -1741,6 +1746,13 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       bool tank = (p->kind == SCENE3D_MODEL_TANK ||
                    p->kind == SCENE3D_MODEL_TANK_BOAT) &&
                   !(p->flags & SCENE3D_ENT_EFFECT);
+      if (p->kind == SCENE3D_MODEL_BUILDER && v->builderCount < MAX_TANKS) {
+        float *b = v->builderLift[v->builderCount++];
+        b[0] = p->pos[0];
+        b[1] = p->pos[2];
+        b[2] = p->pos[1] - scene3dGroundHeightAtIn(v->seen, v->lastHeights,
+                                                   p->pos[0], p->pos[2]);
+      }
       if (tank) {
         viewAddTank(v, p);
         int owner = viewAddLabelOwner(v, p->pos, 0.65f, 0.75f, true);
@@ -2293,6 +2305,18 @@ int scene3dViewTankCount(const Scene3dView *v) {
 
 const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v) {
   return v != NULL ? v->tanks : NULL;
+}
+
+float scene3dViewBuilderLift(const Scene3dView *v, float mapX, float mapY) {
+  float lift = 0.0f, best = 0.5f * 0.5f;
+  for (int i = 0; v != NULL && i < v->builderCount; i++) {
+    float dx = v->builderLift[i][0] - mapX, dz = v->builderLift[i][1] - mapY;
+    if (dx * dx + dz * dz <= best) {
+      best = dx * dx + dz * dz;
+      lift = v->builderLift[i][2];
+    }
+  }
+  return lift > 0.0f ? lift : 0.0f;
 }
 
 bool scene3dViewProject(const Scene3dView *v, float mapX, float mapY,

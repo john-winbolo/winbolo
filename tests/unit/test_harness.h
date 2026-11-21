@@ -5176,6 +5176,7 @@ int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
 int run_scene3d_entities_motion(void);
 int run_scene3d_entities_false(void);
+int run_scene3d_entities_building(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);

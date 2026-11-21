@@ -148,6 +148,26 @@
  *             distance, and is drawn at work for 1.6 s
  *             after it stops. Missed: which man is which
  *             when two are within a step of each other.
+ *    Building A man on foot listed on the same square in
+ *             two builds running, the square in sight, and
+ *             its tile changed between them: the game
+ *             changes the square the moment he reaches its
+ *             middle, and he stands there 0.4 s more. What
+ *             it became says what he made: a wall (new or
+ *             mended), a pillbox put down or given armour,
+ *             a road, a bridge, a boat, or trees cut down.
+ *             He hammers while he stands on its middle,
+ *             with sparks, chips or grit at each blow; a
+ *             wall or a pillbox stands boarded up, and the
+ *             boards come off from the foot up over 0.55 s
+ *             with dust, the builder standing on top. It
+ *             ends at once when the square changes again,
+ *             and early, with the boards' dust, when no man
+ *             on foot is within 0.9 of it (he was shot).
+ *             Nothing is guessed before the square
+ *             changes. Missed: a change that comes before
+ *             the man is listed on the square, and one
+ *             across a pause.
  *
  *  Tanks leave track marks on grass, swamp and rubble, and
  *  explosions a faint stain of soot, both kept as one mesh

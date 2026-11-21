@@ -288,6 +288,12 @@ const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
 int                    scene3dViewTankCount(const Scene3dView *v);
 const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
 
+/* How far above the ground under him the builder on foot nearest (mapX,
+ * mapY), within half a square, stood in the last render: on a wall or a
+ * pillbox, or on the boards round one being built. 0 for none there or one
+ * on the ground. */
+float scene3dViewBuilderLift(const Scene3dView *v, float mapX, float mapY);
+
 /* Where the point `lift` squares above the ground at (mapX, mapY) is in the
  * last picture, in pixels from its top left. False for a point behind the
  * camera; one in front but outside the picture returns true with coordinates
