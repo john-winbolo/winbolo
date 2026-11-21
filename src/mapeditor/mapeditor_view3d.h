@@ -31,6 +31,7 @@
 
 #include "global.h"
 #include "types.h"
+#include "mapeditor_view3d_marks.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +58,19 @@ void meView3dSquaresChanged(int x0, int y0, int x1, int y1);
 /* The squares the next draw outlines on the ground, as count pairs of bytes,
  * map x and then y: the squares a click would change. Copied; 0 for none. */
 void meView3dSetOutline(const uint8_t *squares, int count);
+
+/* The selection the next draw shows on the ground, hatched and edged: a
+ * byte for each square, selected[mx * 256 + my], nonzero for a selected one
+ * (meView3dSelectionMarks). Copied; NULL for none. */
+void meView3dSetSelection(const uint8_t *selected);
+
+/* The squares the next draw shows as they would be once placed, built as
+ * real ground with what they would put there and tinted and edged as not
+ * yet placed: a paste under the pointer, the maze or the generator's box.
+ * Copied, and compared with what the last call gave, so the same list may
+ * be given every frame; the ground is built again only when it changes.
+ * count 0 for none. */
+void meView3dSetPending(const MeView3dPending *squares, int count);
 
 /* The map square the camera is over. */
 void meView3dFocusSquare(int *tileX, int *tileY);

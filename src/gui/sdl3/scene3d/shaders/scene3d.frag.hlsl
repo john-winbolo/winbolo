@@ -39,7 +39,8 @@
  * A draw of ground built with every square live (SCENE3D_DRAW_LIT) is
  * coloured here as the ground builder would have coloured remembered ground,
  * by how lit the lit map says the ground under the pixel is, so that it can
- * brighten and dim as it comes into sight and goes out of it.
+ * brighten and dim as it comes into sight and goes out of it. The same draw
+ * shows the squares a host has marked (markSquares).
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
@@ -73,7 +74,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             each square's own amount (green) in place of the
                             share round it (red), for ground from a tile
                             sheet; z: how much of its colour remembered ground
-                            loses */
+                            loses; w: 1 when squares are marked in the lit
+                            map's blue */
   float4   uLitTint;     /* rgb: what multiplies remembered ground's colour */
 };
 
@@ -145,6 +147,68 @@ float rememberedAt(float3 worldPos) {
     part = part * part * (3.0 - 2.0 * part);
   }
   return saturate(part);
+}
+
+/* The marks a host has put on squares (scene3dViewSetSquareMarks), read
+ * from the lit map's blue as 255 less the SCENE3D_VIEW_SQUARE_* bits, so a
+ * map with none reads 255 as the reveal writes it. Squares off the map read
+ * as their nearest one on it. */
+uint marksAt(int2 sq) {
+  sq = clamp(sq, int2(0, 0), int2(255, 255));
+  float blue = uLitMap.Load(int3(sq, 0)).b;
+  return 255u - (uint)(blue * 255.0 + 0.5);
+}
+
+/* How near a point is to the edge of the marked squares of one kind, 1 on
+ * the edge to 0 more than a band's width inside: a side of its square whose
+ * neighbour lacks the mark, or the corner of one whose two neighbours there
+ * have it and whose corner neighbour does not. f is the point within its
+ * square, soft how far the band's edge is softened. */
+float markEdge(uint bit, uint w, uint e, uint n, uint s, uint nw, uint ne,
+               uint sw, uint se, float2 f, float2 soft) {
+  const float width = 0.075;
+  float2 nearLow = 1.0 - smoothstep(width, width + soft, f);
+  float2 nearHigh = 1.0 - smoothstep(width, width + soft, 1.0 - f);
+  float edge = 0.0;
+  if ((w & bit) == 0u) edge = max(edge, nearLow.x);
+  if ((e & bit) == 0u) edge = max(edge, nearHigh.x);
+  if ((n & bit) == 0u) edge = max(edge, nearLow.y);
+  if ((s & bit) == 0u) edge = max(edge, nearHigh.y);
+  if ((nw & bit) == 0u) edge = max(edge, nearLow.x * nearLow.y);
+  if ((ne & bit) == 0u) edge = max(edge, nearHigh.x * nearLow.y);
+  if ((sw & bit) == 0u) edge = max(edge, nearLow.x * nearHigh.y);
+  if ((se & bit) == 0u) edge = max(edge, nearHigh.x * nearHigh.y);
+  return edge;
+}
+
+/* A marked square's colour: a selected one tinted blue with a diagonal
+ * hatch, ground waiting to be placed tinted amber, and each with a bright
+ * band along the edge of its kind's squares. at is the point a little way
+ * back along the surface's normal, so a wall's face counts as its own
+ * square's; hatch is how much of the hatch shows there. */
+float3 markSquares(float3 rgb, float3 at, float2 across, float hatch) {
+  int2 sq = int2(floor(at.xz));
+  uint own = marksAt(sq);
+  if (own == 0u) {
+    return rgb;
+  }
+  float2 f = at.xz - floor(at.xz);
+  float2 soft = across * 1.5 + 0.002;
+  uint w = marksAt(sq + int2(-1, 0)), e = marksAt(sq + int2(1, 0));
+  uint n = marksAt(sq + int2(0, -1)), s = marksAt(sq + int2(0, 1));
+  uint nw = marksAt(sq + int2(-1, -1)), ne = marksAt(sq + int2(1, -1));
+  uint sw = marksAt(sq + int2(-1, 1)), se = marksAt(sq + int2(1, 1));
+  if ((own & 1u) != 0u) {
+    float edge = markEdge(1u, w, e, n, s, nw, ne, sw, se, f, soft);
+    rgb = lerp(rgb, float3(0.30, 0.55, 1.00), 0.30 + 0.20 * hatch);
+    rgb = lerp(rgb, float3(0.70, 0.88, 1.00), 0.85 * edge);
+  }
+  if ((own & 2u) != 0u) {
+    float edge = markEdge(2u, w, e, n, s, nw, ne, sw, se, f, soft);
+    rgb = lerp(rgb, float3(1.00, 0.74, 0.25), 0.36);
+    rgb = lerp(rgb, float3(1.00, 0.92, 0.25), 0.90 * edge);
+  }
+  return rgb;
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
@@ -474,6 +538,19 @@ float4 main(FragmentInput input) : SV_Target0 {
     float sky = 0.86 + 0.14 * lightNormal.y +
                 0.05 * dot(lightNormal, float3(0.6, 0.0, -0.8));
     colour.rgb *= uAmbient.rgb * sky + uLightColour.rgb * facing;
+  }
+
+  if (uLit.x > 0.5 && uLit.w > 0.5) {
+    /* Squares the host has marked: a selection, or ground waiting to be
+     * placed. The hatch's stripes run corner to corner, three to a square,
+     * and fade out where they would be finer than a pixel. */
+    float stripe = (input.worldPos.x + input.worldPos.z) * 3.0;
+    float stripeWidth = max(fwidth(stripe), 0.0001);
+    float hatch = smoothstep(0.5 - stripeWidth, 0.5 + stripeWidth,
+                             abs(frac(stripe) - 0.5) * 2.0) *
+                  (1.0 - smoothstep(0.05, 0.15, pixel));
+    colour.rgb = markSquares(colour.rgb, input.worldPos - normal * 0.02,
+                             across, hatch);
   }
 
   float haze = uParams.w;

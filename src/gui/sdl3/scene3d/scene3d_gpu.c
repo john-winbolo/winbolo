@@ -119,7 +119,8 @@ typedef struct Scene3dFragmentUniforms {
   float shadowViewProj[16];
   float lit[4];     /* 1 for a SCENE3D_DRAW_LIT draw, 1 to read each square's
                        own amount (ground from a tile sheet), how much of its
-                       colour remembered ground loses; not used */
+                       colour remembered ground loses, 1 to show the
+                       squares marked in the lit map's blue */
   float litTint[4]; /* what multiplies remembered ground's colour, 0..1 */
 } Scene3dFragmentUniforms;
 
@@ -1782,6 +1783,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->more[0] = quality == SCENE3D_QUALITY_HIGH ? 2.0f : 1.0f;
   fu->more[1] = (frame->flags & SCENE3D_FRAME_NO_SKY) ? 0.0f : 1.0f;
   fu->shadow[3] = (frame->flags & SCENE3D_FRAME_GRID) ? 1.0f : 0.0f;
+  fu->lit[3] = (frame->flags & SCENE3D_FRAME_MARKS) ? 1.0f : 0.0f;
 
   float inverse[16], look[3], along = 0.0f, spread = 0.0f;
   bool haveLook = scene3dFrameLook(frame, inverse, look, &along, &spread);

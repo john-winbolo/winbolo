@@ -40,6 +40,7 @@
 #include "scene3d_entities.h"
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
+#include "scene3d_overlay.h"
 #include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
@@ -67,6 +68,9 @@
 #define VIEW_MARKER_LIFT     0.03f
 /* How many chunks whose ground changed are built again in one frame. */
 #define VIEW_REBUILDS_A_FRAME 3
+/* How long a frame spends building chunks over substitute squares, in
+ * nanoseconds; at least one is built in any frame that has one waiting. */
+#define VIEW_SUBSTITUTE_BUDGET_NS 4000000ull
 /* The least the eye is kept above the ground under it, and the pitch (radians
  * below the horizon) past which the camera is too near straight down for the
  * ground to reach it. */
@@ -209,6 +213,22 @@ struct Scene3dView {
   bool            outlinedStale;
   unsigned        outlinedAtBuild;
   Scene3dGpuMesh *outlineMesh;
+  /* The marks the host has put on squares (scene3dViewSetSquareMarks),
+   * marks[mx * 256 + my], whether any is set, and whether the lit map's blue
+   * is still to be written from them. */
+  uint8_t        *marks;
+  bool            haveMarks;
+  bool            marksStale;
+  /* The squares drawn in place of the map's (scene3dViewSetSubstitutes), the
+   * copy of the map and its heights with them in that their chunks are built
+   * from, and those chunks. */
+  Scene3dOverlay  overlay;
+  OverviewMap    *subMap;
+  uint8_t        *subHeights;
+  Scene3dGpuMesh *subChunk[SCENE3D_CHUNK_COUNT];
+  int             subWanted, subBuilt;
+  float           subMs;
+  bool            subHeld; /* some subChunk may be built */
 
   Scene3dCamera camera;
   /* This view's own memory of marks, wrecks and effects. */
@@ -380,7 +400,12 @@ static void viewDropChunks(Scene3dView *v) {
       scene3dGpuMeshDestroy(v->gpu, v->chunk[i]);
       v->chunk[i] = NULL;
     }
+    if (v->subChunk[i] != NULL) {
+      scene3dGpuMeshDestroy(v->gpu, v->subChunk[i]);
+      v->subChunk[i] = NULL;
+    }
   }
+  scene3dOverlayAllStale(&v->overlay);
   memset(v->dirty, 0, sizeof v->dirty);
   scene3dGroundSeenReset(v->seen);
   scene3dRevealReset(v->reveal);
@@ -471,6 +496,10 @@ void scene3dViewDestroy(Scene3dView *v) {
   }
   scene3dEntityStateDestroy(v->entities);
   scene3dMeshFree(&v->scratch);
+  scene3dOverlayFree(&v->overlay);
+  free(v->subMap);
+  free(v->subHeights);
+  free(v->marks);
   free(v->seen);
   free(v->reveal);
   free(v->litTexels);
@@ -725,9 +754,103 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
       }
       v->dirty[index] = 0;
       v->chunkBuilds++;
+      scene3dOverlayGroundChanged(&v->overlay, index);
     }
   }
   return v->chunk[index] != NULL;
+}
+
+/* Builds the chunks over substitute squares whose builds are out of date,
+ * nearest what the camera looks at first, for as long as
+ * VIEW_SUBSTITUTE_BUDGET_NS allows; chunks no longer under any substitute
+ * give theirs up. Leaves out chunks the draw leaves out, as the map's own
+ * rebuilds do. */
+static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
+                                 const uint8_t *heights, float drawReach,
+                                 const float forward[3]) {
+  const Scene3dCamera *cam = &v->camera;
+  int order[SCENE3D_CHUNK_COUNT];
+  float dist[SCENE3D_CHUNK_COUNT];
+  int wanted = 0;
+  v->subWanted = 0;
+  v->subBuilt = 0;
+  v->subMs = 0.0f;
+  /* A host that never gives substitutes, the game's own view, stops here. */
+  if (!scene3dOverlayActive(&v->overlay) && !v->subHeld) {
+    return;
+  }
+  v->subHeld = scene3dOverlayActive(&v->overlay);
+  for (int index = 0; index < SCENE3D_CHUNK_COUNT; index++) {
+    if (!v->overlay.used[index]) {
+      v->overlay.stale[index] = 0;
+      if (v->subChunk[index] != NULL) {
+        scene3dGpuMeshDestroy(v->gpu, v->subChunk[index]);
+        v->subChunk[index] = NULL;
+      }
+      continue;
+    }
+    if (!v->overlay.stale[index]) {
+      continue;
+    }
+    int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
+    float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
+    float mz = ((float)cy + 0.5f) * SCENE3D_CHUNK_SQUARES;
+    float dx = mx - cam->target[0], dz = mz - cam->target[2];
+    float d = dx * dx + dz * dz;
+    float along = (mx - cam->eye[0]) * forward[0] +
+                  (0.0f - cam->eye[1]) * forward[1] +
+                  (mz - cam->eye[2]) * forward[2];
+    if (d > drawReach * drawReach || along < -VIEW_CHUNK_RADIUS) {
+      continue;
+    }
+    int at = wanted++;
+    while (at > 0 && dist[at - 1] > d) {
+      order[at] = order[at - 1];
+      dist[at] = dist[at - 1];
+      at--;
+    }
+    order[at] = index;
+    dist[at] = d;
+  }
+  v->subWanted = wanted;
+  if (wanted == 0) {
+    return;
+  }
+  if (v->subMap == NULL) {
+    v->subMap = malloc(sizeof *v->subMap);
+  }
+  if (v->subHeights == NULL) {
+    v->subHeights = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+  }
+  if (v->subMap == NULL || v->subHeights == NULL) {
+    return;
+  }
+  Uint64 start = SDL_GetTicksNS();
+  scene3dOverlayApply(&v->overlay, om, heights, v->subMap, v->subHeights);
+  for (int k = 0; k < wanted; k++) {
+    if (k > 0 && SDL_GetTicksNS() - start > VIEW_SUBSTITUTE_BUDGET_NS) {
+      break;
+    }
+    int index = order[k];
+    int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
+    scene3dMeshClear(&v->scratch);
+    if (!scene3dGroundBuildChunkIn(v->seen, &v->scratch, v->subMap,
+                                   v->haveAtlas ? &v->atlas : NULL,
+                                   v->subHeights, cx, cy,
+                                   v->groundTiles
+                                       ? SCENE3D_GROUND_STYLE_TILES
+                                       : SCENE3D_GROUND_STYLE_PAINTED)) {
+      continue;
+    }
+    if (v->subChunk[index] == NULL) {
+      v->subChunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+    } else {
+      scene3dGpuMeshUpdate(v->gpu, v->subChunk[index], &v->scratch);
+    }
+    v->overlay.stale[index] = 0;
+    v->subBuilt++;
+  }
+  v->subMs = (float)(SDL_GetTicksNS() - start) / 1.0e6f;
 }
 
 /* ---- the camera ---- */
@@ -1407,6 +1530,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
   }
+  if (v->haveMarks) {
+    frame->flags |= SCENE3D_FRAME_MARKS;
+  }
 }
 
 /* A beam of light over each base within SCENE3D_BEAM_RANGE of the focus, in
@@ -1683,7 +1809,15 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     /* Squares coming into sight brighten and those going out of it dim, in
      * the drawer, so no chunk is built again for it. */
     scene3dRevealStep(v->reveal, dt);
-    if (scene3dRevealTexels(v->reveal, v->litTexels)) {
+    bool revealed = scene3dRevealTexels(v->reveal, v->litTexels);
+    if (revealed) {
+      v->litSent = false;
+    }
+    /* The marks are the lit map's blue, which the reveal writes as 255 on
+     * every texel it changes. */
+    if (v->marksStale || (revealed && v->haveMarks)) {
+      scene3dOverlayMarkTexels(v->haveMarks ? v->marks : NULL, v->litTexels);
+      v->marksStale = false;
       v->litSent = false;
     }
     if (!v->litSent || v->litTiles != v->groundTiles) {
@@ -1705,6 +1839,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     int rebuildCount = 0;
     float drawReach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
                       VIEW_CHUNK_RADIUS;
+    bool substitutes = scene3dOverlayActive(&v->overlay);
+    viewBuildSubstitutes(v, om, heights, drawReach, forward);
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
         int index = SCENE3D_CHUNK_INDEX(cx, cy);
@@ -1768,10 +1904,19 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
             mayRebuild = true;
           }
         }
-        if (!viewChunkReady(v, om, heights, cx, cy, mayRebuild)) {
+        int index = SCENE3D_CHUNK_INDEX(cx, cy);
+        bool ready = viewChunkReady(v, om, heights, cx, cy, mayRebuild);
+        /* A chunk over substitute squares is drawn from its build with them
+         * in, once there is one; the map's own is kept up to date for when
+         * they go. */
+        draw.mesh = ready ? v->chunk[index] : NULL;
+        if (substitutes && v->overlay.used[index] &&
+            v->subChunk[index] != NULL) {
+          draw.mesh = v->subChunk[index];
+        }
+        if (draw.mesh == NULL) {
           continue;
         }
-        draw.mesh = v->chunk[SCENE3D_CHUNK_INDEX(cx, cy)];
         scene3dGpuFrameDraw(v->gpu, &draw);
         v->statChunks++;
       }
@@ -2234,6 +2379,45 @@ void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
   }
   v->outlinedCount = count;
   v->outlinedStale = true;
+}
+
+void scene3dViewSetSquareMarks(Scene3dView *v, const uint8_t *marks) {
+  const size_t size = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+  if (v == NULL) {
+    return;
+  }
+  if (marks == NULL) {
+    if (v->haveMarks) {
+      v->haveMarks = false;
+      v->marksStale = true;
+    }
+    return;
+  }
+  if (v->marks == NULL) {
+    v->marks = malloc(size);
+    if (v->marks == NULL) {
+      return;
+    }
+  } else if (v->haveMarks && memcmp(v->marks, marks, size) == 0) {
+    return;
+  }
+  memcpy(v->marks, marks, size);
+  v->haveMarks = true;
+  v->marksStale = true;
+}
+
+void scene3dViewSetSubstitutes(Scene3dView *v,
+                               const Scene3dSubstitute *squares, int count) {
+  if (v != NULL) {
+    scene3dOverlaySet(&v->overlay, squares, count);
+  }
+}
+
+void scene3dViewSubstituteStats(const Scene3dView *v, int *wanted, int *built,
+                                float *ms) {
+  if (wanted != NULL) *wanted = v != NULL ? v->subWanted : 0;
+  if (built != NULL) *built = v != NULL ? v->subBuilt : 0;
+  if (ms != NULL) *ms = v != NULL ? v->subMs : 0.0f;
 }
 
 void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {

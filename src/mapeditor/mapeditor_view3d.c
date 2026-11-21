@@ -12,7 +12,11 @@
  *  and drawn through scene3dViewRenderParts with no tanks,
  *  builders or shells. After an edit only the squares the
  *  editor names are read again, and the view builds only
- *  the ground that reads them.
+ *  the ground that reads them. The selection is handed to
+ *  the view as marks on its squares, and the squares a
+ *  paste, the maze or the generator would place as squares
+ *  drawn in place of the map's, their tiles worked out
+ *  from the map as it would be with them placed.
  *********************************************************/
 
 #include "mapeditor_view3d.h"
@@ -30,6 +34,7 @@
 #include "../gui/tiles.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
+#include "../gui/sdl3/scene3d/scene3d_overlay.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
 
@@ -54,6 +59,8 @@ static SDL_GPUDevice *s_failedDevice = NULL;
 static const char    *s_reason = "The 3D view needs the GPU renderer.";
 
 static bool          s_haveTiles = false;
+/* How long the squares waiting to be placed last took to work out. */
+static float         s_pendingMs = 0.0f;
 static unsigned int  s_tilesGen = 0;
 static Uint64        s_lastNs = 0;
 
@@ -69,6 +76,31 @@ static int           s_changedX0, s_changedY0, s_changedX1, s_changedY1;
 /* The squares to outline on the ground, kept until the view is drawn. */
 static uint8_t       s_outline[SCENE3D_VIEW_OUTLINED_MAX][2];
 static int           s_outlineCount = 0;
+
+/* The selection (meView3dSetSelection), a byte for each square, and the
+ * squares waiting to be placed (meView3dSetPending), kept until the view is
+ * drawn, with whether either has changed since the view was last told. */
+static uint8_t         s_selection[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static bool            s_haveSelection = false;
+static MeView3dPending s_pending[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static int             s_pendingCount = 0;
+static bool            s_marksStale = true;
+static bool            s_pendingStale = true;
+
+/* The squares waiting to be placed laid out over the map, which the tile of
+ * a square and of its neighbours is worked out from while s_lookPending is
+ * set, and what the view is handed: the marks on every square and the
+ * squares it draws in place of the map's. */
+static bool          s_lookPending = false;
+static uint8_t       s_pendSet[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_pendTerrain[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_pendObject[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_pendArmour[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_pendHeight[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_subDone[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+static uint8_t       s_marks[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static Scene3dSubstitute s_subs[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+static int           s_subCount = 0;
 
 static float s_slide = ME3D_DEFAULT_SLIDE;
 static float s_zoom = 1.0f;
@@ -128,6 +160,35 @@ void meView3dSetOutline(const uint8_t *squares, int count) {
   s_outlineCount = count;
 }
 
+void meView3dSetSelection(const uint8_t *selected) {
+  if (selected == NULL) {
+    if (s_haveSelection) {
+      s_haveSelection = false;
+      s_marksStale = true;
+    }
+    return;
+  }
+  if (s_haveSelection && memcmp(s_selection, selected, sizeof s_selection) == 0) {
+    return;
+  }
+  memcpy(s_selection, selected, sizeof s_selection);
+  s_haveSelection = true;
+  s_marksStale = true;
+}
+
+void meView3dSetPending(const MeView3dPending *squares, int count) {
+  if (squares == NULL || count < 0) count = 0;
+  if (count > MAP_ARRAY_SIZE * MAP_ARRAY_SIZE) count = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+  if (count == s_pendingCount &&
+      (count == 0 || memcmp(s_pending, squares, (size_t)count * sizeof *squares) == 0)) {
+    return;
+  }
+  if (count > 0) memcpy(s_pending, squares, (size_t)count * sizeof *squares);
+  s_pendingCount = count;
+  s_pendingStale = true;
+  s_marksStale = true;
+}
+
 void meView3dFocusSquare(int *tileX, int *tileY) {
   int x = (int)s_focusX, y = (int)s_focusY;
   if (x > MAP_ARRAY_SIZE - 1) x = MAP_ARRAY_SIZE - 1;
@@ -162,6 +223,8 @@ void meView3dShutdown(void) {
   s_haveChanged = false;
   s_lastMap = NULL;
   s_lastNs = 0;
+  s_marksStale = true;
+  s_pendingStale = true;
 }
 
 void meView3dPointer(float dx, float dy, bool slide, bool turn) {
@@ -230,10 +293,16 @@ bool meView3dPickSquare(float px, float py, int *tileX, int *tileY) {
 }
 
 /* A neighbour's terrain for the shape of a square: a base is road and a mine
- * is the ground under it. */
+ * is the ground under it. With s_lookPending set, a square waiting to be
+ * placed counts as placed. */
 static BYTE neighbourTerrain(map *mp, bases *bs, BYTE nx, BYTE ny) {
   if (basesExistPos(bs, nx, ny)) return ROAD;
-  BYTE t = (*mp)->mapItem[nx][ny];
+  if (s_lookPending && s_pendSet[nx][ny] &&
+      s_pendObject[nx][ny] == ME_VIEW3D_PENDING_BASE) {
+    return ROAD;
+  }
+  BYTE t = (s_lookPending && s_pendSet[nx][ny]) ? s_pendTerrain[nx][ny]
+                                                 : (*mp)->mapItem[nx][ny];
   if (t >= MINE_START && t <= MINE_END) return (BYTE)(t - MINE_SUBTRACT);
   return t;
 }
@@ -250,7 +319,16 @@ static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
   if (basesExistPos(bs, x, y)) {
     return BASE_NEUTRAL;
   }
-  BYTE terrain = (*mp)->mapItem[x][y];
+  bool pending = s_lookPending && s_pendSet[x][y];
+  if (pending && s_pendObject[x][y] == ME_VIEW3D_PENDING_PILL) {
+    BYTE armour = s_pendArmour[x][y];
+    if (armour >= 15) return PILL_EVIL_15;
+    return (BYTE)(PILL_EVIL_0 - armour);
+  }
+  if (pending && s_pendObject[x][y] == ME_VIEW3D_PENDING_BASE) {
+    return BASE_NEUTRAL;
+  }
+  BYTE terrain = pending ? s_pendTerrain[x][y] : (*mp)->mapItem[x][y];
   if (terrain >= MINE_START && terrain <= MINE_END) {
     terrain = (BYTE)(terrain - MINE_SUBTRACT);
   }
@@ -330,6 +408,79 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
     s_map->generation++;
   }
   s_map->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+}
+
+/* Hands the view the squares waiting to be placed: each one as it would be,
+ * and each square beside one whose tile they would change, worked out from
+ * the map with them placed. The view reads the map memory as mapToView last
+ * left it. */
+static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
+  memset(s_pendSet, 0, sizeof s_pendSet);
+  memset(s_subDone, 0, sizeof s_subDone);
+  for (int i = 0; i < s_pendingCount; i++) {
+    const MeView3dPending *p = &s_pending[i];
+    s_pendSet[p->x][p->y] = (uint8_t)(1 + (p->hasHeight ? 1 : 0));
+    s_pendTerrain[p->x][p->y] = p->terrain;
+    s_pendObject[p->x][p->y] = p->object;
+    s_pendArmour[p->x][p->y] = p->armour;
+    s_pendHeight[p->x][p->y] = p->height;
+  }
+  s_subCount = 0;
+  s_lookPending = true;
+  for (int i = 0; i < s_pendingCount; i++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      for (int dy = -1; dy <= 1; dy++) {
+        int x = s_pending[i].x + dx, y = s_pending[i].y + dy;
+        if (x < 0 || y < 0 || x >= MAP_ARRAY_SIZE || y >= MAP_ARRAY_SIZE ||
+            s_subDone[x][y]) {
+          continue;
+        }
+        s_subDone[x][y] = 1;
+        BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
+        Scene3dSubstitute *sub = &s_subs[s_subCount];
+        memset(sub, 0, sizeof *sub);
+        sub->x = (uint8_t)x;
+        sub->y = (uint8_t)y;
+        sub->tile = tile;
+        if (s_pendSet[x][y]) {
+          BYTE raw = s_pendTerrain[x][y];
+          sub->flags = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
+                                 ((raw >= MINE_START && raw <= MINE_END)
+                                      ? OVERVIEW_F_MINE : 0));
+          if (s_pendSet[x][y] > 1) {
+            sub->bits = SCENE3D_SUBSTITUTE_HEIGHT;
+            sub->height = s_pendHeight[x][y];
+          }
+        } else {
+          if (tile == s_map->tile[x][y]) continue;
+          sub->flags = s_map->flags[x][y];
+        }
+        s_subCount++;
+      }
+    }
+  }
+  s_lookPending = false;
+  scene3dViewSetSubstitutes(s_view, s_subs, s_subCount);
+}
+
+/* Hands the view the marks on the ground: the selection's squares and the
+ * squares waiting to be placed. */
+static void marksToView(void) {
+  bool any = false;
+  if (s_haveSelection) {
+    for (int i = 0; i < MAP_ARRAY_SIZE * MAP_ARRAY_SIZE; i++) {
+      s_marks[i] = s_selection[i] ? SCENE3D_VIEW_SQUARE_SELECTED : 0;
+    }
+    any = true;
+  } else {
+    memset(s_marks, 0, sizeof s_marks);
+  }
+  for (int i = 0; i < s_pendingCount; i++) {
+    s_marks[s_pending[i].x * MAP_ARRAY_SIZE + s_pending[i].y] |=
+        SCENE3D_VIEW_SQUARE_PENDING;
+    any = true;
+  }
+  scene3dViewSetSquareMarks(s_view, any ? s_marks : NULL);
 }
 
 /* Hands the view the tile sheet the 2D map is drawn from, built larger. */
@@ -422,6 +573,7 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
     s_lastMap = (const void *)*mp;
     s_mapDirty = true;
   }
+  bool readMap = s_mapDirty || s_haveChanged;
   if (s_mapDirty) {
     mapToView(mp, pb, bs, 0, 0, MAP_ARRAY_SIZE - 1, MAP_ARRAY_SIZE - 1);
     s_mapDirty = false;
@@ -430,6 +582,18 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
        are read again too. */
     mapToView(mp, pb, bs, s_changedX0 - 1, s_changedY0 - 1, s_changedX1 + 1,
               s_changedY1 + 1);
+  }
+  /* The squares beside those waiting to be placed are worked out from the
+     map, so a change to it works them out again. */
+  if (s_pendingStale || (readMap && s_pendingCount > 0)) {
+    Uint64 start = SDL_GetTicksNS();
+    pendingToView(mp, pb, bs);
+    s_pendingMs = (float)(SDL_GetTicksNS() - start) / 1.0e6f;
+    s_pendingStale = false;
+  }
+  if (s_marksStale) {
+    marksToView();
+    s_marksStale = false;
   }
   s_haveChanged = false;
   scene3dViewSetOutlinedSquares(s_view, &s_outline[0][0], s_outlineCount);
@@ -449,6 +613,22 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
   parts.map = s_map;
   parts.heights = s_heights;
   SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, w, h, dt);
+  {
+    /* What the squares waiting to be placed cost, for measuring with the
+       application's log at debug. */
+    int wanted = 0, built = 0;
+    float ms = 0.0f, renderMs = 0.0f;
+    scene3dViewSubstituteStats(s_view, &wanted, &built, &ms);
+    scene3dViewStats(s_view, &renderMs, NULL, NULL);
+    if (built > 0 || s_pendingMs > 0.0f) {
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "editor 3D: %d squares waiting, %d squares handed over in "
+                   "%.2f ms; chunks %d of %d built in %.2f ms; render %.2f ms",
+                   s_pendingCount, s_subCount, s_pendingMs, built, wanted, ms,
+                   renderMs);
+    }
+    s_pendingMs = 0.0f;
+  }
   if (tex == NULL) {
     return;
   }

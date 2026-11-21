@@ -5,15 +5,21 @@
 
 /*
  * The map editor's brush stamp and which tools its 3D preview takes clicks
- * for (src/mapeditor/mapeditor_brush.h).
+ * for (src/mapeditor/mapeditor_brush.h), and what it shows on the ground
+ * besides the map (src/mapeditor/mapeditor_view3d_marks.h).
  *
  *   mapedit_brush_footprint - a square brush covers its whole square at
  *     every size; a round one a diamond up to 3 across and a disc beyond;
  *     the squares listed are the ones meBrushCovers says, in rows from the
  *     top; squares off the map are left out and the list stops at its size.
- *   mapedit_brush_3d_tools  - the brushes and the placement tools take
- *     clicks in the 3D preview; the box, line and shape tools, the fills,
- *     the selections and a waiting paste do not.
+ *   mapedit_brush_3d_tools  - every tool takes clicks in the 3D preview,
+ *     and nothing that is not a tool does.
+ *   mapedit_view3d_selection - a selection's squares as the 3D preview
+ *     marks them (mapeditor_view3d_marks.h): a rectangle either way round,
+ *     held to the map, and a wand's mask inside it.
+ *   mapedit_view3d_pending - the squares a paste or a preview list would
+ *     place, as their commits place them: transparent cells and the mined
+ *     border left out, water at sea level without heights.
  */
 
 #include <stdbool.h>
@@ -21,6 +27,7 @@
 #include <string.h>
 
 #include "mapeditor_brush.h"
+#include "mapeditor_view3d_marks.h"
 #include "test_harness.h"
 
 int run_mapedit_brush_footprint(void) {
@@ -84,24 +91,104 @@ int run_mapedit_brush_footprint(void) {
 }
 
 int run_mapedit_brush_3d_tools(void) {
-    static const int yes[] = {ME_TOOL_PENCIL, ME_TOOL_FILL, ME_TOOL_LINE,
-                              ME_TOOL_RECT, ME_TOOL_RECT_FILL, ME_TOOL_OVAL,
-                              ME_TOOL_OVAL_FILL, ME_TOOL_RAISE, ME_TOOL_LOWER,
-                              ME_TOOL_SMOOTH, ME_TOOL_FLATTEN,
-                              ME_TOOL_PLACE_BASE, ME_TOOL_PLACE_PILL,
-                              ME_TOOL_PLACE_START};
-    static const int no[] = {ME_TOOL_SELECT,
-                             ME_TOOL_MAZE, ME_TOOL_GENERATE,
-                             ME_TOOL_WAND};
-    size_t i;
-    UT_ASSERT(sizeof(yes) / sizeof(yes[0]) + sizeof(no) / sizeof(no[0]) == ME_TOOL_COUNT);
-    for (i = 0; i < sizeof(yes) / sizeof(yes[0]); i++) {
-        UT_ASSERT(meToolWorksIn3d(yes[i], false));
-        /* A paste waiting to be placed takes the click, whatever the tool. */
-        UT_ASSERT(!meToolWorksIn3d(yes[i], true));
+    int tool;
+    /* Every tool takes clicks in the 3D preview, a paste waiting to be
+     * placed included (the paste is placed whatever the tool). */
+    for (tool = 0; tool < ME_TOOL_COUNT; tool++) {
+        UT_ASSERT(meToolWorksIn3d(tool));
     }
-    for (i = 0; i < sizeof(no) / sizeof(no[0]); i++) {
-        UT_ASSERT(!meToolWorksIn3d(no[i], false));
+    UT_ASSERT(!meToolWorksIn3d(-1));
+    UT_ASSERT(!meToolWorksIn3d(ME_TOOL_COUNT));
+    return 0;
+}
+
+int run_mapedit_view3d_selection(void) {
+    static uint8_t marks[256 * 256];
+    static bool mask[256][256];
+    int x, y, n;
+
+    /* A rectangle given corner to corner either way round is the same
+     * squares, corners included. */
+    n = meView3dSelectionMarks(marks, 40, 50, 37, 48, NULL);
+    UT_ASSERT(n == 4 * 3);
+    for (x = 30; x < 50; x++) {
+        for (y = 40; y < 60; y++) {
+            bool in = x >= 37 && x <= 40 && y >= 48 && y <= 50;
+            UT_ASSERT((marks[x * 256 + y] != 0) == in);
+        }
+    }
+    /* One square, and a rectangle held to the map. */
+    UT_ASSERT(meView3dSelectionMarks(marks, 9, 9, 9, 9, NULL) == 1);
+    UT_ASSERT(marks[9 * 256 + 9] == 1 && marks[9 * 256 + 10] == 0);
+    UT_ASSERT(meView3dSelectionMarks(marks, -5, 250, 2, 300, NULL) == 3 * 6);
+
+    /* A wand's mask: only its squares inside the rectangle. */
+    memset(mask, 0, sizeof(mask));
+    mask[60][60] = mask[61][60] = mask[62][61] = true;
+    mask[90][90] = true;  /* outside the rectangle */
+    n = meView3dSelectionMarks(marks, 60, 60, 62, 61, (const bool (*)[256])mask);
+    UT_ASSERT(n == 3);
+    UT_ASSERT(marks[60 * 256 + 60] && marks[61 * 256 + 60] && marks[62 * 256 + 61]);
+    UT_ASSERT(!marks[60 * 256 + 61] && !marks[90 * 256 + 90]);
+    return 0;
+}
+
+int run_mapedit_view3d_pending(void) {
+    static uint8_t terrain[256][256];
+    static uint8_t heights[256][256];
+    static MeView3dPending out[64];
+    int n;
+
+    /* A clipboard three wide and two high with a transparent cell, pasted
+     * at (30, 40) with no heights: five squares, the water at sea level and
+     * the land at its own height. */
+    memset(terrain, ME_TRANSPARENT, sizeof(terrain));
+    terrain[0][0] = ROAD;
+    terrain[1][0] = RIVER;
+    terrain[2][0] = GRASS;
+    terrain[0][1] = BUILDING;
+    terrain[2][1] = MINE_GRASS;
+    n = meView3dPendingFromClip(out, 64, 30, 40, 3, 2,
+                                (const uint8_t (*)[256])terrain, NULL);
+    UT_ASSERT(n == 5);
+    UT_ASSERT(out[0].x == 30 && out[0].y == 40 && out[0].terrain == ROAD);
+    UT_ASSERT(!out[0].hasHeight);
+    UT_ASSERT(out[1].x == 30 && out[1].y == 41 && out[1].terrain == BUILDING);
+    UT_ASSERT(out[2].x == 31 && out[2].y == 40 && out[2].terrain == RIVER);
+    UT_ASSERT(out[2].hasHeight && out[2].height == 0);
+    UT_ASSERT(out[4].x == 32 && out[4].y == 41 && out[4].terrain == MINE_GRASS);
+    UT_ASSERT(out[0].object == 0);
+
+    /* With heights every square brings its own. */
+    memset(heights, 0, sizeof(heights));
+    heights[0][0] = 12;
+    heights[1][0] = 0;
+    n = meView3dPendingFromClip(out, 64, 30, 40, 3, 2,
+                                (const uint8_t (*)[256])terrain,
+                                (const uint8_t (*)[256])heights);
+    UT_ASSERT(n == 5 && out[0].hasHeight && out[0].height == 12);
+
+    /* Over the mined border only the editable squares, and the list stops at
+     * its size. */
+    n = meView3dPendingFromClip(out, 64, MAP_MINE_EDGE_LEFT - 1, 40, 3, 2,
+                                (const uint8_t (*)[256])terrain, NULL);
+    UT_ASSERT(n == 2);
+    UT_ASSERT(out[0].x == MAP_MINE_EDGE_LEFT + 1);
+    UT_ASSERT(meView3dPendingFromClip(out, 2, 30, 40, 3, 2,
+                                      (const uint8_t (*)[256])terrain, NULL) == 2);
+
+    /* A preview list, as the maze's (no heights) and the generator's. */
+    {
+        int xs[3] = {50, 51, 5};
+        int ys[3] = {60, 60, 5};
+        uint8_t t[3] = {DEEP_SEA, FOREST, GRASS};
+        uint8_t h[3] = {0, 20, 9};
+        n = meView3dPendingFromList(out, 64, xs, ys, t, NULL, 3);
+        UT_ASSERT(n == 2);  /* (5, 5) is in the border */
+        UT_ASSERT(out[0].hasHeight && out[0].height == 0);
+        UT_ASSERT(!out[1].hasHeight && out[1].terrain == FOREST);
+        n = meView3dPendingFromList(out, 64, xs, ys, t, h, 3);
+        UT_ASSERT(n == 2 && out[1].hasHeight && out[1].height == 20);
     }
     return 0;
 }

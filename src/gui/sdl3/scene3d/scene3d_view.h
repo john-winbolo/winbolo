@@ -205,6 +205,38 @@ void scene3dViewSquaresChanged(Scene3dView *v, int x0, int y0, int x1,
 void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
                                    int count);
 
+/* Marks on squares, shown on whatever is drawn there (the ground, the roof
+ * and walls of a building, trees) with a band along the edge of each kind's
+ * squares: selected squares tinted blue and hatched, ground waiting to be
+ * placed tinted amber. marks holds a byte of SCENE3D_VIEW_SQUARE_* bits for
+ * each square, marks[mx * 256 + my]; copied, and NULL clears them. Marks
+ * cost nothing to draw but the copy, which is compared with the last one
+ * and sent to the drawer only when it differs. None unless set. */
+#define SCENE3D_VIEW_SQUARE_SELECTED 0x1u
+#define SCENE3D_VIEW_SQUARE_PENDING  0x2u
+void scene3dViewSetSquareMarks(Scene3dView *v, const uint8_t *marks);
+
+/* Squares drawn in place of the map memory's: tile, flags and, when the
+ * entry says so, height (Scene3dSubstitute in scene3d_overlay.h). The chunks
+ * that read them are built again from a copy of the map with them in and
+ * drawn in place of the map's own, which are kept and come back when the
+ * list is emptied. The map memory, picking and the outlines go on reading
+ * the map as it is. Copied, and compared with the last list given, so a host
+ * may give the same list every frame; count 0 clears them. A changed list
+ * builds its chunks nearest what the camera looks at first, as many as fit
+ * in a few milliseconds a frame, and the rest show the map's own ground
+ * until their turn. */
+struct Scene3dSubstitute;
+void scene3dViewSetSubstitutes(Scene3dView *v,
+                               const struct Scene3dSubstitute *squares,
+                               int count);
+
+/* How many chunks the substitutes needed built at the last render, how many
+ * were built, and how long that took in milliseconds. Any pointer may be
+ * NULL. */
+void scene3dViewSubstituteStats(const Scene3dView *v, int *wanted, int *built,
+                                float *ms);
+
 /* Whether tanks, builders and shells are drawn moving every frame, part of
  * the way each frame to where the lists have them, in place of stepping
  * once a sim tick. On unless set; off draws them exactly where the lists

@@ -4141,10 +4141,12 @@ static bool meTouchTakeEvent(MapEditorState *ed, const SDL_Event *ev, float pxSc
  * click=x,y  wheel=amount  ctrlwheel=amount  shiftwheel=amount
  * key=[ctrl+][shift+]name (an SDL key name)  tool=n (an ME_TOOL_* number)
  * terrain=n (an index into meTerrainEntries)  brush=n (an index into
- * ME_BRUSH_SIZES)  shot=file.bmp  open=file.map
- * save=file.map and quit. Pointer positions are window points. A press
- * follows its pointer move by a frame, as a hand's does, so that the panels
- * have been told where the pointer is before the button goes down. */
+ * ME_BRUSH_SIZES)  hills=n (the generator's Hills setting)  text=words
+ * (the text tool's letters in the built-in font, waiting to be pasted)
+ * shot=file.bmp  open=file.map  save=file.map and quit. Pointer positions
+ * are window points. A press follows its pointer move by a frame, as a
+ * hand's does, so that the panels have been told where the pointer is
+ * before the button goes down. */
 #define ME_SCRIPT_MAX_STEPS 256
 
 static struct {
@@ -4280,6 +4282,35 @@ static void meScriptStep(MapEditorState *ed) {
                 if (idx >= 0 && idx < (int)(sizeof(meTerrainEntries) / sizeof(meTerrainEntries[0]))) {
                     ed->activeTerrainIdx = idx;
                     ed->mineMode = false;
+                }
+            } else if (SDL_strncmp(op, "hills=", 6) == 0) {
+                /* The generator's Hills setting, as its panel's slider. A
+                   config with no seed yet is the defaults, made as the panel
+                   makes them and given a seed so the panel keeps it. */
+                if (ed->genConfig.seed == 0) {
+                    ed->genConfig = mapGenDefaultConfig(MAPGEN_NATURAL);
+                    mapGenNaturalStyleDefaults(MAPGEN_STYLE_INLAND, &ed->genConfig);
+                    if (ed->genConfig.seed == 0) ed->genConfig.seed = 1;
+                }
+                int hills = SDL_atoi(op + 6);
+                if (hills >= 0 && hills <= MAPGEN_HILLS_MAX) ed->genConfig.hills = hills;
+            } else if (SDL_strncmp(op, "text=", 5) == 0 && rest - 5 < sizeof(ed->textConfig.text)) {
+                /* The text tool's Place with the built-in font: the letters
+                   become a paste waiting to be placed. */
+                static BYTE letters[256][256];
+                int tw = 0, th = 0;
+                SDL_memcpy(ed->textConfig.text, op + 5, rest - 5);
+                ed->textConfig.text[rest - 5] = '\0';
+                if (textRasterize(&ed->textConfig, letters, &tw, &th)) {
+                    ed->clipW = tw;
+                    ed->clipH = th;
+                    memcpy(ed->clipTerrain, letters, sizeof(ed->clipTerrain));
+                    ed->clipNumPills = 0;
+                    ed->clipNumBases = 0;
+                    ed->clipNumStarts = 0;
+                    ed->hasClipboard = true;
+                    ed->clipHasHeights = false;
+                    ed->isPasting = true;
                 }
             } else if (SDL_strncmp(op, "brush=", 6) == 0) {
                 int size = SDL_atoi(op + 6);
@@ -4923,8 +4954,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #ifdef MAPEDITOR_VIEW3D
                 /* Over the 3D preview the middle button, or the right with
                    Shift, slides the ground and the right turns the camera.
-                   The left goes to the tool below unless the tool is one
-                   for the flat view only. */
+                   The left goes to the tool below, or places a paste waiting
+                   to be placed, as on the canvas. */
                 if (ed->showView3d) {
                     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
                     if (ev.button.button == SDL_BUTTON_MIDDLE ||
@@ -4937,7 +4968,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                         break;
                     }
                     if (ev.button.button != SDL_BUTTON_LEFT) break;
-                    if (!meToolWorksIn3d(ed->activeTool, ed->isPasting)) {
+                    if (!ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
                         meSetStatus(ed, "%s", ME_VIEW3D_FLAT_ONLY);
                         break;
                     }
@@ -5554,6 +5585,65 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 }
             }
             meView3dSetOutline(&outline[0][0], outlined);
+
+            /* The selection, hatched on the ground, while a box is dragged
+               out too. */
+            static uint8_t selected[256 * 256];
+            if (ed->hasSelection || ed->isSelecting) {
+                meView3dSelectionMarks(selected, ed->selX1, ed->selY1, ed->selX2, ed->selY2,
+                                       (ed->hasSelMask && !ed->isSelecting)
+                                           ? (const bool (*)[256])ed->selMask : NULL);
+                meView3dSetSelection(selected);
+            } else {
+                meView3dSetSelection(NULL);
+            }
+
+            /* What a click or the end of a drag would place, built as
+               ground: a paste under the pointer with its pillboxes and
+               bases, or the maze or the generator's box. */
+            static MeView3dPending pending[256 * 256];
+            int pendingCount = 0;
+            if (ed->isPasting && ed->hasClipboard && meIsInMap(hoverMX, hoverMY)) {
+                pendingCount = meView3dPendingFromClip(
+                    pending, 256 * 256, hoverMX, hoverMY, ed->clipW, ed->clipH,
+                    (const uint8_t (*)[256])ed->clipTerrain,
+                    ed->clipHasHeights ? (const uint8_t (*)[256])ed->clipHeight : NULL);
+                /* meCommitPaste adds them while there is room. */
+                int roomPills = MAX_PILLS - ed->pb->numPills;
+                int roomBases = MAX_BASES - ed->bs->numBases;
+                for (int i = 0; i < ed->clipNumPills + ed->clipNumBases &&
+                                pendingCount < 256 * 256; i++) {
+                    bool pill = i < ed->clipNumPills;
+                    int cx = pill ? ed->clipPills[i].x : ed->clipBases[i - ed->clipNumPills].x;
+                    int cy = pill ? ed->clipPills[i].y : ed->clipBases[i - ed->clipNumPills].y;
+                    int px = hoverMX + cx, py = hoverMY + cy;
+                    if (!meIsEditable(px, py) || cx >= ME_CLIP_MAX || cy >= ME_CLIP_MAX) continue;
+                    if (pill ? roomPills-- <= 0 : roomBases-- <= 0) continue;
+                    MeView3dPending *p = &pending[pendingCount++];
+                    memset(p, 0, sizeof *p);
+                    p->x = (uint8_t)px;
+                    p->y = (uint8_t)py;
+                    BYTE t = ed->clipTerrain[cx][cy];
+                    p->terrain = t != ME_TRANSPARENT ? t : ed->mp->mapItem[px][py];
+                    if (t != ME_TRANSPARENT && ed->clipHasHeights) {
+                        p->hasHeight = 1;
+                        p->height = ed->clipHeight[cx][cy];
+                    } else if (t != ME_TRANSPARENT && meView3dFlatWater(t)) {
+                        p->hasHeight = 1;
+                    }
+                    p->object = pill ? ME_VIEW3D_PENDING_PILL : ME_VIEW3D_PENDING_BASE;
+                    p->armour = pill ? ed->clipPills[i].armour : 0;
+                }
+            } else if (ed->mazePreviewCount > 0) {
+                pendingCount = meView3dPendingFromList(
+                    pending, 256 * 256, ed->mazePreviewX, ed->mazePreviewY,
+                    ed->mazePreviewTerrain, NULL, ed->mazePreviewCount);
+            } else if (ed->genPreviewCount > 0) {
+                pendingCount = meView3dPendingFromList(
+                    pending, 256 * 256, ed->genPreviewX, ed->genPreviewY,
+                    ed->genPreviewTerrain, ed->genPreviewHeight, ed->genPreviewCount);
+            }
+            meView3dSetPending(pending, pendingCount);
             meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH);
         }
         mapEditorImguiSetView3d(ed->showView3d,
@@ -6337,7 +6427,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #ifdef MAPEDITOR_VIEW3D
         /* In the 3D preview a tool for the flat view says so while it is
            the current one. */
-        if (ed->showView3d && !meToolWorksIn3d(ed->activeTool, ed->isPasting)) {
+        if (ed->showView3d && !ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
             mapEditorImguiCanvasNote(ME_VIEW3D_FLAT_ONLY);
             if (startInfoPtr != ed->statusMessage) startInfoPtr = ME_VIEW3D_FLAT_ONLY;
         }

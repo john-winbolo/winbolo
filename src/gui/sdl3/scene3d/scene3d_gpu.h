@@ -141,6 +141,9 @@ typedef struct Scene3dGpuFrame {
                                            the map's squares, on the ground */
 #define SCENE3D_FRAME_NO_CONTACT 0x80u /* no darkening of the creases where
                                           things meet the ground */
+#define SCENE3D_FRAME_MARKS      0x200u /* SCENE3D_DRAW_LIT draws show the
+                                           squares marked in the lit map's
+                                           blue (scene3dGpuSetLitMap) */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */
@@ -260,7 +263,9 @@ void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
  * holding squares (0, y) onwards, as scene3dRevealTexels writes it: R the
  * share of the ground round the square that is lit, G the square's own. A
  * pixel reads the map smoothed between the middles of squares: painted ground
- * reads R, eased, and ground drawn from a tile sheet (squares) reads G. As the
+ * reads R, eased, and ground drawn from a tile sheet (squares) reads G. B is
+ * 255 less the marks a host has put on the square (SCENE3D_VIEW_SQUARE_* in
+ * scene3d_view.h), shown in a frame with SCENE3D_FRAME_MARKS. As the
  * ground builder does, a vertex colour is darkened and loses some of its
  * colour, and a texture's colours are only darkened. Copied to the GPU at
  * once, so it may be called while a frame is being drawn and that frame reads

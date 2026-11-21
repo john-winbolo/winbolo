@@ -55,28 +55,33 @@ static inline int meBrushFootprint(int cx, int cy, int size, int shape,
     return count;
 }
 
-/* Whether a left click in the 3D preview is handed to this tool: the brushes
- * (the pencil and the four height brushes), the flood fill, the line, the
- * rectangles and the ovals, which are dragged out over the ground, and the
- * three placement tools. The selections, the maze, the generator and a paste
- * waiting to be placed work in the flat view only. */
-static inline bool meToolWorksIn3d(int tool, bool pasting) {
-    if (pasting) return false;
+/* Whether a left click in the 3D preview is handed to this tool: every tool
+ * the editor has. The brushes, the flood fill and the placement tools work
+ * on the square picked in the picture; the line, the rectangles, the ovals,
+ * the selection box, the maze and the generator are dragged out over the
+ * ground; the wand picks the square it starts from; and a paste waiting to
+ * be placed follows the picked square and is placed by the click. A tool
+ * left out here would show the note that it works in the flat view only. */
+static inline bool meToolWorksIn3d(int tool) {
     switch (tool) {
     case ME_TOOL_PENCIL:
-    case ME_TOOL_FILL:
     case ME_TOOL_LINE:
     case ME_TOOL_RECT:
     case ME_TOOL_RECT_FILL:
     case ME_TOOL_OVAL:
     case ME_TOOL_OVAL_FILL:
+    case ME_TOOL_SELECT:
+    case ME_TOOL_FILL:
+    case ME_TOOL_PLACE_BASE:
+    case ME_TOOL_PLACE_PILL:
+    case ME_TOOL_PLACE_START:
+    case ME_TOOL_MAZE:
+    case ME_TOOL_GENERATE:
+    case ME_TOOL_WAND:
     case ME_TOOL_RAISE:
     case ME_TOOL_LOWER:
     case ME_TOOL_SMOOTH:
     case ME_TOOL_FLATTEN:
-    case ME_TOOL_PLACE_BASE:
-    case ME_TOOL_PLACE_PILL:
-    case ME_TOOL_PLACE_START:
         return true;
     default:
         return false;

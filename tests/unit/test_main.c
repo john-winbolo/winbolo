@@ -1628,6 +1628,8 @@ static const UnitTestEntry s_tests[] = {
     { "mapedit_height_regenerate", run_mapedit_height_regenerate },
     { "mapedit_brush_footprint", run_mapedit_brush_footprint },
     { "mapedit_brush_3d_tools", run_mapedit_brush_3d_tools },
+    { "mapedit_view3d_selection", run_mapedit_view3d_selection },
+    { "mapedit_view3d_pending", run_mapedit_view3d_pending },
     { "teleport_erases_tank_rewind_record",      run_teleport_erases_tank_rewind_record      },
     { "teleport_shell_hits_new_place",           run_teleport_shell_hits_new_place           },
     { "teleport_rewind_refills",                 run_teleport_rewind_refills                 },
@@ -2969,6 +2971,9 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_reveal_waits",                  run_scene3d_reveal_waits                    },
     { "scene3d_reveal_texels",                 run_scene3d_reveal_texels                   },
     { "scene3d_ground_lit_by_drawer",          run_scene3d_ground_lit_by_drawer            },
+    { "scene3d_overlay_chunks",                run_scene3d_overlay_chunks                  },
+    { "scene3d_overlay_apply",                 run_scene3d_overlay_apply                   },
+    { "scene3d_overlay_marks",                 run_scene3d_overlay_marks                   },
     { "status_base_pick",                      run_status_base_pick                        },
 #ifdef WB_NETDEBUG
     { "netdebug_commanded_vs_executed",          run_netdebug_commanded_vs_executed          },

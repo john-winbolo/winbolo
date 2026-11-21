@@ -3424,6 +3424,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_camera.c
     src/gui/sdl3/scene3d/scene3d_inset.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
+    src/gui/sdl3/scene3d/scene3d_overlay.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5121,8 +5122,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapeditor_height.c
     src/mapeditor/mapeditor_undo.c
     src/mapeditor/mapeditor_symmetry.c
-    # The brush stamp and the tools the 3D preview takes clicks for,
-    # header-only.
+    # The brush stamp, the tools the 3D preview takes clicks for and what it
+    # marks on the ground, header-only.
     tests/unit/test_mapeditor_brush.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
@@ -5531,6 +5532,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
+    tests/unit/test_scene3d_overlay.c
 )
 
 if(WB_NETDEBUG)
@@ -6856,6 +6858,8 @@ set(_unit_test_names
     mapedit_height_regenerate
     mapedit_brush_footprint
     mapedit_brush_3d_tools
+    mapedit_view3d_selection
+    mapedit_view3d_pending
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
@@ -8338,6 +8342,9 @@ set(_unit_test_names
     scene3d_reveal_spread
     scene3d_reveal_waits
     scene3d_reveal_texels
+    scene3d_overlay_chunks
+    scene3d_overlay_apply
+    scene3d_overlay_marks
     scene3d_ground_lit_by_drawer
     status_base_pick
 )

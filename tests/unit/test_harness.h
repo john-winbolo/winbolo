@@ -3195,10 +3195,12 @@ int run_mapedit_height_mirror(void);
 int run_mapedit_height_rotate(void);
 int run_mapedit_height_brushes(void);
 int run_mapedit_height_regenerate(void);
-/* The map editor's brush stamp and the tools its 3D preview takes clicks
- * for (test_mapeditor_brush.c). */
+/* The map editor's brush stamp, the tools its 3D preview takes clicks for,
+ * and the selection and waiting squares it marks (test_mapeditor_brush.c). */
 int run_mapedit_brush_footprint(void);
 int run_mapedit_brush_3d_tools(void);
+int run_mapedit_view3d_selection(void);
+int run_mapedit_view3d_pending(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
@@ -5189,6 +5191,11 @@ int run_scene3d_reveal_spread(void);
 int run_scene3d_reveal_waits(void);
 int run_scene3d_reveal_texels(void);
 int run_scene3d_ground_lit_by_drawer(void);
+/* The squares a host lays over the 3D view's map: substitutes and marks
+ * (test_scene3d_overlay.c). */
+int run_scene3d_overlay_chunks(void);
+int run_scene3d_overlay_apply(void);
+int run_scene3d_overlay_marks(void);
 /* The base whose stock the status panel and the 3D view's stock bars show
  * (test_status_base.c). */
 int run_status_base_pick(void);
