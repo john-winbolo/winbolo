@@ -191,6 +191,9 @@ struct Scene3dView {
   uint8_t playerRgba[MAX_TANKS][4];
   bool    havePlayerRgba;
   bool    labelSelf;
+  /* Pillboxes' and bases' numbers are left out (scene3dViewSetNumberLabels). */
+  bool    hidePillNumbers;
+  bool    hideBaseNumbers;
   int     markPlayer;  /* SCENE3D_VIEW_MARK_* or a player number */
   /* The ground wears the classic tiles in place of the painted style. */
   bool    groundTiles;
@@ -1220,6 +1223,9 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
     if (kind != (l->isBase ? SCENE3D_GROUND_BASE : SCENE3D_GROUND_PILL)) {
       continue;
     }
+    if (l->isBase ? v->hideBaseNumbers : v->hidePillNumbers) {
+      continue;
+    }
     float world[3];
     world[0] = (float)l->mapX + 0.5f;
     world[2] = (float)l->mapY + 0.5f;
@@ -1839,6 +1845,13 @@ void scene3dViewForgetEffects(Scene3dView *v) {
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->labelSelf = on;
+  }
+}
+
+void scene3dViewSetNumberLabels(Scene3dView *v, bool pills, bool bases) {
+  if (v != NULL) {
+    v->hidePillNumbers = !pills;
+    v->hideBaseNumbers = !bases;
   }
 }
 

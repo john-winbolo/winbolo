@@ -194,6 +194,10 @@ void scene3dViewSetSmoothMotion(Scene3dView *v, bool on);
  * unless set. */
 void scene3dViewSetLabelSelf(Scene3dView *v, bool on);
 
+/* Whether pillboxes and bases have their numbers over them. Both on until
+ * set. */
+void scene3dViewSetNumberLabels(Scene3dView *v, bool pills, bool bases);
+
 /* How big the host draws a label's text, in the picture's pixels: about how
  * wide one character is and how tall a line. The layout sizes each label by
  * these. 7 by 13 unless set. */

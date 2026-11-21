@@ -2150,6 +2150,11 @@ static SDL_Texture *scene3dFrame(int w, int h) {
      label follows too (winbolo.c). */
   extern bool labelSelf;
   scene3dViewSetLabelSelf(gScene3dView, labelSelf);
+  /* The Pillbox Labels and Base Labels settings, which put the same numbers
+     in the status panel. */
+  extern bool showPillLabels;
+  extern bool showBaseLabels;
+  scene3dViewSetNumberLabels(gScene3dView, showPillLabels, showBaseLabels);
   scene3dViewSetGroundTiles(gScene3dView, gameFrontView3dTiles);
   scene3dViewSetQuality(gScene3dView, gameFrontView3dQuality);
   scene3dViewSetBaseBeams(gScene3dView, gameFrontView3dHudBaseBeams);
