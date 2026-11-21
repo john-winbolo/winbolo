@@ -445,6 +445,7 @@ bool  gameFrontView3dHudBuilder = TRUE;
 bool  gameFrontView3dHudBaseStock = TRUE;
 bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
+bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dHintShown = FALSE;
 
 /* Dialog states */
@@ -5482,6 +5483,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dHudBaseBeams = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Grid", "Yes", buff, FILENAME_MAX);
   gameFrontView3dGrid = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Camera Shake", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Hint Shown", "No", buff, FILENAME_MAX);
   gameFrontView3dHintShown = YESNO_TO_TRUEFALSE(buff[0]);
 
@@ -6097,6 +6100,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dHudBaseBeams));
   prefsSetString("WINDOW", "3D View Grid",
                  TRUEFALSE_TO_STR(gameFrontView3dGrid));
+  prefsSetString("WINDOW", "3D View Camera Shake",
+                 TRUEFALSE_TO_STR(gameFrontView3dShake));
   prefsSetString("WINDOW", "3D View Hint Shown",
                  TRUEFALSE_TO_STR(gameFrontView3dHintShown));
 

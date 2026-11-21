@@ -1165,6 +1165,11 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
             }
             view3dHelpTooltip("A faint line along the edges of the map's "
                              "squares, to judge distance by.");
+            bool shake = (bool)gameFrontView3dShake;
+            if (ImGui::Checkbox("Camera shakes at explosions", &shake)) {
+                gameFrontView3dShake = shake;
+                gameFrontSaveCurrentPrefs();
+            }
         }
     }
 #endif
