@@ -1200,6 +1200,7 @@ extern bool  gameFrontView3dHudArmour;
 extern bool  gameFrontView3dHudArrows;
 extern bool  gameFrontView3dHudBuilder;
 extern bool  gameFrontView3dHudBaseStock;
+extern bool  gameFrontView3dHudPillArmour;
 extern bool  gameFrontView3dHudBaseBeams;
 /* The 3D view's faint lines along the edges of the map's squares, and its
    camera shaking at an explosion near the tank. */

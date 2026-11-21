@@ -281,6 +281,10 @@ struct Scene3dView {
      ground there he stood. */
   float            builderLift[MAX_TANKS][3];
   int              builderCount;
+  /* The pillboxes in sight near the focus at the last render, for marks
+   * the host draws over them (scene3dViewPills). */
+  Scene3dViewPill  pills[MAX_PILLS];
+  int              pillCount;
 
   float statMs;
   int   statChunks;
@@ -1297,15 +1301,28 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
     if (kind != (l->isBase ? SCENE3D_GROUND_BASE : SCENE3D_GROUND_PILL)) {
       continue;
     }
-    if (l->isBase ? v->hideBaseNumbers : v->hidePillNumbers) {
-      continue;
-    }
     float world[3];
     world[0] = (float)l->mapX + 0.5f;
     world[2] = (float)l->mapY + 0.5f;
     float dx = world[0] - v->camera.focus[0];
     float dz = world[2] - v->camera.focus[2];
     if (dx * dx + dz * dz > VIEW_NUMBER_RANGE * VIEW_NUMBER_RANGE) {
+      continue;
+    }
+    /* A pillbox in sight is listed with the armour its tile shows, which is
+     * what the classic view draws it with. */
+    if (!l->isBase && v->pillCount < MAX_PILLS) {
+      int armour = 0;
+      bool friendly = false;
+      if (scene3dGroundPillOfTile(om->tile[l->mapX][l->mapY], &armour, &friendly)) {
+        Scene3dViewPill *pill = &v->pills[v->pillCount++];
+        pill->mapX = world[0];
+        pill->mapY = world[2];
+        pill->armour = (uint8_t)armour;
+        pill->friendly = friendly;
+      }
+    }
+    if (l->isBase ? v->hideBaseNumbers : v->hidePillNumbers) {
       continue;
     }
     world[1] = scene3dGroundHeightAtIn(v->seen, heights, world[0], world[2]) +
@@ -1568,6 +1585,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->labelOwnerCount = 0;
   v->tankCount = 0;
   v->builderCount = 0;
+  v->pillCount = 0;
   v->statChunks = 0;
   v->statModels = 0;
 
@@ -2332,6 +2350,14 @@ bool scene3dViewPickSquare(const Scene3dView *v, float px, float py,
   return scene3dCameraPickSurface(&v->camera, px, py, v->lastHeights,
                                   scene3dGroundTopsIn(v->seen), NULL, mapX,
                                   mapY);
+}
+
+int scene3dViewPillCount(const Scene3dView *v) {
+  return v != NULL ? v->pillCount : 0;
+}
+
+const Scene3dViewPill *scene3dViewPills(const Scene3dView *v) {
+  return v != NULL ? v->pills : NULL;
 }
 
 int scene3dViewTankCount(const Scene3dView *v) {

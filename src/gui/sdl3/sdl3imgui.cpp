@@ -2404,6 +2404,8 @@ static void view3dBar(ImDrawList *dl, float x, float y, float w, float h,
 #define VIEW3D_BAR_W      46.0f
 #define VIEW3D_BAR_H      6.0f
 #define VIEW3D_TANK_BAR_W 60.0f
+#define VIEW3D_PILL_BAR_W 34.0f
+#define VIEW3D_PILL_BAR_H 5.0f
 
 /* The base stock marks: a bar each for shells, mines and armour, shells at
  * the top as in the status panel, each with the icon the status panel draws
@@ -2543,6 +2545,24 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
                             text);
             items[best].d2 = -1.0f;
             drawn++;
+        }
+    }
+
+    if (gameFrontView3dHudPillArmour) {
+        /* A bar over each pillbox in sight for the armour it has left, a
+           little shorter than a tank's and just under where its number
+           goes. One under a panel is left out, as its number is. */
+        int pillCount = scene3dViewPillCount(view);
+        const Scene3dViewPill *pills = scene3dViewPills(view);
+        for (int i = 0; i < pillCount; i++) {
+            float px = 0.0f, py = 0.0f;
+            if (!scene3dViewNumberPoint(view, pills[i].mapX, pills[i].mapY, &px, &py)) continue;
+            if (px < 0.0f || py < 0.0f || px > rw || py > rh) continue;
+            if (view3dUnderPanel(px, py, 0, VIEW3D_PANELS - 1)) continue;
+            view3dBar(dl, SDL_floorf(rx + px - VIEW3D_PILL_BAR_W * 0.5f),
+                      SDL_floorf(ry + py + 10.0f), VIEW3D_PILL_BAR_W,
+                      VIEW3D_PILL_BAR_H,
+                      (float)pills[i].armour / (float)SCENE3D_VIEW_PILL_ARMOUR_FULL);
         }
     }
 

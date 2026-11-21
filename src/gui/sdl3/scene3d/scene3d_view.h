@@ -285,6 +285,19 @@ int                     scene3dViewLabelCount(const Scene3dView *v);
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v);
 
 /* Every tank the last render drew. */
+/* A pillbox in sight within the range its number is drawn at, at the last
+ * render: the middle of its square and the armour its tile shows, 0 (dead)
+ * to SCENE3D_VIEW_PILL_ARMOUR_FULL. scene3dViewNumberPoint gives where a
+ * mark over it goes. */
+#define SCENE3D_VIEW_PILL_ARMOUR_FULL 15
+typedef struct Scene3dViewPill {
+  float   mapX, mapY;
+  uint8_t armour;
+  bool    friendly;
+} Scene3dViewPill;
+int                    scene3dViewPillCount(const Scene3dView *v);
+const Scene3dViewPill *scene3dViewPills(const Scene3dView *v);
+
 int                    scene3dViewTankCount(const Scene3dView *v);
 const Scene3dViewTank *scene3dViewTanks(const Scene3dView *v);
 

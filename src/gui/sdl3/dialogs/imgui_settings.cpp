@@ -1148,6 +1148,14 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "over the base whose stock the status panel "
                              "shows: the nearest neutral or allied base in "
                              "reach.");
+            bool pillArmour = (bool)gameFrontView3dHudPillArmour;
+            if (ImGui::Checkbox("Armour bars over pillboxes", &pillArmour)) {
+                gameFrontView3dHudPillArmour = pillArmour;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("A bar over each pillbox in sight for the "
+                             "armour it has left, which the classic view "
+                             "shows in how the pillbox is drawn.");
             bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
             if (ImGui::Checkbox("Light beams over bases", &baseBeams)) {
                 gameFrontView3dHudBaseBeams = baseBeams;

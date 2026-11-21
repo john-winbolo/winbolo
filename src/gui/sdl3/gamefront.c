@@ -443,6 +443,7 @@ bool  gameFrontView3dHudArmour = TRUE;
 bool  gameFrontView3dHudArrows = TRUE;
 bool  gameFrontView3dHudBuilder = TRUE;
 bool  gameFrontView3dHudBaseStock = TRUE;
+bool  gameFrontView3dHudPillArmour = TRUE;
 bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
@@ -5498,6 +5499,8 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dHudBuilder = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Base Stock", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudBaseStock = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Pillbox Armour", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dHudPillArmour = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Base Beams", "Yes", buff, FILENAME_MAX);
   gameFrontView3dHudBaseBeams = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Grid", "Yes", buff, FILENAME_MAX);
@@ -6124,6 +6127,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dHudBuilder));
   prefsSetString("WINDOW", "3D View Base Stock",
                  TRUEFALSE_TO_STR(gameFrontView3dHudBaseStock));
+  prefsSetString("WINDOW", "3D View Pillbox Armour",
+                 TRUEFALSE_TO_STR(gameFrontView3dHudPillArmour));
   prefsSetString("WINDOW", "3D View Base Beams",
                  TRUEFALSE_TO_STR(gameFrontView3dHudBaseBeams));
   prefsSetString("WINDOW", "3D View Grid",
