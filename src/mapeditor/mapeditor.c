@@ -90,7 +90,7 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_VIEW3D_FLAT_ONLY "This tool works in the flat view: press F3 to go back to it"
 /* The most squares the 3D preview outlines under the pointer: the largest
    brush's. */
-#define ME_VIEW3D_OUTLINE_MAX 81
+#define ME_VIEW3D_OUTLINE_MAX 1024
 #define ME_HEIGHT_REPEAT_MS       100
 
 /* Sub-1x zoom support: stepped zoom table from 0.5x to 16x */
@@ -5520,9 +5520,29 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             /* The squares the left button would change: every square of
                the brush for the brushes, the one square for anything
                else. */
-            uint8_t outline[ME_VIEW3D_OUTLINE_MAX][2];
+            static uint8_t outline[ME_VIEW3D_OUTLINE_MAX][2];
             int outlined = 0;
-            if (meIsInMap(hoverMX, hoverMY) && !mapEditorImguiWantMouse() &&
+            if (ed->isDrawing && ed->previewCount > 0) {
+                /* A line, rectangle or oval being dragged out: the squares
+                   it will change, or for a filled shape the ones round its
+                   edge, which is as much as needs marking and keeps a large
+                   shape inside the list. */
+                static uint8_t inShape[256][256];
+                memset(inShape, 0, sizeof inShape);
+                for (int i = 0; i < ed->previewCount; i++) {
+                    inShape[ed->previewX[i] & 255][ed->previewY[i] & 255] = 1;
+                }
+                for (int i = 0; i < ed->previewCount && outlined < ME_VIEW3D_OUTLINE_MAX; i++) {
+                    int px = ed->previewX[i] & 255, py = ed->previewY[i] & 255;
+                    bool edge = px == 0 || py == 0 || px == 255 || py == 255 ||
+                                !inShape[px - 1][py] || !inShape[px + 1][py] ||
+                                !inShape[px][py - 1] || !inShape[px][py + 1];
+                    if (!edge) continue;
+                    outline[outlined][0] = (uint8_t)px;
+                    outline[outlined][1] = (uint8_t)py;
+                    outlined++;
+                }
+            } else if (meIsInMap(hoverMX, hoverMY) && !mapEditorImguiWantMouse() &&
                 ed->view3dSlideButton == 0 && !ed->view3dTurn) {
                 if (meIsBrushTool(ed->activeTool)) {
                     outlined = meBrushFootprint(hoverMX, hoverMY, ME_BRUSH_SIZES[ed->brushSize],

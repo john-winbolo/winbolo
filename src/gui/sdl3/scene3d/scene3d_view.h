@@ -201,7 +201,7 @@ void scene3dViewSquaresChanged(Scene3dView *v, int x0, int y0, int x1,
  * it will touch. squares holds count pairs of bytes, map x and then y. Copies them, at
  * most SCENE3D_VIEW_OUTLINED_MAX; none unless set, and a count of 0 clears
  * them. Apart from the hover square, which is drawn as before. */
-#define SCENE3D_VIEW_OUTLINED_MAX 256
+#define SCENE3D_VIEW_OUTLINED_MAX 1024
 void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
                                    int count);
 

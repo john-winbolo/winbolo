@@ -56,15 +56,20 @@ static inline int meBrushFootprint(int cx, int cy, int size, int shape,
 }
 
 /* Whether a left click in the 3D preview is handed to this tool: the brushes
- * (the pencil and the four height brushes), the flood fill, which fills from
- * the one square clicked, and the three placement tools. The tools drawn by
- * dragging a box or a line, the selections and a paste waiting to be placed
- * work in the flat view only. */
+ * (the pencil and the four height brushes), the flood fill, the line, the
+ * rectangles and the ovals, which are dragged out over the ground, and the
+ * three placement tools. The selections, the maze, the generator and a paste
+ * waiting to be placed work in the flat view only. */
 static inline bool meToolWorksIn3d(int tool, bool pasting) {
     if (pasting) return false;
     switch (tool) {
     case ME_TOOL_PENCIL:
     case ME_TOOL_FILL:
+    case ME_TOOL_LINE:
+    case ME_TOOL_RECT:
+    case ME_TOOL_RECT_FILL:
+    case ME_TOOL_OVAL:
+    case ME_TOOL_OVAL_FILL:
     case ME_TOOL_RAISE:
     case ME_TOOL_LOWER:
     case ME_TOOL_SMOOTH:
