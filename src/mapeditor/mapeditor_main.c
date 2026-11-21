@@ -152,11 +152,16 @@ int main(int argc, char *argv[]) {
 
     mapEditorSetWindowIcon(window);
 
-    /* Create renderer with vsync: SDL's GPU 2D renderer when
-     * WINBOLO_GPU_RENDERER=1 asks for it, which is what the 3D preview
-     * draws through, and SDL's own choice otherwise or when that fails. */
+    /* Create renderer with vsync: SDL's GPU 2D renderer, which is what the
+     * 3D preview draws through, in a build that has the preview or when
+     * WINBOLO_GPU_RENDERER=1 asks for it, and SDL's own choice when
+     * WINBOLO_GPU_RENDERER=0 refuses it or when that fails. */
     bool gpuFellBack = false;
-    SDL_Renderer *renderer = gpuRendererCreate(window, gpuRendererEnvWanted(), NULL, &gpuFellBack);
+    bool gpuWanted = gpuRendererEnvWanted();
+#ifdef MAPEDITOR_VIEW3D
+    if (!gpuRendererEnvRefused()) gpuWanted = true;
+#endif
+    SDL_Renderer *renderer = gpuRendererCreate(window, gpuWanted, NULL, &gpuFellBack);
     if (gpuFellBack) {
         WB_LOG_WARN(WB_LOG_CAT_GUI, "GPU renderer not available; the 3D preview is off");
     }

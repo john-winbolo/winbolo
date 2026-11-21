@@ -1982,17 +1982,19 @@ static void tabletNewswireDraw(void) {
                         gTabletNewswireText, gTabletNewswireBack);
 }
 
-/* Creates the window's one renderer. With WINBOLO_GPU_RENDERER=1 in the
-   environment it is SDL's GPU 2D renderer, whose GPU device the 3D view
-   draws with too (see sdl3DrawGetGpuDevice); with that unset, or where no
-   GPU device can be made, it is the renderer SDL picks by default, as it
-   always was. The choice is made once here and never changes. */
+/* Creates the window's one renderer. In a build with the 3D view, and with
+   WINBOLO_GPU_RENDERER=1 in the environment, it is SDL's GPU 2D renderer,
+   whose GPU device the 3D view draws with too (see sdl3DrawGetGpuDevice);
+   with WINBOLO_GPU_RENDERER=0, or where no GPU device can be made, it is the
+   renderer SDL picks by default, as it always was. The choice is made once
+   here and never changes. */
 static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
   bool wanted = gpuRendererEnvWanted();
 #if defined(WINBOLO_SCENE3D)
-  /* The 3D view draws with the GPU renderer's device, so a player who has the
-     3D view turned on gets that renderer without setting the variable. */
-  if (gameFrontView3d) wanted = true;
+  /* The 3D view draws with the GPU renderer's device, so that renderer is
+     made whether or not the 3D view is turned on now: the view can then be
+     switched on and off at any time without a restart. */
+  if (!gpuRendererEnvRefused()) wanted = true;
 #endif
   bool fellBack = false;
   gGpuDevice = NULL;

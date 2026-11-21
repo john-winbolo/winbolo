@@ -42,6 +42,14 @@ static inline bool gpuRendererEnvWanted(void) {
   return choice != NULL && SDL_strcmp(choice, "1") == 0;
 }
 
+/* Whether the environment refuses the GPU 2D renderer:
+ * WINBOLO_GPU_RENDERER=0. A program that has a 3D view asks for the GPU
+ * renderer unless this is set. */
+static inline bool gpuRendererEnvRefused(void) {
+  const char *choice = SDL_getenv("WINBOLO_GPU_RENDERER");
+  return choice != NULL && SDL_strcmp(choice, "0") == 0;
+}
+
 /* Creates the renderer for window. With wanted set, the GPU 2D renderer is
  * tried first; *device then holds its GPU device. When it is not wanted, or
  * none could be made, the default renderer is created and *device is NULL.
