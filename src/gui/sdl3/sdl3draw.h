@@ -171,6 +171,18 @@ bool sdl3DrawGetOverviewInWindowRect(float *outX, float *outY,
    is off or no HUD was laid out. */
 bool sdl3DrawGetOverviewHudLayout(OverviewHudLayout *out);
 
+/* The build strip over the 3D view, which the ImGui side draws in the view's
+   own style in place of the classic frame's slice: the five build items'
+   pictures (trees, road, building, pillbox, mine, as the buildSelect enum),
+   drawn by the 3D view from its own models and premultiplied by their alpha;
+   the strip's opacity, 0 to 1, from its transparency setting and the fade
+   under the pointer; and the item selected, as a buildSelect. False, with
+   nothing set, when the last in-window frame drew the classic slice or no
+   strip at all. The textures last until the next in-window frame. */
+#define SDL3DRAW_BUILD_ITEMS 5
+bool sdl3DrawGetScene3dBuildStrip(SDL_Texture *pictures[SDL3DRAW_BUILD_ITEMS],
+                                  float *alpha, int *selected);
+
 /* How see-through each of the full screen map's three HUD panels is drawn:
    the newswire along the bottom, the build items down the left edge and the
    status column on the right. Each is a percentage — 0 solid, capped short of

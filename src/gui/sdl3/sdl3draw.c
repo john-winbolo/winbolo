@@ -222,6 +222,13 @@ static int           gScene3dHoverY     = -1;
 /* Whether a 3D scene has been drawn from the snapshot since the corner map
    last took it (sdl3DrawScene3dTakeSnapshot). */
 static bool          gScene3dSnapDrawn  = FALSE;
+/* The build strip over the 3D scene: whether this frame's is the 3D view's
+   own, drawn by the ImGui overlay from a picture of each build item, in place
+   of the classic frame's slice; the pictures, which the view owns; and the
+   strip's opacity, its transparency setting less the fade under the pointer. */
+static bool          gScene3dBuildStrip = FALSE;
+static SDL_Texture  *gScene3dBuildPic[SDL3DRAW_BUILD_ITEMS];
+static float         gScene3dBuildAlpha = 1.0f;
 #endif
 static SDL_FRect     gOverviewRect     = { 0.0f, 0.0f, 0.0f, 0.0f };
 
@@ -1194,6 +1201,28 @@ bool sdl3DrawGetOverviewHudLayout(OverviewHudLayout *out) {
   if (!gOverviewInWindow || !gOverviewHudValid || out == NULL) return false;
   *out = gOverviewHud;
   return true;
+}
+
+bool sdl3DrawGetScene3dBuildStrip(SDL_Texture *pictures[SDL3DRAW_BUILD_ITEMS],
+                                  float *alpha, int *selected) {
+#if defined(WINBOLO_SCENE3D)
+  if (!gOverviewInWindow || !gOverviewHudValid || !gScene3dBuildStrip) {
+    return false;
+  }
+  if (pictures) {
+    for (int i = 0; i < SDL3DRAW_BUILD_ITEMS; i++) {
+      pictures[i] = gScene3dBuildPic[i];
+    }
+  }
+  if (alpha) *alpha = gScene3dBuildAlpha;
+  if (selected) *selected = (int)gCurrentBuildSelect;
+  return true;
+#else
+  (void)pictures;
+  (void)alpha;
+  (void)selected;
+  return false;
+#endif
 }
 
 /* Clamped on the way in rather than trusted, so a hand-edited WinBolo.json
@@ -2224,6 +2253,41 @@ static void scene3dDestroyView(void) {
   scene3dViewDestroy(gScene3dView);
   gScene3dView = NULL;
   gScene3dHaveTiles = FALSE;
+  /* The build strip's pictures were the view's. */
+  gScene3dBuildStrip = FALSE;
+  SDL_zeroa(gScene3dBuildPic);
+}
+
+/* How much of the smaller side of a build item's rect its picture takes. */
+#define SCENE3D_BUILD_PIC_SHARE 0.84f
+
+/* Has the 3D view draw the build strip's five pictures at the size the
+   layout gives the items, each a square of map memory: a tree square and a
+   building square with nothing of their kind beside them (the tiles the
+   classic view's calculators give such a square), a square out of a straight
+   road running east to west, the player's own pillbox at full armour, and a
+   mine the player can see on grass. The view keeps each and draws it again
+   only when the size or the view's looks have changed. False when any of them
+   could not be drawn, and the strip is then the classic frame's. */
+static bool scene3dPrepareBuildStrip(const OverviewHudLayout *hud) {
+  static const BYTE tiles[SDL3DRAW_BUILD_ITEMS] = {
+    FOREST_SINGLE, ROAD_HORZ, BUILD_SINGLE, PILL_GOOD_15, GRASS
+  };
+  float iw = 0.0f, ih = 0.0f;
+  if (gScene3dView == NULL ||
+      !overviewHudBuildItemRect(hud, 0, NULL, NULL, &iw, &ih)) {
+    return false;
+  }
+  int size = (int)SDL_floorf((iw < ih ? iw : ih) * SCENE3D_BUILD_PIC_SHARE);
+  if (size < 8) return false;
+  for (int i = 0; i < SDL3DRAW_BUILD_ITEMS; i++) {
+    BYTE flags  = (i == (int)BsMine) ? OVERVIEW_F_MINE : 0;
+    BYTE beside = (i == (int)BsRoad) ? ROAD_HORZ : GRASS;
+    gScene3dBuildPic[i] = scene3dViewSquarePicture(gScene3dView, i, tiles[i],
+                                                   flags, beside, size);
+    if (gScene3dBuildPic[i] == NULL) return false;
+  }
+  return true;
 }
 #endif
 
@@ -3166,6 +3230,9 @@ static void sdl3DrawOverviewInWindowFrame(ClientSim *cs, bool showPillLabels,
      dropped the same way; the one being prepared replaces it. */
   gOverviewHudValid    = FALSE;
   gOverviewPrepPending = FALSE;
+#if defined(WINBOLO_SCENE3D)
+  gScene3dBuildStrip   = FALSE;
+#endif
 
   int ww = 0, wh = 0;
   {
@@ -3340,6 +3407,13 @@ void sdl3DrawFlushOverviewInWindow(void) {
   if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
     scene3dSavePicture(sceneTex, w, h);
   }
+  /* Over the 3D scene the build strip is the view's own, drawn by the ImGui
+     overlay from these pictures, and the classic slice below is left out. */
+  gScene3dBuildStrip = sceneTex != NULL && drawHud &&
+                       scene3dPrepareBuildStrip(&hud);
+  bool build3d = gScene3dBuildStrip;
+#else
+  bool build3d = FALSE;
 #endif
   if (sceneTex == NULL) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
@@ -3433,6 +3507,9 @@ void sdl3DrawFlushOverviewInWindow(void) {
     Uint8 colBackAlpha   = hudBackingAlpha(colTrans);
     Uint8 buildBackAlpha = hudBackingAlpha(buildTrans);
     Uint8 newsBackAlpha  = hudBackingAlpha(newsTrans);
+#if defined(WINBOLO_SCENE3D)
+    gScene3dBuildAlpha = (float)buildAlpha / 255.0f;
+#endif
 
     SDL_FRect colBack = { originX + hud.columnX, originY + hud.columnY,
                           hud.columnW, hud.columnH };
@@ -3477,11 +3554,13 @@ void sdl3DrawFlushOverviewInWindow(void) {
       /* Each of the other two is one piece of artwork. The build strip's
          fills its backing exactly, so nothing is left to fill; the
          newswire's leaves the margin the layout put round it. */
-      pieces[0].x = originX + hud.el[OVERVIEW_HUD_BUILDSELECT].dstX;
-      pieces[0].y = originY + hud.el[OVERVIEW_HUD_BUILDSELECT].dstY;
-      pieces[0].w = hud.el[OVERVIEW_HUD_BUILDSELECT].dstW;
-      pieces[0].h = hud.el[OVERVIEW_HUD_BUILDSELECT].dstH;
-      hudFillPanelBacking(&buildBack, pieces, 1, buildBackAlpha);
+      if (!build3d) {
+        pieces[0].x = originX + hud.el[OVERVIEW_HUD_BUILDSELECT].dstX;
+        pieces[0].y = originY + hud.el[OVERVIEW_HUD_BUILDSELECT].dstY;
+        pieces[0].w = hud.el[OVERVIEW_HUD_BUILDSELECT].dstW;
+        pieces[0].h = hud.el[OVERVIEW_HUD_BUILDSELECT].dstH;
+        hudFillPanelBacking(&buildBack, pieces, 1, buildBackAlpha);
+      }
 
       pieces[0].x = originX + hud.el[OVERVIEW_HUD_NEWSWIRE].dstX;
       pieces[0].y = originY + hud.el[OVERVIEW_HUD_NEWSWIRE].dstY;
@@ -3494,7 +3573,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
        newswire strip sits on the bottom edge, so its bottom line is
        clipped by the window and the rest frames it. */
     sdl3DrawOverviewHudFrame(&colBack, hud.scale, colAlpha);
-    sdl3DrawOverviewHudFrame(&buildBack, hud.scale, buildAlpha);
+    if (!build3d) sdl3DrawOverviewHudFrame(&buildBack, hud.scale, buildAlpha);
     sdl3DrawOverviewHudFrame(&newsBack, hud.scale, newsAlpha);
 
     /* The ridge across the column between the base bars and the tank bars,
@@ -3525,6 +3604,8 @@ void sdl3DrawFlushOverviewInWindow(void) {
       /* The microphone carries no slice of the source frame — it is an icon
          of its own, drawn below. */
       if (i == OVERVIEW_HUD_VOICE) continue;
+      /* Over the 3D scene the build strip is the ImGui overlay's. */
+      if (i == OVERVIEW_HUD_BUILDSELECT && build3d) continue;
       /* A solid panel keeps the straight copy the classic panel blits use.
          A translucent one goes through the blend instead, where the source
          frame's own alpha — 255 everywhere it was drawn — leaves the mod to

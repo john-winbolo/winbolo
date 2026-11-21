@@ -297,6 +297,27 @@ bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
 #define SCENE3D_VIEW_QUALITY_HIGH   2
 void scene3dViewSetQuality(Scene3dView *v, int level);
 
+/* A picture of one square of map memory on its own, for a host that shows
+ * what something looks like in this view: the square's tile and its
+ * OVERVIEW_F_* flags built as the view builds its ground, as it looks with
+ * the tile `beside` on the squares east and west of it and grass everywhere
+ * else, and then only the square itself, seen from above and to the south
+ * west in the view's own light, quality and ground style, size pixels a side.
+ * A road square with road beside it is a straight piece of road. Where
+ * nothing was drawn the picture is clear, and its colours are premultiplied
+ * by their alpha, which the texture's blend mode says.
+ *
+ * The view keeps SCENE3D_VIEW_SQUARE_PICTURES of them, one for each slot, and
+ * draws a slot's again only when its tiles, flags or size differ from the last
+ * call's or the view's quality, ground style or tile sheet has changed since.
+ * The texture belongs to the view and stays valid until the next call for
+ * the same slot, or scene3dViewDestroy. Call it between renders, not during
+ * one. NULL when nothing could be drawn. */
+#define SCENE3D_VIEW_SQUARE_PICTURES 5
+struct SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot,
+                                             uint8_t tile, uint8_t flags,
+                                             uint8_t beside, int size);
+
 /* How long the last render took on the CPU, in milliseconds, and how many
  * chunks and models it drew. Any pointer may be NULL. */
 void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,

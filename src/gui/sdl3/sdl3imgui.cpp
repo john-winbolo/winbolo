@@ -2741,6 +2741,81 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
     }
 }
 
+/* The build strip over the 3D scene, in the view's own style where the
+ * classic view has its slice of the classic frame: each build item on a dark
+ * see-through plate of its own, at the rect the layout gives the item, with a
+ * picture of it the 3D view drew from its own models. The selected item's
+ * plate is lighter and edged in the builder marker's yellow, with a bar of
+ * the same yellow beside it where the classic strip has its dot, and the item
+ * under the pointer is lighter and edged in white. Everything is drawn at the
+ * strip's opacity, which follows its transparency setting and the fade under
+ * the pointer as the classic strip's does. Nothing is drawn when the last
+ * frame drew the classic slice. overStrip is the pointer over the scene and
+ * not over another window. */
+static bool overviewHudRectHit(ImVec2 mouse, float originX, float originY,
+                               float x, float y, float w, float h);
+static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
+                             bool overStrip) {
+    SDL_Texture *pic[SDL3DRAW_BUILD_ITEMS];
+    float alpha = 1.0f;
+    int selected = -1;
+    if (hud == nullptr || !sdl3DrawGetScene3dBuildStrip(pic, &alpha, &selected)) {
+        return;
+    }
+    auto faded = [alpha](int r, int g, int b, int a) {
+        return IM_COL32(r, g, b, (int)((float)a * alpha + 0.5f));
+    };
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 mouse = ImGui::GetMousePos();
+    /* The gap between two plates, and their corners, grow with the strip. */
+    float inset = SDL_floorf(hud->scale + 0.5f);
+    if (inset < 1.0f) inset = 1.0f;
+    float rounding = 4.0f * hud->scale;
+    float edge = hud->scale > 1.0f ? 1.5f * hud->scale : 1.5f;
+    int picAlpha = (int)(255.0f * alpha + 0.5f);
+    for (int i = 0; i < SDL3DRAW_BUILD_ITEMS; i++) {
+        float ix = 0.0f, iy = 0.0f, iw = 0.0f, ih = 0.0f;
+        if (!overviewHudBuildItemRect(hud, i, &ix, &iy, &iw, &ih)) break;
+        ImVec2 lo(rx + ix + inset, ry + iy + inset);
+        ImVec2 hi(rx + ix + iw - inset, ry + iy + ih - inset);
+        bool on = i == selected;
+        bool over = overStrip && overviewHudRectHit(mouse, rx, ry, ix, iy, iw, ih);
+        ImU32 fill = on   ? faded(40, 52, 68, 220)
+                   : over ? faded(28, 36, 48, 200)
+                          : faded(12, 16, 22, 170);
+        dl->AddRectFilled(lo, hi, fill, rounding);
+        if (pic[i] != nullptr) {
+            float pw = 0.0f, ph = 0.0f;
+            SDL_GetTextureSize(pic[i], &pw, &ph);
+            ImVec2 at(SDL_floorf((lo.x + hi.x - pw) * 0.5f),
+                      SDL_floorf((lo.y + hi.y - ph) * 0.5f));
+            /* Premultiplied, so the opacity goes on all four channels. */
+            dl->AddImage((ImTextureID)pic[i], at, ImVec2(at.x + pw, at.y + ph),
+                         ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                         IM_COL32(picAlpha, picAlpha, picAlpha, picAlpha));
+        }
+        ImU32 line = on   ? faded(255, 236, 120, 240)
+                   : over ? faded(235, 240, 245, 220)
+                          : faded(200, 210, 220, 110);
+        dl->AddRect(lo, hi, line, rounding, 0, on || over ? edge : 1.0f);
+        if (on) {
+            /* In the strip's margin left of the item, where the classic
+               strip lights its dot. */
+            float left = rx + hud->buildX + inset;
+            float right = rx + ix - inset;
+            float barW = SDL_floorf(3.0f * hud->scale + 0.5f);
+            if (barW < 2.0f) barW = 2.0f;
+            if (right - left >= barW) {
+                float bx = SDL_floorf((left + right - barW) * 0.5f);
+                float bh = (hi.y - lo.y) * 0.5f;
+                float by = SDL_floorf((lo.y + hi.y - bh) * 0.5f);
+                dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + barW, by + bh),
+                                  faded(255, 236, 120, 240), barW * 0.5f);
+            }
+        }
+    }
+}
+
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
@@ -4296,6 +4371,9 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 insetTop  = ry + (y > 0.0f ? y : 0.0f);
             }
             if (gameFrontView3dSlide >= 0.9f) insetSize = 0.0f;
+            /* First, so it lies under everything else over the scene, as
+               the classic strip drawn before the overlay does. */
+            view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, insetLeft,
                         insetTop, insetSize, clear);
             ImGui::End();

@@ -142,6 +142,19 @@ typedef struct ViewLabelMemo {
   float    freeFor;   /* seconds its own place has been clear */
 } ViewLabelMemo;
 
+/* One picture of a single square (scene3dViewSquarePicture) and what it was
+ * last drawn from. */
+typedef struct ViewSquarePicture {
+  Scene3dGpuTarget *target;
+  SDL_Texture      *tex;
+  int               size;
+  bool              drawn;
+  uint8_t           tile, flags, beside;
+  uint32_t          quality;
+  bool              tiles;
+  unsigned          atlasGen;
+} ViewSquarePicture;
+
 struct Scene3dView {
   SDL_GPUDevice *device;
   SDL_Renderer  *renderer;
@@ -154,6 +167,11 @@ struct Scene3dView {
   Scene3dGpuTexture *atlasTex;
   Scene3dAtlas       atlas;
   bool               haveAtlas;
+  /* Counts the tile sheets given, so a picture drawn from an older one is
+   * known to be out of date. */
+  unsigned           atlasGen;
+
+  ViewSquarePicture squarePics[SCENE3D_VIEW_SQUARE_PICTURES];
 
   Scene3dGroundSeen *seen;
   uint8_t            dirty[SCENE3D_CHUNK_COUNT];
@@ -241,6 +259,8 @@ struct Scene3dView {
   int   statChunks;
   int   statModels;
 };
+
+static void viewDropSquarePictures(Scene3dView *v);
 
 /* ---- markers ---- */
 
@@ -389,6 +409,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     /* The 2D renderer may still hold drawing that reads the target. */
     SDL_FlushRenderer(v->renderer);
     viewDropTarget(v);
+    viewDropSquarePictures(v);
     if (v->seen != NULL) {
       viewDropChunks(v);
     }
@@ -430,6 +451,7 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
     scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
   }
   v->atlasTex = tex;
+  v->atlasGen++;
 
   const float tile = 16.0f * (float)scale;
   memset(&v->atlas, 0, sizeof v->atlas);
@@ -524,6 +546,27 @@ void scene3dViewSetHoverSquare(Scene3dView *v, int mapX, int mapY) {
 
 /* ---- the target ---- */
 
+/* A target's colour image as a texture of the view's 2D renderer. */
+static SDL_Texture *viewWrapTarget(Scene3dView *v, Scene3dGpuTarget *target,
+                                   int width, int height) {
+  SDL_PropertiesID props = SDL_CreateProperties();
+  SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER,
+                         scene3dGpuTargetColourTexture(target));
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                        SDL_PIXELFORMAT_RGBA32);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                        SDL_TEXTUREACCESS_STATIC);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, width);
+  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, height);
+  SDL_Texture *tex = SDL_CreateTextureWithProperties(v->renderer, props);
+  SDL_DestroyProperties(props);
+  if (tex == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d view: wrap target: %s",
+                 SDL_GetError());
+  }
+  return tex;
+}
+
 static bool viewEnsureTarget(Scene3dView *v, int width, int height) {
   if (v->target != NULL && v->targetW == width && v->targetH == height) {
     return true;
@@ -536,20 +579,8 @@ static bool viewEnsureTarget(Scene3dView *v, int width, int height) {
   if (v->target == NULL) {
     return false;
   }
-  SDL_PropertiesID props = SDL_CreateProperties();
-  SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER,
-                         scene3dGpuTargetColourTexture(v->target));
-  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                        SDL_PIXELFORMAT_RGBA32);
-  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
-                        SDL_TEXTUREACCESS_STATIC);
-  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, width);
-  SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, height);
-  v->targetTex = SDL_CreateTextureWithProperties(v->renderer, props);
-  SDL_DestroyProperties(props);
+  v->targetTex = viewWrapTarget(v, v->target, width, height);
   if (v->targetTex == NULL) {
-    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d view: wrap target: %s",
-                 SDL_GetError());
     viewDropTarget(v);
     return false;
   }
@@ -1264,13 +1295,8 @@ static float viewSquareTop(const OverviewMap *om, int mx, int my) {
 
 /* ---- one frame ---- */
 
-static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
-  /* The sky takes its horizon from this. */
-  static const float sky[3] = {0.62f, 0.74f, 0.86f};
-  const Scene3dCamera *cam = &v->camera;
-  memset(frame, 0, sizeof *frame);
-  memcpy(frame->viewProj, cam->viewProj, sizeof frame->viewProj);
-  memcpy(frame->cameraPos, cam->eye, sizeof frame->cameraPos);
+/* The view's light, which its pictures of single squares are drawn in too. */
+static void viewFrameLight(Scene3dGpuFrame *frame) {
   /* The sun is in the south west: light travels east, down and north. */
   frame->lightDir[0] = 0.35f;
   frame->lightDir[1] = -0.8f;
@@ -1278,6 +1304,18 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   for (int i = 0; i < 3; i++) {
     frame->lightColour[i] = 0.60f;
     frame->ambient[i] = 0.50f;
+  }
+}
+
+static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
+  /* The sky takes its horizon from this. */
+  static const float sky[3] = {0.62f, 0.74f, 0.86f};
+  const Scene3dCamera *cam = &v->camera;
+  memset(frame, 0, sizeof *frame);
+  memcpy(frame->viewProj, cam->viewProj, sizeof frame->viewProj);
+  memcpy(frame->cameraPos, cam->eye, sizeof frame->cameraPos);
+  viewFrameLight(frame);
+  for (int i = 0; i < 3; i++) {
     frame->clearColour[i] = sky[i];
     frame->fogColour[i] = sky[i];
   }
@@ -1711,6 +1749,246 @@ SDL_Texture *scene3dViewRenderParts(Scene3dView *v,
   in.bullets = parts->bullets;
   in.heights = parts->heights;
   return scene3dViewRenderInput(v, &in, width, height, dt);
+}
+
+/* ---- pictures of single squares ---- */
+
+/* Where in an otherwise empty map memory the square is built: the middle of
+ * a chunk, so that chunk is the only one with anything in it. */
+#define VIEW_PICTURE_SQUARE 104
+/* The way the eye looks at the square: its angle above the ground, and how
+ * far round from due south towards the west it stands, in radians. From the
+ * south west it sees the sides the sun lights. */
+#define VIEW_PICTURE_PITCH 0.62f
+#define VIEW_PICTURE_TURN  0.55f
+/* The part of the picture's side left clear beyond what is drawn, at each
+ * edge. */
+#define VIEW_PICTURE_MARGIN 0.04f
+/* The clock the picture is drawn at, so a tree's sway is the same each time
+ * the picture is made. */
+#define VIEW_PICTURE_TIME 1.0f
+
+static void viewDropSquarePicture(Scene3dView *v, ViewSquarePicture *p) {
+  if (p->tex != NULL) {
+    SDL_DestroyTexture(p->tex);
+    p->tex = NULL;
+  }
+  if (p->target != NULL) {
+    scene3dGpuTargetDestroy(v->gpu, p->target);
+    p->target = NULL;
+  }
+  p->size = 0;
+  p->drawn = false;
+}
+
+static void viewDropSquarePictures(Scene3dView *v) {
+  for (int i = 0; i < SCENE3D_VIEW_SQUARE_PICTURES; i++) {
+    viewDropSquarePicture(v, &v->squarePics[i]);
+  }
+}
+
+/* Keeps the triangles of a mesh that belong to the square whose north west
+ * corner is (x0, z0): those whose middle is on it, and those standing up off
+ * the ground whose middle is near it, which is a tree's crown reaching past
+ * the square's edge. The rest are the ground round it. Sets the bounds of
+ * what is kept; false when nothing is. */
+static bool viewKeepSquare(Scene3dMesh *m, float x0, float z0, float lo[3],
+                           float hi[3]) {
+  const float edge = 0.001f, reach = 0.3f, standing = 0.02f;
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i + 2 < m->indexCount; i += 3) {
+    const Scene3dVertex *a = &m->verts[m->indices[i]];
+    const Scene3dVertex *b = &m->verts[m->indices[i + 1]];
+    const Scene3dVertex *c = &m->verts[m->indices[i + 2]];
+    float cx = (a->pos[0] + b->pos[0] + c->pos[0]) / 3.0f - x0;
+    float cy = (a->pos[1] + b->pos[1] + c->pos[1]) / 3.0f;
+    float cz = (a->pos[2] + b->pos[2] + c->pos[2]) / 3.0f - z0;
+    float out = cy > standing ? reach : edge;
+    if (cx < -out || cz < -out || cx > 1.0f + out || cz > 1.0f + out) {
+      continue;
+    }
+    for (int k = 0; k < 3; k++) {
+      const Scene3dVertex *vert = &m->verts[m->indices[i + k]];
+      for (int axis = 0; axis < 3; axis++) {
+        float at = vert->pos[axis];
+        if (kept == 0 && k == 0) {
+          lo[axis] = hi[axis] = at;
+        } else {
+          if (at < lo[axis]) lo[axis] = at;
+          if (at > hi[axis]) hi[axis] = at;
+        }
+      }
+      m->indices[kept + (uint32_t)k] = m->indices[i + (uint32_t)k];
+    }
+    kept += 3;
+  }
+  m->indexCount = kept;
+  return kept > 0;
+}
+
+/* Builds the square into v->scratch and draws it into the picture's target,
+ * which is already the right size. */
+static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
+                                  uint8_t tile, uint8_t flags,
+                                  uint8_t beside) {
+  const int sq = VIEW_PICTURE_SQUARE;
+  bool tiles = v->groundTiles && v->haveAtlas;
+  OverviewMap *om = malloc(sizeof *om);
+  Scene3dGroundSeen *seen = malloc(sizeof *seen);
+  if (om == NULL || seen == NULL) {
+    free(om);
+    free(seen);
+    return false;
+  }
+  /* The square among grass but for the two squares beside it, so its own
+   * ground has nothing else's colour run into it at its edges, all of it in
+   * sight so none of it is drawn as remembered. Only the square is kept. A
+   * record of its own keeps the small things on open ground off it, which at
+   * this size are noise. */
+  memset(om, 0, sizeof *om);
+  memset(om->tile, GRASS, sizeof om->tile);
+  memset(om->flags, OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT, sizeof om->flags);
+  om->tile[sq][sq] = tile;
+  om->tile[sq - 1][sq] = beside;
+  om->tile[sq + 1][sq] = beside;
+  om->flags[sq][sq] = (uint8_t)(flags | OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT);
+  om->flags[sq][sq] &= (uint8_t)~OVERVIEW_F_HIDDEN;
+  om->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+  scene3dGroundSeenReset(seen);
+  scene3dGroundSeenSetDetail(seen, false);
+  scene3dMeshClear(&v->scratch);
+  bool ok = scene3dGroundBuildChunkIn(
+      seen, &v->scratch, om, tiles ? &v->atlas : NULL, NULL,
+      sq / SCENE3D_CHUNK_SQUARES, sq / SCENE3D_CHUNK_SQUARES,
+      tiles ? SCENE3D_GROUND_STYLE_TILES : SCENE3D_GROUND_STYLE_PAINTED);
+  free(om);
+  free(seen);
+  float lo[3], hi[3];
+  if (!ok || !viewKeepSquare(&v->scratch, (float)sq, (float)sq, lo, hi)) {
+    return false;
+  }
+
+  /* The eye looks at the middle of what was built from far enough off to be
+   * outside it, and the picture is a square drawn without perspective round
+   * everything built, as it lies in the picture. */
+  float centre[3], radius = 0.0f;
+  for (int c = 0; c < 3; c++) {
+    centre[c] = (lo[c] + hi[c]) * 0.5f;
+    radius += (hi[c] - lo[c]) * (hi[c] - lo[c]);
+  }
+  radius = sqrtf(radius) * 0.5f;
+  float along = radius + 1.0f;
+  float eye[3] = {
+      centre[0] - sinf(VIEW_PICTURE_TURN) * cosf(VIEW_PICTURE_PITCH) * along,
+      centre[1] + sinf(VIEW_PICTURE_PITCH) * along,
+      centre[2] + cosf(VIEW_PICTURE_TURN) * cosf(VIEW_PICTURE_PITCH) * along};
+  static const float up[3] = {0.0f, 1.0f, 0.0f};
+  float view[16];
+  scene3dMatLookAt(view, eye, centre, up);
+  float x0 = 0.0f, x1 = 0.0f, y0 = 0.0f, y1 = 0.0f;
+  for (int k = 0; k < 8; k++) {
+    float at[4];
+    scene3dMatTransform(at, view, (k & 1) ? hi[0] : lo[0],
+                        (k & 2) ? hi[1] : lo[1], (k & 4) ? hi[2] : lo[2], 1.0f);
+    if (k == 0 || at[0] < x0) x0 = at[0];
+    if (k == 0 || at[0] > x1) x1 = at[0];
+    if (k == 0 || at[1] < y0) y0 = at[1];
+    if (k == 0 || at[1] > y1) y1 = at[1];
+  }
+  float half = (x1 - x0 > y1 - y0 ? x1 - x0 : y1 - y0) * 0.5f /
+               (1.0f - 2.0f * VIEW_PICTURE_MARGIN);
+  float mx = (x0 + x1) * 0.5f, my = (y0 + y1) * 0.5f;
+  float nearZ = along - radius - 0.5f, farZ = along + radius + 0.5f;
+  if (nearZ < 0.05f) nearZ = 0.05f;
+  if (half <= 0.0f) {
+    return false;
+  }
+  /* Right-handed, looking down -Z, depth 0..1, as scene3dMatPerspective. */
+  float proj[16];
+  memset(proj, 0, sizeof proj);
+  proj[0] = 1.0f / half;
+  proj[5] = 1.0f / half;
+  proj[10] = 1.0f / (nearZ - farZ);
+  proj[12] = -mx / half;
+  proj[13] = -my / half;
+  proj[14] = nearZ / (nearZ - farZ);
+  proj[15] = 1.0f;
+
+  Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+  if (mesh == NULL) {
+    return false;
+  }
+  Scene3dGpuFrame frame;
+  memset(&frame, 0, sizeof frame);
+  scene3dMatMul(frame.viewProj, proj, view);
+  memcpy(frame.cameraPos, eye, sizeof frame.cameraPos);
+  viewFrameLight(&frame);
+  /* Clear where nothing is drawn: no sky and no haze, and the picture left
+   * as drawn, since the finishing would make every pixel of it solid. */
+  frame.time = VIEW_PICTURE_TIME;
+  frame.shadowStrength = 0.75f;
+  memcpy(frame.shadowCentre, centre, sizeof frame.shadowCentre);
+  frame.shadowRadius = radius + 1.0f;
+  frame.quality = v->quality;
+  frame.flags = SCENE3D_FRAME_NO_SKY | SCENE3D_FRAME_NO_FINISH |
+                SCENE3D_FRAME_NO_TILT_SHIFT | SCENE3D_FRAME_NO_CLOUDS;
+  /* The marks on the ground belong to the scene, not to this square. */
+  scene3dGpuSetMarks(v->gpu, false);
+  ok = scene3dGpuFrameBegin(v->gpu, p->target, &frame);
+  if (ok) {
+    Scene3dGpuDraw draw;
+    memset(&draw, 0, sizeof draw);
+    draw.mesh = mesh;
+    draw.texture = tiles ? v->atlasTex : NULL;
+    scene3dMatIdentity(draw.model);
+    scene3dGpuFrameDraw(v->gpu, &draw);
+    ok = scene3dGpuFrameEnd(v->gpu);
+  }
+  scene3dGpuSetMarks(v->gpu, true);
+  scene3dGpuMeshDestroy(v->gpu, mesh);
+  return ok;
+}
+
+SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
+                                      uint8_t flags, uint8_t beside,
+                                      int size) {
+  if (v == NULL || slot < 0 || slot >= SCENE3D_VIEW_SQUARE_PICTURES ||
+      size < 1) {
+    return NULL;
+  }
+  ViewSquarePicture *p = &v->squarePics[slot];
+  bool tiles = v->groundTiles && v->haveAtlas;
+  if (p->drawn && p->size == size && p->tile == tile && p->flags == flags &&
+      p->beside == beside && p->quality == v->quality && p->tiles == tiles &&
+      (!tiles || p->atlasGen == v->atlasGen)) {
+    return p->tex;
+  }
+  if (p->target == NULL || p->size != size) {
+    /* Anything the 2D renderer has queued against the old picture is handed
+     * to the GPU before the picture goes. */
+    SDL_FlushRenderer(v->renderer);
+    viewDropSquarePicture(v, p);
+    p->target = scene3dGpuTargetCreate(v->gpu, size, size);
+    if (p->target == NULL) {
+      return NULL;
+    }
+    p->tex = viewWrapTarget(v, p->target, size, size);
+    if (p->tex == NULL) {
+      viewDropSquarePicture(v, p);
+      return NULL;
+    }
+    SDL_SetTextureBlendMode(p->tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureScaleMode(p->tex, SDL_SCALEMODE_LINEAR);
+    p->size = size;
+  }
+  p->drawn = viewDrawSquarePicture(v, p, tile, flags, beside);
+  p->tile = tile;
+  p->flags = flags;
+  p->beside = beside;
+  p->quality = v->quality;
+  p->tiles = tiles;
+  p->atlasGen = v->atlasGen;
+  return p->drawn ? p->tex : NULL;
 }
 
 void scene3dViewSetFocusFirst(Scene3dView *v, bool first) {
