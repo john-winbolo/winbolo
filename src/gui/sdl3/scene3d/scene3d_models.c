@@ -473,13 +473,15 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
   if (pose < 0 || pose >= SCENE3D_BUILDER_POSES || parachute) {
     pose = SCENE3D_BUILDER_STAND;
   }
-  setRgb(legCol, 58, 62, 84);
+  /* Army greens: fatigues, sleeves and a helmet a little brighter than the
+     grass he walks on. His chest is his owner's colour. */
+  setRgb(legCol, 62, 96, 44);
   setRgb(bootCol, 40, 36, 34);
   setRgb(skinCol, 226, 190, 150);
-  setRgb(hatCol, 236, 196, 52);
+  setRgb(hatCol, 124, 176, 64);
   setRgb(packCol, 112, 92, 62);
   setRgb(toolCol, 70, 70, 76);
-  darken(armCol, team, 0.25f);
+  setRgb(armCol, 78, 118, 52);
 
   for (i = -1; i <= 1 && ok; i += 2) {
     float x0 = i < 0 ? -0.058f : 0.008f;
@@ -522,7 +524,7 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
   ok = ok && addBox(out, -0.045f, 0.13f, 0.036f, 0.045f, 0.22f, 0.07f, packCol);
   ok = ok && addBox(out, -0.036f, 0.235f, -0.036f, 0.036f, 0.295f, 0.036f,
                     skinCol);
-  /* A hard hat, so the man can be picked out from above. */
+  /* A helmet, so the man can be picked out from above. */
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.285f, 0.30f, 0.068f,
                                    0.066f, 6, 0.0f, hatCol, SCENE3D_CAP_BOTH);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.30f, 0.335f, 0.05f,
