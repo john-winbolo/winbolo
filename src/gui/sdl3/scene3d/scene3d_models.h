@@ -142,10 +142,14 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
 bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
 
 /* Where the top of a base's flagpole is, from the middle of the base on
- * level ground: the foot of the base's beam. */
+ * level ground. */
 #define SCENE3D_BASE_POLE_X   (-0.41f)
 #define SCENE3D_BASE_POLE_Z   (-0.41f)
 #define SCENE3D_BASE_POLE_TOP 0.95f
+
+/* How far above the ground at the middle of a base its beam's foot is: just
+ * inside the top of the pale middle of the pad. */
+#define SCENE3D_BEAM_FOOT 0.03f
 
 /* The beam of light over a base, which shows where the base is over the walls
  * round it. It rises SCENE3D_BEAM_HEIGHT from the origin, and is three

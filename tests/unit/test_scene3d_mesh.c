@@ -401,8 +401,8 @@ int run_scene3d_models(void) {
         UT_ASSERT(last < SCENE3D_PILL_HEIGHT * 0.75f);
     }
 
-    /* A base's flagpole is its highest point, where its beam stands, and
-     * is still lower than a wall. */
+    /* A base's flagpole is its highest point, and is still lower than a
+     * wall. */
     scene3dMeshClear(&m);
     UT_ASSERT(scene3dModelBase(&m, team));
     UT_ASSERT(scene3dMeshBounds(&m, lo, hi));

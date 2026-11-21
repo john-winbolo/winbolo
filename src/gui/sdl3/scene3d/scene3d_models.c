@@ -682,8 +682,7 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
                                    12, 0.0f, padCol, SCENE3D_CAP_END);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f, 0.17f,
                                    0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);
-  /* A flag on the north west post, its pole a little taller than the posts
-     need so that the beam over the base has a foot to rise from. */
+  /* A flag on the north west post. */
   ok = ok && addBox(out, SCENE3D_BASE_POLE_X - 0.01f, 0.28f,
                     SCENE3D_BASE_POLE_Z - 0.01f, SCENE3D_BASE_POLE_X + 0.01f,
                     SCENE3D_BASE_POLE_TOP, SCENE3D_BASE_POLE_Z + 0.01f, poleCol);

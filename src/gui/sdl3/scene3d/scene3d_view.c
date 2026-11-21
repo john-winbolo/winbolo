@@ -1382,8 +1382,8 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
 }
 
 /* A beam of light over each base within SCENE3D_BEAM_RANGE of the focus, in
- * the colour the base's own model is drawn in, rising from the top of its
- * flagpole. The base squares are read from the map memory as the ground's
+ * the colour the base's own model is drawn in, rising from the middle of its
+ * pad. The base squares are read from the map memory as the ground's
  * are, so a beam is drawn where the base is and says nothing of its owner
  * that its model and the status panel do not. Each beam is see-through and
  * is blended with the smoke, furthest first; the solid picture's depth hides
@@ -1432,12 +1432,10 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
           continue;
         }
       }
-      /* The beam's foot is a little inside the top of the pole, so no gap
-       * shows between them on a slope. */
-      float px = (float)x + 0.5f + SCENE3D_BASE_POLE_X;
-      float pz = (float)y + 0.5f + SCENE3D_BASE_POLE_Z;
+      float px = (float)x + 0.5f;
+      float pz = (float)y + 0.5f;
       float py = scene3dGroundHeightAtIn(v->seen, heights, px, pz) +
-                 SCENE3D_BASE_POLE_TOP - 0.02f;
+                 SCENE3D_BEAM_FOOT;
       Scene3dGpuDraw draw;
       memset(&draw, 0, sizeof draw);
       draw.mesh = *mesh;

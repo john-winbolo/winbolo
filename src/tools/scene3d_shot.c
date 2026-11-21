@@ -875,12 +875,12 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
       if (step == 0 || scene->modelCount >= MAP_MODELS_MAX) {
         continue;
       }
-      float px = (float)x + 0.5f + SCENE3D_BASE_POLE_X;
-      float pz = (float)y + 0.5f + SCENE3D_BASE_POLE_Z;
+      float px = (float)x + 0.5f;
+      float pz = (float)y + 0.5f;
       float mat[16];
       scene3dMatModel(mat, px,
                       scene3dGroundHeightAt(gHeights, px, pz) +
-                          SCENE3D_BASE_POLE_TOP - 0.02f,
+                          SCENE3D_BEAM_FOOT,
                       pz, 0.0f, 1.0f);
       Scene3dMesh mesh;
       scene3dMeshInit(&mesh);
