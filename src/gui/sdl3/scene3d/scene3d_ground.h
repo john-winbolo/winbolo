@@ -123,6 +123,11 @@ Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile);
  * any other tile. */
 bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly);
 
+/* For a base tile, the owner's colour its model is drawn in: yellow for a
+ * base nobody holds, green for the player's own or an ally's, red for an
+ * enemy's, as the tile says. False for any other tile. */
+bool scene3dGroundBaseColour(uint8_t tile, uint8_t rgba[4]);
+
 /* Whether a square with these OVERVIEW_F_* flags is drawn dimmed: not live,
  * or hidden. */
 bool scene3dGroundIsRemembered(uint8_t flags);

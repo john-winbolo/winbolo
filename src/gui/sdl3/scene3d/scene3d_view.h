@@ -194,6 +194,13 @@ bool scene3dViewGroundTiles(const Scene3dView *v);
 #define SCENE3D_VIEW_MARK_NONE (-1)
 void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum);
 
+/* Whether a thin beam of light rises over each base near what the camera
+ * follows, coloured by owner as the base is, so a base behind walls can be
+ * found. The beams fade out towards the edge of their range and as the
+ * camera goes up towards straight above (scene3dBeamStrength in
+ * scene3d_models.h). Off unless set. */
+void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
+
 /* Whether tanks, builders and shells are drawn moving every frame, part of
  * the way each frame to where the lists have them, in place of stepping
  * once a sim tick. On unless set; off draws them exactly where the lists

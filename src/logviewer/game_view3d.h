@@ -105,6 +105,10 @@ void  lv_view3dSetZoom(float zoom);
 /* What the view spends on its looks: 0 low, 1 medium, 2 high. */
 int   lv_view3dQuality(void);
 void  lv_view3dSetQuality(int level);
+/* Whether a beam of light is drawn over each base near the camera's focus
+ * (scene3dViewSetBaseBeams). The game's own setting for it, which the viewer
+ * reads and does not change. On unless set. */
+void  lv_view3dSetBaseBeams(bool on);
 
 /* Moves the free camera so the ground that was under pixel (fromX, fromY) of
  * the scene is under (toX, toY): a drag. Changes to the free camera. */
@@ -180,6 +184,7 @@ static inline float lv_view3dZoom(void) { return 1.0f; }
 static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
 static inline int   lv_view3dQuality(void) { return 1; }
 static inline void  lv_view3dSetQuality(int level) { (void)level; }
+static inline void  lv_view3dSetBaseBeams(bool on) { (void)on; }
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }

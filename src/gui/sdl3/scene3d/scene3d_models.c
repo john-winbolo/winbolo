@@ -682,15 +682,21 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
                                    12, 0.0f, padCol, SCENE3D_CAP_END);
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.025f, 0.04f, 0.17f,
                                    0.16f, 12, 0.0f, markCol, SCENE3D_CAP_END);
-  /* A flag on the north west post. */
-  ok = ok && addBox(out, -0.42f, 0.28f, -0.42f, -0.40f, 0.78f, -0.40f, poleCol);
+  /* A flag on the north west post, its pole a little taller than the posts
+     need so that the beam over the base has a foot to rise from. */
+  ok = ok && addBox(out, SCENE3D_BASE_POLE_X - 0.01f, 0.28f,
+                    SCENE3D_BASE_POLE_Z - 0.01f, SCENE3D_BASE_POLE_X + 0.01f,
+                    SCENE3D_BASE_POLE_TOP, SCENE3D_BASE_POLE_Z + 0.01f, poleCol);
   /* The flag is cloth: four pieces along its length, each further from the
-     pole than the last, which the drawer waves. */
+     pole than the last, which the drawer waves. It hangs just under the top
+     of the pole. */
   for (i = 0; i < 4 && ok; i++) {
     const float piece = 0.26f / 4.0f;
+    const float flagTop = SCENE3D_BASE_POLE_TOP - 0.01f;
     float x0 = -0.40f + piece * (float)i;
     uint32_t first = out->vertCount, k;
-    ok = addBox(out, x0, 0.60f, -0.414f, x0 + piece, 0.77f, -0.406f, colour);
+    ok = addBox(out, x0, flagTop - 0.17f, -0.414f, x0 + piece, flagTop,
+                -0.406f, colour);
     for (k = first; ok && k < out->vertCount; k++) {
       float along = out->verts[k].pos[0] + 0.40f;
       out->verts[k].uv[0] = SCENE3D_UV_CARRY(along > 0.0f ? along : 0.0f);
@@ -698,6 +704,90 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
     }
   }
   return ok;
+}
+
+/* 0 at or below 0, 1 at or above 1, and an S-curve between. */
+static float smoothUnit(float t) {
+  if (t <= 0.0f) return 0.0f;
+  if (t >= 1.0f) return 1.0f;
+  return t * t * (3.0f - 2.0f * t);
+}
+
+bool scene3dModelBeam(Scene3dMesh *out, const uint8_t colour[4],
+                      float strength) {
+  /* Heights up the beam as fractions of SCENE3D_BEAM_HEIGHT, and how much of
+     the beam's alpha its middle keeps at each: most of it low down, thinning
+     faster higher up, clear at the top. */
+  static const float kRise[5] = { 0.0f, 0.10f, 0.32f, 0.64f, 1.0f };
+  static const float kKeep[5] = { 1.0f, 0.90f, 0.60f, 0.25f, 0.0f };
+  /* The faces' directions across the y axis, in degrees from east: 60 apart
+     and none along x or z. */
+  static const float kTurn[3] = { 15.0f, 75.0f, 135.0f };
+  uint32_t first;
+  int face, row, col;
+
+  if (out == NULL || !(strength > 0.0f)) return false;
+  if (strength > 1.0f) strength = 1.0f;
+  if (colour == NULL) colour = kGrey;
+  if (!scene3dMeshReserve(out, 3 * 5 * 3, 3 * 4 * 2 * 6)) return false;
+
+  for (face = 0; face < 3; face++) {
+    float a = kTurn[face] * PI_F / 180.0f;
+    float dx = cosf(a), dz = sinf(a);
+    first = out->vertCount;
+    for (row = 0; row < 5; row++) {
+      float y = kRise[row] * SCENE3D_BEAM_HEIGHT;
+      /* A little wider at the top, as light spreads. */
+      float half = SCENE3D_BEAM_HALF_WIDTH * (1.0f + 0.4f * kRise[row]);
+      float alpha = 255.0f * SCENE3D_BEAM_ALPHA * strength * kKeep[row];
+      uint8_t middle = (uint8_t)(alpha > 254.0f ? 254.0f : alpha + 0.5f);
+      for (col = 0; col < 3; col++) {
+        Scene3dVertex *v = &out->verts[out->vertCount++];
+        float across = (float)(col - 1) * half;
+        v->pos[0] = dx * across;
+        v->pos[1] = y;
+        v->pos[2] = dz * across;
+        v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+        v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+        v->rgba[0] = colour[0];
+        v->rgba[1] = colour[1];
+        v->rgba[2] = colour[2];
+        v->rgba[3] = col == 1 ? middle : 0;
+      }
+    }
+    for (row = 0; row < 4; row++) {
+      for (col = 0; col < 2; col++) {
+        uint32_t lo = first + (uint32_t)(row * 3 + col);
+        uint32_t hi = lo + 3;
+        out->indices[out->indexCount++] = lo;
+        out->indices[out->indexCount++] = lo + 1;
+        out->indices[out->indexCount++] = hi + 1;
+        out->indices[out->indexCount++] = lo;
+        out->indices[out->indexCount++] = hi + 1;
+        out->indices[out->indexCount++] = hi;
+      }
+    }
+  }
+  return true;
+}
+
+float scene3dBeamStrength(float distance, float slide) {
+  float near, far, high;
+
+  if (!(distance >= 0.0f)) return 0.0f;
+  near = smoothUnit((distance - SCENE3D_BEAM_NEAR_GONE) /
+                    (SCENE3D_BEAM_NEAR_FULL - SCENE3D_BEAM_NEAR_GONE));
+  far = 1.0f - smoothUnit((distance - SCENE3D_BEAM_FULL_RANGE) /
+                          (SCENE3D_BEAM_RANGE - SCENE3D_BEAM_FULL_RANGE));
+  high = 1.0f - smoothUnit((slide - SCENE3D_BEAM_SLIDE_FULL) /
+                           (SCENE3D_BEAM_SLIDE_GONE - SCENE3D_BEAM_SLIDE_FULL));
+  return near * far * high;
+}
+
+int scene3dBeamStep(float strength) {
+  if (!(strength > 0.0f)) return 0;
+  if (strength >= 1.0f) return SCENE3D_BEAM_STEPS;
+  return (int)(strength * (float)SCENE3D_BEAM_STEPS + 0.5f);
 }
 
 bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {

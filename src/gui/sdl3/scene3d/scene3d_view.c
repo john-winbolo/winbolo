@@ -34,6 +34,7 @@
 #include <SDL3/SDL.h>
 
 #include "overview_types.h"
+#include "tilenum.h"
 
 #include "scene3d_camera.h"
 #include "scene3d_entities.h"
@@ -197,6 +198,11 @@ struct Scene3dView {
   /* What a frame spends on its looks: SCENE3D_QUALITY_*. */
   uint32_t quality;
   Scene3dGpuMesh *selfMesh;
+  /* Whether a beam of light is drawn over each base near the focus, and the
+   * beams built so far: one for each owner's colour (nobody's, a friend's,
+   * an enemy's) at each strength step. */
+  bool            baseBeams;
+  Scene3dGpuMesh *beamMesh[3][SCENE3D_BEAM_STEPS];
 
   int hoverX, hoverY;
   /* Where the gunsight's marker was drawn in the last picture: its middle
@@ -393,6 +399,13 @@ void scene3dViewDestroy(Scene3dView *v) {
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
+    for (int owner = 0; owner < 3; owner++) {
+      for (int step = 0; step < SCENE3D_BEAM_STEPS; step++) {
+        if (v->beamMesh[owner][step] != NULL) {
+          scene3dGpuMeshDestroy(v->gpu, v->beamMesh[owner][step]);
+        }
+      }
+    }
     if (v->atlasTex != NULL) scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
     scene3dGpuSetEntities(v->gpu, NULL);
     scene3dGpuDestroy(v->gpu);
@@ -1368,6 +1381,73 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   }
 }
 
+/* A beam of light over each base within SCENE3D_BEAM_RANGE of the focus, in
+ * the colour the base's own model is drawn in, rising from the top of its
+ * flagpole. The base squares are read from the map memory as the ground's
+ * are, so a beam is drawn where the base is and says nothing of its owner
+ * that its model and the status panel do not. Each beam is see-through and
+ * is blended with the smoke, furthest first; the solid picture's depth hides
+ * the part of it behind a wall, so over a wall in front of the base its upper
+ * part still shows. */
+static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
+                          const uint8_t *heights) {
+  const Scene3dCamera *cam = &v->camera;
+  /* Nothing to draw once the camera is high enough for every beam to have
+   * faded. */
+  if (scene3dBeamStep(scene3dBeamStrength(SCENE3D_BEAM_NEAR_FULL,
+                                          cam->slide)) == 0) {
+    return;
+  }
+  float fx = cam->focus[0], fz = cam->focus[2];
+  int reach = (int)SCENE3D_BEAM_RANGE + 1;
+  int x0 = (int)floorf(fx) - reach, x1 = (int)floorf(fx) + reach;
+  int y0 = (int)floorf(fz) - reach, y1 = (int)floorf(fz) + reach;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > MAP_ARRAY_SIZE - 1) x1 = MAP_ARRAY_SIZE - 1;
+  if (y1 > MAP_ARRAY_SIZE - 1) y1 = MAP_ARRAY_SIZE - 1;
+  for (int x = x0; x <= x1; x++) {
+    for (int y = y0; y <= y1; y++) {
+      uint8_t tile = om->tile[x][y];
+      uint8_t rgba[4];
+      if (!scene3dGroundBaseColour(tile, rgba)) {
+        continue;
+      }
+      float dx = (float)x + 0.5f - fx, dz = (float)y + 0.5f - fz;
+      int step = scene3dBeamStep(
+          scene3dBeamStrength(sqrtf(dx * dx + dz * dz), cam->slide));
+      if (step == 0) {
+        continue;
+      }
+      int owner = tile == BASE_GOOD ? 1 : tile == BASE_EVIL ? 2 : 0;
+      Scene3dGpuMesh **mesh = &v->beamMesh[owner][step - 1];
+      if (*mesh == NULL) {
+        scene3dMeshClear(&v->scratch);
+        if (!scene3dModelBeam(&v->scratch, rgba,
+                              (float)step / (float)SCENE3D_BEAM_STEPS)) {
+          continue;
+        }
+        *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+        if (*mesh == NULL) {
+          continue;
+        }
+      }
+      /* The beam's foot is a little inside the top of the pole, so no gap
+       * shows between them on a slope. */
+      float px = (float)x + 0.5f + SCENE3D_BASE_POLE_X;
+      float pz = (float)y + 0.5f + SCENE3D_BASE_POLE_Z;
+      float py = scene3dGroundHeightAtIn(v->seen, heights, px, pz) +
+                 SCENE3D_BASE_POLE_TOP - 0.02f;
+      Scene3dGpuDraw draw;
+      memset(&draw, 0, sizeof draw);
+      draw.mesh = *mesh;
+      scene3dMatModel(draw.model, px, py, pz, 0.0f, 1.0f);
+      draw.flags = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
+      scene3dGpuFrameDraw(v->gpu, &draw);
+    }
+  }
+}
+
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
                            float y, float z) {
   Scene3dGpuDraw draw;
@@ -1632,6 +1712,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         }
       }
     }
+    if (v->baseBeams) {
+      viewDrawBeams(v, om, heights);
+    }
     viewItemLabels(v, in);
     viewLayoutLabels(v, dt);
     viewRadarGround(v, om);
@@ -1756,6 +1839,12 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
     v->quality = level <= SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_QUALITY_LOW
                : level >= SCENE3D_VIEW_QUALITY_HIGH ? SCENE3D_QUALITY_HIGH
                                                      : SCENE3D_QUALITY_MEDIUM;
+  }
+}
+
+void scene3dViewSetBaseBeams(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->baseBeams = on;
   }
 }
 

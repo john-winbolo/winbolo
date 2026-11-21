@@ -679,6 +679,7 @@ static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
         lv_view3dSetZoom(1.0f);
     }
     lv_view3dSetQuality(gameFrontView3dQuality);
+    lv_view3dSetBaseBeams(gameFrontView3dHudBaseBeams);
     float fb = ImGui::GetIO().DisplayFramebufferScale.x;
     if (fb <= 0.0f) fb = 1.0f;
     return lv_view3dReelFrame((int)(rect.x * fb), (int)(rect.y * fb));

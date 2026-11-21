@@ -141,6 +141,48 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage);
  * Everything a tank drives over is under 0.05 high. */
 bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]);
 
+/* Where the top of a base's flagpole is, from the middle of the base on
+ * level ground: the foot of the base's beam. */
+#define SCENE3D_BASE_POLE_X   (-0.41f)
+#define SCENE3D_BASE_POLE_Z   (-0.41f)
+#define SCENE3D_BASE_POLE_TOP 0.95f
+
+/* The beam of light over a base, which shows where the base is over the walls
+ * round it. It rises SCENE3D_BEAM_HEIGHT from the origin, and is three
+ * upright faces crossed at 60 degrees round the y axis, none of them along x
+ * or z. Each face is clear at its two edges and SCENE3D_BEAM_ALPHA times
+ * strength (0..1) down its middle, fading to clear at the top. Every vertex
+ * is see-through and has no normal, so the beam is drawn unlit in colour's
+ * red, green and blue (colour's alpha is not read), casts no shadow and is
+ * blended with the smoke. Nothing is built at a strength of 0 or less. */
+#define SCENE3D_BEAM_HEIGHT     5.0f
+#define SCENE3D_BEAM_HALF_WIDTH 0.16f
+#define SCENE3D_BEAM_ALPHA      0.34f
+bool scene3dModelBeam(Scene3dMesh *out, const uint8_t colour[4],
+                      float strength);
+
+/* How strongly a base's beam is drawn, 0 (not at all) to 1, for a base
+ * `distance` squares from what the camera follows and a camera at `slide`
+ * (0 chase .. 1 straight down). Full from SCENE3D_BEAM_NEAR_FULL out to
+ * SCENE3D_BEAM_FULL_RANGE and none past SCENE3D_BEAM_RANGE; none within
+ * SCENE3D_BEAM_NEAR_GONE, so the base the tank is on is not hidden behind
+ * its own beam; and, from SCENE3D_BEAM_SLIDE_FULL, less the higher the
+ * camera, gone at SCENE3D_BEAM_SLIDE_GONE. Each fade is smoothed at both
+ * ends. */
+#define SCENE3D_BEAM_NEAR_GONE  1.5f
+#define SCENE3D_BEAM_NEAR_FULL  4.0f
+#define SCENE3D_BEAM_FULL_RANGE 12.0f
+#define SCENE3D_BEAM_RANGE      20.0f
+#define SCENE3D_BEAM_SLIDE_FULL 0.30f
+#define SCENE3D_BEAM_SLIDE_GONE 0.90f
+float scene3dBeamStrength(float distance, float slide);
+
+/* The strengths a caller that keeps a table of built beams builds them at:
+ * a strength is rounded to the nearest of SCENE3D_BEAM_STEPS even steps, and
+ * step 0 is no beam. */
+#define SCENE3D_BEAM_STEPS 8
+int scene3dBeamStep(float strength);
+
 /* One tree. variant picks the shape (round crown, fir, wide low crown, tall
  * narrow crown) and wraps past SCENE3D_TREE_VARIANTS. A tree is under a
  * wall's height and its crown starts about where a tank's turret roof is, so

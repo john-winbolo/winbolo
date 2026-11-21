@@ -1257,6 +1257,10 @@ static void loadPreferences(void) {
     lv_view3dSetZoom((float)SDL_atof(line));
     lv_platform_config_get_string("LOGVIEWER", "3D View Quality", "1", line, sizeof(line));
     lv_view3dSetQuality(SDL_atoi(line));
+    /* The beams over bases follow the game's own setting, which the game
+     * saves in the same file. */
+    lv_platform_config_get_string("WINDOW", "3D View Base Beams", "Yes", line, sizeof(line));
+    lv_view3dSetBaseBeams(tolower((unsigned char)line[0]) == 'y');
 #endif
 
     /* Tank Centred */

@@ -188,6 +188,20 @@ bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly) {
   return true;
 }
 
+/* The owner's colour for one of the three base tiles. */
+static const uint8_t *baseOwnerColour(uint8_t tile) {
+  return tile == BASE_GOOD ? kFriendly : tile == BASE_EVIL ? kHostile
+                                                           : kNeutral;
+}
+
+bool scene3dGroundBaseColour(uint8_t tile, uint8_t rgba[4]) {
+  if (tile != BASE_GOOD && tile != BASE_NEUTRAL && tile != BASE_EVIL) {
+    return false;
+  }
+  if (rgba != NULL) memcpy(rgba, baseOwnerColour(tile), 4);
+  return true;
+}
+
 bool scene3dGroundIsRemembered(uint8_t flags) {
   return (flags & OVERVIEW_F_LIVE) == 0 || (flags & OVERVIEW_F_HIDDEN) != 0;
 }
@@ -3879,9 +3893,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       break;
     }
     case SCENE3D_GROUND_BASE: {
-      const uint8_t *owner = tile == BASE_GOOD ? kFriendly
-                             : tile == BASE_EVIL ? kHostile
-                                                 : kNeutral;
+      const uint8_t *owner = baseOwnerColour(tile);
       ok = ok && addModel(out, scratch, mx, my, corner, centreY,
                           SCENE3D_MODEL_BASE, 0, owner, 0.0f, tint);
       break;
@@ -4015,9 +4027,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       break;
     }
     case SCENE3D_GROUND_BASE: {
-      const uint8_t *owner = tile == BASE_GOOD ? kFriendly
-                             : tile == BASE_EVIL ? kHostile
-                                                 : kNeutral;
+      const uint8_t *owner = baseOwnerColour(tile);
       if (uv != NULL) {
         ok = addSurface(out, mx, my, mine.corner, uv, tint,
                         SCENE3D_MATERIAL_PLAIN);

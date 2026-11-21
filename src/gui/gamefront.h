@@ -1193,12 +1193,14 @@ extern int   gameFrontView3dQuality;
 /* The marks drawn over the 3D scene: an armour bar over the player's own
    tank, arrows at the scene's edge towards allied tanks and the player's
    pillboxes and bases that are out of the picture, a marker over the
-   builder while it is out of the tank, and the stock bars over the base
-   the status panel's base bars show. */
+   builder while it is out of the tank, the stock bars over the base the
+   status panel's base bars show, and a beam of light over each base near
+   the tank, drawn in the scene itself. */
 extern bool  gameFrontView3dHudArmour;
 extern bool  gameFrontView3dHudArrows;
 extern bool  gameFrontView3dHudBuilder;
 extern bool  gameFrontView3dHudBaseStock;
+extern bool  gameFrontView3dHudBaseBeams;
 /* Whether the note on the 3D view's keys has been shown: it is shown once. */
 extern bool  gameFrontView3dHintShown;
 

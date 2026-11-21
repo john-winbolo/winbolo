@@ -57,7 +57,9 @@
  *  draws no ground as remembered. The ground is painted
  *  unless --tiles asks for it to be drawn from the tile
  *  sheet, and --plain turns shadows and the tile sheet's
- *  smaller copies off.
+ *  smaller copies off. A beam of light stands over each base
+ *  near the focus, as the game's view draws it, unless
+ *  --no-beams leaves them out.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -661,6 +663,7 @@ typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
   float              modelMat[MAP_MODELS_MAX][16];
+  uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
   int                modelCount;
   Scene3dGpuTexture *atlasTex;
   uint32_t           triangles;
@@ -691,6 +694,7 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
     int i = scene->modelCount;
     scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
     memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
+    scene->modelFlags[i] = 0;
     ok = scene->model[i] != NULL;
     if (ok) {
       scene->modelCount++;
@@ -848,6 +852,55 @@ static bool mapSceneAddMapTank(Scene3dGpu *gpu, MapScene *scene,
   for (int i = 0; i < count && i < 8; i++) {
     if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
       return false;
+    }
+  }
+  return true;
+}
+
+/* A beam over each base within reach of the focus, as the game's view draws
+ * it (viewDrawBeams in scene3d_view.c): its strength by the distance and the
+ * slide, its colour the base model's, its foot at the top of the flagpole. */
+static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
+                             const OverviewMap *om, float focusX,
+                             float focusZ, float slide) {
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      uint8_t rgba[4];
+      if (!scene3dGroundBaseColour(om->tile[x][y], rgba)) {
+        continue;
+      }
+      float dx = (float)x + 0.5f - focusX, dz = (float)y + 0.5f - focusZ;
+      int step = scene3dBeamStep(
+          scene3dBeamStrength(sqrtf(dx * dx + dz * dz), slide));
+      if (step == 0 || scene->modelCount >= MAP_MODELS_MAX) {
+        continue;
+      }
+      float px = (float)x + 0.5f + SCENE3D_BASE_POLE_X;
+      float pz = (float)y + 0.5f + SCENE3D_BASE_POLE_Z;
+      float mat[16];
+      scene3dMatModel(mat, px,
+                      scene3dGroundHeightAt(gHeights, px, pz) +
+                          SCENE3D_BASE_POLE_TOP - 0.02f,
+                      pz, 0.0f, 1.0f);
+      Scene3dMesh mesh;
+      scene3dMeshInit(&mesh);
+      bool ok = scene3dModelBeam(&mesh, rgba,
+                                 (float)step / (float)SCENE3D_BEAM_STEPS);
+      if (ok) {
+        int i = scene->modelCount;
+        scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
+        scene->modelFlags[i] = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
+        ok = scene->model[i] != NULL;
+        if (ok) {
+          scene->modelCount++;
+          scene->triangles += mesh.indexCount / 3;
+        }
+      }
+      scene3dMeshFree(&mesh);
+      if (!ok) {
+        return false;
+      }
     }
   }
   return true;
@@ -1012,6 +1065,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   for (int i = 0; i < scene->modelCount; i++) {
     draw.mesh = scene->model[i];
     memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
+    draw.flags = scene->modelFlags[i];
     scene3dGpuFrameDraw(gpu, &draw);
   }
   return scene3dGpuFrameEnd(gpu);
@@ -1062,6 +1116,7 @@ typedef struct Options {
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
+  bool        noBeams;    /* no beams over the bases */
 } Options;
 
 
@@ -1079,6 +1134,7 @@ static int usage(void) {
           "       Scene3dShot --scene sample|models [--slide 0..1]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
+          "                   [--no-beams]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my]\n"
@@ -1128,6 +1184,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->time = 0.0f;
   o->heights = NULL;
   o->hills = false;
+  o->noBeams = false;
   o->plain = false;
   o->tiles = false;
   o->quality = SCENE3D_QUALITY_DEFAULT;
@@ -1159,6 +1216,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--all-live") == 0) {
       o->allLive = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-beams") == 0) {
+      o->noBeams = true;
       continue;
     }
     if (strcmp(arg, "--hills") == 0) {
@@ -1702,6 +1763,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                         (float)map.focusY + 0.5f,
                         scene3dEntityHeadingFromAngle((uint8_t)o->heading),
                         0.0f);
+    if (ok && !o->noBeams) {
+      ok = mapSceneAddBeams(gpu, &scene, om, (float)map.focusX + 0.5f,
+                            (float)map.focusY + 0.5f, o->slide);
+    }
   }
 
   if (ok && o->play > 0 && o->scene == SCENE_SAMPLE && o->map == NULL) {

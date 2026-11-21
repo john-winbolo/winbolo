@@ -28,6 +28,7 @@
  *********************************************************/
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "test_harness.h"
@@ -398,6 +399,146 @@ int run_scene3d_models(void) {
             lastVolume = volume;
         }
         UT_ASSERT(last < SCENE3D_PILL_HEIGHT * 0.75f);
+    }
+
+    /* A base's flagpole is its highest point, where its beam stands, and
+     * is still lower than a wall. */
+    scene3dMeshClear(&m);
+    UT_ASSERT(scene3dModelBase(&m, team));
+    UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+    UT_ASSERT(fabsf(hi[1] - SCENE3D_BASE_POLE_TOP) < 1e-5f);
+    UT_ASSERT(SCENE3D_BASE_POLE_TOP < 1.0f);
+    {
+        uint32_t i;
+        bool found = false;
+        for (i = 0; i < m.vertCount; i++) {
+            if (fabsf(m.verts[i].pos[1] - SCENE3D_BASE_POLE_TOP) < 1e-5f &&
+                fabsf(m.verts[i].pos[0] - SCENE3D_BASE_POLE_X) < 0.011f &&
+                fabsf(m.verts[i].pos[2] - SCENE3D_BASE_POLE_Z) < 0.011f) {
+                found = true;
+            }
+        }
+        UT_ASSERT(found);
+    }
+
+    /* The beam over a base: three upright faces through the y axis, each in
+     * a plane of its own and none along x or z, clear at their edges and at
+     * the top, see-through everywhere, unlit, and as strong as asked. */
+    {
+        static const uint8_t yellow[4] = { 236, 200, 56, 255 };
+        float dir[3][2];
+        int faces = 0;
+        uint32_t i, t;
+        uint8_t full = 0, half = 0;
+
+        scene3dMeshClear(&m);
+        UT_ASSERT(!scene3dModelBeam(&m, yellow, 0.0f));
+        UT_ASSERT(m.vertCount == 0);
+        UT_ASSERT(scene3dModelBeam(&m, yellow, 1.0f));
+        UT_ASSERT(m.indexCount % 3 == 0 && m.indexCount / 3 <= 160);
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(fabsf(lo[1]) < 1e-5f &&
+                  fabsf(hi[1] - SCENE3D_BEAM_HEIGHT) < 1e-5f);
+        UT_ASSERT(SCENE3D_BEAM_HEIGHT > 3.0f * SCENE3D_WALL_HEIGHT);
+        UT_ASSERT(hi[0] < 0.5f && lo[0] > -0.5f && hi[2] < 0.5f &&
+                  lo[2] > -0.5f);
+        for (i = 0; i < m.vertCount; i++) {
+            const Scene3dVertex *v = &m.verts[i];
+            UT_ASSERT(v->rgba[3] < 255);
+            UT_ASSERT(v->rgba[0] == yellow[0] && v->rgba[1] == yellow[1] &&
+                      v->rgba[2] == yellow[2]);
+            UT_ASSERT(v->normal[0] == 0.0f && v->normal[1] == 0.0f &&
+                      v->normal[2] == 0.0f);
+            /* Away from the axis or at the top it is clear. */
+            if (fabsf(v->pos[0]) + fabsf(v->pos[2]) > 1e-4f ||
+                v->pos[1] > SCENE3D_BEAM_HEIGHT - 1e-4f) {
+                UT_ASSERT(v->rgba[3] == 0);
+            }
+            if (v->pos[1] == 0.0f && v->rgba[3] > full) full = v->rgba[3];
+        }
+        UT_ASSERT(full > 0);
+        /* Each triangle's plane, by the way across it on the ground. */
+        for (t = 0; t + 2 < m.indexCount; t += 3) {
+            const Scene3dVertex *a = &m.verts[m.indices[t]];
+            const Scene3dVertex *b = &m.verts[m.indices[t + 1]];
+            const Scene3dVertex *c = &m.verts[m.indices[t + 2]];
+            const Scene3dVertex *far = fabsf(b->pos[0]) + fabsf(b->pos[2]) >
+                                               fabsf(c->pos[0]) + fabsf(c->pos[2])
+                                           ? b : c;
+            float across[2], len;
+            int k;
+            if (fabsf(a->pos[0]) + fabsf(a->pos[2]) >
+                fabsf(far->pos[0]) + fabsf(far->pos[2])) {
+                far = a;
+            }
+            len = sqrtf(far->pos[0] * far->pos[0] + far->pos[2] * far->pos[2]);
+            UT_ASSERT(len > 1e-4f);
+            across[0] = far->pos[0] / len;
+            across[1] = far->pos[2] / len;
+            /* Upright: every corner is on the line through the axis. */
+            for (k = 0; k < 3; k++) {
+                const Scene3dVertex *p = k == 0 ? a : k == 1 ? b : c;
+                UT_ASSERT(fabsf(p->pos[0] * across[1] - p->pos[2] * across[0]) <
+                          1e-4f);
+            }
+            /* Not along x or z. */
+            UT_ASSERT(fabsf(across[0]) > 0.1f && fabsf(across[1]) > 0.1f);
+            for (k = 0; k < faces; k++) {
+                if (fabsf(dir[k][0] * across[1] - dir[k][1] * across[0]) < 1e-3f) {
+                    break;
+                }
+            }
+            if (k == faces) {
+                UT_ASSERT(faces < 3);
+                dir[faces][0] = across[0];
+                dir[faces][1] = across[1];
+                faces++;
+            }
+        }
+        UT_ASSERT(faces == 3);
+        /* Any two faces are well apart, so none lies in another's plane. */
+        UT_ASSERT(fabsf(dir[0][0] * dir[1][1] - dir[0][1] * dir[1][0]) > 0.5f);
+        UT_ASSERT(fabsf(dir[0][0] * dir[2][1] - dir[0][1] * dir[2][0]) > 0.5f);
+        UT_ASSERT(fabsf(dir[1][0] * dir[2][1] - dir[1][1] * dir[2][0]) > 0.5f);
+
+        /* Half the strength is half the alpha. */
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelBeam(&m, yellow, 0.5f));
+        for (i = 0; i < m.vertCount; i++) {
+            if (m.verts[i].pos[1] == 0.0f && m.verts[i].rgba[3] > half) {
+                half = m.verts[i].rgba[3];
+            }
+        }
+        UT_ASSERT(abs((int)half * 2 - (int)full) <= 2);
+    }
+
+    /* How strong a beam is: none on the tank's own square, full a few
+     * squares out, none past its range, and fading as the camera goes up to
+     * nothing at the top of the slide. */
+    {
+        float d, last;
+        UT_ASSERT(scene3dBeamStrength(0.0f, 0.0f) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(SCENE3D_BEAM_NEAR_GONE, 0.0f) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(8.0f, 0.0f) == 1.0f);
+        UT_ASSERT(scene3dBeamStrength(SCENE3D_BEAM_FULL_RANGE, 0.0f) == 1.0f);
+        UT_ASSERT(scene3dBeamStrength(SCENE3D_BEAM_RANGE, 0.0f) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(SCENE3D_BEAM_RANGE + 5.0f, 0.0f) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(8.0f, SCENE3D_BEAM_SLIDE_FULL) == 1.0f);
+        UT_ASSERT(scene3dBeamStrength(8.0f, SCENE3D_BEAM_SLIDE_GONE) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(8.0f, 1.0f) == 0.0f);
+        UT_ASSERT(scene3dBeamStrength(8.0f, 0.5f) > 0.2f &&
+                  scene3dBeamStrength(8.0f, 0.5f) < 1.0f);
+        last = 1.0f;
+        for (d = SCENE3D_BEAM_FULL_RANGE; d <= SCENE3D_BEAM_RANGE; d += 0.5f) {
+            float s = scene3dBeamStrength(d, 0.0f);
+            UT_ASSERT(s <= last + 1e-6f);
+            last = s;
+        }
+        UT_ASSERT(scene3dBeamStep(0.0f) == 0);
+        UT_ASSERT(scene3dBeamStep(0.01f) == 0);
+        UT_ASSERT(scene3dBeamStep(1.0f) == SCENE3D_BEAM_STEPS);
+        UT_ASSERT(scene3dBeamStep(2.0f) == SCENE3D_BEAM_STEPS);
+        UT_ASSERT(scene3dBeamStep(0.5f) == SCENE3D_BEAM_STEPS / 2);
     }
 
     /* Builders append: a second model leaves the first in place. */

@@ -927,6 +927,24 @@ int run_scene3d_ground_tiles(void) {
                       SCENE3D_GROUND_PILL;
         UT_ASSERT(isPill == scene3dGroundPillOfTile((uint8_t)tile, NULL, NULL));
     }
+
+    /* A base's owner colour is the tile's: three different colours, and
+     * none for a tile that is not a base. */
+    {
+        uint8_t good[4], neutral[4], evil[4];
+        UT_ASSERT(scene3dGroundBaseColour(BASE_GOOD, good));
+        UT_ASSERT(scene3dGroundBaseColour(BASE_NEUTRAL, neutral));
+        UT_ASSERT(scene3dGroundBaseColour(BASE_EVIL, evil));
+        UT_ASSERT(good[1] > good[0] && evil[0] > evil[1] &&
+                  neutral[0] > neutral[2] && neutral[1] > neutral[2]);
+        UT_ASSERT(memcmp(good, neutral, 4) != 0 && memcmp(good, evil, 4) != 0 &&
+                  memcmp(neutral, evil, 4) != 0);
+        for (tile = 0; tile < 256; tile++) {
+            bool isBase = scene3dGroundKindOfTile((uint8_t)tile) ==
+                          SCENE3D_GROUND_BASE;
+            UT_ASSERT(isBase == scene3dGroundBaseColour((uint8_t)tile, NULL));
+        }
+    }
     return 0;
 }
 

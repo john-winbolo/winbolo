@@ -90,6 +90,7 @@ static int   s_mode = LV_VIEW3D_CAMERA_FOLLOW;
 static float s_slide = VIEW3D_DEFAULT_SLIDE;
 static float s_zoom = 1.0f;
 static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
+static bool  s_baseBeams = true;
 /* Where the camera looks: the followed tank while there is one, and the
  * place the viewer left it otherwise. Map squares and radians. */
 static float s_focusX = 128.0f, s_focusY = 128.0f, s_focusHeading = 0.0f;
@@ -219,6 +220,10 @@ void lv_view3dSetQuality(int level) {
   s_quality = level < SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_VIEW_QUALITY_LOW
             : level > SCENE3D_VIEW_QUALITY_HIGH ? SCENE3D_VIEW_QUALITY_HIGH
                                                  : level;
+}
+
+void lv_view3dSetBaseBeams(bool on) {
+  s_baseBeams = on;
 }
 
 float lv_view3dSlide(void) {
@@ -618,6 +623,7 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_slide);
   scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_zoom : s_zoom);
   scene3dViewSetQuality(s_view, s_quality);
+  scene3dViewSetBaseBeams(s_view, s_baseBeams);
   scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_focusHeading);
   /* The ring goes round the tank the viewer has picked. */
   scene3dViewSetMarkedPlayer(s_view, followSlot >= 0 ? followSlot

@@ -1147,6 +1147,17 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "over the base whose stock the status panel "
                              "shows: the nearest neutral or allied base in "
                              "reach.");
+            bool baseBeams = (bool)gameFrontView3dHudBaseBeams;
+            if (ImGui::Checkbox("Light beams over bases", &baseBeams)) {
+                gameFrontView3dHudBaseBeams = baseBeams;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("A thin column of light over each base near "
+                             "your tank, in the base's colour: yellow for "
+                             "nobody's, green for yours or an ally's, red for "
+                             "an enemy's. It shows over walls and fades as "
+                             "the camera goes up. The Log Viewer follows "
+                             "this too.");
         }
     }
 #endif
