@@ -887,6 +887,8 @@ int run_scene3d_entities_motion(void) {
         UT_ASSERT(scene3dEntitiesMarksIn(b, NULL) == NULL);
         UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
         UT_ASSERT(scene3dEntitiesClearingsIn(a, clear, SCENE3D_CLEARINGS_MAX) == 1);
+        /* A tank's clearing says which way the tank faces, here north. */
+        UT_ASSERT(clear[0][1] == 0.0f && clear[0][3] == 0.75f);
         UT_ASSERT(scene3dEntitiesClearingsIn(b, clear, SCENE3D_CLEARINGS_MAX) == 0);
         UT_ASSERT(scene3dEntitiesTakeBuiltIn(a) && !scene3dEntitiesTakeBuiltIn(a));
         UT_ASSERT(!scene3dEntitiesTakeBuiltIn(b) && !scene3dEntitiesTakeBuilt());

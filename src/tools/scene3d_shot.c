@@ -887,9 +887,11 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
           } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
                                   SCENE3D_MATERIAL_LEAVES) {
             part = 3;
-          } else if (named && a->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+                                  SCENE3D_MATERIAL_LEAVES_FAR) {
             part = 4;
-          } else if (named && a->uv[1] == SCENE3D_MATERIAL_CANOPY) {
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+                                  SCENE3D_MATERIAL_CANOPY) {
             part = 6;
           } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
                                   SCENE3D_MATERIAL_TUFT) {

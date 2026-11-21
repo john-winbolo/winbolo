@@ -323,7 +323,7 @@ void scene3dEntitiesReset(void);
 /* ---- a state for each view ----
  *
  * Everything this module remembers between builds (where things were, the
- * dust and smoke in the air, the marks on the ground, the trees drawn low,
+ * dust and smoke in the air, the marks on the ground, the trees pushed over,
  * the camera's shake, the quality) is one Scene3dEntityState. The calls
  * above work on a state the process keeps, which is right while one view
  * draws. Two views in one process, a game and a replay say, each make their

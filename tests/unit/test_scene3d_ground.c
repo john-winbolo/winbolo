@@ -436,7 +436,8 @@ int run_scene3d_ground_counts(void) {
                 UT_ASSERT(!(sx == X0 + 14 && sy == Y0 + 3));
                 UT_ASSERT(!(sx >= X0 + 2 && sx < X0 + 9 && sy >= Y0 + 2 &&
                             sy < Y0 + 9));
-            } else if (v->uv[1] == SCENE3D_MATERIAL_CANOPY) {
+            } else if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) ==
+                       SCENE3D_MATERIAL_CANOPY) {
                 bool noShadow =
                     v->uv[0] <=
                     SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f);

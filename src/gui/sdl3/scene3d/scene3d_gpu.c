@@ -46,7 +46,7 @@
  *
  *  What a frame draws at each quality is decided in
  *  scene3dGpuFrameBegin. The vertex shader moves tracks,
- *  guns, flags and leaves, lowers trees round tanks and
+ *  guns, flags and leaves, pushes trees over round tanks and
  *  shrinks a far tree into its crown; its uniform block and
  *  the fragment shader's are the two structs below, byte
  *  for byte.
@@ -93,7 +93,7 @@ typedef struct Scene3dVertexUniforms {
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
   float clock[4]; /* the time, how hard the wind blows, how many of clear,
                      1 to leave out the spare trees */
-  float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are drawn low */
+  float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are pushed over */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
@@ -915,7 +915,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   bool standIns = false;
   for (Uint32 i = 0; i < mesh->vertCount && !standIns; i++) {
     standIns = mesh->verts[i].uv[0] <= SCENE3D_UV_MATERIAL &&
-               mesh->verts[i].uv[1] == SCENE3D_MATERIAL_LEAVES_FAR;
+               SCENE3D_VERTEX_MATERIAL(mesh->verts[i].uv[1]) ==
+                   SCENE3D_MATERIAL_LEAVES_FAR;
   }
   float cellW = (hi[0] - lo[0]) / (float)SCENE3D_DETAIL_ACROSS;
   float cellD = (hi[2] - lo[2]) / (float)SCENE3D_DETAIL_ACROSS;
@@ -931,7 +932,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                         *v2 = &mesh->verts[t[2]];
     if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
       kind = KIND_SOFT;
-    } else if (v0->uv[1] == SCENE3D_MATERIAL_CANOPY &&
+    } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
+               SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_CANOPY &&
                v0->uv[0] <=
                    SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f)) {
       /* The middle of a forest casts on nothing but itself: drawn with the
@@ -960,7 +962,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
         cellUsed[kind] = true;
       }
     } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               v0->uv[1] == SCENE3D_MATERIAL_LEAVES_FAR) {
+               SCENE3D_VERTEX_MATERIAL(v0->uv[1]) ==
+                   SCENE3D_MATERIAL_LEAVES_FAR) {
       kind = v0->uv[0] <= SCENE3D_UV_CARRY(SCENE3D_CARRY_SPARE - 0.5f)
                  ? KIND_SPARE
                  : KIND_SIMPLE;
@@ -1696,7 +1699,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
   /* Where the entity builder has tanks and builders standing, the trees are
-   * drawn low. */
+   * pushed over. */
   gpu->vertexUniforms.clock[2] =
       gpu->marksThisFrame || built
           ? (float)scene3dEntitiesClearingsIn(gpu->entities,

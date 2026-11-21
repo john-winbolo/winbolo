@@ -1014,12 +1014,13 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
-static void fxClearing(Scene3dEntityState *es, float x, float z, float reach) {
+static void fxClearing(Scene3dEntityState *es, float x, float z, float reach,
+                       float facing) {
   float *c;
   if (es->clearCount >= SCENE3D_CLEARINGS_MAX) return;
   c = es->clear[es->clearCount++];
   c[0] = x;
-  c[1] = 0.0f;
+  c[1] = facing;
   c[2] = z;
   c[3] = reach;
 }
@@ -1699,7 +1700,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, z, 0.75f);
+      fxClearing(es, x, z, 0.75f, p->heading);
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
@@ -1792,7 +1793,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
       p->pos[0] = x;
       p->pos[2] = z;
-      fxClearing(es, x, z, 0.30f);
+      fxClearing(es, x, z, 0.30f, SCENE3D_CLEARING_NO_FACING);
       if (effects) fxBuilder(es, p, dt);
     }
   }

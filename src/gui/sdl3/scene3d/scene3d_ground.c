@@ -3122,9 +3122,10 @@ int scene3dGroundRoofTreesAt(int mx, int my,
   return count;
 }
 
-/* What a SCENE3D_MATERIAL_CANOPY vertex carries to be drawn `drop` lower
- * round a tank or a builder: the drawer lowers one by 0.97 * 0.72 of what it
- * carries to the power two thirds. */
+/* What a SCENE3D_MATERIAL_CANOPY vertex carries to say it stands `drop` over
+ * where it comes down to round a tank or a builder: the drawer reads that
+ * height back as 0.97 * 0.72 of what it carries to the power two thirds,
+ * lowers the shade by it and pushes a crown over about its foot. */
 static float canopyCarry(float drop) {
   float t = drop / (0.97f * 0.72f);
   if (t < 0.0f) t = 0.0f;
@@ -3256,7 +3257,12 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
       out->verts[v].uv[0] = SCENE3D_UV_CARRY(
           canopyCarry(out->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
           (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW));
-      out->verts[v].uv[1] = SCENE3D_MATERIAL_CANOPY;
+      /* And where its tree stands, so the drawer can push the whole crown
+         over as one round a tank or a builder (SCENE3D_LEAF_ANCHOR). */
+      out->verts[v].uv[1] =
+          SCENE3D_MATERIAL_CANOPY +
+          SCENE3D_LEAF_ANCHOR(out->verts[v].pos[0] - ((float)mx + fx),
+                              out->verts[v].pos[2] - ((float)my + fz));
     }
   }
   return true;
@@ -3284,7 +3290,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
-    uint32_t first = out->vertCount, whole, v;
+    uint32_t first = out->vertCount, v;
 
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
@@ -3297,7 +3303,6 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
-    whole = out->vertCount;
     if (!scene3dMeshAppendAt(out,
                              edge ? &scratch->treeEdge[variant]
                                   : &scratch->treeFar[variant],
@@ -3305,9 +3310,10 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
-    /* Each vertex of the whole tree says where the trunk is, so the drawer
-       can shrink the tree into its far crown (SCENE3D_LEAF_ANCHOR). */
-    for (v = first; v < whole; v++) {
+    /* Each vertex of the tree, whole and far, says where the trunk is, so
+       the drawer can shrink the whole one into its far crown and push either
+       over as one round a tank or a builder (SCENE3D_LEAF_ANCHOR). */
+    for (v = first; v < out->vertCount; v++) {
       Scene3dVertex *vert = &out->verts[v];
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
