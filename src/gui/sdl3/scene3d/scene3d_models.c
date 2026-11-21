@@ -473,12 +473,12 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
   if (pose < 0 || pose >= SCENE3D_BUILDER_POSES || parachute) {
     pose = SCENE3D_BUILDER_STAND;
   }
-  /* Army greens: fatigues, sleeves and a helmet a little brighter than the
-     grass he walks on. His chest is his owner's colour. */
+  /* Army greens with a red helmet, as the classic sprite is green with a
+     red head. His chest is his owner's colour. */
   setRgb(legCol, 62, 96, 44);
   setRgb(bootCol, 40, 36, 34);
   setRgb(skinCol, 226, 190, 150);
-  setRgb(hatCol, 124, 176, 64);
+  setRgb(hatCol, 208, 44, 36);
   setRgb(packCol, 112, 92, 62);
   setRgb(toolCol, 70, 70, 76);
   setRgb(armCol, 78, 118, 52);

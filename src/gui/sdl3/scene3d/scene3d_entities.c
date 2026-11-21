@@ -1782,8 +1782,16 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       count++;
       setColour(p, kScene3dColourPlain);
       if (q->frame == LGM0 || q->frame == LGM1 || q->frame == LGM2) {
+        Scene3dGroundKind under = kindAt(om, x, z);
         p->kind = SCENE3D_MODEL_BUILDER;
         p->pos[1] = fxHeightAt(es, heights, x, z);
+        /* On a wall or a pillbox, which is where he is once he has built
+           one, he stands on top of it and not inside it out of sight. */
+        if (under == SCENE3D_GROUND_BUILDING) {
+          p->pos[1] += SCENE3D_WALL_HEIGHT;
+        } else if (under == SCENE3D_GROUND_PILL) {
+          p->pos[1] += SCENE3D_PILL_HEIGHT + 0.10f;
+        }
       } else {
         /* A whole-square sprite drawn from its corner. */
         x += 0.5f;
