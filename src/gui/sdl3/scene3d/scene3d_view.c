@@ -1219,7 +1219,7 @@ static void viewRadarColour(Scene3dGroundKind kind, uint8_t rgba[4]) {
   static const uint8_t colours[][3] = {
       [SCENE3D_GROUND_UNSEEN] = {0, 0, 0},
       [SCENE3D_GROUND_GRASS] = {86, 142, 62},
-      [SCENE3D_GROUND_SWAMP] = {74, 104, 86},
+      [SCENE3D_GROUND_SWAMP] = {90, 72, 96},
       [SCENE3D_GROUND_ROAD] = {96, 96, 100},
       [SCENE3D_GROUND_BRIDGE] = {120, 112, 100},
       [SCENE3D_GROUND_CRATER] = {96, 84, 60},

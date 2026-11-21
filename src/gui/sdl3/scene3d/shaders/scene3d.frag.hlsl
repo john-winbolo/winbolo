@@ -203,7 +203,12 @@ float4 main(FragmentInput input) : SV_Target0 {
       float mudFine = valueNoise(p * 11.0);
       mudFine = lerp(0.5, mudFine, saturate(1.0 - pixel * 14.0));
       float mudBroad = valueNoise(p * 1.3 + 7.0);
-      float3 mud = bare0 * (0.80 + 0.20 * mudFine + 0.16 * mudBroad);
+      /* The mud has a dull purple cast, so a swamp is told from the grass
+       * round it at a glance. The cast keeps the ground's own brightness, so
+       * remembered swamp stays as dim as its square. */
+      float bareBright = dot(bare0, float3(0.30, 0.50, 0.20));
+      float3 muddy = lerp(bare0, float3(1.12, 0.76, 1.16) * bareBright, 0.75);
+      float3 mud = muddy * (0.80 + 0.20 * mudFine + 0.16 * mudBroad);
       /* Tussocks: a clump in most cells of a grid, each off centre, fading
        * to the average of mud and reed before they are finer than a pixel. */
       float2 reedGrid = p * 4.0;
@@ -220,7 +225,7 @@ float4 main(FragmentInput input) : SV_Target0 {
       float ripple = valueNoise(p * 5.0 + float2(time * 0.2, -time * 0.15));
       /* The puddle takes the mud's own colour, darker and a little greyer,
        * so remembered swamp dims with the rest of its square. */
-      float3 puddle = bare0 * float3(0.50, 0.60, 0.62) * (0.9 + 0.2 * ripple);
+      float3 puddle = muddy * float3(0.50, 0.60, 0.62) * (0.9 + 0.2 * ripple);
       float rim = smoothstep(0.68, 0.735, lie) * (1.0 - pool);
       float3 marsh = lerp(mud * (1.0 - 0.18 * rim), puddle, pool);
       colour.rgb = lerp(colour.rgb, marsh, wet);
