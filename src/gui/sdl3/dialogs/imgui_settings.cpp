@@ -45,6 +45,7 @@
 
 extern "C" {
 #include "../sdl3draw.h"
+#include "../scene3d/scene3d_inset.h"  /* the corner map's three sizes */
 #include "../../ui_mode.h"
 #include "../../gamefront.h"
 #include "global.h"
@@ -1170,6 +1171,21 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dShake = shake;
                 gameFrontSaveCurrentPrefs();
             }
+            /* The same size the grip on the corner map's top right corner
+               sets, shown as whichever of the three it is nearest. */
+            const char *sizes[] = { "Small", "Medium", "Large" };
+            int size = scene3dInsetNearestChoice(gameFrontView3dInsetSize);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::Combo("Corner map size", &size, sizes, SCENE3D_INSET_SIZES)) {
+                gameFrontView3dInsetSize = scene3dInsetChoiceSize(size);
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("The small classic map on the left of the 3D "
+                             "view. It can also be resized by dragging the "
+                             "grip on its top right corner, zoomed with the "
+                             "mouse wheel and moved by dragging; a double "
+                             "click puts it back on your tank. It is never "
+                             "more than a third of the window's smaller side.");
         }
     }
 #endif

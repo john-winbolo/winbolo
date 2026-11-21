@@ -2955,6 +2955,8 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_lists",                run_scene3d_entities_lists                  },
     { "scene3d_entities_motion",               run_scene3d_entities_motion                 },
     { "scene3d_entities_false",                run_scene3d_entities_false                  },
+    { "scene3d_inset_size",                    run_scene3d_inset_size                      },
+    { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
     { "status_base_pick",                      run_status_base_pick                        },
 #ifdef WB_NETDEBUG
     { "netdebug_commanded_vs_executed",          run_netdebug_commanded_vs_executed          },

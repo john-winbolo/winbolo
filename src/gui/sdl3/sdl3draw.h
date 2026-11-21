@@ -133,6 +133,12 @@ void sdl3DrawScene3dRequestPicture(const char *path);
 int  sdl3DrawScene3dTakePictureResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* The snapshot the 3D scene was drawn from by the last
+   sdl3DrawFlushOverviewInWindow, handed out once, so a host can draw the
+   corner map from the same copy of the sim without filling another. NULL
+   when no 3D scene has been drawn since the last call. The snapshot stays
+   the renderer's own and valid until the next frame fills it. */
+const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void);
 /* A check for machines with no display to look at: with WINBOLO_FRAME_DUMP
    set to a .bmp path, saves the picture about to be presented, once, on the
    180th call. Called just before SDL_RenderPresent by the welcome screen and

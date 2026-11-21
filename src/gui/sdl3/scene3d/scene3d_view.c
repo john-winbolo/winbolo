@@ -48,7 +48,6 @@
 #define VIEW_MAX_PLACEMENTS  512
 #define VIEW_MAX_MODELS      256
 #define VIEW_MAX_LABELS      96
-#define VIEW_MAX_BLIPS       32
 /* Chunks whose centre is further than this from the point the camera looks
  * at are not drawn. The haze is complete well inside it. */
 #define VIEW_DRAW_RADIUS     46.0f
@@ -234,11 +233,6 @@ struct Scene3dView {
   float            labelCharW, labelLineH;
   Scene3dViewTank  tanks[MAX_TANKS];
   int              tankCount;
-  Scene3dViewBlip  blips[VIEW_MAX_BLIPS];
-  int              blipCount;
-  Scene3dViewRadarCell radarCells[SCENE3D_VIEW_RADAR_CELLS];
-  int                  radarCellCount;
-  float                radarTurn;
 
   float statMs;
   int   statChunks;
@@ -858,7 +852,7 @@ static void viewSmoothPlacements(Scene3dView *v, int total, float dt) {
   v->trackCount = nextCount;
 }
 
-/* ---- labels and the radar ---- */
+/* ---- labels ---- */
 
 /* The box in the picture round a thing `half` squares each way from `pos`
  * along the ground and `height` squares tall, as left, top, right, bottom.
@@ -1178,24 +1172,6 @@ static void viewLayoutLabels(Scene3dView *v, float dt) {
   v->labelMemoCount = out;
 }
 
-static void viewAddBlip(Scene3dView *v, const Scene3dPlacement *p) {
-  if (v->blipCount >= VIEW_MAX_BLIPS) {
-    return;
-  }
-  float dx = p->pos[0] - v->camera.focus[0];
-  float dz = p->pos[2] - v->camera.focus[2];
-  if (fabsf(dx) > SCENE3D_VIEW_RADAR_RANGE ||
-      fabsf(dz) > SCENE3D_VIEW_RADAR_RANGE) {
-    return;
-  }
-  float cy = cosf(v->camera.yaw), sy = sinf(v->camera.yaw);
-  Scene3dViewBlip *b = &v->blips[v->blipCount++];
-  b->right = dx * cy + dz * sy;
-  b->ahead = dx * sy - dz * cy;
-  memcpy(b->rgba, p->rgba, 4);
-  b->self = (p->flags & SCENE3D_ENT_SELF) != 0;
-}
-
 /* How far up the picture, in pixels, a name over a tank is moved so that it
  * sits clear of the hull when the camera looks down on it. */
 static float viewNameRaise(const Scene3dCamera *cam) {
@@ -1227,63 +1203,6 @@ static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
   t->playerNum = p->playerNum;
   memcpy(t->rgba, p->rgba, 4);
   snprintf(t->name, sizeof t->name, "%s", p->name);
-}
-
-/* A flat colour for a kind of ground, for the radar's plot. */
-static void viewRadarColour(Scene3dGroundKind kind, uint8_t rgba[4]) {
-  static const uint8_t colours[][3] = {
-      [SCENE3D_GROUND_UNSEEN] = {0, 0, 0},
-      [SCENE3D_GROUND_GRASS] = {86, 142, 62},
-      [SCENE3D_GROUND_SWAMP] = {90, 72, 96},
-      [SCENE3D_GROUND_ROAD] = {96, 96, 100},
-      [SCENE3D_GROUND_BRIDGE] = {120, 112, 100},
-      [SCENE3D_GROUND_CRATER] = {96, 84, 60},
-      [SCENE3D_GROUND_RUBBLE] = {128, 112, 96},
-      [SCENE3D_GROUND_FOREST] = {34, 88, 40},
-      [SCENE3D_GROUND_RIVER] = {60, 130, 200},
-      [SCENE3D_GROUND_DEEP_SEA] = {24, 70, 150},
-      [SCENE3D_GROUND_BOAT] = {150, 110, 70},
-      [SCENE3D_GROUND_BUILDING] = {150, 86, 62},
-      [SCENE3D_GROUND_HALF_BUILDING] = {130, 96, 80},
-      [SCENE3D_GROUND_PILL] = {220, 70, 60},
-      [SCENE3D_GROUND_BASE] = {230, 230, 235},
-  };
-  unsigned k = (unsigned)kind;
-  if (k >= sizeof colours / sizeof colours[0]) {
-    k = SCENE3D_GROUND_GRASS;
-  }
-  memcpy(rgba, colours[k], 3);
-  rgba[3] = 255;
-}
-
-/* The live squares round the focus, for the radar to plot under its dots. */
-static void viewRadarGround(Scene3dView *v, const OverviewMap *om) {
-  const int reach = (int)SCENE3D_VIEW_RADAR_RANGE;
-  int fx = (int)floorf(v->camera.focus[0]);
-  int fz = (int)floorf(v->camera.focus[2]);
-  float cy = cosf(v->camera.yaw), sy = sinf(v->camera.yaw);
-  v->radarTurn = v->camera.yaw;
-  for (int mz = fz - reach; mz <= fz + reach; mz++) {
-    for (int mx = fx - reach; mx <= fx + reach; mx++) {
-      if (mx < 0 || mz < 0 || mx >= MAP_ARRAY_SIZE || mz >= MAP_ARRAY_SIZE ||
-          v->radarCellCount >= SCENE3D_VIEW_RADAR_CELLS) {
-        continue;
-      }
-      if (scene3dGroundIsRemembered(om->flags[mx][mz])) {
-        continue;
-      }
-      Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[mx][mz]);
-      if (kind == SCENE3D_GROUND_UNSEEN) {
-        continue;
-      }
-      float dx = (float)mx + 0.5f - v->camera.focus[0];
-      float dz = (float)mz + 0.5f - v->camera.focus[2];
-      Scene3dViewRadarCell *c = &v->radarCells[v->radarCellCount++];
-      c->right = dx * cy + dz * sy;
-      c->ahead = dx * sy - dz * cy;
-      viewRadarColour(kind, c->rgba);
-    }
-  }
 }
 
 static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
@@ -1499,8 +1418,6 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->labelCount = 0;
   v->labelOwnerCount = 0;
   v->tankCount = 0;
-  v->blipCount = 0;
-  v->radarCellCount = 0;
   v->statChunks = 0;
   v->statModels = 0;
 
@@ -1703,7 +1620,6 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                    p->kind == SCENE3D_MODEL_TANK_BOAT) &&
                   !(p->flags & SCENE3D_ENT_EFFECT);
       if (tank) {
-        viewAddBlip(v, p);
         viewAddTank(v, p);
         int owner = viewAddLabelOwner(v, p->pos, 0.65f, 0.75f, true);
         if (v->labelSelf || !(p->flags & SCENE3D_ENT_SELF)) {
@@ -1720,7 +1636,6 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
     viewItemLabels(v, in);
     viewLayoutLabels(v, dt);
-    viewRadarGround(v, om);
 
     const Scene3dPlacement *marked =
         v->markPlayer == SCENE3D_VIEW_MARK_SELF ? self : NULL;
@@ -2014,8 +1929,8 @@ bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
     x -= cam->viewW * 0.5f;
     y -= cam->viewH * 0.5f;
   } else {
-    /* Behind it: the way round, as the radar plots it, and always towards
-       the bottom of the picture. */
+    /* Behind it: the way round, turned so that up is the way the camera
+       looks, and always towards the bottom of the picture. */
     float gx = mapX - cam->eye[0], gz = mapY - cam->eye[2];
     float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
     x = gx * cy + gz * sy;
@@ -2059,26 +1974,6 @@ int scene3dViewLabelCount(const Scene3dView *v) {
 
 const Scene3dViewLabel *scene3dViewLabels(const Scene3dView *v) {
   return v != NULL ? v->labels : NULL;
-}
-
-int scene3dViewRadarCellCount(const Scene3dView *v) {
-  return v != NULL ? v->radarCellCount : 0;
-}
-
-const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v) {
-  return v != NULL ? v->radarCells : NULL;
-}
-
-float scene3dViewRadarTurn(const Scene3dView *v) {
-  return v != NULL ? v->radarTurn : 0.0f;
-}
-
-int scene3dViewBlipCount(const Scene3dView *v) {
-  return v != NULL ? v->blipCount : 0;
-}
-
-const Scene3dViewBlip *scene3dViewBlips(const Scene3dView *v) {
-  return v != NULL ? v->blips : NULL;
 }
 
 void scene3dViewStats(const Scene3dView *v, float *renderMs, int *chunksDrawn,

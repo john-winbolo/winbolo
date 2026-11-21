@@ -82,6 +82,7 @@ extern "C" {
 #include "overview_view.h"
 #if defined(WINBOLO_SCENE3D)
 #include "scene3d_view.h"
+#include "scene3d_inset.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
 #include "key_claims.h"     /* keyIsClaimedByGame */
@@ -1696,7 +1697,9 @@ static bool panelsShareKeyboard(void) {
 #define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
                                         pixel the pointer is dragged */
 #define VIEW3D_NOTICE_MS      6000
-#define VIEW3D_RADAR_HALF     46.0f  /* half the radar's side, in pixels */
+#define VIEW3D_INSET_GRIP     12.0f  /* side of the corner map's resize grip */
+#define VIEW3D_INSET_WEDGE    14.0f  /* length of the camera wedge on it */
+#define VIEW3D_INSET_WEDGE_HALF 0.45f /* radians the wedge opens either side */
 
 static bool        s_view3dApplied     = false;
 static bool        s_view3dTold        = false;
@@ -1712,6 +1715,28 @@ static bool        s_view3dGameDrawn   = false;
    game was running at the last frame. */
 static bool        s_view3dScrollHeld  = false;
 static bool        s_view3dWasRunning  = false;
+
+/* The small classic map in the scene's corner. It has an OverviewView of its
+   own, so its zoom and where it looks are its own and the full screen map's
+   and the pop-out's are left as they were. It is drawn before the ImGui frame
+   is built (view3dInsetRenderOffscreen), from the snapshot the 3D scene was
+   drawn from, at the size the last frame placed it at; the frame then puts
+   the picture on the scene and takes its wheel, drag and grip. Made on the
+   first frame that shows it and dropped with the game. */
+static OverviewView *s_view3dInset          = nullptr;
+/* The side the last frame placed it at, in pixels, or 0 when it was not
+   shown; and whether this frame's picture was drawn. */
+static int           s_view3dInsetPx        = 0;
+static bool          s_view3dInsetDrawn     = false;
+/* The player's tank in this frame's picture, in its pixels, and on the map:
+   set only when the map drew the tank. */
+static bool          s_view3dInsetTankShown = false;
+static float         s_view3dInsetTankSX    = 0.0f;
+static float         s_view3dInsetTankSY    = 0.0f;
+static float         s_view3dInsetTankMapX  = 0.0f;
+static float         s_view3dInsetTankMapY  = 0.0f;
+/* The side when a drag of the grip began. */
+static float         s_view3dInsetGripFrom  = 0.0f;
 
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
  * never is. */
@@ -1759,6 +1784,14 @@ static void view3dGameOver(void) {
     s_view3dOpened  = false;
     s_view3dGameDrawn = false;
     s_view3dWasRunning = false;
+    /* The corner map's camera belongs to this game: the next opens on the
+       tank, following it, at the saved zoom. Its picture is on the main
+       renderer, so it goes before any teardown of that. */
+    overviewViewDestroy(s_view3dInset);
+    s_view3dInset = nullptr;
+    s_view3dInsetPx = 0;
+    s_view3dInsetDrawn = false;
+    s_view3dInsetTankShown = false;
 }
 
 /* The game's picture is drawn before the frame's overlay, and the overlay is
@@ -2041,55 +2074,174 @@ static void view3dText(ImDrawList *dl, float cx, float cy, ImU32 colour,
     dl->AddText(pos, colour, text);
 }
 
-/* The radar: the tanks in the block of squares round the player, plotted
- * with the way the camera looks at the top. */
-static void view3dRadar(ImDrawList *dl, const Scene3dView *view, float left,
-                        float top) {
-    const float half = VIEW3D_RADAR_HALF;
-    ImVec2 centre(left + half, top + half);
-    dl->AddRectFilled(ImVec2(centre.x - half, centre.y - half),
-                      ImVec2(centre.x + half, centre.y + half),
-                      IM_COL32(10, 16, 22, 150), 3.0f);
-    dl->AddRect(ImVec2(centre.x - half, centre.y - half),
-                ImVec2(centre.x + half, centre.y + half),
-                IM_COL32(200, 210, 220, 170), 3.0f);
-    float perSquareG = (half - 4.0f) / SCENE3D_VIEW_RADAR_RANGE;
-    {
-        /* The live block's ground, faint, under the dots: each square a
-           small quad turned with the camera as the dots are. */
-        int cells = scene3dViewRadarCellCount(view);
-        const Scene3dViewRadarCell *cell = scene3dViewRadarCells(view);
-        float turn = scene3dViewRadarTurn(view);
-        float h  = perSquareG * 0.5f;
-        /* A square's east and south sides, in the radar's right and down. */
-        ImVec2 east(SDL_cosf(turn) * h, -SDL_sinf(turn) * h);
-        ImVec2 south(SDL_sinf(turn) * h, SDL_cosf(turn) * h);
-        dl->PushClipRect(ImVec2(centre.x - half + 1.0f, centre.y - half + 1.0f),
-                         ImVec2(centre.x + half - 1.0f, centre.y + half - 1.0f), true);
-        for (int i = 0; i < cells; i++) {
-            ImVec2 c(centre.x + cell[i].right * perSquareG,
-                     centre.y - cell[i].ahead * perSquareG);
-            ImU32 col = IM_COL32(cell[i].rgba[0], cell[i].rgba[1], cell[i].rgba[2], 120);
-            dl->AddQuadFilled(ImVec2(c.x - east.x - south.x, c.y - east.y - south.y),
-                              ImVec2(c.x + east.x - south.x, c.y + east.y - south.y),
-                              ImVec2(c.x + east.x + south.x, c.y + east.y + south.y),
-                              ImVec2(c.x - east.x + south.x, c.y - east.y + south.y),
-                              col);
-        }
-        dl->PopClipRect();
+/* Draws the corner map's picture for this frame, before the ImGui frame is
+ * built: the target switch belongs between whole draws and not in the middle
+ * of a draw list. Drawn on the main renderer from the snapshot the 3D scene
+ * was just drawn from, so the sim is not read a second time, at the side the
+ * last frame placed the map at. Every frame takes the snapshot, shown or not,
+ * so a later frame never draws from a stale one. */
+static void view3dInsetRenderOffscreen(void) {
+    const OverviewSnapshot *snap = sdl3DrawScene3dTakeSnapshot();
+    int px = s_view3dInsetPx;
+    s_view3dInsetPx = 0;
+    s_view3dInsetDrawn = false;
+    s_view3dInsetTankShown = false;
+    if (snap == nullptr || px <= 0 || s_renderer == nullptr ||
+        !sdl3DrawIsScene3d()) {
+        return;
     }
-    dl->AddLine(ImVec2(centre.x, centre.y - half + 3.0f),
-                ImVec2(centre.x, centre.y - half + 10.0f),
-                IM_COL32(200, 210, 220, 170));
-    int count = scene3dViewBlipCount(view);
-    const Scene3dViewBlip *blips = scene3dViewBlips(view);
-    float perSquare = (half - 4.0f) / SCENE3D_VIEW_RADAR_RANGE;
-    for (int i = 0; i < count; i++) {
-        const Scene3dViewBlip *b = &blips[i];
-        ImVec2 at(centre.x + b->right * perSquare, centre.y - b->ahead * perSquare);
-        dl->AddCircleFilled(at, b->self ? 3.5f : 3.0f,
-                            IM_COL32(b->rgba[0], b->rgba[1], b->rgba[2], 255));
-        dl->AddCircle(at, b->self ? 3.5f : 3.0f, IM_COL32(0, 0, 0, 220));
+    if (s_view3dInset == nullptr) {
+        s_view3dInset = overviewViewCreate();
+        if (s_view3dInset == nullptr) return;
+        OverviewCamera *cam = overviewViewCamera(s_view3dInset);
+        overviewCameraSetZoomScale(cam, gameFrontView3dInsetZoom);
+        cam->follow = true;
+    }
+    /* No gunsight sprite: the scene shows the gunsight, and the overview's
+       own copy of the sprite is kept on the pop-out's renderer. The view's
+       render always leaves the window's target, so the one found on entry
+       is put back. */
+    SDL_Texture *prevTarget = SDL_GetRenderTarget(s_renderer);
+    overviewViewRenderOffscreen(s_view3dInset, s_renderer,
+                                sdl3DrawGetTilesTexture(),
+                                sdl3DrawGetSheetScale(), nullptr, px, px,
+                                snap, false);
+    SDL_SetRenderTarget(s_renderer, prevTarget);
+    s_view3dInsetDrawn = overviewViewGetTexture(s_view3dInset) != nullptr;
+
+    /* The tank, for the camera wedge, only where the map drew it: not while
+       dead, not through the death's black, and not when the filter that
+       decides which tanks the map shows left it out. */
+    float tx = 0.0f, ty = 0.0f;
+    if (s_view3dInsetDrawn && !overviewSnapshotBlackout(snap) &&
+        overviewSnapshotSelfDrawn(snap) &&
+        overviewSnapshotTankPos(snap, &tx, &ty)) {
+        overviewCameraWorldToScreen(overviewViewCamera(s_view3dInset), px, px,
+                                    tx, ty, &s_view3dInsetTankSX,
+                                    &s_view3dInsetTankSY);
+        s_view3dInsetTankMapX  = tx;
+        s_view3dInsetTankMapY  = ty;
+        s_view3dInsetTankShown = true;
+    }
+}
+
+/* The corner map's wheel, drag, double click and grip, as two items over its
+ * square at (left, top), size pixels a side, in the in-window frame's
+ * window. The wheel steps the zoom; a left drag pans and stops following; a
+ * double click goes back to the tank and follows it again; the grip on the
+ * top right corner resizes the square. Nothing here builds, moves the build
+ * cursor or the gunsight, or changes the pointer: the camera is driven
+ * directly. True while the pointer is over the map or one of its items is
+ * held, for the scene to leave the pointer alone. */
+static bool view3dInsetInput(float left, float top, float size, float rw,
+                             float rh) {
+    ImGuiIO &io = ImGui::GetIO();
+    OverviewCamera *cam = overviewViewCamera(s_view3dInset);
+    int px = (int)size;
+
+    /* Overlap allowed, so the grip submitted after it takes the corner, and
+       no nav, so the keyboard never makes either the active item. */
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::SetCursorScreenPos(ImVec2(left, top));
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##View3dInset", ImVec2(size, size));
+    bool mapHovered = ImGui::IsItemHovered();
+    bool mapHeld    = ImGui::IsItemActive();
+
+    ImGui::SetCursorScreenPos(ImVec2(left + size - VIEW3D_INSET_GRIP, top));
+    ImGui::InvisibleButton("##View3dInsetGrip",
+                           ImVec2(VIEW3D_INSET_GRIP, VIEW3D_INSET_GRIP));
+    bool gripHovered = ImGui::IsItemHovered();
+    bool gripHeld    = ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) s_view3dInsetGripFrom = size;
+    bool gripLetGo   = ImGui::IsItemDeactivated();
+    ImGui::PopItemFlag();
+
+    if (gripHeld) {
+        ImVec2 from = io.MouseClickedPos[ImGuiMouseButton_Left];
+        ImVec2 at   = ImGui::GetMousePos();
+        float want = scene3dInsetClampSize(
+            scene3dInsetDragSize(s_view3dInsetGripFrom, at.x - from.x,
+                                 at.y - from.y),
+            rw, rh);
+        if (want != gameFrontView3dInsetSize) gameFrontView3dInsetSize = want;
+    }
+    if (gripLetGo) gameFrontSaveWindowSettings();
+
+    if (cam != nullptr) {
+        if ((mapHovered || gripHovered) && io.MouseWheel != 0.0f) {
+            /* Following, the zoom keeps the tank in the middle; free, it keeps
+               the point under the pointer where it is. */
+            ImVec2 at = ImGui::GetMousePos();
+            overviewCameraZoomAt(cam, px, px, at.x - left, at.y - top,
+                                 io.MouseWheel > 0.0f ? 1 : -1);
+            float zoom = overviewCameraZoomScale(cam);
+            if (zoom != gameFrontView3dInsetZoom) {
+                gameFrontView3dInsetZoom = zoom;
+                gameFrontSaveWindowSettings();
+            }
+        }
+        if (mapHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (s_view3dInsetTankShown) {
+                overviewCameraCenterOnTank(cam, px, px, s_view3dInsetTankMapX,
+                                           s_view3dInsetTankMapY);
+            } else {
+                overviewCameraScrollCancel(cam);
+                cam->follow = true;
+            }
+        } else if (mapHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
+                   (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+            overviewCameraPan(cam, px, px, -io.MouseDelta.x, -io.MouseDelta.y);
+        }
+    }
+
+    ImVec2 at = ImGui::GetMousePos();
+    bool over = at.x >= left && at.x < left + size && at.y >= top &&
+                at.y < top + size;
+    return over || mapHeld || gripHeld;
+}
+
+/* The corner map's picture at (left, top), size pixels a side: the classic
+ * map round the player, north up, with a wedge on the player's tank opening
+ * the way the 3D camera looks, and the grip in the top right corner. yaw is
+ * the camera's, radians clockwise from north. */
+static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
+                            float yaw) {
+    ImVec2 lo(left, top), hi(left + size, top + size);
+    dl->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, 200), 3.0f);
+    SDL_Texture *tex = overviewViewGetTexture(s_view3dInset);
+    int texW = 0, texH = 0;
+    overviewViewGetSize(s_view3dInset, &texW, &texH);
+    if (s_view3dInsetDrawn && tex != nullptr && texW > 0 && texH > 0) {
+        /* While the grip is dragged the picture is a frame behind the size,
+           and is stretched to it for that frame. */
+        imguiPushNearestSamplingOn(dl);
+        dl->AddImage((ImTextureID)tex, lo, hi);
+        imguiPopNearestSamplingOn(dl);
+        if (s_view3dInsetTankShown) {
+            float sx = left + s_view3dInsetTankSX * size / (float)texW;
+            float sy = top + s_view3dInsetTankSY * size / (float)texH;
+            float xy[6];
+            scene3dInsetWedge(sx, sy, yaw, VIEW3D_INSET_WEDGE,
+                              VIEW3D_INSET_WEDGE_HALF, xy);
+            dl->PushClipRect(lo, hi, true);
+            dl->AddTriangleFilled(ImVec2(xy[0], xy[1]), ImVec2(xy[2], xy[3]),
+                                  ImVec2(xy[4], xy[5]),
+                                  IM_COL32(255, 255, 255, 70));
+            dl->AddLine(ImVec2(xy[0], xy[1]), ImVec2(xy[2], xy[3]),
+                        IM_COL32(255, 255, 255, 200), 1.0f);
+            dl->AddLine(ImVec2(xy[0], xy[1]), ImVec2(xy[4], xy[5]),
+                        IM_COL32(255, 255, 255, 200), 1.0f);
+            dl->PopClipRect();
+        }
+    }
+    dl->AddRect(lo, hi, IM_COL32(200, 210, 220, 170), 3.0f);
+    /* The grip: three short diagonal strokes in the top right corner. */
+    for (int i = 1; i <= 3; i++) {
+        float d = (float)i * 3.0f;
+        dl->AddLine(ImVec2(hi.x - d - 1.0f, lo.y + 2.0f),
+                    ImVec2(hi.x - 2.0f, lo.y + d + 1.0f),
+                    IM_COL32(220, 225, 230, 200), 1.0f);
     }
 }
 
@@ -2582,14 +2734,26 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
 /* The 3D view's share of the in-window frame's input and overlay, in the
  * place the full screen map's pan, zoom and readout have. onMap is the
  * pointer over the scene and not over a HUD panel or another window. The
- * scene was drawn at (rx, ry), rw x rh. The radar's top left corner goes at
- * (radarLeft, radarTop). */
+ * scene was drawn at (rx, ry), rw x rh. The corner map's top left corner goes
+ * at (insetLeft, insetTop), insetSize pixels a side; a size of 0 leaves it
+ * out. */
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
-                        float rh, float radarLeft, float radarTop,
-                        const float clear[4]) {
+                        float rh, float insetLeft, float insetTop,
+                        float insetSize, const float clear[4]) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
+
+    /* The corner map takes the pointer over it, ahead of everything below:
+       its wheel zooms the map and not the camera, and its clicks and drags
+       neither build nor look round. The next frame's picture is drawn at
+       this size. */
+    if (insetSize > 0.0f) {
+        if (view3dInsetInput(insetLeft, insetTop, insetSize, rw, rh)) {
+            onMap = false;
+        }
+        s_view3dInsetPx = (int)insetSize;
+    }
 
     float slide = gameFrontView3dSlide;
     if (onMap && io.MouseWheel != 0.0f) slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
@@ -2682,7 +2846,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     {
         /* What the view lays the next frame's labels out with: the size of
-           this font's text, and the panels and the radar to keep clear of. */
+           this font's text, and the panels and the corner map to keep
+           clear of. */
         ImVec2 sample = ImGui::CalcTextSize("Mn0e");
         scene3dViewSetLabelMetrics(view, sample.x * 0.25f, sample.y);
         float avoid[VIEW3D_PANELS + 2][4];
@@ -2690,12 +2855,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         for (int i = 0; i < VIEW3D_PANELS; i++) {
             SDL_memcpy(avoid[avoidCount++], s_view3dPanel[i], sizeof(avoid[i]));
         }
-        if (gameFrontView3dSlide < 0.9f) {
+        if (insetSize > 0.0f) {
             float *r = avoid[avoidCount++];
-            r[0] = radarLeft - rx;
-            r[1] = radarTop - ry;
-            r[2] = radarLeft - rx + 2.0f * VIEW3D_RADAR_HALF;
-            r[3] = radarTop - ry + 2.0f * VIEW3D_RADAR_HALF;
+            r[0] = insetLeft - rx;
+            r[1] = insetTop - ry;
+            r[2] = insetLeft - rx + insetSize;
+            r[3] = insetTop - ry + insetSize;
         }
         /* The base stock marks as the last frame drew them. */
         if (s_view3dStockShown) {
@@ -2745,8 +2910,10 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
     view3dHint(dl, rx, ry, rw, rh, clear);
-    if (gameFrontView3dSlide < 0.9f) {
-        view3dRadar(dl, view, radarLeft, radarTop);
+    if (insetSize > 0.0f) {
+        const Scene3dCamera *camera = scene3dViewCamera(view);
+        view3dInsetDraw(dl, insetLeft, insetTop, insetSize,
+                        camera != nullptr ? camera->yaw : 0.0f);
     }
     dl->PopClipRect();
 }
@@ -4063,11 +4230,16 @@ static void renderOverviewInWindow(ClientSim *cs) {
         /* The 3D view is on the frame in the map's place, and takes its own
            input: the map's pan, zoom, pings and readout mean nothing to it. */
         if (sdl3DrawIsScene3d()) {
+            /* The corner map's side: the player's choice, held to what this
+               scene allows. It is left out near straight above, where the
+               scene is itself a map round the tank. */
+            float insetSize = scene3dInsetClampSize(gameFrontView3dInsetSize,
+                                                    rw, rh);
             /* Under the build strip where there is one, and in the bottom
                left corner where there is not. */
-            float radarTop = haveHud
+            float insetTop = haveHud
                 ? ry + hud.buildY + hud.buildH + 10.0f
-                : ry + rh - 2.0f * VIEW3D_RADAR_HALF - 10.0f;
+                : ry + rh - insetSize - 10.0f;
             /* The part of the scene no panel covers, as left, top, right
                and bottom from the scene's corner: the build strip is on the
                left, the status column on the right and the newswire along
@@ -4088,22 +4260,24 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 if (hud.columnW > 0.0f && hud.columnX > clear[0]) clear[2] = hud.columnX;
                 if (hud.newswireH > 0.0f && hud.newswireY > 0.0f) clear[3] = hud.newswireY;
             }
-            /* In a short window the strip leaves no room under it above the
-               newswire, and the radar stands beside it, their bottoms level.
-               The newswire is taken where the layout has it and not where
-               its slide has it, so the radar does not move as it comes and
-               goes. */
-            float radarLeft = rx + 10.0f;
+            /* In a short window, or with a large corner map, the strip
+               leaves no room under it above the newswire, and the map stands
+               beside it, their bottoms level, though never above the top of
+               the scene. The newswire is taken where the layout has it and
+               not where its slide has it, so the map does not move as it
+               comes and goes. */
+            float insetLeft = rx + 10.0f;
             if (haveHud) {
                 float newsTop = rh - hud.newswireH;
-                if (radarTop + 2.0f * VIEW3D_RADAR_HALF > ry + newsTop - 4.0f) {
-                    radarLeft = rx + hud.buildX + hud.buildW + 10.0f;
-                    radarTop  = ry + hud.buildY + hud.buildH -
-                                2.0f * VIEW3D_RADAR_HALF;
+                if (insetTop + insetSize > ry + newsTop - 4.0f) {
+                    insetLeft = rx + hud.buildX + hud.buildW + 10.0f;
+                    insetTop  = ry + hud.buildY + hud.buildH - insetSize;
+                    if (insetTop < ry + 4.0f) insetTop = ry + 4.0f;
                 }
             }
-            view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, radarLeft,
-                        radarTop, clear);
+            if (gameFrontView3dSlide >= 0.9f) insetSize = 0.0f;
+            view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, insetLeft,
+                        insetTop, insetSize, clear);
             ImGui::End();
             return;
         }
@@ -11732,6 +11906,12 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        game view and the full screen map were drawn before this call, so the
        target switch lands between whole draws, as theirs does. */
     mapOverviewPanelRenderOffscreen(cs);
+#endif
+#if defined(WINBOLO_SCENE3D)
+    /* The 3D view's corner map, for the same reason and at the same point:
+       the 3D scene was drawn before this call, from the snapshot the map is
+       drawn from. */
+    view3dInsetRenderOffscreen();
 #endif
 
     /* Ahead of every context's NewFrame this frame; see its comment. */

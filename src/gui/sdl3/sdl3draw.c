@@ -219,6 +219,9 @@ static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 static int           gScene3dHoverX     = -1;
 static int           gScene3dHoverY     = -1;
+/* Whether a 3D scene has been drawn from the snapshot since the corner map
+   last took it (sdl3DrawScene3dTakeSnapshot). */
+static bool          gScene3dSnapDrawn  = FALSE;
 #endif
 static SDL_FRect     gOverviewRect     = { 0.0f, 0.0f, 0.0f, 0.0f };
 
@@ -2058,6 +2061,16 @@ int sdl3DrawScene3dTakePictureResult(void) {
 #endif
 }
 
+const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (!gScene3dSnapDrawn) return NULL;
+  gScene3dSnapDrawn = FALSE;
+  return gOverviewSnapshot;
+#else
+  return NULL;
+#endif
+}
+
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
@@ -3318,6 +3331,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
   SDL_Texture *sceneTex = NULL;
 #if defined(WINBOLO_SCENE3D)
   if (gScene3dOn) sceneTex = scene3dFrame(w, h);
+  gScene3dSnapDrawn = sceneTex != NULL;
   if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
     scene3dSavePicture(sceneTex, w, h);
   }

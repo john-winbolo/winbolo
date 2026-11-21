@@ -1205,6 +1205,11 @@ extern bool  gameFrontView3dHudBaseBeams;
    camera shaking at an explosion near the tank. */
 extern bool  gameFrontView3dGrid;
 extern bool  gameFrontView3dShake;
+/* The small classic map in the 3D view's corner: its side in pixels, which
+   the grip on its corner and Settings both set and the view holds to what
+   the window allows, and its zoom as a scale on the overview's ladder. */
+extern float gameFrontView3dInsetSize;
+extern float gameFrontView3dInsetZoom;
 /* Whether the note on the 3D view's keys has been shown: it is shown once. */
 extern bool  gameFrontView3dHintShown;
 

@@ -81,14 +81,6 @@ typedef struct Scene3dViewLabel {
   char    text[SCENE3D_VIEW_LABEL_TEXT];
 } Scene3dViewLabel;
 
-/* A tank as the radar plots it: squares from the camera's focus, turned so
- * that up on the radar is the way the camera looks. */
-typedef struct Scene3dViewBlip {
-  float   right, ahead;
-  uint8_t rgba[4];
-  bool    self;
-} Scene3dViewBlip;
-
 /* A tank in the last picture, for a host that draws its own marks over or
  * towards it: an armour bar, an arrow at the picture's edge. (x, y) is the
  * point over the tank a name is centred on, in pixels from the picture's top
@@ -109,19 +101,6 @@ typedef struct Scene3dViewTank {
 #define SCENE3D_VIEW_TANK_SELF  1
 #define SCENE3D_VIEW_TANK_ALLY  2
 #define SCENE3D_VIEW_TANK_ENEMY 3
-
-/* How far from the focus the radar reaches, in squares: the half width of
- * the block of squares a client is sent round its tank. */
-#define SCENE3D_VIEW_RADAR_RANGE 14.5f
-
-/* One live square of ground under the radar's dots: its middle, placed as a
- * blip is, and a flat colour for what stands on it. */
-typedef struct Scene3dViewRadarCell {
-  float   right, ahead;
-  uint8_t rgba[4];
-} Scene3dViewRadarCell;
-
-#define SCENE3D_VIEW_RADAR_CELLS (29 * 29)
 
 /* device is the GPU device behind renderer (SDL_GetGPURendererDevice); the
  * caller keeps both alive until scene3dViewDestroy. NULL when either is NULL
@@ -305,20 +284,6 @@ bool scene3dViewNumberPoint(const Scene3dView *v, float mapX, float mapY,
  * along. False when the point is where the camera looks. */
 bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
                           float *dx, float *dy);
-
-/* The tanks within SCENE3D_VIEW_RADAR_RANGE of the focus at the last
- * render. */
-int                    scene3dViewBlipCount(const Scene3dView *v);
-const Scene3dViewBlip *scene3dViewBlips(const Scene3dView *v);
-
-/* The live squares within the radar's range at the last render, and the
- * camera's turn (radians clockwise from north) they were placed with: a
- * square's east side lies along (cos turn, sin turn) in (right, ahead) and
- * its south side along (sin turn, -cos turn). Squares the player only
- * remembers are left out, so the plot shows the live block's shape. */
-int   scene3dViewRadarCellCount(const Scene3dView *v);
-const Scene3dViewRadarCell *scene3dViewRadarCells(const Scene3dView *v);
-float scene3dViewRadarTurn(const Scene3dView *v);
 
 /* What a frame spends on its looks: low leaves out the glow, the shading of
  * creases, the blur and the tone curve; high adds to medium. Medium until
