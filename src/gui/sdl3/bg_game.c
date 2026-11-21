@@ -982,7 +982,7 @@ void bgGameRender(BgGame *bg, SDL_Renderer *renderer, int screenW, int screenH) 
     if (bgGame3dWanted()) {
         const int box[4] = { bg->mapMinX, bg->mapMinY, bg->mapMaxX, bg->mapMaxY };
         threadsWaitForMutex();
-        bgGame3dFeed(bg->sim, box, bg->cameraPlayer, bg->numTeams);
+        bgGame3dFeed(bg->sim, box, bg->cameraPlayer);
         threadsReleaseMutex();
         if (bgGame3dDraw(renderer, screenW, screenH)) {
             bgFrameDrop(bg, bg->frameRenderer == renderer);

@@ -37,7 +37,6 @@
 #include "util.h"
 
 #include "../gamefront.h"
-#include "map_colours.h"
 #include "mapview.h"
 #include "sdl3draw.h"
 #include "sprite_positions.h"
@@ -80,7 +79,6 @@ static struct screenLgmObj     s_lgmNodes[MAX_TANKS];
 static int                     s_lgmCount = 0;
 static struct screenBulletsObj s_bulletNodes[BG3D_MAX_BULLETS];
 static int                     s_bulletCount = 0;
-static uint8_t      s_colours[MAX_TANKS][4];
 
 static int    s_follow = -1;       /* the tank the camera is with */
 static BYTE   s_lastPrefer = 0xFF;
@@ -167,8 +165,7 @@ static void followSlot(int slot, Uint64 now) {
   s_deadSinceMs = 0;
 }
 
-void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot,
-                  int numTeams) {
+void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot) {
   static ShellRender shells[256];
   static ExplosionRender explosions[128];
   static TankExplosionRender tankExplosions[64];
@@ -251,17 +248,12 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot,
   }
   s_map->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
 
-  /* Tanks, each in its team's colour, or its own where there are no teams. */
+  /* Tanks, coloured as the flat view colours them: the followed tank as the
+     player's own, its allies as allies and the rest as enemies. */
   memset(&s_tanks, 0, sizeof s_tanks);
   for (BYTE i = 0; i < MAX_TANKS; i++) {
     TankRenderInfo t;
     TankInfo full;
-    int colour = numTeams > 0 ? (i % numTeams) : i;
-    SDL_FColor c = mapColourTeam(colour % MAP_COLOUR_TEAM_COUNT);
-    s_colours[i][0] = (uint8_t)(c.r * 255.0f + 0.5f);
-    s_colours[i][1] = (uint8_t)(c.g * 255.0f + 0.5f);
-    s_colours[i][2] = (uint8_t)(c.b * 255.0f + 0.5f);
-    s_colours[i][3] = 255;
     if (!serverSimGetTankRender(sim, i, &t) || !t.alive) {
       continue;
     }
@@ -278,7 +270,19 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot,
     p->px = (BYTE)(p->wx >> 4);
     p->py = (BYTE)(p->wy >> 4);
     p->angle = (BYTE)t.angle;
-    p->frame = (BYTE)((t.on_boat ? TANK_EVILBOAT_0 : TANK_EVIL_0) + t.dir);
+    BYTE frameBase;
+    switch (serverSimGetTankAllianceFor(sim, self, i)) {
+      case tankSelf:
+        frameBase = t.on_boat ? TANK_SELFBOAT_0 : TANK_SELF_0;
+        break;
+      case tankAllie:
+        frameBase = t.on_boat ? TANK_GOODBOAT_0 : TANK_GOOD_0;
+        break;
+      default:
+        frameBase = t.on_boat ? TANK_EVILBOAT_0 : TANK_EVIL_0;
+        break;
+    }
+    p->frame = (BYTE)(frameBase + t.dir);
     p->playerNum = i;
     p->playerName[0] = '\0';
     if (serverSimGetTankInfo(sim, i, &full)) {
@@ -419,7 +423,6 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     bullets = &s_bulletNodes[i];
   }
 
-  scene3dViewSetPlayerColours(s_view, s_colours, MAX_TANKS);
   scene3dViewSetGroundTiles(s_view, gameFrontView3dTiles);
   scene3dViewSetQuality(s_view, gameFrontView3dQuality);
   scene3dViewSetSlide(s_view, BG3D_SLIDE);

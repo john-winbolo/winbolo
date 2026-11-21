@@ -48,10 +48,11 @@ bool bgGame3dWanted(void);
 /* Copies the sim's ground, tanks, builders and shells. box is the map content
  * (minX, minY, maxX, maxY in squares); squares outside it are read once and
  * those inside it a share at a time, every few frames. preferSlot is the tank
- * the flat view follows: the camera goes to it whenever it changes. numTeams
- * is 0 for a game with no teams. Call with the sim's mutex held. */
-void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot,
-                  int numTeams);
+ * the flat view follows: the camera goes to it whenever it changes. The tank
+ * the camera is with is drawn as the player's own, its allies as allies and
+ * the others as enemies, as the flat view does for the tank it follows. Call
+ * with the sim's mutex held. */
+void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot);
 
 /* Draws the last feed over the whole of a width x height screen. false when
  * nothing was drawn, and the caller draws the flat map instead. */
