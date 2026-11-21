@@ -464,6 +464,22 @@ float scene3dViewSlide(const Scene3dView *v) {
   return v != NULL ? v->camera.slide : 0.0f;
 }
 
+void scene3dViewLookHold(Scene3dView *v, bool held) {
+  if (v != NULL) {
+    scene3dCameraLookHold(&v->camera, held);
+  }
+}
+
+void scene3dViewLookBy(Scene3dView *v, float yaw, float pitch) {
+  if (v != NULL) {
+    scene3dCameraLookBy(&v->camera, yaw, pitch);
+  }
+}
+
+bool scene3dViewLookHeld(const Scene3dView *v) {
+  return v != NULL && v->camera.lookHeld;
+}
+
 void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading) {
   if (v == NULL) {

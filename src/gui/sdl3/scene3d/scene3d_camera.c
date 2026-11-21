@@ -243,6 +243,20 @@ void scene3dCameraSetSlide(Scene3dCamera *cam, float slide) {
   cam->slide = slide;
 }
 
+void scene3dCameraLookHold(Scene3dCamera *cam, bool held) {
+  if (cam->lookHeld && !held) {
+    /* However many times round it was taken, it goes back the short way. */
+    cam->lookYaw = wrapPi(cam->lookYaw);
+  }
+  cam->lookHeld = held;
+}
+
+void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch) {
+  if (!cam->lookHeld || !isfinite(yaw) || !isfinite(pitch)) return;
+  cam->lookYaw = wrapPi(cam->lookYaw + yaw);
+  cam->lookPitch += pitch;
+}
+
 float scene3dCameraFollowWeight(float slide) {
   /* All or nothing. A heading goes round a circle and a part of a heading
      does not: any rule that takes a fraction of it must jump somewhere, and
@@ -280,6 +294,21 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->pitch = lerp(lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_ITEM_PITCH, item),
                     SCENE3D_CAM_TOP_PITCH, powf(s, SCENE3D_CAM_PITCH_EASE)) *
                DEG_TO_RAD;
+  /* A look round goes on top of the rig's own direction. With none, yaw and
+     pitch are the rig's to the last bit. */
+  cam->yaw = cam->followYaw;
+  if (cam->lookYaw != 0.0f) cam->yaw = wrapPi(cam->followYaw + cam->lookYaw);
+  if (cam->lookPitch != 0.0f) {
+    const float low = SCENE3D_CAM_LOOK_MIN_PITCH * DEG_TO_RAD;
+    const float high = SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD;
+    float pitch = cam->pitch + cam->lookPitch;
+    if (pitch < low) pitch = low;
+    if (pitch > high) pitch = high;
+    /* The look keeps only what it could turn, so a drag back from either
+       end moves the camera at once. */
+    cam->lookPitch = pitch - cam->pitch;
+    cam->pitch = pitch;
+  }
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
                    powf(s, SCENE3D_CAM_FOV_EASE)) *
               DEG_TO_RAD;
@@ -358,7 +387,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       x = wreck[0];
       y = wreck[1];
       z = wreck[2];
-      wantYaw = cam->yaw;
+      wantYaw = cam->followYaw;
     }
   }
   dx = x - cam->focus[0];
@@ -372,7 +401,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[0] = x;
     cam->focus[1] = y;
     cam->focus[2] = z;
-    cam->yaw = wantYaw;
+    cam->followYaw = wantYaw;
     cam->itemBlend = cam->item ? 1.0f : 0.0f;
     cam->placed = true;
   } else {
@@ -382,8 +411,18 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] += dy * move;
     cam->focus[2] += dz * move;
     /* Turn the short way round. */
-    cam->yaw = wrapPi(cam->yaw + wrapPi(wantYaw - cam->yaw) * turn);
+    cam->followYaw =
+        wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     cam->itemBlend += ((cam->item ? 1.0f : 0.0f) - cam->itemBlend) * turn;
+  }
+  if (!cam->lookHeld && (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {
+    /* Let go: back to the rig's own direction, and exactly there at the
+       end so the camera is the rig's again. */
+    float back = dt > 0.0f ? expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt) : 0.0f;
+    cam->lookYaw *= back;
+    cam->lookPitch *= back;
+    if (fabsf(cam->lookYaw) < 0.0005f) cam->lookYaw = 0.0f;
+    if (fabsf(cam->lookPitch) < 0.0005f) cam->lookPitch = 0.0f;
   }
   scene3dCameraRefresh(cam);
 }

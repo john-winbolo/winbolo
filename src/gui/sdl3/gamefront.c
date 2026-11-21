@@ -436,7 +436,7 @@ bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
 bool  gameFrontView3d = FALSE;
 float gameFrontView3dSlide = 0.0f;
-int   gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
+int   gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
 bool  gameFrontView3dTiles = FALSE;
 int   gameFrontView3dQuality = 1;
 bool  gameFrontView3dHudArmour = TRUE;
@@ -5454,11 +5454,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dSlide = (float)atof(buff);
   if (!(gameFrontView3dSlide > 0.0f)) gameFrontView3dSlide = 0.0f;
   if (gameFrontView3dSlide > 1.0f) gameFrontView3dSlide = 1.0f;
-  prefsGetString("WINDOW", "3D View Opens", "0", buff, FILENAME_MAX);
+  prefsGetString("WINDOW", "3D View Opens", "2", buff, FILENAME_MAX);
   gameFrontView3dOpen = atoi(buff);
   if (gameFrontView3dOpen < VIEW3D_OPEN_AS_LEFT ||
       gameFrontView3dOpen > VIEW3D_OPEN_TOP_DOWN) {
-    gameFrontView3dOpen = VIEW3D_OPEN_AS_LEFT;
+    gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
   }
   prefsGetString("WINDOW", "3D View Classic Tiles", "No", buff, FILENAME_MAX);
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);

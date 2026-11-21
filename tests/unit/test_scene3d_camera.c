@@ -650,6 +650,72 @@ int run_scene3d_camera_rig(void) {
         UT_ASSERT(fabsf(cam.yaw) < 0.01f);
     }
 
+    /* ---- a look round ---- */
+    {
+        float restYaw, restPitch, restEye[3];
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 0.0f);
+        restYaw = cam.yaw;
+        restPitch = cam.pitch;
+        memcpy(restEye, cam.eye, sizeof(restEye));
+
+        /* Nothing turns the camera until the look is held. */
+        scene3dCameraLookBy(&cam, 0.5f, 0.2f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(cam.yaw == restYaw && cam.pitch == restPitch);
+
+        /* Held, it turns right and rises by what it is given, at once, and
+         * the tank stays in the picture. */
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.5f, 0.2f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f,
+                            1.0f / 60.0f);
+        UT_ASSERT(fabsf(cam.yaw - (restYaw + 0.5f)) < 1e-5f);
+        UT_ASSERT(fabsf(cam.pitch - (restPitch + 0.2f)) < 1e-5f);
+        UT_ASSERT(cam.eye[1] > restEye[1]);
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, tank, &tx, &ty));
+        UT_ASSERT(tx > 0.0f && tx < 1280.0f && ty > 0.0f && ty < 720.0f);
+        /* It still follows the tank's heading underneath. */
+        for (i = 0; i < 180; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.4f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(fabsf(cam.yaw - (1.4f + 0.5f)) < 0.01f);
+
+        /* No lower than the least pitch and no higher than straight down,
+         * and a drag back from either end moves it at once. */
+        scene3dCameraLookBy(&cam, 0.0f, -10.0f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(fabsf(cam.pitch - SCENE3D_CAM_LOOK_MIN_PITCH * PI_F / 180.0f) <
+                  1e-5f);
+        scene3dCameraLookBy(&cam, 0.0f, 0.1f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(fabsf(cam.pitch -
+                        (SCENE3D_CAM_LOOK_MIN_PITCH * PI_F / 180.0f + 0.1f)) <
+                  1e-5f);
+        scene3dCameraLookBy(&cam, 0.0f, 10.0f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+
+        /* Let go after more than a whole turn, it goes back the short way
+         * and ends exactly where the rig puts it. */
+        scene3dCameraLookBy(&cam, 2.0f * PI_F, 0.0f);
+        scene3dCameraLookHold(&cam, false);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.4f,
+                            1.0f / 60.0f);
+        UT_ASSERT(fabsf(remainderf(cam.yaw - 1.4f, 2.0f * PI_F)) < 0.5f);
+        UT_ASSERT(cam.pitch < PI_F * 0.5f);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.4f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
+        UT_ASSERT(cam.yaw == cam.followYaw && cam.pitch == restPitch);
+        UT_ASSERT(fabsf(cam.yaw - 1.4f) < 0.01f);
+    }
+
     /* ---- a thing that stands still ---- */
     /* A pillbox or a base has no heading: the camera looks north whatever
      * it is told, with the thing in the middle of the picture, from higher

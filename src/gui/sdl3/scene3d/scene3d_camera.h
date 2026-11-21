@@ -96,6 +96,11 @@ extern "C" {
 /* A tank that moves further than this in one update has respawned or been
  * swapped for another, and the camera cuts to it. */
 #define SCENE3D_CAM_CUT_DISTANCE      6.0f
+/* A look round (scene3dCameraLookHold): the lowest the camera may be brought,
+ * in degrees below the horizon, and how quickly it goes back to its own place
+ * once let go, per second as the rates above. */
+#define SCENE3D_CAM_LOOK_MIN_PITCH    8.0f
+#define SCENE3D_CAM_LOOK_RETURN_RATE  9.0f
 
 /* ---- matrices ---- */
 
@@ -135,8 +140,16 @@ typedef struct Scene3dCamera {
   float viewH;
   /* Smoothed state. */
   float focus[3];   /* where the tank is taken to be */
+  float followYaw;  /* the way the rig itself would look along the ground:
+                       behind the tank or north, radians clockwise from north,
+                       in -pi..pi */
+  float lookYaw;    /* a look round, added to followYaw and to the rig's
+                       pitch: 0 unless the player is looking round or the */
+  float lookPitch;  /* camera is on its way back */
+  bool  lookHeld;   /* the player is looking round now */
   float yaw;        /* the way the camera looks along the ground, radians
-                       clockwise from north, in -pi..pi */
+                       clockwise from north, in -pi..pi: followYaw and
+                       lookYaw together */
   bool  placed;     /* false until the first update */
   /* Worked out by every update and by scene3dCameraRefresh. */
   float pitch;      /* radians below the horizon */
@@ -178,6 +191,17 @@ void scene3dCameraSetViewport(Scene3dCamera *cam, float width, float height);
 
 /* Held to 0..1. Takes effect at the next update or refresh. */
 void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
+
+/* A look round. While held, scene3dCameraLookBy turns the camera about what
+ * it follows: yaw radians to the right and pitch radians further above it,
+ * each added to what the look has already turned. The camera keeps following
+ * the tank's place, and its heading below SCENE3D_CAM_FOLLOW_UNTIL, with the
+ * look on top. It can be brought no lower than SCENE3D_CAM_LOOK_MIN_PITCH and
+ * no higher than straight down. Let go, the camera goes back the short way to
+ * where the rig puts it, over the next updates. LookBy does nothing unless
+ * held. Both take effect at the next update or refresh. */
+void scene3dCameraLookHold(Scene3dCamera *cam, bool held);
+void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch);
 
 /* How much of the tank's heading the camera takes at this slide: 1 below
  * SCENE3D_CAM_FOLLOW_UNTIL, 0 from there up, and nothing between. */

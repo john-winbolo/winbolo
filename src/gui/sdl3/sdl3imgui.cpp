@@ -1693,6 +1693,8 @@ static bool panelsShareKeyboard(void) {
  * setup dialog. */
 #define VIEW3D_WHEEL_STEP     0.08f
 #define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
+#define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
+                                        pixel the pointer is dragged */
 #define VIEW3D_NOTICE_MS      6000
 #define VIEW3D_RADAR_HALF     46.0f  /* half the radar's side, in pixels */
 
@@ -2448,6 +2450,22 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
 
     if (view == nullptr) return;
+
+    /* A look round: the middle button held on the scene and dragged turns
+       the camera about the tank, and letting go sends it back. It starts
+       only on the scene, and then lasts until the button comes up wherever
+       the pointer has gone by then. */
+    if (onMap && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+        scene3dViewLookHold(view, true);
+    }
+    if (scene3dViewLookHeld(view)) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
+            scene3dViewLookBy(view, io.MouseDelta.x * VIEW3D_LOOK_PER_PIXEL,
+                              io.MouseDelta.y * VIEW3D_LOOK_PER_PIXEL);
+        } else {
+            scene3dViewLookHold(view, false);
+        }
+    }
 
     int mx = -1, my = -1;
     ImVec2 mouse = ImGui::GetMousePos();

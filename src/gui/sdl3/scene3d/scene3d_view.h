@@ -147,6 +147,13 @@ void scene3dViewReset(Scene3dView *v);
 void  scene3dViewSetSlide(Scene3dView *v, float slide);
 float scene3dViewSlide(const Scene3dView *v);
 
+/* A look round with the camera (scene3dCameraLookHold in scene3d_camera.h):
+ * while held, LookBy turns it about what it follows, yaw radians to the right
+ * and pitch radians further above; let go, it goes back by itself. */
+void scene3dViewLookHold(Scene3dView *v, bool held);
+void scene3dViewLookBy(Scene3dView *v, float yaw, float pitch);
+bool scene3dViewLookHeld(const Scene3dView *v);
+
 /* Where the camera sits when the snapshot has no living local tank and no
  * item view to follow: map squares, and a heading in radians clockwise from
  * north. A host with no local player (the Log Viewer) calls this every frame
