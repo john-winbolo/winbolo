@@ -2526,9 +2526,17 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
                 items[best].d2 > VIEW3D_ARROW_RANGE * VIEW3D_ARROW_RANGE) {
                 break;
             }
+            /* The number is given only where the status panel gives it:
+               with Pillbox Labels or Base Labels on. */
             char text[12];
-            SDL_snprintf(text, sizeof(text), "%s %d",
-                         items[best].base ? "Base" : "Pill", (int)items[best].number);
+            if (items[best].base ? showBaseLabels : showPillLabels) {
+                SDL_snprintf(text, sizeof(text), "%s %d",
+                             items[best].base ? "Base" : "Pill",
+                             (int)items[best].number);
+            } else {
+                SDL_snprintf(text, sizeof(text), "%s",
+                             items[best].base ? "Base" : "Pill");
+            }
             view3dEdgeArrow(dl, view, rx, ry, rw, rh, clear, items[best].x, items[best].y,
                             items[best].base ? IM_COL32(250, 220, 90, 240)
                                              : IM_COL32(240, 140, 70, 240),
