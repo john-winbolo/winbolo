@@ -92,9 +92,13 @@ extern "C" {
 
 /* What multiplies the colour of a remembered square, out of 255. Slightly
  * blue so that remembered ground looks hazy and not just dark. */
-#define SCENE3D_REMEMBERED_R 184
-#define SCENE3D_REMEMBERED_G 192
-#define SCENE3D_REMEMBERED_B 208
+#define SCENE3D_REMEMBERED_R 150
+#define SCENE3D_REMEMBERED_G 158
+#define SCENE3D_REMEMBERED_B 176
+/* How much of its colour remembered ground loses as well, 0 (none) to 1
+ * (grey), so that it reads as known and not as seen. Painted ground only:
+ * ground that wears a tile sheet is dimmed and keeps the sheet's colours. */
+#define SCENE3D_REMEMBERED_GREY 0.72f
 
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {

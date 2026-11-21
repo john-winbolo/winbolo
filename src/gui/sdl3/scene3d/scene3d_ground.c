@@ -401,20 +401,43 @@ static float hashUnit(uint32_t h) {
   return (float)(h & 0xFFFFu) / 65535.0f;
 }
 
+/* Takes from a colour the share of its colourfulness that remembered ground
+ * loses. tintRed is the red of the square's tint, 0..1: 1 on live ground,
+ * which keeps its colour, down to remembered ground's, which loses
+ * SCENE3D_REMEMBERED_GREY of it, and between the two where they meet. */
+static void rememberedGrey(float rgb[3], float tintRed) {
+  float part = (1.0f - tintRed) /
+               (1.0f - (float)SCENE3D_REMEMBERED_R / 255.0f);
+  float grey, keep;
+  int c;
+  if (part <= 0.0f) return;
+  if (part > 1.0f) part = 1.0f;
+  grey = 0.30f * rgb[0] + 0.59f * rgb[1] + 0.11f * rgb[2];
+  keep = 1.0f - SCENE3D_REMEMBERED_GREY * part;
+  for (c = 0; c < 3; c++) rgb[c] = grey + (rgb[c] - grey) * keep;
+}
+
 static void tinted(uint8_t out[4], const uint8_t colour[4],
                    const uint8_t tint[4]) {
+  float rgb[3];
   int c;
-  for (c = 0; c < 4; c++) {
-    out[c] = (uint8_t)(((unsigned)colour[c] * tint[c] + 127u) / 255u);
+  for (c = 0; c < 3; c++) rgb[c] = (float)colour[c];
+  rememberedGrey(rgb, (float)tint[0] / 255.0f);
+  for (c = 0; c < 3; c++) {
+    out[c] = (uint8_t)(rgb[c] * (float)tint[c] / 255.0f + 0.5f);
   }
+  out[3] = (uint8_t)(((unsigned)colour[3] * tint[3] + 127u) / 255u);
 }
 
 /* A colour scaled by `shade` and by the square's tint. */
 static void shaded(uint8_t out[4], const Rgb colour, float shade,
                    const uint8_t tint[4]) {
+  float rgb[3];
   int c;
+  for (c = 0; c < 3; c++) rgb[c] = (float)colour[c];
+  rememberedGrey(rgb, (float)tint[0] / 255.0f);
   for (c = 0; c < 3; c++) {
-    float v = (float)colour[c] * shade * (float)tint[c] / 255.0f;
+    float v = rgb[c] * shade * (float)tint[c] / 255.0f;
     out[c] = (uint8_t)(v > 255.0f ? 255.0f : v + 0.5f);
   }
   out[3] = 255;
@@ -1958,6 +1981,7 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
       shade *= 1.0f + 0.12f * (lip > 1.0f ? 1.0f : lip);
     }
   }
+  rememberedGrey(rgb, v->tint[0]);
   for (k = 0; k < 3; k++) rgb[k] *= shade * v->tint[k];
 }
 
@@ -1974,8 +1998,10 @@ static void softRockColour(const SoftVert *v, float rgb[3]) {
   for (k = 0; k < 3; k++) {
     float c = (float)kRockFoot[k] + ((float)kRock[k] - (float)kRockFoot[k]) *
                                         (0.25f + 0.75f * up);
-    rgb[k] = c * own * v->tint[k];
+    rgb[k] = c * own;
   }
+  rememberedGrey(rgb, v->tint[0]);
+  for (k = 0; k < 3; k++) rgb[k] *= v->tint[k];
 }
 
 /* One triangle of the surface, counter-clockwise seen from above. A steep
@@ -2130,10 +2156,16 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     o->pos[0] = v->pos[0];
     o->pos[1] = y;
     o->pos[2] = v->pos[2];
-    for (k = 0; k < 3; k++) {
-      float c = (float)kRiver[k] + ((float)kSea[k] - (float)kRiver[k]) * sea;
-      o->normal[k] = up[k] * SCENE3D_MATERIAL_WATER;
-      o->rgba[k] = (uint8_t)(c * v->tint[k] + 0.5f);
+    {
+      float water[3];
+      for (k = 0; k < 3; k++) {
+        water[k] = (float)kRiver[k] + ((float)kSea[k] - (float)kRiver[k]) * sea;
+        o->normal[k] = up[k] * SCENE3D_MATERIAL_WATER;
+      }
+      rememberedGrey(water, v->tint[0]);
+      for (k = 0; k < 3; k++) {
+        o->rgba[k] = (uint8_t)(water[k] * v->tint[k] + 0.5f);
+      }
     }
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
