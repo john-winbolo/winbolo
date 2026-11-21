@@ -205,6 +205,10 @@ enum {
 struct OverviewView {
     OverviewCamera cam;
 
+    /* Follow keeps the player's tank in the middle, and not the classic
+     * view's window (overviewViewSetFollowTank). */
+    bool           followTank;
+
     /* The offscreen the host blits. Textures belong to the renderer that
      * made them, so the renderer is tracked alongside the size and all
      * three are what a reallocation tests. */
@@ -1123,6 +1127,10 @@ extern "C" OverviewCamera *overviewViewCamera(OverviewView *v) {
     return v ? &v->cam : NULL;
 }
 
+extern "C" void overviewViewSetFollowTank(OverviewView *v, bool on) {
+    if (v) v->followTank = on;
+}
+
 extern "C" void overviewViewSetHudInsets(OverviewView *v, float left, float top,
                                          float right, float bottom) {
     if (!v) return;
@@ -1267,7 +1275,8 @@ extern "C" void overviewViewRenderOffscreen(OverviewView *v, SDL_Renderer *r,
             overviewCameraFollowTick(&v->cam, w, h,
                                      (float)itemMX + 0.5f,
                                      (float)itemMY + 0.5f);
-        } else if (overviewSnapshotWindowCentre(snap, &winX, &winY)) {
+        } else if (!v->followTank &&
+                   overviewSnapshotWindowCentre(snap, &winX, &winY)) {
             if (!smoothScrollingEnabled) {
                 winX = SDL_floorf(winX) + 0.5f;
                 winY = SDL_floorf(winY) + 0.5f;

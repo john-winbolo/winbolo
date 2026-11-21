@@ -448,6 +448,8 @@ bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
 float gameFrontView3dInsetSize = 160.0f;
 float gameFrontView3dInsetZoom = 0.5f;
+float gameFrontView3dInsetX = -1.0f;
+float gameFrontView3dInsetY = -1.0f;
 bool  gameFrontView3dHintShown = FALSE;
 
 /* Dialog states */
@@ -5492,6 +5494,10 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   if (!(gameFrontView3dInsetSize > 0.0f)) gameFrontView3dInsetSize = 160.0f;
   prefsGetString("WINDOW", "3D View Corner Map Zoom", "0.5", buff, FILENAME_MAX);
   gameFrontView3dInsetZoom = (float)atof(buff);
+  prefsGetString("WINDOW", "3D View Corner Map X", "-1", buff, FILENAME_MAX);
+  gameFrontView3dInsetX = (float)atof(buff);
+  prefsGetString("WINDOW", "3D View Corner Map Y", "-1", buff, FILENAME_MAX);
+  gameFrontView3dInsetY = (float)atof(buff);
   prefsGetString("WINDOW", "3D View Hint Shown", "No", buff, FILENAME_MAX);
   gameFrontView3dHintShown = YESNO_TO_TRUEFALSE(buff[0]);
 
@@ -6113,6 +6119,10 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View Corner Map Size", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dInsetZoom);
   prefsSetString("WINDOW", "3D View Corner Map Zoom", buff);
+  SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetX);
+  prefsSetString("WINDOW", "3D View Corner Map X", buff);
+  SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetY);
+  prefsSetString("WINDOW", "3D View Corner Map Y", buff);
   prefsSetString("WINDOW", "3D View Hint Shown",
                  TRUEFALSE_TO_STR(gameFrontView3dHintShown));
 

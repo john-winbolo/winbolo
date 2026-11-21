@@ -1737,6 +1737,9 @@ static float         s_view3dInsetTankMapX  = 0.0f;
 static float         s_view3dInsetTankMapY  = 0.0f;
 /* The side when a drag of the grip began. */
 static float         s_view3dInsetGripFrom  = 0.0f;
+/* Its top left corner, from the scene's, when a drag of the map began. */
+static float         s_view3dInsetMoveFromX = 0.0f;
+static float         s_view3dInsetMoveFromY = 0.0f;
 
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
  * never is. */
@@ -2096,6 +2099,7 @@ static void view3dInsetRenderOffscreen(void) {
         OverviewCamera *cam = overviewViewCamera(s_view3dInset);
         overviewCameraSetZoomScale(cam, gameFrontView3dInsetZoom);
         cam->follow = true;
+        overviewViewSetFollowTank(s_view3dInset, true);
     }
     /* No gunsight sprite: the scene shows the gunsight, and the overview's
        own copy of the sprite is kept on the pop-out's renderer. The view's
@@ -2125,16 +2129,16 @@ static void view3dInsetRenderOffscreen(void) {
     }
 }
 
-/* The corner map's wheel, drag, double click and grip, as two items over its
+/* The corner map's wheel, drag and grip, as two items over its
  * square at (left, top), size pixels a side, in the in-window frame's
- * window. The wheel steps the zoom; a left drag pans and stops following; a
- * double click goes back to the tank and follows it again; the grip on the
- * top right corner resizes the square. Nothing here builds, moves the build
- * cursor or the gunsight, or changes the pointer: the camera is driven
- * directly. True while the pointer is over the map or one of its items is
- * held, for the scene to leave the pointer alone. */
-static bool view3dInsetInput(float left, float top, float size, float rw,
-                             float rh) {
+ * window. The wheel steps the zoom, the player's tank staying in the middle;
+ * a left drag moves the square about the scene, whose corner is (rx, ry);
+ * the grip on the top right corner resizes it. Nothing here builds, moves
+ * the build cursor or the gunsight, or changes the pointer: the camera is
+ * driven directly. True while the pointer is over the map or one of its
+ * items is held, for the scene to leave the pointer alone. */
+static bool view3dInsetInput(float rx, float ry, float left, float top,
+                             float size, float rw, float rh) {
     ImGuiIO &io = ImGui::GetIO();
     OverviewCamera *cam = overviewViewCamera(s_view3dInset);
     int px = (int)size;
@@ -2147,6 +2151,11 @@ static bool view3dInsetInput(float left, float top, float size, float rw,
     ImGui::InvisibleButton("##View3dInset", ImVec2(size, size));
     bool mapHovered = ImGui::IsItemHovered();
     bool mapHeld    = ImGui::IsItemActive();
+    if (ImGui::IsItemActivated()) {
+        s_view3dInsetMoveFromX = left - rx;
+        s_view3dInsetMoveFromY = top - ry;
+    }
+    bool mapLetGo   = ImGui::IsItemDeactivated();
 
     ImGui::SetCursorScreenPos(ImVec2(left + size - VIEW3D_INSET_GRIP, top));
     ImGui::InvisibleButton("##View3dInsetGrip",
@@ -2166,12 +2175,25 @@ static bool view3dInsetInput(float left, float top, float size, float rw,
             rw, rh);
         if (want != gameFrontView3dInsetSize) gameFrontView3dInsetSize = want;
     }
-    if (gripLetGo) gameFrontSaveWindowSettings();
+    if (mapHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+        /* The square goes with the pointer and stays inside the scene. */
+        ImVec2 from = io.MouseClickedPos[ImGuiMouseButton_Left];
+        ImVec2 at   = ImGui::GetMousePos();
+        float x = s_view3dInsetMoveFromX + at.x - from.x;
+        float y = s_view3dInsetMoveFromY + at.y - from.y;
+        if (x > rw - size) x = rw - size;
+        if (y > rh - size) y = rh - size;
+        if (x < 0.0f) x = 0.0f;
+        if (y < 0.0f) y = 0.0f;
+        gameFrontView3dInsetX = SDL_floorf(x);
+        gameFrontView3dInsetY = SDL_floorf(y);
+    }
+    if (gripLetGo || mapLetGo) gameFrontSaveWindowSettings();
 
     if (cam != nullptr) {
         if ((mapHovered || gripHovered) && io.MouseWheel != 0.0f) {
-            /* Following, the zoom keeps the tank in the middle; free, it keeps
-               the point under the pointer where it is. */
+            /* The camera follows the tank, so the zoom keeps it in the
+               middle. */
             ImVec2 at = ImGui::GetMousePos();
             overviewCameraZoomAt(cam, px, px, at.x - left, at.y - top,
                                  io.MouseWheel > 0.0f ? 1 : -1);
@@ -2180,18 +2202,6 @@ static bool view3dInsetInput(float left, float top, float size, float rw,
                 gameFrontView3dInsetZoom = zoom;
                 gameFrontSaveWindowSettings();
             }
-        }
-        if (mapHovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            if (s_view3dInsetTankShown) {
-                overviewCameraCenterOnTank(cam, px, px, s_view3dInsetTankMapX,
-                                           s_view3dInsetTankMapY);
-            } else {
-                overviewCameraScrollCancel(cam);
-                cam->follow = true;
-            }
-        } else if (mapHeld && ImGui::IsMouseDragging(ImGuiMouseButton_Left) &&
-                   (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
-            overviewCameraPan(cam, px, px, -io.MouseDelta.x, -io.MouseDelta.y);
         }
     }
 
@@ -2749,7 +2759,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        neither build nor look round. The next frame's picture is drawn at
        this size. */
     if (insetSize > 0.0f) {
-        if (view3dInsetInput(insetLeft, insetTop, insetSize, rw, rh)) {
+        if (view3dInsetInput(rx, ry, insetLeft, insetTop, insetSize, rw,
+                             rh)) {
             onMap = false;
         }
         s_view3dInsetPx = (int)insetSize;
@@ -4274,6 +4285,15 @@ static void renderOverviewInWindow(ClientSim *cs) {
                     insetTop  = ry + hud.buildY + hud.buildH - insetSize;
                     if (insetTop < ry + 4.0f) insetTop = ry + 4.0f;
                 }
+            }
+            /* Once the player has dragged it, it stands where it was put,
+               kept inside the scene. */
+            if (gameFrontView3dInsetX >= 0.0f && gameFrontView3dInsetY >= 0.0f) {
+                float x = gameFrontView3dInsetX, y = gameFrontView3dInsetY;
+                if (x > rw - insetSize) x = rw - insetSize;
+                if (y > rh - insetSize) y = rh - insetSize;
+                insetLeft = rx + (x > 0.0f ? x : 0.0f);
+                insetTop  = ry + (y > 0.0f ? y : 0.0f);
             }
             if (gameFrontView3dSlide >= 0.9f) insetSize = 0.0f;
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, insetLeft,

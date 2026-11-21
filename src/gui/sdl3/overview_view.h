@@ -83,6 +83,11 @@ SDL_Texture  *overviewViewGetTexture(const OverviewView *v);
 void          overviewViewGetSize(const OverviewView *v, int *outW, int *outH);
 OverviewCamera *overviewViewCamera(OverviewView *v);
 
+/* Whether following keeps the player's tank in the middle of the picture
+   whatever the fog mode. Off, which is how a view starts, a fog mode that
+   places its live block from the classic view is followed on that block. */
+void          overviewViewSetFollowTank(OverviewView *v, bool on);
+
 /* View pixels off each edge that the host draws its own panels over — the
    status column, the build strip and the newswire in full screen. The view
    treats those strips as covered when it brings something into the picture,

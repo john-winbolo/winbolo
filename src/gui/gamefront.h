@@ -1210,6 +1210,11 @@ extern bool  gameFrontView3dShake;
    the window allows, and its zoom as a scale on the overview's ladder. */
 extern float gameFrontView3dInsetSize;
 extern float gameFrontView3dInsetZoom;
+/* Where the player has dragged it to: its top left corner, in pixels from
+   the scene's. Below 0, it has not been moved and stands in its own place
+   by the build strip. */
+extern float gameFrontView3dInsetX;
+extern float gameFrontView3dInsetY;
 /* Whether the note on the 3D view's keys has been shown: it is shown once. */
 extern bool  gameFrontView3dHintShown;
 
