@@ -277,6 +277,32 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_WORK_REACH    0.3f  /* a builder this near the middle of a square
                                   being built, each way, is at work on it */
 #define FX_FEET          16    /* builders on foot looked at for each site */
+/* A tank's aerial is a damped spring each way (forward and to the right),
+ * pulled towards a lean worked out from how its foot moves. */
+#define FX_AERIAL_FREQ   8.5f  /* how fast it springs back, radians a second:
+                                  a swing about 1.35 times a second */
+#define FX_AERIAL_DAMP   0.28f /* of the damping that would stop it swinging
+                                  past at all: it swings past two or three
+                                  times, less each time, and settles */
+#define FX_AERIAL_ACCEL  0.13f /* radians it leans for each square a second
+                                  a second the foot gains, back as it
+                                  speeds up and forward as it slows */
+#define FX_AERIAL_SIDE   0.07f /* the same across: out of a turn */
+#define FX_AERIAL_SPEED  0.06f /* and back for each square a second it goes
+                                  forward, as if into a wind */
+#define FX_AERIAL_MAX    0.55f /* the furthest it is drawn bent; it eases
+                                  into this, never stopping short at it */
+#define FX_AERIAL_EASE   10.0f /* how quickly the foot's speed and its gain
+                                  follow the lists, which move a tank once a
+                                  game tick and not every frame */
+#define FX_AERIAL_SWAY   0.03f /* radians it sways by at rest */
+#define FX_AERIAL_SWAY_RATE 1.3f /* and how fast, radians a second */
+#define FX_AERIAL_JOLT   5.0f  /* radians a second an explosion on the tank
+                                  throws the tip away from it */
+#define FX_AERIAL_KICK   1.2f  /* and the gun going off throws it forward */
+#define FX_AERIAL_STEP   (1.0f / 120.0f) /* the longest step the spring is
+                                            moved by at once */
+#define FX_AERIAL_DT_MAX 0.25f /* a longer frame moves it this far only */
 
 static const uint8_t kDust[4] = { 176, 156, 118, 255 };
 static const uint8_t kMud[4] = { 96, 90, 62, 255 };
@@ -340,6 +366,12 @@ typedef struct FxTank {
   float   markX, markZ; /* where its last track mark ended */
   bool    marking;
   float   goneAt;    /* the clock when it left the list; 0 for not waiting */
+  /* Its aerial: how far the tip is bent towards the front and towards the
+     right, radians, how fast each is changing, and how fast the aerial's
+     foot moves over the ground (world x and z, squares a second) and gains
+     speed (squares a second a second), both eased. */
+  float   bend[2], bendRate[2];
+  float   footVel[2], footAcc[2];
 } FxTank;
 
 /* A mark on the ground. A track mark runs from (ax, az) to (bx, bz) as two
@@ -753,6 +785,62 @@ void scene3dEntityPlaceMatrixIn(const Scene3dEntityState *state,
   }
 }
 
+/* How much of the aerial's bend each piece takes, foot first: a whip bends
+ * most near its tip. */
+static const float kAerialShare[SCENE3D_AERIAL_PIECES] = { 0.20f, 0.34f,
+                                                           0.46f };
+
+int scene3dEntityAerialIn(const Scene3dEntityState *state,
+                          const Scene3dPlacement *p,
+                          Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  bool boat = p->kind == SCENE3D_MODEL_TANK_BOAT;
+  bool own = (p->flags & SCENE3D_ENT_SELF) != 0;
+  float length = scene3dModelAerialPieceLength(own);
+  float pitch = p->pitch, roll = p->roll;
+  float m[16], turn[16];
+  int k;
+
+  if ((p->kind != SCENE3D_MODEL_TANK && !boat) ||
+      (p->flags & SCENE3D_ENT_EFFECT)) {
+    return 0;
+  }
+  /* It leans with the hull as the hull is drawn: a tank built already
+     leaning is leaned by the step its param names. */
+  if (boat) {
+    pitch = roll = 0.0f;
+  } else if (!es->leanInMatrix) {
+    scene3dModelTankLeanOfParam(p->param, &pitch, &roll);
+  }
+  scene3dMatModel(m, p->pos[0], p->pos[1], p->pos[2], p->heading, 1.0f);
+  if (pitch != 0.0f || roll != 0.0f) {
+    scene3dModelLeanMatrix(turn, pitch, roll);
+    scene3dMatMul(m, m, turn);
+  }
+  scene3dMatModel(turn, SCENE3D_AERIAL_X,
+                  SCENE3D_AERIAL_FOOT + (boat ? SCENE3D_BOAT_DECK_HEIGHT : 0.0f),
+                  SCENE3D_AERIAL_Z, 0.0f, 1.0f);
+  scene3dMatMul(m, m, turn);
+  for (k = 0; k < SCENE3D_AERIAL_PIECES; k++) {
+    /* Tip forward is nose down, and tip right is right side down. */
+    scene3dModelLeanMatrix(turn, -p->aerial[0] * kAerialShare[k],
+                           p->aerial[1] * kAerialShare[k]);
+    scene3dMatMul(m, m, turn);
+    out[k].param = (uint8_t)(k + (own ? SCENE3D_AERIAL_PIECES : 0));
+    memcpy(out[k].rgba,
+           k == SCENE3D_AERIAL_PIECES - 1 ? p->rgba : kScene3dColourPlain, 4);
+    memcpy(out[k].model, m, sizeof m);
+    scene3dMatModel(turn, 0.0f, length, 0.0f, 0.0f, 1.0f);
+    scene3dMatMul(m, m, turn);
+  }
+  return SCENE3D_AERIAL_PIECES;
+}
+
+int scene3dEntityAerial(const Scene3dPlacement *tank,
+                        Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]) {
+  return scene3dEntityAerialIn(NULL, tank, out);
+}
+
 /* The calls with no state work on the one the process keeps. */
 void scene3dEntitiesLeanInMatrix(bool on) {
   scene3dEntitiesLeanInMatrixIn(NULL, on);
@@ -1092,6 +1180,83 @@ bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state) {
 
 /* ---- tanks ---- */
 
+/* Where a tank's aerial stands, from its middle, on the ground: x to the
+ * east and z to the south. */
+static void fxAerialFoot(float heading, float *x, float *z) {
+  float rx = cosf(heading), rz = sinf(heading);   /* to its right */
+  float bx = -sinf(heading), bz = cosf(heading);  /* back */
+  *x = rx * SCENE3D_AERIAL_X + bx * SCENE3D_AERIAL_Z;
+  *z = rz * SCENE3D_AERIAL_X + bz * SCENE3D_AERIAL_Z;
+}
+
+static void fxAerialStill(FxTank *t) {
+  memset(t->bend, 0, sizeof t->bend);
+  memset(t->bendRate, 0, sizeof t->bendRate);
+  memset(t->footVel, 0, sizeof t->footVel);
+  memset(t->footAcc, 0, sizeof t->footAcc);
+}
+
+/* Throws a tank's aerial: its tip set going `forward` radians a second
+ * towards the tank's front and `right` towards its right. */
+static void fxAerialKick(FxTank *t, float forward, float right) {
+  t->bendRate[0] += forward;
+  t->bendRate[1] += right;
+}
+
+/* Moves a tank's aerial on by dt, its foot having moved (footX, footZ)
+ * squares over the ground since the last build. */
+static void fxAerialMove(Scene3dEntityState *es, FxTank *t, int player,
+                         float heading, float footX, float footZ, float dt) {
+  const float w = FX_AERIAL_FREQ;
+  float ease, ax, az, fwdX, fwdZ, rightX, rightZ, target[2], left;
+  float sway = es->clock * FX_AERIAL_SWAY_RATE + (float)player * 1.7f;
+  int c;
+
+  if (dt <= 0.0f) return;
+  ease = 1.0f - expf(-dt * FX_AERIAL_EASE);
+  ax = t->footVel[0];
+  az = t->footVel[1];
+  t->footVel[0] += (footX / dt - t->footVel[0]) * ease;
+  t->footVel[1] += (footZ / dt - t->footVel[1]) * ease;
+  /* The gain in speed is eased a second time: the speed alone still steps
+     from one game tick to the next. */
+  t->footAcc[0] += ((t->footVel[0] - ax) / dt - t->footAcc[0]) * ease;
+  t->footAcc[1] += ((t->footVel[1] - az) / dt - t->footAcc[1]) * ease;
+
+  fwdX = sinf(heading);
+  fwdZ = -cosf(heading);
+  rightX = cosf(heading);
+  rightZ = sinf(heading);
+  /* The tip is left behind by whatever the foot does: back as it gains
+     speed forward, out of a turn, which pulls the foot in, and back into
+     the wind it makes going forward. */
+  target[0] = -FX_AERIAL_ACCEL * (t->footAcc[0] * fwdX + t->footAcc[1] * fwdZ) -
+              FX_AERIAL_SPEED * (t->footVel[0] * fwdX + t->footVel[1] * fwdZ) +
+              FX_AERIAL_SWAY * sinf(sway);
+  target[1] =
+      -FX_AERIAL_SIDE * (t->footAcc[0] * rightX + t->footAcc[1] * rightZ) +
+      FX_AERIAL_SWAY * 0.7f * sinf(sway * 1.37f + 0.8f);
+
+  /* Small steps, so that a slow or uneven frame rate moves it the same. */
+  left = dt < FX_AERIAL_DT_MAX ? dt : FX_AERIAL_DT_MAX;
+  while (left > 0.0f) {
+    float h = left < FX_AERIAL_STEP ? left : FX_AERIAL_STEP;
+    left -= h;
+    for (c = 0; c < 2; c++) {
+      t->bendRate[c] += h * (w * w * (target[c] - t->bend[c]) -
+                             2.0f * FX_AERIAL_DAMP * w * t->bendRate[c]);
+      t->bend[c] += h * t->bendRate[c];
+    }
+  }
+  /* However hard it was thrown, it is kept within reach of the spring. */
+  for (c = 0; c < 2; c++) {
+    if (t->bend[c] > 3.0f * FX_AERIAL_MAX || t->bend[c] < -3.0f * FX_AERIAL_MAX) {
+      t->bend[c] = t->bend[c] > 0.0f ? 3.0f * FX_AERIAL_MAX : -3.0f * FX_AERIAL_MAX;
+      t->bendRate[c] = 0.0f;
+    }
+  }
+}
+
 /* Dust or wake behind a tank that has moved since the last build, the run of
  * its tracks, its exhaust, the spray it throws up wading and the marks it
  * leaves. Fills the placement's motion. */
@@ -1104,6 +1269,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   float dx, dz, moved, step, life, rise, forward, turned, ease, pace;
   float fx = sinf(p->heading), fz = -cosf(p->heading);
   bool boat = (p->flags & SCENE3D_ENT_ON_BOAT) != 0;
+  bool fresh = false;
   int made = 0, side;
 
   if (p->playerNum >= MAX_TANKS) return;
@@ -1122,7 +1288,28 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->wake = 0.0f;
     t->marking = false;
     t->smoke = 0.3f + 0.3f * fxRandom(es);
+    fxAerialStill(t);
+    fresh = true;
   }
+  /* The aerial, from how far its foot moved: with the tank, and round with
+     it as it turned. It stands straight at low quality, and on the build
+     that has nothing before it to go by. */
+  if (fxLowQuality(es)) {
+    fxAerialStill(t);
+  } else if (!fresh) {
+    float wasX, wasZ, nowX, nowZ;
+    fxAerialFoot(t->heading, &wasX, &wasZ);
+    fxAerialFoot(p->heading, &nowX, &nowZ);
+    if (turned == 0.0f) {
+      wasX = nowX;
+      wasZ = nowZ;
+    }
+    fxAerialMove(es, t, p->playerNum, p->heading, dx + nowX - wasX,
+                 dz + nowZ - wasZ, dt);
+  }
+  /* Drawn bent no further than FX_AERIAL_MAX, easing into it. */
+  p->aerial[0] = FX_AERIAL_MAX * tanhf(t->bend[0] / FX_AERIAL_MAX);
+  p->aerial[1] = FX_AERIAL_MAX * tanhf(t->bend[1] / FX_AERIAL_MAX);
   forward = dx * fx + dz * fz;
   t->seen = true;
   t->goneAt = 0.0f;
@@ -1368,6 +1555,27 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
     fxScorchMark(es, heights, om, x, z);
   }
   if (!es->bang[slot].fresh) return true;
+  /* The aerial of a tank in this build that it went off on, or beside, is
+     thrown away from it; one right on top of the tank throws it back. */
+  for (i = 0; i < MAX_TANKS && !fxLowQuality(es); i++) {
+    FxTank *t = &es->tank[i];
+    float ax, az, dx, dz, d;
+    fxAerialFoot(t->heading, &ax, &az);
+    dx = t->x + ax - x;
+    dz = t->z + az - z;
+    d = sqrtf(dx * dx + dz * dz);
+    if (!t->seen || d > SCENE3D_AERIAL_JOLT_NEAR) continue;
+    if (d < 0.05f) {
+      dx = -sinf(t->heading);
+      dz = cosf(t->heading);
+      d = 1.0f;
+    }
+    dx /= d;
+    dz /= d;
+    fxAerialKick(t,
+                 FX_AERIAL_JOLT * (dx * sinf(t->heading) - dz * cosf(t->heading)),
+                 FX_AERIAL_JOLT * (dx * cosf(t->heading) + dz * sinf(t->heading)));
+  }
   /* A tank that left the lists a moment ago with this on top of it, from
      where it could not have gone out of sight and where the player can
      still see, blew up. The player's own tank does not hide from the
@@ -2356,6 +2564,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       if (gun[i].fired) {
         if (t->firedAt <= 0.0f || es->clock - t->firedAt > FX_FLASH_TIME) {
           t->recoil = 1.0f;
+          /* The tank rocks back, and its aerial's tip goes on forward. */
+          if (!fxLowQuality(es)) fxAerialKick(t, FX_AERIAL_KICK, 0.0f);
         }
         t->firedAt = es->clock;
       }

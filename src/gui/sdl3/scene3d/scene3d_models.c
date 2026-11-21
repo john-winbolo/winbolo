@@ -1517,6 +1517,82 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage) {
   return ok;
 }
 
+/* How thick the whip is at its foot and at its tip, and the mount it stands
+ * in. */
+#define AERIAL_FOOT_R   0.016f
+#define AERIAL_TIP_R    0.009f
+#define AERIAL_MOUNT    0.035f
+#define AERIAL_PENNANT_STRIPS 3
+#define AERIAL_CLOTH_HALF     0.005f
+
+float scene3dModelAerialPieceLength(bool own) {
+  float top = own ? SCENE3D_AERIAL_TOP_OWN : SCENE3D_AERIAL_TOP;
+  return (top - SCENE3D_AERIAL_FOOT) / (float)SCENE3D_AERIAL_PIECES;
+}
+
+bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
+  uint8_t whipCol[4], mountCol[4];
+  bool own = param >= SCENE3D_AERIAL_PIECES;
+  int piece = param % SCENE3D_AERIAL_PIECES;
+  float length = scene3dModelAerialPieceLength(own);
+  float r0 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) * (float)piece /
+                                 (float)SCENE3D_AERIAL_PIECES;
+  float r1 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) *
+                                 (float)(piece + 1) / (float)SCENE3D_AERIAL_PIECES;
+  bool ok;
+  int i;
+
+  if (param < 0 || param >= SCENE3D_AERIAL_PARAMS) return false;
+  if (team == NULL) team = kGrey;
+  setRgb(whipCol, 52, 54, 58);
+  setRgb(mountCol, 34, 34, 38);
+  /* Each piece runs a little into the one above it, so no gap opens where
+     the two turn apart. */
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f,
+                             length + (piece + 1 < SCENE3D_AERIAL_PIECES
+                                           ? r1 * 1.5f
+                                           : 0.0f),
+                             r0, r1, 4, PI_F * 0.25f, whipCol, SCENE3D_CAP_BOTH);
+  if (ok && piece == 0) {
+    ok = addBox(out, -AERIAL_MOUNT * 0.5f, 0.0f, -AERIAL_MOUNT * 0.5f,
+                AERIAL_MOUNT * 0.5f, AERIAL_MOUNT, AERIAL_MOUNT * 0.5f,
+                mountCol);
+  }
+  if (!ok || piece != SCENE3D_AERIAL_PIECES - 1) return ok;
+  /* The pennant streams back (south) from the whip, in strips that the
+     drawer waves as cloth, each further from the whip than the last and
+     narrower, to a point. */
+  for (i = 0; i < AERIAL_PENNANT_STRIPS && ok; i++) {
+    const float top = length - SCENE3D_AERIAL_PENNANT_DROP;
+    const float tall = SCENE3D_AERIAL_PENNANT_TALL;
+    const float strip = SCENE3D_AERIAL_PENNANT_LONG / (float)AERIAL_PENNANT_STRIPS;
+    float z0 = strip * (float)i, z1 = strip * (float)(i + 1);
+    float h0 = tall * (1.0f - z0 / SCENE3D_AERIAL_PENNANT_LONG);
+    float h1 = tall * (1.0f - z1 / SCENE3D_AERIAL_PENNANT_LONG);
+    /* Its top runs level and its lower edge slants up to the end, which is
+       left a hair tall so that the last strip is still a solid. */
+    float zy[4][2];
+    uint32_t first = out->vertCount, k;
+    if (h1 < 0.004f) h1 = 0.004f;
+    zy[0][0] = z0;
+    zy[0][1] = top - h0;
+    zy[1][0] = z1;
+    zy[1][1] = top - h1;
+    zy[2][0] = z1;
+    zy[2][1] = top;
+    zy[3][0] = z0;
+    zy[3][1] = top;
+    ok = addProfileX(out, (const float (*)[2])zy, 4, -AERIAL_CLOTH_HALF,
+                     AERIAL_CLOTH_HALF, team);
+    for (k = first; ok && k < out->vertCount; k++) {
+      float along = out->verts[k].pos[2];
+      out->verts[k].uv[0] = SCENE3D_UV_CARRY(along > 0.0f ? along : 0.0f);
+      out->verts[k].uv[1] = SCENE3D_MATERIAL_CLOTH;
+    }
+  }
+  return ok;
+}
+
 int scene3dModelTankLeanParam(float pitch, float roll) {
   const int half = SCENE3D_TANK_LEAN_LEVELS / 2;
   int p = (int)floorf(pitch / SCENE3D_TANK_LEAN_STEP + 0.5f);
@@ -1618,6 +1694,8 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       return scene3dModelScaffold(out, param);
     case SCENE3D_MODEL_SPARKS:
       return scene3dModelSparks(out, param);
+    case SCENE3D_MODEL_AERIAL:
+      return scene3dModelAerial(out, colour, param);
     default:
       return false;
   }

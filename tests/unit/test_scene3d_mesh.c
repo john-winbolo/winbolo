@@ -231,6 +231,7 @@ int run_scene3d_models(void) {
                      : kind == SCENE3D_MODEL_RIPPLE ? SCENE3D_RIPPLE_STAGES
                      : kind == SCENE3D_MODEL_SCAFFOLD ? SCENE3D_SCAFFOLD_PARAMS
                      : kind == SCENE3D_MODEL_SPARKS ? SCENE3D_SPARK_STAGES
+                     : kind == SCENE3D_MODEL_AERIAL ? SCENE3D_AERIAL_PARAMS
                      : kind == SCENE3D_MODEL_MUZZLE_FLASH
                            ? SCENE3D_MUZZLE_FLASH_STAGES
                      : kind == SCENE3D_MODEL_TANK

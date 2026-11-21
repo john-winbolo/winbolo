@@ -70,6 +70,10 @@
  *    Tracks, dust, wake, exhaust
  *             A tank listed in two builds running: how far
  *             it moved and turned. Missed: nothing known.
+ *    Aerial   The same, and an explosion first seen beside
+ *             a listed tank (scene3dEntityAerialIn).
+ *             Missed: a hit with no explosion listed, and
+ *             one is not told from a near miss.
  *    Track marks
  *             A tank listed in two builds running, under
  *             half a square apart, on ground that takes a
@@ -238,6 +242,10 @@ typedef struct Scene3dPlacement {
   float   anim[4];   /* its own motion, SCENE3D_ANIM_* of scene3d_camera.h:
                         a tank's tracks and recoil, a boat's bow wave. All
                         zero for anything that has none */
+  float   aerial[2]; /* a tank's aerial: how far its tip is bent towards the
+                        tank's front and towards its right, radians. Zero
+                        for one standing straight and for anything that is
+                        not a tank */
 } Scene3dPlacement;
 
 #define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */
@@ -275,6 +283,35 @@ int scene3dEntitiesBuild(Scene3dPlacement *out, int maxOut,
  * scene3dEntitiesLeanInMatrix is off this is scene3dMatModel and no more,
  * since the lean is then in the model its param names. */
 void scene3dEntityModelMatrix(const Scene3dPlacement *p, float out[16]);
+
+/* A tank's aerial, for a drawer: one piece of SCENE3D_MODEL_AERIAL for each
+ * entry, with its param, the colour to build it in and its model matrix. The
+ * pieces stand on the back of the hull, which they follow up a slope and on
+ * a boat, and each is turned further than the one under it by the bend in
+ * the tank's placement (`aerial`), so the whip curves. Only the top piece,
+ * which carries the pennant, takes the tank's colour; the others are given
+ * kScene3dColourPlain, so a drawer that keeps a table of built models keeps
+ * one of each. Returns SCENE3D_AERIAL_PIECES for a tank and 0 for anything
+ * else.
+ *
+ * How the aerial moves is worked out with the tank's tracks (see Motion
+ * above): a tank listed in two builds running, and how its aerial's foot
+ * moved. It leans back as the tank gathers speed and the more the faster it
+ * goes, swings forward when it stops, leans out of a turn, sways a little at
+ * rest and is thrown about by an explosion first seen within
+ * SCENE3D_AERIAL_JOLT_NEAR of the tank: a hit and a near miss alike, since
+ * nothing listed tells the two apart. A small damped spring each way takes
+ * it there, so it swings past and settles. It stands straight again on a
+ * tank's first build, after a pause and after a jump (a tank put somewhere
+ * else), with the effects off and at low quality. */
+#define SCENE3D_AERIAL_JOLT_NEAR 0.7f
+typedef struct Scene3dAerialPiece {
+  uint8_t param;
+  uint8_t rgba[4];
+  float   model[16];
+} Scene3dAerialPiece;
+int scene3dEntityAerial(const Scene3dPlacement *tank,
+                        Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
 
 /* On: a tank's lean is left to scene3dEntityModelMatrix and its param is 0,
  * so one model serves every slope and the lean is smooth. Off, which is how
@@ -375,6 +412,9 @@ void scene3dEntityModelMatrixIn(const Scene3dEntityState *state,
  * of matrix places the model. */
 void scene3dEntityPlaceMatrixIn(const Scene3dEntityState *state,
                                 const Scene3dPlacement *p, float out[16]);
+int scene3dEntityAerialIn(const Scene3dEntityState *state,
+                          const Scene3dPlacement *tank,
+                          Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
 void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);

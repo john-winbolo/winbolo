@@ -364,7 +364,7 @@ static uint8_t *loadBmpRgba(const char *path, int *w, int *h) {
 /* How far from the focus square the ground is built, and how far it is live:
  * the same 29x29 block the server feeds a client. */
 #define MAP_BUILD_HALF 56
-#define MAP_MODELS_MAX 160
+#define MAP_MODELS_MAX 320
 
 /* Terrain the way a map file holds it, before any square is given a tile. */
 typedef struct ShotMap {
@@ -719,15 +719,31 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
 static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
                                  const Scene3dPlacement *p) {
   float mat[16];
+  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+  int pieces = scene3dEntityAerial(p, aerial);
   scene3dEntityModelMatrix(p, mat);
-  return mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
-                            p->rgba, mat);
+  if (!mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
+                          p->rgba, mat)) {
+    return false;
+  }
+  for (int k = 0; k < pieces; k++) {
+    if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
+                            aerial[k].rgba, aerial[k].model)) {
+      return false;
+    }
+  }
+  return true;
 }
+
+static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
+                      float z);
 
 /* The tanks, builders, shells and explosions that stand on the sample map,
  * through the same placement code the game uses. */
 static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
-                                      const OverviewMap *om, uint8_t heading) {
+                                      const OverviewMap *om, uint8_t heading,
+                                      int focusX, int focusY,
+                                      const float *enemy, int enemyAngle) {
   static struct screenLgmObj walker, chute;
   static struct screenBulletsObj shell, fired, bangs[4];
   static screenTanks tanks;
@@ -737,8 +753,8 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
 
   memset(&tanks, 0, sizeof tanks);
   tanks.numTanksScreen = 5;
-  tanks.pos[0].mx = SAMPLE_TANK_MX;
-  tanks.pos[0].my = SAMPLE_TANK_MY;
+  tanks.pos[0].mx = (BYTE)focusX;
+  tanks.pos[0].my = (BYTE)focusY;
   tanks.pos[0].angle = heading;
   tanks.pos[0].frame = TANK_SELF_2;
   tanks.pos[1].mx = 42;
@@ -763,6 +779,15 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
   tanks.pos[4].my = 46;
   tanks.pos[4].angle = 200;
   tanks.pos[4].frame = TANK_EVIL_9; /* an enemy in the forest */
+  if (enemy != NULL) {
+    /* One more, where the caller puts it: by its middle. */
+    playPlace(&tanks.pos[5].mx, &tanks.pos[5].my, &tanks.pos[5].wx,
+              &tanks.pos[5].wy, enemy[0] - 0.5f, enemy[1] - 0.5f);
+    tanks.pos[5].angle = (BYTE)enemyAngle;
+    tanks.pos[5].frame = TANK_EVIL_9;
+    tanks.pos[5].playerNum = 5;
+    tanks.numTanksScreen = 6;
+  }
 
   memset(&walker, 0, sizeof walker);
   memset(&chute, 0, sizeof chute);
@@ -1108,6 +1133,12 @@ typedef struct Options {
   bool        playDie;    /* the player's own tank is the one blown up */
   bool        playSink;   /* the ally on the boat is blown up, and the camera
                              is on it */
+  bool        playDrive;  /* in place of the play: an enemy tank that sets
+                             off, turns and stops, with a shell bursting on
+                             it once it has stopped */
+  bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
+  float       enemyX, enemyZ;
+  int         enemyAngle;
   int         playEvery;  /* write every this many frames; the rest are
                              played and not written */
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
@@ -1156,7 +1187,10 @@ static int usage(void) {
           "       player's own tank; --sink blows up the ally on its\n"
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
-          "       on a square ahead of the tank instead\n"
+          "       on a square ahead of the tank instead; --drive plays\n"
+          "       an enemy tank setting off, turning, stopping and being\n"
+          "       shot at instead; with --eye the camera stays put\n"
+          "       --enemy x,z,angle stands one more enemy tank there\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1200,6 +1234,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playStep = 0.05f;
   o->playDie = false;
   o->playSink = false;
+  o->playDrive = false;
+  o->enemyGiven = false;
+  o->enemyX = o->enemyZ = 0.0f;
+  o->enemyAngle = 0;
   o->playEvery = 1;
   o->build = NULL;
   for (int i = 1; i < argc; i++) {
@@ -1239,6 +1277,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--die") == 0) {
       o->playDie = true;
+      continue;
+    }
+    if (strcmp(arg, "--drive") == 0) {
+      o->playDrive = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -1298,6 +1340,12 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         return false;
       }
       o->build = value;
+    } else if (strcmp(arg, "--enemy") == 0) {
+      if (sscanf(value, "%f,%f,%d", &o->enemyX, &o->enemyZ, &o->enemyAngle) !=
+          3) {
+        return false;
+      }
+      o->enemyGiven = true;
     } else if (strcmp(arg, "--every") == 0) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
@@ -1595,6 +1643,62 @@ static bool playLists(float t, float step, bool die, bool sink, ShotMap *map,
   return changed;
 }
 
+/* The --drive play: an enemy tank on the grass south of the road, at rest,
+ * then setting off east, swinging right and back left again, stopping
+ * sharply and standing; a shell bursts beside it as it stands. Its place
+ * moves once a game tick (DRIVE_TICK), as the lists do, however often the
+ * play is drawn. self is where it is and which way it faces. */
+#define DRIVE_TICK 0.02f
+static void driveLists(float t, screenTanks *tanks,
+                       struct screenBulletsObj shot[6], screenBullets *bullets,
+                       float self[3]) {
+  const float rest = 0.6f, accel = 2.2f, top = 2.2f, cruise = 0.15f;
+  const float turnRate = 1.5f, turnTime = 0.6f, brake = 0.35f;
+  const float hitAt = 4.6f, slice = 0.002f;
+  const float gather = top / accel;
+  float x = 41.0f, z = 43.5f, heading = 1.5707963f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  /* Its speed and turn at each moment, added up in small slices. */
+  for (float u = 0.0f; u < k; u += slice) {
+    float s = u - rest, speed = 0.0f, turn = 0.0f;
+    float bendAt = gather + cruise, stopAt = bendAt + 2.0f * turnTime;
+    if (s > 0.0f) {
+      speed = s < gather ? accel * s : top;
+      if (s >= bendAt && s < bendAt + turnTime) turn = turnRate;
+      if (s >= bendAt + turnTime && s < stopAt) turn = -turnRate;
+      if (s >= stopAt) speed = s < stopAt + brake ? top * (1.0f - (s - stopAt) / brake) : 0.0f;
+    }
+    heading += turn * slice;
+    x += sinf(heading) * speed * slice;
+    z -= cosf(heading) * speed * slice;
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)((int)(heading * 256.0f / 6.2831853f + 0.5f) & 255);
+  tanks->pos[0].frame = TANK_EVIL_9;
+  tanks->pos[0].playerNum = 1;
+  tanks->numTanksScreen = 1;
+  /* A shell bursts on its left side. */
+  {
+    BYTE frame = playBangFrame(t - hitAt);
+    if (frame != 0) {
+      /* Listed by the game pixel, as a shell's explosion is. */
+      playPlace(&shot[0].mx, &shot[0].my, &shot[0].wx, &shot[0].wy,
+                floorf((x + 0.35f - 0.5f) * 16.0f) / 16.0f,
+                floorf((z - 0.5f) * 16.0f) / 16.0f);
+      shot[0].frame = frame;
+      *bullets = &shot[0];
+    }
+  }
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -1700,11 +1804,16 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     screenBullets bullets = NULL;
     Scene3dGpuFrame frame;
 
-    bool changed =
-        o->build != NULL
-            ? buildLists(t, o->playStep, o->build, map, &tanks, lgm, self)
-            : playLists(t, o->playStep, o->playDie, o->playSink, map, &tanks,
-                        lgm, shot, &bullets, self);
+    bool changed = false;
+    if (o->playDrive) {
+      driveLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->build != NULL) {
+      changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
+    } else {
+      changed = playLists(t, o->playStep, o->playDie, o->playSink, map,
+                          &tanks, lgm, shot, &bullets, self);
+    }
     if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
     if (changed) {
       unsigned generation = om->generation + 1u;
@@ -1725,7 +1834,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
     int count = scene3dEntitiesBuild(placed, 400, &tanks, &lgms, &bullets, om,
                                      gHeights);
-    for (int i = 0; ok && i < count && i < 400 && i < MAP_MODELS_MAX; i++) {
+    for (int i = 0; ok && i < count && i < 400 &&
+                    scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;
+         i++) {
       ok = mapSceneAddPlacement(gpu, scene, &placed[i]);
     }
     scene3dCameraUpdate(cam, self[0],
@@ -1734,6 +1845,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     memset(&frame, 0, sizeof frame);
     memcpy(frame.viewProj, cam->viewProj, sizeof frame.viewProj);
     memcpy(frame.cameraPos, cam->eye, sizeof frame.cameraPos);
+    if (o->eyeGiven) {
+      frameSetCamera(&frame, o->eye, o->target, o->up, o->fov, o->width,
+                     o->height);
+    }
     mapSceneLook(&frame, o, cam);
     frame.time = 10.0f + t;
     frame.quality = o->quality;
@@ -1848,7 +1963,11 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
     }
     if (ok && o->map == NULL) {
-      ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading);
+      float enemy[2] = {o->enemyX, o->enemyZ};
+      ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading,
+                                     map.focusX, map.focusY,
+                                     o->enemyGiven ? enemy : NULL,
+                                     o->enemyAngle);
     } else if (ok) {
       ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
     }

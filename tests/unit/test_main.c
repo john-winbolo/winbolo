@@ -2971,6 +2971,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_motion",               run_scene3d_entities_motion                 },
     { "scene3d_entities_false",                run_scene3d_entities_false                  },
     { "scene3d_entities_building",             run_scene3d_entities_building               },
+    { "scene3d_entities_aerial",               run_scene3d_entities_aerial                 },
     { "scene3d_inset_size",                    run_scene3d_inset_size                      },
     { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
     { "scene3d_reveal_settles",                run_scene3d_reveal_settles                  },

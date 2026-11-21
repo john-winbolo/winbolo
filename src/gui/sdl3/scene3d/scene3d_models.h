@@ -77,6 +77,8 @@ typedef enum Scene3dModelKind {
   SCENE3D_MODEL_SPARKS,        /* sparks off a hammer, which glow. param:
                                   stage 0 (struck) ..
                                   SCENE3D_SPARK_STAGES - 1 */
+  SCENE3D_MODEL_AERIAL,        /* a piece of a tank's aerial. param: see
+                                  scene3dModelAerial */
   SCENE3D_MODEL_COUNT
 } Scene3dModelKind;
 
@@ -267,6 +269,39 @@ bool scene3dModelScaffold(Scene3dMesh *out, int param);
 /* A few short sparks flying out and up from the origin, glowing, which fly
  * further and fade with their stage. */
 bool scene3dModelSparks(Scene3dMesh *out, int stage);
+
+/* A tank's aerial: a thin whip standing on the back of the hull, with a
+ * pennant in the team colour near its top so that the tank can be found over
+ * a wall. It is drawn as SCENE3D_AERIAL_PIECES pieces stacked one on another,
+ * each turned a little further than the one under it, so that it bends along
+ * its length (scene3dEntityAerialIn in scene3d_entities.h places them).
+ *
+ * Where it stands on the hull, from the tank's middle on the ground: to the
+ * left of the engine deck and on its top. Its tip is SCENE3D_AERIAL_TOP over
+ * the ground for another player's tank, which shows the pennant over a wall
+ * (SCENE3D_WALL_HEIGHT), and SCENE3D_AERIAL_TOP_OWN for the player's own,
+ * which is kept low so that it does not stand in the chase camera's way. */
+#define SCENE3D_AERIAL_X         (-0.13f)
+#define SCENE3D_AERIAL_Z         0.29f
+#define SCENE3D_AERIAL_FOOT      0.295f
+#define SCENE3D_AERIAL_TOP       1.25f
+#define SCENE3D_AERIAL_TOP_OWN   0.80f
+#define SCENE3D_AERIAL_PIECES    3
+/* The pennant: a strip of cloth that streams back from the whip, its top
+ * SCENE3D_AERIAL_PENNANT_DROP under the tip, SCENE3D_AERIAL_PENNANT_LONG
+ * long and SCENE3D_AERIAL_PENNANT_TALL tall where it meets the whip, coming
+ * to a point at its end. */
+#define SCENE3D_AERIAL_PENNANT_DROP 0.02f
+#define SCENE3D_AERIAL_PENNANT_LONG 0.26f
+#define SCENE3D_AERIAL_PENNANT_TALL 0.13f
+/* param is a piece, 0 (the foot, with its mount) up to
+ * SCENE3D_AERIAL_PIECES - 1 (the tip, with the pennant), plus
+ * SCENE3D_AERIAL_PIECES for the player's own shorter aerial. Each piece
+ * stands on the origin and is scene3dModelAerialPieceLength tall; only the
+ * top one reads team. */
+#define SCENE3D_AERIAL_PARAMS    (2 * SCENE3D_AERIAL_PIECES)
+bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
+float scene3dModelAerialPieceLength(bool own);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */

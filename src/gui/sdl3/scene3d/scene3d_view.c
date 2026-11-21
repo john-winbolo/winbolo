@@ -1939,8 +1939,23 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
+      /* A tank's aerial, which shows where it is over a wall. */
+      Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+      int pieces = scene3dEntityAerialIn(v->entities, p, aerial);
+      for (int k = 0; k < pieces; k++) {
+        Scene3dGpuMesh *piece =
+            viewModel(v, SCENE3D_MODEL_AERIAL, aerial[k].param, aerial[k].rgba);
+        if (piece == NULL) {
+          continue;
+        }
+        memset(&draw, 0, sizeof draw);
+        draw.mesh = piece;
+        memcpy(draw.model, aerial[k].model, sizeof draw.model);
+        scene3dGpuFrameDraw(v->gpu, &draw);
+        v->statModels++;
+      }
 
-      bool tank = (p->kind == SCENE3D_MODEL_TANK ||
+      bool tank =(p->kind == SCENE3D_MODEL_TANK ||
                    p->kind == SCENE3D_MODEL_TANK_BOAT) &&
                   !(p->flags & SCENE3D_ENT_EFFECT);
       if (p->kind == SCENE3D_MODEL_BUILDER && v->builderCount < MAX_TANKS) {

@@ -2346,3 +2346,277 @@ int run_scene3d_entities_building(void) {
     free(om);
     return 0;
 }
+
+/* ---- a tank's aerial ---- */
+
+/* One tank, its middle at (x, z) facing `heading` radians. */
+static void aerialTank(screenTanks *tanks, float x, float z, float heading,
+                       uint8_t frame) {
+    float cx = x - 0.5f, cz = z - 0.5f;
+    int angle = (int)floorf(heading * 256.0f / (2.0f * PI_F) + 0.5f);
+    memset(tanks, 0, sizeof(*tanks));
+    tanks->numTanksScreen = 1;
+    tanks->pos[0].mx = (BYTE)floorf(cx);
+    tanks->pos[0].my = (BYTE)floorf(cz);
+    tanks->pos[0].wx = (BYTE)((cx - floorf(cx)) * 256.0f);
+    tanks->pos[0].wy = (BYTE)((cz - floorf(cz)) * 256.0f);
+    tanks->pos[0].angle = (BYTE)(angle & 255);
+    tanks->pos[0].frame = frame;
+    tanks->pos[0].playerNum = 3;
+}
+
+/* Builds once dt after the last build, and gives back the tank's
+ * placement, or NULL when it was not placed. */
+static const Scene3dPlacement *aerialBuild(Scene3dEntityState *es,
+                                           Scene3dPlacement *out, int max,
+                                           const screenTanks *tanks,
+                                           const screenBullets *bullets,
+                                           const OverviewMap *om, float dt) {
+    int count, i;
+    scene3dEntitiesAdvanceIn(es, dt);
+    count = scene3dEntitiesBuildIn(es, out, max, tanks, NULL, bullets, om,
+                                   NULL);
+    for (i = 0; i < count && i < max; i++) {
+        if (out[i].kind == SCENE3D_MODEL_TANK &&
+            !(out[i].flags & SCENE3D_ENT_EFFECT)) {
+            return &out[i];
+        }
+    }
+    return NULL;
+}
+
+/* Where the tip of an aerial is: the top of its last piece. */
+static void aerialTip(const Scene3dAerialPiece *piece, bool own, float tip[3]) {
+    float v[4];
+    scene3dMatTransform(v, piece[SCENE3D_AERIAL_PIECES - 1].model, 0.0f,
+                        scene3dModelAerialPieceLength(own), 0.0f, 1.0f);
+    tip[0] = v[0];
+    tip[1] = v[1];
+    tip[2] = v[2];
+}
+
+/* A drive east along z = 40 from x = 20: the tank's place at time t, as the
+ * lists give it, a game tick (a fiftieth of a second) at a time. It stands
+ * still until 0.5 s, gains speed at 2.4 squares a second a second up to 2.4,
+ * keeps it to 2.5 s, and stops dead there. */
+static float aerialDriveX(float t) {
+    float tick = floorf(t * 50.0f) / 50.0f;
+    float s = tick - 0.5f;
+    if (s <= 0.0f) return 20.0f;
+    if (s > 2.0f) s = 2.0f;
+    return 20.0f + (s < 1.0f ? 1.2f * s * s : 1.2f + 2.4f * (s - 1.0f));
+}
+
+int run_scene3d_entities_aerial(void) {
+    static const uint8_t kTeam[4] = { 200, 30, 20, 255 };
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dPlacement out[64];
+    Scene3dAerialPiece piece[SCENE3D_AERIAL_PIECES];
+    screenTanks tanks;
+    const Scene3dPlacement *p;
+    Scene3dMesh m;
+    float lo[3], hi[3], tip[3];
+    int i, k;
+
+    UT_ASSERT(es != NULL && om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    scene3dEntitiesSetWallClockIn(es, false);
+    scene3dEntitiesLeanInMatrixIn(es, true);
+    scene3dMeshInit(&m);
+
+    /* The model: the pieces stack to the tip's height, the foot one has the
+     * mount and the top one the pennant, which alone is in the team colour
+     * and streams back (south) from the whip. */
+    for (i = 0; i < SCENE3D_AERIAL_PARAMS; i++) {
+        bool own = i >= SCENE3D_AERIAL_PIECES, team = false;
+        uint32_t v;
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelBuild(&m, SCENE3D_MODEL_AERIAL, i, kTeam));
+        UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+        UT_ASSERT(fabsf(lo[1]) < 1e-5f);
+        UT_ASSERT(hi[1] >= scene3dModelAerialPieceLength(own) - 1e-4f);
+        for (v = 0; v < m.vertCount; v++) {
+            if (memcmp(m.verts[v].rgba, kTeam, 3) == 0) team = true;
+        }
+        UT_ASSERT(team == (i % SCENE3D_AERIAL_PIECES == SCENE3D_AERIAL_PIECES - 1));
+        if (team) {
+            UT_ASSERT(hi[2] >= SCENE3D_AERIAL_PENNANT_LONG - 1e-4f);
+            UT_ASSERT(lo[2] > -0.05f);
+        }
+    }
+    UT_ASSERT(fabsf(SCENE3D_AERIAL_FOOT + SCENE3D_AERIAL_PIECES *
+                    scene3dModelAerialPieceLength(false) - SCENE3D_AERIAL_TOP) < 1e-5f);
+    UT_ASSERT(!scene3dModelBuild(&m, SCENE3D_MODEL_AERIAL, SCENE3D_AERIAL_PARAMS,
+                                 kTeam));
+
+    /* Placed on a level tank: the tip stands SCENE3D_AERIAL_TOP over the
+     * ground for an enemy, over the wall's height, and SCENE3D_AERIAL_TOP_OWN
+     * for the player's own; the foot is on the back of the hull. Only a tank
+     * has one. */
+    aerialTank(&tanks, 20.5f, 40.5f, 0.0f, TANK_EVIL_0);
+    p = aerialBuild(es, out, 64, &tanks, NULL, om, 0.0f);
+    UT_ASSERT(p != NULL);
+    UT_ASSERT(scene3dEntityAerialIn(es, p, piece) == SCENE3D_AERIAL_PIECES);
+    aerialTip(piece, false, tip);
+    UT_ASSERT(fabsf(tip[1] - SCENE3D_AERIAL_TOP) < 0.06f);
+    UT_ASSERT(tip[1] > SCENE3D_WALL_HEIGHT + SCENE3D_AERIAL_PENNANT_TALL);
+    UT_ASSERT(tip[2] > 40.5f && tip[0] < 20.5f);
+    UT_ASSERT(memcmp(piece[SCENE3D_AERIAL_PIECES - 1].rgba, p->rgba, 4) == 0);
+    UT_ASSERT(memcmp(piece[0].rgba, kScene3dColourPlain, 4) == 0);
+    UT_ASSERT(piece[0].param == 0);
+    {
+        Scene3dPlacement shell = *p;
+        shell.kind = SCENE3D_MODEL_SHELL;
+        UT_ASSERT(scene3dEntityAerialIn(es, &shell, piece) == 0);
+        shell = *p;
+        shell.flags |= SCENE3D_ENT_SELF;
+        UT_ASSERT(scene3dEntityAerialIn(es, &shell, piece) == SCENE3D_AERIAL_PIECES);
+        UT_ASSERT(piece[0].param == SCENE3D_AERIAL_PIECES);
+        aerialTip(piece, true, tip);
+        UT_ASSERT(fabsf(tip[1] - SCENE3D_AERIAL_TOP_OWN) < 0.04f);
+        /* Nose up, the foot at the back goes down and the tip back. */
+        shell = *p;
+        shell.flags = SCENE3D_ENT_ENEMY;
+        shell.pitch = 0.3f;
+        scene3dEntityAerialIn(es, &shell, piece);
+        aerialTip(piece, false, tip);
+        UT_ASSERT(tip[2] > 40.5f + 0.4f && tip[1] < SCENE3D_AERIAL_TOP);
+        /* On a boat it stands on the deck. */
+        shell.pitch = 0.0f;
+        shell.kind = SCENE3D_MODEL_TANK_BOAT;
+        scene3dEntityAerialIn(es, &shell, piece);
+        aerialTip(piece, false, tip);
+        UT_ASSERT(fabsf(tip[1] - SCENE3D_AERIAL_TOP - SCENE3D_BOAT_DECK_HEIGHT) <
+                  0.06f);
+    }
+
+    /* Standing still it only sways, a little. */
+    for (k = 0; k < 120; k++) {
+        p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        UT_ASSERT(p != NULL && fabsf(p->aerial[0]) < 0.05f &&
+                  fabsf(p->aerial[1]) < 0.05f);
+    }
+
+    /* The drive east, at an even 60 frames a second and at an uneven rate
+     * from 240 a second down to 4: it leans back while it gathers speed and
+     * keeps leaning back at speed; it swings forward when it stops; and two
+     * seconds later it has settled. It is never bent past what is drawn and
+     * never comes out other than a number. */
+    for (i = 0; i < 2; i++) {
+        float t = 0.0f, most = 0.0f, forward = 0.0f, gathering = 0.0f;
+        uint32_t seed = 12345u;
+        scene3dEntitiesResetIn(es);
+        aerialTank(&tanks, aerialDriveX(0.0f), 40.5f, PI_F * 0.5f, TANK_EVIL_0);
+        aerialBuild(es, out, 64, &tanks, NULL, om, 0.0f);
+        while (t < 4.5f) {
+            float dt = 1.0f / 60.0f;
+            if (i == 1) {
+                seed = seed * 1664525u + 1013904223u;
+                dt = 1.0f / 240.0f + (float)((seed >> 8) & 0xFFFFu) / 65535.0f *
+                                         (0.25f - 1.0f / 240.0f);
+            }
+            t += dt;
+            aerialTank(&tanks, aerialDriveX(t), 40.5f, PI_F * 0.5f, TANK_EVIL_0);
+            p = aerialBuild(es, out, 64, &tanks, NULL, om, dt);
+            UT_ASSERT(p != NULL);
+            UT_ASSERT(p->aerial[0] == p->aerial[0] && p->aerial[1] == p->aerial[1]);
+            UT_ASSERT(fabsf(p->aerial[0]) <= 0.56f && fabsf(p->aerial[1]) <= 0.56f);
+            if (t > 0.8f && t < 1.5f && p->aerial[0] < gathering) {
+                gathering = p->aerial[0];
+            }
+            if (t > 2.2f && t < 2.5f && p->aerial[0] < most) most = p->aerial[0];
+            if (t > 2.5f && t < 3.3f && p->aerial[0] > forward) {
+                forward = p->aerial[0];
+            }
+        }
+        UT_ASSERT_MSG(gathering < -0.12f, "rate %d leans %f gathering speed", i,
+                      (double)gathering);
+        UT_ASSERT_MSG(most < -0.08f, "rate %d leans %f at speed", i, (double)most);
+        UT_ASSERT_MSG(forward > 0.08f, "rate %d swings %f forward", i,
+                      (double)forward);
+        UT_ASSERT_MSG(fabsf(p->aerial[0]) < 0.05f && fabsf(p->aerial[1]) < 0.05f,
+                      "rate %d still bent %f %f", i, (double)p->aerial[0],
+                      (double)p->aerial[1]);
+    }
+
+    /* A turn to the right at speed leans it out of the turn: to the left. */
+    {
+        float x = 60.5f, z = 60.5f, heading = PI_F * 0.5f, left = 0.0f;
+        scene3dEntitiesResetIn(es);
+        for (k = 0; k < 150; k++) {
+            float dt = 1.0f / 60.0f;
+            if (k > 30) heading += 1.6f * dt;
+            x += sinf(heading) * 2.2f * dt;
+            z -= cosf(heading) * 2.2f * dt;
+            aerialTank(&tanks, x, z, heading, TANK_EVIL_0);
+            p = aerialBuild(es, out, 64, &tanks, NULL, om, k == 0 ? 0.0f : dt);
+            UT_ASSERT(p != NULL);
+            if (k > 60 && p->aerial[1] < left) left = p->aerial[1];
+        }
+        UT_ASSERT_MSG(left < -0.12f, "leans %f out of the turn", (double)left);
+
+        /* Put somewhere else, it stands straight at once; so it does after
+         * it has left the lists and come back, and with the effects off. */
+        aerialTank(&tanks, x + 10.0f, z, heading, TANK_EVIL_0);
+        p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        UT_ASSERT(p != NULL && p->aerial[0] == 0.0f && p->aerial[1] == 0.0f);
+        for (k = 0; k < 30; k++) {
+            x += 0.04f;
+            aerialTank(&tanks, x + 10.0f, z, heading + 0.05f * (float)k, TANK_EVIL_0);
+            p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        }
+        UT_ASSERT(p != NULL && (p->aerial[0] != 0.0f || p->aerial[1] != 0.0f));
+        tanks.numTanksScreen = 0;
+        aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        aerialTank(&tanks, x + 10.0f, z, heading, TANK_EVIL_0);
+        p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        UT_ASSERT(p != NULL && p->aerial[0] == 0.0f && p->aerial[1] == 0.0f);
+        scene3dEntitiesSetEffectsIn(es, false);
+        aerialTank(&tanks, x + 10.5f, z, heading + 1.0f, TANK_EVIL_0);
+        p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        UT_ASSERT(p != NULL && p->aerial[0] == 0.0f && p->aerial[1] == 0.0f);
+        scene3dEntitiesSetEffectsIn(es, true);
+        /* At low quality it stands straight however the tank moves. */
+        scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_LOW);
+        for (k = 0; k < 30; k++) {
+            aerialTank(&tanks, x + 10.0f + 0.05f * (float)k, z, heading,
+                       TANK_EVIL_0);
+            p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+            UT_ASSERT(p != NULL && p->aerial[0] == 0.0f && p->aerial[1] == 0.0f);
+        }
+        scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_DEFAULT);
+    }
+
+    /* An explosion going off on the tank's left throws the tip to its
+     * right. */
+    {
+        struct screenBulletsObj bang;
+        screenBullets bullets = &bang;
+        float most = 0.0f;
+        scene3dEntitiesResetIn(es);
+        aerialTank(&tanks, 80.5f, 80.5f, 0.0f, TANK_EVIL_0);
+        for (k = 0; k < 60; k++) {
+            aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+        }
+        memset(&bang, 0, sizeof(bang));
+        /* Listed by its square's corner: the middle is half a square on,
+         * at (80.25, 80.5), a quarter of a square west of the tank. */
+        bang.mx = 79;
+        bang.my = 80;
+        bang.wx = 192;
+        bang.wy = 0;
+        bang.frame = SHELL_EXPLOSION1;
+        aerialBuild(es, out, 64, &tanks, &bullets, om, 1.0f / 60.0f);
+        for (k = 0; k < 20; k++) {
+            p = aerialBuild(es, out, 64, &tanks, NULL, om, 1.0f / 60.0f);
+            if (p != NULL && p->aerial[1] > most) most = p->aerial[1];
+        }
+        UT_ASSERT_MSG(most > 0.1f, "thrown %f to the right", (double)most);
+    }
+
+    scene3dMeshFree(&m);
+    scene3dEntityStateDestroy(es);
+    free(om);
+    return 0;
+}
