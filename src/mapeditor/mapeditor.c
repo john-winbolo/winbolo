@@ -5789,10 +5789,16 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
         /* Terrain palette and tools toolbar */
         if (ed->showTerrain) {
-            mapEditorImguiTerrainPalette(ed->tilesTex, TILE_SIZE_X,
-                                         &ed->activeTerrainIdx, &ed->mineMode,
-                                         &ed->minePattern,
-                                         &ed->showTerrain);
+            /* Picking a terrain while a height brush is the tool goes back
+               to the pencil: a height brush paints no terrain, so the pick
+               would otherwise seem to do nothing. */
+            if (mapEditorImguiTerrainPalette(ed->tilesTex, TILE_SIZE_X,
+                                             &ed->activeTerrainIdx, &ed->mineMode,
+                                             &ed->minePattern,
+                                             &ed->showTerrain) &&
+                meIsHeightTool(ed->activeTool)) {
+                ed->activeTool = ME_TOOL_PENCIL;
+            }
         }
         if (ed->showTools) {
             bool toolbarWantText = false;

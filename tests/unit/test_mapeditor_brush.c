@@ -84,13 +84,13 @@ int run_mapedit_brush_footprint(void) {
 }
 
 int run_mapedit_brush_3d_tools(void) {
-    static const int yes[] = {ME_TOOL_PENCIL, ME_TOOL_RAISE, ME_TOOL_LOWER,
+    static const int yes[] = {ME_TOOL_PENCIL, ME_TOOL_FILL, ME_TOOL_RAISE, ME_TOOL_LOWER,
                               ME_TOOL_SMOOTH, ME_TOOL_FLATTEN,
                               ME_TOOL_PLACE_BASE, ME_TOOL_PLACE_PILL,
                               ME_TOOL_PLACE_START};
     static const int no[] = {ME_TOOL_LINE, ME_TOOL_RECT, ME_TOOL_RECT_FILL,
                              ME_TOOL_OVAL, ME_TOOL_OVAL_FILL, ME_TOOL_SELECT,
-                             ME_TOOL_FILL, ME_TOOL_MAZE, ME_TOOL_GENERATE,
+                             ME_TOOL_MAZE, ME_TOOL_GENERATE,
                              ME_TOOL_WAND};
     size_t i;
     UT_ASSERT(sizeof(yes) / sizeof(yes[0]) + sizeof(no) / sizeof(no[0]) == ME_TOOL_COUNT);
