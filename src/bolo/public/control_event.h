@@ -691,9 +691,11 @@ typedef struct LobbyScriptEntry {
  * predicts its own tank, and the first two change where a tank may drive
  * and how fast, so the client has to hold the server's values. The third is
  * read only by the client: it is the client that works out which squares
- * its player can see. */
+ * its player can see. The fourth, tank_free_steering, changes which way a
+ * tank drives, so the client predicts its own tank with it too. */
 #define CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                     \
-    F(height_slope_speed) F(height_step_block) F(height_sight)
+    F(height_slope_speed) F(height_step_block) F(height_sight)               \
+    F(tank_free_steering)
 
 /* Every carried rule, whatever its width, for the callers that do not care
  * how wide one goes — the check for whether a changed rule is one this

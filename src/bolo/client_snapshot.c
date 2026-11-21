@@ -1302,8 +1302,9 @@ void clientApplySnapshot(ClientSim *csPtr,
             tankSetFirstLeft(&MY_TANK(csPtr), tanks[i].firstLeft);
             tankSetFirstRight(&MY_TANK(csPtr), tanks[i].firstRight);
             tankSetReload(&MY_TANK(csPtr), tanks[i].reload);
-            /* No snapshot carries the residual speed, so the replay starts
-             * from what this client had after the acknowledged input. */
+            /* No snapshot carries the residual speed or the part of a unit
+             * held under tank_free_steering, so the replay starts from what
+             * this client had after the acknowledged input. */
             clientStateRestoreResidual(&csPtr->clientState,
                                        hdr->lastProcessedInput,
                                        &MY_TANK(csPtr));

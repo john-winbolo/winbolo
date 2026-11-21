@@ -2988,6 +2988,7 @@ static const LangEntry langTable[] = {
     {3429, "How much speed a slope costs. A tank or a builder loses this percent of its speed for each unit the ground rises over the next square, down to a quarter of its speed, and gains half as much going downhill, up to a quarter more. A wall is 8 units tall. 0 is the default, where the height of the ground changes nothing."},
     {3430, "The tallest step a tank or a builder can cross. Where the ground of two neighbouring squares differs by more than this many units, neither can cross between them, as if a wall stood there. A wall is 8 units tall. 0 is the default, where no step blocks anything."},
     {3431, "Whether the ground hides what is behind it. Off is the default: the height of the ground has no say in what a player sees. On, a square is hidden when higher ground stands between it and the player, so a ridge hides the far side of itself, and a player on high ground sees over buildings and pillboxes lower down. It works with the lobby's line of sight setting on or off. On a flat map it changes nothing."},
+    {3432, "Whether a tank drives exactly the way it faces. Off is the default: a tank drives along whichever of the 16 compass directions is nearest the way it faces, so its path can run up to 11 degrees to one side of its gunsight. On, it drives exactly where its gunsight points, at every angle and every speed."},
     {2810, "Whether a pillbox may pick a tank as its target."},
     {2860, "+ {number} others"},
     {2861, "+ 1 other"},

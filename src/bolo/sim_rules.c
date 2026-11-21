@@ -272,6 +272,11 @@ void simRulesClassic(SimRules *out) {
     out->height_step_block  = 0;
     out->height_sight       = 0;
 
+    /* ---- Steering ---- */
+    /* 0: a tank drives along the nearest of the 16 directions to the way it
+     * faces. This rule has no constant of its own. */
+    out->tank_free_steering = 0;
+
 }
 
 /* ---- Against the classic table -------------------------------------------
@@ -667,7 +672,9 @@ static void simRulesWhyFloat(char *why, size_t whyLen, const char *field,
        byte wide, like the heights it is held against. */                    \
     X(height_slope_speed,        INT,    0,      100)                        \
     X(height_step_block,         INT,    0,      255)                        \
-    X(height_sight,              INT,    0,      1)
+    X(height_sight,              INT,    0,      1)                          \
+    /* Steering */                                                          \
+    X(tank_free_steering,        INT,    0,      1)
 
 /* The rules a single other rule also caps, as the pairs below hold them.
  * Only a direct field against other_field test is here: where a ceiling is

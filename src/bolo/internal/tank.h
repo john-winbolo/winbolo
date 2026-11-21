@@ -848,6 +848,21 @@ SPEEDTYPE tankGetActualSpeed(tank *value);
 BYTE tankGetTravelAngel(tank *value);
 
 /*********************************************************
+*NAME:          tankGetTravelHeading
+*PURPOSE:
+*  Returns the heading in bradians the tank drives along:
+*  the nearest of the 16 directions to its facing, as
+*  tankGetTravelAngel gives it, or with tank_free_steering
+*  on its exact facing, cut to the 256ths of a bradian a
+*  snapshot carries.
+*
+*ARGUMENTS:
+*  sim   - The game the tank is in
+*  value - Pointer to the tank structure
+*********************************************************/
+TURNTYPE tankGetTravelHeading(struct GameSim *sim, tank *value);
+
+/*********************************************************
 *NAME:          tankInWater
 *AUTHOR:        John Morrison
 *CREATION DATE: 4/1/99
@@ -1710,6 +1725,13 @@ void tankSetFirstRight(tank *value, BYTE val);
  * snapshot keeps its own record of it (client_state.h). */
 BYTE tankGetResidualSpeed(tank *value);
 void tankSetResidualSpeed(tank *value, BYTE val);
+
+/* The part of a world unit on each axis, in 65536ths, that a tank under
+ * tank_free_steering has travelled along its facing but not yet moved. No
+ * snapshot carries it either, so a client keeps its own record of it beside
+ * the residual speed. Both are 0 with the rule off. */
+void tankGetTravelFrac(tank *value, int16_t *fracX, int16_t *fracY);
+void tankSetTravelFrac(tank *value, int16_t fracX, int16_t fracY);
 
 /*********************************************************
 *NAME:          tankSetLastTankDeath

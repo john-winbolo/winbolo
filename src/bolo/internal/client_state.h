@@ -74,6 +74,13 @@ typedef struct {
      * step with the server whenever the tank was moving that slowly: in
      * swamp, pulling away from rest, and up a hill under height_slope_speed. */
     uint8_t residualAfter[CLIENT_INPUT_HISTORY_SIZE];
+    /* The same for the part of a world unit a tank under tank_free_steering
+     * holds on each axis (tankGetTravelFrac), which no snapshot carries
+     * either. Without it a replay would start the tank's travel along its
+     * facing a fraction of a unit away from the server's, and the two would
+     * move their odd unit on different ticks. */
+    int16_t travelFracXAfter[CLIENT_INPUT_HISTORY_SIZE];
+    int16_t travelFracYAfter[CLIENT_INPUT_HISTORY_SIZE];
     bool initialized;
     bool hasPredictedTank;    /* TRUE once we own a separate predicted tank */
 } ClientState;
@@ -170,17 +177,18 @@ bool clientStateReconcile(struct ClientSim *csim, ClientState *cs, uint32_t last
 /*********************************************************
  *NAME:          clientStateNoteResidual
  *PURPOSE:
- *  Records the predicted tank's residual speed as it stands
+ *  Records the predicted tank's residual speed and the part
+ *  of a unit it holds under tank_free_steering as they stand
  *  after the input with this tick was applied, predicted or
  *  replayed. Nothing is recorded for a tick history does
  *  not hold.
  *
  *NAME:          clientStateRestoreResidual
  *PURPOSE:
- *  Puts the predicted tank's residual speed back to what
- *  was recorded for this tick, before inputs after it are
- *  replayed. Leaves the tank alone when history no longer
- *  holds the tick.
+ *  Puts the predicted tank's residual speed and part of a
+ *  unit back to what was recorded for this tick, before
+ *  inputs after it are replayed. Leaves the tank alone when
+ *  history no longer holds the tick.
  *
  *ARGUMENTS:
  *  cs            - Pointer to ClientState

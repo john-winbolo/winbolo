@@ -3180,6 +3180,16 @@ int run_height_sight_flat(void);
 int run_height_sight_ridge(void);
 int run_height_sight_valley(void);
 int run_height_sight_plateau(void);
+
+/* tank_free_steering: driving along the exact facing (test_free_steering.c). */
+int run_free_steering_classic_drive(void);
+int run_free_steering_follows_facing(void);
+int run_free_steering_wall_slide(void);
+int run_free_steering_gap(void);
+int run_free_steering_boat(void);
+int run_free_steering_reaches_client(void);
+int run_free_steering_mod_round(void);
+int run_prediction_free_steering_no_corrections(void);
 /* Ground heights in a recording (test_height_recording.c). */
 int run_height_recording_hilly(void);
 int run_height_recording_flat(void);

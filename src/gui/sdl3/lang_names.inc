@@ -2521,6 +2521,7 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_RULE_DESC_tank_explosion_move", STR_RULE_DESC_tank_explosion_move },
     { "STR_RULE_DESC_tank_explosion_update_ticks", STR_RULE_DESC_tank_explosion_update_ticks },
     { "STR_RULE_DESC_tank_explosion_width", STR_RULE_DESC_tank_explosion_width },
+    { "STR_RULE_DESC_tank_free_steering", STR_RULE_DESC_tank_free_steering },
     { "STR_RULE_DESC_tank_full_armour", STR_RULE_DESC_tank_full_armour },
     { "STR_RULE_DESC_tank_full_mines", STR_RULE_DESC_tank_full_mines },
     { "STR_RULE_DESC_tank_full_shells", STR_RULE_DESC_tank_full_shells },
@@ -2701,4 +2702,4 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_YES", STR_YES },
 };
 
-#define K_LANG_NAME_TABLE_SIZE  2688
+#define K_LANG_NAME_TABLE_SIZE  2689

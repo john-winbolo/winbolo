@@ -77,8 +77,9 @@ static const langid srdDescIds[] = {
 #define SRD_FIRST_ID6 3042u
 #define SRD_LAST_ID6  3042u
 #define SRD_FIRST_ID7 3428u
-/* The three height rules took the next three after that. */
-#define SRD_LAST_ID7  3431u
+/* The three height rules took the next three after that, and
+ * tank_free_steering the one after those. */
+#define SRD_LAST_ID7  3432u
 
 /* ── 1. A description id per rule ──────────────────────────────────────── */
 

@@ -5109,6 +5109,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_height_shade.c
     # height_sight: line of sight over the ground.
     tests/unit/test_height_sight.c
+    # tank_free_steering: driving along the exact facing.
+    tests/unit/test_free_steering.c
     # The heights member of a recording, written and read back.
     tests/unit/test_height_recording.c
     # The generator's hills: ramps off every hilltop, and symmetry.
@@ -6843,6 +6845,14 @@ set(_unit_test_names
     height_sight_ridge
     height_sight_valley
     height_sight_plateau
+    free_steering_classic_drive
+    free_steering_follows_facing
+    free_steering_wall_slide
+    free_steering_gap
+    free_steering_boat
+    free_steering_reaches_client
+    free_steering_mod_round
+    prediction_free_steering_no_corrections
     height_round_change_udp
     height_round_change_udp_lossy
     height_hill_prediction_udp

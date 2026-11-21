@@ -265,6 +265,13 @@ struct tankObj {
   double slideY;
   double slideRetention;
   BYTE residualSpeed;       /* Accumulated sub-tick movement */
+  /* tank_free_steering: the part of a world unit on each axis that the
+   * tank's travel along its exact facing has built up but not yet moved, in
+   * 65536ths of a world unit, from -32768 to 32767 (half a unit either way).
+   * Always 0 with the rule off, and cleared wherever the tank is placed,
+   * dies or comes to rest. */
+  int16_t travelFracX;
+  int16_t travelFracY;
   BYTE leavingBoatTimer;    /* Ticks remaining in LeavingBoat before returning to InBoat */
   BYTE leavingBoatAxis;     /* Bank-crossing axis bitmask (1=X, 2=Y); only checked for pastGrace */
   TankModifiers mods;       /* Per-tank percentages; zeroed at create and kept across a respawn */

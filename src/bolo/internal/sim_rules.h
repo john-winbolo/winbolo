@@ -277,6 +277,12 @@ typedef struct SimRules {
                                     and a square hides it, and high ground
                                     sees over buildings (sight.h) */
 
+    /* ---- Steering ---- appended to preserve rule indices. */
+    int32_t tank_free_steering;  /* whether a tank drives along the exact
+                                    way it faces rather than the nearest of
+                                    the 16 compass directions; 0 in the
+                                    classic table */
+
 } SimRules;
 
 /*********************************************************

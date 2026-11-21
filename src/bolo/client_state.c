@@ -84,6 +84,13 @@ void clientStateNoteResidual(ClientState *cs, uint32_t tick, tank *predictedTank
         return;
     }
     cs->residualAfter[idx] = tankGetResidualSpeed(predictedTank);
+    {
+        int16_t fracX = 0;
+        int16_t fracY = 0;
+        tankGetTravelFrac(predictedTank, &fracX, &fracY);
+        cs->travelFracXAfter[idx] = fracX;
+        cs->travelFracYAfter[idx] = fracY;
+    }
 }
 
 void clientStateRestoreResidual(const ClientState *cs, uint32_t tick, tank *predictedTank) {
@@ -92,6 +99,8 @@ void clientStateRestoreResidual(const ClientState *cs, uint32_t tick, tank *pred
         return;
     }
     tankSetResidualSpeed(predictedTank, cs->residualAfter[idx]);
+    tankSetTravelFrac(predictedTank, cs->travelFracXAfter[idx],
+                      cs->travelFracYAfter[idx]);
 }
 
 void clientStateTankUpdate(struct GameSim *sim, tank *predictedTank, tankButton tb,

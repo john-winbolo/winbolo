@@ -3260,6 +3260,7 @@
 #define STR_RULE_DESC_height_slope_speed         3429
 #define STR_RULE_DESC_height_step_block          3430
 #define STR_RULE_DESC_height_sight               3431
+#define STR_RULE_DESC_tank_free_steering         3432
 
 /* Rule range wording */
 

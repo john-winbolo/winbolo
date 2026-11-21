@@ -1750,9 +1750,10 @@ static bool decodeEntitySyncBody(const uint8_t *buf, size_t len,
  * CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC, and an unfilled zero counts as
  * classic too. So a classic game sends exactly the base body, and a game
  * that changes only building_life sends the tail as far as it, with the
- * first-list rules at zero. The third list holds the two ground height
- * rules, classic at zero like the first; a game with either on sends the
- * tail through it, with building_life at whatever it holds.
+ * first-list rules at zero. The third list holds the three ground height
+ * rules and tank_free_steering, classic at zero like the first; a game with
+ * any of them on sends the tail as far as it, with building_life at
+ * whatever it holds.
  *
  * The base is fixed length, so the decoder rejects a body shorter than it,
  * or longer than the base and the whole tail, rather than reading a

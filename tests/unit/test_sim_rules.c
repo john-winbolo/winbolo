@@ -364,6 +364,9 @@ int run_sim_rules_classic_defaults(void) {
     SR_EQ(height_step_block, 0);
     SR_EQ(height_sight, 0);
 
+    /* Steering */
+    SR_EQ(tank_free_steering, 0);
+
     return 0;
 }
 

@@ -594,6 +594,8 @@ void tankCreate(GameSim *sim, tank *value) {
   (*value)->slideY = 0;
   (*value)->slideRetention = 0;
   (*value)->residualSpeed = 0;
+  (*value)->travelFracX = 0;
+  (*value)->travelFracY = 0;
   /* The only place the modifiers are cleared. A respawn reuses the tank
      object and leaves them alone; the lobby return destroys every tank, so
      the next round's create is what puts a slot back to classic. */
@@ -1487,6 +1489,9 @@ void tankSetWorld(GameSim *sim, tank *value, WORLD x, WORLD y, TURNTYPE angle, b
   (*value)->x = x;
   (*value)->y = y;
   (*value)->angle = angle;
+  /* A tank put somewhere starts its travel along its facing afresh. */
+  (*value)->travelFracX = 0;
+  (*value)->travelFracY = 0;
   if (setResources == TRUE) {
     tankSpawnLoadout(sim, gameSimGetTankPlayer(sim, value), &shells, &mines,
                      &armour, &trees);
@@ -1792,6 +1797,8 @@ void tankDeath(GameSim *sim, tank *value) {
     (*value)->slideY = 0;
     (*value)->slideRetention = 0;
     (*value)->residualSpeed = 0;
+    (*value)->travelFracX = 0;
+    (*value)->travelFracY = 0;
     (*value)->waterCount = 0;
     /* Get the start position */
     if (!isServer) {
@@ -1852,6 +1859,8 @@ void tankDeath(GameSim *sim, tank *value) {
     (*value)->slideY = 0;
     (*value)->slideRetention = 0;
     (*value)->residualSpeed = 0;
+    (*value)->travelFracX = 0;
+    (*value)->travelFracY = 0;
     (*value)->waterCount = 0;
     /* The square is the start just chosen, not the one the tank died on. */
     if (sim->callbacks.tankSpawned) {
@@ -1957,6 +1966,70 @@ void tankAddMines(GameSim *sim, tank *value, BYTE amount) {
   }
 }
 
+/* The exact facing a tank under tank_free_steering travels along: its angle
+ * cut to the 256ths of a bradian a snapshot carries it in. A client put back
+ * on its server's angle by a snapshot then travels along the very heading
+ * the server's tank does. */
+static TURNTYPE tankFreeHeading(TURNTYPE angle) {
+  int quantised = (int) (angle * 256.0f);
+
+  if (quantised < 0) quantised = 0;
+  quantised &= 0xFFFF;
+  return (TURNTYPE) quantised / 256.0f;
+}
+
+TURNTYPE tankGetTravelHeading(GameSim *sim, tank *value) {
+  if (sim->rules.tank_free_steering) {
+    return tankFreeHeading((*value)->angle);
+  }
+  return (TURNTYPE) utilGet16Dir((*value)->angle);
+}
+
+/* tank_free_steering keeps the part of a world unit each axis has not yet
+ * moved in 65536ths of a unit. */
+#define TANK_FREE_FRAC_ONE  65536
+#define TANK_FREE_FRAC_HALF 32768
+
+/* Floor division by TANK_FREE_FRAC_ONE for a possibly negative numerator. */
+static int32_t tankFreeFloorDiv(int32_t n) {
+  int32_t q = n / TANK_FREE_FRAC_ONE;
+
+  if ((n % TANK_FREE_FRAC_ONE) != 0 && n < 0) {
+    q--;
+  }
+  return q;
+}
+
+/* tank_free_steering: one tick's travel of `distance` world units along the
+ * tank's exact facing. The step is worked out in 65536ths of a world unit
+ * and added to the part of a unit each axis already holds; the whole units
+ * nearest that total are moved now and the rest, from minus a half to just
+ * under a half, is kept for the next tick. So however small one axis's
+ * share of a step is, it is moved in time, and over a run the tank's path
+ * follows its facing at every speed. distance is at most 255, so the step
+ * fits an int32_t with room to spare. */
+static void tankFreeSteeringStep(tank *value, int distance, int *xAmount,
+                                 int *yAmount) {
+  int32_t stepX = 0;
+  int32_t stepY = 0;
+  int32_t sumX;
+  int32_t sumY;
+  int32_t moveX;
+  int32_t moveY;
+
+  /* utilCalcDistanceHP answers in 256ths of the distance it is given. */
+  utilCalcDistanceHP(&stepX, &stepY, tankFreeHeading((*value)->angle),
+                     distance * 256);
+  sumX = stepX + (int32_t) (*value)->travelFracX;
+  sumY = stepY + (int32_t) (*value)->travelFracY;
+  moveX = tankFreeFloorDiv(sumX + TANK_FREE_FRAC_HALF);
+  moveY = tankFreeFloorDiv(sumY + TANK_FREE_FRAC_HALF);
+  (*value)->travelFracX = (int16_t) (sumX - moveX * TANK_FREE_FRAC_ONE);
+  (*value)->travelFracY = (int16_t) (sumY - moveY * TANK_FREE_FRAC_ONE);
+  *xAmount = (int) moveX;
+  *yAmount = (int) moveY;
+}
+
 /*********************************************************
  * tankMoveUnified - Unified tank movement for both boat
  * and land, using iterative nudge collision model.
@@ -1997,6 +2070,9 @@ static void tankMoveUnified(GameSim *sim, tank *value, BYTE bmx, BYTE bmy,
     }
   }
 
+  /* The nearest of the 16 directions. With tank_free_steering off the tank
+   * travels along it; either way the mine sweep below reads it, as its
+   * table has a row for each of the 16. */
   ang = utilGet16Dir((*value)->angle);
 
   /* Step 1 — Tank-to-tank nudge */
@@ -2011,8 +2087,24 @@ static void tankMoveUnified(GameSim *sim, tank *value, BYTE bmx, BYTE bmy,
 
   /* Step 2 — Velocity movement with residual speed accumulation */
   (*value)->residualSpeed += (BYTE)(*value)->speed;
+  if (!sim->rules.tank_free_steering) {
+    /* Nothing is held over with the rule off, so turning it on mid-game
+       starts from a whole unit. */
+    (*value)->travelFracX = 0;
+    (*value)->travelFracY = 0;
+  } else if ((*value)->residualSpeed == 0) {
+    /* At rest: the part of a unit left over from the last run is less than
+       half a unit and is let go, so a stopped tank holds nothing a client
+       could disagree with its server about. */
+    (*value)->travelFracX = 0;
+    (*value)->travelFracY = 0;
+  }
   if ((*value)->residualSpeed >= sim->rules.tank_min_move) {
-    utilCalcDistance(&xAmount, &yAmount, (TURNTYPE)ang, (int)(*value)->residualSpeed);
+    if (sim->rules.tank_free_steering) {
+      tankFreeSteeringStep(value, (int)(*value)->residualSpeed, &xAmount, &yAmount);
+    } else {
+      utilCalcDistance(&xAmount, &yAmount, (TURNTYPE)ang, (int)(*value)->residualSpeed);
+    }
     (*value)->x += xAmount;
     (*value)->y += yAmount;
     movedThisTick = TRUE;
@@ -2485,7 +2577,9 @@ void tankAccel(GameSim *sim, tank *value, BYTE bmx, BYTE bmy, tankButton tb) {
     int aheadY;
     int scaled;
 
-    utilCalcDistance(&aheadX, &aheadY, (TURNTYPE) utilGet16Dir((*value)->angle), 1 << TANK_SHIFT_MAPSIZE);
+    /* The way the tank travels: the nearest of the 16 directions, or its
+       exact facing under tank_free_steering. */
+    utilCalcDistance(&aheadX, &aheadY, tankGetTravelHeading(sim, value), 1 << TANK_SHIFT_MAPSIZE);
     aheadX += (int) (*value)->x;
     aheadY += (int) (*value)->y;
     if (aheadX < 0) aheadX = 0; else if (aheadX > WORLD_MAX) aheadX = WORLD_MAX;
@@ -3999,6 +4093,8 @@ void tankClearBoatTrail(tank *value) {
 *********************************************************/
 void tankClearResidualSpeed(tank *value) {
   (*value)->residualSpeed = 0;
+  (*value)->travelFracX = 0;
+  (*value)->travelFracY = 0;
 }
 
 void tankSetSpeed(tank *value, SPEEDTYPE speed) {
@@ -4027,6 +4123,16 @@ BYTE tankGetResidualSpeed(tank *value) {
 
 void tankSetResidualSpeed(tank *value, BYTE val) {
   (*value)->residualSpeed = val;
+}
+
+void tankGetTravelFrac(tank *value, int16_t *fracX, int16_t *fracY) {
+  *fracX = (*value)->travelFracX;
+  *fracY = (*value)->travelFracY;
+}
+
+void tankSetTravelFrac(tank *value, int16_t fracX, int16_t fracY) {
+  (*value)->travelFracX = fracX;
+  (*value)->travelFracY = fracY;
 }
 
 /*********************************************************

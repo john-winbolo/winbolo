@@ -617,7 +617,8 @@ void pillsUpdate(GameSim *sim, tank tanks[], bool *connected, BYTE numTanks) {
   /* Best target tracking */
   double bestDist;
   WORLD bestTankX, bestTankY;
-  BYTE bestTankDir, bestTankSpeed;
+  TURNTYPE bestTankDir;
+  BYTE bestTankSpeed;
   tank *bestTank;
   BYTE bestTankNum;
   bool foundTarget;
@@ -723,7 +724,9 @@ void pillsUpdate(GameSim *sim, tank tanks[], bool *connected, BYTE numTanks) {
             bestDist = amount;
             bestTankX = tankX;
             bestTankY = tankY;
-            bestTankDir = tankGetTravelAngel(&tanks[t]);
+            /* The way the tank is driving, which is its exact facing
+               under tank_free_steering. */
+            bestTankDir = tankGetTravelHeading(sim, &tanks[t]);
             bestTankSpeed = tankGetSpeed(&tanks[t]);
             bestTank = &tanks[t];
             bestTankNum = t;
