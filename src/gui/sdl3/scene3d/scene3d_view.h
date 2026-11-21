@@ -184,6 +184,27 @@ void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
  * ground, to judge distance by. Off until it is set. */
 void scene3dViewSetGrid(Scene3dView *v, bool on);
 
+/* The host has changed the squares from (x0, y0) to (x1, y1), corners
+ * included, in the map memory or the heights it draws from. The chunks that
+ * read those squares are built again, nearest what the camera looks at
+ * first, and the rest of the ground is kept. A host that changes heights
+ * and says nothing has every chunk built again at the next sync, which is
+ * right for a new map and slow for a few squares: one that calls this for
+ * every square whose height it changes, before the next render, keeps that
+ * from happening. Changed tiles are found with or without it. */
+void scene3dViewSquaresChanged(Scene3dView *v, int x0, int y0, int x1,
+                               int y1);
+
+/* Squares outlined on the ground, each by a thin line just inside its edges
+ * that follows the ground's height and lies on the roof of a building, as
+ * the hover square's marker does: a host's brush, say, showing every square
+ * it will touch. squares holds count pairs of bytes, map x and then y. Copies them, at
+ * most SCENE3D_VIEW_OUTLINED_MAX; none unless set, and a count of 0 clears
+ * them. Apart from the hover square, which is drawn as before. */
+#define SCENE3D_VIEW_OUTLINED_MAX 256
+void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
+                                   int count);
+
 /* Whether tanks, builders and shells are drawn moving every frame, part of
  * the way each frame to where the lists have them, in place of stepping
  * once a sim tick. On unless set; off draws them exactly where the lists

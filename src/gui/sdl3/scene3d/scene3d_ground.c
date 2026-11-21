@@ -4373,6 +4373,34 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
   }
 }
 
+void scene3dGroundMarkRect(uint8_t dirty[SCENE3D_CHUNK_COUNT], int x0,
+                           int y0, int x1, int y1) {
+  int cx, cy, cx0, cx1, cy0, cy1;
+
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > MAP_ARRAY_SIZE - 1) x1 = MAP_ARRAY_SIZE - 1;
+  if (y1 > MAP_ARRAY_SIZE - 1) y1 = MAP_ARRAY_SIZE - 1;
+  if (x1 < x0 || y1 < y0) return;
+  /* What scene3dGroundMarkSquare marks grows with the square, so the
+     rectangle's chunks run from its first square's to its last's. */
+  cx0 = (x0 > SOFT_TINT_SQUARES ? x0 - SOFT_TINT_SQUARES : 0) /
+        SCENE3D_CHUNK_SQUARES;
+  cx1 = (x1 < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? x1 + SOFT_TINT_SQUARES
+                                                 : MAP_ARRAY_SIZE - 1) /
+        SCENE3D_CHUNK_SQUARES;
+  cy0 = (y0 > SOFT_TINT_SQUARES ? y0 - SOFT_TINT_SQUARES : 0) /
+        SCENE3D_CHUNK_SQUARES;
+  cy1 = (y1 < MAP_ARRAY_SIZE - SOFT_TINT_SQUARES ? y1 + SOFT_TINT_SQUARES
+                                                 : MAP_ARRAY_SIZE - 1) /
+        SCENE3D_CHUNK_SQUARES;
+  for (cy = cy0; cy <= cy1; cy++) {
+    for (cx = cx0; cx <= cx1; cx++) {
+      dirty[SCENE3D_CHUNK_INDEX(cx, cy)] = 1;
+    }
+  }
+}
+
 const uint8_t *scene3dGroundTops(void) {
   return gHaveLast ? gLast.tops : NULL;
 }

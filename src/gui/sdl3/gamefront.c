@@ -1404,6 +1404,21 @@ static bool gameFrontDialogs(void) {
           userQuit = TRUE;
         }
       }
+#if !defined(__EMSCRIPTEN__)
+      /* The same for the map editor: WINBOLO_DEBUG_EDITOR=1 opens it in the
+       * game's window as the welcome screen's Map Editor button does, where
+       * the editor's own WINBOLO_EDITOR_SCRIPT can drive it. WinBolo quits
+       * when the editor closes. */
+      {
+        const char *editor = SDL_getenv("WINBOLO_DEBUG_EDITOR");
+        if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
+          mapEditorSetSettingsHandler(imguiSettingsShowInEditor);
+          mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
+          done = TRUE;
+          userQuit = TRUE;
+        }
+      }
+#endif
       break;
     case openWelcome: {
       const DialogBackend *db = dialogBackendGet();

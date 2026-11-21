@@ -173,6 +173,13 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
 void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
                              int my);
 
+/* scene3dGroundMarkSquare for every square from (x0, y0) to (x1, y1),
+ * corners included: the same chunks, found without visiting each square.
+ * The part off the map is left out, and nothing is marked when x1 < x0 or
+ * y1 < y0. */
+void scene3dGroundMarkRect(uint8_t dirty[SCENE3D_CHUNK_COUNT], int x0,
+                           int y0, int x1, int y1);
+
 /* A view's record of its ground: what its meshes were last built from, so
  * that changes can be found, and with that everything else that is read
  * about the ground it draws, so that two views in one process (a game and

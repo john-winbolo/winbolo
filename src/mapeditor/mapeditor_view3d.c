@@ -10,7 +10,9 @@
  *  See mapeditor_view3d.h. The map is turned into the
  *  overview memory the 3D view reads, every square live,
  *  and drawn through scene3dViewRenderParts with no tanks,
- *  builders or shells.
+ *  builders or shells. After an edit only the squares the
+ *  editor names are read again, and the view builds only
+ *  the ground that reads them.
  *********************************************************/
 
 #include "mapeditor_view3d.h"
@@ -43,6 +45,8 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME3D_SLIDE_STEP     0.08f
 #define ME3D_ZOOM_STEP      1.15f
 #define ME3D_TWO_PI         6.2831853f
+/* Of the slide, per pixel of a right drag up or down the pane. */
+#define ME3D_TILT_RATE      0.004f
 
 static Scene3dView   *s_view = NULL;
 static SDL_Renderer  *s_viewRenderer = NULL;
@@ -57,6 +61,14 @@ static OverviewMap  *s_map = NULL;
 static uint8_t      *s_heights = NULL;
 static bool          s_mapDirty = true;
 static const void   *s_lastMap = NULL;
+/* The squares changed since the last draw, when the whole map is not to be
+ * read again. */
+static bool          s_haveChanged = false;
+static int           s_changedX0, s_changedY0, s_changedX1, s_changedY1;
+
+/* The squares to outline on the ground, kept until the view is drawn. */
+static uint8_t       s_outline[SCENE3D_VIEW_OUTLINED_MAX][2];
+static int           s_outlineCount = 0;
 
 static float s_slide = ME3D_DEFAULT_SLIDE;
 static float s_zoom = 1.0f;
@@ -72,8 +84,8 @@ bool meView3dAvailable(SDL_Renderer *renderer) {
   SDL_GPUDevice *device = renderer != NULL ? SDL_GetGPURendererDevice(renderer)
                                            : NULL;
   if (device == NULL) {
-    s_reason = "The 3D view needs the GPU renderer: start the editor with "
-               "WINBOLO_GPU_RENDERER=1.";
+    s_reason = "The 3D view needs the GPU renderer, which could not be "
+               "started here or was turned off with WINBOLO_GPU_RENDERER=0.";
     return false;
   }
   if (device == s_failedDevice) {
@@ -89,6 +101,39 @@ const char *meView3dUnavailableReason(void) {
 
 void meView3dMapChanged(void) {
   s_mapDirty = true;
+}
+
+void meView3dSquaresChanged(int x0, int y0, int x1, int y1) {
+  if (x1 < x0 || y1 < y0) {
+    return;
+  }
+  if (!s_haveChanged) {
+    s_haveChanged = true;
+    s_changedX0 = x0;
+    s_changedY0 = y0;
+    s_changedX1 = x1;
+    s_changedY1 = y1;
+    return;
+  }
+  if (x0 < s_changedX0) s_changedX0 = x0;
+  if (y0 < s_changedY0) s_changedY0 = y0;
+  if (x1 > s_changedX1) s_changedX1 = x1;
+  if (y1 > s_changedY1) s_changedY1 = y1;
+}
+
+void meView3dSetOutline(const uint8_t *squares, int count) {
+  if (squares == NULL || count < 0) count = 0;
+  if (count > SCENE3D_VIEW_OUTLINED_MAX) count = SCENE3D_VIEW_OUTLINED_MAX;
+  if (count > 0) memcpy(s_outline, squares, (size_t)count * 2);
+  s_outlineCount = count;
+}
+
+void meView3dFocusSquare(int *tileX, int *tileY) {
+  int x = (int)s_focusX, y = (int)s_focusY;
+  if (x > MAP_ARRAY_SIZE - 1) x = MAP_ARRAY_SIZE - 1;
+  if (y > MAP_ARRAY_SIZE - 1) y = MAP_ARRAY_SIZE - 1;
+  if (tileX != NULL) *tileX = x;
+  if (tileY != NULL) *tileY = y;
 }
 
 void meView3dResetCamera(int tileX, int tileY) {
@@ -114,18 +159,23 @@ void meView3dShutdown(void) {
   free(s_heights);
   s_heights = NULL;
   s_mapDirty = true;
+  s_haveChanged = false;
   s_lastMap = NULL;
   s_lastNs = 0;
 }
 
-void meView3dPointer(float dx, float dy, bool leftHeld, bool rightHeld) {
-  if (rightHeld) {
-    /* The ground goes the way the pointer does. */
+void meView3dPointer(float dx, float dy, bool slide, bool turn) {
+  if (turn) {
+    /* The ground goes the way the pointer does, and a drag up looks more
+       nearly straight down. */
     s_heading = fmodf(s_heading - dx * ME3D_TURN_RATE, ME3D_TWO_PI);
     if (s_heading < 0.0f) s_heading += ME3D_TWO_PI;
+    s_slide -= dy * ME3D_TILT_RATE;
+    if (s_slide < 0.0f) s_slide = 0.0f;
+    if (s_slide > 1.0f) s_slide = 1.0f;
     return;
   }
-  if (!leftHeld || s_view == NULL || !s_havePicture) {
+  if (!slide || s_view == NULL || !s_havePicture) {
     return;
   }
   /* The point of the ground under the picture's middle is moved to where the
@@ -153,11 +203,11 @@ void meView3dPointer(float dx, float dy, bool leftHeld, bool rightHeld) {
   if (s_focusY > (float)MAP_ARRAY_SIZE) s_focusY = (float)MAP_ARRAY_SIZE;
 }
 
-void meView3dWheel(float amount, bool ctrl) {
+void meView3dWheel(float amount, bool tilt) {
   if (amount == 0.0f) {
     return;
   }
-  if (ctrl) {
+  if (!tilt) {
     s_zoom *= amount > 0.0f ? 1.0f / ME3D_ZOOM_STEP : ME3D_ZOOM_STEP;
     if (s_zoom < SCENE3D_VIEW_ZOOM_MIN) s_zoom = SCENE3D_VIEW_ZOOM_MIN;
     if (s_zoom > SCENE3D_VIEW_ZOOM_MAX) s_zoom = SCENE3D_VIEW_ZOOM_MAX;
@@ -239,11 +289,20 @@ static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
   }
 }
 
-/* The whole map into the memory and heights the view reads. */
-static void mapToView(map *mp, pillboxes *pb, bases *bs) {
+/* The squares from (x0, y0) to (x1, y1), corners included and held to the
+ * map, into the memory and heights the view reads. The view is told of the
+ * squares whose heights changed, so that it builds the ground there and
+ * keeps the rest; changed tiles it finds by itself. */
+static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
+                      int x1, int y1) {
   bool changed = false;
-  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
-    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+  int hx0 = MAP_ARRAY_SIZE, hy0 = MAP_ARRAY_SIZE, hx1 = -1, hy1 = -1;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > MAP_ARRAY_SIZE - 1) x1 = MAP_ARRAY_SIZE - 1;
+  if (y1 > MAP_ARRAY_SIZE - 1) y1 = MAP_ARRAY_SIZE - 1;
+  for (int x = x0; x <= x1; x++) {
+    for (int y = y0; y <= y1; y++) {
       BYTE raw = (*mp)->mapItem[x][y];
       BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
       BYTE flags = (BYTE)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
@@ -258,9 +317,14 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs) {
       if (s_heights[x * MAP_ARRAY_SIZE + y] != height) {
         s_heights[x * MAP_ARRAY_SIZE + y] = height;
         changed = true;
+        if (x < hx0) hx0 = x;
+        if (y < hy0) hy0 = y;
+        if (x > hx1) hx1 = x;
+        if (y > hy1) hy1 = y;
       }
     }
   }
+  scene3dViewSquaresChanged(s_view, hx0, hy0, hx1, hy1);
   /* A new generation makes the view compare tiles and heights again. */
   if (changed) {
     s_map->generation++;
@@ -326,6 +390,8 @@ static bool makeView(SDL_Renderer *renderer) {
   scene3dViewSetShake(s_view, false);
   scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(s_view, -1, -1);
+  /* The squares' edges, to count squares by while editing. */
+  scene3dViewSetGrid(s_view, true);
   return true;
 }
 
@@ -357,9 +423,16 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
     s_mapDirty = true;
   }
   if (s_mapDirty) {
-    mapToView(mp, pb, bs);
+    mapToView(mp, pb, bs, 0, 0, MAP_ARRAY_SIZE - 1, MAP_ARRAY_SIZE - 1);
     s_mapDirty = false;
+  } else if (s_haveChanged) {
+    /* A square's tile is worked out from the squares round it, so those
+       are read again too. */
+    mapToView(mp, pb, bs, s_changedX0 - 1, s_changedY0 - 1, s_changedX1 + 1,
+              s_changedY1 + 1);
   }
+  s_haveChanged = false;
+  scene3dViewSetOutlinedSquares(s_view, &s_outline[0][0], s_outlineCount);
   syncTiles();
 
   Uint64 now = SDL_GetTicksNS();

@@ -496,6 +496,21 @@ bool mapEditorImguiErrorModal(const char *message) {
 
 static int s_hoverHeight = -1;
 
+void mapEditorImguiCanvasNote(const char *text) {
+    if (text == nullptr || text[0] == '\0') return;
+    /* On the background list: over the map, under every panel. */
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    ImVec2 size = ImGui::CalcTextSize(text);
+    float pad = ImGui::GetStyle().FramePadding.y * 2.0f + 2.0f;
+    ImVec2 pos(vp->WorkPos.x + (vp->WorkSize.x - size.x) * 0.5f,
+               vp->WorkPos.y + pad * 2.0f);
+    dl->AddRectFilled(ImVec2(pos.x - pad * 2.0f, pos.y - pad),
+                      ImVec2(pos.x + size.x + pad * 2.0f, pos.y + size.y + pad),
+                      IM_COL32(0, 0, 0, 170), pad);
+    dl->AddText(pos, IM_COL32(255, 255, 255, 235), text);
+}
+
 void mapEditorImguiSetHoverHeight(int height) {
     s_hoverHeight = height;
 }

@@ -3195,6 +3195,10 @@ int run_mapedit_height_mirror(void);
 int run_mapedit_height_rotate(void);
 int run_mapedit_height_brushes(void);
 int run_mapedit_height_regenerate(void);
+/* The map editor's brush stamp and the tools its 3D preview takes clicks
+ * for (test_mapeditor_brush.c). */
+int run_mapedit_brush_footprint(void);
+int run_mapedit_brush_3d_tools(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
@@ -5161,6 +5165,7 @@ int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);
 int run_scene3d_ground_remembered(void);
 int run_scene3d_ground_dirty(void);
+int run_scene3d_ground_dirty_rect(void);
 int run_scene3d_ground_heights(void);
 int run_scene3d_ground_overlap(void);
 int run_scene3d_camera_matrices(void);

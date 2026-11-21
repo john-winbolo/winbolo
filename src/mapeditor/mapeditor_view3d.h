@@ -10,9 +10,11 @@
  *  Shows the map being edited through the 3D view, with a
  *  free camera: every square live, heights from the map,
  *  pillboxes and bases as the ground pieces they stand on,
- *  and nothing moving. Drawn with the GPU device behind
- *  SDL's GPU 2D renderer, so it is offered only when the
- *  editor's renderer is that one.
+ *  the squares' edges drawn on the ground, and nothing
+ *  moving. Drawn with the GPU device behind SDL's GPU 2D
+ *  renderer, so it is offered only when the editor's
+ *  renderer is that one: the standalone editor's own, or
+ *  the game's when the editor runs in the game's window.
  *
  *  Every call belongs on the thread that owns the renderer.
  *  Pixel arguments are in the render output's pixels, the
@@ -23,6 +25,7 @@
 #define MAPEDITOR_VIEW3D_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <SDL3/SDL.h>
 
@@ -42,8 +45,21 @@ bool meView3dAvailable(SDL_Renderer *renderer);
 const char *meView3dUnavailableReason(void);
 
 /* The terrain, heights, pillboxes or bases have changed: the next draw
- * reads the whole map again. */
+ * reads the whole map again. Only the ground whose squares differ from what
+ * the view last read is built again, unless the map is a new one. */
 void meView3dMapChanged(void);
+
+/* The squares from (x0, y0) to (x1, y1), corners included, have changed and
+ * nothing else has: the next draw reads only them and the squares round
+ * them. Calls before a draw add up. */
+void meView3dSquaresChanged(int x0, int y0, int x1, int y1);
+
+/* The squares the next draw outlines on the ground, as count pairs of bytes,
+ * map x and then y: the squares a click would change. Copied; 0 for none. */
+void meView3dSetOutline(const uint8_t *squares, int count);
+
+/* The map square the camera is over. */
+void meView3dFocusSquare(int *tileX, int *tileY);
 
 /* Puts the free camera over this map square, looking north, at the
  * starting slide and distance. */
@@ -55,14 +71,16 @@ void meView3dResetCamera(int tileX, int tileY);
 void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
                   int x, int y, int w, int h);
 
-/* Pointer motion over the pane with a button held: with the left button the
- * ground follows the pointer, with the right the camera turns. */
-void meView3dPointer(float dx, float dy, bool leftHeld, bool rightHeld);
+/* Pointer motion over the pane during a camera drag: with slide set the
+ * ground follows the pointer, with turn the camera turns round with the
+ * pointer going across and looks more or less steeply down with it going up
+ * or down. */
+void meView3dPointer(float dx, float dy, bool slide, bool turn);
 
-/* The wheel over the pane: amount is the wheel's y. It slides the camera
- * between the chase position and straight down, or with ctrl moves the eye
- * nearer or further. */
-void meView3dWheel(float amount, bool ctrl);
+/* The wheel over the pane: amount is the wheel's turn, positive away from
+ * the user. It moves the eye nearer or further, or with tilt set slides the
+ * camera between the chase position and straight down. */
+void meView3dWheel(float amount, bool tilt);
 
 /* The map square under (px, py), measured from the pane's top left corner,
  * in the last picture drawn. False for sky, ground off the map, or before

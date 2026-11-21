@@ -3450,6 +3450,13 @@ if(TARGET WinBolo)
     # viewer does.
     target_sources(WinBolo PRIVATE src/logviewer/game_view3d.c)
     target_compile_definitions(WinBolo PRIVATE LV_SCENE3D=1)
+    # The map editor opened from the welcome screen has the standalone
+    # editor's 3D preview (src/mapeditor/mapeditor_view3d.c), drawn on the
+    # game's own renderer. It reads the map through bolo's map headers, as
+    # mapeditor.c does.
+    target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c)
+    target_compile_definitions(WinBolo PRIVATE MAPEDITOR_VIEW3D=1)
+    bolo_grant_internal_source_access(WinBolo src/mapeditor/mapeditor_view3d.c)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
@@ -3692,10 +3699,10 @@ target_include_directories(MapEditor PRIVATE
     src/third_party/ImGuiColorTextEdit
 )
 bolo_apply_include_rules(MapEditor mapeditor)
-# The standalone editor's 3D preview of the map being edited
+# The editor's 3D preview of the map being edited
 # (src/mapeditor/mapeditor_view3d.c). MAPEDITOR_VIEW3D marks the editor code
-# that calls it, which the client's embedded copy of the editor is built
-# without.
+# that calls it. The client's embedded copy of the editor has it too (see the
+# scene3d library above); the iOS build's does not.
 if(TARGET scene3d)
     target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c)
     target_link_libraries(MapEditor PRIVATE scene3d)
@@ -5113,6 +5120,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_mapeditor_height.c
     src/mapeditor/mapeditor_undo.c
     src/mapeditor/mapeditor_symmetry.c
+    # The brush stamp and the tools the 3D preview takes clicks for,
+    # header-only.
+    tests/unit/test_mapeditor_brush.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6842,6 +6852,8 @@ set(_unit_test_names
     mapedit_height_rotate
     mapedit_height_brushes
     mapedit_height_regenerate
+    mapedit_brush_footprint
+    mapedit_brush_3d_tools
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
@@ -8305,6 +8317,7 @@ set(_unit_test_names
     scene3d_ground_winding
     scene3d_ground_remembered
     scene3d_ground_dirty
+    scene3d_ground_dirty_rect
     scene3d_ground_heights
     scene3d_ground_overlap
     scene3d_camera_matrices

@@ -158,6 +158,10 @@ bool mapEditorImguiErrorModal(const char *message);
 void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
                              bool dirty, const char *startInfo);
 
+/* A line of text on a dark band at the top middle of the map, over the
+ * map and under the panels, for this frame. NULL or "" draws nothing. */
+void mapEditorImguiCanvasNote(const char *text);
+
 /* Tool types */
 #define ME_TOOL_PENCIL      0
 #define ME_TOOL_LINE        1

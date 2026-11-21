@@ -180,12 +180,27 @@ struct Scene3dView {
   unsigned           syncedGeneration;
   bool               synced;
   int                framesSinceSync;
+  /* The host has said which squares' heights it changed since the last
+   * sync (scene3dViewSquaresChanged), so a new sum over the heights is
+   * taken as it is and the chunks are not all built again. */
+  bool               heightsTold;
+  /* Counts the chunks built, so what lies on the ground is laid again
+   * after the ground under it changes. */
+  unsigned           chunkBuilds;
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
+  /* The squares the host has asked to be outlined on the ground
+   * (scene3dViewSetOutlinedSquares), and the mesh of their outlines, which
+   * is laid again when the squares or the ground under them change. */
+  uint8_t         outlined[SCENE3D_VIEW_OUTLINED_MAX][2];
+  int             outlinedCount;
+  bool            outlinedStale;
+  unsigned        outlinedAtBuild;
+  Scene3dGpuMesh *outlineMesh;
 
   Scene3dCamera camera;
   /* This view's own memory of marks, wrecks and effects. */
@@ -417,6 +432,7 @@ void scene3dViewDestroy(Scene3dView *v) {
       scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
     }
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
+    if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
     for (int owner = 0; owner < 3; owner++) {
@@ -480,6 +496,8 @@ void scene3dViewReset(Scene3dView *v) {
   }
   viewDropChunks(v);
   v->lastHeights = NULL;
+  v->heightsTold = false;
+  v->outlinedStale = true;
   scene3dEntitiesResetIn(v->entities);
   v->camera.placed = false;
   v->haveLast = false;
@@ -647,9 +665,11 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
    * from one map to the next with the tiles alike: every chunk is built
    * again when they do. */
   uint32_t sum = viewHeightsSum(heights);
-  if (v->synced && (sum != v->heightsSum || (heights != NULL) != v->hadHeights)) {
+  if (v->synced && !v->heightsTold &&
+      (sum != v->heightsSum || (heights != NULL) != v->hadHeights)) {
     viewDropChunks(v);
   }
+  v->heightsTold = false;
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
@@ -678,6 +698,7 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
         scene3dGpuMeshUpdate(v->gpu, v->chunk[index], &v->scratch);
       }
       v->dirty[index] = 0;
+      v->chunkBuilds++;
     }
   }
   return v->chunk[index] != NULL;
@@ -1414,6 +1435,63 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
   }
 }
 
+/* How far an outline's line reaches into its square from the edge, and how
+ * many pieces each side is laid in so that it follows the ground's slope. */
+#define VIEW_OUTLINE_WIDTH  0.06f
+#define VIEW_OUTLINE_PIECES 4
+
+/* One side of an outlined square: a thin band on the ground from (ax, az)
+ * to (bx, bz), reaching (nx, nz) into the square, each piece's corners
+ * lifted to the ground under them. */
+static void viewOutlineSide(Scene3dView *v, Scene3dMesh *m,
+                            const uint8_t *heights, float lift, float ax,
+                            float az, float bx, float bz, float nx, float nz,
+                            const uint8_t rgba[4]) {
+  float prev[2][3];
+  for (int i = 0; i <= VIEW_OUTLINE_PIECES; i++) {
+    float f = (float)i / (float)VIEW_OUTLINE_PIECES;
+    float x = ax + (bx - ax) * f, z = az + (bz - az) * f;
+    float edge[3] = {x, 0.0f, z};
+    float inner[3] = {x + nx, 0.0f, z + nz};
+    edge[1] = scene3dGroundHeightAtIn(v->seen, heights, edge[0], edge[2]) + lift;
+    inner[1] = scene3dGroundHeightAtIn(v->seen, heights, inner[0], inner[2]) + lift;
+    if (i > 0) {
+      scene3dMeshAddQuad(m, prev[0], prev[1], inner, edge, NULL, rgba);
+    }
+    memcpy(prev[0], edge, sizeof edge);
+    memcpy(prev[1], inner, sizeof inner);
+  }
+}
+
+/* Lays the outlines of the squares the host asked for, in world space, when
+ * the squares or the ground have changed since they were last laid. */
+static void viewBuildOutlines(Scene3dView *v, const OverviewMap *om,
+                              const uint8_t *heights) {
+  static const uint8_t colour[4] = {255, 255, 255, 170};
+  const float w = VIEW_OUTLINE_WIDTH;
+  if (!v->outlinedStale && v->outlinedAtBuild == v->chunkBuilds) {
+    return;
+  }
+  v->outlinedStale = false;
+  v->outlinedAtBuild = v->chunkBuilds;
+  scene3dMeshClear(&v->scratch);
+  for (int i = 0; i < v->outlinedCount; i++) {
+    int mx = v->outlined[i][0], my = v->outlined[i][1];
+    float x0 = (float)mx, z0 = (float)my;
+    float x1 = x0 + 1.0f, z1 = z0 + 1.0f;
+    float lift = viewSquareTop(om, mx, my) + VIEW_MARKER_LIFT;
+    viewOutlineSide(v, &v->scratch, heights, lift, x0, z0, x1, z0, 0.0f, w, colour);
+    viewOutlineSide(v, &v->scratch, heights, lift, x1, z0 + w, x1, z1 - w, -w, 0.0f, colour);
+    viewOutlineSide(v, &v->scratch, heights, lift, x1, z1, x0, z1, 0.0f, -w, colour);
+    viewOutlineSide(v, &v->scratch, heights, lift, x0, z1 - w, x0, z0 + w, w, 0.0f, colour);
+  }
+  if (v->outlineMesh == NULL) {
+    v->outlineMesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+  } else {
+    scene3dGpuMeshUpdate(v->gpu, v->outlineMesh, &v->scratch);
+  }
+}
+
 static void viewDrawMarker(Scene3dView *v, const Scene3dGpuMesh *mesh, float x,
                            float y, float z) {
   Scene3dGpuDraw draw;
@@ -1725,6 +1803,11 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                          viewSquareTop(om, v->hoverX, v->hoverY) +
                          VIEW_MARKER_LIFT,
                      z);
+    }
+    if (v->outlinedCount > 0) {
+      viewBuildOutlines(v, om, heights);
+      /* The outlines are laid in world space already. */
+      viewDrawMarker(v, v->outlineMesh, 0.0f, 0.0f, 0.0f);
     }
   }
 
@@ -2054,6 +2137,38 @@ void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
   }
+}
+
+void scene3dViewSquaresChanged(Scene3dView *v, int x0, int y0, int x1,
+                               int y1) {
+  if (v == NULL || x1 < x0 || y1 < y0) {
+    return;
+  }
+  scene3dGroundMarkRect(v->dirty, x0, y0, x1, y1);
+  v->heightsTold = true;
+  v->outlinedStale = true;
+}
+
+void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
+                                   int count) {
+  if (v == NULL) {
+    return;
+  }
+  if (squares == NULL || count < 0) {
+    count = 0;
+  }
+  if (count > SCENE3D_VIEW_OUTLINED_MAX) {
+    count = SCENE3D_VIEW_OUTLINED_MAX;
+  }
+  if (count == v->outlinedCount &&
+      (count == 0 || memcmp(v->outlined, squares, (size_t)count * 2) == 0)) {
+    return;
+  }
+  if (count > 0) {
+    memcpy(v->outlined, squares, (size_t)count * 2);
+  }
+  v->outlinedCount = count;
+  v->outlinedStale = true;
 }
 
 void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum) {

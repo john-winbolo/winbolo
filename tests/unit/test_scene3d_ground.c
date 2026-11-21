@@ -747,6 +747,55 @@ int run_scene3d_ground_dirty(void) {
     return 0;
 }
 
+/* scene3dGroundMarkRect marks what marking each of its squares would, clips
+ * to the map and marks nothing for an empty rectangle. */
+int run_scene3d_ground_dirty_rect(void) {
+    static const int rects[][4] = {
+        {X0 + 7, Y0 + 7, X0 + 7, Y0 + 7},   /* one square, mid chunk */
+        {X0 + 3, Y0 + 5, X0 + 11, Y0 + 9},  /* a brush inside one chunk */
+        {X0 + 10, Y0 + 2, X0 + 18, Y0 + 6}, /* across a chunk edge */
+        {X0 - 2, Y0 - 2, X0 + 2, Y0 + 2},   /* round a chunk corner */
+        {0, 0, 8, 8},                       /* the map's corner */
+        {250, 3, 255, 40},                  /* the map's east edge */
+        {-6, -6, 3, 3},                     /* partly off the map */
+        {0, 0, 255, 255},                   /* the whole map */
+    };
+    uint8_t want[SCENE3D_CHUNK_COUNT], got[SCENE3D_CHUNK_COUNT];
+    size_t r;
+    int x, y;
+
+    for (r = 0; r < sizeof(rects) / sizeof(rects[0]); r++) {
+        memset(want, 0, sizeof(want));
+        memset(got, 0, sizeof(got));
+        for (x = rects[r][0]; x <= rects[r][2]; x++) {
+            for (y = rects[r][1]; y <= rects[r][3]; y++) {
+                scene3dGroundMarkSquare(want, x, y);
+            }
+        }
+        scene3dGroundMarkRect(got, rects[r][0], rects[r][1], rects[r][2],
+                              rects[r][3]);
+        UT_ASSERT(memcmp(want, got, sizeof(want)) == 0);
+    }
+
+    /* A brush in the middle of a chunk is that chunk alone; one over a
+     * corner is the four round it. */
+    memset(got, 0, sizeof(got));
+    scene3dGroundMarkRect(got, X0 + 4, Y0 + 4, X0 + 11, Y0 + 11);
+    UT_ASSERT(countDirty(got) == 1);
+    memset(got, 0, sizeof(got));
+    scene3dGroundMarkRect(got, X0 - 1, Y0 - 1, X0, Y0);
+    UT_ASSERT(countDirty(got) == 4);
+
+    /* Empty, or wholly off the map: nothing. */
+    memset(got, 0, sizeof(got));
+    scene3dGroundMarkRect(got, X0 + 5, Y0, X0 + 4, Y0 + 3);
+    scene3dGroundMarkRect(got, X0, Y0 + 5, X0 + 3, Y0 + 4);
+    scene3dGroundMarkRect(got, 256, 0, 300, 10);
+    scene3dGroundMarkRect(got, -9, -9, -1, -1);
+    UT_ASSERT(countDirty(got) == 0);
+    return 0;
+}
+
 int run_scene3d_ground_heights(void) {
     OverviewMap *om = makeMap();
     uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
