@@ -264,7 +264,7 @@ static const uint8_t kGrit[4] = { 146, 136, 124, 255 };
 static const uint8_t kWake[4] = { 232, 240, 246, 255 };
 static const uint8_t kHangSmoke[4] = { 148, 142, 136, 255 };
 static const uint8_t kPillSmoke[4] = { 104, 100, 98, 255 };
-static const uint8_t kPillSmokeDead[4] = { 44, 42, 42, 255 };
+static const uint8_t kPillSmokeDead[4] = { 12, 11, 11, 255 };
 static const uint8_t kBrick[4] = { 150, 96, 74, 255 };
 
 typedef struct FxPuff {
@@ -2117,8 +2117,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       float cx = (float)es->pill[i].mx + 0.5f, cz = (float)es->pill[i].my + 0.5f;
       float ground = fxHeightAt(es, heights, cx, cz);
       float base = ground + 0.30f;
-      bool dead = es->pill[i].armour <= 1;
-      int puffs = dead ? 5 : 4;
+      bool dead = es->pill[i].armour == 0;
+      int puffs = dead ? 7 : 4;
       int unlike = es->pill[i].mx * 7 + es->pill[i].my * 13;
       int k;
       for (k = 0; k < puffs; k++) {
@@ -2135,16 +2135,17 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         p->pos[2] = cz + 0.08f * cosf(part * 4.0f + (float)k * 2.0f);
         p->heading = (float)k * 1.7f;
       }
-      if (es->pill[i].armour <= FX_FIRE_ARMOUR) {
+      if (!dead && es->pill[i].armour <= FX_FIRE_ARMOUR) {
         /* Badly damaged, it burns: two tongues of fire in what is left of
-           its walls, each flickering in its own time. */
+           its walls, each flickering in its own time. A dead one is burnt
+           out, and only smokes. */
         for (k = 0; k < 2; k++) {
           Scene3dPlacement *p = fxPlace(
               out, maxOut, &count, &spare, SCENE3D_MODEL_FLAME,
               ((int)(es->clock * 10.0f) + unlike + k * 3) % SCENE3D_FLAME_STAGES,
               kScene3dColourPlain);
           p->pos[0] = cx + (k == 0 ? -0.12f : 0.14f);
-          p->pos[1] = ground + (dead ? 0.10f : 0.22f);
+          p->pos[1] = ground + 0.22f;
           p->pos[2] = cz + (k == 0 ? 0.08f : -0.10f);
           p->heading = (float)(unlike + k);
           p->scale = k == 0 ? 0.9f : 0.7f;

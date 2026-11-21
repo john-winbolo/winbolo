@@ -497,6 +497,16 @@ static int entitiesEffects(void) {
         UT_ASSERT(out[i].pos[0] > 120.0f && out[i].pos[0] < 121.2f);
         UT_ASSERT(out[i].pos[1] > (i < 4 ? 0.25f : 0.05f));
     }
+    /* A dead one is burnt out: more smoke, and no fire. */
+    om->tile[120][130] = PILL_EVIL_0;
+    om->generation++;
+    count = scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 7);
+    for (i = 0; i < count; i++) {
+        UT_ASSERT(out[i].kind == SCENE3D_MODEL_PUFF);
+    }
+    om->tile[120][130] = PILL_EVIL_0 - 2;
+    om->generation++;
 
     /* With effects off there is none of it. */
     scene3dEntitiesSetEffects(false);
