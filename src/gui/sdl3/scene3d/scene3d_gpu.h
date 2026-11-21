@@ -137,6 +137,8 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_NO_TILT_SHIFT 0x10u /* no blur at the top and bottom */
 #define SCENE3D_FRAME_NO_CLOUDS  0x20u
 #define SCENE3D_FRAME_FOCUS      0x40u /* focus is set */
+#define SCENE3D_FRAME_GRID       0x100u /* a faint line along the edges of
+                                           the map's squares, on the ground */
 #define SCENE3D_FRAME_NO_CONTACT 0x80u /* no darkening of the creases where
                                           things meet the ground */
 

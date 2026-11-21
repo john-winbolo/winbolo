@@ -201,6 +201,10 @@ void scene3dViewSetMarkedPlayer(Scene3dView *v, int playerNum);
  * scene3d_models.h). Off unless set. */
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
 
+/* Whether a faint line is drawn along the edges of the map's squares, on the
+ * ground, to judge distance by. Off until it is set. */
+void scene3dViewSetGrid(Scene3dView *v, bool on);
+
 /* Whether tanks, builders and shells are drawn moving every frame, part of
  * the way each frame to where the lists have them, in place of stepping
  * once a sim tick. On unless set; off draws them exactly where the lists

@@ -202,6 +202,8 @@ struct Scene3dView {
    * beams built so far: one for each owner's colour (nobody's, a friend's,
    * an enemy's) at each strength step. */
   bool            baseBeams;
+  /* Whether the edges of the map's squares are drawn on the ground. */
+  bool            grid;
   Scene3dGpuMesh *beamMesh[3][SCENE3D_BEAM_STEPS];
 
   int hoverX, hoverY;
@@ -1379,6 +1381,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->zoom < 1.5f) {
     frame->flags |= SCENE3D_FRAME_NO_TILT_SHIFT;
   }
+  if (v->grid) {
+    frame->flags |= SCENE3D_FRAME_GRID;
+  }
 }
 
 /* A beam of light over each base within SCENE3D_BEAM_RANGE of the focus, in
@@ -1843,6 +1848,12 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->baseBeams = on;
+  }
+}
+
+void scene3dViewSetGrid(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->grid = on;
   }
 }
 

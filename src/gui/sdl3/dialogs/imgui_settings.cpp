@@ -1158,6 +1158,13 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "an enemy's. It shows over walls and fades as "
                              "the camera goes up. The Log Viewer follows "
                              "this too.");
+            bool grid = (bool)gameFrontView3dGrid;
+            if (ImGui::Checkbox("Faint grid on the ground", &grid)) {
+                gameFrontView3dGrid = grid;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("A faint line along the edges of the map's "
+                             "squares, to judge distance by.");
         }
     }
 #endif

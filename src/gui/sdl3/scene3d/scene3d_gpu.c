@@ -110,8 +110,8 @@ typedef struct Scene3dFragmentUniforms {
   float fogColour[4];
   float cameraPos[4];
   float params[4]; /* fog start, fog end, alpha cutoff, haze */
-  float shadow[4]; /* strength, one shadow map texel in uv, time, and one
-                      not used */
+  float shadow[4]; /* strength, one shadow map texel in uv, time, and 1 to
+                      draw the squares' edges on the ground */
   float sky[4];    /* the sky overhead; how many times over a glow is drawn */
   float more[4];   /* shadow samples each side, haze lying low, 1 for a solid
                       draw whose alpha is its distance, 1 for a blended draw */
@@ -1718,6 +1718,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->sky[3] = gpu->finish ? SCENE3D_GLOW_TIMES : 1.0f;
   fu->more[0] = quality == SCENE3D_QUALITY_HIGH ? 2.0f : 1.0f;
   fu->more[1] = (frame->flags & SCENE3D_FRAME_NO_SKY) ? 0.0f : 1.0f;
+  fu->shadow[3] = (frame->flags & SCENE3D_FRAME_GRID) ? 1.0f : 0.0f;
 
   float inverse[16], look[3], along = 0.0f, spread = 0.0f;
   bool haveLook = scene3dFrameLook(frame, inverse, look, &along, &spread);

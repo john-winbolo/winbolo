@@ -55,7 +55,7 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uParams;      /* x fog start, y fog end, z alpha cutoff, w haze */
   float4   uShadow;      /* x strength (0: no shadows), y how far apart the
                             shadow map is sampled, in uv, z the time in seconds, w
-                            not used */
+                            1 draws the squares' edges on the ground */
   float4   uSky;         /* rgb: the sky overhead; w: how many times over its
                             colour a glowing surface is drawn */
   float4   uMore;        /* x: shadow samples each side of the middle one,
@@ -405,6 +405,18 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.a *= 0.45 + 0.75 * froth;
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+  }
+
+  if (uShadow.w > 0.5 && material > 1.5 && material < 6.5 && normal.y > 0.7) {
+    /* A faint line along the edges of the map's squares, on the ground, the
+     * water and the tops of walls, to judge distance by. It is a hundredth
+     * of a square each side of the edge, softened over a pixel, and fades
+     * out far off where the lines would run together. */
+    float2 off = abs(frac(input.worldPos.xz + 0.5) - 0.5);
+    float2 edge = 1.0 - smoothstep(float2(0.010, 0.010),
+                                   float2(0.010, 0.010) + across * 1.5, off);
+    float lines = max(edge.x, edge.y) * (1.0 - smoothstep(0.02, 0.09, pixel));
+    colour.rgb *= 1.0 - 0.09 * lines;
   }
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
