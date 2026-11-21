@@ -40,6 +40,7 @@
 #include "scene3d_entities.h"
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
+#include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 #include "scene3d_types.h"
@@ -187,6 +188,13 @@ struct Scene3dView {
   /* Counts the chunks built, so what lies on the ground is laid again
    * after the ground under it changes. */
   unsigned           chunkBuilds;
+  /* How lit each square is drawn, moving as squares come into sight and go
+   * out of it, and the lit map made from it for the drawer. The chunks are
+   * built all live and the drawer colours them by the map. */
+  Scene3dReveal     *reveal;
+  uint8_t           *litTexels;
+  bool               litSent;  /* the drawer has litTexels as they are */
+  bool               litTiles; /* the style it was told with them */
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
@@ -371,6 +379,7 @@ static void viewDropChunks(Scene3dView *v) {
   }
   memset(v->dirty, 0, sizeof v->dirty);
   scene3dGroundSeenReset(v->seen);
+  scene3dRevealReset(v->reveal);
   v->synced = false;
 }
 
@@ -392,12 +401,18 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->labelLineH = 13.0f;
   v->quality = SCENE3D_QUALITY_MEDIUM;
   v->seen = malloc(sizeof *v->seen);
+  v->reveal = malloc(sizeof *v->reveal);
+  v->litTexels = malloc((size_t)SCENE3D_LIT_MAP_SIDE * SCENE3D_LIT_MAP_SIDE * 4);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
-  if (v->seen == NULL || v->gpu == NULL) {
+  if (v->seen == NULL || v->reveal == NULL || v->litTexels == NULL ||
+      v->gpu == NULL) {
     scene3dViewDestroy(v);
     return NULL;
   }
+  memset(v->seen, 0, sizeof *v->seen);
   scene3dGroundSeenReset(v->seen);
+  scene3dGroundSeenSetLitByDrawer(v->seen, true);
+  scene3dRevealReset(v->reveal);
   scene3dMeshInit(&v->scratch);
   scene3dCameraInit(&v->camera);
   /* Picks are made against this view's own ground, so two views in one
@@ -453,6 +468,8 @@ void scene3dViewDestroy(Scene3dView *v) {
   scene3dEntityStateDestroy(v->entities);
   scene3dMeshFree(&v->scratch);
   free(v->seen);
+  free(v->reveal);
+  free(v->litTexels);
   free(v);
 }
 
@@ -677,6 +694,7 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
+  scene3dRevealAim(v->reveal, om);
   v->syncedGeneration = om->generation;
   v->synced = true;
   v->framesSinceSync = 0;
@@ -1537,6 +1555,11 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     scene3dEntitiesNoteGapIn(v->entities);
     v->trackCount = 0;
   }
+  if (gap) {
+    /* The ground is shown as it is now, not faded into from how it was
+     * when the view was last drawn. */
+    scene3dRevealSettle(v->reveal);
+  }
   v->lastRenderNs = startNs;
   v->lastBlackout = blackout;
 
@@ -1639,10 +1662,21 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
 
     viewSyncGround(v, om, heights);
+    /* Squares coming into sight brighten and those going out of it dim, in
+     * the drawer, so no chunk is built again for it. */
+    scene3dRevealStep(v->reveal, dt);
+    if (scene3dRevealTexels(v->reveal, v->litTexels)) {
+      v->litSent = false;
+    }
+    if (!v->litSent || v->litTiles != v->groundTiles) {
+      v->litSent = scene3dGpuSetLitMap(v->gpu, v->litTexels, v->groundTiles);
+      v->litTiles = v->groundTiles;
+    }
     Scene3dGpuDraw draw;
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
     draw.texture = v->groundTiles ? v->atlasTex : NULL;
+    draw.flags = SCENE3D_DRAW_LIT;
     /* A chunk whose ground changed is built again, and a tank crossing a
      * square changes several at once. Only the VIEW_REBUILDS_A_FRAME nearest
      * what the camera looks at are built this frame; the others are drawn as
@@ -1951,6 +1985,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   om->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
   scene3dGroundSeenReset(seen);
   scene3dGroundSeenSetDetail(seen, false);
+  scene3dGroundSeenSetLitByDrawer(seen, false);
   scene3dMeshClear(&v->scratch);
   bool ok = scene3dGroundBuildChunkIn(
       seen, &v->scratch, om, tiles ? &v->atlas : NULL, NULL,

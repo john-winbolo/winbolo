@@ -2963,6 +2963,12 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_building",             run_scene3d_entities_building               },
     { "scene3d_inset_size",                    run_scene3d_inset_size                      },
     { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
+    { "scene3d_reveal_settles",                run_scene3d_reveal_settles                  },
+    { "scene3d_reveal_rates",                  run_scene3d_reveal_rates                    },
+    { "scene3d_reveal_spread",                 run_scene3d_reveal_spread                   },
+    { "scene3d_reveal_waits",                  run_scene3d_reveal_waits                    },
+    { "scene3d_reveal_texels",                 run_scene3d_reveal_texels                   },
+    { "scene3d_ground_lit_by_drawer",          run_scene3d_ground_lit_by_drawer            },
     { "status_base_pick",                      run_status_base_pick                        },
 #ifdef WB_NETDEBUG
     { "netdebug_commanded_vs_executed",          run_netdebug_commanded_vs_executed          },

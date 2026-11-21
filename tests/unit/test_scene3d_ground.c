@@ -1153,3 +1153,74 @@ int run_scene3d_ground_overlap(void) {
     free(om);
     return 0;
 }
+
+/* A record whose drawer colours remembered ground itself: chunks built with
+ * it are coloured as if every square were live, a record without it still
+ * dims, and a square going out of sight is not a change to sync. */
+int run_scene3d_ground_lit_by_drawer(void) {
+    OverviewMap *om = makeMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+    Scene3dMesh live, drawer, baked;
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    uint32_t i;
+    int x, y, darker = 0;
+
+    UT_ASSERT(om != NULL && seen != NULL);
+    scene3dMeshInit(&live);
+    scene3dMeshInit(&drawer);
+    scene3dMeshInit(&baked);
+    memset(seen, 0, sizeof(*seen));
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetDetail(seen, false);
+    scene3dGroundSeenSetLitByDrawer(seen, true);
+
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &live, om, NULL, NULL, CX, CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 256);
+
+    /* Half the chunk goes out of sight. */
+    for (x = X0; x < X0 + 8; x++) {
+        for (y = Y0; y < Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+            om->flags[x][y] = (x & 1) ? 0 : (LIVE | OVERVIEW_F_HIDDEN);
+        }
+    }
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
+    for (i = 0; i < SCENE3D_CHUNK_COUNT; i++) UT_ASSERT(dirty[i] == 0);
+
+    /* Built with the record it is the live chunk, colour for colour. */
+    UT_ASSERT(scene3dGroundBuildChunkIn(seen, &drawer, om, NULL, NULL, CX, CY,
+                                        SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(drawer.vertCount == live.vertCount);
+    UT_ASSERT(drawer.vertCount > 0);
+    for (i = 0; i < drawer.vertCount; i++) {
+        UT_ASSERT(memcmp(drawer.verts[i].rgba, live.verts[i].rgba, 4) == 0);
+    }
+
+    /* Built without it, and with the record told otherwise, the remembered
+     * half is dimmed as before and the sync sees it. */
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&baked, om, NULL, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(baked.vertCount == live.vertCount);
+    for (i = 0; i < baked.vertCount; i++) {
+        if (baked.verts[i].rgba[1] + 10 < live.verts[i].rgba[1]) darker++;
+    }
+    UT_ASSERT(darker > 0);
+    scene3dGroundSeenSetLitByDrawer(seen, false);
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 128);
+    UT_ASSERT(dirty[SCENE3D_CHUNK_INDEX(CX, CY)] == 1);
+
+    /* A reset keeps the record's choice. */
+    scene3dGroundSeenSetLitByDrawer(seen, true);
+    scene3dGroundSeenReset(seen);
+    UT_ASSERT(seen->litByDrawer == 1);
+
+    scene3dMeshFree(&live);
+    scene3dMeshFree(&drawer);
+    scene3dMeshFree(&baked);
+    free(seen);
+    free(om);
+    return 0;
+}

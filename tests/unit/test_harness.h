@@ -5180,6 +5180,15 @@ int run_scene3d_entities_building(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);
+/* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
+ * and ground built for a drawer that colours remembered ground itself
+ * (test_scene3d_ground.c). */
+int run_scene3d_reveal_settles(void);
+int run_scene3d_reveal_rates(void);
+int run_scene3d_reveal_spread(void);
+int run_scene3d_reveal_waits(void);
+int run_scene3d_reveal_texels(void);
+int run_scene3d_ground_lit_by_drawer(void);
 /* The base whose stock the status panel and the 3D view's stock bars show
  * (test_status_base.c). */
 int run_status_base_pick(void);

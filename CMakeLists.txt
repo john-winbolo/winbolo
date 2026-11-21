@@ -3423,6 +3423,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_entities.c
     src/gui/sdl3/scene3d/scene3d_camera.c
     src/gui/sdl3/scene3d/scene3d_inset.c
+    src/gui/sdl3/scene3d/scene3d_reveal.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5529,6 +5530,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
+    tests/unit/test_scene3d_reveal.c
 )
 
 if(WB_NETDEBUG)
@@ -8331,6 +8333,12 @@ set(_unit_test_names
     scene3d_entities_building
     scene3d_inset_size
     scene3d_inset_wedge
+    scene3d_reveal_settles
+    scene3d_reveal_rates
+    scene3d_reveal_spread
+    scene3d_reveal_waits
+    scene3d_reveal_texels
+    scene3d_ground_lit_by_drawer
     status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to

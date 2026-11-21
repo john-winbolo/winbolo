@@ -153,6 +153,12 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_DRAW_ANIM      0x8u /* the draw's own motion is in `anim`, and
                                        `model` is used whole, bottom row and
                                        all */
+#define SCENE3D_DRAW_LIT       0x10u /* coloured as the lit map says the
+                                       ground under each pixel is lit:
+                                       remembered ground darker and greyer,
+                                       as the ground builder makes it. For
+                                       chunks built with every square live
+                                       (scene3dGroundSeenSetLitByDrawer) */
 
 /* One mesh drawn once.
  *
@@ -248,6 +254,19 @@ Scene3dGpuTexture *scene3dGpuTextureCreateAtlas(Scene3dGpu *gpu,
                                                 const uint8_t *rgba, int width,
                                                 int height, int cellSize);
 void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
+
+/* The lit map: how lit each square of the map is drawn, for SCENE3D_DRAW_LIT
+ * draws. SCENE3D_LIT_MAP_SIDE rows of as many texels, R, G, B, A, row y
+ * holding squares (0, y) onwards, as scene3dRevealTexels writes it: R the
+ * share of the ground round the square that is lit, G the square's own. A
+ * pixel reads the map smoothed between the middles of squares: painted ground
+ * reads R, eased, and ground drawn from a tile sheet (squares) reads G. As the
+ * ground builder does, a vertex colour is darkened and loses some of its
+ * colour, and a texture's colours are only darkened. Copied to the GPU at
+ * once, so it may be called while a frame is being drawn and that frame reads
+ * it. Until it is first called every square reads as in sight. */
+#define SCENE3D_LIT_MAP_SIDE 256
+bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares);
 
 /* An off-screen colour target with its depth buffer. To change size, destroy
  * it and create another. */

@@ -53,7 +53,10 @@
  *  other over four squares either side of the line between
  *  them, and what stands on a square fades with the ground
  *  under it, so the live block has no outline even from
- *  straight above.
+ *  straight above. A view whose drawer colours remembered
+ *  ground itself, so that it can brighten and dim over time
+ *  (scene3dGroundSeenSetLitByDrawer), has its chunks built
+ *  all live and does the same in its shader.
  *********************************************************/
 
 #ifndef SCENE3D_GROUND_H
@@ -199,9 +202,20 @@ typedef struct Scene3dGroundSeen {
   uint8_t detail; /* 0 until the view says whether its ground has the small
                      things on it, then 1 for no and 2 for yes:
                      scene3dGroundSeenSetDetail */
+  uint8_t litByDrawer; /* 1 when the view's drawer colours remembered
+                          ground itself: scene3dGroundSeenSetLitByDrawer */
 } Scene3dGroundSeen;
 
-/* Forgets everything but the style, the choice of small things as well, so
+/* Says that the view keeping this record colours remembered ground as it
+ * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's
+ * amounts), so that it can change over time. Chunks built with the record are
+ * then built as if every square were live, and scene3dGroundSync no longer
+ * counts a square going in or out of sight as a change, so none is built
+ * again for it. Off to begin with; a reset keeps it. */
+void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on);
+
+/* Forgets everything but the style and whether the drawer colours
+ * remembered ground, the choice of small things as well, so
  * the next sync marks every chunk that has ground. The style stays, so that
  * heights read between a reset and the view's next chunk are still read in
  * that view's own style. */
@@ -226,7 +240,8 @@ void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
 /* Compares the map memory with what was seen last, marks the chunks that
  * need rebuilding (entries already set stay set) and remembers the new
  * state. A square counts as changed when its tile, its mine or whether it is
- * dimmed changed. Returns how many squares changed. Worth calling only when
+ * dimmed changed; the last not for a record whose drawer colours remembered
+ * ground. Returns how many squares changed. Worth calling only when
  * om->generation has moved. */
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]);

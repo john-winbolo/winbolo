@@ -36,6 +36,11 @@
  * last pass folds it back; a frame drawn straight to the picture loses it at
  * white.
  *
+ * A draw of ground built with every square live (SCENE3D_DRAW_LIT) is
+ * coloured here as the ground builder would have coloured remembered ground,
+ * by how lit the lit map says the ground under the pixel is, so that it can
+ * brighten and dim as it comes into sight and goes out of it.
+ *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
@@ -43,6 +48,8 @@ Texture2D    uTexture       : register(t0, space2);
 SamplerState uSampler       : register(s0, space2);
 Texture2D    uShadowMap     : register(t1, space2);
 SamplerState uShadowSampler : register(s1, space2);
+Texture2D    uLitMap        : register(t2, space2);
+SamplerState uLitSampler    : register(s2, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
@@ -62,6 +69,12 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             1 or 2; y: 1 thickens haze in low ground; z: 1
                             writes the distance from the eye as alpha */
   float4x4 uShadowViewProj; /* world to the shadow map's clip space */
+  float4   uLit;         /* x: 1 colours this draw by the lit map; y: 1 reads
+                            each square's own amount (green) in place of the
+                            share round it (red), for ground from a tile
+                            sheet; z: how much of its colour remembered ground
+                            loses */
+  float4   uLitTint;     /* rgb: what multiplies remembered ground's colour */
 };
 
 struct FragmentInput {
@@ -120,7 +133,34 @@ float sunReaching(float3 worldPos, float3 normal) {
   return lerp(lit, 1.0, smoothstep(0.86, 1.0, edge));
 }
 
+/* How remembered the ground under a point is, 0 in sight to 1 remembered,
+ * from the lit map: one texel to a square, read between the squares'
+ * middles. Painted ground reads the share of the ground round it that is
+ * lit, eased as the ground builder eases it, so the change runs over
+ * several squares; ground from a tile sheet reads its square's own. */
+float rememberedAt(float3 worldPos) {
+  float4 lit = uLitMap.SampleLevel(uLitSampler, worldPos.xz / 256.0, 0.0);
+  float part = 1.0 - (uLit.y > 0.5 ? lit.g : lit.r);
+  if (uLit.y < 0.5) {
+    part = part * part * (3.0 - 2.0 * part);
+  }
+  return saturate(part);
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
+  if (uLit.x > 0.5) {
+    /* Remembered ground: the vertex colour loses some of its colour and is
+     * darkened, a little towards blue, before any texture, so a tile sheet's
+     * own colours are only darkened. Changed where it comes in, as the
+     * ground builder's colour was, for everything below that reads it. */
+    float part = rememberedAt(input.worldPos);
+    if (part > 0.0) {
+      float3 rgb = input.colour.rgb;
+      float grey = dot(rgb, float3(0.30, 0.59, 0.11));
+      rgb = grey + (rgb - grey) * (1.0 - uLit.z * part);
+      input.colour.rgb = rgb * lerp(float3(1.0, 1.0, 1.0), uLitTint.rgb, part);
+    }
+  }
   float4 colour = input.colour;
   /* SCENE3D_UV_NONE is -1; a real coordinate is never below 0. */
   if (input.uv.x > -0.5) {

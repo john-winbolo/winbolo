@@ -206,6 +206,16 @@ bool scene3dGroundIsRemembered(uint8_t flags) {
   return (flags & OVERVIEW_F_LIVE) == 0 || (flags & OVERVIEW_F_HIDDEN) != 0;
 }
 
+/* Whether the chunk being built dims its remembered squares itself. False
+ * while a chunk is built for a view whose drawer does it
+ * (scene3dGroundSeenSetLitByDrawer): every square is then built as live. */
+static bool gBuildDims = true;
+
+/* Whether a square is built dimmed. */
+static bool builtDimmed(uint8_t flags) {
+  return gBuildDims && scene3dGroundIsRemembered(flags);
+}
+
 static bool inMap(int mx, int my) {
   return mx >= 0 && mx < MAP_ARRAY_SIZE && my >= 0 && my < MAP_ARRAY_SIZE;
 }
@@ -1816,7 +1826,7 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
       if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
       w = wx * wz;
       all += w;
-      if (scene3dGroundIsRemembered(om->flags[x][y])) dim += w;
+      if (builtDimmed(om->flags[x][y])) dim += w;
     }
   }
   part = all > 0.0f ? dim / all : 0.0f;
@@ -1835,7 +1845,7 @@ static int softTintState(const OverviewMap *om, int mx, int my) {
   for (x = mx - SOFT_TINT_SQUARES; x <= mx + SOFT_TINT_SQUARES; x++) {
     for (y = my - SOFT_TINT_SQUARES; y <= my + SOFT_TINT_SQUARES; y++) {
       if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
-      if (scene3dGroundIsRemembered(om->flags[x][y])) dim++;
+      if (builtDimmed(om->flags[x][y])) dim++;
       else live++;
       if (dim > 0 && live > 0) return 0;
     }
@@ -3953,7 +3963,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                         const uint8_t *heights, int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
-  const uint8_t *tint = scene3dGroundIsRemembered(flags) ? kRemembered : kWhite;
+  const uint8_t *tint = builtDimmed(flags) ? kRemembered : kWhite;
   /* With no tile sheet the ground is painted: blended colours, roads and
      banks as shapes, a bridge as a deck over water. */
   bool painted = atlas == NULL;
@@ -4221,7 +4231,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
 static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
                        const Scene3dAtlas *atlas, const uint8_t *heights,
                        int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail);
+                       bool detail, bool dims);
 
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
@@ -4236,6 +4246,10 @@ void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
   if (seen != NULL) seen->style = SEEN_STYLE_OF(style);
 }
 
+void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on) {
+  if (seen != NULL) seen->litByDrawer = on ? 1 : 0;
+}
+
 bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
                                const OverviewMap *om,
                                const Scene3dAtlas *atlas,
@@ -4248,20 +4262,22 @@ bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
                                 : SCENE3D_GROUND_STYLE_PAINTED);
   return buildChunk(out, om, atlas, heights, chunkX, chunkY, style,
                     seen != NULL && seen->detail != 0 ? seen->detail == 2
-                                                      : gDetail);
+                                                      : gDetail,
+                    seen == NULL || !seen->litByDrawer);
 }
 
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
-  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail);
+  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail,
+                    true);
 }
 
 static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
                        const Scene3dAtlas *atlas, const uint8_t *heights,
                        int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail) {
+                       bool detail, bool dims) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
@@ -4278,6 +4294,7 @@ static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
   }
   memset(&scratch, 0, sizeof(scratch));
   scratch.detail = detail;
+  gBuildDims = dims;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
@@ -4345,6 +4362,7 @@ static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
   scene3dMeshFree(&scratch.one);
   free(kept);
   free(keptPlain);
+  gBuildDims = true;
   return ok;
 }
 
@@ -4436,6 +4454,9 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
     seen->style = 0;
   }
   seen->detail = 0;
+  /* Kept, as the style is: it is the view's for as long as the view lasts.
+     Anything but a yes is a no. */
+  if (seen->litByDrawer != 1) seen->litByDrawer = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {
@@ -4455,7 +4476,9 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       uint8_t flags = om->flags[x][y];
       uint8_t look = 0;
       if (tile != OVERVIEW_UNSEEN) {
-        if (scene3dGroundIsRemembered(flags)) look |= LOOK_REMEMBERED;
+        if (!seen->litByDrawer && scene3dGroundIsRemembered(flags)) {
+          look |= LOOK_REMEMBERED;
+        }
         if (flags & OVERVIEW_F_MINE) look |= LOOK_MINE;
       }
       if (!seen->synced || seen->tile[x][y] != tile) {
