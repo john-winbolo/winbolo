@@ -2238,9 +2238,10 @@ static void view3dBar(ImDrawList *dl, float x, float y, float w, float h,
 }
 
 /* The length and height of a mark's bar: the armour bar over the player's
- * own tank and each of the base stock bars. */
-#define VIEW3D_BAR_W 46.0f
-#define VIEW3D_BAR_H 6.0f
+ * own tank and each of the base stock bars. The tank's is the longer. */
+#define VIEW3D_BAR_W      46.0f
+#define VIEW3D_BAR_H      6.0f
+#define VIEW3D_TANK_BAR_W 60.0f
 
 /* The base stock marks: a bar each for shells, mines and armour, shells at
  * the top as in the status panel, each with the icon the status panel draws
@@ -2380,7 +2381,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
             const Scene3dViewTank *t = &tanks[i];
             if (t->relation != SCENE3D_VIEW_TANK_SELF || !t->inView) continue;
             float frac = (float)armour / (float)armourFull;
-            const float w = VIEW3D_BAR_W, h = VIEW3D_BAR_H;
+            const float w = VIEW3D_TANK_BAR_W, h = VIEW3D_BAR_H;
             view3dBar(dl, SDL_floorf(rx + t->x - w * 0.5f),
                       SDL_floorf(ry + t->y + 9.0f), w, h, frac);
             break;
@@ -2422,8 +2423,8 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
                 ty - t->y > tall) {
                 tall = ty - t->y;
             }
-            float half = tall * 0.6f > VIEW3D_BAR_W * 0.5f + 4.0f
-                             ? tall * 0.6f : VIEW3D_BAR_W * 0.5f + 4.0f;
+            float half = tall * 0.6f > VIEW3D_TANK_BAR_W * 0.5f + 4.0f
+                             ? tall * 0.6f : VIEW3D_TANK_BAR_W * 0.5f + 4.0f;
             keep[0] = t->x - half;
             keep[1] = t->y - halfLine - 8.0f;
             keep[2] = t->x + half;
