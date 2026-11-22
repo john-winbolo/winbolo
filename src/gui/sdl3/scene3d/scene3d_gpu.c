@@ -1799,7 +1799,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->sky[3] = gpu->finish ? SCENE3D_GLOW_TIMES : 1.0f;
   fu->more[0] = quality == SCENE3D_QUALITY_HIGH ? 2.0f : 1.0f;
   fu->more[1] = (frame->flags & SCENE3D_FRAME_NO_SKY) ? 0.0f : 1.0f;
-  fu->shadow[3] = (frame->flags & SCENE3D_FRAME_GRID) ? 1.0f : 0.0f;
+  fu->shadow[3] = !(frame->flags & SCENE3D_FRAME_GRID) ? 0.0f
+                  : frame->gridStrength > 0.0f      ? frame->gridStrength
+                                                    : 1.0f;
   /* The lit map's blue is the front of light coming into sight, or, in a
    * frame that shows a host's marks, those marks: 2 says marks. */
   fu->lit[3] = (frame->flags & SCENE3D_FRAME_MARKS) ? 2.0f

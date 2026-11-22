@@ -5644,6 +5644,26 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     ed->genPreviewTerrain, ed->genPreviewHeight, ed->genPreviewCount);
             }
             meView3dSetPending(pending, pendingCount);
+
+            /* The starts, as the 2D view draws them: one being dragged is
+               shown under the pointer in place of its own square. */
+            MeView3dStart startList[MAX_STARTS];
+            int startCount = 0;
+            for (int i = 0; i < ed->ss->numStarts && i < MAX_STARTS; i++) {
+                const start *s = &ed->ss->item[i];
+                MeView3dStart *out = &startList[startCount];
+                out->x = s->x;
+                out->y = s->y;
+                if (ed->isDraggingObj && ed->selectedObjKind == ME_SEL_START &&
+                    ed->selectedObjIndex == i) {
+                    if (!meIsInMap(hoverMX, hoverMY)) continue;
+                    out->x = (uint8_t)hoverMX;
+                    out->y = (uint8_t)hoverMY;
+                }
+                out->facing = startsConvertDir((s->dir < 16) ? s->dir : 0);
+                startCount++;
+            }
+            meView3dSetStarts(startList, startCount);
             meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH);
         }
         mapEditorImguiSetView3d(ed->showView3d,

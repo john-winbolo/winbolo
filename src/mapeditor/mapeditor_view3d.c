@@ -9,10 +9,11 @@
  *Purpose:
  *  See mapeditor_view3d.h. The map is turned into the
  *  overview memory the 3D view reads, every square live,
- *  and drawn through scene3dViewRenderParts with no tanks,
- *  builders or shells. After an edit only the squares the
- *  editor names are read again, and the view builds only
- *  the ground that reads them. The selection is handed to
+ *  and drawn through scene3dViewRenderParts with no
+ *  builders or shells, and for tanks only the starts, each
+ *  the player's own on a boat. After an edit only the
+ *  squares the editor names are read again, and the view
+ *  builds only the ground that reads them. The selection is handed to
  *  the view as marks on its squares, and the squares a
  *  paste, the maze or the generator would place as squares
  *  drawn in place of the map's, their tiles worked out
@@ -102,6 +103,9 @@ static uint8_t       s_marks[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
 static Scene3dSubstitute s_subs[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
 static int           s_subCount = 0;
 
+/* The player starts as the tank list the view draws (meView3dSetStarts). */
+static screenTanks   s_startTanks;
+
 static float s_slide = ME3D_DEFAULT_SLIDE;
 static float s_zoom = 1.0f;
 static float s_focusX = (float)MAP_ARRAY_SIZE * 0.5f;
@@ -187,6 +191,11 @@ void meView3dSetPending(const MeView3dPending *squares, int count) {
   s_pendingCount = count;
   s_pendingStale = true;
   s_marksStale = true;
+}
+
+void meView3dSetStarts(const MeView3dStart *starts, int count) {
+  if (starts == NULL || count < 0) count = 0;
+  meView3dStartTanks(&s_startTanks, starts, count);
 }
 
 void meView3dFocusSquare(int *tileX, int *tileY) {
@@ -541,8 +550,13 @@ static bool makeView(SDL_Renderer *renderer) {
   scene3dViewSetShake(s_view, false);
   scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(s_view, -1, -1);
+  /* The starts' tanks stand where they are listed, and one moved jumps. */
+  scene3dViewSetSmoothMotion(s_view, false);
   /* The squares' edges, to count squares by while editing. */
   scene3dViewSetGrid(s_view, true);
+  /* Squares are placed by this grid, so it is drawn far stronger than the
+     game's. */
+  scene3dViewSetGridStrength(s_view, 4.0f);
   return true;
 }
 
@@ -612,6 +626,7 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
   memset(&parts, 0, sizeof parts);
   parts.map = s_map;
   parts.heights = s_heights;
+  parts.tanks = &s_startTanks;
   SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, w, h, dt);
   {
     /* What the squares waiting to be placed cost, for measuring with the

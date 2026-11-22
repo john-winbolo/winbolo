@@ -13,8 +13,9 @@
  *  generator would place, with what each would get. Worked
  *  out here from the editor's own selection, clipboard and
  *  preview lists, with the rules the commits follow, so the
- *  preview shows what a click would do. Plain C with no
- *  state.
+ *  preview shows what a click would do. The player starts
+ *  too, as the tanks on boats the 2D view draws for them.
+ *  Plain C with no state.
  *********************************************************/
 
 #ifndef MAPEDITOR_VIEW3D_MARKS_H
@@ -25,6 +26,8 @@
 #include <string.h>
 
 #include "global.h"
+#include "screentank.h"
+#include "tilenum.h"
 #include "mapeditor_imgui.h"
 
 /* A square the editor would place but has not: the terrain as the map holds
@@ -142,6 +145,32 @@ static inline int meView3dPendingFromList(MeView3dPending *out, int max,
         }
     }
     return count;
+}
+
+/* A player start: its square, and the way the 2D view's boat faces on it,
+ * startsConvertDir of the start's dir (0 north, 4 east, 16 to the circle). */
+typedef struct MeView3dStart {
+    uint8_t x, y;
+    uint8_t facing;
+} MeView3dStart;
+
+/* The starts as the 3D view's tank list: the player's own tank on a boat in
+ * the middle of each start's square, facing as the 2D view's boat does,
+ * which is how a tank stands there when it is put on the map. Starts past
+ * the first MAX_TANKS are left out. Returns how many are listed. */
+static inline int meView3dStartTanks(screenTanks *out, const MeView3dStart *starts,
+                                     int count) {
+    memset(out, 0, sizeof *out);
+    for (int i = 0; i < count && i < MAX_TANKS; i++) {
+        screenPosTank *t = &out->pos[out->numTanksScreen++];
+        uint8_t facing = (uint8_t)(starts[i].facing & 15);
+        t->mx = starts[i].x;
+        t->my = starts[i].y;
+        t->angle = (uint8_t)(facing * 16);
+        t->frame = (uint8_t)(facing + TANK_BOAT_ADD);
+        t->playerNum = (uint8_t)i;
+    }
+    return out->numTanksScreen;
 }
 
 #endif /* MAPEDITOR_VIEW3D_MARKS_H */

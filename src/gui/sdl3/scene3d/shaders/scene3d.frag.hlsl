@@ -523,16 +523,21 @@ float4 main(FragmentInput input) : SV_Target0 {
     lightNormal = normal;
   }
 
-  if (uShadow.w > 0.5 && material > 1.5 && material < 6.5 && normal.y > 0.7) {
+  if (uShadow.w > 0.0 && material > 1.5 && material < 6.5 && normal.y > 0.7) {
     /* A faint line along the edges of the map's squares, on the ground, the
      * water and the tops of walls, to judge distance by. It is a hundredth
      * of a square each side of the edge, softened over a pixel, and fades
-     * out far off where the lines would run together. */
+     * out far off where the lines would run together. uShadow.w is how
+     * strong it is: 1 is the game's faint line, and more is darker and
+     * holds further off, for the map editor. */
+    float strength = uShadow.w;
+    float reach = clamp(strength, 1.0, 2.5);
     float2 off = abs(frac(input.worldPos.xz + 0.5) - 0.5);
     float2 edge = 1.0 - smoothstep(float2(0.010, 0.010),
                                    float2(0.010, 0.010) + across * 1.5, off);
-    float lines = max(edge.x, edge.y) * (1.0 - smoothstep(0.02, 0.09, pixel));
-    colour.rgb *= 1.0 - 0.09 * lines;
+    float lines = max(edge.x, edge.y) *
+                  (1.0 - smoothstep(0.02 * reach, 0.09 * reach, pixel));
+    colour.rgb *= 1.0 - min(0.09 * strength, 0.6) * lines;
   }
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn

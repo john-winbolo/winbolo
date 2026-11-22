@@ -19,7 +19,9 @@
  *     held to the map, and a wand's mask inside it.
  *   mapedit_view3d_pending - the squares a paste or a preview list would
  *     place, as their commits place them: transparent cells and the mined
- *     border left out, water at sea level without heights.
+ *     border left out, water at sea level without heights; and the starts
+ *     as the view's tanks, the player's own on boats facing as the 2D view
+ *     draws them.
  */
 
 #include <stdbool.h>
@@ -28,6 +30,7 @@
 
 #include "mapeditor_brush.h"
 #include "mapeditor_view3d_marks.h"
+#include "scene3d/scene3d_entities.h"
 #include "test_harness.h"
 
 int run_mapedit_brush_footprint(void) {
@@ -189,6 +192,33 @@ int run_mapedit_view3d_pending(void) {
         UT_ASSERT(!out[1].hasHeight && out[1].terrain == FOREST);
         n = meView3dPendingFromList(out, 64, xs, ys, t, h, 3);
         UT_ASSERT(n == 2 && out[1].hasHeight && out[1].height == 20);
+    }
+
+    /* The starts as the view's tanks: the player's own on a boat in the
+     * middle of the square, facing as the 2D view's boat does. */
+    {
+        static screenTanks tanks;
+        static MeView3dStart starts[MAX_TANKS + 2];
+        int dir = -1;
+        uint8_t flags = 0;
+        starts[0].x = 70;
+        starts[0].y = 80;
+        starts[0].facing = 4;
+        starts[1].x = 71;
+        starts[1].y = 90;
+        starts[1].facing = 12;
+        n = meView3dStartTanks(&tanks, starts, 2);
+        UT_ASSERT(n == 2 && tanks.numTanksScreen == 2);
+        UT_ASSERT(tanks.pos[0].mx == 70 && tanks.pos[0].my == 80);
+        UT_ASSERT(tanks.pos[0].wx == 0 && tanks.pos[0].wy == 0);
+        UT_ASSERT(tanks.pos[0].angle == BRADIANS_EAST);
+        UT_ASSERT(scene3dEntityTankFrame(tanks.pos[0].frame, &dir, &flags));
+        UT_ASSERT(dir == 4);
+        UT_ASSERT((flags & SCENE3D_ENT_SELF) && (flags & SCENE3D_ENT_ON_BOAT));
+        UT_ASSERT(tanks.pos[1].angle == BRADIANS_WEST && tanks.pos[1].playerNum == 1);
+        /* Never more than the list holds, and none for none. */
+        UT_ASSERT(meView3dStartTanks(&tanks, starts, MAX_TANKS + 2) == MAX_TANKS);
+        UT_ASSERT(meView3dStartTanks(&tanks, starts, 0) == 0);
     }
     return 0;
 }

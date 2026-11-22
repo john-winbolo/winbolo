@@ -271,6 +271,7 @@ struct Scene3dView {
   bool            baseBeams;
   /* Whether the edges of the map's squares are drawn on the ground. */
   bool            grid;
+  float           gridStrength; /* 1 is the game's faint line */
   Scene3dGpuMesh *beamMesh[VIEW_BEAM_COLOURS][SCENE3D_BEAM_STEPS];
   uint8_t         beamRgba[VIEW_BEAM_COLOURS][4];
   int             beamColours;
@@ -1531,6 +1532,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   }
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
+    frame->gridStrength = v->gridStrength;
   }
   if (v->haveMarks) {
     frame->flags |= SCENE3D_FRAME_MARKS;
@@ -2409,6 +2411,12 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
 void scene3dViewSetBaseBeams(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->baseBeams = on;
+  }
+}
+
+void scene3dViewSetGridStrength(Scene3dView *v, float strength) {
+  if (v != NULL) {
+    v->gridStrength = strength > 0.0f ? strength : 1.0f;
   }
 }
 

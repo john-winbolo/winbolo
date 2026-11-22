@@ -575,6 +575,24 @@ void mapEditorImguiStatusBar(int tileX, int tileY, float zoomLevel,
  * ------------------------------------------------------- */
 
 static float s_terrainWindowBottom = 20.0f;
+static float s_terrainWindowTop = 20.0f;
+static float s_terrainWindowRight = 0.0f;
+
+/* The top of the status bar, which mapEditorImguiStatusBar lays along the
+ * bottom of the display. */
+static float meStatusBarTop(void) {
+    return ImGui::GetIO().DisplaySize.y - ImGui::GetFrameHeightWithSpacing();
+}
+
+/* Holds the next panel, whose top is at top, to the status bar's top, so
+ * that the bar's square readout is never under it; a panel with more in it
+ * than fits scrolls. */
+static void meKeepAboveStatusBar(float top) {
+    float most = meStatusBarTop() - top;
+    float least = ImGui::GetFrameHeightWithSpacing() * 3.0f;
+    if (most < least) most = least;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, most));
+}
 
 #include "../gui/sdl3/sprite_positions.h"
 
@@ -615,7 +633,9 @@ bool mapEditorImguiTerrainPalette(void *tilesTex, int tileSize,
     ImGuiCond posCond = s_displayResized ? ImGuiCond_Always : ImGuiCond_Once;
     ImGui::SetNextWindowPos(ImVec2(0, 20), posCond);
     ImGui::SetNextWindowSize(ImVec2(110, 0), ImGuiCond_FirstUseEver);
+    meKeepAboveStatusBar(s_terrainWindowTop);
     ImGui::Begin(langGetText(STR_MAPEDIT_WIN_TERRAIN), p_open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    s_terrainWindowTop = ImGui::GetWindowPos().y;
 
     for (int i = 0; i < ME_NUM_TERRAINS; i++) {
         int tile = s_terrainEntries[i].iconTile;
@@ -712,6 +732,7 @@ bool mapEditorImguiTerrainPalette(void *tilesTex, int tileSize,
     }
 
     s_terrainWindowBottom = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y;
+    s_terrainWindowRight = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x;
     ImGui::End();
     return changed;
 }
@@ -803,14 +824,26 @@ bool mapEditorImguiToolbar(int *activeTool,
 
     meLoadToolIcons();
 
-    /* Position below terrain window; reposition on display resize */
+    /* Below the terrain window when all of it fits there above the status
+       bar, and otherwise beside the terrain window at its top; placed again
+       when the display changes size. Its height is the whole of what it
+       holds, as the last frame measured it. */
     static int s_toolsPosFrames = 0;
+    static float s_toolsTop = 20.0f;
+    static float s_toolsFullHeight = 0.0f;
     if (s_toolsPosFrames < 3 || s_displayResized) {
-        ImGui::SetNextWindowPos(ImVec2(0, s_terrainWindowBottom));
+        ImVec2 pos(0, s_terrainWindowBottom);
+        if (s_terrainWindowBottom + s_toolsFullHeight > meStatusBarTop()) {
+            pos = ImVec2(s_terrainWindowRight, s_terrainWindowTop);
+        }
+        ImGui::SetNextWindowPos(pos);
+        s_toolsTop = pos.y;
         if (s_toolsPosFrames < 3) s_toolsPosFrames++;
     }
     ImGui::SetNextWindowSize(ImVec2(120, 0), ImGuiCond_FirstUseEver);
+    meKeepAboveStatusBar(s_toolsTop);
     ImGui::Begin(langGetText(STR_MAPEDIT_WIN_TOOLS), p_open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse);
+    s_toolsTop = ImGui::GetWindowPos().y;
 
     /* Drawing tools — SVG icon buttons in 2-column grid */
     for (int i = 0; i < ME_NUM_DRAWING_TOOLS; i++) {
@@ -1007,6 +1040,8 @@ bool mapEditorImguiToolbar(int *activeTool,
         if (i == 0) ImGui::SameLine();
     }
 
+    s_toolsFullHeight = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y +
+                        ImGui::GetStyle().WindowPadding.y;
     ImGui::End();
     return changed;
 }

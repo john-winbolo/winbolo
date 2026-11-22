@@ -196,6 +196,11 @@ void scene3dViewSetBaseBeams(Scene3dView *v, bool on);
  * ground, to judge distance by. Off until it is set. */
 void scene3dViewSetGrid(Scene3dView *v, bool on);
 
+/* How strong the grid's lines are: 1, as a view starts, is the game's faint
+ * line, and a larger number is darker and stays in sight further from the
+ * camera, for a view a map is edited in. */
+void scene3dViewSetGridStrength(Scene3dView *v, float strength);
+
 /* The host has changed the squares from (x0, y0) to (x1, y1), corners
  * included, in the map memory or the heights it draws from. The chunks that
  * read those squares are built again, nearest what the camera looks at

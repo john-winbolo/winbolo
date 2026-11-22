@@ -101,6 +101,8 @@ typedef struct Scene3dGpuFrame {
   float shadowRadius;   /* how far from the centre shadows reach, in
                            squares; 0 means SCENE3D_SHADOW_RADIUS */
   uint32_t flags;       /* SCENE3D_FRAME_* */
+  float    gridStrength; /* with SCENE3D_FRAME_GRID, how strong the lines
+                            are; 0 and 1 are both the game's faint line */
   uint32_t quality;     /* SCENE3D_QUALITY_*; 0 is medium */
   float focus[3];       /* with SCENE3D_FRAME_FOCUS, a place the blur at the
                            top and bottom of the picture leaves sharp: the

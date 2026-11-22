@@ -72,6 +72,11 @@ void meView3dSetSelection(const uint8_t *selected);
  * count 0 for none. */
 void meView3dSetPending(const MeView3dPending *squares, int count);
 
+/* The player starts the next draw shows, each as a tank on a boat facing
+ * the way the 2D view's boat does (meView3dStartTanks). Copied; count 0 for
+ * none. */
+void meView3dSetStarts(const MeView3dStart *starts, int count);
+
 /* The map square the camera is over. */
 void meView3dFocusSquare(int *tileX, int *tileY);
 
