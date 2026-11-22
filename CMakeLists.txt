@@ -3462,7 +3462,8 @@ if(TARGET WinBolo)
 endif()
 # The standalone Log Viewer draws a recording through the same view
 # (src/logviewer/game_view3d.c). LV_SCENE3D marks the viewer code that calls
-# it, which the client's embedded copy of the viewer is built without.
+# it; the client's embedded copy of the viewer ("Watch a Log", above) is
+# built with it too.
 if(TARGET LogViewer)
     target_link_libraries(LogViewer PRIVATE scene3d)
     target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)

@@ -45,6 +45,7 @@ extern "C" {
 #define LV_SCENE_MAX_TANKS  16
 #define LV_SCENE_MAX_THINGS 256
 #define LV_SCENE_NAME_LEN   64
+#define LV_SCENE_MAX_ITEMS  32  /* every pillbox and base there can be */
 
 /* A tank as the 2D map draws it: mx/my and the offsets are the picture's top
  * left corner, half a square before the tank's centre, and frame carries the
@@ -60,6 +61,16 @@ typedef struct LvSceneTank {
   char    name[LV_SCENE_NAME_LEN];
 } LvSceneTank;
 
+/* A pillbox or base on the map in the colour the 2D map draws it in with
+ * team colours on: its team's palette entry (lv_screenTeamColour), and for
+ * a pillbox nobody holds the dialog's Neutral entry. A base nobody holds is
+ * drawn as the game draws a neutral base, dead or not, and has no entry. */
+typedef struct LvSceneItem {
+  uint8_t mx, my;      /* map square */
+  uint8_t colour;      /* the palette entry */
+  uint8_t neutralBase; /* 1 for a base nobody holds; colour is not used */
+} LvSceneItem;
+
 /* A builder, a shell or an explosion, with the game's frame numbers. */
 typedef struct LvSceneThing {
   uint8_t mx, my, px, py, wx, wy, frame;
@@ -68,7 +79,11 @@ typedef struct LvSceneThing {
 typedef struct LvSceneFeed {
   uint8_t      tile[LV_SCENE_MAP][LV_SCENE_MAP]; /* [x][y] tile number */
   uint8_t      mine[LV_SCENE_MAP][LV_SCENE_MAP]; /* [x][y] 1 for a shown mine */
-  bool         teamColours;  /* tanks are drawn in their team's colour */
+  bool         teamColours;  /* tanks, pillboxes and bases are drawn in
+                                their team's colour */
+  /* With teamColours, every pillbox and base on the map. None without. */
+  int          itemCount;
+  LvSceneItem  items[LV_SCENE_MAX_ITEMS];
   int          tankCount;
   LvSceneTank  tanks[LV_SCENE_MAX_TANKS];
   int          lgmCount;

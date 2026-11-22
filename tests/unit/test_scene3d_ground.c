@@ -742,6 +742,133 @@ int run_scene3d_ground_dirty(void) {
     UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
     UT_ASSERT(countDirty(dirty) == 1);
 
+    /* The colours a host gives its pillboxes and bases. */
+    {
+        static const Scene3dGroundItemColour blue = {X0 + 3, Y0 + 3,
+                                                     {20, 40, 230, 255}};
+        static const Scene3dGroundItemColour grass = {X0 + 9, Y0 + 9,
+                                                      {20, 40, 230, 255}};
+        Scene3dGroundItemColour items[2];
+        Scene3dAtlas atlas;
+        Scene3dMesh plain, coloured;
+        uint8_t rgba[4];
+        uint32_t i;
+        int s;
+
+        memset(&atlas, 0, sizeof(atlas));
+        atlas.tile[GRASS].u0 = 0.125f;
+        atlas.tile[GRASS].v0 = 0.25f;
+        atlas.tile[GRASS].u1 = 0.1875f;
+        atlas.tile[GRASS].v1 = 0.3125f;
+        atlas.tile[BASE_EVIL] = atlas.tile[GRASS];
+        scene3dMeshInit(&plain);
+        scene3dMeshInit(&coloured);
+        om->tile[X0 + 3][Y0 + 3] = PILL_EVIL_15;
+        om->tile[X0 + 5][Y0 + 3] = BASE_EVIL;
+        memset(dirty, 0, sizeof(dirty));
+        scene3dGroundSync(seen, om, dirty);
+
+        /* Given none, a record has none, and a square with none is not
+         * found. (This record came from malloc: what a reset left in its
+         * list is cleared first.) */
+        scene3dGroundSeenSetItemColours(seen, NULL, 0, dirty);
+        UT_ASSERT(seen->itemColourCount == 0);
+        UT_ASSERT(!scene3dGroundItemColourIn(seen, X0 + 3, Y0 + 3, rgba));
+        UT_ASSERT(!scene3dGroundItemColourIn(NULL, X0 + 3, Y0 + 3, rgba));
+
+        for (s = 0; s < 2; s++) {
+            const Scene3dAtlas *sheet = s == 0 ? NULL : &atlas;
+            Scene3dGroundStyle style = s == 0 ? SCENE3D_GROUND_STYLE_PAINTED
+                                              : SCENE3D_GROUND_STYLE_TILES;
+            /* With none given, a record builds the chunk byte for byte as a
+             * build with no record does. */
+            UT_ASSERT(scene3dGroundBuildChunkStyled(&plain, om, sheet, NULL,
+                                                    CX, CY, style));
+            UT_ASSERT(scene3dGroundBuildChunkIn(seen, &coloured, om, sheet,
+                                                NULL, CX, CY, style));
+            UT_ASSERT(plain.vertCount > 0);
+            UT_ASSERT(plain.vertCount == coloured.vertCount);
+            UT_ASSERT(plain.indexCount == coloured.indexCount);
+            UT_ASSERT(memcmp(plain.verts, coloured.verts,
+                             plain.vertCount * sizeof(Scene3dVertex)) == 0);
+            UT_ASSERT(memcmp(plain.indices, coloured.indices,
+                             plain.indexCount * sizeof(uint32_t)) == 0);
+
+            /* A colour on a square with no pillbox or base changes
+             * nothing that is built. */
+            UT_ASSERT(scene3dGroundSeenSetItemColours(seen, &grass, 1,
+                                                      dirty) > 0);
+            UT_ASSERT(scene3dGroundBuildChunkIn(seen, &coloured, om, sheet,
+                                                NULL, CX, CY, style));
+            UT_ASSERT(plain.vertCount == coloured.vertCount);
+            UT_ASSERT(memcmp(plain.verts, coloured.verts,
+                             plain.vertCount * sizeof(Scene3dVertex)) == 0);
+
+            /* On the pillbox and the base, the same shapes in another
+             * colour: every vertex where it was, and some of them in the
+             * colour given, which none were before. */
+            items[0] = blue;
+            items[1] = blue;
+            items[1].mx = X0 + 5;
+            UT_ASSERT(scene3dGroundSeenSetItemColours(seen, items, 2,
+                                                      dirty) > 0);
+            UT_ASSERT(scene3dGroundItemColourIn(seen, X0 + 5, Y0 + 3, rgba));
+            UT_ASSERT(memcmp(rgba, blue.rgba, 4) == 0);
+            UT_ASSERT(scene3dGroundBuildChunkIn(seen, &coloured, om, sheet,
+                                                NULL, CX, CY, style));
+            UT_ASSERT(plain.vertCount == coloured.vertCount);
+            UT_ASSERT(plain.indexCount == coloured.indexCount);
+            {
+                int moved = 0, wasBlue = 0, nowBlue = 0;
+                for (i = 0; i < plain.vertCount; i++) {
+                    const Scene3dVertex *a = &plain.verts[i];
+                    const Scene3dVertex *b = &coloured.verts[i];
+                    if (memcmp(a->pos, b->pos, sizeof(a->pos)) != 0) moved++;
+                    if (memcmp(a->rgba, blue.rgba, 3) == 0) wasBlue++;
+                    if (memcmp(b->rgba, blue.rgba, 3) == 0) nowBlue++;
+                }
+                UT_ASSERT(moved == 0);
+                UT_ASSERT(wasBlue == 0);
+                UT_ASSERT(nowBlue > 0);
+            }
+
+            /* Taken away again, the chunk is as it was. */
+            UT_ASSERT(scene3dGroundSeenSetItemColours(seen, NULL, 0,
+                                                      dirty) > 0);
+            UT_ASSERT(scene3dGroundBuildChunkIn(seen, &coloured, om, sheet,
+                                                NULL, CX, CY, style));
+            UT_ASSERT(plain.vertCount == coloured.vertCount);
+            UT_ASSERT(memcmp(plain.verts, coloured.verts,
+                             plain.vertCount * sizeof(Scene3dVertex)) == 0);
+        }
+
+        /* A colour given marks the chunk its square is in and no other,
+         * even on the chunk's edge; the same colours again mark nothing; a
+         * colour changed, or taken away, marks it again. */
+        memset(dirty, 0, sizeof(dirty));
+        items[0] = blue;
+        items[0].mx = X0 + 15;
+        UT_ASSERT(scene3dGroundSeenSetItemColours(seen, items, 1, dirty) > 0);
+        UT_ASSERT(countDirty(dirty) == 1);
+        UT_ASSERT(dirty[SCENE3D_CHUNK_INDEX(CX, CY)] == 1);
+        memset(dirty, 0, sizeof(dirty));
+        UT_ASSERT(scene3dGroundSeenSetItemColours(seen, items, 1, dirty) == 0);
+        UT_ASSERT(countDirty(dirty) == 0);
+        items[0].rgba[0] = 21;
+        UT_ASSERT(scene3dGroundSeenSetItemColours(seen, items, 1, dirty) > 0);
+        UT_ASSERT(countDirty(dirty) == 1);
+        /* The record keeps its colours through a reset. */
+        scene3dGroundSeenReset(seen);
+        UT_ASSERT(seen->itemColourCount == 1);
+        memset(dirty, 0, sizeof(dirty));
+        UT_ASSERT(scene3dGroundSeenSetItemColours(seen, NULL, 0, dirty) > 0);
+        UT_ASSERT(countDirty(dirty) == 1);
+        UT_ASSERT(seen->itemColourCount == 0);
+
+        scene3dMeshFree(&plain);
+        scene3dMeshFree(&coloured);
+    }
+
     free(seen);
     free(om);
     return 0;

@@ -183,6 +183,15 @@ void scene3dGroundMarkSquare(uint8_t dirty[SCENE3D_CHUNK_COUNT], int mx,
 void scene3dGroundMarkRect(uint8_t dirty[SCENE3D_CHUNK_COUNT], int x0,
                            int y0, int x1, int y1);
 
+/* A colour for the pillbox or base on square (mx, my), which its model is
+ * drawn in in place of the one its tile says: for a host that colours them
+ * by their owner's team. One for each pillbox and base there can be. */
+typedef struct Scene3dGroundItemColour {
+  uint8_t mx, my;
+  uint8_t rgba[4];
+} Scene3dGroundItemColour;
+#define SCENE3D_GROUND_ITEM_COLOURS (MAX_PILLS + MAX_BASES)
+
 /* A view's record of its ground: what its meshes were last built from, so
  * that changes can be found, and with that everything else that is read
  * about the ground it draws, so that two views in one process (a game and
@@ -204,6 +213,10 @@ typedef struct Scene3dGroundSeen {
                      scene3dGroundSeenSetDetail */
   uint8_t litByDrawer; /* 1 when the view's drawer colours remembered
                           ground itself: scene3dGroundSeenSetLitByDrawer */
+  /* The pillboxes and bases drawn in a colour the host gave in place of the
+     one their tiles say: scene3dGroundSeenSetItemColours. */
+  uint8_t itemColourCount;
+  Scene3dGroundItemColour itemColour[SCENE3D_GROUND_ITEM_COLOURS];
 } Scene3dGroundSeen;
 
 /* Says that the view keeping this record colours remembered ground as it
@@ -214,8 +227,9 @@ typedef struct Scene3dGroundSeen {
  * again for it. Off to begin with; a reset keeps it. */
 void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on);
 
-/* Forgets everything but the style and whether the drawer colours
- * remembered ground, the choice of small things as well, so
+/* Forgets everything but the style, whether the drawer colours remembered
+ * ground and the colours of pillboxes and bases, the choice of small things
+ * as well, so
  * the next sync marks every chunk that has ground. The style stays, so that
  * heights read between a reset and the view's next chunk are still read in
  * that view's own style. */
@@ -245,6 +259,23 @@ void scene3dGroundSeenSetStyle(Scene3dGroundSeen *seen,
  * om->generation has moved. */
 int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
                       uint8_t dirty[SCENE3D_CHUNK_COUNT]);
+
+/* Gives the record the colours its pillboxes and bases are to be built in,
+ * count of them (none, or a NULL list, for every one in its tile's colour),
+ * and marks the chunks of each square whose colour is not what it was, a
+ * colour given or taken away included. Past SCENE3D_GROUND_ITEM_COLOURS
+ * the rest are left out. Returns 0 when nothing changed. The colours are
+ * the host's to give again whenever they change: a reset keeps them. A
+ * colour on a square that holds no pillbox or base is never drawn. */
+int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
+                                    const Scene3dGroundItemColour *items,
+                                    int count,
+                                    uint8_t dirty[SCENE3D_CHUNK_COUNT]);
+
+/* The colour the record was given for the pillbox or base on (mx, my).
+ * False, with rgba untouched, for none, and for a NULL record. */
+bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
+                               uint8_t rgba[4]);
 
 /* How far a tile's wall stands above its square, in height units: a
  * building, a half building, and 0 for everything else. */

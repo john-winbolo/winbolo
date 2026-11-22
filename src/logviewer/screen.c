@@ -1316,6 +1316,8 @@ void lv_screenUpdate(updateType value) {
   lv_screenLgmDestroy(&sl);
 }
 
+static void lvSceneItems(LvSceneFeed *out);
+
 /* The 3D view's feed (lv_scene_feed.h): the lists lv_screenUpdate builds for
  * the part of the map the 2D view shows, built for the whole map, and every
  * square's tile. */
@@ -1357,6 +1359,7 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
   }
 
   out->teamColours = g_lv->useTeamColours && lv_playersHasPerspective() == FALSE;
+  lvSceneItems(out);
 
   lv_screenLgmCreate(&sl);
   sb = lv_screenBulletsCreate();
@@ -7919,6 +7922,14 @@ bool lv_screenSaveMap(char *fileName, bool saveOwnerships) {
 }
 
 
+/* The team a pillbox's or base's owner is on, NEUTRAL_TEAM for nobody. */
+static BYTE lvItemTeam(BYTE owner) {
+  if (owner == NEUTRAL) {
+    return NEUTRAL_TEAM;
+  }
+  return lv_playersGetTeamForOwner(owner);
+}
+
 BYTE lv_screenGetPillTeam(BYTE x, BYTE y, BYTE *pillHealth) {
   pillbox p;
   BYTE itemNum = lv_pillsItemNumAt(&g_lv->pb,(BYTE) (x+g_lv->xOffset), (BYTE) (y+g_lv->yOffset));
@@ -7927,11 +7938,7 @@ BYTE lv_screenGetPillTeam(BYTE x, BYTE y, BYTE *pillHealth) {
   p.armour = 15;
   lv_pillsGetPill(&g_lv->pb, &p, (BYTE) (itemNum+1));
  *pillHealth = p.armour;
-  if (p.owner == NEUTRAL) {
-    return NEUTRAL_TEAM;
-  }
-
-  return lv_playersGetTeamForOwner(p.owner);
+  return lvItemTeam(p.owner);
 }
 
 BYTE lv_screenGetBaseTeam(BYTE x, BYTE y) {
@@ -7940,9 +7947,44 @@ BYTE lv_screenGetBaseTeam(BYTE x, BYTE y) {
 
   b.owner = NEUTRAL;
   lv_basesGetBase(&g_lv->bs, &b, (BYTE) (itemNum+1));
-  if (b.owner == NEUTRAL) {
-    return NEUTRAL_TEAM;
-  }
+  return lvItemTeam(b.owner);
+}
 
-  return lv_playersGetTeamForOwner(b.owner);
+/* The 3D view's pillboxes and bases (LvSceneFeed.items) in the colours the
+   2D map draws them in with team colours on: each pillbox on the map in its
+   team's entry, or the Neutral entry when nobody holds it, and each base in
+   its team's, or marked as nobody's, which the 2D map draws with the game's
+   neutral base tile even when the base is empty. */
+static void lvSceneItems(LvSceneFeed *out) {
+  BYTE i, total;
+
+  out->itemCount = 0;
+  if (!out->teamColours) {
+    return;
+  }
+  total = lv_pillsGetNumPills(&g_lv->pb);
+  for (i = 1; i <= total && out->itemCount < LV_SCENE_MAX_ITEMS; i++) {
+    pillbox p;
+    LvSceneItem *item;
+    if (!lv_pillsIsActive(&g_lv->pb, i)) continue;
+    lv_pillsGetPill(&g_lv->pb, &p, i);
+    if (p.inTank) continue;
+    item = &out->items[out->itemCount++];
+    item->mx = p.x;
+    item->my = p.y;
+    item->colour = lv_screenTeamColour(lvItemTeam(p.owner));
+    item->neutralBase = 0;
+  }
+  total = lv_basesGetNumBases(&g_lv->bs);
+  for (i = 1; i <= total && out->itemCount < LV_SCENE_MAX_ITEMS; i++) {
+    base b;
+    LvSceneItem *item;
+    if (!lv_basesIsActive(&g_lv->bs, i)) continue;
+    lv_basesGetBase(&g_lv->bs, &b, i);
+    item = &out->items[out->itemCount++];
+    item->mx = b.x;
+    item->my = b.y;
+    item->colour = lv_screenTeamColour(lvItemTeam(b.owner));
+    item->neutralBase = b.owner == NEUTRAL ? 1 : 0;
+  }
 }

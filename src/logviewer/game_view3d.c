@@ -42,6 +42,7 @@
 
 #include "global.h"
 #include "overview_types.h"
+#include "tilenum.h"
 #include "screenbullet.h"
 #include "screenlgm.h"
 #include "screentank.h"
@@ -51,6 +52,7 @@
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
+#include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
 
@@ -369,11 +371,24 @@ static void feedToMap(void) {
   s_map->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
 }
 
+/* A palette entry (lv_screenTeamColour) as the colour the 2D map draws it
+ * in. */
+static void paletteRgba(uint8_t entry, uint8_t rgba[4]) {
+  SDL_FColor c = mapColourTeam(entry);
+  rgba[0] = (uint8_t)(c.r * 255.0f + 0.5f);
+  rgba[1] = (uint8_t)(c.g * 255.0f + 0.5f);
+  rgba[2] = (uint8_t)(c.b * 255.0f + 0.5f);
+  rgba[3] = 255;
+}
+
 /* The feed's lists into the game's own list types, which the view reads as
  * plain data. */
 static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
   uint8_t colours[MAX_TANKS][4];
   bool haveColours = s_feed->teamColours;
+  uint8_t itemSquares[LV_SCENE_MAX_ITEMS][2];
+  uint8_t itemColours[LV_SCENE_MAX_ITEMS][4];
+  int itemCount = 0;
 
   memset(&s_tanks, 0, sizeof s_tanks);
   memset(colours, 160, sizeof colours);
@@ -391,14 +406,29 @@ static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
     p->playerNum = t->slot;
     SDL_strlcpy(p->playerName, t->name, sizeof p->playerName);
     if (t->slot < MAX_TANKS) {
-      SDL_FColor c = mapColourTeam(t->colour);
-      colours[t->slot][0] = (uint8_t)(c.r * 255.0f + 0.5f);
-      colours[t->slot][1] = (uint8_t)(c.g * 255.0f + 0.5f);
-      colours[t->slot][2] = (uint8_t)(c.b * 255.0f + 0.5f);
-      colours[t->slot][3] = 255;
+      paletteRgba(t->colour, colours[t->slot]);
     }
   }
   scene3dViewSetPlayerColours(s_view, haveColours ? colours : NULL, MAX_TANKS);
+
+  /* The pillboxes and bases in their teams' colours, as the 2D map draws
+     them, and a base nobody holds in the view's own colour for one, which
+     its tile does not give when it is empty; none when the feed has no team
+     colours, and the view then colours them by their tiles. */
+  for (int i = 0; haveColours && i < s_feed->itemCount &&
+                  i < LV_SCENE_MAX_ITEMS;
+       i++) {
+    const LvSceneItem *item = &s_feed->items[i];
+    itemSquares[itemCount][0] = item->mx;
+    itemSquares[itemCount][1] = item->my;
+    if (item->neutralBase) {
+      scene3dGroundBaseColour(BASE_NEUTRAL, itemColours[itemCount]);
+    } else {
+      paletteRgba(item->colour, itemColours[itemCount]);
+    }
+    itemCount++;
+  }
+  scene3dViewSetItemColours(s_view, itemSquares, itemColours, itemCount);
 
   *lgms = NULL;
   for (int i = s_feed->lgmCount - 1; i >= 0; i--) {

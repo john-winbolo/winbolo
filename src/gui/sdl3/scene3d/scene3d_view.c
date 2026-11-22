@@ -50,6 +50,9 @@
 #define VIEW_MAX_PLACEMENTS  512
 #define VIEW_MAX_MODELS      256
 #define VIEW_MAX_LABELS      96
+/* How many colours of base beam are kept built at once: the three a base's
+ * tile gives and a team colour for each entry of a host's palette. */
+#define VIEW_BEAM_COLOURS    20
 /* Chunks whose centre is further than this from the point the camera looks
  * at are not drawn. The haze is complete well inside it. */
 #define VIEW_DRAW_RADIUS     46.0f
@@ -262,12 +265,15 @@ struct Scene3dView {
   uint32_t quality;
   Scene3dGpuMesh *selfMesh;
   /* Whether a beam of light is drawn over each base near the focus, and the
-   * beams built so far: one for each owner's colour (nobody's, a friend's,
-   * an enemy's) at each strength step. */
+   * beams built so far: one for each colour a base has been drawn in
+   * (nobody's, a friend's, an enemy's, or a team's the host gave) at each
+   * strength step, beamRgba[i] the colour of beamMesh[i]. */
   bool            baseBeams;
   /* Whether the edges of the map's squares are drawn on the ground. */
   bool            grid;
-  Scene3dGpuMesh *beamMesh[3][SCENE3D_BEAM_STEPS];
+  Scene3dGpuMesh *beamMesh[VIEW_BEAM_COLOURS][SCENE3D_BEAM_STEPS];
+  uint8_t         beamRgba[VIEW_BEAM_COLOURS][4];
+  int             beamColours;
 
   int hoverX, hoverY;
   /* Where the gunsight's marker was drawn in the last picture: its middle
@@ -464,6 +470,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   return v;
 }
 
+static void viewDropBeams(Scene3dView *v);
+
 void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
     return;
@@ -483,13 +491,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
-    for (int owner = 0; owner < 3; owner++) {
-      for (int step = 0; step < SCENE3D_BEAM_STEPS; step++) {
-        if (v->beamMesh[owner][step] != NULL) {
-          scene3dGpuMeshDestroy(v->gpu, v->beamMesh[owner][step]);
-        }
-      }
-    }
+    viewDropBeams(v);
     if (v->atlasTex != NULL) scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
     scene3dGpuSetEntities(v->gpu, NULL);
     scene3dGpuDestroy(v->gpu);
@@ -1535,6 +1537,36 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   }
 }
 
+/* The beams built so far, all of them. */
+static void viewDropBeams(Scene3dView *v) {
+  for (int c = 0; c < v->beamColours; c++) {
+    for (int step = 0; step < SCENE3D_BEAM_STEPS; step++) {
+      if (v->beamMesh[c][step] != NULL) {
+        scene3dGpuMeshDestroy(v->gpu, v->beamMesh[c][step]);
+        v->beamMesh[c][step] = NULL;
+      }
+    }
+  }
+  v->beamColours = 0;
+}
+
+/* Which row of beamMesh holds the beams of this colour. A colour not met
+ * before takes the next free row; -1 with none free, and that base has no
+ * beam. A beam already drawn in the picture may not be dropped, so no row is
+ * given up for another. */
+static int viewBeamColour(Scene3dView *v, const uint8_t rgba[4]) {
+  for (int c = 0; c < v->beamColours; c++) {
+    if (memcmp(v->beamRgba[c], rgba, 4) == 0) {
+      return c;
+    }
+  }
+  if (v->beamColours == VIEW_BEAM_COLOURS) {
+    return -1;
+  }
+  memcpy(v->beamRgba[v->beamColours], rgba, 4);
+  return v->beamColours++;
+}
+
 /* A beam of light over each base within SCENE3D_BEAM_RANGE of the focus, in
  * the colour the base's own model is drawn in, rising from the middle of its
  * pad. The base squares are read from the map memory as the ground's
@@ -1573,8 +1605,12 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
       if (step == 0) {
         continue;
       }
-      int owner = tile == BASE_GOOD ? 1 : tile == BASE_EVIL ? 2 : 0;
-      Scene3dGpuMesh **mesh = &v->beamMesh[owner][step - 1];
+      scene3dGroundItemColourIn(v->seen, x, y, rgba);
+      int colour = viewBeamColour(v, rgba);
+      if (colour < 0) {
+        continue;
+      }
+      Scene3dGpuMesh **mesh = &v->beamMesh[colour][step - 1];
       if (*mesh == NULL) {
         scene3dMeshClear(&v->scratch);
         if (!scene3dModelBeam(&v->scratch, rgba,
@@ -2331,6 +2367,24 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
     static const uint8_t grey[4] = {160, 160, 160, 255};
     memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
   }
+}
+
+void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
+                               const uint8_t (*rgba)[4], int count) {
+  Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
+  int n = 0;
+  if (v == NULL) {
+    return;
+  }
+  for (int i = 0; squares != NULL && rgba != NULL && i < count &&
+                  n < SCENE3D_GROUND_ITEM_COLOURS;
+       i++) {
+    items[n].mx = squares[i][0];
+    items[n].my = squares[i][1];
+    memcpy(items[n].rgba, rgba[i], 4);
+    n++;
+  }
+  scene3dGroundSeenSetItemColours(v->seen, items, n, v->dirty);
 }
 
 void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {

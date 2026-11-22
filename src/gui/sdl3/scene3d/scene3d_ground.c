@@ -216,6 +216,31 @@ static bool builtDimmed(uint8_t flags) {
   return gBuildDims && scene3dGroundIsRemembered(flags);
 }
 
+/* The record whose pillbox and base colours the chunk being built takes,
+ * or NULL for a chunk built with no record. */
+static const Scene3dGroundSeen *gBuildItems = NULL;
+
+bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
+                               uint8_t rgba[4]) {
+  int i;
+  if (seen == NULL) return false;
+  for (i = 0; i < seen->itemColourCount; i++) {
+    const Scene3dGroundItemColour *c = &seen->itemColour[i];
+    if (c->mx == mx && c->my == my) {
+      memcpy(rgba, c->rgba, 4);
+      return true;
+    }
+  }
+  return false;
+}
+
+/* The colour the pillbox or base on (mx, my) is built in: the one the
+ * chunk's record was given for it, or `own`, its tile's. */
+static const uint8_t *itemColour(int mx, int my, const uint8_t *own,
+                                 uint8_t keep[4]) {
+  return scene3dGroundItemColourIn(gBuildItems, mx, my, keep) ? keep : own;
+}
+
 static bool inMap(int mx, int my) {
   return mx >= 0 && mx < MAP_ARRAY_SIZE && my >= 0 && my < MAP_ARRAY_SIZE;
 }
@@ -4072,14 +4097,18 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
       bool friendly = false;
+      uint8_t keep[4];
       scene3dGroundPillOfTile(tile, &armour, &friendly);
       ok = ok && addModel(out, scratch, mx, my, corner, centreY,
                           SCENE3D_MODEL_PILL, SCENE3D_PILL_DAMAGE_MAX - armour,
-                          friendly ? kFriendly : kHostile, 0.0f, tint);
+                          itemColour(mx, my, friendly ? kFriendly : kHostile,
+                                     keep),
+                          0.0f, tint);
       break;
     }
     case SCENE3D_GROUND_BASE: {
-      const uint8_t *owner = baseOwnerColour(tile);
+      uint8_t keep[4];
+      const uint8_t *owner = itemColour(mx, my, baseOwnerColour(tile), keep);
       ok = ok && addModel(out, scratch, mx, my, corner, centreY,
                           SCENE3D_MODEL_BASE, 0, owner, 0.0f, tint);
       break;
@@ -4204,16 +4233,19 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
       bool friendly = false;
+      uint8_t keep[4];
       scene3dGroundPillOfTile(tile, &armour, &friendly);
       ok = SOFT_SURFACE() &&
            addModel(out, scratch, mx, my, mine.corner,
                     withinSquare(mine.corner, 0.5f, 0.5f), SCENE3D_MODEL_PILL,
                     SCENE3D_PILL_DAMAGE_MAX - armour,
-                    friendly ? kFriendly : kHostile, 0.0f, tint);
+                    itemColour(mx, my, friendly ? kFriendly : kHostile, keep),
+                    0.0f, tint);
       break;
     }
     case SCENE3D_GROUND_BASE: {
-      const uint8_t *owner = baseOwnerColour(tile);
+      uint8_t keep[4];
+      const uint8_t *owner = itemColour(mx, my, baseOwnerColour(tile), keep);
       if (uv != NULL) {
         ok = addSurface(out, mx, my, mine.corner, uv, tint,
                         SCENE3D_MATERIAL_PLAIN);
@@ -4375,7 +4407,8 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
 static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
                        const Scene3dAtlas *atlas, const uint8_t *heights,
                        int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail, bool dims);
+                       bool detail, bool dims,
+                       const Scene3dGroundSeen *items);
 
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
@@ -4407,7 +4440,7 @@ bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
   return buildChunk(out, om, atlas, heights, chunkX, chunkY, style,
                     seen != NULL && seen->detail != 0 ? seen->detail == 2
                                                       : gDetail,
-                    seen == NULL || !seen->litByDrawer);
+                    seen == NULL || !seen->litByDrawer, seen);
 }
 
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
@@ -4415,13 +4448,14 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
   return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail,
-                    true);
+                    true, NULL);
 }
 
 static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
                        const Scene3dAtlas *atlas, const uint8_t *heights,
                        int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail, bool dims) {
+                       bool detail, bool dims,
+                       const Scene3dGroundSeen *items) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
@@ -4439,6 +4473,7 @@ static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
   memset(&scratch, 0, sizeof(scratch));
   scratch.detail = detail;
   gBuildDims = dims;
+  gBuildItems = items;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
@@ -4507,6 +4542,7 @@ static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
   free(kept);
   free(keptPlain);
   gBuildDims = true;
+  gBuildItems = NULL;
   return ok;
 }
 
@@ -4601,6 +4637,11 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   /* Kept, as the style is: it is the view's for as long as the view lasts.
      Anything but a yes is a no. */
   if (seen->litByDrawer != 1) seen->litByDrawer = 0;
+  /* The colours of pillboxes and bases stay too: they are the host's, given
+     again only when they change. */
+  if (seen->itemColourCount > SCENE3D_GROUND_ITEM_COLOURS) {
+    seen->itemColourCount = 0;
+  }
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {
@@ -4642,6 +4683,55 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
     memcpy(&gLast, seen, sizeof(gLast));
     gLastOf = seen;
     gHaveLast = true;
+  }
+  return changed;
+}
+
+/* Whether list holds an entry for (mx, my) with this colour. */
+static bool hasItemColour(const Scene3dGroundItemColour *list, int count,
+                          const Scene3dGroundItemColour *c) {
+  int i;
+  for (i = 0; i < count; i++) {
+    if (list[i].mx == c->mx && list[i].my == c->my &&
+        memcmp(list[i].rgba, c->rgba, 4) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
+                                    const Scene3dGroundItemColour *items,
+                                    int count,
+                                    uint8_t dirty[SCENE3D_CHUNK_COUNT]) {
+  const Scene3dGroundItemColour *was = seen->itemColour;
+  int wasCount = seen->itemColourCount;
+  int changed = 0;
+  int i;
+
+  if (items == NULL || count < 0) count = 0;
+  if (count > SCENE3D_GROUND_ITEM_COLOURS) count = SCENE3D_GROUND_ITEM_COLOURS;
+  /* A square whose colour went, or came, or is another: only the chunk it is
+     in holds its model. */
+  for (i = 0; i < wasCount; i++) {
+    if (!hasItemColour(items, count, &was[i])) {
+      dirty[SCENE3D_CHUNK_INDEX(was[i].mx / SCENE3D_CHUNK_SQUARES,
+                                was[i].my / SCENE3D_CHUNK_SQUARES)] = 1;
+      changed++;
+    }
+  }
+  for (i = 0; i < count; i++) {
+    if (!hasItemColour(was, wasCount, &items[i])) {
+      dirty[SCENE3D_CHUNK_INDEX(items[i].mx / SCENE3D_CHUNK_SQUARES,
+                                items[i].my / SCENE3D_CHUNK_SQUARES)] = 1;
+      changed++;
+    }
+  }
+  if (changed > 0) {
+    if (count > 0) {
+      memcpy(seen->itemColour, items, sizeof(*items) * (size_t)count);
+    }
+    seen->itemColourCount = (uint8_t)count;
   }
   return changed;
 }

@@ -160,6 +160,18 @@ float scene3dViewZoom(const Scene3dView *v);
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
                                  int count);
 
+/* The colours of the pillboxes and bases, for a host that draws them in
+ * their owner's team colour: the one on square (squares[i][0],
+ * squares[i][1]) in rgba[i], for count of them. Its model on the ground and
+ * its base's beam are drawn in it in place of the colour its tile says
+ * (green for the player's side, red for an enemy's, yellow for a base
+ * nobody holds), and a chunk whose colours change is built again. NULL
+ * lists or a count of 0, which is how the view starts, colour every one by
+ * its tile. The host gives them again whenever they change; a square left
+ * out goes back to its tile's colour. */
+void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
+                               const uint8_t (*rgba)[4], int count);
+
 /* The ground's style: painted, which is how it starts, or with each square
  * wearing its classic tile from the tile sheet. Every chunk is rebuilt on a
  * change. */
