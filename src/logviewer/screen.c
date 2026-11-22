@@ -1390,6 +1390,16 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
     bool onBoat = FALSE;
     name[0] = '\0';
     lv_screenTanksGetItem(&st, (BYTE) i, &t->mx, &t->my, &t->px, &t->py, &t->frame, &team, &dir, &onBoat, name);
+    if (t->mx == 0 || t->my == 0 || t->mx == LV_SCENE_MAP - 1 ||
+        t->my == LV_SCENE_MAP - 1) {
+      /* A tank that is dead and waiting to come back is recorded on the
+         map's edge, at 255,255. The 2D map never has that square in its
+         window; here the whole map is listed, and the view would follow
+         the tank into the corner. It is left out, and the view stays
+         where the tank died. */
+      out->tankCount--;
+      continue;
+    }
     lv_screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
     t->slot = lv_screenTanksGetSlot(&st, (BYTE) i);
     t->colour = lv_screenTeamColour(team);
