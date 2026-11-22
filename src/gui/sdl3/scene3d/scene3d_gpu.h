@@ -225,8 +225,8 @@ typedef struct Scene3dGpuDraw {
 
 /* Builds the shaders, pipelines and samplers on a device the caller owns and
  * keeps alive until scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is
- * lowered to what the device supports. NULL when the device takes neither
- * shader format this module carries (SPIR-V and DXIL). */
+ * lowered to what the device supports. NULL when the device takes none of
+ * the shader formats this module carries (SPIR-V, DXIL and MSL). */
 Scene3dGpu *scene3dGpuCreate(struct SDL_GPUDevice *device, int msaaSamples);
 void scene3dGpuDestroy(Scene3dGpu *gpu);
 

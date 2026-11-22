@@ -9,19 +9,42 @@
 # dependency. Re-run it after editing either .hlsl file and commit the source
 # and the .inc together.
 #
-# Two outputs per shader:
+# Three outputs per shader:
 #   SPIR-V  for SDL's Vulkan driver (Linux, Steam Deck, Android, Windows)
 #   DXIL    for SDL's Direct3D 12 driver (Windows)
-# There is no Metal output yet; that needs spirv-cross or SDL_shadercross.
+#   MSL     Metal Shading Language source for SDL's Metal driver (macOS and
+#           iOS), which Metal compiles when the shader is made. One source
+#           serves both: the script makes the iOS form as well and stops if
+#           the two ever differ.
 #
-# Two compilers are used, because that is what a WinBolo development machine
-# already has without installing anything:
-#   glslc    HLSL to SPIR-V. Ships in the Android NDK under
-#            shader-tools/<host>/ and in the Vulkan SDK.
-#   dxc      HLSL to DXIL. Ships in the Windows SDK as dxc.exe (run from WSL
-#            through interop) and in the Vulkan SDK.
-# Each is found from the GLSLC / DXC environment variable first, then PATH,
-# then the usual install places.
+# Three tools are used:
+#   glslc        HLSL to SPIR-V. Ships in the Android NDK under
+#                shader-tools/<host>/ and in the Vulkan SDK.
+#   dxc          HLSL to DXIL. Ships in the Windows SDK as dxc.exe (run from
+#                WSL through interop) and in the Vulkan SDK.
+#   spirv-cross  SPIR-V (the bytes above) to MSL. Ships in the Vulkan SDK, or
+#                build it from source into a build directory, which is one of
+#                the places looked in:
+#                  git clone --depth 1 --branch vulkan-sdk-1.4.321.0 \
+#                      https://github.com/KhronosGroup/SPIRV-Cross.git \
+#                      build/shadertools/SPIRV-Cross
+#                  cmake -S build/shadertools/SPIRV-Cross \
+#                      -B build/shadertools/SPIRV-Cross-build -G Ninja \
+#                      -DCMAKE_BUILD_TYPE=Release \
+#                      -DSPIRV_CROSS_ENABLE_TESTS=OFF
+#                  ninja -C build/shadertools/SPIRV-Cross-build spirv-cross
+#                The committed MSL was made with that tag; another version
+#                may word the MSL differently, which --check reports.
+# Each is found from the GLSLC / DXC / SPIRV_CROSS environment variable first,
+# then PATH, then the usual install places.
+#
+# SDL's Metal driver binds a stage's sampled textures at [[texture(n)]], their
+# samplers at [[sampler(n)]] and its uniform buffers at [[buffer(n)]], each
+# counted from 0, and vertex buffers from [[buffer(14)]] through
+# [[stage_in]]. The SPIR-V already numbers its textures, samplers and uniform
+# buffers that way within their sets, so spirv-cross is told to keep those
+# numbers (--msl-decoration-binding). It renames the entry point "main" to
+# "main0", which is what scene3d_gpu.c asks Metal for.
 #
 # Usage:
 #   python3 tools/build_scene3d_shaders.py
@@ -40,6 +63,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHADER_DIR = REPO_ROOT / "src/gui/sdl3/scene3d/shaders"
 OUTPUT = REPO_ROOT / "src/gui/sdl3/scene3d/scene3d_shaders.inc"
+
+# Options for spirv-cross. MSL 2.1 is what every device SDL's Metal driver
+# accepts can compile (macOS 10.14 and iOS 12 onwards).
+MSL_OPTIONS = ["--msl", "--msl-version", "20100", "--msl-decoration-binding"]
 
 # (source file, glslc stage, dxc profile, array name stem)
 SHADERS = [
@@ -113,9 +140,15 @@ def main():
     dxc = find_tool("DXC", ["dxc", "dxc.exe"], [
         "/mnt/c/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe",
     ])
-    if not glslc or not dxc:
-        print("error: need both glslc and dxc; set GLSLC and DXC. Found "
-              f"glslc={glslc} dxc={dxc}", file=sys.stderr)
+    spirv_cross = find_tool("SPIRV_CROSS", ["spirv-cross"], [
+        str(REPO_ROOT / "build*/shadertools/SPIRV-Cross-build/spirv-cross"),
+        "~/VulkanSDK/*/x86_64/bin/spirv-cross",
+        "~/VulkanSDK/*/macOS/bin/spirv-cross",
+    ])
+    if not glslc or not dxc or not spirv_cross:
+        print("error: need glslc, dxc and spirv-cross; set GLSLC, DXC and "
+              f"SPIRV_CROSS. Found glslc={glslc} dxc={dxc} "
+              f"spirv-cross={spirv_cross}", file=sys.stderr)
         return 1
 
     lines = [
@@ -126,7 +159,9 @@ def main():
         " *",
         " * SPIR-V is for SDL's Vulkan driver and DXIL for its Direct3D 12",
         " * driver. Both are compiled from the same HLSL with entry point",
-        " * \"main\".",
+        " * \"main\". MSL, for SDL's Metal driver on macOS and iOS, is",
+        " * Metal Shading Language source made from the SPIR-V by",
+        " * spirv-cross, with entry point \"main0\".",
         " */",
         "",
     ]
@@ -140,8 +175,20 @@ def main():
                  "-fentry-point=main", "-O", str(src), "-o", str(spv)])
             run([dxc, "-nologo", "-T", profile, "-E", "main",
                  "-Fo", tool_path(dxc, dxil), tool_path(dxc, src)])
+            msl = Path(tmp) / (source + ".metal")
+            msl_ios = Path(tmp) / (source + ".ios.metal")
+            run([spirv_cross] + MSL_OPTIONS +
+                [str(spv), "--output", str(msl)])
+            run([spirv_cross] + MSL_OPTIONS +
+                ["--msl-ios", str(spv), "--output", str(msl_ios)])
+            if msl.read_bytes() != msl_ios.read_bytes():
+                print(f"error: {source}: spirv-cross wrote different MSL "
+                      "for iOS and macOS; scene3d_gpu.c carries one",
+                      file=sys.stderr)
+                return 1
             lines += render_array(stem + "Spirv", spv.read_bytes())
             lines += render_array(stem + "Dxil", dxil.read_bytes())
+            lines += render_array(stem + "Msl", msl.read_bytes())
 
     content = "\n".join(lines)
     existing = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else None

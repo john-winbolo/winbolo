@@ -2023,9 +2023,10 @@ static void scene3dMakeView(void);
 bool sdl3DrawScene3dAvailable(void) {
 #if defined(WINBOLO_SCENE3D)
   if (gGpuDevice == NULL || gRenderer == NULL) return false;
-  /* A device is not enough: the view has shaders for some kinds of device
-     only (not Metal). Making the view is the test, made once; the view is
-     kept for the first 3D frame. */
+  /* A device is not enough: the view has shaders for Vulkan, Direct3D 12
+     and Metal devices only, and a device may lack something else it needs.
+     Making the view is the test, made once; the view is kept for the first
+     3D frame. */
   if (!gScene3dTried) scene3dMakeView();
   return gScene3dWorks;
 #else

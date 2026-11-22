@@ -423,15 +423,17 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
   return ok;
 }
 
-/* One compiled shader in both the forms this module carries. */
+/* One shader in the three forms this module carries: SPIR-V for Vulkan,
+ * DXIL for Direct3D 12 and MSL source for Metal. */
 typedef struct Scene3dShaderCode {
-  const unsigned char *spirv, *dxil;
-  size_t               spirvSize, dxilSize;
+  const unsigned char *spirv, *dxil, *msl;
+  size_t               spirvSize, dxilSize, mslSize;
   Uint32               samplers, uniformBuffers;
 } Scene3dShaderCode;
 
 #define SCENE3D_SHADER_CODE(stem, samplers, uniforms)                    \
-  { stem##Spirv, stem##Dxil, sizeof stem##Spirv, sizeof stem##Dxil,      \
+  { stem##Spirv, stem##Dxil, stem##Msl,                                  \
+    sizeof stem##Spirv, sizeof stem##Dxil, sizeof stem##Msl,             \
     samplers, uniforms }
 
 static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
@@ -440,12 +442,21 @@ static SDL_GPUShader *scene3dCreateShader(SDL_GPUDevice *device,
                                           const Scene3dShaderCode *code) {
   SDL_GPUShaderCreateInfo info;
   SDL_zero(info);
-  bool spirv = (format == SDL_GPU_SHADERFORMAT_SPIRV);
-  info.code = spirv ? code->spirv : code->dxil;
-  info.code_size = spirv ? code->spirvSize : code->dxilSize;
+  info.entrypoint = "main";
+  if (format == SDL_GPU_SHADERFORMAT_SPIRV) {
+    info.code = code->spirv;
+    info.code_size = code->spirvSize;
+  } else if (format == SDL_GPU_SHADERFORMAT_DXIL) {
+    info.code = code->dxil;
+    info.code_size = code->dxilSize;
+  } else {
+    /* spirv-cross names the entry point main0: main is taken in MSL. */
+    info.code = code->msl;
+    info.code_size = code->mslSize;
+    info.entrypoint = "main0";
+  }
   info.num_samplers = code->samplers;
   info.num_uniform_buffers = code->uniformBuffers;
-  info.entrypoint = "main";
   info.format = format;
   info.stage = stage;
   SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
@@ -599,9 +610,12 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     format = SDL_GPU_SHADERFORMAT_SPIRV;
   } else if (formats & SDL_GPU_SHADERFORMAT_DXIL) {
     format = SDL_GPU_SHADERFORMAT_DXIL;
+  } else if (formats & SDL_GPU_SHADERFORMAT_MSL) {
+    format = SDL_GPU_SHADERFORMAT_MSL;
   } else {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER,
-                 "scene3d: GPU driver %s takes neither SPIR-V nor DXIL shaders",
+                 "scene3d: GPU driver %s takes none of SPIR-V, DXIL or MSL "
+                 "shaders",
                  SDL_GetGPUDeviceDriver(device));
     return NULL;
   }

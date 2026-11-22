@@ -2227,11 +2227,16 @@ int main(int argc, char **argv) {
 
   /* This program opens no window, so ask for SDL's off-screen video driver
    * unless the caller chose one. The Vulkan GPU driver still needs a video driver
-   * to load the Vulkan library through. */
+   * to load the Vulkan library through. Not on Apple systems: SDL's Metal
+   * GPU driver takes only a device whose video driver can make Metal views,
+   * which the off-screen one cannot, and Cocoa or UIKit opens no window
+   * until asked. */
+#if !defined(__APPLE__)
   if (SDL_getenv("SDL_VIDEODRIVER") == NULL &&
       SDL_getenv("SDL_VIDEO_DRIVER") == NULL) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
   }
+#endif
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -2242,7 +2247,9 @@ int main(int argc, char **argv) {
 
   int exitCode = 1;
   SDL_GPUDevice *device = SDL_CreateGPUDevice(
-      SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, false, NULL);
+      SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL |
+          SDL_GPU_SHADERFORMAT_MSL,
+      false, NULL);
   if (device == NULL) {
     fprintf(stderr, "Scene3dShot: no GPU device: %s\n", SDL_GetError());
     SDL_Quit();
