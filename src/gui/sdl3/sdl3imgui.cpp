@@ -1131,6 +1131,36 @@ static SDL_Texture *overviewEnsureCrosshair(SDL_Renderer *r) {
     return s_overviewCrosshair;
 }
 
+/* A pop-out's renderer is the same kind as the game window's. When the game
+ * window has SDL's GPU 2D renderer, the pop-out gets one too, on the same GPU
+ * device: one device can present to several windows, and the process then
+ * has a single graphics API and device rather than a second one beside it.
+ * When the game window has the default renderer (WINBOLO_GPU_RENDERER=0, or
+ * no GPU device could be made), so does the pop-out, and so does a pop-out
+ * whose GPU renderer could not be made, which is logged the first time.
+ *
+ * Textures still belong to the one renderer that made them, so each pop-out
+ * keeps loading its own copies. The device belongs to the game window's
+ * renderer, which destroys it, so every pop-out renderer must be destroyed
+ * first: sdl3DrawCleanup calls sdl3ImguiDestroyPopOuts before it destroys
+ * that renderer, and a pop-out is otherwise only hidden. */
+static SDL_Renderer *popOutCreateRenderer(SDL_Window *window) {
+    SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+    if (device != nullptr) {
+        SDL_Renderer *renderer = SDL_CreateGPURenderer(device, window);
+        if (renderer != nullptr) return renderer;
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            WB_LOG_WARN(WB_LOG_CAT_GUI,
+                        "[PopOut] no GPU renderer on the game window's device "
+                        "(%s); this pop-out uses the default renderer",
+                        SDL_GetError());
+        }
+    }
+    return SDL_CreateRenderer(window, NULL);
+}
+
 static bool popOutCreate(PopOutWindow *pw, const char *title, int w, int h, Uint32 flags) {
     /* Re-show an existing pop-out rather than recreating it. We deliberately
      * keep the SDL_Window + Metal SDL_Renderer alive across closes and across
@@ -1169,12 +1199,14 @@ static bool popOutCreate(PopOutWindow *pw, const char *title, int w, int h, Uint
     }
 #endif
 
-    pw->renderer = SDL_CreateRenderer(pw->window, NULL);
+    pw->renderer = popOutCreateRenderer(pw->window);
     if (!pw->renderer) {
         SDL_DestroyWindow(pw->window);
         pw->window = NULL;
         return false;
     }
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "[PopOut] \"%s\" on the %s renderer", title,
+                SDL_GetRendererName(pw->renderer));
 
     pw->imguiCtx = ImGui::CreateContext();
     ImGui::SetCurrentContext(pw->imguiCtx);
@@ -1395,6 +1427,26 @@ static void popOutEndContent(PopOutWindow *pw) {
     ImGui::End();
 }
 
+/* The pop-out whose next frame WINBOLO_DEBUG_POPOUTS wants a picture of
+   (debugPopOutsStep), and the file it goes to. */
+static PopOutWindow *s_debugPopOutShot = nullptr;
+static char s_debugPopOutShotPath[FILENAME_MAX];
+
+/* Writes the pop-out's frame, drawn but not yet presented, to the file
+   debugPopOutsStep named. */
+static void popOutDebugShot(PopOutWindow *pw) {
+    SDL_Surface *shot = SDL_RenderReadPixels(pw->renderer, NULL);
+    if (shot != nullptr && SDL_SaveBMP(shot, s_debugPopOutShotPath)) {
+        fprintf(stderr, "debug popouts: wrote %s (%s renderer)\n",
+                s_debugPopOutShotPath, SDL_GetRendererName(pw->renderer));
+    } else {
+        fprintf(stderr, "debug popouts: %s not written: %s\n",
+                s_debugPopOutShotPath, SDL_GetError());
+    }
+    SDL_DestroySurface(shot);
+    s_debugPopOutShot = nullptr;
+}
+
 static void popOutEndFrame(PopOutWindow *pw) {
     dialogDrawNavOutline();
     ImGui::EndFrame();
@@ -1403,6 +1455,7 @@ static void popOutEndFrame(PopOutWindow *pw) {
     SDL_SetRenderDrawColor(pw->renderer, 30, 30, 30, 255);
     SDL_RenderClear(pw->renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), pw->renderer);
+    if (s_debugPopOutShot == pw) popOutDebugShot(pw);
     SDL_RenderPresent(pw->renderer);
     s_popOutRenderer = nullptr;
 }
@@ -14529,6 +14582,107 @@ void sdl3ImguiShowKeySetup(void) {
     imguiKeySetupOpenInGame();
 }
 
+/* A check for machines with nobody at them. With WINBOLO_DEBUG_POPOUTS set to
+ * a path prefix, a running game leaves 5 seconds with no pop-out open after
+ * WINBOLO_DEBUG_SHOTS_AT seconds (6 when unset), then opens the desktop
+ * pop-outs one at a time, writes a picture of each as
+ * <prefix>-<name>-<round>.bmp and closes it again, for three rounds. All of
+ * them are then opened together for WINBOLO_DEBUG_POPOUTS_HOLD seconds (30
+ * when unset) and the game quits with them still open. Once a second it
+ * prints how many frames the game window drew in that second. */
+static void debugPopOutsStep(ClientSim *cs) {
+#if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
+    struct Item { const char *name; void (*show)(bool); PopOutWindow *pw; };
+    static const Item items[] = {
+        { "sysinfo",  sdl3ImguiShowSysInfo,      &s_popSysInfo },
+        { "netinfo",  sdl3ImguiShowNetInfo,      &s_popNetInfo },
+        { "gameinfo", sdl3ImguiShowGameInfo,     &s_popGameInfo },
+        { "sendmsg",  sdl3ImguiShowSendMsg,      &s_popSendMsg },
+        { "players",  sdl3ImguiShowPlayersPanel, &s_popPlayers },
+        { "overview", sdl3ImguiShowMapOverview,  &s_popMapOverview },
+    };
+    const int itemCount = (int)(sizeof(items) / sizeof(items[0]));
+    const int rounds = 3;
+    /* -2 not looked yet, -1 off or finished, 0 waiting, 1 idle, 2 one at a
+       time, 3 all open */
+    static int state = -2;
+    static const char *prefix = nullptr;
+    static Uint64 nextAt = 0, secondAt = 0, holdMs = 30000;
+    static int frames = 0, step = 0, framesIn = 0;
+    if (state == -2) {
+        prefix = SDL_getenv("WINBOLO_DEBUG_POPOUTS");
+        if (prefix == nullptr || prefix[0] == '\0') { state = -1; return; }
+        const char *hold = SDL_getenv("WINBOLO_DEBUG_POPOUTS_HOLD");
+        if (hold != nullptr && SDL_atof(hold) > 0.0) {
+            holdMs = (Uint64)(SDL_atof(hold) * 1000.0);
+        }
+        state = 0;
+    }
+    if (state == -1 || cs == nullptr || !clientSimIsRunning(cs)) return;
+    Uint64 now = SDL_GetTicks();
+    if (state == 0) {
+        const char *at = SDL_getenv("WINBOLO_DEBUG_SHOTS_AT");
+        nextAt = now + (Uint64)(((at != nullptr) ? SDL_atof(at) : 6.0) * 1000.0);
+        secondAt = now + 1000;
+        state = 1;
+        return;
+    }
+    frames++;
+    if (now >= secondAt) {
+        fprintf(stderr, "debug popouts: %d frames in the last second\n", frames);
+        frames = 0;
+        secondAt += 1000;
+    }
+    if (state == 1) {
+        if (now < nextAt + 5000) return;
+        state = 2;
+        step = 0;
+        framesIn = -1;
+    }
+    if (state == 2) {
+        const Item &it = items[step % itemCount];
+        if (framesIn < 0) {
+            it.show(true);
+            framesIn = 0;
+            nextAt = now + 1500;
+            return;
+        }
+        framesIn++;
+        if (s_debugPopOutShot != nullptr) return;   /* the picture is pending */
+        if (now < nextAt || framesIn < 30) return;
+        if (framesIn < 1000 && !it.pw->open) {
+            fprintf(stderr, "debug popouts: %s did not open\n", it.name);
+            framesIn = 1000;
+            return;
+        }
+        if (framesIn < 1000) {
+            SDL_snprintf(s_debugPopOutShotPath, sizeof(s_debugPopOutShotPath),
+                         "%s-%s-%d.bmp", prefix, it.name, step / itemCount);
+            s_debugPopOutShot = it.pw;
+            framesIn = 1000;   /* taken on the pop-out's next frame */
+            return;
+        }
+        it.show(false);
+        step++;
+        framesIn = -1;
+        if (step >= itemCount * rounds) {
+            for (int i = 0; i < itemCount; i++) items[i].show(true);
+            fprintf(stderr, "debug popouts: all open\n");
+            nextAt = now + holdMs;
+            state = 3;
+        }
+        return;
+    }
+    if (state == 3 && now >= nextAt) {
+        fprintf(stderr, "debug popouts: quitting with the pop-outs open\n");
+        state = -1;
+        windowSetQuitting();
+    }
+#else
+    (void)cs;
+#endif
+}
+
 /* A check for machines with nobody at them. With WINBOLO_DEBUG_SHOTS set to
  * a path prefix, a running game writes four pictures of about the same
  * moment and then quits: <prefix>-classic.bmp, and the 3D view with its
@@ -14538,6 +14692,7 @@ void sdl3ImguiShowKeySetup(void) {
 static bool s_debugShotsGameGone = false;
 
 void sdl3ImguiDebugShots(struct ClientSim *cs) {
+    debugPopOutsStep(cs);
 #if defined(WINBOLO_SCENE3D)
     struct Step { const char *name; bool view3d; float slide; };
     static const Step stepsClassicFirst[] = {
