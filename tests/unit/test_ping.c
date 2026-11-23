@@ -490,6 +490,27 @@ int run_ping_edge_size_from_distance(void) {
                               PING_EDGE_ICON_MAX_PX) <
               pingEdgeSizeFor(nearF, PING_EDGE_ICON_MIN_PX,
                               PING_EDGE_ICON_MAX_PX));
+
+    /* The world marker over the 3D view: the square's own size in the
+     * picture, the longer of its two widths, held between the two knobs in
+     * classic squares. A square near the horizon, or one the camera could
+     * not measure, is never smaller than a classic square; one beside the
+     * camera never bigger than the upper knob. */
+    {
+        const float classicPx = 32.0f;
+        const float lo = classicPx * PING_SCENE3D_MARKER_MIN_SQUARES;
+        const float hi = classicPx * PING_SCENE3D_MARKER_MAX_SQUARES;
+        UT_ASSERT(PING_SCENE3D_MARKER_MIN_SQUARES >= 1.0f);
+        UT_ASSERT(hi > lo);
+        UT_ASSERT(pingScene3dMarkerPx(0.0f, 0.0f, classicPx) == lo);
+        UT_ASSERT(pingScene3dMarkerPx(3.0f, 1.0f, classicPx) == lo);
+        UT_ASSERT(pingScene3dMarkerPx(600.0f, 200.0f, classicPx) == hi);
+        UT_ASSERT(pingScene3dMarkerPx(lo + 5.0f, lo + 2.0f, classicPx) ==
+                  lo + 5.0f);
+        UT_ASSERT(pingScene3dMarkerPx(lo + 2.0f, lo + 5.0f, classicPx) ==
+                  lo + 5.0f);
+        UT_ASSERT(pingScene3dMarkerPx(NAN, NAN, classicPx) == lo);
+    }
     return 0;
 }
 

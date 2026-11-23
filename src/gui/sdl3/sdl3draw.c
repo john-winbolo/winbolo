@@ -2229,6 +2229,61 @@ static void scene3dSavePicture(SDL_Texture *scene, int w, int h) {
   gScene3dPictureResult = saved ? 1 : -1;
 }
 
+/* Smart pings over the 3D picture, which has been blitted to dest: each one
+   the same world marker the classic view and the full screen map draw
+   (pingMarkerDraw), with its icon, blink, arrival ring and the sender's
+   name, standing upright on the middle of its square. Drawn over the
+   finished picture, so over the tanks too, but under the HUD panels and the
+   ImGui overlay; a ping whose square is behind the camera has no point here
+   and is left to the edge marker (ping_overlay.cpp). Its size is the
+   square's own in the picture, held to a range (pingScene3dMarkerPx) so it
+   neither vanishes in the distance nor fills the screen up close. */
+static void scene3dDrawPings(const SDL_FRect *dest) {
+  const ClientPing *pings = overviewSnapshotPings(gOverviewSnapshot);
+  int count = overviewSnapshotPingCount(gOverviewSnapshot);
+  Uint32 nowMs = (Uint32)SDL_GetTicks();
+  float classicPx = (float)(TILE_SIZE_X * (gZoomFactor > 0 ? gZoomFactor : 1));
+  float margin = classicPx * PING_SCENE3D_MARKER_MAX_SQUARES;
+  if (pings == NULL || count <= 0 || gScene3dView == NULL) return;
+  /* Nothing of the world is drawn while the player waits to come back. */
+  if (overviewSnapshotBlackout(gOverviewSnapshot)) return;
+  for (int i = 0; i < count; i++) {
+    Uint32 ageMs = nowMs - pings[i].recvMs;
+    float  mapX  = (float)(pings[i].worldX >> 8) + 0.5f;
+    float  mapY  = (float)(pings[i].worldY >> 8) + 0.5f;
+    float  sx = 0.0f, sy = 0.0f;
+    /* Expiry only: pingMarkerDraw decides the blink and the name's fade, as
+       it does for the other views. */
+    if (nowMs < pings[i].recvMs || pingDisplayAlpha((int)ageMs) <= 0.0f) continue;
+    if (!scene3dViewProject(gScene3dView, mapX, mapY, 0.0f, &sx, &sy)) continue;
+    if (sx < -margin || sy < -margin || sx > dest->w + margin ||
+        sy > dest->h + margin) {
+      continue;
+    }
+    /* The square's two widths across the picture, through its middle. */
+    float lens[2] = { 0.0f, 0.0f };
+    for (int axis = 0; axis < 2; axis++) {
+      float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+      float ox = axis == 0 ? 0.5f : 0.0f, oy = axis == 0 ? 0.0f : 0.5f;
+      if (scene3dViewProject(gScene3dView, mapX - ox, mapY - oy, 0.0f, &ax, &ay) &&
+          scene3dViewProject(gScene3dView, mapX + ox, mapY + oy, 0.0f, &bx, &by)) {
+        lens[axis] = SDL_sqrtf((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+      }
+    }
+    float size = pingScene3dMarkerPx(lens[0], lens[1], classicPx);
+    /* The name as the classic view sets it: the tank labels' face, opened
+       for this window's zoom, through the classic view's own name cache. */
+    PingMarkerLabel label;
+    label.cache = sdl3DrawGetPingNameCache();
+    label.font  = sdl3DrawGetMessageFont();
+    label.name  = pings[i].senderName;
+    label.slot  = pings[i].sender;
+    label.scale = 1.0f;
+    pingMarkerDraw(gRenderer, pings[i].kind, dest->x + sx, dest->y + sy, size,
+                   size, ageMs, &label);
+  }
+}
+
 /* The 3D scene is not drawn in the last part of a death, which leaves its
    picture the bare colour of the sky. The full screen map goes to black
    there, and so does this: over the same 700 ms, held until the tank is
@@ -2349,6 +2404,10 @@ bool sdl3DrawDebugDumpTo(const char *path) {
  *     key=n,secs   the key with SDL scancode n held for that long, for the
  *                  keys read through sdl3DrawDebugUiKeyHeld
  *     shot=path    the frame written to that file as a BMP
+ *     pingdown=x,y Ctrl and the right button down at that window pixel,
+ *                  the smart-ping pie's default chord, and "pingup" lets
+ *                  both go; the button reads as held to the pie meanwhile
+ *                  (sdl3DrawDebugUiButtonHeld)
  * The pointer and the wheel go in as SDL events, so every screen's own event
  * loop takes them as it takes a person's. Run once a frame, just before the
  * frame is presented. */
@@ -2361,6 +2420,14 @@ bool sdl3DrawDebugUiKeyHeld(int scancode) {
          SDL_GetTicks() < gDebugUiKeyUntil;
 }
 
+/* The mouse button a pingdown step holds, 0 for none. Pushed events do not
+   move SDL's own button state, which the pie reads to see its trigger let go. */
+static int gDebugUiButton = 0;
+
+bool sdl3DrawDebugUiButtonHeld(int button) {
+  return button > 0 && button == gDebugUiButton;
+}
+
 static void debugUiPushMotion(SDL_WindowID win, float x, float y) {
   SDL_Event ev;
   SDL_zero(ev);
@@ -2371,17 +2438,22 @@ static void debugUiPushMotion(SDL_WindowID win, float x, float y) {
   SDL_PushEvent(&ev);
 }
 
-static void debugUiPushButton(SDL_WindowID win, float x, float y, bool down) {
+static void debugUiPushButtonOf(SDL_WindowID win, Uint8 button, float x,
+                                float y, bool down) {
   SDL_Event ev;
   SDL_zero(ev);
   ev.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
   ev.button.windowID = win;
-  ev.button.button = SDL_BUTTON_LEFT;
+  ev.button.button = button;
   ev.button.down = down;
   ev.button.clicks = 1;
   ev.button.x = x;
   ev.button.y = y;
   SDL_PushEvent(&ev);
+}
+
+static void debugUiPushButton(SDL_WindowID win, float x, float y, bool down) {
+  debugUiPushButtonOf(win, SDL_BUTTON_LEFT, x, y, down);
 }
 
 static void debugUiStep(void) {
@@ -2427,6 +2499,17 @@ static void debugUiStep(void) {
         pointerX = x; pointerY = y; havePointer = true;
         debugUiPushMotion(win, x, y);
         debugUiPushButton(win, x, y, true);
+      } else if (SDL_strncmp(op, "pingdown=", 9) == 0 &&
+                 SDL_sscanf(op + 9, "%f,%f", &x, &y) == 2) {
+        pointerX = x; pointerY = y; havePointer = true;
+        SDL_SetModState(SDL_KMOD_LCTRL);
+        gDebugUiButton = SDL_BUTTON_RIGHT;
+        debugUiPushMotion(win, x, y);
+        debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, x, y, true);
+      } else if (SDL_strncmp(op, "pingup", 6) == 0) {
+        gDebugUiButton = 0;
+        debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, pointerX, pointerY, false);
+        SDL_SetModState(SDL_KMOD_NONE);
       } else if (SDL_strncmp(op, "up", 2) == 0) {
         debugUiPushButton(win, pointerX, pointerY, false);
       } else if (SDL_strncmp(op, "wheel=", 6) == 0) {
@@ -3469,7 +3552,10 @@ void sdl3DrawFlushOverviewInWindow(void) {
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     SDL_RenderTexture(gRenderer, tex, NULL, &dest);
 #if defined(WINBOLO_SCENE3D)
-    if (sceneTex != NULL) scene3dDrawDeathBlackout(&dest);
+    if (sceneTex != NULL) {
+      scene3dDrawPings(&dest);
+      scene3dDrawDeathBlackout(&dest);
+    }
 #endif
     /* Both halves work from this rect: the ImGui side puts its pan item and
        status strip over exactly these numbers. */

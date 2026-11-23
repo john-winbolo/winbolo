@@ -27,8 +27,8 @@
  * coordinates every frame, so a marker stays over the same
  * ground while the view scrolls under it.
  *
- * Two maps can be the one on screen, and the conversion is
- * not the same for both:
+ * Three maps can be the one on screen, and the conversion is
+ * not the same for any two of them:
  *
  *   the classic 15x15 view - xOffset/yOffset plus the
  *     sub-square scroll, the arithmetic in classicWorldToScreen.
@@ -36,10 +36,16 @@
  *     through overviewCameraScreenToWorld and
  *     overviewCameraWorldToScreen, which work in whole map
  *     squares one way and fractional ones the other.
+ *   the 3D view in the overview's place - the camera of its
+ *     last picture, through scene3dViewPickSquare and
+ *     scene3dViewProject, which follow the hills and whatever
+ *     stands on the ground. A square behind that camera has no
+ *     point in the picture at all.
  *
  * Which of them is up is recorded by the drawing side each
  * frame (pingOverlaySetClassicSurface /
- * pingOverlaySetOverviewSurface) and read back here, both by
+ * pingOverlaySetOverviewSurface / pingOverlaySetScene3dSurface)
+ * and read back here, both by
  * the event hook deciding where a press landed and by the
  * drawer placing the edge bars.
  *********************************************************/
@@ -52,6 +58,9 @@
 
 #include "imgui.h"
 #include "overview_camera.h"   /* the overview's own screen <-> world maths */
+#if defined(WINBOLO_SCENE3D)
+#include "scene3d_view.h"      /* the 3D view's own screen <-> world maths */
+#endif
 
 extern "C" {
 #include "sdl3draw.h"
@@ -212,7 +221,8 @@ static bool classicScreenToWorld(struct ClientSim *cs, const PingViewRect *vr,
 typedef enum {
     PING_SURFACE_NONE = 0,
     PING_SURFACE_CLASSIC,
-    PING_SURFACE_OVERVIEW
+    PING_SURFACE_OVERVIEW,
+    PING_SURFACE_SCENE3D
 } PingSurfaceKind;
 
 static struct {
@@ -221,6 +231,9 @@ static struct {
     bool            hoverable;    /* pointer on it, no panel over it */
     OverviewCamera  cam;          /* overview only: last frame's camera */
     int             viewW, viewH; /* overview only: the offscreen's size */
+    const struct Scene3dView *view; /* 3D only: the view that drew it */
+    float           clear[4];     /* 3D only: left, top, right, bottom of the
+                                     part no HUD panel covers, from (x, y) */
 } s_surface;
 
 void pingOverlayClearSurface(void) {
@@ -264,6 +277,41 @@ void pingOverlaySetOverviewSurface(float x, float y, float w, float h,
     s_surface.viewH     = viewH;
 }
 
+#if defined(WINBOLO_SCENE3D)
+void pingOverlaySetScene3dSurface(float x, float y, float w, float h,
+                                  bool hoverable,
+                                  const struct Scene3dView *view,
+                                  const float clear[4]) {
+    if (view == nullptr || clear == nullptr || w <= 0.0f || h <= 0.0f ||
+        clear[2] <= clear[0] || clear[3] <= clear[1]) {
+        pingOverlayClearSurface();
+        return;
+    }
+    s_surface.kind      = PING_SURFACE_SCENE3D;
+    s_surface.x         = x;
+    s_surface.y         = y;
+    s_surface.w         = w;
+    s_surface.h         = h;
+    s_surface.hoverable = hoverable;
+    /* Held by pointer, not copied: picking reads the view's hills and walls
+       as well as its camera. The view lives as long as the renderer, and
+       scene3dSurfaceView below checks it is still the one on screen. */
+    s_surface.view      = view;
+    memcpy(s_surface.clear, clear, sizeof(s_surface.clear));
+}
+
+/* The 3D view the surface was recorded from, while it is still the one up;
+   null for any other surface, or once the 3D view has been turned off. */
+static const struct Scene3dView *scene3dSurfaceView(void) {
+    if (s_surface.kind != PING_SURFACE_SCENE3D) return nullptr;
+    if (s_surface.view == nullptr ||
+        s_surface.view != sdl3DrawScene3dView()) {
+        return nullptr;
+    }
+    return s_surface.view;
+}
+#endif
+
 /* The ground under a screen point, whichever map is up. False when there is
  * no map, when the pointer was over a panel last frame, when the point is
  * outside the map's rect, or when it is off the map itself. */
@@ -293,6 +341,24 @@ static bool pingSurfaceWorldAt(struct ClientSim *cs, float px, float py,
         if (!viewRect(&vr)) return false;
         return classicScreenToWorld(cs, &vr, px, py, outX, outY);
     }
+#if defined(WINBOLO_SCENE3D)
+    if (s_surface.kind == PING_SURFACE_SCENE3D) {
+        const struct Scene3dView *view = scene3dSurfaceView();
+        int mapX = 0, mapY = 0;
+        /* The square the 3D view outlines under the pointer: picked through
+           the camera of the picture the player pressed on, so a hill or a
+           wall in the way is what is picked. Anchored on the square's centre
+           as the overview's is. */
+        if (view == nullptr ||
+            !scene3dViewPickSquare(view, px - s_surface.x, py - s_surface.y,
+                                   &mapX, &mapY)) {
+            return false;
+        }
+        *outX = (uint16_t)(mapX * 256 + 128);
+        *outY = (uint16_t)(mapY * 256 + 128);
+        return true;
+    }
+#endif
     return false;
 }
 
@@ -493,7 +559,10 @@ static bool pingTriggerHeld(void) {
     if (s_triggerCode >= PING_BIND_MOUSE_BASE) {
         int button = s_triggerCode - PING_BIND_MOUSE_BASE;
         SDL_MouseButtonFlags held = SDL_GetMouseState(nullptr, nullptr);
-        return (held & SDL_BUTTON_MASK(button)) != 0;
+        /* A WINBOLO_DEBUG_UI script's press is an event only, which SDL's
+           own button state never sees. */
+        return (held & SDL_BUTTON_MASK(button)) != 0 ||
+               sdl3DrawDebugUiButtonHeld(button);
     }
     {
         int numKeys = 0;
@@ -584,8 +653,10 @@ static void drawMenu(void) {
  * on the ground itself, between the terrain and the sprites, so tanks, shells
  * and builders stay on top — the classic frame in sdl3draw.c and the
  * overview's offscreen render in overview_view.cpp, both through
- * ping_marker.c. This overlay handles only what belongs above everything —
- * the pie menu, and the edge marker for a ping the view cannot show. */
+ * ping_marker.c. The 3D view's are drawn through ping_marker.c too, by
+ * sdl3draw.c over its picture and under the HUD panels. This overlay handles
+ * only what belongs above everything — the pie menu, and the edge marker for
+ * a ping the view cannot show. */
 
 /* Everything the edge markers need about whichever map is up: the rectangle a
  * bar may sit on, the origin a world position converts against, and the sizes
@@ -635,13 +706,67 @@ static bool pingDrawView(PingDrawView *out) {
         out->scale = scale;
         return true;
     }
+#if defined(WINBOLO_SCENE3D)
+    if (s_surface.kind == PING_SURFACE_SCENE3D) {
+        float scale = sdl3ImguiGetUiScale();
+        if (scale <= 0.0f) scale = 1.0f;
+        if (scene3dSurfaceView() == nullptr) return false;
+        /* The bars keep to the part of the picture no HUD panel covers, as
+           the overview's do. A map square has no one size in a perspective
+           picture, so tileW is left at 0 and the distance the bars are
+           sized by is measured on the map instead (pingOverlayDraw). */
+        out->kind  = PING_SURFACE_SCENE3D;
+        out->x     = s_surface.x + s_surface.clear[0];
+        out->y     = s_surface.y + s_surface.clear[1];
+        out->w     = s_surface.clear[2] - s_surface.clear[0];
+        out->h     = s_surface.clear[3] - s_surface.clear[1];
+        out->ox    = s_surface.x;
+        out->oy    = s_surface.y;
+        out->tileW = out->tileH = 0.0f;
+        out->scale = scale;
+        return true;
+    }
+#endif
     return false;
 }
+
+#if defined(WINBOLO_SCENE3D)
+/* How far out a square behind the 3D camera is put, in pixels from the middle
+   of the picture: far enough that it is outside any picture, so it always
+   gets an edge marker, and the line to it leaves the picture on the side the
+   square is. */
+#define PING_SCENE3D_BEHIND_PX 100000.0f
+#endif
 
 /* A WORLD position in screen pixels, through whichever map is up. */
 static void pingWorldToScreen(struct ClientSim *cs, const PingDrawView *v,
                               uint16_t worldX, uint16_t worldY,
                               float *outX, float *outY) {
+#if defined(WINBOLO_SCENE3D)
+    if (v->kind == PING_SURFACE_SCENE3D) {
+        const struct Scene3dView *view = scene3dSurfaceView();
+        float mapX = (float)worldX / 256.0f, mapY = (float)worldY / 256.0f;
+        float sx = 0.0f, sy = 0.0f, dx = 0.0f, dy = 0.0f;
+        float cx = v->ox + s_surface.w * 0.5f, cy = v->oy + s_surface.h * 0.5f;
+        if (view != nullptr &&
+            scene3dViewProject(view, mapX, mapY, 0.0f, &sx, &sy)) {
+            *outX = v->ox + sx;
+            *outY = v->oy + sy;
+            return;
+        }
+        /* Behind the camera: a point far out the way the 3D view's own edge
+           arrows point to it stands in, so its edge marker is on that side. */
+        if (view != nullptr &&
+            scene3dViewDirection(view, mapX, mapY, &dx, &dy)) {
+            *outX = cx + dx * PING_SCENE3D_BEHIND_PX;
+            *outY = cy + dy * PING_SCENE3D_BEHIND_PX;
+        } else {
+            *outX = cx;
+            *outY = cy;
+        }
+        return;
+    }
+#endif
     if (v->kind == PING_SURFACE_OVERVIEW) {
         float sx = 0.0f, sy = 0.0f;
         /* The camera takes fractional map squares, so the sub-square part of
@@ -693,6 +818,14 @@ static bool pingPadTargetSquare(struct ClientSim *cs, int *outX, int *outY) {
         *outY = (int)clientSimGetYOffset(cs) + 1 + MAIN_SCREEN_SIZE_Y / 2;
         return true;
     }
+#if defined(WINBOLO_SCENE3D)
+    if (s_surface.kind == PING_SURFACE_SCENE3D) {
+        const struct Scene3dView *view = scene3dSurfaceView();
+        return view != nullptr &&
+               scene3dViewPickSquare(view, s_surface.w * 0.5f,
+                                     s_surface.h * 0.5f, outX, outY);
+    }
+#endif
     return false;
 }
 
@@ -852,6 +985,27 @@ void pingOverlayDraw(struct ClientSim *cs) {
         tankX = vr.x + vr.w * 0.5f;
         tankY = vr.y + vr.h * 0.5f;
     }
+#if defined(WINBOLO_SCENE3D)
+    /* The 3D camera can be turned away from the tank (a look round), and a
+       tank behind it has no point in the picture: the middle of the picture
+       stands in, as it does for a viewer with no tank. Without a tank the
+       distances below are measured from the ground in the middle of the
+       picture. */
+    if (vr.kind == PING_SURFACE_SCENE3D) {
+        if (!(tankX >= vr.x && tankX <= vr.x + vr.w &&
+              tankY >= vr.y && tankY <= vr.y + vr.h)) {
+            tankX = vr.x + vr.w * 0.5f;
+            tankY = vr.y + vr.h * 0.5f;
+        }
+        if (!haveTank) {
+            const struct Scene3dView *view = scene3dSurfaceView();
+            haveTank = view != nullptr &&
+                       scene3dViewPickPoint(view, s_surface.w * 0.5f,
+                                            s_surface.h * 0.5f,
+                                            &tankMapX, &tankMapY);
+        }
+    }
+#endif
 
     for (i = 0; i < n; i++) {
         int   ageMs = (int)(now - pings[i].recvMs);
@@ -878,7 +1032,13 @@ void pingOverlayDraw(struct ClientSim *cs) {
                serves the classic view and the overview at any zoom — and so
                a viewer with no tank of its own, whose "tank" is the centre of
                the view, still gets a sensible number. */
-            {
+            if (vr.kind == PING_SURFACE_SCENE3D) {
+                /* A perspective picture has no one size for a square, so
+                   the 3D view's distance is the map's own. */
+                float ddx = (float)(pings[i].worldX >> 8) + 0.5f - tankMapX;
+                float ddy = (float)(pings[i].worldY >> 8) + 0.5f - tankMapY;
+                distTiles = haveTank ? sqrtf(ddx * ddx + ddy * ddy) : 0.0f;
+            } else {
                 float ddx = px - tankX, ddy = py - tankY;
                 distTiles = (vr.tileW > 0.0f)
                           ? sqrtf(ddx * ddx + ddy * ddy) / vr.tileW : 0.0f;

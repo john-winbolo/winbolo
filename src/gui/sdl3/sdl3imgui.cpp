@@ -2921,7 +2921,11 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
 
     float slide = gameFrontView3dSlide;
-    if (onMap && io.MouseWheel != 0.0f) slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
+    /* Not while the ping pie is open, as the full screen map's zoom is not:
+       the camera must not move under the ground the pie is pointing at. */
+    if (onMap && io.MouseWheel != 0.0f && !pingOverlayIsMenuOpen()) {
+        slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
+    }
     if (!io.WantTextInput && !imguiKeySetupIsCapturingInGameKey()) {
         keyItems keys;
         windowGetKeys(&keys);
@@ -2965,6 +2969,13 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        The same holds before the first snapshot has made the player's tank,
        which clientSimIsMyTankAlive reads as not alive. */
     bool waiting = cs != nullptr && !clientSimIsMyTankAlive(cs);
+    /* The 3D picture as the ping pie's map, recorded for the event hook that
+       runs before ImGui, as the full screen map records its own. A chord
+       opens a pie where a click would pick a square: on the scene, off the
+       HUD panels and the corner map, and not while the picture is waiting
+       for the player to come back. */
+    pingOverlaySetScene3dSurface(rx, ry, rw, rh, onMap && !waiting, view,
+                                 clear);
     bool picked = onMap && !waiting &&
                   scene3dViewPickSquare(view, mouse.x - rx, mouse.y - ry, &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
@@ -4398,7 +4409,8 @@ static void renderOverviewInWindow(ClientSim *cs) {
 
 #if defined(WINBOLO_SCENE3D)
         /* The 3D view is on the frame in the map's place, and takes its own
-           input: the map's pan, zoom, pings and readout mean nothing to it. */
+           input: the map's pan, zoom and readout mean nothing to it, and it
+           records its own surface for the ping pie (view3dInput). */
         if (sdl3DrawIsScene3d()) {
             /* The corner map's side: the player's choice, held to what this
                scene allows. It is left out near straight above, where the

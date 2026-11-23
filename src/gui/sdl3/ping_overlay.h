@@ -27,7 +27,8 @@
  *     answer comes from the frame just drawn instead: each
  *     view records where its map is on screen and whether the
  *     pointer was over it (pingOverlaySetClassicSurface /
- *     pingOverlaySetOverviewSurface), and a press opens the
+ *     pingOverlaySetOverviewSurface /
+ *     pingOverlaySetScene3dSurface), and a press opens the
  *     pie only inside that.
  *
  *   * pingOverlayDraw runs inside the ImGui frame and paints
@@ -75,10 +76,10 @@ struct OverviewCamera;
  * pointer was on it and not on a panel; a chord press outside that opens
  * nothing. They also tell the drawer which coordinate system a ping's world
  * position converts through — the classic view's offset/sub-position pair,
- * or the overview's camera.
+ * the overview's camera, or the 3D view's camera.
  *
  * Call exactly one of them per frame while a game is up, and
- * pingOverlayClearSurface whenever neither map is on screen.
+ * pingOverlayClearSurface whenever no map is on screen.
  */
 
 /* The classic 15x15 view. Its rectangle comes from sdl3draw, so the caller
@@ -94,6 +95,22 @@ void pingOverlaySetOverviewSurface(float x, float y, float w, float h,
                                    bool hoverable,
                                    const struct OverviewCamera *cam,
                                    int viewW, int viewH);
+
+#if defined(WINBOLO_SCENE3D)
+struct Scene3dView;
+
+/* The 3D view filling the game window in the full screen map's place. (x, y,
+ * w, h) is where its picture was blitted, in the same coordinates as above;
+ * `view` the 3D view that drew it, whose last picture's camera turns a point
+ * of the picture into the square under it and a square into a point of the
+ * picture. `clear` is the part of the picture no HUD panel covers, as left,
+ * top, right and bottom from the picture's corner: the edge markers keep
+ * inside it, as they keep off the full screen map's panels. */
+void pingOverlaySetScene3dSurface(float x, float y, float w, float h,
+                                  bool hoverable,
+                                  const struct Scene3dView *view,
+                                  const float clear[4]);
+#endif
 
 /* No map on screen: the lobby, or a frame that could not draw one. A chord
  * press then opens nothing. */

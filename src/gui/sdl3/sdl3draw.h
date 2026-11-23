@@ -151,6 +151,8 @@ const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void);
    the in-game loop; does nothing without the variable. */
 /* True while the WINBOLO_DEBUG_UI script holds the key with that scancode. */
 bool sdl3DrawDebugUiKeyHeld(int scancode);
+/* Whether a WINBOLO_DEBUG_UI pingdown step is holding that SDL mouse button. */
+bool sdl3DrawDebugUiButtonHeld(int button);
 void sdl3DrawDebugFrameDump(void);
 /* Saves the picture about to be presented to a .bmp path, now. */
 bool sdl3DrawDebugDumpTo(const char *path);

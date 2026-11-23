@@ -45,6 +45,8 @@
 #include "input_gamepad.h"
 #include "input_source.h"
 #include "build_cursor.h"
+#include "client_net.h"     /* clientSimNetSendPing — the debug ping */
+#include "input_packet.h"   /* PING_KIND_STANDARD */
 #include "sdl3imgui.h"
 #include "sdl3draw.h"
 #include "../ui_mode.h"
@@ -682,8 +684,9 @@ static bool debugKeysHeld(char letter) {
  * done once when the game is that many seconds old: "road@x,y", "wall@x,y",
  * "mine@x,y", "pill@x,y" and "trees@x,y" send the builder to that map square;
  * "pillview", "baseview" and "allyview" enter that item view and "tankview"
- * leaves it. Once a second it also prints where the tank is, which is how the
- * squares for a script are found. */
+ * leaves it; "ping@x,y" sends a standard smart ping at that square. Once a
+ * second it also prints where the tank is, which is how the squares for a
+ * script are found. */
 static void debugKeysActions(ClientSim *cs) {
   static const char *text = NULL;
   static bool read = false;
@@ -744,6 +747,13 @@ static void debugKeysActions(ClientSim *cs) {
         }
       } else if (SDL_strcmp(what, "tankview") == 0) {
         clientSimTankView(cs);
+      } else if (SDL_strcmp(what, "ping") == 0 && mx >= 0 && mx < 256 &&
+                 my >= 0 && my < 256) {
+        /* A standard smart ping on the middle of that square, sent as the
+           pie menu sends one. */
+        clientSimNetSendPing(cs, PING_KIND_STANDARD,
+                             (uint16_t)(mx * 256 + 128),
+                             (uint16_t)(my * 256 + 128));
       }
     }
     p = (*end == ';') ? end + 1 : end;

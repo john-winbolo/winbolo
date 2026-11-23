@@ -433,6 +433,68 @@ int run_scene3d_camera_pick(void) {
                       "picked (%d, %d) at height %f", mx, my, (double)hit[1]);
     }
 
+    /* The smart ping's round trip over the 3D view: a press picks a square
+     * (scene3dViewPickSquare), the ping is sent for the middle of it, and
+     * the marker is drawn where the middle of that square on the ground
+     * projects (scene3dViewProject). Both go through this camera and this
+     * ground, so the marker must land back on the square that was pressed:
+     * on the slope of a hill facing the camera, from the chase camera to
+     * straight down, and with the camera turned by a look round. */
+    {
+        static const float kPingSlides[] = { 0.0f, 0.5f, 1.0f };
+        int pass, checked = 0;
+        memset(heights, 0, 256 * 256);
+        for (x = 20; x < 61; x++) {
+            for (y = 36; y < 65; y++) {
+                float d = sqrtf((float)((x - 40) * (x - 40) + (y - 52) * (y - 52)));
+                if (d < 12.0f) {
+                    SCENE3D_HEIGHT_AT(heights, x, y) =
+                        (uint8_t)(24.0f * (1.0f + cosf(3.14159265f * d / 12.0f)));
+                }
+            }
+        }
+        for (pass = 0; pass < 4; pass++) {
+            float slide = kPingSlides[pass < 3 ? pass : 0];
+            scene3dCameraInit(&cam);
+            scene3dCameraSetViewport(&cam, 1024.0f, 768.0f);
+            scene3dCameraSetSlide(&cam, slide);
+            scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 0.0f, 0.0f);
+            if (pass == 3) {
+                scene3dCameraLookHold(&cam, true);
+                scene3dCameraLookBy(&cam, 0.3f, 0.15f);
+                scene3dCameraUpdate(&cam, 40.5f, 0.0f, 70.5f, 0.0f,
+                                    1.0f / 60.0f);
+            }
+            for (x = 34; x <= 46; x++) {
+                for (y = 54; y <= 68; y++) {
+                    float world[3], sx, sy;
+                    int mx = -1, my = -1;
+                    uint16_t wx, wy;
+                    world[0] = (float)x + 0.5f;
+                    world[2] = (float)y + 0.5f;
+                    world[1] = scene3dGroundHeightAt(heights, world[0], world[2]);
+                    if (!scene3dCameraWorldToScreen(&cam, world, &sx, &sy) ||
+                        sx < 0.0f || sy < 0.0f || sx >= 1024.0f || sy >= 768.0f) {
+                        continue;
+                    }
+                    UT_ASSERT(scene3dCameraPickSurface(&cam, sx, sy, heights,
+                                                       NULL, NULL, &mx, &my));
+                    UT_ASSERT_MSG(mx == x && my == y,
+                                  "slide pass %d: (%d, %d) picked (%d, %d)",
+                                  pass, x, y, mx, my);
+                    /* What the pie sends and the marker reads back. */
+                    wx = (uint16_t)(mx * 256 + 128);
+                    wy = (uint16_t)(my * 256 + 128);
+                    UT_ASSERT(fabsf((float)wx / 256.0f - world[0]) < 1e-4f);
+                    UT_ASSERT(fabsf((float)wy / 256.0f - world[2]) < 1e-4f);
+                    checked++;
+                }
+            }
+        }
+        UT_ASSERT_MSG(checked > 200, "only %d squares were in the pictures",
+                      checked);
+    }
+
     free(heights);
     return 0;
 }
