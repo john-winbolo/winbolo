@@ -2857,10 +2857,10 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
         if (brief) {
             SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s leaves it", names[0]);
             if (wheelAlone) {
-                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: tilt",
+                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s: tilt; wheel: zoom",
                              names[1], names[2]);
             } else {
-                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: tilt; %s+wheel: zoom",
+                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s: tilt; %s+wheel: zoom",
                              names[1], names[2], names[4]);
             }
             SDL_snprintf(lines[2], sizeof(lines[2]), "%s: move; %s, Home: back",
@@ -2871,11 +2871,11 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
             SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
             if (wheelAlone) {
                 SDL_snprintf(lines[1], sizeof(lines[1]),
-                             "%s and %s, or the wheel, tilt the camera",
+                             "%s and %s tilt the camera, and the wheel zooms it",
                              names[1], names[2]);
             } else {
                 SDL_snprintf(lines[1], sizeof(lines[1]),
-                             "%s and %s, or the wheel, tilt the camera, and %s with the wheel zooms it",
+                             "%s and %s tilt the camera, and %s with the wheel zooms it out and up",
                              names[1], names[2], names[4]);
             }
             SDL_snprintf(lines[2], sizeof(lines[2]),
@@ -3407,27 +3407,24 @@ static bool view3dWheelZooms(const keyItems *keys) {
     return view3dKeyDown(sc);
 }
 
-/* The wheel and the map's zoom keys over the 3D scene. The wheel zooms
-   while the map's zoom key is held, as over the full screen map; on its own
-   it raises and lowers the camera between the view from behind the tank and
-   the view from straight above, which is how a player gets to the view from
-   above with one hand, and *tilt takes how far. The zoom in and zoom out
-   keys step the zoom a rung a press. Not while the ping pie is open, as
+/* The wheel and the map's zoom keys over the 3D scene, as over the full
+   screen map: the wheel zooms while the map's zoom key is held, or always
+   with that key unbound, and moves the gunsight otherwise; the zoom in and
+   zoom out keys step it a rung a press. Not while the ping pie is open, as
    the map's zoom is not: the camera must not move under the ground the pie
    is pointing at. The keys are read every frame, so a press made while a
    text box had the keyboard is not kept. How many rungs nearer the camera
    is asked to go, further for a negative count. */
-static int view3dZoomInput(const keyItems *keys, bool onMap, bool keysFree,
-                           float *tilt) {
+static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool onMap,
+                           bool keysFree) {
     ImGuiIO &io = ImGui::GetIO();
     int zoomSteps = 0;
-    *tilt = 0.0f;
     if (onMap && io.MouseWheel != 0.0f && !pingOverlayIsMenuOpen()) {
-        /* With the map's zoom key unbound the wheel has only the one job. */
-        if (keys->kiOverviewZoom > 0 && view3dWheelZooms(keys)) {
-            zoomSteps += (io.MouseWheel > 0.0f) ? 1 : -1;
-        } else {
-            *tilt = -io.MouseWheel * VIEW3D_WHEEL_STEP;
+        int steps = (io.MouseWheel > 0.0f) ? 1 : -1;
+        if (view3dWheelZooms(keys)) {
+            zoomSteps += steps;
+        } else if (cs != nullptr && clientSimGetNetStatus(cs) == netRunning) {
+            inputBumpGunsight(steps);
         }
     }
     bool zoomIn  = view3dKeyPressed(keys->kiOverviewZoomIn,  &s_view3dCam.zoomInWas);
@@ -3480,9 +3477,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
 
     float slide = gameFrontView3dSlide;
-    float wheelTilt = 0.0f;
-    int zoomSteps = view3dZoomInput(&keys, onMap, keysFree, &wheelTilt);
-    slide += wheelTilt;
+    int zoomSteps = view3dZoomInput(cs, &keys, onMap, keysFree);
     if (keysFree) {
         if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
         if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;

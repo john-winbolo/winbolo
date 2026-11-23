@@ -1091,11 +1091,11 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         }
         ImGui::EndDisabled();
         view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
-                         "tank. F3 switches it in a game; Page Up and Page Down, "
-                         "or the mouse wheel, move the camera between behind "
-                         "the tank and straight above it, and the map's zoom "
-                         "keys, or Ctrl with the mouse wheel, bring it nearer "
-                         "or further. The arrow "
+                         "tank. F3 switches it in a game; Page Up and Page Down "
+                         "move the camera between behind the tank and straight "
+                         "above it, and the map's zoom keys, or Ctrl with the "
+                         "mouse wheel, bring it nearer or further, going on up "
+                         "to the view from above when it is as far as it goes. The arrow "
                          "keys move the camera off the tank and C or Home bring "
                          "it back; drag with the right mouse button to look "
                          "round.");
