@@ -111,6 +111,7 @@ extern "C" {
 extern "C" {
 #include "input.h"
 #include "build_cursor.h"
+#include "cursor.h"            /* cursorWarpWorks */
 #include "input_touch.h"
 #include "input_gamepad.h"
 #include "input_source.h"
@@ -1806,6 +1807,8 @@ static bool view3dOffered(void) {
     return !uiModeIsTablet();
 }
 
+static void view3dLatchForget(void);
+
 /* Puts the 3D view up or takes it down in a running game. Down leaves the
  * full screen map up when that is the player's full screen choice. */
 static void view3dApply(bool on) {
@@ -1820,6 +1823,7 @@ static void view3dApply(bool on) {
         mapOverviewHide();
     }
     if (!on) sdl3DrawSetScene3dHoverSquare(-1, -1);
+    view3dLatchForget();
 }
 
 /* The end of a game, and teardown: the view goes with the game and the
@@ -2901,6 +2905,143 @@ static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
  * scene was drawn at (rx, ry), rw x rh. The corner map's top left corner goes
  * at (insetLeft, insetTop), insetSize pixels a side; a size of 0 leaves it
  * out. */
+/* The square the pointer chose in the 3D view, kept as the classic view
+   keeps its own (cursorFollowView in cursor.c): moving the mouse picks the
+   square under it, and that square stays the choice, with the pointer carried
+   along to stay on it, while the tank drives or turns and the picture moves
+   under a resting hand. A click then builds where the player pointed and not
+   on whatever has slid under the pointer since. When the square leaves the
+   picture the choice is dropped, and a click builds nothing until the mouse
+   is moved again. */
+#define VIEW3D_LATCH_WARPS 4
+static struct {
+    bool   on;             /* a square is chosen */
+    bool   needHand;       /* the choice was lost: nothing is picked until
+                              the mouse moves */
+    int    x, y;           /* the chosen square */
+    float  offX, offY;     /* where on the picture the pointer sat, from the
+                              middle of the square as the picture had it */
+    /* Where the pointer was last carried to, newest first: its report comes
+       back a frame or two later and is not the player moving the mouse. */
+    ImVec2 warp[VIEW3D_LATCH_WARPS];
+    int    warps;
+} s_view3dLatch;
+
+static void view3dLatchForget(void) {
+    s_view3dLatch.on = false;
+    s_view3dLatch.needHand = false;
+    s_view3dLatch.warps = 0;
+}
+
+/* The square a click in the 3D view builds at this frame, and which the
+   view marks: see s_view3dLatch. usable is false when the pointer is not
+   on the scene or there is nothing to point at. False for none. */
+static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
+                                float ry, float rw, float rh, int *mapX,
+                                int *mapY) {
+    ImGuiIO &io = ImGui::GetIO();
+    ImVec2 mouse = io.MousePos;
+    SDL_Window *win = sdl3DrawGetWindow();
+    bool moved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+    if (moved) {
+        for (int i = 0; i < s_view3dLatch.warps; i++) {
+            if (SDL_fabsf(mouse.x - s_view3dLatch.warp[i].x) <= 1.0f &&
+                SDL_fabsf(mouse.y - s_view3dLatch.warp[i].y) <= 1.0f) {
+                moved = false;
+                break;
+            }
+        }
+    }
+    if (!usable) {
+        if (moved) view3dLatchForget();
+        return false;
+    }
+    /* Where the pointer cannot be carried the square under it is read
+       afresh every frame, as it always was: a choice that stayed put while
+       the pointer did not would build where the pointer is not. */
+    bool carries = win != nullptr && cursorWarpWorks() && !uiModeIsTablet();
+    if (!carries) {
+        view3dLatchForget();
+        return scene3dViewPickSquare(view, mouse.x - rx, mouse.y - ry, mapX,
+                                     mapY);
+    }
+    /* A look round moves the mouse to turn the camera, which is not
+       pointing at anything: the choice stays as it was. */
+    if (scene3dViewLookHeld(view)) {
+        if (!s_view3dLatch.on) return false;
+        *mapX = s_view3dLatch.x;
+        *mapY = s_view3dLatch.y;
+        return true;
+    }
+    if (moved || (!s_view3dLatch.on && !s_view3dLatch.needHand)) {
+        int x = 0, y = 0;
+        float sx = 0.0f, sy = 0.0f;
+        s_view3dLatch.warps = 0;
+        s_view3dLatch.needHand = false;
+        s_view3dLatch.on = scene3dViewPickSquare(view, mouse.x - rx,
+                                                 mouse.y - ry, &x, &y);
+        if (!s_view3dLatch.on) return false;
+        s_view3dLatch.x = x;
+        s_view3dLatch.y = y;
+        s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
+        if (scene3dViewProject(view, (float)x + 0.5f, (float)y + 0.5f, 0.0f,
+                               &sx, &sy)) {
+            s_view3dLatch.offX = mouse.x - rx - sx;
+            s_view3dLatch.offY = mouse.y - ry - sy;
+        }
+        *mapX = x;
+        *mapY = y;
+        return true;
+    }
+    if (!s_view3dLatch.on) return false;
+
+    /* A resting hand: the pointer goes where the square now is. */
+    float sx = 0.0f, sy = 0.0f;
+    bool inFront = scene3dViewProject(view, (float)s_view3dLatch.x + 0.5f,
+                                      (float)s_view3dLatch.y + 0.5f, 0.0f, &sx,
+                                      &sy);
+    float px = sx + s_view3dLatch.offX, py = sy + s_view3dLatch.offY;
+    if (inFront) {
+        /* The same place on the square while that still shows the square;
+           as the picture turns it may not, and the middle of it does. */
+        int x = 0, y = 0;
+        if (!scene3dViewPickSquare(view, px, py, &x, &y) ||
+            x != s_view3dLatch.x || y != s_view3dLatch.y) {
+            px = sx;
+            py = sy;
+            s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
+        }
+    }
+    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh) {
+        s_view3dLatch.on = false;
+        s_view3dLatch.needHand = true;
+        s_view3dLatch.warps = 0;
+        return false;
+    }
+    /* Not while the smart-ping pie is open, which picks its wedge from
+       where the pointer is, nor in a window the player is not using. */
+    bool allow = !pingOverlayIsMenuOpen() && SDL_GetMouseFocus() == win &&
+                 (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    ImVec2 to(rx + px, ry + py);
+    if (allow && (SDL_fabsf(to.x - mouse.x) >= 1.0f ||
+                  SDL_fabsf(to.y - mouse.y) >= 1.0f)) {
+        float wx = to.x, wy = to.y;
+        SDL_RenderCoordinatesToWindow(s_renderer ? s_renderer
+                                                 : sdl3DrawGetRenderer(),
+                                      to.x, to.y, &wx, &wy);
+        for (int i = VIEW3D_LATCH_WARPS - 1; i > 0; i--) {
+            s_view3dLatch.warp[i] = s_view3dLatch.warp[i - 1];
+        }
+        s_view3dLatch.warp[0] = to;
+        if (s_view3dLatch.warps < VIEW3D_LATCH_WARPS) s_view3dLatch.warps++;
+        SDL_WarpMouseInWindow(win, wx, wy);
+        inputSourceNoteCursorWarp();
+    }
+    *mapX = s_view3dLatch.x;
+    *mapY = s_view3dLatch.y;
+    return true;
+}
+
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                         float rh, float insetLeft, float insetTop,
                         float insetSize, const float clear[4]) {
@@ -2963,7 +3104,6 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
 
     int mx = -1, my = -1;
-    ImVec2 mouse = ImGui::GetMousePos();
     /* No square is picked while the player waits to come back: there is no
        builder to send, and the picture is black with nothing to point at.
        The same holds before the first snapshot has made the player's tank,
@@ -2976,8 +3116,9 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
        for the player to come back. */
     pingOverlaySetScene3dSurface(rx, ry, rw, rh, onMap && !waiting, view,
                                  clear);
-    bool picked = onMap && !waiting &&
-                  scene3dViewPickSquare(view, mouse.x - rx, mouse.y - ry, &mx, &my);
+    if (waiting) view3dLatchForget();
+    bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
+                                      &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
     /* The same request the full screen map's click makes: the build action
        selected in the panel, at the square under the pointer. */

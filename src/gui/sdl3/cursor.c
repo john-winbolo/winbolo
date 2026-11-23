@@ -356,6 +356,10 @@ static bool cursorCanWarp(void) {
   return known == 1;
 }
 
+bool cursorWarpWorks(void) {
+  return cursorCanWarp();
+}
+
 /*********************************************************
 *NAME:          cursorDropAnchor
 *PURPOSE:
