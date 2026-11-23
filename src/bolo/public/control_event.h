@@ -667,8 +667,8 @@ typedef struct LobbyScriptEntry {
 
 /* The optional tail after the fixed base body, one byte per rule: first the
  * CTRL_SIM_RULES_EXT_U8_FIELDS rules, then CTRL_SIM_RULES_EXT2_U8_FIELDS,
- * then CTRL_SIM_RULES_EXT3_U8_FIELDS.
- * The three lists are one ordered tail on the wire. The encoder sends the tail
+ * then CTRL_SIM_RULES_EXT3_U8_FIELDS. The three lists are one ordered tail
+ * on the wire. The encoder sends the tail
  * only as far as its last rule that is not at its classic value, and the
  * rules in front of that one ride along whatever they hold. So a classic
  * game sends only the base body, and a game that turns on only the first
@@ -687,13 +687,17 @@ typedef struct LobbyScriptEntry {
     F(tank_collision_mac) F(tank_deep_sea_safe)
 #define CTRL_SIM_RULES_EXT2_U8_FIELDS(F) F(building_life)
 #define CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC 4
-/* The third list, after building_life: classic at zero again. The client
- * predicts its own tank, and the first two change where a tank may drive
- * and how fast, so the client has to hold the server's values. The third is
- * read only by the client: it is the client that works out which squares
- * its player can see. The fourth, tank_free_steering, changes which way a
+/* The third list, after building_life on the wire: classic at zero again.
+ * lgm_blast_shape is classic at LGM_BLAST_SHAPE_HALF_SQUARE (0); a bot's
+ * brain reads it from the client's table, so it models the builder blast
+ * the game it is in plays with. The client predicts its own tank, and
+ * height_slope_speed and height_step_block change where a tank may drive
+ * and how fast, so the client has to hold the server's values.
+ * height_sight is read only by the client: it is the client that works out
+ * which squares its player can see. tank_free_steering changes which way a
  * tank drives, so the client predicts its own tank with it too. */
 #define CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                     \
+    F(lgm_blast_shape)                                                       \
     F(height_slope_speed) F(height_step_block) F(height_sight)               \
     F(tank_free_steering)
 
@@ -732,9 +736,8 @@ typedef struct LobbyScriptEntry {
 #define CTRL_SIM_RULES_EXT2_BODY_LEN                                         \
     (CTRL_SIM_RULES_BODY_LEN +                                              \
      (size_t)(0 CTRL_SIM_RULES_EXT2_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
-/* The base and the whole tail with the third list on it: the longest body
- * there is. */
-#define CTRL_SIM_RULES_MAX_BODY_LEN                                          \
+/* The base and the whole tail, all three lists: the longest body there is. */
+#define CTRL_SIM_RULES_EXT3_BODY_LEN                                         \
     (CTRL_SIM_RULES_EXT2_BODY_LEN +                                         \
      (size_t)(0 CTRL_SIM_RULES_EXT3_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
 

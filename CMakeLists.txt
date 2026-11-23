@@ -4457,6 +4457,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # not do — and the game-time change, the four lengths it refuses, and the
     # new length on the sim, at a subscriber and in a recording.
     tests/unit/test_scenario_flow_arms.c
+    # The round's time limit and start delay against real time: each loses
+    # one a 20 ms frame, so a round set in minutes lasts that many minutes.
+    tests/unit/test_game_time_limit.c
     # The rules op: the index list against the table it indexes, a rule
     # written and read back, a rate the op's double carries and an int32
     # could not, the value outside a row and the value that breaks a pair
@@ -4781,6 +4784,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lgm_quit_pill.c
     tests/unit/test_lgm_start_offset.c
     tests/unit/test_lgm_absent_on_shooter_screen.c
+    tests/unit/test_lgm_blast_dead_pill.c
     tests/unit/test_braindbg_round_dir.c
     tests/unit/test_jitter_buffer_grow.c
     tests/unit/test_shell_projection.c
@@ -5128,6 +5132,12 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The brush stamp, the tools the 3D preview takes clicks for and what it
     # marks on the ground, header-only.
     tests/unit/test_mapeditor_brush.c
+    # lgm_helicopter_speed: the parachute flies the rule's own speed on
+    # every heading, and the rule takes a fraction.
+    tests/unit/test_lgm_parachute_speed.c
+    # lgm_blast_shape: the open-ground area round an explosion that kills a
+    # builder.
+    tests/unit/test_lgm_blast_shape.c
     tests/unit/test_teleport_clears_rewind.c
     tests/unit/test_shell_rewind_rules.c
     tests/unit/test_input_gate.c
@@ -6075,6 +6085,7 @@ set(_unit_test_names
     brain_sandbox_hostile_astar_log_removed
     brain_sandbox_hostile_file_jail
     brain_sandbox_hostile_off_map_terrain
+    brain_sandbox_jit_limits
     brain_msgh_budget_kill_no_traceback
     brain_msgh_real_error_keeps_traceback
     brain_inbox_push_peek_fifo
@@ -6714,6 +6725,13 @@ set(_unit_test_names
     lgm_kill_seen_out_already_dead
     lgm_kill_seen_out_tank_hit_blast
     lgm_kill_seen_out_dead_tank
+    lgm_blast_dead_pill_edge
+    lgm_blast_dead_pill_far_corner
+    lgm_blast_live_pill_unchanged
+    lgm_blast_pill_kill_shot
+    lgm_blast_shell_runs_out_dead_pill
+    lgm_blast_shell_hits_tank_dead_pill
+    lgm_blast_tank_explosion_kills_pill
     lgm_start_offset
     braindbg_second_round_new_dir
     lgm_draw_own_matches_wire
@@ -6871,6 +6889,17 @@ set(_unit_test_names
     mapedit_brush_3d_tools
     mapedit_view3d_selection
     mapedit_view3d_pending
+    lgm_parachute_speed_same_on_every_heading
+    lgm_parachute_speed_takes_a_fraction
+    lgm_parachute_wide_step_lands
+    lgm_parachute_moved_in_flight
+    lgm_parachute_put_back_starts_exact
+    lgm_blast_shape_half_square
+    lgm_blast_shape_mac_box
+    lgm_blast_shape_mac_area
+    lgm_blast_shape_solid_square
+    lgm_blast_shape_classic_matches_old
+    lgm_blast_shape_pill_range
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
@@ -7367,6 +7396,9 @@ set(_unit_test_names
     tank_drop_pills_map_edge
     tank_drop_pills_hostile_map
     tank_drop_pills_no_room
+    tank_drop_pills_quit_no_room
+    tank_drop_pills_quit_map_event
+    tank_drop_pills_no_room_other_tank
     lgm_drop_pill_spiral
     lgm_drop_pill_no_room
     util_spiral_north
@@ -7583,6 +7615,9 @@ set(_unit_test_names
     scenario_flow_set_game_time
     scenario_flow_set_game_time_refusals
     scenario_flow_arm_records
+    game_time_limit_counts_frames
+    game_time_start_delay_counts_frames
+    game_time_lobby_minutes
     scenario_rule_index_matches_table
     scenario_rule_set
     scenario_rule_set_float
@@ -7768,6 +7803,8 @@ set(_unit_test_names
     scenario_validate_trigger_announce_clear
     scenario_validate_trigger_arg_literal
     scenario_validate_rule_pair_key
+    scenario_validate_rule_pair_mended
+    scenario_validate_rule_pair_alone
     scenario_validate_needs_bots_missing
     scenario_validate_needs_bots_declared
     scenario_lua_every_row_answers
@@ -8388,6 +8425,42 @@ target_sources(Scene3dShot PRIVATE
     src/bolo/screencalc.c
     src/gui/sdl3/sprite_positions.c)
 target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
+
+# unit_test_names_match: every test registered in tests/unit/test_main.c
+# must be in _unit_test_names, so CTest runs it. Left out on purpose: the
+# fixture writers above (test_main.c s_fixtureWriters) and the netdebug_*
+# tests, which the WB_NETDEBUG block further down registers. A test that is
+# missing stops the configure with its name. The match ends at the comma
+# after the name, so a registration wrapped onto two lines is read too.
+set(_unit_test_on_demand
+    wire_corpus_capture
+    spectator_seed_capture
+    wbv_v2_capture
+    wbv_summary_capture
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/test_main.c"
+     _unit_test_main_lines
+     REGEX "^[ \t]*{[ \t]*\"[^\"]+\"[ \t]*,")
+set(_unit_test_missing "")
+foreach(_line IN LISTS _unit_test_main_lines)
+    string(REGEX REPLACE "^[ \t]*{[ \t]*\"([^\"]+)\".*$" "\\1"
+           _unit_test_main_name "${_line}")
+    if(NOT _unit_test_main_name IN_LIST _unit_test_names
+       AND NOT _unit_test_main_name IN_LIST _unit_test_on_demand
+       AND NOT _unit_test_main_name MATCHES "^netdebug_")
+        list(APPEND _unit_test_missing ${_unit_test_main_name})
+    endif()
+endforeach()
+if(_unit_test_missing)
+    list(JOIN _unit_test_missing ", " _unit_test_missing_text)
+    message(FATAL_ERROR
+            "unit_test_names_match: tests/unit/test_main.c registers tests "
+            "that are not in _unit_test_names: ${_unit_test_missing_text}. "
+            "Add each one to _unit_test_names in CMakeLists.txt.")
+endif()
+
 foreach(_name IN LISTS _unit_test_names)
     add_test(NAME unit.${_name}
              COMMAND $<TARGET_FILE:WinBoloUnitTests> --test ${_name})

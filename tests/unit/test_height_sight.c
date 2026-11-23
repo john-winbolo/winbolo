@@ -126,7 +126,7 @@ int run_height_sight_rules(void) {
         UT_ASSERT(enc(&evt, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
         /* The tail stops at height_sight: tank_free_steering, after it, is
            left off. */
-        UT_ASSERT(len == CTRL_SIM_RULES_MAX_BODY_LEN - 1);
+        UT_ASSERT(len == CTRL_SIM_RULES_EXT3_BODY_LEN - 1);
         UT_ASSERT(dec(buf, len, &back));
         UT_ASSERT_MSG(back.u.simRules.height_sight == 1 &&
                           back.u.simRules.height_step_block == 0,
