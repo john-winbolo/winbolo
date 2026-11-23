@@ -98,6 +98,7 @@ int run_scene3d_mesh_primitives(void) {
                     (v->pos[2] - mid[2]) * v->normal[2];
         UT_ASSERT_MSG(out > 0.9f, "vertex %u faces inward", (unsigned)i);
         UT_ASSERT(v->uv[0] == SCENE3D_UV_NONE && v->uv[1] == SCENE3D_UV_NONE);
+        UT_ASSERT(v->tag[0] == SCENE3D_TAG_NONE && v->tag[1] == 0.0f);
         UT_ASSERT(memcmp(v->rgba, kRed, 4) == 0);
     }
     UT_ASSERT(scene3dMeshBounds(&m, blo, bhi));
@@ -358,8 +359,8 @@ int run_scene3d_models(void) {
     }
 
     /* Smoke and dust are see-through and thin out; a flash and the fire of
-     * an explosion glow, which is a vertex whose texture coordinate names
-     * the glow material. */
+     * an explosion glow, which is a vertex whose tag names the glow
+     * material. */
     {
         int last = 256;
         uint32_t i, glow = 0, clear = 0;
@@ -373,22 +374,22 @@ int run_scene3d_models(void) {
             UT_ASSERT(m.verts[9].rgba[3] < last && m.verts[9].rgba[3] > 0);
             last = m.verts[9].rgba[3];
             for (i = 0; i < m.vertCount; i++) {
-                UT_ASSERT(m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
-                          m.verts[i].uv[1] == SCENE3D_MATERIAL_FACING);
+                UT_ASSERT(m.verts[i].tag[0] == SCENE3D_MATERIAL_FACING &&
+                          m.verts[i].tag[1] == 0.0f);
                 UT_ASSERT(m.verts[i].rgba[3] < 255);
             }
         }
         scene3dMeshClear(&m);
         UT_ASSERT(scene3dModelMuzzleFlash(&m, 0));
         for (i = 0; i < m.vertCount; i++) {
-            UT_ASSERT(m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
-                      m.verts[i].uv[1] == SCENE3D_MATERIAL_GLOW);
+            UT_ASSERT(m.verts[i].tag[0] == SCENE3D_MATERIAL_GLOW &&
+                      m.verts[i].tag[1] == 0.0f);
         }
         scene3dMeshClear(&m);
         UT_ASSERT(scene3dModelExplosion(&m, 5));
         for (i = 0; i < m.vertCount; i++) {
-            if (m.verts[i].uv[0] == SCENE3D_UV_MATERIAL &&
-                m.verts[i].uv[1] == SCENE3D_MATERIAL_GLOW) {
+            if (m.verts[i].tag[0] == SCENE3D_MATERIAL_GLOW &&
+                m.verts[i].tag[1] == 0.0f) {
                 glow++;
             }
             if (m.verts[i].rgba[3] < 255) clear++;

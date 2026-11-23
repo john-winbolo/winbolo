@@ -137,14 +137,14 @@ static bool addGem(Scene3dMesh *out, float cx, float cy, float cz, float r,
                                rgba, 0);
 }
 
-/* Names the material of every vertex from firstVert on in its texture
- * coordinate, with `carried` beside it (SCENE3D_UV_CARRY). */
+/* Names the material of every vertex from firstVert on in its tag, with
+ * `carried` beside it (SCENE3D_TAG_NONE). */
 static void setCarry(Scene3dMesh *m, uint32_t firstVert, float material,
                      float carried) {
   uint32_t i;
   for (i = firstVert; i < m->vertCount; i++) {
-    m->verts[i].uv[0] = SCENE3D_UV_CARRY(carried);
-    m->verts[i].uv[1] = material;
+    m->verts[i].tag[0] = material;
+    m->verts[i].tag[1] = carried;
   }
 }
 
@@ -162,8 +162,9 @@ static void addFoamVert(Scene3dMesh *out, float x, float y, float z,
   v->normal[0] = 0.0f;
   v->normal[1] = 1.0f;
   v->normal[2] = 0.0f;
-  v->uv[0] = SCENE3D_UV_CARRY(broken);
-  v->uv[1] = material;
+  v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+  v->tag[0] = material;
+  v->tag[1] = broken;
   v->rgba[0] = rgb[0];
   v->rgba[1] = rgb[1];
   v->rgba[2] = rgb[2];
@@ -253,8 +254,8 @@ static bool addTrackQuad(Scene3dMesh *out, const float p0[3], const float p1[3],
             : scene3dMeshAddQuad(out, p0, p1, p2, p3, NULL, rgba);
   if (!ok) return false;
   setCarry(out, first, SCENE3D_MATERIAL_TRACK, a);
-  out->verts[first + (flip ? 3u : 1u)].uv[0] = SCENE3D_UV_CARRY(b);
-  out->verts[first + 2u].uv[0] = SCENE3D_UV_CARRY(b);
+  out->verts[first + (flip ? 3u : 1u)].tag[1] = b;
+  out->verts[first + 2u].tag[1] = b;
   return true;
 }
 
@@ -754,8 +755,8 @@ bool scene3dModelBase(Scene3dMesh *out, const uint8_t colour[4]) {
                 -0.406f, colour);
     for (k = first; ok && k < out->vertCount; k++) {
       float along = out->verts[k].pos[0] + 0.40f;
-      out->verts[k].uv[0] = SCENE3D_UV_CARRY(along > 0.0f ? along : 0.0f);
-      out->verts[k].uv[1] = SCENE3D_MATERIAL_CLOTH;
+      out->verts[k].tag[0] = SCENE3D_MATERIAL_CLOTH;
+      out->verts[k].tag[1] = along > 0.0f ? along : 0.0f;
     }
   }
   return ok;
@@ -804,6 +805,8 @@ bool scene3dModelBeam(Scene3dMesh *out, const uint8_t colour[4],
         v->pos[2] = dz * across;
         v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
         v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+        v->tag[0] = SCENE3D_TAG_NONE;
+        v->tag[1] = 0.0f;
         v->rgba[0] = colour[0];
         v->rgba[1] = colour[1];
         v->rgba[2] = colour[2];
@@ -906,8 +909,8 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
     float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
     if (up < 0.0f) up = 0.0f;
     if (up > 1.0f) up = 1.0f;
-    out->verts[k].uv[0] = SCENE3D_UV_CARRY(up * sqrtf(up));
-    out->verts[k].uv[1] = SCENE3D_MATERIAL_LEAVES;
+    out->verts[k].tag[0] = SCENE3D_MATERIAL_LEAVES;
+    out->verts[k].tag[1] = up * sqrtf(up);
   }
   return ok;
 }
@@ -960,8 +963,8 @@ static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole,
     float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
     if (up < 0.0f) up = 0.0f;
     if (up > 1.0f) up = 1.0f;
-    out->verts[k].uv[0] = SCENE3D_UV_CARRY(up * sqrtf(up));
-    out->verts[k].uv[1] = SCENE3D_MATERIAL_LEAVES_FAR;
+    out->verts[k].tag[0] = SCENE3D_MATERIAL_LEAVES_FAR;
+    out->verts[k].tag[1] = up * sqrtf(up);
   }
   return ok;
 }
@@ -1088,8 +1091,8 @@ static void setAlpha(Scene3dMesh *m, uint32_t firstVert, int alpha) {
 static void setGlow(Scene3dMesh *m, uint32_t firstVert) {
   uint32_t i;
   for (i = firstVert; i < m->vertCount; i++) {
-    m->verts[i].uv[0] = SCENE3D_UV_MATERIAL;
-    m->verts[i].uv[1] = SCENE3D_MATERIAL_GLOW;
+    m->verts[i].tag[0] = SCENE3D_MATERIAL_GLOW;
+    m->verts[i].tag[1] = 0.0f;
   }
 }
 
@@ -1254,8 +1257,9 @@ static bool addSoftDisc(Scene3dMesh *out, float cx, float cy, float cz,
     v->normal[1] = 0.0f;
     v->normal[2] = 1.0f;
     /* Turned to face the eye by the drawer. */
-    v->uv[0] = SCENE3D_UV_MATERIAL;
-    v->uv[1] = SCENE3D_MATERIAL_FACING;
+    v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+    v->tag[0] = SCENE3D_MATERIAL_FACING;
+    v->tag[1] = 0.0f;
     v->rgba[0] = rgb[0];
     v->rgba[1] = rgb[1];
     v->rgba[2] = rgb[2];
@@ -1724,8 +1728,8 @@ bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
                      AERIAL_CLOTH_HALF, team);
     for (k = first; ok && k < out->vertCount; k++) {
       float along = out->verts[k].pos[2];
-      out->verts[k].uv[0] = SCENE3D_UV_CARRY(along > 0.0f ? along : 0.0f);
-      out->verts[k].uv[1] = SCENE3D_MATERIAL_CLOTH;
+      out->verts[k].tag[0] = SCENE3D_MATERIAL_CLOTH;
+      out->verts[k].tag[1] = along > 0.0f ? along : 0.0f;
     }
   }
   return ok;

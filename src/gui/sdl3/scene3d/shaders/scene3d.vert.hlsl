@@ -43,6 +43,7 @@ struct VertexInput {
   float3 normal : TEXCOORD1;
   float2 uv     : TEXCOORD2;
   float4 colour : TEXCOORD3;
+  float2 tag    : TEXCOORD4;
 };
 
 struct VertexOutput {
@@ -54,6 +55,9 @@ struct VertexOutput {
   float2 extra    : TEXCOORD5; /* a track's links: how far round the loop this
                                   point has come, in links, and how blurred
                                   they are by speed, 0..1 */
+  float2 tag      : TEXCOORD6; /* the material the vertex names, without
+                                  where its tree's trunk is, or -1 for none;
+                                  and what it carries */
   float4 clipPos  : SV_Position;
 };
 
@@ -61,22 +65,19 @@ VertexOutput main(VertexInput input) {
   VertexOutput output;
   float3 pos = input.pos;
   float4 colour = input.colour;
-  /* A vertex that names its material in v (SCENE3D_UV_MATERIAL) carries one
-   * more number in u, counted down from -2: what it is depends on the
-   * material. */
+  /* A vertex that names its material in its tag (SCENE3D_TAG_NONE) carries
+   * one more number beside it: what it is depends on the material. */
   float material = -1.0;
   float carried = 0.0;
-  /* Leaves may have where their tree's trunk is added to v
+  /* Leaves may have where their tree's trunk is added to the material
    * (SCENE3D_LEAF_ANCHOR): 32 times a whole number, read back here by a
    * division by a power of two, which is exact on any hardware. */
   float anchor = 0.0;
-  float2 uv = input.uv;
-  if (input.uv.x < -1.5) {
-    float named = floor(input.uv.y + 0.5);
+  if (input.tag.x > -0.5) {
+    float named = floor(input.tag.x + 0.5);
     anchor = floor(named / 32.0);
     material = named - anchor * 32.0;
-    carried = -2.0 - input.uv.x;
-    uv.y = material;
+    carried = input.tag.y;
   }
   output.extra = float2(0.0, 0.0);
 
@@ -164,7 +165,8 @@ VertexOutput main(VertexInput input) {
   /* The model matrices the view uses turn, move and scale evenly, so the
    * upper 3x3 is enough for a normal. */
   output.normal = mul((float3x3)uModel, input.normal);
-  output.uv = uv;
+  output.uv = input.uv;
+  output.tag = float2(material, input.tag.y);
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);
   output.distance = output.clipPos.w;

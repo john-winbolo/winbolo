@@ -27,8 +27,9 @@
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
  * 13 leaves from far off, 15 a forest's middle, 16 small things on the ground,
  * 17 paving, 18 foam.
- * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
- * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
+ * A vertex that names its material in its tag (SCENE3D_TAG_NONE) has it in
+ * tag.x instead, as the vertex shader passes it on, and what it carries in
+ * tag.y. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
  *
  * Colours may come out brighter than white: a face in full sun, a glint on
@@ -109,6 +110,8 @@ struct FragmentInput {
   float4 colour   : TEXCOORD3;
   float  distance : TEXCOORD4;
   float2 extra    : TEXCOORD5; /* a track's links and their blur */
+  float2 tag      : TEXCOORD6; /* the material named, -1 for none, and what
+                                  it carries */
   float4 pixelPos : SV_Position;
 };
 
@@ -274,8 +277,8 @@ float thinnedAt(float2 p) {
 float4 main(FragmentInput input) : SV_Target0 {
   /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
   float thin = 0.0;
-  if (uFade.x > 0.5 && input.uv.x < -1.5) {
-    float named = floor(input.uv.y + 0.5);
+  if (uFade.x > 0.5 && input.tag.x > -0.5) {
+    float named = floor(input.tag.x + 0.5);
     if ((named > 8.5 && named < 9.5) || (named > 12.5 && named < 13.5) ||
         (named > 14.5 && named < 15.5)) {
       thin = thinnedAt(input.worldPos.xz);
@@ -326,9 +329,9 @@ float4 main(FragmentInput input) : SV_Target0 {
 
   float normalLength = length(input.normal);
   float material = floor(normalLength + 0.5);
-  if (input.uv.x < -1.5) {
-    /* SCENE3D_UV_MATERIAL: the material is in v. */
-    material = floor(input.uv.y + 0.5);
+  if (input.tag.x > -0.5) {
+    /* The material is named in the tag. */
+    material = floor(input.tag.x + 0.5);
   }
   float3 normal = normalLength > 0.001 ? input.normal / normalLength
                                        : float3(0.0, 1.0, 0.0);
@@ -355,7 +358,7 @@ float4 main(FragmentInput input) : SV_Target0 {
      * ends. A vertex whose material is its normal's length is all one or
      * the other. */
     float wet = material > 4.5 ? 1.0 : 0.0;
-    if (input.uv.x < -1.5) {
+    if (input.tag.x > -0.5) {
       wet = saturate(normalLength - 1.0);
       wet = wet * wet * (3.0 - 2.0 * wet);
     }
@@ -595,7 +598,7 @@ float4 main(FragmentInput input) : SV_Target0 {
              (material > 17.5 && material < 18.5)) {
     /* Bow wave and foam: white water lying on the surface, its alpha how
      * much of the place it covers, broken as much as it carries. */
-    float broken = input.uv.x < -1.5 ? saturate(-2.0 - input.uv.x) : 0.0;
+    float broken = input.tag.x > -0.5 ? saturate(input.tag.y) : 0.0;
     colour.a = foamCover(input.worldPos.xz, colour.a, broken, pixel);
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;

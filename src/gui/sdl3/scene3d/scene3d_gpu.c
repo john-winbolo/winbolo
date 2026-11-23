@@ -589,7 +589,7 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   bufferDesc.pitch = sizeof(Scene3dVertex);
   bufferDesc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-  SDL_GPUVertexAttribute attrs[4];
+  SDL_GPUVertexAttribute attrs[5];
   SDL_zeroa(attrs);
   attrs[0].location = 0;
   attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
@@ -603,6 +603,9 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   attrs[3].location = 3;
   attrs[3].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
   attrs[3].offset = offsetof(Scene3dVertex, rgba);
+  attrs[4].location = 4;
+  attrs[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+  attrs[4].offset = offsetof(Scene3dVertex, tag);
 
   SDL_GPUColorTargetDescription colourDesc;
   SDL_zero(colourDesc);
@@ -1011,7 +1014,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
    * grid; solid ground too level to cast a shadow; everything else solid;
    * what stands in for the detail, the spare part of it last; and the
    * see-through ones. Ground here is a triangle whose vertices name their
-   * material in their texture coordinate; it casts when it is steeper than
+   * material in their tag; it casts when it is steeper than
    * the sun is ever likely to be high. */
   enum {
     KIND_LEVEL = SCENE3D_DETAIL_PARTS,
@@ -1036,8 +1039,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
    * them. */
   bool standIns = false, trees = false;
   for (Uint32 i = 0; i < mesh->vertCount; i++) {
-    float material = SCENE3D_VERTEX_MATERIAL(mesh->verts[i].uv[1]);
-    if (mesh->verts[i].uv[0] > SCENE3D_UV_MATERIAL) {
+    float material = SCENE3D_VERTEX_MATERIAL(mesh->verts[i].tag[0]);
+    if (!SCENE3D_VERTEX_NAMED(&mesh->verts[i])) {
       continue;
     }
     standIns = standIns || material == SCENE3D_MATERIAL_LEAVES_FAR;
@@ -1060,16 +1063,15 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                         *v2 = &mesh->verts[t[2]];
     if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
       kind = KIND_SOFT;
-    } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_CANOPY &&
-               v0->uv[0] <=
-                   SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f)) {
+    } else if (SCENE3D_VERTEX_NAMED(v0) &&
+               SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_CANOPY &&
+               v0->tag[1] >= SCENE3D_CARRY_NO_SHADOW - 0.5f) {
       /* The middle of a forest casts on nothing but itself: drawn with the
          level ground, which is not in the shadow map. */
       kind = KIND_LEVEL;
-    } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               (SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_TUFT ||
-                (standIns && SCENE3D_VERTEX_MATERIAL(v0->uv[1]) ==
+    } else if (SCENE3D_VERTEX_NAMED(v0) &&
+               (SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_TUFT ||
+                (standIns && SCENE3D_VERTEX_MATERIAL(v0->tag[0]) ==
                                 SCENE3D_MATERIAL_LEAVES))) {
       int cx = cellW > 1e-6f ? (int)((v0->pos[0] - lo[0]) / cellW) : 0;
       int cz = cellD > 1e-6f ? (int)((v0->pos[2] - lo[2]) / cellD) : 0;
@@ -1078,7 +1080,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       if (cx >= SCENE3D_DETAIL_ACROSS) cx = SCENE3D_DETAIL_ACROSS - 1;
       if (cz >= SCENE3D_DETAIL_ACROSS) cz = SCENE3D_DETAIL_ACROSS - 1;
       kind = cz * SCENE3D_DETAIL_ACROSS + cx +
-             (SCENE3D_VERTEX_MATERIAL(v0->uv[1]) == SCENE3D_MATERIAL_TUFT
+             (SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_TUFT
                   ? 0
                   : SCENE3D_DETAIL_CELLS);
       for (int corner = 0; corner < 3; corner++) {
@@ -1089,14 +1091,13 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
         }
         cellUsed[kind] = true;
       }
-    } else if (v0->uv[0] <= SCENE3D_UV_MATERIAL &&
-               SCENE3D_VERTEX_MATERIAL(v0->uv[1]) ==
+    } else if (SCENE3D_VERTEX_NAMED(v0) &&
+               SCENE3D_VERTEX_MATERIAL(v0->tag[0]) ==
                    SCENE3D_MATERIAL_LEAVES_FAR) {
-      kind = v0->uv[0] <= SCENE3D_UV_CARRY(SCENE3D_CARRY_SPARE - 0.5f)
-                 ? KIND_SPARE
-                 : KIND_SIMPLE;
-    } else if (v0->uv[0] == SCENE3D_UV_MATERIAL &&
-               v0->uv[1] < SCENE3D_MATERIAL_GLOW) {
+      kind = v0->tag[1] >= SCENE3D_CARRY_SPARE - 0.5f ? KIND_SPARE
+                                                      : KIND_SIMPLE;
+    } else if (SCENE3D_VERTEX_NAMED(v0) && v0->tag[1] == 0.0f &&
+               v0->tag[0] < SCENE3D_MATERIAL_GLOW) {
       float e1[3], e2[3];
       for (int k = 0; k < 3; k++) {
         e1[k] = v1->pos[k] - v0->pos[k];
@@ -1153,10 +1154,10 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       const Scene3dVertex *v = &mesh->verts[ordered[i]];
       /* Tracks, leaves, cloth, a gun and a bow wave are moved by the
        * vertex shader with the draw's own motion. */
-      still = !(v->uv[0] <= SCENE3D_UV_MATERIAL &&
-                v->uv[1] >= SCENE3D_MATERIAL_TRACK &&
-                v->uv[1] != SCENE3D_MATERIAL_FACING &&
-                v->uv[1] != SCENE3D_MATERIAL_FOAM);
+      still = !(SCENE3D_VERTEX_NAMED(v) &&
+                v->tag[0] >= SCENE3D_MATERIAL_TRACK &&
+                v->tag[0] != SCENE3D_MATERIAL_FACING &&
+                v->tag[0] != SCENE3D_MATERIAL_FOAM);
     }
     if (still) {
       gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
@@ -2333,8 +2334,7 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
     const Scene3dVertex *in = &mesh->soft[i];
     Scene3dVertex *out = &gpu->batchVerts[gpu->batchCount++];
     *out = *in;
-    if (in->uv[0] <= SCENE3D_UV_MATERIAL &&
-        in->uv[1] == SCENE3D_MATERIAL_FACING) {
+    if (SCENE3D_VERTEX_NAMED(in) && in->tag[0] == SCENE3D_MATERIAL_FACING) {
       float x = (in->pos[0] * turnCos - in->pos[1] * turnSin) * scale;
       float y = (in->pos[0] * turnSin + in->pos[1] * turnCos) * scale;
       float z = in->pos[2] * scale;
@@ -2346,8 +2346,8 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
       out->normal[0] = 0.0f;
       out->normal[1] = 1.0f;
       out->normal[2] = 0.0f;
-      out->uv[0] = SCENE3D_UV_MATERIAL;
-      out->uv[1] = SCENE3D_MATERIAL_PLAIN;
+      out->tag[0] = SCENE3D_MATERIAL_PLAIN;
+      out->tag[1] = 0.0f;
       continue;
     }
     for (int c = 0; c < 3; c++) {

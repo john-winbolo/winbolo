@@ -42,13 +42,17 @@
  *  Texture coordinates
  *    u right, v down, 0..1 across the whole atlas texture. A
  *    vertex that takes no texture uses SCENE3D_UV_NONE for
- *    both and is drawn in its colour alone.
+ *    both and is drawn in its colour alone. Texture
+ *    coordinates carry nothing else.
  *
  *  Materials
  *    The length of a vertex's normal names the surface it
  *    belongs to, one of SCENE3D_MATERIAL_*. The builders
  *    make unit normals, which is the plain material, and
- *    scene3dMeshSetMaterial lengthens them. The drawer
+ *    scene3dMeshSetMaterial lengthens them. A vertex may
+ *    instead name its material in its tag (see
+ *    SCENE3D_TAG_NONE), which every material that moves
+ *    does. The drawer
  *    lights every material from the normal's direction and
  *    adds the material's pattern: ripples that move with the
  *    frame's time on water, a mottle on ground, brick
@@ -87,12 +91,18 @@ extern "C" {
 
 #define SCENE3D_WALL_HEIGHT 1.0f
 #define SCENE3D_UV_NONE     (-1.0f)
-/* A vertex whose u is this takes no texture either, and its v is its
- * material in place of its normal's length. Its normal is then free to be
- * any direction at each corner of a triangle, which is how rounded ground is
- * lit smoothly: normals of one length that point different ways shorten
- * between the corners, and a length could not name the material. */
-#define SCENE3D_UV_MATERIAL (-2.0f)
+/* A vertex's tag is two numbers: its material, and one more number carried
+ * beside the material whose meaning depends on the material. A tag[0] of
+ * SCENE3D_TAG_NONE names nothing, and the vertex's material is its normal's
+ * length; tag[1] is then 0. Otherwise tag[0] is the material in place of the
+ * normal's length, which is then free to be any direction at each corner of
+ * a triangle: that is how rounded ground is lit smoothly, since normals of
+ * one length that point different ways shorten between the corners and a
+ * length could not name the material. tag[1] is the carried number, 0 or
+ * more. A tag leaves the texture coordinates alone. */
+#define SCENE3D_TAG_NONE    (-1.0f)
+/* Whether vertex `v` names its material in its tag. */
+#define SCENE3D_VERTEX_NAMED(v) ((v)->tag[0] >= 0.0f)
 
 #define SCENE3D_MATERIAL_UNLIT   0.0f
 #define SCENE3D_MATERIAL_PLAIN   1.0f
@@ -102,15 +112,15 @@ extern "C" {
 #define SCENE3D_MATERIAL_SWAMP   5.0f
 #define SCENE3D_MATERIAL_ROCK    6.0f
 #define SCENE3D_MATERIAL_GLOW    7.0f /* brighter than its own colour */
-/* The materials below move, and are only ever named through
- * SCENE3D_UV_MATERIAL, with one more number carried beside the material:
- * SCENE3D_UV_CARRY. A drawer that knows none of them draws them as plain. */
+/* The materials below move, and are only ever named in a vertex's tag, with
+ * one more number carried beside the material in tag[1]. A drawer that knows
+ * none of them draws them as plain. */
 #define SCENE3D_MATERIAL_TRACK   8.0f  /* a tank's track: links that run
                                           round it. Carries how far round the
                                           loop the vertex is, in squares */
 #define SCENE3D_MATERIAL_LEAVES  9.0f  /* sways in the wind. Carries how far
-                                          the vertex sways, 0 for none. Its v
-                                          may also say where its tree's
+                                          the vertex sways, 0 for none. Its
+                                          tag[0] may also say where its tree's
                                           trunk is: see
                                           SCENE3D_LEAF_ANCHOR */
 #define SCENE3D_MATERIAL_CLOTH   10.0f /* a flag. Carries how far the vertex
@@ -172,7 +182,7 @@ extern "C" {
  * triangle out of the shadow map: the middle of a forest casts on nothing
  * but itself. */
 #define SCENE3D_CARRY_NO_SHADOW 4.0f
-/* What to add to the v of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
+/* What to add to the tag[0] of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
  * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
  * squares east and dz south of its tree's trunk, each within 0.49: the
  * drawer shrinks a whole tree towards its trunk, into the crown that stands
@@ -180,9 +190,10 @@ extern "C" {
  * drawn, so no tree changes at once. Nothing added says nothing and the tree
  * is never shrunk. Each offset is kept in 128ths of a square, and the two
  * are whole numbers in a float that the drawer reads back as they are, with
- * no arithmetic that could round: v is the material plus
+ * no arithmetic that could round: tag[0] is the material plus
  * SCENE3D_LEAF_ANCHOR_STEP times a whole number under 16384, exact in a
- * float. SCENE3D_VERTEX_MATERIAL gives back the material of any v. */
+ * float. SCENE3D_VERTEX_MATERIAL gives back the material of any tag[0] that
+ * names one. */
 #define SCENE3D_LEAF_ANCHOR_STEP 32.0f
 #define SCENE3D_LEAF_ANCHOR_PART(d)                                  \
   ((d) <= -0.49f ? 1.0f : (d) >= 0.49f ? 127.0f                      \
@@ -193,9 +204,6 @@ extern "C" {
 #define SCENE3D_VERTEX_MATERIAL(v)                                   \
   ((v) - SCENE3D_LEAF_ANCHOR_STEP *                                  \
              (float)(int)((v) / SCENE3D_LEAF_ANCHOR_STEP))
-/* The u of a vertex that names its material in v and carries `carried`, which
- * is 0 or more, beside it. SCENE3D_UV_CARRY(0) is SCENE3D_UV_MATERIAL. */
-#define SCENE3D_UV_CARRY(carried) (SCENE3D_UV_MATERIAL - (carried))
 
 /* The alpha, 0..254, that tells the drawer water is `depth` squares deep:
  * depths from -SCENE3D_WATER_DEPTH_BIAS (a bed that far above the surface)
@@ -211,14 +219,20 @@ extern "C" {
                        : (int)(((depth) + SCENE3D_WATER_DEPTH_BIAS) /      \
                                SCENE3D_WATER_DEPTH_SPAN * 254.0f + 0.5f)))
 
-/* 36 bytes, no padding. rgba multiplies the texture sample, or is the whole
- * colour where the vertex takes no texture. */
+/* 44 bytes, no padding. rgba multiplies the texture sample, or is the whole
+ * colour where the vertex takes no texture. tag is the material and what it
+ * carries (SCENE3D_TAG_NONE). */
 typedef struct Scene3dVertex {
   float   pos[3];
   float   normal[3];
   float   uv[2];
+  float   tag[2];
   uint8_t rgba[4];
 } Scene3dVertex;
+
+/* Fails to compile where the vertex is not the 44 bytes above, as it would be
+ * with padding in it. */
+typedef char scene3dVertexIs44Bytes[sizeof(Scene3dVertex) == 44 ? 1 : -1];
 
 /* A growable triangle list. The builders append; the drawer uploads. Owned by
  * whoever made it. */

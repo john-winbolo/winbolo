@@ -222,6 +222,8 @@ static void meshAddQuad(Scene3dMesh *mesh, const Vec3 corners[4],
     v->normal[2] = normal.z;
     v->uv[0] = uv != NULL ? uv[i * 2] : SCENE3D_UV_NONE;
     v->uv[1] = uv != NULL ? uv[i * 2 + 1] : SCENE3D_UV_NONE;
+    v->tag[0] = SCENE3D_TAG_NONE;
+    v->tag[1] = 0.0f;
     memcpy(v->rgba, rgba, 4);
   }
   static const uint32_t order[6] = {0, 1, 2, 0, 2, 3};
@@ -959,7 +961,8 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   Scene3dMesh mesh;
   scene3dMeshInit(&mesh);
   bool ok = true;
-  Uint64 building = 0;
+  Uint64 building = 0, uploading = 0;
+  uint64_t vertices = 0;
   int built = 0;
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
@@ -972,34 +975,37 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
       built += mesh.indexCount > 0 ? 1 : 0;
       if (ok && mesh.indexCount > 0) {
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
+        Uint64 sent = SDL_GetTicksNS();
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        uploading += SDL_GetTicksNS() - sent;
+        vertices += mesh.vertCount;
         ok = scene->chunk[i] != NULL;
         scene->triangles += mesh.indexCount / 3;
         for (uint32_t t = 0; t + 2 < mesh.indexCount; t += 3) {
           const Scene3dVertex *a = &mesh.verts[mesh.indices[t]];
           const Scene3dVertex *b = &mesh.verts[mesh.indices[t + 1]];
           const Scene3dVertex *c = &mesh.verts[mesh.indices[t + 2]];
-          bool named = a->uv[0] <= SCENE3D_UV_MATERIAL;
+          bool named = SCENE3D_VERTEX_NAMED(a);
           int part = 5;
           if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
             part = 2;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
                                   SCENE3D_MATERIAL_LEAVES) {
             part = 3;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
                                   SCENE3D_MATERIAL_LEAVES_FAR) {
             part = 4;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
                                   SCENE3D_MATERIAL_CANOPY) {
             part = 6;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->uv[1]) ==
+          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
                                   SCENE3D_MATERIAL_TUFT) {
             part = 7;
-          } else if (named && a->uv[1] == SCENE3D_MATERIAL_ROCK) {
+          } else if (named && a->tag[0] == SCENE3D_MATERIAL_ROCK) {
             part = 1;
-          } else if (named && (a->uv[1] == SCENE3D_MATERIAL_GROUND ||
-                               a->uv[1] == SCENE3D_MATERIAL_SWAMP ||
-                               a->uv[1] == SCENE3D_MATERIAL_PLAIN)) {
+          } else if (named && (a->tag[0] == SCENE3D_MATERIAL_GROUND ||
+                               a->tag[0] == SCENE3D_MATERIAL_SWAMP ||
+                               a->tag[0] == SCENE3D_MATERIAL_PLAIN)) {
             part = 0;
           }
           gBuiltParts[part]++;
@@ -1030,6 +1036,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   if (built > 0) {
     printf("ground: %d chunks built in %.1f ms, %.2f ms each\n", built,
            (double)building / 1.0e6, (double)building / 1.0e6 / (double)built);
+    printf("ground: %llu vertices, %llu vertex bytes, uploaded in %.1f ms\n",
+           (unsigned long long)vertices,
+           (unsigned long long)(vertices * sizeof(Scene3dVertex)),
+           (double)uploading / 1.0e6);
     printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
            "%u forest roof, %u ground detail, %u other triangles\n",
            gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],

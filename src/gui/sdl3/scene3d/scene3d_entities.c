@@ -1336,6 +1336,8 @@ static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
   v->normal[1] = 1.0f;
   v->normal[2] = 0.0f;
   v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+  v->tag[0] = SCENE3D_TAG_NONE;
+  v->tag[1] = 0.0f;
   v->rgba[0] = rgb[0];
   v->rgba[1] = rgb[1];
   v->rgba[2] = rgb[2];
@@ -1543,8 +1545,9 @@ static void fxWakeTrail(Scene3dEntityState *es, FxTrail *w, Scene3dMesh *mesh) {
       v->normal[0] = 0.0f;
       v->normal[1] = 1.0f;
       v->normal[2] = 0.0f;
-      v->uv[0] = SCENE3D_UV_CARRY(broken[j]);
-      v->uv[1] = SCENE3D_MATERIAL_FOAM;
+      v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+      v->tag[0] = SCENE3D_MATERIAL_FOAM;
+      v->tag[1] = broken[j];
       v->rgba[0] = kFoam[0];
       v->rgba[1] = kFoam[1];
       v->rgba[2] = kFoam[2];

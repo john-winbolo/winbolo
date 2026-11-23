@@ -146,6 +146,7 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(v->pos[2] >= (float)Y0 && v->pos[2] <= (float)(Y0 + 16));
         UT_ASSERT(v->uv[0] >= 0.125f && v->uv[0] <= 0.1875f);
         UT_ASSERT(v->uv[1] >= 0.25f && v->uv[1] <= 0.3125f);
+        UT_ASSERT(v->tag[0] == SCENE3D_TAG_NONE && v->tag[1] == 0.0f);
         UT_ASSERT(v->rgba[0] == 255 && v->rgba[1] == 255 && v->rgba[2] == 255);
     }
     /* The first square built is the chunk's north west one, and its first
@@ -159,15 +160,19 @@ int run_scene3d_ground_counts(void) {
     /* The plain builder paints whether or not it is handed an atlas. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, &atlas, NULL, CX, CY));
     UT_ASSERT(m.indexCount == 256 * 12);
-    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_MATERIAL);
+    UT_ASSERT(m.verts[0].tag[0] == SCENE3D_MATERIAL_GROUND &&
+              m.verts[0].tag[1] == 0.0f);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE);
 
     /* No atlas: painted ground with no texture, each square four triangles
-     * round its middle, marked as ground for the drawer in its texture
-     * coordinate with a unit normal. */
+     * round its middle, marked as ground for the drawer in its tag with a
+     * unit normal. */
     UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, NULL, CX, CY));
     UT_ASSERT(m.vertCount == 256 * 12 && m.indexCount == 256 * 12);
-    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_MATERIAL);
-    UT_ASSERT(m.verts[0].uv[1] == SCENE3D_MATERIAL_GROUND);
+    UT_ASSERT(m.verts[0].tag[1] == 0.0f);
+    UT_ASSERT(m.verts[0].tag[0] == SCENE3D_MATERIAL_GROUND);
+    UT_ASSERT(m.verts[0].uv[0] == SCENE3D_UV_NONE &&
+              m.verts[0].uv[1] == SCENE3D_UV_NONE);
     UT_ASSERT(m.verts[0].rgba[1] > m.verts[0].rgba[0]); /* green */
     UT_ASSERT(fabsf(m.verts[0].normal[1] - 1.0f) < 1e-4f);
 
@@ -315,8 +320,8 @@ int run_scene3d_ground_counts(void) {
         UT_ASSERT(scene3dGroundBuildChunk(&m, town, NULL, NULL, CX, CY));
         for (i = 0; i < m.vertCount; i++) {
             const Scene3dVertex *v = &m.verts[i];
-            if (v->uv[0] > -1.5f ||
-                SCENE3D_VERTEX_MATERIAL(v->uv[1]) != SCENE3D_MATERIAL_PAVING) {
+            if (!SCENE3D_VERTEX_NAMED(v) ||
+                SCENE3D_VERTEX_MATERIAL(v->tag[0]) != SCENE3D_MATERIAL_PAVING) {
                 continue;
             }
             paving++;
@@ -428,24 +433,23 @@ int run_scene3d_ground_counts(void) {
         for (i = 0; i < m.vertCount; i++) {
             const Scene3dVertex *v = &m.verts[i];
             int sx = (int)v->pos[0], sy = (int)v->pos[2];
-            if (v->uv[0] > SCENE3D_UV_MATERIAL) continue;
-            if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) == SCENE3D_MATERIAL_TUFT) {
+            if (!SCENE3D_VERTEX_NAMED(v)) continue;
+            if (SCENE3D_VERTEX_MATERIAL(v->tag[0]) == SCENE3D_MATERIAL_TUFT) {
                 tufts++;
                 UT_ASSERT(v->pos[1] <= 0.2f);
                 UT_ASSERT(sx != X0 + 12);
                 UT_ASSERT(!(sx == X0 + 14 && sy == Y0 + 3));
                 UT_ASSERT(!(sx >= X0 + 2 && sx < X0 + 9 && sy >= Y0 + 2 &&
                             sy < Y0 + 9));
-            } else if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) ==
+            } else if (SCENE3D_VERTEX_MATERIAL(v->tag[0]) ==
                        SCENE3D_MATERIAL_CANOPY) {
                 bool noShadow =
-                    v->uv[0] <=
-                    SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f);
+                    v->tag[1] >= SCENE3D_CARRY_NO_SHADOW - 0.5f;
                 roof++;
                 /* A forest's middle carries nothing for the drawer to move
                  * it by but the wind: no trunk beside its material and a
                  * normal of one length. */
-                UT_ASSERT(v->uv[1] == SCENE3D_MATERIAL_CANOPY);
+                UT_ASSERT(v->tag[0] == SCENE3D_MATERIAL_CANOPY);
                 UT_ASSERT(fabsf(sqrtf(v->normal[0] * v->normal[0] +
                                       v->normal[1] * v->normal[1] +
                                       v->normal[2] * v->normal[2]) - 1.0f) <
@@ -459,12 +463,12 @@ int run_scene3d_ground_counts(void) {
                     UT_ASSERT(v->pos[0] > (float)X0 + 4.6f &&
                               v->pos[0] < (float)X0 + 6.4f);
                 }
-            } else if (SCENE3D_VERTEX_MATERIAL(v->uv[1]) ==
+            } else if (SCENE3D_VERTEX_MATERIAL(v->tag[0]) ==
                        SCENE3D_MATERIAL_LEAVES) {
                 float len = sqrtf(v->normal[0] * v->normal[0] +
                                   v->normal[1] * v->normal[1] +
                                   v->normal[2] * v->normal[2]);
-                float packed = (v->uv[1] - SCENE3D_MATERIAL_LEAVES) /
+                float packed = (v->tag[0] - SCENE3D_MATERIAL_LEAVES) /
                                SCENE3D_LEAF_ANCHOR_STEP;
                 /* The offset is beside the material, and the normal is left
                    as the model made it. */
@@ -1032,8 +1036,7 @@ int run_scene3d_ground_heights(void) {
         for (i = 0; i < m.vertCount; i++) {
             const Scene3dVertex *v = &m.verts[i];
             if (v->rgba[3] < 255) clear++;
-            if (v->uv[0] != SCENE3D_UV_MATERIAL ||
-                v->uv[1] != SCENE3D_MATERIAL_ROCK) {
+            if (v->tag[1] != 0.0f || v->tag[0] != SCENE3D_MATERIAL_ROCK) {
                 continue;
             }
             rock++;

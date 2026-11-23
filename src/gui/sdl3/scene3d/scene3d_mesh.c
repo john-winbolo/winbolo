@@ -112,6 +112,8 @@ static uint32_t putVertex(Scene3dMesh *m, const float pos[3],
   out->normal[2] = normal[2];
   out->uv[0] = u;
   out->uv[1] = v;
+  out->tag[0] = SCENE3D_TAG_NONE;
+  out->tag[1] = 0.0f;
   out->rgba[0] = rgba[0];
   out->rgba[1] = rgba[1];
   out->rgba[2] = rgba[2];

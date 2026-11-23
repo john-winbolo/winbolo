@@ -589,6 +589,8 @@ static void putVert(Scene3dMesh *out, const float pos[3], const float n[3],
     v->normal[k] = n[k] * material;
   }
   v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+  v->tag[0] = SCENE3D_TAG_NONE;
+  v->tag[1] = 0.0f;
   memcpy(v->rgba, rgba, 4);
 }
 
@@ -2060,8 +2062,8 @@ static void softVert(const SoftCtx *ctx, int mx, int my, int i, int j,
   softTintOf(ctx, mx, my, i, j, v->tint);
 }
 
-/* A vertex whose material is in its texture coordinate, so its normal can
- * turn freely from one corner of a triangle to the next. */
+/* A vertex whose material is in its tag, so its normal can turn freely from
+ * one corner of a triangle to the next. */
 static void putSoftVert(Scene3dMesh *out, const float pos[3], const float n[3],
                         float material, const float rgb[3], uint8_t alpha) {
   Scene3dVertex *v = &out->verts[out->vertCount++];
@@ -2072,8 +2074,9 @@ static void putSoftVert(Scene3dMesh *out, const float pos[3], const float n[3],
     v->normal[k] = n[k];
     v->rgba[k] = (uint8_t)(c < 0.0f ? 0.0f : c > 255.0f ? 255.0f : c + 0.5f);
   }
-  v->uv[0] = SCENE3D_UV_MATERIAL;
-  v->uv[1] = material;
+  v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+  v->tag[0] = material;
+  v->tag[1] = 0.0f;
   v->rgba[3] = alpha;
 }
 
@@ -2348,6 +2351,8 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     }
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
+    o->tag[0] = SCENE3D_TAG_NONE;
+    o->tag[1] = 0.0f;
   }
   if (across > 0) {
     int tri[SOFT_RING_MAX][3];
@@ -3417,9 +3422,9 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
       v->normal[0] = 0.0f;
       v->normal[1] = 1.0f;
       v->normal[2] = 0.0f;
-      v->uv[0] = SCENE3D_UV_CARRY(canopyCarry(up - 0.02f) +
-                                  SCENE3D_CARRY_NO_SHADOW);
-      v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+      v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+      v->tag[0] = SCENE3D_MATERIAL_CANOPY;
+      v->tag[1] = canopyCarry(up - 0.02f) + SCENE3D_CARRY_NO_SHADOW;
       shaded(v->rgba, high ? kShade : kFloor, 1.0f, tint);
       if (high) sum += 1.0f;
       else rim = true;
@@ -3437,10 +3442,10 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     v->normal[0] = 0.0f;
     v->normal[1] = 1.0f;
     v->normal[2] = 0.0f;
-    v->uv[0] = SCENE3D_UV_CARRY(
-        canopyCarry((ROOF_SHADE_HEIGHT - 0.02f) * part) +
-        SCENE3D_CARRY_NO_SHADOW);
-    v->uv[1] = SCENE3D_MATERIAL_CANOPY;
+    v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+    v->tag[0] = SCENE3D_MATERIAL_CANOPY;
+    v->tag[1] = canopyCarry((ROOF_SHADE_HEIGHT - 0.02f) * part) +
+                SCENE3D_CARRY_NO_SHADOW;
     {
       Rgb mixed;
       for (i = 0; i < 3; i++) mixed[i] = (uint8_t)(mid[i] + 0.5f);
@@ -3474,10 +3479,10 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
       return false;
     }
     for (v = from; v < out->vertCount; v++) {
-      out->verts[v].uv[0] = SCENE3D_UV_CARRY(
+      out->verts[v].tag[0] = SCENE3D_MATERIAL_CANOPY;
+      out->verts[v].tag[1] =
           canopyCarry(out->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
-          (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW));
-      out->verts[v].uv[1] = SCENE3D_MATERIAL_CANOPY;
+          (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW);
     }
   }
   return true;
@@ -3532,13 +3537,13 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
       Scene3dVertex *vert = &out->verts[v];
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
-      vert->uv[1] += SCENE3D_LEAF_ANCHOR(dx, dz);
+      vert->tag[0] += SCENE3D_LEAF_ANCHOR(dx, dz);
     }
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */
     if (t >= 2) {
       for (v = first; v < out->vertCount; v++) {
-        out->verts[v].uv[0] -= SCENE3D_CARRY_SPARE;
+        out->verts[v].tag[1] += SCENE3D_CARRY_SPARE;
       }
     }
   }
@@ -3603,9 +3608,10 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
       v->normal[0] = n[0] / len;
       v->normal[1] = n[1] / len;
       v->normal[2] = n[2] / len;
-      v->uv[0] = SCENE3D_UV_CARRY(v->pos[1] - (y - 0.02f));
-      v->uv[1] = SCENE3D_MATERIAL_TUFT +
-                 SCENE3D_LEAF_ANCHOR(v->pos[0] - x, v->pos[2] - z);
+      v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+      v->tag[0] = SCENE3D_MATERIAL_TUFT +
+                  SCENE3D_LEAF_ANCHOR(v->pos[0] - x, v->pos[2] - z);
+      v->tag[1] = v->pos[1] - (y - 0.02f);
       memcpy(v->rgba, k == 2 ? tip : foot, 4);
       out->indices[out->indexCount++] = out->vertCount++;
     }
