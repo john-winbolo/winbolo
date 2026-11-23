@@ -147,6 +147,8 @@ typedef struct Scene3dCamera {
                        pitch: 0 unless the player is looking round or the */
   float lookPitch;  /* camera is on its way back */
   bool  lookHeld;   /* the player is looking round now */
+  bool  lookKeep;   /* a look let go stays where it was left
+                       (scene3dCameraLookKeep) */
   float yaw;        /* the way the camera looks along the ground, radians
                        clockwise from north, in -pi..pi: followYaw and
                        lookYaw together */
@@ -203,6 +205,24 @@ void scene3dCameraSetSlide(Scene3dCamera *cam, float slide);
 void scene3dCameraLookHold(Scene3dCamera *cam, bool held);
 void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch);
 
+/* While keep is set, a look that is let go stays where the player left it
+ * instead of going back: for a camera the player has moved off the tank and
+ * is pointing where they like. Cleared, a look left standing goes back the
+ * short way over the next updates, as one let go does. Off unless set. */
+void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
+
+/* A move of the camera over the ground, given in the picture's own terms:
+ * `across` squares to the right of the way it looks and `ahead` squares
+ * further from it, for a camera looking along `yaw` (radians clockwise from
+ * north). Gives the move in map squares, x east and y south. */
+void scene3dCameraGroundMove(float yaw, float across, float ahead, float *dx,
+                             float *dy);
+
+/* How many squares of ground the picture is tall where the camera looks, as
+ * the camera stands: what a move over the ground is measured against, so that
+ * one keeps the same pace across the picture at any height or zoom. */
+float scene3dCameraGroundSpan(const Scene3dCamera *cam);
+
 /* How much of the tank's heading the camera takes at this slide: 1 below
  * SCENE3D_CAM_FOLLOW_UNTIL, 0 from there up, and nothing between. */
 float scene3dCameraFollowWeight(float slide);
@@ -234,6 +254,29 @@ void scene3dCameraRefresh(Scene3dCamera *cam);
  * it so the ground stays inside them. Call it after each update or refresh;
  * a zoom of 1 changes nothing. */
 void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
+
+/* The rungs the player's zoom steps along, as how much nearer the eye is than
+ * the rig puts it: SCENE3D_CAM_ZOOM_RUNGS of them, from furthest to nearest
+ * (scene3dCameraZoomRung). A view's zoom (scene3dViewSetZoom) is the inverse:
+ * a rung of 2 is a zoom of 0.5. Nearest is held back to
+ * SCENE3D_CAM_ZOOM_CHASE_NEAREST below SCENE3D_CAM_ZOOM_CHASE_UNTIL, behind the
+ * tank, where the eye at half its distance would stand over the tank itself. */
+#define SCENE3D_CAM_ZOOM_RUNGS         5
+#define SCENE3D_CAM_ZOOM_CHASE_NEAREST 1.5f
+#define SCENE3D_CAM_ZOOM_CHASE_UNTIL   0.35f
+float scene3dCameraZoomRung(int rung);
+
+/* The nearest a camera at this slide may be brought, as a rung's value. */
+float scene3dCameraZoomNearest(float slide);
+
+/* The zoom a view is drawn at for the player's chosen zoom at this slide:
+ * the rung nearest the choice, held to what the slide allows. */
+float scene3dCameraZoomAllowed(float zoom, float slide);
+
+/* The zoom `steps` rungs nearer than the one zoom is drawn at at this slide
+ * (further for a negative count), held to the ends and to what the slide
+ * allows. */
+float scene3dCameraZoomStep(float zoom, int steps, float slide);
 
 /* Little clouds drift on a level sheet SCENE3D_CAM_CLOUDS_HEIGHT squares
  * above the ground the camera looks at: under the eye when the camera is

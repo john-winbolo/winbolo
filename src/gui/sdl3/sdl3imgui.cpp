@@ -1737,6 +1737,9 @@ static bool panelsShareKeyboard(void) {
  * between the chase position and straight down. The three are in the key
  * setup dialog. */
 #define VIEW3D_WHEEL_STEP     0.08f
+#define VIEW3D_ZOOM_TILT      0.125f /* how far a zoom step past the furthest
+                                        zoom raises the camera, of the whole
+                                        way to straight above */
 #define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
 #define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
                                         pixel the pointer is dragged */
@@ -1785,6 +1788,42 @@ static float         s_view3dInsetGripFrom  = 0.0f;
 static float         s_view3dInsetMoveFromX = 0.0f;
 static float         s_view3dInsetMoveFromY = 0.0f;
 
+/* The camera the player has moved off the tank, as the full screen map's
+   camera stops following when it is panned: the scroll keys move it over the
+   map, and it stays where it is put while the tank drives on, until the
+   follow key or Home sends it back. It belongs to this game and to this
+   showing of the view, and nothing of it is saved. */
+static struct {
+    bool   free;          /* off the tank, staying where it was put */
+    float  x, y;          /* where it looks, in map squares */
+    float  heading;       /* the way it faces, held from when it came off */
+    bool   returning;     /* on its way back to the tank */
+    float  fromX, fromY;  /* where the way back started */
+    float  returnT;       /* 0 to 1 along the way back */
+    bool   inItemView;    /* an item view had the camera at the last frame */
+    bool   freeAfterItem; /* what free goes back to when the item view ends */
+    bool   aliveKnown;    /* wasAlive has been read */
+    bool   wasAlive;
+    /* The bindings read on their edge, as they stood last frame. */
+    bool   homeWas, followWas, zoomInWas, zoomOutWas;
+    /* The readout of the camera's state (view3dCameraNotice): when it was
+       started, 0 for none, and what it shows. */
+    Uint64 noticeTick;
+    int    noticeKind;
+} s_view3dCam;
+
+static void view3dCameraForget(void) {
+    SDL_zero(s_view3dCam);
+    /* The scene goes back to following the tank too, so its first picture
+       the next time it comes up is not of where this camera was left. */
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (view != nullptr) {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+    }
+}
+
 /* Whether the key bound to a 3D view action is held. An unbound action (0)
  * never is. */
 static bool view3dKeyDown(int scancode) {
@@ -1812,6 +1851,8 @@ static void view3dLatchForget(void);
 /* Puts the 3D view up or takes it down in a running game. Down leaves the
  * full screen map up when that is the player's full screen choice. */
 static void view3dApply(bool on) {
+    /* While the scene is still up for a view going down. */
+    view3dCameraForget();
     sdl3DrawSetScene3d(on);
     bool mapWanted = gameFrontFullScreen && fullScreenFlagIsMapChoice(s_window) &&
                      !overviewSuppressed();
@@ -1824,11 +1865,15 @@ static void view3dApply(bool on) {
     }
     if (!on) sdl3DrawSetScene3dHoverSquare(-1, -1);
     view3dLatchForget();
+    /* The view comes up following the tank, and says so, as the full
+       screen map does when it comes up. */
+    if (on) s_view3dCam.noticeTick = SDL_GetTicks();
 }
 
 /* The end of a game, and teardown: the view goes with the game and the
  * setting stays as the player left it. */
 static void view3dGameOver(void) {
+    view3dCameraForget();
     sdl3DrawSetScene3d(false);
     s_view3dApplied = false;
     s_view3dOpened  = false;
@@ -2168,7 +2213,26 @@ static void view3dInsetRenderOffscreen(void) {
        dead, not through the death's black, and not when the filter that
        decides which tanks the map shows left it out. */
     float tx = 0.0f, ty = 0.0f;
-    if (s_view3dInsetDrawn && !overviewSnapshotBlackout(snap) &&
+    /* A camera moved off the tank has the wedge where it looks, and none
+       once that is off this map's picture. */
+    const Scene3dView *scene = sdl3DrawScene3dView();
+    const Scene3dCamera *sceneCam =
+        scene != nullptr ? scene3dViewCamera(scene) : nullptr;
+    bool camOff = (s_view3dCam.free || s_view3dCam.returning) &&
+                  sceneCam != nullptr;
+    if (camOff && s_view3dInsetDrawn && !overviewSnapshotBlackout(snap)) {
+        float sx = 0.0f, sy = 0.0f;
+        overviewCameraWorldToScreen(overviewViewCamera(s_view3dInset), px, px,
+                                    sceneCam->focus[0], sceneCam->focus[2],
+                                    &sx, &sy);
+        if (sx >= 0.0f && sy >= 0.0f && sx < (float)px && sy < (float)px) {
+            s_view3dInsetTankSX    = sx;
+            s_view3dInsetTankSY    = sy;
+            s_view3dInsetTankMapX  = sceneCam->focus[0];
+            s_view3dInsetTankMapY  = sceneCam->focus[2];
+            s_view3dInsetTankShown = true;
+        }
+    } else if (!camOff && s_view3dInsetDrawn && !overviewSnapshotBlackout(snap) &&
         overviewSnapshotSelfDrawn(snap) &&
         overviewSnapshotTankPos(snap, &tx, &ty)) {
         overviewCameraWorldToScreen(overviewViewCamera(s_view3dInset), px, px,
@@ -2754,7 +2818,7 @@ static void view3dHud(ClientSim *cs, ImDrawList *dl, const Scene3dView *view,
  * minute the first time the view comes up in a game, and never again: the
  * prefs remember it was shown. Where the scene clear of the panels is too
  * narrow or too short for the full sentences without their covering much of
- * it, the note is three short lines and stays for less time. */
+ * it, the note is in short lines and stays for less time. */
 #define VIEW3D_HINT_MS 15000
 #define VIEW3D_HINT_SHORT_MS 7000
 #define VIEW3D_HINT_SHORT_BELOW_H 420.0f
@@ -2768,13 +2832,23 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
 
     keyItems keys;
     windowGetKeys(&keys);
-    const char *names[3];
-    const int codes[3] = { keys.kiView3d, keys.kiView3dSlideUp, keys.kiView3dSlideDown };
-    for (int i = 0; i < 3; i++) {
+    enum { HINT_LINES = 5 };
+    const char *names[5];
+    const int codes[5] = { keys.kiView3d, keys.kiView3dSlideUp,
+                           keys.kiView3dSlideDown, keys.kiOverviewFollow,
+                           keys.kiOverviewZoom };
+    for (int i = 0; i < 5; i++) {
         const char *name = codes[i] > 0 ? SDL_GetScancodeName((SDL_Scancode)codes[i]) : "";
         names[i] = (name != nullptr && name[0] != '\0') ? name : "(no key)";
     }
-    char lines[3][96];
+    /* The scroll keys are the arrows unless the player has moved them. */
+    bool arrows = keys.kiScrollUp == SDL_SCANCODE_UP &&
+                  keys.kiScrollDown == SDL_SCANCODE_DOWN &&
+                  keys.kiScrollLeft == SDL_SCANCODE_LEFT &&
+                  keys.kiScrollRight == SDL_SCANCODE_RIGHT;
+    /* With the zoom key unbound the wheel zooms by itself. */
+    bool wheelAlone = keys.kiOverviewZoom <= 0;
+    char lines[HINT_LINES][112];
     float clearW = clear[2] - clear[0];
     float widest = 0.0f;
     for (int pass = 0; pass < 2; pass++) {
@@ -2782,16 +2856,36 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
         if (brief && !shortNote) break;
         if (brief) {
             SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s leaves it", names[0]);
-            SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: camera", names[1], names[2]);
-            SDL_snprintf(lines[2], sizeof(lines[2]), "Left click: send builder");
+            if (wheelAlone) {
+                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: tilt",
+                             names[1], names[2]);
+            } else {
+                SDL_snprintf(lines[1], sizeof(lines[1]), "%s, %s, wheel: tilt; %s+wheel: zoom",
+                             names[1], names[2], names[4]);
+            }
+            SDL_snprintf(lines[2], sizeof(lines[2]), "%s: move; %s, Home: back",
+                         arrows ? "Arrows" : "Scroll keys", names[3]);
+            SDL_snprintf(lines[3], sizeof(lines[3]), "Right drag: look round");
+            SDL_snprintf(lines[4], sizeof(lines[4]), "Left click: send builder");
         } else {
             SDL_snprintf(lines[0], sizeof(lines[0]), "3D view: %s goes back to the classic view", names[0]);
-            SDL_snprintf(lines[1], sizeof(lines[1]), "%s and %s, or the wheel, raise and lower the camera",
-                         names[1], names[2]);
-            SDL_snprintf(lines[2], sizeof(lines[2]), "A left click sends the builder to that square");
+            if (wheelAlone) {
+                SDL_snprintf(lines[1], sizeof(lines[1]),
+                             "%s and %s, or the wheel, tilt the camera",
+                             names[1], names[2]);
+            } else {
+                SDL_snprintf(lines[1], sizeof(lines[1]),
+                             "%s and %s, or the wheel, tilt the camera, and %s with the wheel zooms it",
+                             names[1], names[2], names[4]);
+            }
+            SDL_snprintf(lines[2], sizeof(lines[2]),
+                         "The %s move the camera off the tank, and %s or Home bring it back",
+                         arrows ? "arrow keys" : "scroll keys", names[3]);
+            SDL_snprintf(lines[3], sizeof(lines[3]), "Drag with the right button to look round");
+            SDL_snprintf(lines[4], sizeof(lines[4]), "A left click sends the builder to that square");
         }
         widest = 0.0f;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < HINT_LINES; i++) {
             widest = SDL_max(widest, ImGui::CalcTextSize(lines[i]).x);
         }
         /* Which note it is is settled once, when it first comes up, so it
@@ -2815,9 +2909,10 @@ static void view3dHint(ImDrawList *dl, float rx, float ry, float rw, float rh,
     if (widest + 24.0f > rw) return;
     float top = ry + 14.0f;
     dl->AddRectFilled(ImVec2(cx - widest * 0.5f - 12.0f, top - 6.0f),
-                      ImVec2(cx + widest * 0.5f + 12.0f, top + lineH * 3.0f + 4.0f),
+                      ImVec2(cx + widest * 0.5f + 12.0f,
+                             top + lineH * (float)HINT_LINES + 4.0f),
                       IM_COL32(12, 16, 22, (alpha * 190) / 255), 5.0f);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < HINT_LINES; i++) {
         ImVec2 size = ImGui::CalcTextSize(lines[i]);
         dl->AddText(ImVec2(SDL_floorf(cx - size.x * 0.5f), top + lineH * (float)i),
                     IM_COL32(255, 255, 255, alpha), lines[i]);
@@ -3042,9 +3137,327 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
     return true;
 }
 
+/* A binding read on its edge: true on the frame it goes down, so one press
+   is one step however long it is held. was keeps the last frame's state, so
+   every binding asked about is asked every frame. */
+static bool view3dKeyPressed(int scancode, bool *was) {
+    bool down = view3dKeyDown(scancode);
+    bool pressed = down && !*was;
+    *was = down;
+    return pressed;
+}
+
+/* The camera readout, kept as the full screen map keeps its own: up for a
+   moment after the zoom or the following changes, and when the view comes
+   up, then faded out. A change of one kind while the other is showing
+   shows both. */
+#define VIEW3D_NOTICE_HOLD_MS 2000
+#define VIEW3D_NOTICE_FADE_MS 400
+enum { VIEW3D_NOTICE_ALL = 0, VIEW3D_NOTICE_ZOOM, VIEW3D_NOTICE_FOLLOW };
+
+static float view3dCameraNoticeAlpha(Uint64 now) {
+    if (s_view3dCam.noticeTick == 0) return -1.0f;
+    Uint64 elapsed = now - s_view3dCam.noticeTick;
+    if (elapsed < VIEW3D_NOTICE_HOLD_MS) return 1.0f;
+    elapsed -= VIEW3D_NOTICE_HOLD_MS;
+    if (elapsed >= VIEW3D_NOTICE_FADE_MS) return -1.0f;
+    return 1.0f - (float)elapsed / (float)VIEW3D_NOTICE_FADE_MS;
+}
+
+static void view3dCameraNoticeStart(int kind) {
+    Uint64 now = SDL_GetTicks();
+    if (now == 0) now = 1;
+    if (view3dCameraNoticeAlpha(now) > 0.0f && s_view3dCam.noticeKind != kind) {
+        kind = VIEW3D_NOTICE_ALL;
+    }
+    s_view3dCam.noticeTick = now;
+    s_view3dCam.noticeKind = kind;
+}
+
+/* The readout at (x, y), in the full screen map's words and style: the zoom,
+   and following or free with the follow key to press. */
+static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
+                               float y) {
+    float alpha = view3dCameraNoticeAlpha(SDL_GetTicks());
+    if (alpha <= 0.0f) {
+        s_view3dCam.noticeTick = 0;
+        return;
+    }
+    bool following = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                              : s_view3dCam.free);
+    char follow[96];
+    if (following) {
+        SDL_strlcpy(follow, langGetText(STR_OVERVIEW_FOLLOWING), sizeof(follow));
+    } else {
+        int sc = keys->kiOverviewFollow;
+        const char *name = nullptr;
+        if (sc > 0 && sc < SDL_SCANCODE_COUNT && !uiShouldUseControllerMode()) {
+            name = SDL_GetScancodeName((SDL_Scancode)sc);
+        }
+        if (name == nullptr || name[0] == '\0') {
+            SDL_strlcpy(follow, langGetText(STR_OVERVIEW_FREE), sizeof(follow));
+        } else {
+            MessageArgs args = {};
+            SDL_strlcpy(args.string1, name, sizeof(args.string1));
+            SDL_strlcpy(follow, langGetTextFmt(STR_OVERVIEW_FREE_HINT, &args),
+                        sizeof(follow));
+        }
+    }
+    /* The zoom as how much nearer than the rig the camera is drawn. */
+    double zoom = 1.0 / (double)scene3dCameraZoomAllowed(gameFrontView3dZoom,
+                                                         gameFrontView3dSlide);
+    char text[128];
+    switch (s_view3dCam.noticeKind) {
+    case VIEW3D_NOTICE_ZOOM:
+        SDL_snprintf(text, sizeof(text), "%gx", zoom);
+        break;
+    case VIEW3D_NOTICE_FOLLOW:
+        SDL_strlcpy(text, follow, sizeof(text));
+        break;
+    default:
+        SDL_snprintf(text, sizeof(text), "%gx - %s", zoom, follow);
+        break;
+    }
+    const float pad = 4.0f;
+    ImVec2 size = ImGui::CalcTextSize(text);
+    ImVec2 lo(x, y), hi(x + size.x + pad * 2.0f, y + size.y + pad * 2.0f);
+    dl->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, (int)(160.0f * alpha)));
+    dl->AddText(ImVec2(lo.x + pad, lo.y + pad),
+                IM_COL32(230, 230, 230, (int)(255.0f * alpha)), text);
+}
+
+/* How fast the keys move the camera over the ground, in heights of the
+   picture a second, so it crosses the picture at the same pace at any height
+   or zoom; and how long the way back to the tank takes, in seconds. */
+#define VIEW3D_PAN_RATE   0.9f
+#define VIEW3D_RETURN_S   0.45f
+
+/* The camera comes off the tank where it is looking now, facing the way it
+   faces now. */
+static void view3dCameraLetGo(const Scene3dView *view) {
+    const Scene3dCamera *cam = scene3dViewCamera(view);
+    s_view3dCam.free      = true;
+    s_view3dCam.returning = false;
+    s_view3dCam.x         = cam->focus[0];
+    s_view3dCam.y         = cam->focus[2];
+    s_view3dCam.heading   = cam->followYaw;
+}
+
+/* The camera goes back to following the tank: over a moment from where it
+   is, for a tank that is there to go back to, and at once for one that is
+   not, which leaves it where it is until the tank comes back. */
+static void view3dCameraBack(bool alive) {
+    if (alive && s_view3dCam.free) {
+        s_view3dCam.returning = true;
+        s_view3dCam.fromX     = s_view3dCam.x;
+        s_view3dCam.fromY     = s_view3dCam.y;
+        s_view3dCam.returnT   = 0.0f;
+    }
+    s_view3dCam.free = false;
+}
+
+/* The 3D camera's keys, in the full screen map's terms: the arrows and the
+   scroll keys move it over the map and leave the tank behind, and Home and
+   the map's follow key bring it back. Then tells the view where to look.
+
+   The arrows count only where no in-game binding has them, and neither
+   moves the camera in an item view, where the scroll keys step between
+   pillboxes, bases or allies. Unlike the full screen map, the scroll keys
+   move it under an overview window placed from the classic view too: the 3D
+   view places that window round the tank itself, so the classic scroll they
+   would otherwise go to can do nothing with them (overviewOwnsScrollKeys in
+   input.c).
+   Up moves the camera away from itself along the ground and left and right
+   across the picture, whichever way it faces, at a pace that keeps to the
+   picture at any height.
+
+   An item view has the camera while it lasts, as before; a camera moved off
+   the tank before it goes back there after. A death leaves a moved camera
+   where it is; the tank coming back brings it back to the tank. A look round
+   let go stays while the camera is off the tank, and goes back as the camera
+   returns to it. */
+static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
+                             const keyItems *keys, bool keysFree) {
+    ImGuiIO &io = ImGui::GetIO();
+    bool alive = false, inItem = false;
+    bool haveTank = false;
+    float tankX = 0.0f, tankY = 0.0f;
+    if (cs != nullptr) {
+        clientMutexWaitFor();
+        alive = clientSimIsMyTankAlive(cs);
+        inItem = clientSimIsInItemView(cs);
+        haveTank = alive && clientSimGetMyTankMapPosF(cs, &tankX, &tankY);
+        clientMutexRelease();
+    }
+    bool followingBefore = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                                    : s_view3dCam.free);
+
+    /* Home is the map's own key, given up to any in-game binding that has
+       it; the follow key is a binding of its own. Both read every frame. */
+    bool homeDown = !keyIsClaimedByGame(keys, SDL_SCANCODE_HOME) &&
+                    view3dKeyDown(SDL_SCANCODE_HOME);
+    bool home = homeDown && !s_view3dCam.homeWas;
+    s_view3dCam.homeWas = homeDown;
+    bool follow = view3dKeyPressed(keys->kiOverviewFollow, &s_view3dCam.followWas);
+
+    if (inItem && !s_view3dCam.inItemView) {
+        s_view3dCam.freeAfterItem = s_view3dCam.free;
+        s_view3dCam.free = false;
+        s_view3dCam.returning = false;
+    } else if (!inItem && s_view3dCam.inItemView) {
+        s_view3dCam.free = s_view3dCam.freeAfterItem;
+    }
+    s_view3dCam.inItemView = inItem;
+
+    if (s_view3dCam.aliveKnown && alive && !s_view3dCam.wasAlive &&
+        s_view3dCam.free) {
+        view3dCameraBack(true);
+    }
+    s_view3dCam.aliveKnown = true;
+    s_view3dCam.wasAlive = alive;
+
+    if (keysFree && (home || follow)) {
+        if (inItem) {
+            s_view3dCam.freeAfterItem = home ? false : !s_view3dCam.freeAfterItem;
+        } else if (s_view3dCam.free) {
+            /* Home does nothing for a dead tank, as on the map. */
+            if (follow || alive) view3dCameraBack(alive);
+        } else if (follow) {
+            view3dCameraLetGo(view);
+        }
+    }
+
+    float across = 0.0f, ahead = 0.0f;
+    if (keysFree && !inItem) {
+        auto arrow = [keys](int sc) {
+            return !keyIsClaimedByGame(keys, sc) && view3dKeyDown(sc);
+        };
+        if (arrow(SDL_SCANCODE_LEFT)  || view3dKeyDown(keys->kiScrollLeft))  across -= 1.0f;
+        if (arrow(SDL_SCANCODE_RIGHT) || view3dKeyDown(keys->kiScrollRight)) across += 1.0f;
+        if (arrow(SDL_SCANCODE_UP)    || view3dKeyDown(keys->kiScrollUp))    ahead  += 1.0f;
+        if (arrow(SDL_SCANCODE_DOWN)  || view3dKeyDown(keys->kiScrollDown))  ahead  -= 1.0f;
+    }
+    if (across != 0.0f || ahead != 0.0f) {
+        if (!s_view3dCam.free) view3dCameraLetGo(view);
+        const Scene3dCamera *cam = scene3dViewCamera(view);
+        float step = VIEW3D_PAN_RATE * scene3dCameraGroundSpan(cam) * io.DeltaTime;
+        float dx = 0.0f, dy = 0.0f;
+        scene3dCameraGroundMove(cam->yaw, across * step, ahead * step, &dx, &dy);
+        /* Kept on the map, as the full screen map's centre is. */
+        s_view3dCam.x = SDL_clamp(s_view3dCam.x + dx, 0.0f, (float)MAP_ARRAY_SIZE);
+        s_view3dCam.y = SDL_clamp(s_view3dCam.y + dy, 0.0f, (float)MAP_ARRAY_SIZE);
+    }
+
+    if (s_view3dCam.returning && !inItem && haveTank) {
+        s_view3dCam.returnT += io.DeltaTime / VIEW3D_RETURN_S;
+        if (s_view3dCam.returnT >= 1.0f) s_view3dCam.returning = false;
+    } else {
+        s_view3dCam.returning = false;
+    }
+
+    if (inItem) {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+    } else if (s_view3dCam.free) {
+        scene3dViewSetFocus(view, s_view3dCam.x, s_view3dCam.y,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, true);
+    } else if (s_view3dCam.returning) {
+        /* Eased in and out along the way, to the tank where it is now. */
+        float t = s_view3dCam.returnT;
+        float e = t * t * (3.0f - 2.0f * t);
+        scene3dViewSetFocus(view,
+                            s_view3dCam.fromX + (tankX - s_view3dCam.fromX) * e,
+                            s_view3dCam.fromY + (tankY - s_view3dCam.fromY) * e,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, false);
+    } else {
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+    }
+
+    bool followingAfter = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                                   : s_view3dCam.free);
+    if (followingAfter != followingBefore) {
+        view3dCameraNoticeStart(VIEW3D_NOTICE_FOLLOW);
+    }
+}
+
+/* Whether the wheel zooms this instant: while the map's zoom key is held, or
+   always when it is unbound, as over the full screen map
+   (overviewWheelZooms). A modifier is read through the mod state, for the
+   reason given there. */
+static bool view3dWheelZooms(const keyItems *keys) {
+    int sc = keys->kiOverviewZoom;
+    if (sc <= 0) return true;
+    if (sc >= SDL_SCANCODE_COUNT) return false;
+    SDL_Keymod mask = SDL_KMOD_NONE;
+    switch (sc) {
+    case SDL_SCANCODE_LCTRL:  case SDL_SCANCODE_RCTRL:  mask = SDL_KMOD_CTRL;  break;
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: mask = SDL_KMOD_SHIFT; break;
+    case SDL_SCANCODE_LALT:   case SDL_SCANCODE_RALT:   mask = SDL_KMOD_ALT;   break;
+    case SDL_SCANCODE_LGUI:   case SDL_SCANCODE_RGUI:   mask = SDL_KMOD_GUI;   break;
+    default: break;
+    }
+    if (mask != SDL_KMOD_NONE) return (SDL_GetModState() & mask) != 0;
+    return view3dKeyDown(sc);
+}
+
+/* The wheel and the map's zoom keys over the 3D scene. The wheel zooms
+   while the map's zoom key is held, as over the full screen map; on its own
+   it raises and lowers the camera between the view from behind the tank and
+   the view from straight above, which is how a player gets to the view from
+   above with one hand, and *tilt takes how far. The zoom in and zoom out
+   keys step the zoom a rung a press. Not while the ping pie is open, as
+   the map's zoom is not: the camera must not move under the ground the pie
+   is pointing at. The keys are read every frame, so a press made while a
+   text box had the keyboard is not kept. How many rungs nearer the camera
+   is asked to go, further for a negative count. */
+static int view3dZoomInput(const keyItems *keys, bool onMap, bool keysFree,
+                           float *tilt) {
+    ImGuiIO &io = ImGui::GetIO();
+    int zoomSteps = 0;
+    *tilt = 0.0f;
+    if (onMap && io.MouseWheel != 0.0f && !pingOverlayIsMenuOpen()) {
+        /* With the map's zoom key unbound the wheel has only the one job. */
+        if (keys->kiOverviewZoom > 0 && view3dWheelZooms(keys)) {
+            zoomSteps += (io.MouseWheel > 0.0f) ? 1 : -1;
+        } else {
+            *tilt = -io.MouseWheel * VIEW3D_WHEEL_STEP;
+        }
+    }
+    bool zoomIn  = view3dKeyPressed(keys->kiOverviewZoomIn,  &s_view3dCam.zoomInWas);
+    bool zoomOut = view3dKeyPressed(keys->kiOverviewZoomOut, &s_view3dCam.zoomOutWas);
+    if (keysFree) {
+        if (zoomIn)  zoomSteps++;
+        if (zoomOut) zoomSteps--;
+    }
+    return zoomSteps;
+}
+
+/* The player's zoom after that many steps at this slide. A step goes from
+   the rung the camera is drawn at, which the slide may hold nearer than the
+   player's choice, and one that changes the picture puts up the readout. */
+static float view3dZoomStep(int zoomSteps, float slide) {
+    float zoom = gameFrontView3dZoom;
+    if (zoomSteps != 0) {
+        zoom = scene3dCameraZoomStep(zoom, zoomSteps, slide);
+        if (scene3dCameraZoomAllowed(zoom, slide) !=
+            scene3dCameraZoomAllowed(gameFrontView3dZoom, slide)) {
+            view3dCameraNoticeStart(VIEW3D_NOTICE_ZOOM);
+        }
+    }
+    return zoom;
+}
+
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                         float rh, float insetLeft, float insetTop,
-                        float insetSize, const float clear[4]) {
+                        float insetSize, const float clear[4], float noteX,
+                        float noteY) {
     ImGuiIO &io = ImGui::GetIO();
     Scene3dView *view = sdl3DrawScene3dView();
     Uint64 now = SDL_GetTicks();
@@ -3061,24 +3474,43 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         s_view3dInsetPx = (int)insetSize;
     }
 
+    keyItems keys;
+    windowGetKeys(&keys);
+    /* A text box or Key Setup learning a key has the keyboard. */
+    bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
+
     float slide = gameFrontView3dSlide;
-    /* Not while the ping pie is open, as the full screen map's zoom is not:
-       the camera must not move under the ground the pie is pointing at. */
-    if (onMap && io.MouseWheel != 0.0f && !pingOverlayIsMenuOpen()) {
-        slide -= io.MouseWheel * VIEW3D_WHEEL_STEP;
-    }
-    if (!io.WantTextInput && !imguiKeySetupIsCapturingInGameKey()) {
-        keyItems keys;
-        windowGetKeys(&keys);
+    float wheelTilt = 0.0f;
+    int zoomSteps = view3dZoomInput(&keys, onMap, keysFree, &wheelTilt);
+    slide += wheelTilt;
+    if (keysFree) {
         if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
         if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
     }
     /* The controller's two slide bindings, held, at the keys' rate. */
     slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
+    /* Zooming out past the furthest the camera goes carries on by raising
+       it towards straight above, and zooming in from up there brings it
+       back down behind the tank before it comes any nearer: one pull back
+       and one push in, all the way from close behind the tank to the whole
+       view from above. */
+    while (zoomSteps < 0 &&
+           scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
+               gameFrontView3dZoom &&
+           slide < 1.0f) {
+        slide += VIEW3D_ZOOM_TILT;
+        zoomSteps++;
+    }
+    while (zoomSteps > 0 && slide > 0.0f) {
+        slide -= VIEW3D_ZOOM_TILT;
+        zoomSteps--;
+    }
     if (slide < 0.0f) slide = 0.0f;
     if (slide > 1.0f) slide = 1.0f;
-    if (slide != gameFrontView3dSlide) {
+    float zoom = view3dZoomStep(zoomSteps, slide);
+    if (slide != gameFrontView3dSlide || zoom != gameFrontView3dZoom) {
         gameFrontView3dSlide = slide;
+        gameFrontView3dZoom  = zoom;
         s_view3dSlideSaveAt  = now + 1000;
     } else if (s_view3dSlideSaveAt != 0 && now >= s_view3dSlideSaveAt) {
         s_view3dSlideSaveAt = 0;
@@ -3087,17 +3519,39 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     if (view == nullptr) return;
 
-    /* A look round: the middle button held on the scene and dragged turns
-       the camera about the tank, and letting go sends it back. It starts
-       only on the scene, and then lasts until the button comes up wherever
-       the pointer has gone by then. */
-    if (onMap && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
-        scene3dViewLookHold(view, true);
+    view3dMoveCamera(cs, view, &keys, keysFree);
+
+    /* A look round: the right button held on the scene and dragged turns
+       the camera, as a right drag pans the full screen map. It starts only
+       on the scene, and then lasts until the button comes up wherever the
+       pointer has gone by then. Let go, the camera goes back behind the tank
+       while it follows the tank, and stays turned while it has been moved
+       off it (view3dMoveCamera). A press that is a ping chord is the pie's:
+       the pie takes it before ImGui does when it can open, and where it
+       cannot it is not a look either. */
+    if (onMap && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+        !pingOverlayIsMenuOpen()) {
+        SDL_Keymod km = SDL_GetModState();
+        int mods = 0;
+        if (km & SDL_KMOD_CTRL)  mods |= PING_BIND_MOD_CTRL;
+        if (km & SDL_KMOD_ALT)   mods |= PING_BIND_MOD_ALT;
+        if (km & SDL_KMOD_SHIFT) mods |= PING_BIND_MOD_SHIFT;
+        int code = pingBindingMouseCode(SDL_BUTTON_RIGHT);
+        if (pingBindingMatchAny(keys.kiPing, PING_BIND_SLOTS, code, mods) < 0 &&
+            pingBindingDirectKind(keys.kiPingDirect, PING_BIND_DIRECT_SLOTS,
+                                  code, mods) < 0) {
+            scene3dViewLookHold(view, true);
+        }
     }
     if (scene3dViewLookHeld(view)) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
-            scene3dViewLookBy(view, io.MouseDelta.x * VIEW3D_LOOK_PER_PIXEL,
-                              io.MouseDelta.y * VIEW3D_LOOK_PER_PIXEL);
+        /* Only once the press has become a drag, as ImGui counts one: a
+           click, and the hand's tremble in it, turn nothing. */
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) &&
+                !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+                scene3dViewLookBy(view, io.MouseDelta.x * VIEW3D_LOOK_PER_PIXEL,
+                                  io.MouseDelta.y * VIEW3D_LOOK_PER_PIXEL);
+            }
         } else {
             scene3dViewLookHold(view, false);
         }
@@ -3120,6 +3574,12 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
                                       &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
+    /* Moving the pointer over the scene drives the one shared build cursor,
+       as moving it over the full screen map does, so build mode taken up from
+       the keyboard starts where the pointer is. */
+    if (picked && onMap && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        buildCursorSetTile((BYTE)mx, (BYTE)my);
+    }
     /* The same request the full screen map's click makes: the build action
        selected in the panel, at the square under the pointer. */
     if (picked && cs && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -3227,6 +3687,7 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     view3dHud(cs, dl, view, rx, ry, rw, rh, clear);
     view3dHint(dl, rx, ry, rw, rh, clear);
+    view3dCameraNotice(dl, &keys, noteX, noteY);
     if (insetSize > 0.0f) {
         const Scene3dCamera *camera = scene3dViewCamera(view);
         view3dInsetDraw(dl, insetLeft, insetTop, insetSize,
@@ -4611,8 +5072,12 @@ static void renderOverviewInWindow(ClientSim *cs) {
             /* First, so it lies under everything else over the scene, as
                the classic strip drawn before the overlay does. */
             view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
+            /* The camera readout where the full screen map has its own:
+               just past the build strip, level with its top. */
+            float noteX = haveHud ? rx + hud.buildX + hud.buildW + 8.0f : rx;
+            float noteY = haveHud ? ry + hud.buildY : ry;
             view3dInput(cs, hovered && !overHud, rx, ry, rw, rh, insetLeft,
-                        insetTop, insetSize, clear);
+                        insetTop, insetSize, clear, noteX, noteY);
             ImGui::End();
             return;
         }

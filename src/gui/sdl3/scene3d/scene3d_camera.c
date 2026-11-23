@@ -257,6 +257,27 @@ void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch) {
   cam->lookPitch += pitch;
 }
 
+void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep) {
+  if (cam->lookKeep && !keep) {
+    /* Kept through any number of turns, it goes back the short way. */
+    cam->lookYaw = wrapPi(cam->lookYaw);
+  }
+  cam->lookKeep = keep;
+}
+
+void scene3dCameraGroundMove(float yaw, float across, float ahead, float *dx,
+                             float *dy) {
+  /* Looking along yaw, ahead on the ground is (sin, -cos) and the right
+     hand (cos, sin), with y running south. */
+  const float c = cosf(yaw), s = sinf(yaw);
+  if (dx != NULL) *dx = c * across + s * ahead;
+  if (dy != NULL) *dy = s * across - c * ahead;
+}
+
+float scene3dCameraGroundSpan(const Scene3dCamera *cam) {
+  return 2.0f * cam->distance * tanf(cam->fovY * 0.5f);
+}
+
 float scene3dCameraFollowWeight(float slide) {
   /* All or nothing. A heading goes round a circle and a part of a heading
      does not: any rule that takes a fraction of it must jump somewhere, and
@@ -382,6 +403,47 @@ void scene3dCameraZoom(Scene3dCamera *cam, float zoom) {
   }
 }
 
+/* Furthest to nearest; the middle one is the rig's own distance. */
+static const float kZoomRungs[SCENE3D_CAM_ZOOM_RUNGS] = {0.5f, 0.75f, 1.0f,
+                                                         1.5f, 2.0f};
+
+float scene3dCameraZoomRung(int rung) {
+  if (rung < 0) rung = 0;
+  if (rung >= SCENE3D_CAM_ZOOM_RUNGS) rung = SCENE3D_CAM_ZOOM_RUNGS - 1;
+  return kZoomRungs[rung];
+}
+
+float scene3dCameraZoomNearest(float slide) {
+  return slide < SCENE3D_CAM_ZOOM_CHASE_UNTIL
+             ? SCENE3D_CAM_ZOOM_CHASE_NEAREST
+             : kZoomRungs[SCENE3D_CAM_ZOOM_RUNGS - 1];
+}
+
+/* The rung nearest a zoom, as an index, held to what the slide allows. */
+static int zoomRungAt(float zoom, float slide) {
+  float nearest = scene3dCameraZoomNearest(slide);
+  float want = zoom > 0.0f && isfinite(zoom) ? 1.0f / zoom : 1.0f;
+  int best = 0, i;
+  for (i = 1; i < SCENE3D_CAM_ZOOM_RUNGS; i++) {
+    if (fabsf(kZoomRungs[i] - want) < fabsf(kZoomRungs[best] - want)) best = i;
+  }
+  while (best > 0 && kZoomRungs[best] > nearest + 1e-4f) best--;
+  return best;
+}
+
+float scene3dCameraZoomAllowed(float zoom, float slide) {
+  return 1.0f / kZoomRungs[zoomRungAt(zoom, slide)];
+}
+
+float scene3dCameraZoomStep(float zoom, int steps, float slide) {
+  float nearest = scene3dCameraZoomNearest(slide);
+  int rung = zoomRungAt(zoom, slide) + steps;
+  if (rung < 0) rung = 0;
+  if (rung >= SCENE3D_CAM_ZOOM_RUNGS) rung = SCENE3D_CAM_ZOOM_RUNGS - 1;
+  while (rung > 0 && kZoomRungs[rung] > nearest + 1e-4f) rung--;
+  return 1.0f / kZoomRungs[rung];
+}
+
 float scene3dCameraCloudLevel(const Scene3dCamera *cam) {
   return cam->target[1] + SCENE3D_CAM_CLOUDS_HEIGHT;
 }
@@ -467,7 +529,8 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
         wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     cam->itemBlend += ((cam->item ? 1.0f : 0.0f) - cam->itemBlend) * turn;
   }
-  if (!cam->lookHeld && (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {
+  if (!cam->lookHeld && !cam->lookKeep &&
+      (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {
     /* Let go: back to the rig's own direction, and exactly there at the
        end so the camera is the rig's again. */
     float back = dt > 0.0f ? expf(-SCENE3D_CAM_LOOK_RETURN_RATE * dt) : 0.0f;

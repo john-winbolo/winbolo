@@ -175,10 +175,14 @@ void inputSwallowKeyUntilRelease(int scancode) {
    placed from that view is the other way about: dragging the hidden
    view off the tank is exactly what the player wants the keys to do, so they
    go back to the classic scroll, latching the manual override until autoscroll
-   takes the block back. */
+   takes the block back.
+
+   The 3D view in the same frame has them under either window: they move its
+   camera (view3dMoveCamera), and the window is placed round the tank by the
+   3D view itself, which would put back any move the classic scroll made. */
 static bool overviewOwnsScrollKeys(ClientSim *cs) {
   return sdl3DrawIsOverviewInWindow() &&
-         !clientSimOverviewWindowFollowsView(cs);
+         (sdl3DrawIsScene3d() || !clientSimOverviewWindowFollowsView(cs));
 }
 
 /*********************************************************

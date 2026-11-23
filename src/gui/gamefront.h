@@ -1179,6 +1179,10 @@ extern bool  gameFrontFullScreen;
    the GPU renderer at the next start, which the view needs. */
 extern bool  gameFrontView3d;
 extern float gameFrontView3dSlide;
+/* How far the 3D camera's eye is from what it looks at, as a multiple of where
+   the camera's slide puts it: below 1 nearer. The wheel and the map's zoom
+   keys step it, and it is held to what each slide allows when drawn. */
+extern float gameFrontView3dZoom;
 /* Where the 3D camera is when a game opens: where it was last left, the
    chase position, or straight down. */
 #define VIEW3D_OPEN_AS_LEFT  0

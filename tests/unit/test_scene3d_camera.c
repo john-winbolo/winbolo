@@ -877,5 +877,141 @@ int run_scene3d_camera_rig(void) {
         UT_ASSERT(scene3dCameraCloudSize(&cam, 1.0f) ==
                   scene3dCameraCloudSize(&cam, 6.0f));
     }
+
+    /* ---- a look kept ---- */
+    /* With keep set a look let go stays; a press let go with no drag leaves
+     * the camera as it was; and keep cleared sends a kept look back the short
+     * way, exactly to the rig. */
+    {
+        float restYaw;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 0.0f);
+        restYaw = cam.yaw;
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookHold(&cam, false);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 1.0f / 60.0f);
+        UT_ASSERT(cam.yaw == restYaw && cam.lookYaw == 0.0f);
+
+        scene3dCameraLookKeep(&cam, true);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.7f + 4.0f * PI_F, 0.1f);
+        scene3dCameraLookHold(&cam, false);
+        for (i = 0; i < 120; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(fabsf(cam.lookYaw - 0.7f) < 1e-4f);
+        UT_ASSERT(fabsf(cam.lookPitch - 0.1f) < 1e-4f);
+        UT_ASSERT(fabsf(cam.yaw - (restYaw + 0.7f)) < 1e-3f);
+        /* A press with no drag while kept changes nothing either. */
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.0f, 0.0f);
+        scene3dCameraLookHold(&cam, false);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 1.0f / 60.0f);
+        UT_ASSERT(fabsf(cam.lookYaw - 0.7f) < 1e-4f);
+
+        scene3dCameraLookKeep(&cam, false);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f, 1.0f / 60.0f);
+        UT_ASSERT(cam.lookYaw > 0.0f && cam.lookYaw < 0.7f);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 1.0f,
+                                1.0f / 60.0f);
+        }
+        UT_ASSERT(cam.lookYaw == 0.0f && cam.lookPitch == 0.0f);
+        UT_ASSERT(cam.yaw == cam.followYaw);
+    }
+
+    /* ---- a move over the ground ---- */
+    /* In the picture's terms whichever way the camera faces: ahead is away
+     * from the eye along the ground and across is to the picture's right. */
+    {
+        float dx, dy, back[3], fwdX, fwdY, len;
+        const float yaws[5] = { 0.0f, 0.5f * PI_F, PI_F, -0.5f * PI_F, 2.3f };
+        scene3dCameraGroundMove(0.0f, 0.0f, 1.0f, &dx, &dy);
+        UT_ASSERT(fabsf(dx) < 1e-6f && fabsf(dy + 1.0f) < 1e-6f);
+        scene3dCameraGroundMove(0.0f, 1.0f, 0.0f, &dx, &dy);
+        UT_ASSERT(fabsf(dx - 1.0f) < 1e-6f && fabsf(dy) < 1e-6f);
+        scene3dCameraGroundMove(0.5f * PI_F, 0.0f, 1.0f, &dx, &dy);
+        UT_ASSERT(fabsf(dx - 1.0f) < 1e-6f && fabsf(dy) < 1e-6f);
+        for (i = 0; i < 5; i++) {
+            scene3dCameraInit(&cam);
+            scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+            scene3dCameraSetSlide(&cam, 0.2f);
+            scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], yaws[i], 0.0f);
+            /* Ahead is the way from the eye to what it looks at. */
+            fwdX = cam.target[0] - cam.eye[0];
+            fwdY = cam.target[2] - cam.eye[2];
+            len = sqrtf(fwdX * fwdX + fwdY * fwdY);
+            scene3dCameraGroundMove(cam.yaw, 0.0f, 3.0f, &dx, &dy);
+            UT_ASSERT(fabsf(dx - 3.0f * fwdX / len) < 1e-3f &&
+                      fabsf(dy - 3.0f * fwdY / len) < 1e-3f);
+            /* Across moves the point looked at to the right in the picture
+             * and keeps it level with the middle. */
+            scene3dCameraGroundMove(cam.yaw, 2.0f, 0.0f, &dx, &dy);
+            back[0] = cam.target[0] + dx;
+            back[1] = cam.target[1];
+            back[2] = cam.target[2] + dy;
+            UT_ASSERT(scene3dCameraWorldToScreen(&cam, back, &tx, &ty));
+            UT_ASSERT(tx > 700.0f && fabsf(ty - 360.0f) < 1.0f);
+        }
+        /* The span grows with the height and with the zoom, so a move keeps
+         * its pace across the picture. */
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        last = scene3dCameraGroundSpan(&cam);
+        UT_ASSERT(last > 3.0f && last < 15.0f);
+        scene3dCameraZoom(&cam, 2.0f);
+        UT_ASSERT(fabsf(scene3dCameraGroundSpan(&cam) - 2.0f * last) < 1e-3f);
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        UT_ASSERT(fabsf(scene3dCameraGroundSpan(&cam) -
+                        SCENE3D_CAM_TOP_SPAN) < 0.01f);
+    }
+
+    /* ---- the zoom's rungs ---- */
+    /* Steps go along the rungs and stop at the ends; behind the tank the
+     * nearest is held back, and a choice nearer than that is drawn at it
+     * and comes back with the slide. */
+    {
+        float z;
+        UT_ASSERT(scene3dCameraZoomRung(0) == 0.5f);
+        UT_ASSERT(scene3dCameraZoomRung(SCENE3D_CAM_ZOOM_RUNGS - 1) == 2.0f);
+        UT_ASSERT(scene3dCameraZoomAllowed(1.0f, 0.0f) == 1.0f);
+        UT_ASSERT(scene3dCameraZoomAllowed(1.0f, 1.0f) == 1.0f);
+        /* Off the rungs, the nearest one. */
+        UT_ASSERT(scene3dCameraZoomAllowed(0.9f, 1.0f) == 1.0f);
+        UT_ASSERT(scene3dCameraZoomAllowed(-3.0f, 1.0f) == 1.0f);
+        z = scene3dCameraZoomStep(1.0f, 1, 1.0f);
+        UT_ASSERT(fabsf(z - 1.0f / 1.5f) < 1e-5f);
+        z = scene3dCameraZoomStep(z, 1, 1.0f);
+        UT_ASSERT(fabsf(z - 0.5f) < 1e-5f);
+        UT_ASSERT(scene3dCameraZoomStep(z, 1, 1.0f) == z);
+        UT_ASSERT(scene3dCameraZoomStep(1.0f, -10, 1.0f) == 2.0f);
+        UT_ASSERT(scene3dCameraZoomStep(2.0f, -1, 0.0f) == 2.0f);
+        /* Behind the tank. */
+        UT_ASSERT(scene3dCameraZoomNearest(0.0f) == SCENE3D_CAM_ZOOM_CHASE_NEAREST);
+        UT_ASSERT(scene3dCameraZoomNearest(SCENE3D_CAM_ZOOM_CHASE_UNTIL) == 2.0f);
+        UT_ASSERT(fabsf(scene3dCameraZoomAllowed(0.5f, 0.0f) - 1.0f / 1.5f) < 1e-5f);
+        UT_ASSERT(scene3dCameraZoomAllowed(0.5f, 0.8f) == 0.5f);
+        UT_ASSERT(fabsf(scene3dCameraZoomStep(1.0f / 1.5f, 1, 0.0f) -
+                        1.0f / 1.5f) < 1e-5f);
+        UT_ASSERT(scene3dCameraZoomStep(0.5f, -1, 0.0f) == 1.0f);
+        /* The nearest allowed keeps the chase eye behind the tank and above
+         * the ground; the furthest keeps the top-down eye inside the far
+         * plane the zoom pushes out. */
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        scene3dCameraZoom(&cam, scene3dCameraZoomAllowed(0.01f, 0.0f));
+        UT_ASSERT(cam.eye[2] > tank[2] + 1.0f && cam.eye[1] > 1.0f);
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        scene3dCameraZoom(&cam, scene3dCameraZoomAllowed(100.0f, 1.0f));
+        UT_ASSERT(cam.distance < cam.farZ * 0.5f);
+    }
     return 0;
 }

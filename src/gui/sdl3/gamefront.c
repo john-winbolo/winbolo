@@ -436,6 +436,7 @@ bool  gameFrontShowMapOverview = FALSE;
 bool  gameFrontFullScreen = FALSE;
 bool  gameFrontView3d = FALSE;
 float gameFrontView3dSlide = 0.0f;
+float gameFrontView3dZoom = 1.0f;
 int   gameFrontView3dOpen = VIEW3D_OPEN_TOP_DOWN;
 bool  gameFrontView3dTiles = FALSE;
 int   gameFrontView3dQuality = 1;
@@ -5481,6 +5482,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dSlide = (float)atof(buff);
   if (!(gameFrontView3dSlide > 0.0f)) gameFrontView3dSlide = 0.0f;
   if (gameFrontView3dSlide > 1.0f) gameFrontView3dSlide = 1.0f;
+  prefsGetString("WINDOW", "3D View Zoom", "1", buff, FILENAME_MAX);
+  gameFrontView3dZoom = (float)atof(buff);
+  if (!(gameFrontView3dZoom > 0.0f) || gameFrontView3dZoom > 100.0f) {
+    gameFrontView3dZoom = 1.0f;
+  }
   prefsGetString("WINDOW", "3D View Opens", "2", buff, FILENAME_MAX);
   gameFrontView3dOpen = atoi(buff);
   if (gameFrontView3dOpen < VIEW3D_OPEN_AS_LEFT ||
@@ -6124,6 +6130,8 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View", TRUEFALSE_TO_STR(gameFrontView3d));
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dSlide);
   prefsSetString("WINDOW", "3D View Slide", buff);
+  SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dZoom);
+  prefsSetString("WINDOW", "3D View Zoom", buff);
   intToStr(gameFrontView3dOpen, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Opens", buff);
   prefsSetString("WINDOW", "3D View Classic Tiles",

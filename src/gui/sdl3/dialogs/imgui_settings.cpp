@@ -1091,9 +1091,14 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         }
         ImGui::EndDisabled();
         view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
-                         "tank. F3 switches it in a game; Page Up, Page Down "
-                         "and the mouse wheel move the camera between behind "
-                         "the tank and straight above it.");
+                         "tank. F3 switches it in a game; Page Up and Page Down, "
+                         "or the mouse wheel, move the camera between behind "
+                         "the tank and straight above it, and the map's zoom "
+                         "keys, or Ctrl with the mouse wheel, bring it nearer "
+                         "or further. The arrow "
+                         "keys move the camera off the tank and C or Home bring "
+                         "it back; drag with the right mouse button to look "
+                         "round.");
         if (never) {
             ImGui::TextDisabled("The 3D view is not available on this computer.");
         } else if (gameFrontView3d && !sdl3DrawScene3dAvailable()) {

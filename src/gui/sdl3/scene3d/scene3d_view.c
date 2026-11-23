@@ -603,6 +603,12 @@ bool scene3dViewLookHeld(const Scene3dView *v) {
   return v != NULL && v->camera.lookHeld;
 }
 
+void scene3dViewLookKeep(Scene3dView *v, bool keep) {
+  if (v != NULL) {
+    scene3dCameraLookKeep(&v->camera, keep);
+  }
+}
+
 void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading) {
   if (v == NULL) {

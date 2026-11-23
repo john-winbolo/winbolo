@@ -2188,6 +2188,8 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (dt > 0.25f) dt = 0.25f;
   gScene3dLastNs = now;
   scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+  scene3dViewSetZoom(gScene3dView, scene3dCameraZoomAllowed(
+                                       gameFrontView3dZoom, gameFrontView3dSlide));
   /* No ring on the ground under the player's own tank: the camera is on it
      already. */
   scene3dViewSetMarkedPlayer(gScene3dView, SCENE3D_VIEW_MARK_NONE);
@@ -2419,6 +2421,8 @@ bool sdl3DrawDebugDumpTo(const char *path) {
  *                  the smart-ping pie's default chord, and "pingup" lets
  *                  both go; the button reads as held to the pie meanwhile
  *                  (sdl3DrawDebugUiButtonHeld)
+ *     rdown=x,y    the right button down at that window pixel with no key
+ *                  held, and "rup" lets it go
  * The pointer and the wheel go in as SDL events, so every screen's own event
  * loop takes them as it takes a person's. Run once a frame, just before the
  * frame is presented. */
@@ -2517,6 +2521,13 @@ static void debugUiStep(void) {
         gDebugUiButton = SDL_BUTTON_RIGHT;
         debugUiPushMotion(win, x, y);
         debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, x, y, true);
+      } else if (SDL_strncmp(op, "rdown=", 6) == 0 &&
+                 SDL_sscanf(op + 6, "%f,%f", &x, &y) == 2) {
+        pointerX = x; pointerY = y; havePointer = true;
+        debugUiPushMotion(win, x, y);
+        debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, x, y, true);
+      } else if (SDL_strncmp(op, "rup", 3) == 0) {
+        debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, pointerX, pointerY, false);
       } else if (SDL_strncmp(op, "pingup", 6) == 0) {
         gDebugUiButton = 0;
         debugUiPushButtonOf(win, SDL_BUTTON_RIGHT, pointerX, pointerY, false);

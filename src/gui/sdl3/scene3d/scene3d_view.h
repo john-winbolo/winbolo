@@ -133,6 +133,10 @@ void scene3dViewLookHold(Scene3dView *v, bool held);
 void scene3dViewLookBy(Scene3dView *v, float yaw, float pitch);
 bool scene3dViewLookHeld(const Scene3dView *v);
 
+/* While keep is set a look let go stays where it was left, and cleared it
+ * goes back (scene3dCameraLookKeep). Off unless set. */
+void scene3dViewLookKeep(Scene3dView *v, bool keep);
+
 /* Where the camera sits when the snapshot has no living local tank and no
  * item view to follow: map squares, and a heading in radians clockwise from
  * north. A host with no local player (the Log Viewer) calls this every frame
