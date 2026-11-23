@@ -148,6 +148,87 @@ static void setCarry(Scene3dMesh *m, uint32_t firstVert, float material,
   }
 }
 
+/* A vertex of white water lying on the surface, facing up: `amount` (0..1)
+ * is how much of the place foam covers, in `material` (SCENE3D_MATERIAL_FOAM
+ * or _BOW_WAVE), carrying how broken it is. Room must have been made. */
+static void addFoamVert(Scene3dMesh *out, float x, float y, float z,
+                        const uint8_t rgb[3], float amount, float broken,
+                        float material) {
+  Scene3dVertex *v = &out->verts[out->vertCount++];
+  int alpha = (int)(amount * 254.0f + 0.5f);
+  v->pos[0] = x;
+  v->pos[1] = y;
+  v->pos[2] = z;
+  v->normal[0] = 0.0f;
+  v->normal[1] = 1.0f;
+  v->normal[2] = 0.0f;
+  v->uv[0] = SCENE3D_UV_CARRY(broken);
+  v->uv[1] = material;
+  v->rgba[0] = rgb[0];
+  v->rgba[1] = rgb[1];
+  v->rgba[2] = rgb[2];
+  /* Never 255, which would make it solid. */
+  v->rgba[3] = (uint8_t)(alpha > 254 ? 254 : alpha < 0 ? 0 : alpha);
+}
+
+/* The quad a b c d of vertices already in the mesh, as two triangles wound
+ * to face up. */
+static void addFoamQuad(Scene3dMesh *out, uint32_t a, uint32_t b, uint32_t c,
+                        uint32_t d) {
+  const float *p0 = out->verts[a].pos, *p1 = out->verts[b].pos;
+  const float *p2 = out->verts[c].pos, *p3 = out->verts[d].pos;
+  /* How far the quad faces up, from its two diagonals, which still works
+     where two corners are one point. */
+  float up = (p2[2] - p0[2]) * (p3[0] - p1[0]) -
+             (p2[0] - p0[0]) * (p3[2] - p1[2]);
+  if (up < 0.0f) {
+    uint32_t swap = b;
+    b = d;
+    d = swap;
+  }
+  out->indices[out->indexCount++] = a;
+  out->indices[out->indexCount++] = b;
+  out->indices[out->indexCount++] = c;
+  out->indices[out->indexCount++] = a;
+  out->indices[out->indexCount++] = c;
+  out->indices[out->indexCount++] = d;
+}
+
+/* Rings of white water lying flat at height y round the origin, joined
+ * into bands: ring k has radius rad[k] (0 for a point in the middle), and
+ * how much foam lies on it, how broken that is and its colour. Each ring is
+ * pushed in and out a little round its way, the same for every ring, by
+ * `wobble` of its radius, so the bands are not drawn with compasses. */
+static bool addFoamRings(Scene3dMesh *out, int rings, const float *rad,
+                         const float *amount, const float *broken,
+                         const uint8_t (*rgb)[3], int sides, float y,
+                         float wobble) {
+  uint32_t first = out->vertCount;
+  int k, s;
+  if (!scene3dMeshReserve(out, (uint32_t)(rings * sides),
+                          (uint32_t)((rings - 1) * sides * 6))) {
+    return false;
+  }
+  for (k = 0; k < rings; k++) {
+    for (s = 0; s < sides; s++) {
+      float a = (float)s * (2.0f * PI_F / (float)sides);
+      float r = rad[k] * (1.0f + wobble * (0.6f * sinf(3.0f * a + 0.7f) +
+                                           0.4f * sinf(5.0f * a + 2.1f)));
+      addFoamVert(out, cosf(a) * r, y, sinf(a) * r, rgb[k], amount[k],
+                  broken[k], SCENE3D_MATERIAL_FOAM);
+    }
+  }
+  for (k = 0; k + 1 < rings; k++) {
+    for (s = 0; s < sides; s++) {
+      uint32_t in = first + (uint32_t)(k * sides);
+      uint32_t on = first + (uint32_t)((k + 1) * sides);
+      uint32_t s1 = (uint32_t)((s + 1) % sides);
+      addFoamQuad(out, in + (uint32_t)s, in + s1, on + s1, on + (uint32_t)s);
+    }
+  }
+  return true;
+}
+
 /* A quad of track, wound whichever way faces it away from `inside`, whose
  * corners carry how far round the loop they are: `a` at p0 and p3, `b` at p1
  * and p2. */
@@ -384,77 +465,50 @@ bool scene3dModelBoat(Scene3dMesh *out) {
   return ok;
 }
 
-/* White water a boat under way pushes up: a strip down each side from the
- * bow, spreading and thinning, and the churned water astern. The drawer shows
- * none of it for a boat lying still. */
+/* White water a boat under way pushes up: a low curl round the bow that
+ * runs back down each side of the hull, thinning towards the stern, where
+ * the wake the boat leaves on the water takes over. Brightest against the
+ * hull and fading out away from it. The drawer shows none of it for a boat
+ * lying still, and draws it in from the sides as the boat slows. */
 static bool addBowWave(Scene3dMesh *out) {
-  static const uint8_t kWhite[4] = { 244, 250, 255, 255 };
-  /* Down one side: (x, z) of the strip's inner and outer edge, and how much
-     of it shows there. */
-  static const float kArm[5][5] = {
-    { 0.00f, -0.60f, 0.03f, -0.66f, 235.0f },
-    { 0.30f, -0.26f, 0.42f, -0.34f, 215.0f },
-    { 0.36f, 0.26f, 0.56f, 0.22f, 150.0f },
-    { 0.44f, 0.80f, 0.74f, 0.80f, 80.0f },
-    { 0.52f, 1.35f, 0.92f, 1.40f, 0.0f }
+  static const uint8_t kWhite[3] = { 240, 246, 251 };
+  /* Down the right side from the bow: (x, z) against the hull, (x, z) out
+     from it, how much white water there is against the hull, and how high
+     it stands there. */
+  static const float kSide[6][6] = {
+    { 0.00f, -0.53f, 0.00f, -0.80f, 1.00f, 0.050f },
+    { 0.15f, -0.38f, 0.38f, -0.54f, 1.00f, 0.042f },
+    { 0.29f, -0.23f, 0.58f, -0.28f, 0.92f, 0.024f },
+    { 0.33f, 0.04f, 0.58f, 0.06f, 0.75f, 0.014f },
+    { 0.34f, 0.30f, 0.54f, 0.36f, 0.55f, 0.010f },
+    { 0.26f, 0.47f, 0.42f, 0.57f, 0.35f, 0.010f }
   };
-  static const float kStern[3][3] = { /* z, half width, alpha */
-    { 0.46f, 0.22f, 200.0f }, { 0.95f, 0.27f, 110.0f }, { 1.55f, 0.30f, 0.0f }
-  };
-  const float y = 0.012f;
-  uint32_t first = out->vertCount;
-  bool ok = true;
+  const float broken = 0.30f;
+  uint32_t first;
   int i, side;
 
-  for (side = -1; side <= 1 && ok; side += 2) {
-    for (i = 0; i < 4 && ok; i++) {
-      float p[4][3];
-      uint32_t at = out->vertCount;
-      int k;
-      p[0][0] = (float)side * kArm[i][0];
-      p[0][2] = kArm[i][1];
-      p[1][0] = (float)side * kArm[i + 1][0];
-      p[1][2] = kArm[i + 1][1];
-      p[2][0] = (float)side * kArm[i + 1][2];
-      p[2][2] = kArm[i + 1][3];
-      p[3][0] = (float)side * kArm[i][2];
-      p[3][2] = kArm[i][3];
-      for (k = 0; k < 4; k++) p[k][1] = y;
-      ok = side > 0 ? scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL,
-                                         kWhite)
-                    : scene3dMeshAddQuad(out, p[3], p[2], p[1], p[0], NULL,
-                                         kWhite);
-      if (!ok) break;
-      for (k = 0; k < 4; k++) {
-        /* Corners 1 and 2 are the far end of the piece, whichever way round
-           it was wound. */
-        bool farEnd = k == 1 || k == 2;
-        out->verts[at + (uint32_t)k].rgba[3] =
-            (uint8_t)kArm[farEnd ? i + 1 : i][4];
-      }
+  for (side = -1; side <= 1; side += 2) {
+    if (!scene3dMeshReserve(out, 18, 60)) return false;
+    first = out->vertCount;
+    for (i = 0; i < 6; i++) {
+      /* Three across: against the hull, part way out and the outer edge. */
+      float x0 = (float)side * kSide[i][0], z0 = kSide[i][1];
+      float x1 = (float)side * kSide[i][2], z1 = kSide[i][3];
+      float x2 = x0 + (x1 - x0) * 0.45f, z2 = z0 + (z1 - z0) * 0.45f;
+      addFoamVert(out, x0, kSide[i][5], z0, kWhite, kSide[i][4], broken,
+                  SCENE3D_MATERIAL_BOW_WAVE);
+      addFoamVert(out, x2, (kSide[i][5] + 0.008f) * 0.5f, z2, kWhite,
+                  kSide[i][4] * 0.80f, broken, SCENE3D_MATERIAL_BOW_WAVE);
+      addFoamVert(out, x1, 0.008f, z1, kWhite, 0.0f, broken,
+                  SCENE3D_MATERIAL_BOW_WAVE);
+    }
+    for (i = 0; i < 5; i++) {
+      uint32_t a = first + (uint32_t)(i * 3), b = a + 3u;
+      addFoamQuad(out, a, a + 1u, b + 1u, b);
+      addFoamQuad(out, a + 1u, a + 2u, b + 2u, b + 1u);
     }
   }
-  for (i = 0; i < 2 && ok; i++) {
-    float p[4][3];
-    uint32_t at = out->vertCount;
-    p[0][0] = -kStern[i][1];
-    p[0][2] = kStern[i][0];
-    p[1][0] = -kStern[i + 1][1];
-    p[1][2] = kStern[i + 1][0];
-    p[2][0] = kStern[i + 1][1];
-    p[2][2] = kStern[i + 1][0];
-    p[3][0] = kStern[i][1];
-    p[3][2] = kStern[i][0];
-    p[0][1] = p[1][1] = p[2][1] = p[3][1] = y;
-    ok = scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL, kWhite);
-    if (!ok) break;
-    out->verts[at].rgba[3] = out->verts[at + 3u].rgba[3] =
-        (uint8_t)kStern[i][2];
-    out->verts[at + 1u].rgba[3] = out->verts[at + 2u].rgba[3] =
-        (uint8_t)kStern[i + 1][2];
-  }
-  if (ok) setCarry(out, first, SCENE3D_MATERIAL_BOW_WAVE, 0.0f);
-  return ok;
+  return true;
 }
 
 bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]) {
@@ -1275,7 +1329,7 @@ bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {
 
 bool scene3dModelSplash(Scene3dMesh *out, int stage) {
   static const uint8_t kSpray[4] = { 238, 246, 252, 255 };
-  static const uint8_t kFoam[4] = { 214, 232, 244, 255 };
+  static const uint8_t kFoam[3] = { 232, 242, 250 };
   static const float kDrop[6][2] = {
     { 0.95f, 0.20f }, { -0.70f, 0.60f }, { 0.25f, 0.95f },
     { -0.40f, -0.90f }, { 0.70f, -0.65f }, { -0.95f, -0.15f }
@@ -1290,7 +1344,7 @@ bool scene3dModelSplash(Scene3dMesh *out, int stage) {
   t = (float)stage / (float)(SCENE3D_EXPLOSION_STAGES - 1);
 
   /* A column of spray that jumps up and falls back, drops thrown out round
-     it, and a ring that spreads over the water. y = 0 is the surface. */
+     it, and white water spreading round its foot. y = 0 is the surface. */
   tall = 0.75f * sinf(PI_F * (0.12f + 0.88f * t));
   wide = 0.10f + 0.14f * t;
   if (tall > 0.05f) {
@@ -1306,11 +1360,23 @@ bool scene3dModelSplash(Scene3dMesh *out, int stage) {
                 0.0f, kSpray);
   }
   if (ok) setAlpha(out, first, (int)(225.0f - 110.0f * t));
-  first = out->vertCount;
-  ring = 0.15f + 0.55f * t;
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.005f, 0.02f, ring,
-                                   ring * 0.78f, 12, 0.0f, kFoam, 0);
-  if (ok) setAlpha(out, first, (int)(190.0f * (1.0f - t)));
+  /* White water churned up round the column, spreading and thinning. */
+  if (ok) {
+    float rad[3], amount[3], broken[3];
+    uint8_t colours[3][3];
+    ring = 0.14f + 0.42f * t;
+    rad[0] = 0.0f;
+    rad[1] = ring * 0.62f;
+    rad[2] = ring;
+    amount[0] = 0.90f * (1.0f - t * t);
+    amount[1] = 0.80f * (1.0f - t * t);
+    amount[2] = 0.0f;
+    broken[0] = 0.30f + 0.5f * t;
+    broken[1] = broken[2] = 0.45f + 0.5f * t;
+    for (i = 0; i < 3; i++) memcpy(colours[i], kFoam, 3);
+    ok = addFoamRings(out, 3, rad, amount, broken,
+                      (const uint8_t (*)[3])colours, 12, 0.006f, 0.08f);
+  }
   return ok;
 }
 
@@ -1374,28 +1440,36 @@ bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   return ok;
 }
 
-bool scene3dModelRipple(Scene3dMesh *out, int stage) {
-  static const uint8_t kPale[4] = { 226, 240, 250, 255 };
-  uint32_t first = out->vertCount, start = out->vertCount;
-  float t, r;
-  bool ok;
+bool scene3dModelRipple(Scene3dMesh *out, int param) {
+  static const uint8_t kWhite[3] = { 236, 244, 250 };
+  static const uint8_t kTrough[3] = { 44, 74, 98 };
+  /* Out from the middle: calm water, a fainter ring behind the first, a
+     darker trough, the bright leading crest and its soft outer edge. */
+  static const float kRad[5] = { 0.30f, 0.50f, 0.66f, 0.86f, 1.04f };
+  const uint8_t *rgb[5];
+  uint8_t colours[5][3];
+  float amount[5], broken[5], t, fade;
+  bool gentle = param >= SCENE3D_RIPPLE_GENTLE;
+  int stage = param % SCENE3D_RIPPLE_STAGES, k;
 
-  if (stage < 0) stage = 0;
-  if (stage >= SCENE3D_RIPPLE_STAGES) stage = SCENE3D_RIPPLE_STAGES - 1;
-  t = (float)stage / (float)SCENE3D_RIPPLE_STAGES;
-  r = 0.22f + 0.85f * t;
-  /* One ring that widens and thins, and a fainter one inside it. */
-  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.004f, 0.012f, r, r - 0.07f, 14,
-                             0.0f, kPale, 0);
-  if (ok) setAlpha(out, first, (int)(150.0f * (1.0f - t)));
-  first = out->vertCount;
-  ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.004f, 0.010f, r * 0.55f,
-                                   r * 0.55f - 0.05f, 12, 0.0f, kPale, 0);
-  if (ok) {
-    setAlpha(out, first, (int)(90.0f * (1.0f - t)));
-    setUnlit(out, start);
-  }
-  return ok;
+  if (param < 0) stage = 0;
+  /* How far through its life, and how strongly it shows then: it comes up
+     over the first stages and dies away to nothing by the last. */
+  t = ((float)stage + 0.5f) / (float)SCENE3D_RIPPLE_STAGES;
+  fade = powf(1.0f - t, 1.5f) * fminf(1.0f, t * 6.0f) * (gentle ? 0.75f : 1.0f);
+  rgb[0] = rgb[1] = rgb[3] = rgb[4] = kWhite;
+  rgb[2] = kTrough;
+  amount[0] = 0.0f;
+  amount[1] = (gentle ? 0.30f : 0.42f) * fade;
+  amount[2] = 0.18f * fade;
+  amount[3] = 0.95f * fade;
+  amount[4] = 0.0f;
+  broken[0] = broken[1] = 0.25f;
+  broken[2] = 0.0f;
+  broken[3] = broken[4] = 0.20f + 0.30f * t;
+  for (k = 0; k < 5; k++) memcpy(colours[k], rgb[k], 3);
+  return addFoamRings(out, 5, kRad, amount, broken,
+                      (const uint8_t (*)[3])colours, 20, 0.0f, 0.06f);
 }
 
 bool scene3dModelWreck(Scene3dMesh *out) {
@@ -1514,6 +1588,70 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage) {
     setGlow(out, first);
     setAlpha(out, first, 240 - 70 * stage);
   }
+  return ok;
+}
+
+/* A thin wing from the side of a bird's body out to a point: a triangle
+ * root front, root back and tip, `thick` deep, closed all round. */
+static bool addWing(Scene3dMesh *out, const float front[3],
+                    const float back[3], const float tip[3], float thick,
+                    const uint8_t rgba[4]) {
+  float top[3][3], low[3][3], mid[3];
+  const float *corner[3];
+  bool ok;
+  int i, c;
+  corner[0] = front;
+  corner[1] = back;
+  corner[2] = tip;
+  for (c = 0; c < 3; c++) {
+    mid[c] = (front[c] + back[c] + tip[c]) / 3.0f;
+  }
+  for (i = 0; i < 3; i++) {
+    for (c = 0; c < 3; c++) {
+      top[i][c] = corner[i][c] + (c == 1 ? thick * 0.5f : 0.0f);
+      low[i][c] = corner[i][c] - (c == 1 ? thick * 0.5f : 0.0f);
+    }
+  }
+  ok = addTriAwayFrom(out, top[0], top[1], top[2], mid, rgba) &&
+       addTriAwayFrom(out, low[0], low[1], low[2], mid, rgba);
+  for (i = 0; i < 3 && ok; i++) {
+    int j = (i + 1) % 3;
+    ok = addTriAwayFrom(out, top[i], top[j], low[j], mid, rgba) &&
+         addTriAwayFrom(out, top[i], low[j], low[i], mid, rgba);
+  }
+  return ok;
+}
+
+bool scene3dModelBird(Scene3dMesh *out, int param) {
+  static const uint8_t kFeather[4] = { 52, 46, 42, 255 };
+  /* How far the wings are raised at each beat, radians. */
+  static const float kRaise[SCENE3D_BIRD_FLAPS] = { 0.80f, 0.15f, -0.45f,
+                                                    0.10f };
+  static const float kHead[3] = { 0.0f, 0.0f, -0.075f };
+  static const float kTail[3] = { 0.0f, 0.005f, 0.065f };
+  static const float kMiddle[3] = { 0.0f, 0.0f, 0.0f };
+  const float span = 0.12f;
+  uint32_t first = out->vertCount;
+  int flap, fade, side;
+  bool ok;
+
+  if (param < 0 || param >= SCENE3D_BIRD_PARAMS) param = 0;
+  flap = param % SCENE3D_BIRD_FLAPS;
+  fade = param / SCENE3D_BIRD_FLAPS;
+  ok = addSpike(out, kMiddle, kHead, 0.014f, kFeather) &&
+       addSpike(out, kMiddle, kTail, 0.012f, kFeather);
+  for (side = 0; side < 2 && ok; side++) {
+    float s = side == 0 ? 1.0f : -1.0f;
+    float front[3] = { s * 0.010f, 0.0f, -0.028f };
+    float back[3] = { s * 0.010f, 0.0f, 0.022f };
+    float tip[3];
+    tip[0] = s * (0.010f + span * cosf(kRaise[flap]));
+    tip[1] = span * sinf(kRaise[flap]);
+    tip[2] = 0.025f;
+    ok = addWing(out, front, back, tip, 0.006f, kFeather);
+  }
+  /* Fading out it thins, and is drawn see-through. */
+  if (ok && fade > 0) setAlpha(out, first, 230 - 60 * fade);
   return ok;
 }
 
@@ -1696,6 +1834,8 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       return scene3dModelSparks(out, param);
     case SCENE3D_MODEL_AERIAL:
       return scene3dModelAerial(out, colour, param);
+    case SCENE3D_MODEL_BIRD:
+      return scene3dModelBird(out, param);
     default:
       return false;
   }

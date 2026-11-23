@@ -165,6 +165,11 @@ void scene3dViewSetClouds(Scene3dView *v, bool on);
  * sky's own. On unless set; off, they are seen from above only. */
 void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on);
 
+/* Whether birds fly up out of a forest when a shell bursts in it, a tree is
+ * felled or a tank drives in, all in sight, at high quality. On unless set;
+ * a view a map is edited in turns them off. */
+void scene3dViewSetBirds(Scene3dView *v, bool on);
+
 /* The colour each player's tank is drawn in, by player number, in place of
  * the self, ally and enemy colours: a recording's team colours. count is how
  * many entries rgba holds; players past it are grey. NULL goes back to the

@@ -68,9 +68,13 @@ typedef enum Scene3dModelKind {
   SCENE3D_MODEL_DEBRIS,        /* bits thrown up from the origin in the
                                   colour given. param: stage 0 (just thrown)
                                   .. SCENE3D_DEBRIS_STAGES - 1 (landed) */
-  SCENE3D_MODEL_RIPPLE,        /* rings spreading on water; y = 0 is the
-                                  surface. param: stage 0 ..
-                                  SCENE3D_RIPPLE_STAGES - 1 */
+  SCENE3D_MODEL_RIPPLE,        /* a ring of white water spreading, y = 0
+                                  the surface, its outer edge about a
+                                  square from the origin: the caller
+                                  scales it as it spreads. param: stage 0
+                                  .. SCENE3D_RIPPLE_STAGES - 1, as it
+                                  fades, plus SCENE3D_RIPPLE_GENTLE for a
+                                  fainter one */
   SCENE3D_MODEL_WRECK,         /* what is left of a tank */
   SCENE3D_MODEL_SCAFFOLD,      /* boarding round something being built.
                                   param: SCENE3D_SCAFFOLD_* bits */
@@ -79,6 +83,8 @@ typedef enum Scene3dModelKind {
                                   SCENE3D_SPARK_STAGES - 1 */
   SCENE3D_MODEL_AERIAL,        /* a piece of a tank's aerial. param: see
                                   scene3dModelAerial */
+  SCENE3D_MODEL_BIRD,          /* a small bird in flight, centred on the
+                                  origin. param: see scene3dModelBird */
   SCENE3D_MODEL_COUNT
 } Scene3dModelKind;
 
@@ -95,8 +101,13 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_MUZZLE_FLASH_STAGES 3
 #define SCENE3D_FLAME_STAGES       4
 #define SCENE3D_DEBRIS_STAGES      6
-#define SCENE3D_RIPPLE_STAGES      6
+#define SCENE3D_RIPPLE_STAGES      16
+#define SCENE3D_RIPPLE_GENTLE      SCENE3D_RIPPLE_STAGES
+#define SCENE3D_RIPPLE_PARAMS      (2 * SCENE3D_RIPPLE_STAGES)
 #define SCENE3D_SPARK_STAGES       3
+#define SCENE3D_BIRD_FLAPS         4 /* wing beat: up, level, down, level */
+#define SCENE3D_BIRD_FADES         4 /* solid, then thinner and thinner */
+#define SCENE3D_BIRD_PARAMS        (SCENE3D_BIRD_FLAPS * SCENE3D_BIRD_FADES)
 /* Scaffold params. A course is a ring of boards SCENE3D_SCAFFOLD_COURSE tall
  * standing on y = 0, SCENE3D_SCAFFOLD_HALF out from the middle each way (a
  * whole square and a little over, round a wall); with SCENE3D_SCAFFOLD_SMALL
@@ -244,22 +255,23 @@ bool scene3dModelShell(Scene3dMesh *out);
 bool scene3dModelExplosion(Scene3dMesh *out, int stage);
 
 /* A small see-through cloud centred on the origin in `colour`, which grows
- * and thins with its stage: smoke, dust, a boat's wake. */
+ * and thins with its stage: smoke, dust, spray. */
 bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage);
 
 /* The flash at a gun's muzzle: at the origin, pointing north, glowing. It
  * shrinks and fades with its stage. */
 bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage);
 
-/* A shell landing in water: a column of spray, drops and a spreading ring,
- * with y = 0 at the surface. Stages as an explosion's. */
+/* A shell landing in water: a column of spray, drops and a patch of white
+ * water spreading round them, with y = 0 at the surface. Stages as an
+ * explosion's. */
 bool scene3dModelSplash(Scene3dMesh *out, int stage);
 
 /* A tongue of fire, the bits a wall or a tree throws up when it is hit,
  * rings on water and a burnt-out tank: see Scene3dModelKind. */
 bool scene3dModelFlame(Scene3dMesh *out, int stage);
 bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage);
-bool scene3dModelRipple(Scene3dMesh *out, int stage);
+bool scene3dModelRipple(Scene3dMesh *out, int param);
 bool scene3dModelWreck(Scene3dMesh *out);
 
 /* Boarding round a wall or a pillbox while it is being built: a course of
@@ -302,6 +314,12 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage);
 #define SCENE3D_AERIAL_PARAMS    (2 * SCENE3D_AERIAL_PIECES)
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
 float scene3dModelAerialPieceLength(bool own);
+
+/* A small dark bird flying north: a body and two wings, about a quarter of a
+ * square from wing tip to wing tip. param is the wing beat (0 ..
+ * SCENE3D_BIRD_FLAPS - 1) plus SCENE3D_BIRD_FLAPS times how far it has
+ * faded (0, solid, .. SCENE3D_BIRD_FADES - 1). */
+bool scene3dModelBird(Scene3dMesh *out, int param);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */

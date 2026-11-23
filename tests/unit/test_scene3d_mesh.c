@@ -228,10 +228,11 @@ int run_scene3d_models(void) {
                      : kind == SCENE3D_MODEL_BUILDER ? SCENE3D_BUILDER_POSES
                      : kind == SCENE3D_MODEL_FLAME ? SCENE3D_FLAME_STAGES
                      : kind == SCENE3D_MODEL_DEBRIS ? SCENE3D_DEBRIS_STAGES
-                     : kind == SCENE3D_MODEL_RIPPLE ? SCENE3D_RIPPLE_STAGES
+                     : kind == SCENE3D_MODEL_RIPPLE ? SCENE3D_RIPPLE_PARAMS
                      : kind == SCENE3D_MODEL_SCAFFOLD ? SCENE3D_SCAFFOLD_PARAMS
                      : kind == SCENE3D_MODEL_SPARKS ? SCENE3D_SPARK_STAGES
                      : kind == SCENE3D_MODEL_AERIAL ? SCENE3D_AERIAL_PARAMS
+                     : kind == SCENE3D_MODEL_BIRD ? SCENE3D_BIRD_PARAMS
                      : kind == SCENE3D_MODEL_MUZZLE_FLASH
                            ? SCENE3D_MUZZLE_FLASH_STAGES
                      : kind == SCENE3D_MODEL_TANK
@@ -246,7 +247,8 @@ int run_scene3d_models(void) {
                      kind == SCENE3D_MODEL_SPLASH ||
                      kind == SCENE3D_MODEL_DEBRIS ||
                      kind == SCENE3D_MODEL_RIPPLE ||
-                     kind == SCENE3D_MODEL_SPARKS;
+                     kind == SCENE3D_MODEL_SPARKS ||
+                     kind == SCENE3D_MODEL_BIRD;
         for (param = 0; param < params; param++) {
             int bad;
             scene3dMeshClear(&m);
@@ -258,10 +260,25 @@ int run_scene3d_models(void) {
             bad = firstBadNormal(&m);
             UT_ASSERT_MSG(bad == 0, "kind %d param %d triangle %d", kind,
                           param, bad);
-            UT_ASSERT_MSG(scene3dMeshSignedVolume(&m) > 0.0f,
-                          "kind %d param %d volume %f", kind, param,
-                          (double)scene3dMeshSignedVolume(&m));
             UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+            if (hi[1] - lo[1] < 0.02f) {
+                /* Flat white water lying on the surface (a ripple, the last
+                 * of a splash) has no inside: every face looks up. */
+                uint32_t t;
+                for (t = 0; t + 2 < m.indexCount; t += 3) {
+                    const float *p0 = m.verts[m.indices[t]].pos;
+                    const float *p1 = m.verts[m.indices[t + 1]].pos;
+                    const float *p2 = m.verts[m.indices[t + 2]].pos;
+                    float up = (p1[2] - p0[2]) * (p2[0] - p0[0]) -
+                               (p1[0] - p0[0]) * (p2[2] - p0[2]);
+                    UT_ASSERT_MSG(up >= 0.0f, "kind %d param %d face %u",
+                                  kind, param, (unsigned)(t / 3));
+                }
+            } else {
+                UT_ASSERT_MSG(scene3dMeshSignedVolume(&m) > 0.0f,
+                              "kind %d param %d volume %f", kind, param,
+                              (double)scene3dMeshSignedVolume(&m));
+            }
             if (kind == SCENE3D_MODEL_TANK && param != 0) {
                 /* Leaning, its barrel reaches a little further. */
                 UT_ASSERT_MSG(lo[0] >= -0.66f && hi[0] <= 0.66f &&
@@ -269,9 +286,10 @@ int run_scene3d_models(void) {
                               hi[1] <= 1.05f,
                               "kind %d param %d is too big", kind, param);
             } else if (kind == SCENE3D_MODEL_TANK_BOAT) {
-                /* The white water it pushes up spreads out astern. */
-                UT_ASSERT_MSG(lo[0] >= -1.0f && hi[0] <= 1.0f &&
-                              lo[2] >= -0.70f && hi[2] <= 1.6f &&
+                /* The white water it pushes up curls out ahead of the bow
+                 * and runs down its sides; its wake is not part of it. */
+                UT_ASSERT_MSG(lo[0] >= -0.6f && hi[0] <= 0.6f &&
+                              lo[2] >= -0.82f && hi[2] <= 0.6f &&
                               hi[1] <= 1.05f,
                               "kind %d param %d is too big", kind, param);
             } else if (inAir) {

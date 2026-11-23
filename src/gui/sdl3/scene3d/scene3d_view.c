@@ -2331,6 +2331,12 @@ void scene3dViewSetClouds(Scene3dView *v, bool on) {
   }
 }
 
+void scene3dViewSetBirds(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    scene3dEntitiesSetBirdsIn(v->entities, on);
+  }
+}
+
 void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->cloudsOverhead = on;

@@ -69,7 +69,12 @@
  *
  *    Tracks, dust, wake, exhaust
  *             A tank listed in two builds running: how far
- *             it moved and turned. Missed: nothing known.
+ *             it moved and turned. A boat's wake lies where
+ *             its stern has been (scene3dEntitiesWakes). A
+ *             tank wading with no boat leaves a small wake
+ *             as it goes and rings round it while it
+ *             stands, not at low quality.
+ *             Missed: nothing known.
  *    Aerial   The same, and an explosion first seen beside
  *             a listed tank (scene3dEntityAerialIn).
  *             Missed: a hit with no explosion listed, and
@@ -86,7 +91,9 @@
  *             listed further out (a slow frame), and one by
  *             a tank that is not listed. A shell passing a
  *             tank from behind was never new and makes
- *             none.
+ *             none. Above low quality the hull rocks back
+ *             nose up as the gun fires and settles in 0.6 s,
+ *             a boat less; the camera does not follow it.
  *    Own wreck
  *             The player's own tank listed with the frame
  *             that draws nothing (TANK_TRANSPARENT) after
@@ -172,6 +179,22 @@
  *             changes. Missed: a change that comes before
  *             the man is listed on the square, and one
  *             across a pause.
+ *    Birds    At high quality only. Some areas of forest
+ *             hold birds at a time, picked from where the
+ *             area is and the clock. A flock of four to six
+ *             bursts up from one, climbs away and fades in
+ *             3.6 s, when an explosion is first seen on or
+ *             beside one of its squares, one of its squares
+ *             is seen to lose its trees, or a listed tank
+ *             is seen to drive in from outside the trees:
+ *             each on a square the player has in sight, and
+ *             never for a tank that comes into the lists
+ *             already among the trees. The area then holds
+ *             none for a minute. At most three flocks fly
+ *             at once; a pause, a reset and the effects
+ *             going off end them. Missed: nothing is made
+ *             up; an event while three are flying makes
+ *             none.
  *
  *  Tanks leave track marks on grass, swamp and rubble, and
  *  explosions a faint stain of soot, both kept as one mesh
@@ -417,6 +440,9 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
                           Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
 void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
+/* Whether birds fly up out of forests (see Birds above). On at the start,
+ * and kept across a reset. */
+void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);
 float scene3dEntitiesTakeShakeIn(Scene3dEntityState *state);
 bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],

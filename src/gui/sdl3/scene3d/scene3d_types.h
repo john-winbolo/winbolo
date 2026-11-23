@@ -157,6 +157,15 @@ extern "C" {
                                          that look up. Does not move, carries
                                          nothing, and may be named either
                                          way */
+#define SCENE3D_MATERIAL_FOAM 18.0f /* white water lying on the surface: a
+                                       boat's wake, rings spreading round a
+                                       splash. Its alpha is how much of the
+                                       place foam covers, which the drawer
+                                       breaks into uneven patches that drift.
+                                       Lit as a level surface and not moved.
+                                       Carries how broken the foam is, 0 for
+                                       an even wash to 1 for patches with
+                                       clear water between */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -260,6 +269,12 @@ typedef struct Scene3dAtlas {
 #define SCENE3D_CLEARING_NO_FACING (-100.0f)
 int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
+/* The white water boats and wading tanks leave behind them, as one mesh in
+ * world space made again at every build, every triangle see-through and
+ * facing up, lying on the water's surface: to be blended over the water and
+ * under anything else see-through. NULL when there is none. The drawer draws
+ * it whenever it draws the marks. */
+const struct Scene3dMesh *scene3dEntitiesWakes(void);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
 
@@ -270,6 +285,8 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
     const Scene3dEntityState *state, uint32_t *revision);
+const struct Scene3dMesh *scene3dEntitiesWakesIn(
+    const Scene3dEntityState *state);
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);
 void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality);
 

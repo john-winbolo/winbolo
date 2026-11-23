@@ -35,9 +35,13 @@
  *  pause that makes a build compare nothing, where a tank's
  *  fireball has been, and puffs of smoke, dust and spray.
  *  Marks on the ground: track marks and soot as one mesh.
+ *  Wakes: the white water boats and wading tanks leave, as
+ *  another mesh made at every build.
  *  Tanks: tracks, recoil, exhaust, dust and wake from how a
  *  listed tank moved; wrecks, on land and on the water;
  *  explosions first seen, and the camera's shake.
+ *  Birds: flocks that fly up out of a forest at what
+ *  happens there in sight.
  *  The ground changing: smoking pillboxes, and trees and
  *  walls that went while in sight.
  *  Builders, and the squares they are building on.
@@ -185,13 +189,27 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_WRECKS        6
 #define FX_FELLED        16
 #define FX_DEBRIS        12
-#define FX_RIPPLES       12
+#define FX_RIPPLES       20
 #define FX_BUILDERS      8
 #define FX_MARKS         360
 #define FX_DEFAULT_DT    (1.0f / 60.0f)
 #define FX_DUST_EVERY    0.16f /* squares a tank moves for each puff of dust */
 #define FX_DUST_LIFE     0.85f /* seconds */
 #define FX_WAKE_LIFE     2.60f /* a boat's wake lies on the water this long */
+#define FX_TRAIL_POINTS  40    /* places kept along each tank's wake */
+#define FX_TRAIL_EVERY   0.14f /* squares the stern moves from one to the
+                                  next */
+#define FX_TRAIL_STERN   0.30f /* how far back from a boat's middle its wake
+                                  starts, under the hull */
+#define FX_TRAIL_BEAM    0.27f /* half the width of the wake where it starts */
+#define FX_TRAIL_SPREAD  0.22f /* how far out each arm of the V moves for
+                                  each square the boat went on */
+#define FX_TRAIL_TOP     1.6f  /* squares a second at which a boat pushes
+                                  hardest */
+#define FX_WADE_LIFE     1.3f  /* a wading tank's wake lies this long */
+#define FX_WADE_STERN    0.30f
+#define FX_WADE_BEAM     0.30f
+#define FX_WADE_PUSH     0.80f /* and is this strong beside a boat's */
 #define FX_HANG_LIFE     1.15f /* smoke left by an explosion */
 #define FX_JUMP          3.0f  /* a tank that moved further was put there */
 #define FX_SMOKE_ARMOUR  5     /* a pillbox with this much or less smokes */
@@ -203,6 +221,41 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_TRACK_HALF    0.055f /* half a track mark's width */
 #define FX_LINKS         12.0f /* track links to a square: the tank model's */
 #define FX_RECOIL_TIME   0.28f /* seconds a gun takes to run back out */
+/* The hull rocks back on its tracks as the gun fires, nose up, and settles:
+ * a swing that dies away, FX_ROCK_TANK radians at its most (on a boat
+ * FX_ROCK_BOAT), over FX_ROCK_TIME seconds. */
+#define FX_ROCK_TANK     0.07f
+#define FX_ROCK_BOAT     0.04f
+#define FX_ROCK_TIME     0.6f
+#define FX_ROCK_SETTLE   0.13f /* seconds the swing takes to die to a third */
+#define FX_ROCK_RATE     15.7f /* radians a second: a swing in 0.4 s */
+/* A tank wading with no boat makes a ring on the water as it wades in.
+ * Moving, it leaves a small wake (FX_WADE_*); standing, it makes a gentle
+ * ring round it every FX_RING_STILL seconds, the first FX_RING_SETTLE after
+ * it stops, drawn FX_RING_SCALE the size of the rings a shell leaves. */
+#define FX_RING_STILL    1.1f
+#define FX_RING_SETTLE   0.3f
+#define FX_RING_SCALE    0.95f
+#define FX_RING_SINK     1.3f  /* and a tank going down, the size of a
+                                  shell's */
+#define FX_RING_GOING    0.25f /* squares a second, eased, that is moving */
+/* Birds in the forest. Only some areas of forest, FX_ROOST_AREA squares
+ * across, hold birds at a time: FX_ROOST_SHARE in a hundred of them, picked
+ * from where the area is and the clock, each area's turn changing every
+ * FX_ROOST_TURN seconds. A flock bursts up out of one when something the
+ * player can see happens there, and the area then holds none for
+ * FX_ROOST_QUIET seconds. */
+#define FX_FLOCKS        3     /* flocks in the air at once, at most */
+#define FX_QUIETS        12    /* areas remembered as emptied */
+#define FX_ROOST_AREA    4
+#define FX_ROOST_SHARE   45u
+#define FX_ROOST_TURN    150.0f
+#define FX_ROOST_QUIET   60.0f
+#define FX_FLOCK_LIFE    3.6f  /* seconds a flock is drawn */
+#define FX_FLOCK_FADE    0.9f  /* and fades out over the last of them */
+#define FX_FLOCK_UP      0.70f /* how far over the ground the birds start:
+                                  in the trees' crowns */
+#define FX_BIRD_FLAP     7.0f  /* wing beats a second */
 #define FX_MARK_EVERY    0.30f /* squares of track mark to a piece */
 #define FX_MARK_LIFE     60.0f /* seconds a track mark lasts */
 #define FX_SCORCH_LIFE   12.0f /* and a scorch mark: soot that blows away,
@@ -255,7 +308,8 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_FELL_TIME     0.9f  /* seconds a tree takes to fall */
 #define FX_FELL_LIFE     1.7f  /* and until it has sunk away */
 #define FX_DEBRIS_LIFE   0.65f
-#define FX_RIPPLE_LIFE   1.5f
+#define FX_RIPPLE_LIFE   1.8f
+#define FX_RIPPLE_FROM   0.18f /* how big a ring starts, of how big it ends */
 #define FX_SHAKE_REACH   7.0f  /* an explosion further off shakes nothing */
 #define FX_HOLD_TIME     1.6f  /* seconds the camera stays on its own wreck */
 #define FX_SITES         8     /* squares being built on at once */
@@ -363,6 +417,9 @@ typedef struct FxTank {
   float   recoil;    /* 1 as the gun fires, running down to 0 */
   float   smoke;     /* seconds until the next puff of exhaust */
   float   wake;      /* 0..1, how hard a boat is pushing */
+  float   ringIn;    /* seconds until the next ring round it wading */
+  float   rockAt;    /* the clock when its hull last rocked back; 0 for
+                        never */
   float   markX, markZ; /* where its last track mark ended */
   bool    marking;
   float   goneAt;    /* the clock when it left the list; 0 for not waiting */
@@ -395,9 +452,32 @@ typedef struct FxSpot {
   uint8_t rgba[4];
 } FxSpot;
 
+/* A place a boat's stern, or a wading tank's, went through: the water there
+ * is white for a while. */
+typedef struct FxTrailPoint {
+  float x, y, z;  /* y is the water's surface */
+  float born;
+  float life;     /* seconds the white water there lasts */
+  float push;     /* 0..1, how hard it was pushing through the water */
+  float beam;     /* half the width of the wake where it starts */
+  float pace;     /* squares a second it was going, eased */
+  float seed;     /* 0..1, so no two places are quite alike */
+} FxTrailPoint;
+
+/* The wake a tank leaves: the places its stern went through, the newest at
+ * pt[(next + FX_TRAIL_POINTS - 1) % FX_TRAIL_POINTS], and while it is in the
+ * build and pushing through water, where its stern is now. */
+typedef struct FxTrail {
+  FxTrailPoint pt[FX_TRAIL_POINTS];
+  int          next, count;
+  bool         live;
+  FxTrailPoint head;
+} FxTrail;
+
 struct Scene3dEntityState {
   bool     leanInMatrix;
   bool     effectsOff;
+  bool     birdsOff; /* the host has no birds */
   bool     haveDt;
   bool     built;
   bool     gap;     /* too long has passed since the last build to compare
@@ -448,6 +528,21 @@ struct Scene3dEntityState {
   FxSpot   felled[FX_FELLED];
   FxSpot   debris[FX_DEBRIS];
   FxSpot   ripple[FX_RIPPLES];
+  FxTrail  trail[MAX_TANKS];
+  Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
+  /* Flocks in the air: where they burst from and which way they fly. The
+     birds in each are worked out from its seed and its age. */
+  struct {
+    bool     used;
+    float    x, y, z, heading;
+    float    born;
+    uint32_t seed;
+  } flock[FX_FLOCKS];
+  /* Areas of forest a flock has gone from, and when. */
+  struct {
+    uint8_t ax, ay;
+    float   at; /* 0 for an empty slot */
+  } quiet[FX_QUIETS];
   struct {
     bool  used, claimed;
     float x, z, heading;
@@ -522,6 +617,7 @@ Scene3dEntityState *scene3dEntityStateCreate(void) {
 void scene3dEntityStateDestroy(Scene3dEntityState *state) {
   if (state == NULL) return;
   scene3dMeshFree(&state->marksMesh);
+  scene3dMeshFree(&state->wakeMesh);
   free(state);
 }
 
@@ -536,6 +632,10 @@ void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on) {
 
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->effectsOff = !on;
+}
+
+void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->birdsOff = !on;
 }
 
 void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on) {
@@ -596,7 +696,10 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < MAX_TANKS; i++) {
     fxWrapTime(&es->tank[i].firedAt);
     fxWrapTime(&es->tank[i].goneAt);
+    fxWrapTime(&es->tank[i].rockAt);
   }
+  for (i = 0; i < FX_FLOCKS; i++) es->flock[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_QUIETS; i++) fxWrapTime(&es->quiet[i].at);
   for (i = 0; i < FX_BANGS; i++) fxWrapTime(&es->bang[i].seenAt);
   for (i = 0; i < FX_FIRES; i++) fxWrapTime(&es->fire[i].at);
   /* What is drawn by its age only needs to stay as old as it is. */
@@ -604,6 +707,12 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_FELLED; i++) es->felled[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < MAX_TANKS; i++) {
+    int k;
+    for (k = 0; k < FX_TRAIL_POINTS; k++) {
+      es->trail[i].pt[k].born -= FX_CLOCK_WRAP;
+    }
+  }
   for (i = 0; i < FX_MARKS; i++) es->mark[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_SPARKS; i++) es->spark[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_SITES; i++) {
@@ -631,8 +740,12 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     }
     es->tank[i].goneAt = 0.0f;
     es->tank[i].firedAt = 0.0f;
+    es->tank[i].rockAt = 0.0f;
     es->tank[i].marking = false;
   }
+  /* Birds in the air go with the pause, as if they had flown on while
+     nobody was looking. */
+  memset(es->flock, 0, sizeof(es->flock));
   /* An explosion remembered stays remembered, as one that went off unseen:
      still in the lists at the next build it is the same explosion, which
      leaves no second mark and starts nothing. Where a fireball has been is
@@ -747,17 +860,21 @@ static bool fxIsFireball(Scene3dEntityState *es, float x, float z) {
 void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
   bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
+  bool birdsOff = es->birdsOff;
   uint32_t quality = es->quality, revision = es->marksRevision;
   const Scene3dGroundSeen *ground = es->ground;
-  Scene3dMesh mesh = es->marksMesh;
+  Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
   memset(es, 0, sizeof(*es));
   es->leanInMatrix = lean;
   es->effectsOff = off;
+  es->birdsOff = birdsOff;
   es->wallOff = wallOff;
   es->quality = quality;
   es->ground = ground;
   es->marksMesh = mesh;
   scene3dMeshClear(&es->marksMesh);
+  es->wakeMesh = wakes;
+  scene3dMeshClear(&es->wakeMesh);
   es->marksRevision = revision + 1u;
 }
 
@@ -806,10 +923,9 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
     return 0;
   }
   /* It leans with the hull as the hull is drawn: a tank built already
-     leaning is leaned by the step its param names. */
-  if (boat) {
-    pitch = roll = 0.0f;
-  } else if (!es->leanInMatrix) {
+     leaning is leaned by the step its param names. A boat lies level but
+     for rocking as its gun fires, which is in its matrix either way. */
+  if (!boat && !es->leanInMatrix) {
     scene3dModelTankLeanOfParam(p->param, &pitch, &roll);
   }
   scene3dMatModel(m, p->pos[0], p->pos[1], p->pos[2], p->heading, 1.0f);
@@ -858,6 +974,9 @@ void scene3dEntityModelMatrix(const Scene3dPlacement *p, float out[16]) {
 }
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision) {
   return scene3dEntitiesMarksIn(NULL, revision);
+}
+const struct Scene3dMesh *scene3dEntitiesWakes(void) {
+  return scene3dEntitiesWakesIn(NULL);
 }
 int scene3dEntitiesClearings(float (*clear)[4], int max) {
   return scene3dEntitiesClearingsIn(NULL, clear, max);
@@ -1152,6 +1271,194 @@ const struct Scene3dMesh *scene3dEntitiesMarksIn(
   return es->marksMesh.indexCount > 0 ? &es->marksMesh : NULL;
 }
 
+const struct Scene3dMesh *scene3dEntitiesWakesIn(
+    const Scene3dEntityState *state) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  return es->wakeMesh.indexCount > 0 ? &es->wakeMesh : NULL;
+}
+
+/* ---- wakes ---- */
+
+/* A tank's stern is at (x, y, z), y the water's surface, pushing through the
+ * water as the rest says: where its wake starts now, and a new place along
+ * it once the stern has gone far enough from the last. */
+static void fxTrailNote(Scene3dEntityState *es, FxTrail *w, float x, float y,
+                        float z, float life, float push, float beam,
+                        float pace) {
+  FxTrailPoint *pt;
+  w->live = true;
+  w->head.x = x;
+  w->head.y = y;
+  w->head.z = z;
+  w->head.born = es->clock;
+  w->head.life = life;
+  w->head.push = push;
+  w->head.beam = beam;
+  w->head.pace = pace;
+  w->head.seed = 0.5f;
+  if (push < 0.02f) return;
+  if (w->count > 0) {
+    const FxTrailPoint *last =
+        &w->pt[(w->next + FX_TRAIL_POINTS - 1) % FX_TRAIL_POINTS];
+    float dx = x - last->x, dz = z - last->z;
+    if (dx * dx + dz * dz < FX_TRAIL_EVERY * FX_TRAIL_EVERY &&
+        es->clock - last->born < life) {
+      return;
+    }
+  }
+  pt = &w->pt[w->next];
+  *pt = w->head;
+  pt->seed = fxRandom(es);
+  w->next = (w->next + 1) % FX_TRAIL_POINTS;
+  if (w->count < FX_TRAIL_POINTS) w->count++;
+}
+
+/* Across the wake, from its left edge to its right: the outer edge of the
+ * left arm of the V, its crest, its inner edge, the middle, and the same on
+ * the right. */
+#define FX_WAKE_ACROSS 7
+
+/* Adds one tank's wake to the mesh: a band along where its stern has been,
+ * each arm of the V bright where it starts and spreading, breaking up and
+ * fading as it ages, with churned water between them that fades sooner. */
+static void fxWakeTrail(Scene3dEntityState *es, FxTrail *w, Scene3dMesh *mesh) {
+  static const uint8_t kFoam[3] = { 236, 243, 248 };
+  FxTrailPoint at[FX_TRAIL_POINTS + 1];
+  float side[FX_TRAIL_POINTS + 1][2];
+  int n = 0, i, j, k;
+
+  if (w->live) at[n++] = w->head;
+  for (k = 0; k < w->count; k++) {
+    const FxTrailPoint *pt =
+        &w->pt[(w->next + FX_TRAIL_POINTS - 1 - k) % FX_TRAIL_POINTS];
+    float age = es->clock - pt->born;
+    if (n > 0) {
+      float dx = pt->x - at[n - 1].x, dz = pt->z - at[n - 1].z;
+      /* The stern standing on the newest place: one is enough. */
+      if (dx * dx + dz * dz < 0.02f * 0.02f) continue;
+    }
+    at[n++] = *pt;
+    /* The first place whose water has settled ends the wake. */
+    if (age >= pt->life) break;
+  }
+  if (n < 2) {
+    if (!w->live) w->count = 0;
+    return;
+  }
+  /* Places older than the last one used are of no more use. */
+  if (k < w->count) w->count = k + 1;
+  if (!scene3dMeshReserve(mesh, (uint32_t)(n * FX_WAKE_ACROSS),
+                          (uint32_t)((n - 1) * (FX_WAKE_ACROSS - 1) * 6))) {
+    return;
+  }
+
+  /* The way across the wake at each place, square to the way the stern went
+   * through it, so that the wake bends where the tank turned. */
+  for (i = 0; i < n; i++) {
+    int a = i > 0 ? i - 1 : i, b = i + 1 < n ? i + 1 : i;
+    float dx = at[a].x - at[b].x, dz = at[a].z - at[b].z;
+    float len = sqrtf(dx * dx + dz * dz);
+    if (len < 1e-4f) {
+      side[i][0] = i > 0 ? side[i - 1][0] : 1.0f;
+      side[i][1] = i > 0 ? side[i - 1][1] : 0.0f;
+      continue;
+    }
+    side[i][0] = -dz / len;
+    side[i][1] = dx / len;
+  }
+
+  for (i = 0; i < n; i++) {
+    const FxTrailPoint *pt = &at[i];
+    float age = es->clock - pt->born;
+    float u = fxClamp01(age / (pt->life > 0.0f ? pt->life : 1.0f));
+    float g = pt->push * powf(1.0f - u, 1.4f) * (0.85f + 0.3f * pt->seed);
+    float churn = pt->push * powf(1.0f - u, 3.0f);
+    float arm = pt->beam + FX_TRAIL_SPREAD * pt->pace * age +
+                (pt->seed - 0.5f) * 0.12f * u;
+    float half = 0.10f + 0.12f * u;
+    float off[FX_WAKE_ACROSS], amount[FX_WAKE_ACROSS], broken[FX_WAKE_ACROSS];
+    /* The last places of a full list fade out, so a wake longer than the
+       list ends softly. */
+    if (w->count == FX_TRAIL_POINTS && n - 1 - i < 4) {
+      float keep = (float)(n - 1 - i) / 4.0f;
+      g *= keep;
+      churn *= keep;
+    }
+    if (half > arm * 0.7f) half = arm * 0.7f;
+    off[0] = -(arm + half);
+    off[1] = -arm;
+    off[2] = -(arm - half);
+    off[3] = 0.0f;
+    off[4] = arm - half;
+    off[5] = arm;
+    off[6] = arm + half;
+    amount[0] = amount[6] = 0.0f;
+    amount[1] = amount[5] = 0.95f * g;
+    amount[2] = amount[4] = 0.30f * churn + 0.12f * g;
+    amount[3] = 0.70f * churn + 0.06f * g;
+    broken[0] = broken[1] = broken[5] = broken[6] = 0.35f + 0.60f * u;
+    broken[2] = broken[4] = 0.45f + 0.55f * u;
+    broken[3] = 0.30f + 0.65f * u;
+    for (j = 0; j < FX_WAKE_ACROSS; j++) {
+      Scene3dVertex *v = &mesh->verts[mesh->vertCount++];
+      int alpha = (int)(amount[j] * 254.0f + 0.5f);
+      v->pos[0] = pt->x + side[i][0] * off[j];
+      v->pos[1] = pt->y + 0.008f;
+      v->pos[2] = pt->z + side[i][1] * off[j];
+      v->normal[0] = 0.0f;
+      v->normal[1] = 1.0f;
+      v->normal[2] = 0.0f;
+      v->uv[0] = SCENE3D_UV_CARRY(broken[j]);
+      v->uv[1] = SCENE3D_MATERIAL_FOAM;
+      v->rgba[0] = kFoam[0];
+      v->rgba[1] = kFoam[1];
+      v->rgba[2] = kFoam[2];
+      v->rgba[3] = (uint8_t)(alpha > 254 ? 254 : alpha < 0 ? 0 : alpha);
+    }
+  }
+  for (i = 0; i + 1 < n; i++) {
+    uint32_t a = mesh->vertCount - (uint32_t)((n - i) * FX_WAKE_ACROSS);
+    uint32_t b = a + FX_WAKE_ACROSS;
+    for (j = 0; j + 1 < FX_WAKE_ACROSS; j++) {
+      uint32_t q[4];
+      const float *p0, *p1, *p2;
+      float up;
+      q[0] = a + (uint32_t)j;
+      q[1] = a + (uint32_t)j + 1u;
+      q[2] = b + (uint32_t)j + 1u;
+      q[3] = b + (uint32_t)j;
+      /* Wound to face up whichever way the wake runs. */
+      p0 = mesh->verts[q[0]].pos;
+      p1 = mesh->verts[q[1]].pos;
+      p2 = mesh->verts[q[2]].pos;
+      up = (p1[2] - p0[2]) * (p2[0] - p0[0]) -
+           (p1[0] - p0[0]) * (p2[2] - p0[2]);
+      if (up < 0.0f) {
+        uint32_t swap = q[1];
+        q[1] = q[3];
+        q[3] = swap;
+      }
+      mesh->indices[mesh->indexCount++] = q[0];
+      mesh->indices[mesh->indexCount++] = q[1];
+      mesh->indices[mesh->indexCount++] = q[2];
+      mesh->indices[mesh->indexCount++] = q[0];
+      mesh->indices[mesh->indexCount++] = q[2];
+      mesh->indices[mesh->indexCount++] = q[3];
+    }
+  }
+}
+
+/* Makes the wakes' mesh again from every tank's trail. */
+static void fxBuildWakes(Scene3dEntityState *es) {
+  int i;
+  scene3dMeshClear(&es->wakeMesh);
+  for (i = 0; i < MAX_TANKS; i++) {
+    if (es->trail[i].count > 0 || es->trail[i].live) {
+      fxWakeTrail(es, &es->trail[i], &es->wakeMesh);
+    }
+  }
+}
+
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max) {
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
@@ -1257,6 +1564,10 @@ static void fxAerialMove(Scene3dEntityState *es, FxTank *t, int player,
   }
 }
 
+static void fxScatter(Scene3dEntityState *es, const OverviewMap *om,
+                      const uint8_t *heights, int mx, int my, float fromX,
+                      float fromZ);
+
 /* Dust or wake behind a tank that has moved since the last build, the run of
  * its tracks, its exhaust, the spray it throws up wading and the marks it
  * leaves. Fills the placement's motion. */
@@ -1289,6 +1600,8 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->marking = false;
     t->smoke = 0.3f + 0.3f * fxRandom(es);
     fxAerialStill(t);
+    /* Its wake, if it left one, does not join the place it is now. */
+    es->trail[p->playerNum].count = 0;
     fresh = true;
   }
   /* The aerial, from how far its foot moved: with the tank, and round with
@@ -1311,6 +1624,14 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   p->aerial[0] = FX_AERIAL_MAX * tanhf(t->bend[0] / FX_AERIAL_MAX);
   p->aerial[1] = FX_AERIAL_MAX * tanhf(t->bend[1] / FX_AERIAL_MAX);
   forward = dx * fx + dz * fz;
+  /* Driven in among the trees in sight of the player, from outside them:
+     birds there fly up. A tank that comes into the lists already among
+     them was out of sight a moment ago, and starts nothing. */
+  if (!fresh && (p->flags & SCENE3D_ENT_IN_TREES) &&
+      !(t->flags & SCENE3D_ENT_IN_TREES)) {
+    fxScatter(es, om, heights, (int)floorf(p->pos[0]), (int)floorf(p->pos[2]),
+              t->x, t->z);
+  }
   t->seen = true;
   t->goneAt = 0.0f;
   t->flags = p->flags;
@@ -1340,7 +1661,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
         scene3dAnimTrack(t->links[side], fxClamp01((perFrame - 0.22f) / 0.30f));
   }
   pace = dt > 0.0f ? moved / dt : 0.0f;
-  t->wake += ((boat ? fxClamp01(pace / 1.6f) : 0.0f) - t->wake) *
+  t->wake += (fxClamp01(pace / FX_TRAIL_TOP) - t->wake) *
              (dt > 0.0f ? 1.0f - expf(-dt * 3.0f) : 0.0f);
   p->anim[SCENE3D_ANIM_BOW_WAVE] = boat ? t->wake : 0.0f;
 
@@ -1385,12 +1706,39 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     }
   }
 
+  /* Out of the water, the first ring as it wades in comes at once. */
+  if (boat || !isWaterKind(kind)) t->ringIn = 0.0f;
   if (boat) {
-    colour = kWake;
-    life = FX_WAKE_LIFE;
-    rise = 0.02f;
+    /* A boat leaves a wake where its stern has been, which bends as it
+       turns, and pushes up white water at its bow (the model's own). */
+    float sx = p->pos[0] - fx * FX_TRAIL_STERN;
+    float sz = p->pos[2] - fz * FX_TRAIL_STERN;
+    fxTrailNote(es, &es->trail[p->playerNum], sx, p->pos[1], sz,
+                FX_WAKE_LIFE, t->wake, FX_TRAIL_BEAM, t->wake * FX_TRAIL_TOP);
+    t->owed = 0.0f;
+    return;
   } else if (isWaterKind(kind)) {
-    /* Wading: spray thrown up at both sides as it pushes through. */
+    /* Wading: a ring spreads on the water as it wades in; moving, it leaves
+       a small wake, and standing, gentle rings spread round it. Spray is
+       thrown up at both sides as it pushes through. */
+    if (!fxLowQuality(es)) {
+      bool going = t->wake * FX_TRAIL_TOP > FX_RING_GOING;
+      float sx = p->pos[0] - fx * FX_WADE_STERN;
+      float sz = p->pos[2] - fz * FX_WADE_STERN;
+      float y = fxHeightAt(es, heights, p->pos[0], p->pos[2]) +
+                SCENE3D_RIVER_LEVEL;
+      fxTrailNote(es, &es->trail[p->playerNum], sx, y, sz, FX_WADE_LIFE,
+                  FX_WADE_PUSH * t->wake, FX_WADE_BEAM,
+                  t->wake * FX_TRAIL_TOP);
+      if (!going) t->ringIn -= dt;
+      if (t->ringIn <= 0.0f) {
+        FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, p->pos[0], y,
+                           p->pos[2]);
+        r->scale = FX_RING_SCALE;
+        r->param = SCENE3D_RIPPLE_GENTLE;
+        t->ringIn = going ? FX_RING_SETTLE : FX_RING_STILL;
+      }
+    }
     while (t->owed >= FX_DUST_EVERY * 0.6f && made < 2) {
       float sideways = (made == 0 ? 0.30f : -0.30f) + (fxRandom(es) - 0.5f) * 0.1f;
       float ahead = 0.25f * (fxRandom(es) - 0.3f);
@@ -1429,18 +1777,25 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   while (t->owed >= FX_DUST_EVERY && made < 2) {
     float back = 0.36f + 0.10f * fxRandom(es);
     float sideways = (fxRandom(es) - 0.5f) * 0.44f;
-    if (boat) {
-      /* A wake is two lines of white water that open out behind the boat,
-         one from each side of the stern. */
-      sideways = (made == 0 ? 0.24f : -0.24f) + (fxRandom(es) - 0.5f) * 0.08f;
-      back = 0.50f;
-    }
     t->owed -= FX_DUST_EVERY;
     fxAddPuff(es, p->pos[0] - fx * back - fz * sideways, p->pos[1] + 0.07f,
               p->pos[2] - fz * back + fx * sideways, rise, 0.25f, life, colour);
     made++;
   }
   if (t->owed > FX_DUST_EVERY) t->owed = FX_DUST_EVERY;
+}
+
+/* How far a tank's hull is rocked back, nose up, by its gun having fired:
+ * a swing that dies away. Less on a boat, and none at low quality. */
+static float fxRock(const Scene3dEntityState *es, FxTank *t, bool boat) {
+  float age = es->clock - t->rockAt;
+  if (t->rockAt <= 0.0f || fxLowQuality(es)) return 0.0f;
+  if (age >= FX_ROCK_TIME || age < 0.0f) {
+    t->rockAt = 0.0f;
+    return 0.0f;
+  }
+  return (boat ? FX_ROCK_BOAT : FX_ROCK_TANK) * expf(-age / FX_ROCK_SETTLE) *
+         sinf(age * FX_ROCK_RATE);
 }
 
 /* Whether the player can see what stands on a square in this frame. */
@@ -1473,6 +1828,169 @@ static bool fxCannotHide(const OverviewMap *om, float x, float z) {
   return true;
 }
 
+/* ---- birds ---- */
+
+static Scene3dPlacement *fxPlace(Scene3dPlacement *out, int maxOut, int *count,
+                                 Scene3dPlacement *spare, uint8_t kind,
+                                 int param, const uint8_t rgba[4]);
+
+/* A number made from three others, the same every time. */
+static uint32_t fxHash(uint32_t a, uint32_t b, uint32_t c) {
+  uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA77u ^
+               (c + 0x165667B1u) * 0xC2B2AE3Du;
+  h ^= h >> 15;
+  h *= 0x2C1B3C6Du;
+  h ^= h >> 12;
+  h *= 0x297A2D39u;
+  h ^= h >> 15;
+  return h;
+}
+
+/* 0..1 from eight bits of a hash. */
+static float fxHashUnit(uint32_t h, int shift) {
+  return (float)((h >> shift) & 255u) / 255.0f;
+}
+
+static bool fxBirdsOn(const Scene3dEntityState *es) {
+  return es->quality == SCENE3D_QUALITY_HIGH && !es->birdsOff;
+}
+
+/* Whether birds are in the area of forest square (mx, my) is in. Which
+ * areas hold them goes by where the area is and the clock, each area in its
+ * own time; one a flock has just left holds none. */
+static bool fxRoosting(const Scene3dEntityState *es, int mx, int my) {
+  uint32_t ax = (uint32_t)(mx / FX_ROOST_AREA);
+  uint32_t ay = (uint32_t)(my / FX_ROOST_AREA);
+  float start = fxHashUnit(fxHash(ax, ay, 1u), 0) * FX_ROOST_TURN;
+  uint32_t turn = (uint32_t)((es->clock + start) / FX_ROOST_TURN);
+  int i;
+  if (fxHash(ax, ay, turn) % 100u >= FX_ROOST_SHARE) return false;
+  for (i = 0; i < FX_QUIETS; i++) {
+    if (es->quiet[i].at > 0.0f && es->quiet[i].ax == ax &&
+        es->quiet[i].ay == ay &&
+        es->clock - es->quiet[i].at < FX_ROOST_QUIET) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Something the player can see has happened on or by forest square
+ * (mx, my), from (fromX, fromZ): if birds are there, a flock bursts up and
+ * flies off away from it. At high quality only, in sight only, and with no
+ * more than FX_FLOCKS in the air. */
+static void fxScatter(Scene3dEntityState *es, const OverviewMap *om,
+                      const uint8_t *heights, int mx, int my, float fromX,
+                      float fromZ) {
+  float x = (float)mx + 0.5f, z = (float)my + 0.5f, dx, dz;
+  uint32_t seed;
+  int i, slot = -1, oldest = 0;
+
+  if (!fxBirdsOn(es) || !fxInSight(om, mx, my) || !fxRoosting(es, mx, my)) {
+    return;
+  }
+  for (i = 0; i < FX_FLOCKS && slot < 0; i++) {
+    if (!es->flock[i].used) slot = i;
+  }
+  if (slot < 0) return;
+  seed = fxHash((uint32_t)mx, (uint32_t)my, (uint32_t)(es->clock * 60.0f));
+  es->flock[slot].used = true;
+  es->flock[slot].x = x;
+  es->flock[slot].z = z;
+  es->flock[slot].y = fxHeightAt(es, heights, x, z);
+  es->flock[slot].born = es->clock;
+  es->flock[slot].seed = seed;
+  dx = x - fromX;
+  dz = z - fromZ;
+  es->flock[slot].heading = dx * dx + dz * dz > 0.01f
+                                ? atan2f(dx, -dz)
+                                : fxHashUnit(seed, 24) * TWO_PI_F;
+  es->flock[slot].heading += (fxHashUnit(seed, 16) - 0.5f) * 1.2f;
+  /* The area is empty now. */
+  for (i = 1; i < FX_QUIETS; i++) {
+    if (es->quiet[i].at < es->quiet[oldest].at) oldest = i;
+  }
+  es->quiet[oldest].ax = (uint8_t)(mx / FX_ROOST_AREA);
+  es->quiet[oldest].ay = (uint8_t)(my / FX_ROOST_AREA);
+  es->quiet[oldest].at = es->clock;
+}
+
+/* An explosion first seen at (x, z) on or beside forest: the forest square
+ * under it, or else the nearest of the eight round it. */
+static void fxScatterAt(Scene3dEntityState *es, const OverviewMap *om,
+                        const uint8_t *heights, float x, float z) {
+  int cx = (int)floorf(x), cz = (int)floorf(z), i, j, bx = -1, bz = -1;
+  float best = 100.0f;
+  if (om == NULL || !fxBirdsOn(es)) return;
+  for (i = -1; i <= 1; i++) {
+    for (j = -1; j <= 1; j++) {
+      int mx = cx + i, my = cz + j;
+      float dx = (float)mx + 0.5f - x, dz = (float)my + 0.5f - z;
+      float d = (i == 0 && j == 0) ? -1.0f : dx * dx + dz * dz;
+      if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE ||
+          scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_FOREST ||
+          d >= best) {
+        continue;
+      }
+      best = d;
+      bx = mx;
+      bz = my;
+    }
+  }
+  if (bx >= 0) fxScatter(es, om, heights, bx, bz, x, z);
+}
+
+/* The birds of every flock in the air, each a placement: a few to a flock,
+ * bursting up out of the trees one after another, climbing away the way
+ * the flock flies, each a little its own way, wings beating, and fading out
+ * at the end. */
+static void fxDrawFlocks(Scene3dEntityState *es, Scene3dPlacement *out,
+                         int maxOut, int *count, Scene3dPlacement *spare) {
+  int i, k;
+  for (i = 0; i < FX_FLOCKS; i++) {
+    float age = es->clock - es->flock[i].born;
+    int birds, fade = 0;
+    if (!es->flock[i].used) continue;
+    if (age >= FX_FLOCK_LIFE || !fxBirdsOn(es)) {
+      es->flock[i].used = false;
+      continue;
+    }
+    if (age > FX_FLOCK_LIFE - FX_FLOCK_FADE) {
+      fade = 1 + (int)((age - (FX_FLOCK_LIFE - FX_FLOCK_FADE)) / FX_FLOCK_FADE *
+                       (float)(SCENE3D_BIRD_FADES - 1));
+      if (fade > SCENE3D_BIRD_FADES - 1) fade = SCENE3D_BIRD_FADES - 1;
+    }
+    birds = 4 + (int)(es->flock[i].seed % 3u);
+    for (k = 0; k < birds; k++) {
+      uint32_t h = fxHash(es->flock[i].seed, (uint32_t)k, 7u);
+      float a = age - 0.25f * fxHashUnit(h, 0);
+      float turn = es->flock[i].heading +
+                   ((float)k - (float)(birds - 1) * 0.5f) * 0.20f +
+                   (fxHashUnit(h, 8) - 0.5f) * 0.25f;
+      float speed = 1.3f + 0.6f * fxHashUnit(h, 16);
+      float sx = (fxHashUnit(h, 24) - 0.5f) * 0.6f;
+      float sz = (fxHashUnit(h, 4) - 0.5f) * 0.6f;
+      float run, beat;
+      Scene3dPlacement *p;
+      if (a < 0.0f) continue;
+      /* Slow off the branch, then at its own speed. */
+      run = speed * a * a / (a + 0.35f);
+      beat = a * FX_BIRD_FLAP + fxHashUnit(h, 12);
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_BIRD,
+                  ((int)(beat * (float)SCENE3D_BIRD_FLAPS) % SCENE3D_BIRD_FLAPS) +
+                      SCENE3D_BIRD_FLAPS * fade,
+                  kScene3dColourPlain);
+      p->pos[0] = es->flock[i].x + sx + sinf(turn) * run;
+      p->pos[1] = es->flock[i].y + FX_FLOCK_UP +
+                  1.1f * (1.0f - expf(-2.5f * a)) + 0.35f * a +
+                  0.04f * sinf(a * 5.0f + (float)k);
+      p->pos[2] = es->flock[i].z + sz - cosf(turn) * run;
+      p->heading = turn;
+      p->pitch = 0.25f;
+    }
+  }
+}
+
 /* A tank has blown up: what is left of it burns where it stood. */
 static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
   FxSpot *w;
@@ -1491,6 +2009,7 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, t->x, t->y, t->z);
     int k;
     r->born = es->clock + 0.2f;
+    r->scale = FX_RING_SINK;
     /* 2: it was on a boat, and the boat goes down under it. */
     w->param = (uint8_t)((t->flags & SCENE3D_ENT_ON_BOAT) ? 2 : 1);
     /* A wreck on the water keeps the seconds to its next spray in its scale,
@@ -1550,11 +2069,13 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
      now: this is the one place a scorch or a ring is made. */
   if (onWater) {
     FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, x, y, z);
-    r->born = es->clock + 0.25f; /* once the splash is up */
+    r->born = es->clock + 0.15f; /* once the splash is up */
   } else {
     fxScorchMark(es, heights, om, x, z);
   }
   if (!es->bang[slot].fresh) return true;
+  /* Birds in trees on or beside it fly up. */
+  if (!onWater) fxScatterAt(es, om, heights, x, z);
   /* The aerial of a tank in this build that it went off on, or beside, is
      thrown away from it; one right on top of the tank throws it back. */
   for (i = 0; i < MAX_TANKS && !fxLowQuality(es); i++) {
@@ -1738,6 +2259,8 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   for (i = 0; i < events; i++) {
     if (event[i].what == 1) {
       fxFellTrees(es, om, event[i].x, event[i].y, heights);
+      fxScatter(es, om, heights, event[i].x, event[i].y,
+                (float)event[i].x + 0.5f, (float)event[i].y + 0.5f);
     } else {
       fxBreakWall(es, event[i].x, event[i].y, heights, event[i].what == 2);
     }
@@ -2195,6 +2718,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   es->built = true;
   if (effects) es->clock += dt;
   memset(present, 0, sizeof(present));
+  /* A wake starts at its tank's stern only while the tank is in the build
+     and on the water. */
+  for (i = 0; i < MAX_TANKS; i++) es->trail[i].live = false;
   es->selfSeen = false;
   es->clearCount = 0;
   if (effects && om != NULL) fxWatchGround(es, om, heights);
@@ -2356,6 +2882,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     /* With the effects off nothing is being built, and nothing is left to
        go on once they are on again. */
     memset(es->site, 0, sizeof(es->site));
+    memset(es->flock, 0, sizeof(es->flock));
   }
   if (lgms != NULL) {
     screenLgm q;
@@ -2553,7 +3080,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
     es->started = true;
   }
-  if (!effects) return count;
+  if (!effects) {
+    scene3dMeshClear(&es->wakeMesh);
+    return count;
+  }
 
   for (i = 0; i < guns; i++) {
     Scene3dPlacement *p;
@@ -2565,7 +3095,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (t->firedAt <= 0.0f || es->clock - t->firedAt > FX_FLASH_TIME) {
           t->recoil = 1.0f;
           /* The tank rocks back, and its aerial's tip goes on forward. */
-          if (!fxLowQuality(es)) fxAerialKick(t, FX_AERIAL_KICK, 0.0f);
+          if (!fxLowQuality(es)) {
+            fxAerialKick(t, FX_AERIAL_KICK, 0.0f);
+            t->rockAt = es->clock;
+          }
         }
         t->firedAt = es->clock;
       }
@@ -2573,7 +3106,17 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         gun[i].flash = -1;
       }
       if (gun[i].slot >= 0) {
-        out[gun[i].slot].anim[SCENE3D_ANIM_RECOIL] = t->recoil * t->recoil;
+        Scene3dPlacement *hull = &out[gun[i].slot];
+        float rock = fxRock(es, t, hull->kind == SCENE3D_MODEL_TANK_BOAT);
+        hull->anim[SCENE3D_ANIM_RECOIL] = t->recoil * t->recoil;
+        if (rock != 0.0f) {
+          hull->pitch += rock;
+          if (hull->kind == SCENE3D_MODEL_TANK && !es->leanInMatrix) {
+            hull->param =
+                (uint8_t)scene3dModelTankLeanParam(hull->pitch, hull->roll);
+          }
+          gun[i].pitch += rock;
+        }
       }
       t->recoil -= dt / FX_RECOIL_TIME;
       if (t->recoil < 0.0f) t->recoil = 0.0f;
@@ -2733,12 +3276,24 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       continue;
     }
     if (age < 0.0f) continue;
-    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_RIPPLE,
-                (int)(age / FX_RIPPLE_LIFE * (float)SCENE3D_RIPPLE_STAGES),
-                kScene3dColourPlain);
-    memcpy(p->pos, r->pos, sizeof(p->pos));
-    p->pos[1] += 0.004f;
+    {
+      /* The ring spreads smoothly, quickly at first, by its scale, and fades
+         by its model's stage. */
+      float part = age / FX_RIPPLE_LIFE;
+      float spread = 1.0f - (1.0f - part) * (1.0f - part);
+      p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_RIPPLE,
+                  (int)(part * (float)SCENE3D_RIPPLE_STAGES) +
+                      (r->param & SCENE3D_RIPPLE_GENTLE),
+                  kScene3dColourPlain);
+      memcpy(p->pos, r->pos, sizeof(p->pos));
+      p->pos[1] += 0.006f;
+      /* Turned its own way, so no two rings are quite alike. */
+      p->heading = r->pos[0] * 7.13f + r->pos[2] * 3.71f + (float)i * 2.39f;
+      p->scale = r->scale * (FX_RIPPLE_FROM + (1.0f - FX_RIPPLE_FROM) * spread);
+    }
   }
+
+  fxDrawFlocks(es, out, maxOut, &count, &spare);
 
   for (i = 0; i < FX_PUFFS; i++) {
     FxPuff *f = &es->puff[i];
@@ -2809,5 +3364,6 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     }
   }
   fxBuildMarks(es);
+  fxBuildWakes(es);
   return count;
 }

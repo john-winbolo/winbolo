@@ -1159,6 +1159,13 @@ typedef struct Options {
   bool        playDrive;  /* in place of the play: an enemy tank that sets
                              off, turns and stops, with a shell bursting on
                              it once it has stopped */
+  bool        playWade;   /* in place of the play: a tank wading into a river
+                             and firing, and a boat firing */
+  bool        playBirds;  /* in place of the play: a tank firing twice into a
+                             forest */
+  bool        playSail;   /* in place of the play: a boat sailing a straight
+                             leg and a turn, and a shell bursting in open
+                             water */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1217,7 +1224,11 @@ static int usage(void) {
           "       pill|repair|road|trees plays a builder making that\n"
           "       on a square ahead of the tank instead; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
-          "       shot at instead; with --eye the camera stays put\n"
+          "       shot at instead; with --eye the camera stays put;\n"
+          "       --wade plays a tank wading into a river and firing, and\n"
+          "       a boat firing; --birds a tank firing twice into a forest;\n"
+          "       --sail a boat sailing east and turning north in the\n"
+          "       lake, and a shell bursting in the water beside it\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
@@ -1266,6 +1277,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playDie = false;
   o->playSink = false;
   o->playDrive = false;
+  o->playWade = false;
+  o->playBirds = false;
+  o->playSail = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1320,6 +1334,18 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--drive") == 0) {
       o->playDrive = true;
+      continue;
+    }
+    if (strcmp(arg, "--wade") == 0) {
+      o->playWade = true;
+      continue;
+    }
+    if (strcmp(arg, "--birds") == 0) {
+      o->playBirds = true;
+      continue;
+    }
+    if (strcmp(arg, "--sail") == 0) {
+      o->playSail = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -1758,6 +1784,158 @@ static void driveLists(float t, screenTanks *tanks,
   }
 }
 
+/* A shell fired at `firedAt` from a tank at (x, z) facing `dir` (0..15, a
+ * sixteenth of a turn clockwise from north): in flight from just ahead of
+ * the muzzle at 7 squares a second for half a second, then an explosion
+ * where it stops. Adds whichever is listed at `t` to shot[*b]. */
+static void playShot(float t, float firedAt, float x, float z, int dir,
+                     struct screenBulletsObj *shot, int *b) {
+  float fx = sinf((float)dir * 6.2831853f / 16.0f);
+  float fz = -cosf((float)dir * 6.2831853f / 16.0f);
+  float run = 0.55f + 7.0f * (t - firedAt);
+  if (t >= firedAt && t < firedAt + 0.5f) {
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+              x + fx * run, z + fz * run);
+    shot[*b].frame = (BYTE)(SHELL_DIR0 + dir);
+    (*b)++;
+  } else {
+    /* Listed by the game pixel at a square's corner, half a square before
+       its middle. */
+    BYTE frame = playBangFrame(t - firedAt - 0.5f);
+    float end = 0.55f + 3.5f;
+    if (frame == 0) return;
+    playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+              floorf((x + fx * end - 0.5f) * 16.0f) / 16.0f,
+              floorf((z + fz * end - 0.5f) * 16.0f) / 16.0f);
+    shot[*b].frame = frame;
+    (*b)++;
+  }
+}
+
+/* The --wade play: the player's tank, with no boat, drives east off the
+ * grass into the river, stands in it and fires east; an ally on a boat
+ * lying still further down the river fires north. self is the wading
+ * tank. */
+static void wadeLists(float t, screenTanks *tanks,
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  const float from = 44.5f, to = 48.0f, z = 32.5f, speed = 1.6f, setOff = 0.2f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  float x = from + speed * (k - setOff);
+  int b = 0;
+
+  if (x < from) x = from;
+  if (x > to) x = to;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = x;
+  self[1] = z;
+  self[2] = 1.5707963f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = 64;
+  tanks->pos[0].frame = TANK_SELF_4;
+  tanks->pos[0].playerNum = 0;
+  playPlace(&tanks->pos[1].mx, &tanks->pos[1].my, &tanks->pos[1].wx,
+            &tanks->pos[1].wy, 51.0f - 0.5f, 38.0f - 0.5f);
+  tanks->pos[1].angle = 0;
+  tanks->pos[1].frame = TANK_GOODBOAT_0;
+  tanks->pos[1].playerNum = 2;
+  tanks->numTanksScreen = 2;
+  playShot(t, 3.4f, x, z, 4, shot, &b);
+  playShot(t, 2.0f, 51.0f, 38.0f, 0, shot, &b);
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
+/* The --sail play: an ally on a boat in the lake north east of the river,
+ * lying still, then sailing east along its south side, turning north at
+ * speed and sailing on, and slowing to a stop; a shell bursts in the open
+ * water of the lake as it sets off. Its place moves once a game tick, as the
+ * lists do. self is the boat. */
+static void sailLists(float t, screenTanks *tanks,
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  const float rest = 0.4f, accel = 2.0f, top = 1.8f, leg = 1.6f;
+  const float turnRate = 1.4f, turnTime = 1.12f, after = 0.9f, brake = 0.8f;
+  const float bangAt = 0.7f, slice = 0.002f;
+  const float gather = top / accel;
+  float x = 53.6f, z = 27.2f, heading = 1.5707963f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  int angle;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  for (float u = 0.0f; u < k; u += slice) {
+    float s = u - rest, speed = 0.0f, turn = 0.0f;
+    float bendAt = gather + leg, stopAt = bendAt + turnTime + after;
+    if (s > 0.0f) {
+      speed = s < gather ? accel * s : top;
+      if (s >= bendAt && s < bendAt + turnTime) turn = -turnRate;
+      if (s >= stopAt) {
+        speed = s < stopAt + brake ? top * (1.0f - (s - stopAt) / brake) : 0.0f;
+      }
+    }
+    heading += turn * slice;
+    x += sinf(heading) * speed * slice;
+    z -= cosf(heading) * speed * slice;
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  angle = (int)(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_GOODBOAT_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 2;
+  tanks->numTanksScreen = 1;
+  {
+    /* Listed by the game pixel at a square's corner, half a square before
+       its middle, as a shell's explosion is. */
+    BYTE frame = playBangFrame(t - bangAt);
+    if (frame != 0) {
+      playPlace(&shot[0].mx, &shot[0].my, &shot[0].wx, &shot[0].wy, 55.0f,
+                24.0f);
+      shot[0].frame = frame;
+      *bullets = &shot[0];
+    }
+  }
+}
+
+/* The --birds play: the player's tank stands on the grass east of the big
+ * forest, facing west into it, and fires twice, at 0.4 s and 2.4 s; both
+ * shells burst in the trees four squares ahead. self is the tank. */
+#define BIRDS_TANK_X 36.5f
+#define BIRDS_TANK_Z 50.5f
+static void birdsLists(float t, screenTanks *tanks,
+                       struct screenBulletsObj shot[6], screenBullets *bullets,
+                       float self[3]) {
+  int b = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = BIRDS_TANK_X;
+  self[1] = BIRDS_TANK_Z;
+  self[2] = 4.712389f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, BIRDS_TANK_X - 0.5f, BIRDS_TANK_Z - 0.5f);
+  tanks->pos[0].angle = 192;
+  tanks->pos[0].frame = TANK_SELF_12;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  playShot(t, 0.4f, BIRDS_TANK_X, BIRDS_TANK_Z, 12, shot, &b);
+  playShot(t, 2.4f, BIRDS_TANK_X, BIRDS_TANK_Z, 12, shot, &b);
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -1866,6 +2044,15 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     bool changed = false;
     if (o->playDrive) {
       driveLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playWade) {
+      wadeLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playBirds) {
+      birdsLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playSail) {
+      sailLists(t, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);

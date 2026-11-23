@@ -272,6 +272,9 @@ typedef struct Scene3dKept {
   float          rank;         /* bigger is drawn sooner */
   float          anim[SCENE3D_ANIM_COUNT];
   bool           batch;        /* its triangles go into the frame's batch */
+  const Scene3dMesh *wakes;    /* or, in place of a mesh of its own, these
+                                  white water triangles in world space go
+                                  into the batch */
 } Scene3dKept;
 
 /* A mesh's detail is kept in a grid this many cells across and down. */
@@ -1062,7 +1065,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
        * vertex shader with the draw's own motion. */
       still = !(v->uv[0] <= SCENE3D_UV_MATERIAL &&
                 v->uv[1] >= SCENE3D_MATERIAL_TRACK &&
-                v->uv[1] != SCENE3D_MATERIAL_FACING);
+                v->uv[1] != SCENE3D_MATERIAL_FACING &&
+                v->uv[1] != SCENE3D_MATERIAL_FOAM);
     }
     if (still) {
       gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
@@ -2079,6 +2083,7 @@ static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->count = count;
   k->rank = rank;
   k->batch = false;
+  k->wakes = NULL;
   return true;
 }
 
@@ -2180,6 +2185,31 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
       out->normal[c] = (m[c] * in->normal[0] + m[4 + c] * in->normal[1] +
                         m[8 + c] * in->normal[2]) * inverse;
     }
+  }
+  return true;
+}
+
+/* Puts the white water the entity builder keeps (scene3dEntitiesWakes) into
+ * the batch, three vertices to a triangle. It is in world space already. */
+static bool scene3dBatchAddWakes(Scene3dGpu *gpu, const Scene3dMesh *wakes) {
+  Uint32 count = wakes->indexCount - wakes->indexCount % 3u;
+  if (gpu->batchCount + count > gpu->batchCap) {
+    Uint32 cap = gpu->batchCap > 0 ? gpu->batchCap * 2 : 4096;
+    while (cap < gpu->batchCount + count) cap *= 2;
+    Scene3dVertex *grown =
+        SDL_realloc(gpu->batchVerts, (size_t)cap * sizeof *grown);
+    if (grown == NULL) {
+      return false;
+    }
+    gpu->batchVerts = grown;
+    gpu->batchCap = cap;
+  }
+  for (Uint32 i = 0; i < count; i++) {
+    uint32_t at = wakes->indices[i];
+    if (at >= wakes->vertCount) {
+      at = 0;
+    }
+    gpu->batchVerts[gpu->batchCount++] = wakes->verts[at];
   }
   return true;
 }
@@ -2523,6 +2553,20 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
                   SCENE3D_RANK_GROUND * 2.0f);
     }
   }
+  /* The white water boats leave, over the water and under everything else
+   * see-through, drawn as part of the frame's batch. */
+  if (gpu->marksThisFrame) {
+    const Scene3dMesh *wakes = scene3dEntitiesWakesIn(gpu->entities);
+    if (wakes != NULL && wakes->indexCount >= 3 && wakes->vertCount > 0) {
+      Scene3dGpuDraw draw;
+      SDL_zero(draw);
+      draw.model[0] = draw.model[5] = draw.model[10] = draw.model[15] = 1.0f;
+      if (scene3dKeep(gpu, &draw, 0, 0, SCENE3D_RANK_GROUND * 0.5f)) {
+        gpu->kept[gpu->keptCount - 1].batch = true;
+        gpu->kept[gpu->keptCount - 1].wakes = wakes;
+      }
+    }
+  }
   /* Everything see-through, over the finished solid picture. */
   if (gpu->keptCount > 1) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
@@ -2546,15 +2590,22 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     int j = i;
     while (j < gpu->keptCount && gpu->kept[j].batch &&
            (gpu->kept[j].draw.flags & SCENE3D_DRAW_TWO_SIDED) == sides) {
-      if (!scene3dBatchAdd(gpu, &gpu->kept[j])) {
+      if (gpu->kept[j].wakes != NULL
+              ? !scene3dBatchAddWakes(gpu, gpu->kept[j].wakes)
+              : !scene3dBatchAdd(gpu, &gpu->kept[j])) {
         break;
       }
       gpu->kept[j].count = 0;
       j++;
     }
     if (j == i) {
-      /* No memory for it: drawn by itself after all. */
+      /* No memory for it: drawn by itself after all, or for white water,
+       * which has no mesh of its own on the GPU, not at all. */
       k->batch = false;
+      if (k->wakes != NULL) {
+        k->count = 0;
+        i++;
+      }
       continue;
     }
     k->first = first;

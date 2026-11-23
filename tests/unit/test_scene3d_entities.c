@@ -2615,8 +2615,447 @@ int run_scene3d_entities_aerial(void) {
         UT_ASSERT_MSG(most > 0.1f, "thrown %f to the right", (double)most);
     }
 
+    /* The gun going off rocks the hull back, nose up, a little, and it
+     * settles to level within 0.6 s; on a boat less. At low quality the gun
+     * still runs back and the hull does not rock. */
+    {
+        static const uint8_t kFrames[2] = { TANK_EVIL_0, TANK_EVILBOAT_0 };
+        float most[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } };
+        int q, b;
+        for (q = 0; q < 2; q++) {
+            scene3dEntitiesSetQualityIn(es, q == 0 ? SCENE3D_QUALITY_MEDIUM
+                                                   : SCENE3D_QUALITY_LOW);
+            for (b = 0; b < 2; b++) {
+                struct screenBulletsObj shot;
+                screenBullets bullets = &shot;
+                float recoil = 0.0f, last = 1.0f;
+                scene3dEntitiesResetIn(es);
+                aerialTank(&tanks, 90.5f, 90.5f, 0.0f, kFrames[b]);
+                memset(&shot, 0, sizeof(shot));
+                /* Just ahead of the muzzle, going north. */
+                shot.mx = 90;
+                shot.my = 89;
+                shot.wx = 128;
+                shot.wy = 102;
+                shot.frame = SHELL_DIR0;
+                for (k = 0; k < 70; k++) {
+                    int count, j;
+                    const Scene3dPlacement *hull = NULL;
+                    scene3dEntitiesAdvanceIn(es, k == 0 ? 0.0f : 1.0f / 60.0f);
+                    count = scene3dEntitiesBuildIn(es, out, 64, &tanks, NULL,
+                                                   k == 20 ? &bullets : NULL, om,
+                                                   NULL);
+                    for (j = 0; j < count && j < 64; j++) {
+                        if ((out[j].kind == SCENE3D_MODEL_TANK ||
+                             out[j].kind == SCENE3D_MODEL_TANK_BOAT) &&
+                            !(out[j].flags & SCENE3D_ENT_EFFECT)) {
+                            hull = &out[j];
+                        }
+                    }
+                    UT_ASSERT(hull != NULL);
+                    UT_ASSERT(hull->kind == (b == 0 ? SCENE3D_MODEL_TANK
+                                                    : SCENE3D_MODEL_TANK_BOAT));
+                    if (hull->pitch > most[q][b]) most[q][b] = hull->pitch;
+                    if (hull->anim[SCENE3D_ANIM_RECOIL] > recoil) {
+                        recoil = hull->anim[SCENE3D_ANIM_RECOIL];
+                    }
+                    /* Level before it fires, and level again 0.6 s after. */
+                    if (k < 20 || k >= 20 + 38) {
+                        UT_ASSERT_MSG(hull->pitch == 0.0f, "build %d pitch %f", k,
+                                      (double)hull->pitch);
+                    }
+                    last = hull->pitch;
+                }
+                UT_ASSERT(last == 0.0f);
+                UT_ASSERT_MSG(recoil > 0.9f, "quality %d boat %d recoil %f", q, b,
+                              (double)recoil);
+            }
+        }
+        UT_ASSERT_MSG(most[0][0] > 0.025f && most[0][0] < 0.06f,
+                      "the hull rocks %f", (double)most[0][0]);
+        UT_ASSERT_MSG(most[0][1] > 0.01f && most[0][1] < most[0][0],
+                      "the boat rocks %f", (double)most[0][1]);
+        UT_ASSERT(most[1][0] == 0.0f && most[1][1] == 0.0f);
+        /* The boat's aerial leans with it. */
+        {
+            Scene3dPlacement boat;
+            float level[3], rocked[3];
+            memset(&boat, 0, sizeof(boat));
+            boat.kind = SCENE3D_MODEL_TANK_BOAT;
+            boat.flags = SCENE3D_ENT_ENEMY;
+            boat.pos[0] = 90.5f;
+            boat.pos[2] = 90.5f;
+            scene3dEntityAerialIn(es, &boat, piece);
+            aerialTip(piece, false, level);
+            boat.pitch = 0.05f;
+            scene3dEntityAerialIn(es, &boat, piece);
+            aerialTip(piece, false, rocked);
+            UT_ASSERT(rocked[2] > level[2] + 0.02f);
+        }
+        scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_DEFAULT);
+    }
+
+    /* A tank wading with no boat makes gentle rings on the water round it
+     * while it stands, and leaves a small wake of white water behind it as
+     * it goes, with no rings. Neither at low quality, and neither for a tank
+     * on the grass. A boat makes no rings, and leaves its wake at every
+     * quality. */
+    {
+        int q, x, y;
+        for (x = 100; x < 120; x++) {
+            for (y = 100; y < 104; y++) om->tile[x][y] = RIVER_SOLID;
+        }
+        for (q = 0; q < 2; q++) {
+            int f;
+            scene3dEntitiesSetQualityIn(es, q == 0 ? SCENE3D_QUALITY_MEDIUM
+                                                   : SCENE3D_QUALITY_LOW);
+            for (f = 0; f < 3; f++) {
+                static const uint8_t kFrame[3] = { TANK_EVIL_4, TANK_EVILBOAT_4,
+                                                   TANK_EVIL_4 };
+                float z = f == 2 ? 98.5f : 102.0f;
+                int standing = 0, going = 0, was = 0, behind = 0, wakes = 0;
+                scene3dEntitiesResetIn(es);
+                for (k = 0; k < 240; k++) {
+                    /* It stands for two seconds and then drives east. */
+                    float x0 = 102.5f + (k < 120 ? 0.0f : 0.02f * (float)(k - 120));
+                    const Scene3dMesh *wake;
+                    int count, j, now = 0;
+                    aerialTank(&tanks, x0, z, PI_F * 0.5f, kFrame[f]);
+                    scene3dEntitiesAdvanceIn(es, k == 0 ? 0.0f : 1.0f / 60.0f);
+                    count = scene3dEntitiesBuildIn(es, out, 64, &tanks, NULL,
+                                                   NULL, om, NULL);
+                    for (j = 0; j < count && j < 64; j++) {
+                        if (out[j].kind != SCENE3D_MODEL_RIPPLE) continue;
+                        UT_ASSERT(f == 0 && q == 0);
+                        UT_ASSERT(out[j].param >= SCENE3D_RIPPLE_GENTLE &&
+                                  out[j].param < SCENE3D_RIPPLE_PARAMS);
+                        UT_ASSERT(out[j].scale > 0.1f && out[j].scale < 1.0f);
+                        UT_ASSERT(fabsf(out[j].pos[1] - SCENE3D_RIVER_LEVEL) < 0.01f);
+                        now++;
+                    }
+                    /* A new ring each time there are more than before. */
+                    if (now > was) {
+                        if (k < 120) standing++;
+                        if (k >= 150) going++;
+                    }
+                    was = now;
+                    wake = scene3dEntitiesWakesIn(es);
+                    if (wake != NULL) {
+                        uint32_t v;
+                        UT_ASSERT(f != 2 && !(f == 0 && q == 1));
+                        UT_ASSERT(wake->indexCount % 3 == 0);
+                        wakes++;
+                        for (v = 0; v < wake->vertCount; v++) {
+                            UT_ASSERT(wake->verts[v].rgba[3] < 255);
+                            if (k > 200 && wake->verts[v].rgba[3] > 40 &&
+                                wake->verts[v].pos[0] < x0 - 0.6f) {
+                                behind++;
+                            }
+                        }
+                    }
+                }
+                if (f == 0 && q == 0) {
+                    /* The ring as it wades in and one more standing; none
+                       going. */
+                    UT_ASSERT_MSG(standing >= 2, "%d rings standing", standing);
+                    UT_ASSERT_MSG(going == 0, "%d rings going", going);
+                }
+                if (f == 1 || (f == 0 && q == 0)) {
+                    UT_ASSERT_MSG(wakes > 60 && behind > 0,
+                                  "frame %d quality %d: %d wakes, %d behind",
+                                  f, q, wakes, behind);
+                } else {
+                    UT_ASSERT(wakes == 0);
+                }
+            }
+        }
+        scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_DEFAULT);
+    }
+
     scene3dMeshFree(&m);
     scene3dEntityStateDestroy(es);
+    free(om);
+    return 0;
+}
+
+/* ---- birds in the forest ---- */
+
+#define BIRD_STATES 3
+
+/* One build of each state, all with the same time step so that their clocks
+ * stay equal, each with its own lists (NULL for none). birds[] is how many
+ * birds each placed. */
+static void birdsStep(Scene3dEntityState *es[BIRD_STATES],
+                      const screenTanks *tanks[BIRD_STATES],
+                      const screenBullets *bullets[BIRD_STATES],
+                      const OverviewMap *om, float dt, Scene3dPlacement *out,
+                      int max, int birds[BIRD_STATES]) {
+    int i;
+    for (i = 0; i < BIRD_STATES; i++) {
+        int count;
+        scene3dEntitiesAdvanceIn(es[i], dt);
+        count = scene3dEntitiesBuildIn(es[i], out, max,
+                                       tanks != NULL ? tanks[i] : NULL, NULL,
+                                       bullets != NULL ? bullets[i] : NULL, om,
+                                       NULL);
+        birds[i] = countKind(out, count < max ? count : max, SCENE3D_MODEL_BIRD);
+    }
+}
+
+/* A shell bursting in the middle of square (mx, my) for each state whose
+ * bit is set in `to`, then `seconds` of nothing: the most birds each state
+ * had in the air at once. */
+static void birdsBang(Scene3dEntityState *es[BIRD_STATES], unsigned to, int mx,
+                      int my, float seconds, const OverviewMap *om,
+                      Scene3dPlacement *out, int max, int most[BIRD_STATES]) {
+    struct screenBulletsObj bang;
+    screenBullets list = &bang;
+    const screenBullets *bullets[BIRD_STATES];
+    int birds[BIRD_STATES], i, k;
+    memset(&bang, 0, sizeof(bang));
+    /* Listed by its square's corner: the middle is half a square on. */
+    bang.mx = (BYTE)mx;
+    bang.my = (BYTE)my;
+    bang.frame = SHELL_EXPLOSION1;
+    for (i = 0; i < BIRD_STATES; i++) {
+        most[i] = 0;
+        bullets[i] = (to & (1u << i)) ? &list : NULL;
+    }
+    for (k = 0; (float)k < seconds * 60.0f; k++) {
+        birdsStep(es, NULL, k == 0 ? bullets : NULL, om, 1.0f / 60.0f, out, max,
+                  birds);
+        for (i = 0; i < BIRD_STATES; i++) {
+            if (birds[i] > most[i]) most[i] = birds[i];
+        }
+    }
+}
+
+/* Nothing for `seconds`, in long steps. */
+static void birdsWait(Scene3dEntityState *es[BIRD_STATES], float seconds,
+                      const OverviewMap *om, Scene3dPlacement *out, int max) {
+    int birds[BIRD_STATES], k;
+    for (k = 0; (float)k < seconds * 10.0f; k++) {
+        birdsStep(es, NULL, NULL, om, 0.1f, out, max, birds);
+    }
+}
+
+static void birdsReset(Scene3dEntityState *es[BIRD_STATES],
+                       const OverviewMap *om, Scene3dPlacement *out, int max) {
+    int i;
+    for (i = 0; i < BIRD_STATES; i++) scene3dEntitiesResetIn(es[i]);
+    /* Long enough for every square to have been looked at in sight. */
+    birdsWait(es, 1.5f, om, out, max);
+}
+
+int run_scene3d_entities_birds(void) {
+    static Scene3dPlacement out[256];
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dEntityState *es[BIRD_STATES];
+    int most[BIRD_STATES], birds[BIRD_STATES];
+    int i, x, y, k, area, found;
+    /* Forest areas are 4 squares across; these are the middles of a row of
+     * them, along y = 130. */
+#define AREA_X(a) (4 * (a) + 2)
+
+    UT_ASSERT(om != NULL);
+    for (i = 0; i < BIRD_STATES; i++) {
+        es[i] = scene3dEntityStateCreate();
+        UT_ASSERT(es[i] != NULL);
+        scene3dEntitiesSetWallClockIn(es[i], false);
+        scene3dEntitiesSetQualityIn(es[i], SCENE3D_QUALITY_HIGH);
+    }
+    /* Forest everywhere but a strip of grass along y = 120..127, all in
+     * sight. */
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            om->tile[x][y] = (y >= 120 && y < 128) ? GRASS : FOREST;
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+
+    /* The model: every wing beat and fade builds, and a faded bird is
+     * see-through. */
+    {
+        Scene3dMesh m;
+        scene3dMeshInit(&m);
+        for (i = 0; i < SCENE3D_BIRD_PARAMS; i++) {
+            float lo[3], hi[3];
+            scene3dMeshClear(&m);
+            UT_ASSERT(scene3dModelBuild(&m, SCENE3D_MODEL_BIRD, i, NULL));
+            UT_ASSERT(scene3dMeshBounds(&m, lo, hi));
+            UT_ASSERT(hi[0] - lo[0] > 0.12f && hi[0] - lo[0] < 0.4f);
+            UT_ASSERT((m.verts[0].rgba[3] == 255) == (i < SCENE3D_BIRD_FLAPS));
+        }
+        scene3dMeshFree(&m);
+    }
+
+    /* Only some areas hold birds: along a row, a shell in each area at High
+     * puts up a flock of four to six in some and in none in others, and in
+     * the same area at the same moment at Medium and Low, never any. */
+    scene3dEntitiesSetQualityIn(es[1], SCENE3D_QUALITY_MEDIUM);
+    scene3dEntitiesSetQualityIn(es[2], SCENE3D_QUALITY_LOW);
+    birdsReset(es, om, out, 256);
+    found = 0;
+    {
+        int empty = 0;
+        for (area = 0; area < 24; area++) {
+            birdsBang(es, 7u, AREA_X(area), 130, 1.2f, om, out, 256, most);
+            UT_ASSERT(most[1] == 0 && most[2] == 0);
+            if (most[0] > 0) {
+                UT_ASSERT_MSG(most[0] >= 4 && most[0] <= 6, "%d birds", most[0]);
+                found++;
+            } else {
+                empty++;
+            }
+            /* Gone again within four seconds. */
+            birdsWait(es, 3.0f, om, out, 256);
+            birdsStep(es, NULL, NULL, om, 1.0f / 60.0f, out, 256, birds);
+            UT_ASSERT(birds[0] == 0);
+        }
+        UT_ASSERT_MSG(found >= 4 && empty >= 4, "%d areas with birds, %d without",
+                      found, empty);
+    }
+    scene3dEntitiesSetQualityIn(es[1], SCENE3D_QUALITY_HIGH);
+    scene3dEntitiesSetQualityIn(es[2], SCENE3D_QUALITY_HIGH);
+
+    /* An area a flock has left holds none for a minute, and then may again.
+     * es[1] and es[2] keep the same clock and see nothing until the moment
+     * each is asked whether the area holds birds then: an area whose answer
+     * is yes at both moments is the test. */
+    found = 0;
+    for (area = 0; area < 40 && !found; area++) {
+        int later[2], again[2];
+        birdsReset(es, om, out, 256);
+        birdsBang(es, 1u, AREA_X(area), 134, 1.2f, om, out, 256, most);
+        if (most[0] == 0) continue;
+        birdsWait(es, 30.0f, om, out, 256);
+        birdsBang(es, 3u, AREA_X(area) + 1, 133, 1.2f, om, out, 256, most);
+        later[0] = most[0];
+        later[1] = most[1];
+        birdsWait(es, 30.0f, om, out, 256);
+        birdsBang(es, 5u, AREA_X(area) - 1, 135, 1.2f, om, out, 256, most);
+        again[0] = most[0];
+        again[1] = most[2];
+        if (later[1] == 0 || again[1] == 0) continue;
+        found = 1;
+        UT_ASSERT_MSG(later[0] == 0, "%d birds 30 s after", later[0]);
+        UT_ASSERT_MSG(again[0] > 0, "no birds a minute after");
+    }
+    UT_ASSERT(found);
+
+    /* A tank seen to drive from the grass into the trees puts birds up; one
+     * that comes into the lists already among the trees, from out of sight,
+     * puts up none. es[1] has a shell burst there at the same moment, to say
+     * whether the area holds birds. */
+    found = 0;
+    for (area = 0; area < 40 && !found; area++) {
+        screenTanks seen, hidden;
+        const screenTanks *tanks[BIRD_STATES];
+        struct screenBulletsObj bang;
+        screenBullets list = &bang;
+        const screenBullets *bullets[BIRD_STATES];
+        int first[BIRD_STATES] = { 0, 0, 0 };
+        float tx = (float)AREA_X(area) + 0.5f;
+        birdsReset(es, om, out, 256);
+        memset(&bang, 0, sizeof(bang));
+        bang.mx = (BYTE)AREA_X(area);
+        bang.my = 128;
+        bang.frame = SHELL_EXPLOSION1;
+        tanks[0] = &seen;
+        tanks[1] = NULL;
+        tanks[2] = &hidden;
+        bullets[0] = bullets[2] = NULL;
+        for (k = 0; k < 60; k++) {
+            /* South at 1.2 squares a second from z = 127.6: into the
+             * forest at z = 128 a third of a second in. */
+            aerialTank(&seen, tx, 127.6f + 0.02f * (float)k, PI_F, TANK_EVIL_8);
+            aerialTank(&hidden, tx, 128.6f + 0.02f * (float)k, PI_F, TANK_EVIL_8);
+            if (k < 30) hidden.numTanksScreen = 0;
+            bullets[1] = k == 20 ? &list : NULL;
+            birdsStep(es, tanks, bullets, om, 1.0f / 60.0f, out, 256, birds);
+            for (i = 0; i < BIRD_STATES; i++) {
+                if (birds[i] > first[i]) first[i] = birds[i];
+            }
+        }
+        UT_ASSERT(first[2] == 0);
+        if (first[1] == 0) continue;
+        found = 1;
+        UT_ASSERT_MSG(first[0] > 0, "no birds for a tank seen driving in");
+    }
+    UT_ASSERT(found);
+
+    /* A tree felled in sight puts birds up too. */
+    found = 0;
+    for (area = 0; area < 40 && !found; area++) {
+        birdsReset(es, om, out, 256);
+        /* es[1] asks whether the area holds birds; es[0] sees the tree go
+         * a moment later. */
+        birdsBang(es, 2u, AREA_X(area), 138, 0.2f, om, out, 256, most);
+        if (most[1] == 0) continue;
+        found = 1;
+        om->tile[AREA_X(area) + 1][137] = GRASS;
+        om->generation++;
+        birdsBang(es, 0u, 0, 0, 1.0f, om, out, 256, most);
+        om->tile[AREA_X(area) + 1][137] = FOREST;
+        om->generation++;
+        UT_ASSERT_MSG(most[0] > 0, "no birds for a felled tree");
+    }
+    UT_ASSERT(found);
+
+    /* At most three flocks in the air at once: shells in twenty areas at
+     * the same moment. */
+    birdsReset(es, om, out, 256);
+    {
+        struct screenBulletsObj bang[20];
+        screenBullets list = &bang[0];
+        const screenBullets *bullets[BIRD_STATES];
+        bullets[0] = &list;
+        bullets[1] = bullets[2] = NULL;
+        memset(bang, 0, sizeof(bang));
+        for (i = 0; i < 20; i++) {
+            bang[i].mx = (BYTE)AREA_X(i);
+            bang[i].my = 142;
+            bang[i].frame = SHELL_EXPLOSION1;
+            bang[i].next = i < 19 ? &bang[i + 1] : NULL;
+        }
+        most[0] = 0;
+        for (k = 0; k < 60; k++) {
+            birdsStep(es, NULL, k == 0 ? bullets : NULL, om, 1.0f / 60.0f, out,
+                      256, birds);
+            if (birds[0] > most[0]) most[0] = birds[0];
+        }
+        UT_ASSERT_MSG(most[0] >= 12 && most[0] <= 18, "%d birds", most[0]);
+    }
+
+    /* A pause, the effects going off, and a reset (a jump in a recording)
+     * each end the flocks in the air; a host that has no birds gets none. */
+    for (i = 0; i < 4; i++) {
+        int any = 0;
+        found = 0;
+        for (area = 0; area < 40 && !found; area++) {
+            birdsReset(es, om, out, 256);
+            if (i == 3) scene3dEntitiesSetBirdsIn(es[0], false);
+            birdsBang(es, 3u, AREA_X(area), 146, 0.5f, om, out, 256, most);
+            if (most[1] == 0) continue;
+            found = 1;
+            any = most[0];
+            if (i == 0) scene3dEntitiesNoteGapIn(es[0]);
+            if (i == 1) scene3dEntitiesSetEffectsIn(es[0], false);
+            if (i == 2) scene3dEntitiesResetIn(es[0]);
+            birdsStep(es, NULL, NULL, om, 1.0f / 60.0f, out, 256, birds);
+            UT_ASSERT_MSG(birds[0] == 0, "case %d: %d birds", i, birds[0]);
+            UT_ASSERT(birds[1] > 0);
+            scene3dEntitiesSetEffectsIn(es[0], true);
+            birdsStep(es, NULL, NULL, om, 1.0f / 60.0f, out, 256, birds);
+            UT_ASSERT_MSG(birds[0] == 0, "case %d: %d birds after", i, birds[0]);
+            scene3dEntitiesSetBirdsIn(es[0], true);
+        }
+        UT_ASSERT(found);
+        UT_ASSERT((any > 0) == (i != 3));
+    }
+
+#undef AREA_X
+    for (i = 0; i < BIRD_STATES; i++) scene3dEntityStateDestroy(es[i]);
     free(om);
     return 0;
 }

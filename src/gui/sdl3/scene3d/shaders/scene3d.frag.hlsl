@@ -26,7 +26,7 @@
  * value from scene3d_types.h: 0 unlit, 1 plain, 2 water, 3 ground, 4 masonry,
  * 5 swamp, 6 rock, 7 glow, 8 track, 9 leaves, 10 cloth, 11 gun, 12 bow wave,
  * 13 leaves from far off, 15 a forest's middle, 16 small things on the ground,
- * 17 paving.
+ * 17 paving, 18 foam.
  * A vertex whose u is SCENE3D_UV_MATERIAL (-2) or below has its material in v
  * instead. Leaves, cloth and a gun are moved by the vertex shader and drawn
  * here as plain.
@@ -111,6 +111,31 @@ float valueNoise(float2 p) {
   float c = hash21(i + float2(0.0, 1.0));
   float d = hash21(i + float2(1.0, 1.0));
   return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+/* How much of a point white water covers, from how much the vertices ask
+ * for (amount, 0..1) and how broken it is (0..1): an even wash, or patches
+ * that thin out from their edges as the amount falls, with small bubbles
+ * round them, all drifting slowly. Patches finer than a pixel go back to the
+ * even wash so they do not crawl. */
+float foamCover(float2 p, float amount, float broken, float pixel) {
+  float time = uShadow.z;
+  float fineness = saturate(1.0 - pixel * 7.0);
+  float2 drift = float2(time * 0.11, -time * 0.08);
+  /* Each layer turned its own way, so no grid shows in them. */
+  float2 turned = float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8);
+  float2 slant = float2(p.x * 0.28 + p.y * 0.96, p.y * 0.28 - p.x * 0.96);
+  float lumps = valueNoise(turned * 5.0 + drift);
+  float bubbles = lerp(0.5, valueNoise(slant * 17.0 - drift * 2.5), fineness);
+  float n = saturate((lumps * 0.55 + bubbles * 0.45 - 0.5) * 2.2 + 0.5);
+  float edge = 0.16 + 0.30 * (1.0 - fineness);
+  float patches = smoothstep(n - edge, n + edge, amount * 1.2);
+  float show = broken * saturate(1.0 - pixel * 3.0);
+  float cover = lerp(amount, patches * (0.45 + 0.55 * amount), show);
+  /* Close to, fine flecks all through it. */
+  float fleck = lerp(1.0, 0.75 + 0.5 * valueNoise(turned * 34.0 + drift * 3.0),
+                     fineness * fineness);
+  return saturate(cover * fleck);
 }
 
 /* How much of the sun reaches a point: 1 in the open, 0 in full shadow. */
@@ -513,12 +538,12 @@ float4 main(FragmentInput input) : SV_Target0 {
     float clump = valueNoise(p * 1.7 + 11.0);
     float leaf = lerp(0.5, valueNoise(p * 5.3 + 3.0), saturate(1.0 - pixel * 7.0));
     colour.rgb *= 0.80 + 0.40 * (clump * 0.6 + leaf * 0.4);
-  } else if (material > 11.5 && material < 12.5) {
-    /* Bow wave: broken white water that slides back along the hull. */
-    float time = uShadow.z;
-    float2 p = input.worldPos.xz;
-    float froth = valueNoise(p * 9.0 + float2(time * 1.1, -time * 0.8));
-    colour.a *= 0.45 + 0.75 * froth;
+  } else if ((material > 11.5 && material < 12.5) ||
+             (material > 17.5 && material < 18.5)) {
+    /* Bow wave and foam: white water lying on the surface, its alpha how
+     * much of the place it covers, broken as much as it carries. */
+    float broken = input.uv.x < -1.5 ? saturate(-2.0 - input.uv.x) : 0.0;
+    colour.a = foamCover(input.worldPos.xz, colour.a, broken, pixel);
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
   }

@@ -550,6 +550,7 @@ static bool makeView(SDL_Renderer *renderer) {
   scene3dViewSetShake(s_view, false);
   /* Clouds over the map would be in the way of editing it. */
   scene3dViewSetClouds(s_view, false);
+  scene3dViewSetBirds(s_view, false);
   scene3dViewSetMarkedPlayer(s_view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(s_view, -1, -1);
   /* The starts' tanks stand where they are listed, and one moved jumps. */
