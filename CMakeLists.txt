@@ -8405,6 +8405,8 @@ set(_unit_test_names
     scene3d_skin_drop
     scene3d_skin_byte_cap
     scene3d_skin_image_shared
+    scene3d_skin_ground_images
+    scene3d_skin_mesh_cache
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding
@@ -8438,6 +8440,8 @@ set(_unit_test_names
     scene3d_overlay_marks
     scene3d_reveal_front
     scene3d_ground_lit_by_drawer
+    scene3d_ground_images_place
+    scene3d_ground_images_none
     status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to

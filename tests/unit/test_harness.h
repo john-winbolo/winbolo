@@ -5243,6 +5243,8 @@ int run_scene3d_skin_tank_boat(void);
 int run_scene3d_skin_drop(void);
 int run_scene3d_skin_byte_cap(void);
 int run_scene3d_skin_image_shared(void);
+int run_scene3d_skin_ground_images(void);
+int run_scene3d_skin_mesh_cache(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);
@@ -5277,6 +5279,8 @@ int run_scene3d_reveal_waits(void);
 int run_scene3d_reveal_texels(void);
 int run_scene3d_reveal_front(void);
 int run_scene3d_ground_lit_by_drawer(void);
+int run_scene3d_ground_images_place(void);
+int run_scene3d_ground_images_none(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */
 int run_scene3d_overlay_chunks(void);

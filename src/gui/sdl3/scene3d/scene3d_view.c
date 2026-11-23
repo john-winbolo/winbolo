@@ -51,10 +51,11 @@
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
 #define VIEW_MAX_MODELS      256
-/* Room for an image from every skin file a model from the table can come
- * from: a tank, a tank on a boat, the builder's five poses, the parachute
- * and the wreck. */
-#define VIEW_MAX_TEXTURES    16
+/* Room for an image from every skin file a model can come from: a tank, a
+ * tank on a boat, the builder's five poses, the parachute and the wreck
+ * from the table, and the sixteen stages of a pillbox, a base, a boat and a
+ * mine on the ground, 28 in all. */
+#define VIEW_MAX_TEXTURES    32
 #define VIEW_MAX_LABELS      96
 /* How many colours of base beam are kept built at once: the three a base's
  * tile gives and a team colour for each entry of a host's palette. */
@@ -123,6 +124,16 @@ typedef struct ViewTexture {
   unsigned           id;
   Scene3dGpuTexture *texture;
 } ViewTexture;
+
+/* The meshes of a chunk's models that come with a skin file's image
+ * (scene3dGroundBuildChunkImages), each drawn after the chunk with its
+ * image's texture, one of the view's. Made the first time a chunk has such
+ * a model; a chunk that never has one has none of this. */
+typedef struct ViewChunkImages {
+  int                count;
+  Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
+  Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX];
+} ViewChunkImages;
 
 /* How many places round its owner a label may be given, and how many
  * rectangles of the picture a host may keep labels out of. */
@@ -203,7 +214,10 @@ struct Scene3dView {
   Scene3dGroundSeen *seen;
   uint8_t            dirty[SCENE3D_CHUNK_COUNT];
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
+  ViewChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT];
   Scene3dMesh        scratch;
+  Scene3dGroundImages scratchImages; /* what a chunk build puts beside
+                                        scratch */
   unsigned           syncedGeneration;
   bool               synced;
   int                framesSinceSync;
@@ -256,6 +270,7 @@ struct Scene3dView {
   OverviewMap    *subMap;
   uint8_t        *subHeights;
   Scene3dGpuMesh *subChunk[SCENE3D_CHUNK_COUNT];
+  ViewChunkImages *subImages[SCENE3D_CHUNK_COUNT];
   int             subWanted, subBuilt;
   float           subMs;
   bool            subHeld; /* some subChunk may be built */
@@ -436,6 +451,18 @@ static void viewDropTarget(Scene3dView *v) {
   v->targetW = v->targetH = 0;
 }
 
+/* A chunk's meshes of models with images, all of them. */
+static void viewDropChunkImages(Scene3dView *v, ViewChunkImages **images) {
+  if (*images == NULL) {
+    return;
+  }
+  for (int i = 0; i < (*images)->count; i++) {
+    scene3dGpuMeshDestroy(v->gpu, (*images)->mesh[i]);
+  }
+  free(*images);
+  *images = NULL;
+}
+
 static void viewDropChunks(Scene3dView *v) {
   for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
     if (v->chunk[i] != NULL) {
@@ -446,6 +473,8 @@ static void viewDropChunks(Scene3dView *v) {
       scene3dGpuMeshDestroy(v->gpu, v->subChunk[i]);
       v->subChunk[i] = NULL;
     }
+    viewDropChunkImages(v, &v->chunkImages[i]);
+    viewDropChunkImages(v, &v->subImages[i]);
   }
   scene3dOverlayAllStale(&v->overlay);
   memset(v->dirty, 0, sizeof v->dirty);
@@ -491,6 +520,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   scene3dGroundSeenSetLitByDrawer(v->seen, true);
   scene3dRevealReset(v->reveal);
   scene3dMeshInit(&v->scratch);
+  scene3dGroundImagesInit(&v->scratchImages);
   scene3dCameraInit(&v->camera);
   /* Picks are made against this view's own ground, so two views in one
    * process do not pick against each other's walls. */
@@ -541,6 +571,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   scene3dEntityStateDestroy(v->entities);
   scene3dSkinDestroy(v->skin);
   scene3dMeshFree(&v->scratch);
+  scene3dGroundImagesFree(&v->scratchImages);
   scene3dOverlayFree(&v->overlay);
   free(v->subMap);
   free(v->subHeights);
@@ -738,6 +769,65 @@ static Scene3dGpuTexture *viewTexture(Scene3dView *v,
   return tex;
 }
 
+/* Uploads what a chunk build put beside the chunk's own mesh into the
+ * chunk's meshes of models with images, reusing those it has, and finds each
+ * one's texture. A chunk with none left gives up what it had. */
+static void viewSetChunkImages(Scene3dView *v, ViewChunkImages **slot,
+                               const Scene3dGroundImages *built) {
+  if (built->count == 0) {
+    viewDropChunkImages(v, slot);
+    return;
+  }
+  if (*slot == NULL) {
+    *slot = calloc(1, sizeof **slot);
+    if (*slot == NULL) {
+      return;
+    }
+  }
+  ViewChunkImages *images = *slot;
+  int kept = 0;
+  for (int i = 0; i < built->count; i++) {
+    Scene3dSkinImage image;
+    Scene3dGpuMesh *mesh = kept < images->count ? images->mesh[kept] : NULL;
+    if (mesh == NULL) {
+      mesh = scene3dGpuMeshCreate(v->gpu, &built->mesh[i]);
+    } else if (!scene3dGpuMeshUpdate(v->gpu, mesh, &built->mesh[i])) {
+      continue;
+    }
+    if (mesh == NULL) {
+      continue;
+    }
+    images->mesh[kept] = mesh;
+    /* Where the image cannot be had or made, the models are drawn in their
+     * vertex colours. */
+    images->texture[kept] =
+        scene3dSkinImageOf(v->skin, built->image[i], &image)
+            ? viewTexture(v, &image)
+            : NULL;
+    kept++;
+  }
+  for (int i = kept; i < images->count; i++) {
+    scene3dGpuMeshDestroy(v->gpu, images->mesh[i]);
+  }
+  images->count = kept;
+}
+
+/* Draws a chunk's models with images after the chunk, as the chunk is drawn
+ * but each with its own texture. */
+static void viewDrawChunkImages(Scene3dView *v, const ViewChunkImages *images,
+                                Scene3dGpuDraw *draw) {
+  if (images == NULL) {
+    return;
+  }
+  const Scene3dGpuTexture *chunkTexture = draw->texture;
+  for (int i = 0; i < images->count; i++) {
+    draw->mesh = images->mesh[i];
+    draw->texture = images->texture[i];
+    scene3dGpuFrameDraw(v->gpu, draw);
+  }
+  draw->texture = chunkTexture;
+}
+
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
   for (int i = 0; i < v->modelCount; i++) {
@@ -853,17 +943,18 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   if (v->dirty[index] && (mayRebuild || v->chunk[index] == NULL)) {
     scene3dMeshClear(&v->scratch);
-    if (scene3dGroundBuildChunkIn(v->seen, &v->scratch, om,
-                                  v->haveAtlas ? &v->atlas : NULL, heights,
-                                  cx, cy,
-                                  v->groundTiles
-                                      ? SCENE3D_GROUND_STYLE_TILES
-                                      : SCENE3D_GROUND_STYLE_PAINTED)) {
+    if (scene3dGroundBuildChunkImages(v->seen, &v->scratch, &v->scratchImages,
+                                      om, v->haveAtlas ? &v->atlas : NULL,
+                                      heights, cx, cy,
+                                      v->groundTiles
+                                          ? SCENE3D_GROUND_STYLE_TILES
+                                          : SCENE3D_GROUND_STYLE_PAINTED)) {
       if (v->chunk[index] == NULL) {
         v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
       } else {
         scene3dGpuMeshUpdate(v->gpu, v->chunk[index], &v->scratch);
       }
+      viewSetChunkImages(v, &v->chunkImages[index], &v->scratchImages);
       v->dirty[index] = 0;
       v->chunkBuilds++;
       scene3dOverlayGroundChanged(&v->overlay, index);
@@ -899,6 +990,7 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
         scene3dGpuMeshDestroy(v->gpu, v->subChunk[index]);
         v->subChunk[index] = NULL;
       }
+      viewDropChunkImages(v, &v->subImages[index]);
       continue;
     }
     if (!v->overlay.stale[index]) {
@@ -946,12 +1038,13 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
     int index = order[k];
     int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
     scene3dMeshClear(&v->scratch);
-    if (!scene3dGroundBuildChunkIn(v->seen, &v->scratch, v->subMap,
-                                   v->haveAtlas ? &v->atlas : NULL,
-                                   v->subHeights, cx, cy,
-                                   v->groundTiles
-                                       ? SCENE3D_GROUND_STYLE_TILES
-                                       : SCENE3D_GROUND_STYLE_PAINTED)) {
+    if (!scene3dGroundBuildChunkImages(v->seen, &v->scratch,
+                                       &v->scratchImages, v->subMap,
+                                       v->haveAtlas ? &v->atlas : NULL,
+                                       v->subHeights, cx, cy,
+                                       v->groundTiles
+                                           ? SCENE3D_GROUND_STYLE_TILES
+                                           : SCENE3D_GROUND_STYLE_PAINTED)) {
       continue;
     }
     if (v->subChunk[index] == NULL) {
@@ -959,6 +1052,7 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
     } else {
       scene3dGpuMeshUpdate(v->gpu, v->subChunk[index], &v->scratch);
     }
+    viewSetChunkImages(v, &v->subImages[index], &v->scratchImages);
     v->overlay.stale[index] = 0;
     v->subBuilt++;
   }
@@ -2040,14 +2134,17 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
          * in, once there is one; the map's own is kept up to date for when
          * they go. */
         draw.mesh = ready ? v->chunk[index] : NULL;
+        const ViewChunkImages *images = v->chunkImages[index];
         if (substitutes && v->overlay.used[index] &&
             v->subChunk[index] != NULL) {
           draw.mesh = v->subChunk[index];
+          images = v->subImages[index];
         }
         if (draw.mesh == NULL) {
           continue;
         }
         scene3dGpuFrameDraw(v->gpu, &draw);
+        viewDrawChunkImages(v, images, &draw);
         v->statChunks++;
       }
     }
@@ -2311,14 +2408,30 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
                                  : NULL,
                              v->skin);
   scene3dMeshClear(&v->scratch);
-  bool ok = scene3dGroundBuildChunkIn(
-      seen, &v->scratch, om, tiles ? &v->atlas : NULL, NULL,
+  Scene3dGroundImages *images = &v->scratchImages;
+  bool ok = scene3dGroundBuildChunkImages(
+      seen, &v->scratch, images, om, tiles ? &v->atlas : NULL, NULL,
       sq / SCENE3D_CHUNK_SQUARES, sq / SCENE3D_CHUNK_SQUARES,
       tiles ? SCENE3D_GROUND_STYLE_TILES : SCENE3D_GROUND_STYLE_PAINTED);
   free(om);
   free(seen);
   float lo[3], hi[3];
-  if (!ok || !viewKeepSquare(&v->scratch, (float)sq, (float)sq, lo, hi)) {
+  bool any = ok && viewKeepSquare(&v->scratch, (float)sq, (float)sq, lo, hi);
+  /* The square's models with images are kept as its ground is, and the
+   * picture is drawn round them too. */
+  for (int i = 0; ok && i < images->count; i++) {
+    float partLo[3], partHi[3];
+    if (!viewKeepSquare(&images->mesh[i], (float)sq, (float)sq, partLo,
+                        partHi)) {
+      continue;
+    }
+    for (int c = 0; c < 3; c++) {
+      if (!any || partLo[c] < lo[c]) lo[c] = partLo[c];
+      if (!any || partHi[c] > hi[c]) hi[c] = partHi[c];
+    }
+    any = true;
+  }
+  if (!any) {
     return false;
   }
 
@@ -2372,6 +2485,8 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   if (mesh == NULL) {
     return false;
   }
+  ViewChunkImages *parts = NULL;
+  viewSetChunkImages(v, &parts, images);
   Scene3dGpuFrame frame;
   memset(&frame, 0, sizeof frame);
   scene3dMatMul(frame.viewProj, proj, view);
@@ -2396,10 +2511,12 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
     draw.texture = tiles ? v->atlasTex : NULL;
     scene3dMatIdentity(draw.model);
     scene3dGpuFrameDraw(v->gpu, &draw);
+    viewDrawChunkImages(v, parts, &draw);
     ok = scene3dGpuFrameEnd(v->gpu);
   }
   scene3dGpuSetMarks(v->gpu, true);
   scene3dGpuMeshDestroy(v->gpu, mesh);
+  viewDropChunkImages(v, &parts);
   return ok;
 }
 

@@ -30,6 +30,7 @@
 #include "overview_types.h"
 #include "scene3d/scene3d_ground.h"
 #include "scene3d/scene3d_mesh.h"
+#include "scene3d/scene3d_models.h"
 
 /* The chunk the cases build, away from the map's edge. */
 #define CX 2
@@ -1403,4 +1404,399 @@ int run_scene3d_ground_lit_by_drawer(void) {
     free(seen);
     free(om);
     return 0;
+}
+
+/* ---- models with images of their own ---- */
+
+/* A model builder in the shape of Scene3dGroundModelFn: the built-in model,
+ * and where an image is asked for, texture coordinates that run past 1 and
+ * an id for the kind and param. */
+typedef struct ImageModels {
+    bool     give;    /* give images at all */
+    bool     unique;  /* a new id for every pillbox built, not one a stage */
+    unsigned next;
+    int      calls;
+} ImageModels;
+
+static float imageU(uint32_t k) { return 0.25f * (float)k; }
+static float imageV(uint32_t k) { return 2.0f + (float)(k % 4u); }
+
+static bool imageModelFn(void *ctx, Scene3dMesh *out, int kind, int param,
+                         const uint8_t colour[4], unsigned *image) {
+    ImageModels *m = (ImageModels *)ctx;
+    uint32_t first = out->vertCount, i;
+    m->calls++;
+    if (!scene3dModelBuild(out, (Scene3dModelKind)kind, param, colour)) {
+        return false;
+    }
+    for (i = first; i < out->vertCount; i++) {
+        /* The built-in has none, which the chunk keeps where none is asked
+           for. */
+        if (out->verts[i].uv[0] != SCENE3D_UV_NONE) return false;
+    }
+    if (image == NULL || !m->give) return true;
+    for (i = first; i < out->vertCount; i++) {
+        out->verts[i].uv[0] = imageU(i - first);
+        out->verts[i].uv[1] = imageV(i - first);
+    }
+    if (m->unique && kind == (int)SCENE3D_MODEL_PILL) {
+        *image = 5000u + m->next++;
+    } else {
+        *image = 1000u + (unsigned)kind * 32u + (unsigned)param;
+    }
+    return true;
+}
+
+typedef struct GroundTri {
+    Scene3dVertex v[3];
+} GroundTri;
+
+static int triCompare(const void *a, const void *b) {
+    return memcmp(a, b, sizeof(GroundTri));
+}
+
+/* Adds m's triangles to list from *count on, with their texture
+ * coordinates left out. */
+static void addTris(GroundTri *list, uint32_t *count, const Scene3dMesh *m) {
+    uint32_t t;
+    int k;
+    for (t = 0; t + 2 < m->indexCount; t += 3) {
+        GroundTri *tri = &list[(*count)++];
+        for (k = 0; k < 3; k++) {
+            tri->v[k] = m->verts[m->indices[t + (uint32_t)k]];
+            tri->v[k].uv[0] = tri->v[k].uv[1] = 0.0f;
+        }
+    }
+}
+
+/* Whether the chunk's own mesh and its images' meshes hold, between them,
+ * exactly the triangles of want, the same in all but texture
+ * coordinates. */
+static bool sameTriangles(const Scene3dMesh *own,
+                          const Scene3dGroundImages *images,
+                          const Scene3dMesh *want) {
+    uint32_t got = 0, wanted = 0, total = own->indexCount / 3;
+    GroundTri *a, *b;
+    bool same;
+    int i;
+    for (i = 0; i < images->count; i++) total += images->mesh[i].indexCount / 3;
+    if (total != want->indexCount / 3) return false;
+    a = (GroundTri *)malloc(sizeof(GroundTri) * (total > 0 ? total : 1));
+    b = (GroundTri *)malloc(sizeof(GroundTri) * (total > 0 ? total : 1));
+    if (a == NULL || b == NULL) {
+        free(a);
+        free(b);
+        return false;
+    }
+    addTris(a, &got, own);
+    for (i = 0; i < images->count; i++) addTris(a, &got, &images->mesh[i]);
+    addTris(b, &wanted, want);
+    qsort(a, got, sizeof(GroundTri), triCompare);
+    qsort(b, wanted, sizeof(GroundTri), triCompare);
+    same = got == wanted && memcmp(a, b, sizeof(GroundTri) * got) == 0;
+    free(a);
+    free(b);
+    return same;
+}
+
+static bool meshesEqual(const Scene3dMesh *a, const Scene3dMesh *b) {
+    return a->vertCount == b->vertCount && a->indexCount == b->indexCount &&
+           memcmp(a->verts, b->verts, sizeof(Scene3dVertex) * a->vertCount) ==
+               0 &&
+           memcmp(a->indices, b->indices, sizeof(uint32_t) * a->indexCount) ==
+               0;
+}
+
+static bool noUv(const Scene3dMesh *m) {
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        if (m->verts[i].uv[0] != SCENE3D_UV_NONE ||
+            m->verts[i].uv[1] != SCENE3D_UV_NONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The mesh in images for id, or NULL. */
+static const Scene3dMesh *imageMeshOf(const Scene3dGroundImages *images,
+                                      unsigned id) {
+    int i;
+    for (i = 0; i < images->count; i++) {
+        if (images->image[i] == id) return &images->mesh[i];
+    }
+    return NULL;
+}
+
+/* Whether every vertex of mesh is a copy of a model of `verts` vertices,
+ * placed, with the coordinates imageModelFn gave each. */
+static bool imageUvs(const Scene3dMesh *mesh, uint32_t verts) {
+    uint32_t i;
+    if (verts == 0 || mesh->vertCount % verts != 0) return false;
+    for (i = 0; i < mesh->vertCount; i++) {
+        if (mesh->verts[i].uv[0] != imageU(i % verts) ||
+            mesh->verts[i].uv[1] != imageV(i % verts)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static uint32_t modelVerts(Scene3dModelKind kind, int param) {
+    Scene3dMesh m;
+    uint32_t n;
+    scene3dMeshInit(&m);
+    n = scene3dModelBuild(&m, kind, param, NULL) ? m.vertCount : 0;
+    scene3dMeshFree(&m);
+    return n;
+}
+
+/* A chunk on sloping ground with a pillbox in sight and one remembered, a
+ * base in sight and one remembered, a pillbox in a team colour, a moored
+ * boat and a field of mines, built by a model builder that gives each an
+ * image: each model goes into its image's mesh, one mesh for all the mines,
+ * with its coordinates as built and nothing else changed, so that the
+ * chunk's mesh and the images' together are the chunk built with every
+ * model in it (and that is the chunk the built-in models make). Past
+ * SCENE3D_GROUND_IMAGES_MAX images the rest stay in the chunk's mesh with no
+ * coordinates. Painted and from a tile sheet. */
+int run_scene3d_ground_images_place(void) {
+    static const uint8_t kTeam[4] = { 30, 90, 210, 255 };
+    OverviewMap *om = makeMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)malloc(sizeof(*seen));
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE, 1);
+    Scene3dGroundImages images;
+    Scene3dGroundItemColour team;
+    Scene3dMesh own, all, builtIn;
+    Scene3dAtlas atlas;
+    ImageModels models;
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    const Scene3dMesh *mesh;
+    int rc = 0, x, y, mines = 0, pass, i;
+
+    scene3dMeshInit(&own);
+    scene3dMeshInit(&all);
+    scene3dMeshInit(&builtIn);
+    scene3dGroundImagesInit(&images);
+    memset(&models, 0, sizeof(models));
+    UT_CHECK(om != NULL && seen != NULL && heights != NULL);
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+    atlas.tile[RIVER_SOLID] = atlas.tile[GRASS];
+    atlas.tile[BASE_NEUTRAL] = atlas.tile[GRASS];
+    atlas.tile[BASE_EVIL] = atlas.tile[GRASS];
+    /* A slope rising to the east and south, a unit a square. */
+    for (x = X0 - 2; x < X0 + SCENE3D_CHUNK_SQUARES + 2; x++) {
+        for (y = Y0 - 2; y < Y0 + SCENE3D_CHUNK_SQUARES + 2; y++) {
+            SCENE3D_HEIGHT_AT(heights, x, y) =
+                (uint8_t)(8 + (x - X0) + (y - Y0) / 2);
+        }
+    }
+    om->tile[X0 + 3][Y0 + 3] = PILL_EVIL_15;
+    om->tile[X0 + 5][Y0 + 3] = PILL_GOOD_7;
+    om->flags[X0 + 5][Y0 + 3] = 0; /* remembered */
+    om->tile[X0 + 7][Y0 + 3] = BASE_NEUTRAL;
+    om->tile[X0 + 9][Y0 + 3] = BASE_EVIL;
+    om->flags[X0 + 9][Y0 + 3] = 0;
+    om->tile[X0 + 11][Y0 + 3] = PILL_EVIL_15;
+    for (x = X0 + 2; x <= X0 + 6; x++) {
+        for (y = Y0 + 7; y <= Y0 + 9; y++) om->tile[x][y] = RIVER_SOLID;
+    }
+    om->tile[X0 + 4][Y0 + 8] = BOAT_3;
+    for (x = X0 + 1; x < X0 + 15; x++) {
+        for (y = Y0 + 12; y <= Y0 + 14; y++) {
+            om->flags[x][y] |= OVERVIEW_F_MINE;
+            if (x % 3 == 0) om->flags[x][y] &= (uint8_t)~OVERVIEW_F_LIVE;
+            mines++;
+        }
+    }
+    /* One mine in the river. */
+    om->flags[X0 + 3][Y0 + 9] |= OVERVIEW_F_MINE;
+    mines++;
+
+    memset(seen, 0, sizeof(*seen));
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetDetail(seen, false);
+    team.mx = (uint8_t)(X0 + 11);
+    team.my = (uint8_t)(Y0 + 3);
+    memcpy(team.rgba, kTeam, 4);
+    memset(dirty, 0, sizeof(dirty));
+    UT_CHECK(scene3dGroundSeenSetItemColours(seen, &team, 1, dirty) != 0);
+
+    for (pass = 0; pass < 2; pass++) {
+        const Scene3dAtlas *sheet = pass == 0 ? NULL : &atlas;
+        Scene3dGroundStyle style = pass == 0 ? SCENE3D_GROUND_STYLE_PAINTED
+                                             : SCENE3D_GROUND_STYLE_TILES;
+        /* The built-in models, and the chunk with every model in it. */
+        scene3dGroundSeenSetModels(seen, NULL, NULL);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &builtIn, om, sheet, heights,
+                                           CX, CY, style));
+        models.give = true;
+        models.unique = false;
+        scene3dGroundSeenSetModels(seen, imageModelFn, &models);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &all, om, sheet, heights, CX,
+                                           CY, style));
+        UT_CHECK_MSG(meshesEqual(&all, &builtIn), "pass %d", pass);
+
+        UT_CHECK(scene3dGroundBuildChunkImages(seen, &own, &images, om, sheet,
+                                               heights, CX, CY, style));
+        /* Stage 0 twice (one of them in the team's colour) and stage 8, two
+           bases, the boat and the mines. */
+        UT_CHECK_MSG(images.count == 5, "%d images in pass %d", images.count,
+                     pass);
+        UT_CHECK_MSG(sameTriangles(&own, &images, &all), "pass %d", pass);
+        UT_CHECK(own.indexCount < all.indexCount);
+        if (pass == 0) UT_CHECK(noUv(&own));
+        mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_MINE * 32u);
+        UT_CHECK(mesh != NULL);
+        UT_CHECK(mesh->vertCount ==
+                 (uint32_t)mines * modelVerts(SCENE3D_MODEL_MINE, 0));
+        UT_CHECK(imageUvs(mesh, modelVerts(SCENE3D_MODEL_MINE, 0)));
+        mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_PILL * 32u);
+        UT_CHECK(mesh != NULL);
+        UT_CHECK(mesh->vertCount == 2u * modelVerts(SCENE3D_MODEL_PILL, 0));
+        UT_CHECK(imageUvs(mesh, modelVerts(SCENE3D_MODEL_PILL, 0)));
+        mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_PILL * 32u + 8u);
+        UT_CHECK(mesh != NULL && imageUvs(mesh, modelVerts(SCENE3D_MODEL_PILL,
+                                                           8)));
+        mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_BASE * 32u);
+        UT_CHECK(mesh != NULL);
+        UT_CHECK(mesh->vertCount == 2u * modelVerts(SCENE3D_MODEL_BASE, 0));
+        UT_CHECK(imageUvs(mesh, modelVerts(SCENE3D_MODEL_BASE, 0)));
+        mesh = imageMeshOf(&images, 1000u + SCENE3D_MODEL_BOAT * 32u);
+        UT_CHECK(mesh != NULL && imageUvs(mesh, modelVerts(SCENE3D_MODEL_BOAT,
+                                                           0)));
+
+        /* Twice the mines are still one mesh. */
+        for (x = X0 + 1; x < X0 + 15; x++) {
+            for (y = Y0 + 4; y <= Y0 + 6; y++) {
+                om->flags[x][y] |= OVERVIEW_F_MINE;
+            }
+        }
+        UT_CHECK(scene3dGroundBuildChunkImages(seen, &own, &images, om, sheet,
+                                               heights, CX, CY, style));
+        UT_CHECK(images.count == 5);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &all, om, sheet, heights, CX,
+                                           CY, style));
+        UT_CHECK(sameTriangles(&own, &images, &all));
+        for (x = X0 + 1; x < X0 + 15; x++) {
+            for (y = Y0 + 4; y <= Y0 + 6; y++) {
+                om->flags[x][y] &= (uint8_t)~OVERVIEW_F_MINE;
+            }
+        }
+
+        /* More images than there is room for: a row of pillboxes each with
+           its own. */
+        for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+            om->tile[x][Y0 + 1] = PILL_EVIL_15;
+            om->tile[x][Y0 + 5] = PILL_EVIL_15;
+        }
+        models.unique = true;
+        UT_CHECK(scene3dGroundBuildChunkImages(seen, &own, &images, om, sheet,
+                                               heights, CX, CY, style));
+        UT_CHECK(images.count == SCENE3D_GROUND_IMAGES_MAX);
+        for (i = 0; i < images.count; i++) {
+            UT_CHECK(images.mesh[i].vertCount > 0);
+        }
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &all, om, sheet, heights, CX,
+                                           CY, style));
+        UT_CHECK(sameTriangles(&own, &images, &all));
+        if (pass == 0) UT_CHECK(noUv(&own));
+        for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+            om->tile[x][Y0 + 1] = GRASS;
+            om->tile[x][Y0 + 5] = GRASS;
+        }
+    }
+done:
+    scene3dGroundSeenSetModels(seen, NULL, NULL);
+    scene3dGroundImagesFree(&images);
+    scene3dMeshFree(&own);
+    scene3dMeshFree(&all);
+    scene3dMeshFree(&builtIn);
+    free(heights);
+    free(seen);
+    free(om);
+    return rc;
+}
+
+/* With no image to give, the chunk with images is the chunk as it was built
+ * before, byte for byte, and has none: models built in, a builder that gives
+ * none, and a builder that gives them to a caller that asks for none. A
+ * chunk off the map has none either. */
+int run_scene3d_ground_images_none(void) {
+    OverviewMap *om = makeMap();
+    Scene3dGroundImages images;
+    Scene3dMesh got, want;
+    Scene3dAtlas atlas;
+    ImageModels models;
+    int rc = 0, pass, x;
+
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    scene3dGroundImagesInit(&images);
+    memset(&models, 0, sizeof(models));
+    UT_CHECK(om != NULL);
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+    om->tile[X0 + 3][Y0 + 3] = PILL_EVIL_15;
+    om->tile[X0 + 5][Y0 + 3] = PILL_GOOD_7;
+    om->tile[X0 + 7][Y0 + 3] = BASE_NEUTRAL;
+    om->tile[X0 + 4][Y0 + 8] = BOAT_3;
+    om->tile[X0 + 5][Y0 + 8] = RIVER_SOLID;
+    for (x = X0 + 1; x < X0 + 15; x++) om->flags[x][Y0 + 12] |= OVERVIEW_F_MINE;
+    om->flags[X0 + 5][Y0 + 3] = 0;
+
+    for (pass = 0; pass < 2; pass++) {
+        const Scene3dAtlas *sheet = pass == 0 ? NULL : &atlas;
+        Scene3dGroundStyle style = pass == 0 ? SCENE3D_GROUND_STYLE_PAINTED
+                                             : SCENE3D_GROUND_STYLE_TILES;
+        /* The chunk built as it always was. */
+        scene3dGroundSetModels(NULL, NULL);
+        UT_CHECK(scene3dGroundBuildChunkStyled(&want, om, sheet, NULL, CX, CY,
+                                               style));
+        UT_CHECK(want.indexCount > 0);
+
+        images.count = 7;
+        UT_CHECK(scene3dGroundBuildChunkImages(NULL, &got, &images, om, sheet,
+                                               NULL, CX, CY, style));
+        UT_CHECK_MSG(images.count == 0 && meshesEqual(&got, &want),
+                     "built in, pass %d", pass);
+
+        models.give = false;
+        scene3dGroundSetModels(imageModelFn, &models);
+        UT_CHECK(scene3dGroundBuildChunkImages(NULL, &got, &images, om, sheet,
+                                               NULL, CX, CY, style));
+        UT_CHECK_MSG(images.count == 0 && meshesEqual(&got, &want),
+                     "no images given, pass %d", pass);
+
+        models.give = true;
+        UT_CHECK(scene3dGroundBuildChunkStyled(&got, om, sheet, NULL, CX, CY,
+                                               style));
+        UT_CHECK_MSG(meshesEqual(&got, &want), "none asked for, pass %d",
+                     pass);
+        UT_CHECK(scene3dGroundBuildChunkImages(NULL, &got, NULL, om, sheet,
+                                               NULL, CX, CY, style));
+        UT_CHECK(meshesEqual(&got, &want));
+        UT_CHECK(scene3dGroundBuildChunkImages(NULL, &got, &images, om, sheet,
+                                               NULL, CX, CY, style));
+        UT_CHECK(images.count > 0);
+
+        UT_CHECK(scene3dGroundBuildChunkImages(NULL, &got, &images, om, sheet,
+                                               NULL, SCENE3D_CHUNKS_ACROSS, 0,
+                                               style));
+        UT_CHECK(images.count == 0 && got.indexCount == 0);
+    }
+done:
+    scene3dGroundSetModels(NULL, NULL);
+    scene3dGroundImagesFree(&images);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    free(om);
+    return rc;
 }

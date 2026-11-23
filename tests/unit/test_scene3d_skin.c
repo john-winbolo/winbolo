@@ -809,9 +809,10 @@ static bool anyUv(const Scene3dMesh *m) {
 
 /* A textured tank's image is handed over once decoded for the tank in two
  * colours, leaning, and on a boat put together from tank.glb and boat.glb:
- * one id, the same pixels, its bytes counted with the file's. A boat's
- * texture is not drawn, and the provider is told so once. scene3dSkinBuild
- * gives the tank with no texture coordinates; a drop gives a new id. */
+ * one id, the same pixels, its bytes counted with the file's. On that tank
+ * the boat's texture is not drawn, and the provider is told so once; the
+ * boat by itself has its own image. scene3dSkinBuild gives the tank with no
+ * texture coordinates; a drop gives a new id. */
 int run_scene3d_skin_image_shared(void) {
     Fake fake;
     Scene3dSkin *s = NULL;
@@ -871,15 +872,22 @@ int run_scene3d_skin_image_shared(void) {
                                    &again) == SCENE3D_SKIN_SKIN);
     UT_CHECK(again.id == id && again.rgba == pixels);
     UT_CHECK(tank->asked == 1);
+    UT_CHECK(s_unusedNotes == 1);
+    /* The tank's part has the tank's coordinates and the boat's none: the
+       boat comes first, so the model's first vertex is the boat's. */
+    UT_CHECK(anyUv(&got));
+    UT_CHECK(got.verts[0].uv[0] == SCENE3D_UV_NONE);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK_BOAT, 0, NULL,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(s_unusedNotes == 1);
 
-    /* The boat by itself: its own file, drawn in its vertex colours. */
+    /* The boat by itself: its own file and its own image. */
     scene3dMeshClear(&got);
     UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_BOAT, 0, kOther,
                                    &again) == SCENE3D_SKIN_SKIN);
-    UT_CHECK(again.id == 0 && again.rgba == NULL && !anyUv(&got));
-    UT_CHECK(s_unusedNotes == 1);
-    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_BOAT, 0, NULL,
-                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id != 0 && again.id != id && again.rgba != NULL &&
+             again.width == 16 && again.height == 16 && anyUv(&got));
     UT_CHECK(s_unusedNotes == 1);
 
     /* With no image asked for, no coordinates. */
@@ -917,5 +925,209 @@ done:
     scene3dSkinDestroy(s);
     fakeFree(&fake);
     scene3dMeshFree(&got);
+    return rc;
+}
+
+/* The pillbox, base, boat and mine through scene3dSkinBuildModel, as the
+ * ground builds them: each textured file gives its model with its
+ * coordinates and the id of its own image, which scene3dSkinImageOf hands
+ * over; with no image asked for, no coordinates; an untextured file and
+ * the built-in give 0. */
+int run_scene3d_skin_ground_images(void) {
+    static const int kWhat[4] = { SCENE3D_MODEL_PILL, SCENE3D_MODEL_BASE,
+                                  SCENE3D_MODEL_BOAT, SCENE3D_MODEL_MINE };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinImage image;
+    Scene3dMesh got;
+    unsigned ids[4], id = 0;
+    int rc = 0, i, k;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    s_unusedNotes = 0;
+    loadModels();
+    for (i = 0; i < 4; i++) {
+        UT_CHECK(serveTextured(&fake, modelOf(kWhat[i], 0), 8 + i * 8, 8));
+    }
+    /* Stage 5 untextured: stages 5 to 15 are drawn in their colours. */
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_PILL, 5), 1.0f));
+    s = scene3dSkinCreate();
+    UT_CHECK(s != NULL);
+    /* No provider: the built-in, with no image. */
+    scene3dMeshClear(&got);
+    id = 99;
+    UT_CHECK(scene3dSkinBuildModel(s, &got, SCENE3D_MODEL_PILL, 0, kOther,
+                                   &id));
+    UT_CHECK(id == 0 && !anyUv(&got));
+    {
+        Scene3dSkinProvider p;
+        memset(&p, 0, sizeof(p));
+        p.fetch = fakeFetch;
+        p.note = fakeNote;
+        p.unused = fakeUnused;
+        p.ctx = &fake;
+        scene3dSkinSetProvider(s, &p);
+    }
+    for (i = 0; i < 4; i++) {
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildModel(s, &got, kWhat[i], 0, kOther,
+                                       &ids[i]));
+        UT_CHECK_MSG(ids[i] != 0 && anyUv(&got), "model %d", kWhat[i]);
+        for (k = 0; k < i; k++) UT_CHECK(ids[k] != ids[i]);
+        UT_CHECK(scene3dSkinImageOf(s, ids[i], &image));
+        UT_CHECK(image.id == ids[i] && image.rgba != NULL &&
+                 image.width == 8 + i * 8 && image.height == 8);
+        /* The same id in another colour and for a NULL one. */
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildModel(s, &got, kWhat[i], 0, NULL, &id));
+        UT_CHECK(id == ids[i]);
+        /* No image asked for: no coordinates. */
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildModel(s, &got, kWhat[i], 0, kOther, NULL));
+        UT_CHECK(got.vertCount > 0 && !anyUv(&got));
+    }
+    /* Stages 1 to 4 are stage 0's file and image; 5 on are stage 5's,
+       which has none. */
+    for (k = 1; k <= SCENE3D_PILL_DAMAGE_MAX; k++) {
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildModel(s, &got, SCENE3D_MODEL_PILL, k, kOther,
+                                       &id));
+        UT_CHECK_MSG(id == (k < 5 ? ids[0] : 0u), "stage %d", k);
+        UT_CHECK(anyUv(&got) == (k < 5));
+    }
+    /* Nothing names no image, or one the skin never gave. */
+    UT_CHECK(!scene3dSkinImageOf(s, 0, &image) && image.rgba == NULL);
+    UT_CHECK(!scene3dSkinImageOf(s, ids[3] + 100u, &image));
+    UT_CHECK(!scene3dSkinBuildModel(s, &got, -1, 0, kOther, &id) && id == 0);
+    /* Every one of them is drawn with its texture: nothing to tell. */
+    UT_CHECK(s_unusedNotes == 0);
+    /* After a drop the old ids name nothing. */
+    scene3dSkinDrop(s);
+    UT_CHECK(!scene3dSkinImageOf(s, ids[0], &image));
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}
+
+/* The models a skin keeps as files gave them: the same model in the same
+ * colour is copied and not read again, another colour is read, no more than
+ * SCENE3D_SKIN_MESHES_MAX are kept with the longest unused let go first, a
+ * drop and a provider given again forget them all, and under a byte cap
+ * with no room the models still build but none is kept. */
+int run_scene3d_skin_mesh_cache(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinProvider p;
+    Scene3dMesh got, want;
+    uint8_t colour[4] = { 0, 0, 0, 255 };
+    unsigned reads = 0, before = 0;
+    size_t bytes = 0;
+    int rc = 0, i;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_PILL, 0), 1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BASE, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    UT_CHECK(scene3dSkinMeshesHeld(s, &bytes, &reads) == 0);
+    UT_CHECK(bytes == 0 && reads == 0);
+
+    /* A miss reads; a hit does not, and gives the same model. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(scene3dSkinMeshesHeld(s, &bytes, &reads) == 1);
+    UT_CHECK(reads == 1 && bytes > 0);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, 0, kOther));
+    UT_CHECK(meshSame(&got, &want));
+    for (i = 0; i < 3; i++) {
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(meshSame(&got, &want));
+    }
+    /* Stage 3 is stage 0's file in the same colour: the same model. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 3, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) == 1 && reads == 1);
+    /* Another colour, and no colour, are each read once. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kScene3dGltfTeamColour) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &want, SCENE3D_MODEL_PILL, 0, NULL) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(!meshSame(&got, &want));
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) == 3 && reads == 3);
+    /* The file itself was asked for once. */
+    UT_CHECK(fakeFind(&fake, "3d/pill_00.glb", false)->asked == 1);
+
+    /* Past the cap: the base in more colours than are kept. */
+    for (i = 0; i < SCENE3D_SKIN_MESHES_MAX + 4; i++) {
+        colour[0] = (uint8_t)i;
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, colour) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(scene3dSkinMeshesHeld(s, NULL, NULL) <=
+                 SCENE3D_SKIN_MESHES_MAX);
+    }
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) ==
+             SCENE3D_SKIN_MESHES_MAX);
+    UT_CHECK(reads == 3u + SCENE3D_SKIN_MESHES_MAX + 4u);
+    /* The newest is kept; the oldest base and the pillbox before it were
+       let go and are read again. */
+    before = reads;
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, colour) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) > 0 && reads == before);
+    colour[0] = 0;
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, colour) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_BASE, 0, colour));
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) > 0 &&
+             reads == before + 2u);
+
+    /* A drop forgets them all, and so does a provider given again. */
+    scene3dSkinDrop(s);
+    UT_CHECK(scene3dSkinMeshesHeld(s, &bytes, NULL) == 0 && bytes == 0);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) == 1 &&
+             reads == before + 3u);
+    memset(&p, 0, sizeof(p));
+    p.fetch = fakeFetch;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(s, &p);
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, NULL) == 0);
+
+    /* No room under the cap: built, and not kept. */
+    scene3dSkinSetByteCap(s, 0);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, 0, kOther));
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(scene3dSkinMeshesHeld(s, &bytes, NULL) == 0 && bytes == 0);
+    UT_CHECK(scene3dSkinBytesHeld(s) == 0);
+    /* A cap lowered under what is kept lets go of the models first. */
+    scene3dSkinSetByteCap(s, SCENE3D_SKIN_BYTES_MAX);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(scene3dSkinMeshesHeld(s, &bytes, NULL) == 1);
+    scene3dSkinSetByteCap(s, scene3dSkinBytesHeld(s));
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, NULL) == 0);
+    UT_CHECK(scene3dSkinBytesHeld(s) > 0);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
     return rc;
 }

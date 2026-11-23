@@ -107,8 +107,12 @@ typedef struct GroundScratch {
 
   Scene3dMesh mine;
   bool        haveMine;
+  unsigned    mineImage; /* the image the mine is drawn with, or 0 */
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
   bool        detail; /* the small things on the ground are built */
+  /* Where the models with an image of their own go, or NULL to put every
+     model in the chunk's own mesh with no texture coordinates. */
+  Scene3dGroundImages *images;
 } GroundScratch;
 
 /* One square as the builder reads it. */
@@ -259,14 +263,68 @@ void scene3dGroundSeenSetModels(Scene3dGroundSeen *seen,
 }
 
 /* Builds a model that stands on a square of the chunk being built, through
- * the builder its record names, or the process's for a chunk with none. */
+ * the builder its record names, or the process's for a chunk with none.
+ * image as Scene3dGroundModelFn has it; the built-in models have none. */
 static bool buildItemModel(Scene3dMesh *out, Scene3dModelKind kind, int param,
-                           const uint8_t colour[4]) {
+                           const uint8_t colour[4], unsigned *image) {
   Scene3dGroundModelFn fn = gBuildItems != NULL ? gBuildItems->modelFn
                                                 : gModelFn;
   void *ctx = gBuildItems != NULL ? gBuildItems->modelCtx : gModelCtx;
-  if (fn != NULL) return fn(ctx, out, (int)kind, param, colour);
+  if (image != NULL) *image = 0;
+  if (fn != NULL) return fn(ctx, out, (int)kind, param, colour, image);
   return scene3dModelBuild(out, kind, param, colour);
+}
+
+void scene3dGroundImagesInit(Scene3dGroundImages *images) {
+  int i;
+  if (images == NULL) return;
+  images->count = 0;
+  for (i = 0; i < SCENE3D_GROUND_IMAGES_MAX; i++) {
+    images->image[i] = 0;
+    scene3dMeshInit(&images->mesh[i]);
+  }
+}
+
+void scene3dGroundImagesFree(Scene3dGroundImages *images) {
+  int i;
+  if (images == NULL) return;
+  for (i = 0; i < SCENE3D_GROUND_IMAGES_MAX; i++) {
+    scene3dMeshFree(&images->mesh[i]);
+    images->image[i] = 0;
+  }
+  images->count = 0;
+}
+
+/* The mesh in `images` for image, taken from the free ones the first time
+ * the build wants it. NULL where there is none and none free. */
+static Scene3dMesh *imageMesh(Scene3dGroundImages *images, unsigned image) {
+  int i;
+  for (i = 0; i < images->count; i++) {
+    if (images->image[i] == image) return &images->mesh[i];
+  }
+  if (images->count >= SCENE3D_GROUND_IMAGES_MAX) return NULL;
+  i = images->count++;
+  images->image[i] = image;
+  scene3dMeshClear(&images->mesh[i]);
+  return &images->mesh[i];
+}
+
+/* Where model, built for the chunk with *image (0 for none), is placed: the
+ * mesh of its image, or out for a model with none. One whose image there is
+ * no room for goes in out with its texture coordinates taken off, and
+ * *image becomes 0. */
+static Scene3dMesh *itemDest(Scene3dMesh *out, const GroundScratch *scratch,
+                             Scene3dMesh *model, unsigned *image) {
+  Scene3dMesh *dest;
+  uint32_t i;
+  if (*image == 0 || scratch->images == NULL) return out;
+  dest = imageMesh(scratch->images, *image);
+  if (dest != NULL) return dest;
+  for (i = 0; i < model->vertCount; i++) {
+    model->verts[i].uv[0] = model->verts[i].uv[1] = SCENE3D_UV_NONE;
+  }
+  *image = 0;
+  return out;
 }
 
 static bool inMap(int mx, int my) {
@@ -3790,16 +3848,40 @@ static bool appendOnSlope(Scene3dMesh *out, const Scene3dMesh *model, int mx,
   return scene3dMeshAppend(out, model, m, tint);
 }
 
-/* Builds one model into the scratch mesh and places it on the square. */
+/* Builds one model into the scratch mesh and places it on the square, in
+ * the chunk's own mesh or, where it comes with an image, in that image's. */
 static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                      const float corner[4], float centreY,
                      Scene3dModelKind kind, int param,
                      const uint8_t colour[4], float heading,
                      const uint8_t tint[4]) {
+  unsigned image = 0;
   scene3dMeshClear(&scratch->one);
-  if (!buildItemModel(&scratch->one, kind, param, colour)) return false;
-  return appendOnSlope(out, &scratch->one, mx, my, corner, centreY, heading,
-                       tint);
+  if (!buildItemModel(&scratch->one, kind, param, colour,
+                      scratch->images != NULL ? &image : NULL)) {
+    return false;
+  }
+  return appendOnSlope(itemDest(out, scratch, &scratch->one, &image),
+                       &scratch->one, mx, my, corner, centreY, heading, tint);
+}
+
+/* Places the chunk's mine on the square, built the first time the chunk
+ * has one. */
+static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+                    const float corner[4], float centreY,
+                    const uint8_t tint[4]) {
+  if (!scratch->haveMine) {
+    scratch->mineImage = 0;
+    if (!buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL,
+                        scratch->images != NULL ? &scratch->mineImage
+                                                : NULL)) {
+      return false;
+    }
+    scratch->haveMine = true;
+  }
+  return appendOnSlope(itemDest(out, scratch, &scratch->mine,
+                                &scratch->mineImage),
+                       &scratch->mine, mx, my, corner, centreY, 0.0f, tint);
 }
 
 /* A painted road's centre line: two thin strips lying just over the
@@ -4142,13 +4224,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   }
 
   if (ok && (flags & OVERVIEW_F_MINE) != 0) {
-    if (!scratch->haveMine) {
-      ok = buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL);
-      scratch->haveMine = ok;
-    }
-    ok = ok && appendOnSlope(out, &scratch->mine, mx, my,
-                             own.water ? level : corner,
-                             own.water ? own.level : centreY, 0.0f, tint);
+    ok = addMine(out, scratch, mx, my, own.water ? level : corner,
+                 own.water ? own.level : centreY, tint);
   }
   return ok;
 }
@@ -4313,16 +4390,11 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   if (ok && (flags & OVERVIEW_F_MINE) != 0 &&
       mine.kind != SCENE3D_GROUND_BUILDING &&
       mine.kind != SCENE3D_GROUND_HALF_BUILDING) {
-    if (!scratch->haveMine) {
-      ok = buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL);
-      scratch->haveMine = ok;
-    }
-    ok = ok && appendOnSlope(out, &scratch->mine, mx, my,
-                             isWater(mine.kind) ? mine.water : mine.corner,
-                             withinSquare(isWater(mine.kind) ? mine.water
-                                                             : mine.corner,
-                                          0.5f, 0.5f),
-                             0.0f, tint);
+    ok = addMine(out, scratch, mx, my,
+                 isWater(mine.kind) ? mine.water : mine.corner,
+                 withinSquare(isWater(mine.kind) ? mine.water : mine.corner,
+                              0.5f, 0.5f),
+                 tint);
   }
   return ok;
 }
@@ -4428,10 +4500,10 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
   return true;
 }
 
-static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
-                       const Scene3dAtlas *atlas, const uint8_t *heights,
-                       int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail, bool dims,
+static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
+                       const OverviewMap *om, const Scene3dAtlas *atlas,
+                       const uint8_t *heights, int chunkX, int chunkY,
+                       Scene3dGroundStyle style, bool detail, bool dims,
                        const Scene3dGroundSeen *items);
 
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
@@ -4451,34 +4523,44 @@ void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on) {
   if (seen != NULL) seen->litByDrawer = on ? 1 : 0;
 }
 
-bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
-                               const OverviewMap *om,
-                               const Scene3dAtlas *atlas,
-                               const uint8_t *heights, int chunkX, int chunkY,
-                               Scene3dGroundStyle style) {
+bool scene3dGroundBuildChunkImages(Scene3dGroundSeen *seen, Scene3dMesh *out,
+                                   Scene3dGroundImages *images,
+                                   const OverviewMap *om,
+                                   const Scene3dAtlas *atlas,
+                                   const uint8_t *heights, int chunkX,
+                                   int chunkY, Scene3dGroundStyle style) {
   /* The style the chunk is really built in: tiles need a sheet. */
   scene3dGroundSeenSetStyle(seen,
                             style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
                                 ? SCENE3D_GROUND_STYLE_TILES
                                 : SCENE3D_GROUND_STYLE_PAINTED);
-  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style,
+  return buildChunk(out, images, om, atlas, heights, chunkX, chunkY, style,
                     seen != NULL && seen->detail != 0 ? seen->detail == 2
                                                       : gDetail,
                     seen == NULL || !seen->litByDrawer, seen);
+}
+
+bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
+                               const OverviewMap *om,
+                               const Scene3dAtlas *atlas,
+                               const uint8_t *heights, int chunkX, int chunkY,
+                               Scene3dGroundStyle style) {
+  return scene3dGroundBuildChunkImages(seen, out, NULL, om, atlas, heights,
+                                       chunkX, chunkY, style);
 }
 
 bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
-  return buildChunk(out, om, atlas, heights, chunkX, chunkY, style, gDetail,
-                    true, NULL);
+  return buildChunk(out, NULL, om, atlas, heights, chunkX, chunkY, style,
+                    gDetail, true, NULL);
 }
 
-static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
-                       const Scene3dAtlas *atlas, const uint8_t *heights,
-                       int chunkX, int chunkY, Scene3dGroundStyle style,
-                       bool detail, bool dims,
+static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
+                       const OverviewMap *om, const Scene3dAtlas *atlas,
+                       const uint8_t *heights, int chunkX, int chunkY,
+                       Scene3dGroundStyle style, bool detail, bool dims,
                        const Scene3dGroundSeen *items) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
@@ -4490,12 +4572,14 @@ static bool buildChunk(Scene3dMesh *out, const OverviewMap *om,
   int x, y, i;
 
   scene3dMeshClear(out);
+  if (images != NULL) images->count = 0;
   if (chunkX < 0 || chunkX >= SCENE3D_CHUNKS_ACROSS || chunkY < 0 ||
       chunkY >= SCENE3D_CHUNKS_ACROSS) {
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
   scratch.detail = detail;
+  scratch.images = images;
   gBuildDims = dims;
   gBuildItems = items;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;

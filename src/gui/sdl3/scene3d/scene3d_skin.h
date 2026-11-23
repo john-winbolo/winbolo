@@ -50,28 +50,35 @@
  *    built-in's white water, where the skin has both.
  *
  *  Textures
- *    The files of the models the view draws one by one, a
- *    tank (level and leaning), the tank on a boat, the
- *    builder's poses, the builder under its parachute and
- *    the wreck, may carry an image (scene3dGltfReadImage),
- *    which scene3dSkinBuildImage hands over with the mesh.
- *    The image belongs to the file: decoded once, it serves
- *    the model in every colour. A tank on a boat put
- *    together from tank.glb and boat.glb takes tank.glb's.
- *    The other files, a pillbox's, a base's, a boat's and a
- *    mine's, whose models the ground builds into its chunks,
- *    are drawn in their vertex colours: a texture they carry
- *    is not read, and the provider is told so once
- *    (Scene3dSkinProvider.unused). scene3dSkinBuild gives no
- *    image and every model with no texture coordinates.
+ *    Every file of the skin set may carry an image
+ *    (scene3dGltfReadImage), which scene3dSkinBuildImage
+ *    hands over with the mesh: the models the view draws one
+ *    by one (a tank, level and leaning, the tank on a boat,
+ *    the builder's poses, the builder under its parachute and
+ *    the wreck) and those the ground builds into its chunks
+ *    (a pillbox's stages, a base, an empty boat and a mine,
+ *    through scene3dSkinBuildModel). The image belongs to the
+ *    file: decoded once, it serves the model in every colour.
+ *    A tank on a boat put together from tank.glb and boat.glb
+ *    takes tank.glb's, and its boat is drawn in its vertex
+ *    colours: where boat.glb has an image the provider is
+ *    told so once (Scene3dSkinProvider.unused). A file whose
+ *    image does not read is refused, as any other file that
+ *    does not read. scene3dSkinBuild gives no image and every
+ *    model with no texture coordinates.
  *
  *  Memory
  *    A file's bytes are kept once read, so the same model in
  *    another colour reads them again without the provider,
- *    and its decoded image likewise, up to a cap on the two
- *    together; a file that is missing or refused is
- *    remembered so it is not asked for or read again.
- *    scene3dSkinDrop forgets all of it, for a skin change.
+ *    and its decoded image likewise. The model a file gives
+ *    in each colour is kept too, up to SCENE3D_SKIN_MESHES_MAX
+ *    of them, so a chunk that places the same pillbox again
+ *    copies it and does not read the file again. All three
+ *    count against one cap, and the models are the first to
+ *    go when it is reached. A file that is missing or
+ *    refused is remembered so it is not asked for or read
+ *    again. scene3dSkinDrop forgets all of it, for a skin
+ *    change.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_H
@@ -91,10 +98,16 @@ extern "C" {
 /* The folder in a skin its model files are in, with its slash. */
 #define SCENE3D_SKIN_FOLDER "3d/"
 
-/* The most bytes of files and decoded images kept at once, unless
+/* The most bytes of files, decoded images and models read kept at once, unless
  * scene3dSkinSetByteCap says otherwise. The built-in models' files come to
  * under a megabyte; an image of SCENE3D_GLTF_IMAGE_SIDE_MAX square is 4 MB. */
 #define SCENE3D_SKIN_BYTES_MAX (16u * 1024u * 1024u)
+
+/* The most models kept as files gave them, one for each file and colour. A
+ * chunk's pillboxes, bases, boats and mines are a few dozen at most: the
+ * pillbox's stages in the colours of friend and enemy and a team or two. A
+ * built-in sized model is 10 to 30 KB. */
+#define SCENE3D_SKIN_MESHES_MAX 64
 
 /* Hands over the bytes of the file `name` (such as "3d/tank.glb"): true with
  * *data a malloc'd block of *size bytes, which the skin frees with free(); false
@@ -113,8 +126,8 @@ typedef struct Scene3dSkinProvider {
   Scene3dSkinFetchFn fetch;  /* NULL is no skin */
   Scene3dSkinNoteFn  note;   /* may be NULL */
   Scene3dSkinNoteFn  unused; /* may be NULL: told once for a file that is
-                                used but whose texture is not drawn, with
-                                why */
+                                used somewhere its texture is not drawn,
+                                with why */
   void              *ctx;
 } Scene3dSkinProvider;
 
@@ -141,10 +154,18 @@ bool scene3dSkinHasProvider(const Scene3dSkin *s);
  * again: the provider's files have changed. */
 void scene3dSkinDrop(Scene3dSkin *s);
 
-/* How many bytes of files are kept now, and the most that may be. A cap
- * lower than what is kept lets go of files until it holds. */
+/* How many bytes of files and decoded images are kept now, and the most that
+ * may be kept of those and the models read together. A cap lower than what
+ * is kept lets go of models and then files until it holds. */
 size_t scene3dSkinBytesHeld(const Scene3dSkin *s);
 void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap);
+
+/* How many models read from files are kept now, *bytes (when not NULL) what
+ * they take, and *reads (when not NULL) how many times a file has been read
+ * into a model since the skin was made: a model built from one that was
+ * kept does not count. */
+int scene3dSkinMeshesHeld(const Scene3dSkin *s, size_t *bytes,
+                          unsigned *reads);
 
 /* Appends model kind with param in colour (NULL is mid grey, as
  * scene3dModelBuild has it) to out, from the skin where it can and built in
@@ -166,18 +187,26 @@ typedef struct Scene3dSkinImage {
 
 /* scene3dSkinBuild with the model's image where it has one, which its
  * vertices with texture coordinates are drawn with. A model with none (the
- * built-in, a file with no image or one whose texture is not drawn, or an
- * image that does not fit under the cap) has image->id 0 and no texture
- * coordinates. image may be NULL, which is scene3dSkinBuild. */
+ * built-in, a file with no image, or an image that does not fit under the
+ * cap) has image->id 0 and no texture coordinates. image may be NULL, which
+ * is scene3dSkinBuild. */
 Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
                                       Scene3dModelKind kind, int param,
                                       const uint8_t colour[4],
                                       Scene3dSkinImage *image);
 
-/* scene3dSkinBuild in the shape of the ground's Scene3dGroundModelFn, ctx
- * the Scene3dSkin: true where a model was built. */
+/* The image whose id a build gave, as scene3dSkinBuildImage hands it over,
+ * for a caller that was given only the id (scene3dSkinBuildModel). False,
+ * with image emptied, for an id that names no image since the last drop and
+ * for one that does not fit under the cap. */
+bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id, Scene3dSkinImage *image);
+
+/* scene3dSkinBuildImage in the shape of the ground's Scene3dGroundModelFn,
+ * ctx the Scene3dSkin: true where a model was built, with *image the id of
+ * its image or 0 for none. image NULL gives the model no texture
+ * coordinates, as scene3dSkinBuild. */
 bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
-                           const uint8_t colour[4]);
+                           const uint8_t colour[4], unsigned *image);
 
 #ifdef __cplusplus
 }

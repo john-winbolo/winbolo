@@ -690,7 +690,7 @@ static Scene3dSkin *gSkin = NULL;
 /* The skin's images on the GPU, by the skin's id for each, made the first
  * time a model from its file is built and kept for every other, as the
  * game's view keeps them. */
-#define SHOT_TEXTURES_MAX 16
+#define SHOT_TEXTURES_MAX 32
 static struct {
   unsigned           id;
   Scene3dGpuTexture *texture;
@@ -761,8 +761,18 @@ static void shotSkinNote(void *ctx, const char *name, const char *reason) {
  * the ground. */
 static uint32_t gBuiltParts[8];
 
+/* A chunk's models that come with a skin file's image, a mesh for each
+ * image (scene3dGroundBuildChunkImages), drawn after the chunk with the
+ * image's texture. */
+typedef struct ShotChunkImages {
+  int                count;
+  Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
+  Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX]; /* or NULL */
+} ShotChunkImages;
+
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
+  ShotChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT]; /* NULL for none */
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
   float              modelMat[MAP_MODELS_MAX][16];
   uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
@@ -774,9 +784,53 @@ typedef struct MapScene {
   uint32_t           triangles;
 } MapScene;
 
+static void mapSceneDropChunkImages(Scene3dGpu *gpu, MapScene *scene,
+                                    int index) {
+  ShotChunkImages *images = scene->chunkImages[index];
+  if (images == NULL) {
+    return;
+  }
+  for (int i = 0; i < images->count; i++) {
+    scene3dGpuMeshDestroy(gpu, images->mesh[i]);
+  }
+  free(images);
+  scene->chunkImages[index] = NULL;
+}
+
+/* Uploads what a chunk build put beside chunk `index`'s own mesh, in place
+ * of what the chunk had. False only where memory ran out. */
+static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
+                                   int index,
+                                   const Scene3dGroundImages *built) {
+  mapSceneDropChunkImages(gpu, scene, index);
+  if (built->count == 0) {
+    return true;
+  }
+  ShotChunkImages *images = calloc(1, sizeof *images);
+  if (images == NULL) {
+    return false;
+  }
+  scene->chunkImages[index] = images;
+  for (int i = 0; i < built->count; i++) {
+    Scene3dSkinImage image;
+    Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(gpu, &built->mesh[i]);
+    if (mesh == NULL) {
+      return false;
+    }
+    images->mesh[images->count] = mesh;
+    images->texture[images->count] =
+        scene3dSkinImageOf(gSkin, built->image[i], &image)
+            ? shotTexture(gpu, &image)
+            : NULL;
+    images->count++;
+  }
+  return true;
+}
+
 static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
   for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
     scene3dGpuMeshDestroy(gpu, scene->chunk[i]);
+    mapSceneDropChunkImages(gpu, scene, i);
   }
   for (int i = 0; i < scene->modelCount; i++) {
     scene3dGpuMeshDestroy(gpu, scene->model[i]);
@@ -1060,16 +1114,18 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
                                 const OverviewMap *om,
                                 const Scene3dAtlas *atlas) {
   Scene3dMesh mesh;
+  Scene3dGroundImages images;
   scene3dMeshInit(&mesh);
+  scene3dGroundImagesInit(&images);
   bool ok = true;
   Uint64 building = 0, uploading = 0;
   uint64_t vertices = 0;
-  int built = 0;
+  int built = 0, imageMeshes = 0;
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
       Uint64 began = SDL_GetTicksNS();
-      ok = scene3dGroundBuildChunkStyled(
-          &mesh, om, atlas, gHeights, cx, cy,
+      ok = scene3dGroundBuildChunkImages(
+          NULL, &mesh, &images, om, atlas, gHeights, cx, cy,
           atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                         : SCENE3D_GROUND_STYLE_PAINTED);
       building += SDL_GetTicksNS() - began;
@@ -1078,10 +1134,17 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
         Uint64 sent = SDL_GetTicksNS();
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        ok = scene->chunk[i] != NULL &&
+             mapSceneSetChunkImages(gpu, scene, i, &images);
         uploading += SDL_GetTicksNS() - sent;
         vertices += mesh.vertCount;
-        ok = scene->chunk[i] != NULL;
         scene->triangles += mesh.indexCount / 3;
+        for (int k = 0; k < images.count; k++) {
+          vertices += images.mesh[k].vertCount;
+          scene->triangles += images.mesh[k].indexCount / 3;
+          gBuiltParts[5] += images.mesh[k].indexCount / 3;
+          imageMeshes++;
+        }
         for (uint32_t t = 0; t + 2 < mesh.indexCount; t += 3) {
           const Scene3dVertex *a = &mesh.verts[mesh.indices[t]];
           const Scene3dVertex *b = &mesh.verts[mesh.indices[t + 1]];
@@ -1145,8 +1208,13 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
            "%u forest roof, %u ground detail, %u other triangles\n",
            gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],
            gBuiltParts[4], gBuiltParts[6], gBuiltParts[7], gBuiltParts[5]);
+    if (imageMeshes > 0) {
+      printf("ground: %d meshes of models drawn with a skin's images\n",
+             imageMeshes);
+    }
   }
   scene3dMeshFree(&mesh);
+  scene3dGroundImagesFree(&images);
   return ok;
 }
 
@@ -1211,11 +1279,17 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   Scene3dGpuDraw draw;
   memset(&draw, 0, sizeof draw);
   matIdentity(draw.model);
-  draw.texture = scene->atlasTex;
   for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
     if (scene->chunk[i] != NULL) {
+      const ShotChunkImages *images = scene->chunkImages[i];
       draw.mesh = scene->chunk[i];
+      draw.texture = scene->atlasTex;
       scene3dGpuFrameDraw(gpu, &draw);
+      for (int k = 0; images != NULL && k < images->count; k++) {
+        draw.mesh = images->mesh[k];
+        draw.texture = images->texture[k];
+        scene3dGpuFrameDraw(gpu, &draw);
+      }
     }
   }
   draw.texture = NULL;
@@ -2201,6 +2275,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   static screenTanks tanks;
   static Scene3dPlacement placed[400];
   Scene3dMesh mesh;
+  Scene3dGroundImages images;
   char path[1024];
   size_t stem = strlen(o->out);
   bool ok = true;
@@ -2208,6 +2283,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (stem > 4 && strcmp(o->out + stem - 4, ".png") == 0) stem -= 4;
   if (stem > sizeof path - 16) return false;
   scene3dMeshInit(&mesh);
+  scene3dGroundImagesInit(&images);
   scene3dEntitiesReset();
   /* The play steps its own time, and writing a picture may take seconds. */
   scene3dEntitiesSetWallClock(false);
@@ -2246,12 +2322,14 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       shotFillOverview(om, map, o->allLive);
       om->generation = generation;
       /* Everything that changes is in the one chunk. */
-      ok = scene3dGroundBuildChunkStyled(
-               &mesh, om, atlas, gHeights, 2, 2,
+      ok = scene3dGroundBuildChunkImages(
+               NULL, &mesh, &images, om, atlas, gHeights, 2, 2,
                atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                              : SCENE3D_GROUND_STYLE_PAINTED) &&
            scene3dGpuMeshUpdate(gpu, scene->chunk[SCENE3D_CHUNK_INDEX(2, 2)],
-                                &mesh);
+                                &mesh) &&
+           mapSceneSetChunkImages(gpu, scene, SCENE3D_CHUNK_INDEX(2, 2),
+                                  &images);
     }
     for (int i = 0; i < scene->modelCount; i++) {
       scene3dGpuMeshDestroy(gpu, scene->model[i]);
@@ -2292,6 +2370,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
   }
   scene3dMeshFree(&mesh);
+  scene3dGroundImagesFree(&images);
   return ok;
 }
 

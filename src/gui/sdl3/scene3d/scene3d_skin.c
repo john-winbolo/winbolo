@@ -50,14 +50,26 @@ typedef struct SkinFile {
   size_t   size;
   unsigned used;                 /* when it was last read, to let go of the
                                     longest unread first */
-  bool     textured;             /* its model is drawn with its image */
   bool     unusedNoted;          /* the provider has been told its texture
-                                    is not drawn */
+                                    is not drawn somewhere it is used */
   unsigned imageId;              /* its image's, once it is known to have
                                     one; 0 for none */
   uint8_t *image;                /* the decoded image while it is kept */
   int      imageW, imageH;
 } SkinFile;
+
+/* A model as one file gives it in one colour, kept so that the same model in
+ * the same colour is not read from the file again. */
+typedef struct SkinMesh {
+  SkinFile   *file;     /* NULL for a slot that holds nothing */
+  bool        coloured; /* colour is the one asked for; without it the model
+                           was asked for in mid grey (a NULL colour) */
+  uint8_t     colour[4];
+  unsigned    used;     /* when it was last used, to let go of the longest
+                           unused first */
+  size_t      bytes;    /* what its mesh takes */
+  Scene3dMesh mesh;
+} SkinMesh;
 
 struct Scene3dSkin {
   Scene3dSkinProvider provider;
@@ -78,7 +90,94 @@ struct Scene3dSkin {
   /* Counts the images found, never going back, so no two are given the
    * same id. */
   unsigned            imageSerial;
+  /* The models read so far, the bytes they take, which count against the
+   * cap with the files' and images', and how many times a file has been
+   * read into a model. */
+  SkinMesh            mesh[SCENE3D_SKIN_MESHES_MAX];
+  size_t              meshHeld;
+  unsigned            meshReads;
 };
+
+/* ---- the models read ---- */
+
+static void meshRelease(Scene3dSkin *s, SkinMesh *m) {
+  if (m->file != NULL) s->meshHeld -= m->bytes;
+  scene3dMeshFree(&m->mesh);
+  m->file = NULL;
+  m->bytes = 0;
+}
+
+/* Lets go of every model read from f, or from every file for NULL. */
+static void meshForget(Scene3dSkin *s, const SkinFile *f) {
+  int i;
+  for (i = 0; i < SCENE3D_SKIN_MESHES_MAX; i++) {
+    if (s->mesh[i].file != NULL && (f == NULL || s->mesh[i].file == f)) {
+      meshRelease(s, &s->mesh[i]);
+    }
+  }
+}
+
+static bool meshMatches(const SkinMesh *m, const SkinFile *f,
+                        const uint8_t colour[4]) {
+  if (m->file != f) return false;
+  if (colour == NULL) return !m->coloured;
+  return m->coloured && memcmp(m->colour, colour, 4) == 0;
+}
+
+static SkinMesh *meshFind(Scene3dSkin *s, const SkinFile *f,
+                          const uint8_t colour[4]) {
+  int i;
+  for (i = 0; i < SCENE3D_SKIN_MESHES_MAX; i++) {
+    if (meshMatches(&s->mesh[i], f, colour)) return &s->mesh[i];
+  }
+  return NULL;
+}
+
+/* Keeps a copy of model, read from f in colour, in an empty slot or the one
+ * longest unused. NULL where there is no memory for it. */
+static SkinMesh *meshKeep(Scene3dSkin *s, SkinFile *f, const uint8_t colour[4],
+                          const Scene3dMesh *model) {
+  SkinMesh *slot = NULL;
+  int i;
+  for (i = 0; i < SCENE3D_SKIN_MESHES_MAX; i++) {
+    SkinMesh *m = &s->mesh[i];
+    if (m->file == NULL) {
+      slot = m;
+      break;
+    }
+    if (slot == NULL || m->used < slot->used) slot = m;
+  }
+  meshRelease(s, slot);
+  scene3dMeshInit(&slot->mesh);
+  if (!scene3dMeshAppend(&slot->mesh, model, NULL, NULL)) {
+    scene3dMeshFree(&slot->mesh);
+    return NULL;
+  }
+  slot->file = f;
+  slot->coloured = colour != NULL;
+  if (colour != NULL) {
+    memcpy(slot->colour, colour, 4);
+  } else {
+    memset(slot->colour, 0, 4);
+  }
+  slot->used = ++s->clock;
+  slot->bytes = (size_t)slot->mesh.vertCap * sizeof(Scene3dVertex) +
+                (size_t)slot->mesh.indexCap * sizeof(uint32_t);
+  s->meshHeld += slot->bytes;
+  return slot;
+}
+
+/* The longest unused of the models read, or NULL for none. */
+static SkinMesh *meshOldest(Scene3dSkin *s) {
+  SkinMesh *oldest = NULL;
+  int i;
+  for (i = 0; i < SCENE3D_SKIN_MESHES_MAX; i++) {
+    SkinMesh *m = &s->mesh[i];
+    if (m->file == NULL) continue;
+    if (oldest == NULL || m->used < oldest->used) oldest = m;
+  }
+  return oldest;
+}
 
 /* ---- the files ---- */
 
@@ -103,10 +202,16 @@ static void imageRelease(Scene3dSkin *s, SkinFile *f) {
   f->image = NULL;
 }
 
-/* Lets go of the longest unread files other than keep, bytes and image,
- * until what is kept is under the cap, and if that is not enough, of keep's
- * bytes and then its image. */
+/* Lets go of the longest unused models read, which are the quickest to have
+ * again, until what is kept is under the cap; then of the longest unread
+ * files other than keep, bytes and image, and if that is not enough, of
+ * keep's bytes and then its image. */
 static void settle(Scene3dSkin *s, SkinFile *keep) {
+  while (s->held + s->meshHeld > s->cap && s->meshHeld > 0) {
+    SkinMesh *oldest = meshOldest(s);
+    if (oldest == NULL) break;
+    meshRelease(s, oldest);
+  }
   while (s->held > s->cap) {
     SkinFile *oldest = NULL;
     int i;
@@ -152,6 +257,7 @@ static void refuse(Scene3dSkin *s, SkinFile *f, const char *why) {
   f->state = FILE_BAD;
   fileRelease(s, f);
   imageRelease(s, f);
+  meshForget(s, f);
   if (!f->noted) {
     f->noted = true;
     tell(s, f->name, why != NULL ? why : "the file could not be read");
@@ -194,44 +300,26 @@ static bool fetch(Scene3dSkin *s, SkinFile *f) {
  * first time it is wanted and remembered. */
 static bool fileReady(Scene3dSkin *s, SkinFile *f) {
   const char *why = NULL;
+  Scene3dGltfImage image;
   if (f == NULL || f->state == FILE_MISSING || f->state == FILE_BAD) {
     return false;
   }
   if (f->state == FILE_GOOD) return true;
   if (!fetch(s, f)) return false;
-  if (f->textured) {
-    /* Read with its image, which is decoded and kept for every colour. */
-    Scene3dGltfImage image;
-    if (!scene3dGltfReadImage(&s->read, &image, true, f->data, f->size, NULL,
-                              &why) ||
-        !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
-      scene3dGltfImageFree(&image);
-      refuse(s, f, why);
-      return false;
-    }
-    if (image.rgba != NULL) {
-      f->image = image.rgba;
-      f->imageW = image.width;
-      f->imageH = image.height;
-      f->imageId = ++s->imageSerial;
-      s->held += imageBytes(f);
-    }
-  } else {
-    Scene3dGltfImage image;
-    if (!scene3dGltfRead(&s->read, f->data, f->size, NULL, &why) ||
-        !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
-      refuse(s, f, why);
-      return false;
-    }
-    /* A texture this model is not drawn with: read for it only to say so,
-       whether or not it would read. */
-    if (!scene3dGltfReadImage(&s->read, &image, false, f->data, f->size, NULL,
-                              &why)) {
-      noteUnused(s, f, "the model is drawn in its vertex colours, and its "
-                       "texture would not have been read");
-    } else if (image.width > 0) {
-      noteUnused(s, f, "the model is drawn in its vertex colours");
-    }
+  /* Read with its image, which is decoded and kept for every colour. */
+  if (!scene3dGltfReadImage(&s->read, &image, true, f->data, f->size, NULL,
+                            &why) ||
+      !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
+    scene3dGltfImageFree(&image);
+    refuse(s, f, why);
+    return false;
+  }
+  if (image.rgba != NULL) {
+    f->image = image.rgba;
+    f->imageW = image.width;
+    f->imageH = image.height;
+    f->imageId = ++s->imageSerial;
+    s->held += imageBytes(f);
   }
   f->state = FILE_GOOD;
   settle(s, f);
@@ -246,25 +334,32 @@ static void stripUv(Scene3dMesh *m, uint32_t first) {
   }
 }
 
-/* Reads a file fileReady has passed into out, in colour: with the texture
- * coordinates its image is drawn by for a file whose model is textured, and
- * with none for any other. */
-static bool fileRead(Scene3dSkin *s, SkinFile *f, const uint8_t colour[4],
-                     Scene3dMesh *out) {
+/* The model of a file fileReady has passed, in colour, with the texture
+ * coordinates its image is drawn by: one of the models kept where it has
+ * been read in that colour before, and otherwise read from the file's bytes
+ * and kept. Good until the next call that takes s. NULL where the file does
+ * not read. */
+static const Scene3dMesh *fileMesh(Scene3dSkin *s, SkinFile *f,
+                                   const uint8_t colour[4]) {
   const char *why = NULL;
-  bool ok;
-  if (!fetch(s, f)) return false;
-  f->used = ++s->clock;
-  ok = f->textured ? scene3dGltfReadImage(out, NULL, false, f->data, f->size,
-                                          colour, &why)
-                   : scene3dGltfRead(out, f->data, f->size, colour, &why);
-  if (!ok) {
-    refuse(s, f, why);
-    return false;
+  SkinMesh *kept = meshFind(s, f, colour);
+  if (kept != NULL) {
+    kept->used = ++s->clock;
+    return &kept->mesh;
   }
-  if (!f->textured) stripUv(out, 0);
+  if (!fetch(s, f)) return NULL;
+  f->used = ++s->clock;
+  s->meshReads++;
+  if (!scene3dGltfReadImage(&s->read, NULL, false, f->data, f->size, colour,
+                            &why)) {
+    refuse(s, f, why);
+    return NULL;
+  }
+  kept = meshKeep(s, f, colour, &s->read);
   settle(s, f);
-  return true;
+  /* Under a cap with no room for it the model is not kept, and the one just
+     read serves. */
+  return kept != NULL && meshMatches(kept, f, colour) ? &kept->mesh : &s->read;
 }
 
 /* The file's image decoded again where the cap let go of it. False where it
@@ -359,8 +454,12 @@ static Scene3dSkinFrom builtIn(Scene3dMesh *out, Scene3dModelKind kind,
 /* A model that is one file as it is. *from is the file. */
 static bool fromFile(Scene3dSkin *s, SkinFile *f, Scene3dMesh *out,
                      const uint8_t colour[4], SkinFile **from) {
-  if (!fileReady(s, f) || !fileRead(s, f, colour, &s->read)) return false;
-  if (!scene3dMeshAppend(out, &s->read, NULL, NULL)) return false;
+  const Scene3dMesh *model;
+  if (!fileReady(s, f)) return false;
+  model = fileMesh(s, f, colour);
+  if (model == NULL || !scene3dMeshAppend(out, model, NULL, NULL)) {
+    return false;
+  }
   noteUsed(s, f);
   *from = f;
   return true;
@@ -372,14 +471,17 @@ static bool fromFile(Scene3dSkin *s, SkinFile *f, Scene3dMesh *out,
 static bool tankFromFile(Scene3dSkin *s, Scene3dMesh *out, int param,
                          const uint8_t colour[4], SkinFile **from) {
   SkinFile *f = findFile(s, SCENE3D_MODEL_TANK, 0);
+  const Scene3dMesh *model;
   float pitch, roll, m[16];
-  if (!fileReady(s, f) || !fileRead(s, f, colour, &s->read)) return false;
+  if (!fileReady(s, f)) return false;
+  model = fileMesh(s, f, colour);
+  if (model == NULL) return false;
   scene3dModelTankLeanOfParam(param, &pitch, &roll);
   if (pitch == 0.0f && roll == 0.0f) {
-    if (!scene3dMeshAppend(out, &s->read, NULL, NULL)) return false;
+    if (!scene3dMeshAppend(out, model, NULL, NULL)) return false;
   } else {
     scene3dModelLeanMatrix(m, pitch, roll);
-    if (!scene3dMeshAppend(out, &s->read, m, NULL)) return false;
+    if (!scene3dMeshAppend(out, model, m, NULL)) return false;
   }
   noteUsed(s, f);
   *from = f;
@@ -409,6 +511,7 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
   SkinFile *whole = findFile(s, SCENE3D_MODEL_TANK_BOAT, 0);
   SkinFile *tank = findFile(s, SCENE3D_MODEL_TANK, 0);
   SkinFile *boat = findFile(s, SCENE3D_MODEL_BOAT, 0);
+  const Scene3dMesh *model;
   const char *why = NULL;
   bool ok;
 
@@ -418,10 +521,14 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
     return false;
   }
   scene3dMeshClear(&s->part);
-  ok = fileRead(s, boat, colour, &s->read) &&
-       scene3dMeshAppend(&s->part, &s->read, NULL, NULL) &&
-       fileRead(s, tank, colour, &s->read) &&
-       appendRaised(&s->part, &s->read, SCENE3D_BOAT_DECK_HEIGHT);
+  model = fileMesh(s, boat, colour);
+  ok = model != NULL && scene3dMeshAppend(&s->part, model, NULL, NULL);
+  /* The model is drawn with the tank's image, so the boat's part has no
+     texture coordinates. */
+  if (ok) stripUv(&s->part, 0);
+  model = ok ? fileMesh(s, tank, colour) : NULL;
+  ok = model != NULL &&
+       appendRaised(&s->part, model, SCENE3D_BOAT_DECK_HEIGHT);
   if (ok) {
     scene3dMeshClear(&s->read);
     ok = scene3dModelTankOnBoat(&s->read, colour) &&
@@ -444,8 +551,11 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
     s->composedNoted = true;
     tell(s, kComposed, NULL);
   }
-  /* The boat's file is read with no texture coordinates; the tank's image
-     is the model's. */
+  /* The tank's image is the model's. */
+  if (boat->imageId != 0) {
+    noteUnused(s, boat, "on a tank on a boat put together from tank.glb and "
+                        "boat.glb, the boat is drawn in its vertex colours");
+  }
   *from = tank;
   return true;
 }
@@ -484,13 +594,6 @@ Scene3dSkin *scene3dSkinCreate(void) {
              m->name);
     f->what = m->what;
     f->param = m->param;
-    /* The models the view draws one by one; the rest the ground builds
-     * into its chunks. */
-    f->textured = m->what == SCENE3D_MODEL_TANK ||
-                  m->what == SCENE3D_MODEL_TANK_BOAT ||
-                  m->what == SCENE3D_MODEL_BUILDER ||
-                  m->what == SCENE3D_MODEL_BUILDER_CHUTE ||
-                  m->what == SCENE3D_MODEL_WRECK;
   }
   free(list);
   return s;
@@ -534,7 +637,9 @@ void scene3dSkinDrop(Scene3dSkin *s) {
     f->imageW = f->imageH = 0;
     f->used = 0;
   }
+  meshForget(s, NULL);
   s->held = 0;
+  s->meshHeld = 0;
   s->clock = 0;
   s->composed = FILE_UNASKED;
   s->composedNoted = false;
@@ -542,6 +647,18 @@ void scene3dSkinDrop(Scene3dSkin *s) {
 
 size_t scene3dSkinBytesHeld(const Scene3dSkin *s) {
   return s != NULL ? s->held : 0;
+}
+
+int scene3dSkinMeshesHeld(const Scene3dSkin *s, size_t *bytes,
+                          unsigned *reads) {
+  int i, count = 0;
+  if (bytes != NULL) *bytes = s != NULL ? s->meshHeld : 0;
+  if (reads != NULL) *reads = s != NULL ? s->meshReads : 0;
+  if (s == NULL) return 0;
+  for (i = 0; i < SCENE3D_SKIN_MESHES_MAX; i++) {
+    if (s->mesh[i].file != NULL) count++;
+  }
+  return count;
 }
 
 void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap) {
@@ -593,8 +710,7 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
       break;
   }
   if (ok) {
-    if (image != NULL && from != NULL && from->textured &&
-        imageReady(s, from)) {
+    if (image != NULL && from != NULL && imageReady(s, from)) {
       image->rgba = from->image;
       image->width = from->imageW;
       image->height = from->imageH;
@@ -617,9 +733,34 @@ Scene3dSkinFrom scene3dSkinBuild(Scene3dSkin *s, Scene3dMesh *out,
   return scene3dSkinBuildImage(s, out, kind, param, colour, NULL);
 }
 
+bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id,
+                        Scene3dSkinImage *image) {
+  int i;
+  if (image == NULL) return false;
+  memset(image, 0, sizeof(*image));
+  if (s == NULL || id == 0) return false;
+  for (i = 0; i < s->fileCount; i++) {
+    SkinFile *f = &s->file[i];
+    if (f->imageId != id || f->state != FILE_GOOD) continue;
+    if (!imageReady(s, f)) return false;
+    image->rgba = f->image;
+    image->width = f->imageW;
+    image->height = f->imageH;
+    image->id = f->imageId;
+    return true;
+  }
+  return false;
+}
+
 bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
-                           const uint8_t colour[4]) {
+                           const uint8_t colour[4], unsigned *image) {
+  Scene3dSkinImage got;
+  bool ok;
+  if (image != NULL) *image = 0;
   if (kind < 0 || kind >= (int)SCENE3D_MODEL_COUNT) return false;
-  return scene3dSkinBuild((Scene3dSkin *)ctx, out, (Scene3dModelKind)kind,
-                          param, colour) != SCENE3D_SKIN_FAILED;
+  ok = scene3dSkinBuildImage((Scene3dSkin *)ctx, out, (Scene3dModelKind)kind,
+                             param, colour, image != NULL ? &got : NULL) !=
+       SCENE3D_SKIN_FAILED;
+  if (ok && image != NULL) *image = got.id;
+  return ok;
 }
