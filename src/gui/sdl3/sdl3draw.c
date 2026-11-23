@@ -2183,6 +2183,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   if (dt > 0.25f) dt = 0.25f;
   gScene3dLastNs = now;
   scene3dViewSetSlide(gScene3dView, gameFrontView3dSlide);
+  /* No ring on the ground under the player's own tank: the camera is on it
+     already. */
+  scene3dViewSetMarkedPlayer(gScene3dView, SCENE3D_VIEW_MARK_NONE);
   /* The Edit menu's Label Own Tank setting, which the classic view's own
      label follows too (winbolo.c). */
   extern bool labelSelf;
