@@ -5563,6 +5563,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
+    tests/unit/test_scene3d_skin_trees.c
 )
 
 if(WB_NETDEBUG)
@@ -8407,6 +8408,13 @@ set(_unit_test_names
     scene3d_skin_image_shared
     scene3d_skin_ground_images
     scene3d_skin_mesh_cache
+    scene3d_skin_trees_sample
+    scene3d_skin_trees_forms
+    scene3d_skin_trees_wrap
+    scene3d_skin_trees_missing
+    scene3d_skin_trees_limits
+    scene3d_skin_trees_anchors
+    scene3d_skin_trees_images
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding

@@ -241,6 +241,16 @@ bool scene3dModelTreeFarTrunk(Scene3dMesh *out, unsigned variant);
  * tree in the middle of a forest, where nothing below the ring shows. */
 bool scene3dModelTreeTop(Scene3dMesh *out, unsigned variant);
 
+/* The trunk under scene3dModelTreeFarTrunk's crown alone: three faces from
+ * the ground that come to a point `top` up, inside the whole tree's trunk,
+ * turned as that variant's crown is, swaying and standing in for leaves
+ * (SCENE3D_MATERIAL_LEAVES_FAR) as the crown does. The built-in crowns all
+ * start SCENE3D_TREE_CROWN_FOOT up and their trunk goes to
+ * SCENE3D_TREE_TRUNK_TOP, into the crown, where it ends unseen. */
+#define SCENE3D_TREE_CROWN_FOOT 0.33f
+#define SCENE3D_TREE_TRUNK_TOP  0.55f
+bool scene3dModelTreeTrunk(Scene3dMesh *out, unsigned variant, float top);
+
 bool scene3dModelMine(Scene3dMesh *out);
 
 /* A shell pointing north, centred on the origin, with a bright glow at its

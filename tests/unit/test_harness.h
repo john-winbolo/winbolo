@@ -5245,6 +5245,14 @@ int run_scene3d_skin_byte_cap(void);
 int run_scene3d_skin_image_shared(void);
 int run_scene3d_skin_ground_images(void);
 int run_scene3d_skin_mesh_cache(void);
+/* A skin's trees in a forest (test_scene3d_skin_trees.c). */
+int run_scene3d_skin_trees_sample(void);
+int run_scene3d_skin_trees_forms(void);
+int run_scene3d_skin_trees_wrap(void);
+int run_scene3d_skin_trees_missing(void);
+int run_scene3d_skin_trees_limits(void);
+int run_scene3d_skin_trees_anchors(void);
+int run_scene3d_skin_trees_images(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);

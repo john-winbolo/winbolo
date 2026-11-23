@@ -32,15 +32,16 @@
  *    scene3dGltfModels' skin set (the files Scene3dExport
  *    writes to <dir>/3d/): tank, tank_boat, boat, the
  *    builder's poses, builder_chute, pill_00 .. pill_15,
- *    base, mine and wreck. Trees and every other model are
- *    always the built-in ones; a tree's file is not asked
- *    for.
+ *    base, mine, wreck, and the trees: tree_0 .. tree_3 and
+ *    tree_0_far .. tree_3_far (see Trees). Every other model
+ *    is always the built-in one.
  *
  *  Fallback, model by model
  *    A file the provider does not have, one the reader
  *    refuses (scene3dGltfRead) and one that is not the size
  *    of the built-in it replaces (scene3dGltfSizeCheck) each
- *    leave that model built-in. A pillbox is the skin's only
+ *    leave that model built-in (the trees go together: see
+ *    Trees). A pillbox is the skin's only
  *    where it has pill_00; a damage stage with no usable file
  *    of its own is the nearest lower stage that has one. A
  *    leaning tank is tank.glb leant as the built-in is
@@ -67,6 +68,49 @@
  *    does not read. scene3dSkinBuild gives no image and every
  *    model with no texture coordinates.
  *
+ *  Trees
+ *    The ground plants a forest's trees in four forms for
+ *    each variant (scene3dModelTree and the three crowns of
+ *    scene3d_models.h), and the view draws a tree as it falls
+ *    in the whole form. A skin gives all of them or none.
+ *    For each variant it supplies, the author draws two files:
+ *    tree_<n>.glb, the whole tree, and tree_<n>_far.glb, its
+ *    far crown, which stands in for it from far off and casts
+ *    its shadow. tree_0 and tree_0_far must both be there for
+ *    the skin to give any tree; tree_1 .. tree_3 each come as
+ *    a pair or not at all, and a variant the skin lacks is
+ *    the n-th of those it has, counting round (with tree_0
+ *    and tree_1, variant 2 is tree_0 and variant 3 tree_1).
+ *    The game makes the other two forms from the far crown
+ *    (scene3dSkinTreeForms). As the forest plants a tree in
+ *    every form, each file is changed as it is read: every
+ *    vertex of the whole tree becomes a leaf
+ *    (SCENE3D_MATERIAL_LEAVES) and every vertex of the far
+ *    crown a far leaf (SCENE3D_MATERIAL_LEAVES_FAR), whatever
+ *    its part was named; a vertex that already sways keeps
+ *    its sway and any other sways as the built-in trees do,
+ *    by its height; any place a trunk is said to be is taken
+ *    off (the forest says it where it plants the tree); and
+ *    every vertex, and every pixel of the file's image, is
+ *    made solid, so that no forest is ever see-through. A
+ *    whole tree with parts named leaves_far, a far crown with
+ *    parts named leaves, and a file with see-through vertices
+ *    or a see-through image are each remarked on once
+ *    (Scene3dSkinProvider.remark). The forms are drawn with
+ *    the whole tree's image; the far crown and the forms made
+ *    from it take it too where tree_<n>_far.glb carries the
+ *    very same image, and are otherwise drawn in their vertex
+ *    colours, which the provider is told once. Each file must
+ *    pass the size check against the built-in of its own
+ *    variant, have no more than SCENE3D_SKIN_TREE_TRIS_MAX or
+ *    SCENE3D_SKIN_TREE_CROWN_TRIS_MAX triangles, and cover,
+ *    seen from straight above, at least
+ *    SCENE3D_SKIN_TREE_COVER_LEAST of what that built-in
+ *    covers (scene3dSkinTreeCover). Any one tree file that
+ *    is refused, and a pair with one file missing, leaves
+ *    every tree built-in, so a forest is never of two kinds;
+ *    the file is named to the provider with the reason.
+ *
  *  Memory
  *    A file's bytes are kept once read, so the same model in
  *    another colour reads them again without the provider,
@@ -78,7 +122,9 @@
  *    go when it is reached. A file that is missing or
  *    refused is remembered so it is not asked for or read
  *    again. scene3dSkinDrop forgets all of it, for a skin
- *    change.
+ *    change. The trees, in the forms the forest plants, are
+ *    made once and kept apart from the cap until a drop: at
+ *    the triangle limits below, under 100 KB for all four.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_H
@@ -129,7 +175,33 @@ typedef struct Scene3dSkinProvider {
                                 used somewhere its texture is not drawn,
                                 with why */
   void              *ctx;
+  Scene3dSkinNoteFn  remark; /* may be NULL: told once for each way a file
+                                that is used was changed as it was read,
+                                with what was changed (see Trees) */
 } Scene3dSkinProvider;
+
+/* The most triangles a skin's whole tree (tree_<n>.glb) may have. A forest
+ * plants thousands of trees: the built-in whole trees have 23 to 38
+ * triangles, so this lets an author draw one up to three or four times as
+ * finely and keeps a forest's whole trees, which are drawn only near the
+ * eye, within about that of the built-in's. */
+#define SCENE3D_SKIN_TREE_TRIS_MAX 96u
+/* The most a far crown (tree_<n>_far.glb) may have: far fewer, since the
+ * crowns are drawn at every distance, cast every tree's shadow and make the
+ * middle of every forest. The built-in crowns have 10, so a forest of the
+ * skin's crowns is at most 2.4 times the built-in's, and a map that is
+ * mostly forest stays within about three times its built-in triangles. */
+#define SCENE3D_SKIN_TREE_CROWN_TRIS_MAX 24u
+/* How much of what the built-in tree of the same variant covers, seen from
+ * straight above, a skin's whole tree and its far crown must each cover, so
+ * that a forest still hides a tank in it from a camera overhead. A round
+ * crown as wide as the built-in's covers about all of it; one cut into
+ * fronds or crossed boards, much less. */
+#define SCENE3D_SKIN_TREE_COVER_LEAST 0.80f
+/* How much of the far crown's cover the top half the game makes from it
+ * (scene3dSkinTreeForms) must keep; where it keeps less, the middle of a
+ * forest is made of the whole crown instead. */
+#define SCENE3D_SKIN_TREE_TOP_COVER 0.90f
 
 /* Where a model came from. */
 typedef enum Scene3dSkinFrom {
@@ -169,7 +241,10 @@ int scene3dSkinMeshesHeld(const Scene3dSkin *s, size_t *bytes,
 
 /* Appends model kind with param in colour (NULL is mid grey, as
  * scene3dModelBuild has it) to out, from the skin where it can and built in
- * where it cannot, and says which. s may be NULL, which is built in. */
+ * where it cannot, and says which. s may be NULL, which is built in. Besides
+ * a Scene3dModelKind, kind may be one of scene3d_gltf.h's
+ * SCENE3D_GLTF_TREE_FAR, _FAR_TRUNK and _TOP, the forms of a tree a forest
+ * plants (param the variant, as for SCENE3D_MODEL_TREE). */
 Scene3dSkinFrom scene3dSkinBuild(Scene3dSkin *s, Scene3dMesh *out,
                                  Scene3dModelKind kind, int param,
                                  const uint8_t colour[4]);
@@ -207,6 +282,40 @@ bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id, Scene3dSkinImage *image);
  * coordinates, as scene3dSkinBuild. */
 bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
                            const uint8_t colour[4], unsigned *image);
+
+/* Whether the skin's trees are drawn (see Trees), finding out the first time
+ * it is asked, and how many variants it supplies, in *variants when not
+ * NULL (0 for the built-in trees). */
+bool scene3dSkinTrees(Scene3dSkin *s, int *variants);
+
+/* The area, in squares, that m's triangles cover seen from straight above,
+ * whichever way each faces, worked out on a grid of SCENE3D_SKIN_COVER_CELL
+ * across a cell within two squares of the origin. 0 for an empty mesh. */
+#define SCENE3D_SKIN_COVER_CELL (1.0f / 256.0f)
+float scene3dSkinTreeCover(const Scene3dMesh *m);
+
+/* The two forms of a tree the game makes from its far crown, which a skin's
+ * author does not draw, as variant `variant` of the built-in trees has them:
+ *   edge  the crown on a plain trunk (scene3dModelTreeFarTrunk), for a
+ *         forest's outermost row: scene3dModelTreeTrunk to a point
+ *         SCENE3D_TREE_TRUNK_TOP up for a crown whose lowest point is
+ *         SCENE3D_TREE_CROWN_FOOT up, as the built-in's, and as much higher
+ *         or lower in step with that point, but never past three quarters of
+ *         the way up the crown, and then the crown. A crown that comes within
+ *         SCENE3D_SKIN_TREE_TRUNK_LEAST of the ground gets no trunk.
+ *   top   the top half of the crown (scene3dModelTreeTop), for the middle of
+ *         a forest: the crown's triangles that lie wholly at or above the
+ *         lowest point of its widest ring (the vertices furthest out from
+ *         the trunk, to within SCENE3D_SKIN_TREE_RING of that). Where that
+ *         keeps under SCENE3D_SKIN_TREE_TOP_COVER of the crown's cover, the
+ *         whole crown.
+ * Made from scene3dModelTreeFar, each is that variant's built-in form, vertex
+ * for vertex. Both are emptied first; crown is not changed. False with no
+ * memory, or for an empty crown. */
+#define SCENE3D_SKIN_TREE_TRUNK_LEAST 0.05f /* squares */
+#define SCENE3D_SKIN_TREE_RING        0.98f /* of the widest */
+bool scene3dSkinTreeForms(Scene3dMesh *edge, Scene3dMesh *top,
+                          const Scene3dMesh *crown, unsigned variant);
 
 #ifdef __cplusplus
 }

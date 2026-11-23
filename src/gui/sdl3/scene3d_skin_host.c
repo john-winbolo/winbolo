@@ -97,6 +97,12 @@ static void hostUnused(void *ctx, const char *name, const char *reason) {
               h->who != NULL ? h->who : "?", name, reason);
 }
 
+static void hostRemark(void *ctx, const char *name, const char *what) {
+  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
+  WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin model %s: %s",
+              h->who != NULL ? h->who : "?", name, what);
+}
+
 /* Opens WINBOLO_DEBUG_SKIN3D's skin the first time it is asked for. */
 static void openDebug(Scene3dSkinHost *h) {
   const char *path;
@@ -152,6 +158,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   provider.fetch = hostFetch;
   provider.note = hostNote;
   provider.unused = hostUnused;
+  provider.remark = hostRemark;
   provider.ctx = h;
   scene3dViewSetSkinModels(view, h->debug != NULL || serial != 0 ? &provider
                                                                  : NULL);

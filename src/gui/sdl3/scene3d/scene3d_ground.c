@@ -68,6 +68,7 @@
 #include "tilenum.h"
 
 #include "scene3d_camera.h"
+#include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 
@@ -104,6 +105,9 @@ typedef struct GroundScratch {
   Scene3dMesh treeEdge[SCENE3D_TREE_VARIANTS]; /* treeFar on a trunk */
   Scene3dMesh treeTop[SCENE3D_TREE_VARIANTS];
   bool        haveTree[SCENE3D_TREE_VARIANTS];
+  unsigned    treeImage[SCENE3D_TREE_VARIANTS]; /* the image each variant's
+                                                   forms are drawn with, or
+                                                   0 */
 
   Scene3dMesh mine;
   bool        haveMine;
@@ -3453,16 +3457,78 @@ static float canopyCarry(float drop) {
 #define ROOF_SCRUB_HEIGHT 0.10f /* how far up a crown the wind starts to
                                    move it */
 
+/* A variant's four forms, built once for each build: through the model
+ * builder the chunk's record names, which gives all four or none, with the
+ * image the whole tree is drawn with; the crowns are drawn in the same draw,
+ * so with that image or with no texture coordinates. Where the builder does
+ * not give all four, or there is none, they are the built-in forms. */
 static bool makeTrees(GroundScratch *scratch, unsigned variant) {
+  static const int kForm[4] = { SCENE3D_MODEL_TREE, SCENE3D_GLTF_TREE_FAR,
+                                SCENE3D_GLTF_TREE_FAR_TRUNK,
+                                SCENE3D_GLTF_TREE_TOP };
+  Scene3dGroundModelFn fn = gBuildItems != NULL ? gBuildItems->modelFn
+                                                : gModelFn;
+  void *ctx = gBuildItems != NULL ? gBuildItems->modelCtx : gModelCtx;
+  Scene3dMesh *form[4];
+  unsigned image[4] = { 0, 0, 0, 0 };
+  bool ok = fn != NULL;
+  uint32_t i;
+  int k;
+
   if (scratch->haveTree[variant]) return true;
-  if (!scene3dModelTree(&scratch->tree[variant], variant) ||
-      !scene3dModelTreeFar(&scratch->treeFar[variant], variant) ||
-      !scene3dModelTreeFarTrunk(&scratch->treeEdge[variant], variant) ||
-      !scene3dModelTreeTop(&scratch->treeTop[variant], variant)) {
-    return false;
+  form[0] = &scratch->tree[variant];
+  form[1] = &scratch->treeFar[variant];
+  form[2] = &scratch->treeEdge[variant];
+  form[3] = &scratch->treeTop[variant];
+  for (k = 0; ok && k < 4; k++) {
+    scene3dMeshClear(form[k]);
+    ok = fn(ctx, form[k], kForm[k], (int)variant, NULL,
+            scratch->images != NULL ? &image[k] : NULL);
+  }
+  scratch->treeImage[variant] = ok ? image[0] : 0;
+  if (ok) {
+    /* With no image, the chunk's mesh may be drawn with the tile sheet. */
+    for (k = 0; k < 4; k++) {
+      if (image[0] != 0 && image[k] == image[0]) continue;
+      for (i = 0; i < form[k]->vertCount; i++) {
+        form[k]->verts[i].uv[0] = form[k]->verts[i].uv[1] = SCENE3D_UV_NONE;
+      }
+    }
+  } else {
+    for (k = 0; k < 4; k++) scene3dMeshClear(form[k]);
+    if (!scene3dModelTree(form[0], variant) ||
+        !scene3dModelTreeFar(form[1], variant) ||
+        !scene3dModelTreeFarTrunk(form[2], variant) ||
+        !scene3dModelTreeTop(form[3], variant)) {
+      return false;
+    }
   }
   scratch->haveTree[variant] = true;
   return true;
+}
+
+/* Where a variant's trees are placed: the mesh of its image, or out. Where
+ * there is no room for the image, every form of the variant loses its
+ * texture coordinates and goes in out from then on. */
+static Scene3dMesh *treeDest(Scene3dMesh *out, GroundScratch *scratch,
+                             unsigned variant) {
+  Scene3dMesh *form[4], *dest;
+  uint32_t i;
+  int k;
+  if (scratch->treeImage[variant] == 0 || scratch->images == NULL) return out;
+  dest = imageMesh(scratch->images, scratch->treeImage[variant]);
+  if (dest != NULL) return dest;
+  form[0] = &scratch->tree[variant];
+  form[1] = &scratch->treeFar[variant];
+  form[2] = &scratch->treeEdge[variant];
+  form[3] = &scratch->treeTop[variant];
+  for (k = 0; k < 4; k++) {
+    for (i = 0; i < form[k]->vertCount; i++) {
+      form[k]->verts[i].uv[0] = form[k]->verts[i].uv[1] = SCENE3D_UV_NONE;
+    }
+  }
+  scratch->treeImage[variant] = 0;
+  return out;
 }
 
 /* The trees of a forest square with forest two squares out all round. A low
@@ -3554,20 +3620,23 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
     float scale = tree[t].scale;
-    uint32_t from = out->vertCount, v;
+    Scene3dMesh *dest;
+    uint32_t from, v;
 
-    if (!makeTrees(scratch, variant) ||
-        !scene3dMeshAppendAt(out,
+    if (!makeTrees(scratch, variant)) return false;
+    dest = treeDest(out, scratch, variant);
+    from = dest->vertCount;
+    if (!scene3dMeshAppendAt(dest,
                              rim ? &scratch->treeFar[variant]
                                  : &scratch->treeTop[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, scale, tint)) {
       return false;
     }
-    for (v = from; v < out->vertCount; v++) {
-      out->verts[v].tag[0] = SCENE3D_MATERIAL_CANOPY;
-      out->verts[v].tag[1] =
-          canopyCarry(out->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
+    for (v = from; v < dest->vertCount; v++) {
+      dest->verts[v].tag[0] = SCENE3D_MATERIAL_CANOPY;
+      dest->verts[v].tag[1] =
+          canopyCarry(dest->verts[v].pos[1] - y - ROOF_SCRUB_HEIGHT) +
           (rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW);
     }
   }
@@ -3596,21 +3665,26 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   for (t = 0; t < count; t++) {
     unsigned variant = tree[t].variant;
     float fx = tree[t].fx, fz = tree[t].fz;
-    uint32_t first = out->vertCount, whole, v;
+    Scene3dMesh *dest;
+    uint32_t first, whole, v;
 
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
 
     if (!makeTrees(scratch, variant)) return false;
+    /* Both forms go in one mesh, the chunk's or that of the tree's image,
+       which the drawer draws with each other's detail. */
+    dest = treeDest(out, scratch, variant);
+    first = dest->vertCount;
     /* Whole, and as it is drawn far off and casts its shadow: the drawer
        tells the two apart by their material. */
-    if (!scene3dMeshAppendAt(out, &scratch->tree[variant],
+    if (!scene3dMeshAppendAt(dest, &scratch->tree[variant],
                              (float)mx + fx, y, (float)my + fz,
                              tree[t].heading, tree[t].scale, tint)) {
       return false;
     }
-    whole = out->vertCount;
-    if (!scene3dMeshAppendAt(out,
+    whole = dest->vertCount;
+    if (!scene3dMeshAppendAt(dest,
                              edge ? &scratch->treeEdge[variant]
                                   : &scratch->treeFar[variant],
                              (float)mx + fx, y, (float)my + fz,
@@ -3620,7 +3694,7 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
     /* Each vertex of the whole tree says where the trunk is, so the drawer
        can shrink it into its far crown (SCENE3D_LEAF_ANCHOR). */
     for (v = first; v < whole; v++) {
-      Scene3dVertex *vert = &out->verts[v];
+      Scene3dVertex *vert = &dest->verts[v];
       float dx = vert->pos[0] - ((float)mx + fx);
       float dz = vert->pos[2] - ((float)my + fz);
       vert->tag[0] += SCENE3D_LEAF_ANCHOR(dx, dz);
@@ -3628,8 +3702,8 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
     /* A square's third tree is spare: a frame at low quality leaves it
        out. */
     if (t >= 2) {
-      for (v = first; v < out->vertCount; v++) {
-        out->verts[v].tag[1] += SCENE3D_CARRY_SPARE;
+      for (v = first; v < dest->vertCount; v++) {
+        dest->verts[v].tag[1] += SCENE3D_CARRY_SPARE;
       }
     }
   }

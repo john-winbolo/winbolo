@@ -53,8 +53,8 @@
 #define VIEW_MAX_MODELS      256
 /* Room for an image from every skin file a model can come from: a tank, a
  * tank on a boat, the builder's five poses, the parachute and the wreck
- * from the table, and the sixteen stages of a pillbox, a base, a boat and a
- * mine on the ground, 28 in all. */
+ * from the table, and the sixteen stages of a pillbox, a base, a boat, a
+ * mine and the four trees on the ground, 32 in all. */
 #define VIEW_MAX_TEXTURES    32
 #define VIEW_MAX_LABELS      96
 /* How many colours of base beam are kept built at once: the three a base's

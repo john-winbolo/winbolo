@@ -915,6 +915,41 @@ bool scene3dModelTree(Scene3dMesh *out, unsigned variant) {
   return ok;
 }
 
+/* How far each variant's far crown, and the trunk under it, is turned. */
+static const float kTreeTurn[SCENE3D_TREE_VARIANTS] = { 0.3f, 0.0f, 0.2f,
+                                                        0.9f };
+
+/* The wind moves a far crown and its trunk as it moves the whole tree. */
+static void treeFarSway(Scene3dMesh *out, uint32_t first) {
+  uint32_t k;
+  for (k = first; k < out->vertCount; k++) {
+    float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
+    if (up < 0.0f) up = 0.0f;
+    if (up > 1.0f) up = 1.0f;
+    out->verts[k].tag[0] = SCENE3D_MATERIAL_LEAVES_FAR;
+    out->verts[k].tag[1] = up * sqrtf(up);
+  }
+}
+
+bool scene3dModelTreeTrunk(Scene3dMesh *out, unsigned variant, float top) {
+  uint32_t first = out->vertCount;
+  uint8_t trunkCol[4];
+
+  if (!(top > 0.0f)) return false;
+  variant %= SCENE3D_TREE_VARIANTS;
+  setRgb(trunkCol, 92, 66, 42);
+  /* Three faces that come to a point up inside the crown, which is half
+     the triangles of a trunk with a top and all that shows of one from far
+     off; inside the whole tree's trunk, so it shows only once that has
+     shrunk away. */
+  if (!scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, top, 0.038f, 0.0f, 3,
+                             kTreeTurn[variant], trunkCol, 0)) {
+    return false;
+  }
+  treeFarSway(out, first);
+  return true;
+}
+
 /* The crown that stands in for a tree: both halves, or its top half alone,
  * and under both halves a trunk where one is asked for. */
 static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole,
@@ -931,41 +966,29 @@ static bool treeCrown(Scene3dMesh *out, unsigned variant, bool whole,
     { 0.23f, 0.50f, 0.73f }, { 0.22f, 0.36f, 0.79f },
     { 0.26f, 0.47f, 0.63f }, { 0.175f, 0.48f, 0.81f }
   };
-  static const float kTurn[SCENE3D_TREE_VARIANTS] = { 0.3f, 0.0f, 0.2f, 0.9f };
-  uint32_t first = out->vertCount, k;
-  uint8_t low[4], trunkCol[4];
+  uint32_t first = out->vertCount;
+  uint8_t low[4];
   bool ok = true;
 
   variant %= SCENE3D_TREE_VARIANTS;
   darken(low, kLeaf[variant], 0.16f);
-  setRgb(trunkCol, 92, 66, 42);
-  /* Three faces that come to a point up inside the crown, which is half
-     the triangles of a trunk with a top and all that shows of one from far
-     off; inside the whole tree's trunk, so it shows only once that has
-     shrunk away. */
   if (trunk) {
-    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, 0.55f, 0.038f, 0.0f, 3,
-                               kTurn[variant], trunkCol, 0);
+    ok = scene3dModelTreeTrunk(out, variant, SCENE3D_TREE_TRUNK_TOP);
   }
   /* From far off a tree is its crown: two cones of five faces, base to
      base. */
   if (whole) {
     ok = ok &&
-         scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.33f, kShape[variant][1],
-                               0.0f, kShape[variant][0], 5, kTurn[variant],
-                               low, 0);
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, SCENE3D_TREE_CROWN_FOOT,
+                               kShape[variant][1], 0.0f, kShape[variant][0], 5,
+                               kTreeTurn[variant], low, 0);
   }
   ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, kShape[variant][1],
                                    kShape[variant][2], kShape[variant][0],
-                                   0.0f, 5, kTurn[variant], kLeaf[variant], 0);
+                                   0.0f, 5, kTreeTurn[variant], kLeaf[variant],
+                                   0);
   /* It moves with the wind as the whole tree does. */
-  for (k = first; ok && k < out->vertCount; k++) {
-    float up = (out->verts[k].pos[1] - 0.08f) / 0.72f;
-    if (up < 0.0f) up = 0.0f;
-    if (up > 1.0f) up = 1.0f;
-    out->verts[k].tag[0] = SCENE3D_MATERIAL_LEAVES_FAR;
-    out->verts[k].tag[1] = up * sqrtf(up);
-  }
+  if (ok) treeFarSway(out, first);
   return ok;
 }
 

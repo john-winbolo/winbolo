@@ -125,7 +125,8 @@ static void loadModels(void) {
     }
 }
 
-/* The skin set's models the skin reads: all but the trees. */
+/* The skin set's models the skin reads one by one: all but the trees, which
+ * go together (test_scene3d_skin_trees.c). */
 static bool isSkinModel(const Scene3dGltfModel *m) {
     return !m->all && m->what >= 0 && m->what < (int)SCENE3D_MODEL_COUNT &&
            m->what != SCENE3D_MODEL_TREE;
@@ -293,11 +294,16 @@ int run_scene3d_skin_models(void) {
     }
     /* The skin set less its eight tree files. */
     UT_CHECK_MSG(files == 28, "%d files", files);
-    /* A tree's file is never asked for, and a tree is the built-in. */
+    /* tree_1 with no tree_0: the tree is the built-in, and the file is
+       refused for it, once. */
     UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TREE, 1), 1.0f));
     UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) ==
              SCENE3D_SKIN_BUILT_IN);
-    UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->asked == 0);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->asked == 1);
+    UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->notes == 1 &&
+             fakeFind(&fake, "3d/tree_1.glb", false)->refused);
     UT_CHECK(builtIn(&want, SCENE3D_MODEL_TREE, 1, NULL));
     UT_CHECK(meshSame(&got, &want));
 done:
@@ -347,9 +353,10 @@ int run_scene3d_skin_built_in(void) {
                      fake.file[i].name, fake.file[i].asked);
     }
     /* Every file of the set but the pillbox's stages past 0, which are not
-     * asked for once pill_00 is found missing. */
-    UT_CHECK_MSG(fake.count == 28 - SCENE3D_PILL_DAMAGE_MAX, "%d files asked for",
-                 fake.count);
+     * asked for once pill_00 is found missing: 28 models and the 8 tree
+     * files, which a tree asks for together. */
+    UT_CHECK_MSG(fake.count == 36 - SCENE3D_PILL_DAMAGE_MAX,
+                 "%d files asked for", fake.count);
     UT_CHECK(fakeFind(&fake, "3d/pill_01.glb", false) == NULL);
     UT_CHECK(fake.notes == 0);
     /* A provider taken away is no provider. */

@@ -58,10 +58,10 @@
  *  (scene3dGroundSeenSetLitByDrawer), has its chunks built
  *  all live and does the same in its shader.
  *
- *  Models with images. The pillboxes, bases, empty boats and
- *  mines a chunk stands on its squares are built into its
- *  mesh, which is drawn with the tile sheet or with no
- *  texture. A model builder (scene3dGroundSeenSetModels)
+ *  Models with images. The pillboxes, bases, empty boats,
+ *  mines and trees a chunk stands on its squares are built
+ *  into its mesh, which is drawn with the tile sheet or with
+ *  no texture. A model builder (scene3dGroundSeenSetModels)
  *  may give such a model an image of its own; a chunk built
  *  with scene3dGroundBuildChunkImages puts those models in a
  *  mesh for each image beside its own, placed, coloured and
@@ -205,7 +205,14 @@ typedef struct Scene3dGroundItemColour {
 
 /* Builds a model a chunk stands on a square (a pillbox, a base, an empty
  * boat or a mine; kind is a Scene3dModelKind) in place of scene3dModelBuild,
- * appending to out as it does. False where nothing was built. With image
+ * appending to out as it does. False where nothing was built. A forest's
+ * trees are asked for too, in four forms for each variant (param, with a
+ * NULL colour): SCENE3D_MODEL_TREE and scene3d_gltf.h's SCENE3D_GLTF_TREE_FAR,
+ * _FAR_TRUNK and _TOP, with the shapes and materials the built-in forms have;
+ * where any of the four is not built, the variant is planted from the
+ * built-in forms. A tree's crowns are drawn in one draw with the whole tree,
+ * so a crown whose image is not the whole tree's loses its texture
+ * coordinates. With image
  * not NULL, *image is the id of an image the model's texture coordinates
  * are drawn with, or 0 for a model drawn in its colours alone; an id names
  * the same image for every model built until the builder's images change.
@@ -218,13 +225,15 @@ typedef bool (*Scene3dGroundModelFn)(void *ctx, Scene3dMesh *out, int kind,
  * (Scene3dGroundModelFn): a mesh for each image, in world space as the
  * chunk's own mesh is, with what they stand on and how they are coloured,
  * tinted and placed the same as in it. image[i] is the id the model builder
- * gave for mesh[i]'s image. SCENE3D_GROUND_IMAGES_MAX is one for each model
- * a skin can give the ground an image for, the sixteen stages of a pillbox,
- * a base, a boat and a mine; past it a model goes into the chunk's own mesh
- * with no texture coordinates. Made by the caller, readied by
+ * gave for mesh[i]'s image. A tree's whole model and its crown always go in
+ * the same mesh, so a mesh of trees has the detail a chunk's own mesh has
+ * (scene3d_gpu.h). SCENE3D_GROUND_IMAGES_MAX is one for each model a skin can
+ * give the ground an image for, the sixteen stages of a pillbox, a base, a
+ * boat, a mine and four trees; past it a model goes into the chunk's own
+ * mesh with no texture coordinates. Made by the caller, readied by
  * scene3dGroundImagesInit and kept from one build to the next so that its
  * meshes keep their memory. */
-#define SCENE3D_GROUND_IMAGES_MAX 19
+#define SCENE3D_GROUND_IMAGES_MAX 23
 typedef struct Scene3dGroundImages {
   int         count;
   unsigned    image[SCENE3D_GROUND_IMAGES_MAX];

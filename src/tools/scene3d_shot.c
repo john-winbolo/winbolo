@@ -747,6 +747,11 @@ static void shotSkinUnused(void *ctx, const char *name, const char *reason) {
   printf("skin: %s: its texture is not drawn: %s\n", name, reason);
 }
 
+static void shotSkinRemark(void *ctx, const char *name, const char *what) {
+  (void)ctx;
+  printf("skin: %s: %s\n", name, what);
+}
+
 static void shotSkinNote(void *ctx, const char *name, const char *reason) {
   (void)ctx;
   if (reason == NULL) {
@@ -1109,6 +1114,39 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
   return true;
 }
 
+/* Adds a mesh's triangles to gBuiltParts by what they are. */
+static void countBuiltParts(const Scene3dMesh *m) {
+  for (uint32_t t = 0; t + 2 < m->indexCount; t += 3) {
+    const Scene3dVertex *a = &m->verts[m->indices[t]];
+    const Scene3dVertex *b = &m->verts[m->indices[t + 1]];
+    const Scene3dVertex *c = &m->verts[m->indices[t + 2]];
+    bool named = SCENE3D_VERTEX_NAMED(a);
+    int part = 5;
+    if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
+      part = 2;
+    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
+                            SCENE3D_MATERIAL_LEAVES) {
+      part = 3;
+    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
+                            SCENE3D_MATERIAL_LEAVES_FAR) {
+      part = 4;
+    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
+                            SCENE3D_MATERIAL_CANOPY) {
+      part = 6;
+    } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
+                            SCENE3D_MATERIAL_TUFT) {
+      part = 7;
+    } else if (named && a->tag[0] == SCENE3D_MATERIAL_ROCK) {
+      part = 1;
+    } else if (named && (a->tag[0] == SCENE3D_MATERIAL_GROUND ||
+                         a->tag[0] == SCENE3D_MATERIAL_SWAMP ||
+                         a->tag[0] == SCENE3D_MATERIAL_PLAIN)) {
+      part = 0;
+    }
+    gBuiltParts[part]++;
+  }
+}
+
 /* Builds the ground chunks round the focus and uploads them. */
 static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
                                 const OverviewMap *om,
@@ -1142,38 +1180,10 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         for (int k = 0; k < images.count; k++) {
           vertices += images.mesh[k].vertCount;
           scene->triangles += images.mesh[k].indexCount / 3;
-          gBuiltParts[5] += images.mesh[k].indexCount / 3;
+          countBuiltParts(&images.mesh[k]);
           imageMeshes++;
         }
-        for (uint32_t t = 0; t + 2 < mesh.indexCount; t += 3) {
-          const Scene3dVertex *a = &mesh.verts[mesh.indices[t]];
-          const Scene3dVertex *b = &mesh.verts[mesh.indices[t + 1]];
-          const Scene3dVertex *c = &mesh.verts[mesh.indices[t + 2]];
-          bool named = SCENE3D_VERTEX_NAMED(a);
-          int part = 5;
-          if (a->rgba[3] < 255 || b->rgba[3] < 255 || c->rgba[3] < 255) {
-            part = 2;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                                  SCENE3D_MATERIAL_LEAVES) {
-            part = 3;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                                  SCENE3D_MATERIAL_LEAVES_FAR) {
-            part = 4;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                                  SCENE3D_MATERIAL_CANOPY) {
-            part = 6;
-          } else if (named && SCENE3D_VERTEX_MATERIAL(a->tag[0]) ==
-                                  SCENE3D_MATERIAL_TUFT) {
-            part = 7;
-          } else if (named && a->tag[0] == SCENE3D_MATERIAL_ROCK) {
-            part = 1;
-          } else if (named && (a->tag[0] == SCENE3D_MATERIAL_GROUND ||
-                               a->tag[0] == SCENE3D_MATERIAL_SWAMP ||
-                               a->tag[0] == SCENE3D_MATERIAL_PLAIN)) {
-            part = 0;
-          }
-          gBuiltParts[part]++;
-        }
+        countBuiltParts(&mesh);
         if (gChunkStats) {
           /* What the chunk is made of, beside what it costs. */
           int forest = 0, walls = 0, water = 0;
@@ -2731,6 +2741,7 @@ int main(int argc, char **argv) {
     provider.fetch = shotSkinFetch;
     provider.note = shotSkinNote;
     provider.unused = shotSkinUnused;
+    provider.remark = shotSkinRemark;
     provider.ctx = (void *)o.skin;
     scene3dSkinSetProvider(gSkin, &provider);
     /* The pillboxes, bases, boats and mines the ground builds too. */

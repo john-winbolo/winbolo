@@ -24,6 +24,7 @@
 
 #include "scene3d_skin.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,15 +32,35 @@
 #include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
 
-/* Room for every file of the skin set: the set has 28 that are read. */
+/* Room for every file of the skin set: the set has 36 that are read. */
 #define SKIN_FILES_MAX 40
 #define SKIN_NAME_SIZE 64
+/* Room for a sentence the skin makes up to give the provider. */
+#define SKIN_SAID_SIZE 256
 
 /* What is known of a file. */
 #define FILE_UNASKED 0 /* not asked for since the last drop */
 #define FILE_MISSING 1 /* the provider has none */
 #define FILE_BAD     2 /* the reader or the size check refused it */
 #define FILE_GOOD    3 /* it reads and is the right size */
+
+/* What is known of the trees, which a skin gives all of or none of. */
+#define TREES_UNASKED  0 /* not found out since the last drop */
+#define TREES_BUILT_IN 1 /* every tree is the built-in one */
+#define TREES_SKIN     2 /* every tree is from the skin's files */
+
+/* The forms a tree is planted in, in the order SkinTree keeps them. */
+#define FORM_WHOLE 0 /* SCENE3D_MODEL_TREE */
+#define FORM_CROWN 1 /* SCENE3D_GLTF_TREE_FAR */
+#define FORM_EDGE  2 /* SCENE3D_GLTF_TREE_FAR_TRUNK */
+#define FORM_TOP   3 /* SCENE3D_GLTF_TREE_TOP */
+#define FORMS      4
+
+/* The ways a file can be changed as it is read, each remarked on once. */
+#define REMARK_SWAPPED     0x1u /* its parts were taken as the other leaves */
+#define REMARK_SEE_THROUGH 0x2u /* see-through vertices made solid */
+#define REMARK_IMAGE       0x4u /* see-through pixels of its image made
+                                   solid */
 
 typedef struct SkinFile {
   char     name[SKIN_NAME_SIZE]; /* "3d/tank.glb" */
@@ -56,7 +77,21 @@ typedef struct SkinFile {
                                     one; 0 for none */
   uint8_t *image;                /* the decoded image while it is kept */
   int      imageW, imageH;
+  bool     tree;                 /* one of the trees' files, which go
+                                    together, and whose image is made
+                                    solid */
+  unsigned remarked;             /* REMARK_* the provider has been told */
 } SkinFile;
+
+/* One variant of the skin's trees, from two of its files, in every form a
+ * forest plants it in. */
+typedef struct SkinTree {
+  SkinFile   *whole, *crown;    /* tree_<n>.glb and tree_<n>_far.glb */
+  bool        crownTextured;    /* the crown's forms have the whole tree's
+                                   image; without it they have no texture
+                                   coordinates */
+  Scene3dMesh form[FORMS];
+} SkinTree;
 
 /* A model as one file gives it in one colour, kept so that the same model in
  * the same colour is not read from the file again. */
@@ -96,6 +131,11 @@ struct Scene3dSkin {
   SkinMesh            mesh[SCENE3D_SKIN_MESHES_MAX];
   size_t              meshHeld;
   unsigned            meshReads;
+  /* The trees: TREES_*, and the variants the skin supplies, in the order of
+   * their numbers, which variants past them count round. */
+  int                 treeState;
+  int                 treeCount;
+  SkinTree            tree[SCENE3D_TREE_VARIANTS];
 };
 
 /* ---- the models read ---- */
@@ -253,15 +293,46 @@ static void noteUnused(Scene3dSkin *s, SkinFile *f, const char *why) {
   }
 }
 
+/* Tells the provider once of a way a file that is used was changed. */
+static void remark(Scene3dSkin *s, SkinFile *f, unsigned what,
+                   const char *how) {
+  if ((f->remarked & what) == 0) {
+    f->remarked |= what;
+    if (s->provider.remark != NULL) {
+      s->provider.remark(s->provider.ctx, f->name, how);
+    }
+  }
+}
+
 static void refuse(Scene3dSkin *s, SkinFile *f, const char *why) {
+  char said[SKIN_SAID_SIZE];
   f->state = FILE_BAD;
   fileRelease(s, f);
   imageRelease(s, f);
   meshForget(s, f);
   if (!f->noted) {
     f->noted = true;
-    tell(s, f->name, why != NULL ? why : "the file could not be read");
+    if (why == NULL) why = "the file could not be read";
+    /* One tree file refused leaves every tree built-in. */
+    if (f->tree) {
+      snprintf(said, sizeof(said), "%s; every tree is drawn built-in", why);
+      why = said;
+    }
+    tell(s, f->name, why);
   }
+}
+
+/* Makes every pixel of an image solid; true where any was not. */
+static bool imageSolid(uint8_t *rgba, int width, int height) {
+  size_t i, count = (size_t)width * (size_t)height;
+  bool changed = false;
+  for (i = 0; i < count; i++) {
+    if (rgba[i * 4u + 3u] != 255) {
+      rgba[i * 4u + 3u] = 255;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 static SkinFile *findFile(Scene3dSkin *s, int what, int param) {
@@ -320,6 +391,12 @@ static bool fileReady(Scene3dSkin *s, SkinFile *f) {
     f->imageH = image.height;
     f->imageId = ++s->imageSerial;
     s->held += imageBytes(f);
+    /* A forest is never see-through. */
+    if (f->tree && imageSolid(f->image, f->imageW, f->imageH)) {
+      remark(s, f, REMARK_IMAGE,
+             "the see-through pixels of its image are drawn solid, so that "
+             "a forest never shows what is in it");
+    }
   }
   f->state = FILE_GOOD;
   settle(s, f);
@@ -382,6 +459,7 @@ static bool imageReady(Scene3dSkin *s, SkinFile *f) {
     }
     f->image = image.rgba;
     s->held += imageBytes(f);
+    if (f->tree) imageSolid(f->image, f->imageW, f->imageH);
   }
   f->used = ++s->clock;
   settle(s, f);
@@ -445,10 +523,12 @@ static bool findWave(Scene3dSkin *s) {
   return ok;
 }
 
+/* The built-in model, a tree's forms among them. */
 static Scene3dSkinFrom builtIn(Scene3dMesh *out, Scene3dModelKind kind,
                                int param, const uint8_t colour[4]) {
-  return scene3dModelBuild(out, kind, param, colour) ? SCENE3D_SKIN_BUILT_IN
-                                                     : SCENE3D_SKIN_FAILED;
+  return scene3dGltfModelBuild(out, (int)kind, param, colour)
+             ? SCENE3D_SKIN_BUILT_IN
+             : SCENE3D_SKIN_FAILED;
 }
 
 /* A model that is one file as it is. *from is the file. */
@@ -560,6 +640,441 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
   return true;
 }
 
+/* ---- the trees ---- */
+
+/* The form of a tree that model `what` is, or -1 for none. */
+static int treeForm(int what) {
+  switch (what) {
+    case SCENE3D_MODEL_TREE:
+      return FORM_WHOLE;
+    case SCENE3D_GLTF_TREE_FAR:
+      return FORM_CROWN;
+    case SCENE3D_GLTF_TREE_FAR_TRUNK:
+      return FORM_EDGE;
+    case SCENE3D_GLTF_TREE_TOP:
+      return FORM_TOP;
+    default:
+      return -1;
+  }
+}
+
+/* How far the wind moves a tree's vertex at height y, as the built-in trees
+ * have it. */
+static float leafSway(float y) {
+  float up = (y - 0.08f) / 0.72f;
+  if (up < 0.0f) up = 0.0f;
+  if (up > 1.0f) up = 1.0f;
+  return up * sqrtf(up);
+}
+
+/* Makes every vertex of m material, SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR,
+ * named in its tag: a vertex that already sways as leaves keeps its sway,
+ * less anything added to mark a spare tree or the middle of a forest, and
+ * any other sways by its height; the place of a trunk is taken off its tag,
+ * its normal is made a direction, and it is made solid. *swapped is set
+ * where a vertex swayed as the other leaves, *seeThrough where one was not
+ * solid. */
+static void treeVertices(Scene3dMesh *m, float material, bool *swapped,
+                         bool *seeThrough) {
+  uint32_t i;
+  for (i = 0; i < m->vertCount; i++) {
+    Scene3dVertex *v = &m->verts[i];
+    float sway = leafSway(v->pos[1]);
+    float length = sqrtf(v->normal[0] * v->normal[0] +
+                         v->normal[1] * v->normal[1] +
+                         v->normal[2] * v->normal[2]);
+    bool named = SCENE3D_VERTEX_NAMED(v);
+    if (named) {
+      float was = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
+      if (was == SCENE3D_MATERIAL_LEAVES ||
+          was == SCENE3D_MATERIAL_LEAVES_FAR) {
+        sway = v->tag[1];
+        if (sway > SCENE3D_CARRY_NO_SHADOW - 0.5f) {
+          sway -= SCENE3D_CARRY_NO_SHADOW;
+        }
+        if (sway > SCENE3D_CARRY_SPARE - 0.5f) sway -= SCENE3D_CARRY_SPARE;
+        if (!(sway >= 0.0f)) sway = 0.0f;
+        if (sway > 1.0f) sway = 1.0f;
+        if (was != material) *swapped = true;
+      }
+    }
+    /* Named in the tag, the normal's length says nothing: one that named
+       the material is made a direction, and one of no length (an unlit
+       part) is lit as if it faced up. A normal already in a tag is kept as
+       it is. */
+    if (length > 0.0f && !named) {
+      v->normal[0] /= length;
+      v->normal[1] /= length;
+      v->normal[2] /= length;
+    } else if (!(length > 0.0f)) {
+      v->normal[0] = v->normal[2] = 0.0f;
+      v->normal[1] = 1.0f;
+    }
+    v->tag[0] = material;
+    v->tag[1] = sway;
+    if (v->rgba[3] != 255) {
+      v->rgba[3] = 255;
+      *seeThrough = true;
+    }
+  }
+}
+
+float scene3dSkinTreeCover(const Scene3dMesh *m) {
+  float lo[2], hi[2], area;
+  int across, down, x, z;
+  uint8_t *cell;
+  uint32_t t, i, count = 0;
+
+  if (m == NULL || m->vertCount == 0 || m->indexCount < 3) return 0.0f;
+  lo[0] = hi[0] = m->verts[0].pos[0];
+  lo[1] = hi[1] = m->verts[0].pos[2];
+  for (i = 1; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    if (p[0] < lo[0]) lo[0] = p[0];
+    if (p[0] > hi[0]) hi[0] = p[0];
+    if (p[2] < lo[1]) lo[1] = p[2];
+    if (p[2] > hi[1]) hi[1] = p[2];
+  }
+  for (i = 0; i < 2; i++) {
+    if (!(lo[i] > -2.0f)) lo[i] = -2.0f;
+    if (!(hi[i] < 2.0f)) hi[i] = 2.0f;
+    if (hi[i] < lo[i]) return 0.0f;
+  }
+  across = (int)((hi[0] - lo[0]) / SCENE3D_SKIN_COVER_CELL) + 1;
+  down = (int)((hi[1] - lo[1]) / SCENE3D_SKIN_COVER_CELL) + 1;
+  cell = (uint8_t *)calloc((size_t)across * (size_t)down, 1);
+  if (cell == NULL) return 0.0f;
+  for (t = 0; t + 2 < m->indexCount; t += 3) {
+    float ax, az, bx, bz, cx, cz, twice;
+    int x0, x1, z0, z1;
+    if (m->indices[t] >= m->vertCount || m->indices[t + 1] >= m->vertCount ||
+        m->indices[t + 2] >= m->vertCount) {
+      continue;
+    }
+    ax = m->verts[m->indices[t]].pos[0];
+    az = m->verts[m->indices[t]].pos[2];
+    bx = m->verts[m->indices[t + 1]].pos[0];
+    bz = m->verts[m->indices[t + 1]].pos[2];
+    cx = m->verts[m->indices[t + 2]].pos[0];
+    cz = m->verts[m->indices[t + 2]].pos[2];
+    twice = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+    /* A triangle seen edge on from above covers nothing. */
+    if (twice == 0.0f) continue;
+    x0 = (int)floorf((fminf(ax, fminf(bx, cx)) - lo[0]) /
+                     SCENE3D_SKIN_COVER_CELL);
+    x1 = (int)floorf((fmaxf(ax, fmaxf(bx, cx)) - lo[0]) /
+                     SCENE3D_SKIN_COVER_CELL);
+    z0 = (int)floorf((fminf(az, fminf(bz, cz)) - lo[1]) /
+                     SCENE3D_SKIN_COVER_CELL);
+    z1 = (int)floorf((fmaxf(az, fmaxf(bz, cz)) - lo[1]) /
+                     SCENE3D_SKIN_COVER_CELL);
+    if (x0 < 0) x0 = 0;
+    if (z0 < 0) z0 = 0;
+    if (x1 >= across) x1 = across - 1;
+    if (z1 >= down) z1 = down - 1;
+    for (z = z0; z <= z1; z++) {
+      for (x = x0; x <= x1; x++) {
+        /* The middle of the cell, inside the triangle whichever way it is
+           wound. */
+        float px = lo[0] + ((float)x + 0.5f) * SCENE3D_SKIN_COVER_CELL;
+        float pz = lo[1] + ((float)z + 0.5f) * SCENE3D_SKIN_COVER_CELL;
+        float e0 = (bx - ax) * (pz - az) - (bz - az) * (px - ax);
+        float e1 = (cx - bx) * (pz - bz) - (cz - bz) * (px - bx);
+        float e2 = (ax - cx) * (pz - cz) - (az - cz) * (px - cx);
+        if (twice < 0.0f) {
+          e0 = -e0;
+          e1 = -e1;
+          e2 = -e2;
+        }
+        if (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f) {
+          cell[(size_t)z * (size_t)across + (size_t)x] = 1;
+        }
+      }
+    }
+  }
+  for (i = 0; i < (uint32_t)across * (uint32_t)down; i++) count += cell[i];
+  free(cell);
+  area = (float)count * SCENE3D_SKIN_COVER_CELL * SCENE3D_SKIN_COVER_CELL;
+  return area;
+}
+
+/* Appends the triangles of src whose three corners are all at or above y,
+ * each vertex they use once, in the order they are first used. */
+static bool appendAbove(Scene3dMesh *dst, const Scene3dMesh *src, float y) {
+  uint32_t *at, t, k;
+  bool ok = true;
+  at = (uint32_t *)malloc(sizeof(uint32_t) * (src->vertCount + 1u));
+  if (at == NULL) return false;
+  for (k = 0; k < src->vertCount; k++) at[k] = UINT32_MAX;
+  for (t = 0; ok && t + 2 < src->indexCount; t += 3) {
+    const uint32_t *tri = &src->indices[t];
+    if (tri[0] >= src->vertCount || tri[1] >= src->vertCount ||
+        tri[2] >= src->vertCount || src->verts[tri[0]].pos[1] < y ||
+        src->verts[tri[1]].pos[1] < y || src->verts[tri[2]].pos[1] < y) {
+      continue;
+    }
+    ok = scene3dMeshReserve(dst, 3, 3);
+    for (k = 0; ok && k < 3; k++) {
+      if (at[tri[k]] == UINT32_MAX) {
+        at[tri[k]] = dst->vertCount;
+        dst->verts[dst->vertCount++] = src->verts[tri[k]];
+      }
+      dst->indices[dst->indexCount++] = at[tri[k]];
+    }
+  }
+  free(at);
+  return ok;
+}
+
+bool scene3dSkinTreeForms(Scene3dMesh *edge, Scene3dMesh *top,
+                          const Scene3dMesh *crown, unsigned variant) {
+  float foot, peak, widest = 0.0f, ring, trunk;
+  uint32_t i;
+
+  if (edge == NULL || top == NULL || crown == NULL) return false;
+  scene3dMeshClear(edge);
+  scene3dMeshClear(top);
+  if (crown->vertCount == 0 || crown->indexCount < 3) return false;
+  foot = peak = crown->verts[0].pos[1];
+  for (i = 0; i < crown->vertCount; i++) {
+    const float *p = crown->verts[i].pos;
+    float out = p[0] * p[0] + p[2] * p[2];
+    if (p[1] < foot) foot = p[1];
+    if (p[1] > peak) peak = p[1];
+    if (out > widest) widest = out;
+  }
+
+  /* The crown on a trunk that reaches as far into it as the built-in's
+     reaches into the built-in crown. */
+  trunk = SCENE3D_TREE_TRUNK_TOP * (foot / SCENE3D_TREE_CROWN_FOOT);
+  if (trunk > foot + 0.75f * (peak - foot)) {
+    trunk = foot + 0.75f * (peak - foot);
+  }
+  if (foot >= SCENE3D_SKIN_TREE_TRUNK_LEAST &&
+      !scene3dModelTreeTrunk(edge, variant, trunk)) {
+    return false;
+  }
+  if (!scene3dMeshAppend(edge, crown, NULL, NULL)) return false;
+
+  /* The crown from the lowest point of its widest ring up. */
+  ring = peak;
+  for (i = 0; i < crown->vertCount; i++) {
+    const float *p = crown->verts[i].pos;
+    float out = p[0] * p[0] + p[2] * p[2];
+    if (out >= widest * SCENE3D_SKIN_TREE_RING * SCENE3D_SKIN_TREE_RING &&
+        p[1] < ring) {
+      ring = p[1];
+    }
+  }
+  if (!appendAbove(top, crown, ring)) return false;
+  if (top->indexCount == 0 ||
+      scene3dSkinTreeCover(top) <
+          SCENE3D_SKIN_TREE_TOP_COVER * scene3dSkinTreeCover(crown)) {
+    scene3dMeshClear(top);
+    if (!scene3dMeshAppend(top, crown, NULL, NULL)) return false;
+  }
+  return true;
+}
+
+/* Whether the provider has the file, fetching its bytes. */
+static bool treeFilePresent(Scene3dSkin *s, SkinFile *f) {
+  if (f == NULL || f->state == FILE_MISSING) return false;
+  if (f->state == FILE_BAD) return true;
+  return fetch(s, f);
+}
+
+/* Whether a tree's file reads, is the right size, is within the triangles
+ * its form may have and covers enough seen from above; with it, its model
+ * in `into` as the forest plants it (treeVertices). Refused and told
+ * otherwise. */
+static bool treeFileReady(Scene3dSkin *s, SkinFile *f, bool crown,
+                          Scene3dMesh *into) {
+  char said[SKIN_SAID_SIZE];
+  const Scene3dMesh *model;
+  Scene3dMesh built;
+  uint32_t tris, cap;
+  float area, want;
+  bool swapped = false, seeThrough = false, ok;
+
+  if (!fileReady(s, f)) return false;
+  model = fileMesh(s, f, NULL);
+  if (model == NULL) return false;
+  tris = model->indexCount / 3u;
+  cap = crown ? SCENE3D_SKIN_TREE_CROWN_TRIS_MAX : SCENE3D_SKIN_TREE_TRIS_MAX;
+  if (tris > cap) {
+    snprintf(said, sizeof(said),
+             "it has %u triangles, over the %u a tree's %s may have",
+             (unsigned)tris, (unsigned)cap, crown ? "far crown" : "whole model");
+    refuse(s, f, said);
+    return false;
+  }
+  area = scene3dSkinTreeCover(model);
+  scene3dMeshInit(&built);
+  ok = scene3dGltfModelBuild(&built, f->what, f->param, NULL);
+  want = ok ? scene3dSkinTreeCover(&built) : 0.0f;
+  scene3dMeshFree(&built);
+  if (!ok) {
+    refuse(s, f, "there is no such built-in model");
+    return false;
+  }
+  if (area < SCENE3D_SKIN_TREE_COVER_LEAST * want) {
+    snprintf(said, sizeof(said),
+             "seen from above it covers %.0f%% of what the built-in covers, "
+             "under the %.0f%% a tree must so that a forest still hides what "
+             "is in it",
+             want > 0.0f ? (double)(100.0f * area / want) : 0.0,
+             (double)(100.0f * SCENE3D_SKIN_TREE_COVER_LEAST));
+    refuse(s, f, said);
+    return false;
+  }
+  scene3dMeshClear(into);
+  if (!scene3dMeshAppend(into, model, NULL, NULL)) {
+    refuse(s, f, "out of memory");
+    return false;
+  }
+  treeVertices(into,
+               crown ? SCENE3D_MATERIAL_LEAVES_FAR : SCENE3D_MATERIAL_LEAVES,
+               &swapped, &seeThrough);
+  if (swapped) {
+    remark(s, f, REMARK_SWAPPED,
+           crown ? "its parts named leaves are taken as leaves_far: every "
+                   "part of a far crown is"
+                 : "its parts named leaves_far are taken as leaves: every "
+                   "part of a whole tree is");
+  }
+  if (seeThrough) {
+    remark(s, f, REMARK_SEE_THROUGH,
+           "its see-through vertices are drawn solid, so that a forest never "
+           "shows what is in it");
+  }
+  return true;
+}
+
+/* Whether two files carry the very same image. */
+static bool sameImage(Scene3dSkin *s, SkinFile *a, SkinFile *b) {
+  if (a->imageId == 0 || b->imageId == 0 || a->imageW != b->imageW ||
+      a->imageH != b->imageH) {
+    return false;
+  }
+  if (!imageReady(s, a) || !imageReady(s, b) || a->image == NULL) {
+    return false;
+  }
+  return memcmp(a->image, b->image, imageBytes(a)) == 0;
+}
+
+static void treesForget(Scene3dSkin *s) {
+  int i, k;
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    for (k = 0; k < FORMS; k++) scene3dMeshClear(&s->tree[i].form[k]);
+    s->tree[i].whole = s->tree[i].crown = NULL;
+    s->tree[i].crownTextured = false;
+  }
+  s->treeCount = 0;
+}
+
+/* Whether every tree is the skin's: found out the first time it is wanted and
+ * remembered until a drop. */
+static bool treesReady(Scene3dSkin *s) {
+  SkinFile *whole[SCENE3D_TREE_VARIANTS], *crown[SCENE3D_TREE_VARIANTS];
+  bool haveWhole[SCENE3D_TREE_VARIANTS], haveCrown[SCENE3D_TREE_VARIANTS];
+  char said[SKIN_SAID_SIZE];
+  int v, i, k;
+
+  if (s->treeState != TREES_UNASKED) return s->treeState == TREES_SKIN;
+  s->treeState = TREES_BUILT_IN;
+  treesForget(s);
+  if (!s->haveProvider) return false;
+  for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+    whole[v] = findFile(s, SCENE3D_MODEL_TREE, v);
+    crown[v] = findFile(s, SCENE3D_GLTF_TREE_FAR, v);
+    haveWhole[v] = treeFilePresent(s, whole[v]);
+    haveCrown[v] = treeFilePresent(s, crown[v]);
+  }
+  /* Without tree_0 and tree_0_far nothing is the skin's; where it has some
+     other tree file, that file is told why. */
+  if (!haveWhole[0] || !haveCrown[0]) {
+    for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+      SkinFile *f = haveWhole[v] ? whole[v] : haveCrown[v] ? crown[v] : NULL;
+      if (f == NULL) continue;
+      snprintf(said, sizeof(said), "there is no %s, which a skin's trees "
+               "need", haveWhole[0] ? crown[0]->name : whole[0]->name);
+      refuse(s, f, said);
+      break;
+    }
+    return false;
+  }
+  for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+    if (haveWhole[v] != haveCrown[v]) {
+      snprintf(said, sizeof(said), "there is no %s beside it",
+               haveWhole[v] ? crown[v]->name : whole[v]->name);
+      refuse(s, haveWhole[v] ? whole[v] : crown[v], said);
+      return false;
+    }
+  }
+  for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+    SkinTree *t;
+    if (!haveWhole[v]) continue;
+    t = &s->tree[s->treeCount];
+    t->whole = whole[v];
+    t->crown = crown[v];
+    if (!treeFileReady(s, whole[v], false, &t->form[FORM_WHOLE]) ||
+        !treeFileReady(s, crown[v], true, &t->form[FORM_CROWN])) {
+      treesForget(s);
+      return false;
+    }
+    if (!scene3dSkinTreeForms(&t->form[FORM_EDGE], &t->form[FORM_TOP],
+                              &t->form[FORM_CROWN], (unsigned)v)) {
+      refuse(s, crown[v], "out of memory");
+      treesForget(s);
+      return false;
+    }
+    /* The crown's forms are drawn in one draw with the whole tree, so with
+       its image or none. */
+    t->crownTextured = sameImage(s, whole[v], crown[v]);
+    if (!t->crownTextured) {
+      for (k = FORM_CROWN; k < FORMS; k++) stripUv(&t->form[k], 0);
+      if (crown[v]->imageId != 0) {
+        noteUnused(s, crown[v], "a far crown is drawn with its whole tree's "
+                                "image, and in its vertex colours where the "
+                                "whole tree has another image or none");
+      }
+    }
+    s->treeCount++;
+  }
+  s->treeState = TREES_SKIN;
+  for (i = 0; i < s->treeCount; i++) {
+    noteUsed(s, s->tree[i].whole);
+    noteUsed(s, s->tree[i].crown);
+    /* What the forest plants is kept, and neither the models as read nor
+       the bytes are needed again, unless the image has to be decoded
+       again. */
+    meshForget(s, s->tree[i].whole);
+    meshForget(s, s->tree[i].crown);
+    fileRelease(s, s->tree[i].whole);
+    fileRelease(s, s->tree[i].crown);
+  }
+  return true;
+}
+
+/* A tree in one of its forms: the skin's variant `param` counting round the
+ * ones it has. *from is the whole tree's file where the form is drawn with
+ * its image, and NULL where it has none. */
+static bool treeFromFile(Scene3dSkin *s, Scene3dMesh *out, int form, int param,
+                         SkinFile **from) {
+  const SkinTree *t;
+  if (!treesReady(s) || s->treeCount <= 0) return false;
+  t = &s->tree[(unsigned)param % (unsigned)s->treeCount];
+  if (!scene3dMeshAppend(out, &t->form[form], NULL, NULL)) return false;
+  *from = form == FORM_WHOLE || t->crownTextured ? t->whole : NULL;
+  return true;
+}
+
+bool scene3dSkinTrees(Scene3dSkin *s, int *variants) {
+  bool ready = s != NULL && s->haveProvider && treesReady(s);
+  if (variants != NULL) *variants = ready ? s->treeCount : 0;
+  return ready;
+}
+
 /* ---- the calls ---- */
 
 Scene3dSkin *scene3dSkinCreate(void) {
@@ -578,15 +1093,20 @@ Scene3dSkin *scene3dSkinCreate(void) {
   s->cap = SCENE3D_SKIN_BYTES_MAX;
   scene3dMeshInit(&s->read);
   scene3dMeshInit(&s->part);
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    int k;
+    for (k = 0; k < FORMS; k++) scene3dMeshInit(&s->tree[i].form[k]);
+  }
   count = scene3dGltfModels(list, SCENE3D_GLTF_MODELS_MAX);
   if (count > SCENE3D_GLTF_MODELS_MAX) count = SCENE3D_GLTF_MODELS_MAX;
   for (i = 0; i < count && s->fileCount < SKIN_FILES_MAX; i++) {
     const Scene3dGltfModel *m = &list[i];
     SkinFile *f;
-    /* The skin set, but for the trees, which the ground builds into its
-     * forests and which stay built-in. */
-    if (m->all || m->what < 0 || m->what >= (int)SCENE3D_MODEL_COUNT ||
-        m->what == SCENE3D_MODEL_TREE) {
+    /* The skin set: the models, and of the forms of a tree the whole tree
+     * and its far crown. */
+    if (m->all || m->what < 0 ||
+        (m->what >= (int)SCENE3D_MODEL_COUNT &&
+         m->what != SCENE3D_GLTF_TREE_FAR)) {
       continue;
     }
     f = &s->file[s->fileCount++];
@@ -594,16 +1114,22 @@ Scene3dSkin *scene3dSkinCreate(void) {
              m->name);
     f->what = m->what;
     f->param = m->param;
+    f->tree = treeForm(m->what) >= 0;
   }
   free(list);
   return s;
 }
 
 void scene3dSkinDestroy(Scene3dSkin *s) {
+  int i;
   if (s == NULL) return;
   scene3dSkinDrop(s);
   scene3dMeshFree(&s->read);
   scene3dMeshFree(&s->part);
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    int k;
+    for (k = 0; k < FORMS; k++) scene3dMeshFree(&s->tree[i].form[k]);
+  }
   free(s);
 }
 
@@ -636,7 +1162,10 @@ void scene3dSkinDrop(Scene3dSkin *s) {
     f->imageId = 0;
     f->imageW = f->imageH = 0;
     f->used = 0;
+    f->remarked = 0;
   }
+  treesForget(s);
+  s->treeState = TREES_UNASKED;
   meshForget(s, NULL);
   s->held = 0;
   s->meshHeld = 0;
@@ -680,7 +1209,7 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
   if (s == NULL || !s->haveProvider) return builtIn(out, kind, param, colour);
   verts = out->vertCount;
   indices = out->indexCount;
-  switch (kind) {
+  switch ((int)kind) {
     case SCENE3D_MODEL_TANK:
       ok = tankFromFile(s, out, param, colour, &from);
       break;
@@ -705,6 +1234,12 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     case SCENE3D_MODEL_WRECK:
       /* Models that take no param. */
       ok = fromFile(s, findFile(s, kind, 0), out, colour, &from);
+      break;
+    case SCENE3D_MODEL_TREE:
+    case SCENE3D_GLTF_TREE_FAR:
+    case SCENE3D_GLTF_TREE_FAR_TRUNK:
+    case SCENE3D_GLTF_TREE_TOP:
+      ok = treeFromFile(s, out, treeForm((int)kind), param, &from);
       break;
     default:
       break;
@@ -757,7 +1292,9 @@ bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
   Scene3dSkinImage got;
   bool ok;
   if (image != NULL) *image = 0;
-  if (kind < 0 || kind >= (int)SCENE3D_MODEL_COUNT) return false;
+  if (kind < 0 || (kind >= (int)SCENE3D_MODEL_COUNT && treeForm(kind) < 0)) {
+    return false;
+  }
   ok = scene3dSkinBuildImage((Scene3dSkin *)ctx, out, (Scene3dModelKind)kind,
                              param, colour, image != NULL ? &got : NULL) !=
        SCENE3D_SKIN_FAILED;
