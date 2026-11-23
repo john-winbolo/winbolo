@@ -2983,6 +2983,7 @@ static const UnitTestEntry s_tests[] = {
     { "workshop_use_local",                      run_workshop_use_local                      },
     { "scene3d_mesh_primitives",               run_scene3d_mesh_primitives                 },
     { "scene3d_models",                        run_scene3d_models                          },
+    { "scene3d_gltf_write",                    run_scene3d_gltf_write                      },
     { "scene3d_ground_tiles",                  run_scene3d_ground_tiles                    },
     { "scene3d_ground_counts",                 run_scene3d_ground_counts                   },
     { "scene3d_ground_winding",                run_scene3d_ground_winding                  },

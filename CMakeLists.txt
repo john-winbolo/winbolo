@@ -3426,6 +3426,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_compass.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
+    src/gui/sdl3/scene3d/scene3d_gltf.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5547,6 +5548,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
     tests/unit/test_scene3d_overlay.c
+    tests/unit/test_scene3d_gltf.c
 )
 
 if(WB_NETDEBUG)
@@ -8367,6 +8369,7 @@ set(_unit_test_names
     # The 3D view's files with no GPU in them.
     scene3d_mesh_primitives
     scene3d_models
+    scene3d_gltf_write
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding
@@ -8421,6 +8424,16 @@ add_executable(Scene3dDump EXCLUDE_FROM_ALL
 target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
+endif()
+# Writes the 3D view's built-in models as glTF binary files laid out as a
+# sample skin folder, with no GPU and no window:
+#   Scene3dExport [--all] <output directory>
+# Built on request only: cmake --build <dir> --target Scene3dExport.
+add_executable(Scene3dExport EXCLUDE_FROM_ALL
+    src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES})
+target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3)
+if(UNIX)
+    target_link_libraries(Scene3dExport PRIVATE m)
 endif()
 # Scene3dShot also draws a piece of map through the builders above, with
 # tiles picked by the game's own neighbour rules.
