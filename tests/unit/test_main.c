@@ -3002,6 +3002,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_building",             run_scene3d_entities_building               },
     { "scene3d_entities_aerial",               run_scene3d_entities_aerial                 },
     { "scene3d_entities_birds",                run_scene3d_entities_birds                  },
+    { "scene3d_entities_smoke",                run_scene3d_entities_smoke                  },
     { "scene3d_inset_size",                    run_scene3d_inset_size                      },
     { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
     { "scene3d_reveal_settles",                run_scene3d_reveal_settles                  },

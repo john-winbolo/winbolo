@@ -140,6 +140,12 @@
  *             water, and two wisps of smoke once it is half
  *             burnt. Nothing is worked out. Missed: none
  *             that is listed.
+ *    Damage smoke
+ *             Nothing in the lists: the host says how damaged
+ *             each tank is (scene3dEntitiesSetDamage), and a
+ *             listed tank it says is hurt smokes. Missed:
+ *             nothing; nothing is guessed for a tank the host
+ *             says nothing of.
  *    Shake    An explosion first listed in its first three
  *             stages, within seven squares of the player's
  *             own listed tank. Missed: one first listed
@@ -206,8 +212,9 @@
  *  the snapshot names: the flash at a gun that has just
  *  fired, dust behind a moving tank and a wake behind one on
  *  a boat, a splash where an explosion is over water, smoke
- *  that hangs after an explosion and smoke from a pillbox
- *  with little armour left. The first, the splash and the
+ *  that hangs after an explosion, smoke from a pillbox
+ *  with little armour left and from a tank the host says is
+ *  damaged. The first, the splash and the
  *  pillbox smoke are worked out from the one snapshot; dust
  *  and hanging smoke come from a short memory this module
  *  keeps between builds, so there is one such memory for the
@@ -365,6 +372,35 @@ void scene3dEntitiesNoteGapIn(Scene3dEntityState *state);
  * may take any time by the clock and none of them is a pause. */
 void scene3dEntitiesSetWallClock(bool on);
 void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on);
+
+/* How damaged each player's tank is, by player number: damage[i] for player
+ * i, from 0 for a tank with all its armour to 1 for one with none left, or
+ * SCENE3D_DAMAGE_UNKNOWN. Players past count, and every player for NULL,
+ * are unknown, which is how a state starts and what a reset goes back to. It
+ * is kept until it is said again.
+ *
+ * A listed tank whose damage is known to be SCENE3D_SMOKE_FROM or more
+ * trails smoke from the back of its hull (on a boat, from the boat's deck):
+ * a thin pale wisp at first, puffs coming quicker, bigger, longer lived and
+ * darker as the damage grows, rising and left behind as it drives on. None
+ * at low quality, none with the effects off, and none for a tank not in the
+ * lists, which is what a dead tank is: its wreck takes over. A pause, a
+ * reset and the effects going off take its smoke out of the air at once.
+ *
+ * A host says only what its viewer may know of each tank. A tank nothing is
+ * said of never smokes. */
+#define SCENE3D_DAMAGE_UNKNOWN (-1.0f)
+#define SCENE3D_SMOKE_FROM     0.25f
+void scene3dEntitiesSetDamage(const float *damage, int count);
+void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
+                                int count);
+
+/* The damage list for a game, where a player may know of no tank's armour
+ * but their own: every entry SCENE3D_DAMAGE_UNKNOWN but player's, which is
+ * how much of fullArmour its armour is short of. A player out of range (-1
+ * for none) or a fullArmour of 0 or less leaves every entry unknown. */
+void scene3dDamageOwnTank(float damage[MAX_TANKS], int player, int armour,
+                          int fullArmour);
 
 /* Says, for the next build only, whether the player's own tank is alive
  * (overviewSnapshotTankAlive). The lists do not tell: they hold what stands

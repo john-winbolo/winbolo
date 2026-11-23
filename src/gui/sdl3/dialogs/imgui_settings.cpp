@@ -1204,6 +1204,17 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "Viewer follows this too.");
             ImGui::EndDisabled();
             ImGui::Unindent();
+            bool tankSmoke = (bool)gameFrontView3dTankSmoke;
+            if (ImGui::Checkbox("Smoke from my tank when damaged",
+                                &tankSmoke)) {
+                gameFrontView3dTankSmoke = tankSmoke;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("Smoke trails from your tank once it has lost "
+                             "a quarter of its armour, thicker and darker "
+                             "the less it has left. Only your own tank: "
+                             "other tanks never smoke in a game. Not at low "
+                             "quality.");
             /* The same size the grip on the corner map's top right corner
                sets, shown as whichever of the three it is nearest. */
             const char *sizes[] = { "Small", "Medium", "Large" };

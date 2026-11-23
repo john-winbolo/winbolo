@@ -1269,6 +1269,8 @@ static void loadPreferences(void) {
                                       line, sizeof(line));
         lv_view3dSetClouds(clouds, tolower((unsigned char)line[0]) == 'y');
     }
+    lv_platform_config_get_string("LOGVIEWER", "3D View Tank Smoke", "Yes", line, sizeof(line));
+    lv_view3dSetTankSmoke(tolower((unsigned char)line[0]) == 'y');
 #endif
 
     /* Tank Centred */
@@ -1393,6 +1395,8 @@ static void savePreferences(void) {
     lv_platform_config_set_string("LOGVIEWER", "3D View Zoom", val);
     snprintf(val, sizeof(val), "%d", lv_view3dQuality());
     lv_platform_config_set_string("LOGVIEWER", "3D View Quality", val);
+    lv_platform_config_set_string("LOGVIEWER", "3D View Tank Smoke",
+                                  lv_view3dTankSmoke() ? "Yes" : "No");
 #endif
 
     /* Sound Effects */
@@ -2110,7 +2114,14 @@ static void lvHostDebugShots(void) {
     }
     if (steps[step].photo && framesIn == 8) lvHostSavePicture(1);
     if (steps[step].photo && framesIn == 10) lvHostSavePicture(2);
-    if (++framesIn < 14) return;
+    {
+        /* WINBOLO_DEBUG_LV_FRAMES=N draws N frames before each picture in
+         * place of 14, for what builds up over time in the 3D view, such as
+         * the smoke from a damaged tank. */
+        const char *frames = SDL_getenv("WINBOLO_DEBUG_LV_FRAMES");
+        int wait = (frames != NULL && SDL_atoi(frames) > 14) ? SDL_atoi(frames) : 14;
+        if (++framesIn < wait) return;
+    }
     {
         char path[FILENAME_MAX];
         SDL_Surface *shot = SDL_RenderReadPixels(g_lv->renderer, NULL);

@@ -95,6 +95,7 @@ static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
 static bool  s_baseBeams = true;
 static bool  s_clouds = true;
 static bool  s_cloudsOverhead = true;
+static bool  s_tankSmoke = true;
 /* Where the camera looks: the followed tank while there is one, and the
  * place the viewer left it otherwise. Map squares and radians. */
 static float s_focusX = 128.0f, s_focusY = 128.0f, s_focusHeading = 0.0f;
@@ -233,6 +234,14 @@ void lv_view3dSetBaseBeams(bool on) {
 void lv_view3dSetClouds(bool on, bool overhead) {
   s_clouds = on;
   s_cloudsOverhead = overhead;
+}
+
+bool lv_view3dTankSmoke(void) {
+  return s_tankSmoke;
+}
+
+void lv_view3dSetTankSmoke(bool on) {
+  s_tankSmoke = on;
 }
 
 float lv_view3dSlide(void) {
@@ -392,6 +401,7 @@ static void paletteRgba(uint8_t entry, uint8_t rgba[4]) {
  * plain data. */
 static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
   uint8_t colours[MAX_TANKS][4];
+  float damage[MAX_TANKS];
   bool haveColours = s_feed->teamColours;
   uint8_t itemSquares[LV_SCENE_MAX_ITEMS][2];
   uint8_t itemColours[LV_SCENE_MAX_ITEMS][4];
@@ -399,6 +409,9 @@ static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
 
   memset(&s_tanks, 0, sizeof s_tanks);
   memset(colours, 160, sizeof colours);
+  for (int i = 0; i < MAX_TANKS; i++) {
+    damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+  }
   for (int i = 0; i < s_feed->tankCount && i < MAX_TANKS; i++) {
     const LvSceneTank *t = &s_feed->tanks[i];
     screenPosTank *p = &s_tanks.pos[s_tanks.numTanksScreen++];
@@ -414,9 +427,13 @@ static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
     SDL_strlcpy(p->playerName, t->name, sizeof p->playerName);
     if (t->slot < MAX_TANKS) {
       paletteRgba(t->colour, colours[t->slot]);
+      /* Every tank's armour as the recording states it: a recording is
+         watched after the fact, so all of them may smoke. */
+      if (s_tankSmoke && t->damage >= 0.0f) damage[t->slot] = t->damage;
     }
   }
   scene3dViewSetPlayerColours(s_view, haveColours ? colours : NULL, MAX_TANKS);
+  scene3dViewSetPlayerDamage(s_view, damage, MAX_TANKS);
 
   /* The pillboxes and bases in their teams' colours, as the 2D map draws
      them, and a base nobody holds in the view's own colour for one, which

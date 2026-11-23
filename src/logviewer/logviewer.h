@@ -76,6 +76,7 @@ typedef struct {
   BYTE mines;
   BYTE armour;
   BYTE trees;
+  bool stated; /* the recording gave these for the slot */
 } TankInventory;
 
 /* Per-tank modifier percentages as the recording states them, from the

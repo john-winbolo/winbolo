@@ -739,6 +739,17 @@ int lv_imgui_main_menu_bar(void) {
                     }
                     ImGui::EndMenu();
                 }
+                if (ImGui::MenuItem("3D Smoke from Damaged Tanks", nullptr,
+                                    lv_view3dTankSmoke(), lv_view3dIsOn())) {
+                    lv_view3dSetTankSmoke(!lv_view3dTankSmoke());
+                    clicked = 1;
+                }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("Each damaged tank trails smoke, thicker "
+                                      "and darker the less armour the "
+                                      "recording says it has left. Not at "
+                                      "low quality.");
+                }
                 if (ImGui::MenuItem("Photo Mode", "F8", lvHostPhotoMode(),
                                     s_lv->isLoaded && !s_lv->gameView)) {
                     lvHostSetPhotoMode(!lvHostPhotoMode());

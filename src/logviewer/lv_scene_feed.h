@@ -59,6 +59,9 @@ typedef struct LvSceneTank {
   uint8_t slot;       /* player number */
   uint8_t colour;     /* the team's palette entry (lv_screenTeamColour) */
   char    name[LV_SCENE_NAME_LEN];
+  float   damage;     /* how much of its armour it has lost as the recording
+                         states it, 0 whole .. 1 none left, or below 0 when
+                         the recording does not say */
 } LvSceneTank;
 
 /* A pillbox or base on the map in the colour the 2D map draws it in with

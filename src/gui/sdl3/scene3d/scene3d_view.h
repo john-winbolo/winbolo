@@ -177,6 +177,18 @@ void scene3dViewSetBirds(Scene3dView *v, bool on);
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
                                  int count);
 
+/* How damaged each player's tank is, by player number: damage[i] for player
+ * i, 0 for a tank with all its armour up to 1 for one with none left, or
+ * SCENE3D_DAMAGE_UNKNOWN (scene3d_entities.h). count is how many entries
+ * damage holds; players past it are unknown, and NULL makes every one
+ * unknown, which is how the view starts. A tank known to be damaged
+ * SCENE3D_SMOKE_FROM or more trails smoke, more and darker the worse it is,
+ * at medium and high quality (scene3dEntitiesSetDamage). Kept until it is
+ * given again. A host gives only what its viewer may know: the game, its
+ * player's own tank and no other. */
+void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,
+                                int count);
+
 /* The colours of the pillboxes and bases, for a host that draws them in
  * their owner's team colour: the one on square (squares[i][0],
  * squares[i][1]) in rgba[i], for count of them. Its model on the ground and

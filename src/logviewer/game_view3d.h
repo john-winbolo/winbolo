@@ -113,6 +113,12 @@ void  lv_view3dSetBaseBeams(bool on);
  * (scene3dViewSetClouds, scene3dViewSetCloudsOverhead). The game's own
  * settings, which the viewer reads and does not change. On unless set. */
 void  lv_view3dSetClouds(bool on, bool overhead);
+/* Whether damaged tanks trail smoke, each by its armour as the recording
+ * states it (scene3dViewSetPlayerDamage). Every tank may: a recording is
+ * watched after the fact, and the Tank panel shows any tank's armour. On
+ * unless set. */
+bool  lv_view3dTankSmoke(void);
+void  lv_view3dSetTankSmoke(bool on);
 
 /* Moves the free camera so the ground that was under pixel (fromX, fromY) of
  * the scene is under (toX, toY): a drag. Changes to the free camera. */
@@ -192,6 +198,8 @@ static inline void  lv_view3dSetBaseBeams(bool on) { (void)on; }
 static inline void  lv_view3dSetClouds(bool on, bool overhead) {
   (void)on; (void)overhead;
 }
+static inline bool  lv_view3dTankSmoke(void) { return false; }
+static inline void  lv_view3dSetTankSmoke(bool on) { (void)on; }
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }

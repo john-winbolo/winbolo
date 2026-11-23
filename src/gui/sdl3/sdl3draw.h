@@ -563,6 +563,18 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay);
 void sdl3DrawSetNetFailed(bool v);
 
 /*********************************************************
+*NAME:          sdl3DrawSetOwnArmour
+*PURPOSE:
+*  The player's own tank's armour and what a full tank
+*  holds, for the smoke from it in the 3D view when it is
+*  damaged. Called by the game's own updates of its tank's
+*  status bars and by nothing else, so what the 3D view
+*  is given is never another tank's. May be called from
+*  the thread the game ticks on.
+*********************************************************/
+void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour);
+
+/*********************************************************
 *NAME:          sdl3DrawNetFailed
 *PURPOSE:
 *  Renders "Network Failed - Resyncing" text inside the

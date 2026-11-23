@@ -3059,3 +3059,228 @@ int run_scene3d_entities_birds(void) {
     free(om);
     return 0;
 }
+
+/* ---- smoke from a damaged tank ---- */
+
+/* Tanks standing still at the middles of squares, each with its frame and
+ * player. */
+static void smokeTanks(screenTanks *tanks, int count, const float (*at)[2],
+                       const uint8_t *frame, const uint8_t *player) {
+    int i;
+    memset(tanks, 0, sizeof(*tanks));
+    tanks->numTanksScreen = (BYTE)count;
+    for (i = 0; i < count; i++) {
+        float cx = at[i][0] - 0.5f, cz = at[i][1] - 0.5f;
+        tanks->pos[i].mx = (BYTE)floorf(cx);
+        tanks->pos[i].my = (BYTE)floorf(cz);
+        tanks->pos[i].wx = (BYTE)((cx - floorf(cx)) * 256.0f);
+        tanks->pos[i].wy = (BYTE)((cz - floorf(cz)) * 256.0f);
+        tanks->pos[i].frame = frame[i];
+        tanks->pos[i].playerNum = player[i];
+    }
+}
+
+/* What smoke from damage there is in one build: how many puffs, how many
+ * within a square and a half of (nearX, nearZ) across the ground, the
+ * lowest one's height, and their mean brightness. A standing tank's only
+ * other puffs are its exhaust, which is told by its colour. */
+typedef struct SmokeCount {
+    int   puffs, beside;
+    float lowest, shade;
+} SmokeCount;
+
+static SmokeCount smokeCount(const Scene3dPlacement *out, int count,
+                             float nearX, float nearZ) {
+    static const uint8_t kExhaust[3] = { 62, 60, 60 };
+    SmokeCount c;
+    int i;
+    memset(&c, 0, sizeof(c));
+    c.lowest = 100.0f;
+    for (i = 0; i < count; i++) {
+        const Scene3dPlacement *p = &out[i];
+        float dx = p->pos[0] - nearX, dz = p->pos[2] - nearZ;
+        if (p->kind != SCENE3D_MODEL_PUFF || memcmp(p->rgba, kExhaust, 3) == 0) {
+            continue;
+        }
+        c.puffs++;
+        if (dx * dx + dz * dz < 1.5f * 1.5f) c.beside++;
+        if (p->pos[1] < c.lowest) c.lowest = p->pos[1];
+        c.shade += (float)(p->rgba[0] + p->rgba[1] + p->rgba[2]) / 3.0f;
+    }
+    if (c.puffs > 0) c.shade /= (float)c.puffs;
+    return c;
+}
+
+/* `seconds` of builds a sixtieth of a second apart, and what smoke there is
+ * at the end, near (nearX, nearZ). */
+static SmokeCount smokeRun(Scene3dEntityState *es, const screenTanks *tanks,
+                           const OverviewMap *om, float seconds, float nearX,
+                           float nearZ, Scene3dPlacement *out, int max) {
+    int count = 0, k;
+    for (k = 0; (float)k < seconds * 60.0f; k++) {
+        scene3dEntitiesAdvanceIn(es, 1.0f / 60.0f);
+        count = scene3dEntitiesBuildIn(es, out, max, tanks, NULL, NULL, om, NULL);
+    }
+    return smokeCount(out, count < max ? count : max, nearX, nearZ);
+}
+
+int run_scene3d_entities_smoke(void) {
+    static const float kAt[2][2] = { { 20.5f, 40.5f }, { 30.5f, 40.5f } };
+    static const uint8_t kFrame[2] = { TANK_EVIL_0, TANK_GOOD_0 };
+    static const uint8_t kPlayer[2] = { 3, 5 };
+    static const float kLevels[4] = { 0.30f, 0.50f, 0.75f, 0.95f };
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dPlacement out[400];
+    float damage[MAX_TANKS];
+    screenTanks tanks;
+    SmokeCount c, last;
+    int i;
+
+    UT_ASSERT(es != NULL && om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    scene3dEntitiesSetWallClockIn(es, false);
+    smokeTanks(&tanks, 1, kAt, kFrame, kPlayer);
+    for (i = 0; i < MAX_TANKS; i++) damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+
+    /* Nothing said, unknown, whole or only scratched: no smoke. */
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs with nothing said", c.puffs);
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs for unknown", c.puffs);
+    damage[3] = 0.0f;
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs for a whole tank", c.puffs);
+    damage[3] = SCENE3D_SMOKE_FROM - 0.02f;
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs below the start", c.puffs);
+    /* A count that leaves the player out says nothing of it. */
+    damage[3] = 0.9f;
+    scene3dEntitiesSetDamageIn(es, damage, 3);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs for a player past the count",
+                  c.puffs);
+
+    /* Hurt: smoke, more of it and darker the worse, from over the hull. */
+    memset(&last, 0, sizeof(last));
+    last.shade = 1000.0f;
+    for (i = 0; i < 4; i++) {
+        damage[3] = kLevels[i];
+        scene3dEntitiesResetIn(es);
+        scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+        c = smokeRun(es, &tanks, om, 3.0f, kAt[0][0], kAt[0][1], out, 400);
+        UT_ASSERT_MSG(c.puffs > last.puffs, "damage %.2f: %d puffs, %d before",
+                      kLevels[i], c.puffs, last.puffs);
+        UT_ASSERT_MSG(c.shade <= last.shade + 0.5f, "damage %.2f: shade %.0f, %.0f before",
+                      kLevels[i], c.shade, last.shade);
+        UT_ASSERT(c.beside == c.puffs);
+        UT_ASSERT_MSG(c.lowest > 0.25f, "lowest puff at %.2f", c.lowest);
+        last = c;
+    }
+    UT_ASSERT(last.shade < 100.0f);
+
+    /* None at low quality, even what was in the air already. */
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_LOW);
+    c = smokeRun(es, &tanks, om, 1.0f / 60.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs at low quality", c.puffs);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs at low quality", c.puffs);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_DEFAULT);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.puffs > 5);
+
+    /* A pause takes what is in the air away: the build after it has at most
+     * the one puff it starts again with. So do the effects going off. */
+    scene3dEntitiesNoteGapIn(es);
+    c = smokeRun(es, &tanks, om, 1.0f / 60.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs <= 1, "%d puffs after a pause", c.puffs);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.puffs > 5);
+    scene3dEntitiesSetEffectsIn(es, false);
+    c = smokeRun(es, &tanks, om, 1.0f / 60.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs with the effects off", c.puffs);
+    scene3dEntitiesSetEffectsIn(es, true);
+    c = smokeRun(es, &tanks, om, 1.0f / 60.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs <= 1, "%d puffs with the effects back", c.puffs);
+
+    /* A reset forgets what was said, and so does saying NULL. */
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.puffs > 5);
+    scene3dEntitiesResetIn(es);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs after a reset", c.puffs);
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.puffs > 5);
+    scene3dEntitiesSetDamageIn(es, NULL, 0);
+    c = smokeRun(es, &tanks, om, 2.5f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs after NULL", c.puffs);
+
+    /* A tank that leaves the lists, as a dead one does, makes no more, and
+     * what it left blows away. */
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.puffs > 5);
+    c = smokeRun(es, NULL, om, 2.5f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs for a tank gone", c.puffs);
+
+    /* The list a game gives (scene3dDamageOwnTank): the player's own entry
+     * alone, from its own armour; nothing for anyone else, and nothing at
+     * all for no player or no full armour. */
+    scene3dDamageOwnTank(damage, 3, 4, 40);
+    for (i = 0; i < MAX_TANKS; i++) {
+        UT_ASSERT(i == 3 ? fabsf(damage[i] - 0.9f) < 1e-6f
+                         : damage[i] == SCENE3D_DAMAGE_UNKNOWN);
+    }
+    scene3dDamageOwnTank(damage, 3, 60, 40);
+    UT_ASSERT(damage[3] == 0.0f);
+    scene3dDamageOwnTank(damage, 3, 35, 40);
+    UT_ASSERT(damage[3] < SCENE3D_SMOKE_FROM); /* one shell: no smoke */
+    scene3dDamageOwnTank(damage, 3, 30, 40);
+    UT_ASSERT(damage[3] >= SCENE3D_SMOKE_FROM); /* two: smoke */
+    scene3dDamageOwnTank(damage, -1, 4, 40);
+    for (i = 0; i < MAX_TANKS; i++) UT_ASSERT(damage[i] == SCENE3D_DAMAGE_UNKNOWN);
+    scene3dDamageOwnTank(damage, MAX_TANKS, 4, 40);
+    for (i = 0; i < MAX_TANKS; i++) UT_ASSERT(damage[i] == SCENE3D_DAMAGE_UNKNOWN);
+    scene3dDamageOwnTank(damage, 3, 4, 0);
+    for (i = 0; i < MAX_TANKS; i++) UT_ASSERT(damage[i] == SCENE3D_DAMAGE_UNKNOWN);
+
+    /* Two tanks, as hurt as each other, with a game's list for player 3:
+     * only player 3's tank smokes, nothing round the other. */
+    smokeTanks(&tanks, 2, kAt, kFrame, kPlayer);
+    scene3dEntitiesResetIn(es);
+    scene3dDamageOwnTank(damage, 3, 4, 40);
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.0f, kAt[1][0], kAt[1][1], out, 400);
+    UT_ASSERT_MSG(c.puffs > 5 && c.beside == 0, "%d puffs, %d by the other",
+                  c.puffs, c.beside);
+    c = smokeRun(es, &tanks, om, 1.0f / 60.0f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT(c.beside == c.puffs);
+    /* The setting off: the game gives no player, and the smoke stops. */
+    scene3dDamageOwnTank(damage, -1, 4, 40);
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    c = smokeRun(es, &tanks, om, 2.5f, kAt[0][0], kAt[0][1], out, 400);
+    UT_ASSERT_MSG(c.puffs == 0, "%d puffs with the setting off", c.puffs);
+    scene3dDamageOwnTank(damage, 3, 4, 40);
+
+    /* On a boat: from over the deck. */
+    {
+        static const uint8_t kBoat[1] = { TANK_EVILBOAT_0 };
+        memset(om->tile, RIVER_SOLID, sizeof(om->tile));
+        smokeTanks(&tanks, 1, kAt, kBoat, kPlayer);
+        scene3dEntitiesResetIn(es);
+        scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+        c = smokeRun(es, &tanks, om, 2.0f, kAt[0][0], kAt[0][1], out, 400);
+        UT_ASSERT(c.puffs > 5 && c.beside == c.puffs);
+        UT_ASSERT_MSG(c.lowest > SCENE3D_RIVER_LEVEL + SCENE3D_BOAT_DECK_HEIGHT +
+                                     0.25f,
+                      "lowest puff at %.2f", c.lowest);
+    }
+
+    scene3dEntityStateDestroy(es);
+    free(om);
+    return 0;
+}

@@ -59,6 +59,7 @@
 #if defined(WINBOLO_SCENE3D)
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
+#include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #endif
 #include "gpu_renderer.h"
 #include "../clientmutex.h"
@@ -523,6 +524,11 @@ static int          gCurrentEdgeY = 0;
 
 /* Network-failed flag: set by sdl3DrawSetNetFailed() before each frame */
 static bool         gNetFailed    = false;
+
+/* The player's own tank's armour and the full armour, set by
+   sdl3DrawSetOwnArmour, as one number so the two are read together from
+   another thread: armour * 256 + full, plus 1. 0 until the game has said. */
+static SDL_AtomicInt gOwnArmour;
 
 /* Death static effect state — pixel-based Bolo-style PRNG noise */
 static int          gStaticLast   = 0;
@@ -2164,6 +2170,23 @@ static void scene3dMakeView(void) {
   }
 }
 
+/* How damaged the tanks the 3D view draws are, for the smoke from them: the
+   player's own tank alone, from its own armour, while it lives and the
+   setting is on. The server sends a client no other tank's armour, and none
+   is ever given here whatever the client holds: the smoke must tell the
+   player nothing of anyone else's tank. */
+static void scene3dFeedDamage(void) {
+  float damage[MAX_TANKS];
+  int own = SDL_GetAtomicInt(&gOwnArmour) - 1;
+  int me = -1;
+  if (gameFrontView3dTankSmoke && own >= 0 &&
+      overviewSnapshotTankAlive(gOverviewSnapshot)) {
+    me = overviewSnapshotMyPlayerNum(gOverviewSnapshot);
+  }
+  scene3dDamageOwnTank(damage, me, own >> 8, own & 0xFF);
+  scene3dViewSetPlayerDamage(gScene3dView, damage, MAX_TANKS);
+}
+
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
    NULL when the view cannot be made. */
 static SDL_Texture *scene3dFrame(int w, int h) {
@@ -2202,6 +2225,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
   scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);
+  scene3dFeedDamage();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }
@@ -5169,6 +5193,10 @@ void sdl3DrawStartDelay(RECT *rcWindow, int32_t srtDelay) {
 
 void sdl3DrawSetNetFailed(bool v) {
   gNetFailed = v;
+}
+
+void sdl3DrawSetOwnArmour(BYTE armour, BYTE fullArmour) {
+  SDL_SetAtomicInt(&gOwnArmour, ((int)armour << 8 | (int)fullArmour) + 1);
 }
 
 void sdl3DrawNetFailed(void) {

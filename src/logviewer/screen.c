@@ -873,6 +873,7 @@ static void lv_screenSetTankStock(BYTE slot, BYTE shells, BYTE mines, BYTE armou
   g_lv->tankInv[slot].mines  = mines;
   g_lv->tankInv[slot].armour = armour;
   g_lv->tankInv[slot].trees  = trees;
+  g_lv->tankInv[slot].stated = TRUE;
 }
 
 int lv_screenHasTankStock(void) { return lvTankStockSeen ? 1 : 0; }
@@ -1425,6 +1426,16 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
     name[0] = '\0';
     lv_playersGetPlayerName(t->slot, name, sizeof(name));
     snprintf(t->name, sizeof(t->name), "%s", name);
+    /* Its armour as the recording states it, for the smoke from a damaged
+       tank. A recording is watched after the fact, so every tank's may be
+       shown, as the Tank panel shows it. */
+    t->damage = -1.0f;
+    if (t->slot < MAX_TANKS && g_lv->tankInv[t->slot].stated &&
+        g_lv->rules.tankFullArmour > 0) {
+      float d = 1.0f - (float)g_lv->tankInv[t->slot].armour /
+                           (float)g_lv->rules.tankFullArmour;
+      t->damage = d < 0.0f ? 0.0f : d;
+    }
   }
   out->lgmCount = 0;
   n = lv_screenLgmGetNumEntries(&sl);

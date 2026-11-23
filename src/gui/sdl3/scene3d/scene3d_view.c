@@ -258,6 +258,10 @@ struct Scene3dView {
    * and enemy ones. */
   uint8_t playerRgba[MAX_TANKS][4];
   bool    havePlayerRgba;
+  /* How damaged a host says each player's tank is
+   * (scene3dViewSetPlayerDamage), handed to the entity builder before each
+   * build. */
+  float   playerDamage[MAX_TANKS];
   bool    labelSelf;
   /* Pillboxes' and bases' numbers are left out (scene3dViewSetNumberLabels). */
   bool    hidePillNumbers;
@@ -442,6 +446,10 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->labelCharW = 7.0f;
   v->labelLineH = 13.0f;
   v->quality = SCENE3D_QUALITY_MEDIUM;
+  /* Nothing is known of any tank's damage until a host says. */
+  for (int i = 0; i < MAX_TANKS; i++) {
+    v->playerDamage[i] = SCENE3D_DAMAGE_UNKNOWN;
+  }
   v->seen = malloc(sizeof *v->seen);
   v->reveal = malloc(sizeof *v->reveal);
   v->litTexels = malloc((size_t)SCENE3D_LIT_MAP_SIDE * SCENE3D_LIT_MAP_SIDE * 4);
@@ -1745,6 +1753,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     if (in->haveSelfAlive) {
       scene3dEntitiesNoteSelfAliveIn(v->entities, in->selfAlive);
     }
+    scene3dEntitiesSetDamageIn(v->entities, v->playerDamage, MAX_TANKS);
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);
@@ -2374,6 +2383,17 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
   for (int i = 0; i < MAX_TANKS; i++) {
     static const uint8_t grey[4] = {160, 160, 160, 255};
     memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
+  }
+}
+
+void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,
+                                int count) {
+  if (v == NULL) {
+    return;
+  }
+  for (int i = 0; i < MAX_TANKS; i++) {
+    v->playerDamage[i] = (damage != NULL && i < count) ? damage[i]
+                                                       : SCENE3D_DAMAGE_UNKNOWN;
   }
 }
 

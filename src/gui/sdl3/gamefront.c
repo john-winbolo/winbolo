@@ -449,6 +449,7 @@ bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
 bool  gameFrontView3dClouds = TRUE;
 bool  gameFrontView3dCloudsOverhead = TRUE;
+bool  gameFrontView3dTankSmoke = TRUE;
 float gameFrontView3dInsetSize = 160.0f;
 float gameFrontView3dInsetZoom = 0.5f;
 float gameFrontView3dInsetX = -1.0f;
@@ -5514,6 +5515,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("WINDOW", "3D View Clouds Overhead", "Yes", buff,
                  FILENAME_MAX);
   gameFrontView3dCloudsOverhead = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Smoke From Own Tank", "Yes", buff,
+                 FILENAME_MAX);
+  gameFrontView3dTankSmoke = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Corner Map Size", "160", buff, FILENAME_MAX);
   gameFrontView3dInsetSize = (float)atof(buff);
   if (!(gameFrontView3dInsetSize > 0.0f)) gameFrontView3dInsetSize = 160.0f;
@@ -6146,6 +6150,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dClouds));
   prefsSetString("WINDOW", "3D View Clouds Overhead",
                  TRUEFALSE_TO_STR(gameFrontView3dCloudsOverhead));
+  prefsSetString("WINDOW", "3D View Smoke From Own Tank",
+                 TRUEFALSE_TO_STR(gameFrontView3dTankSmoke));
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetSize);
   prefsSetString("WINDOW", "3D View Corner Map Size", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dInsetZoom);

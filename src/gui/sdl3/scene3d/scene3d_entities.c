@@ -183,7 +183,8 @@ static float tankOnGround(const Scene3dEntityState *es,
 
 /* ---- effects ---- */
 
-#define FX_PUFFS         160
+#define FX_PUFFS         224   /* room for several damaged tanks' smoke
+                                  beside the dust */
 #define FX_BANGS         24
 #define FX_PILLS         32
 #define FX_WRECKS        6
@@ -357,6 +358,35 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_AERIAL_STEP   (1.0f / 120.0f) /* the longest step the spring is
                                             moved by at once */
 #define FX_AERIAL_DT_MAX 0.25f /* a longer frame moves it this far only */
+/* Smoke from a damaged tank. How hurt it is, from SCENE3D_SMOKE_FROM (0) to
+ * no armour at all (1), sets each of these between its two ends: the
+ * seconds between puffs, how long each lasts, how big it is drawn, how fast
+ * it climbs, and how far into its fading a puff is born (a puff's model is
+ * thickest at its first stage, too thick to see a tank through, so this
+ * smoke starts part faded, the more so the less hurt). Then how far back
+ * from the tank's middle and how high over its tracks it starts: the engine
+ * deck behind the turret. */
+#define FX_HURT_EVERY_0  0.20f
+#define FX_HURT_EVERY_1  0.07f
+#define FX_HURT_LIFE_0   1.00f
+#define FX_HURT_LIFE_1   1.80f
+#define FX_HURT_SIZE_0   0.55f
+#define FX_HURT_SIZE_1   0.90f
+#define FX_HURT_RISE_0   0.70f
+#define FX_HURT_RISE_1   0.90f
+#define FX_HURT_THIN_0   0.34f
+#define FX_HURT_THIN_1   0.22f
+#define FX_HURT_BACK     0.32f
+#define FX_HURT_UP       0.34f
+#define FX_HURT_TRAIL    0.30f /* squares a second it is pushed back off the
+                                  hull, so it streams behind a moving tank */
+/* Its shade, by how hurt: pale, grey from FX_HURT_GREY on, nearly black
+ * from FX_HURT_BLACK on. Three shades, so a drawer that keeps a model of
+ * each colour keeps three. With the classic 40 armour and SCENE3D_SMOKE_FROM
+ * at a quarter, it starts pale at 30 armour (two shells), is grey from 20
+ * and nearly black from 10. */
+#define FX_HURT_GREY     0.33f
+#define FX_HURT_BLACK    0.66f
 
 static const uint8_t kDust[4] = { 176, 156, 118, 255 };
 static const uint8_t kMud[4] = { 96, 90, 62, 255 };
@@ -365,6 +395,9 @@ static const uint8_t kWake[4] = { 232, 240, 246, 255 };
 static const uint8_t kHangSmoke[4] = { 148, 142, 136, 255 };
 static const uint8_t kPillSmoke[4] = { 104, 100, 98, 255 };
 static const uint8_t kPillSmokeDead[4] = { 12, 11, 11, 255 };
+static const uint8_t kHurtPale[4] = { 200, 198, 194, 255 };
+static const uint8_t kHurtGrey[4] = { 96, 92, 90, 255 };
+static const uint8_t kHurtBlack[4] = { 46, 44, 43, 255 };
 static const uint8_t kBrick[4] = { 150, 96, 74, 255 };
 static const uint8_t kTimber[4] = { 176, 140, 92, 255 };
 static const uint8_t kChips[4] = { 150, 112, 66, 255 };
@@ -400,6 +433,8 @@ typedef struct FxPuff {
   float   age, life;
   float   scale;
   uint8_t rgba[4];
+  bool    hurt;     /* smoke from a damaged tank */
+  float   thin;     /* 0..1, how far into its fading it was born */
 } FxPuff;
 
 /* What is remembered of each tank from one build to the next. */
@@ -416,6 +451,7 @@ typedef struct FxTank {
   float   links[2];  /* how many links each track has run */
   float   recoil;    /* 1 as the gun fires, running down to 0 */
   float   smoke;     /* seconds until the next puff of exhaust */
+  float   hurtIn;    /* seconds until the next puff of smoke from damage */
   float   wake;      /* 0..1, how hard a boat is pushing */
   float   ringIn;    /* seconds until the next ring round it wading */
   float   rockAt;    /* the clock when its hull last rocked back; 0 for
@@ -517,6 +553,10 @@ struct Scene3dEntityState {
   float    clock;
   uint32_t random;
   FxTank   tank[MAX_TANKS];
+  /* How damaged each player's tank is, as the host said
+     (scene3dEntitiesSetDamageIn), and whether it said. */
+  float    hurt[MAX_TANKS];
+  bool     hurtKnown[MAX_TANKS];
   FxPuff   puff[FX_PUFFS];
   struct {
     float x, z;
@@ -673,6 +713,41 @@ void scene3dEntitiesNoteSelfAlive(bool alive) {
   scene3dEntitiesNoteSelfAliveIn(NULL, alive);
 }
 
+void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
+                                int count) {
+  Scene3dEntityState *es = fxOf(state);
+  int i;
+  for (i = 0; i < MAX_TANKS; i++) {
+    float d = (damage != NULL && i < count) ? damage[i] : SCENE3D_DAMAGE_UNKNOWN;
+    /* Anything that is not a number from 0 up is not known. */
+    es->hurtKnown[i] = d >= 0.0f;
+    es->hurt[i] = es->hurtKnown[i] ? (d < 1.0f ? d : 1.0f) : 0.0f;
+  }
+}
+
+void scene3dEntitiesSetDamage(const float *damage, int count) {
+  scene3dEntitiesSetDamageIn(NULL, damage, count);
+}
+
+/* Takes the smoke of damaged tanks out of the air: after a pause it would
+ * hang where the tanks were, not where they are. */
+static void fxClearHurtSmoke(Scene3dEntityState *es) {
+  int i;
+  for (i = 0; i < FX_PUFFS; i++) {
+    if (es->puff[i].hurt) es->puff[i].used = false;
+  }
+}
+
+void scene3dDamageOwnTank(float damage[MAX_TANKS], int player, int armour,
+                          int fullArmour) {
+  int i;
+  for (i = 0; i < MAX_TANKS; i++) damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+  if (player < 0 || player >= MAX_TANKS || fullArmour <= 0) return;
+  if (armour < 0) armour = 0;
+  if (armour > fullArmour) armour = fullArmour;
+  damage[player] = 1.0f - (float)armour / (float)fullArmour;
+}
+
 /* Seconds by the clock on the wall, for telling a pause between builds. In
  * whole seconds, which is all the standard library has everywhere this is
  * built and is fine enough for a pause. */
@@ -727,8 +802,9 @@ static void fxWrapClock(Scene3dEntityState *es) {
 /* What one build compares with the next is forgotten, so the build after a
  * pause starts from nothing as the first build does: no tank was seen, no
  * shell was in the lists, no window is open, and no explosion is one that has
- * just gone off. What is already drawn, wrecks and marks and smoke, stays. keepSelf leaves the player's own
- * tank as it was seen. */
+ * just gone off. What is already drawn, wrecks and marks and smoke, stays,
+ * but for a damaged tank's smoke. keepSelf leaves the player's own tank as it
+ * was seen. */
 static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   int i;
   for (i = 0; i < MAX_TANKS; i++) {
@@ -746,6 +822,9 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
   /* Birds in the air go with the pause, as if they had flown on while
      nobody was looking. */
   memset(es->flock, 0, sizeof(es->flock));
+  /* And so does a damaged tank's smoke, which trails from where each tank
+     was: what is left of it starts again from where each is now. */
+  fxClearHurtSmoke(es);
   /* An explosion remembered stays remembered, as one that went off unseen:
      still in the lists at the next build it is the same explosion, which
      leaves no second mark and starts nothing. Where a fireball has been is
@@ -1035,7 +1114,62 @@ static FxPuff *fxAddPuff(Scene3dEntityState *es,
   p->life = life * (0.85f + 0.3f * fxRandom(es));
   p->scale = 1.0f;
   memcpy(p->rgba, rgba, 4);
+  p->hurt = false;
+  p->thin = 0.0f;
   return p;
+}
+
+/* How hurt the tank of `player` is for its smoke: 0 at SCENE3D_SMOKE_FROM
+ * of damage up to 1 with no armour left, or -1 for no smoke at all (not hurt
+ * enough, or nothing known). */
+static float fxHurtShare(const Scene3dEntityState *es, uint8_t player) {
+  float d;
+  if (player >= MAX_TANKS || !es->hurtKnown[player]) return -1.0f;
+  d = es->hurt[player];
+  if (d < SCENE3D_SMOKE_FROM) return -1.0f;
+  return fxClamp01((d - SCENE3D_SMOKE_FROM) / (1.0f - SCENE3D_SMOKE_FROM));
+}
+
+static float fxMix(float a, float b, float t) { return a + (b - a) * t; }
+
+/* Smoke from a damaged tank's engine deck: a puff now and then, quicker the
+ * more hurt it is, pushed back off the hull so a moving tank leaves a trail.
+ * fx, fz is the way the tank faces; deck is how high over the placement its
+ * tracks stand (a boat's deck). fresh is a tank with nothing before it to
+ * go by, whose smoke starts at once. */
+static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
+                        const Scene3dPlacement *p, float fx, float fz,
+                        float deck, bool fresh, float dt) {
+  float share = fxHurtShare(es, p->playerNum);
+  float sideways, life;
+  const uint8_t *shade;
+  FxPuff *s;
+
+  if (share < 0.0f || fxLowQuality(es)) {
+    t->hurtIn = 0.0f;
+    return;
+  }
+  if (fresh) t->hurtIn = 0.0f;
+  t->hurtIn -= dt;
+  if (t->hurtIn > 0.0f) return;
+  shade = share >= FX_HURT_BLACK ? kHurtBlack
+        : share >= FX_HURT_GREY  ? kHurtGrey
+                                 : kHurtPale;
+  sideways = (fxRandom(es) - 0.5f) * 0.12f;
+  life = fxMix(FX_HURT_LIFE_0, FX_HURT_LIFE_1, share);
+  s = fxAddPuff(es, p->pos[0] - fx * FX_HURT_BACK - fz * sideways,
+                p->pos[1] + deck + FX_HURT_UP,
+                p->pos[2] - fz * FX_HURT_BACK + fx * sideways,
+                fxMix(FX_HURT_RISE_0, FX_HURT_RISE_1, share),
+                0.10f + 0.10f * share, life, shade);
+  s->scale = fxMix(FX_HURT_SIZE_0, FX_HURT_SIZE_1, share) *
+             (0.85f + 0.3f * fxRandom(es));
+  s->drift[0] -= fx * FX_HURT_TRAIL;
+  s->drift[2] -= fz * FX_HURT_TRAIL;
+  s->hurt = true;
+  s->thin = fxMix(FX_HURT_THIN_0, FX_HURT_THIN_1, share);
+  t->hurtIn = fxMix(FX_HURT_EVERY_0, FX_HURT_EVERY_1, share) *
+              (0.8f + 0.4f * fxRandom(es));
 }
 
 /* A free slot in a list of things that happen in one place, or the oldest. */
@@ -1684,6 +1818,8 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
       t->smoke = going ? 0.16f : 0.50f;
     }
   }
+  fxHurtSmoke(es, t, p, fx, fz, boat ? SCENE3D_BOAT_DECK_HEIGHT : 0.0f, fresh,
+              dt);
 
   /* Track marks, a piece at a time, wherever the ground takes them. */
   if (boat || !fxKindTakesTracks(kind)) {
@@ -2883,6 +3019,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
        go on once they are on again. */
     memset(es->site, 0, sizeof(es->site));
     memset(es->flock, 0, sizeof(es->flock));
+    fxClearHurtSmoke(es);
   }
   if (lgms != NULL) {
     screenLgm q;
@@ -3300,7 +3437,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     Scene3dPlacement *p;
     if (!f->used) continue;
     f->age += dt;
-    if (f->age >= f->life) {
+    /* A damaged tank's smoke is not had at low quality, even what was in
+       the air when the quality went down. */
+    if (f->age >= f->life || (f->hurt && fxLowQuality(es))) {
       f->used = false;
       continue;
     }
@@ -3308,7 +3447,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     f->pos[1] += f->drift[1] * dt;
     f->pos[2] += f->drift[2] * dt;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
-                puffStage(f->age / f->life), f->rgba);
+                puffStage(f->thin + (1.0f - f->thin) * (f->age / f->life)),
+                f->rgba);
     memcpy(p->pos, f->pos, sizeof(p->pos));
     p->heading = f->heading;
     p->scale = f->scale;

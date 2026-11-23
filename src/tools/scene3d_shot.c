@@ -1186,6 +1186,9 @@ typedef struct Options {
                              square ahead of the player's tank: wall, half
                              (a half building made whole), pill, repair,
                              road or trees; NULL for the usual play */
+  float       damage[MAX_TANKS]; /* how damaged each player's tank is in a
+                                    play, 0..1, or SCENE3D_DAMAGE_UNKNOWN */
+  bool        damageGiven;
 } Options;
 
 
@@ -1230,6 +1233,9 @@ static int usage(void) {
           "       --sail a boat sailing east and turning north in the\n"
           "       lake, and a shell bursting in the water beside it\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
+          "       --damage N=D[,N=D...] says player N's tank is damaged\n"
+          "       D (0 whole .. 1 no armour left) in a play: the player's\n"
+          "       own is 0, the enemy 1 and the ally on its boat 2\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -1285,6 +1291,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->enemyAngle = 0;
   o->playEvery = 1;
   o->build = NULL;
+  for (int i = 0; i < MAX_TANKS; i++) o->damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+  o->damageGiven = false;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -1414,6 +1422,21 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         return false;
       }
       o->enemyGiven = true;
+    } else if (strcmp(arg, "--damage") == 0) {
+      const char *at = value;
+      while (*at != '\0') {
+        int player, used = 0;
+        float d;
+        if (sscanf(at, "%d=%f%n", &player, &d, &used) != 2 || player < 0 ||
+            player >= MAX_TANKS) {
+          return false;
+        }
+        o->damage[player] = d;
+        at += used;
+        if (*at == ',') at++;
+        else if (*at != '\0') return false;
+      }
+      o->damageGiven = true;
     } else if (strcmp(arg, "--every") == 0) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
@@ -2078,7 +2101,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     scene->modelCount = 0;
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
-    int count = scene3dEntitiesBuild(placed, 400, &tanks, &lgms, &bullets, om,
+    scene3dEntitiesSetDamage(o->damageGiven ? o->damage : NULL, MAX_TANKS);
+    int count =scene3dEntitiesBuild(placed, 400, &tanks, &lgms, &bullets, om,
                                      gHeights);
     for (int i = 0; ok && i < count && i < 400 &&
                     scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;

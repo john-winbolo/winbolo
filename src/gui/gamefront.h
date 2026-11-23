@@ -1211,6 +1211,9 @@ extern bool  gameFrontView3dShake;
    does nothing with the first off. */
 extern bool  gameFrontView3dClouds;
 extern bool  gameFrontView3dCloudsOverhead;
+/* Smoke from the player's own tank in the 3D view when it is damaged. Only
+   ever the player's own: no other tank smokes in a game. */
+extern bool  gameFrontView3dTankSmoke;
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */

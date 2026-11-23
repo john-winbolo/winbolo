@@ -2077,6 +2077,9 @@ void frontEndUpdateTankStatusBars(ClientSim *cs, BYTE shells, BYTE mines, BYTE a
   clientSimGetTankFullStats(cs, &fullShells, &fullMines, &fullArmour, &fullTrees);
   sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                          fullShells, fullMines, fullArmour, fullTrees);
+  /* The same armour, for the smoke from the player's own tank in the 3D
+     view. */
+  sdl3DrawSetOwnArmour(armour, fullArmour);
   dwSysFrame += (SDL_GetTicks() - tick);
 }
 
