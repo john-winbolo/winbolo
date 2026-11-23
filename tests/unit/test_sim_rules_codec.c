@@ -276,19 +276,20 @@ int run_sim_rules_codec_roundtrip(void) {
     /* The third tail. An lgm_blast_shape that is not classic (classic is
        zero) rides after building_life, which comes along at whatever it
        holds; cut short of it, the body reads the classic shape; and a
-       classic shape sends nothing extra. */
+       classic shape sends nothing extra. It is the first rule of the third
+       list, so with the rules after it classic the body stops at it. */
     {
         ControlEvent shape, shapeOut;
         size_t       shapeLen = 0;
+        const size_t shapeBody = CTRL_SIM_RULES_EXT2_BODY_LEN + 1;
 
         srFillCounted(&shape);
         shape.u.simRules.building_life   = CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC;
         shape.u.simRules.lgm_blast_shape = 2;
         UT_ASSERT(enc(&shape, NULL, buf, sizeof(buf), &shapeLen) == ENCODE_OK);
-        UT_ASSERT_MSG(shapeLen == CTRL_SIM_RULES_EXT3_BODY_LEN,
+        UT_ASSERT_MSG(shapeLen == shapeBody,
                       "an lgm_blast_shape of 2 wrote %u bytes, expected %u",
-                      (unsigned)shapeLen,
-                      (unsigned)CTRL_SIM_RULES_EXT3_BODY_LEN);
+                      (unsigned)shapeLen, (unsigned)shapeBody);
         memset(&shapeOut, 0xAB, sizeof(shapeOut));
         UT_ASSERT(dec(buf, shapeLen, &shapeOut));
         UT_ASSERT_MSG(shapeOut.u.simRules.lgm_blast_shape == 2,
@@ -308,7 +309,7 @@ int run_sim_rules_codec_roundtrip(void) {
         shape.u.simRules.building_life   = 255;
         shape.u.simRules.lgm_blast_shape = 1;
         UT_ASSERT(enc(&shape, NULL, buf, sizeof(buf), &shapeLen) == ENCODE_OK);
-        UT_ASSERT(shapeLen == CTRL_SIM_RULES_EXT3_BODY_LEN);
+        UT_ASSERT(shapeLen == shapeBody);
         memset(&shapeOut, 0xAB, sizeof(shapeOut));
         UT_ASSERT(dec(buf, shapeLen, &shapeOut));
         UT_ASSERT(shapeOut.u.simRules.lgm_blast_shape == 1);
