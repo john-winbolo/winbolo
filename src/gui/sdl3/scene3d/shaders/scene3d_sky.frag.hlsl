@@ -37,6 +37,8 @@ cbuffer SkyUniforms : register(b0, space3) {
   float4   uSunColour;   /* rgb; w: the alpha to write, which in a frame
                             finished afterwards is a distance beyond
                             everything */
+  float4   uCloud;       /* rgb: the clouds' colour, white unless a skin
+                            gives another */
 };
 
 struct FragmentInput {
@@ -80,7 +82,7 @@ float3 skyColour(float3 dir) {
     float cloud = smoothstep(0.52, 0.74, cover);
     /* They thin out to nothing towards the horizon. */
     cloud *= smoothstep(0.012, 0.16, dir.y);
-    float3 white = lerp(uHorizon.rgb, float3(1.0, 1.0, 1.0), 0.80) *
+    float3 white = lerp(uHorizon.rgb, uCloud.rgb, 0.80) *
                    (0.92 + 0.12 * smoothstep(0.60, 0.90, cover));
     sky = lerp(sky, white, cloud * 0.85 * uHorizon.w);
   }

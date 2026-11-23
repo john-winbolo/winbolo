@@ -1,0 +1,200 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Look
+ *Filename:      scene3d_look.c
+ *Purpose:
+ *  See scene3d_look.h.
+ *********************************************************/
+
+#include "scene3d_look.h"
+
+#include <stddef.h>
+#include <string.h>
+
+#include "platform_types.h"   /* BOLO_STATIC_ASSERT */
+#include "skin_scene3d.h"
+
+/* Where each of a skin's ground colours lands in the ground builder's. */
+static const struct {
+  size_t skin;
+  size_t ground;
+} kGroundKeys[] = {
+  { offsetof(SkinScene3d, grass),       offsetof(Scene3dGroundColours, grass) },
+  { offsetof(SkinScene3d, swamp),       offsetof(Scene3dGroundColours, swamp) },
+  { offsetof(SkinScene3d, rubble),      offsetof(Scene3dGroundColours, rubble) },
+  { offsetof(SkinScene3d, crater),      offsetof(Scene3dGroundColours, crater) },
+  { offsetof(SkinScene3d, craterFloor),
+    offsetof(Scene3dGroundColours, craterFloor) },
+  { offsetof(SkinScene3d, craterRim),   offsetof(Scene3dGroundColours, craterRim) },
+  { offsetof(SkinScene3d, road),        offsetof(Scene3dGroundColours, road) },
+  { offsetof(SkinScene3d, roadLines),   offsetof(Scene3dGroundColours, roadLines) },
+  { offsetof(SkinScene3d, paving),      offsetof(Scene3dGroundColours, paving) },
+  { offsetof(SkinScene3d, kerb),        offsetof(Scene3dGroundColours, kerb) },
+  { offsetof(SkinScene3d, basePad),     offsetof(Scene3dGroundColours, basePad) },
+  { offsetof(SkinScene3d, forestFloor),
+    offsetof(Scene3dGroundColours, forestFloor) },
+  { offsetof(SkinScene3d, forestShade),
+    offsetof(Scene3dGroundColours, forestShade) },
+  { offsetof(SkinScene3d, rock),        offsetof(Scene3dGroundColours, rock) },
+  { offsetof(SkinScene3d, rockFoot),    offsetof(Scene3dGroundColours, rockFoot) },
+  { offsetof(SkinScene3d, earth),       offsetof(Scene3dGroundColours, earth) },
+  { offsetof(SkinScene3d, river),       offsetof(Scene3dGroundColours, river) },
+  { offsetof(SkinScene3d, deepSea),     offsetof(Scene3dGroundColours, deepSea) },
+  { offsetof(SkinScene3d, shore),       offsetof(Scene3dGroundColours, shore) },
+  { offsetof(SkinScene3d, riverBed),    offsetof(Scene3dGroundColours, riverBed) },
+  { offsetof(SkinScene3d, seaBed),      offsetof(Scene3dGroundColours, seaBed) },
+  { offsetof(SkinScene3d, wall),        offsetof(Scene3dGroundColours, wall) },
+  { offsetof(SkinScene3d, wallFoot),    offsetof(Scene3dGroundColours, wallFoot) },
+  { offsetof(SkinScene3d, wallTop),     offsetof(Scene3dGroundColours, wallTop) },
+  { offsetof(SkinScene3d, roof),        offsetof(Scene3dGroundColours, roof) },
+  { offsetof(SkinScene3d, halfWall),    offsetof(Scene3dGroundColours, halfWall) },
+  { offsetof(SkinScene3d, halfWallTop),
+    offsetof(Scene3dGroundColours, halfWallTop) },
+  { offsetof(SkinScene3d, bridgeEdge),  offsetof(Scene3dGroundColours, bridgeEdge) },
+  { offsetof(SkinScene3d, bridgeRail),  offsetof(Scene3dGroundColours, bridgeRail) },
+  { offsetof(SkinScene3d, bridgePier),  offsetof(Scene3dGroundColours, bridgePier) },
+  { offsetof(SkinScene3d, unseen),      offsetof(Scene3dGroundColours, unseen) },
+  { offsetof(SkinScene3d, remembered),  offsetof(Scene3dGroundColours, remembered) },
+};
+
+/* Every ground colour has its key: one added to Scene3dGroundColours with no
+   row above would never be settable. */
+BOLO_STATIC_ASSERT(sizeof(kGroundKeys) / sizeof(kGroundKeys[0]) ==
+                       sizeof(Scene3dGroundColours) / 3,
+                   scene3d_look_ground_keys_cover_every_colour);
+
+/* A skin's colour, 0xRRGGBB, as 0..1. False for none. */
+static bool colourOf(int32_t rgb, float out[3]) {
+  if (rgb == SKIN_COLOUR_NONE) return false;
+  out[0] = (float)((rgb >> 16) & 0xff) / 255.0f;
+  out[1] = (float)((rgb >> 8) & 0xff) / 255.0f;
+  out[2] = (float)(rgb & 0xff) / 255.0f;
+  return true;
+}
+
+void scene3dLookBuiltIn(Scene3dLook *look) {
+  if (look == NULL) return;
+  /* Zeroed whole, padding too, so that two looks compare by their bytes. */
+  memset(look, 0, sizeof *look);
+  scene3dGroundColoursBuiltIn(&look->ground);
+}
+
+void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
+  size_t i;
+  if (look == NULL) return;
+  scene3dLookBuiltIn(look);
+  if (skin == NULL) return;
+
+  if (colourOf(skin->skyTop, look->skyTop)) {
+    look->frameFlags |= SCENE3D_FRAME_SKY_TOP;
+  }
+  if (colourOf(skin->skyHorizon, look->skyHorizon)) {
+    look->frameFlags |= SCENE3D_FRAME_SKY_HORIZON;
+  }
+  if (colourOf(skin->clouds, look->cloudColour)) {
+    look->frameFlags |= SCENE3D_FRAME_CLOUD_COLOUR;
+  }
+  if (colourOf(skin->farSea, look->farSea)) {
+    look->frameFlags |= SCENE3D_FRAME_FAR_SEA;
+  }
+  if (colourOf(skin->foam, look->foamColour)) {
+    look->frameFlags |= SCENE3D_FRAME_FOAM_COLOUR;
+  }
+  if (colourOf(skin->remembered, look->rememberedTint)) {
+    look->frameFlags |= SCENE3D_FRAME_REMEMBERED;
+  }
+  look->haveSun = colourOf(skin->sun, look->sun);
+  look->haveSkyLight = colourOf(skin->skyLight, look->skyLight);
+  look->haveHaze = colourOf(skin->haze, look->haze);
+  /* The parser holds a number to its range; held here again for a section
+   * filled in by hand. */
+  if (skin->shadow >= 0.0f) {
+    look->haveShadow = true;
+    look->shadow = skin->shadow > SKIN_SCENE3D_SHADOW_MAX
+                       ? SKIN_SCENE3D_SHADOW_MAX
+                       : skin->shadow;
+  }
+  if (skin->hazeDistance >= 0.0f) {
+    float d = skin->hazeDistance;
+    if (d < SKIN_SCENE3D_HAZE_DISTANCE_MIN) d = SKIN_SCENE3D_HAZE_DISTANCE_MIN;
+    if (d > SKIN_SCENE3D_HAZE_DISTANCE_MAX) d = SKIN_SCENE3D_HAZE_DISTANCE_MAX;
+    look->haveHazeDistance = true;
+    look->hazeDistance = d;
+  }
+
+  for (i = 0; i < sizeof(kGroundKeys) / sizeof(kGroundKeys[0]); i++) {
+    int32_t rgb = *(const int32_t *)(const void *)((const char *)skin +
+                                                   kGroundKeys[i].skin);
+    uint8_t *to = (uint8_t *)&look->ground + kGroundKeys[i].ground;
+    if (rgb == SKIN_COLOUR_NONE) continue;
+    to[0] = (uint8_t)((rgb >> 16) & 0xff);
+    to[1] = (uint8_t)((rgb >> 8) & 0xff);
+    to[2] = (uint8_t)(rgb & 0xff);
+    look->haveGround = true;
+  }
+}
+
+bool scene3dLookIsBuiltIn(const Scene3dLook *look) {
+  Scene3dLook none;
+  if (look == NULL) return true;
+  scene3dLookBuiltIn(&none);
+  return scene3dLookSame(look, &none);
+}
+
+bool scene3dLookSame(const Scene3dLook *a, const Scene3dLook *b) {
+  if (a == NULL || b == NULL) return a == b;
+  return memcmp(a, b, sizeof *a) == 0;
+}
+
+const Scene3dGroundColours *scene3dLookGround(const Scene3dLook *look) {
+  return look != NULL && look->haveGround ? &look->ground : NULL;
+}
+
+void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
+                      float hazeFrom) {
+  int i;
+  if (look == NULL || frame == NULL) return;
+  frame->flags |= look->frameFlags;
+  for (i = 0; i < 3; i++) {
+    frame->skyTop[i] = look->skyTop[i];
+    frame->skyHorizon[i] = look->skyHorizon[i];
+    frame->cloudColour[i] = look->cloudColour[i];
+    frame->farSea[i] = look->farSea[i];
+    frame->foamColour[i] = look->foamColour[i];
+    frame->rememberedTint[i] = look->rememberedTint[i];
+    if (look->haveSun) frame->lightColour[i] = look->sun[i];
+    if (look->haveSkyLight) frame->ambient[i] = look->skyLight[i];
+    if (look->haveHaze) {
+      frame->fogColour[i] = look->haze[i];
+      frame->clearColour[i] = look->haze[i];
+    }
+  }
+  if (look->haveShadow) {
+    if (look->shadow > 0.0f) {
+      frame->shadowStrength = look->shadow;
+    } else {
+      frame->flags |= SCENE3D_FRAME_NO_SHADOWS;
+    }
+  }
+  if (look->haveHazeDistance && frame->fogEnd > frame->fogStart) {
+    frame->fogStart = hazeFrom + (frame->fogStart - hazeFrom) *
+                                     look->hazeDistance;
+    frame->fogEnd = hazeFrom + (frame->fogEnd - hazeFrom) * look->hazeDistance;
+  }
+}

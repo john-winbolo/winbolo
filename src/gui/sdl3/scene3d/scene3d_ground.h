@@ -114,6 +114,54 @@ extern "C" {
  * ground that wears a tile sheet is dimmed and keeps the sheet's colours. */
 #define SCENE3D_REMEMBERED_GREY 0.72f
 
+/* The colours painted ground and what stands on it are built in, as R, G, B.
+ * scene3dGroundColoursBuiltIn gives the built-in set; a view gives its record
+ * another (scene3dGroundSeenSetColours) to draw a skin's world. Some colours
+ * follow others: the tufts on grass go with grass, the reeds in a swamp with
+ * swamp, the stones at a cliff's foot with rock, the ground under a forest's
+ * roof with the forest floor, what stands on a roof with the roof and the
+ * blocks of rubble with the wall, each changed as its leader is changed from
+ * the built-in. */
+typedef struct Scene3dGroundColours {
+  uint8_t grass[3];
+  uint8_t swamp[3];
+  uint8_t rubble[3];
+  uint8_t crater[3];      /* the ground of a crater square */
+  uint8_t craterFloor[3];
+  uint8_t craterRim[3];
+  uint8_t road[3];        /* asphalt, on roads and bridges */
+  uint8_t roadLines[3];
+  uint8_t paving[3];
+  uint8_t kerb[3];
+  uint8_t basePad[3];
+  uint8_t forestFloor[3];
+  uint8_t forestShade[3]; /* the shade under a forest's roof of crowns */
+  uint8_t rock[3];        /* a cliff's face */
+  uint8_t rockFoot[3];
+  uint8_t earth[3];       /* a step between two levels too low for rock */
+  uint8_t river[3];
+  uint8_t deepSea[3];
+  uint8_t shore[3];       /* the sand along a shore */
+  uint8_t riverBed[3];
+  uint8_t seaBed[3];
+  uint8_t wall[3];
+  uint8_t wallFoot[3];
+  uint8_t wallTop[3];
+  uint8_t roof[3];
+  uint8_t halfWall[3];
+  uint8_t halfWallTop[3];
+  uint8_t bridgeEdge[3];
+  uint8_t bridgeRail[3];
+  uint8_t bridgePier[3];
+  uint8_t unseen[3];      /* the dark face over ground never seen */
+  /* What multiplies the colour of remembered ground, in place of
+   * SCENE3D_REMEMBERED_R, _G and _B. It also loses SCENE3D_REMEMBERED_GREY of
+   * its colour, except where every channel of this is 255. */
+  uint8_t remembered[3];
+} Scene3dGroundColours;
+
+void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out);
+
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
   SCENE3D_GROUND_UNSEEN = 0, /* no geometry */
@@ -272,6 +320,11 @@ typedef struct Scene3dGroundSeen {
      scene3dGroundSeenSetModels. */
   Scene3dGroundModelFn modelFn;
   void                *modelCtx;
+  /* The colours its chunks are built in, when haveColours is 1; the
+     built-in ones when it is 0, as a zeroed record has:
+     scene3dGroundSeenSetColours. */
+  uint8_t              haveColours;
+  Scene3dGroundColours colours;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -283,6 +336,15 @@ void scene3dGroundSeenSetModels(Scene3dGroundSeen *seen,
                                 Scene3dGroundModelFn fn, void *ctx);
 void scene3dGroundSetModels(Scene3dGroundModelFn fn, void *ctx);
 
+/* The colours the chunks built with this record are built in: a copy of
+ * colours, or the built-in set for NULL. A reset keeps them. True when they
+ * are not what they were, and every chunk built with the record is then out
+ * of date; the caller builds them again. scene3dGroundSetColours is the same
+ * for chunks built with no record. */
+bool scene3dGroundSeenSetColours(Scene3dGroundSeen *seen,
+                                 const Scene3dGroundColours *colours);
+void scene3dGroundSetColours(const Scene3dGroundColours *colours);
+
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's
  * amounts), so that it can change over time. Chunks built with the record are
@@ -292,8 +354,8 @@ void scene3dGroundSetModels(Scene3dGroundModelFn fn, void *ctx);
 void scene3dGroundSeenSetLitByDrawer(Scene3dGroundSeen *seen, bool on);
 
 /* Forgets everything but the style, whether the drawer colours remembered
- * ground and the colours of pillboxes and bases, the choice of small things
- * as well, so
+ * ground, the colours of pillboxes and bases and the colours of the ground,
+ * the choice of small things as well, so
  * the next sync marks every chunk that has ground. The style stays, so that
  * heights read between a reset and the view's next chunk are still read in
  * that view's own style. */

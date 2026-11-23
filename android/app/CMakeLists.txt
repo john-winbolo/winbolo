@@ -500,6 +500,7 @@ set(ANDROID_SOURCES
     ${PROJ_ROOT}/src/gui/sdl3/tank_label.c
     ${PROJ_ROOT}/src/gui/sdl3/tileloader.c
     ${PROJ_ROOT}/src/gui/sdl3/skin_source.c
+    ${PROJ_ROOT}/src/gui/sdl3/skin_scene3d.c
     ${PROJ_ROOT}/src/gui/sdl3/gfx_settings.c
     ${PROJ_ROOT}/src/gui/sdl3/sdl_bmp.c
     ${PROJ_ROOT}/src/gui/sdl3/input.c

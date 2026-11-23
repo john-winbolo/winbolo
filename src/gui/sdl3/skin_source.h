@@ -30,6 +30,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "skin_scene3d.h"   /* SkinScene3d, SKIN_COLOUR_NONE */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,10 +54,6 @@ typedef enum SkinKind {
 #define SKIN_FILTER_NEAREST    0
 #define SKIN_FILTER_LINEAR     1
 #define SKIN_FILTER_PIXELART   2
-
-/* An absent colour in [MapPalette]. Each entry stands on its own: a skin that
-   names three colours gets those three and the built-in rest. */
-#define SKIN_COLOUR_NONE (-1)
 
 /* Colours a player can be assigned. Matches the log viewer's Team Colours
    dialog, which offers exactly these. */
@@ -104,7 +102,8 @@ typedef struct SkinMapPalette {
 
 /* [Skin] section of skin.ini. Absent keys leave empty strings / zeros,
    except recommendedFilter, whose "absent" is SKIN_FILTER_NONE, and
-   mapPalette, whose every entry is SKIN_COLOUR_NONE. */
+   mapPalette and scene3d, whose every entry is SKIN_COLOUR_NONE or
+   SKIN_NUMBER_NONE. */
 typedef struct SkinInfo {
     char     name[SKIN_NAME_MAX];
     char     author[SKIN_NAME_MAX];
@@ -116,6 +115,8 @@ typedef struct SkinInfo {
     int      recommendedFilter; /* SKIN_FILTER_*, SKIN_FILTER_NONE = not set */
     SkinMapPalette mapPalette;  /* [MapPalette], every entry SKIN_COLOUR_NONE
                                    when the section is absent */
+    SkinScene3d    scene3d;     /* [Scene3d], the 3D view's world colours,
+                                   every entry absent when the section is */
 } SkinInfo;
 
 /* One skin found on disk. Fixed size: nothing to free. */
@@ -192,7 +193,8 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
 /*********************************************************
  * NAME:          skinSourceReadIni
  * PURPOSE:
- *   Fills out from the skin's skin.ini [Skin] section.
+ *   Fills out from the skin's skin.ini: its [Skin],
+ *   [MapPalette] and [Scene3d] sections.
  *   Clears out first, so a missing ini leaves it empty and
  *   recommendedFilter SKIN_FILTER_NONE. Parsed once per
  *   source and cached, so calling it every frame is a

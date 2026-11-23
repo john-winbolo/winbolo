@@ -94,12 +94,13 @@ typedef struct Scene3dGpuFrame {
                            moves in steps the water shows */
   float shadowStrength; /* how much of the light a shadow takes away, 0..1.
                            0 with a shadowRadius of 0 means
-                           SCENE3D_SHADOW_STRENGTH and a centre the drawer
-                           works out; 0 with a radius draws no shadows */
+                           SCENE3D_SHADOW_STRENGTH; 0 with a radius draws no
+                           shadows */
   float shadowCentre[3]; /* the middle of the ground that gets shadows:
                             where the camera looks */
   float shadowRadius;   /* how far from the centre shadows reach, in
-                           squares; 0 means SCENE3D_SHADOW_RADIUS */
+                           squares; 0 means a centre and a reach the drawer
+                           works out, and shadowCentre is not read */
   uint32_t flags;       /* SCENE3D_FRAME_* */
   float    gridStrength; /* with SCENE3D_FRAME_GRID, how strong the lines
                             are; 0 and 1 are both the game's faint line */
@@ -128,7 +129,31 @@ typedef struct Scene3dGpuFrame {
                            the sky's own clouds by as much as they are
                            drawn. scene3dCameraCloudsOverhead gives this for
                            a camera */
+  /* Colours of the world in place of the drawer's own, each read only when
+   * its flag is set, 0..1 (scene3d_look.h fills them from a skin). */
+  float skyTop[3];      /* SCENE3D_FRAME_SKY_TOP: the sky overhead. Without
+                           it, fogColour made deeper and bluer */
+  float skyHorizon[3];  /* SCENE3D_FRAME_SKY_HORIZON: the sky at the
+                           horizon, and the ground below it where nothing is
+                           drawn. Without it, fogColour */
+  float cloudColour[3]; /* SCENE3D_FRAME_CLOUD_COLOUR: the clouds, in the
+                           sky and on their sheet. Without it, white */
+  float farSea[3];      /* SCENE3D_FRAME_FAR_SEA: the sea beyond the map,
+                           before the light. Without it, SCENE3D_FAR_SEA */
+  float foamColour[3];  /* SCENE3D_FRAME_FOAM_COLOUR: multiplies white
+                           water, along shores and in a wake. Without it,
+                           white */
+  float rememberedTint[3]; /* SCENE3D_FRAME_REMEMBERED: what multiplies
+                              remembered ground in a SCENE3D_DRAW_LIT draw,
+                              as Scene3dGroundColours.remembered does for the
+                              ground builder. Without it,
+                              SCENE3D_REMEMBERED_R, _G and _B */
 } Scene3dGpuFrame;
+
+/* The sea beyond the map before it is lit, R, G, B. */
+#define SCENE3D_FAR_SEA_R 0.10f
+#define SCENE3D_FAR_SEA_G 0.28f
+#define SCENE3D_FAR_SEA_B 0.54f
 
 /* Scene3dGpuFrame.quality: what a frame spends on its looks.
  *   low     no finishing (see SCENE3D_FRAME_NO_FINISH: no glow, no creases
@@ -166,6 +191,12 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_MARKS      0x200u /* SCENE3D_DRAW_LIT draws show the
                                            squares marked in the lit map's
                                            blue (scene3dGpuSetLitMap) */
+#define SCENE3D_FRAME_SKY_TOP      0x400u  /* skyTop is set */
+#define SCENE3D_FRAME_SKY_HORIZON  0x800u  /* skyHorizon is set */
+#define SCENE3D_FRAME_CLOUD_COLOUR 0x1000u /* cloudColour is set */
+#define SCENE3D_FRAME_FAR_SEA      0x2000u /* farSea is set */
+#define SCENE3D_FRAME_FOAM_COLOUR  0x4000u /* foamColour is set */
+#define SCENE3D_FRAME_REMEMBERED   0x8000u /* rememberedTint is set */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */

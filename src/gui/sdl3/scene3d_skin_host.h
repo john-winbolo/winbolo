@@ -20,10 +20,12 @@
  *Filename:      scene3d_skin_host.h
  *Purpose:
  *  Hands a 3D view the active skin's model files
- *  (3d/<name>.glb, see scene3d/scene3d_skin.h) and tells it
- *  again when the active skin changes, for every host that
- *  draws through a view: the game, the menu's background
- *  game, the Log Viewer and the map editor.
+ *  (3d/<name>.glb, see scene3d/scene3d_skin.h) and the
+ *  colours of its world (skin.ini's [Scene3d] section, see
+ *  scene3d/scene3d_look.h), and tells it again when the
+ *  active skin changes, for every host that draws through a
+ *  view: the game, the menu's background game, the Log
+ *  Viewer and the map editor.
  *
  *  A skin change is noticed by the active source's serial
  *  (skinSourceSerial), as map_colours.c notices one, so a
@@ -31,9 +33,9 @@
  *  nothing.
  *
  *  WINBOLO_DEBUG_SKIN3D set to a skin folder or archive
- *  takes the models from there in place of the active
- *  skin's, in every host, for trying out models without
- *  installing a skin.
+ *  takes the models and the colours from there in place of
+ *  the active skin's, in every host, for trying them out
+ *  without installing a skin.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_HOST_H
@@ -60,9 +62,10 @@ typedef struct Scene3dSkinHost {
   bool                debugAsked; /* WINBOLO_DEBUG_SKIN3D names a skin */
 } Scene3dSkinHost;
 
-/* Tells view where its models come from if it has not been told, or if the
- * active skin has changed since. Cheap when nothing has changed. who names
- * the host in the log ("game", "menu", ...) and must last as long as h. */
+/* Tells view where its models come from, and the colours of its world, if
+ * it has not been told, or if the active skin has changed since. Cheap when
+ * nothing has changed. who names the host in the log ("game", "menu", ...)
+ * and must last as long as h. */
 void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                          const char *who);
 

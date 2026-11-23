@@ -88,10 +88,6 @@
 #define LOOK_MINE       0x02
 
 static const uint8_t kWhite[4] = { 255, 255, 255, 255 };
-static const uint8_t kRemembered[4] = { SCENE3D_REMEMBERED_R,
-                                        SCENE3D_REMEMBERED_G,
-                                        SCENE3D_REMEMBERED_B, 255 };
-static const uint8_t kEarth[4] = { 116, 94, 68, 255 };
 static const uint8_t kFriendly[4] = { 40, 184, 96, 255 };
 static const uint8_t kHostile[4] = { 214, 50, 40, 255 };
 /* A base nobody holds: the yellow the classic tiles draw one in. Grey, which
@@ -382,32 +378,116 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 
 typedef uint8_t Rgb[3];
 
-static const Rgb kGrass = { 104, 152, 70 };
-static const Rgb kSwamp = { 92, 126, 92 };
-static const Rgb kForestFloor = { 62, 104, 52 };
-static const Rgb kDirt = { 124, 104, 76 };
-static const Rgb kCraterFloor = { 70, 56, 44 };
-static const Rgb kCraterLip = { 172, 148, 108 };
-static const Rgb kRubbleGround = { 132, 118, 100 };
-static const Rgb kSand = { 184, 170, 122 };
-static const Rgb kBankLow = { 104, 118, 96 };
-static const Rgb kAsphalt = { 86, 90, 98 };
-static const Rgb kRoadLine = { 214, 208, 182 };
-static const Rgb kPaving = { 116, 112, 106 };
-static const Rgb kKerb = { 186, 182, 170 };
-static const Rgb kPad = { 170, 166, 150 };
-static const Rgb kRiver = { 58, 132, 186 };
-static const Rgb kSea = { 20, 58, 124 };
-static const Rgb kSeaBed = { 34, 54, 84 };
-static const Rgb kBrick = { 172, 112, 82 };
-static const Rgb kBrickBase = { 112, 78, 62 };
-static const Rgb kRoof = { 192, 156, 116 };
-static const Rgb kWallCap = { 204, 192, 170 };
-static const Rgb kBrokenTop = { 168, 146, 124 };
-static const Rgb kBrokenSide = { 146, 100, 76 };
-static const Rgb kDeckKerb = { 168, 164, 154 };
-static const Rgb kDeckRail = { 206, 200, 186 };
-static const Rgb kDeckUnder = { 112, 108, 102 };
+/* The built-in colours. */
+static const Scene3dGroundColours kBuiltIn = {
+  /* grass */        { 104, 152, 70 },
+  /* swamp */        { 92, 126, 92 },
+  /* rubble */       { 132, 118, 100 },
+  /* crater */       { 124, 104, 76 },
+  /* craterFloor */  { 70, 56, 44 },
+  /* craterRim */    { 172, 148, 108 },
+  /* road */         { 86, 90, 98 },
+  /* roadLines */    { 214, 208, 182 },
+  /* paving */       { 116, 112, 106 },
+  /* kerb */         { 186, 182, 170 },
+  /* basePad */      { 170, 166, 150 },
+  /* forestFloor */  { 62, 104, 52 },
+  /* forestShade */  { 26, 58, 36 },
+  /* rock */         { 168, 152, 132 },
+  /* rockFoot */     { 62, 56, 52 },
+  /* earth */        { 116, 94, 68 },
+  /* river */        { 58, 132, 186 },
+  /* deepSea */      { 20, 58, 124 },
+  /* shore */        { 184, 170, 122 },
+  /* riverBed */     { 104, 118, 96 },
+  /* seaBed */       { 34, 54, 84 },
+  /* wall */         { 172, 112, 82 },
+  /* wallFoot */     { 112, 78, 62 },
+  /* wallTop */      { 204, 192, 170 },
+  /* roof */         { 192, 156, 116 },
+  /* halfWall */     { 146, 100, 76 },
+  /* halfWallTop */  { 168, 146, 124 },
+  /* bridgeEdge */   { 168, 164, 154 },
+  /* bridgeRail */   { 206, 200, 186 },
+  /* bridgePier */   { 112, 108, 102 },
+  /* unseen */       { 44, 50, 58 },
+  /* remembered */   { SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G,
+                       SCENE3D_REMEMBERED_B }
+};
+
+void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out) {
+  if (out != NULL) *out = kBuiltIn;
+}
+
+/* The colours of the chunk being built: its record's, or the process's for
+ * a chunk built with no record. */
+static const Scene3dGroundColours *gColours = &kBuiltIn;
+/* The process's own, for chunks built with no record. */
+static Scene3dGroundColours gProcessColours;
+static bool gHaveProcessColours = false;
+/* Remembered ground's tint with an alpha, for the chunk being built, and the
+ * channel of it that falls furthest, which says how far remembered a tinted
+ * colour is (rememberedGrey). */
+static uint8_t gRemembered[4] = { SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G,
+                                  SCENE3D_REMEMBERED_B, 255 };
+static int gRememberedKey = 0;
+
+void scene3dGroundSetColours(const Scene3dGroundColours *colours) {
+  gHaveProcessColours = colours != NULL;
+  if (colours != NULL) gProcessColours = *colours;
+}
+
+bool scene3dGroundSeenSetColours(Scene3dGroundSeen *seen,
+                                 const Scene3dGroundColours *colours) {
+  const Scene3dGroundColours *was;
+  const Scene3dGroundColours *now;
+  if (seen == NULL) return false;
+  was = seen->haveColours == 1 ? &seen->colours : &kBuiltIn;
+  now = colours != NULL ? colours : &kBuiltIn;
+  if (memcmp(was, now, sizeof(*now)) == 0) {
+    /* The same colours, given or built-in: the record keeps whichever it has,
+       so that NULL and the built-in set agree. */
+    return false;
+  }
+  if (colours != NULL) {
+    seen->colours = *colours;
+    seen->haveColours = 1;
+  } else {
+    seen->haveColours = 0;
+  }
+  return true;
+}
+
+/* Makes the colours of a chunk about to be built the record's, or the
+ * process's for none. */
+static void useColours(const Scene3dGroundSeen *seen) {
+  int c;
+  if (seen != NULL) {
+    gColours = seen->haveColours == 1 ? &seen->colours : &kBuiltIn;
+  } else {
+    gColours = gHaveProcessColours ? &gProcessColours : &kBuiltIn;
+  }
+  gRememberedKey = 0;
+  for (c = 0; c < 3; c++) {
+    gRemembered[c] = gColours->remembered[c];
+    if (gColours->remembered[c] < gColours->remembered[gRememberedKey]) {
+      gRememberedKey = c;
+    }
+  }
+  gRemembered[3] = 255;
+}
+
+/* A colour that goes with another, its leader: own, which goes with the
+ * built-in leader, changed channel by channel as the leader in use is changed
+ * from that. With the built-in leader it is own exactly. */
+static void follow(Rgb out, const Rgb own, const uint8_t builtInLeader[3],
+                   const uint8_t leader[3]) {
+  int c;
+  for (c = 0; c < 3; c++) {
+    float v = (float)own[c] * (float)leader[c] / (float)builtInLeader[c];
+    out[c] = (uint8_t)(v >= 255.0f ? 255.0f : v + 0.5f);
+  }
+}
 
 /* ---- reading the map ---- */
 
@@ -527,14 +607,17 @@ static float hashUnit(uint32_t h) {
 }
 
 /* Takes from a colour the share of its colourfulness that remembered ground
- * loses. tintRed is the red of the square's tint, 0..1: 1 on live ground,
- * which keeps its colour, down to remembered ground's, which loses
- * SCENE3D_REMEMBERED_GREY of it, and between the two where they meet. */
-static void rememberedGrey(float rgb[3], float tintRed) {
-  float part = (1.0f - tintRed) /
-               (1.0f - (float)SCENE3D_REMEMBERED_R / 255.0f);
-  float grey, keep;
+ * loses. tintKey is the square's tint, 0..1, in the channel in which
+ * remembered ground's tint falls furthest (gRememberedKey; red for the
+ * built-in one): 1 on live ground, which keeps its colour, down to remembered
+ * ground's, which loses SCENE3D_REMEMBERED_GREY of it, and between the two
+ * where they meet. A tint that darkens no channel loses nothing. */
+static void rememberedGrey(float rgb[3], float tintKey) {
+  float drop = 1.0f - (float)gRemembered[gRememberedKey] / 255.0f;
+  float part, grey, keep;
   int c;
+  if (drop <= 0.0f) return;
+  part = (1.0f - tintKey) / drop;
   if (part <= 0.0f) return;
   if (part > 1.0f) part = 1.0f;
   grey = 0.30f * rgb[0] + 0.59f * rgb[1] + 0.11f * rgb[2];
@@ -547,7 +630,7 @@ static void tinted(uint8_t out[4], const uint8_t colour[4],
   float rgb[3];
   int c;
   for (c = 0; c < 3; c++) rgb[c] = (float)colour[c];
-  rememberedGrey(rgb, (float)tint[0] / 255.0f);
+  rememberedGrey(rgb, (float)tint[gRememberedKey] / 255.0f);
   for (c = 0; c < 3; c++) {
     out[c] = (uint8_t)(rgb[c] * (float)tint[c] / 255.0f + 0.5f);
   }
@@ -560,7 +643,7 @@ static void shaded(uint8_t out[4], const Rgb colour, float shade,
   float rgb[3];
   int c;
   for (c = 0; c < 3; c++) rgb[c] = (float)colour[c];
-  rememberedGrey(rgb, (float)tint[0] / 255.0f);
+  rememberedGrey(rgb, (float)tint[gRememberedKey] / 255.0f);
   for (c = 0; c < 3; c++) {
     float v = rgb[c] * shade * (float)tint[c] / 255.0f;
     out[c] = (uint8_t)(v > 255.0f ? 255.0f : v + 0.5f);
@@ -592,25 +675,25 @@ static bool softColour(const GroundSquare *sq, float out[3]) {
     case SCENE3D_GROUND_HALF_BUILDING:
       return false;
     case SCENE3D_GROUND_SWAMP:
-      base = kSwamp;
+      base = gColours->swamp;
       break;
     case SCENE3D_GROUND_FOREST:
-      base = kForestFloor;
+      base = gColours->forestFloor;
       break;
     case SCENE3D_GROUND_CRATER:
-      base = kDirt;
+      base = gColours->crater;
       break;
     case SCENE3D_GROUND_RUBBLE:
-      base = kRubbleGround;
+      base = gColours->rubble;
       break;
     case SCENE3D_GROUND_RIVER:
     case SCENE3D_GROUND_DEEP_SEA:
     case SCENE3D_GROUND_BOAT:
     case SCENE3D_GROUND_BRIDGE:
-      base = kSand;
+      base = gColours->shore;
       break;
     default:
-      base = kGrass;
+      base = gColours->grass;
       break;
   }
   shade = 0.94f + 0.12f * hashUnit(hashSquare(sq->mx, sq->my, 7u));
@@ -642,9 +725,9 @@ static void groundColours(const GroundSquare *mine, const GroundSquare next[8],
   int c, i, k;
 
   if (!haveOwn) {
-    own[0] = kGrass[0];
-    own[1] = kGrass[1];
-    own[2] = kGrass[2];
+    own[0] = gColours->grass[0];
+    own[1] = gColours->grass[1];
+    own[2] = gColours->grass[2];
   }
   for (c = 0; c < 4; c++) {
     int count = 1;
@@ -888,7 +971,7 @@ static bool addCrater(Scene3dMesh *out, int mx, int my, const float corner[4],
   bool ok = true;
   int i, j, k;
 
-  shaded(floorCol, kCraterFloor, 1.0f, tint);
+  shaded(floorCol, gColours->craterFloor, 1.0f, tint);
   for (i = 0; i <= PATCH_CELLS; i++) {
     for (j = 0; j <= PATCH_CELLS; j++) {
       float fx = (float)i / (float)PATCH_CELLS;
@@ -986,8 +1069,6 @@ static bool addTriCols(Scene3dMesh *out, const float p[3][3],
 #define CLIFF_LIFT     0.02f /* the shade and the edge lie this far above
                                 the ground they are drawn over */
 
-static const Rgb kRock = { 168, 152, 132 };
-static const Rgb kRockFoot = { 62, 56, 52 };
 
 /* Where the foot of one edge's rock face ends at each of the edge's two
  * corners, kept so the gap between two faces that meet at an outward corner
@@ -1024,7 +1105,12 @@ static bool addStepFace(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
   cornerPoint(top[0], mx, my, e->a, topA);
   cornerPoint(top[1], mx, my, e->b, topB);
   if (gapA < CLIFF_FACE_MIN && gapB < CLIFF_FACE_MIN) {
-    tinted(earthCol, kEarth, tint);
+    uint8_t earth[4];
+    earth[0] = gColours->earth[0];
+    earth[1] = gColours->earth[1];
+    earth[2] = gColours->earth[2];
+    earth[3] = 255;
+    tinted(earthCol, earth, tint);
     cornerPoint(low[0], mx, my, e->a, lowA);
     cornerPoint(low[1], mx, my, e->b, lowB);
     if (gapA <= eps) {
@@ -1057,9 +1143,9 @@ static bool addStepFace(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
     mid[0][k] = fromA + (top[0][k] - fromA) * bandA;
     mid[1][k] = fromB + (top[1][k] - fromB) * bandB;
   }
-  shaded(rockCol, kRock, 1.0f, tint);
-  shaded(footCol, kRockFoot, 1.0f, tint);
-  shaded(midCol, kRock, 0.78f, tint);
+  shaded(rockCol, gColours->rock, 1.0f, tint);
+  shaded(footCol, gColours->rockFoot, 1.0f, tint);
+  shaded(midCol, gColours->rock, 0.78f, tint);
 
   memcpy(p[0], top[0], sizeof(p[0]));
   memcpy(p[1], mid[0], sizeof(p[0]));
@@ -1129,8 +1215,8 @@ static bool addCliffCorners(Scene3dMesh *out, int mx, int my,
   bool ok = true;
   int c, i, j, k;
 
-  shaded(col[0], kRock, 0.9f, tint);
-  shaded(col[1], kRockFoot, 1.0f, tint);
+  shaded(col[0], gColours->rock, 0.9f, tint);
+  shaded(col[1], gColours->rockFoot, 1.0f, tint);
   memcpy(col[2], col[1], 4);
   for (c = 0; c < 4 && ok; c++) {
     const float *feet[2];
@@ -1299,8 +1385,8 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   bool ok = true;
   int i, j;
 
-  shaded(asphaltCol, kAsphalt, 1.0f, tint);
-  shaded(lineCol, kRoadLine, 1.0f, tint);
+  shaded(asphaltCol, gColours->road, 1.0f, tint);
+  shaded(lineCol, gColours->roadLines, 1.0f, tint);
   if (!east && !west) {
     return addRoadStraight(out, mx, my, mine->corner, false, 0.0f, midCol,
                            midCol, asphaltCol, lineCol);
@@ -1372,11 +1458,11 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   x0 = rail[3] ? DECK_EDGE : 0.0f;
   roadX = rail[0] && rail[1] && !rail[2] && !rail[3];
   roadZ = rail[2] && rail[3] && !rail[0] && !rail[1];
-  shaded(asphaltCol, kAsphalt, 1.0f, tint);
-  shaded(lineCol, kRoadLine, 1.0f, tint);
-  shaded(kerbCol, kDeckKerb, 1.0f, tint);
-  shaded(railCol, kDeckRail, 1.0f, tint);
-  shaded(underCol, kDeckUnder, 1.0f, tint);
+  shaded(asphaltCol, gColours->road, 1.0f, tint);
+  shaded(lineCol, gColours->roadLines, 1.0f, tint);
+  shaded(kerbCol, gColours->bridgeEdge, 1.0f, tint);
+  shaded(railCol, gColours->bridgeRail, 1.0f, tint);
+  shaded(underCol, gColours->bridgePier, 1.0f, tint);
 
   /* The top: kerb along the railed sides and asphalt inside them. */
   if (roadX || roadZ) {
@@ -1486,7 +1572,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
 /* ---- water ---- */
 
 static const uint8_t *waterColour(Scene3dGroundKind kind) {
-  return kind == SCENE3D_GROUND_DEEP_SEA ? kSea : kRiver;
+  return kind == SCENE3D_GROUND_DEEP_SEA ? gColours->deepSea : gColours->river;
 }
 
 /* One point of a water square: a corner, the middle of an edge, or the
@@ -1527,8 +1613,8 @@ static bool addWater(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   bool ok = true;
   int i, k;
 
-  shaded(sandCol, kSand, 1.0f, tint);
-  shaded(deepCol, mine->kind == SCENE3D_GROUND_DEEP_SEA ? kSeaBed : kBankLow,
+  shaded(sandCol, gColours->shore, 1.0f, tint);
+  shaded(deepCol, mine->kind == SCENE3D_GROUND_DEEP_SEA ? gColours->seaBed : gColours->riverBed,
          1.0f, tint);
   for (k = 0; k < 3; k++) own[k] = (float)waterColour(mine->kind)[k];
 
@@ -2093,9 +2179,9 @@ static void softTint(const OverviewMap *om, int mx, int my, int i, int j,
   part = all > 0.0f ? dim / all : 0.0f;
   /* Eased, so the fade has no edge of its own at either end. */
   part = part * part * (3.0f - 2.0f * part);
-  tint[0] = 1.0f + ((float)SCENE3D_REMEMBERED_R / 255.0f - 1.0f) * part;
-  tint[1] = 1.0f + ((float)SCENE3D_REMEMBERED_G / 255.0f - 1.0f) * part;
-  tint[2] = 1.0f + ((float)SCENE3D_REMEMBERED_B / 255.0f - 1.0f) * part;
+  tint[0] = 1.0f + ((float)gRemembered[0] / 255.0f - 1.0f) * part;
+  tint[1] = 1.0f + ((float)gRemembered[1] / 255.0f - 1.0f) * part;
+  tint[2] = 1.0f + ((float)gRemembered[2] / 255.0f - 1.0f) * part;
 }
 
 /* Whether everything within the tint's reach of a square is live, or all of
@@ -2120,9 +2206,9 @@ static void softTintOf(const SoftCtx *ctx, int mx, int my, int i, int j,
   if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 1) {
     tint[0] = tint[1] = tint[2] = 1.0f;
   } else if (mx == ctx->tintX && my == ctx->tintY && ctx->tintState == 2) {
-    tint[0] = (float)SCENE3D_REMEMBERED_R / 255.0f;
-    tint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
-    tint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
+    tint[0] = (float)gRemembered[0] / 255.0f;
+    tint[1] = (float)gRemembered[1] / 255.0f;
+    tint[2] = (float)gRemembered[2] / 255.0f;
   } else {
     softTint(ctx->om, mx, my, i, j, tint);
   }
@@ -2233,8 +2319,8 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
                   0.45f;
       float in = out >= 1.0f ? 0.0f : 1.0f - out;
       for (k = 0; k < 3; k++) {
-        float earth = (float)kCraterLip[k] +
-                      ((float)kCraterFloor[k] - (float)kCraterLip[k]) *
+        float earth = (float)gColours->craterRim[k] +
+                      ((float)gColours->craterFloor[k] - (float)gColours->craterRim[k]) *
                           sqrtf(in);
         rgb[k] += (earth - rgb[k]) * 0.92f;
       }
@@ -2243,8 +2329,8 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
       float t = (v->s.water - v->s.y) / 0.26f;
       if (t > 1.0f) t = 1.0f;
       for (k = 0; k < 3; k++) {
-        float deep = (float)kBankLow[k] +
-                     ((float)kSeaBed[k] - (float)kBankLow[k]) * v->s.sea;
+        float deep = (float)gColours->riverBed[k] +
+                     ((float)gColours->seaBed[k] - (float)gColours->riverBed[k]) * v->s.sea;
         rgb[k] += (deep - rgb[k]) * t;
       }
     } else {
@@ -2253,7 +2339,7 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
       shade *= 1.0f + 0.12f * (lip > 1.0f ? 1.0f : lip);
     }
   }
-  rememberedGrey(rgb, v->tint[0]);
+  rememberedGrey(rgb, v->tint[gRememberedKey]);
   for (k = 0; k < 3; k++) rgb[k] *= shade * v->tint[k];
 }
 
@@ -2268,11 +2354,11 @@ static void softRockColour(const SoftVert *v, float rgb[3]) {
   int k;
   up = up * up * (3.0f - 2.0f * up);
   for (k = 0; k < 3; k++) {
-    float c = (float)kRockFoot[k] + ((float)kRock[k] - (float)kRockFoot[k]) *
+    float c = (float)gColours->rockFoot[k] + ((float)gColours->rock[k] - (float)gColours->rockFoot[k]) *
                                         (0.25f + 0.75f * up);
     rgb[k] = c * own;
   }
-  rememberedGrey(rgb, v->tint[0]);
+  rememberedGrey(rgb, v->tint[gRememberedKey]);
   for (k = 0; k < 3; k++) rgb[k] *= v->tint[k];
 }
 
@@ -2431,10 +2517,10 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     {
       float water[3];
       for (k = 0; k < 3; k++) {
-        water[k] = (float)kRiver[k] + ((float)kSea[k] - (float)kRiver[k]) * sea;
+        water[k] = (float)gColours->river[k] + ((float)gColours->deepSea[k] - (float)gColours->river[k]) * sea;
         o->normal[k] = up[k] * SCENE3D_MATERIAL_WATER;
       }
-      rememberedGrey(water, v->tint[0]);
+      rememberedGrey(water, v->tint[gRememberedKey]);
       for (k = 0; k < 3; k++) {
         o->rgba[k] = (uint8_t)(water[k] * v->tint[k] + 0.5f);
       }
@@ -3131,9 +3217,11 @@ static bool buildingIsWall(const OverviewMap *om, int mx, int my) {
  * inside the square. */
 static bool addRoofFurniture(Scene3dMesh *out, int mx, int my, float roofY,
                              const uint8_t tint[4]) {
-  static const Rgb kVent = { 150, 148, 142 };
-  static const Rgb kSkylight = { 104, 116, 124 };
-  static const Rgb kPanel = { 160, 128, 96 };
+  /* Each goes with the roof. */
+  static const Rgb kVentBuiltIn = { 150, 148, 142 };
+  static const Rgb kSkylightBuiltIn = { 104, 116, 124 };
+  static const Rgb kPanelBuiltIn = { 160, 128, 96 };
+  Rgb ventRgb, skylightRgb, panelRgb;
   uint32_t h = hashSquare(mx, my, 53u);
   float cx = 0.36f + 0.28f * hashUnit(h >> 4);
   float cz = 0.36f + 0.28f * hashUnit(h >> 11);
@@ -3141,19 +3229,22 @@ static bool addRoofFurniture(Scene3dMesh *out, int mx, int my, float roofY,
   uint8_t col[4];
 
   if (h % 5u != 0u) return true;
+  follow(ventRgb, kVentBuiltIn, kBuiltIn.roof, gColours->roof);
+  follow(skylightRgb, kSkylightBuiltIn, kBuiltIn.roof, gColours->roof);
+  follow(panelRgb, kPanelBuiltIn, kBuiltIn.roof, gColours->roof);
   switch ((h >> 20) % 3u) {
     case 0:
-      shaded(col, kVent, 1.0f, tint);
+      shaded(col, ventRgb, 1.0f, tint);
       return addBoxIn(out, mx, my, cx - 0.10f, cz - 0.10f, cx + 0.10f,
                       cz + 0.10f, roofY, roofY + ROOF_VENT, col, faces,
                       SCENE3D_MATERIAL_PLAIN);
     case 1:
-      shaded(col, kSkylight, 1.0f, tint);
+      shaded(col, skylightRgb, 1.0f, tint);
       return addBoxIn(out, mx, my, cx - 0.20f, cz - 0.13f, cx + 0.20f,
                       cz + 0.13f, roofY, roofY + 0.05f, col, faces,
                       SCENE3D_MATERIAL_PLAIN);
     default:
-      shaded(col, kPanel, 1.0f, tint);
+      shaded(col, panelRgb, 1.0f, tint);
       return addBoxIn(out, mx, my, 0.14f, 0.14f, 0.86f, 0.86f, roofY,
                       roofY + 0.02f, col, faces, SCENE3D_MATERIAL_MASONRY);
   }
@@ -3182,9 +3273,9 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   bool ok = true;
   int i, j;
 
-  shaded(brickCol, kBrick, 1.0f, tint);
-  shaded(baseCol, kBrickBase, 1.0f, tint);
-  shaded(capCol, kWallCap, wall ? 0.93f : 1.0f, tint);
+  shaded(brickCol, gColours->wall, 1.0f, tint);
+  shaded(baseCol, gColours->wallFoot, 1.0f, tint);
+  shaded(capCol, gColours->wallTop, wall ? 0.93f : 1.0f, tint);
   for (i = 0; i < 8; i++) open[i] = !wallHidden(mine, &next[i], heights);
   for (i = 0; i < 4 && ok; i++) {
     if (!open[i]) continue;
@@ -3227,7 +3318,7 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
     }
   }
   /* A few tones of roof, each over a block of squares two by two. */
-  shaded(roofCol, kRoof,
+  shaded(roofCol, gColours->roof,
          kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u], tint);
   if (!any) {
     return addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, roofCol,
@@ -3280,7 +3371,7 @@ static bool addHalfBuilding(Scene3dMesh *out, int mx, int my,
   bool ok = true;
   int q;
 
-  shaded(baseCol, kBrickBase, 1.0f, tint);
+  shaded(baseCol, gColours->wallFoot, 1.0f, tint);
   for (q = 0; q < 4 && ok; q++) {
     uint32_t hq = hashSquare(mx, my, 37u + (uint32_t)q);
     float fx0 = (q & 1) ? 0.5f : 0.0f, fz0 = (q & 2) ? 0.5f : 0.0f;
@@ -3290,8 +3381,8 @@ static bool addHalfBuilding(Scene3dMesh *out, int mx, int my,
     float shade = 0.90f + 0.16f * hashUnit(hq >> 8);
     float course = top < WALL_BASE_COURSE ? top : WALL_BASE_COURSE;
 
-    shaded(topCol, kBrokenTop, shade, tint);
-    shaded(sideCol, kBrokenSide, shade, tint);
+    shaded(topCol, gColours->halfWallTop, shade, tint);
+    shaded(sideCol, gColours->halfWall, shade, tint);
     ok = addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f, lowY,
                   baseY + course, baseCol, SCENE3D_FACE_SIDES,
                   SCENE3D_MATERIAL_MASONRY) &&
@@ -3310,10 +3401,16 @@ static bool addHalfBuilding(Scene3dMesh *out, int mx, int my,
 static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
                             int my, const float corner[4],
                             const SoftCtx *soft, const uint8_t tint[4]) {
-  static const Rgb kBlock[3] = { { 150, 104, 80 }, { 156, 150, 142 },
-                                 { 118, 100, 88 } };
+  /* Broken wall, so they go with the wall. */
+  static const Rgb kBlockBuiltIn[3] = { { 150, 104, 80 }, { 156, 150, 142 },
+                                        { 118, 100, 88 } };
+  Rgb blockRgb[3];
   bool ok = true;
   int b;
+
+  for (b = 0; b < 3; b++) {
+    follow(blockRgb[b], kBlockBuiltIn[b], kBuiltIn.wall, gColours->wall);
+  }
 
   for (b = 0; b < 7 && ok; b++) {
     uint32_t hb = hashSquare(mx, my, 211u + (uint32_t)b);
@@ -3324,7 +3421,7 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
     float lo[3], hi[3];
     uint8_t col[4];
 
-    shaded(col, kBlock[b % 3], 0.9f + 0.2f * hashUnit(hb >> 17), kWhite);
+    shaded(col, blockRgb[b % 3], 0.9f + 0.2f * hashUnit(hb >> 17), kWhite);
     lo[0] = -half;
     lo[1] = 0.0f;
     lo[2] = -half * 0.7f;
@@ -3548,13 +3645,16 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
                       const OverviewMap *om, int mx, int my,
                       const float corner[4], const SoftCtx *soft,
                       const uint8_t tint[4]) {
-  static const Rgb kShade = { 26, 58, 36 };
-  static const Rgb kFloor = { 52, 104, 50 };
+  /* The ground under the rim's crowns goes with the forest floor. */
+  static const Rgb kFloorBuiltIn = { 52, 104, 50 };
+  Rgb floorRgb;
   static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   uint32_t first = out->vertCount;
   bool rim = false;
   int count, i, t;
+
+  follow(floorRgb, kFloorBuiltIn, kBuiltIn.forestFloor, gColours->forestFloor);
 
   /* Four faces round a point in the middle, which follows the ground at
      the square's middle. */
@@ -3577,13 +3677,13 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
       v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
       v->tag[0] = SCENE3D_MATERIAL_CANOPY;
       v->tag[1] = canopyCarry(up - 0.02f) + SCENE3D_CARRY_NO_SHADOW;
-      shaded(v->rgba, high ? kShade : kFloor, 1.0f, tint);
+      shaded(v->rgba, high ? gColours->forestShade : floorRgb, 1.0f, tint);
       if (high) sum += 1.0f;
       else rim = true;
     }
     part = sum / 4.0f;
     for (i = 0; i < 3; i++) {
-      mid[i] = (float)kShade[i] * part + (float)kFloor[i] * (1.0f - part);
+      mid[i] = (float)gColours->forestShade[i] * part + (float)floorRgb[i] * (1.0f - part);
     }
     v = &out->verts[out->vertCount++];
     v->pos[0] = (float)mx + 0.5f;
@@ -3789,11 +3889,15 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
                             const GroundSquare next[8], uint8_t flags,
                             const float corner[4], const SoftCtx *soft,
                             const uint8_t tint[4]) {
-  static const Rgb kTuftLow = { 56, 106, 44 }, kTuftTip = { 156, 196, 92 };
-  static const Rgb kReedLow = { 84, 100, 50 }, kReedTip = { 150, 150, 84 };
-  static const Rgb kStone = { 138, 134, 126 };
+  /* Tufts go with grass, reeds with swamp and stones with rock. */
+  static const Rgb kTuftLowBuiltIn = { 56, 106, 44 };
+  static const Rgb kTuftTipBuiltIn = { 156, 196, 92 };
+  static const Rgb kReedLowBuiltIn = { 84, 100, 50 };
+  static const Rgb kReedTipBuiltIn = { 150, 150, 84 };
+  static const Rgb kStoneBuiltIn = { 138, 134, 126 };
   static const Rgb kPetal[3] = { { 244, 240, 226 }, { 240, 214, 96 },
                                  { 176, 150, 214 } };
+  Rgb tuftLowRgb, tuftTipRgb, reedLowRgb, reedTipRgb, stoneRgb;
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 53u);
   uint8_t low[4], tip[4];
@@ -3801,6 +3905,11 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
   int count, i;
 
   if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
+  follow(tuftLowRgb, kTuftLowBuiltIn, kBuiltIn.grass, gColours->grass);
+  follow(tuftTipRgb, kTuftTipBuiltIn, kBuiltIn.grass, gColours->grass);
+  follow(reedLowRgb, kReedLowBuiltIn, kBuiltIn.swamp, gColours->swamp);
+  follow(reedTipRgb, kReedTipBuiltIn, kBuiltIn.swamp, gColours->swamp);
+  follow(stoneRgb, kStoneBuiltIn, kBuiltIn.rock, gColours->rock);
 #define DETAIL_Y(fx, fz)                                         \
   (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
                 : withinSquare(corner, (fx), (fz)))
@@ -3812,8 +3921,8 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
       uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
       float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
       float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
-      shaded(low, kReedLow, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
-      shaded(tip, kReedTip, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
+      shaded(low, reedLowRgb, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
+      shaded(tip, reedTipRgb, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
       ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
                     0.026f, 0.14f + 0.08f * hashUnit(hr >> 11),
                     (hashUnit(hr >> 4) - 0.5f) * 0.07f,
@@ -3835,8 +3944,8 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
       fz = 0.5f + (float)kEdges[i].dy * 0.24f + (hashUnit(hs >> 8) - 0.5f) * 0.4f *
                                                     (kEdges[i].dy == 0 ? 1.0f : 0.2f);
       size = 0.045f + 0.04f * hashUnit(hs >> 12);
-      shaded(low, kStone, 0.78f + 0.2f * hashUnit(hs >> 2), tint);
-      shaded(tip, kStone, 1.0f + 0.12f * hashUnit(hs >> 6), tint);
+      shaded(low, stoneRgb, 0.78f + 0.2f * hashUnit(hs >> 2), tint);
+      shaded(tip, stoneRgb, 1.0f + 0.12f * hashUnit(hs >> 6), tint);
       ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
                     size, size * 0.9f, size * 0.3f, 0.0f, hashUnit(hs) * PI_F,
                     low, tip);
@@ -3849,8 +3958,8 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
       float y = DETAIL_Y(fx, fz);
       float tall = 0.11f + 0.07f * hashUnit(ht >> 11);
       float turn = hashUnit(ht >> 5) * 2.0f * PI_F;
-      shaded(low, kTuftLow, 0.9f + 0.2f * hashUnit(ht >> 3), tint);
-      shaded(tip, kTuftTip, 0.9f + 0.2f * hashUnit(ht >> 9), tint);
+      shaded(low, tuftLowRgb, 0.9f + 0.2f * hashUnit(ht >> 3), tint);
+      shaded(tip, tuftTipRgb, 0.9f + 0.2f * hashUnit(ht >> 9), tint);
       for (i = 0; i < 3 && ok; i++) {
         float a = turn + (float)i * 2.1f;
         ok = addSpike(out, (float)mx + fx + cosf(a) * 0.03f, y,
@@ -3863,7 +3972,7 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
       float fx = 0.15f + 0.7f * hashUnit(h >> 4);
       float fz = 0.15f + 0.7f * hashUnit(h >> 10);
       float y = DETAIL_Y(fx, fz);
-      shaded(low, kTuftLow, 1.0f, tint);
+      shaded(low, tuftLowRgb, 1.0f, tint);
       shaded(tip, kPetal[(h >> 13) % 3u], 1.0f, tint);
       ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.014f, 0.08f,
                     0.0f, 0.0f, 0.0f, low, low) &&
@@ -4173,7 +4282,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   east = isRoadLike(next[2].kind);
   west = isRoadLike(next[3].kind);
   if (mine.kind == SCENE3D_GROUND_BASE) {
-    for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kPad[k];
+    for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->basePad[k];
     paint.flatMaterial = SCENE3D_MATERIAL_GROUND;
     for (i = 0; i < SOFT_CELLS; i++) {
       for (j = 0; j < SOFT_CELLS; j++) paint.flat[i][j] = true;
@@ -4181,7 +4290,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   } else if (mine.kind == SCENE3D_GROUND_ROAD) {
     /* Asphalt down the middle towards every neighbour the road joins, and
        verge in what is left. */
-    for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kAsphalt[k];
+    for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->road[k];
     /* A fine grain, so a wide field of road is a surface and not a hole. */
     paint.flatMaterial = SCENE3D_MATERIAL_MASONRY;
     paved = roadIsPaved(om, mx, my);
@@ -4189,7 +4298,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       /* A paved field: slabs out to every side of the square but one that
          goes down into water, with a kerb, added below, where the paving
          stops at open ground. */
-      for (k = 0; k < 3; k++) paint.flatCol[k] = (float)kPaving[k];
+      for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->paving[k];
       paint.flatMaterial = SCENE3D_MATERIAL_PAVING;
       north = north || !isWater(next[0].kind);
       south = south || !isWater(next[1].kind);
@@ -4244,7 +4353,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     case SCENE3D_GROUND_ROAD:
       if (paved) {
         uint8_t kerbCol[4];
-        shaded(kerbCol, kKerb, 1.0f, tint);
+        shaded(kerbCol, gColours->kerb, 1.0f, tint);
         for (i = 0; i < 4 && ok; i++) {
           if (!kerbSide(next[i].kind)) continue;
           /* The north and south kerbs run the whole side; an east or west
@@ -4262,7 +4371,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       if (((north || south) && !east && !west) ||
           ((east || west) && !north && !south)) {
         uint8_t lineCol[4];
-        shaded(lineCol, kRoadLine, 1.0f, tint);
+        shaded(lineCol, gColours->roadLines, 1.0f, tint);
         ok = ok && addRoadLine(out, &ctx, mx, my, east || west, lineCol);
       }
       break;
@@ -4311,7 +4420,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                         const uint8_t *heights, int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
-  const uint8_t *tint = builtDimmed(flags) ? kRemembered : kWhite;
+  const uint8_t *tint = builtDimmed(flags) ? gRemembered : kWhite;
   /* With no tile sheet the ground is painted: blended colours, roads and
      banks as shapes, a bridge as a deck over water. */
   bool painted = atlas == NULL;
@@ -4426,7 +4535,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                         SCENE3D_MATERIAL_PLAIN);
       } else {
         uint8_t padCol[4];
-        shaded(padCol, kPad, 1.0f, tint);
+        shaded(padCol, gColours->basePad, 1.0f, tint);
         ok = addCell(out, mx, my, mine.corner, 0.0f, 0.0f, 1.0f, 1.0f, padCol,
                      SCENE3D_MATERIAL_GROUND);
       }
@@ -4506,12 +4615,16 @@ static int unseenRing(const OverviewMap *om, int mx, int my) {
  * corner is as near known ground as the nearest of its four squares. */
 static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
                       const uint8_t *heights, int chunkX, int chunkY) {
-  static const uint8_t kUnseen[4] = { 44, 50, 58, 255 };
+  uint8_t unseenRgba[4];
   enum { ACROSS = SCENE3D_CHUNK_SQUARES + 2 };
   uint8_t ring[ACROSS * ACROSS];
   int x0 = chunkX * SCENE3D_CHUNK_SQUARES, y0 = chunkY * SCENE3D_CHUNK_SQUARES;
   int x, y;
 
+  unseenRgba[0] = gColours->unseen[0];
+  unseenRgba[1] = gColours->unseen[1];
+  unseenRgba[2] = gColours->unseen[2];
+  unseenRgba[3] = 255;
   for (y = 0; y < ACROSS; y++) {
     for (x = 0; x < ACROSS; x++) {
       ring[y * ACROSS + x] = (uint8_t)unseenRing(om, x0 + x - 1, y0 + y - 1);
@@ -4543,11 +4656,11 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
             nearest = UNSEEN_RING(cx - 1, cy - 1);
           }
           left = SOFT_TINT_SQUARES - nearest;
-          memcpy(col[i], kUnseen, 4);
+          memcpy(col[i], unseenRgba, 4);
           col[i][3] = (uint8_t)(left >= 2 ? 255 : left == 1 ? 128 : 0);
           sum += col[i][3];
         }
-        memcpy(mid, kUnseen, 4);
+        memcpy(mid, unseenRgba, 4);
         mid[3] = (uint8_t)(sum / 4);
         if (!addFan(out, x, y, corner, (const uint8_t (*)[4])col, mid,
                     SCENE3D_MATERIAL_PLAIN)) {
@@ -4562,7 +4675,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       }
       for (i = 0; i < 4; i++) cornerPoint(p[i], x, y, i, corner[i]);
       p[SE][0] = p[NE][0] = (float)end;
-      if (!addQuadCol(out, (const float (*)[3])p, kUnseen,
+      if (!addQuadCol(out, (const float (*)[3])p, unseenRgba,
                       SCENE3D_MATERIAL_PLAIN, true)) {
         return false;
       }
@@ -4656,6 +4769,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   scratch.images = images;
   gBuildDims = dims;
   gBuildItems = items;
+  useColours(items);
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
@@ -4725,6 +4839,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   free(keptPlain);
   gBuildDims = true;
   gBuildItems = NULL;
+  useColours(NULL);
   return ok;
 }
 
@@ -4824,6 +4939,8 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   if (seen->itemColourCount > SCENE3D_GROUND_ITEM_COLOURS) {
     seen->itemColourCount = 0;
   }
+  /* And so do the ground's colours. Anything but a yes is the built-in set. */
+  if (seen->haveColours != 1) seen->haveColours = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {

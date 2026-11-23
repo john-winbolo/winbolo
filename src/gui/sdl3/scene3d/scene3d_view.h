@@ -56,6 +56,7 @@ struct SDL_Renderer;
 struct SDL_Texture;
 struct OverviewSnapshot;
 struct Scene3dSkinProvider;
+struct Scene3dLook;
 
 typedef struct Scene3dView Scene3dView;
 
@@ -128,6 +129,13 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
  */
 void scene3dViewSetSkinModels(Scene3dView *v,
                               const struct Scene3dSkinProvider *provider);
+
+/* The colours of the world (scene3d_look.h): the sky, the light, the haze,
+ * the water and the ground. Copied. NULL, or a look that gives nothing, is
+ * the built-in colours, which a new view has. When the ground's colours are
+ * not what they were, every chunk is built again; the rest comes in with the
+ * next frame. A host calls it again when its skin changes. */
+void scene3dViewSetLook(Scene3dView *v, const struct Scene3dLook *look);
 
 /* Forgets the ground it has built, for a new map or a new game. */
 void scene3dViewReset(Scene3dView *v);

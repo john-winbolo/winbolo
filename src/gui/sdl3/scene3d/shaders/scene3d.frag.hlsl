@@ -101,6 +101,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uFadeAt[16];  /* x and z: where a tank or a builder stands, in
                             world space; w: how far round it trees are
                             thinned all the way */
+  float4   uFoam;        /* rgb: what multiplies white water's colour, white
+                            unless a skin gives another */
 };
 
 struct FragmentInput {
@@ -573,7 +575,7 @@ float4 main(FragmentInput input) : SV_Target0 {
       float foam = (1.0 - smoothstep(reach * 0.5, reach, depth)) *
                    (0.55 + 0.45 * valueNoise(p * 13.0 + time * 0.4));
       float brightness = dot(input.colour.rgb, float3(0.3, 0.5, 0.2));
-      colour.rgb = lerp(colour.rgb, saturate(float3(1.0, 1.0, 1.0) *
+      colour.rgb = lerp(colour.rgb, saturate(uFoam.rgb *
                                              (0.45 + 1.1 * brightness)),
                         foam * 0.85);
       colour.a = max(lerp(0.34, 0.93, sqrt(deep)), foam * 0.9);
@@ -619,6 +621,7 @@ float4 main(FragmentInput input) : SV_Target0 {
      * much of the place it covers, broken as much as it carries. */
     float broken = input.tag.x > -0.5 ? saturate(input.tag.y) : 0.0;
     colour.a = foamCover(input.worldPos.xz, colour.a, broken, pixel);
+    colour.rgb *= uFoam.rgb;
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
   }

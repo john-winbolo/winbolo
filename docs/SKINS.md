@@ -86,9 +86,10 @@ WorkshopId=
 WorkshopAuthor=
 ```
 
-A second section, `[MapPalette]`, is described under
-[The map palette](#the-map-palette). Any other section is ignored, so a skin
-may carry its own without the game reading it.
+Two more sections are described further down: `[MapPalette]` under
+[The map palette](#the-map-palette), and `[Scene3d]` under
+[The 3D view's colours](#the-3d-views-colours). Any other section is ignored,
+so a skin may carry its own without the game reading it.
 
 - **`MaxPixelDensity`** — the finest multiple your SVG art is meant to be drawn
   at. `0` or absent means unlimited, which is right for genuine vector art. Set
@@ -246,6 +247,147 @@ These colours are the map at a glance rather than the map in detail, so the
 built-in set keeps the ground dark and low contrast and lets the markers carry
 the eye. A set with loud ground will read as busy once pings, fog and markers
 are drawn over it.
+
+### The 3D view's colours
+
+The 3D view draws its world in colours of its own: the sky, the light, the
+haze, the water, the ground and the buildings. None of it comes from your
+sprites, so a skin sets these in a `[Scene3d]` section of `skin.ini`. Leave the
+section out and the 3D view looks as it always does.
+
+```ini
+[Scene3d]
+; the sky
+SkyTop=#4884f9
+SkyHorizon=#9ebddb
+Clouds=#ffffff
+FarSea=#1a478a
+
+; the light
+Sun=#999999
+SkyLight=#808080
+Shadow=0.75
+
+; the haze
+Haze=#9ebddb
+HazeDistance=1
+
+; water
+River=#3a84ba
+DeepSea=#143a7c
+Foam=#ffffff
+Shore=#b8aa7a
+RiverBed=#687660
+SeaBed=#223654
+
+; the ground, one key per terrain
+Grass=#689846
+Swamp=#5c7e5c
+Rubble=#847664
+Crater=#7c684c
+CraterFloor=#46382c
+CraterRim=#ac946c
+Road=#565a62
+RoadLines=#d6d0b6
+Paving=#74706a
+Kerb=#bab6aa
+BasePad=#aaa696
+ForestFloor=#3e6834
+ForestShade=#1a3a24
+Rock=#a89884
+RockFoot=#3e3834
+Earth=#745e44
+
+; buildings and bridges
+Wall=#ac7052
+WallFoot=#704e3e
+WallTop=#ccc0aa
+Roof=#c09c74
+HalfWall=#92644c
+HalfWallTop=#a8927c
+BridgeEdge=#a8a49a
+BridgeRail=#cec8ba
+BridgePier=#706c66
+
+; what is out of sight
+Remembered=#969eb0
+Unseen=#2c323a
+```
+
+Those are the built-in values, written as near as six hex digits come. Unlike
+the map palette, the block is a guide and not a no-op: a few built-in values
+are not whole hex steps, and `SkyTop` and `SkyHorizon` are worked out from
+the haze when you leave them out. **Name only the keys you change.**
+
+| Key | What it colours |
+| --- | --- |
+| `SkyTop` | The sky overhead. Left out, it is the haze made deeper and bluer, so it follows `Haze`. |
+| `SkyHorizon` | The sky at the horizon, and the ground's far edge where nothing has been seen. Left out, it is `Haze`. |
+| `Clouds` | The clouds, in the sky and drifting under a camera pulled far back. |
+| `FarSea` | The sea beyond the map's edge, before the light falls on it. |
+| `Sun` | Sunlight, on every face that looks towards the sun. Brighter than the built-in grey makes the world brighter. |
+| `SkyLight` | The light of the open sky, which every face gets, sunlit or not. Together with `Sun` it decides how bright the world is and how dark the shaded sides are. |
+| `Shadow` | How much of the sun a shadow takes away, from `0` (no shadows) to `1` (shadows get only `SkyLight`). Built in, `0.75`. |
+| `Haze` | What the distance fades into. |
+| `HazeDistance` | How far off the haze lies, as a multiple of the built-in distance, from `0.25` (thick haze close in) to `1.5`. Built in, `1`. It stops at `1.5` because past that the edge of the drawn world would show through. |
+| `River` | River water, and the water under a boat or a bridge. |
+| `DeepSea` | Deep sea water. |
+| `Foam` | White water: along shores, round boats and tanks in water, and in wakes. |
+| `Shore` | The sand along a shore. |
+| `RiverBed` | The bed a river's shallow water is seen over. |
+| `SeaBed` | The bed of deep sea. |
+| `Grass` | Grass, and the tufts that grow in it close to. |
+| `Swamp` | Swamp, and its reeds. The 3D view adds its own dull purple cast and puddles over this colour. |
+| `Rubble` | The ground of a rubble square. The blocks of broken wall on it follow `Wall`. |
+| `Crater` | The ground round a crater. |
+| `CraterFloor` | The scorched middle of a crater. |
+| `CraterRim` | The ring of thrown-up earth round it. |
+| `Road` | Road, and the deck of a bridge. |
+| `RoadLines` | The line down a road's middle. |
+| `Paving` | A paved field, where roads fill a block. |
+| `Kerb` | The kerb where paving meets open ground. |
+| `BasePad` | The pad a base stands on. |
+| `ForestFloor` | The ground under a forest's edge. |
+| `ForestShade` | The shade under a deep forest's crowns. |
+| `Rock` | A cliff's face, and the stones at its foot. |
+| `RockFoot` | The dark band at the foot of a cliff. |
+| `Earth` | A bare step between two levels of ground too low to be a cliff. |
+| `Wall` | A building's walls. |
+| `WallFoot` | The darker course where a wall meets the ground, and the same course at the foot of a half building. |
+| `WallTop` | The cap along the top of a wall. |
+| `Roof` | A building's roof, and the vents and skylights on it. |
+| `HalfWall` | The sides of a half building's broken stumps. |
+| `HalfWallTop` | Their broken tops. |
+| `BridgeEdge` | A bridge's kerbs. |
+| `BridgeRail` | Its rails. |
+| `BridgePier` | Its piers and its underside. |
+| `Remembered` | What multiplies the colour of ground out of sight, which also loses most of its colour. `#ffffff` draws remembered ground as if it were in sight. |
+| `Unseen` | The dark face over ground never seen. |
+
+- Every key is optional and stands on its own. Colours are written as for the
+  map palette: `#rrggbb`, `rrggbb` or `0xrrggbb`, exactly six hex digits, key
+  names matched without regard to case. A colour that does not read leaves
+  that key built in.
+- `Shadow` and `HazeDistance` are numbers. One outside its range is held to the
+  nearest end of it; one that does not read leaves the key built in.
+- The world's light falls on all of it. Purple grass under teal sunlight is not
+  purple on screen, and a dark `Sun` and `SkyLight` darken every colour you
+  chose.
+- The 3D view adds its own patterns over these colours — mottling on the
+  ground, courses of brick on walls, ripples and glints on water, paler ground
+  up hills and bare earth on slopes — so a colour is the middle of what is
+  drawn, not every pixel of it.
+- Ground drawn from the tile sheet (the 3D view's classic tiles setting) takes
+  its tops from your sprites instead. There the ground and water colours above
+  apply only to what stands up from it — walls, half buildings,
+  rubble blocks, the grass tufts, reeds and stones, and the faces between two
+  levels (`Rock`, `RockFoot`, `Earth`) — and to never-seen ground. The sky,
+  light, haze, `Foam` (round boats and in wakes; the shore foam is painted
+  water's) and `Remembered` keys apply in both.
+- Not set here: tanks, pillboxes, bases, boats, mines, trees and the effects
+  (smoke, fire, explosions) are models, which a skin replaces with its own
+  files; the colours the game gives players' tanks and bases are theirs; and
+  the 2D map, minimap and HUD are the map palette and your sprites.
 
 ### Sounds
 

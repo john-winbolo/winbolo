@@ -50,6 +50,8 @@ cbuffer FinalUniforms : register(b0, space3) {
                         clouds are, 0 for none */
   float4 uCloudSun;  /* xyz: towards the sun, unit; w: the time in seconds */
   float4x4 uInvViewProj; /* clip space back to world space */
+  float4 uCloudColour;   /* rgb: what multiplies the clouds' colour, white
+                            unless a skin gives another */
 };
 
 struct FragmentInput {
@@ -203,6 +205,6 @@ float4 main(FragmentInput input) : SV_Target0 {
   float3 white = overhead
       ? lerp(float3(0.92, 0.94, 0.97), float3(0.80, 0.82, 0.86), thick)
       : lerp(float3(0.84, 0.88, 0.94), float3(1.0, 1.0, 1.0), thick);
-  colour = lerp(colour, white, cloud);
+  colour = lerp(colour, white * uCloudColour.rgb, cloud);
   return float4(colour, 1.0);
 }

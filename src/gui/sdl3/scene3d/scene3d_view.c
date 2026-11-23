@@ -45,6 +45,7 @@
 #include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
+#include "scene3d_look.h"
 #include "scene3d_skin.h"
 #include "scene3d_types.h"
 
@@ -63,6 +64,8 @@
 /* Chunks whose centre is further than this from the point the camera looks
  * at are not drawn. The haze is complete well inside it. */
 #define VIEW_DRAW_RADIUS     46.0f
+/* How much of the sun a shadow takes away, unless a skin says (Shadow). */
+#define VIEW_SHADOW_STRENGTH 0.75f
 /* Half the diagonal of a chunk, in squares. */
 #define VIEW_CHUNK_RADIUS    11.4f
 /* How far above the ground a name is anchored, and a pill or base number. */
@@ -240,10 +243,14 @@ struct Scene3dView {
   int       modelCount;
   /* Where the models come from: a skin's files, or the built-in ones while
    * it has no provider (scene3dViewSetSkinModels). modelsGen counts the
-   * providers given, so a picture made with another one is known to be out
-   * of date. */
+   * providers and the looks given, so a picture made with another one is
+   * known to be out of date. */
   Scene3dSkin *skin;
   unsigned     modelsGen;
+  /* The colours of the world: a skin's, or the built-in ones
+   * (scene3dViewSetLook). A new look counts in modelsGen as well, since a
+   * picture of a square is drawn in them. */
+  Scene3dLook  look;
   ViewTexture  textures[VIEW_MAX_TEXTURES];
   int          textureCount;
 
@@ -527,6 +534,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->camera.ground = v->seen;
   v->entities = scene3dEntityStateCreate();
   v->skin = scene3dSkinCreate();
+  scene3dLookBuiltIn(&v->look);
   if (v->entities == NULL || v->skin == NULL) {
     scene3dViewDestroy(v);
     return NULL;
@@ -892,6 +900,29 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   viewDropModels(v);
   v->modelsGen++;
   viewDropChunks(v);
+}
+
+void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
+  Scene3dLook now;
+  if (v == NULL) {
+    return;
+  }
+  if (look != NULL) {
+    now = *look;
+  } else {
+    scene3dLookBuiltIn(&now);
+  }
+  if (scene3dLookSame(&now, &v->look)) {
+    return;
+  }
+  v->look = now;
+  v->modelsGen++;
+  /* The ground's colours are in its chunks' vertices, so a change of them
+   * builds every chunk again. The sky, light and haze are the frame's, and
+   * the next frame has them. */
+  if (scene3dGroundSeenSetColours(v->seen, scene3dLookGround(&v->look))) {
+    viewDropChunks(v);
+  }
 }
 
 /* ---- the ground ---- */
@@ -1694,7 +1725,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
    * where every motion in the shaders meets its start. Shadows lie on the
    * ground round what the camera looks at. */
   frame->time = 0.0f;
-  frame->shadowStrength = 0.75f;
+  frame->shadowStrength = VIEW_SHADOW_STRENGTH;
   memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
   frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
   frame->quality = v->quality;
@@ -1711,6 +1742,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->haveMarks) {
     frame->flags |= SCENE3D_FRAME_MARKS;
   }
+  /* A skin's colours, with its haze laid about the eye's own distance as the
+   * view's is. */
+  scene3dLookFrame(&v->look, frame, cam->distance);
   /* With the eye above their sheet, clouds drift between it and the
      ground; below it, they are overhead. */
   if (v->clouds) {
@@ -1995,6 +2029,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       frame.lightColour[i] = 0.0f;
       frame.ambient[i] = 0.0f;
     }
+    /* A skin's sky is no more drawn than the built-in one. */
+    frame.flags &= ~(SCENE3D_FRAME_SKY_TOP | SCENE3D_FRAME_SKY_HORIZON |
+                     SCENE3D_FRAME_CLOUD_COLOUR | SCENE3D_FRAME_FAR_SEA);
     frame.clouds = 0.0f;
     frame.cloudsOverhead = 0.0f;
   }
@@ -2495,12 +2532,17 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   /* Clear where nothing is drawn: no sky and no haze, and the picture left
    * as drawn, since the finishing would make every pixel of it solid. */
   frame.time = VIEW_PICTURE_TIME;
-  frame.shadowStrength = 0.75f;
+  frame.shadowStrength = VIEW_SHADOW_STRENGTH;
   memcpy(frame.shadowCentre, centre, sizeof frame.shadowCentre);
   frame.shadowRadius = radius + 1.0f;
   frame.quality = v->quality;
   frame.flags = SCENE3D_FRAME_NO_SKY | SCENE3D_FRAME_NO_FINISH |
                 SCENE3D_FRAME_NO_TILT_SHIFT | SCENE3D_FRAME_NO_CLOUDS;
+  /* In the world's light, as the square is in the scene, but still clear
+   * where nothing is drawn: the haze's colour is left out. */
+  scene3dLookFrame(&v->look, &frame, 0.0f);
+  memset(frame.clearColour, 0, sizeof frame.clearColour);
+  memset(frame.fogColour, 0, sizeof frame.fogColour);
   /* The marks on the ground belong to the scene, not to this square. */
   scene3dGpuSetMarks(v->gpu, false);
   ok = scene3dGpuFrameBegin(v->gpu, p->target, &frame);

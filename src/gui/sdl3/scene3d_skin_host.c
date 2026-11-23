@@ -31,6 +31,7 @@
 
 #include "skin_source.h"
 #include "scene3d/scene3d_gltf.h"
+#include "scene3d/scene3d_look.h"
 #include "scene3d/scene3d_skin.h"
 #include "scene3d/scene3d_view.h"
 #include "../../common/wb_log.h"
@@ -118,14 +119,48 @@ static void openDebug(Scene3dSkinHost *h) {
   h->debug = skinSourceOpen(path);
   if (h->debug != NULL) {
     WB_LOG_INFO(WB_LOG_CAT_GUI,
-                "3D view (%s): models from %s (" DEBUG_ENV
+                "3D view (%s): models and colours from %s (" DEBUG_ENV
                 ") in place of the active skin's",
                 h->who != NULL ? h->who : "?", path);
   } else {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
                 "3D view (%s): " DEBUG_ENV " names %s, which does not open "
-                "as a skin; the built-in models are drawn",
+                "as a skin; the built-in models and colours are drawn",
                 h->who != NULL ? h->who : "?", path);
+  }
+}
+
+/* Hands the view the colours of the skin's [Scene3d] section: the
+ * WINBOLO_DEBUG_SKIN3D skin's when one is named, or the active skin's, and
+ * the built-in colours for none. */
+static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
+  const char *who = h->who != NULL ? h->who : "?";
+  SkinSource *src;
+  SkinInfo info;
+  Scene3dLook look;
+  bool have = false;
+  int count;
+
+  skinSourceLock();
+  src = h->debug != NULL ? h->debug
+                         : (h->debugAsked ? NULL : skinGetActiveSource());
+  if (src != NULL) {
+    skinSourceReadIni(src, &info);
+    have = true;
+  }
+  skinSourceUnlock();
+  scene3dLookFromSkin(&look, have ? &info.scene3d : NULL);
+  scene3dViewSetLook(view, &look);
+  count = have ? skinScene3dCount(&info.scene3d) : 0;
+  if (count > 0) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI,
+                "3D view (%s): %d world colour%s from the skin's [Scene3d]",
+                who, count, count == 1 ? "" : "s");
+  } else if (have) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI,
+                "3D view (%s): the skin has no [Scene3d] colours; the "
+                "built-in ones are drawn",
+                who);
   }
 }
 
@@ -162,6 +197,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   provider.ctx = h;
   scene3dViewSetSkinModels(view, h->debug != NULL || serial != 0 ? &provider
                                                                  : NULL);
+  hostSetLook(h, view);
 }
 
 void scene3dSkinHostForget(Scene3dSkinHost *h) {

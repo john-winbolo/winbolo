@@ -17,6 +17,7 @@
  * No .wsf or .zip is committed: the archives are built in the working
  * directory and removed at the end.
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -826,4 +827,275 @@ int run_skin_map_palette(void) {
                   "an unnamed key came back set");
 
     return rc;
+}
+
+/* The [Scene3d] section: the 3D view's world colours. Every key the section
+ * has, written in a folder skin and read back by the skin source and by the
+ * text reader Scene3dShot uses, which have to agree; then a zip of the same
+ * folder. Each key gets a colour of its own, so a key that lands in the
+ * wrong entry is caught. */
+#define SCENE3D_DIR "skin_scene3d_test_dir"
+#define SCENE3D_ZIP "skin_scene3d_test.wsf"
+
+static const struct {
+    const char *key;
+    size_t      offset;
+} kScene3dColourKeys[] = {
+    { "SkyTop",      offsetof(SkinScene3d, skyTop) },
+    { "SkyHorizon",  offsetof(SkinScene3d, skyHorizon) },
+    { "Clouds",      offsetof(SkinScene3d, clouds) },
+    { "FarSea",      offsetof(SkinScene3d, farSea) },
+    { "Sun",         offsetof(SkinScene3d, sun) },
+    { "SkyLight",    offsetof(SkinScene3d, skyLight) },
+    { "Haze",        offsetof(SkinScene3d, haze) },
+    { "River",       offsetof(SkinScene3d, river) },
+    { "DeepSea",     offsetof(SkinScene3d, deepSea) },
+    { "Foam",        offsetof(SkinScene3d, foam) },
+    { "Shore",       offsetof(SkinScene3d, shore) },
+    { "RiverBed",    offsetof(SkinScene3d, riverBed) },
+    { "SeaBed",      offsetof(SkinScene3d, seaBed) },
+    { "Grass",       offsetof(SkinScene3d, grass) },
+    { "Swamp",       offsetof(SkinScene3d, swamp) },
+    { "Rubble",      offsetof(SkinScene3d, rubble) },
+    { "Crater",      offsetof(SkinScene3d, crater) },
+    { "CraterFloor", offsetof(SkinScene3d, craterFloor) },
+    { "CraterRim",   offsetof(SkinScene3d, craterRim) },
+    { "Road",        offsetof(SkinScene3d, road) },
+    { "RoadLines",   offsetof(SkinScene3d, roadLines) },
+    { "Paving",      offsetof(SkinScene3d, paving) },
+    { "Kerb",        offsetof(SkinScene3d, kerb) },
+    { "BasePad",     offsetof(SkinScene3d, basePad) },
+    { "ForestFloor", offsetof(SkinScene3d, forestFloor) },
+    { "ForestShade", offsetof(SkinScene3d, forestShade) },
+    { "Rock",        offsetof(SkinScene3d, rock) },
+    { "RockFoot",    offsetof(SkinScene3d, rockFoot) },
+    { "Earth",       offsetof(SkinScene3d, earth) },
+    { "Wall",        offsetof(SkinScene3d, wall) },
+    { "WallFoot",    offsetof(SkinScene3d, wallFoot) },
+    { "WallTop",     offsetof(SkinScene3d, wallTop) },
+    { "Roof",        offsetof(SkinScene3d, roof) },
+    { "HalfWall",    offsetof(SkinScene3d, halfWall) },
+    { "HalfWallTop", offsetof(SkinScene3d, halfWallTop) },
+    { "BridgeEdge",  offsetof(SkinScene3d, bridgeEdge) },
+    { "BridgeRail",  offsetof(SkinScene3d, bridgeRail) },
+    { "BridgePier",  offsetof(SkinScene3d, bridgePier) },
+    { "Remembered",  offsetof(SkinScene3d, remembered) },
+    { "Unseen",      offsetof(SkinScene3d, unseen) },
+};
+#define SCENE3D_COLOUR_KEYS \
+    (int)(sizeof(kScene3dColourKeys) / sizeof(kScene3dColourKeys[0]))
+
+/* The colour the test gives key i: a different one for each. */
+static int32_t scene3dTestColour(int i) {
+    return (int32_t)(0x102030 + i * 0x010305);
+}
+
+static int32_t scene3dColourAt(const SkinScene3d *s, int i) {
+    return *(const int32_t *)(const void *)((const char *)s +
+                                            kScene3dColourKeys[i].offset);
+}
+
+/* Writes skin.ini with every [Scene3d] key into dir. */
+static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
+    char path[512];
+    size_t used;
+    int i;
+
+    used = (size_t)snprintf(text, textMax,
+                            "[Skin]\nName=Scene3d Skin\n\n"
+                            "[MapPalette]\nGrass=#010101\n\n"
+                            "[Scene3d]\n");
+    for (i = 0; i < SCENE3D_COLOUR_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=#%06x\n",
+                                 kScene3dColourKeys[i].key,
+                                 (unsigned)scene3dTestColour(i));
+    }
+    if (used < textMax) {
+        used += (size_t)snprintf(text + used, textMax - used,
+                                 "Shadow=0.4\nhazedistance = 1.25\n"
+                                 "\n[After]\nGrass=#ffffff\nShadow=0.9\n");
+    }
+    UT_ASSERT_MSG(used < textMax, "the test's skin.ini does not fit");
+    if (!SDL_CreateDirectory(dir)) {
+        UT_FAIL("SDL_CreateDirectory('%s') failed", dir);
+    }
+    snprintf(path, sizeof(path), "%s/skin.ini", dir);
+    if (!SDL_SaveFile(path, text, used)) {
+        UT_FAIL("writing '%s' failed", path);
+    }
+    return 0;
+}
+
+static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
+    int i;
+    for (i = 0; i < SCENE3D_COLOUR_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dColourAt(s, i) == scene3dTestColour(i),
+                      "%s: %s is %06x, want %06x", label,
+                      kScene3dColourKeys[i].key,
+                      (unsigned)scene3dColourAt(s, i),
+                      (unsigned)scene3dTestColour(i));
+    }
+    UT_ASSERT_MSG(s->shadow == 0.4f, "%s: Shadow is %f, want 0.4", label,
+                  (double)s->shadow);
+    UT_ASSERT_MSG(s->hazeDistance == 1.25f,
+                  "%s: HazeDistance is %f, want 1.25", label,
+                  (double)s->hazeDistance);
+    UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_COLOUR_KEYS + 2,
+                  "%s: %d entries set, want %d", label, skinScene3dCount(s),
+                  SCENE3D_COLOUR_KEYS + 2);
+    return 0;
+}
+
+int run_skin_scene3d_keys(void) {
+    static char text[4096];
+    SkinScene3d fromText;
+    SkinSource *src;
+    SkinInfo info;
+    int rc;
+
+    /* Every key the section has is in the table above, and so tested. */
+    UT_ASSERT_MSG(SCENE3D_COLOUR_KEYS + 2 ==
+                      (int)(sizeof(SkinScene3d) / sizeof(int32_t)),
+                  "the test names %d keys, the section has %d",
+                  SCENE3D_COLOUR_KEYS + 2,
+                  (int)(sizeof(SkinScene3d) / sizeof(int32_t)));
+
+    rc = writeScene3dSkin(SCENE3D_DIR, text, sizeof(text));
+    if (rc != 0) {
+        removeSkinDir(SCENE3D_DIR);
+        return rc;
+    }
+    src = skinSourceOpen(SCENE3D_DIR);
+    if (src == NULL) {
+        removeSkinDir(SCENE3D_DIR);
+        UT_FAIL("skinSourceOpen('%s') failed", SCENE3D_DIR);
+    }
+    skinSourceReadIni(src, &info);
+    skinSourceClose(src);
+    removeSkinDir(SCENE3D_DIR);
+
+    rc = checkScene3dEvery(&info.scene3d, "folder");
+    if (rc != 0) return rc;
+    /* [MapPalette] and [Scene3d] each keep their own Grass. */
+    UT_ASSERT_MSG(info.mapPalette.grass == 0x010101,
+                  "[MapPalette] Grass is %06x, want 010101",
+                  (unsigned)info.mapPalette.grass);
+    UT_ASSERT_MSG(strcmp(info.name, "Scene3d Skin") == 0, "Name is '%s'",
+                  info.name);
+
+    /* The text reader gives the same, and leaves the text as it was. */
+    {
+        size_t len = strlen(text);
+        char copy[4096];
+        memcpy(copy, text, len + 1);
+        skinScene3dParseIni(text, len, &fromText);
+        UT_ASSERT_MSG(memcmp(copy, text, len + 1) == 0,
+                      "skinScene3dParseIni changed the text");
+    }
+    rc = checkScene3dEvery(&fromText, "text");
+    if (rc != 0) return rc;
+    UT_ASSERT_MSG(memcmp(&fromText, &info.scene3d, sizeof(fromText)) == 0,
+                  "the skin source and the text reader disagree");
+    return 0;
+}
+
+int run_skin_scene3d_values(void) {
+    static const char ini[] =
+        "[Scene3d]\n"
+        "SkyTop=#000000\n"         /* black is a colour */
+        "Grass=12345\n"            /* five digits */
+        "Swamp=#1234567\n"         /* seven */
+        "River=blue\n"             /* not hex */
+        "Road=\n"                  /* empty */
+        "  wall  =  0xA0B0C0  \r\n"   /* spaces, case and a CR */
+        "Shadow=2\n"               /* over its range */
+        "HazeDistance=0.01\n"      /* under it */
+        "Unknown=#ffffff\n"        /* not a key */
+        "[Scene3d-old]\n"
+        "Roof=#ffffff\n";          /* another section */
+    static const char ranges[] =
+        "[Scene3d]\nShadow=-3\nHazeDistance=99\n";
+    static const char badNumbers[] =
+        "[scene3d]\nShadow=lots\nHazeDistance=1.0x\n";
+    static const char emptyNumber[] =
+        "[Scene3d]\nShadow=\nHazeDistance=nan\n";
+    SkinScene3d s;
+    SkinInfo info;
+
+    /* No source and no text: every entry absent. */
+    skinSourceReadIni(NULL, &info);
+    UT_ASSERT(skinScene3dCount(&info.scene3d) == 0);
+    UT_ASSERT(info.scene3d.grass == SKIN_COLOUR_NONE);
+    UT_ASSERT(info.scene3d.shadow == SKIN_NUMBER_NONE);
+    skinScene3dParseIni(NULL, 0, &s);
+    UT_ASSERT(skinScene3dCount(&s) == 0);
+    skinScene3dParseIni("[Skin]\nName=x\n", 14, &s);
+    UT_ASSERT(skinScene3dCount(&s) == 0);
+
+    skinScene3dParseIni(ini, sizeof(ini) - 1, &s);
+    UT_ASSERT_MSG(s.skyTop == 0, "SkyTop is %d, want black", (int)s.skyTop);
+    UT_ASSERT_MSG(s.grass == SKIN_COLOUR_NONE, "five digits read as a colour");
+    UT_ASSERT_MSG(s.swamp == SKIN_COLOUR_NONE, "seven digits read as a colour");
+    UT_ASSERT_MSG(s.river == SKIN_COLOUR_NONE, "'blue' read as a colour");
+    UT_ASSERT_MSG(s.road == SKIN_COLOUR_NONE, "an empty value read as a colour");
+    UT_ASSERT_MSG(s.wall == 0xa0b0c0, "Wall is %06x, want a0b0c0",
+                  (unsigned)s.wall);
+    UT_ASSERT_MSG(s.shadow == SKIN_SCENE3D_SHADOW_MAX,
+                  "Shadow=2 gave %f, want it held to %f", (double)s.shadow,
+                  (double)SKIN_SCENE3D_SHADOW_MAX);
+    UT_ASSERT_MSG(s.hazeDistance == SKIN_SCENE3D_HAZE_DISTANCE_MIN,
+                  "HazeDistance=0.01 gave %f, want it held to %f",
+                  (double)s.hazeDistance,
+                  (double)SKIN_SCENE3D_HAZE_DISTANCE_MIN);
+    UT_ASSERT_MSG(s.roof == SKIN_COLOUR_NONE,
+                  "a key in another section was read");
+    UT_ASSERT_MSG(skinScene3dCount(&s) == 4, "%d entries set, want 4",
+                  skinScene3dCount(&s));
+
+    skinScene3dParseIni(ranges, sizeof(ranges) - 1, &s);
+    UT_ASSERT(s.shadow == SKIN_SCENE3D_SHADOW_MIN);
+    UT_ASSERT(s.hazeDistance == SKIN_SCENE3D_HAZE_DISTANCE_MAX);
+
+    skinScene3dParseIni(badNumbers, sizeof(badNumbers) - 1, &s);
+    UT_ASSERT_MSG(s.shadow == SKIN_NUMBER_NONE, "'lots' read as a number");
+    UT_ASSERT_MSG(s.hazeDistance == SKIN_NUMBER_NONE,
+                  "'1.0x' read as a number");
+
+    skinScene3dParseIni(emptyNumber, sizeof(emptyNumber) - 1, &s);
+    UT_ASSERT_MSG(s.shadow == SKIN_NUMBER_NONE, "an empty number was read");
+    UT_ASSERT_MSG(s.hazeDistance == SKIN_NUMBER_NONE, "'nan' was read");
+
+    /* One key by itself. */
+    skinScene3dClear(&s);
+    UT_ASSERT(skinScene3dApplyKey(&s, "FOAM", "#123456"));
+    UT_ASSERT(!skinScene3dApplyKey(&s, "Foams", "#123456"));
+    UT_ASSERT(s.foam == 0x123456);
+    UT_ASSERT(skinScene3dCount(&s) == 1);
+    return 0;
+}
+
+int run_skin_scene3d_zip(void) {
+    static char text[4096];
+    SkinSource *src;
+    SkinInfo info;
+    int rc;
+
+    rc = writeScene3dSkin(SCENE3D_DIR, text, sizeof(text));
+    if (rc == 0 && !skinSourceZipDirectory(SCENE3D_DIR, SCENE3D_ZIP, "wrapped")) {
+        rc = -1;
+    }
+    removeSkinDir(SCENE3D_DIR);
+    if (rc != 0) {
+        remove(SCENE3D_ZIP);
+        UT_FAIL("could not make %s", SCENE3D_ZIP);
+    }
+    src = skinSourceOpen(SCENE3D_ZIP);
+    if (src == NULL) {
+        remove(SCENE3D_ZIP);
+        UT_FAIL("skinSourceOpen('%s') failed", SCENE3D_ZIP);
+    }
+    skinSourceReadIni(src, &info);
+    skinSourceClose(src);
+    remove(SCENE3D_ZIP);
+    return checkScene3dEvery(&info.scene3d, "zip");
 }

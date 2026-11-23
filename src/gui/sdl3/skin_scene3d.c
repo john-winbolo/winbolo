@@ -1,0 +1,246 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * Name:          skin_scene3d.c
+ * Purpose:
+ *   See skin_scene3d.h.
+ *********************************************************/
+
+#include <stddef.h>   /* offsetof */
+#include "skin_scene3d.h"
+#include "platform_types.h"   /* BOLO_STATIC_ASSERT */
+
+#include <SDL3/SDL.h>
+
+/* Not a colour: SKIN_COLOUR_NONE for anything but exactly six hex digits,
+   including a short or long run of them, so a typo keeps the built-in colour
+   rather than drawing some other colour the author did not choose. */
+int32_t skinParseColour(const char *v) {
+    uint32_t rgb = 0;
+    int      i;
+
+    if (v[0] == '#') {
+        v++;
+    } else if (v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) {
+        v += 2;
+    }
+    for (i = 0; i < 6; i++) {
+        char c = v[i];
+        uint32_t digit;
+        if (c >= '0' && c <= '9')      digit = (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') digit = (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') digit = (uint32_t)(c - 'A' + 10);
+        else return SKIN_COLOUR_NONE;
+        rgb = (rgb << 4) | digit;
+    }
+    if (v[6] != '\0') return SKIN_COLOUR_NONE;
+    return (int32_t)rgb;
+}
+
+/* The [Scene3d] keys, where each one lands, and for a number its range. A
+   row with min above max is a colour. */
+typedef struct Scene3dKey {
+    const char *key;
+    size_t      offset;
+    float       min, max;
+} Scene3dKey;
+
+#define COLOUR_KEY(name, field) \
+    { name, offsetof(SkinScene3d, field), 1.0f, 0.0f }
+#define NUMBER_KEY(name, field, lo, hi) \
+    { name, offsetof(SkinScene3d, field), lo, hi }
+
+static const Scene3dKey kScene3dKeys[] = {
+    COLOUR_KEY("SkyTop",       skyTop),
+    COLOUR_KEY("SkyHorizon",   skyHorizon),
+    COLOUR_KEY("Clouds",       clouds),
+    COLOUR_KEY("FarSea",       farSea),
+    COLOUR_KEY("Sun",          sun),
+    COLOUR_KEY("SkyLight",     skyLight),
+    NUMBER_KEY("Shadow",       shadow,
+               SKIN_SCENE3D_SHADOW_MIN, SKIN_SCENE3D_SHADOW_MAX),
+    COLOUR_KEY("Haze",         haze),
+    NUMBER_KEY("HazeDistance", hazeDistance,
+               SKIN_SCENE3D_HAZE_DISTANCE_MIN, SKIN_SCENE3D_HAZE_DISTANCE_MAX),
+    COLOUR_KEY("River",        river),
+    COLOUR_KEY("DeepSea",      deepSea),
+    COLOUR_KEY("Foam",         foam),
+    COLOUR_KEY("Shore",        shore),
+    COLOUR_KEY("RiverBed",     riverBed),
+    COLOUR_KEY("SeaBed",       seaBed),
+    COLOUR_KEY("Grass",        grass),
+    COLOUR_KEY("Swamp",        swamp),
+    COLOUR_KEY("Rubble",       rubble),
+    COLOUR_KEY("Crater",       crater),
+    COLOUR_KEY("CraterFloor",  craterFloor),
+    COLOUR_KEY("CraterRim",    craterRim),
+    COLOUR_KEY("Road",         road),
+    COLOUR_KEY("RoadLines",    roadLines),
+    COLOUR_KEY("Paving",       paving),
+    COLOUR_KEY("Kerb",         kerb),
+    COLOUR_KEY("BasePad",      basePad),
+    COLOUR_KEY("ForestFloor",  forestFloor),
+    COLOUR_KEY("ForestShade",  forestShade),
+    COLOUR_KEY("Rock",         rock),
+    COLOUR_KEY("RockFoot",     rockFoot),
+    COLOUR_KEY("Earth",        earth),
+    COLOUR_KEY("Wall",         wall),
+    COLOUR_KEY("WallFoot",     wallFoot),
+    COLOUR_KEY("WallTop",      wallTop),
+    COLOUR_KEY("Roof",         roof),
+    COLOUR_KEY("HalfWall",     halfWall),
+    COLOUR_KEY("HalfWallTop",  halfWallTop),
+    COLOUR_KEY("BridgeEdge",   bridgeEdge),
+    COLOUR_KEY("BridgeRail",   bridgeRail),
+    COLOUR_KEY("BridgePier",   bridgePier),
+    COLOUR_KEY("Remembered",   remembered),
+    COLOUR_KEY("Unseen",       unseen),
+};
+
+#define SCENE3D_KEY_COUNT (sizeof(kScene3dKeys) / sizeof(kScene3dKeys[0]))
+
+/* One key per entry, and no entry without a key: a field added to SkinScene3d
+   with no row above it would silently never be settable. */
+BOLO_STATIC_ASSERT(sizeof(float) == sizeof(int32_t),
+                   skin_scene3d_entries_are_four_bytes);
+BOLO_STATIC_ASSERT(SCENE3D_KEY_COUNT == sizeof(SkinScene3d) / sizeof(int32_t),
+                   skin_scene3d_keys_cover_every_entry);
+
+static bool keyIsNumber(const Scene3dKey *k) {
+    return k->min <= k->max;
+}
+
+void skinScene3dClear(SkinScene3d *out) {
+    size_t i;
+    if (out == NULL) return;
+    for (i = 0; i < SCENE3D_KEY_COUNT; i++) {
+        char *at = (char *)out + kScene3dKeys[i].offset;
+        if (keyIsNumber(&kScene3dKeys[i])) {
+            *(float *)at = SKIN_NUMBER_NONE;
+        } else {
+            *(int32_t *)at = SKIN_COLOUR_NONE;
+        }
+    }
+}
+
+/* A number from skin.ini: digits with an optional sign and point, nothing
+   after them but spaces. False for anything else, NaN and infinity too. */
+static bool parseNumber(const char *v, float *out) {
+    char  *end = NULL;
+    double d;
+    if (v[0] == '\0') return false;
+    d = SDL_strtod(v, &end);
+    if (end == v) return false;
+    while (*end == ' ' || *end == '\t') end++;
+    if (*end != '\0') return false;
+    if (!(d == d) || d > 1e30 || d < -1e30) return false;
+    *out = (float)d;
+    return true;
+}
+
+bool skinScene3dApplyKey(SkinScene3d *out, const char *key,
+                         const char *value) {
+    size_t i;
+    if (out == NULL || key == NULL || value == NULL) return false;
+    for (i = 0; i < SCENE3D_KEY_COUNT; i++) {
+        const Scene3dKey *k = &kScene3dKeys[i];
+        char *at;
+        if (SDL_strcasecmp(key, k->key) != 0) continue;
+        at = (char *)out + k->offset;
+        if (keyIsNumber(k)) {
+            float n;
+            if (parseNumber(value, &n)) {
+                if (n < k->min) n = k->min;
+                if (n > k->max) n = k->max;
+                *(float *)at = n;
+            }
+        } else {
+            int32_t rgb = skinParseColour(value);
+            if (rgb != SKIN_COLOUR_NONE) *(int32_t *)at = rgb;
+        }
+        return true;
+    }
+    return false;
+}
+
+int skinScene3dCount(const SkinScene3d *in) {
+    size_t i;
+    int    n = 0;
+    if (in == NULL) return 0;
+    for (i = 0; i < SCENE3D_KEY_COUNT; i++) {
+        const char *at = (const char *)in + kScene3dKeys[i].offset;
+        if (keyIsNumber(&kScene3dKeys[i])) {
+            if (*(const float *)at >= 0.0f) n++;
+        } else if (*(const int32_t *)at != SKIN_COLOUR_NONE) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The longest line read; the rest of a longer one is left out, which no key
+   and colour of this section comes near. */
+#define LINE_MAX_BYTES 256
+
+void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out) {
+    bool   inSection = false;
+    size_t at = 0;
+
+    if (out == NULL) return;
+    skinScene3dClear(out);
+    if (text == NULL) return;
+    while (at < len && text[at] != '\0') {
+        char   line[LINE_MAX_BYTES];
+        size_t n = 0;
+        char  *p, *eq, *k, *kend, *v, *vend;
+
+        /* One line, copied so that it can be cut up. */
+        while (at < len && text[at] != '\0' && text[at] != '\n') {
+            if (n < sizeof(line) - 1) line[n++] = text[at];
+            at++;
+        }
+        if (at < len && text[at] == '\n') at++;
+        line[n] = '\0';
+
+        while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == ' ' ||
+                         line[n - 1] == '\t')) {
+            line[--n] = '\0';
+        }
+        p = line;
+        while (*p == ' ' || *p == '\t') p++;
+
+        if (p[0] == '[') {
+            inSection = SDL_strncasecmp(p, "[Scene3d]", 9) == 0;
+            continue;
+        }
+        if (!inSection) continue;
+
+        eq = SDL_strchr(p, '=');
+        if (eq == NULL) continue;
+        *eq = '\0';
+        k = p;
+        kend = eq - 1;
+        while (kend > k && (*kend == ' ' || *kend == '\t')) *kend-- = '\0';
+        v = eq + 1;
+        while (*v == ' ' || *v == '\t') v++;
+        vend = v + SDL_strlen(v);
+        while (vend > v && (vend[-1] == ' ' || vend[-1] == '\t')) *--vend = '\0';
+
+        skinScene3dApplyKey(out, k, v);
+    }
+}

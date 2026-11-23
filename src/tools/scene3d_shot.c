@@ -69,8 +69,10 @@
  *
  *  --skin <folder> draws the models from a skin folder's
  *  3d/<name>.glb files where it has them (scene3d_skin.h),
- *  each model it has no usable file for built-in, as the
- *  game's view does with the active skin's.
+ *  each model it has no usable file for built-in, and the
+ *  sample and map scenes in the colours of the [Scene3d]
+ *  section of its skin.ini (scene3d_look.h), as the game's
+ *  view does with the active skin's.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -108,7 +110,9 @@
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
 #include "../gui/sdl3/scene3d/scene3d_gltf.h"
+#include "../gui/sdl3/scene3d/scene3d_look.h"
 #include "../gui/sdl3/scene3d/scene3d_skin.h"
+#include "../gui/sdl3/skin_scene3d.h"
 #include "../third_party/stb/stb_image_write.h"
 
 #define BOARD_SIZE 8
@@ -715,6 +719,34 @@ static Scene3dGpuTexture *shotTexture(Scene3dGpu *gpu,
   printf("skin: image %u, %dx%d, on the GPU\n", image->id, image->width,
          image->height);
   return tex;
+}
+
+/* The colours of --skin's world, from its skin.ini, or the built-in ones. */
+static Scene3dLook gLook;
+
+/* Reads the [Scene3d] section of the skin folder's skin.ini into gLook, and
+ * gives the ground builder its ground colours. */
+static void shotReadLook(const char *folder) {
+  char path[1024];
+  size_t len = 0;
+  SkinScene3d section;
+  void *text;
+  int count;
+  snprintf(path, sizeof path, "%s/skin.ini", folder);
+  text = SDL_LoadFile(path, &len);
+  skinScene3dParseIni((const char *)text, text != NULL ? len : 0, &section);
+  SDL_free(text);
+  scene3dLookFromSkin(&gLook, &section);
+  scene3dGroundSetColours(scene3dLookGround(&gLook));
+  count = skinScene3dCount(&section);
+  if (text == NULL) {
+    printf("skin: no skin.ini: the built-in colours\n");
+  } else if (count == 0) {
+    printf("skin: skin.ini has no [Scene3d] colours: the built-in ones\n");
+  } else {
+    printf("skin: %d world colour%s from skin.ini [Scene3d]\n", count,
+           count == 1 ? "" : "s");
+  }
 }
 
 /* The skin's provider: the file `name` under the folder. */
@@ -1818,6 +1850,9 @@ static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
     frame->fogStart = cam->distance + 22.0f;
     frame->fogEnd = cam->distance + 60.0f;
   }
+  /* --skin's colours, its haze laid about the eye's distance as the view's
+   * is. */
+  scene3dLookFrame(&gLook, frame, cam->distance);
 }
 
 /* ---- a short play on the sample map ---- */
@@ -2730,7 +2765,9 @@ int main(int argc, char **argv) {
   if (!parseOptions(argc, argv, &o)) {
     return usage();
   }
+  scene3dLookBuiltIn(&gLook);
   if (o.skin != NULL) {
+    shotReadLook(o.skin);
     Scene3dSkinProvider provider;
     gSkin = scene3dSkinCreate();
     if (gSkin == NULL) {
@@ -2932,6 +2969,7 @@ done:
   SDL_DestroyGPUDevice(device);
   SDL_Quit();
   scene3dGroundSetModels(NULL, NULL);
+  scene3dGroundSetColours(NULL);
   scene3dSkinDestroy(gSkin);
   return exitCode;
 }

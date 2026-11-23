@@ -145,6 +145,7 @@ typedef struct Scene3dFragmentUniforms {
   float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* x, not used, z, and how far
                                              round it trees are thinned all
                                              the way */
+  float foam[4];    /* what multiplies white water's colour */
 } Scene3dFragmentUniforms;
 
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
@@ -156,6 +157,7 @@ typedef struct Scene3dSkyUniforms {
   float zenith[4];    /* rgb; the time */
   float sea[4];       /* rgb; its level */
   float sunColour[4];
+  float cloud[4];     /* rgb: the clouds' colour */
 } Scene3dSkyUniforms;
 
 typedef struct Scene3dBloomUniforms {
@@ -184,6 +186,7 @@ typedef struct Scene3dFinalUniforms {
                          are, 0 for none */
   float cloudSun[4];  /* towards the sun, unit; the time */
   float invViewProj[16];
+  float cloudColour[4]; /* rgb: what multiplies the clouds' colour */
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -1886,12 +1889,30 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->params[0] = frame->fogStart;
   fu->params[1] = frame->fogEnd;
   /* The look of remembered ground, as the ground builder gives it
-   * (scene3d_ground.h), for the draws that are coloured by the lit map. */
+   * (scene3d_ground.h), for the draws that are coloured by the lit map. A
+   * tint that darkens nothing takes none of the colour away, as there. */
   fu->lit[2] = SCENE3D_REMEMBERED_GREY;
-  fu->litTint[0] = (float)SCENE3D_REMEMBERED_R / 255.0f;
-  fu->litTint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
-  fu->litTint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
+  if (frame->flags & SCENE3D_FRAME_REMEMBERED) {
+    for (int i = 0; i < 3; i++) {
+      fu->litTint[i] = frame->rememberedTint[i];
+    }
+    if (fu->litTint[0] >= 1.0f && fu->litTint[1] >= 1.0f &&
+        fu->litTint[2] >= 1.0f) {
+      fu->lit[2] = 0.0f;
+    }
+  } else {
+    fu->litTint[0] = (float)SCENE3D_REMEMBERED_R / 255.0f;
+    fu->litTint[1] = (float)SCENE3D_REMEMBERED_G / 255.0f;
+    fu->litTint[2] = (float)SCENE3D_REMEMBERED_B / 255.0f;
+  }
   fu->litTint[3] = 1.0f;
+  /* White water's colour. */
+  for (int i = 0; i < 3; i++) {
+    fu->foam[i] = (frame->flags & SCENE3D_FRAME_FOAM_COLOUR)
+                      ? frame->foamColour[i]
+                      : 1.0f;
+  }
+  fu->foam[3] = 1.0f;
   /* A frame that gives no time is drawn by this clock, kept under an hour so
    * the float holds a millisecond. */
   fu->shadow[2] = frame->time != 0.0f
@@ -1934,11 +1955,18 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->thinning = false;
   gpu->thinDepth = false;
 
-  /* The sky overhead is the haze's colour made deeper and bluer. */
+  /* The sky overhead is the haze's colour made deeper and bluer, unless the
+   * frame gives it. */
   float zenith[3];
-  zenith[0] = frame->fogColour[0] * 0.42f + 0.02f;
-  zenith[1] = frame->fogColour[1] * 0.62f + 0.06f;
-  zenith[2] = frame->fogColour[2] * 0.95f + 0.16f;
+  if (frame->flags & SCENE3D_FRAME_SKY_TOP) {
+    zenith[0] = frame->skyTop[0];
+    zenith[1] = frame->skyTop[1];
+    zenith[2] = frame->skyTop[2];
+  } else {
+    zenith[0] = frame->fogColour[0] * 0.42f + 0.02f;
+    zenith[1] = frame->fogColour[1] * 0.62f + 0.06f;
+    zenith[2] = frame->fogColour[2] * 0.95f + 0.16f;
+  }
   for (int i = 0; i < 3; i++) {
     fu->sky[i] = zenith[i];
   }
@@ -1979,14 +2007,22 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     for (int i = 0; i < 3; i++) {
       su->cameraPos[i] = frame->cameraPos[i];
       su->toSun[i] = len > 0.0f ? -fu->lightDir[i] : (i == 1 ? 1.0f : 0.0f);
-      su->horizon[i] = frame->fogColour[i];
+      su->horizon[i] = (frame->flags & SCENE3D_FRAME_SKY_HORIZON)
+                           ? frame->skyHorizon[i]
+                           : frame->fogColour[i];
       su->zenith[i] = zenith[i];
       if (frame->lightColour[i] > brightest) brightest = frame->lightColour[i];
     }
-    static const float kSeaColour[3] = {0.10f, 0.28f, 0.54f};
+    static const float kSeaColour[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
+                                        SCENE3D_FAR_SEA_B};
     static const float kSunTint[3] = {1.0f, 0.95f, 0.84f};
+    const float *sea = (frame->flags & SCENE3D_FRAME_FAR_SEA) ? frame->farSea
+                                                              : kSeaColour;
     for (int i = 0; i < 3; i++) {
-      su->sea[i] = kSeaColour[i] * (frame->ambient[i] + 0.6f * frame->lightColour[i]);
+      su->sea[i] = sea[i] * (frame->ambient[i] + 0.6f * frame->lightColour[i]);
+      su->cloud[i] = (frame->flags & SCENE3D_FRAME_CLOUD_COLOUR)
+                         ? frame->cloudColour[i]
+                         : 1.0f;
       su->sunColour[i] = kSunTint[i] * (brightest > 0.0f
                                             ? frame->lightColour[i] / brightest
                                             : 1.0f);
@@ -1999,6 +2035,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+    su->cloud[3] = 1.0f;
   }
 
   /* How the frame is finished. */
@@ -2053,6 +2090,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ff->blur[2] = 0.5f;
     ff->blur[3] = 0.5f;
     ff->sharp[0] = 0.22f;
+    for (int i = 0; i < 3; i++) {
+      ff->cloudColour[i] = (frame->flags & SCENE3D_FRAME_CLOUD_COLOUR)
+                               ? frame->cloudColour[i]
+                               : 1.0f;
+    }
+    ff->cloudColour[3] = 1.0f;
     /* Clouds under the eye or overhead. */
     if (cloudsUnder > 0.0f || cloudsOver > 0.0f) {
       SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
@@ -2082,8 +2125,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   float radius = frame->shadowRadius;
   float centre[3];
   SDL_memcpy(centre, frame->shadowCentre, sizeof centre);
-  if (strength <= 0.0f && radius <= 0.0f) {
-    strength = SCENE3D_SHADOW_STRENGTH;
+  if (radius <= 0.0f) {
+    if (strength <= 0.0f) {
+      strength = SCENE3D_SHADOW_STRENGTH;
+    }
     if (haveLook) {
       scene3dShadowFit(frame->cameraPos, look, along, spread, centre, &radius);
     } else {

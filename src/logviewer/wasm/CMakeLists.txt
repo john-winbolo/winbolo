@@ -204,6 +204,7 @@ add_executable(logviewer
     ${SRC_ROOT}/gui/sdl3/sprite_positions.c
     ${SRC_ROOT}/gui/sdl3/tileloader.c
     ${SRC_ROOT}/gui/sdl3/skin_source.c
+    ${SRC_ROOT}/gui/sdl3/skin_scene3d.c
     ${SRC_ROOT}/gui/sdl3/gfx_settings.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers

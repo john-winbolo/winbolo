@@ -1133,6 +1133,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     src/gui/sdl3/sdl_bmp.c
     src/gui/sdl3/sound.c
@@ -2164,7 +2165,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -3042,6 +3043,7 @@ add_executable(LogViewer
     src/gui/sdl3/sprite_positions.c
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers
@@ -3428,6 +3430,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
+    src/gui/sdl3/scene3d/scene3d_look.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -3498,7 +3501,7 @@ set(BRAINTEST_SOURCES
     src/bolo/transport_udp_client.c
     src/gui/sdl3/clientmutex.c src/gui/sdl3/luabrainshandler.c
     src/gui/sdl3/lang.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/braintest/braintest_lifecycle_stub.c
     src/braintest/braintest_main.c src/braintest/braintest_frontend.c
@@ -3647,7 +3650,7 @@ set(MAPEDITOR_SOURCES
     src/gui/sdl3/lang.c
     src/gui/sdl3/sim_rules_phrase.c
     src/gui/sdl3/gamefront_stubs.c
-    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/mapview.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_scene3d.c src/gui/sdl3/gfx_settings.c
     src/server/server_stubs.c
     src/mapeditor/mapeditor.c src/mapeditor/mapeditor_imgui.cpp src/mapeditor/mapgen_imgui.cpp src/mapeditor/mapeditor_undo.c src/mapeditor/mapeditor_validate.c src/mapeditor/mapeditor_symmetry.c src/mapeditor/mapeditor_text.c src/mapeditor/mapeditor_fonts.c src/mapeditor/mapeditor_stats.c src/mapeditor/mapeditor_image.c src/mapeditor/mapeditor_stamp.c src/mapeditor/mapeditor_export.c
     # The scenario panel: the script buffer and the file handling in C, the
@@ -5167,6 +5170,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     # bytes.
     tests/unit/test_skin_source.c
     src/gui/sdl3/skin_source.c
+    src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
     # Which densities a skin serves and what each Tile Detail mode picks.
     # Needs the tile loader itself, which no other unit test pulls in.
@@ -5564,6 +5568,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
     tests/unit/test_scene3d_skin_trees.c
+    tests/unit/test_scene3d_look.c
 )
 
 if(WB_NETDEBUG)
@@ -7300,6 +7305,9 @@ set(_unit_test_names
     skin_active_vs_requested
     skin_workshop_id_roundtrip
     skin_map_palette
+    skin_scene3d_keys
+    skin_scene3d_values
+    skin_scene3d_zip
     skin_density_scan
     sheet_bleed_edges
     sheet_no_key_under_alpha
@@ -8450,6 +8458,9 @@ set(_unit_test_names
     scene3d_ground_lit_by_drawer
     scene3d_ground_images_place
     scene3d_ground_images_none
+    scene3d_look_frame
+    scene3d_ground_colours_same
+    scene3d_ground_colours_skin
     status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to
@@ -8489,11 +8500,13 @@ if(UNIX)
     target_link_libraries(Scene3dExport PRIVATE m)
 endif()
 # Scene3dShot also draws a piece of map through the builders above, with
-# tiles picked by the game's own neighbour rules.
+# tiles picked by the game's own neighbour rules, and reads a skin folder's
+# [Scene3d] colours (--skin) with skin_scene3d.c.
 target_sources(Scene3dShot PRIVATE
     ${WINBOLO_SCENE3D_SOURCES}
     src/bolo/screencalc.c
-    src/gui/sdl3/sprite_positions.c)
+    src/gui/sdl3/sprite_positions.c
+    src/gui/sdl3/skin_scene3d.c)
 target_include_directories(Scene3dShot PRIVATE src/bolo/public src/gui/sdl3)
 
 # unit_test_names_match: every test registered in tests/unit/test_main.c

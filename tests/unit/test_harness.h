@@ -3415,6 +3415,10 @@ int run_skin_workshop_id_roundtrip(void);
  * surviving as a value rather than reading as absent, a bad value leaving its
  * own entry alone, and a section the parser does not know being skipped. */
 int run_skin_map_palette(void);
+/* The [Scene3d] section of skin.ini (test_skin_source.c). */
+int run_skin_scene3d_keys(void);
+int run_skin_scene3d_values(void);
+int run_skin_scene3d_zip(void);
 
 /* Which densities a skin serves, and what each Tile Detail mode picks
  * out of that (test_skin_density.c). */
@@ -5289,6 +5293,10 @@ int run_scene3d_reveal_front(void);
 int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);
+/* A skin's colours for the 3D view's world (test_scene3d_look.c). */
+int run_scene3d_look_frame(void);
+int run_scene3d_ground_colours_same(void);
+int run_scene3d_ground_colours_skin(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */
 int run_scene3d_overlay_chunks(void);
