@@ -34,6 +34,7 @@ is the default because it needs no external driver.
 | `fuzz_map_load` | `mapLoadCompressedMap` — the parser every map that arrives over the network lands in: one zlib stream that inflates into the bases, pillboxes and starts structs and then the 256x256 terrain array. Input is the whole compressed blob, copied onto an exact-size heap buffer so ASan catches an over-read past `inputLen`. Covers the reject paths around zlib; it almost never reaches a successful load, because a mutated stream rarely passes zlib's checksum. |
 | `fuzz_map_fields` | The same loader, past the zlib gate. Takes the struct region straight from the fuzzer, fills the terrain from the rest of the input, compresses the two with zlib as the writer does, and hands the result to the real `mapLoadCompressedMap`, so every input loads. This is what exercises `basesValidate` / `pillsValidate` / `startsValidate` and the terrain values the nibble-packed file format cannot express. Each input costs a full compress and decompress, so it runs far slower than `fuzz_map_load` and saturates within seconds. |
 | `fuzz_replay` | The log viewer loading and playing a `.wbv` — a file anyone can hand it, including the round a game server sends for the post-game reel. Input is `[u16 big-endian scriptsLen][scripts.json][log.dat]`, with `scriptsLen` clamped to what follows and 0 leaving the member out. The target stores both in a zip built in memory and hands it to `lv_screenLoadMapFromMemory`, so every input runs the viewer's zip reading, the `scripts.json` parser and the load walks (total time, game start, slot names, rule changes, presentation index, server ticks) on a plaintext log the fuzzer can mutate. It then plays at most 4096 ticks, seeks back to halfway through what it played and then to the start, and reads the server-tick lookup, the scripts holder, the rule changes and the slot names into a volatile sink. Nothing touches the disk. |
+| `fuzz_gltf_read` | `scene3dGltfRead` — the 3D view's reader for the `.glb` files a skin replaces a built-in model with, which come from Steam Workshop. It walks the GLB container, parses the JSON chunk with cJSON and follows every accessor, buffer view and node it names into the BIN chunk. Input is the whole file, copied onto an exact-size heap buffer. A mesh it reads must be whole triangles with every index in range, every number finite and every count within the reader's limits, and a refusal must leave the mesh empty with a reason; anything else aborts. Each mesh read then goes through the size check against the tank. Pure, no context. |
 
 ## Build
 
@@ -41,7 +42,7 @@ is the default because it needs no external driver.
 cmake -B build-fuzz -DWB_FUZZ=ON \
       -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 # Build just the fuzz targets (pulls only their library deps, not the whole game):
-cmake --build build-fuzz --target fuzz_wire_codec fuzz_channel_frame fuzz_voice_segment fuzz_bulk_transfer fuzz_server_dispatch fuzz_client_snapshot fuzz_join_accept fuzz_map_load fuzz_map_fields fuzz_replay fuzz_tutorial_tokens
+cmake --build build-fuzz --target fuzz_wire_codec fuzz_channel_frame fuzz_voice_segment fuzz_bulk_transfer fuzz_server_dispatch fuzz_client_snapshot fuzz_join_accept fuzz_map_load fuzz_map_fields fuzz_replay fuzz_tutorial_tokens fuzz_gltf_read
 ```
 
 `WB_FUZZ` is a **dedicated build config** — when ON the whole build is
@@ -157,6 +158,17 @@ ls <repo>/tests/fuzz/crashes/
   that the `lv_presentation_scripted_round` unit case keeps when `WB_KEEP_WBV`
   names a path. Regenerate with `tests/fuzz/seed_replay.sh <build-dir>`, where
   the build dir holds `WinBoloUnitTests`.
+- `corpus/gltf_read/` — seven of the smallest files `Scene3dExport --all`
+  writes (a tree's top, a tree, a beam, a splash, a puff, a flame and the
+  aerial's top piece with its pennant: between them the leaves, unlit, foam,
+  facing, glow and flag parts, see-through parts and team shades), and
+  `blender_hierarchy.bin`, a file laid out as Blender lays one out: a node
+  hierarchy with a translation, rotation and scale and a matrix, positions
+  and normals interleaved in one buffer view with a stride, 16 bit colours,
+  texture coordinates, 16 and 8 bit indices and `.001` material names. All
+  read. Each is a `.glb` named `.bin`, as every seed is. Regenerate the
+  first seven with `Scene3dExport --all <dir>` and copy them from
+  `<dir>/3d-all/<name>.glb` and `<dir>/3d/<name>.glb`.
 - `crashes/` — minimized regressions. A crash found in discovery lands here and
   is replayed by the ctest on every build. Commit new crash inputs alongside
   the fix. The `fuzz_replay` inputs here are the exception: they were not

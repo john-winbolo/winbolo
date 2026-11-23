@@ -19,7 +19,8 @@
  *Name:          Scene3D glTF
  *Filename:      scene3d_gltf.c
  *Purpose:
- *  Writes a Scene3dMesh as a glTF 2.0 binary file. See
+ *  Writes a Scene3dMesh as a glTF 2.0 binary file and reads
+ *  one back, and lists the built-in models. See
  *  scene3d_gltf.h for what the file holds.
  *
  *  The file is a 12-byte header (magic "glTF", version 2,
@@ -39,6 +40,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "scene3d_mesh.h"
 
 const uint8_t kScene3dGltfTeamColour[4] = { 214, 50, 40, 255 };
@@ -952,5 +954,1721 @@ bool scene3dGltfGroup(Scene3dMesh *out, const Scene3dMesh *m,
     }
   }
   cutFree(&c);
+  return true;
+}
+
+/* ---- the built-in models ---- */
+
+bool scene3dGltfModelBuild(Scene3dMesh *out, int what, int param,
+                           const uint8_t colour[4]) {
+  switch (what) {
+    case SCENE3D_GLTF_TREE_FAR:
+      return scene3dModelTreeFar(out, (unsigned)param);
+    case SCENE3D_GLTF_TREE_FAR_TRUNK:
+      return scene3dModelTreeFarTrunk(out, (unsigned)param);
+    case SCENE3D_GLTF_TREE_TOP:
+      return scene3dModelTreeTop(out, (unsigned)param);
+    case SCENE3D_GLTF_BEAM:
+      return scene3dModelBeam(out, colour,
+                              (float)param / (float)SCENE3D_BEAM_STEPS);
+    default:
+      if (what < 0 || what >= (int)SCENE3D_MODEL_COUNT) return false;
+      return scene3dModelBuild(out, (Scene3dModelKind)what, param, colour);
+  }
+}
+
+bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
+                             void *ctx) {
+  const Scene3dGltfModel *m = (const Scene3dGltfModel *)ctx;
+  return scene3dGltfModelBuild(out, m->what, m->param, colour);
+}
+
+typedef struct ModelList {
+  Scene3dGltfModel *out;
+  int               max, count;
+} ModelList;
+
+static void listAdd(ModelList *l, bool all, int what, int param,
+                    const char *fmt, ...) {
+  if (l->count < l->max) {
+    Scene3dGltfModel *m = &l->out[l->count];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(m->name, sizeof(m->name), fmt, ap);
+    va_end(ap);
+    m->what = what;
+    m->param = param;
+    m->all = all;
+  }
+  l->count++;
+}
+
+int scene3dGltfModels(Scene3dGltfModel *out, int max) {
+  static const char *const kPose[SCENE3D_BUILDER_POSES] = {
+    "builder_stand", "builder_walk_a", "builder_walk_b", "builder_work_a",
+    "builder_work_b"
+  };
+  ModelList l;
+  int i;
+
+  l.out = out;
+  l.max = out != NULL && max > 0 ? max : 0;
+  l.count = 0;
+  /* The skin folder: the models a skin may replace. */
+  listAdd(&l, false, SCENE3D_MODEL_TANK, 0, "tank");
+  listAdd(&l, false, SCENE3D_MODEL_TANK_BOAT, 0, "tank_boat");
+  listAdd(&l, false, SCENE3D_MODEL_BOAT, 0, "boat");
+  for (i = 0; i < SCENE3D_BUILDER_POSES; i++) {
+    listAdd(&l, false, SCENE3D_MODEL_BUILDER, i, "%s", kPose[i]);
+  }
+  listAdd(&l, false, SCENE3D_MODEL_BUILDER_CHUTE, 0, "builder_chute");
+  for (i = 0; i <= SCENE3D_PILL_DAMAGE_MAX; i++) {
+    listAdd(&l, false, SCENE3D_MODEL_PILL, i, "pill_%02d", i);
+  }
+  listAdd(&l, false, SCENE3D_MODEL_BASE, 0, "base");
+  listAdd(&l, false, SCENE3D_MODEL_MINE, 0, "mine");
+  listAdd(&l, false, SCENE3D_MODEL_WRECK, 0, "wreck");
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    listAdd(&l, false, SCENE3D_MODEL_TREE, i, "tree_%d", i);
+    listAdd(&l, false, SCENE3D_GLTF_TREE_FAR, i, "tree_%d_far", i);
+  }
+
+  /* Every other model and param, for testing. Every lean of the tank but
+     level, which the skin folder has. */
+  for (i = 1; i <= SCENE3D_TANK_LEAN_LEVELS * SCENE3D_TANK_LEAN_LEVELS; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_TANK, i, "tank_lean_%02d", i);
+  }
+  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+    listAdd(&l, true, SCENE3D_GLTF_TREE_FAR_TRUNK, i, "tree_%d_far_trunk", i);
+    listAdd(&l, true, SCENE3D_GLTF_TREE_TOP, i, "tree_%d_top", i);
+  }
+  listAdd(&l, true, SCENE3D_MODEL_SHELL, 0, "shell");
+  for (i = 0; i < SCENE3D_EXPLOSION_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_EXPLOSION, i, "explosion_%d", i);
+  }
+  for (i = 0; i < SCENE3D_PUFF_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_PUFF, i, "puff_%d", i);
+  }
+  for (i = 0; i < SCENE3D_MUZZLE_FLASH_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_MUZZLE_FLASH, i, "muzzle_flash_%d", i);
+  }
+  for (i = 0; i < SCENE3D_EXPLOSION_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_SPLASH, i, "splash_%d", i);
+  }
+  for (i = 0; i < SCENE3D_FLAME_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_FLAME, i, "flame_%d", i);
+  }
+  for (i = 0; i < SCENE3D_DEBRIS_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_DEBRIS, i, "debris_%d", i);
+  }
+  for (i = 0; i < SCENE3D_RIPPLE_PARAMS; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_RIPPLE, i, "ripple_%s%02d",
+            i >= SCENE3D_RIPPLE_GENTLE ? "gentle_" : "",
+            i % SCENE3D_RIPPLE_STAGES);
+  }
+  for (i = 0; i < SCENE3D_SCAFFOLD_PARAMS; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_SCAFFOLD, i, "scaffold%s%s%s",
+            (i & SCENE3D_SCAFFOLD_SMALL) ? "_small" : "",
+            (i & SCENE3D_SCAFFOLD_TOP) ? "_top" : "_course",
+            (i & SCENE3D_SCAFFOLD_SHADE) ? "_shade" : "");
+  }
+  for (i = 0; i < SCENE3D_SPARK_STAGES; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_SPARKS, i, "sparks_%d", i);
+  }
+  for (i = 0; i < SCENE3D_AERIAL_PARAMS; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_AERIAL, i, "aerial_%s%d",
+            i >= SCENE3D_AERIAL_PIECES ? "own_" : "",
+            i % SCENE3D_AERIAL_PIECES);
+  }
+  for (i = 0; i < SCENE3D_BIRD_PARAMS; i++) {
+    listAdd(&l, true, SCENE3D_MODEL_BIRD, i, "bird_flap_%d_fade_%d",
+            i % SCENE3D_BIRD_FLAPS, i / SCENE3D_BIRD_FLAPS);
+  }
+  for (i = 1; i <= SCENE3D_BEAM_STEPS; i++) {
+    listAdd(&l, true, SCENE3D_GLTF_BEAM, i, "beam_%d", i);
+  }
+  return l.count;
+}
+
+/* ---- reading ---- */
+
+#define GLTF_BYTE           5120
+#define GLTF_SHORT          5122
+#define GLTF_UNSIGNED_SHORT 5123
+
+/* Links to a square round a track, as scene3d_models.c and the shader have
+ * it. */
+#define TRACK_LINKS_PER_SQUARE 12.0f
+/* What a vertex's tag is worked out as: none, or its material. */
+#define WORK_NONE 0xFFu
+
+static const uint8_t kReadGrey[4] = { 128, 128, 128, 255 };
+
+/* What a primitive's material says it is. */
+typedef struct ReadMat {
+  int              material;  /* SCENE3D_MATERIAL_* */
+  int              side;      /* a track's: 0 by x, 1 left, 2 right */
+  bool             noNormal;
+  bool             team;      /* coloured by shade of the team colour */
+  Scene3dGltfShade shade;
+  float            factor[4]; /* baseColorFactor */
+} ReadMat;
+
+/* An accessor, checked against the bytes it reads. */
+typedef struct Acc {
+  const uint8_t *at;      /* its first element */
+  uint32_t       count;
+  uint32_t       stride;
+  int            comp;    /* componentType */
+  int            width;   /* components to an element */
+  bool           normalized;
+} Acc;
+
+typedef struct Reader {
+  const uint8_t *bin;
+  uint32_t       binLength; /* the buffer's byteLength */
+  const cJSON  **acc, **view, **mesh, **node;
+  uint32_t       accCount, viewCount, meshCount, nodeCount;
+  ReadMat       *mat;
+  uint32_t       matCount;
+  ReadMat        plain;
+  uint8_t        team[4];
+  uint8_t       *visited; /* by node */
+  uint8_t       *work;    /* by vertex: the material to work its tag out for,
+                             or WORK_NONE */
+  uint8_t       *side;    /* by vertex: its material's side */
+  uint32_t       prims;
+  Scene3dMesh   *out;
+  const char    *why;
+} Reader;
+
+static bool fail(Reader *r, const char *why) {
+  if (r->why == NULL) r->why = why;
+  return false;
+}
+
+static uint32_t le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+static const cJSON *member(const cJSON *obj, const char *key) {
+  return cJSON_IsObject(obj) ? cJSON_GetObjectItemCaseSensitive(obj, key)
+                             : NULL;
+}
+
+/* A finite number. */
+static bool numberOf(const cJSON *item, double *out) {
+  if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble)) return false;
+  *out = item->valuedouble;
+  return true;
+}
+
+/* A whole number 0 .. max under key: fallback where it is not there and not
+ * required. */
+static bool wholeOf(Reader *r, const cJSON *obj, const char *key,
+                    uint32_t max, bool required, uint32_t fallback,
+                    uint32_t *out, const char *why) {
+  const cJSON *item = member(obj, key);
+  double v;
+  if (item == NULL) {
+    if (required) return fail(r, why);
+    *out = fallback;
+    return true;
+  }
+  if (!numberOf(item, &v) || v < 0.0 || v > (double)max || v != floor(v)) {
+    return fail(r, why);
+  }
+  *out = (uint32_t)v;
+  return true;
+}
+
+/* n finite numbers in an array under key; false where it is there and is
+ * not that. *there says whether it is there. */
+static bool numbersOf(Reader *r, const cJSON *obj, const char *key, int n,
+                      double *out, bool *there, const char *why) {
+  const cJSON *arr = member(obj, key), *item;
+  int i = 0;
+  *there = arr != NULL;
+  if (arr == NULL) return true;
+  if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) != n) {
+    return fail(r, why);
+  }
+  cJSON_ArrayForEach(item, arr) {
+    if (!numberOf(item, &out[i++])) {
+      return fail(r, "a number in the file is not finite");
+    }
+  }
+  return true;
+}
+
+/* An array of the root's as a table, with no more than max entries. */
+static bool tableOf(Reader *r, const cJSON *root, const char *key,
+                    uint32_t max, const cJSON ***out, uint32_t *count) {
+  const cJSON *arr = member(root, key), *item;
+  uint32_t n = 0;
+  *out = NULL;
+  *count = 0;
+  if (arr == NULL) return true;
+  if (!cJSON_IsArray(arr)) return fail(r, "a top-level list is not a list");
+  cJSON_ArrayForEach(item, arr) {
+    if (++n > max) return fail(r, "too many entries in a top-level list");
+  }
+  if (n == 0) return true;
+  *out = (const cJSON **)malloc(n * sizeof(**out));
+  if (*out == NULL) return fail(r, "out of memory");
+  n = 0;
+  cJSON_ArrayForEach(item, arr) (*out)[n++] = item;
+  *count = n;
+  return true;
+}
+
+static uint32_t compSize(int comp) {
+  switch (comp) {
+    case GLTF_BYTE:
+    case GLTF_UNSIGNED_BYTE:
+      return 1;
+    case GLTF_SHORT:
+    case GLTF_UNSIGNED_SHORT:
+      return 2;
+    case GLTF_UNSIGNED_INT:
+    case GLTF_FLOAT:
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+/* Accessor `index`, every byte it reads checked to be in the buffer. */
+static bool accessorOf(Reader *r, uint32_t index, Acc *a) {
+  const cJSON *acc, *view, *type, *norm;
+  uint32_t viewIndex, comp, count, offset, buffer, viewOffset, viewLength;
+  uint32_t stride, size;
+  uint64_t end;
+
+  if (index >= r->accCount) return fail(r, "an accessor that is not there");
+  acc = r->acc[index];
+  if (!cJSON_IsObject(acc)) return fail(r, "an accessor is not an object");
+  if (member(acc, "sparse") != NULL) {
+    return fail(r, "a sparse accessor, which is not read");
+  }
+  if (!wholeOf(r, acc, "bufferView", 0xFFFFFFFFu, true, 0, &viewIndex,
+               "an accessor with no buffer view") ||
+      !wholeOf(r, acc, "componentType", 0xFFFFu, true, 0, &comp,
+               "an accessor with no component type") ||
+      !wholeOf(r, acc, "count", 3u * SCENE3D_GLTF_READ_TRIS_MAX, true, 0,
+               &count, "an accessor's count is missing or too big") ||
+      !wholeOf(r, acc, "byteOffset", 0xFFFFFFFFu, false, 0, &offset,
+               "an accessor's byte offset is not a whole number")) {
+    return false;
+  }
+  if (count == 0) return fail(r, "an accessor with no elements");
+  if (viewIndex >= r->viewCount) {
+    return fail(r, "an accessor's buffer view is not there");
+  }
+  a->comp = (int)comp;
+  if (compSize(a->comp) == 0) {
+    return fail(r, "an accessor's component type is not one glTF has");
+  }
+  type = member(acc, "type");
+  if (!cJSON_IsString(type)) return fail(r, "an accessor with no type");
+  if (strcmp(type->valuestring, "SCALAR") == 0) {
+    a->width = 1;
+  } else if (strcmp(type->valuestring, "VEC2") == 0) {
+    a->width = 2;
+  } else if (strcmp(type->valuestring, "VEC3") == 0) {
+    a->width = 3;
+  } else if (strcmp(type->valuestring, "VEC4") == 0) {
+    a->width = 4;
+  } else {
+    return fail(r, "an accessor of a type that is not read");
+  }
+  norm = member(acc, "normalized");
+  if (norm != NULL && !cJSON_IsBool(norm)) {
+    return fail(r, "an accessor's normalized is not true or false");
+  }
+  a->normalized = cJSON_IsTrue(norm);
+
+  view = r->view[viewIndex];
+  if (!cJSON_IsObject(view)) return fail(r, "a buffer view is not an object");
+  if (member(view, "byteStride") != NULL) {
+    if (!wholeOf(r, view, "byteStride", 252u, true, 0, &stride,
+                 "a buffer view's stride is not 4 to 252")) {
+      return false;
+    }
+    if (stride < 4) return fail(r, "a buffer view's stride is not 4 to 252");
+  } else {
+    stride = 0;
+  }
+  if (!wholeOf(r, view, "buffer", 0xFFFFFFFFu, true, 0, &buffer,
+               "a buffer view with no buffer") ||
+      !wholeOf(r, view, "byteOffset", 0xFFFFFFFFu, false, 0, &viewOffset,
+               "a buffer view's byte offset is not a whole number") ||
+      !wholeOf(r, view, "byteLength", 0xFFFFFFFFu, true, 0, &viewLength,
+               "a buffer view with no byte length")) {
+    return false;
+  }
+  if (buffer != 0) return fail(r, "a buffer view's buffer is not there");
+  if ((uint64_t)viewOffset + viewLength > r->binLength) {
+    return fail(r, "a buffer view runs past the end of the buffer");
+  }
+  size = compSize(a->comp) * (uint32_t)a->width;
+  if (stride == 0) stride = size;
+  if (stride < size) {
+    return fail(r, "a buffer view's stride is shorter than its elements");
+  }
+  /* count is at most 3 * SCENE3D_GLTF_READ_TRIS_MAX and stride 252, so
+     none of this comes near 64 bits. */
+  end = (uint64_t)offset + (uint64_t)(count - 1u) * stride + size;
+  if (end > viewLength) {
+    return fail(r, "an accessor runs past the end of its buffer view");
+  }
+  a->at = r->bin + viewOffset + offset;
+  a->count = count;
+  a->stride = stride;
+  return true;
+}
+
+/* Component k of element i as a number, normalised where the accessor
+ * is. */
+static double compAt(const Acc *a, uint32_t i, int k) {
+  const uint8_t *p = a->at + (size_t)i * a->stride +
+                     (size_t)k * compSize(a->comp);
+  switch (a->comp) {
+    case GLTF_FLOAT: {
+      float f;
+      memcpy(&f, p, sizeof(f));
+      return (double)f;
+    }
+    case GLTF_UNSIGNED_BYTE:
+      return a->normalized ? (double)p[0] / 255.0 : (double)p[0];
+    case GLTF_UNSIGNED_SHORT: {
+      unsigned v = (unsigned)p[0] | ((unsigned)p[1] << 8);
+      return a->normalized ? (double)v / 65535.0 : (double)v;
+    }
+    case GLTF_UNSIGNED_INT:
+      return (double)le32(p);
+    case GLTF_BYTE: {
+      double v = (double)(int8_t)p[0];
+      return a->normalized ? (v / 127.0 < -1.0 ? -1.0 : v / 127.0) : v;
+    }
+    default: {
+      double v = (double)(int16_t)((unsigned)p[0] | ((unsigned)p[1] << 8));
+      return a->normalized ? (v / 32767.0 < -1.0 ? -1.0 : v / 32767.0) : v;
+    }
+  }
+}
+
+/* Component k of float element i, as it is stored. */
+static float floatAt(const Acc *a, uint32_t i, int k) {
+  float f;
+  memcpy(&f, a->at + (size_t)i * a->stride + (size_t)k * 4u, sizeof(f));
+  return f;
+}
+
+/* One colour component as a byte. */
+static uint8_t colourAt(const Acc *a, uint32_t i, int k) {
+  const uint8_t *p = a->at + (size_t)i * a->stride +
+                     (size_t)k * compSize(a->comp);
+  if (a->comp == GLTF_UNSIGNED_BYTE) return p[0];
+  if (a->comp == GLTF_UNSIGNED_SHORT) {
+    unsigned v = (unsigned)p[0] | ((unsigned)p[1] << 8);
+    return (uint8_t)((v * 255u + 32767u) / 65535u);
+  }
+  {
+    float f = floatAt(a, i, k);
+    if (!(f > 0.0f)) return 0;
+    if (f >= 1.0f) return 255;
+    return (uint8_t)(f * 255.0f + 0.5f);
+  }
+}
+
+/* ---- material names ---- */
+
+/* The materials by the names the writer gives them. */
+static int materialOfName(const char *s, int *side) {
+  static const char *const kNames[] = {
+    "unlit",  "plain",      "water",  "ground", "masonry", "swamp",
+    "rock",   "glow",       "track",  "leaves", "flag",    "gun",
+    "bow_wave", "leaves_far", "facing", "canopy", "tuft",  "paving",
+    "foam"
+  };
+  int i;
+  *side = 0;
+  if (s[0] == '\0') return (int)SCENE3D_MATERIAL_PLAIN;
+  if (strcmp(s, "track_left") == 0) {
+    *side = 1;
+    return (int)SCENE3D_MATERIAL_TRACK;
+  }
+  if (strcmp(s, "track_right") == 0) {
+    *side = 2;
+    return (int)SCENE3D_MATERIAL_TRACK;
+  }
+  for (i = 0; i < (int)(sizeof(kNames) / sizeof(kNames[0])); i++) {
+    if (strcmp(s, kNames[i]) == 0) return i;
+  }
+  if (strncmp(s, "material_", 9) == 0) {
+    const char *d = s + 9;
+    int n = 0, digits = 0;
+    while (*d >= '0' && *d <= '9' && digits < 3) {
+      n = n * 10 + (*d - '0');
+      d++;
+      digits++;
+    }
+    /* A tag names at most SCENE3D_LEAF_ANCHOR_STEP - 1. */
+    if (digits > 0 && *d == '\0' && n < (int)SCENE3D_LEAF_ANCHOR_STEP) {
+      return n;
+    }
+  }
+  return -1;
+}
+
+static bool twoDigits(const char *s, int *out) {
+  if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return false;
+  *out = (s[0] - '0') * 10 + (s[1] - '0');
+  return true;
+}
+
+/* "team", "team_light_34" or "team_dark_06_5". */
+static bool shadeOfName(const char *s, Scene3dGltfShade *shade) {
+  int p, d = 0;
+  shade->kind = SCENE3D_GLTF_SHADE_SAME;
+  shade->thousandths = 0;
+  shade->amount = 0.0f;
+  if (strcmp(s, "team") == 0) return true;
+  if (strncmp(s, "team_light_", 11) == 0) {
+    shade->kind = SCENE3D_GLTF_SHADE_LIGHT;
+    s += 11;
+  } else if (strncmp(s, "team_dark_", 10) == 0) {
+    shade->kind = SCENE3D_GLTF_SHADE_DARK;
+    s += 10;
+  } else {
+    return false;
+  }
+  if (!twoDigits(s, &p)) return false;
+  s += 2;
+  if (s[0] == '_' && s[1] >= '0' && s[1] <= '9' && s[2] == '\0') {
+    d = s[1] - '0';
+  } else if (s[0] != '\0') {
+    return false;
+  }
+  shade->thousandths = p * 10 + d;
+  /* The float the writer names, as scene3dGltfFindTeam makes it. */
+  shade->amount = (float)shade->thousandths / 1000.0f;
+  return true;
+}
+
+/* What a material's name says, as the writer's names have it; plain for a
+ * name that is not one. */
+static void parseName(ReadMat *m, const char *name) {
+  char s[GLTF_NAME_SIZE];
+  const char *colour = NULL;
+  size_t n, i;
+  int material, side;
+
+  m->material = (int)SCENE3D_MATERIAL_PLAIN;
+  m->side = 0;
+  m->noNormal = false;
+  m->team = false;
+  n = strlen(name);
+  if (n >= sizeof(s)) return;
+  for (i = 0; i <= n; i++) {
+    char c = name[i];
+    s[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+  }
+  /* Blender's ".001" on a name it has seen twice. */
+  i = n;
+  while (i > 0 && s[i - 1] >= '0' && s[i - 1] <= '9') i--;
+  if (i > 0 && i < n && s[i - 1] == '.') {
+    n = i - 1;
+    s[n] = '\0';
+  }
+  if (n >= 10 && strcmp(s + n - 10, "_no_normal") == 0) {
+    n -= 10;
+    s[n] = '\0';
+    m->noNormal = true;
+  }
+  /* The colour is the part from "team" on. */
+  if (strncmp(s, "team", 4) == 0 && (s[4] == '\0' || s[4] == '_')) {
+    colour = s;
+  } else {
+    char *at = strstr(s, "_team");
+    while (at != NULL && at[5] != '\0' && at[5] != '_') {
+      at = strstr(at + 1, "_team");
+    }
+    if (at != NULL) {
+      *at = '\0';
+      colour = at + 1;
+    }
+  }
+  if (colour != NULL && !shadeOfName(colour, &m->shade)) {
+    m->noNormal = false;
+    return;
+  }
+  material = materialOfName(colour == s ? "" : s, &side);
+  if (material < 0) {
+    m->noNormal = false;
+    return;
+  }
+  m->material = material;
+  m->side = side;
+  m->team = colour != NULL;
+}
+
+static bool readMaterials(Reader *r, const cJSON *root) {
+  const cJSON **mats;
+  uint32_t i;
+  int c;
+
+  r->plain.material = (int)SCENE3D_MATERIAL_PLAIN;
+  for (c = 0; c < 4; c++) r->plain.factor[c] = 1.0f;
+  if (!tableOf(r, root, "materials", SCENE3D_GLTF_READ_MATERIALS_MAX, &mats,
+               &r->matCount)) {
+    return false;
+  }
+  if (r->matCount == 0) return true;
+  r->mat = (ReadMat *)calloc(r->matCount, sizeof(ReadMat));
+  if (r->mat == NULL) {
+    free((void *)mats);
+    return fail(r, "out of memory");
+  }
+  for (i = 0; i < r->matCount; i++) {
+    ReadMat *m = &r->mat[i];
+    const cJSON *name = member(mats[i], "name");
+    const cJSON *pbr = member(mats[i], "pbrMetallicRoughness");
+    const cJSON *amount = member(member(mats[i], "extras"), "amount");
+    double f[4];
+    bool there;
+    *m = r->plain;
+    if (cJSON_IsString(name)) parseName(m, name->valuestring);
+    for (c = 0; c < 4; c++) m->factor[c] = 1.0f;
+    if (!numbersOf(r, pbr, "baseColorFactor", 4, f, &there,
+                   "a material's base colour is not four numbers")) {
+      free((void *)mats);
+      return false;
+    }
+    for (c = 0; there && c < 4; c++) {
+      m->factor[c] = f[c] < 0.0 ? 0.0f : f[c] > 1.0 ? 1.0f : (float)f[c];
+    }
+    /* The extras' amount, where it is one, is the shade's. */
+    if (m->team && m->shade.kind != SCENE3D_GLTF_SHADE_SAME &&
+        numberOf(amount, &f[0]) && f[0] >= 0.0 && f[0] <= 1.0) {
+      m->shade.amount = (float)f[0];
+    }
+  }
+  free((void *)mats);
+  return true;
+}
+
+/* ---- transforms ---- */
+
+/* out = a * b, column-major. out may not be a or b. */
+static void matMul(double out[16], const double a[16], const double b[16]) {
+  int row, col, k;
+  for (col = 0; col < 4; col++) {
+    for (row = 0; row < 4; row++) {
+      double sum = 0.0;
+      for (k = 0; k < 4; k++) sum += a[k * 4 + row] * b[col * 4 + k];
+      out[col * 4 + row] = sum;
+    }
+  }
+}
+
+static void matIdentity(double m[16]) {
+  int i;
+  for (i = 0; i < 16; i++) m[i] = (i % 5 == 0) ? 1.0 : 0.0;
+}
+
+static bool matIsIdentity(const double m[16]) {
+  int i;
+  for (i = 0; i < 16; i++) {
+    if (m[i] != ((i % 5 == 0) ? 1.0 : 0.0)) return false;
+  }
+  return true;
+}
+
+/* A node's own transform. */
+static bool nodeMatrix(Reader *r, const cJSON *node, double m[16]) {
+  double t[3], q[4], s[3], len, x, y, z, w;
+  bool there;
+  int i;
+  if (!numbersOf(r, node, "matrix", 16, m, &there,
+                 "a node's matrix is not sixteen numbers")) {
+    return false;
+  }
+  if (there) {
+    if (m[3] != 0.0 || m[7] != 0.0 || m[11] != 0.0 || m[15] != 1.0) {
+      return fail(r, "a node's matrix is not a move, turn and scale");
+    }
+    return true;
+  }
+  t[0] = t[1] = t[2] = 0.0;
+  q[0] = q[1] = q[2] = 0.0;
+  q[3] = 1.0;
+  s[0] = s[1] = s[2] = 1.0;
+  if (!numbersOf(r, node, "translation", 3, t, &there,
+                 "a node's translation is not three numbers") ||
+      !numbersOf(r, node, "rotation", 4, q, &there,
+                 "a node's rotation is not four numbers") ||
+      !numbersOf(r, node, "scale", 3, s, &there,
+                 "a node's scale is not three numbers")) {
+    return false;
+  }
+  len = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  if (!(len > 1e-9) || !isfinite(len)) {
+    return fail(r, "a node's rotation is not a turn");
+  }
+  if (len != 1.0) {
+    for (i = 0; i < 4; i++) q[i] /= len;
+  }
+  x = q[0];
+  y = q[1];
+  z = q[2];
+  w = q[3];
+  m[0] = (1.0 - 2.0 * (y * y + z * z)) * s[0];
+  m[1] = (2.0 * (x * y + z * w)) * s[0];
+  m[2] = (2.0 * (x * z - y * w)) * s[0];
+  m[3] = 0.0;
+  m[4] = (2.0 * (x * y - z * w)) * s[1];
+  m[5] = (1.0 - 2.0 * (x * x + z * z)) * s[1];
+  m[6] = (2.0 * (y * z + x * w)) * s[1];
+  m[7] = 0.0;
+  m[8] = (2.0 * (x * z + y * w)) * s[2];
+  m[9] = (2.0 * (y * z - x * w)) * s[2];
+  m[10] = (1.0 - 2.0 * (x * x + y * y)) * s[2];
+  m[11] = 0.0;
+  m[12] = t[0];
+  m[13] = t[1];
+  m[14] = t[2];
+  m[15] = 1.0;
+  return true;
+}
+
+/* ---- primitives ---- */
+
+static bool isFiniteVec(const float *v, int n) {
+  int i;
+  for (i = 0; i < n; i++) {
+    if (!isfinite(v[i])) return false;
+  }
+  return true;
+}
+
+/* Whether a material is named in the tag when the file does not say: the
+ * ones that move, and paving's is in its normal. */
+static bool movedMaterial(int material) {
+  return material >= (int)SCENE3D_MATERIAL_TRACK &&
+         material != (int)SCENE3D_MATERIAL_PAVING;
+}
+
+/* An attribute's accessor where the primitive has it: false where it has it
+ * and it is not `width` components of a type `types` allows (bits: 1 float,
+ * 2 normalised byte, 4 normalised short, 8 any of the index types), or not
+ * `count` long where count is not 0. */
+#define TYPES_FLOAT 1
+#define TYPES_UNORM8 2
+#define TYPES_UNORM16 4
+#define TYPES_INDEX 8
+static bool attributeOf(Reader *r, const cJSON *attrs, const char *key,
+                        int widthLo, int widthHi, int types, uint32_t count,
+                        Acc *a, bool *there) {
+  uint32_t index;
+  bool ok;
+  *there = member(attrs, key) != NULL;
+  if (!*there) return true;
+  if (!wholeOf(r, attrs, key, 0xFFFFFFFFu, true, 0, &index,
+               "an attribute's accessor is not a whole number") ||
+      !accessorOf(r, index, a)) {
+    return false;
+  }
+  if (a->width < widthLo || a->width > widthHi) {
+    return fail(r, "an attribute has the wrong number of components");
+  }
+  ok = ((types & TYPES_FLOAT) && a->comp == GLTF_FLOAT) ||
+       ((types & TYPES_UNORM8) && a->comp == GLTF_UNSIGNED_BYTE &&
+        a->normalized) ||
+       ((types & TYPES_UNORM16) && a->comp == GLTF_UNSIGNED_SHORT &&
+        a->normalized) ||
+       ((types & TYPES_INDEX) && !a->normalized &&
+        (a->comp == GLTF_UNSIGNED_BYTE || a->comp == GLTF_UNSIGNED_SHORT ||
+         a->comp == GLTF_UNSIGNED_INT));
+  if (!ok) return fail(r, "an attribute is stored in a type that is not read");
+  if (count != 0 && a->count != count) {
+    return fail(r, "a primitive's attributes are not all one length");
+  }
+  return true;
+}
+
+static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
+  const cJSON *attrs = member(prim, "attributes");
+  Acc pos, nor, col, uv, tag, idx;
+  bool hasNor, hasCol, hasUv, hasTag, hasIdx, there, identity, mirror;
+  const ReadMat *mat = &r->plain;
+  uint32_t mode, n, i, tris, first, matIndex;
+  double nm[9], det;
+  Scene3dMesh *out = r->out;
+  int k;
+
+  if (!wholeOf(r, prim, "mode", 6u, false, GLTF_TRIANGLES, &mode,
+               "a primitive's mode is not one glTF has")) {
+    return false;
+  }
+  if (mode != GLTF_TRIANGLES) return fail(r, "a primitive that is not triangles");
+  if (!cJSON_IsObject(attrs)) return fail(r, "a primitive with no attributes");
+  if (member(attrs, "POSITION") == NULL) {
+    return fail(r, "a primitive with no positions");
+  }
+  if (!attributeOf(r, attrs, "POSITION", 3, 3, TYPES_FLOAT, 0, &pos, &there)) {
+    return false;
+  }
+  n = pos.count;
+  if (!attributeOf(r, attrs, "NORMAL", 3, 3, TYPES_FLOAT, n, &nor, &hasNor) ||
+      !attributeOf(r, attrs, "COLOR_0", 3, 4,
+                   TYPES_FLOAT | TYPES_UNORM8 | TYPES_UNORM16, n, &col,
+                   &hasCol) ||
+      !attributeOf(r, attrs, "TEXCOORD_0", 2, 2,
+                   TYPES_FLOAT | TYPES_UNORM8 | TYPES_UNORM16, n, &uv,
+                   &hasUv) ||
+      !attributeOf(r, attrs, "_TAG", 2, 2, TYPES_FLOAT, n, &tag, &hasTag) ||
+      !attributeOf(r, prim, "indices", 1, 1, TYPES_INDEX, 0, &idx, &hasIdx)) {
+    return false;
+  }
+  tris = hasIdx ? idx.count : n;
+  if (tris % 3 != 0) {
+    return fail(r, "a primitive's corners are not a whole number of triangles");
+  }
+  tris /= 3;
+  if (n > SCENE3D_GLTF_READ_VERTS_MAX - out->vertCount) {
+    return fail(r, "too many vertices");
+  }
+  if (tris > SCENE3D_GLTF_READ_TRIS_MAX - out->indexCount / 3u) {
+    return fail(r, "too many triangles");
+  }
+  if (member(prim, "material") != NULL) {
+    if (!wholeOf(r, prim, "material", 0xFFFFFFFFu, true, 0, &matIndex,
+                 "a primitive's material is not a whole number")) {
+      return false;
+    }
+    if (matIndex >= r->matCount) {
+      return fail(r, "a primitive's material is not there");
+    }
+    mat = &r->mat[matIndex];
+  }
+
+  /* The normals' turn: the inverse of the transform's transpose, which is
+     its cofactors over its determinant; the determinant's sign is all that
+     is kept of it, since the normals are made unit length again. */
+  identity = matIsIdentity(m);
+  det = m[0] * (m[5] * m[10] - m[9] * m[6]) -
+        m[4] * (m[1] * m[10] - m[9] * m[2]) +
+        m[8] * (m[1] * m[6] - m[5] * m[2]);
+  if (!(fabs(det) > 1e-12) || !isfinite(det)) {
+    return fail(r, "a node's transform flattens the model");
+  }
+  mirror = det < 0.0;
+  {
+    double sign = mirror ? -1.0 : 1.0;
+    /* Row by row, nm[row * 3 + col] the cofactor of the transform's entry
+       at that row and column (the transform is column-major). */
+    nm[0] = sign * (m[5] * m[10] - m[9] * m[6]);
+    nm[1] = sign * (m[9] * m[2] - m[1] * m[10]);
+    nm[2] = sign * (m[1] * m[6] - m[5] * m[2]);
+    nm[3] = sign * (m[8] * m[6] - m[4] * m[10]);
+    nm[4] = sign * (m[0] * m[10] - m[8] * m[2]);
+    nm[5] = sign * (m[4] * m[2] - m[0] * m[6]);
+    nm[6] = sign * (m[4] * m[9] - m[8] * m[5]);
+    nm[7] = sign * (m[8] * m[1] - m[0] * m[9]);
+    nm[8] = sign * (m[0] * m[5] - m[4] * m[1]);
+  }
+
+  if (!scene3dMeshReserve(out, n, tris * 3u)) return fail(r, "out of memory");
+  first = out->vertCount;
+  for (i = 0; i < n; i++) {
+    Scene3dVertex *v = &out->verts[first + i];
+    for (k = 0; k < 3; k++) v->pos[k] = floatAt(&pos, i, k);
+    if (!isFiniteVec(v->pos, 3)) return fail(r, "a position is not finite");
+    if (!identity) {
+      double p[3];
+      for (k = 0; k < 3; k++) {
+        p[k] = m[k] * v->pos[0] + m[4 + k] * v->pos[1] +
+               m[8 + k] * v->pos[2] + m[12 + k];
+        /* Checked before it is made a float, which it might not fit. */
+        if (!(fabs(p[k]) <= (double)SCENE3D_GLTF_READ_COORD_MAX)) {
+          return fail(r, "a vertex is too far from the model's origin");
+        }
+      }
+      for (k = 0; k < 3; k++) v->pos[k] = (float)p[k];
+    }
+    for (k = 0; k < 3; k++) {
+      if (!(fabsf(v->pos[k]) <= SCENE3D_GLTF_READ_COORD_MAX)) {
+        return fail(r, "a vertex is too far from the model's origin");
+      }
+    }
+    v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+    if (hasNor) {
+      for (k = 0; k < 3; k++) v->normal[k] = floatAt(&nor, i, k);
+      if (!isFiniteVec(v->normal, 3)) return fail(r, "a normal is not finite");
+      {
+        /* NORMAL is unit length. One far from it is made so (a writer's
+           file is within a rounding of it and is left exactly as it is), so
+           that the material's number times it is the length that names the
+           material. */
+        double len = sqrt((double)v->normal[0] * v->normal[0] +
+                          (double)v->normal[1] * v->normal[1] +
+                          (double)v->normal[2] * v->normal[2]);
+        if (!(len >= 0.5 && len <= 2.0)) {
+          for (k = 0; k < 3; k++) {
+            v->normal[k] = len > 1e-30 ? (float)(v->normal[k] / len) : 0.0f;
+          }
+        }
+      }
+      if (!identity) {
+        double q[3], len;
+        for (k = 0; k < 3; k++) {
+          q[k] = nm[k * 3] * v->normal[0] + nm[k * 3 + 1] * v->normal[1] +
+                 nm[k * 3 + 2] * v->normal[2];
+        }
+        len = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+        if (!isfinite(len)) {
+          return fail(r, "a node's transform turns a normal to nothing");
+        }
+        for (k = 0; k < 3; k++) {
+          v->normal[k] = len > 1e-30 ? (float)(q[k] / len) : 0.0f;
+        }
+      }
+    }
+    v->rgba[0] = v->rgba[1] = v->rgba[2] = v->rgba[3] = 255;
+    if (hasCol) {
+      if (col.comp == GLTF_FLOAT) {
+        for (k = 0; k < col.width; k++) {
+          if (!isfinite(floatAt(&col, i, k))) {
+            return fail(r, "a colour is not finite");
+          }
+        }
+      }
+      for (k = 0; k < col.width; k++) v->rgba[k] = colourAt(&col, i, k);
+    }
+    for (k = 0; k < 4; k++) {
+      if (mat->factor[k] != 1.0f) {
+        v->rgba[k] = (uint8_t)((float)v->rgba[k] * mat->factor[k] + 0.5f);
+      }
+    }
+    if (mat->team) scene3dGltfShadeApply(&mat->shade, r->team, v->rgba);
+    v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+    if (hasUv) {
+      for (k = 0; k < 2; k++) {
+        v->uv[k] = uv.comp == GLTF_FLOAT ? floatAt(&uv, i, k)
+                                         : (float)compAt(&uv, i, k);
+      }
+      if (!isFiniteVec(v->uv, 2)) {
+        return fail(r, "a texture coordinate is not finite");
+      }
+    }
+    r->work[first + i] = WORK_NONE;
+    /* A track's side: by its name, or as the drawer has it by x. */
+    r->side[first + i] = (uint8_t)(mat->side != 0 ? mat->side
+                                   : v->pos[0] < 0.0f ? 1 : 2);
+    if (hasTag) {
+      v->tag[0] = floatAt(&tag, i, 0);
+      v->tag[1] = floatAt(&tag, i, 1);
+      if (!isFiniteVec(v->tag, 2)) return fail(r, "a tag is not finite");
+    } else if (mat->noNormal || movedMaterial(mat->material)) {
+      v->tag[0] = (float)mat->material;
+      v->tag[1] = 0.0f;
+      r->work[first + i] = (uint8_t)mat->material;
+    } else {
+      v->tag[0] = SCENE3D_TAG_NONE;
+      v->tag[1] = 0.0f;
+    }
+  }
+  for (i = 0; i < tris * 3u; i++) {
+    uint32_t at = hasIdx ? (uint32_t)compAt(&idx, i, 0) : i;
+    if (at >= n) return fail(r, "an index past the primitive's vertices");
+    out->indices[out->indexCount + i] = first + at;
+  }
+  if (mirror) {
+    /* A mirrored triangle faces in: wound the other way it faces out. */
+    for (i = 0; i < tris * 3u; i += 3) {
+      uint32_t *t = &out->indices[out->indexCount + i];
+      uint32_t swap = t[1];
+      t[1] = t[2];
+      t[2] = swap;
+    }
+  }
+  if (!hasNor) {
+    /* Each vertex the average of its faces' directions, by their area. */
+    for (i = 0; i < tris * 3u; i += 3) {
+      const uint32_t *t = &out->indices[out->indexCount + i];
+      const float *p0 = out->verts[t[0]].pos, *p1 = out->verts[t[1]].pos;
+      const float *p2 = out->verts[t[2]].pos;
+      float e1[3], e2[3], c[3];
+      int corner;
+      for (k = 0; k < 3; k++) {
+        e1[k] = p1[k] - p0[k];
+        e2[k] = p2[k] - p0[k];
+      }
+      c[0] = e1[1] * e2[2] - e1[2] * e2[1];
+      c[1] = e1[2] * e2[0] - e1[0] * e2[2];
+      c[2] = e1[0] * e2[1] - e1[1] * e2[0];
+      for (corner = 0; corner < 3; corner++) {
+        for (k = 0; k < 3; k++) out->verts[t[corner]].normal[k] += c[k];
+      }
+    }
+    for (i = first; i < first + n; i++) {
+      float *q = out->verts[i].normal;
+      float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+      for (k = 0; k < 3; k++) q[k] = len > 1e-30f ? q[k] / len : 0.0f;
+    }
+  }
+  /* The material in the normal's length, or the normal left free where
+     the tag names it. */
+  for (i = first; i < first + n; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    if (SCENE3D_VERTEX_NAMED(v)) {
+      if (mat->noNormal) v->normal[0] = v->normal[1] = v->normal[2] = 0.0f;
+    } else {
+      float len = (float)mat->material;
+      for (k = 0; k < 3; k++) v->normal[k] *= len;
+    }
+  }
+  out->vertCount += n;
+  out->indexCount += tris * 3u;
+  return true;
+}
+
+static bool readMeshOf(Reader *r, uint32_t index, const double m[16]) {
+  const cJSON *prims, *prim;
+  if (index >= r->meshCount) return fail(r, "a node's mesh is not there");
+  prims = member(r->mesh[index], "primitives");
+  if (!cJSON_IsArray(prims)) return fail(r, "a mesh with no primitives");
+  cJSON_ArrayForEach(prim, prims) {
+    if (++r->prims > SCENE3D_GLTF_READ_PRIMS_MAX) {
+      return fail(r, "too many primitives");
+    }
+    if (!cJSON_IsObject(prim)) return fail(r, "a primitive is not an object");
+    if (!readPrimitive(r, prim, m)) return false;
+  }
+  return true;
+}
+
+static bool visitNode(Reader *r, uint32_t index, const double parent[16],
+                      uint32_t depth) {
+  const cJSON *node, *children, *child;
+  double local[16], world[16];
+  uint32_t meshIndex, childIndex;
+
+  if (index >= r->nodeCount) return fail(r, "a node that is not there");
+  if (depth >= SCENE3D_GLTF_READ_DEPTH_MAX) {
+    return fail(r, "nodes are nested too deep");
+  }
+  if (r->visited[index]) {
+    return fail(r, "a node is reached twice, or nodes are in a loop");
+  }
+  r->visited[index] = 1;
+  node = r->node[index];
+  if (!cJSON_IsObject(node)) return fail(r, "a node is not an object");
+  if (!nodeMatrix(r, node, local)) return false;
+  matMul(world, parent, local);
+  if (member(node, "mesh") != NULL) {
+    if (!wholeOf(r, node, "mesh", 0xFFFFFFFFu, true, 0, &meshIndex,
+                 "a node's mesh is not a whole number") ||
+        !readMeshOf(r, meshIndex, world)) {
+      return false;
+    }
+  }
+  children = member(node, "children");
+  if (children != NULL && !cJSON_IsArray(children)) {
+    return fail(r, "a node's children are not a list");
+  }
+  cJSON_ArrayForEach(child, children) {
+    double v;
+    if (!numberOf(child, &v) || v < 0.0 || v != floor(v) ||
+        v >= (double)r->nodeCount) {
+      return fail(r, "a node's child is not there");
+    }
+    childIndex = (uint32_t)v;
+    if (!visitNode(r, childIndex, world, depth + 1u)) return false;
+  }
+  return true;
+}
+
+/* The nodes the default scene draws. */
+static bool readScene(Reader *r, const cJSON *root) {
+  const cJSON **scenes = NULL;
+  uint32_t sceneCount = 0, sceneIndex, i;
+  double identity[16];
+  bool ok = true;
+
+  matIdentity(identity);
+  if (!tableOf(r, root, "scenes", SCENE3D_GLTF_READ_ARRAYS_MAX, &scenes,
+               &sceneCount) ||
+      !wholeOf(r, root, "scene", 0xFFFFFFFFu, false, 0, &sceneIndex,
+               "the scene is not a whole number")) {
+    free((void *)scenes);
+    return false;
+  }
+  if (sceneCount > 0) {
+    const cJSON *nodes, *item;
+    if (sceneIndex >= sceneCount) {
+      free((void *)scenes);
+      return fail(r, "the scene is not there");
+    }
+    nodes = member(scenes[sceneIndex], "nodes");
+    if (nodes != NULL && !cJSON_IsArray(nodes)) {
+      ok = fail(r, "a scene's nodes are not a list");
+    }
+    cJSON_ArrayForEach(item, nodes) {
+      double v;
+      if (!ok) break;
+      if (!numberOf(item, &v) || v < 0.0 || v != floor(v) ||
+          v >= (double)r->nodeCount) {
+        ok = fail(r, "a scene's node is not there");
+      } else {
+        ok = visitNode(r, (uint32_t)v, identity, 0);
+      }
+    }
+    free((void *)scenes);
+    return ok;
+  } else if (member(root, "scene") != NULL) {
+    return fail(r, "the scene is not there");
+  }
+  /* No scene: every node that is no node's child. */
+  {
+    uint8_t *child = (uint8_t *)calloc(r->nodeCount + 1u, 1);
+    if (child == NULL) return fail(r, "out of memory");
+    for (i = 0; i < r->nodeCount; i++) {
+      const cJSON *item;
+      cJSON_ArrayForEach(item, member(r->node[i], "children")) {
+        double v;
+        if (numberOf(item, &v) && v >= 0.0 && v < (double)r->nodeCount &&
+            v == floor(v)) {
+          child[(uint32_t)v] = 1;
+        }
+      }
+    }
+    for (i = 0; ok && i < r->nodeCount; i++) {
+      if (!child[i]) ok = visitNode(r, i, identity, 0);
+    }
+    free(child);
+  }
+  return ok;
+}
+
+/* ---- tags worked out from the shape ---- */
+
+typedef struct ZY {
+  float z, y;
+} ZY;
+
+/* A corner of a track's outline and its place round it. */
+typedef struct Corner {
+  ZY       at;
+  uint32_t index;
+} Corner;
+
+static int compareZY(const void *a, const void *b) {
+  const ZY *p = (const ZY *)a, *q = (const ZY *)b;
+  if (p->z != q->z) return p->z < q->z ? -1 : 1;
+  if (p->y != q->y) return p->y < q->y ? -1 : 1;
+  return 0;
+}
+
+static int compareCorner(const void *a, const void *b) {
+  return compareZY(&((const Corner *)a)->at, &((const Corner *)b)->at);
+}
+
+static double turnZY(ZY o, ZY a, ZY b) {
+  return ((double)a.z - o.z) * ((double)b.y - o.y) -
+         ((double)a.y - o.y) * ((double)b.z - o.z);
+}
+
+/* One side's track: how far round its loop each vertex is, as addTrack in
+ * scene3d_models.c puts it. The loop is the outline of the track seen from
+ * the side, (z, y), counter-clockwise from its frontmost point (the lower
+ * where two are as far forward), stretched to a whole number of links;
+ * for a built-in track that is the loop it was made round, so a vertex on
+ * it carries exactly what the built-in's does. A vertex inside the outline
+ * carries what the nearest vertex on it that shares a triangle with it
+ * carries, as the inner edge of a built-in track's band does; with none, it
+ * takes the place on the outline that a line from the outline's middle
+ * through the vertex meets. A vertex whose every triangle runs from the
+ * loop's end back to its start carries the loop's end in place of its
+ * start. */
+static bool workTrack(Reader *r, int side) {
+  Scene3dMesh *m = r->out;
+  uint32_t n = 0, h = 0, i, k, t;
+  ZY *pts = NULL, *hull = NULL, mid;
+  float *at = NULL, *arc = NULL, *nearest = NULL, round, links, fit, whole;
+  uint32_t *local = NULL, *tris = NULL, *lifts = NULL;
+  uint8_t *onLoop = NULL;
+  Corner *corners = NULL;
+  double *turn = NULL;
+  const double kRound = 6.283185307179586;
+  bool ok = false;
+
+  for (i = 0; i < m->vertCount; i++) {
+    if (r->work[i] == (uint8_t)SCENE3D_MATERIAL_TRACK && r->side[i] == side) n++;
+  }
+  if (n == 0) return true;
+  pts = (ZY *)malloc(n * sizeof(ZY));
+  hull = (ZY *)malloc((2u * n + 1u) * sizeof(ZY));
+  at = (float *)malloc((2u * n + 2u) * sizeof(float));
+  arc = (float *)malloc(n * sizeof(float));
+  nearest = (float *)malloc(n * sizeof(float));
+  local = (uint32_t *)malloc(m->vertCount * sizeof(uint32_t));
+  tris = (uint32_t *)calloc(n, sizeof(uint32_t));
+  lifts = (uint32_t *)calloc(n, sizeof(uint32_t));
+  onLoop = (uint8_t *)calloc(n, 1);
+  if (pts == NULL || hull == NULL || at == NULL || arc == NULL ||
+      nearest == NULL || local == NULL || tris == NULL || lifts == NULL ||
+      onLoop == NULL) {
+    goto done;
+  }
+  for (i = 0, k = 0; i < m->vertCount; i++) {
+    local[i] = 0xFFFFFFFFu;
+    if (r->work[i] == (uint8_t)SCENE3D_MATERIAL_TRACK && r->side[i] == side) {
+      pts[k].z = m->verts[i].pos[2];
+      pts[k].y = m->verts[i].pos[1];
+      local[i] = k++;
+    }
+  }
+  /* The outline: a convex hull, lower run first, which is counter-clockwise
+     seen with z to the right and y up. */
+  {
+    ZY *sorted = (ZY *)malloc(n * sizeof(ZY));
+    uint32_t lower;
+    if (sorted == NULL) goto done;
+    memcpy(sorted, pts, n * sizeof(ZY));
+    qsort(sorted, n, sizeof(ZY), compareZY);
+    for (i = 0; i < n; i++) {
+      while (h >= 2 && turnZY(hull[h - 2], hull[h - 1], sorted[i]) <= 0.0) h--;
+      hull[h++] = sorted[i];
+    }
+    lower = h + 1u;
+    for (i = n - 1u; i-- > 0;) {
+      while (h >= lower && turnZY(hull[h - 2], hull[h - 1], sorted[i]) <= 0.0) {
+        h--;
+      }
+      hull[h++] = sorted[i];
+    }
+    free(sorted);
+    if (h > 1) h--; /* the first point again */
+  }
+  if (h < 3) {
+    for (i = 0; i < m->vertCount; i++) {
+      if (local[i] != 0xFFFFFFFFu) m->verts[i].tag[1] = 0.0f;
+    }
+    ok = true;
+    goto done;
+  }
+  corners = (Corner *)malloc(h * sizeof(Corner));
+  turn = (double *)malloc((h + 1u) * sizeof(double));
+  if (corners == NULL || turn == NULL) goto done;
+  /* How far round each corner is, summed as addTrack sums it. */
+  round = 0.0f;
+  mid.z = mid.y = 0.0f;
+  for (k = 0; k < h; k++) {
+    uint32_t j = (k + 1u) % h;
+    float dz = hull[j].z - hull[k].z, dy = hull[j].y - hull[k].y;
+    at[k] = round;
+    round += sqrtf(dz * dz + dy * dy);
+    mid.z += hull[k].z / (float)h;
+    mid.y += hull[k].y / (float)h;
+  }
+  at[h] = round;
+  links = round * TRACK_LINKS_PER_SQUARE;
+  fit = links > 0.0f ? floorf(links + 0.5f) / links : 0.0f;
+  whole = round * fit;
+  /* The corners in order of place, to find a vertex among them, and the
+     way each lies from the middle, which turns one way all round the
+     outline: unwound, it rises from the first corner to the last. */
+  for (k = 0; k < h; k++) {
+    corners[k].at = hull[k];
+    corners[k].index = k;
+    turn[k] = atan2((double)hull[k].y - mid.y, (double)hull[k].z - mid.z);
+    if (k > 0 && turn[k] < turn[k - 1]) turn[k] += kRound;
+  }
+  turn[h] = turn[0] + kRound;
+  qsort(corners, h, sizeof(Corner), compareCorner);
+
+  for (i = 0; i < n; i++) {
+    ZY p = pts[i];
+    float a = 0.0f;
+    bool found = false;
+    {
+      Corner key, *hit;
+      key.at = p;
+      key.index = 0;
+      hit = (Corner *)bsearch(&key, corners, h, sizeof(Corner), compareCorner);
+      if (hit != NULL) {
+        a = at[hit->index];
+        found = true;
+        onLoop[i] = 1;
+      }
+    }
+    if (!found && (p.z != mid.z || p.y != mid.y)) {
+      double dz = (double)p.z - mid.z, dy = (double)p.y - mid.y;
+      double way = atan2(dy, dz);
+      uint32_t lo = 0, hi = h, tries;
+      while (way < turn[0]) way += kRound;
+      while (way >= turn[h]) way -= kRound;
+      /* The edge whose corners lie either side of the vertex's way, then
+         the ones beside it should rounding put the line on one of them. */
+      while (hi - lo > 1u) {
+        uint32_t half = (lo + hi) / 2u;
+        if (turn[half] <= way) {
+          lo = half;
+        } else {
+          hi = half;
+        }
+      }
+      for (tries = 0; tries < 3u && !found; tries++) {
+        /* lo, then the edge before it, then the edge after it. */
+        uint32_t e = (lo + h + (tries == 1 ? h - 1u : tries == 2 ? 1u : 0u)) % h;
+        uint32_t j = (e + 1u) % h;
+        double ez = (double)hull[j].z - hull[e].z;
+        double ey = (double)hull[j].y - hull[e].y;
+        double wz = (double)hull[e].z - mid.z, wy = (double)hull[e].y - mid.y;
+        double across = dz * ey - dy * ez, s, u;
+        if (fabs(across) < 1e-18) continue;
+        s = (wz * ey - wy * ez) / across;
+        u = (wz * dy - wy * dz) / across;
+        if (s > 0.0 && u >= -1e-9 && u <= 1.0 + 1e-9) {
+          if (u < 0.0) u = 0.0;
+          if (u > 1.0) u = 1.0;
+          a = at[e] + (float)(u * (double)(at[e + 1u] - at[e]));
+          found = true;
+          /* On an edge of the outline where the line meets it there. */
+          if (fabs(s - 1.0) < 1e-6) onLoop[i] = 1;
+        }
+      }
+    }
+    arc[i] = a * fit;
+    nearest[i] = -1.0f;
+  }
+  /* A vertex inside the outline takes its nearest neighbour's on it. */
+  for (t = 0; t + 2u < m->indexCount; t += 3) {
+    uint32_t c[3], v[3];
+    int a, b;
+    bool all = true;
+    for (a = 0; a < 3; a++) {
+      v[a] = m->indices[t + (uint32_t)a];
+      c[a] = local[v[a]];
+      if (c[a] == 0xFFFFFFFFu) all = false;
+    }
+    if (!all) continue;
+    for (a = 0; a < 3; a++) {
+      const float *p = m->verts[v[a]].pos;
+      if (onLoop[c[a]]) continue;
+      for (b = 0; b < 3; b++) {
+        const float *q = m->verts[v[b]].pos;
+        float d;
+        if (!onLoop[c[b]]) continue;
+        d = (p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) +
+            (p[2] - q[2]) * (p[2] - q[2]);
+        if (nearest[c[a]] < 0.0f || d < nearest[c[a]]) {
+          nearest[c[a]] = d;
+          arc[c[a]] = arc[c[b]];
+        }
+      }
+    }
+  }
+  /* Where the loop meets itself. */
+  for (t = 0; t + 2u < m->indexCount; t += 3) {
+    uint32_t c[3];
+    int a, b;
+    bool all = true;
+    for (a = 0; a < 3; a++) {
+      c[a] = local[m->indices[t + (uint32_t)a]];
+      if (c[a] == 0xFFFFFFFFu) all = false;
+    }
+    if (!all) continue;
+    for (a = 0; a < 3; a++) {
+      bool lift = false;
+      for (b = 0; b < 3; b++) {
+        if (arc[c[b]] - arc[c[a]] > whole * 0.5f) lift = true;
+      }
+      tris[c[a]]++;
+      if (lift) lifts[c[a]]++;
+    }
+  }
+  for (i = 0; i < m->vertCount; i++) {
+    uint32_t q = local[i];
+    if (q == 0xFFFFFFFFu) continue;
+    m->verts[i].tag[1] = arc[q] + (tris[q] > 0 && lifts[q] == tris[q] ? whole
+                                                                       : 0.0f);
+  }
+  ok = true;
+done:
+  free(pts);
+  free(hull);
+  free(at);
+  free(arc);
+  free(nearest);
+  free(local);
+  free(tris);
+  free(lifts);
+  free(onLoop);
+  free(corners);
+  free(turn);
+  return ok;
+}
+
+/* A flag: how far each vertex is from the pole, along the flag's longer
+ * level axis from the end the pole is at, as the base's flag and the
+ * aerial's pennant carry it. The pole is the nearest other vertex at or
+ * above the flag's foot; with none, it is at the end where the flag is
+ * taller. */
+static void workFlag(Reader *r) {
+  Scene3dMesh *m = r->out;
+  float lo[3] = { 0.0f, 0.0f, 0.0f }, hi[3] = { 0.0f, 0.0f, 0.0f };
+  float end[2], best[2];
+  uint32_t i, n = 0;
+  int axis, cross, pick;
+
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    int k;
+    if (r->work[i] != (uint8_t)SCENE3D_MATERIAL_CLOTH) continue;
+    for (k = 0; k < 3; k++) {
+      if (n == 0 || p[k] < lo[k]) lo[k] = p[k];
+      if (n == 0 || p[k] > hi[k]) hi[k] = p[k];
+    }
+    n++;
+  }
+  if (n == 0) return;
+  axis = hi[0] - lo[0] >= hi[2] - lo[2] ? 0 : 2;
+  cross = 2 - axis;
+  end[0] = lo[axis];
+  end[1] = hi[axis];
+  best[0] = best[1] = -1.0f;
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    float midCross = (lo[cross] + hi[cross]) * 0.5f, dc = p[cross] - midCross;
+    int e;
+    if (r->work[i] == (uint8_t)SCENE3D_MATERIAL_CLOTH || p[1] < lo[1]) {
+      continue;
+    }
+    for (e = 0; e < 2; e++) {
+      float da = p[axis] - end[e], d = da * da + dc * dc;
+      if (best[e] < 0.0f || d < best[e]) best[e] = d;
+    }
+  }
+  if (best[0] >= 0.0f) {
+    pick = best[0] <= best[1] ? 0 : 1;
+  } else {
+    /* How tall the flag is at each end, a tenth of its length in. */
+    float tall[2][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0f } }, reach = (hi[axis] - lo[axis]) * 0.1f;
+    bool seen[2] = { false, false };
+    int e;
+    for (i = 0; i < m->vertCount; i++) {
+      const float *p = m->verts[i].pos;
+      if (r->work[i] != (uint8_t)SCENE3D_MATERIAL_CLOTH) continue;
+      for (e = 0; e < 2; e++) {
+        if (fabsf(p[axis] - end[e]) > reach) continue;
+        if (!seen[e] || p[1] < tall[e][0]) tall[e][0] = p[1];
+        if (!seen[e] || p[1] > tall[e][1]) tall[e][1] = p[1];
+        seen[e] = true;
+      }
+    }
+    pick = seen[1] && tall[1][1] - tall[1][0] > tall[0][1] - tall[0][0] ? 1 : 0;
+  }
+  for (i = 0; i < m->vertCount; i++) {
+    float along;
+    if (r->work[i] != (uint8_t)SCENE3D_MATERIAL_CLOTH) continue;
+    along = pick == 0 ? m->verts[i].pos[axis] - end[0]
+                      : end[1] - m->verts[i].pos[axis];
+    m->verts[i].tag[1] = along > 0.0f ? along : 0.0f;
+  }
+}
+
+/* How far the wind moves a tree's vertex at height y: as scene3dModelTree
+ * has it, and as a forest's middle has it (scene3d_ground.c). */
+static float leafSway(float y) {
+  float up = (y - 0.08f) / 0.72f;
+  if (up < 0.0f) up = 0.0f;
+  if (up > 1.0f) up = 1.0f;
+  return up * sqrtf(up);
+}
+
+static float canopySway(float y) {
+  float t = (y - 0.10f) / (0.97f * 0.72f);
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  return t * sqrtf(t);
+}
+
+static bool workTags(Reader *r) {
+  Scene3dMesh *m = r->out;
+  uint32_t i;
+  if (!workTrack(r, 1) || !workTrack(r, 2)) {
+    return fail(r, "out of memory");
+  }
+  workFlag(r);
+  for (i = 0; i < m->vertCount; i++) {
+    Scene3dVertex *v = &m->verts[i];
+    int work = r->work[i];
+    if (work == (int)SCENE3D_MATERIAL_LEAVES ||
+        work == (int)SCENE3D_MATERIAL_LEAVES_FAR) {
+      v->tag[1] = leafSway(v->pos[1]);
+    } else if (work == (int)SCENE3D_MATERIAL_CANOPY) {
+      v->tag[1] = canopySway(v->pos[1]);
+    } else if (work == (int)SCENE3D_MATERIAL_TUFT) {
+      v->tag[0] = SCENE3D_MATERIAL_TUFT +
+                  SCENE3D_LEAF_ANCHOR(v->pos[0], v->pos[2]);
+      v->tag[1] = v->pos[1] + 0.02f;
+      if (v->tag[1] < 0.0f) v->tag[1] = 0.0f;
+    } else if (work == (int)SCENE3D_MATERIAL_GUN) {
+      v->tag[1] = 1.0f;
+    } else if (work == (int)SCENE3D_MATERIAL_BOW_WAVE ||
+               work == (int)SCENE3D_MATERIAL_FOAM) {
+      v->tag[1] = 0.30f;
+    }
+  }
+  return true;
+}
+
+/* ---- the file ---- */
+
+static bool readRoot(Reader *r, const cJSON *root) {
+  const cJSON *asset = member(root, "asset"), *version, *buffers, *buffer;
+  const cJSON *item;
+  uint32_t length;
+
+  if (!cJSON_IsObject(root)) return fail(r, "the JSON chunk is not an object");
+  version = member(asset, "version");
+  if (!cJSON_IsString(version) || strncmp(version->valuestring, "2.", 2) != 0) {
+    return fail(r, "the file is not glTF 2");
+  }
+  version = member(asset, "minVersion");
+  if (version != NULL && (!cJSON_IsString(version) ||
+                          strcmp(version->valuestring, "2.0") != 0)) {
+    return fail(r, "the file needs a later glTF than 2.0");
+  }
+  cJSON_ArrayForEach(item, member(root, "extensionsRequired")) {
+    if (!cJSON_IsString(item) ||
+        (strcmp(item->valuestring, "KHR_materials_unlit") != 0 &&
+         strcmp(item->valuestring, "KHR_texture_transform") != 0)) {
+      return fail(r, "the file needs an extension that is not read");
+    }
+  }
+  buffers = member(root, "buffers");
+  if (!cJSON_IsArray(buffers) || cJSON_GetArraySize(buffers) != 1) {
+    return fail(r, "the file does not have one buffer");
+  }
+  buffer = cJSON_GetArrayItem(buffers, 0);
+  if (!cJSON_IsObject(buffer)) return fail(r, "the buffer is not an object");
+  if (member(buffer, "uri") != NULL) {
+    return fail(r, "the buffer is not the file's own BIN chunk");
+  }
+  if (!wholeOf(r, buffer, "byteLength", r->binLength, true, 0, &length,
+               "the buffer is longer than the BIN chunk")) {
+    return false;
+  }
+  r->binLength = length;
+  if (!tableOf(r, root, "accessors", SCENE3D_GLTF_READ_ARRAYS_MAX, &r->acc,
+               &r->accCount) ||
+      !tableOf(r, root, "bufferViews", SCENE3D_GLTF_READ_ARRAYS_MAX, &r->view,
+               &r->viewCount) ||
+      !tableOf(r, root, "meshes", SCENE3D_GLTF_READ_ARRAYS_MAX, &r->mesh,
+               &r->meshCount) ||
+      !tableOf(r, root, "nodes", SCENE3D_GLTF_READ_NODES_MAX, &r->node,
+               &r->nodeCount) ||
+      !readMaterials(r, root)) {
+    return false;
+  }
+  r->visited = (uint8_t *)calloc(r->nodeCount + 1u, 1);
+  r->work = (uint8_t *)malloc(SCENE3D_GLTF_READ_VERTS_MAX);
+  r->side = (uint8_t *)malloc(SCENE3D_GLTF_READ_VERTS_MAX);
+  if (r->visited == NULL || r->work == NULL || r->side == NULL) {
+    return fail(r, "out of memory");
+  }
+  if (!readScene(r, root)) return false;
+  if (r->out->indexCount == 0) return fail(r, "the scene draws no triangles");
+  return workTags(r);
+}
+
+bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
+                     const uint8_t team[4], const char **reason) {
+  Reader r;
+  cJSON *root = NULL;
+  const char *unused;
+  uint32_t jsonLength = 0, binLength;
+  size_t at;
+  bool ok = false;
+
+  if (reason == NULL) reason = &unused;
+  *reason = NULL;
+  if (out == NULL) {
+    *reason = "no mesh to read into";
+    return false;
+  }
+  scene3dMeshClear(out);
+  memset(&r, 0, sizeof(r));
+  r.out = out;
+  memcpy(r.team, team != NULL ? team : kReadGrey, 4);
+
+  if (data == NULL || size < 12) {
+    fail(&r, "too short for a glTF binary file");
+  } else if (size > SCENE3D_GLTF_READ_FILE_MAX) {
+    fail(&r, "the file is over the size limit");
+  } else if (le32(data) != GLB_MAGIC) {
+    fail(&r, "not a glTF binary file");
+  } else if (le32(data + 4) != GLB_VERSION) {
+    fail(&r, "not version 2 of the glTF binary file");
+  } else if (le32(data + 8) != size) {
+    fail(&r, "the length in the header is not the file's");
+  } else if (size < 20) {
+    fail(&r, "the file has no JSON chunk");
+  } else if (le32(data + 16) != GLB_CHUNK_JSON) {
+    fail(&r, "the first chunk is not JSON");
+  } else if ((jsonLength = le32(data + 12)) > size - 20u) {
+    fail(&r, "the JSON chunk runs past the end of the file");
+  } else if (jsonLength > SCENE3D_GLTF_READ_JSON_MAX) {
+    fail(&r, "the JSON chunk is over the size limit");
+  } else if (size - 20u - jsonLength < 8u) {
+    fail(&r, "the file has no BIN chunk");
+  } else {
+    at = 20u + jsonLength;
+    binLength = le32(data + at);
+    if (le32(data + at + 4u) != GLB_CHUNK_BIN) {
+      fail(&r, "the second chunk is not BIN");
+    } else if (binLength > size - at - 8u) {
+      fail(&r, "the BIN chunk runs past the end of the file");
+    } else if (binLength != size - at - 8u) {
+      fail(&r, "the file goes on after its BIN chunk");
+    } else {
+      r.bin = data + at + 8u;
+      r.binLength = binLength;
+      root = cJSON_ParseWithLength((const char *)data + 20, jsonLength);
+      if (root == NULL) {
+        fail(&r, "the JSON chunk does not parse");
+      } else {
+        ok = readRoot(&r, root);
+      }
+    }
+  }
+  cJSON_Delete(root);
+  free((void *)r.acc);
+  free((void *)r.view);
+  free((void *)r.mesh);
+  free((void *)r.node);
+  free(r.mat);
+  free(r.visited);
+  free(r.work);
+  free(r.side);
+  if (!ok) {
+    scene3dMeshClear(out);
+    *reason = r.why != NULL ? r.why : "the file could not be read";
+  }
+  return ok;
+}
+
+bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
+                         const uint8_t team[4], const char **reason) {
+  const char *unused;
+  uint8_t *data = NULL;
+  size_t size = 0;
+  FILE *f;
+  bool ok;
+
+  if (reason == NULL) reason = &unused;
+  if (out != NULL) scene3dMeshClear(out);
+  f = path != NULL ? fopen(path, "rb") : NULL;
+  if (f == NULL) {
+    *reason = "the file does not open";
+    return false;
+  }
+  /* Read at most one byte over the limit, so a longer file is refused by
+     its length without reading it all. */
+  data = (uint8_t *)malloc(SCENE3D_GLTF_READ_FILE_MAX + 1u);
+  if (data == NULL) {
+    fclose(f);
+    *reason = "out of memory";
+    return false;
+  }
+  size = fread(data, 1, SCENE3D_GLTF_READ_FILE_MAX + 1u, f);
+  ok = !ferror(f);
+  fclose(f);
+  if (!ok) {
+    *reason = "the file does not read";
+  } else if (size > SCENE3D_GLTF_READ_FILE_MAX) {
+    *reason = "the file is over the size limit";
+    ok = false;
+  } else {
+    ok = scene3dGltfRead(out, data, size, team, reason);
+  }
+  free(data);
+  return ok;
+}
+
+/* ---- whether a model stands in for a built-in ---- */
+
+static bool boxOf(const Scene3dMesh *m, float lo[3], float hi[3]) {
+  uint32_t i;
+  int k;
+  if (m == NULL || m->vertCount == 0) return false;
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    for (k = 0; k < 3; k++) {
+      if (!isfinite(p[k])) return false;
+      if (i == 0 || p[k] < lo[k]) lo[k] = p[k];
+      if (i == 0 || p[k] > hi[k]) hi[k] = p[k];
+    }
+  }
+  return true;
+}
+
+bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
+                          const char **reason) {
+  static const char *const kOut[3] = {
+    "it reaches further east or west than the built-in model allows",
+    "it stands taller than the built-in model allows",
+    "it reaches further north or south than the built-in model allows"
+  };
+  static const char *const kLess[3] = {
+    "it is under half as wide as the built-in model",
+    "it is under half as tall as the built-in model",
+    "it is under half as long as the built-in model"
+  };
+  Scene3dMesh built;
+  float lo[3], hi[3], blo[3], bhi[3];
+  const char *unused;
+  bool ok, have;
+  int k;
+
+  if (reason == NULL) reason = &unused;
+  *reason = NULL;
+  scene3dMeshInit(&built);
+  ok = scene3dGltfModelBuild(&built, what, param, NULL);
+  have = ok && boxOf(&built, blo, bhi);
+  scene3dMeshFree(&built);
+  if (!have) {
+    *reason = "there is no such built-in model";
+    return false;
+  }
+  if (!boxOf(m, lo, hi)) {
+    *reason = "the model is empty or not finite";
+    return false;
+  }
+  for (k = 0; k < 3; k++) {
+    float size = bhi[k] - blo[k];
+    float grow = size * SCENE3D_GLTF_SIZE_GROW;
+    if (grow < SCENE3D_GLTF_SIZE_SLACK) grow = SCENE3D_GLTF_SIZE_SLACK;
+    if (lo[k] < blo[k] - grow) {
+      *reason = k == 1 ? "it goes further below the ground than the built-in "
+                         "model allows"
+                       : kOut[k];
+      return false;
+    }
+    if (hi[k] > bhi[k] + grow) {
+      *reason = kOut[k];
+      return false;
+    }
+    if (hi[k] - lo[k] < size * SCENE3D_GLTF_SIZE_LEAST) {
+      *reason = kLess[k];
+      return false;
+    }
+  }
   return true;
 }

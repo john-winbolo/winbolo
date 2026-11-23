@@ -20,8 +20,9 @@
  *Filename:      scene3d_gltf.h
  *Purpose:
  *  Writes a Scene3dMesh as a glTF 2.0 binary file (.glb),
- *  the file a skin replaces a built-in model with. Plain C
- *  with no GPU, so tools and the unit tests can use it.
+ *  the file a skin replaces a built-in model with, and reads
+ *  one back. Plain C with no GPU, so tools and the unit
+ *  tests can use it.
  *
  *  Space
  *    The model's own: one unit is one map square, y is up,
@@ -95,6 +96,22 @@
  *    grouped by part, vertex for vertex, except that an
  *    unlit vertex's zero normal may come back with the other
  *    sign of zero, which compares equal as a float.
+ *
+ *  Reading
+ *    The reader takes this writer's files and the same
+ *    model opened in Blender, changed and exported again,
+ *    which may have moved the parts under nodes with their
+ *    own transforms, shared vertices between faces, written
+ *    indices of 8, 16 or 32 bits, written COLOR_0 as floats
+ *    or 8 or 16 bit numbers of three or four components or
+ *    left it out, interleaved attributes in one buffer view,
+ *    added ".001" to material names and dropped the extras
+ *    and _TAG. A name is read lower-case after any trailing
+ *    ".<digits>" is cut off; one it does not understand is
+ *    plain in the vertex's own colour, as is a primitive
+ *    with no material. Where _TAG is left out the reader
+ *    works the tag out from the part and its shape (see
+ *    scene3dGltfRead).
  *********************************************************/
 
 #ifndef SCENE3D_GLTF_H
@@ -193,6 +210,151 @@ bool scene3dGltfWriteFile(const char *path, const Scene3dMesh *m,
  * out. False on the cases scene3dGltfWrite fails on. */
 bool scene3dGltfGroup(Scene3dMesh *out, const Scene3dMesh *m,
                       const Scene3dGltfTeam *team);
+
+/* ---- the built-in models ---- */
+
+/* Models scene3dModelBuild has no kind for, numbered on from its kinds: a
+ * tree's far crown, that crown on a trunk, its top half (param the variant
+ * for each), and a base's beam (param its step, 1 .. SCENE3D_BEAM_STEPS). */
+#define SCENE3D_GLTF_TREE_FAR       ((int)SCENE3D_MODEL_COUNT + 0)
+#define SCENE3D_GLTF_TREE_FAR_TRUNK ((int)SCENE3D_MODEL_COUNT + 1)
+#define SCENE3D_GLTF_TREE_TOP       ((int)SCENE3D_MODEL_COUNT + 2)
+#define SCENE3D_GLTF_BEAM           ((int)SCENE3D_MODEL_COUNT + 3)
+
+/* Appends model `what` (a Scene3dModelKind or SCENE3D_GLTF_*) to out, as
+ * scene3dModelBuild does. False for a `what` that is neither. */
+bool scene3dGltfModelBuild(Scene3dMesh *out, int what, int param,
+                           const uint8_t colour[4]);
+
+/* One model Scene3dExport writes: its file's name, what it is and whether
+ * only --all writes it. */
+typedef struct Scene3dGltfModel {
+  char name[48];
+  int  what;
+  int  param;
+  bool all;
+} Scene3dGltfModel;
+
+/* Room for every model there is. */
+#define SCENE3D_GLTF_MODELS_MAX 256
+
+/* Fills out with up to max of the models Scene3dExport writes, in the order
+ * it writes them: the skin folder's first, then --all's. Returns how many
+ * there are, which may be more than max. */
+int scene3dGltfModels(Scene3dGltfModel *out, int max);
+
+/* A Scene3dGltfBuilder whose ctx is a Scene3dGltfModel. */
+bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
+                             void *ctx);
+
+/* ---- reading ---- */
+
+/* What the reader takes at most. The built-in models need a 47 KB file, a
+ * 9.5 KB JSON chunk, 1056 vertices, 506 triangles, 10 primitives, 10
+ * materials, one node and no nesting (the tank on its boat); each limit is
+ * many times that and far below a size that would slow the game. */
+#define SCENE3D_GLTF_READ_FILE_MAX      (4u * 1024u * 1024u) /* bytes */
+#define SCENE3D_GLTF_READ_JSON_MAX      (512u * 1024u)       /* bytes */
+#define SCENE3D_GLTF_READ_VERTS_MAX     65536u /* in the mesh read */
+#define SCENE3D_GLTF_READ_TRIS_MAX      65536u /* in the mesh read */
+#define SCENE3D_GLTF_READ_PRIMS_MAX     256u   /* drawn, counting each node
+                                                  that draws a mesh again */
+#define SCENE3D_GLTF_READ_NODES_MAX     256u   /* in the file */
+#define SCENE3D_GLTF_READ_DEPTH_MAX     16u    /* nodes under nodes */
+#define SCENE3D_GLTF_READ_MATERIALS_MAX 64u    /* in the file */
+/* Accessors, buffer views and meshes in the file, each. */
+#define SCENE3D_GLTF_READ_ARRAYS_MAX    4096u
+/* How far from the model's origin any vertex may be, in squares, once
+ * placed by its nodes: the beam, the tallest built-in, reaches 5. */
+#define SCENE3D_GLTF_READ_COORD_MAX     64.0f
+
+/* Reads the .glb in data into out, which is emptied first, colouring the
+ * team parts in team (NULL is mid grey, as scene3dModelBuild has it). True
+ * with the mesh; false with out empty and *reason (when reason is not NULL)
+ * a short sentence a caller can log, for a file it refuses or no memory.
+ *
+ * It takes a GLB of version 2 with one JSON chunk and one BIN chunk, the one
+ * buffer being the BIN chunk, and draws every primitive under the default
+ * scene's nodes (scene 0 where none is named, every root node where there
+ * are no scenes), each placed by its node's matrix or translation, rotation
+ * and scale and those of the nodes over it. Positions are moved by that;
+ * normals are turned by it (by the inverse of its transpose, which for an
+ * even scale is its own turn) and made unit length again; a transform that
+ * mirrors the model winds its triangles the other way to keep them facing
+ * out. Under no transform nothing is changed, so this writer's files read
+ * back as scene3dGltfGroup has them. Triangles only, indexed by 8, 16 or 32
+ * bit numbers or not indexed. POSITION and NORMAL are floats, and a NORMAL
+ * whose length is not 0.5 to 2 is made unit length; COLOR_0 floats
+ * or normalised 8 or 16 bit numbers, three or four of them, white with none;
+ * TEXCOORD_0 floats or normalised 8 or 16 bit numbers, SCENE3D_UV_NONE with
+ * none; _TAG floats. A primitive with no NORMAL takes the average of its
+ * faces'. The material's baseColorFactor multiplies COLOR_0, and in a team
+ * part the team colour's shade replaces its red, green and blue. Images,
+ * textures, cameras, skins and morph targets are left alone. Refused: any
+ * other container, a buffer with a uri, a sparse accessor or one with no
+ * buffer view, any length, offset, stride, count or index that does not fit
+ * the bytes there, a number that is not finite, a node reached twice (which
+ * a cycle is), a transform that flattens the model, a vertex placed further
+ * than SCENE3D_GLTF_READ_COORD_MAX from the origin, a scene that draws no
+ * triangles, any other mode, a required extension other than
+ * KHR_materials_unlit and KHR_texture_transform, and anything over the
+ * limits above.
+ *
+ * With _TAG, each vertex's tag is the file's, and a vertex whose tag names a
+ * material keeps NORMAL (or the zero normal in a "_no_normal" part). Without
+ * it, a part whose material moves (SCENE3D_MATERIAL_TRACK and up, but
+ * paving) or that is "_no_normal" names its material in the tag and carries
+ * what the built-in models carry, worked out from the shape:
+ *   track      how far round its loop the vertex is: the outline of that
+ *              side's track (track_left, track_right, or by x for "track")
+ *              seen from the side, from its lowest point at the front and
+ *              back along the bottom, stretched to a whole number of links;
+ *              a point inside the outline carries what its nearest
+ *              neighbour on it does (as the inner edge of a track's band
+ *              does), or with none the place on it straight out from the
+ *              outline's middle
+ *   flag       how far from the pole: along the flag's longer level axis,
+ *              from the end that has the nearest other vertex at or above
+ *              the flag's foot
+ *   leaves,    the sway the trees have, from the height over the ground;
+ *   leaves_far no trunk is added (a tree's model carries none; the forest
+ *              adds one where it plants the tree)
+ *   canopy     a forest crown's sway, from the height over the ground
+ *   tuft       its height over a point 0.02 under the ground, shrinking to
+ *              the model's origin
+ *   gun        1
+ *   bow_wave,  0.3, how broken the white water is
+ *   foam
+ *   others     0
+ * Every other part names its material in its normal's length: the vertex's
+ * normal is NORMAL times the material's number. */
+bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
+                     const uint8_t team[4], const char **reason);
+
+/* The same from a file, refusing one over SCENE3D_GLTF_READ_FILE_MAX before
+ * reading it. */
+bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
+                         const uint8_t team[4], const char **reason);
+
+/* ---- whether a model stands in for a built-in ---- */
+
+/* A mesh stands in for a built-in when it lies within the built-in's box
+ * grown by SCENE3D_GLTF_SIZE_GROW of the box's size each way, and so goes
+ * below the ground by no more than that where the built-in stands on it, and
+ * is at least SCENE3D_GLTF_SIZE_LEAST of the built-in's size along each of
+ * x, y and z. The box is grown by no less than SCENE3D_GLTF_SIZE_SLACK each
+ * way, so that a built-in that is flat along an axis (a ripple) leaves a
+ * stand-in some room. */
+#define SCENE3D_GLTF_SIZE_GROW  0.25f
+#define SCENE3D_GLTF_SIZE_LEAST 0.5f
+#define SCENE3D_GLTF_SIZE_SLACK 0.02f /* squares */
+
+/* Whether m is the right size to stand in for model `what` (a
+ * Scene3dModelKind or SCENE3D_GLTF_*) with param, built in code. False, with
+ * *reason (when not NULL) saying why, where it is not, where m is empty or
+ * not finite, or where there is no such model. m is not changed. */
+bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
+                          const char **reason);
 
 #ifdef __cplusplus
 }

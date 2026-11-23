@@ -5219,6 +5219,13 @@ int run_scene3d_mesh_primitives(void);
 int run_scene3d_models(void);
 /* A model written as a glTF binary file (test_scene3d_gltf.c). */
 int run_scene3d_gltf_write(void);
+/* glTF binary files read back into meshes, and the size check. */
+int run_scene3d_gltf_read_round_trip(void);
+int run_scene3d_gltf_read_team_colour(void);
+int run_scene3d_gltf_read_no_tag(void);
+int run_scene3d_gltf_read_blender(void);
+int run_scene3d_gltf_read_refuse(void);
+int run_scene3d_gltf_size_check(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);

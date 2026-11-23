@@ -21,7 +21,11 @@
  * JSON's accessors against the bytes they point into, the
  * part names a skin author sees, and that the file holds
  * every vertex and index of the mesh in the order
- * scene3dGltfGroup gives.
+ * scene3dGltfGroup gives; and the reader: every model read
+ * back as it was written, in any team's colour, with _TAG
+ * left out, from files laid out as Blender lays them out,
+ * the files it refuses, and whether a model is the size of
+ * the built-in it stands in for.
  *********************************************************/
 
 #include <math.h>
@@ -268,5 +272,1113 @@ done:
     scene3dGltfTeamFree(&team);
     scene3dGltfBufferFree(&b);
     scene3dMeshFree(&m);
+    return rc;
+}
+
+/* ---- reading ---- */
+
+/* Every field of two vertices the same, floats by value. */
+static bool vertexSame(const Scene3dVertex *a, const Scene3dVertex *b) {
+    int k;
+    for (k = 0; k < 3; k++) {
+        if (a->pos[k] != b->pos[k] || a->normal[k] != b->normal[k]) return false;
+    }
+    for (k = 0; k < 2; k++) {
+        if (a->uv[k] != b->uv[k] || a->tag[k] != b->tag[k]) return false;
+    }
+    return memcmp(a->rgba, b->rgba, 4) == 0;
+}
+
+/* got and want the same mesh, vertex for vertex. */
+static int meshesSame(const Scene3dMesh *got, const Scene3dMesh *want,
+                      const char *what) {
+    uint32_t i;
+    int rc = 0;
+    UT_CHECK_MSG(got->vertCount == want->vertCount, "%s: %u vertices, want %u",
+                 what, got->vertCount, want->vertCount);
+    UT_CHECK_MSG(got->indexCount == want->indexCount, "%s: %u indices, want %u",
+                 what, got->indexCount, want->indexCount);
+    UT_CHECK_MSG(memcmp(got->indices, want->indices,
+                        want->indexCount * sizeof(uint32_t)) == 0,
+                 "%s: the indices differ", what);
+    for (i = 0; i < want->vertCount; i++) {
+        const Scene3dVertex *g = &got->verts[i], *w = &want->verts[i];
+        UT_CHECK_MSG(vertexSame(g, w),
+                     "%s: vertex %u: pos %g %g %g / %g %g %g, normal %g %g %g / "
+                     "%g %g %g, tag %g %g / %g %g, rgba %u %u %u %u / %u %u %u %u",
+                     what, i, (double)g->pos[0], (double)g->pos[1],
+                     (double)g->pos[2], (double)w->pos[0], (double)w->pos[1],
+                     (double)w->pos[2], (double)g->normal[0],
+                     (double)g->normal[1], (double)g->normal[2],
+                     (double)w->normal[0], (double)w->normal[1],
+                     (double)w->normal[2], (double)g->tag[0], (double)g->tag[1],
+                     (double)w->tag[0], (double)w->tag[1], g->rgba[0], g->rgba[1],
+                     g->rgba[2], g->rgba[3], w->rgba[0], w->rgba[1], w->rgba[2],
+                     w->rgba[3]);
+    }
+done:
+    return rc;
+}
+
+/* Every model Scene3dExport writes, which the round trips go through. */
+static int s_modelCount;
+static Scene3dGltfModel s_models[SCENE3D_GLTF_MODELS_MAX];
+
+static void loadModels(void) {
+    if (s_modelCount == 0) {
+        s_modelCount = scene3dGltfModels(s_models, SCENE3D_GLTF_MODELS_MAX);
+    }
+}
+
+/* Builds a model in colour, finds its team parts and writes it. */
+static bool writeModel(Scene3dGltfBuffer *b, Scene3dMesh *built,
+                       Scene3dGltfTeam *team, const Scene3dGltfModel *model,
+                       const uint8_t colour[4]) {
+    return scene3dGltfFindTeam(team, built, scene3dGltfModelBuilder,
+                               (void *)model, colour) &&
+           scene3dGltfWrite(b, built, team, model->name);
+}
+
+/* A little junk in a mesh, so a test can see the reader empty it. */
+static void junk(Scene3dMesh *m) {
+    static const float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 1.0f, 0.0f, 0.0f };
+    static const float c[3] = { 0.0f, 1.0f, 0.0f };
+    static const uint8_t rgba[4] = { 1, 2, 3, 4 };
+    scene3dMeshClear(m);
+    scene3dMeshAddTri(m, a, b, c, NULL, rgba);
+}
+
+/* Every model the export tool writes, written and read back in the colour
+ * it was written in, is scene3dGltfGroup's mesh exactly. */
+int run_scene3d_gltf_read_round_trip(void) {
+    Scene3dMesh built, grouped, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    const char *why = NULL;
+    int rc = 0, i;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    memset(&team, 0, sizeof(team));
+    loadModels();
+    UT_CHECK(s_modelCount == 178);
+    for (i = 0; i < s_modelCount; i++) {
+        const Scene3dGltfModel *model = &s_models[i];
+        UT_CHECK_MSG(writeModel(&b, &built, &team, model, kScene3dGltfTeamColour),
+                     "%s does not write", model->name);
+        scene3dMeshClear(&grouped);
+        UT_CHECK(scene3dGltfGroup(&grouped, &built, &team));
+        junk(&read);
+        UT_CHECK_MSG(scene3dGltfRead(&read, b.data, b.size, kScene3dGltfTeamColour,
+                                     &why),
+                     "%s: %s", model->name, why != NULL ? why : "");
+        UT_CHECK(meshesSame(&read, &grouped, model->name) == 0);
+        scene3dGltfTeamFree(&team);
+    }
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* The same files read in another team's colour are the models built in that
+ * colour. */
+int run_scene3d_gltf_read_team_colour(void) {
+    static const uint8_t kOther[4] = { 30, 140, 220, 255 };
+    Scene3dMesh built, other, grouped, read;
+    Scene3dGltfTeam team, otherTeam;
+    Scene3dGltfBuffer b;
+    const char *why = NULL;
+    int rc = 0, i, coloured = 0;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&other);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    memset(&team, 0, sizeof(team));
+    memset(&otherTeam, 0, sizeof(otherTeam));
+    loadModels();
+    for (i = 0; i < s_modelCount; i++) {
+        const Scene3dGltfModel *model = &s_models[i];
+        UT_CHECK(writeModel(&b, &built, &team, model, kScene3dGltfTeamColour));
+        UT_CHECK(scene3dGltfFindTeam(&otherTeam, &other, scene3dGltfModelBuilder,
+                                     (void *)model, kOther));
+        scene3dMeshClear(&grouped);
+        UT_CHECK(scene3dGltfGroup(&grouped, &other, &otherTeam));
+        UT_CHECK_MSG(scene3dGltfRead(&read, b.data, b.size, kOther, &why),
+                     "%s: %s", model->name, why != NULL ? why : "");
+        UT_CHECK(meshesSame(&read, &grouped, model->name) == 0);
+        if (team.shadeCount > 0) coloured++;
+        scene3dGltfTeamFree(&team);
+        scene3dGltfTeamFree(&otherTeam);
+    }
+    /* The tank and the base among them. */
+    UT_CHECK(coloured > 40);
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dGltfTeamFree(&otherTeam);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&other);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* ---- files made in the test ---- */
+
+/* A .glb of this JSON and BIN, each padded as the container wants. */
+static bool glbMake(Scene3dGltfBuffer *out, const char *json, size_t jsonLength,
+                    const uint8_t *bin, size_t binLength) {
+    size_t jsonPadded = (jsonLength + 3u) & ~(size_t)3u;
+    size_t binPadded = (binLength + 3u) & ~(size_t)3u;
+    size_t total = 12u + 8u + jsonPadded + 8u + binPadded;
+    uint8_t *p;
+    uint32_t words[5];
+    free(out->data);
+    out->data = (uint8_t *)calloc(total, 1);
+    out->size = out->cap = 0;
+    if (out->data == NULL) return false;
+    out->size = out->cap = total;
+    p = out->data;
+    words[0] = 0x46546C67u;
+    words[1] = 2u;
+    words[2] = (uint32_t)total;
+    words[3] = (uint32_t)jsonPadded;
+    words[4] = 0x4E4F534Au;
+    memcpy(p, words, 20);
+    memcpy(p + 20, json, jsonLength);
+    memset(p + 20 + jsonLength, ' ', jsonPadded - jsonLength);
+    words[0] = (uint32_t)binPadded;
+    words[1] = 0x004E4942u;
+    memcpy(p + 20 + jsonPadded, words, 8);
+    if (binLength > 0) memcpy(p + 28 + jsonPadded, bin, binLength);
+    return true;
+}
+
+/* A .glb's JSON, parsed, and where its BIN is. */
+static cJSON *glbJson(const Scene3dGltfBuffer *b, const uint8_t **bin,
+                      uint32_t *binLength) {
+    uint32_t jsonLength;
+    if (b->size < 28) return NULL;
+    jsonLength = readU32(b->data + 12);
+    if (28u + jsonLength > b->size) return NULL;
+    *binLength = readU32(b->data + 20 + jsonLength);
+    *bin = b->data + 28 + jsonLength;
+    return cJSON_ParseWithLength((const char *)b->data + 20, jsonLength);
+}
+
+/* in with its JSON changed by edit, into out. */
+typedef void (*JsonEdit)(cJSON *root, void *ctx);
+static bool glbEdit(Scene3dGltfBuffer *out, const Scene3dGltfBuffer *in,
+                    JsonEdit edit, void *ctx) {
+    const uint8_t *bin;
+    uint32_t binLength;
+    cJSON *root = glbJson(in, &bin, &binLength);
+    char *text;
+    bool ok;
+    if (root == NULL) return false;
+    edit(root, ctx);
+    text = cJSON_PrintUnformatted(root);
+    ok = text != NULL && glbMake(out, text, strlen(text), bin, binLength);
+    cJSON_free(text);
+    cJSON_Delete(root);
+    return ok;
+}
+
+static cJSON *arrayItem(cJSON *root, const char *key, int index) {
+    return cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(root, key), index);
+}
+
+/* Takes _TAG out of every primitive, as Blender does without custom
+ * attributes. */
+static void dropTags(cJSON *root, void *ctx) {
+    cJSON *prim;
+    (void)ctx;
+    cJSON_ArrayForEach(prim, cJSON_GetObjectItemCaseSensitive(
+                                 arrayItem(root, "meshes", 0), "primitives")) {
+        cJSON_DeleteItemFromObjectCaseSensitive(
+            cJSON_GetObjectItemCaseSensitive(prim, "attributes"), "_TAG");
+    }
+}
+
+/* Without _TAG, the tags worked out from the shape are the built-in's: for
+ * each moved material, the largest difference in what it carries is within
+ * its tolerance. Everything else of every vertex is the same. */
+int run_scene3d_gltf_read_no_tag(void) {
+    /* What each moved material carries comes out of the shape exactly for
+       the built-ins. The track's is a sum of square roots round its loop,
+       which a compiler that fuses a multiply and an add in one of the two
+       places and not the other could round differently in the last bit. */
+    static const struct {
+        float material;
+        float tolerance;
+    } kCarry[] = {
+        { SCENE3D_MATERIAL_TRACK, 1e-5f },  { SCENE3D_MATERIAL_LEAVES, 0.0f },
+        { SCENE3D_MATERIAL_CLOTH, 0.0f },   { SCENE3D_MATERIAL_GUN, 0.0f },
+        { SCENE3D_MATERIAL_BOW_WAVE, 0.0f }
+    };
+    static const struct {
+        int what, param;
+    } kModels[] = {
+        { SCENE3D_MODEL_TANK, 0 },   { SCENE3D_MODEL_TANK_BOAT, 0 },
+        { SCENE3D_MODEL_BASE, 0 },   { SCENE3D_MODEL_TREE, 0 },
+        { SCENE3D_MODEL_TREE, 1 },   { SCENE3D_MODEL_TREE, 2 },
+        { SCENE3D_MODEL_TREE, 3 },   { SCENE3D_MODEL_AERIAL, 0 },
+        { SCENE3D_MODEL_AERIAL, 1 }, { SCENE3D_MODEL_AERIAL, 2 },
+        { SCENE3D_MODEL_AERIAL, 3 }, { SCENE3D_MODEL_AERIAL, 4 },
+        { SCENE3D_MODEL_AERIAL, 5 }
+    };
+    const int carryCount = (int)(sizeof(kCarry) / sizeof(kCarry[0]));
+    float worst[sizeof(kCarry) / sizeof(kCarry[0])];
+    int seen[sizeof(kCarry) / sizeof(kCarry[0])];
+    Scene3dMesh built, grouped, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, bare;
+    const char *why = NULL;
+    int rc = 0, i, c;
+    uint32_t v;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&bare);
+    memset(&team, 0, sizeof(team));
+    for (c = 0; c < carryCount; c++) {
+        worst[c] = 0.0f;
+        seen[c] = 0;
+    }
+    for (i = 0; i < (int)(sizeof(kModels) / sizeof(kModels[0])); i++) {
+        Scene3dGltfModel model;
+        snprintf(model.name, sizeof(model.name), "model_%d", i);
+        model.what = kModels[i].what;
+        model.param = kModels[i].param;
+        model.all = false;
+        UT_CHECK(writeModel(&b, &built, &team, &model, kScene3dGltfTeamColour));
+        scene3dMeshClear(&grouped);
+        UT_CHECK(scene3dGltfGroup(&grouped, &built, &team));
+        UT_CHECK(glbEdit(&bare, &b, dropTags, NULL));
+        UT_CHECK(strstr((const char *)bare.data + 20, "_TAG") == NULL);
+        UT_CHECK_MSG(scene3dGltfRead(&read, bare.data, bare.size,
+                                     kScene3dGltfTeamColour, &why),
+                     "%s: %s", model.name, why != NULL ? why : "");
+        UT_CHECK(read.vertCount == grouped.vertCount);
+        UT_CHECK(memcmp(read.indices, grouped.indices,
+                        grouped.indexCount * sizeof(uint32_t)) == 0);
+        for (v = 0; v < grouped.vertCount; v++) {
+            Scene3dVertex got = read.verts[v];
+            const Scene3dVertex *want = &grouped.verts[v];
+            float off = fabsf(got.tag[1] - want->tag[1]);
+            UT_CHECK_MSG(got.tag[0] == want->tag[0], "model %d vertex %u: tag %g, want %g",
+                         i, v, (double)got.tag[0], (double)want->tag[0]);
+            for (c = 0; c < carryCount; c++) {
+                if (want->tag[0] != kCarry[c].material) continue;
+                seen[c]++;
+                if (off > worst[c]) worst[c] = off;
+                break;
+            }
+            UT_CHECK_MSG(c < carryCount || off == 0.0f,
+                         "model %d vertex %u carries %g, want %g", i, v,
+                         (double)got.tag[1], (double)want->tag[1]);
+            got.tag[1] = want->tag[1];
+            UT_CHECK_MSG(vertexSame(&got, want), "model %d vertex %u differs", i, v);
+        }
+        scene3dGltfTeamFree(&team);
+    }
+    for (c = 0; c < carryCount; c++) {
+        printf("  material %2.0f: %5d vertices, carried within %.4f (tolerance %.4f)\n",
+               (double)kCarry[c].material, seen[c], (double)worst[c],
+               (double)kCarry[c].tolerance);
+        UT_CHECK(seen[c] > 0);
+        UT_CHECK_MSG(worst[c] <= kCarry[c].tolerance, "material %g off by %g",
+                     (double)kCarry[c].material, (double)worst[c]);
+    }
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&bare);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* Bytes for a BIN chunk, laid out by the test. */
+typedef struct Bin {
+    uint8_t bytes[1024];
+    size_t  size;
+} Bin;
+
+static uint32_t binFloats(Bin *b, const float *f, int n) {
+    uint32_t at = (uint32_t)b->size;
+    memcpy(b->bytes + b->size, f, (size_t)n * sizeof(float));
+    b->size += (size_t)n * sizeof(float);
+    return at;
+}
+
+static uint32_t binU16(Bin *b, const uint16_t *v, int n) {
+    uint32_t at = (uint32_t)b->size;
+    memcpy(b->bytes + b->size, v, (size_t)n * sizeof(uint16_t));
+    b->size += (size_t)n * sizeof(uint16_t);
+    while (b->size % 4 != 0) b->bytes[b->size++] = 0;
+    return at;
+}
+
+static uint32_t binU8(Bin *b, const uint8_t *v, int n) {
+    uint32_t at = (uint32_t)b->size;
+    memcpy(b->bytes + b->size, v, (size_t)n);
+    b->size += (size_t)n;
+    while (b->size % 4 != 0) b->bytes[b->size++] = 0;
+    return at;
+}
+
+/* Reads JSON and BIN made in the test as one file. */
+static bool readMade(Scene3dMesh *out, const char *json, const Bin *bin,
+                     const uint8_t team[4], const char **why) {
+    Scene3dGltfBuffer b;
+    bool ok;
+    scene3dGltfBufferInit(&b);
+    ok = glbMake(&b, json, strlen(json), bin->bytes, bin->size) &&
+         scene3dGltfRead(out, b.data, b.size, team, why);
+    scene3dGltfBufferFree(&b);
+    return ok;
+}
+
+static bool near3(const float *a, float x, float y, float z) {
+    return fabsf(a[0] - x) < 1e-5f && fabsf(a[1] - y) < 1e-5f &&
+           fabsf(a[2] - z) < 1e-5f;
+}
+
+/* Files as Blender writes them: node transforms down a hierarchy, shared
+ * vertices, 8 and 16 bit indices, COLOR_0 as floats, 16 bit numbers and three
+ * components or not at all, an interleaved buffer view, ".001" names and no
+ * extras. */
+int run_scene3d_gltf_read_blender(void) {
+    static const float kTri[9] = { 0, 0, 0, 1, 0, 0, 0, 0, -1 };
+    static const float kUp3[9] = { 0, 1, 0, 0, 1, 0, 0, 1, 0 };
+    static const float kQuad[12] = { 0, 0, 0, 1, 0, 0, 1, 0, -1, 0, 0, -1 };
+    static const float kUp4[12] = { 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0 };
+    Scene3dMesh m;
+    Bin bin;
+    char json[4096];
+    const char *why = NULL;
+    uint8_t want[4];
+    Scene3dGltfShade shade;
+    uint32_t pos, nor, col, idx, i;
+    int rc = 0;
+
+    scene3dMeshInit(&m);
+
+    /* A triangle under a two-level hierarchy: the outer node moves it two
+       squares east and halves it, the inner turns it a quarter round y.
+       Float colours with alpha, a light team shade named as Blender names
+       a copy, and no extras. */
+    {
+        static const float kGrey4[12] = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f,
+                                          0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        bin.size = 0;
+        pos = binFloats(&bin, kTri, 9);
+        nor = binFloats(&bin, kUp3, 9);
+        col = binFloats(&bin, kGrey4, 12);
+        snprintf(json, sizeof(json),
+                 "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Khronos glTF Blender I/O\"},"
+                 "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+                 "\"nodes\":[{\"name\":\"Outer\",\"translation\":[2,0,0],\"scale\":[0.5,0.5,0.5],"
+                 "\"children\":[1]},{\"name\":\"Inner\",\"rotation\":[0,0.70710678,0,0.70710678],"
+                 "\"mesh\":0}],"
+                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
+                 "\"COLOR_0\":2},\"material\":0}]}],"
+                 "\"materials\":[{\"name\":\"team_light_34.001\"}],"
+                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"}],"
+                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":48}],"
+                 "\"buffers\":[{\"byteLength\":%u}]}",
+                 pos, nor, col, (unsigned)bin.size);
+        UT_CHECK_MSG(readMade(&m, json, &bin, kScene3dGltfTeamColour, &why), "%s", why);
+        UT_CHECK(m.vertCount == 3 && m.indexCount == 3);
+        UT_CHECK(near3(m.verts[0].pos, 2.0f, 0.0f, 0.0f));
+        UT_CHECK(near3(m.verts[1].pos, 2.0f, 0.0f, -0.5f));
+        UT_CHECK(near3(m.verts[2].pos, 1.5f, 0.0f, 0.0f));
+        shade.kind = SCENE3D_GLTF_SHADE_LIGHT;
+        shade.thousandths = 340;
+        shade.amount = 0.34f;
+        want[3] = 128;
+        scene3dGltfShadeApply(&shade, kScene3dGltfTeamColour, want);
+        for (i = 0; i < 3; i++) {
+            /* Plain: the unit normal, turned (still up) and unit length. */
+            UT_CHECK(near3(m.verts[i].normal, 0.0f, 1.0f, 0.0f));
+            UT_CHECK(memcmp(m.verts[i].rgba, want, 4) == 0);
+            UT_CHECK(m.verts[i].tag[0] == SCENE3D_TAG_NONE && m.verts[i].tag[1] == 0.0f);
+            UT_CHECK(m.verts[i].uv[0] == SCENE3D_UV_NONE && m.verts[i].uv[1] == SCENE3D_UV_NONE);
+        }
+    }
+
+    /* A quarter turn about x over a scale of 2 along x: the triangle stands
+       up, and a normal leaning east and up comes out by the inverse of the
+       transform's transpose, which leans it less east as the scale
+       stretches the surface that way, and turns it to face south. */
+    {
+        static const float kLean[9] = { 0.70710678f, 0.70710678f, 0.0f,
+                                        0.70710678f, 0.70710678f, 0.0f,
+                                        0.70710678f, 0.70710678f, 0.0f };
+        bin.size = 0;
+        pos = binFloats(&bin, kTri, 9);
+        nor = binFloats(&bin, kLean, 9);
+        snprintf(json, sizeof(json),
+                 "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+                 "\"nodes\":[{\"rotation\":[0.70710678,0,0,0.70710678],\"scale\":[2,1,1],"
+                 "\"mesh\":0}],"
+                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1}}]}],"
+                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36}],"
+                 "\"buffers\":[{\"byteLength\":%u}]}",
+                 pos, nor, (unsigned)bin.size);
+        UT_CHECK_MSG(readMade(&m, json, &bin, NULL, &why), "%s", why);
+        UT_CHECK(m.vertCount == 3);
+        UT_CHECK(near3(m.verts[0].pos, 0.0f, 0.0f, 0.0f));
+        UT_CHECK(near3(m.verts[1].pos, 2.0f, 0.0f, 0.0f));
+        UT_CHECK(near3(m.verts[2].pos, 0.0f, 1.0f, 0.0f));
+        for (i = 0; i < 3; i++) {
+            UT_CHECK_MSG(near3(m.verts[i].normal, 0.4472136f, 0.0f, 0.8944272f),
+                         "normal %g %g %g", (double)m.verts[i].normal[0],
+                         (double)m.verts[i].normal[1], (double)m.verts[i].normal[2]);
+        }
+    }
+
+    /* A quad of four shared vertices on 16 bit indices, placed by a matrix
+       half a square up, with 16 bit colours: a gun barrel, which carries 1
+       and keeps its normal. */
+    {
+        static const uint16_t kColour[16] = { 65535, 0, 32768, 65535, 65535, 0, 32768, 65535,
+                                              65535, 0, 32768, 65535, 65535, 0, 32768, 65535 };
+        static const uint16_t kIdx[6] = { 0, 1, 2, 0, 2, 3 };
+        static const uint8_t kWant[4] = { 255, 0, 128, 255 };
+        bin.size = 0;
+        pos = binFloats(&bin, kQuad, 12);
+        nor = binFloats(&bin, kUp4, 12);
+        col = binU16(&bin, kColour, 16);
+        idx = binU16(&bin, kIdx, 6);
+        snprintf(json, sizeof(json),
+                 "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+                 "\"nodes\":[{\"matrix\":[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0.5,0,1],\"mesh\":0}],"
+                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
+                 "\"COLOR_0\":2},\"indices\":3,\"material\":0,\"mode\":4}]}],"
+                 "\"materials\":[{\"name\":\"Gun.002\",\"extras\":{\"anything\":true}}],"
+                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":2,\"componentType\":5123,\"normalized\":true,\"count\":4,\"type\":\"VEC4\"},"
+                 "{\"bufferView\":3,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],"
+                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":48},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":48},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":32},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":12}],"
+                 "\"buffers\":[{\"byteLength\":%u}]}",
+                 pos, nor, col, idx, (unsigned)bin.size);
+        UT_CHECK_MSG(readMade(&m, json, &bin, NULL, &why), "%s", why);
+        UT_CHECK(m.vertCount == 4 && m.indexCount == 6);
+        for (i = 0; i < 6; i++) UT_CHECK(m.indices[i] == kIdx[i]);
+        for (i = 0; i < 4; i++) {
+            UT_CHECK(near3(m.verts[i].pos, kQuad[i * 3], 0.5f, kQuad[i * 3 + 2]));
+            UT_CHECK(m.verts[i].normal[1] == 1.0f);
+            UT_CHECK(m.verts[i].tag[0] == SCENE3D_MATERIAL_GUN && m.verts[i].tag[1] == 1.0f);
+            UT_CHECK(memcmp(m.verts[i].rgba, kWant, 4) == 0);
+        }
+    }
+
+    /* 8 bit indices, three float colour components, a base colour factor
+       and a name in capitals: water, whose normal is two long. No scene, so
+       the root node is drawn. */
+    {
+        static const float kColour[9] = { 1.0f, 0.5f, 0.0f, 1.0f, 0.5f, 0.0f,
+                                          1.0f, 0.5f, 0.0f };
+        static const uint8_t kIdx[3] = { 0, 1, 2 };
+        static const uint8_t kWant[4] = { 128, 128, 0, 255 };
+        bin.size = 0;
+        pos = binFloats(&bin, kTri, 9);
+        nor = binFloats(&bin, kUp3, 9);
+        col = binFloats(&bin, kColour, 9);
+        idx = binU8(&bin, kIdx, 3);
+        snprintf(json, sizeof(json),
+                 "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],"
+                 "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
+                 "\"COLOR_0\":2},\"indices\":3,\"material\":0}]}],"
+                 "\"materials\":[{\"name\":\"Water\",\"pbrMetallicRoughness\":"
+                 "{\"baseColorFactor\":[0.5,1,1,1]}}],"
+                 "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                 "{\"bufferView\":3,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}],"
+                 "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                 "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":3}],"
+                 "\"buffers\":[{\"byteLength\":%u}]}",
+                 pos, nor, col, idx, (unsigned)bin.size);
+        UT_CHECK_MSG(readMade(&m, json, &bin, NULL, &why), "%s", why);
+        UT_CHECK(m.vertCount == 3 && m.indexCount == 3);
+        for (i = 0; i < 3; i++) {
+            UT_CHECK(memcmp(m.verts[i].rgba, kWant, 4) == 0);
+            UT_CHECK(m.verts[i].normal[0] == 0.0f && m.verts[i].normal[1] == 2.0f &&
+                     m.verts[i].normal[2] == 0.0f);
+            UT_CHECK(m.verts[i].tag[0] == SCENE3D_TAG_NONE);
+        }
+    }
+
+    /* Positions and texture coordinates interleaved in one buffer view, no
+       normals, no colour and no material: plain, white, facing the way its
+       winding does. Then the same under a mirroring node, which winds it
+       the other way so that it still faces up. */
+    {
+        static const float kMixed[15] = { 0, 0, 0, 0.25f, 0.5f,  1, 0, 0, 0.75f, 0.5f,
+                                          0, 0, -1, 0.25f, 0.0f };
+        int mirror;
+        bin.size = 0;
+        pos = binFloats(&bin, kMixed, 15);
+        for (mirror = 0; mirror < 2; mirror++) {
+            snprintf(json, sizeof(json),
+                     "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],"
+                     "\"nodes\":[{\"scale\":[%d,1,1],\"mesh\":0}],"
+                     "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                     "\"TEXCOORD_0\":1}}]}],"
+                     "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                     "{\"bufferView\":0,\"byteOffset\":12,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"}],"
+                     "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":60,\"byteStride\":20}],"
+                     "\"buffers\":[{\"byteLength\":%u}]}",
+                     mirror ? -1 : 1, pos, (unsigned)bin.size);
+            UT_CHECK_MSG(readMade(&m, json, &bin, NULL, &why), "%s", why);
+            UT_CHECK(m.vertCount == 3 && m.indexCount == 3);
+            UT_CHECK(m.indices[0] == 0);
+            UT_CHECK(m.indices[1] == (mirror ? 2u : 1u));
+            UT_CHECK(m.indices[2] == (mirror ? 1u : 2u));
+            for (i = 0; i < 3; i++) {
+                const Scene3dVertex *v = &m.verts[i];
+                UT_CHECK(near3(v->pos, mirror ? -kMixed[i * 5] : kMixed[i * 5], 0.0f,
+                               kMixed[i * 5 + 2]));
+                UT_CHECK(v->uv[0] == kMixed[i * 5 + 3] && v->uv[1] == kMixed[i * 5 + 4]);
+                UT_CHECK(near3(v->normal, 0.0f, 1.0f, 0.0f));
+                UT_CHECK(v->rgba[0] == 255 && v->rgba[1] == 255 && v->rgba[2] == 255 &&
+                         v->rgba[3] == 255);
+                UT_CHECK(v->tag[0] == SCENE3D_TAG_NONE);
+            }
+        }
+    }
+
+    /* Names: one that is not the writer's is plain in its own colour; a
+       Blender copy of a track's side names the track with no _TAG; a
+       "_no_normal" glow names it in the tag with the zero normal. */
+    {
+        static const char *const kName[3] = { "Material.001", "track_left.003",
+                                              "glow_no_normal" };
+        static const float kWantTag[3] = { SCENE3D_TAG_NONE, SCENE3D_MATERIAL_TRACK,
+                                           SCENE3D_MATERIAL_GLOW };
+        static const float kWantLength[3] = { 1.0f, 1.0f, 0.0f };
+        static const uint8_t kColour[12] = { 10, 20, 30, 255, 10, 20, 30, 255,
+                                             10, 20, 30, 255 };
+        int n;
+        bin.size = 0;
+        pos = binFloats(&bin, kTri, 9);
+        nor = binFloats(&bin, kUp3, 9);
+        col = binU8(&bin, kColour, 12);
+        for (n = 0; n < 3; n++) {
+            snprintf(json, sizeof(json),
+                     "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],"
+                     "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,"
+                     "\"COLOR_0\":2},\"material\":0}]}],"
+                     "\"materials\":[{\"name\":\"%s\"}],"
+                     "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                     "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+                     "{\"bufferView\":2,\"componentType\":5121,\"normalized\":true,\"count\":3,\"type\":\"VEC4\"}],"
+                     "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                     "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":36},"
+                     "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":12}],"
+                     "\"buffers\":[{\"byteLength\":%u}]}",
+                     kName[n], pos, nor, col, (unsigned)bin.size);
+            UT_CHECK_MSG(readMade(&m, json, &bin, NULL, &why), "%s: %s", kName[n], why);
+            for (i = 0; i < 3; i++) {
+                const Scene3dVertex *v = &m.verts[i];
+                UT_CHECK_MSG(v->tag[0] == kWantTag[n], "%s tag %g", kName[n],
+                             (double)v->tag[0]);
+                UT_CHECK(v->normal[1] == kWantLength[n]);
+                UT_CHECK(memcmp(v->rgba, kColour, 4) == 0);
+            }
+        }
+    }
+done:
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* ---- refusals ---- */
+
+static cJSON *firstPrim(cJSON *root) {
+    return cJSON_GetArrayItem(
+        cJSON_GetObjectItemCaseSensitive(arrayItem(root, "meshes", 0), "primitives"), 0);
+}
+
+static void setNumber(cJSON *obj, const char *key, double v) {
+    cJSON_DeleteItemFromObjectCaseSensitive(obj, key);
+    cJSON_AddNumberToObject(obj, key, v);
+}
+
+static void editMode(cJSON *root, void *ctx) {
+    (void)ctx;
+    setNumber(firstPrim(root), "mode", 1);
+}
+
+static void editUri(cJSON *root, void *ctx) {
+    cJSON_AddStringToObject(arrayItem(root, "buffers", 0), "uri", (const char *)ctx);
+}
+
+static void editCycle(cJSON *root, void *ctx) {
+    cJSON *nodes = cJSON_GetObjectItemCaseSensitive(root, "nodes");
+    cJSON *back = cJSON_CreateObject();
+    int one = 1, zero = 0;
+    (void)ctx;
+    cJSON_AddItemToObject(cJSON_GetArrayItem(nodes, 0), "children",
+                          cJSON_CreateIntArray(&one, 1));
+    cJSON_AddItemToObject(back, "children", cJSON_CreateIntArray(&zero, 1));
+    cJSON_AddItemToArray(nodes, back);
+}
+
+static void editTwice(cJSON *root, void *ctx) {
+    /* Two nodes that both have node 2 as their child. */
+    cJSON *nodes = cJSON_GetObjectItemCaseSensitive(root, "nodes");
+    cJSON *a = cJSON_CreateObject(), *b = cJSON_CreateObject();
+    int two = 2, both[2] = { 0, 1 };
+    (void)ctx;
+    cJSON_AddItemToObject(a, "children", cJSON_CreateIntArray(&two, 1));
+    cJSON_AddItemToArray(nodes, a);
+    cJSON_AddItemToObject(cJSON_GetArrayItem(nodes, 0), "children",
+                          cJSON_CreateIntArray(&two, 1));
+    cJSON_AddItemToArray(nodes, b);
+    cJSON_DeleteItemFromObjectCaseSensitive(arrayItem(root, "scenes", 0), "nodes");
+    cJSON_AddItemToObject(arrayItem(root, "scenes", 0), "nodes",
+                          cJSON_CreateIntArray(both, 2));
+}
+
+/* Sets a number of accessor 0 or buffer view 0. */
+typedef struct NumberEdit {
+    const char *list, *key;
+    double      value;
+} NumberEdit;
+
+static void editNumber(cJSON *root, void *ctx) {
+    const NumberEdit *e = (const NumberEdit *)ctx;
+    setNumber(arrayItem(root, e->list, 0), e->key, e->value);
+}
+
+static void editDropView(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_DeleteItemFromObjectCaseSensitive(arrayItem(root, "accessors", 0),
+                                            "bufferView");
+}
+
+static void editSparse(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddItemToObject(arrayItem(root, "accessors", 0), "sparse",
+                          cJSON_CreateObject());
+}
+
+static void editRequired(cJSON *root, void *ctx) {
+    cJSON *list = cJSON_CreateArray();
+    (void)ctx;
+    cJSON_AddItemToArray(list, cJSON_CreateString("KHR_draco_mesh_compression"));
+    cJSON_AddItemToObject(root, "extensionsRequired", list);
+}
+
+/* Appends `count` copies of the first entry of a top-level list. */
+typedef struct CopyEdit {
+    const char *list;
+    int         count;
+} CopyEdit;
+
+static void editCopies(cJSON *root, void *ctx) {
+    const CopyEdit *e = (const CopyEdit *)ctx;
+    cJSON *list = strcmp(e->list, "primitives") == 0
+                      ? cJSON_GetObjectItemCaseSensitive(arrayItem(root, "meshes", 0),
+                                                         "primitives")
+                      : cJSON_GetObjectItemCaseSensitive(root, e->list);
+    int i;
+    /* Empty accessors, which nothing reads, so that the JSON stays under
+       its own limit. */
+    bool empty = strcmp(e->list, "accessors") == 0;
+    for (i = 0; i < e->count; i++) {
+        cJSON_AddItemToArray(list, empty ? cJSON_CreateObject()
+                                         : cJSON_Duplicate(cJSON_GetArrayItem(list, 0), 1));
+    }
+}
+
+/* Node 0 under a chain of `count` nodes. */
+static void editDepth(cJSON *root, void *ctx) {
+    cJSON *nodes = cJSON_GetObjectItemCaseSensitive(root, "nodes");
+    int count = *(const int *)ctx, i, child = 0, top;
+    for (i = 0; i < count; i++) {
+        cJSON *n = cJSON_CreateObject();
+        cJSON_AddItemToObject(n, "children", cJSON_CreateIntArray(&child, 1));
+        cJSON_AddItemToArray(nodes, n);
+        child = cJSON_GetArraySize(nodes) - 1;
+    }
+    top = child;
+    cJSON_DeleteItemFromObjectCaseSensitive(arrayItem(root, "scenes", 0), "nodes");
+    cJSON_AddItemToObject(arrayItem(root, "scenes", 0), "nodes",
+                          cJSON_CreateIntArray(&top, 1));
+}
+
+static void editTranslation(cJSON *root, void *ctx) {
+    double t[3] = { 12345.0, 0.0, 0.0 };
+    (void)ctx;
+    cJSON_AddItemToObject(arrayItem(root, "nodes", 0), "translation",
+                          cJSON_CreateDoubleArray(t, 3));
+}
+
+/* Where an attribute of the file's first primitive (or its indices, for
+ * NULL) starts in its BIN. */
+static uint8_t *accessorBytes(Scene3dGltfBuffer *b, const char *attr) {
+    const uint8_t *bin;
+    uint32_t binLength;
+    cJSON *root = glbJson(b, &bin, &binLength);
+    cJSON *prim, *acc, *view;
+    uint8_t *at = NULL;
+    int index;
+    if (root == NULL) return NULL;
+    prim = firstPrim(root);
+    index = attr == NULL
+                ? intOf(prim, "indices", -1)
+                : intOf(cJSON_GetObjectItemCaseSensitive(prim, "attributes"), attr, -1);
+    acc = arrayItem(root, "accessors", index);
+    view = arrayItem(root, "bufferViews", intOf(acc, "bufferView", -1));
+    if (acc != NULL && view != NULL) {
+        at = (uint8_t *)bin + intOf(view, "byteOffset", 0) + intOf(acc, "byteOffset", 0);
+    }
+    cJSON_Delete(root);
+    return at;
+}
+
+/* A file of one primitive with `verts` vertices at the origin and `indices`
+ * 8 bit indices of 0 (none for 0), drawn by `prims` primitives. */
+static bool bigFile(Scene3dGltfBuffer *out, uint32_t verts, uint32_t indices,
+                    int prims) {
+    size_t binLength = (size_t)verts * 12u + ((indices + 3u) & ~3u);
+    uint8_t *bin = (uint8_t *)calloc(binLength + 4u, 1);
+    char json[2048], prim[256];
+    size_t at;
+    int i;
+    bool ok;
+    if (bin == NULL) return false;
+    if (indices > 0) {
+        snprintf(prim, sizeof(prim),
+                 "{\"attributes\":{\"POSITION\":0},\"indices\":1}");
+    } else {
+        snprintf(prim, sizeof(prim), "{\"attributes\":{\"POSITION\":0}}");
+    }
+    at = (size_t)snprintf(json, sizeof(json),
+                          "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],"
+                          "\"meshes\":[{\"primitives\":[");
+    for (i = 0; i < prims; i++) {
+        at += (size_t)snprintf(json + at, sizeof(json) - at, "%s%s", i ? "," : "", prim);
+    }
+    snprintf(json + at, sizeof(json) - at,
+             "]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":%u,"
+             "\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":%u,"
+             "\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":%u},"
+             "{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":%u}],"
+             "\"buffers\":[{\"byteLength\":%u}]}",
+             verts, indices > 0 ? indices : 1u, verts * 12u, verts * 12u,
+             indices > 0 ? indices : 4u, (unsigned)binLength);
+    ok = glbMake(out, json, strlen(json), bin, binLength);
+    free(bin);
+    return ok;
+}
+
+/* out a copy of in. */
+static bool bufCopy(Scene3dGltfBuffer *out, const Scene3dGltfBuffer *in) {
+    free(out->data);
+    out->data = (uint8_t *)malloc(in->size);
+    out->size = out->cap = out->data != NULL ? in->size : 0;
+    if (out->data == NULL) return false;
+    memcpy(out->data, in->data, in->size);
+    return true;
+}
+
+/* Refused, with a reason that says `says`, and out left empty. */
+static int refused(const Scene3dGltfBuffer *b, size_t size, const char *says,
+                   const char *what) {
+    Scene3dMesh m;
+    const char *why = NULL;
+    int rc = 0;
+    scene3dMeshInit(&m);
+    junk(&m);
+    UT_CHECK_MSG(!scene3dGltfRead(&m, b->data, size, NULL, &why), "%s is read", what);
+    UT_CHECK_MSG(why != NULL && why[0] != '\0', "%s: no reason", what);
+    UT_CHECK_MSG(says == NULL || strstr(why, says) != NULL, "%s: \"%s\", want \"%s\"",
+                 what, why, says);
+    UT_CHECK_MSG(m.vertCount == 0 && m.indexCount == 0, "%s: mesh not emptied", what);
+done:
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* Files the reader must refuse, every one with a reason and an empty mesh. */
+int run_scene3d_gltf_read_refuse(void) {
+    Scene3dMesh built, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, bad;
+    Scene3dGltfModel model;
+    const char *why = NULL;
+    uint8_t *p;
+    size_t len;
+    int rc = 0, i;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&bad);
+    memset(&team, 0, sizeof(team));
+    snprintf(model.name, sizeof(model.name), "tree_top");
+    model.what = SCENE3D_GLTF_TREE_TOP;
+    model.param = 1;
+    model.all = true;
+    UT_CHECK(writeModel(&b, &built, &team, &model, kScene3dGltfTeamColour));
+    UT_CHECK(scene3dGltfRead(&read, b.data, b.size, NULL, &why));
+
+    /* Cut short anywhere, and with no bytes at all. */
+    for (len = 0; len < b.size; len++) {
+        UT_CHECK(refused(&b, len, NULL, "a file cut short") == 0);
+    }
+    UT_CHECK(!scene3dGltfRead(&read, NULL, 0, NULL, &why) && why != NULL);
+
+    /* The header and the chunks. */
+    UT_CHECK(bufCopy(&bad, &b));
+    bad.data[0] = 'x';
+    UT_CHECK(refused(&bad, bad.size, "not a glTF", "wrong magic") == 0);
+    memcpy(bad.data, b.data, b.size);
+    bad.data[4] = 1;
+    UT_CHECK(refused(&bad, bad.size, "version", "version 1") == 0);
+    memcpy(bad.data, b.data, b.size);
+    bad.data[12] = (uint8_t)(b.size & 0xFF);
+    bad.data[13] = (uint8_t)(b.size >> 8);
+    UT_CHECK(refused(&bad, bad.size, "JSON chunk runs past", "JSON chunk overrun") == 0);
+    memcpy(bad.data, b.data, b.size);
+    p = bad.data + 20 + readU32(b.data + 12);
+    p[0] = (uint8_t)(p[0] + 4);
+    UT_CHECK(refused(&bad, bad.size, "BIN chunk runs past", "BIN chunk overrun") == 0);
+    memcpy(bad.data, b.data, b.size);
+    p[4] = 'X';
+    UT_CHECK(refused(&bad, bad.size, "not BIN", "second chunk not BIN") == 0);
+
+    /* Accessors and buffer views that do not fit. */
+    {
+        static const NumberEdit kEdits[] = {
+            { "accessors", "count", 100000 },
+            { "accessors", "count", 1e9 },
+            { "accessors", "byteOffset", 4000000000.0 },
+            { "accessors", "byteOffset", -4 },
+            { "accessors", "componentType", 5124 },
+            { "bufferViews", "byteLength", 4000000000.0 },
+            { "bufferViews", "byteOffset", 4294967292.0 },
+            { "bufferViews", "byteStride", 2 },
+            { "bufferViews", "byteStride", 256 },
+            { "bufferViews", "buffer", 1 },
+            { "accessors", "bufferView", 999 },
+            { "accessors", "count", 0.5 }
+        };
+        for (i = 0; i < (int)(sizeof(kEdits) / sizeof(kEdits[0])); i++) {
+            UT_CHECK(glbEdit(&bad, &b, editNumber, (void *)&kEdits[i]));
+            UT_CHECK_MSG(refused(&bad, bad.size, NULL, kEdits[i].key) == 0, "edit %d", i);
+        }
+    }
+    UT_CHECK(glbEdit(&bad, &b, editDropView, NULL));
+    UT_CHECK(refused(&bad, bad.size, "no buffer view", "no buffer view") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editSparse, NULL));
+    UT_CHECK(refused(&bad, bad.size, "sparse", "sparse") == 0);
+
+    /* An index past the vertices, and a position that is not a number. */
+    UT_CHECK(glbEdit(&bad, &b, editMode, NULL));
+    UT_CHECK(refused(&bad, bad.size, "not triangles", "lines") == 0);
+    UT_CHECK(bufCopy(&bad, &b));
+    {
+        uint32_t past = built.vertCount;
+        p = accessorBytes(&bad, NULL);
+        UT_CHECK(p != NULL);
+        memcpy(p, &past, 4);
+        UT_CHECK(refused(&bad, bad.size, "index past", "index past") == 0);
+    }
+    UT_CHECK(bufCopy(&bad, &b));
+    {
+        float nan = NAN;
+        p = accessorBytes(&bad, "POSITION");
+        UT_CHECK(p != NULL);
+        memcpy(p + 4, &nan, 4);
+        UT_CHECK(refused(&bad, bad.size, "not finite", "NaN position") == 0);
+        nan = INFINITY;
+        memcpy(p + 4, &nan, 4);
+        UT_CHECK(refused(&bad, bad.size, "not finite", "infinite position") == 0);
+    }
+
+    /* Outside the file, loops, extensions and numbers too big for a float. */
+    UT_CHECK(glbEdit(&bad, &b, editUri, (void *)"model.bin"));
+    UT_CHECK(refused(&bad, bad.size, "BIN chunk", "a buffer uri") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editUri,
+                     (void *)"data:application/octet-stream;base64,AAAA"));
+    UT_CHECK(refused(&bad, bad.size, "BIN chunk", "a data uri") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editCycle, NULL));
+    UT_CHECK(refused(&bad, bad.size, "loop", "a node cycle") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editTwice, NULL));
+    UT_CHECK(refused(&bad, bad.size, "twice", "a node with two parents") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editRequired, NULL));
+    UT_CHECK(refused(&bad, bad.size, "extension", "a required extension") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editTranslation, NULL));
+    {
+        char *at = strstr((char *)bad.data + 20, "12345");
+        UT_CHECK(at != NULL);
+        memcpy(at, "1e999", 5);
+        UT_CHECK(refused(&bad, bad.size, "not finite", "an infinite translation") == 0);
+    }
+
+    /* Over each limit. */
+    {
+        CopyEdit nodes = { "nodes", (int)SCENE3D_GLTF_READ_NODES_MAX };
+        CopyEdit mats = { "materials", (int)SCENE3D_GLTF_READ_MATERIALS_MAX };
+        CopyEdit prims = { "primitives", (int)SCENE3D_GLTF_READ_PRIMS_MAX };
+        CopyEdit accs = { "accessors", (int)SCENE3D_GLTF_READ_ARRAYS_MAX };
+        int depth = (int)SCENE3D_GLTF_READ_DEPTH_MAX;
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &nodes));
+        UT_CHECK(refused(&bad, bad.size, "too many", "too many nodes") == 0);
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &mats));
+        UT_CHECK(refused(&bad, bad.size, "too many", "too many materials") == 0);
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &prims));
+        UT_CHECK(refused(&bad, bad.size, "too many primitives", "too many primitives") == 0);
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &accs));
+        UT_CHECK(refused(&bad, bad.size, "too many", "too many accessors") == 0);
+        UT_CHECK(glbEdit(&bad, &b, editDepth, &depth));
+        UT_CHECK(refused(&bad, bad.size, "too deep", "nodes too deep") == 0);
+        /* One under each is read. */
+        nodes.count--;
+        mats.count--;
+        prims.count = (int)SCENE3D_GLTF_READ_PRIMS_MAX - 1;
+        depth--;
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &nodes));
+        UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &mats));
+        UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+        UT_CHECK(glbEdit(&bad, &b, editCopies, &prims));
+        UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+        UT_CHECK(read.vertCount == built.vertCount * SCENE3D_GLTF_READ_PRIMS_MAX);
+        UT_CHECK(glbEdit(&bad, &b, editDepth, &depth));
+        UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+    }
+    UT_CHECK(bigFile(&bad, SCENE3D_GLTF_READ_VERTS_MAX + 2u, 0, 1));
+    UT_CHECK(refused(&bad, bad.size, "too many vertices", "too many vertices") == 0);
+    UT_CHECK(bigFile(&bad, SCENE3D_GLTF_READ_VERTS_MAX - 1u, 0, 1));
+    UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+    UT_CHECK(bigFile(&bad, 3, 120000, 2));
+    UT_CHECK(refused(&bad, bad.size, "too many triangles", "too many triangles") == 0);
+    UT_CHECK(bigFile(&bad, 3, 3u * SCENE3D_GLTF_READ_TRIS_MAX, 1));
+    UT_CHECK_MSG(scene3dGltfRead(&read, bad.data, bad.size, NULL, &why), "%s", why);
+    UT_CHECK(read.indexCount == 3u * SCENE3D_GLTF_READ_TRIS_MAX);
+    {
+        /* A JSON chunk and a file over their limits. */
+        size_t big = SCENE3D_GLTF_READ_JSON_MAX + 8u;
+        char *json = (char *)malloc(big);
+        UT_CHECK(json != NULL);
+        memset(json, ' ', big);
+        memcpy(json, "{\"asset\":{\"version\":\"2.0\"}}", 27);
+        UT_CHECK(glbMake(&bad, json, big, NULL, 0));
+        free(json);
+        UT_CHECK(refused(&bad, bad.size, "JSON chunk is over", "JSON too big") == 0);
+        free(bad.data);
+        bad.size = bad.cap = SCENE3D_GLTF_READ_FILE_MAX + 4u;
+        bad.data = (uint8_t *)calloc(bad.size, 1);
+        UT_CHECK(bad.data != NULL);
+        memcpy(bad.data, b.data, 12);
+        UT_CHECK(refused(&bad, bad.size, "size limit", "file too big") == 0);
+    }
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&bad);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* ---- the size check ---- */
+
+static void moveMesh(Scene3dMesh *out, const Scene3dMesh *in, float scale,
+                     float east) {
+    uint32_t i;
+    scene3dMeshClear(out);
+    scene3dMeshReserve(out, in->vertCount, in->indexCount);
+    for (i = 0; i < in->vertCount; i++) {
+        Scene3dVertex v = in->verts[i];
+        v.pos[0] = v.pos[0] * scale + east;
+        v.pos[1] *= scale;
+        v.pos[2] *= scale;
+        out->verts[out->vertCount++] = v;
+    }
+    memcpy(out->indices, in->indices, in->indexCount * sizeof(uint32_t));
+    out->indexCount = in->indexCount;
+}
+
+/* Every built-in stands in for itself; one under half its size, half as big
+ * again, or moved two squares east does not. */
+int run_scene3d_gltf_size_check(void) {
+    static const struct {
+        float scale, east;
+    } kWrong[] = { { 0.4f, 0.0f }, { 1.5f, 0.0f }, { 1.0f, 2.0f } };
+    Scene3dMesh built, moved;
+    const char *why = NULL;
+    int rc = 0, i, w;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&moved);
+    loadModels();
+    for (i = 0; i < s_modelCount; i++) {
+        const Scene3dGltfModel *model = &s_models[i];
+        scene3dMeshClear(&built);
+        UT_CHECK(scene3dGltfModelBuild(&built, model->what, model->param,
+                                       kScene3dGltfTeamColour));
+        UT_CHECK_MSG(scene3dGltfSizeCheck(&built, model->what, model->param, &why),
+                     "%s: %s", model->name, why);
+        for (w = 0; w < (int)(sizeof(kWrong) / sizeof(kWrong[0])); w++) {
+            moveMesh(&moved, &built, kWrong[w].scale, kWrong[w].east);
+            why = NULL;
+            UT_CHECK_MSG(!scene3dGltfSizeCheck(&moved, model->what, model->param, &why),
+                         "%s scaled %g moved %g passes", model->name,
+                         (double)kWrong[w].scale, (double)kWrong[w].east);
+            UT_CHECK(why != NULL && why[0] != '\0');
+        }
+    }
+    /* What it says, for a tank. */
+    scene3dMeshClear(&built);
+    UT_CHECK(scene3dGltfModelBuild(&built, SCENE3D_MODEL_TANK, 0, NULL));
+    for (w = 0; w < (int)(sizeof(kWrong) / sizeof(kWrong[0])); w++) {
+        moveMesh(&moved, &built, kWrong[w].scale, kWrong[w].east);
+        scene3dGltfSizeCheck(&moved, SCENE3D_MODEL_TANK, 0, &why);
+        printf("  tank scaled %.1f moved %.0f: %s\n", (double)kWrong[w].scale,
+               (double)kWrong[w].east, why);
+    }
+    moveMesh(&moved, &built, 1.2f, 0.0f);
+    UT_CHECK_MSG(scene3dGltfSizeCheck(&moved, SCENE3D_MODEL_TANK, 0, &why), "%s", why);
+    moveMesh(&moved, &built, 0.6f, 0.0f);
+    UT_CHECK_MSG(scene3dGltfSizeCheck(&moved, SCENE3D_MODEL_TANK, 0, &why), "%s", why);
+    scene3dMeshClear(&moved);
+    UT_CHECK(!scene3dGltfSizeCheck(&moved, SCENE3D_MODEL_TANK, 0, &why));
+    UT_CHECK(!scene3dGltfSizeCheck(&built, 999, 0, &why));
+done:
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&moved);
     return rc;
 }
