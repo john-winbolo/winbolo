@@ -687,6 +687,36 @@ static bool gChunkStats = false;
 /* The models of --skin's folder, or NULL for the built-in ones. */
 static Scene3dSkin *gSkin = NULL;
 
+/* The skin's images on the GPU, by the skin's id for each, made the first
+ * time a model from its file is built and kept for every other, as the
+ * game's view keeps them. */
+#define SHOT_TEXTURES_MAX 16
+static struct {
+  unsigned           id;
+  Scene3dGpuTexture *texture;
+} gShotTextures[SHOT_TEXTURES_MAX];
+static int gShotTextureCount = 0;
+
+static Scene3dGpuTexture *shotTexture(Scene3dGpu *gpu,
+                                      const Scene3dSkinImage *image) {
+  for (int i = 0; i < gShotTextureCount; i++) {
+    if (gShotTextures[i].id == image->id) {
+      return gShotTextures[i].texture;
+    }
+  }
+  if (gShotTextureCount >= SHOT_TEXTURES_MAX) {
+    return NULL;
+  }
+  Scene3dGpuTexture *tex = scene3dGpuTextureCreateModel(
+      gpu, image->rgba, image->width, image->height);
+  gShotTextures[gShotTextureCount].id = image->id;
+  gShotTextures[gShotTextureCount].texture = tex;
+  gShotTextureCount++;
+  printf("skin: image %u, %dx%d, on the GPU\n", image->id, image->width,
+         image->height);
+  return tex;
+}
+
 /* The skin's provider: the file `name` under the folder. */
 static bool shotSkinFetch(void *ctx, const char *name, uint8_t **data,
                           size_t *size) {
@@ -712,6 +742,11 @@ static bool shotSkinFetch(void *ctx, const char *name, uint8_t **data,
   return true;
 }
 
+static void shotSkinUnused(void *ctx, const char *name, const char *reason) {
+  (void)ctx;
+  printf("skin: %s: its texture is not drawn: %s\n", name, reason);
+}
+
 static void shotSkinNote(void *ctx, const char *name, const char *reason) {
   (void)ctx;
   if (reason == NULL) {
@@ -731,6 +766,9 @@ typedef struct MapScene {
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
   float              modelMat[MAP_MODELS_MAX][16];
   uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
+  Scene3dGpuTexture *modelTex[MAP_MODELS_MAX];   /* the skin's image or NULL;
+                                                    not the scene's own */
+  float              modelTrack[MAP_MODELS_MAX][2][4]; /* Scene3dGpuDraw's */
   int                modelCount;
   Scene3dGpuTexture *atlasTex;
   uint32_t           triangles;
@@ -747,22 +785,38 @@ static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
   memset(scene, 0, sizeof *scene);
 }
 
-/* Builds and uploads one model, placed by a model matrix. */
+/* Builds and uploads one model, placed by a model matrix. trackLinks is a
+ * tank's Scene3dPlacement.trackLinks, or NULL. */
 static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
                                Scene3dModelKind kind, int param,
-                               const uint8_t rgba[4], const float mat[16]) {
+                               const uint8_t rgba[4], const float mat[16],
+                               const double *trackLinks) {
   if (scene->modelCount >= MAP_MODELS_MAX) {
     return false;
   }
   Scene3dMesh mesh;
+  Scene3dSkinImage image;
   scene3dMeshInit(&mesh);
-  bool ok = scene3dSkinBuild(gSkin, &mesh, kind, param, rgba) !=
+  bool ok = scene3dSkinBuildImage(gSkin, &mesh, kind, param, rgba, &image) !=
             SCENE3D_SKIN_FAILED;
   if (ok) {
     int i = scene->modelCount;
     scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
     memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
     scene->modelFlags[i] = 0;
+    scene->modelTex[i] = image.id != 0 ? shotTexture(gpu, &image) : NULL;
+    memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
+    if (scene->modelTex[i] != NULL) {
+      float advance[2][2];
+      scene3dGltfTrackAdvance(&mesh, advance);
+      for (int side = 0; side < 2; side++) {
+        scene3dTrackShift(advance[side],
+                          trackLinks != NULL ? trackLinks[side] : 0.0,
+                          scene->modelTrack[i][side]);
+        scene->modelTrack[i][side][2] = advance[side][0];
+        scene->modelTrack[i][side][3] = advance[side][1];
+      }
+    }
     ok = scene->model[i] != NULL;
     if (ok) {
       scene->modelCount++;
@@ -780,7 +834,7 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
                              float heading) {
   float mat[16];
   scene3dMatModel(mat, x, y, z, heading, 1.0f);
-  return mapSceneAddModelAt(gpu, scene, kind, param, rgba, mat);
+  return mapSceneAddModelAt(gpu, scene, kind, param, rgba, mat, NULL);
 }
 
 /* One placement from the entity builder, lean and all. */
@@ -791,12 +845,12 @@ static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
   int pieces = scene3dEntityAerial(p, aerial);
   scene3dEntityModelMatrix(p, mat);
   if (!mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
-                          p->rgba, mat)) {
+                          p->rgba, mat, p->trackLinks)) {
     return false;
   }
   for (int k = 0; k < pieces; k++) {
     if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
-                            aerial[k].rgba, aerial[k].model)) {
+                            aerial[k].rgba, aerial[k].model, NULL)) {
       return false;
     }
   }
@@ -984,6 +1038,8 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
         scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
         memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
         scene->modelFlags[i] = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
+        scene->modelTex[i] = NULL;
+        memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
         ok = scene->model[i] != NULL;
         if (ok) {
           scene->modelCount++;
@@ -1167,6 +1223,8 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     draw.mesh = scene->model[i];
     memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
     draw.flags = scene->modelFlags[i];
+    draw.texture = scene->modelTex[i];
+    memcpy(draw.track, scene->modelTrack[i], sizeof draw.track);
     scene3dGpuFrameDraw(gpu, &draw);
   }
   return scene3dGpuFrameEnd(gpu);
@@ -2590,8 +2648,10 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Scene3dShot: no memory for the skin\n");
       return 1;
     }
+    memset(&provider, 0, sizeof provider);
     provider.fetch = shotSkinFetch;
     provider.note = shotSkinNote;
+    provider.unused = shotSkinUnused;
     provider.ctx = (void *)o.skin;
     scene3dSkinSetProvider(gSkin, &provider);
     /* The pillboxes, bases, boats and mines the ground builds too. */
@@ -2773,6 +2833,10 @@ done:
     scene3dGpuTextureDestroy(gpu, sheetTex);
     scene3dGpuTextureDestroy(gpu, discTex);
     scene3dGpuTargetDestroy(gpu, target);
+    for (int i = 0; i < gShotTextureCount; i++) {
+      scene3dGpuTextureDestroy(gpu, gShotTextures[i].texture);
+    }
+    gShotTextureCount = 0;
     scene3dGpuDestroy(gpu);
   }
   SDL_DestroyGPUDevice(device);

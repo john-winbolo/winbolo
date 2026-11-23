@@ -276,6 +276,13 @@ typedef struct Scene3dPlacement {
                         tank's front and towards its right, radians. Zero
                         for one standing straight and for anything that is
                         not a tank */
+  double  trackLinks[2]; /* a tank's tracks, left then right: how many links
+                            each has run since the tank was first built, as
+                            anim's track numbers count them (going down as
+                            the tank goes forward) but never wrapped round,
+                            so that a textured track's coordinates can be
+                            moved by it (scene3dTrackShift). Zero for
+                            anything that is not a tank */
 } Scene3dPlacement;
 
 #define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */

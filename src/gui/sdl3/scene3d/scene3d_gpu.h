@@ -243,6 +243,19 @@ typedef struct Scene3dGpuDraw {
                                            it is not read, so a draw that was
                                            zeroed and knows nothing of it
                                            draws as it always did */
+  float                    track[2][4]; /* for a model with a texture, each
+                                           track's (left, x < 0, then right):
+                                           how far its textured vertices'
+                                           coordinates are moved, u and v
+                                           (scene3dTrackShift), and how far
+                                           they move for each square round
+                                           the loop, u and v
+                                           (scene3dGltfTrackAdvance), which
+                                           is the way a fast track's texture
+                                           is smeared. A track vertex with no
+                                           texture coordinates has the
+                                           built-in links and reads none of
+                                           this; zero moves nothing */
 } Scene3dGpuDraw;
 
 /* Builds the shaders, pipelines and samplers on a device the caller owns and
@@ -278,6 +291,12 @@ Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,
 Scene3dGpuTexture *scene3dGpuTextureCreateAtlas(Scene3dGpu *gpu,
                                                 const uint8_t *rgba, int width,
                                                 int height, int cellSize);
+/* A model's texture, as R, G, B, A bytes like scene3dGpuTextureCreate: drawn
+ * smooth, repeating each way, and from smaller copies of itself further
+ * off, which halve it for as long as both sides halve evenly. */
+Scene3dGpuTexture *scene3dGpuTextureCreateModel(Scene3dGpu *gpu,
+                                                const uint8_t *rgba, int width,
+                                                int height);
 void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
 
 /* The lit map: how lit each square of the map is drawn, for SCENE3D_DRAW_LIT

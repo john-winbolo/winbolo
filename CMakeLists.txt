@@ -2196,7 +2196,7 @@ set(CLIENT_SOURCES
     src/mapeditor/mapeditor_wbn_open.cpp
     src/third_party/stb/stb_image_write_impl.c
     # GIF encoder for the recap's clip export. Client only — no other target
-    # exports clips, and the LogViewer already omits stb_image_write_impl.c.
+    # exports clips.
     src/third_party/msf_gif/msf_gif_impl.c
     # The clip GIF's length rules and the GIF gallery's metadata files
     # (tested by test_clip_gif_core.c), and the gallery's clipboard copy.
@@ -3442,12 +3442,14 @@ set(SCENE3D_SOURCES
 # own; the test below is for a configure of this file with either toolchain.
 if(NOT EMSCRIPTEN AND NOT ANDROID)
 add_library(scene3d STATIC ${SCENE3D_SOURCES})
-# The glTF reader (scene3d_gltf.c) parses its JSON chunk with cJSON. PUBLIC,
-# since Scene3dShot compiles WINBOLO_SCENE3D_SOURCES again itself.
+# The glTF reader (scene3d_gltf.c) parses its JSON chunk with cJSON and
+# decodes a model's image with stb_image. PUBLIC, since Scene3dShot compiles
+# WINBOLO_SCENE3D_SOURCES again itself. Its writer encodes an image with
+# stb_image_write, whose impl TU each client adds for itself.
 target_include_directories(scene3d PUBLIC src/gui/sdl3/scene3d
                            ${cjson_SOURCE_DIR}
                            PRIVATE src/bolo/public src/gui/sdl3)
-target_link_libraries(scene3d PUBLIC SDL3::SDL3 cjson)
+target_link_libraries(scene3d PUBLIC SDL3::SDL3 cjson stb_image)
 if(TARGET WinBolo)
     target_link_libraries(WinBolo PRIVATE scene3d)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
@@ -3474,7 +3476,8 @@ endif()
 # built with it too.
 if(TARGET LogViewer)
     target_link_libraries(LogViewer PRIVATE scene3d)
-    target_sources(LogViewer PRIVATE src/gui/sdl3/scene3d_skin_host.c)
+    target_sources(LogViewer PRIVATE src/gui/sdl3/scene3d_skin_host.c
+                   src/third_party/stb/stb_image_write_impl.c)
     target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
@@ -5549,6 +5552,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The 3D view's files with no GPU in them (WINBOLO_SCENE3D_SOURCES, set
     # beside the scene3d library) and their tests.
     ${WINBOLO_SCENE3D_SOURCES}
+    # The glTF writer's image (scene3d_gltf.c) is a PNG from stb_image_write.
+    src/third_party/stb/stb_image_write_impl.c
     tests/unit/test_scene3d_mesh.c
     tests/unit/test_scene3d_ground.c
     tests/unit/test_scene3d_camera.c
@@ -8385,6 +8390,12 @@ set(_unit_test_names
     scene3d_gltf_read_blender
     scene3d_gltf_read_refuse
     scene3d_gltf_size_check
+    scene3d_gltf_image_round_trip
+    scene3d_gltf_image_uv_outside
+    scene3d_gltf_image_transform
+    scene3d_gltf_image_refuse
+    scene3d_gltf_image_team
+    scene3d_gltf_track_advance
     scene3d_skin_models
     scene3d_skin_built_in
     scene3d_skin_refused
@@ -8393,6 +8404,7 @@ set(_unit_test_names
     scene3d_skin_tank_boat
     scene3d_skin_drop
     scene3d_skin_byte_cap
+    scene3d_skin_image_shared
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding
@@ -8443,10 +8455,11 @@ set(_unit_test_names
 # pictures from a software rasteriser, for looking at the meshes with no GPU.
 # Built on request only: cmake --build <dir> --target Scene3dDump.
 add_executable(Scene3dDump EXCLUDE_FROM_ALL
-    tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES})
+    tools/scene3d_dump.c ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
 target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3
                            ${cjson_SOURCE_DIR})
-target_link_libraries(Scene3dDump PRIVATE cjson)
+target_link_libraries(Scene3dDump PRIVATE cjson stb_image)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
 endif()
@@ -8455,10 +8468,11 @@ endif()
 #   Scene3dExport [--all] <output directory>
 # Built on request only: cmake --build <dir> --target Scene3dExport.
 add_executable(Scene3dExport EXCLUDE_FROM_ALL
-    src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES})
+    src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES}
+    src/third_party/stb/stb_image_write_impl.c)
 target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3
                            ${cjson_SOURCE_DIR})
-target_link_libraries(Scene3dExport PRIVATE cjson)
+target_link_libraries(Scene3dExport PRIVATE cjson stb_image)
 if(UNIX)
     target_link_libraries(Scene3dExport PRIVATE m)
 endif()
@@ -8886,10 +8900,11 @@ if(WB_FUZZ)
     # 3D view's files with no GPU in them, as Scene3dExport does.
     add_executable(fuzz_gltf_read
         tests/fuzz/fuzz_gltf_read.c
-        ${WINBOLO_SCENE3D_SOURCES})
+        ${WINBOLO_SCENE3D_SOURCES}
+        src/third_party/stb/stb_image_write_impl.c)
     target_include_directories(fuzz_gltf_read PRIVATE
         src/bolo/public src/gui/sdl3 ${cjson_SOURCE_DIR})
-    target_link_libraries(fuzz_gltf_read PRIVATE cjson ${MATH_LIB})
+    target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image ${MATH_LIB})
     target_link_options(fuzz_gltf_read PRIVATE -fsanitize=fuzzer)
     set_flat_output(fuzz_gltf_read "${CMAKE_BINARY_DIR}")
     add_test(NAME fuzz.gltf_read

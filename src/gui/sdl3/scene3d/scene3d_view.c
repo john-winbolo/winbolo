@@ -38,6 +38,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_entities.h"
+#include "scene3d_gltf.h"
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
 #include "scene3d_overlay.h"
@@ -50,6 +51,10 @@
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
 #define VIEW_MAX_MODELS      256
+/* Room for an image from every skin file a model from the table can come
+ * from: a tank, a tank on a boat, the builder's five poses, the parachute
+ * and the wreck. */
+#define VIEW_MAX_TEXTURES    16
 #define VIEW_MAX_LABELS      96
 /* How many colours of base beam are kept built at once: the three a base's
  * tile gives and a team colour for each entry of a host's palette. */
@@ -101,11 +106,23 @@ typedef struct ViewTrack {
 #define VIEW_TRACK_CUT        1.5f
 
 typedef struct ViewModel {
-  uint8_t         kind;
-  uint8_t         param;
-  uint8_t         rgba[4];
-  Scene3dGpuMesh *mesh;
+  uint8_t            kind;
+  uint8_t            param;
+  uint8_t            rgba[4];
+  Scene3dGpuMesh    *mesh;
+  /* The skin file's image it is drawn with, one of the view's textures and
+   * not its own, or NULL; and how far its tracks' coordinates move for each
+   * square round their loops (scene3dGltfTrackAdvance). */
+  Scene3dGpuTexture *texture;
+  float              advance[2][2];
 } ViewModel;
+
+/* A skin file's image on the GPU, shared by every model from that file in
+ * every colour: the skin's id for it (Scene3dSkinImage.id). */
+typedef struct ViewTexture {
+  unsigned           id;
+  Scene3dGpuTexture *texture;
+} ViewTexture;
 
 /* How many places round its owner a label may be given, and how many
  * rectangles of the picture a host may keep labels out of. */
@@ -213,6 +230,8 @@ struct Scene3dView {
    * of date. */
   Scene3dSkin *skin;
   unsigned     modelsGen;
+  ViewTexture  textures[VIEW_MAX_TEXTURES];
+  int          textureCount;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
@@ -495,6 +514,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
 }
 
 static void viewDropBeams(Scene3dView *v);
+static void viewDropModels(Scene3dView *v);
 
 void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
@@ -508,9 +528,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     if (v->seen != NULL) {
       viewDropChunks(v);
     }
-    for (int i = 0; i < v->modelCount; i++) {
-      scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
-    }
+    viewDropModels(v);
     if (v->hoverMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->hoverMesh);
     if (v->outlineMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->outlineMesh);
     if (v->gunsightMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->gunsightMesh);
@@ -697,33 +715,75 @@ static bool viewEnsureTarget(Scene3dView *v, int width, int height) {
 
 /* ---- models ---- */
 
-static Scene3dGpuMesh *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
-                                 const uint8_t rgba[4]) {
+/* The GPU texture of a skin file's image, made the first time a model from
+ * that file is built and kept for every other. NULL where it cannot be made,
+ * and the model is then drawn in its vertex colours. */
+static Scene3dGpuTexture *viewTexture(Scene3dView *v,
+                                      const Scene3dSkinImage *image) {
+  for (int i = 0; i < v->textureCount; i++) {
+    if (v->textures[i].id == image->id) {
+      return v->textures[i].texture;
+    }
+  }
+  if (v->textureCount >= VIEW_MAX_TEXTURES) {
+    return NULL;
+  }
+  Scene3dGpuTexture *tex = scene3dGpuTextureCreateModel(
+      v->gpu, image->rgba, image->width, image->height);
+  /* Remembered even where it could not be made, so it is not tried for
+   * every colour. */
+  v->textures[v->textureCount].id = image->id;
+  v->textures[v->textureCount].texture = tex;
+  v->textureCount++;
+  return tex;
+}
+
+static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
+                                  const uint8_t rgba[4]) {
   for (int i = 0; i < v->modelCount; i++) {
     const ViewModel *m = &v->models[i];
     if (m->kind == kind && m->param == param &&
         memcmp(m->rgba, rgba, 4) == 0) {
-      return m->mesh;
+      return m;
     }
   }
   if (v->modelCount >= VIEW_MAX_MODELS) {
     return NULL;
   }
+  Scene3dSkinImage image;
   scene3dMeshClear(&v->scratch);
-  if (scene3dSkinBuild(v->skin, &v->scratch, (Scene3dModelKind)kind, param,
-                       rgba) == SCENE3D_SKIN_FAILED) {
+  if (scene3dSkinBuildImage(v->skin, &v->scratch, (Scene3dModelKind)kind,
+                            param, rgba, &image) == SCENE3D_SKIN_FAILED) {
     return NULL;
   }
+  Scene3dGpuTexture *tex = image.id != 0 ? viewTexture(v, &image) : NULL;
   Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
   if (mesh == NULL) {
     return NULL;
   }
   ViewModel *m = &v->models[v->modelCount++];
+  memset(m, 0, sizeof *m);
   m->kind = kind;
   m->param = param;
   memcpy(m->rgba, rgba, 4);
   m->mesh = mesh;
-  return mesh;
+  m->texture = tex;
+  if (tex != NULL) {
+    scene3dGltfTrackAdvance(&v->scratch, m->advance);
+  }
+  return m;
+}
+
+/* Every model in the table and every texture they are drawn with. */
+static void viewDropModels(Scene3dView *v) {
+  for (int i = 0; i < v->modelCount; i++) {
+    scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
+  }
+  v->modelCount = 0;
+  for (int i = 0; i < v->textureCount; i++) {
+    scene3dGpuTextureDestroy(v->gpu, v->textures[i].texture);
+  }
+  v->textureCount = 0;
 }
 
 void scene3dViewSetSkinModels(Scene3dView *v,
@@ -739,10 +799,7 @@ void scene3dViewSetSkinModels(Scene3dView *v,
    * with none builds them as it always has. */
   scene3dGroundSeenSetModels(v->seen, have ? scene3dSkinBuildModel : NULL,
                              v->skin);
-  for (int i = 0; i < v->modelCount; i++) {
-    scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
-  }
-  v->modelCount = 0;
+  viewDropModels(v);
   v->modelsGen++;
   viewDropChunks(v);
 }
@@ -1997,12 +2054,23 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
     for (int i = 0; i < total; i++) {
       const Scene3dPlacement *p = &v->placements[i];
-      Scene3dGpuMesh *mesh = viewModel(v, p->kind, p->param, p->rgba);
-      if (mesh == NULL) {
+      const ViewModel *model = viewModel(v, p->kind, p->param, p->rgba);
+      if (model == NULL) {
         continue;
       }
       memset(&draw, 0, sizeof draw);
-      draw.mesh = mesh;
+      draw.mesh = model->mesh;
+      draw.texture = model->texture;
+      if (model->texture != NULL) {
+        /* A textured track's coordinates run round it as the built-in's
+         * links do. */
+        for (int side = 0; side < 2; side++) {
+          scene3dTrackShift(model->advance[side], p->trackLinks[side],
+                            draw.track[side]);
+          draw.track[side][2] = model->advance[side][0];
+          draw.track[side][3] = model->advance[side][1];
+        }
+      }
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
       draw.flags |= SCENE3D_DRAW_ANIM;
@@ -2016,13 +2084,13 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
       int pieces = scene3dEntityAerialIn(v->entities, p, aerial);
       for (int k = 0; k < pieces; k++) {
-        Scene3dGpuMesh *piece =
+        const ViewModel *piece =
             viewModel(v, SCENE3D_MODEL_AERIAL, aerial[k].param, aerial[k].rgba);
         if (piece == NULL) {
           continue;
         }
         memset(&draw, 0, sizeof draw);
-        draw.mesh = piece;
+        draw.mesh = piece->mesh;
         memcpy(draw.model, aerial[k].model, sizeof draw.model);
         scene3dGpuFrameDraw(v->gpu, &draw);
         v->statModels++;

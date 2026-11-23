@@ -40,10 +40,13 @@
  *    1 at the far plane.
  *
  *  Texture coordinates
- *    u right, v down, 0..1 across the whole atlas texture. A
- *    vertex that takes no texture uses SCENE3D_UV_NONE for
- *    both and is drawn in its colour alone. Texture
- *    coordinates carry nothing else.
+ *    u right, v down, 0..1 across the whole atlas texture,
+ *    or for a model drawn with a skin file's image
+ *    (scene3d_gltf.h), across that image, which repeats, so
+ *    they may be any number of 0 or more. A vertex that
+ *    takes no texture uses SCENE3D_UV_NONE for both and is
+ *    drawn in its colour alone. Texture coordinates carry
+ *    nothing else.
  *
  *  Materials
  *    The length of a vertex's normal names the surface it

@@ -699,6 +699,18 @@ float scene3dAnimTrack(float links, float blur) {
   return (float)(2 * level) + part;
 }
 
+void scene3dTrackShift(const float advance[2], double links, float shift[2]) {
+  double squares = links / SCENE3D_TRACK_LINKS_PER_SQUARE;
+  int k;
+  for (k = 0; k < 2; k++) {
+    double at = (double)advance[k] * squares;
+    double part = at - floor(at);
+    /* A part a rounding below 1 is a whole repeat: no shift at all. */
+    shift[k] = (float)part;
+    if (!(shift[k] >= 0.0f && shift[k] < 1.0f)) shift[k] = 0.0f;
+  }
+}
+
 void scene3dMatSetAnim(float m[16], const float anim[SCENE3D_ANIM_COUNT]) {
   m[3] = anim[0];
   m[7] = anim[1];

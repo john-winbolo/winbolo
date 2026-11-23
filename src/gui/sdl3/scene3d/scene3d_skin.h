@@ -49,10 +49,27 @@
  *    boat.glb with tank.glb standing on its deck and the
  *    built-in's white water, where the skin has both.
  *
+ *  Textures
+ *    The files of the models the view draws one by one, a
+ *    tank (level and leaning), the tank on a boat, the
+ *    builder's poses, the builder under its parachute and
+ *    the wreck, may carry an image (scene3dGltfReadImage),
+ *    which scene3dSkinBuildImage hands over with the mesh.
+ *    The image belongs to the file: decoded once, it serves
+ *    the model in every colour. A tank on a boat put
+ *    together from tank.glb and boat.glb takes tank.glb's.
+ *    The other files, a pillbox's, a base's, a boat's and a
+ *    mine's, whose models the ground builds into its chunks,
+ *    are drawn in their vertex colours: a texture they carry
+ *    is not read, and the provider is told so once
+ *    (Scene3dSkinProvider.unused). scene3dSkinBuild gives no
+ *    image and every model with no texture coordinates.
+ *
  *  Memory
  *    A file's bytes are kept once read, so the same model in
  *    another colour reads them again without the provider,
- *    up to a cap; a file that is missing or refused is
+ *    and its decoded image likewise, up to a cap on the two
+ *    together; a file that is missing or refused is
  *    remembered so it is not asked for or read again.
  *    scene3dSkinDrop forgets all of it, for a skin change.
  *********************************************************/
@@ -74,8 +91,9 @@ extern "C" {
 /* The folder in a skin its model files are in, with its slash. */
 #define SCENE3D_SKIN_FOLDER "3d/"
 
-/* The most bytes of files kept at once, unless scene3dSkinSetByteCap says
- * otherwise. The built-in models' files come to under a megabyte. */
+/* The most bytes of files and decoded images kept at once, unless
+ * scene3dSkinSetByteCap says otherwise. The built-in models' files come to
+ * under a megabyte; an image of SCENE3D_GLTF_IMAGE_SIDE_MAX square is 4 MB. */
 #define SCENE3D_SKIN_BYTES_MAX (16u * 1024u * 1024u)
 
 /* Hands over the bytes of the file `name` (such as "3d/tank.glb"): true with
@@ -92,8 +110,11 @@ typedef void (*Scene3dSkinNoteFn)(void *ctx, const char *name,
                                   const char *reason);
 
 typedef struct Scene3dSkinProvider {
-  Scene3dSkinFetchFn fetch; /* NULL is no skin */
-  Scene3dSkinNoteFn  note;  /* may be NULL */
+  Scene3dSkinFetchFn fetch;  /* NULL is no skin */
+  Scene3dSkinNoteFn  note;   /* may be NULL */
+  Scene3dSkinNoteFn  unused; /* may be NULL: told once for a file that is
+                                used but whose texture is not drawn, with
+                                why */
   void              *ctx;
 } Scene3dSkinProvider;
 
@@ -131,6 +152,27 @@ void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap);
 Scene3dSkinFrom scene3dSkinBuild(Scene3dSkin *s, Scene3dMesh *out,
                                  Scene3dModelKind kind, int param,
                                  const uint8_t colour[4]);
+
+/* A model's image, as scene3dSkinBuildImage hands it over: width * height *
+ * 4 bytes of R, G, B, A, top row first, owned by the skin and good until the
+ * next call that takes s. id names the file it is from: the same for every
+ * colour of the model and for every model from that file, never the same
+ * for another file or after a drop, and 0 with no image (rgba NULL). */
+typedef struct Scene3dSkinImage {
+  const uint8_t *rgba;
+  int            width, height;
+  unsigned       id;
+} Scene3dSkinImage;
+
+/* scene3dSkinBuild with the model's image where it has one, which its
+ * vertices with texture coordinates are drawn with. A model with none (the
+ * built-in, a file with no image or one whose texture is not drawn, or an
+ * image that does not fit under the cap) has image->id 0 and no texture
+ * coordinates. image may be NULL, which is scene3dSkinBuild. */
+Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
+                                      Scene3dModelKind kind, int param,
+                                      const uint8_t colour[4],
+                                      Scene3dSkinImage *image);
 
 /* scene3dSkinBuild in the shape of the ground's Scene3dGroundModelFn, ctx
  * the Scene3dSkin: true where a model was built. */

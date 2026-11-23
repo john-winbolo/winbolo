@@ -112,6 +112,19 @@
  *    with no material. Where _TAG is left out the reader
  *    works the tag out from the part and its shape (see
  *    scene3dGltfRead).
+ *
+ *  Texture
+ *    A file may carry one image, which every textured part
+ *    shares: a PNG or JPEG kept in the BIN chunk (an image
+ *    with a bufferView), named by the baseColorTexture of
+ *    each textured part's material. The image multiplies
+ *    the vertex colour, so a part coloured by the team
+ *    colour shows that colour where the image is white and
+ *    darker shades of it where the image is grey. The image
+ *    repeats: coordinates past 0..1 wrap round the whole of
+ *    it. scene3dGltfWriteImage writes such a file and
+ *    scene3dGltfReadImage reads one; scene3dGltfWrite and
+ *    scene3dGltfRead leave the image out.
  *********************************************************/
 
 #ifndef SCENE3D_GLTF_H
@@ -205,6 +218,32 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
 /* The same into a file. */
 bool scene3dGltfWriteFile(const char *path, const Scene3dMesh *m,
                           const Scene3dGltfTeam *team, const char *name);
+
+/* A model file's image: width * height * 4 bytes of R, G, B, A, top row
+ * first, malloc'd and owned by whoever holds the struct; NULL with no
+ * image. */
+typedef struct Scene3dGltfImage {
+  uint8_t *rgba;
+  int      width, height;
+} Scene3dGltfImage;
+
+/* Frees the pixels and empties the struct. */
+void scene3dGltfImageFree(Scene3dGltfImage *image);
+
+/* scene3dGltfWrite with an image: image's pixels, written as a PNG in the
+ * BIN chunk, are the base colour texture of every part whose vertices have
+ * texture coordinates, which are written as they are. A part with none has
+ * no texture. image NULL, or one with no pixels, writes what
+ * scene3dGltfWrite writes. Fails where scene3dGltfWrite does and for an
+ * image of no size or over SCENE3D_GLTF_IMAGE_SIDE_MAX. */
+bool scene3dGltfWriteImage(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                           const Scene3dGltfTeam *team, const char *name,
+                           const Scene3dGltfImage *image);
+
+/* The same into a file. */
+bool scene3dGltfWriteImageFile(const char *path, const Scene3dMesh *m,
+                               const Scene3dGltfTeam *team, const char *name,
+                               const Scene3dGltfImage *image);
 
 /* m in the order its file holds it, as a reader gets it back: appended to
  * out. False on the cases scene3dGltfWrite fails on. */
@@ -335,6 +374,63 @@ bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
  * reading it. */
 bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
                          const uint8_t team[4], const char **reason);
+
+/* What the reader takes of an image at most: its PNG or JPEG bytes, and its
+ * width and height in pixels. 1024 square is 4 MB once decoded and a little
+ * over 5 MB on the GPU with its smaller copies. A tank, the largest model a
+ * skin textures, is under a square long and covers a few hundred pixels at
+ * the closest the camera comes, so a bigger image would add nothing that
+ * shows; and the decoded image counts against the skin's cap
+ * (SCENE3D_SKIN_BYTES_MAX), which at this size still holds several. The
+ * width and height are read from the image's header and checked before
+ * anything is decoded. */
+#define SCENE3D_GLTF_IMAGE_BYTES_MAX (3u * 1024u * 1024u)
+#define SCENE3D_GLTF_IMAGE_SIDE_MAX  1024
+/* How far from 0 a texture coordinate may be once read, either way: far
+ * enough for a track's to run many times round the image, and near enough
+ * that a float still places it to a small part of a pixel. */
+#define SCENE3D_GLTF_READ_UV_MAX     1024.0f
+
+/* scene3dGltfRead with the file's texture, for a model drawn with it. The
+ * mesh is what scene3dGltfRead gives, but for the texture coordinates:
+ *   - a primitive whose material has a baseColorTexture keeps its
+ *     TEXCOORD_0, placed by the texture's KHR_texture_transform (offset,
+ *     rotation and scale, applied as glTF has them) where it has one, and
+ *     moved by whole repeats of the image, which change nothing drawn, so
+ *     that none is below 0 (the drawer takes a coordinate below 0 for none);
+ *     coordinates of 0 or more are kept exactly;
+ *   - every other primitive, and white water (bow_wave and foam, which are
+ *     drawn as the built-in models draw them), has SCENE3D_UV_NONE.
+ * Every textured primitive must name the same image, which must be kept in
+ * the BIN chunk (an image with a bufferView), be a PNG or a JPEG (its
+ * mimeType, where it has one, saying the same), be no more than
+ * SCENE3D_GLTF_IMAGE_BYTES_MAX bytes and no more than
+ * SCENE3D_GLTF_IMAGE_SIDE_MAX pixels each way by its header, and decode.
+ * Refused besides what scene3dGltfRead refuses: an image with a uri, a
+ * texture with no image or with one of another kind (as an extension names),
+ * a texture that reads a set of coordinates other than TEXCOORD_0, two
+ * different images, an image over those limits or that does not decode, and
+ * a coordinate further than SCENE3D_GLTF_READ_UV_MAX from 0.
+ *
+ * image may be NULL, which reads and checks everything the same and decodes
+ * nothing: the image's header is checked but not its pixels. Otherwise it is
+ * emptied first, and on true holds the image's width and height (0 for a
+ * file with no textured primitive) and, where pixels is true, the decoded
+ * image, owned by the caller (scene3dGltfImageFree). */
+bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
+                          bool pixels, const uint8_t *data, size_t size,
+                          const uint8_t team[4], const char **reason);
+
+/* How far a model's texture coordinates move for each square round each
+ * track's loop, as the file lays them: advance[0] for the left track (x < 0,
+ * the drawer's SCENE3D_ANIM_TRACK_LEFT), advance[1] the right, each u then v.
+ * Worked out from the textured SCENE3D_MATERIAL_TRACK triangles that name
+ * their material in their tag: in each, the change in the coordinates along
+ * the way its tag[1] (how far round the loop) grows, per square of it; then
+ * the area-weighted median of those, so a few triangles that join the
+ * loop's end to its start do not count. A side with no such triangle is 0,
+ * 0. Returns a bit for each side found: 1 left, 2 right. */
+int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]);
 
 /* ---- whether a model stands in for a built-in ---- */
 

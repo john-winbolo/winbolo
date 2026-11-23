@@ -13,6 +13,14 @@
  * leave the mesh empty and say why. A broken promise aborts, so the fuzzer
  * keeps the input as a crash. The mesh is then put through the size check
  * against a tank.
+ *
+ * Each input is then read again for its texture (scene3dGltfReadImage),
+ * which follows the materials' textures to an image in the BIN chunk,
+ * walks its PNG chunks, inflates its pixels and decodes it with stb_image:
+ * a mesh that comes back keeps the same promises, with every texture
+ * coordinate 0 or more and within SCENE3D_GLTF_READ_UV_MAX or none, and an
+ * image within the limits, every byte of it read; a refusal leaves the mesh
+ * and the image empty.
  */
 #include <math.h>
 #include <stdint.h>
@@ -22,6 +30,8 @@
 #include "scene3d/scene3d_gltf.h"
 #include "scene3d/scene3d_mesh.h"
 
+static volatile unsigned s_sink;
+
 static void check(int ok) {
     if (!ok) abort();
 }
@@ -29,6 +39,7 @@ static void check(int ok) {
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static Scene3dMesh mesh;
     static int ready;
+    Scene3dGltfImage image;
     const char *why = NULL;
     uint8_t *copy;
     uint32_t i;
@@ -61,6 +72,37 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     } else {
         check(why != NULL && why[0] != '\0');
         check(mesh.vertCount == 0 && mesh.indexCount == 0);
+    }
+
+    why = NULL;
+    if (scene3dGltfReadImage(&mesh, &image, 1, copy, size,
+                             kScene3dGltfTeamColour, &why)) {
+        unsigned sum = 0;
+        size_t n;
+        check(mesh.vertCount > 0 && mesh.indexCount > 0 && mesh.indexCount % 3 == 0);
+        for (i = 0; i < mesh.indexCount; i++) check(mesh.indices[i] < mesh.vertCount);
+        for (i = 0; i < mesh.vertCount; i++) {
+            const Scene3dVertex *v = &mesh.verts[i];
+            int none = v->uv[0] == SCENE3D_UV_NONE && v->uv[1] == SCENE3D_UV_NONE;
+            for (k = 0; k < 2 && !none; k++) {
+                check(v->uv[k] >= 0.0f && v->uv[k] <= 2.0f * SCENE3D_GLTF_READ_UV_MAX);
+            }
+        }
+        if (image.rgba != NULL) {
+            check(image.width > 0 && image.width <= SCENE3D_GLTF_IMAGE_SIDE_MAX);
+            check(image.height > 0 && image.height <= SCENE3D_GLTF_IMAGE_SIDE_MAX);
+            n = (size_t)image.width * (size_t)image.height * 4u;
+            /* Every byte read, so ASan sees one that is not there. */
+            for (i = 0; i < n; i++) sum += image.rgba[i];
+            s_sink = sum;
+        } else {
+            check(image.width == 0 && image.height == 0);
+        }
+        scene3dGltfImageFree(&image);
+    } else {
+        check(why != NULL && why[0] != '\0');
+        check(mesh.vertCount == 0 && mesh.indexCount == 0);
+        check(image.rgba == NULL && image.width == 0 && image.height == 0);
     }
     free(copy);
     return 0;

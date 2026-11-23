@@ -42,6 +42,8 @@
 
 #include "cJSON.h"
 #include "scene3d_mesh.h"
+#include "stb_image.h"
+#include "stb_image_write.h"
 
 const uint8_t kScene3dGltfTeamColour[4] = { 214, 50, 40, 255 };
 
@@ -418,7 +420,11 @@ static void partName(char out[GLTF_NAME_SIZE], const PartKey *k,
   }
 }
 
-static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team) {
+/* Cuts m into parts. With splitTextured, a textured part and one with no
+ * texture coordinates never share a material, so that the textured ones
+ * alone name the image. */
+static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team,
+                    bool splitTextured) {
   uint32_t i, p, cap = 8, matCap = 8;
   uint32_t *fill = NULL;
 
@@ -500,7 +506,11 @@ static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team) {
     uint32_t n;
     partName(name, &c->part[p].key, team);
     for (n = 0; n < c->matCount; n++) {
-      if (strcmp(c->matName[n], name) == 0) break;
+      if (strcmp(c->matName[n], name) == 0 &&
+          (!splitTextured ||
+           c->part[c->matPart[n]].key.textured == c->part[p].key.textured)) {
+        break;
+      }
     }
     if (n == c->matCount) {
       if (c->matCount == matCap) {
@@ -705,20 +715,34 @@ typedef struct View {
   float    lo[3], hi[3];
 } View;
 
-bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
-                      const Scene3dGltfTeam *team, const char *name) {
+/* glTF's numbers for a texture's sampler: linear filtering between pixels
+ * and between sizes, and repeating. */
+#define GLTF_LINEAR               9729
+#define GLTF_LINEAR_MIPMAP_LINEAR 9987
+#define GLTF_REPEAT               10497
+
+/* Writes m as a .glb, with png (pngSize bytes) as the texture of its
+ * textured parts where png is not NULL. */
+static bool writeGlb(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                     const Scene3dGltfTeam *team, const char *name,
+                     const uint8_t *png, size_t pngSize) {
   Scene3dGltfBuffer bin;
   Cut c;
   Text json;
   View *view = NULL;
   float *normals = NULL;
-  uint32_t viewCount = 0, p, i, n;
-  bool ok;
+  uint32_t viewCount = 0, p, i, n, imageOffset = 0, imageLength = 0;
+  bool ok, withImage = false;
 
   if (out == NULL || m == NULL) return false;
   out->size = 0;
   if (name == NULL) name = "model";
-  if (!cutMesh(&c, m, team)) return false;
+  if (!cutMesh(&c, m, team, png != NULL)) return false;
+  /* The image goes in only where a part has texture coordinates to read
+     it by. */
+  for (p = 0; png != NULL && p < c.partCount; p++) {
+    if (c.part[p].key.textured) withImage = true;
+  }
   scene3dGltfBufferInit(&bin);
   memset(&json, 0, sizeof(json));
   json.ok = true;
@@ -787,6 +811,13 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
       w->length = (uint32_t)bin.size - w->offset;
     }
   }
+  if (ok && withImage) {
+    /* The image, after every part, in a buffer view of its own. */
+    ok = bufferPad(&bin, 0) && pngSize <= 0xFFFFFFFFu - bin.size;
+    imageOffset = (uint32_t)bin.size;
+    imageLength = (uint32_t)pngSize;
+    ok = ok && bufferAdd(&bin, png, pngSize);
+  }
 
   /* The JSON chunk. */
   textf(&json, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"WinBolo "
@@ -831,7 +862,11 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
     textf(&json, "%s{\"name\":", n == 0 ? "" : ",");
     stringText(&json, c.matName[n]);
     textf(&json, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,1],"
-                 "\"metallicFactor\":0,\"roughnessFactor\":1}");
+                 "\"metallicFactor\":0,\"roughnessFactor\":1");
+    if (withImage && part->key.textured) {
+      textf(&json, ",\"baseColorTexture\":{\"index\":0}");
+    }
+    textf(&json, "}");
     if (see) textf(&json, ",\"alphaMode\":\"BLEND\"");
     if (unlit) textf(&json, ",\"extensions\":{\"KHR_materials_unlit\":{}}");
     textf(&json, ",\"extras\":{\"material_id\":%d", part->key.material);
@@ -850,6 +885,14 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
       textf(&json, ",\"colour\":\"vertex\"");
     }
     textf(&json, "}}");
+  }
+  if (withImage) {
+    textf(&json, "],\"textures\":[{\"sampler\":0,\"source\":0}],"
+                 "\"samplers\":[{\"magFilter\":%d,\"minFilter\":%d,"
+                 "\"wrapS\":%d,\"wrapT\":%d}],"
+                 "\"images\":[{\"bufferView\":%u,\"mimeType\":\"image/png\"}",
+          GLTF_LINEAR, GLTF_LINEAR_MIPMAP_LINEAR, GLTF_REPEAT, GLTF_REPEAT,
+          viewCount);
   }
   textf(&json, "],\"accessors\":[");
   for (i = 0; i < viewCount; i++) {
@@ -881,6 +924,10 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
           i == 0 ? "" : ",", w->offset, w->length,
           w->indices ? GLTF_ELEMENT_BUFFER : GLTF_ARRAY_BUFFER);
   }
+  if (withImage) {
+    textf(&json, "%s{\"buffer\":0,\"byteOffset\":%u,\"byteLength\":%u}",
+          viewCount == 0 ? "" : ",", imageOffset, imageLength);
+  }
   textf(&json, "],\"buffers\":[{\"byteLength\":%u}]}", (unsigned)bin.size);
   ok = ok && json.ok && bufferPad(&bin, 0);
 
@@ -905,21 +952,81 @@ bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
   return ok;
 }
 
+bool scene3dGltfWrite(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                      const Scene3dGltfTeam *team, const char *name) {
+  return writeGlb(out, m, team, name, NULL, 0);
+}
+
+static bool writeBufferToFile(const char *path, const Scene3dGltfBuffer *b) {
+  FILE *f = fopen(path, "wb");
+  bool ok = f != NULL;
+  if (ok) {
+    ok = fwrite(b->data, 1, b->size, f) == b->size;
+    ok = fclose(f) == 0 && ok;
+  }
+  return ok;
+}
+
 bool scene3dGltfWriteFile(const char *path, const Scene3dMesh *m,
                           const Scene3dGltfTeam *team, const char *name) {
   Scene3dGltfBuffer b;
-  FILE *f;
   bool ok;
   scene3dGltfBufferInit(&b);
-  ok = scene3dGltfWrite(&b, m, team, name);
-  if (ok) {
-    f = fopen(path, "wb");
-    ok = f != NULL;
-    if (ok) {
-      ok = fwrite(b.data, 1, b.size, f) == b.size;
-      ok = fclose(f) == 0 && ok;
-    }
+  ok = scene3dGltfWrite(&b, m, team, name) && writeBufferToFile(path, &b);
+  scene3dGltfBufferFree(&b);
+  return ok;
+}
+
+void scene3dGltfImageFree(Scene3dGltfImage *image) {
+  if (image == NULL) return;
+  free(image->rgba);
+  image->rgba = NULL;
+  image->width = image->height = 0;
+}
+
+/* What stb_image_write hands the PNG to, a piece at a time. */
+typedef struct PngOut {
+  Scene3dGltfBuffer b;
+  bool              ok;
+} PngOut;
+
+static void pngPiece(void *ctx, void *data, int size) {
+  PngOut *o = (PngOut *)ctx;
+  if (o->ok && size > 0) o->ok = bufferAdd(&o->b, data, (size_t)size);
+}
+
+bool scene3dGltfWriteImage(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                           const Scene3dGltfTeam *team, const char *name,
+                           const Scene3dGltfImage *image) {
+  PngOut png;
+  bool ok;
+  if (image == NULL || image->rgba == NULL) {
+    return writeGlb(out, m, team, name, NULL, 0);
   }
+  if (out != NULL) out->size = 0;
+  if (image->width <= 0 || image->height <= 0 ||
+      image->width > SCENE3D_GLTF_IMAGE_SIDE_MAX ||
+      image->height > SCENE3D_GLTF_IMAGE_SIDE_MAX) {
+    return false;
+  }
+  scene3dGltfBufferInit(&png.b);
+  png.ok = true;
+  ok = stbi_write_png_to_func(pngPiece, &png, image->width, image->height, 4,
+                              image->rgba, image->width * 4) != 0 &&
+       png.ok && png.b.size > 0;
+  ok = ok && writeGlb(out, m, team, name, png.b.data, png.b.size);
+  scene3dGltfBufferFree(&png.b);
+  return ok;
+}
+
+bool scene3dGltfWriteImageFile(const char *path, const Scene3dMesh *m,
+                               const Scene3dGltfTeam *team, const char *name,
+                               const Scene3dGltfImage *image) {
+  Scene3dGltfBuffer b;
+  bool ok;
+  scene3dGltfBufferInit(&b);
+  ok = scene3dGltfWriteImage(&b, m, team, name, image) &&
+       writeBufferToFile(path, &b);
   scene3dGltfBufferFree(&b);
   return ok;
 }
@@ -930,7 +1037,7 @@ bool scene3dGltfGroup(Scene3dMesh *out, const Scene3dMesh *m,
   uint32_t first, p, i, n;
   float *normals;
   bool ok;
-  if (!cutMesh(&c, m, team)) return false;
+  if (!cutMesh(&c, m, team, false)) return false;
   /* Fails where scene3dGltfWrite would. */
   normals = (float *)malloc((size_t)m->vertCount * 3u * sizeof(float));
   ok = normals != NULL && fileNormals(normals, m, &c) &&
@@ -1112,6 +1219,13 @@ typedef struct ReadMat {
   bool             team;      /* coloured by shade of the team colour */
   Scene3dGltfShade shade;
   float            factor[4]; /* baseColorFactor */
+  /* Read for a texture only (scene3dGltfReadImage): the image its
+     baseColorTexture shows, an index into the file's images or -1 for none,
+     and where its KHR_texture_transform puts each coordinate: u' = uv[0] u +
+     uv[1] v + uv[2], v' = uv[3] u + uv[4] v + uv[5]. */
+  int              image;
+  bool             uvMoved;
+  double           uv[6];
 } ReadMat;
 
 /* An accessor, checked against the bytes it reads. */
@@ -1140,6 +1254,16 @@ typedef struct Reader {
   uint32_t       prims;
   Scene3dMesh   *out;
   const char    *why;
+  /* Reading for a texture (scene3dGltfReadImage): the file's textures and
+     images, and the image the textured primitives drawn so far name, -1 for
+     none yet, with its buffer view. */
+  bool           textured;
+  const cJSON  **tex, **img;
+  uint32_t       texCount, imgCount;
+  int            image;
+  uint32_t       imageView;
+  Scene3dGltfImage *imageOut; /* where the image's size and pixels go */
+  bool           pixels;      /* whether its pixels are decoded */
 } Reader;
 
 static bool fail(Reader *r, const char *why) {
@@ -1515,12 +1639,100 @@ static void parseName(ReadMat *m, const char *name) {
   m->team = colour != NULL;
 }
 
+/* The image a material's baseColorTexture (info) shows, and the transform
+ * of its coordinates. Refused: a texture or image that is not there, one
+ * that reads a set of coordinates other than the first, a texture with no
+ * image of its own (one only an extension names), and an image that is not
+ * kept in the file or is not a PNG or a JPEG. */
+static bool readTexture(Reader *r, ReadMat *m, const cJSON *info) {
+  const cJSON *tex, *img, *mime, *xform;
+  uint32_t index, coords, source, view;
+  double offset[2] = { 0.0, 0.0 }, scale[2] = { 1.0, 1.0 }, turn = 0.0;
+  bool there;
+
+  if (!cJSON_IsObject(info)) return fail(r, "a material's texture is not an object");
+  if (!wholeOf(r, info, "index", 0xFFFFFFFFu, true, 0, &index,
+               "a material's texture is not a whole number") ||
+      !wholeOf(r, info, "texCoord", 0xFFFFFFFFu, false, 0, &coords,
+               "a texture's set of coordinates is not a whole number")) {
+    return false;
+  }
+  if (coords != 0) {
+    return fail(r, "a texture reads coordinates other than TEXCOORD_0");
+  }
+  if (index >= r->texCount) return fail(r, "a material's texture is not there");
+  tex = r->tex[index];
+  if (!cJSON_IsObject(tex)) return fail(r, "a texture is not an object");
+  if (member(tex, "source") == NULL) {
+    return fail(r, "a texture has no image of a kind this reader takes");
+  }
+  if (!wholeOf(r, tex, "source", 0xFFFFFFFFu, true, 0, &source,
+               "a texture's image is not a whole number")) {
+    return false;
+  }
+  if (source >= r->imgCount) return fail(r, "a texture's image is not there");
+  img = r->img[source];
+  if (!cJSON_IsObject(img)) return fail(r, "an image is not an object");
+  if (member(img, "uri") != NULL) {
+    return fail(r, "an image is not kept in the file (it has a uri)");
+  }
+  if (!wholeOf(r, img, "bufferView", 0xFFFFFFFFu, true, 0, &view,
+               "an image has no buffer view")) {
+    return false;
+  }
+  if (view >= r->viewCount) return fail(r, "an image's buffer view is not there");
+  mime = member(img, "mimeType");
+  if (mime != NULL &&
+      (!cJSON_IsString(mime) || (strcmp(mime->valuestring, "image/png") != 0 &&
+                                 strcmp(mime->valuestring, "image/jpeg") != 0))) {
+    return fail(r, "an image is not a PNG or a JPEG");
+  }
+  m->image = (int)source;
+
+  /* KHR_texture_transform: scale, then turn, then offset, as glTF has it. */
+  xform = member(member(info, "extensions"), "KHR_texture_transform");
+  m->uvMoved = false;
+  if (xform != NULL) {
+    const cJSON *rot;
+    if (!cJSON_IsObject(xform)) {
+      return fail(r, "a texture's transform is not an object");
+    }
+    if (!wholeOf(r, xform, "texCoord", 0xFFFFFFFFu, false, 0, &coords,
+                 "a texture's set of coordinates is not a whole number")) {
+      return false;
+    }
+    if (coords != 0) {
+      return fail(r, "a texture reads coordinates other than TEXCOORD_0");
+    }
+    if (!numbersOf(r, xform, "offset", 2, offset, &there,
+                   "a texture's offset is not two numbers") ||
+        !numbersOf(r, xform, "scale", 2, scale, &there,
+                   "a texture's scale is not two numbers")) {
+      return false;
+    }
+    rot = member(xform, "rotation");
+    if (rot != NULL && !numberOf(rot, &turn)) {
+      return fail(r, "a texture's rotation is not a number");
+    }
+    m->uv[0] = cos(turn) * scale[0];
+    m->uv[1] = sin(turn) * scale[1];
+    m->uv[2] = offset[0];
+    m->uv[3] = -sin(turn) * scale[0];
+    m->uv[4] = cos(turn) * scale[1];
+    m->uv[5] = offset[1];
+    m->uvMoved = m->uv[0] != 1.0 || m->uv[1] != 0.0 || m->uv[2] != 0.0 ||
+                 m->uv[3] != 0.0 || m->uv[4] != 1.0 || m->uv[5] != 0.0;
+  }
+  return true;
+}
+
 static bool readMaterials(Reader *r, const cJSON *root) {
   const cJSON **mats;
   uint32_t i;
   int c;
 
   r->plain.material = (int)SCENE3D_MATERIAL_PLAIN;
+  r->plain.image = -1;
   for (c = 0; c < 4; c++) r->plain.factor[c] = 1.0f;
   if (!tableOf(r, root, "materials", SCENE3D_GLTF_READ_MATERIALS_MAX, &mats,
                &r->matCount)) {
@@ -1549,6 +1761,11 @@ static bool readMaterials(Reader *r, const cJSON *root) {
     }
     for (c = 0; there && c < 4; c++) {
       m->factor[c] = f[c] < 0.0 ? 0.0f : f[c] > 1.0 ? 1.0f : (float)f[c];
+    }
+    if (r->textured && member(pbr, "baseColorTexture") != NULL &&
+        !readTexture(r, m, member(pbr, "baseColorTexture"))) {
+      free((void *)mats);
+      return false;
     }
     /* The extras' amount, where it is one, is the shade's. */
     if (m->team && m->shade.kind != SCENE3D_GLTF_SHADE_SAME &&
@@ -1754,6 +1971,26 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
     }
     mat = &r->mat[matIndex];
   }
+  if (r->textured) {
+    /* Read for a texture: only a textured part keeps its coordinates, and
+       white water is drawn as the built-in models draw it. */
+    if (mat->image < 0 || mat->material == (int)SCENE3D_MATERIAL_BOW_WAVE ||
+        mat->material == (int)SCENE3D_MATERIAL_FOAM) {
+      hasUv = false;
+    }
+    if (hasUv) {
+      uint32_t view = 0;
+      /* readTexture found the image's buffer view is a whole number. */
+      wholeOf(r, r->img[mat->image], "bufferView", 0xFFFFFFFFu, true, 0,
+              &view, "an image has no buffer view");
+      if (r->image < 0) {
+        r->image = mat->image;
+        r->imageView = view;
+      } else if (r->image != mat->image && r->imageView != view) {
+        return fail(r, "the file has two different images; a model takes one");
+      }
+    }
+  }
 
   /* The normals' turn: the inverse of the transform's transpose, which is
      its cofactors over its determinant; the determinant's sign is all that
@@ -1863,6 +2100,21 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       if (!isFiniteVec(v->uv, 2)) {
         return fail(r, "a texture coordinate is not finite");
       }
+      if (r->textured && mat->uvMoved) {
+        double u = v->uv[0], w = v->uv[1];
+        double mu = mat->uv[0] * u + mat->uv[1] * w + mat->uv[2];
+        double mv = mat->uv[3] * u + mat->uv[4] * w + mat->uv[5];
+        if (!(fabs(mu) <= (double)SCENE3D_GLTF_READ_UV_MAX) ||
+            !(fabs(mv) <= (double)SCENE3D_GLTF_READ_UV_MAX)) {
+          return fail(r, "a texture coordinate is too far from 0");
+        }
+        v->uv[0] = (float)mu;
+        v->uv[1] = (float)mv;
+      }
+      if (r->textured && (!(fabsf(v->uv[0]) <= SCENE3D_GLTF_READ_UV_MAX) ||
+                          !(fabsf(v->uv[1]) <= SCENE3D_GLTF_READ_UV_MAX))) {
+        return fail(r, "a texture coordinate is too far from 0");
+      }
     }
     r->work[first + i] = WORK_NONE;
     /* A track's side: by its name, or as the drawer has it by x. */
@@ -1879,6 +2131,26 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
     } else {
       v->tag[0] = SCENE3D_TAG_NONE;
       v->tag[1] = 0.0f;
+    }
+  }
+  if (r->textured && hasUv) {
+    /* The drawer takes a coordinate below 0 for none: the primitive is moved
+       by whole repeats of the image, which change nothing drawn, until none
+       is. One of 0 or more is left exactly as it is. */
+    float least[2];
+    least[0] = least[1] = 0.0f;
+    for (i = 0; i < n; i++) {
+      for (k = 0; k < 2; k++) {
+        if (out->verts[first + i].uv[k] < least[k]) {
+          least[k] = out->verts[first + i].uv[k];
+        }
+      }
+    }
+    for (k = 0; k < 2; k++) {
+      if (least[k] < 0.0f) {
+        float whole = ceilf(-least[k]);
+        for (i = 0; i < n; i++) out->verts[first + i].uv[k] += whole;
+      }
     }
   }
   for (i = 0; i < tris * 3u; i++) {
@@ -2428,6 +2700,202 @@ static bool workTags(Reader *r) {
   return true;
 }
 
+/* ---- the image ---- */
+
+static const uint8_t kPngSignature[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A,
+                                          0x1A, 0x0A };
+
+/* The bytes a PNG's pixel data inflates to by its header: a filter byte and
+ * the packed pixels of each row, of each of Adam7's seven passes where it is
+ * interlaced. 0 for a header this cannot be, which stb_image refuses too. */
+static size_t pngInflatedSize(uint32_t w, uint32_t h, int depth, int colour,
+                              int interlaced) {
+  static const int kStartX[7] = { 0, 4, 0, 2, 0, 1, 0 };
+  static const int kStartY[7] = { 0, 0, 4, 0, 2, 0, 1 };
+  static const int kStepX[7] = { 8, 8, 4, 4, 2, 2, 1 };
+  static const int kStepY[7] = { 8, 8, 8, 4, 4, 2, 2 };
+  int channels, pass;
+  size_t total = 0;
+  switch (colour) {
+    case 0: channels = 1; break;
+    case 2: channels = 3; break;
+    case 3: channels = 1; break;
+    case 4: channels = 2; break;
+    case 6: channels = 4; break;
+    default: return 0;
+  }
+  if (depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16) {
+    return 0;
+  }
+  if (!interlaced) {
+    return (size_t)h * (1u + ((size_t)w * (size_t)channels * (size_t)depth + 7u) / 8u);
+  }
+  for (pass = 0; pass < 7; pass++) {
+    size_t cols = w > (uint32_t)kStartX[pass]
+                      ? (w - (uint32_t)kStartX[pass] + (uint32_t)kStepX[pass] - 1u) /
+                            (uint32_t)kStepX[pass]
+                      : 0;
+    size_t rows = h > (uint32_t)kStartY[pass]
+                      ? (h - (uint32_t)kStartY[pass] + (uint32_t)kStepY[pass] - 1u) /
+                            (uint32_t)kStepY[pass]
+                      : 0;
+    if (cols == 0 || rows == 0) continue;
+    total += rows * (1u + (cols * (size_t)channels * (size_t)depth + 7u) / 8u);
+  }
+  return total;
+}
+
+/* Whether a PNG's pixel data inflates to no more than its header says it
+ * should. stb_image grows its buffer for as much as the data inflates to, so
+ * a few megabytes of a file made to inflate without end would ask for
+ * gigabytes; inflated here first into a buffer of the size the header
+ * gives, which stb_image's inflater will not grow, such a file is refused
+ * with nothing more allocated. Its chunks are walked here too: one that
+ * runs past the end, or no end chunk, is a PNG cut short, and a PNG made for
+ * Apple's tools (a CgBI chunk, raw deflate), which nothing needs, is
+ * refused. */
+static bool pngInflateFits(Reader *r, const uint8_t *p, size_t len) {
+  size_t at = 8, idat = 0, want = 0;
+  uint8_t *packed = NULL, *inflated = NULL;
+  bool header = false, end = false, ok;
+
+  while (at + 12u <= len) {
+    uint32_t chunk = le32(p + at) , type;
+    /* PNG's numbers are big-endian. */
+    chunk = ((chunk & 0xFFu) << 24) | ((chunk & 0xFF00u) << 8) |
+            ((chunk >> 8) & 0xFF00u) | (chunk >> 24);
+    type = le32(p + at + 4u);
+    if ((size_t)chunk > len - at - 12u) {
+      return fail(r, "the image's PNG data is cut short");
+    }
+    if (type == 0x52444849u /* "IHDR" */ && chunk >= 13u && !header) {
+      const uint8_t *d = p + at + 8u;
+      uint32_t w = ((uint32_t)d[0] << 24) | ((uint32_t)d[1] << 16) |
+                   ((uint32_t)d[2] << 8) | d[3];
+      uint32_t h = ((uint32_t)d[4] << 24) | ((uint32_t)d[5] << 16) |
+                   ((uint32_t)d[6] << 8) | d[7];
+      if (w == 0 || h == 0 || w > (uint32_t)SCENE3D_GLTF_IMAGE_SIDE_MAX ||
+          h > (uint32_t)SCENE3D_GLTF_IMAGE_SIDE_MAX) {
+        return fail(r, "the image is over the size limit in pixels");
+      }
+      want = pngInflatedSize(w, h, d[8], d[9], d[12]);
+      header = true;
+    } else if (type == 0x49424743u /* "CgBI" */) {
+      return fail(r, "the image is a PNG of a kind this reader does not take");
+    } else if (type == 0x54414449u /* "IDAT" */) {
+      idat += chunk;
+    } else if (type == 0x444E4549u /* "IEND" */) {
+      end = true;
+      break;
+    }
+    at += 12u + (size_t)chunk;
+  }
+  if (!end) return fail(r, "the image's PNG data is cut short");
+  if (!header || want == 0 || idat == 0) {
+    return fail(r, "the image's PNG data does not read");
+  }
+  packed = (uint8_t *)malloc(idat);
+  inflated = (uint8_t *)malloc(want);
+  ok = packed != NULL && inflated != NULL;
+  if (!ok) {
+    free(packed);
+    free(inflated);
+    return fail(r, "out of memory");
+  }
+  for (at = 8, idat = 0; at + 12u <= len;) {
+    uint32_t chunk = le32(p + at), type;
+    chunk = ((chunk & 0xFFu) << 24) | ((chunk & 0xFF00u) << 8) |
+            ((chunk >> 8) & 0xFF00u) | (chunk >> 24);
+    type = le32(p + at + 4u);
+    if (type == 0x54414449u) {
+      memcpy(packed + idat, p + at + 8u, chunk);
+      idat += chunk;
+    } else if (type == 0x444E4549u) {
+      break;
+    }
+    at += 12u + (size_t)chunk;
+  }
+  /* Both sizes are far under INT_MAX: the file is at most a few megabytes
+     and the image at most SCENE3D_GLTF_IMAGE_SIDE_MAX square. */
+  ok = stbi_zlib_decode_buffer((char *)inflated, (int)want,
+                               (const char *)packed, (int)idat) >= 0;
+  free(packed);
+  free(inflated);
+  if (!ok) return fail(r, "the image's PNG data does not inflate to its size");
+  return true;
+}
+
+/* The image the textured primitives name: its bytes found and checked, its
+ * size read from its header and checked, and where pixels are wanted, the
+ * image decoded into out. */
+static bool readImageOf(Reader *r, Scene3dGltfImage *out, bool pixels) {
+  const cJSON *view = r->view[r->imageView];
+  const cJSON *mime = member(r->img[r->image], "mimeType");
+  uint32_t buffer, offset, length;
+  const uint8_t *p;
+  bool png, jpeg;
+  int w = 0, h = 0, comp = 0;
+
+  if (!cJSON_IsObject(view)) return fail(r, "a buffer view is not an object");
+  if (!wholeOf(r, view, "buffer", 0xFFFFFFFFu, true, 0, &buffer,
+               "a buffer view with no buffer") ||
+      !wholeOf(r, view, "byteOffset", 0xFFFFFFFFu, false, 0, &offset,
+               "a buffer view's byte offset is not a whole number") ||
+      !wholeOf(r, view, "byteLength", 0xFFFFFFFFu, true, 0, &length,
+               "a buffer view with no byte length")) {
+    return false;
+  }
+  if (buffer != 0) return fail(r, "a buffer view's buffer is not there");
+  if ((uint64_t)offset + length > r->binLength) {
+    return fail(r, "a buffer view runs past the end of the buffer");
+  }
+  if (length > SCENE3D_GLTF_IMAGE_BYTES_MAX) {
+    return fail(r, "the image is over the size limit");
+  }
+  p = r->bin + offset;
+  png = length >= 8u && memcmp(p, kPngSignature, 8) == 0;
+  jpeg = length >= 3u && p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF;
+  if (!png && !jpeg) return fail(r, "the image is not a PNG or a JPEG");
+  if (cJSON_IsString(mime) &&
+      strcmp(mime->valuestring, png ? "image/png" : "image/jpeg") != 0) {
+    return fail(r, "the image is not the kind its mimeType says");
+  }
+  /* A PNG's own header and chunks first, so its size is checked against
+     the limit here before stb_image reads anything of it. */
+  if (png && !pngInflateFits(r, p, length)) return false;
+  if (!stbi_info_from_memory(p, (int)length, &w, &h, &comp)) {
+    return fail(r, "the image's header does not read");
+  }
+  if (w <= 0 || h <= 0 || w > SCENE3D_GLTF_IMAGE_SIDE_MAX ||
+      h > SCENE3D_GLTF_IMAGE_SIDE_MAX) {
+    return fail(r, "the image is over the size limit in pixels");
+  }
+  if (out != NULL) {
+    out->width = w;
+    out->height = h;
+  }
+  if (out != NULL && pixels) {
+    int dw = 0, dh = 0, dc = 0;
+    size_t bytes = (size_t)w * (size_t)h * 4u;
+    uint8_t *decoded = stbi_load_from_memory(p, (int)length, &dw, &dh, &dc, 4);
+    if (decoded == NULL || dw != w || dh != h) {
+      stbi_image_free(decoded);
+      out->width = out->height = 0;
+      return fail(r, "the image does not decode");
+    }
+    /* Kept in memory of the caller's malloc, whatever stb_image frees
+       with. */
+    out->rgba = (uint8_t *)malloc(bytes);
+    if (out->rgba != NULL) memcpy(out->rgba, decoded, bytes);
+    stbi_image_free(decoded);
+    if (out->rgba == NULL) {
+      out->width = out->height = 0;
+      return fail(r, "out of memory");
+    }
+  }
+  return true;
+}
+
 /* ---- the file ---- */
 
 static bool readRoot(Reader *r, const cJSON *root) {
@@ -2474,6 +2942,11 @@ static bool readRoot(Reader *r, const cJSON *root) {
                &r->meshCount) ||
       !tableOf(r, root, "nodes", SCENE3D_GLTF_READ_NODES_MAX, &r->node,
                &r->nodeCount) ||
+      (r->textured &&
+       (!tableOf(r, root, "textures", SCENE3D_GLTF_READ_ARRAYS_MAX, &r->tex,
+                 &r->texCount) ||
+        !tableOf(r, root, "images", SCENE3D_GLTF_READ_ARRAYS_MAX, &r->img,
+                 &r->imgCount))) ||
       !readMaterials(r, root)) {
     return false;
   }
@@ -2485,11 +2958,15 @@ static bool readRoot(Reader *r, const cJSON *root) {
   }
   if (!readScene(r, root)) return false;
   if (r->out->indexCount == 0) return fail(r, "the scene draws no triangles");
-  return workTags(r);
+  if (!workTags(r)) return false;
+  return r->image < 0 || readImageOf(r, r->imageOut, r->pixels);
 }
 
-bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
-                     const uint8_t team[4], const char **reason) {
+/* Reads the .glb in data, for a texture where textured is true
+ * (scene3dGltfReadImage), into image where it is not NULL. */
+static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
+                    const uint8_t team[4], const char **reason, bool textured,
+                    Scene3dGltfImage *image, bool pixels) {
   Reader r;
   cJSON *root = NULL;
   const char *unused;
@@ -2507,6 +2984,14 @@ bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
   memset(&r, 0, sizeof(r));
   r.out = out;
   memcpy(r.team, team != NULL ? team : kReadGrey, 4);
+  r.textured = textured;
+  r.image = -1;
+  r.imageOut = image;
+  r.pixels = pixels;
+  if (image != NULL) {
+    image->rgba = NULL;
+    image->width = image->height = 0;
+  }
 
   if (data == NULL || size < 12) {
     fail(&r, "too short for a glTF binary file");
@@ -2557,11 +3042,25 @@ bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
   free(r.visited);
   free(r.work);
   free(r.side);
+  free((void *)r.tex);
+  free((void *)r.img);
   if (!ok) {
     scene3dMeshClear(out);
+    scene3dGltfImageFree(image);
     *reason = r.why != NULL ? r.why : "the file could not be read";
   }
   return ok;
+}
+
+bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
+                     const uint8_t team[4], const char **reason) {
+  return readGlb(out, data, size, team, reason, false, NULL, false);
+}
+
+bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
+                          bool pixels, const uint8_t *data, size_t size,
+                          const uint8_t team[4], const char **reason) {
+  return readGlb(out, data, size, team, reason, true, image, pixels);
 }
 
 bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
@@ -2671,4 +3170,116 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     }
   }
   return true;
+}
+
+/* ---- how a textured track's coordinates run round its loop ---- */
+
+/* One triangle's change in u or v per square round the loop, and how much
+ * it counts. */
+typedef struct Rate {
+  float value, weight;
+} Rate;
+
+static int compareRate(const void *a, const void *b) {
+  float p = ((const Rate *)a)->value, q = ((const Rate *)b)->value;
+  return p < q ? -1 : p > q ? 1 : 0;
+}
+
+/* The value at which half the weight lies each side. */
+static float weightedMedian(Rate *rate, uint32_t n) {
+  double total = 0.0, run = 0.0;
+  uint32_t i;
+  qsort(rate, n, sizeof(Rate), compareRate);
+  for (i = 0; i < n; i++) total += rate[i].weight;
+  for (i = 0; i < n; i++) {
+    run += rate[i].weight;
+    if (run >= total * 0.5) return rate[i].value;
+  }
+  return n > 0 ? rate[n - 1].value : 0.0f;
+}
+
+static bool isTextured(const Scene3dVertex *v) {
+  return !(v->uv[0] == SCENE3D_UV_NONE && v->uv[1] == SCENE3D_UV_NONE);
+}
+
+static bool isTrack(const Scene3dVertex *v) {
+  return SCENE3D_VERTEX_NAMED(v) &&
+         (int)floorf(v->tag[0] + 0.5f) == (int)SCENE3D_MATERIAL_TRACK;
+}
+
+int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]) {
+  Rate *rate[2][2] = { { NULL, NULL }, { NULL, NULL } };
+  uint32_t count[2] = { 0, 0 }, tris, t;
+  int found = 0, side, k;
+
+  for (side = 0; side < 2; side++) advance[side][0] = advance[side][1] = 0.0f;
+  if (m == NULL || m->indexCount < 3) return 0;
+  tris = m->indexCount / 3u;
+  for (side = 0; side < 2; side++) {
+    for (k = 0; k < 2; k++) {
+      rate[side][k] = (Rate *)malloc(tris * sizeof(Rate));
+      if (rate[side][k] == NULL) goto done;
+    }
+  }
+  for (t = 0; t < tris; t++) {
+    const Scene3dVertex *v[3];
+    double e1[3], e2[3], g11 = 0.0, g12 = 0.0, g22 = 0.0, det, dc1, dc2;
+    double ac, bc, along, area;
+    int c;
+    bool ok = true;
+    for (c = 0; c < 3; c++) {
+      uint32_t at = m->indices[t * 3u + (uint32_t)c];
+      if (at >= m->vertCount) {
+        ok = false;
+        break;
+      }
+      v[c] = &m->verts[at];
+      if (!isTrack(v[c]) || !isTextured(v[c])) ok = false;
+    }
+    if (!ok) continue;
+    for (c = 0; c < 3; c++) {
+      e1[c] = (double)v[1]->pos[c] - v[0]->pos[c];
+      e2[c] = (double)v[2]->pos[c] - v[0]->pos[c];
+      g11 += e1[c] * e1[c];
+      g12 += e1[c] * e2[c];
+      g22 += e2[c] * e2[c];
+    }
+    det = g11 * g22 - g12 * g12;
+    if (!(det > 1e-18)) continue;
+    /* The way round the loop grows fastest in the triangle's plane is
+       a e1 + b e2 with the Gram matrix times (a, b) the change in tag[1]
+       along each edge. A coordinate's change along that way, per square
+       of it, is its own gradient dotted with that one over that one's
+       length squared, which is its changes along the edges dotted with
+       (a, b) over the changes in tag[1] dotted with (a, b). */
+    dc1 = (double)v[1]->tag[1] - v[0]->tag[1];
+    dc2 = (double)v[2]->tag[1] - v[0]->tag[1];
+    ac = (g22 * dc1 - g12 * dc2) / det;
+    bc = (g11 * dc2 - g12 * dc1) / det;
+    along = ac * dc1 + bc * dc2;
+    if (!(along > 1e-9) || !isfinite(along)) continue;
+    area = sqrt(det) * 0.5;
+    side = v[0]->pos[0] < 0.0f ? 0 : 1;
+    for (k = 0; k < 2; k++) {
+      double du1 = (double)v[1]->uv[k] - v[0]->uv[k];
+      double du2 = (double)v[2]->uv[k] - v[0]->uv[k];
+      double per = (ac * du1 + bc * du2) / along;
+      if (!isfinite(per)) per = 0.0;
+      rate[side][k][count[side]].value = (float)per;
+      rate[side][k][count[side]].weight = (float)area;
+    }
+    count[side]++;
+  }
+  for (side = 0; side < 2; side++) {
+    if (count[side] == 0) continue;
+    for (k = 0; k < 2; k++) {
+      advance[side][k] = weightedMedian(rate[side][k], count[side]);
+    }
+    found |= 1 << side;
+  }
+done:
+  for (side = 0; side < 2; side++) {
+    for (k = 0; k < 2; k++) free(rate[side][k]);
+  }
+  return found;
 }

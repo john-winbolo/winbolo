@@ -110,6 +110,9 @@ typedef struct Scene3dVertexUniforms {
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
                      have shrunk into it; 0 for none. The rest not used */
+  float track[2][4]; /* a textured track's, left then right: the shift of
+                        its coordinates and how far they move per square
+                        round the loop (Scene3dGpuDraw.track) */
 } Scene3dVertexUniforms;
 
 /* The fragment shader's cbuffer, byte for byte. */
@@ -207,6 +210,8 @@ struct Scene3dGpu {
   SDL_GPUSampler          *samplerNearest;
   SDL_GPUSampler          *samplerLinear;
   SDL_GPUSampler          *samplerAtlas; /* nearest, blending between sizes */
+  SDL_GPUSampler          *samplerModel; /* linear, blending between sizes,
+                                            repeating */
   SDL_GPUTexture          *white; /* bound where a draw has no texture */
   /* How lit each square is drawn, for SCENE3D_DRAW_LIT draws: one texel to a
    * square, smoothed between them. NULL until scene3dGpuSetLitMap; white
@@ -873,6 +878,12 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
     samplerInfo.max_lod = 16.0f;
     gpu->samplerAtlas = SDL_CreateGPUSampler(device, &samplerInfo);
+    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    gpu->samplerModel = SDL_CreateGPUSampler(device, &samplerInfo);
 
     SDL_GPUTextureCreateInfo texInfo;
     SDL_zero(texInfo);
@@ -887,7 +898,8 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
 
     static const Uint8 whitePixel[4] = {255, 255, 255, 255};
     ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
-          gpu->samplerAtlas != NULL && gpu->white != NULL &&
+          gpu->samplerAtlas != NULL && gpu->samplerModel != NULL &&
+          gpu->white != NULL &&
           scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
                         1, 1, 0, NULL));
     if (!ok) {
@@ -923,6 +935,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
+  SDL_ReleaseGPUSampler(gpu->device, gpu->samplerModel);
   SDL_ReleaseGPUTexture(gpu->device, gpu->white);
   scene3dGpuTextureDestroy(gpu, gpu->litMap);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
@@ -1323,6 +1336,23 @@ Scene3dGpuTexture *scene3dGpuTextureCreateAtlas(Scene3dGpu *gpu,
   return scene3dTextureCreateLevels(
       gpu, rgba, width, height, levels,
       levels > 1 ? gpu->samplerAtlas : gpu->samplerNearest);
+}
+
+Scene3dGpuTexture *scene3dGpuTextureCreateModel(Scene3dGpu *gpu,
+                                                const uint8_t *rgba, int width,
+                                                int height) {
+  if (gpu == NULL) {
+    return NULL;
+  }
+  /* A level for each halving of both sides, down to where one of them is
+   * odd or a single pixel. */
+  int levels = 1;
+  for (int w = width, h = height; w > 1 && h > 1 && w % 2 == 0 && h % 2 == 0;
+       w /= 2, h /= 2) {
+    levels++;
+  }
+  return scene3dTextureCreateLevels(gpu, rgba, width, height, levels,
+                                    gpu->samplerModel);
 }
 
 void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture) {
@@ -2147,6 +2177,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   }
 
   scene3dDrawMotion(draw, gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
+  SDL_memcpy(gpu->vertexUniforms.track, draw->track,
+             sizeof gpu->vertexUniforms.track);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -2562,6 +2594,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   /* The same mesh as the light sees it. */
   scene3dDrawMotion(draw, gpu->shadowVertexUniforms.model,
                     gpu->shadowVertexUniforms.anim);
+  SDL_memcpy(gpu->shadowVertexUniforms.track, draw->track,
+             sizeof gpu->shadowVertexUniforms.track);
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
@@ -2786,6 +2820,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     k->count = gpu->batchCount - first;
     k->draw.mesh = NULL;
     k->draw.flags = sides;
+    SDL_zeroa(k->draw.track);
     scene3dMatIdentity(k->draw.model);
     blended++;
     i = j;

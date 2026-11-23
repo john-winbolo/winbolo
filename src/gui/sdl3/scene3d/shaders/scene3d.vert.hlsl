@@ -36,6 +36,10 @@ cbuffer VertexUniforms : register(b0, space1) {
                       in for it (0: trees are not shrunk) */
   float4   uMore;  /* x: how far from the eye the small things on the ground
                       have shrunk into it (0: they are not shrunk) */
+  float4   uTrackLeft;  /* a textured track's, x < 0: xy how far its
+                           coordinates are moved, zw how far they move for
+                           each square round the loop */
+  float4   uTrackRight; /* the same for the track at x >= 0 */
 };
 
 struct VertexInput {
@@ -58,6 +62,10 @@ struct VertexOutput {
   float2 tag      : TEXCOORD6; /* the material the vertex names, without
                                   where its tree's trunk is, or -1 for none;
                                   and what it carries */
+  float2 smear    : TEXCOORD7; /* a textured track's: the way its texture is
+                                  smeared at full blur, half a square of the
+                                  loop in its coordinates; zero for anything
+                                  else */
   float4 clipPos  : SV_Position;
 };
 
@@ -80,12 +88,21 @@ VertexOutput main(VertexInput input) {
     carried = input.tag.y;
   }
   output.extra = float2(0.0, 0.0);
+  float2 uv = input.uv;
+  output.smear = float2(0.0, 0.0);
 
   if (material > 7.5 && material < 8.5) {
     /* Track: the links run round the loop as the track does. */
     float run = pos.x < 0.0 ? uAnim.x : uAnim.y;
     float blur = floor(run * 0.5);
     output.extra = float2(carried * 12.0 + (run - 2.0 * blur), blur / 8.0);
+    if (uv.x > -0.5) {
+      /* A textured track has its texture run round the loop in place of the
+       * links, moved as far as they are, and smeared the way it runs. */
+      float4 way = pos.x < 0.0 ? uTrackLeft : uTrackRight;
+      uv += way.xy;
+      output.smear = way.zw * 0.5;
+    }
   } else if (material > 10.5 && material < 11.5) {
     /* Gun: the barrel slides back into its mount. */
     pos.z += uAnim.z * 0.09 * carried;
@@ -165,7 +182,7 @@ VertexOutput main(VertexInput input) {
   /* The model matrices the view uses turn, move and scale evenly, so the
    * upper 3x3 is enough for a normal. */
   output.normal = mul((float3x3)uModel, input.normal);
-  output.uv = input.uv;
+  output.uv = uv;
   output.tag = float2(material, input.tag.y);
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);

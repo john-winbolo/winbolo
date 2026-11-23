@@ -112,6 +112,7 @@ struct FragmentInput {
   float2 extra    : TEXCOORD5; /* a track's links and their blur */
   float2 tag      : TEXCOORD6; /* the material named, -1 for none, and what
                                   it carries */
+  float2 smear    : TEXCOORD7; /* a textured track's smear at full blur */
   float4 pixelPos : SV_Position;
 };
 
@@ -319,9 +320,26 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
   }
   float4 colour = input.colour;
+  /* How the coordinates change across a pixel, for the smeared samples
+   * below, taken here where every pixel of the triangle takes them. */
+  float2 uvAcross = ddx(input.uv);
+  float2 uvDown = ddy(input.uv);
   /* SCENE3D_UV_NONE is -1; a real coordinate is never below 0. */
   if (input.uv.x > -0.5) {
-    colour *= uTexture.Sample(uSampler, input.uv);
+    float4 texel = uTexture.Sample(uSampler, input.uv);
+    if (input.extra.y > 0.0 && dot(input.smear, input.smear) > 0.0) {
+      /* A textured track running fast: the texture goes over to its average
+       * along the way it runs as its blur grows, as the built-in links go
+       * over to one grey. */
+      float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+      [unroll] for (int i = 0; i < 8; i++) {
+        float along = (float(i) + 0.5) / 8.0 - 0.5;
+        sum += uTexture.SampleGrad(uSampler, input.uv + input.smear * along,
+                                   uvAcross, uvDown);
+      }
+      texel = lerp(texel, sum / 8.0, saturate(input.extra.y));
+    }
+    colour *= texel;
   }
   if (colour.a < uParams.z) {
     discard;
@@ -577,8 +595,9 @@ float4 main(FragmentInput input) : SV_Target0 {
         lightNormal = normalize(float3(-lean.x * swell, 1.0, -lean.y * swell));
       }
     }
-  } else if (material > 7.5 && material < 8.5) {
-    /* Track: a dark gap between each link and the next. The links smear
+  } else if (material > 7.5 && material < 8.5 && input.uv.x <= -0.5) {
+    /* Track: a dark gap between each link and the next, where it has no
+     * texture to show its own. The links smear
      * into one grey as the track runs faster than a frame can show, and
      * where they are finer than a pixel. */
     float along = input.extra.x;

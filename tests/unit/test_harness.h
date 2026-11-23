@@ -5226,6 +5226,13 @@ int run_scene3d_gltf_read_no_tag(void);
 int run_scene3d_gltf_read_blender(void);
 int run_scene3d_gltf_read_refuse(void);
 int run_scene3d_gltf_size_check(void);
+/* A model file's image (test_scene3d_gltf.c). */
+int run_scene3d_gltf_image_round_trip(void);
+int run_scene3d_gltf_image_uv_outside(void);
+int run_scene3d_gltf_image_transform(void);
+int run_scene3d_gltf_image_refuse(void);
+int run_scene3d_gltf_image_team(void);
+int run_scene3d_gltf_track_advance(void);
 /* The models a skin's files replace (test_scene3d_skin.c). */
 int run_scene3d_skin_models(void);
 int run_scene3d_skin_built_in(void);
@@ -5235,6 +5242,7 @@ int run_scene3d_skin_lean(void);
 int run_scene3d_skin_tank_boat(void);
 int run_scene3d_skin_drop(void);
 int run_scene3d_skin_byte_cap(void);
+int run_scene3d_skin_image_shared(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);

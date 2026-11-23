@@ -449,6 +449,7 @@ typedef struct FxTank {
   float   owed;      /* distance moved that has not made a puff yet */
   float   speed[2];  /* how fast each track runs, squares a second, eased */
   float   links[2];  /* how many links each track has run */
+  double  run[2];    /* the same, never wrapped */
   float   recoil;    /* 1 as the gun fires, running down to 0 */
   float   smoke;     /* seconds until the next puff of exhaust */
   float   hurtIn;    /* seconds until the next puff of smoke from damage */
@@ -1793,7 +1794,9 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     if (fabsf(t->speed[side]) < 0.01f) t->speed[side] = 0.0f;
     /* Links go back along the ground as the tank goes forward. */
     t->links[side] -= t->speed[side] * dt * FX_LINKS;
+    t->run[side] -= (double)(t->speed[side] * dt * FX_LINKS);
     t->links[side] -= floorf(t->links[side] / 64.0f) * 64.0f;
+    p->trackLinks[side] = t->run[side];
     perFrame = fabsf(t->speed[side]) * dt * FX_LINKS;
     p->anim[side == 0 ? SCENE3D_ANIM_TRACK_LEFT : SCENE3D_ANIM_TRACK_RIGHT] =
         scene3dAnimTrack(t->links[side], fxClamp01((perFrame - 0.22f) / 0.30f));

@@ -348,6 +348,19 @@ bool scene3dCameraWorldToScreen(const Scene3dCamera *cam, const float world[3],
  * is 0 for links drawn sharp to 1 for a track too fast to show them. */
 float scene3dAnimTrack(float links, float blur);
 
+/* Links to a square round a track: the built-in tank's, the shader's and
+ * the entity builder's. */
+#define SCENE3D_TRACK_LINKS_PER_SQUARE 12.0
+
+/* How far a textured track's coordinates are moved after `links` links have
+ * gone by (Scene3dPlacement.trackLinks), for a model whose coordinates move
+ * advance[0] in u and advance[1] in v for each square round the loop
+ * (scene3dGltfTrackAdvance): the links run round the loop as far as the
+ * built-in's do. Each of shift's two is wrapped into 0..1, a whole number
+ * of repeats of the image being nothing, and worked in double so that a
+ * long run loses nothing. */
+void scene3dTrackShift(const float advance[2], double links, float shift[2]);
+
 /* Puts a draw's motion into the bottom row of the matrix that places it,
  * which is otherwise 0 0 0 1, and takes it out again leaving that row as it
  * should be. A matrix nobody put any into gives four zeroes. */

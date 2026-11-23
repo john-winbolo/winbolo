@@ -90,6 +90,13 @@ static void hostNote(void *ctx, const char *name, const char *reason) {
   }
 }
 
+static void hostUnused(void *ctx, const char *name, const char *reason) {
+  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
+  WB_LOG_INFO(WB_LOG_CAT_GUI,
+              "3D view (%s): skin model %s: its texture is not drawn: %s",
+              h->who != NULL ? h->who : "?", name, reason);
+}
+
 /* Opens WINBOLO_DEBUG_SKIN3D's skin the first time it is asked for. */
 static void openDebug(Scene3dSkinHost *h) {
   const char *path;
@@ -141,8 +148,10 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   h->told = true;
   h->view = view;
   h->serial = serial;
+  memset(&provider, 0, sizeof provider);
   provider.fetch = hostFetch;
   provider.note = hostNote;
+  provider.unused = hostUnused;
   provider.ctx = h;
   scene3dViewSetSkinModels(view, h->debug != NULL || serial != 0 ? &provider
                                                                  : NULL);

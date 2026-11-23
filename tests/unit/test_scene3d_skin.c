@@ -23,7 +23,8 @@
  * file, files the reader or the size check refuses, a
  * pillbox's damage stages from fewer files, the leaning
  * tank, the tank on a boat put together from two files,
- * dropping what is held, and the cap on the bytes held.
+ * dropping what is held, the cap on the bytes held, and a
+ * model's image, decoded once for every colour.
  *********************************************************/
 
 #include <math.h>
@@ -105,6 +106,7 @@ static void fakeAsk(Fake *f) {
 static Scene3dSkin *skinOf(Fake *f) {
     Scene3dSkinProvider p;
     Scene3dSkin *s = scene3dSkinCreate();
+    memset(&p, 0, sizeof(p));
     p.fetch = fakeFetch;
     p.note = fakeNote;
     p.ctx = f;
@@ -669,6 +671,7 @@ int run_scene3d_skin_drop(void) {
     /* Noted again for the skin that replaced it. */
     UT_CHECK(tank->notes == 2);
 
+    memset(&p, 0, sizeof(p));
     p.fetch = fakeFetch;
     p.note = fakeNote;
     p.ctx = &fake;
@@ -736,5 +739,183 @@ done:
     fakeFree(&fake);
     scene3dMeshFree(&got);
     scene3dMeshFree(&want);
+    return rc;
+}
+
+/* ---- a model's image ---- */
+
+static int s_unusedNotes;
+
+static void fakeUnused(void *ctx, const char *name, const char *reason) {
+    (void)ctx;
+    (void)name;
+    if (reason != NULL) s_unusedNotes++;
+}
+
+/* Puts the model's file with every vertex given texture coordinates and an
+ * image of w by h in the provider. */
+static bool serveTextured(Fake *f, const Scene3dGltfModel *model, int w, int h) {
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    Scene3dGltfImage image;
+    Scene3dMesh built;
+    char name[80];
+    FakeFile *file;
+    uint32_t i;
+    bool ok;
+
+    memset(&team, 0, sizeof(team));
+    scene3dGltfBufferInit(&b);
+    scene3dMeshInit(&built);
+    image.width = w;
+    image.height = h;
+    image.rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    ok = model != NULL && image.rgba != NULL &&
+         scene3dGltfFindTeam(&team, &built, scene3dGltfModelBuilder,
+                             (void *)model, kScene3dGltfTeamColour);
+    for (i = 0; ok && i < (uint32_t)(w * h * 4); i++) {
+        image.rgba[i] = (uint8_t)(i * 31u);
+    }
+    for (i = 0; ok && i < built.vertCount; i++) {
+        built.verts[i].uv[0] = built.verts[i].pos[0] + 1.0f;
+        built.verts[i].uv[1] = built.verts[i].pos[2] + 1.0f;
+    }
+    ok = ok && scene3dGltfWriteImage(&b, &built, &team, model->name, &image);
+    if (ok) {
+        snprintf(name, sizeof(name), "3d/%s.glb", model->name);
+        file = fakeFind(f, name, true);
+        ok = file != NULL;
+        if (ok) {
+            free(file->data);
+            file->data = b.data;
+            file->size = b.size;
+            b.data = NULL;
+        }
+    }
+    scene3dGltfImageFree(&image);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfTeamFree(&team);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+static bool anyUv(const Scene3dMesh *m) {
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        if (m->verts[i].uv[0] != SCENE3D_UV_NONE) return true;
+    }
+    return false;
+}
+
+/* A textured tank's image is handed over once decoded for the tank in two
+ * colours, leaning, and on a boat put together from tank.glb and boat.glb:
+ * one id, the same pixels, its bytes counted with the file's. A boat's
+ * texture is not drawn, and the provider is told so once. scene3dSkinBuild
+ * gives the tank with no texture coordinates; a drop gives a new id. */
+int run_scene3d_skin_image_shared(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinProvider p;
+    Scene3dSkinImage image, again;
+    Scene3dMesh got;
+    FakeFile *tank;
+    const uint8_t *pixels;
+    size_t held, imageSize = 64u * 32u * 4u;
+    unsigned id;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    s_unusedNotes = 0;
+    loadModels();
+    UT_CHECK(serveTextured(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 64, 32));
+    UT_CHECK(serveTextured(&fake, modelOf(SCENE3D_MODEL_BOAT, 0), 16, 16));
+    s = scene3dSkinCreate();
+    UT_CHECK(s != NULL);
+    memset(&p, 0, sizeof(p));
+    p.fetch = fakeFetch;
+    p.note = fakeNote;
+    p.unused = fakeUnused;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(s, &p);
+    tank = fakeFind(&fake, "3d/tank.glb", false);
+    UT_CHECK(tank != NULL);
+
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0,
+                                   kScene3dGltfTeamColour, &image) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(image.id != 0 && image.rgba != NULL && image.width == 64 &&
+             image.height == 32);
+    UT_CHECK(anyUv(&got));
+    id = image.id;
+    pixels = image.rgba;
+    UT_CHECK(pixels[5] == (uint8_t)(5u * 31u));
+    held = scene3dSkinBytesHeld(s);
+    UT_CHECK_MSG(held == tank->size + imageSize, "%u bytes held, want %u",
+                 (unsigned)held, (unsigned)(tank->size + imageSize));
+
+    /* Another colour, a lean and the tank on a boat: the same image, not
+       decoded again, nothing more held but the boat's file. */
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == id && again.rgba == pixels);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 7, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == id && again.rgba == pixels && anyUv(&got));
+    UT_CHECK(scene3dSkinBytesHeld(s) == held);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK_BOAT, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == id && again.rgba == pixels);
+    UT_CHECK(tank->asked == 1);
+
+    /* The boat by itself: its own file, drawn in its vertex colours. */
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_BOAT, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == 0 && again.rgba == NULL && !anyUv(&got));
+    UT_CHECK(s_unusedNotes == 1);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_BOAT, 0, NULL,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(s_unusedNotes == 1);
+
+    /* With no image asked for, no coordinates. */
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuild(s, &got, SCENE3D_MODEL_TANK, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(!anyUv(&got));
+
+    /* Under a cap with no room for the image beside the file, the image is
+       still decoded again when it is wanted; with no room for it at all the
+       tank has none. */
+    scene3dSkinSetByteCap(s, imageSize + 16u);
+    UT_CHECK(scene3dSkinBytesHeld(s) <= imageSize + 16u);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == id && again.rgba != NULL);
+    UT_CHECK(again.rgba[5] == (uint8_t)(5u * 31u));
+    UT_CHECK(scene3dSkinBytesHeld(s) <= imageSize + 16u);
+    scene3dSkinSetByteCap(s, imageSize - 1u);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id == 0 && again.rgba == NULL && !anyUv(&got));
+    UT_CHECK(scene3dSkinBytesHeld(s) == 0);
+    scene3dSkinSetByteCap(s, SCENE3D_SKIN_BYTES_MAX);
+
+    /* After a drop the same file's image has a new id. */
+    scene3dSkinDrop(s);
+    scene3dMeshClear(&got);
+    UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0, kOther,
+                                   &again) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(again.id != 0 && again.id != id);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
     return rc;
 }

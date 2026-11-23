@@ -25,7 +25,12 @@
  * back as it was written, in any team's colour, with _TAG
  * left out, from files laid out as Blender lays them out,
  * the files it refuses, and whether a model is the size of
- * the built-in it stands in for.
+ * the built-in it stands in for. And a model's image:
+ * written and read back pixel for pixel, its texture
+ * coordinates kept or moved by whole repeats, its
+ * transform applied, the textured files refused, the team
+ * colour under it, and how far a textured track's
+ * coordinates move round its loop.
  *********************************************************/
 
 #include <math.h>
@@ -1380,5 +1385,663 @@ int run_scene3d_gltf_size_check(void) {
 done:
     scene3dMeshFree(&built);
     scene3dMeshFree(&moved);
+    return rc;
+}
+
+/* ---- a model's image ---- */
+
+/* An image of odd size whose every pixel differs from its neighbours, with
+ * alpha that varies, so that a single pixel lost or moved shows. */
+static bool testImage(Scene3dGltfImage *image, int w, int h) {
+    int x, y;
+    image->rgba = (uint8_t *)malloc((size_t)w * (size_t)h * 4u);
+    image->width = w;
+    image->height = h;
+    if (image->rgba == NULL) return false;
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            uint8_t *p = &image->rgba[((size_t)y * (size_t)w + (size_t)x) * 4u];
+            p[0] = (uint8_t)(x * 7 + y * 3);
+            p[1] = (uint8_t)(x * 13 ^ y * 5);
+            p[2] = (uint8_t)(255 - x * y);
+            p[3] = (uint8_t)(128 + (x + y) % 128);
+        }
+    }
+    return true;
+}
+
+/* The tank built in colour, its team parts found, and every vertex given
+ * texture coordinates from where it is, all of them 0 or more. */
+static bool texturedTank(Scene3dMesh *m, Scene3dGltfTeam *team,
+                         const uint8_t colour[4]) {
+    uint32_t i;
+    if (!scene3dGltfFindTeamOfModel(team, m, SCENE3D_MODEL_TANK, 0, colour)) {
+        return false;
+    }
+    for (i = 0; i < m->vertCount; i++) {
+        m->verts[i].uv[0] = m->verts[i].pos[0] + 0.5f;
+        m->verts[i].uv[1] = m->verts[i].pos[2] * 2.0f + m->verts[i].pos[1] + 1.5f;
+    }
+    return true;
+}
+
+static bool samePixels(const Scene3dGltfImage *a, const Scene3dGltfImage *b) {
+    return a->rgba != NULL && b->rgba != NULL && a->width == b->width &&
+           a->height == b->height &&
+           memcmp(a->rgba, b->rgba, (size_t)a->width * (size_t)a->height * 4u) == 0;
+}
+
+/* A file written with an image and read back gives the same mesh and the
+ * same pixels; read with no pixels it gives the image's size alone; read by
+ * scene3dGltfRead it gives the same mesh; and written with no image it is
+ * byte for byte scene3dGltfWrite's file. */
+int run_scene3d_gltf_image_round_trip(void) {
+    Scene3dMesh built, grouped, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, plain;
+    Scene3dGltfImage image, got;
+    Scene3dGltfImage none = { NULL, 0, 0 };
+    const char *why = NULL;
+    int rc = 0;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&plain);
+    memset(&team, 0, sizeof(team));
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    UT_CHECK(testImage(&image, 37, 23));
+    UT_CHECK(texturedTank(&built, &team, kScene3dGltfTeamColour));
+    UT_CHECK(scene3dGltfWriteImage(&b, &built, &team, "tank", &image));
+    UT_CHECK(scene3dGltfGroup(&grouped, &built, &team));
+
+    junk(&read);
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, &got, true, b.data, b.size,
+                                      kScene3dGltfTeamColour, &why),
+                 "%s", why != NULL ? why : "");
+    UT_CHECK(meshesSame(&read, &grouped, "textured tank") == 0);
+    UT_CHECK(samePixels(&got, &image));
+    scene3dGltfImageFree(&got);
+
+    UT_CHECK(scene3dGltfReadImage(&read, &got, false, b.data, b.size,
+                                  kScene3dGltfTeamColour, &why));
+    UT_CHECK(got.rgba == NULL && got.width == 37 && got.height == 23);
+    UT_CHECK(meshesSame(&read, &grouped, "textured tank, no pixels") == 0);
+    UT_CHECK(scene3dGltfReadImage(&read, NULL, false, b.data, b.size,
+                                  kScene3dGltfTeamColour, &why));
+    UT_CHECK(meshesSame(&read, &grouped, "textured tank, no image") == 0);
+    UT_CHECK(scene3dGltfRead(&read, b.data, b.size, kScene3dGltfTeamColour,
+                             &why));
+    UT_CHECK(meshesSame(&read, &grouped, "textured tank, plain read") == 0);
+
+    /* No image: scene3dGltfWrite's file exactly, and read for a texture it
+       has no coordinates and no image. */
+    UT_CHECK(scene3dGltfWriteImage(&b, &built, &team, "tank", NULL));
+    UT_CHECK(scene3dGltfWriteImage(&plain, &built, &team, "tank", &none));
+    UT_CHECK(b.size == plain.size && memcmp(b.data, plain.data, b.size) == 0);
+    UT_CHECK(scene3dGltfWrite(&plain, &built, &team, "tank"));
+    UT_CHECK(b.size == plain.size && memcmp(b.data, plain.data, b.size) == 0);
+    UT_CHECK(scene3dGltfReadImage(&read, &got, true, b.data, b.size, NULL, &why));
+    UT_CHECK(got.rgba == NULL && got.width == 0 && got.height == 0);
+    UT_CHECK(read.vertCount == grouped.vertCount);
+    UT_CHECK(read.verts[0].uv[0] == SCENE3D_UV_NONE &&
+             read.verts[0].uv[1] == SCENE3D_UV_NONE);
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&plain);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* A quad with these texture coordinates at its four corners. */
+static bool uvQuad(Scene3dMesh *m, const float uv[4][2]) {
+    static const float a[3] = { -0.2f, 0.0f, -0.2f }, b[3] = { 0.2f, 0.0f, -0.2f };
+    static const float c[3] = { 0.2f, 0.0f, 0.2f }, d[3] = { -0.2f, 0.0f, 0.2f };
+    static const uint8_t white[4] = { 255, 255, 255, 255 };
+    int k;
+    scene3dMeshClear(m);
+    if (!scene3dMeshAddQuad(m, a, b, c, d, NULL, white) || m->vertCount != 4) {
+        return false;
+    }
+    for (k = 0; k < 4; k++) {
+        m->verts[k].uv[0] = uv[k][0];
+        m->verts[k].uv[1] = uv[k][1];
+    }
+    return true;
+}
+
+/* Coordinates past 1 are kept exactly; a part with coordinates below 0 is
+ * moved by whole repeats, each way by its own, until its least is in 0..1. */
+int run_scene3d_gltf_image_uv_outside(void) {
+    static const float kOut[4][2] = {
+        { 3.25f, 7.5f }, { 0.0f, 12.0f }, { 41.125f, 0.5f }, { 1.0f, 1.0f }
+    };
+    static const float kBelow[4][2] = {
+        { -2.25f, -0.5f }, { 1.0f, 3.5f }, { 0.5f, 0.25f }, { -1.0f, 0.0f }
+    };
+    static const float kMoved[4][2] = {
+        { 0.75f, 0.5f }, { 4.0f, 4.5f }, { 3.5f, 1.25f }, { 2.0f, 1.0f }
+    };
+    Scene3dMesh m, read;
+    Scene3dGltfBuffer b;
+    Scene3dGltfImage image, got;
+    const char *why = NULL;
+    int rc = 0, k, pass;
+
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    UT_CHECK(testImage(&image, 8, 8));
+    for (pass = 0; pass < 2; pass++) {
+        const float (*want)[2] = pass == 0 ? kOut : kMoved;
+        UT_CHECK(uvQuad(&m, pass == 0 ? kOut : kBelow));
+        UT_CHECK(scene3dGltfWriteImage(&b, &m, NULL, "quad", &image));
+        UT_CHECK_MSG(scene3dGltfReadImage(&read, &got, true, b.data, b.size, NULL,
+                                          &why),
+                     "%s", why != NULL ? why : "");
+        UT_CHECK(read.vertCount == 4);
+        for (k = 0; k < 4; k++) {
+            UT_CHECK_MSG(read.verts[k].uv[0] == want[k][0] &&
+                             read.verts[k].uv[1] == want[k][1],
+                         "pass %d corner %d: %g %g, want %g %g", pass, k,
+                         (double)read.verts[k].uv[0], (double)read.verts[k].uv[1],
+                         (double)want[k][0], (double)want[k][1]);
+        }
+        scene3dGltfImageFree(&got);
+    }
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* The first material's baseColorTexture. */
+static cJSON *firstTextureInfo(cJSON *root) {
+    return cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(arrayItem(root, "materials", 0),
+                                         "pbrMetallicRoughness"),
+        "baseColorTexture");
+}
+
+static void editTransform(cJSON *root, void *ctx) {
+    cJSON *ext = cJSON_CreateObject(), *xf = cJSON_CreateObject();
+    double offset[2] = { 0.5, 0.25 }, scale[2] = { 2.0, 3.0 };
+    (void)ctx;
+    cJSON_AddItemToObject(xf, "offset", cJSON_CreateDoubleArray(offset, 2));
+    cJSON_AddItemToObject(xf, "scale", cJSON_CreateDoubleArray(scale, 2));
+    cJSON_AddNumberToObject(xf, "rotation", 1.5707963267948966);
+    cJSON_AddItemToObject(ext, "KHR_texture_transform", xf);
+    cJSON_AddItemToObject(firstTextureInfo(root), "extensions", ext);
+}
+
+/* KHR_texture_transform is applied to the coordinates on reading: scaled,
+ * turned and offset as glTF has it, u' = cos r sx u + sin r sy v + ox and
+ * v' = -sin r sx u + cos r sy v + oy. */
+int run_scene3d_gltf_image_transform(void) {
+    static const float kUv[4][2] = {
+        { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.25f, 0.5f }
+    };
+    Scene3dMesh m, read;
+    Scene3dGltfBuffer b, moved;
+    Scene3dGltfImage image;
+    const char *why = NULL;
+    int rc = 0, k;
+
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&moved);
+    memset(&image, 0, sizeof(image));
+    UT_CHECK(testImage(&image, 4, 4));
+    UT_CHECK(uvQuad(&m, kUv));
+    UT_CHECK(scene3dGltfWriteImage(&b, &m, NULL, "quad", &image));
+    UT_CHECK(glbEdit(&moved, &b, editTransform, NULL));
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, NULL, false, moved.data, moved.size,
+                                      NULL, &why),
+                 "%s", why != NULL ? why : "");
+    for (k = 0; k < 4; k++) {
+        /* r = pi / 2: u' = 3 v + 0.5, v' = -2 u + 0.25, then moved by whole
+           repeats so that v' is not below 0: the least is -1.75, so by 2. */
+        float u = 3.0f * kUv[k][1] + 0.5f, v = -2.0f * kUv[k][0] + 0.25f + 2.0f;
+        UT_CHECK_MSG(fabsf(read.verts[k].uv[0] - u) < 1e-5f &&
+                         fabsf(read.verts[k].uv[1] - v) < 1e-5f,
+                     "corner %d: %g %g, want %g %g", k,
+                     (double)read.verts[k].uv[0], (double)read.verts[k].uv[1],
+                     (double)u, (double)v);
+    }
+    /* Read with no texture, the transform is nothing to it. */
+    UT_CHECK(scene3dGltfRead(&read, moved.data, moved.size, NULL, &why));
+    for (k = 0; k < 4; k++) {
+        UT_CHECK(read.verts[k].uv[0] == kUv[k][0] && read.verts[k].uv[1] == kUv[k][1]);
+    }
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&moved);
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* ---- textured files the reader refuses ---- */
+
+static void editImageUri(cJSON *root, void *ctx) {
+    cJSON *img = arrayItem(root, "images", 0);
+    (void)ctx;
+    cJSON_DeleteItemFromObjectCaseSensitive(img, "bufferView");
+    cJSON_AddStringToObject(img, "uri", "data:image/png;base64,AAAA");
+}
+
+static void editImageUriToo(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddStringToObject(arrayItem(root, "images", 0), "uri", "camo.png");
+}
+
+/* A second image and texture, the same bytes in a buffer view of their own,
+ * named by the second material. */
+static void editTwoImages(cJSON *root, void *ctx) {
+    cJSON *views = cJSON_GetObjectItemCaseSensitive(root, "bufferViews");
+    cJSON *img = arrayItem(root, "images", 0), *tex, *img2, *view2, *info;
+    int viewIndex = (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble;
+    (void)ctx;
+    view2 = cJSON_Duplicate(cJSON_GetArrayItem(views, viewIndex), true);
+    cJSON_AddItemToArray(views, view2);
+    img2 = cJSON_Duplicate(img, true);
+    cJSON_ReplaceItemInObjectCaseSensitive(
+        img2, "bufferView", cJSON_CreateNumber(cJSON_GetArraySize(views) - 1));
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "images"), img2);
+    tex = cJSON_Duplicate(arrayItem(root, "textures", 0), true);
+    cJSON_ReplaceItemInObjectCaseSensitive(tex, "source", cJSON_CreateNumber(1));
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "textures"), tex);
+    info = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(arrayItem(root, "materials", 1),
+                                         "pbrMetallicRoughness"),
+        "baseColorTexture");
+    cJSON_ReplaceItemInObjectCaseSensitive(info, "index", cJSON_CreateNumber(1));
+}
+
+/* The same image twice, in one buffer view: one image, which is read. */
+static void editSameImageTwice(cJSON *root, void *ctx) {
+    cJSON *tex, *info;
+    (void)ctx;
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "images"),
+                         cJSON_Duplicate(arrayItem(root, "images", 0), true));
+    tex = cJSON_Duplicate(arrayItem(root, "textures", 0), true);
+    cJSON_ReplaceItemInObjectCaseSensitive(tex, "source", cJSON_CreateNumber(1));
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "textures"), tex);
+    info = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(arrayItem(root, "materials", 1),
+                                         "pbrMetallicRoughness"),
+        "baseColorTexture");
+    cJSON_ReplaceItemInObjectCaseSensitive(info, "index", cJSON_CreateNumber(1));
+}
+
+static void editTexCoord(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddNumberToObject(firstTextureInfo(root), "texCoord", 1);
+}
+
+static void editNoSource(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_DeleteItemFromObjectCaseSensitive(arrayItem(root, "textures", 0), "source");
+}
+
+static void editMime(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_ReplaceItemInObjectCaseSensitive(arrayItem(root, "images", 0),
+                                           "mimeType", cJSON_CreateString("image/jpeg"));
+}
+
+static void editWebp(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_ReplaceItemInObjectCaseSensitive(arrayItem(root, "images", 0),
+                                           "mimeType", cJSON_CreateString("image/webp"));
+}
+
+/* The image's buffer view `cut` bytes shorter. */
+static void editImageShort(cJSON *root, void *ctx) {
+    int cut = *(const int *)ctx;
+    cJSON *img = arrayItem(root, "images", 0);
+    int viewIndex = (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble;
+    cJSON *view = arrayItem(root, "bufferViews", viewIndex);
+    double length = cJSON_GetObjectItemCaseSensitive(view, "byteLength")->valuedouble;
+    cJSON_ReplaceItemInObjectCaseSensitive(view, "byteLength",
+                                           cJSON_CreateNumber(length - cut));
+}
+
+/* Where the image's bytes start in the file. */
+static uint8_t *imageBytes(Scene3dGltfBuffer *b, uint32_t *length) {
+    const uint8_t *bin;
+    uint32_t binLength, offset;
+    cJSON *root = glbJson(b, &bin, &binLength), *img, *view;
+    uint8_t *at = NULL;
+    if (root == NULL) return NULL;
+    img = arrayItem(root, "images", 0);
+    view = arrayItem(root, "bufferViews",
+                     (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble);
+    offset = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteOffset")->valuedouble;
+    *length = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteLength")->valuedouble;
+    at = (uint8_t *)bin + offset;
+    cJSON_Delete(root);
+    return at;
+}
+
+/* The file with its image grown to `length` bytes by zeroes after the PNG,
+ * all of them in its buffer view, which is the last thing in the BIN. */
+static bool growImage(Scene3dGltfBuffer *out, const Scene3dGltfBuffer *in,
+                      uint32_t length) {
+    const uint8_t *bin;
+    uint32_t binLength, offset;
+    cJSON *root = glbJson(in, &bin, &binLength), *img, *view;
+    uint8_t *grown;
+    char *text;
+    bool ok;
+    if (root == NULL) return false;
+    img = arrayItem(root, "images", 0);
+    view = arrayItem(root, "bufferViews",
+                     (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble);
+    offset = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteOffset")->valuedouble;
+    grown = (uint8_t *)calloc((size_t)offset + length, 1);
+    ok = grown != NULL;
+    if (ok) {
+        memcpy(grown, bin, binLength < offset + length ? binLength : offset + length);
+        cJSON_ReplaceItemInObjectCaseSensitive(view, "byteLength",
+                                               cJSON_CreateNumber(length));
+        cJSON_ReplaceItemInObjectCaseSensitive(
+            arrayItem(root, "buffers", 0), "byteLength",
+            cJSON_CreateNumber((double)(((size_t)offset + length + 3u) & ~(size_t)3u)));
+        text = cJSON_PrintUnformatted(root);
+        ok = text != NULL && glbMake(out, text, strlen(text), grown, (size_t)offset + length);
+        cJSON_free(text);
+    }
+    free(grown);
+    cJSON_Delete(root);
+    return ok;
+}
+
+/* Refused when read for a texture with pixels, with a reason that says
+ * `says`, the mesh empty and no image; and read by scene3dGltfRead, which
+ * leaves textures alone, where readPlain is true. */
+static int refusedImage(const Scene3dGltfBuffer *b, const char *says,
+                        const char *what, bool readPlain) {
+    Scene3dMesh m;
+    Scene3dGltfImage got;
+    const char *why = NULL;
+    int rc = 0;
+    scene3dMeshInit(&m);
+    memset(&got, 0, sizeof(got));
+    junk(&m);
+    UT_CHECK_MSG(!scene3dGltfReadImage(&m, &got, true, b->data, b->size, NULL, &why),
+                 "%s is read", what);
+    UT_CHECK_MSG(why != NULL && why[0] != '\0', "%s: no reason", what);
+    UT_CHECK_MSG(says == NULL || strstr(why, says) != NULL, "%s: \"%s\", want \"%s\"",
+                 what, why, says);
+    UT_CHECK_MSG(m.vertCount == 0 && m.indexCount == 0, "%s: mesh not emptied", what);
+    UT_CHECK_MSG(got.rgba == NULL && got.width == 0, "%s: an image is left", what);
+    if (readPlain) {
+        UT_CHECK_MSG(scene3dGltfRead(&m, b->data, b->size, NULL, &why),
+                     "%s: refused with no texture: %s", what, why);
+    }
+done:
+    scene3dGltfImageFree(&got);
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+static uint32_t bigEndian(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+/* Textured files the reader refuses: an image by uri, two different images,
+ * one over the byte limit, a PNG cut short or spoiled, a header that claims
+ * a huge image, a texture reading other coordinates or with no image of its
+ * own, and an image that is not the kind its mimeType says. Each still reads
+ * as a plain model, but for those spoiled outside the image. */
+int run_scene3d_gltf_image_refuse(void) {
+    Scene3dMesh built, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, bad;
+    Scene3dGltfImage image, got;
+    const char *why = NULL;
+    uint8_t *png;
+    uint32_t pngLength, at, ihdr = 0;
+    int rc = 0, cut;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&bad);
+    memset(&team, 0, sizeof(team));
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    UT_CHECK(testImage(&image, 64, 48));
+    UT_CHECK(texturedTank(&built, &team, kScene3dGltfTeamColour));
+    UT_CHECK(scene3dGltfWriteImage(&b, &built, &team, "tank", &image));
+    UT_CHECK(scene3dGltfReadImage(&read, &got, true, b.data, b.size, NULL, &why));
+    scene3dGltfImageFree(&got);
+
+    UT_CHECK(glbEdit(&bad, &b, editImageUri, NULL));
+    UT_CHECK(refusedImage(&bad, "uri", "an image by a data uri", true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editImageUriToo, NULL));
+    UT_CHECK(refusedImage(&bad, "uri", "an image with a uri as well", true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editTwoImages, NULL));
+    UT_CHECK(refusedImage(&bad, "two different images", "two images", true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editSameImageTwice, NULL));
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, &got, true, bad.data, bad.size, NULL,
+                                      &why),
+                 "one image named twice: %s", why != NULL ? why : "");
+    UT_CHECK(samePixels(&got, &image));
+    scene3dGltfImageFree(&got);
+    UT_CHECK(glbEdit(&bad, &b, editTexCoord, NULL));
+    UT_CHECK(refusedImage(&bad, "TEXCOORD_0", "the second set of coordinates",
+                          true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editNoSource, NULL));
+    UT_CHECK(refusedImage(&bad, "no image of a kind", "a texture with no source",
+                          true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editMime, NULL));
+    UT_CHECK(refusedImage(&bad, "mimeType", "a PNG called a JPEG", true) == 0);
+    UT_CHECK(glbEdit(&bad, &b, editWebp, NULL));
+    UT_CHECK(refusedImage(&bad, "not a PNG or a JPEG", "a WebP", true) == 0);
+
+    /* Over the byte limit, and just under it, where the zeroes after the PNG
+       are nothing to it. */
+    UT_CHECK(growImage(&bad, &b, SCENE3D_GLTF_IMAGE_BYTES_MAX + 1u));
+    UT_CHECK(refusedImage(&bad, "size limit", "an image over the byte limit",
+                          true) == 0);
+    UT_CHECK(growImage(&bad, &b, SCENE3D_GLTF_IMAGE_BYTES_MAX));
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, &got, true, bad.data, bad.size, NULL,
+                                      &why),
+                 "an image at the byte limit: %s", why != NULL ? why : "");
+    UT_CHECK(samePixels(&got, &image));
+    scene3dGltfImageFree(&got);
+
+    /* Cut short: its buffer view ending early, by a little and by much. */
+    for (cut = 1; cut < 400; cut = cut * 3 + 1) {
+        UT_CHECK(glbEdit(&bad, &b, editImageShort, &cut));
+        UT_CHECK_MSG(refusedImage(&bad, NULL, "a PNG cut short", true) == 0,
+                     "cut by %d", cut);
+    }
+
+    /* Spoiled in the middle of its compressed pixels. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    UT_CHECK(png != NULL && pngLength > 200);
+    for (at = pngLength / 2; at < pngLength / 2 + 40; at++) png[at] ^= 0x5A;
+    UT_CHECK(refusedImage(&bad, NULL, "a spoiled PNG", true) == 0);
+
+    /* A header that claims an image far too big, by its width and then by
+       its height: refused from the header, with nothing decoded. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    UT_CHECK(png != NULL && memcmp(png + 12, "IHDR", 4) == 0);
+    ihdr = 16;
+    UT_CHECK(bigEndian(png + ihdr) == 64 && bigEndian(png + ihdr + 4) == 48);
+    png[ihdr] = 0x00;
+    png[ihdr + 1] = 0x01;
+    png[ihdr + 2] = 0x86;
+    png[ihdr + 3] = 0xA0; /* 100000 */
+    UT_CHECK(refusedImage(&bad, "size limit in pixels", "a huge width", true) == 0);
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    png[ihdr + 4] = 0x7F; /* about two thousand million */
+    UT_CHECK(refusedImage(&bad, "size limit in pixels", "a huge height", true) == 0);
+    /* One pixel over the side limit. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    png[ihdr + 2] = (uint8_t)((SCENE3D_GLTF_IMAGE_SIDE_MAX + 1) >> 8);
+    png[ihdr + 3] = (uint8_t)((SCENE3D_GLTF_IMAGE_SIDE_MAX + 1) & 0xFF);
+    UT_CHECK(refusedImage(&bad, "size limit in pixels", "one pixel too wide",
+                          true) == 0);
+    /* An image smaller than its pixels: they inflate past what its header
+       gives, which a file made to inflate without end would. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    png[ihdr + 7] = 4; /* 48 rows to 4 */
+    UT_CHECK(refusedImage(&bad, "inflate", "pixels past the header's size",
+                          true) == 0);
+    /* Not a picture at all. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytes(&bad, &pngLength);
+    memcpy(png, "GIF89a", 6);
+    UT_CHECK(refusedImage(&bad, "not a PNG or a JPEG", "a GIF", true) == 0);
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&bad);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* The team parts of a textured model are the team colour's shades, in any
+ * colour it is read in, as with no texture: the image multiplies them. */
+int run_scene3d_gltf_image_team(void) {
+    static const uint8_t kColours[2][4] = { { 30, 140, 220, 255 },
+                                            { 250, 200, 10, 255 } };
+    Scene3dMesh built, other, grouped, read;
+    Scene3dGltfTeam team, otherTeam;
+    Scene3dGltfBuffer b;
+    Scene3dGltfImage image;
+    const char *why = NULL;
+    uint32_t i, shaded;
+    int rc = 0, c;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&other);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    memset(&team, 0, sizeof(team));
+    memset(&otherTeam, 0, sizeof(otherTeam));
+    memset(&image, 0, sizeof(image));
+    UT_CHECK(testImage(&image, 16, 16));
+    UT_CHECK(texturedTank(&built, &team, kScene3dGltfTeamColour));
+    UT_CHECK(team.shadeCount > 0);
+    UT_CHECK(scene3dGltfWriteImage(&b, &built, &team, "tank", &image));
+    for (c = 0; c < 2; c++) {
+        UT_CHECK(texturedTank(&other, &otherTeam, kColours[c]));
+        scene3dMeshClear(&grouped);
+        UT_CHECK(scene3dGltfGroup(&grouped, &other, &otherTeam));
+        UT_CHECK(scene3dGltfReadImage(&read, NULL, false, b.data, b.size,
+                                      kColours[c], &why));
+        UT_CHECK(meshesSame(&read, &grouped, "textured tank in a colour") == 0);
+        /* The hull is the team colour itself, and textured. */
+        for (i = 0, shaded = 0; i < read.vertCount; i++) {
+            const Scene3dVertex *v = &read.verts[i];
+            if (memcmp(v->rgba, kColours[c], 3) == 0 && v->uv[0] >= 0.0f) shaded++;
+        }
+        UT_CHECK_MSG(shaded > 20, "%u textured vertices in the team colour", shaded);
+        scene3dGltfTeamFree(&otherTeam);
+    }
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfTeamFree(&team);
+    scene3dGltfTeamFree(&otherTeam);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&other);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* A made-up band of track round a loop on each side, its coordinates moving
+ * a known amount per square round it: the left 0.75 in v, the right 0.4 in
+ * u and -0.1 in v, across a band whose other coordinate changes from edge to
+ * edge. A few triangles where the loop joins itself carry the end's place
+ * with the start's coordinates; they do not change the answer. */
+int run_scene3d_gltf_track_advance(void) {
+    Scene3dMesh m;
+    float advance[2][2];
+    int rc = 0, side, i;
+    const int steps = 24;
+
+    scene3dMeshInit(&m);
+    for (side = 0; side < 2; side++) {
+        float x0 = side == 0 ? -0.31f : 0.17f, x1 = x0 + 0.14f;
+        for (i = 0; i < steps; i++) {
+            /* A loop of 1.8 squares: round a circle of that length. */
+            float a0 = (float)i / (float)steps, a1 = (float)(i + 1) / (float)steps;
+            float r = 1.8f / 6.2831853f;
+            float p0[3], p1[3], p2[3], p3[3];
+            static const uint8_t white[4] = { 255, 255, 255, 255 };
+            uint32_t first = m.vertCount;
+            int k;
+            p0[0] = x0; p0[1] = 0.2f + r * sinf(a0 * 6.2831853f); p0[2] = r * cosf(a0 * 6.2831853f);
+            p1[0] = x0; p1[1] = 0.2f + r * sinf(a1 * 6.2831853f); p1[2] = r * cosf(a1 * 6.2831853f);
+            memcpy(p2, p1, sizeof(p2));
+            memcpy(p3, p0, sizeof(p3));
+            p2[0] = p3[0] = x1;
+            UT_CHECK(scene3dMeshAddQuad(&m, p0, p1, p2, p3, NULL, white));
+            for (k = 0; k < 4; k++) {
+                Scene3dVertex *v = &m.verts[first + (uint32_t)k];
+                float c = (k == 1 || k == 2 ? a1 : a0) * 1.8f;
+                float across = (v->pos[0] - x0) / 0.14f;
+                v->tag[0] = SCENE3D_MATERIAL_TRACK;
+                v->tag[1] = c;
+                if (side == 0) {
+                    v->uv[0] = 0.85f + 0.1f * across;
+                    v->uv[1] = 0.75f * c;
+                } else {
+                    v->uv[0] = 0.4f * c;
+                    v->uv[1] = 2.0f - 0.1f * c + 0.3f * across;
+                }
+                /* The last quad's end: the place is the loop's end, the
+                   coordinates the start's. */
+                if (i == steps - 1 && (k == 1 || k == 2)) {
+                    if (side == 0) v->uv[1] = 0.0f; else v->uv[0] = 0.0f;
+                }
+            }
+        }
+    }
+    UT_CHECK(scene3dGltfTrackAdvance(&m, advance) == 3);
+    UT_CHECK_MSG(fabsf(advance[0][0]) < 1e-4f && fabsf(advance[0][1] - 0.75f) < 1e-4f,
+                 "left %g %g", (double)advance[0][0], (double)advance[0][1]);
+    UT_CHECK_MSG(fabsf(advance[1][0] - 0.4f) < 1e-4f &&
+                     fabsf(advance[1][1] + 0.1f) < 1e-4f,
+                 "right %g %g", (double)advance[1][0], (double)advance[1][1]);
+    /* With no texture coordinates there is nothing to find. */
+    for (i = 0; i < (int)m.vertCount; i++) {
+        m.verts[i].uv[0] = m.verts[i].uv[1] = SCENE3D_UV_NONE;
+    }
+    UT_CHECK(scene3dGltfTrackAdvance(&m, advance) == 0);
+    UT_CHECK(advance[0][0] == 0.0f && advance[0][1] == 0.0f &&
+             advance[1][0] == 0.0f && advance[1][1] == 0.0f);
+done:
+    scene3dMeshFree(&m);
     return rc;
 }
