@@ -30,13 +30,7 @@ cbuffer VertexUniforms : register(b0, space1) {
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
   float4   uClock; /* x: the time in seconds; y: how hard the wind blows;
-                      z: how many of uClear are in use; w: 1 leaves out
-                      the spare trees */
-  float4   uClear[16]; /* places where trees are pushed over so that what
-                          stands among them shows: x and z in world space,
-                          in y the way it faces (radians clockwise from
-                          north, or under -50 for no way at all), and in w
-                          how far out the trees are pushed right over */
+                      z: not used; w: 1 leaves out the spare trees */
   float4   uEye;   /* xyz: the eye, in world space; w: how far from it a
                       whole tree has shrunk away into the crown that stands
                       in for it (0: trees are not shrunk) */
@@ -104,15 +98,6 @@ VertexOutput main(VertexInput input) {
   pos.z += uAnim.z * 0.025;
 
   float4 world = mul(uModel, float4(pos, 1.0));
-  /* Where this vertex's tree stands, for a vertex that says (see anchor
-   * above), and the vertex's own place for one that does not. */
-  float anchorEast = floor(anchor / 128.0);
-  float anchorSouth = anchor - anchorEast * 128.0;
-  bool rooted = anchorEast > 0.5;
-  float2 fromTrunk = rooted ? float2((anchorEast - 64.0) / 128.0,
-                                     (anchorSouth - 64.0) / 128.0)
-                            : float2(0.0, 0.0);
-  float2 trunkAt = world.xz - fromTrunk;
   bool hidden = false;
   bool canopy = material > 14.5 && material < 15.5;
   bool leaves = material > 8.5 && material < 9.5;
@@ -154,62 +139,6 @@ VertexOutput main(VertexInput input) {
     float2 lean = float2(sin(t * 1.7 + world.x * 0.9 + world.z * 0.5),
                          cos(t * 1.3 + world.x * 0.4 - world.z * 0.8));
     world.xz += lean * (carried * 0.045 * gust * uClock.y);
-    /* A tank or a builder among the trees is one the player may see, so
-     * the trees round it are pushed over, away from it, each turning about
-     * its own foot as a whole tree, and stand up again a little way off.
-     * Round a tank they go over mostly to its two sides, as trees a tank
-     * drives between would. `carried` rises with height, which gives back
-     * how far up the tree this vertex is. */
-    float low = 0.0;
-    float2 from = float2(0.0, 0.0);
-    float facing = -100.0;
-    int count = int(uClock.z + 0.5);
-    for (int i = 0; i < count && i < 16; i++) {
-      float2 off = trunkAt - uClear[i].xz;
-      float close = 1.0 - smoothstep(uClear[i].w, uClear[i].w + 0.75,
-                                     length(off));
-      if (close > low) {
-        low = close;
-        from = off;
-        facing = uClear[i].y;
-      }
-    }
-    if (low > 0.0 && canopy && !rooted) {
-      /* The shade under a forest's crowns is no tree: it goes right down
-       * to the ground, and says how dark it is in the length of its normal,
-       * 1 for the ground's own colour to 2 for full shade. Lowered, it goes
-       * back to the ground's colour, so the hollow round a tank has no dark
-       * edge. */
-      float up = pow(carried, 0.6667) * 0.72;
-      world.y -= up * 0.97 * low;
-      float shade = saturate(length(input.normal) - 1.0);
-      colour.rgb *= lerp(float3(1.0, 1.0, 1.0), float3(2.0, 1.8, 1.4),
-                         low * shade);
-    } else if (low > 0.0) {
-      /* Which way it goes over: straight away from a builder; from a tank,
-       * with what lies ahead of it or behind counting for a third as much
-       * as what lies to its side. */
-      float2 way = from;
-      float2 side = float2(1.0, 0.0);
-      if (facing > -50.0) {
-        float2 ahead = float2(sin(facing), -cos(facing));
-        side = float2(cos(facing), sin(facing));
-        way = side * dot(from, side) + ahead * (dot(from, ahead) * 0.35);
-      }
-      float span = length(way);
-      way = span > 0.0001 ? way / span : side;
-      /* How far up its tree the vertex is, and how far out from the trunk
-       * the way the tree goes over. */
-      float up = pow(carried, 0.6667) * (canopy ? 0.70 : 0.66);
-      if (canopy && carried > 0.0) {
-        up += 0.10;
-      }
-      float outward = dot(fromTrunk, way);
-      float turn = low * 1.15;
-      float c = cos(turn), s = sin(turn);
-      world.xz += way * (outward * c + up * s - outward);
-      world.y += up * c - outward * s - up;
-    }
   } else if (material > 15.5 && material < 16.5) {
     /* Small things on the ground shrink into it over the last part of the
      * way to uMore.x, each to a point just under its foot: where that is

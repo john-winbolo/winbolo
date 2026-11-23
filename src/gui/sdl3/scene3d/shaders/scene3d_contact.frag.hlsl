@@ -28,6 +28,11 @@
  * angle, so a pair of samples either side of a pixel cancel on flat ground
  * and nothing level is ever darkened.
  *
+ * A tree thinned round a tank or a builder (the fragment shader's uFadeAt)
+ * has its distance in the alpha as less than nothing. A crease found on one
+ * is let go by as much as it is thinned, so none is drawn over what shows
+ * through it, and none where the thinning begins.
+ *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
@@ -43,14 +48,42 @@ cbuffer ContactUniforms : register(b0, space3) {
                     pixel; y: a sample further than this from the pixel in
                     distance is something else and is ignored; z: pixels
                     beyond this distance are left alone; w: strength */
+  float4x4 uInvViewProj;
+  float4 uEye;    /* xyz: the eye */
+  float4 uLook;   /* xyz: the way the eye looks, unit */
+  float4 uFade;   /* x: how many of uFadeAt; w: how far past its reach the
+                     thinning dies away */
+  float4 uFadeAt[16]; /* xz: where trees are thinned; w: how far round */
 };
+
+/* How thinned trees are at a pixel `here` from the eye, as the fragment
+ * shader works it out. */
+float thinnedHere(float2 uv, float here) {
+  int count = int(uFade.x + 0.5);
+  if (count == 0) {
+    return 0.0;
+  }
+  float4 farPoint = mul(uInvViewProj, float4(uv.x * 2.0 - 1.0,
+                                             1.0 - uv.y * 2.0, 1.0, 1.0));
+  float3 ray = normalize(farPoint.xyz / farPoint.w - uEye.xyz);
+  float facing = max(dot(ray, uLook.xyz), 0.001);
+  float2 at = uEye.xz + ray.xz * (here / facing);
+  float most = 0.0;
+  for (int i = 0; i < count && i < 16; i++) {
+    float away = length(at - uFadeAt[i].xz);
+    most = max(most, 1.0 - smoothstep(uFadeAt[i].w, uFadeAt[i].w + uFade.w,
+                                       away));
+  }
+  return most;
+}
 
 struct FragmentInput {
   float2 uv : TEXCOORD0;
 };
 
 float4 main(FragmentInput input) : SV_Target0 {
-  float here = uDistance.SampleLevel(uSampler, input.uv, 0.0).a;
+  float marked = uDistance.SampleLevel(uSampler, input.uv, 0.0).a;
+  float here = abs(marked);
   if (here <= 0.0 || here > uDepth.z) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
@@ -65,8 +98,8 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* Two rings: every other direction reaches half as far. */
     float ring = (i & 1) ? 0.55 : 1.0;
     float2 off = kWay[i] * reach * ring;
-    float a = uDistance.SampleLevel(uSampler, input.uv + off, 0.0).a;
-    float b = uDistance.SampleLevel(uSampler, input.uv - off, 0.0).a;
+    float a = abs(uDistance.SampleLevel(uSampler, input.uv + off, 0.0).a);
+    float b = abs(uDistance.SampleLevel(uSampler, input.uv - off, 0.0).a);
     if (a <= 0.0 || b <= 0.0 || abs(a - here) > uDepth.y ||
         abs(b - here) > uDepth.y) {
       continue;
@@ -76,6 +109,9 @@ float4 main(FragmentInput input) : SV_Target0 {
      * gentle ground and the grain of the numbers count for nothing. */
     float steep = nearer / (uDepth.x * scale * here * ring);
     crease += saturate((steep - 0.24) * 2.0);
+  }
+  if (marked < 0.0) {
+    crease *= 1.0 - thinnedHere(input.uv, here);
   }
   float open = 1.0 - uDepth.w * saturate(crease * 0.4);
   return float4(open, open, open, 1.0);

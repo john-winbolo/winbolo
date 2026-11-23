@@ -442,6 +442,14 @@ int run_scene3d_ground_counts(void) {
                     v->uv[0] <=
                     SCENE3D_UV_CARRY(SCENE3D_CARRY_NO_SHADOW - 0.5f);
                 roof++;
+                /* A forest's middle carries nothing for the drawer to move
+                 * it by but the wind: no trunk beside its material and a
+                 * normal of one length. */
+                UT_ASSERT(v->uv[1] == SCENE3D_MATERIAL_CANOPY);
+                UT_ASSERT(fabsf(sqrtf(v->normal[0] * v->normal[0] +
+                                      v->normal[1] * v->normal[1] +
+                                      v->normal[2] * v->normal[2]) - 1.0f) <
+                          1e-3f);
                 UT_ASSERT(v->pos[0] > (float)(X0 + 3) &&
                           v->pos[0] < (float)(X0 + 8));
                 if (noShadow) unshadowed++;

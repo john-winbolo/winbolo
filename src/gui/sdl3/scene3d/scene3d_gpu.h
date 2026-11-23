@@ -328,6 +328,9 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu);
 typedef struct Scene3dGpuStats {
   int      draws;        /* draw calls into the picture, blended ones too */
   int      blendedDraws; /* how many of them were blended at the end */
+  int      thinnedDraws; /* solid draws whose trees round a tank or a
+                            builder were drawn again, see-through, at the
+                            end: each twice more, depth and then colour */
   int      shadowDraws;  /* draw calls into the shadow map */
   uint32_t triangles;    /* triangles sent to the picture */
   uint32_t shadowTriangles; /* triangles sent to the shadow map */

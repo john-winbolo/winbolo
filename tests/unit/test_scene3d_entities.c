@@ -897,8 +897,11 @@ int run_scene3d_entities_motion(void) {
         UT_ASSERT(scene3dEntitiesMarksIn(b, NULL) == NULL);
         UT_ASSERT(scene3dEntitiesMarks(NULL) == NULL);
         UT_ASSERT(scene3dEntitiesClearingsIn(a, clear, SCENE3D_CLEARINGS_MAX) == 1);
-        /* A tank's clearing says which way the tank faces, here north. */
-        UT_ASSERT(clear[0][1] == 0.0f && clear[0][3] == 0.75f);
+        /* A tank's clearing is where the tank stands, with the trees
+         * thinned all the way out to a tank's reach. */
+        UT_ASSERT(clear[0][3] == SCENE3D_CLEARING_TANK);
+        UT_ASSERT(fabsf(clear[0][0] - 100.5f) < 1e-4f &&
+                  fabsf(clear[0][2] - 99.0f) < 0.01f);
         UT_ASSERT(scene3dEntitiesClearingsIn(b, clear, SCENE3D_CLEARINGS_MAX) == 0);
         UT_ASSERT(scene3dEntitiesTakeBuiltIn(a) && !scene3dEntitiesTakeBuiltIn(a));
         UT_ASSERT(!scene3dEntitiesTakeBuiltIn(b) && !scene3dEntitiesTakeBuilt());

@@ -98,6 +98,9 @@ float4 main(FragmentInput input) : SV_Target0 {
   float2 uv = input.uv;
   float4 here = uScene.SampleLevel(uSceneSampler, uv, 0.0);
   float3 colour = here.rgb;
+  /* A tree thinned round a tank or a builder has its distance as less than
+   * nothing (scene3d.frag.hlsl). */
+  here.a = abs(here.a);
 
   if (uBlur.x > 0.0) {
     float amount = smoothstep(uBlur.y, 0.5, abs(uv.y - 0.5));

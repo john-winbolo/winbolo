@@ -1166,6 +1166,9 @@ typedef struct Options {
   bool        playSail;   /* in place of the play: a boat sailing a straight
                              leg and a turn, and a shell bursting in open
                              water */
+  bool        playForest; /* in place of the play: a tank driving west into
+                             and through the big forest, past an enemy
+                             standing in it */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1231,7 +1234,9 @@ static int usage(void) {
           "       --wade plays a tank wading into a river and firing, and\n"
           "       a boat firing; --birds a tank firing twice into a forest;\n"
           "       --sail a boat sailing east and turning north in the\n"
-          "       lake, and a shell bursting in the water beside it\n"
+          "       lake, and a shell bursting in the water beside it;\n"
+          "       --forest a tank driving west into and through the big\n"
+          "       forest, past an enemy standing in it\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -1286,6 +1291,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
+  o->playForest = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1354,6 +1360,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--sail") == 0) {
       o->playSail = true;
+      continue;
+    }
+    if (strcmp(arg, "--forest") == 0) {
+      o->playForest = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -1959,6 +1969,33 @@ static void birdsLists(float t, screenTanks *tanks,
   if (b > 0) *bullets = &shot[0];
 }
 
+/* The --forest play: the player's tank sets off from the grass east of the
+ * big forest, drives west into it at a tank's speed on grass and on through
+ * it, and passes an enemy standing in the trees a little south of its way.
+ * Its place moves once a game tick, as the lists do. self is the tank. */
+static void forestLists(float t, screenTanks *tanks, float self[3]) {
+  const float from = 36.2f, z = 47.6f, speed = 1.4f, setOff = 0.2f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  float x = from - speed * (k - setOff);
+
+  if (x > from) x = from;
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = x;
+  self[1] = z;
+  self[2] = 4.712389f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = 192;
+  tanks->pos[0].frame = TANK_SELF_12;
+  tanks->pos[0].playerNum = 0;
+  playPlace(&tanks->pos[1].mx, &tanks->pos[1].my, &tanks->pos[1].wx,
+            &tanks->pos[1].wy, 31.2f - 0.5f, 48.5f - 0.5f);
+  tanks->pos[1].angle = 0;
+  tanks->pos[1].frame = TANK_EVIL_0;
+  tanks->pos[1].playerNum = 1;
+  tanks->numTanksScreen = 2;
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -2076,6 +2113,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playSail) {
       sailLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playForest) {
+      forestLists(t, &tanks, self);
       lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
@@ -2307,10 +2347,11 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     Scene3dGpuStats stats;
     scene3dGpuFrameStats(gpu, &stats);
     printf("scene: %u triangles built, %d models; drawn %u triangles in %d "
-           "draws (%d blended), %u triangles in %d shadow draws, %d draws "
-           "left out\n",
+           "draws (%d blended, %d with thinned trees), %u triangles in %d "
+           "shadow draws, %d draws left out\n",
            (unsigned)scene.triangles, scene.modelCount,
            (unsigned)stats.triangles, stats.draws, stats.blendedDraws,
+           stats.thinnedDraws,
            (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
   }
   mapSceneFree(gpu, &scene);

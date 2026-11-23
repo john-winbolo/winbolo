@@ -133,13 +133,8 @@ extern "C" {
 #define SCENE3D_MATERIAL_CANOPY 15.0f /* the middle of a forest: the shade
                                          under its crowns and the crowns
                                          themselves. Sways as leaves do and
-                                         is drawn at every distance. Round a
-                                         tank or a builder the shade goes
-                                         right down to the ground and a
-                                         crown, which says where its tree
-                                         stands as SCENE3D_LEAF_ANCHOR has
-                                         it, is pushed over. Carries what
-                                         leaves carry */
+                                         is drawn at every distance.
+                                         Carries what leaves carry */
 #define SCENE3D_MATERIAL_TUFT 16.0f /* small things on the ground: tufts of
                                        grass, reeds, stones, flowers. Drawn
                                        only within a few squares of the eye,
@@ -166,6 +161,10 @@ extern "C" {
                                        Carries how broken the foam is, 0 for
                                        an even wash to 1 for patches with
                                        clear water between */
+/* Trees, SCENE3D_MATERIAL_LEAVES, _LEAVES_FAR and _CANOPY, are drawn
+ * see-through round where a tank or a builder stands
+ * (scene3dEntitiesClearings), from nothing but where each pixel of them is:
+ * a tree needs nothing in its vertices for it. */
 /* Added to what a SCENE3D_MATERIAL_LEAVES or _LEAVES_FAR vertex carries, this
  * marks a spare tree: one a frame at low quality leaves out. */
 #define SCENE3D_CARRY_SPARE 2.0f
@@ -174,8 +173,7 @@ extern "C" {
  * but itself. */
 #define SCENE3D_CARRY_NO_SHADOW 4.0f
 /* What to add to the v of a SCENE3D_MATERIAL_LEAVES vertex (or, with the
- * same meaning, a SCENE3D_MATERIAL_LEAVES_FAR, SCENE3D_MATERIAL_CANOPY or
- * SCENE3D_MATERIAL_TUFT one) that stands dx
+ * same meaning, a SCENE3D_MATERIAL_TUFT one) that stands dx
  * squares east and dz south of its tree's trunk, each within 0.49: the
  * drawer shrinks a whole tree towards its trunk, into the crown that stands
  * in for it from far off, as it nears the distance where only that crown is
@@ -260,13 +258,14 @@ typedef struct Scene3dAtlas {
  * camera shake. */
 #define SCENE3D_CLEARINGS_MAX 16
 /* Where the last build had a tank or a builder standing, so the drawer can
- * push the trees there over and whatever the lists name is never hidden by a
- * forest: for each, x, the way it faces, z, and how far out the trees are
- * pushed right over. The way it faces is radians clockwise from north, which
- * a tank has and the trees go over to its two sides, or
- * SCENE3D_CLEARING_NO_FACING, and they go over straight away from it. Returns
+ * thin the trees round it and whatever the lists name is never hidden by a
+ * forest. Only what the lists name and the build placed is here, so the
+ * trees never give away anything the player could not otherwise see. For
+ * each: x, 0, z, and how far out from it the trees are thinned all the way;
+ * past that they thicken again over a short way (the drawer's own). Returns
  * how many were written, at most `max`. */
-#define SCENE3D_CLEARING_NO_FACING (-100.0f)
+#define SCENE3D_CLEARING_TANK    0.75f /* how far out round a tank */
+#define SCENE3D_CLEARING_BUILDER 0.30f /* and round a builder */
 int scene3dEntitiesClearings(float (*clear)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 /* The white water boats and wading tanks leave behind them, as one mesh in

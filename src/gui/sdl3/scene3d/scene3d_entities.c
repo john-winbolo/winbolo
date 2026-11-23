@@ -618,7 +618,8 @@ struct Scene3dEntityState {
   float    marksBuiltAt;
   Scene3dMesh marksMesh;
   uint32_t marksRevision;
-  /* Where tanks and builders stood in the last build. */
+  /* Where tanks and builders stood in the last build: the trees round
+     them are drawn thinned. */
   float    clear[SCENE3D_CLEARINGS_MAX][4];
   int      clearCount;
   /* For the camera. */
@@ -1601,13 +1602,13 @@ int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
   return count;
 }
 
-static void fxClearing(Scene3dEntityState *es, float x, float z, float reach,
-                       float facing) {
+static void fxClearing(Scene3dEntityState *es, float x, float z,
+                       float reach) {
   float *c;
   if (es->clearCount >= SCENE3D_CLEARINGS_MAX) return;
   c = es->clear[es->clearCount++];
   c[0] = x;
-  c[1] = facing;
+  c[1] = 0.0f;
   c[2] = z;
   c[3] = reach;
 }
@@ -2922,7 +2923,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       memcpy(p->name, t->playerName, sizeof(p->name));
       p->name[sizeof(p->name) - 1] = '\0';
 
-      fxClearing(es, x, z, 0.75f, p->heading);
+      fxClearing(es, x, z, SCENE3D_CLEARING_TANK);
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
@@ -3057,7 +3058,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
       p->pos[0] = x;
       p->pos[2] = z;
-      fxClearing(es, x, z, 0.30f, SCENE3D_CLEARING_NO_FACING);
+      fxClearing(es, x, z, SCENE3D_CLEARING_BUILDER);
       if (!effects) continue;
       slot = fxBuilder(es, p, dt);
       if (slot < 0 || om == NULL) continue;

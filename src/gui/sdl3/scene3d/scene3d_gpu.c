@@ -39,15 +39,17 @@
  *  come. See-through ones are kept, and at the frame's end
  *  drawn furthest first after the sky and the marks on the
  *  ground, smoke and the like gathered into one buffer and
- *  turned to face the eye. A frame that is finished then
+ *  turned to face the eye, and last the trees round tanks
+ *  and builders, which the solid picture left out, drawn
+ *  see-through. A frame that is finished then
  *  goes through the screen passes: the glow round bright
  *  things, the darkened creases, and the last pass that
  *  folds the brightness back and blurs the far edges.
  *
  *  What a frame draws at each quality is decided in
  *  scene3dGpuFrameBegin. The vertex shader moves tracks,
- *  guns, flags and leaves, pushes trees over round tanks and
- *  shrinks a far tree into its crown; its uniform block and
+ *  guns, flags and leaves and shrinks a far tree into its
+ *  crown; its uniform block and
  *  the fragment shader's are the two structs below, byte
  *  for byte.
  *********************************************************/
@@ -66,6 +68,15 @@
 
 /* Pipelines are picked by the draw's flags: bit 0 two-sided, bit 1 blend. */
 #define SCENE3D_PIPELINE_COUNT 4
+/* Beside those flags, for scene3dCreatePipeline alone: depth and no colour. */
+#define SCENE3D_PIPELINE_DEPTH_ONLY 0x100u
+
+/* Trees round a tank or a builder (scene3dEntitiesClearings) are drawn
+ * see-through: how much of a tree shows where it is thinned all the way, and
+ * how far past a clearing's reach, in squares, the thinning dies away to
+ * nothing. */
+#define SCENE3D_THIN_KEEP 0.15f
+#define SCENE3D_THIN_SOFT 0.80f
 
 #define SCENE3D_COLOUR_FORMAT SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
 /* What a frame that is finished afterwards is drawn into: colours that may
@@ -93,9 +104,8 @@ typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
-  float clock[4]; /* the time, how hard the wind blows, how many of clear,
-                     1 to leave out the spare trees */
-  float clear[SCENE3D_CLEARINGS_MAX][4]; /* where trees are pushed over */
+  float clock[4]; /* the time, how hard the wind blows, not used, 1 to
+                     leave out the spare trees */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
@@ -125,6 +135,13 @@ typedef struct Scene3dFragmentUniforms {
                        the ground or 2 to show the squares marked in the lit
                        map's blue */
   float litTint[4]; /* what multiplies remembered ground's colour, 0..1 */
+  float fade[4];    /* how many of fadeAt; 0 to leave out a tree's thinned
+                       pixels, 1 to draw them alone and see-through, 2 to
+                       leave out those more than a fifth thinned (the
+                       shadow map); SCENE3D_THIN_KEEP; SCENE3D_THIN_SOFT */
+  float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* x, not used, z, and how far
+                                             round it trees are thinned all
+                                             the way */
 } Scene3dFragmentUniforms;
 
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
@@ -146,6 +163,12 @@ typedef struct Scene3dBloomUniforms {
 typedef struct Scene3dContactUniforms {
   float reach[4]; /* a sample's distance in uv at one unit (2), least, most */
   float depth[4]; /* full crease, ignore beyond, leave alone beyond, strength */
+  float invViewProj[16];
+  float eye[4];   /* the eye */
+  float look[4];  /* the way the eye looks, unit */
+  float fade[4];  /* the fragment shader's: how many of fadeAt; not used;
+                     not used; SCENE3D_THIN_SOFT */
+  float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* as the fragment shader's */
 } Scene3dContactUniforms;
 
 typedef struct Scene3dFinalUniforms {
@@ -177,6 +200,10 @@ struct Scene3dGpu {
   SDL_GPUGraphicsPipeline *bloomPipeline;
   SDL_GPUGraphicsPipeline *finalPipeline;
   SDL_GPUGraphicsPipeline *contactPipeline;
+  /* Depth alone, one-sided and two-sided, for each of the two targets: what
+   * finds the nearest of the thinned trees. NULL where they could not be
+   * made; trees are then never thinned. */
+  SDL_GPUGraphicsPipeline *thinPipelines[2][2];
   SDL_GPUSampler          *samplerNearest;
   SDL_GPUSampler          *samplerLinear;
   SDL_GPUSampler          *samplerAtlas; /* nearest, blending between sizes */
@@ -225,6 +252,13 @@ struct Scene3dGpu {
   struct Scene3dKept     *kept;
   int                     keptCount;
   int                     keptCap;
+  /* What of the solid picture had trees in it near a tank or a builder: the
+   * same ranges are drawn again at the end, the thinned trees alone. */
+  struct Scene3dKept     *thinned;
+  int                     thinnedCount;
+  int                     thinnedCap;
+  bool                    thinning;  /* the draw in hand goes in that list */
+  bool                    thinDepth; /* drawing depth alone for that list */
   float                   cameraPos[3];
   float                   planes[6][4]; /* the picture's six sides, each with
                                            its inside where the value is
@@ -309,6 +343,7 @@ struct Scene3dGpuMesh {
   float          detailRadius[SCENE3D_DETAIL_PARTS];
   float          centre[3];   /* a ball round every vertex, in the mesh's */
   float          radius;      /* own space, for leaving out what cannot show */
+  bool           trees;       /* it has leaves or a forest's middle */
   /* The see-through triangles again, three vertices each, kept on this side
    * when there are few of them and none moves by itself: what the frame's
    * batch is made from. NULL otherwise. */
@@ -572,7 +607,13 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   SDL_GPUColorTargetDescription colourDesc;
   SDL_zero(colourDesc);
   colourDesc.format = colourFormat;
-  if (flags & SCENE3D_DRAW_BLEND) {
+  if (flags & SCENE3D_PIPELINE_DEPTH_ONLY) {
+    /* In a frame that is finished afterwards, alpha is how far each pixel's
+     * surface is, and this writes that alone. */
+    colourDesc.blend_state.enable_color_write_mask = true;
+    colourDesc.blend_state.color_write_mask =
+        distance ? SDL_GPU_COLORCOMPONENT_A : 0;
+  } else if (flags & SCENE3D_DRAW_BLEND) {
     colourDesc.blend_state.enable_blend = true;
     colourDesc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
     colourDesc.blend_state.dst_color_blendfactor =
@@ -740,6 +781,11 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
         gpu, vertex, fragment, i, false, SCENE3D_COLOUR_FORMAT, false);
     ok = (gpu->pipelines[0][i] != NULL);
   }
+  for (uint32_t i = 0; ok && i < 2; i++) {
+    gpu->thinPipelines[0][i] = scene3dCreatePipeline(
+        gpu, vertex, fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
+        SCENE3D_COLOUR_FORMAT, false);
+  }
   /* The sky and the finishing passes are extras: without them a frame is
    * drawn as it always was. */
   if (ok && screen != NULL && sky != NULL) {
@@ -752,6 +798,11 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
       gpu->pipelines[1][i] = scene3dCreatePipeline(
           gpu, vertex, fragment, i, false, SCENE3D_BRIGHT_FORMAT, true);
       all = all && gpu->pipelines[1][i] != NULL;
+    }
+    for (uint32_t i = 0; i < 2; i++) {
+      gpu->thinPipelines[1][i] = scene3dCreatePipeline(
+          gpu, vertex, fragment, i | SCENE3D_PIPELINE_DEPTH_ONLY, false,
+          SCENE3D_BRIGHT_FORMAT, true);
     }
     if (sky != NULL) {
       gpu->skyPipelines[1] = scene3dCreateScreenPipeline(
@@ -857,6 +908,10 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[0][i]);
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[1][i]);
   }
+  for (int i = 0; i < 2; i++) {
+    SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->thinPipelines[0][i]);
+    SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->thinPipelines[1][i]);
+  }
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->skyPipelines[0]);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->skyPipelines[1]);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->bloomPipeline);
@@ -876,6 +931,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
+  SDL_free(gpu->thinned);
   SDL_free(gpu);
 }
 
@@ -978,12 +1034,18 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   SDL_zeroa(cellUsed);
   /* Leaves are detail only in a mesh that has something to stand in for
    * them. */
-  bool standIns = false;
-  for (Uint32 i = 0; i < mesh->vertCount && !standIns; i++) {
-    standIns = mesh->verts[i].uv[0] <= SCENE3D_UV_MATERIAL &&
-               SCENE3D_VERTEX_MATERIAL(mesh->verts[i].uv[1]) ==
-                   SCENE3D_MATERIAL_LEAVES_FAR;
+  bool standIns = false, trees = false;
+  for (Uint32 i = 0; i < mesh->vertCount; i++) {
+    float material = SCENE3D_VERTEX_MATERIAL(mesh->verts[i].uv[1]);
+    if (mesh->verts[i].uv[0] > SCENE3D_UV_MATERIAL) {
+      continue;
+    }
+    standIns = standIns || material == SCENE3D_MATERIAL_LEAVES_FAR;
+    trees = trees || material == SCENE3D_MATERIAL_LEAVES ||
+            material == SCENE3D_MATERIAL_LEAVES_FAR ||
+            material == SCENE3D_MATERIAL_CANOPY;
   }
+  gpuMesh->trees = trees;
   float cellW = (hi[0] - lo[0]) / (float)SCENE3D_DETAIL_ACROSS;
   float cellD = (hi[2] - lo[2]) / (float)SCENE3D_DETAIL_ACROSS;
   for (Uint32 i = 0; i + 2 < mesh->indexCount; i += 3) {
@@ -1574,12 +1636,16 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
   SDL_memcpy(gpu->shadowVertexUniforms.clock, gpu->vertexUniforms.clock,
              sizeof gpu->shadowVertexUniforms.clock);
-  SDL_memcpy(gpu->shadowVertexUniforms.clear, gpu->vertexUniforms.clear,
-             sizeof gpu->shadowVertexUniforms.clear);
   /* Whole trees are not in the shadow map, so nothing in it shrinks. */
   SDL_zeroa(gpu->shadowVertexUniforms.eye);
   SDL_zeroa(gpu->shadowVertexUniforms.more);
   SDL_zero(gpu->shadowFragmentUniforms);
+  /* Trees thinned round a tank or a builder cast little on it, so it is not
+   * lost in their shade: what is more than a fifth thinned casts nothing. */
+  SDL_memcpy(gpu->shadowFragmentUniforms.fade, fu->fade, sizeof fu->fade);
+  SDL_memcpy(gpu->shadowFragmentUniforms.fadeAt, fu->fadeAt,
+             sizeof fu->fadeAt);
+  gpu->shadowFragmentUniforms.fade[1] = 2.0f;
 
   fu->shadow[0] = strength > 1.0f ? 1.0f : strength;
   /* How far apart the fragment shader's samples of the map are: as wide on
@@ -1809,6 +1875,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.clock[0] =
       (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
   gpu->vertexUniforms.clock[1] = 1.0f;
+  gpu->vertexUniforms.clock[2] = 0.0f;
   gpu->vertexUniforms.clock[3] = gpu->fewerTrees ? 1.0f : 0.0f;
   /* A whole tree has shrunk into its far crown by the distance at which it
    * is no longer drawn. */
@@ -1818,13 +1885,23 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
   /* Where the entity builder has tanks and builders standing, the trees are
-   * pushed over. */
-  gpu->vertexUniforms.clock[2] =
-      gpu->marksThisFrame || built
-          ? (float)scene3dEntitiesClearingsIn(gpu->entities,
-                                              gpu->vertexUniforms.clear,
+   * thinned. Only what the build placed this frame is there: a frame drawn
+   * with no build before it thins nothing. */
+  SDL_zeroa(fu->fadeAt);
+  fu->fade[0] =
+      (gpu->marksThisFrame || built) && gpu->thinPipelines[0][0] != NULL &&
+              gpu->thinPipelines[0][1] != NULL &&
+              (!gpu->finish || (gpu->thinPipelines[1][0] != NULL &&
+                                gpu->thinPipelines[1][1] != NULL))
+          ? (float)scene3dEntitiesClearingsIn(gpu->entities, fu->fadeAt,
                                               SCENE3D_CLEARINGS_MAX)
           : 0.0f;
+  fu->fade[1] = 0.0f;
+  fu->fade[2] = SCENE3D_THIN_KEEP;
+  fu->fade[3] = SCENE3D_THIN_SOFT;
+  gpu->thinnedCount = 0;
+  gpu->thinning = false;
+  gpu->thinDepth = false;
 
   /* The sky overhead is the haze's colour made deeper and bluer. */
   float zenith[3];
@@ -1929,6 +2006,16 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       cu->depth[1] = 0.6f;
       cu->depth[2] = frame->fogEnd > frame->fogStart ? frame->fogEnd : 200.0f;
       cu->depth[3] = 0.50f;
+      /* Where trees are thinned round a tank or a builder the creases they
+       * make are left out with them, so none is drawn over what shows
+       * through. */
+      SDL_memcpy(cu->invViewProj, inverse, sizeof cu->invViewProj);
+      for (int i = 0; i < 3; i++) {
+        cu->eye[i] = frame->cameraPos[i];
+        cu->look[i] = look[i];
+      }
+      SDL_memcpy(cu->fade, fu->fade, sizeof cu->fade);
+      SDL_memcpy(cu->fadeAt, fu->fadeAt, sizeof cu->fadeAt);
     }
     ff->blur[0] = amount * 0.0050f;
     ff->blur[1] = 0.29f;
@@ -2030,8 +2117,13 @@ static void scene3dDrawMotion(const Scene3dGpuDraw *draw, float model[16],
   }
 }
 
+static bool scene3dThinnedAdd(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+                              Uint32 first, Uint32 count);
+
 /* Draws `count` indices of a draw's mesh from `first` into the frame, through
- * the pipeline its flags pick, with `blend` added to them. */
+ * the pipeline its flags pick, with `blend` added to them, or depth alone
+ * while gpu->thinDepth. A solid draw whose trees are thinned is kept to be
+ * drawn again at the end. */
 static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                              uint32_t blend, Uint32 first, Uint32 count,
                              SDL_GPUTextureSamplerBinding samplers[3],
@@ -2039,17 +2131,27 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                              SDL_GPUBufferBinding *indexBinding) {
   int pipeline =
       (int)((draw->flags | blend) & (SCENE3D_PIPELINE_COUNT - 1));
-  if (pipeline != gpu->boundPipeline) {
+  if (gpu->thinDepth) {
+    SDL_BindGPUGraphicsPipeline(
+        gpu->pass, gpu->thinPipelines[gpu->finish ? 1 : 0]
+                                     [draw->flags & SCENE3D_DRAW_TWO_SIDED]);
+    gpu->boundPipeline = -1;
+  } else if (pipeline != gpu->boundPipeline) {
     SDL_BindGPUGraphicsPipeline(gpu->pass,
                                 gpu->pipelines[gpu->finish ? 1 : 0][pipeline]);
     gpu->boundPipeline = pipeline;
+  }
+  if (gpu->thinning && blend == 0) {
+    scene3dThinnedAdd(gpu, draw, first, count);
   }
 
   scene3dDrawMotion(draw, gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
-      gpu->finish && !(pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
+      gpu->finish && (gpu->thinDepth || !(pipeline & SCENE3D_DRAW_BLEND))
+          ? 1.0f
+          : 0.0f;
   gpu->fragmentUniforms.more[3] = (pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[0] = (draw->flags & SCENE3D_DRAW_LIT) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[1] = gpu->litSquares ? 1.0f : 0.0f;
@@ -2113,6 +2215,48 @@ static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->batch = false;
   k->wakes = NULL;
   return true;
+}
+
+/* Keeps a range of a solid draw whose trees are thinned for the end of the
+ * frame. With no memory for it those trees are left out of the picture. */
+static bool scene3dThinnedAdd(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+                              Uint32 first, Uint32 count) {
+  if (gpu->thinnedCount == gpu->thinnedCap) {
+    int cap = gpu->thinnedCap > 0 ? gpu->thinnedCap * 2 : 16;
+    Scene3dKept *grown =
+        SDL_realloc(gpu->thinned, (size_t)cap * sizeof *grown);
+    if (grown == NULL) {
+      return false;
+    }
+    gpu->thinned = grown;
+    gpu->thinnedCap = cap;
+  }
+  Scene3dKept *k = &gpu->thinned[gpu->thinnedCount++];
+  SDL_zerop(k);
+  k->draw = *draw;
+  k->first = first;
+  k->count = count;
+  return true;
+}
+
+/* Whether a mesh, where a draw puts it inside the ball at `centre` of
+ * `radius`, has trees close enough to a tank or a builder to be thinned. */
+static bool scene3dThinsTrees(const Scene3dGpu *gpu, const Scene3dGpuMesh *mesh,
+                              const float centre[3], float radius) {
+  const Scene3dFragmentUniforms *fu = &gpu->fragmentUniforms;
+  int count = (int)(fu->fade[0] + 0.5f);
+  if (!mesh->trees) {
+    return false;
+  }
+  for (int i = 0; i < count; i++) {
+    float dx = centre[0] - fu->fadeAt[i][0];
+    float dz = centre[2] - fu->fadeAt[i][2];
+    float reach = radius + fu->fadeAt[i][3] + fu->fade[3];
+    if (dx * dx + dz * dz < reach * reach) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /* Whether the see-through part of a draw can go into the frame's batch: a
@@ -2326,6 +2470,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   SDL_GPUTextureSamplerBinding samplers[3];
   SDL_GPUBufferBinding vertexBinding, indexBinding;
   bool drew = false;
+  gpu->thinning = inView && scene3dThinsTrees(gpu, mesh, centre, radius);
   if (inView) {
     /* Everything solid but the detail, with what stands in for it. Where the
      * mesh comes within the detail's distance the two are drawn together.
@@ -2396,6 +2541,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     }
     gpu->fragmentUniforms.lightDir[3] = 0.0f;
   }
+  gpu->thinning = false;
   if (!drew) {
     SDL_memset(samplers, 0, sizeof samplers);
     samplers[0].texture =
@@ -2665,6 +2811,32 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   }
   gpu->stats.blendedDraws = blended;
   gpu->keptCount = 0;
+
+  /* Last, the trees thinned round tanks and builders, which the solid
+   * picture left out: first their depth alone, so that only the nearest of
+   * them is left, then that one see-through over everything else. One layer
+   * and no more, so they need no sorting, and what is behind them shows the
+   * same however many trees stand in the way. In a frame that is finished
+   * the first also writes their distance, marked as theirs, so the creases
+   * run on round the thinned trees as round the rest, with no line where
+   * the thinning begins, and are let go by over what shows through them. */
+  if (gpu->thinnedCount > 0) {
+    gpu->fragmentUniforms.fade[1] = 1.0f;
+    for (int pass = 0; pass < 2; pass++) {
+      gpu->thinDepth = pass == 0;
+      for (int i = 0; i < gpu->thinnedCount; i++) {
+        const Scene3dKept *k = &gpu->thinned[i];
+        SDL_GPUTextureSamplerBinding samplers[3];
+        SDL_GPUBufferBinding vertexBinding, indexBinding;
+        scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first,
+                         k->count, samplers, &vertexBinding, &indexBinding);
+      }
+    }
+    gpu->thinDepth = false;
+    gpu->fragmentUniforms.fade[1] = 0.0f;
+    gpu->stats.thinnedDraws = gpu->thinnedCount;
+    gpu->thinnedCount = 0;
+  }
 
   /* The shadow map goes to the GPU first: the frame reads it. So does
    * anything uploaded as the frame ended. */

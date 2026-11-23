@@ -36,6 +36,14 @@
  * last pass folds it back; a frame drawn straight to the picture loses it at
  * white.
  *
+ * Trees (leaves, leaves from far off and a forest's middle) are thinned
+ * round the places uFadeAt names, where tanks and builders stand: the solid
+ * picture leaves out every pixel of a tree that is thinned at all, and the
+ * drawer draws those pixels again once the picture is done, see-through,
+ * the nearest of them alone (uFade.y). How thinned a pixel is comes from
+ * where it is and nothing else, so a tree needs nothing in its vertices for
+ * it.
+ *
  * A draw of ground built with every square live (SCENE3D_DRAW_LIT) is
  * coloured here as the ground builder would have coloured remembered ground,
  * by how lit the lit map says the ground under the pixel is, so that it can
@@ -81,6 +89,17 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             or 2 when the blue is the squares a host has
                             marked */
   float4   uLitTint;     /* rgb: what multiplies remembered ground's colour */
+  float4   uFade;        /* x: how many of uFadeAt are in use; y: what this
+                            draw does with a tree's pixels that are thinned:
+                            0 leaves them out, 1 draws them alone,
+                            see-through, and leaves out everything else, 2
+                            (into the shadow map) leaves out those more than
+                            a fifth thinned; z: how much of a tree shows where
+                            it is thinned all the way; w: how far past its
+                            reach the thinning dies away */
+  float4   uFadeAt[16];  /* x and z: where a tank or a builder stands, in
+                            world space; w: how far round it trees are
+                            thinned all the way */
 };
 
 struct FragmentInput {
@@ -239,7 +258,41 @@ float3 markSquares(float3 rgb, float3 at, float2 across, float hatch) {
   return rgb;
 }
 
+/* How thinned a tree is at a point on the ground's plane: 1 within the reach
+ * of a place uFadeAt names, easing to exactly 0 over uFade.w beyond it. */
+float thinnedAt(float2 p) {
+  float most = 0.0;
+  int count = int(uFade.x + 0.5);
+  for (int i = 0; i < count && i < 16; i++) {
+    float away = length(p - uFadeAt[i].xz);
+    most = max(most, 1.0 - smoothstep(uFadeAt[i].w, uFadeAt[i].w + uFade.w,
+                                       away));
+  }
+  return most;
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
+  /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
+  float thin = 0.0;
+  if (uFade.x > 0.5 && input.uv.x < -1.5) {
+    float named = floor(input.uv.y + 0.5);
+    if ((named > 8.5 && named < 9.5) || (named > 12.5 && named < 13.5) ||
+        (named > 14.5 && named < 15.5)) {
+      thin = thinnedAt(input.worldPos.xz);
+    }
+  }
+  if (uFade.y < 0.5) {
+    if (thin > 0.0) {
+      discard;
+    }
+  } else if (uFade.y < 1.5) {
+    if (thin <= 0.0) {
+      discard;
+    }
+  } else if (thin > 0.2) {
+    discard;
+  }
+
   if (uLit.x > 0.5) {
     /* Remembered ground: the vertex colour loses some of its colour and is
      * darkened, a little towards blue, before any texture, so a tile sheet's
@@ -625,8 +678,12 @@ float4 main(FragmentInput input) : SV_Target0 {
   }
   if (uMore.z > 0.5) {
     /* A solid surface in a frame that is finished afterwards: its alpha is
-     * how far it is from the eye, which the pass that finds creases reads. */
-    colour.a = input.distance;
+     * how far it is from the eye, which the pass that finds creases reads.
+     * A thinned tree's is written as less than nothing, which tells that
+     * pass what it is. */
+    colour.a = thin > 0.0 ? -input.distance : input.distance;
+  } else if (uFade.y > 0.5 && uFade.y < 1.5) {
+    colour.a = lerp(1.0, uFade.z, thin);
   }
   return colour;
 }
