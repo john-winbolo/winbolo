@@ -228,6 +228,35 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
  * of slide or view size with no update in between. */
 void scene3dCameraRefresh(Scene3dCamera *cam);
 
+/* Moves the eye along its line of sight to `zoom` times the distance an
+ * update or refresh put it at, and works the matrices out again from there:
+ * below 1 nearer, above 1 further off. The near and far planes move out with
+ * it so the ground stays inside them. Call it after each update or refresh;
+ * a zoom of 1 changes nothing. */
+void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
+
+/* Little clouds drift on a level sheet SCENE3D_CAM_CLOUDS_HEIGHT squares
+ * above the ground the camera looks at: under the eye when the camera is
+ * slid far towards straight down, where they are seen from above with the
+ * map between them. Sliding the camera back down brings the eye down
+ * through the sheet, and below it the same clouds are overhead.
+ * scene3dCameraCloudLevel is the sheet's height. scene3dCameraClouds is how
+ * strongly they are drawn from above, 0..1: nothing with the eye at or
+ * under the sheet, coming in over the first SCENE3D_CAM_CLOUDS_FADE squares
+ * the eye stands above it, so that passing through is a thinning mist and
+ * not a sheet cutting across the picture. scene3dCameraCloudsOverhead is
+ * the same for the eye under the sheet: nothing at or above it, coming in
+ * over the first SCENE3D_CAM_CLOUDS_FADE squares below it.
+ * scene3dCameraCloudSize is how far apart the clouds are, in squares; each
+ * is a part of that across. */
+#define SCENE3D_CAM_CLOUDS_HEIGHT 20.0f
+#define SCENE3D_CAM_CLOUDS_FADE   5.0f
+#define SCENE3D_CAM_CLOUDS_SIZE   3.5f
+float scene3dCameraClouds(const Scene3dCamera *cam);
+float scene3dCameraCloudsOverhead(const Scene3dCamera *cam);
+float scene3dCameraCloudLevel(const Scene3dCamera *cam);
+float scene3dCameraCloudSize(const Scene3dCamera *cam, float zoom);
+
 /* The ray through view pixel (px, py), measured from the view's top left:
  * it starts on the near plane and dir is unit length. Both are worked out
  * from invViewProj, so they follow the matrices as they stand: a caller that

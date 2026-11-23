@@ -2197,6 +2197,8 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetBaseBeams(gScene3dView, gameFrontView3dHudBaseBeams);
   scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
+  scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
+  scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }

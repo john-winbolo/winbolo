@@ -109,6 +109,10 @@ void  lv_view3dSetQuality(int level);
  * (scene3dViewSetBaseBeams). The game's own setting for it, which the viewer
  * reads and does not change. On unless set. */
 void  lv_view3dSetBaseBeams(bool on);
+/* Whether there are clouds, and whether they are also seen overhead
+ * (scene3dViewSetClouds, scene3dViewSetCloudsOverhead). The game's own
+ * settings, which the viewer reads and does not change. On unless set. */
+void  lv_view3dSetClouds(bool on, bool overhead);
 
 /* Moves the free camera so the ground that was under pixel (fromX, fromY) of
  * the scene is under (toX, toY): a drag. Changes to the free camera. */
@@ -185,6 +189,9 @@ static inline void  lv_view3dSetZoom(float zoom) { (void)zoom; }
 static inline int   lv_view3dQuality(void) { return 1; }
 static inline void  lv_view3dSetQuality(int level) { (void)level; }
 static inline void  lv_view3dSetBaseBeams(bool on) { (void)on; }
+static inline void  lv_view3dSetClouds(bool on, bool overhead) {
+  (void)on; (void)overhead;
+}
 static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }

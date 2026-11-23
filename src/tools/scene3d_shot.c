@@ -41,7 +41,7 @@
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
  *                [--compose]
- *    Scene3dShot --scene sample|models [--slide 0..1] ...
+ *    Scene3dShot --scene sample|models [--slide 0..1] [--zoom z] ...
  *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
  *
@@ -49,7 +49,13 @@
  *  everything on it, and --map a map file, both built by the
  *  3D view's own ground and model builders, textured from
  *  the tile sheet and seen through its camera rig: --slide 0
- *  is the chase camera and 1 is straight down. --heading
+ *  is the chase camera and 1 is straight down. --zoom moves
+ *  the eye along its line of sight as the 3D view's zoom
+ *  does: 1 is the rig's own distance and 6 the furthest the
+ *  view goes, where clouds lie under the eye. --no-clouds
+ *  leaves the clouds on their sheet out, under the eye and
+ *  overhead, and --no-overhead only those overhead, as the
+ *  view's two cloud settings do. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
  *  --scene models stands every model in rows on a floor.
  *  --eye and --target replace the rig's camera when given.
@@ -1131,6 +1137,8 @@ typedef struct Options {
   int         scene;      /* SCENE_* */
   const char *map;        /* a map file, or NULL */
   float       slide;      /* the camera rig's slide for the map scenes */
+  float       zoom;       /* and how far out the eye is, as the 3D view's
+                             zoom: 1 is the rig's own distance */
   int         heading;    /* the followed tank's facing, 0..255 */
   int         focusX, focusY;
   bool        focusGiven;
@@ -1157,6 +1165,10 @@ typedef struct Options {
   int         playEvery;  /* write every this many frames; the rest are
                              played and not written */
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
+  bool        noClouds;   /* no clouds on their sheet, as the view's clouds
+                             setting off */
+  bool        noOverhead; /* none overhead, as the view's overhead clouds
+                             setting off */
   int         frames;     /* draw the scene this many times and print how
                              long one took */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
@@ -1182,9 +1194,10 @@ static int usage(void) {
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose]\n"
           "       Scene3dShot --scene sample|models [--slide 0..1]\n"
+          "                   [--zoom 0.4..6]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
-          "                   [--no-beams]\n"
+          "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my]\n"
@@ -1228,6 +1241,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->scene = SCENE_BOARD;
   o->map = NULL;
   o->slide = 0.0f;
+  o->zoom = 1.0f;
   o->heading = 0;
   o->focusX = o->focusY = 0;
   o->focusGiven = false;
@@ -1244,6 +1258,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->tiles = false;
   o->quality = SCENE3D_QUALITY_DEFAULT;
   o->frameFlags = 0;
+  o->noClouds = false;
+  o->noOverhead = false;
   o->frames = 0;
   o->play = 0;
   o->playStep = 0.05f;
@@ -1276,6 +1292,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--all-live") == 0) {
       o->allLive = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-clouds") == 0) {
+      o->noClouds = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-overhead") == 0) {
+      o->noOverhead = true;
       continue;
     }
     if (strcmp(arg, "--no-beams") == 0) {
@@ -1331,6 +1355,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->scene = SCENE_SAMPLE;
     } else if (strcmp(arg, "--slide") == 0) {
       o->slide = (float)atof(value);
+    } else if (strcmp(arg, "--zoom") == 0) {
+      o->zoom = (float)atof(value);
+      if (!(o->zoom > 0.0f)) return false;
     } else if (strcmp(arg, "--heading") == 0) {
       o->heading = atoi(value) & 255;
     } else if (strcmp(arg, "--heights") == 0) {
@@ -1484,6 +1511,23 @@ static void frameSetCamera(Scene3dGpuFrame *frame, Vec3 eye, Vec3 target,
   frame->cameraPos[0] = eye.x;
   frame->cameraPos[1] = eye.y;
   frame->cameraPos[2] = eye.z;
+}
+
+/* The clouds' sheet lies over the ground the rig looks at, and how
+ * strongly they are drawn goes by the frame's eye, which --eye may have
+ * moved away from the rig's. */
+static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
+                           const Scene3dCamera *cam) {
+  Scene3dCamera at = *cam;
+  memcpy(at.eye, frame->cameraPos, sizeof at.eye);
+  frame->clouds = scene3dCameraClouds(&at);
+  frame->cloudLevel = scene3dCameraCloudLevel(&at);
+  frame->cloudSize = scene3dCameraCloudSize(&at, o->zoom);
+  frame->cloudsOverhead =
+      o->noOverhead ? 0.0f : scene3dCameraCloudsOverhead(&at);
+  if (o->noClouds) {
+    frame->clouds = frame->cloudsOverhead = 0.0f;
+  }
 }
 
 /* Fills in the light, sky and haze the map scenes are drawn with. */
@@ -1857,6 +1901,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dCameraUpdate(cam, self[0],
                         scene3dGroundHeightAt(gHeights, self[0], self[1]),
                         self[1], self[2], k == 0 ? 0.0f : o->playStep);
+    scene3dCameraZoom(cam, o->zoom);
     memset(&frame, 0, sizeof frame);
     memcpy(frame.viewProj, cam->viewProj, sizeof frame.viewProj);
     memcpy(frame.cameraPos, cam->eye, sizeof frame.cameraPos);
@@ -1866,6 +1911,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     mapSceneLook(&frame, o, cam);
     frame.time = 10.0f + t;
+    frameSetClouds(&frame, o, cam);
     frame.quality = o->quality;
     frame.flags |= o->frameFlags;
     ok = ok && mapSceneDraw(gpu, target, scene, &frame);
@@ -1993,6 +2039,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                         (float)map.focusY + 0.5f,
                         scene3dEntityHeadingFromAngle((uint8_t)o->heading),
                         0.0f);
+    scene3dCameraZoom(&cam, o->zoom);
     if (ok && !o->noBeams) {
       ok = mapSceneAddBeams(gpu, &scene, om, (float)map.focusX + 0.5f,
                             (float)map.focusY + 0.5f, o->slide);
@@ -2015,6 +2062,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
      * must come out the same every run. Shadows are left to the drawer's
      * defaults, as the game leaves them. */
     frame.time = o->time != 0.0f ? o->time : 0.001f;
+    frameSetClouds(&frame, o, &cam);
     if (o->plain) {
       frame.flags |= SCENE3D_FRAME_NO_SHADOWS;
     }

@@ -1206,6 +1206,11 @@ extern bool  gameFrontView3dHudBaseBeams;
    camera shaking at an explosion near the tank. */
 extern bool  gameFrontView3dGrid;
 extern bool  gameFrontView3dShake;
+/* The 3D view's little drifting clouds: whether there are any, and whether
+   they are also seen overhead while the camera is below them. The second
+   does nothing with the first off. */
+extern bool  gameFrontView3dClouds;
+extern bool  gameFrontView3dCloudsOverhead;
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */

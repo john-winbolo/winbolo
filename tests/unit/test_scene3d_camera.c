@@ -503,7 +503,7 @@ int run_scene3d_camera_rig(void) {
     Scene3dCamera cam;
     float tank[3] = { 128.5f, 0.0f, 128.5f };
     float p[3], sx, sy, tx, ty;
-    float last;
+    float last, lastOver;
     int i;
 
     /* How much of the heading is followed: all of it in chase, none at the
@@ -805,6 +805,77 @@ int run_scene3d_camera_rig(void) {
         cam.item = false;
         scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 1.0f / 60.0f);
         UT_ASSERT(cam.itemBlend < 1.0f && cam.itemBlend > 0.8f);
+    }
+
+    /* Zoom moves the eye along its line of sight and leaves what it looks
+     * at where it was. */
+    {
+        float target[3], along[3], rig, len;
+        int c;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], 0.0f, 0.0f);
+        rig = cam.distance;
+        memcpy(target, cam.target, sizeof target);
+        for (c = 0; c < 3; c++) along[c] = cam.eye[c] - cam.target[c];
+        scene3dCameraZoom(&cam, 1.0f);
+        UT_ASSERT(cam.distance == rig);
+        scene3dCameraZoom(&cam, 6.0f);
+        UT_ASSERT(fabsf(cam.distance - rig * 6.0f) < 1e-3f);
+        len = 0.0f;
+        for (c = 0; c < 3; c++) {
+            UT_ASSERT(cam.target[c] == target[c]);
+            UT_ASSERT(fabsf(cam.eye[c] - cam.target[c] - along[c] * 6.0f) < 1e-3f);
+            len += along[c] * along[c];
+        }
+        UT_ASSERT(fabsf(sqrtf(len) - rig) < 1e-3f);
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, target, &tx, &ty));
+        UT_ASSERT(fabsf(tx - 640.0f) < 0.5f && fabsf(ty - 360.0f) < 0.5f);
+
+        /* Clouds: their sheet is level, a fixed height over the ground
+         * looked at. From behind the tank the eye is under it and there are
+         * none; straight down it is well above and they are all there; and
+         * sliding from one to the other they only ever grow, with no jump,
+         * so the eye comes down through them. Overhead it is the other way
+         * round: all there behind the tank, none straight down, only ever
+         * shrinking, and never both at once. */
+        last = 0.0f;
+        lastOver = 1.0f;
+        for (i = 0; i <= 200; i++) {
+            float w, level, over;
+            scene3dCameraInit(&cam);
+            scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+            scene3dCameraSetSlide(&cam, (float)i / 200.0f);
+            scene3dCameraUpdate(&cam, tank[0], 3.0f, tank[2], 0.0f, 0.0f);
+            level = scene3dCameraCloudLevel(&cam);
+            w = scene3dCameraClouds(&cam);
+            over = scene3dCameraCloudsOverhead(&cam);
+            UT_ASSERT(over >= 0.0f && over <= 1.0f);
+            UT_ASSERT((over > 0.0f) == (cam.eye[1] < level));
+            UT_ASSERT(w == 0.0f || over == 0.0f);
+            UT_ASSERT(over <= lastOver + 1e-5f);
+            UT_ASSERT(lastOver - over < 0.2f);
+            if (i == 0) {
+                UT_ASSERT(over == 1.0f);
+                UT_ASSERT(cam.eye[1] < level - SCENE3D_CAM_CLOUDS_FADE);
+            }
+            if (i == 200) UT_ASSERT(over == 0.0f);
+            lastOver = over;
+            UT_ASSERT(fabsf(level - cam.target[1] -
+                            SCENE3D_CAM_CLOUDS_HEIGHT) < 1e-4f);
+            UT_ASSERT(w >= 0.0f && w <= 1.0f);
+            UT_ASSERT((w > 0.0f) == (cam.eye[1] > level));
+            UT_ASSERT(w >= last - 1e-5f);
+            UT_ASSERT(w - last < 0.2f);
+            if (i == 0) UT_ASSERT(w == 0.0f);
+            if (i == 200) {
+                UT_ASSERT(w == 1.0f);
+                UT_ASSERT(cam.eye[1] > level + SCENE3D_CAM_CLOUDS_FADE);
+            }
+            last = w;
+        }
+        UT_ASSERT(scene3dCameraCloudSize(&cam, 1.0f) ==
+                  scene3dCameraCloudSize(&cam, 6.0f));
     }
     return 0;
 }

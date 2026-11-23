@@ -250,6 +250,10 @@ struct Scene3dView {
   float zoom;
   /* Whether a focus the host set comes before the snapshot's own tank. */
   bool  focusFirst;
+  /* Whether clouds drift under the eye when it is above their sheet, and
+   * whether they are also drawn overhead when it is below. */
+  bool  clouds;
+  bool  cloudsOverhead;
   /* Colours a host gave for the players' tanks, in place of the self, ally
    * and enemy ones. */
   uint8_t playerRgba[MAX_TANKS][4];
@@ -431,6 +435,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->renderer = renderer;
   v->hoverX = v->hoverY = -1;
   v->zoom = 1.0f;
+  v->clouds = true;
+  v->cloudsOverhead = true;
   v->markPlayer = SCENE3D_VIEW_MARK_SELF;
   v->smoothMotion = true;
   v->labelCharW = 7.0f;
@@ -883,35 +889,6 @@ static void viewLiftEye(const Scene3dView *v, Scene3dCamera *cam,
   }
 }
 
-/* Moves the eye along its line of sight to the view's zoom, and works the
- * matrices out again from there. The near and far planes move with it so the
- * ground stays inside them. */
-static void viewZoomEye(Scene3dCamera *cam, float zoom) {
-  if (zoom > 0.999f && zoom < 1.001f) {
-    return;
-  }
-  for (int c = 0; c < 3; c++) {
-    cam->eye[c] = cam->target[c] + (cam->eye[c] - cam->target[c]) * zoom;
-  }
-  cam->distance *= zoom;
-  if (zoom > 1.0f) {
-    cam->farZ *= zoom;
-    cam->nearZ *= zoom;
-  }
-  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
-  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
-  /* The rig's own up: square to its line of sight at every pitch, straight
-   * down included. */
-  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
-  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
-  const float up[3] = {sy * sp, cp, -cy * sp};
-  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
-  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
-  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
-    scene3dMatIdentity(cam->invViewProj);
-  }
-}
-
 static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
                            const Scene3dPlacement *self, int total,
                            float dt) {
@@ -973,7 +950,7 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   v->camera.item = item;
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
-  viewZoomEye(&v->camera, v->zoom);
+  scene3dCameraZoom(&v->camera, v->zoom);
   viewLiftEye(v, &v->camera, heights);
 }
 
@@ -1537,6 +1514,15 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->haveMarks) {
     frame->flags |= SCENE3D_FRAME_MARKS;
   }
+  /* With the eye above their sheet, clouds drift between it and the
+     ground; below it, they are overhead. */
+  if (v->clouds) {
+    frame->clouds = scene3dCameraClouds(cam);
+    frame->cloudsOverhead =
+        v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
+    frame->cloudLevel = scene3dCameraCloudLevel(cam);
+    frame->cloudSize = scene3dCameraCloudSize(cam, v->zoom);
+  }
 }
 
 /* The beams built so far, all of them. */
@@ -1811,6 +1797,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       frame.lightColour[i] = 0.0f;
       frame.ambient[i] = 0.0f;
     }
+    frame.clouds = 0.0f;
+    frame.cloudsOverhead = 0.0f;
   }
   {
     /* The blur at the top and bottom of a picture taken from far above
@@ -2335,6 +2323,18 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
   p->tiles = tiles;
   p->atlasGen = v->atlasGen;
   return p->drawn ? p->tex : NULL;
+}
+
+void scene3dViewSetClouds(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->clouds = on;
+  }
+}
+
+void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on) {
+  if (v != NULL) {
+    v->cloudsOverhead = on;
+  }
 }
 
 void scene3dViewSetFocusFirst(Scene3dView *v, bool first) {

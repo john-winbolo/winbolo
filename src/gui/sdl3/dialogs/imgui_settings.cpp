@@ -1179,6 +1179,31 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dShake = shake;
                 gameFrontSaveCurrentPrefs();
             }
+            bool clouds = (bool)gameFrontView3dClouds;
+            if (ImGui::Checkbox("Clouds", &clouds)) {
+                gameFrontView3dClouds = clouds;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("Little clouds drifting over the map, seen "
+                             "from above with their shadows on the ground "
+                             "when the camera is high. Not at low quality. "
+                             "The Log Viewer follows this too.");
+            /* Indented and disabled under its parent: with clouds off there
+               are none to see overhead. */
+            ImGui::Indent();
+            ImGui::BeginDisabled(!clouds);
+            bool overhead = (bool)gameFrontView3dCloudsOverhead;
+            if (ImGui::Checkbox("Clouds overhead when the camera is below them",
+                                &overhead)) {
+                gameFrontView3dCloudsOverhead = overhead;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("The same clouds seen from below, in the sky "
+                             "over the map, when the camera is lower than "
+                             "they are. They cast no shadows. The Log "
+                             "Viewer follows this too.");
+            ImGui::EndDisabled();
+            ImGui::Unindent();
             /* The same size the grip on the corner map's top right corner
                sets, shown as whichever of the three it is nearest. */
             const char *sizes[] = { "Small", "Medium", "Large" };

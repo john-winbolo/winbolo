@@ -109,6 +109,25 @@ typedef struct Scene3dGpuFrame {
                            player's tank. Without it, the middle of the
                            picture */
   float exposure;       /* multiplies a finished frame's brightness; 0 is 1 */
+  float clouds;         /* how thick the clouds drifting between the eye and
+                           the ground are, 0..1: 0, as a frame that does not
+                           care leaves it, for none. They lie on a level
+                           sheet at cloudLevel, which must be below the eye,
+                           cast a faint shadow on the ground, and are drawn
+                           only in a finished frame that does not turn
+                           clouds off (SCENE3D_FRAME_NO_CLOUDS, low
+                           quality). scene3dCameraClouds and
+                           scene3dCameraCloudLevel and
+                           scene3dCameraCloudSize give these for a camera */
+  float cloudLevel;     /* the height of their sheet */
+  float cloudSize;      /* how wide a cloud is, in squares; 0 is 16 */
+  float cloudsOverhead; /* how thick the same clouds are seen from below,
+                           0..1, when cloudLevel is above the eye: 0 for
+                           none. They cast no shadow, are drawn under the
+                           same conditions as clouds, and take the place of
+                           the sky's own clouds by as much as they are
+                           drawn. scene3dCameraCloudsOverhead gives this for
+                           a camera */
 } Scene3dGpuFrame;
 
 /* Scene3dGpuFrame.quality: what a frame spends on its looks.
@@ -137,7 +156,8 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_NO_BLOOM   0x8u /* no glow round what is brighter than
                                          white */
 #define SCENE3D_FRAME_NO_TILT_SHIFT 0x10u /* no blur at the top and bottom */
-#define SCENE3D_FRAME_NO_CLOUDS  0x20u
+#define SCENE3D_FRAME_NO_CLOUDS  0x20u /* no clouds in the sky and none
+                                         under the eye (clouds) */
 #define SCENE3D_FRAME_FOCUS      0x40u /* focus is set */
 #define SCENE3D_FRAME_GRID       0x100u /* a faint line along the edges of
                                            the map's squares, on the ground */

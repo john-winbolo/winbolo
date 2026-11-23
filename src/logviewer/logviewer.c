@@ -1261,6 +1261,14 @@ static void loadPreferences(void) {
      * saves in the same file. */
     lv_platform_config_get_string("WINDOW", "3D View Base Beams", "Yes", line, sizeof(line));
     lv_view3dSetBaseBeams(tolower((unsigned char)line[0]) == 'y');
+    /* So do the clouds. */
+    lv_platform_config_get_string("WINDOW", "3D View Clouds", "Yes", line, sizeof(line));
+    {
+        bool clouds = tolower((unsigned char)line[0]) == 'y';
+        lv_platform_config_get_string("WINDOW", "3D View Clouds Overhead", "Yes",
+                                      line, sizeof(line));
+        lv_view3dSetClouds(clouds, tolower((unsigned char)line[0]) == 'y');
+    }
 #endif
 
     /* Tank Centred */

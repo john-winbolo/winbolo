@@ -153,6 +153,18 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
 
+/* Whether little clouds drift between the eye and the ground when the
+ * camera is slid far enough towards straight down to stand above them
+ * (scene3dCameraClouds in scene3d_camera.h). On unless set; a view a
+ * map is edited in turns them off. Low quality has none either way. Off,
+ * there are none overhead either and the sky is drawn with its own. */
+void scene3dViewSetClouds(Scene3dView *v, bool on);
+
+/* Whether, with clouds on, the same clouds are seen overhead when the eye
+ * is below their sheet (scene3dCameraCloudsOverhead), in place of the
+ * sky's own. On unless set; off, they are seen from above only. */
+void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on);
+
 /* The colour each player's tank is drawn in, by player number, in place of
  * the self, ally and enemy colours: a recording's team colours. count is how
  * many entries rgba holds; players past it are grey. NULL goes back to the

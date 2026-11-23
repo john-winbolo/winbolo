@@ -447,6 +447,8 @@ bool  gameFrontView3dHudPillArmour = TRUE;
 bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
+bool  gameFrontView3dClouds = TRUE;
+bool  gameFrontView3dCloudsOverhead = TRUE;
 float gameFrontView3dInsetSize = 160.0f;
 float gameFrontView3dInsetZoom = 0.5f;
 float gameFrontView3dInsetX = -1.0f;
@@ -5507,6 +5509,11 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dGrid = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Shake", "Yes", buff, FILENAME_MAX);
   gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Clouds", "Yes", buff, FILENAME_MAX);
+  gameFrontView3dClouds = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Clouds Overhead", "Yes", buff,
+                 FILENAME_MAX);
+  gameFrontView3dCloudsOverhead = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Corner Map Size", "160", buff, FILENAME_MAX);
   gameFrontView3dInsetSize = (float)atof(buff);
   if (!(gameFrontView3dInsetSize > 0.0f)) gameFrontView3dInsetSize = 160.0f;
@@ -6135,6 +6142,10 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dGrid));
   prefsSetString("WINDOW", "3D View Camera Shake",
                  TRUEFALSE_TO_STR(gameFrontView3dShake));
+  prefsSetString("WINDOW", "3D View Clouds",
+                 TRUEFALSE_TO_STR(gameFrontView3dClouds));
+  prefsSetString("WINDOW", "3D View Clouds Overhead",
+                 TRUEFALSE_TO_STR(gameFrontView3dCloudsOverhead));
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetSize);
   prefsSetString("WINDOW", "3D View Corner Map Size", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dInsetZoom);

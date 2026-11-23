@@ -31,7 +31,7 @@ cbuffer SkyUniforms : register(b0, space3) {
   float4   uToSun;       /* xyz: unit, towards the sun; w: how bright its
                             disc is */
   float4   uHorizon;     /* rgb: the sky at the horizon, the haze's colour;
-                            w: 1 draws clouds */
+                            w: how strongly clouds are drawn, 0..1 */
   float4   uZenith;      /* rgb: the sky overhead; w: the time in seconds */
   float4   uSea;         /* rgb: the sea; w: its level */
   float4   uSunColour;   /* rgb; w: the alpha to write, which in a frame
@@ -69,7 +69,7 @@ float3 skyColour(float3 dir) {
   float glow = 0.22 * pow(towards, 12.0) + 0.55 * pow(towards, 180.0);
   sky += uSunColour.rgb * glow;
   sky += uSunColour.rgb * uToSun.w * smoothstep(0.99935, 0.99965, towards);
-  if (uHorizon.w > 0.5 && dir.y > 0.012) {
+  if (uHorizon.w > 0.0 && dir.y > 0.012) {
     /* Clouds lie on a level sheet far overhead and drift with the time. They
      * are placed by where the eye's line meets the sheet, measured from the
      * eye, so the numbers stay small. */
@@ -82,7 +82,7 @@ float3 skyColour(float3 dir) {
     cloud *= smoothstep(0.012, 0.16, dir.y);
     float3 white = lerp(uHorizon.rgb, float3(1.0, 1.0, 1.0), 0.80) *
                    (0.92 + 0.12 * smoothstep(0.60, 0.90, cover));
-    sky = lerp(sky, white, cloud * 0.85);
+    sky = lerp(sky, white, cloud * 0.85 * uHorizon.w);
   }
   return sky;
 }

@@ -132,7 +132,7 @@ typedef struct Scene3dSkyUniforms {
   float invViewProj[16];
   float cameraPos[4];
   float toSun[4];     /* unit; the disc's brightness */
-  float horizon[4];   /* rgb; 1 draws clouds */
+  float horizon[4];   /* rgb; how strongly clouds are drawn, 0..1 */
   float zenith[4];    /* rgb; the time */
   float sea[4];       /* rgb; its level */
   float sunColour[4];
@@ -151,7 +151,13 @@ typedef struct Scene3dContactUniforms {
 typedef struct Scene3dFinalUniforms {
   float picture[4]; /* width over height, glow added, fold start, exposure */
   float blur[4];    /* widest radius, half the sharp band, sharp place (2) */
-  float sharp[4];   /* the sharp place's radius */
+  float sharp[4];   /* the sharp place's radius; one over the width of a
+                       cloud, in squares; 1 when the clouds are overhead */
+  float cloudEye[4];  /* the eye; the height of the clouds' sheet */
+  float cloudLook[4]; /* the way the eye looks, unit; how thick the clouds
+                         are, 0 for none */
+  float cloudSun[4];  /* towards the sun, unit; the time */
+  float invViewProj[16];
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -1810,6 +1816,18 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   float inverse[16], look[3], along = 0.0f, spread = 0.0f;
   bool haveLook = scene3dFrameLook(frame, inverse, look, &along, &spread);
 
+  /* Clouds on their sheet, under the eye or overhead, when the frame asks
+   * for them and its quality has them. Overhead ones take the place of the
+   * sky's own by as much as they are drawn. */
+  bool cloudsOn = haveLook && gpu->finish && quality != SCENE3D_QUALITY_LOW &&
+                  !(frame->flags & SCENE3D_FRAME_NO_CLOUDS);
+  float cloudsUnder = 0.0f, cloudsOver = 0.0f;
+  if (cloudsOn && frame->cloudLevel < frame->cameraPos[1] - 0.5f) {
+    cloudsUnder = frame->clouds > 1.0f ? 1.0f : frame->clouds;
+  } else if (cloudsOn && frame->cloudLevel > frame->cameraPos[1] + 0.5f) {
+    cloudsOver = frame->cloudsOverhead > 1.0f ? 1.0f : frame->cloudsOverhead;
+  }
+
   /* What is drawn behind the scene. */
   gpu->skyOn = haveLook && !(frame->flags & SCENE3D_FRAME_NO_SKY) &&
                gpu->skyPipelines[gpu->finish ? 1 : 0] != NULL;
@@ -1837,7 +1855,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     su->sunColour[3] = gpu->finish ? SCENE3D_DISTANCE_NOTHING : 1.0f;
     su->horizon[3] = (quality != SCENE3D_QUALITY_LOW &&
                       !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
-                         ? 1.0f
+                         ? 1.0f - cloudsOver
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
@@ -1885,6 +1903,20 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ff->blur[2] = 0.5f;
     ff->blur[3] = 0.5f;
     ff->sharp[0] = 0.22f;
+    /* Clouds under the eye or overhead. */
+    if (cloudsUnder > 0.0f || cloudsOver > 0.0f) {
+      SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
+      for (int i = 0; i < 3; i++) {
+        ff->cloudEye[i] = frame->cameraPos[i];
+        ff->cloudLook[i] = look[i];
+        ff->cloudSun[i] = len > 0.0f ? -fu->lightDir[i] : (i == 1 ? 1.0f : 0.0f);
+      }
+      ff->cloudEye[3] = frame->cloudLevel;
+      ff->cloudLook[3] = cloudsOver > 0.0f ? cloudsOver : cloudsUnder;
+      ff->cloudSun[3] = fu->shadow[2];
+      ff->sharp[1] = 1.0f / (frame->cloudSize > 0.5f ? frame->cloudSize : 16.0f);
+      ff->sharp[2] = cloudsOver > 0.0f ? 1.0f : 0.0f;
+    }
     if (frame->flags & SCENE3D_FRAME_FOCUS) {
       float clip[4];
       scene3dMatTransform(clip, frame->viewProj, frame->focus[0],

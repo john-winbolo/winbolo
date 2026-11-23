@@ -356,6 +356,58 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   }
 }
 
+void scene3dCameraZoom(Scene3dCamera *cam, float zoom) {
+  if (zoom > 0.999f && zoom < 1.001f) {
+    return;
+  }
+  for (int c = 0; c < 3; c++) {
+    cam->eye[c] = cam->target[c] + (cam->eye[c] - cam->target[c]) * zoom;
+  }
+  cam->distance *= zoom;
+  if (zoom > 1.0f) {
+    cam->farZ *= zoom;
+    cam->nearZ *= zoom;
+  }
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
+  /* The rig's own up: square to its line of sight at every pitch, straight
+   * down included. */
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+float scene3dCameraCloudLevel(const Scene3dCamera *cam) {
+  return cam->target[1] + SCENE3D_CAM_CLOUDS_HEIGHT;
+}
+
+float scene3dCameraClouds(const Scene3dCamera *cam) {
+  float t = (cam->eye[1] - scene3dCameraCloudLevel(cam)) /
+            SCENE3D_CAM_CLOUDS_FADE;
+  if (!(t > 0.0f)) return 0.0f;
+  if (t >= 1.0f) return 1.0f;
+  return t * t * (3.0f - 2.0f * t);
+}
+
+float scene3dCameraCloudsOverhead(const Scene3dCamera *cam) {
+  float t = (scene3dCameraCloudLevel(cam) - cam->eye[1]) /
+            SCENE3D_CAM_CLOUDS_FADE;
+  if (!(t > 0.0f)) return 0.0f;
+  if (t >= 1.0f) return 1.0f;
+  return t * t * (3.0f - 2.0f * t);
+}
+
+float scene3dCameraCloudSize(const Scene3dCamera *cam, float zoom) {
+  (void)cam;
+  (void)zoom;
+  return SCENE3D_CAM_CLOUDS_SIZE;
+}
+
 void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
                          float heading, float dt) {
   /* Behind a tank while the slide is low, and north up once it is past
