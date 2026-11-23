@@ -67,6 +67,11 @@
  *  near the focus, as the game's view draws it, unless
  *  --no-beams leaves them out.
  *
+ *  --skin <folder> draws the models from a skin folder's
+ *  3d/<name>.glb files where it has them (scene3d_skin.h),
+ *  each model it has no usable file for built-in, as the
+ *  game's view does with the active skin's.
+ *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
  *  target as an ordinary texture, with 2D drawing over it,
@@ -102,6 +107,8 @@
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
+#include "../gui/sdl3/scene3d/scene3d_gltf.h"
+#include "../gui/sdl3/scene3d/scene3d_skin.h"
 #include "../third_party/stb/stb_image_write.h"
 
 #define BOARD_SIZE 8
@@ -676,6 +683,43 @@ static void shotBuildAtlas(Scene3dAtlas *atlas, int sheetW, int sheetH) {
 static uint8_t *gHeights = NULL;
 /* --chunks: print what every ground chunk is made of and costs. */
 static bool gChunkStats = false;
+
+/* The models of --skin's folder, or NULL for the built-in ones. */
+static Scene3dSkin *gSkin = NULL;
+
+/* The skin's provider: the file `name` under the folder. */
+static bool shotSkinFetch(void *ctx, const char *name, uint8_t **data,
+                          size_t *size) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/%s", (const char *)ctx, name);
+  FILE *f = fopen(path, "rb");
+  if (f == NULL) {
+    return false;
+  }
+  /* One byte over the reader's limit is enough to have it refuse the file. */
+  uint8_t *bytes = malloc(SCENE3D_GLTF_READ_FILE_MAX + 1u);
+  size_t got = bytes != NULL
+                   ? fread(bytes, 1, SCENE3D_GLTF_READ_FILE_MAX + 1u, f)
+                   : 0;
+  bool ok = bytes != NULL && !ferror(f) && got > 0;
+  fclose(f);
+  if (!ok) {
+    free(bytes);
+    return false;
+  }
+  *data = bytes;
+  *size = got;
+  return true;
+}
+
+static void shotSkinNote(void *ctx, const char *name, const char *reason) {
+  (void)ctx;
+  if (reason == NULL) {
+    printf("skin: %s used\n", name);
+  } else {
+    printf("skin: %s refused: %s\n", name, reason);
+  }
+}
 /* The triangles of the ground built so far, by what they are: painted
  * ground, rock, water, leaves, the crowns that stand in for leaves far off,
  * everything else, a deep forest's roof of leaves, and the small things on
@@ -712,7 +756,8 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
   }
   Scene3dMesh mesh;
   scene3dMeshInit(&mesh);
-  bool ok = scene3dModelBuild(&mesh, kind, param, rgba);
+  bool ok = scene3dSkinBuild(gSkin, &mesh, kind, param, rgba) !=
+            SCENE3D_SKIN_FAILED;
   if (ok) {
     int i = scene->modelCount;
     scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
@@ -1202,6 +1247,7 @@ typedef struct Options {
   float       damage[MAX_TANKS]; /* how damaged each player's tank is in a
                                     play, 0..1, or SCENE3D_DAMAGE_UNKNOWN */
   bool        damageGiven;
+  const char *skin;       /* a skin folder whose 3d/ models are drawn */
 } Options;
 
 
@@ -1215,7 +1261,7 @@ static int usage(void) {
           "                   [--eye x,y,z] [--target x,y,z] [--up x,y,z]\n"
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
-          "                   [--compose]\n"
+          "                   [--compose] [--skin folder]\n"
           "       Scene3dShot --scene sample|models [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--heading 0..255] [--time seconds]\n"
@@ -1258,6 +1304,7 @@ static int usage(void) {
 static bool parseOptions(int argc, char **argv, Options *o) {
   o->out = "scene3d_shot.png";
   o->tile = NULL;
+  o->skin = NULL;
   o->width = 960;
   o->height = 720;
   o->eye = v3(4.0f, 7.0f, 13.0f);
@@ -1388,6 +1435,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->out = value;
     } else if (strcmp(arg, "--tile") == 0) {
       o->tile = value;
+    } else if (strcmp(arg, "--skin") == 0) {
+      o->skin = value;
     } else if (strcmp(arg, "--size") == 0) {
       if (sscanf(value, "%dx%d", &o->width, &o->height) != 2 ||
           o->width < 16 || o->height < 16 || o->width > 8192 ||
@@ -2534,6 +2583,20 @@ int main(int argc, char **argv) {
   if (!parseOptions(argc, argv, &o)) {
     return usage();
   }
+  if (o.skin != NULL) {
+    Scene3dSkinProvider provider;
+    gSkin = scene3dSkinCreate();
+    if (gSkin == NULL) {
+      fprintf(stderr, "Scene3dShot: no memory for the skin\n");
+      return 1;
+    }
+    provider.fetch = shotSkinFetch;
+    provider.note = shotSkinNote;
+    provider.ctx = (void *)o.skin;
+    scene3dSkinSetProvider(gSkin, &provider);
+    /* The pillboxes, bases, boats and mines the ground builds too. */
+    scene3dGroundSetModels(scene3dSkinBuildModel, gSkin);
+  }
 
   /* This program opens no window, so ask for SDL's off-screen video driver
    * unless the caller chose one. The Vulkan GPU driver still needs a video driver
@@ -2714,5 +2777,7 @@ done:
   }
   SDL_DestroyGPUDevice(device);
   SDL_Quit();
+  scene3dGroundSetModels(NULL, NULL);
+  scene3dSkinDestroy(gSkin);
   return exitCode;
 }

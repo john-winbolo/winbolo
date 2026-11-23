@@ -43,6 +43,7 @@
 #include "tileloader.h"
 #include "scene3d/scene3d_view.h"
 #include "scene3d/scene3d_view_parts.h"
+#include "scene3d_skin_host.h"
 
 #define BG3D_MAX_BULLETS   448
 /* The squares of the map content are read again over this many frames. */
@@ -64,6 +65,8 @@
 
 static Scene3dView *s_view = NULL;
 static bool         s_haveTiles = false;
+/* Where the view's models come from: the active skin's model files. */
+static Scene3dSkinHost s_skin;
 static unsigned int s_tilesGen = 0;
 static Uint64       s_lastNs = 0;
 
@@ -100,6 +103,7 @@ void bgGame3dRelease(void) {
   scene3dViewDestroy(s_view);
   s_view = NULL;
   s_haveTiles = false;
+  scene3dSkinHostRelease(&s_skin);
   free(s_map);
   s_map = NULL;
   free(s_heights);
@@ -328,9 +332,11 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot) {
   s_fed = true;
 }
 
-/* Hands the view the tile sheet, for the classic-tiles ground setting. */
+/* Hands the view the tile sheet, for the classic-tiles ground setting, and
+   the active skin's models. */
 static void syncTiles(void) {
   unsigned int gen = sdl3DrawGetTilesGeneration();
+  scene3dSkinHostSync(&s_skin, s_view, "menu");
   if (s_haveTiles && s_tilesGen == gen) {
     return;
   }
@@ -374,6 +380,7 @@ bool bgGame3dDraw(SDL_Renderer *renderer, int width, int height) {
     }
     s_view = scene3dViewCreate(sdl3DrawGetGpuDevice(), renderer);
     s_haveTiles = false;
+    scene3dSkinHostForget(&s_skin);
     s_lastNs = 0;
     if (s_view == NULL) {
       failed = true;

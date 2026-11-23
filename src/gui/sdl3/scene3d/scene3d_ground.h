@@ -192,6 +192,12 @@ typedef struct Scene3dGroundItemColour {
 } Scene3dGroundItemColour;
 #define SCENE3D_GROUND_ITEM_COLOURS (MAX_PILLS + MAX_BASES)
 
+/* Builds a model a chunk stands on a square (a pillbox, a base, an empty
+ * boat or a mine; kind is a Scene3dModelKind) in place of scene3dModelBuild,
+ * appending to out as it does. False where nothing was built. */
+typedef bool (*Scene3dGroundModelFn)(void *ctx, Scene3dMesh *out, int kind,
+                                     int param, const uint8_t colour[4]);
+
 /* A view's record of its ground: what its meshes were last built from, so
  * that changes can be found, and with that everything else that is read
  * about the ground it draws, so that two views in one process (a game and
@@ -217,7 +223,20 @@ typedef struct Scene3dGroundSeen {
      one their tiles say: scene3dGroundSeenSetItemColours. */
   uint8_t itemColourCount;
   Scene3dGroundItemColour itemColour[SCENE3D_GROUND_ITEM_COLOURS];
+  /* Who builds the models on its squares, NULL for scene3dModelBuild:
+     scene3dGroundSeenSetModels. */
+  Scene3dGroundModelFn modelFn;
+  void                *modelCtx;
 } Scene3dGroundSeen;
+
+/* Who builds the pillboxes, bases, empty boats and mines of the chunks built
+ * with this record (scene3dGroundBuildChunkIn): fn with ctx, or
+ * scene3dModelBuild for a NULL fn, which a zeroed record has. A reset keeps
+ * it; a record that was not zeroed must be told. scene3dGroundSetModels is
+ * the same for chunks built with no record. */
+void scene3dGroundSeenSetModels(Scene3dGroundSeen *seen,
+                                Scene3dGroundModelFn fn, void *ctx);
+void scene3dGroundSetModels(Scene3dGroundModelFn fn, void *ctx);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's

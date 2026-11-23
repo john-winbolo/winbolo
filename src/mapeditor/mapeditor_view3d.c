@@ -38,6 +38,7 @@
 #include "../gui/sdl3/scene3d/scene3d_overlay.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
+#include "../gui/sdl3/scene3d_skin_host.h"
 
 /* From sdl3draw.h: moves when the skin changes the tiles. */
 extern unsigned int sdl3DrawGetTilesGeneration(void);
@@ -60,6 +61,10 @@ static SDL_GPUDevice *s_failedDevice = NULL;
 static const char    *s_reason = "The 3D view needs the GPU renderer.";
 
 static bool          s_haveTiles = false;
+/* Where the view's models come from: the active skin's model files, which
+ * the standalone editor, having no skin of its own, takes only from
+ * WINBOLO_DEBUG_SKIN3D's folder. */
+static Scene3dSkinHost s_skin;
 /* How long the squares waiting to be placed last took to work out. */
 static float         s_pendingMs = 0.0f;
 static unsigned int  s_tilesGen = 0;
@@ -223,6 +228,7 @@ void meView3dShutdown(void) {
   s_view = NULL;
   s_viewRenderer = NULL;
   s_haveTiles = false;
+  scene3dSkinHostRelease(&s_skin);
   s_havePicture = false;
   free(s_map);
   s_map = NULL;
@@ -492,9 +498,11 @@ static void marksToView(void) {
   scene3dViewSetSquareMarks(s_view, any ? s_marks : NULL);
 }
 
-/* Hands the view the tile sheet the 2D map is drawn from, built larger. */
+/* Hands the view the tile sheet the 2D map is drawn from, built larger, and
+ * the skin's models. */
 static void syncTiles(void) {
   unsigned int gen = sdl3DrawGetTilesGeneration();
+  scene3dSkinHostSync(&s_skin, s_view, "map editor");
   if (s_haveTiles && s_tilesGen == gen) {
     return;
   }
@@ -546,6 +554,7 @@ static bool makeView(SDL_Renderer *renderer) {
     return false;
   }
   s_viewRenderer = renderer;
+  scene3dSkinHostForget(&s_skin);
   scene3dViewSetFocusFirst(s_view, true);
   scene3dViewSetShake(s_view, false);
   /* Clouds over the map would be in the way of editing it. */

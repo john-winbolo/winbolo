@@ -3427,6 +3427,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
+    src/gui/sdl3/scene3d/scene3d_skin.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -3452,6 +3453,8 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
     # The menu's background game drawn through the same view.
     target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+    # Each host's view takes its models from the active skin's model files.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
     # window, so it draws a recording through the view as the standalone
     # viewer does.
@@ -3471,6 +3474,7 @@ endif()
 # built with it too.
 if(TARGET LogViewer)
     target_link_libraries(LogViewer PRIVATE scene3d)
+    target_sources(LogViewer PRIVATE src/gui/sdl3/scene3d_skin_host.c)
     target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
 endif()
 add_executable(Scene3dShot
@@ -3712,7 +3716,8 @@ bolo_apply_include_rules(MapEditor mapeditor)
 # that calls it. The client's embedded copy of the editor has it too (see the
 # scene3d library above); the iOS build's does not.
 if(TARGET scene3d)
-    target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c)
+    target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c
+                   src/gui/sdl3/scene3d_skin_host.c)
     target_link_libraries(MapEditor PRIVATE scene3d)
     target_compile_definitions(MapEditor PRIVATE MAPEDITOR_VIEW3D=1)
 endif()
@@ -5552,6 +5557,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_reveal.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
+    tests/unit/test_scene3d_skin.c
 )
 
 if(WB_NETDEBUG)
@@ -8379,6 +8385,14 @@ set(_unit_test_names
     scene3d_gltf_read_blender
     scene3d_gltf_read_refuse
     scene3d_gltf_size_check
+    scene3d_skin_models
+    scene3d_skin_built_in
+    scene3d_skin_refused
+    scene3d_skin_pill_stages
+    scene3d_skin_lean
+    scene3d_skin_tank_boat
+    scene3d_skin_drop
+    scene3d_skin_byte_cap
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding

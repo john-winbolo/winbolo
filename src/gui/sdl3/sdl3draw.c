@@ -62,6 +62,7 @@
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_compass.h"
+#include "scene3d_skin_host.h"
 #endif
 #include "gpu_renderer.h"
 #include "../clientmutex.h"
@@ -217,6 +218,8 @@ static OverviewView *gOverviewView     = NULL;
 static Scene3dView  *gScene3dView       = NULL;
 static bool          gScene3dOn         = FALSE;
 static bool          gScene3dHaveTiles  = FALSE;
+/* Where the view's models come from: the active skin's model files. */
+static Scene3dSkinHost gScene3dSkin;
 /* Whether making the view has been tried on this device, and whether it
    could be made. */
 static bool          gScene3dTried      = FALSE;
@@ -2132,6 +2135,8 @@ void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 /* Hands the 3D view the tile sheet the 2D views draw from, built again at
    the sheet's own scale, whenever the view is new or the skin has changed. */
 static void scene3dSyncTiles(void) {
+  /* The skin's models, which follow a skin change by themselves. */
+  scene3dSkinHostSync(&gScene3dSkin, gScene3dView, "game");
   if (gScene3dHaveTiles && gScene3dTilesGen == gTilesGeneration) return;
   gScene3dHaveTiles = TRUE;
   gScene3dTilesGen  = gTilesGeneration;
@@ -2165,6 +2170,7 @@ static void scene3dMakeView(void) {
   gScene3dView = scene3dViewCreate(gGpuDevice, gRenderer);
   gScene3dWorks = gScene3dView != NULL;
   gScene3dHaveTiles = FALSE;
+  scene3dSkinHostForget(&gScene3dSkin);
   gScene3dLastNs = 0;
   if (!gScene3dWorks) {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
@@ -2351,6 +2357,7 @@ static void scene3dDestroyView(void) {
   scene3dViewDestroy(gScene3dView);
   gScene3dView = NULL;
   gScene3dHaveTiles = FALSE;
+  scene3dSkinHostRelease(&gScene3dSkin);
   /* The build strip's pictures were the view's. */
   gScene3dBuildStrip = FALSE;
   SDL_zeroa(gScene3dBuildPic);

@@ -52,8 +52,9 @@
  *  Kept for the process, not for a view: whether the small
  *  things on the ground are built where no record says
  *  (scene3dGroundSetDetail; a view's own choice is in its
- *  record, scene3dGroundSeenSetDetail),
- *  and, for a caller that names no record, a copy of the
+ *  record, scene3dGroundSeenSetDetail), who builds the
+ *  models on the squares where no record says
+ *  (scene3dGroundSetModels), and, for a caller that names no record, a copy of the
  *  record synced last and the style built last.
  *********************************************************/
 
@@ -239,6 +240,33 @@ bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
 static const uint8_t *itemColour(int mx, int my, const uint8_t *own,
                                  uint8_t keep[4]) {
   return scene3dGroundItemColourIn(gBuildItems, mx, my, keep) ? keep : own;
+}
+
+/* Who builds the models on the squares of a chunk built with no record. */
+static Scene3dGroundModelFn gModelFn = NULL;
+static void *gModelCtx = NULL;
+
+void scene3dGroundSetModels(Scene3dGroundModelFn fn, void *ctx) {
+  gModelFn = fn;
+  gModelCtx = fn != NULL ? ctx : NULL;
+}
+
+void scene3dGroundSeenSetModels(Scene3dGroundSeen *seen,
+                                Scene3dGroundModelFn fn, void *ctx) {
+  if (seen == NULL) return;
+  seen->modelFn = fn;
+  seen->modelCtx = fn != NULL ? ctx : NULL;
+}
+
+/* Builds a model that stands on a square of the chunk being built, through
+ * the builder its record names, or the process's for a chunk with none. */
+static bool buildItemModel(Scene3dMesh *out, Scene3dModelKind kind, int param,
+                           const uint8_t colour[4]) {
+  Scene3dGroundModelFn fn = gBuildItems != NULL ? gBuildItems->modelFn
+                                                : gModelFn;
+  void *ctx = gBuildItems != NULL ? gBuildItems->modelCtx : gModelCtx;
+  if (fn != NULL) return fn(ctx, out, (int)kind, param, colour);
+  return scene3dModelBuild(out, kind, param, colour);
 }
 
 static bool inMap(int mx, int my) {
@@ -3769,7 +3797,7 @@ static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                      const uint8_t colour[4], float heading,
                      const uint8_t tint[4]) {
   scene3dMeshClear(&scratch->one);
-  if (!scene3dModelBuild(&scratch->one, kind, param, colour)) return false;
+  if (!buildItemModel(&scratch->one, kind, param, colour)) return false;
   return appendOnSlope(out, &scratch->one, mx, my, corner, centreY, heading,
                        tint);
 }
@@ -4115,7 +4143,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   if (ok && (flags & OVERVIEW_F_MINE) != 0) {
     if (!scratch->haveMine) {
-      ok = scene3dModelMine(&scratch->mine);
+      ok = buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL);
       scratch->haveMine = ok;
     }
     ok = ok && appendOnSlope(out, &scratch->mine, mx, my,
@@ -4286,7 +4314,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       mine.kind != SCENE3D_GROUND_BUILDING &&
       mine.kind != SCENE3D_GROUND_HALF_BUILDING) {
     if (!scratch->haveMine) {
-      ok = scene3dModelMine(&scratch->mine);
+      ok = buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL);
       scratch->haveMine = ok;
     }
     ok = ok && appendOnSlope(out, &scratch->mine, mx, my,

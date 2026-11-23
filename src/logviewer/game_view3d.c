@@ -55,6 +55,7 @@
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
+#include "../gui/sdl3/scene3d_skin_host.h"
 
 #include "game_view3d.h"
 #include "lv_scene_feed.h"
@@ -80,6 +81,10 @@ static Scene3dView *s_view = NULL;
 static bool         s_on = false;
 static bool         s_haveTiles = false;
 static Uint64       s_lastNs = 0;
+/* Where the view's models come from: the active skin's model files, which
+ * the standalone viewer, having no skin of its own, takes only from
+ * WINBOLO_DEBUG_SKIN3D's folder. */
+static Scene3dSkinHost s_skin;
 
 static LvSceneFeed *s_feed = NULL;
 static OverviewMap *s_map = NULL;
@@ -166,6 +171,7 @@ void lv_view3dShutdown(void) {
   scene3dViewDestroy(s_view);
   s_view = NULL;
   s_haveTiles = false;
+  scene3dSkinHostRelease(&s_skin);
   s_on = false;
   s_haveRect = false;
   if (s_mode == LV_VIEW3D_CAMERA_REEL) {
@@ -331,8 +337,10 @@ int lv_view3dTankAt(float px, float py) {
   return best;
 }
 
-/* Hands the view the tile sheet the 2D map is drawn from, built larger. */
+/* Hands the view the tile sheet the 2D map is drawn from, built larger, and
+ * the skin's models. */
 static void syncTiles(void) {
+  scene3dSkinHostSync(&s_skin, s_view, "log viewer");
   if (s_haveTiles) {
     return;
   }
@@ -611,6 +619,7 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   if (s_view == NULL) {
     s_view = scene3dViewCreate(lv_drawGetGpuDevice(), renderer);
     s_haveTiles = false;
+    scene3dSkinHostForget(&s_skin);
     s_lastNs = 0;
     if (s_view == NULL) {
       s_failedDevice = lv_drawGetGpuDevice();

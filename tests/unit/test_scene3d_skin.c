@@ -1,0 +1,740 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The models a skin's files replace (scene3d_skin.c), from
+ * a provider that serves files the glTF writer made in
+ * memory: every skin model read from its file in any
+ * colour, the built-in where there is no provider or no
+ * file, files the reader or the size check refuses, a
+ * pillbox's damage stages from fewer files, the leaning
+ * tank, the tank on a boat put together from two files,
+ * dropping what is held, and the cap on the bytes held.
+ *********************************************************/
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "test_harness.h"
+#include "scene3d/scene3d_gltf.h"
+#include "scene3d/scene3d_mesh.h"
+#include "scene3d/scene3d_models.h"
+#include "scene3d/scene3d_skin.h"
+
+static const uint8_t kOther[4] = { 30, 140, 220, 255 };
+
+/* ---- the provider ---- */
+
+#define FAKE_FILES 64
+
+typedef struct FakeFile {
+    char     name[64];
+    uint8_t *data;
+    size_t   size;
+    int      asked;
+    int      notes;
+    bool     refused; /* the note said why */
+} FakeFile;
+
+typedef struct Fake {
+    FakeFile file[FAKE_FILES];
+    int      count;
+    int      notes;   /* every note, of any name */
+} Fake;
+
+static FakeFile *fakeFind(Fake *f, const char *name, bool add) {
+    int i;
+    for (i = 0; i < f->count; i++) {
+        if (strcmp(f->file[i].name, name) == 0) return &f->file[i];
+    }
+    if (!add || f->count >= FAKE_FILES) return NULL;
+    memset(&f->file[f->count], 0, sizeof(FakeFile));
+    snprintf(f->file[f->count].name, sizeof(f->file[0].name), "%s", name);
+    return &f->file[f->count++];
+}
+
+static bool fakeFetch(void *ctx, const char *name, uint8_t **data,
+                      size_t *size) {
+    FakeFile *file = fakeFind((Fake *)ctx, name, true);
+    if (file == NULL) return false;
+    file->asked++;
+    if (file->data == NULL) return false;
+    *data = (uint8_t *)malloc(file->size);
+    if (*data == NULL) return false;
+    memcpy(*data, file->data, file->size);
+    *size = file->size;
+    return true;
+}
+
+static void fakeNote(void *ctx, const char *name, const char *reason) {
+    Fake *f = (Fake *)ctx;
+    FakeFile *file = fakeFind(f, name, true);
+    f->notes++;
+    if (file != NULL) {
+        file->notes++;
+        file->refused = reason != NULL;
+    }
+}
+
+static void fakeFree(Fake *f) {
+    int i;
+    for (i = 0; i < f->count; i++) free(f->file[i].data);
+    memset(f, 0, sizeof(*f));
+}
+
+static void fakeAsk(Fake *f) {
+    int i;
+    for (i = 0; i < f->count; i++) f->file[i].asked = 0;
+}
+
+static Scene3dSkin *skinOf(Fake *f) {
+    Scene3dSkinProvider p;
+    Scene3dSkin *s = scene3dSkinCreate();
+    p.fetch = fakeFetch;
+    p.note = fakeNote;
+    p.ctx = f;
+    scene3dSkinSetProvider(s, &p);
+    return s;
+}
+
+/* ---- the models ---- */
+
+static int s_modelCount;
+static Scene3dGltfModel s_models[SCENE3D_GLTF_MODELS_MAX];
+
+static void loadModels(void) {
+    if (s_modelCount == 0) {
+        s_modelCount = scene3dGltfModels(s_models, SCENE3D_GLTF_MODELS_MAX);
+    }
+}
+
+/* The skin set's models the skin reads: all but the trees. */
+static bool isSkinModel(const Scene3dGltfModel *m) {
+    return !m->all && m->what >= 0 && m->what < (int)SCENE3D_MODEL_COUNT &&
+           m->what != SCENE3D_MODEL_TREE;
+}
+
+static const Scene3dGltfModel *modelOf(int what, int param) {
+    int i;
+    loadModels();
+    for (i = 0; i < s_modelCount; i++) {
+        if (s_models[i].what == what && s_models[i].param == param &&
+            !s_models[i].all) {
+            return &s_models[i];
+        }
+    }
+    return NULL;
+}
+
+/* Puts the model's file, written as Scene3dExport writes it and with every
+ * position times scale, in the provider as 3d/<name>.glb. */
+static bool serve(Fake *f, const Scene3dGltfModel *model, float scale) {
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    Scene3dMesh built;
+    char name[80];
+    FakeFile *file;
+    uint32_t i;
+    bool ok;
+
+    memset(&team, 0, sizeof(team));
+    scene3dGltfBufferInit(&b);
+    scene3dMeshInit(&built);
+    ok = model != NULL &&
+         scene3dGltfFindTeam(&team, &built, scene3dGltfModelBuilder,
+                             (void *)model, kScene3dGltfTeamColour);
+    if (ok && scale != 1.0f) {
+        for (i = 0; i < built.vertCount; i++) {
+            built.verts[i].pos[0] *= scale;
+            built.verts[i].pos[1] *= scale;
+            built.verts[i].pos[2] *= scale;
+        }
+    }
+    ok = ok && scene3dGltfWrite(&b, &built, &team, model->name);
+    if (ok) {
+        snprintf(name, sizeof(name), "3d/%s.glb", model->name);
+        file = fakeFind(f, name, true);
+        ok = file != NULL;
+        if (ok) {
+            free(file->data);
+            file->data = b.data;
+            file->size = b.size;
+            b.data = NULL;
+        }
+    }
+    scene3dGltfBufferFree(&b);
+    scene3dGltfTeamFree(&team);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+static bool serveAll(Fake *f) {
+    int i;
+    loadModels();
+    for (i = 0; i < s_modelCount; i++) {
+        if (isSkinModel(&s_models[i]) && !serve(f, &s_models[i], 1.0f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* What a reader gives for the model in colour: the built-in in that colour,
+ * grouped by part. */
+static bool grouped(Scene3dMesh *out, int what, int param,
+                    const uint8_t colour[4]) {
+    const Scene3dGltfModel *model = modelOf(what, param);
+    Scene3dGltfTeam team;
+    Scene3dMesh built;
+    bool ok;
+    memset(&team, 0, sizeof(team));
+    scene3dMeshInit(&built);
+    scene3dMeshClear(out);
+    ok = model != NULL &&
+         scene3dGltfFindTeam(&team, &built, scene3dGltfModelBuilder,
+                             (void *)model, colour) &&
+         scene3dGltfGroup(out, &built, &team);
+    scene3dGltfTeamFree(&team);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+static bool vertexSame(const Scene3dVertex *a, const Scene3dVertex *b) {
+    int k;
+    for (k = 0; k < 3; k++) {
+        if (a->pos[k] != b->pos[k] || a->normal[k] != b->normal[k]) return false;
+    }
+    for (k = 0; k < 2; k++) {
+        if (a->uv[k] != b->uv[k] || a->tag[k] != b->tag[k]) return false;
+    }
+    return memcmp(a->rgba, b->rgba, 4) == 0;
+}
+
+/* got and want the same mesh, vertex for vertex. */
+static bool meshSame(const Scene3dMesh *got, const Scene3dMesh *want) {
+    uint32_t i;
+    if (got->vertCount != want->vertCount ||
+        got->indexCount != want->indexCount ||
+        memcmp(got->indices, want->indices,
+               want->indexCount * sizeof(uint32_t)) != 0) {
+        return false;
+    }
+    for (i = 0; i < want->vertCount; i++) {
+        if (!vertexSame(&got->verts[i], &want->verts[i])) return false;
+    }
+    return true;
+}
+
+static Scene3dSkinFrom build(Scene3dSkin *s, Scene3dMesh *out, int kind,
+                             int param, const uint8_t colour[4]) {
+    scene3dMeshClear(out);
+    return scene3dSkinBuild(s, out, (Scene3dModelKind)kind, param, colour);
+}
+
+static bool builtIn(Scene3dMesh *out, int kind, int param,
+                    const uint8_t colour[4]) {
+    scene3dMeshClear(out);
+    return scene3dModelBuild(out, (Scene3dModelKind)kind, param, colour);
+}
+
+/* ---- the tests ---- */
+
+/* Every model of the skin set served: each is the file's, which is the
+ * built-in grouped, in either colour, and each file is asked for once and
+ * noted once as used. */
+int run_scene3d_skin_models(void) {
+    const uint8_t *colours[2] = { kScene3dGltfTeamColour, kOther };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, want;
+    int rc = 0, i, c, files = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serveAll(&fake));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (c = 0; c < 2; c++) {
+        for (i = 0; i < s_modelCount; i++) {
+            const Scene3dGltfModel *m = &s_models[i];
+            if (!isSkinModel(m)) continue;
+            UT_CHECK_MSG(build(s, &got, m->what, m->param, colours[c]) ==
+                             SCENE3D_SKIN_SKIN,
+                         "%s is not the skin's", m->name);
+            UT_CHECK(grouped(&want, m->what, m->param, colours[c]));
+            UT_CHECK_MSG(meshSame(&got, &want), "%s in colour %d", m->name, c);
+        }
+    }
+    for (i = 0; i < fake.count; i++) {
+        UT_CHECK_MSG(fake.file[i].asked == 1, "%s asked for %d times",
+                     fake.file[i].name, fake.file[i].asked);
+        UT_CHECK_MSG(fake.file[i].notes == 1 && !fake.file[i].refused,
+                     "%s noted %d times", fake.file[i].name,
+                     fake.file[i].notes);
+        files++;
+    }
+    /* The skin set less its eight tree files. */
+    UT_CHECK_MSG(files == 28, "%d files", files);
+    /* A tree's file is never asked for, and a tree is the built-in. */
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TREE, 1), 1.0f));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->asked == 0);
+    UT_CHECK(builtIn(&want, SCENE3D_MODEL_TREE, 1, NULL));
+    UT_CHECK(meshSame(&got, &want));
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* No skin, a skin with no provider and a provider with nothing all give the
+ * built-in, marked as such; a missing file is asked for once. */
+int run_scene3d_skin_built_in(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL, *bare = NULL;
+    Scene3dMesh got, want;
+    int rc = 0, i, k;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    bare = scene3dSkinCreate();
+    s = skinOf(&fake);
+    UT_CHECK(bare != NULL && s != NULL);
+    UT_CHECK(!scene3dSkinHasProvider(bare));
+    UT_CHECK(scene3dSkinHasProvider(s));
+    loadModels();
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < s_modelCount; i++) {
+            const Scene3dGltfModel *m = &s_models[i];
+            if (m->what >= (int)SCENE3D_MODEL_COUNT) continue;
+            UT_CHECK(builtIn(&want, m->what, m->param, kOther));
+            UT_CHECK(build(NULL, &got, m->what, m->param, kOther) ==
+                     SCENE3D_SKIN_BUILT_IN);
+            UT_CHECK_MSG(meshSame(&got, &want), "%s with no skin", m->name);
+            UT_CHECK(build(bare, &got, m->what, m->param, kOther) ==
+                     SCENE3D_SKIN_BUILT_IN);
+            UT_CHECK_MSG(meshSame(&got, &want), "%s with no provider",
+                         m->name);
+            UT_CHECK(build(s, &got, m->what, m->param, kOther) ==
+                     SCENE3D_SKIN_BUILT_IN);
+            UT_CHECK_MSG(meshSame(&got, &want), "%s with no file", m->name);
+        }
+    }
+    for (i = 0; i < fake.count; i++) {
+        UT_CHECK_MSG(fake.file[i].asked == 1, "%s asked for %d times",
+                     fake.file[i].name, fake.file[i].asked);
+    }
+    /* Every file of the set but the pillbox's stages past 0, which are not
+     * asked for once pill_00 is found missing. */
+    UT_CHECK_MSG(fake.count == 28 - SCENE3D_PILL_DAMAGE_MAX, "%d files asked for",
+                 fake.count);
+    UT_CHECK(fakeFind(&fake, "3d/pill_01.glb", false) == NULL);
+    UT_CHECK(fake.notes == 0);
+    /* A provider taken away is no provider. */
+    scene3dSkinSetProvider(s, NULL);
+    UT_CHECK(!scene3dSkinHasProvider(s));
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(bare);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* A truncated file, a model three times too big and one under a third of
+ * the size: each built-in, its reason noted once, and not asked for again. */
+int run_scene3d_skin_refused(void) {
+    static const int kWhat[3] = { SCENE3D_MODEL_TANK, SCENE3D_MODEL_BASE,
+                                  SCENE3D_MODEL_MINE };
+    static const char *const kName[3] = { "3d/tank.glb", "3d/base.glb",
+                                          "3d/mine.glb" };
+    const uint8_t *colours[2] = { kScene3dGltfTeamColour, kOther };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, want;
+    FakeFile *file;
+    int rc = 0, i, c;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    file = fakeFind(&fake, kName[0], false);
+    UT_CHECK(file != NULL && file->size > 100);
+    file->size /= 2;
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BASE, 0), 3.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_MINE, 0), 0.3f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (c = 0; c < 2; c++) {
+        for (i = 0; i < 3; i++) {
+            UT_CHECK_MSG(build(s, &got, kWhat[i], 0, colours[c]) ==
+                             SCENE3D_SKIN_BUILT_IN,
+                         "%s was taken", kName[i]);
+            UT_CHECK(builtIn(&want, kWhat[i], 0, colours[c]));
+            UT_CHECK(meshSame(&got, &want));
+        }
+        /* The leaning tank and the tank on a boat need tank.glb too. */
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 7, colours[c]) ==
+                 SCENE3D_SKIN_BUILT_IN);
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK_BOAT, 0, colours[c]) ==
+                 SCENE3D_SKIN_BUILT_IN);
+    }
+    for (i = 0; i < 3; i++) {
+        file = fakeFind(&fake, kName[i], false);
+        UT_CHECK(file != NULL);
+        UT_CHECK_MSG(file->asked == 1, "%s asked for %d times", kName[i],
+                     file->asked);
+        UT_CHECK_MSG(file->notes == 1 && file->refused, "%s noted %d times",
+                     kName[i], file->notes);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* A pillbox from stages 0, 5 and 10: each stage is the nearest at or below
+ * it that has a file; with no stage 0 every stage is built-in. */
+int run_scene3d_skin_pill_stages(void) {
+    Fake fake, without;
+    Scene3dSkin *s = NULL, *t = NULL;
+    Scene3dMesh got, want;
+    int rc = 0, stage;
+
+    memset(&fake, 0, sizeof(fake));
+    memset(&without, 0, sizeof(without));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_PILL, 0), 1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_PILL, 5), 1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_PILL, 10), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (stage = 0; stage <= SCENE3D_PILL_DAMAGE_MAX; stage++) {
+        int from = stage >= 10 ? 10 : stage >= 5 ? 5 : 0;
+        UT_CHECK_MSG(build(s, &got, SCENE3D_MODEL_PILL, stage, kOther) ==
+                         SCENE3D_SKIN_SKIN,
+                     "stage %d", stage);
+        UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, from, kOther));
+        UT_CHECK_MSG(meshSame(&got, &want), "stage %d is not stage %d's file",
+                     stage, from);
+    }
+    /* Stages 7, 12 and 3 once more, by name. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 7, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, 5, kOther));
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 12, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, 10, kOther));
+    UT_CHECK(meshSame(&got, &want));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 3, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_PILL, 0, kOther));
+    UT_CHECK(meshSame(&got, &want));
+    /* Each stage's file was asked for once, there or not. */
+    for (stage = 0; stage <= SCENE3D_PILL_DAMAGE_MAX; stage++) {
+        char name[32];
+        FakeFile *file;
+        snprintf(name, sizeof(name), "3d/pill_%02d.glb", stage);
+        file = fakeFind(&fake, name, false);
+        UT_CHECK_MSG(file != NULL && file->asked == 1, "%s", name);
+    }
+
+    UT_CHECK(serve(&without, modelOf(SCENE3D_MODEL_PILL, 5), 1.0f));
+    UT_CHECK(serve(&without, modelOf(SCENE3D_MODEL_PILL, 10), 1.0f));
+    t = skinOf(&without);
+    UT_CHECK(t != NULL);
+    for (stage = 0; stage <= SCENE3D_PILL_DAMAGE_MAX; stage++) {
+        UT_CHECK_MSG(build(t, &got, SCENE3D_MODEL_PILL, stage, kOther) ==
+                         SCENE3D_SKIN_BUILT_IN,
+                     "stage %d with no stage 0", stage);
+        UT_CHECK(builtIn(&want, SCENE3D_MODEL_PILL, stage, kOther));
+        UT_CHECK(meshSame(&got, &want));
+    }
+    /* A param out of range is the built-in's to deal with. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_PILL, 16, kOther) ==
+             SCENE3D_SKIN_BUILT_IN);
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(t);
+    fakeFree(&fake);
+    fakeFree(&without);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* Every lean of the tank from the level tank's file is the built-in leaning
+ * tank (scene3dModelTankLeaning) grouped as the level tank is, exactly: the
+ * same turn through scene3dMeshAppend on the same vertices. */
+int run_scene3d_skin_lean(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, level, leaning, want;
+    Scene3dGltfTeam team;
+    int rc = 0, param, c;
+    const uint8_t *colours[2] = { kScene3dGltfTeamColour, kOther };
+
+    memset(&fake, 0, sizeof(fake));
+    memset(&team, 0, sizeof(team));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&level);
+    scene3dMeshInit(&leaning);
+    scene3dMeshInit(&want);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (c = 0; c < 2; c++) {
+        UT_CHECK(scene3dGltfFindTeamOfModel(&team, &level, SCENE3D_MODEL_TANK,
+                                            0, colours[c]));
+        for (param = 1;
+             param <= SCENE3D_TANK_LEAN_LEVELS * SCENE3D_TANK_LEAN_LEVELS;
+             param++) {
+            float pitch, roll;
+            UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, param, colours[c]) ==
+                     SCENE3D_SKIN_SKIN);
+            scene3dModelTankLeanOfParam(param, &pitch, &roll);
+            scene3dMeshClear(&leaning);
+            UT_CHECK(scene3dModelTankLeaning(&leaning, colours[c], pitch, roll));
+            /* The leaning tank has the level tank's vertices in its order, so
+             * the level tank's team parts are its own. */
+            UT_CHECK(leaning.vertCount == level.vertCount);
+            scene3dMeshClear(&want);
+            UT_CHECK(scene3dGltfGroup(&want, &leaning, &team));
+            UT_CHECK_MSG(meshSame(&got, &want), "lean %d in colour %d", param,
+                         c);
+        }
+        scene3dGltfTeamFree(&team);
+    }
+    UT_CHECK(fakeFind(&fake, "3d/tank.glb", false)->asked == 1);
+done:
+    scene3dGltfTeamFree(&team);
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&level);
+    scene3dMeshFree(&leaning);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* Whether two vertices are the same to within tol in place, normal and tag
+ * and exactly in all else. */
+static bool vertexNear(const Scene3dVertex *a, const Scene3dVertex *b,
+                       float tol) {
+    int k;
+    for (k = 0; k < 3; k++) {
+        if (fabsf(a->pos[k] - b->pos[k]) > tol ||
+            fabsf(a->normal[k] - b->normal[k]) > tol) {
+            return false;
+        }
+    }
+    for (k = 0; k < 2; k++) {
+        if (a->uv[k] != b->uv[k] || fabsf(a->tag[k] - b->tag[k]) > tol) {
+            return false;
+        }
+    }
+    return memcmp(a->rgba, b->rgba, 4) == 0;
+}
+
+/* Every triangle of got matches one of want's, corner for corner within tol,
+ * no triangle of want matched twice. */
+static bool trianglesNear(const Scene3dMesh *got, const Scene3dMesh *want,
+                          float tol) {
+    uint32_t t, u, tris = want->indexCount / 3;
+    bool *taken;
+    bool ok = got->indexCount == want->indexCount;
+    taken = (bool *)calloc(tris > 0 ? tris : 1, sizeof(bool));
+    if (taken == NULL) return false;
+    for (t = 0; ok && t < got->indexCount; t += 3) {
+        bool found = false;
+        for (u = 0; u < tris && !found; u++) {
+            int k;
+            bool same = !taken[u];
+            for (k = 0; k < 3 && same; k++) {
+                same = vertexNear(&got->verts[got->indices[t + k]],
+                                  &want->verts[want->indices[u * 3 + k]], tol);
+            }
+            if (same) {
+                taken[u] = true;
+                found = true;
+            }
+        }
+        ok = found;
+    }
+    free(taken);
+    return ok;
+}
+
+/* A tank on a boat with no tank_boat.glb, from tank.glb on boat.glb, is the
+ * built-in's triangles within a rounding of the float; with only one of the
+ * two it is built-in. */
+int run_scene3d_skin_tank_boat(void) {
+    Fake fake, tankOnly;
+    Scene3dSkin *s = NULL, *t = NULL;
+    Scene3dMesh got, want;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    memset(&tankOnly, 0, sizeof(tankOnly));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BOAT, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(builtIn(&want, SCENE3D_MODEL_TANK_BOAT, 0, kOther));
+    UT_CHECK(got.vertCount == want.vertCount);
+    UT_CHECK(!meshSame(&got, &want));
+    UT_CHECK(trianglesNear(&got, &want, 1.0e-6f));
+    UT_CHECK(fakeFind(&fake, "3d/tank_boat.glb", false)->asked == 1);
+    UT_CHECK(fakeFind(&fake, "3d/tank.glb on 3d/boat.glb", false) != NULL);
+    UT_CHECK(fakeFind(&fake, "3d/tank.glb on 3d/boat.glb", false)->notes == 1);
+
+    UT_CHECK(serve(&tankOnly, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    t = skinOf(&tankOnly);
+    UT_CHECK(t != NULL);
+    UT_CHECK(build(t, &got, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(meshSame(&got, &want));
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(t);
+    fakeFree(&fake);
+    fakeFree(&tankOnly);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* Dropping what is held, and a provider given again, ask for every file
+ * again. */
+int run_scene3d_skin_drop(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinProvider p;
+    Scene3dMesh got;
+    FakeFile *tank, *base;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, kOther) ==
+             SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    tank = fakeFind(&fake, "3d/tank.glb", false);
+    base = fakeFind(&fake, "3d/base.glb", false);
+    UT_CHECK(tank != NULL && base != NULL);
+    UT_CHECK(tank->asked == 1 && base->asked == 1);
+    UT_CHECK(scene3dSkinBytesHeld(s) == tank->size);
+
+    scene3dSkinDrop(s);
+    UT_CHECK(scene3dSkinBytesHeld(s) == 0);
+    /* The base is in the skin now. */
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BASE, 0), 1.0f));
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BASE, 0, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(tank->asked == 2 && base->asked == 2);
+    /* Noted again for the skin that replaced it. */
+    UT_CHECK(tank->notes == 2);
+
+    p.fetch = fakeFetch;
+    p.note = fakeNote;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(s, &p);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TANK, 0, kOther) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(tank->asked == 3);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}
+
+/* Under a cap that holds a few files, never more than the cap is held and
+ * every model is still the skin's; with a cap of nothing, nothing is held. */
+int run_scene3d_skin_byte_cap(void) {
+    const uint8_t *colours[2] = { kScene3dGltfTeamColour, kOther };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, want;
+    size_t cap = 0, biggest = 0;
+    int rc = 0, i, c, k, asked = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(serveAll(&fake));
+    for (i = 0; i < fake.count; i++) {
+        if (fake.file[i].size > biggest) biggest = fake.file[i].size;
+    }
+    /* Room for about three of the biggest. */
+    cap = biggest * 3;
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (k = 0; k < 2; k++) {
+        scene3dSkinSetByteCap(s, k == 0 ? cap : 0);
+        fakeAsk(&fake);
+        for (c = 0; c < 2; c++) {
+            for (i = 0; i < s_modelCount; i++) {
+                const Scene3dGltfModel *m = &s_models[i];
+                if (!isSkinModel(m)) continue;
+                UT_CHECK_MSG(build(s, &got, m->what, m->param, colours[c]) ==
+                                 SCENE3D_SKIN_SKIN,
+                             "%s with a cap of %u", m->name,
+                             (unsigned)(k == 0 ? cap : 0));
+                UT_CHECK(grouped(&want, m->what, m->param, colours[c]));
+                UT_CHECK(meshSame(&got, &want));
+                UT_CHECK_MSG(scene3dSkinBytesHeld(s) <= (k == 0 ? cap : 0),
+                             "%u bytes held",
+                             (unsigned)scene3dSkinBytesHeld(s));
+            }
+        }
+        if (k == 0) {
+            UT_CHECK(scene3dSkinBytesHeld(s) > 0);
+        }
+        asked = 0;
+        for (i = 0; i < fake.count; i++) asked += fake.file[i].asked;
+        /* Files let go of are asked for again. */
+        UT_CHECK(asked > 28);
+    }
+    UT_CHECK(scene3dSkinBytesHeld(s) == 0);
+    UT_CHECK(SCENE3D_SKIN_BYTES_MAX >= 4u * SCENE3D_GLTF_READ_FILE_MAX);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}

@@ -203,6 +203,7 @@ static bool isSkinLikeName(const char *name) {
     if (len == 0) return false;
     if (SDL_strcasecmp(name, "skin.ini") == 0) return true;
     if (SDL_strcasecmp(name, "sounds") == 0) return true;
+    if (SDL_strcasecmp(name, "3d") == 0) return true;
     if (len < 5) return false;
     return SDL_strcasecmp(name + len - 4, ".png") == 0 ||
            SDL_strcasecmp(name + len - 4, ".svg") == 0 ||
@@ -362,8 +363,9 @@ uint64_t skinSourceSerial(const SkinSource *src) {
 }
 
 /* If every indexed name sits under one top-level folder, drop that folder so
- * skinname/tiles.bmp is found as tiles.bmp. "sounds/" is left alone: a skin
- * whose only files are sound overrides is under it legitimately. */
+ * skinname/tiles.bmp is found as tiles.bmp. "sounds/" and "3d/" are left
+ * alone: a skin whose only files are sound overrides, or 3D models, is under
+ * one legitimately. */
 static void stripCommonPrefix(SkinSource *src) {
     char prefix[SKIN_PATH_MAX];
     const char *slash;
@@ -376,7 +378,9 @@ static void stripCommonPrefix(SkinSource *src) {
     if (plen >= sizeof(prefix)) return;
     SDL_memcpy(prefix, src->entries[0].key, plen);
     prefix[plen] = '\0';
-    if (SDL_strcmp(prefix, "sounds/") == 0) return;
+    if (SDL_strcmp(prefix, "sounds/") == 0 || SDL_strcmp(prefix, "3d/") == 0) {
+        return;
+    }
     for (i = 0; i < src->count; i++) {
         if (SDL_strncmp(src->entries[i].key, prefix, plen) != 0) return;
         if (src->entries[i].key[plen] == '\0') return;
@@ -456,9 +460,31 @@ static SkinSource *openZip(const char *path) {
     return src;
 }
 
-/* Indexes the top level plus the sounds/ subdirectory, the two listings a
- * skin layout can put files in. Both go into the same index the zip side
- * builds, so a lookup costs the same either way. */
+/* Indexes the files of the folder `sub` under path as "sub/name". */
+static void indexSubdirectory(SkinSource *src, const char *path,
+                              const char *sub) {
+    char dir[SKIN_PATH_MAX];
+    char **list;
+    int count = 0;
+    int i;
+
+    SDL_snprintf(dir, sizeof(dir), "%s/%s", path, sub);
+    list = listDirectory(dir, &count);
+    if (!list) return;
+    for (i = 0; i < count; i++) {
+        char rel[SKIN_PATH_MAX];
+        char key[SKIN_PATH_MAX];
+        if (!list[i] || list[i][0] == '\0') continue;
+        SDL_snprintf(rel, sizeof(rel), "%s/%s", sub, list[i]);
+        normaliseName(rel, key, sizeof(key));
+        if (key[0] != '\0') indexAdd(src, key, rel, NULL, 0);
+    }
+    freeDirectoryList(list, count);
+}
+
+/* Indexes the top level plus the sounds/ and 3d/ subdirectories, the
+ * listings a skin layout can put files in. All go into the same index the
+ * zip side builds, so a lookup costs the same either way. */
 static SkinSource *openDirectory(const char *path) {
     SkinSource *src;
     char **top;
@@ -467,9 +493,6 @@ static SkinSource *openDirectory(const char *path) {
     int skinLike = 0;
     int archiveIdx = -1;
     int i;
-    char soundsDir[SKIN_PATH_MAX];
-    char **snd;
-    int sndCount = 0;
 
     top = listDirectory(path, &topCount);
     if (!top) return NULL;
@@ -508,19 +531,8 @@ static SkinSource *openDirectory(const char *path) {
     }
     freeDirectoryList(top, topCount);
 
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", path);
-    snd = listDirectory(soundsDir, &sndCount);
-    if (snd) {
-        for (i = 0; i < sndCount; i++) {
-            char rel[SKIN_PATH_MAX];
-            char key[SKIN_PATH_MAX];
-            if (!snd[i] || snd[i][0] == '\0') continue;
-            SDL_snprintf(rel, sizeof(rel), "sounds/%s", snd[i]);
-            normaliseName(rel, key, sizeof(key));
-            if (key[0] != '\0') indexAdd(src, key, rel, NULL, 0);
-        }
-        freeDirectoryList(snd, sndCount);
-    }
+    indexSubdirectory(src, path, "sounds");
+    indexSubdirectory(src, path, "3d");
 
     if (!indexBuild(src)) {
         skinSourceClose(src);

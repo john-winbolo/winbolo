@@ -55,6 +55,7 @@ struct SDL_GPUDevice;
 struct SDL_Renderer;
 struct SDL_Texture;
 struct OverviewSnapshot;
+struct Scene3dSkinProvider;
 
 typedef struct Scene3dView Scene3dView;
 
@@ -118,6 +119,15 @@ void scene3dViewDestroy(Scene3dView *v);
 bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
                              int height, const int posX[256],
                              const int posY[256], int scale);
+
+/* Where the models come from (scene3d_skin.h): a skin's files through the
+ * provider, which is copied and whose ctx the caller keeps alive while it is
+ * set, each model falling back to the built-in one; or NULL (or a NULL
+ * fetch) for the built-in models alone, which a new view has. Every model and
+ * chunk is then built again, so a host calls it again when its skin changes.
+ */
+void scene3dViewSetSkinModels(Scene3dView *v,
+                              const struct Scene3dSkinProvider *provider);
 
 /* Forgets the ground it has built, for a new map or a new game. */
 void scene3dViewReset(Scene3dView *v);

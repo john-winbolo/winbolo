@@ -44,6 +44,7 @@
 #include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
+#include "scene3d_skin.h"
 #include "scene3d_types.h"
 
 #define VIEW_MSAA            4
@@ -161,6 +162,7 @@ typedef struct ViewSquarePicture {
   uint32_t          quality;
   bool              tiles;
   unsigned          atlasGen;
+  unsigned          modelsGen;
 } ViewSquarePicture;
 
 struct Scene3dView {
@@ -205,6 +207,12 @@ struct Scene3dView {
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
+  /* Where the models come from: a skin's files, or the built-in ones while
+   * it has no provider (scene3dViewSetSkinModels). modelsGen counts the
+   * providers given, so a picture made with another one is known to be out
+   * of date. */
+  Scene3dSkin *skin;
+  unsigned     modelsGen;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
@@ -469,7 +477,8 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
    * process do not pick against each other's walls. */
   v->camera.ground = v->seen;
   v->entities = scene3dEntityStateCreate();
-  if (v->entities == NULL) {
+  v->skin = scene3dSkinCreate();
+  if (v->entities == NULL || v->skin == NULL) {
     scene3dViewDestroy(v);
     return NULL;
   }
@@ -512,6 +521,7 @@ void scene3dViewDestroy(Scene3dView *v) {
     scene3dGpuDestroy(v->gpu);
   }
   scene3dEntityStateDestroy(v->entities);
+  scene3dSkinDestroy(v->skin);
   scene3dMeshFree(&v->scratch);
   scene3dOverlayFree(&v->overlay);
   free(v->subMap);
@@ -700,7 +710,8 @@ static Scene3dGpuMesh *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
     return NULL;
   }
   scene3dMeshClear(&v->scratch);
-  if (!scene3dModelBuild(&v->scratch, (Scene3dModelKind)kind, param, rgba)) {
+  if (scene3dSkinBuild(v->skin, &v->scratch, (Scene3dModelKind)kind, param,
+                       rgba) == SCENE3D_SKIN_FAILED) {
     return NULL;
   }
   Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
@@ -713,6 +724,27 @@ static Scene3dGpuMesh *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   memcpy(m->rgba, rgba, 4);
   m->mesh = mesh;
   return mesh;
+}
+
+void scene3dViewSetSkinModels(Scene3dView *v,
+                              const Scene3dSkinProvider *provider) {
+  bool have;
+  if (v == NULL) {
+    return;
+  }
+  scene3dSkinSetProvider(v->skin, provider);
+  have = scene3dSkinHasProvider(v->skin);
+  /* The pillboxes, bases, boats and mines are built into the ground's
+   * chunks, and through the skin only while it has a provider, so a view
+   * with none builds them as it always has. */
+  scene3dGroundSeenSetModels(v->seen, have ? scene3dSkinBuildModel : NULL,
+                             v->skin);
+  for (int i = 0; i < v->modelCount; i++) {
+    scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
+  }
+  v->modelCount = 0;
+  v->modelsGen++;
+  viewDropChunks(v);
 }
 
 /* ---- the ground ---- */
@@ -2205,6 +2237,11 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenReset(seen);
   scene3dGroundSeenSetDetail(seen, false);
   scene3dGroundSeenSetLitByDrawer(seen, false);
+  scene3dGroundSeenSetModels(seen,
+                             scene3dSkinHasProvider(v->skin)
+                                 ? scene3dSkinBuildModel
+                                 : NULL,
+                             v->skin);
   scene3dMeshClear(&v->scratch);
   bool ok = scene3dGroundBuildChunkIn(
       seen, &v->scratch, om, tiles ? &v->atlas : NULL, NULL,
@@ -2309,7 +2346,8 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
   bool tiles = v->groundTiles && v->haveAtlas;
   if (p->drawn && p->size == size && p->tile == tile && p->flags == flags &&
       p->beside == beside && p->quality == v->quality && p->tiles == tiles &&
-      (!tiles || p->atlasGen == v->atlasGen)) {
+      (!tiles || p->atlasGen == v->atlasGen) &&
+      p->modelsGen == v->modelsGen) {
     return p->tex;
   }
   if (p->target == NULL || p->size != size) {
@@ -2337,6 +2375,7 @@ SDL_Texture *scene3dViewSquarePicture(Scene3dView *v, int slot, uint8_t tile,
   p->quality = v->quality;
   p->tiles = tiles;
   p->atlasGen = v->atlasGen;
+  p->modelsGen = v->modelsGen;
   return p->drawn ? p->tex : NULL;
 }
 
