@@ -78,6 +78,22 @@ float scene3dInsetDragSize(float startSize, float dx, float dy);
 void scene3dInsetWedge(float cx, float cy, float yaw, float length,
                        float halfAngle, float xy[6]);
 
+/* How far the 3D camera sees either side of the way it looks, in radians,
+ * for a vertical field of view of fovY radians in a view viewW x viewH
+ * pixels: the half of its field of view across. Held to
+ * SCENE3D_INSET_WEDGE_HALF_LEAST .. SCENE3D_INSET_WEDGE_HALF_MOST, and the
+ * least for a view with no size. */
+#define SCENE3D_INSET_WEDGE_HALF_LEAST 0.15f
+#define SCENE3D_INSET_WEDGE_HALF_MOST  1.30f
+float scene3dInsetWedgeHalfAngle(float fovY, float viewW, float viewH);
+
+/* The wedge's wide end as an arc, for a wedge drawn as a fan: `count` points
+ * (at least 2) from the left corner to the right one, each `length` pixels
+ * from (cx, cy), written into xy as x then y. The first and last are the
+ * corners scene3dInsetWedge gives. */
+void scene3dInsetWedgeArc(float cx, float cy, float yaw, float length,
+                          float halfAngle, int count, float *xy);
+
 #ifdef __cplusplus
 }
 #endif

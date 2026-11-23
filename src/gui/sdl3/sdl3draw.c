@@ -60,6 +60,8 @@
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
+#include "scene3d/scene3d_camera.h"
+#include "scene3d/scene3d_compass.h"
 #endif
 #include "gpu_renderer.h"
 #include "../clientmutex.h"
@@ -178,6 +180,13 @@ static SDL_ScaleMode gTilesScaleMode = SDL_SCALEMODE_NEAREST;
 static SDL_Texture *gManStatusTex   = NULL;  /* MAN_STATUS_WIDTH*zf x MAN_STATUS_HEIGHT*zf */
 static SDL_Texture *gTankBarsTex    = NULL;  /* TOTALWIDTH x HEIGHT */
 static SDL_Texture *gBaseBarsTex    = NULL;  /* MAX_WIDTH x TOTALHEIGHT */
+#if defined(WINBOLO_SCENE3D)
+/* The builder indicator over the 3D view (sdl3DrawManCompass), the size of
+   the HUD's man-status box in whole pixels. */
+static SDL_Texture *gManCompassTex  = NULL;
+static int          gManCompassTexW = 0;
+static int          gManCompassTexH = 0;
+#endif
 
 /* Render target for game content — allows game to scale while menu stays 1x.
    The game is rendered to this texture at logical size, then blitted scaled
@@ -1020,6 +1029,19 @@ static void sdl3RenderManStatusTex(void);
 static void sdl3DrawManStatusShape(float dstX, float dstY, float scale,
                                    float stroke, bool isDead, TURNTYPE angle,
                                    Uint8 alpha);
+#if defined(WINBOLO_SCENE3D)
+/* The same indicator over the 3D view, as a disc lying on the ground seen
+   from the camera; defined after sdl3DrawManStatusShape. */
+#define MAN_COMPASS_IN_TANK 0
+#define MAN_COMPASS_OUT     1
+#define MAN_COMPASS_DEAD    2
+static void sdl3DrawManCompassShape(float dstX, float dstY, float scale,
+                                    float stroke, int state, TURNTYPE angle,
+                                    float yaw, float pitch, Uint8 alpha);
+static void sdl3DrawManCompass(const SDL_FRect *box, float scale, float stroke,
+                               int state, TURNTYPE angle, float yaw,
+                               float pitch, Uint8 alpha);
+#endif
 
 /*********************************************************
 *NAME:          sdl3RenderStatusPanels
@@ -2868,6 +2890,9 @@ void sdl3DrawCleanup(void) {
   pingOverlayShutdown();
 
   if (gManStatusTex)     { SDL_DestroyTexture(gManStatusTex);     gManStatusTex     = NULL; }
+#if defined(WINBOLO_SCENE3D)
+  if (gManCompassTex)    { SDL_DestroyTexture(gManCompassTex);    gManCompassTex    = NULL; }
+#endif
   if (gTankBarsTex)      { SDL_DestroyTexture(gTankBarsTex);      gTankBarsTex      = NULL; }
   if (gBaseBarsTex)      { SDL_DestroyTexture(gBaseBarsTex);      gBaseBarsTex      = NULL; }
   if (gCrosshairTex)     { SDL_DestroyTexture(gCrosshairTex);     gCrosshairTex     = NULL; }
@@ -3646,6 +3671,18 @@ void sdl3DrawFlushOverviewInWindow(void) {
     bool     manDead  = false;
     TURNTYPE manAngle = 0;
     bool     haveMan  = sdl3DrawGetManStatusState(&manDead, &manAngle);
+    /* Over the 3D scene the indicator is the disc that turns with the camera
+       (sdl3DrawManCompassShape), which is a compass too and so is drawn with
+       the builder in the tank as well. The full screen map keeps the classic
+       ring. */
+#if defined(WINBOLO_SCENE3D)
+    const Scene3dCamera *manCamera =
+        (sceneTex != NULL) ? scene3dViewCamera(gScene3dView) : NULL;
+#endif
+    bool manBox = haveMan;
+#if defined(WINBOLO_SCENE3D)
+    if (manCamera != NULL) manBox = true;
+#endif
 
     /* Blended for the whole HUD: a panel left solid is drawn at an alpha of
        255, which comes out exactly as it did with blending off. */
@@ -3660,7 +3697,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
         if (i == OVERVIEW_HUD_NEWSWIRE || i == OVERVIEW_HUD_BUILDSELECT) {
           continue;
         }
-        if (i == OVERVIEW_HUD_MANSTATUS && !haveMan) continue;
+        if (i == OVERVIEW_HUD_MANSTATUS && !manBox) continue;
         if (i == OVERVIEW_HUD_VOICE && !voiceWanted) continue;
         pieces[n].x = originX + hud.el[i].dstX;
         pieces[n].y = originY + hud.el[i].dstY;
@@ -3755,7 +3792,7 @@ void sdl3DrawFlushOverviewInWindow(void) {
        the rest of it. Its stroke is half a source pixel, which is the one
        pixel the classic view draws at zoom 2 and keeps the ring the same
        weight against the circle as the HUD scales up. */
-    if (haveMan) {
+    if (manBox) {
       const OverviewHudElement *e = &hud.el[OVERVIEW_HUD_MANSTATUS];
       float stroke = hud.scale * 0.5f;
       if (stroke < 1.0f) stroke = 1.0f;
@@ -3764,8 +3801,19 @@ void sdl3DrawFlushOverviewInWindow(void) {
                         e->dstW, e->dstH };
       SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, colAlpha);
       SDL_RenderFillRect(gRenderer, &box);
-      sdl3DrawManStatusShape(box.x, box.y, hud.scale, stroke, manDead,
-                             manAngle, colAlpha);
+#if defined(WINBOLO_SCENE3D)
+      if (manCamera != NULL) {
+        int state = !haveMan ? MAN_COMPASS_IN_TANK
+                  : manDead  ? MAN_COMPASS_DEAD
+                             : MAN_COMPASS_OUT;
+        sdl3DrawManCompass(&box, hud.scale, stroke, state, manAngle,
+                           manCamera->yaw, manCamera->pitch, colAlpha);
+      } else
+#endif
+      {
+        sdl3DrawManStatusShape(box.x, box.y, hud.scale, stroke, manDead,
+                               manAngle, colAlpha);
+      }
     }
 
 #if defined(WINBOLO_VOICE)
@@ -5078,6 +5126,335 @@ static void sdl3DrawManStatusShape(float dstX, float dstY, float scale,
                    tipX + perpX * off, tipY + perpY * off);
   }
 }
+
+#if defined(WINBOLO_SCENE3D)
+/* The builder indicator over the 3D view, drawn in place of the ring and line
+   above in the same box at the same size. The arithmetic is
+   scene3d_compass.h's; this is the drawing, all of it filled triangles so the
+   strokes keep their weight at any size and come out the same width all the
+   way round the ellipse.
+
+   The disc lies on the ground and is seen from the camera: an ellipse, its
+   height over its width growing with the camera's pitch, with the side of the
+   disc showing beneath it the lower the camera is. It is turned with the
+   camera's yaw, so up the disc is the way the camera looks. On it:
+     a red notch on the rim, and an N beside it when the disc is big enough
+     to read one, for north, whatever the builder is doing;
+     grey ticks on the rim for east, south and west;
+     with the builder out, a yellow pointer lying on the disc the way he is
+     from the tank, in the colour of the marker the 3D view puts over him;
+     with him dead (and his replacement on the way), the face filled in the
+     orange the classic indicator fills its circle with;
+     with him in the tank, the disc alone, its rim grey.
+
+   Everything is drawn at `alpha`; sdl3DrawManCompass draws it solid and fades
+   the result with the rest of the column. */
+#define MAN_COMPASS_SEGMENTS   48
+/* The notch for north: from the rim in to this share of the radius, this
+   share of the radius either side. On a disc whose radius is under
+   MAN_COMPASS_SMALL pixels, as the 3D view's smallest status panels give, it
+   reaches further in and goes without its dark edge, which would leave
+   nothing of it at that size. */
+#define MAN_COMPASS_NOTCH_IN   0.58f
+#define MAN_COMPASS_NOTCH_HALF 0.24f
+#define MAN_COMPASS_SMALL      16.0f
+#define MAN_COMPASS_SMALL_NOTCH_IN   0.40f
+#define MAN_COMPASS_SMALL_NOTCH_HALF 0.32f
+/* The N is drawn when the disc's radius is at least this many pixels, this
+   share of the radius tall, centred this share of the radius out from the
+   middle towards north, inside the notch's point. */
+#define MAN_COMPASS_LETTER_MIN 14.0f
+#define MAN_COMPASS_LETTER_H   0.26f
+#define MAN_COMPASS_LETTER_AT  0.36f
+/* The pointer, in shares of the radius along and across its way. */
+#define MAN_COMPASS_TIP        0.80f
+#define MAN_COMPASS_HEAD_BASE  0.16f
+#define MAN_COMPASS_HEAD_HALF  0.38f
+#define MAN_COMPASS_TAIL      -0.56f
+#define MAN_COMPASS_SHAFT_HALF 0.12f
+
+static SDL_FColor manCompassColour(Uint8 r, Uint8 g, Uint8 b, Uint8 alpha) {
+  SDL_FColor c = { (float)r / 255.0f, (float)g / 255.0f, (float)b / 255.0f,
+                   (float)alpha / 255.0f };
+  return c;
+}
+
+static void manCompassFillEllipse(float cx, float cy, float rx, float ry,
+                                  SDL_FColor c) {
+  SDL_Vertex v[MAN_COMPASS_SEGMENTS + 1];
+  int idx[MAN_COMPASS_SEGMENTS * 3];
+  SDL_zeroa(v);
+  v[0].position.x = cx;
+  v[0].position.y = cy;
+  v[0].color = c;
+  for (int i = 0; i < MAN_COMPASS_SEGMENTS; i++) {
+    float a = (float)RADIANS_MAX * (float)i / (float)MAN_COMPASS_SEGMENTS;
+    v[i + 1].position.x = cx + rx * SDL_cosf(a);
+    v[i + 1].position.y = cy + ry * SDL_sinf(a);
+    v[i + 1].color = c;
+    idx[i * 3]     = 0;
+    idx[i * 3 + 1] = i + 1;
+    idx[i * 3 + 2] = (i + 1) % MAN_COMPASS_SEGMENTS + 1;
+  }
+  SDL_RenderGeometry(gRenderer, NULL, v, MAN_COMPASS_SEGMENTS + 1, idx,
+                     MAN_COMPASS_SEGMENTS * 3);
+}
+
+/* The band between two ellipses about the same middle, over the part of the
+   way round from angle `from` to `to` (radians, 0 to the right and going
+   down the screen): the outer is (rx0, ry0) with its middle at (cx, cy0), the
+   inner (rx1, ry1) at (cx, cy1). The ring round the face is the whole way
+   round with one middle; the disc's side is the lower half, the outer moved
+   down by the disc's thickness. */
+static void manCompassBand(float cx, float cy0, float rx0, float ry0,
+                           float cy1, float rx1, float ry1, float from,
+                           float to, SDL_FColor c) {
+  SDL_Vertex v[(MAN_COMPASS_SEGMENTS + 1) * 2];
+  int idx[MAN_COMPASS_SEGMENTS * 6];
+  int steps = MAN_COMPASS_SEGMENTS;
+  SDL_zeroa(v);
+  for (int i = 0; i <= steps; i++) {
+    float a = from + (to - from) * (float)i / (float)steps;
+    float ca = SDL_cosf(a), sa = SDL_sinf(a);
+    v[i * 2].position.x     = cx + rx0 * ca;
+    v[i * 2].position.y     = cy0 + ry0 * sa;
+    v[i * 2].color          = c;
+    v[i * 2 + 1].position.x = cx + rx1 * ca;
+    v[i * 2 + 1].position.y = cy1 + ry1 * sa;
+    v[i * 2 + 1].color      = c;
+  }
+  for (int i = 0; i < steps; i++) {
+    idx[i * 6]     = i * 2;
+    idx[i * 6 + 1] = i * 2 + 1;
+    idx[i * 6 + 2] = i * 2 + 2;
+    idx[i * 6 + 3] = i * 2 + 1;
+    idx[i * 6 + 4] = i * 2 + 3;
+    idx[i * 6 + 5] = i * 2 + 2;
+  }
+  SDL_RenderGeometry(gRenderer, NULL, v, (steps + 1) * 2, idx, steps * 6);
+}
+
+/* A convex shape of up to eight corners, given as x then y, filled. */
+static void manCompassFillShape(const float *xy, int count, SDL_FColor c) {
+  SDL_Vertex v[8];
+  int idx[18];
+  if (count < 3 || count > 8) return;
+  SDL_zeroa(v);
+  for (int i = 0; i < count; i++) {
+    v[i].position.x = xy[i * 2];
+    v[i].position.y = xy[i * 2 + 1];
+    v[i].color = c;
+  }
+  for (int i = 0; i < count - 2; i++) {
+    idx[i * 3]     = 0;
+    idx[i * 3 + 1] = i + 1;
+    idx[i * 3 + 2] = i + 2;
+  }
+  SDL_RenderGeometry(gRenderer, NULL, v, count, idx, (count - 2) * 3);
+}
+
+/* A line `width` pixels wide, as one filled quad. */
+static void manCompassLine(float x0, float y0, float x1, float y1, float width,
+                           SDL_FColor c) {
+  float dx = x1 - x0, dy = y1 - y0;
+  float len = SDL_sqrtf(dx * dx + dy * dy);
+  if (len <= 0.0f) return;
+  float px = -dy / len * width * 0.5f;
+  float py =  dx / len * width * 0.5f;
+  float xy[8] = { x0 + px, y0 + py, x1 + px, y1 + py,
+                  x1 - px, y1 - py, x0 - px, y0 - py };
+  manCompassFillShape(xy, 4, c);
+}
+
+static void sdl3DrawManCompassShape(float dstX, float dstY, float scale,
+                                    float stroke, int state, TURNTYPE angle,
+                                    float yaw, float pitch, Uint8 alpha) {
+  float cx    = dstX + ((float)MAN_STATUS_CENTER_X + 1.0f) * scale;
+  float boxCy = dstY + ((float)MAN_STATUS_CENTER_Y + 1.0f) * scale;
+  float r     = ((float)MAN_STATUS_RADIUS - 1.0f) * scale;
+  if (r < 2.0f) return;
+
+  float squash = scene3dCompassSquash(pitch);
+  float ry     = r * squash;
+  float edge   = scene3dCompassEdge(pitch) * r;
+  /* The face and the side under it, together, in the middle of the box. */
+  float cy     = boxCy - edge * 0.5f;
+  float north  = scene3dCompassScreenBearing(0.0f, yaw);
+  float rim    = stroke;
+  if (rim > r * 0.3f) rim = r * 0.3f;
+
+  /* The disc's side: the band below the face's lower edge, down to the same
+     edge moved down by the disc's thickness. */
+  if (edge >= 0.5f) {
+    manCompassBand(cx, cy + edge, r, ry, cy, r, ry, 0.0f,
+                   (float)(RADIANS_MAX * 0.5), manCompassColour(78, 84, 92, alpha));
+  }
+
+  /* The face. */
+  if (state == MAN_COMPASS_DEAD) {
+    manCompassFillEllipse(cx, cy, r, ry, manCompassColour(200, 80, 0, alpha));
+  } else {
+    manCompassFillEllipse(cx, cy, r, ry, manCompassColour(26, 30, 36, alpha));
+  }
+
+  /* East, south and west: short grey ticks in from the rim. */
+  {
+    SDL_FColor tick = manCompassColour(150, 156, 164, alpha);
+    float tickW = rim * 0.75f;
+    if (tickW < 1.0f) tickW = 1.0f;
+    for (int q = 1; q < 4; q++) {
+      float b = north + (float)q * (float)(RADIANS_MAX * 0.25);
+      float x0, y0, x1, y1;
+      scene3dCompassPoint(cx, cy, r, squash, b, 0.74f, &x0, &y0);
+      scene3dCompassPoint(cx, cy, r, squash, b, 1.0f, &x1, &y1);
+      manCompassLine(x0, y0, x1, y1, tickW, tick);
+    }
+  }
+
+  /* North: a red notch from the rim inwards, lying on the disc, with a dark
+     edge so it still shows on the dead builder's orange. */
+  {
+    bool  tight  = r < MAN_COMPASS_SMALL;
+    float inTo   = tight ? MAN_COMPASS_SMALL_NOTCH_IN : MAN_COMPASS_NOTCH_IN;
+    float across = tight ? MAN_COMPASS_SMALL_NOTCH_HALF : MAN_COMPASS_NOTCH_HALF;
+    float xy[6];
+    scene3dCompassPlace(cx, cy, r, squash, north, inTo, 0.0f, &xy[0], &xy[1]);
+    scene3dCompassPlace(cx, cy, r, squash, north, 1.0f, across, &xy[2], &xy[3]);
+    scene3dCompassPlace(cx, cy, r, squash, north, 1.0f, -across, &xy[4], &xy[5]);
+    manCompassFillShape(xy, 3, manCompassColour(230, 50, 45, alpha));
+    if (!tight) {
+      float edgeW = rim * 0.6f;
+      if (edgeW < 1.0f) edgeW = 1.0f;
+      SDL_FColor dark = manCompassColour(0, 0, 0, alpha);
+      manCompassLine(xy[0], xy[1], xy[2], xy[3], edgeW, dark);
+      manCompassLine(xy[0], xy[1], xy[4], xy[5], edgeW, dark);
+    }
+  }
+
+  /* The N, upright on the screen whichever way north lies, where there is
+     room for one. */
+  if (r >= MAN_COMPASS_LETTER_MIN) {
+    float lx, ly;
+    scene3dCompassPoint(cx, cy, r, squash, north, MAN_COMPASS_LETTER_AT,
+                        &lx, &ly);
+    float h = r * MAN_COMPASS_LETTER_H;
+    float w = h * 0.72f;
+    float lw = h * 0.20f;
+    if (lw < 1.0f) lw = 1.0f;
+    SDL_FColor ink = manCompassColour(255, 255, 255, alpha);
+    float left = lx - w * 0.5f, right = lx + w * 0.5f;
+    float top = ly - h * 0.5f, bottom = ly + h * 0.5f;
+    manCompassLine(left, bottom, left, top, lw, ink);
+    manCompassLine(left, top, right, bottom, lw, ink);
+    manCompassLine(right, bottom, right, top, lw, ink);
+  }
+
+  /* The ring round the face: white, as the classic ring is, while there is a
+     builder to show; grey with him in the tank. */
+  {
+    SDL_FColor ring = (state == MAN_COMPASS_IN_TANK)
+                          ? manCompassColour(150, 156, 164, alpha)
+                          : manCompassColour(255, 255, 255, alpha);
+    float innerY = ry - rim;
+    if (innerY < 0.0f) innerY = 0.0f;
+    manCompassBand(cx, cy, r, ry, cy, r - rim, innerY, 0.0f,
+                   (float)RADIANS_MAX, ring);
+  }
+
+  /* The pointer, lying on the disc: a shaft through the middle and a head
+     at the builder's end, edged in black. */
+  if (state == MAN_COMPASS_OUT) {
+    float b = scene3dCompassScreenBearing(scene3dCompassBuilderBearing(angle),
+                                          yaw);
+    float shaft[8], head[6];
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_TAIL,
+                        -MAN_COMPASS_SHAFT_HALF, &shaft[0], &shaft[1]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_HEAD_BASE,
+                        -MAN_COMPASS_SHAFT_HALF, &shaft[2], &shaft[3]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_HEAD_BASE,
+                        MAN_COMPASS_SHAFT_HALF, &shaft[4], &shaft[5]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_TAIL,
+                        MAN_COMPASS_SHAFT_HALF, &shaft[6], &shaft[7]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_TIP, 0.0f,
+                        &head[0], &head[1]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_HEAD_BASE,
+                        MAN_COMPASS_HEAD_HALF, &head[2], &head[3]);
+    scene3dCompassPlace(cx, cy, r, squash, b, MAN_COMPASS_HEAD_BASE,
+                        -MAN_COMPASS_HEAD_HALF, &head[4], &head[5]);
+
+    /* The edge first, as the same shapes a little larger, so the fill on top
+       leaves a dark line round the outside only. */
+    float grow = r * 0.045f;
+    if (grow < 0.5f) grow = 0.5f;
+    SDL_FColor dark = manCompassColour(0, 0, 0, alpha);
+    float outline[] = {
+      shaft[0], shaft[1], shaft[2], shaft[3], head[4], head[5],
+      head[0], head[1], head[2], head[3], shaft[4], shaft[5],
+      shaft[6], shaft[7],
+    };
+    for (int i = 0; i < 7; i++) {
+      int j = (i + 1) % 7;
+      manCompassLine(outline[i * 2], outline[i * 2 + 1], outline[j * 2],
+                     outline[j * 2 + 1], grow * 2.0f, dark);
+    }
+    SDL_FColor fill = manCompassColour(255, 236, 120, alpha);
+    manCompassFillShape(shaft, 4, fill);
+    manCompassFillShape(head, 3, fill);
+  }
+}
+
+/* The disc above into the HUD's man-status box, faded with the panel. It is
+   drawn solid into a texture of its own and that is put down at the panel's
+   alpha: drawn straight at the alpha, each piece would show through the one
+   over it, the N through the pointer and the pointer's dark edge through its
+   fill. The texture covers the box's whole pixels and is put down on them
+   1:1, so nothing is resampled. Straight to the target at the alpha, as
+   second best, if the texture cannot be made. */
+static void sdl3DrawManCompass(const SDL_FRect *box, float scale, float stroke,
+                               int state, TURNTYPE angle, float yaw,
+                               float pitch, Uint8 alpha) {
+  float x0 = SDL_floorf(box->x);
+  float y0 = SDL_floorf(box->y);
+  int   w  = (int)SDL_ceilf(box->x + box->w) - (int)x0;
+  int   h  = (int)SDL_ceilf(box->y + box->h) - (int)y0;
+  if (w < 1 || h < 1) return;
+
+  if (gManCompassTex != NULL && (gManCompassTexW != w || gManCompassTexH != h)) {
+    SDL_DestroyTexture(gManCompassTex);
+    gManCompassTex = NULL;
+  }
+  if (gManCompassTex == NULL) {
+    gManCompassTex = SDL_CreateTexture(gRenderer, SDL_PIXELFORMAT_RGBA8888,
+                                       SDL_TEXTUREACCESS_TARGET, w, h);
+    if (gManCompassTex != NULL) {
+      SDL_SetTextureScaleMode(gManCompassTex, SDL_SCALEMODE_NEAREST);
+      gManCompassTexW = w;
+      gManCompassTexH = h;
+    }
+  }
+  if (gManCompassTex == NULL) {
+    sdl3DrawManCompassShape(box->x, box->y, scale, stroke, state, angle, yaw,
+                            pitch, alpha);
+    return;
+  }
+
+  SDL_Texture *prevTarget = SDL_GetRenderTarget(gRenderer);
+  SDL_SetRenderTarget(gRenderer, gManCompassTex);
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, 0);
+  SDL_RenderFillRect(gRenderer, NULL); /* avoid SDL3 Metal sampler bug in SDL_RenderClear */
+  SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+  sdl3DrawManCompassShape(box->x - x0, box->y - y0, scale, stroke, state,
+                          angle, yaw, pitch, 255);
+  SDL_SetRenderTarget(gRenderer, prevTarget);
+
+  SDL_SetTextureBlendMode(gManCompassTex, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureAlphaMod(gManCompassTex, alpha);
+  SDL_FRect dst = { x0, y0, (float)w, (float)h };
+  SDL_RenderTexture(gRenderer, gManCompassTex, NULL, &dst);
+  SDL_SetTextureAlphaMod(gManCompassTex, 255);
+}
+#endif
 
 /* Render thread only: rebuild the man-status texture from the cached
    (dead, angle) values, at the zoom factor the classic chrome is drawn at.

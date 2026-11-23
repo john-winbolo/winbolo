@@ -1745,8 +1745,10 @@ static bool panelsShareKeyboard(void) {
                                         pixel the pointer is dragged */
 #define VIEW3D_NOTICE_MS      6000
 #define VIEW3D_INSET_GRIP     12.0f  /* side of the corner map's resize grip */
-#define VIEW3D_INSET_WEDGE    14.0f  /* length of the camera wedge on it */
-#define VIEW3D_INSET_WEDGE_HALF 0.45f /* radians the wedge opens either side */
+#define VIEW3D_INSET_WEDGE    14.0f  /* least length of the camera wedge on it */
+#define VIEW3D_INSET_WEDGE_SHARE 0.24f /* and its length as a share of the
+                                          map's side */
+#define VIEW3D_INSET_WEDGE_ARC 13    /* points along the wedge's far edge */
 
 static bool        s_view3dApplied     = false;
 static bool        s_view3dTold        = false;
@@ -2328,10 +2330,10 @@ static bool view3dInsetInput(float rx, float ry, float left, float top,
 
 /* The corner map's picture at (left, top), size pixels a side: the classic
  * map round the player, north up, with a wedge on the player's tank opening
- * the way the 3D camera looks, and the grip in the top right corner. yaw is
- * the camera's, radians clockwise from north. */
+ * the way the 3D camera looks, as wide as it sees, and the grip in the top
+ * right corner. No wedge without a camera. */
 static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
-                            float yaw) {
+                            const Scene3dCamera *camera) {
     ImVec2 lo(left, top), hi(left + size, top + size);
     dl->AddRectFilled(lo, hi, IM_COL32(0, 0, 0, 200), 3.0f);
     SDL_Texture *tex = overviewViewGetTexture(s_view3dInset);
@@ -2343,20 +2345,57 @@ static void view3dInsetDraw(ImDrawList *dl, float left, float top, float size,
         imguiPushNearestSamplingOn(dl);
         dl->AddImage((ImTextureID)tex, lo, hi);
         imguiPopNearestSamplingOn(dl);
-        if (s_view3dInsetTankShown) {
+        if (s_view3dInsetTankShown && camera != nullptr) {
             float sx = left + s_view3dInsetTankSX * size / (float)texW;
             float sy = top + s_view3dInsetTankSY * size / (float)texH;
-            float xy[6];
-            scene3dInsetWedge(sx, sy, yaw, VIEW3D_INSET_WEDGE,
-                              VIEW3D_INSET_WEDGE_HALF, xy);
+            /* As wide as the camera sees across, and longer on a larger map:
+               a fan from the tank, solid there and fading to nothing at its
+               far edge, with its two sides drawn in the same way. */
+            float half = scene3dInsetWedgeHalfAngle(camera->fovY, camera->viewW,
+                                                    camera->viewH);
+            float length = size * VIEW3D_INSET_WEDGE_SHARE;
+            if (length < VIEW3D_INSET_WEDGE) length = VIEW3D_INSET_WEDGE;
+            float arc[VIEW3D_INSET_WEDGE_ARC * 2];
+            scene3dInsetWedgeArc(sx, sy, camera->yaw, length, half,
+                                 VIEW3D_INSET_WEDGE_ARC, arc);
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            const ImU32 inner = IM_COL32(255, 255, 255, 120);
+            const ImU32 outer = IM_COL32(255, 255, 255, 0);
             dl->PushClipRect(lo, hi, true);
-            dl->AddTriangleFilled(ImVec2(xy[0], xy[1]), ImVec2(xy[2], xy[3]),
-                                  ImVec2(xy[4], xy[5]),
-                                  IM_COL32(255, 255, 255, 70));
-            dl->AddLine(ImVec2(xy[0], xy[1]), ImVec2(xy[2], xy[3]),
-                        IM_COL32(255, 255, 255, 200), 1.0f);
-            dl->AddLine(ImVec2(xy[0], xy[1]), ImVec2(xy[4], xy[5]),
-                        IM_COL32(255, 255, 255, 200), 1.0f);
+            dl->PrimReserve((VIEW3D_INSET_WEDGE_ARC - 1) * 3,
+                            VIEW3D_INSET_WEDGE_ARC + 1);
+            ImDrawIdx first = (ImDrawIdx)dl->_VtxCurrentIdx;
+            dl->PrimWriteVtx(ImVec2(sx, sy), uv, inner);
+            for (int i = 0; i < VIEW3D_INSET_WEDGE_ARC; i++) {
+                dl->PrimWriteVtx(ImVec2(arc[i * 2], arc[i * 2 + 1]), uv, outer);
+            }
+            for (int i = 0; i < VIEW3D_INSET_WEDGE_ARC - 1; i++) {
+                dl->PrimWriteIdx(first);
+                dl->PrimWriteIdx((ImDrawIdx)(first + 1 + i));
+                dl->PrimWriteIdx((ImDrawIdx)(first + 2 + i));
+            }
+            /* The sides: a strip a pixel and a half wide along each, from
+               nearly solid at the tank to clear at the far end. */
+            for (int s = 0; s < 2; s++) {
+                float ex = arc[s == 0 ? 0 : (VIEW3D_INSET_WEDGE_ARC - 1) * 2];
+                float ey = arc[s == 0 ? 1 : (VIEW3D_INSET_WEDGE_ARC - 1) * 2 + 1];
+                float dx = ex - sx, dy = ey - sy;
+                float len = SDL_sqrtf(dx * dx + dy * dy);
+                if (len <= 0.0f) continue;
+                float px = -dy / len * 0.75f, py = dx / len * 0.75f;
+                dl->PrimReserve(6, 4);
+                ImDrawIdx q = (ImDrawIdx)dl->_VtxCurrentIdx;
+                dl->PrimWriteVtx(ImVec2(sx + px, sy + py), uv, IM_COL32(255, 255, 255, 220));
+                dl->PrimWriteVtx(ImVec2(ex + px, ey + py), uv, outer);
+                dl->PrimWriteVtx(ImVec2(ex - px, ey - py), uv, outer);
+                dl->PrimWriteVtx(ImVec2(sx - px, sy - py), uv, IM_COL32(255, 255, 255, 220));
+                dl->PrimWriteIdx(q);
+                dl->PrimWriteIdx((ImDrawIdx)(q + 1));
+                dl->PrimWriteIdx((ImDrawIdx)(q + 2));
+                dl->PrimWriteIdx(q);
+                dl->PrimWriteIdx((ImDrawIdx)(q + 2));
+                dl->PrimWriteIdx((ImDrawIdx)(q + 3));
+            }
             dl->PopClipRect();
         }
     }
@@ -3684,9 +3723,8 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     view3dHint(dl, rx, ry, rw, rh, clear);
     view3dCameraNotice(dl, &keys, noteX, noteY);
     if (insetSize > 0.0f) {
-        const Scene3dCamera *camera = scene3dViewCamera(view);
         view3dInsetDraw(dl, insetLeft, insetTop, insetSize,
-                        camera != nullptr ? camera->yaw : 0.0f);
+                        scene3dViewCamera(view));
     }
     dl->PopClipRect();
 }

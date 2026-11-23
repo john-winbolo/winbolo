@@ -5240,6 +5240,7 @@ int run_scene3d_entities_smoke(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);
+int run_scene3d_compass(void);
 /* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */

@@ -97,3 +97,31 @@ void scene3dInsetWedge(float cx, float cy, float yaw, float length,
   xy[4] = cx + sinf(right) * length;
   xy[5] = cy - cosf(right) * length;
 }
+
+float scene3dInsetWedgeHalfAngle(float fovY, float viewW, float viewH) {
+  float half;
+  if (!(viewW > 0.0f) || !(viewH > 0.0f) || !(fovY > 0.0f)) {
+    return SCENE3D_INSET_WEDGE_HALF_LEAST;
+  }
+  half = atanf(tanf(fovY * 0.5f) * viewW / viewH);
+  if (!(half >= SCENE3D_INSET_WEDGE_HALF_LEAST)) {
+    half = SCENE3D_INSET_WEDGE_HALF_LEAST;
+  }
+  if (half > SCENE3D_INSET_WEDGE_HALF_MOST) {
+    half = SCENE3D_INSET_WEDGE_HALF_MOST;
+  }
+  return half;
+}
+
+void scene3dInsetWedgeArc(float cx, float cy, float yaw, float length,
+                          float halfAngle, int count, float *xy) {
+  int i;
+  if (count < 2) {
+    count = 2;
+  }
+  for (i = 0; i < count; i++) {
+    float a = yaw - halfAngle + 2.0f * halfAngle * (float)i / (float)(count - 1);
+    xy[i * 2]     = cx + sinf(a) * length;
+    xy[i * 2 + 1] = cy - cosf(a) * length;
+  }
+}

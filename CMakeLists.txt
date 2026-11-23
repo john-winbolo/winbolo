@@ -3423,6 +3423,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_entities.c
     src/gui/sdl3/scene3d/scene3d_camera.c
     src/gui/sdl3/scene3d/scene3d_inset.c
+    src/gui/sdl3/scene3d/scene3d_compass.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
 )
@@ -8388,6 +8389,7 @@ set(_unit_test_names
     scene3d_entities_smoke
     scene3d_inset_size
     scene3d_inset_wedge
+    scene3d_compass
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread
