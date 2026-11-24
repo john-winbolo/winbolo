@@ -158,6 +158,11 @@ bool scene3dViewLookHeld(const Scene3dView *v);
  * goes back (scene3dCameraLookKeep). Off unless set. */
 void scene3dViewLookKeep(Scene3dView *v, bool keep);
 
+/* While off is set the camera has been moved off the tank: the focus given
+ * (scene3dViewSetFocus) is the point it looks at and the heading its facing,
+ * at every slide (scene3dCameraSetOffTank). Off unless set. */
+void scene3dViewSetOffTank(Scene3dView *v, bool off);
+
 /* Where the camera sits when the snapshot has no living local tank and no
  * item view to follow: map squares, and a heading in radians clockwise from
  * north. A host with no local player (the Log Viewer) calls this every frame

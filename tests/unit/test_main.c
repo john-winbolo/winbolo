@@ -3049,6 +3049,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_camera_project",                run_scene3d_camera_project                  },
     { "scene3d_camera_pick",                   run_scene3d_camera_pick                     },
     { "scene3d_camera_rig",                    run_scene3d_camera_rig                      },
+    { "scene3d_camera_off_tank",               run_scene3d_camera_off_tank                 },
     { "scene3d_entities_heading",              run_scene3d_entities_heading                },
     { "scene3d_entities_lists",                run_scene3d_entities_lists                  },
     { "scene3d_entities_motion",               run_scene3d_entities_motion                 },

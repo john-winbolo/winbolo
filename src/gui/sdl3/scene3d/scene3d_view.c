@@ -721,6 +721,12 @@ void scene3dViewLookKeep(Scene3dView *v, bool keep) {
   }
 }
 
+void scene3dViewSetOffTank(Scene3dView *v, bool off) {
+  if (v != NULL) {
+    scene3dCameraSetOffTank(&v->camera, off);
+  }
+}
+
 void scene3dViewSetFocus(Scene3dView *v, float mapX, float mapY,
                          float heading) {
   if (v == NULL) {

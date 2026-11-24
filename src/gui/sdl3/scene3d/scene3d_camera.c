@@ -265,6 +265,35 @@ void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep) {
   cam->lookKeep = keep;
 }
 
+void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
+  if (off && !cam->offTank) {
+    /* What the camera looks at becomes what it is on, with no look-ahead
+       left to add: the picture stays as it was. */
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
+    cam->focus[0] = at[0];
+    cam->focus[2] = at[2];
+    cam->offBlend = 1.0f;
+  }
+  cam->offTank = off;
+}
+
+/* How far ahead of its focus, along the way it faces, the camera looks:
+   less round a thing that stands still, and none off the tank. */
+static float rigAhead(const Scene3dCamera *cam) {
+  float ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, cam->slide) *
+                (1.0f - cam->itemBlend);
+  if (cam->offBlend > 0.0f) ahead *= 1.0f - cam->offBlend;
+  return ahead;
+}
+
+void scene3dCameraLookedAt(const Scene3dCamera *cam, float point[3]) {
+  float ahead = rigAhead(cam);
+  point[0] = cam->focus[0] + sinf(cam->yaw) * ahead;
+  point[1] = cam->focus[1];
+  point[2] = cam->focus[2] - cosf(cam->yaw) * ahead;
+}
+
 void scene3dCameraGroundMove(float yaw, float across, float ahead, float *dx,
                              float *dy) {
   /* Looking along yaw, ahead on the ground is (sin, -cos) and the right
@@ -344,7 +373,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->farZ = SCENE3D_CAM_FAR;
 
   cameraAxes(cam, right, up, forward);
-  ahead = lerp(SCENE3D_CAM_CHASE_LOOK_AHEAD, 0.0f, s) * (1.0f - item);
+  ahead = rigAhead(cam);
   cam->target[0] = cam->focus[0] + sinf(cam->yaw) * ahead;
   cam->target[1] = cam->focus[1];
   cam->target[2] = cam->focus[2] - cosf(cam->yaw) * ahead;
@@ -487,6 +516,9 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       !isfinite(dt)) {
     return;
   }
+  /* Off the tank the heading given is the camera's own facing, at any
+     slide. */
+  if (cam->offTank && !cam->item) wantYaw = wrapPi(heading);
   taken = scene3dEntitiesTakeShakeIn(cam->entities);
   if (taken > cam->shake) cam->shake = taken;
   if (dt > 0.0f) {
@@ -517,6 +549,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[2] = z;
     cam->followYaw = wantYaw;
     cam->itemBlend = cam->item ? 1.0f : 0.0f;
+    cam->offBlend = cam->offTank ? 1.0f : 0.0f;
     cam->placed = true;
   } else {
     float move = 1.0f - expf(-SCENE3D_CAM_MOVE_RATE * dt);
@@ -528,6 +561,14 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->followYaw =
         wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     cam->itemBlend += ((cam->item ? 1.0f : 0.0f) - cam->itemBlend) * turn;
+    if (cam->offTank) {
+      cam->offBlend = 1.0f;
+    } else if (cam->offBlend > 0.0f) {
+      /* Back on the tank: the look-ahead comes back in its own time, and
+         exactly so at the end. */
+      cam->offBlend -= cam->offBlend * turn;
+      if (cam->offBlend < 0.001f) cam->offBlend = 0.0f;
+    }
   }
   if (!cam->lookHeld && !cam->lookKeep &&
       (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {

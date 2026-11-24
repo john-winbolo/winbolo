@@ -1015,3 +1015,236 @@ int run_scene3d_camera_rig(void) {
     }
     return 0;
 }
+
+/* ---- a camera moved off the tank ---- */
+
+#define OFF_DT (1.0f / 60.0f)
+
+/* A camera following a tank at (tx, 0, tz) facing heading, at this slide,
+ * settled there, with no shake. */
+static void offFollowing(Scene3dCamera *cam, float slide, float heading,
+                         float tx, float tz) {
+    int i;
+    scene3dCameraInit(cam);
+    scene3dCameraSetViewport(cam, 1280.0f, 720.0f);
+    cam->shakeOff = true;
+    scene3dCameraSetSlide(cam, slide);
+    scene3dCameraUpdate(cam, tx, 0.0f, tz, heading, 0.0f);
+    for (i = 0; i < 30; i++) {
+        scene3dCameraUpdate(cam, tx, 0.0f, tz, heading, OFF_DT);
+    }
+}
+
+/* Takes the camera off the tank as the 3D view does: where it looks now,
+ * facing the way the rig faces, with a look round kept. at gives the point
+ * and heading the facing the caller hands every update from then on. */
+static void offLeave(Scene3dCamera *cam, float at[3], float *heading) {
+    scene3dCameraLookedAt(cam, at);
+    *heading = cam->followYaw;
+    scene3dCameraSetOffTank(cam, true);
+    scene3dCameraLookKeep(cam, true);
+}
+
+static float offDist(const float a[3], const float b[3]) {
+    float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+static float offAngle(float a, float b) {
+    float d = fmodf(a - b + 3.0f * PI_F, 2.0f * PI_F);
+    if (d < 0.0f) d += 2.0f * PI_F;
+    return fabsf(d - PI_F);
+}
+
+/* The point looked at is drawn in the middle of the picture. */
+static bool offCentred(const Scene3dCamera *cam, const float at[3]) {
+    float sx = 0.0f, sy = 0.0f;
+    if (!scene3dCameraWorldToScreen(cam, at, &sx, &sy)) return false;
+    return fabsf(sx - 640.0f) < 0.05f && fabsf(sy - 360.0f) < 0.05f;
+}
+
+int run_scene3d_camera_off_tank(void) {
+    Scene3dCamera cam, ref;
+    float at[3], now[3], heading = 0.0f;
+    int i;
+    const float tx = 120.5f, tz = 90.5f, tankHeading = 2.2f;
+
+    /* ---- following is as it was ---- */
+    /* Off unless set, and the point looked at is the tank with the rig's
+     * look-ahead along the way it faces. */
+    {
+        const float slides[4] = { 0.0f, 0.3f, 0.7f, 1.0f };
+        for (i = 0; i < 4; i++) {
+            float ahead = 3.0f * (1.0f - slides[i]);
+            offFollowing(&cam, slides[i], tankHeading, tx, tz);
+            UT_ASSERT(!cam.offTank && cam.offBlend == 0.0f);
+            scene3dCameraLookedAt(&cam, at);
+            UT_ASSERT(fabsf(at[0] - (tx + sinf(cam.yaw) * ahead)) < 1e-4f);
+            UT_ASSERT(fabsf(at[2] - (tz - cosf(cam.yaw) * ahead)) < 1e-4f);
+            UT_ASSERT(at[0] == cam.target[0] && at[2] == cam.target[2]);
+            /* North from SCENE3D_CAM_FOLLOW_UNTIL up, the tank's way below. */
+            UT_ASSERT(offAngle(cam.yaw, slides[i] < SCENE3D_CAM_FOLLOW_UNTIL
+                                            ? tankHeading
+                                            : 0.0f) < 1e-3f);
+        }
+    }
+
+    /* ---- leaving the tank ---- */
+    /* Below and above SCENE3D_CAM_FOLLOW_UNTIL, with and without a look
+     * round: the point looked at, the facing and the eye are where they were,
+     * at the switch and after. */
+    {
+        const float slides[2] = { 0.3f, 0.8f };
+        int s, look;
+        for (s = 0; s < 2; s++) {
+            for (look = 0; look < 2; look++) {
+                float before[3], eye[3], yaw;
+                offFollowing(&cam, slides[s], tankHeading, tx, tz);
+                if (look) {
+                    scene3dCameraLookHold(&cam, true);
+                    scene3dCameraLookBy(&cam, 0.5f, 0.1f);
+                    scene3dCameraUpdate(&cam, tx, 0.0f, tz, tankHeading, OFF_DT);
+                }
+                scene3dCameraLookedAt(&cam, before);
+                memcpy(eye, cam.eye, sizeof(eye));
+                yaw = cam.yaw;
+                offLeave(&cam, at, &heading);
+                if (look) scene3dCameraLookHold(&cam, false);
+                UT_ASSERT(offDist(at, before) == 0.0f);
+                for (i = 0; i < 90; i++) {
+                    scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading,
+                                        OFF_DT);
+                    scene3dCameraLookedAt(&cam, now);
+                    UT_ASSERT(offDist(now, before) < 1e-4f);
+                    UT_ASSERT(offAngle(cam.yaw, yaw) < 1e-5f);
+                    UT_ASSERT(offDist(cam.eye, eye) < 1e-3f);
+                }
+                UT_ASSERT(offCentred(&cam, at));
+            }
+        }
+    }
+
+    /* ---- tilt off the tank ---- */
+    /* Through the whole slide and back, across SCENE3D_CAM_FOLLOW_UNTIL both
+     * ways, with a turn made by a right-drag: the point looked at stays in the
+     * middle of the picture and the facing does not change. A following
+     * camera given the same turns north and moves its point. */
+    {
+        float yaw;
+        int step;
+        offFollowing(&cam, 0.3f, tankHeading, tx, tz);
+        offLeave(&cam, at, &heading);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.6f, 0.0f);
+        scene3dCameraLookHold(&cam, false);
+        scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+        yaw = cam.yaw;
+        UT_ASSERT(offAngle(yaw, tankHeading + 0.6f) < 1e-4f);
+        for (step = 0; step <= 200; step++) {
+            /* 0.3 up to 1, down to 0, and up to 0.3 again. */
+            float slide = step <= 70    ? 0.3f + 0.01f * (float)step
+                          : step <= 170 ? 1.0f - 0.01f * (float)(step - 70)
+                                        : 0.01f * (float)(step - 170);
+            scene3dCameraSetSlide(&cam, slide);
+            scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+            scene3dCameraLookedAt(&cam, now);
+            UT_ASSERT(offDist(now, at) < 1e-4f);
+            UT_ASSERT(offAngle(cam.yaw, yaw) < 1e-5f);
+            UT_ASSERT(offCentred(&cam, at));
+        }
+
+        offFollowing(&ref, 0.3f, tankHeading, tx, tz);
+        scene3dCameraLookedAt(&ref, at);
+        for (i = 0; i < 120; i++) {
+            scene3dCameraSetSlide(&ref, 0.9f);
+            scene3dCameraUpdate(&ref, tx, 0.0f, tz, tankHeading, OFF_DT);
+        }
+        scene3dCameraLookedAt(&ref, now);
+        UT_ASSERT(offDist(now, at) > 1.0f);
+        UT_ASSERT(offAngle(ref.yaw, 0.0f) < 1e-2f);
+    }
+
+    /* ---- zoom off the tank, into tilt and back ---- */
+    /* As the wheel does: rungs out to the furthest, then on up towards
+     * straight down a step of slide at a time, then all the way back in.
+     * The point looked at stays in the middle and the facing stays. */
+    {
+        const float tilt = 0.125f;
+        float zoom = 1.0f, slide = 0.2f, yaw;
+        int n;
+        offFollowing(&cam, slide, tankHeading, tx, tz);
+        offLeave(&cam, at, &heading);
+        scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+        yaw = cam.yaw;
+        for (n = 0; n < 24; n++) {
+            if (n < 12) {
+                /* Out. */
+                if (scene3dCameraZoomStep(zoom, -1, slide) == zoom) {
+                    if (slide < 1.0f) slide += tilt;
+                } else {
+                    zoom = scene3dCameraZoomStep(zoom, -1, slide);
+                }
+            } else {
+                /* In: down first, then nearer. */
+                if (slide > 0.0f) {
+                    slide -= tilt;
+                } else {
+                    zoom = scene3dCameraZoomStep(zoom, 1, slide);
+                }
+            }
+            if (slide < 0.0f) slide = 0.0f;
+            if (slide > 1.0f) slide = 1.0f;
+            scene3dCameraSetSlide(&cam, slide);
+            for (i = 0; i < 4; i++) {
+                scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+                scene3dCameraZoom(&cam, scene3dCameraZoomAllowed(zoom, slide));
+                scene3dCameraLookedAt(&cam, now);
+                UT_ASSERT(offDist(now, at) < 1e-4f);
+                UT_ASSERT(offAngle(cam.yaw, yaw) < 1e-5f);
+                UT_ASSERT(offCentred(&cam, at));
+            }
+            if (n == 11) UT_ASSERT(slide == 1.0f && zoom == 2.0f);
+        }
+        UT_ASSERT(slide == 0.0f);
+    }
+
+    /* ---- back to the tank ---- */
+    /* The way back moves the camera a little each frame, never a jump, and
+     * ends exactly as a camera that never left. */
+    {
+        float last[3], heading0;
+        offFollowing(&cam, 0.3f, tankHeading, tx, tz);
+        offLeave(&cam, at, &heading);
+        heading0 = heading;
+        for (i = 0; i < 60; i++) {
+            at[0] += 0.2f;
+            scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+        }
+        scene3dCameraSetOffTank(&cam, false);
+        scene3dCameraLookKeep(&cam, false);
+        UT_ASSERT(cam.offBlend == 1.0f);
+        scene3dCameraLookedAt(&cam, last);
+        for (i = 0; i < 240; i++) {
+            /* The 3D view eases the focus to the tank over 0.45 s, then
+               hands the tank itself. */
+            float t = (float)(i + 1) * OFF_DT / 0.45f;
+            float x = tx, z = tz, h = tankHeading;
+            if (t < 1.0f) {
+                float e = t * t * (3.0f - 2.0f * t);
+                x = at[0] + (tx - at[0]) * e;
+                z = at[2] + (tz - at[2]) * e;
+                h = heading0;
+            }
+            scene3dCameraUpdate(&cam, x, 0.0f, z, h, OFF_DT);
+            scene3dCameraLookedAt(&cam, now);
+            UT_ASSERT(offDist(now, last) < 1.0f);
+            memcpy(last, now, sizeof(last));
+        }
+        UT_ASSERT(!cam.offTank && cam.offBlend == 0.0f);
+        offFollowing(&ref, 0.3f, tankHeading, tx, tz);
+        UT_ASSERT(offDist(cam.target, ref.target) < 1e-3f);
+        UT_ASSERT(offDist(cam.eye, ref.eye) < 1e-3f);
+        UT_ASSERT(offAngle(cam.yaw, ref.yaw) < 1e-4f);
+    }
+    return 0;
+}

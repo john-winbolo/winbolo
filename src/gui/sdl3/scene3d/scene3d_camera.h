@@ -179,6 +179,12 @@ typedef struct Scene3dCamera {
    * False, which scene3dCameraInit leaves, is a tank. */
   bool  item;
   float itemBlend;  /* 0 a tank's framing .. 1 an item's; eased by updates */
+  /* Set through scene3dCameraSetOffTank while the player has moved the
+   * camera off the tank. False, which scene3dCameraInit leaves, follows. */
+  bool  offTank;
+  float offBlend;   /* 1 off the tank .. 0 following: 1 at once when the
+                       camera leaves the tank, eased back to 0 by updates
+                       once it follows again */
   /* The record of the ground a pick is made against: the one the view that
    * owns this camera syncs (scene3d_ground.h). NULL, which scene3dCameraInit
    * leaves, is the map of whichever record was synced last in the process. */
@@ -210,6 +216,24 @@ void scene3dCameraLookBy(Scene3dCamera *cam, float yaw, float pitch);
  * is pointing where they like. Cleared, a look left standing goes back the
  * short way over the next updates, as one let go does. Off unless set. */
 void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
+
+/* A camera the player has moved off the tank. While off is set, what an
+ * update is given is the point the camera looks at and the way it faces:
+ * there is no look-ahead at any slide, so a change of slide or zoom turns the
+ * camera about that point and leaves it in the middle of the picture, and the
+ * facing is the heading given at every slide, never north from
+ * SCENE3D_CAM_FOLLOW_UNTIL up. A look round goes on top of it as ever.
+ * Setting it moves the camera's focus to the point it looks at now
+ * (scene3dCameraLookedAt), so the picture does not move at the switch; the
+ * caller then hands updates that point and cam->followYaw to keep it where it
+ * is. Cleared, the look-ahead comes back over the next updates at
+ * SCENE3D_CAM_YAW_RATE, and the facing goes back to the rig's. Takes effect
+ * at the next update or refresh. */
+void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off);
+
+/* The point on the ground the camera looks at as it stands, the shake left
+ * out: its focus with the rig's look-ahead along the way it faces. */
+void scene3dCameraLookedAt(const Scene3dCamera *cam, float point[3]);
 
 /* A move of the camera over the ground, given in the picture's own terms:
  * `across` squares to the right of the way it looks and `ahead` squares

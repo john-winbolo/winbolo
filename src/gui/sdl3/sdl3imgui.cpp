@@ -3325,13 +3325,16 @@ static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
 #define VIEW3D_RETURN_S   0.45f
 
 /* The camera comes off the tank where it is looking now, facing the way it
-   faces now. */
+   faces now: its place off the tank is the point it looks at
+   (scene3dCameraSetOffTank). */
 static void view3dCameraLetGo(const Scene3dView *view) {
     const Scene3dCamera *cam = scene3dViewCamera(view);
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
     s_view3dCam.free      = true;
     s_view3dCam.returning = false;
-    s_view3dCam.x         = cam->focus[0];
-    s_view3dCam.y         = cam->focus[2];
+    s_view3dCam.x         = at[0];
+    s_view3dCam.y         = at[2];
     s_view3dCam.heading   = cam->followYaw;
 }
 
@@ -3451,7 +3454,11 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
         scene3dViewSetFocusFirst(view, false);
         scene3dViewClearFocus(view);
         scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
     } else if (s_view3dCam.free) {
+        /* Tilt and zoom turn the camera about the point it looks at, and it
+           keeps its facing at every slide. */
+        scene3dViewSetOffTank(view, true);
         scene3dViewSetFocus(view, s_view3dCam.x, s_view3dCam.y,
                             s_view3dCam.heading);
         scene3dViewSetFocusFirst(view, true);
@@ -3466,10 +3473,12 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
                             s_view3dCam.heading);
         scene3dViewSetFocusFirst(view, true);
         scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
     } else {
         scene3dViewSetFocusFirst(view, false);
         scene3dViewClearFocus(view);
         scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
     }
 
     bool followingAfter = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
