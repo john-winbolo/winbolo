@@ -4779,6 +4779,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # What Alt+Enter does in a game the server keeps in classic mode;
     # header-only logic (fullscreen_key.h).
     tests/unit/test_fullscreen_key.c
+    # Which status panel draws wait for the frame (status_draw_hold.h) and
+    # which slot of the text texture cache a string uses (text_cache_pick.h);
+    # both header-only logic.
+    tests/unit/test_status_draw_hold.c
     tests/unit/test_overview_hud_layout.cpp
     tests/unit/test_newswire_slide.c
     tests/unit/test_sight.c
@@ -6680,6 +6684,8 @@ set(_unit_test_names
     fog_road_edges
     fog_road_edge_masks
     fullscreen_key_action
+    status_draw_hold
+    text_cache_slot_pick
     overview_hud_layout
     newswire_slide
     sight
@@ -6753,6 +6759,13 @@ set(_unit_test_names
     lgm_blast_dead_pill_far_corner
     lgm_blast_live_pill_unchanged
     lgm_blast_pill_kill_shot
+    lgm_blast_wall_rubble_shot
+    lgm_blast_forest_shot
+    lgm_blast_boat_shot
+    lgm_blast_shore_shot
+    lgm_blast_bridge_shot
+    lgm_blast_road_open_ground
+    lgm_blast_mined_bridge_shot
     lgm_blast_shell_runs_out_dead_pill
     lgm_blast_shell_hits_tank_dead_pill
     lgm_blast_tank_explosion_kills_pill
@@ -8304,6 +8317,7 @@ set(_unit_test_names
     lv_pill_numbers_list
     lv_pill_numbers_layout
     lv_pill_numbers_overview
+    lv_pill_numbers_batched
     lv_controls_top_row
     lv_controls_bottom_row
     lv_controls_wheel_step

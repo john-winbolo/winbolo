@@ -2213,6 +2213,14 @@ int run_fog_road_edge_masks(void);
  * does nothing where the window does not own the flag. */
 int run_fullscreen_key_action(void);
 
+/* The game window's held status panel draws and its text texture cache
+ * (test_status_draw_hold.c): a draw asked for before the frame waits and is
+ * dropped when the frame repaints the panels (status_draw_hold.h), and a
+ * string reuses its own slot, then an empty one, then the one drawn longest
+ * ago (text_cache_pick.h). */
+int run_status_draw_hold(void);
+int run_text_cache_slot_pick(void);
+
 /* Line of sight (test_sight.c): the square the player stands on is seen even
  * when it is itself a building, a building across the line hides everything
  * behind it while the building itself is seen, the same building beside the
@@ -2449,11 +2457,19 @@ int run_lgm_kill_seen_out_dead_tank(void);
 /* A blast on a pillbox's square against a builder (test_lgm_blast_dead_pill.c):
  * a dead pill's square is open ground, so the blast kills within half a
  * square across its edge and not in its far corner; a live pill's square is
- * still solid. The shot that kills a pill is a hit on its square. */
+ * still solid. Shell hits on a wall, a forest, a boat, the shore or a bridge
+ * are hits on the square. */
 int run_lgm_blast_dead_pill_edge(void);
 int run_lgm_blast_dead_pill_far_corner(void);
 int run_lgm_blast_live_pill_unchanged(void);
 int run_lgm_blast_pill_kill_shot(void);
+int run_lgm_blast_wall_rubble_shot(void);
+int run_lgm_blast_forest_shot(void);
+int run_lgm_blast_boat_shot(void);
+int run_lgm_blast_shore_shot(void);
+int run_lgm_blast_bridge_shot(void);
+int run_lgm_blast_road_open_ground(void);
+int run_lgm_blast_mined_bridge_shot(void);
 int run_lgm_blast_shell_runs_out_dead_pill(void);
 int run_lgm_blast_shell_hits_tank_dead_pill(void);
 int run_lgm_blast_tank_explosion_kills_pill(void);
@@ -4946,6 +4962,7 @@ int run_lv_pill_numbers_sums(void);
 int run_lv_pill_numbers_list(void);
 int run_lv_pill_numbers_layout(void);
 int run_lv_pill_numbers_overview(void);
+int run_lv_pill_numbers_batched(void);
 /* Where the items of the log viewer's Controls panel go
  * (test_lv_controls_layout.c). */
 int run_lv_controls_top_row(void);
