@@ -217,7 +217,6 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_FIRE_ARMOUR   3     /* and with this much or less burns */
 #define FX_FLASH_REACH   1.30f /* how far ahead of a tank a shell still
                                   counts as just fired */
-#define FX_MUZZLE_AHEAD  0.50f /* the muzzle, ahead of the tank's middle */
 #define FX_TRACK_GAUGE   0.24f /* a track's middle, out from the tank's */
 #define FX_TRACK_HALF    0.055f /* half a track mark's width */
 #define FX_LINKS         12.0f /* track links to a square: the tank model's */
@@ -363,9 +362,8 @@ static float tankOnGround(const Scene3dEntityState *es,
  * seconds between puffs, how long each lasts, how big it is drawn, how fast
  * it climbs, and how far into its fading a puff is born (a puff's model is
  * thickest at its first stage, too thick to see a tank through, so this
- * smoke starts part faded, the more so the less hurt). Then how far back
- * from the tank's middle and how high over its tracks it starts: the engine
- * deck behind the turret. */
+ * smoke starts part faded, the more so the less hurt). Where on the hull it
+ * starts is the models' (Scene3dFixedPoints: smokeZ and smokeHeight). */
 #define FX_HURT_EVERY_0  0.20f
 #define FX_HURT_EVERY_1  0.07f
 #define FX_HURT_LIFE_0   1.00f
@@ -376,8 +374,6 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_HURT_RISE_1   0.90f
 #define FX_HURT_THIN_0   0.34f
 #define FX_HURT_THIN_1   0.22f
-#define FX_HURT_BACK     0.32f
-#define FX_HURT_UP       0.34f
 #define FX_HURT_TRAIL    0.30f /* squares a second it is pushed back off the
                                   hull, so it streams behind a moving tank */
 /* Its shade, by how hurt: pale, grey from FX_HURT_GREY on, nearly black
@@ -632,6 +628,11 @@ struct Scene3dEntityState {
   /* The ground this state's heights are read from: a view's own record of
      its map, or NULL for the one the process keeps. */
   const Scene3dGroundSeen *ground;
+  /* Where things are put on the models, as the host said
+     (scene3dEntitiesSetPointsIn), and whether it said: the built-in models'
+     points until it does. */
+  bool               havePoints;
+  Scene3dFixedPoints points;
 };
 
 /* The state every call without a state of its own works on. */
@@ -639,6 +640,34 @@ static Scene3dEntityState gDefault;
 
 static Scene3dEntityState *fxOf(Scene3dEntityState *state) {
   return state != NULL ? state : &gDefault;
+}
+
+/* The built-in models' points, as scene3dFixedPointsBuiltIn gives them, in
+ * the order Scene3dFixedPoints lists them. A constant, so that states on two
+ * threads read it without either writing it. */
+static const Scene3dFixedPoints kBuiltInPoints = {
+  SCENE3D_TANK_MUZZLE_HEIGHT, SCENE3D_MUZZLE_AHEAD,
+  SCENE3D_AERIAL_X, SCENE3D_AERIAL_Z, SCENE3D_AERIAL_FOOT,
+  SCENE3D_EXHAUST_X, SCENE3D_EXHAUST_Z, SCENE3D_EXHAUST_HEIGHT,
+  SCENE3D_HURT_SMOKE_Z, SCENE3D_HURT_SMOKE_HEIGHT,
+  SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT,
+  true, true
+};
+
+/* The points this state puts things at on the models. */
+static const Scene3dFixedPoints *fxPoints(const Scene3dEntityState *es) {
+  return es->havePoints ? &es->points : &kBuiltInPoints;
+}
+
+void scene3dEntitiesSetPointsIn(Scene3dEntityState *state,
+                                const Scene3dFixedPoints *points) {
+  Scene3dEntityState *es = fxOf(state);
+  es->havePoints = points != NULL;
+  if (points != NULL) es->points = *points;
+}
+
+void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points) {
+  scene3dEntitiesSetPointsIn(NULL, points);
 }
 
 /* The ground's height as this state's view draws it. */
@@ -941,11 +970,14 @@ static bool fxIsFireball(Scene3dEntityState *es, float x, float z) {
 void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
   bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
-  bool birdsOff = es->birdsOff;
+  bool birdsOff = es->birdsOff, havePoints = es->havePoints;
+  Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
   memset(es, 0, sizeof(*es));
+  es->havePoints = havePoints;
+  es->points = points;
   es->leanInMatrix = lean;
   es->effectsOff = off;
   es->birdsOff = birdsOff;
@@ -992,6 +1024,7 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
                           const Scene3dPlacement *p,
                           Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]) {
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  const Scene3dFixedPoints *pts = fxPoints(es);
   bool boat = p->kind == SCENE3D_MODEL_TANK_BOAT;
   bool own = (p->flags & SCENE3D_ENT_SELF) != 0;
   float length = scene3dModelAerialPieceLength(own);
@@ -1000,7 +1033,7 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
   int k;
 
   if ((p->kind != SCENE3D_MODEL_TANK && !boat) ||
-      (p->flags & SCENE3D_ENT_EFFECT)) {
+      (p->flags & SCENE3D_ENT_EFFECT) || !pts->aerial) {
     return 0;
   }
   /* It leans with the hull as the hull is drawn: a tank built already
@@ -1014,9 +1047,9 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
     scene3dModelLeanMatrix(turn, pitch, roll);
     scene3dMatMul(m, m, turn);
   }
-  scene3dMatModel(turn, SCENE3D_AERIAL_X,
-                  SCENE3D_AERIAL_FOOT + (boat ? SCENE3D_BOAT_DECK_HEIGHT : 0.0f),
-                  SCENE3D_AERIAL_Z, 0.0f, 1.0f);
+  scene3dMatModel(turn, pts->aerialX,
+                  pts->aerialFoot + (boat ? pts->boatDeck : 0.0f),
+                  pts->aerialZ, 0.0f, 1.0f);
   scene3dMatMul(m, m, turn);
   for (k = 0; k < SCENE3D_AERIAL_PIECES; k++) {
     /* Tip forward is nose down, and tip right is right side down. */
@@ -1159,9 +1192,9 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
                                  : kHurtPale;
   sideways = (fxRandom(es) - 0.5f) * 0.12f;
   life = fxMix(FX_HURT_LIFE_0, FX_HURT_LIFE_1, share);
-  s = fxAddPuff(es, p->pos[0] - fx * FX_HURT_BACK - fz * sideways,
-                p->pos[1] + deck + FX_HURT_UP,
-                p->pos[2] - fz * FX_HURT_BACK + fx * sideways,
+  s = fxAddPuff(es, p->pos[0] - fx * fxPoints(es)->smokeZ - fz * sideways,
+                p->pos[1] + deck + fxPoints(es)->smokeHeight,
+                p->pos[2] - fz * fxPoints(es)->smokeZ + fx * sideways,
                 fxMix(FX_HURT_RISE_0, FX_HURT_RISE_1, share),
                 0.10f + 0.10f * share, life, shade);
   s->scale = fxMix(FX_HURT_SIZE_0, FX_HURT_SIZE_1, share) *
@@ -1628,11 +1661,12 @@ bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state) {
 
 /* Where a tank's aerial stands, from its middle, on the ground: x to the
  * east and z to the south. */
-static void fxAerialFoot(float heading, float *x, float *z) {
+static void fxAerialFoot(const Scene3dFixedPoints *pts, float heading,
+                         float *x, float *z) {
   float rx = cosf(heading), rz = sinf(heading);   /* to its right */
   float bx = -sinf(heading), bz = cosf(heading);  /* back */
-  *x = rx * SCENE3D_AERIAL_X + bx * SCENE3D_AERIAL_Z;
-  *z = rz * SCENE3D_AERIAL_X + bz * SCENE3D_AERIAL_Z;
+  *x = rx * pts->aerialX + bx * pts->aerialZ;
+  *z = rz * pts->aerialX + bz * pts->aerialZ;
 }
 
 static void fxAerialStill(FxTank *t) {
@@ -1750,8 +1784,8 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     fxAerialStill(t);
   } else if (!fresh) {
     float wasX, wasZ, nowX, nowZ;
-    fxAerialFoot(t->heading, &wasX, &wasZ);
-    fxAerialFoot(p->heading, &nowX, &nowZ);
+    fxAerialFoot(fxPoints(es), t->heading, &wasX, &wasZ);
+    fxAerialFoot(fxPoints(es), p->heading, &nowX, &nowZ);
     if (turned == 0.0f) {
       wasX = nowX;
       wasZ = nowZ;
@@ -1806,17 +1840,19 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
              (dt > 0.0f ? 1.0f - expf(-dt * 3.0f) : 0.0f);
   p->anim[SCENE3D_ANIM_BOW_WAVE] = boat ? t->wake : 0.0f;
 
-  /* Exhaust: a small dark puff from the back of the engine deck, slowly at
-     rest and quicker under way. */
-  if (!boat && !fxLowQuality(es)) {
+  /* Exhaust: a small dark puff from one of the two pipes at the back of the
+     engine deck (the models' exhaust points), slowly at rest and quicker
+     under way. */
+  if (!boat && !fxLowQuality(es) && fxPoints(es)->exhaust) {
     t->smoke -= dt;
     if (t->smoke <= 0.0f) {
       static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
+      const Scene3dFixedPoints *pts = fxPoints(es);
       bool going = fabsf(t->speed[0]) + fabsf(t->speed[1]) > 0.4f;
-      float sideways = fxRandom(es) < 0.5f ? -0.11f : 0.11f;
-      FxPuff *e = fxAddPuff(es, p->pos[0] - fx * 0.42f - fz * sideways,
-                            p->pos[1] + 0.34f,
-                            p->pos[2] - fz * 0.42f + fx * sideways,
+      float sideways = fxRandom(es) < 0.5f ? -pts->exhaustX : pts->exhaustX;
+      FxPuff *e = fxAddPuff(es, p->pos[0] - fx * pts->exhaustZ - fz * sideways,
+                            p->pos[1] + pts->exhaustHeight,
+                            p->pos[2] - fz * pts->exhaustZ + fx * sideways,
                             going ? 0.38f : 0.26f, 0.10f, going ? 0.55f : 0.75f,
                             kExhaust);
       e->scale = going ? 0.42f : 0.32f;
@@ -1825,7 +1861,7 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
       t->smoke = going ? 0.16f : 0.50f;
     }
   }
-  fxHurtSmoke(es, t, p, fx, fz, boat ? SCENE3D_BOAT_DECK_HEIGHT : 0.0f, fresh,
+  fxHurtSmoke(es, t, p, fx, fz, boat ? fxPoints(es)->boatDeck : 0.0f, fresh,
               dt);
 
   /* Track marks, a piece at a time, wherever the ground takes them. */
@@ -2224,7 +2260,7 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   for (i = 0; i < MAX_TANKS && !fxLowQuality(es); i++) {
     FxTank *t = &es->tank[i];
     float ax, az, dx, dz, d;
-    fxAerialFoot(t->heading, &ax, &az);
+    fxAerialFoot(fxPoints(es), t->heading, &ax, &az);
     dx = t->x + ax - x;
     dz = t->z + az - z;
     d = sqrtf(dx * dx + dz * dz);
@@ -2943,7 +2979,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
       memcpy(gun[guns].pos, p->pos, sizeof(gun[guns].pos));
       if (flags & SCENE3D_ENT_ON_BOAT) {
-        gun[guns].pos[1] += SCENE3D_BOAT_DECK_HEIGHT;
+        gun[guns].pos[1] += fxPoints(es)->boatDeck;
       }
       gun[guns].heading = p->heading;
       gun[guns].pitch = p->pitch;
@@ -3128,7 +3164,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         count++;
         p->kind = SCENE3D_MODEL_SHELL;
         p->heading = (float)(q->frame - SHELL_DIR0) * (TWO_PI_F / 16.0f);
-        p->pos[1] = fxHeightAt(es, heights, x, z) + SCENE3D_SHELL_HEIGHT;
+        /* Drawn at the muzzle's height. Where it is on the map is the
+           game's, as listed. */
+        p->pos[1] = fxHeightAt(es, heights, x, z) + fxPoints(es)->muzzleHeight;
         /* Whether it is new: no shell of the last build lies a step behind
            it on its own line. */
         {
@@ -3231,7 +3269,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
 
   for (i = 0; i < guns; i++) {
     Scene3dPlacement *p;
-    float reach = FX_MUZZLE_AHEAD;
+    float reach = fxPoints(es)->muzzleAhead;
     FxTank *t = gun[i].player < MAX_TANKS ? &es->tank[gun[i].player] : NULL;
     if (t != NULL) {
       /* The gun runs back as it fires and out again after. */
@@ -3271,7 +3309,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 gun[i].flash, kScene3dColourPlain);
     p->heading = gun[i].heading;
     p->pos[0] = gun[i].pos[0] + sinf(gun[i].heading) * reach;
-    p->pos[1] = gun[i].pos[1] + SCENE3D_TANK_MUZZLE_HEIGHT +
+    p->pos[1] = gun[i].pos[1] + fxPoints(es)->muzzleHeight +
                 sinf(gun[i].pitch) * reach;
     p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
   }
@@ -3309,7 +3347,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         hull->heading = p->heading;
         hull->pitch = p->pitch;
         hull->roll = p->roll;
-        p->pos[1] += SCENE3D_BOAT_DECK_HEIGHT * cosf(p->pitch);
+        p->pos[1] += fxPoints(es)->boatDeck * cosf(p->pitch);
       }
       w->scale -= dt; /* here: seconds until the next spray */
       if (w->scale <= 0.0f && part < 0.8f) {

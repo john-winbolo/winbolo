@@ -205,9 +205,16 @@ void        skinSourceReadIni(SkinSource *src, SkinInfo *out);
 /*********************************************************
  * NAME:          skinSourceZipDirectory
  * PURPOSE:
- *   Writes the top level of dir plus its sounds/ subfolder
- *   into outZip. wrapFolder, when given, prefixes every
- *   entry name with "<wrapFolder>/". False on any failure.
+ *   Writes the files at the top level of dir plus those in
+ *   its sounds/ and 3d/ subfolders into outZip, the folders
+ *   a skin's readers look in. wrapFolder, when given,
+ *   prefixes every entry name with "<wrapFolder>/". What
+ *   skinSourceOpen would leave out of the archive is left
+ *   out of it, with a warning for each but the
+ *   housekeeping: a name that would climb out of the skin,
+ *   the __MACOSX/, .DS_Store and similar files desktop
+ *   archivers and file managers add, a file over 64 MB,
+ *   and every file past the 4096th. False on any failure.
  *********************************************************/
 bool        skinSourceZipDirectory(const char *dir, const char *outZip,
                                    const char *wrapFolder /* NULL = none */);
@@ -216,9 +223,12 @@ bool        skinSourceZipDirectory(const char *dir, const char *outZip,
  * NAME:          skinSourceExtractTo
  * PURPOSE:
  *   Writes every file the skin holds at its top level and
- *   under sounds/ into dir, creating dir and dir/sounds.
- *   Files anywhere deeper are left out, since no reader
- *   finds them. Names come from the index, so they arrive
+ *   directly in sounds/ and 3d/ into dir, creating dir,
+ *   dir/sounds and dir/3d. Files anywhere else are left
+ *   out, with a warning, since no reader finds them. Each
+ *   file is read through the index, so the limits
+ *   skinSourceOpen puts on an archive's entries hold here
+ *   too. Names come from the index, so they arrive
  *   lowercased and forward-slashed — harmless, because
  *   every lookup is case-insensitive — and a name that
  *   would land outside dir fails the call. False on any

@@ -137,6 +137,27 @@ static void normaliseName(const char *in, char *out, size_t outLen) {
     out[o] = '\0';
 }
 
+/* The folders inside a skin that hold files a reader looks for: sounds/ for
+ * the sounds (sound.c) and 3d/ for the 3D view's models and ground images
+ * (scene3d_skin_host.c). Every other file sits at the top level. Indexing,
+ * zipping, extracting and clearing out a skin walk these same folders. */
+static const char *const kSkinFolders[] = { "sounds", "3d" };
+#define SKIN_FOLDER_COUNT ((int)(sizeof(kSkinFolders) / sizeof(kSkinFolders[0])))
+
+/* True when key, a normalised name, is "<folder>/<name>" for one of
+ * kSkinFolders, with nothing deeper. */
+static bool isFolderKey(const char *key) {
+    int i;
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        size_t n = SDL_strlen(kSkinFolders[i]);
+        if (SDL_strncmp(key, kSkinFolders[i], n) == 0 && key[n] == '/' &&
+            key[n + 1] != '\0' && SDL_strchr(key + n + 1, '/') == NULL) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* Ceilings on what one archive may ask for. An entry's size comes from the
  * central directory, which the archive's author wrote, so it is checked
  * before a byte of it is allocated: the largest legitimate asset is an 8x
@@ -531,8 +552,9 @@ static SkinSource *openDirectory(const char *path) {
     }
     freeDirectoryList(top, topCount);
 
-    indexSubdirectory(src, path, "sounds");
-    indexSubdirectory(src, path, "3d");
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        indexSubdirectory(src, path, kSkinFolders[i]);
+    }
 
     if (!indexBuild(src)) {
         skinSourceClose(src);
@@ -906,10 +928,16 @@ static bool zipAddFile(zipFile zf, const char *srcPath, const char *entryName) {
 }
 
 /* Adds every file directly inside dir. relPrefix names the folder inside the
- * skin ("sounds", or NULL for the top level); wrapFolder prefixes the whole
- * archive. A missing directory is only a failure when required. */
+ * skin (one of kSkinFolders, or NULL for the top level); wrapFolder prefixes
+ * the whole archive. A missing directory is only a failure when required.
+ *
+ * A file the index would leave out of the archive is left out of it here, so
+ * the archive holds what a reader of it takes: a name that would climb out
+ * of the skin or that skinSourceOpen drops as housekeeping, a file over
+ * SKIN_ENTRY_MAX_BYTES, and everything once *added reaches
+ * SKIN_ENTRY_MAX_COUNT. *added counts the entries written, across levels. */
 static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
-                        const char *wrapFolder, bool required) {
+                        const char *wrapFolder, bool required, int *added) {
     char **list;
     int count = 0;
     int i;
@@ -921,10 +949,39 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
     for (i = 0; i < count && ok; i++) {
         char full[SKIN_PATH_MAX * 2];
         char entry[SKIN_PATH_MAX * 2];
+        char key[SKIN_PATH_MAX];
         SDL_PathInfo info;
         if (!list[i] || list[i][0] == '\0') continue;
         SDL_snprintf(full, sizeof(full), "%s/%s", dir, list[i]);
         if (!SDL_GetPathInfo(full, &info) || info.type != SDL_PATHTYPE_FILE) {
+            continue;
+        }
+        /* The name as the index would hold it once the archive is read. */
+        if (relPrefix) {
+            SDL_snprintf(entry, sizeof(entry), "%s/%s", relPrefix, list[i]);
+        } else {
+            SDL_snprintf(entry, sizeof(entry), "%s", list[i]);
+        }
+        normaliseName(entry, key, sizeof(key));
+        if (key[0] == '\0' || isJunkKey(key)) continue;
+        if (!isSafeKey(key) || SDL_strchr(list[i], '/') != NULL ||
+            SDL_strchr(list[i], '\\') != NULL) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', its name "
+                        "would escape the skin", full);
+            continue;
+        }
+        if (info.size > (Uint64)SKIN_ENTRY_MAX_BYTES) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', %llu bytes "
+                        "is over the %u byte limit", full,
+                        (unsigned long long)info.size, SKIN_ENTRY_MAX_BYTES);
+            continue;
+        }
+        if (*added >= SKIN_ENTRY_MAX_COUNT) {
+            WB_LOG_WARN(WB_LOG_CAT_ASSET,
+                        "skinSourceZipDirectory: leaving out '%s', the skin "
+                        "already has %d files", full, SKIN_ENTRY_MAX_COUNT);
             continue;
         }
         if (wrapFolder && relPrefix) {
@@ -938,6 +995,7 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
             SDL_snprintf(entry, sizeof(entry), "%s", list[i]);
         }
         ok = zipAddFile(zf, full, entry);
+        if (ok) (*added)++;
     }
 
     freeDirectoryList(list, count);
@@ -946,18 +1004,21 @@ static bool zipAddLevel(zipFile zf, const char *dir, const char *relPrefix,
 
 bool skinSourceZipDirectory(const char *dir, const char *outZip,
                             const char *wrapFolder) {
-    char soundsDir[SKIN_PATH_MAX];
+    char subDir[SKIN_PATH_MAX];
     zipFile zf;
     bool ok;
+    int added = 0;
+    int i;
 
     if (!dir || !*dir || !outZip || !*outZip) return false;
     zf = zipOpen(outZip, APPEND_STATUS_CREATE);
     if (!zf) return false;
 
-    ok = zipAddLevel(zf, dir, NULL, wrapFolder, true);
-    if (ok) {
-        SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-        ok = zipAddLevel(zf, soundsDir, "sounds", wrapFolder, false);
+    ok = zipAddLevel(zf, dir, NULL, wrapFolder, true, &added);
+    for (i = 0; ok && i < SKIN_FOLDER_COUNT; i++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[i]);
+        ok = zipAddLevel(zf, subDir, kSkinFolders[i], wrapFolder, false,
+                         &added);
     }
     if (zipClose(zf, NULL) != ZIP_OK) ok = false;
     return ok;
@@ -968,7 +1029,7 @@ bool skinSourceZipDirectory(const char *dir, const char *outZip,
 /* ------------------------------------------------------------------ */
 
 bool skinSourceExtractTo(SkinSource *src, const char *dir) {
-    char soundsDir[SKIN_PATH_MAX];
+    char subDir[SKIN_PATH_MAX];
     int  i;
     bool ok = true;
 
@@ -976,10 +1037,12 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
 
     /* Made up front rather than per file: SDL_CreateDirectory reports
      * success when the directory is already there, and the top level and
-     * sounds/ are the only two levels a skin layout puts files in. */
+     * kSkinFolders are the only levels a skin layout puts files in. */
     if (!SDL_CreateDirectory(dir)) return false;
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-    if (!SDL_CreateDirectory(soundsDir)) return false;
+    for (i = 0; i < SKIN_FOLDER_COUNT; i++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[i]);
+        if (!SDL_CreateDirectory(subDir)) return false;
+    }
 
     for (i = 0; i < src->count && ok; i++) {
         char          full[SKIN_PATH_MAX * 2];
@@ -987,9 +1050,10 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
         size_t        len = 0;
         SDL_IOStream *io;
 
-        /* A directory source indexes every top-level name, the sounds/
-         * folder among them; only the files are worth extracting. A zip
-         * source never indexes a directory entry, so it needs no check. */
+        /* A directory source indexes every name at the top level and in
+         * kSkinFolders, the folders among them; only the files are worth
+         * extracting. A zip source never indexes a directory entry, so it
+         * needs no check. */
         if (!src->isZip) {
             SDL_PathInfo pi;
             const char  *rel = src->entries[i].rel ? src->entries[i].rel
@@ -1003,21 +1067,19 @@ bool skinSourceExtractTo(SkinSource *src, const char *dir) {
         /* The key is about to become a path under dir. The index refused
          * anything that could climb out of it, and this refuses it again so
          * the extractor does not depend on that. Only the top level and
-         * sounds/ exist to write into: a file anywhere deeper is one no
+         * kSkinFolders exist to write into: a file anywhere else is one no
          * reader would have found, so it is left out rather than failing
          * the whole rebuild. */
         {
-            const char *key   = src->entries[i].key;
-            const char *slash = SDL_strchr(key, '/');
+            const char *key = src->entries[i].key;
             if (!isSafeKey(key)) {
                 ok = false;
                 break;
             }
-            if (slash && (SDL_strncmp(key, "sounds/", 7) != 0 ||
-                          SDL_strchr(slash + 1, '/') != NULL)) {
+            if (SDL_strchr(key, '/') != NULL && !isFolderKey(key)) {
                 WB_LOG_WARN(WB_LOG_CAT_ASSET,
                             "skinSourceExtractTo: leaving out '%s', nothing "
-                            "reads files below sounds/", key);
+                            "reads files there", key);
                 continue;
             }
         }
@@ -1211,27 +1273,32 @@ static bool rewriteSkinIni(const char *dir, uint64_t id,
     return ok;
 }
 
-/* Empties a scratch directory and removes it: the files in its sounds/
- * folder, that folder, then the files at the top level. SDL_RemovePath will
- * not delete a directory with anything left in it, so the order matters. */
+/* Empties a scratch directory and removes it: the files in each of its
+ * kSkinFolders, those folders, then the files at the top level.
+ * SDL_RemovePath will not delete a directory with anything left in it, so the
+ * order matters. */
 static void removeSkinTree(const char *dir) {
-    char   soundsDir[SKIN_PATH_MAX];
+    char   subDir[SKIN_PATH_MAX];
     char **list;
     int    count = 0;
     int    i;
+    int    f;
 
-    SDL_snprintf(soundsDir, sizeof(soundsDir), "%s/sounds", dir);
-    list = listDirectory(soundsDir, &count);
-    if (list) {
-        for (i = 0; i < count; i++) {
-            char full[SKIN_PATH_MAX * 2];
-            if (!list[i] || list[i][0] == '\0') continue;
-            SDL_snprintf(full, sizeof(full), "%s/%s", soundsDir, list[i]);
-            SDL_RemovePath(full);
+    for (f = 0; f < SKIN_FOLDER_COUNT; f++) {
+        SDL_snprintf(subDir, sizeof(subDir), "%s/%s", dir, kSkinFolders[f]);
+        count = 0;
+        list = listDirectory(subDir, &count);
+        if (list) {
+            for (i = 0; i < count; i++) {
+                char full[SKIN_PATH_MAX * 2];
+                if (!list[i] || list[i][0] == '\0') continue;
+                SDL_snprintf(full, sizeof(full), "%s/%s", subDir, list[i]);
+                SDL_RemovePath(full);
+            }
+            freeDirectoryList(list, count);
         }
-        freeDirectoryList(list, count);
+        SDL_RemovePath(subDir);
     }
-    SDL_RemovePath(soundsDir);
 
     count = 0;
     list = listDirectory(dir, &count);
@@ -1278,10 +1345,10 @@ bool skinSourceResolveArchive(const char *dir, char *out, size_t outLen) {
 
 /* Unpacks the archive into a scratch folder, puts the id and the publisher in
  * the skin.ini there, zips it back up and swaps it in.
- * skinSourceZipDirectory writes the top level plus sounds/, which is exactly
- * the skin layout, so the round trip is lossless for a valid skin; an archive
- * whose files sat under a wrapping top-level folder comes back flat, which
- * reads the same. */
+ * skinSourceZipDirectory writes the top level plus sounds/ and 3d/, which is
+ * exactly the skin layout, so the round trip is lossless for a valid skin; an
+ * archive whose files sat under a wrapping top-level folder comes back flat,
+ * which reads the same. */
 static bool rewriteArchiveSkinIni(const char *archive, uint64_t id,
                                   uint64_t authorSteamId) {
     char        scratch[SKIN_PATH_MAX];

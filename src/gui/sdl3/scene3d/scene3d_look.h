@@ -46,7 +46,29 @@
  *  (Scene3dGroundColours in scene3d_ground.h). A look also
  *  says how many squares each of the skin's ground images
  *  covers (GrassRepeat and the rest), which the view hands
- *  its drawer with the images.
+ *  its drawer with the images, and where on the skin's
+ *  models things are put (TankMuzzleHeight and the rest:
+ *  Scene3dFixedPoints in scene3d_models.h):
+ *    TankMuzzleHeight, TankMuzzleAhead
+ *                the muzzle flash; the height is also the
+ *                height a shell in flight is drawn at
+ *    TankAerial, TankAerialRight, TankAerialAhead,
+ *    TankAerialFoot
+ *                whether the tank has an aerial and where
+ *                its foot is; the aerial keeps its length
+ *    TankExhaust, TankExhaustRight, TankExhaustAhead,
+ *    TankExhaustHeight
+ *                whether the tank puffs exhaust and where
+ *                its two pipes are
+ *    TankSmokeAhead, TankSmokeHeight
+ *                where a damaged tank's smoke rises
+ *    BoatDeckHeight
+ *                where a tank stands on a boat: tank.glb
+ *                put on boat.glb, and the aerial, flash and
+ *                smoke of a tank on a boat
+ *    BaseBeamFoot
+ *                where the beam of light over a base starts
+ *  Ahead is minus the model's z.
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -59,6 +81,7 @@
 
 #include "scene3d_ground.h"
 #include "scene3d_gpu.h"
+#include "scene3d_models.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -92,6 +115,11 @@ typedef struct Scene3dLook {
    * (Scene3dGroundSurface), where the skin says; 0 for the built-in
    * scene3dGroundSurfaceRepeat. */
   float                repeat[SCENE3D_SURFACE_COUNT];
+  /* Where things are put on the tank, the boat and the base: the built-in
+   * models' points, but for those the skin names (TankMuzzleHeight and the
+   * rest), which the view hands its entity builder, its skin's models and
+   * its base beams. */
+  Scene3dFixedPoints   points;
 } Scene3dLook;
 
 /* The look that changes nothing. */

@@ -1474,3 +1474,70 @@ done:
     scene3dMeshFree(&got);
     return rc;
 }
+
+/* A skin's tank on a boat put together from tank.glb and boat.glb stands at
+ * the deck's height the skin says (BoatDeckHeight), measured again and told
+ * again when that changes; the boat and the white water do not move. */
+int run_scene3d_skin_boat_deck(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh low, high, tank;
+    FakeFile *composed;
+    const float raise = 0.2f - SCENE3D_BOAT_DECK_HEIGHT;
+    uint32_t i, raised = 0;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&low);
+    scene3dMeshInit(&high);
+    scene3dMeshInit(&tank);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 1.0f));
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BOAT, 0), 1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    UT_CHECK(scene3dSkinBoatDeck(s) == SCENE3D_BOAT_DECK_HEIGHT);
+    UT_CHECK(scene3dSkinBoatDeck(NULL) == SCENE3D_BOAT_DECK_HEIGHT);
+    UT_CHECK(build(s, &low, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &tank, SCENE3D_MODEL_TANK, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    composed = fakeFind(&fake, "3d/tank.glb on 3d/boat.glb", false);
+    UT_CHECK(composed != NULL && composed->notes == 1);
+
+    scene3dSkinSetBoatDeck(s, 0.2f);
+    UT_CHECK(scene3dSkinBoatDeck(s) == 0.2f);
+    UT_CHECK(build(s, &high, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(high.vertCount == low.vertCount);
+    UT_CHECK(high.indexCount == low.indexCount);
+    for (i = 0; i < low.vertCount; i++) {
+        float dy = high.verts[i].pos[1] - low.verts[i].pos[1];
+        UT_CHECK(high.verts[i].pos[0] == low.verts[i].pos[0]);
+        UT_CHECK(high.verts[i].pos[2] == low.verts[i].pos[2]);
+        if (fabsf(dy - raise) < 1e-5f) {
+            raised++;
+        } else {
+            UT_CHECK(dy == 0.0f);
+        }
+    }
+    /* Every one of the tank's vertices, and none of the boat's or the
+     * water's. */
+    UT_CHECK(raised == tank.vertCount);
+    /* Measured and told again at the new height. */
+    UT_CHECK(composed->notes == 2 && !composed->refused);
+    /* The same height again changes nothing. */
+    scene3dSkinSetBoatDeck(s, 0.2f);
+    UT_CHECK(build(s, &high, SCENE3D_MODEL_TANK_BOAT, 0, kOther) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(composed->notes == 2);
+    /* A drop keeps it: it is the skin's look, not one of its files. */
+    scene3dSkinDrop(s);
+    UT_CHECK(scene3dSkinBoatDeck(s) == 0.2f);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&low);
+    scene3dMeshFree(&high);
+    scene3dMeshFree(&tank);
+    return rc;
+}

@@ -7309,6 +7309,9 @@ set(_unit_test_names
     skin_scene3d_keys
     skin_scene3d_values
     skin_scene3d_zip
+    skin_scene3d_points
+    skin_source_3d_round_trip
+    skin_source_3d_hostile
     skin_density_scan
     sheet_bleed_edges
     sheet_no_key_under_alpha
@@ -8414,6 +8417,7 @@ set(_unit_test_names
     scene3d_skin_pill_stages
     scene3d_skin_lean
     scene3d_skin_tank_boat
+    scene3d_skin_boat_deck
     scene3d_skin_drop
     scene3d_skin_byte_cap
     scene3d_skin_image_shared
@@ -8448,6 +8452,7 @@ set(_unit_test_names
     scene3d_entities_false
     scene3d_entities_building
     scene3d_entities_aerial
+    scene3d_entities_points
     scene3d_entities_birds
     scene3d_entities_smoke
     scene3d_inset_size
@@ -8466,6 +8471,7 @@ set(_unit_test_names
     scene3d_ground_images_place
     scene3d_ground_images_none
     scene3d_look_frame
+    scene3d_look_points
     scene3d_ground_colours_same
     scene3d_ground_colours_skin
     scene3d_ground_surface_names

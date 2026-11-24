@@ -97,6 +97,50 @@ void scene3dLookBuiltIn(Scene3dLook *look) {
   /* Zeroed whole, padding too, so that two looks compare by their bytes. */
   memset(look, 0, sizeof *look);
   scene3dGroundColoursBuiltIn(&look->ground);
+  scene3dFixedPointsBuiltIn(&look->points);
+}
+
+/* A point the skin names, held to its range again for a section filled in by
+ * hand; a point it does not name keeps what *out holds. sign is 1, or -1 for
+ * an Ahead, which is minus the model's z. */
+static void pointFrom(float skin, float lo, float hi, float sign, float *out) {
+  if (!SKIN_NUMBER_SET(skin)) return;
+  if (skin < lo) skin = lo;
+  if (skin > hi) skin = hi;
+  *out = sign * skin;
+}
+
+/* A switch the skin names: on from a half up. */
+static void switchFrom(float skin, bool *out) {
+  if (SKIN_NUMBER_SET(skin)) *out = skin >= 0.5f;
+}
+
+/* The points of the skin's models it names in its section. */
+static void pointsFromSkin(Scene3dFixedPoints *p, const SkinScene3d *skin) {
+  const float hLo = SKIN_SCENE3D_TANK_HEIGHT_MIN;
+  const float hHi = SKIN_SCENE3D_TANK_HEIGHT_MAX;
+  const float aLo = SKIN_SCENE3D_TANK_AHEAD_MIN;
+  const float aHi = SKIN_SCENE3D_TANK_AHEAD_MAX;
+  const float rLo = SKIN_SCENE3D_TANK_RIGHT_MIN;
+  const float rHi = SKIN_SCENE3D_TANK_RIGHT_MAX;
+  pointFrom(skin->tankMuzzleHeight, hLo, hHi, 1.0f, &p->muzzleHeight);
+  pointFrom(skin->tankMuzzleAhead, aLo, aHi, 1.0f, &p->muzzleAhead);
+  switchFrom(skin->tankAerial, &p->aerial);
+  pointFrom(skin->tankAerialRight, rLo, rHi, 1.0f, &p->aerialX);
+  pointFrom(skin->tankAerialAhead, aLo, aHi, -1.0f, &p->aerialZ);
+  pointFrom(skin->tankAerialFoot, hLo, hHi, 1.0f, &p->aerialFoot);
+  switchFrom(skin->tankExhaust, &p->exhaust);
+  /* The two pipes are either side of the middle, so it is how far out. */
+  pointFrom(skin->tankExhaustRight, rLo, rHi, 1.0f, &p->exhaustX);
+  if (p->exhaustX < 0.0f) p->exhaustX = -p->exhaustX;
+  pointFrom(skin->tankExhaustAhead, aLo, aHi, -1.0f, &p->exhaustZ);
+  pointFrom(skin->tankExhaustHeight, hLo, hHi, 1.0f, &p->exhaustHeight);
+  pointFrom(skin->tankSmokeAhead, aLo, aHi, -1.0f, &p->smokeZ);
+  pointFrom(skin->tankSmokeHeight, hLo, hHi, 1.0f, &p->smokeHeight);
+  pointFrom(skin->boatDeckHeight, SKIN_SCENE3D_BOAT_DECK_MIN,
+            SKIN_SCENE3D_BOAT_DECK_MAX, 1.0f, &p->boatDeck);
+  pointFrom(skin->baseBeamFoot, SKIN_SCENE3D_BEAM_FOOT_MIN,
+            SKIN_SCENE3D_BEAM_FOOT_MAX, 1.0f, &p->beamFoot);
 }
 
 void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
@@ -165,6 +209,8 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     if (r > SKIN_SCENE3D_REPEAT_MAX) r = SKIN_SCENE3D_REPEAT_MAX;
     look->repeat[i] = r;
   }
+
+  pointsFromSkin(&look->points, skin);
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

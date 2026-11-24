@@ -28,7 +28,9 @@
 #include "test_harness.h"
 
 /* The hostile-archive check writes entry names skinSourceZipDirectory never
- * would, so it drives minizip's writer itself. */
+ * would, so it drives minizip's writer itself; the 3d/ round trip reads the
+ * names an archive holds with its reader. */
+#include "unzip.h"
 #include "zip.h"
 
 #ifndef WB_SKINS_FIXTURE_DIR
@@ -672,11 +674,14 @@ static void removeDirFiles(const char *dir) {
 }
 
 static void removeSkinDir(const char *dir) {
-    char sounds[512];
+    char sub[512];
 
-    snprintf(sounds, sizeof(sounds), "%s/sounds", dir);
-    removeDirFiles(sounds);
-    SDL_RemovePath(sounds);
+    snprintf(sub, sizeof(sub), "%s/sounds", dir);
+    removeDirFiles(sub);
+    SDL_RemovePath(sub);
+    snprintf(sub, sizeof(sub), "%s/3d", dir);
+    removeDirFiles(sub);
+    SDL_RemovePath(sub);
     removeDirFiles(dir);
     SDL_RemovePath(dir);
 }
@@ -914,6 +919,41 @@ static const struct {
 #define SCENE3D_REPEAT_KEYS \
     (int)(sizeof(kScene3dRepeatKeys) / sizeof(kScene3dRepeatKeys[0]))
 
+/* Where things go on the models: numbers after the repeats, each with the
+ * value the test gives it, inside its range and some below zero. */
+static const struct {
+    const char *key;
+    size_t      offset;
+    float       value;
+} kScene3dPointKeys[] = {
+    { "TankMuzzleHeight",  offsetof(SkinScene3d, tankMuzzleHeight),  0.45f },
+    { "TankMuzzleAhead",   offsetof(SkinScene3d, tankMuzzleAhead),   0.6f },
+    { "TankAerial",        offsetof(SkinScene3d, tankAerial),        0.0f },
+    { "TankAerialRight",   offsetof(SkinScene3d, tankAerialRight),   -0.2f },
+    { "TankAerialAhead",   offsetof(SkinScene3d, tankAerialAhead),   -0.35f },
+    { "TankAerialFoot",    offsetof(SkinScene3d, tankAerialFoot),    0.5f },
+    { "TankExhaust",       offsetof(SkinScene3d, tankExhaust),       1.0f },
+    { "TankExhaustRight",  offsetof(SkinScene3d, tankExhaustRight),  0.15f },
+    { "TankExhaustAhead",  offsetof(SkinScene3d, tankExhaustAhead),  -0.5f },
+    { "TankExhaustHeight", offsetof(SkinScene3d, tankExhaustHeight), 0.25f },
+    { "TankSmokeAhead",    offsetof(SkinScene3d, tankSmokeAhead),    -0.1f },
+    { "TankSmokeHeight",   offsetof(SkinScene3d, tankSmokeHeight),   0.3f },
+    { "BoatDeckHeight",    offsetof(SkinScene3d, boatDeckHeight),    0.2f },
+    { "BaseBeamFoot",      offsetof(SkinScene3d, baseBeamFoot),      0.125f },
+};
+#define SCENE3D_POINT_KEYS \
+    (int)(sizeof(kScene3dPointKeys) / sizeof(kScene3dPointKeys[0]))
+
+static float scene3dPointAt(const SkinScene3d *s, int i) {
+    return *(const float *)(const void *)((const char *)s +
+                                          kScene3dPointKeys[i].offset);
+}
+
+/* Every key the section has: the colours, Shadow and HazeDistance, the
+ * repeats and the points. */
+#define SCENE3D_ALL_KEYS \
+    (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS)
+
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
 static float scene3dTestRepeat(int i) {
@@ -955,6 +995,11 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
                                  kScene3dRepeatKeys[i].key,
                                  (double)scene3dTestRepeat(i));
     }
+    for (i = 0; i < SCENE3D_POINT_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=%g\n",
+                                 kScene3dPointKeys[i].key,
+                                 (double)kScene3dPointKeys[i].value);
+    }
     if (used < textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
                                  "Shadow=0.4\nhazedistance = 1.25\n"
@@ -991,10 +1036,15 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
                       (double)scene3dRepeatAt(s, i),
                       (double)scene3dTestRepeat(i));
     }
-    UT_ASSERT_MSG(skinScene3dCount(s) ==
-                      SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS,
+    for (i = 0; i < SCENE3D_POINT_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dPointAt(s, i) == kScene3dPointKeys[i].value,
+                      "%s: %s is %f, want %f", label, kScene3dPointKeys[i].key,
+                      (double)scene3dPointAt(s, i),
+                      (double)kScene3dPointKeys[i].value);
+    }
+    UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_ALL_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),
-                  SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS);
+                  SCENE3D_ALL_KEYS);
     return 0;
 }
 
@@ -1006,10 +1056,10 @@ int run_skin_scene3d_keys(void) {
     int rc;
 
     /* Every key the section has is in the table above, and so tested. */
-    UT_ASSERT_MSG(SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS ==
+    UT_ASSERT_MSG(SCENE3D_ALL_KEYS ==
                       (int)(sizeof(SkinScene3d) / sizeof(int32_t)),
                   "the test names %d keys, the section has %d",
-                  SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS,
+                  SCENE3D_ALL_KEYS,
                   (int)(sizeof(SkinScene3d) / sizeof(int32_t)));
 
     rc = writeScene3dSkin(SCENE3D_DIR, text, sizeof(text));
@@ -1150,4 +1200,407 @@ int run_skin_scene3d_zip(void) {
     skinSourceClose(src);
     remove(SCENE3D_ZIP);
     return checkScene3dEvery(&info.scene3d, "zip");
+}
+
+/* Where things go on a skin's models, as [Scene3d] numbers: each held to its
+ * range, those below zero kept, and each standing on its own. */
+int run_skin_scene3d_points(void) {
+    static const char ini[] =
+        "[Scene3d]\n"
+        "TankMuzzleHeight=5\n"       /* over its range */
+        "TankMuzzleAhead=0.65\n"
+        "TankAerial=0\n"             /* 0 is a value: no aerial */
+        "TankAerialRight=-0.25\n"    /* below zero, and inside the range */
+        "TankAerialAhead=-3\n"       /* under its range */
+        "tankaerialfoot = 0.4 \n"    /* key case and spaces */
+        "BoatDeckHeight=-0.5\n"      /* under a range that starts at 0 */
+        "BaseBeamFoot=high\n"        /* not a number */
+        "TankExhaustHeight=\n";      /* empty */
+    SkinScene3d s;
+
+    skinScene3dParseIni(ini, sizeof(ini) - 1, &s);
+    UT_ASSERT_MSG(s.tankMuzzleHeight == SKIN_SCENE3D_TANK_HEIGHT_MAX,
+                  "TankMuzzleHeight=5 gave %f", (double)s.tankMuzzleHeight);
+    UT_ASSERT(s.tankMuzzleAhead == 0.65f);
+    UT_ASSERT(s.tankAerial == 0.0f);
+    UT_ASSERT(s.tankAerialRight == -0.25f);
+    UT_ASSERT_MSG(s.tankAerialAhead == SKIN_SCENE3D_TANK_AHEAD_MIN,
+                  "TankAerialAhead=-3 gave %f", (double)s.tankAerialAhead);
+    UT_ASSERT(s.tankAerialFoot == 0.4f);
+    UT_ASSERT_MSG(s.boatDeckHeight == SKIN_SCENE3D_BOAT_DECK_MIN,
+                  "BoatDeckHeight=-0.5 gave %f", (double)s.boatDeckHeight);
+    UT_ASSERT(s.baseBeamFoot == SKIN_NUMBER_NONE);
+    UT_ASSERT(s.tankExhaustHeight == SKIN_NUMBER_NONE);
+    /* Never named. */
+    UT_ASSERT(s.tankExhaust == SKIN_NUMBER_NONE);
+    UT_ASSERT(s.tankSmokeAhead == SKIN_NUMBER_NONE);
+    UT_ASSERT(s.grass == SKIN_COLOUR_NONE);
+    /* A number below zero is set, and every range is above "absent". */
+    UT_ASSERT(SKIN_NUMBER_SET(s.tankAerialRight));
+    UT_ASSERT(SKIN_NUMBER_SET(SKIN_SCENE3D_TANK_AHEAD_MIN));
+    UT_ASSERT(SKIN_NUMBER_SET(SKIN_SCENE3D_TANK_RIGHT_MIN));
+    UT_ASSERT(!SKIN_NUMBER_SET(SKIN_NUMBER_NONE));
+    UT_ASSERT_MSG(skinScene3dCount(&s) == 7, "%d entries set, want 7",
+                  skinScene3dCount(&s));
+
+    /* One key by itself. */
+    skinScene3dClear(&s);
+    UT_ASSERT(skinScene3dApplyKey(&s, "TankSmokeAhead", "-0.2"));
+    UT_ASSERT(s.tankSmokeAhead == -0.2f);
+    UT_ASSERT(skinScene3dCount(&s) == 1);
+    UT_ASSERT(!skinScene3dApplyKey(&s, "TankSmoke", "1"));
+    return 0;
+}
+
+/* ---- a skin's 3d/ folder through a zip and back ----
+ *
+ * A folder skin with files at its top level, in sounds/ and in 3d/ is zipped
+ * as the Workshop publish zips it, opened from the zip, and extracted to a
+ * new folder as the publish's rebuild of an archive extracts it. Every file
+ * comes through byte for byte and reads the same from each, and what no
+ * reader looks at is left out. */
+
+#define ROUND_DIR     "skin_3d_round_dir"
+#define ROUND_ZIP     "skin_3d_round.wsf"
+#define ROUND_WRAPPED "skin_3d_round_wrapped.wsf"
+#define ROUND_OUT     "skin_3d_round_out"
+#define ROUND_REZIP   "skin_3d_round_rezip.wsf"
+
+/* The files the folder holds, as a reader names them. */
+static const char *const kRoundFiles[] = {
+    "skin.ini",
+    "grass.png",
+    "readme.txt",
+    "sounds/bubbles.wav",
+    "3d/tank.glb",
+    "3d/ground_grass.png",
+};
+#define ROUND_FILES (int)(sizeof(kRoundFiles) / sizeof(kRoundFiles[0]))
+
+/* File i's bytes: a few hundred of them, zeros among them, different for
+ * each file. */
+static size_t roundBytes(int i, unsigned char *out, size_t max) {
+    size_t n = 200 + (size_t)i * 97, k;
+    if (i == 0) {
+        static const char ini[] =
+            "[Skin]\nName=Round Trip\n\n[Scene3d]\nGrass=#123456\n"
+            "TankMuzzleHeight=0.2\nTankAerial=0\nBoatDeckHeight=0.18\n";
+        n = sizeof(ini) - 1;
+        memcpy(out, ini, n);
+        return n;
+    }
+    if (n > max) n = max;
+    for (k = 0; k < n; k++) {
+        out[k] = (unsigned char)((k * 37u + (unsigned)i * 11u) & 0xffu);
+    }
+    return n;
+}
+
+static int writeRoundFile(const char *dir, const char *name,
+                          const unsigned char *bytes, size_t len) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    UT_ASSERT_MSG(SDL_SaveFile(path, bytes, len), "writing '%s' failed", path);
+    return 0;
+}
+
+static int writeRoundSkin(void) {
+    unsigned char bytes[1024];
+    int i, rc;
+    SDL_CreateDirectory(ROUND_DIR);
+    SDL_CreateDirectory(ROUND_DIR "/sounds");
+    SDL_CreateDirectory(ROUND_DIR "/3d");
+    /* A folder under 3d/ is not read, nor anything in it. */
+    SDL_CreateDirectory(ROUND_DIR "/3d/blend");
+    for (i = 0; i < ROUND_FILES; i++) {
+        size_t len = roundBytes(i, bytes, sizeof(bytes));
+        rc = writeRoundFile(ROUND_DIR, kRoundFiles[i], bytes, len);
+        if (rc != 0) return rc;
+    }
+    rc = writeRoundFile(ROUND_DIR, "3d/blend/tank.blend",
+                        (const unsigned char *)"not read", 8);
+    /* Housekeeping a file manager leaves, which no reader takes. */
+    if (rc == 0) {
+        rc = writeRoundFile(ROUND_DIR, "3d/.DS_Store",
+                            (const unsigned char *)"finder", 6);
+    }
+    if (rc == 0) {
+        rc = writeRoundFile(ROUND_DIR, "3d/._tank.glb",
+                            (const unsigned char *)"double", 6);
+    }
+    return rc;
+}
+
+static void removeRoundDir(const char *dir) {
+    char sub[512];
+    snprintf(sub, sizeof(sub), "%s/3d/blend", dir);
+    removeDirFiles(sub);
+    SDL_RemovePath(sub);
+    removeSkinDir(dir);
+}
+
+/* Every file reads from src as the folder holds it, and the ini parses to
+ * the folder's. */
+static int checkRoundSource(SkinSource *src, const SkinInfo *want,
+                            const char *label) {
+    unsigned char bytes[1024];
+    SkinInfo info;
+    int i;
+    for (i = 0; i < ROUND_FILES; i++) {
+        size_t len = roundBytes(i, bytes, sizeof(bytes));
+        void *got = NULL;
+        size_t gotLen = 0;
+        UT_ASSERT_MSG(skinSourceRead(src, kRoundFiles[i], &got, &gotLen),
+                      "%s: reading %s failed", label, kRoundFiles[i]);
+        if (gotLen != len || memcmp(got, bytes, len) != 0) {
+            SDL_free(got);
+            UT_FAIL("%s: %s differs (%d bytes, want %d)", label,
+                    kRoundFiles[i], (int)gotLen, (int)len);
+        }
+        SDL_free(got);
+    }
+    UT_ASSERT_MSG(!skinSourceExists(src, "3d/blend/tank.blend") &&
+                  !skinSourceExists(src, "blend/tank.blend"),
+                  "%s: a file under 3d/blend/ is in the index", label);
+    /* The folder itself indexes every name it holds; what came through a
+     * zip has no housekeeping left. */
+    UT_ASSERT_MSG(strcmp(label, "folder") == 0 ||
+                  (!skinSourceExists(src, "3d/.ds_store") &&
+                   !skinSourceExists(src, "3d/._tank.glb")),
+                  "%s: housekeeping under 3d/ is in the index", label);
+    skinSourceReadIni(src, &info);
+    UT_ASSERT_MSG(memcmp(&info, want, sizeof(info)) == 0,
+                  "%s: skin.ini reads differently", label);
+    return 0;
+}
+
+/* The extracted folder holds each file byte for byte, and nothing the
+ * folder skin had that no reader takes. */
+static int checkRoundFolder(const char *dir, const char *label) {
+    unsigned char bytes[1024];
+    char path[512];
+    SDL_PathInfo pi;
+    int i;
+    for (i = 0; i < ROUND_FILES; i++) {
+        size_t len = roundBytes(i, bytes, sizeof(bytes)), gotLen = 0;
+        void *got;
+        snprintf(path, sizeof(path), "%s/%s", dir, kRoundFiles[i]);
+        got = SDL_LoadFile(path, &gotLen);
+        UT_ASSERT_MSG(got != NULL, "%s: %s was not written", label, path);
+        if (gotLen != len || memcmp(got, bytes, len) != 0) {
+            SDL_free(got);
+            UT_FAIL("%s: %s differs", label, path);
+        }
+        SDL_free(got);
+    }
+    snprintf(path, sizeof(path), "%s/3d/blend", dir);
+    UT_ASSERT_MSG(!SDL_GetPathInfo(path, &pi), "%s: %s was written", label,
+                  path);
+    snprintf(path, sizeof(path), "%s/3d/.ds_store", dir);
+    UT_ASSERT_MSG(!SDL_GetPathInfo(path, &pi), "%s: %s was written", label,
+                  path);
+    return 0;
+}
+
+/* Whether the archive has an entry of exactly this name. */
+static bool zipHasEntry(const char *zipPath, const char *name) {
+    unzFile zf = unzOpen(zipPath);
+    bool found;
+    if (zf == NULL) return false;
+    found = unzLocateFile(zf, name, 1) == UNZ_OK;
+    unzClose(zf);
+    return found;
+}
+
+static int checkRoundTrip(void) {
+    static const char *const kZips[] = { ROUND_ZIP, ROUND_WRAPPED };
+    SkinSource *src;
+    SkinInfo want;
+    int rc, z;
+
+    rc = writeRoundSkin();
+    if (rc != 0) return rc;
+    src = skinSourceOpen(ROUND_DIR);
+    UT_ASSERT_MSG(src != NULL, "skinSourceOpen('%s') failed", ROUND_DIR);
+    skinSourceReadIni(src, &want);
+    rc = checkRoundSource(src, &want, "folder");
+    skinSourceClose(src);
+    if (rc != 0) return rc;
+    UT_ASSERT(strcmp(want.name, "Round Trip") == 0);
+    UT_ASSERT(want.scene3d.tankMuzzleHeight == 0.2f);
+    UT_ASSERT(want.scene3d.boatDeckHeight == 0.18f);
+
+    UT_ASSERT(skinSourceZipDirectory(ROUND_DIR, ROUND_ZIP, NULL));
+    UT_ASSERT(skinSourceZipDirectory(ROUND_DIR, ROUND_WRAPPED, "round"));
+    /* The zip carries the 3d/ files under their own names, and leaves out
+     * the folder under 3d/ and the housekeeping. */
+    UT_ASSERT(zipHasEntry(ROUND_ZIP, "3d/tank.glb"));
+    UT_ASSERT(zipHasEntry(ROUND_ZIP, "3d/ground_grass.png"));
+    UT_ASSERT(zipHasEntry(ROUND_ZIP, "sounds/bubbles.wav"));
+    UT_ASSERT(zipHasEntry(ROUND_WRAPPED, "round/3d/tank.glb"));
+    UT_ASSERT(!zipHasEntry(ROUND_ZIP, "3d/blend/tank.blend"));
+    UT_ASSERT(!zipHasEntry(ROUND_ZIP, "3d/.DS_Store"));
+    UT_ASSERT(!zipHasEntry(ROUND_ZIP, "3d/._tank.glb"));
+
+    for (z = 0; z < 2; z++) {
+        src = skinSourceOpen(kZips[z]);
+        UT_ASSERT_MSG(src != NULL, "skinSourceOpen('%s') failed", kZips[z]);
+        rc = checkRoundSource(src, &want, kZips[z]);
+        if (rc == 0 && !skinSourceExtractTo(src, ROUND_OUT)) rc = -1;
+        skinSourceClose(src);
+        UT_ASSERT_MSG(rc == 0, "%s: reading or extracting failed", kZips[z]);
+        rc = checkRoundFolder(ROUND_OUT, kZips[z]);
+        if (rc != 0) return rc;
+        /* And the extracted folder reads as the first did. */
+        src = skinSourceOpen(ROUND_OUT);
+        UT_ASSERT_MSG(src != NULL, "skinSourceOpen('%s') failed", ROUND_OUT);
+        rc = checkRoundSource(src, &want, "extracted");
+        skinSourceClose(src);
+        removeRoundDir(ROUND_OUT);
+        if (rc != 0) return rc;
+    }
+
+    /* Publishing writes the Workshop id into an archive by extracting it,
+     * editing skin.ini and zipping it again: the 3d/ files come through. */
+    UT_ASSERT(skinSourceZipDirectory(ROUND_DIR, ROUND_REZIP, NULL));
+    UT_ASSERT(skinSetWorkshopId(ROUND_REZIP, 4242ULL, 0));
+    src = skinSourceOpen(ROUND_REZIP);
+    UT_ASSERT(src != NULL);
+    {
+        unsigned char bytes[1024];
+        void *got = NULL;
+        size_t gotLen = 0, len = roundBytes(4, bytes, sizeof(bytes));
+        SkinInfo info;
+        bool same;
+        skinSourceReadIni(src, &info);
+        same = skinSourceRead(src, "3d/tank.glb", &got, &gotLen) &&
+               gotLen == len && memcmp(got, bytes, len) == 0;
+        SDL_free(got);
+        skinSourceClose(src);
+        UT_ASSERT_MSG(same, "3d/tank.glb did not survive the Workshop id "
+                            "rewrite");
+        UT_ASSERT(info.workshopId == 4242ULL);
+        UT_ASSERT(info.scene3d.boatDeckHeight == 0.18f);
+    }
+    return 0;
+}
+
+int run_skin_source_3d_round_trip(void) {
+    int rc;
+    removeRoundDir(ROUND_DIR);
+    removeRoundDir(ROUND_OUT);
+    rc = checkRoundTrip();
+    removeRoundDir(ROUND_DIR);
+    removeRoundDir(ROUND_OUT);
+    remove(ROUND_ZIP);
+    remove(ROUND_WRAPPED);
+    remove(ROUND_REZIP);
+    return rc;
+}
+
+/* Names inside 3d/ are held to the same rules as any other: one that would
+ * climb out of the skin, or that names a drive, is never indexed and never
+ * written; housekeeping is dropped; one in a folder under 3d/ is indexed but
+ * not extracted, since nothing reads it there; and an archiver's spelling of
+ * a good name (backslashes, capitals, a leading slash) still finds it. */
+#define HOSTILE3D_ZIP     "skin_3d_hostile_test.wsf"
+#define HOSTILE3D_PARENT  "skin_3d_hostile_parent"
+#define HOSTILE3D_DIR     HOSTILE3D_PARENT "/scratch"
+#define HOSTILE3D_ESCAPE  "skin_3d_escaped.txt"
+
+static int checkHostile3d(void) {
+    static const char *const kRefused[] = {
+        "3d/../../" HOSTILE3D_ESCAPE,
+        "3d/../skin.ini",
+        "3d/./boat.glb",
+        "3d//base.glb",
+        "3d/c:mine.glb",
+        "3d/..",
+    };
+    SkinSource *src;
+    zipFile zf;
+    SDL_PathInfo pi;
+    size_t i;
+    void *buf;
+    size_t len = 0;
+
+    zf = zipOpen(HOSTILE3D_ZIP, APPEND_STATUS_CREATE);
+    UT_ASSERT_MSG(zf != NULL, "could not create %s", HOSTILE3D_ZIP);
+    if (zipPutRaw(zf, "skin.ini", "[Skin]\nName=Hostile 3d\n") != 0 ||
+        zipPutRaw(zf, "3d/tank.glb", "tank") != 0 ||
+        zipPutRaw(zf, "3D\\SHELL.GLB", "shell") != 0 ||
+        zipPutRaw(zf, "/3d/wreck.glb", "wreck") != 0 ||
+        zipPutRaw(zf, "3d/sub/deep.glb", "deep") != 0 ||
+        zipPutRaw(zf, "3d/._tank.glb", "double") != 0) {
+        zipClose(zf, NULL);
+        UT_FAIL("could not write the entries");
+    }
+    for (i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        if (zipPutRaw(zf, kRefused[i], "escaped") != 0) {
+            zipClose(zf, NULL);
+            UT_FAIL("could not write '%s'", kRefused[i]);
+        }
+    }
+    zipClose(zf, NULL);
+
+    src = skinSourceOpen(HOSTILE3D_ZIP);
+    UT_ASSERT_MSG(src != NULL, "the archive did not open");
+    if (!skinSourceExists(src, "3d/tank.glb") ||
+        !skinSourceExists(src, "3d/shell.glb") ||
+        !skinSourceExists(src, "3d/wreck.glb") ||
+        !skinSourceExists(src, "3d/sub/deep.glb")) {
+        skinSourceClose(src);
+        UT_FAIL("a good name under 3d/ did not resolve");
+    }
+    if (skinSourceExists(src, "3d/._tank.glb")) {
+        skinSourceClose(src);
+        UT_FAIL("housekeeping under 3d/ was indexed");
+    }
+    for (i = 0; i < sizeof(kRefused) / sizeof(kRefused[0]); i++) {
+        if (skinSourceExists(src, kRefused[i])) {
+            skinSourceClose(src);
+            UT_FAIL("'%s' was indexed", kRefused[i]);
+        }
+    }
+    if (skinSourceExists(src, HOSTILE3D_ESCAPE) ||
+        skinSourceExists(src, "boat.glb") || skinSourceExists(src, "base.glb")) {
+        skinSourceClose(src);
+        UT_FAIL("a refused name resolved by another spelling");
+    }
+
+    if (!skinSourceExtractTo(src, HOSTILE3D_DIR)) {
+        skinSourceClose(src);
+        UT_FAIL("extraction failed outright");
+    }
+    skinSourceClose(src);
+    UT_ASSERT_MSG(!SDL_GetPathInfo(HOSTILE3D_PARENT "/" HOSTILE3D_ESCAPE, &pi),
+                  "extraction wrote outside the scratch directory");
+    UT_ASSERT_MSG(!SDL_GetPathInfo(HOSTILE3D_DIR "/3d/sub", &pi),
+                  "extraction wrote a folder under 3d/");
+    buf = SDL_LoadFile(HOSTILE3D_DIR "/3d/tank.glb", &len);
+    UT_ASSERT_MSG(buf != NULL && len == 4, "3d/tank.glb was not extracted");
+    SDL_free(buf);
+    buf = SDL_LoadFile(HOSTILE3D_DIR "/3d/shell.glb", &len);
+    UT_ASSERT_MSG(buf != NULL && len == 5, "3d/shell.glb was not extracted");
+    SDL_free(buf);
+    buf = SDL_LoadFile(HOSTILE3D_DIR "/skin.ini", &len);
+    UT_ASSERT_MSG(buf != NULL &&
+                  strstr((const char *)buf, "Hostile 3d") != NULL,
+                  "skin.ini was not extracted, or was overwritten");
+    SDL_free(buf);
+    return 0;
+}
+
+int run_skin_source_3d_hostile(void) {
+    int rc;
+    remove(HOSTILE3D_ZIP);
+    remove(HOSTILE3D_PARENT "/" HOSTILE3D_ESCAPE);
+    removeSkinDir(HOSTILE3D_DIR);
+    SDL_CreateDirectory(HOSTILE3D_PARENT);
+    rc = checkHostile3d();
+    remove(HOSTILE3D_ZIP);
+    remove(HOSTILE3D_PARENT "/" HOSTILE3D_ESCAPE);
+    removeSkinDir(HOSTILE3D_DIR);
+    SDL_RemovePath(HOSTILE3D_PARENT);
+    return rc;
 }

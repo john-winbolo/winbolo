@@ -49,8 +49,9 @@
  *    leaning tank is tank.glb leant as the built-in is
  *    (scene3dModelTankLeaning); the size is checked on the
  *    level model. A tank on a boat with no tank_boat.glb is
- *    boat.glb with tank.glb standing on its deck and the
- *    built-in's white water, where the skin has both.
+ *    boat.glb with tank.glb standing on its deck
+ *    (scene3dSkinSetBoatDeck) and the built-in's white water,
+ *    where the skin has both.
  *
  *  Textures
  *    Every file of the skin set may carry an image
@@ -275,6 +276,15 @@ void scene3dSkinDestroy(Scene3dSkin *s);
  * everything held. */
 void scene3dSkinSetProvider(Scene3dSkin *s, const Scene3dSkinProvider *p);
 bool scene3dSkinHasProvider(const Scene3dSkin *s);
+
+/* How high over boat.glb's waterline tank.glb stands where a tank on a boat
+ * is put together from the two (Fallback, model by model above): the skin's
+ * BoatDeckHeight (Scene3dFixedPoints.boatDeck), SCENE3D_BOAT_DECK_HEIGHT
+ * until told. A new height has the two put together and size checked again
+ * the next time the model is built; a caller that keeps built models builds
+ * its tanks on boats again. */
+void scene3dSkinSetBoatDeck(Scene3dSkin *s, float deck);
+float scene3dSkinBoatDeck(const Scene3dSkin *s);
 
 /* Forgets every file's bytes and what was found of it, so each is asked for
  * again: the provider's files have changed. */

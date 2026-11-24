@@ -967,6 +967,15 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   v->modelsGen++;
   /* How the ground's images repeat is the drawer's alone. */
   viewSetGroundRepeats(v);
+  /* Where things are put on the models: the entity builder places the
+   * flash, the aerial and the smoke by them, and the skin stands its tank on
+   * its boat by the deck's height, so the tanks on boats built so far are
+   * built again. The beams read them as they are drawn. */
+  scene3dEntitiesSetPointsIn(v->entities, &v->look.points);
+  if (scene3dSkinBoatDeck(v->skin) != v->look.points.boatDeck) {
+    scene3dSkinSetBoatDeck(v->skin, v->look.points.boatDeck);
+    viewDropModels(v);
+  }
   /* The ground's colours are in its chunks' vertices, so a change of them
    * builds every chunk again. The sky, light and haze are the frame's, and
    * the next frame has them. */
@@ -1894,7 +1903,7 @@ static void viewDrawBeams(Scene3dView *v, const OverviewMap *om,
       float px = (float)x + 0.5f;
       float pz = (float)y + 0.5f;
       float py = scene3dGroundHeightAtIn(v->seen, heights, px, pz) +
-                 SCENE3D_BEAM_FOOT;
+                 v->look.points.beamFoot;
       Scene3dGpuDraw draw;
       memset(&draw, 0, sizeof draw);
       draw.mesh = *mesh;

@@ -3287,3 +3287,352 @@ int run_scene3d_entities_smoke(void) {
     free(om);
     return 0;
 }
+
+/* ---- where things go on the models ----
+ *
+ * A skin's [Scene3d] section may say where on its own tank, boat and base the
+ * view puts things (Scene3dFixedPoints). Each placement that reads them is
+ * built twice, once with the built-in points and once with others, and must
+ * move by exactly the difference; where the game has a thing on the map must
+ * not move at all. */
+
+/* Points far from the built-in ones in every way. */
+static void oddPoints(Scene3dFixedPoints *p) {
+    scene3dFixedPointsBuiltIn(p);
+    p->muzzleHeight = 0.52f;
+    p->muzzleAhead = 0.70f;
+    p->aerialX = 0.20f;
+    p->aerialZ = -0.10f;
+    p->aerialFoot = 0.45f;
+    p->exhaustX = 0.25f;
+    p->exhaustZ = 0.10f;
+    p->exhaustHeight = 0.05f;
+    p->smokeZ = -0.20f;
+    p->smokeHeight = 0.55f;
+    p->boatDeck = 0.25f;
+    p->beamFoot = 0.40f;
+}
+
+/* A shell fired by the one tank in the list, standing facing east at the
+ * middle of square (30, 40), on a boat or not: the build with the shell, as
+ * entitiesEffects makes it. */
+static int pointsShot(Scene3dEntityState *es, const OverviewMap *om,
+                      bool boat, Scene3dPlacement *out, int max) {
+    screenTanks tanks;
+    struct screenBulletsObj shell;
+    screenBullets bullets = &shell;
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 30;
+    tanks.pos[0].my = 40;
+    tanks.pos[0].angle = BRADIANS_EAST;
+    tanks.pos[0].frame = (BYTE)(TANK_SELF_4 + (boat ? TANK_BOAT_ADD : 0));
+    tanks.pos[0].playerNum = 2;
+    memset(&shell, 0, sizeof(shell));
+    shell.mx = 31;
+    shell.my = 40;
+    shell.wy = 128;
+    shell.frame = SHELL_DIR4;
+    scene3dEntitiesResetIn(es);
+    scene3dEntitiesBuildIn(es, out, max, &tanks, NULL, NULL, om, NULL);
+    return scene3dEntitiesBuildIn(es, out, max, &tanks, NULL, &bullets, om,
+                                  NULL);
+}
+
+static const Scene3dPlacement *findKind(const Scene3dPlacement *out, int count,
+                                        int kind) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == kind) return &out[i];
+    }
+    return NULL;
+}
+
+/* The muzzle flash and a shell in flight. */
+static int pointsFlash(Scene3dEntityState *es, const OverviewMap *om) {
+    Scene3dFixedPoints odd;
+    Scene3dPlacement a[32], b[32];
+    const Scene3dPlacement *flashA, *flashB, *shellA, *shellB, *tankA;
+    int countA, countB, boat;
+
+    oddPoints(&odd);
+    for (boat = 0; boat < 2; boat++) {
+        float deckA = boat ? SCENE3D_BOAT_DECK_HEIGHT : 0.0f;
+        float deckB = boat ? odd.boatDeck : 0.0f;
+        scene3dEntitiesSetPointsIn(es, NULL);
+        countA = pointsShot(es, om, boat != 0, a, 32);
+        scene3dEntitiesSetPointsIn(es, &odd);
+        countB = pointsShot(es, om, boat != 0, b, 32);
+        UT_ASSERT(countA == countB);
+        tankA = &a[0];
+        UT_ASSERT(tankA->kind == (boat ? SCENE3D_MODEL_TANK_BOAT
+                                       : SCENE3D_MODEL_TANK));
+        flashA = findKind(a, countA, SCENE3D_MODEL_MUZZLE_FLASH);
+        flashB = findKind(b, countB, SCENE3D_MODEL_MUZZLE_FLASH);
+        shellA = findKind(a, countA, SCENE3D_MODEL_SHELL);
+        shellB = findKind(b, countB, SCENE3D_MODEL_SHELL);
+        UT_ASSERT(flashA != NULL && flashB != NULL);
+        UT_ASSERT(shellA != NULL && shellB != NULL);
+        /* Facing east, the muzzle is the tank's middle plus how far ahead,
+         * up by the deck and the muzzle's height. */
+        UT_ASSERT(fabsf(flashA->pos[0] - (tankA->pos[0] + SCENE3D_MUZZLE_AHEAD)) <
+                  1e-4f);
+        UT_ASSERT(fabsf(flashB->pos[0] - (tankA->pos[0] + odd.muzzleAhead)) <
+                  1e-4f);
+        UT_ASSERT(fabsf(flashA->pos[1] - (tankA->pos[1] + deckA +
+                                          SCENE3D_TANK_MUZZLE_HEIGHT)) < 1e-4f);
+        UT_ASSERT(fabsf(flashB->pos[1] - (tankA->pos[1] + deckB +
+                                          odd.muzzleHeight)) < 1e-4f);
+        UT_ASSERT(fabsf(flashA->pos[2] - flashB->pos[2]) < 1e-6f);
+        /* The shell is where the game lists it, drawn at the muzzle's
+         * height. */
+        UT_ASSERT(shellA->pos[0] == shellB->pos[0]);
+        UT_ASSERT(shellA->pos[2] == shellB->pos[2]);
+        UT_ASSERT(shellA->pos[0] == 31.0f && shellA->pos[2] == 40.5f);
+        UT_ASSERT(shellA->pos[1] == SCENE3D_SHELL_HEIGHT);
+        UT_ASSERT(shellB->pos[1] == odd.muzzleHeight);
+        /* Nothing else moves: every tank is where it was. */
+        UT_ASSERT(memcmp(a[0].pos, b[0].pos, sizeof(a[0].pos)) == 0);
+    }
+    return 0;
+}
+
+/* The aerial: where its foot is, on a boat or not, and none at all. */
+static int pointsAerial(Scene3dEntityState *es, const OverviewMap *om) {
+    Scene3dFixedPoints odd;
+    Scene3dPlacement out[32];
+    Scene3dAerialPiece piece[SCENE3D_AERIAL_PIECES];
+    float foot[4];
+    int boat;
+
+    oddPoints(&odd);
+    for (boat = 0; boat < 2; boat++) {
+        const Scene3dPlacement *p;
+        float deck = boat ? odd.boatDeck : 0.0f;
+        int count;
+        scene3dEntitiesSetPointsIn(es, &odd);
+        count = pointsShot(es, om, boat != 0, out, 32);
+        /* Stood straight, as a tank's aerial is on its first build. */
+        p = findKind(out, count, boat ? SCENE3D_MODEL_TANK_BOAT
+                                      : SCENE3D_MODEL_TANK);
+        UT_ASSERT(p != NULL);
+        {
+            Scene3dPlacement still = *p;
+            still.aerial[0] = still.aerial[1] = 0.0f;
+            still.pitch = still.roll = 0.0f;
+            UT_ASSERT(scene3dEntityAerialIn(es, &still, piece) ==
+                      SCENE3D_AERIAL_PIECES);
+            scene3dMatTransform(foot, piece[0].model, 0.0f, 0.0f, 0.0f, 1.0f);
+            /* Facing east: the model's x (its right) is south, +z, and its z
+             * (behind it) is west, -x. */
+            UT_ASSERT(fabsf(foot[0] - (still.pos[0] - odd.aerialZ)) < 1e-4f);
+            UT_ASSERT(fabsf(foot[2] - (still.pos[2] + odd.aerialX)) < 1e-4f);
+            UT_ASSERT(fabsf(foot[1] - (still.pos[1] + deck + odd.aerialFoot)) <
+                      1e-4f);
+        }
+        /* With no aerial there is nothing to draw. */
+        odd.aerial = false;
+        scene3dEntitiesSetPointsIn(es, &odd);
+        UT_ASSERT(scene3dEntityAerialIn(es, p, piece) == 0);
+        odd.aerial = true;
+    }
+    /* NULL puts the built-in points back: the aerial on the engine deck. */
+    scene3dEntitiesSetPointsIn(es, NULL);
+    pointsShot(es, om, false, out, 32);
+    {
+        Scene3dPlacement still = out[0];
+        still.aerial[0] = still.aerial[1] = 0.0f;
+        still.pitch = still.roll = 0.0f;
+        UT_ASSERT(scene3dEntityAerialIn(es, &still, piece) ==
+                  SCENE3D_AERIAL_PIECES);
+        scene3dMatTransform(foot, piece[0].model, 0.0f, 0.0f, 0.0f, 1.0f);
+        UT_ASSERT(fabsf(foot[0] - (still.pos[0] - SCENE3D_AERIAL_Z)) < 1e-4f);
+        UT_ASSERT(fabsf(foot[1] - (still.pos[1] + SCENE3D_AERIAL_FOOT)) < 1e-4f);
+    }
+    return 0;
+}
+
+/* A hurt tank standing still facing north at the middle of (30, 40) for a
+ * second and a half of builds, at high quality, so that it puffs exhaust and
+ * smokes. Returns the last build's count. */
+static int pointsPuffs(Scene3dEntityState *es, const OverviewMap *om,
+                       bool boat, Scene3dPlacement *out, int max) {
+    screenTanks tanks;
+    float damage[MAX_TANKS];
+    int i, count = 0;
+    for (i = 0; i < MAX_TANKS; i++) damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+    damage[2] = 1.0f;
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 30;
+    tanks.pos[0].my = 40;
+    tanks.pos[0].angle = 0;
+    tanks.pos[0].frame = (BYTE)(TANK_SELF_0 + (boat ? TANK_BOAT_ADD : 0));
+    tanks.pos[0].playerNum = 2;
+    scene3dEntitiesResetIn(es);
+    scene3dEntitiesSetQualityIn(es, SCENE3D_QUALITY_HIGH);
+    scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+    for (i = 0; i < 90; i++) {
+        scene3dEntitiesAdvanceIn(es, 1.0f / 60.0f);
+        count = scene3dEntitiesBuildIn(es, out, max, &tanks, NULL, NULL, om,
+                                       NULL);
+    }
+    return count;
+}
+
+static bool isExhaust(const Scene3dPlacement *p) {
+    return p->kind == SCENE3D_MODEL_PUFF && p->rgba[0] == 62 &&
+           p->rgba[1] == 60 && p->rgba[2] == 60;
+}
+
+static bool isHurtSmoke(const Scene3dPlacement *p) {
+    return p->kind == SCENE3D_MODEL_PUFF && p->rgba[0] == 46 &&
+           p->rgba[1] == 44 && p->rgba[2] == 43;
+}
+
+/* Exhaust and a damaged tank's smoke: the same puffs, made by the same
+ * random draws, moved by the difference in the points. */
+static int pointsSmoke(Scene3dEntityState *es, const OverviewMap *om) {
+    Scene3dFixedPoints odd, builtIn;
+    Scene3dPlacement *a = (Scene3dPlacement *)calloc(256, sizeof(*a));
+    Scene3dPlacement *b = (Scene3dPlacement *)calloc(256, sizeof(*b));
+    int countA, countB, i, exhaust = 0, smoke = 0, boat;
+
+    UT_ASSERT(a != NULL && b != NULL);
+    oddPoints(&odd);
+    scene3dFixedPointsBuiltIn(&builtIn);
+    for (boat = 0; boat < 2; boat++) {
+        float deckA = boat ? builtIn.boatDeck : 0.0f;
+        float deckB = boat ? odd.boatDeck : 0.0f;
+        scene3dEntitiesSetPointsIn(es, NULL);
+        countA = pointsPuffs(es, om, boat != 0, a, 256);
+        scene3dEntitiesSetPointsIn(es, &odd);
+        countB = pointsPuffs(es, om, boat != 0, b, 256);
+        UT_ASSERT(countA == countB && countA < 256);
+        for (i = 0; i < countA; i++) {
+            UT_ASSERT(a[i].kind == b[i].kind);
+            if (isExhaust(&a[i])) {
+                /* Facing north: the pipes are either side in x, behind the
+                 * middle is +z. Which side is the same random draw. */
+                float side = a[i].pos[0] < a[0].pos[0] ? -1.0f : 1.0f;
+                UT_ASSERT(!boat);
+                UT_ASSERT(isExhaust(&b[i]));
+                UT_ASSERT(fabsf((b[i].pos[0] - a[i].pos[0]) -
+                                side * (odd.exhaustX - builtIn.exhaustX)) <
+                          1e-3f);
+                UT_ASSERT(fabsf((b[i].pos[2] - a[i].pos[2]) -
+                                (odd.exhaustZ - builtIn.exhaustZ)) < 1e-3f);
+                UT_ASSERT(fabsf((b[i].pos[1] - a[i].pos[1]) -
+                                (odd.exhaustHeight - builtIn.exhaustHeight)) <
+                          1e-3f);
+                exhaust++;
+            } else if (isHurtSmoke(&a[i])) {
+                UT_ASSERT(isHurtSmoke(&b[i]));
+                UT_ASSERT(fabsf(b[i].pos[0] - a[i].pos[0]) < 1e-3f);
+                UT_ASSERT(fabsf((b[i].pos[2] - a[i].pos[2]) -
+                                (odd.smokeZ - builtIn.smokeZ)) < 1e-3f);
+                UT_ASSERT(fabsf((b[i].pos[1] - a[i].pos[1]) -
+                                (deckB + odd.smokeHeight - deckA -
+                                 builtIn.smokeHeight)) < 1e-3f);
+                smoke++;
+            }
+        }
+    }
+    UT_ASSERT(exhaust > 0);
+    UT_ASSERT(smoke > 0);
+
+    /* A tank with no exhaust puffs none, and still smokes. */
+    odd.exhaust = false;
+    scene3dEntitiesSetPointsIn(es, &odd);
+    countB = pointsPuffs(es, om, false, b, 256);
+    exhaust = smoke = 0;
+    for (i = 0; i < countB; i++) {
+        if (isExhaust(&b[i])) exhaust++;
+        if (isHurtSmoke(&b[i])) smoke++;
+    }
+    UT_ASSERT(exhaust == 0 && smoke > 0);
+    free(a);
+    free(b);
+    return 0;
+}
+
+/* A tank lost on a boat: the wreck on the sinking boat's deck. */
+static int pointsSinking(Scene3dEntityState *es, const OverviewMap *om) {
+    Scene3dFixedPoints odd;
+    Scene3dPlacement out[64];
+    screenTanks tanks;
+    const Scene3dPlacement *wreck, *hull;
+    int count;
+
+    oddPoints(&odd);
+    scene3dEntitiesSetPointsIn(es, &odd);
+    memset(&tanks, 0, sizeof(tanks));
+    tanks.numTanksScreen = 1;
+    tanks.pos[0].mx = 30;
+    tanks.pos[0].my = 40;
+    tanks.pos[0].frame = (BYTE)(TANK_SELF_0 + TANK_BOAT_ADD);
+    tanks.pos[0].playerNum = 2;
+    scene3dEntitiesResetIn(es);
+    scene3dEntitiesBuildIn(es, out, 64, NULL, NULL, NULL, om, NULL);
+    scene3dEntitiesNoteSelfAliveIn(es, true);
+    scene3dEntitiesBuildIn(es, out, 64, &tanks, NULL, NULL, om, NULL);
+    tanks.numTanksScreen = 0;
+    scene3dEntitiesAdvanceIn(es, 0.05f);
+    scene3dEntitiesNoteSelfAliveIn(es, false);
+    count = scene3dEntitiesBuildIn(es, out, 64, &tanks, NULL, NULL, om, NULL);
+    wreck = findKind(out, count, SCENE3D_MODEL_WRECK);
+    hull = findKind(out, count, SCENE3D_MODEL_BOAT);
+    UT_ASSERT(wreck != NULL && hull != NULL);
+    UT_ASSERT(fabsf(wreck->pos[1] - hull->pos[1] -
+                    odd.boatDeck * cosf(wreck->pitch)) < 1e-4f);
+    return 0;
+}
+
+int run_scene3d_entities_points(void) {
+    Scene3dEntityState *es = scene3dEntityStateCreate();
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    Scene3dFixedPoints builtIn;
+    int rc;
+
+    UT_ASSERT(es != NULL && om != NULL);
+    memset(om->tile, GRASS, sizeof(om->tile));
+    scene3dEntitiesSetWallClockIn(es, false);
+    scene3dEntitiesLeanInMatrixIn(es, true);
+
+    /* The built-in points are the constants the built-in models are made
+     * round. */
+    scene3dFixedPointsBuiltIn(&builtIn);
+    UT_ASSERT(builtIn.muzzleHeight == SCENE3D_TANK_MUZZLE_HEIGHT);
+    UT_ASSERT(builtIn.muzzleAhead == SCENE3D_MUZZLE_AHEAD);
+    UT_ASSERT(builtIn.aerialX == SCENE3D_AERIAL_X);
+    UT_ASSERT(builtIn.aerialZ == SCENE3D_AERIAL_Z);
+    UT_ASSERT(builtIn.aerialFoot == SCENE3D_AERIAL_FOOT);
+    UT_ASSERT(builtIn.boatDeck == SCENE3D_BOAT_DECK_HEIGHT);
+    UT_ASSERT(builtIn.beamFoot == SCENE3D_BEAM_FOOT);
+    UT_ASSERT(builtIn.aerial && builtIn.exhaust);
+
+    rc = pointsFlash(es, om);
+    if (rc == 0) rc = pointsAerial(es, om);
+    if (rc == 0) rc = pointsSmoke(es, om);
+    if (rc == 0) rc = pointsSinking(es, om);
+
+    /* A reset keeps what the host said. */
+    if (rc == 0) {
+        Scene3dFixedPoints odd;
+        Scene3dPlacement out[32];
+        const Scene3dPlacement *flash;
+        int count;
+        oddPoints(&odd);
+        scene3dEntitiesSetPointsIn(es, &odd);
+        count = pointsShot(es, om, false, out, 32); /* resets first */
+        flash = findKind(out, count, SCENE3D_MODEL_MUZZLE_FLASH);
+        if (flash == NULL ||
+            fabsf(flash->pos[1] - (out[0].pos[1] + odd.muzzleHeight)) > 1e-4f) {
+            rc = -1;
+        }
+    }
+    scene3dEntityStateDestroy(es);
+    free(om);
+    UT_ASSERT_MSG(rc == 0, "a placement did not follow the points");
+    return 0;
+}

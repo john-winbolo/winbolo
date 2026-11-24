@@ -3419,6 +3419,9 @@ int run_skin_map_palette(void);
 int run_skin_scene3d_keys(void);
 int run_skin_scene3d_values(void);
 int run_skin_scene3d_zip(void);
+int run_skin_scene3d_points(void);
+int run_skin_source_3d_round_trip(void);
+int run_skin_source_3d_hostile(void);
 
 /* Which densities a skin serves, and what each Tile Detail mode picks
  * out of that (test_skin_density.c). */
@@ -5246,6 +5249,7 @@ int run_scene3d_skin_refused(void);
 int run_scene3d_skin_pill_stages(void);
 int run_scene3d_skin_lean(void);
 int run_scene3d_skin_tank_boat(void);
+int run_scene3d_skin_boat_deck(void);
 int run_scene3d_skin_drop(void);
 int run_scene3d_skin_byte_cap(void);
 int run_scene3d_skin_image_shared(void);
@@ -5281,6 +5285,7 @@ int run_scene3d_entities_motion(void);
 int run_scene3d_entities_false(void);
 int run_scene3d_entities_building(void);
 int run_scene3d_entities_aerial(void);
+int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_smoke(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
@@ -5301,6 +5306,7 @@ int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);
 /* A skin's colours for the 3D view's world (test_scene3d_look.c). */
 int run_scene3d_look_frame(void);
+int run_scene3d_look_points(void);
 int run_scene3d_ground_colours_same(void);
 int run_scene3d_ground_colours_skin(void);
 /* A skin's images for the 3D view's painted ground: the surfaces, their

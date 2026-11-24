@@ -1695,6 +1695,23 @@ float scene3dModelAerialPieceLength(bool own) {
   return (top - SCENE3D_AERIAL_FOOT) / (float)SCENE3D_AERIAL_PIECES;
 }
 
+void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
+  out->muzzleHeight = SCENE3D_TANK_MUZZLE_HEIGHT;
+  out->muzzleAhead = SCENE3D_MUZZLE_AHEAD;
+  out->aerialX = SCENE3D_AERIAL_X;
+  out->aerialZ = SCENE3D_AERIAL_Z;
+  out->aerialFoot = SCENE3D_AERIAL_FOOT;
+  out->exhaustX = SCENE3D_EXHAUST_X;
+  out->exhaustZ = SCENE3D_EXHAUST_Z;
+  out->exhaustHeight = SCENE3D_EXHAUST_HEIGHT;
+  out->smokeZ = SCENE3D_HURT_SMOKE_Z;
+  out->smokeHeight = SCENE3D_HURT_SMOKE_HEIGHT;
+  out->boatDeck = SCENE3D_BOAT_DECK_HEIGHT;
+  out->beamFoot = SCENE3D_BEAM_FOOT;
+  out->aerial = true;
+  out->exhaust = true;
+}
+
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
   uint8_t whipCol[4], mountCol[4];
   bool own = param >= SCENE3D_AERIAL_PIECES;

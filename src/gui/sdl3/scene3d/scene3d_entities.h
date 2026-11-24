@@ -249,7 +249,10 @@ extern "C" {
 #define SCENE3D_NO_PLAYER 0xFF
 
 /* How high things without a height of their own are drawn. */
-#define SCENE3D_SHELL_HEIGHT     0.34f /* a shell in flight: muzzle height */
+#define SCENE3D_SHELL_HEIGHT     SCENE3D_TANK_MUZZLE_HEIGHT /* a shell in
+                                          flight: the built-in muzzle's
+                                          height, or a skin's
+                                          (Scene3dFixedPoints) */
 #define SCENE3D_EXPLOSION_HEIGHT 0.25f /* an explosion's centre */
 #define SCENE3D_CHUTE_HEIGHT     0.90f /* a parachuting builder's feet */
 #define SCENE3D_WADE_DEPTH       0.06f /* how far under the water's surface a
@@ -329,7 +332,8 @@ void scene3dEntityModelMatrix(const Scene3dPlacement *p, float out[16]);
  * which carries the pennant, takes the tank's colour; the others are given
  * kScene3dColourPlain, so a drawer that keeps a table of built models keeps
  * one of each. Returns SCENE3D_AERIAL_PIECES for a tank and 0 for anything
- * else.
+ * else, and for a tank whose points say it has no aerial
+ * (scene3dEntitiesSetPoints).
  *
  * How the aerial moves is worked out with the tank's tracks (see Motion
  * above): a tank listed in two builds running, and how its aerial's foot
@@ -434,6 +438,19 @@ float scene3dEntitiesTakeShake(void);
  * where its wreck is and how many seconds ago. scene3dCameraUpdate stays
  * there for that moment whatever it is told to follow. */
 bool scene3dEntitiesSelfWreck(float pos[3], float *age);
+
+/* Where things are put on a tank and a boat (Scene3dFixedPoints in
+ * scene3d_models.h): the muzzle flash and the height a shell in flight is
+ * drawn at, the aerial (none at all where points->aerial is false), the
+ * exhaust (none where points->exhaust is false), a damaged tank's smoke, and
+ * how high a tank on a boat stands, which moves its aerial, its flash, its
+ * smoke and a wreck sinking on its boat. NULL is the built-in models' points,
+ * which is how a state starts; what is said is kept across a reset. Only what
+ * is drawn moves: every placement's place on the map, and every test of what
+ * a shell is near, are the lists' as before. */
+void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points);
+void scene3dEntitiesSetPointsIn(Scene3dEntityState *state,
+                                const Scene3dFixedPoints *points);
 
 /* scene3dEntitiesMarks, scene3dEntitiesTakeBuilt and
  * scene3dEntitiesSetQuality are declared in scene3d_types.h, where the drawer

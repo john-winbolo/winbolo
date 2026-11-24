@@ -325,6 +325,43 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage);
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
 float scene3dModelAerialPieceLength(bool own);
 
+/* The points of a tank, a boat and a base that the view puts things at: the
+ * built-in models' (scene3dFixedPointsBuiltIn), or a skin's where its
+ * [Scene3d] section says where they are on its own models (scene3d_look.h).
+ * Each is in squares, in the model's own space as it stands on the ground at
+ * its middle facing north: x to the east (its right), y up and z to the south
+ * (behind it). They move only what is drawn, never where the game has a thing
+ * or what it hits. */
+typedef struct Scene3dFixedPoints {
+  float muzzleHeight; /* the barrel's centre line: the muzzle flash, and how
+                         high over the ground a shell in flight is drawn */
+  float muzzleAhead;  /* how far ahead of the middle the muzzle is */
+  float aerialX;     /* the aerial's foot */
+  float aerialZ;
+  float aerialFoot;
+  float exhaustX;     /* each exhaust pipe, this far either side */
+  float exhaustZ;
+  float exhaustHeight;
+  float smokeZ;       /* where a damaged tank's smoke rises from */
+  float smokeHeight;
+  float boatDeck;     /* how far over a boat's waterline a tank on it stands */
+  float beamFoot;     /* how far over the middle of a base its beam starts */
+  bool  aerial;       /* the tank has an aerial */
+  bool  exhaust;      /* the tank puffs exhaust */
+} Scene3dFixedPoints;
+
+/* The built-in models' points: SCENE3D_TANK_MUZZLE_HEIGHT, the aerial's
+ * SCENE3D_AERIAL_X, _Z and _FOOT, SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT
+ * and the rest. Written field by field, so a struct that was zeroed first
+ * keeps its padding zero. */
+#define SCENE3D_MUZZLE_AHEAD    0.50f /* the muzzle, ahead of the middle */
+#define SCENE3D_EXHAUST_X      0.11f /* the two pipes at the back of the */
+#define SCENE3D_EXHAUST_Z       0.42f /* engine deck */
+#define SCENE3D_EXHAUST_HEIGHT  0.34f
+#define SCENE3D_HURT_SMOKE_Z    0.32f /* the engine deck behind the turret */
+#define SCENE3D_HURT_SMOKE_HEIGHT 0.34f
+void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out);
+
 /* A small dark bird flying north: a body and two wings, about a quarter of a
  * square from wing tip to wing tip. param is the wing beat (0 ..
  * SCENE3D_BIRD_FLAPS - 1) plus SCENE3D_BIRD_FLAPS times how far it has

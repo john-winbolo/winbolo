@@ -132,6 +132,37 @@ static const Scene3dKey kScene3dKeys[] = {
     REPEAT_KEY("BridgeRailRepeat",  bridgeRailRepeat),
     REPEAT_KEY("BridgePierRepeat",  bridgePierRepeat),
 #undef REPEAT_KEY
+#define HEIGHT_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_TANK_HEIGHT_MIN, \
+               SKIN_SCENE3D_TANK_HEIGHT_MAX)
+#define AHEAD_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_TANK_AHEAD_MIN, \
+               SKIN_SCENE3D_TANK_AHEAD_MAX)
+#define RIGHT_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_TANK_RIGHT_MIN, \
+               SKIN_SCENE3D_TANK_RIGHT_MAX)
+#define SWITCH_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_SWITCH_MIN, SKIN_SCENE3D_SWITCH_MAX)
+    HEIGHT_KEY("TankMuzzleHeight",  tankMuzzleHeight),
+    AHEAD_KEY("TankMuzzleAhead",    tankMuzzleAhead),
+    SWITCH_KEY("TankAerial",        tankAerial),
+    RIGHT_KEY("TankAerialRight",    tankAerialRight),
+    AHEAD_KEY("TankAerialAhead",    tankAerialAhead),
+    HEIGHT_KEY("TankAerialFoot",    tankAerialFoot),
+    SWITCH_KEY("TankExhaust",       tankExhaust),
+    RIGHT_KEY("TankExhaustRight",   tankExhaustRight),
+    AHEAD_KEY("TankExhaustAhead",   tankExhaustAhead),
+    HEIGHT_KEY("TankExhaustHeight", tankExhaustHeight),
+    AHEAD_KEY("TankSmokeAhead",     tankSmokeAhead),
+    HEIGHT_KEY("TankSmokeHeight",   tankSmokeHeight),
+    NUMBER_KEY("BoatDeckHeight",    boatDeckHeight,
+               SKIN_SCENE3D_BOAT_DECK_MIN, SKIN_SCENE3D_BOAT_DECK_MAX),
+    NUMBER_KEY("BaseBeamFoot",      baseBeamFoot,
+               SKIN_SCENE3D_BEAM_FOOT_MIN, SKIN_SCENE3D_BEAM_FOOT_MAX),
+#undef HEIGHT_KEY
+#undef AHEAD_KEY
+#undef RIGHT_KEY
+#undef SWITCH_KEY
 };
 
 /* The repeats are the last of the entries, one for each ground image. */
@@ -213,7 +244,7 @@ int skinScene3dCount(const SkinScene3d *in) {
     for (i = 0; i < SCENE3D_KEY_COUNT; i++) {
         const char *at = (const char *)in + kScene3dKeys[i].offset;
         if (keyIsNumber(&kScene3dKeys[i])) {
-            if (*(const float *)at >= 0.0f) n++;
+            if (SKIN_NUMBER_SET(*(const float *)at)) n++;
         } else if (*(const int32_t *)at != SKIN_COLOUR_NONE) {
             n++;
         }

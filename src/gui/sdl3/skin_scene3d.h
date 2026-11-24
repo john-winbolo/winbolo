@@ -19,13 +19,15 @@
  * Name:          skin_scene3d.h
  * Purpose:
  *   The [Scene3d] section of a skin's skin.ini: the colours
- *   of the 3D view's world. skin_source.c reads it into
+ *   of the 3D view's world, how often its ground images
+ *   repeat, and where things are put on the skin's tank, boat
+ *   and base. skin_source.c reads it into
  *   SkinInfo with the rest of the ini; a program with no
  *   skin source, such as Scene3dShot, reads it from the
  *   ini's text with skinScene3dParseIni. Plain C over SDL's
  *   string calls, with nothing of the skin source in it.
  *
- *   What each entry colours, and the built-in colour it
+ *   What each entry colours or places, and the built-in it
  *   replaces, belong to the 3D view (scene3d/scene3d_look.h).
  *********************************************************/
 
@@ -45,8 +47,11 @@ extern "C" {
    rest. */
 #define SKIN_COLOUR_NONE (-1)
 
-/* An absent number in [Scene3d]. Every number there is 0 or more. */
+/* An absent number in [Scene3d]. Every number there is held to a range whose
+   low end is above this, so a number is set exactly when it is more than
+   SKIN_NUMBER_NONE. */
 #define SKIN_NUMBER_NONE (-1.0f)
+#define SKIN_NUMBER_SET(n) ((n) > SKIN_NUMBER_NONE)
 
 /* The ranges the numbers of [Scene3d] are held to. HazeDistance stops at
    1.5 because the 3D view draws the ground out to about 46 squares round what
@@ -61,10 +66,32 @@ extern "C" {
    closest camera shows, to sixteen, a whole chunk of the map. */
 #define SKIN_SCENE3D_REPEAT_MIN         0.125f
 #define SKIN_SCENE3D_REPEAT_MAX         16.0f
+/* Where the 3D view puts things on a skin's tank, boat and base (TankMuzzle-
+   Height and the rest), in squares. Each range is the room the size check
+   leaves a model of that kind (scene3dGltfSizeCheck): a tank reaches at most
+   0.5 up, 0.8 ahead of its middle and 0.64 behind it, and 0.47 to either
+   side; a boat's deck is at most about 0.22 over the waterline. Ahead and
+   Right are signed: a point behind the middle is a negative Ahead, one on the
+   left a negative Right. Aerial and Exhaust are 1 for there being one and 0
+   for none; anything from 0.5 up is 1. */
+#define SKIN_SCENE3D_TANK_HEIGHT_MIN    0.0f
+#define SKIN_SCENE3D_TANK_HEIGHT_MAX    0.6f
+#define SKIN_SCENE3D_TANK_AHEAD_MIN     (-0.8f)
+#define SKIN_SCENE3D_TANK_AHEAD_MAX     0.8f
+#define SKIN_SCENE3D_TANK_RIGHT_MIN     (-0.5f)
+#define SKIN_SCENE3D_TANK_RIGHT_MAX     0.5f
+#define SKIN_SCENE3D_SWITCH_MIN         0.0f
+#define SKIN_SCENE3D_SWITCH_MAX         1.0f
+#define SKIN_SCENE3D_BOAT_DECK_MIN      0.0f
+#define SKIN_SCENE3D_BOAT_DECK_MAX      0.3f
+#define SKIN_SCENE3D_BEAM_FOOT_MIN      0.0f
+#define SKIN_SCENE3D_BEAM_FOOT_MAX      1.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
-   four bytes, colours int32_t and numbers float. */
+   four bytes, colours int32_t and numbers float. The world's colours come
+   first, then how often each ground image repeats, then where things are put
+   on the models. */
 typedef struct SkinScene3d {
     /* The sky. */
     int32_t skyTop;        /* the sky overhead */
@@ -137,6 +164,23 @@ typedef struct SkinScene3d {
     float   bridgeDeckRepeat;
     float   bridgeRailRepeat;
     float   bridgePierRepeat;
+    /* Where the 3D view puts things on the skin's models, in squares from
+       the middle of the ground under the model (Scene3dFixedPoints in
+       scene3d/scene3d_models.h). */
+    float   tankMuzzleHeight;  /* the barrel's centre line */
+    float   tankMuzzleAhead;   /* the end of the barrel */
+    float   tankAerial;        /* 1 with an aerial, 0 without */
+    float   tankAerialRight;   /* the aerial's foot */
+    float   tankAerialAhead;
+    float   tankAerialFoot;
+    float   tankExhaust;       /* 1 with exhaust, 0 without */
+    float   tankExhaustRight;  /* each pipe, this far either side */
+    float   tankExhaustAhead;
+    float   tankExhaustHeight;
+    float   tankSmokeAhead;    /* where a damaged tank's smoke rises */
+    float   tankSmokeHeight;
+    float   boatDeckHeight;    /* where a tank stands on a boat */
+    float   baseBeamFoot;      /* where a base's beam of light starts */
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

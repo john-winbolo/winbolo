@@ -148,9 +148,9 @@ static void openDebug(Scene3dSkinHost *h) {
   }
 }
 
-/* Hands the view the colours of the skin's [Scene3d] section: the
- * WINBOLO_DEBUG_SKIN3D skin's when one is named, or the active skin's, and
- * the built-in colours for none. */
+/* Hands the view the look of the skin's [Scene3d] section, its colours and
+ * the points on its models: the WINBOLO_DEBUG_SKIN3D skin's when one is
+ * named, or the active skin's, and the built-in look for none. */
 static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
   const char *who = h->who != NULL ? h->who : "?";
   SkinSource *src;
@@ -172,12 +172,12 @@ static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
   count = have ? skinScene3dCount(&info.scene3d) : 0;
   if (count > 0) {
     WB_LOG_INFO(WB_LOG_CAT_GUI,
-                "3D view (%s): %d world colour%s from the skin's [Scene3d]",
+                "3D view (%s): %d key%s from the skin's [Scene3d]",
                 who, count, count == 1 ? "" : "s");
   } else if (have) {
     WB_LOG_INFO(WB_LOG_CAT_GUI,
-                "3D view (%s): the skin has no [Scene3d] colours; the "
-                "built-in ones are drawn",
+                "3D view (%s): the skin has no [Scene3d] keys; the "
+                "built-in look is drawn",
                 who);
   }
 }

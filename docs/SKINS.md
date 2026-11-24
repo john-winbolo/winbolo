@@ -41,14 +41,20 @@ skins/mytheme/              skins/mytheme.wsf   (a zip; .zip works too)
     forest.png                  forest.png
     sounds/                     sounds/
         bubbles.wav                 bubbles.wav
+    3d/                         3d/
+        tank.glb                    tank.glb
 ```
 
 If everything inside the zip sits under a single top-level folder, that folder is
 stripped — so zipping the `mytheme` directory itself gives a working `.wsf`
 without repacking.
 
-Only the top level and the `sounds/` folder are read. Files in any other
-subfolder are ignored, so `sprites/grass.png` never matches `grass.png`.
+Only the top level and the `sounds/` and `3d/` folders are read: your
+sprites, background and `skin.ini` at the top level, sounds in `sounds/` (or at
+the top level), and the 3D view's files in `3d/` (see
+[The 3D view](#the-3d-view)). Files in any other folder, including a folder
+inside `sounds/` or `3d/`, are ignored, so `sprites/grass.png` never matches
+`grass.png`.
 
 ## The smallest possible skin
 
@@ -88,7 +94,7 @@ WorkshopAuthor=
 
 Two more sections are described further down: `[MapPalette]` under
 [The map palette](#the-map-palette), and `[Scene3d]` under
-[The 3D view's colours](#the-3d-views-colours). Any other section is ignored,
+[The [Scene3d] section](#the-scene3d-section). Any other section is ignored,
 so a skin may carry its own without the game reading it.
 
 - **`MaxPixelDensity`** — the finest multiple your SVG art is meant to be drawn
@@ -248,356 +254,11 @@ built-in set keeps the ground dark and low contrast and lets the markers carry
 the eye. A set with loud ground will read as busy once pings, fog and markers
 are drawn over it.
 
-### The 3D view's colours
+### 3D models, images and colours
 
-The 3D view draws its world in colours of its own: the sky, the light, the
-haze, the water, the ground and the buildings. None of it comes from your
-sprites, so a skin sets these in a `[Scene3d]` section of `skin.ini`. Leave the
-section out and the 3D view looks as it always does.
-
-```ini
-[Scene3d]
-; the sky
-SkyTop=#4884f9
-SkyHorizon=#9ebddb
-Clouds=#ffffff
-FarSea=#1a478a
-
-; the light
-Sun=#999999
-SkyLight=#808080
-Shadow=0.75
-
-; the haze
-Haze=#9ebddb
-HazeDistance=1
-
-; water
-River=#3a84ba
-DeepSea=#143a7c
-Foam=#ffffff
-Shore=#b8aa7a
-RiverBed=#687660
-SeaBed=#223654
-
-; the ground, one key per terrain
-Grass=#689846
-Swamp=#5c7e5c
-Rubble=#847664
-Crater=#7c684c
-CraterFloor=#46382c
-CraterRim=#ac946c
-Road=#565a62
-RoadLines=#d6d0b6
-Paving=#74706a
-Kerb=#bab6aa
-BasePad=#aaa696
-ForestFloor=#3e6834
-ForestShade=#1a3a24
-Rock=#a89884
-RockFoot=#3e3834
-Earth=#745e44
-
-; buildings and bridges
-Wall=#ac7052
-WallFoot=#704e3e
-WallTop=#ccc0aa
-Roof=#c09c74
-HalfWall=#92644c
-HalfWallTop=#a8927c
-BridgeEdge=#a8a49a
-BridgeRail=#cec8ba
-BridgePier=#706c66
-
-; what is out of sight
-Remembered=#969eb0
-Unseen=#2c323a
-```
-
-Those are the built-in values, written as near as six hex digits come. Unlike
-the map palette, the block is a guide and not a no-op: a few built-in values
-are not whole hex steps, and `SkyTop` and `SkyHorizon` are worked out from
-the haze when you leave them out. **Name only the keys you change.**
-
-| Key | What it colours |
-| --- | --- |
-| `SkyTop` | The sky overhead. Left out, it is the haze made deeper and bluer, so it follows `Haze`. |
-| `SkyHorizon` | The sky at the horizon, and the ground's far edge where nothing has been seen. Left out, it is `Haze`. |
-| `Clouds` | The clouds, in the sky and drifting under a camera pulled far back. |
-| `FarSea` | The sea beyond the map's edge, before the light falls on it. |
-| `Sun` | Sunlight, on every face that looks towards the sun. Brighter than the built-in grey makes the world brighter. |
-| `SkyLight` | The light of the open sky, which every face gets, sunlit or not. Together with `Sun` it decides how bright the world is and how dark the shaded sides are. |
-| `Shadow` | How much of the sun a shadow takes away, from `0` (no shadows) to `1` (shadows get only `SkyLight`). Built in, `0.75`. |
-| `Haze` | What the distance fades into. |
-| `HazeDistance` | How far off the haze lies, as a multiple of the built-in distance, from `0.25` (thick haze close in) to `1.5`. Built in, `1`. It stops at `1.5` because past that the edge of the drawn world would show through. |
-| `River` | River water, and the water under a boat or a bridge. |
-| `DeepSea` | Deep sea water. |
-| `Foam` | White water: along shores, round boats and tanks in water, and in wakes. |
-| `Shore` | The sand along a shore. |
-| `RiverBed` | The bed a river's shallow water is seen over. |
-| `SeaBed` | The bed of deep sea. |
-| `Grass` | Grass, and the tufts that grow in it close to. |
-| `Swamp` | Swamp, and its reeds. The 3D view adds its own dull purple cast and puddles over this colour. |
-| `Rubble` | The ground of a rubble square. The blocks of broken wall on it follow `Wall`. |
-| `Crater` | The ground round a crater. |
-| `CraterFloor` | The scorched middle of a crater. |
-| `CraterRim` | The ring of thrown-up earth round it. |
-| `Road` | Road, and the deck of a bridge. |
-| `RoadLines` | The line down a road's middle. |
-| `Paving` | A paved field, where roads fill a block. |
-| `Kerb` | The kerb where paving meets open ground. |
-| `BasePad` | The pad a base stands on. |
-| `ForestFloor` | The ground under a forest's edge. |
-| `ForestShade` | The shade under a deep forest's crowns. |
-| `Rock` | A cliff's face, and the stones at its foot. |
-| `RockFoot` | The dark band at the foot of a cliff. |
-| `Earth` | A bare step between two levels of ground too low to be a cliff. |
-| `Wall` | A building's walls. |
-| `WallFoot` | The darker course where a wall meets the ground, and the same course at the foot of a half building. |
-| `WallTop` | The cap along the top of a wall. |
-| `Roof` | A building's roof, and the vents and skylights on it. |
-| `HalfWall` | The sides of a half building's broken stumps. |
-| `HalfWallTop` | Their broken tops. |
-| `BridgeEdge` | A bridge's kerbs. |
-| `BridgeRail` | Its rails. |
-| `BridgePier` | Its piers and its underside. |
-| `Remembered` | What multiplies the colour of ground out of sight, which also loses most of its colour. `#ffffff` draws remembered ground as if it were in sight. |
-| `Unseen` | The dark face over ground never seen. |
-
-- Every key is optional and stands on its own. Colours are written as for the
-  map palette: `#rrggbb`, `rrggbb` or `0xrrggbb`, exactly six hex digits, key
-  names matched without regard to case. A colour that does not read leaves
-  that key built in.
-- `Shadow` and `HazeDistance` are numbers. One outside its range is held to the
-  nearest end of it; one that does not read leaves the key built in.
-- The world's light falls on all of it. Purple grass under teal sunlight is not
-  purple on screen, and a dark `Sun` and `SkyLight` darken every colour you
-  chose.
-- The 3D view adds its own patterns over these colours — mottling on the
-  ground, courses of brick on walls, ripples and glints on water, paler ground
-  up hills and bare earth on slopes — so a colour is the middle of what is
-  drawn, not every pixel of it. An image of your own can take the place of
-  a surface's pattern: see [The 3D view's ground images](#the-3d-views-ground-images).
-- Ground drawn from the tile sheet (the 3D view's classic tiles setting) takes
-  its tops from your sprites instead. There the ground and water colours above
-  apply only to what stands up from it — walls, half buildings,
-  rubble blocks, the grass tufts, reeds and stones, and the faces between two
-  levels (`Rock`, `RockFoot`, `Earth`) — and to never-seen ground. The sky,
-  light, haze, `Foam` (round boats and in wakes; the shore foam is painted
-  water's) and `Remembered` keys apply in both.
-- Not set here: tanks, pillboxes, bases, boats, mines, trees, the shell in
-  flight and the explosion are models, which a skin replaces with its own
-  files (see [The 3D view's models](#the-3d-views-models)); the other effects
-  (smoke, fire, splashes, sparks) are always the view's own; the colours the
-  game gives players' tanks and bases are theirs; and the 2D map, minimap and
-  HUD are the map palette and your sprites.
-
-### The 3D view's ground images
-
-Beside its colours, a skin can give the 3D view's painted ground an image for
-each of its surfaces: grass, roads, walls, a bridge's deck and so on. Put the
-images directly in the skin's `3d/` folder, named `ground_<name>.png` (or
-`.jpg`, where there is no `.png` of that name). Give as many or as few as you
-like: a surface with no image is drawn exactly as it always is.
-
-| File | What it covers | The colour it multiplies | Repeat key | Built in |
-| --- | --- | --- | --- | --- |
-| `ground_grass.png` | Grass, a road's verge, and the ground under pillboxes | `Grass` | `GrassRepeat` | 2 |
-| `ground_swamp.png` | Swamp | `Swamp` | `SwampRepeat` | 2 |
-| `ground_rubble.png` | The ground of a rubble square | `Rubble` | `RubbleRepeat` | 2 |
-| `ground_crater.png` | A crater, its dish and the ground round it | `Crater`, `CraterRim`, `CraterFloor` | `CraterRepeat` | 2 |
-| `ground_forest_floor.png` | The ground at a forest's edge | `ForestFloor` | `ForestFloorRepeat` | 2 |
-| `ground_shore.png` | The sand along a shore and the bed under rivers and the sea | `Shore`, `RiverBed`, `SeaBed` | `ShoreRepeat` | 2 |
-| `ground_rock.png` | Ground too steep to be anything but rock: a cliff | `Rock`, `RockFoot` | `RockRepeat` | 2 |
-| `ground_road.png` | A road's asphalt | `Road` | `RoadRepeat` | 1 |
-| `ground_paving.png` | A paved field, where roads fill a block | `Paving` | `PavingRepeat` | 1 |
-| `ground_kerb.png` | A paved field's kerb | `Kerb` | `KerbRepeat` | 1 |
-| `ground_base_pad.png` | The pad a base stands on | `BasePad` | `BasePadRepeat` | 1 |
-| `ground_wall.png` | A building's walls, foot course and all | `Wall`, `WallFoot` | `WallRepeat` | 1 |
-| `ground_wall_top.png` | The cap along a wall's top, a roof's parapet, and the top of a wall one square thick | `WallTop` | `WallTopRepeat` | 1 |
-| `ground_roof.png` | A building's roof | `Roof` | `RoofRepeat` | 1 |
-| `ground_half_wall.png` | The sides of a half building's broken stumps | `HalfWall`, `WallFoot` | `HalfWallRepeat` | 0.5 |
-| `ground_half_wall_top.png` | Their broken tops | `HalfWallTop` | `HalfWallTopRepeat` | 0.5 |
-| `ground_bridge_deck.png` | A bridge's top, its asphalt and its kerbs | `Road`, `BridgeEdge` | `BridgeDeckRepeat` | 1 |
-| `ground_bridge_rail.png` | A bridge's rails | `BridgeRail` | `BridgeRailRepeat` | 1 |
-| `ground_bridge_pier.png` | A bridge's piers, and the sides and underside of its slab | `BridgePier` | `BridgePierRepeat` | 1 |
-
-```ini
-[Scene3d]
-; ground_grass.png covers three squares before it repeats, and the
-; road image is drawn in its own colours
-GrassRepeat=3
-Road=#ffffff
-```
-
-**The colour rule.** An image multiplies the colour the 3D view would have
-drawn there: the surface's built-in colour, or the one your `[Scene3d]`
-section gives it, with all its shading (the darker foot of a cliff or a wall,
-remembered ground's dimming). White in your image keeps that colour exactly;
-darker darkens it. So:
-
-- For a *pattern* over the colour — cracks, panel seams, speckle — draw your
-  image in near-white and light greys, with the pattern darker. The colour
-  keys go on choosing the colour, and a skin can recolour a pattern without
-  touching the image.
-- For an image in *its own colours*, set the colour (or colours) it
-  multiplies to `#ffffff` in `[Scene3d]`. A dark colour left under a
-  full-colour image darkens it.
-
-**What the image replaces.** The view's own pattern for that surface is not
-drawn over your image: the mottle and grass tufts on ground, a swamp's mud,
-reeds and puddles, brick courses on walls, slabs on paving, and the beds and
-cracks of rock. Everything else still is: sunlight and shadow, the haze,
-remembered ground's dimming, the grid lines, and on open ground the paler
-tint up hills, bare earth on steep slopes and the faint contour lines. The
-road's centre line (`RoadLines`), the water, a roof's vents and skylights,
-rubble's blocks, trees and a deep forest's shade keep their built-in look.
-
-**How it is laid.** By where it is in the world, so it carries on from one
-square to the next with no seam, on flat ground and on slopes:
-
-- On the ground and on tops, it lies flat with the image's top to the north,
-  as the map is drawn. A road's image is turned a quarter where the road runs
-  north to south, and so is a bridge's deck, so that the image's left to
-  right runs along a straight road whichever way it goes; on corners,
-  junctions and paved fields it lies with its top to the north.
-- On walls, it stands upright, left to right as you face the wall, with the
-  image's top edge at the top of the wall, so the courses of a street line up
-  whatever the ground does under it. A half building's image hangs from where
-  a whole stump's top would be. At a repeat of one square (or a half, or a
-  quarter) the image meets itself round every corner of a building.
-- On a cliff, whose faces lean every way, it is mixed between lying flat and
-  standing upright by how much each face leans, so there is no line where one
-  gives over to the other.
-- Grass, swamp, rubble, crater, forest floor and shore run into each other
-  softly, as their colours do: across the squares beside one another, each
-  square's image fades into its neighbour's, half and half at the edge
-  between them. A square of any of those whose neighbour has no image fades
-  into the view's own pattern for it. Everything else (roads, paving, walls,
-  a bridge) has a hard edge, as its colour does.
-- Far off, smaller copies of the image are drawn, so it does not shimmer.
-
-**How often it repeats.** `<Surface>Repeat` in `[Scene3d]` is how many squares
-one copy of the image covers, each way: `GrassRepeat=3` lays one copy over
-three squares by three. From `0.125` to `16`; a number outside that is held
-to the nearest end, and one that does not read leaves the built-in. The
-built-in is two squares for the ground that blends and for rock, so the
-image does not repeat with the map's squares and draw their grid; one square
-for roads, paving, walls, roofs and a bridge, which are built square by square
-and a storey tall, so a road's lanes line up from square to square and a wall
-image covers one storey; and half a square for half buildings, whose stumps
-are half a square across. Keep walls at one square or a half, a quarter and
-so on, or their images will not meet round a building's corners.
-
-**The images themselves.**
-
-- PNG or JPEG, no more than 3 MB.
-- Square, and a power of two across: 16, 32, 64, 128, 256, 512 or 1024 pixels.
-  One that is not, or that does not read, is refused, the log says why, and
-  that surface keeps its built-in look.
-- Make it tile: its right edge runs on into its left and its bottom into its
-  top.
-- They are all drawn at one size: the largest you give, but no more than 512
-  pixels, and halved again until all of them fit in 16 MB. That is sixteen
-  images at 512, or every one of the nineteen at 256. A smaller image is
-  smoothed up to that size and a larger one averaged down, and the log says
-  so. Give them all at one size to have them drawn as you made them.
-- They are drawn solid: transparency is ignored.
-- Painted ground only. With the 3D view's classic tiles setting the ground
-  wears your tile sheet, and these images are not used.
-- There is no image for `Earth`: painted ground has no steps of bare earth.
-
-### The 3D view's models
-
-A skin can replace the 3D view's models with its own, as glTF binary files
-(`.glb`, which Blender exports) in the skin's `3d/` folder. A model with no
-file, or whose file is refused, is drawn built in, and the log says why.
-
-The game can write its own models out as a starting point:
-`Scene3dExport <folder>` writes every one a skin may replace to
-`<folder>/3d/`, each under the name the skin uses. Open one in Blender,
-change it, and export it again as glTF binary.
-
-| Files | What they are |
-| --- | --- |
-| `tank.glb`, `tank_boat.glb`, `boat.glb` | A tank, a tank on a boat, an empty boat |
-| `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb`, `builder_chute.glb` | The builder's poses, and the builder under its parachute |
-| `pill_00.glb` .. `pill_15.glb` | A pillbox, whole (00) to dead (15) |
-| `base.glb`, `mine.glb`, `wreck.glb` | A base, a mine, what is left of a tank |
-| `shell.glb` | A shell in flight, with its glow and its trail |
-| `explosion_0.glb` .. `explosion_7.glb` | The explosion, first flash (0) to last smoke (7) |
-| `tree_0.glb` .. `tree_3.glb`, `tree_0_far.glb` .. `tree_3_far.glb` | The trees, each whole and as its far crown |
-
-**Space.** One unit is one map square, y is up and the model faces north,
-glTF's -z (east is +x). A model stands on y = 0 at its origin, except the
-shell and the explosion, which are placed in the air (below).
-
-**Parts.** Each part's material name says what it is: `plain`, `unlit`,
-`glow` (drawn brighter than its colour whatever the light, with a glow round
-it, as fire is), `facing` (a flat shape drawn in its x and y that turns to
-face the eye, as the view's puffs of smoke do), `facing_glow` (the same,
-glowing), `water`, `ground`, `track_left`, `track_right`, `flag`, `gun`,
-`leaves` and others; `team` and its shades take the owner's colour. A name
-the game does not know is `plain`. A part may carry one image, the same one
-for every textured part of the file, which multiplies its colour.
-
-**See-through.** A vertex colour's alpha under 1 makes its triangles
-see-through. A textured part's image alpha does what its material's
-`alphaMode` says:
-
-| `alphaMode` | What the image's alpha does |
-| --- | --- |
-| `OPAQUE`, or none | Nothing on a solid part; on a part whose vertices are see-through it multiplies theirs, as it always has. |
-| `BLEND` | The part is see-through, its alpha the image's times its vertex colour's. |
-| `MASK` | Where the image's alpha times the vertex colour's is under `alphaCutoff` (0.5 where it names none), the part is cut away; the rest is solid, casts a shadow with the same holes, and hides what is behind it. |
-
-`BLEND` and `MASK` work on parts that do not move: they are ignored on a
-track, a flag, a gun, white water and leaves. Trees are always drawn solid,
-whatever the file says, so a forest never shows what is in it.
-
-**Size.** A model must be about the size of the built-in it replaces: within
-the built-in's box grown by a quarter of its size each way, and at least half
-its size along each axis. The shell and the explosion are looser (below).
-A `facing` part is measured as it turns: as wide and as deep as it reaches
-from the model's middle.
-
-#### The shell and the explosion
-
-`shell.glb` replaces the whole of the built-in shell, its case, the glow at
-its tail and its trail of smoke: draw all of them in the one model. It
-points north (-z), its origin is the middle of the shell, and its trail runs
-south (+z) behind it, a square or so long in the built-in. The game places
-the origin where the shell is, 0.34 of a square above the ground, about the
-height of a tank's muzzle, and turns it to the way it flies in sixteenths of
-a turn, clockwise seen from above.
-
-The explosion is eight files, one for each of its stages, each shown for one
-of the game's frames: `explosion_0.glb` is the first flash, `explosion_7.glb`
-the last of the smoke. Each is placed with its origin 0.25 of a square above
-the ground where the shell burst (the ground is 0.24 under the origin), never
-turned. The stages go together:
-
-- `explosion_0.glb` must be there for any stage to be yours.
-- A stage with no file uses the nearest lower stage that has one, so three
-  files, `explosion_0`, `explosion_3` and `explosion_6`, give an explosion of
-  three looks.
-- If any stage's file is refused, every stage is drawn built in, so an
-  explosion never changes its style part way through, and the log names the
-  file and why.
-
-How big a burst looks is a matter of style, so the shell and each stage may
-reach out half again the built-in's size each way: within the built-in's box
-(that stage's, for an explosion) grown by half its size each way, and at
-least a quarter of its size along each axis. `Scene3dExport` writes the
-built-in shell and stages for you to measure against.
-
-A painted burst that faces the eye is the easy way to draw an explosion:
-a square in x and y with a `facing_glow` material, an image with alpha and
-`alphaMode` `BLEND`, growing and fading from stage to stage by its size and
-its vertex colour's alpha. Paint every stage from one image: stages whose
-images are the very same, pixel for pixel, are drawn as one texture, and a
-busy fight costs a draw or two for all of them. Parts named `glow` glow as
-the built-in fire does, textured or not. The explosion casts no shadow.
+Models, ground images, the world's colours and where things go on your
+models, in a `3d/` folder and a `[Scene3d]` section of `skin.ini`: see
+[The 3D view](#the-3d-view).
 
 ### Sounds
 
@@ -883,6 +544,719 @@ Two players hear different variants of the same event. The choice is made on
 each machine as the sound plays rather than sent with the event, so both hear
 the same shot but not the same recording of it.
 
+## The 3D view
+
+The 3D view draws the map as a world you can look round: models for the
+tanks, pillboxes, bases and trees, ground with hills and water, a sky. None of
+it comes from your sprites. A skin changes it with its own files in a `3d/`
+folder and with a `[Scene3d]` section in `skin.ini`. Leave both out and the
+3D view looks as it always does. A skin may have 3D parts and no 2D art at
+all, or the other way round.
+
+### What a 3D skin can change
+
+- **Models.** The tank, the tank on a boat, the empty boat, the builder's
+  poses, the pillbox at each stage of damage, the base, the mine, the wreck of
+  a tank, the trees, the shell in flight and the explosion. See
+  [The model files](#the-model-files).
+- **Ground images.** An image for each painted surface: grass, roads, walls,
+  a bridge and so on. See [Ground images](#ground-images).
+- **Colours.** The sky, the light, the haze, the water, the ground and the
+  buildings. See [Colours](#colours).
+- **Where things go on your models.** Where the muzzle flash, the aerial, the
+  exhaust and a damaged tank's smoke come from, how high a tank stands on a
+  boat, and where a base's beam of light starts. See
+  [Where things go on your models](#where-things-go-on-your-models).
+
+Everything else is the 3D view's own: see
+[What a 3D skin cannot change](#what-a-3d-skin-cannot-change).
+
+### The 3d folder
+
+All of a skin's 3D files go directly in a folder named `3d` inside the skin,
+beside `skin.ini`:
+
+```
+skins/mytheme/
+    skin.ini              the [Scene3d] section
+    3d/
+        tank.glb          models
+        boat.glb
+        tree_0.glb
+        tree_0_far.glb
+        ground_grass.png  ground images
+        ground_road.jpg
+```
+
+- Only files directly in `3d/` are read. A folder inside it, and anything in
+  that folder, is ignored, so you can keep your working files there.
+- File names in it are matched without regard to case. Name the folder
+  itself `3d`, in lower case: in a skin folder on Linux, a folder named `3D`
+  is not found.
+- In a `.wsf` or `.zip` the folder is `3d/` inside the archive, as `sounds/`
+  is. Zipping the whole skin folder keeps it.
+- Every file is optional. A model or image you leave out is drawn built in.
+
+### Starting from the game's own models
+
+The quickest start is to change the game's own models. A program called
+`Scene3dExport` writes every model a skin can replace as a file under the
+name the skin uses:
+
+```
+Scene3dExport mytheme
+```
+
+writes `mytheme/3d/tank.glb`, `mytheme/3d/boat.glb` and the rest, 45 files in
+all. It is not part of the game's download at present: it is built from the
+game's source code, with `cmake --build <build folder> --target
+Scene3dExport`. The models with a team colour are written in the 3D view's
+red, with their team parts named, so a model you change still takes every
+side's colour (see [Team colour](#team-colour)).
+
+Model files are glTF binary files (`.glb`). Open one in a 3D modelling program
+that reads and writes glTF binary, change it, and write it back out as glTF
+binary under the same name.
+
+**What the game reads.** The reader is made to take files written by
+Blender's glTF exporter as well as its own. It takes:
+
+- parts placed by nested objects, each moved, turned and scaled, including
+  a mirror (the faces are turned back to face out);
+- faces that share their corners, and faces that do not;
+- vertex colours as numbers of any of the usual kinds, with or without
+  alpha, or none at all (white);
+- a material's base colour, which multiplies the vertex colour;
+- material names with a number added at the end, such as `team.001`, and in
+  any case;
+- normals, or none (the faces' own are worked out);
+- one image packed inside the file (see [Textures](#textures)).
+
+It refuses: a file over 4 MB; a `.gltf` with separate files, or a `.glb`
+whose data or image is in another file; anything but triangles; more than
+65,536 vertices or 65,536 triangles; more than 256 parts drawn, 256 objects,
+16 levels of nesting or 64 materials; any point more than 64 squares from
+the origin; a file that draws nothing; and an extension the file says it
+needs other than unlit materials (`KHR_materials_unlit`) and texture
+transforms (`KHR_texture_transform`). Cameras, skeletons and morph targets in
+the file are ignored.
+
+**What to keep when you change a model.**
+
+- **The units, the up direction and the facing.** One unit is one map
+  square. Up is up (glTF's +y). A model faces north, which is glTF's -z, and
+  east is +x. Everything stands on the ground at y = 0 with its middle at the
+  origin, except the shell and the explosion, which are centred on the
+  origin because they are drawn in the air. A tank on a boat and an empty
+  boat have y = 0 at the waterline.
+- **The size.** See [The size rule](#the-size-rule).
+- **The part names.** Each part's material name says what the part does: a
+  track, the gun, a team-coloured hull. Keep the names the exported file has,
+  and use them for parts you add. See [Part names](#part-names).
+
+### The model files
+
+| File | Replaces | Rules |
+| --- | --- | --- |
+| `tank.glb` | A tank on land. The game leans it on slopes itself. | |
+| `tank_boat.glb` | A tank on a boat, with the boat. | Without it, the game puts `tank.glb` on `boat.glb` where the skin has both, `BoatDeckHeight` up (see [Where things go on your models](#where-things-go-on-your-models)), with the built-in white water at the bow; that tank is drawn with `tank.glb`'s image and the boat in its vertex colours. With neither, it is built in. |
+| `boat.glb` | An empty boat. | |
+| `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb` | The builder standing, walking (left foot, then right foot forward) and at work (hammer up, then down). | Each pose is its own file: one you leave out is the built-in pose. Give all five, or none. |
+| `builder_chute.glb` | The builder under his parachute. | |
+| `pill_00.glb` to `pill_15.glb` | A pillbox, whole (00) to dead (15). | `pill_00.glb` must be there for any stage to be yours. A stage with no file uses the nearest lower stage that has one. |
+| `base.glb` | A base. | |
+| `mine.glb` | A mine. | |
+| `wreck.glb` | What is left of a tank. | |
+| `shell.glb` | A shell in flight, with its glow and its trail. | See [The shell and the explosion](#the-shell-and-the-explosion). |
+| `explosion_0.glb` to `explosion_7.glb` | The explosion, first flash (0) to last smoke (7). | Taken or refused together: see [The shell and the explosion](#the-shell-and-the-explosion). |
+| `tree_0.glb` to `tree_3.glb`, `tree_0_far.glb` to `tree_3_far.glb` | The four kinds of tree, each whole and as its far crown. | Taken or refused together: see [Trees](#trees). |
+
+A file the game cannot use is not drawn: the built-in model is drawn in its
+place, and the log says which file and why (see
+[When a file is refused](#when-a-file-is-refused)).
+
+### Part names
+
+A part's material name is `<kind>`, or `<kind>_<colour>` for a part in a
+shade of the team colour. A name the game does not know is `plain`.
+
+| Kind | What the part does |
+| --- | --- |
+| `plain` | An ordinary surface, lit by the sun and the sky. It may be left out before a colour: `team` is a plain part in the team colour. |
+| `unlit` | Drawn in its own colour whatever the light, with no shading. |
+| `glow` | Drawn brighter than its colour whatever the light, with a glow round it, as fire is. |
+| `track_left`, `track_right` | A tank's left (-x) or right (+x) track. Its links run round as the tank drives. A part named just `track` is split into the two by which side of x = 0 each point is on. |
+| `gun` | Slides back when the gun fires. |
+| `flag` | Waves as cloth, more the further a point is from the pole it hangs on, which the game finds from the rest of the model: the base's flag. |
+| `bow_wave` | White water that shows only while a boat is under way. |
+| `foam` | White water lying on the surface, broken into drifting patches. |
+| `facing` | A flat shape, drawn in its x and y, that turns to face the eye, as the view's puffs of smoke do. |
+| `facing_glow` | The same, glowing. |
+| `leaves`, `leaves_far` | Sway in the wind: a tree's leaves, and its far crown's. A tree's parts are made these whatever they are named (see [Trees](#trees)). |
+| `water`, `ground`, `masonry`, `swamp`, `rock`, `paving`, `canopy`, `tuft` | The 3D view's own surfaces, which its ground is made of. They are read, but they are meant for the ground: on a model, use `plain`. |
+
+The exported files have one more kind of name, `<kind>_no_normal`, on a few
+parts the game lights without a direction. Keep it where you find it.
+
+### Team colour
+
+A part named `team`, or `<kind>_team`, is drawn in the colour the game gives
+the thing's side: your own tank, a friend's and an enemy's each have one, and
+a pillbox's or a base's owner has one (a base nobody holds is yellow). Its own
+vertex colour and base colour are not used, only its alpha. The exported files
+are in the 3D view's red.
+
+A shade of the team colour is the colour moved part of the way to white or to
+black:
+
+- `team_light_34` is the team colour moved 0.34 of the way to white.
+- `team_dark_20` is the team colour moved 0.20 of the way to black.
+- Two digits are hundredths. A third, after another underscore, is
+  thousandths: `team_dark_06_5` is 0.065 of the way.
+- A kind goes before it: `flag_team` is a waving flag in the team colour.
+
+The built-in tank's hull and turret are `team`, its track guards a paler
+shade, so a tank's side shows from above.
+
+### Textures
+
+A model file may carry one image, which every textured part of the file
+shares and which multiplies each part's colour: white in the image keeps the
+part's colour, grey darkens it. On a team-coloured part, white is the team
+colour itself.
+
+- The image must be packed inside the `.glb`, as a PNG or a JPEG, no more
+  than 3 MB and no more than 1024 pixels each way. A second, different image
+  in the same file is refused.
+- It repeats: texture coordinates past 0 to 1 wrap round it.
+- Only the first set of texture coordinates is read. A texture's offset,
+  turn and scale (`KHR_texture_transform`) are applied.
+- Keep images small: a tank covers a few hundred pixels of the screen at the
+  closest the camera comes, so 256 or 512 pixels is plenty. All of a skin's
+  model files, their images and the models read from them share 16 MB of
+  the game's memory, and past that the game lets go of what it used least.
+- Files whose images are the very same, pixel for pixel, share one texture.
+  Painting the eight stages of the explosion from one image costs one
+  texture, not eight.
+- White water (`bow_wave` and `foam`) is never textured.
+
+**See-through.** A vertex colour's alpha under 1 makes its triangles
+see-through. A textured part's image alpha does what its material's
+`alphaMode` says:
+
+| `alphaMode` | What the image's alpha does |
+| --- | --- |
+| `OPAQUE`, or none | Nothing on a solid part; on a part whose vertices are see-through, it multiplies their alpha. |
+| `BLEND` | The part is see-through, its alpha the image's times its vertex colour's. |
+| `MASK` | Where the image's alpha times the vertex colour's is under `alphaCutoff` (0.5 where it names none), the part is cut away; the rest is solid, casts a shadow with the same holes, and hides what is behind it. |
+
+`BLEND` and `MASK` work on parts that do not move: they are ignored on a
+track, a flag, a gun, white water and leaves. Trees are always drawn solid,
+whatever the file says, so a forest never shows what is in it.
+
+**Textured tracks.** A track's links run round the loop of its side view, 12
+links to a square. On a textured track the game slides the image along to
+match: it measures, from the track's own triangles, how far the texture
+coordinates move for each square round the loop, and moves the image by that
+much as the links run. So lay the track's image along the loop at an even
+rate, the same distance of image for each length of track all the way round.
+A few faces where the loop joins up may break the rate; most of the track
+must keep it.
+
+### The size rule
+
+A model must be about the size of the built-in it replaces, so that it lines
+up with the game's squares and does not hide what is beside it:
+
+- It must lie within the built-in's box made larger by a quarter of the box's
+  size each way (and by at least 0.02 of a square), so it may go below the
+  ground only as far as that allows.
+- It must be at least half the built-in's size along each of width, height
+  and length.
+- A `facing` part is measured as it turns: as wide and as deep as it reaches
+  from the model's middle.
+- The shell and each stage of the explosion are looser: see
+  [The shell and the explosion](#the-shell-and-the-explosion).
+
+`Scene3dExport` writes the built-in models for you to measure against. The
+built-in tank is 0.632 of a square wide, 0.4 tall, and reaches 0.56 ahead of
+its middle (the gun) and 0.4 behind it; so a tank may be up to 0.5 tall and
+reach 0.8 ahead and 0.64 behind. A tank on a boat put together from
+`tank.glb` and `boat.glb` is held to the rule of the built-in tank on its
+boat.
+
+### Trees
+
+A forest is drawn from four kinds of tree. For each kind you give two files:
+`tree_<n>.glb`, the whole tree, drawn close to, and `tree_<n>_far.glb`, its
+crown alone, which is drawn instead from further off and casts the tree's
+shadow at every distance. The game makes two more forms from the far crown
+itself: the crown on a plain trunk, for a forest's outer row, and its top
+half, for a forest's middle.
+
+- `tree_0.glb` and `tree_0_far.glb` must both be there for any tree to be
+  yours. `tree_1` to `tree_3` each come as a pair or not at all.
+- A kind of tree you leave out is one you gave, counting round: with
+  `tree_0` and `tree_1` only, kind 2 is `tree_0` and kind 3 is `tree_1`.
+- A whole tree may have at most 96 triangles, a far crown at most 24. A
+  forest plants thousands of trees.
+- Seen from straight above, the whole tree and the far crown must each cover
+  at least four fifths of what the built-in tree of the same kind covers, so
+  a forest still hides a tank in it.
+- Each file is held to the size rule against the built-in tree of its own
+  kind.
+- Every part of a whole tree sways as `leaves` and every part of a far crown
+  as `leaves_far`, whatever it is named: a part made to sway keeps its own
+  sway, and any other sways by its height as the built-in trees do. Every
+  vertex and every pixel of a tree is made solid. The log remarks once on a
+  whole tree with parts named `leaves_far`, a far crown with parts named
+  `leaves`, and a file with see-through vertices or a see-through image.
+- The far crown and the forms made from it are drawn with the whole tree's
+  image only where `tree_<n>_far.glb` carries the very same image; otherwise
+  they are drawn in their vertex colours, and the log says so once.
+- If any tree file is refused, or a pair has one file missing, every tree is
+  drawn built in, so a forest is never of two kinds. The log names the file
+  and says why.
+
+### The shell and the explosion
+
+`shell.glb` replaces the whole of the built-in shell, its case, the glow at
+its tail and its trail of smoke: draw all of them in the one model. It
+points north (-z), its origin is the middle of the shell, and its trail runs
+south (+z) behind it, a square or so long in the built-in. The game places
+the origin where the shell is, at the height of a tank's muzzle (0.34 of a
+square above the ground, or your `TankMuzzleHeight`), and turns it to the way
+it flies in sixteenths of a turn, clockwise seen from above.
+
+The explosion is eight files, one for each of its stages, each shown for one
+of the game's frames: `explosion_0.glb` is the first flash, `explosion_7.glb`
+the last of the smoke. Each is placed with its origin 0.25 of a square above
+the ground where the shell burst, so the ground is at y = -0.25 in the file,
+and is never turned. The stages go together:
+
+- `explosion_0.glb` must be there for any stage to be yours.
+- A stage with no file uses the nearest lower stage that has one, so three
+  files, `explosion_0`, `explosion_3` and `explosion_6`, give an explosion of
+  three looks.
+- If any stage's file is refused, every stage is drawn built in, so an
+  explosion never changes its style part way through, and the log names the
+  file and why.
+
+How big a burst looks is a matter of style, so the shell and each stage may
+reach out half again the built-in's size each way: within the built-in's box
+(that stage's, for an explosion) made larger by half its size each way, and
+at least a quarter of its size along each axis.
+
+A painted burst that faces the eye is the easy way to draw an explosion:
+a square in x and y with a `facing_glow` material, an image with alpha and
+`alphaMode` `BLEND`, growing and fading from stage to stage by its size and
+its vertex colour's alpha. Paint every stage from one image, so the stages
+share one texture. Parts named `glow` glow as the built-in fire does,
+textured or not. The explosion casts no shadow.
+
+### Ground images
+
+A skin can give the 3D view's painted ground an image for each of its
+surfaces. Put the images directly in the skin's `3d/` folder, named
+`ground_<name>.png` (or `.jpg`, where there is no `.png` of that name). Give
+as many or as few as you like: a surface with no image is drawn exactly as it
+always is.
+
+| File | What it covers | The colour it multiplies | Repeat key | Built in |
+| --- | --- | --- | --- | --- |
+| `ground_grass.png` | Grass, a road's verge, and the ground under pillboxes | `Grass` | `GrassRepeat` | 2 |
+| `ground_swamp.png` | Swamp | `Swamp` | `SwampRepeat` | 2 |
+| `ground_rubble.png` | The ground of a rubble square | `Rubble` | `RubbleRepeat` | 2 |
+| `ground_crater.png` | A crater, its dish and the ground round it | `Crater`, `CraterRim`, `CraterFloor` | `CraterRepeat` | 2 |
+| `ground_forest_floor.png` | The ground at a forest's edge | `ForestFloor` | `ForestFloorRepeat` | 2 |
+| `ground_shore.png` | The sand along a shore and the bed under rivers and the sea | `Shore`, `RiverBed`, `SeaBed` | `ShoreRepeat` | 2 |
+| `ground_rock.png` | Ground too steep to be anything but rock: a cliff | `Rock`, `RockFoot` | `RockRepeat` | 2 |
+| `ground_road.png` | A road's asphalt | `Road` | `RoadRepeat` | 1 |
+| `ground_paving.png` | A paved field, where roads fill a block | `Paving` | `PavingRepeat` | 1 |
+| `ground_kerb.png` | A paved field's kerb | `Kerb` | `KerbRepeat` | 1 |
+| `ground_base_pad.png` | The pad a base stands on | `BasePad` | `BasePadRepeat` | 1 |
+| `ground_wall.png` | A building's walls, foot course and all | `Wall`, `WallFoot` | `WallRepeat` | 1 |
+| `ground_wall_top.png` | The cap along a wall's top, a roof's parapet, and the top of a wall one square thick | `WallTop` | `WallTopRepeat` | 1 |
+| `ground_roof.png` | A building's roof | `Roof` | `RoofRepeat` | 1 |
+| `ground_half_wall.png` | The sides of a half building's broken stumps | `HalfWall`, `WallFoot` | `HalfWallRepeat` | 0.5 |
+| `ground_half_wall_top.png` | Their broken tops | `HalfWallTop` | `HalfWallTopRepeat` | 0.5 |
+| `ground_bridge_deck.png` | A bridge's top, its asphalt and its kerbs | `Road`, `BridgeEdge` | `BridgeDeckRepeat` | 1 |
+| `ground_bridge_rail.png` | A bridge's rails | `BridgeRail` | `BridgeRailRepeat` | 1 |
+| `ground_bridge_pier.png` | A bridge's piers, and the sides and underside of its slab | `BridgePier` | `BridgePierRepeat` | 1 |
+
+```ini
+[Scene3d]
+; ground_grass.png covers three squares before it repeats, and the
+; road image is drawn in its own colours
+GrassRepeat=3
+Road=#ffffff
+```
+
+**The colour rule.** An image multiplies the colour the 3D view would have
+drawn there: the surface's built-in colour, or the one your `[Scene3d]`
+section gives it, with all its shading (the darker foot of a cliff or a wall,
+remembered ground's dimming). White in your image keeps that colour exactly;
+darker darkens it. So:
+
+- For a *pattern* over the colour (cracks, panel seams, speckle) draw your
+  image in near-white and light greys, with the pattern darker. The colour
+  keys go on choosing the colour, and a skin can recolour a pattern without
+  touching the image.
+- For an image in *its own colours*, set the colour (or colours) it
+  multiplies to `#ffffff` in `[Scene3d]`. A dark colour left under a
+  full-colour image darkens it.
+
+**What the image replaces.** The view's own pattern for that surface is not
+drawn over your image: the mottle and grass tufts on ground, a swamp's mud,
+reeds and puddles, brick courses on walls, slabs on paving, and the beds and
+cracks of rock. Everything else still is: sunlight and shadow, the haze,
+remembered ground's dimming, the grid lines, and on open ground the paler
+tint up hills, bare earth on steep slopes and the faint contour lines. The
+road's centre line (`RoadLines`), the water, a roof's vents and skylights,
+rubble's blocks, trees and a deep forest's shade keep their built-in look.
+
+**How it is laid.** By where it is in the world, so it carries on from one
+square to the next with no seam, on flat ground and on slopes:
+
+- On the ground and on tops, it lies flat with the image's top to the north,
+  as the map is drawn. A road's image is turned a quarter where the road runs
+  north to south, and so is a bridge's deck, so that the image's left to
+  right runs along a straight road whichever way it goes; on corners,
+  junctions and paved fields it lies with its top to the north.
+- On walls, it stands upright, left to right as you face the wall, with the
+  image's top edge at the top of the wall, so the courses of a street line up
+  whatever the ground does under it. A half building's image hangs from where
+  a whole stump's top would be. At a repeat of one square (or a half, or a
+  quarter) the image meets itself round every corner of a building.
+- On a cliff, whose faces lean every way, it is mixed between lying flat and
+  standing upright by how much each face leans, so there is no line where one
+  gives over to the other.
+- Grass, swamp, rubble, crater, forest floor and shore run into each other
+  softly, as their colours do: across the squares beside one another, each
+  square's image fades into its neighbour's, half and half at the edge
+  between them. A square of any of those whose neighbour has no image fades
+  into the view's own pattern for it. Everything else (roads, paving, walls,
+  a bridge) has a hard edge, as its colour does.
+- Far off, smaller copies of the image are drawn, so it does not shimmer.
+
+**How often it repeats.** `<Surface>Repeat` in `[Scene3d]` is how many squares
+one copy of the image covers, each way: `GrassRepeat=3` lays one copy over
+three squares by three. From `0.125` to `16`; a number outside that is held
+to the nearest end, and one that does not read leaves the built-in. The
+built-in is two squares for the ground that blends and for rock, so the
+image does not repeat with the map's squares and draw their grid; one square
+for roads, paving, walls, roofs and a bridge, which are built square by square
+and a storey tall, so a road's lanes line up from square to square and a wall
+image covers one storey; and half a square for half buildings, whose stumps
+are half a square across. Keep walls at one square or a half, a quarter and
+so on, or their images will not meet round a building's corners.
+
+**The images themselves.**
+
+- PNG or JPEG, no more than 3 MB.
+- Square, and a power of two across: 16, 32, 64, 128, 256, 512 or 1024 pixels.
+  One that is not, or that does not read, is refused, the log says why, and
+  that surface keeps its built-in look.
+- Make it tile: its right edge runs on into its left and its bottom into its
+  top.
+- They are all drawn at one size: the largest you give, but no more than 512
+  pixels, and halved again until all of them fit in 16 MB. That is sixteen
+  images at 512, or every one of the nineteen at 256. A smaller image is
+  smoothed up to that size and a larger one averaged down, and the log says
+  so. Give them all at one size to have them drawn as you made them.
+- They are drawn solid: transparency is ignored.
+- Painted ground only. With the 3D view's classic tiles setting the ground
+  wears your tile sheet, and these images are not used.
+- There is no image for `Earth`: painted ground has no steps of bare earth.
+
+### The [Scene3d] section
+
+`skin.ini`'s `[Scene3d]` section holds the 3D view's colours, how often each
+ground image repeats, and where things go on your models. Every key is
+optional and stands on its own: name three and you get those three with the
+built-in rest. Key names are matched without regard to case.
+
+- A colour is written as for the map palette: `#rrggbb`, `rrggbb` or
+  `0xrrggbb`, exactly six hex digits. One that does not read leaves that key
+  built in.
+- A number is digits with an optional sign and point, such as `0.75` or
+  `-0.2`. One outside the key's range is held to the nearest end of it; one
+  that does not read, or an empty value, leaves the key built in.
+- Nothing is reported about a key that did not read, so check your spelling.
+  The log does say how many keys the section set.
+
+#### Colours
+
+```ini
+[Scene3d]
+; the sky
+SkyTop=#4884f9
+SkyHorizon=#9ebddb
+Clouds=#ffffff
+FarSea=#1a478a
+
+; the light
+Sun=#999999
+SkyLight=#808080
+Shadow=0.75
+
+; the haze
+Haze=#9ebddb
+HazeDistance=1
+
+; water
+River=#3a84ba
+DeepSea=#143a7c
+Foam=#ffffff
+Shore=#b8aa7a
+RiverBed=#687660
+SeaBed=#223654
+
+; the ground, one key per terrain
+Grass=#689846
+Swamp=#5c7e5c
+Rubble=#847664
+Crater=#7c684c
+CraterFloor=#46382c
+CraterRim=#ac946c
+Road=#565a62
+RoadLines=#d6d0b6
+Paving=#74706a
+Kerb=#bab6aa
+BasePad=#aaa696
+ForestFloor=#3e6834
+ForestShade=#1a3a24
+Rock=#a89884
+RockFoot=#3e3834
+Earth=#745e44
+
+; buildings and bridges
+Wall=#ac7052
+WallFoot=#704e3e
+WallTop=#ccc0aa
+Roof=#c09c74
+HalfWall=#92644c
+HalfWallTop=#a8927c
+BridgeEdge=#a8a49a
+BridgeRail=#cec8ba
+BridgePier=#706c66
+
+; what is out of sight
+Remembered=#969eb0
+Unseen=#2c323a
+```
+
+Those are the built-in values, written as near as six hex digits come. Unlike
+the map palette, the block is a guide and not a no-op: a few built-in values
+are not whole hex steps, and `SkyTop` and `SkyHorizon` are worked out from
+the haze when you leave them out. **Name only the keys you change.**
+
+| Key | What it colours |
+| --- | --- |
+| `SkyTop` | The sky overhead. Left out, it is the haze made deeper and bluer, so it follows `Haze`. |
+| `SkyHorizon` | The sky at the horizon, and the ground's far edge where nothing has been seen. Left out, it is `Haze`. |
+| `Clouds` | The clouds, in the sky and drifting under a camera pulled far back. |
+| `FarSea` | The sea beyond the map's edge, before the light falls on it. |
+| `Sun` | Sunlight, on every face that looks towards the sun. Brighter than the built-in grey makes the world brighter. |
+| `SkyLight` | The light of the open sky, which every face gets, sunlit or not. Together with `Sun` it decides how bright the world is and how dark the shaded sides are. |
+| `Shadow` | A number: how much of the sun a shadow takes away, from `0` (no shadows) to `1` (shadows get only `SkyLight`). Built in, `0.75`. |
+| `Haze` | What the distance fades into. |
+| `HazeDistance` | A number: how far off the haze lies, as a multiple of the built-in distance, from `0.25` (thick haze close in) to `1.5`. Built in, `1`. It stops at `1.5` because past that the edge of the drawn world would show through. |
+| `River` | River water, and the water under a boat or a bridge. |
+| `DeepSea` | Deep sea water. |
+| `Foam` | White water: along shores, round boats and tanks in water, and in wakes. |
+| `Shore` | The sand along a shore. |
+| `RiverBed` | The bed a river's shallow water is seen over. |
+| `SeaBed` | The bed of deep sea. |
+| `Grass` | Grass, and the tufts that grow in it close to. |
+| `Swamp` | Swamp, and its reeds. The 3D view adds its own dull purple cast and puddles over this colour. |
+| `Rubble` | The ground of a rubble square. The blocks of broken wall on it follow `Wall`. |
+| `Crater` | The ground round a crater. |
+| `CraterFloor` | The scorched middle of a crater. |
+| `CraterRim` | The ring of thrown-up earth round it. |
+| `Road` | Road, and the deck of a bridge. |
+| `RoadLines` | The line down a road's middle. |
+| `Paving` | A paved field, where roads fill a block. |
+| `Kerb` | The kerb where paving meets open ground. |
+| `BasePad` | The pad a base stands on. |
+| `ForestFloor` | The ground under a forest's edge. |
+| `ForestShade` | The shade under a deep forest's crowns. |
+| `Rock` | A cliff's face, and the stones at its foot. |
+| `RockFoot` | The dark band at the foot of a cliff. |
+| `Earth` | A bare step between two levels of ground too low to be a cliff. |
+| `Wall` | A building's walls. |
+| `WallFoot` | The darker course where a wall meets the ground, and the same course at the foot of a half building. |
+| `WallTop` | The cap along the top of a wall. |
+| `Roof` | A building's roof, and the vents and skylights on it. |
+| `HalfWall` | The sides of a half building's broken stumps. |
+| `HalfWallTop` | Their broken tops. |
+| `BridgeEdge` | A bridge's kerbs. |
+| `BridgeRail` | Its rails. |
+| `BridgePier` | Its piers and its underside. |
+| `Remembered` | What multiplies the colour of ground out of sight, which also loses most of its colour. `#ffffff` draws remembered ground as if it were in sight. |
+| `Unseen` | The dark face over ground never seen. |
+
+- The world's light falls on all of it. Purple grass under teal sunlight is not
+  purple on screen, and a dark `Sun` and `SkyLight` darken every colour you
+  chose.
+- The 3D view adds its own patterns over these colours (mottling on the
+  ground, courses of brick on walls, ripples and glints on water, paler ground
+  up hills and bare earth on slopes), so a colour is the middle of what is
+  drawn, not every pixel of it. An image of your own can take the place of a
+  surface's pattern: see [Ground images](#ground-images).
+- Ground drawn from the tile sheet (the 3D view's classic tiles setting) takes
+  its tops from your sprites instead. There the ground and water colours above
+  apply only to what stands up from it (walls, half buildings, rubble blocks,
+  the grass tufts, reeds and stones, and the faces between two levels: `Rock`,
+  `RockFoot`, `Earth`) and to never-seen ground. The sky, light, haze, `Foam`
+  (round boats and in wakes; the shore foam is painted water's) and
+  `Remembered` keys apply in both.
+- These colours do not touch the models (they have their own colours, and
+  take the side's team colour) or the 2D map, minimap and panel, which are the
+  map palette and your sprites.
+
+#### Repeats
+
+`GrassRepeat` and the other `<Surface>Repeat` keys say how many squares one
+copy of each ground image covers: see [Ground images](#ground-images).
+
+#### Where things go on your models
+
+The 3D view puts some things at fixed points of the tank, the boat and the
+base: the flash at the gun's muzzle, the aerial on the engine deck, puffs of
+exhaust from two pipes at the back, smoke from a damaged tank, a tank on the
+boat's deck, and the beam of light that rises over a base. The built-in
+models have these points where the table's middle column says. A model of
+another shape needs them somewhere else: a tank whose gun is low at the front,
+one with no engine deck for an aerial, a raft whose deck is higher than a
+boat's. These keys say where they are on your models.
+
+All are in squares, measured in the model's own space as it stands, from the
+middle of the ground under it:
+
+- **Height** is up from the ground (y).
+- **Ahead** is forward from the middle (glTF's -z). Behind the middle is a
+  negative number.
+- **Right** is to the model's right (glTF's +x). Left is a negative number.
+
+| Key | Built in | Range | What it places |
+| --- | --- | --- | --- |
+| `TankMuzzleHeight` | 0.34 | 0 to 0.6 | The middle of the gun's muzzle: the flash as it fires. A shell in flight is drawn at this height too. |
+| `TankMuzzleAhead` | 0.5 | -0.8 to 0.8 | How far ahead of the middle the muzzle is. |
+| `TankAerial` | 1 | 0 or 1 | `0` for a tank with no aerial: none is drawn. |
+| `TankAerialRight` | -0.13 | -0.5 to 0.5 | The foot of the aerial. The aerial keeps its own length, so its tip moves with its foot. |
+| `TankAerialAhead` | -0.29 | -0.8 to 0.8 | |
+| `TankAerialFoot` | 0.295 | 0 to 0.6 | |
+| `TankExhaust` | 1 | 0 or 1 | `0` for a tank that puffs no exhaust. |
+| `TankExhaustRight` | 0.11 | -0.5 to 0.5 | The two exhaust pipes, this far either side of the middle (a negative number is the same as the positive one). |
+| `TankExhaustAhead` | -0.42 | -0.8 to 0.8 | |
+| `TankExhaustHeight` | 0.34 | 0 to 0.6 | |
+| `TankSmokeAhead` | -0.32 | -0.8 to 0.8 | Where a damaged tank's smoke rises from. |
+| `TankSmokeHeight` | 0.34 | 0 to 0.6 | |
+| `BoatDeckHeight` | 0.12 | 0 to 0.3 | How far above the waterline a tank on a boat stands: `tank.glb` put on `boat.glb`, and that tank's aerial, muzzle flash and smoke, and the wreck of a tank lost on a boat. With `tank_boat.glb`, say where the tank in it stands. |
+| `BaseBeamFoot` | 0.03 | 0 to 1 | How far above the ground at the middle of a base its beam of light starts. |
+
+```ini
+[Scene3d]
+; a tank 1.2 times as tall as the built-in and 0.1 further forward,
+; and a boat lifted 0.05 clear of the water
+TankMuzzleHeight=0.408
+TankMuzzleAhead=0.6
+TankAerialAhead=-0.19
+TankAerialFoot=0.354
+TankExhaustAhead=-0.32
+TankExhaustHeight=0.408
+TankSmokeAhead=-0.22
+TankSmokeHeight=0.408
+BoatDeckHeight=0.17
+```
+
+- A key you leave out keeps its built-in point, so set every point your model
+  moves.
+- The ranges are the room the size rule leaves a model: a tank may be at most
+  0.5 tall, so a point higher than 0.6 could never be on it.
+- `0` or `1` keys: anything from `0.5` up counts as `1`.
+- On a boat the tank's points are `BoatDeckHeight` higher.
+- These keys only move what is drawn. Where a shell really starts, where it
+  goes and what it hits are the game's, the same in every skin.
+- The points are used whether your model was used or refused, so if the log
+  says your `tank.glb` was refused, the built-in tank is drawn with your
+  points.
+
+### Trying a 3D skin
+
+**Pick it.** Choose the skin in Settings, under Display & Sound, Skin. Its 3D
+parts are used from the next picture the 3D view draws. After you change a
+file, pick another skin and then yours again to have it read again: picking
+the skin that is already chosen does nothing.
+
+**Try it without picking it.** Set the environment variable
+`WINBOLO_DEBUG_SKIN3D` to a skin folder, or to a `.wsf` or `.zip`, and start
+the game from there. Its 3D models, ground images and `[Scene3d]` section are
+used in place of the chosen skin's in every 3D view: the game's, the menu's
+background game's, the Log Viewer's and the map editor's. The 2D art and
+sounds stay the chosen skin's. It does not have to be in the skins folder. For
+example, on Linux or macOS:
+
+```
+WINBOLO_DEBUG_SKIN3D=/home/me/mytheme ./WinBolo
+```
+
+and on Windows, in a command prompt:
+
+```
+set WINBOLO_DEBUG_SKIN3D=C:\skins\mytheme
+WinBolo.exe
+```
+
+The folder is read the first time a 3D view draws and kept: after changing a
+file, quit and start again. A name that does not open as a skin leaves the
+built-in models and colours, and the log says so.
+
+### When a file is refused
+
+A model file the game cannot use is not drawn; the built-in model is drawn in
+its place. The same goes for a ground image, whose surface keeps its built-in
+look. Each time a skin is read, the log says what was used and what was not,
+one line for each file:
+
+```
+3D view (game): skin model 3d/tank.glb used
+3D view (game): skin model 3d/pill_03.glb refused: it stands taller than the built-in model allows
+3D view (game): skin ground image 3d/ground_road.png refused: the image is not square; that surface keeps the built-in look
+3D view (game): 9 keys from the skin's [Scene3d]
+```
+
+The game writes its log to `winbolo.log`, in the same preferences folder as
+the `skins` folder; the Log Viewer writes `logviewer.log`. Besides lines for
+files that were refused, the log remarks on a file that was used but changed
+as it was read (a tree made solid, a ground image scaled to the others'
+size), and on an image that is not drawn (the boat's image on a tank on a
+boat put together from `tank.glb` and `boat.glb`).
+
+Reasons a model is refused: it does not read as a glTF binary file, it is over
+one of the limits in
+[Starting from the game's own models](#starting-from-the-games-own-models) or
+[Textures](#textures), its image does not read, or it is not the right size
+(see [The size rule](#the-size-rule)). A refused tree file leaves every
+tree built in, and a refused explosion stage every stage; a refused
+`pill_00.glb` leaves every pillbox stage built in.
+
+### What a 3D skin cannot change
+
+- The other effects: dust, exhaust and smoke puffs, fire, splashes, rings on
+  water, wakes, sparks, flying bits of wall and tree, the scaffolding round a
+  building going up, birds and the beam of light over a base. Only where some
+  of them come from (see
+  [Where things go on your models](#where-things-go-on-your-models)).
+- The aerial's own look: a skin can move it or leave it off.
+- The shape of the ground and of buildings, walls, bridges and water: only
+  their colours and images.
+- The sky's and the clouds' shapes, the markers drawn on the ground (the
+  gunsight, the square under the cursor) and the names over tanks.
+- The colours the game gives each side.
+- How anything moves or plays. A skin is how things look.
+
 ## Packaging a .wsf
 
 A `.wsf` is a zip with a different extension. From the folder containing your
@@ -906,14 +1280,19 @@ skin in your own skins folder that loaded. The built-in art, Workshop skins and
 skins that failed to load cannot be published.
 
 The dialog's title defaults to `Name` and its description to `Notes` from
-`skin.ini`. The preview image is rendered from the skin's own art; you cannot
-supply your own. What is uploaded is a `.wsf`: a folder skin is zipped for you,
-and an existing `.wsf` is rebuilt with the `skin.ini` change below. In either
-case the archive entries are flattened to the top level (plus `sounds/`) and
-lowercased.
+`skin.ini`. The preview image is rendered from the skin's own 2D art (its
+tanks, a base, a pillbox and two terrain tiles); you cannot supply your own,
+and the 3D models are not in it. What is uploaded is a `.wsf`: a folder skin is
+zipped for you, with the files at its top level and in its `sounds/` and `3d/`
+folders and nothing else, and an existing `.wsf` is uploaded as it is. A file
+over 64 MB, and files past the 4,096th, are left out of a zip the game makes,
+as they are ignored in any zip it reads.
 
 After a successful publish the game writes `WorkshopId` and `WorkshopAuthor`
-into your `skin.ini`, so publishing again offers **Update the item this skin
+into your `skin.ini`. In a `.wsf` that means unpacking the archive and zipping
+it again: the files at its top level and in `sounds/` and `3d/` come through,
+their names lowercased, and a single folder wrapping everything is dropped.
+Publishing again then offers **Update the item this skin
 came from**. That option is preselected only when `WorkshopAuthor` matches the
 account you are signed in with; a copy of someone else's skin defaults to
 **Publish as a new item**.
@@ -960,12 +1339,15 @@ your skin, and no artwork changes it.
 - Fonts, menu and dialog colours, and the lobby and settings interface.
 - The map overview's own layers — its fog, grid and labels.
 - Anything about how the game plays. A skin is artwork and sound only.
+- In the 3D view, the effects and shapes listed under
+  [What a 3D skin cannot change](#what-a-3d-skin-cannot-change).
 
 ## Troubleshooting
 
 Skins are loaded when you pick one and when the game starts. If something looks
 wrong, the log records what was used. It is at `winbolo.log` in the same
-preferences folder as the `skins` directory.
+preferences folder as the `skins` directory. For the 3D view's files, see
+[When a file is refused](#when-a-file-is-refused).
 
 ```
 tileLoaderBuildSheet: scale=2, sheet=992x352, tile detail=classic, loaded 0 SVG, 289 PNG, 2 BMP fallback sprites; skin=user:mytheme: 0 SVG, 12 PNG, 4 @Nx, 0 sheet sprites from a density 1 sheet, 0 slots filled by rotation

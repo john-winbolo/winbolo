@@ -405,3 +405,91 @@ int run_scene3d_ground_colours_skin(void) {
     free(om);
     return 0;
 }
+
+/* Where things go on a skin's models: the points a look hands the view, the
+ * built-in models' until the section names one, each key standing on its
+ * own, an Ahead turned into the model's z, and the switches. */
+int run_scene3d_look_points(void) {
+    Scene3dLook look;
+    Scene3dFixedPoints builtIn;
+    SkinScene3d skin;
+
+    scene3dFixedPointsBuiltIn(&builtIn);
+    scene3dLookBuiltIn(&look);
+    UT_ASSERT(look.points.muzzleHeight == builtIn.muzzleHeight);
+    UT_ASSERT(look.points.muzzleAhead == builtIn.muzzleAhead);
+    UT_ASSERT(look.points.aerialX == builtIn.aerialX);
+    UT_ASSERT(look.points.aerialZ == builtIn.aerialZ);
+    UT_ASSERT(look.points.aerialFoot == builtIn.aerialFoot);
+    UT_ASSERT(look.points.exhaustX == builtIn.exhaustX);
+    UT_ASSERT(look.points.exhaustZ == builtIn.exhaustZ);
+    UT_ASSERT(look.points.exhaustHeight == builtIn.exhaustHeight);
+    UT_ASSERT(look.points.smokeZ == builtIn.smokeZ);
+    UT_ASSERT(look.points.smokeHeight == builtIn.smokeHeight);
+    UT_ASSERT(look.points.boatDeck == SCENE3D_BOAT_DECK_HEIGHT);
+    UT_ASSERT(look.points.beamFoot == SCENE3D_BEAM_FOOT);
+    UT_ASSERT(look.points.aerial && look.points.exhaust);
+
+    /* One key changes its point alone, and makes the look the skin's. */
+    skinScene3dClear(&skin);
+    skin.boatDeckHeight = 0.2f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(!scene3dLookIsBuiltIn(&look));
+    UT_ASSERT(look.points.boatDeck == 0.2f);
+    UT_ASSERT(look.points.muzzleHeight == builtIn.muzzleHeight);
+    UT_ASSERT(look.points.aerialZ == builtIn.aerialZ);
+    UT_ASSERT(scene3dLookGround(&look) == NULL);
+
+    /* Every key: Ahead is minus the model's z, Right is its x. */
+    skinScene3dClear(&skin);
+    skin.tankMuzzleHeight = 0.2f;
+    skin.tankMuzzleAhead = 0.6f;
+    skin.tankAerial = 1.0f;
+    skin.tankAerialRight = 0.1f;
+    skin.tankAerialAhead = 0.3f;
+    skin.tankAerialFoot = 0.45f;
+    skin.tankExhaust = 1.0f;
+    skin.tankExhaustRight = -0.15f;   /* how far out either way */
+    skin.tankExhaustAhead = -0.25f;
+    skin.tankExhaustHeight = 0.1f;
+    skin.tankSmokeAhead = 0.05f;
+    skin.tankSmokeHeight = 0.4f;
+    skin.boatDeckHeight = 0.0f;       /* 0 is a height, not "absent" */
+    skin.baseBeamFoot = 0.5f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.points.muzzleHeight == 0.2f);
+    UT_ASSERT(look.points.muzzleAhead == 0.6f);
+    UT_ASSERT(look.points.aerial);
+    UT_ASSERT(look.points.aerialX == 0.1f);
+    UT_ASSERT(look.points.aerialZ == -0.3f);
+    UT_ASSERT(look.points.aerialFoot == 0.45f);
+    UT_ASSERT(look.points.exhaust);
+    UT_ASSERT(look.points.exhaustX == 0.15f);
+    UT_ASSERT(look.points.exhaustZ == 0.25f);
+    UT_ASSERT(look.points.exhaustHeight == 0.1f);
+    UT_ASSERT(look.points.smokeZ == -0.05f);
+    UT_ASSERT(look.points.smokeHeight == 0.4f);
+    UT_ASSERT(look.points.boatDeck == 0.0f);
+    UT_ASSERT(look.points.beamFoot == 0.5f);
+
+    /* The switches: off under a half, on from a half. */
+    skin.tankAerial = 0.0f;
+    skin.tankExhaust = 0.49f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(!look.points.aerial && !look.points.exhaust);
+    skin.tankAerial = 0.5f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.points.aerial);
+
+    /* A section filled in by hand, past the ranges the parser holds to, is
+     * held to them here. */
+    skinScene3dClear(&skin);
+    skin.tankMuzzleHeight = 9.0f;
+    skin.tankAerialAhead = -0.95f;
+    skin.boatDeckHeight = 2.0f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.points.muzzleHeight == SKIN_SCENE3D_TANK_HEIGHT_MAX);
+    UT_ASSERT(look.points.aerialZ == -SKIN_SCENE3D_TANK_AHEAD_MIN);
+    UT_ASSERT(look.points.boatDeck == SKIN_SCENE3D_BOAT_DECK_MAX);
+    return 0;
+}

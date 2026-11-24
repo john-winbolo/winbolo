@@ -127,6 +127,9 @@ struct Scene3dSkin {
    * file's state, and whether the provider has been told of it. */
   int                 composed;
   bool                composedNoted;
+  /* How high over the boat's waterline that tank stands
+   * (scene3dSkinSetBoatDeck). */
+  float               boatDeck;
   /* Where the built-in tank on its boat has its white water: after the
    * boat's vertices and indices and the tank's. */
   uint32_t            waveVert, waveIndex;
@@ -700,7 +703,7 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
   if (ok) stripUv(&s->part, 0);
   model = ok ? fileMesh(s, tank, colour) : NULL;
   ok = model != NULL &&
-       appendRaised(&s->part, model, SCENE3D_BOAT_DECK_HEIGHT);
+       appendRaised(&s->part, model, s->boatDeck);
   if (ok) {
     scene3dMeshClear(&s->read);
     ok = scene3dModelTankOnBoat(&s->read, colour) &&
@@ -1183,6 +1186,7 @@ Scene3dSkin *scene3dSkinCreate(void) {
     return NULL;
   }
   s->cap = SCENE3D_SKIN_BYTES_MAX;
+  s->boatDeck = SCENE3D_BOAT_DECK_HEIGHT;
   scene3dMeshInit(&s->read);
   scene3dMeshInit(&s->part);
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
@@ -1240,6 +1244,19 @@ void scene3dSkinSetProvider(Scene3dSkin *s, const Scene3dSkinProvider *p) {
 
 bool scene3dSkinHasProvider(const Scene3dSkin *s) {
   return s != NULL && s->haveProvider;
+}
+
+void scene3dSkinSetBoatDeck(Scene3dSkin *s, float deck) {
+  if (s == NULL || deck == s->boatDeck) return;
+  s->boatDeck = deck;
+  /* The tank stands somewhere else on the boat, so the two are put together
+   * and measured again, and the provider told again of what came of it. */
+  s->composed = FILE_UNASKED;
+  s->composedNoted = false;
+}
+
+float scene3dSkinBoatDeck(const Scene3dSkin *s) {
+  return s != NULL ? s->boatDeck : SCENE3D_BOAT_DECK_HEIGHT;
 }
 
 void scene3dSkinDrop(Scene3dSkin *s) {

@@ -748,9 +748,9 @@ static void shotReadLook(const char *folder) {
   if (text == NULL) {
     printf("skin: no skin.ini: the built-in colours\n");
   } else if (count == 0) {
-    printf("skin: skin.ini has no [Scene3d] colours: the built-in ones\n");
+    printf("skin: skin.ini has no [Scene3d] keys: the built-in look\n");
   } else {
-    printf("skin: %d world colour%s from skin.ini [Scene3d]\n", count,
+    printf("skin: %d key%s from skin.ini [Scene3d]\n", count,
            count == 1 ? "" : "s");
   }
 }
@@ -1159,7 +1159,7 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
       float mat[16];
       scene3dMatModel(mat, px,
                       scene3dGroundHeightAt(gHeights, px, pz) +
-                          SCENE3D_BEAM_FOOT,
+                          gLook.points.beamFoot,
                       pz, 0.0f, 1.0f);
       Scene3dMesh mesh;
       scene3dMeshInit(&mesh);
@@ -2967,9 +2967,14 @@ int main(int argc, char **argv) {
     provider.image = shotSkinNote;
     provider.ctx = (void *)o.skin;
     scene3dSkinSetProvider(gSkin, &provider);
+    /* Its tank stands on its boat where its skin.ini says the deck is. */
+    scene3dSkinSetBoatDeck(gSkin, gLook.points.boatDeck);
     /* The pillboxes, bases, boats and mines the ground builds too. */
     scene3dGroundSetModels(scene3dSkinBuildModel, gSkin);
   }
+  /* The flash, the aerial and the smoke where the skin's models have them,
+   * as the game's view puts them. */
+  scene3dEntitiesSetPoints(&gLook.points);
 
   /* This program opens no window, so ask for SDL's off-screen video driver
    * unless the caller chose one. The Vulkan GPU driver still needs a video driver
