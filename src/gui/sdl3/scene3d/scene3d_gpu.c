@@ -280,6 +280,10 @@ struct Scene3dGpu {
   struct Scene3dKept     *kept;
   int                     keptCount;
   int                     keptCap;
+  /* The draws the kept ones are put together into as the frame ends, in the
+   * order they are drawn (scene3dGroupKept). */
+  struct Scene3dKeptGroup *groups;
+  int                     groupCap;
   /* What of the solid picture had trees in it near a tank or a builder: the
    * same ranges are drawn again at the end, the thinned trees alone. */
   struct Scene3dKept     *thinned;
@@ -308,8 +312,9 @@ struct Scene3dGpu {
   uint32_t                marksRevision;
   /* Small see-through things, smoke and fire and flying bits, are not
    * drawn one by one: when the frame ends their triangles are put where
-   * each draw places them, in one list from the furthest to the nearest,
-   * and drawn from one buffer. */
+   * each draw places them, from the furthest to the nearest for each
+   * texture they are drawn with, and drawn from one buffer, a draw for each
+   * texture and little more (scene3dGroupKept). */
   Scene3dVertex          *batchVerts;
   Uint32                  batchCount, batchCap;
   SDL_GPUBuffer          *batchBuffer;
@@ -337,7 +342,27 @@ typedef struct Scene3dKept {
   const Scene3dMesh *wakes;    /* or, in place of a mesh of its own, these
                                   white water triangles in world space go
                                   into the batch */
+  /* Where it shows in the picture: the way from the eye to the middle of
+   * the ball round it, and the sine and cosine of the angle out from that
+   * which the ball reaches; or anywhere, for one round the eye or of no
+   * known size. */
+  float          way[3];
+  float          sinReach, cosReach;
+  bool           anywhere;
+  int            group;        /* the draw it is put into as the frame ends */
+  int            nextInGroup;  /* the next kept one in that draw, or -1 */
 } Scene3dKept;
+
+/* Kept draws put together as the frame ends: one draw of the batch, or one
+ * kept draw by itself. */
+typedef struct Scene3dKeptGroup {
+  int                      first, last; /* its kept draws, by nextInGroup */
+  bool                     batch;       /* drawn from the batch */
+  const Scene3dGpuTexture *texture;     /* what a batch draw is drawn with */
+  bool                     textured;    /* a kept draw in it reads texture:
+                                           no other may join it */
+  uint32_t                 sides;       /* SCENE3D_DRAW_TWO_SIDED or 0 */
+} Scene3dKeptGroup;
 
 /* A mesh's detail is kept in a grid this many cells across and down. */
 #define SCENE3D_DETAIL_ACROSS 4
@@ -377,6 +402,7 @@ struct Scene3dGpuMesh {
    * batch is made from. NULL otherwise. */
   Scene3dVertex *soft;
   Uint32         softCount;
+  bool           softUv;      /* some of them have texture coordinates */
 };
 
 /* The most see-through triangles a mesh may have and still be batched. */
@@ -980,6 +1006,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
+  SDL_free(gpu->groups);
   SDL_free(gpu->thinned);
   SDL_free(gpu);
 }
@@ -1107,7 +1134,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     }
     const Scene3dVertex *v0 = &mesh->verts[t[0]], *v1 = &mesh->verts[t[1]],
                         *v2 = &mesh->verts[t[2]];
-    if (v0->rgba[3] < 255 || v1->rgba[3] < 255 || v2->rgba[3] < 255) {
+    if (scene3dVertexSeeThrough(v0) || scene3dVertexSeeThrough(v1) ||
+        scene3dVertexSeeThrough(v2)) {
       kind = KIND_SOFT;
     } else if (SCENE3D_VERTEX_NAMED(v0) &&
                SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_CANOPY &&
@@ -1207,9 +1235,11 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     }
     if (still) {
       gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
+      gpuMesh->softUv = false;
       if (gpuMesh->soft != NULL) {
         for (Uint32 i = 0; i < softIndices; i++) {
           gpuMesh->soft[i] = mesh->verts[ordered[ends[KIND_SPARE] + i]];
+          gpuMesh->softUv = gpuMesh->softUv || gpuMesh->soft[i].uv[0] > -0.5f;
         }
         gpuMesh->softCount = softIndices;
       }
@@ -1837,8 +1867,12 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.viewProj, m, 16 * sizeof(float));
   SDL_memcpy(gpu->shadowVertexUniforms.clock, gpu->vertexUniforms.clock,
              sizeof gpu->shadowVertexUniforms.clock);
-  /* Whole trees are not in the shadow map, so nothing in it shrinks. */
+  /* Whole trees are not in the shadow map, so nothing in it shrinks; a shape
+   * that faces the eye faces it there too, so that it casts the shadow of
+   * what the picture shows. */
   SDL_zeroa(gpu->shadowVertexUniforms.eye);
+  SDL_memcpy(gpu->shadowVertexUniforms.eye, gpu->vertexUniforms.eye,
+             3 * sizeof(float));
   SDL_zeroa(gpu->shadowVertexUniforms.more);
   SDL_zero(gpu->shadowFragmentUniforms);
   /* Trees thinned round a tank or a builder cast little on it, so it is not
@@ -2452,9 +2486,14 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   gpu->stats.triangles += count / 3;
 }
 
-/* Keeps part of a draw for the end of the frame. */
+/* Keeps part of a draw for the end of the frame. centre and radius are the
+ * ball round it in world space; a radius below 0 is one that may show
+ * anywhere in the picture. Where it shows is taken as a ball round the place
+ * the draw puts the mesh's origin, wide enough for that ball turned any way
+ * about it, as a shape that faces the eye is turned. */
 static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
-                        Uint32 first, Uint32 count, float rank) {
+                        Uint32 first, Uint32 count, float rank,
+                        const float centre[3], float radius) {
   if (gpu->keptCount == gpu->keptCap) {
     int cap = gpu->keptCap > 0 ? gpu->keptCap * 2 : 64;
     Scene3dKept *grown = SDL_realloc(gpu->kept, (size_t)cap * sizeof *grown);
@@ -2471,7 +2510,46 @@ static bool scene3dKeep(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   k->rank = rank;
   k->batch = false;
   k->wakes = NULL;
+  k->group = -1;
+  k->nextInGroup = -1;
+  k->anywhere = true;
+  k->sinReach = 1.0f;
+  k->cosReach = 0.0f;
+  k->way[0] = k->way[2] = 0.0f;
+  k->way[1] = 1.0f;
+  if (radius >= 0.0f) {
+    float way[3], reach, off = 0.0f;
+    for (int c = 0; c < 3; c++) {
+      float d = centre[c] - draw->model[12 + c];
+      off += d * d;
+      way[c] = draw->model[12 + c] - gpu->cameraPos[c];
+    }
+    radius += SDL_sqrtf(off);
+    reach = SDL_sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+    if (reach > radius && reach > 1e-6f) {
+      k->anywhere = false;
+      for (int c = 0; c < 3; c++) {
+        k->way[c] = way[c] / reach;
+      }
+      k->sinReach = radius / reach;
+      k->cosReach = SDL_sqrtf(1.0f - k->sinReach * k->sinReach);
+    }
+  }
   return true;
+}
+
+/* Whether two kept draws may cover a pixel in common: whether the angle
+ * between the ways to them is no more than the two angles their balls
+ * reach out to. */
+static bool scene3dKeptMeet(const Scene3dKept *a, const Scene3dKept *b) {
+  if (a->anywhere || b->anywhere) {
+    return true;
+  }
+  float between = a->way[0] * b->way[0] + a->way[1] * b->way[1] +
+                  a->way[2] * b->way[2];
+  /* The cosine of the two angles added, both a quarter turn or less. */
+  float reach = a->cosReach * b->cosReach - a->sinReach * b->sinReach;
+  return between >= reach - 1e-4f;
 }
 
 /* Keeps a range of a solid draw whose trees are thinned for the end of the
@@ -2518,12 +2596,12 @@ static bool scene3dThinsTrees(const Scene3dGpu *gpu, const Scene3dGpuMesh *mesh,
 
 /* Whether the see-through part of a draw can go into the frame's batch: a
  * mesh that kept its triangles, drawn with nothing the batch cannot carry,
- * which is a texture, a cutoff, haze of its own, motion of its own or the
- * lit map. */
+ * which is a cutoff, haze of its own, motion of its own or the lit map. Its
+ * texture, where it has one, is drawn with it. */
 static bool scene3dBatches(const Scene3dGpuDraw *draw) {
   float model[16], anim[SCENE3D_ANIM_COUNT];
-  if (draw->mesh->soft == NULL || draw->texture != NULL ||
-      draw->alphaCutoff != 0.0f || draw->haze != 0.0f ||
+  if (draw->mesh->soft == NULL || draw->alphaCutoff != 0.0f ||
+      draw->haze != 0.0f ||
       (draw->flags & SCENE3D_DRAW_LIT) != 0) {
     return false;
   }
@@ -2598,12 +2676,15 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
         out->pos[c] = m[12 + c] + right[c] * x + up[c] * y + toEye[c] * z;
       }
       /* Lit as something that faces the sky, so smoke is one brightness
-       * from every side. */
+       * from every side, or glowing where it says so; what its image's
+       * alpha does is kept. */
       out->normal[0] = 0.0f;
       out->normal[1] = 1.0f;
       out->normal[2] = 0.0f;
-      out->tag[0] = SCENE3D_MATERIAL_PLAIN;
-      out->tag[1] = 0.0f;
+      out->tag[0] = in->tag[1] >= SCENE3D_FACING_GLOW - 0.5f
+                        ? SCENE3D_MATERIAL_GLOW
+                        : SCENE3D_MATERIAL_PLAIN;
+      out->tag[1] = scene3dVertexImageAlpha(in);
       continue;
     }
     for (int c = 0; c < 3; c++) {
@@ -2699,7 +2780,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   if (draw->flags & SCENE3D_DRAW_BLEND) {
     /* Later ones get a lower rank, so they keep the order they came in. */
     scene3dKeep(gpu, draw, 0, mesh->indexCount,
-                SCENE3D_RANK_ASKED - (float)gpu->keptCount);
+                SCENE3D_RANK_ASKED - (float)gpu->keptCount, centre, radius);
     return;
   }
   if (inView && mesh->indexCount > mesh->solidCount) {
@@ -2714,7 +2795,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     /* Only the entry just kept is marked: with no memory for it there is
        none, and the last one in the list is some other draw. */
     if (scene3dKeep(gpu, draw, mesh->solidCount,
-                    mesh->indexCount - mesh->solidCount, rank) &&
+                    mesh->indexCount - mesh->solidCount, rank, centre,
+                    radius) &&
         rank != SCENE3D_RANK_GROUND && scene3dBatches(draw)) {
       gpu->kept[gpu->keptCount - 1].batch = true;
     }
@@ -2922,6 +3004,124 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
                     &gpu->finalUniforms, sizeof gpu->finalUniforms);
 }
 
+/* Puts the kept draws, sorted, together into the draws they are drawn in,
+ * and fills the batch: a kept draw that is not batched is a draw by itself,
+ * and each batched one joins the latest draw of the batch with its texture
+ * and sides drawn, unless a draw between that one and its own place in the
+ * order may cover a pixel it covers, when it starts a draw of its own. A
+ * kept draw whose triangles have no texture coordinates draws the same with
+ * any texture bound, and joins a draw of any; a texture of NULL, which is
+ * drawn as white, is a texture like any other to one that has them. Two
+ * see-through things that share no pixel can be drawn in either order, so
+ * nothing drawn changes, and a frame's draws of the batch come to about as
+ * many as the different textures among them. The first kept draw of each
+ * draw of the batch is left to draw all its triangles, and the rest draw
+ * none; one that cannot be put in the batch for want of memory is drawn by
+ * itself at its own place, or, for white water, not at all. Returns how many
+ * draws there are. */
+static int scene3dGroupKept(Scene3dGpu *gpu) {
+  int groupCount = 0, drawn = 0;
+  if (gpu->groupCap < gpu->keptCount) {
+    Scene3dKeptGroup *grown =
+        SDL_realloc(gpu->groups, (size_t)gpu->keptCap * sizeof *grown);
+    if (grown == NULL) {
+      /* No memory to put them together: each is drawn by itself. */
+      for (int i = 0; i < gpu->keptCount; i++) {
+        Scene3dKept *k = &gpu->kept[i];
+        if (k->wakes != NULL) {
+          k->count = 0;
+        }
+        k->batch = false;
+        drawn += k->count > 0 ? 1 : 0;
+      }
+      return drawn;
+    }
+    gpu->groups = grown;
+    gpu->groupCap = gpu->keptCap;
+  }
+  for (int i = 0; i < gpu->keptCount; i++) {
+    Scene3dKept *k = &gpu->kept[i];
+    uint32_t sides = k->draw.flags & SCENE3D_DRAW_TWO_SIDED;
+    /* Whether it reads its texture: one whose triangles have no texture
+     * coordinates draws the same whatever texture is bound, and joins a
+     * draw of any. */
+    bool reads = k->batch && k->wakes == NULL && k->draw.mesh->softUv;
+    int join = -1;
+    for (int g = groupCount - 1; k->batch && g >= 0; g--) {
+      const Scene3dKeptGroup *group = &gpu->groups[g];
+      if (group->batch && group->sides == sides &&
+          (!reads || !group->textured || group->texture == k->draw.texture)) {
+        join = g;
+        break;
+      }
+      bool meets = false;
+      for (int m = group->first; m >= 0 && !meets;
+           m = gpu->kept[m].nextInGroup) {
+        meets = scene3dKeptMeet(k, &gpu->kept[m]);
+      }
+      if (meets) {
+        break;
+      }
+    }
+    if (join < 0) {
+      Scene3dKeptGroup *group = &gpu->groups[groupCount];
+      group->first = group->last = i;
+      group->batch = k->batch;
+      group->texture = NULL;
+      group->textured = false;
+      group->sides = sides;
+      join = groupCount++;
+    } else {
+      gpu->kept[gpu->groups[join].last].nextInGroup = i;
+      gpu->groups[join].last = i;
+    }
+    if (reads) {
+      gpu->groups[join].texture = k->draw.texture;
+      gpu->groups[join].textured = true;
+    }
+    k->group = join;
+  }
+
+  for (int g = 0; g < groupCount; g++) {
+    const Scene3dKeptGroup *group = &gpu->groups[g];
+    if (!group->batch) {
+      continue;
+    }
+    Uint32 first = gpu->batchCount;
+    bool full = false;
+    for (int m = group->first; m >= 0; m = gpu->kept[m].nextInGroup) {
+      Scene3dKept *k = &gpu->kept[m];
+      if (!full) {
+        full = k->wakes != NULL ? !scene3dBatchAddWakes(gpu, k->wakes)
+                                : !scene3dBatchAdd(gpu, k);
+      }
+      if (full) {
+        k->batch = false;
+        if (k->wakes != NULL) {
+          k->count = 0;
+        }
+      } else {
+        k->count = 0;
+      }
+    }
+    /* The first was put in the batch, or nothing of the draw was. */
+    if (gpu->batchCount > first) {
+      Scene3dKept *lead = &gpu->kept[group->first];
+      lead->first = first;
+      lead->count = gpu->batchCount - first;
+      lead->draw.mesh = NULL;
+      lead->draw.flags = group->sides;
+      lead->draw.texture = group->texture;
+      SDL_zeroa(lead->draw.track);
+      scene3dMatIdentity(lead->draw.model);
+    }
+  }
+  for (int i = 0; i < gpu->keptCount; i++) {
+    drawn += gpu->kept[i].count > 0 ? 1 : 0;
+  }
+  return drawn;
+}
+
 static int scene3dKeptCompare(const void *a, const void *b) {
   float ra = ((const Scene3dKept *)a)->rank, rb = ((const Scene3dKept *)b)->rank;
   return ra > rb ? -1 : ra < rb ? 1 : 0;
@@ -2983,7 +3183,8 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
       draw.model[0] = draw.model[5] = draw.model[10] = draw.model[15] = 1.0f;
       draw.flags = SCENE3D_DRAW_TWO_SIDED;
       scene3dKeep(gpu, &draw, 0, gpu->marksMesh->indexCount,
-                  SCENE3D_RANK_GROUND * 2.0f);
+                  SCENE3D_RANK_GROUND * 2.0f, gpu->marksMesh->centre,
+                  gpu->marksMesh->radius);
     }
   }
   /* The white water boats leave, over the water and under everything else
@@ -2994,7 +3195,8 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
       Scene3dGpuDraw draw;
       SDL_zero(draw);
       draw.model[0] = draw.model[5] = draw.model[10] = draw.model[15] = 1.0f;
-      if (scene3dKeep(gpu, &draw, 0, 0, SCENE3D_RANK_GROUND * 0.5f)) {
+      if (scene3dKeep(gpu, &draw, 0, 0, SCENE3D_RANK_GROUND * 0.5f, NULL,
+                      -1.0f)) {
         gpu->kept[gpu->keptCount - 1].batch = true;
         gpu->kept[gpu->keptCount - 1].wakes = wakes;
       }
@@ -3005,51 +3207,11 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     SDL_qsort(gpu->kept, (size_t)gpu->keptCount, sizeof *gpu->kept,
               scene3dKeptCompare);
   }
-  /* Runs of batched ones, one after another in that order, become one draw
-   * each: their triangles go into the batch and the first of the run is
-   * left to draw them all. A run ends where something that cannot be batched
-   * comes between, or where the sides drawn change. */
+  /* The batched ones are put together into a draw for each texture and
+   * sides drawn, near enough (scene3dGroupKept): their triangles go into the
+   * batch and the first of each draw is left to draw them all. */
   gpu->batchCount = 0;
-  int blended = 0;
-  for (int i = 0; i < gpu->keptCount;) {
-    Scene3dKept *k = &gpu->kept[i];
-    if (!k->batch) {
-      i++;
-      blended++;
-      continue;
-    }
-    Uint32 first = gpu->batchCount;
-    uint32_t sides = k->draw.flags & SCENE3D_DRAW_TWO_SIDED;
-    int j = i;
-    while (j < gpu->keptCount && gpu->kept[j].batch &&
-           (gpu->kept[j].draw.flags & SCENE3D_DRAW_TWO_SIDED) == sides) {
-      if (gpu->kept[j].wakes != NULL
-              ? !scene3dBatchAddWakes(gpu, gpu->kept[j].wakes)
-              : !scene3dBatchAdd(gpu, &gpu->kept[j])) {
-        break;
-      }
-      gpu->kept[j].count = 0;
-      j++;
-    }
-    if (j == i) {
-      /* No memory for it: drawn by itself after all, or for white water,
-       * which has no mesh of its own on the GPU, not at all. */
-      k->batch = false;
-      if (k->wakes != NULL) {
-        k->count = 0;
-        i++;
-      }
-      continue;
-    }
-    k->first = first;
-    k->count = gpu->batchCount - first;
-    k->draw.mesh = NULL;
-    k->draw.flags = sides;
-    SDL_zeroa(k->draw.track);
-    scene3dMatIdentity(k->draw.model);
-    blended++;
-    i = j;
-  }
+  int blended = scene3dGroupKept(gpu);
   if (gpu->batchCount > 0) {
     Uint32 bytes = gpu->batchCount * (Uint32)sizeof(Scene3dVertex);
     if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, bytes,

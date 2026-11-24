@@ -23,8 +23,10 @@
  * file, files the reader or the size check refuses, a
  * pillbox's damage stages from fewer files, the leaning
  * tank, the tank on a boat put together from two files,
- * dropping what is held, the cap on the bytes held, and a
- * model's image, decoded once for every colour.
+ * dropping what is held, the cap on the bytes held, a
+ * model's image, decoded once for every colour, the shell
+ * and the explosion's family of stages, and files with the
+ * very same image sharing its id.
  *********************************************************/
 
 #include <math.h>
@@ -32,6 +34,7 @@
 #include <string.h>
 
 #include "test_harness.h"
+#include "scene3d/scene3d_entities.h"
 #include "scene3d/scene3d_gltf.h"
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
@@ -50,6 +53,7 @@ typedef struct FakeFile {
     int      asked;
     int      notes;
     bool     refused; /* the note said why */
+    char     reason[256];
 } FakeFile;
 
 typedef struct Fake {
@@ -89,6 +93,8 @@ static void fakeNote(void *ctx, const char *name, const char *reason) {
     if (file != NULL) {
         file->notes++;
         file->refused = reason != NULL;
+        snprintf(file->reason, sizeof(file->reason), "%s",
+                 reason != NULL ? reason : "");
     }
 }
 
@@ -255,6 +261,34 @@ static bool builtIn(Scene3dMesh *out, int kind, int param,
     return scene3dModelBuild(out, (Scene3dModelKind)kind, param, colour);
 }
 
+/* Puts the built-in `model` in the provider under `name`, as Scene3dExport
+ * writes it, scaled by scale. */
+static bool serveAs(Fake *f, const Scene3dGltfModel *model, const char *name,
+                    float scale) {
+    Scene3dGltfModel as;
+    FakeFile *from, *to;
+    bool ok;
+    if (model == NULL) return false;
+    as = *model;
+    ok = serve(f, &as, scale);
+    if (!ok) return false;
+    {
+        char was[80];
+        snprintf(was, sizeof(was), "3d/%s.glb", model->name);
+        from = fakeFind(f, was, false);
+    }
+    to = fakeFind(f, name, true);
+    if (from == NULL || to == NULL) return false;
+    if (from != to) {
+        free(to->data);
+        to->data = from->data;
+        to->size = from->size;
+        from->data = NULL;
+        from->size = 0;
+    }
+    return true;
+}
+
 /* ---- the tests ---- */
 
 /* Every model of the skin set served: each is the file's, which is the
@@ -292,8 +326,9 @@ int run_scene3d_skin_models(void) {
                      fake.file[i].notes);
         files++;
     }
-    /* The skin set less its eight tree files. */
-    UT_CHECK_MSG(files == 28, "%d files", files);
+    /* The skin set less its eight tree files: 28 models, and the shell and
+       the explosion's eight stages, which joined the set. */
+    UT_CHECK_MSG(files == 37, "%d files", files);
     /* tree_1 with no tree_0: the tree is the built-in, and the file is
        refused for it, once. */
     UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TREE, 1), 1.0f));
@@ -352,11 +387,15 @@ int run_scene3d_skin_built_in(void) {
         UT_CHECK_MSG(fake.file[i].asked == 1, "%s asked for %d times",
                      fake.file[i].name, fake.file[i].asked);
     }
-    /* Every file of the set but the pillbox's stages past 0, which are not
-     * asked for once pill_00 is found missing: 28 models and the 8 tree
-     * files, which a tree asks for together. */
-    UT_CHECK_MSG(fake.count == 36 - SCENE3D_PILL_DAMAGE_MAX,
+    /* Every file of the set but the pillbox's stages past 0 and the
+     * explosion's past 0, which are not asked for once stage 0 is found
+     * missing: of the 45 files, 37 models (the shell and the explosion's
+     * eight stages joined the set) and the 8 tree files, which a tree asks
+     * for together. */
+    UT_CHECK_MSG(fake.count == 45 - SCENE3D_PILL_DAMAGE_MAX -
+                                   (SCENE3D_EXPLOSION_STAGES - 1),
                  "%d files asked for", fake.count);
+    UT_CHECK(fakeFind(&fake, "3d/explosion_1.glb", false) == NULL);
     UT_CHECK(fakeFind(&fake, "3d/pill_01.glb", false) == NULL);
     UT_CHECK(fake.notes == 0);
     /* A provider taken away is no provider. */
@@ -1136,5 +1175,302 @@ done:
     fakeFree(&fake);
     scene3dMeshFree(&got);
     scene3dMeshFree(&want);
+    return rc;
+}
+
+/* ---- the shell and the explosion ---- */
+
+static FakeFile *stageFile(Fake *f, int stage) {
+    char name[32];
+    snprintf(name, sizeof(name), "3d/explosion_%d.glb", stage);
+    return fakeFind(f, name, false);
+}
+
+/* The explosion is a family. From stages 0, 3 and 6 each stage is the
+ * nearest at or below it that has a file, and a middle stage missing is the
+ * stage before it; every stage's file is asked for once, the first time any
+ * stage is wanted. With no stage 0 every stage is built-in and no other
+ * stage's file is asked for. With one stage refused, as too big, every
+ * stage is built-in, the refused file is told why, with that the whole
+ * explosion is built-in, no other file is told anything and none past it is
+ * asked for; the same for a stage 0 that is refused. A file is checked against the stage it is for:
+ * stage 5's model is refused as explosion_0 and taken as explosion_5. The
+ * shell stands alone: with no explosion files it is still the skin's. */
+int run_scene3d_skin_explosion_stages(void) {
+    Fake fake, without, refusedFake, firstBad;
+    Scene3dSkin *s = NULL, *t = NULL, *u = NULL, *w = NULL;
+    Scene3dMesh got, want;
+    int rc = 0, stage, k;
+
+    memset(&fake, 0, sizeof(fake));
+    memset(&without, 0, sizeof(without));
+    memset(&refusedFake, 0, sizeof(refusedFake));
+    memset(&firstBad, 0, sizeof(firstBad));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+
+    /* Stages 0, 3 and 6. */
+    for (k = 0; k < 3; k++) {
+        UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_EXPLOSION, k * 3), 1.0f));
+    }
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (stage = SCENE3D_EXPLOSION_STAGES - 1; stage >= 0; stage--) {
+        int from = stage >= 6 ? 6 : stage >= 3 ? 3 : 0;
+        UT_CHECK_MSG(build(s, &got, SCENE3D_MODEL_EXPLOSION, stage, NULL) ==
+                         SCENE3D_SKIN_SKIN,
+                     "stage %d", stage);
+        UT_CHECK(grouped(&want, SCENE3D_MODEL_EXPLOSION, from, NULL));
+        UT_CHECK_MSG(meshSame(&got, &want), "stage %d is not stage %d's file",
+                     stage, from);
+    }
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        FakeFile *file = stageFile(&fake, stage);
+        UT_CHECK_MSG(file != NULL && file->asked == 1, "stage %d asked", stage);
+        UT_CHECK(file->notes == ((stage % 3) == 0 ? 1 : 0) && !file->refused);
+    }
+    /* The shell, with no file, is built-in; the explosion is not changed. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_SHELL, 0, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+
+    /* No stage 0: all built-in, and only stage 0 asked for. The shell alone
+       is the skin's. */
+    UT_CHECK(serve(&without, modelOf(SCENE3D_MODEL_EXPLOSION, 3), 1.0f));
+    UT_CHECK(serve(&without, modelOf(SCENE3D_MODEL_EXPLOSION, 6), 1.0f));
+    UT_CHECK(serve(&without, modelOf(SCENE3D_MODEL_SHELL, 0), 1.0f));
+    t = skinOf(&without);
+    UT_CHECK(t != NULL);
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        UT_CHECK_MSG(build(t, &got, SCENE3D_MODEL_EXPLOSION, stage, NULL) ==
+                         SCENE3D_SKIN_BUILT_IN,
+                     "stage %d with no stage 0", stage);
+        UT_CHECK(builtIn(&want, SCENE3D_MODEL_EXPLOSION, stage, NULL));
+        UT_CHECK(meshSame(&got, &want));
+    }
+    UT_CHECK(stageFile(&without, 0) != NULL && stageFile(&without, 0)->asked == 1);
+    UT_CHECK(stageFile(&without, 3)->asked == 0 &&
+             stageFile(&without, 6)->asked == 0);
+    UT_CHECK(without.notes == 0);
+    UT_CHECK(build(t, &got, SCENE3D_MODEL_SHELL, 0, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_SHELL, 0, NULL));
+    UT_CHECK(meshSame(&got, &want));
+
+    /* Stage 5's model as explosion_0 is too big for stage 0; as explosion_5
+       it is right, but with stage 0 refused nothing is the skin's. */
+    UT_CHECK(serveAs(&refusedFake, modelOf(SCENE3D_MODEL_EXPLOSION, 5),
+                     "3d/explosion_0.glb", 1.0f));
+    UT_CHECK(serve(&refusedFake, modelOf(SCENE3D_MODEL_EXPLOSION, 5), 1.0f));
+    u = skinOf(&refusedFake);
+    UT_CHECK(u != NULL);
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        UT_CHECK(build(u, &got, SCENE3D_MODEL_EXPLOSION, stage, NULL) ==
+                 SCENE3D_SKIN_BUILT_IN);
+    }
+    UT_CHECK(stageFile(&refusedFake, 0)->notes == 1 &&
+             stageFile(&refusedFake, 0)->refused);
+    UT_CHECK(stageFile(&refusedFake, 5)->notes == 0);
+
+    /* Every stage there, stage 4 too big: all built-in, stage 4 told once,
+       no other told anything. */
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        UT_CHECK(serve(&firstBad, modelOf(SCENE3D_MODEL_EXPLOSION, stage),
+                       stage == 4 ? 2.5f : 1.0f));
+    }
+    w = skinOf(&firstBad);
+    UT_CHECK(w != NULL);
+    for (k = 0; k < 2; k++) {
+        for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+            UT_CHECK_MSG(build(w, &got, SCENE3D_MODEL_EXPLOSION, stage, NULL) ==
+                             SCENE3D_SKIN_BUILT_IN,
+                         "stage %d with stage 4 refused", stage);
+            UT_CHECK(builtIn(&want, SCENE3D_MODEL_EXPLOSION, stage, NULL));
+            UT_CHECK(meshSame(&got, &want));
+        }
+    }
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        FakeFile *file = stageFile(&firstBad, stage);
+        /* Those past the refused one are not asked for: nothing of them
+           would be drawn. */
+        UT_CHECK_MSG(file->asked == (stage <= 4 ? 1 : 0),
+                     "stage %d asked %d times", stage, file->asked);
+        UT_CHECK_MSG(file->notes == (stage == 4 ? 1 : 0), "stage %d noted %d",
+                     stage, file->notes);
+    }
+    UT_CHECK(stageFile(&firstBad, 4)->refused);
+    UT_CHECK_MSG(strstr(stageFile(&firstBad, 4)->reason,
+                        "every stage of the explosion is drawn built-in") !=
+                     NULL,
+                 "%s", stageFile(&firstBad, 4)->reason);
+    /* A drop asks again and finds the same. */
+    scene3dSkinDrop(w);
+    UT_CHECK(build(w, &got, SCENE3D_MODEL_EXPLOSION, 2, NULL) ==
+             SCENE3D_SKIN_BUILT_IN);
+    /* With stage 4 right again, every stage is the skin's. */
+    UT_CHECK(serve(&firstBad, modelOf(SCENE3D_MODEL_EXPLOSION, 4), 1.0f));
+    scene3dSkinDrop(w);
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        UT_CHECK(build(w, &got, SCENE3D_MODEL_EXPLOSION, stage, NULL) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(grouped(&want, SCENE3D_MODEL_EXPLOSION, stage, NULL));
+        UT_CHECK(meshSame(&got, &want));
+    }
+    /* A stage out of range is the nearest there is, as the built-in has it. */
+    UT_CHECK(build(w, &got, SCENE3D_MODEL_EXPLOSION, 9, NULL) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK(grouped(&want, SCENE3D_MODEL_EXPLOSION, 7, NULL));
+    UT_CHECK(meshSame(&got, &want));
+done:
+    scene3dSkinDestroy(s);
+    scene3dSkinDestroy(t);
+    scene3dSkinDestroy(u);
+    scene3dSkinDestroy(w);
+    fakeFree(&fake);
+    fakeFree(&without);
+    fakeFree(&refusedFake);
+    fakeFree(&firstBad);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* The sample skin's shell and explosion, as Scene3dExport writes them into
+ * the skin folder, are the built-in models grouped by part, in the colour the
+ * view asks for them in and with no image; they are in the skin set and not
+ * only in --all's. */
+int run_scene3d_skin_effects_sample(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinImage image;
+    Scene3dMesh got, want;
+    int rc = 0, stage;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    UT_CHECK(modelOf(SCENE3D_MODEL_SHELL, 0) != NULL);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_SHELL, 0), 1.0f));
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        const Scene3dGltfModel *m = modelOf(SCENE3D_MODEL_EXPLOSION, stage);
+        char name[32];
+        UT_CHECK(m != NULL && !m->all);
+        snprintf(name, sizeof(name), "explosion_%d", stage);
+        UT_CHECK(strcmp(m->name, name) == 0);
+        UT_CHECK(serve(&fake, m, 1.0f));
+    }
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (stage = -1; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        int what = stage < 0 ? SCENE3D_MODEL_SHELL : SCENE3D_MODEL_EXPLOSION;
+        int param = stage < 0 ? 0 : stage;
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, (Scene3dModelKind)what, param,
+                                       kScene3dColourPlain, &image) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(image.id == 0 && image.rgba == NULL);
+        UT_CHECK(grouped(&want, what, param, kScene3dColourPlain));
+        UT_CHECK_MSG(meshSame(&got, &want), "stage %d", stage);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* Puts the built-in `model` in the provider with every vertex given texture
+ * coordinates and an image of 16 by 16 whose pixels start at `seed`. */
+static bool serveImage(Fake *f, const Scene3dGltfModel *model, unsigned seed) {
+    Scene3dGltfImage image;
+    Scene3dGltfBuffer b;
+    Scene3dMesh built;
+    FakeFile *file;
+    char name[80];
+    uint32_t i;
+    bool ok;
+    scene3dGltfBufferInit(&b);
+    scene3dMeshInit(&built);
+    image.width = image.height = 16;
+    image.rgba = (uint8_t *)malloc(16u * 16u * 4u);
+    ok = model != NULL && image.rgba != NULL &&
+         scene3dGltfModelBuild(&built, model->what, model->param, NULL);
+    for (i = 0; ok && i < 16u * 16u * 4u; i++) {
+        image.rgba[i] = (uint8_t)(i * 7u + seed);
+    }
+    for (i = 0; ok && i < built.vertCount; i++) {
+        built.verts[i].uv[0] = built.verts[i].pos[0] + 2.0f;
+        built.verts[i].uv[1] = built.verts[i].pos[2] + 2.0f;
+    }
+    ok = ok && scene3dGltfWriteImage(&b, &built, NULL, model->name, &image);
+    if (ok) {
+        snprintf(name, sizeof(name), "3d/%s.glb", model->name);
+        file = fakeFind(f, name, true);
+        ok = file != NULL;
+        if (ok) {
+            free(file->data);
+            file->data = b.data;
+            file->size = b.size;
+            b.data = NULL;
+        }
+    }
+    scene3dGltfImageFree(&image);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+/* Files whose images are the very same, pixel for pixel, share one id, so
+ * that their models are drawn with one texture: every stage of an explosion
+ * painted from one image and the shell with it; a stage with an image one
+ * pixel different has its own id. Under a cap that lets the images go, the
+ * same is found again from the files. */
+int run_scene3d_skin_image_same_id(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinImage image;
+    Scene3dMesh got;
+    unsigned id = 0, odd = 0;
+    int rc = 0, stage, pass;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    loadModels();
+    UT_CHECK(serveImage(&fake, modelOf(SCENE3D_MODEL_SHELL, 0), 3u));
+    for (stage = 0; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        UT_CHECK(serveImage(&fake, modelOf(SCENE3D_MODEL_EXPLOSION, stage),
+                            stage == 6 ? 4u : 3u));
+    }
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (pass = 0; pass < 2; pass++) {
+        for (stage = -1; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+            int what = stage < 0 ? SCENE3D_MODEL_SHELL : SCENE3D_MODEL_EXPLOSION;
+            scene3dMeshClear(&got);
+            UT_CHECK(scene3dSkinBuildImage(s, &got, (Scene3dModelKind)what,
+                                           stage < 0 ? 0 : stage,
+                                           kScene3dColourPlain, &image) ==
+                     SCENE3D_SKIN_SKIN);
+            UT_CHECK(image.id != 0 && image.rgba != NULL);
+            if (stage == 6) {
+                if (pass == 0) odd = image.id;
+                UT_CHECK(image.id == odd);
+                UT_CHECK(image.rgba[0] == 4u);
+            } else {
+                if (stage < 0 && pass == 0) id = image.id;
+                UT_CHECK_MSG(image.id == id, "stage %d has id %u, not %u",
+                             stage, image.id, id);
+                UT_CHECK(image.rgba[0] == 3u);
+            }
+        }
+        UT_CHECK(odd != id);
+        UT_CHECK(scene3dSkinImageOf(s, id, &image) && image.rgba[0] == 3u);
+        /* Let everything go; the files are read again. */
+        scene3dSkinSetByteCap(s, 0);
+        scene3dSkinSetByteCap(s, SCENE3D_SKIN_BYTES_MAX);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
     return rc;
 }

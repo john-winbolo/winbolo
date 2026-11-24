@@ -8406,6 +8406,8 @@ set(_unit_test_names
     scene3d_gltf_image_refuse
     scene3d_gltf_image_team
     scene3d_gltf_track_advance
+    scene3d_gltf_size_effects
+    scene3d_gltf_alpha_modes
     scene3d_skin_models
     scene3d_skin_built_in
     scene3d_skin_refused
@@ -8417,6 +8419,9 @@ set(_unit_test_names
     scene3d_skin_image_shared
     scene3d_skin_ground_images
     scene3d_skin_mesh_cache
+    scene3d_skin_explosion_stages
+    scene3d_skin_effects_sample
+    scene3d_skin_image_same_id
     scene3d_skin_trees_sample
     scene3d_skin_trees_forms
     scene3d_skin_trees_wrap
@@ -8424,6 +8429,7 @@ set(_unit_test_names
     scene3d_skin_trees_limits
     scene3d_skin_trees_anchors
     scene3d_skin_trees_images
+    scene3d_skin_trees_image_alpha
     scene3d_ground_tiles
     scene3d_ground_counts
     scene3d_ground_winding

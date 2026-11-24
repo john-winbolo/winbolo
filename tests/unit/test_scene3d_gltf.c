@@ -1338,11 +1338,15 @@ static void moveMesh(Scene3dMesh *out, const Scene3dMesh *in, float scale,
 }
 
 /* Every built-in stands in for itself; one under half its size, half as big
- * again, or moved two squares east does not. */
+ * again, or moved two squares east does not. The shell and the explosion's
+ * stages are held to a looser rule (run_scene3d_gltf_size_effects), which
+ * takes those three, so for them it is one a fifth of its size, two and a
+ * half times as big, or moved three squares east. */
 int run_scene3d_gltf_size_check(void) {
     static const struct {
         float scale, east;
-    } kWrong[] = { { 0.4f, 0.0f }, { 1.5f, 0.0f }, { 1.0f, 2.0f } };
+    } kWrong[] = { { 0.4f, 0.0f }, { 1.5f, 0.0f }, { 1.0f, 2.0f } },
+      kWrongEffect[] = { { 0.2f, 0.0f }, { 2.5f, 0.0f }, { 1.0f, 3.0f } };
     Scene3dMesh built, moved;
     const char *why = NULL;
     int rc = 0, i, w;
@@ -1358,11 +1362,15 @@ int run_scene3d_gltf_size_check(void) {
         UT_CHECK_MSG(scene3dGltfSizeCheck(&built, model->what, model->param, &why),
                      "%s: %s", model->name, why);
         for (w = 0; w < (int)(sizeof(kWrong) / sizeof(kWrong[0])); w++) {
-            moveMesh(&moved, &built, kWrong[w].scale, kWrong[w].east);
+            bool effect = model->what == SCENE3D_MODEL_SHELL ||
+                          model->what == SCENE3D_MODEL_EXPLOSION;
+            float scale = effect ? kWrongEffect[w].scale : kWrong[w].scale;
+            float east = effect ? kWrongEffect[w].east : kWrong[w].east;
+            moveMesh(&moved, &built, scale, east);
             why = NULL;
             UT_CHECK_MSG(!scene3dGltfSizeCheck(&moved, model->what, model->param, &why),
                          "%s scaled %g moved %g passes", model->name,
-                         (double)kWrong[w].scale, (double)kWrong[w].east);
+                         (double)scale, (double)east);
             UT_CHECK(why != NULL && why[0] != '\0');
         }
     }
@@ -2043,5 +2051,340 @@ int run_scene3d_gltf_track_advance(void) {
              advance[1][0] == 0.0f && advance[1][1] == 0.0f);
 done:
     scene3dMeshFree(&m);
+    return rc;
+}
+
+/* ---- the shell and the explosion ---- */
+
+/* in made `scale` times as big from the low corner of its box, so that it
+ * grows away from that corner and the far side moves by scale - 1 of the
+ * box's size. */
+static void growFromCorner(Scene3dMesh *out, const Scene3dMesh *in,
+                           float scale) {
+    float lo[3], hi[3];
+    uint32_t i;
+    int k;
+    scene3dMeshClear(out);
+    if (!scene3dMeshBounds(in, lo, hi) ||
+        !scene3dMeshReserve(out, in->vertCount, in->indexCount)) {
+        return;
+    }
+    for (i = 0; i < in->vertCount; i++) {
+        Scene3dVertex v = in->verts[i];
+        for (k = 0; k < 3; k++) v.pos[k] = lo[k] + (v.pos[k] - lo[k]) * scale;
+        out->verts[out->vertCount++] = v;
+    }
+    memcpy(out->indices, in->indices, in->indexCount * sizeof(uint32_t));
+    out->indexCount = in->indexCount;
+}
+
+/* A square half a side `half` across, in x and y at the origin. */
+static bool flatSquare(Scene3dMesh *m, float half, bool facing) {
+    static const uint8_t white[4] = { 255, 255, 255, 255 };
+    float a[3] = { -half, -half, 0.0f }, b[3] = { half, -half, 0.0f };
+    float c[3] = { half, half, 0.0f }, d[3] = { -half, half, 0.0f };
+    uint32_t i;
+    scene3dMeshClear(m);
+    if (!scene3dMeshAddQuad(m, a, b, c, d, NULL, white)) return false;
+    for (i = 0; facing && i < m->vertCount; i++) {
+        m->verts[i].tag[0] = SCENE3D_MATERIAL_FACING;
+        m->verts[i].tag[1] = 0.0f;
+    }
+    return true;
+}
+
+/* The shell and every stage of the explosion stand in for their built-in
+ * grown 1.4 times from a corner of its box and not 1.7 times (the box grown
+ * by SCENE3D_GLTF_SIZE_EFFECT_GROW, a half, each way) or shrunk to a fifth
+ * (under SCENE3D_GLTF_SIZE_EFFECT_LEAST, a quarter), where the tank, under
+ * the usual rule, does not stand in at 1.4 times. Each stage is checked
+ * against its own built-in: stage 5's model is too big for stage 0. A shape
+ * that faces the eye is measured as it turns round the up axis, so a flat
+ * burst facing the eye has depth, and the same square not facing it has
+ * none. */
+int run_scene3d_gltf_size_effects(void) {
+    Scene3dMesh built, grown;
+    const char *why = NULL;
+    int rc = 0, stage;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&grown);
+    for (stage = -1; stage < SCENE3D_EXPLOSION_STAGES; stage++) {
+        int what = stage < 0 ? SCENE3D_MODEL_SHELL : SCENE3D_MODEL_EXPLOSION;
+        int param = stage < 0 ? 0 : stage;
+        scene3dMeshClear(&built);
+        UT_CHECK(scene3dGltfModelBuild(&built, what, param, NULL));
+        growFromCorner(&grown, &built, 1.4f);
+        UT_CHECK_MSG(scene3dGltfSizeCheck(&grown, what, param, &why),
+                     "stage %d at 1.4: %s", stage, why != NULL ? why : "");
+        growFromCorner(&grown, &built, 1.7f);
+        UT_CHECK_MSG(!scene3dGltfSizeCheck(&grown, what, param, &why),
+                     "stage %d passes at 1.7", stage);
+        UT_CHECK(why != NULL && strstr(why, "allows") != NULL);
+        growFromCorner(&grown, &built, 0.2f);
+        UT_CHECK_MSG(!scene3dGltfSizeCheck(&grown, what, param, &why),
+                     "stage %d passes at 0.2", stage);
+        UT_CHECK(why != NULL && strstr(why, "quarter") != NULL);
+    }
+    scene3dMeshClear(&built);
+    UT_CHECK(scene3dGltfModelBuild(&built, SCENE3D_MODEL_TANK, 0, NULL));
+    growFromCorner(&grown, &built, 1.4f);
+    UT_CHECK(!scene3dGltfSizeCheck(&grown, SCENE3D_MODEL_TANK, 0, &why));
+
+    scene3dMeshClear(&built);
+    UT_CHECK(scene3dGltfModelBuild(&built, SCENE3D_MODEL_EXPLOSION, 5, NULL));
+    UT_CHECK(scene3dGltfSizeCheck(&built, SCENE3D_MODEL_EXPLOSION, 5, &why));
+    UT_CHECK(!scene3dGltfSizeCheck(&built, SCENE3D_MODEL_EXPLOSION, 0, &why));
+
+    UT_CHECK(flatSquare(&grown, 0.3f, true));
+    UT_CHECK_MSG(scene3dGltfSizeCheck(&grown, SCENE3D_MODEL_EXPLOSION, 0, &why),
+                 "%s", why != NULL ? why : "");
+    UT_CHECK(flatSquare(&grown, 0.3f, false));
+    UT_CHECK(!scene3dGltfSizeCheck(&grown, SCENE3D_MODEL_EXPLOSION, 0, &why));
+    UT_CHECK(why != NULL && strstr(why, "long") != NULL);
+done:
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&grown);
+    return rc;
+}
+
+/* ---- what a textured part's image alpha does ---- */
+
+/* Appends a textured quad at x, its corners the image's, every vertex with
+ * this tag, normal length and alpha. */
+static bool alphaQuad(Scene3dMesh *m, float x, float tag0, float tag1,
+                      float material, uint8_t alpha, bool textured) {
+    float a[3], b[3], c[3], d[3];
+    uint8_t rgba[4] = { 255, 255, 255, 255 };
+    uint32_t first = m->vertCount, i;
+    rgba[3] = alpha;
+    a[0] = x;        a[1] = 0.0f; a[2] = 0.2f;
+    b[0] = x + 0.2f; b[1] = 0.0f; b[2] = 0.2f;
+    c[0] = x + 0.2f; c[1] = 0.0f; c[2] = 0.0f;
+    d[0] = x;        d[1] = 0.0f; d[2] = 0.0f;
+    if (!scene3dMeshAddQuad(m, a, b, c, d, NULL, rgba)) return false;
+    for (i = first; i < m->vertCount; i++) {
+        Scene3dVertex *v = &m->verts[i];
+        v->tag[0] = tag0;
+        v->tag[1] = tag1;
+        v->normal[0] = 0.0f;
+        v->normal[1] = material;
+        v->normal[2] = 0.0f;
+        v->uv[0] = textured ? (float)(i - first) * 0.25f : SCENE3D_UV_NONE;
+        v->uv[1] = textured ? 0.5f : SCENE3D_UV_NONE;
+    }
+    return true;
+}
+
+/* The first vertex of the mesh at x, or NULL. */
+static const Scene3dVertex *vertexAt(const Scene3dMesh *m, float x) {
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        if (fabsf(m->verts[i].pos[0] - x) < 1e-4f &&
+            fabsf(m->verts[i].pos[2] - 0.2f) < 1e-4f) {
+            return &m->verts[i];
+        }
+    }
+    return NULL;
+}
+
+/* The material primitive `prim` names. */
+static cJSON *materialOfPrim(cJSON *root, int prim) {
+    cJSON *p = cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(
+                                      arrayItem(root, "meshes", 0), "primitives"),
+                                  prim);
+    return arrayItem(root, "materials",
+                     intOf(p, "material", -1));
+}
+
+static const char *stringOf(const cJSON *obj, const char *key) {
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+    return cJSON_IsString(item) ? item->valuestring : "";
+}
+
+typedef struct AlphaEdit {
+    int         prim;
+    const char *mode;   /* NULL to take alphaMode out */
+    double      cutoff; /* below -100 to take alphaCutoff out */
+    const char *text;   /* or alphaCutoff as this string */
+} AlphaEdit;
+
+static void editAlpha(cJSON *root, void *ctx) {
+    const AlphaEdit *e = (const AlphaEdit *)ctx;
+    cJSON *mat = materialOfPrim(root, e->prim);
+    cJSON_DeleteItemFromObjectCaseSensitive(mat, "alphaMode");
+    cJSON_DeleteItemFromObjectCaseSensitive(mat, "alphaCutoff");
+    if (e->mode != NULL) cJSON_AddStringToObject(mat, "alphaMode", e->mode);
+    if (e->text != NULL) {
+        cJSON_AddStringToObject(mat, "alphaCutoff", e->text);
+    } else if (e->cutoff > -100.0) {
+        cJSON_AddNumberToObject(mat, "alphaCutoff", e->cutoff);
+    }
+}
+
+/* Parts that blend their image's alpha, cut by it at 0.3, draw it as
+ * nothing more, a facing part that glows and blends, an untextured
+ * see-through part, and a textured glowing part whose vertices are half
+ * see-through:
+ * written with alphaMode BLEND, MASK and alphaCutoff 0.3, none, BLEND (named
+ * facing_glow), BLEND and BLEND, and read back as they were. Read with no
+ * image, a part says nothing of its image's alpha but a facing part still
+ * glows. A MASK part with no alphaCutoff cuts at 0.5, and its vertices'
+ * alpha counts in the cut, as glTF has it, the part made solid; OPAQUE says
+ * nothing. An alphaMode glTF does not have, and an alphaCutoff below 0 or
+ * that is not a number, are refused. */
+int run_scene3d_gltf_alpha_modes(void) {
+    const float cut = SCENE3D_IMAGE_ALPHA_CUT + 0.3f;
+    Scene3dMesh m, read;
+    Scene3dGltfBuffer b, edited;
+    Scene3dGltfImage image, got;
+    const Scene3dVertex *v;
+    const char *why = NULL;
+    cJSON *root = NULL;
+    const uint8_t *bin;
+    uint32_t binLength;
+    AlphaEdit edit;
+    int rc = 0;
+
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&edited);
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    UT_CHECK(testImage(&image, 8, 8));
+    UT_CHECK(alphaQuad(&m, 0.0f, SCENE3D_TAG_NONE, SCENE3D_IMAGE_ALPHA_BLEND,
+                       SCENE3D_MATERIAL_PLAIN, 255, true));
+    UT_CHECK(alphaQuad(&m, 1.0f, SCENE3D_TAG_NONE, cut, SCENE3D_MATERIAL_GLOW,
+                       255, true));
+    UT_CHECK(alphaQuad(&m, 2.0f, SCENE3D_TAG_NONE, 0.0f, SCENE3D_MATERIAL_PLAIN,
+                       255, true));
+    UT_CHECK(alphaQuad(&m, 3.0f, SCENE3D_MATERIAL_FACING,
+                       SCENE3D_IMAGE_ALPHA_BLEND + SCENE3D_FACING_GLOW, 1.0f,
+                       255, true));
+    UT_CHECK(alphaQuad(&m, 4.0f, SCENE3D_TAG_NONE, 0.0f, SCENE3D_MATERIAL_PLAIN,
+                       100, false));
+    UT_CHECK(alphaQuad(&m, 5.0f, SCENE3D_TAG_NONE, 0.0f, SCENE3D_MATERIAL_GLOW,
+                       128, true));
+    UT_CHECK(scene3dGltfWriteImage(&b, &m, NULL, "alpha", &image));
+
+    /* What the file says. */
+    root = glbJson(&b, &bin, &binLength);
+    UT_CHECK(root != NULL);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 0), "alphaMode"), "BLEND") == 0);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 1), "alphaMode"), "MASK") == 0);
+    UT_CHECK(fabs(cJSON_GetObjectItemCaseSensitive(materialOfPrim(root, 1),
+                                                   "alphaCutoff")
+                      ->valuedouble -
+                  0.3) < 1e-6);
+    UT_CHECK(cJSON_GetObjectItemCaseSensitive(materialOfPrim(root, 2),
+                                              "alphaMode") == NULL);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 3), "name"), "facing_glow") == 0);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 3), "alphaMode"), "BLEND") == 0);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 4), "alphaMode"), "BLEND") == 0);
+    UT_CHECK(strcmp(stringOf(materialOfPrim(root, 5), "alphaMode"), "BLEND") == 0);
+    cJSON_Delete(root);
+    root = NULL;
+
+    /* Read back with the image. */
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, &got, false, b.data, b.size, NULL,
+                                      &why),
+                 "%s", why != NULL ? why : "");
+    v = vertexAt(&read, 0.0f);
+    UT_CHECK(v != NULL && v->tag[1] == SCENE3D_IMAGE_ALPHA_BLEND &&
+             scene3dVertexSeeThrough(v) &&
+             scene3dVertexImageAlpha(v) == SCENE3D_IMAGE_ALPHA_BLEND);
+    v = vertexAt(&read, 1.0f);
+    UT_CHECK(v != NULL && fabsf(v->tag[1] - cut) < 1e-6f && v->rgba[3] == 255 &&
+             !scene3dVertexSeeThrough(v));
+    v = vertexAt(&read, 2.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f && !scene3dVertexSeeThrough(v) &&
+             scene3dVertexHasImageAlpha(v));
+    v = vertexAt(&read, 3.0f);
+    UT_CHECK(v != NULL && v->tag[0] == SCENE3D_MATERIAL_FACING &&
+             v->tag[1] == SCENE3D_IMAGE_ALPHA_BLEND + SCENE3D_FACING_GLOW &&
+             scene3dVertexImageAlpha(v) == SCENE3D_IMAGE_ALPHA_BLEND &&
+             scene3dVertexSeeThrough(v));
+    v = vertexAt(&read, 4.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f && v->rgba[3] == 100 &&
+             !scene3dVertexHasImageAlpha(v) && scene3dVertexSeeThrough(v));
+    v = vertexAt(&read, 5.0f);
+    UT_CHECK(v != NULL && v->tag[1] == SCENE3D_IMAGE_ALPHA_BLEND &&
+             v->rgba[3] == 128);
+
+    /* Read with no image: nothing said of it, but the facing part glows. */
+    UT_CHECK(scene3dGltfRead(&read, b.data, b.size, NULL, &why));
+    v = vertexAt(&read, 0.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f);
+    v = vertexAt(&read, 1.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f);
+    v = vertexAt(&read, 3.0f);
+    UT_CHECK(v != NULL && v->tag[1] == SCENE3D_FACING_GLOW);
+
+    /* MASK with no cutoff on the half see-through part: 0.5 over its alpha,
+       and made solid. */
+    edit.prim = 5;
+    edit.mode = "MASK";
+    edit.cutoff = -1000.0;
+    edit.text = NULL;
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK_MSG(scene3dGltfReadImage(&read, NULL, false, edited.data,
+                                      edited.size, NULL, &why),
+                 "%s", why != NULL ? why : "");
+    v = vertexAt(&read, 5.0f);
+    UT_CHECK(v != NULL && v->rgba[3] == 255 &&
+             fabsf(v->tag[1] - (SCENE3D_IMAGE_ALPHA_CUT +
+                                0.5f * 255.0f / 128.0f)) < 1e-6f);
+    /* OPAQUE, said, and none, say nothing. */
+    edit.prim = 0;
+    edit.mode = "OPAQUE";
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                  NULL, &why));
+    v = vertexAt(&read, 0.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f && !scene3dVertexSeeThrough(v));
+    edit.mode = NULL;
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                  NULL, &why));
+    v = vertexAt(&read, 0.0f);
+    UT_CHECK(v != NULL && v->tag[1] == 0.0f);
+    /* A cutoff so high nothing is drawn is kept at the most. */
+    edit.mode = "MASK";
+    edit.cutoff = 50.0;
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                  NULL, &why));
+    v = vertexAt(&read, 0.0f);
+    UT_CHECK(v != NULL && v->tag[1] == SCENE3D_IMAGE_ALPHA_CUT +
+                                           SCENE3D_IMAGE_ALPHA_CUT_MOST);
+
+    /* Refused. */
+    edit.mode = "SOMETIMES";
+    edit.cutoff = -1000.0;
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(!scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                   NULL, &why));
+    UT_CHECK(why != NULL && strstr(why, "alphaMode") != NULL);
+    UT_CHECK(!scene3dGltfRead(&read, edited.data, edited.size, NULL, &why));
+    edit.mode = "MASK";
+    edit.cutoff = -0.25;
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(!scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                   NULL, &why));
+    UT_CHECK(why != NULL && strstr(why, "alphaCutoff") != NULL);
+    edit.text = "half";
+    UT_CHECK(glbEdit(&edited, &b, editAlpha, &edit));
+    UT_CHECK(!scene3dGltfReadImage(&read, NULL, false, edited.data, edited.size,
+                                   NULL, &why));
+    UT_CHECK(why != NULL && strstr(why, "alphaCutoff") != NULL);
+done:
+    cJSON_Delete(root);
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&edited);
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&read);
     return rc;
 }

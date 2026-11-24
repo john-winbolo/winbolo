@@ -219,21 +219,33 @@ typedef struct Scene3dGpuFrame {
 /* One mesh drawn once.
  *
  * A mesh may hold see-through triangles among its solid ones: any triangle
- * with a vertex whose alpha is under 255. The drawer draws the solid ones
- * when asked and keeps the others until the frame ends, when it blends them
- * over the finished solid picture, ground first and then models from the
- * furthest to the nearest, leaving depth unwritten. That is how painted water
- * shows its bed and how smoke and dust are drawn, with nothing for the caller
- * to do. See-through triangles cast no shadow.
+ * with a vertex whose alpha is under 255, or whose image's alpha is blended
+ * (Image alpha in scene3d_types.h). The drawer draws the solid ones when
+ * asked and keeps the others until the frame ends, when it blends them over
+ * the finished solid picture, ground first and then models from the furthest
+ * to the nearest, leaving depth unwritten. That is how painted water shows
+ * its bed and how smoke and dust are drawn, with nothing for the caller to
+ * do. See-through triangles cast no shadow. A texture's alpha multiplies the
+ * pixel's, so it shows on see-through triangles; on solid ones a skin
+ * file's image may cut pixels out where its alpha is low, in the picture
+ * and in the shadow alike.
  *
  * Small see-through things are batched. A mesh with no more than 160
  * see-through triangles, none of a material the vertex shader moves, drawn
- * with no texture, cutoff, haze or motion of its own, is not drawn by itself:
- * the drawer puts its triangles where the draw places them and draws every
- * run of such things, furthest first, as one draw from one buffer. A frame
- * with a hundred puffs of smoke in it is a draw or two more than a frame with
- * none. In such a mesh a SCENE3D_MATERIAL_FACING vertex is turned to face the
- * eye.
+ * with no cutoff, haze or motion of its own, is not drawn by itself: the
+ * drawer puts its triangles where the draw places them and draws them from
+ * one buffer, a draw for each texture they are drawn with (none being one),
+ * furthest first within each. A thing joins the draw of the last one with
+ * its texture before it, furthest first, unless something between them in
+ * that order may cover the same pixels, when it starts a draw of its own;
+ * two see-through things that share no pixel look the same drawn in either
+ * order. A frame with a hundred puffs of smoke and explosions painted from
+ * one image is a draw or two more than a frame with none.
+ *
+ * A SCENE3D_MATERIAL_FACING vertex is turned to face the eye round the place
+ * the draw puts the mesh's origin, and lit as something facing the sky (or
+ * glowing, where it says so: Image alpha), in every draw: batched, by
+ * itself, or into the shadow map.
  *
  * A mesh may have detail: its SCENE3D_MATERIAL_LEAVES triangles are drawn
  * only within a distance of the eye that goes with the frame's quality, 8,

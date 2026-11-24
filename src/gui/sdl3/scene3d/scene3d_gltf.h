@@ -43,7 +43,8 @@
  *                 unlit, water, ground, masonry, swamp,
  *                 rock, glow, track_left, track_right,
  *                 leaves, flag, gun, bow_wave, leaves_far,
- *                 facing, canopy, tuft, paving, foam, or
+ *                 facing, facing_glow (a facing part that
+ *                 glows), canopy, tuft, paving, foam, or
  *                 material_<n> for a number with no name
  *      colour   = team          the team colour itself
  *               | team_light_<p>  the team colour moved p
@@ -65,8 +66,11 @@
  *    colour the shade moves towards) and "amount" (0..1);
  *    scene3dGltfShadeApply is the sum. Colours are applied
  *    to red, green and blue only: alpha is the vertex's own.
- *    Parts with any alpha under 255 have alphaMode BLEND, and
- *    unlit parts name KHR_materials_unlit.
+ *    Parts with any alpha under 255 have alphaMode BLEND, as
+ *    do textured parts whose image's alpha is blended, and
+ *    textured parts whose image's alpha cuts them have MASK
+ *    with that cut as alphaCutoff (Image alpha in
+ *    scene3d_types.h); unlit parts name KHR_materials_unlit.
  *
  *  Attributes, every one exact
  *    POSITION    float x y z, with min and max.
@@ -328,15 +332,19 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
  * TEXCOORD_0 floats or normalised 8 or 16 bit numbers, SCENE3D_UV_NONE with
  * none; _TAG floats. A primitive with no NORMAL takes the average of its
  * faces'. The material's baseColorFactor multiplies COLOR_0, and in a team
- * part the team colour's shade replaces its red, green and blue. Images,
+ * part the team colour's shade replaces its red, green and blue. A vertex
+ * whose material carries nothing in tag[1] (Image alpha in scene3d_types.h)
+ * has there 0, or SCENE3D_FACING_GLOW in a "facing_glow" part, whatever _TAG
+ * says. Images,
  * textures, cameras, skins and morph targets are left alone. Refused: any
  * other container, a buffer with a uri, a sparse accessor or one with no
  * buffer view, any length, offset, stride, count or index that does not fit
  * the bytes there, a number that is not finite, a node reached twice (which
  * a cycle is), a transform that flattens the model, a vertex placed further
  * than SCENE3D_GLTF_READ_COORD_MAX from the origin, a scene that draws no
- * triangles, any other mode, a required extension other than
- * KHR_materials_unlit and KHR_texture_transform, and anything over the
+ * triangles, any other mode, an alphaMode glTF does not have or an
+ * alphaCutoff that is not a number of 0 or more, a required extension other
+ * than KHR_materials_unlit and KHR_texture_transform, and anything over the
  * limits above.
  *
  * With _TAG, each vertex's tag is the file's, and a vertex whose tag names a
@@ -400,7 +408,16 @@ bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
  *     that none is below 0 (the drawer takes a coordinate below 0 for none);
  *     coordinates of 0 or more are kept exactly;
  *   - every other primitive, and white water (bow_wave and foam, which are
- *     drawn as the built-in models draw them), has SCENE3D_UV_NONE.
+ *     drawn as the built-in models draw them), has SCENE3D_UV_NONE;
+ *   - a textured vertex whose material carries nothing in tag[1] has there
+ *     what its material's alphaMode says its image's alpha does (Image alpha
+ *     in scene3d_types.h): BLEND is SCENE3D_IMAGE_ALPHA_BLEND; MASK is
+ *     SCENE3D_IMAGE_ALPHA_CUT plus the alphaCutoff over the vertex's alpha
+ *     (no more than SCENE3D_IMAGE_ALPHA_CUT_MOST), and the vertex is made
+ *     solid, so that a pixel is cut where the image's alpha times the
+ *     vertex's is under the cutoff, as glTF has it; OPAQUE, or none, is 0.
+ *     A vertex of a material that moves keeps what it carries and is drawn
+ *     as OPAQUE.
  * Every textured primitive must name the same image, which must be kept in
  * the BIN chunk (an image with a bufferView), be a PNG or a JPEG (its
  * mimeType, where it has one, saying the same), be no more than
@@ -455,9 +472,19 @@ int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]);
 #define SCENE3D_GLTF_SIZE_GROW  0.25f
 #define SCENE3D_GLTF_SIZE_LEAST 0.5f
 #define SCENE3D_GLTF_SIZE_SLACK 0.02f /* squares */
+/* The shell and each stage of the explosion are held to a looser rule, since
+ * they are placed in the air and how big a burst looks is a matter of style:
+ * the box of the built-in they stand in for (the explosion's own stage) grown
+ * by SCENE3D_GLTF_SIZE_EFFECT_GROW of its size each way, which lets a burst
+ * be up to twice the built-in's across, and at least
+ * SCENE3D_GLTF_SIZE_EFFECT_LEAST of its size along each axis, so that a
+ * shell or a burst is never lost to the eye. */
+#define SCENE3D_GLTF_SIZE_EFFECT_GROW  0.5f
+#define SCENE3D_GLTF_SIZE_EFFECT_LEAST 0.25f
 
 /* Whether m is the right size to stand in for model `what` (a
- * Scene3dModelKind or SCENE3D_GLTF_*) with param, built in code. False, with
+ * Scene3dModelKind or SCENE3D_GLTF_*) with param, built in code, by the rule
+ * above for what it is. False, with
  * *reason (when not NULL) saying why, where it is not, where m is empty or
  * not finite, or where there is no such model. m is not changed. */
 bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,

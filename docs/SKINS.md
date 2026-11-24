@@ -385,10 +385,12 @@ the haze when you leave them out. **Name only the keys you change.**
   levels (`Rock`, `RockFoot`, `Earth`) — and to never-seen ground. The sky,
   light, haze, `Foam` (round boats and in wakes; the shore foam is painted
   water's) and `Remembered` keys apply in both.
-- Not set here: tanks, pillboxes, bases, boats, mines, trees and the effects
-  (smoke, fire, explosions) are models, which a skin replaces with its own
-  files; the colours the game gives players' tanks and bases are theirs; and
-  the 2D map, minimap and HUD are the map palette and your sprites.
+- Not set here: tanks, pillboxes, bases, boats, mines, trees, the shell in
+  flight and the explosion are models, which a skin replaces with its own
+  files (see [The 3D view's models](#the-3d-views-models)); the other effects
+  (smoke, fire, splashes, sparks) are always the view's own; the colours the
+  game gives players' tanks and bases are theirs; and the 2D map, minimap and
+  HUD are the map palette and your sprites.
 
 ### The 3D view's ground images
 
@@ -504,6 +506,98 @@ so on, or their images will not meet round a building's corners.
 - Painted ground only. With the 3D view's classic tiles setting the ground
   wears your tile sheet, and these images are not used.
 - There is no image for `Earth`: painted ground has no steps of bare earth.
+
+### The 3D view's models
+
+A skin can replace the 3D view's models with its own, as glTF binary files
+(`.glb`, which Blender exports) in the skin's `3d/` folder. A model with no
+file, or whose file is refused, is drawn built in, and the log says why.
+
+The game can write its own models out as a starting point:
+`Scene3dExport <folder>` writes every one a skin may replace to
+`<folder>/3d/`, each under the name the skin uses. Open one in Blender,
+change it, and export it again as glTF binary.
+
+| Files | What they are |
+| --- | --- |
+| `tank.glb`, `tank_boat.glb`, `boat.glb` | A tank, a tank on a boat, an empty boat |
+| `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb`, `builder_chute.glb` | The builder's poses, and the builder under its parachute |
+| `pill_00.glb` .. `pill_15.glb` | A pillbox, whole (00) to dead (15) |
+| `base.glb`, `mine.glb`, `wreck.glb` | A base, a mine, what is left of a tank |
+| `shell.glb` | A shell in flight, with its glow and its trail |
+| `explosion_0.glb` .. `explosion_7.glb` | The explosion, first flash (0) to last smoke (7) |
+| `tree_0.glb` .. `tree_3.glb`, `tree_0_far.glb` .. `tree_3_far.glb` | The trees, each whole and as its far crown |
+
+**Space.** One unit is one map square, y is up and the model faces north,
+glTF's -z (east is +x). A model stands on y = 0 at its origin, except the
+shell and the explosion, which are placed in the air (below).
+
+**Parts.** Each part's material name says what it is: `plain`, `unlit`,
+`glow` (drawn brighter than its colour whatever the light, with a glow round
+it, as fire is), `facing` (a flat shape drawn in its x and y that turns to
+face the eye, as the view's puffs of smoke do), `facing_glow` (the same,
+glowing), `water`, `ground`, `track_left`, `track_right`, `flag`, `gun`,
+`leaves` and others; `team` and its shades take the owner's colour. A name
+the game does not know is `plain`. A part may carry one image, the same one
+for every textured part of the file, which multiplies its colour.
+
+**See-through.** A vertex colour's alpha under 1 makes its triangles
+see-through. A textured part's image alpha does what its material's
+`alphaMode` says:
+
+| `alphaMode` | What the image's alpha does |
+| --- | --- |
+| `OPAQUE`, or none | Nothing on a solid part; on a part whose vertices are see-through it multiplies theirs, as it always has. |
+| `BLEND` | The part is see-through, its alpha the image's times its vertex colour's. |
+| `MASK` | Where the image's alpha times the vertex colour's is under `alphaCutoff` (0.5 where it names none), the part is cut away; the rest is solid, casts a shadow with the same holes, and hides what is behind it. |
+
+`BLEND` and `MASK` work on parts that do not move: they are ignored on a
+track, a flag, a gun, white water and leaves. Trees are always drawn solid,
+whatever the file says, so a forest never shows what is in it.
+
+**Size.** A model must be about the size of the built-in it replaces: within
+the built-in's box grown by a quarter of its size each way, and at least half
+its size along each axis. The shell and the explosion are looser (below).
+A `facing` part is measured as it turns: as wide and as deep as it reaches
+from the model's middle.
+
+#### The shell and the explosion
+
+`shell.glb` replaces the whole of the built-in shell, its case, the glow at
+its tail and its trail of smoke: draw all of them in the one model. It
+points north (-z), its origin is the middle of the shell, and its trail runs
+south (+z) behind it, a square or so long in the built-in. The game places
+the origin where the shell is, 0.34 of a square above the ground, about the
+height of a tank's muzzle, and turns it to the way it flies in sixteenths of
+a turn, clockwise seen from above.
+
+The explosion is eight files, one for each of its stages, each shown for one
+of the game's frames: `explosion_0.glb` is the first flash, `explosion_7.glb`
+the last of the smoke. Each is placed with its origin 0.25 of a square above
+the ground where the shell burst (the ground is 0.24 under the origin), never
+turned. The stages go together:
+
+- `explosion_0.glb` must be there for any stage to be yours.
+- A stage with no file uses the nearest lower stage that has one, so three
+  files, `explosion_0`, `explosion_3` and `explosion_6`, give an explosion of
+  three looks.
+- If any stage's file is refused, every stage is drawn built in, so an
+  explosion never changes its style part way through, and the log names the
+  file and why.
+
+How big a burst looks is a matter of style, so the shell and each stage may
+reach out half again the built-in's size each way: within the built-in's box
+(that stage's, for an explosion) grown by half its size each way, and at
+least a quarter of its size along each axis. `Scene3dExport` writes the
+built-in shell and stages for you to measure against.
+
+A painted burst that faces the eye is the easy way to draw an explosion:
+a square in x and y with a `facing_glow` material, an image with alpha and
+`alphaMode` `BLEND`, growing and fading from stage to stage by its size and
+its vertex colour's alpha. Paint every stage from one image: stages whose
+images are the very same, pixel for pixel, are drawn as one texture, and a
+busy fight costs a draw or two for all of them. Parts named `glow` glow as
+the built-in fire does, textured or not. The explosion casts no shadow.
 
 ### Sounds
 

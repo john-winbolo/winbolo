@@ -23,8 +23,9 @@
  * the two forms the game makes from a far crown, variants
  * counting round the ones a skin has, a pair or tree_0
  * missing, each limit refusing, the place of a trunk on a
- * planted tree, and textured trees in the meshes of their
- * images.
+ * planted tree, textured trees in the meshes of their
+ * images, and trees kept solid whatever their files say of
+ * their images' alpha.
  *********************************************************/
 
 #include <math.h>
@@ -1028,5 +1029,94 @@ done:
     scene3dMeshFree(&all);
     free(seen);
     free(om);
+    return rc;
+}
+
+/* Variant 0's pair, every vertex a plain part with texture coordinates whose
+ * image's alpha is blended (whole tree) or cuts it (far crown), with an
+ * image whose pixels are half see-through. */
+static bool putSeeThrough(Fake *f) {
+    Scene3dGltfImage image;
+    Scene3dMesh m;
+    uint32_t i;
+    bool ok = true;
+    int k;
+    fakeFree(f);
+    scene3dMeshInit(&m);
+    image.width = image.height = 8;
+    image.rgba = (uint8_t *)malloc(8u * 8u * 4u);
+    if (image.rgba == NULL) return false;
+    for (i = 0; i < 8u * 8u * 4u; i++) {
+        image.rgba[i] = (uint8_t)(i % 4u == 3u ? 100u + i : i * 5u);
+    }
+    for (k = 0; ok && k < 2; k++) {
+        ok = builtForm(&m, k == 0 ? SCENE3D_MODEL_TREE : SCENE3D_GLTF_TREE_FAR,
+                       0);
+        for (i = 0; ok && i < m.vertCount; i++) {
+            Scene3dVertex *v = &m.verts[i];
+            float len = sqrtf(v->normal[0] * v->normal[0] +
+                              v->normal[1] * v->normal[1] +
+                              v->normal[2] * v->normal[2]);
+            int c;
+            for (c = 0; c < 3; c++) {
+                v->normal[c] = len > 0.0f ? v->normal[c] / len : 0.0f;
+            }
+            if (len == 0.0f) v->normal[1] = 1.0f;
+            v->tag[0] = SCENE3D_TAG_NONE;
+            v->tag[1] = k == 0 ? SCENE3D_IMAGE_ALPHA_BLEND
+                               : SCENE3D_IMAGE_ALPHA_CUT + 0.5f;
+            v->uv[0] = v->pos[0] + 1.0f;
+            v->uv[1] = v->pos[1] + 1.0f;
+        }
+        ok = ok && put(f, k == 0 ? "3d/tree_0.glb" : "3d/tree_0_far.glb", &m,
+                       &image);
+    }
+    scene3dGltfImageFree(&image);
+    scene3dMeshFree(&m);
+    return ok;
+}
+
+/* A tree whose file says its image's alpha is blended or cuts it is drawn
+ * solid all the same, so a forest never shows what is in it: every vertex
+ * of every form is solid, says nothing of its image's alpha and sways, and
+ * its image is made solid, which the provider is told. */
+int run_scene3d_skin_trees_image_alpha(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinImage image;
+    Scene3dMesh got;
+    int rc = 0, form;
+    uint32_t i;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    UT_CHECK(putSeeThrough(&fake));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTrees(s, NULL));
+    for (form = 0; form < 4; form++) {
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, (Scene3dModelKind)kForms[form],
+                                       0, NULL, &image) == SCENE3D_SKIN_SKIN);
+        UT_CHECK(got.vertCount > 0);
+        for (i = 0; i < got.vertCount; i++) {
+            const Scene3dVertex *v = &got.verts[i];
+            UT_CHECK_MSG(v->rgba[3] == 255 && !scene3dVertexSeeThrough(v) &&
+                             scene3dVertexImageAlpha(v) == 0.0f &&
+                             SCENE3D_VERTEX_NAMED(v),
+                         "form %d vertex %u", form, i);
+        }
+        if (form == 0) {
+            UT_CHECK(image.rgba != NULL);
+            for (i = 0; i < (uint32_t)(image.width * image.height); i++) {
+                UT_CHECK(image.rgba[i * 4u + 3u] == 255);
+            }
+        }
+    }
+    UT_CHECK(fakeFind(&fake, "3d/tree_0.glb", false)->remarks >= 1);
+    UT_CHECK(!fakeFind(&fake, "3d/tree_0.glb", false)->refused);
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
     return rc;
 }

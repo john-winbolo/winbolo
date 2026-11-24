@@ -41,7 +41,7 @@
  *                [--fov degrees] [--msaa 1|2|4|8]
  *                [--fog start,end] [--tile path/to/tile.bmp]
  *                [--compose]
- *    Scene3dShot --scene sample|models [--slide 0..1] [--zoom z] ...
+ *    Scene3dShot --scene sample|models|effects [--slide 0..1] [--zoom z] ...
  *    Scene3dShot --map file.map [--focus mx,my] [--slide 0..1] ...
  *    Scene3dShot --selftest [--out file.png]
  *
@@ -57,7 +57,10 @@
  *  overhead, and --no-overhead only those overhead, as the
  *  view's two cloud settings do. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
- *  --scene models stands every model in rows on a floor.
+ *  --scene models stands every model in rows on a floor, and
+ *  --scene effects the shell and each stage of the explosion
+ *  in a row, west to east, with a puff of smoke in front of
+ *  stage 2 and behind stage 5.
  *  --eye and --target replace the rig's camera when given.
  *  --time sets the frame's clock, in seconds. --all-live
  *  draws no ground as remembered. The ground is painted
@@ -384,7 +387,9 @@ static uint8_t *loadBmpRgba(const char *path, int *w, int *h) {
 /* How far from the focus square the ground is built, and how far it is live:
  * the same 29x29 block the server feeds a client. */
 #define MAP_BUILD_HALF 56
-#define MAP_MODELS_MAX 320
+#define MAP_MODELS_MAX 640
+/* The most placements a play's frame takes from the entity builder. */
+#define PLAY_PLACED_MAX 640
 
 /* Terrain the way a map file holds it, before any square is given a tile. */
 typedef struct ShotMap {
@@ -695,7 +700,7 @@ static Scene3dSkin *gSkin = NULL;
 /* The skin's images on the GPU, by the skin's id for each, made the first
  * time a model from its file is built and kept for every other, as the
  * game's view keeps them. */
-#define SHOT_TEXTURES_MAX 32
+#define SHOT_TEXTURES_MAX 48
 static struct {
   unsigned           id;
   Scene3dGpuTexture *texture;
@@ -1349,6 +1354,38 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
   return ok;
 }
 
+/* The shell and the explosion's eight stages in a row from west to east on
+ * a floor, each as high as the game places it, the shell flying east so its
+ * side shows, with a puff of smoke in front of stage 2 and one behind stage
+ * 5 to show what is drawn over what. The floor is in slot 0. */
+static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene) {
+  static const uint8_t kFloor[4] = {150, 158, 140, 255};
+  static const uint8_t kSmoke[4] = {70, 66, 64, 255};
+  Scene3dMesh floor;
+  float lo[3] = {-2.5f, -0.02f, -2.0f}, hi[3] = {13.5f, 0.0f, 2.0f};
+
+  scene3dMeshInit(&floor);
+  bool ok = scene3dMeshAddBox(&floor, lo, hi, kFloor, SCENE3D_FACE_UP);
+  if (ok) {
+    scene->chunk[0] = scene3dGpuMeshCreate(gpu, &floor);
+    ok = scene->chunk[0] != NULL;
+  }
+  scene3dMeshFree(&floor);
+  ok = ok && mapSceneAddModel(gpu, scene, SCENE3D_MODEL_SHELL, 0,
+                              kScene3dColourPlain, -1.6f,
+                              SCENE3D_SHELL_HEIGHT, 0.0f, 1.5707963f);
+  for (int i = 0; ok && i < SCENE3D_EXPLOSION_STAGES; i++) {
+    ok = mapSceneAddModel(gpu, scene, SCENE3D_MODEL_EXPLOSION, i,
+                          kScene3dColourPlain, (float)i * 1.6f,
+                          SCENE3D_EXPLOSION_HEIGHT, 0.0f, 0.0f);
+  }
+  ok = ok && mapSceneAddModel(gpu, scene, SCENE3D_MODEL_PUFF, 0, kSmoke,
+                              2.0f * 1.6f, 0.35f, 0.7f, 0.0f) &&
+       mapSceneAddModel(gpu, scene, SCENE3D_MODEL_PUFF, 0, kSmoke,
+                        5.0f * 1.6f, 0.35f, -0.7f, 0.0f);
+  return ok;
+}
+
 static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          const MapScene *scene, const Scene3dGpuFrame *frame) {
   if (!scene3dGpuFrameBegin(gpu, target, frame)) {
@@ -1387,6 +1424,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define SCENE_BOARD  0 /* the built-in orientation board */
 #define SCENE_SAMPLE 1 /* the hand-made piece of map */
 #define SCENE_MODELS 2 /* every model on a floor */
+#define SCENE_EFFECTS 3 /* the shell and each stage of the explosion */
 
 typedef struct Options {
   const char *out;
@@ -1434,6 +1472,12 @@ typedef struct Options {
   bool        playForest; /* in place of the play: a tank driving west into
                              and through the big forest, past an enemy
                              standing in it */
+  bool        playFight;  /* in place of the play: a busy fight round the
+                             player's tank, FIGHT_GUNS shells always in the
+                             air or bursting */
+  bool        playThicket; /* in place of the play: the player's tank in the
+                              big forest, its trees thinned round it, firing
+                              into the trees, and a shell bursting by it */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1472,7 +1516,7 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose] [--skin folder]\n"
-          "       Scene3dShot --scene sample|models [--slide 0..1]\n"
+          "       Scene3dShot --scene sample|models|effects [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
@@ -1502,7 +1546,11 @@ static int usage(void) {
           "       --sail a boat sailing east and turning north in the\n"
           "       lake, and a shell bursting in the water beside it;\n"
           "       --forest a tank driving west into and through the big\n"
-          "       forest, past an enemy standing in it\n"
+          "       forest, past an enemy standing in it; --fight a busy\n"
+          "       fight round the player's tank, with dozens of shells\n"
+          "       in the air and bursting at every stage at once;\n"
+          "       --thicket the player's tank in the big forest firing\n"
+          "       west into it, and a shell bursting by it\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -1559,6 +1607,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playBirds = false;
   o->playSail = false;
   o->playForest = false;
+  o->playFight = false;
+  o->playThicket = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1633,6 +1683,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->playForest = true;
       continue;
     }
+    if (strcmp(arg, "--fight") == 0) {
+      o->playFight = true;
+      continue;
+    }
+    if (strcmp(arg, "--thicket") == 0) {
+      o->playThicket = true;
+      continue;
+    }
     if (strcmp(arg, "--chunks") == 0) {
       gChunkStats = true;
       continue;
@@ -1658,6 +1716,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         o->scene = SCENE_SAMPLE;
       } else if (strcmp(value, "models") == 0) {
         o->scene = SCENE_MODELS;
+      } else if (strcmp(value, "effects") == 0) {
+        o->scene = SCENE_EFFECTS;
       } else if (strcmp(value, "board") == 0) {
         o->scene = SCENE_BOARD;
       } else {
@@ -2268,6 +2328,75 @@ static void forestLists(float t, screenTanks *tanks, float self[3]) {
   tanks->numTanksScreen = 2;
 }
 
+/* The --fight play: the player's tank stands still facing north while
+ * FIGHT_GUNS shells are fired over the ground ahead of it, from a grid of
+ * places FIGHT_GAP apart and each a different way round the compass. Each
+ * gun fires again every FIGHT_EVERY seconds, its shell flying half a second
+ * and bursting where it stops, and the guns are spread evenly over that
+ * time, so at any moment about five in nine of the shells are in the air
+ * and four in nine are bursting, at every stage of an explosion at once.
+ * self is the tank. */
+#define FIGHT_GUNS   72
+#define FIGHT_ACROSS 9
+#define FIGHT_GAP    1.4f
+#define FIGHT_EVERY  0.9f
+static void fightLists(float t, screenTanks *tanks,
+                       struct screenBulletsObj shot[FIGHT_GUNS],
+                       screenBullets *bullets, float self[3]) {
+  int b = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, FIGHT_GUNS * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = 41.5f;
+  self[1] = 45.5f;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < FIGHT_GUNS; i++) {
+    float x = 36.0f + (float)(i % FIGHT_ACROSS) * FIGHT_GAP;
+    float z = 32.5f + (float)(i / FIGHT_ACROSS) * FIGHT_GAP;
+    float since = fmodf(t + (float)i * (FIGHT_EVERY / (float)FIGHT_GUNS),
+                        FIGHT_EVERY);
+    playShot(since, 0.0f, x, z, (i * 7) % 16, shot, &b);
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
+/* The --thicket play: the player's tank stands in the big forest facing
+ * west, so the trees round it are thinned, and fires at 0.2 s into the trees
+ * four squares ahead; at 0.4 s a shell from the east bursts by it, among the
+ * thinned trees. self is the tank. */
+static void thicketLists(float t, screenTanks *tanks,
+                         struct screenBulletsObj shot[6],
+                         screenBullets *bullets, float self[3]) {
+  int b = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = 32.5f;
+  self[1] = 48.5f;
+  self[2] = 4.712389f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 192;
+  tanks->pos[0].frame = TANK_SELF_12;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  playShot(t, 0.2f, self[0], self[1], 12, shot, &b);
+  playShot(t, 0.4f, self[0] + 3.6f, self[1] + 0.6f, 12, shot, &b);
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -2353,8 +2482,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                     Scene3dCamera *cam, uint8_t *rgbaOut) {
   static struct screenLgmObj lgm[2];
   static struct screenBulletsObj shot[6];
+  static struct screenBulletsObj fight[FIGHT_GUNS];
   static screenTanks tanks;
-  static Scene3dPlacement placed[400];
+  static Scene3dPlacement placed[PLAY_PLACED_MAX];
   Scene3dMesh mesh;
   Scene3dGroundImages images;
   char path[1024];
@@ -2391,6 +2521,12 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playForest) {
       forestLists(t, &tanks, self);
       lgms = NULL;
+    } else if (o->playFight) {
+      fightLists(t, &tanks, fight, &bullets, self);
+      lgms = NULL;
+    } else if (o->playThicket) {
+      thicketLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
     } else {
@@ -2418,9 +2554,19 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene->modelCount = 0;
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
     scene3dEntitiesSetDamage(o->damageGiven ? o->damage : NULL, MAX_TANKS);
-    int count =scene3dEntitiesBuild(placed, 400, &tanks, &lgms, &bullets, om,
-                                     gHeights);
-    for (int i = 0; ok && i < count && i < 400 &&
+    int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
+                                     &bullets, om, gHeights);
+    if (o->playFight && k + 1 == o->play) {
+      int shells = 0, bursts = 0;
+      for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
+        shells += placed[i].kind == SCENE3D_MODEL_SHELL ? 1 : 0;
+        bursts += placed[i].kind == SCENE3D_MODEL_EXPLOSION ? 1 : 0;
+      }
+      printf("fight: %d shells in the air and %d explosions in the last "
+             "frame, %d placements in all\n",
+             shells, bursts, count);
+    }
+    for (int i = 0; ok && i < count && i < PLAY_PLACED_MAX &&
                     scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;
          i++) {
       ok = mapSceneAddPlacement(gpu, scene, &placed[i]);
@@ -2479,6 +2625,9 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
     scene3dCameraUpdate(&cam, 4.2f, 0.0f, 1.6f, 0.0f, 0.0f);
+  } else if (ok && o->scene == SCENE_EFFECTS) {
+    ok = mapSceneBuildEffectSheet(gpu, &scene);
+    scene3dCameraUpdate(&cam, 4.8f, 0.0f, 0.0f, 0.0f, 0.0f);
   } else if (ok) {
     if (o->map != NULL) {
       ok = shotLoadMap(&map, o->map);

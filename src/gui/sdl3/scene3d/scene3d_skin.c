@@ -32,8 +32,8 @@
 #include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
 
-/* Room for every file of the skin set: the set has 36 that are read. */
-#define SKIN_FILES_MAX 40
+/* Room for every file of the skin set: the set has 45 that are read. */
+#define SKIN_FILES_MAX 48
 #define SKIN_NAME_SIZE 64
 /* Room for a sentence the skin makes up to give the provider. */
 #define SKIN_SAID_SIZE 256
@@ -48,6 +48,12 @@
 #define TREES_UNASKED  0 /* not found out since the last drop */
 #define TREES_BUILT_IN 1 /* every tree is the built-in one */
 #define TREES_SKIN     2 /* every tree is from the skin's files */
+
+/* What is known of the explosion, whose stages a skin gives all of or none
+ * of. */
+#define BURSTS_UNASKED  0 /* not found out since the last drop */
+#define BURSTS_BUILT_IN 1 /* every stage is the built-in one */
+#define BURSTS_SKIN     2 /* every stage is from the skin's files */
 
 /* The forms a tree is planted in, in the order SkinTree keeps them. */
 #define FORM_WHOLE 0 /* SCENE3D_MODEL_TREE */
@@ -80,6 +86,10 @@ typedef struct SkinFile {
   bool     tree;                 /* one of the trees' files, which go
                                     together, and whose image is made
                                     solid */
+  bool     burst;                /* one of the explosion's stages, which go
+                                    together */
+  uint32_t imageHash;            /* a sum over its image's pixels, to find
+                                    another file with the very same image */
   unsigned remarked;             /* REMARK_* the provider has been told */
 } SkinFile;
 
@@ -131,6 +141,8 @@ struct Scene3dSkin {
   SkinMesh            mesh[SCENE3D_SKIN_MESHES_MAX];
   size_t              meshHeld;
   unsigned            meshReads;
+  /* The explosion: BURSTS_*. */
+  int                 burstState;
   /* The trees: TREES_*, and the variants the skin supplies, in the order of
    * their numbers, which variants past them count round. */
   int                 treeState;
@@ -310,12 +322,18 @@ static void refuse(Scene3dSkin *s, SkinFile *f, const char *why) {
   fileRelease(s, f);
   imageRelease(s, f);
   meshForget(s, f);
+  /* One stage of the explosion refused leaves every stage built-in. */
+  if (f->burst) s->burstState = BURSTS_BUILT_IN;
   if (!f->noted) {
     f->noted = true;
     if (why == NULL) why = "the file could not be read";
     /* One tree file refused leaves every tree built-in. */
     if (f->tree) {
       snprintf(said, sizeof(said), "%s; every tree is drawn built-in", why);
+      why = said;
+    } else if (f->burst) {
+      snprintf(said, sizeof(said),
+               "%s; every stage of the explosion is drawn built-in", why);
       why = said;
     }
     tell(s, f->name, why);
@@ -333,6 +351,40 @@ static bool imageSolid(uint8_t *rgba, int width, int height) {
     }
   }
   return changed;
+}
+
+/* A sum over an image's pixels (FNV-1a), which two files whose images are
+ * the very same share. */
+static uint32_t imageSum(const uint8_t *rgba, int width, int height) {
+  size_t i, count = (size_t)width * (size_t)height * 4u;
+  uint32_t sum = 2166136261u;
+  for (i = 0; i < count; i++) {
+    sum ^= rgba[i];
+    sum *= 16777619u;
+  }
+  return sum;
+}
+
+static bool imageReady(Scene3dSkin *s, SkinFile *f);
+
+/* The id of an image just decoded for f: that of another file of this skin
+ * whose image is the very same, pixel for pixel, so that models from files
+ * that carry one image are drawn with one texture; otherwise a new one. */
+static unsigned imageIdOf(Scene3dSkin *s, SkinFile *f, const uint8_t *rgba) {
+  int i;
+  for (i = 0; i < s->fileCount; i++) {
+    SkinFile *g = &s->file[i];
+    if (g == f || g->imageId == 0 || g->state != FILE_GOOD ||
+        g->imageW != f->imageW || g->imageH != f->imageH ||
+        g->imageHash != f->imageHash) {
+      continue;
+    }
+    if (imageReady(s, g) &&
+        memcmp(g->image, rgba, imageBytes(f)) == 0) {
+      return g->imageId;
+    }
+  }
+  return ++s->imageSerial;
 }
 
 static SkinFile *findFile(Scene3dSkin *s, int what, int param) {
@@ -386,13 +438,16 @@ static bool fileReady(Scene3dSkin *s, SkinFile *f) {
     return false;
   }
   if (image.rgba != NULL) {
-    f->image = image.rgba;
+    bool madeSolid;
     f->imageW = image.width;
     f->imageH = image.height;
-    f->imageId = ++s->imageSerial;
-    s->held += imageBytes(f);
     /* A forest is never see-through. */
-    if (f->tree && imageSolid(f->image, f->imageW, f->imageH)) {
+    madeSolid = f->tree && imageSolid(image.rgba, f->imageW, f->imageH);
+    f->imageHash = imageSum(image.rgba, f->imageW, f->imageH);
+    f->imageId = imageIdOf(s, f, image.rgba);
+    f->image = image.rgba;
+    s->held += imageBytes(f);
+    if (madeSolid) {
       remark(s, f, REMARK_IMAGE,
              "the see-through pixels of its image are drawn solid, so that "
              "a forest never shows what is in it");
@@ -577,6 +632,43 @@ static bool pillFromFile(Scene3dSkin *s, Scene3dMesh *out, int damage,
   for (k = damage; k >= 0; k--) {
     SkinFile *f = findFile(s, SCENE3D_MODEL_PILL, k);
     if (fileReady(s, f)) return fromFile(s, f, out, colour, from);
+  }
+  return false;
+}
+
+/* Whether the skin's explosion is drawn (Shell and explosion in
+ * scene3d_skin.h): where explosion_0 is there and none of the stages there
+ * is refused. Found out the first time a stage is wanted, reading each
+ * stage's file in turn until one is refused, and remembered until a drop.
+ * With no explosion_0 the other stages are not asked for. */
+static bool burstsReady(Scene3dSkin *s) {
+  int k;
+  if (s->burstState != BURSTS_UNASKED) return s->burstState == BURSTS_SKIN;
+  s->burstState = BURSTS_BUILT_IN;
+  if (!fileReady(s, findFile(s, SCENE3D_MODEL_EXPLOSION, 0))) return false;
+  for (k = 1; k < SCENE3D_EXPLOSION_STAGES; k++) {
+    SkinFile *f = findFile(s, SCENE3D_MODEL_EXPLOSION, k);
+    if (!fileReady(s, f) && f != NULL && f->state == FILE_BAD) return false;
+  }
+  s->burstState = BURSTS_SKIN;
+  return true;
+}
+
+/* A stage of the explosion: the skin's only where every stage is
+ * (burstsReady), each stage from the nearest stage at or below it that has a
+ * file. A stage out of range is the nearest there is, as the built-in has
+ * it. */
+static bool burstFromFile(Scene3dSkin *s, Scene3dMesh *out, int stage,
+                          const uint8_t colour[4], SkinFile **from) {
+  int k;
+  if (!burstsReady(s)) return false;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_EXPLOSION_STAGES) stage = SCENE3D_EXPLOSION_STAGES - 1;
+  for (k = stage; k >= 0; k--) {
+    SkinFile *f = findFile(s, SCENE3D_MODEL_EXPLOSION, k);
+    if (f != NULL && f->state == FILE_GOOD) {
+      return fromFile(s, f, out, colour, from);
+    }
   }
   return false;
 }
@@ -1115,6 +1207,7 @@ Scene3dSkin *scene3dSkinCreate(void) {
     f->what = m->what;
     f->param = m->param;
     f->tree = treeForm(m->what) >= 0;
+    f->burst = m->what == (int)SCENE3D_MODEL_EXPLOSION;
   }
   free(list);
   return s;
@@ -1160,12 +1253,14 @@ void scene3dSkinDrop(Scene3dSkin *s) {
     f->noted = false;
     f->unusedNoted = false;
     f->imageId = 0;
+    f->imageHash = 0;
     f->imageW = f->imageH = 0;
     f->used = 0;
     f->remarked = 0;
   }
   treesForget(s);
   s->treeState = TREES_UNASKED;
+  s->burstState = BURSTS_UNASKED;
   meshForget(s, NULL);
   s->held = 0;
   s->meshHeld = 0;
@@ -1227,11 +1322,15 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
       }
       ok = fromFile(s, findFile(s, kind, param), out, colour, &from);
       break;
+    case SCENE3D_MODEL_EXPLOSION:
+      ok = burstFromFile(s, out, param, colour, &from);
+      break;
     case SCENE3D_MODEL_BOAT:
     case SCENE3D_MODEL_BUILDER_CHUTE:
     case SCENE3D_MODEL_BASE:
     case SCENE3D_MODEL_MINE:
     case SCENE3D_MODEL_WRECK:
+    case SCENE3D_MODEL_SHELL:
       /* Models that take no param. */
       ok = fromFile(s, findFile(s, kind, 0), out, colour, &from);
       break;

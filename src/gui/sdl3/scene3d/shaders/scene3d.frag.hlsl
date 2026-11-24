@@ -60,6 +60,11 @@
  * by how near its middle is, the built-in pattern standing for any square
  * that has none.
  *
+ * A texture multiplies the colour, alpha and all, so its alpha shows on a
+ * see-through triangle and is lost on a solid one; a skin file's image may
+ * also cut its part out where its alpha is low, as the vertex shader passes
+ * on (Image alpha in scene3d_types.h).
+ *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
@@ -132,6 +137,8 @@ struct FragmentInput {
   nointerpolation float2 ground : TEXCOORD8; /* the vertex's texture
                                   coordinates as they are: a skin's image
                                   for painted ground, where below -1 */
+  float  imageCut : TEXCOORD9; /* where a skin file's image's alpha cuts
+                                  the part: under it a pixel is not drawn */
   float4 pixelPos : SV_Position;
 };
 
@@ -488,6 +495,11 @@ float4 main(FragmentInput input) : SV_Target0 {
                                    uvAcross, uvDown);
       }
       texel = lerp(texel, sum / 8.0, saturate(input.extra.y));
+    }
+    /* A skin file's image whose alpha cuts the part out (Image alpha in
+     * scene3d_types.h). */
+    if (texel.a < input.imageCut) {
+      discard;
     }
     colour *= texel;
   }

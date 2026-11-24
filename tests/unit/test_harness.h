@@ -5237,6 +5237,8 @@ int run_scene3d_gltf_image_transform(void);
 int run_scene3d_gltf_image_refuse(void);
 int run_scene3d_gltf_image_team(void);
 int run_scene3d_gltf_track_advance(void);
+int run_scene3d_gltf_size_effects(void);
+int run_scene3d_gltf_alpha_modes(void);
 /* The models a skin's files replace (test_scene3d_skin.c). */
 int run_scene3d_skin_models(void);
 int run_scene3d_skin_built_in(void);
@@ -5249,6 +5251,9 @@ int run_scene3d_skin_byte_cap(void);
 int run_scene3d_skin_image_shared(void);
 int run_scene3d_skin_ground_images(void);
 int run_scene3d_skin_mesh_cache(void);
+int run_scene3d_skin_explosion_stages(void);
+int run_scene3d_skin_effects_sample(void);
+int run_scene3d_skin_image_same_id(void);
 /* A skin's trees in a forest (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_sample(void);
 int run_scene3d_skin_trees_forms(void);
@@ -5257,6 +5262,7 @@ int run_scene3d_skin_trees_missing(void);
 int run_scene3d_skin_trees_limits(void);
 int run_scene3d_skin_trees_anchors(void);
 int run_scene3d_skin_trees_images(void);
+int run_scene3d_skin_trees_image_alpha(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);

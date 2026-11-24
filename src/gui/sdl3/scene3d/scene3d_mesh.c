@@ -498,6 +498,31 @@ float scene3dMeshSignedVolume(const Scene3dMesh *m) {
   return (float)(total / 6.0);
 }
 
+bool scene3dVertexHasImageAlpha(const Scene3dVertex *v) {
+  float material;
+  if (v->uv[0] < 0.0f || v->uv[1] < 0.0f) return false;
+  if (!SCENE3D_VERTEX_NAMED(v)) return true;
+  material = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
+  return material < SCENE3D_MATERIAL_TRACK ||
+         material == SCENE3D_MATERIAL_FACING ||
+         material == SCENE3D_MATERIAL_PAVING;
+}
+
+float scene3dVertexImageAlpha(const Scene3dVertex *v) {
+  float said;
+  if (!scene3dVertexHasImageAlpha(v)) return 0.0f;
+  said = v->tag[1];
+  if (said >= SCENE3D_FACING_GLOW - 0.5f) said -= SCENE3D_FACING_GLOW;
+  return said > 0.0f ? said : 0.0f;
+}
+
+bool scene3dVertexSeeThrough(const Scene3dVertex *v) {
+  float said;
+  if (v->rgba[3] < 255) return true;
+  said = scene3dVertexImageAlpha(v);
+  return said > 0.5f && said < SCENE3D_IMAGE_ALPHA_CUT - 0.5f;
+}
+
 bool scene3dMeshWriteObj(const Scene3dMesh *m, const char *path) {
   FILE *f = fopen(path, "w");
   uint32_t i;

@@ -101,14 +101,42 @@
  *
  *  See-through
  *    A vertex's alpha under 255 makes its triangles
- *    see-through: the drawer blends them over everything
- *    solid (scene3d_gpu.h). On water the alpha has a second
- *    meaning, how deep the water is at that vertex:
+ *    see-through, as does an image whose alpha is blended
+ *    (Image alpha, below): the drawer blends them over
+ *    everything solid (scene3d_gpu.h). On water the alpha
+ *    has a second meaning, how deep the water is at that
+ *    vertex:
  *    SCENE3D_WATER_ALPHA(depth) for a depth in squares. The
  *    drawer makes shallow water pale and clear, deep water
  *    dark, and puts foam where the depth is near zero. Water
  *    with an alpha of 255 is drawn solid, as a tile sheet's
  *    water is.
+ *
+ *  Image alpha
+ *    A vertex drawn with a skin file's image may say what the
+ *    image's alpha does, in tag[1], where its material carries
+ *    nothing else there: a vertex with no tag, or one whose
+ *    tag names a material that does not move, or
+ *    SCENE3D_MATERIAL_FACING (scene3dVertexImageAlpha, below,
+ *    reads it). Every vertex of a triangle says the same.
+ *      0         nothing more: the image multiplies the
+ *                vertex's colour, alpha and all, as any
+ *                texture does, so its alpha shows only where
+ *                the vertex's alpha makes the triangle
+ *                see-through and is lost on a solid one
+ *      SCENE3D_IMAGE_ALPHA_BLEND
+ *                the triangle is see-through as one whose
+ *                vertex alpha is under 255 is, so the pixel's
+ *                alpha is the image's times the vertex's
+ *      SCENE3D_IMAGE_ALPHA_CUT + c
+ *                a pixel whose image alpha is under c is not
+ *                drawn, and the rest are drawn as with 0; c is
+ *                0 to SCENE3D_IMAGE_ALPHA_CUT_MOST, past 1 for
+ *                none drawn
+ *    A SCENE3D_MATERIAL_FACING vertex adds SCENE3D_FACING_GLOW
+ *    to that where it glows, as SCENE3D_MATERIAL_GLOW does.
+ *    A vertex with no texture coordinates, and one of a
+ *    material that moves, is drawn as with 0.
  *********************************************************/
 
 #ifndef SCENE3D_TYPES_H
@@ -126,7 +154,8 @@ extern "C" {
 /* A vertex's tag is two numbers: its material, and one more number carried
  * beside the material whose meaning depends on the material. A tag[0] of
  * SCENE3D_TAG_NONE names nothing, and the vertex's material is its normal's
- * length; tag[1] is then 0. Otherwise tag[0] is the material in place of the
+ * length; tag[1] is then 0, or for a vertex with texture coordinates what
+ * Image alpha says. Otherwise tag[0] is the material in place of the
  * normal's length, which is then free to be any direction at each corner of
  * a triangle: that is how rounded ground is lit smoothly, since normals of
  * one length that point different ways shorten between the corners and a
@@ -168,10 +197,12 @@ extern "C" {
                                              with none has its leaves drawn
                                              at every distance. Carries what
                                              leaves carry */
-#define SCENE3D_MATERIAL_FACING 14.0f /* a flat see-through shape, drawn in
-                                         its x and y, that the drawer turns
-                                         to face the eye when it batches it:
-                                         a puff of smoke. Drawn as plain */
+#define SCENE3D_MATERIAL_FACING 14.0f /* a flat shape, drawn in its x and
+                                         y, that the drawer turns to face
+                                         the eye: a puff of smoke. Drawn as
+                                         plain, or glowing where it carries
+                                         SCENE3D_FACING_GLOW (Image alpha,
+                                         above) */
 #define SCENE3D_MATERIAL_CANOPY 15.0f /* the middle of a forest: the shade
                                          under its crowns and the crowns
                                          themselves. Sways as leaves do and
@@ -237,6 +268,12 @@ extern "C" {
   ((v) - SCENE3D_LEAF_ANCHOR_STEP *                                  \
              (float)(int)((v) / SCENE3D_LEAF_ANCHOR_STEP))
 
+/* What a vertex's tag[1] says of its image's alpha (Image alpha, above). */
+#define SCENE3D_IMAGE_ALPHA_BLEND    1.0f
+#define SCENE3D_IMAGE_ALPHA_CUT      2.0f
+#define SCENE3D_IMAGE_ALPHA_CUT_MOST 1.25f
+#define SCENE3D_FACING_GLOW          4.0f
+
 /* The alpha, 0..254, that tells the drawer water is `depth` squares deep:
  * depths from -SCENE3D_WATER_DEPTH_BIAS (a bed that far above the surface)
  * to SCENE3D_WATER_DEPTH_SPAN - SCENE3D_WATER_DEPTH_BIAS. */
@@ -289,6 +326,20 @@ typedef struct Scene3dVertex {
 /* Fails to compile where the vertex is not the 44 bytes above, as it would be
  * with padding in it. */
 typedef char scene3dVertexIs44Bytes[sizeof(Scene3dVertex) == 44 ? 1 : -1];
+
+/* Whether v's tag[1] says what its image's alpha does (Image alpha,
+ * above): v has texture coordinates and its material carries
+ * nothing else there. */
+bool scene3dVertexHasImageAlpha(const Scene3dVertex *v);
+
+/* What v's tag[1] says of its image's alpha: 0, SCENE3D_IMAGE_ALPHA_BLEND, or
+ * SCENE3D_IMAGE_ALPHA_CUT plus the cut, without any SCENE3D_FACING_GLOW; 0 for
+ * a vertex for which it says nothing. */
+float scene3dVertexImageAlpha(const Scene3dVertex *v);
+
+/* Whether a triangle with v at a corner is see-through: v's alpha is under
+ * 255, or its image's alpha is blended. */
+bool scene3dVertexSeeThrough(const Scene3dVertex *v);
 
 /* A growable triangle list. The builders append; the drawer uploads. Owned by
  * whoever made it. */

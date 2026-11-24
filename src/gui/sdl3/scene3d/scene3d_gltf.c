@@ -290,6 +290,9 @@ typedef struct PartKey {
   bool hasTag;     /* the tag is anything but SCENE3D_TAG_NONE, 0 */
   bool noNormal;   /* a tagged vertex with the zero normal */
   bool textured;
+  float said;      /* what tag[1] says of its image's alpha and of a facing
+                      part's glow (Image alpha in scene3d_types.h), 0 where
+                      its material carries something else there */
 } PartKey;
 
 typedef struct Part {
@@ -352,13 +355,34 @@ static void keyOf(PartKey *k, const Scene3dVertex *v, int shade) {
   k->shade = shade;
   k->textured = !(sameBits(v->uv[0], SCENE3D_UV_NONE) &&
                   sameBits(v->uv[1], SCENE3D_UV_NONE));
+  k->said = 0.0f;
+  if (!k->byTag || k->material < (int)SCENE3D_MATERIAL_TRACK ||
+      k->material == (int)SCENE3D_MATERIAL_FACING ||
+      k->material == (int)SCENE3D_MATERIAL_PAVING) {
+    k->said = v->tag[1];
+  }
 }
 
 static bool keySame(const PartKey *a, const PartKey *b) {
   return a->material == b->material && a->side == b->side &&
          a->shade == b->shade && a->byTag == b->byTag &&
          a->hasTag == b->hasTag && a->noNormal == b->noNormal &&
-         a->textured == b->textured;
+         a->textured == b->textured && sameBits(a->said, b->said);
+}
+
+/* Whether a part is a facing one that glows, and what its image's alpha
+ * does: 0, SCENE3D_IMAGE_ALPHA_BLEND or SCENE3D_IMAGE_ALPHA_CUT plus the cut.
+ * Only a textured part's image alpha is written. */
+static bool keyGlows(const PartKey *k) {
+  return k->byTag && k->material == (int)SCENE3D_MATERIAL_FACING &&
+         k->said >= SCENE3D_FACING_GLOW - 0.5f;
+}
+
+static float keyImageAlpha(const PartKey *k) {
+  float said = k->said;
+  if (!k->textured) return 0.0f;
+  if (said >= SCENE3D_FACING_GLOW - 0.5f) said -= SCENE3D_FACING_GLOW;
+  return said > 0.0f ? said : 0.0f;
 }
 
 static const char *materialName(int material, int side) {
@@ -399,6 +423,7 @@ static void partName(char out[GLTF_NAME_SIZE], const PartKey *k,
                      const Scene3dGltfTeam *team) {
   char base[GLTF_NAME_SIZE / 4], colour[GLTF_NAME_SIZE / 2];
   const char *named = materialName(k->material, k->side);
+  if (keyGlows(k)) named = "facing_glow";
   if (named != NULL) {
     snprintf(base, sizeof(base), "%s", named);
   } else {
@@ -508,7 +533,9 @@ static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team,
     for (n = 0; n < c->matCount; n++) {
       if (strcmp(c->matName[n], name) == 0 &&
           (!splitTextured ||
-           c->part[c->matPart[n]].key.textured == c->part[p].key.textured)) {
+           c->part[c->matPart[n]].key.textured == c->part[p].key.textured) &&
+          sameBits(keyImageAlpha(&c->part[c->matPart[n]].key),
+                   keyImageAlpha(&c->part[p].key))) {
         break;
       }
     }
@@ -867,7 +894,17 @@ static bool writeGlb(Scene3dGltfBuffer *out, const Scene3dMesh *m,
       textf(&json, ",\"baseColorTexture\":{\"index\":0}");
     }
     textf(&json, "}");
-    if (see) textf(&json, ",\"alphaMode\":\"BLEND\"");
+    {
+      /* A textured part's image alpha; a cut is written as the reader takes
+         it, from a solid vertex. */
+      float said = withImage ? keyImageAlpha(&part->key) : 0.0f;
+      if (said >= SCENE3D_IMAGE_ALPHA_CUT - 0.5f) {
+        textf(&json, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":");
+        floatText(&json, said - SCENE3D_IMAGE_ALPHA_CUT);
+      } else if (see || said > 0.5f) {
+        textf(&json, ",\"alphaMode\":\"BLEND\"");
+      }
+    }
     if (unlit) textf(&json, ",\"extensions\":{\"KHR_materials_unlit\":{}}");
     textf(&json, ",\"extras\":{\"material_id\":%d", part->key.material);
     if (part->key.shade >= 0) {
@@ -1135,6 +1172,10 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
   listAdd(&l, false, SCENE3D_MODEL_BASE, 0, "base");
   listAdd(&l, false, SCENE3D_MODEL_MINE, 0, "mine");
   listAdd(&l, false, SCENE3D_MODEL_WRECK, 0, "wreck");
+  listAdd(&l, false, SCENE3D_MODEL_SHELL, 0, "shell");
+  for (i = 0; i < SCENE3D_EXPLOSION_STAGES; i++) {
+    listAdd(&l, false, SCENE3D_MODEL_EXPLOSION, i, "explosion_%d", i);
+  }
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     listAdd(&l, false, SCENE3D_MODEL_TREE, i, "tree_%d", i);
     listAdd(&l, false, SCENE3D_GLTF_TREE_FAR, i, "tree_%d_far", i);
@@ -1148,10 +1189,6 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     listAdd(&l, true, SCENE3D_GLTF_TREE_FAR_TRUNK, i, "tree_%d_far_trunk", i);
     listAdd(&l, true, SCENE3D_GLTF_TREE_TOP, i, "tree_%d_top", i);
-  }
-  listAdd(&l, true, SCENE3D_MODEL_SHELL, 0, "shell");
-  for (i = 0; i < SCENE3D_EXPLOSION_STAGES; i++) {
-    listAdd(&l, true, SCENE3D_MODEL_EXPLOSION, i, "explosion_%d", i);
   }
   for (i = 0; i < SCENE3D_PUFF_STAGES; i++) {
     listAdd(&l, true, SCENE3D_MODEL_PUFF, i, "puff_%d", i);
@@ -1211,6 +1248,13 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
 
 static const uint8_t kReadGrey[4] = { 128, 128, 128, 255 };
 
+/* A material's alphaMode. */
+#define READ_ALPHA_OPAQUE 0
+#define READ_ALPHA_BLEND  1
+#define READ_ALPHA_MASK   2
+/* The alphaCutoff glTF has where a MASK material names none. */
+#define READ_CUTOFF_DEFAULT 0.5
+
 /* What a primitive's material says it is. */
 typedef struct ReadMat {
   int              material;  /* SCENE3D_MATERIAL_* */
@@ -1218,7 +1262,10 @@ typedef struct ReadMat {
   bool             noNormal;
   bool             team;      /* coloured by shade of the team colour */
   Scene3dGltfShade shade;
+  bool             glow;      /* "facing_glow": a facing part that glows */
   float            factor[4]; /* baseColorFactor */
+  int              alphaMode; /* READ_ALPHA_* */
+  float            cutoff;    /* alphaCutoff, for READ_ALPHA_MASK */
   /* Read for a texture only (scene3dGltfReadImage): the image its
      baseColorTexture shows, an index into the file's images or -1 for none,
      and where its KHR_texture_transform puts each coordinate: u' = uv[0] u +
@@ -1594,6 +1641,7 @@ static void parseName(ReadMat *m, const char *name) {
   m->side = 0;
   m->noNormal = false;
   m->team = false;
+  m->glow = false;
   n = strlen(name);
   if (n >= sizeof(s)) return;
   for (i = 0; i <= n; i++) {
@@ -1629,7 +1677,14 @@ static void parseName(ReadMat *m, const char *name) {
     m->noNormal = false;
     return;
   }
-  material = materialOfName(colour == s ? "" : s, &side);
+  if (colour != s && strcmp(s, "facing_glow") == 0) {
+    /* A shape that faces the eye and glows. */
+    material = (int)SCENE3D_MATERIAL_FACING;
+    side = 0;
+    m->glow = true;
+  } else {
+    material = materialOfName(colour == s ? "" : s, &side);
+  }
   if (material < 0) {
     m->noNormal = false;
     return;
@@ -1726,6 +1781,34 @@ static bool readTexture(Reader *r, ReadMat *m, const cJSON *info) {
   return true;
 }
 
+/* A material's alphaMode and alphaCutoff, as glTF has them: OPAQUE where it
+ * names no mode, and READ_CUTOFF_DEFAULT where it names no cutoff. Refused: a
+ * mode glTF does not have, and a cutoff that is not a number of 0 or more. */
+static bool readAlphaMode(Reader *r, const cJSON *mat, ReadMat *m) {
+  const cJSON *mode = member(mat, "alphaMode");
+  const cJSON *cut = member(mat, "alphaCutoff");
+  double cutoff = READ_CUTOFF_DEFAULT;
+  m->alphaMode = READ_ALPHA_OPAQUE;
+  if (mode != NULL) {
+    if (!cJSON_IsString(mode)) {
+      return fail(r, "a material's alphaMode is not a string");
+    }
+    if (strcmp(mode->valuestring, "BLEND") == 0) {
+      m->alphaMode = READ_ALPHA_BLEND;
+    } else if (strcmp(mode->valuestring, "MASK") == 0) {
+      m->alphaMode = READ_ALPHA_MASK;
+    } else if (strcmp(mode->valuestring, "OPAQUE") != 0) {
+      return fail(r, "a material's alphaMode is not one glTF has");
+    }
+  }
+  if (cut != NULL && (!numberOf(cut, &cutoff) || !(cutoff >= 0.0))) {
+    return fail(r, "a material's alphaCutoff is not a number of 0 or more");
+  }
+  /* Past 1 nothing is drawn, and a number that large says no more. */
+  m->cutoff = cutoff > 2.0 ? 2.0f : (float)cutoff;
+  return true;
+}
+
 static bool readMaterials(Reader *r, const cJSON *root) {
   const cJSON **mats;
   uint32_t i;
@@ -1733,6 +1816,8 @@ static bool readMaterials(Reader *r, const cJSON *root) {
 
   r->plain.material = (int)SCENE3D_MATERIAL_PLAIN;
   r->plain.image = -1;
+  r->plain.alphaMode = READ_ALPHA_OPAQUE;
+  r->plain.cutoff = (float)READ_CUTOFF_DEFAULT;
   for (c = 0; c < 4; c++) r->plain.factor[c] = 1.0f;
   if (!tableOf(r, root, "materials", SCENE3D_GLTF_READ_MATERIALS_MAX, &mats,
                &r->matCount)) {
@@ -1761,6 +1846,10 @@ static bool readMaterials(Reader *r, const cJSON *root) {
     }
     for (c = 0; there && c < 4; c++) {
       m->factor[c] = f[c] < 0.0 ? 0.0f : f[c] > 1.0 ? 1.0f : (float)f[c];
+    }
+    if (!readAlphaMode(r, mats[i], m)) {
+      free((void *)mats);
+      return false;
     }
     if (r->textured && member(pbr, "baseColorTexture") != NULL &&
         !readTexture(r, m, member(pbr, "baseColorTexture"))) {
@@ -1914,6 +2003,44 @@ static bool attributeOf(Reader *r, const cJSON *attrs, const char *key,
     return fail(r, "a primitive's attributes are not all one length");
   }
   return true;
+}
+
+/* Whether a vertex's material carries nothing in tag[1], where what its
+ * image's alpha does is kept (Image alpha in scene3d_types.h). */
+static bool carriesNothing(const Scene3dVertex *v) {
+  float material;
+  if (!SCENE3D_VERTEX_NAMED(v)) return true;
+  material = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
+  return material < SCENE3D_MATERIAL_TRACK ||
+         material == SCENE3D_MATERIAL_FACING ||
+         material == SCENE3D_MATERIAL_PAVING;
+}
+
+/* Puts in a vertex of a part whose material is mat what its image's alpha
+ * does, where the vertex's material carries nothing else, as the material's
+ * alphaMode says for a part drawn with the image (textured), and whether a
+ * facing part glows. In a MASK part the vertex's own alpha counts in the cut,
+ * as glTF has it, and the vertex is made solid. Any other vertex is left as
+ * it is. */
+static void imageAlphaOf(Scene3dVertex *v, const ReadMat *mat, bool textured) {
+  float said = 0.0f;
+  if (!carriesNothing(v)) return;
+  if (textured && mat->alphaMode == READ_ALPHA_BLEND) {
+    said = SCENE3D_IMAGE_ALPHA_BLEND;
+  } else if (textured && mat->alphaMode == READ_ALPHA_MASK) {
+    float cut = SCENE3D_IMAGE_ALPHA_CUT_MOST;
+    if (v->rgba[3] > 0) cut = mat->cutoff * 255.0f / (float)v->rgba[3];
+    if (!(cut <= SCENE3D_IMAGE_ALPHA_CUT_MOST)) {
+      cut = SCENE3D_IMAGE_ALPHA_CUT_MOST;
+    }
+    said = SCENE3D_IMAGE_ALPHA_CUT + cut;
+    v->rgba[3] = 255;
+  }
+  if (mat->glow && SCENE3D_VERTEX_NAMED(v) &&
+      SCENE3D_VERTEX_MATERIAL(v->tag[0]) == SCENE3D_MATERIAL_FACING) {
+    said += SCENE3D_FACING_GLOW;
+  }
+  v->tag[1] = said;
 }
 
 static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
@@ -2152,6 +2279,9 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
         for (i = 0; i < n; i++) out->verts[first + i].uv[k] += whole;
       }
     }
+  }
+  for (i = first; i < first + n; i++) {
+    imageAlphaOf(&out->verts[i], mat, r->textured && hasUv);
   }
   for (i = 0; i < tris * 3u; i++) {
     uint32_t at = hasIdx ? (uint32_t)compAt(&idx, i, 0) : i;
@@ -3145,16 +3275,35 @@ bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
 
 /* ---- whether a model stands in for a built-in ---- */
 
+/* The box round m's vertices. A vertex of a shape that faces the eye
+ * (SCENE3D_MATERIAL_FACING) is turned to the eye round the model's origin,
+ * so it counts as everywhere it goes as a level eye goes round the model:
+ * the ring at its height as far out from the up axis as it is. */
 static bool boxOf(const Scene3dMesh *m, float lo[3], float hi[3]) {
   uint32_t i;
   int k;
   if (m == NULL || m->vertCount == 0) return false;
   for (i = 0; i < m->vertCount; i++) {
-    const float *p = m->verts[i].pos;
+    const Scene3dVertex *v = &m->verts[i];
+    float at[2][3];
+    int ends = 1, e;
     for (k = 0; k < 3; k++) {
-      if (!isfinite(p[k])) return false;
-      if (i == 0 || p[k] < lo[k]) lo[k] = p[k];
-      if (i == 0 || p[k] > hi[k]) hi[k] = p[k];
+      if (!isfinite(v->pos[k])) return false;
+      at[0][k] = v->pos[k];
+    }
+    if (SCENE3D_VERTEX_NAMED(v) &&
+        SCENE3D_VERTEX_MATERIAL(v->tag[0]) == SCENE3D_MATERIAL_FACING) {
+      float out = sqrtf(v->pos[0] * v->pos[0] + v->pos[2] * v->pos[2]);
+      at[0][0] = at[0][2] = -out;
+      at[1][0] = at[1][2] = out;
+      at[1][1] = v->pos[1];
+      ends = 2;
+    }
+    for (e = 0; e < ends; e++) {
+      for (k = 0; k < 3; k++) {
+        if ((i == 0 && e == 0) || at[e][k] < lo[k]) lo[k] = at[e][k];
+        if ((i == 0 && e == 0) || at[e][k] > hi[k]) hi[k] = at[e][k];
+      }
     }
   }
   return true;
@@ -3172,10 +3321,15 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     "it is under half as tall as the built-in model",
     "it is under half as long as the built-in model"
   };
+  static const char *const kLessEffect[3] = {
+    "it is under a quarter as wide as the built-in model",
+    "it is under a quarter as tall as the built-in model",
+    "it is under a quarter as long as the built-in model"
+  };
   Scene3dMesh built;
-  float lo[3], hi[3], blo[3], bhi[3];
+  float lo[3], hi[3], blo[3], bhi[3], growBy, least;
   const char *unused;
-  bool ok, have;
+  bool ok, have, effect;
   int k;
 
   if (reason == NULL) reason = &unused;
@@ -3192,22 +3346,30 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     *reason = "the model is empty or not finite";
     return false;
   }
+  /* A shell and an explosion are placed in the air and are a matter of
+     style: their rule is looser. */
+  effect = what == (int)SCENE3D_MODEL_SHELL ||
+           what == (int)SCENE3D_MODEL_EXPLOSION;
+  growBy = effect ? SCENE3D_GLTF_SIZE_EFFECT_GROW : SCENE3D_GLTF_SIZE_GROW;
+  least = effect ? SCENE3D_GLTF_SIZE_EFFECT_LEAST : SCENE3D_GLTF_SIZE_LEAST;
   for (k = 0; k < 3; k++) {
     float size = bhi[k] - blo[k];
-    float grow = size * SCENE3D_GLTF_SIZE_GROW;
+    float grow = size * growBy;
     if (grow < SCENE3D_GLTF_SIZE_SLACK) grow = SCENE3D_GLTF_SIZE_SLACK;
     if (lo[k] < blo[k] - grow) {
-      *reason = k == 1 ? "it goes further below the ground than the built-in "
-                         "model allows"
-                       : kOut[k];
+      *reason = k != 1  ? kOut[k]
+                : effect ? "it reaches further down than the built-in model "
+                           "allows"
+                         : "it goes further below the ground than the "
+                           "built-in model allows";
       return false;
     }
     if (hi[k] > bhi[k] + grow) {
       *reason = kOut[k];
       return false;
     }
-    if (hi[k] - lo[k] < size * SCENE3D_GLTF_SIZE_LEAST) {
-      *reason = kLess[k];
+    if (hi[k] - lo[k] < size * least) {
+      *reason = effect ? kLessEffect[k] : kLess[k];
       return false;
     }
   }

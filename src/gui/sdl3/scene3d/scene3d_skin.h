@@ -32,16 +32,18 @@
  *    scene3dGltfModels' skin set (the files Scene3dExport
  *    writes to <dir>/3d/): tank, tank_boat, boat, the
  *    builder's poses, builder_chute, pill_00 .. pill_15,
- *    base, mine, wreck, and the trees: tree_0 .. tree_3 and
- *    tree_0_far .. tree_3_far (see Trees). Every other model
- *    is always the built-in one.
+ *    base, mine, wreck, shell, explosion_0 .. explosion_7
+ *    (see Shell and explosion), and the trees: tree_0 ..
+ *    tree_3 and tree_0_far .. tree_3_far (see Trees). Every
+ *    other model is always the built-in one.
  *
  *  Fallback, model by model
  *    A file the provider does not have, one the reader
  *    refuses (scene3dGltfRead) and one that is not the size
  *    of the built-in it replaces (scene3dGltfSizeCheck) each
- *    leave that model built-in (the trees go together: see
- *    Trees). A pillbox is the skin's only
+ *    leave that model built-in (the trees and the stages of
+ *    the explosion go together: see Trees and Shell and
+ *    explosion). A pillbox is the skin's only
  *    where it has pill_00; a damage stage with no usable file
  *    of its own is the nearest lower stage that has one. A
  *    leaning tank is tank.glb leant as the built-in is
@@ -55,11 +57,17 @@
  *    (scene3dGltfReadImage), which scene3dSkinBuildImage
  *    hands over with the mesh: the models the view draws one
  *    by one (a tank, level and leaning, the tank on a boat,
- *    the builder's poses, the builder under its parachute and
- *    the wreck) and those the ground builds into its chunks
- *    (a pillbox's stages, a base, an empty boat and a mine,
- *    through scene3dSkinBuildModel). The image belongs to the
- *    file: decoded once, it serves the model in every colour.
+ *    the builder's poses, the builder under its parachute,
+ *    the wreck, the shell and the explosion's stages) and
+ *    those the ground builds into its chunks (a pillbox's
+ *    stages, a base, an empty boat and a mine, through
+ *    scene3dSkinBuildModel). The image belongs to the file:
+ *    decoded once, it serves the model in every colour. Files
+ *    whose images are the very same, pixel for pixel, share
+ *    one id, so that their models are drawn with one texture:
+ *    an explosion's eight stages painted from one sheet cost
+ *    one texture, not eight. What the image's alpha does is
+ *    each part's alphaMode (scene3dGltfReadImage).
  *    A tank on a boat put together from tank.glb and boat.glb
  *    takes tank.glb's, and its boat is drawn in its vertex
  *    colours: where boat.glb has an image the provider is
@@ -67,6 +75,25 @@
  *    image does not read is refused, as any other file that
  *    does not read. scene3dSkinBuild gives no image and every
  *    model with no texture coordinates.
+ *
+ *  Shell and explosion
+ *    shell.glb stands alone: a shell in flight, its glow and
+ *    its trail of smoke all in one model, which replaces the
+ *    whole of the built-in's. The explosion is a family of
+ *    eight stages, explosion_0 (the first flash) to
+ *    explosion_7 (the last of the smoke), each shown for one
+ *    of the game's frames. explosion_0 must be there for the
+ *    skin to give any stage; a stage with no file is the
+ *    nearest lower stage that has one; and any stage's file
+ *    that is refused leaves every stage built-in, the file
+ *    named to the provider with the reason, so an explosion
+ *    never changes its style part way through. Every stage's
+ *    file is read the first time any stage is wanted, up to
+ *    the first that is refused, and with no explosion_0 no
+ *    other stage is asked for. Each
+ *    file is held to the looser size rule of
+ *    scene3dGltfSizeCheck against the built-in stage it is
+ *    for.
  *
  *  Trees
  *    The ground plants a forest's trees in four forms for
@@ -278,9 +305,10 @@ Scene3dSkinFrom scene3dSkinBuild(Scene3dSkin *s, Scene3dMesh *out,
 
 /* A model's image, as scene3dSkinBuildImage hands it over: width * height *
  * 4 bytes of R, G, B, A, top row first, owned by the skin and good until the
- * next call that takes s. id names the file it is from: the same for every
- * colour of the model and for every model from that file, never the same
- * for another file or after a drop, and 0 with no image (rgba NULL). */
+ * next call that takes s. id names the image: the same for every colour of
+ * the model, for every model from that file and for any other file whose
+ * image is the very same, pixel for pixel; never the same for another image
+ * or after a drop; and 0 with no image (rgba NULL). */
 typedef struct Scene3dSkinImage {
   const uint8_t *rgba;
   int            width, height;

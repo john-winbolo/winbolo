@@ -71,6 +71,10 @@ struct VertexOutput {
                                   skin's image in them (Ground images in
                                   scene3d_types.h): the same at every corner
                                   of such a triangle, and never blended */
+  float  imageCut : TEXCOORD9; /* where a skin file's image's alpha cuts
+                                  the part (Image alpha in scene3d_types.h):
+                                  a pixel whose image alpha is under it is
+                                  not drawn; 0 for none */
   float4 clipPos  : SV_Position;
 };
 
@@ -121,6 +125,47 @@ VertexOutput main(VertexInput input) {
   pos.z += uAnim.z * 0.025;
 
   float4 world = mul(uModel, float4(pos, 1.0));
+  float3 normal = mul((float3x3)uModel, input.normal);
+  float imageCut = 0.0;
+  if (uv.x > -0.5 && uv.y > -0.5 &&
+      (material < 7.5 || (material > 13.5 && material < 14.5) ||
+       (material > 16.5 && material < 17.5))) {
+    /* What tag[1] says of the image's alpha, where the material carries
+     * nothing else there, less a facing shape's glow: the cut, where it is
+     * one. A part whose image's alpha is blended needs nothing here: it is
+     * drawn see-through, and the image's alpha multiplies the pixel's. */
+    float said = input.tag.y;
+    if (said > 3.5) {
+      said -= 4.0;
+    }
+    if (said > 1.5) {
+      imageCut = said - 2.0;
+    }
+  }
+  if (material > 13.5 && material < 14.5) {
+    /* A flat shape drawn in its x and y that faces the eye, turned round
+     * the place the draw puts its origin by the draw's heading, as the
+     * drawer's batch turns it (scene3dBatchAdd in scene3d_gpu.c), so that
+     * one drawn by itself faces the eye too. Lit as something that faces
+     * the sky, or glowing where tag[1] says so. */
+    float3 origin = mul(uModel, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float3 across = mul(uModel, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    float scale = length(across);
+    float inverse = scale > 1e-9 ? 1.0 / scale : 1.0;
+    float turnCos = across.x * inverse, turnSin = across.z * inverse;
+    float3 toEye = uEye.xyz - origin;
+    float away = length(toEye);
+    toEye = away < 1e-6 ? float3(0.0, 1.0, 0.0) : toEye / away;
+    float3 right = float3(toEye.z, 0.0, -toEye.x);
+    float wide = length(right);
+    right = wide < 1e-4 ? float3(1.0, 0.0, 0.0) : right / wide;
+    float3 up = cross(toEye, right);
+    float x = (pos.x * turnCos - pos.y * turnSin) * scale;
+    float y = (pos.x * turnSin + pos.y * turnCos) * scale;
+    world.xyz = origin + right * x + up * y + toEye * (pos.z * scale);
+    normal = float3(0.0, 1.0, 0.0);
+    material = input.tag.y > 3.5 ? 7.0 : 1.0;
+  }
   bool hidden = false;
   bool canopy = material > 14.5 && material < 15.5;
   bool leaves = material > 8.5 && material < 9.5;
@@ -186,10 +231,11 @@ VertexOutput main(VertexInput input) {
   output.worldPos = world.xyz;
   /* The model matrices the view uses turn, move and scale evenly, so the
    * upper 3x3 is enough for a normal. */
-  output.normal = mul((float3x3)uModel, input.normal);
+  output.normal = normal;
   output.uv = uv;
   output.ground = input.uv;
   output.tag = float2(material, input.tag.y);
+  output.imageCut = imageCut;
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);
   output.distance = output.clipPos.w;
