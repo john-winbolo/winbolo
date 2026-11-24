@@ -128,6 +128,50 @@ static bool addTriAwayFrom(Scene3dMesh *out, const float p0[3],
   return scene3dMeshAddTri(out, p0, p1, p2, NULL, rgba);
 }
 
+/* A thin square rod of half-width `half` from `from` to `to`, its four sides
+ * only: both ends are meant to be buried in something. */
+static bool addRod(Scene3dMesh *out, const float from[3], const float to[3],
+                   float half, const uint8_t rgba[4]) {
+  float dir[3], side[3], up[3], mid[3], a[4][3], b[4][3], len, flat;
+  bool ok = true;
+  int i, k;
+
+  for (k = 0; k < 3; k++) {
+    dir[k] = to[k] - from[k];
+    mid[k] = (from[k] + to[k]) * 0.5f;
+  }
+  len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+  if (len < 1e-6f) return true;
+  for (k = 0; k < 3; k++) dir[k] /= len;
+  flat = sqrtf(dir[0] * dir[0] + dir[2] * dir[2]);
+  if (flat < 1e-3f) {
+    side[0] = 1.0f;
+    side[1] = 0.0f;
+    side[2] = 0.0f;
+  } else {
+    side[0] = dir[2] / flat;
+    side[1] = 0.0f;
+    side[2] = -dir[0] / flat;
+  }
+  up[0] = dir[1] * side[2] - dir[2] * side[1];
+  up[1] = dir[2] * side[0] - dir[0] * side[2];
+  up[2] = dir[0] * side[1] - dir[1] * side[0];
+  for (i = 0; i < 4; i++) {
+    float s = (i == 0 || i == 3) ? -half : half;
+    float u = i < 2 ? half : -half;
+    for (k = 0; k < 3; k++) {
+      a[i][k] = from[k] + side[k] * s + up[k] * u;
+      b[i][k] = to[k] + side[k] * s + up[k] * u;
+    }
+  }
+  for (i = 0; i < 4 && ok; i++) {
+    int j = (i + 1) % 4;
+    ok = addTriAwayFrom(out, a[i], a[j], b[j], mid, rgba) &&
+         addTriAwayFrom(out, a[i], b[j], b[i], mid, rgba);
+  }
+  return ok;
+}
+
 /* A solid that comes to a point above and below a ring round (cx, cy, cz). */
 static bool addGem(Scene3dMesh *out, float cx, float cy, float cz, float r,
                    float tall, int sides, float turn, const uint8_t rgba[4]) {
@@ -586,16 +630,25 @@ bool scene3dModelBuilderPose(Scene3dMesh *out, const uint8_t team[4],
                                    0.03f, 6, 0.0f, hatCol, SCENE3D_CAP_END);
 
   if (parachute) {
+    /* Four cords, each from inside the canopy's rim, where it is 0.27 out
+       on a diagonal, in to the top of the shoulder on its side, front and
+       back. */
     static const float kCord[4][2] = {
-      { -0.19f, -0.19f }, { 0.19f, -0.19f }, { 0.19f, 0.19f }, { -0.19f, 0.19f }
+      { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f }
     };
     uint8_t stripeCol[4];
     setRgb(canopyCol, 244, 242, 232);
     setRgb(stripeCol, 226, 92, 50);
     setRgb(cordCol, 84, 80, 76);
     for (i = 0; i < 4 && ok; i++) {
-      ok = addBox(out, kCord[i][0] - 0.005f, 0.24f, kCord[i][1] - 0.005f,
-                  kCord[i][0] + 0.005f, 0.63f, kCord[i][1] + 0.005f, cordCol);
+      float rim[3], shoulder[3];
+      rim[0] = kCord[i][0] * 0.19f;
+      rim[1] = 0.62f;
+      rim[2] = kCord[i][1] * 0.19f;
+      shoulder[0] = kCord[i][0] * 0.074f;
+      shoulder[1] = 0.226f;
+      shoulder[2] = kCord[i][1] * 0.018f;
+      ok = addRod(out, rim, shoulder, 0.005f, cordCol);
     }
     ok = ok && scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.60f, 0.67f, 0.31f,
                                      0.29f, 8, PI_F / 8.0f, stripeCol,
