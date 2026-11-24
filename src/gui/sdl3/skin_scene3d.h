@@ -56,6 +56,11 @@ extern "C" {
 #define SKIN_SCENE3D_SHADOW_MAX         1.0f
 #define SKIN_SCENE3D_HAZE_DISTANCE_MIN  0.25f
 #define SKIN_SCENE3D_HAZE_DISTANCE_MAX  1.5f
+/* How many squares one copy of a ground image may cover (GrassRepeat and the
+   rest): from an eighth of a square, past which a copy is finer than the
+   closest camera shows, to sixteen, a whole chunk of the map. */
+#define SKIN_SCENE3D_REPEAT_MIN         0.125f
+#define SKIN_SCENE3D_REPEAT_MAX         16.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
@@ -110,7 +115,32 @@ typedef struct SkinScene3d {
     /* What is not in sight. */
     int32_t remembered;    /* multiplies remembered ground */
     int32_t unseen;        /* ground never seen */
+    /* How many squares one copy of each ground image (3d/ground_<name>.png)
+       covers each way, in the order of the 3D view's surfaces
+       (Scene3dGroundSurface). */
+    float   grassRepeat;
+    float   swampRepeat;
+    float   rubbleRepeat;
+    float   craterRepeat;
+    float   forestFloorRepeat;
+    float   shoreRepeat;
+    float   rockRepeat;
+    float   roadRepeat;
+    float   pavingRepeat;
+    float   kerbRepeat;
+    float   basePadRepeat;
+    float   wallRepeat;
+    float   wallTopRepeat;
+    float   roofRepeat;
+    float   halfWallRepeat;
+    float   halfWallTopRepeat;
+    float   bridgeDeckRepeat;
+    float   bridgeRailRepeat;
+    float   bridgePierRepeat;
 } SkinScene3d;
+
+/* How many of those repeats there are, one for each ground image. */
+#define SKIN_SCENE3D_REPEATS 19
 
 /*********************************************************
  * NAME:          skinScene3dClear

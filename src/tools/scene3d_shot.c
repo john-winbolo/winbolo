@@ -69,10 +69,11 @@
  *
  *  --skin <folder> draws the models from a skin folder's
  *  3d/<name>.glb files where it has them (scene3d_skin.h),
- *  each model it has no usable file for built-in, and the
- *  sample and map scenes in the colours of the [Scene3d]
- *  section of its skin.ini (scene3d_look.h), as the game's
- *  view does with the active skin's.
+ *  each model it has no usable file for built-in, the
+ *  painted ground with its 3d/ground_<name>.png images,
+ *  and the sample and map scenes in the colours of the
+ *  [Scene3d] section of its skin.ini (scene3d_look.h), as
+ *  the game's view does with the active skin's.
  *
  *  --compose shows the scene the way the game will: an SDL
  *  GPU 2D renderer on the same device draws the off-screen
@@ -792,6 +793,41 @@ static void shotSkinNote(void *ctx, const char *name, const char *reason) {
     printf("skin: %s refused: %s\n", name, reason);
   }
 }
+
+/* Hands the drawer --skin's images for painted ground, as the game's view
+ * does, with how often each repeats, and tells the ground builder which
+ * surfaces have one. With no --skin, the repeats alone, which draw
+ * nothing. */
+static void shotGroundImages(Scene3dGpu *gpu) {
+  Scene3dSkinGround ground;
+  float repeat[SCENE3D_SURFACE_COUNT];
+  uint32_t surfaces = 0;
+  for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    repeat[i] = scene3dLookRepeat(&gLook, i);
+  }
+  scene3dGpuSetGroundRepeats(gpu, repeat, SCENE3D_SURFACE_COUNT);
+  if (gSkin == NULL || !scene3dSkinGround(gSkin, &ground)) {
+    return;
+  }
+  if (ground.count > 0 &&
+      scene3dGpuSetGroundImages(gpu, ground.rgba, ground.count, ground.side,
+                                ground.layer, SCENE3D_SURFACE_COUNT)) {
+    for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+      if (ground.layer[i] >= 0) {
+        surfaces |= 1u << i;
+      }
+    }
+    printf("skin: %d ground image%s at %dx%d, %.1f MB on the GPU with their "
+           "smaller copies\n",
+           ground.count, ground.count == 1 ? "" : "s", ground.side,
+           ground.side,
+           (double)ground.count * ground.side * ground.side * 4.0 * 4.0 /
+               3.0 / (1024.0 * 1024.0));
+  }
+  scene3dSkinGroundFree(&ground);
+  scene3dGroundSetSurfaces(surfaces);
+}
+
 /* The triangles of the ground built so far, by what they are: painted
  * ground, rock, water, leaves, the crowns that stand in for leaves far off,
  * everything else, a deep forest's roof of leaves, and the small things on
@@ -2779,6 +2815,7 @@ int main(int argc, char **argv) {
     provider.note = shotSkinNote;
     provider.unused = shotSkinUnused;
     provider.remark = shotSkinRemark;
+    provider.image = shotSkinNote;
     provider.ctx = (void *)o.skin;
     scene3dSkinSetProvider(gSkin, &provider);
     /* The pillboxes, bases, boats and mines the ground builds too. */
@@ -2834,6 +2871,7 @@ int main(int argc, char **argv) {
     goto done;
   }
   printf("MSAA samples: %d\n", scene3dGpuSamples(gpu));
+  shotGroundImages(gpu);
 
   /* The tile sheet: the path given, else data/tile.bmp beside the program
    * or under the current directory. */
@@ -2970,6 +3008,7 @@ done:
   SDL_Quit();
   scene3dGroundSetModels(NULL, NULL);
   scene3dGroundSetColours(NULL);
+  scene3dGroundSetSurfaces(0);
   scene3dSkinDestroy(gSkin);
   return exitCode;
 }

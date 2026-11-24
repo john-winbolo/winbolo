@@ -347,6 +347,42 @@ void scene3dGpuTextureDestroy(Scene3dGpu *gpu, Scene3dGpuTexture *texture);
 #define SCENE3D_LIT_MAP_SIDE 256
 bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares);
 
+/* A skin's images for painted ground (Ground images in scene3d_types.h), in
+ * place of any given before: count images of side by side pixels, side a
+ * power of two, as R, G, B, A bytes one after another, top row first, and
+ * for each of `surfaces` surfaces (Scene3dGroundSurface in
+ * scene3d_ground.h) the image it is drawn with, layer[surface], or -1 for
+ * none. Copied to the GPU at once with smaller copies of each down to a
+ * pixel, which a pixel of ground reads as it is far off; the pixels may be
+ * freed straight after. NULL rgba, or a count of 0, takes them all away. A
+ * surface with no image is drawn as it is built in. False where the GPU
+ * could not take them, and there are then none.
+ *
+ * How the drawer lays them: by world position, flat on level faces, along
+ * and up an upright face from the top edge its vertices give, and on a slant
+ * the two mixed by how the face leans, so that each repeats over the ground
+ * with no seam at a square's or a chunk's edge. A vertex that blends between
+ * squares mixes each square's image by how near its middle is, as the
+ * colours blend, and the built-in look stands for any square whose surface
+ * has none. An image multiplies the vertex's colour, which is the
+ * surface's built-in or skin's colour with its shading, so white in an
+ * image keeps the colour as it is: a pale image is a pattern over the
+ * colour, and an image in full colour wants the surface's [Scene3d] colour
+ * set to white. The built-in pattern of the surface's material (the mottle
+ * of ground, a swamp's mud and reeds, brick courses, slabs, beds of rock) is
+ * not drawn over an image; the light, shadow, haze, remembered ground's
+ * dimming, the grid, and on ground the tint of height and slope and the
+ * contour lines still are. */
+bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
+                               int count, int side, const int *layer,
+                               int surfaces);
+/* How many squares one copy of each surface's image covers, each way, for
+ * `surfaces` surfaces. A surface given none, or 0, is drawn with one pixel
+ * of its image all over: give every surface its repeat
+ * (scene3dLookRepeat). Kept until set again; the next frame has it. */
+void scene3dGpuSetGroundRepeats(Scene3dGpu *gpu, const float *repeat,
+                                int surfaces);
+
 /* An off-screen colour target with its depth buffer. To change size, destroy
  * it and create another. */
 Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,

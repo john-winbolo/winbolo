@@ -162,6 +162,52 @@ typedef struct Scene3dGroundColours {
 
 void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out);
 
+/* The surfaces of painted ground a skin may give an image for, each from its
+ * file 3d/ground_<name>.png or .jpg (scene3dGroundSurfaceName). The first
+ * SCENE3D_SURFACE_BLENDS are the ground of a square that runs into its
+ * neighbours' (grass into swamp, rubble, forest floor, a crater's ground or a
+ * shore's sand), and their images blend as the colours do, between the
+ * squares' middles. The rest meet what is beside them at a hard edge, as
+ * their colours do. A chunk built for images (scene3dGroundSeenSetSurfaces)
+ * marks each vertex of these surfaces in its texture coordinates (Ground
+ * images in scene3d_types.h): those whose surface has an image, and for the
+ * blending surfaces those of a square any of whose nine squares has one. */
+typedef enum Scene3dGroundSurface {
+  SCENE3D_SURFACE_GRASS = 0,  /* grass, and the verge of a road */
+  SCENE3D_SURFACE_SWAMP,
+  SCENE3D_SURFACE_RUBBLE,     /* the ground of a rubble square */
+  SCENE3D_SURFACE_CRATER,     /* a crater and the ground round it */
+  SCENE3D_SURFACE_FOREST_FLOOR,
+  SCENE3D_SURFACE_SHORE,      /* sand along a shore and the bed under water */
+  SCENE3D_SURFACE_ROCK,       /* ground too steep to be anything but rock */
+  SCENE3D_SURFACE_ROAD,       /* a road's asphalt */
+  SCENE3D_SURFACE_PAVING,     /* a paved field */
+  SCENE3D_SURFACE_KERB,       /* a paved field's kerb */
+  SCENE3D_SURFACE_BASE_PAD,
+  SCENE3D_SURFACE_WALL,       /* a building's walls, foot course and all */
+  SCENE3D_SURFACE_WALL_TOP,   /* the cap of a wall and a roof's parapet */
+  SCENE3D_SURFACE_ROOF,
+  SCENE3D_SURFACE_HALF_WALL,  /* the sides of a half building's stumps */
+  SCENE3D_SURFACE_HALF_WALL_TOP,
+  SCENE3D_SURFACE_BRIDGE_DECK, /* a bridge's top, asphalt and kerbs */
+  SCENE3D_SURFACE_BRIDGE_RAIL,
+  SCENE3D_SURFACE_BRIDGE_PIER, /* its piers and its slab's sides and under */
+  SCENE3D_SURFACE_COUNT
+} Scene3dGroundSurface;
+#define SCENE3D_SURFACE_BLENDS 6
+
+/* A surface's name: "grass", "forest_floor", "bridge_rail" and so on, its
+ * file's name without "ground_" and the extension. NULL for no surface. */
+const char *scene3dGroundSurfaceName(int surface);
+
+/* How many squares one copy of a surface's image covers, each way, unless a
+ * skin says otherwise: 2 for the blending surfaces and rock, so that the
+ * image does not repeat with the map's squares, whose edges it would draw;
+ * 1 for roads, paving, kerbs, a base's pad, walls, roofs and a bridge, which
+ * are built square by square and a storey tall; and 0.5 for a half
+ * building, whose stumps are half a square across. 0 for no surface. */
+float scene3dGroundSurfaceRepeat(int surface);
+
 /* What a tilenum index is built as. */
 typedef enum Scene3dGroundKind {
   SCENE3D_GROUND_UNSEEN = 0, /* no geometry */
@@ -325,6 +371,10 @@ typedef struct Scene3dGroundSeen {
      scene3dGroundSeenSetColours. */
   uint8_t              haveColours;
   Scene3dGroundColours colours;
+  /* The surfaces its chunks mark for a skin's images, a bit for each
+     Scene3dGroundSurface; 0, as a zeroed record has, for none:
+     scene3dGroundSeenSetSurfaces. */
+  uint32_t             surfaces;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -344,6 +394,18 @@ void scene3dGroundSetModels(Scene3dGroundModelFn fn, void *ctx);
 bool scene3dGroundSeenSetColours(Scene3dGroundSeen *seen,
                                  const Scene3dGroundColours *colours);
 void scene3dGroundSetColours(const Scene3dGroundColours *colours);
+
+/* The surfaces that have an image, a bit (1 << surface) for each
+ * Scene3dGroundSurface, which the painted chunks built with this record mark
+ * for the drawer; 0 for none, which builds every chunk as it was built before
+ * there were images. A reset keeps them. True when they are not what they
+ * were, and every chunk built with the record is then out of date.
+ * scene3dGroundSetSurfaces is the same for chunks built with no record.
+ * Ground drawn from a tile sheet is never marked. Where swamp has an image,
+ * the built-in look of the ground round it is given no swamp: the drawer's
+ * mud and reeds stand for swamp only where it has none. */
+bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces);
+void scene3dGroundSetSurfaces(uint32_t surfaces);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's

@@ -2828,13 +2828,14 @@ static bool pngInflateFits(Reader *r, const uint8_t *p, size_t len) {
 /* The image the textured primitives name: its bytes found and checked, its
  * size read from its header and checked, and where pixels are wanted, the
  * image decoded into out. */
+static bool readImageBytes(Reader *r, const uint8_t *p, uint32_t length,
+                           const char *mime, Scene3dGltfImage *out,
+                           bool pixels);
+
 static bool readImageOf(Reader *r, Scene3dGltfImage *out, bool pixels) {
   const cJSON *view = r->view[r->imageView];
   const cJSON *mime = member(r->img[r->image], "mimeType");
   uint32_t buffer, offset, length;
-  const uint8_t *p;
-  bool png, jpeg;
-  int w = 0, h = 0, comp = 0;
 
   if (!cJSON_IsObject(view)) return fail(r, "a buffer view is not an object");
   if (!wholeOf(r, view, "buffer", 0xFFFFFFFFu, true, 0, &buffer,
@@ -2849,15 +2850,28 @@ static bool readImageOf(Reader *r, Scene3dGltfImage *out, bool pixels) {
   if ((uint64_t)offset + length > r->binLength) {
     return fail(r, "a buffer view runs past the end of the buffer");
   }
+  return readImageBytes(r, r->bin + offset, length,
+                        cJSON_IsString(mime) ? mime->valuestring : NULL, out,
+                        pixels);
+}
+
+/* An image's PNG or JPEG bytes, length of them at p: checked against the
+ * limits, and, where they read, its size put in out and, where pixels is
+ * true, its pixels decoded into it. mime, where not NULL, is the kind the
+ * bytes must be. */
+static bool readImageBytes(Reader *r, const uint8_t *p, uint32_t length,
+                           const char *mime, Scene3dGltfImage *out,
+                           bool pixels) {
+  bool png, jpeg;
+  int w = 0, h = 0, comp = 0;
+
   if (length > SCENE3D_GLTF_IMAGE_BYTES_MAX) {
     return fail(r, "the image is over the size limit");
   }
-  p = r->bin + offset;
   png = length >= 8u && memcmp(p, kPngSignature, 8) == 0;
   jpeg = length >= 3u && p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF;
   if (!png && !jpeg) return fail(r, "the image is not a PNG or a JPEG");
-  if (cJSON_IsString(mime) &&
-      strcmp(mime->valuestring, png ? "image/png" : "image/jpeg") != 0) {
+  if (mime != NULL && strcmp(mime, png ? "image/png" : "image/jpeg") != 0) {
     return fail(r, "the image is not the kind its mimeType says");
   }
   /* A PNG's own header and chunks first, so its size is checked against
@@ -3061,6 +3075,34 @@ bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
                           bool pixels, const uint8_t *data, size_t size,
                           const uint8_t team[4], const char **reason) {
   return readGlb(out, data, size, team, reason, true, image, pixels);
+}
+
+bool scene3dGltfDecodeImage(const uint8_t *data, size_t size,
+                            Scene3dGltfImage *image, bool pixels,
+                            const char **reason) {
+  const char *unused;
+  Reader r;
+  bool ok;
+
+  if (reason == NULL) reason = &unused;
+  memset(&r, 0, sizeof(r));
+  if (image != NULL) {
+    image->rgba = NULL;
+    image->width = image->height = 0;
+  }
+  if (data == NULL || size == 0) {
+    *reason = "the image is empty";
+    return false;
+  }
+  /* Compared before it is held in 32 bits. */
+  ok = size <= SCENE3D_GLTF_IMAGE_BYTES_MAX
+           ? readImageBytes(&r, data, (uint32_t)size, NULL, image, pixels)
+           : fail(&r, "the image is over the size limit");
+  if (!ok) {
+    scene3dGltfImageFree(image);
+    *reason = r.why != NULL ? r.why : "the image could not be read";
+  }
+  return ok;
 }
 
 bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,

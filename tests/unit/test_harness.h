@@ -5297,6 +5297,16 @@ int run_scene3d_ground_images_none(void);
 int run_scene3d_look_frame(void);
 int run_scene3d_ground_colours_same(void);
 int run_scene3d_ground_colours_skin(void);
+/* A skin's images for the 3D view's painted ground: the surfaces, their
+ * repeats, the marks a chunk carries for them, and how the skin reads and
+ * fits them (test_scene3d_surfaces.c). */
+int run_scene3d_ground_surface_names(void);
+int run_skin_scene3d_repeats(void);
+int run_scene3d_ground_surfaces_none(void);
+int run_scene3d_ground_surfaces_marks(void);
+int run_scene3d_ground_surfaces_some(void);
+int run_scene3d_skin_ground_fit(void);
+int run_scene3d_skin_ground_read(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */
 int run_scene3d_overlay_chunks(void);

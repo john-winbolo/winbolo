@@ -20,8 +20,10 @@
  *Filename:      scene3d_skin_host.h
  *Purpose:
  *  Hands a 3D view the active skin's model files
- *  (3d/<name>.glb, see scene3d/scene3d_skin.h) and the
- *  colours of its world (skin.ini's [Scene3d] section, see
+ *  (3d/<name>.glb, see scene3d/scene3d_skin.h), its images
+ *  for painted ground (3d/ground_<name>.png, which the view
+ *  reads through the same provider) and the colours of its
+ *  world (skin.ini's [Scene3d] section, see
  *  scene3d/scene3d_look.h), and tells it again when the
  *  active skin changes, for every host that draws through a
  *  view: the game, the menu's background game, the Log

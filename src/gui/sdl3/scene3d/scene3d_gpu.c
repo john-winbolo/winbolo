@@ -115,6 +115,9 @@ typedef struct Scene3dVertexUniforms {
                         round the loop (Scene3dGpuDraw.track) */
 } Scene3dVertexUniforms;
 
+/* Rows of four that hold a number for each of painted ground's surfaces. */
+#define SCENE3D_GPU_SURFACE_ROWS ((SCENE3D_SURFACE_COUNT + 3) / 4)
+
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
   float lightDir[4]; /* w: for a draw with small things on the ground, the
@@ -146,7 +149,16 @@ typedef struct Scene3dFragmentUniforms {
                                              round it trees are thinned all
                                              the way */
   float foam[4];    /* what multiplies white water's colour */
+  /* For each of painted ground's surfaces (Scene3dGroundSurface), four to a
+   * row: the layer of the ground's images it is drawn with, -1 for none,
+   * and one over how many squares a copy of it covers. */
+  float groundLayer[SCENE3D_GPU_SURFACE_ROWS][4];
+  float groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
 } Scene3dFragmentUniforms;
+
+/* scene3d.frag.hlsl has five rows of each. */
+typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
+                                                                       : -1];
 
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
 typedef struct Scene3dSkyUniforms {
@@ -221,6 +233,14 @@ struct Scene3dGpu {
    * stands in for it, which is every square in sight. */
   Scene3dGpuTexture       *litMap;
   bool                     litSquares;
+  /* A skin's images for painted ground, one layer each, with what each
+   * surface is drawn with: scene3dGpuSetGroundImages and
+   * scene3dGpuSetGroundRepeats. groundNone, one white layer, is bound where
+   * there are none. */
+  SDL_GPUTexture          *groundImages;
+  SDL_GPUTexture          *groundNone;
+  float                    groundLayer[SCENE3D_GPU_SURFACE_ROWS][4];
+  float                    groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
   /* Shadows. All NULL on a device with no depth format that can be both
    * drawn to and sampled; frames then draw without them. */
   SDL_GPUGraphicsPipeline *shadowPipeline;
@@ -752,7 +772,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kVertCode =
       SCENE3D_SHADER_CODE(kScene3dVert, 0, 1);
   static const Scene3dShaderCode kFragCode =
-      SCENE3D_SHADER_CODE(kScene3dFrag, 3, 1);
+      SCENE3D_SHADER_CODE(kScene3dFrag, 4, 1);
   static const Scene3dShaderCode kScreenCode =
       SCENE3D_SHADER_CODE(kScene3dScreenVert, 0, 0);
   static const Scene3dShaderCode kSkyCode =
@@ -898,13 +918,21 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     texInfo.layer_count_or_depth = 1;
     texInfo.num_levels = 1;
     gpu->white = SDL_CreateGPUTexture(device, &texInfo);
+    /* The same as a set of ground images with one layer. */
+    texInfo.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+    gpu->groundNone = SDL_CreateGPUTexture(device, &texInfo);
 
     static const Uint8 whitePixel[4] = {255, 255, 255, 255};
     ok = (gpu->samplerNearest != NULL && gpu->samplerLinear != NULL &&
           gpu->samplerAtlas != NULL && gpu->samplerModel != NULL &&
-          gpu->white != NULL &&
+          gpu->white != NULL && gpu->groundNone != NULL &&
           scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL, gpu->white,
-                        1, 1, 0, NULL));
+                        1, 1, 0, NULL) &&
+          scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL,
+                        gpu->groundNone, 1, 1, 0, NULL));
+    for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
+      gpu->groundLayer[i / 4][i % 4] = -1.0f;
+    }
     if (!ok) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
                    SDL_GetError());
@@ -940,6 +968,8 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerModel);
   SDL_ReleaseGPUTexture(gpu->device, gpu->white);
+  SDL_ReleaseGPUTexture(gpu->device, gpu->groundNone);
+  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
   scene3dGpuTextureDestroy(gpu, gpu->litMap);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
   for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
@@ -1409,6 +1439,143 @@ bool scene3dGpuSetLitMap(Scene3dGpu *gpu, const uint8_t *rgba, bool squares) {
   SDL_UploadToGPUTexture(copy, &src, &dst, true);
   SDL_EndGPUCopyPass(copy);
   return SDL_SubmitGPUCommandBuffer(cmd);
+}
+
+bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
+                               int count, int side, const int *layer,
+                               int surfaces) {
+  if (gpu == NULL) {
+    return false;
+  }
+  /* A frame already handed over keeps the old images until it is done. */
+  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
+  gpu->groundImages = NULL;
+  for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
+    gpu->groundLayer[i / 4][i % 4] = -1.0f;
+  }
+  if (rgba == NULL || count <= 0 || side <= 0 || layer == NULL ||
+      (side & (side - 1)) != 0) {
+    return rgba == NULL || count <= 0;
+  }
+  /* A level for each halving, down to a single pixel. */
+  int levels = 1;
+  for (int s = side; s > 1; s /= 2) {
+    levels++;
+  }
+  SDL_GPUTextureCreateInfo info;
+  SDL_zero(info);
+  info.type = SDL_GPU_TEXTURETYPE_2D_ARRAY;
+  info.format = SCENE3D_COLOUR_FORMAT;
+  info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  info.width = (Uint32)side;
+  info.height = (Uint32)side;
+  info.layer_count_or_depth = (Uint32)count;
+  info.num_levels = (Uint32)levels;
+  SDL_GPUTexture *texture = SDL_CreateGPUTexture(gpu->device, &info);
+  const size_t each = (size_t)side * (size_t)side * 4u;
+  /* Every size of every layer, one after another, through one transfer
+   * buffer of their own released as soon as the copy is recorded: the
+   * drawer's kept one, cycled for each, would leave a buffer behind for
+   * every copy on Direct3D 12 (SCENE3D_TRANSFER_KEEP). */
+  size_t total = 0;
+  for (int s = side; s >= 1; s /= 2) {
+    total += (size_t)s * (size_t)s * 4u;
+  }
+  total *= (size_t)count;
+  SDL_GPUTransferBuffer *transfer = NULL;
+  uint8_t *mapped = NULL;
+  uint8_t *a = SDL_malloc(each / 4u > 0 ? each / 4u : 4u);
+  uint8_t *b = SDL_malloc(each / 16u > 0 ? each / 16u : 4u);
+  bool ok = texture != NULL && a != NULL && b != NULL &&
+            total <= 0xFFFFFFFFu;
+  if (ok) {
+    SDL_GPUTransferBufferCreateInfo tbInfo;
+    SDL_zero(tbInfo);
+    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbInfo.size = (Uint32)total;
+    transfer = SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+    mapped = transfer != NULL
+                 ? SDL_MapGPUTransferBuffer(gpu->device, transfer, false)
+                 : NULL;
+    ok = mapped != NULL;
+  }
+  /* Each layer at full size, then each smaller copy made from the one
+   * before. */
+  size_t at = 0;
+  for (int k = 0; ok && k < count; k++) {
+    const uint8_t *from = rgba + (size_t)k * each;
+    int s = side;
+    SDL_memcpy(mapped + at, from, each);
+    at += each;
+    for (int level = 1; level < levels; level++) {
+      uint8_t *to = (level & 1) ? a : b;
+      scene3dHalve(to, from, s, s);
+      s /= 2;
+      SDL_memcpy(mapped + at, to, (size_t)s * (size_t)s * 4u);
+      at += (size_t)s * (size_t)s * 4u;
+      from = to;
+    }
+  }
+  if (mapped != NULL) {
+    SDL_UnmapGPUTransferBuffer(gpu->device, transfer);
+  }
+  SDL_GPUCommandBuffer *cmd =
+      ok ? SDL_AcquireGPUCommandBuffer(gpu->device) : NULL;
+  ok = ok && cmd != NULL;
+  if (ok) {
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+    at = 0;
+    for (int k = 0; k < count; k++) {
+      int s = side;
+      for (int level = 0; level < levels; level++, s /= 2) {
+        SDL_GPUTextureTransferInfo src;
+        SDL_GPUTextureRegion dst;
+        SDL_zero(src);
+        SDL_zero(dst);
+        src.transfer_buffer = transfer;
+        src.offset = (Uint32)at;
+        dst.texture = texture;
+        dst.mip_level = (Uint32)level;
+        dst.layer = (Uint32)k;
+        dst.w = (Uint32)s;
+        dst.h = (Uint32)s;
+        dst.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &dst, false);
+        at += (size_t)s * (size_t)s * 4u;
+      }
+    }
+    SDL_EndGPUCopyPass(copy);
+    ok = SDL_SubmitGPUCommandBuffer(cmd);
+  }
+  /* The copy recorded keeps it alive until the GPU has run it. */
+  SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
+  SDL_free(a);
+  SDL_free(b);
+  if (!ok) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: ground images, %d of %dx%d: %s", count, side,
+                 side, SDL_GetError());
+    SDL_ReleaseGPUTexture(gpu->device, texture);
+    return false;
+  }
+  gpu->groundImages = texture;
+  for (int i = 0; i < surfaces && i < SCENE3D_SURFACE_COUNT; i++) {
+    if (layer[i] >= 0 && layer[i] < count) {
+      gpu->groundLayer[i / 4][i % 4] = (float)layer[i];
+    }
+  }
+  return true;
+}
+
+void scene3dGpuSetGroundRepeats(Scene3dGpu *gpu, const float *repeat,
+                                int surfaces) {
+  if (gpu == NULL) {
+    return;
+  }
+  for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
+    float r = repeat != NULL && i < surfaces ? repeat[i] : 0.0f;
+    gpu->groundScale[i / 4][i % 4] = r > 0.0f ? 1.0f / r : 0.0f;
+  }
 }
 
 Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
@@ -1913,6 +2080,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                       : 1.0f;
   }
   fu->foam[3] = 1.0f;
+  /* What each surface of painted ground is drawn with. */
+  SDL_memcpy(fu->groundLayer, gpu->groundLayer, sizeof fu->groundLayer);
+  SDL_memcpy(fu->groundScale, gpu->groundScale, sizeof fu->groundScale);
   /* A frame that gives no time is drawn by this clock, kept under an hour so
    * the float holds a millisecond. */
   fu->shadow[2] = frame->time != 0.0f
@@ -2179,6 +2349,14 @@ static void scene3dLitBinding(const Scene3dGpu *gpu,
   binding->sampler = gpu->samplerLinear;
 }
 
+/* The ground's images' binding, or one white layer where there are none. */
+static void scene3dGroundBinding(const Scene3dGpu *gpu,
+                                 SDL_GPUTextureSamplerBinding *binding) {
+  binding->texture =
+      gpu->groundImages != NULL ? gpu->groundImages : gpu->groundNone;
+  binding->sampler = gpu->samplerModel;
+}
+
 /* A draw's own motion and the matrix that places it. A draw that says its
  * motion is in its own field is taken at its word and its matrix left as it
  * is, whatever its bottom row holds; any other may carry the motion in that
@@ -2202,7 +2380,7 @@ static bool scene3dThinnedAdd(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
  * drawn again at the end. */
 static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                              uint32_t blend, Uint32 first, Uint32 count,
-                             SDL_GPUTextureSamplerBinding samplers[3],
+                             SDL_GPUTextureSamplerBinding samplers[4],
                              SDL_GPUBufferBinding *vertexBinding,
                              SDL_GPUBufferBinding *indexBinding) {
   int pipeline =
@@ -2240,8 +2418,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 
   /* The draw's texture, then the shadow map (plain white, which reads as
    * nothing in the way, in a frame without shadows), then how lit each
-   * square is. */
-  SDL_memset(samplers, 0, 3 * sizeof samplers[0]);
+   * square is, then the ground's images. */
+  SDL_memset(samplers, 0, 4 * sizeof samplers[0]);
   if (draw->texture != NULL) {
     samplers[0].texture = draw->texture->texture;
     samplers[0].sampler = draw->texture->sampler;
@@ -2252,7 +2430,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   samplers[1].texture = gpu->shadowCmd != NULL ? gpu->shadowMap : gpu->white;
   samplers[1].sampler = gpu->samplerNearest;
   scene3dLitBinding(gpu, &samplers[2]);
-  SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 3);
+  scene3dGroundBinding(gpu, &samplers[3]);
+  SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 4);
 
   SDL_zerop(vertexBinding);
   SDL_zerop(indexBinding);
@@ -2544,7 +2723,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     return;
   }
 
-  SDL_GPUTextureSamplerBinding samplers[3];
+  SDL_GPUTextureSamplerBinding samplers[4];
   SDL_GPUBufferBinding vertexBinding, indexBinding;
   bool drew = false;
   gpu->thinning = inView && scene3dThinsTrees(gpu, mesh, centre, radius);
@@ -2627,6 +2806,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
         draw->texture != NULL ? draw->texture->sampler : gpu->samplerNearest;
     samplers[1].sampler = gpu->samplerNearest;
     scene3dLitBinding(gpu, &samplers[2]);
+    scene3dGroundBinding(gpu, &samplers[3]);
     SDL_zero(vertexBinding);
     SDL_zero(indexBinding);
     vertexBinding.buffer = mesh->vertexBuffer;
@@ -2648,7 +2828,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                                  &gpu->shadowFragmentUniforms,
                                  sizeof gpu->shadowFragmentUniforms);
   samplers[1].texture = gpu->white;
-  SDL_BindGPUFragmentSamplers(gpu->shadowPass, 0, samplers, 3);
+  SDL_BindGPUFragmentSamplers(gpu->shadowPass, 0, samplers, 4);
   SDL_BindGPUVertexBuffers(gpu->shadowPass, 0, &vertexBinding, 1);
   SDL_BindGPUIndexBuffer(gpu->shadowPass, &indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -2881,7 +3061,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   }
   for (int i = 0; i < gpu->keptCount; i++) {
     const Scene3dKept *k = &gpu->kept[i];
-    SDL_GPUTextureSamplerBinding samplers[3];
+    SDL_GPUTextureSamplerBinding samplers[4];
     SDL_GPUBufferBinding vertexBinding, indexBinding;
     if (k->count == 0 || (k->draw.mesh == NULL && gpu->batchCount == 0)) {
       continue;
@@ -2906,7 +3086,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
       gpu->thinDepth = pass == 0;
       for (int i = 0; i < gpu->thinnedCount; i++) {
         const Scene3dKept *k = &gpu->thinned[i];
-        SDL_GPUTextureSamplerBinding samplers[3];
+        SDL_GPUTextureSamplerBinding samplers[4];
         SDL_GPUBufferBinding vertexBinding, indexBinding;
         scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first,
                          k->count, samplers, &vertexBinding, &indexBinding);

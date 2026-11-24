@@ -79,6 +79,10 @@ BOLO_STATIC_ASSERT(sizeof(kGroundKeys) / sizeof(kGroundKeys[0]) ==
                        sizeof(Scene3dGroundColours) / 3,
                    scene3d_look_ground_keys_cover_every_colour);
 
+/* One repeat in the skin's section for each surface, in its order. */
+BOLO_STATIC_ASSERT(SKIN_SCENE3D_REPEATS == SCENE3D_SURFACE_COUNT,
+                   scene3d_look_a_repeat_for_every_surface);
+
 /* A skin's colour, 0xRRGGBB, as 0..1. False for none. */
 static bool colourOf(int32_t rgb, float out[3]) {
   if (rgb == SKIN_COLOUR_NONE) return false;
@@ -148,6 +152,27 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     to[2] = (uint8_t)(rgb & 0xff);
     look->haveGround = true;
   }
+
+  /* The repeats lie in a row in the surfaces' order. Held to their range
+   * again for a section filled in by hand. */
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    float r = *(const float *)(const void *)((const char *)skin +
+                                             offsetof(SkinScene3d,
+                                                      grassRepeat) +
+                                             i * sizeof(float));
+    if (r < 0.0f) continue;
+    if (r < SKIN_SCENE3D_REPEAT_MIN) r = SKIN_SCENE3D_REPEAT_MIN;
+    if (r > SKIN_SCENE3D_REPEAT_MAX) r = SKIN_SCENE3D_REPEAT_MAX;
+    look->repeat[i] = r;
+  }
+}
+
+float scene3dLookRepeat(const Scene3dLook *look, int surface) {
+  if (surface < 0 || surface >= SCENE3D_SURFACE_COUNT) return 0.0f;
+  if (look != NULL && look->repeat[surface] > 0.0f) {
+    return look->repeat[surface];
+  }
+  return scene3dGroundSurfaceRepeat(surface);
 }
 
 bool scene3dLookIsBuiltIn(const Scene3dLook *look) {

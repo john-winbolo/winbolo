@@ -110,7 +110,35 @@ static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("BridgePier",   bridgePier),
     COLOUR_KEY("Remembered",   remembered),
     COLOUR_KEY("Unseen",       unseen),
+#define REPEAT_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_REPEAT_MIN, SKIN_SCENE3D_REPEAT_MAX)
+    REPEAT_KEY("GrassRepeat",       grassRepeat),
+    REPEAT_KEY("SwampRepeat",       swampRepeat),
+    REPEAT_KEY("RubbleRepeat",      rubbleRepeat),
+    REPEAT_KEY("CraterRepeat",      craterRepeat),
+    REPEAT_KEY("ForestFloorRepeat", forestFloorRepeat),
+    REPEAT_KEY("ShoreRepeat",       shoreRepeat),
+    REPEAT_KEY("RockRepeat",        rockRepeat),
+    REPEAT_KEY("RoadRepeat",        roadRepeat),
+    REPEAT_KEY("PavingRepeat",      pavingRepeat),
+    REPEAT_KEY("KerbRepeat",        kerbRepeat),
+    REPEAT_KEY("BasePadRepeat",     basePadRepeat),
+    REPEAT_KEY("WallRepeat",        wallRepeat),
+    REPEAT_KEY("WallTopRepeat",     wallTopRepeat),
+    REPEAT_KEY("RoofRepeat",        roofRepeat),
+    REPEAT_KEY("HalfWallRepeat",    halfWallRepeat),
+    REPEAT_KEY("HalfWallTopRepeat", halfWallTopRepeat),
+    REPEAT_KEY("BridgeDeckRepeat",  bridgeDeckRepeat),
+    REPEAT_KEY("BridgeRailRepeat",  bridgeRailRepeat),
+    REPEAT_KEY("BridgePierRepeat",  bridgePierRepeat),
+#undef REPEAT_KEY
 };
+
+/* The repeats are the last of the entries, one for each ground image. */
+BOLO_STATIC_ASSERT(offsetof(SkinScene3d, bridgePierRepeat) -
+                           offsetof(SkinScene3d, grassRepeat) ==
+                       (SKIN_SCENE3D_REPEATS - 1) * sizeof(float),
+                   skin_scene3d_repeats_are_in_a_row);
 
 #define SCENE3D_KEY_COUNT (sizeof(kScene3dKeys) / sizeof(kScene3dKeys[0]))
 

@@ -63,7 +63,7 @@ static bool hostFetch(void *ctx, const char *name, uint8_t **data,
   if (len > SCENE3D_GLTF_READ_FILE_MAX) {
     /* The reader would refuse it by its length; it is not copied to be. */
     WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "3D view (%s): skin model %s refused: the file is over the "
+                "3D view (%s): skin file %s refused: the file is over the "
                 "size limit",
                 h->who != NULL ? h->who : "?", name);
     SDL_free(buf);
@@ -98,10 +98,28 @@ static void hostUnused(void *ctx, const char *name, const char *reason) {
               h->who != NULL ? h->who : "?", name, reason);
 }
 
+static void hostImage(void *ctx, const char *name, const char *reason) {
+  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
+  const char *who = h->who != NULL ? h->who : "?";
+  if (reason == NULL) {
+    WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin ground image %s used",
+                who, name);
+  } else {
+    WB_LOG_WARN(WB_LOG_CAT_GUI,
+                "3D view (%s): skin ground image %s refused: %s; that "
+                "surface keeps the built-in look",
+                who, name, reason);
+  }
+}
+
 static void hostRemark(void *ctx, const char *name, const char *what) {
   const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
-  WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin model %s: %s",
-              h->who != NULL ? h->who : "?", name, what);
+  /* The ground's images are remarked on as well as the models. */
+  bool ground = SDL_strncmp(name, SCENE3D_SKIN_FOLDER "ground_",
+                            SDL_strlen(SCENE3D_SKIN_FOLDER "ground_")) == 0;
+  WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin %s %s: %s",
+              h->who != NULL ? h->who : "?",
+              ground ? "ground image" : "model", name, what);
 }
 
 /* Opens WINBOLO_DEBUG_SKIN3D's skin the first time it is asked for. */
@@ -194,6 +212,7 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   provider.note = hostNote;
   provider.unused = hostUnused;
   provider.remark = hostRemark;
+  provider.image = hostImage;
   provider.ctx = h;
   scene3dViewSetSkinModels(view, h->debug != NULL || serial != 0 ? &provider
                                                                  : NULL);

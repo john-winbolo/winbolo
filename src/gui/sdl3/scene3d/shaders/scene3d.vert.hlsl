@@ -66,6 +66,11 @@ struct VertexOutput {
                                   smeared at full blur, half a square of the
                                   loop in its coordinates; zero for anything
                                   else */
+  nointerpolation float2 ground : TEXCOORD8; /* the texture coordinates as
+                                  they are, for painted ground that names a
+                                  skin's image in them (Ground images in
+                                  scene3d_types.h): the same at every corner
+                                  of such a triangle, and never blended */
   float4 clipPos  : SV_Position;
 };
 
@@ -183,6 +188,7 @@ VertexOutput main(VertexInput input) {
    * upper 3x3 is enough for a normal. */
   output.normal = mul((float3x3)uModel, input.normal);
   output.uv = uv;
+  output.ground = input.uv;
   output.tag = float2(material, input.tag.y);
   output.colour = colour;
   output.clipPos = mul(uViewProj, world);

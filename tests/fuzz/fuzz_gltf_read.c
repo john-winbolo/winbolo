@@ -21,6 +21,11 @@
  * coordinate 0 or more and within SCENE3D_GLTF_READ_UV_MAX or none, and an
  * image within the limits, every byte of it read; a refusal leaves the mesh
  * and the image empty.
+ *
+ * Last, each input is read as an image file on its own, as a skin's images
+ * for the ground are (scene3dGltfDecodeImage): an image that comes back is
+ * within the limits, every byte of it read, and a refusal leaves it empty
+ * and says why.
  */
 #include <math.h>
 #include <stdint.h>
@@ -102,6 +107,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     } else {
         check(why != NULL && why[0] != '\0');
         check(mesh.vertCount == 0 && mesh.indexCount == 0);
+        check(image.rgba == NULL && image.width == 0 && image.height == 0);
+    }
+
+    why = NULL;
+    if (scene3dGltfDecodeImage(copy, size, &image, 1, &why)) {
+        unsigned sum = 0;
+        size_t n;
+        check(image.rgba != NULL);
+        check(image.width > 0 && image.width <= SCENE3D_GLTF_IMAGE_SIDE_MAX);
+        check(image.height > 0 && image.height <= SCENE3D_GLTF_IMAGE_SIDE_MAX);
+        n = (size_t)image.width * (size_t)image.height * 4u;
+        for (i = 0; i < n; i++) sum += image.rgba[i];
+        s_sink = sum;
+        scene3dGltfImageFree(&image);
+    } else {
+        check(why != NULL && why[0] != '\0');
         check(image.rgba == NULL && image.width == 0 && image.height == 0);
     }
     free(copy);

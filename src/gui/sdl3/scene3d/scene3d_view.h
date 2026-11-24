@@ -126,15 +126,18 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
  * set, each model falling back to the built-in one; or NULL (or a NULL
  * fetch) for the built-in models alone, which a new view has. Every model and
  * chunk is then built again, so a host calls it again when its skin changes.
- */
+ * The skin's images for painted ground (Ground images in scene3d_skin.h)
+ * come through the same provider: they are read and handed to the drawer
+ * before the next frame or picture of a square is drawn. */
 void scene3dViewSetSkinModels(Scene3dView *v,
                               const struct Scene3dSkinProvider *provider);
 
 /* The colours of the world (scene3d_look.h): the sky, the light, the haze,
  * the water and the ground. Copied. NULL, or a look that gives nothing, is
  * the built-in colours, which a new view has. When the ground's colours are
- * not what they were, every chunk is built again; the rest comes in with the
- * next frame. A host calls it again when its skin changes. */
+ * not what they were, every chunk is built again; the rest, how often the
+ * ground's images repeat among it, comes in with the next frame. A host
+ * calls it again when its skin changes. */
 void scene3dViewSetLook(Scene3dView *v, const struct Scene3dLook *look);
 
 /* Forgets the ground it has built, for a new map or a new game. */

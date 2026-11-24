@@ -1301,3 +1301,251 @@ bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
   if (ok && image != NULL) *image = got.id;
   return ok;
 }
+
+/* ---- ground images ---- */
+
+static void groundEmpty(Scene3dSkinGround *ground) {
+  int i;
+  ground->count = 0;
+  ground->side = 0;
+  ground->rgba = NULL;
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) ground->layer[i] = -1;
+}
+
+void scene3dSkinGroundFree(Scene3dSkinGround *ground) {
+  if (ground == NULL) return;
+  free(ground->rgba);
+  groundEmpty(ground);
+}
+
+const char *scene3dSkinGroundRefusal(int width, int height) {
+  if (width != height) return "the image is not square";
+  if (width < SCENE3D_SKIN_GROUND_SIDE_LEAST) {
+    return "the image is under 16 pixels across";
+  }
+  if (width > SCENE3D_GLTF_IMAGE_SIDE_MAX) {
+    return "the image is over the size limit in pixels";
+  }
+  if ((width & (width - 1)) != 0) {
+    return "the image's width is not a power of two";
+  }
+  return NULL;
+}
+
+/* Halves a square image `side` pixels across: each pixel of dst the mean of
+ * two by two of src. */
+static void groundHalve(uint8_t *dst, const uint8_t *src, int side) {
+  int half = side / 2, x, y, c;
+  for (y = 0; y < half; y++) {
+    for (x = 0; x < half; x++) {
+      const uint8_t *a = &src[((size_t)(y * 2) * (size_t)side + (size_t)(x * 2)) * 4];
+      const uint8_t *b = a + (size_t)side * 4;
+      uint8_t *out = &dst[((size_t)y * (size_t)half + (size_t)x) * 4];
+      for (c = 0; c < 4; c++) {
+        out[c] = (uint8_t)(((unsigned)a[c] + a[c + 4] + b[c] + b[c + 4] + 2u) / 4u);
+      }
+    }
+  }
+}
+
+/* Spreads a square image `from` pixels across over `to`, more, as the image
+ * repeats: each new pixel the four of the image nearest it, mixed by how
+ * near, so the copy repeats with no seam as the image does. Both sides are
+ * powers of two. */
+static void groundSpread(uint8_t *dst, int to, const uint8_t *src, int from) {
+  float step = (float)from / (float)to;
+  int x, y, c;
+  for (y = 0; y < to; y++) {
+    float fy = ((float)y + 0.5f) * step - 0.5f;
+    int y0 = (int)floorf(fy);
+    float ty = fy - (float)y0;
+    int ya = y0 & (from - 1), yb = (y0 + 1) & (from - 1);
+    for (x = 0; x < to; x++) {
+      float fx = ((float)x + 0.5f) * step - 0.5f;
+      int x0 = (int)floorf(fx);
+      float tx = fx - (float)x0;
+      int xa = x0 & (from - 1), xb = (x0 + 1) & (from - 1);
+      const uint8_t *p00 = &src[((size_t)ya * (size_t)from + (size_t)xa) * 4];
+      const uint8_t *p10 = &src[((size_t)ya * (size_t)from + (size_t)xb) * 4];
+      const uint8_t *p01 = &src[((size_t)yb * (size_t)from + (size_t)xa) * 4];
+      const uint8_t *p11 = &src[((size_t)yb * (size_t)from + (size_t)xb) * 4];
+      uint8_t *out = &dst[((size_t)y * (size_t)to + (size_t)x) * 4];
+      for (c = 0; c < 4; c++) {
+        float top = (float)p00[c] + ((float)p10[c] - (float)p00[c]) * tx;
+        float low = (float)p01[c] + ((float)p11[c] - (float)p01[c]) * tx;
+        out[c] = (uint8_t)(top + (low - top) * ty + 0.5f);
+      }
+    }
+  }
+}
+
+/* An image `from` pixels across brought to `to` into dst, through spare,
+ * room for a quarter of the image, where it is halved more than once. */
+static void groundResize(uint8_t *dst, int to, const uint8_t *src, int from,
+                         uint8_t *spare) {
+  if (from == to) {
+    memcpy(dst, src, (size_t)to * (size_t)to * 4u);
+  } else if (from < to) {
+    groundSpread(dst, to, src, from);
+  } else {
+    /* Each halving into whichever buffer leaves the last one in dst. */
+    int halvings = 0, side, k;
+    const uint8_t *at = src;
+    for (side = from; side > to; side /= 2) halvings++;
+    for (k = 0, side = from; side > to; k++, side /= 2) {
+      uint8_t *into = ((halvings - 1 - k) % 2 == 0) ? dst : spare;
+      groundHalve(into, at, side);
+      at = into;
+    }
+  }
+}
+
+bool scene3dSkinGroundFit(const uint8_t *const images[SCENE3D_SURFACE_COUNT],
+                          const int side[SCENE3D_SURFACE_COUNT], size_t cap,
+                          Scene3dSkinGround *out) {
+  uint8_t *spare = NULL;
+  size_t each;
+  int count = 0, most = 0, target, i, n = 0;
+
+  if (out == NULL) return false;
+  groundEmpty(out);
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    if (images[i] == NULL ||
+        scene3dSkinGroundRefusal(side[i], side[i]) != NULL) {
+      continue;
+    }
+    count++;
+    if (side[i] > most) most = side[i];
+  }
+  if (count == 0) return true;
+  target = most > SCENE3D_SKIN_GROUND_SIDE_MAX ? SCENE3D_SKIN_GROUND_SIDE_MAX
+                                               : most;
+  while (target > SCENE3D_SKIN_GROUND_SIDE_LEAST &&
+         (size_t)count * (size_t)target * (size_t)target * 4u > cap) {
+    target /= 2;
+  }
+  each = (size_t)target * (size_t)target * 4u;
+  /* Not even at the least size: nothing is taken. */
+  if ((size_t)count * each > cap) return true;
+  out->rgba = (uint8_t *)malloc((size_t)count * each);
+  if (most > target) {
+    spare = (uint8_t *)malloc((size_t)most * (size_t)most);
+  }
+  if (out->rgba == NULL || (most > target && spare == NULL)) {
+    free(spare);
+    scene3dSkinGroundFree(out);
+    return false;
+  }
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    uint8_t *dst;
+    size_t p;
+    if (images[i] == NULL ||
+        scene3dSkinGroundRefusal(side[i], side[i]) != NULL) {
+      continue;
+    }
+    dst = out->rgba + (size_t)n * each;
+    groundResize(dst, target, images[i], side[i], spare);
+    for (p = 3; p < each; p += 4) dst[p] = 255;
+    out->layer[i] = n++;
+  }
+  free(spare);
+  out->count = count;
+  out->side = target;
+  return true;
+}
+
+bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out) {
+  static const char *const kKinds[2] = { ".png", ".jpg" };
+  uint8_t *pixels[SCENE3D_SURFACE_COUNT];
+  const uint8_t *images[SCENE3D_SURFACE_COUNT];
+  int side[SCENE3D_SURFACE_COUNT], from[SCENE3D_SURFACE_COUNT];
+  char names[SCENE3D_SURFACE_COUNT][SKIN_NAME_SIZE];
+  bool ok = true;
+  int i, k;
+
+  if (out == NULL) return false;
+  groundEmpty(out);
+  if (s == NULL || !s->haveProvider) return true;
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    Scene3dGltfImage image;
+    uint8_t *data = NULL;
+    size_t size = 0;
+    const char *why = NULL;
+    bool found = false;
+
+    pixels[i] = NULL;
+    images[i] = NULL;
+    side[i] = from[i] = 0;
+    names[i][0] = '\0';
+    for (k = 0; k < 2 && !found; k++) {
+      snprintf(names[i], sizeof(names[i]), "%sground_%s%s",
+               SCENE3D_SKIN_FOLDER, scene3dGroundSurfaceName(i), kKinds[k]);
+      found = s->provider.fetch(s->provider.ctx, names[i], &data, &size);
+    }
+    if (!found) {
+      names[i][0] = '\0';
+      continue;
+    }
+    if (!scene3dGltfDecodeImage(data, size, &image, true, &why)) {
+      free(data);
+      if (s->provider.image != NULL) {
+        s->provider.image(s->provider.ctx, names[i], why);
+      }
+      continue;
+    }
+    free(data);
+    why = scene3dSkinGroundRefusal(image.width, image.height);
+    if (why != NULL) {
+      scene3dGltfImageFree(&image);
+      if (s->provider.image != NULL) {
+        s->provider.image(s->provider.ctx, names[i], why);
+      }
+      continue;
+    }
+    from[i] = image.width;
+    /* Brought down to the most that is drawn at once, so that nineteen
+     * images of the largest size are never held together. */
+    while (image.width > SCENE3D_SKIN_GROUND_SIDE_MAX) {
+      int half = image.width / 2;
+      uint8_t *smaller = (uint8_t *)malloc((size_t)half * (size_t)half * 4u);
+      if (smaller == NULL) {
+        ok = false;
+        break;
+      }
+      groundHalve(smaller, image.rgba, image.width);
+      free(image.rgba);
+      image.rgba = smaller;
+      image.width = image.height = half;
+    }
+    if (!ok) {
+      scene3dGltfImageFree(&image);
+      break;
+    }
+    pixels[i] = image.rgba;
+    images[i] = image.rgba;
+    side[i] = image.width;
+    if (s->provider.image != NULL) {
+      s->provider.image(s->provider.ctx, names[i], NULL);
+    }
+  }
+  ok = ok && scene3dSkinGroundFit(images, side, SCENE3D_SKIN_GROUND_BYTES_MAX,
+                                  out);
+  for (i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    if (ok && images[i] != NULL && s->provider.remark != NULL) {
+      char said[SKIN_SAID_SIZE];
+      if (out->layer[i] < 0) {
+        s->provider.remark(s->provider.ctx, names[i],
+                           "left out: the ground's images do not fit in "
+                           "their memory at any size");
+      } else if (from[i] != out->side) {
+        snprintf(said, sizeof(said),
+                 "drawn at %d pixels across, scaled from %d", out->side,
+                 from[i]);
+        s->provider.remark(s->provider.ctx, names[i], said);
+      }
+    }
+    free(pixels[i]);
+  }
+  if (!ok) scene3dSkinGroundFree(out);
+  return ok;
+}

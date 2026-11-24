@@ -43,7 +43,10 @@
  *    Remembered  multiplies remembered ground; built in,
  *                SCENE3D_REMEMBERED_*
  *  and the rest are the ground builder's
- *  (Scene3dGroundColours in scene3d_ground.h).
+ *  (Scene3dGroundColours in scene3d_ground.h). A look also
+ *  says how many squares each of the skin's ground images
+ *  covers (GrassRepeat and the rest), which the view hands
+ *  its drawer with the images.
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -85,6 +88,10 @@ typedef struct Scene3dLook {
    * whether it names any. */
   bool                 haveGround;
   Scene3dGroundColours ground;
+  /* How many squares one copy of each surface's image covers
+   * (Scene3dGroundSurface), where the skin says; 0 for the built-in
+   * scene3dGroundSurfaceRepeat. */
+  float                repeat[SCENE3D_SURFACE_COUNT];
 } Scene3dLook;
 
 /* The look that changes nothing. */
@@ -101,6 +108,11 @@ bool scene3dLookSame(const Scene3dLook *a, const Scene3dLook *b);
 
 /* The ground's colours to build with, NULL for the built-in set. */
 const Scene3dGroundColours *scene3dLookGround(const Scene3dLook *look);
+
+/* How many squares one copy of a surface's image covers: the skin's
+ * <Surface>Repeat, or the built-in. A NULL look is the built-in; 0 for no
+ * surface. */
+float scene3dLookRepeat(const Scene3dLook *look, int surface);
 
 /* Puts a look into a frame that has been filled in as it would be without
  * one: the colours it gives, and in place of the frame's own, the light, the

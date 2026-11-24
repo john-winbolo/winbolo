@@ -421,6 +421,17 @@ bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
                           bool pixels, const uint8_t *data, size_t size,
                           const uint8_t team[4], const char **reason);
 
+/* An image file's bytes on their own, a PNG or a JPEG, read as an image
+ * kept in a model file is: no more than SCENE3D_GLTF_IMAGE_BYTES_MAX bytes
+ * and SCENE3D_GLTF_IMAGE_SIDE_MAX pixels each way by its header, a PNG's
+ * data inflating to no more than its header says, all checked before
+ * anything is decoded. True with image (when not NULL) holding its width
+ * and height and, where pixels is true, its decoded pixels, owned by the
+ * caller; false with image emptied and *reason (when not NULL) saying why. */
+bool scene3dGltfDecodeImage(const uint8_t *data, size_t size,
+                            Scene3dGltfImage *image, bool pixels,
+                            const char **reason);
+
 /* How far a model's texture coordinates move for each square round each
  * track's loop, as the file lays them: advance[0] for the left track (x < 0,
  * the drawer's SCENE3D_ANIM_TRACK_LEFT), advance[1] the right, each u then v.

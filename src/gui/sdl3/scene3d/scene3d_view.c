@@ -253,6 +253,9 @@ struct Scene3dView {
   Scene3dLook  look;
   ViewTexture  textures[VIEW_MAX_TEXTURES];
   int          textureCount;
+  /* The skin's images for painted ground are to be read again and handed to
+   * the drawer before the next chunk is built: the skin has changed. */
+  bool         groundImagesStale;
 
   Scene3dGpuMesh *hoverMesh;
   Scene3dGpuMesh *gunsightMesh;
@@ -470,6 +473,46 @@ static void viewDropChunkImages(Scene3dView *v, ViewChunkImages **images) {
   *images = NULL;
 }
 
+/* Tells the drawer how many squares a copy of each ground image covers, as
+ * the look says. */
+static void viewSetGroundRepeats(Scene3dView *v) {
+  float repeat[SCENE3D_SURFACE_COUNT];
+  for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+    repeat[i] = scene3dLookRepeat(&v->look, i);
+  }
+  scene3dGpuSetGroundRepeats(v->gpu, repeat, SCENE3D_SURFACE_COUNT);
+}
+
+static void viewDropChunks(Scene3dView *v);
+
+/* Reads the skin's images for painted ground, when the skin has changed,
+ * hands them to the drawer and tells the ground's record which surfaces
+ * have one; where that is not what it was, every chunk is built again. */
+static void viewSyncGroundImages(Scene3dView *v) {
+  Scene3dSkinGround ground;
+  uint32_t surfaces = 0;
+  if (!v->groundImagesStale) {
+    return;
+  }
+  v->groundImagesStale = false;
+  if (scene3dSkinGround(v->skin, &ground) &&
+      scene3dGpuSetGroundImages(v->gpu, ground.rgba, ground.count,
+                                ground.side, ground.layer,
+                                SCENE3D_SURFACE_COUNT)) {
+    for (int i = 0; i < SCENE3D_SURFACE_COUNT; i++) {
+      if (ground.layer[i] >= 0) {
+        surfaces |= 1u << i;
+      }
+    }
+  } else {
+    scene3dGpuSetGroundImages(v->gpu, NULL, 0, 0, NULL, 0);
+  }
+  scene3dSkinGroundFree(&ground);
+  if (scene3dGroundSeenSetSurfaces(v->seen, surfaces)) {
+    viewDropChunks(v);
+  }
+}
+
 static void viewDropChunks(Scene3dView *v) {
   for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
     if (v->chunk[i] != NULL) {
@@ -539,6 +582,7 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
     scene3dViewDestroy(v);
     return NULL;
   }
+  viewSetGroundRepeats(v);
   scene3dEntityStateSetGround(v->entities, v->seen);
   scene3dGpuSetEntities(v->gpu, v->entities);
   v->camera.entities = v->entities;
@@ -900,6 +944,9 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   viewDropModels(v);
   v->modelsGen++;
   viewDropChunks(v);
+  /* Its images for the ground come through the same provider, read before
+   * the next chunk is built. */
+  v->groundImagesStale = true;
 }
 
 void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
@@ -917,6 +964,8 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   v->look = now;
   v->modelsGen++;
+  /* How the ground's images repeat is the drawer's alone. */
+  viewSetGroundRepeats(v);
   /* The ground's colours are in its chunks' vertices, so a change of them
    * builds every chunk again. The sky, light and haze are the frame's, and
    * the next frame has them. */
@@ -2055,6 +2104,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       memcpy(frame.focus, sharp->pos, sizeof frame.focus);
     }
   }
+  /* A new skin's images for the ground go to the drawer before the frame
+   * that draws them begins. */
+  viewSyncGroundImages(v);
   if (!scene3dGpuFrameBegin(v->gpu, v->target, &frame)) {
     return NULL;
   }
@@ -2416,7 +2468,8 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   const int sq = VIEW_PICTURE_SQUARE;
   bool tiles = v->groundTiles && v->haveAtlas;
   OverviewMap *om = malloc(sizeof *om);
-  Scene3dGroundSeen *seen = malloc(sizeof *seen);
+  /* Zeroed, so that what a reset keeps is the built-in. */
+  Scene3dGroundSeen *seen = calloc(1, sizeof *seen);
   if (om == NULL || seen == NULL) {
     free(om);
     free(seen);
@@ -2439,6 +2492,9 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenReset(seen);
   scene3dGroundSeenSetDetail(seen, false);
   scene3dGroundSeenSetLitByDrawer(seen, false);
+  /* The skin's images, as the view's own ground wears them. */
+  viewSyncGroundImages(v);
+  scene3dGroundSeenSetSurfaces(seen, v->seen->surfaces);
   scene3dGroundSeenSetModels(seen,
                              scene3dSkinHasProvider(v->skin)
                                  ? scene3dSkinBuildModel

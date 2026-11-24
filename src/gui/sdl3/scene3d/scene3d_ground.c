@@ -458,14 +458,84 @@ bool scene3dGroundSeenSetColours(Scene3dGroundSeen *seen,
   return true;
 }
 
+/* ---- a skin's images ---- */
+
+static const struct {
+  const char *name;
+  float       repeat;
+} kSurfaces[SCENE3D_SURFACE_COUNT] = {
+  { "grass", 2.0f },        { "swamp", 2.0f },
+  { "rubble", 2.0f },       { "crater", 2.0f },
+  { "forest_floor", 2.0f }, { "shore", 2.0f },
+  { "rock", 2.0f },         { "road", 1.0f },
+  { "paving", 1.0f },       { "kerb", 1.0f },
+  { "base_pad", 1.0f },     { "wall", 1.0f },
+  { "wall_top", 1.0f },     { "roof", 1.0f },
+  { "half_wall", 0.5f },    { "half_wall_top", 0.5f },
+  { "bridge_deck", 1.0f },  { "bridge_rail", 1.0f },
+  { "bridge_pier", 1.0f }
+};
+
+const char *scene3dGroundSurfaceName(int surface) {
+  if (surface < 0 || surface >= SCENE3D_SURFACE_COUNT) return NULL;
+  return kSurfaces[surface].name;
+}
+
+float scene3dGroundSurfaceRepeat(int surface) {
+  if (surface < 0 || surface >= SCENE3D_SURFACE_COUNT) return 0.0f;
+  return kSurfaces[surface].repeat;
+}
+
+/* Every surface's bit. */
+#define SURFACES_ALL ((1u << SCENE3D_SURFACE_COUNT) - 1u)
+/* The blending surfaces' bits. */
+#define SURFACES_BLENDING ((1u << SCENE3D_SURFACE_BLENDS) - 1u)
+
+/* The surfaces the chunk being built marks: its record's, or the process's
+ * for a chunk built with no record; none for ground from a tile sheet. */
+static uint32_t gSurfaces = 0;
+static uint32_t gProcessSurfaces = 0;
+
+void scene3dGroundSetSurfaces(uint32_t surfaces) {
+  gProcessSurfaces = surfaces & SURFACES_ALL;
+}
+
+bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces) {
+  if (seen == NULL) return false;
+  surfaces &= SURFACES_ALL;
+  if (seen->surfaces == surfaces) return false;
+  seen->surfaces = surfaces;
+  return true;
+}
+
+static bool surfaceHasImage(int surface) {
+  return surface >= 0 && surface < SCENE3D_SURFACE_COUNT &&
+         (gSurfaces & (1u << surface)) != 0;
+}
+
+/* Marks the vertices from `first` on as drawn with one surface's image, where
+ * it has one: turned a quarter on level faces, and with the image's top edge
+ * at `top` on upright ones. */
+static void markOne(Scene3dMesh *out, uint32_t first, int surface,
+                    bool turned, float top) {
+  uint32_t i;
+  if (!surfaceHasImage(surface)) return;
+  for (i = first; i < out->vertCount; i++) {
+    out->verts[i].uv[0] = SCENE3D_GROUND_ONE_U(surface, turned);
+    out->verts[i].uv[1] = SCENE3D_GROUND_ONE_V(top);
+  }
+}
+
 /* Makes the colours of a chunk about to be built the record's, or the
  * process's for none. */
 static void useColours(const Scene3dGroundSeen *seen) {
   int c;
   if (seen != NULL) {
     gColours = seen->haveColours == 1 ? &seen->colours : &kBuiltIn;
+    gSurfaces = seen->surfaces & SURFACES_ALL;
   } else {
     gColours = gHaveProcessColours ? &gProcessColours : &kBuiltIn;
+    gSurfaces = gProcessSurfaces;
   }
   gRememberedKey = 0;
   for (c = 0; c < 3; c++) {
@@ -699,6 +769,51 @@ static bool softColour(const GroundSquare *sq, float out[3]) {
   shade = 0.94f + 0.12f * hashUnit(hashSquare(sq->mx, sq->my, 7u));
   for (c = 0; c < 3; c++) out[c] = (float)base[c] * shade;
   return true;
+}
+
+/* The blending surface a square's ground is, as softColour colours it: -1
+ * for a square that lends its neighbours none. */
+static int blendSurfaceOf(Scene3dGroundKind kind) {
+  switch (kind) {
+    case SCENE3D_GROUND_UNSEEN:
+    case SCENE3D_GROUND_BUILDING:
+    case SCENE3D_GROUND_HALF_BUILDING:
+      return -1;
+    case SCENE3D_GROUND_SWAMP:
+      return SCENE3D_SURFACE_SWAMP;
+    case SCENE3D_GROUND_FOREST:
+      return SCENE3D_SURFACE_FOREST_FLOOR;
+    case SCENE3D_GROUND_CRATER:
+      return SCENE3D_SURFACE_CRATER;
+    case SCENE3D_GROUND_RUBBLE:
+      return SCENE3D_SURFACE_RUBBLE;
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+    case SCENE3D_GROUND_BOAT:
+    case SCENE3D_GROUND_BRIDGE:
+      return SCENE3D_SURFACE_SHORE;
+    default:
+      return SCENE3D_SURFACE_GRASS;
+  }
+}
+
+/* The slots (SCENE3D_GROUND_SLOT) of a square and its eight neighbours, for
+ * the blended ground drawn on it. False, with nothing to mark, where none of
+ * the nine has an image, so that such ground is drawn as it is with none. */
+static bool blendSlots(const GroundSquare *mine, const GroundSquare next[8],
+                       uint32_t *slots) {
+  bool any = false;
+  int i;
+  *slots = 0;
+  for (i = 0; i < 9; i++) {
+    const GroundSquare *sq = i == 8 ? mine : &next[i];
+    int surface = blendSurfaceOf(sq->kind);
+    if (surface < 0) continue;
+    any = any || surfaceHasImage(surface);
+    *slots |= (uint32_t)(surface + 1)
+              << (SCENE3D_GROUND_SLOT_BITS * SCENE3D_GROUND_SLOT(sq->mx, sq->my));
+  }
+  return any;
 }
 
 /* For each corner, which of the eight neighbours share it: two across an
@@ -1334,13 +1449,15 @@ static bool addCliffMarks(Scene3dMesh *out, int mx, int my,
 /* A straight piece of road across the whole square: verge (or a bridge's
  * kerb), asphalt and one dash of centre line. alongX is a road running east
  * to west. outer is where the outer strips start, 0 for a road's verge;
- * outerCol is the first strip's colour and outerCol2 the last's. */
+ * outerCol is the first strip's colour and outerCol2 the last's. Where
+ * surface is not -1 every strip but the line is drawn with its image, which
+ * runs along the road. */
 static bool addRoadStraight(Scene3dMesh *out, int mx, int my,
                             const float corner[4], bool alongX, float outer,
                             const uint8_t outerCol[4],
                             const uint8_t outerCol2[4],
                             const uint8_t asphaltCol[4],
-                            const uint8_t lineCol[4]) {
+                            const uint8_t lineCol[4], int surface) {
   /* Strips across the road, then the middle strip in three along it. */
   const float across[6] = { outer,          ROAD_EDGE, 0.5f - ROAD_LINE,
                             0.5f + ROAD_LINE, 1.0f - ROAD_EDGE, 1.0f - outer };
@@ -1352,15 +1469,18 @@ static bool addRoadStraight(Scene3dMesh *out, int mx, int my,
     const uint8_t *col = s == 0 ? outerCol : s == 4 ? outerCol2 : asphaltCol;
     float mat = (s == 0 || s == 4) && outer == 0.0f ? SCENE3D_MATERIAL_GROUND
                                                     : SCENE3D_MATERIAL_PLAIN;
+    uint32_t first = out->vertCount;
     if (s == 2) {
       for (a = 0; a < 3 && ok; a++) {
         const uint8_t *c = a == 1 ? lineCol : asphaltCol;
+        first = out->vertCount;
         ok = alongX ? addCell(out, mx, my, corner, along[a], across[2],
                               along[a + 1], across[3], c,
                               SCENE3D_MATERIAL_PLAIN)
                     : addCell(out, mx, my, corner, across[2], along[a],
                               across[3], along[a + 1], c,
                               SCENE3D_MATERIAL_PLAIN);
+        if (a != 1) markOne(out, first, surface, !alongX, 0.0f);
       }
       continue;
     }
@@ -1368,6 +1488,7 @@ static bool addRoadStraight(Scene3dMesh *out, int mx, int my,
                           across[s + 1], col, mat)
                 : addCell(out, mx, my, corner, across[s], 0.0f, across[s + 1],
                           1.0f, col, mat);
+    markOne(out, first, surface, !alongX, 0.0f);
   }
   return ok;
 }
@@ -1389,11 +1510,11 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   shaded(lineCol, gColours->roadLines, 1.0f, tint);
   if (!east && !west) {
     return addRoadStraight(out, mx, my, mine->corner, false, 0.0f, midCol,
-                           midCol, asphaltCol, lineCol);
+                           midCol, asphaltCol, lineCol, -1);
   }
   if (!north && !south) {
     return addRoadStraight(out, mx, my, mine->corner, true, 0.0f, midCol,
-                           midCol, asphaltCol, lineCol);
+                           midCol, asphaltCol, lineCol, -1);
   }
   for (i = 0; i < 3 && ok; i++) {
     for (j = 0; j < 3 && ok; j++) {
@@ -1444,7 +1565,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   float deckY = withinSquare(mine->ground, 0.5f, 0.5f);
   float waterY = deckY + SCENE3D_RIVER_LEVEL - SCENE3D_RIVER_DEPTH;
   float x0, x1, z0, z1;
-  uint32_t faces = SCENE3D_FACE_DOWN;
+  uint32_t faces = SCENE3D_FACE_DOWN, partFirst;
   bool roadX, roadZ, ok = true;
   int i, j;
 
@@ -1467,7 +1588,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   /* The top: kerb along the railed sides and asphalt inside them. */
   if (roadX || roadZ) {
     ok = addRoadStraight(out, mx, my, deck, roadX, DECK_EDGE, kerbCol, kerbCol,
-                         asphaltCol, lineCol);
+                         asphaltCol, lineCol, SCENE3D_SURFACE_BRIDGE_DECK);
   } else {
     cutX[0] = x0;
     cutX[1] = rail[3] ? ROAD_EDGE : x0;
@@ -1477,6 +1598,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
     cutZ[1] = rail[0] ? ROAD_EDGE : z0;
     cutZ[2] = rail[1] ? 1.0f - ROAD_EDGE : z1;
     cutZ[3] = z1;
+    uint32_t first = out->vertCount;
     for (i = 0; i < 3 && ok; i++) {
       for (j = 0; j < 3 && ok; j++) {
         if (cutX[i + 1] <= cutX[i] || cutZ[j + 1] <= cutZ[j]) continue;
@@ -1485,15 +1607,20 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
                      SCENE3D_MATERIAL_PLAIN);
       }
     }
+    markOne(out, first, SCENE3D_SURFACE_BRIDGE_DECK, false, 0.0f);
   }
 
-  /* The slab under it, with a face wherever its side shows over water. */
+  /* The slab under it, with a face wherever its side shows over water. A
+     skin's image hangs from the deck's top down the slab and the pier. */
   if (rail[0]) faces |= SCENE3D_FACE_NORTH;
   if (rail[1]) faces |= SCENE3D_FACE_SOUTH;
   if (rail[2]) faces |= SCENE3D_FACE_EAST;
   if (rail[3]) faces |= SCENE3D_FACE_WEST;
+  partFirst = out->vertCount;
   ok = ok && addBoxIn(out, mx, my, x0, z0, x1, z1, deckY - DECK_THICK, deckY,
                       underCol, faces, SCENE3D_MATERIAL_PLAIN);
+  markOne(out, partFirst, SCENE3D_SURFACE_BRIDGE_PIER, false, deckY);
+  partFirst = out->vertCount;
 
   /* The rails: those north and south run the deck's whole width, and those
      east and west fit between them. */
@@ -1551,6 +1678,9 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
          addBoxIn(out, mx, my, bx0, bz0, bx1, bz1, deckY, deckY + RAIL_HIGH,
                   railCol, all, SCENE3D_MATERIAL_PLAIN);
   }
+  markOne(out, partFirst, SCENE3D_SURFACE_BRIDGE_RAIL, false,
+          deckY + RAIL_HIGH);
+  partFirst = out->vertCount;
 
   /* The pier: long across a road, square under anything else. */
   if (roadX) {
@@ -1566,6 +1696,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
                         deckY - DECK_THICK, underCol, SCENE3D_FACE_SIDES,
                         SCENE3D_MATERIAL_PLAIN);
   }
+  markOne(out, partFirst, SCENE3D_SURFACE_BRIDGE_PIER, false, deckY);
   return ok;
 }
 
@@ -2134,6 +2265,10 @@ typedef struct SoftPaint {
                                          in place of the ground's */
   float flatCol[3];
   float flatMaterial;
+  int   flatSurface;                  /* their surface, -1 for none */
+  bool  flatTurned;                   /* its image turned a quarter */
+  bool  blended;                      /* the ground is marked with blend */
+  float blend[2];                     /* for the drawer's images */
   bool  crater;               /* the inside is a scorched dish */
   bool  decked;               /* a bridge's deck lies over the square: the
                                  ground inside it is held down to deckUnder,
@@ -2437,6 +2572,21 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     out->indices[out->indexCount++] = out->vertCount;
     putSoftVert(out, t[i]->pos, n, rock ? SCENE3D_MATERIAL_ROCK : material,
                 rgb, 255);
+    /* What a skin's images draw it with, where they draw it at all. */
+    if (gSurfaces != 0) {
+      Scene3dVertex *v = &out->verts[out->vertCount - 1];
+      int surface = rock ? SCENE3D_SURFACE_ROCK
+                         : flat ? paint->flatSurface : -1;
+      if (surface >= 0) {
+        if (surfaceHasImage(surface)) {
+          v->uv[0] = SCENE3D_GROUND_ONE_U(surface, !rock && paint->flatTurned);
+          v->uv[1] = SCENE3D_GROUND_ONE_V(0.0f);
+        }
+      } else if (paint->blended) {
+        v->uv[0] = paint->blend[0];
+        v->uv[1] = paint->blend[1];
+      }
+    }
   }
   return true;
 }
@@ -2708,7 +2858,11 @@ static bool softEvenMatch(const SoftEven *a, const SoftEven *b) {
       a->own.deep != b->own.deep || a->own.level != b->own.level ||
       a->own.h != b->own.h ||
       (a->flat ? a->paint.flatMaterial : a->paint.material) !=
-          (b->flat ? b->paint.flatMaterial : b->paint.material)) {
+          (b->flat ? b->paint.flatMaterial : b->paint.material) ||
+      a->paint.blended != b->paint.blended ||
+      a->paint.blend[0] != b->paint.blend[0] ||
+      a->paint.blend[1] != b->paint.blend[1] ||
+      a->paint.flatSurface != b->paint.flatSurface) {
     return false;
   }
   for (k = 0; k < 3; k++) {
@@ -3278,13 +3432,19 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   shaded(capCol, gColours->wallTop, wall ? 0.93f : 1.0f, tint);
   for (i = 0; i < 8; i++) open[i] = !wallHidden(mine, &next[i], heights);
   for (i = 0; i < 4 && ok; i++) {
+    uint32_t first = out->vertCount;
     if (!open[i]) continue;
+    /* A skin's wall image hangs from the wall's top, so its courses line up
+       along a street whatever the ground does under it. */
     ok = addWallFace(out, mx, my, &kEdges[i], lowY, baseY + WALL_BASE_COURSE,
                      baseCol, SCENE3D_MATERIAL_MASONRY) &&
          addWallFace(out, mx, my, &kEdges[i], baseY + WALL_BASE_COURSE, capY,
-                     brickCol, SCENE3D_MATERIAL_MASONRY) &&
-         addWallFace(out, mx, my, &kEdges[i], capY, topY, capCol,
-                     SCENE3D_MATERIAL_PLAIN);
+                     brickCol, SCENE3D_MATERIAL_MASONRY);
+    markOne(out, first, SCENE3D_SURFACE_WALL, false, topY);
+    first = out->vertCount;
+    ok = ok && addWallFace(out, mx, my, &kEdges[i], capY, topY, capCol,
+                           SCENE3D_MATERIAL_PLAIN);
+    markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
   }
   if (!ok) return false;
 
@@ -3293,8 +3453,11 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
     return addSurface(out, mx, my, roof, uv, tint, SCENE3D_MATERIAL_PLAIN);
   }
   if (wall) {
-    return addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, capCol,
-                   SCENE3D_MATERIAL_MASONRY);
+    uint32_t first = out->vertCount;
+    ok = addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, capCol,
+                 SCENE3D_MATERIAL_MASONRY);
+    markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
+    return ok;
   }
   /* The parapet: the strip along each open side, and a corner piece where
      either side at the corner is open or the square across the corner is no
@@ -3321,16 +3484,20 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
   shaded(roofCol, gColours->roof,
          kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u], tint);
   if (!any) {
-    return addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, roofCol,
-                   SCENE3D_MATERIAL_MASONRY) &&
-           addRoofFurniture(out, mx, my, roofY, tint);
+    uint32_t first = out->vertCount;
+    ok = addCell(out, mx, my, roof, 0.0f, 0.0f, 1.0f, 1.0f, roofCol,
+                 SCENE3D_MATERIAL_MASONRY);
+    markOne(out, first, SCENE3D_SURFACE_ROOF, false, roofY);
+    return ok && addRoofFurniture(out, mx, my, roofY, tint);
   }
   for (i = 0; i < 3 && ok; i++) {
     for (j = 0; j < 3 && ok; j++) {
       unsigned faces = SCENE3D_FACE_UP;
+      uint32_t first = out->vertCount;
       if (!raised[i][j]) {
         ok = addCell(out, mx, my, roof, kCut[i], kCut[j], kCut[i + 1],
                      kCut[j + 1], roofCol, SCENE3D_MATERIAL_MASONRY);
+        markOne(out, first, SCENE3D_SURFACE_ROOF, false, roofY);
         continue;
       }
       /* Its inner faces, down to the roof, and its end where the parapet
@@ -3354,6 +3521,7 @@ static bool addBuilding(Scene3dMesh *out, int mx, int my,
       }
       ok = addBoxIn(out, mx, my, kCut[i], kCut[j], kCut[i + 1], kCut[j + 1],
                     roofY, topY, capCol, faces, SCENE3D_MATERIAL_PLAIN);
+      markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
     }
   }
   return ok;
@@ -3381,17 +3549,25 @@ static bool addHalfBuilding(Scene3dMesh *out, int mx, int my,
     float shade = 0.90f + 0.16f * hashUnit(hq >> 8);
     float course = top < WALL_BASE_COURSE ? top : WALL_BASE_COURSE;
 
+    uint32_t first = out->vertCount;
+
     shaded(topCol, gColours->halfWallTop, shade, tint);
     shaded(sideCol, gColours->halfWall, shade, tint);
+    /* A skin's image hangs from where a whole stump's top would be, so the
+       broken stumps of one wall share their courses. */
     ok = addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f, lowY,
                   baseY + course, baseCol, SCENE3D_FACE_SIDES,
                   SCENE3D_MATERIAL_MASONRY) &&
          addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f,
                   baseY + course, baseY + top, sideCol, SCENE3D_FACE_SIDES,
-                  SCENE3D_MATERIAL_MASONRY) &&
-         addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f, baseY + top,
-                  baseY + top, topCol, SCENE3D_FACE_UP,
-                  SCENE3D_MATERIAL_GROUND);
+                  SCENE3D_MATERIAL_MASONRY);
+    markOne(out, first, SCENE3D_SURFACE_HALF_WALL, false,
+            baseY + SCENE3D_HALF_WALL_HEIGHT);
+    first = out->vertCount;
+    ok = ok && addBoxIn(out, mx, my, fx0, fz0, fx0 + 0.5f, fz0 + 0.5f,
+                        baseY + top, baseY + top, topCol, SCENE3D_FACE_UP,
+                        SCENE3D_MATERIAL_GROUND);
+    markOne(out, first, SCENE3D_SURFACE_HALF_WALL_TOP, false, 0.0f);
   }
   return ok;
 }
@@ -4148,6 +4324,7 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
   bool alongX = side < 2; /* north and south sides run east to west */
   float w0 = (side == 0 || side == 3) ? 0.0f : 1.0f - KERB_WIDTH;
   float w1 = w0 + KERB_WIDTH;
+  uint32_t first = out->vertCount;
   bool ok = true;
   int s, c;
 
@@ -4174,6 +4351,8 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
     ok = addQuadCol(out, (const float (*)[3])p, rgba, SCENE3D_MATERIAL_PLAIN,
                     true);
   }
+  /* Its image runs along it. */
+  markOne(out, first, SCENE3D_SURFACE_KERB, !alongX, 0.0f);
   return ok;
 }
 
@@ -4198,6 +4377,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   float corner[4], level[4], centreY;
   bool plain, paved = false, ok = true;
   bool north, south, east, west;
+  Scene3dGroundKind wetKind;
   int i, j, k;
 
   readSquare(&mine, om, heights, true, mx, my);
@@ -4256,7 +4436,11 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   for (k = 0; k < 3; k++) paint.mid[k] = (float)midCol[k];
   paint.material = mine.kind == SCENE3D_GROUND_SWAMP ? SCENE3D_MATERIAL_SWAMP
                                                      : SCENE3D_MATERIAL_GROUND;
-  paint.wetMid = mine.kind == SCENE3D_GROUND_SWAMP ? 1.0f : 0.0f;
+  /* Swamp that wears a skin's image is no swamp to the drawer's own look,
+     which then draws no mud or reeds over it or into the ground round it. */
+  wetKind = surfaceHasImage(SCENE3D_SURFACE_SWAMP) ? SCENE3D_GROUND_UNSEEN
+                                                  : SCENE3D_GROUND_SWAMP;
+  paint.wetMid = mine.kind == wetKind ? 1.0f : 0.0f;
   for (i = 0; i < 4; i++) {
     /* Of the squares round the corner that are ground at all, as the
        corner's colour is worked out. */
@@ -4265,11 +4449,20 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       const GroundSquare *other = &next[kCornerShare[i][k]];
       if (!softColour(other, lent)) continue;
       count += 1.0f;
-      if (other->kind == SCENE3D_GROUND_SWAMP) swamp += 1.0f;
+      if (other->kind == wetKind) swamp += 1.0f;
     }
     paint.wet[i] = swamp / count;
   }
   paint.flatMaterial = SCENE3D_MATERIAL_PLAIN;
+  paint.flatSurface = -1;
+  if (gSurfaces & SURFACES_BLENDING) {
+    uint32_t slots;
+    paint.blended = blendSlots(&mine, next, &slots);
+    if (paint.blended) {
+      paint.blend[0] = SCENE3D_GROUND_BLEND_U(slots);
+      paint.blend[1] = SCENE3D_GROUND_BLEND_V(slots);
+    }
+  }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
   if (mine.kind == SCENE3D_GROUND_BRIDGE) {
     /* Two hundredths under the deck addBridge puts over the square. */
@@ -4284,6 +4477,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   if (mine.kind == SCENE3D_GROUND_BASE) {
     for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->basePad[k];
     paint.flatMaterial = SCENE3D_MATERIAL_GROUND;
+    paint.flatSurface = SCENE3D_SURFACE_BASE_PAD;
     for (i = 0; i < SOFT_CELLS; i++) {
       for (j = 0; j < SOFT_CELLS; j++) paint.flat[i][j] = true;
     }
@@ -4293,6 +4487,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->road[k];
     /* A fine grain, so a wide field of road is a surface and not a hole. */
     paint.flatMaterial = SCENE3D_MATERIAL_MASONRY;
+    paint.flatSurface = SCENE3D_SURFACE_ROAD;
+    /* A road that runs north to south, or ends, wears its image turned, so
+       that the image runs along the road whichever way it goes. */
+    paint.flatTurned = (north || south) && !east && !west;
     paved = roadIsPaved(om, mx, my);
     if (paved) {
       /* A paved field: slabs out to every side of the square but one that
@@ -4300,6 +4498,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
          stops at open ground. */
       for (k = 0; k < 3; k++) paint.flatCol[k] = (float)gColours->paving[k];
       paint.flatMaterial = SCENE3D_MATERIAL_PAVING;
+      paint.flatSurface = SCENE3D_SURFACE_PAVING;
+      paint.flatTurned = false;
       north = north || !isWater(next[0].kind);
       south = south || !isWater(next[1].kind);
       east = east || !isWater(next[2].kind);
@@ -4771,6 +4971,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gBuildItems = items;
   useColours(items);
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
+  /* A skin's images are painted ground's alone. */
+  if (atlas != NULL) gSurfaces = 0;
   gLastTiles = atlas != NULL;
   if (atlas == NULL) {
     /* Every square the painted surface reads, read once. Without the

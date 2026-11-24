@@ -125,6 +125,27 @@
  *    change. The trees, in the forms the forest plants, are
  *    made once and kept apart from the cap until a drop: at
  *    the triangle limits below, under 100 KB for all four.
+ *
+ *  Ground images
+ *    3d/ground_<name>.png, or .jpg where there is no .png,
+ *    for each surface of painted ground
+ *    (scene3dGroundSurfaceName in scene3d_ground.h): images
+ *    the drawer lays over the ground by world position.
+ *    scene3dSkinGround reads every one the provider has,
+ *    each time it is called, and keeps none of them: the
+ *    caller hands them to the GPU and lets them go. Each
+ *    must read as an image in a model file does
+ *    (scene3dGltfDecodeImage), be square, and be a power of
+ *    two from SCENE3D_SKIN_GROUND_SIDE_LEAST to
+ *    SCENE3D_GLTF_IMAGE_SIDE_MAX pixels across; one that is
+ *    not is refused, with why, and its surface keeps the
+ *    built-in look. They are drawn at one size, the
+ *    largest of them but no more than
+ *    SCENE3D_SKIN_GROUND_SIDE_MAX, halved again until all of
+ *    them together fit SCENE3D_SKIN_GROUND_BYTES_MAX; an
+ *    image of another size is scaled to it, which the
+ *    provider is told as a remark. Their see-through
+ *    pixels are drawn solid.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_H
@@ -134,6 +155,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "scene3d_ground.h"
 #include "scene3d_models.h"
 #include "scene3d_types.h"
 
@@ -177,7 +199,12 @@ typedef struct Scene3dSkinProvider {
   void              *ctx;
   Scene3dSkinNoteFn  remark; /* may be NULL: told once for each way a file
                                 that is used was changed as it was read,
-                                with what was changed (see Trees) */
+                                with what was changed (see Trees and Ground
+                                images) */
+  Scene3dSkinNoteFn  image;  /* may be NULL: told of each ground image file
+                                each time the images are read
+                                (scene3dSkinGround), used (reason NULL) or
+                                refused with why */
 } Scene3dSkinProvider;
 
 /* The most triangles a skin's whole tree (tree_<n>.glb) may have. A forest
@@ -316,6 +343,61 @@ float scene3dSkinTreeCover(const Scene3dMesh *m);
 #define SCENE3D_SKIN_TREE_RING        0.98f /* of the widest */
 bool scene3dSkinTreeForms(Scene3dMesh *edge, Scene3dMesh *top,
                           const Scene3dMesh *crown, unsigned variant);
+
+/* ---- ground images ---- */
+
+/* The most pixels across the ground's images are drawn at. A copy covers a
+ * square or two, and at the closest the camera comes a square is a few
+ * hundred pixels of the picture, so more would add nothing that shows. */
+#define SCENE3D_SKIN_GROUND_SIDE_MAX   512
+/* The fewest pixels across an image may have: fewer is a smear of colour
+ * that a [Scene3d] colour says better. */
+#define SCENE3D_SKIN_GROUND_SIDE_LEAST 16
+/* The most bytes every image together may take at the size they are drawn
+ * at, which is what the GPU holds, a third again with its smaller copies:
+ * sixteen at 512 pixels, and every surface's at 256, as much as the skin's
+ * models may keep (SCENE3D_SKIN_BYTES_MAX). */
+#define SCENE3D_SKIN_GROUND_BYTES_MAX  (16u * 1024u * 1024u)
+
+/* A skin's ground images at the one size they are drawn at. */
+typedef struct Scene3dSkinGround {
+  int      count;  /* how many images, 0 for none */
+  int      side;   /* each one's width and height, a power of two */
+  uint8_t *rgba;   /* count images of side * side * 4 bytes of R, G, B, A,
+                      one after another, top row first, all solid;
+                      malloc'd */
+  int      layer[SCENE3D_SURFACE_COUNT]; /* the image each surface is drawn
+                                            with, its place in rgba, or -1
+                                            for none */
+} Scene3dSkinGround;
+
+/* Empties a Scene3dSkinGround and frees what it holds. */
+void scene3dSkinGroundFree(Scene3dSkinGround *ground);
+
+/* Reads the provider's ground images into out, emptied first, telling the
+ * provider of each file it has (Scene3dSkinProvider.image) and of each one
+ * scaled to the size they are drawn at (.remark). True with out holding
+ * what was taken, which may be none; false with no memory, out empty. A
+ * skin with no provider has no images. */
+bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out);
+
+/* Whether width by height may be a ground image: square, a power of two,
+ * from SCENE3D_SKIN_GROUND_SIDE_LEAST to SCENE3D_GLTF_IMAGE_SIDE_MAX. NULL
+ * when it may, else why not. */
+const char *scene3dSkinGroundRefusal(int width, int height);
+
+/* The work of scene3dSkinGround on images already decoded: images[surface]
+ * is that surface's, NULL for none, each side[surface] pixels square and
+ * passed by scene3dSkinGroundRefusal. out is emptied first and filled with
+ * every one at the one size, the largest given but no more than
+ * SCENE3D_SKIN_GROUND_SIDE_MAX, halved until count * side * side * 4 is no
+ * more than cap; an image larger is halved, a 2 x 2 average at a time, and
+ * one smaller is spread over it, each new pixel the four nearest mixed as
+ * the image repeats, and each pixel is made solid. False with no memory,
+ * out empty. */
+bool scene3dSkinGroundFit(const uint8_t *const images[SCENE3D_SURFACE_COUNT],
+                          const int side[SCENE3D_SURFACE_COUNT], size_t cap,
+                          Scene3dSkinGround *out);
 
 #ifdef __cplusplus
 }

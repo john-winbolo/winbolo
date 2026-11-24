@@ -885,6 +885,46 @@ static const struct {
 #define SCENE3D_COLOUR_KEYS \
     (int)(sizeof(kScene3dColourKeys) / sizeof(kScene3dColourKeys[0]))
 
+/* How often each ground image repeats: numbers, after Shadow and
+ * HazeDistance. */
+static const struct {
+    const char *key;
+    size_t      offset;
+} kScene3dRepeatKeys[] = {
+    { "GrassRepeat",       offsetof(SkinScene3d, grassRepeat) },
+    { "SwampRepeat",       offsetof(SkinScene3d, swampRepeat) },
+    { "RubbleRepeat",      offsetof(SkinScene3d, rubbleRepeat) },
+    { "CraterRepeat",      offsetof(SkinScene3d, craterRepeat) },
+    { "ForestFloorRepeat", offsetof(SkinScene3d, forestFloorRepeat) },
+    { "ShoreRepeat",       offsetof(SkinScene3d, shoreRepeat) },
+    { "RockRepeat",        offsetof(SkinScene3d, rockRepeat) },
+    { "RoadRepeat",        offsetof(SkinScene3d, roadRepeat) },
+    { "PavingRepeat",      offsetof(SkinScene3d, pavingRepeat) },
+    { "KerbRepeat",        offsetof(SkinScene3d, kerbRepeat) },
+    { "BasePadRepeat",     offsetof(SkinScene3d, basePadRepeat) },
+    { "WallRepeat",        offsetof(SkinScene3d, wallRepeat) },
+    { "WallTopRepeat",     offsetof(SkinScene3d, wallTopRepeat) },
+    { "RoofRepeat",        offsetof(SkinScene3d, roofRepeat) },
+    { "HalfWallRepeat",    offsetof(SkinScene3d, halfWallRepeat) },
+    { "HalfWallTopRepeat", offsetof(SkinScene3d, halfWallTopRepeat) },
+    { "BridgeDeckRepeat",  offsetof(SkinScene3d, bridgeDeckRepeat) },
+    { "BridgeRailRepeat",  offsetof(SkinScene3d, bridgeRailRepeat) },
+    { "BridgePierRepeat",  offsetof(SkinScene3d, bridgePierRepeat) },
+};
+#define SCENE3D_REPEAT_KEYS \
+    (int)(sizeof(kScene3dRepeatKeys) / sizeof(kScene3dRepeatKeys[0]))
+
+/* The repeat the test gives key i, within the range, a different one for
+ * each. */
+static float scene3dTestRepeat(int i) {
+    return 0.25f * (float)(i + 1);
+}
+
+static float scene3dRepeatAt(const SkinScene3d *s, int i) {
+    return *(const float *)(const void *)((const char *)s +
+                                          kScene3dRepeatKeys[i].offset);
+}
+
 /* The colour the test gives key i: a different one for each. */
 static int32_t scene3dTestColour(int i) {
     return (int32_t)(0x102030 + i * 0x010305);
@@ -909,6 +949,11 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
         used += (size_t)snprintf(text + used, textMax - used, "%s=#%06x\n",
                                  kScene3dColourKeys[i].key,
                                  (unsigned)scene3dTestColour(i));
+    }
+    for (i = 0; i < SCENE3D_REPEAT_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=%g\n",
+                                 kScene3dRepeatKeys[i].key,
+                                 (double)scene3dTestRepeat(i));
     }
     if (used < textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
@@ -940,9 +985,16 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
     UT_ASSERT_MSG(s->hazeDistance == 1.25f,
                   "%s: HazeDistance is %f, want 1.25", label,
                   (double)s->hazeDistance);
-    UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_COLOUR_KEYS + 2,
+    for (i = 0; i < SCENE3D_REPEAT_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dRepeatAt(s, i) == scene3dTestRepeat(i),
+                      "%s: %s is %f, want %f", label, kScene3dRepeatKeys[i].key,
+                      (double)scene3dRepeatAt(s, i),
+                      (double)scene3dTestRepeat(i));
+    }
+    UT_ASSERT_MSG(skinScene3dCount(s) ==
+                      SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),
-                  SCENE3D_COLOUR_KEYS + 2);
+                  SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS);
     return 0;
 }
 
@@ -954,10 +1006,10 @@ int run_skin_scene3d_keys(void) {
     int rc;
 
     /* Every key the section has is in the table above, and so tested. */
-    UT_ASSERT_MSG(SCENE3D_COLOUR_KEYS + 2 ==
+    UT_ASSERT_MSG(SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS ==
                       (int)(sizeof(SkinScene3d) / sizeof(int32_t)),
                   "the test names %d keys, the section has %d",
-                  SCENE3D_COLOUR_KEYS + 2,
+                  SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS,
                   (int)(sizeof(SkinScene3d) / sizeof(int32_t)));
 
     rc = writeScene3dSkin(SCENE3D_DIR, text, sizeof(text));

@@ -376,7 +376,8 @@ the haze when you leave them out. **Name only the keys you change.**
 - The 3D view adds its own patterns over these colours — mottling on the
   ground, courses of brick on walls, ripples and glints on water, paler ground
   up hills and bare earth on slopes — so a colour is the middle of what is
-  drawn, not every pixel of it.
+  drawn, not every pixel of it. An image of your own can take the place of
+  a surface's pattern: see [The 3D view's ground images](#the-3d-views-ground-images).
 - Ground drawn from the tile sheet (the 3D view's classic tiles setting) takes
   its tops from your sprites instead. There the ground and water colours above
   apply only to what stands up from it — walls, half buildings,
@@ -388,6 +389,121 @@ the haze when you leave them out. **Name only the keys you change.**
   (smoke, fire, explosions) are models, which a skin replaces with its own
   files; the colours the game gives players' tanks and bases are theirs; and
   the 2D map, minimap and HUD are the map palette and your sprites.
+
+### The 3D view's ground images
+
+Beside its colours, a skin can give the 3D view's painted ground an image for
+each of its surfaces: grass, roads, walls, a bridge's deck and so on. Put the
+images directly in the skin's `3d/` folder, named `ground_<name>.png` (or
+`.jpg`, where there is no `.png` of that name). Give as many or as few as you
+like: a surface with no image is drawn exactly as it always is.
+
+| File | What it covers | The colour it multiplies | Repeat key | Built in |
+| --- | --- | --- | --- | --- |
+| `ground_grass.png` | Grass, a road's verge, and the ground under pillboxes | `Grass` | `GrassRepeat` | 2 |
+| `ground_swamp.png` | Swamp | `Swamp` | `SwampRepeat` | 2 |
+| `ground_rubble.png` | The ground of a rubble square | `Rubble` | `RubbleRepeat` | 2 |
+| `ground_crater.png` | A crater, its dish and the ground round it | `Crater`, `CraterRim`, `CraterFloor` | `CraterRepeat` | 2 |
+| `ground_forest_floor.png` | The ground at a forest's edge | `ForestFloor` | `ForestFloorRepeat` | 2 |
+| `ground_shore.png` | The sand along a shore and the bed under rivers and the sea | `Shore`, `RiverBed`, `SeaBed` | `ShoreRepeat` | 2 |
+| `ground_rock.png` | Ground too steep to be anything but rock: a cliff | `Rock`, `RockFoot` | `RockRepeat` | 2 |
+| `ground_road.png` | A road's asphalt | `Road` | `RoadRepeat` | 1 |
+| `ground_paving.png` | A paved field, where roads fill a block | `Paving` | `PavingRepeat` | 1 |
+| `ground_kerb.png` | A paved field's kerb | `Kerb` | `KerbRepeat` | 1 |
+| `ground_base_pad.png` | The pad a base stands on | `BasePad` | `BasePadRepeat` | 1 |
+| `ground_wall.png` | A building's walls, foot course and all | `Wall`, `WallFoot` | `WallRepeat` | 1 |
+| `ground_wall_top.png` | The cap along a wall's top, a roof's parapet, and the top of a wall one square thick | `WallTop` | `WallTopRepeat` | 1 |
+| `ground_roof.png` | A building's roof | `Roof` | `RoofRepeat` | 1 |
+| `ground_half_wall.png` | The sides of a half building's broken stumps | `HalfWall`, `WallFoot` | `HalfWallRepeat` | 0.5 |
+| `ground_half_wall_top.png` | Their broken tops | `HalfWallTop` | `HalfWallTopRepeat` | 0.5 |
+| `ground_bridge_deck.png` | A bridge's top, its asphalt and its kerbs | `Road`, `BridgeEdge` | `BridgeDeckRepeat` | 1 |
+| `ground_bridge_rail.png` | A bridge's rails | `BridgeRail` | `BridgeRailRepeat` | 1 |
+| `ground_bridge_pier.png` | A bridge's piers, and the sides and underside of its slab | `BridgePier` | `BridgePierRepeat` | 1 |
+
+```ini
+[Scene3d]
+; ground_grass.png covers three squares before it repeats, and the
+; road image is drawn in its own colours
+GrassRepeat=3
+Road=#ffffff
+```
+
+**The colour rule.** An image multiplies the colour the 3D view would have
+drawn there: the surface's built-in colour, or the one your `[Scene3d]`
+section gives it, with all its shading (the darker foot of a cliff or a wall,
+remembered ground's dimming). White in your image keeps that colour exactly;
+darker darkens it. So:
+
+- For a *pattern* over the colour — cracks, panel seams, speckle — draw your
+  image in near-white and light greys, with the pattern darker. The colour
+  keys go on choosing the colour, and a skin can recolour a pattern without
+  touching the image.
+- For an image in *its own colours*, set the colour (or colours) it
+  multiplies to `#ffffff` in `[Scene3d]`. A dark colour left under a
+  full-colour image darkens it.
+
+**What the image replaces.** The view's own pattern for that surface is not
+drawn over your image: the mottle and grass tufts on ground, a swamp's mud,
+reeds and puddles, brick courses on walls, slabs on paving, and the beds and
+cracks of rock. Everything else still is: sunlight and shadow, the haze,
+remembered ground's dimming, the grid lines, and on open ground the paler
+tint up hills, bare earth on steep slopes and the faint contour lines. The
+road's centre line (`RoadLines`), the water, a roof's vents and skylights,
+rubble's blocks, trees and a deep forest's shade keep their built-in look.
+
+**How it is laid.** By where it is in the world, so it carries on from one
+square to the next with no seam, on flat ground and on slopes:
+
+- On the ground and on tops, it lies flat with the image's top to the north,
+  as the map is drawn. A road's image is turned a quarter where the road runs
+  north to south, and so is a bridge's deck, so that the image's left to
+  right runs along a straight road whichever way it goes; on corners,
+  junctions and paved fields it lies with its top to the north.
+- On walls, it stands upright, left to right as you face the wall, with the
+  image's top edge at the top of the wall, so the courses of a street line up
+  whatever the ground does under it. A half building's image hangs from where
+  a whole stump's top would be. At a repeat of one square (or a half, or a
+  quarter) the image meets itself round every corner of a building.
+- On a cliff, whose faces lean every way, it is mixed between lying flat and
+  standing upright by how much each face leans, so there is no line where one
+  gives over to the other.
+- Grass, swamp, rubble, crater, forest floor and shore run into each other
+  softly, as their colours do: across the squares beside one another, each
+  square's image fades into its neighbour's, half and half at the edge
+  between them. A square of any of those whose neighbour has no image fades
+  into the view's own pattern for it. Everything else (roads, paving, walls,
+  a bridge) has a hard edge, as its colour does.
+- Far off, smaller copies of the image are drawn, so it does not shimmer.
+
+**How often it repeats.** `<Surface>Repeat` in `[Scene3d]` is how many squares
+one copy of the image covers, each way: `GrassRepeat=3` lays one copy over
+three squares by three. From `0.125` to `16`; a number outside that is held
+to the nearest end, and one that does not read leaves the built-in. The
+built-in is two squares for the ground that blends and for rock, so the
+image does not repeat with the map's squares and draw their grid; one square
+for roads, paving, walls, roofs and a bridge, which are built square by square
+and a storey tall, so a road's lanes line up from square to square and a wall
+image covers one storey; and half a square for half buildings, whose stumps
+are half a square across. Keep walls at one square or a half, a quarter and
+so on, or their images will not meet round a building's corners.
+
+**The images themselves.**
+
+- PNG or JPEG, no more than 3 MB.
+- Square, and a power of two across: 16, 32, 64, 128, 256, 512 or 1024 pixels.
+  One that is not, or that does not read, is refused, the log says why, and
+  that surface keeps its built-in look.
+- Make it tile: its right edge runs on into its left and its bottom into its
+  top.
+- They are all drawn at one size: the largest you give, but no more than 512
+  pixels, and halved again until all of them fit in 16 MB. That is sixteen
+  images at 512, or every one of the nineteen at 256. A smaller image is
+  smoothed up to that size and a larger one averaged down, and the log says
+  so. Give them all at one size to have them drawn as you made them.
+- They are drawn solid: transparency is ignored.
+- Painted ground only. With the 3D view's classic tiles setting the ground
+  wears your tile sheet, and these images are not used.
+- There is no image for `Earth`: painted ground has no steps of bare earth.
 
 ### Sounds
 

@@ -53,15 +53,24 @@
  * just reached it. In a frame that shows a host's marks the blue is the
  * squares marked instead (markSquares).
  *
+ * Painted ground may wear a skin's images (Ground images in
+ * scene3d_types.h), one layer of uGround for each, laid by world position:
+ * the image multiplies the colour in place of the material's own pattern,
+ * and where a triangle blends between squares each square's image is mixed
+ * by how near its middle is, the built-in pattern standing for any square
+ * that has none.
+ *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
-Texture2D    uTexture       : register(t0, space2);
-SamplerState uSampler       : register(s0, space2);
-Texture2D    uShadowMap     : register(t1, space2);
-SamplerState uShadowSampler : register(s1, space2);
-Texture2D    uLitMap        : register(t2, space2);
-SamplerState uLitSampler    : register(s2, space2);
+Texture2D      uTexture       : register(t0, space2);
+SamplerState   uSampler       : register(s0, space2);
+Texture2D      uShadowMap     : register(t1, space2);
+SamplerState   uShadowSampler : register(s1, space2);
+Texture2D      uLitMap        : register(t2, space2);
+SamplerState   uLitSampler    : register(s2, space2);
+Texture2DArray uGround        : register(t3, space2);
+SamplerState   uGroundSampler : register(s3, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
@@ -103,6 +112,11 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             thinned all the way */
   float4   uFoam;        /* rgb: what multiplies white water's colour, white
                             unless a skin gives another */
+  float4   uGroundLayer[5]; /* for each of painted ground's surfaces, four
+                               to a row: the layer of uGround it is drawn
+                               with, -1 for none */
+  float4   uGroundScale[5]; /* and one over how many squares a copy of its
+                               image covers */
 };
 
 struct FragmentInput {
@@ -115,6 +129,9 @@ struct FragmentInput {
   float2 tag      : TEXCOORD6; /* the material named, -1 for none, and what
                                   it carries */
   float2 smear    : TEXCOORD7; /* a textured track's smear at full blur */
+  nointerpolation float2 ground : TEXCOORD8; /* the vertex's texture
+                                  coordinates as they are: a skin's image
+                                  for painted ground, where below -1 */
   float4 pixelPos : SV_Position;
 };
 
@@ -277,7 +294,138 @@ float thinnedAt(float2 p) {
   return most;
 }
 
+/* The layer of uGround a surface of painted ground is drawn with, -1 for
+ * none, and one over how many squares a copy covers. */
+float groundLayerOf(uint surface) {
+  return uGroundLayer[surface >> 2][surface & 3u];
+}
+
+float groundScaleOf(uint surface) {
+  return uGroundScale[surface >> 2][surface & 3u];
+}
+
+/* One layer of uGround at coordinates uv, which change by across and down
+ * from one pixel to the next: smaller copies far off, so that it does not
+ * shimmer. */
+float3 groundSample(float layer, float2 uv, float2 across, float2 down) {
+  return uGround.SampleGrad(uGroundSampler, float3(uv, layer), across, down)
+      .rgb;
+}
+
+/* A surface's image laid flat, as seen from above with north up, or turned
+ * a quarter so that its left to right runs north to south. p is the point
+ * in the world, dx and dy how it changes across a pixel. */
+float3 groundLevel(float layer, float scale, float3 p, float3 dx, float3 dy,
+                   bool turned) {
+  float2 uv = turned ? float2(p.z, -p.x) : p.xz;
+  float2 across = turned ? float2(dx.z, -dx.x) : dx.xz;
+  float2 down = turned ? float2(dy.z, -dy.x) : dy.xz;
+  return groundSample(layer, uv * scale, across * scale, down * scale);
+}
+
+/* A surface's image on a face that looks east or west (alongZ) or north or
+ * south: left to right as seen from in front of the face, and down from its
+ * top edge at height top. Two faces that meet at a corner of the squares
+ * meet in the image as well. */
+float3 groundUpright(float layer, float scale, float3 p, float3 dx, float3 dy,
+                     float facing, bool alongZ, float top) {
+  /* Seen from the south, east runs to the right; from the north, west; from
+   * the east, north; from the west, south. */
+  float side = alongZ ? (facing > 0.0 ? -1.0 : 1.0)
+                      : (facing > 0.0 ? 1.0 : -1.0);
+  float2 uv = float2(side * (alongZ ? p.z : p.x), top - p.y);
+  float2 across = float2(side * (alongZ ? dx.z : dx.x), -dx.y);
+  float2 down = float2(side * (alongZ ? dy.z : dy.x), -dy.y);
+  return groundSample(layer, uv * scale, across * scale, down * scale);
+}
+
+/* One surface's image on a face that turns any way: laid flat on a level
+ * face and upright on an upright one, and on a slant the three ways mixed
+ * by how much the face looks along each, so that a cliff's faces, which
+ * lean every way, show no line where one way gives over to the next. */
+float3 groundOne(float layer, float scale, float3 p, float3 n, float3 dx,
+                 float3 dy, bool turned, float top) {
+  float3 w = n * n;
+  w = w * w;
+  w /= max(w.x + w.y + w.z, 1e-6);
+  float3 sum = float3(0.0, 0.0, 0.0);
+  float used = 0.0;
+  if (w.y > 0.02) {
+    sum += w.y * groundLevel(layer, scale, p, dx, dy, turned);
+    used += w.y;
+  }
+  if (w.x > 0.02) {
+    sum += w.x * groundUpright(layer, scale, p, dx, dy, n.x, true, top);
+    used += w.x;
+  }
+  if (w.z > 0.02) {
+    sum += w.z * groundUpright(layer, scale, p, dx, dy, n.z, false, top);
+    used += w.z;
+  }
+  return sum / max(used, 1e-6);
+}
+
+/* Ground that blends between squares: the four squares whose middles are
+ * round the point, each weighed by how near its middle is, and each square's
+ * surface read from the triangle's slots (SCENE3D_GROUND_SLOT). A square
+ * whose ground blends into nothing weighs nothing. rgb is the images, each
+ * already multiplied by its share; a the share left to the built-in look. */
+float4 groundBlend(float2 code, float3 p, float3 dx, float3 dy) {
+  uint slots = (uint)(-code.x - 2.0 + 0.5) | ((uint)(code.y + 0.5) << 15);
+  float2 g = p.xz - 0.5;
+  float2 cell = floor(g);
+  float2 f = g - cell;
+  int2 at = int2(cell);
+  float weight[4];
+  float layer[4];
+  uint surface[4];
+  float total = 0.0;
+  [unroll] for (int k = 0; k < 4; k++) {
+    int2 sq = at + int2(k & 1, k >> 1);
+    uint slot = (uint)((sq.x + 300) % 3) * 3u + (uint)((sq.y + 300) % 3);
+    uint held = (slots >> (3u * slot)) & 7u;
+    float2 near = float2((k & 1) != 0 ? f.x : 1.0 - f.x,
+                         (k >> 1) != 0 ? f.y : 1.0 - f.y);
+    weight[k] = held != 0u ? near.x * near.y : 0.0;
+    surface[k] = held != 0u ? held - 1u : 0u;
+    layer[k] = held != 0u ? groundLayerOf(held - 1u) : -1.0;
+    total += weight[k];
+  }
+  if (total <= 0.0) {
+    return float4(0.0, 0.0, 0.0, 1.0);
+  }
+  /* A layer that comes more than once is read once with their weights
+   * together. */
+  [unroll] for (int a = 1; a < 4; a++) {
+    [unroll] for (int b = 0; b < a; b++) {
+      if (layer[b] >= 0.0 && layer[b] == layer[a] && weight[b] > 0.0) {
+        weight[b] += weight[a];
+        weight[a] = 0.0;
+      }
+    }
+  }
+  float3 sum = float3(0.0, 0.0, 0.0);
+  float builtIn = 0.0;
+  [unroll] for (int m = 0; m < 4; m++) {
+    if (weight[m] <= 0.0) {
+      continue;
+    }
+    if (layer[m] < 0.0) {
+      builtIn += weight[m];
+    } else {
+      sum += weight[m] * groundLevel(layer[m], groundScaleOf(surface[m]), p,
+                                     dx, dy, false);
+    }
+  }
+  return float4(sum / total, builtIn / total);
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
+  /* How the point in the world changes across a pixel, for a skin's images
+   * on painted ground: taken first, while every pixel takes it. */
+  float3 posAcross = ddx(input.worldPos);
+  float3 posDown = ddy(input.worldPos);
+
   /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
   float thin = 0.0;
   if (uFade.x > 0.5 && input.tag.x > -0.5) {
@@ -361,6 +509,33 @@ float4 main(FragmentInput input) : SV_Target0 {
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);
   float pixel = max(max(across.x, across.y), fwidth(input.worldPos.y));
+
+  /* A skin's image for painted ground: what it draws, and how much of the
+   * built-in pattern is left, all of it where there is no image. */
+  float3 groundImage = float3(1.0, 1.0, 1.0);
+  float builtIn = 1.0;
+  if (input.ground.x < -1.5) {
+    if (input.ground.y < -1.5) {
+      /* One surface: SCENE3D_GROUND_ONE_U and _V, the top edge's height
+       * after 2 and SCENE3D_GROUND_TOP_BIAS, 64. */
+      uint code = (uint)(-input.ground.x - 2.0 + 0.5);
+      uint surface = code & 31u;
+      float layer = groundLayerOf(surface);
+      if (layer >= 0.0) {
+        groundImage = groundOne(layer, groundScaleOf(surface),
+                                input.worldPos, normal, posAcross, posDown,
+                                code >= 32u, -input.ground.y - 66.0);
+        builtIn = 0.0;
+      }
+    } else {
+      float4 blend = groundBlend(input.ground, input.worldPos, posAcross,
+                                 posDown);
+      groundImage = blend.rgb;
+      builtIn = blend.a;
+    }
+  }
+  /* Whether the image is in the colour already. */
+  bool imageDrawn = false;
 
   /* The normal the light is worked out from. Ground leans further than it
    * is built, so a gentle slope is lit like a steeper one. */
@@ -448,6 +623,14 @@ float4 main(FragmentInput input) : SV_Target0 {
       colour.rgb = lerp(colour.rgb, marsh, wet);
     }
 
+    if (builtIn < 1.0) {
+      /* A skin's image in place of the mottle, the tufts and the swamp, for
+       * its share of the ground; what is left is the built-in look. The
+       * tints of height and slope below go over both. */
+      colour.rgb = bare0 * groundImage + colour.rgb * builtIn;
+      imageDrawn = true;
+    }
+
     /* Height: level ground at 0 keeps its colour, higher ground dries out
      * to a pale olive and then goes to grey stone. The tints keep the
      * colour's own brightness so remembered ground stays dim. */
@@ -477,8 +660,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= 1.0 - 0.20 * contour;
 
     lightNormal = normalize(float3(normal.x * 1.7, normal.y, normal.z * 1.7));
-  } else if (material > 5.5 && material < 6.5) {
-    /* Rock: level beds that wander a little, and darker cracks down it. */
+  } else if (material > 5.5 && material < 6.5 && builtIn > 0.5) {
+    /* Rock: level beds that wander a little, and darker cracks down it. A
+     * skin's image stands in for them, as for the masonry and paving
+     * below. */
     float2 p = abs(normal.x) > abs(normal.z) ? input.worldPos.zy
                                              : input.worldPos.xy;
     float show = saturate(1.0 - pixel * 9.0);
@@ -488,7 +673,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
-  } else if (material > 3.5 && material < 4.5) {
+  } else if (material > 3.5 && material < 4.5 && builtIn > 0.5) {
     if (abs(normal.y) < 0.5) {
       /* Masonry: courses of bricks, every other course half a brick along. */
       float along = abs(normal.x) > 0.5 ? input.worldPos.z : input.worldPos.x;
@@ -508,7 +693,7 @@ float4 main(FragmentInput input) : SV_Target0 {
       float fine = valueNoise(input.worldPos.xz * 9.0);
       colour.rgb *= 0.94 + 0.10 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0));
     }
-  } else if (material > 16.5 && material < 17.5) {
+  } else if (material > 16.5 && material < 17.5 && builtIn > 0.5) {
     if (normal.y > 0.5) {
       /* Paving: two rows of slabs to a square, every other row half a slab
        * along, each slab a little paler or darker than the next, with a dark
@@ -624,6 +809,11 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= uFoam.rgb;
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+  }
+  if (builtIn < 1.0 && !imageDrawn) {
+    /* Any other surface with a skin's image: the image over its colour,
+     * where its material's pattern would have been. */
+    colour.rgb *= groundImage;
   }
 
   if (uShadow.w > 0.0 && material > 1.5 && material < 6.5 && normal.y > 0.7) {

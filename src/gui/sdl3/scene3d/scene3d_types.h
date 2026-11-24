@@ -45,8 +45,37 @@
  *    (scene3d_gltf.h), across that image, which repeats, so
  *    they may be any number of 0 or more. A vertex that
  *    takes no texture uses SCENE3D_UV_NONE for both and is
- *    drawn in its colour alone. Texture coordinates carry
- *    nothing else.
+ *    drawn in its colour alone. Painted ground may use them
+ *    for one thing more, below -1 where an image is meant:
+ *    which of a skin's ground images it is drawn with (see
+ *    Ground images). They carry nothing else.
+ *
+ *  Ground images
+ *    A skin may give painted ground an image for each of its
+ *    surfaces (Scene3dGroundSurface in scene3d_ground.h),
+ *    which the drawer lays by world position. A vertex of
+ *    ground that wears one says which in its texture
+ *    coordinates, which no triangle of such ground needs for
+ *    anything else, and every vertex of a triangle says the
+ *    same. Two kinds:
+ *      one surface  uv[0] is SCENE3D_GROUND_ONE_U(surface,
+ *                   turned) and uv[1] SCENE3D_GROUND_ONE_V(top):
+ *                   the surface, whether its image is turned a
+ *                   quarter on level faces (a road running north
+ *                   to south), and the height its top edge lies
+ *                   at on upright faces
+ *      blended      uv[0] SCENE3D_GROUND_BLEND_U(slots) and
+ *                   uv[1] SCENE3D_GROUND_BLEND_V(slots): the
+ *                   ground of the nine squares round the one the
+ *                   triangle lies in, which the drawer blends
+ *                   between the middles of the squares as the
+ *                   colours blend. Square (x, z) is in slot
+ *                   SCENE3D_GROUND_SLOT(x, z); each slot holds its
+ *                   square's blending surface plus one, or 0 for
+ *                   a square whose ground blends into nothing (a
+ *                   wall, or one never seen).
+ *    A vertex of anything else, and every vertex of a view
+ *    whose skin gives no image, takes SCENE3D_UV_NONE.
  *
  *  Materials
  *    The length of a vertex's normal names the surface it
@@ -221,6 +250,30 @@ extern "C" {
                        ? 254                                               \
                        : (int)(((depth) + SCENE3D_WATER_DEPTH_BIAS) /      \
                                SCENE3D_WATER_DEPTH_SPAN * 254.0f + 0.5f)))
+
+/* Painted ground's texture coordinates for a skin's images (Ground images,
+ * above). Every value but a top is a whole number in a float, exact, and
+ * the drawer takes all of them from one corner of each triangle as they are,
+ * not blended between its corners. A level face turned a
+ * quarter adds SCENE3D_GROUND_TURNED to its surface; an upright face's top
+ * edge may lie as low as -SCENE3D_GROUND_TOP_BIAS. A slot holds
+ * SCENE3D_GROUND_SLOT_BITS bits: slots 0 to 4 go in uv[0], 5 to 8 in uv[1]. */
+#define SCENE3D_GROUND_TURNED    32.0f
+#define SCENE3D_GROUND_TOP_BIAS  64.0f
+#define SCENE3D_GROUND_SLOT_BITS 3
+#define SCENE3D_GROUND_ONE_U(surface, turned) \
+  (-2.0f - ((float)(surface) + ((turned) ? SCENE3D_GROUND_TURNED : 0.0f)))
+#define SCENE3D_GROUND_ONE_V(top) (-2.0f - SCENE3D_GROUND_TOP_BIAS - (top))
+#define SCENE3D_GROUND_BLEND_U(slots) (-2.0f - (float)((slots) & 0x7FFFu))
+#define SCENE3D_GROUND_BLEND_V(slots) ((float)(((slots) >> 15) & 0xFFFu))
+/* Which slot square (x, z) is in, for any square within one of the
+ * triangle's: the nine squares round one fall in nine different slots. */
+#define SCENE3D_GROUND_SLOT(x, z) \
+  ((((x) % 3 + 3) % 3) * 3 + (((z) % 3 + 3) % 3))
+/* Whether a vertex says it wears a ground image, and of which kind. */
+#define SCENE3D_GROUND_MARKED(v) ((v)->uv[0] <= -1.5f)
+#define SCENE3D_GROUND_IS_ONE(v) \
+  (SCENE3D_GROUND_MARKED(v) && (v)->uv[1] <= -1.5f)
 
 /* 44 bytes, no padding. rgba multiplies the texture sample, or is the whole
  * colour where the vertex takes no texture. tag is the material and what it
