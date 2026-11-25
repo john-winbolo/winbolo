@@ -684,6 +684,8 @@ int run_loadbrowser_rename_rejections(void);
 int run_loadbrowser_rename_applies(void);
 
 int run_net_impair(void);
+/* srvImpairPeer with lanonly on and off (test_srv_impair_peer.c). */
+int run_srv_impair_peer_lanonly(void);
 
 /* ChannelMux reliability primitive (test_channel_mux.c): the full
  * off-socket loss/reorder/dup/window/boundary matrix over two ChannelMux
@@ -3596,6 +3598,7 @@ int run_lgm_drop_pill_spiral(void);
 int run_lgm_drop_pill_no_room(void);
 int run_util_spiral_north(void);
 int run_util_spiral_north_west(void);
+int run_util_spiral_rings(void);
 
 int run_scenario_lgm_dispatch(void);
 int run_scenario_lgm_recall(void);
