@@ -1554,6 +1554,33 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   return ok;
 }
 
+/* At ultra quality, with no skin's image for it, tells the drawer what each
+ * vertex of a bridge's top from `first` on is, in its texture coordinates as
+ * scene3d.frag.hlsl reads them (ultraGroundCode): the deck, which runs along
+ * x or z or neither, or its kerb. The centre line is left as it is. */
+static void ultraMarkDeck(Scene3dMesh *out, uint32_t first, bool roadX,
+                          bool roadZ, const uint8_t asphaltCol[4],
+                          const uint8_t kerbCol[4]) {
+  /* SCENE3D_GROUND_BLEND_U and _V of no slots, and the own kind's step,
+     U_OWN_STEP: 9 along x, 10 along z, 11 neither, 12 a kerb. */
+  float deck = roadX ? 9.0f : roadZ ? 10.0f : 11.0f;
+  uint32_t i;
+  if (!gUltra || surfaceHasImage(SCENE3D_SURFACE_BRIDGE_DECK)) return;
+  for (i = first; i < out->vertCount; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    float own;
+    if (memcmp(v->rgba, asphaltCol, 4) == 0) {
+      own = deck;
+    } else if (memcmp(v->rgba, kerbCol, 4) == 0) {
+      own = 12.0f;
+    } else {
+      continue;
+    }
+    v->uv[0] = -2.0f;
+    v->uv[1] = 4096.0f * (own + 1.0f);
+  }
+}
+
 #define DECK_EDGE  0.10f /* water left showing each side of a bridge */
 #define DECK_THICK 0.06f
 #define RAIL_HIGH  0.14f
@@ -1601,6 +1628,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
   shaded(underCol, gColours->bridgePier, 1.0f, tint);
 
   /* The top: kerb along the railed sides and asphalt inside them. */
+  uint32_t topFirst = out->vertCount;
   if (roadX || roadZ) {
     ok = addRoadStraight(out, mx, my, deck, roadX, DECK_EDGE, kerbCol, kerbCol,
                          asphaltCol, lineCol, SCENE3D_SURFACE_BRIDGE_DECK);
@@ -1624,6 +1652,7 @@ static bool addBridge(Scene3dMesh *out, int mx, int my,
     }
     markOne(out, first, SCENE3D_SURFACE_BRIDGE_DECK, false, 0.0f);
   }
+  ultraMarkDeck(out, topFirst, roadX, roadZ, asphaltCol, kerbCol);
 
   /* The slab under it, with a face wherever its side shows over water. A
      skin's image hangs from the deck's top down the slab and the pier. */
@@ -2290,6 +2319,10 @@ typedef struct SoftPaint {
                                  under the deck's own underside, so that none
                                  of it lies in the deck's plane */
   float deckUnder;
+  bool  ultra;                /* drawn with ultra quality's own look: blend
+                                 holds the kinds of the nine squares round it
+                                 (ultraGroundCode), the colour is the square's
+                                 own all over and the drawer does the rest */
 } SoftPaint;
 
 /* How far from a point a square still counts towards its tint, in squares
@@ -2461,7 +2494,8 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     if (fz < 0.0f) fz = 0.0f;
     if (fz > 1.0f) fz = 1.0f;
     softGroundColour(paint, fx, fz, rgb);
-    if (paint->crater && fx > 0.01f && fx < 0.99f && fz > 0.01f && fz < 0.99f) {
+    if (paint->crater && !paint->ultra && fx > 0.01f && fx < 0.99f &&
+        fz > 0.01f && fz < 0.99f) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
          that darkens to its middle: a hole with a lip, where one dark patch
          from edge to edge looked like a slab lying on the grass. */
@@ -2588,7 +2622,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     putSoftVert(out, t[i]->pos, n, rock ? SCENE3D_MATERIAL_ROCK : material,
                 rgb, 255);
     /* What a skin's images draw it with, where they draw it at all. */
-    if (gSurfaces != 0) {
+    if (gSurfaces != 0 || paint->ultra) {
       Scene3dVertex *v = &out->verts[out->vertCount - 1];
       int surface = rock ? SCENE3D_SURFACE_ROCK
                          : flat ? paint->flatSurface : -1;
@@ -2596,6 +2630,11 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
         if (surfaceHasImage(surface)) {
           v->uv[0] = SCENE3D_GROUND_ONE_U(surface, !rock && paint->flatTurned);
           v->uv[1] = SCENE3D_GROUND_ONE_V(0.0f);
+        } else if (paint->ultra && !rock) {
+          /* A road's asphalt or a base's pad, drawn by ultra quality's own
+             look as the ground round it is. */
+          v->uv[0] = paint->blend[0];
+          v->uv[1] = paint->blend[1];
         }
       } else if (paint->blended) {
         v->uv[0] = paint->blend[0];
@@ -6156,6 +6195,461 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
   return ok;
 }
 
+/* ---- painted ground's look at ultra quality ----
+ *
+ * At ultra quality (gUltra) painted ground that wears none of a skin's
+ * images is coloured by the drawer, pixel by pixel, from what kind of ground
+ * each of the nine squares round a triangle's square is: grass that runs
+ * from lush to dry over many squares, worn and mottled, borders between kinds
+ * of ground that wander and blend instead of following the squares' edges,
+ * worn roads, dark forest floor, swamp with standing water, scorched craters.
+ * The builder gives each vertex its square's own colour all over, unblended,
+ * so that the drawer can tell from it how much shade and tint lie on the
+ * ground there, and the kinds in its texture coordinates (ultraGroundCode),
+ * which scene3d.frag.hlsl reads back. It also puts more small things on the
+ * ground: tufts in many shades, wild flowers, stones, low bushes by forests,
+ * reeds in swamp and clods round craters. */
+
+/* The kinds of ground the drawer tells apart, three bits for each of the nine
+ * squares (SCENE3D_GROUND_SLOT). Keep in step with ultraKindBase and the
+ * U_KIND_* values in scene3d.frag.hlsl. */
+#define U_KIND_NONE   0u /* a wall, or nothing seen */
+#define U_KIND_GRASS  1u
+#define U_KIND_SWAMP  2u
+#define U_KIND_RUBBLE 3u
+#define U_KIND_CRATER 4u
+#define U_KIND_FOREST 5u
+#define U_KIND_WATER  6u /* a bank and the bed under water */
+#define U_KIND_ROAD   7u /* a road, a bridge or a base: a worn verge */
+/* What a square's own triangles are, beyond the kinds: a base's pad, and a
+ * bridge's deck along x, along z or neither, and its kerb. */
+#define U_OWN_BASE      8u
+#define U_OWN_DECK_X    9u
+#define U_OWN_DECK_Z    10u
+#define U_OWN_DECK      11u
+#define U_OWN_DECK_KERB 12u
+/* What the code's second number adds for each step of the own kind, past
+ * the twelve bits of slots it holds: the drawer reads a second number this
+ * large or larger as ultra quality's code and not a skin's blend. */
+#define U_OWN_STEP 4096.0f
+
+static unsigned ultraKindOf(Scene3dGroundKind kind) {
+  switch (kind) {
+    case SCENE3D_GROUND_UNSEEN:
+    case SCENE3D_GROUND_BUILDING:
+    case SCENE3D_GROUND_HALF_BUILDING:
+      return U_KIND_NONE;
+    case SCENE3D_GROUND_SWAMP:
+      return U_KIND_SWAMP;
+    case SCENE3D_GROUND_RUBBLE:
+      return U_KIND_RUBBLE;
+    case SCENE3D_GROUND_CRATER:
+      return U_KIND_CRATER;
+    case SCENE3D_GROUND_FOREST:
+      return U_KIND_FOREST;
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+    case SCENE3D_GROUND_BOAT:
+      return U_KIND_WATER;
+    case SCENE3D_GROUND_ROAD:
+    case SCENE3D_GROUND_BRIDGE:
+    case SCENE3D_GROUND_BASE:
+      return U_KIND_ROAD;
+    default:
+      return U_KIND_GRASS;
+  }
+}
+
+/* The texture coordinates that carry the kinds of a square and its eight
+ * neighbours to the drawer, and what the square's own triangles are. */
+static void ultraGroundCode(const GroundSquare *mine, const GroundSquare next[8],
+                            unsigned own, float code[2]) {
+  uint32_t slots = 0;
+  int i;
+  for (i = 0; i < 9; i++) {
+    const GroundSquare *sq = i == 8 ? mine : &next[i];
+    slots |= (uint32_t)ultraKindOf(sq->kind)
+             << (SCENE3D_GROUND_SLOT_BITS * SCENE3D_GROUND_SLOT(sq->mx, sq->my));
+  }
+  code[0] = SCENE3D_GROUND_BLEND_U(slots);
+  code[1] = SCENE3D_GROUND_BLEND_V(slots) + U_OWN_STEP * (float)(own + 1u);
+}
+
+/* The colour every vertex of a square of this kind has at ultra quality, as
+ * softColour gives it but with no shade of its own: the drawer divides by it
+ * to find the shade and the tint. Its own pad for a base. */
+static const uint8_t *ultraKindBase(Scene3dGroundKind kind) {
+  switch (kind) {
+    case SCENE3D_GROUND_SWAMP:
+      return gColours->swamp;
+    case SCENE3D_GROUND_FOREST:
+      return gColours->forestFloor;
+    case SCENE3D_GROUND_CRATER:
+      return gColours->crater;
+    case SCENE3D_GROUND_RUBBLE:
+      return gColours->rubble;
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+    case SCENE3D_GROUND_BOAT:
+    case SCENE3D_GROUND_BRIDGE:
+      return gColours->shore;
+    default:
+      return gColours->grass;
+  }
+}
+
+/* The drawer's hash of a whole-numbered cell (hash21 in scene3d.frag.hlsl),
+ * and its smooth noise, so that what the builder puts on the ground matches
+ * the colour the drawer gives the ground under it. */
+static float ultraHash(int x, int y) {
+  uint32_t qx = (uint32_t)x * 1597334673u, qy = (uint32_t)y * 3812015801u;
+  uint32_t n = (qx ^ qy) * 1597334673u;
+  return (float)(n >> 8) * (1.0f / 16777216.0f);
+}
+
+static float ultraNoise(float x, float y) {
+  float fx = floorf(x), fy = floorf(y);
+  int ix = (int)fx, iy = (int)fy;
+  float u = x - fx, v = y - fy;
+  float a = ultraHash(ix, iy), b = ultraHash(ix + 1, iy);
+  float c = ultraHash(ix, iy + 1), d = ultraHash(ix + 1, iy + 1);
+  u = u * u * (3.0f - 2.0f * u);
+  v = v * v * (3.0f - 2.0f * v);
+  return (a + (b - a) * u) * (1.0f - v) + (c + (d - c) * u) * v;
+}
+
+/* How dry the grass is at a point, 0 lush to 1 straw: ultraDryness in
+ * scene3d.frag.hlsl. */
+static float ultraDryness(float x, float z) {
+  float d = ultraNoise(x * 0.11f + 3.7f, z * 0.11f + 3.7f) * 0.6f +
+            ultraNoise(x * 0.29f + 11.3f, z * 0.29f + 11.3f) * 0.4f;
+  d = (d - 0.25f) / 0.5f;
+  d = d < 0.0f ? 0.0f : d > 1.0f ? 1.0f : d;
+  return d * d * (3.0f - 2.0f * d);
+}
+
+/* A colour between two by t, 0..1. */
+static void ultraMix(Rgb out, const Rgb a, const Rgb b, float t) {
+  int k;
+  for (k = 0; k < 3; k++) {
+    float v = (float)a[k] + ((float)b[k] - (float)a[k]) * t;
+    out[k] = (uint8_t)(v < 0.0f ? 0.0f : v > 255.0f ? 255.0f : v + 0.5f);
+  }
+}
+
+/* Writes one vertex of a small thing on the ground: its material, where the
+ * point it shrinks into lies from it, and how far above that point it is
+ * (SCENE3D_MATERIAL_TUFT). */
+static void ultraTuftVert(Scene3dMesh *out, const float pos[3],
+                          const float n[3], float ax, float ay, float az,
+                          const uint8_t rgba[4]) {
+  Scene3dVertex *v = &out->verts[out->vertCount++];
+  float up = pos[1] - ay;
+  memcpy(v->pos, pos, sizeof(v->pos));
+  memcpy(v->normal, n, sizeof(v->normal));
+  v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+  v->tag[0] = SCENE3D_MATERIAL_TUFT + SCENE3D_LEAF_ANCHOR(pos[0] - ax,
+                                                          pos[2] - az);
+  v->tag[1] = up > 0.0f ? up : 0.0f;
+  memcpy(v->rgba, rgba, 4);
+}
+
+/* A blade of grass or a reed: one thin triangle seen from both sides, from
+ * a foot `half` wide each way across `turn` at (x, y, z) to a tip leaning by
+ * (lx, lz), `tall` high. It shrinks into the point (ax, y, az) of its clump,
+ * which must be within half a square of it. */
+static bool ultraBlade(Scene3dMesh *out, float x, float y, float z, float half,
+                       float tall, float lx, float lz, float turn, float ax,
+                       float az, const uint8_t foot[4], const uint8_t tip[4]) {
+  float p[3][3], n[3], len;
+  uint32_t base = out->vertCount;
+  float cx = cosf(turn), cz = sinf(turn);
+  if (!scene3dMeshReserve(out, 3, 6)) return false;
+  p[0][0] = x - cx * half;
+  p[0][1] = y - 0.01f;
+  p[0][2] = z - cz * half;
+  p[1][0] = x + cx * half;
+  p[1][1] = y - 0.01f;
+  p[1][2] = z + cz * half;
+  p[2][0] = x + lx;
+  p[2][1] = y + tall;
+  p[2][2] = z + lz;
+  /* Lit mostly as the ground under it is, leaning a little the way the
+     blade faces. */
+  n[0] = -cz * 0.35f;
+  n[1] = 1.0f;
+  n[2] = cx * 0.35f;
+  len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  n[0] /= len;
+  n[1] /= len;
+  n[2] /= len;
+  ultraTuftVert(out, p[0], n, ax, y - 0.02f, az, foot);
+  ultraTuftVert(out, p[1], n, ax, y - 0.02f, az, foot);
+  ultraTuftVert(out, p[2], n, ax, y - 0.02f, az, tip);
+  out->indices[out->indexCount++] = base;
+  out->indices[out->indexCount++] = base + 1;
+  out->indices[out->indexCount++] = base + 2;
+  out->indices[out->indexCount++] = base;
+  out->indices[out->indexCount++] = base + 2;
+  out->indices[out->indexCount++] = base + 1;
+  return true;
+}
+
+/* A clump of `count` blades round (x, z) on the ground at y, each up to
+ * `tall` high, leaning out from the middle. */
+static bool ultraClump(Scene3dMesh *out, int mx, int my, float x, float y,
+                       float z, int count, float tall, float width,
+                       uint32_t salt, const uint8_t foot[4],
+                       const uint8_t tip[4]) {
+  bool ok = true;
+  int i;
+  float turn = hashUnit(hashSquare(mx, my, salt)) * 2.0f * PI_F;
+  for (i = 0; i < count && ok; i++) {
+    uint32_t h = hashSquare(mx, my, salt + 1u + (uint32_t)i * 7u);
+    float a = turn + (float)i * (2.0f * PI_F / (float)count) +
+              (hashUnit(h) - 0.5f) * 0.9f;
+    float out1 = 0.012f + 0.02f * hashUnit(h >> 5);
+    float lean = 0.04f + 0.07f * hashUnit(h >> 9);
+    float t = tall * (0.6f + 0.4f * hashUnit(h >> 13));
+    ok = ultraBlade(out, x + cosf(a) * out1, y, z + sinf(a) * out1, width,
+                    t, cosf(a) * lean, sinf(a) * lean, a + PI_F * 0.5f, x, z,
+                    foot, tip);
+  }
+  return ok;
+}
+
+/* A low bush: a rounded mound of five sides, (x, y, z) its foot's middle. */
+static bool ultraBush(Scene3dMesh *out, float x, float y, float z,
+                      float radius, float tall, float turn,
+                      const uint8_t low[4], const uint8_t top[4]) {
+  float ring[2][5][3], apex[3], n[3];
+  uint8_t mid[4];
+  uint32_t base = out->vertCount;
+  int r, i, k;
+  if (!scene3dMeshReserve(out, 11, 45)) return false;
+  for (k = 0; k < 4; k++) {
+    mid[k] = (uint8_t)(((unsigned)low[k] + (unsigned)top[k] + 1u) / 2u);
+  }
+  for (r = 0; r < 2; r++) {
+    for (i = 0; i < 5; i++) {
+      float a = turn + ((float)i + 0.5f * (float)r) * (2.0f * PI_F / 5.0f);
+      float reach = radius * (r == 0 ? 1.0f : 0.82f);
+      ring[r][i][0] = x + cosf(a) * reach;
+      ring[r][i][1] = y + (r == 0 ? -0.01f : tall * 0.62f);
+      ring[r][i][2] = z + sinf(a) * reach;
+    }
+  }
+  apex[0] = x;
+  apex[1] = y + tall;
+  apex[2] = z;
+  for (r = 0; r < 2; r++) {
+    for (i = 0; i < 5; i++) {
+      float dx = ring[r][i][0] - x, dz = ring[r][i][2] - z;
+      float up = r == 0 ? 0.25f : 0.9f;
+      float len = sqrtf(dx * dx + up * up * radius * radius + dz * dz);
+      n[0] = dx / len;
+      n[1] = up * radius / len;
+      n[2] = dz / len;
+      ultraTuftVert(out, ring[r][i], n, x, y - 0.02f, z, r == 0 ? low : mid);
+    }
+  }
+  n[0] = 0.0f;
+  n[1] = 1.0f;
+  n[2] = 0.0f;
+  ultraTuftVert(out, apex, n, x, y - 0.02f, z, top);
+  /* Counter-clockwise seen from outside: z runs south, so the ring runs
+     clockwise seen from above as its angle grows. */
+  for (i = 0; i < 5; i++) {
+    uint32_t a0 = base + (uint32_t)i, a1 = base + (uint32_t)((i + 1) % 5);
+    uint32_t b0 = base + 5u + (uint32_t)i;
+    uint32_t bPrev = base + 5u + (uint32_t)((i + 4) % 5);
+    out->indices[out->indexCount++] = a1;
+    out->indices[out->indexCount++] = a0;
+    out->indices[out->indexCount++] = b0;
+    out->indices[out->indexCount++] = a0;
+    out->indices[out->indexCount++] = bPrev;
+    out->indices[out->indexCount++] = b0;
+    out->indices[out->indexCount++] = base + 5u + (uint32_t)((i + 1) % 5);
+    out->indices[out->indexCount++] = b0;
+    out->indices[out->indexCount++] = base + 10u;
+  }
+  return true;
+}
+
+/* The small things on a square of painted ground at ultra quality, in place
+ * of addGroundDetail's: on grass, clumps of blades in the shades of the grass
+ * round them, wild flowers in small drifts, stones, and low bushes along a
+ * forest's edge; undergrowth at a forest's edge; reeds in swamp; clods round
+ * a crater. None is as tall as a builder or wide enough to hide a mine, and a
+ * square with a mine has none. About twenty triangles to a square of grass
+ * on average. */
+static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
+                              const GroundSquare *mine,
+                              const GroundSquare next[8], uint8_t flags,
+                              const SoftCtx *soft, const OverviewMap *om,
+                              const uint8_t tint[4]) {
+  static const Rgb kLushLow = { 46, 92, 34 }, kLushTip = { 112, 172, 62 };
+  static const Rgb kDryLow = { 104, 100, 52 }, kDryTip = { 196, 186, 108 };
+  static const Rgb kBushLow = { 38, 70, 30 }, kBushTop = { 92, 136, 58 };
+  static const Rgb kFernLow = { 34, 60, 26 }, kFernTip = { 88, 128, 52 };
+  static const Rgb kReedLow = { 72, 88, 42 }, kReedTip = { 164, 156, 86 };
+  static const Rgb kStone = { 140, 136, 128 };
+  static const Rgb kClod = { 92, 74, 54 };
+  static const Rgb kPetal[5] = { { 244, 240, 226 }, { 240, 212, 80 },
+                                 { 172, 140, 220 }, { 226, 96, 80 },
+                                 { 250, 250, 250 } };
+  Rgb lowRgb, tipRgb, rgb;
+  int mx = mine->mx, my = mine->my;
+  uint32_t h = hashSquare(mx, my, 1301u);
+  uint8_t low[4], tip[4];
+  bool ok = true, byForest = false;
+  int count, i;
+
+  if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
+  for (i = 0; i < 8; i++) {
+    byForest = byForest || next[i].kind == SCENE3D_GROUND_FOREST;
+  }
+#define U_DETAIL_Y(fx, fz) softHeightIn(soft, mx, my, (fx), (fz))
+  if (mine->kind == SCENE3D_GROUND_GRASS) {
+    /* Clumps of blades: none to three, more where the grass is lush. */
+    static const int kClumps[8] = { 0, 1, 1, 1, 2, 2, 2, 3 };
+    count = kClumps[h & 7u];
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hc = hashSquare(mx, my, 1311u + (uint32_t)i * 17u);
+      float fx = 0.1f + 0.8f * hashUnit(hc), fz = 0.1f + 0.8f * hashUnit(hc >> 8);
+      float dry = ultraDryness((float)mx + fx, (float)my + fz);
+      float shade = 0.85f + 0.3f * hashUnit(hc >> 16);
+      ultraMix(lowRgb, kLushLow, kDryLow, dry);
+      ultraMix(tipRgb, kLushTip, kDryTip, dry);
+      follow(rgb, lowRgb, kBuiltIn.grass, gColours->grass);
+      shaded(low, rgb, shade, tint);
+      follow(rgb, tipRgb, kBuiltIn.grass, gColours->grass);
+      shaded(tip, rgb, shade, tint);
+      ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                      (float)my + fz, 3 + (int)((hc >> 20) % 3u),
+                      0.10f + 0.07f * (1.0f - dry), 0.022f, 1321u + (uint32_t)i * 31u,
+                      low, tip);
+    }
+    /* Wild flowers in small drifts of one colour. */
+    if (hashUnit(h >> 4) < 0.24f) {
+      const uint8_t *petal = kPetal[(h >> 12) % 5u];
+      int flowers = 1 + (int)((h >> 15) % 3u);
+      float cx = 0.2f + 0.6f * hashUnit(h >> 9), cz = 0.2f + 0.6f * hashUnit(h >> 18);
+      for (i = 0; i < flowers && ok; i++) {
+        uint32_t hf = hashSquare(mx, my, 1341u + (uint32_t)i);
+        float fx = cx + (hashUnit(hf) - 0.5f) * 0.2f;
+        float fz = cz + (hashUnit(hf >> 8) - 0.5f) * 0.2f;
+        float y = U_DETAIL_Y(fx, fz), tall = 0.06f + 0.04f * hashUnit(hf >> 16);
+        shaded(low, kLushLow, 1.0f, tint);
+        shaded(tip, petal, 0.9f + 0.1f * hashUnit(hf >> 4), tint);
+        ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.010f, tall,
+                      0.0f, 0.0f, 0.0f, low, low) &&
+             addSpike(out, (float)mx + fx, y + tall - 0.012f, (float)my + fz,
+                      0.032f, 0.026f, 0.0f, 0.0f, hashUnit(hf >> 12), tip,
+                      tip);
+      }
+    }
+    /* Stones lying in the grass, and more where a neighbour stands a cliff
+       above. */
+    for (i = 0; i < 4 && ok; i++) {
+      uint32_t hs = hashSquare(mx, my, 1361u + (uint32_t)i);
+      bool cliff = next[i].kind != SCENE3D_GROUND_UNSEEN &&
+                   next[i].height - mine->height > SCENE3D_CLIFF_STEP;
+      float fx, fz, size;
+      if (hashUnit(hs) > (cliff ? 0.6f : 0.04f)) continue;
+      if (cliff) {
+        fx = 0.5f + (float)kEdges[i].dx * 0.24f +
+             (hashUnit(hs >> 4) - 0.5f) * 0.4f * (kEdges[i].dx == 0 ? 1.0f : 0.2f);
+        fz = 0.5f + (float)kEdges[i].dy * 0.24f +
+             (hashUnit(hs >> 8) - 0.5f) * 0.4f * (kEdges[i].dy == 0 ? 1.0f : 0.2f);
+      } else {
+        fx = 0.1f + 0.8f * hashUnit(hs >> 4);
+        fz = 0.1f + 0.8f * hashUnit(hs >> 8);
+      }
+      size = 0.025f + 0.035f * hashUnit(hs >> 12);
+      shaded(low, kStone, 0.70f + 0.2f * hashUnit(hs >> 2), tint);
+      shaded(tip, kStone, 0.95f + 0.15f * hashUnit(hs >> 6), tint);
+      ok = addSpike(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                    size, size * 0.7f, size * 0.25f, 0.0f, hashUnit(hs) * PI_F,
+                    low, tip);
+    }
+    /* Low bushes: along a forest's edge, on the side it lies, and now and
+       then in open grass. */
+    count = byForest ? 1 + (int)((h >> 20) % 2u)
+                     : (hashUnit(h >> 22) < 0.02f ? 1 : 0);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hb = hashSquare(mx, my, 1381u + (uint32_t)i);
+      float fx = 0.18f + 0.64f * hashUnit(hb), fz = 0.18f + 0.64f * hashUnit(hb >> 8);
+      float radius = 0.05f + 0.04f * hashUnit(hb >> 16);
+      int k;
+      if (byForest) {
+        /* Towards the forest beside it. */
+        for (k = 0; k < 4; k++) {
+          if (next[k].kind != SCENE3D_GROUND_FOREST) continue;
+          fx = kEdges[k].dx < 0 ? 0.15f : kEdges[k].dx > 0 ? 0.85f : fx;
+          fz = kEdges[k].dy < 0 ? 0.15f : kEdges[k].dy > 0 ? 0.85f : fz;
+          break;
+        }
+      }
+      shaded(low, kBushLow, 0.85f + 0.3f * hashUnit(hb >> 4), tint);
+      shaded(tip, kBushTop, 0.85f + 0.3f * hashUnit(hb >> 12), tint);
+      ok = ultraBush(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                     radius, radius * (0.9f + 0.4f * hashUnit(hb >> 20)),
+                     hashUnit(hb >> 24) * PI_F, low, tip);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_FOREST &&
+             !scene3dGroundForestIsDeep(om, mx, my)) {
+    /* Ferns and undergrowth at a forest's edge, between its trees. */
+    count = 1 + (int)(h % 3u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hf = hashSquare(mx, my, 1401u + (uint32_t)i);
+      float fx = 0.1f + 0.8f * hashUnit(hf), fz = 0.1f + 0.8f * hashUnit(hf >> 8);
+      shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(hf >> 4), tint);
+      shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(hf >> 12), tint);
+      if ((hf >> 20) & 1u) {
+        ok = ultraBush(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                       0.06f + 0.04f * hashUnit(hf >> 16), 0.07f,
+                       hashUnit(hf >> 24) * PI_F, low, tip);
+      } else {
+        ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                        (float)my + fz, 5, 0.09f, 0.03f, 1411u + (uint32_t)i * 13u,
+                        low, tip);
+      }
+    }
+  } else if (mine->kind == SCENE3D_GROUND_SWAMP) {
+    /* Reeds: two or three clumps, tall and pale at the tips. */
+    count = 2 + (int)(h % 2u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hr = hashSquare(mx, my, 1421u + (uint32_t)i);
+      float fx = 0.15f + 0.7f * hashUnit(hr), fz = 0.15f + 0.7f * hashUnit(hr >> 8);
+      follow(rgb, kReedLow, kBuiltIn.swamp, gColours->swamp);
+      shaded(low, rgb, 0.85f + 0.3f * hashUnit(hr >> 4), tint);
+      follow(rgb, kReedTip, kBuiltIn.swamp, gColours->swamp);
+      shaded(tip, rgb, 0.85f + 0.3f * hashUnit(hr >> 12), tint);
+      ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                      (float)my + fz, 4 + (int)((hr >> 20) % 3u), 0.20f, 0.016f,
+                      1431u + (uint32_t)i * 11u, low, tip);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_CRATER) {
+    /* Clods thrown up round the rim. */
+    count = 3 + (int)(h % 3u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hc = hashSquare(mx, my, 1441u + (uint32_t)i);
+      float a = hashUnit(hc) * 2.0f * PI_F;
+      float r = 0.40f + 0.08f * hashUnit(hc >> 8);
+      float fx = 0.5f + cosf(a) * r, fz = 0.5f + sinf(a) * r;
+      float size = 0.022f + 0.025f * hashUnit(hc >> 12);
+      shaded(low, kClod, 0.6f + 0.2f * hashUnit(hc >> 4), tint);
+      shaded(tip, kClod, 0.9f + 0.2f * hashUnit(hc >> 16), tint);
+      ok = addSpike(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                    size, size * 0.6f, 0.0f, 0.0f, hashUnit(hc >> 20) * PI_F,
+                    low, tip);
+    }
+  }
+#undef U_DETAIL_Y
+  return ok;
+}
+
 /* One square of painted ground. */
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
@@ -6270,6 +6764,23 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       paint.blend[1] = SCENE3D_GROUND_BLEND_V(slots);
     }
   }
+  if (gUltra && !paint.blended && !(mine.kind == SCENE3D_GROUND_ROAD &&
+                                    roadIsPaved(om, mx, my))) {
+    /* Ultra quality's own look, where no skin's image is drawn: the
+       square's own colour all over, and the kinds round it for the drawer. */
+    const uint8_t *base = ultraKindBase(mine.kind);
+    for (i = 0; i < 4; i++) {
+      for (k = 0; k < 3; k++) paint.corner[i][k] = (float)base[k];
+      paint.wet[i] = paint.wetMid;
+    }
+    for (k = 0; k < 3; k++) paint.mid[k] = (float)base[k];
+    ultraGroundCode(&mine, next,
+                    mine.kind == SCENE3D_GROUND_BASE ? U_OWN_BASE
+                                                     : ultraKindOf(mine.kind),
+                    paint.blend);
+    paint.blended = true;
+    paint.ultra = true;
+  }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
   if (mine.kind == SCENE3D_GROUND_BRIDGE) {
     /* Two hundredths under the deck addBridge puts over the square. */
@@ -6348,8 +6859,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
-  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags, corner,
-                             &ctx, tint);
+  ok = ok && (paint.ultra ? ultraGroundDetail(out, scratch->detail, &mine,
+                                              next, flags, &ctx, om, tint)
+                          : addGroundDetail(out, scratch->detail, &mine, next,
+                                            flags, corner, &ctx, tint));
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       ok = ok && (gUltra ? ultraRubble(out, scratch, &ctx, mx, my, tint)
@@ -6382,8 +6895,9 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       }
       /* A centre line where the road runs straight on or ends, and none
          on a corner, a junction or a square by itself. */
-      if (((north || south) && !east && !west) ||
-          ((east || west) && !north && !south)) {
+      /* At ultra quality the drawer paints it, worn, on the asphalt. */
+      if (!paint.ultra && (((north || south) && !east && !west) ||
+                           ((east || west) && !north && !south))) {
         uint8_t lineCol[4];
         shaded(lineCol, gColours->roadLines, 1.0f, tint);
         ok = ok && addRoadLine(out, &ctx, mx, my, east || west, lineCol);
@@ -6624,6 +7138,23 @@ static int unseenRing(const OverviewMap *om, int mx, int my) {
   return SOFT_TINT_SQUARES + 1;
 }
 
+/* Whether every known square within the dark face's reach of an unseen one
+ * is water: at ultra quality such a square has no dark face, so the map's
+ * sea runs on into the sea beyond it with no dark band between them. */
+static bool ultraSeaOnly(const OverviewMap *om, int mx, int my) {
+  int dx, dy;
+  bool any = false;
+  for (dy = -SOFT_TINT_SQUARES; dy <= SOFT_TINT_SQUARES; dy++) {
+    for (dx = -SOFT_TINT_SQUARES; dx <= SOFT_TINT_SQUARES; dx++) {
+      int x = mx + dx, y = my + dy;
+      if (!inMap(x, y) || om->tile[x][y] == OVERVIEW_UNSEEN) continue;
+      if (!isWater(scene3dGroundKindOfTile(om->tile[x][y]))) return false;
+      any = true;
+    }
+  }
+  return any;
+}
+
 /* The dark face is whole out to two squares short of where it ends and fades
  * to nothing over those two, so it has no outer edge against the sea. A
  * corner is as near known ground as the nearest of its four squares. */
@@ -6654,6 +7185,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       int mine = UNSEEN_RING(x, y);
 
       if (mine < 1 || mine > SOFT_TINT_SQUARES) continue;
+      if (gUltra && ultraSeaOnly(om, x, y)) continue;
       scene3dGroundCornerHeights(heights, x, y, corner);
       if (!UNSEEN_WHOLE(x, y)) {
         /* One of the two squares it fades over: see-through by how far out
@@ -6683,7 +7215,8 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
         continue;
       }
       if (heights == NULL) {
-        while (end < x0 + SCENE3D_CHUNK_SQUARES && UNSEEN_WHOLE(end, y)) {
+        while (end < x0 + SCENE3D_CHUNK_SQUARES && UNSEEN_WHOLE(end, y) &&
+               !(gUltra && ultraSeaOnly(om, end, y))) {
           end++;
         }
       }

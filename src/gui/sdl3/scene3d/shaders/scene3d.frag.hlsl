@@ -843,6 +843,651 @@ float3 foamLit(float3 white, float3 n, float sun, float cover) {
   return white * aerated * lit;
 }
 
+/* Ultra quality's painted ground ("painted ground's look at ultra quality"
+ * in scene3d_ground.c). A triangle of it carries in its texture coordinates
+ * the kinds of ground of the nine squares round its own, three bits each in
+ * the slots a skin's blend uses (groundBlend), and in the second number, at
+ * ULTRA_OWN_STEP and above, what its own square is. Its colour is its own
+ * square's base colour (ultraBaseOf) times whatever shade and tint lie on
+ * it, which is what is kept of it. The kinds are mixed pixel by pixel, with
+ * borders that wander and blend, and each is given its own look. Every
+ * pattern comes from hashes of whole-numbered cells, so it is the same on
+ * every GPU and holds still as the eye moves. */
+#define ULTRA_OWN_STEP 4096.0
+#define U_KIND_GRASS   1u
+#define U_KIND_SWAMP   2u
+#define U_KIND_RUBBLE  3u
+#define U_KIND_CRATER  4u
+#define U_KIND_FOREST  5u
+#define U_KIND_WATER   6u
+#define U_KIND_ROAD    7u
+#define U_OWN_BASE     8u
+#define U_OWN_DECK_X   9u
+#define U_OWN_DECK_Z   10u
+#define U_OWN_DECK     11u
+#define U_OWN_KERB     12u
+/* ROAD_EDGE in scene3d_ground.c: the verge each side of a road. */
+#define U_ROAD_EDGE    0.18
+
+/* The kind of ground of square sq, which must be within one square of the
+ * triangle's own. */
+uint ultraKindAt(uint slots, int2 sq) {
+  uint slot = (uint)((sq.x + 300) % 3) * 3u + (uint)((sq.y + 300) % 3);
+  return (slots >> (3u * slot)) & 7u;
+}
+
+/* The same, nothing for a square further from own than the code reaches. */
+uint ultraKindNear(uint slots, int2 own, int2 sq) {
+  int2 off = abs(sq - own);
+  return max(off.x, off.y) > 1 ? 0u : ultraKindAt(slots, sq);
+}
+
+/* The colour the builder gives every vertex of a square whose own kind is
+ * own (kBuiltIn in scene3d_ground.c, over 255): asphalt for a road's
+ * asphalt and a bridge's deck, grass for a road's verge. */
+float3 ultraBaseOf(uint own, bool asphalt) {
+  if (asphalt || (own >= U_OWN_DECK_X && own <= U_OWN_DECK)) {
+    return float3(86.0, 90.0, 98.0) / 255.0;
+  }
+  if (own == U_KIND_SWAMP) return float3(92.0, 126.0, 92.0) / 255.0;
+  if (own == U_KIND_RUBBLE) return float3(132.0, 118.0, 100.0) / 255.0;
+  if (own == U_KIND_CRATER) return float3(124.0, 104.0, 76.0) / 255.0;
+  if (own == U_KIND_FOREST) return float3(62.0, 104.0, 52.0) / 255.0;
+  if (own == U_KIND_WATER) return float3(184.0, 170.0, 122.0) / 255.0;
+  if (own == U_OWN_BASE) return float3(170.0, 166.0, 150.0) / 255.0;
+  if (own == U_OWN_KERB) return float3(168.0, 164.0, 154.0) / 255.0;
+  return float3(104.0, 152.0, 70.0) / 255.0;
+}
+
+/* What the start of main() does to remembered ground, done to a colour that
+ * the look below has worked out from the vertex's colour as it was built. */
+float3 ultraRemembered(float3 rgb, float2 at) {
+  if (uLit.x < 0.5) {
+    return rgb;
+  }
+  float4 litHere = uLitMap.SampleLevel(uLitSampler, at / 256.0, 0.0);
+  float part = rememberedAt(litHere);
+  if (part > 0.0) {
+    float grey = dot(rgb, float3(0.30, 0.59, 0.11));
+    rgb = grey + (rgb - grey) * (1.0 - uLit.z * part);
+    rgb *= lerp(float3(1.0, 1.0, 1.0), uLitTint.rgb, part);
+  }
+  float glow = uLit.w < 1.5 ? (1.0 - litHere.b) * uLit.w : 0.0;
+  if (glow > 0.0) {
+    rgb = lerp(rgb * (1.0 + glow), float3(1.0, 0.95, 0.82), glow * 0.12);
+  }
+  return rgb;
+}
+
+/* A look worked out in the builder's built-in colours, given the shade and
+ * the remembering that lie on a vertex whose colour as built is raw and
+ * whose square's base colour is base. Ground the builder dims as remembered
+ * loses some of its colour and takes remembered ground's tint
+ * (rememberedGrey in scene3d_ground.c, SCENE3D_REMEMBERED_* in
+ * scene3d_ground.h); how far remembered it is is found again as the share
+ * whose colour comes nearest raw's, and the shade as what is left over. */
+float3 ultraAsBuilt(float3 look, float3 raw, float3 base) {
+  const float3 greyOf = float3(0.30, 0.59, 0.11);
+  const float3 tint = float3(150.0, 158.0, 176.0) / 255.0;
+  float baseGrey = dot(base, greyOf);
+  float3 rawWay = raw / max(dot(raw, greyOf), 1e-3);
+  float best = 0.0;
+  float bestMiss = 1e9;
+  [unroll] for (int k = 0; k <= 8; k++) {
+    float part = (float)k / 8.0;
+    float3 m = (baseGrey + (base - baseGrey) * (1.0 - 0.72 * part)) *
+               (1.0 + (tint - 1.0) * part);
+    float3 miss = rawWay - m / max(dot(m, greyOf), 1e-3);
+    float size = dot(miss, miss);
+    if (size < bestMiss) {
+      bestMiss = size;
+      best = part;
+    }
+  }
+  float3 built = (baseGrey + (base - baseGrey) * (1.0 - 0.72 * best)) *
+                 (1.0 + (tint - 1.0) * best);
+  float shade = min(dot(raw, greyOf) / max(dot(built, greyOf), 1e-3), 1.6);
+  float lookGrey = dot(look, greyOf);
+  return (lookGrey + (look - lookGrey) * (1.0 - 0.72 * best)) *
+         (1.0 + (tint - 1.0) * best) * shade;
+}
+
+/* Smooth noise `scale` lumps to a square, going over to its average, 0.5,
+ * where the lumps would be finer than a pixel. */
+float ultraLayer(float2 p, float scale, float seed, float pixel) {
+  float show = saturate(1.0 - pixel * scale * 1.4);
+  if (show <= 0.0) {
+    return 0.5;
+  }
+  return lerp(0.5, valueNoise(p * scale + seed), show);
+}
+
+/* Small round dots, at most one in each cell of a grid `cells` to a square,
+ * in a share of the cells, each at its own place in its cell: how much of a
+ * dot covers p, 0..1, gone where a dot would be finer than a pixel. pick is
+ * the dot's own hash, for its shade. */
+float ultraDots(float2 p, float cells, float share, float radius, float seed,
+                float pixel, out float pick) {
+  float2 g = p * cells + seed;
+  float2 cell = floor(g);
+  pick = hash21(cell + 37.0);
+  float show = saturate(1.0 - pixel * cells * 2.5);
+  if (show <= 0.0 || hash21(cell + 71.0) > share) {
+    return 0.0;
+  }
+  float2 at = float2(hash21(cell), hash21(cell + 17.0)) * 0.6 + 0.2;
+  float soft = pixel * cells * 1.2 + 0.02;
+  float blob = 1.0 - smoothstep(radius - soft, radius + soft,
+                                length(g - cell - at));
+  return blob * show;
+}
+
+/* How far a point in a square, f (0..1 each way), is from a rectangle
+ * from lo to hi, 0 inside it. */
+float ultraBoxGap(float2 f, float2 lo, float2 hi) {
+  return length(max(max(lo - f, f - hi), 0.0));
+}
+
+/* How dry the grass is at a point, 0 lush to 1 straw, changing over many
+ * squares: ultraDryness in scene3d_ground.c, which colours tufts by it. */
+float ultraDryness(float2 p) {
+  float d = valueNoise(p * 0.11 + 3.7) * 0.6 + valueNoise(p * 0.29 + 11.3) * 0.4;
+  return smoothstep(0.25, 0.75, d);
+}
+
+/* Grass: lush to dry over many squares, worn patches of earth, a mottle
+ * within a few squares and a grain within one, and close to, single darker
+ * and paler blades. */
+float3 ultraGrass(float2 p, float pixel) {
+  float dry = ultraDryness(p);
+  float3 c = lerp(lerp(float3(0.26, 0.46, 0.16), float3(0.42, 0.56, 0.25),
+                       saturate(dry * 2.0)),
+                  float3(0.62, 0.58, 0.33), saturate(dry * 2.0 - 1.0));
+  float m = valueNoise(p * 1.3 + 2.1) * 0.55 + ultraLayer(p, 3.7, 7.7, pixel) * 0.45;
+  c *= 0.82 + 0.34 * m;
+  /* Patches a few squares across, a little darker and bluer or paler and
+   * yellower. */
+  float patchy = valueNoise(p * 0.55 + 41.3);
+  c *= lerp(float3(0.86, 0.92, 0.95), float3(1.10, 1.05, 0.92), patchy);
+  c.r *= 0.92 + 0.16 * ultraLayer(p, 2.3, 13.1, pixel);
+  float worn = smoothstep(0.58, 0.80, valueNoise(p * 0.43 + 19.1) * 0.7 +
+                                          ultraLayer(p, 1.9, 5.3, pixel) * 0.3);
+  c = lerp(c, float3(0.46, 0.39, 0.27) * (0.85 + 0.3 * m), worn * 0.7);
+  float grain = ultraLayer(p, 9.0, 1.7, pixel) * 0.5 +
+                ultraLayer(p, 23.0, 4.1, pixel) * 0.5;
+  c *= 0.84 + 0.32 * grain;
+  float pick;
+  float blade = ultraDots(p, 48.0, 0.5, 0.18, 0.0, pixel, pick);
+  c *= lerp(1.0, pick > 0.5 ? 1.10 : 0.86, blade);
+  return c;
+}
+
+/* Forest floor: dark leaf litter and moss, fallen leaves, roots, and towards
+ * its edge (edge 1) clumps of undergrowth. */
+float3 ultraForest(float2 p, float pixel, float edge) {
+  float m = valueNoise(p * 1.1 + 41.0) * 0.6 + ultraLayer(p, 3.1, 17.0, pixel) * 0.4;
+  float3 c = lerp(float3(0.23, 0.19, 0.12), float3(0.16, 0.28, 0.11),
+                  smoothstep(0.35, 0.70, m));
+  float pick;
+  float leaf = ultraDots(p, 22.0, 0.75, 0.32, 3.0, pixel, pick);
+  c = lerp(c, lerp(float3(0.44, 0.27, 0.11), float3(0.36, 0.35, 0.14), pick),
+           leaf * 0.8);
+  float rootShow = saturate(1.0 - pixel * 22.0);
+  if (rootShow > 0.0) {
+    float r = abs(valueNoise(p * 2.6 + 61.0) - 0.5);
+    float root = (1.0 - smoothstep(0.012, 0.032, r)) *
+                 smoothstep(0.45, 0.65, valueNoise(p * 0.8 + 3.0));
+    c = lerp(c, float3(0.11, 0.08, 0.05), root * 0.75 * rootShow);
+  }
+  float clumps = smoothstep(0.30, 0.58, valueNoise(p * 3.4 + 29.0) * 0.7 +
+                                            ultraLayer(p, 8.0, 2.0, pixel) * 0.3);
+  float3 under = float3(0.19, 0.37, 0.12) * (0.75 + 0.5 * ultraLayer(p, 11.0, 5.0, pixel));
+  c = lerp(c, under, saturate(edge * 1.3) * clumps);
+  return c * (0.88 + 0.24 * ultraLayer(p, 15.0, 8.0, pixel));
+}
+
+/* Swamp: mud with green scum, tussocks of reed, and pools of dark standing
+ * water, fewer towards its edge (edge 1), where the reeds are thicker. pool
+ * is how much of the point is standing water. */
+float3 ultraSwamp(float2 p, float pixel, float edge, out float pool) {
+  float time = uShadow.z;
+  float lie = valueNoise(p * 1.7 + 31.7) * 0.65 + valueNoise(p * 4.3 + 2.0) * 0.35;
+  float level = 0.52 + 0.16 * edge;
+  pool = smoothstep(level, level + 0.025 + pixel * 2.0, lie);
+  float3 mud = float3(0.31, 0.25, 0.23) *
+               (0.82 + 0.25 * valueNoise(p * 1.3 + 7.0) +
+                0.2 * (ultraLayer(p, 11.0, 0.0, pixel) - 0.5));
+  float scum = smoothstep(0.5, 0.75, valueNoise(p * 2.2 + 13.0));
+  mud = lerp(mud, float3(0.25, 0.31, 0.14), scum * 0.6);
+  float2 reedGrid = p * 4.0;
+  float2 reedCell = floor(reedGrid);
+  float reedPick = hash21(reedCell + 71.0);
+  float2 reedAt = float2(hash21(reedCell + 5.0), hash21(reedCell + 23.0)) * 0.5 + 0.25;
+  float ragged = valueNoise(p * 19.0 + 3.0) * 0.12;
+  float clump = 1.0 - smoothstep(0.06, 0.20,
+                                 length(reedGrid - reedCell - reedAt) + ragged);
+  clump *= step(0.55 - 0.35 * edge, reedPick);
+  float sharp = saturate(1.0 - pixel * 9.0);
+  float3 reed = float3(0.24, 0.29, 0.12) * (0.85 + 0.3 * reedPick);
+  mud = lerp(mud, reed, lerp(0.12, clump * 0.8, sharp));
+  float rim = smoothstep(level - 0.06, level, lie) * (1.0 - pool);
+  mud *= 1.0 - 0.3 * rim;
+  float ripple = valueNoise(p * 5.0 + float2(time * 0.2, -time * 0.15));
+  float3 water = float3(0.075, 0.095, 0.085) * (0.9 + 0.2 * ripple);
+  return lerp(mud, water, pool);
+}
+
+/* Rubble's ground: gravel and dust with bits of brick and stone. */
+float3 ultraRubbleGround(float2 p, float pixel) {
+  float3 c = float3(0.44, 0.40, 0.35) * (0.85 + 0.3 * valueNoise(p * 2.1 + 51.0));
+  float pick;
+  float bit = ultraDots(p, 26.0, 0.6, 0.30, 7.0, pixel, pick);
+  float3 bitCol = pick < 0.3 ? float3(0.50, 0.28, 0.20)
+                  : pick < 0.6 ? float3(0.62, 0.60, 0.56)
+                               : float3(0.22, 0.20, 0.18);
+  c = lerp(c, bitCol, bit * 0.85);
+  return c * (0.9 + 0.2 * ultraLayer(p, 17.0, 3.0, pixel));
+}
+
+/* Burnt earth, the ground of a crater's square round its dish. */
+float3 ultraBurnt(float2 p, float pixel) {
+  return float3(0.33, 0.26, 0.18) *
+         (0.8 + 0.3 * valueNoise(p * 2.7 + 3.0) +
+          0.15 * (ultraLayer(p, 12.0, 9.0, pixel) - 0.5));
+}
+
+/* A bank: sand, with shingle and pebbles here and there. */
+float3 ultraShore(float2 p, float pixel) {
+  float3 sand = float3(0.68, 0.61, 0.45) * (0.9 + 0.15 * valueNoise(p * 1.7 + 21.0));
+  float shingle = smoothstep(0.5, 0.7, valueNoise(p * 1.1 + 8.0) * 0.7 +
+                                           ultraLayer(p, 4.0, 1.0, pixel) * 0.3);
+  float3 c = lerp(sand, float3(0.50, 0.48, 0.44), shingle * 0.8);
+  float pick;
+  float stone = ultraDots(p, 30.0, 0.5 + 0.4 * shingle, 0.30, 11.0, pixel, pick);
+  c = lerp(c, lerp(float3(0.36, 0.34, 0.31), float3(0.72, 0.70, 0.66), pick),
+           stone * 0.8);
+  return c * (0.92 + 0.16 * ultraLayer(p, 19.0, 2.0, pixel));
+}
+
+/* How far a point is from the asphalt of road square sq as the builder lays
+ * it (buildSquareSoft): the middle, an arm to each side the road goes on
+ * from, and a corner inside a field of road. own is the triangle's own
+ * square: a side further off than the code reaches is taken for no road. */
+float ultraAsphaltGap(float2 p, uint slots, int2 own, int2 sq) {
+  float2 f = p - float2(sq);
+  const float e = U_ROAD_EDGE;
+  bool n = ultraKindNear(slots, own, sq + int2(0, -1)) == U_KIND_ROAD;
+  bool s = ultraKindNear(slots, own, sq + int2(0, 1)) == U_KIND_ROAD;
+  bool w = ultraKindNear(slots, own, sq + int2(-1, 0)) == U_KIND_ROAD;
+  bool east = ultraKindNear(slots, own, sq + int2(1, 0)) == U_KIND_ROAD;
+  float d = ultraBoxGap(f, float2(e, e), float2(1.0 - e, 1.0 - e));
+  if (n) d = min(d, ultraBoxGap(f, float2(e, 0.0), float2(1.0 - e, e)));
+  if (s) d = min(d, ultraBoxGap(f, float2(e, 1.0 - e), float2(1.0 - e, 1.0)));
+  if (w) d = min(d, ultraBoxGap(f, float2(0.0, e), float2(e, 1.0 - e)));
+  if (east) d = min(d, ultraBoxGap(f, float2(1.0 - e, e), float2(1.0, 1.0 - e)));
+  if (n && w && ultraKindNear(slots, own, sq + int2(-1, -1)) == U_KIND_ROAD) {
+    d = min(d, ultraBoxGap(f, float2(0.0, 0.0), float2(e, e)));
+  }
+  if (n && east && ultraKindNear(slots, own, sq + int2(1, -1)) == U_KIND_ROAD) {
+    d = min(d, ultraBoxGap(f, float2(1.0 - e, 0.0), float2(1.0, e)));
+  }
+  if (s && w && ultraKindNear(slots, own, sq + int2(-1, 1)) == U_KIND_ROAD) {
+    d = min(d, ultraBoxGap(f, float2(0.0, 1.0 - e), float2(e, 1.0)));
+  }
+  if (s && east && ultraKindNear(slots, own, sq + int2(1, 1)) == U_KIND_ROAD) {
+    d = min(d, ultraBoxGap(f, float2(1.0 - e, 1.0 - e), float2(1.0, 1.0)));
+  }
+  return d;
+}
+
+/* How ragged a road's edge is at a point, added to a distance from it. */
+float ultraRoadJag(float2 p, float pixel) {
+  return (valueNoise(p * 8.0 + 1.0) - 0.5) * 0.06 +
+         (ultraLayer(p, 21.0, 7.0, pixel) - 0.5) * 0.03;
+}
+
+/* Dust and grit blown off a road. */
+float3 ultraDust(float2 p, float pixel) {
+  float3 c = float3(0.47, 0.41, 0.31) * (0.88 + 0.24 * ultraLayer(p, 13.0, 4.0, pixel));
+  float pick;
+  float grit = ultraDots(p, 40.0, 0.5, 0.3, 9.0, pixel, pick);
+  return lerp(c, lerp(float3(0.30, 0.28, 0.25), float3(0.66, 0.63, 0.58), pick),
+              grit * 0.7);
+}
+
+/* Craters round a point: in its own crater's square a scorched dish, cracked
+ * and charred to the middle, under a crumbled pale rim, and over every
+ * square round a crater, earth thrown out and scorched. The rim's rise
+ * leans the light, through bump. */
+float3 ultraCraters(float2 p, uint slots, int2 own, float pixel, float3 c,
+                    inout float2 bump) {
+  const float rimAt = 0.40;
+  [unroll] for (int k = 0; k < 9; k++) {
+    int2 sq = own + int2(k % 3 - 1, k / 3 - 1);
+    if (ultraKindAt(slots, sq) != U_KIND_CRATER) {
+      continue;
+    }
+    float2 from = p - (float2(sq) + 0.5);
+    float d = length(from);
+    if (d > 1.0) {
+      continue;
+    }
+    float2 way = from / max(d, 1e-4);
+    float lumpy = d * (1.0 + (valueNoise(p * 3.0 + float2(sq) * 1.7) - 0.5) * 0.22);
+    if (lumpy < rimAt) {
+      /* The dish: charred in the middle, cracked all over. */
+      float t = lumpy / rimAt;
+      float3 dish = lerp(float3(0.08, 0.065, 0.055), float3(0.27, 0.20, 0.14), t * t) *
+                    (0.85 + 0.3 * ultraLayer(p, 9.0, 4.0, pixel));
+      float crackShow = saturate(1.0 - pixel * 40.0);
+      if (crackShow > 0.0) {
+        float crack = (1.0 - smoothstep(0.010, 0.028,
+                                        abs(valueNoise(p * 5.5 + 13.0) - 0.5))) *
+                      (0.4 + 0.6 * t);
+        dish *= 1.0 - 0.6 * crack * crackShow;
+      }
+      c = dish;
+    }
+    /* The rim: a ridge of pale crumbled earth with clods on it. */
+    float rim = exp(-(lumpy - rimAt) * (lumpy - rimAt) / (0.07 * 0.07));
+    float pick;
+    float clod = ultraDots(p, 28.0, 0.7, 0.35, 21.0, pixel, pick);
+    float3 rimCol = float3(0.52, 0.43, 0.31) * (0.85 + 0.3 * ultraLayer(p, 14.0, 6.0, pixel));
+    rimCol = lerp(rimCol, float3(0.30, 0.24, 0.17) * (0.8 + 0.4 * pick), clod * 0.7);
+    /* Thrown earth and scorch beyond it, in blotches that thin out. */
+    float reach = lumpy + (valueNoise(p * 4.1 + 5.0) - 0.5) * 0.30;
+    float thrown = (1.0 - smoothstep(rimAt + 0.05, rimAt + 0.48, reach)) *
+                   smoothstep(0.30, 0.55, valueNoise(p * 5.3 + 7.0) * 0.7 +
+                                              ultraLayer(p, 13.0, 3.0, pixel) * 0.3);
+    float scorch = 1.0 - smoothstep(rimAt, rimAt + 0.38, reach);
+    if (lumpy >= rimAt) {
+      c *= 1.0 - 0.45 * scorch;
+      c = lerp(c, float3(0.38, 0.30, 0.21) * (0.85 + 0.3 * pick), thrown * 0.85);
+    }
+    c = lerp(c, rimCol, rim * 0.85);
+    /* The rim stands up a little: its inner side leans in, its outer out. */
+    float rise = -2.0 * (lumpy - rimAt) / (0.07 * 0.07) * rim * 0.035;
+    bump += way * -rise;
+  }
+  return c;
+}
+
+/* Ultra quality's look of a pixel of painted ground other than a road's
+ * asphalt or a bridge's deck: the kinds of the squares round it mixed with
+ * borders that wander and blend, each with its own look, and craters and
+ * the verges of roads over them. wet is how much of it is swamp, pool how
+ * much is standing water, bump how the light leans. */
+float3 ultraGroundLook(float2 p, uint slots, uint own, float pixel,
+                       out float wet, out float pool, out float2 bump) {
+  wet = 0.0;
+  pool = 0.0;
+  bump = float2(0.0, 0.0);
+  int2 ownSq = int2(floor(p));
+  if (own == U_OWN_BASE) {
+    /* A base's pad: concrete in slabs, stained. */
+    float3 pad = ultraBaseOf(U_OWN_BASE, false) *
+                 (0.90 + 0.14 * valueNoise(p * 1.7 + 3.0)) *
+                 (0.92 + 0.16 * ultraLayer(p, 7.0, 2.0, pixel));
+    float2 slab = p * 2.0;
+    float2 within = slab - floor(slab);
+    float2 toJoint = min(within, 1.0 - within);
+    float joint = 1.0 - smoothstep(0.02, 0.02 + pixel * 3.0, min(toJoint.x, toJoint.y));
+    pad *= 1.0 - 0.25 * joint * saturate(1.0 - pixel * 6.0);
+    float stain = smoothstep(0.62, 0.75, valueNoise(p * 2.3 + 17.0));
+    return pad * (1.0 - 0.25 * stain);
+  }
+  /* Where the kinds are read: the point moved a wandering way, so that the
+   * borders between them wander. */
+  float2 warp = (float2(valueNoise(p * 1.15 + 7.1), valueNoise(p * 1.15 + 23.9)) - 0.5) * 0.40 +
+                (float2(ultraLayer(p, 3.3, 3.3, pixel), ultraLayer(p, 3.3, 12.2, pixel)) - 0.5) * 0.16;
+  float2 g = p + warp - 0.5;
+  float2 cell = floor(g);
+  float2 f = g - cell;
+  int2 at = int2(cell);
+  /* How much of each kind is there, from the four squares whose middles are
+   * round the point: x, y, z, w kinds 0 to 3 and 4 to 7. A road's own ground
+   * is its verge, which is grass. */
+  float4 wa = float4(0.0, 0.0, 0.0, 0.0), wb = float4(0.0, 0.0, 0.0, 0.0);
+  [unroll] for (int k = 0; k < 4; k++) {
+    uint kind = ultraKindAt(slots, at + int2(k & 1, k >> 1));
+    if (kind == U_KIND_ROAD) {
+      kind = U_KIND_GRASS;
+    }
+    float2 near = float2((k & 1) != 0 ? f.x : 1.0 - f.x,
+                         (k >> 1) != 0 ? f.y : 1.0 - f.y);
+    float w = near.x * near.y;
+    wa += w * float4((float)(kind == 0u), (float)(kind == 1u),
+                     (float)(kind == 2u), (float)(kind == 3u));
+    wb += w * float4((float)(kind == 4u), (float)(kind == 5u),
+                     (float)(kind == 6u), 0.0);
+  }
+  wa.x = 0.0;
+  float total = dot(wa, float4(1.0, 1.0, 1.0, 1.0)) + dot(wb, float4(1.0, 1.0, 1.0, 1.0));
+  if (total <= 1e-4) {
+    uint mine = own == U_KIND_ROAD ? U_KIND_GRASS : own;
+    wa = float4(0.0, (float)(mine == 1u), (float)(mine == 2u), (float)(mine == 3u));
+    wb = float4((float)(mine == 4u), (float)(mine == 5u), (float)(mine == 6u), 0.0);
+    total = 1.0;
+  }
+  wa /= total;
+  wb /= total;
+  /* Each kind stands higher or lower at each point by a noise of its own,
+   * and the highest takes the point, blending only with those close to it:
+   * a forest's undergrowth creeps out further than the rest. */
+  float na = valueNoise(p * 2.7 + 5.5) * 0.65 + ultraLayer(p, 7.3, 1.1, pixel) * 0.35;
+  float nb = valueNoise(p * 2.3 + 17.9) * 0.65 + ultraLayer(p, 6.1, 8.8, pixel) * 0.35;
+  float4 ha = wa + float4(0.0, 0.35, 0.45, 0.35) *
+                       (float4(0.5, na, nb, 1.0 - na) - 0.5);
+  float4 hb = wb + float4(0.30, 0.55, 0.30, 0.0) *
+                       (float4(0.5 * (na + nb), 1.0 - nb, nb, 0.5) - 0.5) +
+              float4(0.0, 0.05, 0.0, 0.0);
+  /* A kind that is not there at all does not take part. */
+  ha = lerp(float4(-9.0, -9.0, -9.0, -9.0), ha, step(1e-6, wa));
+  hb = lerp(float4(-9.0, -9.0, -9.0, -9.0), hb, step(1e-6, wb));
+  float top = max(max(max(ha.y, ha.z), ha.w), max(max(hb.x, hb.y), hb.z));
+  float band = 0.10 + pixel * 1.5;
+  float4 ta = saturate((ha - top + band) / band);
+  float4 tb = saturate((hb - top + band) / band);
+  float sum = dot(ta, float4(1.0, 1.0, 1.0, 1.0)) + dot(tb, float4(1.0, 1.0, 1.0, 1.0));
+  ta /= sum;
+  tb /= sum;
+  /* Towards the edge of a kind's own ground: 1 where it gives over. */
+  float4 ea = 1.0 - smoothstep(0.55, 0.9, wa);
+  float4 eb = 1.0 - smoothstep(0.55, 0.9, wb);
+
+  float3 c = float3(0.0, 0.0, 0.0);
+  if (ta.y > 0.002) {
+    c += ta.y * ultraGrass(p, pixel);
+  }
+  if (ta.z > 0.002) {
+    float swampPool;
+    c += ta.z * ultraSwamp(p, pixel, ea.z, swampPool);
+    pool = ta.z * swampPool;
+  }
+  if (ta.w > 0.002) {
+    c += ta.w * ultraRubbleGround(p, pixel);
+  }
+  if (tb.x > 0.002) {
+    c += tb.x * ultraBurnt(p, pixel);
+  }
+  if (tb.y > 0.002) {
+    c += tb.y * ultraForest(p, pixel, eb.y);
+  }
+  if (tb.z > 0.002) {
+    c += tb.z * ultraShore(p, pixel);
+  }
+  wet = ta.z;
+
+  /* Beside a road: a worn verge of dust and grit at the asphalt's ragged
+   * edge, and trodden, dried grass beyond it. */
+  float gap = 9.0;
+  [unroll] for (int r = 0; r < 9; r++) {
+    int2 sq = ownSq + int2(r % 3 - 1, r / 3 - 1);
+    if (ultraKindAt(slots, sq) == U_KIND_ROAD) {
+      gap = min(gap, ultraAsphaltGap(p, slots, ownSq, sq));
+    }
+  }
+  if (gap < 0.5) {
+    float jag = ultraRoadJag(p, pixel);
+    float worn = 1.0 - smoothstep(0.05, 0.30, gap + jag * 2.0 +
+                                                 (valueNoise(p * 2.1 + 33.0) - 0.5) * 0.14);
+    float dirt = 1.0 - smoothstep(0.035, 0.07 + pixel, gap + jag);
+    c = lerp(c, c * float3(1.06, 0.92, 0.78), worn * 0.55 * (1.0 - wet));
+    c = lerp(c, ultraDust(p, pixel), max(dirt, worn * 0.25));
+  }
+  return ultraCraters(p, slots, ownSq, pixel, c, bump);
+}
+
+/* A road's asphalt at ultra quality: worn tarmac, darker in two ruts where the
+ * tyres run, stains, patched repairs, cracks, a faded and chipped centre
+ * line, and a ragged edge with dust blown in over it. */
+float3 ultraRoadLook(float2 p, uint slots, float pixel) {
+  int2 sq = int2(floor(p));
+  float2 f = p - floor(p);
+  const float e = U_ROAD_EDGE;
+  bool n = ultraKindAt(slots, sq + int2(0, -1)) == U_KIND_ROAD;
+  bool s = ultraKindAt(slots, sq + int2(0, 1)) == U_KIND_ROAD;
+  bool w = ultraKindAt(slots, sq + int2(-1, 0)) == U_KIND_ROAD;
+  bool east = ultraKindAt(slots, sq + int2(1, 0)) == U_KIND_ROAD;
+  /* How far the point is from the verge the builder leaves in the square. */
+  float d = 2.0;
+  if (!w) d = min(d, ultraBoxGap(f, float2(0.0, e), float2(e, 1.0 - e)));
+  if (!east) d = min(d, ultraBoxGap(f, float2(1.0 - e, e), float2(1.0, 1.0 - e)));
+  if (!n) d = min(d, ultraBoxGap(f, float2(e, 0.0), float2(1.0 - e, e)));
+  if (!s) d = min(d, ultraBoxGap(f, float2(e, 1.0 - e), float2(1.0 - e, 1.0)));
+  if (!(n && w && ultraKindAt(slots, sq + int2(-1, -1)) == U_KIND_ROAD)) {
+    d = min(d, ultraBoxGap(f, float2(0.0, 0.0), float2(e, e)));
+  }
+  if (!(n && east && ultraKindAt(slots, sq + int2(1, -1)) == U_KIND_ROAD)) {
+    d = min(d, ultraBoxGap(f, float2(1.0 - e, 0.0), float2(1.0, e)));
+  }
+  if (!(s && w && ultraKindAt(slots, sq + int2(-1, 1)) == U_KIND_ROAD)) {
+    d = min(d, ultraBoxGap(f, float2(0.0, 1.0 - e), float2(e, 1.0)));
+  }
+  if (!(s && east && ultraKindAt(slots, sq + int2(1, 1)) == U_KIND_ROAD)) {
+    d = min(d, ultraBoxGap(f, float2(1.0 - e, 1.0 - e), float2(1.0, 1.0)));
+  }
+
+  float grain = ultraLayer(p, 21.0, 3.0, pixel) * 0.5 + ultraLayer(p, 47.0, 6.0, pixel) * 0.5;
+  float3 c = float3(0.33, 0.335, 0.345) * (0.86 + 0.26 * valueNoise(p * 0.9 + 5.0)) *
+             (0.88 + 0.24 * grain);
+  float pick;
+  float stone = ultraDots(p, 55.0, 0.5, 0.3, 2.0, pixel, pick);
+  c *= lerp(1.0, lerp(0.75, 1.3, pick), stone);
+
+  /* Which way it runs, where it runs straight on or ends. */
+  bool alongZ = (n || s) && !east && !w;
+  bool alongX = (east || w) && !n && !s;
+  float across = alongZ ? f.x : f.y;
+  float along = alongZ ? f.y : f.x;
+  if (alongZ || alongX) {
+    float rut = exp(-(across - 0.345) * (across - 0.345) / (0.05 * 0.05)) +
+                 exp(-(across - 0.655) * (across - 0.655) / (0.05 * 0.05));
+    c *= 1.0 - 0.22 * rut * (0.6 + 0.4 * valueNoise(p * 1.4 + 3.0));
+  }
+
+  /* Patches: a darker, newer rectangle here and there, with its seam. */
+  float2 patchGrid = p * 1.6 + 0.3;
+  float2 patchCell = floor(patchGrid);
+  if (hash21(patchCell + 101.0) < 0.28) {
+    float2 lo = float2(hash21(patchCell + 3.0), hash21(patchCell + 9.0)) * 0.35 + 0.08;
+    float2 hi = lo + float2(hash21(patchCell + 5.0), hash21(patchCell + 13.0)) * 0.35 + 0.2;
+    float2 inPatch = patchGrid - patchCell;
+    float soft = pixel * 1.6 * 1.5 + 0.004;
+    float2 inside = smoothstep(lo - soft, lo + soft, inPatch) *
+                    (1.0 - smoothstep(hi - soft, hi + soft, inPatch));
+    float cover = inside.x * inside.y;
+    float seam = cover * (1.0 - smoothstep(0.0, 0.025 + soft,
+                                           min(min(inPatch.x - lo.x, hi.x - inPatch.x),
+                                               min(inPatch.y - lo.y, hi.y - inPatch.y))));
+    c = lerp(c, float3(0.25, 0.255, 0.27) * (0.9 + 0.2 * grain), cover);
+    c *= 1.0 - 0.35 * seam * saturate(1.0 - pixel * 30.0);
+  }
+
+  /* Cracks: thin wandering lines, more of them near the edge. */
+  float crackShow = saturate(1.0 - pixel * 70.0);
+  if (crackShow > 0.0) {
+    float crack = 1.0 - smoothstep(0.008, 0.022, abs(valueNoise(p * 2.9 + 41.0) - 0.5));
+    float many = max(smoothstep(0.55, 0.72, valueNoise(p * 0.7 + 9.0)),
+                     1.0 - smoothstep(0.03, 0.15, d));
+    float fine = 1.0 - smoothstep(0.010, 0.026, abs(valueNoise(p * 7.1 + 3.0) - 0.5));
+    crack = max(crack * many, fine * (1.0 - smoothstep(0.02, 0.10, d)));
+    c *= 1.0 - 0.55 * crack * crackShow;
+  }
+
+  /* The centre line, where the builder would have drawn one: one dash to a
+   * square, faded and chipped. */
+  if (alongZ || alongX) {
+    float soft = pixel * 1.2;
+    float dash = smoothstep(0.25 - soft, 0.25 + soft, along) *
+                 (1.0 - smoothstep(0.75 - soft, 0.75 + soft, along));
+    float onLine = 1.0 - smoothstep(0.03 - soft, 0.03 + soft, abs(across - 0.5));
+    float chips = ultraDots(p, 42.0, 0.55, 0.42, 5.0, pixel, pick);
+    float faded = 0.50 + 0.40 * valueNoise(p * 2.0 + 19.0);
+    float paint = dash * onLine * faded * (1.0 - 0.9 * chips);
+    c = lerp(c, float3(0.84, 0.82, 0.71), paint);
+  }
+
+  /* The ragged edge, and dust blown in over it. */
+  float jag = ultraRoadJag(p, pixel);
+  float crumble = 1.0 - smoothstep(0.0, 0.012 + pixel, d + jag - 0.03);
+  float dust = (1.0 - smoothstep(0.0, 0.16, d + jag)) *
+               (0.35 + 0.45 * valueNoise(p * 3.7 + 2.0));
+  return lerp(c, ultraDust(p, pixel), saturate(max(crumble, dust * 0.6)));
+}
+
+/* A bridge's deck at ultra quality: weathered planks laid across the way it
+ * runs, with dark gaps between them, worn paler where wheels run; steel
+ * plates where it runs neither way; and a concrete kerb. */
+float3 ultraDeckLook(float2 p, uint own, float pixel) {
+  if (own == U_OWN_KERB) {
+    float3 kerb = float3(0.64, 0.62, 0.58) * (0.88 + 0.24 * ultraLayer(p, 9.0, 4.0, pixel));
+    float2 seg = p * 3.0;
+    float2 within = seg - floor(seg);
+    float joint = 1.0 - smoothstep(0.03, 0.03 + pixel * 4.5,
+                                   min(min(within.x, 1.0 - within.x),
+                                       min(within.y, 1.0 - within.y)));
+    return kerb * (1.0 - 0.3 * joint * saturate(1.0 - pixel * 9.0));
+  }
+  if (own == U_OWN_DECK) {
+    float2 plate = p * 2.0;
+    float2 cell = floor(plate);
+    float2 within = plate - cell;
+    float3 steel = float3(0.38, 0.39, 0.40) * (0.88 + 0.2 * hash21(cell + 7.0)) *
+                   (0.9 + 0.2 * ultraLayer(p, 13.0, 1.0, pixel));
+    float rust = smoothstep(0.6, 0.8, valueNoise(p * 3.1 + 5.0));
+    steel = lerp(steel, float3(0.42, 0.27, 0.17), rust * 0.5);
+    float2 toSeam = min(within, 1.0 - within);
+    float seam = 1.0 - smoothstep(0.015, 0.015 + pixel * 3.0, min(toSeam.x, toSeam.y));
+    float2 rivetAt = toSeam - 0.06;
+    float rivet = 1.0 - smoothstep(0.012, 0.02 + pixel * 2.0,
+                                   min(length(float2(rivetAt.x, frac(within.y * 4.0) * 0.25 - 0.125)),
+                                       length(float2(frac(within.x * 4.0) * 0.25 - 0.125, rivetAt.y))));
+    float show = saturate(1.0 - pixel * 10.0);
+    steel *= 1.0 - 0.45 * seam * show;
+    return steel * (1.0 + 0.35 * rivet * show);
+  }
+  float along = own == U_OWN_DECK_X ? p.x : p.y;
+  float across = own == U_OWN_DECK_X ? p.y : p.x;
+  float boards = along * 9.0;
+  float board = floor(boards);
+  float within = boards - board;
+  float h = hash21(float2(board, 3.0));
+  float3 wood = lerp(float3(0.34, 0.27, 0.19), float3(0.48, 0.41, 0.31), h);
+  float grainShow = saturate(1.0 - pixel * 40.0);
+  float woodGrain = lerp(0.5, valueNoise(float2(within * 6.0 + board * 5.0,
+                                                (across - floor(across)) * 22.0 + h * 9.0)),
+                         grainShow);
+  wood *= 0.82 + 0.36 * woodGrain;
+  float acrossIn = across - floor(across);
+  float worn = exp(-(acrossIn - 0.345) * (acrossIn - 0.345) / (0.06 * 0.06)) +
+               exp(-(acrossIn - 0.655) * (acrossIn - 0.655) / (0.06 * 0.06));
+  wood = lerp(wood, wood * float3(1.25, 1.22, 1.18), worn * 0.35);
+  float gapLine = 1.0 - smoothstep(0.05, 0.05 + pixel * 9.0 * 1.5,
+                                   min(within, 1.0 - within));
+  return lerp(wood, float3(0.07, 0.06, 0.05), gapLine * saturate(1.0 - pixel * 18.0));
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
@@ -872,6 +1517,21 @@ float4 main(FragmentInput input) : SV_Target0 {
   } else if (thin > 0.2) {
     discard;
   }
+
+  /* Ultra quality's painted ground names the kinds round it in its texture
+   * coordinates; the look below works from its colour as it was built. */
+  float4 rawColour = input.colour;
+  bool ultraLook = uRich.x > 0.5 && input.ground.x < -1.5 &&
+                   input.ground.y > ULTRA_OWN_STEP - 0.5;
+  uint ultraSlots = 0u;
+  uint ultraOwn = 0u;
+  if (ultraLook) {
+    uint high = (uint)(input.ground.y + 0.5);
+    ultraSlots = (uint)(-input.ground.x - 2.0 + 0.5) | ((high & 4095u) << 15);
+    ultraOwn = (high >> 12) - 1u;
+  }
+  /* How wet and how much standing water ultra quality's ground is. */
+  float ultraPool = 0.0;
 
   if (uLit.x > 0.5) {
     /* Remembered ground: the vertex colour loses some of its colour and is
@@ -948,7 +1608,7 @@ float4 main(FragmentInput input) : SV_Target0 {
    * built-in pattern is left, all of it where there is no image. */
   float3 groundImage = float3(1.0, 1.0, 1.0);
   float builtIn = 1.0;
-  if (input.ground.x < -1.5) {
+  if (input.ground.x < -1.5 && !ultraLook) {
     if (input.ground.y < -1.5) {
       /* One surface: SCENE3D_GROUND_ONE_U and _V, the top edge's height
        * after 2 and SCENE3D_GROUND_TOP_BIAS, 64. */
@@ -994,6 +1654,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     if (input.tag.x > -0.5) {
       wet = saturate(normalLength - 1.0);
       wet = wet * wet * (3.0 - 2.0 * wet);
+    }
+    if (ultraLook) {
+      /* Swamp is among the kinds below. */
+      wet = 0.0;
     }
     float3 bare0 = colour.rgb;
     /* A soft mottle and a finer grain. */
@@ -1061,6 +1725,22 @@ float4 main(FragmentInput input) : SV_Target0 {
       colour.rgb = lerp(colour.rgb, marsh, wet);
     }
 
+    float2 ultraBump = float2(0.0, 0.0);
+    if (ultraLook) {
+      /* Ultra quality: the look of the kinds of ground round the point, in
+       * place of the mottle, the tufts and the swamp above, kept as the
+       * shade and tint on the built colour were. */
+      float3 look = ultraGroundLook(input.worldPos.xz, ultraSlots, ultraOwn, pixel,
+                                    wet, ultraPool, ultraBump);
+      /* A water square's bed keeps the colours the builder gives it by
+       * depth. */
+      float3 ownBase = ultraBaseOf(ultraOwn, false);
+      colour.rgb = ultraRemembered(
+          ultraOwn == U_KIND_WATER ? look * min(rawColour.rgb / ownBase, 1.6)
+                                   : ultraAsBuilt(look, rawColour.rgb, ownBase),
+          input.worldPos.xz);
+    }
+
     if (builtIn < 1.0) {
       /* A skin's image in place of the mottle, the tufts and the swamp, for
        * its share of the ground; what is left is the built-in look. The
@@ -1111,6 +1791,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
 
     lightNormal = normalize(float3(normal.x * 1.7, normal.y, normal.z * 1.7));
+    if (ultraLook) {
+      lightNormal = normalize(lightNormal + float3(ultraBump.x, 0.0, ultraBump.y));
+    }
   } else if (material > 5.5 && material < 6.5 && builtIn > 0.5) {
     /* Rock: level beds that wander a little, and darker cracks down it. A
      * skin's image stands in for them, as for the masonry and paving
@@ -1124,6 +1807,17 @@ float4 main(FragmentInput input) : SV_Target0 {
     float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
+  } else if (ultraLook && normal.y > 0.5 &&
+             ((material > 3.5 && material < 4.5) ||
+              (material > 0.5 && material < 1.5))) {
+    /* Ultra quality: a road's asphalt, or a bridge's deck or kerb. */
+    bool asphalt = material > 3.5;
+    float3 look = asphalt
+                      ? ultraRoadLook(input.worldPos.xz, ultraSlots, pixel)
+                      : ultraDeckLook(input.worldPos.xz, ultraOwn, pixel);
+    colour.rgb = ultraRemembered(
+        ultraAsBuilt(look, rawColour.rgb, ultraBaseOf(ultraOwn, asphalt)),
+        input.worldPos.xz);
   } else if (material > 3.5 && material < 4.5 && builtIn > 0.5) {
     if (abs(normal.y) < 0.5) {
       /* Masonry: courses of bricks, every other course half a brick along. */
@@ -1480,6 +2174,9 @@ float4 main(FragmentInput input) : SV_Target0 {
       /* Wet ground by the water shines a little. */
       finish.rough = lerp(finish.rough, 0.32, shoreWet);
       finish.shine = lerp(finish.shine, 0.55, shoreWet);
+      /* Standing water in a swamp at ultra quality is smooth and shines. */
+      finish.rough = lerp(finish.rough, 0.10, ultraPool);
+      finish.shine = lerp(finish.shine, 1.0, ultraPool);
     } else {
       finish = modelFinish(material, surfaceColour);
       if (finish.shine > 0.3) {
