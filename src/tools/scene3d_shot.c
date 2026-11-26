@@ -1770,6 +1770,8 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define SCENE_SAMPLE 1 /* the hand-made piece of map */
 #define SCENE_MODELS 2 /* every model on a floor */
 #define SCENE_EFFECTS 3 /* the shell and each stage of the explosion */
+#define SCENE_HERO   4 /* a headland, the sea and an island, for pictures */
+#define HERO_SHOTS   6 /* the hero scene's cameras (--hero-shot) */
 
 typedef struct Options {
   const char *out;
@@ -1871,6 +1873,12 @@ typedef struct Options {
                                     play, 0..1, or SCENE3D_DAMAGE_UNKNOWN */
   bool        damageGiven;
   const char *skin;       /* a skin folder whose 3d/ models are drawn */
+  bool        lightGiven; /* --light-bearing was given */
+  int         heroShot;   /* the hero scene's camera, 0..HERO_SHOTS-1 */
+  float       heroFire;   /* seconds before the hero scene's end that the
+                             player's gun goes off */
+  float       heroBig;    /* and that the tank on the island blows up */
+  float       heroSun;    /* the hero scene's sun, degrees over the horizon */
 } Options;
 
 
@@ -1885,7 +1893,8 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose] [--skin folder]\n"
-          "       Scene3dShot --scene sample|models|effects [--slide 0..1]\n"
+          "       Scene3dShot --scene sample|models|effects|hero\n"
+          "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
@@ -1943,6 +1952,12 @@ static int usage(void) {
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
           "       own is 0, the enemy 1 and the ally on its boat 2\n"
+          "       --scene hero: a tank on a headland firing over the sea at\n"
+          "       an island; --hero-shot 0..5 picks its camera (0 the chase\n"
+          "       camera, 1 a wide banner, 2 a screen, 3 close on the tank,\n"
+          "       4 from the island, 5 from high up), --hero-fire S and\n"
+          "       --hero-big S how many seconds before the moment drawn the\n"
+          "       tank's gun goes off and the island's tank blows up\n"
           "       Scene3dShot --selftest [--out file.png]\n");
   return 2;
 }
@@ -2015,6 +2030,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->build = NULL;
   for (int i = 0; i < MAX_TANKS; i++) o->damage[i] = SCENE3D_DAMAGE_UNKNOWN;
   o->damageGiven = false;
+  o->lightGiven = false;
+  o->heroShot = 1;
+  o->heroFire = 0.05f;
+  o->heroBig = 0.16f;
+  o->heroSun = 35.0f;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -2143,6 +2163,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         o->scene = SCENE_EFFECTS;
       } else if (strcmp(value, "board") == 0) {
         o->scene = SCENE_BOARD;
+      } else if (strcmp(value, "hero") == 0) {
+        o->scene = SCENE_HERO;
       } else {
         return false;
       }
@@ -2156,6 +2178,16 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (!(o->zoom > 0.0f)) return false;
     } else if (strcmp(arg, "--light-bearing") == 0) {
       o->lightBearing = (float)atof(value);
+      o->lightGiven = true;
+    } else if (strcmp(arg, "--hero-shot") == 0) {
+      o->heroShot = atoi(value);
+      if (o->heroShot < 0 || o->heroShot >= HERO_SHOTS) return false;
+    } else if (strcmp(arg, "--hero-fire") == 0) {
+      o->heroFire = (float)atof(value);
+    } else if (strcmp(arg, "--hero-big") == 0) {
+      o->heroBig = (float)atof(value);
+    } else if (strcmp(arg, "--hero-sun") == 0) {
+      o->heroSun = (float)atof(value);
     } else if (strcmp(arg, "--heading") == 0) {
       o->heading = atoi(value) & 255;
     } else if (strcmp(arg, "--heights") == 0) {
@@ -3771,6 +3803,349 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   return ok;
 }
 
+/* ---- the hero scene ---- */
+
+/* A headland in the south west with the player's tank on its cliff top,
+ * firing north east over open sea at an island with a small town on it, a
+ * forest, a pillbox and a base, where a tank is blowing up. Built for
+ * pictures of the whole look at once. Everything happens in HERO_STEPS
+ * steps of HERO_STEP seconds, so the dust, wake, track prints, smoke and
+ * wrecks the entity builder works out are all in the air at the end. */
+#define HERO_STEP   0.05f
+#define HERO_STEPS  160
+#define HERO_END    ((float)HERO_STEPS * HERO_STEP)
+/* Where the player's tank ends up and which way it faces: north east, a
+ * sixteenth-turn direction so its shell's frame points the same way. */
+#define HERO_TANK_X 30.5f
+#define HERO_TANK_Z 57.5f
+#define HERO_DIR    2
+/* How fast it drives up to its place and when it stops there. */
+#define HERO_SPEED  1.3f
+#define HERO_ARRIVE (HERO_END - 0.05f)
+/* Where the island is, moved from where it was laid out. */
+#define HERO_ISLE_X (-8)
+#define HERO_ISLE_Z 2
+
+/* shotFill on the island, moved to where it is, leaving the sea round it
+ * as it is. */
+static void heroIsleFill(ShotMap *m, int x0, int y0, int x1, int y1,
+                         uint8_t terrain) {
+  for (int x = x0 + HERO_ISLE_X; x <= x1 + HERO_ISLE_X; x++) {
+    for (int y = y0 + HERO_ISLE_Z; y <= y1 + HERO_ISLE_Z; y++) {
+      if (m->terrain[x][y] != DEEP_SEA) {
+        m->terrain[x][y] = terrain;
+      }
+    }
+  }
+}
+
+/* A number 0..1 from a square's place, the same every run. */
+static float heroHash(int x, int y) {
+  uint32_t h = (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u;
+  h ^= h >> 13;
+  h *= 0x5bd1e995u;
+  h ^= h >> 15;
+  return (float)(h & 0xFFFFu) / 65535.0f;
+}
+
+/* How far a square's middle is inside an ellipse: under 1 inside. */
+static float heroInside(int x, int y, float cx, float cz, float rx, float rz) {
+  float dx = ((float)x + 0.5f - cx) / rx;
+  float dz = ((float)y + 0.5f - cz) / rz;
+  return sqrtf(dx * dx + dz * dz);
+}
+
+/* The same for an ellipse turned so its long axis runs `bearing` radians
+ * clockwise from north. */
+static float heroInsideTurned(int x, int y, float cx, float cz, float along,
+                              float across, float bearing) {
+  float dx = (float)x + 0.5f - cx, dz = (float)y + 0.5f - cz;
+  float a = (dx * sinf(bearing) - dz * cosf(bearing)) / along;
+  float c = (dx * cosf(bearing) + dz * sinf(bearing)) / across;
+  return sqrtf(a * a + c * c);
+}
+
+/* The hero scene's map and its heights. */
+static void heroMap(ShotMap *m, uint8_t *heights) {
+  memset(m, 0, sizeof *m);
+  memset(m->terrain, DEEP_SEA, sizeof m->terrain);
+  m->focusX = (int)HERO_TANK_X;
+  m->focusY = (int)HERO_TANK_Z;
+
+  for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+    for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+      float n = heroHash(x, y);
+      /* The headland: a broad body to the south west and a point running out
+         north east, where the tank stands. */
+      float body = heroInside(x, y, 19.0f, 69.0f, 13.0f, 14.0f);
+      float point = heroInsideTurned(x, y, 28.4f, 59.6f, 4.6f, 2.2f,
+                                     0.7853982f);
+      /* The island, longer east to west. */
+      float island = heroInside(x - HERO_ISLE_X, y - HERO_ISLE_Z, 55.0f,
+                                44.0f, 8.8f, 6.6f);
+      int h = 0;
+      /* And a knoll on the point's west side. */
+      float knoll = heroInside(x, y, 27.0f, 54.3f, 2.6f, 2.2f);
+      if (body < 1.0f + 0.10f * (n - 0.5f) ||
+          point < 1.0f + 0.16f * (n - 0.5f) || knoll < 1.0f) {
+        m->terrain[x][y] = GRASS;
+        /* Highest at the point, a cliff top, and falling gently inland. */
+        float dx = (float)x + 0.5f - HERO_TANK_X;
+        float dz = (float)y + 0.5f - HERO_TANK_Z;
+        float fall = 0.9f * sqrtf(dx * dx + dz * dz);
+        h = 23 - (int)(fall < 13.0f ? fall : 13.0f) +
+            (int)(3.0f * heroHash(x / 3, y / 3));
+      } else if (island < 1.0f + 0.08f * (n - 0.5f)) {
+        m->terrain[x][y] = GRASS;
+        /* Low on its east side, a bluff on its west. */
+        h = 9 + (int)(2.0f * heroHash(x / 2, y / 2));
+      }
+      if (heights != NULL) {
+        SCENE3D_HEIGHT_AT(heights, x, y) = (uint8_t)h;
+      }
+    }
+  }
+
+  /* The headland: a worn road coming up from the south west, a few trees,
+     and a stand of forest behind. */
+  for (int i = 0; i <= 10; i++) {
+    m->terrain[16 + i][72 - i] = ROAD;
+    m->terrain[17 + i][72 - i] = ROAD;
+  }
+  m->terrain[22][61] = FOREST;
+  m->terrain[21][62] = FOREST;
+  m->terrain[15][63] = FOREST;
+  m->terrain[14][64] = FOREST;
+  m->terrain[15][64] = FOREST;
+  m->terrain[25][56] = FOREST;
+  shotFill(m, 9, 66, 13, 70, FOREST);
+  m->terrain[20][66] = CRATER;
+  /* A pillbox on the knoll, all but dead and burning. */
+  m->item[26][54] = PILL_EVIL_14 + 13;
+
+  /* The island: a road along it and one up to the town, the town in its
+     north east with a few buildings knocked down, a forest in its west and
+     another in its south, a pillbox and a base. */
+  heroIsleFill(m, 49, 46, 61, 46, ROAD);
+  heroIsleFill(m, 56, 39, 56, 45, ROAD);
+  heroIsleFill(m, 58, 40, 61, 40, BUILDING);
+  heroIsleFill(m, 58, 42, 59, 43, BUILDING);
+  heroIsleFill(m, 61, 42, 62, 43, BUILDING);
+  heroIsleFill(m, 53, 39, 54, 40, BUILDING);
+  m->terrain[60 + HERO_ISLE_X][42 + HERO_ISLE_Z] = HALFBUILDING;
+  m->terrain[59 + HERO_ISLE_X][42 + HERO_ISLE_Z] = RUBBLE;
+  m->terrain[61 + HERO_ISLE_X][40 + HERO_ISLE_Z] = HALFBUILDING;
+  m->terrain[54 + HERO_ISLE_X][40 + HERO_ISLE_Z] = RUBBLE;
+  heroIsleFill(m, 48, 40, 52, 43, FOREST);
+  heroIsleFill(m, 49, 44, 51, 44, FOREST);
+  heroIsleFill(m, 51, 48, 55, 50, FOREST);
+  heroIsleFill(m, 58, 48, 59, 49, FOREST);
+  m->terrain[53 + HERO_ISLE_X][45 + HERO_ISLE_Z] = CRATER;
+  m->terrain[57 + HERO_ISLE_X][47 + HERO_ISLE_Z] = CRATER;
+  /* A pillbox with armour 5, smoking. */
+  m->item[54 + HERO_ISLE_X][43 + HERO_ISLE_Z] = PILL_EVIL_14 + 9;
+  m->item[60 + HERO_ISLE_X][44 + HERO_ISLE_Z] = BASE_EVIL;
+  /* A mine under the big explosion, which makes it a big one. */
+  m->mine[52 + HERO_ISLE_X][44 + HERO_ISLE_Z] = 1;
+}
+
+/* One tank in the hero lists, by its middle. */
+static void heroTank(screenTanks *tanks, float x, float z, int dir,
+                     int frameBase, int player) {
+  int n = tanks->numTanksScreen;
+  playPlace(&tanks->pos[n].mx, &tanks->pos[n].my, &tanks->pos[n].wx,
+            &tanks->pos[n].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[n].angle = (BYTE)((dir * 16) & 255);
+  tanks->pos[n].frame = (BYTE)(frameBase + (dir & 15));
+  tanks->pos[n].playerNum = (BYTE)player;
+  tanks->numTanksScreen = (BYTE)(n + 1);
+}
+
+/* An explosion begun at `at`, listed by the game pixel at a square's
+ * corner as a shell's is, when it shows at t. */
+static void heroBang(float t, float at, float x, float z,
+                     struct screenBulletsObj *shot, int *b) {
+  BYTE frame = playBangFrame(t - at);
+  if (frame == 0) return;
+  playPlace(&shot[*b].mx, &shot[*b].my, &shot[*b].wx, &shot[*b].wy,
+            floorf((x - 0.5f) * 16.0f) / 16.0f,
+            floorf((z - 0.5f) * 16.0f) / 16.0f);
+  shot[*b].frame = frame;
+  (*b)++;
+}
+
+/* The hero scene's lists at t seconds, t from 0 to HERO_END. `fire` is how
+ * many seconds before the end the player's gun goes off, and `bigAt` how
+ * many before the end the tank on the island blows up. self is where the
+ * player's tank is and which way it faces. */
+static void heroLists(float t, float fire, float bigAt, screenTanks *tanks,
+                      struct screenLgmObj lgm[2],
+                      struct screenBulletsObj shot[16], screenLgm *lgms,
+                      screenBullets *bullets, float self[3]) {
+  const float fx = sinf((float)HERO_DIR * 6.2831853f / 16.0f);
+  const float fz = -cosf((float)HERO_DIR * 6.2831853f / 16.0f);
+  const float burnAt = HERO_END - 3.5f, leftAt = HERO_END - 5.0f;
+  float back = HERO_SPEED * (HERO_ARRIVE - t);
+  float fireAt = HERO_END - fire;
+  float bang = HERO_END - bigAt;
+  int b = 0;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(lgm, 0, 2 * sizeof lgm[0]);
+  memset(shot, 0, 16 * sizeof shot[0]);
+  if (back < 0.0f) back = 0.0f;
+
+  /* The player's tank drives up the headland to the cliff's edge. */
+  self[0] = HERO_TANK_X - fx * back;
+  self[1] = HERO_TANK_Z - fz * back;
+  self[2] = (float)HERO_DIR * 6.2831853f / 16.0f;
+  heroTank(tanks, self[0], self[1], HERO_DIR, TANK_SELF_0, 0);
+  /* An enemy by the road on the island, turned towards the headland, and one
+     by the town. */
+  heroTank(tanks, 51.5f + HERO_ISLE_X, 46.6f + HERO_ISLE_Z, 11, TANK_EVIL_0, 1);
+  heroTank(tanks, 61.4f + HERO_ISLE_X, 47.5f + HERO_ISLE_Z, 13, TANK_EVIL_0, 2);
+  /* The tank that blows up, by the forest's edge in the middle of the
+     island, until it does. */
+  if (t < bang) {
+    heroTank(tanks, 52.5f + HERO_ISLE_X, 44.5f + HERO_ISLE_Z, 12,
+             TANK_EVIL_0, 3);
+  }
+  /* One that blew up earlier and burns by the town, and one on the far left
+     of the headland. */
+  if (t < burnAt) {
+    heroTank(tanks, 57.5f + HERO_ISLE_X, 45.4f + HERO_ISLE_Z, 4,
+             TANK_EVIL_0, 4);
+  }
+  if (t < leftAt) {
+    heroTank(tanks, 28.0f, 54.6f, 6, TANK_EVIL_0, 5);
+  }
+  /* An ally on a boat crossing the strait towards the island, under way. */
+  {
+    float run = t - (HERO_END - 4.0f);
+    if (run >= 0.0f) {
+      heroTank(tanks, 34.6f + 1.4f * run, 56.4f - 0.58f * run, 4,
+               TANK_GOODBOAT_0, 6);
+    }
+  }
+
+  /* A builder coming down on the island by the base. */
+  playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
+            59.0f + HERO_ISLE_X, 45.6f + HERO_ISLE_Z);
+  lgm[0].frame = LGM3;
+  *lgms = &lgm[0];
+
+  /* The player's shell, new at fireAt just ahead of the muzzle, and the one
+     before it out over the water. */
+  if (t >= fireAt) {
+    float run = 0.55f + 7.0f * (t - fireAt);
+    playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+              HERO_TANK_X + fx * run, HERO_TANK_Z + fz * run);
+    shot[b].frame = (BYTE)(SHELL_DIR0 + HERO_DIR);
+    b++;
+  }
+  {
+    float run = 6.5f + 7.0f * (t - (HERO_END - 0.2f));
+    if (t >= HERO_END - 1.0f) {
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                HERO_TANK_X + fx * run, HERO_TANK_Z + fz * run);
+      shot[b].frame = (BYTE)(SHELL_DIR0 + HERO_DIR);
+      b++;
+    }
+  }
+  /* The shells that killed the burning tanks, the big one's, and one further
+     off on the island. */
+  heroBang(t, burnAt - 0.1f, 57.5f + HERO_ISLE_X,
+           45.4f + HERO_ISLE_Z, shot, &b);
+  heroBang(t, leftAt - 0.1f, 28.0f, 54.6f, shot, &b);
+  heroBang(t, bang - 0.05f, 52.5f + HERO_ISLE_X,
+           44.5f + HERO_ISLE_Z, shot, &b);
+  /* Two more shells bursting round the big one, a little before it. */
+  heroBang(t, bang - 0.2f, 51.6f + HERO_ISLE_X, 45.2f + HERO_ISLE_Z, shot,
+           &b);
+  heroBang(t, bang - 0.1f, 53.4f + HERO_ISLE_X, 43.9f + HERO_ISLE_Z, shot,
+           &b);
+  heroBang(t, HERO_END - 0.12f, 61.0f + HERO_ISLE_X,
+           49.6f + HERO_ISLE_Z, shot, &b);
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  *bullets = b > 0 ? &shot[0] : NULL;
+}
+
+/* Plays the hero scene's moment out and places what stands at its end.
+ * self is left as the player's tank. */
+static bool mapSceneAddHeroEntities(Scene3dGpu *gpu, MapScene *scene,
+                                    const OverviewMap *om, float fire,
+                                    float bigAt, float self[3]) {
+  static struct screenLgmObj lgm[2];
+  static struct screenBulletsObj shot[16];
+  static screenTanks tanks;
+  static Scene3dPlacement placed[PLAY_PLACED_MAX];
+  int count = 0;
+
+  scene3dEntitiesReset();
+  scene3dEntitiesSetWallClock(false);
+  for (int k = 0; k <= HERO_STEPS; k++) {
+    screenLgm lgms = NULL;
+    screenBullets bullets = NULL;
+    heroLists((float)k * HERO_STEP, fire, bigAt, &tanks, lgm, shot, &lgms,
+              &bullets, self);
+    scene3dEntitiesAdvance(k == 0 ? 0.0f : HERO_STEP);
+    count = scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
+                                 &bullets, om, gHeights);
+  }
+  for (int i = 0; i < count && i < PLAY_PLACED_MAX; i++) {
+    if (!mapSceneAddPlacement(gpu, scene, &placed[i])) {
+      return false;
+    }
+  }
+  printf("hero: %d placements; the player's tank at %.2f,%.2f,%.2f\n", count,
+         count > 0 ? (double)placed[0].pos[0] : 0.0,
+         count > 0 ? (double)placed[0].pos[1] : 0.0,
+         count > 0 ? (double)placed[0].pos[2] : 0.0);
+  return true;
+}
+
+/* The hero scene's cameras, by --hero-shot: an eye, what it looks at and
+ * the field of view. Shot 0 is the game's own chase camera. */
+typedef struct HeroShot {
+  float eye[3], target[3], fov;
+  float light; /* the light's bearing, unless --light-bearing gives one */
+} HeroShot;
+static const HeroShot kHeroShots[HERO_SHOTS] = {
+  /* 0: the chase camera */
+  {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.0f, 200.0f},
+  /* 1: a wide banner, the tank on the left and the island on the right */
+  {{30.35f, 3.90f, 59.19f}, {41.77f, -2.85f, 32.29f}, 40.0f, 200.0f},
+  /* 2: the same moment framed for a screen */
+  {{29.85f, 4.15f, 59.29f}, {47.77f, -3.11f, 36.35f}, 50.0f, 200.0f},
+  /* 3: close on the tank as it fires */
+  {{30.66f, 3.80f, 59.29f}, {36.82f, -0.89f, 30.31f}, 40.0f, 200.0f},
+  /* 4: from the island behind its explosion, back at the headland */
+  {{47.62f, 3.10f, 44.70f}, {23.12f, -2.11f, 61.22f}, 46.0f, 50.0f},
+  /* 5: high over the strait */
+  {{22.0f, 16.0f, 72.0f}, {42.0f, 0.0f, 48.0f}, 50.0f, 200.0f},
+};
+
+/* The hero scene's light: a lower sun than the map scenes', so things are
+ * modelled by it and cast longer shadows, brighter against the sky's light.
+ * --hero-sun sets its height in degrees. */
+static void heroLook(Scene3dGpuFrame *frame, const Options *o) {
+  const float up = o->heroSun * 0.017453292f;
+  scene3dLookLightDir(o->lightBearing, cosf(up), sinf(up), frame->lightDir);
+  frame->lightColour[0] = 0.86f;
+  frame->lightColour[1] = 0.80f;
+  frame->lightColour[2] = 0.68f;
+  frame->ambient[0] = 0.40f;
+  frame->ambient[1] = 0.44f;
+  frame->ambient[2] = 0.52f;
+  /* Haze from well past the island, so it and the high views stay clear. */
+  if (!(o->fogEnd > o->fogStart)) {
+    frame->fogStart = 40.0f;
+    frame->fogEnd = 150.0f;
+  }
+}
+
 /* Draws the sample map, a map file or the model sheet and leaves the picture
  * in rgbaOut. */
 static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -3783,7 +4158,26 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   Scene3dGpuFrame frame;
   OverviewMap *om = calloc(1, sizeof *om);
   bool ok = om != NULL;
+  /* The hero scene's own camera, light and ground in place of the options'. */
+  Options heroOptions = *o;
+  float heroSelf[3] = {HERO_TANK_X, HERO_TANK_Z, 0.0f};
 
+  if (o->scene == SCENE_HERO) {
+    heroOptions.allLive = true;
+    heroOptions.noBeams = true;
+    if (!o->lightGiven) {
+      heroOptions.lightBearing = kHeroShots[o->heroShot].light;
+    }
+    if (!o->eyeGiven && o->heroShot > 0) {
+      const HeroShot *shot = &kHeroShots[o->heroShot];
+      heroOptions.eye = v3(shot->eye[0], shot->eye[1], shot->eye[2]);
+      heroOptions.target =
+          v3(shot->target[0], shot->target[1], shot->target[2]);
+      heroOptions.fov = shot->fov;
+      heroOptions.eyeGiven = true;
+    }
+    o = &heroOptions;
+  }
   memset(&scene, 0, sizeof scene);
   memset(&frame, 0, sizeof frame);
   {
@@ -3818,6 +4212,40 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ok = mapSceneBuildEffectSheet(gpu, &scene,
                                   o->quality == SCENE3D_QUALITY_ULTRA);
     scene3dCameraUpdate(&cam, 4.8f, 0.0f, 0.0f, 0.0f, 0.0f);
+  } else if (ok && o->scene == SCENE_HERO) {
+    /* Built as the sample map is, from its own map and heights. */
+    gHeights = SDL_calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    ok = gHeights != NULL;
+    if (ok) {
+      heroMap(&map, gHeights);
+      shotFillOverview(om, &map, true);
+      /* The whole map live, so the sea runs on past where the map scenes
+         stop building and no remembered ground shows at the edge of a wide
+         view. */
+      for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
+        for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
+          om->tile[x][y] = shotTileAt(&map, x, y);
+          om->flags[x][y] = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
+                                      (map.mine[x][y] ? OVERVIEW_F_MINE : 0));
+        }
+      }
+      shotBuildAtlas(&atlas, sheetW, sheetH);
+      scene3dGroundSetUltra(o->quality == SCENE3D_QUALITY_ULTRA);
+      scene.atlasTex = o->plain
+                           ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
+                                                     sheetH, false)
+                           : scene3dGpuTextureCreateAtlas(
+                                 gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
+      ok = scene.atlasTex != NULL &&
+           mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
+    }
+    ok = ok && mapSceneAddHeroEntities(gpu, &scene, om, o->heroFire,
+                                       o->heroBig, heroSelf);
+    scene3dCameraUpdate(&cam, heroSelf[0],
+                        scene3dGroundHeightAt(gHeights, heroSelf[0],
+                                              heroSelf[1]),
+                        heroSelf[1], heroSelf[2], 0.0f);
+    scene3dCameraZoom(&cam, o->zoom);
   } else if (ok) {
     if (o->map != NULL) {
       ok = shotLoadMap(&map, o->map);
@@ -3932,6 +4360,9 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                      o->height);
     }
     mapSceneLook(&frame, o, &cam);
+    if (o->scene == SCENE_HERO) {
+      heroLook(&frame, o);
+    }
     /* A time of exactly 0 would be the drawer's own clock, and a picture
      * must come out the same every run. Shadows are left to the drawer's
      * defaults, as the game leaves them. */
