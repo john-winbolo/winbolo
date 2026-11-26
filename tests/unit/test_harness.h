@@ -5344,6 +5344,12 @@ int run_scene3d_ground_surfaces_marks(void);
 int run_scene3d_ground_surfaces_some(void);
 int run_scene3d_skin_ground_fit(void);
 int run_scene3d_skin_ground_read(void);
+/* The 3D view's sky as a skin gives it: the marks due north and due south,
+ * the way round, and the marks' images (test_scene3d_sky.c). */
+int run_scene3d_sky_keys(void);
+int run_scene3d_sky_look(void);
+int run_scene3d_sky_marks(void);
+int run_scene3d_sky_images(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */
 int run_scene3d_overlay_chunks(void);

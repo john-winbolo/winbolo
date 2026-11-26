@@ -20,8 +20,8 @@
  * Purpose:
  *   The [Scene3d] section of a skin's skin.ini: the colours
  *   of the 3D view's world, how often its ground images
- *   repeat, and where things are put on the skin's tank, boat
- *   and base. skin_source.c reads it into
+ *   repeat, where things are put on the skin's tank, boat
+ *   and base, and the marks in the sky. skin_source.c reads it into
  *   SkinInfo with the rest of the ini; a program with no
  *   skin source, such as Scene3dShot, reads it from the
  *   ini's text with skinScene3dParseIni. Plain C over SDL's
@@ -86,6 +86,25 @@ extern "C" {
 #define SKIN_SCENE3D_BOAT_DECK_MAX      0.3f
 #define SKIN_SCENE3D_BEAM_FOOT_MIN      0.0f
 #define SKIN_SCENE3D_BEAM_FOOT_MAX      1.0f
+/* The marks in the sky due north and due south (NorthMarkSize and the rest).
+   A size is how wide the mark looks, in degrees; a glow is how strong the
+   glow round it is, 1 being the built-in sun's; the height is how far above
+   the horizon both stand, in degrees, low enough at the bottom to be clear of
+   the ground's haze and at the top still in reach of a camera tipped up.
+   SkyBrightening is how much brighter the sky is due north than overhead
+   and how much darker due south, 0 for none; CloudsEast how far the clouds
+   gather into the eastern sky, 0 for spread evenly and 1 for none outside
+   it. */
+#define SKIN_SCENE3D_MARK_SIZE_MIN      0.5f
+#define SKIN_SCENE3D_MARK_SIZE_MAX      12.0f
+#define SKIN_SCENE3D_MARK_GLOW_MIN      0.0f
+#define SKIN_SCENE3D_MARK_GLOW_MAX      3.0f
+#define SKIN_SCENE3D_MARK_HEIGHT_MIN    1.0f
+#define SKIN_SCENE3D_MARK_HEIGHT_MAX    25.0f
+#define SKIN_SCENE3D_BRIGHTENING_MIN    0.0f
+#define SKIN_SCENE3D_BRIGHTENING_MAX    0.5f
+#define SKIN_SCENE3D_CLOUDS_EAST_MIN    0.0f
+#define SKIN_SCENE3D_CLOUDS_EAST_MAX    1.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
@@ -181,6 +200,19 @@ typedef struct SkinScene3d {
     float   tankSmokeHeight;
     float   boatDeckHeight;    /* where a tank stands on a boat */
     float   baseBeamFoot;      /* where a base's beam of light starts */
+    /* The sky's marks and the way round: the mark due north (built in, the
+       sun) and the mark due south (built in, a pale moon), how the sky
+       brightens from south to north, and how the clouds gather in the
+       east. */
+    int32_t northMark;         /* the north mark's colour */
+    float   northMarkSize;
+    float   northMarkGlow;
+    int32_t southMark;         /* the south mark's colour */
+    float   southMarkSize;
+    float   southMarkGlow;
+    float   skyMarkHeight;     /* both marks' height over the horizon */
+    float   skyBrightening;
+    float   cloudsEast;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */

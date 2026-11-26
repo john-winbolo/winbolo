@@ -159,6 +159,26 @@ static const Scene3dKey kScene3dKeys[] = {
                SKIN_SCENE3D_BOAT_DECK_MIN, SKIN_SCENE3D_BOAT_DECK_MAX),
     NUMBER_KEY("BaseBeamFoot",      baseBeamFoot,
                SKIN_SCENE3D_BEAM_FOOT_MIN, SKIN_SCENE3D_BEAM_FOOT_MAX),
+#define MARK_SIZE_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_MARK_SIZE_MIN, \
+               SKIN_SCENE3D_MARK_SIZE_MAX)
+#define MARK_GLOW_KEY(name, field) \
+    NUMBER_KEY(name, field, SKIN_SCENE3D_MARK_GLOW_MIN, \
+               SKIN_SCENE3D_MARK_GLOW_MAX)
+    COLOUR_KEY("NorthMark",         northMark),
+    MARK_SIZE_KEY("NorthMarkSize",  northMarkSize),
+    MARK_GLOW_KEY("NorthMarkGlow",  northMarkGlow),
+    COLOUR_KEY("SouthMark",         southMark),
+    MARK_SIZE_KEY("SouthMarkSize",  southMarkSize),
+    MARK_GLOW_KEY("SouthMarkGlow",  southMarkGlow),
+    NUMBER_KEY("SkyMarkHeight",     skyMarkHeight,
+               SKIN_SCENE3D_MARK_HEIGHT_MIN, SKIN_SCENE3D_MARK_HEIGHT_MAX),
+    NUMBER_KEY("SkyBrightening",    skyBrightening,
+               SKIN_SCENE3D_BRIGHTENING_MIN, SKIN_SCENE3D_BRIGHTENING_MAX),
+    NUMBER_KEY("CloudsEast",        cloudsEast,
+               SKIN_SCENE3D_CLOUDS_EAST_MIN, SKIN_SCENE3D_CLOUDS_EAST_MAX),
+#undef MARK_SIZE_KEY
+#undef MARK_GLOW_KEY
 #undef HEIGHT_KEY
 #undef AHEAD_KEY
 #undef RIGHT_KEY

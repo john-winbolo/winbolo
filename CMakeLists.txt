@@ -5575,6 +5575,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_skin_trees.c
     tests/unit/test_scene3d_look.c
     tests/unit/test_scene3d_surfaces.c
+    tests/unit/test_scene3d_sky.c
 )
 
 if(WB_NETDEBUG)
@@ -8502,6 +8503,10 @@ set(_unit_test_names
     scene3d_ground_surfaces_some
     scene3d_skin_ground_fit
     scene3d_skin_ground_read
+    scene3d_sky_keys
+    scene3d_sky_look
+    scene3d_sky_marks
+    scene3d_sky_images
     status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to

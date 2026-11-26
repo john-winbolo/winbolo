@@ -34,7 +34,10 @@
  *
  *  What a frame looks like. Behind the scene the drawer puts
  *  a sky, and outside the map a sea, in the haze's colour at
- *  the horizon. The scene itself is drawn with brightness
+ *  the horizon. The sky tells the way round: a sun low due
+ *  north, a moon low due south, clouds gathered in the east,
+ *  and it and the haze brighter to the north
+ *  (Scene3dGpuFrame.skyFlags). The scene itself is drawn with brightness
  *  that may go over white and is then finished into the
  *  picture: a glow round what is brighter than white, the
  *  creases where things meet the ground darkened, a slight
@@ -148,7 +151,53 @@ typedef struct Scene3dGpuFrame {
                               as Scene3dGroundColours.remembered does for the
                               ground builder. Without it,
                               SCENE3D_REMEMBERED_R, _G and _B */
+  /* The sky's way round, each read only when its SCENE3D_SKY_* flag is set
+   * in skyFlags; without, the SCENE3D_SKY_* built-ins below. Two marks stand
+   * low in the sky, one due north and one due south, at markHeight degrees
+   * over the horizon: [0] the north's, which is the sun, and [1] the south's,
+   * a pale moon, or each the image scene3dGpuSetSkyImage gives it. */
+  uint32_t skyFlags;
+  float markColour[2][3]; /* the disc's colour, or what multiplies the image;
+                             0..1 */
+  float markSize[2];      /* how wide it looks, in degrees */
+  float markGlow[2];      /* how strong the glow round it is, 1 the sun's */
+  float markHeight;       /* degrees over the horizon */
+  float skyBrightening;   /* the sky and the haze are this much brighter due
+                             north and darker due south, 0 for none */
+  float cloudsEast;       /* how far the sky's clouds gather into the east,
+                             0 spread evenly to 1 none outside it */
 } Scene3dGpuFrame;
+
+/* Scene3dGpuFrame.skyFlags */
+#define SCENE3D_SKY_NORTH_COLOUR 0x1u
+#define SCENE3D_SKY_SOUTH_COLOUR 0x2u
+#define SCENE3D_SKY_NORTH_SIZE   0x4u
+#define SCENE3D_SKY_SOUTH_SIZE   0x8u
+#define SCENE3D_SKY_NORTH_GLOW   0x10u
+#define SCENE3D_SKY_SOUTH_GLOW   0x20u
+#define SCENE3D_SKY_HEIGHT       0x40u
+#define SCENE3D_SKY_BRIGHTENING  0x80u
+#define SCENE3D_SKY_CLOUDS_EAST  0x100u
+
+/* The marks and the way round as built in. The marks stand where the chase
+ * camera, which sees only a few degrees above the horizon, has them in the
+ * top of the picture when it faces their way. */
+#define SCENE3D_SKY_BUILT_IN_HEIGHT       2.6f  /* degrees */
+#define SCENE3D_SKY_BUILT_IN_NORTH_SIZE   2.4f  /* degrees */
+#define SCENE3D_SKY_BUILT_IN_SOUTH_SIZE   2.0f
+#define SCENE3D_SKY_BUILT_IN_NORTH_GLOW   0.35f
+#define SCENE3D_SKY_BUILT_IN_SOUTH_GLOW   0.25f
+#define SCENE3D_SKY_BUILT_IN_BRIGHTENING  0.15f
+#define SCENE3D_SKY_BUILT_IN_CLOUDS_EAST  0.85f
+/* The moon's colour. */
+#define SCENE3D_SKY_MOON_R 0.86f
+#define SCENE3D_SKY_MOON_G 0.90f
+#define SCENE3D_SKY_MOON_B 1.00f
+
+/* Which mark: Scene3dGpuFrame.markColour's first index and
+ * scene3dGpuSetSkyImage's. */
+#define SCENE3D_SKY_NORTH 0
+#define SCENE3D_SKY_SOUTH 1
 
 /* The sea beyond the map before it is lit, R, G, B. */
 #define SCENE3D_FAR_SEA_R 0.10f
@@ -394,6 +443,15 @@ bool scene3dGpuSetGroundImages(Scene3dGpu *gpu, const uint8_t *rgba,
  * (scene3dLookRepeat). Kept until set again; the next frame has it. */
 void scene3dGpuSetGroundRepeats(Scene3dGpu *gpu, const float *repeat,
                                 int surfaces);
+
+/* A skin's image for a mark in the sky (SCENE3D_SKY_NORTH or _SOUTH), drawn
+ * in place of the built-in sun or moon: side by side pixels, side a power of
+ * two, as R, G, B, A bytes, top row first, its alpha kept. It stands upright
+ * facing the eye, as wide as the mark, and is drawn from smaller copies of
+ * itself as it is small. Copied to the GPU at once. NULL rgba takes it away.
+ * False where the GPU could not take it, and the mark is then built in. */
+bool scene3dGpuSetSkyImage(Scene3dGpu *gpu, int mark, const uint8_t *rgba,
+                           int side);
 
 /* An off-screen colour target with its depth buffer. To change size, destroy
  * it and create another. */

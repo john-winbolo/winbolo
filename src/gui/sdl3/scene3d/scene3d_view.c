@@ -512,6 +512,13 @@ static void viewSyncGroundImages(Scene3dView *v) {
   if (scene3dGroundSeenSetSurfaces(v->seen, surfaces)) {
     viewDropChunks(v);
   }
+  /* The skin's images for the marks in the sky, read with the ground's. */
+  for (int mark = 0; mark < 2; mark++) {
+    Scene3dSkinSky sky;
+    scene3dSkinSkyImage(v->skin, mark, &sky);
+    scene3dGpuSetSkyImage(v->gpu, mark, sky.rgba, sky.side);
+    scene3dSkinSkyFree(&sky);
+  }
 }
 
 static void viewDropChunks(Scene3dView *v) {
@@ -1751,12 +1758,17 @@ static float viewSquareTop(const OverviewMap *om, int mx, int my) {
 
 /* ---- one frame ---- */
 
-/* The view's light, which its pictures of single squares are drawn in too. */
+/* How far the view's light travels level for each 0.8 it falls: about 53
+ * degrees up. */
+#define VIEW_LIGHT_ACROSS 0.6103278f
+#define VIEW_LIGHT_DOWN   0.8f
+
+/* The view's light, which its pictures of single squares are drawn in too.
+ * It comes from SCENE3D_LIGHT_BEARING, the side of the sky the sun's mark is
+ * on, so shadows fall away from the sun a player sees. */
 static void viewFrameLight(Scene3dGpuFrame *frame) {
-  /* The sun is in the south west: light travels east, down and north. */
-  frame->lightDir[0] = 0.35f;
-  frame->lightDir[1] = -0.8f;
-  frame->lightDir[2] = -0.5f;
+  scene3dLookLightDir(SCENE3D_LIGHT_BEARING, VIEW_LIGHT_ACROSS,
+                      VIEW_LIGHT_DOWN, frame->lightDir);
   for (int i = 0; i < 3; i++) {
     frame->lightColour[i] = 0.60f;
     frame->ambient[i] = 0.50f;
@@ -2407,10 +2419,11 @@ SDL_Texture *scene3dViewRenderParts(Scene3dView *v,
  * a chunk, so that chunk is the only one with anything in it. */
 #define VIEW_PICTURE_SQUARE 104
 /* The way the eye looks at the square: its angle above the ground, and how
- * far round from due south towards the west it stands, in radians. From the
- * south west it sees the sides the sun lights. */
+ * far round from the light's bearing (SCENE3D_LIGHT_BEARING) it stands,
+ * clockwise, in radians. Standing nearly where the light comes from it sees
+ * the sides the light falls on. */
 #define VIEW_PICTURE_PITCH 0.62f
-#define VIEW_PICTURE_TURN  0.55f
+#define VIEW_PICTURE_TURN  (-0.061f)
 /* The part of the picture's side left clear beyond what is drawn, at each
  * edge. */
 #define VIEW_PICTURE_MARGIN 0.04f
@@ -2554,10 +2567,13 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   }
   radius = sqrtf(radius) * 0.5f;
   float along = radius + 1.0f;
+  /* Its bearing from the square, clockwise from north, which is -z. */
+  const float bearing =
+      SCENE3D_LIGHT_BEARING * 0.017453292519943295f + VIEW_PICTURE_TURN;
   float eye[3] = {
-      centre[0] - sinf(VIEW_PICTURE_TURN) * cosf(VIEW_PICTURE_PITCH) * along,
+      centre[0] + sinf(bearing) * cosf(VIEW_PICTURE_PITCH) * along,
       centre[1] + sinf(VIEW_PICTURE_PITCH) * along,
-      centre[2] + cosf(VIEW_PICTURE_TURN) * cosf(VIEW_PICTURE_PITCH) * along};
+      centre[2] - cosf(bearing) * cosf(VIEW_PICTURE_PITCH) * along};
   static const float up[3] = {0.0f, 1.0f, 0.0f};
   float view[16];
   scene3dMatLookAt(view, eye, centre, up);

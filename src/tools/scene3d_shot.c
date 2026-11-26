@@ -831,6 +831,16 @@ static void shotGroundImages(Scene3dGpu *gpu) {
   }
   scene3dSkinGroundFree(&ground);
   scene3dGroundSetSurfaces(surfaces);
+  /* The skin's images for the marks in the sky. */
+  for (int mark = 0; mark < 2; mark++) {
+    Scene3dSkinSky sky;
+    if (scene3dSkinSkyImage(gSkin, mark, &sky) &&
+        scene3dGpuSetSkyImage(gpu, mark, sky.rgba, sky.side)) {
+      printf("skin: %s at %dx%d\n", scene3dSkinSkyName(mark), sky.side,
+             sky.side);
+    }
+    scene3dSkinSkyFree(&sky);
+  }
 }
 
 /* The triangles of the ground built so far, by what they are: painted
@@ -1488,6 +1498,8 @@ typedef struct Options {
   uint32_t    frameFlags; /* SCENE3D_FRAME_* bits added to the frame's */
   bool        noClouds;   /* no clouds on their sheet, as the view's clouds
                              setting off */
+  float       lightBearing; /* where the map scenes' light comes from, in
+                               degrees clockwise from north */
   bool        noOverhead; /* none overhead, as the view's overhead clouds
                              setting off */
   int         frames;     /* draw the scene this many times and print how
@@ -1523,6 +1535,7 @@ static int usage(void) {
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
+          "                   [--light-bearing degrees]\n"
           "                   [--out file.png]\n"
           "                   [--size WxH]\n"
           "       Scene3dShot --map file.map [--focus mx,my]\n"
@@ -1599,6 +1612,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->frameFlags = 0;
   o->noClouds = false;
   o->noOverhead = false;
+  o->lightBearing = SCENE3D_LIGHT_BEARING;
   o->frames = 0;
   o->play = 0;
   o->playStep = 0.05f;
@@ -1733,6 +1747,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     } else if (strcmp(arg, "--zoom") == 0) {
       o->zoom = (float)atof(value);
       if (!(o->zoom > 0.0f)) return false;
+    } else if (strcmp(arg, "--light-bearing") == 0) {
+      o->lightBearing = (float)atof(value);
     } else if (strcmp(arg, "--heading") == 0) {
       o->heading = atoi(value) & 255;
     } else if (strcmp(arg, "--heights") == 0) {
@@ -1924,10 +1940,9 @@ static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
 static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
                          const Scene3dCamera *cam) {
   static const float kSky[3] = {0.62f, 0.74f, 0.86f};
-  /* The sun is in the south-west and fairly high. */
-  frame->lightDir[0] = 0.40f;
-  frame->lightDir[1] = -0.80f;
-  frame->lightDir[2] = -0.45f;
+  /* The sun is fairly high, on the side of the sky the view's is
+   * (SCENE3D_LIGHT_BEARING) unless --light-bearing says another. */
+  scene3dLookLightDir(o->lightBearing, 0.6020797f, 0.80f, frame->lightDir);
   frame->lightColour[0] = 0.62f;
   frame->lightColour[1] = 0.60f;
   frame->lightColour[2] = 0.54f;

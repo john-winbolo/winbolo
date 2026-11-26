@@ -98,9 +98,27 @@ static void hostUnused(void *ctx, const char *name, const char *reason) {
               h->who != NULL ? h->who : "?", name, reason);
 }
 
+/* Whether a file is one of the sky's images and not the ground's. */
+static bool hostIsSky(const char *name) {
+  return SDL_strncmp(name, SCENE3D_SKIN_FOLDER "sky_",
+                     SDL_strlen(SCENE3D_SKIN_FOLDER "sky_")) == 0;
+}
+
 static void hostImage(void *ctx, const char *name, const char *reason) {
   const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
   const char *who = h->who != NULL ? h->who : "?";
+  if (hostIsSky(name)) {
+    if (reason == NULL) {
+      WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin sky image %s used",
+                  who, name);
+    } else {
+      WB_LOG_WARN(WB_LOG_CAT_GUI,
+                  "3D view (%s): skin sky image %s refused: %s; the "
+                  "built-in mark is drawn",
+                  who, name, reason);
+    }
+    return;
+  }
   if (reason == NULL) {
     WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin ground image %s used",
                 who, name);
@@ -119,7 +137,8 @@ static void hostRemark(void *ctx, const char *name, const char *what) {
                             SDL_strlen(SCENE3D_SKIN_FOLDER "ground_")) == 0;
   WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin %s %s: %s",
               h->who != NULL ? h->who : "?",
-              ground ? "ground image" : "model", name, what);
+              ground ? "ground image" : hostIsSky(name) ? "sky image" : "model",
+              name, what);
 }
 
 /* Opens WINBOLO_DEBUG_SKIN3D's skin the first time it is asked for. */

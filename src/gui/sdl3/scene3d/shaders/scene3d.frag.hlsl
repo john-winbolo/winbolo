@@ -84,7 +84,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightColour; /* rgb */
   float4   uAmbient;     /* rgb */
   float4   uFogColour;   /* rgb */
-  float4   uCameraPos;   /* xyz */
+  float4   uCameraPos;   /* xyz; w: with a sky, how much brighter the haze
+                            is looking due north, and darker due south */
   float4   uParams;      /* x fog start, y fog end, z alpha cutoff, w haze */
   float4   uShadow;      /* x strength (0: no shadows), y how far apart the
                             shadow map is sampled, in uv, z the time in seconds, w
@@ -895,6 +896,9 @@ float4 main(FragmentInput input) : SV_Target0 {
      * flag or wall would otherwise show as a pale shape against the sky. */
     float up = saturate(-toCamera.y / max(distance, 0.001));
     hazeColour = lerp(hazeColour, uSky.rgb, 1.0 - pow(1.0 - up, 2.4));
+    /* Brighter looking north and darker looking south, as the sky behind
+     * it is (scene3d_sky.frag.hlsl). */
+    hazeColour *= 1.0 + uCameraPos.w * toCamera.z / max(distance, 0.001);
   }
   colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
   if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5))) {

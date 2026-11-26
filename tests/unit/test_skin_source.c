@@ -886,6 +886,8 @@ static const struct {
     { "BridgePier",  offsetof(SkinScene3d, bridgePier) },
     { "Remembered",  offsetof(SkinScene3d, remembered) },
     { "Unseen",      offsetof(SkinScene3d, unseen) },
+    { "NorthMark",   offsetof(SkinScene3d, northMark) },
+    { "SouthMark",   offsetof(SkinScene3d, southMark) },
 };
 #define SCENE3D_COLOUR_KEYS \
     (int)(sizeof(kScene3dColourKeys) / sizeof(kScene3dColourKeys[0]))
@@ -944,15 +946,39 @@ static const struct {
 #define SCENE3D_POINT_KEYS \
     (int)(sizeof(kScene3dPointKeys) / sizeof(kScene3dPointKeys[0]))
 
+/* The sky's numbers: the marks in it and the way round, each with the value
+ * the test gives it, inside its range. */
+static const struct {
+    const char *key;
+    size_t      offset;
+    float       value;
+} kScene3dSkyKeys[] = {
+    { "NorthMarkSize",  offsetof(SkinScene3d, northMarkSize),  3.5f },
+    { "NorthMarkGlow",  offsetof(SkinScene3d, northMarkGlow),  0.75f },
+    { "SouthMarkSize",  offsetof(SkinScene3d, southMarkSize),  1.5f },
+    { "SouthMarkGlow",  offsetof(SkinScene3d, southMarkGlow),  0.0f },
+    { "SkyMarkHeight",  offsetof(SkinScene3d, skyMarkHeight),  6.0f },
+    { "SkyBrightening", offsetof(SkinScene3d, skyBrightening), 0.25f },
+    { "CloudsEast",     offsetof(SkinScene3d, cloudsEast),     0.5f },
+};
+#define SCENE3D_SKY_KEYS \
+    (int)(sizeof(kScene3dSkyKeys) / sizeof(kScene3dSkyKeys[0]))
+
+static float scene3dSkyAt(const SkinScene3d *s, int i) {
+    return *(const float *)(const void *)((const char *)s +
+                                          kScene3dSkyKeys[i].offset);
+}
+
 static float scene3dPointAt(const SkinScene3d *s, int i) {
     return *(const float *)(const void *)((const char *)s +
                                           kScene3dPointKeys[i].offset);
 }
 
 /* Every key the section has: the colours, Shadow and HazeDistance, the
- * repeats and the points. */
+ * repeats, the points and the sky's numbers. */
 #define SCENE3D_ALL_KEYS \
-    (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS)
+    (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
+     SCENE3D_SKY_KEYS)
 
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
@@ -1000,6 +1026,11 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
                                  kScene3dPointKeys[i].key,
                                  (double)kScene3dPointKeys[i].value);
     }
+    for (i = 0; i < SCENE3D_SKY_KEYS && used < textMax; i++) {
+        used += (size_t)snprintf(text + used, textMax - used, "%s=%g\n",
+                                 kScene3dSkyKeys[i].key,
+                                 (double)kScene3dSkyKeys[i].value);
+    }
     if (used < textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
                                  "Shadow=0.4\nhazedistance = 1.25\n"
@@ -1041,6 +1072,12 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
                       "%s: %s is %f, want %f", label, kScene3dPointKeys[i].key,
                       (double)scene3dPointAt(s, i),
                       (double)kScene3dPointKeys[i].value);
+    }
+    for (i = 0; i < SCENE3D_SKY_KEYS; i++) {
+        UT_ASSERT_MSG(scene3dSkyAt(s, i) == kScene3dSkyKeys[i].value,
+                      "%s: %s is %f, want %f", label, kScene3dSkyKeys[i].key,
+                      (double)scene3dSkyAt(s, i),
+                      (double)kScene3dSkyKeys[i].value);
     }
     UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_ALL_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),

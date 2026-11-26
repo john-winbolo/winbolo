@@ -63,6 +63,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_ground.h"
+#include "scene3d_look.h"
 #include "scene3d_reveal.h"
 #include "scene3d_shaders.inc"
 
@@ -126,7 +127,7 @@ typedef struct Scene3dFragmentUniforms {
   float lightColour[4];
   float ambient[4];
   float fogColour[4];
-  float cameraPos[4];
+  float cameraPos[4]; /* the eye; how much brighter the haze is due north */
   float params[4]; /* fog start, fog end, alpha cutoff, haze */
   float shadow[4]; /* strength, one shadow map texel in uv, time, and 1 to
                       draw the squares' edges on the ground */
@@ -163,13 +164,18 @@ typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
 typedef struct Scene3dSkyUniforms {
   float invViewProj[16];
-  float cameraPos[4];
-  float toSun[4];     /* unit; the disc's brightness */
+  float cameraPos[4];     /* xyz; how much brighter the sky is due north */
+  /* The marks in the sky, north then south. */
+  float markWay[2][4];    /* unit, towards it; the tangent of half its width */
+  float markRight[2][4];  /* unit, across it; how strong its glow is */
+  float markUp[2][4];     /* unit, up it; 0 a sun, 1 a moon, 2 its image */
+  float markColour[2][4]; /* rgb; how bright its disc is */
   float horizon[4];   /* rgb; how strongly clouds are drawn, 0..1 */
   float zenith[4];    /* rgb; the time */
   float sea[4];       /* rgb; its level */
-  float sunColour[4];
-  float cloud[4];     /* rgb: the clouds' colour */
+  float write[4];     /* x: the alpha to write */
+  float cloud[4];     /* rgb: the clouds' colour; how far they gather in the
+                         east */
 } Scene3dSkyUniforms;
 
 typedef struct Scene3dBloomUniforms {
@@ -198,7 +204,10 @@ typedef struct Scene3dFinalUniforms {
                          are, 0 for none */
   float cloudSun[4];  /* towards the sun, unit; the time */
   float invViewProj[16];
-  float cloudColour[4]; /* rgb: what multiplies the clouds' colour */
+  float cloudColour[4]; /* rgb: what multiplies the clouds' colour; how far
+                           the clouds overhead gather in the east */
+  float markClear[2][4]; /* towards each mark in the sky, unit; the cosine of
+                            how far round it clouds overhead are kept off */
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -239,6 +248,9 @@ struct Scene3dGpu {
    * there are none. */
   SDL_GPUTexture          *groundImages;
   SDL_GPUTexture          *groundNone;
+  /* A skin's images for the marks in the sky, north and south; NULL for the
+   * built-in sun and moon (scene3dGpuSetSkyImage). */
+  Scene3dGpuTexture       *skyImages[2];
   float                    groundLayer[SCENE3D_GPU_SURFACE_ROWS][4];
   float                    groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
   /* Shadows. All NULL on a device with no depth format that can be both
@@ -802,7 +814,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kScreenCode =
       SCENE3D_SHADER_CODE(kScene3dScreenVert, 0, 0);
   static const Scene3dShaderCode kSkyCode =
-      SCENE3D_SHADER_CODE(kScene3dSkyFrag, 0, 1);
+      SCENE3D_SHADER_CODE(kScene3dSkyFrag, 2, 1);
   static const Scene3dShaderCode kBloomCode =
       SCENE3D_SHADER_CODE(kScene3dBloomFrag, 1, 1);
   static const Scene3dShaderCode kFinalCode =
@@ -997,6 +1009,8 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUTexture(gpu->device, gpu->groundNone);
   SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
   scene3dGpuTextureDestroy(gpu, gpu->litMap);
+  scene3dGpuTextureDestroy(gpu, gpu->skyImages[0]);
+  scene3dGpuTextureDestroy(gpu, gpu->skyImages[1]);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
   for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
     SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
@@ -1608,6 +1622,22 @@ void scene3dGpuSetGroundRepeats(Scene3dGpu *gpu, const float *repeat,
   }
 }
 
+bool scene3dGpuSetSkyImage(Scene3dGpu *gpu, int mark, const uint8_t *rgba,
+                           int side) {
+  if (gpu == NULL || mark < 0 || mark > 1) {
+    return false;
+  }
+  scene3dGpuTextureDestroy(gpu, gpu->skyImages[mark]);
+  gpu->skyImages[mark] = NULL;
+  if (rgba == NULL || side <= 0) {
+    return true;
+  }
+  /* Smooth, and from smaller copies of itself as it is drawn a few dozen
+   * pixels across. */
+  gpu->skyImages[mark] = scene3dGpuTextureCreateModel(gpu, rgba, side, side);
+  return gpu->skyImages[mark] != NULL;
+}
+
 Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
                                          int height) {
   if (gpu == NULL || width <= 0 || height <= 0) {
@@ -1965,6 +1995,61 @@ static void scene3dShadowFit(const float eye[3], const float dir[3],
   *radius = r;
 }
 
+/* The marks in the sky for a frame: due north the sun, due south a pale
+ * moon, each in the frame's own colour, size and glow where it gives them,
+ * and each drawn from the skin's image where there is one. The sun is the
+ * light's colour, tinted warm, and in a finished frame bright enough over
+ * white to glow. */
+static void scene3dSkyMarks(const Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
+                            Scene3dSkyUniforms *su, const float sunTint[3],
+                            float brightest) {
+  static const float kMoon[3] = {SCENE3D_SKY_MOON_R, SCENE3D_SKY_MOON_G,
+                                 SCENE3D_SKY_MOON_B};
+  static const uint32_t kColour[2] = {SCENE3D_SKY_NORTH_COLOUR,
+                                      SCENE3D_SKY_SOUTH_COLOUR};
+  static const uint32_t kSize[2] = {SCENE3D_SKY_NORTH_SIZE,
+                                    SCENE3D_SKY_SOUTH_SIZE};
+  static const uint32_t kGlow[2] = {SCENE3D_SKY_NORTH_GLOW,
+                                    SCENE3D_SKY_SOUTH_GLOW};
+  static const float kSizeBuiltIn[2] = {SCENE3D_SKY_BUILT_IN_NORTH_SIZE,
+                                        SCENE3D_SKY_BUILT_IN_SOUTH_SIZE};
+  static const float kGlowBuiltIn[2] = {SCENE3D_SKY_BUILT_IN_NORTH_GLOW,
+                                        SCENE3D_SKY_BUILT_IN_SOUTH_GLOW};
+  const float height = (frame->skyFlags & SCENE3D_SKY_HEIGHT)
+                           ? frame->markHeight
+                           : SCENE3D_SKY_BUILT_IN_HEIGHT;
+  for (int m = 0; m < 2; m++) {
+    const bool image = gpu->skyImages[m] != NULL;
+    const float size = (frame->skyFlags & kSize[m]) ? frame->markSize[m]
+                                                     : kSizeBuiltIn[m];
+    scene3dLookSkyMarkWay(m, height, su->markWay[m], su->markRight[m],
+                          su->markUp[m]);
+    su->markWay[m][3] = SDL_tanf(size * 0.5f * 0.017453292519943295f);
+    su->markRight[m][3] = (frame->skyFlags & kGlow[m]) ? frame->markGlow[m]
+                                                        : kGlowBuiltIn[m];
+    su->markUp[m][3] = image ? 2.0f : (float)m;
+    for (int i = 0; i < 3; i++) {
+      float built;
+      if (image) {
+        built = 1.0f;
+      } else if (m == SCENE3D_SKY_NORTH) {
+        built = sunTint[i] * (brightest > 0.0f
+                                  ? frame->lightColour[i] / brightest
+                                  : 1.0f);
+      } else {
+        built = kMoon[i];
+      }
+      su->markColour[m][i] =
+          (frame->skyFlags & kColour[m]) ? frame->markColour[m][i] : built;
+    }
+    /* A finished frame glows round what is brighter than white: the sun's
+     * disc is made so, the moon's a little, an image not at all. */
+    su->markColour[m][3] = image || !gpu->finish ? 1.0f
+                           : m == SCENE3D_SKY_NORTH ? 2.5f
+                                                    : 1.2f;
+  }
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
@@ -2177,6 +2262,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->sky[3] = gpu->finish ? SCENE3D_GLOW_TIMES : 1.0f;
   fu->more[0] = quality == SCENE3D_QUALITY_HIGH ? 2.0f : 1.0f;
   fu->more[1] = (frame->flags & SCENE3D_FRAME_NO_SKY) ? 0.0f : 1.0f;
+  /* With a sky, it and the haze are brighter due north and darker due
+   * south, the same at the horizon, so the far ground meets the sky behind
+   * it. */
+  if (!(frame->flags & SCENE3D_FRAME_NO_SKY)) {
+    fu->cameraPos[3] = (frame->skyFlags & SCENE3D_SKY_BRIGHTENING)
+                           ? frame->skyBrightening
+                           : SCENE3D_SKY_BUILT_IN_BRIGHTENING;
+  }
   fu->shadow[3] = !(frame->flags & SCENE3D_FRAME_GRID) ? 0.0f
                   : frame->gridStrength > 0.0f      ? frame->gridStrength
                                                     : 1.0f;
@@ -2210,7 +2303,6 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     float brightest = 0.0f;
     for (int i = 0; i < 3; i++) {
       su->cameraPos[i] = frame->cameraPos[i];
-      su->toSun[i] = len > 0.0f ? -fu->lightDir[i] : (i == 1 ? 1.0f : 0.0f);
       su->horizon[i] = (frame->flags & SCENE3D_FRAME_SKY_HORIZON)
                            ? frame->skyHorizon[i]
                            : frame->fogColour[i];
@@ -2227,19 +2319,25 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       su->cloud[i] = (frame->flags & SCENE3D_FRAME_CLOUD_COLOUR)
                          ? frame->cloudColour[i]
                          : 1.0f;
-      su->sunColour[i] = kSunTint[i] * (brightest > 0.0f
-                                            ? frame->lightColour[i] / brightest
-                                            : 1.0f);
     }
-    su->toSun[3] = gpu->finish ? 6.0f : 1.0f;
-    su->sunColour[3] = gpu->finish ? SCENE3D_DISTANCE_NOTHING : 1.0f;
+    scene3dSkyMarks(gpu, frame, su, kSunTint, brightest);
+    su->write[0] = gpu->finish ? SCENE3D_DISTANCE_NOTHING : 1.0f;
+    /* The bank of cloud low in the east goes with the sky's clouds, but
+     * the clouds overhead, which fade out low down, do not stand for it. */
+    su->write[1] = (quality != SCENE3D_QUALITY_LOW &&
+                    !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
+                       ? 1.0f
+                       : 0.0f;
+    su->cameraPos[3] = fu->cameraPos[3];
+    su->cloud[3] = (frame->skyFlags & SCENE3D_SKY_CLOUDS_EAST)
+                       ? frame->cloudsEast
+                       : SCENE3D_SKY_BUILT_IN_CLOUDS_EAST;
     su->horizon[3] = (quality != SCENE3D_QUALITY_LOW &&
                       !(frame->flags & SCENE3D_FRAME_NO_CLOUDS))
                          ? 1.0f - cloudsOver
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
-    su->cloud[3] = 1.0f;
   }
 
   /* How the frame is finished. */
@@ -2299,7 +2397,21 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                ? frame->cloudColour[i]
                                : 1.0f;
     }
-    ff->cloudColour[3] = 1.0f;
+    /* The clouds overhead gather in the east as the sky's own do, and are
+     * kept off the marks in the sky out to a mark's width from its
+     * middle. Without a sky there are no marks: a way of nothing keeps
+     * nothing clear. */
+    ff->cloudColour[3] = gpu->skyOn ? gpu->skyUniforms.cloud[3] : 0.0f;
+    for (int m = 0; m < 2; m++) {
+      float tanHalf = gpu->skyUniforms.markWay[m][3];
+      if (gpu->skyOn) {
+        SDL_memcpy(ff->markClear[m], gpu->skyUniforms.markWay[m],
+                   3 * sizeof(float));
+        ff->markClear[m][3] = SDL_cosf(2.0f * SDL_atanf(tanHalf));
+      } else {
+        ff->markClear[m][3] = 0.5f;
+      }
+    }
     /* Clouds under the eye or overhead. */
     if (cloudsUnder > 0.0f || cloudsOver > 0.0f) {
       SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
@@ -3158,6 +3270,14 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     gpu->boundPipeline = -1;
     SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->skyUniforms,
                                    sizeof gpu->skyUniforms);
+    /* The marks' images, white where a mark has none. */
+    SDL_GPUTextureSamplerBinding marks[2];
+    for (int m = 0; m < 2; m++) {
+      const Scene3dGpuTexture *image = gpu->skyImages[m];
+      marks[m].texture = image != NULL ? image->texture : gpu->white;
+      marks[m].sampler = image != NULL ? image->sampler : gpu->samplerLinear;
+    }
+    SDL_BindGPUFragmentSamplers(gpu->pass, 0, marks, 2);
     SDL_DrawGPUPrimitives(gpu->pass, 3, 1, 0, 0);
     gpu->stats.draws++;
   }

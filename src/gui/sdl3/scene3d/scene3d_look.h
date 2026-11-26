@@ -68,7 +68,21 @@
  *                smoke of a tank on a boat
  *    BaseBeamFoot
  *                where the beam of light over a base starts
- *  Ahead is minus the model's z.
+ *  Ahead is minus the model's z. And the sky's way round
+ *  (Scene3dGpuFrame.skyFlags), each in place of the
+ *  drawer's SCENE3D_SKY_* built-in:
+ *    NorthMark, SouthMark
+ *                the colour of the mark due north (the sun)
+ *                and due south (the moon), or what
+ *                multiplies a skin's image for it
+ *    NorthMarkSize, SouthMarkSize, NorthMarkGlow,
+ *    SouthMarkGlow, SkyMarkHeight
+ *                how wide each looks, its glow, and how
+ *                high both stand
+ *    SkyBrightening, CloudsEast
+ *                the sky brighter to the north and darker
+ *                to the south, and the clouds gathered in
+ *                the east
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -120,7 +134,35 @@ typedef struct Scene3dLook {
    * rest), which the view hands its entity builder, its skin's models and
    * its base beams. */
   Scene3dFixedPoints   points;
+  /* The sky's marks and way round (NorthMark and the rest): the
+   * SCENE3D_SKY_* flags it sets in a frame and the values that go with
+   * them, as Scene3dGpuFrame has them. */
+  uint32_t             skyFlags;
+  float                markColour[2][3];
+  float                markSize[2];
+  float                markGlow[2];
+  float                markHeight;
+  float                skyBrightening;
+  float                cloudsEast;
 } Scene3dLook;
+
+/* The bearing the light comes from, in degrees clockwise from north: north
+ * west by north, near the sun's mark due north, with enough of it from the
+ * west that a box's sides are not lit alike. The light keeps its height. */
+#define SCENE3D_LIGHT_BEARING 325.0f
+
+/* The direction a light travels that comes from bearing (degrees clockwise
+ * from north) and falls `down` for each `across` it goes level. */
+void scene3dLookLightDir(float bearing, float across, float down,
+                         float out[3]);
+
+/* Where a mark in the sky is (SCENE3D_SKY_NORTH or _SOUTH, scene3d_gpu.h)
+ * standing height degrees over the horizon: way, unit, from the eye towards
+ * it, due north or due south whatever else is given; right, level and unit,
+ * across it to the right as an eye facing it sees it; and up, unit, square
+ * to both, the way its top is. */
+void scene3dLookSkyMarkWay(int mark, float height, float way[3],
+                           float right[3], float up[3]);
 
 /* The look that changes nothing. */
 void scene3dLookBuiltIn(Scene3dLook *look);

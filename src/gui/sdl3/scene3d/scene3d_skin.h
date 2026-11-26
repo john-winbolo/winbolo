@@ -189,6 +189,14 @@
  *    image of another size is scaled to it, which the
  *    provider is told as a remark. Their see-through
  *    pixels are drawn solid.
+ *
+ *  Sky images
+ *    3d/sky_north.png and 3d/sky_south.png: images drawn in
+ *    place of the built-in sun due north and moon due south,
+ *    their alpha kept. scene3dSkinSkyImage reads one each
+ *    time it is called and keeps nothing; each is checked as
+ *    a ground image is, refused with why, and halved to
+ *    SCENE3D_SKIN_SKY_SIDE_MAX, which the provider is told.
  *********************************************************/
 
 #ifndef SCENE3D_SKIN_H
@@ -466,6 +474,37 @@ const char *scene3dSkinGroundRefusal(int width, int height);
 bool scene3dSkinGroundFit(const uint8_t *const images[SCENE3D_SURFACE_COUNT],
                           const int side[SCENE3D_SURFACE_COUNT], size_t cap,
                           Scene3dSkinGround *out);
+
+/* ---- sky images ---- */
+
+/* The most pixels across a mark in the sky is drawn at: the mark is a few
+ * degrees wide, a few dozen pixels of the picture. */
+#define SCENE3D_SKIN_SKY_SIDE_MAX 256
+
+/* A skin's image for one mark in the sky. */
+typedef struct Scene3dSkinSky {
+  int      side;  /* its width and height, a power of two; 0 for none */
+  uint8_t *rgba;  /* side * side * 4 bytes of R, G, B, A, top row first,
+                     alpha kept; malloc'd */
+} Scene3dSkinSky;
+
+/* The file a mark's image is read from: "3d/sky_north.png" for
+ * SCENE3D_SKY_NORTH and "3d/sky_south.png" for SCENE3D_SKY_SOUTH
+ * (scene3d_gpu.h); NULL for any other. */
+const char *scene3dSkinSkyName(int mark);
+
+/* Empties a Scene3dSkinSky and frees what it holds. */
+void scene3dSkinSkyFree(Scene3dSkinSky *sky);
+
+/* Reads the provider's image for a mark into out, emptied first, as a ground
+ * image is read: it must read as an image, be square and a power of two
+ * from SCENE3D_SKIN_GROUND_SIDE_LEAST to SCENE3D_GLTF_IMAGE_SIDE_MAX pixels
+ * across (scene3dSkinGroundRefusal), and is halved down to
+ * SCENE3D_SKIN_SKY_SIDE_MAX. The provider is told of the file, used (reason
+ * NULL) or refused with why (Scene3dSkinProvider.image), and of a halving
+ * (.remark). True with an image; false with none, which is the built-in
+ * mark: no provider, no file, a refused file or no memory. */
+bool scene3dSkinSkyImage(Scene3dSkin *s, int mark, Scene3dSkinSky *out);
 
 #ifdef __cplusplus
 }

@@ -22,7 +22,8 @@
  * under it. Clouds drift on a level sheet: with the eye above it they are
  * between the eye and the ground, over everything drawn, with a faint shadow
  * on the ground beneath them; with the eye below it they are overhead,
- * seen from below where the eye looks up, with no shadow. The uniform block
+ * seen from below where the eye looks up, with no shadow, gathered in the
+ * east and kept off the marks in the sky. The uniform block
  * is Scene3dFinalUniforms in scene3d_gpu.c and must match it byte for byte.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
@@ -51,7 +52,12 @@ cbuffer FinalUniforms : register(b0, space3) {
   float4 uCloudSun;  /* xyz: towards the sun, unit; w: the time in seconds */
   float4x4 uInvViewProj; /* clip space back to world space */
   float4 uCloudColour;   /* rgb: what multiplies the clouds' colour, white
-                            unless a skin gives another */
+                            unless a skin gives another; w: how far the
+                            clouds overhead gather in the east, 0 spread
+                            evenly to 1 none elsewhere */
+  float4 uMarkClear[2];  /* xyz: unit, towards each mark in the sky; w: the
+                            cosine of how far round it the clouds overhead
+                            are kept off it */
 };
 
 struct FragmentInput {
@@ -175,6 +181,17 @@ float4 main(FragmentInput input) : SV_Target0 {
           thick = smoothstep(0.70, 0.86, n);
           cloud *= smoothstep(0.004, 0.10, ray.y);
           cloud *= 0.70 * uCloudLook.w;
+          /* Gathered in the east, as the sky's own are, and kept off the
+           * marks in the sky that tell the way round. */
+          float level = max(length(ray.xz), 1e-4);
+          float east = smoothstep(0.05, 0.85, ray.x / level);
+          cloud *= lerp(1.0, east, uCloudColour.w);
+          [unroll] for (int m = 0; m < 2; m++) {
+            float towards = dot(ray, uMarkClear[m].xyz);
+            cloud *= 1.0 - smoothstep(uMarkClear[m].w,
+                                      lerp(uMarkClear[m].w, 1.0, 0.5),
+                                      towards);
+          }
         }
       }
     } else if (ray.y < -0.001) {

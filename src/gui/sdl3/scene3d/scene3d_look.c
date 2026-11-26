@@ -24,6 +24,7 @@
 
 #include "scene3d_look.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -143,6 +144,77 @@ static void pointsFromSkin(Scene3dFixedPoints *p, const SkinScene3d *skin) {
             SKIN_SCENE3D_BEAM_FOOT_MAX, 1.0f, &p->beamFoot);
 }
 
+/* A number of the sky's the skin names, held to its range again for a
+ * section filled in by hand, and its flag; one it does not name leaves both
+ * alone. */
+static void skyFrom(float skin, float lo, float hi, uint32_t flag,
+                    uint32_t *flags, float *out) {
+  if (!SKIN_NUMBER_SET(skin)) return;
+  if (skin < lo) skin = lo;
+  if (skin > hi) skin = hi;
+  *out = skin;
+  *flags |= flag;
+}
+
+/* The sky's marks and way round the skin names in its section. */
+static void skyFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
+  const float sLo = SKIN_SCENE3D_MARK_SIZE_MIN;
+  const float sHi = SKIN_SCENE3D_MARK_SIZE_MAX;
+  const float gLo = SKIN_SCENE3D_MARK_GLOW_MIN;
+  const float gHi = SKIN_SCENE3D_MARK_GLOW_MAX;
+  uint32_t *f = &look->skyFlags;
+  if (colourOf(skin->northMark, look->markColour[SCENE3D_SKY_NORTH])) {
+    *f |= SCENE3D_SKY_NORTH_COLOUR;
+  }
+  if (colourOf(skin->southMark, look->markColour[SCENE3D_SKY_SOUTH])) {
+    *f |= SCENE3D_SKY_SOUTH_COLOUR;
+  }
+  skyFrom(skin->northMarkSize, sLo, sHi, SCENE3D_SKY_NORTH_SIZE, f,
+          &look->markSize[SCENE3D_SKY_NORTH]);
+  skyFrom(skin->southMarkSize, sLo, sHi, SCENE3D_SKY_SOUTH_SIZE, f,
+          &look->markSize[SCENE3D_SKY_SOUTH]);
+  skyFrom(skin->northMarkGlow, gLo, gHi, SCENE3D_SKY_NORTH_GLOW, f,
+          &look->markGlow[SCENE3D_SKY_NORTH]);
+  skyFrom(skin->southMarkGlow, gLo, gHi, SCENE3D_SKY_SOUTH_GLOW, f,
+          &look->markGlow[SCENE3D_SKY_SOUTH]);
+  skyFrom(skin->skyMarkHeight, SKIN_SCENE3D_MARK_HEIGHT_MIN,
+          SKIN_SCENE3D_MARK_HEIGHT_MAX, SCENE3D_SKY_HEIGHT, f,
+          &look->markHeight);
+  skyFrom(skin->skyBrightening, SKIN_SCENE3D_BRIGHTENING_MIN,
+          SKIN_SCENE3D_BRIGHTENING_MAX, SCENE3D_SKY_BRIGHTENING, f,
+          &look->skyBrightening);
+  skyFrom(skin->cloudsEast, SKIN_SCENE3D_CLOUDS_EAST_MIN,
+          SKIN_SCENE3D_CLOUDS_EAST_MAX, SCENE3D_SKY_CLOUDS_EAST, f,
+          &look->cloudsEast);
+}
+
+void scene3dLookLightDir(float bearing, float across, float down,
+                         float out[3]) {
+  const float b = bearing * 0.017453292519943295f;
+  /* Towards the sun is sin b east and cos b north, and north is -z; the
+   * light travels the other way. */
+  out[0] = -sinf(b) * across;
+  out[1] = -down;
+  out[2] = cosf(b) * across;
+}
+
+void scene3dLookSkyMarkWay(int mark, float height, float way[3],
+                           float right[3], float up[3]) {
+  const float h = height * 0.017453292519943295f;
+  /* North is -z; a mark due south is turned half way round. */
+  const float turn = mark == SCENE3D_SKY_SOUTH ? -1.0f : 1.0f;
+  const float s = sinf(h), c = cosf(h);
+  way[0] = 0.0f;
+  way[1] = s;
+  way[2] = -c * turn;
+  right[0] = turn;
+  right[1] = 0.0f;
+  right[2] = 0.0f;
+  up[0] = 0.0f;
+  up[1] = c;
+  up[2] = s * turn;
+}
+
 void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   size_t i;
   if (look == NULL) return;
@@ -211,6 +283,7 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   }
 
   pointsFromSkin(&look->points, skin);
+  skyFromSkin(look, skin);
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {
@@ -262,6 +335,29 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
     } else {
       frame->flags |= SCENE3D_FRAME_NO_SHADOWS;
     }
+  }
+  frame->skyFlags |= look->skyFlags;
+  for (i = 0; i < 2; i++) {
+    int c;
+    if (look->skyFlags & (i == 0 ? SCENE3D_SKY_NORTH_COLOUR
+                                 : SCENE3D_SKY_SOUTH_COLOUR)) {
+      for (c = 0; c < 3; c++) frame->markColour[i][c] = look->markColour[i][c];
+    }
+    if (look->skyFlags & (i == 0 ? SCENE3D_SKY_NORTH_SIZE
+                                 : SCENE3D_SKY_SOUTH_SIZE)) {
+      frame->markSize[i] = look->markSize[i];
+    }
+    if (look->skyFlags & (i == 0 ? SCENE3D_SKY_NORTH_GLOW
+                                 : SCENE3D_SKY_SOUTH_GLOW)) {
+      frame->markGlow[i] = look->markGlow[i];
+    }
+  }
+  if (look->skyFlags & SCENE3D_SKY_HEIGHT) frame->markHeight = look->markHeight;
+  if (look->skyFlags & SCENE3D_SKY_BRIGHTENING) {
+    frame->skyBrightening = look->skyBrightening;
+  }
+  if (look->skyFlags & SCENE3D_SKY_CLOUDS_EAST) {
+    frame->cloudsEast = look->cloudsEast;
   }
   if (look->haveHazeDistance && frame->fogEnd > frame->fogStart) {
     frame->fogStart = hazeFrom + (frame->fogStart - hazeFrom) *

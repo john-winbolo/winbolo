@@ -564,6 +564,10 @@ all, or the other way round.
   a bridge and so on. See [Ground images](#ground-images).
 - **Colours.** The sky, the light, the haze, the water, the ground and the
   buildings. See [Colours](#colours).
+- **The sky's way round.** The sun due north and the moon due south (their
+  look, or an image of your own for each), how the sky brightens from south to
+  north, and how the clouds gather in the east. See
+  [The sky's way round](#the-skys-way-round).
 - **Where things go on your models.** Where the muzzle flash, the aerial, the
   exhaust and a damaged tank's smoke come from, how high a tank stands on a
   boat, and where a base's beam of light starts. See
@@ -587,6 +591,8 @@ skins/mytheme/
         tree_0_far.glb
         ground_grass.png  ground images
         ground_road.jpg
+        sky_north.png     the marks in the sky
+        sky_south.png
 ```
 
 - Only files directly in `3d/` are read. A folder inside it, and anything in
@@ -1014,7 +1020,8 @@ so on, or their images will not meet round a building's corners.
 ### The [Scene3d] section
 
 `skin.ini`'s `[Scene3d]` section holds the 3D view's colours, how often each
-ground image repeats, and where things go on your models. Every key is
+ground image repeats, where things go on your models, and the sky's way
+round. Every key is
 optional and stands on its own: name three and you get those three with the
 built-in rest. Key names are matched without regard to case.
 
@@ -1099,7 +1106,7 @@ the haze when you leave them out. **Name only the keys you change.**
 | `SkyHorizon` | The sky at the horizon, and the ground's far edge where nothing has been seen. Left out, it is `Haze`. |
 | `Clouds` | The clouds, in the sky and drifting under a camera pulled far back. |
 | `FarSea` | The sea beyond the map's edge, before the light falls on it. |
-| `Sun` | Sunlight, on every face that looks towards the sun. Brighter than the built-in grey makes the world brighter. |
+| `Sun` | Sunlight, on every face that looks towards the sun. Brighter than the built-in grey makes the world brighter. The sun's disc in the sky takes its colour from this unless `NorthMark` gives another. |
 | `SkyLight` | The light of the open sky, which every face gets, sunlit or not. Together with `Sun` it decides how bright the world is and how dark the shaded sides are. |
 | `Shadow` | A number: how much of the sun a shadow takes away, from `0` (no shadows) to `1` (shadows get only `SkyLight`). Built in, `0.75`. |
 | `Haze` | What the distance fades into. |
@@ -1225,6 +1232,62 @@ BoatDeckHeight=0.17
   says your `tank.glb` was refused, the built-in tank is drawn with your
   points.
 
+#### The sky's way round
+
+The sky tells a player which way they are facing. Two marks stand low over
+the horizon, low enough to show at the top of the picture when the camera
+behind the tank faces their way: **the sun due north** and **a pale moon due
+south**. The sky is a little **brighter towards the north** and darker towards
+the south, so the west runs from dark to bright, and **the clouds gather in
+the east**, with a bank of them low over the eastern horizon, leaving the west
+clear. The light that shades the world and casts shadows comes from the
+north-west, the sun's side of the sky, so shadows fall away from the sun.
+
+A skin cannot move the marks: north is always north. It can change how they
+look, and how strong the brightening and the gathering are:
+
+| Key | Built in | Range | What it changes |
+| --- | --- | --- | --- |
+| `NorthMark` | The `Sun` colour, warmed | colour | The sun's disc, or what multiplies `sky_north.png` (built in, white for an image). |
+| `NorthMarkSize` | 2.4 | 0.5 to 12 | How wide the north mark looks, in degrees. |
+| `NorthMarkGlow` | 0.35 | 0 to 3 | The glow round it, in its colour. `0` for none. |
+| `SouthMark` | about `#dbe5ff` | colour | The moon, or what multiplies `sky_south.png` (built in, white for an image). |
+| `SouthMarkSize` | 2.0 | 0.5 to 12 | How wide the south mark looks, in degrees. |
+| `SouthMarkGlow` | 0.25 | 0 to 3 | The glow round it. |
+| `SkyMarkHeight` | 2.6 | 1 to 25 | How far above the horizon both marks stand, in degrees. The camera behind the tank sees only about five degrees above the horizon: a mark much higher than the built-in is seen only when the player tips the camera up. |
+| `SkyBrightening` | 0.15 | 0 to 0.5 | How much brighter the sky and the haze are looking due north, and darker due south, as a part of their colour: `0.15` is 15%. `0` turns it off. The haze over the far ground follows the sky, so the ground meets the sky behind it in every direction. |
+| `CloudsEast` | 0.85 | 0 to 1 | How strongly the clouds gather in the east. `0` spreads them evenly round the sky, with no bank low in the east; `1` leaves none outside the east. Clouds are never drawn over the marks. |
+
+```ini
+[Scene3d]
+; a red sun twice the size, standing higher, with no glow; a stronger sweep
+; from a dark south to a bright north
+NorthMark=#ff6040
+NorthMarkSize=5
+NorthMarkGlow=0
+SkyMarkHeight=4
+SkyBrightening=0.3
+```
+
+**Images for the marks.** `3d/sky_north.png` is drawn in place of the sun and
+`3d/sky_south.png` in place of the moon: upright and facing the player, as
+wide as `NorthMarkSize` or `SouthMarkSize` says, at the same place in the
+sky. Their transparency is kept, so draw the mark on a clear background, and
+leave a clear edge a few pixels wide: the outermost pixels are not drawn.
+
+- PNG only, no more than 3 MB.
+- Square, and a power of two across, from 16 to 1024 pixels. A larger one
+  than 256 is halved down to 256, and the log says so.
+- One that is not, or that does not read, is refused, the log says why, and
+  the built-in mark is drawn:
+
+```
+3D view (game): skin sky image 3d/sky_south.png refused: the image is not square; the built-in mark is drawn
+```
+
+- The mark's glow is still drawn round an image, in the `NorthMark` or
+  `SouthMark` colour; set `NorthMarkGlow=0` or `SouthMarkGlow=0` for none.
+
 ### Trying a 3D skin
 
 **Pick it.** Choose the skin in Settings, under Display & Sound, Skin. Its 3D
@@ -1234,7 +1297,7 @@ the skin that is already chosen does nothing.
 
 **Try it without picking it.** Set the environment variable
 `WINBOLO_DEBUG_SKIN3D` to a skin folder, or to a `.wsf` or `.zip`, and start
-the game from there. Its 3D models, ground images and `[Scene3d]` section are
+the game from there. Its 3D models, ground and sky images and `[Scene3d]` section are
 used in place of the chosen skin's in every 3D view: the game's, the menu's
 background game's, the Log Viewer's and the map editor's. The 2D art and
 sounds stay the chosen skin's. It does not have to be in the skins folder. For
@@ -1294,8 +1357,10 @@ tree built in, and a refused explosion stage every stage; a refused
 - The aerial's own look: a skin can move it or leave it off.
 - The shape of the ground and of buildings, walls, bridges and water: only
   their colours and images.
-- The sky's and the clouds' shapes, the markers drawn on the ground (the
-  gunsight, the square under the cursor) and the names over tanks.
+- The sky's and the clouds' shapes, which way the marks in the sky stand
+  (the sun always due north, the moon due south), the light's direction, the
+  markers drawn on the ground (the gunsight, the square under the cursor) and
+  the names over tanks.
 - The colours the game gives each side.
 - How anything moves or plays. A skin is how things look.
 

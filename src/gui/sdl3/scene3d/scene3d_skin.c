@@ -1777,3 +1777,70 @@ bool scene3dSkinGround(Scene3dSkin *s, Scene3dSkinGround *out) {
   if (!ok) scene3dSkinGroundFree(out);
   return ok;
 }
+
+/* ---- sky images ---- */
+
+const char *scene3dSkinSkyName(int mark) {
+  switch (mark) {
+    case 0: return SCENE3D_SKIN_FOLDER "sky_north.png";
+    case 1: return SCENE3D_SKIN_FOLDER "sky_south.png";
+    default: return NULL;
+  }
+}
+
+void scene3dSkinSkyFree(Scene3dSkinSky *sky) {
+  if (sky == NULL) return;
+  free(sky->rgba);
+  sky->rgba = NULL;
+  sky->side = 0;
+}
+
+bool scene3dSkinSkyImage(Scene3dSkin *s, int mark, Scene3dSkinSky *out) {
+  const char *name = scene3dSkinSkyName(mark);
+  Scene3dGltfImage image;
+  uint8_t *data = NULL;
+  size_t size = 0;
+  const char *why = NULL;
+  int from;
+
+  if (out == NULL) return false;
+  out->rgba = NULL;
+  out->side = 0;
+  if (s == NULL || !s->haveProvider || name == NULL) return false;
+  if (!s->provider.fetch(s->provider.ctx, name, &data, &size)) return false;
+  if (!scene3dGltfDecodeImage(data, size, &image, true, &why)) {
+    free(data);
+    if (s->provider.image != NULL) s->provider.image(s->provider.ctx, name, why);
+    return false;
+  }
+  free(data);
+  why = scene3dSkinGroundRefusal(image.width, image.height);
+  if (why != NULL) {
+    scene3dGltfImageFree(&image);
+    if (s->provider.image != NULL) s->provider.image(s->provider.ctx, name, why);
+    return false;
+  }
+  from = image.width;
+  while (image.width > SCENE3D_SKIN_SKY_SIDE_MAX) {
+    int half = image.width / 2;
+    uint8_t *smaller = (uint8_t *)malloc((size_t)half * (size_t)half * 4u);
+    if (smaller == NULL) {
+      scene3dGltfImageFree(&image);
+      return false;
+    }
+    groundHalve(smaller, image.rgba, image.width);
+    free(image.rgba);
+    image.rgba = smaller;
+    image.width = image.height = half;
+  }
+  if (s->provider.image != NULL) s->provider.image(s->provider.ctx, name, NULL);
+  if (from != image.width && s->provider.remark != NULL) {
+    char said[SKIN_SAID_SIZE];
+    snprintf(said, sizeof(said), "drawn at %d pixels across, scaled from %d",
+             image.width, from);
+    s->provider.remark(s->provider.ctx, name, said);
+  }
+  out->rgba = image.rgba;
+  out->side = image.width;
+  return true;
+}
