@@ -116,6 +116,7 @@
 #include "../gui/sdl3/scene3d/scene3d_gltf.h"
 #include "../gui/sdl3/scene3d/scene3d_look.h"
 #include "../gui/sdl3/scene3d/scene3d_skin.h"
+#include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/skin_scene3d.h"
 #include "../third_party/stb/stb_image_write.h"
 
@@ -661,7 +662,8 @@ out:
 /* Fills the map memory the ground builder reads: tiles for every square
  * within MAP_BUILD_HALF of the focus, live inside the block the server would
  * feed and remembered outside it. */
-static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive) {
+static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
+                             int liveHalf) {
   memset(om, 0, sizeof *om);
   memset(om->tile, OVERVIEW_UNSEEN, sizeof om->tile);
   for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
@@ -672,7 +674,7 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive) {
       }
       om->tile[x][y] = shotTileAt(m, x, y);
       bool live = allLive ||
-                  (dx <= OVERVIEW_TANK_HALF && dy <= OVERVIEW_TANK_HALF);
+                  (dx <= liveHalf && dy <= liveHalf);
       om->flags[x][y] = (uint8_t)((live ? (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT)
                                         : 0) |
                                   (m->mine[x][y] ? OVERVIEW_F_MINE : 0));
@@ -1090,6 +1092,24 @@ static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
   memset(scene, 0, sizeof *scene);
 }
 
+/* --game-own-colour: the player's own tank, on land or on its boat, and
+ * the pennant on its aerial in the colour the game's view draws them in
+ * (scene3dViewOwnColour), in place of the colour the entity builder gives
+ * them; or with --own-colour, in that colour. */
+static bool gGameOwnColour = false;
+static bool gOwnColourGiven = false;
+static uint8_t gOwnColour[4] = {0, 0, 0, 255};
+
+static const uint8_t *shotOwnColour(Scene3dModelKind kind,
+                                    const uint8_t rgba[4]) {
+  if (gGameOwnColour && memcmp(rgba, kScene3dColourSelf, 4) == 0 &&
+      (kind == SCENE3D_MODEL_TANK || kind == SCENE3D_MODEL_TANK_BOAT ||
+       kind == SCENE3D_MODEL_AERIAL)) {
+    return gOwnColourGiven ? gOwnColour : scene3dViewOwnColour();
+  }
+  return rgba;
+}
+
 /* Builds and uploads one model, placed by a model matrix. trackLinks is a
  * tank's Scene3dPlacement.trackLinks, or NULL. */
 static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
@@ -1099,6 +1119,7 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
   if (scene->modelCount >= MAP_MODELS_MAX) {
     return false;
   }
+  rgba = shotOwnColour(kind, rgba);
   Scene3dMesh mesh;
   Scene3dSkinImage image;
   scene3dMeshInit(&mesh);
@@ -1190,6 +1211,7 @@ static PlayCost gPlayCost;
 
 static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
+  rgba = shotOwnColour((Scene3dModelKind)kind, rgba);
   param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
                                          gFullModels);
   for (int i = 0; i < gPlayModelCount; i++) {
@@ -1879,6 +1901,14 @@ typedef struct Options {
                              player's gun goes off */
   float       heroBig;    /* and that the tank on the island blows up */
   float       heroSun;    /* the hero scene's sun, degrees over the horizon */
+  bool        asGame;     /* the frame the game's view gives the drawer:
+                             its light, haze, shadows and grid, ground out
+                             of the classic window remembered, and the
+                             player's own tank in the game's colour */
+  bool        noGrid;     /* with asGame, no grid, as the view's grid
+                             setting off */
+  int         liveHalf;   /* how far each way from the tank the ground is
+                             live, in squares; -1 for the default */
 } Options;
 
 
@@ -1913,6 +1943,14 @@ static int usage(void) {
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
+          "       --as-game draws the frame the game's view draws: its\n"
+          "       light, haze, shadows and faint grid (--no-grid for\n"
+          "       none), the ground live only in the classic window round\n"
+          "       the tank and remembered past it, and the player's own\n"
+          "       tank in the game's colour; --game-own-colour that colour\n"
+          "       alone, --own-colour r,g,b another in its place;\n"
+          "       --live N makes the ground live N squares each\n"
+          "       way from the tank (14 unless --as-game, which is 7)\n"
           "       --worst N times each frame of --play or --frames and\n"
           "       prints the N longest and what each spent its time on;\n"
           "       --no-ahead builds no effect's model before a play draws\n"
@@ -2035,6 +2073,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heroFire = 0.05f;
   o->heroBig = 0.16f;
   o->heroSun = 35.0f;
+  o->asGame = false;
+  o->noGrid = false;
+  o->liveHalf = -1;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const char *value = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -2068,6 +2109,19 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-beams") == 0) {
       o->noBeams = true;
+      continue;
+    }
+    if (strcmp(arg, "--as-game") == 0) {
+      o->asGame = true;
+      gGameOwnColour = true;
+      continue;
+    }
+    if (strcmp(arg, "--game-own-colour") == 0) {
+      gGameOwnColour = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-grid") == 0) {
+      o->noGrid = true;
       continue;
     }
     if (strcmp(arg, "--hills") == 0) {
@@ -2188,6 +2242,17 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->heroBig = (float)atof(value);
     } else if (strcmp(arg, "--hero-sun") == 0) {
       o->heroSun = (float)atof(value);
+    } else if (strcmp(arg, "--own-colour") == 0) {
+      int r = 0, g = 0, b = 0;
+      if (sscanf(value, "%d,%d,%d", &r, &g, &b) != 3) return false;
+      gOwnColour[0] = (uint8_t)(r & 255);
+      gOwnColour[1] = (uint8_t)(g & 255);
+      gOwnColour[2] = (uint8_t)(b & 255);
+      gOwnColourGiven = true;
+      gGameOwnColour = true;
+    } else if (strcmp(arg, "--live") == 0) {
+      o->liveHalf = atoi(value);
+      if (o->liveHalf < 0) return false;
     } else if (strcmp(arg, "--heading") == 0) {
       o->heading = atoi(value) & 255;
     } else if (strcmp(arg, "--heights") == 0) {
@@ -2279,6 +2344,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     } else {
       return false;
     }
+  }
+  if (o->liveHalf < 0) {
+    /* The game's ground is live in the classic view's window round the
+       tank, which is what a server gives a player unless it widens it. */
+    o->liveHalf = o->asGame ? OVERVIEW_CLASSIC_HALF : OVERVIEW_TANK_HALF;
   }
   if (o->selftest) {
     /* Straight down on the middle of the board, north at the top. */
@@ -2384,10 +2454,37 @@ static void frameSetClouds(Scene3dGpuFrame *frame, const Options *o,
   }
 }
 
+/* --as-game: the frame the game's view starts each of its frames from
+ * (scene3dViewFrameBase) for the rig, with the grid the game's settings
+ * draw unless --no-grid, and the frame's matrix and eye kept, which --eye
+ * may have moved from the rig's. */
+static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
+                          const Scene3dCamera *cam) {
+  float viewProj[16], eye[3];
+  memcpy(viewProj, frame->viewProj, sizeof viewProj);
+  memcpy(eye, frame->cameraPos, sizeof eye);
+  scene3dViewFrameBase(frame, cam, o->zoom, o->quality);
+  memcpy(frame->viewProj, viewProj, sizeof viewProj);
+  memcpy(frame->cameraPos, eye, sizeof eye);
+  if (!o->noGrid) {
+    frame->flags |= SCENE3D_FRAME_GRID;
+    frame->gridStrength = 1.0f;
+  }
+  if (o->fogEnd > o->fogStart) {
+    frame->fogStart = o->fogStart;
+    frame->fogEnd = o->fogEnd;
+  }
+  scene3dLookFrame(&gLook, frame, cam->distance);
+}
+
 /* Fills in the light, sky and haze the map scenes are drawn with. */
 static void mapSceneLook(Scene3dGpuFrame *frame, const Options *o,
                          const Scene3dCamera *cam) {
   static const float kSky[3] = {0.62f, 0.74f, 0.86f};
+  if (o->asGame) {
+    gameSceneLook(frame, o, cam);
+    return;
+  }
   /* The sun is fairly high, on the side of the sky the view's is
    * (SCENE3D_LIGHT_BEARING) unless --light-bearing says another. */
   scene3dLookLightDir(o->lightBearing, 0.6020797f, 0.80f, frame->lightDir);
@@ -3663,7 +3760,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
     if (changed) {
       unsigned generation = om->generation + 1u;
-      shotFillOverview(om, map, o->allLive);
+      shotFillOverview(om, map, o->allLive, o->liveHalf);
       om->generation = generation;
     }
     ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
@@ -4218,7 +4315,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ok = gHeights != NULL;
     if (ok) {
       heroMap(&map, gHeights);
-      shotFillOverview(om, &map, true);
+      shotFillOverview(om, &map, true, o->liveHalf);
       /* The whole map live, so the sea runs on past where the map scenes
          stop building and no remembered ground shows at the edge of a wide
          view. */
@@ -4227,6 +4324,13 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
           om->tile[x][y] = shotTileAt(&map, x, y);
           om->flags[x][y] = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
                                       (map.mine[x][y] ? OVERVIEW_F_MINE : 0));
+          /* As the game draws it, only the window round the player's tank
+             is live and the rest is remembered. */
+          if (o->asGame &&
+              (abs(x - (int)floorf(heroSelf[0])) > o->liveHalf ||
+               abs(y - (int)floorf(heroSelf[1])) > o->liveHalf)) {
+            om->flags[x][y] &= (uint8_t)OVERVIEW_F_MINE;
+          }
         }
       }
       shotBuildAtlas(&atlas, sheetW, sheetH);
@@ -4301,7 +4405,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
     }
     if (ok) {
-      shotFillOverview(om, &map, o->allLive);
+      shotFillOverview(om, &map, o->allLive, o->liveHalf);
       if (o->unseenGiven) {
         for (int x = o->unseen[0]; x <= o->unseen[2]; x++) {
           for (int y = o->unseen[1]; y <= o->unseen[3]; y++) {
@@ -4360,12 +4464,12 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                      o->height);
     }
     mapSceneLook(&frame, o, &cam);
-    if (o->scene == SCENE_HERO) {
+    if (o->scene == SCENE_HERO && !o->asGame) {
       heroLook(&frame, o);
     }
     /* A time of exactly 0 would be the drawer's own clock, and a picture
      * must come out the same every run. Shadows are left to the drawer's
-     * defaults, as the game leaves them. */
+     * defaults; the game's view sets its own, which --as-game draws. */
     frame.time = o->time != 0.0f ? o->time : 0.001f;
     frameSetClouds(&frame, o, &cam);
     if (o->plain) {

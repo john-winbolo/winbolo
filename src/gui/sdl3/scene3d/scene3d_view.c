@@ -2045,10 +2045,10 @@ static void viewFrameLight(Scene3dGpuFrame *frame) {
   }
 }
 
-static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
+void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
+                          float zoom, uint32_t quality) {
   /* The sky takes its horizon from this. */
   static const float sky[3] = {0.62f, 0.74f, 0.86f};
-  const Scene3dCamera *cam = &v->camera;
   memset(frame, 0, sizeof *frame);
   memcpy(frame->viewProj, cam->viewProj, sizeof frame->viewProj);
   memcpy(frame->cameraPos, cam->eye, sizeof frame->cameraPos);
@@ -2061,7 +2061,7 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   /* Measured from the eye, so it is pushed out by the eye's own distance
    * from what it looks at: the chase view hazes over within a few tens of
    * squares, and from straight above nothing in the picture is hazed. */
-  float reach = v->zoom > 1.0f ? v->zoom : 1.0f;
+  float reach = zoom > 1.0f ? zoom : 1.0f;
   float clearing = cam->slide > 0.6f ? (cam->slide - 0.6f) / 0.4f : 0.0f;
   clearing *= clearing * 400.0f;
   frame->fogStart =
@@ -2075,13 +2075,22 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   frame->shadowStrength = VIEW_SHADOW_STRENGTH;
   memcpy(frame->shadowCentre, cam->target, sizeof frame->shadowCentre);
   frame->shadowRadius = (16.0f + 10.0f * cam->slide) * reach;
-  frame->quality = v->quality;
+  frame->quality = quality;
   /* The blur at the top and bottom of the picture is for a camera pulled
    * back to look at the land. At the rig's own distance the picture is what
    * a player reads the game from, edge to edge, and stays sharp. */
-  if (v->zoom < 1.5f) {
+  if (zoom < 1.5f) {
     frame->flags |= SCENE3D_FRAME_NO_TILT_SHIFT;
   }
+}
+
+const uint8_t *scene3dViewOwnColour(void) {
+  return kViewOwnColour;
+}
+
+static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
+  const Scene3dCamera *cam = &v->camera;
+  scene3dViewFrameBase(frame, cam, v->zoom, v->quality);
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = v->gridStrength;

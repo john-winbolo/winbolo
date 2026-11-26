@@ -260,6 +260,20 @@ void scene3dViewSetGrid(Scene3dView *v, bool on);
  * camera, for a view a map is edited in. */
 void scene3dViewSetGridStrength(Scene3dView *v, float strength);
 
+/* What every frame of a view starts from, for a camera rig at a zoom and a
+ * quality (SCENE3D_QUALITY_*): the frame cleared, the camera's matrix and
+ * eye, the view's light, sky and haze, its shadows and its sharp picture at
+ * the rig's own distance. The rest of a view's frame (grid, marks, a skin's
+ * colours, clouds) goes on top. For a still drawn the way the game draws. */
+struct Scene3dGpuFrame;
+void scene3dViewFrameBase(struct Scene3dGpuFrame *frame,
+                          const Scene3dCamera *cam, float zoom,
+                          uint32_t quality);
+
+/* The colour the player's own tank is drawn in when the host gives no
+ * colours for the players, as R, G, B, A. */
+const uint8_t *scene3dViewOwnColour(void);
+
 /* The host has changed the squares from (x0, y0) to (x1, y1), corners
  * included, in the map memory or the heights it draws from. The chunks that
  * read those squares are built again, nearest what the camera looks at
