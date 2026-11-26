@@ -418,6 +418,8 @@ static const uint8_t kMetal[4] = { 70, 66, 62, 255 };
 static const uint8_t kBlastSmoke[4] = { 140, 128, 116, 255 };
 static const uint8_t kBlastSoot[4] = { 46, 42, 40, 255 };
 static const uint8_t kGunSmoke[4] = { 206, 198, 186, 255 };
+static const uint8_t kChar[4] = { 34, 31, 30, 255 }; /* a wreck */
+static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
 
 /* A tank's blast at ultra quality: its own explosion, bigger than a shell's,
  * where its wreck is left. */
@@ -768,6 +770,102 @@ void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
 
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
   fxOf(state)->skinBursts = skin;
+}
+
+/* Adds count params from `first` of one kind in one colour to the list. */
+static int fxKeys(Scene3dModelKey *out, int max, int at, uint8_t kind,
+                  int first, int count, const uint8_t rgba[4]) {
+  int i;
+  for (i = 0; i < count; i++, at++) {
+    if (at < max) {
+      out[at].kind = kind;
+      out[at].param = (uint8_t)(first + i);
+      memcpy(out[at].rgba, rgba, 4);
+    }
+  }
+  return at;
+}
+
+int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
+                                  uint32_t quality, Scene3dModelKey *out,
+                                  int max) {
+  /* Every colour a puff is made in, and every colour bits are thrown in. */
+  static const uint8_t *const kPuffColours[] = {
+      kHurtPale, kHurtGrey, kHurtBlack, kExhaust, kWake, kMud, kGrit,
+      kDust, kBlastSmoke, kHangSmoke, kPillSmoke, kPillSmokeDead,
+      kBlastSoot, kGunSmoke};
+  static const uint8_t *const kDebrisColours[] = {kBrick, kTimber, kGrit,
+                                                  kChips};
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  const uint8_t *plain = kScene3dColourPlain;
+  bool ultra = quality == SCENE3D_QUALITY_ULTRA;
+  int at = 0;
+  size_t c;
+  if (out == NULL) max = 0;
+  /* What a tank leaves first: with a skin its file and its image are the
+     slowest to have. */
+  at = fxKeys(out, max, at, SCENE3D_MODEL_WRECK, 0, 1, kChar);
+  if (ultra && !es->skinBursts) {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION,
+                SCENE3D_EXPLOSION_STAGES,
+                SCENE3D_BLAST_PARAMS - SCENE3D_EXPLOSION_STAGES, plain);
+  } else {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION, 0,
+                SCENE3D_EXPLOSION_STAGES, plain);
+  }
+  if (ultra) {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_SPLASH, SCENE3D_SPLASH_FULL,
+                2 * SCENE3D_EXPLOSION_STAGES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, SCENE3D_FLASH_FULL,
+                SCENE3D_MUZZLE_FLASH_STAGES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_FLAME, SCENE3D_FLAME_FULL,
+                SCENE3D_FLAME_STAGES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_SPARKS, SCENE3D_EMBERS,
+                SCENE3D_EMBER_PHASES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_SHELL, SCENE3D_SHELL_HOT, 1,
+                plain);
+  } else {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_SPLASH, 0,
+                SCENE3D_EXPLOSION_STAGES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, 0,
+                SCENE3D_MUZZLE_FLASH_STAGES, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_FLAME, 0, SCENE3D_FLAME_STAGES,
+                plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_SHELL, 0, 1, plain);
+  }
+  if (ultra && !es->skinBursts) {
+    /* What a blast throws, by what it went off on (fxThrownLook) and a
+       tank's (fxDrawBlasts). */
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_SOFT, 0),
+                SCENE3D_EXPLOSION_STAGES, kEarth);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_SOFT, 0),
+                SCENE3D_EXPLOSION_STAGES, kGrit);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_HARD, 0),
+                SCENE3D_EXPLOSION_STAGES, kBrick);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_HARD, 0),
+                SCENE3D_EXPLOSION_STAGES, kConcrete);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_THROWN_PARAM(SCENE3D_THROWN_BIG, 0),
+                SCENE3D_EXPLOSION_STAGES, kMetal);
+  }
+  for (c = 0; c < sizeof kPuffColours / sizeof kPuffColours[0]; c++) {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF,
+                ultra ? SCENE3D_PUFF_SOFT : 0, SCENE3D_PUFF_STAGES,
+                kPuffColours[c]);
+  }
+  for (c = 0; c < sizeof kDebrisColours / sizeof kDebrisColours[0]; c++) {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
+                kDebrisColours[c]);
+  }
+  at = fxKeys(out, max, at, SCENE3D_MODEL_SPARKS, 0, SCENE3D_SPARK_STAGES,
+              plain);
+  at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
+              plain);
+  return at;
 }
 
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt) {
@@ -1938,7 +2036,6 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
   if (!boat && !fxLowQuality(es) && fxPoints(es)->exhaust) {
     t->smoke -= dt;
     if (t->smoke <= 0.0f) {
-      static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
       const Scene3dFixedPoints *pts = fxPoints(es);
       bool going = fabsf(t->speed[0]) + fabsf(t->speed[1]) > 0.4f;
       float sideways = fxRandom(es) < 0.5f ? -pts->exhaustX : pts->exhaustX;
@@ -3820,7 +3917,6 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
 
   /* Wrecks: the hull, fire on it for most of its time and smoke off it. */
   for (i = 0; i < FX_WRECKS; i++) {
-    static const uint8_t kChar[4] = { 34, 31, 30, 255 };
     FxSpot *w = &es->wreck[i];
     Scene3dPlacement *p;
     float age;

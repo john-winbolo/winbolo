@@ -379,6 +379,9 @@ struct Scene3dGpu {
                                            positive */
   float                   shadowRadius; /* what the shadow map covers */
   Scene3dGpuStats         stats; /* the frame in progress, then the last one */
+  /* Scene3dGpuStats' counts since the drawer was made. */
+  uint32_t                buffersMade, transfersMade, texturesMade;
+  uint32_t                uploadSubmits;
   float                   detailDistance; /* detail is drawn nearer than
                                              this, shrinking over the last
                                              part of the way */
@@ -401,6 +404,14 @@ struct Scene3dGpu {
   Uint32                  batchCount, batchCap;
   SDL_GPUBuffer          *batchBuffer;
   Uint32                  batchBytes;
+  /* What the batch is uploaded through, kept at the most it has needed, so
+   * that a busy frame makes none of its own (scene3dUploadBatch). */
+  SDL_GPUTransferBuffer  *batchTransfer;
+  Uint32                  batchTransferBytes;
+  /* What models and textures made while a frame is drawn record their
+   * uploads into, one command buffer for all of them, handed to the GPU
+   * before the frame's own. NULL until one is wanted. */
+  SDL_GPUCommandBuffer   *uploadCmd;
   /* What every upload goes through. */
   SDL_GPUTransferBuffer  *transfer;
   Uint32                  transferBytes;
@@ -545,6 +556,8 @@ static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
  * transfer buffer of its own that is released as soon as its copy is
  * recorded. */
 #define SCENE3D_TRANSFER_KEEP (512u * 1024u)
+/* The least the batch's buffer is made at: a busy fight at ultra quality. */
+#define SCENE3D_BATCH_BYTES_LEAST (2u * 1024u * 1024u)
 
 /* Copies bytes into a GPU buffer or texture. A small upload, which is what
  * a frame makes many of, goes through the drawer's one kept transfer buffer:
@@ -572,6 +585,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
                    SDL_GetError());
       return false;
     }
+    gpu->transfersMade++;
   } else if (gpu->transfer == NULL || gpu->transferBytes < size) {
     SDL_GPUTransferBufferCreateInfo tbInfo;
     SDL_zero(tbInfo);
@@ -586,6 +600,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
                    SDL_GetError());
       return false;
     }
+    gpu->transfersMade++;
     /* A copy already recorded keeps the old one alive until it is done. */
     SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
     gpu->transfer = grown;
@@ -633,6 +648,7 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
     }
     SDL_EndGPUCopyPass(copy);
     ok = into != NULL ? true : SDL_SubmitGPUCommandBuffer(cmd);
+    if (into == NULL) gpu->uploadSubmits++;
   }
   if (!ok) {
     SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: upload: %s",
@@ -641,6 +657,71 @@ static bool scene3dUpload(Scene3dGpu *gpu, const void *bytes, Uint32 size,
   /* The copy recorded keeps it alive until the GPU has run it. */
   if (ownTransfer) SDL_ReleaseGPUTransferBuffer(gpu->device, transfer);
   return ok;
+}
+
+/* The command buffer a model or a texture made now records its uploads
+ * into: while a frame is drawn, the one all of that frame's go into
+ * (Scene3dGpu.uploadCmd), and otherwise NULL, for one of their own. */
+static SDL_GPUCommandBuffer *scene3dUploadInto(Scene3dGpu *gpu) {
+  if (gpu->cmd == NULL) {
+    return NULL;
+  }
+  if (gpu->uploadCmd == NULL) {
+    gpu->uploadCmd = SDL_AcquireGPUCommandBuffer(gpu->device);
+  }
+  return gpu->uploadCmd;
+}
+
+/* The frame's batch into its buffer, through a transfer buffer of its own
+ * that is made again only when the batch outgrows it, and then with room for
+ * twice as much; mapped with cycling, as the shared one is. */
+static bool scene3dUploadBatch(Scene3dGpu *gpu, Uint32 size,
+                               SDL_GPUCommandBuffer *into) {
+  if (gpu->batchTransfer == NULL || gpu->batchTransferBytes < size) {
+    SDL_GPUTransferBufferCreateInfo tbInfo;
+    SDL_zero(tbInfo);
+    tbInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbInfo.size = size * 2u;
+    SDL_GPUTransferBuffer *grown =
+        SDL_CreateGPUTransferBuffer(gpu->device, &tbInfo);
+    if (grown == NULL) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: transfer buffer: %s",
+                   SDL_GetError());
+      return false;
+    }
+    gpu->transfersMade++;
+    SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
+    gpu->batchTransfer = grown;
+    gpu->batchTransferBytes = tbInfo.size;
+  }
+  void *mapped = SDL_MapGPUTransferBuffer(gpu->device, gpu->batchTransfer, true);
+  if (mapped == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: map transfer buffer: %s",
+                 SDL_GetError());
+    return false;
+  }
+  SDL_memcpy(mapped, gpu->batchVerts, size);
+  SDL_UnmapGPUTransferBuffer(gpu->device, gpu->batchTransfer);
+  SDL_GPUCommandBuffer *cmd =
+      into != NULL ? into : SDL_AcquireGPUCommandBuffer(gpu->device);
+  if (cmd == NULL) {
+    return false;
+  }
+  SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(cmd);
+  SDL_GPUTransferBufferLocation src;
+  SDL_GPUBufferRegion dst;
+  SDL_zero(src);
+  SDL_zero(dst);
+  src.transfer_buffer = gpu->batchTransfer;
+  dst.buffer = gpu->batchBuffer;
+  dst.size = size;
+  SDL_UploadToGPUBuffer(copy, &src, &dst, true);
+  SDL_EndGPUCopyPass(copy);
+  if (into == NULL) {
+    gpu->uploadSubmits++;
+    return SDL_SubmitGPUCommandBuffer(cmd);
+  }
+  return true;
 }
 
 /* One shader in the three forms this module carries: SPIR-V for Vulkan,
@@ -1101,6 +1182,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
   SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
   SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
+  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
   SDL_free(gpu->batchVerts);
   SDL_free(gpu->kept);
   SDL_free(gpu->groups);
@@ -1130,6 +1212,7 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
                  SDL_GetError());
     return false;
   }
+  gpu->buffersMade++;
   /* A frame already submitted keeps the old buffer alive until it is done. */
   SDL_ReleaseGPUBuffer(gpu->device, *buffer);
   *buffer = grown;
@@ -1143,7 +1226,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
 
 bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           const Scene3dMesh *mesh) {
-  return scene3dMeshUpload(gpu, gpuMesh, mesh, NULL);
+  return scene3dMeshUpload(gpu, gpuMesh, mesh,
+                           gpu != NULL ? scene3dUploadInto(gpu) : NULL);
 }
 
 /* scene3dGpuMeshUpdate with its copies recorded into `into`, or handed to the
@@ -1450,10 +1534,11 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
   info.num_levels = (Uint32)levels;
   texture->texture = SDL_CreateGPUTexture(gpu->device, &info);
   texture->sampler = sampler;
+  gpu->texturesMade++;
   bool ok = texture->texture != NULL &&
             scene3dUpload(gpu, rgba, (Uint32)width * (Uint32)height * 4, NULL,
                           texture->texture, (Uint32)width, (Uint32)height, 0,
-                          NULL);
+                          scene3dUploadInto(gpu));
   if (ok && levels > 1) {
     /* Two buffers, each level made from the one before. */
     uint8_t *a = SDL_malloc((size_t)width * (size_t)height);
@@ -1468,7 +1553,7 @@ static Scene3dGpuTexture *scene3dTextureCreateLevels(Scene3dGpu *gpu,
       h /= 2;
       ok = scene3dUpload(gpu, to, (Uint32)w * (Uint32)h * 4, NULL,
                          texture->texture, (Uint32)w, (Uint32)h,
-                         (Uint32)level, NULL);
+                         (Uint32)level, scene3dUploadInto(gpu));
       from = to;
     }
     SDL_free(a);
@@ -2343,6 +2428,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     solidInfo.num_levels = 1;
     solidInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     target->solid = SDL_CreateGPUTexture(gpu->device, &solidInfo);
+    gpu->texturesMade++;
   }
   gpu->softPass = gpu->softPass && target->solid != NULL;
 
@@ -2796,6 +2882,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       mapInfo.layer_count_or_depth = 1;
       mapInfo.num_levels = 1;
       gpu->shadowMaps[want] = SDL_CreateGPUTexture(gpu->device, &mapInfo);
+      gpu->texturesMade++;
     }
     for (int i = 0; i < SCENE3D_SHADOW_SIZES && gpu->shadowMaps[want] == NULL;
          i++) {
@@ -3802,16 +3889,27 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
    * sides drawn, near enough (scene3dGroupKept): their triangles go into the
    * batch and the first of each draw is left to draw them all. */
   gpu->batchCount = 0;
+  Uint64 batchBegan = SDL_GetTicksNS();
   int blended = scene3dGroupKept(gpu);
+  Uint64 batchFilled = SDL_GetTicksNS();
   if (gpu->batchCount > 0) {
     Uint32 bytes = gpu->batchCount * (Uint32)sizeof(Scene3dVertex);
-    if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, bytes,
+    /* Kept at the most a frame has needed, and grown to twice that and at
+     * least SCENE3D_BATCH_BYTES_LEAST, so a fight that gets busier does not
+     * make it again frame after frame. */
+    Uint32 room = bytes <= gpu->batchBytes ? bytes
+                  : bytes * 2u > SCENE3D_BATCH_BYTES_LEAST
+                      ? bytes * 2u
+                      : SCENE3D_BATCH_BYTES_LEAST;
+    if (!scene3dMeshReserve(gpu, &gpu->batchBuffer, &gpu->batchBytes, room,
                             SDL_GPU_BUFFERUSAGE_VERTEX) ||
-        !scene3dUpload(gpu, gpu->batchVerts, bytes, gpu->batchBuffer, NULL, 0,
-                       0, 0, scene3dLateCmd(gpu))) {
+        !scene3dUploadBatch(gpu, bytes, scene3dLateCmd(gpu))) {
       gpu->batchCount = 0;
     }
   }
+  gpu->stats.batchVerts = gpu->batchCount;
+  gpu->stats.batchNs = batchFilled - batchBegan;
+  gpu->stats.batchSendNs = SDL_GetTicksNS() - batchFilled;
   if (gpu->softPass) {
     scene3dSoftPassBegin(gpu);
   }
@@ -3854,8 +3952,16 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     gpu->thinnedCount = 0;
   }
 
-  /* The shadow map goes to the GPU first: the frame reads it. So does
-   * anything uploaded as the frame ended. */
+  /* The models and textures made in the frame go to the GPU before
+   * anything that draws them. Then the shadow map: the frame reads it. So
+   * does anything uploaded as the frame ended. */
+  if (gpu->uploadCmd != NULL) {
+    if (!SDL_SubmitGPUCommandBuffer(gpu->uploadCmd)) {
+      SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: submit uploads: %s",
+                   SDL_GetError());
+    }
+    gpu->uploadCmd = NULL;
+  }
   if (gpu->shadowCmd != NULL) {
     if (gpu->shadowPass != NULL) {
       SDL_EndGPURenderPass(gpu->shadowPass);
@@ -3913,4 +4019,8 @@ void scene3dGpuFrameStats(const Scene3dGpu *gpu, Scene3dGpuStats *out) {
     return;
   }
   *out = gpu->stats;
+  out->buffersMade = gpu->buffersMade;
+  out->transfersMade = gpu->transfersMade;
+  out->texturesMade = gpu->texturesMade;
+  out->uploadSubmits = gpu->uploadSubmits;
 }

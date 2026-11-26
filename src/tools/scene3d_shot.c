@@ -793,8 +793,35 @@ static void shotReadLook(const char *folder) {
 }
 
 /* The skin's provider: the file `name` under the folder. */
+/* How many files the skin has read, and the time spent reading them. */
+static int gSkinFetches = 0;
+static Uint64 gSkinFetchNs = 0;
+/* The frame of a play being drawn with --worst, or -1 before it; with
+ * --worst every file read is named. */
+static int gPlayFrame = -1;
+static bool gNameReads = false;
+
+static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
+                               size_t *size);
+
 static bool shotSkinFetch(void *ctx, const char *name, uint8_t **data,
                           size_t *size) {
+  Uint64 began = SDL_GetTicksNS();
+  bool ok = shotSkinFetchTimed(ctx, name, data, size);
+  Uint64 took = SDL_GetTicksNS() - began;
+  if (ok) {
+    gSkinFetches++;
+    if (gNameReads) {
+      printf("skin: %s read at frame %d (%.2f ms)\n", name, gPlayFrame,
+             (double)took / 1.0e6);
+    }
+  }
+  gSkinFetchNs += took;
+  return ok;
+}
+
+static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
+                               size_t *size) {
   char path[1024];
   snprintf(path, sizeof path, "%s/%s", (const char *)ctx, name);
   FILE *f = fopen(path, "rb");
@@ -907,6 +934,8 @@ typedef struct MapScene {
   const ShotTexture *modelMaps[MAP_MODELS_MAX];  /* and its maps, or NULL */
   float              modelTrack[MAP_MODELS_MAX][2][4]; /* Scene3dGpuDraw's */
   int                modelCount;
+  bool               modelsKept; /* the models are the play's table's
+                                    (playModel), not the scene's own */
   Scene3dGpuTexture *atlasTex;
   uint32_t           triangles;
 } MapScene;
@@ -963,7 +992,7 @@ static void mapSceneFree(Scene3dGpu *gpu, MapScene *scene) {
     scene3dGpuMeshDestroy(gpu, scene->chunk[i]);
     mapSceneDropChunkImages(gpu, scene, i);
   }
-  for (int i = 0; i < scene->modelCount; i++) {
+  for (int i = 0; i < scene->modelCount && !scene->modelsKept; i++) {
     scene3dGpuMeshDestroy(gpu, scene->model[i]);
   }
   scene3dGpuTextureDestroy(gpu, scene->atlasTex);
@@ -1038,6 +1067,140 @@ static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
   for (int k = 0; k < pieces; k++) {
     if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
                             aerial[k].rgba, aerial[k].model, NULL)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* The models a play draws, kept by kind, param and colour as the game's view
+ * keeps them (VIEW_MAX_MODELS there), so that a model is built and uploaded
+ * the first time it is drawn and not again. */
+#define PLAY_MODELS_MAX 1024
+typedef struct PlayModel {
+  uint8_t            kind, param;
+  uint8_t            rgba[4];
+  Scene3dGpuMesh    *mesh;
+  const ShotTexture *maps;
+  float              advance[2][2];
+} PlayModel;
+static PlayModel gPlayModels[PLAY_MODELS_MAX];
+static int gPlayModelCount = 0;
+
+/* What the models of a play cost in the frame being drawn. */
+typedef struct PlayCost {
+  int    built;    /* models built and uploaded */
+  Uint64 buildNs;  /* building their meshes, skin files read and decoded */
+  Uint64 meshNs;   /* making their GPU buffers and uploading them */
+  Uint64 imageNs;  /* making the GPU textures of their images */
+} PlayCost;
+static PlayCost gPlayCost;
+
+static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
+                                  const uint8_t rgba[4]) {
+  for (int i = 0; i < gPlayModelCount; i++) {
+    const PlayModel *m = &gPlayModels[i];
+    if (m->kind == kind && m->param == param && memcmp(m->rgba, rgba, 4) == 0) {
+      return m;
+    }
+  }
+  if (gPlayModelCount >= PLAY_MODELS_MAX) {
+    return NULL;
+  }
+  Scene3dMesh mesh;
+  Scene3dSkinImage image;
+  Uint64 began = SDL_GetTicksNS();
+  scene3dMeshInit(&mesh);
+  if (scene3dSkinBuildImage(gSkin, &mesh, (Scene3dModelKind)kind, param, rgba,
+                            &image) == SCENE3D_SKIN_FAILED) {
+    scene3dMeshFree(&mesh);
+    return NULL;
+  }
+  Uint64 built = SDL_GetTicksNS();
+  if (gNameReads && gPlayFrame > 0 &&
+      (kind == SCENE3D_MODEL_SHELL || kind == SCENE3D_MODEL_EXPLOSION ||
+       kind == SCENE3D_MODEL_PUFF || kind == SCENE3D_MODEL_MUZZLE_FLASH ||
+       kind == SCENE3D_MODEL_SPLASH || kind == SCENE3D_MODEL_FLAME ||
+       kind == SCENE3D_MODEL_DEBRIS || kind == SCENE3D_MODEL_RIPPLE ||
+       kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS)) {
+    printf("timing: an effect's model (kind %d, param %d, colour %d,%d,%d,%d) "
+           "built at frame %d\n",
+           kind, param, rgba[0], rgba[1], rgba[2], rgba[3], gPlayFrame);
+  }
+  const ShotTexture *maps = image.id != 0 ? shotTexture(gpu, &image) : NULL;
+  Uint64 imaged = SDL_GetTicksNS();
+  Scene3dGpuMesh *gpuMesh = scene3dGpuMeshCreate(gpu, &mesh);
+  Uint64 sent = SDL_GetTicksNS();
+  gPlayCost.built++;
+  gPlayCost.buildNs += built - began;
+  gPlayCost.imageNs += imaged - built;
+  gPlayCost.meshNs += sent - imaged;
+  if (gpuMesh == NULL) {
+    scene3dMeshFree(&mesh);
+    return NULL;
+  }
+  PlayModel *m = &gPlayModels[gPlayModelCount++];
+  memset(m, 0, sizeof *m);
+  m->kind = kind;
+  m->param = param;
+  memcpy(m->rgba, rgba, 4);
+  m->mesh = gpuMesh;
+  m->maps = maps;
+  if (maps != NULL && maps->texture != NULL) {
+    scene3dGltfTrackAdvance(&mesh, m->advance);
+  }
+  scene3dMeshFree(&mesh);
+  return m;
+}
+
+static void playModelsFree(Scene3dGpu *gpu) {
+  for (int i = 0; i < gPlayModelCount; i++) {
+    scene3dGpuMeshDestroy(gpu, gPlayModels[i].mesh);
+  }
+  gPlayModelCount = 0;
+}
+
+/* One model from the play's table, placed by a model matrix. */
+static bool mapSceneAddKept(MapScene *scene, const PlayModel *pm,
+                            const float mat[16], const double *trackLinks) {
+  if (scene->modelCount >= MAP_MODELS_MAX) {
+    return false;
+  }
+  int i = scene->modelCount++;
+  scene->model[i] = pm->mesh;
+  memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
+  scene->modelFlags[i] = 0;
+  scene->modelMaps[i] = pm->maps;
+  scene->modelTex[i] = pm->maps != NULL ? pm->maps->texture : NULL;
+  memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
+  if (scene->modelTex[i] != NULL) {
+    for (int side = 0; side < 2; side++) {
+      scene3dTrackShift(pm->advance[side],
+                        trackLinks != NULL ? trackLinks[side] : 0.0,
+                        scene->modelTrack[i][side]);
+      scene->modelTrack[i][side][2] = pm->advance[side][0];
+      scene->modelTrack[i][side][3] = pm->advance[side][1];
+    }
+  }
+  return true;
+}
+
+/* mapSceneAddPlacement through the play's table of models. A model the
+ * table has no room for is left out, as the view leaves it out. */
+static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
+                                     const Scene3dPlacement *p) {
+  float mat[16];
+  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+  int pieces = scene3dEntityAerial(p, aerial);
+  const PlayModel *pm = playModel(gpu, p->kind, p->param, p->rgba);
+  scene3dEntityModelMatrix(p, mat);
+  if (pm != NULL && !mapSceneAddKept(scene, pm, mat, p->trackLinks)) {
+    return false;
+  }
+  for (int k = 0; k < pieces; k++) {
+    pm = playModel(gpu, SCENE3D_MODEL_AERIAL, (uint8_t)aerial[k].param,
+                   aerial[k].rgba);
+    if (pm != NULL && !mapSceneAddKept(scene, pm, aerial[k].model, NULL)) {
       return false;
     }
   }
@@ -1458,6 +1621,9 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
   return ok;
 }
 
+/* How long the last mapSceneDraw spent in scene3dGpuFrameEnd. */
+static Uint64 gFrameEndNs = 0;
+
 static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          const MapScene *scene, const Scene3dGpuFrame *frame) {
   if (!scene3dGpuFrameBegin(gpu, target, frame)) {
@@ -1491,7 +1657,10 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     memcpy(draw.track, scene->modelTrack[i], sizeof draw.track);
     scene3dGpuFrameDraw(gpu, &draw);
   }
-  return scene3dGpuFrameEnd(gpu);
+  Uint64 began = SDL_GetTicksNS();
+  bool ok = scene3dGpuFrameEnd(gpu);
+  gFrameEndNs = SDL_GetTicksNS() - began;
+  return ok;
 }
 
 /* ---- options ---- */
@@ -1569,6 +1738,10 @@ typedef struct Options {
                              setting off */
   int         frames;     /* draw the scene this many times and print how
                              long one took */
+  bool        noAhead;    /* a play builds no model before it is drawn */
+  int         worst;      /* print the play's or the frames' this many
+                             longest frames and what each spent its time
+                             on */
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
@@ -1614,6 +1787,10 @@ static int usage(void) {
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
+          "       --worst N times each frame of --play or --frames and\n"
+          "       prints the N longest and what each spent its time on;\n"
+          "       --no-ahead builds no effect's model before a play draws\n"
+          "       it, where the game's view builds them all ahead\n"
           "       --play N draws N frames of a short play on the sample\n"
           "       map, --step seconds apart, to out-000.png and on;\n"
           "       --every K writes one frame in K; --die blows up the\n"
@@ -1683,6 +1860,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->noOverhead = false;
   o->lightBearing = SCENE3D_LIGHT_BEARING;
   o->frames = 0;
+  o->worst = 0;
+  o->noAhead = false;
   o->play = 0;
   o->playStep = 0.05f;
   o->playDie = false;
@@ -1774,6 +1953,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--thicket") == 0) {
       o->playThicket = true;
+      continue;
+    }
+    if (strcmp(arg, "--no-ahead") == 0) {
+      o->noAhead = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -1868,6 +2051,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
       o->frames = atoi(value);
+    } else if (strcmp(arg, "--worst") == 0) {
+      o->worst = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--focus") == 0) {
       if (sscanf(value, "%d,%d", &o->focusX, &o->focusY) != 2 ||
           o->focusX < 1 || o->focusX > MAP_ARRAY_SIZE - 2 || o->focusY < 1 ||
@@ -2565,6 +2750,84 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
   return changed;
 }
 
+/* What one frame of a play cost, for --worst. */
+typedef struct PlayTime {
+  int      frame;
+  Uint64   lists;    /* the play's own lists and any ground built again */
+  Uint64   entities; /* scene3dEntitiesAdvance and scene3dEntitiesBuild */
+  Uint64   models;   /* finding the models, building any new one */
+  Uint64   draws;    /* scene3dGpuFrameBegin and every scene3dGpuFrameDraw */
+  Uint64   end;      /* scene3dGpuFrameEnd, the batch in it */
+  Uint64   wait;     /* reading the picture back: the GPU's drawing */
+  PlayCost cost;
+  int      fetches;
+  Uint64   fetchNs;
+  int      placements;
+  Scene3dGpuStats stats;
+  uint32_t buffers, transfers, textures, submits; /* made in the frame */
+} PlayTime;
+
+static Uint64 playTimeCpu(const PlayTime *t) {
+  return t->lists + t->entities + t->models + t->draws + t->end;
+}
+
+static int playTimeCompare(const void *a, const void *b) {
+  Uint64 ta = playTimeCpu((const PlayTime *)a);
+  Uint64 tb = playTimeCpu((const PlayTime *)b);
+  return ta < tb ? 1 : ta > tb ? -1 : 0;
+}
+
+static double playMs(Uint64 ns) { return (double)ns / 1.0e6; }
+
+/* Prints the longest frames of a play by their time on the CPU, and the
+ * average. Frame 0 is the play's first, which builds what a game builds as
+ * it starts, and is given by itself. */
+static void playTimesPrint(PlayTime *times, int count, int worst) {
+  Uint64 cpu = 0, wait = 0;
+  int built = 0, fetched = 0;
+  uint32_t buffers = 0, transfers = 0, textures = 0;
+  if (count < 1) return;
+  printf("timing: frame 0: %.2f ms on the CPU (entities %.2f, models %.2f "
+         "with %d built, draws %.2f, end %.2f), %.2f ms waiting\n",
+         playMs(playTimeCpu(&times[0])), playMs(times[0].entities),
+         playMs(times[0].models), times[0].cost.built, playMs(times[0].draws),
+         playMs(times[0].end), playMs(times[0].wait));
+  for (int i = 1; i < count; i++) {
+    cpu += playTimeCpu(&times[i]);
+    wait += times[i].wait;
+    built += times[i].cost.built;
+    fetched += times[i].fetches;
+    buffers += times[i].buffers;
+    transfers += times[i].transfers;
+    textures += times[i].textures;
+  }
+  if (count < 2) return;
+  double average = playMs(cpu) / (double)(count - 1);
+  printf("timing: frames 1..%d: %.2f ms on the CPU on average, %.2f ms "
+         "waiting; after frame 0 %d models built, %d skin files read, %u GPU "
+         "buffers, %u transfer buffers and %u textures made\n",
+         count - 1, average, playMs(wait) / (double)(count - 1), built,
+         fetched, buffers, transfers, textures);
+  qsort(times + 1, (size_t)(count - 1), sizeof *times, playTimeCompare);
+  printf("timing: the %d longest (ms): frame cpu xavg | lists entities "
+         "models(built: build mesh image) draws end(batch verts fill send) | "
+         "wait | placements fetched made(buf xfer tex submits)\n",
+         worst < count - 1 ? worst : count - 1);
+  for (int i = 1; i < count && i <= worst; i++) {
+    const PlayTime *t = &times[i];
+    printf("timing: %4d %6.2f %4.2fx | %5.2f %5.2f %6.2f(%d: %.2f %.2f %.2f) "
+           "%6.2f %6.2f(%u %.2f %.2f) | %7.2f | %d %d (%u %u %u %u)\n",
+           t->frame, playMs(playTimeCpu(t)),
+           average > 0.0 ? playMs(playTimeCpu(t)) / average : 0.0,
+           playMs(t->lists), playMs(t->entities), playMs(t->models),
+           t->cost.built, playMs(t->cost.buildNs), playMs(t->cost.meshNs),
+           playMs(t->cost.imageNs), playMs(t->draws), playMs(t->end),
+           t->stats.batchVerts, playMs(t->stats.batchNs),
+           playMs(t->stats.batchSendNs), playMs(t->wait), t->placements,
+           t->fetches, t->buffers, t->transfers, t->textures, t->submits);
+  }
+}
+
 /* Plays the sample map's short play and writes its frames. The scene's
  * ground must be built already. */
 static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -2589,12 +2852,44 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dEntitiesReset();
   /* The play steps its own time, and writing a picture may take seconds. */
   scene3dEntitiesSetWallClock(false);
+  PlayTime *times = o->worst > 0 ? calloc((size_t)o->play, sizeof *times)
+                                 : NULL;
+  if (!o->noAhead) {
+    /* The effects' models, built as the game's view builds them ahead of a
+       fight (viewBuildAhead), all at once here. */
+    static Scene3dModelKey ahead[SCENE3D_EFFECT_MODELS_MAX];
+    Uint64 began = SDL_GetTicksNS();
+    int count = scene3dEntitiesEffectModelsIn(NULL, o->quality, ahead,
+                                              SCENE3D_EFFECT_MODELS_MAX);
+    memset(&gPlayCost, 0, sizeof gPlayCost);
+    for (int i = 0; i < count && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
+      playModel(gpu, ahead[i].kind, ahead[i].param, ahead[i].rgba);
+    }
+    if (times != NULL) {
+      printf("timing: %d effects' models built ahead in %.2f ms (build %.2f, "
+             "mesh %.2f, image %.2f)\n",
+             gPlayCost.built, playMs(SDL_GetTicksNS() - began),
+             playMs(gPlayCost.buildNs), playMs(gPlayCost.meshNs),
+             playMs(gPlayCost.imageNs));
+    }
+  }
   for (int k = 0; ok && k < o->play; k++) {
     float t = (float)k * o->playStep;
     float self[3];
     screenLgm lgms = &lgm[0];
     screenBullets bullets = NULL;
     Scene3dGpuFrame frame;
+    PlayTime time;
+    Scene3dGpuStats before;
+    Uint64 began = SDL_GetTicksNS(), at;
+    int fetchesBefore = gSkinFetches;
+    Uint64 fetchNsBefore = gSkinFetchNs;
+
+    memset(&time, 0, sizeof time);
+    memset(&gPlayCost, 0, sizeof gPlayCost);
+    scene3dGpuFrameStats(gpu, &before);
+    gPlayFrame = times != NULL ? k : -1;
+    time.frame = k;
 
     bool changed = false;
     if (o->playDrive) {
@@ -2639,10 +2934,15 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
            mapSceneSetChunkImages(gpu, scene, SCENE3D_CHUNK_INDEX(2, 2),
                                   &images);
     }
-    for (int i = 0; i < scene->modelCount; i++) {
+    for (int i = 0; i < scene->modelCount && !scene->modelsKept; i++) {
       scene3dGpuMeshDestroy(gpu, scene->model[i]);
     }
     scene->modelCount = 0;
+    /* From here the models are the play's table's, as the view's are. */
+    scene->modelsKept = true;
+    at = SDL_GetTicksNS();
+    time.lists = at - began;
+    began = at;
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
     scene3dEntitiesSetDamage(o->damageGiven ? o->damage : NULL, MAX_TANKS);
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
@@ -2657,11 +2957,18 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              "frame, %d placements in all\n",
              shells, bursts, count);
     }
+    at = SDL_GetTicksNS();
+    time.entities = at - began;
+    began = at;
+    time.placements = count;
     for (int i = 0; ok && i < count && i < PLAY_PLACED_MAX &&
                     scene->modelCount + 1 + SCENE3D_AERIAL_PIECES <= MAP_MODELS_MAX;
          i++) {
-      ok = mapSceneAddPlacement(gpu, scene, &placed[i]);
+      ok = mapSceneAddPlacementKept(gpu, scene, &placed[i]);
     }
+    at = SDL_GetTicksNS();
+    time.models = at - began;
+    time.cost = gPlayCost;
     scene3dCameraUpdate(cam, self[0],
                         scene3dGroundHeightAt(gHeights, self[0], self[1]),
                         self[1], self[2], k == 0 ? 0.0f : o->playStep);
@@ -2678,15 +2985,57 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     frameSetClouds(&frame, o, cam);
     frame.quality = o->quality;
     frame.flags |= o->frameFlags;
+    began = SDL_GetTicksNS();
     ok = ok && mapSceneDraw(gpu, target, scene, &frame);
+    at = SDL_GetTicksNS();
+    time.end = gFrameEndNs;
+    time.draws = at - began - gFrameEndNs;
+    if (ok && times != NULL) {
+      /* Each frame waits for the last, so none of the GPU's work is counted
+         in the next frame's. */
+      began = SDL_GetTicksNS();
+      ok = scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
+      time.wait = SDL_GetTicksNS() - began;
+    }
     if (ok && k % o->playEvery == 0) {
       memcpy(path, o->out, stem);
       snprintf(path + stem, sizeof path - stem, "-%03d.png", k);
-      ok = scene3dGpuTargetReadPixels(gpu, target, rgbaOut) &&
+      ok = (times != NULL || scene3dGpuTargetReadPixels(gpu, target, rgbaOut)) &&
            stbi_write_png(path, o->width, o->height, 4, rgbaOut,
                           o->width * 4) != 0;
     }
+    if (times != NULL) {
+      Scene3dGpuStats after;
+      scene3dGpuFrameStats(gpu, &after);
+      time.stats = after;
+      time.buffers = after.buffersMade - before.buffersMade;
+      time.transfers = after.transfersMade - before.transfersMade;
+      time.textures = after.texturesMade - before.texturesMade;
+      time.submits = after.uploadSubmits - before.uploadSubmits;
+      time.fetches = gSkinFetches - fetchesBefore;
+      time.fetchNs = gSkinFetchNs - fetchNsBefore;
+      times[k] = time;
+    }
   }
+  gPlayFrame = -1;
+  if (times != NULL && ok) {
+    playTimesPrint(times, o->play, o->worst);
+    printf("timing: the models' table holds %d (the game's view keeps "
+           "256)\n",
+           gPlayModelCount);
+    if (gSkin != NULL) {
+      size_t meshBytes = 0;
+      unsigned reads = 0;
+      int meshes = scene3dSkinMeshesHeld(gSkin, &meshBytes, &reads);
+      printf("timing: the skin holds %.1f MB of files and images and %d "
+             "models in %.1f MB, under a cap of %.1f MB; %d files read and "
+             "%u models read from them in all\n",
+             (double)scene3dSkinBytesHeld(gSkin) / 1048576.0, meshes,
+             (double)meshBytes / 1048576.0,
+             (double)SCENE3D_SKIN_BYTES_MAX / 1048576.0, gSkinFetches, reads);
+    }
+  }
+  free(times);
   scene3dMeshFree(&mesh);
   scene3dGroundImagesFree(&images);
   return ok;
@@ -2888,6 +3237,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
            (unsigned)stats.shadowTriangles, stats.shadowDraws, stats.leftOut);
   }
   mapSceneFree(gpu, &scene);
+  playModelsFree(gpu);
   free(om);
   return ok;
 }
@@ -3057,6 +3407,7 @@ int main(int argc, char **argv) {
   if (!parseOptions(argc, argv, &o)) {
     return usage();
   }
+  gNameReads = o.worst > 0;
   scene3dLookBuiltIn(&gLook);
   if (o.skin != NULL) {
     shotReadLook(o.skin);

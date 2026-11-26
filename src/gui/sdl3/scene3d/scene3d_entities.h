@@ -523,6 +523,27 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
  * added round it, and only the built-in one is placed as the fuller blast.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
+
+/* One model the entity builder places, as a drawer that keeps a table of
+ * built models looks it up: its kind, param and colour. */
+typedef struct Scene3dModelKey {
+  uint8_t kind;    /* Scene3dModelKind */
+  uint8_t param;
+  uint8_t rgba[4];
+} Scene3dModelKey;
+
+/* The models of the effects the builder places at `quality`
+ * (SCENE3D_QUALITY_*), by this state's skin bursts: every stage of the
+ * explosions, splashes, muzzle flashes, flames, sparks and embers, what is
+ * thrown, the puffs in every colour they are made in, the ripples and the
+ * wreck, the wreck first. A drawer builds them before a game needs them, so
+ * that none is built in the middle of a fight. Writes at most max of them to
+ * out and returns how many there are, which is under
+ * SCENE3D_EFFECT_MODELS_MAX. */
+#define SCENE3D_EFFECT_MODELS_MAX 320
+int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
+                                  uint32_t quality, Scene3dModelKey *out,
+                                  int max);
 /* Whether birds fly up out of forests (see Birds above). On at the start,
  * and kept across a reset. */
 void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);

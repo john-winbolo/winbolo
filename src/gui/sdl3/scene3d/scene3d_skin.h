@@ -224,9 +224,12 @@ extern "C" {
 /* The most bytes of files, decoded images and models read kept at once, unless
  * scene3dSkinSetByteCap says otherwise. The built-in models' files come to
  * under a megabyte; an image of SCENE3D_GLTF_IMAGE_SIDE_MAX square is 4 MB,
- * and 12 MB with its normal map and finish map. Room for four files at the
- * reader's limit, as there was before the maps. */
-#define SCENE3D_SKIN_BYTES_MAX (40u * 1024u * 1024u)
+ * and 12 MB with its normal map and finish map. A skin with both maps on
+ * every model comes to about 45 MB with its images decoded, and its models
+ * read from them a few MB more: this leaves room for one well over twice
+ * that, so that nothing is let go of and read again in the middle of a game.
+ * It is still room for four files at the reader's limit. */
+#define SCENE3D_SKIN_BYTES_MAX (128u * 1024u * 1024u)
 
 /* The most models kept as files gave them, one for each file and colour. A
  * chunk's pillboxes, bases, boats and mines are a few dozen at most: the

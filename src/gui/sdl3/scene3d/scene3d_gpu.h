@@ -504,6 +504,16 @@ typedef struct Scene3dGpuStats {
   uint32_t shadowTriangles; /* triangles sent to the shadow map */
   int      leftOut;      /* draws asked for that were wholly outside both
                             the picture and the shadow map's ground */
+  uint32_t batchVerts;   /* vertices put into the frame's batch */
+  uint64_t batchNs;      /* time spent putting them there, in nanoseconds */
+  uint64_t batchSendNs;  /* and sending them to the GPU */
+  /* Counted since the drawer was made, not by frame: GPU buffers, transfer
+   * buffers and textures made, and command buffers handed over for an
+   * upload by itself. */
+  uint32_t buffersMade;
+  uint32_t transfersMade;
+  uint32_t texturesMade;
+  uint32_t uploadSubmits;
 } Scene3dGpuStats;
 
 /* The drawer asks the entity builder for two things by itself, so a caller

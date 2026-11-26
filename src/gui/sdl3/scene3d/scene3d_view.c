@@ -51,7 +51,17 @@
 
 #define VIEW_MSAA            4
 #define VIEW_MAX_PLACEMENTS  512
-#define VIEW_MAX_MODELS      256
+/* Room for every effect's model built ahead (SCENE3D_EFFECT_MODELS_MAX) at
+ * two qualities, and the tanks, builders, aerials, trees and birds of a
+ * full game beside them. */
+#define VIEW_MAX_MODELS      1024
+/* The models' table is found into by a hash of kind, param and colour, in
+ * twice as many slots as it has models. */
+#define VIEW_MODEL_SLOTS     (2 * VIEW_MAX_MODELS)
+/* How many of the effects' models are built ahead in a frame, and the time
+ * a frame may spend on them, after which the rest wait for the next. */
+#define VIEW_AHEAD_A_FRAME   8
+#define VIEW_AHEAD_NS        1500000u
 /* Room for an image from every skin file a model can come from: a tank, a
  * tank on a boat, the builder's five poses, the parachute, the wreck, the
  * shell and the explosion's eight stages from the table, and the sixteen
@@ -251,6 +261,15 @@ struct Scene3dView {
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
+  /* models[slot[h] - 1] for a hash h of a model's key, 0 for none. */
+  uint16_t  modelSlot[VIEW_MODEL_SLOTS];
+  /* The effects' models to build ahead of their first use
+   * (scene3dEntitiesEffectModelsIn), for the quality and skin bursts they
+   * were listed for, and how many of them have been built. */
+  Scene3dModelKey ahead[SCENE3D_EFFECT_MODELS_MAX];
+  int             aheadCount, aheadDone;
+  uint32_t        aheadQuality;
+  bool            aheadBursts;
   /* Where the models come from: a skin's files, or the built-in ones while
    * it has no provider (scene3dViewSetSkinModels). modelsGen counts the
    * providers and the looks given, so a picture made with another one is
@@ -924,14 +943,29 @@ static void viewDrawChunkImages(Scene3dView *v, const ViewChunkImages *images,
   viewDrawMaps(draw, NULL);
 }
 
+static uint32_t viewModelHash(uint8_t kind, uint8_t param,
+                              const uint8_t rgba[4]) {
+  uint32_t h = 2166136261u;
+  const uint8_t key[6] = {kind, param, rgba[0], rgba[1], rgba[2], rgba[3]};
+  for (int i = 0; i < 6; i++) {
+    h = (h ^ key[i]) * 16777619u;
+  }
+  return h;
+}
+
+/* The model of a kind, param and colour from the table, built and uploaded
+ * the first time it is asked for. NULL where it cannot be built or the table
+ * is full. */
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
-  for (int i = 0; i < v->modelCount; i++) {
-    const ViewModel *m = &v->models[i];
+  uint32_t at = viewModelHash(kind, param, rgba) % VIEW_MODEL_SLOTS;
+  while (v->modelSlot[at] != 0) {
+    const ViewModel *m = &v->models[v->modelSlot[at] - 1];
     if (m->kind == kind && m->param == param &&
         memcmp(m->rgba, rgba, 4) == 0) {
       return m;
     }
+    at = (at + 1) % VIEW_MODEL_SLOTS;
   }
   if (v->modelCount >= VIEW_MAX_MODELS) {
     return NULL;
@@ -949,6 +983,7 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
     return NULL;
   }
   ViewModel *m = &v->models[v->modelCount++];
+  v->modelSlot[at] = (uint16_t)v->modelCount;
   memset(m, 0, sizeof *m);
   m->kind = kind;
   m->param = param;
@@ -962,12 +997,46 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   return m;
 }
 
+/* Builds the effects' models a game at this quality may place, before it
+ * places them: a few in each frame, from the first frame of a game and again
+ * from the first after the quality, the skin or the models change, so that an
+ * explosion's first stages and what it throws are never built in the middle
+ * of a fight. One drawn before its turn here is built then, as any model
+ * is. */
+static void viewBuildAhead(Scene3dView *v) {
+  bool bursts = scene3dSkinBursts(v->skin);
+  if (v->aheadCount == 0 || v->aheadQuality != v->quality ||
+      v->aheadBursts != bursts) {
+    scene3dEntitiesSetSkinBurstsIn(v->entities, bursts);
+    v->aheadCount = scene3dEntitiesEffectModelsIn(
+        v->entities, v->quality, v->ahead, SCENE3D_EFFECT_MODELS_MAX);
+    if (v->aheadCount > SCENE3D_EFFECT_MODELS_MAX) {
+      v->aheadCount = SCENE3D_EFFECT_MODELS_MAX;
+    }
+    v->aheadQuality = v->quality;
+    v->aheadBursts = bursts;
+    v->aheadDone = 0;
+  }
+  Uint64 began = SDL_GetTicksNS();
+  for (int n = 0; n < VIEW_AHEAD_A_FRAME && v->aheadDone < v->aheadCount;
+       n++) {
+    const Scene3dModelKey *k = &v->ahead[v->aheadDone++];
+    viewModel(v, k->kind, k->param, k->rgba);
+    if (SDL_GetTicksNS() - began > VIEW_AHEAD_NS) {
+      break;
+    }
+  }
+}
+
 /* Every model in the table and every texture they are drawn with. */
 static void viewDropModels(Scene3dView *v) {
   for (int i = 0; i < v->modelCount; i++) {
     scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
   }
   v->modelCount = 0;
+  memset(v->modelSlot, 0, sizeof v->modelSlot);
+  /* What was built ahead went with them. */
+  v->aheadDone = 0;
   for (int i = 0; i < v->textureCount; i++) {
     scene3dGpuTextureDestroy(v->gpu, v->textures[i].texture);
     scene3dGpuTextureDestroy(v->gpu, v->textures[i].normal);
@@ -2428,6 +2497,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
   }
 
+  if (om != NULL && !blackout) {
+    viewBuildAhead(v);
+  }
   if (!scene3dGpuFrameEnd(v->gpu)) {
     return NULL;
   }
