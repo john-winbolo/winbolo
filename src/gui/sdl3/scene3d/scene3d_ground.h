@@ -74,6 +74,7 @@
 #define SCENE3D_GROUND_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "overview_types.h"
@@ -601,6 +602,103 @@ void scene3dGroundCornerHeights(const uint8_t *heights, int mx, int my,
 float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                               const uint8_t *heights, float x, float z);
 float scene3dGroundHeightAt(const uint8_t *heights, float x, float z);
+
+/* A hash of everything in a mesh, its vertices, its indices and how many of
+ * each, for telling whether a chunk built again came out the same. */
+uint64_t scene3dGroundMeshHash(const Scene3dMesh *mesh);
+
+/* Builds chunks on threads of its own, so that a chunk whose ground changed
+ * is built again while the frames go on being drawn with the mesh it had.
+ * Each build is made from a copy of the map, the heights, the tile sheet's
+ * places and what the record says at the moment it is started, and comes
+ * out the same as scene3dGroundBuildChunkImages with those would; the caller
+ * takes it and uploads it on its own thread. A builder with no threads, as
+ * on a web build that has none, builds each chunk on the caller's thread as
+ * it is started.
+ *
+ * The models a record's model builder (scene3dGroundSeenSetModels) makes are
+ * kept by the builder and placed from its copies: the model builder is only
+ * ever called on the caller's thread, from scene3dGroundBuilderBuildNow and
+ * scene3dGroundBuilderTake. A build that needs a model the builder does not
+ * have yet comes back wanting it (Scene3dGroundBuilt.wanted), and Take has
+ * then made it, for the chunk to be started again. */
+typedef struct Scene3dGroundBuilder Scene3dGroundBuilder;
+#define SCENE3D_GROUND_THREADS_MAX 4
+
+/* Works out, on a builder's thread, what the caller will want of a mesh it
+ * built before it is uploaded (scene3d_gpu.h's scene3dGpuMeshOrderMake):
+ * NULL for nothing. The other lets it go when the caller has not taken it.
+ * Both are called on any thread and must touch nothing else. */
+typedef void *(*Scene3dGroundPrepareFn)(void *ctx, const Scene3dMesh *mesh);
+typedef void (*Scene3dGroundUnprepareFn)(void *ctx, void *prepared);
+
+/* A finished build. ok is false where memory ran out or where it wanted a
+ * model; the chunk is then still to be built. With ok, the hashes are those
+ * of mesh and of each of images' meshes, and the prepared ones what the
+ * prepare function made of each, which the caller may take (setting it to
+ * NULL) or leave to be let go when it gives the build back. */
+typedef struct Scene3dGroundBuilt {
+  int                 chunkX, chunkY;
+  bool                ok;
+  bool                wanted;
+  Scene3dMesh         mesh;
+  Scene3dGroundImages images;
+  uint64_t            meshHash;
+  uint64_t            imageHash[SCENE3D_GROUND_IMAGES_MAX];
+  void               *meshPrepared;
+  void               *imagePrepared[SCENE3D_GROUND_IMAGES_MAX];
+  int                 slot; /* the builder's own */
+} Scene3dGroundBuilt;
+
+/* A builder with up to SCENE3D_GROUND_THREADS_MAX threads; 0, or where no
+ * thread can be made, builds on the caller's. NULL only where memory ran
+ * out. Destroying it waits for the builds in hand. */
+Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads);
+void scene3dGroundBuilderDestroy(Scene3dGroundBuilder *builder);
+int scene3dGroundBuilderThreads(const Scene3dGroundBuilder *builder);
+void scene3dGroundBuilderSetPrepare(Scene3dGroundBuilder *builder,
+                                    Scene3dGroundPrepareFn prepare,
+                                    Scene3dGroundUnprepareFn unprepare,
+                                    void *ctx);
+
+/* Starts a build of chunk (chunkX, chunkY) as scene3dGroundBuildChunkImages
+ * would build it now, with images or with every model in the mesh, and
+ * tells the record its style as that does. False where all the builder's
+ * builds are in hand, or the record's model builder is not the one the
+ * builder keeps models for while builds of that one are. */
+bool scene3dGroundBuilderStart(Scene3dGroundBuilder *builder,
+                               Scene3dGroundSeen *seen, const OverviewMap *om,
+                               const Scene3dAtlas *atlas,
+                               const uint8_t *heights, int chunkX, int chunkY,
+                               Scene3dGroundStyle style, bool images);
+
+/* How many builds are started and not yet finished. */
+int scene3dGroundBuilderBusy(const Scene3dGroundBuilder *builder);
+
+/* The finished build started first, or NULL for none, the caller's until it
+ * gives it back. */
+Scene3dGroundBuilt *scene3dGroundBuilderTake(Scene3dGroundBuilder *builder);
+void scene3dGroundBuilderGive(Scene3dGroundBuilder *builder,
+                              Scene3dGroundBuilt *built);
+
+/* How many models the builder keeps, and in how many bytes of vertices and
+ * indices. */
+int scene3dGroundBuilderModels(Scene3dGroundBuilder *builder, size_t *bytes);
+
+/* Drops every build not taken, waiting for those being built, and with none
+ * left in hand lets the kept models go: for when every chunk is to be built
+ * again, or its models have changed. */
+void scene3dGroundBuilderForget(Scene3dGroundBuilder *builder);
+
+/* scene3dGroundBuildChunkImages on the caller's thread with the builder's
+ * kept models, making any it lacks. A NULL builder is that function. */
+bool scene3dGroundBuilderBuildNow(Scene3dGroundBuilder *builder,
+                                  Scene3dGroundSeen *seen, Scene3dMesh *out,
+                                  Scene3dGroundImages *images,
+                                  const OverviewMap *om,
+                                  const Scene3dAtlas *atlas,
+                                  const uint8_t *heights, int chunkX,
+                                  int chunkY, Scene3dGroundStyle style);
 
 #ifdef __cplusplus
 }

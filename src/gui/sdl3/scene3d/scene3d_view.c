@@ -94,8 +94,19 @@ static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
 /* The gunsight's sprite is 17 game pixels wide and placed by its corner. */
 #define VIEW_GUNSIGHT_HALF   (8.5f / 16.0f)
 #define VIEW_MARKER_LIFT     0.03f
-/* How many chunks whose ground changed are built again in one frame. */
-#define VIEW_REBUILDS_A_FRAME 3
+/* How many chunks whose ground changed are started being built again in one
+ * frame: on the ground builder's threads, or, where it has none, on the
+ * frame's own, one a frame so that a change touching several chunks is
+ * spread over as many frames. */
+#define VIEW_REBUILDS_A_FRAME 4
+#define VIEW_REBUILDS_A_FRAME_HERE 1
+/* How many threads the ground builder has: none on a machine with one core,
+ * one with two or three, two with more. */
+#define VIEW_GROUND_THREADS_MAX 2
+/* Past this time spent in a frame uploading chunks built on the builder's
+ * threads, the rest wait for the next frame; at least one is uploaded. A
+ * heavy chunk takes more than this by itself, so that is one a frame. */
+#define VIEW_TAKE_NS 500000ull
 /* How long a frame spends building chunks over substitute squares, in
  * nanoseconds; at least one is built in any frame that has one waiting. */
 #define VIEW_SUBSTITUTE_BUDGET_NS 4000000ull
@@ -156,6 +167,12 @@ typedef struct ViewTexture {
 typedef struct ViewChunkImages {
   int                count;
   Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
+  /* The image each mesh was built for and the hash of what it was uploaded
+   * from, where known, so that a mesh that comes out the same when its chunk
+   * is built again is not uploaded again. */
+  unsigned           image[SCENE3D_GROUND_IMAGES_MAX];
+  uint64_t           hash[SCENE3D_GROUND_IMAGES_MAX];
+  bool               hashKnown[SCENE3D_GROUND_IMAGES_MAX];
   Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX];
   const struct ViewTexture *maps[SCENE3D_GROUND_IMAGES_MAX]; /* each one's,
                                                               with its maps,
@@ -241,6 +258,14 @@ struct Scene3dView {
   Scene3dGroundSeen *seen;
   uint8_t            dirty[SCENE3D_CHUNK_COUNT];
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
+  /* Builds the chunks whose ground changed on threads of its own, while the
+   * frames draw what they had; building[i] is 1 while chunk i is being
+   * built there. chunkHash[i] is the hash of what chunk i was last uploaded
+   * from, where chunkHashKnown[i]. */
+  Scene3dGroundBuilder *builder;
+  uint8_t            building[SCENE3D_CHUNK_COUNT];
+  uint64_t           chunkHash[SCENE3D_CHUNK_COUNT];
+  bool               chunkHashKnown[SCENE3D_CHUNK_COUNT];
   ViewChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT];
   Scene3dMesh        scratch;
   Scene3dGroundImages scratchImages; /* what a chunk build puts beside
@@ -494,6 +519,18 @@ static void viewDropTarget(Scene3dView *v) {
   v->targetW = v->targetH = 0;
 }
 
+/* What the ground builder's threads work out for each mesh they build: the
+ * order an upload keeps its triangles in, which needs no device. */
+static void *viewPrepareMesh(void *ctx, const Scene3dMesh *mesh) {
+  (void)ctx;
+  return scene3dGpuMeshOrderMake(mesh);
+}
+
+static void viewUnprepareMesh(void *ctx, void *prepared) {
+  (void)ctx;
+  scene3dGpuMeshOrderFree((Scene3dGpuMeshOrder *)prepared);
+}
+
 /* A chunk's meshes of models with images, all of them. */
 static void viewDropChunkImages(Scene3dView *v, ViewChunkImages **images) {
   if (*images == NULL) {
@@ -567,6 +604,10 @@ static void viewDropChunks(Scene3dView *v) {
     viewDropChunkImages(v, &v->subImages[i]);
   }
   scene3dOverlayAllStale(&v->overlay);
+  /* What is being built was started from what is now out of date. */
+  scene3dGroundBuilderForget(v->builder);
+  memset(v->building, 0, sizeof v->building);
+  memset(v->chunkHashKnown, 0, sizeof v->chunkHashKnown);
   memset(v->dirty, 0, sizeof v->dirty);
   scene3dGroundSeenReset(v->seen);
   scene3dRevealReset(v->reveal);
@@ -598,10 +639,17 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   }
   v->seen = malloc(sizeof *v->seen);
   v->reveal = malloc(sizeof *v->reveal);
+  {
+    int cores = SDL_GetNumLogicalCPUCores();
+    int threads = cores >= 4 ? VIEW_GROUND_THREADS_MAX : cores >= 2 ? 1 : 0;
+    v->builder = scene3dGroundBuilderCreate(threads);
+    scene3dGroundBuilderSetPrepare(v->builder, viewPrepareMesh,
+                                   viewUnprepareMesh, NULL);
+  }
   v->litTexels = malloc((size_t)SCENE3D_LIT_MAP_SIDE * SCENE3D_LIT_MAP_SIDE * 4);
   v->gpu = scene3dGpuCreate(device, VIEW_MSAA);
   if (v->seen == NULL || v->reveal == NULL || v->litTexels == NULL ||
-      v->gpu == NULL) {
+      v->gpu == NULL || v->builder == NULL) {
     scene3dViewDestroy(v);
     return NULL;
   }
@@ -660,6 +708,8 @@ void scene3dViewDestroy(Scene3dView *v) {
     scene3dGpuSetEntities(v->gpu, NULL);
     scene3dGpuDestroy(v->gpu);
   }
+  /* Its threads stop before anything they read goes. */
+  scene3dGroundBuilderDestroy(v->builder);
   scene3dEntityStateDestroy(v->entities);
   scene3dSkinDestroy(v->skin);
   scene3dMeshFree(&v->scratch);
@@ -886,9 +936,13 @@ static void viewDrawMaps(Scene3dGpuDraw *draw, const ViewTexture *maps) {
 
 /* Uploads what a chunk build put beside the chunk's own mesh into the
  * chunk's meshes of models with images, reusing those it has, and finds each
- * one's texture. A chunk with none left gives up what it had. */
+ * one's texture. A chunk with none left gives up what it had. With hash,
+ * each built mesh's hash, a mesh whose hash and image are those of the one
+ * already in its place is not uploaded again; prepared, which may be NULL,
+ * holds what was worked out for each upload, used up here. */
 static void viewSetChunkImages(Scene3dView *v, ViewChunkImages **slot,
-                               const Scene3dGroundImages *built) {
+                               const Scene3dGroundImages *built,
+                               const uint64_t *hash, void **prepared) {
   if (built->count == 0) {
     viewDropChunkImages(v, slot);
     return;
@@ -904,15 +958,30 @@ static void viewSetChunkImages(Scene3dView *v, ViewChunkImages **slot,
   for (int i = 0; i < built->count; i++) {
     Scene3dSkinImage image;
     Scene3dGpuMesh *mesh = kept < images->count ? images->mesh[kept] : NULL;
-    if (mesh == NULL) {
-      mesh = scene3dGpuMeshCreate(v->gpu, &built->mesh[i]);
-    } else if (!scene3dGpuMeshUpdate(v->gpu, mesh, &built->mesh[i])) {
+    Scene3dGpuMeshOrder *order =
+        prepared != NULL ? (Scene3dGpuMeshOrder *)prepared[i] : NULL;
+    if (prepared != NULL) {
+      prepared[i] = NULL;
+    }
+    if (mesh != NULL && hash != NULL && images->hashKnown[kept] &&
+        images->hash[kept] == hash[i] &&
+        images->image[kept] == built->image[i]) {
+      /* What it holds already. */
+      scene3dGpuMeshOrderFree(order);
+    } else if (mesh == NULL) {
+      mesh = scene3dGpuMeshCreateOrdered(v->gpu, &built->mesh[i], order);
+    } else if (!scene3dGpuMeshUpdateOrdered(v->gpu, mesh, &built->mesh[i],
+                                            order)) {
+      images->hashKnown[kept] = false;
       continue;
     }
     if (mesh == NULL) {
       continue;
     }
     images->mesh[kept] = mesh;
+    images->image[kept] = built->image[i];
+    images->hashKnown[kept] = hash != NULL;
+    images->hash[kept] = hash != NULL ? hash[i] : 0;
     /* Where the image cannot be had or made, the models are drawn in their
      * vertex colours. */
     images->maps[kept] =
@@ -1169,32 +1238,77 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->framesSinceSync = 0;
 }
 
-/* Builds the chunk if it is waiting to be, and says whether there is
- * anything of it to draw. */
+/* Builds the chunk if it has nothing built yet, here and now, or, when it
+ * is one to build again in this frame, starts it being built on the ground
+ * builder's threads; and says whether there is anything of it to draw. */
 static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
                            const uint8_t *heights, int cx, int cy,
                            bool mayRebuild) {
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
-  if (v->dirty[index] && (mayRebuild || v->chunk[index] == NULL)) {
+  Scene3dGroundStyle style = v->groundTiles ? SCENE3D_GROUND_STYLE_TILES
+                                            : SCENE3D_GROUND_STYLE_PAINTED;
+  if (v->dirty[index] && v->chunk[index] == NULL && !v->building[index]) {
     scene3dMeshClear(&v->scratch);
-    if (scene3dGroundBuildChunkImages(v->seen, &v->scratch, &v->scratchImages,
-                                      om, v->haveAtlas ? &v->atlas : NULL,
-                                      heights, cx, cy,
-                                      v->groundTiles
-                                          ? SCENE3D_GROUND_STYLE_TILES
-                                          : SCENE3D_GROUND_STYLE_PAINTED)) {
-      if (v->chunk[index] == NULL) {
-        v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
-      } else {
-        scene3dGpuMeshUpdate(v->gpu, v->chunk[index], &v->scratch);
+    if (scene3dGroundBuilderBuildNow(v->builder, v->seen, &v->scratch,
+                                     &v->scratchImages, om,
+                                     v->haveAtlas ? &v->atlas : NULL, heights,
+                                     cx, cy, style)) {
+      uint64_t hash[SCENE3D_GROUND_IMAGES_MAX];
+      for (int i = 0; i < v->scratchImages.count; i++) {
+        hash[i] = scene3dGroundMeshHash(&v->scratchImages.mesh[i]);
       }
-      viewSetChunkImages(v, &v->chunkImages[index], &v->scratchImages);
+      v->chunk[index] = scene3dGpuMeshCreate(v->gpu, &v->scratch);
+      v->chunkHash[index] = scene3dGroundMeshHash(&v->scratch);
+      v->chunkHashKnown[index] = v->chunk[index] != NULL;
+      viewSetChunkImages(v, &v->chunkImages[index], &v->scratchImages, hash,
+                         NULL);
       v->dirty[index] = 0;
       v->chunkBuilds++;
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
+  } else if (v->dirty[index] && mayRebuild && !v->building[index] &&
+             scene3dGroundBuilderStart(v->builder, v->seen, om,
+                                       v->haveAtlas ? &v->atlas : NULL,
+                                       heights, cx, cy, style, true)) {
+    /* Changed again while it is built, it is built again after. */
+    v->building[index] = 1;
+    v->dirty[index] = 0;
   }
   return v->chunk[index] != NULL;
+}
+
+/* Uploads the chunks the ground builder has finished, in the order they
+ * were started, until VIEW_TAKE_NS has gone; a mesh that came out the same
+ * as the one it replaces is left as it is. A build that wanted a model the
+ * builder lacked, or ran out of memory, leaves its chunk to be built
+ * again. */
+static void viewTakeChunks(Scene3dView *v) {
+  Uint64 began = SDL_GetTicksNS();
+  Scene3dGroundBuilt *built;
+  while ((built = scene3dGroundBuilderTake(v->builder)) != NULL) {
+    int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
+    v->building[index] = 0;
+    if (!built->ok || v->chunk[index] == NULL) {
+      v->dirty[index] = 1;
+    } else {
+      if (!v->chunkHashKnown[index] ||
+          v->chunkHash[index] != built->meshHash) {
+        v->chunkHashKnown[index] = scene3dGpuMeshUpdateOrdered(
+            v->gpu, v->chunk[index], &built->mesh,
+            (Scene3dGpuMeshOrder *)built->meshPrepared);
+        v->chunkHash[index] = built->meshHash;
+        built->meshPrepared = NULL;
+      }
+      viewSetChunkImages(v, &v->chunkImages[index], &built->images,
+                         built->imageHash, built->imagePrepared);
+      v->chunkBuilds++;
+      scene3dOverlayGroundChanged(&v->overlay, index);
+    }
+    scene3dGroundBuilderGive(v->builder, built);
+    if (SDL_GetTicksNS() - began > VIEW_TAKE_NS) {
+      break;
+    }
+  }
 }
 
 /* Builds the chunks over substitute squares whose builds are out of date,
@@ -1286,7 +1400,8 @@ static void viewBuildSubstitutes(Scene3dView *v, const OverviewMap *om,
     } else {
       scene3dGpuMeshUpdate(v->gpu, v->subChunk[index], &v->scratch);
     }
-    viewSetChunkImages(v, &v->subImages[index], &v->scratchImages);
+    viewSetChunkImages(v, &v->subImages[index], &v->scratchImages, NULL,
+                       NULL);
     v->overlay.stale[index] = 0;
     v->subBuilt++;
   }
@@ -2303,12 +2418,19 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     draw.flags = SCENE3D_DRAW_LIT;
     /* A chunk whose ground changed is built again, and a tank crossing a
      * square changes several at once. Only the VIEW_REBUILDS_A_FRAME nearest
-     * what the camera looks at are built this frame; the others are drawn as
-     * they were and wait for a later one. A chunk with nothing built yet
-     * does not wait. */
+     * what the camera looks at are started this frame, on the ground
+     * builder's threads, and drawn as they were until they are done, a
+     * frame or two later; the others wait for a later frame. A builder with
+     * no threads builds one a frame, here. A chunk with nothing built yet
+     * does not wait and is built here and now. */
     int rebuild[VIEW_REBUILDS_A_FRAME];
     float rebuildDist[VIEW_REBUILDS_A_FRAME];
     int rebuildCount = 0;
+    int rebuildMax = scene3dGroundBuilderThreads(v->builder) > 0
+                         ? VIEW_REBUILDS_A_FRAME
+                         : VIEW_REBUILDS_A_FRAME_HERE;
+    /* What the builder finished since the last frame goes in first. */
+    viewTakeChunks(v);
     float drawReach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
                       VIEW_CHUNK_RADIUS;
     bool substitutes = scene3dOverlayActive(&v->overlay);
@@ -2316,7 +2438,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
       for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS; cx++) {
         int index = SCENE3D_CHUNK_INDEX(cx, cy);
-        if (!v->dirty[index] || v->chunk[index] == NULL) {
+        if (!v->dirty[index] || v->chunk[index] == NULL ||
+            v->building[index]) {
           continue;
         }
         float mx = ((float)cx + 0.5f) * SCENE3D_CHUNK_SQUARES;
@@ -2340,10 +2463,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         while (at > 0 && rebuildDist[at - 1] > dist) {
           at--;
         }
-        if (at >= VIEW_REBUILDS_A_FRAME) {
+        if (at >= rebuildMax) {
           continue;
         }
-        if (rebuildCount < VIEW_REBUILDS_A_FRAME) {
+        if (rebuildCount < rebuildMax) {
           rebuildCount++;
         }
         for (int k = rebuildCount - 1; k > at; k--) {
@@ -2746,7 +2869,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
     return false;
   }
   ViewChunkImages *parts = NULL;
-  viewSetChunkImages(v, &parts, images);
+  viewSetChunkImages(v, &parts, images, NULL, NULL);
   Scene3dGpuFrame frame;
   memset(&frame, 0, sizeof frame);
   scene3dMatMul(frame.viewProj, proj, view);

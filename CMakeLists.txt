@@ -5594,6 +5594,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     src/third_party/stb/stb_image_write_impl.c
     tests/unit/test_scene3d_mesh.c
     tests/unit/test_scene3d_ground.c
+    tests/unit/test_scene3d_ground_builder.c
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
@@ -8600,6 +8601,7 @@ set(_unit_test_names
     scene3d_ground_remembered
     scene3d_ground_dirty
     scene3d_ground_dirty_rect
+    scene3d_ground_builder
     scene3d_ground_heights
     scene3d_ground_overlap
     scene3d_camera_matrices

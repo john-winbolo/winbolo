@@ -56,6 +56,13 @@
  *  models on the squares where no record says
  *  (scene3dGroundSetModels), and, for a caller that names no record, a copy of the
  *  record synced last and the style built last.
+ *
+ *  Kept for each thread: what the chunk being built goes by (its colours,
+ *  surfaces, quality, shores, dimming and models; GroundBuild, and the
+ *  height of the building being built), so that chunks can
+ *  be built on several threads at once. A builder (Scene3dGroundBuilder,
+ *  at the end of the file) builds them on threads of its own, each from a
+ *  copy of the map and of what its record says.
  *********************************************************/
 
 #include "scene3d_ground.h"
@@ -63,6 +70,10 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <SDL3/SDL_cpuinfo.h>
+#include <SDL3/SDL_mutex.h>
+#include <SDL3/SDL_thread.h>
 
 #include "global.h"
 #include "tilenum.h"
@@ -74,6 +85,13 @@
 #include "scene3d_models.h"
 
 #define PI_F 3.14159265359f
+
+/* What is kept for the chunk being built is kept for each thread. */
+#if defined(_MSC_VER)
+#define GROUND_THREAD __declspec(thread)
+#else
+#define GROUND_THREAD _Thread_local
+#endif
 
 /* Corner order everywhere in this file. */
 #define NW 0
@@ -221,19 +239,36 @@ bool scene3dGroundIsRemembered(uint8_t flags) {
   return (flags & OVERVIEW_F_LIVE) == 0 || (flags & OVERVIEW_F_HIDDEN) != 0;
 }
 
+typedef struct GroundModels GroundModels;
+typedef struct GroundJob GroundJob;
+
+/* What one chunk is built by, beside the map: the pillboxes' and bases'
+ * colours and who builds the models on its squares, from its record or the
+ * process. With models set, those models come from the builder's copies
+ * (GroundModels) rather than from fn: built with fn where one is missing when
+ * fill is set, and otherwise noted in job as wanted. */
+typedef struct GroundBuild {
+  const Scene3dGroundItemColour *itemColour;
+  int                            itemColourCount;
+  Scene3dGroundModelFn           fn;
+  void                          *ctx;
+  GroundModels                  *models;
+  bool                           fill;
+  GroundJob                     *job;
+} GroundBuild;
+
 /* Whether the chunk being built dims its remembered squares itself. False
  * while a chunk is built for a view whose drawer does it
  * (scene3dGroundSeenSetLitByDrawer): every square is then built as live. */
-static bool gBuildDims = true;
+static GROUND_THREAD bool gBuildDims = true;
 
 /* Whether a square is built dimmed. */
 static bool builtDimmed(uint8_t flags) {
   return gBuildDims && scene3dGroundIsRemembered(flags);
 }
 
-/* The record whose pillbox and base colours the chunk being built takes,
- * or NULL for a chunk built with no record. */
-static const Scene3dGroundSeen *gBuildItems = NULL;
+/* What the chunk being built is built by; NULL outside a build. */
+static GROUND_THREAD const GroundBuild *gBuild = NULL;
 
 bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
                                uint8_t rgba[4]) {
@@ -253,7 +288,15 @@ bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
  * chunk's record was given for it, or `own`, its tile's. */
 static const uint8_t *itemColour(int mx, int my, const uint8_t *own,
                                  uint8_t keep[4]) {
-  return scene3dGroundItemColourIn(gBuildItems, mx, my, keep) ? keep : own;
+  int i;
+  for (i = 0; gBuild != NULL && i < gBuild->itemColourCount; i++) {
+    const Scene3dGroundItemColour *c = &gBuild->itemColour[i];
+    if (c->mx == mx && c->my == my) {
+      memcpy(keep, c->rgba, 4);
+      return keep;
+    }
+  }
+  return own;
 }
 
 /* Who builds the models on the squares of a chunk built with no record. */
@@ -272,17 +315,30 @@ void scene3dGroundSeenSetModels(Scene3dGroundSeen *seen,
   seen->modelCtx = fn != NULL ? ctx : NULL;
 }
 
+/* What callModel found. */
+#define MODEL_FAILED 0 /* the model builder built nothing */
+#define MODEL_BUILT  1
+#define MODEL_WANTED 2 /* the builder's copies lack it: noted for the job */
+
+static int callModel(Scene3dMesh *out, int kind, int param,
+                     const uint8_t *colour, unsigned *image);
+
 /* Builds a model that stands on a square of the chunk being built, through
  * the builder its record names, or the process's for a chunk with none.
- * image as Scene3dGroundModelFn has it; the built-in models have none. */
+ * image as Scene3dGroundModelFn has it; the built-in models have none. A
+ * model a builder's job lacks is left out, and the job built again. */
 static bool buildItemModel(Scene3dMesh *out, Scene3dModelKind kind, int param,
                            const uint8_t colour[4], unsigned *image) {
-  Scene3dGroundModelFn fn = gBuildItems != NULL ? gBuildItems->modelFn
-                                                : gModelFn;
-  void *ctx = gBuildItems != NULL ? gBuildItems->modelCtx : gModelCtx;
+  int got;
   if (image != NULL) *image = 0;
-  if (fn != NULL) return fn(ctx, out, (int)kind, param, colour, image);
-  return scene3dModelBuild(out, kind, param, colour);
+  if (gBuild->fn == NULL) return scene3dModelBuild(out, kind, param, colour);
+  got = callModel(out, (int)kind, param, colour, image);
+  if (got == MODEL_WANTED) {
+    scene3dMeshClear(out);
+    if (image != NULL) *image = 0;
+    return true;
+  }
+  return got == MODEL_BUILT;
 }
 
 void scene3dGroundImagesInit(Scene3dGroundImages *images) {
@@ -431,16 +487,17 @@ void scene3dGroundColoursBuiltIn(Scene3dGroundColours *out) {
 
 /* The colours of the chunk being built: its record's, or the process's for
  * a chunk built with no record. */
-static const Scene3dGroundColours *gColours = &kBuiltIn;
+static GROUND_THREAD const Scene3dGroundColours *gColours = &kBuiltIn;
 /* The process's own, for chunks built with no record. */
 static Scene3dGroundColours gProcessColours;
 static bool gHaveProcessColours = false;
 /* Remembered ground's tint with an alpha, for the chunk being built, and the
  * channel of it that falls furthest, which says how far remembered a tinted
  * colour is (rememberedGrey). */
-static uint8_t gRemembered[4] = { SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G,
-                                  SCENE3D_REMEMBERED_B, 255 };
-static int gRememberedKey = 0;
+static GROUND_THREAD uint8_t gRemembered[4] = {
+  SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G, SCENE3D_REMEMBERED_B, 255
+};
+static GROUND_THREAD int gRememberedKey = 0;
 
 void scene3dGroundSetColours(const Scene3dGroundColours *colours) {
   gHaveProcessColours = colours != NULL;
@@ -503,7 +560,7 @@ float scene3dGroundSurfaceRepeat(int surface) {
 
 /* The surfaces the chunk being built marks: its record's, or the process's
  * for a chunk built with no record; none for ground from a tile sheet. */
-static uint32_t gSurfaces = 0;
+static GROUND_THREAD uint32_t gSurfaces = 0;
 static uint32_t gProcessSurfaces = 0;
 
 void scene3dGroundSetSurfaces(uint32_t surfaces) {
@@ -521,15 +578,15 @@ bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces) {
 /* Whether the chunk being built is built for ultra quality: its record's
  * choice, or the process's for a chunk built with no record. Painted ground
  * alone. */
-static bool gUltra = false;
+static GROUND_THREAD bool gUltra = false;
 static bool gProcessUltra = false;
 
 /* Whether the chunk being built gives its shores ultra quality's beaches,
  * banks and rocks, and its water how far it lies from land: at ultra quality
  * where no skin gives the ground an image. gShoreMap is the map that
  * distance is read from. */
-static bool gShore = false;
-static const OverviewMap *gShoreMap = NULL;
+static GROUND_THREAD bool gShore = false;
+static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
 
 void scene3dGroundSetUltra(bool on) { gProcessUltra = on; }
 
@@ -558,17 +615,27 @@ static void markOne(Scene3dMesh *out, uint32_t first, int surface,
   }
 }
 
-/* Makes the colours of a chunk about to be built the record's, or the
+/* The colours and surfaces a chunk is built with: the record's, or the
  * process's for none. */
-static void useColours(const Scene3dGroundSeen *seen) {
+static const Scene3dGroundColours *coloursOf(const Scene3dGroundSeen *seen) {
+  if (seen != NULL) return seen->haveColours == 1 ? &seen->colours : &kBuiltIn;
+  return gHaveProcessColours ? &gProcessColours : &kBuiltIn;
+}
+
+static uint32_t surfacesOf(const Scene3dGroundSeen *seen) {
+  return seen != NULL ? seen->surfaces & SURFACES_ALL : gProcessSurfaces;
+}
+
+/* Makes the colours and surfaces of a chunk about to be built these, or the
+ * process's for NULL colours. */
+static void useColours(const Scene3dGroundColours *colours, uint32_t surfaces) {
   int c;
-  if (seen != NULL) {
-    gColours = seen->haveColours == 1 ? &seen->colours : &kBuiltIn;
-    gSurfaces = seen->surfaces & SURFACES_ALL;
-  } else {
-    gColours = gHaveProcessColours ? &gProcessColours : &kBuiltIn;
-    gSurfaces = gProcessSurfaces;
+  if (colours == NULL) {
+    colours = coloursOf(NULL);
+    surfaces = surfacesOf(NULL);
   }
+  gColours = colours;
+  gSurfaces = surfaces;
   gRememberedKey = 0;
   for (c = 0; c < 3; c++) {
     gRemembered[c] = gColours->remembered[c];
@@ -4243,7 +4310,7 @@ static void ultraColOf(uint8_t out[4], const uint8_t rgb[3], float shade,
  * too, U_PART_STEP times over, so that the drawer knows how high over its
  * foot a point of the building is. */
 #define U_PART_STEP 32.0f
-static float gUltraPartBase = 0.0f;
+static GROUND_THREAD float gUltraPartBase = 0.0f;
 
 static void ultraPart(Scene3dMesh *out, uint32_t first, float part) {
   uint32_t i;
@@ -6279,12 +6346,9 @@ static bool makeTrees(GroundScratch *scratch, unsigned variant) {
   static const int kForm[4] = { SCENE3D_MODEL_TREE, SCENE3D_GLTF_TREE_FAR,
                                 SCENE3D_GLTF_TREE_FAR_TRUNK,
                                 SCENE3D_GLTF_TREE_TOP };
-  Scene3dGroundModelFn fn = gBuildItems != NULL ? gBuildItems->modelFn
-                                                : gModelFn;
-  void *ctx = gBuildItems != NULL ? gBuildItems->modelCtx : gModelCtx;
   Scene3dMesh *form[4];
   unsigned image[4] = { 0, 0, 0, 0 };
-  bool ok = fn != NULL;
+  bool ok = gBuild->fn != NULL;
   uint32_t i;
   int k;
 
@@ -6295,8 +6359,8 @@ static bool makeTrees(GroundScratch *scratch, unsigned variant) {
   form[3] = &scratch->treeTop[variant];
   for (k = 0; ok && k < 4; k++) {
     scene3dMeshClear(form[k]);
-    ok = fn(ctx, form[k], kForm[k], (int)variant, NULL,
-            scratch->images != NULL ? &image[k] : NULL);
+    ok = callModel(form[k], kForm[k], (int)variant, NULL,
+                   scratch->images != NULL ? &image[k] : NULL) == MODEL_BUILT;
   }
   scratch->treeImage[variant] = ok ? image[0] : 0;
   if (ok) {
@@ -9295,11 +9359,54 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
   return true;
 }
 
+/* What a chunk is built in besides the map: its colours, the surfaces it
+ * marks, whether it is built for ultra quality, with the small things on the
+ * ground, and dimming its remembered squares itself. */
+typedef struct GroundLook {
+  const Scene3dGroundColours *colours;
+  uint32_t                    surfaces;
+  bool                        ultra;
+  bool                        detail;
+  bool                        dims;
+} GroundLook;
+
 static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                        const OverviewMap *om, const Scene3dAtlas *atlas,
                        const uint8_t *heights, int chunkX, int chunkY,
-                       Scene3dGroundStyle style, bool detail, bool dims,
-                       const Scene3dGroundSeen *items);
+                       Scene3dGroundStyle style, const GroundLook *look,
+                       const GroundBuild *build);
+
+/* What a chunk built with this record, or with none, is built in and by. The
+ * build's lists point into the record. */
+static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
+  look->colours = coloursOf(seen);
+  look->surfaces = surfacesOf(seen);
+  look->ultra = seen != NULL ? seen->ultra == 1 : gProcessUltra;
+  look->detail = seen != NULL && seen->detail != 0 ? seen->detail == 2
+                                                   : gDetail;
+  look->dims = seen == NULL || !seen->litByDrawer;
+}
+
+static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
+  memset(build, 0, sizeof(*build));
+  if (seen != NULL) {
+    build->itemColour = seen->itemColour;
+    build->itemColourCount = seen->itemColourCount;
+    build->fn = seen->modelFn;
+    build->ctx = seen->modelCtx;
+  } else {
+    build->fn = gModelFn;
+    build->ctx = gModelCtx;
+  }
+}
+
+/* The style a chunk is really built in: tiles need a sheet. */
+static Scene3dGroundStyle styleBuilt(const Scene3dAtlas *atlas,
+                                     Scene3dGroundStyle style) {
+  return style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
+             ? SCENE3D_GROUND_STYLE_TILES
+             : SCENE3D_GROUND_STYLE_PAINTED;
+}
 
 bool scene3dGroundBuildChunk(Scene3dMesh *out, const OverviewMap *om,
                              const Scene3dAtlas *atlas, const uint8_t *heights,
@@ -9324,15 +9431,14 @@ bool scene3dGroundBuildChunkImages(Scene3dGroundSeen *seen, Scene3dMesh *out,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
-  /* The style the chunk is really built in: tiles need a sheet. */
-  scene3dGroundSeenSetStyle(seen,
-                            style == SCENE3D_GROUND_STYLE_TILES && atlas != NULL
-                                ? SCENE3D_GROUND_STYLE_TILES
-                                : SCENE3D_GROUND_STYLE_PAINTED);
+  GroundLook look;
+  GroundBuild build;
+  scene3dGroundSeenSetStyle(seen, styleBuilt(atlas, style));
+  gLastTiles = styleBuilt(atlas, style) == SCENE3D_GROUND_STYLE_TILES;
+  lookOf(seen, &look);
+  buildOf(seen, &build);
   return buildChunk(out, images, om, atlas, heights, chunkX, chunkY, style,
-                    seen != NULL && seen->detail != 0 ? seen->detail == 2
-                                                      : gDetail,
-                    seen == NULL || !seen->litByDrawer, seen);
+                    &look, &build);
 }
 
 bool scene3dGroundBuildChunkIn(Scene3dGroundSeen *seen, Scene3dMesh *out,
@@ -9348,15 +9454,22 @@ bool scene3dGroundBuildChunkStyled(Scene3dMesh *out, const OverviewMap *om,
                                    const Scene3dAtlas *atlas,
                                    const uint8_t *heights, int chunkX,
                                    int chunkY, Scene3dGroundStyle style) {
+  GroundLook look;
+  GroundBuild build;
+  gLastTiles = styleBuilt(atlas, style) == SCENE3D_GROUND_STYLE_TILES;
+  lookOf(NULL, &look);
+  look.detail = gDetail;
+  look.dims = true;
+  buildOf(NULL, &build);
   return buildChunk(out, NULL, om, atlas, heights, chunkX, chunkY, style,
-                    gDetail, true, NULL);
+                    &look, &build);
 }
 
 static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                        const OverviewMap *om, const Scene3dAtlas *atlas,
                        const uint8_t *heights, int chunkX, int chunkY,
-                       Scene3dGroundStyle style, bool detail, bool dims,
-                       const Scene3dGroundSeen *items) {
+                       Scene3dGroundStyle style, const GroundLook *look,
+                       const GroundBuild *build) {
   GroundScratch scratch;
   SoftNode *kept = NULL;
   SoftEven *even = NULL;
@@ -9373,19 +9486,17 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
     return true;
   }
   memset(&scratch, 0, sizeof(scratch));
-  scratch.detail = detail;
+  scratch.detail = look->detail;
   scratch.images = images;
-  gBuildDims = dims;
-  gBuildItems = items;
-  useColours(items);
+  gBuildDims = look->dims;
+  gBuild = build;
+  useColours(look->colours, look->surfaces);
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
-  gUltra = atlas == NULL &&
-           (items != NULL ? items->ultra == 1 : gProcessUltra);
+  gUltra = atlas == NULL && look->ultra;
   gShore = gUltra && gSurfaces == 0;
   gShoreMap = om;
   /* A skin's images are painted ground's alone. */
   if (atlas != NULL) gSurfaces = 0;
-  gLastTiles = atlas != NULL;
   if (atlas == NULL) {
     /* Every square the painted surface reads, read once. Without the
        memory for it each is read as it is wanted. */
@@ -9455,11 +9566,14 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   free(kept);
   free(keptPlain);
   gBuildDims = true;
-  gBuildItems = NULL;
+  gBuild = NULL;
   gUltra = false;
   gShore = false;
   gShoreMap = NULL;
-  useColours(NULL);
+  /* The calling thread is left with the process's colours, as it was
+     before there were builder threads; a builder's thread with the
+     built-in ones, so that it never reads what the caller's thread sets. */
+  useColours(build->job != NULL && !build->fill ? &kBuiltIn : NULL, 0);
   return ok;
 }
 
@@ -9655,4 +9769,672 @@ int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
     seen->itemColourCount = (uint8_t)count;
   }
   return changed;
+}
+
+/* ---- building chunks on threads of their own ----
+ *
+ * A builder keeps GROUND_JOBS jobs. Each holds a copy of everything its
+ * chunk is built from (the map, the heights, the tile sheet's places and
+ * what the record says), so a thread builds it while the map goes on
+ * changing; and what it gives, which the caller uploads on its own thread.
+ * A job is free, waiting, being built, done or taken by the caller, and
+ * moves between those under the builder's lock, which is all the job's
+ * builder and its caller share besides the models.
+ *
+ * The models a model builder makes are kept, as it made them, the first time
+ * the chunks are built on the caller's thread (scene3dGroundBuilderBuildNow)
+ * or when a job asked for one the builder did not have: the job is then
+ * built again with it once the caller has taken it, since a model builder
+ * (a skin's, which reads files) is called on the caller's thread only. They
+ * are kept under a lock of their own and never change once kept, and they
+ * are let go only with no job being built. */
+
+/* One model as the model builder made it, and what it was asked. */
+typedef struct GroundModel {
+  int         kind, param;
+  bool        coloured;  /* a colour was given */
+  uint8_t     colour[4];
+  bool        withImage; /* it was asked for its image */
+  bool        ok;        /* what the model builder returned */
+  unsigned    image;
+  Scene3dMesh mesh;
+} GroundModel;
+
+struct GroundModels {
+  SDL_Mutex            *lock;
+  GroundModel         **list;
+  int                   count, cap;
+  Scene3dGroundModelFn  fn; /* who made them */
+  void                 *ctx;
+};
+
+/* A model a job wanted and its builder did not have. */
+typedef struct GroundWant {
+  int     kind, param;
+  bool    coloured;
+  uint8_t colour[4];
+  bool    withImage;
+} GroundWant;
+
+#define GROUND_WANTS_MAX 32
+#define GROUND_JOBS      8
+
+enum { JOB_FREE = 0, JOB_WAITING, JOB_BUILDING, JOB_DONE, JOB_TAKEN };
+
+struct GroundJob {
+  int      state;
+  unsigned order; /* when it was started: the first waiting is built first */
+  int      chunkX, chunkY;
+  /* What it is built from. */
+  OverviewMap         om;
+  uint8_t             heights[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+  bool                haveHeights;
+  Scene3dAtlas        atlas;
+  bool                haveAtlas;
+  Scene3dGroundStyle  style;
+  bool                withImages;
+  Scene3dGroundColours colours;
+  GroundLook          look;
+  Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
+  GroundBuild         build;
+  /* The models it wanted, and whether there were more than it could note. */
+  GroundWant          want[GROUND_WANTS_MAX];
+  int                 wantCount;
+  bool                wantMore;
+  Scene3dGroundBuilt  out;
+};
+
+struct Scene3dGroundBuilder {
+  SDL_Mutex     *lock;
+  SDL_Condition *work; /* a job is waiting, or the threads are to stop */
+  SDL_Condition *done; /* a job is no longer being built */
+  SDL_Thread    *thread[SCENE3D_GROUND_THREADS_MAX];
+  int            threads;
+  bool           quit;
+  unsigned       order;
+  GroundJob     *job[GROUND_JOBS];
+  GroundModels   models;
+  Scene3dGroundPrepareFn   prepare;
+  Scene3dGroundUnprepareFn unprepare;
+  void                    *prepareCtx;
+};
+
+static bool wantSame(int kind, int param, const uint8_t *colour,
+                     bool withImage, int kind2, int param2, bool coloured2,
+                     const uint8_t colour2[4], bool withImage2) {
+  return kind == kind2 && param == param2 && withImage == withImage2 &&
+         (colour != NULL) == coloured2 &&
+         (colour == NULL || memcmp(colour, colour2, 4) == 0);
+}
+
+/* The kept model for this key, or NULL. The caller holds the lock. */
+static GroundModel *modelsFind(GroundModels *m, int kind, int param,
+                               const uint8_t *colour, bool withImage) {
+  int i;
+  for (i = 0; i < m->count; i++) {
+    GroundModel *e = m->list[i];
+    if (wantSame(kind, param, colour, withImage, e->kind, e->param,
+                 e->coloured, e->colour, e->withImage)) {
+      return e;
+    }
+  }
+  return NULL;
+}
+
+/* Builds a model with the kept models' builder on the calling thread, which
+ * is the caller's, and keeps it. NULL where memory ran out. */
+static GroundModel *modelsAdd(GroundModels *m, int kind, int param,
+                              const uint8_t *colour, bool withImage) {
+  GroundModel *e, *had;
+  if (m->fn == NULL) return NULL;
+  e = (GroundModel *)calloc(1, sizeof(*e));
+  if (e == NULL) return NULL;
+  e->kind = kind;
+  e->param = param;
+  e->coloured = colour != NULL;
+  if (colour != NULL) memcpy(e->colour, colour, 4);
+  e->withImage = withImage;
+  scene3dMeshInit(&e->mesh);
+  e->ok = m->fn(m->ctx, &e->mesh, kind, param, colour,
+                withImage ? &e->image : NULL);
+  SDL_LockMutex(m->lock);
+  had = modelsFind(m, kind, param, colour, withImage);
+  if (had == NULL && m->count == m->cap) {
+    int cap = m->cap > 0 ? m->cap * 2 : 64;
+    GroundModel **grown =
+        (GroundModel **)realloc(m->list, sizeof(*grown) * (size_t)cap);
+    if (grown != NULL) {
+      m->list = grown;
+      m->cap = cap;
+    }
+  }
+  if (had == NULL && m->count < m->cap) {
+    m->list[m->count++] = e;
+    had = e;
+    e = NULL;
+  }
+  SDL_UnlockMutex(m->lock);
+  if (e != NULL) {
+    scene3dMeshFree(&e->mesh);
+    free(e);
+  }
+  return had;
+}
+
+/* Lets every kept model go. No job may be being built. */
+static void modelsClear(GroundModels *m) {
+  int i;
+  SDL_LockMutex(m->lock);
+  for (i = 0; i < m->count; i++) {
+    scene3dMeshFree(&m->list[i]->mesh);
+    free(m->list[i]);
+  }
+  m->count = 0;
+  SDL_UnlockMutex(m->lock);
+}
+
+/* Appends a copy of src to out, as the model builder appended it. */
+static bool meshAppendCopy(Scene3dMesh *out, const Scene3dMesh *src) {
+  uint32_t first = out->vertCount, i;
+  if (src->vertCount == 0 && src->indexCount == 0) return true;
+  if (!scene3dMeshReserve(out, src->vertCount, src->indexCount)) return false;
+  if (src->vertCount > 0) {
+    memcpy(out->verts + first, src->verts,
+           sizeof(Scene3dVertex) * (size_t)src->vertCount);
+  }
+  for (i = 0; i < src->indexCount; i++) {
+    out->indices[out->indexCount + i] = src->indices[i] + first;
+  }
+  out->vertCount += src->vertCount;
+  out->indexCount += src->indexCount;
+  return true;
+}
+
+/* Notes that the job wanted a model; for a form of a tree, all four of its
+ * variant's, which are asked for together. */
+static void jobWant(GroundJob *j, int kind, int param, const uint8_t *colour,
+                    bool withImage) {
+  static const int kTreeForm[4] = { SCENE3D_MODEL_TREE, SCENE3D_GLTF_TREE_FAR,
+                                    SCENE3D_GLTF_TREE_FAR_TRUNK,
+                                    SCENE3D_GLTF_TREE_TOP };
+  int forms = 1, f, i;
+  for (f = 0; f < 4; f++) {
+    if (kind == kTreeForm[f]) forms = 4;
+  }
+  for (f = 0; f < forms; f++) {
+    int k = forms == 4 ? kTreeForm[f] : kind;
+    bool noted = false;
+    for (i = 0; i < j->wantCount && !noted; i++) {
+      const GroundWant *w = &j->want[i];
+      noted = wantSame(k, param, colour, withImage, w->kind, w->param,
+                       w->coloured, w->colour, w->withImage);
+    }
+    if (noted) continue;
+    if (j->wantCount >= GROUND_WANTS_MAX) {
+      j->wantMore = true;
+      continue;
+    }
+    j->want[j->wantCount].kind = k;
+    j->want[j->wantCount].param = param;
+    j->want[j->wantCount].coloured = colour != NULL;
+    if (colour != NULL) memcpy(j->want[j->wantCount].colour, colour, 4);
+    j->want[j->wantCount].withImage = withImage;
+    j->wantCount++;
+  }
+}
+
+/* A model for the chunk being built from its build's model builder, which is
+ * not NULL: called directly for a build with no kept models, and otherwise
+ * the kept copy, made here when the build may call the model builder. */
+static int callModel(Scene3dMesh *out, int kind, int param,
+                     const uint8_t *colour, unsigned *image) {
+  const GroundBuild *b = gBuild;
+  GroundModels *m = b->models;
+  bool withImage = image != NULL;
+  GroundModel *e;
+  if (m == NULL) {
+    return b->fn(b->ctx, out, kind, param, colour, image) ? MODEL_BUILT
+                                                          : MODEL_FAILED;
+  }
+  SDL_LockMutex(m->lock);
+  e = modelsFind(m, kind, param, colour, withImage);
+  SDL_UnlockMutex(m->lock);
+  if (e == NULL && b->fill) e = modelsAdd(m, kind, param, colour, withImage);
+  if (e == NULL) {
+    if (b->fill) {
+      /* Kept nowhere, for want of memory: made for this build alone. */
+      return b->fn(b->ctx, out, kind, param, colour, image) ? MODEL_BUILT
+                                                            : MODEL_FAILED;
+    }
+    jobWant(b->job, kind, param, colour, withImage);
+    return MODEL_WANTED;
+  }
+  if (!meshAppendCopy(out, &e->mesh)) return MODEL_FAILED;
+  if (image != NULL) *image = e->image;
+  return e->ok ? MODEL_BUILT : MODEL_FAILED;
+}
+
+/* Folds bytes into a running hash, eight at a time. */
+static uint64_t hashBytes(uint64_t h, const void *bytes, size_t size) {
+  const uint8_t *b = (const uint8_t *)bytes;
+  while (size >= 8) {
+    uint64_t w;
+    memcpy(&w, b, 8);
+    h ^= w * 0x87C37B91114253D5ull;
+    h = ((h << 31) | (h >> 33)) * 0x4CF5AD432745937Full;
+    b += 8;
+    size -= 8;
+  }
+  if (size > 0) {
+    uint64_t w = 0;
+    memcpy(&w, b, size);
+    h ^= w * 0x87C37B91114253D5ull;
+    h = ((h << 31) | (h >> 33)) * 0x4CF5AD432745937Full;
+  }
+  return h;
+}
+
+uint64_t scene3dGroundMeshHash(const Scene3dMesh *mesh) {
+  uint64_t h = 0x9E3779B97F4A7C15ull ^
+               (((uint64_t)mesh->vertCount << 32) | mesh->indexCount);
+  if (mesh->vertCount > 0) {
+    h = hashBytes(h, mesh->verts,
+                  sizeof(Scene3dVertex) * (size_t)mesh->vertCount);
+  }
+  if (mesh->indexCount > 0) {
+    h = hashBytes(h, mesh->indices,
+                  sizeof(uint32_t) * (size_t)mesh->indexCount);
+  }
+  h ^= h >> 33;
+  h *= 0xFF51AFD7ED558CCDull;
+  h ^= h >> 33;
+  return h;
+}
+
+/* Lets go of what the builder's prepare function made for a build. */
+static void builtUnprepare(Scene3dGroundBuilder *b, Scene3dGroundBuilt *out) {
+  int i;
+  if (out->meshPrepared != NULL && b->unprepare != NULL) {
+    b->unprepare(b->prepareCtx, out->meshPrepared);
+  }
+  out->meshPrepared = NULL;
+  for (i = 0; i < SCENE3D_GROUND_IMAGES_MAX; i++) {
+    if (out->imagePrepared[i] != NULL && b->unprepare != NULL) {
+      b->unprepare(b->prepareCtx, out->imagePrepared[i]);
+    }
+    out->imagePrepared[i] = NULL;
+  }
+}
+
+/* Builds a job's chunk from its copies, on whichever thread. */
+static void jobRun(Scene3dGroundBuilder *b, GroundJob *j) {
+  Scene3dGroundBuilt *out = &j->out;
+  int i;
+  bool ok;
+  j->wantCount = 0;
+  j->wantMore = false;
+  ok = buildChunk(&out->mesh, j->withImages ? &out->images : NULL, &j->om,
+                  j->haveAtlas ? &j->atlas : NULL,
+                  j->haveHeights ? j->heights : NULL, j->chunkX, j->chunkY,
+                  j->style, &j->look, &j->build);
+  if (!j->withImages) out->images.count = 0;
+  out->wanted = j->wantCount > 0 || j->wantMore;
+  out->ok = ok && !out->wanted;
+  if (!out->ok) return;
+  out->meshHash = scene3dGroundMeshHash(&out->mesh);
+  for (i = 0; i < out->images.count; i++) {
+    out->imageHash[i] = scene3dGroundMeshHash(&out->images.mesh[i]);
+  }
+  if (b->prepare != NULL) {
+    out->meshPrepared = b->prepare(b->prepareCtx, &out->mesh);
+    for (i = 0; i < out->images.count; i++) {
+      out->imagePrepared[i] = b->prepare(b->prepareCtx, &out->images.mesh[i]);
+    }
+  }
+}
+
+/* The waiting job started first, or NULL. The caller holds the lock. */
+static GroundJob *nextWaiting(Scene3dGroundBuilder *b) {
+  GroundJob *first = NULL;
+  int i;
+  for (i = 0; i < GROUND_JOBS; i++) {
+    GroundJob *j = b->job[i];
+    if (j != NULL && j->state == JOB_WAITING &&
+        (first == NULL || (int)(j->order - first->order) < 0)) {
+      first = j;
+    }
+  }
+  return first;
+}
+
+static int SDLCALL builderThread(void *data) {
+  Scene3dGroundBuilder *b = (Scene3dGroundBuilder *)data;
+  /* The thread that draws comes first. */
+  SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+  SDL_LockMutex(b->lock);
+  for (;;) {
+    GroundJob *j = NULL;
+    while (!b->quit && (j = nextWaiting(b)) == NULL) {
+      SDL_WaitCondition(b->work, b->lock);
+    }
+    if (b->quit || j == NULL) break;
+    j->state = JOB_BUILDING;
+    SDL_UnlockMutex(b->lock);
+    jobRun(b, j);
+    SDL_LockMutex(b->lock);
+    j->state = JOB_DONE;
+    SDL_BroadcastCondition(b->done);
+  }
+  SDL_UnlockMutex(b->lock);
+  return 0;
+}
+
+Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads) {
+  Scene3dGroundBuilder *b =
+      (Scene3dGroundBuilder *)calloc(1, sizeof(Scene3dGroundBuilder));
+  int i;
+  if (b == NULL) return NULL;
+  for (i = 0; i < GROUND_JOBS; i++) {
+    b->job[i] = (GroundJob *)calloc(1, sizeof(GroundJob));
+    if (b->job[i] == NULL) {
+      scene3dGroundBuilderDestroy(b);
+      return NULL;
+    }
+    b->job[i]->out.slot = i;
+    scene3dMeshInit(&b->job[i]->out.mesh);
+    scene3dGroundImagesInit(&b->job[i]->out.images);
+  }
+  b->lock = SDL_CreateMutex();
+  b->models.lock = SDL_CreateMutex();
+  b->work = SDL_CreateCondition();
+  b->done = SDL_CreateCondition();
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  /* A web build with no threads builds on the caller's. */
+  threads = 0;
+#endif
+  if (threads > SCENE3D_GROUND_THREADS_MAX) threads = SCENE3D_GROUND_THREADS_MAX;
+  if (b->lock == NULL || b->models.lock == NULL || b->work == NULL ||
+      b->done == NULL) {
+    threads = 0;
+  }
+  for (i = 0; i < threads; i++) {
+    b->thread[b->threads] =
+        SDL_CreateThread(builderThread, "scene3d ground", b);
+    if (b->thread[b->threads] == NULL) break;
+    b->threads++;
+  }
+  return b;
+}
+
+void scene3dGroundBuilderDestroy(Scene3dGroundBuilder *b) {
+  int i;
+  if (b == NULL) return;
+  SDL_LockMutex(b->lock);
+  b->quit = true;
+  SDL_BroadcastCondition(b->work);
+  SDL_UnlockMutex(b->lock);
+  for (i = 0; i < b->threads; i++) SDL_WaitThread(b->thread[i], NULL);
+  b->threads = 0;
+  for (i = 0; i < GROUND_JOBS; i++) {
+    if (b->job[i] == NULL) continue;
+    builtUnprepare(b, &b->job[i]->out);
+    scene3dMeshFree(&b->job[i]->out.mesh);
+    scene3dGroundImagesFree(&b->job[i]->out.images);
+    free(b->job[i]);
+  }
+  modelsClear(&b->models);
+  free(b->models.list);
+  SDL_DestroyCondition(b->work);
+  SDL_DestroyCondition(b->done);
+  SDL_DestroyMutex(b->models.lock);
+  SDL_DestroyMutex(b->lock);
+  free(b);
+}
+
+int scene3dGroundBuilderThreads(const Scene3dGroundBuilder *b) {
+  return b != NULL ? b->threads : 0;
+}
+
+void scene3dGroundBuilderSetPrepare(Scene3dGroundBuilder *b,
+                                    Scene3dGroundPrepareFn prepare,
+                                    Scene3dGroundUnprepareFn unprepare,
+                                    void *ctx) {
+  if (b == NULL) return;
+  b->prepare = prepare;
+  b->unprepare = unprepare;
+  b->prepareCtx = ctx;
+}
+
+/* Whether any job is in use, waiting, being built, done or taken. The caller
+ * holds the lock. */
+static bool anyJob(const Scene3dGroundBuilder *b) {
+  int i;
+  for (i = 0; i < GROUND_JOBS; i++) {
+    if (b->job[i]->state != JOB_FREE) return true;
+  }
+  return false;
+}
+
+/* Makes the kept models those of fn and ctx, letting the others go, where
+ * no job is in use. False where they are another's and a job is. The caller
+ * holds the lock. */
+static bool modelsFor(Scene3dGroundBuilder *b, Scene3dGroundModelFn fn,
+                      void *ctx) {
+  if (b->models.fn == fn && b->models.ctx == ctx) return true;
+  if (anyJob(b)) return false;
+  modelsClear(&b->models);
+  b->models.fn = fn;
+  b->models.ctx = ctx;
+  return true;
+}
+
+int scene3dGroundBuilderBusy(const Scene3dGroundBuilder *b) {
+  int i, n = 0;
+  if (b == NULL) return 0;
+  SDL_LockMutex(b->lock);
+  for (i = 0; i < GROUND_JOBS; i++) {
+    if (b->job[i]->state == JOB_WAITING || b->job[i]->state == JOB_BUILDING) {
+      n++;
+    }
+  }
+  SDL_UnlockMutex(b->lock);
+  return n;
+}
+
+bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
+                               Scene3dGroundSeen *seen, const OverviewMap *om,
+                               const Scene3dAtlas *atlas,
+                               const uint8_t *heights, int chunkX, int chunkY,
+                               Scene3dGroundStyle style, bool images) {
+  GroundJob *j = NULL;
+  GroundBuild build;
+  int i;
+  if (b == NULL || om == NULL || chunkX < 0 ||
+      chunkX >= SCENE3D_CHUNKS_ACROSS || chunkY < 0 ||
+      chunkY >= SCENE3D_CHUNKS_ACROSS) {
+    return false;
+  }
+  buildOf(seen, &build);
+  SDL_LockMutex(b->lock);
+  if (build.fn == NULL || modelsFor(b, build.fn, build.ctx)) {
+    for (i = 0; i < GROUND_JOBS && j == NULL; i++) {
+      if (b->job[i]->state == JOB_FREE) j = b->job[i];
+    }
+  }
+  /* Taken while it is filled in: no thread builds it yet. */
+  if (j != NULL) j->state = JOB_TAKEN;
+  SDL_UnlockMutex(b->lock);
+  if (j == NULL) return false;
+
+  /* What the record is told, and the process, as a build on this thread
+     tells them. */
+  scene3dGroundSeenSetStyle(seen, styleBuilt(atlas, style));
+  gLastTiles = styleBuilt(atlas, style) == SCENE3D_GROUND_STYLE_TILES;
+
+  j->chunkX = chunkX;
+  j->chunkY = chunkY;
+  memcpy(&j->om, om, sizeof(j->om));
+  j->haveHeights = heights != NULL;
+  if (heights != NULL) memcpy(j->heights, heights, sizeof(j->heights));
+  j->haveAtlas = atlas != NULL;
+  if (atlas != NULL) j->atlas = *atlas;
+  j->style = style;
+  j->withImages = images;
+  lookOf(seen, &j->look);
+  j->colours = *j->look.colours;
+  j->look.colours = &j->colours;
+  j->build = build;
+  if (build.itemColourCount > 0) {
+    memcpy(j->items, build.itemColour,
+           sizeof(j->items[0]) * (size_t)build.itemColourCount);
+  }
+  j->build.itemColour = j->items;
+  j->build.models = build.fn != NULL ? &b->models : NULL;
+  j->build.fill = b->threads == 0;
+  j->build.job = j;
+  j->out.chunkX = chunkX;
+  j->out.chunkY = chunkY;
+  j->out.ok = false;
+  j->out.wanted = false;
+
+  if (b->threads == 0) {
+    /* No thread to build it: built here and now. */
+    jobRun(b, j);
+    SDL_LockMutex(b->lock);
+    j->order = ++b->order;
+    j->state = JOB_DONE;
+    SDL_UnlockMutex(b->lock);
+    return true;
+  }
+  SDL_LockMutex(b->lock);
+  j->order = ++b->order;
+  j->state = JOB_WAITING;
+  SDL_SignalCondition(b->work);
+  SDL_UnlockMutex(b->lock);
+  return true;
+}
+
+Scene3dGroundBuilt *scene3dGroundBuilderTake(Scene3dGroundBuilder *b) {
+  GroundJob *j = NULL;
+  int i;
+  if (b == NULL) return NULL;
+  SDL_LockMutex(b->lock);
+  for (i = 0; i < GROUND_JOBS; i++) {
+    GroundJob *k = b->job[i];
+    if (k->state == JOB_DONE &&
+        (j == NULL || (int)(k->order - j->order) < 0)) {
+      j = k;
+    }
+  }
+  if (j != NULL) j->state = JOB_TAKEN;
+  SDL_UnlockMutex(b->lock);
+  if (j == NULL) return NULL;
+  /* The models it wanted are made now, on the caller's thread, for when it
+     is built again. */
+  for (i = 0; i < j->wantCount; i++) {
+    const GroundWant *w = &j->want[i];
+    GroundModel *had;
+    SDL_LockMutex(b->models.lock);
+    had = modelsFind(&b->models, w->kind, w->param,
+                     w->coloured ? w->colour : NULL, w->withImage);
+    SDL_UnlockMutex(b->models.lock);
+    if (had == NULL) {
+      modelsAdd(&b->models, w->kind, w->param,
+                w->coloured ? w->colour : NULL, w->withImage);
+    }
+  }
+  j->wantCount = 0;
+  return &j->out;
+}
+
+void scene3dGroundBuilderGive(Scene3dGroundBuilder *b,
+                              Scene3dGroundBuilt *built) {
+  GroundJob *j;
+  if (b == NULL || built == NULL || built->slot < 0 ||
+      built->slot >= GROUND_JOBS) {
+    return;
+  }
+  j = b->job[built->slot];
+  builtUnprepare(b, &j->out);
+  SDL_LockMutex(b->lock);
+  j->state = JOB_FREE;
+  SDL_UnlockMutex(b->lock);
+}
+
+int scene3dGroundBuilderModels(Scene3dGroundBuilder *b, size_t *bytes) {
+  int i, count;
+  size_t sum = 0;
+  if (b == NULL) {
+    if (bytes != NULL) *bytes = 0;
+    return 0;
+  }
+  SDL_LockMutex(b->models.lock);
+  count = b->models.count;
+  for (i = 0; i < count; i++) {
+    const Scene3dMesh *m = &b->models.list[i]->mesh;
+    sum += sizeof(Scene3dVertex) * (size_t)m->vertCount +
+           sizeof(uint32_t) * (size_t)m->indexCount;
+  }
+  SDL_UnlockMutex(b->models.lock);
+  if (bytes != NULL) *bytes = sum;
+  return count;
+}
+
+void scene3dGroundBuilderForget(Scene3dGroundBuilder *b) {
+  int i;
+  bool building;
+  if (b == NULL) return;
+  SDL_LockMutex(b->lock);
+  do {
+    building = false;
+    for (i = 0; i < GROUND_JOBS; i++) {
+      if (b->job[i]->state == JOB_WAITING) b->job[i]->state = JOB_FREE;
+      if (b->job[i]->state == JOB_BUILDING) building = true;
+    }
+    if (building) SDL_WaitCondition(b->done, b->lock);
+  } while (building);
+  for (i = 0; i < GROUND_JOBS; i++) {
+    if (b->job[i]->state == JOB_DONE) {
+      builtUnprepare(b, &b->job[i]->out);
+      b->job[i]->state = JOB_FREE;
+    }
+  }
+  /* A job taken and not given back holds models of its own. */
+  if (!anyJob(b)) {
+    modelsClear(&b->models);
+    b->models.fn = NULL;
+    b->models.ctx = NULL;
+  }
+  SDL_UnlockMutex(b->lock);
+}
+
+bool scene3dGroundBuilderBuildNow(Scene3dGroundBuilder *b,
+                                  Scene3dGroundSeen *seen, Scene3dMesh *out,
+                                  Scene3dGroundImages *images,
+                                  const OverviewMap *om,
+                                  const Scene3dAtlas *atlas,
+                                  const uint8_t *heights, int chunkX,
+                                  int chunkY, Scene3dGroundStyle style) {
+  GroundLook look;
+  GroundBuild build;
+  bool kept = false;
+  if (b == NULL) {
+    return scene3dGroundBuildChunkImages(seen, out, images, om, atlas, heights,
+                                         chunkX, chunkY, style);
+  }
+  scene3dGroundSeenSetStyle(seen, styleBuilt(atlas, style));
+  gLastTiles = styleBuilt(atlas, style) == SCENE3D_GROUND_STYLE_TILES;
+  lookOf(seen, &look);
+  buildOf(seen, &build);
+  if (build.fn != NULL) {
+    SDL_LockMutex(b->lock);
+    kept = modelsFor(b, build.fn, build.ctx);
+    SDL_UnlockMutex(b->lock);
+  }
+  /* With the kept models, making any they lack; or with the model builder
+     itself where they are another's. */
+  build.models = kept ? &b->models : NULL;
+  build.fill = true;
+  return buildChunk(out, images, om, atlas, heights, chunkX, chunkY, style,
+                    &look, &build);
 }

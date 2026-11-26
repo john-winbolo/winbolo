@@ -380,6 +380,24 @@ bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                           const Scene3dMesh *mesh);
 void scene3dGpuMeshDestroy(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh);
 
+/* What an upload works out from a mesh before it copies it to the GPU: the
+ * order its triangles are kept in and the balls round its parts. It needs no
+ * device, so a mesh built on another thread can have it made there, and the
+ * upload on the drawer's thread is then the copying alone. NULL where memory
+ * ran out. */
+typedef struct Scene3dGpuMeshOrder Scene3dGpuMeshOrder;
+Scene3dGpuMeshOrder *scene3dGpuMeshOrderMake(const Scene3dMesh *mesh);
+void scene3dGpuMeshOrderFree(Scene3dGpuMeshOrder *order);
+/* scene3dGpuMeshCreate and scene3dGpuMeshUpdate with an order made from this
+ * same mesh, unchanged since, which they use up; NULL works it out here. The
+ * result is the same either way. The order is freed in any case. */
+Scene3dGpuMesh *scene3dGpuMeshCreateOrdered(Scene3dGpu *gpu,
+                                            const Scene3dMesh *mesh,
+                                            Scene3dGpuMeshOrder *order);
+bool scene3dGpuMeshUpdateOrdered(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                                 const Scene3dMesh *mesh,
+                                 Scene3dGpuMeshOrder *order);
+
 /* A texture from width * height * 4 bytes of R, G, B, A, top row first.
  * smooth picks linear filtering; pass false for pixel art. */
 Scene3dGpuTexture *scene3dGpuTextureCreate(Scene3dGpu *gpu,

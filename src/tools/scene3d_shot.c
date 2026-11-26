@@ -924,11 +924,35 @@ typedef struct ShotChunkImages {
   Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
   Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX]; /* or NULL */
   const ShotTexture *maps[SCENE3D_GROUND_IMAGES_MAX];    /* or NULL */
+  /* As the view keeps them: the image each was built for and the hash of
+     what it was uploaded from, where known. */
+  unsigned           image[SCENE3D_GROUND_IMAGES_MAX];
+  uint64_t           hash[SCENE3D_GROUND_IMAGES_MAX];
+  bool               hashKnown[SCENE3D_GROUND_IMAGES_MAX];
 } ShotChunkImages;
+
+/* Builds the ground's chunks: those built first, on this thread with its
+ * kept models, and in a play those whose ground changed, on its threads as
+ * the game's view builds them. */
+static Scene3dGroundBuilder *gGroundBuilder = NULL;
+
+/* What the builder's threads work out for each mesh, as the view's do. */
+static void *shotPrepareMesh(void *ctx, const Scene3dMesh *mesh) {
+  (void)ctx;
+  return scene3dGpuMeshOrderMake(mesh);
+}
+
+static void shotUnprepareMesh(void *ctx, void *prepared) {
+  (void)ctx;
+  scene3dGpuMeshOrderFree((Scene3dGpuMeshOrder *)prepared);
+}
 
 typedef struct MapScene {
   Scene3dGpuMesh    *chunk[SCENE3D_CHUNK_COUNT];
   ShotChunkImages   *chunkImages[SCENE3D_CHUNK_COUNT]; /* NULL for none */
+  /* The hash of what each chunk was uploaded from, where known. */
+  uint64_t           chunkHash[SCENE3D_CHUNK_COUNT];
+  bool               chunkHashKnown[SCENE3D_CHUNK_COUNT];
   Scene3dGpuMesh    *model[MAP_MODELS_MAX];
   float              modelMat[MAP_MODELS_MAX][16];
   uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
@@ -977,6 +1001,9 @@ static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
       return false;
     }
     images->mesh[images->count] = mesh;
+    images->image[images->count] = built->image[i];
+    images->hash[images->count] = scene3dGroundMeshHash(&built->mesh[i]);
+    images->hashKnown[images->count] = true;
     images->maps[images->count] =
         scene3dSkinImageOf(gSkin, built->image[i], &image)
             ? shotTexture(gpu, &image)
@@ -987,6 +1014,67 @@ static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
             : NULL;
     images->count++;
   }
+  return true;
+}
+
+/* Uploads what a chunk build put beside chunk `index`'s own mesh as the
+ * game's view does (viewSetChunkImages): into the meshes the chunk has,
+ * leaving one as it is where hash says it came out the same, with
+ * prepared, NULL or one for each mesh, what was worked out for each upload.
+ * False only where memory ran out. */
+static bool mapSceneUpdateChunkImages(Scene3dGpu *gpu, MapScene *scene,
+                                      int index,
+                                      const Scene3dGroundImages *built,
+                                      const uint64_t *hash, void **prepared) {
+  if (built->count == 0) {
+    mapSceneDropChunkImages(gpu, scene, index);
+    return true;
+  }
+  if (scene->chunkImages[index] == NULL) {
+    scene->chunkImages[index] = calloc(1, sizeof(ShotChunkImages));
+    if (scene->chunkImages[index] == NULL) {
+      return false;
+    }
+  }
+  ShotChunkImages *images = scene->chunkImages[index];
+  int kept = 0;
+  for (int i = 0; i < built->count; i++) {
+    Scene3dSkinImage image;
+    Scene3dGpuMesh *mesh = kept < images->count ? images->mesh[kept] : NULL;
+    Scene3dGpuMeshOrder *order =
+        prepared != NULL ? (Scene3dGpuMeshOrder *)prepared[i] : NULL;
+    if (prepared != NULL) {
+      prepared[i] = NULL;
+    }
+    if (mesh != NULL && hash != NULL && images->hashKnown[kept] &&
+        images->hash[kept] == hash[i] &&
+        images->image[kept] == built->image[i]) {
+      scene3dGpuMeshOrderFree(order);
+    } else if (mesh == NULL) {
+      mesh = scene3dGpuMeshCreateOrdered(gpu, &built->mesh[i], order);
+    } else if (!scene3dGpuMeshUpdateOrdered(gpu, mesh, &built->mesh[i],
+                                            order)) {
+      images->hashKnown[kept] = false;
+      continue;
+    }
+    if (mesh == NULL) {
+      continue;
+    }
+    images->mesh[kept] = mesh;
+    images->image[kept] = built->image[i];
+    images->hashKnown[kept] = hash != NULL;
+    images->hash[kept] = hash != NULL ? hash[i] : 0;
+    images->maps[kept] = scene3dSkinImageOf(gSkin, built->image[i], &image)
+                             ? shotTexture(gpu, &image)
+                             : NULL;
+    images->texture[kept] =
+        images->maps[kept] != NULL ? images->maps[kept]->texture : NULL;
+    kept++;
+  }
+  for (int i = kept; i < images->count; i++) {
+    scene3dGpuMeshDestroy(gpu, images->mesh[i]);
+  }
+  images->count = kept;
   return true;
 }
 
@@ -1461,8 +1549,8 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
       Uint64 began = SDL_GetTicksNS();
-      ok = scene3dGroundBuildChunkImages(
-          NULL, &mesh, &images, om, atlas, gHeights, cx, cy,
+      ok = scene3dGroundBuilderBuildNow(
+          gGroundBuilder, NULL, &mesh, &images, om, atlas, gHeights, cx, cy,
           atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
                         : SCENE3D_GROUND_STYLE_PAINTED);
       building += SDL_GetTicksNS() - began;
@@ -1471,6 +1559,8 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         int i = SCENE3D_CHUNK_INDEX(cx, cy);
         Uint64 sent = SDL_GetTicksNS();
         scene->chunk[i] = scene3dGpuMeshCreate(gpu, &mesh);
+        scene->chunkHash[i] = scene3dGroundMeshHash(&mesh);
+        scene->chunkHashKnown[i] = scene->chunk[i] != NULL;
         ok = scene->chunk[i] != NULL &&
              mapSceneSetChunkImages(gpu, scene, i, &images);
         uploading += SDL_GetTicksNS() - sent;
@@ -1738,6 +1828,15 @@ typedef struct Options {
   bool        playFell;   /* in place of the play: the player's tank firing
                              twice into the big forest's edge, each shell
                              felling the trees of the square it bursts on */
+  bool        playHits;   /* in place of the play: shells landing all round
+                             the player's tank many times a second, each
+                             changing the square it lands on, on the sample
+                             map or a map file */
+  bool        syncChunks; /* a play builds the chunks whose ground changed
+                             on the frame's thread, as the view did before
+                             it had a builder */
+  int         groundThreads; /* the builder's threads, or -1 for as many as
+                                the game's view has */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1827,7 +1926,15 @@ static int usage(void) {
           "       the player's tank driving a figure of eight on open\n"
           "       grass; --swamp it driving west across the swamp into\n"
           "       the big forest; --fell it firing twice into the big\n"
-          "       forest's edge, each shell felling a square's trees\n"
+          "       forest's edge, each shell felling a square's trees;\n"
+          "       --hits shells landing round the player's tank many\n"
+          "       times a second, each knocking down a wall, felling\n"
+          "       trees or cratering the ground it lands on, on the\n"
+          "       sample map or, with --map, round --focus\n"
+          "       --sync-chunks builds the chunks a play changes on the\n"
+          "       frame's thread, as the view did before its builder;\n"
+          "       --ground-threads N gives the builder N threads (0:\n"
+          "       on the frame's thread, one a frame)\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -1894,6 +2001,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playCurves = false;
   o->playSwamp = false;
   o->playFell = false;
+  o->playHits = false;
+  o->syncChunks = false;
+  o->groundThreads = -1;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1986,6 +2096,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--fell") == 0) {
       o->playFell = true;
+      continue;
+    }
+    if (strcmp(arg, "--hits") == 0) {
+      o->playHits = true;
+      continue;
+    }
+    if (strcmp(arg, "--sync-chunks") == 0) {
+      o->syncChunks = true;
       continue;
     }
     if (strcmp(arg, "--no-ahead") == 0) {
@@ -2084,6 +2202,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->playEvery = atoi(value) > 0 ? atoi(value) : 1;
     } else if (strcmp(arg, "--frames") == 0) {
       o->frames = atoi(value);
+    } else if (strcmp(arg, "--ground-threads") == 0) {
+      o->groundThreads = atoi(value);
     } else if (strcmp(arg, "--worst") == 0) {
       o->worst = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--focus") == 0) {
@@ -2814,6 +2934,192 @@ static bool fellLists(float t, float step, ShotMap *map, screenTanks *tanks,
   return changed;
 }
 
+/* The --hits play: the player's tank stands still facing north while a
+ * shell lands every HITS_EVERY seconds on a square within HITS_REACH of a
+ * point HITS_AHEAD squares in front of it, picked the same way every run,
+ * and changes it in the step it lands: a building is knocked down to half a
+ * building and a half building to rubble, a forest is felled to grass, and
+ * grass, swamp, a road or rubble is cratered. A square that would not change
+ * is passed over for the next one picked. Every other shell is aimed, in
+ * turn, at land beside water, at a wall (a line of buildings one square
+ * thick, which it breaches), at a forest's edge and at any building, where
+ * the region has one. Each shell bursts where it lands. The region covers
+ * parts of several chunks, so the ground changes in a different chunk from
+ * one moment to the next. self is the tank; (x, z) is where it stands.
+ * Returns true when the map changed at this step. */
+#define HITS_EVERY 0.06f
+#define HITS_REACH 11
+#define HITS_AHEAD 6
+#define HITS_TRIES 12
+#define HITS_SHOWN 8
+#define HITS_AIMS  4
+
+/* What a shell landing on terrain leaves, or 255 for no change. */
+static uint8_t hitsChange(uint8_t terrain) {
+  switch (terrain) {
+    case BUILDING: return HALFBUILDING;
+    case HALFBUILDING: return RUBBLE;
+    case FOREST: return GRASS;
+    case GRASS:
+    case SWAMP:
+    case ROAD:
+    case RUBBLE: return CRATER;
+    default: return 255;
+  }
+}
+
+static bool hitsIn(int x, int y) {
+  return x >= 0 && y >= 0 && x < MAP_ARRAY_SIZE && y < MAP_ARRAY_SIZE;
+}
+
+static bool hitsWaterAt(const ShotMap *map, int x, int y) {
+  if (!hitsIn(x, y)) return false;
+  uint8_t t = map->terrain[x][y];
+  return t == RIVER || t == DEEP_SEA || t == BOAT;
+}
+
+/* A building or what shooting one leaves, as the ultra look's walls count. */
+static bool hitsBuiltAt(const ShotMap *map, int x, int y) {
+  if (!hitsIn(x, y)) return false;
+  uint8_t t = map->terrain[x][y];
+  return t == BUILDING || t == HALFBUILDING || t == RUBBLE;
+}
+
+/* Whether square (x, y) is ground of aim `aim`: 0 land beside water, 1 a
+ * building or half building in a line of five or more that is one square
+ * thick, 2 forest beside ground that is not forest, 3 any building. */
+static bool hitsAimed(const ShotMap *map, int aim, int x, int y) {
+  static const int kNext[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+  uint8_t t = map->terrain[x][y];
+  bool water = false, open = false;
+  for (int i = 0; i < 4; i++) {
+    int nx = x + kNext[i][0], ny = y + kNext[i][1];
+    water = water || hitsWaterAt(map, nx, ny);
+    open = open || (hitsIn(nx, ny) && map->terrain[nx][ny] != FOREST);
+  }
+  switch (aim) {
+    case 0:
+      return !hitsWaterAt(map, x, y) && water;
+    case 1:
+      if (t != BUILDING && t != HALFBUILDING) return false;
+      for (int way = 0; way < 2; way++) {
+        int dx = way == 0 ? 1 : 0, dy = 1 - dx, run = 1;
+        for (int k = 1; k < 5 && hitsBuiltAt(map, x - k * dx, y - k * dy); k++) {
+          run++;
+        }
+        for (int k = 1; k < 5 && hitsBuiltAt(map, x + k * dx, y + k * dy); k++) {
+          run++;
+        }
+        if (run >= 5 && !hitsBuiltAt(map, x + dy, y + dx) &&
+            !hitsBuiltAt(map, x - dy, y - dx)) {
+          return true;
+        }
+      }
+      return false;
+    case 2:
+      return t == FOREST && open;
+    default:
+      return t == BUILDING;
+  }
+}
+
+/* The square hit n lands on, and whether it changes anything. */
+static bool hitsSquare(const ShotMap *map, int n, float x, float z, int *mx,
+                       int *my) {
+  int cx = (int)floorf(x), cy = (int)floorf(z) - HITS_AHEAD;
+  if (n % 2 == 1) {
+    /* Aimed: one of the squares of its aim in the region, picked by n. */
+    int aim = (n / 2) % HITS_AIMS, count = 0;
+    for (int pass = 0; pass < 2; pass++) {
+      uint32_t pick = count > 0 ? ((uint32_t)n * 2246822519u >> 7) %
+                                      (uint32_t)count
+                                : 0u;
+      int seen = 0;
+      for (int sx = cx - HITS_REACH; sx <= cx + HITS_REACH; sx++) {
+        for (int sy = cy - HITS_REACH; sy <= cy + HITS_REACH; sy++) {
+          if (!hitsIn(sx, sy) || map->item[sx][sy] != 0 ||
+              hitsChange(map->terrain[sx][sy]) == 255 ||
+              !hitsAimed(map, aim, sx, sy)) {
+            continue;
+          }
+          if (pass == 1 && (uint32_t)seen == pick) {
+            *mx = sx;
+            *my = sy;
+            return true;
+          }
+          seen++;
+        }
+      }
+      count = seen;
+      if (count == 0) break;
+    }
+  }
+  for (int tryNo = 0; tryNo < HITS_TRIES; tryNo++) {
+    uint32_t h = (uint32_t)n * 2654435761u ^ (uint32_t)tryNo * 40503u;
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    int sx = cx - HITS_REACH + (int)(h % (2 * HITS_REACH + 1));
+    int sy = cy - HITS_REACH + (int)((h >> 8) % (2 * HITS_REACH + 1));
+    if (sx < 0 || sy < 0 || sx >= MAP_ARRAY_SIZE || sy >= MAP_ARRAY_SIZE ||
+        map->item[sx][sy] != 0 || hitsChange(map->terrain[sx][sy]) == 255) {
+      continue;
+    }
+    *mx = sx;
+    *my = sy;
+    return true;
+  }
+  return false;
+}
+
+static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
+                      screenTanks *tanks,
+                      struct screenBulletsObj shot[HITS_SHOWN],
+                      screenBullets *bullets, float self[3]) {
+  static int landed[1024][2];
+  bool changed = false;
+  int b = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, HITS_SHOWN * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = x;
+  self[1] = z;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int n = 1; n < 1024 && (float)n * HITS_EVERY <= t; n++) {
+    float at = (float)n * HITS_EVERY;
+    if (at > t - step) {
+      /* Lands in this step: the square changes now. */
+      int mx = -1, my = -1;
+      if (hitsSquare(map, n, x, z, &mx, &my)) {
+        printf("hits: %d lands on %d,%d, terrain %d to %d\n", n, mx, my,
+               map->terrain[mx][my], hitsChange(map->terrain[mx][my]));
+        map->terrain[mx][my] = hitsChange(map->terrain[mx][my]);
+        changed = true;
+      }
+      landed[n][0] = mx;
+      landed[n][1] = my;
+    }
+    BYTE frame = playBangFrame(t - at);
+    if (frame != 0 && landed[n][0] >= 0 && b < HITS_SHOWN) {
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                (float)landed[n][0], (float)landed[n][1]);
+      shot[b].frame = frame;
+      b++;
+    }
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+  return changed;
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -2969,6 +3275,222 @@ static void playTimesPrint(PlayTime *times, int count, int worst) {
   }
 }
 
+/* ---- the ground of a play ----
+ *
+ * As the game's view keeps it: a square that changes puts the chunks whose
+ * meshes read it out of date (scene3dGroundMarkSquare), and each frame the
+ * nearest of them are started on the ground builder's threads and uploaded
+ * once built, or with --sync-chunks built and uploaded on the frame's thread
+ * as the view did before it had a builder. */
+
+/* How many out-of-date chunks a frame starts or, with --sync-chunks, builds;
+ * and the time a frame spends uploading finished ones: the view's. */
+#define PLAY_REBUILDS_A_FRAME      4
+#define PLAY_REBUILDS_A_FRAME_HERE 1
+#define PLAY_REBUILDS_SYNC         3
+#define PLAY_TAKE_NS               500000ull
+
+typedef struct PlayGround {
+  OverviewMap *was; /* the map as the chunks were last marked from */
+  uint8_t  dirty[SCENE3D_CHUNK_COUNT];
+  uint8_t  building[SCENE3D_CHUNK_COUNT];
+  int      dirtyAt[SCENE3D_CHUNK_COUNT];  /* the frame it went out of date */
+  int      buildFrom[SCENE3D_CHUNK_COUNT]; /* dirtyAt of what is building */
+  int      built, same, wanted, lagMax, lagSum, lagCount;
+  Scene3dMesh         mesh;   /* for --sync-chunks */
+  Scene3dGroundImages images;
+} PlayGround;
+
+static PlayGround gPlayGround;
+
+/* Marks the chunks every square that differs from the map as last marked
+ * reads, as the view's ground sync does. */
+static void playGroundMark(PlayGround *g, const OverviewMap *om, int frame) {
+  uint8_t marked[SCENE3D_CHUNK_COUNT];
+  memset(marked, 0, sizeof marked);
+  for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+      if (g->was->tile[x][y] != om->tile[x][y] ||
+          g->was->flags[x][y] != om->flags[x][y]) {
+        scene3dGroundMarkSquare(marked, x, y);
+      }
+    }
+  }
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+    if (marked[i] && !g->dirty[i]) {
+      g->dirty[i] = 1;
+      g->dirtyAt[i] = frame;
+    }
+  }
+  memcpy(g->was, om, sizeof *om);
+}
+
+/* Counts how many frames late a chunk built from a change made at frame
+ * `from` came. */
+static void playGroundLag(PlayGround *g, int from, int frame) {
+  int lag = frame - from;
+  if (lag > g->lagMax) g->lagMax = lag;
+  g->lagSum += lag;
+  g->lagCount++;
+}
+
+/* The out-of-date chunks to build or start, nearest what the camera looks at
+ * first. */
+static int playGroundPick(const PlayGround *g, const Scene3dCamera *cam,
+                          int most, int order[]) {
+  float dist[SCENE3D_CHUNK_COUNT];
+  int count = 0;
+  for (int index = 0; index < SCENE3D_CHUNK_COUNT; index++) {
+    if (!g->dirty[index] || g->building[index]) continue;
+    float mx = ((float)(index % SCENE3D_CHUNKS_ACROSS) + 0.5f) *
+               SCENE3D_CHUNK_SQUARES;
+    float mz = ((float)(index / SCENE3D_CHUNKS_ACROSS) + 0.5f) *
+               SCENE3D_CHUNK_SQUARES;
+    float dx = mx - cam->target[0], dz = mz - cam->target[2];
+    float d = dx * dx + dz * dz;
+    int at = count < most ? count++ : most;
+    while (at > 0 && dist[at - 1] > d) {
+      if (at < most) {
+        order[at] = order[at - 1];
+        dist[at] = dist[at - 1];
+      }
+      at--;
+    }
+    if (at < most) {
+      order[at] = index;
+      dist[at] = d;
+    }
+  }
+  return count;
+}
+
+/* Builds a chunk here and now and uploads it, as the view did. */
+static bool playGroundBuildHere(PlayGround *g, Scene3dGpu *gpu,
+                                MapScene *scene, const OverviewMap *om,
+                                const Scene3dAtlas *atlas, int index,
+                                int frame) {
+  int cx = index % SCENE3D_CHUNKS_ACROSS, cy = index / SCENE3D_CHUNKS_ACROSS;
+  bool ok = scene3dGroundBuildChunkImages(
+      NULL, &g->mesh, &g->images, om, atlas, gHeights, cx, cy,
+      atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
+                    : SCENE3D_GROUND_STYLE_PAINTED);
+  if (!ok) return false;
+  if (scene->chunk[index] == NULL) {
+    scene->chunk[index] = scene3dGpuMeshCreate(gpu, &g->mesh);
+    ok = scene->chunk[index] != NULL;
+  } else {
+    ok = scene3dGpuMeshUpdate(gpu, scene->chunk[index], &g->mesh);
+  }
+  ok = ok && mapSceneUpdateChunkImages(gpu, scene, index, &g->images, NULL,
+                                       NULL);
+  scene->chunkHashKnown[index] = false;
+  g->dirty[index] = 0;
+  g->built++;
+  playGroundLag(g, g->dirtyAt[index], frame);
+  return ok;
+}
+
+/* Uploads one build the builder finished. */
+static bool playGroundTakeOne(PlayGround *g, Scene3dGpu *gpu, MapScene *scene,
+                              Scene3dGroundBuilt *built, int frame) {
+  int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
+  bool ok = true;
+  g->building[index] = 0;
+  if (!built->ok || scene->chunk[index] == NULL) {
+    /* Wanted a model the builder had not got, made now: built again. */
+    g->wanted += built->wanted ? 1 : 0;
+    if (!g->dirty[index]) {
+      g->dirty[index] = 1;
+      g->dirtyAt[index] = g->buildFrom[index];
+    } else if (g->buildFrom[index] < g->dirtyAt[index]) {
+      g->dirtyAt[index] = g->buildFrom[index];
+    }
+  } else {
+    if (!scene->chunkHashKnown[index] ||
+        scene->chunkHash[index] != built->meshHash) {
+      scene->chunkHashKnown[index] = scene3dGpuMeshUpdateOrdered(
+          gpu, scene->chunk[index], &built->mesh,
+          (Scene3dGpuMeshOrder *)built->meshPrepared);
+      scene->chunkHash[index] = built->meshHash;
+      built->meshPrepared = NULL;
+      ok = scene->chunkHashKnown[index];
+    } else {
+      g->same++;
+    }
+    ok = ok && mapSceneUpdateChunkImages(gpu, scene, index, &built->images,
+                                         built->imageHash,
+                                         built->imagePrepared);
+    g->built++;
+    playGroundLag(g, g->buildFrom[index], frame);
+  }
+  scene3dGroundBuilderGive(gGroundBuilder, built);
+  return ok;
+}
+
+/* One frame of the ground: marks what changed, then builds, starts and
+ * uploads as the view does. With settle, the frame is to be written: it
+ * waits until every chunk is up to date, so that a picture does not depend
+ * on how fast the threads were. */
+static bool playGroundStep(PlayGround *g, Scene3dGpu *gpu, MapScene *scene,
+                           const Options *o, const OverviewMap *om,
+                           const Scene3dAtlas *atlas, const Scene3dCamera *cam,
+                           int frame, bool changed, bool settle) {
+  int order[PLAY_REBUILDS_A_FRAME > PLAY_REBUILDS_SYNC ? PLAY_REBUILDS_A_FRAME
+                                                       : PLAY_REBUILDS_SYNC];
+  Scene3dGroundStyle style = atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
+                                           : SCENE3D_GROUND_STYLE_PAINTED;
+  bool ok = true;
+  if (changed) playGroundMark(g, om, frame);
+  if (o->syncChunks) {
+    do {
+      int count = playGroundPick(g, cam, PLAY_REBUILDS_SYNC, order);
+      for (int k = 0; ok && k < count; k++) {
+        ok = playGroundBuildHere(g, gpu, scene, om, atlas, order[k], frame);
+      }
+      if (count == 0) break;
+    } while (ok && settle);
+    return ok;
+  }
+  int most = scene3dGroundBuilderThreads(gGroundBuilder) > 0
+                 ? PLAY_REBUILDS_A_FRAME
+                 : PLAY_REBUILDS_A_FRAME_HERE;
+  for (;;) {
+    Uint64 began = SDL_GetTicksNS();
+    Scene3dGroundBuilt *built;
+    while (ok && (built = scene3dGroundBuilderTake(gGroundBuilder)) != NULL) {
+      ok = playGroundTakeOne(g, gpu, scene, built, frame);
+      if (!settle && SDL_GetTicksNS() - began > PLAY_TAKE_NS) break;
+    }
+    int count = playGroundPick(g, cam, most, order);
+    for (int k = 0; ok && k < count; k++) {
+      int index = order[k];
+      if (scene->chunk[index] == NULL) {
+        /* Nothing built yet: built here, as the view does. */
+        ok = playGroundBuildHere(g, gpu, scene, om, atlas, index, frame);
+        continue;
+      }
+      if (!scene3dGroundBuilderStart(gGroundBuilder, NULL, om, atlas,
+                                     gHeights, index % SCENE3D_CHUNKS_ACROSS,
+                                     index / SCENE3D_CHUNKS_ACROSS, style,
+                                     true)) {
+        break;
+      }
+      g->building[index] = 1;
+      g->dirty[index] = 0;
+      g->buildFrom[index] = g->dirtyAt[index];
+    }
+    if (!settle || !ok) break;
+    bool waiting = scene3dGroundBuilderBusy(gGroundBuilder) > 0;
+    bool left = false;
+    for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+      left = left || g->dirty[i] || g->building[i];
+    }
+    if (!left) break;
+    if (waiting) SDL_Delay(1);
+  }
+  return ok;
+}
+
 /* Plays the sample map's short play and writes its frames. The scene's
  * ground must be built already. */
 static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -2978,6 +3500,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   static struct screenLgmObj lgm[2];
   static struct screenBulletsObj shot[6];
   static struct screenBulletsObj fight[FIGHT_GUNS];
+  static struct screenBulletsObj hits[HITS_SHOWN];
   static screenTanks tanks;
   static Scene3dPlacement placed[PLAY_PLACED_MAX];
   Scene3dMesh mesh;
@@ -2990,6 +3513,13 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (stem > sizeof path - 16) return false;
   scene3dMeshInit(&mesh);
   scene3dGroundImagesInit(&images);
+  PlayGround *ground = &gPlayGround;
+  memset(ground, 0, sizeof *ground);
+  scene3dMeshInit(&ground->mesh);
+  scene3dGroundImagesInit(&ground->images);
+  ground->was = malloc(sizeof *ground->was);
+  if (ground->was == NULL) return false;
+  memcpy(ground->was, om, sizeof *om);
   scene3dEntitiesReset();
   /* The play steps its own time, and writing a picture may take seconds. */
   scene3dEntitiesSetWallClock(false);
@@ -3071,6 +3601,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playFell) {
       changed = fellLists(t, o->playStep, map, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->playHits) {
+      changed = hitsLists(t, o->playStep, (float)map->focusX + 0.5f,
+                          (float)map->focusY + 0.5f, map, &tanks, hits,
+                          &bullets, self);
+      lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
     } else {
@@ -3082,16 +3617,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive);
       om->generation = generation;
-      /* Everything that changes is in the one chunk. */
-      ok = scene3dGroundBuildChunkImages(
-               NULL, &mesh, &images, om, atlas, gHeights, 2, 2,
-               atlas != NULL ? SCENE3D_GROUND_STYLE_TILES
-                             : SCENE3D_GROUND_STYLE_PAINTED) &&
-           scene3dGpuMeshUpdate(gpu, scene->chunk[SCENE3D_CHUNK_INDEX(2, 2)],
-                                &mesh) &&
-           mapSceneSetChunkImages(gpu, scene, SCENE3D_CHUNK_INDEX(2, 2),
-                                  &images);
     }
+    ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
+                              changed, k % o->playEvery == 0);
     for (int i = 0; i < scene->modelCount && !scene->modelsKept; i++) {
       scene3dGpuMeshDestroy(gpu, scene->model[i]);
     }
@@ -3176,6 +3704,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
   }
   gPlayFrame = -1;
+  /* The picture drawn after the play shows the ground as it was left, every
+     chunk built. */
+  ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, o->play,
+                            false, true);
   if (times != NULL && ok) {
     playTimesPrint(times, o->play, o->worst);
     printf("timing: the models' table holds %d (the game's view keeps "
@@ -3193,6 +3725,30 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
              (double)SCENE3D_SKIN_BYTES_MAX / 1048576.0, gSkinFetches, reads);
     }
   }
+  if (times != NULL && ok) {
+    size_t keptBytes = 0;
+    int kept = scene3dGroundBuilderModels(gGroundBuilder, &keptBytes);
+    printf("ground: the builder keeps %d models in %.1f MB\n", kept,
+           (double)keptBytes / 1048576.0);
+    printf("ground: %d chunks built again (%s), %d of them the same as "
+           "before, %d built again for a model they wanted; a change was "
+           "drawn at most %d frames after it was made, %.2f on average\n",
+           ground->built,
+           o->syncChunks ? "on the frame's thread"
+                         : scene3dGroundBuilderThreads(gGroundBuilder) > 0
+                               ? "on the builder's threads"
+                               : "by the builder on the frame's thread",
+           ground->same, ground->wanted, ground->lagMax,
+           ground->lagCount > 0
+               ? (double)ground->lagSum / (double)ground->lagCount
+               : 0.0);
+  }
+  /* Nothing is left being built from this play's map. */
+  scene3dGroundBuilderForget(gGroundBuilder);
+  free(ground->was);
+  ground->was = NULL;
+  scene3dMeshFree(&ground->mesh);
+  scene3dGroundImagesFree(&ground->images);
   free(times);
   scene3dMeshFree(&mesh);
   scene3dGroundImagesFree(&images);
@@ -3214,6 +3770,16 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 
   memset(&scene, 0, sizeof scene);
   memset(&frame, 0, sizeof frame);
+  {
+    int cores = SDL_GetNumLogicalCPUCores();
+    int threads = o->groundThreads >= 0 ? o->groundThreads
+                  : cores >= 4          ? 2
+                  : cores >= 2          ? 1
+                                        : 0;
+    gGroundBuilder = scene3dGroundBuilderCreate(threads);
+    scene3dGroundBuilderSetPrepare(gGroundBuilder, shotPrepareMesh,
+                                   shotUnprepareMesh, NULL);
+  }
   scene3dCameraInit(&cam);
   scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
   scene3dCameraSetSlide(&cam, o->slide);
@@ -3337,7 +3903,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
   }
 
-  if (ok && o->play > 0 && o->scene == SCENE_SAMPLE && o->map == NULL) {
+  if (ok && o->play > 0 && o->scene == SCENE_SAMPLE &&
+      (o->map == NULL || o->playHits)) {
     ok = playRun(gpu, target, &scene, o, &map, om, o->tiles ? &atlas : NULL,
                  &cam, rgbaOut);
   }
@@ -3396,6 +3963,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   }
   mapSceneFree(gpu, &scene);
   playModelsFree(gpu);
+  scene3dGroundBuilderDestroy(gGroundBuilder);
+  gGroundBuilder = NULL;
   free(om);
   return ok;
 }

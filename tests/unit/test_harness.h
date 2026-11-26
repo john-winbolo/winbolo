@@ -5435,6 +5435,7 @@ int run_scene3d_ground_winding(void);
 int run_scene3d_ground_remembered(void);
 int run_scene3d_ground_dirty(void);
 int run_scene3d_ground_dirty_rect(void);
+int run_scene3d_ground_builder(void);
 int run_scene3d_ground_heights(void);
 int run_scene3d_ground_overlap(void);
 int run_scene3d_camera_matrices(void);

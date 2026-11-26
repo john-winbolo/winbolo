@@ -1220,36 +1220,48 @@ static bool scene3dMeshReserve(Scene3dGpu *gpu, SDL_GPUBuffer **buffer,
   return true;
 }
 
-static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
-                              const Scene3dMesh *mesh,
-                              SDL_GPUCommandBuffer *into);
+/* Six kinds of triangle, each kept together in the order the mesh has them:
+ * detail drawn only from close by, one part for each cell of the grid; solid
+ * ground too level to cast a shadow; everything else solid; what stands in
+ * for the detail, the spare part of it last; and the see-through ones. */
+enum {
+  MESH_KIND_LEVEL = SCENE3D_DETAIL_PARTS,
+  MESH_KIND_CASTER,
+  MESH_KIND_SIMPLE,
+  MESH_KIND_SPARE,
+  MESH_KIND_SOFT,
+  MESH_KIND_COUNT
+};
 
-bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
-                          const Scene3dMesh *mesh) {
-  return scene3dMeshUpload(gpu, gpuMesh, mesh,
-                           gpu != NULL ? scene3dUploadInto(gpu) : NULL);
+struct Scene3dGpuMeshOrder {
+  bool           empty;   /* nothing to draw: the rest is not filled in */
+  uint32_t      *ordered; /* the indices in the order they are kept */
+  Uint32         ends[MESH_KIND_COUNT];
+  Uint32         total;
+  float          detailCentre[SCENE3D_DETAIL_PARTS][3];
+  float          detailRadius[SCENE3D_DETAIL_PARTS];
+  float          centre[3];
+  float          radius;
+  bool           trees;
+  Scene3dVertex *soft;    /* as Scene3dGpuMesh.soft */
+  Uint32         softCount;
+  bool           softUv;
+};
+
+void scene3dGpuMeshOrderFree(Scene3dGpuMeshOrder *order) {
+  if (order == NULL) {
+    return;
+  }
+  SDL_free(order->ordered);
+  SDL_free(order->soft);
+  SDL_free(order);
 }
 
-/* scene3dGpuMeshUpdate with its copies recorded into `into`, or handed to the
- * GPU by themselves for NULL. */
-static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
-                              const Scene3dMesh *mesh,
-                              SDL_GPUCommandBuffer *into) {
-  if (gpu == NULL || gpuMesh == NULL || mesh == NULL) {
-    return false;
-  }
-  gpuMesh->indexCount = 0;
-  if (mesh->vertCount == 0 || mesh->indexCount == 0) {
-    return true;
-  }
-  Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
+/* Fills in an order for a mesh with something in it. False where memory ran
+ * out. */
+static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
+                                 const Scene3dMesh *mesh) {
   Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
-  if (!scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer, &gpuMesh->vertexBytes,
-                          vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
-      !scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
-                          indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
-    return false;
-  }
   /* The mesh's box, for the ball round it and for the grid its detail is
    * kept in. */
   float lo[3], hi[3];
@@ -1275,21 +1287,9 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       }
     }
   }
-  /* Six kinds of triangle, each kept together in the order the mesh has
-   * them: detail drawn only from close by, one part for each cell of the
-   * grid; solid ground too level to cast a shadow; everything else solid;
-   * what stands in for the detail, the spare part of it last; and the
-   * see-through ones. Ground here is a triangle whose vertices name their
-   * material in their tag; it casts when it is steeper than
-   * the sun is ever likely to be high. */
-  enum {
-    KIND_LEVEL = SCENE3D_DETAIL_PARTS,
-    KIND_CASTER,
-    KIND_SIMPLE,
-    KIND_SPARE,
-    KIND_SOFT,
-    KIND_COUNT
-  };
+  /* Ground here is a triangle whose vertices name their material in their
+   * tag; it casts when it is steeper than the sun is ever likely to be
+   * high. */
   uint32_t *ordered = SDL_malloc(indexBytes);
   uint8_t *kinds = SDL_malloc(mesh->indexCount / 3 + 1);
   if (ordered == NULL || kinds == NULL) {
@@ -1297,7 +1297,7 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     SDL_free(kinds);
     return false;
   }
-  Uint32 ends[KIND_COUNT], total = 0;
+  Uint32 total = 0;
   float cellLo[SCENE3D_DETAIL_PARTS][3], cellHi[SCENE3D_DETAIL_PARTS][3];
   bool cellUsed[SCENE3D_DETAIL_PARTS];
   SDL_zeroa(cellUsed);
@@ -1314,28 +1314,28 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
             material == SCENE3D_MATERIAL_LEAVES_FAR ||
             material == SCENE3D_MATERIAL_CANOPY;
   }
-  gpuMesh->trees = trees;
+  o->trees = trees;
   float cellW = (hi[0] - lo[0]) / (float)SCENE3D_DETAIL_ACROSS;
   float cellD = (hi[2] - lo[2]) / (float)SCENE3D_DETAIL_ACROSS;
   for (Uint32 i = 0; i + 2 < mesh->indexCount; i += 3) {
     const uint32_t *t = &mesh->indices[i];
-    int kind = KIND_CASTER;
+    int kind = MESH_KIND_CASTER;
     if (t[0] >= mesh->vertCount || t[1] >= mesh->vertCount ||
         t[2] >= mesh->vertCount) {
-      kinds[i / 3] = (uint8_t)KIND_COUNT;
+      kinds[i / 3] = (uint8_t)MESH_KIND_COUNT;
       continue;
     }
     const Scene3dVertex *v0 = &mesh->verts[t[0]], *v1 = &mesh->verts[t[1]],
                         *v2 = &mesh->verts[t[2]];
     if (scene3dVertexSeeThrough(v0) || scene3dVertexSeeThrough(v1) ||
         scene3dVertexSeeThrough(v2)) {
-      kind = KIND_SOFT;
+      kind = MESH_KIND_SOFT;
     } else if (SCENE3D_VERTEX_NAMED(v0) &&
                SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_CANOPY &&
                v0->tag[1] >= SCENE3D_CARRY_NO_SHADOW - 0.5f) {
       /* The middle of a forest casts on nothing but itself: drawn with the
          level ground, which is not in the shadow map. */
-      kind = KIND_LEVEL;
+      kind = MESH_KIND_LEVEL;
     } else if (SCENE3D_VERTEX_NAMED(v0) &&
                (SCENE3D_VERTEX_MATERIAL(v0->tag[0]) == SCENE3D_MATERIAL_TUFT ||
                 (standIns && SCENE3D_VERTEX_MATERIAL(v0->tag[0]) ==
@@ -1361,8 +1361,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
     } else if (SCENE3D_VERTEX_NAMED(v0) &&
                SCENE3D_VERTEX_MATERIAL(v0->tag[0]) ==
                    SCENE3D_MATERIAL_LEAVES_FAR) {
-      kind = v0->tag[1] >= SCENE3D_CARRY_SPARE - 0.5f ? KIND_SPARE
-                                                      : KIND_SIMPLE;
+      kind = v0->tag[1] >= SCENE3D_CARRY_SPARE - 0.5f ? MESH_KIND_SPARE
+                                                      : MESH_KIND_SIMPLE;
     } else if (SCENE3D_VERTEX_NAMED(v0) && v0->tag[1] == 0.0f &&
                v0->tag[0] < SCENE3D_MATERIAL_GLOW) {
       float e1[3], e2[3];
@@ -1374,12 +1374,12 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       float ny = e1[2] * e2[0] - e1[0] * e2[2];
       float nz = e1[0] * e2[1] - e1[1] * e2[0];
       if (ny > 0.0f && ny * ny > 0.5f * (nx * nx + ny * ny + nz * nz)) {
-        kind = KIND_LEVEL;
+        kind = MESH_KIND_LEVEL;
       }
     }
     kinds[i / 3] = (uint8_t)kind;
   }
-  for (int pass = 0; pass < KIND_COUNT; pass++) {
+  for (int pass = 0; pass < MESH_KIND_COUNT; pass++) {
     for (Uint32 i = 0; i + 2 < mesh->indexCount; i += 3) {
       if (kinds[i / 3] == pass) {
         ordered[total++] = mesh->indices[i];
@@ -1387,39 +1387,32 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
         ordered[total++] = mesh->indices[i + 2];
       }
     }
-    ends[pass] = total;
+    o->ends[pass] = total;
   }
   SDL_free(kinds);
   for (int cell = 0; cell < SCENE3D_DETAIL_PARTS; cell++) {
     float square = 0.0f;
-    gpuMesh->detailEnd[cell] = ends[cell];
     for (int k = 0; k < 3; k++) {
       float a = cellUsed[cell] ? cellLo[cell][k] : 0.0f;
       float b = cellUsed[cell] ? cellHi[cell][k] : 0.0f;
-      gpuMesh->detailCentre[cell][k] = (a + b) * 0.5f;
+      o->detailCentre[cell][k] = (a + b) * 0.5f;
       square += (b - a) * (b - a) * 0.25f;
     }
-    gpuMesh->detailRadius[cell] = SDL_sqrtf(square);
+    o->detailRadius[cell] = SDL_sqrtf(square);
   }
-  bool ok = scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
-                          NULL, 0, 0, 0, into) &&
-            scene3dUpload(gpu, ordered, total * (Uint32)sizeof(uint32_t),
-                          gpuMesh->indexBuffer, NULL, 0, 0, 0, into);
-  if (!ok) {
-    SDL_free(ordered);
-    return false;
-  }
+  o->ordered = ordered;
+  o->total = total;
   /* A copy of the see-through triangles for batching. */
-  SDL_free(gpuMesh->soft);
-  gpuMesh->soft = NULL;
-  gpuMesh->softCount = 0;
+  o->soft = NULL;
+  o->softCount = 0;
+  o->softUv = false;
   {
-    Uint32 softIndices = total - ends[KIND_SPARE];
+    Uint32 softIndices = total - o->ends[MESH_KIND_SPARE];
     /* Kept up to ultra quality's limit; a frame at any other quality
      * batches only those within its own (scene3dBatches). */
     bool still = softIndices > 0 &&
                  softIndices <= SCENE3D_BATCH_TRIANGLES_ULTRA * 3u;
-    for (Uint32 i = ends[KIND_SPARE]; still && i < total; i++) {
+    for (Uint32 i = o->ends[MESH_KIND_SPARE]; still && i < total; i++) {
       const Scene3dVertex *v = &mesh->verts[ordered[i]];
       /* Tracks, leaves, cloth, a gun and a bow wave are moved by the
        * vertex shader with the draw's own motion. */
@@ -1430,33 +1423,163 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
                 v->tag[0] != SCENE3D_MATERIAL_SOFT);
     }
     if (still) {
-      gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
-      gpuMesh->softUv = false;
-      if (gpuMesh->soft != NULL) {
+      o->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
+      if (o->soft != NULL) {
         for (Uint32 i = 0; i < softIndices; i++) {
-          gpuMesh->soft[i] = mesh->verts[ordered[ends[KIND_SPARE] + i]];
-          gpuMesh->softUv = gpuMesh->softUv || gpuMesh->soft[i].uv[0] > -0.5f;
+          o->soft[i] = mesh->verts[ordered[o->ends[MESH_KIND_SPARE] + i]];
+          o->softUv = o->softUv || o->soft[i].uv[0] > -0.5f;
         }
-        gpuMesh->softCount = softIndices;
+        o->softCount = softIndices;
       }
     }
   }
-  SDL_free(ordered);
-  gpuMesh->indexCount = total;
-  gpuMesh->detailCount = ends[SCENE3D_DETAIL_PARTS - 1];
-  gpuMesh->levelCount = ends[KIND_LEVEL] - ends[SCENE3D_DETAIL_PARTS - 1];
-  gpuMesh->casterCount = ends[KIND_CASTER] - ends[KIND_LEVEL];
-  gpuMesh->simpleCount = ends[KIND_SPARE] - ends[KIND_CASTER];
-  gpuMesh->simpleSpare = ends[KIND_SPARE] - ends[KIND_SIMPLE];
-  gpuMesh->solidCount = ends[KIND_SPARE];
-
   float square = 0.0f;
   for (int k = 0; k < 3; k++) {
-    gpuMesh->centre[k] = (lo[k] + hi[k]) * 0.5f;
+    o->centre[k] = (lo[k] + hi[k]) * 0.5f;
     square += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
   }
-  gpuMesh->radius = SDL_sqrtf(square);
+  o->radius = SDL_sqrtf(square);
   return true;
+}
+
+Scene3dGpuMeshOrder *scene3dGpuMeshOrderMake(const Scene3dMesh *mesh) {
+  if (mesh == NULL) {
+    return NULL;
+  }
+  Scene3dGpuMeshOrder *o = SDL_calloc(1, sizeof *o);
+  if (o == NULL) {
+    return NULL;
+  }
+  o->empty = mesh->vertCount == 0 || mesh->indexCount == 0;
+  if (!o->empty && !scene3dMeshOrderFill(o, mesh)) {
+    SDL_free(o);
+    return NULL;
+  }
+  return o;
+}
+
+/* Copies a mesh to the GPU in its order, recording the copies into `into`,
+ * or handing them to the GPU by themselves for NULL. */
+static bool scene3dMeshSend(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                            const Scene3dMesh *mesh, Scene3dGpuMeshOrder *o,
+                            SDL_GPUCommandBuffer *into) {
+  gpuMesh->indexCount = 0;
+  if (mesh->vertCount == 0 || mesh->indexCount == 0) {
+    return true;
+  }
+  Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
+  Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
+  if (!scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer, &gpuMesh->vertexBytes,
+                          vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
+      !scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
+                          indexBytes, SDL_GPU_BUFFERUSAGE_INDEX)) {
+    return false;
+  }
+  if (o == NULL || o->empty) {
+    return false;
+  }
+  gpuMesh->trees = o->trees;
+  for (int cell = 0; cell < SCENE3D_DETAIL_PARTS; cell++) {
+    gpuMesh->detailEnd[cell] = o->ends[cell];
+    for (int k = 0; k < 3; k++) {
+      gpuMesh->detailCentre[cell][k] = o->detailCentre[cell][k];
+    }
+    gpuMesh->detailRadius[cell] = o->detailRadius[cell];
+  }
+  bool ok = scene3dUpload(gpu, mesh->verts, vertexBytes, gpuMesh->vertexBuffer,
+                          NULL, 0, 0, 0, into) &&
+            scene3dUpload(gpu, o->ordered, o->total * (Uint32)sizeof(uint32_t),
+                          gpuMesh->indexBuffer, NULL, 0, 0, 0, into);
+  if (!ok) {
+    return false;
+  }
+  SDL_free(gpuMesh->soft);
+  gpuMesh->soft = o->soft;
+  gpuMesh->softCount = o->softCount;
+  gpuMesh->softUv = o->softUv;
+  o->soft = NULL;
+  Uint32 total = o->total;
+  const Uint32 *ends = o->ends;
+  gpuMesh->indexCount = total;
+  gpuMesh->detailCount = ends[SCENE3D_DETAIL_PARTS - 1];
+  gpuMesh->levelCount = ends[MESH_KIND_LEVEL] - ends[SCENE3D_DETAIL_PARTS - 1];
+  gpuMesh->casterCount = ends[MESH_KIND_CASTER] - ends[MESH_KIND_LEVEL];
+  gpuMesh->simpleCount = ends[MESH_KIND_SPARE] - ends[MESH_KIND_CASTER];
+  gpuMesh->simpleSpare = ends[MESH_KIND_SPARE] - ends[MESH_KIND_SIMPLE];
+  gpuMesh->solidCount = ends[MESH_KIND_SPARE];
+  for (int k = 0; k < 3; k++) {
+    gpuMesh->centre[k] = o->centre[k];
+  }
+  gpuMesh->radius = o->radius;
+  return true;
+}
+
+/* scene3dGpuMeshUpdate with its copies recorded into `into`, or handed to the
+ * GPU by themselves for NULL, and with an order made from the mesh, or NULL
+ * to make it here. The order is freed. */
+static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                              const Scene3dMesh *mesh,
+                              Scene3dGpuMeshOrder *order,
+                              SDL_GPUCommandBuffer *into) {
+  if (gpu == NULL || gpuMesh == NULL || mesh == NULL) {
+    scene3dGpuMeshOrderFree(order);
+    return false;
+  }
+  bool ok;
+  if (mesh->vertCount == 0 || mesh->indexCount == 0) {
+    ok = scene3dMeshSend(gpu, gpuMesh, mesh, NULL, into);
+  } else if (order != NULL) {
+    ok = scene3dMeshSend(gpu, gpuMesh, mesh, order, into);
+  } else {
+    /* As made on another thread, but here; the buffers are made ready
+     * before the mesh is worked out, as they always were. */
+    Uint32 vertexBytes = mesh->vertCount * (Uint32)sizeof(Scene3dVertex);
+    Uint32 indexBytes = mesh->indexCount * (Uint32)sizeof(uint32_t);
+    gpuMesh->indexCount = 0;
+    ok = scene3dMeshReserve(gpu, &gpuMesh->vertexBuffer,
+                            &gpuMesh->vertexBytes, vertexBytes,
+                            SDL_GPU_BUFFERUSAGE_VERTEX) &&
+         scene3dMeshReserve(gpu, &gpuMesh->indexBuffer, &gpuMesh->indexBytes,
+                            indexBytes, SDL_GPU_BUFFERUSAGE_INDEX);
+    if (ok) {
+      order = scene3dGpuMeshOrderMake(mesh);
+      ok = order != NULL && scene3dMeshSend(gpu, gpuMesh, mesh, order, into);
+    }
+  }
+  scene3dGpuMeshOrderFree(order);
+  return ok;
+}
+
+bool scene3dGpuMeshUpdate(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                          const Scene3dMesh *mesh) {
+  return scene3dMeshUpload(gpu, gpuMesh, mesh, NULL,
+                           gpu != NULL ? scene3dUploadInto(gpu) : NULL);
+}
+
+bool scene3dGpuMeshUpdateOrdered(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
+                                 const Scene3dMesh *mesh,
+                                 Scene3dGpuMeshOrder *order) {
+  return scene3dMeshUpload(gpu, gpuMesh, mesh, order,
+                           gpu != NULL ? scene3dUploadInto(gpu) : NULL);
+}
+
+Scene3dGpuMesh *scene3dGpuMeshCreateOrdered(Scene3dGpu *gpu,
+                                            const Scene3dMesh *mesh,
+                                            Scene3dGpuMeshOrder *order) {
+  if (gpu == NULL || mesh == NULL) {
+    scene3dGpuMeshOrderFree(order);
+    return NULL;
+  }
+  Scene3dGpuMesh *gpuMesh = SDL_calloc(1, sizeof *gpuMesh);
+  if (gpuMesh == NULL) {
+    scene3dGpuMeshOrderFree(order);
+    return NULL;
+  }
+  if (!scene3dGpuMeshUpdateOrdered(gpu, gpuMesh, mesh, order)) {
+    scene3dGpuMeshDestroy(gpu, gpuMesh);
+    return NULL;
+  }
+  return gpuMesh;
 }
 
 Scene3dGpuMesh *scene3dGpuMeshCreate(Scene3dGpu *gpu, const Scene3dMesh *mesh) {
@@ -3849,7 +3972,8 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
         gpu->marksMesh = SDL_calloc(1, sizeof *gpu->marksMesh);
       }
       if (gpu->marksMesh != NULL) {
-        scene3dMeshUpload(gpu, gpu->marksMesh, marks, scene3dLateCmd(gpu));
+        scene3dMeshUpload(gpu, gpu->marksMesh, marks, NULL,
+                          scene3dLateCmd(gpu));
       }
       gpu->marksRevision = revision;
     }
