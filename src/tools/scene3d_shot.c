@@ -1629,6 +1629,12 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
            (unsigned long long)vertices,
            (unsigned long long)(vertices * sizeof(Scene3dVertex)),
            (double)uploading / 1.0e6);
+    {
+      size_t keptBytes = 0;
+      int kept = scene3dGroundBuilderModels(gGroundBuilder, &keptBytes);
+      printf("ground: the builder keeps %d models in %.2f MB\n", kept,
+             (double)keptBytes / 1048576.0);
+    }
     printf("built: %u ground, %u rock, %u water, %u leaves, %u far crowns, "
            "%u forest roof, %u ground detail, %u other triangles\n",
            gBuiltParts[0], gBuiltParts[1], gBuiltParts[2], gBuiltParts[3],

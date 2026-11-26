@@ -90,6 +90,12 @@ void meView3dResetCamera(int tileX, int tileY);
 void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
                   int x, int y, int w, int h);
 
+/* The quality the view draws at, SCENE3D_VIEW_QUALITY_LOW to
+ * SCENE3D_VIEW_QUALITY_ULTRA (0 to 3, as the game's 3D quality setting);
+ * medium until set. A level outside that range is brought into it. */
+int  meView3dQuality(void);
+void meView3dSetQuality(int level);
+
 /* Pointer motion over the pane during a camera drag: with slide set the
  * ground follows the pointer, with turn the camera turns round with the
  * pointer going across and looks more or less steeply down with it going up

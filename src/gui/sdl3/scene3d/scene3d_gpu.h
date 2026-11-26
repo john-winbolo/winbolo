@@ -372,6 +372,11 @@ void scene3dGpuDestroy(Scene3dGpu *gpu);
 /* The sample count in use after the device's limits were applied. */
 int scene3dGpuSamples(const Scene3dGpu *gpu);
 
+/* The SCENE3D_QUALITY_* every frame is drawn at whatever it asks for, from
+ * WINBOLO_SCENE3D_QUALITY=low|medium|high|ultra when the drawer was created;
+ * SCENE3D_QUALITY_DEFAULT when that is not set. */
+uint32_t scene3dGpuForcedQuality(const Scene3dGpu *gpu);
+
 /* Uploads a mesh. The Scene3dMesh is copied and may be freed or reused
  * straight after. An empty mesh is allowed and draws nothing. */
 Scene3dGpuMesh *scene3dGpuMeshCreate(Scene3dGpu *gpu, const Scene3dMesh *mesh);

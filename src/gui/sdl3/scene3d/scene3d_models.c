@@ -5624,6 +5624,13 @@ bool scene3dModelPillFull(Scene3dMesh *out, const uint8_t colour[4],
 
 /* -- the base -- */
 
+/* How far from the middle of the fuller base its props stand, at the least:
+ * past the 0.51 that any part under 0.3 high of the fuller tank reaches from
+ * its middle, at any heading. */
+#define BASE_PROP_CLEAR 0.525f
+/* The height of the fuller base's fuel tank. */
+#define BASE_TANK_TALL 0.124f
+
 bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
                           bool oneShade) {
   static const float kBollard[3][2] = { { 0.455f, -0.455f },
@@ -5634,10 +5641,11 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
                                      { 0.150f, 0.0265f }, { 0.150f, 0.0f } };
   static const float kCap[4][2] = { { 0.0f, 0.028f }, { 0.040f, 0.027f },
                                     { 0.050f, 0.018f }, { 0.054f, 0.0f } };
-  static const float kTank[8][2] = { { 0.000f, 0.000f }, { 0.000f, 0.024f },
-                                     { 0.008f, 0.040f }, { 0.022f, 0.048f },
-                                     { 0.178f, 0.048f }, { 0.192f, 0.040f },
-                                     { 0.200f, 0.024f }, { 0.200f, 0.000f } };
+  /* The fuel tank stood on end: (height, radius) from its foot, domed to
+     its top at BASE_TANK_TALL. */
+  static const float kTank[6][2] = { { 0.000f, 0.000f }, { 0.000f, 0.029f },
+                                     { 0.100f, 0.029f }, { 0.112f, 0.024f },
+                                     { 0.120f, 0.014f }, { 0.124f, 0.000f } };
   uint8_t concrete[4], kerb[4], joint[4], pale[4], disc[4], steel[4];
   uint8_t dark[4], tankCol[4], band[4], cabinet[4], rubber[4], olive[4];
   uint8_t can[4], pole[4], gold[4], flagCol[4], glass[4], stencil[4];
@@ -5741,76 +5749,77 @@ bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
          fmTurned(&paint, kBollard[k][0], 0.045f + 0.150f, kBollard[k][1],
                   kCap, 4, 10, colour);
   }
-  /* A fuel tank on two saddles along the east kerb, in the owner's colour
-     with a pale band, a manhole and a vent on top, and a pipe from it along
-     the kerb to the pump. */
+  /* The props stand in the corners, each wholly further than
+     BASE_PROP_CLEAR from the middle of the pad, so a tank standing on the
+     middle turns on the spot clear of them: a fuel tank stood on end in the
+     north east corner in the owner's colour with a pale band, a manhole and
+     a vent on its top and a pipe into the kerb. */
   {
-    float from[3] = { 0.385f, 0.112f, -0.447f }, dir[3] = { 0.0f, 0.0f, 1.0f };
-    float bandPr[4][2] = { { 0.088f, 0.0f }, { 0.088f, 0.0492f },
-                           { 0.110f, 0.0492f }, { 0.110f, 0.0f } };
-    static const float kManhole[3][2] = { { 0.0f, 0.016f },
-                                          { 0.012f, 0.016f },
-                                          { 0.014f, 0.0f } };
-    ok = ok &&
-         ftLathe(&paint, from, dir, kTank, 8, 14, 0.0f, tankCol,
-                 SCENE3D_MATERIAL_PLAIN, 0.0f) &&
-         ftLathe(out, from, dir, (const float (*)[2])bandPr, 4, 14, 0.0f, band,
-                 SCENE3D_MATERIAL_PLAIN, 0.0f);
-    for (k = 0; k < 2 && ok; k++) {
-      float z = -0.405f + 0.12f * (float)k;
-      ok = ftBoxIn(out, 0.345f, padTop, z - 0.012f, 0.425f, 0.078f,
-                   z + 0.012f, 0.004f, steel);
-    }
-    ok = ok && fmTurned(out, 0.385f, 0.156f, -0.33f, kManhole, 3, 10, steel) &&
-         fmTubeXyz(out, 0.37f, 0.15f, -0.28f, 0.37f, 0.19f, -0.28f, 0.004f, 6,
-                   steel) &&
-         fmTubeXyz(out, 0.428f, 0.040f, -0.26f, 0.428f, 0.040f, 0.36f, 0.007f,
-                   6, steel) &&
-         fmTubeXyz(out, 0.428f, 0.040f, -0.26f, 0.405f, 0.075f, -0.26f,
-                   0.007f, 6, steel);
+    const float tx = 0.403f, tz = -0.383f, foot = padTop + 0.016f;
+    static const float kPlinth[3][2] = { { 0.000f, 0.026f },
+                                         { 0.016f, 0.026f },
+                                         { 0.016f, 0.0f } };
+    static const float kBand[4][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0306f },
+                                       { 0.014f, 0.0306f }, { 0.014f, 0.0f } };
+    static const float kManhole[3][2] = { { 0.0f, 0.006f },
+                                          { 0.010f, 0.006f },
+                                          { 0.012f, 0.0f } };
+    const float top = foot + BASE_TANK_TALL;
+    ok = ok && fmTurned(out, tx, padTop, tz, kPlinth, 3, 14, steel) &&
+         fmTurned(&paint, tx, foot, tz, kTank, 6, 14, tankCol) &&
+         fmTurned(out, tx, foot + 0.050f, tz, kBand, 4, 14, band) &&
+         fmTurned(out, tx, top - 0.004f, tz, kManhole, 3, 10, steel) &&
+         fmTubeXyz(out, tx + 0.012f, top - 0.010f, tz + 0.008f, tx + 0.012f,
+                   top + 0.026f, tz + 0.008f, 0.0035f, 6, steel) &&
+         fmTubeXyz(out, tx + 0.024f, 0.040f, tz, 0.452f, 0.040f, tz, 0.006f,
+                   6, steel);
   }
-  /* The pump on the south east corner: a cabinet with a dial window and its
-     hose hanging in a loop to a nozzle on a hook. */
+  /* The pump in the south east corner: a cabinet with a dial window, its
+     hose hanging in a loop to a nozzle on a hook, and its pipe into the
+     kerb. */
   ok = ok &&
-       ftBox(out, 0.355f, padTop, 0.345f, 0.432f, 0.185f, 0.418f, 0.006f,
+       ftBox(out, 0.384f, padTop, 0.362f, 0.436f, 0.185f, 0.408f, 0.006f,
              &cabCoat) &&
-       ftBox(&paint, 0.351f, 0.185f, 0.341f, 0.436f, 0.198f, 0.422f, 0.004f,
+       ftBox(&paint, 0.382f, 0.185f, 0.360f, 0.438f, 0.198f, 0.410f, 0.004f,
              &paintCoat) &&
-       ftBoxIn(out, 0.366f, 0.118f, 0.341f, 0.420f, 0.166f, 0.346f, 0.0f,
+       ftBoxIn(out, 0.394f, 0.118f, 0.358f, 0.426f, 0.166f, 0.363f, 0.0f,
                dark) &&
-       ftBoxIn(out, 0.372f, 0.128f, 0.338f, 0.414f, 0.152f, 0.342f, 0.0f,
-               glass);
+       ftBoxIn(out, 0.399f, 0.128f, 0.355f, 0.421f, 0.152f, 0.359f, 0.0f,
+               glass) &&
+       fmTubeXyz(out, 0.430f, 0.040f, 0.385f, 0.452f, 0.040f, 0.385f, 0.006f,
+                 6, steel);
   {
-    static const float kHose[7][3] = {
-      { 0.352f, 0.140f, 0.380f }, { 0.336f, 0.110f, 0.372f },
-      { 0.322f, 0.060f, 0.364f }, { 0.326f, 0.036f, 0.392f },
-      { 0.338f, 0.040f, 0.430f }, { 0.348f, 0.090f, 0.440f },
-      { 0.350f, 0.130f, 0.425f }
+    static const float kHose[6][3] = {
+      { 0.398f, 0.140f, 0.410f }, { 0.393f, 0.090f, 0.422f },
+      { 0.398f, 0.046f, 0.430f }, { 0.410f, 0.036f, 0.432f },
+      { 0.420f, 0.070f, 0.428f }, { 0.422f, 0.118f, 0.416f }
     };
-    for (k = 0; k + 1 < 7 && ok; k++) {
-      ok = fmTube(out, kHose[k], kHose[k + 1], 0.0065f, 0.0065f, 6, rubber);
+    for (k = 0; k + 1 < 6 && ok; k++) {
+      ok = fmTube(out, kHose[k], kHose[k + 1], 0.0055f, 0.0055f, 6, rubber);
     }
-    ok = ok && fmTubeXyz(out, 0.350f, 0.130f, 0.425f, 0.351f, 0.150f, 0.405f,
-                         0.008f, 6, steel);
+    ok = ok && fmTubeXyz(out, 0.422f, 0.118f, 0.416f, 0.424f, 0.146f, 0.410f,
+                         0.007f, 6, steel);
   }
-  /* Ammunition boxes stacked in the south west corner, and jerrycans. */
+  /* Two ammunition boxes stacked in the south west corner, and a jerrycan
+     either side of them. */
   ok = ok &&
-       ftBoxIn(out, -0.445f, padTop, 0.395f, -0.365f, 0.072f, 0.445f, 0.004f,
+       ftBoxIn(out, -0.436f, padTop, 0.372f, -0.382f, 0.072f, 0.418f, 0.004f,
                olive) &&
-       ftBoxIn(out, -0.445f, padTop, 0.340f, -0.365f, 0.072f, 0.390f, 0.004f,
+       ftBoxIn(out, -0.430f, 0.072f, 0.378f, -0.388f, 0.110f, 0.412f, 0.004f,
                olive) &&
-       ftBoxIn(out, -0.438f, 0.072f, 0.372f, -0.372f, 0.114f, 0.432f, 0.004f,
-               olive) &&
-       ftBoxIn(out, -0.430f, 0.040f, 0.4446f, -0.410f, 0.050f, 0.4462f, 0.0f,
+       ftBoxIn(out, -0.426f, 0.040f, 0.3704f, -0.392f, 0.050f, 0.3720f, 0.0f,
                stencil) &&
-       ftBoxIn(out, -0.430f, 0.040f, 0.3896f, -0.410f, 0.050f, 0.3912f, 0.0f,
+       ftBoxIn(out, -0.424f, 0.086f, 0.3764f, -0.394f, 0.096f, 0.3780f, 0.0f,
                stencil);
   for (k = 0; k < 2 && ok; k++) {
-    float x = -0.355f + 0.034f * (float)k;
-    ok = ftBoxIn(out, x, padTop, 0.400f, x + 0.026f, 0.100f, 0.448f, 0.004f,
-                 can) &&
-         ftBoxIn(out, x + 0.006f, 0.100f, 0.410f, x + 0.020f, 0.110f, 0.420f,
-                 0.0f, dark);
+    /* South of the boxes, and west of them turned a quarter. */
+    const float x0 = k == 0 ? -0.372f : -0.436f;
+    const float z0 = k == 0 ? 0.404f : 0.338f;
+    const float x1 = k == 0 ? -0.350f : -0.404f;
+    const float z1 = k == 0 ? 0.436f : 0.360f;
+    ok = ftBoxIn(out, x0, padTop, z0, x1, 0.096f, z1, 0.004f, can) &&
+         ftBoxIn(out, x0 + 0.006f, 0.096f, z0 + 0.008f, x1 - 0.006f, 0.104f,
+                 z0 + 0.016f, 0.0f, dark);
   }
   /* The flagpole on its footing, a gilt ball on top, and the flag: cloth in
      a grid, both faces, which the drawer waves by how far each corner is

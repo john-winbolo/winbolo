@@ -575,6 +575,43 @@ int run_scene3d_models(void) {
         UT_ASSERT(m.indices[m.indexCount - 1] >= first);
     }
 
+    /* The fuller base's props stand clear of the fuller tank turning on the
+     * spot in the middle of it: whatever of the base stands above its kerb
+     * and below the tank's top is further from the middle than any part of
+     * the tank at that height reaches, with a margin. */
+    {
+        const float kerbTop = 0.046f, tankTop = 0.40f;
+        float reach = 0.0f, nearest = 10.0f;
+        uint32_t t, i;
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelTankFull(&m, team));
+        for (t = 0; t + 2 < m.indexCount; t += 3) {
+            float low = tankTop;
+            for (i = 0; i < 3; i++) {
+                float y = m.verts[m.indices[t + i]].pos[1];
+                if (y < low) low = y;
+            }
+            if (low >= 0.30f) continue; /* the gun, over everything */
+            for (i = 0; i < 3; i++) {
+                const float *p = m.verts[m.indices[t + i]].pos;
+                float r = sqrtf(p[0] * p[0] + p[2] * p[2]);
+                if (r > reach) reach = r;
+            }
+        }
+        scene3dMeshClear(&m);
+        UT_ASSERT(scene3dModelBaseFull(&m, team, false));
+        for (i = 0; i < m.vertCount; i++) {
+            const float *p = m.verts[i].pos;
+            if (p[1] > kerbTop && p[1] < 0.30f) {
+                float r = sqrtf(p[0] * p[0] + p[2] * p[2]);
+                if (r < nearest) nearest = r;
+            }
+        }
+        UT_ASSERT_MSG(reach > 0.4f && nearest > reach + 0.01f,
+                      "tank reaches %f, the nearest prop is at %f",
+                      (double)reach, (double)nearest);
+    }
+
     scene3dMeshFree(&m);
     return 0;
 }

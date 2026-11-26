@@ -606,9 +606,11 @@ bool scene3dModelWreckFull(Scene3dMesh *out);
  *            the cupola tipped and then gone, rubble and scorch, to a low
  *            ruin. The apron's edge lasts to the end.
  *   base     a concrete pad with a kerb and joints, a disc and markings in
- *            the owner's colour, bollards, a fuel tank on saddles, a pump
+ *            the owner's colour, bollards, a fuel tank stood on end, a pump
  *            and hose, ammunition boxes and jerrycans, and the flagpole and
- *            its waving flag at SCENE3D_BASE_POLE_*.
+ *            its waving flag at SCENE3D_BASE_POLE_*. The props stand in the
+ *            corners, clear of the fuller tank turning on the spot in the
+ *            middle of the pad.
  *   boat     a steel landing craft with a bow ramp, an open well deck with
  *            tread strips at SCENE3D_BOAT_DECK_HEIGHT, frames, bollards and a
  *            rubbing strake. The fuller tank on a boat rides it.

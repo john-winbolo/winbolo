@@ -680,6 +680,11 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
   v->hoverMesh = buildHoverMesh(v->gpu);
   v->gunsightMesh = buildGunsightMesh(v->gpu);
   v->selfMesh = buildSelfMesh(v->gpu);
+  /* A quality forced on the drawer holds from the first frame, before any
+   * host sets one. */
+  if (scene3dGpuForcedQuality(v->gpu) != SCENE3D_QUALITY_DEFAULT) {
+    scene3dViewSetQuality(v, SCENE3D_VIEW_QUALITY_MEDIUM);
+  }
   return v;
 }
 
@@ -2779,6 +2784,96 @@ static bool viewKeepSquare(Scene3dMesh *m, float x0, float z0, float lo[3],
   return kept > 0;
 }
 
+/* The point a fraction t of the way from a to b, every part of the vertex
+ * taken along with it. */
+static void viewLerpVertex(Scene3dVertex *out, const Scene3dVertex *a,
+                           const Scene3dVertex *b, float t) {
+  for (int k = 0; k < 3; k++) {
+    out->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * t;
+    out->normal[k] = a->normal[k] + (b->normal[k] - a->normal[k]) * t;
+  }
+  for (int k = 0; k < 2; k++) {
+    out->uv[k] = a->uv[k] + (b->uv[k] - a->uv[k]) * t;
+    out->tag[k] = a->tag[k] + (b->tag[k] - a->tag[k]) * t;
+  }
+  for (int k = 0; k < 4; k++) {
+    out->rgba[k] = (uint8_t)((float)a->rgba[k] +
+                             ((float)b->rgba[k] - (float)a->rgba[k]) * t +
+                             0.5f);
+  }
+}
+
+/* The most corners a triangle cut to a square can have. */
+#define VIEW_CLIP_MAX 8
+
+/* Adds to the mesh the part over the square whose north west corner is
+ * (x0, z0) of each triangle lying on the ground whose middle is off the
+ * square but which reaches over it: the ground of a run of level squares is
+ * built as a few long triangles, whose middles may all lie off any one
+ * square of it. viewKeepSquare then keeps the parts and drops the rest. */
+static void viewCutToSquare(Scene3dMesh *m, float x0, float z0) {
+  const float edge = 0.001f, standing = 0.02f;
+  const uint32_t count = m->indexCount;
+  for (uint32_t i = 0; i + 2 < count; i += 3) {
+    Scene3dVertex poly[VIEW_CLIP_MAX], next[VIEW_CLIP_MAX];
+    int n = 3;
+    for (int k = 0; k < 3; k++) {
+      poly[k] = m->verts[m->indices[i + (uint32_t)k]];
+    }
+    float cx = (poly[0].pos[0] + poly[1].pos[0] + poly[2].pos[0]) / 3.0f - x0;
+    float cy = (poly[0].pos[1] + poly[1].pos[1] + poly[2].pos[1]) / 3.0f;
+    float cz = (poly[0].pos[2] + poly[1].pos[2] + poly[2].pos[2]) / 3.0f - z0;
+    if (cy > standing || (cx >= -edge && cz >= -edge && cx <= 1.0f + edge &&
+                          cz <= 1.0f + edge)) {
+      continue;
+    }
+    /* Cut against x >= x0, x <= x0 + 1, z >= z0 and z <= z0 + 1 in turn. */
+    for (int side = 0; side < 4 && n >= 3; side++) {
+      int axis = side < 2 ? 0 : 2;
+      float bound = (side & 1) ? (axis == 0 ? x0 : z0) + 1.0f
+                               : (axis == 0 ? x0 : z0);
+      float sign = (side & 1) ? -1.0f : 1.0f;
+      int m2 = 0;
+      for (int k = 0; k < n; k++) {
+        const Scene3dVertex *a = &poly[k];
+        const Scene3dVertex *b = &poly[(k + 1) % n];
+        float da = (a->pos[axis] - bound) * sign;
+        float db = (b->pos[axis] - bound) * sign;
+        if (da >= 0.0f && m2 < VIEW_CLIP_MAX) {
+          next[m2++] = *a;
+        }
+        if (((da >= 0.0f) != (db >= 0.0f)) && m2 < VIEW_CLIP_MAX) {
+          viewLerpVertex(&next[m2++], a, b, da / (da - db));
+        }
+      }
+      n = m2;
+      memcpy(poly, next, sizeof(Scene3dVertex) * (size_t)n);
+    }
+    if (n < 3) {
+      continue;
+    }
+    float area = 0.0f;
+    for (int k = 0; k < n; k++) {
+      const Scene3dVertex *a = &poly[k];
+      const Scene3dVertex *b = &poly[(k + 1) % n];
+      area += a->pos[0] * b->pos[2] - b->pos[0] * a->pos[2];
+    }
+    if (fabsf(area) < 1.0e-5f ||
+        !scene3dMeshReserve(m, (uint32_t)n, (uint32_t)(n - 2) * 3u)) {
+      continue;
+    }
+    uint32_t first = m->vertCount;
+    for (int k = 0; k < n; k++) {
+      m->verts[m->vertCount++] = poly[k];
+    }
+    for (int k = 1; k + 1 < n; k++) {
+      m->indices[m->indexCount++] = first;
+      m->indices[m->indexCount++] = first + (uint32_t)k;
+      m->indices[m->indexCount++] = first + (uint32_t)k + 1u;
+    }
+  }
+}
+
 /* Builds the square into v->scratch and draws it into the picture's target,
  * which is already the right size. */
 static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
@@ -2814,8 +2909,15 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   /* The skin's images, as the view's own ground wears them. */
   viewSyncGroundImages(v);
   scene3dGroundSeenSetSurfaces(seen, v->seen->surfaces);
+  /* Built as the view's own chunks are, so that at ultra quality the
+   * picture has the fuller pillbox, base, boat and mine and ultra quality's
+   * own buildings and ground, as the map beside it does. Built here, on the
+   * frame's thread, not by the ground's workers. */
+  bool ultra = v->quality == SCENE3D_QUALITY_ULTRA;
+  scene3dGroundSeenSetUltra(seen, ultra);
   scene3dGroundSeenSetModels(seen,
-                             scene3dSkinHasProvider(v->skin)
+                             ultra ? scene3dSkinBuildModelFull
+                             : scene3dSkinHasProvider(v->skin)
                                  ? scene3dSkinBuildModel
                                  : NULL,
                              v->skin);
@@ -2827,6 +2929,12 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
       tiles ? SCENE3D_GROUND_STYLE_TILES : SCENE3D_GROUND_STYLE_PAINTED);
   free(om);
   free(seen);
+  if (ok && ultra) {
+    viewCutToSquare(&v->scratch, (float)sq, (float)sq);
+    for (int i = 0; i < images->count; i++) {
+      viewCutToSquare(&images->mesh[i], (float)sq, (float)sq);
+    }
+  }
   float lo[3], hi[3];
   bool any = ok && viewKeepSquare(&v->scratch, (float)sq, (float)sq, lo, hi);
   /* The square's models with images are kept as its ground is, and the
@@ -3078,7 +3186,12 @@ bool scene3dViewGroundTiles(const Scene3dView *v) {
 
 void scene3dViewSetQuality(Scene3dView *v, int level) {
   if (v != NULL) {
-    v->quality = level <= SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_QUALITY_LOW
+    /* A quality forced on the drawer from the environment is the view's
+     * too, so the ground, the models and the frame are all built for the
+     * level the frame is drawn at. */
+    uint32_t forced = scene3dGpuForcedQuality(v->gpu);
+    v->quality = forced != SCENE3D_QUALITY_DEFAULT ? forced
+               : level <= SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_QUALITY_LOW
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;

@@ -4375,6 +4375,25 @@ static void meScriptShot(SDL_Renderer *renderer) {
 }
 
 #ifdef MAPEDITOR_VIEW3D
+/* The 3D preview's quality, kept in the [MAPEDITOR] section of the prefs
+ * document. Until one is picked there it is the game's own 3D quality
+ * setting from the same document, so the map is seen as players see it. */
+#define ME_VIEW3D_QUALITY_KEY "3D View Quality"
+
+static void meLoadView3dQuality(void) {
+    char game[16];
+    char val[16];
+    prefsGetString("WINDOW", ME_VIEW3D_QUALITY_KEY, "1", game, sizeof(game));
+    prefsGetString("MAPEDITOR", ME_VIEW3D_QUALITY_KEY, game, val, sizeof(val));
+    meView3dSetQuality(SDL_atoi(val));
+}
+
+static void meSaveView3dQuality(void) {
+    char val[16];
+    snprintf(val, sizeof(val), "%d", meView3dQuality());
+    prefsSetString("MAPEDITOR", ME_VIEW3D_QUALITY_KEY, val);
+}
+
 /* Switch the 3D preview on or off. Switched on, its camera starts over the
  * square the canvas is centred on. */
 static void meToggleView3d(MapEditorState *ed) {
@@ -4502,6 +4521,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
     /* Load recent files from INI */
     meLoadRecentFiles(ed);
+#ifdef MAPEDITOR_VIEW3D
+    meLoadView3dQuality();
+#endif
 
     /* Load or create map */
     if (mapPath) {
@@ -5667,7 +5689,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH);
         }
         mapEditorImguiSetView3d(ed->showView3d,
-                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
+                                meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason(),
+                                meView3dQuality());
 #endif
 
         mapEditorImguiSetHeightsOnly(ed->showHeightsOnly);
@@ -5805,6 +5828,10 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         }
 #ifdef MAPEDITOR_VIEW3D
         if (menuAction.toggleView3d) meToggleView3d(ed);
+        if (menuAction.wantView3dQuality) {
+            meView3dSetQuality(menuAction.view3dQuality);
+            meSaveView3dQuality();
+        }
 #endif
         if (menuAction.toggleHeightsOnly) {
             ed->showHeightsOnly = !ed->showHeightsOnly;

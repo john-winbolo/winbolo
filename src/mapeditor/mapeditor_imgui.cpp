@@ -214,11 +214,14 @@ void mapEditorImguiSetHeightsOnly(bool shown) {
 static bool s_view3dOffered = false;
 static bool s_view3dShown = false;
 static const char *s_view3dReason = nullptr;
+static int s_view3dQuality = 1;
 
-void mapEditorImguiSetView3d(bool shown, const char *unavailableReason) {
+void mapEditorImguiSetView3d(bool shown, const char *unavailableReason,
+                             int quality) {
     s_view3dOffered = true;
     s_view3dShown = shown;
     s_view3dReason = unavailableReason;
+    s_view3dQuality = quality;
 }
 
 void mapEditorImguiMenuBar(MapEditorMenuAction *action,
@@ -426,6 +429,19 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
                 if (s_view3dReason != nullptr &&
                     ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                     ImGui::SetTooltip("%s", s_view3dReason);
+                }
+                /* The levels of the game's 3D quality setting, so a map can
+                   be seen as players will see it. */
+                if (ImGui::BeginMenu("3D Quality", s_view3dReason == nullptr)) {
+                    const char *levels[] = { "Low", "Medium", "High", "Ultra" };
+                    for (int level = 0; level < 4; level++) {
+                        if (ImGui::MenuItem(levels[level], nullptr,
+                                            s_view3dQuality == level)) {
+                            action->wantView3dQuality = true;
+                            action->view3dQuality = level;
+                        }
+                    }
+                    ImGui::EndMenu();
                 }
             }
             if (hasSettings) {

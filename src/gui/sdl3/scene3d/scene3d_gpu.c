@@ -955,9 +955,10 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     return NULL;
   }
   gpu->device = device;
-  /* WINBOLO_SCENE3D_QUALITY=low|medium|high draws every frame at that
+  /* WINBOLO_SCENE3D_QUALITY=low|medium|high|ultra draws every frame at that
    * quality whatever the frame asks for: for measuring, and for trying a
-   * quality before anything sets one. */
+   * quality before anything sets one. The view builds its ground and models
+   * at the same quality (scene3dGpuForcedQuality). */
   const char *forced = SDL_getenv("WINBOLO_SCENE3D_QUALITY");
   if (forced != NULL) {
     gpu->forcedQuality = SDL_strcasecmp(forced, "low") == 0      ? SCENE3D_QUALITY_LOW
@@ -1212,6 +1213,10 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
 
 int scene3dGpuSamples(const Scene3dGpu *gpu) {
   return gpu != NULL ? scene3dSampleCountNumber(gpu->sampleCount) : 1;
+}
+
+uint32_t scene3dGpuForcedQuality(const Scene3dGpu *gpu) {
+  return gpu != NULL ? gpu->forcedQuality : SCENE3D_QUALITY_DEFAULT;
 }
 
 /* Makes one of a mesh's two buffers at least `needed` bytes, with room to

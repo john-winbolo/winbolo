@@ -116,6 +116,8 @@ static float s_zoom = 1.0f;
 static float s_focusX = (float)MAP_ARRAY_SIZE * 0.5f;
 static float s_focusY = (float)MAP_ARRAY_SIZE * 0.5f;
 static float s_heading = 0.0f;
+/* SCENE3D_VIEW_QUALITY_*, set on the view as each picture is drawn. */
+static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
 
 /* The size of the last picture, for panning about its middle. */
 static bool  s_havePicture = false;
@@ -572,6 +574,16 @@ static bool makeView(SDL_Renderer *renderer) {
   return true;
 }
 
+int meView3dQuality(void) {
+  return s_quality;
+}
+
+void meView3dSetQuality(int level) {
+  s_quality = level < SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_VIEW_QUALITY_LOW
+            : level > SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_VIEW_QUALITY_ULTRA
+                                                  : level;
+}
+
 void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
                   int x, int y, int w, int h) {
   if (renderer == NULL || mp == NULL || *mp == NULL || bs == NULL ||
@@ -630,6 +642,7 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
   if (dt > 0.25f) dt = 0.25f;
   s_lastNs = now;
 
+  scene3dViewSetQuality(s_view, s_quality);
   scene3dViewSetSlide(s_view, s_slide);
   scene3dViewSetZoom(s_view, s_zoom);
   scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_heading);

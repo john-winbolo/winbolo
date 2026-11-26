@@ -23,7 +23,10 @@
  * changes made while builds are under way, with a model
  * builder that gives some models images and fails others,
  * and that model builder is only ever called on the thread
- * that drives the builder.
+ * that drives the builder. Forgetting lets go of the memory
+ * the builds' meshes grew to, but not of a build the caller
+ * holds, and the kept models are held to a cap by letting go
+ * of those used longest ago.
  *********************************************************/
 
 #include <stdlib.h>
@@ -394,7 +397,31 @@ static int runBuilder(int threads) {
     UT_ASSERT(threads == 0 || wanted > 0);
     UT_ASSERT(SDL_GetAtomicInt(&gPrepared) == 0);
 
-    /* A builder started and forgotten leaves nothing in hand. */
+    /* The builds' meshes hold the memory they grew to. A build the caller
+     * holds keeps its meshes through a forget; once given back, a forget
+     * lets them go with the rest. */
+    UT_ASSERT(scene3dGroundBuilderBuildBytes(builder) > 0);
+    {
+        Scene3dGroundBuilt *b;
+        uint32_t verts;
+        uint64_t hash;
+        UT_ASSERT(scene3dGroundBuilderStart(builder, seen, om, NULL, heights,
+                                            BX, BY,
+                                            SCENE3D_GROUND_STYLE_PAINTED, true));
+        while ((b = scene3dGroundBuilderTake(builder)) == NULL) SDL_Delay(1);
+        verts = b->mesh.vertCount;
+        hash = scene3dGroundMeshHash(&b->mesh);
+        scene3dGroundBuilderForget(builder);
+        UT_ASSERT(b->mesh.verts != NULL && b->mesh.vertCount == verts);
+        UT_ASSERT(scene3dGroundMeshHash(&b->mesh) == hash);
+        UT_ASSERT(scene3dGroundBuilderBuildBytes(builder) > 0);
+        scene3dGroundBuilderGive(builder, b);
+        scene3dGroundBuilderForget(builder);
+        UT_ASSERT(scene3dGroundBuilderBuildBytes(builder) == 0);
+    }
+
+    /* A builder started and forgotten leaves nothing in hand, and its
+     * meshes hold no memory. */
     UT_ASSERT(scene3dGroundBuilderStart(builder, seen, om, NULL, heights, BX,
                                         BY, SCENE3D_GROUND_STYLE_PAINTED,
                                         true));
@@ -402,6 +429,27 @@ static int runBuilder(int threads) {
     UT_ASSERT(scene3dGroundBuilderTake(builder) == NULL);
     UT_ASSERT(scene3dGroundBuilderBusy(builder) == 0);
     UT_ASSERT(SDL_GetAtomicInt(&gPrepared) == 0);
+    UT_ASSERT(scene3dGroundBuilderBuildBytes(builder) == 0);
+    {
+        size_t keptBytes = 1;
+        UT_ASSERT(scene3dGroundBuilderModels(builder, &keptBytes) == 0);
+        UT_ASSERT(keptBytes == 0);
+    }
+
+    /* A forgotten builder builds as before. */
+    {
+        Scene3dGroundBuilt *b;
+        UT_ASSERT(scene3dGroundBuilderStart(builder, seen, om, NULL, heights,
+                                            BX + 1, BY + 1,
+                                            SCENE3D_GROUND_STYLE_PAINTED, true));
+        while ((b = scene3dGroundBuilderTake(builder)) == NULL) SDL_Delay(1);
+        if (b->ok) {
+            UT_ASSERT(builtSame(seen, b, om, heights, &scratch, &images));
+        } else {
+            UT_ASSERT(b->wanted && threads > 0);
+        }
+        scene3dGroundBuilderGive(builder, b);
+    }
 
     scene3dGroundBuilderDestroy(builder);
     scene3dMeshFree(&scratch);
@@ -413,11 +461,150 @@ static int runBuilder(int threads) {
     return 0;
 }
 
+/* Builds a chunk on this thread with the builder's kept models and checks
+ * it is the chunk built from scratch. *made is how many models the builder
+ * had made for it. */
+static int buildNowSame(Scene3dGroundBuilder *builder, Scene3dGroundSeen *seen,
+                        const OverviewMap *om, const uint8_t *heights, int cx,
+                        int cy, Scene3dMesh *scratch,
+                        Scene3dGroundImages *images, const FakeModels *fake,
+                        int *made) {
+    Scene3dMesh now;
+    Scene3dGroundImages nowImages;
+    int k, before = fake->calls;
+    scene3dMeshInit(&now);
+    scene3dGroundImagesInit(&nowImages);
+    UT_ASSERT(scene3dGroundBuilderBuildNow(builder, seen, &now, &nowImages, om,
+                                           NULL, heights, cx, cy,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+    *made = fake->calls - before;
+    UT_ASSERT(scene3dGroundBuildChunkImages(seen, scratch, images, om, NULL,
+                                            heights, cx, cy,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(meshSame(&now, scratch));
+    UT_ASSERT(nowImages.count == images->count);
+    for (k = 0; k < images->count; k++) {
+        UT_ASSERT(nowImages.image[k] == images->image[k]);
+        UT_ASSERT(meshSame(&nowImages.mesh[k], &images->mesh[k]));
+    }
+    scene3dMeshFree(&now);
+    scene3dGroundImagesFree(&nowImages);
+    return 0;
+}
+
+/* The cap on the kept models' bytes: those used longest ago are let go, a
+ * chunk that wants one let go has it made again, on this thread, and comes
+ * out the same. P is the chunk with the evil pillbox, Q the one with the
+ * neutral base and the boat. */
+static int runModelCap(int threads) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    uint8_t *heights = (uint8_t *)calloc(MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    Scene3dGroundBuilder *builder = scene3dGroundBuilderCreate(threads);
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    const int px = BX + 1, py = BY + 1, qx = BX + 2, qy = BY;
+    Scene3dMesh scratch;
+    Scene3dGroundImages images;
+    FakeModels fake;
+    size_t bytesP = 0, bytesPQ = 0, bytes = 0;
+    int countPQ, count, calls, tries, made = 0;
+
+    UT_ASSERT(om != NULL && heights != NULL && seen != NULL && builder != NULL);
+    scene3dMeshInit(&scratch);
+    scene3dGroundImagesInit(&images);
+    fake.thread = SDL_GetCurrentThreadID();
+    fake.calls = 0;
+    fake.elsewhere = 0;
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetLitByDrawer(seen, true);
+    scene3dGroundSeenSetModels(seen, fakeModel, &fake);
+    scene3dGroundSeenSetUltra(seen, true);
+    fillBlock(om, heights);
+    memset(dirty, 0, sizeof(dirty));
+    scene3dGroundSync(seen, om, dirty);
+
+    /* P, then Q: Q keeps models P has not. */
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, px, py, &scratch,
+                           &images, &fake, &made) == 0);
+    scene3dGroundBuilderModels(builder, &bytesP);
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, qx, qy, &scratch,
+                           &images, &fake, &made) == 0);
+    countPQ = scene3dGroundBuilderModels(builder, &bytesPQ);
+    UT_ASSERT(bytesP > 0 && bytesPQ > bytesP);
+
+    /* P again, from its kept models alone, which are then the ones used
+     * last. */
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, px, py, &scratch,
+                           &images, &fake, &made) == 0);
+    UT_ASSERT(made == 0);
+
+    /* A cap below what is kept lets go of Q's own models first, and only as
+     * many as take the kept models under it. */
+    scene3dGroundBuilderSetModelBytes(builder, bytesPQ - 1);
+    count = scene3dGroundBuilderModels(builder, &bytes);
+    UT_ASSERT(bytes <= bytesPQ - 1);
+    UT_ASSERT(bytes >= bytesP);
+    UT_ASSERT(count < countPQ);
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, px, py, &scratch,
+                           &images, &fake, &made) == 0);
+    UT_ASSERT(made == 0);
+
+    /* Q on the builder: on threads it comes back wanting what was let go,
+     * which is made on this thread, and is then built as from scratch;
+     * without threads it is made as the chunk is built. */
+    calls = 0;
+    for (tries = 0; tries < 8; tries++) {
+        Scene3dGroundBuilt *b;
+        bool ok;
+        int before = fake.calls;
+        UT_ASSERT(scene3dGroundBuilderStart(builder, seen, om, NULL, heights,
+                                            qx, qy,
+                                            SCENE3D_GROUND_STYLE_PAINTED, true));
+        while ((b = scene3dGroundBuilderTake(builder)) == NULL) SDL_Delay(1);
+        calls += fake.calls - before;
+        ok = b->ok;
+        if (ok) {
+            UT_ASSERT(builtSame(seen, b, om, heights, &scratch, &images));
+        } else {
+            UT_ASSERT(b->wanted && threads > 0);
+        }
+        scene3dGroundBuilderGive(builder, b);
+        if (ok) break;
+    }
+    UT_ASSERT(tries < 8);
+    UT_ASSERT(threads == 0 || tries > 0);
+    UT_ASSERT(calls > 0);
+    UT_ASSERT(fake.elsewhere == 0);
+
+    /* Held to the cap all along, but for a single model larger than it. */
+    count = scene3dGroundBuilderModels(builder, &bytes);
+    UT_ASSERT(bytes <= bytesPQ - 1 || count == 1);
+
+    /* The builder's own cap again keeps everything. */
+    scene3dGroundBuilderSetModelBytes(builder, 0);
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, px, py, &scratch,
+                           &images, &fake, &made) == 0);
+    UT_ASSERT(buildNowSame(builder, seen, om, heights, qx, qy, &scratch,
+                           &images, &fake, &made) == 0);
+    count = scene3dGroundBuilderModels(builder, &bytes);
+    UT_ASSERT(count == countPQ && bytes == bytesPQ);
+
+    scene3dGroundBuilderDestroy(builder);
+    scene3dMeshFree(&scratch);
+    scene3dGroundImagesFree(&images);
+    free(seen);
+    free(heights);
+    free(om);
+    return 0;
+}
+
 int run_scene3d_ground_builder(void) {
     int threads[3] = {2, 1, 0};
     int i;
     for (i = 0; i < 3; i++) {
         int rc = runBuilder(threads[i]);
+        if (rc != 0) return rc;
+        rc = runModelCap(threads[i]);
         if (rc != 0) return rc;
     }
     return 0;

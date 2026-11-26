@@ -621,7 +621,9 @@ uint64_t scene3dGroundMeshHash(const Scene3dMesh *mesh);
  * ever called on the caller's thread, from scene3dGroundBuilderBuildNow and
  * scene3dGroundBuilderTake. A build that needs a model the builder does not
  * have yet comes back wanting it (Scene3dGroundBuilt.wanted), and Take has
- * then made it, for the chunk to be started again. */
+ * then made it, for the chunk to be started again. The kept models are held
+ * to a cap on their bytes (scene3dGroundBuilderSetModelBytes) by letting go
+ * of those used longest ago, which are made again when a build wants one. */
 typedef struct Scene3dGroundBuilder Scene3dGroundBuilder;
 #define SCENE3D_GROUND_THREADS_MAX 4
 
@@ -685,8 +687,19 @@ void scene3dGroundBuilderGive(Scene3dGroundBuilder *builder,
  * indices. */
 int scene3dGroundBuilderModels(Scene3dGroundBuilder *builder, size_t *bytes);
 
-/* Drops every build not taken, waiting for those being built, and with none
- * left in hand lets the kept models go: for when every chunk is to be built
+/* The most bytes the kept models come to before those used longest ago are
+ * let go, as another is kept; 0 for the builder's own cap (16 MB). Lowering
+ * it lets go of models straight away. Called on the caller's thread. */
+void scene3dGroundBuilderSetModelBytes(Scene3dGroundBuilder *builder,
+                                       size_t most);
+
+/* The bytes of memory the meshes of the builds not waiting or being built
+ * hold, as far as they have grown, whether they are in use or not. */
+size_t scene3dGroundBuilderBuildBytes(Scene3dGroundBuilder *builder);
+
+/* Drops every build not taken, waiting for those being built, lets go of
+ * the memory the meshes of every build not taken grew to, and with none left
+ * in hand lets the kept models go: for when every chunk is to be built
  * again, or its models have changed. */
 void scene3dGroundBuilderForget(Scene3dGroundBuilder *builder);
 

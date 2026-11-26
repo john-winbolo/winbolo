@@ -10075,8 +10075,23 @@ int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
  * or when a job asked for one the builder did not have: the job is then
  * built again with it once the caller has taken it, since a model builder
  * (a skin's, which reads files) is called on the caller's thread only. They
- * are kept under a lock of their own and never change once kept, and they
- * are let go only with no job being built. */
+ * are kept under a lock of their own and never change once kept. A job
+ * copies a model into its chunk under that lock, so none holds one past it.
+ * All of them are let go only with no job being built; and where they come
+ * to more than the builder's cap (GROUND_MODELS_BYTES_MAX), those used
+ * longest ago are let go as another is kept, on the caller's thread, under
+ * the same lock. A job that then wants one let go comes back wanting it, as
+ * for one never made. */
+
+/* The most bytes of vertices and indices the kept models come to before
+ * those used longest ago are let go. A map has at most 16 pillboxes and 16
+ * bases, so every chunk of a map at once wants at most 16 pillboxes, 16
+ * bases, a boat, a mine and the trees' forms: at ultra quality, or with a
+ * skin, each pillbox about 240 to 340 KB and each base about 215 KB, about
+ * 9 MB in all, far more than the few chunks a frame builds want. The cap
+ * leaves room over that; it is reached in a long game where every damage
+ * stage of every owner's pillbox has been drawn. */
+#define GROUND_MODELS_BYTES_MAX ((size_t)16 * 1024 * 1024)
 
 /* One model as the model builder made it, and what it was asked. */
 typedef struct GroundModel {
@@ -10087,6 +10102,8 @@ typedef struct GroundModel {
   bool        ok;        /* what the model builder returned */
   unsigned    image;
   Scene3dMesh mesh;
+  size_t      bytes;     /* of the mesh's vertices and indices */
+  uint64_t    used;      /* the models' clock when it was last asked for */
 } GroundModel;
 
 struct GroundModels {
@@ -10095,6 +10112,9 @@ struct GroundModels {
   int                   count, cap;
   Scene3dGroundModelFn  fn; /* who made them */
   void                 *ctx;
+  size_t                bytes; /* of every kept model's mesh */
+  size_t                most;  /* the cap on bytes */
+  uint64_t              clock; /* counts the times a model is asked for */
 };
 
 /* A model a job wanted and its builder did not have. */
@@ -10156,7 +10176,8 @@ static bool wantSame(int kind, int param, const uint8_t *colour,
          (colour == NULL || memcmp(colour, colour2, 4) == 0);
 }
 
-/* The kept model for this key, or NULL. The caller holds the lock. */
+/* The kept model for this key, or NULL, noted as used now. The caller holds
+ * the lock. */
 static GroundModel *modelsFind(GroundModels *m, int kind, int param,
                                const uint8_t *colour, bool withImage) {
   int i;
@@ -10164,10 +10185,36 @@ static GroundModel *modelsFind(GroundModels *m, int kind, int param,
     GroundModel *e = m->list[i];
     if (wantSame(kind, param, colour, withImage, e->kind, e->param,
                  e->coloured, e->colour, e->withImage)) {
+      e->used = ++m->clock;
       return e;
     }
   }
   return NULL;
+}
+
+static size_t meshBytes(const Scene3dMesh *mesh) {
+  return sizeof(Scene3dVertex) * (size_t)mesh->vertCount +
+         sizeof(uint32_t) * (size_t)mesh->indexCount;
+}
+
+/* Lets go of the models used longest ago, other than keep, while the kept
+ * models come to more than the cap. The caller holds the lock and is on the
+ * caller's thread. */
+static void modelsTrim(GroundModels *m, const GroundModel *keep) {
+  while (m->bytes > m->most && m->count > 1) {
+    int i, oldest = -1;
+    GroundModel *e;
+    for (i = 0; i < m->count; i++) {
+      if (m->list[i] == keep) continue;
+      if (oldest < 0 || m->list[i]->used < m->list[oldest]->used) oldest = i;
+    }
+    if (oldest < 0) return;
+    e = m->list[oldest];
+    m->list[oldest] = m->list[--m->count];
+    m->bytes -= e->bytes;
+    scene3dMeshFree(&e->mesh);
+    free(e);
+  }
 }
 
 /* Builds a model with the kept models' builder on the calling thread, which
@@ -10186,6 +10233,7 @@ static GroundModel *modelsAdd(GroundModels *m, int kind, int param,
   scene3dMeshInit(&e->mesh);
   e->ok = m->fn(m->ctx, &e->mesh, kind, param, colour,
                 withImage ? &e->image : NULL);
+  e->bytes = meshBytes(&e->mesh);
   SDL_LockMutex(m->lock);
   had = modelsFind(m, kind, param, colour, withImage);
   if (had == NULL && m->count == m->cap) {
@@ -10198,9 +10246,12 @@ static GroundModel *modelsAdd(GroundModels *m, int kind, int param,
     }
   }
   if (had == NULL && m->count < m->cap) {
+    e->used = ++m->clock;
     m->list[m->count++] = e;
+    m->bytes += e->bytes;
     had = e;
     e = NULL;
+    modelsTrim(m, had);
   }
   SDL_UnlockMutex(m->lock);
   if (e != NULL) {
@@ -10219,6 +10270,7 @@ static void modelsClear(GroundModels *m) {
     free(m->list[i]);
   }
   m->count = 0;
+  m->bytes = 0;
   SDL_UnlockMutex(m->lock);
 }
 
@@ -10272,6 +10324,14 @@ static void jobWant(GroundJob *j, int kind, int param, const uint8_t *colour,
   }
 }
 
+/* Appends a kept model to out, and gives its image. The caller holds the
+ * models' lock. */
+static int modelCopy(Scene3dMesh *out, const GroundModel *e, unsigned *image) {
+  if (!meshAppendCopy(out, &e->mesh)) return MODEL_FAILED;
+  if (image != NULL) *image = e->image;
+  return e->ok ? MODEL_BUILT : MODEL_FAILED;
+}
+
 /* A model for the chunk being built from its build's model builder, which is
  * not NULL: called directly for a build with no kept models, and otherwise
  * the kept copy, made here when the build may call the model builder. */
@@ -10281,14 +10341,25 @@ static int callModel(Scene3dMesh *out, int kind, int param,
   GroundModels *m = b->models;
   bool withImage = image != NULL;
   GroundModel *e;
+  int got = MODEL_WANTED;
   if (m == NULL) {
     return b->fn(b->ctx, out, kind, param, colour, image) ? MODEL_BUILT
                                                           : MODEL_FAILED;
   }
+  /* Copied while the lock is held, since the caller's thread may let a kept
+     model go once it is free. */
   SDL_LockMutex(m->lock);
   e = modelsFind(m, kind, param, colour, withImage);
+  if (e != NULL) got = modelCopy(out, e, image);
   SDL_UnlockMutex(m->lock);
-  if (e == NULL && b->fill) e = modelsAdd(m, kind, param, colour, withImage);
+  if (e == NULL && b->fill) {
+    e = modelsAdd(m, kind, param, colour, withImage);
+    if (e != NULL) {
+      SDL_LockMutex(m->lock);
+      got = modelCopy(out, e, image);
+      SDL_UnlockMutex(m->lock);
+    }
+  }
   if (e == NULL) {
     if (b->fill) {
       /* Kept nowhere, for want of memory: made for this build alone. */
@@ -10298,9 +10369,7 @@ static int callModel(Scene3dMesh *out, int kind, int param,
     jobWant(b->job, kind, param, colour, withImage);
     return MODEL_WANTED;
   }
-  if (!meshAppendCopy(out, &e->mesh)) return MODEL_FAILED;
-  if (image != NULL) *image = e->image;
-  return e->ok ? MODEL_BUILT : MODEL_FAILED;
+  return got;
 }
 
 /* Folds bytes into a running hash, eight at a time. */
@@ -10435,6 +10504,7 @@ Scene3dGroundBuilder *scene3dGroundBuilderCreate(int threads) {
   }
   b->lock = SDL_CreateMutex();
   b->models.lock = SDL_CreateMutex();
+  b->models.most = GROUND_MODELS_BYTES_MAX;
   b->work = SDL_CreateCondition();
   b->done = SDL_CreateCondition();
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
@@ -10660,9 +10730,7 @@ int scene3dGroundBuilderModels(Scene3dGroundBuilder *b, size_t *bytes) {
   SDL_LockMutex(b->models.lock);
   count = b->models.count;
   for (i = 0; i < count; i++) {
-    const Scene3dMesh *m = &b->models.list[i]->mesh;
-    sum += sizeof(Scene3dVertex) * (size_t)m->vertCount +
-           sizeof(uint32_t) * (size_t)m->indexCount;
+    sum += b->models.list[i]->bytes;
   }
   SDL_UnlockMutex(b->models.lock);
   if (bytes != NULL) *bytes = sum;
@@ -10688,6 +10756,15 @@ void scene3dGroundBuilderForget(Scene3dGroundBuilder *b) {
       b->job[i]->state = JOB_FREE;
     }
   }
+  /* What each free job's meshes grew to for the chunks it built is let go,
+     to grow again only as far as the chunks built from now on need. A job
+     taken and not given back is the caller's. */
+  for (i = 0; i < GROUND_JOBS; i++) {
+    if (b->job[i]->state == JOB_FREE) {
+      scene3dMeshFree(&b->job[i]->out.mesh);
+      scene3dGroundImagesFree(&b->job[i]->out.images);
+    }
+  }
   /* A job taken and not given back holds models of its own. */
   if (!anyJob(b)) {
     modelsClear(&b->models);
@@ -10695,6 +10772,35 @@ void scene3dGroundBuilderForget(Scene3dGroundBuilder *b) {
     b->models.ctx = NULL;
   }
   SDL_UnlockMutex(b->lock);
+}
+
+size_t scene3dGroundBuilderBuildBytes(Scene3dGroundBuilder *b) {
+  size_t sum = 0;
+  int i, k;
+  if (b == NULL) return 0;
+  SDL_LockMutex(b->lock);
+  for (i = 0; i < GROUND_JOBS; i++) {
+    const Scene3dGroundBuilt *out = &b->job[i]->out;
+    if (b->job[i]->state == JOB_WAITING || b->job[i]->state == JOB_BUILDING) {
+      continue;
+    }
+    sum += sizeof(Scene3dVertex) * (size_t)out->mesh.vertCap +
+           sizeof(uint32_t) * (size_t)out->mesh.indexCap;
+    for (k = 0; k < SCENE3D_GROUND_IMAGES_MAX; k++) {
+      sum += sizeof(Scene3dVertex) * (size_t)out->images.mesh[k].vertCap +
+             sizeof(uint32_t) * (size_t)out->images.mesh[k].indexCap;
+    }
+  }
+  SDL_UnlockMutex(b->lock);
+  return sum;
+}
+
+void scene3dGroundBuilderSetModelBytes(Scene3dGroundBuilder *b, size_t most) {
+  if (b == NULL) return;
+  SDL_LockMutex(b->models.lock);
+  b->models.most = most > 0 ? most : GROUND_MODELS_BYTES_MAX;
+  modelsTrim(&b->models, NULL);
+  SDL_UnlockMutex(b->models.lock);
 }
 
 bool scene3dGroundBuilderBuildNow(Scene3dGroundBuilder *b,
