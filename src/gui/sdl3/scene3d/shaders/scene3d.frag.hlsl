@@ -971,6 +971,24 @@ float3 ultraBaseOf(uint own, bool asphalt) {
   return float3(104.0, 152.0, 70.0) / 255.0;
 }
 
+/* Remembered ground's colour at ultra quality, part of the way remembered:
+ * it loses most of its colour and turns a little cool, as at the other
+ * qualities, but in place of being darkened all over its brightness is
+ * drawn towards a middle grey and lowered a little, so dark leaves and
+ * forest floor stay readable and fine light and dark detail is flattened,
+ * as something not seen now is remembered without its detail. A colour
+ * that is black stays black; one nearly so is lifted at most threefold. */
+float3 ultraForget(float3 rgb, float part) {
+  const float3 greyOf = float3(0.30, 0.59, 0.11);
+  float3 cool = uLitTint.rgb / max(dot(uLitTint.rgb, greyOf), 1e-3);
+  float grey = dot(rgb, greyOf);
+  float3 c = grey + (rgb - grey) * (1.0 - uLit.z * part);
+  c *= lerp(float3(1.0, 1.0, 1.0), cool, part);
+  float target = lerp(grey, (0.22 + (grey - 0.22) * 0.6) * 0.78, part);
+  float now = dot(c, greyOf);
+  return c * min(target / max(now, 1e-4), 3.0);
+}
+
 /* What the start of main() does to remembered ground, done to a colour that
  * the look below has worked out from the vertex's colour as it was built. */
 float3 ultraRemembered(float3 rgb, float2 at) {
@@ -980,9 +998,7 @@ float3 ultraRemembered(float3 rgb, float2 at) {
   float4 litHere = uLitMap.SampleLevel(uLitSampler, at / 256.0, 0.0);
   float part = rememberedAt(litHere);
   if (part > 0.0) {
-    float grey = dot(rgb, float3(0.30, 0.59, 0.11));
-    rgb = grey + (rgb - grey) * (1.0 - uLit.z * part);
-    rgb *= lerp(float3(1.0, 1.0, 1.0), uLitTint.rgb, part);
+    rgb = ultraForget(rgb, part);
   }
   float glow = uLit.w < 1.5 ? (1.0 - litHere.b) * uLit.w : 0.0;
   if (glow > 0.0) {
@@ -998,7 +1014,7 @@ float3 ultraRemembered(float3 rgb, float2 at) {
  * (rememberedGrey in scene3d_ground.c, SCENE3D_REMEMBERED_* in
  * scene3d_ground.h); how far remembered it is is found again as the share
  * whose colour comes nearest raw's, and the shade as what is left over. */
-float3 ultraAsBuilt(float3 look, float3 raw, float3 base) {
+float3 ultraAsBuilt(float3 look, float3 raw, float3 base, out float part) {
   const float3 greyOf = float3(0.30, 0.59, 0.11);
   const float3 tint = float3(150.0, 158.0, 176.0) / 255.0;
   float baseGrey = dot(base, greyOf);
@@ -1019,9 +1035,8 @@ float3 ultraAsBuilt(float3 look, float3 raw, float3 base) {
   float3 built = (baseGrey + (base - baseGrey) * (1.0 - 0.72 * best)) *
                  (1.0 + (tint - 1.0) * best);
   float shade = min(dot(raw, greyOf) / max(dot(built, greyOf), 1e-3), 1.6);
-  float lookGrey = dot(look, greyOf);
-  return (lookGrey + (look - lookGrey) * (1.0 - 0.72 * best)) *
-         (1.0 + (tint - 1.0) * best) * shade;
+  part = best;
+  return (best > 0.0 ? ultraForget(look, best) : look) * shade;
 }
 
 /* Smooth noise `scale` lumps to a square, going over to its average, 0.5,
@@ -2394,6 +2409,9 @@ float4 main(FragmentInput input) : SV_Target0 {
   }
   /* How wet and how much standing water ultra quality's ground is. */
   float ultraPool = 0.0;
+  /* How remembered the ground under the pixel is, 0 in sight to 1, for
+   * ultra quality, which tones down its detail there. */
+  float forgotten = 0.0;
 
   if (uLit.x > 0.5) {
     /* Remembered ground: the vertex colour loses some of its colour and is
@@ -2403,7 +2421,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     float4 litHere = uLitMap.SampleLevel(uLitSampler,
                                          input.worldPos.xz / 256.0, 0.0);
     float part = rememberedAt(litHere);
-    if (part > 0.0) {
+    if (part > 0.0 && uRich.x > 0.5) {
+      forgotten = part;
+      input.colour.rgb = ultraForget(input.colour.rgb, part);
+    } else if (part > 0.0) {
       float3 rgb = input.colour.rgb;
       float grey = dot(rgb, float3(0.30, 0.59, 0.11));
       rgb = grey + (rgb - grey) * (1.0 - uLit.z * part);
@@ -2659,10 +2680,14 @@ float4 main(FragmentInput input) : SV_Target0 {
       /* A water square's bed keeps the colours the builder gives it by
        * depth. */
       float3 ownBase = ultraBaseOf(ultraOwn, false);
+      /* How remembered the builder made the square, 0 in the game's view,
+       * which draws every square live and remembers it by the lit map. */
+      float built = 0.0;
       colour.rgb = ultraRemembered(
           ultraOwn == U_KIND_WATER ? look * min(rawColour.rgb / ownBase, 1.6)
-                                   : ultraAsBuilt(look, rawColour.rgb, ownBase),
+                                   : ultraAsBuilt(look, rawColour.rgb, ownBase, built),
           input.worldPos.xz);
+      forgotten = max(forgotten, built);
     }
 
     if (builtIn < 1.0) {
@@ -2727,6 +2752,8 @@ float4 main(FragmentInput input) : SV_Target0 {
 
     lightNormal = normalize(float3(normal.x * 1.7, normal.y, normal.z * 1.7));
     if (ultraLook) {
+      /* Remembered ground keeps little of its fine relief. */
+      ultraBump *= 1.0 - 0.7 * forgotten;
       lightNormal = normalize(lightNormal + float3(ultraBump.x, 0.0, ultraBump.y));
     }
   } else if (material > 5.5 && material < 6.5 && builtIn > 0.5) {
@@ -2765,9 +2792,12 @@ float4 main(FragmentInput input) : SV_Target0 {
       colour.rgb = lerp(colour.rgb, uFoam.rgb * 0.92, saturate(collar));
     }
   } else if (buildingPart != 0u) {
+    /* A remembered building keeps only half of its weathering. */
+    float3 plainBuilding = colour.rgb;
     colour.rgb = ultraBuildingLook(colour.rgb, buildingPart, material < 1.5,
                                    input.worldPos, normal, buildingOver, pixel,
                                    buildingWet);
+    colour.rgb = lerp(colour.rgb, plainBuilding, 0.5 * forgotten);
   } else if (ultraLook && normal.y > 0.5 &&
              ((material > 3.5 && material < 4.5) ||
               (material > 0.5 && material < 1.5))) {
@@ -2776,9 +2806,11 @@ float4 main(FragmentInput input) : SV_Target0 {
     float3 look = asphalt
                       ? ultraRoadLook(input.worldPos.xz, ultraSlots, pixel)
                       : ultraDeckLook(input.worldPos.xz, ultraOwn, pixel);
+    float built = 0.0;
     colour.rgb = ultraRemembered(
-        ultraAsBuilt(look, rawColour.rgb, ultraBaseOf(ultraOwn, asphalt)),
+        ultraAsBuilt(look, rawColour.rgb, ultraBaseOf(ultraOwn, asphalt), built),
         input.worldPos.xz);
+    forgotten = max(forgotten, built);
   } else if (material > 3.5 && material < 4.5 && builtIn > 0.5) {
     if (abs(normal.y) < 0.5) {
       /* Masonry: courses of bricks, every other course half a brick along. */
@@ -3265,6 +3297,22 @@ float4 main(FragmentInput input) : SV_Target0 {
     float sky = 0.86 + 0.14 * lightNormal.y +
                 0.05 * dot(lightNormal, float3(0.6, 0.0, -0.8));
     colour.rgb *= uAmbient.rgb * sky + uLightColour.rgb * facing;
+  }
+
+  if (forgotten > 0.0 && !(material > 6.5 && material < 7.5)) {
+    /* Ultra quality's remembered ground, lit: its shade and its shadows are
+     * lifted towards a middle grey, so that what lies in them, a forest's
+     * undersides above all, does not go black; light parts are left as
+     * they are. Water loses some of its colour too, keeping the sky in it. */
+    if (waterDone) {
+      float waterGrey = lumaOf(colour.rgb);
+      colour.rgb = lerp(colour.rgb, waterGrey * float3(0.94, 1.0, 1.08),
+                        0.45 * forgotten);
+    }
+    float litGrey = lumaOf(colour.rgb);
+    float lifted = max(litGrey, 0.30 + (litGrey - 0.30) * 0.55);
+    float gain = min(lerp(litGrey, lifted, forgotten) / max(litGrey, 1e-4), 2.5);
+    colour.rgb *= gain;
   }
 
   if (uLit.x > 0.5 && uLit.w > 1.5) {
