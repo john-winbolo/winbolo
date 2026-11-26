@@ -383,7 +383,9 @@ typedef struct Scene3dAtlas {
  * scene3dEntitiesBuild: a frame drawn with no build before it (a blacked-out
  * picture) shows no marks. scene3dEntitiesSetQuality takes a
  * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust and no
- * camera shake. */
+ * camera shake; at ultra explosions, gunfire, fire and smoke are fuller
+ * (see "ultra quality" in scene3d_entities.c) and otherwise all is as at
+ * high. */
 #define SCENE3D_CLEARINGS_MAX 16
 /* Where the last build had a tank or a builder standing, so the drawer can
  * thin the trees round it and whatever the lists name is never hidden by a

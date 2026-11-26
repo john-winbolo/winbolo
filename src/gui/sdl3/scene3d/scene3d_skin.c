@@ -677,6 +677,10 @@ static bool burstFromFile(Scene3dSkin *s, Scene3dMesh *out, int stage,
   return false;
 }
 
+bool scene3dSkinBursts(Scene3dSkin *s) {
+  return s != NULL && s->haveProvider && burstsReady(s);
+}
+
 /* A tank on a boat: tank_boat.glb, or with none boat.glb with tank.glb
  * standing on its deck and the built-in's white water, as
  * scene3dModelTankOnBoat puts the built-ins together. */

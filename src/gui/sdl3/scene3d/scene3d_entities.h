@@ -500,6 +500,11 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
                           Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
 void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
+/* Whether the explosion drawn is a skin's (scene3dSkinBursts): at ultra
+ * quality a skin's explosion is placed as at high, with nothing thrown or
+ * added round it, and only the built-in one is placed as the fuller blast.
+ * Off at the start, and kept across a reset. */
+void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
 /* Whether birds fly up out of forests (see Birds above). On at the start,
  * and kept across a reset. */
 void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);

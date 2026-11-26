@@ -267,6 +267,80 @@ bool scene3dModelShell(Scene3dMesh *out);
  * smoke is left. */
 bool scene3dModelExplosion(Scene3dMesh *out, int stage);
 
+/* The fuller explosion drawn at ultra quality, built in place of the one
+ * above when an explosion's param is SCENE3D_BLAST_PARAM(form, variant,
+ * stage): a white-hot flash far brighter than white, a fireball of soft
+ * overlapping lobes that cools from white through yellow and orange to dark
+ * red and turns into a column of dark smoke rising above it, dust rolling
+ * out low, and a ring running out along the ground a quarter of a square
+ * under the origin. Every lobe and wisp is a flat shape facing the eye
+ * (SCENE3D_MATERIAL_FACING), so the whole of it but the ring is a picture
+ * that turns to face the eye round the origin. variant (0 ..
+ * SCENE3D_BLAST_VARIANTS - 1) lays the lobes out another way; form is
+ * SCENE3D_BLAST_SHELL, or SCENE3D_BLAST_BIG for a tank blowing up: more
+ * lobes, a flash that lasts longer and a taller, blacker column. Every
+ * triangle is see-through. The entity builder places these params only
+ * where the explosion is the built-in one (scene3dEntitiesSetSkinBurstsIn):
+ * a skin's explosion is placed by its stage as at any other quality. */
+#define SCENE3D_BLAST_SHELL    0
+#define SCENE3D_BLAST_BIG      1
+#define SCENE3D_BLAST_FORMS    2
+#define SCENE3D_BLAST_VARIANTS 3
+#define SCENE3D_BLAST_PARAM(form, variant, stage)                    \
+  (SCENE3D_EXPLOSION_STAGES +                                        \
+   ((form) * SCENE3D_BLAST_VARIANTS + (variant)) *                   \
+       SCENE3D_EXPLOSION_STAGES +                                    \
+   (stage))
+#define SCENE3D_BLAST_PARAMS \
+  (SCENE3D_EXPLOSION_STAGES * (1 + SCENE3D_BLAST_FORMS * SCENE3D_BLAST_VARIANTS))
+bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage);
+
+/* What an explosion at ultra quality throws, beside the blast above and
+ * built as SCENE3D_MODEL_DEBRIS with the param SCENE3D_THROWN_PARAM(form,
+ * stage), stage being the explosion's: sparks that fly out on arcs and
+ * cool from white to red as they fall, glowing where they land, and chunks
+ * in `colour` (what was hit) thrown up and coming down. Its origin is the
+ * explosion's, a quarter of a square over the ground, where everything that
+ * comes down stops. SCENE3D_THROWN_SOFT is earth: more clods, few sparks;
+ * SCENE3D_THROWN_HARD brick or concrete: chips and a spray of sparks;
+ * SCENE3D_THROWN_BIG a tank: everything, further, with embers rising. Every
+ * triangle is see-through. */
+#define SCENE3D_THROWN_SOFT  0
+#define SCENE3D_THROWN_HARD  1
+#define SCENE3D_THROWN_BIG   2
+#define SCENE3D_THROWN_FORMS 3
+#define SCENE3D_THROWN_PARAM(form, stage) \
+  (SCENE3D_DEBRIS_STAGES + (form) * SCENE3D_EXPLOSION_STAGES + (stage))
+#define SCENE3D_THROWN_PARAMS \
+  (SCENE3D_DEBRIS_STAGES + SCENE3D_THROWN_FORMS * SCENE3D_EXPLOSION_STAGES)
+bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
+                        int stage);
+
+/* The fuller versions of the shell, the muzzle flash, the splash, the flame
+ * and the sparks drawn at ultra quality, each built by its kind with these
+ * params:
+ *   shell         SCENE3D_SHELL_HOT: glowing hot, a bright tracer behind it
+ *                 and a thinner trail of smoke. A skin's shell.glb is drawn
+ *                 for it as for 0.
+ *   muzzle flash  SCENE3D_FLASH_FULL + stage: a white core far brighter than
+ *                 white, a short cone of flame ahead and jets out of each
+ *                 side.
+ *   splash        SCENE3D_SPLASH_FULL + stage, and SCENE3D_SPLASH_BIG +
+ *                 stage for a tank going down: a column of soft spray, a
+ *                 crown of water and drops thrown out on arcs.
+ *   flame         SCENE3D_FLAME_FULL + stage: three tongues one inside
+ *                 another, soft at their tips, over a glow.
+ *   sparks        SCENE3D_EMBERS + phase (0 .. SCENE3D_EMBER_PHASES - 1):
+ *                 embers rising from a fire on y = 0 and fading as they
+ *                 climb, shown in turn. */
+#define SCENE3D_SHELL_HOT    1
+#define SCENE3D_FLASH_FULL   SCENE3D_MUZZLE_FLASH_STAGES
+#define SCENE3D_SPLASH_FULL  SCENE3D_EXPLOSION_STAGES
+#define SCENE3D_SPLASH_BIG   (2 * SCENE3D_EXPLOSION_STAGES)
+#define SCENE3D_FLAME_FULL   SCENE3D_FLAME_STAGES
+#define SCENE3D_EMBERS       SCENE3D_SPARK_STAGES
+#define SCENE3D_EMBER_PHASES 6
+
 /* A small see-through cloud centred on the origin in `colour`, which grows
  * and thins with its stage: smoke, dust, spray. */
 bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage);

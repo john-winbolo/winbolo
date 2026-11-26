@@ -2090,9 +2090,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
     quality = SCENE3D_QUALITY_MEDIUM;
   }
-  /* The entity builder makes fewer effects at low quality, and its marks are
-   * drawn in a frame it was built for. */
-  scene3dEntitiesSetQualityIn(gpu->entities, quality);
+  /* The entity builder makes fewer effects at low quality and fuller ones at
+   * ultra, and its marks are drawn in a frame it was built for. */
+  scene3dEntitiesSetQualityIn(gpu->entities,
+                              gpu->ultra ? SCENE3D_QUALITY_ULTRA : quality);
   gpu->detailDistance = quality == SCENE3D_QUALITY_LOW    ? 8.0f
                         : quality == SCENE3D_QUALITY_HIGH ? 18.0f
                                                           : 12.0f;

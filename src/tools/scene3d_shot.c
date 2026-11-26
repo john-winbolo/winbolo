@@ -1370,7 +1370,8 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
  * a floor, each as high as the game places it, the shell flying east so its
  * side shows, with a puff of smoke in front of stage 2 and one behind stage
  * 5 to show what is drawn over what. The floor is in slot 0. */
-static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene) {
+static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
+                                     bool ultra) {
   static const uint8_t kFloor[4] = {150, 158, 140, 255};
   static const uint8_t kSmoke[4] = {70, 66, 64, 255};
   Scene3dMesh floor;
@@ -1383,13 +1384,26 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene) {
     ok = scene->chunk[0] != NULL;
   }
   scene3dMeshFree(&floor);
-  ok = ok && mapSceneAddModel(gpu, scene, SCENE3D_MODEL_SHELL, 0,
+  /* At ultra, the fuller shell and explosion the game draws there, with
+     what the explosion throws beside it, unless a skin gives its own. */
+  bool full = ultra && !(gSkin != NULL && scene3dSkinBursts(gSkin));
+  ok = ok && mapSceneAddModel(gpu, scene, SCENE3D_MODEL_SHELL,
+                              ultra ? SCENE3D_SHELL_HOT : 0,
                               kScene3dColourPlain, -1.6f,
                               SCENE3D_SHELL_HEIGHT, 0.0f, 1.5707963f);
   for (int i = 0; ok && i < SCENE3D_EXPLOSION_STAGES; i++) {
-    ok = mapSceneAddModel(gpu, scene, SCENE3D_MODEL_EXPLOSION, i,
+    static const uint8_t kEarth[4] = {104, 82, 56, 255};
+    ok = mapSceneAddModel(gpu, scene, SCENE3D_MODEL_EXPLOSION,
+                          full ? SCENE3D_BLAST_PARAM(SCENE3D_BLAST_SHELL, 0, i)
+                               : i,
                           kScene3dColourPlain, (float)i * 1.6f,
                           SCENE3D_EXPLOSION_HEIGHT, 0.0f, 0.0f);
+    if (ok && full) {
+      ok = mapSceneAddModel(gpu, scene, SCENE3D_MODEL_DEBRIS,
+                            SCENE3D_THROWN_PARAM(SCENE3D_THROWN_SOFT, i),
+                            kEarth, (float)i * 1.6f, SCENE3D_EXPLOSION_HEIGHT,
+                            0.0f, 0.7f);
+    }
   }
   ok = ok && mapSceneAddModel(gpu, scene, SCENE3D_MODEL_PUFF, 0, kSmoke,
                               2.0f * 1.6f, 0.35f, 0.7f, 0.0f) &&
@@ -2639,12 +2653,22 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dCameraSetSlide(&cam, o->slide);
   /* Tanks lean smoothly here, through scene3dEntityModelMatrix. */
   scene3dEntitiesLeanInMatrix(true);
+  /* A skin's explosion is placed as it is. The drawer tells the entity
+     builder the quality as each frame starts, which is after the first
+     build: ultra is told before it, so the first picture has the fuller
+     effects too. */
+  scene3dEntitiesSetSkinBurstsIn(NULL,
+                                 gSkin != NULL && scene3dSkinBursts(gSkin));
+  if (o->quality == SCENE3D_QUALITY_ULTRA) {
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
+  }
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
     scene3dCameraUpdate(&cam, 4.2f, 0.0f, 1.6f, 0.0f, 0.0f);
   } else if (ok && o->scene == SCENE_EFFECTS) {
-    ok = mapSceneBuildEffectSheet(gpu, &scene);
+    ok = mapSceneBuildEffectSheet(gpu, &scene,
+                                  o->quality == SCENE3D_QUALITY_ULTRA);
     scene3dCameraUpdate(&cam, 4.8f, 0.0f, 0.0f, 0.0f, 0.0f);
   } else if (ok) {
     if (o->map != NULL) {

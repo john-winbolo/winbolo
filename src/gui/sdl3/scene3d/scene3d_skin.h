@@ -391,6 +391,10 @@ bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param);
  * NULL (0 for the built-in trees). */
 bool scene3dSkinTrees(Scene3dSkin *s, int *variants);
 
+/* Whether the skin's explosion is drawn (see Shell and explosion), finding
+ * out the first time it is asked: false for a skin with no provider. */
+bool scene3dSkinBursts(Scene3dSkin *s);
+
 /* The area, in squares, that m's triangles cover seen from straight above,
  * whichever way each faces, worked out on a grid of SCENE3D_SKIN_COVER_CELL
  * across a cell within two squares of the origin. 0 for an empty mesh. */
