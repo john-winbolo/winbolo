@@ -44,8 +44,9 @@
  *                 rock, glow, track_left, track_right,
  *                 leaves, flag, gun, bow_wave, leaves_far,
  *                 facing, facing_glow (a facing part that
- *                 glows), canopy, tuft, paving, foam, or
- *                 material_<n> for a number with no name
+ *                 glows), canopy, tuft, paving, foam,
+ *                 wing, wing_glow (a wing drawn glowing),
+ *                 or material_<n> for a number with no name
  *      colour   = team          the team colour itself
  *               | team_light_<p>  the team colour moved p
  *                               hundredths of the way to
@@ -372,7 +373,10 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
  *   gun        1
  *   bow_wave,  0.3, how broken the white water is
  *   foam
+ *   wing       the material it is drawn as (below)
  *   others     0
+ * A wing's vertex, with _TAG or without, carries SCENE3D_MATERIAL_GLOW in a
+ * "wing_glow" part and SCENE3D_MATERIAL_PLAIN in any other.
  * Every other part names its material in its normal's length: the vertex's
  * normal is NORMAL times the material's number. */
 bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
@@ -478,7 +482,11 @@ int scene3dGltfTrackAdvance(const Scene3dMesh *m, float advance[2][2]);
  * by SCENE3D_GLTF_SIZE_EFFECT_GROW of its size each way, which lets a burst
  * be up to twice the built-in's across, and at least
  * SCENE3D_GLTF_SIZE_EFFECT_LEAST of its size along each axis, so that a
- * shell or a burst is never lost to the eye. */
+ * shell or a burst is never lost to the eye. The bird (SCENE3D_MODEL_BIRD,
+ * any param) is held to the same rule with two boxes: it lies within the box
+ * the built-in fills over its whole wing beat (every beat, solid, and the
+ * rest bird) grown so, and is at least that share of the rest bird's size,
+ * whose level wings make it flat. */
 #define SCENE3D_GLTF_SIZE_EFFECT_GROW  0.5f
 #define SCENE3D_GLTF_SIZE_EFFECT_LEAST 0.25f
 

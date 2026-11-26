@@ -25,8 +25,9 @@
  * tank, the tank on a boat put together from two files,
  * dropping what is held, the cap on the bytes held, a
  * model's image, decoded once for every colour, the shell
- * and the explosion's family of stages, and files with the
- * very same image sharing its id.
+ * and the explosion's family of stages, files with the
+ * very same image sharing its id, and the bird, one file
+ * whose wings the skin raises for each beat.
  *********************************************************/
 
 #include <math.h>
@@ -223,6 +224,15 @@ static bool grouped(Scene3dMesh *out, int what, int param,
     return ok;
 }
 
+/* What the skin gives for the model from the file Scene3dExport writes: the
+ * built-in grouped, and the bird posed for param as the skin poses it. */
+static bool expected(Scene3dMesh *out, int what, int param,
+                     const uint8_t colour[4]) {
+    if (!grouped(out, what, param, colour)) return false;
+    if (what == SCENE3D_MODEL_BIRD) scene3dSkinPoseBird(out, 0, param);
+    return true;
+}
+
 static bool vertexSame(const Scene3dVertex *a, const Scene3dVertex *b) {
     int k;
     for (k = 0; k < 3; k++) {
@@ -314,7 +324,7 @@ int run_scene3d_skin_models(void) {
             UT_CHECK_MSG(build(s, &got, m->what, m->param, colours[c]) ==
                              SCENE3D_SKIN_SKIN,
                          "%s is not the skin's", m->name);
-            UT_CHECK(grouped(&want, m->what, m->param, colours[c]));
+            UT_CHECK(expected(&want, m->what, m->param, colours[c]));
             UT_CHECK_MSG(meshSame(&got, &want), "%s in colour %d", m->name, c);
         }
     }
@@ -326,9 +336,9 @@ int run_scene3d_skin_models(void) {
                      fake.file[i].notes);
         files++;
     }
-    /* The skin set less its eight tree files: 28 models, and the shell and
-       the explosion's eight stages, which joined the set. */
-    UT_CHECK_MSG(files == 37, "%d files", files);
+    /* The skin set less its eight tree files: 28 models, the shell and the
+       explosion's eight stages, which joined the set, and the bird. */
+    UT_CHECK_MSG(files == 38, "%d files", files);
     /* tree_1 with no tree_0: the tree is the built-in, and the file is
        refused for it, once. */
     UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TREE, 1), 1.0f));
@@ -389,10 +399,10 @@ int run_scene3d_skin_built_in(void) {
     }
     /* Every file of the set but the pillbox's stages past 0 and the
      * explosion's past 0, which are not asked for once stage 0 is found
-     * missing: of the 45 files, 37 models (the shell and the explosion's
-     * eight stages joined the set) and the 8 tree files, which a tree asks
-     * for together. */
-    UT_CHECK_MSG(fake.count == 45 - SCENE3D_PILL_DAMAGE_MAX -
+     * missing: of the 46 files, 38 models (the shell, the explosion's eight
+     * stages and the bird joined the set) and the 8 tree files, which a tree
+     * asks for together. */
+    UT_CHECK_MSG(fake.count == 46 - SCENE3D_PILL_DAMAGE_MAX -
                                    (SCENE3D_EXPLOSION_STAGES - 1),
                  "%d files asked for", fake.count);
     UT_CHECK(fakeFind(&fake, "3d/explosion_1.glb", false) == NULL);
@@ -763,7 +773,7 @@ int run_scene3d_skin_byte_cap(void) {
                                  SCENE3D_SKIN_SKIN,
                              "%s with a cap of %u", m->name,
                              (unsigned)(k == 0 ? cap : 0));
-                UT_CHECK(grouped(&want, m->what, m->param, colours[c]));
+                UT_CHECK(expected(&want, m->what, m->param, colours[c]));
                 UT_CHECK(meshSame(&got, &want));
                 UT_CHECK_MSG(scene3dSkinBytesHeld(s) <= (k == 0 ? cap : 0),
                              "%u bytes held",
@@ -1539,5 +1549,327 @@ done:
     scene3dMeshFree(&low);
     scene3dMeshFree(&high);
     scene3dMeshFree(&tank);
+    return rc;
+}
+
+/* ---- the bird ---- */
+
+static int s_remarks;
+
+static void fakeRemark(void *ctx, const char *name, const char *how) {
+    (void)ctx;
+    (void)name;
+    (void)how;
+    s_remarks++;
+}
+
+/* Puts mesh m in the provider as 3d/bird.glb, with no team parts. */
+static bool serveBird(Fake *f, const Scene3dMesh *m) {
+    Scene3dGltfBuffer b;
+    FakeFile *file;
+    bool ok;
+    scene3dGltfBufferInit(&b);
+    ok = scene3dGltfWrite(&b, m, NULL, "bird");
+    file = ok ? fakeFind(f, "3d/bird.glb", true) : NULL;
+    ok = file != NULL;
+    if (ok) {
+        free(file->data);
+        file->data = b.data;
+        file->size = b.size;
+        b.data = NULL;
+    }
+    scene3dGltfBufferFree(&b);
+    return ok;
+}
+
+/* The highest point of m's vertices that are more than `out` from the
+ * middle in x. */
+static float highestOut(const Scene3dMesh *m, float out) {
+    float top = -100.0f;
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        if (fabsf(m->verts[i].pos[0]) > out && m->verts[i].pos[1] > top) {
+            top = m->verts[i].pos[1];
+        }
+    }
+    return top;
+}
+
+/* The bird Scene3dExport writes for a skin, bird.glb, read as a skin's file:
+ * at every beat and fade it is the built-in bird, vertex for vertex, in
+ * place, colour, alpha and tag, its normals to a rounding; the file is asked
+ * for once and read into a model once for all sixteen params, and noted
+ * once as used. Its wings beat: tips up at the first beat and down at the
+ * third, the body where it is. */
+int run_scene3d_skin_bird(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh got, want, level;
+    FakeFile *file;
+    unsigned reads = 0;
+    uint32_t i;
+    int rc = 0, param, k;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    scene3dMeshInit(&level);
+    UT_CHECK(modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST) != NULL);
+    UT_CHECK(strcmp(modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST)->name,
+                    "bird") == 0);
+    UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST),
+                   1.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (param = 0; param < SCENE3D_BIRD_PARAMS; param++) {
+        UT_CHECK_MSG(build(s, &got, SCENE3D_MODEL_BIRD, param,
+                           kScene3dColourPlain) == SCENE3D_SKIN_SKIN,
+                     "param %d is not the skin's", param);
+        UT_CHECK(builtIn(&want, SCENE3D_MODEL_BIRD, param, kScene3dColourPlain));
+        UT_CHECK(got.vertCount == want.vertCount &&
+                 got.indexCount == want.indexCount);
+        UT_CHECK(memcmp(got.indices, want.indices,
+                        want.indexCount * sizeof(uint32_t)) == 0);
+        for (i = 0; i < want.vertCount; i++) {
+            const Scene3dVertex *a = &got.verts[i], *b = &want.verts[i];
+            for (k = 0; k < 3; k++) {
+                UT_CHECK_MSG(a->pos[k] == b->pos[k],
+                             "param %d vertex %u axis %d: %.9g, not %.9g",
+                             param, (unsigned)i, k, (double)a->pos[k],
+                             (double)b->pos[k]);
+                UT_CHECK_MSG(fabsf(a->normal[k] - b->normal[k]) < 1e-5f,
+                             "param %d vertex %u normal %d: %.9g, not %.9g",
+                             param, (unsigned)i, k, (double)a->normal[k],
+                             (double)b->normal[k]);
+            }
+            for (k = 0; k < 2; k++) {
+                UT_CHECK(a->uv[k] == b->uv[k] && a->tag[k] == b->tag[k]);
+            }
+            UT_CHECK_MSG(memcmp(a->rgba, b->rgba, 4) == 0,
+                         "param %d vertex %u colour", param, (unsigned)i);
+        }
+        if (param == 1) {
+            UT_CHECK(scene3dMeshAppend(&level, &got, NULL, NULL));
+        }
+    }
+    file = fakeFind(&fake, "3d/bird.glb", false);
+    UT_CHECK(file != NULL && file->asked == 1);
+    UT_CHECK(file->notes == 1 && !file->refused);
+    UT_CHECK(scene3dSkinMeshesHeld(s, NULL, &reads) == 1 && reads == 1);
+    /* The beat: up at 0, down at 2, the body (within the wings' roots) the
+       same at every beat. */
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, 0, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &want, SCENE3D_MODEL_BIRD, 2, NULL) ==
+             SCENE3D_SKIN_SKIN);
+    UT_CHECK_MSG(highestOut(&got, 0.08f) > 0.08f &&
+                     highestOut(&want, 0.08f) < -0.04f,
+                 "tips at %.3f and %.3f", (double)highestOut(&got, 0.08f),
+                 (double)highestOut(&want, 0.08f));
+    for (i = 0; i < got.vertCount; i++) {
+        if (fabsf(got.verts[i].pos[0]) > 0.0101f) continue;
+        UT_CHECK(got.verts[i].pos[1] == want.verts[i].pos[1] &&
+                 got.verts[i].pos[1] == level.verts[i].pos[1]);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    scene3dMeshFree(&level);
+    return rc;
+}
+
+/* A bird.glb that does not read or is not the right size is the built-in
+ * bird at every param, refused once with why, and not asked for again. */
+int run_scene3d_skin_bird_refused(void) {
+    static const float kScale[3] = { 1.0f, 3.0f, 0.2f };
+    int rc = 0, k, param;
+    Scene3dMesh got, want;
+    Fake fake;
+    Scene3dSkin *s = NULL;
+
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&want);
+    memset(&fake, 0, sizeof(fake));
+    for (k = 0; k < 3; k++) {
+        FakeFile *file;
+        fakeFree(&fake);
+        UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST),
+                       kScale[k]));
+        file = fakeFind(&fake, "3d/bird.glb", false);
+        UT_CHECK(file != NULL && file->size > 100);
+        /* Cut short: it does not read. */
+        if (k == 0) file->size /= 2;
+        scene3dSkinDestroy(s);
+        s = skinOf(&fake);
+        UT_CHECK(s != NULL);
+        for (param = 0; param < SCENE3D_BIRD_PARAMS; param++) {
+            UT_CHECK_MSG(build(s, &got, SCENE3D_MODEL_BIRD, param, NULL) ==
+                             SCENE3D_SKIN_BUILT_IN,
+                         "scale %g param %d was taken", (double)kScale[k],
+                         param);
+            UT_CHECK(builtIn(&want, SCENE3D_MODEL_BIRD, param, NULL));
+            UT_CHECK(meshSame(&got, &want));
+        }
+        UT_CHECK(file->asked == 1);
+        UT_CHECK_MSG(file->notes == 1 && file->refused && file->reason[0],
+                     "scale %g noted %d times", (double)kScale[k],
+                     file->notes);
+        printf("  bird.glb %s: %s\n",
+               k == 0 ? "cut short" : k == 1 ? "three times" : "a fifth",
+               file->reason);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&want);
+    return rc;
+}
+
+/* A bird of the author's own: a body and two level wings out to 0.2 either
+ * side, the right wing named wing_glow. Each wing turns up about its own
+ * innermost point, its tip d out going d cos(raise) out and d sin(raise) up,
+ * and is drawn as plain or glowing in its normal's length, with no tag; the
+ * top of a wing faces up and out at the raise. A bird with no wings is used
+ * as it is and remarked on once; a wing on another model is drawn where it
+ * is. */
+int run_scene3d_skin_bird_wings(void) {
+    static const uint8_t kBody[4] = { 200, 60, 220, 255 };
+    Fake fake;
+    Scene3dSkinProvider p;
+    Scene3dSkin *s = NULL;
+    Scene3dMesh bird, got;
+    uint32_t i, wings;
+    int rc = 0, flap, tips = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&bird);
+    scene3dMeshInit(&got);
+    {
+        float lo[3] = { -0.03f, -0.02f, -0.08f }, hi[3] = { 0.03f, 0.02f, 0.06f };
+        UT_CHECK(scene3dMeshAddBox(&bird, lo, hi, kBody, SCENE3D_FACE_ALL));
+    }
+    wings = bird.vertCount;
+    {
+        float lo[3] = { 0.03f, -0.004f, -0.03f }, hi[3] = { 0.2f, 0.004f, 0.03f };
+        UT_CHECK(scene3dMeshAddBox(&bird, lo, hi, kBody, SCENE3D_FACE_ALL));
+        lo[0] = -0.2f;
+        hi[0] = -0.03f;
+        UT_CHECK(scene3dMeshAddBox(&bird, lo, hi, kBody, SCENE3D_FACE_ALL));
+    }
+    for (i = wings; i < bird.vertCount; i++) {
+        bird.verts[i].tag[0] = SCENE3D_MATERIAL_WING;
+        bird.verts[i].tag[1] = bird.verts[i].pos[0] > 0.0f
+                                   ? SCENE3D_MATERIAL_GLOW
+                                   : SCENE3D_MATERIAL_PLAIN;
+    }
+    UT_CHECK(serveBird(&fake, &bird));
+    memset(&p, 0, sizeof(p));
+    p.fetch = fakeFetch;
+    p.note = fakeNote;
+    p.remark = fakeRemark;
+    p.ctx = &fake;
+    s = scene3dSkinCreate();
+    UT_CHECK(s != NULL);
+    scene3dSkinSetProvider(s, &p);
+    s_remarks = 0;
+    for (flap = 0; flap < SCENE3D_BIRD_FLAPS; flap++) {
+        float raise = scene3dModelBirdRaise(flap);
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, flap, NULL) ==
+                 SCENE3D_SKIN_SKIN);
+        UT_CHECK(got.vertCount == bird.vertCount);
+        for (i = 0; i < got.vertCount; i++) {
+            const Scene3dVertex *v = &got.verts[i];
+            float length = sqrtf(v->normal[0] * v->normal[0] +
+                                 v->normal[1] * v->normal[1] +
+                                 v->normal[2] * v->normal[2]);
+            UT_CHECK(!SCENE3D_VERTEX_NAMED(v));
+            if (i < wings) {
+                UT_CHECK(fabsf(length - SCENE3D_MATERIAL_PLAIN) < 1e-4f);
+                UT_CHECK(v->pos[0] == bird.verts[i].pos[0] &&
+                         v->pos[1] == bird.verts[i].pos[1]);
+                continue;
+            }
+            UT_CHECK_MSG(fabsf(length - (v->pos[0] > 0.0f
+                                             ? SCENE3D_MATERIAL_GLOW
+                                             : SCENE3D_MATERIAL_PLAIN)) < 1e-4f,
+                         "a wing's normal is %.4f long", (double)length);
+            if (fabsf(bird.verts[i].pos[0]) > 0.19f &&
+                bird.verts[i].pos[1] > 0.0f) {
+                /* A tip on the top face. */
+                float d = 0.2f - 0.03f;
+                float side = bird.verts[i].pos[0] > 0.0f ? 1.0f : -1.0f;
+                UT_CHECK(fabsf(v->pos[0] - side * (0.03f + d * cosf(raise))) <
+                         1e-6f);
+                UT_CHECK(fabsf(v->pos[1] - (0.004f + d * sinf(raise))) < 1e-6f);
+                if (v->normal[1] > 0.5f * length) {
+                    UT_CHECK(fabsf(v->normal[0] / length + side * sinf(raise)) <
+                             1e-5f);
+                    UT_CHECK(fabsf(v->normal[1] / length - cosf(raise)) <
+                             1e-5f);
+                }
+                tips++;
+            }
+        }
+    }
+    UT_CHECK(tips > 0);
+    UT_CHECK(s_remarks == 0);
+    /* With no wings it is drawn as it is, and remarked on once. */
+    for (i = 0; i < bird.vertCount; i++) {
+        bird.verts[i].tag[0] = SCENE3D_TAG_NONE;
+        bird.verts[i].tag[1] = 0.0f;
+    }
+    UT_CHECK(serveBird(&fake, &bird));
+    scene3dSkinDrop(s);
+    for (flap = 0; flap < SCENE3D_BIRD_PARAMS; flap++) {
+        UT_CHECK(build(s, &got, SCENE3D_MODEL_BIRD, flap, NULL) ==
+                 SCENE3D_SKIN_SKIN);
+        for (i = 0; i < got.vertCount; i++) {
+            UT_CHECK(got.verts[i].pos[1] == bird.verts[i].pos[1]);
+            UT_CHECK((int)got.verts[i].rgba[3] ==
+                     scene3dModelBirdAlpha(flap / SCENE3D_BIRD_FLAPS));
+        }
+    }
+    UT_CHECK(s_remarks == 1);
+    /* A mine with a wing: drawn where it is, as plain. */
+    scene3dMeshClear(&bird);
+    UT_CHECK(scene3dModelBuild(&bird, SCENE3D_MODEL_MINE, 0, NULL));
+    for (i = 0; i < bird.vertCount; i++) {
+        float *n = bird.verts[i].normal;
+        float length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (length > 0.0f) {
+            n[0] /= length;
+            n[1] /= length;
+            n[2] /= length;
+        } else {
+            n[1] = 1.0f;
+        }
+        bird.verts[i].tag[0] = SCENE3D_MATERIAL_WING;
+        bird.verts[i].tag[1] = SCENE3D_MATERIAL_PLAIN;
+    }
+    {
+        Scene3dGltfBuffer b;
+        FakeFile *file;
+        scene3dGltfBufferInit(&b);
+        UT_CHECK(scene3dGltfWrite(&b, &bird, NULL, "mine"));
+        file = fakeFind(&fake, "3d/mine.glb", true);
+        UT_CHECK(file != NULL);
+        file->data = b.data;
+        file->size = b.size;
+    }
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_MINE, 0, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(got.vertCount == bird.vertCount);
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK(!SCENE3D_VERTEX_NAMED(&got.verts[i]));
+        UT_CHECK(got.verts[i].pos[0] == bird.verts[i].pos[0] &&
+                 got.verts[i].pos[1] == bird.verts[i].pos[1] &&
+                 got.verts[i].pos[2] == bird.verts[i].pos[2]);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&bird);
+    scene3dMeshFree(&got);
     return rc;
 }

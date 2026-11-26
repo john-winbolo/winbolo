@@ -234,6 +234,13 @@ extern "C" {
                                        Carries how broken the foam is, 0 for
                                        an even wash to 1 for patches with
                                        clear water between */
+#define SCENE3D_MATERIAL_WING 19.0f /* a bird's wing, as a skin's model file
+                                       and the bird Scene3dExport writes have
+                                       it. Never drawn: the skin raises a
+                                       bird's wings for each beat and gives
+                                       every wing the material it carries,
+                                       SCENE3D_MATERIAL_PLAIN or _GLOW
+                                       (scene3dSkinPoseBird) */
 /* Trees, SCENE3D_MATERIAL_LEAVES, _LEAVES_FAR and _CANOPY, are drawn
  * see-through round where a tank or a builder stands
  * (scene3dEntitiesClearings), from nothing but where each pixel of them is:

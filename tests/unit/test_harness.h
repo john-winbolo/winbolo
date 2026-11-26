@@ -5278,6 +5278,10 @@ int run_scene3d_skin_mesh_cache(void);
 int run_scene3d_skin_explosion_stages(void);
 int run_scene3d_skin_effects_sample(void);
 int run_scene3d_skin_image_same_id(void);
+/* The bird, one file whose wings beat (test_scene3d_skin.c). */
+int run_scene3d_skin_bird(void);
+int run_scene3d_skin_bird_refused(void);
+int run_scene3d_skin_bird_wings(void);
 /* A skin's trees in a forest (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_sample(void);
 int run_scene3d_skin_trees_forms(void);

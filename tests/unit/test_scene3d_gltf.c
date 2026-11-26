@@ -368,7 +368,7 @@ int run_scene3d_gltf_read_round_trip(void) {
     scene3dGltfBufferInit(&b);
     memset(&team, 0, sizeof(team));
     loadModels();
-    UT_CHECK(s_modelCount == 178);
+    UT_CHECK(s_modelCount == 179);
     for (i = 0; i < s_modelCount; i++) {
         const Scene3dGltfModel *model = &s_models[i];
         UT_CHECK_MSG(writeModel(&b, &built, &team, model, kScene3dGltfTeamColour),
@@ -1338,10 +1338,11 @@ static void moveMesh(Scene3dMesh *out, const Scene3dMesh *in, float scale,
 }
 
 /* Every built-in stands in for itself; one under half its size, half as big
- * again, or moved two squares east does not. The shell and the explosion's
- * stages are held to a looser rule (run_scene3d_gltf_size_effects), which
- * takes those three, so for them it is one a fifth of its size, two and a
- * half times as big, or moved three squares east. */
+ * again, or moved two squares east does not. The shell, the explosion's
+ * stages and the bird are held to a looser rule
+ * (run_scene3d_gltf_size_effects), which takes those three, so for them it
+ * is one a fifth of its size, two and a half times as big, or moved three
+ * squares east. */
 int run_scene3d_gltf_size_check(void) {
     static const struct {
         float scale, east;
@@ -1363,7 +1364,8 @@ int run_scene3d_gltf_size_check(void) {
                      "%s: %s", model->name, why);
         for (w = 0; w < (int)(sizeof(kWrong) / sizeof(kWrong[0])); w++) {
             bool effect = model->what == SCENE3D_MODEL_SHELL ||
-                          model->what == SCENE3D_MODEL_EXPLOSION;
+                          model->what == SCENE3D_MODEL_EXPLOSION ||
+                          model->what == SCENE3D_MODEL_BIRD;
             float scale = effect ? kWrongEffect[w].scale : kWrong[w].scale;
             float east = effect ? kWrongEffect[w].east : kWrong[w].east;
             moveMesh(&moved, &built, scale, east);

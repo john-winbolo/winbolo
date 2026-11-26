@@ -33,9 +33,10 @@
  *    writes to <dir>/3d/): tank, tank_boat, boat, the
  *    builder's poses, builder_chute, pill_00 .. pill_15,
  *    base, mine, wreck, shell, explosion_0 .. explosion_7
- *    (see Shell and explosion), and the trees: tree_0 ..
- *    tree_3 and tree_0_far .. tree_3_far (see Trees). Every
- *    other model is always the built-in one.
+ *    (see Shell and explosion), bird (see Bird), and the
+ *    trees: tree_0 .. tree_3 and tree_0_far .. tree_3_far
+ *    (see Trees). Every other model is always the built-in
+ *    one.
  *
  *  Fallback, model by model
  *    A file the provider does not have, one the reader
@@ -95,6 +96,20 @@
  *    file is held to the looser size rule of
  *    scene3dGltfSizeCheck against the built-in stage it is
  *    for.
+ *
+ *  Bird
+ *    bird.glb is one model, as Scene3dExport writes the
+ *    built-in (scene3dModelBird's SCENE3D_BIRD_REST): flying
+ *    north, centred on the origin, its wings level. Its
+ *    parts named wing or wing_glow (SCENE3D_MATERIAL_WING)
+ *    are its wings, which the skin raises for each of the
+ *    bird's params as the built-in's beat
+ *    (scene3dSkinPoseBird); every bird param is the one file
+ *    posed, read once in each colour and kept. A file with
+ *    no wings is drawn as it is, faded as the built-in
+ *    fades, and remarked on once. It is held to the looser
+ *    size rule of scene3dGltfSizeCheck. A wing on any other
+ *    model is drawn where it is, as plain or glow.
  *
  *  Trees
  *    The ground plants a forest's trees in four forms for
@@ -347,6 +362,21 @@ bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id, Scene3dSkinImage *image);
  * coordinates, as scene3dSkinBuild. */
 bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
                            const uint8_t colour[4], unsigned *image);
+
+/* Poses a bird read from a skin's file, the vertices of m from `first` on,
+ * for bird param `param` (scene3dModelBird; one out of range is 0). Each
+ * side's wing vertices (SCENE3D_MATERIAL_WING in the tag, the side by the
+ * sign of x as a track's) turn up by scene3dModelBirdRaise(beat) about the
+ * line from nose to tail through that side's innermost wing vertex: a vertex
+ * d out from that line in x is put d cos(raise) out and d sin(raise) higher,
+ * so a wing's own depth stays upright, and its normal is turned to match.
+ * Every wing vertex is then drawn as the material it carries, plain or glow,
+ * in its normal's length (named in its tag where it has no normal). Faded,
+ * every vertex's alpha is multiplied by scene3dModelBirdAlpha(fade) / 255,
+ * rounded. The rest bird SCENE3D_BIRD_REST posed so is the built-in at that
+ * param in place, colour and alpha, and in its normals to a rounding. False
+ * where there are no wing vertices. */
+bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param);
 
 /* Whether the skin's trees are drawn (see Trees), finding out the first time
  * it is asked, and how many variants it supplies, in *variants when not

@@ -32,7 +32,7 @@
 #include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
 
-/* Room for every file of the skin set: the set has 45 that are read. */
+/* Room for every file of the skin set: the set has 46 that are read. */
 #define SKIN_FILES_MAX 48
 #define SKIN_NAME_SIZE 64
 /* Room for a sentence the skin makes up to give the provider. */
@@ -67,6 +67,7 @@
 #define REMARK_SEE_THROUGH 0x2u /* see-through vertices made solid */
 #define REMARK_IMAGE       0x4u /* see-through pixels of its image made
                                    solid */
+#define REMARK_NO_WINGS    0x8u /* a bird with no wings to beat */
 
 typedef struct SkinFile {
   char     name[SKIN_NAME_SIZE]; /* "3d/tank.glb" */
@@ -735,6 +736,112 @@ static bool tankBoatFromFile(Scene3dSkin *s, Scene3dMesh *out,
   return true;
 }
 
+/* ---- the bird ---- */
+
+static bool isWing(const Scene3dVertex *v) {
+  return SCENE3D_VERTEX_NAMED(v) &&
+         SCENE3D_VERTEX_MATERIAL(v->tag[0]) == SCENE3D_MATERIAL_WING;
+}
+
+/* A wing's vertex given the material it carries, plain or glowing, in its
+ * normal's length as the reader gives every part that does not move; with
+ * no normal, named in its tag. */
+static void wingDrawn(Scene3dVertex *v) {
+  float drawn = v->tag[1] >= SCENE3D_MATERIAL_GLOW - 0.5f
+                    ? SCENE3D_MATERIAL_GLOW
+                    : SCENE3D_MATERIAL_PLAIN;
+  float length = sqrtf(v->normal[0] * v->normal[0] +
+                       v->normal[1] * v->normal[1] +
+                       v->normal[2] * v->normal[2]);
+  int k;
+  if (length > 0.0f) {
+    for (k = 0; k < 3; k++) v->normal[k] = v->normal[k] / length * drawn;
+    v->tag[0] = SCENE3D_TAG_NONE;
+  } else {
+    v->tag[0] = drawn;
+  }
+  v->tag[1] = 0.0f;
+}
+
+/* Every wing of m from `first` on drawn where it is: a model other than the
+ * bird. */
+static void wingsDrawn(Scene3dMesh *m, uint32_t first) {
+  uint32_t i;
+  for (i = first; i < m->vertCount; i++) {
+    if (isWing(&m->verts[i])) wingDrawn(&m->verts[i]);
+  }
+}
+
+bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param) {
+  float root[2] = { -1.0f, -1.0f }, raise, up, out;
+  int flap, fade, alpha;
+  bool any = false;
+  uint32_t i;
+
+  if (m == NULL) return false;
+  if (param < 0 || param >= SCENE3D_BIRD_PARAMS) param = 0;
+  flap = param % SCENE3D_BIRD_FLAPS;
+  fade = param / SCENE3D_BIRD_FLAPS;
+  raise = scene3dModelBirdRaise(flap);
+  up = sinf(raise);
+  out = cosf(raise);
+  /* Each side's wings turn about a line from nose to tail through the
+     innermost point of that side's wings. */
+  for (i = first; i < m->vertCount; i++) {
+    const Scene3dVertex *v = &m->verts[i];
+    int side = v->pos[0] < 0.0f ? 0 : 1;
+    float from = fabsf(v->pos[0]);
+    if (!isWing(v)) continue;
+    if (root[side] < 0.0f || from < root[side]) root[side] = from;
+    any = true;
+  }
+  for (i = first; i < m->vertCount; i++) {
+    Scene3dVertex *v = &m->verts[i];
+    float s, d, n[3];
+    int side;
+    if (!isWing(v)) continue;
+    side = v->pos[0] < 0.0f ? 0 : 1;
+    s = side == 0 ? -1.0f : 1.0f;
+    /* How far out from the root, which is raised by turning it up about
+       the root; the wing's own depth stays upright. */
+    d = fabsf(v->pos[0]) - root[side];
+    if (d < 0.0f) d = 0.0f;
+    v->pos[0] = s * (root[side] + d * out);
+    v->pos[1] = v->pos[1] + d * up;
+    /* The normal as that moves a surface: by the inverse of its
+       transpose. */
+    n[0] = v->normal[0] - s * up * v->normal[1];
+    n[1] = out * v->normal[1];
+    n[2] = out * v->normal[2];
+    v->normal[0] = n[0];
+    v->normal[1] = n[1];
+    v->normal[2] = n[2];
+    wingDrawn(v);
+  }
+  /* Fading out, it is drawn see-through. */
+  alpha = scene3dModelBirdAlpha(fade);
+  if (alpha < 255) {
+    for (i = first; i < m->vertCount; i++) {
+      uint8_t *a = &m->verts[i].rgba[3];
+      *a = (uint8_t)(((unsigned)*a * (unsigned)alpha + 127u) / 255u);
+    }
+  }
+  return any;
+}
+
+/* The bird: bird.glb posed for param's beat and fade. */
+static bool birdFromFile(Scene3dSkin *s, Scene3dMesh *out, int param,
+                         const uint8_t colour[4], SkinFile **from) {
+  SkinFile *f = findFile(s, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST);
+  uint32_t first = out->vertCount;
+  if (!fromFile(s, f, out, colour, from)) return false;
+  if (!scene3dSkinPoseBird(out, first, param)) {
+    remark(s, f, REMARK_NO_WINGS,
+           "it has no part named wing or wing_glow, so nothing on it beats");
+  }
+  return true;
+}
+
 /* ---- the trees ---- */
 
 /* The form of a tree that model `what` is, or -1 for none. */
@@ -1342,6 +1449,9 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     case SCENE3D_MODEL_EXPLOSION:
       ok = burstFromFile(s, out, param, colour, &from);
       break;
+    case SCENE3D_MODEL_BIRD:
+      ok = birdFromFile(s, out, param, colour, &from);
+      break;
     case SCENE3D_MODEL_BOAT:
     case SCENE3D_MODEL_BUILDER_CHUTE:
     case SCENE3D_MODEL_BASE:
@@ -1361,6 +1471,8 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
       break;
   }
   if (ok) {
+    /* Wings beat on a bird alone. */
+    if ((int)kind != (int)SCENE3D_MODEL_BIRD) wingsDrawn(out, verts);
     if (image != NULL && from != NULL && imageReady(s, from)) {
       image->rgba = from->image;
       image->width = from->imageW;

@@ -8443,6 +8443,9 @@ set(_unit_test_names
     scene3d_skin_explosion_stages
     scene3d_skin_effects_sample
     scene3d_skin_image_same_id
+    scene3d_skin_bird
+    scene3d_skin_bird_refused
+    scene3d_skin_bird_wings
     scene3d_skin_trees_sample
     scene3d_skin_trees_forms
     scene3d_skin_trees_wrap

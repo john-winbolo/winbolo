@@ -108,6 +108,9 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_BIRD_FLAPS         4 /* wing beat: up, level, down, level */
 #define SCENE3D_BIRD_FADES         4 /* solid, then thinner and thinner */
 #define SCENE3D_BIRD_PARAMS        (SCENE3D_BIRD_FLAPS * SCENE3D_BIRD_FADES)
+/* The bird's param for the bird as a skin's file has it: see
+ * scene3dModelBird. */
+#define SCENE3D_BIRD_REST          SCENE3D_BIRD_PARAMS
 /* Scaffold params. A course is a ring of boards SCENE3D_SCAFFOLD_COURSE tall
  * standing on y = 0, SCENE3D_SCAFFOLD_HALF out from the middle each way (a
  * whole square and a little over, round a wall); with SCENE3D_SCAFFOLD_SMALL
@@ -365,8 +368,21 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out);
 /* A small dark bird flying north: a body and two wings, about a quarter of a
  * square from wing tip to wing tip. param is the wing beat (0 ..
  * SCENE3D_BIRD_FLAPS - 1) plus SCENE3D_BIRD_FLAPS times how far it has
- * faded (0, solid, .. SCENE3D_BIRD_FADES - 1). */
+ * faded (0, solid, .. SCENE3D_BIRD_FADES - 1). SCENE3D_BIRD_REST is the
+ * bird as Scene3dExport writes it for a skin: solid, its wings level, and
+ * every vertex of the wings named SCENE3D_MATERIAL_WING in its tag, carrying
+ * SCENE3D_MATERIAL_PLAIN. Raised by scene3dModelBirdRaise(flap) about their
+ * roots as a skin's bird is (scene3dSkinPoseBird), the rest bird's wings are
+ * the built-in's at that beat. Any other param is 0. */
 bool scene3dModelBird(Scene3dMesh *out, int param);
+
+/* How far the bird's wings are raised at beat `flap`, in radians: up is
+ * more than 0. A flap out of range is 0's. */
+float scene3dModelBirdRaise(int flap);
+
+/* The alpha of a bird `fade` steps faded: 255 at 0, and less at each step to
+ * SCENE3D_BIRD_FADES - 1. A fade out of range is the nearest there is. */
+int scene3dModelBirdAlpha(int fade);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */

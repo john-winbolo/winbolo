@@ -1324,7 +1324,8 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
     {SCENE3D_MODEL_MUZZLE_FLASH, 0}, {SCENE3D_MODEL_SPLASH, 2},
     {SCENE3D_MODEL_SPLASH, 5},     {SCENE3D_MODEL_PUFF, 0},
     {SCENE3D_MODEL_PUFF, 3},       {SCENE3D_MODEL_PUFF, 5},
-    {SCENE3D_MODEL_TANK, 8},
+    {SCENE3D_MODEL_TANK, 8},       {SCENE3D_MODEL_BIRD, 0},
+    {SCENE3D_MODEL_BIRD, 2},
   };
   static const uint8_t kFloor[4] = {150, 158, 140, 255};
   const int perRow = 7;
@@ -1342,7 +1343,8 @@ static bool mapSceneBuildModelSheet(Scene3dGpu *gpu, MapScene *scene) {
     bool inAir = kModels[i].kind == SCENE3D_MODEL_SHELL ||
                  kModels[i].kind == SCENE3D_MODEL_EXPLOSION ||
                  kModels[i].kind == SCENE3D_MODEL_MUZZLE_FLASH ||
-                 kModels[i].kind == SCENE3D_MODEL_PUFF;
+                 kModels[i].kind == SCENE3D_MODEL_PUFF ||
+                 kModels[i].kind == SCENE3D_MODEL_BIRD;
     const uint8_t *colour = (i % 3) == 0   ? kScene3dColourSelf
                             : (i % 3) == 1 ? kScene3dColourEnemy
                                            : kScene3dColourAlly;

@@ -1702,36 +1702,60 @@ static bool addWing(Scene3dMesh *out, const float front[3],
   return ok;
 }
 
+/* How far the bird's wings are raised at each beat, radians. */
+static const float kBirdRaise[SCENE3D_BIRD_FLAPS] = { 0.80f, 0.15f, -0.45f,
+                                                      0.10f };
+
+float scene3dModelBirdRaise(int flap) {
+  if (flap < 0 || flap >= SCENE3D_BIRD_FLAPS) flap = 0;
+  return kBirdRaise[flap];
+}
+
+int scene3dModelBirdAlpha(int fade) {
+  if (fade <= 0) return 255;
+  if (fade > SCENE3D_BIRD_FADES - 1) fade = SCENE3D_BIRD_FADES - 1;
+  return 230 - 60 * fade;
+}
+
 bool scene3dModelBird(Scene3dMesh *out, int param) {
   static const uint8_t kFeather[4] = { 52, 46, 42, 255 };
-  /* How far the wings are raised at each beat, radians. */
-  static const float kRaise[SCENE3D_BIRD_FLAPS] = { 0.80f, 0.15f, -0.45f,
-                                                    0.10f };
   static const float kHead[3] = { 0.0f, 0.0f, -0.075f };
   static const float kTail[3] = { 0.0f, 0.005f, 0.065f };
   static const float kMiddle[3] = { 0.0f, 0.0f, 0.0f };
   const float span = 0.12f;
-  uint32_t first = out->vertCount;
+  uint32_t first = out->vertCount, wings;
+  bool rest = param == SCENE3D_BIRD_REST;
+  float raise;
   int flap, fade, side;
   bool ok;
 
-  if (param < 0 || param >= SCENE3D_BIRD_PARAMS) param = 0;
+  if (rest || param < 0 || param >= SCENE3D_BIRD_PARAMS) param = 0;
   flap = param % SCENE3D_BIRD_FLAPS;
   fade = param / SCENE3D_BIRD_FLAPS;
+  raise = rest ? 0.0f : kBirdRaise[flap];
   ok = addSpike(out, kMiddle, kHead, 0.014f, kFeather) &&
        addSpike(out, kMiddle, kTail, 0.012f, kFeather);
+  wings = out->vertCount;
   for (side = 0; side < 2 && ok; side++) {
     float s = side == 0 ? 1.0f : -1.0f;
     float front[3] = { s * 0.010f, 0.0f, -0.028f };
     float back[3] = { s * 0.010f, 0.0f, 0.022f };
     float tip[3];
-    tip[0] = s * (0.010f + span * cosf(kRaise[flap]));
-    tip[1] = span * sinf(kRaise[flap]);
+    tip[0] = s * (0.010f + span * cosf(raise));
+    tip[1] = span * sinf(raise);
     tip[2] = 0.025f;
     ok = addWing(out, front, back, tip, 0.006f, kFeather);
   }
+  if (ok && rest) {
+    /* The wings named, for a skin's author and for the game to raise. */
+    uint32_t i;
+    for (i = wings; i < out->vertCount; i++) {
+      out->verts[i].tag[0] = SCENE3D_MATERIAL_WING;
+      out->verts[i].tag[1] = SCENE3D_MATERIAL_PLAIN;
+    }
+  }
   /* Fading out it thins, and is drawn see-through. */
-  if (ok && fade > 0) setAlpha(out, first, 230 - 60 * fade);
+  if (ok && fade > 0) setAlpha(out, first, scene3dModelBirdAlpha(fade));
   return ok;
 }
 

@@ -293,6 +293,7 @@ typedef struct PartKey {
   float said;      /* what tag[1] says of its image's alpha and of a facing
                       part's glow (Image alpha in scene3d_types.h), 0 where
                       its material carries something else there */
+  bool wingGlow;   /* a wing that is drawn glowing */
 } PartKey;
 
 typedef struct Part {
@@ -361,13 +362,16 @@ static void keyOf(PartKey *k, const Scene3dVertex *v, int shade) {
       k->material == (int)SCENE3D_MATERIAL_PAVING) {
     k->said = v->tag[1];
   }
+  k->wingGlow = k->byTag && k->material == (int)SCENE3D_MATERIAL_WING &&
+                v->tag[1] >= SCENE3D_MATERIAL_GLOW - 0.5f;
 }
 
 static bool keySame(const PartKey *a, const PartKey *b) {
   return a->material == b->material && a->side == b->side &&
          a->shade == b->shade && a->byTag == b->byTag &&
          a->hasTag == b->hasTag && a->noNormal == b->noNormal &&
-         a->textured == b->textured && sameBits(a->said, b->said);
+         a->textured == b->textured && sameBits(a->said, b->said) &&
+         a->wingGlow == b->wingGlow;
 }
 
 /* Whether a part is a facing one that glows, and what its image's alpha
@@ -390,7 +394,7 @@ static const char *materialName(int material, int side) {
     "unlit",  "plain",      "water",  "ground", "masonry", "swamp",
     "rock",   "glow",       "track",  "leaves", "flag",    "gun",
     "bow_wave", "leaves_far", "facing", "canopy", "tuft",  "paving",
-    "foam"
+    "foam",   "wing"
   };
   if (material == (int)SCENE3D_MATERIAL_TRACK && side != 0) {
     return side == 1 ? "track_left" : "track_right";
@@ -424,6 +428,7 @@ static void partName(char out[GLTF_NAME_SIZE], const PartKey *k,
   char base[GLTF_NAME_SIZE / 4], colour[GLTF_NAME_SIZE / 2];
   const char *named = materialName(k->material, k->side);
   if (keyGlows(k)) named = "facing_glow";
+  if (k->wingGlow) named = "wing_glow";
   if (named != NULL) {
     snprintf(base, sizeof(base), "%s", named);
   } else {
@@ -1176,6 +1181,7 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
   for (i = 0; i < SCENE3D_EXPLOSION_STAGES; i++) {
     listAdd(&l, false, SCENE3D_MODEL_EXPLOSION, i, "explosion_%d", i);
   }
+  listAdd(&l, false, SCENE3D_MODEL_BIRD, SCENE3D_BIRD_REST, "bird");
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
     listAdd(&l, false, SCENE3D_MODEL_TREE, i, "tree_%d", i);
     listAdd(&l, false, SCENE3D_GLTF_TREE_FAR, i, "tree_%d_far", i);
@@ -1562,7 +1568,7 @@ static int materialOfName(const char *s, int *side) {
     "unlit",  "plain",      "water",  "ground", "masonry", "swamp",
     "rock",   "glow",       "track",  "leaves", "flag",    "gun",
     "bow_wave", "leaves_far", "facing", "canopy", "tuft",  "paving",
-    "foam"
+    "foam",   "wing"
   };
   int i;
   *side = 0;
@@ -1680,6 +1686,11 @@ static void parseName(ReadMat *m, const char *name) {
   if (colour != s && strcmp(s, "facing_glow") == 0) {
     /* A shape that faces the eye and glows. */
     material = (int)SCENE3D_MATERIAL_FACING;
+    side = 0;
+    m->glow = true;
+  } else if (colour != s && strcmp(s, "wing_glow") == 0) {
+    /* A bird's wing that glows. */
+    material = (int)SCENE3D_MATERIAL_WING;
     side = 0;
     m->glow = true;
   } else {
@@ -2258,6 +2269,12 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
     } else {
       v->tag[0] = SCENE3D_TAG_NONE;
       v->tag[1] = 0.0f;
+    }
+    /* A wing carries the material it is drawn as, which its part's name
+       says, whatever _TAG says. */
+    if (SCENE3D_VERTEX_NAMED(v) &&
+        SCENE3D_VERTEX_MATERIAL(v->tag[0]) == SCENE3D_MATERIAL_WING) {
+      v->tag[1] = mat->glow ? SCENE3D_MATERIAL_GLOW : SCENE3D_MATERIAL_PLAIN;
     }
   }
   if (r->textured && hasUv) {
@@ -3328,6 +3345,7 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
   };
   Scene3dMesh built;
   float lo[3], hi[3], blo[3], bhi[3], growBy, least;
+  float llo[3] = { 0.0f, 0.0f, 0.0f }, lhi[3] = { 0.0f, 0.0f, 0.0f };
   const char *unused;
   bool ok, have, effect;
   int k;
@@ -3336,8 +3354,25 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
   *reason = NULL;
   scene3dMeshInit(&built);
   ok = scene3dGltfModelBuild(&built, what, param, NULL);
+  if (ok && what == (int)SCENE3D_MODEL_BIRD) {
+    /* A bird is at least a share of the built-in as a skin's file has it,
+       its wings level, and within the room the built-in fills over its
+       whole wing beat. */
+    scene3dMeshClear(&built);
+    ok = scene3dModelBird(&built, SCENE3D_BIRD_REST) &&
+         boxOf(&built, llo, lhi);
+    for (k = 0; ok && k < SCENE3D_BIRD_FLAPS; k++) {
+      ok = scene3dModelBird(&built, k);
+    }
+  }
   have = ok && boxOf(&built, blo, bhi);
   scene3dMeshFree(&built);
+  if (have && what != (int)SCENE3D_MODEL_BIRD) {
+    for (k = 0; k < 3; k++) {
+      llo[k] = blo[k];
+      lhi[k] = bhi[k];
+    }
+  }
   if (!have) {
     *reason = "there is no such built-in model";
     return false;
@@ -3346,10 +3381,11 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     *reason = "the model is empty or not finite";
     return false;
   }
-  /* A shell and an explosion are placed in the air and are a matter of
-     style: their rule is looser. */
+  /* A shell, an explosion and a bird are placed in the air and are a matter
+     of style: their rule is looser. */
   effect = what == (int)SCENE3D_MODEL_SHELL ||
-           what == (int)SCENE3D_MODEL_EXPLOSION;
+           what == (int)SCENE3D_MODEL_EXPLOSION ||
+           what == (int)SCENE3D_MODEL_BIRD;
   growBy = effect ? SCENE3D_GLTF_SIZE_EFFECT_GROW : SCENE3D_GLTF_SIZE_GROW;
   least = effect ? SCENE3D_GLTF_SIZE_EFFECT_LEAST : SCENE3D_GLTF_SIZE_LEAST;
   for (k = 0; k < 3; k++) {
@@ -3368,7 +3404,7 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
       *reason = kOut[k];
       return false;
     }
-    if (hi[k] - lo[k] < size * least) {
+    if (hi[k] - lo[k] < (lhi[k] - llo[k]) * least) {
       *reason = effect ? kLessEffect[k] : kLess[k];
       return false;
     }

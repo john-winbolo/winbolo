@@ -557,7 +557,8 @@ all, or the other way round.
 
 - **Models.** The tank, the tank on a boat, the empty boat, the builder's
   poses, the pillbox at each stage of damage, the base, the mine, the wreck of
-  a tank, the trees, the shell in flight and the explosion. See
+  a tank, the trees, the shell in flight, the explosion and the birds that
+  fly up out of a forest. See
   [The model files](#the-model-files).
 - **Ground images.** An image for each painted surface: grass, roads, walls,
   a bridge and so on. See [Ground images](#ground-images).
@@ -607,7 +608,7 @@ name the skin uses:
 Scene3dExport mytheme
 ```
 
-writes `mytheme/3d/tank.glb`, `mytheme/3d/boat.glb` and the rest, 45 files in
+writes `mytheme/3d/tank.glb`, `mytheme/3d/boat.glb` and the rest, 46 files in
 all. It is not part of the game's download at present: it is built from the
 game's source code, with `cmake --build <build folder> --target
 Scene3dExport`. The models with a team colour are written in the 3D view's
@@ -646,8 +647,8 @@ the file are ignored.
 - **The units, the up direction and the facing.** One unit is one map
   square. Up is up (glTF's +y). A model faces north, which is glTF's -z, and
   east is +x. Everything stands on the ground at y = 0 with its middle at the
-  origin, except the shell and the explosion, which are centred on the
-  origin because they are drawn in the air. A tank on a boat and an empty
+  origin, except the shell, the explosion and the bird, which are centred
+  on the origin because they are drawn in the air. A tank on a boat and an empty
   boat have y = 0 at the waterline.
 - **The size.** See [The size rule](#the-size-rule).
 - **The part names.** Each part's material name says what the part does: a
@@ -669,6 +670,7 @@ the file are ignored.
 | `wreck.glb` | What is left of a tank. | |
 | `shell.glb` | A shell in flight, with its glow and its trail. | See [The shell and the explosion](#the-shell-and-the-explosion). |
 | `explosion_0.glb` to `explosion_7.glb` | The explosion, first flash (0) to last smoke (7). | Taken or refused together: see [The shell and the explosion](#the-shell-and-the-explosion). |
+| `bird.glb` | A bird, one of the flock that flies up out of a forest. | One model with its wings level: the game beats the wings. See [The bird](#the-bird). |
 | `tree_0.glb` to `tree_3.glb`, `tree_0_far.glb` to `tree_3_far.glb` | The four kinds of tree, each whole and as its far crown. | Taken or refused together: see [Trees](#trees). |
 
 A file the game cannot use is not drawn: the built-in model is drawn in its
@@ -692,6 +694,8 @@ shade of the team colour. A name the game does not know is `plain`.
 | `foam` | White water lying on the surface, broken into drifting patches. |
 | `facing` | A flat shape, drawn in its x and y, that turns to face the eye, as the view's puffs of smoke do. |
 | `facing_glow` | The same, glowing. |
+| `wing` | A bird's wing: the game raises and lowers it as the bird flies (see [The bird](#the-bird)). Drawn as `plain`. On any other model it is `plain` and does not move. |
+| `wing_glow` | The same, glowing as `glow` does. |
 | `leaves`, `leaves_far` | Sway in the wind: a tree's leaves, and its far crown's. A tree's parts are made these whatever they are named (see [Trees](#trees)). |
 | `water`, `ground`, `masonry`, `swamp`, `rock`, `paving`, `canopy`, `tuft` | The 3D view's own surfaces, which its ground is made of. They are read, but they are meant for the ground: on a model, use `plain`. |
 
@@ -751,7 +755,7 @@ see-through. A textured part's image alpha does what its material's
 | `MASK` | Where the image's alpha times the vertex colour's is under `alphaCutoff` (0.5 where it names none), the part is cut away; the rest is solid, casts a shadow with the same holes, and hides what is behind it. |
 
 `BLEND` and `MASK` work on parts that do not move: they are ignored on a
-track, a flag, a gun, white water and leaves. Trees are always drawn solid,
+track, a flag, a gun, white water, leaves and a bird's wings. Trees are always drawn solid,
 whatever the file says, so a forest never shows what is in it.
 
 **Textured tracks.** A track's links run round the loop of its side view, 12
@@ -776,7 +780,8 @@ up with the game's squares and does not hide what is beside it:
 - A `facing` part is measured as it turns: as wide and as deep as it reaches
   from the model's middle.
 - The shell and each stage of the explosion are looser: see
-  [The shell and the explosion](#the-shell-and-the-explosion).
+  [The shell and the explosion](#the-shell-and-the-explosion). So is the
+  bird: see [The bird](#the-bird).
 
 `Scene3dExport` writes the built-in models for you to measure against. The
 built-in tank is 0.632 of a square wide, 0.4 tall, and reaches 0.56 ahead of
@@ -853,6 +858,43 @@ a square in x and y with a `facing_glow` material, an image with alpha and
 its vertex colour's alpha. Paint every stage from one image, so the stages
 share one texture. Parts named `glow` glow as the built-in fire does,
 textured or not. The explosion casts no shadow.
+
+### The bird
+
+When something bursts in a forest, a flock of birds may fly up out of it:
+four to six birds, climbing away, wings beating seven times a second, and
+fading out after three and a half seconds. It happens at the high quality
+setting only. `bird.glb` is the bird, all of them.
+
+- **One file, wings level.** Draw the bird flying north (-z), centred on the
+  origin, with its wings spread out level to each side. Name the wings' parts
+  `wing`, or `wing_glow` for a wing that glows; anything on a wing that
+  should beat with it, such as a stripe or a spot, is named the same. In
+  Blender that is the material's name; object names do not matter.
+- **How the wings beat.** Each side's wings (the side by which side of x = 0
+  each point is on) turn about a line running from nose to tail through
+  that side's innermost wing point, so put that point where the wing meets
+  the body. A point a distance d out from that line goes d × sin(a) up and
+  comes in to d × cos(a) out, where a is the beat: up 0.8 of a radian (46°),
+  up 0.15, down 0.45 and up 0.1, round and round. The wing's thickness stays
+  upright, so draw wings thin. Everything not named `wing` or `wing_glow`
+  stays where it is. A bird with no wing parts is drawn as it is, and the log
+  says so once.
+- **Fading.** At the end of its flight the game makes the whole bird
+  see-through in three steps, whatever its colours.
+- **Size.** The built-in bird is tiny, a quarter of a square from wing tip
+  to wing tip and very flat, so the ordinary size rule would leave no room
+  for a bird of any other shape. The bird is held to the shell's looser rule
+  instead, against two boxes: it must lie within the box the built-in bird
+  fills over its whole wing beat (0.26 of a square wide, 0.144 tall, 0.14
+  long) made larger by half its size each way, and be at least a quarter of
+  the built-in's size, wings level, along each axis. So a bird may be up to
+  0.52 wide, reach from 0.127 below its middle to 0.161 above it and from
+  0.145 ahead of it to 0.135 behind, and must be at least 0.065 wide. These
+  are the file as it lies: with its wings raised it reaches higher.
+- It is drawn many times at once, so keep it to a few hundred triangles.
+- `Scene3dExport` writes the built-in bird as `bird.glb`, wings level and
+  named `wing`: used as it is, it is drawn exactly as the built-in.
 
 ### Ground images
 
@@ -1246,7 +1288,7 @@ tree built in, and a refused explosion stage every stage; a refused
 
 - The other effects: dust, exhaust and smoke puffs, fire, splashes, rings on
   water, wakes, sparks, flying bits of wall and tree, the scaffolding round a
-  building going up, birds and the beam of light over a base. Only where some
+  building going up and the beam of light over a base. Only where some
   of them come from (see
   [Where things go on your models](#where-things-go-on-your-models)).
 - The aerial's own look: a skin can move it or leave it off.
