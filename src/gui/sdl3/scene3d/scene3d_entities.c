@@ -411,13 +411,63 @@ static const uint8_t kChips[4] = { 150, 112, 66, 255 };
 #define FX_THROWS       64     /* explosions in one build that throw things */
 #define FX_BLASTS       6      /* tanks' blasts going off at once */
 #define FX_BLAST_STEP   0.065f /* seconds a tank's blast shows each stage */
-#define FX_BLAST_SCALE  1.55f
+#define FX_BLAST_SCALE  2.0f
+
+/* Burning blasts at ultra quality (FxBurn). The game's explosion is a square
+ * across and gone in well under a second; what the view draws of it goes on
+ * after that as the entity builder's own: billows of fire (SCENE3D_PUFF_FIRE)
+ * that roll up out of it, cool from white-yellow through orange to deep red
+ * and turn to smoke from the outside in, rising into a column and, for a big
+ * blast, a mushroom with brown-grey smoke boiling out of its top; a glowing
+ * heart (SCENE3D_BLAST_HEART) whose light fades as it cools; for a big blast
+ * eleven streamers flung out of it; and then the smoke (SCENE3D_PUFF_BILLOW)
+ * drifting downwind and thinning. A shell's burst grows to about a square
+ * across and a square and a half high and burns for two or three seconds; a
+ * tank's, a mine's or a pillbox's to three squares across and four or five
+ * high, burning for six to eight seconds, its smoke higher still. Every
+ * billow is worked out from its blast's age and a hash, so nothing is kept
+ * of it but the blast. They are kept from hiding a fight: a billow is low
+ * and thick only for its first moments, and at most FX_BURNS_LIVE burn at
+ * their own pace (FX_BIG_LIVE of them big) and only so much smoke may hang
+ * round the player's tank (FX_COVER_MOST): past either, the blast furthest
+ * from the player's tank and furthest through its life is hurried to its
+ * end, which thins it out within a second or two. FX_BURNS is the most kept
+ * at all, the next pushing out the one most hurried along. */
+#define FX_BURNS          20
+#define FX_BURNS_LIVE     12
+#define FX_BIG_LIVE       4
+#define FX_COVER_NEAR     6.0f  /* squares round the player's tank that count */
+#define FX_COVER_MOST     9.0f  /* how much smoke may hang there: a big blast
+                                   at its thickest is about 4, a shell's 1 */
+#define FX_HURRY          5.0f  /* how many times as fast a hurried one ages */
+#define FX_SHELL_BILLOWS  3
+#define FX_BIG_BILLOWS    14
+#define FX_SHELL_FIRE     2.6f  /* seconds a shell's burst burns, at most */
+#define FX_SHELL_SMOKE    12.0f /* and its smoke hangs after, at most */
+#define FX_BIG_FIRE       7.5f
+#define FX_BIG_SMOKE      15.0f
+#define FX_BURN_NEAR      0.7f  /* a blast this near one begun in the last
+                                   FX_BURN_AGAIN seconds is part of it */
+#define FX_BURN_AGAIN     0.6f
+/* A column of smoke from a burning wreck or pillbox (fxSmokeColumn): a billow
+ * leaves the fire every FX_COLUMN_LIFE / count seconds and climbs, widening,
+ * paling and leaning the way the wind blows, for FX_COLUMN_LIFE seconds,
+ * breaking up as it nears the top. A wreck's goes on rising for that long
+ * after the fire is out. */
+#define FX_COLUMN_LIFE    9.0f
+#define FX_WRECK_BILLOWS  14
+#define FX_WRECK_TALL     9.0f
+/* The smoke a gun leaves at ultra quality: billows rolled forward out of the
+ * muzzle and to the sides, slowing, and left hanging. */
+#define FX_GUN_BILLOWS    6
+#define FX_GUN_SMOKE_LIFE 2.8f
 static const uint8_t kEarth[4] = { 104, 82, 56, 255 };
 static const uint8_t kConcrete[4] = { 156, 152, 144, 255 };
 static const uint8_t kMetal[4] = { 70, 66, 62, 255 };
 static const uint8_t kBlastSmoke[4] = { 140, 128, 116, 255 };
 static const uint8_t kBlastSoot[4] = { 46, 42, 40, 255 };
 static const uint8_t kGunSmoke[4] = { 206, 198, 186, 255 };
+static const uint8_t kBurnSmoke[4] = { 100, 88, 78, 255 }; /* a big blast's */
 static const uint8_t kChar[4] = { 34, 31, 30, 255 }; /* a wreck */
 static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
 
@@ -465,6 +515,19 @@ typedef struct FxBlast {
   uint32_t seed;
 } FxBlast;
 
+/* A blast burning at ultra quality: see FX_BURNS. Its age is counted, not
+ * kept as a time, so that it can be hurried along. */
+typedef struct FxBurn {
+  bool     used;
+  bool     big;
+  bool     streamers; /* it throws streamers: a tank, a mine, a pillbox */
+  float    pos[3];    /* the ground under it */
+  float    age;
+  float    speed;     /* 1, or FX_HURRY once it has been hurried */
+  uint32_t seed;
+  const uint8_t *smoke; /* the colour of its smoke */
+} FxBurn;
+
 /* What a builder is making on a square, from what the square was and is. */
 typedef enum FxMake {
   FX_MAKE_NONE = 0,
@@ -499,6 +562,12 @@ typedef struct FxPuff {
   bool    hurt;     /* smoke from a damaged tank */
   bool    dust;     /* dust from tracks at ultra quality (SCENE3D_PUFF_DUST) */
   float   thin;     /* 0..1, how far into its fading it was born */
+  /* At ultra quality: drawn as a billow of smoke (SCENE3D_PUFF_BILLOW), how
+     quickly its drift along the ground dies away (a share a second) and how
+     much bigger it has grown by the end of its life. */
+  bool    billow;
+  float   drag;
+  float   grow;
 } FxPuff;
 
 /* What is remembered of each tank from one build to the next. */
@@ -637,6 +706,7 @@ struct Scene3dEntityState {
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
   FxBlast  blast[FX_BLASTS];
+  FxBurn   burn[FX_BURNS];
   float    dt;
   float    clock;
   uint32_t random;
@@ -924,6 +994,31 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
   if (ultra) {
+    /* Billows of smoke: columns off wrecks, pillboxes and badly damaged
+       tanks, and a gun's smoke; and with the built-in explosion, blasts
+       burning on (FxBurn): their fire, their smoke, their hearts and a big
+       one's streamers. And the flash a gun throws on the ground. */
+    static const uint8_t *const kBillowColours[] = {kBlastSoot, kPillSmoke,
+                                                    kGunSmoke};
+    static const uint8_t *const kBurnColours[] = {kBlastSmoke, kBurnSmoke};
+    for (c = 0; c < sizeof kBillowColours / sizeof kBillowColours[0]; c++) {
+      at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
+                  SCENE3D_BILLOW_STAGES, kBillowColours[c]);
+    }
+    if (!es->skinBursts) {
+      for (c = 0; c < sizeof kBurnColours / sizeof kBurnColours[0]; c++) {
+        at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_FIRE,
+                    SCENE3D_FIRE_STAGES, kBurnColours[c]);
+        at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
+                    SCENE3D_BILLOW_STAGES, kBurnColours[c]);
+      }
+      at = fxKeys(out, max, at, SCENE3D_MODEL_EXPLOSION, SCENE3D_BLAST_HEART,
+                  SCENE3D_EXPLOSION_STAGES, plain);
+      at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_STREAMERS,
+                  SCENE3D_STREAMER_STAGES, plain);
+    }
+    at = fxKeys(out, max, at, SCENE3D_MODEL_MUZZLE_FLASH, SCENE3D_FLASH_GROUND,
+                SCENE3D_FLASH_GROUND_STAGES, plain);
     /* Tracks' dust and clods, felled trees and the leaves they leave. */
     static const uint8_t *const kUltraDust[] = {kRoadDust, kEarthDust,
                                                 kFloorDust, kMud};
@@ -1381,6 +1476,9 @@ static FxPuff *fxAddPuff(Scene3dEntityState *es,
   p->hurt = false;
   p->dust = false;
   p->thin = 0.0f;
+  p->billow = false;
+  p->drag = 0.0f;
+  p->grow = 0.0f;
   return p;
 }
 
@@ -1431,16 +1529,31 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
              (0.85f + 0.3f * fxRandom(es));
   s->drift[0] -= fx * FX_HURT_TRAIL;
   s->drift[2] -= fz * FX_HURT_TRAIL;
+  s->hurt = true;
+  s->thin = fxMix(FX_HURT_THIN_0, FX_HURT_THIN_1, share);
+  t->hurtIn = fxMix(FX_HURT_EVERY_0, FX_HURT_EVERY_1, share) *
+              (0.8f + 0.4f * fxRandom(es));
   if (es->ultra) {
     /* Thicker, and leaning the way the wind blows. */
     s->scale *= 1.2f;
     s->drift[0] += FX_WIND_X * 0.25f;
     s->drift[2] += FX_WIND_Z * 0.25f;
+    if (share >= FX_HURT_GREY) {
+      /* Badly hurt, a column of billows that climbs high and widens, dark
+         at its foot and paling as it goes: fewer, bigger and longer lived
+         puffs. */
+      s->billow = true;
+      memcpy(s->rgba, share >= FX_HURT_BLACK ? kBlastSoot : kPillSmoke, 4);
+      s->life *= 2.4f;
+      s->drift[1] *= 1.3f;
+      s->drift[0] += FX_WIND_X * 0.15f;
+      s->drift[2] += FX_WIND_Z * 0.15f;
+      s->scale *= 0.55f;
+      s->grow = 2.2f;
+      s->thin *= 0.5f;
+      t->hurtIn *= 2.4f;
+    }
   }
-  s->hurt = true;
-  s->thin = fxMix(FX_HURT_THIN_0, FX_HURT_THIN_1, share);
-  t->hurtIn = fxMix(FX_HURT_EVERY_0, FX_HURT_EVERY_1, share) *
-              (0.8f + 0.4f * fxRandom(es));
 }
 
 /* A free slot in a list of things that happen in one place, or the oldest. */
@@ -2315,6 +2428,9 @@ static FxPuff *fxAddDust(Scene3dEntityState *es, float x, float y, float z,
   p->hurt = false;
   p->dust = true;
   p->thin = 0.0f;
+  p->billow = false;
+  p->drag = 0.0f;
+  p->grow = 0.0f;
   return p;
 }
 
@@ -2731,6 +2847,77 @@ static float fxHashUnit(uint32_t h, int shift) {
   return (float)((h >> shift) & 255u) / 255.0f;
 }
 
+/* How long a burning blast burns, and lasts with its smoke. */
+static float fxBurnFire(const FxBurn *b) {
+  return b->big ? FX_BIG_FIRE : FX_SHELL_FIRE;
+}
+
+static float fxBurnLife(const FxBurn *b) {
+  return b->big ? FX_BIG_FIRE + FX_BIG_SMOKE : FX_SHELL_FIRE + FX_SHELL_SMOKE;
+}
+
+/* How ready a burning blast is to go: the further through its life, the
+ * further from the player's tank and the more hurried, the readier. */
+static float fxBurnSpent(const Scene3dEntityState *es, const FxBurn *b) {
+  float spent = b->age / fxBurnLife(b) + (b->speed > 1.0f ? 1.0f : 0.0f);
+  if (es->selfSeen) {
+    float dx = b->pos[0] - es->selfPos[0], dz = b->pos[2] - es->selfPos[2];
+    spent += 0.5f * sqrtf(dx * dx + dz * dz) / FX_COVER_NEAR;
+  }
+  return spent;
+}
+
+/* A blast that burns on at ultra quality from (x, ground, z), already `age`
+ * seconds old. One that goes off where another began a moment ago is part of
+ * it, which a big one makes big. With every slot taken, the one most ready
+ * to go makes way. */
+static void fxStartBurn(Scene3dEntityState *es, float x, float ground, float z,
+                        bool big, bool streamers, float age,
+                        const uint8_t *smoke) {
+  FxBurn *b = NULL;
+  float readiest = -1.0f;
+  int i;
+  for (i = 0; i < FX_BURNS; i++) {
+    FxBurn *o = &es->burn[i];
+    if (o->used && o->age < FX_BURN_AGAIN && fabsf(o->pos[0] - x) < FX_BURN_NEAR &&
+        fabsf(o->pos[2] - z) < FX_BURN_NEAR) {
+      if (big && !o->big) {
+        o->big = true;
+        o->streamers = streamers;
+        o->smoke = smoke;
+        o->speed = 1.0f;
+      }
+      return;
+    }
+  }
+  for (i = 0; i < FX_BURNS; i++) {
+    FxBurn *o = &es->burn[i];
+    float spent;
+    if (!o->used) {
+      b = o;
+      break;
+    }
+    spent = fxBurnSpent(es, o);
+    if (spent > readiest) {
+      readiest = spent;
+      b = o;
+    }
+  }
+  if (b == NULL) return;
+  memset(b, 0, sizeof(*b));
+  b->used = true;
+  b->big = big;
+  b->streamers = streamers;
+  b->pos[0] = x;
+  b->pos[1] = ground;
+  b->pos[2] = z;
+  b->age = age;
+  b->speed = 1.0f;
+  b->smoke = smoke;
+  b->seed = fxHash((uint32_t)(x * 256.0f), (uint32_t)(z * 256.0f),
+                   (uint32_t)(es->clock * 100.0f));
+}
+
 static bool fxBirdsOn(const Scene3dEntityState *es) {
   return es->quality == SCENE3D_QUALITY_HIGH && !es->birdsOff;
 }
@@ -2904,6 +3091,10 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
     b->born = es->clock;
     b->seed = fxHash((uint32_t)(t->x * 256.0f), (uint32_t)(t->z * 256.0f),
                      (uint32_t)(es->clock * 100.0f));
+    /* And burns on, towering over where it was. */
+    if (!b->water && !es->skinBursts) {
+      fxStartBurn(es, t->x, t->y, t->z, true, true, 0.0f, kBurnSmoke);
+    }
   }
   /* On the water there is nothing for it to lie on: the hull goes down by
      the stern in a burst of spray and leaves a ring. */
@@ -2935,8 +3126,8 @@ static void fxWreck(Scene3dEntityState *es, FxTank *t, const OverviewMap *om) {
 static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
                    int stage, bool onWater, const OverviewMap *om,
                    const uint8_t *heights, float *seenAt) {
-  /* At ultra the blast's own column of smoke goes on; a skin's explosion
-     keeps the smoke it has at high. */
+  /* At ultra the blast burns on as the entity builder's own (FxBurn); a
+     skin's explosion keeps the smoke it has at high. */
   bool fullSmoke = es->ultra && !es->skinBursts;
   int i, slot = 0, found = -1;
   for (i = 0; i < FX_BANGS; i++) {
@@ -2959,23 +3150,6 @@ static bool fxBang(Scene3dEntityState *es, float x, float y, float z,
   }
   i = found >= 0 ? found : slot;
   *seenAt = es->bang[i].seenAt;
-  if (fullSmoke && !es->bang[i].smoked && stage >= 6 && !onWater) {
-    /* The blast's column of smoke goes on as smoke that climbs, leans the
-       way the wind blows and thins out slowly: puffs as big as the
-       column's, stacked up it, so they take over from it evenly. */
-    int k;
-    es->bang[i].smoked = true;
-    for (k = 0; k < 5; k++) {
-      FxPuff *wisp = fxAddPuff(es, x + 0.16f * (float)((k % 3) - 1),
-                               y + 0.12f + 0.17f * (float)k,
-                               z + 0.05f * (float)((k & 1) * 2 - 1),
-                               0.40f + 0.10f * (float)k, 0.14f, 2.0f,
-                               kBlastSmoke);
-      wisp->scale = 3.2f - 0.2f * (float)k;
-      wisp->drift[0] += FX_WIND_X * 0.28f;
-      wisp->drift[2] += FX_WIND_Z * 0.28f;
-    }
-  }
   if (!fullSmoke && !es->bang[i].smoked && stage >= 5 && !onWater) {
     es->bang[i].smoked = true;
     /* Two small pale wisps that climb away and thin out. */
@@ -3688,10 +3862,16 @@ static void fxDrawSite(Scene3dEntityState *es, FxSite *s,
   }
 }
 
+static void fxSmokeColumn(Scene3dEntityState *es, const float base[3],
+                          float age, float stop, bool always, float tall,
+                          float width, int billows, uint32_t seed,
+                          const uint8_t rgba[4], Scene3dPlacement *out,
+                          int maxOut, int *count, Scene3dPlacement *spare);
+
 /* A wreck burning at ultra quality: four tongues of fire of different sizes,
- * each flickering in its own time, embers rising off it, and thick black
- * smoke leaning the way the wind blows. w->scale counts down to its next
- * puff. */
+ * each flickering in its own time, embers rising off it, and a tall column
+ * of thick black smoke (fxSmokeColumn) leaning the way the wind blows, which
+ * goes on rising for FX_COLUMN_LIFE after the fire is out. */
 static void fxUltraWreckFire(Scene3dEntityState *es, FxSpot *w, int which,
                              float age, float dt, Scene3dPlacement *out,
                              int maxOut, int *count, Scene3dPlacement *spare) {
@@ -3723,15 +3903,18 @@ static void fxUltraWreckFire(Scene3dEntityState *es, FxSpot *w, int which,
     p->pos[1] += 0.20f;
     p->heading = w->heading;
   }
-  w->scale -= dt;
-  if (w->scale <= 0.0f && age < FX_WRECK_LIFE - 1.0f) {
-    FxPuff *s = fxAddPuff(es, w->pos[0], w->pos[1] + 0.42f, w->pos[2], 0.65f,
-                          0.20f, 2.3f, kPillSmokeDead);
-    s->scale = 1.6f;
-    s->drift[0] += FX_WIND_X * 0.35f;
-    s->drift[2] += FX_WIND_Z * 0.35f;
-    w->scale = 0.12f;
+  {
+    float base[3];
+    base[0] = w->pos[0];
+    base[1] = w->pos[1] + 0.30f;
+    base[2] = w->pos[2];
+    fxSmokeColumn(es, base, age, FX_WRECK_LIFE - 1.0f, false, FX_WRECK_TALL,
+                  1.0f, FX_WRECK_BILLOWS,
+                  fxHash((uint32_t)(w->pos[0] * 64.0f),
+                         (uint32_t)(w->pos[2] * 64.0f), (uint32_t)which),
+                  kBlastSoot, out, maxOut, count, spare);
   }
+  (void)dt;
 }
 
 /* A badly damaged tank at ultra quality: a small fire on its engine deck
@@ -3765,6 +3948,351 @@ static void fxUltraHurtFire(Scene3dEntityState *es, const float pos[3],
   p->scale = 0.6f;
 }
 
+/* An explosion first seen at ultra quality, on land, with the built-in
+ * explosion: it burns on (FxBurn). On a mine's square, or on or beside a
+ * pillbox with no armour left as it goes off, it is a big one; a tank's
+ * fireball and its trail burn as a shell's does, in a big blast's smoke. */
+static void fxBurnFromBang(Scene3dEntityState *es, float x, float ground,
+                           float z, int stage, bool fireball,
+                           const OverviewMap *om) {
+  int mx = (int)x, my = (int)z, k;
+  bool big = false;
+  if (om != NULL && !offMap(mx, my) &&
+      (om->flags[mx][my] & OVERVIEW_F_MINE) != 0) {
+    big = true;
+  }
+  for (k = 0; k < 5 && !big && om != NULL && stage <= FX_BANG_NEW; k++) {
+    float dx = k == 0 ? 0.0f : (k & 1) ? 0.45f : -0.45f;
+    float dz = k == 0 ? 0.0f : (k & 2) ? 0.45f : -0.45f;
+    int px = (int)(x + dx), py = (int)(z + dz), armour = 15;
+    if (!offMap(px, py) && scene3dGroundPillOfTile(om->tile[px][py], &armour,
+                                                   NULL) &&
+        armour == 0) {
+      big = true;
+    }
+  }
+  fxStartBurn(es, x, ground, z, big, big, (float)stage * 0.05f,
+              big || fireball ? kBurnSmoke : kBlastSmoke);
+}
+
+/* One billow of a burning blast as it is now: where it is, how big, which
+ * way it is turned and its param, or false where it is not drawn, not yet
+ * out of the fire or gone. Each rises on its own path, quickly at first and
+ * slowing, rolling outward as it nears its height, and once up drifts the
+ * way the wind blows; a big blast's lower billows make its column and its
+ * upper ones the cap, which spreads wider and cools first. */
+static bool fxBurnBillow(const FxBurn *b, int k, float at[3], float *scale,
+                         float *heading, int *param) {
+  uint32_t h1 = fxHash(b->seed, (uint32_t)k, 911u);
+  uint32_t h2 = fxHash(b->seed, (uint32_t)k, 3307u);
+  float delay, tall, tau, reach, size, born, fire, smoke, drift, grow;
+  float a, risen, turn, out, blown;
+  int stage;
+  if (b->big) {
+    bool cap = k >= 5;
+    delay = 0.035f * (float)k * (0.6f + 0.8f * fxHashUnit(h1, 0));
+    if (cap) {
+      tall = 2.9f + 1.5f * fxHashUnit(h1, 8);
+      tau = 1.0f + 0.7f * fxHashUnit(h1, 16);
+      reach = 0.75f + 0.75f * fxHashUnit(h1, 24);
+      size = 0.88f + 0.34f * fxHashUnit(h2, 0);
+      fire = FX_BIG_FIRE * (0.40f + 0.22f * fxHashUnit(h2, 8));
+    } else {
+      /* The column, the lowest burning longest. */
+      tall = (0.75f + 0.45f * (float)k) * (0.85f + 0.3f * fxHashUnit(h1, 8));
+      tau = 0.6f + 0.5f * fxHashUnit(h1, 16);
+      reach = 0.15f + 0.40f * fxHashUnit(h1, 24);
+      size = 0.62f + 0.22f * fxHashUnit(h2, 0);
+      fire = FX_BIG_FIRE * (0.94f - 0.09f * (float)k) *
+             (0.85f + 0.15f * fxHashUnit(h2, 8));
+    }
+    born = 0.30f;
+    smoke = FX_BIG_SMOKE * (0.7f + 0.3f * fxHashUnit(h2, 16));
+    drift = 0.26f;
+    grow = 0.045f;
+  } else {
+    delay = 0.06f * (float)k * (0.5f + fxHashUnit(h1, 0));
+    tall = (0.60f + 0.30f * (float)k) * (0.85f + 0.3f * fxHashUnit(h1, 8));
+    tau = 0.40f + 0.35f * fxHashUnit(h1, 16);
+    reach = 0.10f + 0.25f * fxHashUnit(h1, 24);
+    size = 0.36f + 0.12f * fxHashUnit(h2, 0);
+    born = 0.16f;
+    fire = FX_SHELL_FIRE * (0.65f + 0.35f * fxHashUnit(h2, 8)) *
+           (1.0f - 0.12f * (float)k);
+    smoke = FX_SHELL_SMOKE * (0.7f + 0.3f * fxHashUnit(h2, 16));
+    drift = 0.22f;
+    grow = 0.035f;
+  }
+  a = b->age - delay;
+  if (a < 0.0f || a >= fire + smoke) return false;
+  risen = 1.0f - expf(-a / tau);
+  turn = fxHashUnit(h2, 24) * TWO_PI_F;
+  out = reach * (0.35f + 0.65f * risen);
+  blown = a > tau ? (a - tau) * drift : 0.0f;
+  at[0] = b->pos[0] + cosf(turn) * out + FX_WIND_X * blown;
+  at[1] = b->pos[1] + 0.22f + tall * risen + 0.08f * a;
+  at[2] = b->pos[2] + sinf(turn) * out + FX_WIND_Z * blown;
+  *scale = born + (size - born) * risen + grow * a;
+  *heading = turn * 3.0f;
+  if (a < fire) {
+    /* White-hot only for a moment, longer orange and red. */
+    stage = (int)(powf(a / fire, 0.65f) * (float)SCENE3D_FIRE_STAGES);
+    if (stage >= SCENE3D_FIRE_STAGES) stage = SCENE3D_FIRE_STAGES - 1;
+    *param = SCENE3D_PUFF_FIRE + stage;
+  } else {
+    stage = SCENE3D_BILLOW_AFTER_FIRE +
+            (int)((a - fire) / smoke *
+                  (float)(SCENE3D_BILLOW_STAGES - SCENE3D_BILLOW_AFTER_FIRE));
+    if (stage >= SCENE3D_BILLOW_STAGES) stage = SCENE3D_BILLOW_STAGES - 1;
+    *param = SCENE3D_PUFF_BILLOW + stage;
+  }
+  return true;
+}
+
+/* How much a burning blast hides round the player's tank: a big one at its
+ * thickest 4, a shell's 1, less as its smoke thins and as it is further
+ * off, half as much once hurried, and nothing past FX_COVER_NEAR. */
+static float fxBurnCover(const Scene3dEntityState *es, const FxBurn *b) {
+  float fire = fxBurnFire(b), cover, dx, dz, d;
+  if (!es->selfSeen) return 0.0f;
+  dx = b->pos[0] - es->selfPos[0];
+  dz = b->pos[2] - es->selfPos[2];
+  d = sqrtf(dx * dx + dz * dz);
+  if (d >= FX_COVER_NEAR) return 0.0f;
+  cover = b->age < fire
+              ? 1.0f
+              : powf(fxClamp01(1.0f - (b->age - fire) /
+                                          (fxBurnLife(b) - fire)),
+                     1.3f);
+  cover *= (b->big ? 4.0f : 1.0f) * (1.0f - 0.6f * d / FX_COVER_NEAR);
+  return b->speed > 1.0f ? cover * 0.5f : cover;
+}
+
+/* Ages the blasts burning at ultra quality, keeps them from hiding a fight
+ * (FX_BURNS) and places what each is now: its billows, its heart while it is
+ * hot, and a big one's streamers. */
+static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
+                        int maxOut, int *count, Scene3dPlacement *spare) {
+  float cover = 0.0f;
+  int i, k, live = 0, bigLive = 0;
+  for (i = 0; i < FX_BURNS; i++) {
+    FxBurn *b = &es->burn[i];
+    if (!b->used) continue;
+    b->age += dt * b->speed;
+    if (b->age >= fxBurnLife(b) || es->skinBursts) {
+      b->used = false;
+      continue;
+    }
+    if (b->speed <= 1.0f) {
+      live++;
+      if (b->big) bigLive++;
+    }
+    cover += fxBurnCover(es, b);
+  }
+  /* Too many burning at their own pace, too many of them big, or too much
+     smoke round the player's tank: the readiest to go is hurried along,
+     again until none is too many. */
+  while (live > FX_BURNS_LIVE || bigLive > FX_BIG_LIVE ||
+         cover > FX_COVER_MOST) {
+    bool forBig = live <= FX_BURNS_LIVE && bigLive > FX_BIG_LIVE;
+    bool forCover = live <= FX_BURNS_LIVE && bigLive <= FX_BIG_LIVE;
+    FxBurn *pick = NULL;
+    float readiest = -1.0f;
+    for (i = 0; i < FX_BURNS; i++) {
+      FxBurn *b = &es->burn[i];
+      float spent;
+      if (!b->used || b->speed > 1.0f || (forBig && !b->big) ||
+          (forCover && fxBurnCover(es, b) <= 0.0f)) {
+        continue;
+      }
+      spent = fxBurnSpent(es, b);
+      if (spent > readiest) {
+        readiest = spent;
+        pick = b;
+      }
+    }
+    if (pick == NULL) break;
+    cover -= fxBurnCover(es, pick) * 0.5f;
+    pick->speed = FX_HURRY;
+    live--;
+    if (pick->big) bigLive--;
+  }
+
+  for (i = 0; i < FX_BURNS; i++) {
+    FxBurn *b = &es->burn[i];
+    Scene3dPlacement *p;
+    float fire, from, to;
+    if (!b->used) continue;
+    for (k = 0; k < (b->big ? FX_BIG_BILLOWS : FX_SHELL_BILLOWS); k++) {
+      float at[3], scale, heading;
+      int param;
+      if (!fxBurnBillow(b, k, at, &scale, &heading, &param)) continue;
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF, param,
+                  b->smoke);
+      memcpy(p->pos, at, sizeof(p->pos));
+      p->heading = heading;
+      p->scale = scale;
+    }
+    /* The heart, which gives the blast's light as it cools: its stage, and
+       so its light, steps between two as the clock flickers, more often the
+       later, so that the light fades evenly. */
+    fire = fxBurnFire(b);
+    from = b->big ? 0.35f : 0.30f;
+    to = fire * (b->big ? 0.92f : 0.80f);
+    if (b->age >= from && b->age < to) {
+      float part = (b->age - from) / (to - from);
+      float stageAt = b->big ? 3.0f + 4.0f * part : 5.0f + 2.0f * part;
+      int stage = (int)stageAt;
+      uint32_t flick = fxHash((uint32_t)(es->clock * 15.0f), b->seed, 5u);
+      if (stage < SCENE3D_EXPLOSION_STAGES - 1 &&
+          fxHashUnit(flick, 8) < stageAt - (float)stage) {
+        stage++;
+      }
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_EXPLOSION,
+                  SCENE3D_BLAST_HEART + stage, kScene3dColourPlain);
+      memcpy(p->pos, b->pos, sizeof(p->pos));
+      p->pos[1] += b->big ? 0.45f + 0.8f * (1.0f - expf(-b->age / 1.1f))
+                          : 0.32f + 0.45f * (1.0f - expf(-b->age / 0.5f));
+      p->heading = fxHashUnit(b->seed, 16) * TWO_PI_F;
+      p->scale = b->big ? 1.5f : 0.55f;
+    }
+    if (b->streamers &&
+        b->age < (float)SCENE3D_STREAMER_STAGES * SCENE3D_STREAMER_STEP) {
+      p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_DEBRIS,
+                  SCENE3D_STREAMERS + (int)(b->age / SCENE3D_STREAMER_STEP),
+                  kScene3dColourPlain);
+      memcpy(p->pos, b->pos, sizeof(p->pos));
+      p->pos[1] -= SCENE3D_STREAMER_GROUND;
+      p->heading = fxHashUnit(b->seed, 24) * TWO_PI_F;
+    }
+  }
+}
+
+/* A column of smoke rising from `base` at ultra quality, `age` seconds after
+ * it started: a billow leaves the fire every FX_COLUMN_LIFE / billows
+ * seconds and climbs to `tall` over FX_COLUMN_LIFE, quickly at first, dark
+ * and thick at the foot, widening to `width` times its own size and paling
+ * as it climbs, leaning more and more the way the wind blows and breaking
+ * into drifting puffs at the top. Billows leave until `stop` seconds; with
+ * `always` the column has been rising for ever and never stops. Each billow
+ * is worked out from its age and a hash of `seed`, so nothing is kept. */
+static void fxSmokeColumn(Scene3dEntityState *es, const float base[3],
+                          float age, float stop, bool always, float tall,
+                          float width, int billows, uint32_t seed,
+                          const uint8_t rgba[4], Scene3dPlacement *out,
+                          int maxOut, int *count, Scene3dPlacement *spare) {
+  const float slow = 5.0f;
+  float every = FX_COLUMN_LIFE / (float)billows;
+  float top = 1.0f - expf(-FX_COLUMN_LIFE / slow);
+  float leanBy = 0.5f + 0.5f * tall / FX_WRECK_TALL;
+  int first = (int)floorf((age - FX_COLUMN_LIFE) / every) + 1;
+  int last = (int)floorf(age / every);
+  int j;
+  if (!always && first < 0) first = 0;
+  for (j = first; j <= last; j++) {
+    Scene3dPlacement *p;
+    float b = age - (float)j * every, part, rise, lean, size;
+    uint32_t h;
+    int stage;
+    if (b < 0.0f || b >= FX_COLUMN_LIFE) continue;
+    if (!always && (float)j * every > stop) continue;
+    part = b / FX_COLUMN_LIFE;
+    h = fxHash(seed, (uint32_t)j, 1213u);
+    rise = tall * (1.0f - expf(-b / slow)) / top;
+    lean = (0.22f * b + 0.028f * b * b) * leanBy;
+    size = width * (0.22f + 0.28f * fxClamp01(b / 0.5f) +
+                    1.25f * powf(part, 0.6f));
+    stage = (int)(part * (float)SCENE3D_BILLOW_STAGES);
+    if (stage >= SCENE3D_BILLOW_STAGES) stage = SCENE3D_BILLOW_STAGES - 1;
+    p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF,
+                SCENE3D_PUFF_BILLOW + stage, rgba);
+    p->pos[0] = base[0] + FX_WIND_X * lean +
+                (fxHashUnit(h, 0) - 0.5f) * width *
+                    (0.25f + 1.6f * part * part);
+    p->pos[1] = base[1] + rise + (fxHashUnit(h, 8) - 0.5f) * width * part;
+    p->pos[2] = base[2] + FX_WIND_Z * lean +
+                (fxHashUnit(h, 16) - 0.5f) * width *
+                    (0.25f + 1.6f * part * part);
+    p->heading = fxHashUnit(h, 24) * TWO_PI_F;
+    p->scale = size * (0.85f + 0.3f * fxHashUnit(h, 4));
+  }
+  (void)es;
+}
+
+/* A gun going off at ultra quality, beside its flash p, which is at the
+ * muzzle facing the way the gun does: the flash tipped with the barrel, a
+ * flash on the ground under it while it is bright and, the moment it fires,
+ * dust kicked off the ground and pale smoke rolled forward out of the muzzle
+ * and to both sides, slowing and left hanging for two or three seconds. */
+static void fxUltraGun(Scene3dEntityState *es, Scene3dPlacement *p,
+                       float pitch, int stage, bool fired,
+                       const OverviewMap *om, const uint8_t *heights,
+                       Scene3dPlacement *out, int maxOut, int *count,
+                       Scene3dPlacement *spare) {
+  float muzzle[3], heading = p->heading;
+  float fx = sinf(heading), fz = -cosf(heading);
+  float gx, gz, ground;
+  Scene3dGroundKind kind;
+  int k;
+  memcpy(muzzle, p->pos, sizeof(muzzle));
+  p->pitch = pitch;
+  gx = muzzle[0] + fx * 0.30f;
+  gz = muzzle[2] + fz * 0.30f;
+  ground = fxHeightAt(es, heights, gx, gz);
+  kind = kindAt(om, gx, gz);
+  if (stage < SCENE3D_FLASH_GROUND_STAGES && !isWaterKind(kind) &&
+      muzzle[1] - ground < 0.8f) {
+    Scene3dPlacement *g = fxPlace(out, maxOut, count, spare,
+                                  SCENE3D_MODEL_MUZZLE_FLASH,
+                                  SCENE3D_FLASH_GROUND + stage,
+                                  kScene3dColourPlain);
+    g->pos[0] = gx;
+    g->pos[1] = ground;
+    g->pos[2] = gz;
+    g->heading = heading;
+  }
+  if (!fired) return;
+  for (k = 0; k < FX_GUN_BILLOWS; k++) {
+    float side = (k & 1) ? 1.0f : -1.0f;
+    float along = 0.08f + 0.15f * (float)k;
+    float aside = side * (0.03f + 0.03f * (float)k);
+    float speed = 2.4f - 0.28f * (float)k + 0.4f * fxRandom(es);
+    float spread = side * (0.35f + 0.9f * fxRandom(es)) *
+                   (k < 2 ? 1.6f : 1.0f);
+    FxPuff *f = fxAddPuff(es, muzzle[0] + fx * along - fz * aside,
+                          muzzle[1] + 0.01f * (float)k,
+                          muzzle[2] + fz * along + fx * aside, 0.12f, 0.10f,
+                          FX_GUN_SMOKE_LIFE, kGunSmoke);
+    f->billow = true;
+    f->drift[0] += fx * speed - fz * spread;
+    f->drift[2] += fz * speed + fx * spread;
+    f->drag = 1.9f;
+    f->scale = 0.16f + 0.035f * (float)k;
+    f->grow = 3.2f;
+    f->thin = 0.15f;
+  }
+  if (!isWaterKind(kind) && muzzle[1] - ground < 0.8f) {
+    const uint8_t *dust = kind == SCENE3D_GROUND_ROAD ||
+                                  kind == SCENE3D_GROUND_RUBBLE ||
+                                  kind == SCENE3D_GROUND_CRATER ||
+                                  kind == SCENE3D_GROUND_BASE ||
+                                  kind == SCENE3D_GROUND_BRIDGE
+                              ? kRoadDust
+                          : kind == SCENE3D_GROUND_SWAMP  ? kMud
+                          : kind == SCENE3D_GROUND_FOREST ? kFloorDust
+                                                          : kEarthDust;
+    for (k = 0; k < 3; k++) {
+      float side = (float)(k - 1) * 0.22f;
+      FxPuff *d = fxAddDust(es, gx - fz * side, ground + 0.05f,
+                            gz + fx * side, 0.30f, 0.50f, 1.4f, dust);
+      d->drift[0] += fx * 0.5f - fz * side * 1.5f;
+      d->drift[2] += fz * 0.5f + fx * side * 1.5f;
+      d->scale = 1.5f;
+      d->thin = 0.1f;
+    }
+  }
+}
+
 /* Tanks' blasts at ultra quality (FxBlast), stage by stage: on land the big
  * blast with metal thrown out of it and, once it is dying, black smoke; on
  * the water a great splash. */
@@ -3789,7 +4317,8 @@ static void fxDrawBlasts(Scene3dEntityState *es, Scene3dPlacement *out,
       p->heading = fxHashUnit(b->seed, 0) * TWO_PI_F;
       continue;
     }
-    if (!b->smoked && stage >= 4) {
+    /* The built-in blast's smoke is its burning on (FxBurn). */
+    if (es->skinBursts && !b->smoked && stage >= 4) {
       b->smoked = true;
       for (k = 0; k < 5; k++) {
         FxPuff *f = fxAddPuff(es, b->pos[0] + 0.12f * (float)(k - 2),
@@ -4635,8 +5164,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           p->pos[1] =
               fxHeightAt(es, heights, x, z) + SCENE3D_EXPLOSION_HEIGHT;
         }
-        if (effects) {
-          fxBang(es, x, p->pos[1], z, stage, onWater, om, heights, &seenAt);
+        if (effects &&
+            fxBang(es, x, p->pos[1], z, stage, onWater, om, heights, &seenAt) &&
+            es->ultra && !es->skinBursts && !onWater) {
+          fxBurnFromBang(es, x, p->pos[1] - SCENE3D_EXPLOSION_HEIGHT, z,
+                         stage, fireball, om);
         }
         if (es->ultra) {
           fxUltraBang(es, p, x, z, stage, onWater && effects, fireball, seenAt,
@@ -4728,19 +5260,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     p->pos[1] = gun[i].pos[1] + fxPoints(es)->muzzleHeight +
                 sinf(gun[i].pitch) * reach;
     p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
-    if (es->ultra && fired) {
-      /* A pale cloud of smoke left hanging at the muzzle, blown on a little
-         by the shot and then by the wind. */
-      float fx = sinf(gun[i].heading), fz = -cosf(gun[i].heading);
-      int k;
-      for (k = 0; k < 3; k++) {
-        FxPuff *f = fxAddPuff(es, p->pos[0] + fx * 0.08f * (float)k,
-                              p->pos[1] - 0.02f, p->pos[2] + fz * 0.08f * (float)k,
-                              0.16f, 0.30f, 1.6f, kGunSmoke);
-        f->scale = 1.4f + 0.25f * (float)k;
-        f->drift[0] += fx * (0.25f + 0.2f * (float)k) + FX_WIND_X * 0.2f;
-        f->drift[2] += fz * (0.25f + 0.2f * (float)k) + FX_WIND_Z * 0.2f;
-      }
+    if (es->ultra) {
+      fxUltraGun(es, p, gun[i].pitch, gun[i].flash, fired, om, heights, out,
+                 maxOut, &count, &spare);
     }
   }
   /* What this build's explosions throw. */
@@ -4753,8 +5275,15 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     p->scale = throws[i].scale;
   }
   fxDrawBlasts(es, out, maxOut, &count, &spare);
+  if (es->ultra) {
+    fxDrawBurns(es, dt, out, maxOut, &count, &spare);
+  } else {
+    memset(es->burn, 0, sizeof(es->burn));
+  }
 
-  /* Wrecks: the hull, fire on it for most of its time and smoke off it. */
+  /* Wrecks: the hull, fire on it for most of its time and smoke off it. At
+     ultra quality its column of smoke goes on rising once the hull has gone,
+     until the last of it is up and away. */
   for (i = 0; i < FX_WRECKS; i++) {
     FxSpot *w = &es->wreck[i];
     Scene3dPlacement *p;
@@ -4762,8 +5291,14 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     int k;
     if (!w->used) continue;
     age = es->clock - w->born;
-    if (age >= (w->param != 0 ? FX_SINK_LIFE : FX_WRECK_LIFE)) {
+    if (age >= (w->param != 0 ? FX_SINK_LIFE
+                : es->ultra ? FX_WRECK_LIFE + FX_COLUMN_LIFE
+                            : FX_WRECK_LIFE)) {
       w->used = false;
+      continue;
+    }
+    if (w->param == 0 && age >= FX_WRECK_LIFE) {
+      fxUltraWreckFire(es, w, i, age, dt, out, maxOut, &count, &spare);
       continue;
     }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_WRECK, 0, kChar);
@@ -4959,19 +5494,41 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     FxPuff *f = &es->puff[i];
     Scene3dPlacement *p;
+    float part;
     if (!f->used) continue;
     f->age += dt;
     /* A damaged tank's smoke is not had at low quality, even what was in
-       the air when the quality went down. */
-    if (f->age >= f->life || (f->hurt && fxLowQuality(es))) {
+       the air when the quality went down; nor is a billow anywhere but at
+       ultra. */
+    if (f->age >= f->life || (f->hurt && fxLowQuality(es)) ||
+        (f->billow && !es->ultra)) {
       f->used = false;
       continue;
     }
     f->pos[0] += f->drift[0] * dt;
     f->pos[1] += f->drift[1] * dt;
     f->pos[2] += f->drift[2] * dt;
+    part = f->thin + (1.0f - f->thin) * (f->age / f->life);
+    if (f->billow) {
+      /* Slowing to the wind's pace along the ground, growing quickly at
+         first. */
+      float keep = expf(-f->drag * dt), stage;
+      f->drift[0] = FX_WIND_X * 0.12f + (f->drift[0] - FX_WIND_X * 0.12f) * keep;
+      f->drift[2] = FX_WIND_Z * 0.12f + (f->drift[2] - FX_WIND_Z * 0.12f) * keep;
+      stage = part * (float)SCENE3D_BILLOW_STAGES;
+      p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
+                  SCENE3D_PUFF_BILLOW +
+                      (stage >= (float)SCENE3D_BILLOW_STAGES
+                           ? SCENE3D_BILLOW_STAGES - 1
+                           : (int)stage),
+                  f->rgba);
+      memcpy(p->pos, f->pos, sizeof(p->pos));
+      p->heading = f->heading;
+      p->scale = f->scale * (1.0f + f->grow * (1.0f - expf(-f->age / 0.7f)));
+      continue;
+    }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
-                puffStage(f->thin + (1.0f - f->thin) * (f->age / f->life)) +
+                puffStage(part) +
                     (f->dust    ? SCENE3D_PUFF_DUST
                      : es->ultra ? SCENE3D_PUFF_SOFT
                                  : 0),
@@ -4998,6 +5555,24 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       int puffs = dead ? 7 : 4;
       int unlike = es->pill[i].mx * 7 + es->pill[i].my * 13;
       int k;
+      if (es->ultra) {
+        /* A column of smoke: tall and black off one that burns, lower and
+           thinner off one burnt out, and paler off one that only smokes. */
+        bool burning = !dead && es->pill[i].armour <= FX_FIRE_ARMOUR;
+        float at[3];
+        at[0] = cx;
+        at[1] = base;
+        at[2] = cz;
+        fxSmokeColumn(es, at, es->clock, 0.0f, true,
+                      burning ? 8.0f : dead ? 3.0f : 3.5f,
+                      burning ? 0.9f : dead ? 0.55f : 0.6f,
+                      burning ? 12 : 6,
+                      fxHash((uint32_t)es->pill[i].mx,
+                             (uint32_t)es->pill[i].my, 77u),
+                      burning || dead ? kBlastSoot : kPillSmoke, out, maxOut,
+                      &count, &spare);
+        puffs = 0;
+      }
       for (k = 0; k < puffs; k++) {
         /* Each puff climbs from the pillbox and starts again, the puffs of
            one pillbox evenly apart and no two pillboxes in step. */

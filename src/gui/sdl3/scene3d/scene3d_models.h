@@ -324,9 +324,11 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
  *   shell         SCENE3D_SHELL_HOT: glowing hot, a bright tracer behind it
  *                 and a thinner trail of smoke. A skin's shell.glb is drawn
  *                 for it as for 0.
- *   muzzle flash  SCENE3D_FLASH_FULL + stage: a white core far brighter than
- *                 white, a short cone of flame ahead and jets out of each
- *                 side.
+ *   muzzle flash  SCENE3D_FLASH_FULL + stage: a long hard-edged tongue of
+ *                 white-yellow fire straight ahead far brighter than white,
+ *                 in an orange sheath, a ragged orange burst round the
+ *                 muzzle, a jet out of each side of the muzzle brake and a
+ *                 white heart.
  *   splash        SCENE3D_SPLASH_FULL + stage, and SCENE3D_SPLASH_BIG +
  *                 stage for a tank going down: a column of soft spray, a
  *                 crown of water and drops thrown out on arcs.
@@ -350,6 +352,48 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
  * three soft lobes side by side, low and wide, which stay thick for longer
  * and spread as they thin. */
 #define SCENE3D_PUFF_DUST    (2 * SCENE3D_PUFF_STAGES)
+
+/* What a blast leaves burning at ultra quality, which the entity builder
+ * places and ages itself after the game's explosion has gone:
+ *   puff         SCENE3D_PUFF_FIRE + stage (0 .. SCENE3D_FIRE_STAGES - 1),
+ *                in the colour of the smoke it turns into: a billow of fire
+ *                about a radius of 1 round the origin, five soft lobes that
+ *                cool with the stage from white-yellow through orange to deep
+ *                red, the outer ones first, each turning to smoke round a
+ *                last ember, all smoke at the last stage.
+ *                SCENE3D_PUFF_BILLOW + stage (0 .. SCENE3D_BILLOW_STAGES - 1)
+ *                in any colour: a billow of smoke the same size, four soft
+ *                lobes that thin, spread and pale with the stage. The last
+ *                stage of a billow of fire is as thick as the billow of smoke
+ *                at SCENE3D_BILLOW_AFTER_FIRE, which takes over from it.
+ *   explosion    SCENE3D_BLAST_HEART + stage (0 .. 7): the glowing heart of a
+ *                blast still burning, about a radius of 1, cooling and
+ *                thinning with the stage. Its params run on from the blast's,
+ *                a whole number of SCENE3D_EXPLOSION_STAGES on, so that its
+ *                stage is its param's as an explosion's is.
+ *   debris       SCENE3D_STREAMERS + stage (0 .. SCENE3D_STREAMER_STAGES - 1,
+ *                SCENE3D_STREAMER_STEP seconds a stage): eleven bright
+ *                streamers flung out of a big blast on arcs, each burning out
+ *                in its own time and leaving a thin line of smoke, nothing
+ *                under SCENE3D_STREAMER_GROUND.
+ *   muzzle flash SCENE3D_FLASH_GROUND + stage (0 ..
+ *                SCENE3D_FLASH_GROUND_STAGES - 1): the flash a gun throws on
+ *                the ground under it, standing on y = 0, and dust kicked up.
+ *                Its params start one on from a whole number of
+ *                SCENE3D_MUZZLE_FLASH_STAGES, so that the light of each
+ *                stage is that of a muzzle flash's second and third. */
+#define SCENE3D_PUFF_FIRE            (3 * SCENE3D_PUFF_STAGES)
+#define SCENE3D_FIRE_STAGES          10
+#define SCENE3D_PUFF_BILLOW          (SCENE3D_PUFF_FIRE + SCENE3D_FIRE_STAGES)
+#define SCENE3D_BILLOW_STAGES        10
+#define SCENE3D_BILLOW_AFTER_FIRE    2
+#define SCENE3D_BLAST_HEART          SCENE3D_BLAST_PARAMS
+#define SCENE3D_STREAMERS            (SCENE3D_LEAVES + SCENE3D_LEAF_PHASES)
+#define SCENE3D_STREAMER_STAGES      20
+#define SCENE3D_STREAMER_STEP        0.12f
+#define SCENE3D_STREAMER_GROUND      (-0.25f)
+#define SCENE3D_FLASH_GROUND         (SCENE3D_FLASH_FULL + SCENE3D_MUZZLE_FLASH_STAGES + 1)
+#define SCENE3D_FLASH_GROUND_STAGES  2
 
 /* At ultra quality a tree that falls is one of the ground builder's own
  * trees (scene3dGroundFelledModel in scene3d_ground.h): SCENE3D_MODEL_TREE
@@ -449,7 +493,9 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage);
  * SCENE3D_AERIAL_PIECES - 1 (the tip, with the pennant), plus
  * SCENE3D_AERIAL_PIECES for the player's own shorter aerial. Each piece
  * stands on the origin and is scene3dModelAerialPieceLength tall; only the
- * top one reads team. */
+ * top one reads team. With SCENE3D_MODEL_FULL added (ultra quality) it is a
+ * thinner whip with a small ball at its tip and a smaller pennant, in the
+ * same colour and waved the same way, its pieces as long. */
 #define SCENE3D_AERIAL_PARAMS    (2 * SCENE3D_AERIAL_PIECES)
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
 float scene3dModelAerialPieceLength(bool own);

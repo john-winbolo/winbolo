@@ -3862,87 +3862,177 @@ static bool shellHot(Scene3dMesh *out) {
                  true);
 }
 
-/* Appends src to out turned so that its y axis points along `to` (one of
- * -z, +x, -x). */
-static bool appendTurned(Scene3dMesh *out, const Scene3dMesh *src, int to) {
-  float m[16];
-  memset(m, 0, sizeof m);
-  m[15] = 1.0f;
-  if (to == 0) {
-    /* y to -z: x stays, z to y. */
-    m[0] = 1.0f;
-    m[6] = -1.0f;
-    m[9] = 1.0f;
-  } else if (to == 1) {
-    /* y to +x. */
-    m[1] = -1.0f;
-    m[4] = 1.0f;
-    m[10] = 1.0f;
-  } else {
-    /* y to -x. */
-    m[1] = 1.0f;
-    m[4] = -1.0f;
-    m[10] = 1.0f;
+/* Appends src to out turned so that its y axis points along `dir`, which
+ * need not be of unit length, and its x axis stays level where it can. */
+static bool appendAlong(Scene3dMesh *out, const Scene3dMesh *src,
+                        const float dir[3]) {
+  float m[16], y[3], x[3], z[3], len;
+  int c;
+  len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+  if (len < 1e-6f) return true;
+  for (c = 0; c < 3; c++) y[c] = dir[c] / len;
+  /* x = y cross up, or east where y is upright. */
+  x[0] = -y[2];
+  x[1] = 0.0f;
+  x[2] = y[0];
+  len = sqrtf(x[0] * x[0] + x[2] * x[2]);
+  if (len < 1e-4f) {
+    x[0] = 1.0f;
+    x[2] = 0.0f;
+    len = 1.0f;
   }
+  x[0] /= len;
+  x[2] /= len;
+  z[0] = x[1] * y[2] - x[2] * y[1];
+  z[1] = x[2] * y[0] - x[0] * y[2];
+  z[2] = x[0] * y[1] - x[1] * y[0];
+  memset(m, 0, sizeof m);
+  for (c = 0; c < 3; c++) {
+    m[c] = x[c];
+    m[4 + c] = y[c];
+    m[8 + c] = z[c];
+  }
+  m[15] = 1.0f;
   return scene3dMeshAppend(out, src, m, NULL);
 }
 
-/* The muzzle flash at ultra quality (SCENE3D_FLASH_FULL + stage). */
-static bool flashFull(Scene3dMesh *out, int stage) {
-  static const uint8_t kCloud[4] = { 238, 224, 204, 255 };
-  static const uint8_t kHalo[4] = { 255, 206, 140, 255 };
-  static const uint8_t kTongue[4] = { 255, 238, 176, 255 };
-  static const uint8_t kOuter[4] = { 255, 140, 50, 255 };
-  static const uint8_t kWhite[4] = { 255, 252, 240, 255 };
-  static const float kSize[SCENE3D_MUZZLE_FLASH_STAGES] = { 1.0f, 0.72f, 0.42f };
+/* A glowing tongue of `rgb` from the origin out along `dir` (any length)
+ * `length` long and `r` wide at its widest, `swell` of the way out: it
+ * widens from `r0` at the origin to r there and comes to a point, its alpha
+ * a0 at the origin, held to `hold` of the way and fading to clear at the
+ * point. */
+static bool addJet(Scene3dMesh *out, const float dir[3], float length,
+                   float r0, float r, float swell, float hold, int sides,
+                   float turn, const uint8_t rgb[4], float a0) {
   Scene3dMesh cone;
-  float size, cloud;
-  uint32_t first;
+  uint32_t first = out->vertCount, i;
+  bool ok;
+  scene3dMeshInit(&cone);
+  ok = scene3dMeshAddFrustum(&cone, 0.0f, 0.0f, 0.0f, length * swell, r0, r,
+                             sides, turn, rgb, 0) &&
+       scene3dMeshAddFrustum(&cone, 0.0f, 0.0f, length * swell, length, r,
+                             0.0f, sides, turn, rgb, 0);
+  if (ok) {
+    for (i = 0; i < cone.vertCount; i++) {
+      float part = cone.verts[i].pos[1] / length;
+      float a = part <= hold ? a0 : a0 * (1.0f - (part - hold) / (1.0f - hold));
+      cone.verts[i].rgba[3] = (uint8_t)(a < 0.0f ? 0.0f : a > 254.0f ? 254.0f : a);
+    }
+    ok = appendAlong(out, &cone, dir);
+  }
+  scene3dMeshFree(&cone);
+  if (ok) {
+    for (i = first; i < out->vertCount; i++) {
+      out->verts[i].tag[0] = SCENE3D_MATERIAL_GLOW;
+      out->verts[i].tag[1] = 0.0f;
+    }
+  }
+  return ok;
+}
+
+/* The muzzle flash at ultra quality (SCENE3D_FLASH_FULL + stage): a long
+ * hard-edged tongue of white-yellow fire straight out along the barrel's
+ * line (north), far brighter than white, in a sheath of orange; a ragged
+ * orange burst round the muzzle of soft lobes and short spikes thrown out
+ * forward and to the sides; a jet out of each side of the muzzle brake,
+ * swept a little back; and a white heart. It shrinks, shortens and cools
+ * with its stage. The smoke it leaves is the entity builder's. */
+static bool flashFull(Scene3dMesh *out, int stage) {
+  static const uint8_t kCore[4] = { 255, 248, 214, 255 };
+  static const uint8_t kSheath[4] = { 255, 176, 70, 255 };
+  static const uint8_t kBurst[4] = { 255, 136, 40, 255 };
+  static const uint8_t kJet[4] = { 255, 206, 120, 255 };
+  static const uint8_t kWhite[4] = { 255, 253, 244, 255 };
+  static const float kSize[SCENE3D_MUZZLE_FLASH_STAGES] = { 1.0f, 0.78f, 0.48f };
+  static const float kLong[SCENE3D_MUZZLE_FLASH_STAGES] = { 1.0f, 0.85f, 0.45f };
+  float size, len, cool, dir[3];
   bool ok = true;
   int i;
 
   if (stage < 0) stage = 0;
   if (stage >= SCENE3D_MUZZLE_FLASH_STAGES) stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
   size = kSize[stage];
-  cloud = (float)stage / (float)(SCENE3D_MUZZLE_FLASH_STAGES - 1);
+  len = kLong[stage];
+  cool = (float)stage / (float)(SCENE3D_MUZZLE_FLASH_STAGES - 1);
 
-  /* A pale cloud blooming round the muzzle, growing as the flash dies. */
-  for (i = 0; i < 6 && ok; i++) {
-    uint32_t h = mixBits((uint32_t)i, 555u);
-    float a = 2.0f * PI_F * (float)i / 6.0f + bitsUnit(h, 0);
-    float reach = (0.12f + 0.18f * cloud) * (0.6f + 0.6f * bitsUnit(h, 8));
-    ok = addLobe(out, cosf(a) * reach, sinf(a) * reach * 0.7f + 0.04f * cloud,
-                 -0.04f, (0.13f + 0.10f * cloud) * (0.8f + 0.4f * bitsUnit(h, 16)),
-                 7, bitsUnit(h, 24) * 3.0f, kCloud, 170.0f + 40.0f * cloud,
-                 false);
+  /* The ragged burst: soft lobes of orange fire round the muzzle, each its
+     own size and way out, cooler the further out. */
+  for (i = 0; i < 8 && ok; i++) {
+    uint32_t h = mixBits((uint32_t)i, 7717u);
+    float a = 2.0f * PI_F * (float)i / 8.0f + (bitsUnit(h, 0) - 0.5f) * 0.7f;
+    float reach = (0.07f + 0.11f * bitsUnit(h, 8)) * size;
+    uint8_t col[4];
+    heatColour(col, 0.78f - 0.25f * bitsUnit(h, 16) - 0.3f * cool);
+    ok = addLobe(out, cosf(a) * reach, sinf(a) * reach * 0.8f, -0.02f,
+                 (0.055f + 0.05f * bitsUnit(h, 24)) * size, 6,
+                 bitsUnit(h, 4) * 3.0f, col, 215.0f - 60.0f * cool, true);
   }
-  ok = ok && addLobe(out, 0.0f, 0.0f, -0.02f, 0.42f * size, 9, 0.0f, kHalo,
-                     130.0f * size, true);
-
-  /* A long bright tongue of flame ahead, a wider orange one round it and a
-     short jet out of each side of the muzzle. Each is made standing up and
-     turned to point its way. */
-  scene3dMeshInit(&cone);
+  /* Spikes of the burst thrown out forward and to the sides. */
+  for (i = 0; i < 7 && ok; i++) {
+    uint32_t h = mixBits((uint32_t)i, 9091u);
+    float round = 2.0f * PI_F * (float)i / 7.0f + bitsUnit(h, 0) * 0.6f;
+    float off = 0.55f + 0.55f * bitsUnit(h, 8); /* radians off the line */
+    dir[0] = cosf(round) * sinf(off);
+    dir[1] = sinf(round) * sinf(off) * 0.8f;
+    dir[2] = -cosf(off);
+    ok = addJet(out, dir, (0.16f + 0.16f * bitsUnit(h, 16)) * size,
+                0.012f * size, 0.030f * size, 0.3f, 0.2f, 4,
+                bitsUnit(h, 24), kBurst, 200.0f - 60.0f * cool);
+  }
+  /* The muzzle brake's jets, out of each side and swept a little back. */
+  for (i = 0; i < 2 && ok; i++) {
+    float side = i == 0 ? 1.0f : -1.0f;
+    dir[0] = side;
+    dir[1] = 0.10f;
+    dir[2] = 0.32f;
+    ok = addJet(out, dir, 0.30f * size, 0.020f * size, 0.060f * size, 0.35f,
+                0.25f, 6, 0.3f, kJet, 230.0f - 70.0f * cool) &&
+         addJet(out, dir, 0.17f * size, 0.010f * size, 0.030f * size, 0.3f,
+                0.45f, 5, 0.0f, kCore, 240.0f - 80.0f * cool);
+  }
+  /* The tongue: an orange sheath and inside it the white-yellow core,
+     narrow at the muzzle, swelling and coming to a point well ahead. */
+  dir[0] = 0.0f;
+  dir[1] = 0.0f;
+  dir[2] = -1.0f;
   ok = ok &&
-       addTongue(&cone, 0.0f, 0.0f, 0.0f, 0.55f * size, 0.12f * size, 0.0f,
-                 0.0f, 6, 0.0f, kOuter, 190.0f, 0.0f) &&
-       addTongue(&cone, 0.0f, 0.0f, 0.0f, 0.85f * size, 0.065f * size, 0.0f,
-                 0.0f, 6, 0.5f, kTongue, 254.0f, 40.0f);
-  first = out->vertCount;
-  ok = ok && appendTurned(out, &cone, 0);
-  scene3dMeshClear(&cone);
-  ok = ok && addTongue(&cone, 0.0f, 0.0f, 0.03f, 0.18f * size, 0.04f * size,
-                       0.0f, 0.0f, 5, 0.0f, kOuter, 190.0f, 0.0f);
-  ok = ok && appendTurned(out, &cone, 1) && appendTurned(out, &cone, 2);
-  scene3dMeshFree(&cone);
-  if (ok) setGlow(out, first);
-
-  /* The white heart, far brighter than white. */
+       addJet(out, dir, 0.85f * len, 0.05f * size, 0.16f * size, 0.30f,
+              0.15f, 8, 0.2f, kSheath, 180.0f - 50.0f * cool) &&
+       addJet(out, dir, 1.10f * len, 0.034f * size, 0.088f * size, 0.28f,
+              0.55f, 8, 0.0f, kCore, 254.0f);
+  /* The white heart at the muzzle, far brighter than white. */
   return ok &&
-         addLobe(out, 0.0f, 0.0f, 0.04f, 0.15f * size, 8, 0.0f, kWhite,
+         addLobe(out, 0.0f, 0.0f, 0.04f, 0.12f * size, 8, 0.0f, kWhite,
                  254.0f, true) &&
-         addLobe(out, 0.0f, 0.0f, 0.05f, 0.08f * size, 8, 0.4f, kWhite,
+         addLobe(out, 0.0f, 0.0f, 0.05f, 0.065f * size, 8, 0.4f, kWhite,
                  254.0f, true);
+}
+
+/* The flash on the ground under a gun at ultra quality
+ * (SCENE3D_FLASH_GROUND + stage): a warm glow lying on the ground round the
+ * origin and dust kicked up off it, low and wide. */
+static bool flashGround(Scene3dMesh *out, int stage) {
+  static const uint8_t kGlow[4] = { 255, 186, 104, 255 };
+  static const uint8_t kKicked[4] = { 178, 160, 128, 255 };
+  bool ok;
+  int i;
+  float t;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_FLASH_GROUND_STAGES) stage = SCENE3D_FLASH_GROUND_STAGES - 1;
+  t = (float)stage / (float)SCENE3D_FLASH_GROUND_STAGES;
+  ok = addGroundRing(out, 0.015f, 0.0f, 0.10f, 0.55f + 0.25f * t, 14, kGlow,
+                     70.0f * (1.0f - 0.6f * t), true);
+  for (i = 0; i < 5 && ok; i++) {
+    uint32_t h = mixBits((uint32_t)i, 3331u);
+    float x = ((float)i - 2.0f) * (0.10f + 0.06f * t) +
+              (bitsUnit(h, 0) - 0.5f) * 0.05f;
+    ok = addRisingLobe(out, x, 0.0f, 0.04f + 0.05f * t + 0.03f * bitsUnit(h, 8),
+                       -0.02f * (float)i, (0.08f + 0.06f * t) *
+                                              (0.8f + 0.4f * bitsUnit(h, 16)),
+                       bitsUnit(h, 24) * 3.0f, kKicked, 110.0f - 30.0f * t,
+                       false);
+  }
+  return ok;
 }
 
 /* The splash at ultra quality: SCENE3D_SPLASH_FULL + stage, or for a tank
@@ -4135,6 +4225,214 @@ static bool puffDust(Scene3dMesh *out, const uint8_t colour[4], int stage) {
                  alpha, false);
 }
 
+/* The colour of a billow of fire `heat` hot: the colour of fire that hot,
+ * darker the cooler, since it glows several times over and would otherwise
+ * be drawn near white however cool. */
+static void fireColour(uint8_t out[4], float heat) {
+  uint8_t hot[4], black[4] = { 0, 0, 0, 255 };
+  heatColour(hot, heat);
+  mixRgb(out, black, hot, 0.36f + 0.50f * clampUnit(heat));
+}
+
+/* How thick a smoke billow (SCENE3D_PUFF_BILLOW) is at its middle, part of
+ * the way through its stages. A billow of fire ends as thick as a smoke
+ * billow SCENE3D_BILLOW_AFTER_FIRE stages in. */
+static float billowAlpha(float part) {
+  float left = 1.0f - clampUnit(part);
+  return 8.0f + 205.0f * powf(left, 1.3f);
+}
+
+/* Where the lobes of a billow lie round its middle, in its radii, and how
+ * big each is: a big middle and smaller lobes round it. */
+static const float kBillowLobe[5][3] = {
+  { 0.00f, 0.00f, 0.60f }, { -0.42f, -0.16f, 0.47f }, { 0.43f, -0.10f, 0.46f },
+  { -0.20f, 0.38f, 0.45f }, { 0.26f, 0.35f, 0.43f }
+};
+
+/* A billow of fire at ultra quality (SCENE3D_PUFF_FIRE + stage), about a
+ * radius of 1 round the origin: five soft lobes that cool with the stage
+ * from white-yellow through orange to deep red, the outer ones first, each
+ * turning to smoke in `colour` round a last ember as it cools, until at the
+ * last stage it is all smoke. */
+static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  float t, base, smokeAlpha;
+  bool ok = true;
+  int i;
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_FIRE_STAGES) stage = SCENE3D_FIRE_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_FIRE_STAGES - 1);
+  base = 1.02f - 1.12f * t;
+  smokeAlpha = billowAlpha((float)SCENE3D_BILLOW_AFTER_FIRE /
+                           (float)(SCENE3D_BILLOW_STAGES - 1));
+  /* The outer lobes behind the middle one, so the middle burns through. */
+  for (i = 4; i >= 0 && ok; i--) {
+    uint32_t h = mixBits((uint32_t)i, 4421u);
+    float x = kBillowLobe[i][0] * (1.0f + 0.15f * t);
+    float y = kBillowLobe[i][1] * (1.0f + 0.15f * t);
+    float r = kBillowLobe[i][2] * (1.0f + 0.10f * t);
+    float z = i == 0 ? 0.03f : -0.01f * (float)i;
+    float heat = base - (i == 0 ? 0.0f : 0.16f) - 0.05f * bitsUnit(h, 0);
+    float turn = bitsUnit(h, 8) * 3.0f + (float)stage * 0.37f;
+    uint8_t col[4];
+    if (heat > 0.40f) {
+      fireColour(col, heat);
+      ok = addLobe(out, x, y, z, r, 6, turn, col, 232.0f, true);
+      if (ok && i == 0) {
+        /* A hotter heart, so the billow reads as fire rolling out of it. */
+        fireColour(col, heat + 0.08f);
+        ok = addLobe(out, x - r * 0.08f, y + r * 0.08f, z + 0.005f, r * 0.80f,
+                     6, turn, col, 110.0f, true);
+      }
+    } else if (heat > -0.10f) {
+      /* Smoke gathering over the cooling fire as thick as the fire goes
+         thin, the two the same size, the heart's fire lasting longest. */
+      float share = clampUnit((0.40f - heat) / 0.50f);
+      fireColour(col, heat > 0.0f ? heat : 0.0f);
+      ok = addLobe(out, x, y, z - 0.004f, r * (i == 0 ? 0.85f : 1.0f), 6, turn,
+                   col, 232.0f * (1.0f - share * (i == 0 ? 0.6f : 0.9f)),
+                   true);
+      darken(col, colour, 0.18f * (1.0f - share));
+      ok = ok && addLobe(out, x, y + r * 0.08f, z, r * 1.12f, 6, turn, col,
+                         smokeAlpha * share * (i == 0 ? 0.8f : 1.0f), false);
+    } else {
+      ok = addLobe(out, x, y + r * 0.08f, z, r * 1.12f, 6, turn, colour,
+                   smokeAlpha, false);
+    }
+  }
+  return ok;
+}
+
+/* A billow of smoke at ultra quality (SCENE3D_PUFF_BILLOW + stage), about a
+ * radius of 1 round the origin: four soft lobes in `colour`, darker
+ * underneath, which thin, spread and pale with the stage. */
+static bool puffBillow(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  static const uint8_t kPale[4] = { 172, 168, 162, 255 };
+  float t, alpha;
+  uint8_t col[4], low[4], high[4];
+  bool ok = true;
+  int i;
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_BILLOW_STAGES) stage = SCENE3D_BILLOW_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_BILLOW_STAGES - 1);
+  alpha = billowAlpha(t);
+  mixRgb(col, colour, kPale, 0.55f * t);
+  darken(low, col, 0.12f);
+  lighten(high, col, 0.07f);
+  for (i = 3; i >= 0 && ok; i--) {
+    float spread = 1.0f + 0.30f * t;
+    const uint8_t *c = i == 0 ? col : kBillowLobe[i][1] < 0.0f ? low : high;
+    ok = addLobe(out, kBillowLobe[i][0] * spread, kBillowLobe[i][1] * spread,
+                 i == 0 ? 0.02f : -0.01f * (float)i,
+                 kBillowLobe[i][2] * (1.0f + 0.12f * t), 6,
+                 (float)i * 1.3f + (float)stage * 0.29f, c,
+                 alpha * (i == 0 ? 1.0f : 0.86f), false);
+  }
+  return ok;
+}
+
+/* The heart of a burning blast at ultra quality (SCENE3D_BLAST_HEART +
+ * stage), about a radius of 1 round the origin: a wide faint glow round
+ * three glowing lobes, cooling from yellow to deep red and thinning with
+ * the stage. */
+static bool blastHeart(Scene3dMesh *out, int stage) {
+  float t;
+  uint8_t col[4];
+  bool ok;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_EXPLOSION_STAGES) stage = SCENE3D_EXPLOSION_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_EXPLOSION_STAGES - 1);
+  fireColour(col, 0.62f - 0.55f * t);
+  ok = addLobe(out, 0.0f, 0.05f, -0.05f, 1.0f, 8, 0.0f, col,
+               70.0f * (1.0f - 0.7f * t), true);
+  fireColour(col, 0.90f - 0.70f * t);
+  ok = ok &&
+       addLobe(out, -0.24f, -0.08f, 0.0f, 0.34f, 6, 1.1f, col,
+               215.0f - 110.0f * t, true) &&
+       addLobe(out, 0.26f, 0.02f, 0.0f, 0.32f, 6, 2.3f, col,
+               215.0f - 110.0f * t, true);
+  heatColour(col, 1.0f - 0.65f * t);
+  return ok && addLobe(out, 0.0f, 0.10f, 0.02f, 0.40f, 6, 0.6f, col,
+                       225.0f - 110.0f * t, true);
+}
+
+/* Where a streamer thrown out of a big blast is `time` seconds after it was
+ * thrown (scene3dModelStreamers): out from the origin and up on an arc,
+ * stopped where it comes down to `ground`. */
+static void streamerAt(float out[3], uint32_t h, float time, float ground) {
+  float turn = bitsUnit(h, 0) * 2.0f * PI_F;
+  float rise = 0.60f + 0.60f * bitsUnit(h, 8);
+  float speed = 2.6f + 1.4f * bitsUnit(h, 16);
+  (void)thrownAt(out, speed, rise, turn, 3.6f, ground, time);
+}
+
+/* The streamers a big blast throws at ultra quality (SCENE3D_MODEL_DEBRIS
+ * with SCENE3D_STREAMERS + stage, SCENE3D_STREAMER_STEP seconds a stage):
+ * eleven bright burning heads flung out from the origin on arcs, each
+ * burning out in its own time, with a short hot tail and behind it a thin
+ * line of smoke along the way it came, which spreads and fades. Nothing
+ * goes under SCENE3D_STREAMER_GROUND. */
+static bool streamersFlying(Scene3dMesh *out, int stage) {
+  static const uint8_t kTrail[4] = { 176, 170, 164, 255 };
+  const int segs = 5;
+  float time;
+  bool ok = true;
+  int i, k;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_STREAMER_STAGES) stage = SCENE3D_STREAMER_STAGES - 1;
+  time = ((float)stage + 0.5f) * SCENE3D_STREAMER_STEP;
+  /* Eleven, which keeps the whole under the drawer's batching limit. */
+  for (i = 0; i < 11 && ok; i++) {
+    uint32_t h = mixBits((uint32_t)i, 6007u);
+    float burns = 0.9f + 0.8f * bitsUnit(h, 24);
+    float from = time - 0.8f > 0.0f ? time - 0.8f : 0.0f;
+    float head = time < burns + 0.1f ? time : burns + 0.1f;
+    float at[3], prev[3];
+    /* The line of smoke from where the trail starts up to the head. */
+    if (head > from) {
+      streamerAt(prev, h, from, SCENE3D_STREAMER_GROUND);
+      for (k = 1; k <= segs && ok; k++) {
+        float when = from + (head - from) * (float)k / (float)segs;
+        float age = time - when;
+        uint32_t seg = out->vertCount;
+        streamerAt(at, h, when, SCENE3D_STREAMER_GROUND);
+        ok = addRod(out, prev, at, 0.005f + 0.014f * age, kTrail);
+        if (ok) {
+          setUnlit(out, seg);
+          setAlpha(out, seg, (int)(110.0f * clampUnit(1.0f - age / 0.85f)));
+        }
+        memcpy(prev, at, sizeof prev);
+      }
+    }
+    if (!ok || time >= burns) continue;
+    /* The burning head and its hot tail. */
+    {
+      float tail[3];
+      float part = time / burns;
+      uint8_t col[4];
+      uint32_t seg = out->vertCount;
+      streamerAt(at, h, time, SCENE3D_STREAMER_GROUND);
+      streamerAt(tail, h, time - 0.09f > 0.0f ? time - 0.09f : 0.0f,
+                 SCENE3D_STREAMER_GROUND);
+      heatColour(col, 1.0f - 0.55f * part);
+      ok = addRod(out, tail, at, 0.008f, col);
+      if (ok) {
+        setGlow(out, seg);
+        setAlpha(out, seg, 170);
+        seg = out->vertCount;
+        ok = addGem(out, at[0], at[1], at[2], 0.030f * (1.0f - 0.4f * part),
+                    0.030f, 3, bitsUnit(h, 4), col);
+      }
+      if (ok) {
+        setGlow(out, seg);
+        setAlpha(out, seg, 240);
+      }
+    }
+  }
+  return ok;
+}
+
 /* Leaves in the air (SCENE3D_LEAVES + phase): a dozen small leaves, each a
  * flat kite seen from both sides, scattered round the origin and tipped
  * their own ways, each turned on a quarter of its flutter at each phase. */
@@ -4310,20 +4608,100 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
   out->exhaust = true;
 }
 
-bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
-  uint8_t whipCol[4], mountCol[4];
+/* The aerial at ultra quality (scene3dModelAerial with SCENE3D_MODEL_FULL
+ * added): a whip a third as thick on a smaller mount, and a small pennant of
+ * cloth in more strips, so that it waves along its length. The pieces are as
+ * long as the plain aerial's and the pennant hangs as far under the tip. */
+#define AERIAL_FULL_FOOT_R    0.0048f
+#define AERIAL_FULL_TIP_R     0.0022f
+#define AERIAL_FULL_MOUNT     0.024f
+#define AERIAL_FULL_STRIPS    5
+#define AERIAL_FULL_LONG      0.110f
+#define AERIAL_FULL_TALL      0.046f
+#define AERIAL_FULL_CLOTH     0.0025f
+
+static bool aerialFull(Scene3dMesh *out, const uint8_t team[4], int param) {
+  uint8_t whipCol[4], mountCol[4], tipCol[4];
   bool own = param >= SCENE3D_AERIAL_PIECES;
   int piece = param % SCENE3D_AERIAL_PIECES;
   float length = scene3dModelAerialPieceLength(own);
-  float r0 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) * (float)piece /
-                                 (float)SCENE3D_AERIAL_PIECES;
-  float r1 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) *
-                                 (float)(piece + 1) / (float)SCENE3D_AERIAL_PIECES;
+  float r0 = AERIAL_FULL_FOOT_R + (AERIAL_FULL_TIP_R - AERIAL_FULL_FOOT_R) *
+                                      (float)piece / (float)SCENE3D_AERIAL_PIECES;
+  float r1 = AERIAL_FULL_FOOT_R + (AERIAL_FULL_TIP_R - AERIAL_FULL_FOOT_R) *
+                                      (float)(piece + 1) /
+                                      (float)SCENE3D_AERIAL_PIECES;
   bool ok;
   int i;
 
+  setRgb(whipCol, 40, 42, 44);
+  setRgb(mountCol, 30, 30, 33);
+  setRgb(tipCol, 22, 22, 24);
+  ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f,
+                             length + (piece + 1 < SCENE3D_AERIAL_PIECES
+                                           ? r1 * 1.5f
+                                           : 0.0f),
+                             r0, r1, 4, PI_F * 0.25f, whipCol, SCENE3D_CAP_BOTH);
+  if (ok && piece == 0) {
+    /* A round base with a spring over it. */
+    ok = scene3dMeshAddFrustum(out, 0.0f, 0.0f, 0.0f, AERIAL_FULL_MOUNT * 0.6f,
+                               AERIAL_FULL_MOUNT * 0.55f,
+                               AERIAL_FULL_MOUNT * 0.45f, 6, 0.0f, mountCol,
+                               SCENE3D_CAP_BOTH) &&
+         scene3dMeshAddFrustum(out, 0.0f, 0.0f, AERIAL_FULL_MOUNT * 0.6f,
+                               AERIAL_FULL_MOUNT * 1.6f, r0 * 2.2f, r0 * 1.6f, 6,
+                               0.0f, mountCol, SCENE3D_CAP_BOTH);
+  }
+  if (!ok || piece != SCENE3D_AERIAL_PIECES - 1) return ok;
+  /* A small ball at the tip. */
+  ok = addGem(out, 0.0f, length, 0.0f, r1 * 1.8f, r1 * 1.8f, 4, 0.0f, tipCol);
+  /* The pennant streams back from the whip in strips the drawer waves as
+     cloth: its top level, its lower edge slanting up to a point. */
+  for (i = 0; i < AERIAL_FULL_STRIPS && ok; i++) {
+    const float top = length - SCENE3D_AERIAL_PENNANT_DROP - r1 * 2.0f;
+    const float strip = AERIAL_FULL_LONG / (float)AERIAL_FULL_STRIPS;
+    float z0 = strip * (float)i, z1 = strip * (float)(i + 1);
+    float h0 = AERIAL_FULL_TALL * (1.0f - 0.92f * z0 / AERIAL_FULL_LONG);
+    float h1 = AERIAL_FULL_TALL * (1.0f - 0.92f * z1 / AERIAL_FULL_LONG);
+    float zy[4][2];
+    uint32_t first = out->vertCount, k;
+    zy[0][0] = z0;
+    zy[0][1] = top - h0;
+    zy[1][0] = z1;
+    zy[1][1] = top - h1;
+    zy[2][0] = z1;
+    zy[2][1] = top;
+    zy[3][0] = z0;
+    zy[3][1] = top;
+    ok = addProfileX(out, (const float (*)[2])zy, 4, -AERIAL_FULL_CLOTH,
+                     AERIAL_FULL_CLOTH, team);
+    for (k = first; ok && k < out->vertCount; k++) {
+      float along = out->verts[k].pos[2];
+      out->verts[k].tag[0] = SCENE3D_MATERIAL_CLOTH;
+      out->verts[k].tag[1] = along > 0.0f ? along : 0.0f;
+    }
+  }
+  return ok;
+}
+
+bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
+  uint8_t whipCol[4], mountCol[4];
+  bool own, full = param >= SCENE3D_MODEL_FULL;
+  int piece;
+  float length, r0, r1;
+  bool ok;
+  int i;
+
+  if (full) param -= SCENE3D_MODEL_FULL;
   if (param < 0 || param >= SCENE3D_AERIAL_PARAMS) return false;
   if (team == NULL) team = kGrey;
+  if (full) return aerialFull(out, team, param);
+  own = param >= SCENE3D_AERIAL_PIECES;
+  piece = param % SCENE3D_AERIAL_PIECES;
+  length = scene3dModelAerialPieceLength(own);
+  r0 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) * (float)piece /
+                           (float)SCENE3D_AERIAL_PIECES;
+  r1 = AERIAL_FOOT_R + (AERIAL_TIP_R - AERIAL_FOOT_R) * (float)(piece + 1) /
+                           (float)SCENE3D_AERIAL_PIECES;
   setRgb(whipCol, 52, 54, 58);
   setRgb(mountCol, 34, 34, 38);
   /* Each piece runs a little into the one above it, so no gap opens where
@@ -6227,6 +6605,7 @@ bool scene3dModelHasFull(Scene3dModelKind kind) {
     case SCENE3D_MODEL_BASE:
     case SCENE3D_MODEL_MINE:
     case SCENE3D_MODEL_SHELL:
+    case SCENE3D_MODEL_AERIAL:
       return true;
     default:
       return false;
@@ -6298,8 +6677,20 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
                                  which % SCENE3D_BLAST_VARIANTS,
                                  param % SCENE3D_EXPLOSION_STAGES);
       }
+      if (param >= SCENE3D_BLAST_HEART &&
+          param < SCENE3D_BLAST_HEART + SCENE3D_EXPLOSION_STAGES) {
+        return blastHeart(out, param - SCENE3D_BLAST_HEART);
+      }
       return scene3dModelExplosion(out, param);
     case SCENE3D_MODEL_PUFF:
+      if (param >= SCENE3D_PUFF_FIRE &&
+          param < SCENE3D_PUFF_FIRE + SCENE3D_FIRE_STAGES) {
+        return puffFire(out, colour, param - SCENE3D_PUFF_FIRE);
+      }
+      if (param >= SCENE3D_PUFF_BILLOW &&
+          param < SCENE3D_PUFF_BILLOW + SCENE3D_BILLOW_STAGES) {
+        return puffBillow(out, colour, param - SCENE3D_PUFF_BILLOW);
+      }
       if (param >= SCENE3D_PUFF_DUST &&
           param < SCENE3D_PUFF_DUST + SCENE3D_PUFF_STAGES) {
         return puffDust(out, colour, param - SCENE3D_PUFF_DUST);
@@ -6313,6 +6704,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       if (param >= SCENE3D_FLASH_FULL &&
           param < SCENE3D_FLASH_FULL + SCENE3D_MUZZLE_FLASH_STAGES) {
         return flashFull(out, param - SCENE3D_FLASH_FULL);
+      }
+      if (param >= SCENE3D_FLASH_GROUND &&
+          param < SCENE3D_FLASH_GROUND + SCENE3D_FLASH_GROUND_STAGES) {
+        return flashGround(out, param - SCENE3D_FLASH_GROUND);
       }
       return scene3dModelMuzzleFlash(out, param);
     case SCENE3D_MODEL_SPLASH:
@@ -6332,6 +6727,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       if (param >= SCENE3D_LEAVES &&
           param < SCENE3D_LEAVES + SCENE3D_LEAF_PHASES) {
         return leavesFlying(out, colour, param - SCENE3D_LEAVES);
+      }
+      if (param >= SCENE3D_STREAMERS &&
+          param < SCENE3D_STREAMERS + SCENE3D_STREAMER_STAGES) {
+        return streamersFlying(out, param - SCENE3D_STREAMERS);
       }
       if (param >= SCENE3D_DEBRIS_STAGES && param < SCENE3D_THROWN_PARAMS) {
         int which = param - SCENE3D_DEBRIS_STAGES;
@@ -6354,7 +6753,8 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       }
       return scene3dModelSparks(out, param);
     case SCENE3D_MODEL_AERIAL:
-      return scene3dModelAerial(out, colour, param);
+      return scene3dModelAerial(out, colour,
+                                full ? param + SCENE3D_MODEL_FULL : param);
     case SCENE3D_MODEL_BIRD:
       return scene3dModelBird(out, param);
     default:

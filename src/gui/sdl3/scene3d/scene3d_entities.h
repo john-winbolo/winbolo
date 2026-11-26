@@ -579,12 +579,14 @@ typedef struct Scene3dModelKey {
  * (SCENE3D_QUALITY_*), by this state's skin bursts: every stage of the
  * explosions, splashes, muzzle flashes, flames, sparks and embers, what is
  * thrown, the puffs in every colour they are made in, the ripples and the
- * wreck, the wreck first; and at ultra quality tracks' dust and clods,
- * felled trees and leaves in the air. A drawer builds them before a game needs them, so
+ * wreck, the wreck first; and at ultra quality billows of smoke and fire,
+ * the hearts and streamers of blasts burning on, the flash a gun throws on
+ * the ground, tracks' dust and clods, felled trees and leaves in the air. A
+ * drawer builds them before a game needs them, so
  * that none is built in the middle of a fight. Writes at most max of them to
  * out and returns how many there are, which is under
  * SCENE3D_EFFECT_MODELS_MAX. */
-#define SCENE3D_EFFECT_MODELS_MAX 384
+#define SCENE3D_EFFECT_MODELS_MAX 480
 int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                   uint32_t quality, Scene3dModelKey *out,
                                   int max);
