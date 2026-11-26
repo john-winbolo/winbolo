@@ -421,6 +421,39 @@ static const uint8_t kGunSmoke[4] = { 206, 198, 186, 255 };
 static const uint8_t kChar[4] = { 34, 31, 30, 255 }; /* a wreck */
 static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
 
+/* Tanks and the ground at ultra quality. A tank on dry ground trails low
+ * dust from the back of each track, more the faster it goes, the harder it
+ * turns and the harder it sets off: pale off a road or rubble, earth brown
+ * off grass, darker off a forest's floor; in swamp it throws mud. On a hard
+ * turn or setting off hard on soft ground it flings clods. The dust drifts
+ * the way the wind blows and thins out in a second or two, and starts part
+ * thinned, so a tank is never hidden in its own. Its tracks leave prints of
+ * their links on soft ground, pressed dark and filled with water in swamp,
+ * which fade out over half a minute (FX_TREAD_LIFE). A builder walking on
+ * dry ground kicks up a little dust. Trees that fall are the ground
+ * builder's own trees as they stood (scene3dGroundFelledAt), and leaves are
+ * left in the air where they went. */
+#define FX_TRACK_PUFFS  160    /* puffs kept for tracks' dust, beside
+                                  FX_PUFFS */
+#define FX_DUST_RATE    12.0f  /* puffs a second from each track at full
+                                  churn */
+#define FX_DUST_TOP     1.6f   /* squares a second that churns fully */
+#define FX_DUST_HIGH    0.10f  /* how far over the ground a puff starts */
+#define FX_CLOD_EVERY   0.28f  /* seconds between clods on a hard turn */
+#define FX_TREAD_EVERY  0.12f  /* squares of print to a piece */
+#define FX_TREAD_TURN   0.20f  /* radians turned that make a piece too */
+#define FX_TREAD_LIFE   32.0f  /* seconds a print lasts */
+#define FX_TREAD_HALF   0.060f /* half a print's width */
+#define FX_TREAD_BAR    0.42f  /* of a link's length, a link's bar */
+#define FX_LEAVES       24     /* drifts of leaves in the air at once */
+#define FX_LEAF_LIFE    2.8f
+#define FX_BUILDER_DUST 0.20f  /* squares a builder walks for each puff */
+static const uint8_t kRoadDust[4] = { 200, 192, 176, 255 };
+static const uint8_t kEarthDust[4] = { 182, 164, 132, 255 };
+static const uint8_t kFloorDust[4] = { 136, 118, 90, 255 };
+static const uint8_t kLeafGreen[4] = { 76, 118, 46, 255 };
+static const uint8_t kLeafAutumn[4] = { 164, 112, 44, 255 };
+
 /* A tank's blast at ultra quality: its own explosion, bigger than a shell's,
  * where its wreck is left. */
 typedef struct FxBlast {
@@ -464,6 +497,7 @@ typedef struct FxPuff {
   float   scale;
   uint8_t rgba[4];
   bool    hurt;     /* smoke from a damaged tank */
+  bool    dust;     /* dust from tracks at ultra quality (SCENE3D_PUFF_DUST) */
   float   thin;     /* 0..1, how far into its fading it was born */
 } FxPuff;
 
@@ -489,6 +523,15 @@ typedef struct FxTank {
                         never */
   float   markX, markZ; /* where its last track mark ended */
   bool    marking;
+  /* At ultra quality: the heading its last track mark ended at and how far
+     each track had run there (links, as run counts them, kept within 64),
+     the seconds until each track's next puff of dust, how fast it goes and
+     gains speed (both eased), and the seconds until it next throws clods. */
+  float   markHeading;
+  float   markRun[2];
+  float   dustIn[2];
+  float   pace, gain;
+  float   clodIn;
   float   goneAt;    /* the clock when it left the list; 0 for not waiting */
   /* Its aerial: how far the tip is bent towards the front and towards the
      right, radians, how fast each is changing, and how fast the aerial's
@@ -505,7 +548,14 @@ typedef struct FxTank {
 typedef struct FxMark {
   uint8_t kind; /* 0 none, 1 track, 2 scorch */
   bool    rich; /* a scorch made at ultra quality: darker in the middle and
-                   fading through a ring to its edge */
+                   fading through a ring to its edge; a track mark made at
+                   ultra quality: a print of the tracks' links, which
+                   follows the tank's heading at each end (ha, hb) and has a
+                   bar across it where each link was laid (runA, runB, each
+                   track's run at the two ends) */
+  bool    wet;  /* that print is in swamp: filled dark with water */
+  float   ha, hb;
+  float   runA[2], runB[2];
   uint8_t rgba[4];
   float   born;
   float   ax, az, bx, bz;
@@ -595,7 +645,9 @@ struct Scene3dEntityState {
      (scene3dEntitiesSetDamageIn), and whether it said. */
   float    hurt[MAX_TANKS];
   bool     hurtKnown[MAX_TANKS];
-  FxPuff   puff[FX_PUFFS];
+  FxPuff   puff[FX_PUFFS + FX_TRACK_PUFFS]; /* the last FX_TRACK_PUFFS are
+                                               tracks' dust at ultra
+                                               quality */
   struct {
     float x, z;
     float seenAt; /* the clock when it was first seen, 0 for an empty slot */
@@ -604,6 +656,7 @@ struct Scene3dEntityState {
   } bang[FX_BANGS];
   FxSpot   wreck[FX_WRECKS];
   FxSpot   felled[FX_FELLED];
+  FxSpot   leaves[FX_LEAVES];
   FxSpot   debris[FX_DEBRIS];
   FxSpot   ripple[FX_RIPPLES];
   FxTrail  trail[MAX_TANKS];
@@ -626,6 +679,7 @@ struct Scene3dEntityState {
     float x, z, heading;
     float walked;  /* squares, for the stride */
     float still;   /* seconds since it last moved */
+    float dustAt;  /* walked, at its last puff of dust */
     bool  knowsTile; /* tile is what stood on the square (tileX, tileY) it
                         was on in the last build */
     uint8_t tileX, tileY, tile;
@@ -865,6 +919,25 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
               plain);
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
+  if (ultra) {
+    /* Tracks' dust and clods, felled trees and the leaves they leave. */
+    static const uint8_t *const kUltraDust[] = {kRoadDust, kEarthDust,
+                                                kFloorDust, kMud};
+    for (c = 0; c < sizeof kUltraDust / sizeof kUltraDust[0]; c++) {
+      at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_DUST,
+                  SCENE3D_PUFF_STAGES, kUltraDust[c]);
+    }
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
+                kEarth);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
+                kMud);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_TREE, SCENE3D_TREE_FELLED,
+                SCENE3D_FELLED_COUNT, plain);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_LEAVES,
+                SCENE3D_LEAF_PHASES, kLeafGreen);
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_LEAVES,
+                SCENE3D_LEAF_PHASES, kLeafAutumn);
+  }
   return at;
 }
 
@@ -911,7 +984,7 @@ void scene3dEntitiesSetDamage(const float *damage, int count) {
  * hang where the tanks were, not where they are. */
 static void fxClearHurtSmoke(Scene3dEntityState *es) {
   int i;
-  for (i = 0; i < FX_PUFFS; i++) {
+  for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     if (es->puff[i].hurt) es->puff[i].used = false;
   }
 }
@@ -958,6 +1031,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   /* What is drawn by its age only needs to stay as old as it is. */
   for (i = 0; i < FX_WRECKS; i++) es->wreck[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_FELLED; i++) es->felled[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
@@ -1301,6 +1375,7 @@ static FxPuff *fxAddPuff(Scene3dEntityState *es,
   p->scale = 1.0f;
   memcpy(p->rgba, rgba, 4);
   p->hurt = false;
+  p->dust = false;
   p->thin = 0.0f;
   return p;
 }
@@ -1393,6 +1468,14 @@ static bool fxKindTakesTracks(Scene3dGroundKind kind) {
          kind == SCENE3D_GROUND_RUBBLE;
 }
 
+/* At ultra quality a forest's floor and a crater take prints too. */
+static bool fxTakesTracks(const Scene3dEntityState *es,
+                          Scene3dGroundKind kind) {
+  return fxKindTakesTracks(kind) ||
+         (es->ultra &&
+          (kind == SCENE3D_GROUND_FOREST || kind == SCENE3D_GROUND_CRATER));
+}
+
 static bool fxKindTakesScorch(Scene3dGroundKind kind) {
   switch (kind) {
     case SCENE3D_GROUND_GRASS:
@@ -1481,7 +1564,7 @@ static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
   float xz[8][2];
   FxMark *m;
   int i;
-  if (!fxKindTakesTracks(kind) || !fxKindTakesTracks(kindAt(om, ax, az))) {
+  if (!fxTakesTracks(es, kind) || !fxTakesTracks(es, kindAt(om, ax, az))) {
     return;
   }
   m = fxNewMark(es, 1);
@@ -1494,6 +1577,83 @@ static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
   fxTrackCorners(m, xz);
   for (i = 0; i < 8; i++) {
     m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
+  }
+}
+
+/* The eight corners of a print at ultra quality, as fxTrackCorners gives a
+ * track mark's: each strip lies under its track as the tank stood at each
+ * end, so the strips bend round with it through a turn. */
+static void fxTreadCorners(const FxMark *m, float xz[8][2]) {
+  float rax = cosf(m->ha), raz = sinf(m->ha); /* to the tank's right */
+  float rbx = cosf(m->hb), rbz = sinf(m->hb);
+  int strip;
+  for (strip = 0; strip < 2; strip++) {
+    float mid = strip == 0 ? -FX_TRACK_GAUGE : FX_TRACK_GAUGE;
+    float o1 = mid + FX_TREAD_HALF, o0 = mid - FX_TREAD_HALF;
+    float (*q)[2] = &xz[strip * 4];
+    q[0][0] = m->ax + rax * o1;
+    q[0][1] = m->az + raz * o1;
+    q[1][0] = m->bx + rbx * o1;
+    q[1][1] = m->bz + rbz * o1;
+    q[2][0] = m->bx + rbx * o0;
+    q[2][1] = m->bz + rbz * o0;
+    q[3][0] = m->ax + rax * o0;
+    q[3][1] = m->az + raz * o0;
+  }
+}
+
+/* A piece of print at ultra quality from (ax, az) facing ha, each track
+ * having run runA, to (bx, bz) facing hb and runB. */
+static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
+                        const OverviewMap *om, float ax, float az, float ha,
+                        const float runA[2], float bx, float bz, float hb,
+                        const float runB[2]) {
+  static const uint8_t kPressed[4] = { 44, 36, 22, 96 };
+  static const uint8_t kPressedFloor[4] = { 34, 28, 18, 104 };
+  static const uint8_t kPressedGrit[4] = { 58, 54, 50, 92 };
+  static const uint8_t kWet[4] = { 22, 26, 22, 150 };
+  Scene3dGroundKind kind = kindAt(om, bx, bz);
+  float xz[8][2];
+  FxMark *m;
+  int i;
+  if (!fxTakesTracks(es, kind) || !fxTakesTracks(es, kindAt(om, ax, az))) {
+    return;
+  }
+  m = fxNewMark(es, 1);
+  m->rich = true;
+  m->wet = kind == SCENE3D_GROUND_SWAMP;
+  m->ax = ax;
+  m->az = az;
+  m->bx = bx;
+  m->bz = bz;
+  m->ha = ha;
+  m->hb = hb;
+  for (i = 0; i < 2; i++) {
+    m->runA[i] = runA[i];
+    m->runB[i] = runB[i];
+  }
+  memcpy(m->rgba, m->wet ? kWet
+                  : kind == SCENE3D_GROUND_FOREST ? kPressedFloor
+                  : (kind == SCENE3D_GROUND_RUBBLE ||
+                     kind == SCENE3D_GROUND_CRATER) ? kPressedGrit
+                                                    : kPressed, 4);
+  fxTreadCorners(m, xz);
+  for (i = 0; i < 8; i++) {
+    m->y[i] = fxHeightAt(es, heights, xz[i][0], xz[i][1]) + FX_MARK_LIFT;
+  }
+}
+
+/* Takes away the marks on square (mx, my), whose ground has changed under
+ * them: they would hang over a new crater or lie on a new road. */
+static void fxDropMarksOn(Scene3dEntityState *es, int mx, int my) {
+  int i;
+  for (i = 0; i < FX_MARKS; i++) {
+    FxMark *m = &es->mark[i];
+    float x = m->kind == 1 ? (m->ax + m->bx) * 0.5f : m->ax;
+    float z = m->kind == 1 ? (m->az + m->bz) * 0.5f : m->az;
+    if (m->kind == 0 || (int)floorf(x) != mx || (int)floorf(z) != my) continue;
+    m->kind = 0;
+    es->marksChanged = true;
   }
 }
 
@@ -1543,12 +1703,138 @@ static void fxMarkVert(Scene3dMesh *mesh, float x, float y, float z,
   v->rgba[3] = (uint8_t)(alpha > 254 ? 254 : alpha < 0 ? 0 : alpha);
 }
 
+/* At ultra quality the marks' mesh is made again at most this often, in
+ * seconds, and is padded out to FX_MARKS_VERTS vertices and
+ * FX_MARKS_INDICES indices, or once it holds more to FX_MARKS_MOST and
+ * FX_MARKS_INDICES_MOST, with triangles that cover nothing: the drawer then
+ * makes the buffers it is drawn from once or twice in a game, not again and
+ * again as the prints add up. FX_MARKS_MOST vertices fit the drawer's kept
+ * transfer buffer (SCENE3D_TRANSFER_KEEP, 512 KB, in scene3d_gpu.c), and no
+ * more is ever made: past it the oldest prints' bars are left out. */
+#define FX_MARKS_AGAIN        0.1f
+#define FX_MARKS_VERTS        8192u
+#define FX_MARKS_INDICES      12288u
+#define FX_MARKS_MOST         11904u
+#define FX_MARKS_INDICES_MOST 18432u
+
+static void fxPadMarks(Scene3dMesh *mesh) {
+  uint32_t verts, indices;
+  if (mesh->vertCount == 0) return;
+  verts = mesh->vertCount <= FX_MARKS_VERTS ? FX_MARKS_VERTS : FX_MARKS_MOST;
+  indices = mesh->indexCount <= FX_MARKS_INDICES ? FX_MARKS_INDICES
+                                                 : FX_MARKS_INDICES_MOST;
+  if (mesh->vertCount > verts || mesh->indexCount > indices) return;
+  if (!scene3dMeshReserve(mesh, verts - mesh->vertCount,
+                          indices - mesh->indexCount)) {
+    return;
+  }
+  /* Where the first vertex is, clear, so the mesh's box is not made any
+     bigger. */
+  while (mesh->vertCount < verts) {
+    mesh->verts[mesh->vertCount] = mesh->verts[0];
+    mesh->verts[mesh->vertCount].rgba[3] = 0;
+    mesh->vertCount++;
+  }
+  while (mesh->indexCount < indices) {
+    mesh->indices[mesh->indexCount++] = 0u;
+  }
+}
+
+/* The most bars a strip of print has in one piece. */
+#define FX_TREAD_BARS 8
+
+/* A point a part `along` the way from a print's start to its end, on the
+ * edge from corner a to corner b, and the ground's height there. */
+static void fxTreadPoint(const FxMark *m, const float xz[8][2], int a, int b,
+                         float along, float out[3]) {
+  out[0] = xz[a][0] + (xz[b][0] - xz[a][0]) * along;
+  out[1] = m->y[a] + (m->y[b] - m->y[a]) * along;
+  out[2] = xz[a][1] + (xz[b][1] - xz[a][1]) * along;
+}
+
+/* Adds a quad to the marks' mesh between two parts of the way along a strip
+ * of print: corner indices o0, o1 (outer edge, start and end) and i1, i0
+ * (inner edge), lifted `lift`. */
+static void fxTreadQuad(Scene3dMesh *mesh, const FxMark *m,
+                        const float xz[8][2], int strip, float f0, float f1,
+                        float lift, const uint8_t rgb[4], int alpha) {
+  const int *q;
+  static const int kCorner[2][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 } };
+  float p[4][3];
+  uint32_t base = mesh->vertCount;
+  int k;
+  q = kCorner[strip];
+  fxTreadPoint(m, xz, q[0], q[1], f0, p[0]);
+  fxTreadPoint(m, xz, q[0], q[1], f1, p[1]);
+  fxTreadPoint(m, xz, q[3], q[2], f1, p[2]);
+  fxTreadPoint(m, xz, q[3], q[2], f0, p[3]);
+  for (k = 0; k < 4; k++) {
+    fxMarkVert(mesh, p[k][0], p[k][1] + lift, p[k][2], rgb, alpha);
+  }
+  mesh->indices[mesh->indexCount++] = base;
+  mesh->indices[mesh->indexCount++] = base + 1u;
+  mesh->indices[mesh->indexCount++] = base + 2u;
+  mesh->indices[mesh->indexCount++] = base;
+  mesh->indices[mesh->indexCount++] = base + 2u;
+  mesh->indices[mesh->indexCount++] = base + 3u;
+}
+
+/* One piece of print at ultra quality: each strip pressed faintly dark all
+ * along, and darker in a bar across it where each of its track's links was
+ * laid, the bars as far apart as the links are. In swamp the strips are
+ * filled with dark water and the bars hardly show. */
+static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha) {
+  float xz[8][2];
+  int strip;
+  /* Past what the drawer's buffers are kept for, it is left out. */
+  if (mesh->vertCount + 2u * 4u * (1u + FX_TREAD_BARS) > FX_MARKS_MOST) {
+    return true;
+  }
+  if (!scene3dMeshReserve(mesh, 2u * 4u * (1u + FX_TREAD_BARS),
+                          2u * 6u * (1u + FX_TREAD_BARS))) {
+    return false;
+  }
+  fxTreadCorners(m, xz);
+  for (strip = 0; strip < 2; strip++) {
+    float r0 = m->runA[strip], r1 = m->runB[strip], d = r1 - r0, lo, hi;
+    float bar;
+    int k, bars = 0;
+    fxTreadQuad(mesh, m, xz, strip, 0.0f, 1.0f, 0.0f, m->rgba,
+                m->wet ? alpha : alpha / 2);
+    /* The runs are kept within 64 links: the shorter way between them. */
+    if (d > 32.0f) d -= 64.0f;
+    if (d < -32.0f) d += 64.0f;
+    if (fabsf(d) < 0.05f) continue;
+    lo = d > 0.0f ? r0 : r0 + d;
+    hi = d > 0.0f ? r0 + d : r0;
+    bar = FX_TREAD_BAR / fabsf(d);
+    for (k = (int)ceilf(lo); (float)k <= hi && bars < FX_TREAD_BARS;
+         k++, bars++) {
+      float f0 = ((float)k - r0) / d, f1;
+      if (d < 0.0f) f0 -= bar;
+      f1 = f0 + bar;
+      if (f0 < 0.0f) f0 = 0.0f;
+      if (f1 > 1.0f) f1 = 1.0f;
+      if (f1 <= f0) continue;
+      fxTreadQuad(mesh, m, xz, strip, f0, f1, 0.002f, m->rgba,
+                  m->wet ? (alpha * 3) / 10 : (alpha * 19) / 20);
+    }
+  }
+  return true;
+}
+
 /* Makes the marks' mesh again: when one has been added, and every so often
  * so that old ones fade. */
 static void fxBuildMarks(Scene3dEntityState *es) {
   Scene3dMesh *mesh = &es->marksMesh;
   int i, k;
   if (!es->marksChanged && es->clock - es->marksBuiltAt < 1.0f) return;
+  /* At ultra quality prints come many to a second: the mesh is made again
+     at most every FX_MARKS_AGAIN. */
+  if (es->ultra && es->clock - es->marksBuiltAt < FX_MARKS_AGAIN &&
+      es->clock >= es->marksBuiltAt) {
+    return;
+  }
   es->marksChanged = false;
   es->marksBuiltAt = es->clock;
   es->marksRevision++;
@@ -1560,7 +1846,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
     int alpha;
     if (m->kind == 0) continue;
     age = es->clock - m->born;
-    life = m->kind == 2 ? FX_SCORCH_LIFE : FX_MARK_LIFE;
+    life = m->kind == 2 ? FX_SCORCH_LIFE : m->rich ? FX_TREAD_LIFE : FX_MARK_LIFE;
     if (age >= life) {
       m->kind = 0;
       continue;
@@ -1568,6 +1854,11 @@ static void fxBuildMarks(Scene3dEntityState *es) {
     /* Whole for the first half of its life, then fading away. */
     fade = fxClamp01((life - age) / (life * 0.5f));
     alpha = (int)((float)m->rgba[3] * fade);
+    if (m->kind == 1 && m->rich) {
+      if (!fxTreadPiece(mesh, m, alpha)) return;
+      continue;
+    }
+    if (es->ultra && mesh->vertCount + 17u > FX_MARKS_MOST) continue;
     if (!scene3dMeshReserve(mesh, 17, 72)) return;
     base = mesh->vertCount;
     if (m->kind == 1) {
@@ -1623,6 +1914,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
       }
     }
   }
+  if (es->ultra) fxPadMarks(mesh);
 }
 
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
@@ -1931,6 +2223,154 @@ static void fxScatter(Scene3dEntityState *es, const OverviewMap *om,
                       const uint8_t *heights, int mx, int my, float fromX,
                       float fromZ);
 
+/* A track's run, in links, kept within 64 so a float holds it finely. */
+static float fxRunKept(double run) {
+  return (float)(run - floor(run / 64.0) * 64.0);
+}
+
+/* A tank's next piece of print starts where it is now. */
+static void fxTreadFrom(FxTank *t, float heading) {
+  t->markHeading = heading;
+  t->markRun[0] = fxRunKept(t->run[0]);
+  t->markRun[1] = fxRunKept(t->run[1]);
+}
+
+/* A puff of tracks' dust at ultra quality, kept apart from the other puffs
+ * (the last FX_TRACK_PUFFS), so that no smoke is lost to it. */
+static FxPuff *fxAddDust(Scene3dEntityState *es, float x, float y, float z,
+                         float rise, float spread, float life,
+                         const uint8_t rgba[4]) {
+  FxPuff *p = NULL;
+  int i;
+  for (i = FX_PUFFS; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
+    if (!es->puff[i].used) {
+      p = &es->puff[i];
+      break;
+    }
+    if (p == NULL || es->puff[i].age / es->puff[i].life > p->age / p->life) {
+      p = &es->puff[i];
+    }
+  }
+  p->used = true;
+  p->pos[0] = x;
+  p->pos[1] = y;
+  p->pos[2] = z;
+  p->drift[0] = (fxRandom(es) - 0.5f) * spread + FX_WIND_X * 0.22f;
+  p->drift[1] = rise * (0.7f + 0.6f * fxRandom(es));
+  p->drift[2] = (fxRandom(es) - 0.5f) * spread + FX_WIND_Z * 0.22f;
+  /* Turned only a little: it is wide and low as it faces the eye. */
+  p->heading = (fxRandom(es) - 0.5f) * 0.6f;
+  p->age = 0.0f;
+  p->life = life * (0.8f + 0.4f * fxRandom(es));
+  p->scale = 1.0f;
+  memcpy(p->rgba, rgba, 4);
+  p->hurt = false;
+  p->dust = true;
+  p->thin = 0.0f;
+  return p;
+}
+
+/* What a tank's tracks throw up at ultra quality on land that is not water:
+ * dust off the back of each track, by how fast the track runs, how hard the
+ * tank turns and how hard it gains speed, and clods on a hard turn or a hard
+ * start on soft ground. fx, fz is the way the tank faces. */
+static void fxTrackDust(Scene3dEntityState *es, FxTank *t,
+                        const Scene3dPlacement *p, Scene3dGroundKind kind,
+                        float fx, float fz, float dt) {
+  const uint8_t *colour, *clod = NULL;
+  float much, life, rise, pace, turn, gain, ease;
+  int side;
+  switch (kind) {
+    case SCENE3D_GROUND_ROAD:
+      colour = kRoadDust;
+      much = 0.45f;
+      break;
+    case SCENE3D_GROUND_SWAMP:
+      colour = kMud;
+      clod = kMud;
+      much = 0.70f;
+      break;
+    case SCENE3D_GROUND_CRATER:
+    case SCENE3D_GROUND_RUBBLE:
+      colour = kRoadDust;
+      clod = kGrit;
+      much = 0.95f;
+      break;
+    case SCENE3D_GROUND_FOREST:
+      colour = kFloorDust;
+      clod = kEarth;
+      much = 0.55f;
+      break;
+    case SCENE3D_GROUND_GRASS:
+      colour = kEarthDust;
+      clod = kEarth;
+      much = 0.70f;
+      break;
+    default:
+      /* A bridge, a base's pad, a boat: nothing to kick up. */
+      t->dustIn[0] = t->dustIn[1] = 0.0f;
+      return;
+  }
+  if (dt <= 0.0f) return;
+  pace = 0.5f * (fabsf(t->speed[0]) + fabsf(t->speed[1]));
+  turn = fabsf(t->speed[0] - t->speed[1]);
+  ease = 1.0f - expf(-dt * 6.0f);
+  gain = (pace - t->pace) / dt;
+  t->pace = pace;
+  t->gain += (gain - t->gain) * ease;
+  gain = t->gain > 0.0f ? t->gain : 0.0f;
+  life = kind == SCENE3D_GROUND_SWAMP ? 0.9f : 1.6f;
+  rise = kind == SCENE3D_GROUND_SWAMP ? 0.05f : 0.10f;
+  for (side = 0; side < 2; side++) {
+    float run = fabsf(t->speed[side]) / FX_DUST_TOP;
+    float churn = much * (0.75f * run + 0.30f * turn / FX_DUST_TOP +
+                          0.20f * gain / FX_DUST_TOP);
+    float sideways = side == 0 ? -FX_TRACK_GAUGE : FX_TRACK_GAUGE;
+    int made = 0;
+    if (churn < 0.06f) {
+      t->dustIn[side] = 0.3f * fxRandom(es);
+      continue;
+    }
+    if (churn > 1.4f) churn = 1.4f;
+    t->dustIn[side] -= dt * FX_DUST_RATE * churn;
+    while (t->dustIn[side] <= 0.0f && made < 3) {
+      float back = 0.36f + 0.08f * fxRandom(es);
+      float out = sideways + (fxRandom(es) - 0.5f) * 0.06f;
+      float x = p->pos[0] - fx * back - fz * out;
+      float z = p->pos[2] - fz * back + fx * out;
+      FxPuff *d = fxAddDust(es, x, p->pos[1] + FX_DUST_HIGH, z, rise, 0.16f,
+                            life, colour);
+      /* Thrown back off the track, low and wide, and the less of it the
+         slower the track runs. */
+      d->drift[0] -= fx * (0.10f + 0.20f * run);
+      d->drift[2] -= fz * (0.10f + 0.20f * run);
+      d->scale = 0.90f + 0.70f * (churn < 1.0f ? churn : 1.0f);
+      d->thin = 0.16f - 0.16f * (churn < 1.0f ? churn : 1.0f);
+      t->dustIn[side] += 1.0f;
+      made++;
+    }
+    if (t->dustIn[side] < 0.0f) t->dustIn[side] = 0.0f;
+  }
+  /* Clods off the outside track of a hard turn, or off both as it sets off
+     hard, and in swamp mud off both whenever it goes at any pace. */
+  t->clodIn -= dt;
+  if (clod != NULL && t->clodIn <= 0.0f &&
+      (turn > 1.0f || gain > 2.5f ||
+       (kind == SCENE3D_GROUND_SWAMP && pace > 0.6f))) {
+    float sideways = turn > 1.0f ? (t->speed[0] > t->speed[1] ? -FX_TRACK_GAUGE
+                                                              : FX_TRACK_GAUGE)
+                                 : (fxRandom(es) < 0.5f ? -FX_TRACK_GAUGE
+                                                        : FX_TRACK_GAUGE);
+    float x = p->pos[0] - fx * 0.34f - fz * sideways;
+    float z = p->pos[2] - fz * 0.34f + fx * sideways;
+    FxSpot *c = fxSpot(es, es->debris, FX_DEBRIS, x, p->pos[1] + 0.01f, z);
+    c->heading = p->heading + (fxRandom(es) - 0.5f) * 1.2f;
+    c->scale = 0.32f + 0.10f * fxRandom(es);
+    memcpy(c->rgba, clod, 4);
+    t->clodIn = FX_CLOD_EVERY * (0.8f + 0.4f * fxRandom(es));
+  }
+}
+
 /* Dust or wake behind a tank that has moved since the last build, the run of
  * its tracks, its exhaust, the spray it throws up wading and the marks it
  * leaves. Fills the placement's motion. */
@@ -1961,6 +2401,8 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     t->speed[0] = t->speed[1] = 0.0f;
     t->wake = 0.0f;
     t->marking = false;
+    t->pace = t->gain = 0.0f;
+    t->dustIn[0] = t->dustIn[1] = 0.0f;
     t->smoke = 0.3f + 0.3f * fxRandom(es);
     fxAerialStill(t);
     /* Its wake, if it left one, does not join the place it is now. */
@@ -2054,17 +2496,35 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
               dt);
 
   /* Track marks, a piece at a time, wherever the ground takes them. */
-  if (boat || !fxKindTakesTracks(kind)) {
+  if (boat || !fxTakesTracks(es, kind)) {
     t->marking = false;
   } else if (!t->marking) {
     t->marking = true;
     t->markX = p->pos[0];
     t->markZ = p->pos[2];
+    fxTreadFrom(t, p->heading);
   } else if (step > FX_STEP_MAX || es->gap) {
     /* It was put here, or nobody was looking while it came: the ground
        between is not known to have had it on it. */
     t->markX = p->pos[0];
     t->markZ = p->pos[2];
+    fxTreadFrom(t, p->heading);
+  } else if (es->ultra) {
+    /* A print a short piece at a time, and a piece for a turn on the spot,
+       each from where the last ended. */
+    float mx = p->pos[0] - t->markX, mz = p->pos[2] - t->markZ;
+    float swung = fabsf(remainderf(p->heading - t->markHeading, TWO_PI_F));
+    if (mx * mx + mz * mz >= FX_TREAD_EVERY * FX_TREAD_EVERY ||
+        swung >= FX_TREAD_TURN) {
+      float runNow[2];
+      runNow[0] = fxRunKept(t->run[0]);
+      runNow[1] = fxRunKept(t->run[1]);
+      fxTreadMark(es, heights, om, t->markX, t->markZ, t->markHeading,
+                  t->markRun, p->pos[0], p->pos[2], p->heading, runNow);
+      t->markX = p->pos[0];
+      t->markZ = p->pos[2];
+      fxTreadFrom(t, p->heading);
+    }
   } else {
     float mx = p->pos[0] - t->markX, mz = p->pos[2] - t->markZ;
     if (mx * mx + mz * mz >= FX_MARK_EVERY * FX_MARK_EVERY) {
@@ -2119,6 +2579,10 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
       made++;
     }
     if (t->owed > FX_DUST_EVERY) t->owed = FX_DUST_EVERY;
+    return;
+  } else if (es->ultra) {
+    fxTrackDust(es, t, p, kind, fx, fz, dt);
+    t->owed = 0.0f;
     return;
   } else {
     switch (kind) {
@@ -2573,16 +3037,90 @@ static void fxFindPills(Scene3dEntityState *es, const OverviewMap *om) {
   }
 }
 
+/* A drift of leaves let go at (x, y, z) `delay` seconds from now. */
+static void fxLeaves(Scene3dEntityState *es, float x, float y, float z,
+                     float delay, bool autumn) {
+  FxSpot *l = fxSpot(es, es->leaves, FX_LEAVES, x, y, z);
+  l->born = es->clock + delay;
+  l->heading = fxRandom(es) * TWO_PI_F;
+  l->scale = 1.0f + 0.4f * fxRandom(es);
+  l->param = (uint8_t)(fxRandom(es) * 255.0f);
+  memcpy(l->rgba, autumn ? kLeafAutumn : kLeafGreen, 4);
+}
+
+/* At ultra quality: the trees that stood on the square, each of its own
+ * kind, size and shade (scene3dGroundFelledAt), fall, one after another.
+ * Which way each falls and the leaves shaken from it are left to
+ * fxAimFelled, once this build's explosions are known. */
+static void fxFellUltraTrees(Scene3dEntityState *es, const OverviewMap *om,
+                             int mx, int my, const uint8_t *heights) {
+  Scene3dGroundFelled tree[SCENE3D_TREES_PER_SQUARE];
+  int count = scene3dGroundFelledAt(om, mx, my, tree), i;
+  for (i = 0; i < count; i++) {
+    float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
+    FxSpot *f = fxSpot(es, es->felled, FX_FELLED, x,
+                       fxHeightAt(es, heights, x, z), z);
+    f->heading = tree[i].heading;
+    f->scale = tree[i].scale;
+    f->param = (uint8_t)(SCENE3D_TREE_FELLED + tree[i].which);
+    f->born = es->clock + 0.12f * (float)i;
+    /* Not yet aimed, and whether its leaves are autumn's. */
+    f->rgba[0] = 1;
+    f->rgba[1] = (uint8_t)(tree[i].autumn ? 1 : 0);
+  }
+}
+
+/* A felled tree at ultra quality not yet aimed: it falls away from an
+ * explosion seen by it a moment ago, or the way it faced where there was
+ * none, and leaves are shaken from its crown as it goes and more where it
+ * comes down. */
+static void fxAimFelled(Scene3dEntityState *es, FxSpot *f) {
+  float best = 1.4f * 1.4f, fx, fz, crown, delay;
+  bool autumn = f->rgba[1] != 0;
+  int i, from = -1;
+  f->rgba[0] = 0;
+  for (i = 0; i < FX_BANGS; i++) {
+    float dx = es->bang[i].x - f->pos[0], dz = es->bang[i].z - f->pos[2];
+    if (es->bang[i].seenAt <= 0.0f || es->clock - es->bang[i].seenAt > 1.5f ||
+        dx * dx + dz * dz >= best) {
+      continue;
+    }
+    best = dx * dx + dz * dz;
+    from = i;
+  }
+  if (from >= 0) {
+    float dx = f->pos[0] - es->bang[from].x, dz = f->pos[2] - es->bang[from].z;
+    if (dx * dx + dz * dz > 1e-4f) {
+      /* Mostly away from it, each a little its own way. */
+      f->heading = atan2f(dx, -dz) + remainderf(f->heading, 0.9f);
+    }
+  }
+  fx = sinf(f->heading);
+  fz = -cosf(f->heading);
+  crown = 0.55f * f->scale;
+  delay = f->born - es->clock;
+  fxLeaves(es, f->pos[0], f->pos[1] + crown + 0.10f, f->pos[2], delay + 0.05f,
+           autumn);
+  fxLeaves(es, f->pos[0] + fx * crown * 0.5f, f->pos[1] + crown * 0.8f,
+           f->pos[2] + fz * crown * 0.5f, delay + FX_FELL_TIME * 0.6f, autumn);
+  fxLeaves(es, f->pos[0] + fx * crown, f->pos[1] + 0.18f, f->pos[2] + fz * crown,
+           delay + FX_FELL_TIME, autumn);
+}
+
 /* A forest square in view has become open ground: its trees fall, the ones
  * that were drawn on it, which in a forest's middle are three crowns larger
  * than the trees at its edge. */
 static void fxFellTrees(Scene3dEntityState *es, const OverviewMap *om, int mx,
                         int my, const uint8_t *heights) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
-  int count = scene3dGroundForestWasRoofed(om, mx, my)
-                  ? scene3dGroundRoofTreesAt(mx, my, tree)
-                  : scene3dGroundTreesAt(mx, my, tree);
-  int i;
+  int count, i;
+  if (es->ultra) {
+    fxFellUltraTrees(es, om, mx, my, heights);
+    return;
+  }
+  count = scene3dGroundForestWasRoofed(om, mx, my)
+              ? scene3dGroundRoofTreesAt(mx, my, tree)
+              : scene3dGroundTreesAt(mx, my, tree);
   for (i = 0; i < count; i++) {
     float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
     FxSpot *f = fxSpot(es, es->felled, FX_FELLED, x,
@@ -2647,6 +3185,10 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       }
       es->kind[x][y] = (uint8_t)(kind | (live ? FX_KIND_LIVE : 0) |
                                  (looks * FX_KIND_LOOK));
+      if (es->ultra && !first && kind != was &&
+          kind != SCENE3D_GROUND_UNSEEN && was != SCENE3D_GROUND_UNSEEN) {
+        fxDropMarksOn(es, x, y);
+      }
       if (kind == was || !live || !watched) continue;
       i = events < 13 ? events : 12;
       event[i].x = (uint8_t)x;
@@ -2753,6 +3295,39 @@ static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
                              : SCENE3D_BUILDER_WALK_B);
   }
   return best;
+}
+
+/* At ultra quality a builder walking on dry ground kicks up a little puff
+ * of dust every FX_BUILDER_DUST squares. */
+static void fxBuilderDust(Scene3dEntityState *es, const float *walked,
+                          float *dustAt, const Scene3dPlacement *p,
+                          Scene3dGroundKind kind) {
+  const uint8_t *colour;
+  FxPuff *d;
+  if (*walked < *dustAt || *walked - *dustAt > 4.0f * FX_BUILDER_DUST) {
+    *dustAt = *walked;
+  }
+  if (*walked - *dustAt < FX_BUILDER_DUST) return;
+  *dustAt = *walked;
+  switch (kind) {
+    case SCENE3D_GROUND_GRASS:
+      colour = kEarthDust;
+      break;
+    case SCENE3D_GROUND_FOREST:
+      colour = kFloorDust;
+      break;
+    case SCENE3D_GROUND_ROAD:
+    case SCENE3D_GROUND_RUBBLE:
+    case SCENE3D_GROUND_CRATER:
+      colour = kRoadDust;
+      break;
+    default:
+      return;
+  }
+  d = fxAddDust(es, p->pos[0], p->pos[1] + 0.01f, p->pos[2], 0.06f, 0.10f,
+                0.8f, colour);
+  d->scale = 0.28f;
+  d->thin = 0.40f;
 }
 
 /* ---- building ---- */
@@ -3671,6 +4246,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         int mx = (int)x, my = (int)z;
         uint8_t tile = om->tile[mx][my];
         FxSite *site;
+        if (es->ultra) fxBuilderDust(es, &es->builder[slot].walked,
+                                     &es->builder[slot].dustAt, p,
+                                     kindAt(om, x, z));
         if (es->builder[slot].knowsTile && es->builder[slot].tileX == mx &&
             es->builder[slot].tileY == my &&
             es->builder[slot].tile != tile && fxInSight(om, mx, my)) {
@@ -3993,6 +4571,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     Scene3dPlacement *p;
     float age, part;
     if (!f->used) continue;
+    if (f->param >= SCENE3D_TREE_FELLED && f->rgba[0] != 0) fxAimFelled(es, f);
     age = es->clock - f->born;
     if (age >= FX_FELL_LIFE) {
       f->used = false;
@@ -4010,6 +4589,41 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     if (age > FX_FELL_TIME) {
       p->pos[1] -= 0.30f * (age - FX_FELL_TIME) / (FX_FELL_LIFE - FX_FELL_TIME);
     }
+  }
+
+  /* Leaves in the air: they drift down slowly with the wind, swirling and
+     fluttering, settle and wither away. */
+  for (i = 0; i < FX_LEAVES; i++) {
+    FxSpot *l = &es->leaves[i];
+    Scene3dPlacement *p;
+    float age, ground, drop, swirl, size;
+    if (!l->used) continue;
+    age = es->clock - l->born;
+    if (age >= FX_LEAF_LIFE) {
+      l->used = false;
+      continue;
+    }
+    if (age < 0.0f) continue;
+    swirl = (float)l->param * 0.0246f;
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_LEAVES + ((int)(age * 9.0f) + l->param) %
+                                     SCENE3D_LEAF_PHASES,
+                l->rgba);
+    ground = fxHeightAt(es, heights, l->pos[0], l->pos[2]) + 0.06f;
+    drop = l->pos[1] - (0.10f + 0.16f * age) * age;
+    p->pos[0] = l->pos[0] + FX_WIND_X * 0.30f * age +
+                0.10f * sinf(age * 2.3f + swirl);
+    p->pos[1] = drop > ground ? drop : ground;
+    p->pos[2] = l->pos[2] + FX_WIND_Z * 0.30f * age +
+                0.10f * cosf(age * 1.9f + swirl);
+    p->heading = l->heading + age * 1.1f;
+    /* Spreading as they fall, and shrinking away over the last of their
+       time. */
+    size = l->scale * (0.7f + 0.5f * fxClamp01(age / 0.8f));
+    if (age > FX_LEAF_LIFE - 0.6f) {
+      size *= (FX_LEAF_LIFE - age) / 0.6f;
+    }
+    p->scale = size > 0.02f ? size : 0.02f;
   }
 
   for (i = 0; i < FX_DEBRIS; i++) {
@@ -4081,7 +4695,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
 
   fxDrawFlocks(es, out, maxOut, &count, &spare);
 
-  for (i = 0; i < FX_PUFFS; i++) {
+  for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     FxPuff *f = &es->puff[i];
     Scene3dPlacement *p;
     if (!f->used) continue;
@@ -4097,7 +4711,9 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     f->pos[2] += f->drift[2] * dt;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
                 puffStage(f->thin + (1.0f - f->thin) * (f->age / f->life)) +
-                    (es->ultra ? SCENE3D_PUFF_SOFT : 0),
+                    (f->dust    ? SCENE3D_PUFF_DUST
+                     : es->ultra ? SCENE3D_PUFF_SOFT
+                                 : 0),
                 f->rgba);
     memcpy(p->pos, f->pos, sizeof(p->pos));
     p->heading = f->heading;

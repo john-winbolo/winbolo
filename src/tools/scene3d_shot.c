@@ -1122,7 +1122,8 @@ static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
        kind == SCENE3D_MODEL_PUFF || kind == SCENE3D_MODEL_MUZZLE_FLASH ||
        kind == SCENE3D_MODEL_SPLASH || kind == SCENE3D_MODEL_FLAME ||
        kind == SCENE3D_MODEL_DEBRIS || kind == SCENE3D_MODEL_RIPPLE ||
-       kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS)) {
+       kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS ||
+       (kind == SCENE3D_MODEL_TREE && param >= SCENE3D_TREE_FELLED))) {
     printf("timing: an effect's model (kind %d, param %d, colour %d,%d,%d,%d) "
            "built at frame %d\n",
            kind, param, rgba[0], rgba[1], rgba[2], rgba[3], gPlayFrame);
@@ -1724,6 +1725,13 @@ typedef struct Options {
   bool        playThicket; /* in place of the play: the player's tank in the
                               big forest, its trees thinned round it, firing
                               into the trees, and a shell bursting by it */
+  bool        playCurves; /* in place of the play: the player's tank driving
+                             a figure of eight on open grass */
+  bool        playSwamp;  /* in place of the play: the player's tank driving
+                             west across the swamp into the big forest */
+  bool        playFell;   /* in place of the play: the player's tank firing
+                             twice into the big forest's edge, each shell
+                             felling the trees of the square it bursts on */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1809,7 +1817,11 @@ static int usage(void) {
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
           "       --thicket the player's tank in the big forest firing\n"
-          "       west into it, and a shell bursting by it\n"
+          "       west into it, and a shell bursting by it; --curves\n"
+          "       the player's tank driving a figure of eight on open\n"
+          "       grass; --swamp it driving west across the swamp into\n"
+          "       the big forest; --fell it firing twice into the big\n"
+          "       forest's edge, each shell felling a square's trees\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -1873,6 +1885,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playForest = false;
   o->playFight = false;
   o->playThicket = false;
+  o->playCurves = false;
+  o->playSwamp = false;
+  o->playFell = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1953,6 +1968,18 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--thicket") == 0) {
       o->playThicket = true;
+      continue;
+    }
+    if (strcmp(arg, "--curves") == 0) {
+      o->playCurves = true;
+      continue;
+    }
+    if (strcmp(arg, "--swamp") == 0) {
+      o->playSwamp = true;
+      continue;
+    }
+    if (strcmp(arg, "--fell") == 0) {
+      o->playFell = true;
       continue;
     }
     if (strcmp(arg, "--no-ahead") == 0) {
@@ -2673,6 +2700,114 @@ static void thicketLists(float t, screenTanks *tanks,
   if (b > 0) *bullets = &shot[0];
 }
 
+/* The --curves play: the player's tank sets off on the open grass east of
+ * the river and drives a figure of eight at a tank's speed on grass, a loop
+ * turning right and then one turning left, and stops where it began. Its
+ * place moves once a game tick, as the lists do. self is the tank. */
+static void curvesLists(float t, screenTanks *tanks, float self[3]) {
+  const float rest = 0.3f, accel = 2.0f, top = 1.4f, radius = 1.2f;
+  const float slice = 0.002f;
+  const float loop = 6.2831853f * radius / top;
+  float x = 56.0f, z = 33.5f, heading = 0.0f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  int angle;
+
+  memset(tanks, 0, sizeof *tanks);
+  for (float u = 0.0f; u < k; u += slice) {
+    float s = u - rest, speed = 0.0f, turn = 0.0f;
+    if (s > 0.0f && s < 2.0f * loop + 0.3f) {
+      speed = s < top / accel ? accel * s : top;
+      if (s > 2.0f * loop) speed = top * (1.0f - (s - 2.0f * loop) / 0.3f);
+      turn = (s < loop ? 1.0f : -1.0f) * speed / radius;
+    }
+    heading += turn * slice;
+    x += sinf(heading) * speed * slice;
+    z -= cosf(heading) * speed * slice;
+  }
+  self[0] = x;
+  self[1] = z;
+  self[2] = heading;
+  angle = (int)(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+}
+
+/* The --swamp play: the player's tank sets off on the grass east of the
+ * swamp by the big forest, drives west across it and on into the trees.
+ * self is the tank. */
+static void swampLists(float t, screenTanks *tanks, float self[3]) {
+  const float from = 40.5f, z = 47.5f, speed = 1.2f, setOff = 0.2f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  float x = from - speed * (k - setOff);
+
+  if (x > from) x = from;
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = x;
+  self[1] = z;
+  self[2] = 4.712389f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, x - 0.5f, z - 0.5f);
+  tanks->pos[0].angle = 192;
+  tanks->pos[0].frame = TANK_SELF_12;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+}
+
+/* The --fell play: the player's tank stands on the grass by the big
+ * forest's north east corner facing west, and fires west at 0.9 s and west
+ * south west at 2.1 s; each shell bursts in the trees and the square it
+ * bursts on loses them, as a shell clears forest in the game. self is the
+ * tank. Returns true when the map changed at this step. */
+#define FELL_TANK_X 38.5f
+#define FELL_TANK_Z 44.6f
+static bool fellLists(float t, float step, ShotMap *map, screenTanks *tanks,
+                      struct screenBulletsObj shot[6], screenBullets *bullets,
+                      float self[3]) {
+  const float shotAt[2] = { 0.9f, 2.1f };
+  const int dir[2] = { 12, 11 };
+  bool changed = false;
+  int b = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = FELL_TANK_X;
+  self[1] = FELL_TANK_Z;
+  self[2] = 4.712389f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, FELL_TANK_X - 0.5f, FELL_TANK_Z - 0.5f);
+  tanks->pos[0].angle = 192;
+  tanks->pos[0].frame = TANK_SELF_12;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (t < step * 0.5f) {
+    /* The forest whole again at the start. */
+    map->terrain[34][44] = FOREST;
+    map->terrain[34][46] = FOREST;
+    changed = true;
+  }
+  for (int i = 0; i < 2; i++) {
+    float burst = shotAt[i] + 0.5f;
+    playShot(t, shotAt[i], FELL_TANK_X, FELL_TANK_Z, dir[i], shot, &b);
+    if (t >= burst && t - step < burst) {
+      float fx = sinf((float)dir[i] * 6.2831853f / 16.0f);
+      float fz = -cosf((float)dir[i] * 6.2831853f / 16.0f);
+      int mx = (int)floorf(FELL_TANK_X + fx * 4.05f);
+      int my = (int)floorf(FELL_TANK_Z + fz * 4.05f);
+      map->terrain[mx][my] = GRASS;
+      changed = true;
+    }
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+  return changed;
+}
+
 /* The square the builder of --build works on, and where he sets out from:
  * north of the player's tank, which stands still facing it. */
 #define BUILD_SQUARE_X   41
@@ -2912,6 +3047,15 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playThicket) {
       thicketLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playCurves) {
+      curvesLists(t, &tanks, self);
+      lgms = NULL;
+    } else if (o->playSwamp) {
+      swampLists(t, &tanks, self);
+      lgms = NULL;
+    } else if (o->playFell) {
+      changed = fellLists(t, o->playStep, map, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);

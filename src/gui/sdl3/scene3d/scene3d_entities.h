@@ -208,6 +208,23 @@
  *  minute and soot in a few seconds: a dark patch that
  *  stayed would be taken for a crater.
  *
+ *  At ultra quality a tank's tracks do more. On dry ground
+ *  each throws low dust off its back, more the faster it
+ *  runs, the harder the tank turns and the harder it sets
+ *  off: pale off a road, rubble or a crater, earth brown off
+ *  grass, darker off a forest's floor, mud in swamp; it
+ *  drifts with the wind and thins in a second or two. A hard
+ *  turn or start on soft ground flings clods, and swamp mud
+ *  at any pace. Its marks are prints of its links, on a
+ *  forest's floor and in a crater too, following its heading
+ *  round a turn, filled with water in swamp, fading over
+ *  half a minute; marks on a square whose ground changes
+ *  go. A builder walking on dry ground kicks up a little
+ *  dust. Felled trees are the ground builder's own trees as
+ *  they stood (scene3dGroundFelledAt), falling away from the
+ *  explosion that felled them and shaking leaves into the
+ *  air.
+ *
  *  Effects. After the three lists come things nothing in
  *  the snapshot names: the flash at a gun that has just
  *  fired, dust behind a moving tank and a wake behind one on
@@ -536,11 +553,12 @@ typedef struct Scene3dModelKey {
  * (SCENE3D_QUALITY_*), by this state's skin bursts: every stage of the
  * explosions, splashes, muzzle flashes, flames, sparks and embers, what is
  * thrown, the puffs in every colour they are made in, the ripples and the
- * wreck, the wreck first. A drawer builds them before a game needs them, so
+ * wreck, the wreck first; and at ultra quality tracks' dust and clods,
+ * felled trees and leaves in the air. A drawer builds them before a game needs them, so
  * that none is built in the middle of a fight. Writes at most max of them to
  * out and returns how many there are, which is under
  * SCENE3D_EFFECT_MODELS_MAX. */
-#define SCENE3D_EFFECT_MODELS_MAX 320
+#define SCENE3D_EFFECT_MODELS_MAX 384
 int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
                                   uint32_t quality, Scene3dModelKey *out,
                                   int max);

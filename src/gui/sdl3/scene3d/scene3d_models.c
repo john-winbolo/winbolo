@@ -30,6 +30,7 @@
 #include <string.h>
 
 #include "scene3d_camera.h"
+#include "scene3d_ground.h"
 #include "scene3d_mesh.h"
 
 #define PI_F 3.14159265359f
@@ -2411,6 +2412,85 @@ static bool puffSoft(Scene3dMesh *out, const uint8_t colour[4], int stage) {
                  1.1f + (float)stage, colour, alpha * 0.9f, false);
 }
 
+/* Tracks' dust at ultra quality (SCENE3D_PUFF_DUST + stage): a wide low
+ * cloud of three soft lobes side by side, the middle one a little up, thick
+ * at first and thinning slowly as it spreads. */
+static bool puffDust(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  uint8_t low[4], high[4];
+  float t, r, alpha;
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_PUFF_STAGES - 1);
+  r = 0.10f + 0.16f * t;
+  darken(low, colour, 0.08f);
+  lighten(high, colour, 0.10f);
+  alpha = 150.0f * (1.0f - t) * (1.0f - t * 0.45f) + 14.0f;
+  return addLobe(out, -r * 0.55f, 0.0f, 0.0f, r * 0.85f, 6, 0.7f + (float)stage,
+                 low, alpha * 0.85f, false) &&
+         addLobe(out, r * 0.55f, -r * 0.05f, 0.01f, r * 0.80f, 6,
+                 1.9f + (float)stage, low, alpha * 0.80f, false) &&
+         addLobe(out, 0.0f, r * 0.30f, 0.02f, r, 6, 2.6f + (float)stage, high,
+                 alpha, false);
+}
+
+/* Leaves in the air (SCENE3D_LEAVES + phase): a dozen small leaves, each a
+ * flat kite seen from both sides, scattered round the origin and tipped
+ * their own ways, each turned on a quarter of its flutter at each phase. */
+static bool leavesFlying(Scene3dMesh *out, const uint8_t colour[4],
+                         int phase) {
+  bool ok = true;
+  int i;
+  if (colour == NULL) colour = kGrey;
+  if (phase < 0) phase = 0;
+  phase %= SCENE3D_LEAF_PHASES;
+  for (i = 0; i < 12 && ok; i++) {
+    uint32_t h = mixBits((uint32_t)i, 977u);
+    float c[3], along[3], across[3], n[3], p[4][3], in[3];
+    float spin = bitsUnit(h, 0) * 2.0f * PI_F;
+    float flip = bitsUnit(h, 8) * 2.0f * PI_F +
+                 (float)phase * (PI_F * 0.5f) * (0.6f + 0.8f * bitsUnit(h, 16));
+    float len = 0.034f + 0.016f * bitsUnit(h, 24);
+    float r = 0.20f * sqrtf(bitsUnit(h, 4)), a = bitsUnit(h, 12) * 2.0f * PI_F;
+    uint8_t rgb[4];
+    int k;
+    c[0] = cosf(a) * r;
+    c[1] = (bitsUnit(h, 20) - 0.5f) * 0.18f;
+    c[2] = sinf(a) * r;
+    /* The leaf's long way lies level, turned by spin; it tips about that
+       way by flip. */
+    along[0] = cosf(spin);
+    along[1] = 0.0f;
+    along[2] = sinf(spin);
+    across[0] = -sinf(spin) * cosf(flip);
+    across[1] = sinf(flip);
+    across[2] = cosf(spin) * cosf(flip);
+    n[0] = along[1] * across[2] - along[2] * across[1];
+    n[1] = along[2] * across[0] - along[0] * across[2];
+    n[2] = along[0] * across[1] - along[1] * across[0];
+    for (k = 0; k < 3; k++) {
+      p[0][k] = c[k] + along[k] * len;
+      p[1][k] = c[k] + across[k] * len * 0.45f;
+      p[2][k] = c[k] - along[k] * len * 0.7f;
+      p[3][k] = c[k] - across[k] * len * 0.45f;
+    }
+    if ((i & 3) == 0) {
+      lighten(rgb, colour, 0.18f);
+    } else if ((i & 3) == 1) {
+      darken(rgb, colour, 0.15f);
+    } else {
+      memcpy(rgb, colour, 4);
+    }
+    for (k = 0; k < 3; k++) in[k] = c[k] - n[k] * 0.01f;
+    ok = addTriAwayFrom(out, p[0], p[1], p[2], in, rgb) &&
+         addTriAwayFrom(out, p[0], p[2], p[3], in, rgb);
+    for (k = 0; k < 3 && ok; k++) in[k] = c[k] + n[k] * 0.01f;
+    ok = ok && addTriAwayFrom(out, p[0], p[1], p[2], in, rgb) &&
+         addTriAwayFrom(out, p[0], p[2], p[3], in, rgb);
+  }
+  return ok;
+}
+
 /* A thin wing from the side of a bird's body out to a point: a triangle
  * root front, root back and tip, `thick` deep, closed all round. */
 static bool addWing(Scene3dMesh *out, const float front[3],
@@ -2668,6 +2748,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     case SCENE3D_MODEL_BASE:
       return scene3dModelBase(out, colour);
     case SCENE3D_MODEL_TREE:
+      if (param >= SCENE3D_TREE_FELLED &&
+          param < SCENE3D_TREE_FELLED + SCENE3D_FELLED_COUNT) {
+        return scene3dGroundFelledModel(out, param - SCENE3D_TREE_FELLED);
+      }
       return scene3dModelTree(out, (unsigned)param);
     case SCENE3D_MODEL_MINE:
       return scene3dModelMine(out);
@@ -2683,6 +2767,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       }
       return scene3dModelExplosion(out, param);
     case SCENE3D_MODEL_PUFF:
+      if (param >= SCENE3D_PUFF_DUST &&
+          param < SCENE3D_PUFF_DUST + SCENE3D_PUFF_STAGES) {
+        return puffDust(out, colour, param - SCENE3D_PUFF_DUST);
+      }
       if (param >= SCENE3D_PUFF_SOFT &&
           param < SCENE3D_PUFF_SOFT + SCENE3D_PUFF_STAGES) {
         return puffSoft(out, colour, param - SCENE3D_PUFF_SOFT);
@@ -2708,6 +2796,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       }
       return scene3dModelFlame(out, param);
     case SCENE3D_MODEL_DEBRIS:
+      if (param >= SCENE3D_LEAVES &&
+          param < SCENE3D_LEAVES + SCENE3D_LEAF_PHASES) {
+        return leavesFlying(out, colour, param - SCENE3D_LEAVES);
+      }
       if (param >= SCENE3D_DEBRIS_STAGES && param < SCENE3D_THROWN_PARAMS) {
         int which = param - SCENE3D_DEBRIS_STAGES;
         return scene3dModelThrown(out, colour,

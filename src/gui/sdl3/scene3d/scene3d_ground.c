@@ -7339,6 +7339,92 @@ static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
   return same;
 }
 
+/* ---- felled trees at ultra quality ----
+ *
+ * The trees a square of forest had, for the entity builder to throw down
+ * when they go: each of ultra quality's own kinds, built once for every shade
+ * of leaf (SCENE3D_FELLED_LOOKS), with the kind and the shade of each tree
+ * that stood there worked out as the square was built. */
+
+/* The shade of leaf a tree set up by utSetUp has: autumn, or by how far its
+ * stand's tone took its leaves towards blue or towards yellow. */
+static int felledLook(const UTree *t) {
+  float ratio;
+  if (t->autumn) return 3;
+  if (t->kind == UT_DEAD || kUtLeaf[t->kind][2] == 0) return 1;
+  ratio = t->leaf[2] / (t->leaf[1] > 1.0f ? t->leaf[1] : 1.0f) /
+          ((float)kUtLeaf[t->kind][2] / (float)kUtLeaf[t->kind][1]);
+  return ratio > 1.12f ? 0 : ratio < 0.88f ? 2 : 1;
+}
+
+int scene3dGroundFelledAt(const OverviewMap *om, int mx, int my,
+                          Scene3dGroundFelled out[SCENE3D_TREES_PER_SQUARE]) {
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  bool roof = om != NULL && scene3dGroundForestWasRoofed(om, mx, my);
+  bool edge = false;
+  int count, t, ex, ey;
+  for (ey = -1; ey <= 1 && om != NULL; ey++) {
+    for (ex = -1; ex <= 1; ex++) {
+      if ((ex != 0 || ey != 0) && !isForestAt(om, mx + ex, my + ey)) {
+        edge = true;
+      }
+    }
+  }
+  count = roof ? scene3dGroundRoofTreesAt(mx, my, tree)
+               : scene3dGroundTreesAt(mx, my, tree);
+  for (t = 0; t < count; t++) {
+    UTree u;
+    int kind = utKindOf(mx, my, t, tree[t].variant, edge && !roof, roof);
+    utSetUp(&u, NULL, mx, my, t, kind, 0.0f, 0.0f, 0.0f, tree[t].heading,
+            tree[t].scale * (edge && !roof ? 0.92f : 1.0f), kWhite);
+    out[t].fx = tree[t].fx;
+    out[t].fz = tree[t].fz;
+    out[t].heading = tree[t].heading;
+    out[t].scale = u.tall;
+    out[t].which = kind * SCENE3D_FELLED_LOOKS + felledLook(&u);
+    out[t].autumn = u.autumn;
+  }
+  return count;
+}
+
+bool scene3dGroundFelledModel(Scene3dMesh *out, int which) {
+  /* The stand's tone each shade is made with, as utSetUp mixes it. */
+  static const float kTone[SCENE3D_FELLED_LOOKS] = { -0.7f, 0.0f, 0.7f, 0.0f };
+  int kind = which / SCENE3D_FELLED_LOOKS, look = which % SCENE3D_FELLED_LOOKS;
+  float cool, warm;
+  uint32_t first = out->vertCount, i;
+  UTree t;
+  int c;
+  if (which < 0 || kind >= SCENE3D_FELLED_KINDS) return false;
+  /* A square of its own for each, far from any map's forest, so each is
+     shaped its own way. */
+  utSetUp(&t, out, 300 + which, 300, 0, kind, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+          kWhite);
+  t.wide = t.tall = 1.0f;
+  t.low = 0.5f;
+  t.autumn = look == 3 && kind != UT_CONIFER && kind != UT_DEAD;
+  cool = kTone[look] < 0.0f ? -kTone[look] : 0.0f;
+  warm = kTone[look] > 0.0f ? kTone[look] : 0.0f;
+  for (c = 0; c < 3; c++) {
+    t.leaf[c] = (float)(t.autumn ? kUtAutumn[0][c] : kUtLeaf[kind][c]);
+    t.wood[c] = (float)kUtWood[kind][c];
+  }
+  if (!t.autumn) {
+    t.leaf[0] *= 1.0f - 0.22f * cool + 0.20f * warm;
+    t.leaf[1] *= 1.0f - 0.08f * cool + 0.06f * warm;
+    t.leaf[2] *= 1.0f + 0.30f * cool - 0.30f * warm;
+  }
+  t.target = utTarget(&t);
+  t.carry = 0.0f;
+  t.form = UT_WHOLE;
+  if (!utBuild(&t)) return false;
+  /* It is drawn whole wherever it is: nothing says where its trunk is. */
+  for (i = first; i < out->vertCount; i++) {
+    out->verts[i].tag[0] = SCENE3D_VERTEX_MATERIAL(out->verts[i].tag[0]);
+  }
+  return true;
+}
+
 /* The trees of a forest square with forest two squares out all round. A low
  * camera sees the two rows of whole trees in front of it and, behind and
  * over them, only crowns; so the square is built as its trees' crowns, each
@@ -8043,9 +8129,15 @@ static void ultraMix(Rgb out, const Rgb a, const Rgb b, float t) {
   }
 }
 
+/* Added to what a SCENE3D_MATERIAL_TUFT vertex carries, this has the wind
+ * sway it, more the higher it stands over the point it shrinks into: grass,
+ * reeds, flowers, ferns and bushes at ultra quality, and never a stone.
+ * scene3d.vert.hlsl reads it back. */
+#define U_TUFT_SWAY 8.0f
+
 /* Writes one vertex of a small thing on the ground: its material, where the
  * point it shrinks into lies from it, and how far above that point it is
- * (SCENE3D_MATERIAL_TUFT). */
+ * (SCENE3D_MATERIAL_TUFT), swaying in the wind. */
 static void ultraTuftVert(Scene3dMesh *out, const float pos[3],
                           const float n[3], float ax, float ay, float az,
                           const uint8_t rgba[4]) {
@@ -8056,8 +8148,23 @@ static void ultraTuftVert(Scene3dMesh *out, const float pos[3],
   v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
   v->tag[0] = SCENE3D_MATERIAL_TUFT + SCENE3D_LEAF_ANCHOR(pos[0] - ax,
                                                           pos[2] - az);
-  v->tag[1] = up > 0.0f ? up : 0.0f;
+  v->tag[1] = (up > 0.0f ? up : 0.0f) + U_TUFT_SWAY;
   memcpy(v->rgba, rgba, 4);
+}
+
+/* Has the vertices from `first` on sway as one stem standing on (x, y, z):
+ * each says how far it is over that foot, so a flower's head goes with its
+ * stalk. */
+static void ultraSwayStem(Scene3dMesh *out, uint32_t first, float x, float y,
+                          float z) {
+  uint32_t i;
+  for (i = first; i < out->vertCount; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    float up = v->pos[1] - (y - 0.02f);
+    v->tag[0] = SCENE3D_MATERIAL_TUFT +
+                SCENE3D_LEAF_ANCHOR(v->pos[0] - x, v->pos[2] - z);
+    v->tag[1] = (up > 0.0f ? up : 0.0f) + U_TUFT_SWAY;
+  }
 }
 
 /* A blade of grass or a reed: one thin triangle seen from both sides, from
@@ -8246,6 +8353,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
         float fx = cx + (hashUnit(hf) - 0.5f) * 0.2f;
         float fz = cz + (hashUnit(hf >> 8) - 0.5f) * 0.2f;
         float y = U_DETAIL_Y(fx, fz), tall = 0.06f + 0.04f * hashUnit(hf >> 16);
+        uint32_t stem = out->vertCount;
         shaded(low, kLushLow, 1.0f, tint);
         shaded(tip, petal, 0.9f + 0.1f * hashUnit(hf >> 4), tint);
         ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.010f, tall,
@@ -8253,6 +8361,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
              addSpike(out, (float)mx + fx, y + tall - 0.012f, (float)my + fz,
                       0.032f, 0.026f, 0.0f, 0.0f, hashUnit(hf >> 12), tip,
                       tip);
+        if (ok) ultraSwayStem(out, stem, (float)mx + fx, y, (float)my + fz);
       }
     }
     /* Stones lying in the grass, and more where a neighbour stands a cliff

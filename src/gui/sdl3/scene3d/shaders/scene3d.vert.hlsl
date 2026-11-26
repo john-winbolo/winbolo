@@ -247,13 +247,51 @@ VertexOutput main(VertexInput input) {
      * carries. */
     float east = floor(anchor / 128.0);
     float south = anchor - east * 128.0;
+    /* Grass, reeds, flowers, ferns and bushes at ultra quality carry 8 more
+     * (U_TUFT_SWAY in scene3d_ground.c): the wind sways them, in gusts that
+     * run across the field the way the clouds drift, each stem in its own
+     * time as a hash of where its foot is says, and the more the higher the
+     * vertex stands over its foot. The time alone moves it, so a frame
+     * drawn at the same time is drawn the same. */
+    bool sways = carried > 7.5;
+    float3 swayBy = float3(0.0, 0.0, 0.0);
+    if (sways) {
+      carried -= 8.0;
+    }
+    if (sways && east > 0.5) {
+      float2 foot2 = world.xz - float2((east - 64.0) / 128.0,
+                                       (south - 64.0) / 128.0);
+      int2 cell = int2(floor(foot2 * 64.0));
+      uint h = (uint)cell.x * 1597334673u ^ (uint)cell.y * 3812015801u;
+      h = (h ^ (h >> 15)) * 2246822519u;
+      h ^= h >> 13;
+      float own = (float)(h & 1023u) / 1023.0;
+      float t = uClock.x;
+      /* Gusts: a slow swell that runs downwind, west and a little north,
+       * over a few squares, and a quicker flutter of each stem's own. */
+      float along = foot2.x * 0.95 + foot2.y * 0.32;
+      float gust = 0.5 + 0.5 * sin(t * 0.83 + along * 0.9);
+      gust = gust * gust;
+      float flutter = sin(t * 2.9 + own * 6.2832) * (0.35 + 0.65 * gust);
+      float side = sin(t * 2.3 + own * 4.1 + 1.3);
+      float bend = carried * uClock.y;
+      float2 wind = float2(-0.95, -0.32);
+      float2 across = float2(0.32, -0.95);
+      float2 push = wind * (0.10 + 0.32 * gust + 0.10 * flutter) +
+                    across * (0.07 * side * (0.4 + 0.6 * gust));
+      /* Bent over, a stem stands a little lower. */
+      swayBy = float3(push.x * bend, -dot(push, push) * bend * 0.6,
+                      push.y * bend);
+    }
+    float gone = 0.0;
     if (east > 0.5 && uMore.x > 0.0) {
       float3 foot = world.xyz - float3((east - 64.0) / 128.0, carried,
                                        (south - 64.0) / 128.0);
       float away = length(foot - uEye.xyz);
-      float gone = smoothstep(uMore.x * 0.6, uMore.x, away);
+      gone = smoothstep(uMore.x * 0.6, uMore.x, away);
       world.xyz = lerp(world.xyz, foot, gone);
     }
+    world.xyz += swayBy * (1.0 - gone);
   } else if (material > 9.5 && material < 10.5) {
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
     float t = uClock.x;

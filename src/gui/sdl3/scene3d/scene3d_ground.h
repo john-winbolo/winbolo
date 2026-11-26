@@ -554,6 +554,31 @@ bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my);
 int scene3dGroundRoofTreesAt(int mx, int my,
                              Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
+/* Felled trees at ultra quality. The trees a forest square stood with at
+ * ultra quality, for a square whose trees have just gone (so om is the map
+ * after): for each, where it stood and its heading as scene3dGroundTreesAt
+ * or scene3dGroundRoofTreesAt gives them, how tall it stood, and `which`,
+ * the kind of ultra quality's own tree it was and the shade of its leaves.
+ * scene3dGroundFelledModel builds a tree of each `which` whole, standing at
+ * the origin facing north and about as tall as the trees of a forest's edge
+ * at a scale of 1, for the entity builder to throw down in its place
+ * (SCENE3D_MODEL_TREE with the param SCENE3D_TREE_FELLED + which, see
+ * scene3d_models.h). Its leaves sway as a standing tree's do and are never
+ * shrunk into a far crown. Returns how many trees, as the two above do. */
+#define SCENE3D_FELLED_KINDS 6
+#define SCENE3D_FELLED_LOOKS 4 /* cool, even, warm, autumn */
+#define SCENE3D_FELLED_COUNT (SCENE3D_FELLED_KINDS * SCENE3D_FELLED_LOOKS)
+typedef struct Scene3dGroundFelled {
+  float fx, fz;
+  float heading;
+  float scale;
+  int   which; /* 0 .. SCENE3D_FELLED_COUNT - 1 */
+  bool  autumn;
+} Scene3dGroundFelled;
+int scene3dGroundFelledAt(const OverviewMap *om, int mx, int my,
+                          Scene3dGroundFelled out[SCENE3D_TREES_PER_SQUARE]);
+bool scene3dGroundFelledModel(Scene3dMesh *out, int which);
+
 /* The ground's four corner heights for one square, in world units, in the
  * order north west, south west, south east, north east. All zero for NULL
  * heights. The water levels are not included. */

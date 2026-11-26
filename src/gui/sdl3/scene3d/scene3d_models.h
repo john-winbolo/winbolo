@@ -346,6 +346,25 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
 /* At ultra quality a puff of smoke is built soft, as the lobes below, with
  * the param SCENE3D_PUFF_SOFT + stage. */
 #define SCENE3D_PUFF_SOFT    SCENE3D_PUFF_STAGES
+/* And dust thrown up by tracks at ultra quality, SCENE3D_PUFF_DUST + stage:
+ * three soft lobes side by side, low and wide, which stay thick for longer
+ * and spread as they thin. */
+#define SCENE3D_PUFF_DUST    (2 * SCENE3D_PUFF_STAGES)
+
+/* At ultra quality a tree that falls is one of the ground builder's own
+ * trees (scene3dGroundFelledModel in scene3d_ground.h): SCENE3D_MODEL_TREE
+ * with the param SCENE3D_TREE_FELLED + which, which is 0 ..
+ * SCENE3D_FELLED_COUNT - 1. A skin's trees stand in for it as for any
+ * variant. */
+#define SCENE3D_TREE_FELLED  64
+
+/* Leaves in the air at ultra quality: a dozen small leaves in `colour`
+ * scattered round the origin, each tipped its own way, built as
+ * SCENE3D_MODEL_DEBRIS with the param SCENE3D_LEAVES + phase (0 ..
+ * SCENE3D_LEAF_PHASES - 1), each phase with every leaf turned on a little
+ * further, so that shown in turn they flutter. */
+#define SCENE3D_LEAVES       SCENE3D_THROWN_PARAMS
+#define SCENE3D_LEAF_PHASES  4
 
 /* Soft lobes. Every lobe of smoke, dust, spray and fire in the fuller
  * effects of ultra quality (the blast, the muzzle flash, the splash, the
