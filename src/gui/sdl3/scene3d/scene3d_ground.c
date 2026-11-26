@@ -116,6 +116,9 @@ typedef struct GroundScratch {
   bool        haveMine;
   unsigned    mineImage; /* the image the mine is drawn with, or 0 */
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
+  /* White water round ultra quality's rocks in the water, put in the chunk's
+     mesh after all of its water, so that no water is drawn over it. */
+  Scene3dMesh shoreFoam;
   bool        detail; /* the small things on the ground are built */
   /* Where the models with an image of their own go, or NULL to put every
      model in the chunk's own mesh with no texture coordinates. */
@@ -520,6 +523,13 @@ bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces) {
  * alone. */
 static bool gUltra = false;
 static bool gProcessUltra = false;
+
+/* Whether the chunk being built gives its shores ultra quality's beaches,
+ * banks and rocks, and its water how far it lies from land: at ultra quality
+ * where no skin gives the ground an image. gShoreMap is the map that
+ * distance is read from. */
+static bool gShore = false;
+static const OverviewMap *gShoreMap = NULL;
 
 void scene3dGroundSetUltra(bool on) { gProcessUltra = on; }
 
@@ -1963,6 +1973,10 @@ typedef struct SoftCtx {
      it is live ground's tint (1), remembered ground's (2), or must be worked
      out (0). Anything else, or any other square, is worked out. */
   int                    tintX, tintY, tintState;
+  /* Where land meets water, the shore is ultra quality's beach (softBeach):
+     the land runs down into the water over a band that wanders in and out
+     along the shore and is steeper in some stretches than others. */
+  bool                   beach;
 } SoftCtx;
 
 #define SOFT_KEPT_MARGIN 3
@@ -2105,6 +2119,74 @@ static bool softSplit(const SoftNode *a, const SoftNode *b) {
   return a->water != b->water || diff > SCENE3D_CLIFF_STEP;
 }
 
+static float ultraNoise(float x, float y);
+
+/* How far a beach's land may stand over the ground under the water beside
+ * it, in height units, and still run down into the water: higher land meets
+ * it with the steep bank every quality has. */
+#define BEACH_RISE 4
+/* How far under the water's surface a tank wades, as SCENE3D_WADE_DEPTH in
+ * scene3d_entities.h: no deeper does anything stand on a beach under the
+ * water (scene3dGroundHeightAtIn). */
+#define BEACH_WADE 0.06f
+
+/* Ultra quality's beach at a point among four squares' middles that are
+ * one body of land and one of water, with no wall, road, pillbox, base or
+ * bridge among them: those keep the built edge every quality has. Where the
+ * band between land and water lies and how wide it is: the land and the
+ * water are weighed to a lower power than the fifth, so the land runs down
+ * into the water over the last part of its square and the first part of the
+ * water's, a shelf under the surface; and the water's weight is raised or
+ * lowered by a slow noise along the shore, which moves the waterline into
+ * the land in coves and out a little at headlands. Neither reaches the
+ * middle of a square, so every square's middle stays at its own height and
+ * the map's water squares stay water. The same everywhere for the same
+ * point, so squares and chunks meet. */
+static bool softBeach(const SoftNode n[4], const int group[4], float x,
+                      float z, float *power, float *bias) {
+  int landLo = 0, landHi = 0, waterLo = 0, waterHi = 0;
+  int landGroup = -1, waterGroup = -1, k;
+  float steep, cove;
+
+  for (k = 0; k < 4; k++) {
+    const SoftNode *a = &n[k];
+    if (a->wall || a->deck || a->weight != 1.0f) return false;
+    if (a->water) {
+      if (waterGroup < 0) {
+        waterGroup = group[k];
+        waterLo = waterHi = a->units;
+      } else if (group[k] != waterGroup) {
+        return false;
+      }
+      if (a->units < waterLo) waterLo = a->units;
+      if (a->units > waterHi) waterHi = a->units;
+    } else {
+      if (landGroup < 0) {
+        landGroup = group[k];
+        landLo = landHi = a->units;
+      } else if (group[k] != landGroup) {
+        return false;
+      }
+      if (a->units < landLo) landLo = a->units;
+      if (a->units > landHi) landHi = a->units;
+    }
+  }
+  if (landGroup < 0 || waterGroup < 0) return false;
+  if (landHi - waterLo > BEACH_RISE || landLo < waterHi - 1) return false;
+  steep = ultraNoise(x * 0.45f + 5.3f, z * 0.45f + 1.9f);
+  cove = ultraNoise(x * 0.62f + 17.1f, z * 0.62f + 8.4f);
+  *power = 2.0f + 2.8f * steep * steep;
+  *bias = 0.72f + 2.9f * cove * cove;
+  return true;
+}
+
+/* How steep and rocky ultra quality's shore is at a point, 0 a gentle sandy
+ * beach to 1 the steepest: softBeach's power, as the builder places rocks. */
+static float beachSteep(float x, float z) {
+  float steep = ultraNoise(x * 0.45f + 5.3f, z * 0.45f + 1.9f);
+  return steep * steep;
+}
+
 static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   /* The four middles round the point: north west, north east, south west,
      south east. */
@@ -2115,8 +2197,9 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
   int i = (int)floorf(gx), j = (int)floorf(gz);
   float u = gx - (float)i, v = gz - (float)j;
   float total = 0.0f, wetGround = 0.0f, wetLevel = 0.0f, wetSea = 0.0f;
+  float power = 5.0f, bias = 1.0f;
   int group[4], k, c;
-  bool one;
+  bool one, beach;
 
   softNode(ctx, i, j, &n[0]);
   softNode(ctx, i + 1, j, &n[1]);
@@ -2183,7 +2266,15 @@ static void softEval(const SoftCtx *ctx, float x, float z, SoftSample *s) {
     share[group[k]] += b[k];
     bedSum[group[k]] += b[k] * n[k].bed;
   }
-  for (c = 0; c < 4; c++) {
+  beach = ctx->beach && softBeach(n, group, x, z, &power, &bias);
+  for (c = 0; c < 4 && beach; c++) {
+    /* A group is named by its first square, which belongs to it. */
+    weigh[c] = share[c] > 0.0f
+                   ? powf(weigh[c] * (n[c].water ? bias : 1.0f), power)
+                   : 0.0f;
+    total += weigh[c];
+  }
+  for (c = 0; c < 4 && !beach; c++) {
     /* The fifth power: a group a little ahead takes nearly everything. */
     float w2 = weigh[c] * weigh[c];
     weigh[c] = w2 * w2 * weigh[c];
@@ -2257,6 +2348,13 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
+  /* The shores as the chunks were built: ultra quality's beaches where the
+     record's chunks are built for ultra quality and no skin gives the ground
+     an image. */
+  ctx.beach = !tiles && (seen != NULL
+                             ? seen->ultra == 1 &&
+                                   (seen->surfaces & SURFACES_ALL) == 0
+                             : gProcessUltra && gProcessSurfaces == 0);
   if (heights == NULL && seen == NULL) return 0.0f;
   /* Compared as floats first: a number too big for an int, or none at all,
      is not converted. */
@@ -2288,6 +2386,19 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
                &s);
       y[a][b] = s.y;
     }
+  }
+  if (ctx.beach) {
+    /* Where ultra quality's beach runs down under the water, what stands
+       there stands no deeper than a tank wading in the water beside it, so
+       a tank drives down the beach into the water and wades on at one
+       depth. */
+    float drawn = (y[0][0] * (1.0f - tx) + y[1][0] * tx) * (1.0f - tz) +
+                  (y[0][1] * (1.0f - tx) + y[1][1] * tx) * tz;
+    softEval(&ctx, x, z, &s);
+    if (s.wet > 0.0f && drawn < s.water - BEACH_WADE) {
+      return s.water - BEACH_WADE;
+    }
+    return drawn;
   }
   return (y[0][0] * (1.0f - tx) + y[1][0] * tx) * (1.0f - tz) +
          (y[0][1] * (1.0f - tx) + y[1][1] * tx) * tz;
@@ -2518,6 +2629,9 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
       float t = (v->s.water - v->s.y) / 0.26f;
+      /* Ultra quality's shallows are pale sand: the drawer colours the
+         water over them by how far they lie from land. */
+      if (gShore && paint->ultra) t *= 0.4f;
       if (t > 1.0f) t = 1.0f;
       for (k = 0; k < 3; k++) {
         float deep = (float)gColours->riverBed[k] +
@@ -2553,13 +2667,29 @@ static void softRockColour(const SoftVert *v, float rgb[3]) {
   for (k = 0; k < 3; k++) rgb[k] *= v->tint[k];
 }
 
+/* What a vertex of ground or rock at ultra quality carries beside its
+ * material, for the drawer's beaches, banks and wet rock: how far it stands
+ * over the water's surface close by, from -0.5 to 1.5 squares, plus 1.5,
+ * plus 4 where that water is the sea's. Ground with no water close by is
+ * taken for 1.5 over it. The drawer reads 0 as nothing said. */
+#define SHORE_ABOVE_SEA 4.0f
+/* How deep under the water a triangle's corner may lie for it to say so: the
+ * bed further down needs nothing from the drawer, and a triangle that says
+ * nothing and lies level stays out of the shadow map. */
+#define SHORE_TOLD_DEPTH 0.22f
+static float shoreAbove(const SoftSample *s, float y) {
+  float above = s->wet > 0.0f ? y - s->water : 1.5f;
+  above = above < -0.5f ? -0.5f : above > 1.5f ? 1.5f : above;
+  return 1.5f + above + (s->wet > 0.0f && s->sea >= 0.5f ? SHORE_ABOVE_SEA : 0.0f);
+}
+
 /* One triangle of the surface, counter-clockwise seen from above. A steep
  * one that is ground becomes rock. */
 static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
                     const SoftVert *t[3], bool flat) {
   float d1[3], d2[3], face[3], len, top = t[0]->pos[1];
   float material = flat ? paint->flatMaterial : paint->material;
-  bool rock = false, wet = false;
+  bool rock = false, wet = false, shore;
   int i, k;
 
   for (k = 0; k < 3; k++) {
@@ -2585,6 +2715,14 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     rock = !wet || top > water + 0.60f;
   }
   if (!scene3dMeshReserve(out, 3, 3)) return false;
+  /* At ultra quality a triangle with water close by any of its corners says
+     how far each stands over it, for the drawer's beaches and banks. Any
+     other says nothing, so level ground stays out of the shadow map. */
+  shore = false;
+  for (i = 0; i < 3 && gShore && paint->ultra; i++) {
+    shore = shore || (t[i]->s.wet > 0.0f &&
+                      t[i]->pos[1] > t[i]->s.water - SHORE_TOLD_DEPTH);
+  }
   for (i = 0; i < 3; i++) {
     float rgb[3], n[3];
     if (rock) {
@@ -2648,6 +2786,12 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
         v->uv[1] = paint->blend[1];
       }
     }
+    if (shore) {
+      /* For ultra quality's beaches and banks: how far the place stands
+         over the water beside it (shoreAbove). */
+      out->verts[out->vertCount - 1].tag[1] =
+          shoreAbove(&t[i]->s, t[i]->pos[1]);
+    }
   }
   return true;
 }
@@ -2687,6 +2831,33 @@ static int softRingTris(int across, int down, int tri[][3]) {
     count++;
   }
   return count;
+}
+
+/* How far ultra quality's water tells how far it lies from land, in squares:
+ * anything further is open water. */
+#define SHORE_REACH 4.0f
+
+/* How far a point lies from the nearest square of land, seen, in squares, up
+ * to SHORE_REACH: 0 on land. It depends on where the point is and nothing
+ * else, so squares and chunks agree along their edges. */
+static float shoreDistance(float x, float z) {
+  int cx = (int)floorf(x), cz = (int)floorf(z), i, j;
+  float best = SHORE_REACH;
+  if (gShoreMap == NULL) return best;
+  for (i = cx - (int)SHORE_REACH; i <= cx + (int)SHORE_REACH; i++) {
+    for (j = cz - (int)SHORE_REACH; j <= cz + (int)SHORE_REACH; j++) {
+      Scene3dGroundKind kind;
+      float dx, dz, d;
+      if (!inMap(i, j)) continue;
+      kind = scene3dGroundKindOfTile(gShoreMap->tile[i][j]);
+      if (kind == SCENE3D_GROUND_UNSEEN || isWater(kind)) continue;
+      dx = x < (float)i ? (float)i - x : x > (float)(i + 1) ? x - (float)(i + 1) : 0.0f;
+      dz = z < (float)j ? (float)j - z : z > (float)(j + 1) ? z - (float)(j + 1) : 0.0f;
+      d = sqrtf(dx * dx + dz * dz);
+      if (d < best) best = d;
+    }
+  }
+  return best;
 }
 
 /* The water over the surface between some of a square's vertices, given
@@ -2739,7 +2910,9 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
     o->tag[0] = SCENE3D_TAG_NONE;
-    o->tag[1] = 0.0f;
+    /* At ultra quality, one more than how far the point lies from land, for
+       the drawer's shallows. */
+    o->tag[1] = gShore ? 1.0f + shoreDistance(v->pos[0], v->pos[2]) : 0.0f;
   }
   if (across > 0) {
     int tri[SOFT_RING_MAX][3];
@@ -2885,6 +3058,16 @@ static bool softIsEven(const SoftCtx *ctx, const SoftPaint *paint, int mx,
 
   out->even = false;
   if (!softIsLevel(ctx, mx, my, &out->own)) return false;
+  /* Water whose distance from land the drawer reads is drawn square by
+     square, so that no long triangle runs across its shallows. */
+  if (gShore && out->own.water) {
+    for (i = 0; i < 4; i++) {
+      if (shoreDistance((float)(mx + (i & 1)), (float)(my + (i >> 1))) <
+          SHORE_REACH) {
+        return false;
+      }
+    }
+  }
   for (i = 0; i < 4; i++) {
     /* A neighbour drawn in full puts its own points along the edge. */
     if (softDrawnInFull(ctx, mx + kNext[i][0], my + kNext[i][1])) return false;
@@ -4066,7 +4249,9 @@ static void ultraPart(Scene3dMesh *out, uint32_t first, float part) {
   uint32_t i;
   for (i = first; i < out->vertCount; i++) {
     if (!SCENE3D_VERTEX_NAMED(&out->verts[i])) {
-      out->verts[i].tag[1] = part + U_PART_STEP * gUltraPartBase;
+      /* 1024 more than the part and the height, so that the drawer can
+         tell it from what water and the ground beside it keep here. */
+      out->verts[i].tag[1] = 1024.0f + part + U_PART_STEP * gUltraPartBase;
     }
   }
 }
@@ -8171,6 +8356,238 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   return ok;
 }
 
+/* ---- rocks along a shore at ultra quality ----
+ *
+ * Boulders and outcrops of grey-brown rock along shores, many where a sea's
+ * shore runs steep and few on its sandy beaches, a few on a river's banks,
+ * some standing in the shallows. Each is a lumpy dome sunk a little into the
+ * ground or the bed, a ring of white water round it where it stands in the
+ * water. Its vertices carry how far they stand over the water as the ground
+ * does (shoreAbove), so the drawer darkens them where they are wet and puts
+ * white water lapping at the waterline. None stands beside a road, a
+ * building, a pillbox, a base, a bridge or a boat. */
+
+#define ROCK_SIDES 7
+#define ROCK_FOAM_SIDES 12
+
+/* A ring of white water round a rock where it stands in the water, at
+ * (x, z) on the water's surface at y, from `inner` out to `outer`. */
+static bool ultraRockFoam(Scene3dMesh *foam, float x, float y, float z,
+                          float inner, float outer, float amount,
+                          const uint8_t tint[4]) {
+  static const Rgb kWhiteRgb = { 255, 255, 255 };
+  uint8_t col[4];
+  uint32_t base = foam->vertCount;
+  int i, k;
+  if (!scene3dMeshReserve(foam, 2 * ROCK_FOAM_SIDES, 6 * ROCK_FOAM_SIDES)) {
+    return false;
+  }
+  shaded(col, kWhiteRgb, 1.0f, tint);
+  for (i = 0; i < ROCK_FOAM_SIDES; i++) {
+    float a = (float)i * (2.0f * PI_F / (float)ROCK_FOAM_SIDES);
+    for (k = 0; k < 2; k++) {
+      Scene3dVertex *v = &foam->verts[foam->vertCount++];
+      float r = k == 0 ? inner : outer;
+      v->pos[0] = x + cosf(a) * r;
+      v->pos[1] = y;
+      v->pos[2] = z + sinf(a) * r;
+      v->normal[0] = 0.0f;
+      v->normal[1] = 1.0f;
+      v->normal[2] = 0.0f;
+      v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+      v->tag[0] = SCENE3D_MATERIAL_FOAM;
+      v->tag[1] = 0.85f;
+      memcpy(v->rgba, col, 3);
+      v->rgba[3] = (uint8_t)(k == 0 ? amount * 254.0f + 0.5f : 0.0f);
+    }
+  }
+  /* Counter-clockwise seen from above: the angle grows clockwise. */
+  for (i = 0; i < ROCK_FOAM_SIDES; i++) {
+    uint32_t in0 = base + (uint32_t)(2 * i), out0 = in0 + 1u;
+    uint32_t in1 = base + (uint32_t)(2 * ((i + 1) % ROCK_FOAM_SIDES));
+    uint32_t out1 = in1 + 1u;
+    foam->indices[foam->indexCount++] = in0;
+    foam->indices[foam->indexCount++] = in1;
+    foam->indices[foam->indexCount++] = out1;
+    foam->indices[foam->indexCount++] = in0;
+    foam->indices[foam->indexCount++] = out1;
+    foam->indices[foam->indexCount++] = out0;
+  }
+  return true;
+}
+
+/* One rock: a lumpy dome of three rings and a top, `radius` across at its
+ * foot, its foot sunk into the ground under (x, z), whose surface s is.
+ * h picks its shape and shade. */
+static bool ultraRock(Scene3dMesh *out, GroundScratch *scratch, float x,
+                      float z, float radius, const SoftSample *s, bool sea,
+                      uint32_t h, const uint8_t tint[4]) {
+  static const float kRingUp[3] = { 0.0f, 0.48f, 0.82f };
+  static const float kRingOut[3] = { 1.0f, 0.93f, 0.58f };
+  static const float kRingLean[3] = { 0.15f, 0.45f, 1.1f };
+  static const float kRingShade[3] = { 0.78f, 0.95f, 1.06f };
+  static const Rgb kRock = { 158, 146, 128 }, kRockCool = { 140, 138, 132 };
+  float tall = radius * (0.55f + 0.55f * hashUnit(h >> 3));
+  float foot = s->y - radius * 0.35f;
+  float height = tall + radius * 0.35f;
+  float turn = hashUnit(h >> 7) * 2.0f * PI_F;
+  float topX = (hashUnit(h >> 11) - 0.5f) * radius * 0.5f;
+  float topZ = (hashUnit(h >> 15) - 0.5f) * radius * 0.5f;
+  float shade = 0.80f + 0.32f * hashUnit(h >> 19);
+  uint32_t base = out->vertCount;
+  Rgb own;
+  int r, i, k;
+
+  if (!scene3dMeshReserve(out, 3 * ROCK_SIDES + 1, 3 * ROCK_SIDES * 5)) {
+    return false;
+  }
+  ultraMix(own, kRock, kRockCool, hashUnit(h >> 23));
+  for (r = 0; r < 3; r++) {
+    for (i = 0; i < ROCK_SIDES; i++) {
+      Scene3dVertex *v = &out->verts[out->vertCount++];
+      uint32_t hv = hashSquare((int)(h & 0xFFFFu), r * ROCK_SIDES + i, 1541u);
+      float a = turn + ((float)i + (hashUnit(hv) - 0.5f) * 0.5f) *
+                           (2.0f * PI_F / (float)ROCK_SIDES);
+      float reach = radius * kRingOut[r] * (0.78f + 0.40f * hashUnit(hv >> 8));
+      float lift = (float)r / 2.0f;
+      float n[3], len;
+      uint8_t col[4];
+      v->pos[0] = x + cosf(a) * reach + topX * lift;
+      v->pos[1] = foot + height * kRingUp[r] *
+                             (0.85f + 0.30f * hashUnit(hv >> 16));
+      v->pos[2] = z + sinf(a) * reach + topZ * lift;
+      n[0] = cosf(a);
+      n[1] = kRingLean[r];
+      n[2] = sinf(a);
+      len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+      for (k = 0; k < 3; k++) v->normal[k] = n[k] / len;
+      v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+      v->tag[0] = SCENE3D_MATERIAL_ROCK;
+      v->tag[1] = shoreAbove(s, v->pos[1]);
+      shaded(col, own, shade * kRingShade[r] * (0.92f + 0.16f * hashUnit(hv >> 24)),
+             tint);
+      memcpy(v->rgba, col, 4);
+    }
+  }
+  {
+    Scene3dVertex *v = &out->verts[out->vertCount++];
+    uint8_t col[4];
+    v->pos[0] = x + topX;
+    v->pos[1] = foot + height;
+    v->pos[2] = z + topZ;
+    v->normal[0] = 0.0f;
+    v->normal[1] = 1.0f;
+    v->normal[2] = 0.0f;
+    v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+    v->tag[0] = SCENE3D_MATERIAL_ROCK;
+    v->tag[1] = shoreAbove(s, v->pos[1]);
+    shaded(col, own, shade * 1.10f, tint);
+    memcpy(v->rgba, col, 4);
+  }
+  /* Counter-clockwise seen from outside: z runs south, so a ring runs
+     clockwise seen from above as its angle grows. */
+  for (r = 0; r < 2; r++) {
+    for (i = 0; i < ROCK_SIDES; i++) {
+      uint32_t l0 = base + (uint32_t)(r * ROCK_SIDES + i);
+      uint32_t l1 = base + (uint32_t)(r * ROCK_SIDES + (i + 1) % ROCK_SIDES);
+      uint32_t u0 = l0 + ROCK_SIDES, u1 = l1 + ROCK_SIDES;
+      out->indices[out->indexCount++] = l1;
+      out->indices[out->indexCount++] = l0;
+      out->indices[out->indexCount++] = u0;
+      out->indices[out->indexCount++] = l1;
+      out->indices[out->indexCount++] = u0;
+      out->indices[out->indexCount++] = u1;
+    }
+  }
+  for (i = 0; i < ROCK_SIDES; i++) {
+    out->indices[out->indexCount++] =
+        base + (uint32_t)(2 * ROCK_SIDES + (i + 1) % ROCK_SIDES);
+    out->indices[out->indexCount++] = base + (uint32_t)(2 * ROCK_SIDES + i);
+    out->indices[out->indexCount++] = base + (uint32_t)(3 * ROCK_SIDES);
+  }
+  if (s->wet > 0.0f && foot < s->water - 0.01f &&
+      foot + height > s->water + 0.01f) {
+    float inner = radius * 0.80f;
+    return ultraRockFoam(&scratch->shoreFoam, x + topX * 0.3f, s->water + 0.004f,
+                         z + topZ * 0.3f, inner,
+                         radius * 1.05f + (sea ? 0.08f : 0.04f),
+                         sea ? 0.80f : 0.55f, tint);
+  }
+  return true;
+}
+
+/* Whether a square of this kind keeps a built edge, or something else
+ * stands too near the water for a rock beside it. */
+static bool ultraRockless(Scene3dGroundKind kind) {
+  return kind == SCENE3D_GROUND_ROAD || kind == SCENE3D_GROUND_BRIDGE ||
+         kind == SCENE3D_GROUND_BUILDING ||
+         kind == SCENE3D_GROUND_HALF_BUILDING ||
+         kind == SCENE3D_GROUND_PILL || kind == SCENE3D_GROUND_BASE ||
+         kind == SCENE3D_GROUND_BOAT;
+}
+
+/* The rocks on one square along a shore at ultra quality: along each side
+ * that meets the other of land and water, now and then a boulder with one
+ * or two smaller ones by it, near the waterline. */
+static bool ultraShoreRocks(Scene3dMesh *out, GroundScratch *scratch,
+                            const SoftCtx *ctx, const GroundSquare *mine,
+                            const GroundSquare next[8], const uint8_t tint[4]) {
+  int mx = mine->mx, my = mine->my, e, i;
+  bool water = isWater(mine->kind), ok = true;
+
+  if (mine->kind != SCENE3D_GROUND_RIVER &&
+      mine->kind != SCENE3D_GROUND_DEEP_SEA &&
+      mine->kind != SCENE3D_GROUND_GRASS &&
+      mine->kind != SCENE3D_GROUND_FOREST) {
+    return true;
+  }
+  for (i = 0; i < 8; i++) {
+    if (ultraRockless(next[i].kind)) return true;
+  }
+  for (e = 0; e < 4 && ok; e++) {
+    const GroundEdge *edge = &kEdges[e];
+    const GroundSquare *n = &next[e];
+    uint32_t h = hashSquare(mx, my, 1501u + (uint32_t)e);
+    bool sea;
+    float steep, chance;
+    int count;
+    if (n->kind == SCENE3D_GROUND_UNSEEN || isWater(n->kind) == water) continue;
+    sea = (water ? mine->kind : n->kind) == SCENE3D_GROUND_DEEP_SEA;
+    steep = beachSteep((float)mx + 0.5f + 0.5f * (float)edge->dx,
+                       (float)my + 0.5f + 0.5f * (float)edge->dy);
+    chance = sea ? 0.06f + 0.60f * steep : 0.05f + 0.18f * steep;
+    if (hashUnit(h) > chance) continue;
+    count = 1 + (int)((h >> 16) % 2u);
+    for (i = 0; i < count && ok; i++) {
+      /* The first is the boulder; the rest lie close round it. */
+      uint32_t hr = hashSquare(mx, my, 1511u + (uint32_t)(e * 13 + i * 5));
+      uint32_t h0 = hashSquare(mx, my, 1511u + (uint32_t)(e * 13));
+      float along = 0.2f + 0.6f * hashUnit(h0) +
+                    (i == 0 ? 0.0f : (hashUnit(hr) - 0.5f) * 0.32f);
+      float inward = (water ? 0.05f + 0.26f * hashUnit(h0 >> 8)
+                            : 0.03f + 0.18f * hashUnit(h0 >> 8)) +
+                     (i == 0 ? 0.0f : (hashUnit(hr >> 8) - 0.5f) * 0.12f);
+      float size = hashUnit(hr >> 16);
+      float fx, fz, radius;
+      SoftSample s;
+      if (inward < 0.02f) inward = 0.02f;
+      if (edge->dx != 0) {
+        fx = edge->dx > 0 ? 1.0f - inward : inward;
+        fz = along;
+      } else {
+        fz = edge->dy > 0 ? 1.0f - inward : inward;
+        fx = along;
+      }
+      radius = (sea ? 0.06f + 0.11f * size : 0.035f + 0.05f * size) *
+               (i == 0 ? 1.0f : 0.55f);
+      softEval(ctx, (float)mx + fx, (float)my + fz, &s);
+      ok = ultraRock(out, scratch, (float)mx + fx, (float)my + fz, radius, &s,
+                     sea, hr, tint);
+    }
+  }
+  return ok;
+}
+
 /* One square of painted ground. */
 static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             const OverviewMap *om, const uint8_t *heights,
@@ -8217,6 +8634,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   ctx.keptX = keptX;
   ctx.keptY = keptY;
   ctx.keptPlain = kept != NULL ? keptPlain : NULL;
+  ctx.beach = gShore;
   softNode(&ctx, mx, my, &own);
   corner[NW] = softHeightIn(&ctx, mx, my, 0.0f, 0.0f);
   corner[SW] = softHeightIn(&ctx, mx, my, 0.0f, 1.0f);
@@ -8389,6 +8807,9 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                                               next, flags, &ctx, om, tint)
                           : addGroundDetail(out, scratch->detail, &mine, next,
                                             flags, corner, &ctx, tint));
+  if (ok && gShore && paint.ultra) {
+    ok = ultraShoreRocks(out, scratch, &ctx, &mine, next, tint);
+  }
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       if (gUltra && ultraIsWall(om, mx, my)) {
@@ -8851,6 +9272,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gUltra = atlas == NULL &&
            (items != NULL ? items->ultra == 1 : gProcessUltra);
+  gShore = gUltra && gSurfaces == 0;
+  gShoreMap = om;
   /* A skin's images are painted ground's alone. */
   if (atlas != NULL) gSurfaces = 0;
   gLastTiles = atlas != NULL;
@@ -8876,6 +9299,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
       ctx.kept = NULL;
       ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
+      ctx.beach = gShore;
       for (x = 0; x < SOFT_KEPT_ACROSS; x++) {
         for (y = 0; y < SOFT_KEPT_ACROSS; y++) {
           softNode(&ctx, keptX + x, keptY + y,
@@ -8907,6 +9331,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                      chunkY * SCENE3D_CHUNK_SQUARES);
   }
   free(even);
+  if (ok) ok = scene3dMeshAppend(out, &scratch.shoreFoam, NULL, NULL);
   if (ok) ok = addUnseen(out, om, heights, chunkX, chunkY);
 
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
@@ -8917,11 +9342,14 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   }
   scene3dMeshFree(&scratch.mine);
   scene3dMeshFree(&scratch.one);
+  scene3dMeshFree(&scratch.shoreFoam);
   free(kept);
   free(keptPlain);
   gBuildDims = true;
   gBuildItems = NULL;
   gUltra = false;
+  gShore = false;
+  gShoreMap = NULL;
   useColours(NULL);
   return ok;
 }

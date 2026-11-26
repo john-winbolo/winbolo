@@ -857,6 +857,41 @@ float3 foamLit(float3 white, float3 n, float sun, float cover) {
   return white * aerated * lit;
 }
 
+/* The water's own colour over a shore's shallows, where the ground builder
+ * says how far each point lies from land: waterBody's colour, deep as deep
+ * says, with the bed showing through it as the water clears towards the
+ * shore, pale sand in ripples with darker patches of weed and rock on it,
+ * more of them further out. Every pattern comes from hashes of whole-numbered
+ * cells. */
+float3 waterShallows(float3 c, float2 p, float deep, float pixel) {
+  float3 body = waterBody(c, deep);
+  float clear = 1.0 - deep;
+  clear *= clear;
+  if (clear <= 0.002) {
+    return body;
+  }
+  /* How bright the vertex's colour is against the builder's own river and
+   * deep sea colours, which remembered ground's dimming lowers. */
+  float bright = max(c.r, max(c.g, c.b)) / lerp(0.73, 0.49, seaShare(c));
+  /* Sand in low ripples across the way the waves come in. */
+  float2 q = float2(p.x * 0.80 + p.y * 0.60, p.y * 0.80 - p.x * 0.60);
+  float bend = valueNoise(p * 0.9 + 13.0) * 2.0;
+  float ripple = lerp(0.5, valueNoise(float2(q.x * 7.0 + bend, q.y * 1.4)),
+                      saturate(1.0 - pixel * 10.0));
+  float grain = valueNoise(p * 2.6 + 9.0);
+  float3 sand = float3(0.86, 0.82, 0.64) * bright *
+                (0.90 + 0.18 * ripple) * (0.94 + 0.12 * grain);
+  /* Weed and rock in patches that grow and run together further out. */
+  float lie = (bend * 0.5) * 0.65 + grain * 0.35;
+  float weed = smoothstep(0.60, 0.70, lie + (1.0 - clear) * 0.16);
+  float3 dark = float3(0.10, 0.30, 0.36) * bright * (0.85 + 0.3 * grain);
+  float3 bed = lerp(sand, dark, weed * 0.85);
+  /* Seen through the water: a clear turquoise over the sand, bluer the
+   * deeper it is. */
+  float3 seen = lerp(bed * float3(0.50, 0.94, 0.94), body, 0.15 + 0.55 * (1.0 - clear));
+  return lerp(body, seen, saturate(clear * 1.1));
+}
+
 /* Ultra quality's painted ground ("painted ground's look at ultra quality"
  * in scene3d_ground.c). A triangle of it carries in its texture coordinates
  * the kinds of ground of the nine squares round its own, three bits each in
@@ -2163,11 +2198,17 @@ float4 main(FragmentInput input) : SV_Target0 {
   float buildingWet = 0.0;
   if (uRich.x > 0.5 && input.tag.x < -0.5 && input.uv.x < -0.5 &&
       builtIn > 0.5 && !ultraLook) {
-    if (abs(input.tag.y) > 0.5) {
-      float storey = floor(input.tag.y / U_PART_STEP);
-      buildingPart = (uint)(input.tag.y - storey * U_PART_STEP + 0.5);
+    /* A part's number comes with 1024 added, which keeps it clear of what
+     * water and the ground beside it carry in the same place (how far a
+     * point of water is from land, how high a bank stands over the
+     * water). */
+    if (input.tag.y > 1000.0) {
+      float code = input.tag.y - 1024.0;
+      float storey = floor(code / U_PART_STEP);
+      buildingPart = (uint)(code - storey * U_PART_STEP + 0.5);
       buildingOver = input.worldPos.y - storey * 0.125;
-    } else if (material > 3.5 && material < 4.5 && abs(normal.y) < 0.3) {
+    } else if (abs(input.tag.y) < 0.5 && material > 3.5 && material < 4.5 &&
+               abs(normal.y) < 0.3) {
       buildingPart = U_PART_WRECK;
       buildingOver = input.worldPos.y;
     }
@@ -2276,6 +2317,40 @@ float4 main(FragmentInput input) : SV_Target0 {
        * shade and tint on the built colour were. */
       float3 look = ultraGroundLook(input.worldPos.xz, ultraSlots, ultraOwn, pixel,
                                     wet, ultraPool, ultraBump);
+      if (input.tag.y > 0.5) {
+        /* A beach or bank, where the builder says how far the point stands
+         * over the water beside it: a sea's beach is pale sand up to a
+         * wandering line, with a darker line of wrack along its top; a
+         * river's bank is mud and gravel, narrower. */
+        float seaSide = saturate((input.tag.y - 3.0) * 0.5);
+        float above = input.tag.y - 1.5 - 4.0 * seaSide;
+        float2 p = input.worldPos.xz;
+        float sandTop = lerp(0.045, 0.13, seaSide);
+        float beach = 0.0;
+        if (above < sandTop + 0.05) {
+          sandTop += (valueNoise(p * 1.7 + 61.0) - 0.5) * lerp(0.03, 0.07, seaSide);
+          beach = 1.0 - smoothstep(sandTop - 0.025, sandTop + 0.015, above);
+        }
+        if (beach > 0.0) {
+          float3 sand = float3(0.80, 0.73, 0.56) *
+                        (0.93 + 0.12 * valueNoise(p * 2.1 + 3.0)) *
+                        (0.95 + 0.10 * ultraLayer(p, 23.0, 5.0, pixel));
+          float pick;
+          float shell = ultraDots(p, 34.0, 0.35, 0.25, 4.0, pixel, pick);
+          sand = lerp(sand, lerp(float3(0.52, 0.49, 0.44), float3(0.92, 0.90, 0.84), pick),
+                      shell * 0.5);
+          float wrack = exp(-abs(above - sandTop + 0.012) / 0.008) *
+                        smoothstep(0.35, 0.6, valueNoise(p * 3.1 + 17.0)) *
+                        saturate(1.0 - pixel * 8.0);
+          sand *= 1.0 - 0.35 * wrack;
+          float3 mud = float3(0.43, 0.37, 0.27) *
+                       (0.88 + 0.24 * valueNoise(p * 3.7 + 8.0));
+          float gravel = ultraDots(p, 26.0, 0.45, 0.30, 15.0, pixel, pick);
+          mud = lerp(mud, lerp(float3(0.34, 0.32, 0.29), float3(0.62, 0.59, 0.54), pick),
+                     gravel * 0.6);
+          look = lerp(look, lerp(mud, sand, seaSide), beach);
+        }
+      }
       /* A water square's bed keeps the colours the builder gives it by
        * depth. */
       float3 ownBase = ultraBaseOf(ultraOwn, false);
@@ -2329,6 +2404,16 @@ float4 main(FragmentInput input) : SV_Target0 {
       shoreWet = (1.0 - smoothstep(wetTop - 0.012, wetTop + 0.004,
                                    input.worldPos.y)) *
                  smoothstep(-0.60, -0.40, input.worldPos.y) * (1.0 - wet);
+      if (ultraLook && input.tag.y > 0.5) {
+        /* Where the builder says how far the point stands over the water
+         * beside it, the wet band follows that water at any height, and is
+         * wider on a sea's beach, where the waves run further up. */
+        float seaSide = saturate((input.tag.y - 3.0) * 0.5);
+        float above = input.tag.y - 1.5 - 4.0 * seaSide;
+        float wetLine = wetTop + 0.10 + lerp(0.0, 0.025, seaSide);
+        shoreWet = (1.0 - smoothstep(wetLine - 0.012, wetLine + 0.004, above)) *
+                   smoothstep(-0.50, -0.30, above) * (1.0 - wet);
+      }
       float bright = lumaOf(colour.rgb);
       float3 richer = bright + (colour.rgb - bright) * 1.25;
       colour.rgb = lerp(colour.rgb, max(richer, 0.0) * 0.62, shoreWet);
@@ -2351,6 +2436,28 @@ float4 main(FragmentInput input) : SV_Target0 {
     float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
+    if (uRich.x > 0.5 && input.uv.x < -0.5 && input.tag.x > -0.5 &&
+        input.tag.y > 0.5) {
+      /* Ultra quality's rock by the water, where the builder says how far
+       * it stands over the water beside it: dark and wet, a little green,
+       * up to where the waves reach, higher on the sea, with white water
+       * lapping round it at the waterline. */
+      float seaSide = saturate((input.tag.y - 3.0) * 0.5);
+      float above = input.tag.y - 1.5 - 4.0 * seaSide;
+      float time = uShadow.z;
+      float2 at = input.worldPos.xz;
+      float reach = lerp(0.02, 0.045, seaSide) + (valueNoise(at * 4.3) - 0.5) * 0.02;
+      float wetRock = 1.0 - smoothstep(reach - 0.012, reach + 0.008, above);
+      colour.rgb = lerp(colour.rgb, colour.rgb * float3(0.58, 0.62, 0.55), wetRock);
+      shoreWet = max(shoreWet, wetRock);
+      float lap = (valueNoise(at * 3.0 + float2(time * 0.55, -time * 0.4)) - 0.5) *
+                  lerp(0.02, 0.05, seaSide);
+      float collar = exp(-abs(above - lap - 0.006) / lerp(0.006, 0.014, seaSide)) *
+                     lerp(0.45, 0.9, seaSide) *
+                     (0.6 + 0.4 * valueNoise(at * 11.0 + time * 0.3)) *
+                     (1.0 - smoothstep(14.0, 26.0, distance));
+      colour.rgb = lerp(colour.rgb, uFoam.rgb * 0.92, saturate(collar));
+    }
   } else if (buildingPart != 0u) {
     colour.rgb = ultraBuildingLook(colour.rgb, buildingPart, material < 1.5,
                                    input.worldPos, normal, buildingOver, pixel,
@@ -2434,9 +2541,24 @@ float4 main(FragmentInput input) : SV_Target0 {
                     0.5) * 0.010;
     float wet = depth + wander;
     float deep = smoothstep(0.0, 0.24, wet);
+    /* How far the point lies from land, in squares, where the builder says
+     * (tag.y, one more than that): a shore's shallows reach out wide over
+     * the sea and less on a river, so a narrow river is clear across but
+     * for a darker channel down its middle. open is how far into open water
+     * it is, 0..1. */
+    bool told = !solid && input.tag.y > 0.5;
+    float fromLand = told ? input.tag.y - 1.0 : 4.0;
+    float offShore = saturate(fromLand / lerp(1.4, 3.4, sea));
+    float openWater = told ? smoothstep(0.25, 0.9, offShore) : smoothstep(0.10, 0.24, wet);
+    if (told) {
+      float outward = smoothstep(0.0, 1.0, offShore);
+      deep = min(deep, outward + (1.0 - outward) * 0.38 * (1.0 - sea) *
+                                     smoothstep(0.10, 0.20, wet));
+      deep = max(deep, smoothstep(0.85, 1.0, offShore));
+    }
     float calm = lerp(0.65, 1.0, sea) * lerp(0.45, 1.0, smoothstep(0.0, 0.18, wet));
     float rough;
-    float2 slope = waterSlope(p, time, sea * smoothstep(0.10, 0.24, wet), calm,
+    float2 slope = waterSlope(p, time, sea * openWater, calm,
                               pixel, rough);
     float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
 
@@ -2447,7 +2569,8 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* Seen into: the water's own colour lit from above, lighter where a
      * ripple leans to the light and darker where it leans away; far off it turns into the sea beyond
      * the map. */
-    float3 body = waterBody(colour.rgb, deep);
+    float3 body = told ? waterShallows(colour.rgb, p, deep, pixel)
+                       : waterBody(colour.rgb, deep);
     float3 skyLight = uAmbient.rgb *
                       lerp(float3(1.0, 1.0, 1.0),
                            uSky.rgb / max(lumaOf(uSky.rgb), 0.05), 0.15);
@@ -2498,7 +2621,8 @@ float4 main(FragmentInput input) : SV_Target0 {
 
     /* Whitecaps: a few streaks of white water on the crests of open sea,
      * drawn out across the wind and drifting with it. */
-    float open = sea * smoothstep(0.12, 0.24, wet);
+    float open = sea * (told ? smoothstep(0.35, 1.0, offShore)
+                             : smoothstep(0.12, 0.24, wet));
     if (open > 0.0) {
       float2 streak = float2(p.x * 0.45 + p.y * 0.25, p.y * 2.8 - p.x * 1.5);
       float crest = valueNoise(streak * 1.1 + float2(time * 0.12, time * 0.05)) *
@@ -2532,6 +2656,21 @@ float4 main(FragmentInput input) : SV_Target0 {
       float lace = (1.0 - smoothstep(0.0, 0.016, wet)) * smoothstep(-0.03, 0.0, wet) *
                    lerp(0.55, 0.9, sea);
       float amount = saturate(max((foamLine + wash) * strength, lace));
+      if (told && sea > 0.0 && fromLand < 1.8) {
+        /* On the sea, breakers rolling in over the shallows: a broken line
+         * of white that forms out past the shelf, runs in to the beach and
+         * dies there, each stretch of shore at its own point in it. */
+        float roll = frac(time * 0.11 + waveStart * 0.7 + 0.37);
+        float crestAt = lerp(1.6, 0.12, roll);
+        float crest = exp(-abs(fromLand - crestAt) / 0.035) *
+                      smoothstep(0.0, 0.18, roll) * (1.0 - smoothstep(0.70, 1.0, roll)) *
+                      smoothstep(0.3, 0.7, valueNoise(p * 0.8 + 3.0)) * sea * 0.42;
+        float behind = smoothstep(0.0, 0.04, fromLand - crestAt) *
+                       (1.0 - smoothstep(0.04, 0.35, fromLand - crestAt)) *
+                       smoothstep(0.0, 0.18, roll) * (1.0 - smoothstep(0.6, 1.0, roll)) *
+                       sea * 0.16;
+        amount = saturate(max(amount, crest + behind));
+      }
       if (amount > 0.01) {
         /* foamCover leaves a few patches even at nothing at all. */
         float cover = foamCover(p, amount, 1.0, pixel) *
