@@ -1116,6 +1116,9 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   if (scene3dSkinBoatDeck(v->skin) != v->look.points.boatDeck) {
     scene3dSkinSetBoatDeck(v->skin, v->look.points.boatDeck);
     viewDropModels(v);
+    /* The chunks hold the textures of the models built into them, which
+       are gone with the models. */
+    viewDropChunks(v);
   }
   /* The ground's colours are in its chunks' vertices, so a change of them
    * builds every chunk again. The sky, light and haze are the frame's, and

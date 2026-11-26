@@ -1239,7 +1239,14 @@ static bool sameImage(Scene3dSkin *s, SkinFile *a, SkinFile *b) {
       a->imageH != b->imageH) {
     return false;
   }
-  if (!imageReady(s, a) || !imageReady(s, b) || a->image == NULL) {
+  /* The same maps too: the two blocks are then the same length, and one
+     with maps is never taken for one without. */
+  if (a->hasNormal != b->hasNormal || a->hasFinish != b->hasFinish ||
+      a->normalScale != b->normalScale) {
+    return false;
+  }
+  if (!imageReady(s, a) || !imageReady(s, b) || a->image == NULL ||
+      b->image == NULL) {
     return false;
   }
   return memcmp(a->image, b->image, imageBytes(a)) == 0;

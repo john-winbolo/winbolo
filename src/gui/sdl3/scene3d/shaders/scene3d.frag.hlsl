@@ -686,9 +686,11 @@ float3 richLight(float3 albedo, float3 n, float3 lightN, float3 toEye,
   float facingHalf = saturate(dot(n, halfway));
   float edgeHalf = pow(1.0 - saturate(dot(toEye, halfway)), 5.0);
   float a = max(f.rough * f.rough, 0.02);
-  float power = 2.0 / (a * a) - 2.0;
+  /* Never nothing: a power of 0 on a face turned from the light would be 0
+   * to the power 0, which a GPU may make not a number. */
+  float power = max(2.0 / (a * a) - 2.0, 1e-3);
   float3 fresnel = f0 + (1.0 - f0) * edgeHalf;
-  float spot = (power + 8.0) / 25.13 * pow(facingHalf, power);
+  float spot = (power + 8.0) / 25.13 * pow(max(facingHalf, 1e-4), power);
   /* Metal also has a broad sheen round the highlight, so faces turned
    * nearly towards it brighten too. */
   spot += 0.35 * f.metal * 20.0 / 25.13 * pow(facingHalf, 12.0);
