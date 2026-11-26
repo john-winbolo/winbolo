@@ -153,7 +153,13 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             picture's width and height */
   float4   uBlastAt[8];  /* xyz: where a light from a blast is; w: how far
                             it reaches */
-  float4   uBlastColour[8]; /* rgb: its colour times how bright it is */
+  float4   uBlastColour[8]; /* rgb: its colour times how bright it is; w: how
+                               many of its walls stop it (blastPast) */
+  /* The walls that stop each light from a blast, four to a light: x and y
+     the west and north edges of a box of building squares, z and w its east
+     and south ones. */
+  float4   uBlastWall[32];
+  float4   uBlastTop[8];  /* how high each of a light's four walls stands */
 };
 
 struct FragmentInput {
@@ -243,6 +249,21 @@ float sunReaching(float3 worldPos, float3 normal) {
   lit /= float((2 * each + 1) * (2 * each + 1));
   lit = smoothstep(0.0, 1.0, lit);
   /* Shadows fade out towards the edge of the area the map covers. */
+  return lerp(lit, 1.0, smoothstep(0.86, 1.0, edge));
+}
+
+/* How much of the sun reaches a point in the air, as smoke takes it: one
+ * read of the shadow map with nothing spread round it, 1 in the open and
+ * past the map's edge, fading in towards that edge as sunReaching does. */
+float sunAt(float3 worldPos) {
+  float4 clip = mul(uShadowViewProj, float4(worldPos, 1.0));
+  float edge = max(abs(clip.x), abs(clip.y));
+  if (edge >= 1.0 || clip.z >= 1.0 || clip.z <= 0.0) {
+    return 1.0;
+  }
+  float2 uv = float2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
+  float nearest = uShadowMap.SampleLevel(uShadowSampler, uv, 0.0).r;
+  float lit = (clip.z - 0.0006 <= nearest) ? 1.0 : 0.0;
   return lerp(lit, 1.0, smoothstep(0.86, 1.0, edge));
 }
 
@@ -1564,6 +1585,11 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
 #define U_PART_FORT  10u
 /* Not carried: a wreck's masonry. */
 #define U_PART_WRECK 11u
+/* A wall broken down to a stump: its faces, its broken core, and the brick
+ * fallen from it, heaped or strewn. */
+#define U_PART_BREACH 12u
+#define U_PART_CORE   13u
+#define U_PART_RUBBLE 14u
 /* A flat roof, plus 1, 2, 4 and 8 for a parapet along its west, east, north
  * and south side. */
 #define U_PART_ROOF  16u
@@ -1867,6 +1893,29 @@ float3 ultraBuildingLook(float3 c, uint part, bool render, float3 p, float3 n,
                          float over, float pixel, out float wet) {
   wet = 0.0;
   float3 rgb = c;
+  if (part == U_PART_CORE || part == U_PART_RUBBLE) {
+    /* Broken brick and mortar: lumps of many tones, flecks of mortar and of
+     * brick's red, and pale dust settled on what faces up. No soot: the
+     * fire that guts a house does not reach a wall knocked down by a
+     * shell. */
+    float facing;
+    float2 f = abs(n.y) > 0.6 ? p.xz : uFaceAt(p, n, facing);
+    if (abs(n.y) > 0.6) {
+      facing = 5.0;
+    }
+    float lumps = valueNoise(f * 11.0 + facing * 3.0) * 0.6 +
+                  ultraLayer(f, 37.0, facing, pixel) * 0.4;
+    rgb = c * (0.74 + 0.42 * lumps);
+    float pick;
+    float fleck = ultraDots(f, 46.0, 0.45, 0.24, facing * 7.0, pixel, pick);
+    float3 mortar = uGreyer(c, 0.8) * float3(1.12, 1.08, 1.0);
+    rgb = lerp(rgb, pick > 0.5 ? mortar : c * float3(1.10, 0.86, 0.78),
+               fleck * 0.55);
+    float dust = saturate(n.y) * (part == U_PART_RUBBLE ? 0.38 : 0.26) *
+                 (0.6 + 0.4 * valueNoise(f * 5.0 + 9.0));
+    rgb = lerp(rgb, lumaOf(c) * float3(1.30, 1.22, 1.08), dust);
+    return uGreyer(rgb, U_B_FACE_GREY) * U_B_FACE_LEVEL;
+  }
   if (part >= U_PART_ROOF) {
     rgb = ultraFlatRoof(c, p, part - U_PART_ROOF, pixel, wet);
   } else if (part == U_PART_TILES) {
@@ -1915,6 +1964,16 @@ float3 ultraBuildingLook(float3 c, uint part, bool render, float3 p, float3 n,
         float soot = smoothstep(0.30, 0.70, valueNoise(f * float2(3.0, 2.5) + facing * 9.0) * 0.7 +
                                                 ultraLayer(f, 9.0, facing, pixel) * 0.3);
         rgb = uGreyer(rgb, 0.25) * lerp(0.72, 0.25, soot);
+      } else if (part == U_PART_BREACH) {
+        /* The wall's own brick and weather, with a little scorching from
+         * the blast in patches, and dust from the break settled low on it. */
+        rgb = ultraWeather(rgb, p, f, over, facing, n, pixel, false);
+        float soot = smoothstep(0.58, 0.82, valueNoise(f * float2(4.0, 3.0) + facing * 9.0) * 0.7 +
+                                                ultraLayer(f, 9.0, facing, pixel) * 0.3);
+        rgb *= lerp(1.0, 0.62, soot);
+        float dust = (1.0 - smoothstep(0.0, 0.22, over)) *
+                     (0.5 + 0.5 * valueNoise(f * 7.0 + facing));
+        rgb = lerp(rgb, lumaOf(rgb) * float3(1.25, 1.18, 1.05), dust * 0.30);
       } else {
         rgb = ultraWeather(rgb, p, f, over, facing, n, pixel,
                            part == U_PART_WALL && over < 1.0);
@@ -1923,15 +1982,50 @@ float3 ultraBuildingLook(float3 c, uint part, bool render, float3 p, float3 n,
   } else {
     rgb = c * 0.8;
   }
-  bool face = part == U_PART_WALL || part == U_PART_FORT || part == U_PART_WRECK;
+  bool face = part == U_PART_WALL || part == U_PART_FORT ||
+              part == U_PART_WRECK || part == U_PART_BREACH;
   return uGreyer(rgb, face ? U_B_FACE_GREY : U_B_GREY) *
          (face ? U_B_FACE_LEVEL : U_B_LEVEL);
 }
 
+/* How much of light i reaches p past the walls that stop it: 1 where none
+ * stands between them, 0 behind one, softening where the way between only
+ * clips the corner of a wall, by how far of it runs inside. Each wall is a
+ * box from far below the ground to its top, a little smaller than its
+ * squares so that a wall's own face is outside it, and stops nothing inside
+ * itself. */
+float blastPast(int i, float3 p, float3 light) {
+  int walls = int(uBlastColour[i].w + 0.5);
+  float3 d = light - p;
+  float span = length(d);
+  float3 way = step(0.0, d) * 2.0 - 1.0;
+  float3 inv = way / max(abs(d), 1e-5);
+  float pass = 1.0;
+  for (int k = 0; k < walls && k < 4; k++) {
+    float4 box = uBlastWall[i * 4 + k];
+    float3 lo = float3(box.x + 0.02, -64.0, box.y + 0.02);
+    float3 hi = float3(box.z - 0.02, uBlastTop[i][k] - 0.02, box.w - 0.02);
+    float3 t0 = (lo - p) * inv;
+    float3 t1 = (hi - p) * inv;
+    float3 tIn = min(t0, t1);
+    float3 tOut = max(t0, t1);
+    float first = max(max(tIn.x, tIn.y), tIn.z);
+    float enter = max(first, 0.0);
+    float leave = min(min(tOut.x, tOut.y), min(tOut.z, 1.0));
+    /* A point inside a box is part of what stands there, a step of broken
+       wall or a sill, and is not stopped by it. */
+    if (first > 0.0) {
+      pass *= 1.0 - saturate((leave - enter) * span * 5.0);
+    }
+  }
+  return pass;
+}
+
 /* Ultra quality's light from blasts: what the lights uBlastAt names add to
  * a surface at p turned to n, as a multiple of its colour. Each fades with
- * distance and to nothing at its reach. wrap lets light round onto faces
- * turned a little away, as it passes into smoke. */
+ * distance and to nothing at its reach, and stops at the walls between
+ * (blastPast). wrap lets light round onto faces turned a little away, as it
+ * passes into smoke. */
 float3 blastLight(float3 p, float3 n, float wrap) {
   float3 sum = float3(0.0, 0.0, 0.0);
   int count = int(uBlast.x + 0.5);
@@ -1947,6 +2041,10 @@ float3 blastLight(float3 p, float3 n, float wrap) {
     float along = sqrt(near2);
     float facing = saturate((dot(n, to / max(along, 1e-4)) + wrap) /
                             (1.0 + wrap));
+    if (facing <= 0.0) {
+      continue;
+    }
+    facing *= blastPast(i, p + n * 0.03, uBlastAt[i].xyz);
     sum += uBlastColour[i].rgb * (facing * window * window /
                                   (1.0 + 4.0 * near2));
   }
@@ -1969,8 +2067,12 @@ float3 blastShine(float3 p, float3 n, float3 toEye, float power) {
     }
     float window = 1.0 - part * part;
     float towards = saturate(dot(bounced, to * rsqrt(max(near2, 1e-8))));
+    if (towards <= 0.0) {
+      continue;
+    }
     sum += uBlastColour[i].rgb *
-           (pow(towards, power) * window * window * 2.0 / (1.0 + near2));
+           (pow(max(towards, 1e-4), power) * window * window * 2.0 /
+            (1.0 + near2)) * blastPast(i, p, uBlastAt[i].xyz);
   }
   return sum;
 }
@@ -2031,7 +2133,17 @@ float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
     float under = saturate(ball.y * 0.5 + 0.5);
     float3 sky = uAmbient.rgb * lerp(0.62, 1.15, under);
     float3 sunColour = uLightColour.rgb * float3(1.06, 1.0, 0.90);
-    rgb = colour.rgb * (sky + sunColour * sunSide * 0.95);
+    /* In the shade of a building or a tree the sun's share is lost, read
+     * round the lobe's middle, the same for the whole lobe, so that a lobe
+     * half in shade is half lit and no edge of shadow crosses it. */
+    float3 middle = p - (right * at.x + up * at.y) * corner.z;
+    float reachOut = corner.z * 0.45;
+    float shaded = sunAt(middle + float3(reachOut, 0.0, 0.0)) +
+                   sunAt(middle - float3(reachOut, 0.0, 0.0)) +
+                   sunAt(middle + float3(0.0, 0.0, reachOut)) +
+                   sunAt(middle - float3(0.0, 0.0, reachOut));
+    float sun = lerp(1.0, shaded * 0.25, saturate(uShadow.x));
+    rgb = colour.rgb * (sky + sunColour * sunSide * 0.95 * lerp(0.12, 1.0, sun));
     /* Thin smoke at the edge lets more light through than its middle. */
     rgb *= lerp(1.08, 0.92, body);
     if (uBlast.x > 0.5) {

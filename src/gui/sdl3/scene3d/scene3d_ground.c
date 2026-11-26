@@ -4305,6 +4305,11 @@ static void ultraColOf(uint8_t out[4], const uint8_t rgb[3], float shade,
 #define U_PART_TILES 8.0f  /* a pitched roof, its lips and ridge */
 #define U_PART_KIT   9.0f  /* what stands on a flat roof */
 #define U_PART_FORT  10.0f /* the face of a wall one square thick */
+#define U_PART_BREACH 12.0f /* the face of a wall broken down to a stump */
+#define U_PART_CORE   13.0f /* the broken brick and mortar inside a wall,
+                               where it is broken */
+#define U_PART_RUBBLE 14.0f /* broken brick fallen from a wall, heaped or
+                               strewn */
 
 /* The building's own height, in SCENE3D_HEIGHT_STEP, which the part carries
  * too, U_PART_STEP times over, so that the drawer knows how high over its
@@ -4319,6 +4324,23 @@ static void ultraPart(Scene3dMesh *out, uint32_t first, float part) {
       /* 1024 more than the part and the height, so that the drawer can
          tell it from what water and the ground beside it keep here. */
       out->verts[i].tag[1] = 1024.0f + part + U_PART_STEP * gUltraPartBase;
+    }
+  }
+}
+
+/* Broken brick lying on a square, from vertex first on: the masonry among
+ * them, whose look needs no building's height. A heap's earth is left to be
+ * drawn as the ground is. */
+static void ultraPartRubble(Scene3dMesh *out, uint32_t first) {
+  uint32_t i;
+  for (i = first; i < out->vertCount; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    float material = sqrtf(v->normal[0] * v->normal[0] +
+                           v->normal[1] * v->normal[1] +
+                           v->normal[2] * v->normal[2]);
+    if (!SCENE3D_VERTEX_NAMED(v) && material > SCENE3D_MATERIAL_MASONRY - 0.5f &&
+        material < SCENE3D_MATERIAL_MASONRY + 0.5f) {
+      v->tag[1] = 1024.0f + U_PART_RUBBLE;
     }
   }
 }
@@ -5795,10 +5817,11 @@ static float ultraBreachMeet(int gx, int gy, int way) {
 static bool ultraBreachQuad(Scene3dMesh *out, const float p[4][3],
                             const uint8_t top[4], const uint8_t foot[4],
                             float material, const float facing[3],
-                            int surface, float surfaceTop) {
+                            int surface, float surfaceTop, float part) {
   uint32_t first = out->vertCount;
   bool ok = ultraQuad2(out, p, top, foot, material, facing);
   markOne(out, first, surface, false, surfaceTop);
+  ultraPart(out, first, part);
   return ok;
 }
 
@@ -5836,8 +5859,11 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
   uint8_t plinth[4], capCol[4], stone[4];
   bool standing[2], ok = true;
   int e, k, s, c;
+  uint32_t rubbleFirst;
 
   ultraWallLook(&look, mx, my);
+  /* Its parts are weathered as standing on its own square. */
+  gUltraPartBase = (float)mine->height;
   memset(&face, 0, sizeof(face));
   face.look = &look;
   face.baseY = baseY;
@@ -5958,7 +5984,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
       ultraWallPoint(p[3], mx, my, way, u1, d, bodyFoot);
       ok = ultraBreachQuad(out, (const float (*)[3])p, plinth, plinth,
                            look.wallMaterial, facing,
-                           SCENE3D_SURFACE_HALF_WALL, halfTop);
+                           SCENE3D_SURFACE_HALF_WALL, halfTop,
+                           U_PART_BREACH);
       ultraWallAt(topCol, &face, fminf(fmaxf(b0, b1), capY - 1e-3f), tint);
       ultraWallAt(footCol, &face, bodyFoot + 1e-3f, tint);
       if (ok && fmaxf(b0, b1) > bodyFoot + 1e-4f) {
@@ -5968,7 +5995,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         ultraWallPoint(p[3], mx, my, way, u1, d, fmaxf(b1, bodyFoot));
         ok = ultraBreachQuad(out, (const float (*)[3])p, topCol, footCol,
                              look.wallMaterial, facing,
-                             SCENE3D_SURFACE_HALF_WALL, halfTop);
+                             SCENE3D_SURFACE_HALF_WALL, halfTop,
+                             U_PART_BREACH);
       }
       if (ok && fmaxf(t0[s], t1[s]) > capY + 1e-4f) {
         ultraWallPoint(p[0], mx, my, way, u0, d, fmaxf(t0[s], capY));
@@ -5977,7 +6005,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         ultraWallPoint(p[3], mx, my, way, u1, d, fmaxf(t1[s], capY));
         ok = ultraBreachQuad(out, (const float (*)[3])p, stone, stone,
                              SCENE3D_MATERIAL_PLAIN, facing,
-                             SCENE3D_SURFACE_HALF_WALL, halfTop);
+                             SCENE3D_SURFACE_HALF_WALL, halfTop,
+                             U_PART_TOP);
       }
       /* The coping standing out where the wall stands whole. */
       if (ok && full) {
@@ -5989,14 +6018,16 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         ultraWallPoint(p[3], mx, my, way, u1, out1, topY);
         ok = ultraBreachQuad(out, (const float (*)[3])p, stone, stone,
                              SCENE3D_MATERIAL_PLAIN, facing,
-                             SCENE3D_SURFACE_HALF_WALL, halfTop);
+                             SCENE3D_SURFACE_HALF_WALL, halfTop,
+                             U_PART_TOP);
         ultraWallPoint(q[0], mx, my, way, u0, d, topY);
         ultraWallPoint(q[1], mx, my, way, u0, out1, topY);
         ultraWallPoint(q[2], mx, my, way, u1, out1, topY);
         ultraWallPoint(q[3], mx, my, way, u1, d, topY);
         ok = ok && ultraBreachQuad(out, (const float (*)[3])q, stone, stone,
                                    SCENE3D_MATERIAL_PLAIN, up,
-                                   SCENE3D_SURFACE_HALF_WALL_TOP, 0.0f);
+                                   SCENE3D_SURFACE_HALF_WALL_TOP, 0.0f,
+                                   U_PART_TOP);
         for (c = 0; c < 3; c++) up[c] = -up[c];
         ultraWallPoint(q[0], mx, my, way, u0, d, topY - 0.035f);
         ultraWallPoint(q[1], mx, my, way, u0, out1, topY - 0.035f);
@@ -6004,7 +6035,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         ultraWallPoint(q[3], mx, my, way, u1, d, topY - 0.035f);
         ok = ok && ultraBreachQuad(out, (const float (*)[3])q, stone, stone,
                                    SCENE3D_MATERIAL_PLAIN, up,
-                                   SCENE3D_SURFACE_HALF_WALL, halfTop);
+                                   SCENE3D_SURFACE_HALF_WALL, halfTop,
+                                   U_PART_TOP);
       }
     }
     /* The top: the wall's top where it stands whole, and the broken core
@@ -6035,6 +6067,7 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
       ok = ultraQuad(out, (const float (*)[3])p, (const uint8_t (*)[4])col,
                      SCENE3D_MATERIAL_MASONRY, up);
       markOne(out, first, SCENE3D_SURFACE_HALF_WALL_TOP, false, 0.0f);
+      ultraPart(out, first, full ? U_PART_TOP : U_PART_CORE);
     }
     /* A step up or down to the next stretch: the core, broken across. */
     if (ok && k + 2 < U_BREACH_NODES) {
@@ -6056,7 +6089,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
         ultraWallPoint(p[3], mx, my, way, u1, 1.0f, hi1);
         ok = ultraBreachQuad(out, (const float (*)[3])p, coreTop, coreFoot,
                              SCENE3D_MATERIAL_MASONRY, along,
-                             SCENE3D_SURFACE_HALF_WALL, halfTop);
+                             SCENE3D_SURFACE_HALF_WALL, halfTop,
+                             U_PART_CORE);
       }
     }
   }
@@ -6079,11 +6113,13 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
     ultraWallPoint(p[3], mx, my, way, at, 1.0f, y[1][e == 0 ? 0 : U_BREACH_NODES - 1]);
     ok = ultraBreachQuad(out, (const float (*)[3])p, coreTop, plinth,
                          SCENE3D_MATERIAL_MASONRY, along,
-                         SCENE3D_SURFACE_HALF_WALL, halfTop);
+                         SCENE3D_SURFACE_HALF_WALL, halfTop,
+                         U_PART_CORE);
   }
   /* What fell: a low bank of broken brick along each face's foot, bricks
      and coping stones thrown out over the ground there, and a few left
      lying on the stump. */
+  rubbleFirst = out->vertCount;
   for (s = 0; s < 2 && ok; s++) {
     float fx0, fz0, fx1, fz1, reach = 0.16f + 0.10f * hashUnit(h >> (20 + s));
     float near0 = s == 0 ? -reach : 1.0f, near1 = s == 0 ? 0.0f : 1.0f + reach;
@@ -6147,6 +6183,7 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
                       SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN);
     }
   }
+  ultraPartRubble(out, rubbleFirst);
   return ok;
 }
 
@@ -6162,6 +6199,7 @@ static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
   int way = ultraWallWay(om, mx, my);
   float d0 = 0.10f + 0.08f * hashUnit(h), d1 = 0.90f - 0.08f * hashUnit(h >> 8);
   float tall = 0.10f + 0.08f * hashUnit(h >> 16);
+  uint32_t first = out->vertCount;
   bool ok;
   int k;
   ultraWallLook(&look, mx, my);
@@ -6181,6 +6219,7 @@ static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
                     SCENE3D_MATERIAL_MASONRY,
                     SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN);
   }
+  ultraPartRubble(out, first);
   return ok;
 }
 
@@ -6191,13 +6230,17 @@ static bool ultraRubble(Scene3dMesh *out, GroundScratch *scratch,
                         const uint8_t tint[4]) {
   ULook look;
   uint32_t h = hashSquare(mx, my, 811u);
+  uint32_t first = out->vertCount;
   float fx = 0.15f + 0.2f * hashUnit(h), fz = 0.15f + 0.2f * hashUnit(h >> 8);
+  bool ok;
   ultraLook(&look, ultraLotKey(mx, my));
-  return ultraHeap(out, ctx, mx, my, fx, fz, fx + 0.55f, fz + 0.55f,
-                   0.06f + 0.06f * hashUnit(h >> 16), NULL, 821u, look.brick,
-                   tint) &&
-         ultraStrew(out, scratch, ctx, mx, my, 0.08f, 0.08f, 0.92f, 0.92f,
-                    NULL, 16 + (int)((h >> 24) % 7u), 827u, look.brick, tint);
+  ok = ultraHeap(out, ctx, mx, my, fx, fz, fx + 0.55f, fz + 0.55f,
+                 0.06f + 0.06f * hashUnit(h >> 16), NULL, 821u, look.brick,
+                 tint) &&
+       ultraStrew(out, scratch, ctx, mx, my, 0.08f, 0.08f, 0.92f, 0.92f,
+                  NULL, 16 + (int)((h >> 24) % 7u), 827u, look.brick, tint);
+  ultraPartRubble(out, first);
+  return ok;
 }
 
 /* A crater beside a building, a wreck or rubble at ultra quality: what the

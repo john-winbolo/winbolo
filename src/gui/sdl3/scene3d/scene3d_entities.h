@@ -509,14 +509,40 @@ void scene3dEntityStateSetGround(Scene3dEntityState *state,
  * of them and returns how many it copied; none at any other quality and
  * none with the effects off. The drawer picks the few it lights with. */
 #define SCENE3D_BLAST_LIGHTS_MAX 32
+/* The most walls a light is stopped by: the buildings nearest it within its
+ * reach, each a box standing on the map's squares. */
+#define SCENE3D_BLAST_WALLS 4
 typedef struct Scene3dBlastLight {
   float pos[3]; /* world space */
   float reach;  /* squares: it lights nothing further off */
   float rgb[3]; /* its colour times how bright it is: 1 lights a face turned
                    to it from half a square off about as the sun does */
+  int   wallCount; /* how many of walls stop its light */
+  float walls[SCENE3D_BLAST_WALLS][4]; /* west, north, east and south edges
+                                          of a box of building squares */
+  float wallTop[SCENE3D_BLAST_WALLS];  /* how high each box stands */
 } Scene3dBlastLight;
 int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
                             Scene3dBlastLight *out, int maxOut);
+
+/* What pushes small things on the ground aside at ultra quality: the last
+ * build's tanks on land, each flattening what is under it and the trail it
+ * has just left, which springs back over about a second, and its fresh
+ * explosions, each throwing what is round it outward for a moment.
+ * scene3dEntitiesPushesIn copies up to maxOut and returns how many it
+ * copied; none at any other quality and none with the effects off. The
+ * drawer picks the few nearest the eye. */
+#define SCENE3D_PUSHES_MAX 24
+typedef struct Scene3dPush {
+  float pos[3];  /* a tank's middle or an explosion, world space */
+  float tail[2]; /* x and z where a tank stood about a second ago; an
+                    explosion's are its own */
+  float reach;   /* squares round pos and the trail it pushes */
+  float power;   /* 0..1: an explosion's falls away as it ages */
+  bool  blast;   /* an explosion */
+} Scene3dPush;
+int scene3dEntitiesPushesIn(const Scene3dEntityState *state, Scene3dPush *out,
+                            int maxOut);
 
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            int maxOut, const screenTanks *tanks,

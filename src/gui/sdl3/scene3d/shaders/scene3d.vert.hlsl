@@ -40,6 +40,13 @@ cbuffer VertexUniforms : register(b0, space1) {
                            coordinates are moved, zw how far they move for
                            each square round the loop */
   float4   uTrackRight; /* the same for the track at x >= 0 */
+  /* What pushes grass, reeds and flowers aside at ultra quality: x and y the
+     world x and z of a tank or an explosion, z how far round it reaches, w 1
+     for a tank, -1 for an explosion, 0 for none. */
+  float4   uPush[8];
+  /* For a tank: xy the world x and z where its trail ends, z how hard it
+     pushes; for an explosion z alone, falling as it ages. */
+  float4   uPushTail[8];
 };
 
 struct VertexInput {
@@ -222,7 +229,7 @@ VertexOutput main(VertexInput input) {
       float east = floor(anchor / 128.0);
       float south = anchor - east * 128.0;
       if (east > 0.5) {
-        float up = 0.08 + 0.72 * pow(carried, 0.6667);
+        float up = 0.08 + 0.72 * (carried > 0.0 ? pow(carried, 0.6667) : 0.0);
         float3 trunk = world.xyz - float3((east - 64.0) / 128.0,
                                            (up - 0.5) * 0.93,
                                            (south - 64.0) / 128.0);
@@ -282,6 +289,53 @@ VertexOutput main(VertexInput input) {
       /* Bent over, a stem stands a little lower. */
       swayBy = float3(push.x * bend, -dot(push, push) * bend * 0.6,
                       push.y * bend);
+      /* Pressed flat under a tank and along the trail it has just left,
+       * springing back towards the trail's end, and leaning out round it;
+       * thrown outward round a fresh explosion. Where each is comes with
+       * the frame, so a frame drawn at the same time is drawn the same. */
+      float2 shove = float2(0.0, 0.0);
+      for (int i = 0; i < 8; i++) {
+        float kind = uPush[i].w;
+        if (abs(kind) < 0.5) {
+          continue;
+        }
+        float2 at = uPush[i].xy;
+        float reach = max(uPush[i].z, 0.05);
+        float2 run = kind > 0.0 ? uPushTail[i].xy - at : float2(0.0, 0.0);
+        float runLength2 = dot(run, run);
+        float part = runLength2 > 1e-6
+                         ? saturate(dot(foot2 - at, run) / runLength2)
+                         : 0.0;
+        float2 away = foot2 - (at + run * part);
+        float apart = length(away);
+        float2 back = runLength2 > 1e-6 ? run * rsqrt(runLength2)
+                                        : float2(0.0, 0.0);
+        if (kind > 0.0) {
+          /* Close in it lies back along the trail; further out, away from
+             it. */
+          float2 lie = away + back * 0.08;
+          float lieLength = length(lie);
+          float2 way = lieLength > 1e-5 ? lie / lieLength : float2(0.0, 0.0);
+          float amount = (1.0 - smoothstep(reach * 0.55, reach, apart)) *
+                         (1.0 - part * part * (3.0 - 2.0 * part));
+          shove += way * amount * uPushTail[i].z;
+        } else {
+          float2 way = apart > 1e-5 ? away / apart : float2(0.0, 0.0);
+          float amount = 1.0 - smoothstep(reach * 0.15, reach, apart);
+          shove += way * amount * uPushTail[i].z * 0.8;
+        }
+      }
+      float flat = length(shove);
+      if (flat > 1e-4) {
+        float2 way = shove / flat;
+        flat = min(flat, 1.0);
+        float lean = flat * 1.4;
+        float stem = carried;
+        /* A stem laid over does not sway with the wind. */
+        swayBy *= 1.0 - flat;
+        swayBy += float3(way.x * stem * sin(lean), -stem * (1.0 - cos(lean)),
+                         way.y * stem * sin(lean));
+      }
     }
     float gone = 0.0;
     if (east > 0.5 && uMore.x > 0.0) {

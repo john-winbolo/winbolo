@@ -101,6 +101,11 @@
  * scene3d.vert.hlsl must be a whole hundredth too. */
 #define SCENE3D_SWAY_PERIOD 628.3185307179586
 
+/* The most things that push small things on the ground aside a frame at
+ * ultra quality is drawn with (scene3dEntitiesPushesIn). scene3d.vert.hlsl
+ * has as many. */
+#define SCENE3D_GPU_PUSHES 8
+
 /* The vertex shader's cbuffer, byte for byte. */
 typedef struct Scene3dVertexUniforms {
   float viewProj[16];
@@ -115,6 +120,12 @@ typedef struct Scene3dVertexUniforms {
   float track[2][4]; /* a textured track's, left then right: the shift of
                         its coordinates and how far they move per square
                         round the loop (Scene3dGpuDraw.track) */
+  /* What pushes small things on the ground aside at ultra quality
+   * (Scene3dPush), the nearest the eye: x, z and reach, and 1 for a tank or
+   * -1 for an explosion, 0 for an empty slot; then for a tank the x and z
+   * of the end of its trail, and how hard it pushes, not used. */
+  float push[SCENE3D_GPU_PUSHES][4];
+  float pushTail[SCENE3D_GPU_PUSHES][4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -184,7 +195,16 @@ typedef struct Scene3dFragmentUniforms {
    * colour times how bright it is, and not used. */
   float blastAt[SCENE3D_GPU_BLASTS][4];
   float blastColour[SCENE3D_GPU_BLASTS][4];
+  /* The walls that stop each light from a blast (Scene3dBlastLight.walls),
+   * SCENE3D_BLAST_WALLS to a light: west, north, east and south edges; and
+   * how high each of a light's walls stands. blastColour's w is how many of
+   * a light's walls are used. */
+  float blastWall[SCENE3D_GPU_BLASTS * SCENE3D_BLAST_WALLS][4];
+  float blastTop[SCENE3D_GPU_BLASTS][4];
 } Scene3dFragmentUniforms;
+
+/* scene3d.frag.hlsl keeps a light's wall tops in one row of four. */
+typedef char scene3dGpuBlastWallsAreFour[SCENE3D_BLAST_WALLS == 4 ? 1 : -1];
 
 /* The textures scene3d.frag.hlsl reads: the draw's own, the shadow map, the
  * lit map, the ground's images, a model's normal map and finish map, and at
@@ -1257,6 +1277,19 @@ void scene3dGpuMeshOrderFree(Scene3dGpuMeshOrder *order) {
   SDL_free(order);
 }
 
+/* Whether a vertex is ground or swamp beside water at ultra quality, which
+ * carries in tag[1] how far it stands over that water: from 1 to 3, plus 4
+ * by the sea (shoreAbove in scene3d_ground.c). Level ground like that casts
+ * on nothing but itself, as level ground that carries nothing. */
+#define SCENE3D_SHORE_LEAST 1.0f
+#define SCENE3D_SHORE_MOST  7.0f
+static bool scene3dVertexShore(const Scene3dVertex *v) {
+  return (v->tag[0] == SCENE3D_MATERIAL_GROUND ||
+          v->tag[0] == SCENE3D_MATERIAL_SWAMP) &&
+         v->tag[1] >= SCENE3D_SHORE_LEAST - 0.01f &&
+         v->tag[1] <= SCENE3D_SHORE_MOST + 0.01f;
+}
+
 /* Fills in an order for a mesh with something in it. False where memory ran
  * out. */
 static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
@@ -1363,8 +1396,9 @@ static bool scene3dMeshOrderFill(Scene3dGpuMeshOrder *o,
                    SCENE3D_MATERIAL_LEAVES_FAR) {
       kind = v0->tag[1] >= SCENE3D_CARRY_SPARE - 0.5f ? MESH_KIND_SPARE
                                                       : MESH_KIND_SIMPLE;
-    } else if (SCENE3D_VERTEX_NAMED(v0) && v0->tag[1] == 0.0f &&
-               v0->tag[0] < SCENE3D_MATERIAL_GLOW) {
+    } else if (SCENE3D_VERTEX_NAMED(v0) &&
+               ((v0->tag[1] == 0.0f && v0->tag[0] < SCENE3D_MATERIAL_GLOW) ||
+                scene3dVertexShore(v0))) {
       float e1[3], e2[3];
       for (int k = 0; k < 3; k++) {
         e1[k] = v1->pos[k] - v0->pos[k];
@@ -2226,6 +2260,11 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.eye, gpu->vertexUniforms.eye,
              3 * sizeof(float));
   SDL_zeroa(gpu->shadowVertexUniforms.more);
+  /* Small things on the ground are pushed aside there as in the picture. */
+  SDL_memcpy(gpu->shadowVertexUniforms.push, gpu->vertexUniforms.push,
+             sizeof gpu->shadowVertexUniforms.push);
+  SDL_memcpy(gpu->shadowVertexUniforms.pushTail, gpu->vertexUniforms.pushTail,
+             sizeof gpu->shadowVertexUniforms.pushTail);
   SDL_zero(gpu->shadowFragmentUniforms);
   /* Trees thinned round a tank or a builder cast little on it, so it is not
    * lost in their shade: what is more than a fifth thinned casts nothing. */
@@ -2486,10 +2525,53 @@ static void scene3dBlastLights(const Scene3dGpu *gpu,
       fu->blastColour[used][c] = all[best].rgb[c];
     }
     fu->blastAt[used][3] = all[best].reach;
+    fu->blastColour[used][3] = (float)all[best].wallCount;
+    for (int w = 0; w < SCENE3D_BLAST_WALLS; w++) {
+      for (int c = 0; c < 4; c++) {
+        fu->blastWall[used * SCENE3D_BLAST_WALLS + w][c] =
+            all[best].walls[w][c];
+      }
+      fu->blastTop[used][w] = all[best].wallTop[w];
+    }
     score[best] = 0.0f;
     used++;
   }
   fu->blast[0] = (float)used;
+}
+
+/* What pushes small things on the ground aside in a frame at ultra quality:
+ * of those the entity builder gives, the nearest the eye, up to
+ * SCENE3D_GPU_PUSHES; tanks before explosions at the same distance. None at
+ * any other quality. */
+static void scene3dPushes(const Scene3dGpu *gpu, Scene3dVertexUniforms *vu) {
+  Scene3dPush all[SCENE3D_PUSHES_MAX];
+  float score[SCENE3D_PUSHES_MAX];
+  int count = 0, used = 0;
+  SDL_zeroa(vu->push);
+  SDL_zeroa(vu->pushTail);
+  if (!gpu->ultra) return;
+  count = scene3dEntitiesPushesIn(gpu->entities, all, SCENE3D_PUSHES_MAX);
+  for (int i = 0; i < count; i++) {
+    float dx = all[i].pos[0] - gpu->cameraPos[0];
+    float dz = all[i].pos[2] - gpu->cameraPos[2];
+    score[i] = dx * dx + dz * dz + (all[i].blast ? 0.5f : 0.0f);
+  }
+  while (used < SCENE3D_GPU_PUSHES) {
+    int best = -1;
+    for (int i = 0; i < count; i++) {
+      if (score[i] >= 0.0f && (best < 0 || score[i] < score[best])) best = i;
+    }
+    if (best < 0) break;
+    vu->push[used][0] = all[best].pos[0];
+    vu->push[used][1] = all[best].pos[2];
+    vu->push[used][2] = all[best].reach;
+    vu->push[used][3] = all[best].blast ? -1.0f : 1.0f;
+    vu->pushTail[used][0] = all[best].tail[0];
+    vu->pushTail[used][1] = all[best].tail[1];
+    vu->pushTail[used][2] = all[best].power;
+    score[best] = -1.0f;
+    used++;
+  }
 }
 
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
@@ -2705,6 +2787,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[2] = frame->cameraPos[2];
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
+  scene3dPushes(gpu, &gpu->vertexUniforms);
   /* Where the entity builder has tanks and builders standing, the trees are
    * thinned. Only what the build placed this frame is there: a frame drawn
    * with no build before it thins nothing. */

@@ -732,6 +732,10 @@ struct Scene3dEntityState {
      quality (scene3dEntitiesLightsIn). */
   Scene3dBlastLight  light[SCENE3D_BLAST_LIGHTS_MAX];
   int                lightCount;
+  /* What pushes small things on the ground aside at ultra quality
+     (scene3dEntitiesPushesIn). */
+  Scene3dPush        push[SCENE3D_PUSHES_MAX];
+  int                pushCount;
 };
 
 /* The state every call without a state of its own works on. */
@@ -1611,7 +1615,7 @@ static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
   static const uint8_t kPressed[4] = { 44, 36, 22, 96 };
   static const uint8_t kPressedFloor[4] = { 34, 28, 18, 104 };
   static const uint8_t kPressedGrit[4] = { 58, 54, 50, 92 };
-  static const uint8_t kWet[4] = { 22, 26, 22, 150 };
+  static const uint8_t kWet[4] = { 14, 20, 17, 172 };
   Scene3dGroundKind kind = kindAt(om, bx, bz);
   float xz[8][2];
   FxMark *m;
@@ -1752,55 +1756,90 @@ static void fxTreadPoint(const FxMark *m, const float xz[8][2], int a, int b,
   out[2] = xz[a][1] + (xz[b][1] - xz[a][1]) * along;
 }
 
-/* Adds a quad to the marks' mesh between two parts of the way along a strip
- * of print: corner indices o0, o1 (outer edge, start and end) and i1, i0
- * (inner edge), lifted `lift`. */
-static void fxTreadQuad(Scene3dMesh *mesh, const FxMark *m,
-                        const float xz[8][2], int strip, float f0, float f1,
-                        float lift, const uint8_t rgb[4], int alpha) {
-  const int *q;
+static uint32_t fxHash(uint32_t a, uint32_t b, uint32_t c);
+static float fxHashUnit(uint32_t h, int shift);
+
+/* Adds a strip of print between two parts of the way along it, soft at its
+ * sides: a quad from each edge, where it is faint, to its middle line, where
+ * it is alpha. inset takes each edge that part of the way in towards the
+ * middle. */
+static void fxTreadSoftQuad(Scene3dMesh *mesh, const FxMark *m,
+                            const float xz[8][2], int strip, float f0,
+                            float f1, float inset, float lift,
+                            const uint8_t rgb[4], int alpha) {
   static const int kCorner[2][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 } };
-  float p[4][3];
+  const int *q = kCorner[strip];
+  float outer[2][3], inner[2][3], mid[2][3];
   uint32_t base = mesh->vertCount;
-  int k;
-  q = kCorner[strip];
-  fxTreadPoint(m, xz, q[0], q[1], f0, p[0]);
-  fxTreadPoint(m, xz, q[0], q[1], f1, p[1]);
-  fxTreadPoint(m, xz, q[3], q[2], f1, p[2]);
-  fxTreadPoint(m, xz, q[3], q[2], f0, p[3]);
-  for (k = 0; k < 4; k++) {
-    fxMarkVert(mesh, p[k][0], p[k][1] + lift, p[k][2], rgb, alpha);
+  int k, c;
+  fxTreadPoint(m, xz, q[0], q[1], f0, outer[0]);
+  fxTreadPoint(m, xz, q[0], q[1], f1, outer[1]);
+  fxTreadPoint(m, xz, q[3], q[2], f0, inner[0]);
+  fxTreadPoint(m, xz, q[3], q[2], f1, inner[1]);
+  for (k = 0; k < 2; k++) {
+    for (c = 0; c < 3; c++) {
+      mid[k][c] = (outer[k][c] + inner[k][c]) * 0.5f;
+      outer[k][c] += (mid[k][c] - outer[k][c]) * inset;
+      inner[k][c] += (mid[k][c] - inner[k][c]) * inset;
+    }
   }
+  /* Outer edge, middle line and inner edge, each at the start then the
+     end. */
+  fxMarkVert(mesh, outer[0][0], outer[0][1] + lift, outer[0][2], rgb, alpha / 4);
+  fxMarkVert(mesh, outer[1][0], outer[1][1] + lift, outer[1][2], rgb, alpha / 4);
+  fxMarkVert(mesh, mid[0][0], mid[0][1] + lift, mid[0][2], rgb, alpha);
+  fxMarkVert(mesh, mid[1][0], mid[1][1] + lift, mid[1][2], rgb, alpha);
+  fxMarkVert(mesh, inner[0][0], inner[0][1] + lift, inner[0][2], rgb, alpha / 4);
+  fxMarkVert(mesh, inner[1][0], inner[1][1] + lift, inner[1][2], rgb, alpha / 4);
   mesh->indices[mesh->indexCount++] = base;
   mesh->indices[mesh->indexCount++] = base + 1u;
-  mesh->indices[mesh->indexCount++] = base + 2u;
+  mesh->indices[mesh->indexCount++] = base + 3u;
   mesh->indices[mesh->indexCount++] = base;
+  mesh->indices[mesh->indexCount++] = base + 3u;
+  mesh->indices[mesh->indexCount++] = base + 2u;
   mesh->indices[mesh->indexCount++] = base + 2u;
   mesh->indices[mesh->indexCount++] = base + 3u;
+  mesh->indices[mesh->indexCount++] = base + 5u;
+  mesh->indices[mesh->indexCount++] = base + 2u;
+  mesh->indices[mesh->indexCount++] = base + 5u;
+  mesh->indices[mesh->indexCount++] = base + 4u;
 }
 
-/* One piece of print at ultra quality: each strip pressed faintly dark all
- * along, and darker in a bar across it where each of its track's links was
- * laid, the bars as far apart as the links are. In swamp the strips are
- * filled with dark water and the bars hardly show. */
-static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha) {
+/* The vertices and indices of one piece of print. */
+#define FX_TREAD_PIECE_VERTS   (2u * 6u * (1u + FX_TREAD_BARS))
+#define FX_TREAD_PIECE_INDICES (2u * 12u * (1u + FX_TREAD_BARS))
+/* Seconds over which a new piece of print darkens into the ground. */
+#define FX_TREAD_SETTLE 0.6f
+
+/* One piece of print at ultra quality, aged `age` seconds: each strip of
+ * pressed earth soft at its sides, and over it, faintly, where each of its
+ * track's links was laid, a softer bar no wider than the strip's middle,
+ * some links leaving almost none, so the pattern breaks up. The bars fade
+ * before the strip does. A new piece darkens in over FX_TREAD_SETTLE, so the
+ * print fades in at its newest end. In swamp the strips are filled with
+ * dark water and the bars hardly show. */
+static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha,
+                         float age) {
   float xz[8][2];
+  float settle = fxClamp01(age / FX_TREAD_SETTLE);
+  float crisp = fxClamp01(1.0f - age / (FX_TREAD_LIFE * 0.55f));
   int strip;
   /* Past what the drawer's buffers are kept for, it is left out. */
-  if (mesh->vertCount + 2u * 4u * (1u + FX_TREAD_BARS) > FX_MARKS_MOST) {
+  if (mesh->vertCount + FX_TREAD_PIECE_VERTS > FX_MARKS_MOST) {
     return true;
   }
-  if (!scene3dMeshReserve(mesh, 2u * 4u * (1u + FX_TREAD_BARS),
-                          2u * 6u * (1u + FX_TREAD_BARS))) {
+  if (!scene3dMeshReserve(mesh, FX_TREAD_PIECE_VERTS,
+                          FX_TREAD_PIECE_INDICES)) {
     return false;
   }
+  alpha = (int)((float)alpha * settle * (2.0f - settle));
   fxTreadCorners(m, xz);
   for (strip = 0; strip < 2; strip++) {
     float r0 = m->runA[strip], r1 = m->runB[strip], d = r1 - r0, lo, hi;
     float bar;
     int k, bars = 0;
-    fxTreadQuad(mesh, m, xz, strip, 0.0f, 1.0f, 0.0f, m->rgba,
-                m->wet ? alpha : alpha / 2);
+    fxTreadSoftQuad(mesh, m, xz, strip, 0.0f, 1.0f, 0.0f, 0.0f, m->rgba,
+                    m->wet ? alpha : (alpha * 9) / 10);
     /* The runs are kept within 64 links: the shorter way between them. */
     if (d > 32.0f) d -= 64.0f;
     if (d < -32.0f) d += 64.0f;
@@ -1810,14 +1849,23 @@ static bool fxTreadPiece(Scene3dMesh *mesh, const FxMark *m, int alpha) {
     bar = FX_TREAD_BAR / fabsf(d);
     for (k = (int)ceilf(lo); (float)k <= hi && bars < FX_TREAD_BARS;
          k++, bars++) {
+      /* Each link its own by a hash of which it is, so a bar cut in two
+         by the end of a piece is the same in both. */
+      uint32_t h = fxHash((uint32_t)(k & 63), (uint32_t)strip, 7919u);
+      float own = fxHashUnit(h, 0);
       float f0 = ((float)k - r0) / d, f1;
+      int barAlpha;
+      if (own < 0.22f) continue;
       if (d < 0.0f) f0 -= bar;
-      f1 = f0 + bar;
+      f1 = f0 + bar * (0.65f + 0.35f * fxHashUnit(h, 8));
       if (f0 < 0.0f) f0 = 0.0f;
       if (f1 > 1.0f) f1 = 1.0f;
       if (f1 <= f0) continue;
-      fxTreadQuad(mesh, m, xz, strip, f0, f1, 0.002f, m->rgba,
-                  m->wet ? (alpha * 3) / 10 : (alpha * 19) / 20);
+      barAlpha = (int)((float)alpha * (m->wet ? 0.15f : 0.60f) * own * crisp);
+      if (barAlpha < 2) continue;
+      fxTreadSoftQuad(mesh, m, xz, strip, f0, f1,
+                      0.15f + 0.25f * fxHashUnit(h, 16), 0.002f, m->rgba,
+                      barAlpha);
     }
   }
   return true;
@@ -1855,7 +1903,7 @@ static void fxBuildMarks(Scene3dEntityState *es) {
     fade = fxClamp01((life - age) / (life * 0.5f));
     alpha = (int)((float)m->rgba[3] * fade);
     if (m->kind == 1 && m->rich) {
-      if (!fxTreadPiece(mesh, m, alpha)) return;
+      if (!fxTreadPiece(mesh, m, alpha, age)) return;
       continue;
     }
     if (es->ultra && mesh->vertCount + 17u > FX_MARKS_MOST) continue;
@@ -3900,6 +3948,7 @@ static void fxAddLight(Scene3dEntityState *es, const float pos[3], float reach,
     if (dimmest < 0) return;
     l = &es->light[dimmest];
   }
+  memset(l, 0, sizeof(*l));
   memcpy(l->pos, pos, sizeof(l->pos));
   l->reach = reach;
   l->rgb[0] = r;
@@ -3907,12 +3956,154 @@ static void fxAddLight(Scene3dEntityState *es, const float pos[3], float reach,
   l->rgb[2] = b;
 }
 
+/* How many squares each way of a light its walls are looked for in. */
+#define FX_WALL_GRID 16
+
+/* Whether square (mx, my) is a building or a half building. */
+static bool fxIsWall(const OverviewMap *om, int mx, int my) {
+  Scene3dGroundKind kind;
+  if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE) {
+    return false;
+  }
+  kind = scene3dGroundKindOfTile(om->tile[mx][my]);
+  return kind == SCENE3D_GROUND_BUILDING || kind == SCENE3D_GROUND_HALF_BUILDING;
+}
+
+/* How high the wall on square (mx, my) stands as a light's walls take it: a
+ * half building's broken stumps a little under their usual height. */
+static float fxLightWallTop(const OverviewMap *om, const uint8_t *heights,
+                            int mx, int my) {
+  bool half = scene3dGroundKindOfTile(om->tile[mx][my]) ==
+              SCENE3D_GROUND_HALF_BUILDING;
+  return fxWallTop(heights, mx, my) -
+         (half ? SCENE3D_WALL_HEIGHT - SCENE3D_HALF_WALL_HEIGHT + 0.08f : 0.0f);
+}
+
+/* A light inside a building's square below its top, as a blast where a
+ * shell hit a wall is, moved out of the nearest side of the square that
+ * faces open ground, the side the shell came from, so that it lights that
+ * side alone. */
+static void fxLightOutOfWall(Scene3dBlastLight *l, const OverviewMap *om,
+                             const uint8_t *heights) {
+  static const int kStep[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+  int mx = (int)floorf(l->pos[0]), my = (int)floorf(l->pos[2]);
+  int side, nearest = -1;
+  float least = 2.0f;
+  if (!fxIsWall(om, mx, my) ||
+      l->pos[1] >= fxLightWallTop(om, heights, mx, my)) {
+    return;
+  }
+  for (side = 0; side < 4; side++) {
+    float d;
+    if (fxIsWall(om, mx + kStep[side][0], my + kStep[side][1])) continue;
+    d = side == 0 ? l->pos[0] - (float)mx
+        : side == 1 ? (float)(mx + 1) - l->pos[0]
+        : side == 2 ? l->pos[2] - (float)my
+                    : (float)(my + 1) - l->pos[2];
+    if (d < least) {
+      least = d;
+      nearest = side;
+    }
+  }
+  if (nearest < 0) return;
+  if (nearest == 0) l->pos[0] = (float)mx - 0.08f;
+  if (nearest == 1) l->pos[0] = (float)(mx + 1) + 0.08f;
+  if (nearest == 2) l->pos[2] = (float)my - 0.08f;
+  if (nearest == 3) l->pos[2] = (float)(my + 1) + 0.08f;
+}
+
+/* The walls that stop a light: the map's buildings and half buildings within
+ * its reach, joined into boxes of squares that stand equally high, the
+ * SCENE3D_BLAST_WALLS nearest it kept. A square the light is in, below its
+ * top, stops nothing, so a blast against a wall lights the street it went
+ * off in. */
+static void fxLightWalls(Scene3dBlastLight *l, const OverviewMap *om,
+                         const uint8_t *heights) {
+  float top[FX_WALL_GRID][FX_WALL_GRID];
+  float best[SCENE3D_BLAST_WALLS] = { 0.0f };
+  float reach = l->reach < 7.5f ? l->reach : 7.5f;
+  int x0, z0, wide, deep, i, j, k;
+  l->wallCount = 0;
+  if (om == NULL) return;
+  fxLightOutOfWall(l, om, heights);
+  x0 = (int)floorf(l->pos[0] - reach);
+  z0 = (int)floorf(l->pos[2] - reach);
+  wide = (int)floorf(l->pos[0] + reach) - x0 + 1;
+  deep = (int)floorf(l->pos[2] + reach) - z0 + 1;
+  if (wide > FX_WALL_GRID) wide = FX_WALL_GRID;
+  if (deep > FX_WALL_GRID) deep = FX_WALL_GRID;
+  for (i = 0; i < wide; i++) {
+    for (j = 0; j < deep; j++) {
+      int mx = x0 + i, my = z0 + j;
+      float dx, dz, t;
+      top[i][j] = 0.0f;
+      if (!fxIsWall(om, mx, my)) continue;
+      dx = l->pos[0] < (float)mx ? (float)mx - l->pos[0]
+           : l->pos[0] > (float)(mx + 1) ? l->pos[0] - (float)(mx + 1)
+                                         : 0.0f;
+      dz = l->pos[2] < (float)my ? (float)my - l->pos[2]
+           : l->pos[2] > (float)(my + 1) ? l->pos[2] - (float)(my + 1)
+                                         : 0.0f;
+      if (dx * dx + dz * dz >= reach * reach) continue;
+      t = fxLightWallTop(om, heights, mx, my);
+      if (dx == 0.0f && dz == 0.0f && l->pos[1] < t) continue;
+      top[i][j] = t;
+    }
+  }
+  for (j = 0; j < deep; j++) {
+    for (i = 0; i < wide; i++) {
+      float t = top[i][j], dx, dz, d;
+      int w = 1, h = 1, at;
+      bool more = true;
+      if (t <= 0.0f) continue;
+      while (i + w < wide && fabsf(top[i + w][j] - t) < 1e-3f) w++;
+      while (more && j + h < deep) {
+        for (k = 0; k < w && more; k++) {
+          more = fabsf(top[i + k][j + h] - t) < 1e-3f;
+        }
+        if (more) h++;
+      }
+      for (k = 0; k < w; k++) {
+        int r;
+        for (r = 0; r < h; r++) top[i + k][j + r] = 0.0f;
+      }
+      dx = l->pos[0] < (float)(x0 + i) ? (float)(x0 + i) - l->pos[0]
+           : l->pos[0] > (float)(x0 + i + w) ? l->pos[0] - (float)(x0 + i + w)
+                                             : 0.0f;
+      dz = l->pos[2] < (float)(z0 + j) ? (float)(z0 + j) - l->pos[2]
+           : l->pos[2] > (float)(z0 + j + h) ? l->pos[2] - (float)(z0 + j + h)
+                                             : 0.0f;
+      d = dx * dx + dz * dz;
+      /* Kept nearest first. */
+      at = l->wallCount;
+      while (at > 0 && best[at - 1] > d) at--;
+      if (at >= SCENE3D_BLAST_WALLS) continue;
+      for (k = (l->wallCount < SCENE3D_BLAST_WALLS ? l->wallCount
+                                                   : SCENE3D_BLAST_WALLS - 1);
+           k > at; k--) {
+        best[k] = best[k - 1];
+        memcpy(l->walls[k], l->walls[k - 1], sizeof(l->walls[k]));
+        l->wallTop[k] = l->wallTop[k - 1];
+      }
+      best[at] = d;
+      l->walls[at][0] = (float)(x0 + i);
+      l->walls[at][1] = (float)(z0 + j);
+      l->walls[at][2] = (float)(x0 + i + w);
+      l->walls[at][3] = (float)(z0 + j + h);
+      l->wallTop[at] = t;
+      if (l->wallCount < SCENE3D_BLAST_WALLS) l->wallCount++;
+    }
+  }
+}
+
 /* The light the effects placed in this build give at ultra quality, from
  * each placement's kind and stage: an explosion in its bright stages, a
  * muzzle flash, a fire, a hot shell. Fires flicker gently, by a hash of the
- * clock's twelfths of a second and of where each is. */
+ * clock's twelfths of a second and of where each is. Each is stopped by the
+ * walls nearest it (fxLightWalls). */
 static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
-                         int placed) {
+                         int placed, const OverviewMap *om,
+                         const uint8_t *heights) {
   /* How bright an explosion's light is stage by stage, and how hot. */
   static const float kBang[SCENE3D_EXPLOSION_STAGES] = {
     2.8f, 2.6f, 2.2f, 1.7f, 1.2f, 0.75f, 0.42f, 0.2f
@@ -3956,6 +4147,75 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
       fxAddLight(es, at, 0.9f, 0.40f, 0.28f, 0.14f);
     }
   }
+  for (i = 0; i < es->lightCount; i++) {
+    fxLightWalls(&es->light[i], om, heights);
+  }
+}
+
+/* How long an explosion pushes small things on the ground outward, in
+ * seconds, and how far. */
+#define FX_PUSH_BLAST_TIME  0.9f
+#define FX_PUSH_BLAST_REACH 1.4f
+/* How far round a tank and its fresh trail they are pressed down, and how
+ * many seconds of the trail. */
+#define FX_PUSH_TANK_REACH  0.42f
+#define FX_PUSH_TRAIL_TIME  1.0f
+
+/* What pushes small things on the ground aside at ultra quality, from the
+ * tanks this build placed and the explosions it knows: tanks first. */
+static void fxNotePushes(Scene3dEntityState *es) {
+  int i;
+  es->pushCount = 0;
+  if (!es->ultra || es->effectsOff) return;
+  for (i = 0; i < MAX_TANKS && es->pushCount < SCENE3D_PUSHES_MAX; i++) {
+    const FxTank *t = &es->tank[i];
+    Scene3dPush *p;
+    float tx = t->footVel[0] * FX_PUSH_TRAIL_TIME;
+    float tz = t->footVel[1] * FX_PUSH_TRAIL_TIME;
+    float trail = sqrtf(tx * tx + tz * tz);
+    if (!t->seen || (t->flags & SCENE3D_ENT_ON_BOAT)) continue;
+    /* A trail no longer than a tank is long, so a fast one is not followed
+       by a lane of flat grass. */
+    if (trail > 1.2f) {
+      tx *= 1.2f / trail;
+      tz *= 1.2f / trail;
+    }
+    p = &es->push[es->pushCount++];
+    p->pos[0] = t->x;
+    p->pos[1] = t->y;
+    p->pos[2] = t->z;
+    p->tail[0] = t->x - tx;
+    p->tail[1] = t->z - tz;
+    p->reach = FX_PUSH_TANK_REACH;
+    p->power = 1.0f;
+    p->blast = false;
+  }
+  for (i = 0; i < FX_BANGS && es->pushCount < SCENE3D_PUSHES_MAX; i++) {
+    float age = es->clock - es->bang[i].seenAt;
+    Scene3dPush *p;
+    if (es->bang[i].seenAt <= 0.0f || age < 0.0f || age >= FX_PUSH_BLAST_TIME) {
+      continue;
+    }
+    p = &es->push[es->pushCount++];
+    p->pos[0] = es->bang[i].x;
+    p->pos[1] = 0.0f;
+    p->pos[2] = es->bang[i].z;
+    p->tail[0] = es->bang[i].x;
+    p->tail[1] = es->bang[i].z;
+    p->reach = FX_PUSH_BLAST_REACH;
+    /* Thrown out at once, then springing back. */
+    p->power = 1.0f - age / FX_PUSH_BLAST_TIME;
+    p->power *= p->power;
+    p->blast = true;
+  }
+}
+
+int scene3dEntitiesPushesIn(const Scene3dEntityState *state, Scene3dPush *out,
+                            int maxOut) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int count = es->pushCount < maxOut ? es->pushCount : maxOut;
+  if (count > 0) memcpy(out, es->push, (size_t)count * sizeof(es->push[0]));
+  return count;
 }
 
 int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
@@ -4413,6 +4673,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   if (!effects) {
     scene3dMeshClear(&es->wakeMesh);
     es->lightCount = 0;
+    es->pushCount = 0;
     return count;
   }
 
@@ -4777,7 +5038,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
     }
   }
-  fxNoteLights(es, out, count < maxOut ? count : maxOut);
+  fxNoteLights(es, out, count < maxOut ? count : maxOut, om, heights);
+  fxNotePushes(es);
   fxBuildMarks(es);
   fxBuildWakes(es);
   return count;
