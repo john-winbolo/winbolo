@@ -159,6 +159,12 @@ typedef struct Scene3dFragmentUniforms {
    * used; and the sky at the horizon, which metal and paint reflect. */
   float rich[4];
   float horizon[4];
+  /* The sea beyond the map as the sky colours it, which ultra quality's
+   * water turns into far off; not used. */
+  float farSea[4];
+  /* The way to the sun as the sky draws it, which ultra quality's water
+   * glints towards; 1 with a sky, 0 to glint towards the light instead. */
+  float sunWay[4];
 } Scene3dFragmentUniforms;
 
 /* scene3d.frag.hlsl has five rows of each. */
@@ -2301,6 +2307,28 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     fu->horizon[i] = (frame->flags & SCENE3D_FRAME_SKY_HORIZON)
                          ? frame->skyHorizon[i]
                          : frame->fogColour[i];
+  }
+  /* The sea beyond the map, coloured as the sky below does it. */
+  {
+    static const float kFarSea[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
+                                     SCENE3D_FAR_SEA_B};
+    const float *farSea = (frame->flags & SCENE3D_FRAME_FAR_SEA)
+                              ? frame->farSea
+                              : kFarSea;
+    for (int i = 0; i < 3; i++) {
+      fu->farSea[i] = farSea[i] * (frame->ambient[i] +
+                                   0.6f * frame->lightColour[i]);
+    }
+  }
+  /* The sun the sky draws, which the water's glint runs towards. */
+  if (!(frame->flags & SCENE3D_FRAME_NO_SKY)) {
+    float right[3], up[3];
+    scene3dLookSkyMarkWay(SCENE3D_SKY_NORTH,
+                          (frame->skyFlags & SCENE3D_SKY_HEIGHT)
+                              ? frame->markHeight
+                              : SCENE3D_SKY_BUILT_IN_HEIGHT,
+                          fu->sunWay, right, up);
+    fu->sunWay[3] = 1.0f;
   }
 
   float inverse[16], look[3], along = 0.0f, spread = 0.0f;

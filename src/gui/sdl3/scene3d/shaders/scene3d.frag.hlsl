@@ -128,6 +128,11 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             not used */
   float4   uHorizon;     /* rgb: the sky at the horizon, as the sky behind
                             the scene is drawn */
+  float4   uFarSea;      /* rgb: the sea beyond the map as the sky behind the
+                            scene colours it, before its reflections; w not
+                            used */
+  float4   uSunWay;      /* xyz: the way to the sun the sky draws, unit; w:
+                            1 with a sky, 0 for none (the light's way) */
 };
 
 struct FragmentInput {
@@ -650,6 +655,144 @@ float3 richLight(float3 albedo, float3 n, float3 lightN, float3 toEye,
   return colour;
 }
 
+/* Ultra quality's water. The far sea in scene3d_sky.frag.hlsl is worked out
+ * the same way (waterSlope, waterSkyAlong, the glint), so the two meet
+ * without a line. */
+
+/* Smooth noise as valueNoise, with how it changes along x and along y. */
+float3 noiseSlope(float2 p) {
+  float2 i = floor(p);
+  float2 f = p - i;
+  float2 u = f * f * (3.0 - 2.0 * f);
+  float2 du = 6.0 * f * (1.0 - f);
+  float a = hash21(i);
+  float b = hash21(i + float2(1.0, 0.0));
+  float c = hash21(i + float2(0.0, 1.0));
+  float d = hash21(i + float2(1.0, 1.0));
+  float k = a - b - c + d;
+  return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+                du * float2(b - a + k * u.y, c - a + k * u.x));
+}
+
+/* One layer of the water's ripples: noise f lumps to a square, turned by
+ * (turn.x, turn.y) and drifting by drift lumps a second, its slope weighed
+ * by weight. A layer finer than a pixel fades out, and what it would have
+ * added to the slope goes into lost. */
+float2 waterLayer(float2 p, float f, float2 turn, float2 drift, float weight,
+                  float time, float pixel, inout float lost) {
+  float fade = 1.0 - smoothstep(0.10, 0.40, pixel * f);
+  lost += weight * weight * (1.0 - fade);
+  if (fade <= 0.0) {
+    return float2(0.0, 0.0);
+  }
+  float2 q = float2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
+  float2 g = noiseSlope(q * f + drift * time).yz;
+  /* Back into the world's way round. */
+  return float2(g.x * turn.x + g.y * turn.y, -g.x * turn.y + g.y * turn.x) *
+         (weight * fade);
+}
+
+/* The slope of the water's surface east and south at p: a long swell and
+ * shorter waves on open water (open 1) over ripples, finer ripples, and
+ * close to, cat's paws, each drifting its own way. calm (0..1) evens it all
+ * out. rough comes back as how much of the surface is too fine for a pixel,
+ * 0..1, which spreads the sun's glint. */
+float2 waterSlope(float2 p, float time, float open, float calm, float pixel,
+                  out float rough) {
+  float lost = 0.0;
+  float2 s = float2(0.0, 0.0);
+  s += waterLayer(p, 0.31, float2(0.80, 0.60), float2(0.06, 0.10),
+                  0.075 * open, time, pixel, lost);
+  s += waterLayer(p, 0.83, float2(-0.47, 0.88), float2(-0.14, 0.11),
+                  0.070 * lerp(0.30, 1.0, open), time, pixel, lost);
+  s += waterLayer(p, 2.1, float2(0.96, -0.28), float2(0.25, 0.22),
+                  0.075 * lerp(0.55, 1.0, open), time, pixel, lost);
+  s += waterLayer(p, 5.3, float2(-0.71, -0.70), float2(-0.42, 0.38),
+                  0.070, time, pixel, lost);
+  s += waterLayer(p, 12.7, float2(0.28, 0.96), float2(0.70, -0.62),
+                  0.060, time, pixel, lost);
+  rough = saturate(sqrt(lost) / 0.10);
+  return s * calm;
+}
+
+/* The sky as water reflects it, looking along dir: the horizon's colour
+ * rising to the sky overhead, paler low down, brighter to the north and
+ * warm round the sun. A line bounced down off the side of a wave sees the
+ * sky low down. */
+float3 waterSkyAlong(float3 dir, float3 horizon, float3 overhead,
+                     float3 sunWay, float3 sunColour, float brightening) {
+  float up = saturate(abs(dir.y));
+  float brighter = 1.0 + brightening * -dir.z;
+  float3 sky = lerp(horizon, overhead, 1.0 - pow(1.0 - up, 2.4));
+  sky = lerp(sky, horizon * 1.06 + 0.015, 0.45 * exp(-up / 0.10));
+  float towards = saturate(dot(dir, sunWay));
+  return sky * brighter + sunColour * (0.30 * pow(towards, 12.0));
+}
+
+/* The sun's glint off the water: very sharp where the ripples are seen
+ * whole, so it breaks into sparkles, and broader where they are finer than
+ * a pixel, so a far path of glitter keeps its brightness. */
+float waterGlint(float3 n, float3 toEye, float3 sunWay, float rough,
+                 float2 p, float time) {
+  float3 halfway = normalize(sunWay + toEye);
+  float power = lerp(1600.0, 70.0, rough);
+  float spot = (power + 8.0) / 25.13 * pow(saturate(dot(n, halfway)), power);
+  float edge = pow(1.0 - saturate(dot(toEye, halfway)), 5.0);
+  /* Where the ripples are too fine to draw, the broad glint is broken into
+   * glitter by a noise of their size. */
+  float s = valueNoise(p * 1.7 + float2(time * 0.33, time * 0.12));
+  spot *= lerp(1.0, 0.2 + 2.2 * s * s * s, rough);
+  return spot * (0.02 + 0.98 * edge) * step(0.0, sunWay.y + 0.05);
+}
+
+/* How much of the sky a water surface reflects (Schlick's, water's 2%). */
+float waterFresnel(float3 n, float3 toEye) {
+  return 0.02 + 0.98 * pow(1.0 - saturate(dot(n, toEye)), 5.0);
+}
+
+/* How much of a water vertex's colour is the deep sea's and not a
+ * river's: the green's place between the red and the blue, which the
+ * ground builder's river and deep sea colours set apart and remembered
+ * ground's greying leaves alone. */
+float seaShare(float3 c) {
+  float ratio = (c.g - c.r) / max(c.b - c.r, 1e-3);
+  return saturate((0.58 - ratio) / 0.21);
+}
+
+/* The water's own colour, seen into it, from the colour its vertex gives:
+ * shifted to a blue-green, and a bright clear aqua where it is shallow. */
+float3 waterBody(float3 c, float deep) {
+  float3 teal = float3(c.r * 1.15, lerp(c.g, c.b, 0.45) * 1.30, c.b * 0.96);
+  float top = max(c.r, max(c.g, c.b));
+  float3 aqua = float3(0.42, 0.86, 0.80) * top * 1.20;
+  return lerp(aqua, teal, deep);
+}
+
+/* A layer of colour c covering cover of a pixel laid over one of colour
+ * rgb covering a, as the blend would lay one draw over the other. */
+float4 waterOver(float4 under, float3 c, float cover) {
+  float a = cover + under.a * (1.0 - cover);
+  float3 rgb = (c * cover + under.rgb * under.a * (1.0 - cover)) /
+               max(a, 1e-4);
+  return float4(rgb, a);
+}
+
+/* White water's look at ultra quality: lit by the sun and the sky through
+ * the slope of the water it lies on, and where it is thin a pale aerated
+ * aqua and not plain white. */
+float3 foamLit(float3 white, float3 n, float sun, float cover) {
+  float3 l = -uLightDir.xyz;
+  float3 sunColour = uLightColour.rgb * float3(1.06, 1.0, 0.90);
+  float3 sky = uAmbient.rgb * lerp(float3(1.0, 1.0, 1.0),
+                                   uSky.rgb / max(lumaOf(uSky.rgb), 0.05),
+                                   0.20);
+  float3 lit = sky * 1.10 + sunColour * (0.25 + 0.85 * saturate(dot(n, l))) *
+                                sun;
+  float3 aerated = lerp(float3(0.62, 0.92, 0.90), float3(1.0, 1.0, 1.0),
+                        saturate(cover * 1.4));
+  return white * aerated * lit;
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
@@ -777,6 +920,10 @@ float4 main(FragmentInput input) : SV_Target0 {
   }
   /* Whether the image is in the colour already. */
   bool imageDrawn = false;
+  /* Ultra quality's water and white water come out already lit. */
+  bool waterDone = false;
+  /* How wet the ground is just above the water, at ultra quality, 0..1. */
+  float shoreWet = 0.0;
 
   /* The normal the light is worked out from. Ground leans further than it
    * is built, so a gentle slope is lit like a steeper one. */
@@ -900,6 +1047,19 @@ float4 main(FragmentInput input) : SV_Target0 {
     contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
     colour.rgb *= 1.0 - 0.20 * contour;
 
+    if (uRich.x > 0.5) {
+      /* Ultra quality: the bank just above the water (its surface lies at
+       * SCENE3D_RIVER_LEVEL, a tenth under level ground) and the bed under
+       * it are wet, darker and a little richer, the wet line wandering. */
+      float wetTop = -0.050 + (valueNoise(input.worldPos.xz * 3.3) - 0.5) * 0.020;
+      shoreWet = (1.0 - smoothstep(wetTop - 0.012, wetTop + 0.004,
+                                   input.worldPos.y)) *
+                 smoothstep(-0.60, -0.40, input.worldPos.y) * (1.0 - wet);
+      float bright = lumaOf(colour.rgb);
+      float3 richer = bright + (colour.rgb - bright) * 1.25;
+      colour.rgb = lerp(colour.rgb, max(richer, 0.0) * 0.62, shoreWet);
+    }
+
     lightNormal = normalize(float3(normal.x * 1.7, normal.y, normal.z * 1.7));
   } else if (material > 5.5 && material < 6.5 && builtIn > 0.5) {
     /* Rock: level beds that wander a little, and darker cracks down it. A
@@ -955,6 +1115,132 @@ float4 main(FragmentInput input) : SV_Target0 {
       colour.rgb *= lerp(0.972, pattern, show) *
                     (0.97 + 0.06 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0)));
     }
+  } else if (material > 1.5 && material < 2.5 && uRich.x > 0.5) {
+    /* Water at ultra quality: a moving surface of ripples over a swell,
+     * lively on open sea and calm on rivers and in the shallows; the sky
+     * reflected off it, more at a low angle, and the sun's glint broken up
+     * by the ripples; under that, the water's own colour, a clear pale aqua
+     * over the shallows deepening to blue-green, through which the bed
+     * shows where it is shallow; and white water washing in and out along
+     * the shore. The colour comes out lit and the light below is not
+     * applied again. */
+    float time = uShadow.z;
+    float2 p = input.worldPos.xz;
+    float3 toEye = toCamera / max(distance, 0.001);
+    float3 lightWay = -uLightDir.xyz;
+    float3 sunWay = uSunWay.w > 0.5 ? uSunWay.xyz : lightWay;
+    float3 sunColour = uLightColour.rgb * float3(1.06, 1.0, 0.90);
+    bool solid = input.uv.x > -0.5 || input.colour.a > 0.998;
+    float depth = solid ? 0.30
+                        : input.colour.a * (254.0 / 255.0) * 0.70 - 0.10;
+    float sea = seaShare(input.colour.rgb);
+    /* The waterline wanders a little with the ripples, so that it is not
+     * the straight line where the surface cuts the bank. */
+    float wander = (valueNoise(p * 2.3 + float2(time * 0.21, -time * 0.17)) -
+                    0.5) * 0.024 +
+                   (valueNoise(p * 6.1 - float2(time * 0.33, time * 0.12)) -
+                    0.5) * 0.010;
+    float wet = depth + wander;
+    float deep = smoothstep(0.0, 0.24, wet);
+    float calm = lerp(0.65, 1.0, sea) * lerp(0.45, 1.0, smoothstep(0.0, 0.18, wet));
+    float rough;
+    float2 slope = waterSlope(p, time, sea * smoothstep(0.10, 0.24, wet), calm,
+                              pixel, rough);
+    float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+
+    float sun = 1.0;
+    if (uShadow.x > 0.0 && lightWay.y > 0.0) {
+      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+    }
+    /* Seen into: the water's own colour lit from above, lighter where a
+     * ripple leans to the light and darker where it leans away; far off it turns into the sea beyond
+     * the map. */
+    float3 body = waterBody(colour.rgb, deep);
+    float3 skyLight = uAmbient.rgb *
+                      lerp(float3(1.0, 1.0, 1.0),
+                           uSky.rgb / max(lumaOf(uSky.rgb), 0.05), 0.15);
+    float3 bodyLit = body * (skyLight * 1.05 + sunColour * 0.80 *
+                             saturate(lightWay.y) * lerp(0.55, 1.0, sun)) *
+                     clamp(1.0 + 3.5 * dot(-slope, lightWay.xz), 0.70, 1.35);
+    float far = smoothstep(25.0, 70.0, distance) * sea;
+    bodyLit = lerp(bodyLit, uFarSea.rgb * lerp(float3(1.0, 1.0, 1.0),
+                                                float3(0.90, 1.25, 0.98), 0.6),
+                   far);
+    /* How much of the bed it hides: little in the shallows, nearly all of
+     * it where deep. */
+    float hides = solid ? 1.0 : 1.0 - exp(-max(wet, 0.0) * 9.0);
+    /* Reflected: the sky, as much as Fresnel says, fading out right at the
+     * waterline so that the edge is soft. */
+    float3 bounced = reflect(-toEye, n);
+    float3 mirrored = waterSkyAlong(bounced, uHorizon.rgb, uSky.rgb, sunWay,
+                                    sunColour, uCameraPos.w);
+    float fresnel = waterFresnel(n, toEye) *
+                    (solid ? 1.0 : smoothstep(0.0, 0.05, wet));
+    float a = fresnel + (1.0 - fresnel) * hides;
+    float3 rgb = (mirrored * fresnel + bodyLit * hides * (1.0 - fresnel)) /
+                 max(a, 1e-4);
+    /* The sun's glint, added over whatever shows. */
+    /* The glint runs towards the sun the sky draws; the light that falls
+     * on the scene from higher up catches the ripples as well. */
+    float glint = (waterGlint(n, toEye, sunWay, rough, p, time) +
+                   (uSunWay.w > 0.5
+                        ? 0.6 * waterGlint(n, toEye, lightWay, max(rough, 0.25),
+                                           p + 7.3, time)
+                        : 0.0)) * sun *
+                  (solid ? 1.0 : smoothstep(0.0, 0.04, wet));
+    rgb += sunColour * glint / max(a, 0.05);
+    a = saturate(a + glint * 0.5);
+    float4 water = float4(rgb, a);
+
+    /* Whitecaps: a few streaks of white water on the crests of open sea,
+     * drawn out across the wind and drifting with it. */
+    float open = sea * smoothstep(0.12, 0.24, wet);
+    if (open > 0.0) {
+      float2 streak = float2(p.x * 0.45 + p.y * 0.25, p.y * 2.8 - p.x * 1.5);
+      float crest = valueNoise(streak * 1.1 + float2(time * 0.12, time * 0.05)) *
+                    valueNoise(p * 0.29 - float2(time * 0.03, time * 0.05));
+      float caps = smoothstep(0.56, 0.76, crest) * open *
+                   (1.0 - smoothstep(8.0, 20.0, distance));
+      if (caps > 0.0) {
+        float fleck = lerp(0.55, valueNoise(p * 9.0 + float2(time * 0.4, 0.0)),
+                           saturate(1.0 - pixel * 6.0));
+        float cover = saturate(caps * (0.3 + 0.9 * fleck)) * 0.55;
+        water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
+      }
+    }
+    if (!solid) {
+      /* Along the shore: a thin lace of white at the waterline, and waves
+       * that run up the bank, a line of foam in front and a fading wash
+       * behind, each place along the shore at its own point in the wave so
+       * the line is not straight. Weaker on rivers. */
+      float waveStart = valueNoise(p * 0.35) * 1.7 + valueNoise(p * 0.9 + 4.1) * 0.3;
+      float cycle = frac(time * 0.16 + waveStart);
+      float run = smoothstep(0.0, 0.55, cycle);
+      float startAt = lerp(0.035, 0.085, sea);
+      float front = lerp(startAt, -0.004, run);
+      float strength = smoothstep(0.0, 0.08, cycle) *
+                       (1.0 - smoothstep(0.50, 1.0, cycle)) *
+                       lerp(0.45, 1.0, sea);
+      float toFront = wet - front;
+      float foamLine = exp(-abs(toFront) / 0.007) * (1.0 - 0.35 * run);
+      float wash = smoothstep(0.0, 0.004, toFront) *
+                   (1.0 - smoothstep(0.0, 0.040, toFront)) * 0.55;
+      float lace = (1.0 - smoothstep(0.0, 0.016, wet)) * smoothstep(-0.03, 0.0, wet) *
+                   lerp(0.55, 0.9, sea);
+      float amount = saturate(max((foamLine + wash) * strength, lace));
+      if (amount > 0.01) {
+        /* foamCover leaves a few patches even at nothing at all. */
+        float cover = foamCover(p, amount, 1.0, pixel) *
+                      smoothstep(0.01, 0.08, amount) *
+                      smoothstep(-0.02, 0.0, wet) *
+                      (1.0 - smoothstep(14.0, 26.0, distance));
+        water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
+      }
+    }
+    colour = water;
+    normal = float3(0.0, 1.0, 0.0);
+    lightNormal = normal;
+    waterDone = true;
   } else if (material > 1.5 && material < 2.5) {
     /* Water: two sheets of ripples sliding over each other, a glint where
      * they pile up, and more of the sky's colour at a low angle. */
@@ -1050,6 +1336,27 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= uFoam.rgb;
     normal = float3(0.0, 1.0, 0.0);
     lightNormal = normal;
+    if (uRich.x > 0.5) {
+      /* At ultra quality white water lies on the moving surface: lit
+       * through the slope of the ripples under it, shaded where a wave
+       * leans from the sun, and a pale aerated aqua where it is thin, with
+       * a faint glint of the sun off the wet foam. */
+      float rough;
+      float2 slope = waterSlope(input.worldPos.xz, uShadow.z, 0.6, 0.8, pixel,
+                                rough);
+      float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+      float sun = 1.0;
+      if (uShadow.x > 0.0 && uLightDir.y < 0.0) {
+        sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+      }
+      float3 toEye = toCamera / max(distance, 0.001);
+      colour.rgb = foamLit(colour.rgb, n, sun, colour.a);
+      colour.rgb += uLightColour.rgb * 0.25 * sun *
+                    waterGlint(n, toEye,
+                               uSunWay.w > 0.5 ? uSunWay.xyz : -uLightDir.xyz,
+                               max(rough, 0.6), input.worldPos.xz, uShadow.z);
+      waterDone = true;
+    }
   }
   if (builtIn < 1.0 && !imageDrawn) {
     /* Any other surface with a skin's image: the image over its colour,
@@ -1076,7 +1383,9 @@ float4 main(FragmentInput input) : SV_Target0 {
 
   /* A vertex with no normal (a sprite facing the camera, a marker) is drawn
    * at full brightness. */
-  if (material > 6.5 && material < 7.5) {
+  if (waterDone) {
+    /* Lit already. */
+  } else if (material > 6.5 && material < 7.5) {
     /* Glow: its own colour, several times over, whatever the light. */
     colour.rgb *= uSky.w;
   } else if (normalLength > 0.001 && uRich.x > 0.5 &&
@@ -1103,6 +1412,9 @@ float4 main(FragmentInput input) : SV_Target0 {
                           (material > 14.5 && material < 17.5);
     if (!placed || groundMaterial) {
       finish = groundFinish(material, normal);
+      /* Wet ground by the water shines a little. */
+      finish.rough = lerp(finish.rough, 0.32, shoreWet);
+      finish.shine = lerp(finish.shine, 0.55, shoreWet);
     } else {
       finish = modelFinish(material, surfaceColour);
       if (finish.shine > 0.3) {

@@ -520,27 +520,115 @@ float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
   return sky;
 }
 
-/* The far sea at ultra quality: the plain one with a path of glitter on it
- * under the sun. */
-float3 ultraGroundColour(float3 dir) {
-  float3 colour = groundColour(dir);
+/* The far sea at ultra quality is the same water as ultra quality's water
+ * on the map (scene3d.frag.hlsl): the same ripples, the sky reflected off
+ * them and the sun's glint, so the two meet without a line. These are that
+ * shader's functions of the same names. */
+
+float3 noiseSlope(float2 p) {
+  float2 i = floor(p);
+  float2 f = p - i;
+  float2 u = f * f * (3.0 - 2.0 * f);
+  float2 du = 6.0 * f * (1.0 - f);
+  float a = hash21(i);
+  float b = hash21(i + float2(1.0, 0.0));
+  float c = hash21(i + float2(0.0, 1.0));
+  float d = hash21(i + float2(1.0, 1.0));
+  float k = a - b - c + d;
+  return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+                du * float2(b - a + k * u.y, c - a + k * u.x));
+}
+
+float2 waterLayer(float2 p, float f, float2 turn, float2 drift, float weight,
+                  float time, float pixel, inout float lost) {
+  float fade = 1.0 - smoothstep(0.10, 0.40, pixel * f);
+  lost += weight * weight * (1.0 - fade);
+  if (fade <= 0.0) {
+    return float2(0.0, 0.0);
+  }
+  float2 q = float2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
+  float2 g = noiseSlope(q * f + drift * time).yz;
+  return float2(g.x * turn.x + g.y * turn.y, -g.x * turn.y + g.y * turn.x) *
+         (weight * fade);
+}
+
+float2 waterSlope(float2 p, float time, float open, float calm, float pixel,
+                  out float rough) {
+  float lost = 0.0;
+  float2 s = float2(0.0, 0.0);
+  s += waterLayer(p, 0.31, float2(0.80, 0.60), float2(0.06, 0.10),
+                  0.075 * open, time, pixel, lost);
+  s += waterLayer(p, 0.83, float2(-0.47, 0.88), float2(-0.14, 0.11),
+                  0.070 * lerp(0.30, 1.0, open), time, pixel, lost);
+  s += waterLayer(p, 2.1, float2(0.96, -0.28), float2(0.25, 0.22),
+                  0.075 * lerp(0.55, 1.0, open), time, pixel, lost);
+  s += waterLayer(p, 5.3, float2(-0.71, -0.70), float2(-0.42, 0.38),
+                  0.070, time, pixel, lost);
+  s += waterLayer(p, 12.7, float2(0.28, 0.96), float2(0.70, -0.62),
+                  0.060, time, pixel, lost);
+  rough = saturate(sqrt(lost) / 0.10);
+  return s * calm;
+}
+
+float3 waterSkyAlong(float3 dir, float3 horizon, float3 overhead,
+                     float3 sunWay, float3 sunColour, float brightening) {
+  float up = saturate(abs(dir.y));
+  float brighter = 1.0 + brightening * -dir.z;
+  float3 sky = lerp(horizon, overhead, 1.0 - pow(1.0 - up, 2.4));
+  sky = lerp(sky, horizon * 1.06 + 0.015, 0.45 * exp(-up / 0.10));
+  float towards = saturate(dot(dir, sunWay));
+  return sky * brighter + sunColour * (0.30 * pow(towards, 12.0));
+}
+
+float waterGlint(float3 n, float3 toEye, float3 sunWay, float rough,
+                 float2 p, float time) {
+  float3 halfway = normalize(sunWay + toEye);
+  float power = lerp(1600.0, 70.0, rough);
+  float spot = (power + 8.0) / 25.13 * pow(saturate(dot(n, halfway)), power);
+  float edge = pow(1.0 - saturate(dot(toEye, halfway)), 5.0);
+  /* Where the ripples are too fine to draw, the broad glint is broken into
+   * glitter by a noise of their size. */
+  float s = valueNoise(p * 1.7 + float2(time * 0.33, time * 0.12));
+  spot *= lerp(1.0, 0.2 + 2.2 * s * s * s, rough);
+  return spot * (0.02 + 0.98 * edge) * step(0.0, sunWay.y + 0.05);
+}
+
+float waterFresnel(float3 n, float3 toEye) {
+  return 0.02 + 0.98 * pow(1.0 - saturate(dot(n, toEye)), 5.0);
+}
+
+/* The far sea at ultra quality (pixel: how far dir turns from one pixel to
+ * the next): open water with the sky and the sun's glitter on it, hazy far
+ * off, and inside the map the haze alone, as the plain one. */
+float3 ultraGroundColour(float3 dir, float pixel) {
   float down = max(-dir.y, 1e-4);
   float distance = (uCameraPos.y - uSea.w) / down;
+  float3 horizon = uHorizon.rgb * brightening(dir);
   if (distance <= 0.0) {
-    return colour;
+    return horizon;
   }
   float2 at = uCameraPos.xz + dir.xz * distance;
   float2 beyond = max(max(-at, at - 256.0), 0.0);
   float outside = saturate(max(beyond.x, beyond.y) / 3.0);
-  float3 mirror = float3(dir.x, -dir.y, dir.z);
-  float towards = saturate(dot(mirror, uMarkWay[0].xyz));
-  float ripple = valueNoise(at * 1.7 + float2(uZenith.w * 0.33, uZenith.w * 0.12));
-  float glint = pow(towards, 90.0) * (0.25 + 1.6 * ripple * ripple * ripple) +
-                pow(towards, 12.0) * 0.10;
-  glint *= uMarkRight[0].w / 0.35 * outside;
-  /* Lost in the haze far off, as the sea is. */
-  glint *= lerp(0.35, 1.0, exp(-distance / 150.0));
-  return colour + uMarkColour[0].rgb * glint;
+  /* How much of the sea a pixel covers there, the longest way. */
+  float footprint = distance * pixel / max(down, 1e-3);
+  float rough;
+  float2 slope = waterSlope(at, uZenith.w, 1.0, 1.0, footprint, rough);
+  float3 n = normalize(float3(-slope.x, 1.0, -slope.y));
+  float3 toEye = -dir;
+  float3 sunWay = uMarkWay[0].xyz;
+  float3 sunColour = uMarkColour[0].rgb * float3(1.06, 1.05, 1.07) *
+                     (uMarkRight[0].w / 0.35);
+  float3 mirrored = waterSkyAlong(reflect(dir, n), uHorizon.rgb, uZenith.rgb,
+                                  sunWay, sunColour, uCameraPos.w);
+  float fresnel = waterFresnel(n, toEye);
+  float3 body = uSea.rgb * lerp(float3(1.0, 1.0, 1.0),
+                                float3(0.90, 1.25, 0.98), 0.6);
+  float3 sea = lerp(body, mirrored, fresnel) +
+               sunColour * waterGlint(n, toEye, sunWay, rough, at, uZenith.w);
+  float haze = 1.0 - exp(-distance / 150.0);
+  sea = lerp(sea, horizon, haze);
+  return lerp(horizon, sea, outside);
 }
 
 float4 ultraMain(float3 dir) {
@@ -573,7 +661,7 @@ float4 ultraMain(float3 dir) {
     colour += ultraSkyColour(dir, pixel, sheetAt, sheetFine) * above;
   }
   if (above < 1.0) {
-    colour += ultraGroundColour(dir) * (1.0 - above);
+    colour += ultraGroundColour(dir, pixel) * (1.0 - above);
   }
   /* The glows over everything, the clouds too, fading out a little below
    * the horizon, where the far sea is hazy. */
