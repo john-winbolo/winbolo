@@ -1526,7 +1526,10 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
   indices = out->indexCount;
   switch ((int)kind) {
     case SCENE3D_MODEL_TANK:
-      ok = tankFromFile(s, out, param, colour, &from);
+      /* A skin's tank is the same at every quality: the built-in's fuller
+       * param (SCENE3D_MODEL_FULL) is its lean. */
+      ok = tankFromFile(s, out, scene3dModelPlainParam(kind, param), colour,
+                        &from);
       break;
     case SCENE3D_MODEL_TANK_BOAT:
       ok = tankBoatFromFile(s, out, colour, &from);

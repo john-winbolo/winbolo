@@ -62,6 +62,10 @@
  * a frame may spend on them, after which the rest wait for the next. */
 #define VIEW_AHEAD_A_FRAME   8
 #define VIEW_AHEAD_NS        1500000u
+/* The player's own tank in a pale colour that stands out on a road as well
+ * as on grass, and is neither an ally's green nor an enemy's red, where the
+ * host gives no colours for the players. */
+static const uint8_t kViewOwnColour[4] = {226, 222, 204, 255};
 /* Room for an image from every skin file a model can come from: a tank, a
  * tank on a boat, the builder's five poses, the parachute, the wreck, the
  * shell and the explosion's eight stages from the table, and the sixteen
@@ -958,6 +962,9 @@ static uint32_t viewModelHash(uint8_t kind, uint8_t param,
  * is full. */
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
+  /* At ultra quality the tanks and the wreck are the fuller models. */
+  param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
+                                         v->quality == SCENE3D_QUALITY_ULTRA);
   uint32_t at = viewModelHash(kind, param, rgba) % VIEW_MODEL_SLOTS;
   while (v->modelSlot[at] != 0) {
     const ViewModel *m = &v->models[v->modelSlot[at] - 1];
@@ -1024,6 +1031,24 @@ static void viewBuildAhead(Scene3dView *v) {
     viewModel(v, k->kind, k->param, k->rgba);
     if (SDL_GetTicksNS() - began > VIEW_AHEAD_NS) {
       break;
+    }
+  }
+  /* At ultra quality the fuller tanks, on land and on a boat, in every
+   * colour a tank is drawn in, once the effects are built: one a frame, so
+   * that none is built when a tank first comes into sight. */
+  if (v->quality == SCENE3D_QUALITY_ULTRA && v->aheadDone >= v->aheadCount) {
+    static const uint8_t kinds[2] = {SCENE3D_MODEL_TANK,
+                                     SCENE3D_MODEL_TANK_BOAT};
+    int colours = v->havePlayerRgba ? MAX_TANKS : 3;
+    int had = v->modelCount;
+    for (int c = 0; c < colours && v->modelCount == had; c++) {
+      const uint8_t *rgba = v->havePlayerRgba ? v->playerRgba[c]
+                            : c == 0          ? kViewOwnColour
+                            : c == 1          ? kScene3dColourAlly
+                                              : kScene3dColourEnemy;
+      for (int k = 0; k < 2 && v->modelCount == had; k++) {
+        viewModel(v, kinds[k], 0, rgba);
+      }
     }
   }
 }
@@ -2178,14 +2203,11 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
   }
   if (!v->havePlayerRgba) {
-    /* The player's own tank in a pale colour that stands out on a road as
-     * well as on grass, and is neither an ally's green nor an enemy's red. */
-    static const uint8_t ownColour[4] = {226, 222, 204, 255};
     for (int i = 0; i < total; i++) {
       Scene3dPlacement *p = &v->placements[i];
       if ((p->flags & SCENE3D_ENT_SELF) && viewKindIsTank(p->kind) &&
           memcmp(p->rgba, kScene3dColourSelf, 4) == 0) {
-        memcpy(p->rgba, ownColour, 4);
+        memcpy(p->rgba, kViewOwnColour, 4);
       }
     }
   }

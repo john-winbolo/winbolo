@@ -510,6 +510,38 @@ float scene3dModelBirdRaise(int flap);
  * SCENE3D_BIRD_FADES - 1. A fade out of range is the nearest there is. */
 int scene3dModelBirdAlpha(int fade);
 
+/* The fuller tank, tank on a boat and wreck drawn at ultra quality where no
+ * skin gives them. The tank is the same vehicle in the same box, with the
+ * same fixed points (scene3dFixedPointsBuiltIn), as scene3dModelTank: a low
+ * hull of bevelled plates with a sloped glacis, guards over the tracks with
+ * boxes and tools on them, an engine deck with raised grilles, silencers and
+ * fuel drums at the back; a cast turret with a mantlet, a round barrel with a
+ * fume extractor and a muzzle brake, a domed cupola, a roof gun and smoke
+ * dischargers; six road wheels a side, an idler, a toothed sprocket and
+ * return rollers inside a track of treads that runs round them as the
+ * built-in's does. Hull and turret wear a camouflage of darker and paler
+ * patches of the team colour. The wreck is that tank burnt out, a track
+ * thrown and the turret blown off askew.
+ *
+ * They are built by kind with SCENE3D_MODEL_FULL added to the param the
+ * plain model takes (a tank's lean, or 0): scene3dModelFullParam gives the
+ * param to build at a quality, and scene3dModelPlainParam takes it back
+ * off, for a skin's model, which is the same at every quality. The plain
+ * models stay what a skin's models are measured against
+ * (scene3dGltfSizeCheck). SCENE3D_MODEL_FULL_ONE_SHADE added as well builds
+ * the hull and turret in their shades with no camouflage, which a skin's
+ * file can hold (each triangle of a part in one shade of the team colour):
+ * Scene3dExport --full writes them so. */
+#define SCENE3D_MODEL_FULL 64
+#define SCENE3D_MODEL_FULL_ONE_SHADE 128
+bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]);
+bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]);
+bool scene3dModelWreckFull(Scene3dMesh *out);
+/* Whether a kind has a fuller model at ultra quality. */
+bool scene3dModelHasFull(Scene3dModelKind kind);
+int scene3dModelFullParam(Scene3dModelKind kind, int param, bool ultra);
+int scene3dModelPlainParam(Scene3dModelKind kind, int param);
+
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,
  * about the middle of the ground under it. */
 bool scene3dModelTankLeaning(Scene3dMesh *out, const uint8_t team[4],

@@ -26,12 +26,16 @@
  *    <out>/3d/<name>.glb      the models a skin may replace
  *    <out>/3d-all/<name>.glb  with --all, every other model
  *                             and param, for testing
+ *    <out>/3d-full/<name>.glb with --full, the fuller tank,
+ *                             tank on a boat and wreck drawn at
+ *                             ultra quality, for an artist to
+ *                             start a skin's models from
  *
  *  Models that take a team or owner colour are written in
  *  kScene3dGltfTeamColour, with the parts that take it named
  *  so that a reader can colour them for any team.
  *
- *  Usage: Scene3dExport [--all] <output directory>
+ *  Usage: Scene3dExport [--all] [--full] <output directory>
  *********************************************************/
 
 #include <errno.h>
@@ -120,13 +124,15 @@ static void writeOne(const char *dir, const Scene3dGltfModel *model) {
 int main(int argc, char **argv) {
   static Scene3dGltfModel models[SCENE3D_GLTF_MODELS_MAX];
   const char *out = NULL;
-  bool all = false;
+  bool all = false, full = false;
   char dir[1024], dirAll[1024];
   int i, count;
 
   for (i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--all") == 0) {
       all = true;
+    } else if (strcmp(argv[i], "--full") == 0) {
+      full = true;
     } else if (argv[i][0] == '-' || out != NULL) {
       out = NULL;
       break;
@@ -135,7 +141,8 @@ int main(int argc, char **argv) {
     }
   }
   if (out == NULL) {
-    fprintf(stderr, "Usage: Scene3dExport [--all] <output directory>\n");
+    fprintf(stderr,
+            "Usage: Scene3dExport [--all] [--full] <output directory>\n");
     return 2;
   }
   printf("Team colour %d %d %d\n", kScene3dGltfTeamColour[0],
@@ -155,6 +162,28 @@ int main(int argc, char **argv) {
       writeOne(dir, &models[i]);
     } else if (all) {
       writeOne(dirAll, &models[i]);
+    }
+  }
+  if (full) {
+    static const struct {
+      const char *name;
+      int         what;
+    } kFull[3] = { { "tank", SCENE3D_MODEL_TANK },
+                   { "tank_boat", SCENE3D_MODEL_TANK_BOAT },
+                   { "wreck", SCENE3D_MODEL_WRECK } };
+    char dirFull[1024];
+    snprintf(dirFull, sizeof(dirFull), "%s/3d-full", out);
+    if (!makeDir(dirFull)) return 1;
+    for (i = 0; i < 3; i++) {
+      Scene3dGltfModel model;
+      memset(&model, 0, sizeof model);
+      snprintf(model.name, sizeof model.name, "%s", kFull[i].name);
+      model.what = kFull[i].what;
+      /* With no camouflage, which a skin's file cannot hold. */
+      model.param = scene3dModelFullParam((Scene3dModelKind)kFull[i].what, 0,
+                                          true) +
+                    SCENE3D_MODEL_FULL_ONE_SHADE;
+      writeOne(dirFull, &model);
     }
   }
   printf("%d written, %d failed\n", s_written, s_failed);

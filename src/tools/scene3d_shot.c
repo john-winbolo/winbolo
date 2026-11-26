@@ -800,6 +800,9 @@ static Uint64 gSkinFetchNs = 0;
  * --worst every file read is named. */
 static int gPlayFrame = -1;
 static bool gNameReads = false;
+/* The quality is ultra, where the tanks and the wreck are the fuller models
+ * (scene3dModelFullParam), as the game's view builds them. */
+static bool gFullModels = false;
 
 static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
                                size_t *size);
@@ -1011,6 +1014,7 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
   Scene3dMesh mesh;
   Scene3dSkinImage image;
   scene3dMeshInit(&mesh);
+  param = scene3dModelFullParam(kind, param, gFullModels);
   bool ok = scene3dSkinBuildImage(gSkin, &mesh, kind, param, rgba, &image) !=
             SCENE3D_SKIN_FAILED;
   if (ok) {
@@ -1098,6 +1102,8 @@ static PlayCost gPlayCost;
 
 static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
+  param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
+                                         gFullModels);
   for (int i = 0; i < gPlayModelCount; i++) {
     const PlayModel *m = &gPlayModels[i];
     if (m->kind == kind && m->param == param && memcmp(m->rgba, rgba, 4) == 0) {
@@ -3000,6 +3006,14 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     for (int i = 0; i < count && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
       playModel(gpu, ahead[i].kind, ahead[i].param, ahead[i].rgba);
     }
+    /* And at ultra the fuller tanks, as the view builds them ahead. */
+    for (int c = 0; c < 3 && gFullModels; c++) {
+      const uint8_t *rgba = c == 0   ? kScene3dColourSelf
+                            : c == 1 ? kScene3dColourAlly
+                                     : kScene3dColourEnemy;
+      playModel(gpu, SCENE3D_MODEL_TANK, 0, rgba);
+      playModel(gpu, SCENE3D_MODEL_TANK_BOAT, 0, rgba);
+    }
     if (times != NULL) {
       printf("timing: %d effects' models built ahead in %.2f ms (build %.2f, "
              "mesh %.2f, image %.2f)\n",
@@ -3552,6 +3566,7 @@ int main(int argc, char **argv) {
     return usage();
   }
   gNameReads = o.worst > 0;
+  gFullModels = o.quality == SCENE3D_QUALITY_ULTRA;
   scene3dLookBuiltIn(&gLook);
   if (o.skin != NULL) {
     shotReadLook(o.skin);
