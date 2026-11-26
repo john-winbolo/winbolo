@@ -851,7 +851,7 @@ float seaShare(float3 c) {
 float3 waterBody(float3 c, float deep) {
   float3 teal = float3(c.r * 1.15, lerp(c.g, c.b, 0.45) * 1.30, c.b * 0.96);
   float top = max(c.r, max(c.g, c.b));
-  float3 aqua = float3(0.42, 0.86, 0.80) * top * 1.20;
+  float3 aqua = float3(0.36, 0.88, 0.84) * top * 1.24;
   return lerp(aqua, teal, deep);
 }
 
@@ -1054,6 +1054,51 @@ float ultraDots(float2 p, float cells, float share, float radius, float seed,
   return blob * show;
 }
 
+/* How plainly the bed of open water shows through it past the shallows
+ * waterShallows draws, and how much shallower it looks there: on the sea,
+ * broad banks of sand, plain near land and fading out as the water deepens
+ * away from it (fromLand, in squares, up to 4), with here and there a bank
+ * of its own further out, which needs nothing from the builder. lift is how
+ * much nearer the surface the bed comes (0..1); the share it shows comes
+ * back. Every pattern comes from hashes of whole-numbered cells. */
+float waterBedShows(float2 p, float fromLand, float sea, out float lift) {
+  float bank = smoothstep(0.56, 0.74, valueNoise(p * 0.085 + 41.0) * 0.7 +
+                                          valueNoise(p * 0.31 + 7.0) * 0.3);
+  float show = lerp(0.90, 0.22, smoothstep(0.6, 4.0, fromLand));
+  show = max(show, bank * 0.85 * smoothstep(1.5, 4.0, fromLand));
+  float sand = smoothstep(0.40, 0.72, valueNoise(p * 0.42 + 17.0) * 0.6 +
+                                         valueNoise(p * 1.25 + 5.0) * 0.4);
+  sand = max(sand, bank * smoothstep(1.5, 4.0, fromLand));
+  lift = sand * show * lerp(0.35, 0.70, sea);
+  return show;
+}
+
+/* What the bed under open water does to the colour the water shows, where
+ * it shows as much as waterBedShows says: on the sea, darker patches of weed
+ * and reef with ragged edges and channels winding between the banks; on a
+ * river, pale bars of gravel and darker pools. sea is how much of the water
+ * is the sea's. */
+float3 waterBed(float2 p, float show, float sea, float pixel) {
+  float reef = smoothstep(0.58, 0.68, valueNoise(p * 0.78 + 31.0) * 0.6 +
+                                          valueNoise(p * 2.6 + 9.0) * 0.28 +
+                                          ultraLayer(p, 7.0, 3.0, pixel) * 0.12);
+  float wind = abs(valueNoise(p * 0.33 + 3.0) - 0.5);
+  float channel = 1.0 - smoothstep(0.03, 0.08 + pixel * 0.3, wind);
+  float3 seaBed = lerp(float3(1.0, 1.0, 1.0), float3(0.56, 0.72, 0.74), reef * 0.9);
+  seaBed = lerp(seaBed, float3(0.78, 0.86, 0.92), channel * (1.0 - reef) * 0.6);
+  float bar = smoothstep(0.60, 0.72, valueNoise(p * 1.6 + 11.0) * 0.7 +
+                                         valueNoise(p * 5.0 + 2.0) * 0.3);
+  float pool = smoothstep(0.62, 0.76, valueNoise(p * 1.1 + 51.0));
+  float pick;
+  float pebble = ultraDots(p, 24.0, 0.6, 0.32, 13.0, pixel, pick);
+  float3 riverBed = lerp(float3(1.0, 1.0, 1.0),
+                         float3(1.22, 1.16, 1.0) * lerp(1.0, 0.85 + 0.3 * pick, pebble),
+                         bar);
+  riverBed = lerp(riverBed, float3(0.66, 0.76, 0.80), pool * (1.0 - bar));
+  float3 bed = lerp(riverBed, seaBed, sea);
+  return lerp(float3(1.0, 1.0, 1.0), bed, saturate(show));
+}
+
 /* How far a point in a square, f (0..1 each way), is from a rectangle
  * from lo to hi, 0 inside it. */
 float ultraBoxGap(float2 f, float2 lo, float2 hi) {
@@ -1065,6 +1110,102 @@ float ultraBoxGap(float2 f, float2 lo, float2 hi) {
 float ultraDryness(float2 p) {
   float d = valueNoise(p * 0.11 + 3.7) * 0.6 + valueNoise(p * 0.29 + 11.3) * 0.4;
   return smoothstep(0.25, 0.75, d);
+}
+
+/* A short stroke tapering to its tip in a share of the cells of a grid
+ * cells.x along and cells.y across q to a square, each set at its own place
+ * in its cell and leaning its own way: how much of one covers q, 0..1, gone
+ * where it would be finer than a pixel. pick is the stroke's own hash. */
+float ultraStroke(float2 q, float2 cells, float share, float seed, float pixel,
+                  out float pick) {
+  float2 g = q * cells + seed;
+  float2 cell = floor(g);
+  pick = hash21(cell + 37.0);
+  float show = saturate(1.0 - pixel * cells.y * 1.8);
+  if (show <= 0.0 || hash21(cell + 71.0) > share) {
+    return 0.0;
+  }
+  float2 f = g - cell;
+  float2 at = float2(hash21(cell), hash21(cell + 17.0)) * float2(0.3, 0.5) +
+              float2(0.1, 0.25);
+  float lean = (hash21(cell + 53.0) - 0.5) * 1.4;
+  float along = (f.x - at.x) / 0.8;
+  float off = abs(f.y - at.y - along * lean);
+  float width = 0.24 * (1.0 - 0.75 * saturate(along));
+  float soft = pixel * cells.y * 1.2 + 0.10;
+  return (1.0 - smoothstep(width - soft, width + soft, off)) *
+         smoothstep(-0.05, 0.20, along) * (1.0 - smoothstep(0.70, 1.0, along)) * show;
+}
+
+/* How far a point of the ground at p is from the eye, taking the ground to
+ * lie level at nothing. */
+float ultraAway(float2 p) {
+  return length(float3(p.x, 0.0, p.y) - uCameraPos.xyz);
+}
+
+/* Grass seen close to: blades in streaks of lighter and darker leaning the
+ * way the wind blows (west and a little north, as scene3d.vert.hlsl sways
+ * the tufts), clumps with small shadows between them, now and then a dry
+ * stalk lying across it, and patches of darker clover. It all fades to the
+ * grass's look from further off between four and nine squares from the eye,
+ * and where a pixel grows too large for it, and costs nothing past that. */
+float3 ultraGrassNear(float2 p, float pixel, float3 c) {
+  float close = (1.0 - smoothstep(4.0, 9.0, ultraAway(p))) *
+                saturate(1.0 - pixel * 70.0);
+  if (close <= 0.0) {
+    return c;
+  }
+  /* Along the wind and across it. */
+  float2 q = float2(dot(p, float2(-0.95, -0.32)), dot(p, float2(0.32, -0.95)));
+  /* Blades, each a short tapering stroke leaning its own way off the
+   * wind's, paler where it catches the light and darker where it is in the
+   * shade of the next: a coarser layer and, closer, a finer one. */
+  float pick;
+  float blade = ultraStroke(q, float2(12.0, 48.0), 0.85, 0.0, pixel, pick);
+  float shade = blade * (pick > 0.45 ? 0.26 * pick : -0.26 * (1.0 - pick));
+  float fine = saturate(1.0 - pixel * 180.0);
+  if (fine > 0.0) {
+    /* Turned a little from the coarser, so they do not all lie one way. */
+    float2 turned = float2(q.x * 0.94 + q.y * 0.34, q.y * 0.94 - q.x * 0.34);
+    float finer = ultraStroke(turned, float2(22.0, 95.0), 0.8, 5.5, pixel, pick);
+    shade += finer * fine * (pick > 0.5 ? 0.20 * pick : -0.22 * (1.0 - pick));
+  }
+  /* Clumps, shadowed in the small gaps between them and catching the light
+   * on top. */
+  float clump = valueNoise(p * 11.0 + 5.7) * 0.6 + valueNoise(p * 26.0 + 1.3) * 0.4;
+  float gap = 1.0 - smoothstep(0.18, 0.38, clump);
+  float crown = smoothstep(0.62, 0.82, clump);
+  float3 g = c * (1.0 + shade) * (1.0 - 0.26 * gap) * (1.0 + 0.08 * crown);
+  /* Lit blade tips are yellower, the shade between them bluer. */
+  g *= lerp(float3(0.95, 0.99, 1.05), float3(1.05, 1.03, 0.91),
+            saturate(shade * 2.0 + 0.5 + 0.3 * crown - 0.3 * gap));
+  /* Patches of clover: darker, bluer leaves in small rounds. */
+  float clover = smoothstep(0.64, 0.74, valueNoise(p * 1.9 + 71.0) * 0.7 +
+                                            valueNoise(p * 6.0 + 3.0) * 0.3);
+  if (clover > 0.0) {
+    float leaf = ultraDots(p, 36.0, 0.85, 0.36, 19.0, pixel, pick);
+    float3 dark = c * float3(0.62, 0.84, 0.80);
+    dark *= lerp(0.92, 1.0 + 0.25 * pick, leaf);
+    g = lerp(g, dark, clover * 0.85);
+  }
+  /* A dry stalk lying with the wind, in one cell in fifteen of a grid long
+   * along it. */
+  float stalkShow = saturate(1.0 - pixel * 90.0);
+  if (stalkShow > 0.0) {
+    float2 sg = float2(q.x * 5.0, q.y * 28.0) + 0.5;
+    float2 cell = floor(sg);
+    if (hash21(cell + 91.0) < 0.02) {
+      float2 f = sg - cell;
+      float mid = 0.25 + 0.5 * hash21(cell + 13.0);
+      float lean = (hash21(cell + 29.0) - 0.5) * 0.8;
+      float across = abs(f.y - mid - (f.x - 0.5) * lean);
+      float stalk = (1.0 - smoothstep(0.06, 0.06 + pixel * 28.0 * 1.5, across)) *
+                    smoothstep(0.05, 0.15, f.x) * (1.0 - smoothstep(0.75, 0.95, f.x));
+      g = lerp(g, float3(0.70, 0.63, 0.40) * (0.85 + 0.3 * hash21(cell + 7.0)),
+               stalk * 0.8 * stalkShow);
+    }
+  }
+  return lerp(c, g, close);
 }
 
 /* Grass: lush to dry over many squares, worn patches of earth, a mottle
@@ -1091,7 +1232,52 @@ float3 ultraGrass(float2 p, float pixel) {
   float pick;
   float blade = ultraDots(p, 48.0, 0.5, 0.18, 0.0, pixel, pick);
   c *= lerp(1.0, pick > 0.5 ? 1.10 : 0.86, blade);
-  return c;
+  return ultraGrassNear(p, pixel, c);
+}
+
+/* How much higher up a sea's beach the sand is wet at p as each wave runs
+ * up it and drains away, in step with the wash the water draws there. */
+float ultraWashed(float2 p) {
+  float waveStart = valueNoise(p * 0.35) * 1.7 + valueNoise(p * 0.9 + 4.1) * 0.3;
+  float cycle = frac(uShadow.z * 0.16 + waveStart);
+  return 0.028 * smoothstep(0.25, 0.55, cycle) * (1.0 - smoothstep(0.55, 1.0, cycle));
+}
+
+/* A sea's beach seen close to: low ripple marks in the sand, shells and
+ * pebbles scattered over it, and along the line the highest waves reach
+ * (sandTop, against the height over the water, above), dark weed and pale
+ * sticks of driftwood. Fades out from four to nine squares from the eye. */
+float3 ultraBeachNear(float3 sand, float2 p, float above, float sandTop,
+                      float pixel) {
+  float close = (1.0 - smoothstep(4.0, 9.0, ultraAway(p))) *
+                saturate(1.0 - pixel * 45.0);
+  if (close <= 0.0) {
+    return sand;
+  }
+  float2 q = float2(p.x * 0.80 + p.y * 0.60, p.y * 0.80 - p.x * 0.60);
+  float bend = valueNoise(p * 1.3 + 5.0) * 1.6;
+  float ripple = valueNoise(float2(q.x * 1.8, q.y * 18.0 + bend));
+  float3 c = sand * (0.92 + 0.16 * ripple);
+  float pick;
+  float shell = ultraDots(p, 52.0, 0.22, 0.30, 23.0, pixel, pick);
+  c = lerp(c, pick < 0.5 ? float3(0.93, 0.90, 0.84) : float3(0.45, 0.42, 0.38) * (1.0 + pick * 0.4),
+           shell * 0.8);
+  float strand = exp(-abs(above - sandTop + 0.01) / 0.02);
+  float weed = ultraDots(p, 16.0, 0.55, 0.42, 27.0, pixel, pick) *
+               smoothstep(0.3, 0.6, valueNoise(p * 5.0 + 3.0));
+  c = lerp(c, float3(0.20, 0.19, 0.11) * (0.8 + 0.4 * pick), weed * strand * 0.85);
+  float2 r = float2(p.x * 0.38 - p.y * 0.92, p.x * 0.92 + p.y * 0.38);
+  float wood = ultraStroke(r, float2(4.0, 26.0), 0.3, 9.0, pixel, pick);
+  c = lerp(c, float3(0.62, 0.56, 0.47) * (0.85 + 0.3 * pick), wood * strand * 0.9);
+  return lerp(sand, c, close);
+}
+
+/* Whether a pixel of a small thing on the ground at ultra quality is drawn:
+ * one the builder puts only round the eye (ultraNearOnly in
+ * scene3d_ground.c) carries in its second texture coordinate how near the
+ * eye it must be, made negative and less one, and is left out further off. */
+bool ultraTuftKept(float said, float away) {
+  return said > -1.5 || away < -said - 1.0;
 }
 
 /* Forest floor: dark leaf litter and moss, fallen leaves, roots, and towards
@@ -2279,6 +2465,10 @@ float4 main(FragmentInput input) : SV_Target0 {
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);
   float pixel = max(max(across.x, across.y), fwidth(input.worldPos.y));
+  if (uRich.x > 0.5 && material > 15.5 && material < 16.5 &&
+      !ultraTuftKept(input.uv.y, distance)) {
+    discard;
+  }
 
   /* A skin's image for painted ground: what it draws, and how much of the
    * built-in pattern is left, all of it where there is no image. */
@@ -2457,6 +2647,7 @@ float4 main(FragmentInput input) : SV_Target0 {
                         smoothstep(0.35, 0.6, valueNoise(p * 3.1 + 17.0)) *
                         saturate(1.0 - pixel * 8.0);
           sand *= 1.0 - 0.35 * wrack;
+          sand = ultraBeachNear(sand, p, above, sandTop, pixel);
           float3 mud = float3(0.43, 0.37, 0.27) *
                        (0.88 + 0.24 * valueNoise(p * 3.7 + 8.0));
           float gravel = ultraDots(p, 26.0, 0.45, 0.30, 15.0, pixel, pick);
@@ -2524,7 +2715,8 @@ float4 main(FragmentInput input) : SV_Target0 {
          * wider on a sea's beach, where the waves run further up. */
         float seaSide = saturate((input.tag.y - 3.0) * 0.5);
         float above = input.tag.y - 1.5 - 4.0 * seaSide;
-        float wetLine = wetTop + 0.10 + lerp(0.0, 0.025, seaSide);
+        float wetLine = wetTop + 0.10 + lerp(0.0, 0.025, seaSide) +
+                        seaSide * ultraWashed(input.worldPos.xz);
         shoreWet = (1.0 - smoothstep(wetLine - 0.012, wetLine + 0.004, above)) *
                    smoothstep(-0.50, -0.30, above) * (1.0 - wet);
       }
@@ -2683,8 +2875,14 @@ float4 main(FragmentInput input) : SV_Target0 {
     /* Seen into: the water's own colour lit from above, lighter where a
      * ripple leans to the light and darker where it leans away; far off it turns into the sea beyond
      * the map. */
+    /* Past the shallows, the bed in banks, weed and channels. */
+    float bedLift = 0.0;
+    float bedShows = solid ? 0.0 : waterBedShows(p, fromLand, sea, bedLift);
+    deep *= 1.0 - bedLift;
     float3 body = told ? waterShallows(colour.rgb, p, deep, pixel)
                        : waterBody(colour.rgb, deep);
+    float3 bed = solid ? float3(1.0, 1.0, 1.0) : waterBed(p, bedShows, sea, pixel);
+    body *= bed;
     float3 skyLight = uAmbient.rgb *
                       lerp(float3(1.0, 1.0, 1.0),
                            uSky.rgb / max(lumaOf(uSky.rgb), 0.05), 0.15);
@@ -2695,6 +2893,13 @@ float4 main(FragmentInput input) : SV_Target0 {
     bodyLit = lerp(bodyLit, uFarSea.rgb * lerp(float3(1.0, 1.0, 1.0),
                                                 float3(0.90, 1.25, 0.98), 0.6),
                    far);
+    /* The bed's banks and reefs still show a while into that, near land
+     * furthest, and are gone well before the sea beyond the map. */
+    float bedFar = far * (1.0 - smoothstep(1.5, 4.0, fromLand) * 0.35) *
+                   (1.0 - smoothstep(45.0, 90.0, distance));
+    bodyLit *= lerp(float3(1.0, 1.0, 1.0),
+                    bed * lerp(float3(1.0, 1.0, 1.0), float3(0.78, 1.14, 1.08), bedLift),
+                    bedFar);
     if (uBlast.x > 0.5) {
       /* Light from blasts near by, into the water. */
       bodyLit += body * blastLight(input.worldPos, n, 0.3) * 0.6;
@@ -2792,6 +2997,29 @@ float4 main(FragmentInput input) : SV_Target0 {
                       smoothstep(-0.02, 0.0, wet) *
                       (1.0 - smoothstep(14.0, 26.0, distance));
         water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
+      }
+      if (told && sea > 0.0 && fromLand < 3.2) {
+        /* Streaks of foam drawn out downwind (west and a little north) from
+         * the shore, its rocks and the breakers, drifting slowly with the
+         * wind and thinning out away from land. */
+        float2 q = float2(dot(p, float2(-0.95, -0.32)), dot(p, float2(0.32, -0.95)));
+        float along = q.x - time * 0.06;
+        /* Each streak wanders a little from side to side as it runs. */
+        float sideways = q.y + (valueNoise(p * 0.8 + 21.0) - 0.5) * 0.7;
+        float lines = valueNoise(float2(along * 0.9, sideways * 3.6) + 13.0);
+        float broken = valueNoise(float2(along * 2.4, sideways * 9.0) + 3.0) * 0.55 +
+                       valueNoise(p * 4.0 + 8.0) * 0.45;
+        float trail = smoothstep(0.58, 0.80, lines) * smoothstep(0.38, 0.68, broken) *
+                      (1.0 - smoothstep(0.2, 1.9, fromLand)) * sea;
+        float cover = trail * 0.55 * saturate(1.0 - pixel * 6.0) *
+                      (1.0 - smoothstep(30.0, 55.0, distance)) *
+                      smoothstep(0.0, 0.05, wet);
+        if (cover > 0.01) {
+          float fleck = lerp(0.6, valueNoise(p * 11.0 + float2(time * 0.2, 0.0)),
+                             saturate(1.0 - pixel * 8.0));
+          cover = saturate(cover * (0.5 + 0.7 * fleck));
+          water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
+        }
       }
     }
     colour = water;

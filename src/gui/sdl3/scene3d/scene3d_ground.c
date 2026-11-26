@@ -8338,6 +8338,175 @@ static bool ultraClump(Scene3dMesh *out, int mx, int my, float x, float y,
   return ok;
 }
 
+/* Has the vertices from `first` on drawn only nearer the eye than `drop`
+ * squares: their second texture coordinate is -1 less drop, and
+ * scene3d.frag.hlsl (ultraTuftKept) leaves out the pixels of a small thing
+ * whose second texture coordinate is under -1.5 further off than that. The
+ * grass round the eye is thick, and thins to what stands everywhere as the
+ * eye draws away. */
+static void ultraNearOnly(Scene3dMesh *out, uint32_t first, float drop) {
+  uint32_t i;
+  for (i = first; i < out->vertCount; i++) {
+    out->verts[i].uv[1] = -1.0f - drop;
+  }
+}
+
+/* The foot's and the tip's colour of a blade of grass standing at (x, z), in
+ * the shades the drawer gives the grass there (ultraGrass in
+ * scene3d.frag.hlsl): lush to dry, its mottle and its patches. shade is how
+ * bright the blade is against them, hue 0 a bluer green to 1 a yellower one. */
+static void ultraBladeColours(float x, float z, float shade, float hue,
+                              const uint8_t tint[4], uint8_t foot[4],
+                              uint8_t tip[4]) {
+  static const float kLushA[3] = { 0.26f, 0.46f, 0.16f };
+  static const float kLushB[3] = { 0.42f, 0.56f, 0.25f };
+  static const float kStraw[3] = { 0.62f, 0.58f, 0.33f };
+  static const float kBluer[3] = { 0.86f, 0.92f, 0.95f };
+  static const float kYellower[3] = { 1.10f, 1.05f, 0.92f };
+  float dry = ultraDryness(x, z);
+  float t1 = dry * 2.0f > 1.0f ? 1.0f : dry * 2.0f;
+  float t2 = dry * 2.0f - 1.0f < 0.0f ? 0.0f : dry * 2.0f - 1.0f;
+  float m = ultraNoise(x * 1.3f + 2.1f, z * 1.3f + 2.1f) * 0.55f + 0.225f;
+  float patchy = ultraNoise(x * 0.55f + 41.3f, z * 0.55f + 41.3f);
+  Rgb lowRgb, tipRgb, rgb;
+  int k;
+  for (k = 0; k < 3; k++) {
+    float c = kLushA[k] + (kLushB[k] - kLushA[k]) * t1;
+    float lean = (k == 0 ? 0.10f : k == 1 ? 0.02f : -0.18f) * (hue - 0.4f);
+    float low, high;
+    c += (kStraw[k] - c) * t2;
+    c *= (0.82f + 0.34f * m) *
+         (kBluer[k] + (kYellower[k] - kBluer[k]) * patchy) * shade;
+    c *= 1.0f + lean;
+    low = c * 0.80f * 255.0f;
+    high = c * 1.60f * 255.0f;
+    lowRgb[k] = (uint8_t)(low > 255.0f ? 255.0f : low + 0.5f);
+    tipRgb[k] = (uint8_t)(high > 255.0f ? 255.0f : high + 0.5f);
+  }
+  follow(rgb, lowRgb, kBuiltIn.grass, gColours->grass);
+  shaded(foot, rgb, 1.0f, tint);
+  follow(rgb, tipRgb, kBuiltIn.grass, gColours->grass);
+  shaded(tip, rgb, 1.0f, tint);
+}
+
+/* A clump of `count` fine blades of grass round (x, z) on the ground at y,
+ * each up to `tall` high, arching out from the middle and over a little the
+ * way the wind blows, each in its own shade of the grass round it. */
+static bool ultraGrassClump(Scene3dMesh *out, int mx, int my, float x, float y,
+                            float z, int count, float tall, uint32_t salt,
+                            const uint8_t tint[4]) {
+  bool ok = true;
+  int i;
+  float turn = hashUnit(hashSquare(mx, my, salt)) * 2.0f * PI_F;
+  for (i = 0; i < count && ok; i++) {
+    uint32_t h = hashSquare(mx, my, salt + 1u + (uint32_t)i * 7u);
+    float a = turn + (float)i * (2.0f * PI_F / (float)count) +
+              (hashUnit(h) - 0.5f) * 1.1f;
+    float out1 = 0.006f + 0.022f * hashUnit(h >> 5);
+    float lean = 0.03f + 0.06f * hashUnit(h >> 9);
+    float t = tall * (0.55f + 0.45f * hashUnit(h >> 13));
+    float half = 0.008f + 0.006f * hashUnit(h >> 17);
+    float bx = x + cosf(a) * out1, bz = z + sinf(a) * out1;
+    uint8_t foot[4], tip[4];
+    ultraBladeColours(bx, bz, 0.84f + 0.32f * hashUnit(h >> 21),
+                      hashUnit(h >> 3), tint, foot, tip);
+    /* Downwind, west and a little north, as the wind sways them
+       (scene3d.vert.hlsl). */
+    ok = ultraBlade(out, bx, y, bz, half, t, cosf(a) * lean - 0.95f * 0.03f,
+                    sinf(a) * lean - 0.32f * 0.03f, a + PI_F * 0.5f, x, z,
+                    foot, tip);
+  }
+  return ok;
+}
+
+/* A flower's head on the top of its stem at (x, y, z): a low dome of five
+ * faces `size` across each way, its rim the petals' colour and its top the
+ * flower's eye, so that from above it is a round of petals round a middle
+ * and from the side a small cushion. */
+static bool ultraFlowerHead(Scene3dMesh *out, float x, float y, float z,
+                            float size, float turn, const uint8_t petal[4],
+                            const uint8_t eye[4]) {
+  float ring[5][3], top[3];
+  uint32_t base = out->vertCount;
+  int i;
+  if (!scene3dMeshReserve(out, 15, 15)) return false;
+  for (i = 0; i < 5; i++) {
+    float a = turn + (float)i * (2.0f * PI_F / 5.0f);
+    ring[i][0] = x + cosf(a) * size;
+    ring[i][1] = y - size * 0.15f;
+    ring[i][2] = z + sinf(a) * size;
+  }
+  top[0] = x;
+  top[1] = y + size * 0.45f;
+  top[2] = z;
+  for (i = 0; i < 5; i++) {
+    /* Counter-clockwise seen from outside, as addSpike's sides. */
+    const float *p0 = ring[(i + 1) % 5], *p1 = ring[i];
+    float e1[3], e2[3], n[3], len;
+    int k;
+    for (k = 0; k < 3; k++) {
+      e1[k] = p1[k] - p0[k];
+      e2[k] = top[k] - p0[k];
+    }
+    n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-12f) len = 1.0f;
+    for (k = 0; k < 3; k++) n[k] /= len;
+    ultraTuftVert(out, p0, n, x, y - 0.02f, z, petal);
+    ultraTuftVert(out, p1, n, x, y - 0.02f, z, petal);
+    ultraTuftVert(out, top, n, x, y - 0.02f, z, eye);
+    out->indices[out->indexCount++] = base + (uint32_t)i * 3u;
+    out->indices[out->indexCount++] = base + (uint32_t)i * 3u + 1u;
+    out->indices[out->indexCount++] = base + (uint32_t)i * 3u + 2u;
+  }
+  return true;
+}
+
+/* A low weed lying flat on the ground at (x, y, z): four broad leaves round
+ * its middle, their tips a little raised, each two faces turned to the sky,
+ * the middle to each side of the leaf and on to its tip. */
+static bool ultraRosette(Scene3dMesh *out, float x, float y, float z,
+                         float radius, float turn, const uint8_t middle[4],
+                         const uint8_t edge[4]) {
+  static const float kUp[3] = { 0.0f, 1.0f, 0.0f };
+  float c[3];
+  int i;
+  if (!scene3dMeshReserve(out, 16, 24)) return false;
+  c[0] = x;
+  c[1] = y + 0.004f;
+  c[2] = z;
+  for (i = 0; i < 4; i++) {
+    float a = turn + (float)i * (0.5f * PI_F) + (float)(i & 1) * 0.3f;
+    float reach = radius * (0.75f + 0.25f * (float)(i & 1));
+    float side1[3], side2[3], tipAt[3];
+    uint32_t base = out->vertCount;
+    side1[0] = x + cosf(a + 0.42f) * reach * 0.6f;
+    side1[1] = y + 0.009f;
+    side1[2] = z + sinf(a + 0.42f) * reach * 0.6f;
+    side2[0] = x + cosf(a - 0.42f) * reach * 0.6f;
+    side2[1] = y + 0.009f;
+    side2[2] = z + sinf(a - 0.42f) * reach * 0.6f;
+    tipAt[0] = x + cosf(a) * reach;
+    tipAt[1] = y + 0.013f;
+    tipAt[2] = z + sinf(a) * reach;
+    ultraTuftVert(out, c, kUp, x, y - 0.02f, z, middle);
+    ultraTuftVert(out, side1, kUp, x, y - 0.02f, z, edge);
+    ultraTuftVert(out, tipAt, kUp, x, y - 0.02f, z, edge);
+    ultraTuftVert(out, side2, kUp, x, y - 0.02f, z, edge);
+    /* Counter-clockwise seen from above: the larger angle first, as z runs
+       south. */
+    out->indices[out->indexCount++] = base;
+    out->indices[out->indexCount++] = base + 1;
+    out->indices[out->indexCount++] = base + 2;
+    out->indices[out->indexCount++] = base;
+    out->indices[out->indexCount++] = base + 2;
+    out->indices[out->indexCount++] = base + 3;
+  }
+  return true;
+}
+
 /* A low bush: a rounded mound of five sides, (x, y, z) its foot's middle. */
 static bool ultraBush(Scene3dMesh *out, float x, float y, float z,
                       float radius, float tall, float turn,
@@ -8397,19 +8566,20 @@ static bool ultraBush(Scene3dMesh *out, float x, float y, float z,
 }
 
 /* The small things on a square of painted ground at ultra quality, in place
- * of addGroundDetail's: on grass, clumps of blades in the shades of the grass
- * round them, wild flowers in small drifts, stones, and low bushes along a
- * forest's edge; undergrowth at a forest's edge; reeds in swamp; clods round
- * a crater. None is as tall as a builder or wide enough to hide a mine, and a
- * square with a mine has none. About twenty triangles to a square of grass
- * on average. */
+ * of addGroundDetail's: on grass, clumps of fine blades in the shades of the
+ * grass round them, wild flowers in small clusters, stones, and low bushes
+ * along a forest's edge; undergrowth at a forest's edge; reeds in swamp;
+ * clods round a crater. Round the eye, grass also has a clump of blades
+ * more, now and then a stalk gone to seed and a low broad-leaved weed, drawn
+ * only from close by (ultraNearOnly); beside a road, a base or a pillbox it
+ * is worn, with fewer clumps and none of those or the flowers. None is as
+ * tall as a builder or wide enough to hide a mine, and a square with a mine
+ * has none. About thirty triangles to a square of grass on average. */
 static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                               const GroundSquare *mine,
                               const GroundSquare next[8], uint8_t flags,
                               const SoftCtx *soft, const OverviewMap *om,
                               const uint8_t tint[4]) {
-  static const Rgb kLushLow = { 46, 92, 34 }, kLushTip = { 112, 172, 62 };
-  static const Rgb kDryLow = { 104, 100, 52 }, kDryTip = { 196, 186, 108 };
   static const Rgb kBushLow = { 38, 70, 30 }, kBushTop = { 92, 136, 58 };
   static const Rgb kFernLow = { 34, 60, 26 }, kFernTip = { 88, 128, 52 };
   static const Rgb kReedLow = { 72, 88, 42 }, kReedTip = { 164, 156, 86 };
@@ -8418,7 +8588,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   static const Rgb kPetal[5] = { { 244, 240, 226 }, { 240, 212, 80 },
                                  { 172, 140, 220 }, { 226, 96, 80 },
                                  { 250, 250, 250 } };
-  Rgb lowRgb, tipRgb, rgb;
+  Rgb rgb;
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 1301u);
   uint8_t low[4], tip[4];
@@ -8431,44 +8601,120 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   }
 #define U_DETAIL_Y(fx, fz) softHeightIn(soft, mx, my, (fx), (fz))
   if (mine->kind == SCENE3D_GROUND_GRASS) {
-    /* Clumps of blades: none to three, more where the grass is lush. */
-    static const int kClumps[8] = { 0, 1, 1, 1, 2, 2, 2, 3 };
-    count = kClumps[h & 7u];
+    /* Beside a road, a base or a pillbox, where tanks drive, the grass is
+       worn: fewer clumps, and none of the thick grass, weeds and flowers
+       that grow round the eye elsewhere. */
+    bool worn = false;
+    for (i = 0; i < 8; i++) {
+      worn = worn || next[i].kind == SCENE3D_GROUND_ROAD ||
+             next[i].kind == SCENE3D_GROUND_BASE ||
+             next[i].kind == SCENE3D_GROUND_PILL ||
+             next[i].kind == SCENE3D_GROUND_BRIDGE;
+    }
+    /* Clumps of fine blades: none to three, fewer where it is worn, taller
+       where the grass is lush. */
+    {
+      static const int kClumps[8] = { 0, 1, 1, 1, 2, 2, 2, 3 };
+      count = kClumps[h & 7u];
+      if (worn) count /= 2;
+    }
     for (i = 0; i < count && ok; i++) {
       uint32_t hc = hashSquare(mx, my, 1311u + (uint32_t)i * 17u);
       float fx = 0.1f + 0.8f * hashUnit(hc), fz = 0.1f + 0.8f * hashUnit(hc >> 8);
       float dry = ultraDryness((float)mx + fx, (float)my + fz);
-      float shade = 0.85f + 0.3f * hashUnit(hc >> 16);
-      ultraMix(lowRgb, kLushLow, kDryLow, dry);
-      ultraMix(tipRgb, kLushTip, kDryTip, dry);
-      follow(rgb, lowRgb, kBuiltIn.grass, gColours->grass);
-      shaded(low, rgb, shade, tint);
-      follow(rgb, tipRgb, kBuiltIn.grass, gColours->grass);
-      shaded(tip, rgb, shade, tint);
-      ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                      (float)my + fz, 3 + (int)((hc >> 20) % 3u),
-                      0.10f + 0.07f * (1.0f - dry), 0.022f, 1321u + (uint32_t)i * 31u,
-                      low, tip);
+      ok = ultraGrassClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                           (float)my + fz, 3 + (int)((hc >> 20) % 3u),
+                           0.11f + 0.07f * (1.0f - dry), 1321u + (uint32_t)i * 31u,
+                           tint);
     }
-    /* Wild flowers in small drifts of one colour. */
-    if (hashUnit(h >> 4) < 0.24f) {
-      const uint8_t *petal = kPetal[(h >> 12) % 5u];
-      int flowers = 1 + (int)((h >> 15) % 3u);
+    /* Round the eye: more clumps between those, a taller stalk gone to seed
+       here and there, and low broad-leaved weeds, each drawn only within
+       its own distance of the eye, from four and a half to ten squares. */
+    if (!worn) {
+      int extra = 1;
+      for (i = 0; i < extra && ok; i++) {
+        uint32_t hc = hashSquare(mx, my, 1451u + (uint32_t)i * 13u);
+        float fx = 0.08f + 0.84f * hashUnit(hc), fz = 0.08f + 0.84f * hashUnit(hc >> 8);
+        float dry = ultraDryness((float)mx + fx, (float)my + fz);
+        uint32_t first = out->vertCount;
+        ok = ultraGrassClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                             (float)my + fz, 5, 0.08f + 0.06f * (1.0f - dry),
+                             1461u + (uint32_t)i * 29u, tint);
+        if (ok) ultraNearOnly(out, first, 4.5f + 5.5f * hashUnit(hc >> 16));
+      }
+      if (ok && hashUnit(h >> 7) < 0.4f) {
+        /* A stalk gone to seed: a thin stem and a pale head on it, swaying
+           as one. */
+        uint32_t hs = hashSquare(mx, my, 1471u);
+        float fx = 0.1f + 0.8f * hashUnit(hs), fz = 0.1f + 0.8f * hashUnit(hs >> 8);
+        float y = U_DETAIL_Y(fx, fz), tall = 0.19f + 0.09f * hashUnit(hs >> 16);
+        float a = hashUnit(hs >> 4) * 2.0f * PI_F;
+        float lx = cosf(a) * 0.03f - 0.95f * 0.035f;
+        float lz = sinf(a) * 0.03f - 0.32f * 0.035f;
+        float x = (float)mx + fx, z = (float)my + fz;
+        uint32_t first = out->vertCount;
+        static const Rgb kSeed = { 176, 156, 98 }, kSeedTip = { 212, 196, 140 };
+        uint8_t foot[4], head[4], headTip[4];
+        ultraBladeColours(x, z, 0.95f, 0.8f, tint, foot, tip);
+        follow(rgb, kSeed, kBuiltIn.grass, gColours->grass);
+        shaded(head, rgb, 0.9f + 0.2f * hashUnit(hs >> 12), tint);
+        follow(rgb, kSeedTip, kBuiltIn.grass, gColours->grass);
+        shaded(headTip, rgb, 1.0f, tint);
+        ok = ultraBlade(out, x, y, z, 0.0035f, tall, lx, lz, a + PI_F * 0.5f, x,
+                        z, foot, head) &&
+             ultraBlade(out, x + lx * 0.72f, y + tall * 0.72f + 0.01f,
+                        z + lz * 0.72f, 0.008f, tall * 0.32f, lx * 0.4f,
+                        lz * 0.4f, a + PI_F * 0.5f, x, z, head, headTip);
+        if (ok) {
+          ultraSwayStem(out, first, x, y, z);
+          ultraNearOnly(out, first, 5.0f + 5.0f * hashUnit(hs >> 20));
+        }
+      }
+      if (ok && hashUnit(h >> 11) < 0.25f) {
+        /* A low weed with broad dark leaves, plantain or dock. */
+        static const Rgb kLeaf = { 52, 92, 38 }, kLeafMiddle = { 72, 112, 50 };
+        uint32_t hw = hashSquare(mx, my, 1481u);
+        float fx = 0.12f + 0.76f * hashUnit(hw), fz = 0.12f + 0.76f * hashUnit(hw >> 8);
+        uint32_t first = out->vertCount;
+        uint8_t middle[4], edge[4];
+        follow(rgb, kLeafMiddle, kBuiltIn.grass, gColours->grass);
+        shaded(middle, rgb, 0.9f + 0.2f * hashUnit(hw >> 4), tint);
+        follow(rgb, kLeaf, kBuiltIn.grass, gColours->grass);
+        shaded(edge, rgb, 0.8f + 0.25f * hashUnit(hw >> 12), tint);
+        ok = ultraRosette(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                          0.05f + 0.03f * hashUnit(hw >> 16),
+                          hashUnit(hw >> 20) * 2.0f * PI_F, middle, edge);
+        if (ok) ultraNearOnly(out, first, 4.5f + 4.0f * hashUnit(hw >> 24));
+      }
+    }
+    /* Wild flowers in small drifts of one colour: little heads clustered on
+       thin stems, pale at the rim and the colour of the middle at the top. */
+    if (!worn && hashUnit(h >> 4) < 0.24f) {
+      static const Rgb kMiddle[5] = { { 236, 200, 60 }, { 200, 150, 40 },
+                                      { 236, 220, 160 }, { 120, 60, 40 },
+                                      { 230, 196, 70 } };
+      int kind = (int)((h >> 12) % 5u);
+      const uint8_t *petal = kPetal[kind];
+      int heads = 2 + (int)((h >> 15) % 3u);
       float cx = 0.2f + 0.6f * hashUnit(h >> 9), cz = 0.2f + 0.6f * hashUnit(h >> 18);
-      for (i = 0; i < flowers && ok; i++) {
+      float gy = U_DETAIL_Y(cx, cz);
+      for (i = 0; i < heads && ok; i++) {
         uint32_t hf = hashSquare(mx, my, 1341u + (uint32_t)i);
-        float fx = cx + (hashUnit(hf) - 0.5f) * 0.2f;
-        float fz = cz + (hashUnit(hf >> 8) - 0.5f) * 0.2f;
-        float y = U_DETAIL_Y(fx, fz), tall = 0.06f + 0.04f * hashUnit(hf >> 16);
+        float a = hashUnit(hf) * 2.0f * PI_F, r = 0.07f * hashUnit(hf >> 8);
+        float x = (float)mx + cx + cosf(a) * r, z = (float)my + cz + sinf(a) * r;
+        float tall = 0.05f + 0.05f * hashUnit(hf >> 16);
+        float lx = (hashUnit(hf >> 20) - 0.5f) * 0.03f - 0.95f * 0.012f;
+        float lz = (hashUnit(hf >> 24) - 0.5f) * 0.03f - 0.32f * 0.012f;
+        float size = 0.010f + 0.006f * hashUnit(hf >> 4);
         uint32_t stem = out->vertCount;
-        shaded(low, kLushLow, 1.0f, tint);
-        shaded(tip, petal, 0.9f + 0.1f * hashUnit(hf >> 4), tint);
-        ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.010f, tall,
-                      0.0f, 0.0f, 0.0f, low, low) &&
-             addSpike(out, (float)mx + fx, y + tall - 0.012f, (float)my + fz,
-                      0.032f, 0.026f, 0.0f, 0.0f, hashUnit(hf >> 12), tip,
-                      tip);
-        if (ok) ultraSwayStem(out, stem, (float)mx + fx, y, (float)my + fz);
+        uint8_t midCol[4];
+        ultraBladeColours(x, z, 0.95f, 0.3f, tint, low, tip);
+        ok = ultraBlade(out, x, gy, z, 0.003f, tall, lx, lz, a, x, z, low, low);
+        shaded(tip, petal, 0.9f + 0.15f * hashUnit(hf >> 6), tint);
+        shaded(midCol, kMiddle[kind], 1.0f, tint);
+        ok = ok && ultraFlowerHead(out, x + lx, gy + tall, z + lz, size,
+                                   hashUnit(hf >> 12) * PI_F, tip, midCol);
+        if (ok) ultraSwayStem(out, stem, x, gy, z);
       }
     }
     /* Stones lying in the grass, and more where a neighbour stands a cliff
