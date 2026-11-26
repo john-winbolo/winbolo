@@ -23,7 +23,8 @@
  * between the eye and the ground, over everything drawn, with a faint shadow
  * on the ground beneath them; with the eye below it they are overhead,
  * seen from below where the eye looks up, with no shadow, gathered in the
- * east and kept off the marks in the sky. The uniform block
+ * east and kept off the marks in the sky. Ultra quality finishes the frame
+ * its own way (ultraMain). The uniform block
  * is Scene3dFinalUniforms in scene3d_gpu.c and must match it byte for byte.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
@@ -35,6 +36,9 @@ Texture2D    uGlow         : register(t1, space2);
 SamplerState uGlowSampler  : register(s1, space2);
 Texture2D    uOpen         : register(t2, space2);
 SamplerState uOpenSampler  : register(s2, space2);
+/* The wider glow of ultra quality, at an eighth of the size. */
+Texture2D    uWide         : register(t3, space2);
+SamplerState uWideSampler  : register(s3, space2);
 
 cbuffer FinalUniforms : register(b0, space3) {
   float4 uPicture; /* x: width over height; y: how much glow is added;
@@ -60,6 +64,22 @@ cbuffer FinalUniforms : register(b0, space3) {
                             are kept off it */
   float4 uTone;          /* x: 1 folds brightness over white back as ultra
                             quality does (filmFold); yzw not used */
+  /* Ultra quality's finish (ultraMain). With it the eye, the way it looks,
+   * the way to the sun and uInvViewProj are filled whether there are clouds
+   * or not. */
+  float4 uAir;      /* rgb: the sky's colour at the horizon; w: 1 finishes
+                       the frame as ultra quality does */
+  float4 uAirHigh;  /* rgb: the sky's colour overhead; w: how far from the
+                       eye the scene's own haze begins */
+  float4 uSunLight; /* rgb: the sun's colour, 1 at its strongest; w: how far
+                       from the eye the scene's own haze is whole */
+  float4 uSunWay;   /* xyz: towards the sun's disc, unit; w: how strongly the
+                       air glows towards it, 0 for not at all */
+  float4 uTexel;    /* xy: one pixel of the corners' image in uv; zw: one
+                       pixel of the wider glow's */
+  float4 uGrade;    /* x: how much of the wider glow is added; y: how much
+                       the corners of the picture darken; z: not used; w: the
+                       height the mist lies on */
 };
 
 struct FragmentInput {
@@ -122,7 +142,310 @@ float3 filmFold(float3 colour, float knee) {
   return lerp(kept, float3(folded, folded, folded), bleach);
 }
 
+/* ------------------------------------------------------------------------
+ * Ultra quality's finish: everything above, done more carefully, with more
+ * on top. Shading in the corners where things meet from the corners' image,
+ * a glow that spreads wide from what is very bright, air that thickens with
+ * distance and lies as mist in low ground far off and glows warm towards the
+ * sun, clouds shaped and lit as the sky's own are, and a colour grade that
+ * warms the light, cools the shade and darkens the corners of the picture a
+ * little. The middle of the picture, where the player's tank is, is left
+ * clear of the air and of the darkening.
+ * ---------------------------------------------------------------------- */
+
+static const float2x2 kLayerTurn = float2x2(0.80, -0.60, 0.60, 0.80);
+
+float lightness(float3 c) {
+  return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+/* As the sky's (scene3d_sky.frag.hlsl): four layers of noise, 0..1; fine
+ * evens out the two finest, 0 to 1. */
+float layeredNoise(float2 p, float fine) {
+  float n = valueNoise(p) * 0.5333;
+  p = mul(kLayerTurn, p) * 2.03 + float2(17.1, 3.4);
+  n += valueNoise(p) * 0.2667;
+  p = mul(kLayerTurn, p) * 2.01 + float2(5.2, 31.7);
+  n += lerp(0.5, valueNoise(p), fine) * 0.1333;
+  p = mul(kLayerTurn, p) * 2.04 + float2(23.9, 11.3);
+  n += lerp(0.5, valueNoise(p), fine) * 0.0667;
+  return n;
+}
+
+/* The first two layers of layeredNoise alone. */
+float roughNoise(float2 p) {
+  float n = valueNoise(p) * 0.5333;
+  p = mul(kLayerTurn, p) * 2.03 + float2(17.1, 3.4);
+  n += valueNoise(p) * 0.2667;
+  return n + 0.2;
+}
+
+/* The sun's colour with its brightness taken out. */
+float3 sunHue() {
+  float3 c = max(uSunLight.rgb, 0.0);
+  return c / max(max(c.r, max(c.g, c.b)), 1e-3);
+}
+
+/* Where a point of the clouds' sheet is in the clouds' own pattern: drifting
+ * with the time and pushed about by a coarser pattern, so the clouds are
+ * ragged and not round. */
+float2 ultraCloudAt(float2 at) {
+  float2 p = (at + float2(1.2, 0.4) * uCloudSun.w) * uSharp.y;
+  return p + (float2(valueNoise(p * 0.6 + 2.3),
+                     valueNoise(p * 0.6 + 8.7)) - 0.5) * 0.7;
+}
+
+/* How much cloud covers a point of the pattern, 0..1, and in lit how much
+ * thicker it is a little towards the sun, -1..1. */
+float ultraCloudCover(float2 p, float fine, out float lit) {
+  float n = layeredNoise(p, fine);
+  float2 sunFlat = uCloudSun.xz / max(length(uCloudSun.xz), 1e-4);
+  lit = saturate((n - roughNoise(p + sunFlat * 0.30)) * 4.0 * 0.5 + 0.5) *
+        2.0 - 1.0;
+  return n;
+}
+
+/* Where clouds start in ultraCloudCover's numbers: as few as the plain
+ * clouds, a part of the sheet with clear sky between. */
+static const float kCloudStart = 0.62;
+
+/* A cloud's colour after the fold (lit as ultraCloudCover's; from below for
+ * clouds overhead): the side facing the sun bright and a little warm, the
+ * side away and the underside grey-blue towards the sky overhead, and thin
+ * edges bright where the cloud is in front of the sun. */
+float3 ultraCloudColour(float3 ray, float thick, float lit, bool below) {
+  float3 white = uCloudColour.rgb;
+  float3 hue = sunHue();
+  float3 sunny = white * (1.02 + 0.06 * hue);
+  float3 sky = saturate(uAirHigh.rgb);
+  float3 shade = lerp(white * 0.72, sky * 0.9 + 0.06, 0.40);
+  float light = below ? saturate(0.42 + 0.60 * lit - 0.35 * thick)
+                      : saturate(0.72 + 0.50 * lit - 0.10 * thick);
+  float3 colour = lerp(shade, sunny, light);
+  float towardsSun = saturate(dot(ray, uSunWay.xyz));
+  colour += hue * pow(towardsSun, 10.0) * (1.0 - thick) * 0.35;
+  return colour;
+}
+
+/* The corners' shading at a pixel from the half-size image, which has the
+ * shading in red, the distance in green and how near thinned trees are in
+ * blue: of the four nearest of its pixels, those at the pixel's own
+ * distance count, so the shading of a tank does not spill onto the ground
+ * far behind it. Behind a thinned tree (thinned) the distance is the
+ * tree's, and the four count alike. Round thinned trees, which are round
+ * the player's tank, the shading is left out. */
+float ultraCorners(float2 uv, float along, bool thinned) {
+  if (along > 50000.0) {
+    return 1.0;
+  }
+  float2 pos = uv / uTexel.xy - 0.5;
+  float2 base = floor(pos);
+  float2 f = pos - base;
+  float sum = 0.0, weights = 0.0, near = 0.0;
+  [unroll] for (int i = 0; i < 4; i++) {
+    float2 corner = float2(float(i & 1), float(i >> 1));
+    float3 s = uOpen.SampleLevel(uOpenSampler,
+                                 (base + corner + 0.5) * uTexel.xy, 0.0).rgb;
+    float2 bi = lerp(1.0 - f, f, corner);
+    float w = thinned ? bi.x * bi.y + 1e-5
+                      : bi.x * bi.y / (0.02 + abs(s.y - along) / along) + 1e-5;
+    sum += s.x * w;
+    weights += w;
+    near += s.z * bi.x * bi.y;
+  }
+  return lerp(sum / weights, 1.0, thinned ? 1.0 : saturate(near * 4.0));
+}
+
+/* The blur at the top and bottom, smoother than high quality's and kept to
+ * one distance: how much a pixel blurs grows with how far it is from the
+ * distance of the place kept sharp, and a sample counts by how much it blurs
+ * itself, so a sharp edge does not smear over what is behind it. */
+float ultraBlurOf(float along, float focus) {
+  return lerp(0.45, 1.0, saturate(abs(min(along, 4.0 * focus) - focus) /
+                                  (0.35 * focus)));
+}
+
+float3 ultraTilt(float2 uv, float3 colour, float along) {
+  float amount = smoothstep(uBlur.y, 0.5, abs(uv.y - 0.5));
+  float2 fromSharp = (uv - uBlur.zw) * float2(uPicture.x, 1.0);
+  amount *= smoothstep(uSharp.x, uSharp.x * 1.8, length(fromSharp));
+  if (amount * uBlur.x <= 0.0004) {
+    return colour;
+  }
+  float focus = max(abs(uScene.SampleLevel(uSceneSampler, uBlur.zw, 0.0).a),
+                    0.5);
+  float mine = ultraBlurOf(along, focus);
+  float radius = amount * uBlur.x * 1.35 * mine;
+  float2 reach = float2(radius / uPicture.x, radius);
+  float3 sum = colour;
+  float weights = 1.0;
+  [unroll] for (int i = 0; i < 16; i++) {
+    float angle = float(i) * 2.3999632;
+    float outward = sqrt((float(i) + 0.5) / 16.0);
+    float4 s = uScene.SampleLevel(uSceneSampler,
+                                  uv + float2(cos(angle), sin(angle)) *
+                                           outward * reach, 0.0);
+    float w = saturate(ultraBlurOf(abs(s.a), focus) / mine);
+    sum += s.rgb * w;
+    weights += w;
+  }
+  return sum / weights;
+}
+
+/* The air between the eye and what it sees, over what the scene's own haze
+ * has done: the sky's colour in that direction, warmer towards the sun,
+ * thickening with distance from about half way to where the scene's haze
+ * begins, more in low ground (a mist far off), and glowing warm towards the
+ * sun. Nothing near the eye. */
+float3 ultraAir(float3 colour, float3 ray, float distance, float height) {
+  float up = saturate(ray.y);
+  float3 air = lerp(uAir.rgb, uAirHigh.rgb, 1.0 - pow(1.0 - up, 2.4));
+  float3 hue = sunHue();
+  float sunward = saturate(dot(ray, uSunWay.xyz));
+  float3 warmed = air * hue / max(lightness(hue), 1e-3);
+  air = lerp(air, warmed, 0.45 * pow(sunward, 3.0) * saturate(uSunWay.w));
+  float begin = uAirHigh.w * 0.55;
+  float deep = 1.0 - exp(-max(distance - begin, 0.0) / max(uSunLight.w, 1.0));
+  float low = exp(-max(height - uGrade.w, 0.0) / 1.5);
+  float haze = deep * (0.12 + 0.20 * low);
+  colour = lerp(colour, air, haze);
+  colour += uSunLight.rgb * (0.10 * pow(sunward, 4.0) + 0.25 * pow(sunward, 24.0)) *
+            deep * uSunWay.w;
+  return colour;
+}
+
+/* The colour grade, on the folded colour: a little more contrast in the
+ * middle tones, kept off the darkest so dark greens stay green, a little
+ * more colour in the middle tones, light a touch warmer and shade a touch
+ * cooler, and the corners of the picture a little darker. */
+float3 ultraGrade(float3 colour, float2 uv) {
+  float l = lightness(colour);
+  float curve = l * l * (3.0 - 2.0 * l);
+  float graded = lerp(l, curve, 0.14 * smoothstep(0.05, 0.30, l));
+  colour *= graded / max(l, 1e-4);
+  l = graded;
+  float middle = saturate(4.0 * l * (1.0 - l));
+  colour = max(l + (colour - l) * (1.0 + 0.16 * middle), 0.0);
+  float lightPart = smoothstep(0.45, 1.0, l);
+  float shadePart = 1.0 - smoothstep(0.04, 0.40, l);
+  colour *= lerp(float3(1.0, 1.0, 1.0), float3(1.035, 1.005, 0.955), lightPart);
+  colour *= lerp(float3(1.0, 1.0, 1.0), float3(0.955, 0.99, 1.05), shadePart);
+  float2 fromMiddle = (uv - 0.5) * float2(uPicture.x, 1.0);
+  float edge = length(fromMiddle) / length(float2(uPicture.x, 1.0) * 0.5);
+  colour *= 1.0 - uGrade.y * smoothstep(0.50, 1.10, edge);
+  return colour;
+}
+
+float4 ultraMain(float2 uv) {
+  float4 here = uScene.SampleLevel(uSceneSampler, uv, 0.0);
+  float3 colour = here.rgb;
+  float along = abs(here.a);
+
+  if (uBlur.x > 0.0) {
+    colour = ultraTilt(uv, colour, along);
+  }
+  /* Half as much round the place kept sharp, the player's tank, which
+   * stays clean, and which thinned trees are seen round. */
+  float2 fromFocus = (uv - uBlur.zw) * float2(uPicture.x, 1.0);
+  colour *= lerp(1.0, ultraCorners(uv, along, here.a < 0.0),
+                 lerp(0.5, 1.0, smoothstep(0.06, 0.18, length(fromFocus))));
+
+  float4 farPoint = mul(uInvViewProj, float4(uv.x * 2.0 - 1.0,
+                                             1.0 - uv.y * 2.0, 1.0, 1.0));
+  float3 ray = normalize(farPoint.xyz / farPoint.w - uCloudEye.xyz);
+  float facing = max(dot(ray, uCloudLook.xyz), 0.001);
+  bool ground = along < 50000.0;
+  float3 at = uCloudEye.xyz + ray * (along / facing);
+
+  /* The clouds, as the plain finish's, shaped and lit. */
+  float cloud = 0.0;
+  float thick = 0.0;
+  float lit = 0.0;
+  bool overhead = uSharp.z > 0.5;
+  /* How much a pixel turns, worked out where every pixel takes the same
+   * path. */
+  float turn = length(fwidth(ray));
+  if (uCloudLook.w > 0.0) {
+    if (!overhead && ground) {
+      /* Soft shadows on the ground under them, a little cool. */
+      float rise = max(uCloudEye.w - at.y, 0.0);
+      float2 under = at.xz + uCloudSun.xz * (rise / max(uCloudSun.y, 0.3));
+      float shadowLit;
+      float n = ultraCloudCover(ultraCloudAt(under), 0.0, shadowLit);
+      float shade = smoothstep(kCloudStart - 0.10, kCloudStart + 0.14, n) *
+                    uCloudLook.w;
+      colour *= lerp(float3(1.0, 1.0, 1.0), float3(0.70, 0.74, 0.84), shade);
+    }
+    float drop = uCloudEye.y - uCloudEye.w;
+    if (overhead) {
+      if (ray.y > 0.001) {
+        float sheet = -drop / ray.y;
+        if (sheet * facing < along) {
+          float spread = sheet * turn / ray.y * uSharp.y;
+          float fine = 1.0 - smoothstep(0.05, 0.20, spread);
+          float soft = smoothstep(0.30, 1.20, spread);
+          float n = ultraCloudCover(ultraCloudAt(uCloudEye.xz + ray.xz * sheet),
+                                    fine, lit);
+          cloud = smoothstep(kCloudStart - 0.06 - 0.10 * soft,
+                             kCloudStart + 0.16 + 0.10 * soft, n);
+          cloud *= 1.0 - 0.4 * soft;
+          thick = smoothstep(kCloudStart + 0.06, kCloudStart + 0.30, n);
+          cloud *= smoothstep(0.004, 0.10, ray.y);
+          cloud *= 0.80 * uCloudLook.w;
+          float level = max(length(ray.xz), 1e-4);
+          float east = smoothstep(0.05, 0.85, ray.x / level);
+          cloud *= lerp(1.0, east, uCloudColour.w);
+          [unroll] for (int m = 0; m < 2; m++) {
+            float towards = dot(ray, uMarkClear[m].xyz);
+            cloud *= 1.0 - smoothstep(uMarkClear[m].w,
+                                      lerp(uMarkClear[m].w, 1.0, 0.5),
+                                      towards);
+          }
+        }
+      }
+    } else if (ray.y < -0.001) {
+      float sheet = drop / -ray.y;
+      if (sheet * facing < along) {
+        float n = ultraCloudCover(ultraCloudAt(uCloudEye.xz + ray.xz * sheet),
+                                  0.45, lit);
+        cloud = smoothstep(kCloudStart - 0.05, kCloudStart + 0.15, n);
+        thick = smoothstep(kCloudStart + 0.06, kCloudStart + 0.30, n);
+        cloud *= 1.0 - smoothstep(3.0 * drop, 7.0 * drop, sheet);
+        float2 fromSharp = (uv - uBlur.zw) * float2(uPicture.x, 1.0);
+        cloud *= lerp(0.40, 1.0, smoothstep(0.08, 0.30, length(fromSharp)));
+        cloud *= 0.66 * uCloudLook.w;
+      }
+    }
+  }
+
+  if (ground) {
+    colour = ultraAir(colour, ray, along / facing, at.y);
+  }
+
+  /* The glow: high quality's close round what is bright, and a wider one
+   * from a picture half its size again, read between its pixels so its
+   * squares do not show. */
+  colour += uGlow.SampleLevel(uGlowSampler, uv, 0.0).rgb * uPicture.y;
+  float3 wide = float3(0.0, 0.0, 0.0);
+  [unroll] for (int i = 0; i < 4; i++) {
+    float2 off = (float2(float(i & 1), float(i >> 1)) - 0.5) * uTexel.zw;
+    wide += uWide.SampleLevel(uWideSampler, uv + off, 0.0).rgb;
+  }
+  colour += wide * 0.25 * uGrade.x;
+  colour *= uPicture.w;
+  colour = filmFold(colour, uPicture.z);
+
+  if (cloud > 0.0) {
+    colour = lerp(colour, ultraCloudColour(ray, thick, lit, overhead), cloud);
+  }
+  colour = ultraGrade(colour, uv);
+  return float4(colour, 1.0);
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
+  if (uAir.w > 0.5) {
+    return ultraMain(input.uv);
+  }
   float2 uv = input.uv;
   float4 here = uScene.SampleLevel(uSceneSampler, uv, 0.0);
   float3 colour = here.rgb;

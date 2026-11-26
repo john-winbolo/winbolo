@@ -200,6 +200,9 @@ typedef struct Scene3dSkyUniforms {
 typedef struct Scene3dBloomUniforms {
   float params[4]; /* a source pixel in uv (2), which step, where glow starts */
   float step[4];   /* the smear's step in uv (2) */
+  float ultra[4];  /* 1 to take the bright part as ultra quality does; where
+                      the sun is, in uv (2); how strong its shafts are */
+  float sun[4];    /* the sun's colour (3); width over height */
 } Scene3dBloomUniforms;
 
 typedef struct Scene3dContactUniforms {
@@ -211,6 +214,10 @@ typedef struct Scene3dContactUniforms {
   float fade[4];  /* the fragment shader's: how many of fadeAt; not used;
                      not used; SCENE3D_THIN_SOFT */
   float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* as the fragment shader's */
+  float ultra[4]; /* 1 to shade corners as ultra quality does; how far round
+                     a pixel it looks, in squares; strength; not used */
+  float size[4];  /* the image read in pixels (2); the reach in v of one
+                     square one unit from the eye; not used */
 } Scene3dContactUniforms;
 
 typedef struct Scene3dFinalUniforms {
@@ -229,6 +236,18 @@ typedef struct Scene3dFinalUniforms {
                             how far round it clouds overhead are kept off */
   float tone[4];         /* 1 to fold brightness over white back as ultra
                             quality does; the rest not used */
+  /* Ultra quality's finish. */
+  float air[4];      /* the sky's colour at the horizon; 1 to finish as ultra
+                        quality does */
+  float airHigh[4];  /* the sky's colour overhead; where the haze begins */
+  float sunLight[4]; /* the sun's colour, 1 at its strongest; where the haze
+                        is whole */
+  float sunWay[4];   /* towards the sun's disc, unit; how strongly the air
+                        glows towards it */
+  float texel[4];    /* a pixel of the corners' image in uv (2), and of the
+                        wider glow's (2) */
+  float grade[4];    /* how much wider glow; how much the picture's corners
+                        darken; not used; the height mist lies on */
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -303,6 +322,9 @@ struct Scene3dGpu {
   int                     glowRounds;
   bool                    contactOn;
   Scene3dContactUniforms  contactUniforms;
+  Scene3dBloomUniforms    brightUniforms; /* at ultra quality, the shafts of
+                                             light that taking the bright
+                                             part adds */
   Scene3dSkyUniforms      skyUniforms;
   Scene3dFinalUniforms    finalUniforms;
   /* The same frame as the light sees it, recorded beside the frame itself
@@ -465,6 +487,11 @@ struct Scene3dGpuTarget {
   SDL_GPUTexture *open[2];
   int             openWidth;
   int             openHeight;
+  /* Two eighth-size images for the wider glow of ultra quality. Present
+   * whenever `bright` is. */
+  SDL_GPUTexture *wide[2];
+  int             wideWidth;
+  int             wideHeight;
   int             width;
   int             height;
 };
@@ -843,7 +870,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kBloomCode =
       SCENE3D_SHADER_CODE(kScene3dBloomFrag, 1, 1);
   static const Scene3dShaderCode kFinalCode =
-      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 3, 1);
+      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 4, 1);
   static const Scene3dShaderCode kContactCode =
       SCENE3D_SHADER_CODE(kScene3dContactFrag, 1, 1);
 
@@ -1741,6 +1768,16 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
         all = target->open[i] != NULL;
       }
     }
+    {
+      target->wideWidth = width / 8 > 0 ? width / 8 : 1;
+      target->wideHeight = height / 8 > 0 ? height / 8 : 1;
+      info.width = (Uint32)target->wideWidth;
+      info.height = (Uint32)target->wideHeight;
+      for (int i = 0; all && i < 2; i++) {
+        target->wide[i] = SDL_CreateGPUTexture(gpu->device, &info);
+        all = target->wide[i] != NULL;
+      }
+    }
     if (!all) {
       SDL_ReleaseGPUTexture(gpu->device, target->bright);
       SDL_ReleaseGPUTexture(gpu->device, target->msaaBright);
@@ -1748,9 +1785,12 @@ Scene3dGpuTarget *scene3dGpuTargetCreate(Scene3dGpu *gpu, int width,
       SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
       SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
       SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
+      SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
+      SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
       target->bright = target->msaaBright = NULL;
       target->glow[0] = target->glow[1] = NULL;
       target->open[0] = target->open[1] = NULL;
+      target->wide[0] = target->wide[1] = NULL;
     }
   }
   return target;
@@ -1769,6 +1809,8 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   SDL_ReleaseGPUTexture(gpu->device, target->glow[1]);
   SDL_ReleaseGPUTexture(gpu->device, target->open[0]);
   SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
+  SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
+  SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
   SDL_free(target);
 }
 
@@ -2072,6 +2114,81 @@ static void scene3dSkyMarks(const Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     su->markColour[m][3] = image || !gpu->finish ? 1.0f
                            : m == SCENE3D_SKY_NORTH ? 2.5f
                                                     : 1.2f;
+  }
+}
+
+/* Ultra quality's finish for a frame: the air's colours, the sun, the
+ * wider glow, the darkened corners of the picture and the shafts of light
+ * from the sun, over what high quality's finish has filled. Without a sky
+ * there is no sun to glow towards. */
+static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
+                               const Scene3dGpuTarget *target,
+                               Scene3dFinalUniforms *ff, const float inverse[16],
+                               const float look[3], const float zenith[3],
+                               const float horizon[4]) {
+  SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
+  const float *way = gpu->skyUniforms.markWay[0];
+  float shine = 0.0f;
+  if (gpu->skyOn) {
+    /* Strongest with the sun up, and nothing once it is below the
+     * horizon. */
+    shine = (way[1] + 0.05f) / 0.20f;
+    shine = shine < 0.0f ? 0.0f : shine > 1.0f ? 1.0f : shine;
+  }
+  float brightest = 0.0f;
+  for (int i = 0; i < 3; i++) {
+    ff->cloudEye[i] = frame->cameraPos[i];
+    ff->cloudLook[i] = look[i];
+    ff->air[i] = horizon[i];
+    ff->airHigh[i] = zenith[i];
+    ff->sunWay[i] = gpu->skyOn ? way[i] : ff->cloudSun[i];
+    ff->sunLight[i] = gpu->skyOn ? gpu->skyUniforms.markColour[0][i]
+                                 : frame->lightColour[i];
+    if (ff->sunLight[i] > brightest) brightest = ff->sunLight[i];
+  }
+  /* The way to the sun for the clouds' light, where the clouds left it. */
+  if (ff->cloudSun[0] == 0.0f && ff->cloudSun[1] == 0.0f &&
+      ff->cloudSun[2] == 0.0f) {
+    for (int i = 0; i < 3; i++) {
+      ff->cloudSun[i] = ff->sunWay[i];
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    ff->sunLight[i] = brightest > 0.0f ? ff->sunLight[i] / brightest : 1.0f;
+  }
+  ff->air[3] = 1.0f;
+  bool fogged = frame->fogEnd > frame->fogStart;
+  ff->airHigh[3] = fogged ? frame->fogStart : 60.0f;
+  ff->sunLight[3] = fogged ? frame->fogEnd : 120.0f;
+  ff->sunWay[3] = shine;
+  ff->texel[0] = 1.0f / (float)target->openWidth;
+  ff->texel[1] = 1.0f / (float)target->openHeight;
+  ff->texel[2] = 1.0f / (float)target->wideWidth;
+  ff->texel[3] = 1.0f / (float)target->wideHeight;
+  ff->grade[0] = gpu->glowOn ? 0.50f : 0.0f;
+  ff->grade[1] = 0.20f;
+  ff->grade[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+
+  /* What takes the bright part: shafts of light from the sun where it is in
+   * front of the eye, by where it is in the picture. */
+  Scene3dBloomUniforms *bu = &gpu->brightUniforms;
+  SDL_zerop(bu);
+  bu->ultra[0] = 1.0f;
+  bu->sun[3] = ff->picture[0];
+  if (shine > 0.0f) {
+    float clip[4];
+    scene3dMatTransform(clip, frame->viewProj,
+                        frame->cameraPos[0] + way[0] * 1000.0f,
+                        frame->cameraPos[1] + way[1] * 1000.0f,
+                        frame->cameraPos[2] + way[2] * 1000.0f, 1.0f);
+    if (clip[3] > 1e-4f) {
+      bu->ultra[1] = clip[0] / clip[3] * 0.5f + 0.5f;
+      bu->ultra[2] = 0.5f - clip[1] / clip[3] * 0.5f;
+      bu->ultra[3] = 0.45f * shine;
+      for (int i = 0; i < 3; i++) {
+        bu->sun[i] = ff->sunLight[i];
+      }
+    }
   }
 }
 
@@ -2450,6 +2567,16 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
       SDL_memcpy(cu->fade, fu->fade, sizeof cu->fade);
       SDL_memcpy(cu->fadeAt, fu->fadeAt, sizeof cu->fadeAt);
+      /* At ultra quality the corners are shaded from eight places within
+       * three quarters of a square round each pixel. */
+      if (gpu->ultra) {
+        cu->ultra[0] = 1.0f;
+        cu->ultra[1] = 0.75f;
+        cu->ultra[2] = 0.80f;
+        cu->size[0] = (float)target->width;
+        cu->size[1] = (float)target->height;
+        cu->size[2] = cu->reach[1] / 0.30f;
+      }
     }
     ff->blur[0] = amount * 0.0050f;
     ff->blur[1] = 0.29f;
@@ -2498,6 +2625,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
         ff->blur[2] = clip[0] / clip[3] * 0.5f + 0.5f;
         ff->blur[3] = 0.5f - clip[1] / clip[3] * 0.5f;
       }
+    }
+    if (gpu->ultra && haveLook) {
+      scene3dFinishUltra(gpu, frame, target, ff, inverse, look, zenith,
+                         fu->horizon);
     }
   }
 
@@ -3122,7 +3253,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
 }
 
 /* One pass that covers the whole of `into` with a screen pipeline reading
- * `count` images. */
+ * `count` images, at most four. */
 static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                               SDL_GPUGraphicsPipeline *pipeline,
                               SDL_GPUTexture *const *images, Uint32 count,
@@ -3139,9 +3270,9 @@ static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                  SDL_GetError());
     return;
   }
-  SDL_GPUTextureSamplerBinding samplers[3];
+  SDL_GPUTextureSamplerBinding samplers[4];
   SDL_zeroa(samplers);
-  for (Uint32 i = 0; i < count && i < 3; i++) {
+  for (Uint32 i = 0; i < count && i < 4; i++) {
     samplers[i].texture = images[i];
     samplers[i].sampler = gpu->samplerLinear;
   }
@@ -3178,6 +3309,11 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
     bu.params[1] = 1.0f / (float)target->height;
     bu.params[2] = 0.0f;
     bu.params[3] = 1.0f;
+    /* Ultra quality adds shafts of light from the sun. */
+    if (gpu->ultra) {
+      SDL_memcpy(bu.ultra, gpu->brightUniforms.ultra, sizeof bu.ultra);
+      SDL_memcpy(bu.sun, gpu->brightUniforms.sun, sizeof bu.sun);
+    }
     scene3dScreenPass(gpu, target->glow[0], gpu->bloomPipeline,
                       &target->bright, 1, &bu, sizeof bu);
     /* At high quality smeared twice, the second time wider. */
@@ -3185,21 +3321,56 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
       scene3dSmear(gpu, target->glow[0], target->glow[1], target->glowWidth,
                    target->glowHeight, round == 0 ? 1.4f : 2.6f);
     }
+    /* At ultra quality a wider glow too, from that shrunk to half its size
+     * and smeared twice more. */
+    if (gpu->ultra) {
+      Scene3dBloomUniforms hu;
+      SDL_zero(hu);
+      hu.params[0] = 1.0f / (float)target->glowWidth;
+      hu.params[1] = 1.0f / (float)target->glowHeight;
+      hu.params[2] = 3.0f;
+      scene3dScreenPass(gpu, target->wide[0], gpu->bloomPipeline,
+                        &target->glow[0], 1, &hu, sizeof hu);
+      scene3dSmear(gpu, target->wide[0], target->wide[1], target->wideWidth,
+                   target->wideHeight, 1.5f);
+      scene3dSmear(gpu, target->wide[0], target->wide[1], target->wideWidth,
+                   target->wideHeight, 3.0f);
+    }
   }
   if (gpu->contactOn) {
     scene3dScreenPass(gpu, target->open[0], gpu->contactPipeline,
                       &target->bright, 1, &gpu->contactUniforms,
                       sizeof gpu->contactUniforms);
-    /* Smeared, or each sample would show as a faint copy of whatever it
-     * found. */
-    scene3dSmear(gpu, target->open[0], target->open[1], target->openWidth,
-                 target->openHeight, 0.8f);
+    if (gpu->ultra) {
+      /* Smoothed a pixel and then two at a step, keeping to one
+       * distance, so the shading of one thing does not spread onto
+       * another. */
+      Scene3dBloomUniforms ku;
+      SDL_zero(ku);
+      ku.params[2] = 2.0f;
+      for (int round = 1; round <= 2; round++) {
+        ku.step[0] = (float)round / (float)target->openWidth;
+        ku.step[1] = 0.0f;
+        scene3dScreenPass(gpu, target->open[1], gpu->bloomPipeline,
+                          &target->open[0], 1, &ku, sizeof ku);
+        ku.step[0] = 0.0f;
+        ku.step[1] = (float)round / (float)target->openHeight;
+        scene3dScreenPass(gpu, target->open[0], gpu->bloomPipeline,
+                          &target->open[1], 1, &ku, sizeof ku);
+      }
+    } else {
+      /* Smeared, or each sample would show as a faint copy of whatever it
+       * found. */
+      scene3dSmear(gpu, target->open[0], target->open[1], target->openWidth,
+                   target->openHeight, 0.8f);
+    }
   }
-  SDL_GPUTexture *images[3];
+  SDL_GPUTexture *images[4];
   images[0] = target->bright;
   images[1] = gpu->glowOn ? target->glow[0] : gpu->white;
   images[2] = gpu->contactOn ? target->open[0] : gpu->white;
-  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, images, 3,
+  images[3] = gpu->ultra && gpu->glowOn ? target->wide[0] : gpu->white;
+  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, images, 4,
                     &gpu->finalUniforms, sizeof gpu->finalUniforms);
 }
 

@@ -33,6 +33,9 @@
  * is let go by as much as it is thinned, so none is drawn over what shows
  * through it, and none where the thinning begins.
  *
+ * Ultra quality shades corners its own way (ultraOpen), and passes the
+ * distance on in green for the smoothing that follows.
+ *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
@@ -54,6 +57,13 @@ cbuffer ContactUniforms : register(b0, space3) {
   float4 uFade;   /* x: how many of uFadeAt; w: how far past its reach the
                      thinning dies away */
   float4 uFadeAt[16]; /* xz: where trees are thinned; w: how far round */
+  float4 uUltra;  /* x: 1 shades corners as ultra quality does
+                     (ultraOpen); y: how far round a pixel it looks, in
+                     squares; z: strength; w: not used */
+  float4 uSize;   /* xy: the width and height in pixels of the image read,
+                     twice this one's; z: the
+                     reach in v of one square one unit from the eye; w: not
+                     used */
 };
 
 /* How thinned trees are at a pixel `here` from the eye, as the fragment
@@ -81,9 +91,92 @@ struct FragmentInput {
   float2 uv : TEXCOORD0;
 };
 
+/* Where in the world the surface at uv is, `along` from the eye along the
+ * way the eye looks. */
+float3 ultraPlace(float2 uv, float along) {
+  float4 farPoint = mul(uInvViewProj, float4(uv.x * 2.0 - 1.0,
+                                             1.0 - uv.y * 2.0, 1.0, 1.0));
+  float3 ray = normalize(farPoint.xyz / farPoint.w - uEye.xyz);
+  return uEye.xyz + ray * (along / max(dot(ray, uLook.xyz), 0.001));
+}
+
+/* Ultra quality's corners: how much of the open sky above a pixel's surface
+ * the things round it hide. The surface's slope comes from the distances of
+ * the pixels beside it, from whichever side is nearer to it so an edge does
+ * not bend it. Eight places in a small ball round it, turned by a fixed
+ * pattern of the pixel's place on the screen, each count by how far it rises
+ * over the surface and nothing when it is further from the pixel than the
+ * ball reaches, so a tank in front of far ground darkens nothing round it.
+ * Returns 1 in the open; the next pass smooths it, keeping to one distance. */
+float ultraOpen(float2 uv, float here) {
+  float2 texel = 1.0 / uSize.xy;
+  float3 at = ultraPlace(uv, here);
+  float right = abs(uDistance.SampleLevel(uSampler, uv + float2(texel.x, 0.0), 0.0).a);
+  float left  = abs(uDistance.SampleLevel(uSampler, uv - float2(texel.x, 0.0), 0.0).a);
+  float down  = abs(uDistance.SampleLevel(uSampler, uv + float2(0.0, texel.y), 0.0).a);
+  float up    = abs(uDistance.SampleLevel(uSampler, uv - float2(0.0, texel.y), 0.0).a);
+  float3 across = abs(right - here) < abs(left - here)
+      ? ultraPlace(uv + float2(texel.x, 0.0), right) - at
+      : at - ultraPlace(uv - float2(texel.x, 0.0), left);
+  float3 downward = abs(down - here) < abs(up - here)
+      ? ultraPlace(uv + float2(0.0, texel.y), down) - at
+      : at - ultraPlace(uv - float2(0.0, texel.y), up);
+  float3 facing = normalize(cross(downward, across));
+  if (dot(facing, uEye.xyz - at) < 0.0) {
+    facing = -facing;
+  }
+  float reach = uUltra.y;
+  /* The ball's radius on the screen, in v, kept to a few pixels at least and
+   * a twentieth of the picture at most. */
+  float spread = clamp(reach * uSize.z / here, 2.5 * texel.y, 0.05);
+  float2 squash = float2(uSize.y / uSize.x, 1.0);
+  /* A fixed pattern of 4 by 4 of this image's pixels turns each pixel's
+   * eight places. */
+  uint2 pixel = uint2(uv * uSize.xy * 0.5) & 3u;
+  static const float kTurn[16] = {
+    0.0,    0.5,    0.125,  0.625,
+    0.75,   0.25,   0.875,  0.375,
+    0.1875, 0.6875, 0.0625, 0.5625,
+    0.9375, 0.4375, 0.8125, 0.3125
+  };
+  float turn = kTurn[pixel.y * 4u + pixel.x] * 6.2831853;
+  float hidden = 0.0;
+  [unroll] for (int i = 0; i < 8; i++) {
+    float angle = turn + float(i) * 2.3999632;
+    float outward = sqrt((float(i) + 0.5) / 8.0);
+    float2 off = float2(cos(angle), sin(angle)) * outward * spread * squash;
+    float2 there = uv + off;
+    float along = abs(uDistance.SampleLevel(uSampler, there, 0.0).a);
+    if (along <= 0.0 || along > 50000.0) {
+      continue;
+    }
+    float3 way = ultraPlace(there, along) - at;
+    float apart2 = dot(way, way);
+    float rise = dot(facing, way) * rsqrt(max(apart2, 1e-6));
+    float within = saturate(1.0 - apart2 / (reach * reach));
+    hidden += saturate(rise - 0.12) * within;
+  }
+  return 1.0 - uUltra.z * saturate(hidden * (3.0 / 8.0));
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   float marked = uDistance.SampleLevel(uSampler, input.uv, 0.0).a;
   float here = abs(marked);
+  if (uUltra.x > 0.5) {
+    /* The distance goes along for the smoothing that follows. */
+    if (here <= 0.0 || here > uDepth.z) {
+      return float4(1.0, here, 0.0, 1.0);
+    }
+    /* Where a tree is thinned the distance is the tree's and not that of
+     * what shows through it: the shading there is unknown, -1 in green,
+     * and blue says so, which the smoothing spreads round it so that the
+     * last pass leaves the shading out round the thinned trees, and does
+     * not draw their outline over what shows through. */
+    if (marked < 0.0) {
+      return float4(1.0, -1.0, 1.0, 1.0);
+    }
+    return float4(ultraOpen(input.uv, here), here, 0.0, 1.0);
+  }
   if (here <= 0.0 || here > uDepth.z) {
     return float4(1.0, 1.0, 1.0, 1.0);
   }
