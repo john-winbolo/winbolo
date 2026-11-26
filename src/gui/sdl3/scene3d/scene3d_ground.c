@@ -3773,18 +3773,38 @@ static bool ultraSameLot(const GroundSquare *a, const GroundSquare *b) {
          ultraLotKey(a->mx, a->my) == ultraLotKey(b->mx, b->my);
 }
 
+/* Whether a square is building or what shooting a building leaves: a half
+ * building or rubble. */
+static bool ultraBuiltAt(const OverviewMap *om, int mx, int my) {
+  Scene3dGroundKind kind;
+  if (!inMap(mx, my)) return false;
+  kind = scene3dGroundKindOfTile(om->tile[mx][my]);
+  return kind == SCENE3D_GROUND_BUILDING ||
+         kind == SCENE3D_GROUND_HALF_BUILDING ||
+         kind == SCENE3D_GROUND_RUBBLE;
+}
+
 /* Whether a building square is part of a wall: a line one square thick that
- * runs on five squares or more through it. */
+ * runs on five squares or more through it. Half buildings and rubble count
+ * as building here, so that the rest of a wall stays a wall when part of it
+ * is shot down, and does not turn into a row of houses. */
 static bool ultraIsWall(const OverviewMap *om, int mx, int my) {
-  int run, k;
-  if (!buildingIsWall(om, mx, my)) return false;
+  int run, k, bx, by;
+  for (by = my - 1; by <= my; by++) {
+    for (bx = mx - 1; bx <= mx; bx++) {
+      if (ultraBuiltAt(om, bx, by) && ultraBuiltAt(om, bx + 1, by) &&
+          ultraBuiltAt(om, bx, by + 1) && ultraBuiltAt(om, bx + 1, by + 1)) {
+        return false;
+      }
+    }
+  }
   run = 1;
-  for (k = 1; k < 5 && isBuildingAt(om, mx - k, my); k++) run++;
-  for (k = 1; k < 5 && isBuildingAt(om, mx + k, my); k++) run++;
+  for (k = 1; k < 5 && ultraBuiltAt(om, mx - k, my); k++) run++;
+  for (k = 1; k < 5 && ultraBuiltAt(om, mx + k, my); k++) run++;
   if (run >= 5) return true;
   run = 1;
-  for (k = 1; k < 5 && isBuildingAt(om, mx, my - k); k++) run++;
-  for (k = 1; k < 5 && isBuildingAt(om, mx, my + k); k++) run++;
+  for (k = 1; k < 5 && ultraBuiltAt(om, mx, my - k); k++) run++;
+  for (k = 1; k < 5 && ultraBuiltAt(om, mx, my + k); k++) run++;
   return run >= 5;
 }
 
