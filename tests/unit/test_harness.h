@@ -24,6 +24,17 @@
         return 1;                                                           \
     } while (0)
 
+/* A test that has nothing to check here (an input it needs is not given)
+ * returns UT_SKIP_RC through UT_SKIP. The runner prints SKIP for it, it is
+ * not a failure, and CTest shows it as skipped for a test with
+ * SKIP_RETURN_CODE set to this value in CMakeLists.txt. */
+#define UT_SKIP_RC 77
+#define UT_SKIP(fmt, ...)                                                   \
+    do {                                                                    \
+        fprintf(stderr, "  skipped: " fmt "\n", ##__VA_ARGS__);             \
+        return UT_SKIP_RC;                                                  \
+    } while (0)
+
 #define UT_ASSERT(cond)                                                     \
     do {                                                                    \
         if (!(cond)) {                                                      \
@@ -584,6 +595,8 @@ int run_wbn_serverlist_scripts(void);
 int run_wbn_serverlist_server_text(void);
 int run_wbn_map_parse(void);
 int run_wbn_map_fetch_policy(void);
+int run_map_preview_fetch_policy(void);
+int run_local_map_index(void);
 int run_brain_crash_log_writes_file(void);
 int run_brain_crash_log_falls_back_to_luaptr(void);
 int run_brain_push_rules_written_on_change(void);
@@ -609,6 +622,7 @@ int run_brain_sandbox_hostile_astar_log_removed(void);
 int run_brain_sandbox_hostile_file_jail(void);
 int run_brain_sandbox_hostile_off_map_terrain(void);
 int run_brain_sandbox_jit_limits(void);
+int run_brain_sandbox_luajit_no_ffi(void);
 int run_brain_msgh_budget_kill_no_traceback(void);
 int run_brain_msgh_real_error_keeps_traceback(void);
 int run_brain_inbox_push_peek_fifo(void);
@@ -1347,6 +1361,29 @@ int run_team_sides_team_chat_follows_sides(void);
 int run_team_sides_panels_follow_team(void);
 int run_team_sides_infection_puts_leaver_back(void);
 int run_team_sides_rejoin_is_a_joiner(void);
+int run_team_sides_rejoin_keeps_team(void);
+int run_team_sides_rejoin_keeps_team_no_pills(void);
+int run_team_sides_rejoin_solo_keeps_team(void);
+int run_team_sides_join_without_rejoin_is_new(void);
+int run_team_sides_rejoin_next_round_is_new(void);
+int run_team_sides_rejoin_can_ally_refused(void);
+int run_team_sides_rejoin_ranked_keeps_team(void);
+int run_team_sides_rejoin_full_table_drops_oldest(void);
+int run_team_sides_rejoin_team_waits_for_rejoiner(void);
+int run_team_sides_rejoin_all_numbers_held(void);
+int run_team_sides_rejoin_timed_out_frees_team(void);
+int run_team_sides_rejoin_age_counts_frames(void);
+int run_team_sides_rejoin_unsigned_restores_at_join(void);
+int run_team_sides_rejoin_signed_in_waits(void);
+int run_team_sides_rejoin_signed_in_restored(void);
+int run_team_sides_rejoin_signed_in_solo_keeps_team(void);
+int run_team_sides_rejoin_signed_in_moved_seat_kept(void);
+int run_team_sides_rejoin_signed_in_leave_clears(void);
+int run_team_sides_rejoin_signed_in_outlives_same_name_join(void);
+int run_team_sides_rejoin_signed_in_outlives_same_name_rejoin(void);
+int run_team_sides_rejoin_signed_in_keeps_address(void);
+int run_team_sides_rejoin_signed_in_name_taken_restored(void);
+int run_team_sides_rejoin_no_record_confirm_changes_nothing(void);
 int run_team_sides_joiner_slot_before_join(void);
 int run_team_sides_lobby_joiner_keeps_rule(void);
 int run_team_sides_lobby_drops_empty_teams(void);
@@ -1389,8 +1426,41 @@ int run_server_overrun_stats_due(void);
 int run_lv_player_lag_read(void);
 int run_lv_lag_track(void);
 int run_lv_lag_ring(void);
+/* The lag view's pillboxes and map, one round trip back (lv_lag.h). */
+int run_lv_lag_rtt_back(void);
+int run_lv_lag_ring_back(void);
+int run_lv_lag_map_undo(void);
+int run_lv_lag_view_map(void);
+/* Options > Base Numbers: the bases in the view (test_lv_calibration.c). */
+int run_lv_base_spots(void);
+int run_lv_lag_view_toggle(void);
 int run_lv_lag_feature_default_off(void);
 int run_lv_lag_view_draw(void);
+/* The lag view draws the chosen player's own shells at the present
+ * (test_lv_calibration.c), and the shell owner matcher on a recording, on
+ * ask only (WB_LV_OWNER_WBV). */
+int run_lv_lag_view_own_shells(void);
+int run_lv_lag_view_lost_owner(void);
+int run_lv_lag_view_shell_snapshot(void);
+int run_lv_shell_owner_recording(void);
+/* The shell owner matcher (lv_shell_owner.h), against the game's shell code
+ * (test_lv_shell_owner.c). */
+int run_lv_shell_owner_rules(void);
+int run_lv_shell_owner_real_flight(void);
+int run_lv_shell_owner_start(void);
+int run_lv_shell_owner_link(void);
+int run_lv_shell_owner_one_line(void);
+int run_lv_shell_owner_ids(void);
+/* The lag view's early blast toggle (test_lv_early_blast.c). */
+int run_lv_early_blast_rules(void);
+int run_lv_early_blast_ended(void);
+int run_lv_early_blast_frames(void);
+int run_lv_early_blast_match(void);
+int run_lv_early_blast_hide(void);
+int run_lv_early_blast_needs_own_shells(void);
+int run_lv_early_blast_same_place(void);
+int run_lv_early_blast_many_players(void);
+int run_lv_early_blast_watch_miss(void);
 int run_lv_lag_view_rename(void);
 /* The viewer reads log_OverrunStats records and gives the one at the playhead. */
 int run_lv_overrun_read(void);
@@ -2636,6 +2706,14 @@ int run_loopback_join_loss(void);
 int run_lgm_wall_behind_tank_under_fire_lagged(void);
 int run_lgm_wall_behind_tank_under_fire_nolag(void);
 int run_loopback_password(void);
+/* The server rewinding a builder to where the firing side saw him when a
+ * shell goes off near him (test_lgm_kill_rewind.c): a lagged shooter, its
+ * clean-link control, the rewind window's bound, and a pill shell that tests
+ * the man where he is, whatever his owner's lag. */
+int run_lgm_kill_rewind_lagged_shooter(void);
+int run_lgm_kill_rewind_nolag_control(void);
+int run_lgm_kill_rewind_bounded(void);
+int run_lgm_kill_rewind_pill_owner_lag(void);
 int run_loopback_lobby_running_loss(void);
 /* Quiet-lobby reliable control delivery under loss with no input flowing:
  * proves control acks ride the standalone PACKET_CHANNEL trailer. */
@@ -2788,6 +2866,20 @@ int run_gate1_host_noop(void);
 int run_interp_jitter_e2e(void);
 
 int run_join_version_gate(void);
+int run_join_ask_rejoin_live_record_asks(void);
+int run_join_ask_rejoin_without_flag_joins(void);
+int run_join_ask_rejoin_want_rejoin_joins(void);
+int run_join_ask_rejoin_no_record_joins(void);
+int run_join_ask_rejoin_timed_out_joins(void);
+int run_join_locked_rejoin_address_seats(void);
+int run_join_locked_rejoin_no_match_rejects(void);
+int run_join_locked_rejoin_wbn_sign_in_not_seated(void);
+int run_join_locked_rejoin_wbn_verified_seats(void);
+int run_join_locked_rejoin_wbn_fail_rejects(void);
+int run_join_locked_rejoin_wbn_other_name_rejects(void);
+int run_join_locked_rejoin_wbn_timeout_rejects(void);
+int run_join_locked_rejoin_ask_gets_question(void);
+int run_join_locked_rejoin_unlocked_unchanged(void);
 
 /* Per-source-IP JOIN rate limit (test_join_rate_limit.c): a burst of valid
  * JOINs from distinct loopback ephemeral ports (one source IP) draws at most
@@ -3262,6 +3354,8 @@ int run_lgm_blast_shape_mac_area(void);
 int run_lgm_blast_shape_solid_square(void);
 int run_lgm_blast_shape_classic_matches_old(void);
 int run_lgm_blast_shape_pill_range(void);
+int run_lgm_blast_shape_classic_144(void);
+int run_lgm_blast_shape_for_version(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
@@ -4770,6 +4864,7 @@ int run_lv_scripts_json_wrong_version(void);
 int run_lv_scripts_json_hostile_values(void);
 int run_lv_scripts_json_over_cap(void);
 int run_lv_scripts_json_close_clears(void);
+int run_lv_scripts_json_blast_shape_by_version(void);
 /* The log viewer's rules at the playhead (test_lv_rule_changes.c, with the
  * rule-change round recorded by lv_scripts_fixture.c): a mid-round change
  * collected at load, LvRules right after seeking either way, a plain round
@@ -4782,6 +4877,7 @@ int run_lv_rule_changes_hostile(void);
 int run_lv_rule_changes_live_feed(void);
 int run_lv_rule_changes_armour_levels(void);
 int run_lv_rule_changes_live_same_tick(void);
+int run_lv_rule_changes_lgm_blast_shape_outside(void);
 /* The log viewer's scenario panels, scores, announcement and markers at the
  * playhead (test_lv_presentation.c, with the presentation round recorded by
  * lv_scripts_fixture.c): a hand-written log played through and seeked both
@@ -4866,6 +4962,19 @@ int run_lv_tank_status_sums(void);
 /* The bars the log viewer draws over each tank (test_lv_tank_bars.c): their
  * size and place for a size of map square, the filled part, the colours. */
 int run_lv_tank_bars_sums(void);
+/* The hit areas the log viewer draws round each tank and each builder
+ * (test_lv_hitbox.c): the engine's tank circle and builder catch test. */
+int run_lv_hitbox_sums(void);
+int run_lv_hitbox_lgm_fit(void);
+int run_lv_hitbox_lgm_pick(void);
+int run_lv_hitbox_outline(void);
+/* The tank's hit zone from a recording's version (test_lv_calibration.c). */
+int run_lv_hitbox_zone_from_version(void);
+/* The hit rules the engine and the log viewer share (test_hit_rules.c):
+ * the builder rule against the engine's death test today, and the tank
+ * rule against the engine's sums before they moved to hit_rules.h. */
+int run_hit_rules_builder_matches_engine(void);
+int run_hit_rules_tank_matches_engine(void);
 /* A click on a tank on the log viewer's map (test_lv_tank_pick.c): which
  * tank a point is on, and where the mark round the selected one goes. */
 int run_lv_tank_pick_sums(void);
@@ -4883,6 +4992,8 @@ int run_lv_dock_clear_layout(void);
 int run_lv_dock_clear_rects(void);
 int run_lv_dock_clear_map(void);
 int run_lv_dock_clear_prefs(void);
+/* The Tank panel's length there follows its lag section. */
+int run_lv_dock_clear_room_len(void);
 /* The arrangement of the sidebars a new user starts with
  * (test_lv_dock_clear.c, lv_dock_default.h). */
 int run_lv_dock_default_layout(void);
@@ -5007,6 +5118,11 @@ int run_lv_jump_targets(void);
 int run_lv_jump_anim_lands(void);
 int run_lv_jump_anim_steps(void);
 int run_lv_jump_anim_time(void);
+int run_lv_jump_anim_retarget(void);
+int run_lv_base_near_pick(void);
+int run_lv_base_near_range(void);
+int run_lv_base_near_bars(void);
+int run_lv_base_near_game_screen(void);
 
 /* The four presentation control events (test_scenario_presentation_codec.c):
  * their body codecs against hand-written bytes, the refusals a short or

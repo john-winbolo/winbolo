@@ -1201,6 +1201,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/lobby_start_list.cpp
     src/gui/sdl3/map_preview_view.cpp
     src/gui/sdl3/map_preview_fetch.cpp
+    src/gui/sdl3/local_map_index.c
     src/gui/sdl3/overview_camera.cpp
     src/gui/sdl3/overview_fog.cpp
     src/gui/sdl3/overview_hud_layout.cpp
@@ -2140,6 +2141,9 @@ set(CLIENT_SOURCES
     src/gui/sdl3/lobby_start_list.cpp
     src/gui/sdl3/map_preview_view.cpp
     src/gui/sdl3/map_preview_fetch.cpp
+    # The .map files on this machine by md5, which map_preview_fetch.cpp
+    # looks in before it asks WinBolo.net.
+    src/gui/sdl3/local_map_index.c
     src/gui/sdl3/overview_camera.cpp
     src/gui/sdl3/overview_fog.cpp
     src/gui/sdl3/overview_hud_layout.cpp
@@ -4639,6 +4643,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_wbn_serverlist.c
     tests/unit/test_wbn_map.c
     tests/unit/test_wbn_map_fetch_policy.c
+    # The game finder's map preview: when a failed lookup is tried again
+    # (header-only), and finding a .map file on this machine by md5.
+    tests/unit/test_map_preview_fetch_policy.c
+    tests/unit/test_local_map_index.c
+    src/gui/sdl3/local_map_index.c
     tests/unit/test_brain_crash_log.c
     tests/unit/test_brain_binding_bounds.c
     tests/unit/test_brain_sandbox_hostile.c
@@ -4899,6 +4908,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     # A builder walled in behind his own tank while a pillbox shoots at it,
     # over a lagged link and a clean one.
     tests/unit/test_lgm_under_fire.c
+    # The server rewinding a builder when a shell goes off near him.
+    tests/unit/test_lgm_kill_rewind.c
     # The client's own check of the rules table before it keeps one.
     tests/unit/test_sim_rules_client_check.c
     # The sixteen pillbox pictures against a pill armour cap above 15.
@@ -4913,6 +4924,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_gate1_integration.c
     tests/unit/test_interp_jitter_e2e.c
     tests/unit/test_join_version_gate.c
+    tests/unit/test_join_ask_rejoin.c
+    tests/unit/test_join_locked_rejoin.c
     tests/unit/test_join_rate_limit.c
     # A password-protected server: the INFO ping flag, the incorrect-password
     # reject's langid at the client, and a join with the right password.
@@ -5310,6 +5323,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # clip-time fit resolves base cells from the log's own snapshots
     # (test_lv_calibration.c).
     tests/unit/test_lv_calibration.c
+    # The lag view's shell owner matcher against the game's shell code
+    # (test_lv_shell_owner.c).
+    tests/unit/test_lv_shell_owner.c
+    # The lag view's early blast toggle (test_lv_early_blast.c).
+    tests/unit/test_lv_early_blast.c
     # Log viewer snapshot index: time lookups and a ten-day log's worth of
     # entries (test_lv_snapshot_index.c).
     tests/unit/test_lv_snapshot_index.c
@@ -5398,6 +5416,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The bars the viewer draws over each tank: where they go, how full
     # they are and their colours (lv_tank_bars.h, header only).
     tests/unit/test_lv_tank_bars.c
+    # The hit areas the viewer draws round each tank and each builder: the
+    # engine's own rules (lv_hitbox.h and hit_rules.h, header only).
+    tests/unit/test_lv_hitbox.c
+    # The hit rules the engine and the log viewer share (hit_rules.h).
+    tests/unit/test_hit_rules.c
     # A click on a tank on the viewer's map: which tank a point is on and
     # the mark round the selected one (lv_tank_pick.h, header only).
     tests/unit/test_lv_tank_pick.c
@@ -5448,6 +5471,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # how many steps, the log time of each and which is due when
     # (lv_jump_anim.h, header only).
     tests/unit/test_lv_jump_anim.c
+    # The base the viewer's Tank panel shows under the gauges: picked as
+    # the game picks it, and its bars (lv_base_near.h, header only).
+    tests/unit/test_lv_base_near.c
     # The builder marker over each tank on the viewer's map: where it goes,
     # the arrow's direction, the countdown and the table of the times a
     # builder was away (lv_builder_status.h, header only).
@@ -6091,6 +6117,8 @@ set(_unit_test_names
     wbn_serverlist_server_text
     wbn_map_parse
     wbn_map_fetch_policy
+    map_preview_fetch_policy
+    local_map_index
     brain_crash_log_writes_file
     brain_crash_log_falls_back_to_luaptr
     brain_push_rules_written_on_change
@@ -6116,6 +6144,7 @@ set(_unit_test_names
     brain_sandbox_hostile_file_jail
     brain_sandbox_hostile_off_map_terrain
     brain_sandbox_jit_limits
+    brain_sandbox_luajit_no_ffi
     brain_msgh_budget_kill_no_traceback
     brain_msgh_real_error_keeps_traceback
     brain_inbox_push_peek_fifo
@@ -6234,8 +6263,33 @@ set(_unit_test_names
     lv_player_lag_read
     lv_lag_track
     lv_lag_ring
+    lv_lag_rtt_back
+    lv_lag_ring_back
+    lv_lag_map_undo
+    lv_lag_view_toggle
     lv_lag_feature_default_off
     lv_lag_view_draw
+    lv_lag_view_own_shells
+    lv_lag_view_lost_owner
+    lv_lag_view_shell_snapshot
+    lv_lag_view_map
+    lv_base_spots
+    lv_shell_owner_recording
+    lv_shell_owner_rules
+    lv_shell_owner_real_flight
+    lv_shell_owner_start
+    lv_shell_owner_link
+    lv_shell_owner_one_line
+    lv_shell_owner_ids
+    lv_early_blast_rules
+    lv_early_blast_ended
+    lv_early_blast_frames
+    lv_early_blast_match
+    lv_early_blast_hide
+    lv_early_blast_needs_own_shells
+    lv_early_blast_same_place
+    lv_early_blast_many_players
+    lv_early_blast_watch_miss
     lv_lag_view_rename
     lv_overrun_read
     log_roundtrip_ping
@@ -6400,6 +6454,29 @@ set(_unit_test_names
     team_sides_panels_follow_team
     team_sides_infection_puts_leaver_back
     team_sides_rejoin_is_a_joiner
+    team_sides_rejoin_keeps_team
+    team_sides_rejoin_keeps_team_no_pills
+    team_sides_rejoin_solo_keeps_team
+    team_sides_join_without_rejoin_is_new
+    team_sides_rejoin_next_round_is_new
+    team_sides_rejoin_can_ally_refused
+    team_sides_rejoin_ranked_keeps_team
+    team_sides_rejoin_full_table_drops_oldest
+    team_sides_rejoin_team_waits_for_rejoiner
+    team_sides_rejoin_all_numbers_held
+    team_sides_rejoin_timed_out_frees_team
+    team_sides_rejoin_age_counts_frames
+    team_sides_rejoin_unsigned_restores_at_join
+    team_sides_rejoin_signed_in_waits
+    team_sides_rejoin_signed_in_restored
+    team_sides_rejoin_signed_in_solo_keeps_team
+    team_sides_rejoin_signed_in_moved_seat_kept
+    team_sides_rejoin_signed_in_leave_clears
+    team_sides_rejoin_signed_in_outlives_same_name_join
+    team_sides_rejoin_signed_in_outlives_same_name_rejoin
+    team_sides_rejoin_signed_in_keeps_address
+    team_sides_rejoin_signed_in_name_taken_restored
+    team_sides_rejoin_no_record_confirm_changes_nothing
     team_sides_joiner_slot_before_join
     team_sides_lobby_joiner_keeps_rule
     team_sides_lobby_drops_empty_teams
@@ -6939,6 +7016,8 @@ set(_unit_test_names
     lgm_blast_shape_solid_square
     lgm_blast_shape_classic_matches_old
     lgm_blast_shape_pill_range
+    lgm_blast_shape_classic_144
+    lgm_blast_shape_for_version
     teleport_erases_tank_rewind_record
     teleport_shell_hits_new_place
     teleport_rewind_refills
@@ -6964,6 +7043,13 @@ set(_unit_test_names
     lgm_wall_behind_tank_under_fire_lagged
     lgm_wall_behind_tank_under_fire_nolag
     loopback_password
+    # The server rewinding a builder when a shell goes off near him: a lagged
+    # shooter, its clean-link control, the rewind window's bound, and a pill
+    # shell testing the man where he is, whatever his owner's lag.
+    lgm_kill_rewind_lagged_shooter
+    lgm_kill_rewind_nolag_control
+    lgm_kill_rewind_bounded
+    lgm_kill_rewind_pill_owner_lag
     loopback_lobby_running_loss
     loopback_quiet_lobby_control_loss
     loopback_command_liveness
@@ -7034,6 +7120,20 @@ set(_unit_test_names
     gate1_host_noop
     interp_jitter_e2e
     join_version_gate
+    join_ask_rejoin_live_record_asks
+    join_ask_rejoin_without_flag_joins
+    join_ask_rejoin_want_rejoin_joins
+    join_ask_rejoin_no_record_joins
+    join_ask_rejoin_timed_out_joins
+    join_locked_rejoin_address_seats
+    join_locked_rejoin_no_match_rejects
+    join_locked_rejoin_wbn_sign_in_not_seated
+    join_locked_rejoin_wbn_verified_seats
+    join_locked_rejoin_wbn_fail_rejects
+    join_locked_rejoin_wbn_other_name_rejects
+    join_locked_rejoin_wbn_timeout_rejects
+    join_locked_rejoin_ask_gets_question
+    join_locked_rejoin_unlocked_unchanged
     join_rate_limit
     cookie_handshake
     map_amp_gate
@@ -8214,6 +8314,7 @@ set(_unit_test_names
     lv_scripts_json_hostile_values
     lv_scripts_json_over_cap
     lv_scripts_json_close_clears
+    lv_scripts_json_blast_shape_by_version
     lv_rule_changes_collected
     lv_rule_changes_seek
     lv_rule_changes_plain_round
@@ -8221,6 +8322,7 @@ set(_unit_test_names
     lv_rule_changes_live_feed
     lv_rule_changes_armour_levels
     lv_rule_changes_live_same_tick
+    lv_rule_changes_lgm_blast_shape_outside
     lv_presentation_seek
     lv_presentation_hostile
     lv_presentation_scripted_round
@@ -8259,6 +8361,13 @@ set(_unit_test_names
     lv_overview_neutral_row
     lv_tank_status_sums
     lv_tank_bars_sums
+    lv_hitbox_sums
+    lv_hitbox_lgm_fit
+    lv_hitbox_lgm_pick
+    lv_hitbox_outline
+    lv_hitbox_zone_from_version
+    hit_rules_builder_matches_engine
+    hit_rules_tank_matches_engine
     lv_tank_pick_sums
     lv_marks_fade
     lv_window_size_parse
@@ -8268,6 +8377,7 @@ set(_unit_test_names
     lv_dock_clear_rects
     lv_dock_clear_map
     lv_dock_clear_prefs
+    lv_dock_clear_room_len
     lv_dock_default_layout
     lv_dump_recorded_round
     lv_spmap_owner_table
@@ -8347,6 +8457,11 @@ set(_unit_test_names
     lv_jump_anim_lands
     lv_jump_anim_steps
     lv_jump_anim_time
+    lv_jump_anim_retarget
+    lv_base_near_pick
+    lv_base_near_range
+    lv_base_near_bars
+    lv_base_near_game_screen
     scn_presentation_codec_bodies
     scn_presentation_codec_refuses_short
     scn_presentation_decoder_sets_broadcast
@@ -8600,6 +8715,9 @@ endforeach()
 # A 4 MiB package over the loopback bulk channel is a few thousand pumps of
 # at least a millisecond each; give it room on a loaded machine.
 set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
+# A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
+# without it, which CTest then shows as skipped.
+set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---------------------------------------------------------------------------
 # WinBoloWbnTests -- the WinBolo.net HTTP layer against a local TCP listener.
@@ -8632,6 +8750,8 @@ add_executable(WinBoloWbnTests
     tests/wbn/test_wbn_queue_cap.c
     tests/wbn/test_wbn_forced_update_full_queue.c
     tests/wbn/test_wbn_scenario_fields.c
+    tests/wbn/test_wbn_map_lookup_restarts_http.c
+    tests/wbn/test_wbn_stop_during_lookup.c
     src/bolo/global.c
     src/common/prefs.c
     src/common/prefs_doc.c
@@ -8714,6 +8834,19 @@ set_tests_properties(wbn.forced_update_full_queue PROPERTIES TIMEOUT 120)
 add_test(NAME wbn.scenario_fields
          COMMAND $<TARGET_FILE:WinBoloWbnTests> scenario_fields)
 set_tests_properties(wbn.scenario_fields PROPERTIES TIMEOUT 60)
+
+# One map lookup after httpDestroy, the state the game finder posts in when a
+# login check, a game or the WinBolo.net map browser ended last. No hold.
+add_test(NAME wbn.map_lookup_restarts_http
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> map_lookup_restarts_http)
+set_tests_properties(wbn.map_lookup_restarts_http PROPERTIES TIMEOUT 60)
+
+# httpDestroy, and a whole start and stop, while a map lookup is held open by
+# the listener: what joining or leaving a game does to a preview still on its
+# way. One 1.5 s hold.
+add_test(NAME wbn.stop_during_lookup
+         COMMAND $<TARGET_FILE:WinBoloWbnTests> stop_during_lookup)
+set_tests_properties(wbn.stop_during_lookup PROPERTIES TIMEOUT 60)
 
 # ---- Include-rule check: the scenario surface is invisible to a frontend --
 # src/bolo/scenario_api/ is on the include path of scenario_host, sim_owner

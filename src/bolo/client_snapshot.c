@@ -1302,12 +1302,18 @@ void clientApplySnapshot(ClientSim *csPtr,
             tankSetFirstLeft(&MY_TANK(csPtr), tanks[i].firstLeft);
             tankSetFirstRight(&MY_TANK(csPtr), tanks[i].firstRight);
             tankSetReload(&MY_TANK(csPtr), tanks[i].reload);
-            /* No snapshot carries the residual speed or the part of a unit
-             * held under tank_free_steering, so the replay starts from what
-             * this client had after the acknowledged input. */
-            clientStateRestoreResidual(&csPtr->clientState,
-                                       hdr->lastProcessedInput,
-                                       &MY_TANK(csPtr));
+            /* The replay starts from the speed the server's tank had saved
+             * up towards its next move. Left at this client's newest value
+             * instead, a tank slower than tank_min_move replays its moves on
+             * other ticks than the server's and every snapshot shifts it a
+             * tick's travel one way and then back. */
+            tankSetResidualSpeed(&MY_TANK(csPtr), tanks[i].residualSpeed);
+            /* No snapshot carries the part of a unit held under
+             * tank_free_steering, so the replay starts from what this
+             * client held after the acknowledged input. */
+            clientStateRestoreTravelFrac(&csPtr->clientState,
+                                         hdr->lastProcessedInput,
+                                         &MY_TANK(csPtr));
 
             /* Replay unacknowledged inputs (suppress sounds/side effects) */
             csPtr->sim.isPredicting = TRUE;
@@ -1362,8 +1368,8 @@ void clientApplySnapshot(ClientSim *csPtr,
                     tankSetShells(&csPtr->sim, &MY_TANK(csPtr), tankGetShells(&MY_TANK(csPtr)) - 1);
                   }
                 }
-                clientStateNoteResidual(&csPtr->clientState, tick,
-                                        &MY_TANK(csPtr));
+                clientStateNoteTravelFrac(&csPtr->clientState, tick,
+                                          &MY_TANK(csPtr));
               }
             }
             csPtr->sim.replayTick = 0;

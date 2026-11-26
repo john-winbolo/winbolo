@@ -78,27 +78,23 @@ void clientStateRecordInput(ClientState *cs, const InputPacket *pkt) {
     cs->newestInput = pkt->tick;
 }
 
-void clientStateNoteResidual(ClientState *cs, uint32_t tick, tank *predictedTank) {
+void clientStateNoteTravelFrac(ClientState *cs, uint32_t tick, tank *predictedTank) {
     uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
+    int16_t fracX = 0;
+    int16_t fracY = 0;
     if (*predictedTank == NULL || cs->history[idx].tick != tick) {
         return;
     }
-    cs->residualAfter[idx] = tankGetResidualSpeed(predictedTank);
-    {
-        int16_t fracX = 0;
-        int16_t fracY = 0;
-        tankGetTravelFrac(predictedTank, &fracX, &fracY);
-        cs->travelFracXAfter[idx] = fracX;
-        cs->travelFracYAfter[idx] = fracY;
-    }
+    tankGetTravelFrac(predictedTank, &fracX, &fracY);
+    cs->travelFracXAfter[idx] = fracX;
+    cs->travelFracYAfter[idx] = fracY;
 }
 
-void clientStateRestoreResidual(const ClientState *cs, uint32_t tick, tank *predictedTank) {
+void clientStateRestoreTravelFrac(const ClientState *cs, uint32_t tick, tank *predictedTank) {
     uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
     if (*predictedTank == NULL || cs->history[idx].tick != tick) {
         return;
     }
-    tankSetResidualSpeed(predictedTank, cs->residualAfter[idx]);
     tankSetTravelFrac(predictedTank, cs->travelFracXAfter[idx],
                       cs->travelFracYAfter[idx]);
 }
@@ -130,7 +126,7 @@ void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket 
      * tankUpdate during death would trigger tankDeath on the client
      * side, picking a different start position than the server. */
     if (tankIsDestroyed(predictedTank) || tankGetDeathWait(predictedTank) > 0) {
-        clientStateNoteResidual(cs, pkt->tick, predictedTank);
+        clientStateNoteTravelFrac(cs, pkt->tick, predictedTank);
         return;
     }
 
@@ -160,81 +156,5 @@ void clientStatePredictTick(ClientSim *csim, ClientState *cs, const InputPacket 
         clientStateTankUpdate(sim, predictedTank, tb, inBrain, pkt);
     }
     sim->isPredicting = FALSE;
-    clientStateNoteResidual(cs, pkt->tick, predictedTank);
-}
-
-bool clientStateReconcile(ClientSim *csim, ClientState *cs, uint32_t lastProcessedInput,
-                          tank *predictedTank, tank serverTank,
-                          GameSim *sim) {
-    WORLD predX, predY, servX, servY;
-    TURNTYPE predAngle, servAngle;
-    uint32_t tick;
-    int32_t dx, dy;
-
-    if (*predictedTank == NULL || serverTank == NULL) {
-        return FALSE;
-    }
-
-    /* Update oldest unacked based on server acknowledgment */
-    cs->oldestUnacked = lastProcessedInput + 1;
-
-    /* Compare predicted position and angle with server state */
-    tankGetWorld(predictedTank, &predX, &predY);
-    tankGetWorld(&serverTank, &servX, &servY);
-    predAngle = tankGetAngle(predictedTank);
-    servAngle = tankGetAngle(&serverTank);
-
-    dx = (int32_t)predX - (int32_t)servX;
-    dy = (int32_t)predY - (int32_t)servY;
-
-    /* Always sync server-authoritative resource state */
-    tankSyncResources(*predictedTank, serverTank);
-
-    if (dx == 0 && dy == 0 && predAngle == servAngle) {
-        /* Prediction was correct — no correction needed */
-        return FALSE;
-    }
-
-    /* Prediction was wrong — snap to server state and replay */
-    tankSnapToServer(*predictedTank, serverTank);
-
-    /* Replay all unacknowledged inputs (suppress sounds/side effects) */
-    sim->isPredicting = TRUE;
-    for (tick = cs->oldestUnacked; tick <= cs->newestInput; tick++) {
-        uint8_t idx = tick & (CLIENT_INPUT_HISTORY_SIZE - 1);
-        InputPacket *histPkt = &cs->history[idx];
-        bool isKeysTick;
-        tankButton tb;
-
-        /* Verify this slot holds the expected tick */
-        if (histPkt->tick != tick) {
-            continue;
-        }
-
-        isKeysTick = (tick % 2) == 1;
-        tb = translateButtons(histPkt->buttons);
-
-        /* Replay gunsight adjustments */
-        {
-            uint8_t gsAdj = (histPkt->flags & INPUT_FLAG_GUNSIGHT_MASK) >> INPUT_FLAG_GUNSIGHT_SHIFT;
-            if (gsAdj == 1) {
-                tankGunsightIncrease(csim, sim, predictedTank);
-            } else if (gsAdj == 2) {
-                tankGunsightDecrease(csim, sim, predictedTank);
-            }
-        }
-
-        if (isKeysTick) {
-            BYTE bmx = tankGetMX(predictedTank);
-            BYTE bmy = tankGetMY(predictedTank);
-            tankTurn(sim, predictedTank, bmx, bmy, tb);
-        } else {
-            /* Replay without shooting to avoid duplicate shells */
-            clientStateTankUpdate(sim, predictedTank, tb, FALSE, histPkt);
-        }
-        clientStateNoteResidual(cs, tick, predictedTank);
-    }
-    sim->isPredicting = FALSE;
-
-    return TRUE;
+    clientStateNoteTravelFrac(cs, pkt->tick, predictedTank);
 }

@@ -186,6 +186,11 @@ extern void lv_screenGetOffsets(BYTE *x, BYTE *y);
 /* The recording's ground heights, or NULL for a flat map (blocks.h). */
 extern const uint8_t *lv_blocksGetHeights(void);
 
+/* The stock of the base the game shows for the tank in slot: the same base
+ * as the Tank panel's near base (screen.c). FALSE and zeros when none is
+ * near. */
+extern bool lv_screenNearBaseStock(BYTE slot, BYTE *shells, BYTE *mines, BYTE *armour);
+
 /* --- Module statics ----------------------------------------------- */
 
 /* Mirrors live-game openInGameFonts: 4 primary + 4 SlabK fallback. */
@@ -1078,8 +1083,9 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
    * snapshot's player block carries the camera tank's stocks and a
    * log_TankSetStock record carries each change between snapshots. A
    * recording written before either was recorded reads as zero and the bars
-   * draw empty. Base bars stay empty — the camera tank's view doesn't
-   * spectate a specific base. */
+   * draw empty. The base bars show the base the Tank panel shows for the
+   * camera tank (lv_screenNearBaseStock): the nearest neutral or allied one
+   * in base_status_range, none while the tank is dead. */
   {
     BYTE shells = 0, mines = 0, armour = 0, trees = 0;
     if (lv_gameViewIsHudAlive(camera)) {
@@ -1089,9 +1095,11 @@ void lv_drawGameViewFrame(void *screenView, void *mineView,
     lv_gameViewGetTankFulls(&fullShells, &fullMines, &fullArmour, &fullTrees);
     sdl3DrawStatusTankBars(0, 0, shells, mines, armour, trees,
                            fullShells, fullMines, fullArmour, fullTrees);
+    BYTE baseShells = 0, baseMines = 0, baseArmour = 0;
+    lv_screenNearBaseStock(camera, &baseShells, &baseMines, &baseArmour);
     BYTE baseFullShells, baseFullMines, baseFullArmour;
     lv_gameViewGetBaseFulls(&baseFullShells, &baseFullMines, &baseFullArmour);
-    sdl3DrawStatusBaseBars(0, 0, /* shells */ 0, /* mines */ 0, /* armour */ 0,
+    sdl3DrawStatusBaseBars(0, 0, baseShells, baseMines, baseArmour,
                            baseFullShells, baseFullMines, baseFullArmour, FALSE);
   }
 

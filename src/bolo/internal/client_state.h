@@ -65,20 +65,13 @@ typedef struct {
                                      * outgoing inputs as viewTick for exact lag
                                      * compensation. Zeroed with the rest of the
                                      * connection state by clientStateCreate. */
-    /* The predicted tank's residual speed after each input in history was
-     * applied, in the same slots. A tank under tank_min_move moves only on
-     * the ticks its saved-up speed reaches it, and no snapshot carries how much
-     * the server's tank has saved, so a replay starts from what this client
-     * had saved after the input the snapshot acknowledges. Starting it from
-     * the newest tick's value instead put the replayed tank a tick out of
-     * step with the server whenever the tank was moving that slowly: in
-     * swamp, pulling away from rest, and up a hill under height_slope_speed. */
-    uint8_t residualAfter[CLIENT_INPUT_HISTORY_SIZE];
-    /* The same for the part of a world unit a tank under tank_free_steering
-     * holds on each axis (tankGetTravelFrac), which no snapshot carries
-     * either. Without it a replay would start the tank's travel along its
-     * facing a fraction of a unit away from the server's, and the two would
-     * move their odd unit on different ticks. */
+    /* The part of a world unit a tank under tank_free_steering holds on
+     * each axis (tankGetTravelFrac) after each input in history was
+     * applied, in the same slots. No snapshot carries it, so a replay
+     * starts from what this client held after the input the snapshot
+     * acknowledges. Without it a replay would start the tank's travel along
+     * its facing a fraction of a unit away from the server's, and the two
+     * would move their odd unit on different ticks. */
     int16_t travelFracXAfter[CLIENT_INPUT_HISTORY_SIZE];
     int16_t travelFracYAfter[CLIENT_INPUT_HISTORY_SIZE];
     bool initialized;
@@ -154,48 +147,26 @@ void clientStatePredictTick(struct ClientSim *csim, ClientState *cs, const Input
                             bool isKeysTick, bool inBrain);
 
 /*********************************************************
- *NAME:          clientStateReconcile
+ *NAME:          clientStateNoteTravelFrac
  *PURPOSE:
- *  Compares the predicted tank with the server's
- *  authoritative tank. If they differ, snaps the
- *  predicted tank to the server's state and replays
- *  all unacknowledged inputs.
+ *  Records the part of a unit the predicted tank holds
+ *  under tank_free_steering as it stands after the input
+ *  with this tick was applied, predicted or replayed.
+ *  Nothing is recorded for a tick history does not hold.
  *
- *  Returns TRUE if a correction was applied.
- *
- *ARGUMENTS:
- *  cs                 - Pointer to ClientState
- *  lastProcessedInput - Tick of last input server processed
- *  predictedTank      - Pointer to the client's predicted tank
- *  serverTank         - The server's authoritative tank
- *  sim                - Pointer to GameSim
- *********************************************************/
-bool clientStateReconcile(struct ClientSim *csim, ClientState *cs, uint32_t lastProcessedInput,
-                          tank *predictedTank, tank serverTank,
-                          struct GameSim *sim);
-
-/*********************************************************
- *NAME:          clientStateNoteResidual
+ *NAME:          clientStateRestoreTravelFrac
  *PURPOSE:
- *  Records the predicted tank's residual speed and the part
- *  of a unit it holds under tank_free_steering as they stand
- *  after the input with this tick was applied, predicted or
- *  replayed. Nothing is recorded for a tick history does
- *  not hold.
- *
- *NAME:          clientStateRestoreResidual
- *PURPOSE:
- *  Puts the predicted tank's residual speed and part of a
- *  unit back to what was recorded for this tick, before
- *  inputs after it are replayed. Leaves the tank alone when
- *  history no longer holds the tick.
+ *  Puts the predicted tank's part of a unit back to what
+ *  was recorded for this tick, before inputs after it are
+ *  replayed. Leaves the tank alone when history no longer
+ *  holds the tick.
  *
  *ARGUMENTS:
  *  cs            - Pointer to ClientState
  *  tick          - The input's tick
  *  predictedTank - Pointer to the predicted tank
  *********************************************************/
-void clientStateNoteResidual(ClientState *cs, uint32_t tick, tank *predictedTank);
-void clientStateRestoreResidual(const ClientState *cs, uint32_t tick, tank *predictedTank);
+void clientStateNoteTravelFrac(ClientState *cs, uint32_t tick, tank *predictedTank);
+void clientStateRestoreTravelFrac(const ClientState *cs, uint32_t tick, tank *predictedTank);
 
 #endif /* CLIENT_STATE_H */

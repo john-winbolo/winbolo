@@ -667,8 +667,8 @@ typedef struct LobbyScriptEntry {
 
 /* The optional tail after the fixed base body, one byte per rule: first the
  * CTRL_SIM_RULES_EXT_U8_FIELDS rules, then CTRL_SIM_RULES_EXT2_U8_FIELDS,
- * then CTRL_SIM_RULES_EXT3_U8_FIELDS. The three lists are one ordered tail
- * on the wire. The encoder sends the tail
+ * then CTRL_SIM_RULES_EXT3_U8_FIELDS, then CTRL_SIM_RULES_EXT4_U8_FIELDS.
+ * The four lists are one ordered tail on the wire. The encoder sends the tail
  * only as far as its last rule that is not at its classic value, and the
  * rules in front of that one ride along whatever they hold. So a classic
  * game sends only the base body, and a game that turns on only the first
@@ -687,17 +687,25 @@ typedef struct LobbyScriptEntry {
     F(tank_collision_mac) F(tank_deep_sea_safe)
 #define CTRL_SIM_RULES_EXT2_U8_FIELDS(F) F(building_life)
 #define CTRL_SIM_RULES_BUILDING_LIFE_CLASSIC 4
-/* The third list, after building_life on the wire: classic at zero again.
- * lgm_blast_shape is classic at LGM_BLAST_SHAPE_HALF_SQUARE (0); a bot's
- * brain reads it from the client's table, so it models the builder blast
- * the game it is in plays with. The client predicts its own tank, and
- * height_slope_speed and height_step_block change where a tank may drive
- * and how fast, so the client has to hold the server's values.
- * height_sight is read only by the client: it is the client that works out
- * which squares its player can see. tank_free_steering changes which way a
- * tank drives, so the client predicts its own tank with it too. */
-#define CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                     \
-    F(lgm_blast_shape)                                                       \
+/* The third list, after building_life on the wire. Its classic value is
+ * not zero: lgm_blast_shape is classic at LGM_BLAST_SHAPE_MAC_AREA (2), the
+ * circle of 144. A bot's brain reads it from the client's table, so it
+ * models the builder blast the game it is in plays with. Zero is a value
+ * this row allows (the old WinBolo circle of 128), so unlike building_life
+ * a zero here is sent: only CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC is left
+ * off the wire, and a body that stops short of the byte reads as it. An
+ * event built by hand must set the field; serverSimFillSimRulesEvent copies
+ * it from the table. */
+#define CTRL_SIM_RULES_EXT3_U8_FIELDS(F) F(lgm_blast_shape)
+#define CTRL_SIM_RULES_LGM_BLAST_SHAPE_CLASSIC 2
+/* The fourth list, after lgm_blast_shape on the wire: classic at zero
+ * again. The client predicts its own tank, and height_slope_speed and
+ * height_step_block change where a tank may drive and how fast, so the
+ * client has to hold the server's values. height_sight is read only by the
+ * client: it is the client that works out which squares its player can
+ * see. tank_free_steering changes which way a tank drives, so the client
+ * predicts its own tank with it too. */
+#define CTRL_SIM_RULES_EXT4_U8_FIELDS(F)                                     \
     F(height_slope_speed) F(height_step_block) F(height_sight)               \
     F(tank_free_steering)
 
@@ -711,7 +719,8 @@ typedef struct LobbyScriptEntry {
     CTRL_SIM_RULES_F32_FIELDS(F)                                             \
     CTRL_SIM_RULES_EXT_U8_FIELDS(F)                                          \
     CTRL_SIM_RULES_EXT2_U8_FIELDS(F)                                         \
-    CTRL_SIM_RULES_EXT3_U8_FIELDS(F)
+    CTRL_SIM_RULES_EXT3_U8_FIELDS(F)                                         \
+    CTRL_SIM_RULES_EXT4_U8_FIELDS(F)
 
 /* The member each list entry becomes. Integer rules keep the int32_t
  * SimRules declares them as whatever width they travel in, so reading one
@@ -736,10 +745,14 @@ typedef struct LobbyScriptEntry {
 #define CTRL_SIM_RULES_EXT2_BODY_LEN                                         \
     (CTRL_SIM_RULES_BODY_LEN +                                              \
      (size_t)(0 CTRL_SIM_RULES_EXT2_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
-/* The base and the whole tail, all three lists: the longest body there is. */
+/* The base and the first three lists. */
 #define CTRL_SIM_RULES_EXT3_BODY_LEN                                         \
     (CTRL_SIM_RULES_EXT2_BODY_LEN +                                         \
      (size_t)(0 CTRL_SIM_RULES_EXT3_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
+/* The base and the whole tail, all four lists: the longest body there is. */
+#define CTRL_SIM_RULES_EXT4_BODY_LEN                                         \
+    (CTRL_SIM_RULES_EXT3_BODY_LEN +                                         \
+     (size_t)(0 CTRL_SIM_RULES_EXT4_U8_FIELDS(CTRL_SIM_RULES_COUNT_ONE)))
 
 /* `quiet` on the five variants that carry one is the announce policy's
  * answer, stamped by the server where it built the event: 0 to announce the
@@ -1264,6 +1277,7 @@ typedef struct ControlEvent {
             CTRL_SIM_RULES_EXT_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
             CTRL_SIM_RULES_EXT2_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
             CTRL_SIM_RULES_EXT3_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
+            CTRL_SIM_RULES_EXT4_U8_FIELDS(CTRL_SIM_RULES_INT_MEMBER)
         } simRules;
 
         /* CTRL_SCN_PANEL — one panel's display list, replacing whatever

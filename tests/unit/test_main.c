@@ -469,6 +469,8 @@ static const UnitTestEntry s_tests[] = {
     { "wbn_serverlist_server_text",              run_wbn_serverlist_server_text              },
     { "wbn_map_parse",                           run_wbn_map_parse                           },
     { "wbn_map_fetch_policy",                    run_wbn_map_fetch_policy                    },
+    { "map_preview_fetch_policy",                run_map_preview_fetch_policy                },
+    { "local_map_index",                         run_local_map_index                         },
     { "brain_crash_log_writes_file",             run_brain_crash_log_writes_file             },
     { "brain_crash_log_falls_back_to_luaptr",    run_brain_crash_log_falls_back_to_luaptr    },
     { "brain_push_rules_written_on_change",      run_brain_push_rules_written_on_change      },
@@ -494,6 +496,7 @@ static const UnitTestEntry s_tests[] = {
     { "brain_sandbox_hostile_file_jail", run_brain_sandbox_hostile_file_jail },
     { "brain_sandbox_hostile_off_map_terrain", run_brain_sandbox_hostile_off_map_terrain },
     { "brain_sandbox_jit_limits", run_brain_sandbox_jit_limits },
+    { "brain_sandbox_luajit_no_ffi", run_brain_sandbox_luajit_no_ffi },
     { "brain_msgh_budget_kill_no_traceback",     run_brain_msgh_budget_kill_no_traceback     },
     { "brain_msgh_real_error_keeps_traceback",   run_brain_msgh_real_error_keeps_traceback   },
     { "brain_inbox_push_peek_fifo",              run_brain_inbox_push_peek_fifo              },
@@ -695,8 +698,33 @@ static const UnitTestEntry s_tests[] = {
     { "lv_player_lag_read", run_lv_player_lag_read },
     { "lv_lag_track", run_lv_lag_track },
     { "lv_lag_ring", run_lv_lag_ring },
+    { "lv_lag_rtt_back", run_lv_lag_rtt_back },
+    { "lv_lag_ring_back", run_lv_lag_ring_back },
+    { "lv_lag_map_undo", run_lv_lag_map_undo },
+    { "lv_lag_view_toggle", run_lv_lag_view_toggle },
     { "lv_lag_feature_default_off", run_lv_lag_feature_default_off },
     { "lv_lag_view_draw", run_lv_lag_view_draw },
+    { "lv_lag_view_own_shells", run_lv_lag_view_own_shells },
+    { "lv_lag_view_lost_owner", run_lv_lag_view_lost_owner },
+    { "lv_lag_view_shell_snapshot", run_lv_lag_view_shell_snapshot },
+    { "lv_lag_view_map", run_lv_lag_view_map },
+    { "lv_base_spots", run_lv_base_spots },
+    { "lv_shell_owner_recording", run_lv_shell_owner_recording },
+    { "lv_shell_owner_rules", run_lv_shell_owner_rules },
+    { "lv_shell_owner_real_flight", run_lv_shell_owner_real_flight },
+    { "lv_shell_owner_start", run_lv_shell_owner_start },
+    { "lv_shell_owner_link", run_lv_shell_owner_link },
+    { "lv_shell_owner_one_line", run_lv_shell_owner_one_line },
+    { "lv_shell_owner_ids", run_lv_shell_owner_ids },
+    { "lv_early_blast_rules", run_lv_early_blast_rules },
+    { "lv_early_blast_ended", run_lv_early_blast_ended },
+    { "lv_early_blast_frames", run_lv_early_blast_frames },
+    { "lv_early_blast_match", run_lv_early_blast_match },
+    { "lv_early_blast_hide", run_lv_early_blast_hide },
+    { "lv_early_blast_needs_own_shells", run_lv_early_blast_needs_own_shells },
+    { "lv_early_blast_same_place", run_lv_early_blast_same_place },
+    { "lv_early_blast_many_players", run_lv_early_blast_many_players },
+    { "lv_early_blast_watch_miss", run_lv_early_blast_watch_miss },
     { "lv_lag_view_rename", run_lv_lag_view_rename },
     { "lv_overrun_read", run_lv_overrun_read },
     { "log_roundtrip_ping",                      run_log_roundtrip_ping                      },
@@ -902,6 +930,52 @@ static const UnitTestEntry s_tests[] = {
                                                  run_team_sides_infection_puts_leaver_back },
     { "team_sides_rejoin_is_a_joiner",
                                                  run_team_sides_rejoin_is_a_joiner },
+    { "team_sides_rejoin_keeps_team",
+                                                 run_team_sides_rejoin_keeps_team },
+    { "team_sides_rejoin_keeps_team_no_pills",
+                                                 run_team_sides_rejoin_keeps_team_no_pills },
+    { "team_sides_rejoin_solo_keeps_team",
+                                                 run_team_sides_rejoin_solo_keeps_team },
+    { "team_sides_join_without_rejoin_is_new",
+                                                 run_team_sides_join_without_rejoin_is_new },
+    { "team_sides_rejoin_next_round_is_new",
+                                                 run_team_sides_rejoin_next_round_is_new },
+    { "team_sides_rejoin_can_ally_refused",
+                                                 run_team_sides_rejoin_can_ally_refused },
+    { "team_sides_rejoin_ranked_keeps_team",
+                                                 run_team_sides_rejoin_ranked_keeps_team },
+    { "team_sides_rejoin_full_table_drops_oldest",
+                                                 run_team_sides_rejoin_full_table_drops_oldest },
+    { "team_sides_rejoin_team_waits_for_rejoiner",
+                                                 run_team_sides_rejoin_team_waits_for_rejoiner },
+    { "team_sides_rejoin_all_numbers_held",
+                                                 run_team_sides_rejoin_all_numbers_held },
+    { "team_sides_rejoin_timed_out_frees_team",
+                                                 run_team_sides_rejoin_timed_out_frees_team },
+    { "team_sides_rejoin_age_counts_frames",
+                                                 run_team_sides_rejoin_age_counts_frames },
+    { "team_sides_rejoin_unsigned_restores_at_join",
+                                                 run_team_sides_rejoin_unsigned_restores_at_join },
+    { "team_sides_rejoin_signed_in_waits",
+                                                 run_team_sides_rejoin_signed_in_waits },
+    { "team_sides_rejoin_signed_in_restored",
+                                                 run_team_sides_rejoin_signed_in_restored },
+    { "team_sides_rejoin_signed_in_solo_keeps_team",
+                                                 run_team_sides_rejoin_signed_in_solo_keeps_team },
+    { "team_sides_rejoin_signed_in_moved_seat_kept",
+                                                 run_team_sides_rejoin_signed_in_moved_seat_kept },
+    { "team_sides_rejoin_signed_in_leave_clears",
+                                                 run_team_sides_rejoin_signed_in_leave_clears },
+    { "team_sides_rejoin_signed_in_outlives_same_name_join",
+                                                 run_team_sides_rejoin_signed_in_outlives_same_name_join },
+    { "team_sides_rejoin_signed_in_outlives_same_name_rejoin",
+                                                 run_team_sides_rejoin_signed_in_outlives_same_name_rejoin },
+    { "team_sides_rejoin_signed_in_keeps_address",
+                                                 run_team_sides_rejoin_signed_in_keeps_address },
+    { "team_sides_rejoin_signed_in_name_taken_restored",
+                                                 run_team_sides_rejoin_signed_in_name_taken_restored },
+    { "team_sides_rejoin_no_record_confirm_changes_nothing",
+                                                 run_team_sides_rejoin_no_record_confirm_changes_nothing },
     { "team_sides_joiner_slot_before_join",
                                                  run_team_sides_joiner_slot_before_join },
     { "team_sides_lobby_joiner_keeps_rule",
@@ -1444,6 +1518,20 @@ static const UnitTestEntry s_tests[] = {
     { "gate1_host_noop",                         run_gate1_host_noop                         },
     { "interp_jitter_e2e",                       run_interp_jitter_e2e                       },
     { "join_version_gate",                       run_join_version_gate                       },
+    { "join_ask_rejoin_live_record_asks",        run_join_ask_rejoin_live_record_asks        },
+    { "join_ask_rejoin_without_flag_joins",      run_join_ask_rejoin_without_flag_joins      },
+    { "join_ask_rejoin_want_rejoin_joins",       run_join_ask_rejoin_want_rejoin_joins       },
+    { "join_ask_rejoin_no_record_joins",         run_join_ask_rejoin_no_record_joins         },
+    { "join_ask_rejoin_timed_out_joins",         run_join_ask_rejoin_timed_out_joins         },
+    { "join_locked_rejoin_address_seats", run_join_locked_rejoin_address_seats },
+    { "join_locked_rejoin_no_match_rejects", run_join_locked_rejoin_no_match_rejects },
+    { "join_locked_rejoin_wbn_sign_in_not_seated", run_join_locked_rejoin_wbn_sign_in_not_seated },
+    { "join_locked_rejoin_wbn_verified_seats", run_join_locked_rejoin_wbn_verified_seats },
+    { "join_locked_rejoin_wbn_fail_rejects", run_join_locked_rejoin_wbn_fail_rejects },
+    { "join_locked_rejoin_wbn_other_name_rejects", run_join_locked_rejoin_wbn_other_name_rejects },
+    { "join_locked_rejoin_wbn_timeout_rejects", run_join_locked_rejoin_wbn_timeout_rejects },
+    { "join_locked_rejoin_ask_gets_question", run_join_locked_rejoin_ask_gets_question },
+    { "join_locked_rejoin_unlocked_unchanged", run_join_locked_rejoin_unlocked_unchanged },
     { "join_rate_limit",                         run_join_rate_limit                         },
     { "cookie_handshake",                        run_cookie_handshake                        },
     { "map_amp_gate",                            run_map_amp_gate                            },
@@ -1667,6 +1755,8 @@ static const UnitTestEntry s_tests[] = {
     { "lgm_blast_shape_solid_square",            run_lgm_blast_shape_solid_square            },
     { "lgm_blast_shape_classic_matches_old",     run_lgm_blast_shape_classic_matches_old     },
     { "lgm_blast_shape_pill_range",              run_lgm_blast_shape_pill_range              },
+    { "lgm_blast_shape_classic_144",             run_lgm_blast_shape_classic_144             },
+    { "lgm_blast_shape_for_version",             run_lgm_blast_shape_for_version             },
     { "teleport_erases_tank_rewind_record",      run_teleport_erases_tank_rewind_record      },
     { "teleport_shell_hits_new_place",           run_teleport_shell_hits_new_place           },
     { "teleport_rewind_refills",                 run_teleport_rewind_refills                 },
@@ -1903,6 +1993,10 @@ static const UnitTestEntry s_tests[] = {
     { "sim_rules_client_check_valid_applies",    run_sim_rules_client_check_valid_applies    },
     { "lgm_wall_behind_tank_under_fire_lagged",  run_lgm_wall_behind_tank_under_fire_lagged  },
     { "lgm_wall_behind_tank_under_fire_nolag",   run_lgm_wall_behind_tank_under_fire_nolag   },
+    { "lgm_kill_rewind_lagged_shooter",          run_lgm_kill_rewind_lagged_shooter          },
+    { "lgm_kill_rewind_nolag_control",           run_lgm_kill_rewind_nolag_control           },
+    { "lgm_kill_rewind_bounded",                 run_lgm_kill_rewind_bounded                 },
+    { "lgm_kill_rewind_pill_owner_lag",          run_lgm_kill_rewind_pill_owner_lag          },
     { "loopback_sim_rules_change",               run_loopback_sim_rules_change               },
     { "loopback_sim_rules_join",                 run_loopback_sim_rules_join                 },
     { "loopback_sim_rules_reclamp",              run_loopback_sim_rules_reclamp              },
@@ -2798,6 +2892,7 @@ static const UnitTestEntry s_tests[] = {
     { "lv_scripts_json_hostile_values",                  run_lv_scripts_json_hostile_values                  },
     { "lv_scripts_json_over_cap",                        run_lv_scripts_json_over_cap                        },
     { "lv_scripts_json_close_clears",                    run_lv_scripts_json_close_clears                    },
+    { "lv_scripts_json_blast_shape_by_version",          run_lv_scripts_json_blast_shape_by_version          },
     { "lv_rule_changes_collected",                       run_lv_rule_changes_collected                       },
     { "lv_rule_changes_seek",                            run_lv_rule_changes_seek                            },
     { "lv_rule_changes_plain_round",                     run_lv_rule_changes_plain_round                     },
@@ -2805,6 +2900,7 @@ static const UnitTestEntry s_tests[] = {
     { "lv_rule_changes_live_feed",                       run_lv_rule_changes_live_feed                       },
     { "lv_rule_changes_armour_levels",                   run_lv_rule_changes_armour_levels                   },
     { "lv_rule_changes_live_same_tick",                  run_lv_rule_changes_live_same_tick                  },
+    { "lv_rule_changes_lgm_blast_shape_outside",         run_lv_rule_changes_lgm_blast_shape_outside         },
     { "lv_presentation_seek",                            run_lv_presentation_seek                            },
     { "lv_presentation_hostile",                         run_lv_presentation_hostile                         },
     { "lv_presentation_scripted_round",                  run_lv_presentation_scripted_round                  },
@@ -2843,6 +2939,13 @@ static const UnitTestEntry s_tests[] = {
     { "lv_overview_neutral_row",                         run_lv_overview_neutral_row                         },
     { "lv_tank_status_sums",                             run_lv_tank_status_sums                             },
     { "lv_tank_bars_sums",                               run_lv_tank_bars_sums                               },
+    { "lv_hitbox_sums",                                  run_lv_hitbox_sums                                  },
+    { "lv_hitbox_lgm_fit",                               run_lv_hitbox_lgm_fit                               },
+    { "lv_hitbox_lgm_pick",                              run_lv_hitbox_lgm_pick                              },
+    { "lv_hitbox_outline",                               run_lv_hitbox_outline                               },
+    { "lv_hitbox_zone_from_version",                     run_lv_hitbox_zone_from_version                     },
+    { "hit_rules_builder_matches_engine",                run_hit_rules_builder_matches_engine                },
+    { "hit_rules_tank_matches_engine",                   run_hit_rules_tank_matches_engine                   },
     { "lv_tank_pick_sums",                               run_lv_tank_pick_sums                               },
     { "lv_marks_fade",                                   run_lv_marks_fade                                   },
     { "lv_window_size_parse",                            run_lv_window_size_parse                            },
@@ -2852,6 +2955,7 @@ static const UnitTestEntry s_tests[] = {
     { "lv_dock_clear_rects",                             run_lv_dock_clear_rects                             },
     { "lv_dock_clear_map",                               run_lv_dock_clear_map                               },
     { "lv_dock_clear_prefs",                             run_lv_dock_clear_prefs                             },
+    { "lv_dock_clear_room_len",                          run_lv_dock_clear_room_len                          },
     { "lv_dock_default_layout",                          run_lv_dock_default_layout                          },
     { "lv_dump_recorded_round",                          run_lv_dump_recorded_round                          },
     { "lv_spmap_owner_table",                            run_lv_spmap_owner_table                            },
@@ -2931,6 +3035,11 @@ static const UnitTestEntry s_tests[] = {
     { "lv_jump_anim_lands",                              run_lv_jump_anim_lands                              },
     { "lv_jump_anim_steps",                              run_lv_jump_anim_steps                              },
     { "lv_jump_anim_time",                               run_lv_jump_anim_time                               },
+    { "lv_jump_anim_retarget",                           run_lv_jump_anim_retarget                           },
+    { "lv_base_near_pick",                               run_lv_base_near_pick                               },
+    { "lv_base_near_range",                              run_lv_base_near_range                              },
+    { "lv_base_near_bars",                               run_lv_base_near_bars                               },
+    { "lv_base_near_game_screen",                        run_lv_base_near_game_screen                        },
     { "scn_presentation_codec_bodies",                   run_scn_presentation_codec_bodies                   },
     { "scn_presentation_codec_refuses_short",            run_scn_presentation_codec_refuses_short            },
     { "scn_presentation_decoder_sets_broadcast",         run_scn_presentation_decoder_sets_broadcast         },
@@ -3161,7 +3270,8 @@ static int run_one(const char *name) {
             s_currentTest = s_tests[i].name;
             int rc = s_tests[i].fn();
             s_currentTest = "none";
-            fprintf(stderr, "%s %s\n", rc == 0 ? "PASS" : "FAIL",
+            fprintf(stderr, "%s %s\n",
+                    rc == 0 ? "PASS" : (rc == UT_SKIP_RC ? "SKIP" : "FAIL"),
                     s_tests[i].name);
             return rc;
         }
@@ -3199,13 +3309,18 @@ int main(int argc, char **argv) {
     /* Several names run in that order in one process, which is how to
      * reproduce a test that passes alone and fails in the full run: give it
      * the tests that ran before it until the failure comes back. The exit
-     * code is the first nonzero one. */
+     * code is the first failure's, else UT_SKIP_RC when a test skipped,
+     * else 0. */
     if (argc >= 3 && strcmp(argv[1], "--test") == 0) {
         int rc = 0;
         int a;
         for (a = 2; a < argc; a++) {
             int one = run_one(argv[a]);
-            if (rc == 0) {
+            if (one == UT_SKIP_RC) {
+                if (rc == 0) {
+                    rc = one;
+                }
+            } else if (one != 0 && (rc == 0 || rc == UT_SKIP_RC)) {
                 rc = one;
             }
         }
@@ -3221,8 +3336,11 @@ int main(int argc, char **argv) {
             printf("SKIP %s (regenerates a committed fixture)\n", s_tests[i].name);
             continue;
         }
-        if (run_one(s_tests[i].name) != 0) {
-            fail = 1;
+        {
+            int one = run_one(s_tests[i].name);
+            if (one != 0 && one != UT_SKIP_RC) {
+                fail = 1;
+            }
         }
     }
     SDL_Quit();
