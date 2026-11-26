@@ -2931,3 +2931,11 @@ STR_LV_SIZE_NOT_MET=无法将窗口设为 -size 所要求的 {string1} 像素。
 # 当有同名玩家不久前离开了游戏时，加入该游戏所收到的询问
 STR_REJECT_CAN_REJOIN=一名名为 {player} 的玩家在 {string1} 秒前离开了这个游戏。要以该玩家的身份重新加入吗？\n\n重新加入会让你回到原来的队伍，并归还你原先拥有且仍为中立的碉堡和基地。
 STR_JOIN_AS_NEW=作为新玩家加入
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=以 3D 显示回放。拖动可在地面上移动，按住右键拖动可旋转，滚轮可倾斜，按住 Ctrl 滚动滚轮可拉近或拉远。点击画面后，方向键可移动，Page Up 和 Page Down 可倾斜。
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=以 2D 地图显示回放。拖动可移动，滚轮可缩放。点击画面后，方向键可移动。
+STR_DLGLOBBY_REEL_AUTO_CAM=自动镜头
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=把镜头交还给回放，由它自行移动
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=回放正在自行移动镜头。在画面上拖动或滚动滚轮即可自己控制。

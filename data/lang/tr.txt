@@ -2933,3 +2933,11 @@ STR_LV_SIZE_NOT_MET=Pencere, -size seçeneğinin istediği gibi {string1} piksel
 # Bir oyuna Katıl denildiğinde, bu adlı bir oyuncu oyundan kısa süre önce ayrılmışsa sorulan soru
 STR_REJECT_CAN_REJOIN={player} adlı bir oyuncu bu oyundan {string1} saniye önce ayrıldı. O oyuncu olarak yeniden katılmak ister misiniz?\n\nYeniden katılırsanız aynı takıma geri dönersiniz ve sahip olduğunuz, hâlâ tarafsız olan bunkerlar ile üsler size geri verilir.
 STR_JOIN_AS_NEW=Yeni olarak katıl
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Tekrarı 3B gösterir. Zemin üzerinde gezinmek için sürükleyin, döndürmek için sağ tuşla sürükleyin, tekerlek eğer, Ctrl ile tekerlek yaklaştırır veya uzaklaştırır. Resme tıkladıktan sonra ok tuşları kaydırır, Page Up ve Page Down eğer.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Tekrarı 2B haritada gösterir. Kaydırmak için sürükleyin, yakınlaştırmak için tekerleği çevirin. Resme tıkladıktan sonra ok tuşları kaydırır.
+STR_DLGLOBBY_REEL_AUTO_CAM=Otomatik kamera
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Kamerayı kendi kendine hareket ettiren tekrara geri verir
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=Tekrar kamerayı kendi kendine hareket ettiriyor. Kendiniz hareket ettirmek için resmin üzerinde sürükleyin veya tekerleği çevirin.

@@ -88,6 +88,14 @@ struct SDL_Texture *lv_view3dReelFrame(int width, int height);
  * there for a few seconds before it goes back to the tanks: a highlight's
  * place. */
 void lv_view3dReelLookAt(float mapX, float mapY);
+/* Hands the reel camera to the player: the free camera, from where the reel
+ * camera is, at its slide and distance, so nothing jumps. Nothing unless the
+ * reel camera is on. lv_view3dReelGiveBack puts the reel camera back, which
+ * goes on from where the player left the view; it and the next shutdown put
+ * back the slide the viewer had before. */
+void lv_view3dReelTake(void);
+void lv_view3dReelGiveBack(void);
+bool lv_view3dReelTaken(void);
 
 /* The rectangle the last frame was drawn over, in pixels. false before the
  * first. */
@@ -181,6 +189,9 @@ static inline struct SDL_Texture *lv_view3dReelFrame(int width, int height) {
 static inline void lv_view3dReelLookAt(float mapX, float mapY) {
   (void)mapX; (void)mapY;
 }
+static inline void lv_view3dReelTake(void) {}
+static inline void lv_view3dReelGiveBack(void) {}
+static inline bool lv_view3dReelTaken(void) { return false; }
 static inline bool lv_view3dRect(float *x, float *y, float *w, float *h) {
   (void)x; (void)y; (void)w; (void)h;
   return false;

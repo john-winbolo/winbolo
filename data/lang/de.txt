@@ -2933,3 +2933,11 @@ STR_LV_SIZE_NOT_MET=Das Fenster konnte nicht {string1} Pixel groß gemacht werde
 # Die Frage, die ein Beitreten bekommt, wenn ein Spieler mit diesem Namen das Spiel kürzlich verlassen hat
 STR_REJECT_CAN_REJOIN=Ein Spieler namens {player} hat dieses Spiel vor {string1} Sekunden verlassen. Als dieser Spieler wieder beitreten?\n\nWenn Sie wieder beitreten, kommen Sie in dasselbe Team zurück und erhalten die Bunker und Basen zurück, die Ihnen gehörten und noch neutral sind.
 STR_JOIN_AS_NEW=Als Neuer beitreten
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Zeigt die Wiederholung in 3D. Ziehen bewegt über den Boden, Ziehen mit der rechten Taste dreht, das Mausrad neigt, und Strg mit dem Mausrad geht näher heran oder weiter weg. Nach einem Klick auf das Bild bewegen die Pfeiltasten, Bild auf und Bild ab neigen.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Zeigt die Wiederholung als 2D-Karte. Ziehen bewegt, das Mausrad zoomt. Nach einem Klick auf das Bild bewegen die Pfeiltasten.
+STR_DLGLOBBY_REEL_AUTO_CAM=Automatische Kamera
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Gibt die Kamera an die Wiederholung zurück, die sie selbst bewegt
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=Die Wiederholung bewegt die Kamera selbst. Ziehen oder das Mausrad über dem Bild übernimmt sie.

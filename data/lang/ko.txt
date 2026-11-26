@@ -2932,3 +2932,11 @@ STR_LV_SIZE_NOT_MET=-size에서 요청한 대로 창을 {string1} 픽셀로 만�
 # 같은 이름의 플레이어가 얼마 전에 게임에서 나갔을 때 참여하면 나오는 질문
 STR_REJECT_CAN_REJOIN={player}라는 이름의 플레이어가 {string1}초 전에 이 게임에서 나갔습니다. 그 플레이어로 재참여하시겠습니까?\n\n재참여하면 같은 팀으로 돌아오고, 소유했던 토치카와 기지 중 아직 중립인 것이 반환됩니다.
 STR_JOIN_AS_NEW=새로 참여
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=리플레이를 3D로 보여 줍니다. 드래그하면 지면 위로 이동하고, 오른쪽 버튼으로 드래그하면 회전하며, 휠은 기울이고, Ctrl과 휠은 가까이 또는 멀리 갑니다. 그림을 클릭한 뒤에는 화살표 키로 이동하고 Page Up과 Page Down으로 기울입니다.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=리플레이를 2D 지도로 보여 줍니다. 드래그하면 이동하고 휠로 확대합니다. 그림을 클릭한 뒤에는 화살표 키로 이동합니다.
+STR_DLGLOBBY_REEL_AUTO_CAM=자동 카메라
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=카메라를 리플레이에 돌려주어 스스로 움직이게 합니다
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=리플레이가 카메라를 스스로 움직이고 있습니다. 그림 위에서 드래그하거나 휠을 돌리면 직접 움직일 수 있습니다.

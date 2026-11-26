@@ -660,23 +660,42 @@ static void lobbyReelDrawTankLabels(ImVec2 imgMin, ImVec2 imgSize,
     dl->PopClipRect();
 }
 
-/* The reel as a 3D scene, when the player has the 3D view on and the renderer
+/* The view the player picked with the reel's view button, kept for the rest
+ * of the session; until then the game's own 3D View setting decides
+ * (lobby_reel_view.h). Not part of LobbyReelState, which each reel clears. */
+static int s_reelViewChoice = LOBBY_REEL_VIEW_UNSET;
+
+/* Whether the reel can be drawn in 3D here. The game's own check of whether a
+ * view can be made on this device is made once; the reel draws on the same
+ * device and goes by it. */
+static bool lobbyReelCan3d(void) {
+    return lv_view3dAvailable() && sdl3DrawScene3dAvailable();
+}
+
+static bool lobbyReelWants3d(void) {
+    return lobbyReelViewShown(s_reelViewChoice, gameFrontView3d,
+                              lobbyReelCan3d()) == LOBBY_REEL_VIEW_3D;
+}
+
+/* The reel as a 3D scene, when the 3D view is the one shown and the renderer
  * can draw it: the picture at the rect's size in the rect's place, or NULL
- * to have the 2D reel drawn. The live spectator feed stays 2D. */
+ * to have the 2D reel drawn. The live spectator feed stays 2D. Going to 2D
+ * and back keeps the camera where it was, the reel's own or the player's. */
 static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
-    /* The game's own check of whether a view can be made on this device is
-     * made once; the reel draws on the same device and goes by it. */
-    if (!wanted || !gameFrontView3d || !lv_view3dAvailable() ||
-        !sdl3DrawScene3dAvailable()) {
-        if (lv_view3dIsOn() && lv_view3dCameraMode() == LV_VIEW3D_CAMERA_REEL) {
+    const bool reelCamera = lv_view3dCameraMode() == LV_VIEW3D_CAMERA_REEL ||
+                            lv_view3dReelTaken();
+    if (!wanted || !lobbyReelWants3d()) {
+        if (lv_view3dIsOn() && reelCamera) {
             lv_view3dSetOn(false);
         }
         return NULL;
     }
-    if (!lv_view3dIsOn() || lv_view3dCameraMode() != LV_VIEW3D_CAMERA_REEL) {
+    if (!lv_view3dIsOn() || !reelCamera) {
         lv_view3dSetOn(true);
-        lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_REEL);
-        lv_view3dSetZoom(1.0f);
+        if (!reelCamera) {
+            lv_view3dSetCameraMode(LV_VIEW3D_CAMERA_REEL);
+            lv_view3dSetZoom(1.0f);
+        }
     }
     lv_view3dSetQuality(gameFrontView3dQuality);
     lv_view3dSetBaseBeams(gameFrontView3dHudBaseBeams);
@@ -825,6 +844,184 @@ static void lobbyReelZoomInput(bool hovered, ImVec2 imgMin) {
             s_reel.pinchAccum += REEL_PINCH_STEP;
         }
     }
+}
+
+/* The camera controls on the reel's picture, the Log Viewer's own:
+ *
+ *   2D: drag moves, the wheel zooms, the arrow keys move.
+ *   3D: drag moves over the ground, a right drag turns, the wheel tilts
+ *       between the low camera and straight down, Ctrl and the wheel go
+ *       nearer or further, the arrow keys move and Page Up and Page Down
+ *       tilt.
+ *
+ * The wheel counts over the picture, a drag when it started on the picture,
+ * and the keys only while the picture has the keyboard (a press on it gives
+ * it the keyboard) and no text field does. The first use hands the camera to
+ * the player (lobby_reel_view.h). While the picture has the keyboard the keys
+ * are claimed for it, so the lobby's own keyboard moves (the arrows going
+ * from item to item, Page Up and Page Down scrolling) leave them alone, and
+ * the chat box, which has the keyboard while it is typed in, never reaches
+ * them. The 2D drag itself is the pan below, which the crop frame can take. */
+#define REEL_3D_TURN_RATE   0.008f  /* radians per point of a right drag */
+#define REEL_3D_KEY_SLIDE   0.8f    /* slide per second while Page Up or Down is held */
+#define REEL_3D_WHEEL_SLIDE 0.08f   /* slide per wheel notch */
+#define REEL_3D_WHEEL_ZOOM  1.15f   /* distance per wheel notch with Ctrl */
+#define REEL_ARROW_RATE     420.0f  /* points per second an arrow key moves the view */
+
+static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
+                                 bool active, bool focused, ImVec2 imgMin) {
+    static const ImGuiKey kKeys[] = {
+        ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow,
+        ImGuiKey_DownArrow, ImGuiKey_PageUp, ImGuiKey_PageDown,
+    };
+    const ImGuiIO &io = ImGui::GetIO();
+    const bool keyboard = focused && !io.WantTextInput;
+    const int  keyCount = is3d ? 6 : 4;
+    float ax = 0.0f, ay = 0.0f, tilt = 0.0f;
+    if (keyboard) {
+        for (int i = 0; i < keyCount; i++) {
+            ImGui::SetKeyOwner(kKeys[i], reelId);
+        }
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow, reelId))  ax += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow, reelId)) ax -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow, reelId))    ay += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow, reelId))  ay -= 1.0f;
+        if (is3d && ImGui::IsKeyDown(ImGuiKey_PageUp, reelId))   tilt += 1.0f;
+        if (is3d && ImGui::IsKeyDown(ImGuiKey_PageDown, reelId)) tilt -= 1.0f;
+    }
+    const bool moved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+    const bool leftDrag = active && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+                          ImGui::IsMouseDragging(ImGuiMouseButton_Left);
+    const bool rightDrag = is3d && active &&
+                           ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
+                           ImGui::IsMouseDragging(ImGuiMouseButton_Right);
+
+    LobbyReelInput in;
+    in.hovered   = hovered;
+    in.held      = active;
+    in.dragMoved = (leftDrag || rightDrag) && moved;
+    in.wheel     = io.MouseWheel != 0.0f;
+    in.focused   = focused;
+    in.typing    = io.WantTextInput;
+    in.cameraKey = ax != 0.0f || ay != 0.0f || tilt != 0.0f;
+    if (lobbyReelCameraUsed(&in)) {
+        const bool first = lobbyReelCameraTake(
+            &s_reel.camera, is3d ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D);
+        if (is3d) {
+            /* Also when the 3D view was taken before: the camera may have
+             * been put back to the reel's by something else since. */
+            lv_view3dReelTake();
+        } else if (first) {
+            lvEmbedViewKeep();
+        }
+    }
+
+    if (!is3d) {
+        lobbyReelZoomInput(hovered, imgMin);
+        if ((ax != 0.0f || ay != 0.0f) && !active) {
+            /* As a drag would: the arrow's way shows more of the map that
+             * way. */
+            /* At least one map pixel a frame, which is what the pan counts
+             * in. */
+            const float zoom = lvEmbedGetZoomLevel();
+            float step = REEL_ARROW_RATE * io.DeltaTime;
+            if (step < zoom) step = zoom;
+            lvEmbedPanBegin();
+            lvEmbedPanDelta(ax * step, ay * step);
+        }
+        return;
+    }
+
+    /* The reel camera finds its own way until the player has it. */
+    if (!lv_view3dReelTaken()) return;
+    const float fb = io.DisplayFramebufferScale.x > 0.0f
+                         ? io.DisplayFramebufferScale.x : 1.0f;
+    if (leftDrag && moved) {
+        /* The ground under the pointer stays under it. Scene pixels. */
+        const float toX = (io.MousePos.x - imgMin.x) * fb;
+        const float toY = (io.MousePos.y - imgMin.y) * fb;
+        lv_view3dPan(toX - io.MouseDelta.x * fb, toY - io.MouseDelta.y * fb,
+                     toX, toY);
+    }
+    if (rightDrag && io.MouseDelta.x != 0.0f) {
+        /* The ground goes the way the mouse does. */
+        lv_view3dTurn(-io.MouseDelta.x * REEL_3D_TURN_RATE);
+    }
+    if (hovered && io.MouseWheel != 0.0f) {
+        if (io.KeyCtrl) {
+            lv_view3dSetZoom(lv_view3dZoom() *
+                             (io.MouseWheel > 0.0f ? 1.0f / REEL_3D_WHEEL_ZOOM
+                                                   : REEL_3D_WHEEL_ZOOM));
+        } else {
+            lv_view3dSetSlide(lv_view3dSlide() -
+                              io.MouseWheel * REEL_3D_WHEEL_SLIDE);
+        }
+    }
+    if (tilt != 0.0f) {
+        lv_view3dSetSlide(lv_view3dSlide() +
+                          tilt * io.DeltaTime * REEL_3D_KEY_SLIDE);
+    }
+    float rw = 0.0f, rh = 0.0f;
+    if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(NULL, NULL, &rw, &rh)) {
+        /* A drag from the middle of the lower half of the scene, where the
+         * ground is near at every slide. */
+        const float cx = rw * 0.5f, cy = rh * 0.7f;
+        const float step = REEL_ARROW_RATE * io.DeltaTime * fb;
+        lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
+    }
+}
+
+/* A tooltip for the last item, wrapped to a readable width: the view
+ * button's tip names every camera control and is longer than the lobby is
+ * wide. Shown on a disabled item too, which imguiHelpTooltip skips. */
+static void lobbyReelWrappedTooltip(const char *text) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip |
+                              ImGuiHoveredFlags_AllowWhenDisabled)) {
+        return;
+    }
+    if (ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+/* The view switch and the way back to the automatic camera, on the transport
+ * row. The switch is there only where the reel can be drawn in 3D, captioned
+ * with the view it goes to; it is held while the GIF controls keep the reel
+ * in 2D. Automatic camera is pressable while the player has the camera. */
+static void lobbyReelViewButtons(bool gifTakes2d) {
+    const bool can3d = lobbyReelCan3d();
+    if (can3d) {
+        const bool shows3d = lobbyReelWants3d();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(gifTakes2d);
+        if (ImGui::Button(langGetText(shows3d ? STR_DLGLOBBY_REEL_VIEW_2D
+                                              : STR_DLGLOBBY_REEL_VIEW_3D))) {
+            s_reelViewChoice = lobbyReelViewPressed(s_reelViewChoice,
+                                                    gameFrontView3d, can3d);
+        }
+        ImGui::EndDisabled();
+        lobbyReelWrappedTooltip(langGetText(shows3d
+                                                ? STR_DLGLOBBY_REEL_VIEW_2D_TIP
+                                                : STR_DLGLOBBY_REEL_VIEW_3D_TIP));
+    }
+
+    ImGui::SameLine();
+    const bool player = s_reel.camera.player;
+    ImGui::BeginDisabled(!player);
+    if (ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM))) {
+        bool give2d = false, give3d = false;
+        lobbyReelCameraGiveBack(&s_reel.camera, &give2d, &give3d);
+        if (give3d) lv_view3dReelGiveBack();
+        if (give2d) lvEmbedViewPutBack();
+    }
+    ImGui::EndDisabled();
+    /* The disabled button is the one that says how to take the camera. */
+    lobbyReelWrappedTooltip(langGetText(player
+                                            ? STR_DLGLOBBY_REEL_AUTO_CAM_TIP
+                                            : STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP));
 }
 
 static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
@@ -1382,8 +1579,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * with a line that says why, so what is recorded is what is shown. */
     bool gifTakes2d = false;
 #if BOLO_RECAP_CLIP_GIF
-    gifTakes2d = transport && gameFrontView3d && lv_view3dAvailable() &&
-                 sdl3DrawScene3dAvailable() && lobbyReelGifToolsShown();
+    gifTakes2d = transport && lobbyReelWants3d() && lobbyReelGifToolsShown();
 #endif
     SDL_Texture *scene3d =
         have2d ? lobbyReelScene3d(rect, transport && !gifTakes2d) : NULL;
@@ -1453,29 +1649,30 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * rect, so the coordinates handed back to the viewer are image-local. */
     ImGui::SetCursorScreenPos(imgMin);
     ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("##ReelView", imgSize);
+    /* The right button too on the 3D scene, where its drag turns the camera;
+     * a press on the picture makes it the item with the keyboard, which is
+     * what the camera keys wait for. */
+    ImGui::InvisibleButton("##ReelView", imgSize,
+                           scene3d != NULL
+                               ? (ImGuiButtonFlags_MouseButtonLeft |
+                                  ImGuiButtonFlags_MouseButtonRight)
+                               : ImGuiButtonFlags_MouseButtonLeft);
+    const ImGuiID reelId = ImGui::GetItemID();
     const bool reelHovered = ImGui::IsItemHovered();
     if (reelHovered) {
         /* Claim the wheel on every hovered frame, not just the ones that
          * carry a notch: the ownership set here is what ImGui reads at the
          * start of the next frame, and it is what stops the enclosing recap
          * window from scrolling under the reel as it zooms. */
-        ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, ImGui::GetItemID());
+        ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, reelId);
     }
-    if (scene3d != NULL) {
-        /* The wheel moves the eye nearer or further; the camera finds its
-         * own way round the map. */
-        float wheel = ImGui::GetIO().MouseWheel;
-        if (reelHovered && wheel != 0.0f) {
-            lv_view3dSetZoom(lv_view3dZoom() * (wheel > 0.0f ? 0.88f : 1.0f / 0.88f));
-        }
-    } else {
-        lobbyReelZoomInput(reelHovered, imgMin);
-    }
-    const bool reelPanActivated = ImGui::IsItemActivated();
+    const bool reelPanActivated = ImGui::IsItemActivated() &&
+                                  ImGui::IsMouseDown(ImGuiMouseButton_Left);
     const bool reelPanActive =
         ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
     ImVec2 reelPanDrag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+    lobbyReelCameraInput(scene3d != NULL, reelId, reelHovered,
+                         ImGui::IsItemActive(), ImGui::IsItemFocused(), imgMin);
 
     /* The crop frame goes on after the reel's own overlay so its handles win
      * the hit test, and it reports back whether it took the mouse — the pan
@@ -1588,6 +1785,8 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * buttons. */
     lobbyReelSpawnButton(cs);
 #endif
+
+    lobbyReelViewButtons(gifTakes2d);
 
     /* Seek slider shares the transport row with Play/Pause and takes the rest
      * of the width. Times are the presented window's, which with the lobby

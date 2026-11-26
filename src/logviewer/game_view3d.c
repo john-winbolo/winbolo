@@ -131,6 +131,10 @@ static Uint64 s_reelGoneMs = 0;
 static Uint64 s_reelLookUntilMs = 0;
 static float  s_reelLookX = 0.0f, s_reelLookY = 0.0f;
 static float  s_reelDt = 0.0f;
+/* The reel camera handed to the player (lv_view3dReelTake), and the slide the
+ * viewer had before, put back when it is handed back or the view shuts. */
+static bool   s_reelTaken = false;
+static float  s_reelSavedSlide = VIEW3D_DEFAULT_SLIDE;
 
 static SDL_FRect s_rect;
 static bool      s_haveRect = false;
@@ -174,6 +178,11 @@ void lv_view3dShutdown(void) {
   scene3dSkinHostRelease(&s_skin);
   s_on = false;
   s_haveRect = false;
+  if (s_reelTaken) {
+    s_reelTaken = false;
+    s_slide = s_reelSavedSlide;
+    s_mode = LV_VIEW3D_CAMERA_REEL;
+  }
   if (s_mode == LV_VIEW3D_CAMERA_REEL) {
     /* The next host starts with the viewer's own camera and zoom. */
     s_mode = LV_VIEW3D_CAMERA_FOLLOW;
@@ -207,6 +216,10 @@ int lv_view3dCameraMode(void) {
 }
 
 void lv_view3dSetCameraMode(int mode) {
+  if (s_reelTaken) {
+    s_reelTaken = false;
+    s_slide = s_reelSavedSlide;
+  }
   s_mode = (mode == LV_VIEW3D_CAMERA_FREE || mode == LV_VIEW3D_CAMERA_REEL)
                ? mode : LV_VIEW3D_CAMERA_FOLLOW;
   if (mode == LV_VIEW3D_CAMERA_REEL) {
@@ -221,6 +234,39 @@ void lv_view3dReelLookAt(float mapX, float mapY) {
   s_reelLookX = mapX;
   s_reelLookY = mapY;
   s_reelLookUntilMs = SDL_GetTicks() + REEL_LOOK_MS;
+}
+
+void lv_view3dReelTake(void) {
+  if (s_mode != LV_VIEW3D_CAMERA_REEL || s_reelTaken) {
+    return;
+  }
+  /* The free camera draws at s_slide and s_zoom; the reel camera at its own
+     slide and its distance times s_zoom. Taking those over keeps the picture
+     where it was. */
+  s_reelSavedSlide = s_slide;
+  s_slide = REEL_SLIDE;
+  lv_view3dSetZoom(REEL_ZOOM * s_zoom);
+  s_mode = LV_VIEW3D_CAMERA_FREE;
+  s_reelTaken = true;
+}
+
+void lv_view3dReelGiveBack(void) {
+  if (!s_reelTaken) {
+    return;
+  }
+  s_reelTaken = false;
+  s_slide = s_reelSavedSlide;
+  s_zoom = 1.0f;
+  /* Back with the tank it was with, gliding there from where the player left
+     the view rather than jumping, and with a whole stay before it moves on. */
+  s_mode = LV_VIEW3D_CAMERA_REEL;
+  s_reelAsked = -1;
+  s_reelSinceMs = SDL_GetTicks();
+  s_reelLookUntilMs = 0;
+}
+
+bool lv_view3dReelTaken(void) {
+  return s_reelTaken;
 }
 
 int lv_view3dQuality(void) {

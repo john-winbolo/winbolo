@@ -2934,3 +2934,11 @@ STR_LV_SIZE_NOT_MET=No se pudo dar a la ventana un tamaño de {string1} píxeles
 # La pregunta que recibe Unirse cuando un jugador con ese nombre salió de la partida hace poco
 STR_REJECT_CAN_REJOIN=Un jugador llamado {player} salió de esta partida hace {string1} segundos. ¿Reincorporarte como ese jugador?\n\nAl reincorporarte vuelves al mismo equipo y recuperas los búnkeres y las bases que tenías y que siguen siendo neutrales.
 STR_JOIN_AS_NEW=Unirse como nuevo
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Muestra la repetición en 3D. Arrastra para moverte sobre el terreno, arrastra con el botón derecho para girar, la rueda inclina y Ctrl con la rueda acerca o aleja. Tras un clic en la imagen, las flechas mueven y Re Pág y Av Pág inclinan.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Muestra la repetición en el mapa 2D. Arrastra para moverte y usa la rueda para acercar. Tras un clic en la imagen, las flechas mueven.
+STR_DLGLOBBY_REEL_AUTO_CAM=Cámara automática
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Devuelve la cámara a la repetición, que la mueve por sí sola
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=La repetición mueve la cámara por sí sola. Arrastra o gira la rueda sobre la imagen para moverla tú.

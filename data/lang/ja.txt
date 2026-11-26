@@ -2934,3 +2934,11 @@ STR_LV_SIZE_NOT_MET=-size で指定された {string1} ピクセルのウィン�
 # 同じ名前のプレイヤーが少し前にゲームから退出した場合に、参加時に表示される質問
 STR_REJECT_CAN_REJOIN={player} という名前のプレイヤーが {string1} 秒前にこのゲームから退出しました。そのプレイヤーとして再参加しますか？\n\n再参加すると、同じチームに戻り、所有していたトーチカと基地のうち、まだ中立のものが返されます。
 STR_JOIN_AS_NEW=新規参加
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=リプレイを3Dで表示します。ドラッグで地面の上を移動、右ボタンでドラッグして回転、ホイールで傾き、Ctrlを押しながらホイールで近づく・遠ざかる。画像をクリックした後は矢印キーで移動、Page UpとPage Downで傾きます。
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=リプレイを2Dマップで表示します。ドラッグで移動、ホイールでズーム。画像をクリックした後は矢印キーで移動します。
+STR_DLGLOBBY_REEL_AUTO_CAM=自動カメラ
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=カメラをリプレイに戻し、リプレイが自動で動かします
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=リプレイがカメラを自動で動かしています。画像の上でドラッグするかホイールを回すと自分で動かせます。

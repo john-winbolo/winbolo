@@ -5467,6 +5467,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # everything that is not deep sea, and the zoom it is shown at
     # (lv_first_view.h, header only).
     tests/unit/test_lv_first_view.c
+    # The lobby replay's view switch and who has its camera
+    # (lobby_reel_view.h, header only).
+    tests/unit/test_lobby_reel_view.c
     # The schedule of the animation of the viewer's Rewind and Fast Forward:
     # how many steps, the log time of each and which is due when
     # (lv_jump_anim.h, header only).
@@ -8415,6 +8418,10 @@ set(_unit_test_names
     lv_first_view_box
     lv_first_view_zoom
     lv_first_view_place
+    lobby_reel_view_choice
+    lobby_reel_camera_used
+    lobby_reel_camera_owner
+    lobby_reel_view_switch_keeps_camera
     lv_event_jump_keeps_place_in_view
     lv_event_seek_exact
     lv_event_jump_view

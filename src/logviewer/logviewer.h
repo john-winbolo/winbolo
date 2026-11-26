@@ -327,6 +327,9 @@ void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *rend
  * lvEmbedSetSelfName names the player watching, so the round is drawn from
  * their side — green allies, red enemies — rather than from log slot 0's; an
  * empty name leaves the reel drawing as it does with nobody named.
+ * lvEmbedViewKeep keeps the 2D view's zoom, place and tank following as they
+ * are, and lvEmbedViewPutBack puts the view back to what it kept: where the
+ * host's player found the reel before moving it.
  * lvEmbedEnd is safe to call twice or while inactive. */
 bool lvEmbedBegin(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   uint8_t *zipData, size_t zipLen, int viewW, int viewH);
@@ -346,6 +349,8 @@ bool lvEmbedIsPlaying(void);
 void lvEmbedWheel(int localX, int localY, float wheelY);
 void lvEmbedPanBegin(void);
 void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx);
+void lvEmbedViewKeep(void);
+void lvEmbedViewPutBack(void);
 void lvEmbedGetProgress(uint32_t *outCurMs, uint32_t *outTotalMs);
 void lvEmbedSeekRatio(float ratio);
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);

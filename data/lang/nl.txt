@@ -2933,3 +2933,11 @@ STR_LV_SIZE_NOT_MET=Het venster kon niet {string1} pixels groot worden gemaakt, 
 # De vraag die een Join krijgt als een speler met die naam het spel kort geleden heeft verlaten
 STR_REJECT_CAN_REJOIN=Een speler met de naam {player} heeft dit spel {string1} seconden geleden verlaten. Herjoinen als die speler?\n\nHerjoinen brengt je terug in hetzelfde team en geeft de bunkers en bases terug die je bezat en die nog neutraal zijn.
 STR_JOIN_AS_NEW=Joinen als nieuw
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Toont de herhaling in 3D. Sleep om over de grond te bewegen, sleep met de rechterknop om te draaien, het scrollwiel kantelt en Ctrl met het scrollwiel gaat dichterbij of verder weg. Na een klik op het beeld bewegen de pijltjestoetsen en kantelen Page Up en Page Down.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Toont de herhaling als 2D-kaart. Sleep om te bewegen en gebruik het scrollwiel om te zoomen. Na een klik op het beeld bewegen de pijltjestoetsen.
+STR_DLGLOBBY_REEL_AUTO_CAM=Automatische camera
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Geeft de camera terug aan de herhaling, die hem zelf beweegt
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=De herhaling beweegt de camera zelf. Sleep of draai het scrollwiel boven het beeld om hem zelf te bewegen.

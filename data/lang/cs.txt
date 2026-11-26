@@ -2931,3 +2931,11 @@ STR_LV_SIZE_NOT_MET=Okno se nepodařilo udělat velké {string1} pixelů, jak ž
 # Otázka, kterou dostane Připojit, když hráč stejného jména nedávno opustil hru
 STR_REJECT_CAN_REJOIN=Hráč jménem {player} opustil tuto hru před {string1} sekundami. Znovu připojit jako tento hráč?\n\nPo opětovném připojení se vrátíš do stejného týmu a vrátí se ti bunkry a základny, které jsi vlastnil a které jsou stále neutrální.
 STR_JOIN_AS_NEW=Připojit jako nový
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Zobrazí záznam ve 3D. Tažením se pohybujete nad terénem, tažením pravým tlačítkem otáčíte, kolečko naklání a Ctrl s kolečkem přibližuje nebo vzdaluje. Po kliknutí na obraz šipky posouvají a Page Up a Page Down naklánějí.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Zobrazí záznam na 2D mapě. Tažením posouváte, kolečko přibližuje. Po kliknutí na obraz šipky posouvají.
+STR_DLGLOBBY_REEL_AUTO_CAM=Automatická kamera
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Vrátí kameru záznamu, který s ní pohybuje sám
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=Záznam pohybuje kamerou sám. Táhněte nebo otočte kolečkem nad obrazem a budete ji ovládat vy.

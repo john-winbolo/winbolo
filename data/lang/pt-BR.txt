@@ -2934,3 +2934,11 @@ STR_LV_SIZE_NOT_MET=Não foi possível deixar a janela com {string1} pixels, com
 # A pergunta que Entrar recebe quando um jogador com esse nome saiu do jogo há pouco tempo
 STR_REJECT_CAN_REJOIN=Um jogador chamado {player} saiu deste jogo há {string1} segundos. Reentrar como esse jogador?\n\nReentrar coloca você de volta na mesma equipe e devolve os bunkers e as bases que você possuía e que ainda estão neutros.
 STR_JOIN_AS_NEW=Entrar como novo
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Mostra o replay em 3D. Arraste para mover sobre o terreno, arraste com o botão direito para girar, a roda inclina e Ctrl com a roda aproxima ou afasta. Depois de um clique na imagem, as setas movem e Page Up e Page Down inclinam.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Mostra o replay no mapa 2D. Arraste para mover e use a roda para dar zoom. Depois de um clique na imagem, as setas movem.
+STR_DLGLOBBY_REEL_AUTO_CAM=Câmera automática
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Devolve a câmera ao replay, que a move sozinho
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=O replay está movendo a câmera sozinho. Arraste ou gire a roda sobre a imagem para movê-la você mesmo.

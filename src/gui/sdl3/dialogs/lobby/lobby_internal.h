@@ -137,6 +137,8 @@ extern "C" {
 /* The reel's public calls and the embed calls a screen outside the lobby
  * uses; the rest of the reel is declared below. */
 #include "lobby_reel.h"
+/* LobbyReelCamera: who moves the reel's camera, held in LobbyReelState. */
+#include "lobby_reel_view.h"
 #if BOLO_RECAP_CLIP_GIF
 /* CLIP_GIF_LEN_DEFAULT_MS, the GIF length LobbyReelState starts at, and
  * ClipGifMeta, named by the gallery's declarations below. Carries its own
@@ -355,6 +357,10 @@ typedef struct LobbyReelState {
      * player's — the reel resumes on its own when the recap comes back, but
      * only then. */
     bool  autoPaused = false;
+    /* Who moves the camera: the reel's own until the player uses a camera
+     * control on it, then the player's until the Automatic camera button or
+     * the next reel (lobby_reel_view.h). */
+    LobbyReelCamera camera = { false, false, false };
     float viewW      = 0.0f;
     float viewH      = 0.0f;
     /* Where the seek slider sits, and whether the player is dragging it. Held
@@ -963,6 +969,8 @@ bool lvEmbedIsPlaying(void);
 void lvEmbedWheel(int localX, int localY, float wheelY);
 void lvEmbedPanBegin(void);
 void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx);
+void lvEmbedViewKeep(void);
+void lvEmbedViewPutBack(void);
 void lvEmbedGetProgress(uint32_t *outCurMs, uint32_t *outTotalMs);
 void lvEmbedSeekRatio(float ratio);
 void lvEmbedSeekToClip(uint32_t roundRelMs, int mapX, int mapY);

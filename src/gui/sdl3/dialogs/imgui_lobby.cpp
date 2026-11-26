@@ -2940,6 +2940,10 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
              press=x,y        the left button down there
              move=x,y         the pointer moved there
              release          the left button up
+             rpress=x,y       the right button down there
+             rrelease         the right button up
+             keydown=n        the key with ImGuiKey number n down, and
+             keyup=n          that key up
              wheel=n          the wheel turned n steps
              start            starts the game, as WINBOLO_DEBUG_AUTOSTART
                               does on its own when this is not set
@@ -2982,6 +2986,16 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                         } else if (SDL_strncmp(op, "move=", 5) == 0 &&
                                    SDL_sscanf(op + 5, "%f,%f", &x, &y) == 2) {
                             dio.AddMousePosEvent(x / sx, y / sy);
+                        } else if (SDL_strncmp(op, "rpress=", 7) == 0 &&
+                                   SDL_sscanf(op + 7, "%f,%f", &x, &y) == 2) {
+                            dio.AddMousePosEvent(x / sx, y / sy);
+                            dio.AddMouseButtonEvent(1, true);
+                        } else if (SDL_strncmp(op, "rrelease", 8) == 0) {
+                            dio.AddMouseButtonEvent(1, false);
+                        } else if (SDL_strncmp(op, "keydown=", 8) == 0) {
+                            dio.AddKeyEvent((ImGuiKey)SDL_atoi(op + 8), true);
+                        } else if (SDL_strncmp(op, "keyup=", 6) == 0) {
+                            dio.AddKeyEvent((ImGuiKey)SDL_atoi(op + 6), false);
                         } else if (SDL_strncmp(op, "release", 7) == 0) {
                             dio.AddMouseButtonEvent(0, false);
                         } else if (SDL_strncmp(op, "wheel=", 6) == 0) {

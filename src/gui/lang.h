@@ -730,6 +730,14 @@
 #define STR_DLGLOBBY_REEL_SPAWN_SAVE_FAILED  2913
 #define STR_DLGLOBBY_REEL_SPAWN_START_FAILED 2914
 #define STR_DLGLOBBY_REEL_SPAWN_STARTED      2916
+/* The lobby replay's view switch and automatic camera button. */
+#define STR_DLGLOBBY_REEL_VIEW_3D            3947
+#define STR_DLGLOBBY_REEL_VIEW_2D            3948
+#define STR_DLGLOBBY_REEL_VIEW_3D_TIP        3949
+#define STR_DLGLOBBY_REEL_VIEW_2D_TIP        3950
+#define STR_DLGLOBBY_REEL_AUTO_CAM           3951
+#define STR_DLGLOBBY_REEL_AUTO_CAM_TIP       3952
+#define STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP    3953
 
 /* SetName dialog additions */
 #define STR_DLGSETNAME_WINTITLE             757

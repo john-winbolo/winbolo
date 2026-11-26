@@ -5058,6 +5058,11 @@ int run_lv_view_centre_scroll(void);
 int run_lv_first_view_box(void);
 int run_lv_first_view_zoom(void);
 int run_lv_first_view_place(void);
+/* The lobby replay's view and who has its camera (test_lobby_reel_view.c). */
+int run_lobby_reel_view_choice(void);
+int run_lobby_reel_camera_used(void);
+int run_lobby_reel_camera_owner(void);
+int run_lobby_reel_view_switch_keeps_camera(void);
 int run_lv_event_jump_keeps_place_in_view(void);
 int run_lv_event_seek_exact(void);
 /* The builder marker over each tank on the log viewer's map

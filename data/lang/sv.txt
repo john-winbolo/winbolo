@@ -2935,3 +2935,11 @@ STR_LV_SIZE_NOT_MET=Fönstret kunde inte göras {string1} pixlar stort, som -siz
 # Frågan som Gå med får när en spelare med det namnet nyss lämnade spelet
 STR_REJECT_CAN_REJOIN=En spelare vid namn {player} lämnade det här spelet för {string1} sekunder sedan. Återansluta som den spelaren?\n\nOm du återansluter hamnar du i samma lag igen och får tillbaka de bunkrar och baser du ägde som fortfarande är neutrala.
 STR_JOIN_AS_NEW=Gå med som ny
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Visar reprisen i 3D. Dra för att röra dig över marken, dra med höger knapp för att vrida, hjulet lutar och Ctrl med hjulet går närmare eller längre bort. Efter ett klick på bilden flyttar piltangenterna och Page Up och Page Down lutar.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Visar reprisen på 2D-kartan. Dra för att flytta och använd hjulet för att zooma. Efter ett klick på bilden flyttar piltangenterna.
+STR_DLGLOBBY_REEL_AUTO_CAM=Automatisk kamera
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Ger tillbaka kameran till reprisen, som flyttar den själv
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=Reprisen flyttar kameran själv. Dra eller vrid hjulet över bilden för att flytta den själv.

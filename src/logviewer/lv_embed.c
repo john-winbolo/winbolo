@@ -789,6 +789,49 @@ void lvEmbedPanDelta(float dxScreenPx, float dyScreenPx) {
     g_lv->wantScreenUpdate = TRUE;
 }
 
+/* The 2D view as the reel had it before the host's player moved it: the zoom
+ * step, the place in whole map pixels and whether it was following a tank.
+ * lvEmbedViewKeep writes it, lvEmbedViewPutBack puts the view back to it. */
+static int  s_embedKeptZoomStep = 0;
+static int  s_embedKeptPxX = 0;
+static int  s_embedKeptPxY = 0;
+static bool s_embedKeptCentred = false;
+
+void lvEmbedViewKeep(void) {
+    BYTE ox = 0, oy = 0;
+    int  sx = 0, sy = 0;
+
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    s_embedKeptZoomStep = lv_drawGetZoomStepIndex();
+    lv_screenGetOffsets(&ox, &oy);
+    lv_screenGetSubOffset(&sx, &sy);
+    s_embedKeptCentred = g_lv->centredTank;
+    lv_clientMutexRelease();
+    s_embedKeptPxX = (int)ox * TILE_SIZE_X + sx;
+    s_embedKeptPxY = (int)oy * TILE_SIZE_Y + sy;
+}
+
+void lvEmbedViewPutBack(void) {
+    if (!s_embedActive || g_lv == NULL) {
+        return;
+    }
+    lv_clientMutexWaitFor();
+    /* The zoom first, since it sizes the tile grid the place is kept in. */
+    lv_drawSetZoomStep(s_embedKeptZoomStep, 0, 0);
+    lv_screenPanToTotalPixels(s_embedKeptPxX, s_embedKeptPxY);
+    g_lv->centredTank = s_embedKeptCentred;
+    if (s_embedKeptCentred) {
+        lv_screenFollowCentredTank();
+    }
+    lv_drawDirtyScreen();
+    lv_clientMutexRelease();
+    lv_windowNeedRedraw();
+    g_lv->wantScreenUpdate = TRUE;
+}
+
 /* Elapsed and total milliseconds of the presented window. An embed hides the
  * lobby, so that window is the game portion of the round. Either out-param may
  * be NULL; both read 0 while no embed is running, so a host can drive its

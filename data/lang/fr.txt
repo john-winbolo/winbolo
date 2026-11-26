@@ -2933,3 +2933,11 @@ STR_LV_SIZE_NOT_MET=La fenêtre n'a pas pu être mise à {string1} pixels, comme
 # La question que reçoit Rejoindre quand un joueur de ce nom a quitté la partie il y a peu
 STR_REJECT_CAN_REJOIN=Un joueur nommé {player} a quitté cette partie il y a {string1} secondes. Re-rejoindre en tant que ce joueur ?\n\nEn re-rejoignant, vous retournez dans la même équipe et récupérez les pillboxes et les bases que vous possédiez et qui sont encore neutres.
 STR_JOIN_AS_NEW=Rejoindre comme nouveau
+# The lobby replay's view switch and automatic camera button
+STR_DLGLOBBY_REEL_VIEW_3D=3D
+STR_DLGLOBBY_REEL_VIEW_2D=2D
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Affiche la rediffusion en 3D. Faites glisser pour vous déplacer au-dessus du sol, faites glisser avec le bouton droit pour tourner, la molette incline, et Ctrl avec la molette rapproche ou éloigne. Après un clic sur l'image, les flèches déplacent et Page préc. et Page suiv. inclinent.
+STR_DLGLOBBY_REEL_VIEW_2D_TIP=Affiche la rediffusion sur la carte 2D. Faites glisser pour vous déplacer, la molette zoome. Après un clic sur l'image, les flèches déplacent.
+STR_DLGLOBBY_REEL_AUTO_CAM=Caméra automatique
+STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Rend la caméra à la rediffusion, qui la déplace d'elle-même
+STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP=La rediffusion déplace la caméra d'elle-même. Faites glisser ou tournez la molette sur l'image pour la prendre.
