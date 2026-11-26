@@ -443,6 +443,7 @@ bool scene3dViewDirection(const Scene3dView *v, float mapX, float mapY,
 #define SCENE3D_VIEW_QUALITY_LOW    0
 #define SCENE3D_VIEW_QUALITY_MEDIUM 1
 #define SCENE3D_VIEW_QUALITY_HIGH   2
+#define SCENE3D_VIEW_QUALITY_ULTRA  3
 void scene3dViewSetQuality(Scene3dView *v, int level);
 
 /* A picture of one square of map memory on its own, for a host that shows

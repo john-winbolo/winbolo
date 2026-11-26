@@ -275,8 +275,8 @@ int lv_view3dQuality(void) {
 
 void lv_view3dSetQuality(int level) {
   s_quality = level < SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_VIEW_QUALITY_LOW
-            : level > SCENE3D_VIEW_QUALITY_HIGH ? SCENE3D_VIEW_QUALITY_HIGH
-                                                 : level;
+            : level > SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_VIEW_QUALITY_ULTRA
+                                                  : level;
 }
 
 void lv_view3dSetBaseBeams(bool on) {

@@ -1112,10 +1112,10 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dOpen = open;
                 gameFrontSaveCurrentPrefs();
             }
-            const char *levels[] = { "Low", "Medium", "High" };
+            const char *levels[] = { "Low", "Medium", "High", "Ultra" };
             int quality = gameFrontView3dQuality;
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
-            if (ImGui::Combo("3D quality", &quality, levels, 3)) {
+            if (ImGui::Combo("3D quality", &quality, levels, 4)) {
                 gameFrontView3dQuality = quality;
                 gameFrontSaveCurrentPrefs();
             }

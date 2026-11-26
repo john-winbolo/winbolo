@@ -1545,7 +1545,7 @@ static int usage(void) {
           "       terrain, a hex digit to a square\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --chunks prints each ground chunk's triangles\n"
-          "       --quality low|medium|high; --frames N times N frames;\n"
+          "       --quality low|medium|high|ultra; --frames N times N frames;\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
           "       --play N draws N frames of a short play on the sample\n"
           "       map, --step seconds apart, to out-000.png and on;\n"
@@ -1759,6 +1759,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->quality = strcmp(value, "low") == 0      ? SCENE3D_QUALITY_LOW
                    : strcmp(value, "medium") == 0 ? SCENE3D_QUALITY_MEDIUM
                    : strcmp(value, "high") == 0   ? SCENE3D_QUALITY_HIGH
+                   : strcmp(value, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                   : SCENE3D_QUALITY_DEFAULT;
     } else if (strcmp(arg, "--flags") == 0) {
       o->frameFlags = (uint32_t)strtoul(value, NULL, 0);

@@ -5533,7 +5533,7 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dTiles = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Quality", "1", buff, FILENAME_MAX);
   gameFrontView3dQuality = atoi(buff);
-  if (gameFrontView3dQuality < 0 || gameFrontView3dQuality > 2) {
+  if (gameFrontView3dQuality < 0 || gameFrontView3dQuality > 3) {
     gameFrontView3dQuality = 1;
   }
   prefsGetString("WINDOW", "3D View Armour Bar", "Yes", buff, FILENAME_MAX);

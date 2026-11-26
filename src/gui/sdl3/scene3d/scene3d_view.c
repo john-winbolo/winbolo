@@ -2789,9 +2789,10 @@ bool scene3dViewGroundTiles(const Scene3dView *v) {
 
 void scene3dViewSetQuality(Scene3dView *v, int level) {
   if (v != NULL) {
-    v->quality = level <= SCENE3D_VIEW_QUALITY_LOW    ? SCENE3D_QUALITY_LOW
-               : level >= SCENE3D_VIEW_QUALITY_HIGH ? SCENE3D_QUALITY_HIGH
-                                                     : SCENE3D_QUALITY_MEDIUM;
+    v->quality = level <= SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_QUALITY_LOW
+               : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
+               : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
+                                                      : SCENE3D_QUALITY_MEDIUM;
   }
 }
 

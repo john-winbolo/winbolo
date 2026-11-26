@@ -866,8 +866,8 @@ int lv_imgui_main_menu_bar(void) {
                 }
                 sep.item();
                 if (ImGui::BeginMenu("3D Quality")) {
-                    const char *levels[] = { "Low", "Medium", "High" };
-                    for (int level = 0; level < 3; level++) {
+                    const char *levels[] = { "Low", "Medium", "High", "Ultra" };
+                    for (int level = 0; level < 4; level++) {
                         if (ImGui::MenuItem(levels[level], nullptr,
                                             lv_view3dQuality() == level)) {
                             lv_view3dSetQuality(level);

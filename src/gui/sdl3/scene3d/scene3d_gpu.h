@@ -209,11 +209,15 @@ typedef struct Scene3dGpuFrame {
  *           darkened, no blur), no clouds, a 1024-pixel shadow map
  *   medium  everything, with a 2048-pixel shadow map
  *   high    the same with a 4096-pixel shadow map and smoother shadow edges
+ *   ultra   everything high has, plus the showier lighting, water, sky and
+ *           effects; the three levels below it draw as they did before it
+ *           was added
  */
 #define SCENE3D_QUALITY_DEFAULT 0u /* medium */
 #define SCENE3D_QUALITY_LOW     1u
 #define SCENE3D_QUALITY_MEDIUM  2u
 #define SCENE3D_QUALITY_HIGH    3u
+#define SCENE3D_QUALITY_ULTRA   4u
 
 #define SCENE3D_SHADOW_RADIUS   24.0f
 #define SCENE3D_SHADOW_STRENGTH 0.62f

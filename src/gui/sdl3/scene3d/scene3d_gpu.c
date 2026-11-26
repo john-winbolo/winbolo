@@ -272,6 +272,9 @@ struct Scene3dGpu {
   int                     boundPipeline;
   Scene3dGpuTarget       *target;
   uint32_t                forcedQuality; /* from the environment; 0 for none */
+  bool                    ultra;         /* this frame is drawn at ultra quality;
+                                            everything that asks about the level
+                                            is told high */
   bool                    finish;  /* this frame is drawn bright and finished
                                       when it ends */
   bool                    skyOn;
@@ -780,6 +783,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
     gpu->forcedQuality = SDL_strcasecmp(forced, "low") == 0      ? SCENE3D_QUALITY_LOW
                          : SDL_strcasecmp(forced, "medium") == 0 ? SCENE3D_QUALITY_MEDIUM
                          : SDL_strcasecmp(forced, "high") == 0   ? SCENE3D_QUALITY_HIGH
+                         : SDL_strcasecmp(forced, "ultra") == 0  ? SCENE3D_QUALITY_ULTRA
                                                                  : 0;
   }
 
@@ -2064,6 +2068,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 
   uint32_t quality = gpu->forcedQuality != 0 ? gpu->forcedQuality
                                              : frame->quality;
+  /* Ultra is high with more on top: the level is high from here on and
+   * gpu->ultra says the extras are wanted. */
+  gpu->ultra = quality == SCENE3D_QUALITY_ULTRA;
+  if (gpu->ultra) {
+    quality = SCENE3D_QUALITY_HIGH;
+  }
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
     quality = SCENE3D_QUALITY_MEDIUM;
   }
