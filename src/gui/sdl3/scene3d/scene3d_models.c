@@ -4253,8 +4253,10 @@ static const float kBillowLobe[5][3] = {
  * radius of 1 round the origin: five soft lobes that cool with the stage
  * from white-yellow through orange to deep red, the outer ones first, each
  * turning to smoke in `colour` round a last ember as it cools, until at the
- * last stage it is all smoke. */
-static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+ * last stage it is all smoke. Every lobe is `thick` times as thick: 1, or
+ * SCENE3D_FIRE_THIN_ALPHA for SCENE3D_PUFF_FIRE_THIN. */
+static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage,
+                     float thick) {
   float t, base, smokeAlpha;
   bool ok = true;
   int i;
@@ -4277,12 +4279,12 @@ static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage) {
     uint8_t col[4];
     if (heat > 0.40f) {
       fireColour(col, heat);
-      ok = addLobe(out, x, y, z, r, 6, turn, col, 232.0f, true);
+      ok = addLobe(out, x, y, z, r, 6, turn, col, 232.0f * thick, true);
       if (ok && i == 0) {
         /* A hotter heart, so the billow reads as fire rolling out of it. */
         fireColour(col, heat + 0.08f);
         ok = addLobe(out, x - r * 0.08f, y + r * 0.08f, z + 0.005f, r * 0.80f,
-                     6, turn, col, 110.0f, true);
+                     6, turn, col, 110.0f * thick, true);
       }
     } else if (heat > -0.10f) {
       /* Smoke gathering over the cooling fire as thick as the fire goes
@@ -4290,14 +4292,16 @@ static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage) {
       float share = clampUnit((0.40f - heat) / 0.50f);
       fireColour(col, heat > 0.0f ? heat : 0.0f);
       ok = addLobe(out, x, y, z - 0.004f, r * (i == 0 ? 0.85f : 1.0f), 6, turn,
-                   col, 232.0f * (1.0f - share * (i == 0 ? 0.6f : 0.9f)),
+                   col,
+                   232.0f * thick * (1.0f - share * (i == 0 ? 0.6f : 0.9f)),
                    true);
       darken(col, colour, 0.18f * (1.0f - share));
       ok = ok && addLobe(out, x, y + r * 0.08f, z, r * 1.12f, 6, turn, col,
-                         smokeAlpha * share * (i == 0 ? 0.8f : 1.0f), false);
+                         smokeAlpha * thick * share * (i == 0 ? 0.8f : 1.0f),
+                         false);
     } else {
       ok = addLobe(out, x, y + r * 0.08f, z, r * 1.12f, 6, turn, colour,
-                   smokeAlpha, false);
+                   smokeAlpha * thick, false);
     }
   }
   return ok;
@@ -6685,7 +6689,12 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     case SCENE3D_MODEL_PUFF:
       if (param >= SCENE3D_PUFF_FIRE &&
           param < SCENE3D_PUFF_FIRE + SCENE3D_FIRE_STAGES) {
-        return puffFire(out, colour, param - SCENE3D_PUFF_FIRE);
+        return puffFire(out, colour, param - SCENE3D_PUFF_FIRE, 1.0f);
+      }
+      if (param >= SCENE3D_PUFF_FIRE_THIN &&
+          param < SCENE3D_PUFF_FIRE_THIN + SCENE3D_FIRE_STAGES) {
+        return puffFire(out, colour, param - SCENE3D_PUFF_FIRE_THIN,
+                        SCENE3D_FIRE_THIN_ALPHA);
       }
       if (param >= SCENE3D_PUFF_BILLOW &&
           param < SCENE3D_PUFF_BILLOW + SCENE3D_BILLOW_STAGES) {

@@ -446,6 +446,31 @@ static const uint8_t kChips[4] = { 150, 112, 66, 255 };
 #define FX_SHELL_SMOKE    12.0f /* and its smoke hangs after, at most */
 #define FX_BIG_FIRE       7.5f
 #define FX_BIG_SMOKE      15.0f
+/* Near the player's own tank the fire and smoke that burn on must not hide
+ * the fight (fxBurnNearness): within FX_NEAR_FULL squares of the tank or of
+ * the line from the camera to it, once a blast's first FX_NEAR_PUNCH seconds
+ * are over its fire is see-through and burns out FX_NEAR_GONE seconds after
+ * it went off, and its smoke starts FX_NEAR_SMOKE stages thinner and goes as
+ * much quicker; from there out to FX_NEAR_FROM it is less and less so, and
+ * further off a blast is drawn as it always is. The nearness eases at
+ * FX_NEAR_EASE a second, so a blast does not jump as the tank moves. And
+ * the billows of every blast together may cover no more than FX_SCREEN_MOST
+ * of the chase camera's picture (fxBurnScreen), the camera being taken to
+ * stand FX_CAMERA_BACK behind the tank and FX_CAMERA_UP over it, looking at
+ * a point FX_CAMERA_AHEAD in front of it, its picture FX_CAMERA_SPAN square
+ * radians (scene3d_camera.h's chase camera). */
+#define FX_NEAR_FULL      6.0f
+#define FX_NEAR_FROM      12.0f
+#define FX_NEAR_PUNCH     0.5f
+#define FX_NEAR_GONE      1.5f
+#define FX_NEAR_SMOKE     4.0f
+#define FX_NEAR_EASE      3.0f
+#define FX_NEAR_FIRE_SIZE 0.75f /* and its see-through fire this much smaller */
+#define FX_SCREEN_MOST    0.20f
+#define FX_CAMERA_BACK    3.4f
+#define FX_CAMERA_UP      2.85f
+#define FX_CAMERA_AHEAD   3.0f
+#define FX_CAMERA_SPAN    1.57f
 #define FX_BURN_NEAR      0.7f  /* a blast this near one begun in the last
                                    FX_BURN_AGAIN seconds is part of it */
 #define FX_BURN_AGAIN     0.6f
@@ -526,6 +551,12 @@ typedef struct FxBurn {
   float    speed;     /* 1, or FX_HURRY once it has been hurried */
   uint32_t seed;
   const uint8_t *smoke; /* the colour of its smoke */
+  /* How near it is to the player's tank and the camera behind it, 0 (as far
+     as FX_NEAR_FROM or further) to 1 (within FX_NEAR_FULL), eased; below 0
+     until first worked out. thin: its fire is drawn see-through
+     (SCENE3D_PUFF_FIRE_THIN), which once begun it stays. */
+  float    nearness;
+  bool     thin;
 } FxBurn;
 
 /* What a builder is making on a square, from what the square was and is. */
@@ -788,6 +819,7 @@ struct Scene3dEntityState {
   float    shake;
   bool     selfSeen;
   float    selfPos[3];
+  float    selfHeading; /* and which way it faced */
   float    selfWreckAt; /* the clock when the player's own tank blew up */
   float    selfWreckPos[3];
   /* The ground this state's heights are read from: a view's own record of
@@ -1008,6 +1040,8 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
     if (!es->skinBursts) {
       for (c = 0; c < sizeof kBurnColours / sizeof kBurnColours[0]; c++) {
         at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_FIRE,
+                    SCENE3D_FIRE_STAGES, kBurnColours[c]);
+        at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_FIRE_THIN,
                     SCENE3D_FIRE_STAGES, kBurnColours[c]);
         at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
                     SCENE3D_BILLOW_STAGES, kBurnColours[c]);
@@ -2914,6 +2948,7 @@ static void fxStartBurn(Scene3dEntityState *es, float x, float ground, float z,
   b->age = age;
   b->speed = 1.0f;
   b->smoke = smoke;
+  b->nearness = -1.0f;
   b->seed = fxHash((uint32_t)(x * 256.0f), (uint32_t)(z * 256.0f),
                    (uint32_t)(es->clock * 100.0f));
 }
@@ -3982,7 +4017,7 @@ static void fxBurnFromBang(Scene3dEntityState *es, float x, float ground,
  * way the wind blows; a big blast's lower billows make its column and its
  * upper ones the cap, which spreads wider and cools first. */
 static bool fxBurnBillow(const FxBurn *b, int k, float at[3], float *scale,
-                         float *heading, int *param) {
+                         float *heading, int *param, float *opacity) {
   uint32_t h1 = fxHash(b->seed, (uint32_t)k, 911u);
   uint32_t h2 = fxHash(b->seed, (uint32_t)k, 3307u);
   float delay, tall, tau, reach, size, born, fire, smoke, drift, grow;
@@ -4035,18 +4070,83 @@ static bool fxBurnBillow(const FxBurn *b, int k, float at[3], float *scale,
   *scale = born + (size - born) * risen + grow * a;
   *heading = turn * 3.0f;
   if (a < fire) {
-    /* White-hot only for a moment, longer orange and red. */
+    /* White-hot only for a moment, longer orange and red; see-through and
+       smaller once the blast is drawn thin. */
     stage = (int)(powf(a / fire, 0.65f) * (float)SCENE3D_FIRE_STAGES);
     if (stage >= SCENE3D_FIRE_STAGES) stage = SCENE3D_FIRE_STAGES - 1;
-    *param = SCENE3D_PUFF_FIRE + stage;
+    *param = (b->thin ? SCENE3D_PUFF_FIRE_THIN : SCENE3D_PUFF_FIRE) + stage;
+    if (b->thin) *scale *= FX_NEAR_FIRE_SIZE;
+    if (opacity != NULL) {
+      *opacity = b->thin ? SCENE3D_FIRE_THIN_ALPHA : 0.9f;
+    }
   } else {
-    stage = SCENE3D_BILLOW_AFTER_FIRE +
-            (int)((a - fire) / smoke *
-                  (float)(SCENE3D_BILLOW_STAGES - SCENE3D_BILLOW_AFTER_FIRE));
+    /* The nearer the player, the thinner the smoke starts. */
+    int from = SCENE3D_BILLOW_AFTER_FIRE +
+               (b->nearness > 0.0f ? (int)(b->nearness * FX_NEAR_SMOKE + 0.5f) : 0);
+    stage = from + (int)((a - fire) / smoke *
+                         (float)(SCENE3D_BILLOW_STAGES - from));
     if (stage >= SCENE3D_BILLOW_STAGES) stage = SCENE3D_BILLOW_STAGES - 1;
     *param = SCENE3D_PUFF_BILLOW + stage;
+    if (opacity != NULL) {
+      float left = 1.0f - (float)stage / (float)(SCENE3D_BILLOW_STAGES - 1);
+      *opacity = 0.9f * powf(left, 1.3f);
+    }
   }
   return true;
+}
+
+/* How near a burning blast is to the player's own tank and to the camera
+ * that follows it, which is FX_CAMERA_BACK behind it: 1 within FX_NEAR_FULL
+ * of the line between them, 0 at FX_NEAR_FROM or further, and 0 while the
+ * player's tank is not in the build (it has been blown up). */
+static float fxBurnNearness(const Scene3dEntityState *es, const FxBurn *b) {
+  float fx, fz, cx, cz, lx, lz, along, dx, dz, d;
+  if (!es->selfSeen) return 0.0f;
+  fx = sinf(es->selfHeading);
+  fz = -cosf(es->selfHeading);
+  cx = es->selfPos[0] - fx * FX_CAMERA_BACK;
+  cz = es->selfPos[2] - fz * FX_CAMERA_BACK;
+  lx = es->selfPos[0] - cx;
+  lz = es->selfPos[2] - cz;
+  along = ((b->pos[0] - cx) * lx + (b->pos[2] - cz) * lz) / (lx * lx + lz * lz);
+  along = fxClamp01(along);
+  dx = b->pos[0] - (cx + lx * along);
+  dz = b->pos[2] - (cz + lz * along);
+  d = sqrtf(dx * dx + dz * dz);
+  return fxClamp01((FX_NEAR_FROM - d) / (FX_NEAR_FROM - FX_NEAR_FULL));
+}
+
+/* How much of the chase camera's picture a burning blast's billows cover as
+ * they are now, as a share of it, each weighted by how thick it is: from
+ * where each is and how big, seen from where the chase camera stands behind
+ * the player's tank. */
+static float fxBurnScreen(const Scene3dEntityState *es, const FxBurn *b) {
+  float fx = sinf(es->selfHeading), fz = -cosf(es->selfHeading);
+  float eye[3], look[3], len, share = 0.0f;
+  int k, c;
+  if (!es->selfSeen) return 0.0f;
+  eye[0] = es->selfPos[0] - fx * FX_CAMERA_BACK;
+  eye[1] = es->selfPos[1] + FX_CAMERA_UP;
+  eye[2] = es->selfPos[2] - fz * FX_CAMERA_BACK;
+  look[0] = es->selfPos[0] + fx * FX_CAMERA_AHEAD - eye[0];
+  look[1] = es->selfPos[1] - eye[1];
+  look[2] = es->selfPos[2] + fz * FX_CAMERA_AHEAD - eye[2];
+  len = sqrtf(look[0] * look[0] + look[1] * look[1] + look[2] * look[2]);
+  for (c = 0; c < 3; c++) look[c] /= len;
+  for (k = 0; k < (b->big ? FX_BIG_BILLOWS : FX_SHELL_BILLOWS); k++) {
+    float at[3], scale, heading, opacity, v[3], dist, depth, spread;
+    int param;
+    if (!fxBurnBillow(b, k, at, &scale, &heading, &param, &opacity)) continue;
+    for (c = 0; c < 3; c++) v[c] = at[c] - eye[c];
+    dist = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    depth = v[0] * look[0] + v[1] * look[1] + v[2] * look[2];
+    /* Out of the picture, or behind the eye. */
+    if (dist < 1e-3f || depth < 0.55f * dist) continue;
+    spread = 0.9f * scale / (depth > 0.3f ? depth : 0.3f);
+    spread = 3.14159f * spread * spread / FX_CAMERA_SPAN;
+    share += opacity * (spread < 1.0f ? spread : 1.0f);
+  }
+  return share;
 }
 
 /* How much a burning blast hides round the player's tank: a big one at its
@@ -4073,12 +4173,28 @@ static float fxBurnCover(const Scene3dEntityState *es, const FxBurn *b) {
  * hot, and a big one's streamers. */
 static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
                         int maxOut, int *count, Scene3dPlacement *spare) {
-  float cover = 0.0f;
+  float cover = 0.0f, screen = 0.0f;
   int i, k, live = 0, bigLive = 0;
   for (i = 0; i < FX_BURNS; i++) {
     FxBurn *b = &es->burn[i];
+    float nearNow, quick = 1.0f;
     if (!b->used) continue;
-    b->age += dt * b->speed;
+    /* Near the player's tank, once its first FX_NEAR_PUNCH seconds are
+       over, it burns out and its smoke thins quickly, its fire see-through:
+       the fire done in about FX_NEAR_GONE seconds at the nearest. */
+    nearNow = fxBurnNearness(es, b);
+    if (b->nearness < 0.0f) {
+      b->nearness = nearNow;
+    } else {
+      b->nearness += (nearNow - b->nearness) * (1.0f - expf(-FX_NEAR_EASE * dt));
+    }
+    if (b->age >= FX_NEAR_PUNCH) {
+      float most = (fxBurnFire(b) - FX_NEAR_PUNCH) /
+                   (FX_NEAR_GONE - FX_NEAR_PUNCH);
+      if (most > 1.0f) quick = 1.0f + b->nearness * (most - 1.0f);
+      if (b->nearness >= 0.5f) b->thin = true;
+    }
+    b->age += dt * b->speed * quick;
     if (b->age >= fxBurnLife(b) || es->skinBursts) {
       b->used = false;
       continue;
@@ -4118,6 +4234,36 @@ static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
     if (pick->big) bigLive--;
   }
 
+  /* Never more than FX_SCREEN_MOST of the chase camera's picture covered:
+     past that, the blast covering most of it, which is the nearest and
+     biggest, is drawn as if right by the player's tank, see-through and
+     burning out quickly, and so on until the rest fit. One in its first
+     FX_NEAR_PUNCH seconds is left its punch. */
+  for (i = 0; i < FX_BURNS && es->selfSeen; i++) {
+    if (es->burn[i].used) screen += fxBurnScreen(es, &es->burn[i]);
+  }
+  while (screen > FX_SCREEN_MOST) {
+    FxBurn *pick = NULL;
+    float most = 0.0f;
+    for (i = 0; i < FX_BURNS; i++) {
+      FxBurn *b = &es->burn[i];
+      float share;
+      if (!b->used || b->age < FX_NEAR_PUNCH ||
+          (b->thin && b->nearness >= 0.99f)) {
+        continue;
+      }
+      share = fxBurnScreen(es, b);
+      if (share > most) {
+        most = share;
+        pick = b;
+      }
+    }
+    if (pick == NULL) break;
+    pick->thin = true;
+    pick->nearness = 1.0f;
+    screen -= most - fxBurnScreen(es, pick);
+  }
+
   for (i = 0; i < FX_BURNS; i++) {
     FxBurn *b = &es->burn[i];
     Scene3dPlacement *p;
@@ -4126,7 +4272,7 @@ static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
     for (k = 0; k < (b->big ? FX_BIG_BILLOWS : FX_SHELL_BILLOWS); k++) {
       float at[3], scale, heading;
       int param;
-      if (!fxBurnBillow(b, k, at, &scale, &heading, &param)) continue;
+      if (!fxBurnBillow(b, k, at, &scale, &heading, &param, NULL)) continue;
       p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_PUFF, param,
                   b->smoke);
       memcpy(p->pos, at, sizeof(p->pos));
@@ -4154,7 +4300,7 @@ static void fxDrawBurns(Scene3dEntityState *es, float dt, Scene3dPlacement *out,
       p->pos[1] += b->big ? 0.45f + 0.8f * (1.0f - expf(-b->age / 1.1f))
                           : 0.32f + 0.45f * (1.0f - expf(-b->age / 0.5f));
       p->heading = fxHashUnit(b->seed, 16) * TWO_PI_F;
-      p->scale = b->big ? 1.5f : 0.55f;
+      p->scale = (b->big ? 1.5f : 0.55f) * (b->thin ? 0.6f : 1.0f);
     }
     if (b->streamers &&
         b->age < (float)SCENE3D_STREAMER_STAGES * SCENE3D_STREAMER_STEP) {
@@ -4894,6 +5040,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       if (flags & SCENE3D_ENT_SELF) {
         es->selfSeen = true;
         memcpy(es->selfPos, p->pos, sizeof(es->selfPos));
+        es->selfHeading = p->heading;
       }
       if (effects) {
         fxTankMoved(es, p, om, heights, dt);

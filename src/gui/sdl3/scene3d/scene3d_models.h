@@ -366,7 +366,10 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
  *                lobes that thin, spread and pale with the stage. The last
  *                stage of a billow of fire is as thick as the billow of smoke
  *                at SCENE3D_BILLOW_AFTER_FIRE, which takes over from it.
- *   explosion    SCENE3D_BLAST_HEART + stage (0 .. 7): the glowing heart of a
+ *                SCENE3D_PUFF_FIRE_THIN + stage: the billow of fire at that
+ *                stage see-through, every lobe SCENE3D_FIRE_THIN_ALPHA times
+ *                as thick, which is drawn near the player's own tank.
+ *   explosion   SCENE3D_BLAST_HEART + stage (0 .. 7): the glowing heart of a
  *                blast still burning, about a radius of 1, cooling and
  *                thinning with the stage. Its params run on from the blast's,
  *                a whole number of SCENE3D_EXPLOSION_STAGES on, so that its
@@ -387,6 +390,8 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
 #define SCENE3D_PUFF_BILLOW          (SCENE3D_PUFF_FIRE + SCENE3D_FIRE_STAGES)
 #define SCENE3D_BILLOW_STAGES        10
 #define SCENE3D_BILLOW_AFTER_FIRE    2
+#define SCENE3D_PUFF_FIRE_THIN       (SCENE3D_PUFF_BILLOW + SCENE3D_BILLOW_STAGES)
+#define SCENE3D_FIRE_THIN_ALPHA      0.15f
 #define SCENE3D_BLAST_HEART          SCENE3D_BLAST_PARAMS
 #define SCENE3D_STREAMERS            (SCENE3D_LEAVES + SCENE3D_LEAF_PHASES)
 #define SCENE3D_STREAMER_STAGES      20
