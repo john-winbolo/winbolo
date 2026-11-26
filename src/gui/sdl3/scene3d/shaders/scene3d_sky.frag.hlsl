@@ -58,6 +58,8 @@ cbuffer SkyUniforms : register(b0, space3) {
   float4   uCloud;        /* rgb: the clouds' colour, white unless a skin
                              gives another; w: how far they gather in the
                              east, 0 spread evenly to 1 none elsewhere */
+  float4   uUltra;        /* x: 1 to draw the fuller sky of ultra quality
+                             (ultraMain), 0 for the plain one; yzw not used */
 };
 
 struct FragmentInput {
@@ -210,10 +212,386 @@ float3 groundColour(float3 dir) {
   return lerp(horizon, sea, outside);
 }
 
+/* ------------------------------------------------------------------------
+ * The fuller sky of ultra quality: air that deepens overhead and pales and
+ * warms towards the horizon, a sun that glows with rays round it, a moon with
+ * stars on the dark side of the sky round it, and clouds with shape, lit from
+ * the sun's side. Every colour comes from the same uniforms as the plain sky,
+ * so a skin's colours carry through, and at the horizon itself the sky is the
+ * haze's colour exactly, as the plain sky's is, so far ground and sea melt
+ * into it in every direction.
+ * ---------------------------------------------------------------------- */
+
+/* A quarter turn and a little, between one layer of noise and the next, so
+ * the layers' squares do not line up. */
+static const float2x2 kLayerTurn = float2x2(0.80, -0.60, 0.60, 0.80);
+
+float lightness(float3 c) {
+  return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+/* Four layers of noise, 0..1; fine evens out the two finest, 0 to 1, where a
+ * pixel covers more than their detail. */
+float layeredNoise(float2 p, float fine) {
+  float n = valueNoise(p) * 0.5333;
+  p = mul(kLayerTurn, p) * 2.03 + float2(17.1, 3.4);
+  n += valueNoise(p) * 0.2667;
+  p = mul(kLayerTurn, p) * 2.01 + float2(5.2, 31.7);
+  n += lerp(0.5, valueNoise(p), fine) * 0.1333;
+  p = mul(kLayerTurn, p) * 2.04 + float2(23.9, 11.3);
+  n += lerp(0.5, valueNoise(p), fine) * 0.0667;
+  return n;
+}
+
+/* The first two layers of layeredNoise alone, for working out which side of
+ * a cloud faces the sun. */
+float roughNoise(float2 p) {
+  float n = valueNoise(p) * 0.5333;
+  p = mul(kLayerTurn, p) * 2.03 + float2(17.1, 3.4);
+  n += valueNoise(p) * 0.2667;
+  return n + 0.2;
+}
+
+/* The sun's colour with its brightness taken out, 1 at its strongest. */
+float3 sunHue() {
+  float3 c = max(uMarkColour[0].rgb, 0.0);
+  return c / max(max(c.r, max(c.g, c.b)), 1e-3);
+}
+
+/* How far round the horizon dir is from a mark: 1 facing it, 0 facing away,
+ * not counting how high either is. */
+float facingRound(float3 dir, float3 way) {
+  float2 a = dir.xz / max(length(dir.xz), 1e-4);
+  float2 b = way.xz / max(length(way.xz), 1e-4);
+  return 0.5 + 0.5 * dot(a, b);
+}
+
+/* The air: the plain sky's horizon and overhead colours, made deeper
+ * overhead and paler and warmer low down, warmest round the sun and cooler
+ * and darker round the moon. At the horizon it is the haze's colour
+ * exactly. */
+float3 ultraAir(float3 dir) {
+  float up = saturate(dir.y);
+  float b = brightening(dir);
+  float3 horizon = uHorizon.rgb * b;
+  float3 zenith = uZenith.rgb * b;
+  /* Overhead the sky's colour runs deeper than the plain sky's: darker, and
+   * further from the horizon's colour. */
+  float3 deep = max(zenith * 0.80 + (zenith - horizon) * 0.22, 0.0);
+  float3 air = lerp(horizon, zenith, 1.0 - pow(1.0 - up, 2.4));
+  air = lerp(air, deep, smoothstep(0.20, 1.0, up));
+  /* Low down the air is paler: the light has come through more of it. */
+  float low = exp(-up / 0.10);
+  air = lerp(air, horizon * 1.06 + 0.015, 0.45 * low);
+  /* Warm towards the sun, most of all low down round it; a broad warmth on
+   * that whole side of the sky and a stronger one close to it. */
+  float3 hue = sunHue();
+  float towardsSun = saturate(dot(dir, uMarkWay[0].xyz));
+  float sunSide = facingRound(dir, uMarkWay[0].xyz);
+  float warm = (0.12 * pow(sunSide, 3.0) + 0.30 * pow(towardsSun, 6.0)) *
+               pow(1.0 - up, 3.0);
+  float3 deepHue = hue * hue;
+  float3 warmed = air * deepHue / max(lightness(deepHue), 1e-3);
+  air = lerp(air, warmed * 0.97, saturate(warm * 2.2));
+  /* Cooler and darker round the moon, more so higher up. */
+  float moonSide = pow(facingRound(dir, uMarkWay[1].xyz), 2.0);
+  float cool = moonSide * (0.25 + 0.45 * smoothstep(0.0, 0.5, up));
+  air *= lerp(float3(1.0, 1.0, 1.0), float3(0.66, 0.73, 0.92), cool);
+  /* Opposite the low sun, a faint warm band some way above the horizon over
+   * the cooler sky below it. */
+  float belt = smoothstep(0.04, 0.10, up) * (1.0 - smoothstep(0.12, 0.26, up));
+  air = lerp(air, air * lerp(float3(1.0, 1.0, 1.0), sunHue(), 0.6) * 1.08,
+             belt * moonSide * 0.45);
+  /* The haze band: the last few degrees above the horizon turn into the
+   * haze's own colour, which the far ground and the sea also turn into. */
+  float band = smoothstep(0.0, 0.045, up);
+  return lerp(horizon, air, band * band * (3.0 - 2.0 * band));
+}
+
+/* Stars, a fixed scatter in the sky round the eye: the way dir looks picks
+ * a square on one of the six faces of a cube round the eye, and the square,
+ * a whole number, picks whether it has a star, where in it and how bright.
+ * Each star is drawn as a soft spot about a pixel wide whatever the
+ * picture's size (pixel: how far dir turns from one pixel to the next), so
+ * one keeps its brightness as the camera turns and does not sparkle. */
+float3 ultraStars(float3 dir, float pixel) {
+  static const float kSquares = 100.0; /* across a face from middle to edge */
+  float3 a = abs(dir);
+  float2 uv;
+  float face;
+  if (a.x >= a.y && a.x >= a.z) {
+    uv = dir.yz / a.x;
+    face = dir.x > 0.0 ? 0.0 : 1.0;
+  } else if (a.y >= a.z) {
+    uv = dir.xz / a.y;
+    face = dir.y > 0.0 ? 2.0 : 3.0;
+  } else {
+    uv = dir.xy / a.z;
+    face = dir.z > 0.0 ? 4.0 : 5.0;
+  }
+  float2 at = uv * kSquares;
+  float2 square = floor(at) + float2(face * 401.0, face * 173.0);
+  float pick = hash21(square);
+  if (pick > 0.07) {
+    return float3(0.0, 0.0, 0.0);
+  }
+  float2 place = 0.30 + 0.40 * float2(hash21(square + float2(17.0, 3.0)),
+                                      hash21(square + float2(5.0, 29.0)));
+  float2 off = frac(at) - place;
+  /* A pixel's width in squares. */
+  float width = pixel * kSquares;
+  float radius = max(0.75 * width, 0.02);
+  float spot = exp(-dot(off, off) / (2.0 * radius * radius));
+  /* Most are faint; a few are bright. Too small to draw cleanly where a
+   * pixel covers much of a square. */
+  float bright = 0.08 + 1.4 * pow(1.0 - pick / 0.07, 8.0);
+  bright *= 1.0 - smoothstep(0.18, 0.40, width);
+  float tint = hash21(square + float2(41.0, 7.0));
+  float3 colour = lerp(float3(0.80, 0.88, 1.0), float3(1.0, 0.92, 0.80), tint);
+  return colour * bright * spot;
+}
+
+/* How much of the sky is the sun's or the moon's glow, added over all else
+ * in it: for the sun a bright ring close round it that blooms, a wide soft
+ * halo and faint rays; for the moon a softer, smaller glow. */
+float3 ultraGlow(float3 dir, int m) {
+  float towards = dot(dir, uMarkWay[m].xyz);
+  /* How far round from the mark's middle dir is, as an angle (near enough:
+   * the chord), and that in the mark's half widths. */
+  float chord = sqrt(max(2.0 - 2.0 * towards, 0.0));
+  float widths = chord / max(uMarkWay[m].w, 1e-4);
+  float3 colour = uMarkColour[m].rgb;
+  float kind = uMarkUp[m].w;
+  float3 glow;
+  if (kind > 1.5) {
+    /* An image: a plain glow in the mark's colour, as strong as the skin's
+     * glow asks. */
+    glow = colour * uMarkRight[m].w *
+           (0.30 * exp(-chord / 0.10) + 0.10 * exp(-chord / 0.40));
+  } else if (m == 0) {
+    float strength = uMarkRight[0].w / 0.35;
+    float ring = 0.70 * exp(-max(widths - 1.0, 0.0) * 1.8);
+    float halo = 0.12 * exp(-chord / 0.05) + 0.04 * exp(-chord / 0.30);
+    /* Rays: brighter and darker spokes round the sun, from noise round a
+     * circle, so they join up all the way round; one set turns slowly. */
+    float2 across = float2(dot(dir, uMarkRight[0].xyz),
+                           dot(dir, uMarkUp[0].xyz));
+    float2 circle = across / max(length(across), 1e-5);
+    float spokes = valueNoise(circle * 6.0 + float2(11.3, 4.1)) * 0.55 +
+                   valueNoise(circle * 13.0 + float2(3.1, 17.9) +
+                              uZenith.w * 0.015) * 0.45;
+    float rays = pow(saturate(spokes), 4.0) * 0.30 * exp(-chord / 0.22) *
+                 smoothstep(1.3, 3.0, widths) * step(0.0, towards);
+    /* The glow further out is warmer than the sun itself. */
+    float3 warmer = colour * lerp(float3(1.0, 1.0, 1.0), sunHue(),
+                                  smoothstep(1.0, 6.0, widths));
+    glow = warmer * strength * (ring + halo + rays);
+  } else {
+    float strength = uMarkRight[1].w / 0.25;
+    glow = colour * strength *
+           (0.35 * exp(-max(widths - 1.0, 0.0) * 1.4) +
+            0.10 * exp(-chord / 0.12));
+  }
+  return glow;
+}
+
+/* A mark's disc at ultra quality: as markColour, with the sun's disc much
+ * brighter than white and darker towards its rim. */
+float4 ultraMarkColour(int m, float2 at, float along, float4 image) {
+  float4 colour = markColour(m, at, along, image);
+  if (uMarkUp[m].w < 0.5) {
+    float d = length(at);
+    float rim = sqrt(saturate(1.0 - d * d));
+    colour.rgb *= 2.2 * lerp(0.72, 1.0, rim);
+  }
+  return colour;
+}
+
+/* A cloud's colour from how thick it is where dir looks and how much
+ * thicker it is a little towards the sun (lit, -1..1): the side facing the
+ * sun bright and warm, the side away and the underside shaded towards the
+ * sky's colour, and its thin edges bright when it is close in front of the
+ * sun. */
+float3 ultraCloudColour(float3 dir, float thick, float lit, float3 air) {
+  float b = brightening(dir);
+  float3 white = lerp(uHorizon.rgb * b, uCloud.rgb * b, 0.82);
+  float3 hue = sunHue();
+  float3 sunny = white * (1.06 + 0.10 * hue) + hue * 0.06;
+  float3 shade = lerp(white * 0.70, air * 0.85, 0.35);
+  float light = saturate(0.55 + 0.75 * lit - 0.40 * thick);
+  float3 colour = lerp(shade, sunny, light);
+  float towardsSun = saturate(dot(dir, uMarkWay[0].xyz));
+  colour += uMarkColour[0].rgb * pow(towardsSun, 10.0) * (1.0 - thick) * 0.9;
+  return colour;
+}
+
+/* The fuller sky above the horizon at ultra quality (pixel: as ultraStars;
+ * sheetFine: how much of the finest detail the clouds overhead keep). */
+float3 ultraSkyColour(float3 dir, float pixel, float2 sheetAt,
+                      float sheetFine) {
+  float3 air = ultraAir(dir);
+  float up = saturate(dir.y);
+  float3 sky = air;
+
+  /* Stars on the dark side of the sky round the moon, fading out towards
+   * the bright side, down into the haze and where the sky is too light. */
+  float moonSide = facingRound(dir, uMarkWay[1].xyz);
+  float starry = smoothstep(0.62, 0.97, moonSide) *
+                 smoothstep(0.015, 0.10, up) *
+                 saturate(1.25 - 1.6 * lightness(air));
+  if (starry > 0.0) {
+    sky += ultraStars(dir, pixel) * starry;
+  }
+
+  if ((uHorizon.w > 0.0 || uWrite.y > 0.0) && dir.y > 0.002) {
+    float level = max(length(dir.xz), 1e-4);
+    float east = smoothstep(0.05, 0.85, dir.x / level);
+    float gather = lerp(1.0, east, uCloud.w);
+    float time = uZenith.w;
+    /* Which way along the sky a step towards the sun is. */
+    float2 sunFlat = uMarkWay[0].xz / max(length(uMarkWay[0].xz), 1e-4);
+
+    /* High thin wisps over all the sky, drawn out in long streaks: a layer
+     * above the clouds' sheet, so they stay with any clouds at all. */
+    if (uWrite.y > 0.0 && dir.y > 0.02) {
+      float2 high = dir.xz / (dir.y + 0.10) * 1.6 +
+                    float2(time * 0.004, time * 0.0013);
+      high = mul(float2x2(0.94, 0.34, -0.34, 0.94), high) *
+             float2(0.55, 2.6);
+      float streak = roughNoise(high) - 0.2;
+      streak *= 0.65 + 0.35 * valueNoise(high * float2(3.0, 0.9) + 9.1);
+      float wisp = smoothstep(0.48, 0.80, streak) *
+                   smoothstep(0.02, 0.22, dir.y) * 0.30 * uWrite.y *
+                   lerp(0.6, 1.0, gather);
+      float3 wispColour = lerp(air, ultraCloudColour(dir, 0.0, 0.4, air),
+                               0.8);
+      sky = lerp(sky, wispColour, wisp);
+    }
+
+    /* Clouds on a level sheet overhead, as the plain sky's, with shape:
+     * the sheet's pattern pushed about by a coarser one so they are not
+     * round blobs, thicker and more of them in the east. */
+    if (uHorizon.w > 0.0 && dir.y > 0.012) {
+      float2 at = sheetAt;
+      at += (float2(valueNoise(at * 0.45 + 2.3),
+                    valueNoise(at * 0.45 + 8.7)) - 0.5) * 0.9;
+      float n = layeredNoise(at, sheetFine);
+      float start = 0.55 - 0.12 * east * uCloud.w;
+      /* Far off, where a pixel covers more than the finest detail, the
+       * edges are softer and the clouds fainter, so they run together into
+       * a haze and not into specks. */
+      float soft = 1.0 - sheetFine;
+      float cloud = smoothstep(start - 0.06 * soft, start + 0.16 + 0.10 * soft,
+                               n) * (1.0 - 0.35 * soft);
+      float thick = smoothstep(start + 0.06, start + 0.30, n);
+      float lit = (n - roughNoise(at + sunFlat * 0.30)) * 4.0;
+      cloud *= smoothstep(0.012, 0.16, dir.y) * gather * uHorizon.w;
+      sky = lerp(sky, ultraCloudColour(dir, thick, lit, air), cloud * 0.92);
+    }
+
+    /* The bank of cloud low over the eastern horizon, heaped up: its top
+     * rises and falls along the horizon and is billowed by finer noise. The
+     * sun is to its north, so its north sides and tops are lit. */
+    float around = atan2(dir.x, -dir.z);
+    float bankOn = east * uCloud.w * uWrite.y *
+                   (1.0 - smoothstep(0.12, 0.30, dir.y));
+    if (bankOn > 0.0) {
+      float2 low = float2(around * 13.0 - time * 0.003, dir.y * 15.0);
+      float top = 0.05 + 0.19 * pow(valueNoise(float2(around * 2.4 -
+                                                      time * 0.0007, 4.7)),
+                                    1.5);
+      float n = layeredNoise(low, 1.0);
+      /* Thick low down, thinning to nothing at the top of the heap. */
+      float heap = n + 0.55 - 0.85 * smoothstep(0.0, 1.0, dir.y / top);
+      float cloud = smoothstep(0.50, 0.58, heap);
+      float thick = smoothstep(0.55, 0.85, heap);
+      /* Towards the sun is towards the north, back round the way. */
+      float lit = (n - roughNoise(low + float2(-0.30, -0.15))) * 4.0 +
+                  0.6 * smoothstep(0.2, 1.0, dir.y / top) - 0.30 *
+                  (1.0 - smoothstep(0.0, 0.03, dir.y));
+      float3 colour = ultraCloudColour(dir, thick * 0.4, lit, air);
+      /* Far off, so hazy, and more so low down. */
+      colour = lerp(colour, air, 0.10 + 0.40 * (1.0 - smoothstep(0.0, 0.03,
+                                                                 dir.y)));
+      cloud *= bankOn * smoothstep(0.002, 0.02, dir.y);
+      sky = lerp(sky, colour, cloud * 0.95);
+    }
+  }
+  return sky;
+}
+
+/* The far sea at ultra quality: the plain one with a path of glitter on it
+ * under the sun. */
+float3 ultraGroundColour(float3 dir) {
+  float3 colour = groundColour(dir);
+  float down = max(-dir.y, 1e-4);
+  float distance = (uCameraPos.y - uSea.w) / down;
+  if (distance <= 0.0) {
+    return colour;
+  }
+  float2 at = uCameraPos.xz + dir.xz * distance;
+  float2 beyond = max(max(-at, at - 256.0), 0.0);
+  float outside = saturate(max(beyond.x, beyond.y) / 3.0);
+  float3 mirror = float3(dir.x, -dir.y, dir.z);
+  float towards = saturate(dot(mirror, uMarkWay[0].xyz));
+  float ripple = valueNoise(at * 1.7 + float2(uZenith.w * 0.33, uZenith.w * 0.12));
+  float glint = pow(towards, 90.0) * (0.25 + 1.6 * ripple * ripple * ripple) +
+                pow(towards, 12.0) * 0.10;
+  glint *= uMarkRight[0].w / 0.35 * outside;
+  /* Lost in the haze far off, as the sea is. */
+  glint *= lerp(0.35, 1.0, exp(-distance / 150.0));
+  return colour + uMarkColour[0].rgb * glint;
+}
+
+float4 ultraMain(float3 dir) {
+  /* How far dir turns from one pixel to the next, worked out here where every
+   * pixel still takes the same path. */
+  float pixel = length(fwidth(dir));
+  /* Where the eye's line meets the clouds' sheet, as the plain sky's, and
+   * how much of the sheet a pixel covers there. */
+  float rise = max(dir.y, 0.012);
+  float2 sheetAt = dir.xz / rise * 3.2 + uCameraPos.xz * 0.004 +
+                   float2(uZenith.w * 0.006, uZenith.w * 0.002);
+  float2 reach = fwidth(sheetAt);
+  float sheetFine = 1.0 - smoothstep(0.06, 0.20, max(reach.x, reach.y));
+
+  float northAlong, southAlong;
+  float2 northAt = markAt(dir, 0, northAlong);
+  float2 southAt = markAt(dir, 1, southAlong);
+  float4 northImage = uNorthImage.Sample(uNorthSampler,
+                                         float2(0.5, 0.5) +
+                                             northAt * float2(0.5, -0.5));
+  float4 southImage = uSouthImage.Sample(uSouthSampler,
+                                         float2(0.5, 0.5) +
+                                             southAt * float2(0.5, -0.5));
+  float4 north = ultraMarkColour(0, northAt, northAlong, northImage);
+  float4 south = ultraMarkColour(1, southAt, southAlong, southImage);
+
+  float above = smoothstep(-0.004, 0.004, dir.y);
+  float3 colour = float3(0.0, 0.0, 0.0);
+  if (above > 0.0) {
+    colour += ultraSkyColour(dir, pixel, sheetAt, sheetFine) * above;
+  }
+  if (above < 1.0) {
+    colour += ultraGroundColour(dir) * (1.0 - above);
+  }
+  /* The glows over everything, the clouds too, fading out a little below
+   * the horizon, where the far sea is hazy. */
+  float glowDown = lerp(0.30, 1.0, smoothstep(-0.03, 0.03, dir.y));
+  colour += (ultraGlow(dir, 0) + ultraGlow(dir, 1)) * glowDown;
+  /* The marks over everything else, so the way round is never hidden. */
+  colour = lerp(colour, north.rgb, saturate(north.a) * above);
+  colour = lerp(colour, south.rgb, saturate(south.a) * above);
+  return float4(colour, uWrite.x);
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   float4 far = mul(uInvViewProj, float4(input.uv.x * 2.0 - 1.0,
                                         1.0 - input.uv.y * 2.0, 1.0, 1.0));
   float3 dir = normalize(far.xyz / far.w - uCameraPos.xyz);
+  if (uUltra.x > 0.5) {
+    return ultraMain(dir);
+  }
   /* The marks are worked out for every pixel, so their images are read with
    * the steps between neighbouring pixels known. */
   float northAlong, southAlong;

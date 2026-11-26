@@ -176,6 +176,7 @@ typedef struct Scene3dSkyUniforms {
   float write[4];     /* x: the alpha to write */
   float cloud[4];     /* rgb: the clouds' colour; how far they gather in the
                          east */
+  float ultra[4];     /* 1 for the fuller sky of ultra quality; not used */
 } Scene3dSkyUniforms;
 
 typedef struct Scene3dBloomUniforms {
@@ -2348,6 +2349,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          : 0.0f;
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
+    su->ultra[0] = gpu->ultra ? 1.0f : 0.0f;
   }
 
   /* How the frame is finished. */
