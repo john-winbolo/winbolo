@@ -1502,6 +1502,395 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
   return lerp(wood, float3(0.07, 0.06, 0.05), gapLine * saturate(1.0 - pixel * 18.0));
 }
 
+/* Ultra quality's buildings ("buildings, wrecks and rubble at ultra quality"
+ * in scene3d_ground.c), where no skin's image is drawn on them. A vertex of
+ * a building carries in tag[1] which part of it it is (U_PART_*) plus
+ * U_PART_STEP times the building's own height in height units, so that its
+ * look knows how high over the building's foot a point is: the storeys,
+ * sills and roof are at fixed heights over it. Each part is given fifty
+ * years of weather: brick of many tones in recessed mortar, grime rising
+ * from the foot, rain streaks under sills and copings, soot, salts and
+ * moss, stained stone, dirty glass, worn felt and gravel on flat roofs and
+ * tiles of many tones on pitched ones. Every change multiplies the vertex's
+ * colour or moves it towards a tint of its own brightness, so a remembered
+ * building stays as dim as the builder made it. A wreck's masonry carries
+ * nothing and is scorched brick. */
+#define U_PART_STEP  32.0
+#define U_PART_WALL  1u
+#define U_PART_TOP   2u
+#define U_PART_STONE 3u
+#define U_PART_GLASS 4u
+#define U_PART_FRAME 5u
+#define U_PART_DOOR  6u
+#define U_PART_TILES 8u
+#define U_PART_KIT   9u
+#define U_PART_FORT  10u
+/* Not carried: a wreck's masonry. */
+#define U_PART_WRECK 11u
+/* A flat roof, plus 1, 2, 4 and 8 for a parapet along its west, east, north
+ * and south side. */
+#define U_PART_ROOF  16u
+/* The builder's heights over a building's foot (U_* in scene3d_ground.c). */
+#define U_B_LOW_SILL  0.20
+#define U_B_LOW_HEAD  0.42
+#define U_B_HIGH_SILL 0.61
+#define U_B_HIGH_HEAD 0.84
+#define U_B_ROOF_RIM  0.12
+/* How much a building's colours are brought down to sit with the ground. */
+#define U_B_LEVEL      0.95
+#define U_B_GREY       0.20
+#define U_B_FACE_LEVEL 1.05
+#define U_B_FACE_GREY  0.05
+
+/* A point on an upright face: along it and up it, and a number for the way
+ * it faces, so that faces back to back differ. */
+float2 uFaceAt(float3 p, float3 n, out float facing) {
+  bool alongZ = abs(n.x) > abs(n.z);
+  facing = alongZ ? (n.x > 0.0 ? 1.0 : 2.0) : (n.z > 0.0 ? 3.0 : 4.0);
+  return float2(alongZ ? p.z : p.x, p.y);
+}
+
+/* A colour moved towards grey by `part`. */
+float3 uGreyer(float3 c, float part) {
+  return lerp(c, lumaOf(c).xxx, part);
+}
+
+/* How much of a column of the face lies under a window, as the builder sets
+ * one or two to a square's side. */
+float uUnderWindow(float along, float pixel) {
+  float s = along - floor(along);
+  float one = 1.0 - smoothstep(0.10, 0.16 + pixel, abs(s - 0.5));
+  float two = 1.0 - smoothstep(0.06, 0.11 + pixel, min(abs(s - 0.29), abs(s - 0.71)));
+  return max(one, two);
+}
+
+/* Brick: courses a thirtieth of a storey pair high, each brick three times
+ * as long, every other course half a brick along; each brick its own tone,
+ * some burnt dark, some pale, now and then a patch of newer brick, and the
+ * mortar between them grey and set back, darkest in the shadow of the
+ * course above. Finer than a pixel it goes over to its average. */
+float3 ultraBrick(float3 c, float2 f, float facing, float pixel) {
+  const float course = 1.0 / 40.0;
+  const float len = 0.075;
+  float3 mortar = uGreyer(c, 0.75) * float3(1.0, 0.98, 0.92) * 1.02;
+  float3 average = lerp(c * 0.95, mortar * 0.86, 0.22);
+  float show = saturate(1.7 - (pixel / course) * 1.4);
+  if (show <= 0.0) {
+    return average;
+  }
+  float2 b = float2(f.x / len, f.y / course);
+  float row = floor(b.y);
+  b.x += 0.5 * (row - 2.0 * floor(row * 0.5));
+  float2 cell = floor(b);
+  float2 within = b - cell;
+  float seed = facing * 7919.0;
+  float h1 = hash21(cell + seed);
+  float h2 = hash21(cell + float2(31.0, 57.0) + seed);
+  float h3 = hash21(cell + float2(-13.0, 91.0) + seed);
+  float3 brick = c * (0.85 + 0.22 * h1) *
+                 (1.0 + (h3 - 0.5) * float3(0.16, 0.03, -0.12));
+  if (h2 < 0.08) {
+    /* Burnt in the kiln: dark and a little purple. */
+    brick *= float3(0.70, 0.63, 0.68);
+  } else if (h2 > 0.91) {
+    /* Faded by the weather. */
+    brick = uGreyer(brick, 0.45) * 1.10;
+  }
+  float2 patch = floor(float2(b.x / 7.0, b.y / 6.0));
+  if (hash21(patch + seed + 401.0) < 0.07) {
+    /* A patch of newer brick: redder and cleaner. */
+    brick *= float3(1.08, 0.95, 0.88);
+  }
+  brick *= 0.94 + 0.12 * lerp(0.5, valueNoise(b * float2(3.0, 1.5) + seed),
+                              saturate(1.0 - pixel / course * 3.0));
+  float2 soft = float2(pixel / len, pixel / course) * 1.2 + 1e-4;
+  float2 toEdge = min(within, 1.0 - within);
+  float2 halfJoint = float2(0.025, 0.08);
+  float2 solid = smoothstep(halfJoint - soft, halfJoint + soft, toEdge);
+  /* The joint at the top of a cell lies under the brick of the course
+   * above, in its shadow. */
+  float3 joint = mortar * (within.y > 0.5 ? 0.70 : 0.92);
+  float3 detail = lerp(joint, brick, solid.x * solid.y);
+  return lerp(average, detail, show);
+}
+
+/* Render: a cream coat with a mottle, patches where it was mended, and
+ * fine cracks. */
+float3 ultraRender(float3 c, float2 f, float over, float facing, float pixel) {
+  float seed = facing * 13.0;
+  /* A pale coat greys and darkens more than a dark one. */
+  c = uGreyer(c, 0.15) * (1.02 - 0.22 * lumaOf(c));
+  c *= 0.80 + 0.26 * valueNoise(f * float2(2.2, 3.0) + seed) +
+       0.10 * (ultraLayer(f, 7.0, seed + 1.0, pixel) - 0.5) +
+       0.08 * (ultraLayer(f, 18.0, seed + 3.0, pixel) - 0.5);
+  float2 g = float2(f.x * 3.3, over * 4.0) +
+             (valueNoise(f * 9.0 + seed) - 0.5) * 0.35;
+  float pick = hash21(floor(g) + seed + 211.0);
+  if (pick < 0.12) {
+    c *= pick < 0.06 ? 1.07 : 0.90;
+  }
+  float crackShow = saturate(1.0 - pixel * 50.0);
+  if (crackShow > 0.0) {
+    float crk = abs(valueNoise(float2(f.x * 7.0, over * 5.0) + seed + 5.0) - 0.5);
+    float crack = 1.0 - smoothstep(0.012, 0.012 + pixel * 9.0, crk);
+    float where = smoothstep(0.55, 0.75, valueNoise(f * 1.7 + seed + 9.0));
+    c *= 1.0 - 0.45 * crack * where * crackShow;
+  }
+  return c;
+}
+
+/* Weather on a building's face: grime and damp rising from the foot, rain
+ * streaks running down from under the sills and the coping, soot over the
+ * openings of some buildings, pale salts, moss low on a south face, and a
+ * broad dirt over all of it. over is the height over the building's foot;
+ * windows says whether the face has them. */
+float3 ultraWeather(float3 c, float3 p, float2 f, float over, float facing,
+                    float3 n, float pixel, bool windows) {
+  float seed = facing * 29.0;
+  /* Broad dirt. */
+  c *= 0.86 + 0.22 * valueNoise(f * float2(1.3, 2.2) + seed);
+  /* Damp and grime from the foot, its top edge wandering. */
+  float reach = 0.12 + 0.16 * valueNoise(float2(f.x * 2.7 + seed, 3.0));
+  float damp = 1.0 - smoothstep(0.0, reach, over);
+  damp *= 0.75 + 0.25 * ultraLayer(f, 14.0, seed + 1.0, pixel);
+  c = lerp(c, uGreyer(c, 0.15) * float3(0.64, 0.63, 0.56), saturate(damp) * 0.85);
+  /* Moss and green staining low on a face that looks south, which the sun
+   * never dries. */
+  if (n.z > 0.5) {
+    float moss = smoothstep(0.42, 0.72, valueNoise(f * float2(6.0, 9.0) + seed + 11.0)) *
+                 (1.0 - smoothstep(0.04, 0.30, over));
+    c = lerp(c, lumaOf(c) * float3(0.72, 0.95, 0.52) * 0.85, moss * 0.65);
+  }
+  /* Rain streaks: columns of stain that thin out downwards, from under
+   * the coping everywhere, and from under the sills where there are
+   * windows. */
+  float streakShow = saturate(1.0 - pixel * 30.0);
+  float wobble = valueNoise(float2(f.x * 3.0, over * 6.0) + seed) * 0.6;
+  float columns = lerp(0.4, smoothstep(0.40, 0.90,
+                                       valueNoise(float2(f.x * 14.0 + wobble + seed,
+                                                         over * 1.4))),
+                       streakShow);
+  float fromTop = 0.93 - over;
+  float runTop = 0.12 + 0.30 * valueNoise(float2(f.x * 8.0 + seed, 7.0));
+  float streak = smoothstep(0.0, 0.02, fromTop) * (1.0 - smoothstep(0.0, runTop, fromTop));
+  if (windows) {
+    float under = uUnderWindow(f.x, pixel);
+    float sill = (over < U_B_HIGH_SILL - 0.02) ? U_B_LOW_SILL - 0.03
+                                               : U_B_HIGH_SILL - 0.03;
+    float below = sill - over;
+    float runSill = 0.08 + 0.22 * valueNoise(float2(f.x * 8.0 + seed, sill * 9.0));
+    streak = max(streak, under * smoothstep(0.0, 0.015, below) *
+                             (1.0 - smoothstep(0.0, runSill, below)));
+    /* Soot over the openings on some buildings, from fires long ago. */
+    /* Read a little way into the building, not on the face, which may lie
+     * on the line between two of the regions. */
+    float sooty = hash21(floor((p.xz - n.xz * 0.05) / 3.0) + 77.0);
+    if (sooty < 0.35) {
+      float head = over < U_B_HIGH_SILL ? U_B_LOW_HEAD + 0.035
+                                        : U_B_HIGH_HEAD + 0.035;
+      float up = over - head;
+      float plume = smoothstep(-0.01, 0.01, up) *
+                    (1.0 - smoothstep(0.02, 0.13 * (0.6 + valueNoise(f * 11.0 + seed)), up));
+      c *= 1.0 - 0.55 * plume * under * (1.0 - sooty * 1.5);
+    }
+  }
+  c *= 1.0 - 0.32 * streak * columns;
+  /* Pale salts coming out of the wall, low down. */
+  float salt = smoothstep(0.70, 0.88, valueNoise(f * float2(5.0, 7.0) + seed + 23.0)) *
+               (1.0 - smoothstep(0.15, 0.55, over));
+  c = lerp(c, lumaOf(c) * float3(1.22, 1.22, 1.17), salt * 0.45);
+  return c;
+}
+
+/* Stone: a coping, a parapet, a sill, a lintel, a step. Stained darker, with
+ * dark lichen spots on its top and paler chips, darker under it, and on its
+ * faces the streaks and grime of the wall. */
+float3 ultraStone(float3 c, float3 p, float3 n, float over, float pixel) {
+  c = uGreyer(c, 0.25) * 0.80;
+  if (n.y > 0.5) {
+    /* Tops are washed by the rain and stay paler, so a building's outline
+     * reads from above. */
+    c *= 1.06 * 0.84 + 0.22 * valueNoise(p.xz * 5.0 + 3.0) +
+         0.10 * (ultraLayer(p.xz, 23.0, 7.0, pixel) - 0.5);
+    float pick;
+    float spot = ultraDots(p.xz, 22.0, 0.35, 0.28, 5.0, pixel, pick);
+    c = lerp(c, c * (pick > 0.6 ? float3(0.78, 0.86, 0.62) : float3(0.45, 0.45, 0.42)),
+             spot * 0.8);
+  } else if (n.y < -0.5) {
+    c *= 0.55;
+  } else {
+    float facing;
+    float2 f = uFaceAt(p, n, facing);
+    c *= 0.82 + 0.22 * valueNoise(f * float2(9.0, 5.0) + facing * 3.0);
+    float drip = smoothstep(0.45, 0.90, lerp(0.5, valueNoise(float2(f.x * 14.0, over * 3.0) + facing * 7.0),
+                                             saturate(1.0 - pixel * 12.0)));
+    c *= 1.0 - 0.25 * drip;
+    float pick;
+    float chip = ultraDots(f, 28.0, 0.25, 0.22, facing * 5.0, pixel, pick);
+    c = lerp(c, uGreyer(c, 0.4) * 1.25, chip * 0.6 * step(0.5, pick));
+    /* Grime gathered at the foot of a parapet's inner face, on the roof. */
+    float onRoof = over - 1.0;
+    if (onRoof > -0.01 && onRoof < 0.2) {
+      c *= lerp(0.58, 1.0, smoothstep(0.0, 0.06, onRoof));
+    }
+  }
+  if (over > 1.05) {
+    /* A chimney's cap, black with soot. */
+    c *= 0.40;
+  }
+  return c;
+}
+
+/* A flat roof: felt laid in strips, dull and grey with gravel on it,
+ * stained in broad patches, with dark puddles where the water lies and dirt
+ * blown up against its parapets. wet is how much of it is a puddle. */
+float3 ultraFlatRoof(float3 c, float3 p, uint rims, float pixel, out float wet) {
+  float2 q = p.xz;
+  /* A pale roof weathers darker than a dark one. */
+  c = uGreyer(c, 0.25) * (1.10 - 0.36 * lumaOf(c));
+  c *= 0.86 + 0.22 * valueNoise(q * 3.1 + 5.0) +
+       0.14 * (ultraLayer(q, 40.0, 3.0, pixel) - 0.5) +
+       0.10 * (ultraLayer(q, 110.0, 9.0, pixel) - 0.5);
+  float pick;
+  float grit = ultraDots(q, 70.0, 0.5, 0.25, 2.0, pixel, pick);
+  c *= lerp(1.0, pick > 0.5 ? 1.25 : 0.70, grit);
+  /* The strips' laps. */
+  float v = q.y * 3.0;
+  float toSeam = abs(v - floor(v + 0.5)) / 3.0;
+  float seam = (1.0 - smoothstep(0.004, 0.004 + pixel * 1.5, toSeam)) *
+               saturate(1.0 - pixel * 40.0);
+  c *= 1.0 - 0.28 * seam;
+  /* Stains, a little green. */
+  float stain = smoothstep(0.52, 0.80, valueNoise(q * 1.7 + 41.0) * 0.7 +
+                                           ultraLayer(q, 5.0, 13.0, pixel) * 0.3);
+  c = lerp(c, lumaOf(c) * float3(0.84, 0.88, 0.70) * 0.80, stain * 0.6);
+  /* Dirt against the parapets. */
+  float2 s = q - floor(q);
+  float toRim = 1.0;
+  if ((rims & 1u) != 0u) toRim = min(toRim, s.x - U_B_ROOF_RIM);
+  if ((rims & 2u) != 0u) toRim = min(toRim, 1.0 - U_B_ROOF_RIM - s.x);
+  if ((rims & 4u) != 0u) toRim = min(toRim, s.y - U_B_ROOF_RIM);
+  if ((rims & 8u) != 0u) toRim = min(toRim, 1.0 - U_B_ROOF_RIM - s.y);
+  float drift = 1.0 - smoothstep(0.0, 0.07 + 0.08 * valueNoise(q * 7.0 + 3.0),
+                                 max(toRim, 0.0));
+  c = lerp(c, uGreyer(c, 0.2) * float3(0.56, 0.52, 0.44), drift * 0.85);
+  /* Puddles. */
+  float lie = valueNoise(q * 2.3 + 17.0) * 0.7 + valueNoise(q * 6.1 + 3.0) * 0.3;
+  wet = smoothstep(0.70, 0.72 + pixel * 2.0, lie);
+  float rim = smoothstep(0.58, 0.66, lie) * (1.0 - wet);
+  c *= 1.0 - 0.25 * rim;
+  c = lerp(c, c * float3(0.55, 0.57, 0.62), wet);
+  return c;
+}
+
+/* A pitched roof: tiles in rows up the slope, each its own tone, a few
+ * slipped dark or new; the shadow of each row on the one below, lichen
+ * spots, moss towards the eaves and on the slope that looks north, which
+ * stays wet, and dirt washed down to the eaves. up is the height over the
+ * eaves. */
+float3 ultraTiles(float3 c, float3 p, float3 n, float up, float pixel) {
+  c = uGreyer(c, 0.18) * 0.86;
+  if (n.y < 0.3 || n.y > 0.97) {
+    /* A lip, the ridge's cap. */
+    return c * (0.80 + 0.18 * valueNoise(p.xz * 13.0 + p.y * 5.0));
+  }
+  float along = abs(n.x) > abs(n.z) ? p.z : p.x;
+  float2 t = float2(along / 0.055, up / 0.030);
+  float row = floor(t.y);
+  t.x += 0.5 * (row - 2.0 * floor(row * 0.5));
+  float2 cell = floor(t);
+  float2 within = t - cell;
+  float show = saturate(1.6 - pixel / 0.030 * 1.3);
+  float h1 = hash21(cell + 501.0);
+  float h2 = hash21(cell + float2(77.0, 13.0));
+  float3 tile = c * (0.80 + 0.30 * h1);
+  if (h2 < 0.07) {
+    tile *= 0.58;
+  } else if (h2 > 0.95) {
+    tile *= float3(1.12, 1.0, 0.92);
+  }
+  float2 soft = float2(pixel / 0.055, pixel / 0.030) * 1.2 + 1e-4;
+  float lap = smoothstep(0.16 - soft.y, 0.16 + soft.y, within.y);
+  float gap = smoothstep(0.03 - soft.x, 0.03 + soft.x, min(within.x, 1.0 - within.x));
+  tile *= lerp(0.62, 1.0, lap) * lerp(0.78, 1.0, gap);
+  c = lerp(c * 0.90, tile, show);
+  float pick;
+  float lichen = ultraDots(float2(along, up * 3.0), 18.0, 0.30, 0.30, 9.0, pixel, pick);
+  c = lerp(c, lumaOf(c) * float3(1.20, 1.18, 0.88) * 1.15, lichen * 0.55 * step(0.4, pick));
+  float mossy = smoothstep(0.45, 0.75, valueNoise(float2(along, up * 4.0) * 5.0 + 3.0)) *
+                ((n.z < -0.2 ? 0.8 : 0.25) + (1.0 - smoothstep(0.0, 0.08, up)) * 0.5);
+  c = lerp(c, lumaOf(c) * float3(0.70, 0.92, 0.50) * 0.85, saturate(mossy) * 0.6);
+  c *= lerp(0.72, 1.0, smoothstep(0.0, 0.10, up));
+  return c;
+}
+
+/* The look of a building's part at a point, from its colour as built. wet
+ * is how much of it lies under standing water. */
+float3 ultraBuildingLook(float3 c, uint part, bool render, float3 p, float3 n,
+                         float over, float pixel, out float wet) {
+  wet = 0.0;
+  float3 rgb = c;
+  if (part >= U_PART_ROOF) {
+    rgb = ultraFlatRoof(c, p, part - U_PART_ROOF, pixel, wet);
+  } else if (part == U_PART_TILES) {
+    rgb = ultraTiles(c, p, n, over - 1.0, pixel);
+  } else if (part == U_PART_TOP || part == U_PART_STONE) {
+    rgb = ultraStone(c, p, n, over, pixel);
+  } else if (part == U_PART_GLASS) {
+    float sill = over < U_B_HIGH_SILL - 0.02 ? U_B_LOW_SILL : U_B_HIGH_SILL;
+    float facing;
+    float2 f = uFaceAt(p, n, facing);
+    float dirt = (1.0 - smoothstep(0.0, 0.07, over - sill)) * 0.7 +
+                 smoothstep(0.55, 0.85, valueNoise(f * 18.0 + facing * 5.0)) * 0.35;
+    rgb = uGreyer(c, 0.3) * 0.72;
+    rgb = lerp(rgb, lumaOf(c) * float3(1.45, 1.35, 1.15), saturate(dirt) * 0.45);
+  } else if (part == U_PART_FRAME) {
+    float facing;
+    float2 f = uFaceAt(p, n, facing);
+    rgb = uGreyer(c, 0.35) * (0.70 + 0.18 * valueNoise(f * 30.0 + facing));
+  } else if (part == U_PART_DOOR) {
+    float facing;
+    float2 f = uFaceAt(p, n, facing);
+    float grain = lerp(0.5, valueNoise(float2(f.x * 90.0, over * 4.0) + facing * 3.0),
+                       saturate(1.0 - pixel * 60.0));
+    rgb = uGreyer(c, 0.2) * (0.72 + 0.22 * grain);
+    rgb *= lerp(0.65, 1.0, smoothstep(0.0, 0.10, over));
+  } else if (part == U_PART_KIT) {
+    float3 d = p * float3(9.0, 7.0, 9.0);
+    float rust = smoothstep(0.5, 0.8, valueNoise(d.xz + d.y));
+    rgb = uGreyer(c, 0.2) * (0.70 + 0.20 * valueNoise(d.xz * 0.5 + d.y + 3.0));
+    rgb = lerp(rgb, lumaOf(rgb) * float3(1.30, 0.88, 0.62), rust * 0.45);
+  } else if (abs(n.y) < 0.5) {
+    /* A face: brick or render, then the weather on it. */
+    float facing;
+    float2 f = uFaceAt(p, n, facing);
+    if (part == U_PART_WALL && over > 1.0 &&
+        abs(facing < 2.5 ? p.x - floor(p.x + 0.5) : p.z - floor(p.z + 0.5)) > 0.01) {
+      /* A chimney, black with soot towards its top. */
+      rgb = (render ? ultraRender(c, f, over, facing, pixel)
+                    : ultraBrick(c, float2(f.x, over), facing, pixel)) *
+            lerp(0.85, 0.30, smoothstep(1.05, 1.36, over));
+    } else {
+      rgb = render ? ultraRender(c, f, over, facing, pixel)
+                   : ultraBrick(c, float2(f.x, over), facing, pixel);
+      if (part == U_PART_WRECK) {
+        /* Scorched by the fire that gutted it. */
+        float soot = smoothstep(0.30, 0.70, valueNoise(f * float2(3.0, 2.5) + facing * 9.0) * 0.7 +
+                                                ultraLayer(f, 9.0, facing, pixel) * 0.3);
+        rgb = uGreyer(rgb, 0.25) * lerp(0.72, 0.25, soot);
+      } else {
+        rgb = ultraWeather(rgb, p, f, over, facing, n, pixel,
+                           part == U_PART_WALL && over < 1.0);
+      }
+    }
+  } else {
+    rgb = c * 0.8;
+  }
+  bool face = part == U_PART_WALL || part == U_PART_FORT || part == U_PART_WRECK;
+  return uGreyer(rgb, face ? U_B_FACE_GREY : U_B_GREY) *
+         (face ? U_B_FACE_LEVEL : U_B_LEVEL);
+}
+
 /* Ultra quality's light from blasts: what the lights uBlastAt names add to
  * a surface at p turned to n, as a multiple of its colour. Each fades with
  * distance and to nothing at its reach. wrap lets light round onto faces
@@ -1766,6 +2155,23 @@ float4 main(FragmentInput input) : SV_Target0 {
       builtIn = blend.a;
     }
   }
+  /* Ultra quality's buildings: which part of one a pixel is (U_PART_*), 0
+   * for none, and how high it is over the building's foot. Only where no
+   * skin's image or tile sheet draws it. */
+  uint buildingPart = 0u;
+  float buildingOver = 0.0;
+  float buildingWet = 0.0;
+  if (uRich.x > 0.5 && input.tag.x < -0.5 && input.uv.x < -0.5 &&
+      builtIn > 0.5 && !ultraLook) {
+    if (abs(input.tag.y) > 0.5) {
+      float storey = floor(input.tag.y / U_PART_STEP);
+      buildingPart = (uint)(input.tag.y - storey * U_PART_STEP + 0.5);
+      buildingOver = input.worldPos.y - storey * 0.125;
+    } else if (material > 3.5 && material < 4.5 && abs(normal.y) < 0.3) {
+      buildingPart = U_PART_WRECK;
+      buildingOver = input.worldPos.y;
+    }
+  }
   /* Whether the image is in the colour already. */
   bool imageDrawn = false;
   /* Ultra quality's water and white water come out already lit. */
@@ -1945,6 +2351,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
+  } else if (buildingPart != 0u) {
+    colour.rgb = ultraBuildingLook(colour.rgb, buildingPart, material < 1.5,
+                                   input.worldPos, normal, buildingOver, pixel,
+                                   buildingWet);
   } else if (ultraLook && normal.y > 0.5 &&
              ((material > 3.5 && material < 4.5) ||
               (material > 0.5 && material < 1.5))) {
@@ -2337,6 +2747,19 @@ float4 main(FragmentInput input) : SV_Target0 {
       /* Standing water in a swamp at ultra quality is smooth and shines. */
       finish.rough = lerp(finish.rough, 0.10, ultraPool);
       finish.shine = lerp(finish.shine, 1.0, ultraPool);
+      if (buildingPart == U_PART_GLASS) {
+        /* Old glass: a faint, slightly broken reflection of the sky. */
+        finish = finishOf(0.45, 0.14, 1.0, 0.0);
+      } else if (buildingPart >= U_PART_ROOF) {
+        finish = finishOf(0.0, lerp(0.86, 0.20, buildingWet),
+                          lerp(0.15, 0.90, buildingWet), 0.0);
+      } else if (buildingPart == U_PART_TILES) {
+        finish = finishOf(0.0, 0.74, 0.28, 0.0);
+      } else if (buildingPart == U_PART_TOP || buildingPart == U_PART_STONE) {
+        finish = finishOf(0.0, 0.82, 0.20, 0.0);
+      } else if (buildingPart != 0u) {
+        finish = finishOf(0.0, 0.95, 0.0, 0.0);
+      }
     } else {
       finish = modelFinish(material, surfaceColour);
       if (finish.shine > 0.3) {
