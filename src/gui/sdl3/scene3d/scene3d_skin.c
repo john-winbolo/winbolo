@@ -1541,17 +1541,23 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     case SCENE3D_MODEL_TANK_BOAT:
       ok = tankBoatFromFile(s, out, colour, &from);
       break;
-    case SCENE3D_MODEL_PILL:
-      ok = param >= 0 && param <= SCENE3D_PILL_DAMAGE_MAX &&
-           pillFromFile(s, out, param, colour, &from);
+    case SCENE3D_MODEL_PILL: {
+      /* As the tank: a skin's pillbox is its file for the damage, at every
+       * quality. */
+      int damage = scene3dModelPlainParam(kind, param);
+      ok = damage >= 0 && damage <= SCENE3D_PILL_DAMAGE_MAX &&
+           pillFromFile(s, out, damage, colour, &from);
       break;
-    case SCENE3D_MODEL_BUILDER:
+    }
+    case SCENE3D_MODEL_BUILDER: {
       /* A pose out of range is standing, as the built-in has it. */
-      if (param < 0 || param >= SCENE3D_BUILDER_POSES) {
-        param = SCENE3D_BUILDER_STAND;
+      int pose = scene3dModelPlainParam(kind, param);
+      if (pose < 0 || pose >= SCENE3D_BUILDER_POSES) {
+        pose = SCENE3D_BUILDER_STAND;
       }
-      ok = fromFile(s, findFile(s, kind, param), out, colour, &from);
+      ok = fromFile(s, findFile(s, kind, pose), out, colour, &from);
       break;
+    }
     case SCENE3D_MODEL_EXPLOSION:
       ok = burstFromFile(s, out, param, colour, &from);
       break;
@@ -1628,6 +1634,15 @@ bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
        SCENE3D_SKIN_FAILED;
   if (ok && image != NULL) *image = got.id;
   return ok;
+}
+
+bool scene3dSkinBuildModelFull(void *ctx, Scene3dMesh *out, int kind,
+                               int param, const uint8_t colour[4],
+                               unsigned *image) {
+  if (kind >= 0 && kind < (int)SCENE3D_MODEL_COUNT) {
+    param = scene3dModelFullParam((Scene3dModelKind)kind, param, true);
+  }
+  return scene3dSkinBuildModel(ctx, out, kind, param, colour, image);
 }
 
 /* ---- ground images ---- */

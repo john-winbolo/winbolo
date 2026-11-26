@@ -26,10 +26,12 @@
  *    <out>/3d/<name>.glb      the models a skin may replace
  *    <out>/3d-all/<name>.glb  with --all, every other model
  *                             and param, for testing
- *    <out>/3d-full/<name>.glb with --full, the fuller tank,
- *                             tank on a boat and wreck drawn at
- *                             ultra quality, for an artist to
- *                             start a skin's models from
+ *    <out>/3d-full/<name>.glb with --full, the fuller models
+ *                             drawn at ultra quality (the tank,
+ *                             tank on a boat, wreck, boat,
+ *                             builder, pillbox, base, mine and
+ *                             shell), for an artist to start a
+ *                             skin's models from
  *
  *  Models that take a team or owner colour are written in
  *  kScene3dGltfTeamColour, with the parts that take it named
@@ -165,23 +167,23 @@ int main(int argc, char **argv) {
     }
   }
   if (full) {
-    static const struct {
-      const char *name;
-      int         what;
-    } kFull[3] = { { "tank", SCENE3D_MODEL_TANK },
-                   { "tank_boat", SCENE3D_MODEL_TANK_BOAT },
-                   { "wreck", SCENE3D_MODEL_WRECK } };
+    /* Every model of the skin folder that has a fuller one, under the same
+     * name. */
     char dirFull[1024];
     snprintf(dirFull, sizeof(dirFull), "%s/3d-full", out);
     if (!makeDir(dirFull)) return 1;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < count; i++) {
       Scene3dGltfModel model;
-      memset(&model, 0, sizeof model);
-      snprintf(model.name, sizeof model.name, "%s", kFull[i].name);
-      model.what = kFull[i].what;
-      /* With no camouflage, which a skin's file cannot hold. */
-      model.param = scene3dModelFullParam((Scene3dModelKind)kFull[i].what, 0,
-                                          true) +
+      if (models[i].all || models[i].what < 0 ||
+          models[i].what >= (int)SCENE3D_MODEL_COUNT ||
+          !scene3dModelHasFull((Scene3dModelKind)models[i].what)) {
+        continue;
+      }
+      model = models[i];
+      /* With no camouflage and with the parts in the team colour in one
+       * shade each, which is what a skin's file can hold. */
+      model.param = scene3dModelFullParam((Scene3dModelKind)model.what,
+                                          model.param, true) +
                     SCENE3D_MODEL_FULL_ONE_SHADE;
       writeOne(dirFull, &model);
     }

@@ -2210,11 +2210,16 @@ bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]) {
   return tankFullAt(out, team, 0.0f, true);
 }
 
+static bool boatFull(Scene3dMesh *out);
+static bool addBowWaveFull(Scene3dMesh *out);
+
+/* The fuller tank on the fuller boat's deck, with the white water that
+ * boat pushes up. */
 static bool tankOnBoatFull(Scene3dMesh *out, const uint8_t team[4],
                            bool camo) {
-  return scene3dModelBoat(out) &&
+  return boatFull(out) &&
          tankFullAt(out, team, SCENE3D_BOAT_DECK_HEIGHT, camo) &&
-         addBowWave(out);
+         addBowWaveFull(out);
 }
 
 bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]) {
@@ -4408,6 +4413,1782 @@ void scene3dModelLeanMatrix(float out[16], float pitch, float roll) {
   out[15] = 1.0f;
 }
 
+/* ---- the fuller pillbox, base, boat, mine, shell and builder drawn at
+ * ultra quality ----
+ *
+ * Built from the fuller tank's parts (bevelled slabs, turned parts, faces cut
+ * into cells) and then weathered by vertex colour (fmWear): each corner is
+ * darkened in blotches and in streaks down upright faces, flecked with chips,
+ * dusted low down and, on a damaged pillbox, scorched, all from value noise
+ * of where it is, so that the corners of neighbouring faces agree. Faces to
+ * be weathered are cut into cells (fmCoat) so that there are corners to
+ * colour. The builders keep everything they work on in locals and in the
+ * meshes they make, so that any thread may call them. */
+
+typedef struct FmWear {
+  float   stain;  /* how much darker its blotches are, 0..1 */
+  float   streak; /* how far streaks down upright faces go to streakCol */
+  float   chip;   /* how far its chips go to chipCol */
+  float   dust;   /* how far dust at its foot goes to the dust colour */
+  float   soot;   /* how far scorched patches go to black */
+  float   foot;   /* the height dust lies up from */
+  float   seed;   /* moves the noise, so that two parts are not alike */
+  uint8_t streakCol[4];
+  uint8_t chipCol[4];
+} FmWear;
+
+static float fmUnit(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
+
+/* rgba moved a fraction t of the way to `to`, its alpha kept. */
+static void fmMix(uint8_t rgba[4], const uint8_t to[4], float t) {
+  int c;
+  if (t <= 0.0f) return;
+  if (t > 1.0f) t = 1.0f;
+  for (c = 0; c < 3; c++) {
+    rgba[c] = (uint8_t)((float)rgba[c] +
+                        ((float)to[c] - (float)rgba[c]) * t + 0.5f);
+  }
+}
+
+static void fmWearSet(FmWear *w, float stain, float streak, float chip,
+                      float dust, float seed) {
+  memset(w, 0, sizeof *w);
+  w->stain = stain;
+  w->streak = streak;
+  w->chip = chip;
+  w->dust = dust;
+  w->seed = seed;
+  setRgb(w->streakCol, 46, 42, 38);
+  setRgb(w->chipCol, 212, 206, 192);
+}
+
+/* Weathers the vertices from `from` up to `to`. Vertices that glow, are
+ * unlit, see-through or of any material but plain are left alone. */
+static void fmWear(Scene3dMesh *m, uint32_t from, uint32_t to,
+                   const FmWear *w) {
+  static const uint8_t kDust[4] = { 148, 130, 100, 255 };
+  static const uint8_t kSoot[4] = { 26, 23, 20, 255 };
+  uint32_t i;
+  if (to > m->vertCount) to = m->vertCount;
+  for (i = from; i < to; i++) {
+    Scene3dVertex *v = &m->verts[i];
+    float x = v->pos[0], y = v->pos[1], z = v->pos[2], s = w->seed;
+    float len = ftLength(v->normal), up, n, a;
+    int c;
+    if (SCENE3D_VERTEX_NAMED(v) ? v->tag[0] != SCENE3D_MATERIAL_PLAIN
+                                : len < 0.5f) {
+      continue;
+    }
+    if (v->rgba[3] != 255) continue;
+    up = len > 1e-6f ? fabsf(v->normal[1]) / len : 1.0f;
+    n = 0.6f * ftNoise(x * 6.0f + s, y * 6.0f + 2.1f, z * 6.0f - s) +
+        0.4f * ftNoise(x * 15.0f - s, y * 15.0f + 4.7f, z * 15.0f + s);
+    a = 1.0f - w->stain * fmUnit((n - 0.38f) * 2.4f);
+    for (c = 0; c < 3; c++) {
+      v->rgba[c] = (uint8_t)((float)v->rgba[c] * a + 0.5f);
+    }
+    if (w->streak > 0.0f && up < 0.75f) {
+      a = ftNoise(x * 37.0f + z * 33.0f + s, y * 2.0f - s, 0.5f * s);
+      fmMix(v->rgba, w->streakCol, w->streak * fmUnit((a - 0.5f) * 3.2f));
+    }
+    if (w->chip > 0.0f) {
+      a = ftNoise(x * 43.0f + s, y * 43.0f + 1.7f, z * 43.0f - s);
+      fmMix(v->rgba, w->chipCol, w->chip * fmUnit((a - 0.66f) * 4.0f));
+    }
+    if (w->dust > 0.0f) {
+      a = fmUnit(1.0f - (y - w->foot) / 0.09f);
+      fmMix(v->rgba, kDust, w->dust * a * a * (0.5f + 0.5f * up));
+    }
+    if (w->soot > 0.0f) {
+      a = ftNoise(x * 8.0f + 31.0f + s, y * 8.0f, z * 8.0f + 17.0f);
+      fmMix(v->rgba, kSoot, w->soot * fmUnit(0.2f + 1.8f * (a - 0.35f)));
+    }
+  }
+}
+
+/* A coat of one colour whose faces are cut into cells, for weathering. */
+static TankCoat fmCoat(const uint8_t rgba[4]) {
+  TankCoat c;
+  coatSet(&c, rgba, rgba, rgba, true, 0.0f);
+  return c;
+}
+
+/* A column-major matrix taking x along u, y along v and z along w, then
+ * moving to at. */
+static void fmBasis(float m[16], const float u[3], const float v[3],
+                    const float w[3], const float at[3]) {
+  int k;
+  memset(m, 0, 16 * sizeof(float));
+  for (k = 0; k < 3; k++) {
+    m[k] = u[k];
+    m[4 + k] = v[k];
+    m[8 + k] = w[k];
+    m[12 + k] = at[k];
+  }
+  m[15] = 1.0f;
+}
+
+/* A turn by `angle` radians about the unit axis a through the origin, then
+ * a move to at. */
+static void fmTurnAbout(float m[16], const float a[3], float angle,
+                        const float at[3]) {
+  float c = cosf(angle), s = sinf(angle), t = 1.0f - c;
+  memset(m, 0, 16 * sizeof(float));
+  m[0] = c + a[0] * a[0] * t;
+  m[1] = a[1] * a[0] * t + a[2] * s;
+  m[2] = a[2] * a[0] * t - a[1] * s;
+  m[4] = a[0] * a[1] * t - a[2] * s;
+  m[5] = c + a[1] * a[1] * t;
+  m[6] = a[2] * a[1] * t + a[0] * s;
+  m[8] = a[0] * a[2] * t + a[1] * s;
+  m[9] = a[1] * a[2] * t - a[0] * s;
+  m[10] = c + a[2] * a[2] * t;
+  m[12] = at[0];
+  m[13] = at[1];
+  m[14] = at[2];
+  m[15] = 1.0f;
+}
+
+static void fmMove(Scene3dMesh *m, uint32_t first, float dx, float dy,
+                   float dz) {
+  uint32_t i;
+  for (i = first; i < m->vertCount; i++) {
+    m->verts[i].pos[0] += dx;
+    m->verts[i].pos[1] += dy;
+    m->verts[i].pos[2] += dz;
+  }
+}
+
+static float fmLowest(const Scene3dMesh *m, uint32_t first) {
+  float low = 1e9f;
+  uint32_t i;
+  for (i = first; i < m->vertCount; i++) {
+    if (m->verts[i].pos[1] < low) low = m->verts[i].pos[1];
+  }
+  return low;
+}
+
+/* A round bar from a to b, r0 at a and r1 at b, its ends closed. */
+static bool fmTube(Scene3dMesh *out, const float a[3], const float b[3],
+                   float r0, float r1, int sides, const uint8_t rgba[4]) {
+  float d[3], pr[4][2], len;
+  ftSub(d, b, a);
+  len = ftLength(d);
+  if (len < 1e-6f) return true;
+  pr[0][0] = 0.0f;
+  pr[0][1] = 0.0f;
+  pr[1][0] = 0.0f;
+  pr[1][1] = r0;
+  pr[2][0] = len;
+  pr[2][1] = r1;
+  pr[3][0] = len;
+  pr[3][1] = 0.0f;
+  return ftLathe(out, a, d, (const float (*)[2])pr, 4, sides, 0.0f, rgba,
+                 SCENE3D_MATERIAL_PLAIN, 0.0f);
+}
+
+/* The same with its ends open, for a limb whose ends are in a joint. */
+static bool fmLimb(Scene3dMesh *out, const float a[3], const float b[3],
+                   float r0, float r1, int sides, const uint8_t rgba[4]) {
+  float d[3], pr[2][2], len;
+  ftSub(d, b, a);
+  len = ftLength(d);
+  if (len < 1e-6f) return true;
+  pr[0][0] = 0.0f;
+  pr[0][1] = r0;
+  pr[1][0] = len;
+  pr[1][1] = r1;
+  return ftLathe(out, a, d, (const float (*)[2])pr, 2, sides, 0.0f, rgba,
+                 SCENE3D_MATERIAL_PLAIN, 0.0f);
+}
+
+static bool fmTubeXyz(Scene3dMesh *out, float x0, float y0, float z0,
+                      float x1, float y1, float z1, float r, int sides,
+                      const uint8_t rgba[4]) {
+  float a[3], b[3];
+  a[0] = x0;
+  a[1] = y0;
+  a[2] = z0;
+  b[0] = x1;
+  b[1] = y1;
+  b[2] = z1;
+  return fmTube(out, a, b, r, r, sides, rgba);
+}
+
+/* A ball of radius r round c, in `bands` bands from its foot to its top. */
+static bool fmBall(Scene3dMesh *out, const float c[3], float r, int sides,
+                   int bands, const uint8_t rgba[4]) {
+  float pr[9][2], up[3] = { 0.0f, 1.0f, 0.0f };
+  int k;
+  if (bands > 8) bands = 8;
+  for (k = 0; k <= bands; k++) {
+    float a = PI_F * (float)k / (float)bands;
+    pr[k][0] = -r * cosf(a);
+    pr[k][1] = k == 0 || k == bands ? 0.0f : r * sinf(a);
+  }
+  return ftLathe(out, c, up, (const float (*)[2])pr, bands + 1, sides, 0.0f,
+                 rgba, SCENE3D_MATERIAL_PLAIN, 0.0f);
+}
+
+/* A turned part standing upright on (x, y, z): profile is (height, radius)
+ * pairs from its foot. */
+static bool fmTurned(Scene3dMesh *out, float x, float y, float z,
+                     const float (*profile)[2], int count, int sides,
+                     const uint8_t rgba[4]) {
+  return ftLatheAt(out, x, y, z, SCENE3D_AXIS_Y, 1.0f, profile, count, sides,
+                   rgba);
+}
+
+/* A flat disc, or a ring from r0 out to r1, lying at height y round (x, z)
+ * and facing up. */
+static bool fmDisc(Scene3dMesh *out, float x, float y, float z, float r0,
+                   float r1, int sides, const uint8_t rgba[4]) {
+  float pr[2][2];
+  pr[0][0] = 0.0f;
+  pr[0][1] = r1;
+  pr[1][0] = 0.0f;
+  pr[1][1] = r0;
+  return fmTurned(out, x, y, z, (const float (*)[2])pr, 2, sides, rgba);
+}
+
+/* A closed box of half sizes h placed through m. */
+static bool fmBoxThrough(Scene3dMesh *out, float hx, float hy, float hz,
+                         const float m[16], const uint8_t rgba[4]) {
+  Scene3dMesh box;
+  float lo[3], hi[3];
+  bool ok;
+  lo[0] = -hx;
+  lo[1] = -hy;
+  lo[2] = -hz;
+  hi[0] = hx;
+  hi[1] = hy;
+  hi[2] = hz;
+  scene3dMeshInit(&box);
+  ok = scene3dMeshAddBox(&box, lo, hi, rgba, SCENE3D_FACE_ALL) &&
+       scene3dMeshAppend(out, &box, m, NULL);
+  scene3dMeshFree(&box);
+  return ok;
+}
+
+/* A flat quad lying at height y, facing up: p is its four corners (x, z). */
+static bool fmFlat(Scene3dMesh *out, const float (*p)[2], float y,
+                   const TankCoat *coat) {
+  float q[4][3], below[3];
+  int i;
+  for (i = 0; i < 4; i++) {
+    q[i][0] = p[i][0];
+    q[i][1] = y;
+    q[i][2] = p[i][1];
+  }
+  below[0] = (p[0][0] + p[2][0]) * 0.5f;
+  below[1] = y - 1.0f;
+  below[2] = (p[0][1] + p[2][1]) * 0.5f;
+  return ftFace(out, q[0], q[1], q[2], q[3], below, coat);
+}
+
+/* A strip of width 2 half lying at height y from (x0, z0) to (x1, z1). */
+static bool fmStrip(Scene3dMesh *out, float x0, float z0, float x1, float z1,
+                    float half, float y, const TankCoat *coat) {
+  float dx = x1 - x0, dz = z1 - z0, l = sqrtf(dx * dx + dz * dz), p[4][2];
+  float nx, nz;
+  if (l < 1e-6f) return true;
+  nx = -dz / l * half;
+  nz = dx / l * half;
+  p[0][0] = x0 + nx;
+  p[0][1] = z0 + nz;
+  p[1][0] = x1 + nx;
+  p[1][1] = z1 + nz;
+  p[2][0] = x1 - nx;
+  p[2][1] = z1 - nz;
+  p[3][0] = x0 - nx;
+  p[3][1] = z0 - nz;
+  return fmFlat(out, (const float (*)[2])p, y, coat);
+}
+
+/* Lumps of broken concrete or earth lying round the origin, from `inner`
+ * to `outer` out, on y: `count` of them, `size` the biggest's half size. */
+static bool fmRubble(Scene3dMesh *out, int count, float inner, float outer,
+                     float y, float size, const uint8_t col[4], int seed) {
+  bool ok = true;
+  int i;
+  for (i = 0; i < count && ok; i++) {
+    float a = ftHash(i, seed, 1) * 2.0f * PI_F;
+    float r = inner + (outer - inner) * ftHash(i, seed, 2);
+    float s = size * (0.35f + 0.65f * ftHash(i, seed, 3));
+    float axis[3], at[3], m[16];
+    uint8_t shade[4];
+    axis[0] = (ftHash(i, seed, 4) - 0.5f) * 0.9f;
+    axis[1] = 1.0f;
+    axis[2] = (ftHash(i, seed, 5) - 0.5f) * 0.9f;
+    ftNormalise(axis);
+    at[0] = cosf(a) * r;
+    at[1] = y + s * 0.35f;
+    at[2] = sinf(a) * r;
+    fmTurnAbout(m, axis, ftHash(i, seed, 6) * 6.0f, at);
+    darken(shade, col, 0.30f * ftHash(i, seed, 7));
+    ok = fmBoxThrough(out, s, s * 0.65f, s * 0.8f, m, shade);
+  }
+  return ok;
+}
+
+/* Appends the triangles of src that glow, are unlit or name a material in
+ * their tags: a shell's glow, tracer and trail, without its solid body. */
+static bool fmAppendEffects(Scene3dMesh *out, const Scene3dMesh *src) {
+  uint32_t t;
+  for (t = 0; t + 2 < src->indexCount; t += 3) {
+    const Scene3dVertex *a = &src->verts[src->indices[t]];
+    int k;
+    if (!SCENE3D_VERTEX_NAMED(a) && ftLength(a->normal) >= 0.5f) continue;
+    if (!scene3dMeshReserve(out, 3, 3)) return false;
+    for (k = 0; k < 3; k++) {
+      out->indices[out->indexCount++] = out->vertCount;
+      out->verts[out->vertCount++] = src->verts[src->indices[t + (uint32_t)k]];
+    }
+  }
+  return true;
+}
+
+/* -- the pillbox --
+ *
+ * An eight-sided casemate on the plain pillbox's plan (its flat sides face
+ * the compass), its walls leaning in from FP_FOOT at the apron to FP_TOP at
+ * FP_WALL, under a roof slab to FP_ROOF and a cupola to about where the
+ * plain pillbox's cap reaches. Each of the eight wall pieces is two columns,
+ * which come down in the plain pillbox's order (pillWallTop), each a little
+ * apart from the other, to jagged stumps. */
+#define FP_FOOT   0.385f /* the casemate's corners at the apron */
+#define FP_TOP    0.362f /* and at the top of the wall */
+#define FP_IN     0.300f /* the inside of the wall */
+#define FP_APRON  0.060f /* the apron's top */
+#define FP_WALL   0.400f
+#define FP_ROOF   0.470f
+#define FP_EDGE   0.500f /* the apron's corners */
+#define FP_PAD    0.412f /* the concrete inside the apron's painted edge */
+
+/* Corner i of the plan at radius r: (x, z). */
+static void fpCorner(int i, float r, float out[2]) {
+  float a = PI_F / 8.0f + PI_F / 4.0f * (float)i;
+  out[0] = cosf(a) * r;
+  out[1] = sinf(a) * r;
+}
+
+/* How far out the wall's corners are at height y. */
+static float fpReach(float y) {
+  return FP_FOOT + (FP_TOP - FP_FOOT) *
+                       fmUnit((y - FP_APRON) / (FP_WALL - FP_APRON));
+}
+
+/* How far a column of wall piece `piece` has come down, 0 standing to 1 a
+ * stump: the pieces in pillWallTop's order, each column a little before or
+ * after the other. */
+static float fpColumnGone(int piece, int c, float hurt) {
+  static const int kTurn[8] = { 2, 6, 0, 4, 7, 3, 1, 5 };
+  float gone = fmUnit(hurt * 8.0f - (float)kTurn[piece & 7]);
+  return fmUnit(gone * 1.35f - 0.35f * ftHash(piece, c, 11));
+}
+
+static float fpColumnTop(int piece, int c, float hurt) {
+  float stump = FP_APRON + 0.045f + 0.05f * ftHash(piece, c, 12);
+  return FP_WALL + (stump - FP_WALL) * fpColumnGone(piece, c, hurt);
+}
+
+/* The point on the outer face of wall piece `piece` at fraction t across it
+ * and height y, pushed `push` out from the face. */
+static void fpOnFace(int piece, float t, float y, float push, float p[3]) {
+  float a[2], b[2], r = fpReach(y) + push;
+  fpCorner(piece, 1.0f, a);
+  fpCorner(piece + 1, 1.0f, b);
+  p[0] = (a[0] + (b[0] - a[0]) * t) * r;
+  p[1] = y;
+  p[2] = (a[1] + (b[1] - a[1]) * t) * r;
+}
+
+/* Column c (0 or 1) of wall piece `piece`: its outer face leaning in, its
+ * inner face upright, its top flat while it stands and jagged once broken,
+ * with a bent bar or two sticking out of the break. */
+static bool fpColumn(Scene3dMesh *out, int piece, int c, float hurt,
+                     const TankCoat *coat, const uint8_t rust[4]) {
+  const float y0 = FP_APRON - 0.008f;
+  float gone = fpColumnGone(piece, c, hurt), top = fpColumnTop(piece, c, hurt);
+  float u0[2], u1[2], t[2], h[4], b[4][3], q[4][3], inside[3] = { 0, 0, 0 };
+  bool ok = true;
+  int k;
+  fpCorner(piece, 1.0f, u0);
+  fpCorner(piece + 1, 1.0f, u1);
+  t[0] = 0.5f * (float)c;
+  t[1] = t[0] + 0.5f;
+  /* Corners: outer at t[0], outer at t[1], inner at t[1], inner at t[0]. */
+  for (k = 0; k < 4; k++) {
+    float jag = gone > 0.0f ? (ftHash(piece * 2 + c, k, 13) - 0.5f) * 0.07f *
+                                  fmUnit(gone * 3.0f)
+                            : 0.0f;
+    if (k >= 2 && gone > 0.0f) jag -= 0.015f;
+    h[k] = top + jag;
+    if (h[k] > FP_WALL) h[k] = FP_WALL;
+    if (h[k] < FP_APRON + 0.03f) h[k] = FP_APRON + 0.03f;
+  }
+  for (k = 0; k < 4; k++) {
+    float at = t[k == 0 || k == 3 ? 0 : 1];
+    float ux = u0[0] + (u1[0] - u0[0]) * at, uz = u0[1] + (u1[1] - u0[1]) * at;
+    float rb = k < 2 ? FP_FOOT : FP_IN, rt = k < 2 ? fpReach(h[k]) : FP_IN;
+    b[k][0] = ux * rb;
+    b[k][1] = y0;
+    b[k][2] = uz * rb;
+    q[k][0] = ux * rt;
+    q[k][1] = h[k];
+    q[k][2] = uz * rt;
+    inside[0] += (b[k][0] + q[k][0]) * 0.125f;
+    inside[1] += (b[k][1] + q[k][1]) * 0.125f;
+    inside[2] += (b[k][2] + q[k][2]) * 0.125f;
+  }
+  /* The outer face is cut into cells for its weathering; the inside and
+     the ends, which show only once the roof is off, are whole. */
+  for (k = 0; k < 4 && ok; k++) {
+    int j = (k + 1) % 4;
+    TankCoat whole = ftPlain(coat->shade[1]);
+    ok = ftFace(out, b[k], b[j], q[j], q[k], inside, k == 0 ? coat : &whole);
+  }
+  if (gone <= 0.0f) {
+    ok = ok && ftFace(out, q[0], q[1], q[2], q[3], inside, coat);
+  } else {
+    ok = ok && ftTri(out, q[0], q[1], q[2], inside, coat) &&
+         ftTri(out, q[0], q[2], q[3], inside, coat);
+    /* The bars of the broken wall, bent where they came out of it. */
+    for (k = 0; k < 2 && ok; k++) {
+      float f = 0.3f + 0.4f * ftHash(piece * 2 + c, k, 14);
+      float r = FP_IN + (fpReach(top) - FP_IN) * (0.35f + 0.3f * (float)k);
+      float ux = u0[0] + (u1[0] - u0[0]) * (t[0] + 0.5f * f);
+      float uz = u0[1] + (u1[1] - u0[1]) * (t[0] + 0.5f * f);
+      float a[3], m[3], e[3];
+      float rise = 0.025f + 0.035f * ftHash(piece * 2 + c, k, 15);
+      float bend = (ftHash(piece * 2 + c, k, 16) - 0.5f) * 0.06f;
+      if (k == 1 && ftHash(piece, c, 17) < 0.4f) break;
+      a[0] = ux * r;
+      a[1] = top - 0.02f;
+      a[2] = uz * r;
+      m[0] = a[0] + bend * 0.3f;
+      m[1] = top + rise;
+      m[2] = a[2] - bend * 0.2f;
+      e[0] = m[0] + bend;
+      e[1] = m[1] + 0.012f;
+      e[2] = m[2] + (ftHash(piece * 2 + c, k, 18) - 0.5f) * 0.05f;
+      ok = addRod(out, a, m, 0.0028f, rust) && addRod(out, m, e, 0.0026f, rust);
+    }
+  }
+  return ok;
+}
+
+/* Cracks down the outer face of column c of piece `piece`: `count` dark
+ * lines wandering down from near its top. */
+static bool fpCracks(Scene3dMesh *out, int piece, int c, int count,
+                     const uint8_t col[4]) {
+  TankCoat coat = ftPlain(col);
+  bool ok = true;
+  int k, i;
+  for (k = 0; k < count && ok; k++) {
+    float u = 0.5f * (float)c + 0.08f + 0.34f * ftHash(piece * 2 + c, k, 21);
+    float y = FP_WALL - 0.02f - 0.08f * ftHash(piece * 2 + c, k, 22);
+    float p[3], q[3];
+    fpOnFace(piece, u, y, 0.003f, p);
+    for (i = 0; i < 4 && ok; i++) {
+      float w0 = 0.0042f - 0.0008f * (float)i, w1 = w0 - 0.0008f;
+      float d[3], side[3], up[3] = { 0.0f, 1.0f, 0.0f }, a[3], b[3], e[3], f[3];
+      float mid[3] = { 0.0f, 0.0f, 0.0f };
+      int n;
+      u += (ftHash(piece * 8 + c * 4 + k, i, 23) - 0.5f) * 0.10f;
+      if (u < 0.5f * (float)c + 0.02f) u = 0.5f * (float)c + 0.02f;
+      if (u > 0.5f * (float)c + 0.48f) u = 0.5f * (float)c + 0.48f;
+      y -= 0.035f + 0.03f * ftHash(piece * 8 + c * 4 + k, i, 24);
+      if (y < FP_APRON + 0.03f) break;
+      fpOnFace(piece, u, y, 0.003f, q);
+      ftSub(d, q, p);
+      ftCross(side, d, up);
+      ftNormalise(side);
+      for (n = 0; n < 3; n++) {
+        a[n] = p[n] - side[n] * w0;
+        b[n] = p[n] + side[n] * w0;
+        e[n] = q[n] + side[n] * w1;
+        f[n] = q[n] - side[n] * w1;
+      }
+      mid[1] = (p[1] + q[1]) * 0.5f;
+      ok = ftFace(out, a, b, e, f, mid, &coat);
+      memcpy(p, q, sizeof p);
+    }
+  }
+  return ok;
+}
+
+/* The firing port in the outer face of piece `piece`: a dark slot in a
+ * steel frame, and while `gun` a barrel out through a mantlet. */
+static bool fpEmbrasure(Scene3dMesh *out, int piece, bool gun,
+                        const uint8_t steel[4], const uint8_t dark[4]) {
+  const float am = PI_F / 4.0f * (float)(piece + 1), ye = 0.272f;
+  const float rise = FP_WALL - FP_APRON;
+  const float af = FP_FOOT * 0.92388f, at = FP_TOP * 0.92388f;
+  float d[3], u[3], v[3], w[3], c[3], m[16];
+  Scene3dMesh part;
+  bool ok;
+  d[0] = cosf(am);
+  d[1] = 0.0f;
+  d[2] = sinf(am);
+  w[0] = d[0] * rise;
+  w[1] = af - at;
+  w[2] = d[2] * rise;
+  v[0] = -d[0] * (af - at);
+  v[1] = rise;
+  v[2] = -d[2] * (af - at);
+  ftNormalise(w);
+  ftNormalise(v);
+  ftCross(u, v, w);
+  c[0] = d[0] * (af + (at - af) * (ye - FP_APRON) / rise);
+  c[1] = ye;
+  c[2] = d[2] * (af + (at - af) * (ye - FP_APRON) / rise);
+  fmBasis(m, u, v, w, c);
+  scene3dMeshInit(&part);
+  ok = ftBoxIn(&part, -0.078f, -0.026f, -0.03f, 0.078f, 0.026f, 0.004f, 0.0f,
+               dark) &&
+       ftBoxIn(&part, -0.094f, 0.024f, -0.004f, 0.094f, 0.038f, 0.014f, 0.0f,
+               steel) &&
+       ftBoxIn(&part, -0.094f, -0.038f, -0.004f, 0.094f, -0.024f, 0.014f, 0.0f,
+               steel) &&
+       ftBoxIn(&part, -0.094f, -0.024f, -0.004f, -0.078f, 0.024f, 0.014f, 0.0f,
+               steel) &&
+       ftBoxIn(&part, 0.078f, -0.024f, -0.004f, 0.094f, 0.024f, 0.014f, 0.0f,
+               steel);
+  if (ok && gun) {
+    static const float kBarrel[4][2] = { { 0.0f, 0.0f }, { 0.0f, 0.012f },
+                                         { 0.078f, 0.011f }, { 0.078f, 0.0f } };
+    float from[3] = { 0.0f, -0.002f, 0.0f }, dir[3] = { 0.0f, 0.0f, 1.0f };
+    ok = ftBoxIn(&part, -0.034f, -0.022f, -0.004f, 0.034f, 0.020f, 0.012f, 0.0f,
+                 steel) &&
+         ftLathe(&part, from, dir, kBarrel, 4, 8, 0.0f, dark,
+                 SCENE3D_MATERIAL_PLAIN, 0.0f);
+  }
+  ok = ok && scene3dMeshAppend(out, &part, m, NULL);
+  scene3dMeshFree(&part);
+  return ok;
+}
+
+/* The roof over piece `piece`: a slab from y0 to y1 out to radius r with a
+ * bevel round its top, which shows a joint between it and the next. */
+static bool fpRoofSector(Scene3dMesh *out, int piece, float y0, float y1,
+                         float r, const TankCoat *coat) {
+  float tri[3][2];
+  tri[0][0] = 0.0f;
+  tri[0][1] = 0.0f;
+  fpCorner(piece, r, tri[1]);
+  fpCorner(piece + 1, r, tri[2]);
+  return ftSlab(out, SCENE3D_AXIS_Y, (const float (*)[2])tri, 3, y0, y1, 0.0f,
+                0.010f, coat, SCENE3D_CAP_END);
+}
+
+/* The steel cupola standing on y = 0: a squat drum and dome in the owner's
+ * colour with vision slits round it, a hatch and a short gun to the north. */
+static bool fpCupola(Scene3dMesh *out, const uint8_t paint[4],
+                     const uint8_t hatch[4], const uint8_t steel[4],
+                     const uint8_t dark[4]) {
+  static const float kDome[8][2] = {
+    { 0.000f, 0.160f }, { 0.018f, 0.160f }, { 0.022f, 0.150f },
+    { 0.060f, 0.146f }, { 0.092f, 0.124f }, { 0.116f, 0.080f },
+    { 0.127f, 0.035f }, { 0.130f, 0.000f }
+  };
+  static const float kHatch[4][2] = { { 0.000f, 0.058f }, { 0.010f, 0.056f },
+                                      { 0.014f, 0.040f }, { 0.016f, 0.000f } };
+  bool ok = fmTurned(out, 0.0f, 0.0f, 0.0f, kDome, 8, 14, paint) &&
+            fmTurned(out, 0.02f, 0.124f, 0.01f, kHatch, 4, 8, hatch);
+  int k;
+  for (k = 0; k < 5 && ok; k++) {
+    float a = (float)k * PI_F * 0.4f - PI_F * 0.5f, m[16];
+    scene3dMatModel(m, cosf(a) * 0.146f, 0.040f, sinf(a) * 0.146f,
+                    a - PI_F / 2.0f, 1.0f);
+    ok = fmBoxThrough(out, 0.024f, 0.006f, 0.008f, m, dark);
+  }
+  ok = ok && fmTubeXyz(out, 0.0f, 0.06f, -0.10f, 0.0f, 0.06f, -0.245f, 0.0105f,
+                       7, dark) &&
+       ftBoxIn(out, -0.03f, 0.035f, -0.16f, 0.03f, 0.085f, -0.12f, 0.0f, steel) &&
+       ftBoxIn(out, -0.06f, 0.10f, -0.05f, -0.035f, 0.15f, -0.03f, 0.0f, steel);
+  return ok;
+}
+
+/* A sandbag lying along x, standing on y = 0. */
+static bool fpBag(Scene3dMesh *out, const uint8_t col[4]) {
+  static const float kSection[5][2] = { { -0.018f, 0.004f }, { 0.018f, 0.004f },
+                                        { 0.020f, 0.016f },  { 0.0f, 0.027f },
+                                        { -0.020f, 0.016f } };
+  static const float kRings[3][2] = { { 0.008f, -0.032f }, { 0.0f, 0.0f },
+                                      { 0.008f, 0.032f } };
+  TankCoat c = ftPlain(col);
+  return ftPrism(out, SCENE3D_AXIS_X, kSection, 5, kRings, 3, &c,
+                 SCENE3D_CAP_BOTH);
+}
+
+bool scene3dModelPillFull(Scene3dMesh *out, const uint8_t colour[4],
+                          int damage, bool oneShade) {
+  static const int kFace[4] = { 7, 1, 3, 5 };
+  uint8_t concrete[4], pad[4], edge[4], paintCol[4], hatch[4], steel[4];
+  uint8_t dark[4], crack[4], bagCol[4], rust[4], rubble[4], curb[4];
+  TankCoat conc, padCoat, edgeCoat, curbCoat;
+  Scene3dMesh paint, part;
+  uint32_t first = out->vertCount;
+  float hurt, outline[8][2];
+  FmWear w;
+  bool ok = true;
+  int i, c;
+
+  if (colour == NULL) colour = kGrey;
+  if (damage < 0) damage = 0;
+  if (damage > SCENE3D_PILL_DAMAGE_MAX) damage = SCENE3D_PILL_DAMAGE_MAX;
+  hurt = (float)damage / (float)SCENE3D_PILL_DAMAGE_MAX;
+  setRgb(concrete, 158, 148, 128);
+  setRgb(pad, 138, 130, 114);
+  setRgb(steel, 82, 84, 86);
+  setRgb(dark, 24, 23, 22);
+  setRgb(crack, 46, 42, 38);
+  setRgb(bagCol, 150, 128, 88);
+  setRgb(rust, 116, 64, 38);
+  setRgb(rubble, 146, 138, 120);
+  darken(edge, colour, 0.06f);
+  memcpy(paintCol, colour, 4);
+  darken(hatch, colour, 0.25f);
+  lighten(curb, colour, 0.08f);
+  conc = fmCoat(concrete);
+  padCoat = fmCoat(pad);
+  edgeCoat = oneShade ? ftPlain(edge) : fmCoat(edge);
+  curbCoat = ftPlain(curb);
+  scene3dMeshInit(&paint);
+  scene3dMeshInit(&part);
+
+  /* The apron: an eight-sided slab whose edge is the owner's colour, with
+     concrete laid inside it, so whose it is shows from above to the end. */
+  for (i = 0; i < 8; i++) fpCorner(i, FP_EDGE, outline[i]);
+  ok = ftSlab(&paint, SCENE3D_AXIS_Y, (const float (*)[2])outline, 8, 0.0f,
+              FP_APRON, 0.0f, 0.012f, &edgeCoat, 0);
+  for (i = 0; i < 8 && ok; i++) {
+    /* Its top, a ring that runs in under the concrete's edge. */
+    float q[4][2];
+    fpCorner(i, FP_EDGE - 0.0125f, q[0]);
+    fpCorner(i + 1, FP_EDGE - 0.0125f, q[1]);
+    fpCorner(i + 1, FP_PAD - 0.02f, q[2]);
+    fpCorner(i, FP_PAD - 0.02f, q[3]);
+    ok = fmFlat(&paint, (const float (*)[2])q, FP_APRON, &edgeCoat);
+  }
+  for (i = 0; i < 8; i++) fpCorner(i, FP_PAD, outline[i]);
+  ok = ok && ftSlab(out, SCENE3D_AXIS_Y, (const float (*)[2])outline, 8,
+                    FP_APRON - 0.01f, FP_APRON + 0.002f, 0.0f, 0.004f,
+                    &padCoat, SCENE3D_CAP_END);
+
+  /* The walls, cracking before they go. */
+  for (i = 0; i < 8 && ok; i++) {
+    for (c = 0; c < 2 && ok; c++) {
+      float gone = fpColumnGone(i, c, hurt);
+      ok = fpColumn(out, i, c, hurt, &conc, rust);
+      if (ok && gone <= 0.0f && hurt > 0.0f) {
+        static const int kTurn[8] = { 2, 6, 0, 4, 7, 3, 1, 5 };
+        float soon = hurt * 8.0f - (float)kTurn[i] + 1.2f;
+        int cracks = (int)(fmUnit(soon) * 2.0f + hurt * 1.6f +
+                           ftHash(i, c, 25));
+        ok = fpCracks(out, i, c, cracks > 3 ? 3 : cracks, crack);
+      }
+    }
+  }
+  /* The ports in the four compass faces while the wall round them stands. */
+  for (i = 0; i < 4 && ok; i++) {
+    int p = kFace[i];
+    if (fpColumnTop(p, 0, hurt) < 0.34f || fpColumnTop(p, 1, hurt) < 0.34f) {
+      continue;
+    }
+    ok = fpEmbrasure(out, p, hurt < 0.5f, steel, dark);
+  }
+  /* The roof: a sector over each piece still standing, with a curb in the
+     owner's colour round its edge while the pillbox is little hurt; a sector
+     whose wall has gone lies tipped in on the floor. */
+  for (i = 0; i < 8 && ok; i++) {
+    bool stands = fpColumnGone(i, 0, hurt) <= 0.0f &&
+                  fpColumnGone(i, 1, hurt) <= 0.0f && hurt < 0.88f;
+    if (stands) {
+      ok = fpRoofSector(out, i, FP_WALL - 0.004f, FP_ROOF, FP_FOOT + 0.006f,
+                        &conc);
+      if (ok && hurt < 0.5f) {
+        float q[4][2];
+        fpCorner(i, FP_FOOT + 0.002f, q[0]);
+        fpCorner(i + 1, FP_FOOT + 0.002f, q[1]);
+        fpCorner(i + 1, 0.335f, q[2]);
+        fpCorner(i, 0.335f, q[3]);
+        ok = ftSlab(&paint, SCENE3D_AXIS_Y, (const float (*)[2])q, 4,
+                    FP_ROOF - 0.006f, FP_ROOF + 0.020f, 0.0f, 0.004f,
+                    &curbCoat, SCENE3D_CAP_END);
+      }
+    } else {
+      /* The slab broken off short of the middle: its outer edge down on
+         the stumps, its inner edge on the floor, or once the pillbox is
+         nearly dead lying almost flat among the rubble. */
+      float am = PI_F / 4.0f * (float)(i + 1), axis[3], at[3] = { 0, 0, 0 };
+      float m[16], q[4][2];
+      float tilt = hurt < 0.93f ? 0.30f + 0.18f * ftHash(i, 3, 26)
+                                : 0.08f + 0.08f * ftHash(i, 3, 26);
+      uint32_t from = out->vertCount;
+      axis[0] = -sinf(am);
+      axis[1] = 0.0f;
+      axis[2] = cosf(am);
+      fpCorner(i, 0.33f, q[0]);
+      fpCorner(i + 1, 0.33f, q[1]);
+      fpCorner(i + 1, 0.12f + 0.05f * ftHash(i, 4, 26), q[2]);
+      fpCorner(i, 0.12f + 0.05f * ftHash(i, 5, 26), q[3]);
+      scene3dMeshClear(&part);
+      fmTurnAbout(m, axis, -tilt, at);
+      ok = ftSlab(&part, SCENE3D_AXIS_Y, (const float (*)[2])q, 4, 0.0f,
+                  0.062f, 0.0f, 0.010f, &conc, SCENE3D_CAP_END) &&
+           scene3dMeshAppend(out, &part, m, NULL);
+      if (ok) {
+        fmMove(out, from, cosf(am) * 0.02f, FP_APRON + 0.004f -
+                                               fmLowest(out, from),
+               sinf(am) * 0.02f);
+      }
+    }
+  }
+  /* The cupola: on the roof, then tipped and sunk as the roof gives way, and
+     gone once the pillbox is nearly dead. */
+  if (ok && hurt < 0.85f) {
+    float m[16];
+    int roof = 0;
+    for (i = 0; i < 8; i++) {
+      if (fpColumnGone(i, 0, hurt) <= 0.0f && fpColumnGone(i, 1, hurt) <= 0.0f) {
+        roof++;
+      }
+    }
+    scene3dMeshClear(&part);
+    ok = fpCupola(&part, paintCol, hatch, steel, dark);
+    if (hurt < 0.55f && roof >= 6) {
+      float at[3] = { 0.0f, FP_ROOF, 0.0f };
+      float axis[3] = { 0.0f, 1.0f, 0.0f };
+      fmTurnAbout(m, axis, 0.0f, at);
+      ok = ok && scene3dMeshAppend(&paint, &part, m, NULL);
+    } else {
+      float axis[3] = { 1.0f, 0.0f, 0.4f }, at[3] = { 0.03f, 0.0f, 0.02f };
+      uint32_t from = paint.vertCount;
+      ftNormalise(axis);
+      fmTurnAbout(m, axis, 0.30f + hurt * 0.5f, at);
+      ok = ok && scene3dMeshAppend(&paint, &part, m, NULL);
+      if (ok) {
+        /* Sunk into what is left of the roof, or down on the floor. */
+        float rest = roof >= 3 ? FP_ROOF - 0.08f : FP_APRON + 0.03f;
+        fmMove(&paint, from, 0.0f, rest - fmLowest(&paint, from), 0.0f);
+      }
+    }
+  }
+  /* Sandbags against the four corner faces while there is anything left to
+     shelter, the top row going first. */
+  if (ok && hurt < 0.8f) {
+    scene3dMeshClear(&part);
+    ok = fpBag(&part, bagCol);
+    for (i = 0; i < 4 && ok; i++) {
+      float am = PI_F / 4.0f * (float)(2 * i + 1);
+      float r = FP_FOOT * 0.92388f + 0.022f;
+      int b, bags = hurt < 0.45f ? 4 : 3;
+      for (b = 0; b < bags && ok; b++) {
+        float along = b < 3 ? ((float)b - 1.0f) * 0.068f
+                            : (ftHash(i, b, 28) - 0.5f) * 0.068f;
+        float y = FP_APRON + (b < 3 ? 0.0f : 0.024f);
+        float yaw = (ftHash(i, b, 27) - 0.5f) * 0.25f, m[16];
+        float x = cosf(am) * r - sinf(am) * along;
+        float z = sinf(am) * r + cosf(am) * along;
+        scene3dMatModel(m, x, y, z, am + PI_F / 2.0f + yaw, 1.0f);
+        ok = scene3dMeshAppend(out, &part, m, NULL);
+      }
+    }
+  }
+  /* Weathered: the concrete stained, streaked and chipped and scorched as
+     it is hurt; the owner's colour more lightly. */
+  fmWearSet(&w, 0.26f, 0.38f, 0.32f, 0.30f, 3.0f);
+  w.soot = hurt * 0.8f;
+  setRgb(w.streakCol, 74, 66, 56);
+  fmWear(out, first, out->vertCount, &w);
+  /* Rubble round its foot and on its floor, more as it is beaten down,
+     freshly broken and so paler and less scorched. */
+  if (ok && hurt > 0.0f) {
+    int lumps = (int)(hurt * 18.0f) + (hurt > 0.85f ? 10 : 0);
+    uint32_t from = out->vertCount;
+    ok = fmRubble(out, lumps, 0.06f, 0.40f, FP_APRON, 0.032f, rubble, 41);
+    fmWearSet(&w, 0.15f, 0.0f, 0.2f, 0.2f, 4.0f);
+    w.soot = hurt * 0.3f;
+    fmWear(out, from, out->vertCount, &w);
+  }
+  if (!oneShade) {
+    fmWearSet(&w, 0.10f, 0.10f, 0.25f, 0.30f, 5.0f);
+    w.soot = hurt * 0.55f;
+    memcpy(w.chipCol, steel, 4);
+    fmWear(&paint, 0, paint.vertCount, &w);
+  }
+  ok = ok && scene3dMeshAppend(out, &paint, NULL, NULL);
+  scene3dMeshFree(&paint);
+  scene3dMeshFree(&part);
+  /* A dead pillbox lies low, as the plain one's ring of stumps does. */
+  if (ok && damage == SCENE3D_PILL_DAMAGE_MAX) {
+    float top = 0.0f;
+    uint32_t k;
+    for (k = first; k < out->vertCount; k++) {
+      if (out->verts[k].pos[1] > top) top = out->verts[k].pos[1];
+    }
+    if (top > 0.15f) {
+      float s = (0.15f - FP_APRON) / (top - FP_APRON);
+      for (k = first; k < out->vertCount; k++) {
+        float *p = out->verts[k].pos;
+        if (p[1] > FP_APRON) p[1] = FP_APRON + (p[1] - FP_APRON) * s;
+      }
+    }
+  }
+  return ok;
+}
+
+/* -- the base -- */
+
+bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
+                          bool oneShade) {
+  static const float kBollard[3][2] = { { 0.455f, -0.455f },
+                                        { 0.455f, 0.455f },
+                                        { -0.455f, 0.455f } };
+  static const float kPost[6][2] = { { 0.000f, 0.030f }, { 0.100f, 0.027f },
+                                     { 0.105f, 0.024f }, { 0.110f, 0.0275f },
+                                     { 0.150f, 0.0265f }, { 0.150f, 0.0f } };
+  static const float kCap[4][2] = { { 0.0f, 0.028f }, { 0.040f, 0.027f },
+                                    { 0.050f, 0.018f }, { 0.054f, 0.0f } };
+  static const float kTank[8][2] = { { 0.000f, 0.000f }, { 0.000f, 0.024f },
+                                     { 0.008f, 0.040f }, { 0.022f, 0.048f },
+                                     { 0.178f, 0.048f }, { 0.192f, 0.040f },
+                                     { 0.200f, 0.024f }, { 0.200f, 0.000f } };
+  uint8_t concrete[4], kerb[4], joint[4], pale[4], disc[4], steel[4];
+  uint8_t dark[4], tankCol[4], band[4], cabinet[4], rubber[4], olive[4];
+  uint8_t can[4], pole[4], gold[4], flagCol[4], glass[4], stencil[4];
+  TankCoat conc, kerbCoat, jointCoat, paleCoat, paintCoat, cabCoat;
+  Scene3dMesh paint;
+  uint32_t first = out->vertCount;
+  const float padTop = 0.028f;
+  FmWear w;
+  bool ok;
+  int i, k;
+
+  if (colour == NULL) colour = kGrey;
+  setRgb(concrete, 164, 154, 134);
+  setRgb(kerb, 178, 168, 148);
+  setRgb(joint, 92, 86, 76);
+  setRgb(pale, 232, 226, 208);
+  setRgb(steel, 92, 94, 96);
+  setRgb(dark, 40, 40, 42);
+  setRgb(band, 226, 222, 206);
+  setRgb(cabinet, 214, 206, 176);
+  setRgb(rubber, 30, 28, 26);
+  setRgb(olive, 84, 92, 56);
+  setRgb(can, 72, 84, 50);
+  setRgb(pole, 186, 186, 184);
+  setRgb(gold, 206, 172, 70);
+  setRgb(glass, 210, 196, 96);
+  setRgb(stencil, 214, 196, 92);
+  darken(disc, colour, 0.08f);
+  lighten(tankCol, colour, 0.08f);
+  memcpy(flagCol, colour, 4);
+  conc = fmCoat(concrete);
+  kerbCoat = ftPlain(kerb);
+  jointCoat = ftPlain(joint);
+  paleCoat = fmCoat(pale);
+  paintCoat = ftPlain(colour);
+  cabCoat = fmCoat(cabinet);
+  scene3dMeshInit(&paint);
+
+  /* The pad, its joints and the kerb round it. */
+  ok = ftBox(out, -0.47f, 0.0f, -0.47f, 0.47f, padTop, 0.47f, 0.008f, &conc);
+  for (k = -1; k <= 1 && ok; k++) {
+    float at = 0.235f * (float)k;
+    ok = fmStrip(out, at, -0.455f, at, 0.455f, 0.003f, padTop + 0.0006f,
+                 &jointCoat) &&
+         fmStrip(out, -0.455f, at, 0.455f, at, 0.003f, padTop + 0.0006f,
+                 &jointCoat);
+  }
+  ok = ok &&
+       ftBox(out, -0.48f, 0.0f, -0.48f, 0.48f, 0.045f, -0.44f, 0.006f,
+             &kerbCoat) &&
+       ftBox(out, -0.48f, 0.0f, 0.44f, 0.48f, 0.045f, 0.48f, 0.006f,
+             &kerbCoat) &&
+       ftBox(out, -0.48f, 0.0f, -0.44f, -0.44f, 0.045f, 0.44f, 0.006f,
+             &kerbCoat) &&
+       ftBox(out, 0.44f, 0.0f, -0.44f, 0.48f, 0.045f, 0.44f, 0.006f,
+             &kerbCoat);
+  /* Every other length of the kerb's top painted in the owner's colour. */
+  for (k = 0; k < 4 && ok; k++) {
+    for (i = 0; i < 7 && ok; i++) {
+      float a0 = -0.42f + 0.12f * (float)i, a1 = a0 + 0.12f, s, p[4][2];
+      if (i & 1) continue;
+      s = (k & 1) ? 1.0f : -1.0f;
+      if (k < 2) {
+        p[0][0] = a0;
+        p[0][1] = s * 0.447f;
+        p[1][0] = a1;
+        p[1][1] = s * 0.447f;
+        p[2][0] = a1;
+        p[2][1] = s * 0.473f;
+        p[3][0] = a0;
+        p[3][1] = s * 0.473f;
+      } else {
+        p[0][0] = s * 0.447f;
+        p[0][1] = a0;
+        p[1][0] = s * 0.473f;
+        p[1][1] = a0;
+        p[2][0] = s * 0.473f;
+        p[2][1] = a1;
+        p[3][0] = s * 0.447f;
+        p[3][1] = a1;
+      }
+      ok = fmFlat(&paint, (const float (*)[2])p, 0.0456f, &paintCoat);
+    }
+  }
+  /* The disc in the owner's colour, a pale ring on it, a pale middle and
+     four pale bars pointing in, as a base looks from straight above. */
+  ok = ok && fmDisc(&paint, 0.0f, padTop + 0.0012f, 0.0f, 0.0f, 0.36f, 28,
+                    disc);
+  ok = ok && fmDisc(out, 0.0f, padTop + 0.0022f, 0.0f, 0.255f, 0.290f, 28,
+                    pale) &&
+       fmDisc(out, 0.0f, padTop + 0.0022f, 0.0f, 0.0f, 0.110f, 20, pale);
+  for (k = 0; k < 4 && ok; k++) {
+    float a = PI_F / 4.0f + PI_F / 2.0f * (float)k;
+    ok = fmStrip(out, cosf(a) * 0.135f, sinf(a) * 0.135f, cosf(a) * 0.225f,
+                 sinf(a) * 0.225f, 0.016f, padTop + 0.0022f, &paleCoat);
+  }
+  /* Bollards on three corners of the kerb, topped in the owner's colour. */
+  for (k = 0; k < 3 && ok; k++) {
+    ok = fmTurned(out, kBollard[k][0], 0.045f, kBollard[k][1], kPost, 6, 10,
+                  concrete) &&
+         fmTurned(&paint, kBollard[k][0], 0.045f + 0.150f, kBollard[k][1],
+                  kCap, 4, 10, colour);
+  }
+  /* A fuel tank on two saddles along the east kerb, in the owner's colour
+     with a pale band, a manhole and a vent on top, and a pipe from it along
+     the kerb to the pump. */
+  {
+    float from[3] = { 0.385f, 0.112f, -0.447f }, dir[3] = { 0.0f, 0.0f, 1.0f };
+    float bandPr[4][2] = { { 0.088f, 0.0f }, { 0.088f, 0.0492f },
+                           { 0.110f, 0.0492f }, { 0.110f, 0.0f } };
+    static const float kManhole[3][2] = { { 0.0f, 0.016f },
+                                          { 0.012f, 0.016f },
+                                          { 0.014f, 0.0f } };
+    ok = ok &&
+         ftLathe(&paint, from, dir, kTank, 8, 14, 0.0f, tankCol,
+                 SCENE3D_MATERIAL_PLAIN, 0.0f) &&
+         ftLathe(out, from, dir, (const float (*)[2])bandPr, 4, 14, 0.0f, band,
+                 SCENE3D_MATERIAL_PLAIN, 0.0f);
+    for (k = 0; k < 2 && ok; k++) {
+      float z = -0.405f + 0.12f * (float)k;
+      ok = ftBoxIn(out, 0.345f, padTop, z - 0.012f, 0.425f, 0.078f,
+                   z + 0.012f, 0.004f, steel);
+    }
+    ok = ok && fmTurned(out, 0.385f, 0.156f, -0.33f, kManhole, 3, 10, steel) &&
+         fmTubeXyz(out, 0.37f, 0.15f, -0.28f, 0.37f, 0.19f, -0.28f, 0.004f, 6,
+                   steel) &&
+         fmTubeXyz(out, 0.428f, 0.040f, -0.26f, 0.428f, 0.040f, 0.36f, 0.007f,
+                   6, steel) &&
+         fmTubeXyz(out, 0.428f, 0.040f, -0.26f, 0.405f, 0.075f, -0.26f,
+                   0.007f, 6, steel);
+  }
+  /* The pump on the south east corner: a cabinet with a dial window and its
+     hose hanging in a loop to a nozzle on a hook. */
+  ok = ok &&
+       ftBox(out, 0.355f, padTop, 0.345f, 0.432f, 0.185f, 0.418f, 0.006f,
+             &cabCoat) &&
+       ftBox(&paint, 0.351f, 0.185f, 0.341f, 0.436f, 0.198f, 0.422f, 0.004f,
+             &paintCoat) &&
+       ftBoxIn(out, 0.366f, 0.118f, 0.341f, 0.420f, 0.166f, 0.346f, 0.0f,
+               dark) &&
+       ftBoxIn(out, 0.372f, 0.128f, 0.338f, 0.414f, 0.152f, 0.342f, 0.0f,
+               glass);
+  {
+    static const float kHose[7][3] = {
+      { 0.352f, 0.140f, 0.380f }, { 0.336f, 0.110f, 0.372f },
+      { 0.322f, 0.060f, 0.364f }, { 0.326f, 0.036f, 0.392f },
+      { 0.338f, 0.040f, 0.430f }, { 0.348f, 0.090f, 0.440f },
+      { 0.350f, 0.130f, 0.425f }
+    };
+    for (k = 0; k + 1 < 7 && ok; k++) {
+      ok = fmTube(out, kHose[k], kHose[k + 1], 0.0065f, 0.0065f, 6, rubber);
+    }
+    ok = ok && fmTubeXyz(out, 0.350f, 0.130f, 0.425f, 0.351f, 0.150f, 0.405f,
+                         0.008f, 6, steel);
+  }
+  /* Ammunition boxes stacked in the south west corner, and jerrycans. */
+  ok = ok &&
+       ftBoxIn(out, -0.445f, padTop, 0.395f, -0.365f, 0.072f, 0.445f, 0.004f,
+               olive) &&
+       ftBoxIn(out, -0.445f, padTop, 0.340f, -0.365f, 0.072f, 0.390f, 0.004f,
+               olive) &&
+       ftBoxIn(out, -0.438f, 0.072f, 0.372f, -0.372f, 0.114f, 0.432f, 0.004f,
+               olive) &&
+       ftBoxIn(out, -0.430f, 0.040f, 0.4446f, -0.410f, 0.050f, 0.4462f, 0.0f,
+               stencil) &&
+       ftBoxIn(out, -0.430f, 0.040f, 0.3896f, -0.410f, 0.050f, 0.3912f, 0.0f,
+               stencil);
+  for (k = 0; k < 2 && ok; k++) {
+    float x = -0.355f + 0.034f * (float)k;
+    ok = ftBoxIn(out, x, padTop, 0.400f, x + 0.026f, 0.100f, 0.448f, 0.004f,
+                 can) &&
+         ftBoxIn(out, x + 0.006f, 0.100f, 0.410f, x + 0.020f, 0.110f, 0.420f,
+                 0.0f, dark);
+  }
+  /* The flagpole on its footing, a gilt ball on top, and the flag: cloth in
+     a grid, both faces, which the drawer waves by how far each corner is
+     from the pole. */
+  {
+    static const float kPole[4][2] = { { 0.0f, 0.0f }, { 0.0f, 0.0095f },
+                                       { 0.0f, 0.0095f }, { 0.0f, 0.0f } };
+    float pr[4][2];
+    const float top = SCENE3D_BASE_POLE_TOP - 0.015f, tall = 0.165f;
+    const float length = 0.26f, x0 = SCENE3D_BASE_POLE_X + 0.008f;
+    const int nx = 6, ny = 3;
+    float ball[3];
+    int face;
+    memcpy(pr, kPole, sizeof pr);
+    pr[2][0] = pr[3][0] = SCENE3D_BASE_POLE_TOP - 0.065f;
+    pr[2][1] = 0.0062f;
+    ok = ok &&
+         ftBoxIn(out, SCENE3D_BASE_POLE_X - 0.032f, padTop,
+                 SCENE3D_BASE_POLE_Z - 0.032f, SCENE3D_BASE_POLE_X + 0.032f,
+                 0.065f, SCENE3D_BASE_POLE_Z + 0.032f, 0.006f, concrete) &&
+         fmTurned(out, SCENE3D_BASE_POLE_X, 0.065f, SCENE3D_BASE_POLE_Z,
+                  (const float (*)[2])pr, 4, 8, pole) &&
+         ftBoxIn(out, SCENE3D_BASE_POLE_X + 0.008f, 0.30f,
+                 SCENE3D_BASE_POLE_Z - 0.003f, SCENE3D_BASE_POLE_X + 0.020f,
+                 0.34f, SCENE3D_BASE_POLE_Z + 0.003f, 0.0f, steel);
+    ball[0] = SCENE3D_BASE_POLE_X;
+    ball[1] = SCENE3D_BASE_POLE_TOP + 0.004f;
+    ball[2] = SCENE3D_BASE_POLE_Z;
+    ok = ok && fmBall(out, ball, 0.012f, 8, 4, gold);
+    for (face = 0; face < 2 && ok; face++) {
+      float n[3] = { 0.0f, 0.0f, 0.0f };
+      uint32_t base;
+      int j;
+      n[2] = face == 0 ? -1.0f : 1.0f;
+      if (!scene3dMeshReserve(out, (uint32_t)((nx + 1) * (ny + 1)),
+                              (uint32_t)(nx * ny * 6))) {
+        ok = false;
+        break;
+      }
+      base = out->vertCount;
+      for (j = 0; j <= ny; j++) {
+        for (i = 0; i <= nx; i++) {
+          float along = length * (float)i / (float)nx, p[3];
+          uint8_t shade[4];
+          p[0] = x0 + along;
+          p[1] = top - tall * (float)j / (float)ny;
+          p[2] = SCENE3D_BASE_POLE_Z;
+          /* A darker hem at the fly and along the foot, but for a skin's
+             file, whose triangles are each in one shade. */
+          if (!oneShade && (i == nx || j == ny)) {
+            darken(shade, flagCol, 0.18f);
+          } else {
+            memcpy(shade, flagCol, 4);
+          }
+          ftVert(out, p, n, shade, SCENE3D_MATERIAL_CLOTH,
+                 p[0] - SCENE3D_BASE_POLE_X - 0.01f > 0.0f
+                     ? p[0] - SCENE3D_BASE_POLE_X - 0.01f
+                     : 0.0f);
+        }
+      }
+      for (j = 0; j < ny; j++) {
+        for (i = 0; i < nx; i++) {
+          uint32_t a = base + (uint32_t)(j * (nx + 1) + i), b = a + 1u;
+          uint32_t d = a + (uint32_t)(nx + 1), e = d + 1u;
+          /* Front (-z) wound one way, back the other. */
+          out->indices[out->indexCount++] = a;
+          out->indices[out->indexCount++] = face == 0 ? b : d;
+          out->indices[out->indexCount++] = e;
+          out->indices[out->indexCount++] = a;
+          out->indices[out->indexCount++] = e;
+          out->indices[out->indexCount++] = face == 0 ? d : b;
+        }
+      }
+    }
+  }
+  fmWearSet(&w, 0.18f, 0.16f, 0.28f, 0.22f, 7.0f);
+  setRgb(w.streakCol, 92, 82, 70);
+  fmWear(out, first, out->vertCount, &w);
+  if (!oneShade) {
+    fmWearSet(&w, 0.10f, 0.08f, 0.18f, 0.18f, 9.0f);
+    setRgb(w.chipCol, 200, 196, 184);
+    fmWear(&paint, 0, paint.vertCount, &w);
+  }
+  ok = ok && scene3dMeshAppend(out, &paint, NULL, NULL);
+  scene3dMeshFree(&paint);
+  return ok;
+}
+
+/* -- the boat -- */
+
+/* A steel landing craft in the plain boat's box: its plan from above, bow
+ * (north) first, and the top of its sides. */
+static const float kFbPlan[8][2] = {
+  { -0.29f, -0.50f }, { 0.29f, -0.50f },  { 0.34f, -0.44f }, { 0.34f, 0.42f },
+  { 0.30f, 0.47f },   { -0.30f, 0.47f },  { -0.34f, 0.42f }, { -0.34f, -0.44f }
+};
+#define FB_TOP  0.185f
+#define FB_SIDE 0.026f /* how thick its sides are */
+
+static bool boatFull(Scene3dMesh *out) {
+  uint8_t bottom[4], grey[4], stripe[4], rim[4], wall[4], deck[4], tread[4];
+  uint8_t steel[4], frame[4], ringA[4], ringB[4], cable[4];
+  float in[8][2], mid[3] = { 0.0f, 0.08f, 0.0f };
+  TankCoat bottomCoat, hull, rimCoat, wallCoat, deckCoat, stripeCoat;
+  uint32_t first = out->vertCount;
+  FmWear w;
+  bool ok;
+  int i, s;
+
+  setRgb(bottom, 120, 52, 38);
+  setRgb(grey, 100, 110, 120);
+  setRgb(stripe, 214, 214, 206);
+  setRgb(rim, 150, 158, 166);
+  setRgb(wall, 90, 99, 108);
+  setRgb(deck, 82, 86, 84);
+  setRgb(tread, 62, 65, 64);
+  setRgb(steel, 74, 76, 78);
+  setRgb(frame, 84, 93, 102);
+  setRgb(ringA, 228, 98, 38);
+  setRgb(ringB, 238, 236, 228);
+  setRgb(cable, 48, 48, 48);
+  bottomCoat = ftPlain(bottom);
+  hull = fmCoat(grey);
+  rimCoat = ftPlain(rim);
+  wallCoat = fmCoat(wall);
+  deckCoat = fmCoat(deck);
+  stripeCoat = ftPlain(stripe);
+  ftInset(kFbPlan, 8, FB_SIDE, in);
+
+  /* Below the waterline, red antifouling with its chine rounded. */
+  ok = ftSlab(out, SCENE3D_AXIS_Y, kFbPlan, 8, -0.06f, 0.006f, 0.025f, 0.0f,
+              &bottomCoat, 0);
+  /* The sides, but over the bow where the ramp is; a pale stripe at the
+     waterline; the gunwale's top; and the well's walls inside. */
+  for (i = 0; i < 8 && ok; i++) {
+    int j = (i + 1) % 8;
+    float a0[3], a1[3], b0[3], b1[3], c0[3], c1[3], away[3];
+    float top = i == 0 ? 0.035f : FB_TOP;
+    a0[0] = kFbPlan[i][0];
+    a0[1] = 0.005f;
+    a0[2] = kFbPlan[i][1];
+    a1[0] = kFbPlan[j][0];
+    a1[1] = 0.005f;
+    a1[2] = kFbPlan[j][1];
+    b0[0] = a0[0];
+    b0[1] = top;
+    b0[2] = a0[2];
+    b1[0] = a1[0];
+    b1[1] = top;
+    b1[2] = a1[2];
+    ok = ftFace(out, a0, a1, b1, b0, mid, &hull);
+    b0[0] = a0[0] * 1.004f;
+    b0[1] = 0.019f;
+    b0[2] = a0[2] * 1.004f;
+    b1[0] = a1[0] * 1.004f;
+    b1[1] = 0.019f;
+    b1[2] = a1[2] * 1.004f;
+    c0[0] = a0[0] * 1.004f;
+    c0[1] = 0.005f;
+    c0[2] = a0[2] * 1.004f;
+    c1[0] = a1[0] * 1.004f;
+    c1[1] = 0.005f;
+    c1[2] = a1[2] * 1.004f;
+    ok = ok && ftFace(out, c0, c1, b1, b0, mid, &stripeCoat);
+    if (i == 0) continue;
+    /* The gunwale's top, facing up. */
+    a0[1] = a1[1] = FB_TOP;
+    c0[0] = in[i][0];
+    c0[1] = FB_TOP;
+    c0[2] = in[i][1];
+    c1[0] = in[j][0];
+    c1[1] = FB_TOP;
+    c1[2] = in[j][1];
+    away[0] = (a0[0] + c1[0]) * 0.5f;
+    away[1] = FB_TOP - 1.0f;
+    away[2] = (a0[2] + c1[2]) * 0.5f;
+    ok = ok && ftFace(out, a0, a1, c1, c0, away, &rimCoat);
+    /* The well's wall, facing in. */
+    b0[0] = c0[0];
+    b0[1] = SCENE3D_BOAT_DECK_HEIGHT;
+    b0[2] = c0[2];
+    b1[0] = c1[0];
+    b1[1] = SCENE3D_BOAT_DECK_HEIGHT;
+    b1[2] = c1[2];
+    away[0] = (c0[0] + c1[0]) * 2.0f;
+    away[1] = 0.15f;
+    away[2] = (c0[2] + c1[2]) * 2.0f;
+    ok = ok && ftFace(out, b0, b1, c1, c0, away, &wallCoat);
+  }
+  /* The well deck, with tread strips across it. */
+  {
+    float ring[8][3], below[3] = { 0.0f, 0.0f, 0.0f };
+    for (i = 0; i < 8; i++) {
+      ring[i][0] = in[i][0];
+      ring[i][1] = SCENE3D_BOAT_DECK_HEIGHT;
+      ring[i][2] = in[i][1];
+    }
+    ok = ok && ftCap(out, (const float (*)[3])ring, 8, below, &deckCoat);
+  }
+  for (i = 0; i < 8 && ok; i++) {
+    float z = -0.40f + 0.112f * (float)i;
+    ok = ftBoxIn(out, -0.27f, SCENE3D_BOAT_DECK_HEIGHT - 0.002f, z - 0.007f,
+                 0.27f, SCENE3D_BOAT_DECK_HEIGHT + 0.0055f, z + 0.007f, 0.0f,
+                 tread);
+  }
+  /* Frames standing up the well's walls, and a rubbing strake along each
+     side and across the stern. */
+  for (s = -1; s <= 1 && ok; s += 2) {
+    float x = (float)s * (0.34f - FB_SIDE);
+    for (i = 0; i < 7 && ok; i++) {
+      float z = -0.36f + 0.12f * (float)i;
+      float xa = x, xb = x - (float)s * 0.012f;
+      ok = ftBoxIn(out, xa < xb ? xa : xb, SCENE3D_BOAT_DECK_HEIGHT,
+                   z - 0.008f, xa < xb ? xb : xa, FB_TOP - 0.004f, z + 0.008f,
+                   0.0f, frame);
+    }
+    ok = ok && fmTubeXyz(out, (float)s * 0.344f, 0.150f, -0.43f,
+                         (float)s * 0.344f, 0.150f, 0.41f, 0.010f, 6, steel);
+  }
+  ok = ok && fmTubeXyz(out, -0.29f, 0.150f, 0.474f, 0.29f, 0.150f, 0.474f,
+                       0.010f, 6, steel);
+  /* The bow ramp, raised and leaning a little forward on its hinge, ribbed
+     across its face, held up by cables to winches on the bow corners. */
+  {
+    Scene3dMesh ramp;
+    float axis[3] = { 1.0f, 0.0f, 0.0f }, at[3] = { 0.0f, 0.0f, -0.497f };
+    float m[16];
+    scene3dMeshInit(&ramp);
+    ok = ok && ftBox(&ramp, -0.30f, 0.0f, -0.018f, 0.30f, 0.205f, 0.0f,
+                     0.004f, &hull);
+    for (i = 0; i < 4 && ok; i++) {
+      float y = 0.030f + 0.048f * (float)i;
+      ok = ftBoxIn(&ramp, -0.285f, y, -0.030f, 0.285f, y + 0.012f, -0.018f,
+                   0.0f, frame);
+    }
+    for (s = -1; s <= 1 && ok; s += 2) {
+      ok = ftBoxIn(&ramp, (float)s * 0.285f - 0.010f, 0.0f, -0.030f,
+                   (float)s * 0.285f + 0.010f, 0.205f, -0.018f, 0.0f, frame);
+    }
+    ok = ok && fmTubeXyz(&ramp, -0.29f, 0.012f, -0.006f, 0.29f, 0.012f,
+                         -0.006f, 0.014f, 8, steel);
+    fmTurnAbout(m, axis, -0.12f, at);
+    ok = ok && scene3dMeshAppend(out, &ramp, m, NULL);
+    scene3dMeshFree(&ramp);
+  }
+  for (s = -1; s <= 1 && ok; s += 2) {
+    static const float kWinch[4][2] = { { 0.0f, 0.016f }, { 0.024f, 0.016f },
+                                        { 0.028f, 0.010f }, { 0.030f, 0.0f } };
+    float x = (float)s * 0.322f;
+    ok = fmTurned(out, x, FB_TOP, -0.445f, kWinch, 4, 8, steel) &&
+         fmTubeXyz(out, (float)s * 0.27f, 0.198f, -0.522f, x, FB_TOP + 0.02f,
+                   -0.445f, 0.003f, 4, cable);
+  }
+  /* Bollards on the gunwale. */
+  for (s = -1; s <= 1 && ok; s += 2) {
+    static const float kBollard[5][2] = { { 0.0f, 0.011f }, { 0.020f, 0.010f },
+                                          { 0.022f, 0.015f }, { 0.028f, 0.015f },
+                                          { 0.030f, 0.0f } };
+    ok = fmTurned(out, (float)s * 0.327f, FB_TOP, -0.25f, kBollard, 5, 8,
+                  steel) &&
+         fmTurned(out, (float)s * 0.327f, FB_TOP, 0.33f, kBollard, 5, 8,
+                  steel);
+  }
+  /* A life ring on the stern. */
+  for (i = 0; i < 12 && ok; i++) {
+    float a0 = 2.0f * PI_F * (float)i / 12.0f, a1 = a0 + 2.0f * PI_F / 12.0f;
+    float p[3], q[3];
+    p[0] = 0.16f + 0.042f * cosf(a0);
+    p[1] = 0.095f + 0.042f * sinf(a0);
+    p[2] = 0.486f;
+    q[0] = 0.16f + 0.042f * cosf(a1);
+    q[1] = 0.095f + 0.042f * sinf(a1);
+    q[2] = 0.486f;
+    ok = fmTube(out, p, q, 0.011f, 0.011f, 5, (i % 3) == 0 ? ringB : ringA);
+  }
+  /* Rust weeping down the sides, scuffed paint and a worn deck. */
+  fmWearSet(&w, 0.16f, 0.30f, 0.22f, 0.0f, 11.0f);
+  setRgb(w.streakCol, 112, 64, 40);
+  setRgb(w.chipCol, 150, 152, 152);
+  fmWear(out, first, out->vertCount, &w);
+  return ok;
+}
+
+/* The white water the fuller boat pushes up, as addBowWave lays it but
+ * round that boat's square bow. */
+static bool addBowWaveFull(Scene3dMesh *out) {
+  static const uint8_t kWhite[3] = { 240, 246, 251 };
+  static const float kSide[6][6] = {
+    { 0.00f, -0.53f, 0.00f, -0.80f, 1.00f, 0.050f },
+    { 0.24f, -0.52f, 0.44f, -0.68f, 1.00f, 0.044f },
+    { 0.35f, -0.43f, 0.62f, -0.48f, 0.92f, 0.026f },
+    { 0.35f, 0.04f, 0.60f, 0.06f, 0.75f, 0.014f },
+    { 0.35f, 0.30f, 0.56f, 0.36f, 0.55f, 0.010f },
+    { 0.31f, 0.48f, 0.46f, 0.58f, 0.35f, 0.010f }
+  };
+  const float broken = 0.30f;
+  uint32_t first;
+  int i, side;
+
+  for (side = -1; side <= 1; side += 2) {
+    if (!scene3dMeshReserve(out, 18, 60)) return false;
+    first = out->vertCount;
+    for (i = 0; i < 6; i++) {
+      float x0 = (float)side * kSide[i][0], z0 = kSide[i][1];
+      float x1 = (float)side * kSide[i][2], z1 = kSide[i][3];
+      float x2 = x0 + (x1 - x0) * 0.45f, z2 = z0 + (z1 - z0) * 0.45f;
+      addFoamVert(out, x0, kSide[i][5], z0, kWhite, kSide[i][4], broken,
+                  SCENE3D_MATERIAL_BOW_WAVE);
+      addFoamVert(out, x2, (kSide[i][5] + 0.008f) * 0.5f, z2, kWhite,
+                  kSide[i][4] * 0.80f, broken, SCENE3D_MATERIAL_BOW_WAVE);
+      addFoamVert(out, x1, 0.008f, z1, kWhite, 0.0f, broken,
+                  SCENE3D_MATERIAL_BOW_WAVE);
+    }
+    for (i = 0; i < 5; i++) {
+      uint32_t a = first + (uint32_t)(i * 3), b = a + 3u;
+      addFoamQuad(out, a, a + 1u, b + 1u, b);
+      addFoamQuad(out, a + 1u, a + 2u, b + 2u, b + 1u);
+    }
+  }
+  return true;
+}
+
+bool scene3dModelBoatFull(Scene3dMesh *out) { return boatFull(out); }
+
+/* -- the mine -- */
+
+bool scene3dModelMineFull(Scene3dMesh *out) {
+  static const float kBody[10][2] = {
+    { -0.006f, 0.117f }, { 0.006f, 0.117f }, { 0.007f, 0.124f },
+    { 0.014f, 0.124f },  { 0.015f, 0.117f }, { 0.034f, 0.116f },
+    { 0.042f, 0.110f },  { 0.047f, 0.090f }, { 0.048f, 0.050f },
+    { 0.048f, 0.000f }
+  };
+  static const float kPlate[5][2] = { { 0.000f, 0.068f }, { 0.004f, 0.066f },
+                                      { 0.008f, 0.060f }, { 0.009f, 0.050f },
+                                      { 0.010f, 0.000f } };
+  static const float kFuze[5][2] = { { 0.000f, 0.020f }, { 0.006f, 0.019f },
+                                     { 0.008f, 0.014f }, { 0.012f, 0.012f },
+                                     { 0.014f, 0.000f } };
+  static const float kBand[4][2] = { { 0.030f, 0.0f }, { 0.030f, 0.1172f },
+                                     { 0.036f, 0.1166f }, { 0.036f, 0.0f } };
+  uint8_t body[4], plate[4], fuze[4], band[4], earth[4], handle[4];
+  uint8_t crossCol[4], edgeCol[4];
+  uint32_t first = out->vertCount, mineFrom;
+  FmWear w;
+  bool ok = true;
+  int i, k;
+
+  setRgb(body, 80, 88, 54);
+  setRgb(plate, 92, 98, 64);
+  setRgb(fuze, 56, 58, 50);
+  setRgb(band, 206, 176, 52);
+  setRgb(earth, 100, 76, 54);
+  setRgb(handle, 72, 72, 70);
+  setRgb(crossCol, 255, 226, 40);
+  setRgb(edgeCol, 34, 28, 8);
+  /* The plain mine's cross under it, as it is, so that the mine shows from
+     straight above and far off as it always has. */
+  for (i = 0; i < 4 && ok; i++) {
+    bool edge = i < 2;
+    float dx = (i & 1) ? 0.70711f : -0.70711f, dz = 0.70711f;
+    float reach = edge ? 0.45f : 0.42f, half = edge ? 0.085f : 0.052f;
+    float y = edge ? 0.010f : 0.016f;
+    float ax = dx * reach, az = dz * reach, nx = dz * half, nz = -dx * half;
+    float p[4][3], up;
+    p[0][0] = -ax - nx; p[0][1] = y; p[0][2] = -az - nz;
+    p[1][0] = -ax + nx; p[1][1] = y; p[1][2] = -az + nz;
+    p[2][0] = ax + nx;  p[2][1] = y; p[2][2] = az + nz;
+    p[3][0] = ax - nx;  p[3][1] = y; p[3][2] = az - nz;
+    up = (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]) -
+         (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]);
+    ok = up > 0.0f ? scene3dMeshAddQuad(out, p[0], p[1], p[2], p[3], NULL,
+                                        edge ? edgeCol : crossCol)
+                   : scene3dMeshAddQuad(out, p[3], p[2], p[1], p[0], NULL,
+                                        edge ? edgeCol : crossCol);
+  }
+  if (ok) scene3dMeshSetMaterial(out, first, SCENE3D_MATERIAL_UNLIT);
+  /* Turned earth heaped round it, in a ring that is not quite round, and a
+     few clods. */
+  {
+    const int sides = 14;
+    float ring[3][14][3], below[3] = { 0.0f, -1.0f, 0.0f };
+    TankCoat coat = ftPlain(earth);
+    uint32_t from = out->vertCount, v;
+    for (k = 0; k < sides; k++) {
+      float a = 2.0f * PI_F * (float)k / (float)sides;
+      float r1 = 0.150f * (1.0f + 0.12f * sinf(3.0f * a + 1.0f));
+      float r2 = 0.225f * (1.0f + 0.10f * sinf(2.0f * a + 0.5f) +
+                           0.06f * sinf(5.0f * a));
+      ring[0][k][0] = cosf(a) * 0.11f;
+      ring[0][k][1] = 0.024f;
+      ring[0][k][2] = sinf(a) * 0.11f;
+      ring[1][k][0] = cosf(a) * r1;
+      ring[1][k][1] = 0.020f;
+      ring[1][k][2] = sinf(a) * r1;
+      ring[2][k][0] = cosf(a) * r2;
+      ring[2][k][1] = 0.004f;
+      ring[2][k][2] = sinf(a) * r2;
+    }
+    for (k = 0; k < sides && ok; k++) {
+      int j = (k + 1) % sides, r;
+      for (r = 0; r < 2 && ok; r++) {
+        ok = ftFace(out, ring[r][k], ring[r][j], ring[r + 1][j],
+                    ring[r + 1][k], below, &coat);
+      }
+    }
+    for (v = from; ok && v < out->vertCount; v++) {
+      float n = ftHash((int)(out->verts[v].pos[0] * 200.0f),
+                       (int)(out->verts[v].pos[2] * 200.0f), 31);
+      darken(out->verts[v].rgba, out->verts[v].rgba, 0.25f * n);
+    }
+    ok = ok && fmRubble(out, 5, 0.15f, 0.25f, 0.004f, 0.016f, earth, 33);
+  }
+  /* The mine, half out of the earth: a ribbed olive drum, its pressure
+     plate and fuze, a yellow band and a carrying handle. */
+  mineFrom = out->vertCount;
+  ok = ok && fmTurned(out, 0.0f, 0.0f, 0.0f, kBody, 10, 14, body) &&
+       fmTurned(out, 0.0f, 0.0f, 0.0f, kBand, 4, 14, band) &&
+       fmTurned(out, 0.0f, 0.048f, 0.0f, kPlate, 5, 12, plate) &&
+       fmTurned(out, 0.0f, 0.058f, 0.0f, kFuze, 5, 8, fuze);
+  {
+    float a[3] = { 0.075f, 0.046f, -0.085f }, b[3] = { 0.098f, 0.064f, -0.055f };
+    float c[3] = { 0.110f, 0.046f, -0.020f };
+    ok = ok && fmTube(out, a, b, 0.004f, 0.004f, 5, handle) &&
+         fmTube(out, b, c, 0.004f, 0.004f, 5, handle);
+  }
+  fmWearSet(&w, 0.20f, 0.10f, 0.30f, 0.55f, 17.0f);
+  setRgb(w.chipCol, 128, 130, 126);
+  w.foot = 0.004f;
+  fmWear(out, mineFrom, out->vertCount, &w);
+  return ok;
+}
+
+/* -- the shell -- */
+
+bool scene3dModelShellFull(Scene3dMesh *out, bool hot) {
+  /* Along its axis from the tail (z 0.07) forward to the nose's tip. */
+  static const float kBody[5][2] = { { 0.000f, 0.000f }, { 0.000f, 0.024f },
+                                     { 0.010f, 0.0295f }, { 0.122f, 0.0295f },
+                                     { 0.122f, 0.000f } };
+  static const float kNose[7][2] = { { 0.122f, 0.0295f }, { 0.150f, 0.0278f },
+                                     { 0.178f, 0.0232f }, { 0.203f, 0.0162f },
+                                     { 0.222f, 0.0086f }, { 0.236f, 0.0025f },
+                                     { 0.240f, 0.0000f } };
+  static const float kBand[4][2] = { { 0.016f, 0.0f }, { 0.016f, 0.0318f },
+                                     { 0.034f, 0.0318f }, { 0.034f, 0.0f } };
+  static const float kMark[4][2] = { { 0.108f, 0.0f }, { 0.108f, 0.0300f },
+                                     { 0.118f, 0.0300f }, { 0.118f, 0.0f } };
+  float from[3] = { 0.0f, 0.0f, 0.07f }, dir[3] = { 0.0f, 0.0f, -1.0f };
+  uint8_t body[4], nose[4], band[4], mark[4];
+  Scene3dMesh trail;
+  bool ok;
+  setRgb(body, 210, 172, 76);
+  setRgb(nose, 88, 90, 88);
+  setRgb(band, 190, 104, 56);
+  setRgb(mark, 196, 40, 30);
+  ok = ftLathe(out, from, dir, kBody, 5, 12, 0.0f, body,
+               SCENE3D_MATERIAL_PLAIN, 0.0f) &&
+       ftLathe(out, from, dir, kNose, 7, 12, 0.0f, nose,
+               SCENE3D_MATERIAL_PLAIN, 0.0f) &&
+       ftLathe(out, from, dir, kBand, 4, 12, 0.0f, band,
+               SCENE3D_MATERIAL_PLAIN, 0.0f) &&
+       ftLathe(out, from, dir, kMark, 4, 12, 0.0f, mark,
+               SCENE3D_MATERIAL_PLAIN, 0.0f);
+  /* The plain or hot shell's glow, tracer and trail of smoke behind it. */
+  scene3dMeshInit(&trail);
+  ok = ok && (hot ? shellHot(&trail) : scene3dModelShell(&trail)) &&
+       fmAppendEffects(out, &trail);
+  scene3dMeshFree(&trail);
+  return ok;
+}
+
+/* -- the builder -- */
+
+/* A point of the builder's upper body, given standing upright, leant
+ * forward by `lean` radians about his hips at height hip and lifted by
+ * lift. */
+static void fbAt(float out[3], float x, float y, float z, float hip,
+                 float lean, float lift) {
+  float c = cosf(lean), s = sinf(lean), dy = y - hip;
+  out[0] = x;
+  out[1] = hip + dy * c + z * s + lift;
+  out[2] = -dy * s + z * c;
+}
+
+bool scene3dModelBuilderFull(Scene3dMesh *out, const uint8_t team[4],
+                             bool parachute, int pose, bool oneShade) {
+  static const float kHelmet[7][2] = {
+    { -0.004f, 0.000f }, { -0.004f, 0.043f }, { 0.002f, 0.043f },
+    { 0.006f, 0.037f },  { 0.024f, 0.035f },  { 0.044f, 0.020f },
+    { 0.054f, 0.000f }
+  };
+  const float hip = 0.135f;
+  bool walk, workUp, work;
+  uint8_t cloth[4], clothDark[4], boot[4], skin[4], vest[4], stripe[4];
+  uint8_t pack[4], belt[4], steel[4], wood[4], helmet[4], roll[4];
+  float knee[2][3], ankle[2][3], lean, lift, low;
+  float upper[16], axis[3] = { 1.0f, 0.0f, 0.0f }, at[3];
+  uint32_t first = out->vertCount, helmetFrom, helmetTo;
+  Scene3dMesh part;
+  TankCoat clothCoat, vestCoat, packCoat;
+  FmWear w;
+  bool ok = true;
+  int s, k;
+
+  if (team == NULL) team = kGrey;
+  if (pose < 0 || pose >= SCENE3D_BUILDER_POSES || parachute) {
+    pose = SCENE3D_BUILDER_STAND;
+  }
+  walk = pose == SCENE3D_BUILDER_WALK_A || pose == SCENE3D_BUILDER_WALK_B;
+  workUp = pose == SCENE3D_BUILDER_WORK_A;
+  work = workUp || pose == SCENE3D_BUILDER_WORK_B;
+  setRgb(cloth, 90, 102, 64);
+  setRgb(clothDark, 72, 82, 52);
+  setRgb(boot, 54, 42, 32);
+  setRgb(skin, 214, 172, 132);
+  setRgb(vest, 226, 112, 36);
+  setRgb(stripe, 232, 232, 214);
+  setRgb(pack, 116, 100, 66);
+  setRgb(belt, 58, 54, 40);
+  setRgb(steel, 104, 106, 108);
+  setRgb(wood, 138, 96, 56);
+  setRgb(roll, 76, 82, 56);
+  darken(helmet, team, 0.06f);
+  clothCoat = ftPlain(cloth);
+  vestCoat = ftPlain(vest);
+  packCoat = ftPlain(pack);
+  scene3dMeshInit(&part);
+
+  /* The legs, from each hip through the knee to the ankle, swung from the
+     hip and bent at the knee: north (-z) is ahead. */
+  for (s = 0; s < 2; s++) {
+    float side = s == 0 ? -1.0f : 1.0f, swing = 0.03f, bend = 0.05f;
+    if (walk) {
+      bool ahead = (pose == SCENE3D_BUILDER_WALK_A) == (s == 0);
+      swing = ahead ? -0.42f : 0.34f;
+      bend = ahead ? 0.12f : 0.55f;
+    } else if (work) {
+      swing = s == 0 ? -0.30f : 0.22f;
+      bend = s == 0 ? 0.35f : 0.08f;
+    }
+    knee[s][0] = side * 0.029f;
+    knee[s][1] = hip - 0.052f * cosf(swing);
+    knee[s][2] = 0.052f * sinf(swing);
+    ankle[s][0] = side * 0.030f;
+    ankle[s][1] = knee[s][1] - 0.050f * cosf(swing + bend);
+    ankle[s][2] = knee[s][2] + 0.050f * sinf(swing + bend);
+  }
+  /* The body stands on the lower foot. */
+  low = ankle[0][1] < ankle[1][1] ? ankle[0][1] : ankle[1][1];
+  lift = 0.036f - low;
+  for (s = 0; s < 2 && ok; s++) {
+    float side = s == 0 ? -1.0f : 1.0f, h[3];
+    TankCoat bootCoat = ftPlain(boot);
+    knee[s][1] += lift;
+    ankle[s][1] += lift;
+    h[0] = side * 0.027f;
+    h[1] = hip + lift;
+    h[2] = 0.0f;
+    ok = fmLimb(out, h, knee[s], 0.019f, 0.016f, 8, cloth) &&
+         fmBall(out, knee[s], 0.0165f, 6, 3, cloth) &&
+         fmLimb(out, knee[s], ankle[s], 0.016f, 0.013f, 8, cloth) &&
+         ftBox(out, ankle[s][0] - 0.015f, ankle[s][1] - 0.036f,
+               ankle[s][2] - 0.032f, ankle[s][0] + 0.015f,
+               ankle[s][1] + 0.004f, ankle[s][2] + 0.014f, 0.006f, &bootCoat);
+  }
+  /* The upper body, leant forward to swing the hammer down. */
+  lean = pose == SCENE3D_BUILDER_WORK_B ? 0.30f
+         : workUp                      ? -0.06f
+         : walk                        ? 0.08f
+                                       : 0.0f;
+  at[0] = 0.0f;
+  at[1] = hip + lift;
+  at[2] = 0.0f;
+  fmTurnAbout(upper, axis, -lean, at);
+  scene3dMeshClear(&part);
+  ok = ok &&
+       ftBox(&part, -0.043f, -0.012f, -0.027f, 0.043f, 0.097f, 0.027f, 0.012f,
+             &clothCoat) &&
+       ftBox(&part, -0.047f, 0.014f, -0.031f, 0.047f, 0.091f, 0.031f, 0.010f,
+             &vestCoat) &&
+       ftBoxIn(&part, -0.0478f, 0.040f, -0.0318f, 0.0478f, 0.048f, 0.0318f,
+               0.0f, stripe) &&
+       ftBoxIn(&part, -0.046f, -0.008f, -0.030f, 0.046f, 0.007f, 0.030f, 0.0f,
+               belt) &&
+       ftBoxIn(&part, -0.034f, -0.006f, -0.036f, -0.012f, 0.012f, -0.028f,
+               0.0f, clothDark) &&
+       ftBoxIn(&part, 0.012f, -0.006f, -0.036f, 0.034f, 0.012f, -0.028f, 0.0f,
+               clothDark) &&
+       ftBox(&part, -0.036f, 0.015f, 0.030f, 0.036f, 0.100f, 0.066f, 0.010f,
+             &packCoat) &&
+       fmTubeXyz(&part, -0.036f, 0.112f, 0.052f, 0.036f, 0.112f, 0.052f,
+                 0.0125f, 8, roll) &&
+       fmTubeXyz(&part, 0.0f, 0.095f, 0.0f, 0.0f, 0.114f, 0.0f, 0.012f, 6,
+                 skin);
+  {
+    float head[3] = { 0.0f, 0.133f, -0.002f };
+    uint8_t eye[4];
+    setRgb(eye, 40, 30, 26);
+    /* His head, with eyes and a nose under the helmet's brim. */
+    ok = ok && fmBall(&part, head, 0.027f, 8, 5, skin) &&
+         ftBoxIn(&part, -0.014f, 0.119f, -0.0262f, -0.006f, 0.125f, -0.020f,
+                 0.0f, eye) &&
+         ftBoxIn(&part, 0.006f, 0.119f, -0.0262f, 0.014f, 0.125f, -0.020f,
+                 0.0f, eye) &&
+         ftBoxIn(&part, -0.0035f, 0.109f, -0.031f, 0.0035f, 0.120f, -0.022f,
+                 0.0f, skin);
+  }
+  ok = ok && scene3dMeshAppend(out, &part, upper, NULL);
+  /* The arms, from each shoulder through the elbow to the hand: hanging,
+     swinging against the legs, gripping the hammer or holding the
+     parachute's cords. */
+  for (s = 0; s < 2 && ok; s++) {
+    float side = s == 0 ? -1.0f : 1.0f, sh[3], el[3], ha[3];
+    float ex, ey, ez, hx, hy, hz;
+    if (parachute) {
+      ex = side * 0.082f; ey = 0.258f; ez = 0.008f;
+      hx = side * 0.086f; hy = 0.300f; hz = 0.0f;
+    } else if (workUp) {
+      ex = side * 0.050f; ey = 0.272f; ez = -0.036f;
+      hx = side * 0.013f; hy = 0.318f; hz = -0.060f;
+    } else if (work) {
+      ex = side * 0.050f; ey = 0.182f; ez = -0.056f;
+      hx = side * 0.013f; hy = 0.148f; hz = -0.092f;
+    } else if (walk) {
+      bool ahead = (pose == SCENE3D_BUILDER_WALK_A) == (s == 1);
+      float a = ahead ? -0.45f : 0.40f, b = ahead ? -0.85f : 0.30f;
+      ex = side * 0.064f;
+      ey = 0.222f - 0.052f * cosf(a);
+      ez = 0.052f * sinf(a);
+      hx = side * 0.066f;
+      hy = ey - 0.050f * cosf(b);
+      hz = ez + 0.050f * sinf(b);
+    } else {
+      ex = side * 0.067f; ey = 0.170f; ez = 0.006f;
+      hx = side * 0.069f; hy = 0.121f; hz = -0.006f;
+    }
+    fbAt(sh, side * 0.058f, 0.222f, 0.0f, hip, lean, lift);
+    fbAt(el, ex, ey, ez, hip, lean, lift);
+    fbAt(ha, hx, hy, hz, hip, lean, lift);
+    ok = fmBall(out, sh, 0.0165f, 8, 4, cloth) &&
+         fmLimb(out, sh, el, 0.015f, 0.013f, 8, cloth) &&
+         fmBall(out, el, 0.013f, 6, 3, cloth) &&
+         fmLimb(out, el, ha, 0.013f, 0.011f, 8, cloth) &&
+         fmBall(out, ha, 0.012f, 5, 3, skin);
+  }
+  /* The hammer: swung up over his shoulder, or brought down on the ground
+     in front of him. */
+  if (ok && work) {
+    float grip[3], tip[3], tail[3], d[3], across[3], a[3], b[3];
+    int c;
+    fbAt(grip, 0.0f, workUp ? 0.318f : 0.148f, workUp ? -0.060f : -0.092f,
+         hip, lean, lift);
+    if (workUp) {
+      fbAt(tip, 0.0f, 0.345f, 0.062f, hip, lean, lift);
+    } else {
+      tip[0] = 0.0f;
+      tip[1] = 0.040f;
+      tip[2] = -0.150f;
+    }
+    ftSub(d, tip, grip);
+    for (c = 0; c < 3; c++) tail[c] = grip[c] - d[c] * 0.15f;
+    ftNormalise(d);
+    across[0] = 0.0f;
+    across[1] = -d[2];
+    across[2] = d[1];
+    for (c = 0; c < 3; c++) {
+      a[c] = tip[c] - across[c] * 0.028f;
+      b[c] = tip[c] + across[c] * 0.028f;
+    }
+    ok = fmTube(out, tail, tip, 0.0055f, 0.0055f, 6, wood) &&
+         fmTube(out, a, b, 0.013f, 0.013f, 8, steel);
+  }
+  /* The helmet in the team colour, over the brow. */
+  helmetFrom = out->vertCount;
+  scene3dMeshClear(&part);
+  ok = ok && fmTurned(&part, 0.0f, 0.128f, -0.002f, kHelmet, 7, 10, helmet) &&
+       scene3dMeshAppend(out, &part, upper, NULL);
+  helmetTo = out->vertCount;
+
+  if (ok && parachute) {
+    /* The canopy: twelve gores alternately white and orange, billowing
+       between their seams, darker inside, with a vent at the top; and the
+       cords from each seam at its skirt to the shoulder on that side. */
+    enum { GORES = 12, RINGS = 5 };
+    static const float kPhi[RINGS] = { 0.0f, 0.45f, 0.86f, 1.20f, 1.48f };
+    const float ra = 0.31f, rb = 0.23f, yc = 0.58f;
+    uint8_t goreA[4], goreB[4], inA[4], inB[4], cord[4], vent[4];
+    float centre[3];
+    int g, r;
+    setRgb(goreA, 242, 240, 230);
+    setRgb(goreB, 228, 100, 48);
+    darken(inA, goreA, 0.30f);
+    darken(inB, goreB, 0.30f);
+    setRgb(cord, 84, 80, 76);
+    setRgb(vent, 70, 64, 58);
+    centre[0] = 0.0f;
+    centre[1] = yc;
+    centre[2] = 0.0f;
+    for (g = 0; g < GORES && ok; g++) {
+      TankCoat outCoat = ftPlain((g & 1) ? goreB : goreA);
+      TankCoat inCoat = ftPlain((g & 1) ? inB : inA);
+      for (k = 0; k < 2 && ok; k++) {
+        /* Half a gore: seam to middle, or middle to the next seam. */
+        float t0 = ((float)g + 0.5f * (float)k) / (float)GORES * 2.0f * PI_F;
+        float t1 = t0 + PI_F / (float)GORES;
+        float b0 = k == 0 ? 1.0f : 1.05f, b1 = k == 0 ? 1.05f : 1.0f;
+        for (r = 0; r + 1 < RINGS && ok; r++) {
+          float p[4][3], mid[3], away[3];
+          int n;
+          for (n = 0; n < 4; n++) {
+            float th = n == 0 || n == 3 ? t0 : t1;
+            float ph = kPhi[n < 2 ? r : r + 1];
+            float bulge = ph > 0.0f ? (n == 0 || n == 3 ? b0 : b1) : 1.0f;
+            p[n][0] = ra * sinf(ph) * bulge * cosf(th);
+            p[n][1] = yc + rb * cosf(ph);
+            p[n][2] = ra * sinf(ph) * bulge * sinf(th);
+          }
+          for (n = 0; n < 3; n++) {
+            mid[n] = (p[0][n] + p[1][n] + p[2][n] + p[3][n]) * 0.25f;
+            away[n] = mid[n] * 2.0f - centre[n];
+          }
+          if (r == 0) {
+            ok = ftTri(out, p[0], p[2], p[3], centre, &outCoat) &&
+                 ftTri(out, p[0], p[2], p[3], away, &inCoat);
+          } else {
+            ok = ftFace(out, p[0], p[1], p[2], p[3], centre, &outCoat) &&
+                 ftFace(out, p[0], p[1], p[2], p[3], away, &inCoat);
+          }
+        }
+      }
+    }
+    {
+      static const float kVent[3][2] = { { 0.0f, 0.032f }, { 0.008f, 0.026f },
+                                         { 0.010f, 0.0f } };
+      ok = ok && fmTurned(out, 0.0f, yc + rb - 0.004f, 0.0f, kVent, 3, 10,
+                          vent);
+    }
+    for (g = 0; g < GORES && ok; g++) {
+      float th = (float)g / (float)GORES * 2.0f * PI_F;
+      float skirt[3], shoulder[3];
+      skirt[0] = ra * sinf(kPhi[RINGS - 1]) * cosf(th) * 0.985f;
+      skirt[1] = yc + rb * cosf(kPhi[RINGS - 1]) - 0.002f;
+      skirt[2] = ra * sinf(kPhi[RINGS - 1]) * sinf(th) * 0.985f;
+      fbAt(shoulder, skirt[0] < 0.0f ? -0.058f : 0.058f, 0.228f, 0.0f, hip,
+           lean, lift);
+      ok = addRod(out, skirt, shoulder, 0.0022f, cord);
+    }
+  }
+  scene3dMeshFree(&part);
+  /* Dust on his boots and trousers, and his clothes a little stained. */
+  fmWearSet(&w, 0.12f, 0.0f, 0.0f, 0.45f, 19.0f);
+  fmWear(out, first, helmetFrom, &w);
+  if (!oneShade) {
+    fmWearSet(&w, 0.10f, 0.0f, 0.15f, 0.0f, 23.0f);
+    fmWear(out, helmetFrom, helmetTo, &w);
+  }
+  return ok;
+}
+
 /* The tank, plain or fuller, with or without its camouflage, leaning. */
 static bool tankLevel(Scene3dMesh *out, const uint8_t team[4], bool full,
                       bool camo) {
@@ -4435,8 +6216,21 @@ bool scene3dModelTankLeaning(Scene3dMesh *out, const uint8_t team[4],
 }
 
 bool scene3dModelHasFull(Scene3dModelKind kind) {
-  return kind == SCENE3D_MODEL_TANK || kind == SCENE3D_MODEL_TANK_BOAT ||
-         kind == SCENE3D_MODEL_WRECK;
+  switch (kind) {
+    case SCENE3D_MODEL_TANK:
+    case SCENE3D_MODEL_TANK_BOAT:
+    case SCENE3D_MODEL_WRECK:
+    case SCENE3D_MODEL_BOAT:
+    case SCENE3D_MODEL_BUILDER:
+    case SCENE3D_MODEL_BUILDER_CHUTE:
+    case SCENE3D_MODEL_PILL:
+    case SCENE3D_MODEL_BASE:
+    case SCENE3D_MODEL_MINE:
+    case SCENE3D_MODEL_SHELL:
+      return true;
+    default:
+      return false;
+  }
 }
 
 int scene3dModelFullParam(Scene3dModelKind kind, int param, bool ultra) {
@@ -4470,14 +6264,19 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       if (full) return tankOnBoatFull(out, colour, camo);
       return scene3dModelTankOnBoat(out, colour);
     case SCENE3D_MODEL_BOAT:
+      if (full) return scene3dModelBoatFull(out);
       return scene3dModelBoat(out);
     case SCENE3D_MODEL_BUILDER:
+      if (full) return scene3dModelBuilderFull(out, colour, false, param, !camo);
       return scene3dModelBuilderPose(out, colour, false, param);
     case SCENE3D_MODEL_BUILDER_CHUTE:
+      if (full) return scene3dModelBuilderFull(out, colour, true, 0, !camo);
       return scene3dModelBuilder(out, colour, true);
     case SCENE3D_MODEL_PILL:
+      if (full) return scene3dModelPillFull(out, colour, param, !camo);
       return scene3dModelPill(out, colour, param);
     case SCENE3D_MODEL_BASE:
+      if (full) return scene3dModelBaseFull(out, colour, !camo);
       return scene3dModelBase(out, colour);
     case SCENE3D_MODEL_TREE:
       if (param >= SCENE3D_TREE_FELLED &&
@@ -4486,8 +6285,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       }
       return scene3dModelTree(out, (unsigned)param);
     case SCENE3D_MODEL_MINE:
+      if (full) return scene3dModelMineFull(out);
       return scene3dModelMine(out);
     case SCENE3D_MODEL_SHELL:
+      if (full) return scene3dModelShellFull(out, param == SCENE3D_SHELL_HOT);
       if (param == SCENE3D_SHELL_HOT) return shellHot(out);
       return scene3dModelShell(out);
     case SCENE3D_MODEL_EXPLOSION:

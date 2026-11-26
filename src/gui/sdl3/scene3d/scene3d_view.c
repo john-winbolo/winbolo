@@ -1031,7 +1031,7 @@ static uint32_t viewModelHash(uint8_t kind, uint8_t param,
  * is full. */
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
-  /* At ultra quality the tanks and the wreck are the fuller models. */
+  /* At ultra quality every model that has a fuller one is that. */
   param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
                                          v->quality == SCENE3D_QUALITY_ULTRA);
   uint32_t at = viewModelHash(kind, param, rgba) % VIEW_MODEL_SLOTS;
@@ -1119,7 +1119,33 @@ static void viewBuildAhead(Scene3dView *v) {
         viewModel(v, kinds[k], 0, rgba);
       }
     }
+    /* Then the builder in each pose and under his parachute, and the empty
+     * boat a tank's sinks on, which are drawn in the plain colour. */
+    for (int k = 0; k <= SCENE3D_BUILDER_POSES && v->modelCount == had; k++) {
+      viewModel(v,
+                k < SCENE3D_BUILDER_POSES ? SCENE3D_MODEL_BUILDER
+                                          : SCENE3D_MODEL_BUILDER_CHUTE,
+                (uint8_t)(k < SCENE3D_BUILDER_POSES ? k : 0),
+                kScene3dColourPlain);
+    }
+    if (v->modelCount == had) {
+      viewModel(v, SCENE3D_MODEL_BOAT, 0, kScene3dColourPlain);
+    }
   }
+}
+
+/* Who builds the pillboxes, bases, boats and mines of the view's ground: the
+ * skin while it has a provider, and at ultra quality the built-in's fuller
+ * models for whatever the skin does not give. Otherwise the ground builds
+ * them as it always has. */
+static void viewSupplyChunkModels(Scene3dView *v) {
+  bool have = scene3dSkinHasProvider(v->skin);
+  scene3dGroundSeenSetModels(v->seen,
+                             v->quality == SCENE3D_QUALITY_ULTRA
+                                 ? scene3dSkinBuildModelFull
+                             : have ? scene3dSkinBuildModel
+                                    : NULL,
+                             v->skin);
 }
 
 /* Every model in the table and every texture they are drawn with. */
@@ -1141,17 +1167,14 @@ static void viewDropModels(Scene3dView *v) {
 
 void scene3dViewSetSkinModels(Scene3dView *v,
                               const Scene3dSkinProvider *provider) {
-  bool have;
   if (v == NULL) {
     return;
   }
   scene3dSkinSetProvider(v->skin, provider);
-  have = scene3dSkinHasProvider(v->skin);
   /* The pillboxes, bases, boats and mines are built into the ground's
-   * chunks, and through the skin only while it has a provider, so a view
-   * with none builds them as it always has. */
-  scene3dGroundSeenSetModels(v->seen, have ? scene3dSkinBuildModel : NULL,
-                             v->skin);
+   * chunks, and through the skin only while it has a provider or at ultra
+   * quality, so a view with neither builds them as it always has. */
+  viewSupplyChunkModels(v);
   viewDropModels(v);
   v->modelsGen++;
   viewDropChunks(v);
@@ -3050,6 +3073,7 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;
+    viewSupplyChunkModels(v);
     if (scene3dGroundSeenSetUltra(v->seen,
                                   v->quality == SCENE3D_QUALITY_ULTRA)) {
       viewDropChunks(v);

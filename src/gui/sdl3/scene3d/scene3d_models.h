@@ -511,7 +511,7 @@ float scene3dModelBirdRaise(int flap);
 int scene3dModelBirdAlpha(int fade);
 
 /* The fuller tank, tank on a boat and wreck drawn at ultra quality where no
- * skin gives them. The tank is the same vehicle in the same box, with the
+ * skin gives them, and the other fuller models below. The tank is the same vehicle in the same box, with the
  * same fixed points (scene3dFixedPointsBuiltIn), as scene3dModelTank: a low
  * hull of bevelled plates with a sloped glacis, guards over the tracks with
  * boxes and tools on them, an engine deck with raised grilles, silencers and
@@ -524,7 +524,8 @@ int scene3dModelBirdAlpha(int fade);
  * thrown and the turret blown off askew.
  *
  * They are built by kind with SCENE3D_MODEL_FULL added to the param the
- * plain model takes (a tank's lean, or 0): scene3dModelFullParam gives the
+ * plain model takes (a tank's lean, a pillbox's damage, a builder's pose,
+ * the shell's SCENE3D_SHELL_HOT, or 0): scene3dModelFullParam gives the
  * param to build at a quality, and scene3dModelPlainParam takes it back
  * off, for a skin's model, which is the same at every quality. The plain
  * models stay what a skin's models are measured against
@@ -537,6 +538,45 @@ int scene3dModelBirdAlpha(int fade);
 bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelWreckFull(Scene3dMesh *out);
+
+/* The fuller pillbox, base, boat, mine, shell and builder drawn at ultra
+ * quality where no skin gives them, each in the box and with the fixed
+ * points of its plain model, built by kind with SCENE3D_MODEL_FULL added to
+ * its param as the tank is. Every one is weathered by vertex colour:
+ * concrete stained, streaked and chipped, steel worn, dust low down; with
+ * SCENE3D_MODEL_FULL_ONE_SHADE the parts in the owner's or team colour are
+ * left in one shade each, as a skin's file holds them.
+ *   pillbox  a low concrete casemate with a thick roof slab, battered walls,
+ *            steel-framed embrasures with guns in the four compass faces, a
+ *            steel cupola in the owner's colour, an apron whose edge and a
+ *            curb round the roof are in it, and sandbags. damage breaks it up
+ *            piece by piece in the plain pillbox's order: cracks, wall
+ *            sections down to stumps with bent bars, roof slabs fallen in,
+ *            the cupola tipped and then gone, rubble and scorch, to a low
+ *            ruin. The apron's edge lasts to the end.
+ *   base     a concrete pad with a kerb and joints, a disc and markings in
+ *            the owner's colour, bollards, a fuel tank on saddles, a pump
+ *            and hose, ammunition boxes and jerrycans, and the flagpole and
+ *            its waving flag at SCENE3D_BASE_POLE_*.
+ *   boat     a steel landing craft with a bow ramp, an open well deck with
+ *            tread strips at SCENE3D_BOAT_DECK_HEIGHT, frames, bollards and a
+ *            rubbing strake. The fuller tank on a boat rides it.
+ *   mine     a ribbed anti-tank mine half buried in turned earth, over the
+ *            plain mine's cross.
+ *   shell    a round with a driving band and an ogive nose, and the plain or
+ *            hot shell's glow, tracer and smoke behind it.
+ *   builder  an engineer in a helmet in the team colour, a vest, a pack and
+ *            boots, his limbs jointed at elbow and knee, in every pose; under
+ *            a gored canopy whose cords run to his shoulders. */
+bool scene3dModelPillFull(Scene3dMesh *out, const uint8_t colour[4],
+                          int damage, bool oneShade);
+bool scene3dModelBaseFull(Scene3dMesh *out, const uint8_t colour[4],
+                          bool oneShade);
+bool scene3dModelBoatFull(Scene3dMesh *out);
+bool scene3dModelMineFull(Scene3dMesh *out);
+bool scene3dModelShellFull(Scene3dMesh *out, bool hot);
+bool scene3dModelBuilderFull(Scene3dMesh *out, const uint8_t team[4],
+                             bool parachute, int pose, bool oneShade);
 /* Whether a kind has a fuller model at ultra quality. */
 bool scene3dModelHasFull(Scene3dModelKind kind);
 int scene3dModelFullParam(Scene3dModelKind kind, int param, bool ultra);

@@ -1217,7 +1217,11 @@ static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
        kind == SCENE3D_MODEL_SPLASH || kind == SCENE3D_MODEL_FLAME ||
        kind == SCENE3D_MODEL_DEBRIS || kind == SCENE3D_MODEL_RIPPLE ||
        kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS ||
-       (kind == SCENE3D_MODEL_TREE && param >= SCENE3D_TREE_FELLED))) {
+       (kind == SCENE3D_MODEL_TREE && param >= SCENE3D_TREE_FELLED) ||
+       /* and at ultra what is built ahead with the fuller tanks */
+       (gFullModels && (kind == SCENE3D_MODEL_BUILDER ||
+                        kind == SCENE3D_MODEL_BUILDER_CHUTE ||
+                        kind == SCENE3D_MODEL_BOAT)))) {
     printf("timing: an effect's model (kind %d, param %d, colour %d,%d,%d,%d) "
            "built at frame %d\n",
            kind, param, rgba[0], rgba[1], rgba[2], rgba[3], gPlayFrame);
@@ -3544,6 +3548,18 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       playModel(gpu, SCENE3D_MODEL_TANK, 0, rgba);
       playModel(gpu, SCENE3D_MODEL_TANK_BOAT, 0, rgba);
     }
+    /* And the builder in each pose and under his parachute, and the empty
+       boat a tank's sinks on, in the plain colour they are drawn in. */
+    for (int k = 0; k <= SCENE3D_BUILDER_POSES && gFullModels; k++) {
+      playModel(gpu,
+                k < SCENE3D_BUILDER_POSES ? SCENE3D_MODEL_BUILDER
+                                          : SCENE3D_MODEL_BUILDER_CHUTE,
+                (uint8_t)(k < SCENE3D_BUILDER_POSES ? k : 0),
+                kScene3dColourPlain);
+    }
+    if (gFullModels) {
+      playModel(gpu, SCENE3D_MODEL_BOAT, 0, kScene3dColourPlain);
+    }
     if (times != NULL) {
       printf("timing: %d effects' models built ahead in %.2f ms (build %.2f, "
              "mesh %.2f, image %.2f)\n",
@@ -4156,7 +4172,13 @@ int main(int argc, char **argv) {
     /* Its tank stands on its boat where its skin.ini says the deck is. */
     scene3dSkinSetBoatDeck(gSkin, gLook.points.boatDeck);
     /* The pillboxes, bases, boats and mines the ground builds too. */
-    scene3dGroundSetModels(scene3dSkinBuildModel, gSkin);
+    scene3dGroundSetModels(gFullModels ? scene3dSkinBuildModelFull
+                                       : scene3dSkinBuildModel,
+                           gSkin);
+  } else if (gFullModels) {
+    /* At ultra the ground's are the fuller built-in ones, as the game's
+       view has them. */
+    scene3dGroundSetModels(scene3dSkinBuildModelFull, NULL);
   }
   /* The flash, the aerial and the smoke where the skin's models have them,
    * as the game's view puts them. */
