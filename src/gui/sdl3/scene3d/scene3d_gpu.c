@@ -217,6 +217,9 @@ typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
                                                                        : -1];
 
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
+/* How much more an ultra quality frame is exposed than the others. */
+#define SCENE3D_ULTRA_EXPOSURE 1.15f
+
 typedef struct Scene3dSkyUniforms {
   float invViewProj[16];
   float cameraPos[4];     /* xyz; how much brighter the sky is due north */
@@ -2954,6 +2957,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ff->picture[1] = gpu->glowOn ? 0.60f : 0.0f;
     ff->picture[2] = 0.72f;
     ff->picture[3] = frame->exposure > 0.0f ? frame->exposure : 1.0f;
+    /* Ultra quality's ground, shading of corners and colour grade leave the
+     * middle of the picture about a seventh darker than high quality's; it
+     * is exposed that much more, and its tone curve keeps the bright things
+     * from burning out. */
+    if (gpu->ultra) ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
     ff->tone[0] = gpu->ultra ? 1.0f : 0.0f;
     /* The blur at the top and bottom comes in as the camera turns to look
      * down and pulls away, and is nothing in the chase view. */
