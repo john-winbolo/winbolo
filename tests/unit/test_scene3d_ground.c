@@ -614,6 +614,32 @@ int run_scene3d_ground_winding(void) {
     UT_ASSERT(memcmp(flat.verts, m.verts,
                      m.vertCount * sizeof(Scene3dVertex)) == 0);
 
+    /* Ultra quality's buildings, wrecks and rubble, with a block of
+     * buildings and wrecks across the chunk as well, flat and on the rough
+     * ground: nothing is wound against its own normal, and the same map
+     * builds the same mesh twice. */
+    for (x = X0; x < X0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = Y0 + 8; y < Y0 + 12; y++) {
+            om->tile[x][y] = (BYTE)(x % 5 == 0 || y == Y0 + 11 ? HALFBUILDING
+                                                              : BUILD_SOLID);
+        }
+    }
+    scene3dGroundSetUltra(true);
+    for (pass = 0; pass < 2; pass++) {
+        UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, pass ? heights : NULL,
+                                          CX, CY));
+        UT_ASSERT_MSG(badNormals(&m) == 0, "ultra pass %d: %d bad", pass,
+                      badNormals(&m));
+        for (t = 0; t < m.indexCount; t++) {
+            UT_ASSERT(m.indices[t] < m.vertCount);
+        }
+    }
+    UT_ASSERT(scene3dGroundBuildChunk(&flat, om, NULL, heights, CX, CY));
+    UT_ASSERT(flat.vertCount == m.vertCount);
+    UT_ASSERT(memcmp(flat.verts, m.verts,
+                     m.vertCount * sizeof(Scene3dVertex)) == 0);
+    scene3dGroundSetUltra(false);
+
     scene3dMeshFree(&m);
     scene3dMeshFree(&flat);
     free(heights);

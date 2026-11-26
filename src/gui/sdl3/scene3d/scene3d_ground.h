@@ -375,6 +375,10 @@ typedef struct Scene3dGroundSeen {
      Scene3dGroundSurface; 0, as a zeroed record has, for none:
      scene3dGroundSeenSetSurfaces. */
   uint32_t             surfaces;
+  /* 1 when its chunks are built with ultra quality's buildings, wrecks and
+     rubble; 0, as a zeroed record has, for the look every other quality
+     has: scene3dGroundSeenSetUltra. */
+  uint8_t              ultra;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -406,6 +410,17 @@ void scene3dGroundSetColours(const Scene3dGroundColours *colours);
  * mud and reeds stand for swamp only where it has none. */
 bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces);
 void scene3dGroundSetSurfaces(uint32_t surfaces);
+
+/* Whether the painted chunks built with this record are built for ultra
+ * quality: buildings that differ from one to the next, with windows, doors
+ * and roofs of several kinds, half buildings as wrecks, and more broken
+ * masonry on rubble and round craters beside buildings. Off, as a zeroed
+ * record has, builds every chunk exactly as before. A reset keeps it. True
+ * when it is not what it was, and every chunk built with the record is then
+ * out of date. scene3dGroundSetUltra is the same for chunks built with no
+ * record. Ground from a tile sheet is the same either way. */
+bool scene3dGroundSeenSetUltra(Scene3dGroundSeen *seen, bool on);
+void scene3dGroundSetUltra(bool on);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's

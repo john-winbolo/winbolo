@@ -2710,6 +2710,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
         }
       }
       shotBuildAtlas(&atlas, sheetW, sheetH);
+      /* Ultra quality builds its own buildings, wrecks and rubble. */
+      scene3dGroundSetUltra(o->quality == SCENE3D_QUALITY_ULTRA);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
@@ -3181,6 +3183,7 @@ done:
   scene3dGroundSetModels(NULL, NULL);
   scene3dGroundSetColours(NULL);
   scene3dGroundSetSurfaces(0);
+  scene3dGroundSetUltra(false);
   scene3dSkinDestroy(gSkin);
   return exitCode;
 }

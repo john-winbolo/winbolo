@@ -2793,6 +2793,10 @@ void scene3dViewSetQuality(Scene3dView *v, int level) {
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;
+    if (scene3dGroundSeenSetUltra(v->seen,
+                                  v->quality == SCENE3D_QUALITY_ULTRA)) {
+      viewDropChunks(v);
+    }
   }
 }
 
