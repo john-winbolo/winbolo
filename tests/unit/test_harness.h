@@ -5397,6 +5397,8 @@ int run_scene3d_gltf_image_team(void);
 int run_scene3d_gltf_track_advance(void);
 int run_scene3d_gltf_size_effects(void);
 int run_scene3d_gltf_alpha_modes(void);
+int run_scene3d_gltf_maps_round_trip(void);
+int run_scene3d_gltf_maps_refuse(void);
 /* The models a skin's files replace (test_scene3d_skin.c). */
 int run_scene3d_skin_models(void);
 int run_scene3d_skin_built_in(void);
@@ -5413,6 +5415,7 @@ int run_scene3d_skin_mesh_cache(void);
 int run_scene3d_skin_explosion_stages(void);
 int run_scene3d_skin_effects_sample(void);
 int run_scene3d_skin_image_same_id(void);
+int run_scene3d_skin_image_maps(void);
 /* The bird, one file whose wings beat (test_scene3d_skin.c). */
 int run_scene3d_skin_bird(void);
 int run_scene3d_skin_bird_refused(void);

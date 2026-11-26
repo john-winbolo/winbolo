@@ -130,6 +130,24 @@
  *    it. scene3dGltfWriteImage writes such a file and
  *    scene3dGltfReadImage reads one; scene3dGltfWrite and
  *    scene3dGltfRead leave the image out.
+ *
+ *  Maps
+ *    Beside its image a file may carry a normal map and a
+ *    finish map, each a PNG or JPEG kept in the BIN chunk as
+ *    the image is and the same width and height, which every
+ *    textured part shares as it shares the image and reads by
+ *    the same texture coordinates. A material names them as
+ *    glTF does: its normalTexture (red the normal's way along
+ *    u, green its way up the image, which is towards smaller
+ *    v, blue out of the face, each 0..255 for -1..1, times
+ *    the normalTexture's scale along red and green) and its
+ *    pbrMetallicRoughness's metallicRoughnessTexture (green
+ *    how rough, blue how much is bare metal, each 0..255 for
+ *    0..1, times the material's roughnessFactor and
+ *    metallicFactor; red and alpha are not read). The drawer
+ *    lights a model by them at its highest quality only.
+ *    scene3dGltfWriteMaps writes such a file and
+ *    scene3dGltfReadMaps reads one.
  *********************************************************/
 
 #ifndef SCENE3D_GLTF_H
@@ -250,6 +268,40 @@ bool scene3dGltfWriteImageFile(const char *path, const Scene3dMesh *m,
                                const Scene3dGltfTeam *team, const char *name,
                                const Scene3dGltfImage *image);
 
+/* A model file's normal map and finish map (Maps, above), each an image as
+ * Scene3dGltfImage has it, with no pixels where the file has none. Read
+ * back, the finish map holds the material's factors already: green is the
+ * texture's green times roughnessFactor, blue its blue times metallicFactor,
+ * each rounded, and both maps' alpha is 255. normalScale is the
+ * normalTexture's scale, 1 where it names none. */
+typedef struct Scene3dGltfMaps {
+  Scene3dGltfImage normal;
+  Scene3dGltfImage finish;
+  float            normalScale;
+} Scene3dGltfMaps;
+
+/* Frees both maps' pixels and empties the struct, normalScale back to 1. */
+void scene3dGltfMapsFree(Scene3dGltfMaps *maps);
+
+/* scene3dGltfWriteImage with maps: each of maps' images that has pixels is
+ * written as a PNG in the BIN chunk after the image, and every textured
+ * part's material names it, the finish map with metallicFactor and
+ * roughnessFactor 1 so that its pixels are the finish as they are, the
+ * normal map with maps->normalScale as its scale where that is not 1. maps
+ * NULL, or with no pixels in either, writes what scene3dGltfWriteImage
+ * writes. Fails where that does, and for maps with no image to go with them
+ * or not of the image's width and height. */
+bool scene3dGltfWriteMaps(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                          const Scene3dGltfTeam *team, const char *name,
+                          const Scene3dGltfImage *image,
+                          const Scene3dGltfMaps *maps);
+
+/* The same into a file. */
+bool scene3dGltfWriteMapsFile(const char *path, const Scene3dMesh *m,
+                              const Scene3dGltfTeam *team, const char *name,
+                              const Scene3dGltfImage *image,
+                              const Scene3dGltfMaps *maps);
+
 /* m in the order its file holds it, as a reader gets it back: appended to
  * out. False on the cases scene3dGltfWrite fails on. */
 bool scene3dGltfGroup(Scene3dMesh *out, const Scene3dMesh *m,
@@ -296,8 +348,11 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
 /* What the reader takes at most. The built-in models need a 47 KB file, a
  * 9.5 KB JSON chunk, 1056 vertices, 506 triangles, 10 primitives, 10
  * materials, one node and no nesting (the tank on its boat); each limit is
- * many times that and far below a size that would slow the game. */
-#define SCENE3D_GLTF_READ_FILE_MAX      (4u * 1024u * 1024u) /* bytes */
+ * many times that and far below a size that would slow the game. The file
+ * has room for its three images at SCENE3D_GLTF_IMAGE_BYTES_MAX each (the
+ * image, the normal map and the finish map) and a megabyte of everything
+ * else. */
+#define SCENE3D_GLTF_READ_FILE_MAX      (10u * 1024u * 1024u) /* bytes */
 #define SCENE3D_GLTF_READ_JSON_MAX      (512u * 1024u)       /* bytes */
 #define SCENE3D_GLTF_READ_VERTS_MAX     65536u /* in the mesh read */
 #define SCENE3D_GLTF_READ_TRIS_MAX      65536u /* in the mesh read */
@@ -441,6 +496,32 @@ bool scene3dGltfReadFile(Scene3dMesh *out, const char *path,
 bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
                           bool pixels, const uint8_t *data, size_t size,
                           const uint8_t team[4], const char **reason);
+
+/* scene3dGltfReadImage with the file's maps (Maps, above). A material's
+ * normalTexture and metallicRoughnessTexture are checked as its
+ * baseColorTexture is, in every material, and the maps are those the
+ * textured primitives' materials name: a map named only by a material with
+ * no baseColorTexture is checked and not read, as such a part has no texture
+ * coordinates to read it by. scene3dGltfReadImage reads and checks the same
+ * and refuses the same files, and gives no maps. Refused besides what that
+ * refuses, and checked as the image is: a map that is not there or not kept
+ * in the file, one that reads a set of coordinates other than TEXCOORD_0 or
+ * is laid by another KHR_texture_transform than its material's
+ * baseColorTexture, a normalTexture whose scale is not a number, a
+ * metallicFactor or roughnessFactor that is not a number in a material with
+ * a metallicRoughnessTexture, two different normal maps or finish maps among
+ * the textured primitives, or one map named with two different scales or
+ * factors, a map over the image limits or that does not decode, and a map
+ * not of the image's width and height.
+ *
+ * maps may be NULL, which is scene3dGltfReadImage. Otherwise it is emptied
+ * first and on true holds each map's width and height (0 for none) and,
+ * where pixels is true, its decoded pixels, owned by the caller
+ * (scene3dGltfMapsFree). */
+bool scene3dGltfReadMaps(Scene3dMesh *out, Scene3dGltfImage *image,
+                         Scene3dGltfMaps *maps, bool pixels,
+                         const uint8_t *data, size_t size,
+                         const uint8_t team[4], const char **reason);
 
 /* An image file's bytes on their own, a PNG or a JPEG, read as an image
  * kept in a model file is: no more than SCENE3D_GLTF_IMAGE_BYTES_MAX bytes

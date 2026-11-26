@@ -2390,3 +2390,459 @@ done:
     scene3dMeshFree(&read);
     return rc;
 }
+
+/* ---- a model's normal map and finish map ---- */
+
+/* testImage's pixels with every alpha 255, as a map is read back. */
+static bool solidImage(Scene3dGltfImage *image, int w, int h, int shift) {
+    size_t i, n = (size_t)w * (size_t)h;
+    if (!testImage(image, w, h)) return false;
+    for (i = 0; i < n; i++) {
+        image->rgba[i * 4u + 0u] = (uint8_t)(image->rgba[i * 4u + 0u] + shift);
+        image->rgba[i * 4u + 1u] = (uint8_t)(image->rgba[i * 4u + 1u] ^ shift);
+        image->rgba[i * 4u + 3u] = 255;
+    }
+    return true;
+}
+
+/* The textured tank written with an image and both maps of w by h. */
+static bool mapsTank(Scene3dGltfBuffer *b, Scene3dMesh *built,
+                     Scene3dGltfTeam *team, Scene3dGltfImage *image,
+                     Scene3dGltfMaps *maps, int w, int h) {
+    memset(maps, 0, sizeof(*maps));
+    maps->normalScale = 1.0f;
+    return testImage(image, w, h) && solidImage(&maps->normal, w, h, 40) &&
+           solidImage(&maps->finish, w, h, 90) &&
+           texturedTank(built, team, kScene3dGltfTeamColour) &&
+           scene3dGltfWriteMaps(b, built, team, "tank", image, maps);
+}
+
+/* Every material's normalTexture, or NULL where it has none. */
+static cJSON *normalInfo(cJSON *root, int material) {
+    return cJSON_GetObjectItemCaseSensitive(arrayItem(root, "materials", material),
+                                            "normalTexture");
+}
+
+static cJSON *pbrOf(cJSON *root, int material) {
+    return cJSON_GetObjectItemCaseSensitive(arrayItem(root, "materials", material),
+                                            "pbrMetallicRoughness");
+}
+
+static int materialCount(cJSON *root) {
+    return cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "materials"));
+}
+
+static void editFactors(cJSON *root, void *ctx) {
+    int i;
+    (void)ctx;
+    for (i = 0; i < materialCount(root); i++) {
+        setNumber(pbrOf(root, i), "metallicFactor", 0.5);
+        setNumber(pbrOf(root, i), "roughnessFactor", 0.25);
+    }
+}
+
+static void editScale(cJSON *root, void *ctx) {
+    int i;
+    (void)ctx;
+    for (i = 0; i < materialCount(root); i++) {
+        cJSON_DeleteItemFromObjectCaseSensitive(normalInfo(root, i), "scale");
+        cJSON_AddNumberToObject(normalInfo(root, i), "scale", 2.0);
+    }
+}
+
+/* Every material without its baseColorTexture: no part is textured. */
+static void editNoBase(cJSON *root, void *ctx) {
+    int i;
+    (void)ctx;
+    for (i = 0; i < materialCount(root); i++) {
+        cJSON_DeleteItemFromObjectCaseSensitive(pbrOf(root, i), "baseColorTexture");
+    }
+}
+
+static void editNormalIndex(cJSON *root, void *ctx) {
+    (void)ctx;
+    setNumber(normalInfo(root, 0), "index", 99);
+}
+
+/* A texture whose image is not there, named by the first normal map. */
+static void editNormalNoImage(cJSON *root, void *ctx) {
+    cJSON *tex = cJSON_CreateObject();
+    cJSON *textures = cJSON_GetObjectItemCaseSensitive(root, "textures");
+    (void)ctx;
+    cJSON_AddNumberToObject(tex, "source", 50);
+    cJSON_AddItemToArray(textures, tex);
+    setNumber(normalInfo(root, 0), "index", cJSON_GetArraySize(textures) - 1);
+}
+
+static void editNoBaseWrongIndex(cJSON *root, void *ctx) {
+    editNoBase(root, ctx);
+    editNormalIndex(root, ctx);
+}
+
+static void editNormalTexCoord(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddNumberToObject(normalInfo(root, 0), "texCoord", 1);
+}
+
+static void editNormalUri(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddStringToObject(arrayItem(root, "images", 1), "uri", "bumps.png");
+}
+
+static void editScaleText(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddStringToObject(normalInfo(root, 0), "scale", "deep");
+}
+
+static void editScalesDiffer(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_AddNumberToObject(normalInfo(root, 1), "scale", 3.0);
+}
+
+static void editFactorText(cJSON *root, void *ctx) {
+    (void)ctx;
+    cJSON_ReplaceItemInObjectCaseSensitive(pbrOf(root, 0), "metallicFactor",
+                                           cJSON_CreateString("shiny"));
+}
+
+static void editFactorsDiffer(cJSON *root, void *ctx) {
+    (void)ctx;
+    setNumber(pbrOf(root, 1), "roughnessFactor", 0.5);
+}
+
+/* A second normal map, the same bytes in a buffer view of their own, named
+ * by the second material. */
+static void editTwoNormalMaps(cJSON *root, void *ctx) {
+    cJSON *views = cJSON_GetObjectItemCaseSensitive(root, "bufferViews");
+    cJSON *img = arrayItem(root, "images", 1), *img2, *tex;
+    int viewIndex = (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble;
+    (void)ctx;
+    cJSON_AddItemToArray(views, cJSON_Duplicate(cJSON_GetArrayItem(views, viewIndex), true));
+    img2 = cJSON_Duplicate(img, true);
+    cJSON_ReplaceItemInObjectCaseSensitive(
+        img2, "bufferView", cJSON_CreateNumber(cJSON_GetArraySize(views) - 1));
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "images"), img2);
+    tex = cJSON_CreateObject();
+    cJSON_AddNumberToObject(tex, "sampler", 0);
+    cJSON_AddNumberToObject(
+        tex, "source",
+        cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "images")) - 1);
+    cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(root, "textures"), tex);
+    setNumber(normalInfo(root, 1), "index",
+              cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(root, "textures")) - 1);
+}
+
+static void editNormalTransform(cJSON *root, void *ctx) {
+    cJSON *ext = cJSON_CreateObject(), *xf = cJSON_CreateObject();
+    double scale[2] = { 2.0, 2.0 };
+    (void)ctx;
+    cJSON_AddItemToObject(xf, "scale", cJSON_CreateDoubleArray(scale, 2));
+    cJSON_AddItemToObject(ext, "KHR_texture_transform", xf);
+    cJSON_AddItemToObject(normalInfo(root, 0), "extensions", ext);
+}
+
+/* Where image `index`'s bytes start in the file. */
+static uint8_t *imageBytesOf(Scene3dGltfBuffer *b, int index, uint32_t *length) {
+    const uint8_t *bin;
+    uint32_t binLength, offset;
+    cJSON *root = glbJson(b, &bin, &binLength), *img, *view;
+    uint8_t *at;
+    if (root == NULL) return NULL;
+    img = arrayItem(root, "images", index);
+    view = arrayItem(root, "bufferViews",
+                     (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble);
+    offset = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteOffset")->valuedouble;
+    *length = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteLength")->valuedouble;
+    at = (uint8_t *)bin + offset;
+    cJSON_Delete(root);
+    return at;
+}
+
+/* The file with image `index`, the last thing in the BIN, grown to `length`
+ * bytes by zeroes after its PNG. */
+static bool growImageOf(Scene3dGltfBuffer *out, const Scene3dGltfBuffer *in,
+                        int index, uint32_t length) {
+    const uint8_t *bin;
+    uint32_t binLength, offset;
+    cJSON *root = glbJson(in, &bin, &binLength), *img, *view;
+    uint8_t *grown;
+    char *text;
+    bool ok;
+    if (root == NULL) return false;
+    img = arrayItem(root, "images", index);
+    view = arrayItem(root, "bufferViews",
+                     (int)cJSON_GetObjectItemCaseSensitive(img, "bufferView")->valuedouble);
+    offset = (uint32_t)cJSON_GetObjectItemCaseSensitive(view, "byteOffset")->valuedouble;
+    grown = (uint8_t *)calloc((size_t)offset + length, 1);
+    ok = grown != NULL;
+    if (ok) {
+        memcpy(grown, bin, binLength < offset + length ? binLength : offset + length);
+        cJSON_ReplaceItemInObjectCaseSensitive(view, "byteLength",
+                                               cJSON_CreateNumber(length));
+        cJSON_ReplaceItemInObjectCaseSensitive(
+            arrayItem(root, "buffers", 0), "byteLength",
+            cJSON_CreateNumber((double)(((size_t)offset + length + 3u) & ~(size_t)3u)));
+        text = cJSON_PrintUnformatted(root);
+        ok = text != NULL && glbMake(out, text, strlen(text), grown, (size_t)offset + length);
+        cJSON_free(text);
+    }
+    free(grown);
+    cJSON_Delete(root);
+    return ok;
+}
+
+/* Refused by scene3dGltfReadMaps with pixels, with a reason that says
+ * `says` and nothing left, and by scene3dGltfReadImage alike; read by
+ * scene3dGltfRead, which leaves textures alone. */
+static int refusedMaps(const Scene3dGltfBuffer *b, const char *says,
+                       const char *what) {
+    Scene3dMesh m;
+    Scene3dGltfImage got;
+    Scene3dGltfMaps maps;
+    const char *why = NULL;
+    int rc = 0;
+    scene3dMeshInit(&m);
+    memset(&got, 0, sizeof(got));
+    memset(&maps, 0, sizeof(maps));
+    junk(&m);
+    UT_CHECK_MSG(!scene3dGltfReadMaps(&m, &got, &maps, true, b->data, b->size,
+                                      NULL, &why),
+                 "%s is read", what);
+    UT_CHECK_MSG(why != NULL && (says == NULL || strstr(why, says) != NULL),
+                 "%s: \"%s\", want \"%s\"", what, why != NULL ? why : "",
+                 says != NULL ? says : "");
+    UT_CHECK_MSG(m.vertCount == 0 && got.rgba == NULL && maps.normal.rgba == NULL &&
+                     maps.finish.rgba == NULL && maps.normal.width == 0,
+                 "%s: something is left", what);
+    UT_CHECK(refusedImage(b, NULL, what, true) == 0);
+done:
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&maps);
+    scene3dMeshFree(&m);
+    return rc;
+}
+
+/* A file written with an image and both maps reads back with the same mesh,
+ * the same image and the same maps, every alpha 255, at scale 1; the finish
+ * map with the materials' factors put in; the normal map with the scale its
+ * materials name. scene3dGltfReadImage reads the same file as it would
+ * without the maps; written with no maps it is scene3dGltfWriteImage's file
+ * byte for byte; maps with no image or not of its size are not written. */
+int run_scene3d_gltf_maps_round_trip(void) {
+    Scene3dMesh built, grouped, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, plain, edited;
+    Scene3dGltfImage image, got;
+    Scene3dGltfMaps maps, gotMaps, odd;
+    const char *why = NULL;
+    size_t i, n = 64u * 48u;
+    int rc = 0;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&grouped);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&plain);
+    scene3dGltfBufferInit(&edited);
+    memset(&team, 0, sizeof(team));
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    memset(&maps, 0, sizeof(maps));
+    memset(&gotMaps, 0, sizeof(gotMaps));
+    memset(&odd, 0, sizeof(odd));
+    UT_CHECK(mapsTank(&b, &built, &team, &image, &maps, 64, 48));
+    UT_CHECK(scene3dGltfGroup(&grouped, &built, &team));
+
+    junk(&read);
+    UT_CHECK_MSG(scene3dGltfReadMaps(&read, &got, &gotMaps, true, b.data, b.size,
+                                     kScene3dGltfTeamColour, &why),
+                 "%s", why != NULL ? why : "");
+    UT_CHECK(meshesSame(&read, &grouped, "tank with maps") == 0);
+    UT_CHECK(samePixels(&got, &image));
+    UT_CHECK(samePixels(&gotMaps.normal, &maps.normal));
+    UT_CHECK(samePixels(&gotMaps.finish, &maps.finish));
+    UT_CHECK(gotMaps.normalScale == 1.0f);
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&gotMaps);
+
+    /* Read with no pixels: the sizes alone. */
+    UT_CHECK(scene3dGltfReadMaps(&read, &got, &gotMaps, false, b.data, b.size,
+                                 NULL, &why));
+    UT_CHECK(got.rgba == NULL && gotMaps.normal.rgba == NULL &&
+             gotMaps.finish.rgba == NULL && gotMaps.normal.width == 64 &&
+             gotMaps.normal.height == 48 && gotMaps.finish.width == 64);
+    /* Read for the image alone, the maps are nothing to it. */
+    UT_CHECK(scene3dGltfReadImage(&read, &got, true, b.data, b.size,
+                                  kScene3dGltfTeamColour, &why));
+    UT_CHECK(meshesSame(&read, &grouped, "tank with maps, image alone") == 0);
+    UT_CHECK(samePixels(&got, &image));
+    scene3dGltfImageFree(&got);
+    UT_CHECK(scene3dGltfRead(&read, b.data, b.size, kScene3dGltfTeamColour, &why));
+    UT_CHECK(meshesSame(&read, &grouped, "tank with maps, plain read") == 0);
+
+    /* The factors go into the finish map's green and blue. */
+    UT_CHECK(glbEdit(&edited, &b, editFactors, NULL));
+    UT_CHECK_MSG(scene3dGltfReadMaps(&read, &got, &gotMaps, true, edited.data,
+                                     edited.size, NULL, &why),
+                 "%s", why != NULL ? why : "");
+    for (i = 0; i < n; i++) {
+        const uint8_t *was = &maps.finish.rgba[i * 4u], *is = &gotMaps.finish.rgba[i * 4u];
+        UT_CHECK(is[0] == was[0] && is[3] == 255);
+        UT_CHECK(is[1] == (uint8_t)((float)was[1] * 0.25f + 0.5f));
+        UT_CHECK(is[2] == (uint8_t)((float)was[2] * 0.5f + 0.5f));
+    }
+    UT_CHECK(samePixels(&gotMaps.normal, &maps.normal));
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&gotMaps);
+
+    /* The scale every material names. */
+    UT_CHECK(glbEdit(&edited, &b, editScale, NULL));
+    UT_CHECK(scene3dGltfReadMaps(&read, NULL, &gotMaps, false, edited.data,
+                                 edited.size, NULL, &why));
+    UT_CHECK(gotMaps.normalScale == 2.0f);
+    scene3dGltfMapsFree(&gotMaps);
+    /* Written at a scale, read at it. */
+    maps.normalScale = 0.5f;
+    UT_CHECK(scene3dGltfWriteMaps(&edited, &built, &team, "tank", &image, &maps));
+    UT_CHECK(scene3dGltfReadMaps(&read, NULL, &gotMaps, false, edited.data,
+                                 edited.size, NULL, &why));
+    UT_CHECK(gotMaps.normalScale == 0.5f);
+    scene3dGltfMapsFree(&gotMaps);
+    maps.normalScale = 1.0f;
+
+    /* A normal map with no base colour: no part is textured, so there is no
+       image, no maps and no coordinates, and the file still reads. */
+    UT_CHECK(glbEdit(&edited, &b, editNoBase, NULL));
+    UT_CHECK_MSG(scene3dGltfReadMaps(&read, &got, &gotMaps, true, edited.data,
+                                     edited.size, NULL, &why),
+                 "%s", why != NULL ? why : "");
+    UT_CHECK(got.rgba == NULL && got.width == 0);
+    UT_CHECK(gotMaps.normal.rgba == NULL && gotMaps.normal.width == 0 &&
+             gotMaps.finish.rgba == NULL && gotMaps.finish.width == 0);
+    UT_CHECK(read.vertCount > 0 && read.verts[0].uv[0] == SCENE3D_UV_NONE);
+    scene3dGltfMapsFree(&gotMaps);
+    /* ... but a map it names is checked all the same. */
+    UT_CHECK(glbEdit(&edited, &b, editNoBaseWrongIndex, NULL));
+    UT_CHECK(refusedMaps(&edited, "texture is not there",
+                         "a wrong index with no base colour") == 0);
+
+    /* No maps: scene3dGltfWriteImage's file exactly. */
+    UT_CHECK(scene3dGltfWriteMaps(&edited, &built, &team, "tank", &image, NULL));
+    UT_CHECK(scene3dGltfWriteImage(&plain, &built, &team, "tank", &image));
+    UT_CHECK(edited.size == plain.size && memcmp(edited.data, plain.data, plain.size) == 0);
+    UT_CHECK(scene3dGltfWriteMaps(&edited, &built, &team, "tank", &image, &odd));
+    UT_CHECK(edited.size == plain.size && memcmp(edited.data, plain.data, plain.size) == 0);
+    /* Maps with no image, or of another size, are not written. */
+    UT_CHECK(!scene3dGltfWriteMaps(&edited, &built, &team, "tank", NULL, &maps));
+    UT_CHECK(solidImage(&odd.normal, 32, 48, 1));
+    UT_CHECK(!scene3dGltfWriteMaps(&edited, &built, &team, "tank", &image, &odd));
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&maps);
+    scene3dGltfMapsFree(&gotMaps);
+    scene3dGltfMapsFree(&odd);
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&plain);
+    scene3dGltfBufferFree(&edited);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&grouped);
+    scene3dMeshFree(&read);
+    return rc;
+}
+
+/* Files with maps the reader refuses, by scene3dGltfReadMaps and
+ * scene3dGltfReadImage alike, each still read as a plain model: a normal map
+ * by a wrong index, a texture with no image, another set of coordinates, an
+ * image with a uri, a scale or factor that is not a number, two scales or
+ * two sets of factors for one map, two different normal maps, a map laid by
+ * another transform than the image, a map over the byte or pixel limits,
+ * and one not of the image's size. */
+int run_scene3d_gltf_maps_refuse(void) {
+    Scene3dMesh built, read;
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b, bad;
+    Scene3dGltfImage image, got;
+    Scene3dGltfMaps maps;
+    const char *why = NULL;
+    uint8_t *png;
+    uint32_t pngLength;
+    int rc = 0;
+
+    scene3dMeshInit(&built);
+    scene3dMeshInit(&read);
+    scene3dGltfBufferInit(&b);
+    scene3dGltfBufferInit(&bad);
+    memset(&team, 0, sizeof(team));
+    memset(&image, 0, sizeof(image));
+    memset(&got, 0, sizeof(got));
+    memset(&maps, 0, sizeof(maps));
+    UT_CHECK(mapsTank(&b, &built, &team, &image, &maps, 64, 48));
+
+    UT_CHECK(glbEdit(&bad, &b, editNormalIndex, NULL));
+    UT_CHECK(refusedMaps(&bad, "texture is not there", "a wrong index") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editNormalNoImage, NULL));
+    UT_CHECK(refusedMaps(&bad, "image is not there", "a missing image") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editNormalTexCoord, NULL));
+    UT_CHECK(refusedMaps(&bad, "TEXCOORD_0", "the second coordinates") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editNormalUri, NULL));
+    UT_CHECK(refusedMaps(&bad, "uri", "a normal map with a uri") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editScaleText, NULL));
+    UT_CHECK(refusedMaps(&bad, "scale is not a number", "a scale in words") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editScalesDiffer, NULL));
+    UT_CHECK(refusedMaps(&bad, "two different scales", "two scales") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editFactorText, NULL));
+    UT_CHECK(refusedMaps(&bad, "metallicFactor", "a factor in words") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editFactorsDiffer, NULL));
+    UT_CHECK(refusedMaps(&bad, "two different metallicFactor", "two factors") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editTwoNormalMaps, NULL));
+    UT_CHECK(refusedMaps(&bad, "two different normal maps", "two normal maps") == 0);
+    UT_CHECK(glbEdit(&bad, &b, editNormalTransform, NULL));
+    UT_CHECK(refusedMaps(&bad, "laid", "a normal map laid its own way") == 0);
+
+    /* The finish map, last in the file, over the byte limit, and at it. */
+    UT_CHECK(growImageOf(&bad, &b, 2, SCENE3D_GLTF_IMAGE_BYTES_MAX + 1u));
+    UT_CHECK(refusedMaps(&bad, "size limit", "a finish map over the byte limit") == 0);
+    UT_CHECK(growImageOf(&bad, &b, 2, SCENE3D_GLTF_IMAGE_BYTES_MAX));
+    UT_CHECK_MSG(scene3dGltfReadMaps(&read, &got, &maps, true, bad.data, bad.size,
+                                     NULL, &why),
+                 "a finish map at the byte limit: %s", why != NULL ? why : "");
+    UT_CHECK(maps.finish.width == 64 && maps.finish.rgba != NULL);
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&maps);
+
+    /* The normal map one pixel over the side limit by its header. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytesOf(&bad, 1, &pngLength);
+    UT_CHECK(png != NULL && memcmp(png + 12, "IHDR", 4) == 0);
+    png[18] = (uint8_t)((SCENE3D_GLTF_IMAGE_SIDE_MAX + 1) >> 8);
+    png[19] = (uint8_t)((SCENE3D_GLTF_IMAGE_SIDE_MAX + 1) & 0xFF);
+    UT_CHECK(refusedMaps(&bad, "size limit in pixels", "a normal map too wide") == 0);
+    /* Twice the image's height by its header: not the image's size, which
+       the header alone shows. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytesOf(&bad, 1, &pngLength);
+    png[22] = 0;
+    png[23] = 96;
+    UT_CHECK(!scene3dGltfReadImage(&read, NULL, false, bad.data, bad.size, NULL,
+                                   &why));
+    UT_CHECK_MSG(why != NULL && strstr(why, "width and height") != NULL, "\"%s\"",
+                 why != NULL ? why : "");
+    UT_CHECK(refusedMaps(&bad, NULL, "a normal map of another size") == 0);
+    /* Not a picture at all. */
+    UT_CHECK(bufCopy(&bad, &b));
+    png = imageBytesOf(&bad, 2, &pngLength);
+    memcpy(png, "GIF89a", 6);
+    UT_CHECK(refusedMaps(&bad, "not a PNG or a JPEG", "a finish map that is a GIF") == 0);
+done:
+    scene3dGltfImageFree(&image);
+    scene3dGltfImageFree(&got);
+    scene3dGltfMapsFree(&maps);
+    scene3dGltfTeamFree(&team);
+    scene3dGltfBufferFree(&b);
+    scene3dGltfBufferFree(&bad);
+    scene3dMeshFree(&built);
+    scene3dMeshFree(&read);
+    return rc;
+}

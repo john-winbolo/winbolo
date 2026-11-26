@@ -637,9 +637,11 @@ Blender's glTF exporter as well as its own. It takes:
 - material names with a number added at the end, such as `team.001`, and in
   any case;
 - normals, or none (the faces' own are worked out);
-- one image packed inside the file (see [Textures](#textures)).
+- one image packed inside the file (see [Textures](#textures)), with a
+  normal map and a finish map beside it (see
+  [Normal maps and finish maps](#normal-maps-and-finish-maps)).
 
-It refuses: a file over 4 MB; a `.gltf` with separate files, or a `.glb`
+It refuses: a file over 10 MB; a `.gltf` with separate files, or a `.glb`
 whose data or image is in another file; anything but triangles; more than
 65,536 vertices or 65,536 triangles; more than 256 parts drawn, 256 objects,
 16 levels of nesting or 64 materials; any point more than 64 squares from
@@ -743,8 +745,9 @@ colour itself.
   turn and scale (`KHR_texture_transform`) are applied.
 - Keep images small: a tank covers a few hundred pixels of the screen at the
   closest the camera comes, so 256 or 512 pixels is plenty. All of a skin's
-  model files, their images and the models read from them share 16 MB of
-  the game's memory, and past that the game lets go of what it used least.
+  model files, their images and maps and the models read from them share
+  40 MB of the game's memory, and past that the game lets go of what it used
+  least.
 - Files whose images are the very same, pixel for pixel, share one texture.
   Painting the eight stages of the explosion from one image costs one
   texture, not eight.
@@ -772,6 +775,52 @@ much as the links run. So lay the track's image along the loop at an even
 rate, the same distance of image for each length of track all the way round.
 A few faces where the loop joins up may break the rate; most of the track
 must keep it.
+
+### Normal maps and finish maps
+
+Beside its image a model file may carry two more, which the game uses at the
+**Ultra** quality setting only. At every other setting the model is drawn as
+if they were not there.
+
+- A **normal map** gives the surface small bumps and dents the light picks
+  out: rivets, panel lines, weld seams, raised plates, tread. The faces stay
+  flat; only the light changes, so a rivet is lit on the side the sun is on
+  whichever way the tank turns.
+- A **finish map** says how shiny each point is and whether it is bare metal:
+  polished steel, matt rubber, glossy paint, dull grime, each where you paint
+  it.
+
+They are the material fields any glTF exporter writes, Blender's included:
+
+| Field | Image | What its pixels mean |
+| --- | --- | --- |
+| `normalTexture` | The normal map | Red: how far the surface leans along the image's left to right (0 full left, 128 none, 255 full right). Green: how far it leans **up the image**, towards the top row (0 down, 255 up). Blue: how much it faces straight out (255 for a flat surface). This is the usual "OpenGL" way round, the one glTF and Blender use; a map made the "DirectX" way has its green upside down and its bumps look dented: flip the green channel. `scale` multiplies the lean, 1 where the material names none. |
+| `pbrMetallicRoughness.metallicRoughnessTexture` | The finish map | Green: how rough, 0 a mirror to 255 chalk. Blue: how much is bare metal, 0 paint, stone or rubber to 255 bare metal. Red and alpha are not read, so a map with ambient occlusion in its red works as it is. `roughnessFactor` and `metallicFactor` multiply green and blue. |
+
+- Both must be packed inside the `.glb`, PNG or JPEG, no more than 3 MB each,
+  and **exactly the size of the image**, which must be there too: they are
+  laid over the model by the same texture coordinates. A material with a
+  normal map and no base colour image (`baseColorTexture`) is checked but
+  draws without it, as its part has no texture coordinates to lay it by.
+- Like the image, one normal map and one finish map serve every textured
+  part of the file. Name them in every textured part's material; a second,
+  different normal map or finish map in one file is refused, as is one map
+  named with two different `scale`s, or two different `metallicFactor`s or
+  `roughnessFactor`s.
+- A map must be laid as the image is: the same first set of texture
+  coordinates, and the same `KHR_texture_transform` if any.
+- Mirrored parts work: lay the left side of a tank over the same part of the
+  image as the right and the bumps face the right way on both.
+- Where a file has a finish map, the game uses it in place of its own guess
+  at a part's finish from its colour, and adds none of its own wear: the
+  scuffs, seams and chipped paint are yours to paint. A part with no finish
+  map keeps the game's guess and wear.
+- `metallicFactor` and `roughnessFactor` are read only in a material with a
+  finish map. Without one they change nothing, so the 0 and 1 an exporter
+  writes by default are harmless. To give a whole model one finish, use a
+  finish map of a single colour.
+- A file with both maps holds three images, so a 1024 pixel model takes
+  12 MB of memory once read; 512 pixels is still plenty for a tank.
 
 ### The size rule
 

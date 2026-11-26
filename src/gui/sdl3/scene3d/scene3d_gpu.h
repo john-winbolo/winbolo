@@ -352,6 +352,14 @@ typedef struct Scene3dGpuDraw {
                                            texture coordinates has the
                                            built-in links and reads none of
                                            this; zero moves nothing */
+  /* For a model with a texture, a skin file's normal map and finish map
+   * (Maps in scene3d_gltf.h), each made as the texture is
+   * (scene3dGpuTextureCreateModel) and read by the same coordinates, or
+   * NULL for none; normalScale is the normal map's scale. Drawn at ultra
+   * quality only: at any other a draw with maps is drawn as with none. */
+  const Scene3dGpuTexture *normalMap;
+  const Scene3dGpuTexture *finishMap;
+  float                    normalScale;
 } Scene3dGpuDraw;
 
 /* Builds the shaders, pipelines and samplers on a device the caller owns and

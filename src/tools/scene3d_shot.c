@@ -701,30 +701,52 @@ static Scene3dSkin *gSkin = NULL;
  * time a model from its file is built and kept for every other, as the
  * game's view keeps them. */
 #define SHOT_TEXTURES_MAX 48
-static struct {
+/* With the file's normal map and finish map, NULL for none. */
+typedef struct ShotTexture {
   unsigned           id;
   Scene3dGpuTexture *texture;
-} gShotTextures[SHOT_TEXTURES_MAX];
+  Scene3dGpuTexture *normal;
+  Scene3dGpuTexture *finish;
+  float              normalScale;
+} ShotTexture;
+static ShotTexture gShotTextures[SHOT_TEXTURES_MAX];
 static int gShotTextureCount = 0;
 
-static Scene3dGpuTexture *shotTexture(Scene3dGpu *gpu,
+static const ShotTexture *shotTexture(Scene3dGpu *gpu,
                                       const Scene3dSkinImage *image) {
   for (int i = 0; i < gShotTextureCount; i++) {
     if (gShotTextures[i].id == image->id) {
-      return gShotTextures[i].texture;
+      return &gShotTextures[i];
     }
   }
   if (gShotTextureCount >= SHOT_TEXTURES_MAX) {
     return NULL;
   }
-  Scene3dGpuTexture *tex = scene3dGpuTextureCreateModel(
-      gpu, image->rgba, image->width, image->height);
-  gShotTextures[gShotTextureCount].id = image->id;
-  gShotTextures[gShotTextureCount].texture = tex;
-  gShotTextureCount++;
-  printf("skin: image %u, %dx%d, on the GPU\n", image->id, image->width,
-         image->height);
-  return tex;
+  ShotTexture *t = &gShotTextures[gShotTextureCount++];
+  memset(t, 0, sizeof *t);
+  t->id = image->id;
+  t->texture = scene3dGpuTextureCreateModel(gpu, image->rgba, image->width,
+                                            image->height);
+  if (image->normal != NULL) {
+    t->normal = scene3dGpuTextureCreateModel(gpu, image->normal, image->width,
+                                             image->height);
+  }
+  if (image->finish != NULL) {
+    t->finish = scene3dGpuTextureCreateModel(gpu, image->finish, image->width,
+                                             image->height);
+  }
+  t->normalScale = image->normalScale;
+  printf("skin: image %u, %dx%d, on the GPU%s%s\n", image->id, image->width,
+         image->height, t->normal != NULL ? ", with a normal map" : "",
+         t->finish != NULL ? ", with a finish map" : "");
+  return t;
+}
+
+/* Puts a texture's maps on a draw, or takes them off for NULL. */
+static void shotDrawMaps(Scene3dGpuDraw *draw, const ShotTexture *maps) {
+  draw->normalMap = maps != NULL ? maps->normal : NULL;
+  draw->finishMap = maps != NULL ? maps->finish : NULL;
+  draw->normalScale = maps != NULL ? maps->normalScale : 0.0f;
 }
 
 /* The colours of --skin's world, from its skin.ini, or the built-in ones. */
@@ -856,6 +878,7 @@ typedef struct ShotChunkImages {
   int                count;
   Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
   Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX]; /* or NULL */
+  const ShotTexture *maps[SCENE3D_GROUND_IMAGES_MAX];    /* or NULL */
 } ShotChunkImages;
 
 typedef struct MapScene {
@@ -866,6 +889,7 @@ typedef struct MapScene {
   uint32_t           modelFlags[MAP_MODELS_MAX]; /* SCENE3D_DRAW_* */
   Scene3dGpuTexture *modelTex[MAP_MODELS_MAX];   /* the skin's image or NULL;
                                                     not the scene's own */
+  const ShotTexture *modelMaps[MAP_MODELS_MAX];  /* and its maps, or NULL */
   float              modelTrack[MAP_MODELS_MAX][2][4]; /* Scene3dGpuDraw's */
   int                modelCount;
   Scene3dGpuTexture *atlasTex;
@@ -906,9 +930,13 @@ static bool mapSceneSetChunkImages(Scene3dGpu *gpu, MapScene *scene,
       return false;
     }
     images->mesh[images->count] = mesh;
-    images->texture[images->count] =
+    images->maps[images->count] =
         scene3dSkinImageOf(gSkin, built->image[i], &image)
             ? shotTexture(gpu, &image)
+            : NULL;
+    images->texture[images->count] =
+        images->maps[images->count] != NULL
+            ? images->maps[images->count]->texture
             : NULL;
     images->count++;
   }
@@ -946,7 +974,9 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
     scene->model[i] = scene3dGpuMeshCreate(gpu, &mesh);
     memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
     scene->modelFlags[i] = 0;
-    scene->modelTex[i] = image.id != 0 ? shotTexture(gpu, &image) : NULL;
+    scene->modelMaps[i] = image.id != 0 ? shotTexture(gpu, &image) : NULL;
+    scene->modelTex[i] =
+        scene->modelMaps[i] != NULL ? scene->modelMaps[i]->texture : NULL;
     memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
     if (scene->modelTex[i] != NULL) {
       float advance[2][2];
@@ -1181,6 +1211,7 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
         memcpy(scene->modelMat[i], mat, sizeof scene->modelMat[i]);
         scene->modelFlags[i] = SCENE3D_DRAW_TWO_SIDED | SCENE3D_DRAW_NO_SHADOW;
         scene->modelTex[i] = NULL;
+        scene->modelMaps[i] = NULL;
         memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
         ok = scene->model[i] != NULL;
         if (ok) {
@@ -1429,8 +1460,10 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       for (int k = 0; images != NULL && k < images->count; k++) {
         draw.mesh = images->mesh[k];
         draw.texture = images->texture[k];
+        shotDrawMaps(&draw, images->maps[k]);
         scene3dGpuFrameDraw(gpu, &draw);
       }
+      shotDrawMaps(&draw, NULL);
     }
   }
   draw.texture = NULL;
@@ -1439,6 +1472,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
     draw.flags = scene->modelFlags[i];
     draw.texture = scene->modelTex[i];
+    shotDrawMaps(&draw, scene->modelMaps[i]);
     memcpy(draw.track, scene->modelTrack[i], sizeof draw.track);
     scene3dGpuFrameDraw(gpu, &draw);
   }
@@ -3198,6 +3232,8 @@ done:
     scene3dGpuTargetDestroy(gpu, target);
     for (int i = 0; i < gShotTextureCount; i++) {
       scene3dGpuTextureDestroy(gpu, gShotTextures[i].texture);
+      scene3dGpuTextureDestroy(gpu, gShotTextures[i].normal);
+      scene3dGpuTextureDestroy(gpu, gShotTextures[i].finish);
     }
     gShotTextureCount = 0;
     scene3dGpuDestroy(gpu);

@@ -8565,6 +8565,8 @@ set(_unit_test_names
     scene3d_gltf_track_advance
     scene3d_gltf_size_effects
     scene3d_gltf_alpha_modes
+    scene3d_gltf_maps_round_trip
+    scene3d_gltf_maps_refuse
     scene3d_skin_models
     scene3d_skin_built_in
     scene3d_skin_refused
@@ -8580,6 +8582,7 @@ set(_unit_test_names
     scene3d_skin_explosion_stages
     scene3d_skin_effects_sample
     scene3d_skin_image_same_id
+    scene3d_skin_image_maps
     scene3d_skin_bird
     scene3d_skin_bird_refused
     scene3d_skin_bird_wings

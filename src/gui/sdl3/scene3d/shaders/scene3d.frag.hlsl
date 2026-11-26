@@ -76,6 +76,11 @@ Texture2D      uLitMap        : register(t2, space2);
 SamplerState   uLitSampler    : register(s2, space2);
 Texture2DArray uGround        : register(t3, space2);
 SamplerState   uGroundSampler : register(s3, space2);
+/* A model's maps, for ultra quality's light (mapNormal, mapFinish). */
+Texture2D      uNormalMap     : register(t4, space2);
+SamplerState   uNormalSampler : register(s4, space2);
+Texture2D      uFinishMap     : register(t5, space2);
+SamplerState   uFinishSampler : register(s5, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
@@ -123,6 +128,10 @@ cbuffer FragmentUniforms : register(b0, space3) {
                                with, -1 for none */
   float4   uGroundScale[5]; /* and one over how many squares a copy of its
                                image covers */
+  /* A model's maps at ultra quality (mapNormal, mapFinish). */
+  float4   uMaps;        /* x: 1 where the draw has a normal map; y: 1 where
+                            it has a finish map; z: the normal map's scale;
+                            w not used */
   /* Ultra quality's light (richLight). */
   float4   uRich;        /* x: 1 lights surfaces as ultra quality does; yzw
                             not used */
@@ -580,6 +589,47 @@ float wear(float3 p, float3 across, float3 down, inout Finish f,
   albedo *= (1.0 - 0.20 * grime) * (1.0 - 0.08 * seam) *
             (1.0 + (brushed - 0.5) * 0.12 * f.metal);
   return (0.70 + 0.6 * scuff) * (1.0 - 0.55 * grime) * (1.0 - 0.6 * seam);
+}
+
+/* A model's normal at a point of a part a skin's normal map covers: the map
+ * read at uv, its red along the way u grows across the face and its green
+ * up the image, the way v shrinks, as glTF lays a normal map, and its blue
+ * out along n. The ways u and v run are found from how the point and the
+ * coordinates change across a pixel (p and uv, each across and down), so a
+ * model needs nothing more in its vertices, and a part whose coordinates
+ * are mirrored is bent the right way too. */
+float3 mapNormal(float3 n, float3 pAcross, float3 pDown, float2 uv,
+                 float2 uvAcross, float2 uvDown) {
+  float3 m = uNormalMap.SampleGrad(uNormalSampler, uv, uvAcross, uvDown).rgb *
+                 2.0 - 1.0;
+  m.xy *= uMaps.z;
+  float3 downSide = cross(pDown, n);
+  float3 acrossSide = cross(n, pAcross);
+  float3 alongU = downSide * uvAcross.x + acrossSide * uvDown.x;
+  float3 alongV = downSide * uvAcross.y + acrossSide * uvDown.y;
+  float most = max(dot(alongU, alongU), dot(alongV, alongV));
+  if (!(most > 1e-30)) {
+    return n;
+  }
+  /* The pixel's two sides turn one way or the other round the face's
+   * normal as the picture's rows run down or up, and the ways u and v run
+   * are found turned with them. */
+  float scale = dot(cross(pAcross, pDown), n) < 0.0 ? -rsqrt(most)
+                                                    : rsqrt(most);
+  float3 bent = alongU * (scale * m.x) - alongV * (scale * m.y) + n * m.z;
+  float size = length(bent);
+  return size > 1e-6 ? bent / size : n;
+}
+
+/* A model's finish where a skin's finish map covers it: green how rough,
+ * blue how much is bare metal. Everything shines, the roughest least; smooth
+ * paint has a clear coat. */
+Finish mapFinish(float2 uv, float2 uvAcross, float2 uvDown) {
+  float4 f = uFinishMap.SampleGrad(uFinishSampler, uv, uvAcross, uvDown);
+  float rough = clamp(f.g, 0.04, 1.0);
+  float metal = saturate(f.b);
+  float coat = (1.0 - metal) * (1.0 - smoothstep(0.18, 0.45, rough));
+  return finishOf(metal, rough, 1.0, coat);
 }
 
 /* How much light leaves a surface towards the eye. albedo is its colour,
@@ -1410,7 +1460,22 @@ float4 main(FragmentInput input) : SV_Target0 {
     bool placed = any(abs(input.local - input.worldPos) > 0.001);
     bool groundMaterial = (material > 2.5 && material < 6.5) ||
                           (material > 14.5 && material < 17.5);
-    if (!placed || groundMaterial) {
+    /* A skin's maps, on the parts of a model its image covers, whether the
+     * model is drawn by itself or built into the ground's chunks: only the
+     * draw of a skin's model has them. */
+    bool mapped = input.uv.x > -0.5;
+    if (mapped && uMaps.x > 0.5 && dot(shineNormal, normal) > 0.0) {
+      float3 bumped = mapNormal(normal, posAcross, posDown, input.uv,
+                                uvAcross, uvDown);
+      /* A bump lights no face turned from the sun. */
+      sun *= smoothstep(-0.02, 0.12, dot(normal, -uLightDir.xyz));
+      lightNormal = bumped;
+      shineNormal = bumped;
+    }
+    if (mapped && uMaps.y > 0.5) {
+      /* The finish the author painted, with no wear added over it. */
+      finish = mapFinish(input.uv, uvAcross, uvDown);
+    } else if (!placed || groundMaterial) {
       finish = groundFinish(material, normal);
       /* Wet ground by the water shines a little. */
       finish.rough = lerp(finish.rough, 0.32, shoreWet);

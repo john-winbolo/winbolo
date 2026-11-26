@@ -120,13 +120,19 @@ typedef struct ViewModel {
    * square round their loops (scene3dGltfTrackAdvance). */
   Scene3dGpuTexture *texture;
   float              advance[2][2];
+  const struct ViewTexture *maps; /* the texture's, with its maps */
 } ViewModel;
 
 /* A skin file's image on the GPU, shared by every model from that file in
- * every colour: the skin's id for it (Scene3dSkinImage.id). */
+ * every colour: the skin's id for it (Scene3dSkinImage.id), with the file's
+ * normal map and finish map, each NULL for none, and the normal map's
+ * scale. */
 typedef struct ViewTexture {
   unsigned           id;
   Scene3dGpuTexture *texture;
+  Scene3dGpuTexture *normal;
+  Scene3dGpuTexture *finish;
+  float              normalScale;
 } ViewTexture;
 
 /* The meshes of a chunk's models that come with a skin file's image
@@ -137,6 +143,9 @@ typedef struct ViewChunkImages {
   int                count;
   Scene3dGpuMesh    *mesh[SCENE3D_GROUND_IMAGES_MAX];
   Scene3dGpuTexture *texture[SCENE3D_GROUND_IMAGES_MAX];
+  const struct ViewTexture *maps[SCENE3D_GROUND_IMAGES_MAX]; /* each one's,
+                                                              with its maps,
+                                                              or NULL */
 } ViewChunkImages;
 
 /* How many places round its owner a label may be given, and how many
@@ -815,24 +824,41 @@ static bool viewEnsureTarget(Scene3dView *v, int width, int height) {
 /* The GPU texture of a skin file's image, made the first time a model from
  * that file is built and kept for every other. NULL where it cannot be made,
  * and the model is then drawn in its vertex colours. */
-static Scene3dGpuTexture *viewTexture(Scene3dView *v,
+static const ViewTexture *viewTexture(Scene3dView *v,
                                       const Scene3dSkinImage *image) {
   for (int i = 0; i < v->textureCount; i++) {
     if (v->textures[i].id == image->id) {
-      return v->textures[i].texture;
+      return &v->textures[i];
     }
   }
   if (v->textureCount >= VIEW_MAX_TEXTURES) {
     return NULL;
   }
-  Scene3dGpuTexture *tex = scene3dGpuTextureCreateModel(
-      v->gpu, image->rgba, image->width, image->height);
+  ViewTexture *t = &v->textures[v->textureCount++];
   /* Remembered even where it could not be made, so it is not tried for
-   * every colour. */
-  v->textures[v->textureCount].id = image->id;
-  v->textures[v->textureCount].texture = tex;
-  v->textureCount++;
-  return tex;
+   * every colour. A map that cannot be made leaves the model drawn without
+   * it. */
+  memset(t, 0, sizeof *t);
+  t->id = image->id;
+  t->texture = scene3dGpuTextureCreateModel(v->gpu, image->rgba, image->width,
+                                            image->height);
+  if (t->texture != NULL && image->normal != NULL) {
+    t->normal = scene3dGpuTextureCreateModel(v->gpu, image->normal,
+                                             image->width, image->height);
+  }
+  if (t->texture != NULL && image->finish != NULL) {
+    t->finish = scene3dGpuTextureCreateModel(v->gpu, image->finish,
+                                             image->width, image->height);
+  }
+  t->normalScale = image->normalScale;
+  return t;
+}
+
+/* Puts a texture's maps on a draw, or takes them off for NULL. */
+static void viewDrawMaps(Scene3dGpuDraw *draw, const ViewTexture *maps) {
+  draw->normalMap = maps != NULL ? maps->normal : NULL;
+  draw->finishMap = maps != NULL ? maps->finish : NULL;
+  draw->normalScale = maps != NULL ? maps->normalScale : 0.0f;
 }
 
 /* Uploads what a chunk build put beside the chunk's own mesh into the
@@ -866,10 +892,12 @@ static void viewSetChunkImages(Scene3dView *v, ViewChunkImages **slot,
     images->mesh[kept] = mesh;
     /* Where the image cannot be had or made, the models are drawn in their
      * vertex colours. */
-    images->texture[kept] =
+    images->maps[kept] =
         scene3dSkinImageOf(v->skin, built->image[i], &image)
             ? viewTexture(v, &image)
             : NULL;
+    images->texture[kept] =
+        images->maps[kept] != NULL ? images->maps[kept]->texture : NULL;
     kept++;
   }
   for (int i = kept; i < images->count; i++) {
@@ -889,9 +917,11 @@ static void viewDrawChunkImages(Scene3dView *v, const ViewChunkImages *images,
   for (int i = 0; i < images->count; i++) {
     draw->mesh = images->mesh[i];
     draw->texture = images->texture[i];
+    viewDrawMaps(draw, images->maps[i]);
     scene3dGpuFrameDraw(v->gpu, draw);
   }
   draw->texture = chunkTexture;
+  viewDrawMaps(draw, NULL);
 }
 
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
@@ -912,7 +942,8 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                             param, rgba, &image) == SCENE3D_SKIN_FAILED) {
     return NULL;
   }
-  Scene3dGpuTexture *tex = image.id != 0 ? viewTexture(v, &image) : NULL;
+  const ViewTexture *maps = image.id != 0 ? viewTexture(v, &image) : NULL;
+  Scene3dGpuTexture *tex = maps != NULL ? maps->texture : NULL;
   Scene3dGpuMesh *mesh = scene3dGpuMeshCreate(v->gpu, &v->scratch);
   if (mesh == NULL) {
     return NULL;
@@ -924,6 +955,7 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   memcpy(m->rgba, rgba, 4);
   m->mesh = mesh;
   m->texture = tex;
+  m->maps = maps;
   if (tex != NULL) {
     scene3dGltfTrackAdvance(&v->scratch, m->advance);
   }
@@ -938,6 +970,8 @@ static void viewDropModels(Scene3dView *v) {
   v->modelCount = 0;
   for (int i = 0; i < v->textureCount; i++) {
     scene3dGpuTextureDestroy(v->gpu, v->textures[i].texture);
+    scene3dGpuTextureDestroy(v->gpu, v->textures[i].normal);
+    scene3dGpuTextureDestroy(v->gpu, v->textures[i].finish);
   }
   v->textureCount = 0;
 }
@@ -2278,6 +2312,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       memset(&draw, 0, sizeof draw);
       draw.mesh = model->mesh;
       draw.texture = model->texture;
+      viewDrawMaps(&draw, model->maps);
       if (model->texture != NULL) {
         /* A textured track's coordinates run round it as the built-in's
          * links do. */

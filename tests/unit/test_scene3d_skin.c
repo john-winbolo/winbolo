@@ -1873,3 +1873,131 @@ done:
     scene3dMeshFree(&got);
     return rc;
 }
+
+/* ---- a model's maps ---- */
+
+/* Puts the built-in `model` in the provider as serveImage does, its image
+ * starting at `seed`, with a normal map and a finish map where maps is true,
+ * at normal scale `scale`. */
+static bool serveMaps(Fake *f, const Scene3dGltfModel *model, unsigned seed,
+                      bool withMaps, float scale) {
+    Scene3dGltfImage image;
+    Scene3dGltfMaps maps;
+    Scene3dGltfBuffer b;
+    Scene3dMesh built;
+    FakeFile *file;
+    char name[80];
+    uint32_t i;
+    bool ok;
+    scene3dGltfBufferInit(&b);
+    scene3dMeshInit(&built);
+    memset(&maps, 0, sizeof(maps));
+    maps.normalScale = scale;
+    image.width = image.height = 16;
+    maps.normal.width = maps.normal.height = 16;
+    maps.finish.width = maps.finish.height = 16;
+    image.rgba = (uint8_t *)malloc(16u * 16u * 4u);
+    maps.normal.rgba = (uint8_t *)malloc(16u * 16u * 4u);
+    maps.finish.rgba = (uint8_t *)malloc(16u * 16u * 4u);
+    ok = model != NULL && image.rgba != NULL && maps.normal.rgba != NULL &&
+         maps.finish.rgba != NULL &&
+         scene3dGltfModelBuild(&built, model->what, model->param, NULL);
+    for (i = 0; ok && i < 16u * 16u * 4u; i++) {
+        image.rgba[i] = (uint8_t)(i * 7u + seed);
+        maps.normal.rgba[i] = i % 4u == 3u ? 255 : (uint8_t)(i * 5u + 1u);
+        maps.finish.rgba[i] = i % 4u == 3u ? 255 : (uint8_t)(i * 3u + 2u);
+    }
+    for (i = 0; ok && i < built.vertCount; i++) {
+        built.verts[i].uv[0] = built.verts[i].pos[0] + 2.0f;
+        built.verts[i].uv[1] = built.verts[i].pos[2] + 2.0f;
+    }
+    ok = ok && scene3dGltfWriteMaps(&b, &built, NULL, model->name, &image,
+                                    withMaps ? &maps : NULL);
+    if (ok) {
+        snprintf(name, sizeof(name), "3d/%s.glb", model->name);
+        file = fakeFind(f, name, true);
+        ok = file != NULL;
+        if (ok) {
+            free(file->data);
+            file->data = b.data;
+            file->size = b.size;
+            b.data = NULL;
+        }
+    }
+    scene3dGltfImageFree(&image);
+    scene3dGltfMapsFree(&maps);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&built);
+    return ok;
+}
+
+/* A file's maps come with its image: handed over with the model and by id,
+ * the very pixels written, counted in what the skin holds, and read again
+ * once the cap has let them go. A file with the same image and no maps, or
+ * the same maps at another scale, has an id of its own; one with the same
+ * image and maps shares the id. A file with no maps hands over none. */
+int run_scene3d_skin_image_maps(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dSkinImage image;
+    Scene3dMesh got;
+    unsigned tankId = 0;
+    size_t held;
+    uint32_t i;
+    int rc = 0, pass;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    loadModels();
+    UT_CHECK(serveMaps(&fake, modelOf(SCENE3D_MODEL_TANK, 0), 3u, true, 1.0f));
+    UT_CHECK(serveMaps(&fake, modelOf(SCENE3D_MODEL_SHELL, 0), 3u, false, 1.0f));
+    UT_CHECK(serveMaps(&fake, modelOf(SCENE3D_MODEL_WRECK, 0), 3u, true, 1.0f));
+    UT_CHECK(serveMaps(&fake, modelOf(SCENE3D_MODEL_MINE, 0), 3u, true, 2.0f));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL);
+    for (pass = 0; pass < 2; pass++) {
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_TANK, 0, kOther,
+                                       &image) == SCENE3D_SKIN_SKIN);
+        UT_CHECK(image.id != 0 && image.rgba != NULL && image.normal != NULL &&
+                 image.finish != NULL && image.normalScale == 1.0f);
+        if (pass == 0) tankId = image.id;
+        UT_CHECK(image.id == tankId);
+        for (i = 0; i < 16u * 16u * 4u; i++) {
+            UT_CHECK(image.rgba[i] == (uint8_t)(i * 7u + 3u));
+            UT_CHECK(image.normal[i] ==
+                     (i % 4u == 3u ? 255 : (uint8_t)(i * 5u + 1u)));
+            UT_CHECK(image.finish[i] ==
+                     (i % 4u == 3u ? 255 : (uint8_t)(i * 3u + 2u)));
+        }
+        if (pass == 0) {
+            held = scene3dSkinBytesHeld(s);
+            UT_CHECK(held >= fakeFind(&fake, "3d/tank.glb", false)->size +
+                                 3u * 16u * 16u * 4u);
+        }
+        UT_CHECK(scene3dSkinImageOf(s, tankId, &image) && image.normal != NULL &&
+                 image.finish != NULL && image.normal[0] == 1u);
+
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_SHELL, 0, kOther,
+                                       &image) == SCENE3D_SKIN_SKIN);
+        UT_CHECK(image.id != 0 && image.id != tankId && image.normal == NULL &&
+                 image.finish == NULL);
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_WRECK, 0, kOther,
+                                       &image) == SCENE3D_SKIN_SKIN);
+        UT_CHECK(image.id == tankId && image.normal != NULL);
+        scene3dMeshClear(&got);
+        UT_CHECK(scene3dSkinBuildImage(s, &got, SCENE3D_MODEL_MINE, 0, kOther,
+                                       &image) == SCENE3D_SKIN_SKIN);
+        UT_CHECK(image.id != tankId && image.normalScale == 2.0f);
+        /* Let everything go; the files are read again. */
+        scene3dSkinSetByteCap(s, 0);
+        scene3dSkinSetByteCap(s, SCENE3D_SKIN_BYTES_MAX);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}

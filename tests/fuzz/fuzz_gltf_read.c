@@ -22,6 +22,13 @@
  * image within the limits, every byte of it read; a refusal leaves the mesh
  * and the image empty.
  *
+ * It is read a third time with its maps (scene3dGltfReadMaps), which follows
+ * the materials' normalTexture and metallicRoughnessTexture to two more
+ * images in the BIN chunk and decodes them: a mesh that comes back keeps the
+ * same promises, each map is the image's width and height with every byte
+ * of it read, or there is none; a refusal leaves the mesh, the image and the
+ * maps empty.
+ *
  * Last, each input is read as an image file on its own, as a skin's images
  * for the ground are (scene3dGltfDecodeImage): an image that comes back is
  * within the limits, every byte of it read, and a refusal leaves it empty
@@ -41,10 +48,26 @@ static void check(int ok) {
     if (!ok) abort();
 }
 
+/* Every byte of a map read, and it the image's size; or no map at all. */
+static void checkMap(const Scene3dGltfImage *map, const Scene3dGltfImage *image) {
+    unsigned sum = 0;
+    size_t i, n;
+    if (map->rgba == NULL) {
+        check(map->width == 0 && map->height == 0);
+        return;
+    }
+    check(map->width == image->width && map->height == image->height);
+    n = (size_t)map->width * (size_t)map->height * 4u;
+    for (i = 0; i < n; i++) sum += map->rgba[i];
+    check(map->rgba[3] == 255);
+    s_sink = sum;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static Scene3dMesh mesh;
     static int ready;
     Scene3dGltfImage image;
+    Scene3dGltfMaps maps;
     const char *why = NULL;
     uint8_t *copy;
     uint32_t i;
@@ -108,6 +131,27 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         check(why != NULL && why[0] != '\0');
         check(mesh.vertCount == 0 && mesh.indexCount == 0);
         check(image.rgba == NULL && image.width == 0 && image.height == 0);
+    }
+
+    why = NULL;
+    if (scene3dGltfReadMaps(&mesh, &image, &maps, 1, copy, size,
+                            kScene3dGltfTeamColour, &why)) {
+        check(mesh.vertCount > 0 && mesh.indexCount > 0 && mesh.indexCount % 3 == 0);
+        for (i = 0; i < mesh.indexCount; i++) check(mesh.indices[i] < mesh.vertCount);
+        check(isfinite(maps.normalScale));
+        checkMap(&maps.normal, &image);
+        checkMap(&maps.finish, &image);
+        if (image.rgba == NULL) {
+            check(maps.normal.rgba == NULL && maps.finish.rgba == NULL);
+        }
+        scene3dGltfImageFree(&image);
+        scene3dGltfMapsFree(&maps);
+    } else {
+        check(why != NULL && why[0] != '\0');
+        check(mesh.vertCount == 0 && mesh.indexCount == 0);
+        check(image.rgba == NULL && image.width == 0);
+        check(maps.normal.rgba == NULL && maps.normal.width == 0);
+        check(maps.finish.rgba == NULL && maps.finish.width == 0);
     }
 
     why = NULL;

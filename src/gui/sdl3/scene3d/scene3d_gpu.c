@@ -155,6 +155,10 @@ typedef struct Scene3dFragmentUniforms {
    * and one over how many squares a copy of it covers. */
   float groundLayer[SCENE3D_GPU_SURFACE_ROWS][4];
   float groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
+  /* A model's maps at ultra quality (Scene3dGpuDraw.normalMap): 1 where the
+   * draw has a normal map, 1 where it has a finish map, the normal map's
+   * scale, not used. */
+  float maps[4];
   /* Ultra quality's light: 1 to light surfaces as ultra does, then not
    * used; and the sky at the horizon, which metal and paint reflect. */
   float rich[4];
@@ -166,6 +170,10 @@ typedef struct Scene3dFragmentUniforms {
    * glints towards; 1 with a sky, 0 to glint towards the light instead. */
   float sunWay[4];
 } Scene3dFragmentUniforms;
+
+/* The textures scene3d.frag.hlsl reads: the draw's own, the shadow map, the
+ * lit map, the ground's images, and a model's normal map and finish map. */
+#define SCENE3D_FRAG_SAMPLERS 6
 
 /* scene3d.frag.hlsl has five rows of each. */
 typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
@@ -827,7 +835,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kVertCode =
       SCENE3D_SHADER_CODE(kScene3dVert, 0, 1);
   static const Scene3dShaderCode kFragCode =
-      SCENE3D_SHADER_CODE(kScene3dFrag, 4, 1);
+      SCENE3D_SHADER_CODE(kScene3dFrag, SCENE3D_FRAG_SAMPLERS, 1);
   static const Scene3dShaderCode kScreenCode =
       SCENE3D_SHADER_CODE(kScene3dScreenVert, 0, 0);
   static const Scene3dShaderCode kSkyCode =
@@ -2576,13 +2584,26 @@ static void scene3dDrawMotion(const Scene3dGpuDraw *draw, float model[16],
 static bool scene3dThinnedAdd(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                               Uint32 first, Uint32 count);
 
+/* A draw's normal map and finish map into two bindings, white for one it
+ * does not have. */
+static void scene3dMapsBinding(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
+                               SDL_GPUTextureSamplerBinding binding[2]) {
+  const Scene3dGpuTexture *maps[2] = {draw->normalMap, draw->finishMap};
+  for (int i = 0; i < 2; i++) {
+    binding[i].texture = maps[i] != NULL ? maps[i]->texture : gpu->white;
+    binding[i].sampler =
+        maps[i] != NULL ? maps[i]->sampler : gpu->samplerNearest;
+  }
+}
+
 /* Draws `count` indices of a draw's mesh from `first` into the frame, through
  * the pipeline its flags pick, with `blend` added to them, or depth alone
  * while gpu->thinDepth. A solid draw whose trees are thinned is kept to be
  * drawn again at the end. */
 static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
                              uint32_t blend, Uint32 first, Uint32 count,
-                             SDL_GPUTextureSamplerBinding samplers[4],
+                             SDL_GPUTextureSamplerBinding
+                                 samplers[SCENE3D_FRAG_SAMPLERS],
                              SDL_GPUBufferBinding *vertexBinding,
                              SDL_GPUBufferBinding *indexBinding) {
   int pipeline =
@@ -2613,6 +2634,12 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   gpu->fragmentUniforms.more[3] = (pipeline & SCENE3D_DRAW_BLEND) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[0] = (draw->flags & SCENE3D_DRAW_LIT) ? 1.0f : 0.0f;
   gpu->fragmentUniforms.lit[1] = gpu->litSquares ? 1.0f : 0.0f;
+  /* A model's maps, read at ultra quality alone. */
+  gpu->fragmentUniforms.maps[0] =
+      gpu->ultra && draw->normalMap != NULL ? 1.0f : 0.0f;
+  gpu->fragmentUniforms.maps[1] =
+      gpu->ultra && draw->finishMap != NULL ? 1.0f : 0.0f;
+  gpu->fragmentUniforms.maps[2] = draw->normalScale;
   SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
                                sizeof gpu->vertexUniforms);
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
@@ -2620,8 +2647,9 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
 
   /* The draw's texture, then the shadow map (plain white, which reads as
    * nothing in the way, in a frame without shadows), then how lit each
-   * square is, then the ground's images. */
-  SDL_memset(samplers, 0, 4 * sizeof samplers[0]);
+   * square is, then the ground's images, then a model's maps (white where it
+   * has none, which the shader then does not read). */
+  SDL_memset(samplers, 0, SCENE3D_FRAG_SAMPLERS * sizeof samplers[0]);
   if (draw->texture != NULL) {
     samplers[0].texture = draw->texture->texture;
     samplers[0].sampler = draw->texture->sampler;
@@ -2633,7 +2661,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   samplers[1].sampler = gpu->samplerNearest;
   scene3dLitBinding(gpu, &samplers[2]);
   scene3dGroundBinding(gpu, &samplers[3]);
-  SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, 4);
+  scene3dMapsBinding(gpu, draw, &samplers[4]);
+  SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, SCENE3D_FRAG_SAMPLERS);
 
   SDL_zerop(vertexBinding);
   SDL_zerop(indexBinding);
@@ -2973,7 +3002,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     return;
   }
 
-  SDL_GPUTextureSamplerBinding samplers[4];
+  SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
   SDL_GPUBufferBinding vertexBinding, indexBinding;
   bool drew = false;
   gpu->thinning = inView && scene3dThinsTrees(gpu, mesh, centre, radius);
@@ -3057,6 +3086,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     samplers[1].sampler = gpu->samplerNearest;
     scene3dLitBinding(gpu, &samplers[2]);
     scene3dGroundBinding(gpu, &samplers[3]);
+    scene3dMapsBinding(gpu, draw, &samplers[4]);
     SDL_zero(vertexBinding);
     SDL_zero(indexBinding);
     vertexBinding.buffer = mesh->vertexBuffer;
@@ -3078,7 +3108,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                                  &gpu->shadowFragmentUniforms,
                                  sizeof gpu->shadowFragmentUniforms);
   samplers[1].texture = gpu->white;
-  SDL_BindGPUFragmentSamplers(gpu->shadowPass, 0, samplers, 4);
+  SDL_BindGPUFragmentSamplers(gpu->shadowPass, 0, samplers,
+                              SCENE3D_FRAG_SAMPLERS);
   SDL_BindGPUVertexBuffers(gpu->shadowPass, 0, &vertexBinding, 1);
   SDL_BindGPUIndexBuffer(gpu->shadowPass, &indexBinding,
                          SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -3399,7 +3430,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   }
   for (int i = 0; i < gpu->keptCount; i++) {
     const Scene3dKept *k = &gpu->kept[i];
-    SDL_GPUTextureSamplerBinding samplers[4];
+    SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
     SDL_GPUBufferBinding vertexBinding, indexBinding;
     if (k->count == 0 || (k->draw.mesh == NULL && gpu->batchCount == 0)) {
       continue;
@@ -3424,7 +3455,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
       gpu->thinDepth = pass == 0;
       for (int i = 0; i < gpu->thinnedCount; i++) {
         const Scene3dKept *k = &gpu->thinned[i];
-        SDL_GPUTextureSamplerBinding samplers[4];
+        SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
         SDL_GPUBufferBinding vertexBinding, indexBinding;
         scene3dDrawRange(gpu, &k->draw, SCENE3D_DRAW_BLEND, k->first,
                          k->count, samplers, &vertexBinding, &indexBinding);

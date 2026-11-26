@@ -69,7 +69,11 @@
  *    one id, so that their models are drawn with one texture:
  *    an explosion's eight stages painted from one sheet cost
  *    one texture, not eight. What the image's alpha does is
- *    each part's alphaMode (scene3dGltfReadImage).
+ *    each part's alphaMode (scene3dGltfReadImage). A file's
+ *    normal map and finish map (Maps in scene3d_gltf.h) come
+ *    with its image and belong to it, decoded and kept with it
+ *    and counted in it: files share an id only where their
+ *    images and maps are all the very same.
  *    A tank on a boat put together from tank.glb and boat.glb
  *    takes tank.glb's, and its boat is drawn in its vertex
  *    colours: where boat.glb has an image the provider is
@@ -219,8 +223,10 @@ extern "C" {
 
 /* The most bytes of files, decoded images and models read kept at once, unless
  * scene3dSkinSetByteCap says otherwise. The built-in models' files come to
- * under a megabyte; an image of SCENE3D_GLTF_IMAGE_SIDE_MAX square is 4 MB. */
-#define SCENE3D_SKIN_BYTES_MAX (16u * 1024u * 1024u)
+ * under a megabyte; an image of SCENE3D_GLTF_IMAGE_SIDE_MAX square is 4 MB,
+ * and 12 MB with its normal map and finish map. Room for four files at the
+ * reader's limit, as there was before the maps. */
+#define SCENE3D_SKIN_BYTES_MAX (40u * 1024u * 1024u)
 
 /* The most models kept as files gave them, one for each file and colour. A
  * chunk's pillboxes, bases, boats and mines are a few dozen at most: the
@@ -346,6 +352,12 @@ typedef struct Scene3dSkinImage {
   const uint8_t *rgba;
   int            width, height;
   unsigned       id;
+  /* The file's normal map and finish map, each width * height * 4 bytes as
+   * scene3dGltfReadMaps gives them, or NULL for none; normalScale is the
+   * normal map's scale. Owned and kept as rgba is. */
+  const uint8_t *normal;
+  const uint8_t *finish;
+  float          normalScale;
 } Scene3dSkinImage;
 
 /* scene3dSkinBuild with the model's image where it has one, which its

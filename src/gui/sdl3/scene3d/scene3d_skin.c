@@ -82,8 +82,13 @@ typedef struct SkinFile {
                                     is not drawn somewhere it is used */
   unsigned imageId;              /* its image's, once it is known to have
                                     one; 0 for none */
-  uint8_t *image;                /* the decoded image while it is kept */
+  uint8_t *image;                /* the decoded image while it is kept, and
+                                    after it its normal map and then its
+                                    finish map where it has them, each the
+                                    image's size (imagePlanes) */
   int      imageW, imageH;
+  bool     hasNormal, hasFinish;  /* its image has those maps */
+  float    normalScale;           /* the normal map's scale */
   bool     tree;                 /* one of the trees' files, which go
                                     together, and whose image is made
                                     solid */
@@ -237,8 +242,66 @@ static SkinMesh *meshOldest(Scene3dSkin *s) {
 
 /* ---- the files ---- */
 
+/* How many images of the image's size a file's image holds: the image
+ * and its maps. */
+static size_t imagePlanes(const SkinFile *f) {
+  return 1u + (f->hasNormal ? 1u : 0u) + (f->hasFinish ? 1u : 0u);
+}
+
 static size_t imageBytes(const SkinFile *f) {
-  return (size_t)f->imageW * (size_t)f->imageH * 4u;
+  return (size_t)f->imageW * (size_t)f->imageH * 4u * imagePlanes(f);
+}
+
+/* A file's image, its maps and the size of them, read from its bytes into
+ * one block as SkinFile.image holds them, and the model into m. False with
+ * *why saying why where the file does not read or there is no memory;
+ * *block NULL where it has no image. */
+static bool readImages(const SkinFile *f, Scene3dMesh *m, uint8_t **block,
+                       int *width, int *height, bool *hasNormal,
+                       bool *hasFinish, float *normalScale, const char **why) {
+  Scene3dGltfImage image;
+  Scene3dGltfMaps maps;
+  size_t plane, planes;
+  bool ok;
+  *block = NULL;
+  *width = *height = 0;
+  *hasNormal = *hasFinish = false;
+  *normalScale = 1.0f;
+  ok = scene3dGltfReadMaps(m, &image, &maps, true, f->data, f->size, NULL,
+                           why);
+  if (!ok || image.rgba == NULL) {
+    scene3dGltfImageFree(&image);
+    scene3dGltfMapsFree(&maps);
+    return ok;
+  }
+  *width = image.width;
+  *height = image.height;
+  *hasNormal = maps.normal.rgba != NULL;
+  *hasFinish = maps.finish.rgba != NULL;
+  *normalScale = maps.normalScale;
+  plane = (size_t)image.width * (size_t)image.height * 4u;
+  planes = 1u + (*hasNormal ? 1u : 0u) + (*hasFinish ? 1u : 0u);
+  if (planes == 1u) {
+    *block = image.rgba;
+    image.rgba = NULL;
+  } else {
+    *block = (uint8_t *)malloc(plane * planes);
+    if (*block == NULL) {
+      ok = false;
+      *why = "out of memory";
+    } else {
+      size_t at = plane;
+      memcpy(*block, image.rgba, plane);
+      if (*hasNormal) {
+        memcpy(*block + at, maps.normal.rgba, plane);
+        at += plane;
+      }
+      if (*hasFinish) memcpy(*block + at, maps.finish.rgba, plane);
+    }
+  }
+  scene3dGltfImageFree(&image);
+  scene3dGltfMapsFree(&maps);
+  return ok;
 }
 
 static void fileRelease(Scene3dSkin *s, SkinFile *f) {
@@ -380,7 +443,8 @@ static unsigned imageIdOf(Scene3dSkin *s, SkinFile *f, const uint8_t *rgba) {
     SkinFile *g = &s->file[i];
     if (g == f || g->imageId == 0 || g->state != FILE_GOOD ||
         g->imageW != f->imageW || g->imageH != f->imageH ||
-        g->imageHash != f->imageHash) {
+        g->hasNormal != f->hasNormal || g->hasFinish != f->hasFinish ||
+        g->normalScale != f->normalScale || g->imageHash != f->imageHash) {
       continue;
     }
     if (imageReady(s, g) &&
@@ -427,29 +491,38 @@ static bool fetch(Scene3dSkin *s, SkinFile *f) {
  * first time it is wanted and remembered. */
 static bool fileReady(Scene3dSkin *s, SkinFile *f) {
   const char *why = NULL;
-  Scene3dGltfImage image;
+  uint8_t *block = NULL;
+  int width, height;
+  bool hasNormal, hasFinish;
+  float normalScale;
   if (f == NULL || f->state == FILE_MISSING || f->state == FILE_BAD) {
     return false;
   }
   if (f->state == FILE_GOOD) return true;
   if (!fetch(s, f)) return false;
-  /* Read with its image, which is decoded and kept for every colour. */
-  if (!scene3dGltfReadImage(&s->read, &image, true, f->data, f->size, NULL,
-                            &why) ||
+  /* Read with its image and maps, which are decoded and kept for every
+     colour. */
+  if (!readImages(f, &s->read, &block, &width, &height, &hasNormal,
+                  &hasFinish, &normalScale, &why) ||
       !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
-    scene3dGltfImageFree(&image);
+    free(block);
     refuse(s, f, why);
     return false;
   }
-  if (image.rgba != NULL) {
+  if (block != NULL) {
     bool madeSolid;
-    f->imageW = image.width;
-    f->imageH = image.height;
+    f->imageW = width;
+    f->imageH = height;
+    f->hasNormal = hasNormal;
+    f->hasFinish = hasFinish;
+    f->normalScale = normalScale;
     /* A forest is never see-through. */
-    madeSolid = f->tree && imageSolid(image.rgba, f->imageW, f->imageH);
-    f->imageHash = imageSum(image.rgba, f->imageW, f->imageH);
-    f->imageId = imageIdOf(s, f, image.rgba);
-    f->image = image.rgba;
+    madeSolid = f->tree && imageSolid(block, f->imageW, f->imageH);
+    /* The sum and the sameness are over the maps as well. */
+    f->imageHash =
+        imageSum(block, f->imageW, f->imageH * (int)imagePlanes(f));
+    f->imageId = imageIdOf(s, f, block);
+    f->image = block;
     s->held += imageBytes(f);
     if (madeSolid) {
       remark(s, f, REMARK_IMAGE,
@@ -503,20 +576,24 @@ static const Scene3dMesh *fileMesh(Scene3dSkin *s, SkinFile *f,
 static bool imageReady(Scene3dSkin *s, SkinFile *f) {
   if (f->imageId == 0) return false;
   if (f->image == NULL) {
-    Scene3dGltfImage image;
+    uint8_t *block = NULL;
+    int width, height;
+    bool hasNormal, hasFinish;
+    float normalScale;
     Scene3dMesh m;
     const char *why = NULL;
     bool ok;
     if (!fetch(s, f)) return false;
     scene3dMeshInit(&m);
-    ok = scene3dGltfReadImage(&m, &image, true, f->data, f->size, NULL, &why);
+    ok = readImages(f, &m, &block, &width, &height, &hasNormal, &hasFinish,
+                    &normalScale, &why);
     scene3dMeshFree(&m);
-    if (!ok || image.rgba == NULL || image.width != f->imageW ||
-        image.height != f->imageH) {
-      scene3dGltfImageFree(&image);
+    if (!ok || block == NULL || width != f->imageW || height != f->imageH ||
+        hasNormal != f->hasNormal || hasFinish != f->hasFinish) {
+      free(block);
       return false;
     }
-    f->image = image.rgba;
+    f->image = block;
     s->held += imageBytes(f);
     if (f->tree) imageSolid(f->image, f->imageW, f->imageH);
   }
@@ -1383,6 +1460,8 @@ void scene3dSkinDrop(Scene3dSkin *s) {
     f->imageId = 0;
     f->imageHash = 0;
     f->imageW = f->imageH = 0;
+    f->hasNormal = f->hasFinish = false;
+    f->normalScale = 1.0f;
     f->used = 0;
     f->remarked = 0;
   }
@@ -1417,6 +1496,19 @@ void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap) {
   if (s == NULL) return;
   s->cap = cap;
   settle(s, NULL);
+}
+
+/* Hands over f's image and maps, which imageReady has. */
+static void imageGive(Scene3dSkinImage *image, const SkinFile *f) {
+  size_t plane = (size_t)f->imageW * (size_t)f->imageH * 4u;
+  image->rgba = f->image;
+  image->width = f->imageW;
+  image->height = f->imageH;
+  image->id = f->imageId;
+  image->normal = f->hasNormal ? f->image + plane : NULL;
+  image->finish =
+      f->hasFinish ? f->image + plane * (f->hasNormal ? 2u : 1u) : NULL;
+  image->normalScale = f->normalScale;
 }
 
 Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
@@ -1478,10 +1570,7 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     /* Wings beat on a bird alone. */
     if ((int)kind != (int)SCENE3D_MODEL_BIRD) wingsDrawn(out, verts);
     if (image != NULL && from != NULL && imageReady(s, from)) {
-      image->rgba = from->image;
-      image->width = from->imageW;
-      image->height = from->imageH;
-      image->id = from->imageId;
+      imageGive(image, from);
     } else {
       stripUv(out, verts);
     }
@@ -1510,10 +1599,7 @@ bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id,
     SkinFile *f = &s->file[i];
     if (f->imageId != id || f->state != FILE_GOOD) continue;
     if (!imageReady(s, f)) return false;
-    image->rgba = f->image;
-    image->width = f->imageW;
-    image->height = f->imageH;
-    image->id = f->imageId;
+    imageGive(image, f);
     return true;
   }
   return false;
