@@ -534,9 +534,11 @@ Finish modelFinish(float material, float3 c) {
   float metal = grey * (1.0 - smoothstep(0.70, 0.82, top)) *
                 lerp(0.55, 1.0, dark);
   float dull = max(earth, (1.0 - smoothstep(0.30, 0.50, top)) * (1.0 - grey));
-  float rough = lerp(lerp(0.30, 0.85, dull), lerp(0.42, 0.34, dark), metal);
-  float shine = lerp(lerp(1.0, 0.25, dull), 1.0, metal);
-  float coat = (1.0 - dull) * (1.0 - metal);
+  /* Paint is a satin coat, not a polished one, so that a painted tank sits
+   * with the ground round it. */
+  float rough = lerp(lerp(0.50, 0.85, dull), lerp(0.42, 0.34, dark), metal);
+  float shine = lerp(lerp(0.60, 0.25, dull), 1.0, metal);
+  float coat = 0.45 * (1.0 - dull) * (1.0 - metal);
   return finishOf(metal, rough, shine, coat);
 }
 
