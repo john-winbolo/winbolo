@@ -3186,7 +3186,52 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= groundImage;
   }
 
-  if (uShadow.w > 0.0 && material > 1.5 && material < 6.5 && normal.y > 0.7) {
+  if (uShadow.w > 0.0 && uRich.x > 0.5) {
+    /* Ultra quality's line along the edges of the map's squares: thinner
+     * and fainter than the line below, on level ground and roads only, not
+     * on water, a water square's bed or the tops of walls. It is strongest
+     * round the point the camera looks at and gone ten squares from it, and
+     * only a trace on remembered ground. Where the ground is dark the line
+     * is a little lighter than it, elsewhere a little darker, so it shows on
+     * both. The point looked at is the middle of the screen: the way to it
+     * is the way to this pixel less the pixel's distance from the middle
+     * times how the way changes from one pixel to the next, and it meets
+     * the ground, taken to lie level at nothing, ahead of the eye. */
+    float3 way = normalize(input.worldPos - uCameraPos.xyz);
+    float2 fromMiddle = input.pixelPos.xy - 0.5 / max(uBlast.zw, 1e-6);
+    float3 ahead = normalize(way - ddx(way) * fromMiddle.x -
+                             ddy(way) * fromMiddle.y);
+    float2 aim = uCameraPos.xz +
+                 ahead.xz * (max(uCameraPos.y, 0.0) / max(-ahead.y, 0.05));
+    bool onGround = (material > 2.5 && material < 3.5) ||
+                    (material > 4.5 && material < 5.5) ||
+                    (((material > 3.5 && material < 4.5) ||
+                      (material > 5.5 && material < 6.5)) &&
+                     input.worldPos.y < 0.25);
+    if (onGround && normal.y > 0.7 &&
+        !(ultraLook && ultraOwn == U_KIND_WATER)) {
+      float strength = uShadow.w;
+      float reach = clamp(strength, 1.0, 2.5);
+      float fromAim = length(input.worldPos.xz - aim);
+      float show = (1.0 - smoothstep(3.0 * reach, 10.0 * reach, fromAim)) *
+                   (1.0 - smoothstep(0.03 * reach, 0.08 * reach, pixel)) *
+                   (1.0 - 0.85 * forgotten);
+      if (show > 0.0) {
+        /* Half a hundredth of a square each side of the edge, or half a
+         * pixel where that is wider, its sides softened over a pixel so it
+         * does not step or crawl. */
+        float2 off = abs(frac(input.worldPos.xz + 0.5) - 0.5);
+        float2 soft = max(across, float2(1e-4, 1e-4)) * 0.5;
+        float2 width = max(float2(0.005, 0.005), soft);
+        float2 edge = 1.0 - smoothstep(width - soft, width + soft, off);
+        float lines = max(edge.x, edge.y) * show;
+        float grey = dot(colour.rgb, float3(0.30, 0.59, 0.11));
+        float shift = lerp(0.12, -0.09, smoothstep(0.10, 0.22, grey));
+        colour.rgb *= 1.0 + clamp(shift * strength, -0.6, 0.5) * lines;
+      }
+    }
+  } else if (uShadow.w > 0.0 && material > 1.5 && material < 6.5 &&
+             normal.y > 0.7) {
     /* A faint line along the edges of the map's squares, on the ground, the
      * water and the tops of walls, to judge distance by. It is a hundredth
      * of a square each side of the edge, softened over a pixel, and fades
