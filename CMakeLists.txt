@@ -8669,7 +8669,7 @@ add_executable(Scene3dDump EXCLUDE_FROM_ALL
     src/third_party/stb/stb_image_write_impl.c)
 target_include_directories(Scene3dDump PRIVATE src/bolo/public src/gui/sdl3
                            ${cjson_SOURCE_DIR})
-target_link_libraries(Scene3dDump PRIVATE cjson stb_image)
+target_link_libraries(Scene3dDump PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
     target_link_libraries(Scene3dDump PRIVATE m)
 endif()
