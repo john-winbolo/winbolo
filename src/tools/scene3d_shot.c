@@ -447,6 +447,21 @@ static void shotFill(ShotMap *m, int x0, int y0, int x1, int y1,
   }
 }
 
+/* Makes the squares a list of x,y pairs names the terrain given: what
+ * --wreck and --rubble do. */
+static void shotSetSquares(ShotMap *m, const char *list, uint8_t terrain) {
+  const char *at = list;
+  while (at != NULL && *at != '\0') {
+    int x, y, used = 0;
+    if (sscanf(at, "%d,%d%n", &x, &y, &used) != 2) return;
+    if (x >= 0 && x < MAP_ARRAY_SIZE && y >= 0 && y < MAP_ARRAY_SIZE) {
+      m->terrain[x][y] = terrain;
+    }
+    at += used;
+    if (*at == ',') at++;
+  }
+}
+
 /* Where the sample map's tank stands. */
 #define SAMPLE_TANK_MX 40
 #define SAMPLE_TANK_MY 40
@@ -1508,6 +1523,8 @@ typedef struct Options {
   int         unseen[4]; /* a block of squares nobody has seen: x0, y0, x1, y1 */
   bool        unseenGiven;
   const char *terrainOut; /* where to write the map's terrain as text */
+  const char *wreck;      /* squares turned to half buildings: x,y,x,y... */
+  const char *rubble;     /* squares turned to rubble, the same way */
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
   float       time;       /* the frame's clock, seconds */
@@ -1590,7 +1607,9 @@ static int usage(void) {
           "                   [--heights file.raw] ...\n"
           "       --unseen x0,y0,x1,y1 makes a block of squares ones\n"
           "       nobody has seen; --terrain file.txt writes the map's\n"
-          "       terrain, a hex digit to a square\n"
+          "       terrain, a hex digit to a square; --wreck x,y[,x,y...]\n"
+          "       and --rubble x,y[,x,y...] make those squares half\n"
+          "       buildings or rubble\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
@@ -1648,6 +1667,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   memset(o->unseen, 0, sizeof o->unseen);
   o->unseenGiven = false;
   o->terrainOut = NULL;
+  o->wreck = NULL;
+  o->rubble = NULL;
   o->eyeGiven = false;
   o->allLive = false;
   o->time = 0.0f;
@@ -1862,6 +1883,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->unseenGiven = true;
     } else if (strcmp(arg, "--terrain") == 0) {
       o->terrainOut = value;
+    } else if (strcmp(arg, "--wreck") == 0) {
+      o->wreck = value;
+    } else if (strcmp(arg, "--rubble") == 0) {
+      o->rubble = value;
     } else if (strcmp(arg, "--eye") == 0) {
       if (!parseVec3(value, &o->eye)) return false;
       o->eyeGiven = true;
@@ -2716,6 +2741,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok && o->focusGiven) {
       map.focusX = o->focusX;
       map.focusY = o->focusY;
+    }
+    if (ok) {
+      shotSetSquares(&map, o->wreck, HALFBUILDING);
+      shotSetSquares(&map, o->rubble, RUBBLE);
     }
     if (ok && o->hills && o->heights == NULL) {
       /* Rolling ground, level along the river, with a block of high ground
