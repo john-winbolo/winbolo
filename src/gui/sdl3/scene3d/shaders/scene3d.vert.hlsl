@@ -171,6 +171,34 @@ VertexOutput main(VertexInput input) {
     normal = float3(0.0, 1.0, 0.0);
     material = input.tag.y > 3.5 ? 7.0 : 1.0;
   }
+  if (material > 19.5 && material < 20.5) {
+    /* A soft lobe (Soft lobes in scene3d_models.h), drawn at ultra quality:
+     * its middle laid out as a facing shape's is and lifted straight up by
+     * uv.y, and its corner across and up the picture round that, as the
+     * drawer's batch places it. The fragment shader is handed the corner in
+     * radii and the radius, and the lobe as placed. */
+    float3 origin = mul(uModel, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+    float3 across = mul(uModel, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+    float scale = length(across);
+    float inverse = scale > 1e-9 ? 1.0 / scale : 1.0;
+    float turnCos = across.x * inverse, turnSin = across.z * inverse;
+    float3 toEye = uEye.xyz - origin;
+    float away = length(toEye);
+    toEye = away < 1e-6 ? float3(0.0, 1.0, 0.0) : toEye / away;
+    float3 right = float3(toEye.z, 0.0, -toEye.x);
+    float wide = length(right);
+    right = wide < 1e-4 ? float3(1.0, 0.0, 0.0) : right / wide;
+    float3 up = cross(toEye, right);
+    float x = (pos.x * turnCos - pos.y * turnSin) * scale;
+    float y = (pos.x * turnSin + pos.y * turnCos) * scale;
+    float r = input.normal.z * scale;
+    world.xyz = origin + right * (x + input.normal.x * r) +
+                up * (y + input.normal.y * r) + toEye * (pos.z * scale);
+    world.y += input.uv.y * scale;
+    normal = float3(input.normal.xy, r);
+    uv = float2(-1.0, -1.0);
+    material = 21.0;
+  }
   bool hidden = false;
   bool canopy = material > 14.5 && material < 15.5;
   bool leaves = material > 8.5 && material < 9.5;

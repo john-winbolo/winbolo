@@ -57,7 +57,8 @@ typedef enum Scene3dModelKind {
   SCENE3D_MODEL_EXPLOSION,     /* param: stage 0 (first) .. 7 (last) */
   SCENE3D_MODEL_PUFF,          /* smoke, dust or spray in the colour given.
                                   param: stage 0 (new) ..
-                                  SCENE3D_PUFF_STAGES - 1 (nearly gone) */
+                                  SCENE3D_PUFF_STAGES - 1 (nearly gone),
+                                  plus SCENE3D_PUFF_SOFT at ultra quality */
   SCENE3D_MODEL_MUZZLE_FLASH,  /* param: stage 0 (just fired) ..
                                   SCENE3D_MUZZLE_FLASH_STAGES - 1 */
   SCENE3D_MODEL_SPLASH,        /* a shell landing in water; y = 0 is the
@@ -273,9 +274,10 @@ bool scene3dModelExplosion(Scene3dMesh *out, int stage);
  * overlapping lobes that cools from white through yellow and orange to dark
  * red and turns into a column of dark smoke rising above it, dust rolling
  * out low, and a ring running out along the ground a quarter of a square
- * under the origin. Every lobe and wisp is a flat shape facing the eye
- * (SCENE3D_MATERIAL_FACING), so the whole of it but the ring is a picture
- * that turns to face the eye round the origin. variant (0 ..
+ * under the origin. Every lobe and wisp is a soft lobe (Soft lobes, below):
+ * the fire's ring of lobes is laid out in a picture that turns to face the
+ * eye round the origin, and what climbs, the fire's rise, the column of
+ * smoke and the dust, is lifted straight up the world. variant (0 ..
  * SCENE3D_BLAST_VARIANTS - 1) lays the lobes out another way; form is
  * SCENE3D_BLAST_SHELL, or SCENE3D_BLAST_BIG for a tank blowing up: more
  * lobes, a flash that lasts longer and a taller, blacker column. Every
@@ -340,6 +342,37 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
 #define SCENE3D_FLAME_FULL   SCENE3D_FLAME_STAGES
 #define SCENE3D_EMBERS       SCENE3D_SPARK_STAGES
 #define SCENE3D_EMBER_PHASES 6
+
+/* At ultra quality a puff of smoke is built soft, as the lobes below, with
+ * the param SCENE3D_PUFF_SOFT + stage. */
+#define SCENE3D_PUFF_SOFT    SCENE3D_PUFF_STAGES
+
+/* Soft lobes. Every lobe of smoke, dust, spray and fire in the fuller
+ * effects of ultra quality (the blast, the muzzle flash, the splash, the
+ * flame's glow, the hot shell's glow and the soft puff) is a shape of its
+ * own material, which the drawer turns to face the eye round its own middle
+ * and the fragment shader shades as a ball: a round body with a billowing
+ * edge that churns slowly, smoke lit from the sun's side and darker
+ * underneath, fire glowing from inside, and the whole faded out where it
+ * meets anything solid so that no hard line shows there. Its vertices hold:
+ *   pos     the lobe's middle in the shape's own picture plane, as
+ *           SCENE3D_MATERIAL_FACING has it: x across, y up the picture, z
+ *           towards the eye, turned round the draw's origin
+ *   uv      uv[0] SCENE3D_UV_NONE; uv[1] how far the middle is lifted
+ *           straight up in the world on top of that, so a column of smoke
+ *           climbs upward seen from any side and from above
+ *   normal  x and y the corner across and up the lobe in its radii, z the
+ *           radius
+ *   tag     SCENE3D_MATERIAL_SOFT and, carried, a number 0..1 that keeps
+ *           its billows unlike its neighbours', plus SCENE3D_SOFT_GLOW
+ *           where it glows
+ *   alpha   the same at every corner: how thick the lobe is at its middle
+ * Every vertex of a lobe says the same but its corner. The drawer's batch
+ * places a lobe where it is drawn and names it SCENE3D_MATERIAL_SOFT_PLACED,
+ * which the vertex shader then leaves where it is. */
+#define SCENE3D_MATERIAL_SOFT        20.0f
+#define SCENE3D_MATERIAL_SOFT_PLACED 21.0f
+#define SCENE3D_SOFT_GLOW            4.0f
 
 /* A small see-through cloud centred on the origin in `colour`, which grows
  * and thins with its stage: smoke, dust, spray. */

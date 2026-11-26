@@ -1707,22 +1707,58 @@ static void heatColour(uint8_t out[4], float heat) {
   mixRgb(out, kRamp[k], kRamp[k + 1], f - (float)k);
 }
 
-/* A soft round blob facing the eye (addSoftDisc), glowing or lit as smoke.
- * Nothing is added for one too faint or too small to show. */
+/* A soft lobe (Soft lobes in scene3d_models.h) of radius r round (x, y, z)
+ * in the picture plane, lifted `rise` straight up, glowing or lit as smoke:
+ * a hexagon just round the circle the fragment shader shades, four
+ * triangles. turn and the place keep its billows its own. Nothing is added
+ * for one too faint or too small to show. */
+static bool addRisingLobe(Scene3dMesh *out, float x, float y, float rise,
+                          float z, float r, float turn, const uint8_t rgb[4],
+                          float alpha, bool glow) {
+  /* The hexagon's corners, in radii: its sides touch the circle. */
+  const float corner = 1.0f / cosf(PI_F / 6.0f);
+  float seed;
+  uint32_t base;
+  int a = (int)(alpha + 0.5f), i;
+  if (a <= 2 || r <= 0.003f) return true;
+  if (a > 254) a = 254;
+  if (!scene3dMeshReserve(out, 6u, 12u)) return false;
+  seed = turn * 0.618f + x * 3.7f + y * 5.3f + rise * 2.9f + z * 1.9f;
+  seed -= floorf(seed);
+  base = out->vertCount;
+  for (i = 0; i < 6; i++) {
+    Scene3dVertex *v = &out->verts[out->vertCount++];
+    float ang = (float)i * (PI_F / 3.0f);
+    v->pos[0] = x;
+    v->pos[1] = y;
+    v->pos[2] = z;
+    v->normal[0] = cosf(ang) * corner;
+    v->normal[1] = sinf(ang) * corner;
+    v->normal[2] = r;
+    v->uv[0] = SCENE3D_UV_NONE;
+    v->uv[1] = rise;
+    v->tag[0] = SCENE3D_MATERIAL_SOFT;
+    v->tag[1] = seed + (glow ? SCENE3D_SOFT_GLOW : 0.0f);
+    v->rgba[0] = rgb[0];
+    v->rgba[1] = rgb[1];
+    v->rgba[2] = rgb[2];
+    v->rgba[3] = (uint8_t)a;
+  }
+  for (i = 1; i < 5; i++) {
+    out->indices[out->indexCount++] = base;
+    out->indices[out->indexCount++] = base + (uint32_t)i;
+    out->indices[out->indexCount++] = base + (uint32_t)i + 1u;
+  }
+  return true;
+}
+
+/* A soft lobe with nothing lifted: its place is in the picture plane alone.
+ * sides is what the flat discs these once were had, and is not needed. */
 static bool addLobe(Scene3dMesh *out, float x, float y, float z, float r,
                     int sides, float turn, const uint8_t rgb[4], float alpha,
                     bool glow) {
-  uint32_t first = out->vertCount, i;
-  int a = (int)(alpha + 0.5f);
-  if (a <= 2 || r <= 0.003f) return true;
-  if (a > 254) a = 254;
-  if (!addSoftDisc(out, x, y, z, r, sides, turn, rgb, a)) return false;
-  if (glow) {
-    for (i = first; i < out->vertCount; i++) {
-      out->verts[i].tag[1] = SCENE3D_FACING_GLOW;
-    }
-  }
-  return true;
+  (void)sides;
+  return addRisingLobe(out, x, y, 0.0f, z, r, turn, rgb, alpha, glow);
 }
 
 /* Gives every vertex from firstVert on an alpha that runs from a0 where its
@@ -1892,9 +1928,10 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
     float reach = (0.10f + 0.36f * sqrtf(t)) * (0.55f + 0.45f * bitsUnit(h, 0));
     uint8_t col[4];
     mixRgb(col, kDust, kDustOld, t);
-    ok = addLobe(out, side * reach, -0.17f + 0.05f * bitsUnit(h, 8) + 0.04f * t,
-                 -0.06f, (0.09f + 0.14f * t) * grow, 6, bitsUnit(h, 16) * 3.0f,
-                 col, 150.0f * powf(1.0f - t, 0.7f), false);
+    ok = addRisingLobe(out, side * reach, 0.0f,
+                       -0.17f + 0.05f * bitsUnit(h, 8) + 0.04f * t, -0.06f,
+                       (0.09f + 0.14f * t) * grow, bitsUnit(h, 16) * 3.0f, col,
+                       150.0f * powf(1.0f - t, 0.7f), false);
   }
 
   /* The column of smoke climbing out of the top of the fire, behind it. */
@@ -1910,15 +1947,19 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
     uint8_t col[4];
     mixRgb(col, kSmokeNew, kSmokeOld, age);
     if (big) mixRgb(col, col, kSoot, 0.6f);
-    ok = addLobe(out, x, y, -0.05f, r, 7, bitsUnit(h, 24) * 3.0f, col, alpha,
-                 false);
+    /* Climbing straight up, and a little taller for it: seen from the
+       chase camera's height an upright climb looks shorter than one up the
+       picture. */
+    ok = addRisingLobe(out, x, 0.0f, y * 1.12f, -0.05f, r,
+                       bitsUnit(h, 24) * 3.0f, col, alpha, false);
   }
 
   /* The flash: a wide faint glow round everything at first, held up off
      the ground so that little of it is cut off there. */
   if (ok && stage <= 1) {
-    ok = addLobe(out, 0.0f, 0.14f, -0.03f, (stage == 0 ? 0.52f : 0.40f) * grow,
-                 10, 0.0f, kHalo, stage == 0 ? 150.0f : 70.0f, true);
+    ok = addRisingLobe(out, 0.0f, 0.0f, 0.14f, -0.03f,
+                       (stage == 0 ? 0.52f : 0.40f) * grow, 0.0f, kHalo,
+                       stage == 0 ? 150.0f : 70.0f, true);
   }
 
   /* The fire: lobes that roll out and up, each cooling from white through
@@ -1931,8 +1972,9 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
     float outward = 0.5f + 0.5f * bitsUnit(h, 8);
     float dist = kSpread[stage] * outward * grow;
     float x = cosf(a) * dist;
-    float y = sinf(a) * dist * 0.8f + kRise[stage] * (0.5f + 0.8f * bitsUnit(h, 16)) +
-              0.02f;
+    /* Rolled out round the middle in the picture, and risen straight up. */
+    float y = sinf(a) * dist * 0.8f + 0.02f;
+    float rise = kRise[stage] * (0.5f + 0.8f * bitsUnit(h, 16));
     float z = (bitsUnit(h, 24) - 0.5f) * 0.08f;
     float r = kSize[stage] * (0.75f + 0.5f * bitsUnit(h, 4)) * grow;
     float heat = 1.05f - t * (big ? 1.05f : 1.25f) - (outward - 0.5f) * 0.5f -
@@ -1943,28 +1985,30 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
       if (heat < 0.45f) {
         /* Smoke gathering round fire that is cooling. */
         mixRgb(col, kSmokeNew, kSoot, big ? 0.5f : 0.15f);
-        ok = addLobe(out, x, y + r * 0.2f, z - 0.01f, r * 1.25f, 7, turn, col,
-                     200.0f * clampUnit((0.45f - heat) / 0.25f), false);
+        ok = addRisingLobe(out, x, y + r * 0.2f, rise, z - 0.01f, r * 1.25f,
+                           turn, col,
+                           200.0f * clampUnit((0.45f - heat) / 0.25f), false);
       }
       heatColour(col, heat);
-      ok = ok && addLobe(out, x, y, z, r, 7, turn, col,
-                         stage == 0 ? 245.0f : 220.0f, true);
+      ok = ok && addRisingLobe(out, x, y, rise, z, r, turn, col,
+                               stage == 0 ? 245.0f : 220.0f, true);
       if (ok && heat > 0.3f) {
         /* A brighter middle, so each lobe reads as a rounded billow. */
         heatColour(col, heat + 0.25f);
-        ok = addLobe(out, x - r * 0.15f, y + r * 0.15f, z + 0.005f, r * 0.55f,
-                     5, turn, col, 190.0f, true);
+        ok = addRisingLobe(out, x - r * 0.15f, y + r * 0.15f, rise,
+                           z + 0.005f, r * 0.55f, turn, col, 190.0f, true);
       }
     } else {
       float age = clampUnit((0.12f - heat) / 0.5f);
       mixRgb(col, kSmokeNew, kSmokeOld, age);
       if (big) mixRgb(col, col, kSoot, 0.55f);
-      ok = addLobe(out, x, y, z, r * 1.3f, 7, turn, col,
-                   240.0f * (1.0f - 0.55f * t), false);
+      ok = addRisingLobe(out, x, y, rise, z, r * 1.3f, turn, col,
+                         240.0f * (1.0f - 0.55f * t), false);
       if (ok && heat > -0.18f) {
         heatColour(col, 0.12f);
-        ok = addLobe(out, x * 0.8f, y - r * 0.15f, z + 0.01f, r * 0.55f, 6,
-                     turn, col, 170.0f * (heat + 0.18f) / 0.30f, true);
+        ok = addRisingLobe(out, x * 0.8f, y - r * 0.15f, rise, z + 0.01f,
+                           r * 0.55f, turn, col,
+                           170.0f * (heat + 0.18f) / 0.30f, true);
       }
     }
   }
@@ -1975,11 +2019,12 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
     static const float kCoreAlpha[4] = { 254.0f, 235.0f, 175.0f, 120.0f };
     uint8_t col[4];
     heatColour(col, 1.0f - 0.12f * (float)stage);
-    ok = addLobe(out, 0.0f, 0.03f + kRise[stage] * 0.5f, 0.05f,
-                 kCore[stage] * grow, 8, 0.0f, col, kCoreAlpha[stage], true) &&
-         addLobe(out, 0.0f, 0.03f + kRise[stage] * 0.5f, 0.06f,
-                 kCore[stage] * grow * 0.55f, 8, 0.4f, col, kCoreAlpha[stage],
-                 true);
+    ok = addRisingLobe(out, 0.0f, 0.0f, 0.03f + kRise[stage] * 0.5f, 0.05f,
+                       kCore[stage] * grow, 0.0f, col, kCoreAlpha[stage],
+                       true) &&
+         addRisingLobe(out, 0.0f, 0.0f, 0.03f + kRise[stage] * 0.5f, 0.06f,
+                       kCore[stage] * grow * 0.55f, 0.4f, col,
+                       kCoreAlpha[stage], true);
   }
   return ok;
 }
@@ -2229,19 +2274,20 @@ static bool splashFull(Scene3dMesh *out, bool big, int stage) {
   /* Mist left low and wide as the column falls back. */
   for (i = 0; i < mists && ok && t > 0.3f; i++) {
     float side = (float)(i - 1) + (big ? 0.5f : 0.0f);
-    ok = addLobe(out, side * 0.22f * t * grow, 0.06f, -0.03f,
-                 (0.12f + 0.16f * t) * grow, 7, (float)i, kMist,
-                 120.0f * (1.0f - t), false);
+    ok = addRisingLobe(out, side * 0.22f * t * grow, 0.0f, 0.06f, -0.03f,
+                       (0.12f + 0.16f * t) * grow, (float)i, kMist,
+                       120.0f * (1.0f - t), false);
   }
-  /* The column: soft spray stacked up, thinning towards its top. */
+  /* The column: soft spray stacked straight up, thinning towards its top. */
   for (i = 0; i < lobes && ok && tall > 0.05f; i++) {
     uint32_t h = mixBits((uint32_t)i, 4049u);
     float up = ((float)i + 0.5f) / (float)lobes;
-    ok = addLobe(out, (bitsUnit(h, 0) - 0.5f) * 0.06f * (1.0f + 3.0f * t),
-                 tall * up, (bitsUnit(h, 8) - 0.5f) * 0.04f,
-                 (0.11f - 0.05f * up + 0.08f * t) * grow, 6,
-                 bitsUnit(h, 16) * 3.0f, kSpray,
-                 200.0f * (1.0f - 0.5f * up) * (1.0f - 0.6f * t), false);
+    ok = addRisingLobe(out,
+                       (bitsUnit(h, 0) - 0.5f) * 0.06f * (1.0f + 3.0f * t),
+                       0.0f, tall * up, (bitsUnit(h, 8) - 0.5f) * 0.04f,
+                       (0.11f - 0.05f * up + 0.08f * t) * grow,
+                       bitsUnit(h, 16) * 3.0f, kSpray,
+                       200.0f * (1.0f - 0.5f * up) * (1.0f - 0.6f * t), false);
   }
   /* Drops thrown out on arcs, gone into the water when they land. */
   for (i = 0; i < drops && ok; i++) {
@@ -2299,8 +2345,8 @@ static bool flameFull(Scene3dMesh *out, int stage) {
   if (stage < 0) stage = 0;
   stage %= SCENE3D_FLAME_STAGES;
   tall = kTall[stage];
-  ok = addLobe(out, 0.0f, 0.10f, 0.0f, 0.22f, 8, (float)stage, kHalo, 85.0f,
-               true) &&
+  ok = addRisingLobe(out, 0.0f, 0.0f, 0.10f, 0.0f, 0.22f, (float)stage,
+                     kHalo, 85.0f, true) &&
        addTongue(out, 0.0f, 0.0f, 0.0f, tall, 0.12f, kLean[stage][0],
                  kLean[stage][1], 6, 0.4f * (float)stage, kOuter, 190.0f,
                  0.0f) &&
@@ -2342,6 +2388,27 @@ static bool embersRising(Scene3dMesh *out, int phase) {
     }
   }
   return ok;
+}
+
+/* A puff of smoke at ultra quality (SCENE3D_PUFF_SOFT + stage): the puff of
+ * scene3dModelPuff as two soft lobes, one a little up and to one side of
+ * the other, which the fragment shader rounds and lights. */
+static bool puffSoft(Scene3dMesh *out, const uint8_t colour[4], int stage) {
+  uint8_t low[4];
+  float t, r, alpha;
+  if (colour == NULL) colour = kGrey;
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_PUFF_STAGES) stage = SCENE3D_PUFF_STAGES - 1;
+  t = (float)stage / (float)(SCENE3D_PUFF_STAGES - 1);
+  r = 0.09f + 0.19f * t;
+  darken(low, colour, 0.10f);
+  /* A soft lobe covers more of its circle than a disc clear at its rim, so
+     it is thinner at its middle for the same smoke. */
+  alpha = 125.0f * (1.0f - t) * (1.0f - t * 0.3f) + 12.0f;
+  return addLobe(out, 0.0f, 0.0f, 0.0f, r, 6, 0.3f + (float)stage, low,
+                 alpha, false) &&
+         addLobe(out, r * 0.42f, r * 0.38f, 0.01f, r * 0.74f, 6,
+                 1.1f + (float)stage, colour, alpha * 0.9f, false);
 }
 
 /* A thin wing from the side of a bird's body out to a point: a triangle
@@ -2616,6 +2683,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       }
       return scene3dModelExplosion(out, param);
     case SCENE3D_MODEL_PUFF:
+      if (param >= SCENE3D_PUFF_SOFT &&
+          param < SCENE3D_PUFF_SOFT + SCENE3D_PUFF_STAGES) {
+        return puffSoft(out, colour, param - SCENE3D_PUFF_SOFT);
+      }
       return scene3dModelPuff(out, colour, param);
     case SCENE3D_MODEL_MUZZLE_FLASH:
       if (param >= SCENE3D_FLASH_FULL &&

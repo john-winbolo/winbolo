@@ -672,6 +672,10 @@ struct Scene3dEntityState {
      points until it does. */
   bool               havePoints;
   Scene3dFixedPoints points;
+  /* The light the last build's explosions, gunfire and fires give at ultra
+     quality (scene3dEntitiesLightsIn). */
+  Scene3dBlastLight  light[SCENE3D_BLAST_LIGHTS_MAX];
+  int                lightCount;
 };
 
 /* The state every call without a state of its own works on. */
@@ -3179,6 +3183,117 @@ static void fxUltraBang(Scene3dEntityState *es, Scene3dPlacement *p, float x,
   th->scale = (big ? 1.25f : 1.0f) + 0.2f * fxHashUnit(seed, 4);
 }
 
+/* Adds a light at ultra quality, or joins it to one already within a little
+ * of it: the four tongues of a wreck's fire are one light. With every slot
+ * taken it puts out the dimmest, if that is dimmer than this one. */
+static void fxAddLight(Scene3dEntityState *es, const float pos[3], float reach,
+                       float r, float g, float b) {
+  Scene3dBlastLight *l;
+  float bright = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  int i, dimmest = -1;
+  float least = bright;
+  if (bright <= 0.01f) return;
+  for (i = 0; i < es->lightCount; i++) {
+    float dx, dy, dz, them, all;
+    l = &es->light[i];
+    dx = l->pos[0] - pos[0];
+    dy = l->pos[1] - pos[1];
+    dz = l->pos[2] - pos[2];
+    if (dx * dx + dy * dy + dz * dz < 0.40f * 0.40f) {
+      them = l->rgb[0] > l->rgb[1] ? l->rgb[0] : l->rgb[1];
+      if (l->rgb[2] > them) them = l->rgb[2];
+      all = them + bright;
+      l->pos[0] = (l->pos[0] * them + pos[0] * bright) / all;
+      l->pos[1] = (l->pos[1] * them + pos[1] * bright) / all;
+      l->pos[2] = (l->pos[2] * them + pos[2] * bright) / all;
+      l->rgb[0] += r;
+      l->rgb[1] += g;
+      l->rgb[2] += b;
+      if (reach > l->reach) l->reach = reach;
+      return;
+    }
+  }
+  if (es->lightCount < SCENE3D_BLAST_LIGHTS_MAX) {
+    l = &es->light[es->lightCount++];
+  } else {
+    for (i = 0; i < es->lightCount; i++) {
+      const float *c = es->light[i].rgb;
+      float them = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2])
+                               : (c[1] > c[2] ? c[1] : c[2]);
+      if (them < least) {
+        least = them;
+        dimmest = i;
+      }
+    }
+    if (dimmest < 0) return;
+    l = &es->light[dimmest];
+  }
+  memcpy(l->pos, pos, sizeof(l->pos));
+  l->reach = reach;
+  l->rgb[0] = r;
+  l->rgb[1] = g;
+  l->rgb[2] = b;
+}
+
+/* The light the effects placed in this build give at ultra quality, from
+ * each placement's kind and stage: an explosion in its bright stages, a
+ * muzzle flash, a fire, a hot shell. Fires flicker gently, by a hash of the
+ * clock's twelfths of a second and of where each is. */
+static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
+                         int placed) {
+  /* How bright an explosion's light is stage by stage, and how hot. */
+  static const float kBang[SCENE3D_EXPLOSION_STAGES] = {
+    2.8f, 2.6f, 2.2f, 1.7f, 1.2f, 0.75f, 0.42f, 0.2f
+  };
+  static const float kFlash[SCENE3D_MUZZLE_FLASH_STAGES] = { 2.6f, 1.4f,
+                                                             0.55f };
+  uint32_t tick = (uint32_t)(es->clock * 12.0f);
+  int i;
+  es->lightCount = 0;
+  if (!es->ultra || es->effectsOff) return;
+  for (i = 0; i < placed; i++) {
+    const Scene3dPlacement *p = &out[i];
+    float scale = p->scale > 0.0f ? p->scale : 1.0f;
+    float at[3];
+    memcpy(at, p->pos, sizeof(at));
+    if (p->kind == SCENE3D_MODEL_EXPLOSION) {
+      int stage = p->param % SCENE3D_EXPLOSION_STAGES;
+      bool big = false;
+      float b, cool;
+      if (p->param >= SCENE3D_EXPLOSION_STAGES &&
+          p->param < SCENE3D_BLAST_PARAMS) {
+        int which = p->param / SCENE3D_EXPLOSION_STAGES - 1;
+        big = which / SCENE3D_BLAST_VARIANTS == SCENE3D_BLAST_BIG;
+      }
+      b = kBang[stage] * (big ? 1.5f : 1.0f);
+      cool = (float)stage / (float)(SCENE3D_EXPLOSION_STAGES - 1);
+      at[1] += 0.08f * scale;
+      fxAddLight(es, at, (big ? 3.4f : 2.5f) * scale, b,
+                 b * (0.66f - 0.30f * cool), b * (0.34f - 0.26f * cool));
+    } else if (p->kind == SCENE3D_MODEL_MUZZLE_FLASH) {
+      float b = kFlash[p->param % SCENE3D_MUZZLE_FLASH_STAGES];
+      fxAddLight(es, at, 2.0f, b, b * 0.70f, b * 0.38f);
+    } else if (p->kind == SCENE3D_MODEL_FLAME) {
+      uint32_t h = fxHash(tick, (uint32_t)(at[0] * 64.0f),
+                          (uint32_t)(at[2] * 64.0f));
+      float b = 0.55f * scale * (0.78f + 0.44f * fxHashUnit(h, 8));
+      at[1] += 0.15f * scale;
+      fxAddLight(es, at, 1.7f, b, b * 0.48f, b * 0.16f);
+    } else if (p->kind == SCENE3D_MODEL_SHELL &&
+               p->param == SCENE3D_SHELL_HOT) {
+      fxAddLight(es, at, 0.9f, 0.40f, 0.28f, 0.14f);
+    }
+  }
+}
+
+int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
+                            Scene3dBlastLight *out, int maxOut) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int count = es->lightCount < maxOut ? es->lightCount : maxOut;
+  if (count > 0) memcpy(out, es->light, (size_t)count * sizeof(es->light[0]));
+  return count;
+}
+
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            int maxOut, const screenTanks *tanks,
                            const screenLgm *lgms, const screenBullets *bullets,
@@ -3622,6 +3737,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   }
   if (!effects) {
     scene3dMeshClear(&es->wakeMesh);
+    es->lightCount = 0;
     return count;
   }
 
@@ -3884,7 +4000,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     f->pos[1] += f->drift[1] * dt;
     f->pos[2] += f->drift[2] * dt;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
-                puffStage(f->thin + (1.0f - f->thin) * (f->age / f->life)),
+                puffStage(f->thin + (1.0f - f->thin) * (f->age / f->life)) +
+                    (es->ultra ? SCENE3D_PUFF_SOFT : 0),
                 f->rgba);
     memcpy(p->pos, f->pos, sizeof(p->pos));
     p->heading = f->heading;
@@ -3916,7 +4033,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         Scene3dPlacement *p;
         part -= floorf(part);
         p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
-                    puffStage(part), dead ? kPillSmokeDead : kPillSmoke);
+                    puffStage(part) + (es->ultra ? SCENE3D_PUFF_SOFT : 0),
+                    dead ? kPillSmokeDead : kPillSmoke);
         p->pos[0] = cx + 0.10f * sinf(part * 5.0f + (float)k) + 0.25f * part;
         p->pos[1] = base + 1.25f * part;
         p->pos[2] = cz + 0.08f * cosf(part * 4.0f + (float)k * 2.0f);
@@ -3947,6 +4065,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       }
     }
   }
+  fxNoteLights(es, out, count < maxOut ? count : maxOut);
   fxBuildMarks(es);
   fxBuildWakes(es);
   return count;

@@ -62,6 +62,7 @@
 #include <SDL3/SDL_gpu.h>
 
 #include "scene3d_camera.h"
+#include "scene3d_entities.h"
 #include "scene3d_ground.h"
 #include "scene3d_look.h"
 #include "scene3d_reveal.h"
@@ -119,6 +120,11 @@ typedef struct Scene3dVertexUniforms {
 /* Rows of four that hold a number for each of painted ground's surfaces. */
 #define SCENE3D_GPU_SURFACE_ROWS ((SCENE3D_SURFACE_COUNT + 3) / 4)
 
+/* The most lights from blasts a frame at ultra quality is lit with: the
+ * brightest and nearest of what the entity builder gives
+ * (scene3dEntitiesLightsIn). scene3d.frag.hlsl has as many. */
+#define SCENE3D_GPU_BLASTS 8
+
 /* The fragment shader's cbuffer, byte for byte. */
 typedef struct Scene3dFragmentUniforms {
   float lightDir[4]; /* w: for a draw with small things on the ground, the
@@ -169,11 +175,22 @@ typedef struct Scene3dFragmentUniforms {
   /* The way to the sun as the sky draws it, which ultra quality's water
    * glints towards; 1 with a sky, 0 to glint towards the light instead. */
   float sunWay[4];
+  /* Ultra quality's light from blasts and its soft lobes: how many of
+   * blastAt are lit with, 1 while soft lobes fade where they meet the solid
+   * picture (its distances are then the seventh texture), and one over the
+   * picture's width and height. */
+  float blast[4];
+  /* Each light from a blast: where it is and how far it reaches; its
+   * colour times how bright it is, and not used. */
+  float blastAt[SCENE3D_GPU_BLASTS][4];
+  float blastColour[SCENE3D_GPU_BLASTS][4];
 } Scene3dFragmentUniforms;
 
 /* The textures scene3d.frag.hlsl reads: the draw's own, the shadow map, the
- * lit map, the ground's images, and a model's normal map and finish map. */
-#define SCENE3D_FRAG_SAMPLERS 6
+ * lit map, the ground's images, a model's normal map and finish map, and at
+ * ultra quality the solid picture's distances, which soft lobes fade
+ * against. */
+#define SCENE3D_FRAG_SAMPLERS 7
 
 /* scene3d.frag.hlsl has five rows of each. */
 typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
@@ -317,6 +334,13 @@ struct Scene3dGpu {
                                             is told high */
   bool                    finish;  /* this frame is drawn bright and finished
                                       when it ends */
+  /* At ultra quality in a frame that is finished: the solid picture is
+   * drawn in a pass of its own, its distances are kept in the target's
+   * `solid` image, and what is see-through is drawn over it in a second
+   * pass that reads them, so soft lobes fade where they meet it. softOn
+   * says so while the second pass is drawn. */
+  bool                    softPass;
+  bool                    softOn;
   bool                    skyOn;
   bool                    glowOn;
   int                     glowRounds;
@@ -463,8 +487,11 @@ struct Scene3dGpuMesh {
   bool           softUv;      /* some of them have texture coordinates */
 };
 
-/* The most see-through triangles a mesh may have and still be batched. */
+/* The most see-through triangles a mesh may have and still be batched; at
+ * ultra quality more, so that a blast's many soft lobes go into the batch
+ * as well. */
 #define SCENE3D_BATCH_TRIANGLES 160u
+#define SCENE3D_BATCH_TRIANGLES_ULTRA 640u
 
 struct Scene3dGpuTexture {
   SDL_GPUTexture *texture;
@@ -494,6 +521,10 @@ struct Scene3dGpuTarget {
   int             wideHeight;
   int             width;
   int             height;
+  /* At ultra quality: the solid picture's distances, read while what is
+   * see-through is drawn over it (Scene3dGpu.softPass). Made the first time
+   * a frame wants it. */
+  SDL_GPUTexture *solid;
 };
 
 static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
@@ -1148,6 +1179,18 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       if (v > hi[k]) hi[k] = v;
     }
   }
+  /* A soft lobe reaches its radius round its middle, which is lifted. */
+  for (Uint32 i = 0; i < mesh->vertCount; i++) {
+    const Scene3dVertex *v = &mesh->verts[i];
+    if (SCENE3D_VERTEX_NAMED(v) && v->tag[0] == SCENE3D_MATERIAL_SOFT) {
+      float r = v->normal[2];
+      for (int k = 0; k < 3; k++) {
+        float at = v->pos[k] + (k == 1 ? v->uv[1] : 0.0f);
+        if (at - r < lo[k]) lo[k] = at - r;
+        if (at + r > hi[k]) hi[k] = at + r;
+      }
+    }
+  }
   /* Six kinds of triangle, each kept together in the order the mesh has
    * them: detail drawn only from close by, one part for each cell of the
    * grid; solid ground too level to cast a shadow; everything else solid;
@@ -1288,8 +1331,10 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
   gpuMesh->softCount = 0;
   {
     Uint32 softIndices = total - ends[KIND_SPARE];
+    /* Kept up to ultra quality's limit; a frame at any other quality
+     * batches only those within its own (scene3dBatches). */
     bool still = softIndices > 0 &&
-                 softIndices <= SCENE3D_BATCH_TRIANGLES * 3u;
+                 softIndices <= SCENE3D_BATCH_TRIANGLES_ULTRA * 3u;
     for (Uint32 i = ends[KIND_SPARE]; still && i < total; i++) {
       const Scene3dVertex *v = &mesh->verts[ordered[i]];
       /* Tracks, leaves, cloth, a gun and a bow wave are moved by the
@@ -1297,7 +1342,8 @@ static bool scene3dMeshUpload(Scene3dGpu *gpu, Scene3dGpuMesh *gpuMesh,
       still = !(SCENE3D_VERTEX_NAMED(v) &&
                 v->tag[0] >= SCENE3D_MATERIAL_TRACK &&
                 v->tag[0] != SCENE3D_MATERIAL_FACING &&
-                v->tag[0] != SCENE3D_MATERIAL_FOAM);
+                v->tag[0] != SCENE3D_MATERIAL_FOAM &&
+                v->tag[0] != SCENE3D_MATERIAL_SOFT);
     }
     if (still) {
       gpuMesh->soft = SDL_malloc(softIndices * sizeof(Scene3dVertex));
@@ -1811,6 +1857,7 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   SDL_ReleaseGPUTexture(gpu->device, target->open[1]);
   SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
   SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
+  SDL_ReleaseGPUTexture(gpu->device, target->solid);
   SDL_free(target);
 }
 
@@ -2192,6 +2239,51 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   }
 }
 
+/* The lights from blasts a frame at ultra quality is lit with: of those the
+ * entity builder gives, the ones whose reach comes into the picture, picked
+ * by how bright each is and how near the eye, up to SCENE3D_GPU_BLASTS. */
+static void scene3dBlastLights(const Scene3dGpu *gpu,
+                               Scene3dFragmentUniforms *fu) {
+  Scene3dBlastLight all[SCENE3D_BLAST_LIGHTS_MAX];
+  float score[SCENE3D_BLAST_LIGHTS_MAX];
+  int count = scene3dEntitiesLightsIn(gpu->entities, all,
+                                      SCENE3D_BLAST_LIGHTS_MAX);
+  int used = 0;
+  for (int i = 0; i < count; i++) {
+    const Scene3dBlastLight *l = &all[i];
+    float bright = l->rgb[0] > l->rgb[1] ? l->rgb[0] : l->rgb[1];
+    float away = 0.0f;
+    if (l->rgb[2] > bright) bright = l->rgb[2];
+    for (int c = 0; c < 3; c++) {
+      float d = l->pos[c] - gpu->cameraPos[c];
+      away += d * d;
+    }
+    score[i] = bright / (1.0f + away / 100.0f);
+    for (int side = 0; side < 6; side++) {
+      const float *plane = gpu->planes[side];
+      if (plane[0] * l->pos[0] + plane[1] * l->pos[1] + plane[2] * l->pos[2] +
+              plane[3] < -l->reach) {
+        score[i] = 0.0f;
+      }
+    }
+  }
+  while (used < SCENE3D_GPU_BLASTS) {
+    int best = -1;
+    for (int i = 0; i < count; i++) {
+      if (score[i] > 0.0f && (best < 0 || score[i] > score[best])) best = i;
+    }
+    if (best < 0) break;
+    for (int c = 0; c < 3; c++) {
+      fu->blastAt[used][c] = all[best].pos[c];
+      fu->blastColour[used][c] = all[best].rgb[c];
+    }
+    fu->blastAt[used][3] = all[best].reach;
+    score[best] = 0.0f;
+    used++;
+  }
+  fu->blast[0] = (float)used;
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
@@ -2234,6 +2326,25 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->contactOn = false;
   SDL_GPUTexture *single = gpu->finish ? target->bright : target->colour;
   SDL_GPUTexture *multi = gpu->finish ? target->msaaBright : target->msaaColour;
+  /* At ultra quality the solid picture is a pass of its own (softPass), and
+   * the image its distances are kept in is made the first time. */
+  gpu->softOn = false;
+  gpu->softPass = gpu->ultra && gpu->finish;
+  if (gpu->softPass && target->solid == NULL) {
+    SDL_GPUTextureCreateInfo solidInfo;
+    SDL_zero(solidInfo);
+    solidInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    solidInfo.format = SCENE3D_BRIGHT_FORMAT;
+    solidInfo.usage =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    solidInfo.width = (Uint32)target->width;
+    solidInfo.height = (Uint32)target->height;
+    solidInfo.layer_count_or_depth = 1;
+    solidInfo.num_levels = 1;
+    solidInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    target->solid = SDL_CreateGPUTexture(gpu->device, &solidInfo);
+  }
+  gpu->softPass = gpu->softPass && target->solid != NULL;
 
   SDL_GPUColorTargetInfo colour;
   SDL_zero(colour);
@@ -2266,6 +2377,17 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
   depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
   depth.cycle = true;
+  if (gpu->softPass) {
+    /* The solid picture is kept for the second pass, and resolved into the
+     * image of its distances; the second pass resolves into the bright
+     * image. Without multisampling the bright image is drawn into and
+     * copied. */
+    depth.store_op = SDL_GPU_STOREOP_STORE;
+    if (multi != NULL) {
+      colour.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+      colour.resolve_texture = target->solid;
+    }
+  }
 
   gpu->pass = SDL_BeginGPURenderPass(gpu->cmd, &colour, 1, &depth);
   if (gpu->pass == NULL) {
@@ -2429,6 +2551,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 
   /* Ultra quality's light, and the sky's horizon it reflects. */
   fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
+  if (gpu->ultra) {
+    scene3dBlastLights(gpu, fu);
+    fu->blast[2] = 1.0f / (float)target->width;
+    fu->blast[3] = 1.0f / (float)target->height;
+  }
   for (int i = 0; i < 3; i++) {
     fu->horizon[i] = (frame->flags & SCENE3D_FRAME_SKY_HORIZON)
                          ? frame->skyHorizon[i]
@@ -2698,6 +2825,14 @@ static void scene3dGroundBinding(const Scene3dGpu *gpu,
   binding->sampler = gpu->samplerModel;
 }
 
+/* The solid picture's distances while soft lobes fade against them
+ * (Scene3dGpu.softOn), or white, which the shader then does not read. */
+static void scene3dSolidBinding(const Scene3dGpu *gpu,
+                                SDL_GPUTextureSamplerBinding *binding) {
+  binding->texture = gpu->softOn ? gpu->target->solid : gpu->white;
+  binding->sampler = gpu->samplerNearest;
+}
+
 /* A draw's own motion and the matrix that places it. A draw that says its
  * motion is in its own field is taken at its word and its matrix left as it
  * is, whatever its bottom row holds; any other may carry the motion in that
@@ -2793,6 +2928,7 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   scene3dLitBinding(gpu, &samplers[2]);
   scene3dGroundBinding(gpu, &samplers[3]);
   scene3dMapsBinding(gpu, draw, &samplers[4]);
+  scene3dSolidBinding(gpu, &samplers[6]);
   SDL_BindGPUFragmentSamplers(gpu->pass, 0, samplers, SCENE3D_FRAG_SAMPLERS);
 
   SDL_zerop(vertexBinding);
@@ -2926,9 +3062,12 @@ static bool scene3dThinsTrees(const Scene3dGpu *gpu, const Scene3dGpuMesh *mesh,
  * mesh that kept its triangles, drawn with nothing the batch cannot carry,
  * which is a cutoff, haze of its own, motion of its own or the lit map. Its
  * texture, where it has one, is drawn with it. */
-static bool scene3dBatches(const Scene3dGpuDraw *draw) {
+static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   float model[16], anim[SCENE3D_ANIM_COUNT];
-  if (draw->mesh->soft == NULL || draw->alphaCutoff != 0.0f ||
+  Uint32 most = gpu->ultra ? SCENE3D_BATCH_TRIANGLES_ULTRA
+                           : SCENE3D_BATCH_TRIANGLES;
+  if (draw->mesh->soft == NULL || draw->mesh->softCount > most * 3u ||
+      draw->alphaCutoff != 0.0f ||
       draw->haze != 0.0f ||
       (draw->flags & SCENE3D_DRAW_LIT) != 0) {
     return false;
@@ -3013,6 +3152,24 @@ static bool scene3dBatchAdd(Scene3dGpu *gpu, const Scene3dKept *k) {
                         ? SCENE3D_MATERIAL_GLOW
                         : SCENE3D_MATERIAL_PLAIN;
       out->tag[1] = scene3dVertexImageAlpha(in);
+      continue;
+    }
+    if (SCENE3D_VERTEX_NAMED(in) && in->tag[0] == SCENE3D_MATERIAL_SOFT) {
+      /* A soft lobe: its middle laid out as a facing shape's is and lifted,
+       * and its corner across and up the picture round that, as the vertex
+       * shader places one drawn by itself. */
+      float x = (in->pos[0] * turnCos - in->pos[1] * turnSin) * scale;
+      float y = (in->pos[0] * turnSin + in->pos[1] * turnCos) * scale;
+      float z = in->pos[2] * scale;
+      float r = in->normal[2] * scale;
+      for (int c = 0; c < 3; c++) {
+        out->pos[c] = m[12 + c] + right[c] * (x + in->normal[0] * r) +
+                      up[c] * (y + in->normal[1] * r) + toEye[c] * z;
+      }
+      out->pos[1] += in->uv[1] * scale;
+      out->normal[2] = r;
+      out->uv[1] = SCENE3D_UV_NONE;
+      out->tag[0] = SCENE3D_MATERIAL_SOFT_PLACED;
       continue;
     }
     for (int c = 0; c < 3; c++) {
@@ -3125,7 +3282,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     if (scene3dKeep(gpu, draw, mesh->solidCount,
                     mesh->indexCount - mesh->solidCount, rank, centre,
                     radius) &&
-        rank != SCENE3D_RANK_GROUND && scene3dBatches(draw)) {
+        rank != SCENE3D_RANK_GROUND && scene3dBatches(gpu, draw)) {
       gpu->kept[gpu->keptCount - 1].batch = true;
     }
   }
@@ -3218,6 +3375,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
     scene3dLitBinding(gpu, &samplers[2]);
     scene3dGroundBinding(gpu, &samplers[3]);
     scene3dMapsBinding(gpu, draw, &samplers[4]);
+    scene3dSolidBinding(gpu, &samplers[6]);
     SDL_zero(vertexBinding);
     SDL_zero(indexBinding);
     vertexBinding.buffer = mesh->vertexBuffer;
@@ -3517,6 +3675,61 @@ static SDL_GPUCommandBuffer *scene3dLateCmd(Scene3dGpu *gpu) {
   return gpu->lateCmd;
 }
 
+/* Ends the pass the solid picture was drawn in and begins the one what is
+ * see-through is drawn in, over it, at ultra quality (Scene3dGpu.softPass).
+ * The image of the solid picture's distances holds them by then: resolved
+ * into it with multisampling, copied into it from the bright image without.
+ * The second pass goes on with the same colour and depth, and resolves into
+ * the bright image as the first would have. Leaves gpu->pass NULL where it
+ * cannot be begun. */
+static void scene3dSoftPassBegin(Scene3dGpu *gpu) {
+  Scene3dGpuTarget *target = gpu->target;
+  SDL_GPUTexture *multi = target->msaaBright;
+  SDL_EndGPURenderPass(gpu->pass);
+  gpu->pass = NULL;
+  if (multi == NULL) {
+    SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(gpu->cmd);
+    if (copy != NULL) {
+      SDL_GPUTextureLocation from, to;
+      SDL_zero(from);
+      SDL_zero(to);
+      from.texture = target->bright;
+      to.texture = target->solid;
+      SDL_CopyGPUTextureToTexture(copy, &from, &to, (Uint32)target->width,
+                                  (Uint32)target->height, 1, true);
+      SDL_EndGPUCopyPass(copy);
+    }
+  }
+  SDL_GPUColorTargetInfo colour;
+  SDL_zero(colour);
+  colour.load_op = SDL_GPU_LOADOP_LOAD;
+  if (multi != NULL) {
+    colour.texture = multi;
+    colour.store_op = SDL_GPU_STOREOP_RESOLVE;
+    colour.resolve_texture = target->bright;
+    colour.cycle_resolve_texture = true;
+  } else {
+    colour.texture = target->bright;
+    colour.store_op = SDL_GPU_STOREOP_STORE;
+  }
+  SDL_GPUDepthStencilTargetInfo depth;
+  SDL_zero(depth);
+  depth.texture = target->depth;
+  depth.load_op = SDL_GPU_LOADOP_LOAD;
+  depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+  depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+  depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+  gpu->pass = SDL_BeginGPURenderPass(gpu->cmd, &colour, 1, &depth);
+  if (gpu->pass == NULL) {
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: see-through pass: %s",
+                 SDL_GetError());
+    return;
+  }
+  gpu->boundPipeline = -1;
+  gpu->softOn = true;
+  gpu->fragmentUniforms.blast[1] = 1.0f;
+}
+
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
   if (gpu == NULL || gpu->cmd == NULL) {
     return false;
@@ -3599,7 +3812,10 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
       gpu->batchCount = 0;
     }
   }
-  for (int i = 0; i < gpu->keptCount; i++) {
+  if (gpu->softPass) {
+    scene3dSoftPassBegin(gpu);
+  }
+  for (int i = 0; i < gpu->keptCount && gpu->pass != NULL; i++) {
     const Scene3dKept *k = &gpu->kept[i];
     SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
     SDL_GPUBufferBinding vertexBinding, indexBinding;
@@ -3624,7 +3840,7 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     gpu->fragmentUniforms.fade[1] = 1.0f;
     for (int pass = 0; pass < 2; pass++) {
       gpu->thinDepth = pass == 0;
-      for (int i = 0; i < gpu->thinnedCount; i++) {
+      for (int i = 0; i < gpu->thinnedCount && gpu->pass != NULL; i++) {
         const Scene3dKept *k = &gpu->thinned[i];
         SDL_GPUTextureSamplerBinding samplers[SCENE3D_FRAG_SAMPLERS];
         SDL_GPUBufferBinding vertexBinding, indexBinding;
@@ -3657,8 +3873,11 @@ bool scene3dGpuFrameEnd(Scene3dGpu *gpu) {
     }
   }
   gpu->lateCmd = NULL;
-  SDL_EndGPURenderPass(gpu->pass);
+  if (gpu->pass != NULL) {
+    SDL_EndGPURenderPass(gpu->pass);
+  }
   gpu->pass = NULL;
+  gpu->softOn = false;
   if (gpu->finish) {
     scene3dFinish(gpu, gpu->target);
   }

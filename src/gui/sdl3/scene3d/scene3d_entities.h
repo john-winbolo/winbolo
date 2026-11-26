@@ -483,6 +483,24 @@ void scene3dEntityStateDestroy(Scene3dEntityState *state);
 void scene3dEntityStateSetGround(Scene3dEntityState *state,
                                  const struct Scene3dGroundSeen *seen);
 
+/* Light from blasts. At ultra quality the last build's explosions in their
+ * bright stages, muzzle flashes, fires (on wrecks, damaged tanks and
+ * pillboxes) and hot shells light what is round them: each is a point of
+ * light where it was placed, as bright as its kind and stage make it and
+ * fading to nothing at `reach`, fires flickering a little. Lights within a
+ * little of each other are one. scene3dEntitiesLightsIn copies up to maxOut
+ * of them and returns how many it copied; none at any other quality and
+ * none with the effects off. The drawer picks the few it lights with. */
+#define SCENE3D_BLAST_LIGHTS_MAX 32
+typedef struct Scene3dBlastLight {
+  float pos[3]; /* world space */
+  float reach;  /* squares: it lights nothing further off */
+  float rgb[3]; /* its colour times how bright it is: 1 lights a face turned
+                   to it from half a square off about as the sun does */
+} Scene3dBlastLight;
+int scene3dEntitiesLightsIn(const Scene3dEntityState *state,
+                            Scene3dBlastLight *out, int maxOut);
+
 int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            int maxOut, const screenTanks *tanks,
                            const screenLgm *lgms, const screenBullets *bullets,

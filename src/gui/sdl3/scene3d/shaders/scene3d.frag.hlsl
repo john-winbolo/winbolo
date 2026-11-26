@@ -81,6 +81,10 @@ Texture2D      uNormalMap     : register(t4, space2);
 SamplerState   uNormalSampler : register(s4, space2);
 Texture2D      uFinishMap     : register(t5, space2);
 SamplerState   uFinishSampler : register(s5, space2);
+/* The solid picture's distances, which ultra quality's soft lobes fade
+ * against (uBlast.y). */
+Texture2D      uSolid         : register(t6, space2);
+SamplerState   uSolidSampler  : register(s6, space2);
 
 cbuffer FragmentUniforms : register(b0, space3) {
   float4   uLightDir;    /* xyz: the direction the light travels, world
@@ -142,6 +146,14 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             used */
   float4   uSunWay;      /* xyz: the way to the sun the sky draws, unit; w:
                             1 with a sky, 0 for none (the light's way) */
+  /* Ultra quality's light from blasts and its soft lobes (blastLight,
+     softLobe). */
+  float4   uBlast;       /* x: how many of uBlastAt are lit with; y: 1 while
+                            soft lobes fade against uSolid; zw: one over the
+                            picture's width and height */
+  float4   uBlastAt[8];  /* xyz: where a light from a blast is; w: how far
+                            it reaches */
+  float4   uBlastColour[8]; /* rgb: its colour times how bright it is */
 };
 
 struct FragmentInput {
@@ -1488,6 +1500,130 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
   return lerp(wood, float3(0.07, 0.06, 0.05), gapLine * saturate(1.0 - pixel * 18.0));
 }
 
+/* Ultra quality's light from blasts: what the lights uBlastAt names add to
+ * a surface at p turned to n, as a multiple of its colour. Each fades with
+ * distance and to nothing at its reach. wrap lets light round onto faces
+ * turned a little away, as it passes into smoke. */
+float3 blastLight(float3 p, float3 n, float wrap) {
+  float3 sum = float3(0.0, 0.0, 0.0);
+  int count = int(uBlast.x + 0.5);
+  for (int i = 0; i < count && i < 8; i++) {
+    float3 to = uBlastAt[i].xyz - p;
+    float near2 = dot(to, to);
+    float reach = uBlastAt[i].w;
+    float part = near2 / max(reach * reach, 1e-4);
+    if (part >= 1.0) {
+      continue;
+    }
+    float window = 1.0 - part * part;
+    float along = sqrt(near2);
+    float facing = saturate((dot(n, to / max(along, 1e-4)) + wrap) /
+                            (1.0 + wrap));
+    sum += uBlastColour[i].rgb * (facing * window * window /
+                                  (1.0 + 4.0 * near2));
+  }
+  return sum;
+}
+
+/* The same lights seen in a smooth surface turned to n, such as water: a
+ * glint of each where the eye's line bounces towards it. */
+float3 blastShine(float3 p, float3 n, float3 toEye, float power) {
+  float3 sum = float3(0.0, 0.0, 0.0);
+  float3 bounced = reflect(-toEye, n);
+  int count = int(uBlast.x + 0.5);
+  for (int i = 0; i < count && i < 8; i++) {
+    float3 to = uBlastAt[i].xyz - p;
+    float near2 = dot(to, to);
+    float reach = uBlastAt[i].w * 1.6;
+    float part = near2 / max(reach * reach, 1e-4);
+    if (part >= 1.0) {
+      continue;
+    }
+    float window = 1.0 - part * part;
+    float towards = saturate(dot(bounced, to * rsqrt(max(near2, 1e-8))));
+    sum += uBlastColour[i].rgb *
+           (pow(towards, power) * window * window * 2.0 / (1.0 + near2));
+  }
+  return sum;
+}
+
+/* Smooth noise in three layers, 0..1, for the billows of a soft lobe. */
+float softNoise(float2 p) {
+  return valueNoise(p) * 0.55 + valueNoise(p * 2.03 + 17.1) * 0.30 +
+         valueNoise(p * 4.07 + 31.7) * 0.15;
+}
+
+/* Ultra quality's soft lobe of smoke or fire (Soft lobes in
+ * scene3d_models.h) at a pixel: corner is the point across and up the lobe
+ * in its radii and the radius, carried what its tag carries. A round body
+ * whose edge billows by a noise laid in the lobe's own plane, so it keeps
+ * to the lobe, and churns slowly with the time, the lumps rising. Smoke is
+ * shaded as a ball: lit on the sun's side, darker underneath, and glowing
+ * where a blast's light is in or behind it. Fire glows, hottest at its
+ * heart. Where uBlast.y says so, it fades out as it comes to anything solid
+ * behind it, so no hard line shows where it meets the ground or a wall.
+ * Returns the colour and alpha, before haze. */
+float4 softLobe(float4 colour, float3 corner, float carried, float3 p,
+                float viewDistance, float2 pixel, float3 toEye) {
+  bool glow = carried > 3.5;
+  float seed = glow ? carried - 4.0 : carried;
+  float2 at = corner.xy;
+  float d = length(at);
+  float time = uShadow.z;
+  float churn = time * (glow ? 0.80 : 0.30);
+  float2 lay = at * 1.7 + float2(seed * 37.0, seed * 11.0);
+  float n = softNoise(lay + float2(churn * 0.35, -churn));
+  float fine = valueNoise(at * 4.6 + float2(seed * 53.0, -churn * 1.8));
+  /* The body: full in the middle, its edge pushed in and out by the
+   * billows, nothing past the lobe's radius. */
+  float edge = d + (n - 0.5) * 0.60 + (fine - 0.5) * 0.14;
+  float body = (1.0 - smoothstep(0.28, 0.96, edge)) *
+               (1.0 - smoothstep(0.80, 1.0, d));
+  body *= lerp(0.78, 1.0, n);
+
+  /* A ball's way out of the picture, the billows tipping it. */
+  float3 right = float3(toEye.z, 0.0, -toEye.x);
+  float wide = length(right);
+  right = wide < 1e-4 ? float3(1.0, 0.0, 0.0) : right / wide;
+  float3 up = cross(toEye, right);
+  float bulge = sqrt(saturate(1.0 - d * d));
+  float2 tip = (float2(n, fine) - 0.5) * 0.9;
+  float3 ball = normalize(right * (at.x + tip.x) + up * (at.y + tip.y) +
+                           toEye * (bulge + 0.35));
+
+  float3 rgb;
+  if (glow) {
+    /* Fire: hotter at its heart and in the thick of the billows. */
+    float hot = 1.0 - smoothstep(0.0, 0.85, edge);
+    rgb = colour.rgb * uSky.w * lerp(0.55, 1.30, hot) * (0.80 + 0.45 * fine);
+    body = saturate(body * 1.08);
+  } else {
+    float3 l = -uLightDir.xyz;
+    float sunSide = saturate(dot(ball, l) * 0.55 + 0.50);
+    float under = saturate(ball.y * 0.5 + 0.5);
+    float3 sky = uAmbient.rgb * lerp(0.62, 1.15, under);
+    float3 sunColour = uLightColour.rgb * float3(1.06, 1.0, 0.90);
+    rgb = colour.rgb * (sky + sunColour * sunSide * 0.95);
+    /* Thin smoke at the edge lets more light through than its middle. */
+    rgb *= lerp(1.08, 0.92, body);
+    if (uBlast.x > 0.5) {
+      rgb += colour.rgb * blastLight(p, ball, 0.8) * 1.6;
+    }
+  }
+
+  float alpha = colour.a * body;
+  if (uBlast.y > 0.5) {
+    /* The solid picture's distance at this pixel, as far along the way the
+     * eye looks as viewDistance is; a thinned tree's is written less than
+     * nothing. Faded over most of a radius in front of it. */
+    float solid = abs(uSolid.SampleLevel(uSolidSampler, pixel * uBlast.zw,
+                                         0.0).a);
+    float span = max(corner.z * 0.75, 0.03);
+    alpha *= smoothstep(0.0, 1.0, saturate((solid - viewDistance) / span));
+  }
+  return float4(rgb, alpha);
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
@@ -1910,6 +2046,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     bodyLit = lerp(bodyLit, uFarSea.rgb * lerp(float3(1.0, 1.0, 1.0),
                                                 float3(0.90, 1.25, 0.98), 0.6),
                    far);
+    if (uBlast.x > 0.5) {
+      /* Light from blasts near by, into the water. */
+      bodyLit += body * blastLight(input.worldPos, n, 0.3) * 0.6;
+    }
     /* How much of the bed it hides: little in the shallows, nearly all of
      * it where deep. */
     float hides = solid ? 1.0 : 1.0 - exp(-max(wet, 0.0) * 9.0);
@@ -1934,6 +2074,14 @@ float4 main(FragmentInput input) : SV_Target0 {
                   (solid ? 1.0 : smoothstep(0.0, 0.04, wet));
     rgb += sunColour * glint / max(a, 0.05);
     a = saturate(a + glint * 0.5);
+    if (uBlast.x > 0.5) {
+      /* Blasts and gunfire near by, caught in the ripples. */
+      float3 shine = blastShine(input.worldPos, n, toEye, 36.0) *
+                     (solid ? 1.0 : smoothstep(0.0, 0.04, wet));
+      float most = max(shine.r, max(shine.g, shine.b));
+      rgb += shine / max(a, 0.05);
+      a = saturate(a + most * 0.3);
+    }
     float4 water = float4(rgb, a);
 
     /* Whitecaps: a few streaks of white water on the crests of open sea,
@@ -2094,7 +2242,12 @@ float4 main(FragmentInput input) : SV_Target0 {
         sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
       }
       float3 toEye = toCamera / max(distance, 0.001);
+      float3 white = colour.rgb;
       colour.rgb = foamLit(colour.rgb, n, sun, colour.a);
+      if (uBlast.x > 0.5) {
+        /* Light from blasts near by on the foam. */
+        colour.rgb += white * blastLight(input.worldPos, n, 0.3);
+      }
       colour.rgb += uLightColour.rgb * 0.25 * sun *
                     waterGlint(n, toEye,
                                uSunWay.w > 0.5 ? uSunWay.xyz : -uLightDir.xyz,
@@ -2129,6 +2282,11 @@ float4 main(FragmentInput input) : SV_Target0 {
    * at full brightness. */
   if (waterDone) {
     /* Lit already. */
+  } else if (material > 19.5 && material < 21.5) {
+    /* Ultra quality's soft lobe of smoke or fire. */
+    colour = softLobe(colour, input.normal, input.tag.y, input.worldPos,
+                      input.distance, input.pixelPos.xy,
+                      toCamera / max(distance, 0.001));
   } else if (material > 6.5 && material < 7.5) {
     /* Glow: its own colour, several times over, whatever the light. */
     colour.rgb *= uSky.w;
@@ -2184,8 +2342,13 @@ float4 main(FragmentInput input) : SV_Target0 {
                        colour.rgb);
       }
     }
+    float3 albedo = colour.rgb;
     colour.rgb = richLight(colour.rgb, shineNormal, lightNormal, toEye, sun,
                            finish, shineBy);
+    if (uBlast.x > 0.5) {
+      /* Light from blasts, gunfire and fires near by. */
+      colour.rgb += albedo * blastLight(input.worldPos, lightNormal, 0.0);
+    }
   } else if (normalLength > 0.001) {
     float facing = max(dot(lightNormal, -uLightDir.xyz), 0.0);
     if (uShadow.x > 0.0 && facing > 0.0) {
@@ -2236,7 +2399,8 @@ float4 main(FragmentInput input) : SV_Target0 {
     hazeColour *= 1.0 + uCameraPos.w * toCamera.z / max(distance, 0.001);
   }
   colour.rgb = lerp(colour.rgb, hazeColour, saturate(haze));
-  if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5))) {
+  if (uMore.w > 0.5 && (material < 1.5 || (material > 6.5 && material < 7.5) ||
+                        (material > 19.5 && material < 21.5))) {
     /* Smoke, dust and fire thin out as they come close to the eye, where a
      * puff would otherwise fill the picture and hide what the player is
      * looking at. */
