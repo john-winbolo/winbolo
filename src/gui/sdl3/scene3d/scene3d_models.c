@@ -2580,16 +2580,16 @@ bool scene3dModelBeam(Scene3dMesh *out, const uint8_t colour[4],
 }
 
 float scene3dBeamStrength(float distance, float slide) {
-  float near, far, high;
+  float close, away, high;
 
   if (!(distance >= 0.0f)) return 0.0f;
-  near = smoothUnit((distance - SCENE3D_BEAM_NEAR_GONE) /
+  close = smoothUnit((distance - SCENE3D_BEAM_NEAR_GONE) /
                     (SCENE3D_BEAM_NEAR_FULL - SCENE3D_BEAM_NEAR_GONE));
-  far = 1.0f - smoothUnit((distance - SCENE3D_BEAM_FULL_RANGE) /
-                          (SCENE3D_BEAM_RANGE - SCENE3D_BEAM_FULL_RANGE));
+  away = 1.0f - smoothUnit((distance - SCENE3D_BEAM_FULL_RANGE) /
+                           (SCENE3D_BEAM_RANGE - SCENE3D_BEAM_FULL_RANGE));
   high = 1.0f - smoothUnit((slide - SCENE3D_BEAM_SLIDE_FULL) /
                            (SCENE3D_BEAM_SLIDE_GONE - SCENE3D_BEAM_SLIDE_FULL));
-  return near * far * high;
+  return close * away * high;
 }
 
 int scene3dBeamStep(float strength) {
