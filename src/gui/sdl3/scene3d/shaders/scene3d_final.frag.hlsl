@@ -58,6 +58,8 @@ cbuffer FinalUniforms : register(b0, space3) {
   float4 uMarkClear[2];  /* xyz: unit, towards each mark in the sky; w: the
                             cosine of how far round it the clouds overhead
                             are kept off it */
+  float4 uTone;          /* x: 1 folds brightness over white back as ultra
+                            quality does (filmFold); yzw not used */
 };
 
 struct FragmentInput {
@@ -100,6 +102,24 @@ float cloudCoverKept(float2 at, float middle, float fine) {
   return valueNoise(p) * 0.60 +
          lerp(0.5, valueNoise(p * 2.3 + 7.1), middle) * 0.28 +
          lerp(0.5, valueNoise(p * 5.1 + 3.7), fine) * 0.12;
+}
+
+/* Ultra quality's fold, as film takes light: up to knee a colour is left as
+ * it was drawn; above it the brightest of its three parts comes towards
+ * white along a long shoulder and the other two keep their share of it, so
+ * a bright colour stays its colour where it would have gone flat white.
+ * Only the very brightest is bleached part of the way to white, as the
+ * middle of a fire is. */
+float3 filmFold(float3 colour, float knee) {
+  float peak = max(colour.r, max(colour.g, colour.b));
+  if (peak <= knee) {
+    return colour;
+  }
+  float over = (peak - knee) / (1.0 - knee);
+  float folded = knee + (1.0 - knee) * over / (1.0 + over);
+  float3 kept = colour * (folded / peak);
+  float bleach = 0.7 * smoothstep(1.4, 3.6, peak);
+  return lerp(kept, float3(folded, folded, folded), bleach);
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
@@ -215,8 +235,13 @@ float4 main(FragmentInput input) : SV_Target0 {
   /* Up to uPicture.z a colour is left exactly as it was drawn; above it the
    * rest of the way to white is approached and never passed. */
   float knee = uPicture.z;
-  float3 over = max(colour - knee, 0.0);
-  colour = min(colour, knee) + (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+  if (uTone.x > 0.5) {
+    colour = filmFold(colour, knee);
+  } else {
+    float3 over = max(colour - knee, 0.0);
+    colour = min(colour, knee) +
+             (1.0 - knee) * (1.0 - exp(-over / (1.0 - knee)));
+  }
   /* From above, white where the clouds are thick, a little blue-grey at
    * their edges; from below, a little greyer where they are thick. */
   float3 white = overhead

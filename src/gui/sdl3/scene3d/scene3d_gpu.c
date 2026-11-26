@@ -155,6 +155,10 @@ typedef struct Scene3dFragmentUniforms {
    * and one over how many squares a copy of it covers. */
   float groundLayer[SCENE3D_GPU_SURFACE_ROWS][4];
   float groundScale[SCENE3D_GPU_SURFACE_ROWS][4];
+  /* Ultra quality's light: 1 to light surfaces as ultra does, then not
+   * used; and the sky at the horizon, which metal and paint reflect. */
+  float rich[4];
+  float horizon[4];
 } Scene3dFragmentUniforms;
 
 /* scene3d.frag.hlsl has five rows of each. */
@@ -209,6 +213,8 @@ typedef struct Scene3dFinalUniforms {
                            the clouds overhead gather in the east */
   float markClear[2][4]; /* towards each mark in the sky, unit; the cosine of
                             how far round it clouds overhead are kept off */
+  float tone[4];         /* 1 to fold brightness over white back as ultra
+                            quality does; the rest not used */
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -2289,6 +2295,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->lit[3] = (frame->flags & SCENE3D_FRAME_MARKS) ? 2.0f
                                                     : SCENE3D_REVEAL_FRONT_GLOW;
 
+  /* Ultra quality's light, and the sky's horizon it reflects. */
+  fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
+  for (int i = 0; i < 3; i++) {
+    fu->horizon[i] = (frame->flags & SCENE3D_FRAME_SKY_HORIZON)
+                         ? frame->skyHorizon[i]
+                         : frame->fogColour[i];
+  }
+
   float inverse[16], look[3], along = 0.0f, spread = 0.0f;
   bool haveLook = scene3dFrameLook(frame, inverse, look, &along, &spread);
 
@@ -2362,6 +2376,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ff->picture[1] = gpu->glowOn ? 0.60f : 0.0f;
     ff->picture[2] = 0.72f;
     ff->picture[3] = frame->exposure > 0.0f ? frame->exposure : 1.0f;
+    ff->tone[0] = gpu->ultra ? 1.0f : 0.0f;
     /* The blur at the top and bottom comes in as the camera turns to look
      * down and pulls away, and is nothing in the chase view. */
     float amount = 0.0f;

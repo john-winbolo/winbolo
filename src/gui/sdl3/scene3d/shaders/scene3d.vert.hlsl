@@ -75,6 +75,10 @@ struct VertexOutput {
                                   the part (Image alpha in scene3d_types.h):
                                   a pixel whose image alpha is under it is
                                   not drawn; 0 for none */
+  float3 local    : TEXCOORD10; /* the point in the model's own space, the
+                                  gun slid back with it, so that marks laid
+                                  on a model by where they are move with
+                                  it */
   float4 clipPos  : SV_Position;
 };
 
@@ -120,6 +124,7 @@ VertexOutput main(VertexInput input) {
     colour.a *= saturate(uAnim.w);
     pos.x *= 0.55 + 0.45 * saturate(uAnim.w);
   }
+  output.local = pos;
   /* A gun going off rocks the whole model back on its tracks. */
   pos.y -= pos.z * uAnim.z * 0.05;
   pos.z += uAnim.z * 0.025;

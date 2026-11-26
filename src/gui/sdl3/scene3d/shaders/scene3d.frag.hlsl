@@ -123,6 +123,11 @@ cbuffer FragmentUniforms : register(b0, space3) {
                                with, -1 for none */
   float4   uGroundScale[5]; /* and one over how many squares a copy of its
                                image covers */
+  /* Ultra quality's light (richLight). */
+  float4   uRich;        /* x: 1 lights surfaces as ultra quality does; yzw
+                            not used */
+  float4   uHorizon;     /* rgb: the sky at the horizon, as the sky behind
+                            the scene is drawn */
 };
 
 struct FragmentInput {
@@ -140,6 +145,7 @@ struct FragmentInput {
                                   for painted ground, where below -1 */
   float  imageCut : TEXCOORD9; /* where a skin file's image's alpha cuts
                                   the part: under it a pixel is not drawn */
+  float3 local    : TEXCOORD10; /* the point in the model's own space */
   float4 pixelPos : SV_Position;
 };
 
@@ -428,11 +434,230 @@ float4 groundBlend(float2 code, float3 p, float3 dx, float3 dy) {
   return float4(sum / total, builtIn / total);
 }
 
+/* Ultra quality's light. A surface has a finish: how much of it is bare
+ * metal, how rough it is, how much it shines at all and how much clear coat
+ * lies over paint. Metal takes its shine's colour from its own; paint, stone
+ * and cloth shine white and little, most at a low angle. Both are lit by the
+ * sun, by the sky above and by the ground below, and reflect the sky's own
+ * colours in the way the eye's line bounces off them. */
+struct Finish {
+  float metal; /* 0 paint, stone or cloth to 1 bare metal */
+  float rough; /* 0 a mirror to 1 chalk */
+  float shine; /* how much of its shine shows, 0..1 */
+  float coat;  /* a sharp glint and a sheen at the edges, over paint, 0..1 */
+};
+
+Finish finishOf(float metal, float rough, float shine, float coat) {
+  Finish f;
+  f.metal = metal;
+  f.rough = rough;
+  f.shine = shine;
+  f.coat = coat;
+  return f;
+}
+
+float lumaOf(float3 c) {
+  return dot(c, float3(0.30, 0.59, 0.11));
+}
+
+/* The ground round a surface as a reflection shows it: a dull green-brown,
+ * lit by the sun and the sky. */
+float3 groundSeen() {
+  return float3(0.30, 0.33, 0.22) *
+         (uAmbient.rgb + uLightColour.rgb * saturate(-uLightDir.y));
+}
+
+/* The sky looking along dir, from the colours scene3d_sky.frag.hlsl draws
+ * it with: the horizon's rising to the sky overhead, brighter towards the
+ * north, with a warm glow round the sun. Below the horizon, the ground. */
+float3 skyAlong(float3 dir) {
+  float up = saturate(dir.y);
+  float brighter = 1.0 + uCameraPos.w * -dir.z;
+  float3 sky = lerp(uHorizon.rgb, uSky.rgb, 1.0 - pow(1.0 - up, 2.4)) *
+               brighter;
+  float towards = saturate(dot(dir, -uLightDir.xyz));
+  sky += uLightColour.rgb * float3(1.0, 0.95, 0.84) *
+         (0.35 * pow(towards, 12.0) + 0.9 * pow(towards, 180.0));
+  return lerp(sky, groundSeen(), smoothstep(0.02, -0.10, dir.y));
+}
+
+/* A model's finish from its material and its colour, where the material
+ * says no more than plain. Greys are bare metal, dark ones rougher than
+ * light; colours are paint, glossy where they are bright, dull where they
+ * are dark (cloth) or brown and tan (wood, leather, skin); white is paint. */
+Finish modelFinish(float material, float3 c) {
+  if (material > 7.5 && material < 8.5) {
+    return finishOf(0.85, 0.55, 0.85, 0.0); /* track */
+  }
+  if (material > 10.5 && material < 11.5) {
+    return finishOf(1.0, 0.30, 1.0, 0.0); /* gun */
+  }
+  if (material > 8.5 && material < 16.5) {
+    return finishOf(0.0, 0.90, 0.20, 0.0); /* leaves, cloth, small things */
+  }
+  float top = max(c.r, max(c.g, c.b));
+  float low = min(c.r, min(c.g, c.b));
+  float chroma = top - low;
+  /* Brown and tan: red the strongest, its hue 10 to 50 degrees. */
+  float hue = 60.0 * (c.g - c.b) / max(chroma, 1e-4);
+  float earth = (c.r >= top ? 1.0 : 0.0) * smoothstep(8.0, 16.0, hue) *
+                (1.0 - smoothstep(46.0, 56.0, hue)) *
+                smoothstep(0.03, 0.08, chroma);
+  float grey = 1.0 - smoothstep(0.045, 0.065, chroma);
+  float dark = 1.0 - smoothstep(0.42, 0.56, top);
+  float metal = grey * (1.0 - smoothstep(0.70, 0.82, top)) *
+                lerp(0.55, 1.0, dark);
+  float dull = max(earth, (1.0 - smoothstep(0.30, 0.50, top)) * (1.0 - grey));
+  float rough = lerp(lerp(0.30, 0.85, dull), lerp(0.42, 0.34, dark), metal);
+  float shine = lerp(lerp(1.0, 0.25, dull), 1.0, metal);
+  float coat = (1.0 - dull) * (1.0 - metal);
+  return finishOf(metal, rough, shine, coat);
+}
+
+/* The ground's finish: stone, roads and roofs have a faint dull sheen,
+ * grass and earth none. */
+Finish groundFinish(float material, float3 normal) {
+  bool level = normal.y > 0.5;
+  if ((material > 16.5 && material < 17.5) ||
+      (material > 0.5 && material < 1.5 && level)) {
+    return finishOf(0.0, 0.62, 0.40, 0.0); /* paving, roads, roofs */
+  }
+  if (material > 3.5 && material < 4.5 && level) {
+    return finishOf(0.0, 0.70, 0.40, 0.0); /* tops of walls */
+  }
+  if (material > 5.5 && material < 6.5) {
+    return finishOf(0.0, 0.68, 0.35, 0.0); /* rock */
+  }
+  return finishOf(0.0, 0.95, 0.0, 0.0);
+}
+
+/* Fine wear on a model's metal and paint, laid by the point in the model's
+ * own space so that it keeps to the model as it moves and turns: scuffs,
+ * streaks brushed along the face, faint seams between panels, a chip of
+ * paint off here and there and grime low down. Each fades to its average
+ * where it would be finer than a pixel. Returns what multiplies the shine. */
+float wear(float3 p, float3 across, float3 down, inout Finish f,
+           inout float3 albedo) {
+  float3 faceNormal = cross(across, down);
+  float size = length(faceNormal);
+  float3 n = size > 1e-14 ? abs(faceNormal / size) : float3(0.0, 1.0, 0.0);
+  /* Across the face and along it: along runs up an upright face and from
+   * front to back of a level one. */
+  float2 uv = n.y >= max(n.x, n.z) ? p.xz
+              : n.x >= n.z          ? p.zy
+                                    : p.xy;
+  float pixel = max(length(across), length(down));
+
+  float brushed = lerp(0.5, valueNoise(float2(uv.x * 150.0, uv.y * 5.0)),
+                       saturate(1.0 - pixel * 110.0));
+  float fine = lerp(0.5, valueNoise(uv * 64.0 + 9.7),
+                    saturate(1.0 - pixel * 45.0));
+  float scuff = valueNoise(uv * 19.0 + 3.1) * 0.65 + fine * 0.35;
+  /* Panels a quarter of a square across, their seams a hundredth wide. */
+  float2 panel = uv * 4.0 + 0.5;
+  float2 toSeam = abs(panel - floor(panel) - 0.5) * 2.0;
+  float soft = pixel * 4.0 * 2.0 + 1e-4;
+  float2 onSeam = smoothstep(1.0 - 0.04 - soft, 1.0 - 0.04 + soft, toSeam);
+  float seam = max(onSeam.x, onSeam.y) * saturate(1.0 - pixel * 30.0) * 0.6;
+  float chip = smoothstep(0.86, 0.90, valueNoise(uv * 30.0 + 17.3)) *
+               saturate(1.0 - pixel * 45.0) * (1.0 - f.metal) * f.coat;
+  float grime = saturate((1.0 - smoothstep(0.02, 0.20, p.y)) * 0.7 +
+                         (valueNoise(uv * 7.0 + 5.3) - 0.62) * 1.3);
+
+  /* Chipped paint shows the metal under it. */
+  albedo = lerp(albedo, float3(0.30, 0.30, 0.32), chip);
+  f.metal = lerp(f.metal, 1.0, chip);
+  f.rough = lerp(f.rough, 0.40, chip);
+  f.coat *= 1.0 - chip;
+  f.rough = clamp(f.rough + (scuff - 0.5) * 0.20 +
+                      (brushed - 0.5) * 0.16 * f.metal + grime * 0.30,
+                  0.22, 1.0);
+  albedo *= (1.0 - 0.20 * grime) * (1.0 - 0.08 * seam) *
+            (1.0 + (brushed - 0.5) * 0.12 * f.metal);
+  return (0.70 + 0.6 * scuff) * (1.0 - 0.55 * grime) * (1.0 - 0.6 * seam);
+}
+
+/* How much light leaves a surface towards the eye. albedo is its colour,
+ * n the normal it shines by and lightN the one it is lit by (ground leans
+ * further), toEye unit, sun how much of the sun reaches it (1 in the open),
+ * shineBy what multiplies its shine. */
+float3 richLight(float3 albedo, float3 n, float3 lightN, float3 toEye,
+                 float sun, Finish f, float shineBy) {
+  float3 l = -uLightDir.xyz;
+  float lit = saturate(dot(lightN, l));
+  float seen = saturate(dot(n, toEye));
+  /* The sky's own colour at the brightness of the ambient light, and a warm
+   * bounce from the ground under a surface turned down. A cast shadow takes
+   * more of the sky's colour, and is a little lighter than plain
+   * darkening. */
+  float3 skyTint = lerp(float3(1.0, 1.0, 1.0),
+                        uSky.rgb / max(lumaOf(uSky.rgb), 0.05), 0.15);
+  float shadowed = (1.0 - sun) * saturate(lit * 4.0);
+  skyTint = lerp(skyTint, skyTint * skyTint, shadowed * 0.6) *
+            (1.0 + 0.08 * shadowed);
+  float3 bounce = float3(1.08, 0.97, 0.76) * 0.74;
+  float up = lightN.y * 0.5 + 0.5;
+  float3 ambient = uAmbient.rgb *
+                   (lerp(bounce, skyTint, up) +
+                    0.05 * dot(lightN, float3(0.6, 0.0, -0.8)));
+  /* The sun a little warm, which the sky's blue evens out. */
+  float3 sunColour = uLightColour.rgb * float3(1.06, 1.0, 0.90);
+  float3 colour = albedo * (ambient + sunColour * lit * sun) *
+                  (1.0 - 0.72 * f.metal);
+  if (f.shine <= 0.0) {
+    return colour;
+  }
+
+  float3 f0 = lerp(float3(0.04, 0.04, 0.04), saturate(albedo * 1.1 + 0.08),
+                   f.metal);
+  float shine = f.shine * shineBy;
+  /* The sun's highlight: normalised Blinn-Phong, as sharp as the surface is
+   * smooth, with its share growing towards a low angle. */
+  float3 halfway = normalize(l + toEye);
+  float facingHalf = saturate(dot(n, halfway));
+  float edgeHalf = pow(1.0 - saturate(dot(toEye, halfway)), 5.0);
+  float a = max(f.rough * f.rough, 0.02);
+  float power = 2.0 / (a * a) - 2.0;
+  float3 fresnel = f0 + (1.0 - f0) * edgeHalf;
+  float spot = (power + 8.0) / 25.13 * pow(facingHalf, power);
+  /* Metal also has a broad sheen round the highlight, so faces turned
+   * nearly towards it brighten too. */
+  spot += 0.35 * f.metal * 20.0 / 25.13 * pow(facingHalf, 12.0);
+  colour += sunColour * fresnel * (spot * lit * sun * shine);
+  /* The sky bounced off it: sharp on a smooth surface, the sky's average
+   * on a rough one, more of it at a low angle (Schlick, with the edge held
+   * down on a rough surface). */
+  float3 bounced = reflect(-toEye, n);
+  float3 mirrored = skyAlong(bounced);
+  /* Paler than the sky itself, or every metal face turns blue. */
+  mirrored = lerp(lumaOf(mirrored).xxx, mirrored, 0.55);
+  float3 average = lerp(groundSeen(), (uHorizon.rgb + uSky.rgb) * 0.5,
+                        saturate(bounced.y * 0.5 + 0.5));
+  average = lerp(lumaOf(average).xxx, average, 0.55);
+  float3 env = lerp(mirrored, average, saturate(f.rough * 1.5));
+  float edge = pow(1.0 - seen, 5.0);
+  float3 envFresnel =
+      f0 + (max((1.0 - f.rough) * lerp(0.5, 1.0, f.metal), f0) - f0) * edge;
+  colour += env * envFresnel * shine;
+  if (f.coat > 0.0) {
+    /* Clear coat over paint: a sharp glint of the sun and the sky's sheen
+     * along the edges. */
+    float coatSpot = 1900.0 / 25.13 * pow(facingHalf, 1900.0);
+    colour += sunColour * (0.04 + 0.96 * edgeHalf) *
+              (coatSpot * lit * sun * f.coat * shineBy);
+    colour += mirrored * ((0.02 + 0.16 * edge) * f.coat * shineBy);
+  }
+  return colour;
+}
+
 float4 main(FragmentInput input) : SV_Target0 {
   /* How the point in the world changes across a pixel, for a skin's images
    * on painted ground: taken first, while every pixel takes it. */
   float3 posAcross = ddx(input.worldPos);
   float3 posDown = ddy(input.worldPos);
+  /* And the point in the model's own space, for ultra quality's wear. */
+  float3 localAcross = ddx(input.local);
+  float3 localDown = ddy(input.local);
 
   /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
   float thin = 0.0;
@@ -507,6 +732,9 @@ float4 main(FragmentInput input) : SV_Target0 {
   if (colour.a < uParams.z) {
     discard;
   }
+  /* The surface's own colour, before any pattern: what ultra quality tells
+   * a model's metal from its paint by. */
+  float3 surfaceColour = colour.rgb;
 
   float normalLength = length(input.normal);
   float material = floor(normalLength + 0.5);
@@ -851,6 +1079,39 @@ float4 main(FragmentInput input) : SV_Target0 {
   if (material > 6.5 && material < 7.5) {
     /* Glow: its own colour, several times over, whatever the light. */
     colour.rgb *= uSky.w;
+  } else if (normalLength > 0.001 && uRich.x > 0.5 &&
+             input.colour.a > 0.99 && !(material > 1.5 && material < 2.5) &&
+             !(material > 11.5 && material < 12.5) &&
+             !(material > 17.5 && material < 18.5)) {
+    /* Ultra quality: solid surfaces other than water and white water. The
+     * ground has the ground's finish; a model has a model's, with wear on
+     * its metal and paint. */
+    float sun = 1.0;
+    if (uShadow.x > 0.0 && dot(lightNormal, -uLightDir.xyz) > 0.0) {
+      sun = 1.0 - uShadow.x * (1.0 - sunReaching(input.worldPos, normal));
+    }
+    float3 toEye = toCamera / max(distance, 0.001);
+    /* A face seen from behind (a two-sided part) shines from its front. */
+    float3 shineNormal = dot(normal, toEye) < 0.0 && material < 1.5
+                             ? -normal : normal;
+    float shineBy = 1.0;
+    Finish finish;
+    /* The ground is built where it lies and drawn as it is; a model is
+     * placed, so its own space is not the world's. */
+    bool placed = any(abs(input.local - input.worldPos) > 0.001);
+    bool groundMaterial = (material > 2.5 && material < 6.5) ||
+                          (material > 14.5 && material < 17.5);
+    if (!placed || groundMaterial) {
+      finish = groundFinish(material, normal);
+    } else {
+      finish = modelFinish(material, surfaceColour);
+      if (finish.shine > 0.3) {
+        shineBy = wear(input.local, localAcross, localDown, finish,
+                       colour.rgb);
+      }
+    }
+    colour.rgb = richLight(colour.rgb, shineNormal, lightNormal, toEye, sun,
+                           finish, shineBy);
   } else if (normalLength > 0.001) {
     float facing = max(dot(lightNormal, -uLightDir.xyz), 0.0);
     if (uShadow.x > 0.0 && facing > 0.0) {
