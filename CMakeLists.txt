@@ -8682,7 +8682,8 @@ add_executable(Scene3dExport EXCLUDE_FROM_ALL
     src/third_party/stb/stb_image_write_impl.c)
 target_include_directories(Scene3dExport PRIVATE src/bolo/public src/gui/sdl3
                            ${cjson_SOURCE_DIR})
-target_link_libraries(Scene3dExport PRIVATE cjson stb_image)
+# The ground builder in the 3D view's sources uses SDL's threads.
+target_link_libraries(Scene3dExport PRIVATE cjson stb_image SDL3::SDL3)
 if(UNIX)
     target_link_libraries(Scene3dExport PRIVATE m)
 endif()
@@ -9134,7 +9135,8 @@ if(WB_FUZZ)
         src/third_party/stb/stb_image_write_impl.c)
     target_include_directories(fuzz_gltf_read PRIVATE
         src/bolo/public src/gui/sdl3 ${cjson_SOURCE_DIR})
-    target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image ${MATH_LIB})
+    target_link_libraries(fuzz_gltf_read PRIVATE cjson stb_image SDL3::SDL3
+                          ${MATH_LIB})
     target_link_options(fuzz_gltf_read PRIVATE -fsanitize=fuzzer)
     set_flat_output(fuzz_gltf_read "${CMAKE_BINARY_DIR}")
     add_test(NAME fuzz.gltf_read
