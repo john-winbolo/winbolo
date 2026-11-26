@@ -1697,9 +1697,10 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
   const OverviewItemLabel *items = in->itemLabels;
   for (int i = 0; i < count && items != NULL; i++) {
     const OverviewItemLabel *l = &items[i];
-    if ((om->flags[l->mapX][l->mapY] & OVERVIEW_F_LIVE) == 0) {
-      continue;
-    }
+    /* Only the remembered tile decides the number, as on the full screen map:
+     * a pill or base in the fog keeps its number on the tile the player last
+     * saw. The armour list below still takes only squares in sight. */
+    bool live = (om->flags[l->mapX][l->mapY] & OVERVIEW_F_LIVE) != 0;
     Scene3dGroundKind kind = scene3dGroundKindOfTile(om->tile[l->mapX][l->mapY]);
     if (kind != (l->isBase ? SCENE3D_GROUND_BASE : SCENE3D_GROUND_PILL)) {
       continue;
@@ -1714,7 +1715,7 @@ static void viewItemLabels(Scene3dView *v, const Scene3dViewInput *in) {
     }
     /* A pillbox in sight is listed with the armour its tile shows, which is
      * what the classic view draws it with. */
-    if (!l->isBase && v->pillCount < MAX_PILLS) {
+    if (live && !l->isBase && v->pillCount < MAX_PILLS) {
       int armour = 0;
       bool friendly = false;
       if (scene3dGroundPillOfTile(om->tile[l->mapX][l->mapY], &armour, &friendly)) {
