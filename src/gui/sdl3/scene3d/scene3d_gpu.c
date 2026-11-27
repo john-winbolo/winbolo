@@ -73,11 +73,14 @@
 #define SCENE3D_PIPELINE_DEPTH_ONLY 0x100u
 
 /* Trees round a tank or a builder (scene3dEntitiesClearings) are drawn
- * see-through: how much of a tree shows where it is thinned all the way, and
- * how far past a clearing's reach, in squares, the thinning dies away to
- * nothing. */
-#define SCENE3D_THIN_KEEP 0.15f
+ * see-through and grey: how much of a tree shows where it is thinned all the
+ * way, how far past a clearing's reach, in squares, the thinning dies away
+ * to nothing, and how much of its colour a tree thinned all the way loses.
+ * Grey, the thinned trees are told from the rest at a glance, so they can
+ * show enough to keep the forest's shape. */
+#define SCENE3D_THIN_KEEP 0.40f
 #define SCENE3D_THIN_SOFT 0.80f
+#define SCENE3D_THIN_GREY 1.00f
 
 #define SCENE3D_COLOUR_FORMAT SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
 /* What a frame that is finished afterwards is drawn into: colours that may
@@ -146,9 +149,11 @@ typedef struct Scene3dFragmentUniforms {
                        pixels, 1 to draw them alone and see-through, 2 to
                        leave out those more than a fifth thinned (the
                        shadow map); SCENE3D_THIN_KEEP; SCENE3D_THIN_SOFT */
-  float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* x, not used, z, and how far
-                                             round it trees are thinned all
-                                             the way */
+  float fadeAt[SCENE3D_CLEARINGS_MAX][4]; /* x, z, and how far round it
+                                             trees are thinned all the way;
+                                             the first one's y is
+                                             SCENE3D_THIN_GREY and the
+                                             others' y is not used */
   float foam[4];    /* what multiplies white water's colour */
   /* For each of painted ground's surfaces (Scene3dGroundSurface), four to a
    * row: the layer of the ground's images it is drawn with, -1 for none,
@@ -2240,6 +2245,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->fade[1] = 0.0f;
   fu->fade[2] = SCENE3D_THIN_KEEP;
   fu->fade[3] = SCENE3D_THIN_SOFT;
+  fu->fadeAt[0][1] = SCENE3D_THIN_GREY;
   gpu->thinnedCount = 0;
   gpu->thinning = false;
   gpu->thinDepth = false;

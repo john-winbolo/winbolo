@@ -115,7 +115,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             reach the thinning dies away */
   float4   uFadeAt[16];  /* x and z: where a tank or a builder stands, in
                             world space; w: how far round it trees are
-                            thinned all the way */
+                            thinned all the way; the first one's y: how much
+                            of its colour a tree thinned all the way loses */
   float4   uFoam;        /* rgb: what multiplies white water's colour, white
                             unless a skin gives another */
   float4   uGroundLayer[5]; /* for each of painted ground's surfaces, four
@@ -915,6 +916,11 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.a = thin > 0.0 ? -input.distance : input.distance;
   } else if (uFade.y > 0.5 && uFade.y < 1.5) {
     colour.a = lerp(1.0, uFade.z, thin);
+    /* A thinned tree may lose its colour as well, by as much as the first
+     * of uFadeAt says in its y. */
+    float grey = dot(colour.rgb, float3(0.299, 0.587, 0.114));
+    colour.rgb = lerp(colour.rgb, float3(grey, grey, grey),
+                      saturate(thin * uFadeAt[0].y));
   }
   return colour;
 }
