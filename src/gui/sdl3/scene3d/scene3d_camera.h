@@ -43,6 +43,17 @@
  *  north, and never part way between, so the map never
  *  swings as the tank turns.
  *
+ *  Three things the player may choose change that. With
+ *  north kept up (scene3dCameraSetNorthUp) the camera never
+ *  turns with the tank: at the low end of the slide it
+ *  stands where it stands round a thing that has no heading,
+ *  higher and further off, looking north with the tank in
+ *  the middle. The top of the slide may stop short of
+ *  straight down (scene3dCameraSetTopPitch), for a tilted
+ *  picture of the whole block. And the turn behind the tank
+ *  may be smoothed (scene3dCameraSetTurnTime), so it starts
+ *  and stops gently and lags a tank that spins.
+ *
  *  What is watched may be a thing that stands still and
  *  faces no way, a pillbox or a base in an item view. Set
  *  Scene3dCamera.item for it: the camera then looks north,
@@ -101,6 +112,13 @@ extern "C" {
  * once let go, per second as the rates above. */
 #define SCENE3D_CAM_LOOK_MIN_PITCH    8.0f
 #define SCENE3D_CAM_LOOK_RETURN_RATE  9.0f
+/* The lowest the top of the slide may be brought from straight down
+ * (scene3dCameraSetTopPitch), in degrees below the horizon, and the longest
+ * the turn behind the tank may be smoothed over (scene3dCameraSetTurnTime),
+ * in seconds. A time under SCENE3D_CAM_TURN_TIME_MIN is no smoothing. */
+#define SCENE3D_CAM_TOP_PITCH_MIN     45.0f
+#define SCENE3D_CAM_TURN_TIME_MAX     2.0f
+#define SCENE3D_CAM_TURN_TIME_MIN     0.02f
 
 /* ---- matrices ---- */
 
@@ -143,6 +161,8 @@ typedef struct Scene3dCamera {
   float followYaw;  /* the way the rig itself would look along the ground:
                        behind the tank or north, radians clockwise from north,
                        in -pi..pi */
+  float followYawRate; /* how fast followYaw is turning, radians a second:
+                          kept only while the turn is smoothed (turnTime) */
   float lookYaw;    /* a look round, added to followYaw and to the rig's
                        pitch: 0 unless the player is looking round or the */
   float lookPitch;  /* camera is on its way back */
@@ -185,6 +205,14 @@ typedef struct Scene3dCamera {
   float offBlend;   /* 1 off the tank .. 0 following: 1 at once when the
                        camera leaves the tank, eased back to 0 by updates
                        once it follows again */
+  /* The player's choices, set through scene3dCameraSetNorthUp,
+   * scene3dCameraSetTopPitch and scene3dCameraSetTurnTime. All are 0, which
+   * scene3dCameraInit leaves: a camera that turns with the tank at once and
+   * goes to straight down. */
+  bool  northUp;    /* never turns with the tank */
+  float topPitch;   /* degrees below the horizon at slide 1; 0 is
+                       SCENE3D_CAM_TOP_PITCH */
+  float turnTime;   /* seconds the turn behind the tank is smoothed over */
   /* The record of the ground a pick is made against: the one the view that
    * owns this camera syncs (scene3d_ground.h). NULL, which scene3dCameraInit
    * leaves, is the map of whichever record was synced last in the process. */
@@ -230,6 +258,32 @@ void scene3dCameraLookKeep(Scene3dCamera *cam, bool keep);
  * SCENE3D_CAM_YAW_RATE, and the facing goes back to the rig's. Takes effect
  * at the next update or refresh. */
 void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off);
+
+/* North kept up. While set, the camera does not turn with the tank at any
+ * slide: it looks north, and at the low end of the slide it stands as it does
+ * round a thing with no heading (SCENE3D_CAM_ITEM_PITCH,
+ * SCENE3D_CAM_ITEM_DISTANCE) with the tank in the middle of the picture and no
+ * look-ahead. A look round and a camera moved off the tank work as ever. The
+ * change either way is eased over the next updates. */
+void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp);
+
+/* How far below the horizon the camera looks at slide 1, in degrees, held to
+ * SCENE3D_CAM_TOP_PITCH_MIN..SCENE3D_CAM_TOP_PITCH: 90 is straight down, less
+ * a tilted picture from the same distance. The slide between moves to it as
+ * it moved to straight down. A look round may still bring the camera to
+ * straight down. Takes effect at the next update or refresh. */
+void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees);
+
+/* Smooths the turn of the camera to a new direction: behind a tank that has
+ * turned, or to and from north as the slide passes SCENE3D_CAM_FOLLOW_UNTIL.
+ * With a time of 0 the camera closes on the new direction at
+ * SCENE3D_CAM_YAW_RATE, quickest at the start. With a time above
+ * SCENE3D_CAM_TURN_TIME_MIN it gathers speed and slows again, reaching the
+ * direction in about that many seconds, so a short turn of the tank and back
+ * hardly moves it and a tank that keeps turning is seen to turn in the
+ * picture, the camera coming round after it. Held to
+ * 0..SCENE3D_CAM_TURN_TIME_MAX. */
+void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds);
 
 /* The point on the ground the camera looks at as it stands, the shake left
  * out: its focus with the rig's look-ahead along the way it faces. */

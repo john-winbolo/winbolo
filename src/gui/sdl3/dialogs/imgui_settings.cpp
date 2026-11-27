@@ -1112,6 +1112,44 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                 gameFrontView3dOpen = open;
                 gameFrontSaveCurrentPrefs();
             }
+            bool northUp = (bool)gameFrontView3dNorthUp;
+            if (ImGui::Checkbox("Keep north up", &northUp)) {
+                gameFrontView3dNorthUp = northUp;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip("The camera never turns with your tank: north "
+                             "stays at the top however close in it is, and "
+                             "close in it looks at the tank from higher up. "
+                             "Dragging with the right mouse button still "
+                             "looks round, and the scroll keys still move "
+                             "the camera.");
+            float turnTime = gameFrontView3dTurnTime;
+            ImGui::BeginDisabled(northUp);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::SliderFloat("Smooth the camera's turns", &turnTime,
+                                   0.0f, VIEW3D_TURN_TIME_MAX, "%.2f s",
+                                   ImGuiSliderFlags_AlwaysClamp)) {
+                gameFrontView3dTurnTime = turnTime;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+            ImGui::EndDisabled();
+            view3dHelpTooltip("How long the camera behind your tank takes to "
+                             "come round when the tank turns. At 0 it turns "
+                             "with the tank at once. Higher, it starts and "
+                             "stops gently and you see the tank turn before "
+                             "the view follows.");
+            float topAngle = gameFrontView3dTopAngle;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+            if (ImGui::SliderFloat("Angle from high up", &topAngle,
+                                   VIEW3D_TOP_ANGLE_MIN, VIEW3D_TOP_ANGLE_MAX,
+                                   "%.0f deg", ImGuiSliderFlags_AlwaysClamp)) {
+                gameFrontView3dTopAngle = topAngle;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+            view3dHelpTooltip("How steeply the camera looks down when it is "
+                             "as far out as it goes. 90 is straight down; "
+                             "lower tilts the view, with north still at the "
+                             "top.");
             const char *levels[] = { "Low", "Medium", "High" };
             int quality = gameFrontView3dQuality;
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);

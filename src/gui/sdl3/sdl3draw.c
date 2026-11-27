@@ -2376,6 +2376,9 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetBaseBeams(gScene3dView, gameFrontView3dHudBaseBeams);
   scene3dViewSetGrid(gScene3dView, gameFrontView3dGrid);
   scene3dViewSetShake(gScene3dView, gameFrontView3dShake);
+  scene3dViewSetCameraNorthUp(gScene3dView, gameFrontView3dNorthUp);
+  scene3dViewSetCameraTopPitch(gScene3dView, gameFrontView3dTopAngle);
+  scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
   scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);
   scene3dFeedDamage();

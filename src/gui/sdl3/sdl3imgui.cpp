@@ -2038,7 +2038,11 @@ static void view3dPlaceWindow(ClientSim *cs) {
     clientMutexWaitFor();
     if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
         clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
-        float angle = (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+        /* With north kept up the camera looks north whichever way the tank
+           faces, and that is the way the window goes. */
+        float angle = gameFrontView3dNorthUp
+            ? 0.0f
+            : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
         float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
         int midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
         int midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);

@@ -49,7 +49,10 @@
  *  everything on it, and --map a map file, both built by the
  *  3D view's own ground and model builders, textured from
  *  the tile sheet and seen through its camera rig: --slide 0
- *  is the chase camera and 1 is straight down. --zoom moves
+ *  is the chase camera and 1 is straight down. --north-up
+ *  keeps north up at every slide and --top-angle is how far
+ *  below the horizon the camera looks at slide 1, as the 3D
+ *  view's own two settings do. --zoom moves
  *  the eye along its line of sight as the 3D view's zoom
  *  does: 1 is the rig's own distance and 6 the furthest the
  *  view goes, where clouds lie under the eye. --no-clouds
@@ -1452,6 +1455,9 @@ typedef struct Options {
   int         scene;      /* SCENE_* */
   const char *map;        /* a map file, or NULL */
   float       slide;      /* the camera rig's slide for the map scenes */
+  bool        northUp;    /* north kept up at every slide */
+  float       topAngle;   /* degrees below the horizon at slide 1; 0 is
+                             straight down */
   float       zoom;       /* and how far out the eye is, as the 3D view's
                              zoom: 1 is the rig's own distance */
   int         heading;    /* the followed tank's facing, 0..255 */
@@ -1532,6 +1538,7 @@ static int usage(void) {
           "                   [--compose] [--skin folder]\n"
           "       Scene3dShot --scene sample|models|effects [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
+          "                   [--north-up] [--top-angle 45..90]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
@@ -1655,6 +1662,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->allLive = true;
       continue;
     }
+    if (strcmp(arg, "--north-up") == 0) {
+      o->northUp = true;
+      continue;
+    }
     if (strcmp(arg, "--no-clouds") == 0) {
       o->noClouds = true;
       continue;
@@ -1744,6 +1755,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->scene = SCENE_SAMPLE;
     } else if (strcmp(arg, "--slide") == 0) {
       o->slide = (float)atof(value);
+    } else if (strcmp(arg, "--top-angle") == 0) {
+      o->topAngle = (float)atof(value);
+      if (!(o->topAngle > 0.0f)) return false;
     } else if (strcmp(arg, "--zoom") == 0) {
       o->zoom = (float)atof(value);
       if (!(o->zoom > 0.0f)) return false;
@@ -2636,6 +2650,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dCameraInit(&cam);
   scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
   scene3dCameraSetSlide(&cam, o->slide);
+  scene3dCameraSetNorthUp(&cam, o->northUp);
+  if (o->topAngle > 0.0f) scene3dCameraSetTopPitch(&cam, o->topAngle);
   /* Tanks lean smoothly here, through scene3dEntityModelMatrix. */
   scene3dEntitiesLeanInMatrix(true);
 

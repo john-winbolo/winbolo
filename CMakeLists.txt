@@ -8590,6 +8590,7 @@ set(_unit_test_names
     scene3d_camera_pick
     scene3d_camera_rig
     scene3d_camera_off_tank
+    scene3d_camera_choices
     scene3d_entities_heading
     scene3d_entities_lists
     scene3d_entities_motion
