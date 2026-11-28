@@ -631,7 +631,11 @@ int run_brain_modes_path_folder_first(void) {
                   "no manifest found for '%s'", path);
     UT_ASSERT_MSG(m.modeCount == 1, "got %d modes, expected 1", m.modeCount);
     UT_ASSERT(strcmp(m.modes[0].key, "solo") == 0);
-    SDL_snprintf(path, sizeof(path), "%s\\%s\\opt\\init.lua", PF_ROOT, PF_NAME);
+    /* The platform's own separator: a backslash is not a separator off
+     * Windows, so a backslash path names no folder there, and with no copy
+     * in the fixed folders yet there is nothing else to answer. */
+    SDL_snprintf(path, sizeof(path), "%s%c%s%copt%cinit.lua", PF_ROOT, SEP,
+                 PF_NAME, SEP, SEP);
     UT_ASSERT_MSG(brainListLoadModesForPath(path, &m),
                   "no manifest found for '%s'", path);
     UT_ASSERT(m.modeCount == 1);
