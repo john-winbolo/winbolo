@@ -52,7 +52,9 @@
  *  is the chase camera and 1 is straight down. --north-up
  *  keeps north up at every slide and --top-angle is how far
  *  below the horizon the camera looks at slide 1, as the 3D
- *  view's own two settings do. --zoom moves
+ *  view's own two settings do. --sight-shadows marks strips
+ *  of ground near the tank as out of its sight, as line of
+ *  sight leaves behind a pillbox. --zoom moves
  *  the eye along its line of sight as the 3D view's zoom
  *  does: 1 is the rig's own distance and 6 the furthest the
  *  view goes, where clouds lie under the eye. --no-clouds
@@ -119,6 +121,7 @@
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
+#include "../gui/sdl3/scene3d/scene3d_reveal.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
 #include "../gui/sdl3/scene3d/scene3d_gltf.h"
@@ -699,6 +702,43 @@ out:
 /* Fills the map memory the ground builder reads: tiles for every square
  * within MAP_BUILD_HALF of the focus, live inside the block the server would
  * feed and remembered outside it. */
+/* Set by --sight-shadows. */
+static bool gSightShadows = false;
+/* Set once the drawer has been given what is in sight (shotLightByDrawer):
+   the ground is then drawn as the game draws it, dimmed as it is drawn. */
+static bool gDrawLit = false;
+
+/* Hands the drawer what is in sight on the map, as the game's own view
+   does, and marks every known square live so the ground is built as if all
+   of it were in sight: the dimming of what is not is then the drawer's,
+   which is the way the game shows it. */
+static bool shotLightByDrawer(Scene3dGpu *gpu, OverviewMap *om, bool tiles) {
+  Scene3dReveal *reveal = malloc(sizeof *reveal);
+  uint8_t *texels = malloc((size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE * 4);
+  bool ok = reveal != NULL && texels != NULL;
+  if (ok) {
+    scene3dRevealReset(reveal);
+    scene3dRevealAim(reveal, om);
+    scene3dRevealSettle(reveal);
+    scene3dRevealTexels(reveal, texels);
+    ok = scene3dGpuSetLitMap(gpu, texels, tiles);
+  }
+  if (ok) {
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+      for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+        if (om->tile[x][y] != OVERVIEW_UNSEEN) {
+          om->flags[x][y] |= OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+          om->flags[x][y] &= (uint8_t)~OVERVIEW_F_HIDDEN;
+        }
+      }
+    }
+    gDrawLit = true;
+  }
+  free(reveal);
+  free(texels);
+  return ok;
+}
+
 static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
                              bool pillGround) {
   memset(om, 0, sizeof *om);
@@ -719,6 +759,17 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
       }
       bool live = allLive ||
                   (dx <= OVERVIEW_TANK_HALF && dy <= OVERVIEW_TANK_HALF);
+      /* With sightShadows, strips of ground inside the block that the tank
+         cannot see into, as line of sight leaves behind a pillbox or a
+         wall: one square wide to the north-west, two wide to the north-east
+         and a wedge to the east. */
+      if (gSightShadows && live) {
+        int sx = x - m->focusX, sy = y - m->focusY;
+        if ((sx == -3 && sy <= -2) || ((sx == 3 || sx == 4) && sy <= -2) ||
+            (sx >= 3 && sy >= 1 && sy <= 1 + (sx - 3) / 2)) {
+          live = false;
+        }
+      }
       om->flags[x][y] = (uint8_t)((live ? (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT)
                                         : 0) |
                                   (m->mine[x][y] ? OVERVIEW_F_MINE : 0));
@@ -1472,6 +1523,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       const ShotChunkImages *images = scene->chunkImages[i];
       draw.mesh = scene->chunk[i];
       draw.texture = scene->atlasTex;
+      draw.flags = gDrawLit ? SCENE3D_DRAW_LIT : 0;
       scene3dGpuFrameDraw(gpu, &draw);
       for (int k = 0; images != NULL && k < images->count; k++) {
         draw.mesh = images->mesh[k];
@@ -1600,6 +1652,7 @@ static int usage(void) {
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
           "                   [--north-up] [--top-angle 45..90]\n"
+          "                   [--sight-shadows]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
@@ -1724,6 +1777,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--all-live") == 0) {
       o->allLive = true;
+      continue;
+    }
+    if (strcmp(arg, "--sight-shadows") == 0) {
+      gSightShadows = true;
       continue;
     }
     if (strcmp(arg, "--north-up") == 0) {
@@ -2797,13 +2854,14 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
           }
         }
       }
+      if (gSightShadows) ok = shotLightByDrawer(gpu, om, o->tiles);
       shotBuildAtlas(&atlas, sheetW, sheetH);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
                            : scene3dGpuTextureCreateAtlas(
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
-      ok = scene.atlasTex != NULL &&
+      ok = ok && scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
     }
     if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {

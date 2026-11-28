@@ -221,9 +221,15 @@ float sunReaching(float3 worldPos, float3 normal) {
  * that is lit, eased as the ground builder eases it, so the change runs over
  * several squares; ground from a tile sheet reads its square's own. */
 float rememberedAt(float4 lit) {
-  float part = 1.0 - (uLit.y > 0.5 ? lit.g : lit.r);
+  float part = 1.0 - lit.g;
   if (uLit.y < 0.5) {
-    part = part * part * (3.0 - 2.0 * part);
+    /* Painted ground: a square out of sight is dimmed all the way whatever
+     * is round it, so a strip one square wide behind a pillbox shows as
+     * plainly as a whole field, and the eased share only carries the
+     * dimming a little way out over the ground beside it. */
+    float eased = 1.0 - lit.r;
+    eased = eased * eased * (3.0 - 2.0 * eased);
+    part = max(part, eased);
   }
   return saturate(part);
 }
