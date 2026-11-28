@@ -1079,6 +1079,12 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
     }
 }
 
+bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
+                                     int numBots) {
+    if (brainGiven) return false;
+    return aiAllowed || numBots > 0;
+}
+
 void serverSimClearTeamMeta(ServerSim *sim, BYTE teamId) {
     if (!sim || teamId == 0 || teamId >= MAX_TANKS) return;
     TeamMetadata *t = serverSimGetTeamMetaMut(sim, teamId);

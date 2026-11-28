@@ -1,11 +1,10 @@
 # Dedicated server options
 
 Every command-line option of the dedicated server, `WinBoloDS` (`WinBoloDS.exe`
-on Windows; the usage line on Linux and macOS calls it `LinBoloDS`). Running
-the server without its required options prints a shorter form of this list
-to stderr, from `printArgs()` in `src/server/servermain.c`. Where that text
-and the code that reads the options differ, this document describes what the
-code does.
+on Windows). Running the server without its required options prints a
+shorter form of this list to stderr, from `printArgs()` in
+`src/server/servermain.c`. Where that text and the code that reads the
+options differ, this document describes what the code does.
 
 Option names are matched without regard to case: `-MapDir` is `-mapdir`. An
 option is a single word that starts with one dash. An option that takes a
@@ -71,7 +70,7 @@ A server with eight bots split into two teams of four, with no Internet
 tracker:
 
 ```bash
-./build/WinBoloDS -inbuilt -port 27500 -gametype open -ai yes \
+./build/WinBoloDS -inbuilt -port 27500 -gametype open \
     -bots 8 -teams 4,4 -notracker
 ```
 
@@ -118,7 +117,7 @@ a seed. Tournament maps always get 16 bases, 16 pillboxes and 16 starts.
 | Option | Value | Default | What it does |
 |---|---|---|---|
 | `-mines <M>` | `yes` or `no` | `yes` | Whether hidden mines are allowed. Any other word stops the server. |
-| `-ai <AiType>` | `no`, `yes`, `yesAdv`, `yesFull` | `no` | Whether computer tanks (bots and brains) are allowed: `yes` allows them, `yesAdv` gives them an advantage, `yesFull` gives them knowledge of the whole map. Any other word stops the server. See also [Bots and brains](#bots-and-brains). |
+| `-ai <AiType>` | `no`, `yes`, `yesAdv`, `yesFull` | `no` | Whether computer tanks (bots and brains) are allowed: `yes` allows them, `yesAdv` gives them an advantage, `yesFull` gives them knowledge of the whole map. With `no`, players cannot add bots in the lobby, but `-bots` still adds its bots. Any other word stops the server. See also [Bots and brains](#bots-and-brains). |
 | `-delay <D>` | seconds | `0` | Delay before the game starts. A negative number is read as `0`. |
 | `-limit <L>` | minutes | no limit | Time limit of the game. `0` or a negative number means no time limit. |
 | `-password <P>` | text | none | Password players must give to join. |
@@ -139,7 +138,7 @@ returns to the lobby.
 |---|---|---|---|
 | `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset (`-noemptyreset`). |
 | `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
-| `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. |
+| `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
 | `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
 | `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
@@ -233,7 +232,7 @@ computer, so turn this on only for players you trust.
 | Option | Value | Default | What it does |
 |---|---|---|---|
 | `-port <Port>` | UDP port | none (required) | See [Required options](#required-options). |
-| `-addr <Address>` | IP address | none | Address the server binds to and reports, for a computer with more than one address. The help text shows this option without a value, but it takes one. |
+| `-addr <Address>` | IP address | none | Address the server binds to and reports, for a computer with more than one address. |
 | `-tracker [<host>[:<port>]]` | host name, optional port | `tracker.winbolo.com:50000` | The Internet tracker the server reports to. The tracker is used by default; `-tracker` on its own changes nothing. `-tracker <host>` uses port 50000. |
 | `-notracker` | none | off | Reports to no tracker. Wins over `-tracker`. |
 | `-upnp` | none | off | Asks the router for a port mapping with UPnP or NAT-PMP. |
@@ -247,11 +246,12 @@ computer, so turn this on only for players you trust.
 ## Bots and brains
 
 Bots are computer tanks run by a Lua brain on the server. A bot needs a
-brain, and the lobby only lets players add bots when `-ai` is not `no`.
+brain. `-bots` adds its bots whatever `-ai` says, but the lobby only lets
+players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. |
+| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
 | `-maxbots <N>` | `0` to `16` | `0` (no limit) | Most bots in the lobby. Limits players' Add Bot requests and `-bots`. A negative number or one above 16 means no limit. |
 | `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
 | `-mode <key>` | a mode key from the brain's `modes.txt` | see below | Mode for the `-bots` bots. Passed to the brain as a `mode=<key>` token. A key the brain does not declare, or no value, prints a warning and uses the default. |
@@ -262,14 +262,17 @@ brain, and the lobby only lets players add bots when `-ai` is not `no`.
 
 Without `-brain`, the server uses the first of these files that exists,
 relative to the working directory: `Brains/GoalHunter/init.lua`,
-`brains/GoalHunter/init.lua`, `data/Brains/GoalHunter/init.lua`. It only
-looks for them when `-ai` is not `no`. With `-ai no` (the default) and no
-`-brain`, the server has no brain: `-bots` prints
-`Warning: -bots specified but no -brain path given` and adds no bots.
+`brains/GoalHunter/init.lua`, `data/Brains/GoalHunter/init.lua`, and prints
+`Auto-discovered brain: <path>`. It looks for them when `-ai` is not `no` or
+`-bots` is above 0. With `-ai no` (the default), no `-brain` and no `-bots`,
+the server has no brain. When `-bots` asks for bots and none of the files
+exists, the server prints
+`Warning: -bots specified but no -brain path given, and no default brain (Brains/GoalHunter/init.lua) was found; no bots added. Use -brain <path> to name one`
+and adds no bots.
 
 Without `-mode`, the bots use the brain's starting mode for the game type:
-in an open game that is the brain's `open_default` mode, otherwise its
-`default` mode. The game type is the one the game is actually played under,
+in an open game that is the mode the brain's `modes.txt` names as
+`open_default`, otherwise the first mode in that file. The game type is the one the game is actually played under,
 so a scenario that names its own game type decides it.
 
 `-mode`, `-difficulty`, `-bot-init`, `-allow-unsafe-brains`, the options
@@ -287,8 +290,8 @@ only from those pools. One exception: a player can still pick the "Numbered
 Bots" pool for a team by hand.
 
 ```bash
-./build/WinBoloDS -inbuilt -port 27500 -gametype open -ai yes -bots 4 -botnames "Classic AI"
-./build/WinBoloDS -inbuilt -port 27500 -gametype open -ai yes -bots 8 -teams 2 -botnames "Famous Painters, Planes"
+./build/WinBoloDS -inbuilt -port 27500 -gametype open -bots 4 -botnames "Classic AI"
+./build/WinBoloDS -inbuilt -port 27500 -gametype open -bots 8 -teams 2 -botnames "Famous Painters, Planes"
 ```
 
 | Option | Value | Default | What it does |
@@ -321,11 +324,16 @@ same team start allied.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-allybots [N]` | team number | `1` | Puts every `-bots` bot on team N, so they start allied. A player joins them by picking the same team in the lobby, or fights them from a different one. A number outside 1 to 16 prints a warning and uses team 1. |
-| `-teams <spec>` | `N` or `a,b,c` | none | Splits the `-bots` bots into teams. `N` deals them out in turn to N teams (bot 1 to team 1, bot 2 to team 2, and so on). `a,b,c` makes teams of those sizes in order: the first `a` bots on team 1, the next `b` on team 2, and so on; bots past the total are on no team. Replaces `-allybots`, with a warning. A size below 1 prints a warning and `-teams` is ignored. `-teams 1` puts no bot on a team. |
+| `-allybots [N]` | team number | `1` | Puts every `-bots` bot on team N, so they start allied. A player joins them by picking the same team in the lobby, or fights them from a different one. A number outside 1 to 15 prints `Warning: -allybots team must be 1-15 (got '<N>'); putting the bots on team 1` and uses team 1. |
+| `-teams <spec>` | `N` or `a,b,c` | none | Splits the `-bots` bots into teams. `N` deals them out in turn to N teams (bot 1 to team 1, bot 2 to team 2, and so on). `a,b,c` makes teams of those sizes in order: the first `a` bots on team 1, the next `b` on team 2, and so on; bots past the total are on no team. Replaces `-allybots`, with a warning. A size below 1 prints a warning and `-teams` is ignored. `-teams 1` puts no bot on a team. A bot that would go on team 16 goes on team 1, with a warning (see below). |
 
 Team numbers run from 1 to 15. A team number of 16 or more, from
-`-allybots 16` or the 16th team of `-teams`, becomes team 1.
+`-allybots 16` or the 16th team of `-teams`, becomes team 1, and the server
+prints a warning saying so. For `-teams` the warning is printed only when a
+bot really reaches team 16: `-teams 16` with 16 bots prints
+`Warning: -teams 16: teams run 1-15; the bot that would be on team 16 goes on team 1`,
+and a 16th block of `-teams a,b,c` that gets bots prints
+`Warning: -teams <spec>: teams run 1-15; the bots in block 16 go on team 1`.
 
 ## Brain debugging and profiling
 
@@ -370,7 +378,7 @@ directory.
 | `-log [name]` | file or directory | off | Records each game to a `.wbv` file that the Log Viewer plays back. `name` is a file name, or an existing directory to make a file in with an automatic name (the time and the map name). `.wbv` is added to a file name that does not end in it. Without `name`, the file gets an automatic name in the working directory. When the server is registered with WinBolo.net, the recording is uploaded there when the server stops. The format is described in [replay-format.md](replay-format.md). |
 | `-dontsendlog` | none | off | Does not upload the `-log` recording to WinBolo.net. |
 | `-servelog <on\|off>` | `on` or `off` | see text | Whether players who ask get the recording of the last finished game, so their game summary can play it. Without the option the server sends it unless it is registered with WinBolo.net. Only with `-log`. Any other word prints a warning and keeps the default. |
-| `-logfile <File>` | file | none | Writes the console output to this file instead of the console. The help text shows this option without a value, but it takes one. |
+| `-logfile <File>` | file | none | Writes the console output to this file instead of the console. |
 | `-statusFile` | none | off | The console command `status` also writes its list of connected players (name, slot and ping) to `status.txt` in the working directory. |
 | `-memreport [M]` | minutes, decimals allowed | off; `10` when given without M | Prints a memory report every M minutes: the process's memory use, uptime, game tick, number of games, each bot's Lua memory and its growth since the last report, and the sizes of the game's object lists. `0` keeps it off. A negative or unusable number prints a warning and uses 10. The console commands `mem` and `memdeep` print one report at once, with or without this option. |
 | `-memreportdeep` | none | off | Each timed memory report also walks each bot's Lua tables and lists the largest. Turns the timed report on, every 10 minutes unless `-memreport` gives M. Slow: the game pauses during the walk. The walk uses memory inside each bot's Lua state, so do not use it in runs that must repeat exactly. |
@@ -392,7 +400,7 @@ a server for players.
 | `-brain-no-budget-kill` | none | off | Gives each brain a 1000 ms budget, so the watchdog does not cut a think short. A brain that hangs is still stopped. Also stops the server removing a brain that crashes on many ticks in a row. For measurement runs; use with `-threads 1`. |
 | `-asap` | none | off | Runs game ticks one after another without waiting 20 ms between them. The game itself is unchanged. For headless runs; do not use with players connected. |
 | `-netimpair <spec>` | `key=value,...` | none | Adds delay, jitter and loss to the network in both directions: `-netimpair delay=75,jitter=30,loss=2,burst=2` (delay and jitter in ms, loss in percent, burst is packets dropped per loss). `lanonly=1` applies it only to loopback, private and link-local addresses. Use with `-seed` for a repeatable run. Only in the test build of the server library (`WB_ENABLE_NETIMPAIR`); the `WinBoloDS` that ships neither lists nor reads it. |
-| `-cmd-stdin <File>` | file, or `-` for stdin | none | Reads commands, one JSON object per line, from the file instead of the keyboard, each run at the game tick it names. Used by the baseline tests; see [tests/README.md](../tests/README.md). Not in the help text. |
+| `-cmd-stdin <File>` | file, or `-` for stdin | none | Reads commands, one JSON object per line, from the file instead of the keyboard, each run at the game tick it names. Used by the baseline tests; see [tests/README.md](../tests/README.md). |
 | `-quiet` | none | off | No keyboard input and no console output. |
 | `-noinput` | none | off | No keyboard input. |
-| `-nocrashreporting` | none | off | Sends no crash reports. Only in builds with crash reporting; matched with case. Not in the help text. |
+| `-nocrashreporting` | none | off | Sends no crash reports. Only in builds with crash reporting; matched with case. |
