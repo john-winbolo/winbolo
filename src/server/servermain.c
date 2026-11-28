@@ -743,8 +743,8 @@ void printArgs() {
   fprintf(stderr, "-ai <AiType>  - Specifies allowing brains. Valid values are \"no\" for\n");
   fprintf(stderr, "                disallowing, \"yes\" for allowing, \"yesAdv\" for giving\n");
   fprintf(stderr, "                them an advantage, or \"yesFull\" for full map advantage.\n");
-  fprintf(stderr, "                (disallowed if not specified). Also decides whether\n");
-  fprintf(stderr, "                -bots finds a brain by itself: see -brain.\n");
+  fprintf(stderr, "                (disallowed if not specified). With \"no\", players\n");
+  fprintf(stderr, "                cannot add bots in the lobby; -bots still adds its bots.\n");
   fprintf(stderr, "-delay <D>    - Specifies the start delay (in seconds) (none if not specified)\n");
   fprintf(stderr, "-limit <L>    - Specifies the game time limit (in minutes)\n");
   fprintf(stderr, "                \"0\" or any negative number for no time limit (none\n");
@@ -850,20 +850,20 @@ void printArgs() {
 
   fprintf(stderr, "\nBots & AI:\n");
   fprintf(stderr, "-bots <N>     - Number of AI bot players to add, 0-16 (default: 0). A\n");
-  fprintf(stderr, "                number above 16 means 16. Needs a brain: give -brain, or\n");
-  fprintf(stderr, "                give -ai yes, yesAdv or yesFull so the server finds one.\n");
-  fprintf(stderr, "                With neither (-ai no is the default), no bots are added.\n");
+  fprintf(stderr, "                number above 16 means 16. The bots run the -brain\n");
+  fprintf(stderr, "                brain, or the default brain (see -brain). -bots does not\n");
+  fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
+  fprintf(stderr, "                lobby.\n");
   fprintf(stderr, "-maxbots <N>  - Maximum number of AI bots that can be in the lobby, 0-16\n");
   fprintf(stderr, "                (default: 0 = no limit). Caps lobby \"Add Bot\" requests\n");
   fprintf(stderr, "                and clamps -bots. A negative number or a number above\n");
   fprintf(stderr, "                16 means no limit.\n");
   fprintf(stderr, "-brain <path> - Path to the Lua brain script for bots. Without -brain,\n");
-  fprintf(stderr, "                and only when -ai is not \"no\", the server uses the\n");
-  fprintf(stderr, "                first of Brains/GoalHunter/init.lua,\n");
+  fprintf(stderr, "                when -ai is not \"no\" or -bots is above 0, the server\n");
+  fprintf(stderr, "                uses the first of Brains/GoalHunter/init.lua,\n");
   fprintf(stderr, "                brains/GoalHunter/init.lua,\n");
-  fprintf(stderr, "                data/Brains/GoalHunter/init.lua that exists. With\n");
-  fprintf(stderr, "                -ai no and no -brain there is no brain, and -bots\n");
-  fprintf(stderr, "                adds no bots.\n");
+  fprintf(stderr, "                data/Brains/GoalHunter/init.lua that exists. When none\n");
+  fprintf(stderr, "                exists, -bots warns and adds no bots.\n");
   fprintf(stderr, "-mode <key> - Mode for the -bots bots, one of the mode keys in the\n");
   fprintf(stderr, "                brain's modes.txt (default: the brain's starting mode\n");
   fprintf(stderr, "                for the game type: in an Open game the mode modes.txt\n");
@@ -2792,9 +2792,11 @@ int main(int argc, char **argv) {
        * again so joiners are offered the pools loaded here. */
       serverSimRefreshBotPools(serverSim);
     }
-    /* If no -brain specified but AI is enabled, auto-discover a brain path
-     * so that lobby "Add Bot" requests have a brain to use. */
-    if (brainPath[0] == '\0' && ai != aiNone) {
+    /* No -brain: find the default brain when AI is enabled, so lobby "Add
+     * Bot" requests have a brain to use, or when -bots asks for bots. -ai
+     * is left as given (serverSimStartWantsDefaultBrain). */
+    if (serverSimStartWantsDefaultBrain(brainPath[0] != '\0', ai != aiNone,
+                                        numBots)) {
       static const char *candidates[] = {
         "Brains/GoalHunter/init.lua",
         "brains/GoalHunter/init.lua",
@@ -3622,7 +3624,9 @@ int main(int argc, char **argv) {
        * -nolobby round is already running here and this does nothing. */
       serverSimRepickAllLobbyStarts(serverSim);
     } else if (numBots > 0) {
-      fprintf(stderr, "Warning: -bots specified but no -brain path given\n");
+      fprintf(stderr, "Warning: -bots specified but no -brain path given, and "
+                      "no default brain (Brains/GoalHunter/init.lua) was "
+                      "found; no bots added. Use -brain <path> to name one\n");
     }
   }
 

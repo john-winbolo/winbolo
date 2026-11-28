@@ -258,6 +258,14 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
                             const int *teamSizes, int numTeamSizes,
                             int numTeams, int *botTeam);
 
+/* Whether the dedicated server looks for a default brain file at start-up.
+ * brainGiven is whether -brain named one, aiAllowed whether -ai is
+ * anything but "no", numBots the -bots count after it is clamped. True
+ * when no brain was given and either the AI policy lets the lobby add bots
+ * or -bots asks for some. Changes no setting: -bots does not turn -ai on. */
+bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
+                                     int numBots);
+
 /* Clear a team's metadata back to zero (in_use=0, color=0, pool=0,
  * empty name), publish CTRL_LOBBY_TEAM_META, and clear humans' ready
  * state. Callers (UDP PACKET_LOBBY_TEAM_CLEAR handler, SP-host
