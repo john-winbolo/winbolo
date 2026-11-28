@@ -30,6 +30,8 @@
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
+#include "../scene3d_palette.h"
+
 Texture2D    uScene        : register(t0, space2);
 SamplerState uSceneSampler : register(s0, space2);
 Texture2D    uGlow         : register(t1, space2);
@@ -315,9 +317,11 @@ float3 ultraAir(float3 colour, float3 ray, float distance, float height) {
 }
 
 /* The colour grade, on the folded colour: a little more contrast in the
- * middle tones, kept off the darkest so dark greens stay green, a little
- * more colour in the middle tones, light a touch warmer and shade a touch
- * cooler, and the corners of the picture a little darker. */
+ * middle tones, kept off the darkest so dark greens stay green, the
+ * strength of colour in the middle tones changed by the palette's
+ * SCENE3D_GRADE_COLOUR (a little less, so the picture stays earthy), light a
+ * touch warmer and shade a touch cooler, and the corners of the picture a
+ * little darker. */
 float3 ultraGrade(float3 colour, float2 uv) {
   float l = lightness(colour);
   float curve = l * l * (3.0 - 2.0 * l);
@@ -325,7 +329,7 @@ float3 ultraGrade(float3 colour, float2 uv) {
   colour *= graded / max(l, 1e-4);
   l = graded;
   float middle = saturate(4.0 * l * (1.0 - l));
-  colour = max(l + (colour - l) * (1.0 + 0.16 * middle), 0.0);
+  colour = max(l + (colour - l) * (1.0 + SCENE3D_GRADE_COLOUR * middle), 0.0);
   float lightPart = smoothstep(0.45, 1.0, l);
   float shadePart = 1.0 - smoothstep(0.04, 0.40, l);
   colour *= lerp(float3(1.0, 1.0, 1.0), float3(1.035, 1.005, 0.955), lightPart);

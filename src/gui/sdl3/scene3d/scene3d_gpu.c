@@ -65,6 +65,7 @@
 #include "scene3d_entities.h"
 #include "scene3d_ground.h"
 #include "scene3d_look.h"
+#include "scene3d_palette.h"
 #include "scene3d_reveal.h"
 #include "scene3d_shaders.inc"
 
@@ -224,6 +225,46 @@ typedef char scene3dGpuSurfaceRowsAreFive[SCENE3D_GPU_SURFACE_ROWS == 5 ? 1
 /* The cbuffers of the sky, glow and final shaders, byte for byte. */
 /* How much more an ultra quality frame is exposed than the others. */
 #define SCENE3D_ULTRA_EXPOSURE 1.15f
+
+/* A colour with only `keep` of its strength of colour left, its brightness
+ * kept. */
+static void scene3dKeepColour(float rgb[3], float keep) {
+  float grey = rgb[0] * 0.30f + rgb[1] * 0.59f + rgb[2] * 0.11f;
+  for (int i = 0; i < 3; i++) {
+    rgb[i] = grey + (rgb[i] - grey) * keep;
+  }
+}
+
+/* The sky and the haze of a frame at ultra quality, held to the palette
+ * (scene3d_palette.h): the sky overhead and at the horizon, the haze and the
+ * clear colour keep SCENE3D_PAL_SKY_COLOUR of their colour, so that a strong
+ * blue does not stand apart from the earthy ground under it. The sky
+ * overhead is worked out from the haze, as the frame's uniforms would, where
+ * the frame does not give it. */
+static void scene3dUltraSky(Scene3dGpuFrame *frame) {
+  const float keep = (float)SCENE3D_PAL_SKY_COLOUR;
+  if (!(frame->flags & SCENE3D_FRAME_SKY_TOP)) {
+    frame->skyTop[0] = frame->fogColour[0] * 0.42f + 0.02f;
+    frame->skyTop[1] = frame->fogColour[1] * 0.62f + 0.06f;
+    frame->skyTop[2] = frame->fogColour[2] * 0.95f + 0.16f;
+    frame->flags |= SCENE3D_FRAME_SKY_TOP;
+  }
+  scene3dKeepColour(frame->skyTop, keep);
+  if (frame->flags & SCENE3D_FRAME_SKY_HORIZON) {
+    scene3dKeepColour(frame->skyHorizon, keep);
+  }
+  scene3dKeepColour(frame->fogColour, keep);
+  scene3dKeepColour(frame->clearColour, keep);
+}
+
+/* The sea beyond the map at ultra quality where no skin gives it, before
+ * the light: the palette's (scene3d_palette.h). */
+static void scene3dUltraFarSea(float out[3]) {
+  static const float kSea[3] = {SCENE3D_PAL_SEA_FAR};
+  for (int i = 0; i < 3; i++) {
+    out[i] = kSea[i] / 255.0f;
+  }
+}
 
 typedef struct Scene3dSkyUniforms {
   float invViewProj[16];
@@ -2604,8 +2645,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* Ultra is high with more on top: the level is high from here on and
    * gpu->ultra says the extras are wanted. */
   gpu->ultra = quality == SCENE3D_QUALITY_ULTRA;
+  /* At ultra quality the frame is drawn with its sky and haze held to the
+   * palette. */
+  Scene3dGpuFrame held;
   if (gpu->ultra) {
     quality = SCENE3D_QUALITY_HIGH;
+    held = *frame;
+    scene3dUltraSky(&held);
+    frame = &held;
   }
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
     quality = SCENE3D_QUALITY_MEDIUM;
@@ -2871,9 +2918,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   {
     static const float kFarSea[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
                                      SCENE3D_FAR_SEA_B};
+    float ultraSea[3];
+    scene3dUltraFarSea(ultraSea);
     const float *farSea = (frame->flags & SCENE3D_FRAME_FAR_SEA)
                               ? frame->farSea
-                              : kFarSea;
+                          : gpu->ultra ? ultraSea
+                                       : kFarSea;
     for (int i = 0; i < 3; i++) {
       fu->farSea[i] = farSea[i] * (frame->ambient[i] +
                                    0.6f * frame->lightColour[i]);
@@ -2924,7 +2974,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     static const float kSeaColour[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
                                         SCENE3D_FAR_SEA_B};
     static const float kSunTint[3] = {1.0f, 0.95f, 0.84f};
+    float ultraSea[3];
+    scene3dUltraFarSea(ultraSea);
     const float *sea = (frame->flags & SCENE3D_FRAME_FAR_SEA) ? frame->farSea
+                       : gpu->ultra                           ? ultraSea
                                                               : kSeaColour;
     for (int i = 0; i < 3; i++) {
       su->sea[i] = sea[i] * (frame->ambient[i] + 0.6f * frame->lightColour[i]);

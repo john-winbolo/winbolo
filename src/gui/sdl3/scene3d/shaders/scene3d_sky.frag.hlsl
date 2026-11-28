@@ -29,6 +29,8 @@
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
+#include "../scene3d_palette.h"
+
 Texture2D<float4> uNorthImage   : register(t0, space2);
 SamplerState      uNorthSampler : register(s0, space2);
 Texture2D<float4> uSouthImage   : register(t1, space2);
@@ -621,11 +623,15 @@ float3 ultraGroundColour(float3 dir, float pixel) {
                      (uMarkRight[0].w / 0.35);
   float3 mirrored = waterSkyAlong(reflect(dir, n), uHorizon.rgb, uZenith.rgb,
                                   sunWay, sunColour, uCameraPos.w);
+  /* As soft a reflection as the water on the map gives (scene3d_palette.h). */
+  mirrored = lerp(lightness(mirrored).xxx, mirrored, SCENE3D_PAL_WATER_SKY_COLOUR);
   float fresnel = waterFresnel(n, toEye);
-  float3 body = uSea.rgb * lerp(float3(1.0, 1.0, 1.0),
-                                float3(0.90, 1.25, 0.98), 0.6);
-  float3 sea = lerp(body, mirrored, fresnel) +
-               sunColour * waterGlint(n, toEye, sunWay, rough, at, uZenith.w);
+  /* The sea's colour as it is given, the palette's unless a skin gives
+   * another, as the far water on the map turns into. */
+  float3 body = uSea.rgb;
+  float3 sea = lerp(body, mirrored, max(fresnel, SCENE3D_PAL_WATER_SKY)) +
+               sunColour * waterGlint(n, toEye, sunWay, rough, at, uZenith.w) *
+                   SCENE3D_PAL_WATER_GLINT;
   float haze = 1.0 - exp(-distance / 150.0);
   sea = lerp(sea, horizon, haze);
   return lerp(horizon, sea, outside);
