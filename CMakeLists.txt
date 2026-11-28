@@ -8446,6 +8446,7 @@ set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(unit.lv_server_check_recording PROPERTIES SKIP_RETURN_CODE 77)
+set_tests_properties(unit.lv_lag_notice_recording PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---------------------------------------------------------------------------
 # WinBoloWbnTests -- the WinBolo.net HTTP layer against a local TCP listener.

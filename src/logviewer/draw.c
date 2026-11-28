@@ -2649,8 +2649,11 @@ BYTE lv_drawGetBaseNumbers(void) {
 void lv_drawSetHitBoxes(BYTE on) {
     s_hitBoxes = on ? TRUE : FALSE;
     /* The Server Check goes with the hit boxes: screen.c keeps its checks
-       only while they are on. */
+       only while they are on. Playback adds checks on the timer thread
+       under the client mutex, so the list is emptied under it too. */
+    lv_clientMutexWaitFor();
     lv_screenSetServerCheck(on ? 1 : 0);
+    lv_clientMutexRelease();
 }
 
 BYTE lv_drawGetHitBoxes(void) {

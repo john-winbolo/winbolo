@@ -3724,7 +3724,7 @@
  * of the four result words, {number} the builder's distance from the blast
  * in world units and {number2} the limit of the rule. The rewind and
  * estimate parts follow the rest, after a space. The ids start at 3960:
- * 3947 to 3951 are taken by the bot host branch (#652). */
+ * 3947 to 3959 are reserved. */
 #define STR_LV_SC_LIVES                          3960
 #define STR_LV_SC_DIES                           3961
 #define STR_LV_SC_REFUSED                        3962

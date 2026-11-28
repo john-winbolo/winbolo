@@ -4977,9 +4977,11 @@ bool lv_screenLogTick() {
   BYTE bottom = 0;
   unsigned short len = 0;
   /* The tick moves the playhead on, so the lag view's history takes a frame
-     at its end. The text dump and the load only read ahead and take none. */
-  const bool lagCapture = ((s_lagFeature || s_scOn) && g_lv->isPlaying == TRUE &&
-                           !s_eventScan && !s_scanGathers);
+     at its end. The text dump and the load only read ahead and take none.
+     With the lag display off, the Server Check needs the history only for
+     its estimate: a recording with log_BuilderCheck records takes none. */
+  const bool lagCapture = ((s_lagFeature || (s_scOn && !s_scRecorded)) &&
+                           g_lv->isPlaying == TRUE && !s_eventScan && !s_scanGathers);
 
   bool process = FALSE;
   bool snapshotTick = FALSE;
@@ -8991,7 +8993,9 @@ static void lv_screenSeekToAbsoluteMs(uint32_t targetTime) {
      target were read from their start, and their dots are as forward play
      shows them (lv_screenShellsReset). This is longer than the lag
      history, so the lag view also has its frames when the seek ends,
-     whether or not the view is on yet. */
+     whether or not the view is on yet. Every seek takes this lead, with
+     Hit Boxes on or off, as an explosion's first picture (lvHitboxDrawFrame)
+     is drawn with them off too: the cost is about 50 more steps decoded. */
   haveSnap = lv_snapshotFindByTime(&g_lv->snap,
                                    (targetTime > LV_SHS_SEEK_LEAD_MS)
                                        ? targetTime - LV_SHS_SEEK_LEAD_MS : 0,
