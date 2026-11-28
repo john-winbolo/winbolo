@@ -3746,6 +3746,34 @@
 #define STR_LV_LAG_NOTICE_BACK                   3972
 #define STR_LV_LAG_NOTICE_LAG                    3973
 #define STR_LV_LAG_NOTICE_HOLD                   3974
+/* The Log Viewer's line for a log_SlowTick record (one server frame that took
+ * more than 20 ms or started late). SLOW_TICK: {number} the server tick,
+ * {number2} the frame's ms. Each PART is one part of the frame, {number} its
+ * ms. The line is SLOW_TICK, which ends with the opening bracket, then the
+ * parts with PART_SEP between them, then PARTS_END, the closing bracket, so
+ * a translation chooses its own brackets and comma. LATE goes after that:
+ * {number} the ms from the start of the frame before, {number2} the ms
+ * between the two frames. HIDE_SMALL is the events panel's checkbox. The
+ * ids start at 3990: 3960 to 3974 are the Server Check and the lag notice
+ * above, and 3975 to 3989 are left free. */
+#define STR_LV_SLOW_TICK                         3990
+#define STR_LV_SLOW_TICK_PART_NET_RECV           3991
+#define STR_LV_SLOW_TICK_PART_LOCK               3992
+#define STR_LV_SLOW_TICK_PART_BOTS               3993
+#define STR_LV_SLOW_TICK_PART_SIM                3994
+#define STR_LV_SLOW_TICK_PART_SCENARIO           3995
+#define STR_LV_SLOW_TICK_PART_RECORDING          3996
+#define STR_LV_SLOW_TICK_PART_NET_SEND           3997
+#define STR_LV_SLOW_TICK_PART_OTHER              3998
+#define STR_LV_SLOW_TICK_LATE                    3999
+#define STR_LV_SLOW_TICK_HIDE_SMALL              4000
+/* The events filter's name for the kind of the slow tick lines
+ * (LV_EVK_OVERRUN). */
+#define STR_LV_EVT_KIND_OVERRUN                  4001
+/* What goes between two parts of a slow tick line, and what ends the list
+ * of parts. */
+#define STR_LV_SLOW_TICK_PART_SEP                4002
+#define STR_LV_SLOW_TICK_PARTS_END               4003
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
