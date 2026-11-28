@@ -509,9 +509,8 @@ static bool installThreeLabelPools(void) {
 
 /* A team draws its pool only from the pools -botnames named, and is never
  * moved onto the generated "Numbered Bots" pool. With every pool kept the
- * draw is over every themed pool, and it never lands on that pool either
- * (bots-real-name-pools); lobbyBotPoolDrawCount still counts it for the
- * client's Add Bot draw. */
+ * draw is over every themed pool, and it never lands on that pool either;
+ * lobbyBotPoolDrawCount still counts it for the client's Add Bot draw. */
 int run_bot_pool_label_team_picks_only_chosen(void) {
     BYTE       emap[6000] = E_MAP;
     ServerSim *sim;
