@@ -853,7 +853,7 @@ void printArgs() {
   fprintf(stderr, "                number above 16 means 16. The bots run the -brain\n");
   fprintf(stderr, "                brain, or the default brain (see -brain). -bots does not\n");
   fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
-  fprintf(stderr, "                lobby.\n");
+  fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-maxbots <N>  - Maximum number of AI bots that can be in the lobby, 0-16\n");
   fprintf(stderr, "                (default: 0 = no limit). Caps lobby \"Add Bot\" requests\n");
   fprintf(stderr, "                and clamps -bots. A negative number or a number above\n");
@@ -3230,6 +3230,14 @@ int main(int argc, char **argv) {
      * from elsewhere (hosts adding lobby bots): -brain-debug used to be
      * silently ignored without -bots. With numBots == 0 the spawn/team
      * loops below are natural no-ops. */
+    /* A ranked game has no bots: turning ranked on in the lobby removes
+     * them (LST_RANKED). Read from the sim, not -ranked: operator mods or
+     * an attached scenario have already taken the lobby out of ranked. */
+    if (numBots > 0 && serverSimGetRanked(serverSim)) {
+      fprintf(stderr, "Warning: -bots %d ignored: a ranked game has no "
+                      "bots\n", numBots);
+      numBots = 0;
+    }
     if (brainPath[0] != '\0') {
       int i;
       /* Brain debug / profiling flags. Canonical names are -brain-debug and

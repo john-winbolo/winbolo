@@ -138,7 +138,7 @@ returns to the lobby.
 |---|---|---|---|
 | `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset (`-noemptyreset`). |
 | `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
-| `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. |
+| `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
 | `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
 | `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
 | `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
@@ -251,7 +251,7 @@ players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
 
 | Option | Value | Default | What it does |
 |---|---|---|---|
-| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. |
+| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
 | `-maxbots <N>` | `0` to `16` | `0` (no limit) | Most bots in the lobby. Limits players' Add Bot requests and `-bots`. A negative number or one above 16 means no limit. |
 | `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
 | `-mode <key>` | a mode key from the brain's `modes.txt` | see below | Mode for the `-bots` bots. Passed to the brain as a `mode=<key>` token. A key the brain does not declare, or no value, prints a warning and uses the default. |
