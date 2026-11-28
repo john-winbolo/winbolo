@@ -2782,8 +2782,8 @@ bool gameFrontSetDlgState(openingStates newState) {
                      gameFrontWbnToken, "");
             /* Non-tutorial SP enters the lobby; the host clicks Start
              * to fire clientSimNetSendReady, which trips the
-             * all-ready detector and (worldPreLoaded → TRUE) runs
-             * StartGameInPlace synchronously. netSetup just overwrote
+             * all-ready detector and starts the countdown, as in a
+             * networked lobby. netSetup just overwrote
              * netStat to netRunning, so we re-set the four lobby
              * flags here (after netSetup, the right moment). */
             if (!isScenarioTutorial) {

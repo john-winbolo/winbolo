@@ -365,7 +365,6 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->specRosterEnum      = NULL;
     sim->specRosterEnumCtx   = NULL;
     sim->startInProgress     = FALSE;
-    sim->worldPreLoaded      = TRUE;
 
     /* Mirror gameType + hiddenMines + time fields so the lobby change
      * path can detect locked-setting attempts and emit clean diffs.

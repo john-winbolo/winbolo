@@ -410,6 +410,7 @@ typedef struct {
     bool firstSawFlag;
     bool reentered;
     int  runningPhases;  /* CTRL_GAME_PHASE_RUNNING publishes seen */
+    int  countdownPhases; /* CTRL_GAME_PHASE_COUNTDOWN publishes seen */
 } StartWatch;
 
 static void startWatchDeliver(void *ctx, const struct ControlEvent *evt) {
@@ -417,6 +418,9 @@ static void startWatchDeliver(void *ctx, const struct ControlEvent *evt) {
     if (!w->armed) return;
     if (evt->type == CTRL_GAME_PHASE_RUNNING) {
         w->runningPhases++;
+    }
+    if (evt->type == CTRL_GAME_PHASE_COUNTDOWN) {
+        w->countdownPhases++;
     }
     if (w->sawPublish) return;
     w->sawPublish = true;
@@ -429,7 +433,8 @@ static void startWatchDeliver(void *ctx, const struct ControlEvent *evt) {
 }
 
 /* The flag covers the window: at the start's first publish the state
- * still reads lobby and startInProgress is already set. */
+ * still reads lobby and startInProgress is already set. The detector
+ * only begins a countdown, so the start is called directly. */
 int run_scenario_start_flag_set_during_start(void) {
     ServerSim *sim = makeLobbySim();
     StartWatch w;
@@ -442,7 +447,7 @@ int run_scenario_start_flag_set_during_start(void) {
     UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
 
     w.armed = true;
-    serverSimLobbyCheckAllReady(sim);
+    serverSimStartGameInPlace(sim);
 
     UT_ASSERT_MSG(w.sawPublish, "the start published nothing to watch");
     UT_ASSERT_MSG(w.firstWasLobby,
@@ -472,7 +477,7 @@ int run_scenario_start_guard_blocks_reentry(void) {
     UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
 
     w.armed = true;
-    serverSimLobbyCheckAllReady(sim);
+    serverSimStartGameInPlace(sim);
 
     UT_ASSERT_MSG(w.reentered,
                   "the callback never reached the detector, so nothing was held");
@@ -481,6 +486,9 @@ int run_scenario_start_guard_blocks_reentry(void) {
     UT_ASSERT_MSG(w.runningPhases == 1,
                   "%d running-phase publishes: a second game started on top "
                   "of the first", w.runningPhases);
+    UT_ASSERT_MSG(w.countdownPhases == 0,
+                  "%d countdown-phase publishes: the re-entered detector "
+                  "began a countdown on top of the start", w.countdownPhases);
     UT_ASSERT_MSG(!sim->startInProgress,
                   "the flag must not survive the start it covered");
 
@@ -497,19 +505,17 @@ int run_scenario_start_flag_cleared_after_start(void) {
     ServerSim *fullReset;
     UT_ASSERT(inPlace != NULL);
 
-    serverSimLobbyCheckAllReady(inPlace);
+    serverSimStartGameInPlace(inPlace);
     UT_ASSERT(serverSimGetState(inPlace) == serverStateRunning);
     UT_ASSERT_MSG(!inPlace->startInProgress,
                   "serverSimStartGameInPlace left the flag set");
 
     /* And the detector still acts once the flag is clear: back in the
-     * lobby with the same ready player and the same untouched world, a
-     * ready-up starts a round as it did before. */
+     * lobby with the same ready player, a ready-up begins the countdown. */
     inPlace->state = serverStateLobby;
     inPlace->lobbyPlayers[0].ready = TRUE;
-    inPlace->worldPreLoaded = TRUE;
     serverSimLobbyCheckAllReady(inPlace);
-    UT_ASSERT_MSG(serverSimGetState(inPlace) == serverStateRunning,
+    UT_ASSERT_MSG(serverSimGetState(inPlace) == serverStateCountdown,
                   "an ordinary all-ready check stopped working");
     serverSimDestroy(inPlace);
 

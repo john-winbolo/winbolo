@@ -599,14 +599,14 @@ startup; multiple ServerSims share it.
 inside `serverSimLobbyCheckAllReady`, fired from the `CMD_READY` arm
 of `serverSimApplyCommand` (`src/server/server_command_dispatch.c`)
 after a ready-toggle. Every client — UDP, SP-host, bot — reaches the
-same arm via `clientSimSubmitCommand`. The detector branches on
-`sim->worldPreLoaded`:
+same arm via `clientSimSubmitCommand`. The detector always enters
+the countdown state, and `serverSimStartGame` runs when the countdown
+expires. Single player and multiplayer, first round and later rounds,
+all start this way.
 
-- Fresh sim from `serverSimCreate*` → `serverSimStartGameInPlace`
-  (synchronous; no countdown). Used by SP host on first round.
-- Subsequent rounds (after a `serverSimResetGameWorld`) → countdown
-  state, then `serverSimStartGame` on countdown expiry. Used by MP
-  and by SP's second-and-later rounds.
+`serverSimStartGameInPlace` starts a round on the loaded world with no
+countdown and no world reset. No game path calls it; unit tests use it
+to start a round on a world they have set up by hand.
 
 The detector entry points are private to `src/server/` — frontends
 never call `serverSimStartGame` directly; they fire

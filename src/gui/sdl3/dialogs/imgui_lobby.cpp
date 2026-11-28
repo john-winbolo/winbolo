@@ -506,14 +506,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
          * (5,4,3,2,1); reaching 0 is the game start, handled below. */
         int curCountdown = clientSimGetCountdownSeconds(cs);
         if (clientSimGetNetStatus(cs) == netLobbyCountdown &&
-            curCountdown > 0 && curCountdown != prevCountdown &&
-            !clientSimIsSinglePlayer(cs)) {
-            /* SP starts instantly: the in-process server runs the real
-             * countdown state but isn't rate-limited to 50 Hz, so it burns
-             * all 250 ticks in ~a frame. The client still receives the
-             * initial CTRL_GAME_PHASE_COUNTDOWN (secs=5) and would play one
-             * stray leading tick before RUNNING arrives. SP has no real-time
-             * countdown to sonify; gate it out. MP keeps 5,4,3,2,1. */
+            curCountdown > 0 && curCountdown != prevCountdown) {
             soundPlayEffect(lobbyCountdown);
         }
         prevCountdown = curCountdown;
@@ -3044,12 +3037,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            /* SP jumps straight to running with no real-time countdown, so it
-             * gets no countdown cues (gated above); suppress the start noise
-             * too for a silent SP entry. MP still plays it. */
-            if (!clientSimIsSinglePlayer(cs)) {
-                soundPlayEffect(lobbyGameStart);
-            }
+            soundPlayEffect(lobbyGameStart);
             result = 1;
             running = false;
             break;

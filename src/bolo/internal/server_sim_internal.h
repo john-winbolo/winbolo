@@ -529,11 +529,6 @@ struct ServerSim {
     BYTE     maxBots;              /* cap on AI bots in the lobby; 0 = no cap */
     BYTE     maxSpectators;        /* 0 = spectating disabled */
     uint32_t specDelayTicks;       /* spectator view delay in ticks (50 ticks/s) */
-    bool     worldPreLoaded;       /* TRUE while the world is fresh from
-                                    * serverSimCreate*; FALSE after the first
-                                    * serverSimResetGameWorld. Drives the
-                                    * all-ready detector to pick
-                                    * StartGameInPlace vs countdown+StartGame. */
 
     /* Game-settings mirrors — needed for live mid-lobby change broadcasts.
      * The authoritative values live in GameSim/serverSim CLI args; these

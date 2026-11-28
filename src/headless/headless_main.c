@@ -858,8 +858,11 @@ static bool cmdDispatchFast(const CmdLine *cmd) {
     case CMD_OP_SET_READY:
       serverSimSetReady(fastServerSim, cmd->slot, cmd->ready);
       /* Mirror the real lobby dispatch: readying up can complete the
-       * all-ready condition and start the game — the SP Ready-click
-       * path this fast mode exists to reproduce. */
+       * all-ready condition and start the countdown, the Ready-click
+       * path this fast mode exists to reproduce. The fast loop ticks
+       * the server with bare serverSimTick, so the countdown's end runs
+       * serverSimStartGame but publishes no running phase; start_game
+       * has the same limit. */
       serverSimLobbyCheckAllReady(fastServerSim);
       return true;
     case CMD_OP_NAME_CHANGE:
