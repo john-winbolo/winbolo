@@ -2044,12 +2044,43 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
             ImGui::BeginChild("##MapPreview", ImVec2(boxSize, boxSize),
                               ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
             {
+                /* Breaks the text at spaces into lines that fit the box and
+                 * centres each one, so a message wider than the thumbnail
+                 * wraps instead of running off both edges. A single word
+                 * wider than the box gets a line to itself. */
                 auto centeredDimmed = [](const char *txt) {
-                    ImVec2 ts = ImGui::CalcTextSize(txt);
                     ImVec2 av = ImGui::GetContentRegionAvail();
-                    ImGui::SetCursorPos(ImVec2((av.x - ts.x) * 0.5f,
-                                               (av.y - ts.y) * 0.5f));
-                    ImGui::TextDisabled("%s", txt);
+                    ImVec2 origin = ImGui::GetCursorPos();
+                    std::vector<std::string> lines;
+                    std::string cur;
+                    const char *p = txt;
+                    while (*p != '\0') {
+                        while (*p == ' ') ++p;
+                        if (*p == '\0') break;
+                        const char *w = p;
+                        while (*p != '\0' && *p != ' ') ++p;
+                        std::string word(w, p);
+                        std::string trial = cur.empty() ? word : cur + " " + word;
+                        if (!cur.empty() &&
+                            ImGui::CalcTextSize(trial.c_str()).x > av.x) {
+                            lines.push_back(cur);
+                            cur = word;
+                        } else {
+                            cur = trial;
+                        }
+                    }
+                    if (!cur.empty()) lines.push_back(cur);
+                    float lineH = ImGui::GetTextLineHeightWithSpacing();
+                    float y = origin.y + (av.y - lineH * (float)lines.size()) * 0.5f;
+                    if (y < origin.y) y = origin.y;
+                    for (const std::string &ln : lines) {
+                        float lw = ImGui::CalcTextSize(ln.c_str()).x;
+                        float x = origin.x + (av.x - lw) * 0.5f;
+                        if (x < origin.x) x = origin.x;
+                        ImGui::SetCursorPos(ImVec2(x, y));
+                        ImGui::TextDisabled("%s", ln.c_str());
+                        y += lineH;
+                    }
                 };
 
                 if (sel.mapMd5[0] == '\0') {
@@ -2190,6 +2221,17 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0); label(langGetText(STR_DLGBROWSER_COL_TYPE));
                     ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(gameTypeStr(sel.game));
+
+                    /* Map — in full and wrapped, since the list row clamps
+                     * it. Ranked and random show as badges further down. */
+                    if (sel.mapName[0] != '\0') {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0); label(langGetText(STR_DLGBROWSER_COL_MAP));
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+                        ImGui::TextUnformatted(sel.mapName);
+                        ImGui::PopTextWrapPos();
+                    }
 
                     /* Scenario — its name, and under it the description once
                      * the server's own reply has brought one. A tracker row
