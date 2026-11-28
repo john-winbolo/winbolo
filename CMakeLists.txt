@@ -654,6 +654,12 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(MAXMINDDB_BUILD_BINARIES OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(libmaxminddb)
     set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVE}" CACHE BOOL "" FORCE)
+
+    # The country database libmaxminddb reads. Not in the repository: it is
+    # downloaded into a per-user cache and copied into the build outputs.
+    if(NOT EMSCRIPTEN)
+        include(cmake/fetch_geoip.cmake)
+    endif()
 endif()
 
 # libopus — voice codec, forced static.  Outside the guard above, as is
@@ -2834,15 +2840,40 @@ if(HAVE_SENTRY)
     endif()
 endif()
 
-# Copy geo database to server output directory
-if(EXISTS "${CMAKE_SOURCE_DIR}/data/dbip-country-lite.mmdb")
-    add_custom_command(TARGET WinBoloDS POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinBoloDS>/data"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/data/dbip-country-lite.mmdb"
-            "$<TARGET_FILE_DIR:WinBoloDS>/data/dbip-country-lite.mmdb"
-        COMMENT "Copying geo database to server output directory"
+# Copy the GeoIP database beside WinBoloDS (the server looks up each joining
+# player's country) and beside WinBolo (the game browser looks up each LAN
+# game it finds).
+#
+# This is a target of its own that both programs depend on, not a POST_BUILD
+# step, because a POST_BUILD step only runs when its program relinks: a
+# database downloaded after the programs were built would never be copied.
+# A custom target runs on every build, and the copy does nothing when the
+# file beside the program is already the same.
+#
+# The destinations are written out instead of using $<TARGET_FILE_DIR:...>,
+# which would make this target depend on the programs that depend on it.
+# Both programs are put in CMAKE_BINARY_DIR by set_flat_output below.
+if(DEFINED WINBOLO_GEOIP_DB)
+    set(_geoip_copy_cmds
+        COMMAND ${CMAKE_COMMAND}
+            "-DSOURCE=${WINBOLO_GEOIP_DB}"
+            "-DDEST_DIR=${CMAKE_BINARY_DIR}/data"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake")
+    if(APPLE)
+        # WinBolo.app reads its data from Contents/Resources.
+        list(APPEND _geoip_copy_cmds
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${WINBOLO_GEOIP_DB}"
+                "-DDEST_DIR=${CMAKE_BINARY_DIR}/WinBolo.app/Contents/Resources/data"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake")
+    endif()
+    add_custom_target(winbolo_geoip_copy
+        ${_geoip_copy_cmds}
+        COMMENT "Copying the GeoIP database beside WinBolo and WinBoloDS"
+        VERBATIM
     )
+    add_dependencies(WinBolo winbolo_geoip_copy)
+    add_dependencies(WinBoloDS winbolo_geoip_copy)
 endif()
 
 # Copy shared libraries next to WinBoloDS (all platforms)
@@ -3965,6 +3996,14 @@ add_custom_target(dist
 
     # Data assets (includes data/lang)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "${DIST_DIR}/data"
+
+    # The GeoIP database, which a release must carry
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE=${WINBOLO_GEOIP_DB}"
+        "-DDEST_DIR=${DIST_DIR}/data"
+        -DREQUIRED=ON
+        "-DMAX_AGE_DAYS=${WINBOLO_GEOIP_MAX_AGE_DAYS}"
+        -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake"
 
     # Steam Input action manifest (Steam reads from controller_config/)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/controller_config" "${DIST_DIR}/controller_config"
@@ -6141,6 +6180,9 @@ set(_unit_test_names
     brain_bounds_stamps_bad_tables
     brain_bounds_threat_range
     brain_crash_log_ignores_brain_globals
+    brain_crash_log_file_note
+    brain_crash_log_line_debug_flag
+    brain_crash_log_line_unwritable
     brain_sandbox_hostile_native_preloads
     brain_sandbox_hostile_bytecode_init
     brain_sandbox_hostile_loaders_removed
@@ -6166,9 +6208,12 @@ set(_unit_test_names
     brain_modes_open_default
     brain_modes_about
     brain_modes_standard_levels
+    brain_modes_opt_path
+    brain_modes_path_folder_first
     brain_view_data_edge_rect
     bot_init_arg_difficulty_token
     bot_init_arg_mode_tokens
+    bot_init_arg_opt_brain_path
     bot_difficulty_names
     bolo_rand_golden_sequence
     pf_dijkstra_no_solid_corner_cut
@@ -6787,6 +6832,8 @@ set(_unit_test_names
     overview_snapshot_generation
     overview_snapshot_removed_item_has_no_label
     overview_snapshot_corner_keeps_self
+    overview_snapshot_fogged_pill_keeps_number
+    item_labels_not_found
     mapview_sprite_classic
     mapview_sprite_ladder
     mapview_sprite_shell_tip
@@ -7082,6 +7129,7 @@ set(_unit_test_names
     loopback_bot_pool_fetch
     loopback_bot_pool_same_not_fetched
     bot_pool_refresh_retakes_catalogue
+    bot_pool_label_team_picks_only_chosen
     loopback_bot_pool_survives_bulk_rebase
     loopback_brain_docs_survives_bulk_rebase
     loopback_map_upload
@@ -7398,6 +7446,17 @@ set(_unit_test_names
     empty_return_to_lobby_removes_bots_and_unlocks
     bot_pool_wire_chunk_transport
     bot_pool_catalog_id
+    bot_pool_label_one
+    bot_pool_label_several_spaces_case
+    bot_pool_label_unknown_falls_back
+    bot_pool_label_mixed_known_unknown
+    bot_pool_label_file_path_still_loads
+    bot_pool_label_path_missing_not_label
+    bot_pool_label_none_same_draws
+    bot_pool_label_dir_not_file
+    bot_pool_label_shipped_missing
+    bot_pool_label_catalog_carries_filter
+    bot_pool_label_unknown_cut_utf8
     voice_core_roundtrip
     voice_core_reset_matches_fresh
     voice_core_fade_apply
