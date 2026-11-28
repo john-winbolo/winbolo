@@ -6040,6 +6040,7 @@ set(_unit_test_names
     brain_list_texts_read
     brain_docs_compress_roundtrip
     unit_test_names_match_cmake
+    server_options_doc_lists_every_option
     brain_modes_manifest_parses
     brain_modes_missing_falls_back
     brain_modes_malformed_lines_skipped

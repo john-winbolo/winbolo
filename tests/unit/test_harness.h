@@ -653,6 +653,11 @@ int run_brain_docs_compress_roundtrip(void);
  * other is found rather than silently never run. */
 int run_unit_test_names_match_cmake(void);
 
+/* Every option printArgs() in servermain.c prints is named in
+ * docs/SERVER_OPTIONS.md, so the document does not fall behind the help
+ * text (test_unit_test_registry.c). */
+int run_server_options_doc_lists_every_option(void);
+
 /* A brain's mode manifest (test_brain_modes.c): brains/<brain>/modes.txt,
  * the API by which a brain tells the lobby which modes it has and which
  * difficulty levels each of them offers. Happy path, the synthesized
