@@ -1178,6 +1178,55 @@ float ultraDots(float2 p, float cells, float share, float radius, float seed,
   return blob * show;
 }
 
+/* A slow change over several squares, 0..1 and about 0.5 on average: two
+ * layers of smooth noise on axes turned off the map's, so that a wide field
+ * of one kind of ground changes across it and its squares never show as a
+ * repeat. */
+float ultraBroad(float2 p, float seed) {
+  float2 r = float2(p.x * 0.80 + p.y * 0.60, p.y * 0.80 - p.x * 0.60);
+  return valueNoise(r * 0.19 + seed) * 0.6 +
+         valueNoise(p * 0.47 + seed * 1.37) * 0.4;
+}
+
+/* Lumpy blobs, each of its own size and squashed its own way with a ragged
+ * edge, at most one in each cell of a grid `cells` to a square, in a share of
+ * the cells: how much of one covers p, 0..1, gone where a blob would be finer
+ * than a pixel. radius is a typical blob's, in cells, at most 0.17. pick is
+ * the blob's own hash, for its shade. */
+float ultraBlobs(float2 p, float cells, float share, float radius, float seed,
+                 float pixel, out float pick) {
+  float2 g = p * cells + seed;
+  float2 cell = floor(g);
+  pick = hash21(cell + 37.0);
+  float show = saturate(1.0 - pixel * cells * 2.0);
+  if (show <= 0.0 || hash21(cell + 71.0) > share) {
+    return 0.0;
+  }
+  float2 at = float2(hash21(cell), hash21(cell + 17.0)) * 0.5 + 0.25;
+  float size = radius * (0.55 + 0.9 * hash21(cell + 29.0));
+  float2 d = g - cell - at;
+  d *= float2(0.75 + 0.5 * hash21(cell + 53.0), 0.75 + 0.5 * hash21(cell + 59.0));
+  float2 turned = float2(g.x * 0.80 - g.y * 0.60, g.x * 0.60 + g.y * 0.80);
+  float ragged = (valueNoise(turned * 2.3 + seed) - 0.5) * size * 0.85;
+  float soft = pixel * cells * 1.2 + 0.03;
+  return (1.0 - smoothstep(size - soft, size + soft, length(d) + ragged)) * show;
+}
+
+/* Flock, as a modeller scatters it over a board: patches of colour a and
+ * colour b, close to each other, some several squares across and some within
+ * a square, and a speckle with colour c in it. */
+float3 ultraFlock(float2 p, float pixel, float3 a, float3 b, float3 c,
+                  float seed) {
+  float broad = ultraBroad(p, seed);
+  float mid = valueNoise(p * 1.7 + seed + 3.1) * 0.6 +
+              ultraLayer(p, 4.3, seed + 7.0, pixel) * 0.4;
+  float3 col = lerp(a, b, smoothstep(0.30, 0.70, broad * 0.55 + mid * 0.45));
+  float2 turned = float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
+  float speck = ultraLayer(turned, 31.0, seed + 11.0, pixel);
+  col = lerp(col, c, smoothstep(0.62, 0.80, speck) * 0.55);
+  return col * (0.92 + 0.16 * ultraLayer(turned, 67.0, seed + 5.0, pixel));
+}
+
 /* How plainly the bed of open water shows through it past the shallows
  * waterShallows draws, and how much shallower it looks there: on the sea,
  * broad banks of sand, plain near land and fading out as the water deepens
@@ -1347,13 +1396,32 @@ float3 ultraGrass(float2 p, float pixel) {
   float patchy = valueNoise(p * 0.55 + 41.3);
   c *= lerp(float3(0.86, 0.92, 0.95), float3(1.10, 1.05, 0.92), patchy);
   c.r *= 0.92 + 0.16 * ultraLayer(p, 2.3, 13.1, pixel);
+  /* Flock: a speckle of the paler and the drier grass through it, and the
+   * field a little lighter or darker over several squares. */
+  float2 turned = float2(p.x * 0.80 - p.y * 0.60, p.x * 0.60 + p.y * 0.80);
+  float speck = ultraLayer(turned, 29.0, 6.3, pixel);
+  c = lerp(c, PAL(SCENE3D_PAL_GRASS_DRY) * (0.85 + 0.3 * m),
+           smoothstep(0.64, 0.82, speck) * 0.35);
+  c *= 0.90 + 0.20 * ultraBroad(p, 3.3);
+  /* Clumps of tufts a little apart from the grass round them, darker or
+   * yellower, more where the grass is lush, none on bare earth. */
+  float pick;
+  float tuft = ultraBlobs(p, 5.0, 0.45, 0.15, 21.0, pixel, pick);
+  float3 tuftCol = pick > 0.55 ? PAL(SCENE3D_PAL_GRASS_DRY) * (0.9 + 0.2 * pick)
+                               : PAL(SCENE3D_PAL_GRASS_SHADE) * (0.9 + 0.3 * pick);
   float worn = smoothstep(0.58, 0.80, valueNoise(p * 0.43 + 19.1) * 0.7 +
                                           ultraLayer(p, 1.9, 5.3, pixel) * 0.3);
-  c = lerp(c, PAL(SCENE3D_PAL_SOIL) * (0.85 + 0.3 * m), worn * 0.7);
+  c = lerp(c, tuftCol, tuft * 0.40 * (1.0 - worn));
+  /* Bare earth in patches, with its own clods and stones. */
+  float3 earth = ultraFlock(p, pixel, PAL(SCENE3D_PAL_SOIL), PAL(SCENE3D_PAL_DUST) * 0.85,
+                            PAL(SCENE3D_PAL_SOIL_DARK), 19.0);
+  float stone = ultraBlobs(p, 11.0, 0.40, 0.14, 33.0, pixel, pick);
+  earth = lerp(earth, lerp(PAL(SCENE3D_PAL_STONE), PAL(SCENE3D_PAL_STONE_LIGHT), pick),
+               stone * 0.85);
+  c = lerp(c, earth * (0.88 + 0.24 * m), smoothstep(0.15, 0.85, worn) * 0.85);
   float grain = ultraLayer(p, 9.0, 1.7, pixel) * 0.5 +
                 ultraLayer(p, 23.0, 4.1, pixel) * 0.5;
   c *= 0.84 + 0.32 * grain;
-  float pick;
   float blade = ultraDots(p, 48.0, 0.5, 0.18, 0.0, pixel, pick);
   c *= lerp(1.0, pick > 0.5 ? 1.10 : 0.86, blade);
   return ultraGrassNear(p, pixel, c);
@@ -1404,16 +1472,35 @@ bool ultraTuftKept(float said, float away) {
   return said > -1.5 || away < -said - 1.0;
 }
 
-/* Forest floor: dark leaf litter and moss, fallen leaves, roots, and towards
- * its edge (edge 1) clumps of undergrowth. */
+/* Forest floor: dark earth and leaf litter in patches, drifts of moss some
+ * squares across, fallen leaves lying in lumps of their own sizes, twigs,
+ * roots, a pale stone here and there, and towards its edge (edge 1) clumps
+ * of undergrowth. */
 float3 ultraForest(float2 p, float pixel, float edge) {
   float m = valueNoise(p * 1.1 + 41.0) * 0.6 + ultraLayer(p, 3.1, 17.0, pixel) * 0.4;
-  float3 c = lerp(PAL(SCENE3D_PAL_SOIL_DARK), PAL(SCENE3D_PAL_GRASS_SHADE),
-                  smoothstep(0.35, 0.70, m));
+  float3 c = ultraFlock(p, pixel, PAL(SCENE3D_PAL_SOIL_DARK),
+                        PAL(SCENE3D_PAL_LITTER) * 0.80,
+                        PAL(SCENE3D_PAL_LEAF_AUTUMN) * 0.85, 41.0);
+  float mossy = smoothstep(0.42, 0.68, ultraBroad(p, 7.0) * 0.55 + m * 0.45);
+  float3 moss = ultraFlock(p, pixel, PAL(SCENE3D_PAL_GRASS_SHADE),
+                           PAL(SCENE3D_PAL_MOSS) * 0.85,
+                           PAL(SCENE3D_PAL_LEAF_DARK), 13.0);
+  c = lerp(c, moss, mossy * 0.85);
   float pick;
-  float leaf = ultraDots(p, 22.0, 0.75, 0.32, 3.0, pixel, pick);
-  c = lerp(c, lerp(PAL(SCENE3D_PAL_LITTER), PAL(SCENE3D_PAL_LEAF_AUTUMN) * 0.8, pick),
-           leaf * 0.8);
+  float leaf = ultraBlobs(p, 8.0, 0.55, 0.16, 3.0, pixel, pick);
+  c = lerp(c, lerp(PAL(SCENE3D_PAL_LITTER), PAL(SCENE3D_PAL_LEAF_AUTUMN) * 0.85, pick) *
+                  (0.85 + 0.3 * pick),
+           leaf * 0.75 * (1.0 - 0.6 * mossy));
+  float fallen = ultraBlobs(p, 19.0, 0.40, 0.15, 9.0, pixel, pick);
+  c = lerp(c, lerp(PAL(SCENE3D_PAL_LEAF_RUST) * 0.80, PAL(SCENE3D_PAL_LITTER) * 1.10, pick),
+           fallen * 0.6 * (1.0 - 0.5 * mossy));
+  /* Twigs, lying every way. */
+  float2 r = float2(p.x * 0.60 - p.y * 0.80, p.x * 0.80 + p.y * 0.60);
+  float twig = ultraStroke(r, float2(3.0, 15.0), 0.30, 5.0, pixel, pick);
+  c = lerp(c, PAL(SCENE3D_PAL_WOOD) * (0.55 + 0.3 * pick), twig * 0.85);
+  float stone = ultraBlobs(p, 4.0, 0.16, 0.12, 61.0, pixel, pick);
+  c = lerp(c, lerp(PAL(SCENE3D_PAL_STONE), PAL(SCENE3D_PAL_STONE_LIGHT), pick) * 0.85,
+           stone * 0.9);
   float rootShow = saturate(1.0 - pixel * 22.0);
   if (rootShow > 0.0) {
     float r = abs(valueNoise(p * 2.6 + 61.0) - 0.5);
@@ -1442,6 +1529,14 @@ float3 ultraSwamp(float2 p, float pixel, float edge, out float pool) {
                 0.2 * (ultraLayer(p, 11.0, 0.0, pixel) - 0.5));
   float scum = smoothstep(0.5, 0.75, valueNoise(p * 2.2 + 13.0));
   mud = lerp(mud, PAL(SCENE3D_PAL_GRASS_SHADE), scum * 0.6);
+  /* Drier tussocks of pale dead grass and moss, and the bog a little
+   * greener or browner over several squares. */
+  mud *= lerp(float3(0.92, 0.96, 0.92), float3(1.08, 1.02, 0.94), ultraBroad(p, 29.0));
+  float tussockPick;
+  float tussock = ultraBlobs(p, 6.0, 0.40, 0.16, 47.0, pixel, tussockPick);
+  mud = lerp(mud, tussockPick > 0.5 ? PAL(SCENE3D_PAL_GRASS_DRY) * 0.80
+                                    : PAL(SCENE3D_PAL_MOSS) * 0.85,
+             tussock * 0.35);
   float2 reedGrid = p * 4.0;
   float2 reedCell = floor(reedGrid);
   float reedPick = hash21(reedCell + 71.0);
@@ -1460,35 +1555,62 @@ float3 ultraSwamp(float2 p, float pixel, float edge, out float pool) {
   return lerp(mud, water, pool);
 }
 
-/* Rubble's ground: gravel and dust with bits of brick and stone. */
+/* Rubble's ground: gravel and dust in patches, lumps of brick and stone of
+ * many sizes, and weeds come up through it here and there. */
 float3 ultraRubbleGround(float2 p, float pixel) {
-  float3 c = PAL(SCENE3D_PAL_RUBBLE) * (0.85 + 0.3 * valueNoise(p * 2.1 + 51.0));
+  float3 c = ultraFlock(p, pixel, PAL(SCENE3D_PAL_RUBBLE), PAL(SCENE3D_PAL_DUST),
+                        PAL(SCENE3D_PAL_SOIL_DARK), 51.0) *
+             (0.85 + 0.3 * valueNoise(p * 2.1 + 51.0));
   float pick;
+  float lump = ultraBlobs(p, 7.0, 0.55, 0.16, 17.0, pixel, pick);
+  float3 lumpCol = pick < 0.4 ? PAL(SCENE3D_PAL_BRICK) * (0.8 + 0.4 * pick)
+                   : pick < 0.75 ? PAL(SCENE3D_PAL_STONE_LIGHT) * (0.75 + 0.3 * pick)
+                                 : PAL(SCENE3D_PAL_CONCRETE) * 0.8;
+  c = lerp(c, lumpCol, lump * 0.85);
   float bit = ultraDots(p, 26.0, 0.6, 0.30, 7.0, pixel, pick);
   float3 bitCol = pick < 0.3 ? PAL(SCENE3D_PAL_BRICK)
                   : pick < 0.6 ? PAL(SCENE3D_PAL_STONE_LIGHT)
                                : PAL(SCENE3D_PAL_SOIL_DARK);
   c = lerp(c, bitCol, bit * 0.85);
+  float weedy = smoothstep(0.55, 0.75, ultraBroad(p, 37.0));
+  float weed = ultraBlobs(p, 9.0, 0.5, 0.15, 23.0, pixel, pick);
+  c = lerp(c, PAL(SCENE3D_PAL_GRASS_SHADE) * (0.85 + 0.35 * pick), weed * weedy * 0.8);
   return c * (0.9 + 0.2 * ultraLayer(p, 17.0, 3.0, pixel));
 }
 
-/* Burnt earth, the ground of a crater's square round its dish. */
+/* Burnt earth, the ground of a crater's square round its dish: scorched
+ * earth in patches, black char, pale ash and clods. */
 float3 ultraBurnt(float2 p, float pixel) {
-  return PAL(SCENE3D_PAL_BURNT) *
-         (0.8 + 0.3 * valueNoise(p * 2.7 + 3.0) +
-          0.15 * (ultraLayer(p, 12.0, 9.0, pixel) - 0.5));
+  float3 c = ultraFlock(p, pixel, PAL(SCENE3D_PAL_BURNT), PAL(SCENE3D_PAL_SOIL),
+                        PAL(SCENE3D_PAL_CHAR), 3.0) *
+             (0.8 + 0.3 * valueNoise(p * 2.7 + 3.0) +
+              0.15 * (ultraLayer(p, 12.0, 9.0, pixel) - 0.5));
+  float pick;
+  float clod = ultraBlobs(p, 9.0, 0.45, 0.15, 31.0, pixel, pick);
+  c = lerp(c, pick > 0.6 ? PAL(SCENE3D_PAL_ASH) * 0.85 : PAL(SCENE3D_PAL_CHAR) * 1.2,
+           clod * 0.7);
+  return c;
 }
 
-/* A bank: sand, with shingle and pebbles here and there. */
+/* A bank: sand, with shingle and pebbles in drifts, clumps of coarse grass
+ * along its top, and paler or darker over several squares. */
 float3 ultraShore(float2 p, float pixel) {
-  float3 sand = PAL(SCENE3D_PAL_SAND) * 0.92 * (0.9 + 0.15 * valueNoise(p * 1.7 + 21.0));
+  float3 sand = ultraFlock(p, pixel, PAL(SCENE3D_PAL_SAND) * 0.92, PAL(SCENE3D_PAL_DUST),
+                           PAL(SCENE3D_PAL_STONE_LIGHT), 21.0) *
+                (0.9 + 0.15 * valueNoise(p * 1.7 + 21.0));
   float shingle = smoothstep(0.5, 0.7, valueNoise(p * 1.1 + 8.0) * 0.7 +
                                            ultraLayer(p, 4.0, 1.0, pixel) * 0.3);
   float3 c = lerp(sand, PAL(SCENE3D_PAL_STONE), shingle * 0.8);
   float pick;
+  float pebble = ultraBlobs(p, 10.0, 0.35 + 0.4 * shingle, 0.14, 43.0, pixel, pick);
+  c = lerp(c, lerp(PAL(SCENE3D_PAL_STONE) * 0.75, PAL(SCENE3D_PAL_STONE_LIGHT), pick),
+           pebble * 0.85);
   float stone = ultraDots(p, 30.0, 0.5 + 0.4 * shingle, 0.30, 11.0, pixel, pick);
   c = lerp(c, lerp(PAL(SCENE3D_PAL_STONE) * 0.7, PAL(SCENE3D_PAL_STONE_LIGHT), pick),
            stone * 0.8);
+  float grassy = smoothstep(0.5, 0.7, ultraBroad(p, 53.0)) * (1.0 - shingle);
+  float clump = ultraBlobs(p, 6.0, 0.5, 0.16, 7.0, pixel, pick);
+  c = lerp(c, PAL(SCENE3D_PAL_GRASS_DRY) * (0.75 + 0.3 * pick), clump * grassy * 0.7);
   return c * (0.92 + 0.16 * ultraLayer(p, 19.0, 2.0, pixel));
 }
 
@@ -1541,9 +1663,10 @@ float3 ultraDust(float2 p, float pixel) {
 /* Craters round a point: in its own crater's square a scorched dish, cracked
  * and charred to the middle, under a crumbled pale rim, and over every
  * square round a crater, earth thrown out and scorched. The rim's rise
- * leans the light, through bump. */
+ * leans the light, through bump; rain lying in a dish is standing water,
+ * through pool. */
 float3 ultraCraters(float2 p, uint slots, int2 own, float pixel, float3 c,
-                    inout float2 bump) {
+                    inout float2 bump, inout float pool) {
   const float rimAt = 0.40;
   [unroll] for (int k = 0; k < 9; k++) {
     int2 sq = own + int2(k % 3 - 1, k / 3 - 1);
@@ -1568,6 +1691,21 @@ float3 ultraCraters(float2 p, uint slots, int2 own, float pixel, float3 c,
                                         abs(valueNoise(p * 5.5 + 13.0) - 0.5))) *
                       (0.4 + 0.6 * t);
         dish *= 1.0 - 0.6 * crack * crackShow;
+      }
+      /* Clods and stones fallen back into it, and in half the craters
+       * rain lying in the bottom. */
+      float clodPick;
+      float clodIn = ultraBlobs(p, 10.0, 0.5, 0.15, 77.0, pixel, clodPick);
+      dish = lerp(dish, lerp(PAL(SCENE3D_PAL_SOIL), PAL(SCENE3D_PAL_STONE), clodPick) *
+                            (0.75 + 0.3 * clodPick),
+                  clodIn * 0.7 * smoothstep(0.3, 0.7, t));
+      if (hash21(float2(sq) + 401.0) < 0.5) {
+        float lie = t + (valueNoise(p * 6.0 + float2(sq)) - 0.5) * 0.35;
+        float puddle = 1.0 - smoothstep(0.42, 0.48 + pixel * 3.0, lie);
+        dish = lerp(dish, PAL(SCENE3D_PAL_SWAMP_WATER) *
+                              (0.9 + 0.2 * valueNoise(p * 9.0)),
+                    puddle);
+        pool = max(pool, puddle);
       }
       c = dish;
     }
@@ -1718,7 +1856,7 @@ float3 ultraGroundLook(float2 p, uint slots, uint own, float pixel,
     c = lerp(c, c * float3(1.06, 0.92, 0.78), worn * 0.55 * (1.0 - wet));
     c = lerp(c, ultraDust(p, pixel), max(dirt, worn * 0.25));
   }
-  return ultraCraters(p, slots, ownSq, pixel, c, bump);
+  return ultraCraters(p, slots, ownSq, pixel, c, bump, pool);
 }
 
 /* A road's asphalt at ultra quality: worn tarmac, darker in two ruts where the
@@ -1757,6 +1895,16 @@ float3 ultraRoadLook(float2 p, uint slots, float pixel) {
   float pick;
   float stone = ultraDots(p, 55.0, 0.5, 0.3, 2.0, pixel, pick);
   c *= lerp(1.0, lerp(0.75, 1.3, pick), stone);
+  /* Older, paler and newer, darker lengths several squares long, and dark
+   * stains where vehicles stood. */
+  float age = ultraBroad(p, 61.0);
+  c *= 0.80 + 0.40 * age;
+  /* Worn pale and dusty in stretches, where the binder has gone. */
+  float bare = smoothstep(0.55, 0.75, valueNoise(p * 0.8 + 17.0) * 0.6 + age * 0.4);
+  c = lerp(c, PAL(SCENE3D_PAL_DUST) * 0.62 * (0.85 + 0.3 * grain), bare * 0.45);
+  float stain = smoothstep(0.66, 0.82, valueNoise(p * 0.9 + 83.0) * 0.6 +
+                                          valueNoise(p * 3.1 + 7.0) * 0.4);
+  c = lerp(c, PAL(SCENE3D_PAL_OIL) * (0.9 + 0.2 * grain), stain * 0.45);
 
   /* Which way it runs, where it runs straight on or ends. */
   bool alongZ = (n || s) && !east && !w;
@@ -1796,6 +1944,12 @@ float3 ultraRoadLook(float2 p, uint slots, float pixel) {
     float fine = 1.0 - smoothstep(0.010, 0.026, abs(valueNoise(p * 7.1 + 3.0) - 0.5));
     crack = max(crack * many, fine * (1.0 - smoothstep(0.02, 0.10, d)));
     c *= 1.0 - 0.55 * crack * crackShow;
+    /* Weeds come up through the cracks near the edge, in small clumps. */
+    float weedPick;
+    float weed = ultraBlobs(p, 14.0, 0.6, 0.16, 91.0, pixel, weedPick) *
+                 smoothstep(0.2, 0.6, crack) * (1.0 - smoothstep(0.05, 0.22, d));
+    c = lerp(c, PAL(SCENE3D_PAL_GRASS_SHADE) * (0.9 + 0.4 * weedPick),
+             weed * 0.85 * crackShow);
   }
 
   /* The centre line, where the builder would have drawn one: one dash to a
@@ -1869,6 +2023,75 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
   float gapLine = 1.0 - smoothstep(0.05, 0.05 + pixel * 9.0 * 1.5,
                                    min(within, 1.0 - within));
   return lerp(wood, PAL(SCENE3D_PAL_CHAR), gapLine * saturate(1.0 - pixel * 18.0));
+}
+
+/* A paved field at ultra quality, in the palette's colours: slabs two rows to
+ * a square, every other row half a slab along as at the other qualities, but
+ * each slab its own stone, buff, grey or between, a little tipped so it
+ * catches the light its own way (tilt), some cracked and a few broken into
+ * pieces with grit between; joints dark, filled with grit and in places moss
+ * and weeds; wide worn and dirty tracks and paler or darker stretches several
+ * squares across, and stains. */
+float3 ultraPavingLook(float2 p, float pixel, out float2 tilt) {
+  float2 slab = p * 2.0;
+  float2 width = max(fwidth(slab), 1e-4);
+  slab.x += 0.5 * fmod(floor(slab.y) + 64.0, 2.0);
+  float2 cell = floor(slab);
+  float2 within = frac(slab);
+  float show = saturate(1.0 - max(width.x, width.y) * 2.2);
+  float broad = ultraBroad(p, 71.0);
+  float h = hash21(cell + 211.0);
+  /* The slab's stone: buff where the field runs warm, grey where it runs
+   * cool, and each its own. */
+  float warmth = saturate(broad * 1.4 - 0.2 + (h - 0.5) * 0.8);
+  float3 stone = lerp(PAL(SCENE3D_PAL_PAVING_COOL), PAL(SCENE3D_PAL_PAVING_WARM), warmth);
+  stone = lerp(stone, PAL(SCENE3D_PAL_PAVING), 0.4 + 0.3 * hash21(cell + 223.0));
+  stone *= 0.88 + 0.22 * hash21(cell + 227.0);
+  float fine = ultraLayer(p, 9.0, 4.0, pixel) * 0.6 + ultraLayer(p, 27.0, 2.0, pixel) * 0.4;
+  stone *= 0.92 + 0.16 * fine;
+  /* Tipped a little, and darker at its low edge. */
+  tilt = (float2(hash21(cell + 233.0), hash21(cell + 239.0)) - 0.5) * 0.16 * show;
+  stone *= 1.0 + dot(within - 0.5, tilt) * 1.2 * show;
+  /* Cracked across now and then, and broken into pieces in a few. */
+  float h2 = hash21(cell + 241.0);
+  float crackShow = saturate(1.0 - pixel * 50.0);
+  if (h2 < 0.22 && crackShow > 0.0) {
+    float toCrack = abs(valueNoise(slab * 2.3 + h2 * 50.0) - 0.5);
+    float crack = 1.0 - smoothstep(0.012, 0.035, toCrack);
+    if (h2 < 0.05) {
+      /* Broken: more cracks, grit between the pieces, sunk and darker. */
+      float more = abs(valueNoise(slab * 4.1 + 7.0) - 0.5);
+      crack = max(crack * 1.4, 1.0 - smoothstep(0.02, 0.06, more));
+      stone *= 0.84;
+    }
+    stone = lerp(stone, PAL(SCENE3D_PAL_DUST) * 0.55, saturate(crack) * 0.8 * crackShow);
+  }
+  /* The joints, with grit and in damp stretches moss and weeds in them. */
+  float2 toEdge = min(within, 1.0 - within);
+  float jointWidth = 0.022 + 0.020 * valueNoise(p * 3.0 + 5.0);
+  float2 inJoint = 1.0 - smoothstep(jointWidth - width, jointWidth + width, toEdge);
+  float joint = max(inJoint.x, inJoint.y) * show;
+  float pick;
+  float mossy = smoothstep(0.42, 0.66, ultraBroad(p, 97.0) * 0.7 +
+                                          valueNoise(p * 1.3 + 11.0) * 0.3);
+  float weed = ultraBlobs(p, 9.0, 0.7, 0.16, 13.0, pixel, pick);
+  float3 gap = lerp(PAL(SCENE3D_PAL_STONE) * 0.55, PAL(SCENE3D_PAL_DUST) * 0.70,
+                    valueNoise(p * 7.0 + 3.0));
+  gap = lerp(gap, PAL(SCENE3D_PAL_MOSS) * (0.75 + 0.35 * pick), mossy * (0.4 + 0.6 * weed));
+  /* Moss and weeds creep out over the slabs' edges where it is damp. */
+  float creep = (1.0 - smoothstep(jointWidth, jointWidth + 0.10 + 0.06 * pick,
+                                  min(toEdge.x, toEdge.y))) * weed * mossy * show;
+  float3 c = lerp(stone, gap, saturate(joint * 0.8 + creep * 0.8));
+  /* Worn tracks, a little paler and dustier, and dirty stretches. */
+  float worn = smoothstep(0.55, 0.80, valueNoise(p * 0.31 + 41.0) * 0.6 +
+                                          valueNoise(p * 1.1 + 3.0) * 0.4);
+  c = lerp(c, c * 0.6 + PAL(SCENE3D_PAL_DUST) * 0.45, worn * 0.45);
+  c *= 0.86 + 0.28 * broad;
+  /* Broad, ragged damp stains, never round spots. */
+  float stain = smoothstep(0.66, 0.82, valueNoise(p * 0.73 + 29.0) * 0.6 +
+                                          valueNoise(p * 2.9 + 3.0) * 0.4);
+  c = lerp(c, lerp(c, PAL(SCENE3D_PAL_OIL), 0.6), stain * 0.45);
+  return c;
 }
 
 /* Ultra quality's buildings ("buildings, wrecks and rubble at ultra quality"
@@ -2115,6 +2338,48 @@ float3 ultraStone(float3 c, float3 p, float3 n, float over, float pixel) {
   return c;
 }
 
+/* The top of a wall or a coping, over its stone's look: big coping stones
+ * laid along it, each its own tone; cushions of moss and tufts of grass
+ * rooted in the joints, more in damp stretches some squares long; dark damp
+ * patches where rain lies, which are wet; and the stone paler or darker over
+ * several squares, so a long run of wall is not the same all along. Every
+ * change is in proportion to the stone's colour, so a remembered wall stays
+ * as dim as it was built. */
+float3 ultraWallTop(float3 c, float2 q, float pixel, out float wet) {
+  /* How bright the stone is against the palette's stone: moss and grass on
+   * it are as much brighter or darker against their own colours. */
+  float dim = clamp(lumaOf(c) / lumaOf(PAL(SCENE3D_PAL_STONE)), 0.0, 1.6);
+  float broad = ultraBroad(q, 113.0);
+  c *= 0.86 + 0.28 * broad;
+  /* Coping stones, a third of a square each way, every other row half a
+   * stone along. */
+  float2 block = q * 3.0;
+  float2 width = max(fwidth(block), 1e-4);
+  block.x += 0.5 * fmod(floor(block.y) + 64.0, 2.0);
+  float2 cell = floor(block);
+  float2 within = frac(block);
+  float show = saturate(1.0 - max(width.x, width.y) * 2.5);
+  c *= lerp(1.0, 0.88 + 0.22 * hash21(cell + 307.0), show);
+  float2 toEdge = min(within, 1.0 - within);
+  float2 inJoint = 1.0 - smoothstep(0.04 - width, 0.04 + width, toEdge);
+  c *= 1.0 - 0.35 * max(inJoint.x, inJoint.y) * show;
+  /* Moss and grass where it is damp. */
+  float damp = smoothstep(0.45, 0.72, broad * 0.6 + valueNoise(q * 1.4 + 5.0) * 0.4);
+  float pick;
+  float cushion = ultraBlobs(q, 6.0, 0.25 + 0.55 * damp, 0.16, 17.0, pixel, pick);
+  float3 green = pick > 0.6 ? PAL(SCENE3D_PAL_GRASS_DRY) : PAL(SCENE3D_PAL_MOSS);
+  green *= (0.8 + 0.35 * pick) * dim;
+  c = lerp(c, green, cushion * 0.85);
+  float tuft = ultraBlobs(q, 15.0, 0.5 * damp, 0.14, 41.0, pixel, pick);
+  c = lerp(c, PAL(SCENE3D_PAL_GRASS_SHADE) * dim, tuft * 0.7);
+  /* Rain lying in hollows. */
+  float lie = valueNoise(q * 2.7 + 23.0) * 0.7 + valueNoise(q * 7.3 + 1.0) * 0.3;
+  wet = smoothstep(0.74, 0.76 + pixel * 2.0, lie) * 0.8;
+  c *= 1.0 - 0.30 * smoothstep(0.60, 0.74, lie);
+  c = lerp(c, c * float3(0.55, 0.57, 0.60), wet);
+  return c;
+}
+
 /* A flat roof: felt laid in strips, dull and grey with gravel on it,
  * stained in broad patches, with dark puddles where the water lies and dirt
  * blown up against its parapets. wet is how much of it is a puddle. */
@@ -2148,6 +2413,15 @@ float3 ultraFlatRoof(float3 c, float3 p, uint rims, float pixel, out float wet) 
   float drift = 1.0 - smoothstep(0.0, 0.07 + 0.08 * valueNoise(q * 7.0 + 3.0),
                                  max(toRim, 0.0));
   c = lerp(c, uGreyer(c, 0.2) * float3(0.56, 0.52, 0.44), drift * 0.85);
+  /* Moss and a tuft or two rooted in that dirt, and each roof of a row a
+   * little paler or darker. */
+  float rootPick;
+  float rooted = ultraBlobs(q, 8.0, 0.45, 0.16, 59.0, pixel, rootPick) * drift;
+  float dim = clamp(lumaOf(c) / lumaOf(PAL(SCENE3D_PAL_ROOF_FELT)), 0.0, 1.6);
+  c = lerp(c, (rootPick > 0.6 ? PAL(SCENE3D_PAL_GRASS_DRY) : PAL(SCENE3D_PAL_MOSS)) *
+                  0.8 * dim,
+           rooted * 0.8);
+  c *= 0.90 + 0.20 * ultraBroad(q, 131.0);
   /* Puddles. */
   float lie = valueNoise(q * 2.3 + 17.0) * 0.7 + valueNoise(q * 6.1 + 3.0) * 0.3;
   wet = smoothstep(0.70, 0.72 + pixel * 2.0, lie);
@@ -2233,6 +2507,9 @@ float3 ultraBuildingLook(float3 c, uint part, bool render, float3 p, float3 n,
     rgb = ultraTiles(c, p, n, over - 1.0, pixel);
   } else if (part == U_PART_TOP || part == U_PART_STONE) {
     rgb = ultraStone(c, p, n, over, pixel);
+    if (part == U_PART_TOP && n.y > 0.5) {
+      rgb = ultraWallTop(rgb, p.xz, pixel, wet);
+    }
   } else if (part == U_PART_GLASS) {
     float sill = over < U_B_HIGH_SILL - 0.02 ? U_B_LOW_SILL : U_B_HIGH_SILL;
     float facing;
@@ -2941,6 +3218,17 @@ float4 main(FragmentInput input) : SV_Target0 {
       float fine = valueNoise(input.worldPos.xz * 9.0);
       colour.rgb *= 0.94 + 0.10 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0));
     }
+  } else if (material > 16.5 && material < 17.5 && builtIn > 0.5 &&
+             uRich.x > 0.5 && normal.y > 0.5) {
+    /* Paving at ultra quality, moved as the vertex's colour is moved from the
+     * builder's own paving colour (kBuiltIn in scene3d_ground.c) by a skin's
+     * paving colour and by remembered ground's dimming. */
+    float2 tilt;
+    float3 look = ultraPavingLook(input.worldPos.xz, pixel, tilt);
+    float3 builtPaving = float3(116.0, 112.0, 106.0) / 255.0;
+    colour.rgb = look * clamp(colour.rgb / builtPaving, 0.0, 2.0);
+    lightNormal = normalize(lightNormal +
+                            float3(tilt.x, 0.0, tilt.y) * (1.0 - 0.7 * forgotten));
   } else if (material > 16.5 && material < 17.5 && builtIn > 0.5) {
     if (normal.y > 0.5) {
       /* Paving: two rows of slabs to a square, every other row half a slab

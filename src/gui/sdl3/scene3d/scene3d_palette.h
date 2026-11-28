@@ -87,6 +87,8 @@
 #define SCENE3D_PAL_SWAMP_WATER   44, 48, 41   /* its standing water */
 #define SCENE3D_PAL_BURNT         74, 62, 50   /* scorched earth */
 #define SCENE3D_PAL_CHAR          38, 34, 30   /* charred, a crater's middle */
+#define SCENE3D_PAL_MOSS         110, 116, 66  /* moss cushions, on stone too */
+#define SCENE3D_PAL_ASH          150, 142, 128 /* ash, pale grit */
 
 /* ---- stone, roads and buildings ---- */
 
@@ -95,6 +97,10 @@
 #define SCENE3D_PAL_CONCRETE     142, 138, 128 /* a base's pad, kerbs */
 #define SCENE3D_PAL_RUBBLE       122, 112, 100 /* gravel and broken stone */
 #define SCENE3D_PAL_ASPHALT       85, 83, 77   /* a road */
+#define SCENE3D_PAL_OIL           58, 56, 52   /* a stain on a road or slabs */
+#define SCENE3D_PAL_PAVING       128, 124, 116 /* a paved field's slabs */
+#define SCENE3D_PAL_PAVING_WARM  142, 130, 110 /* its buff slabs */
+#define SCENE3D_PAL_PAVING_COOL  110, 112, 112 /* its grey slabs */
 #define SCENE3D_PAL_LINE_PAINT   179, 171, 146 /* a road's worn centre line */
 #define SCENE3D_PAL_BRICK        140, 100, 80  /* brick */
 #define SCENE3D_PAL_BRICK_DARK   110, 80, 64   /* darker brick */

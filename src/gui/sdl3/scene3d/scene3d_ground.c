@@ -5130,6 +5130,9 @@ static bool ultraTakesSpill(Scene3dGroundKind kind) {
          kind == SCENE3D_GROUND_SWAMP;
 }
 
+static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
+                               const uint8_t tint[4]);
+
 /* A building square at ultra quality. */
 static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                           int my, const GroundSquare *mine,
@@ -5192,6 +5195,9 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                  SCENE3D_MATERIAL_MASONRY);
     markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
     ultraPart(out, first, U_PART_TOP);
+    if (ok && scratch->detail) {
+      ok = ultraWallTopDetail(out, mx, my, roofY, tint);
+    }
     return ok;
   }
   if (pitched) {
@@ -8703,6 +8709,304 @@ static bool ultraBush(Scene3dMesh *out, float x, float y, float z,
   return true;
 }
 
+/* Has the vertices from `first` on stand still in the wind: stones, logs and
+ * cushions of moss shrink into the ground with distance as tufts do, but do
+ * not sway (U_TUFT_SWAY). */
+static void ultraStill(Scene3dMesh *out, uint32_t first) {
+  uint32_t i;
+  for (i = first; i < out->vertCount; i++) {
+    if (out->verts[i].tag[1] >= U_TUFT_SWAY) out->verts[i].tag[1] -= U_TUFT_SWAY;
+  }
+}
+
+/* A stone lying on the ground, or a cushion of moss: a low rounded lump of
+ * five sides, `radius` across each way and `tall` high, its foot's middle at
+ * (x, y, z), darker low down than on top. */
+static bool ultraLump(Scene3dMesh *out, float x, float y, float z,
+                      float radius, float tall, float turn, const Rgb low,
+                      const Rgb top, float shade, const uint8_t tint[4]) {
+  uint8_t lowCol[4], topCol[4];
+  uint32_t first = out->vertCount;
+  shaded(lowCol, low, shade * 0.74f, tint);
+  shaded(topCol, top, shade * 0.94f, tint);
+  if (!ultraBush(out, x, y, z, radius, tall, turn, lowCol, topCol)) {
+    return false;
+  }
+  ultraStill(out, first);
+  return true;
+}
+
+/* Writes a flat four-cornered face of a small thing on the ground, wound so
+ * that it is seen from the side `outward` points to, shrinking into (ax, ay,
+ * az). */
+static void ultraOutQuad(Scene3dMesh *out, const float p[4][3],
+                         const float outward[3], float ax, float ay, float az,
+                         const uint8_t rgba[4]) {
+  float e1[3], e2[3], n[3], len;
+  uint32_t base = out->vertCount;
+  int k;
+  for (k = 0; k < 3; k++) {
+    e1[k] = p[1][k] - p[0][k];
+    e2[k] = p[2][k] - p[0][k];
+  }
+  n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+  n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+  n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+  len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+  if (len < 1e-12f) len = 1.0f;
+  for (k = 0; k < 3; k++) n[k] /= len;
+  if (n[0] * outward[0] + n[1] * outward[1] + n[2] * outward[2] < 0.0f) {
+    for (k = 0; k < 3; k++) n[k] = -n[k];
+    for (k = 3; k >= 0; k--) ultraTuftVert(out, p[k], n, ax, ay, az, rgba);
+  } else {
+    for (k = 0; k < 4; k++) ultraTuftVert(out, p[k], n, ax, ay, az, rgba);
+  }
+  out->indices[out->indexCount++] = base;
+  out->indices[out->indexCount++] = base + 1;
+  out->indices[out->indexCount++] = base + 2;
+  out->indices[out->indexCount++] = base;
+  out->indices[out->indexCount++] = base + 2;
+  out->indices[out->indexCount++] = base + 3;
+}
+
+/* A fallen log or a stick lying on the ground: a prism of `sides` faces
+ * (3 to 6) and radius r, its middle at (x, z) on the ground at y, half its
+ * length `half` (under 0.45) each way along `turn`, its bark lit from above
+ * and its ends cut pale. It neither sways nor stands taller than 2r. */
+static bool ultraLog(Scene3dMesh *out, float x, float y, float z, float half,
+                     float r, float turn, int sides, const uint8_t bark[4],
+                     const uint8_t cut[4]) {
+  float ring[2][6][3], along[3], acrossWay[3];
+  float ay = y - 0.02f;
+  uint32_t first = out->vertCount;
+  int e, i, k;
+  if (sides < 3) sides = 3;
+  if (sides > 6) sides = 6;
+  if (!scene3dMeshReserve(out, (uint32_t)(sides * 6),
+                          (uint32_t)(sides * 6 + (sides - 2) * 6))) {
+    return false;
+  }
+  along[0] = cosf(turn);
+  along[1] = 0.0f;
+  along[2] = sinf(turn);
+  acrossWay[0] = -along[2];
+  acrossWay[1] = 0.0f;
+  acrossWay[2] = along[0];
+  for (e = 0; e < 2; e++) {
+    float s = e == 0 ? -half : half;
+    for (i = 0; i < sides; i++) {
+      float a = (float)i * (2.0f * PI_F / (float)sides) + 0.3f;
+      for (k = 0; k < 3; k++) {
+        ring[e][i][k] = (k == 0 ? x : k == 1 ? y + r * 0.75f : z) +
+                        along[k] * s + acrossWay[k] * cosf(a) * r;
+      }
+      ring[e][i][1] += sinf(a) * r;
+    }
+  }
+  for (i = 0; i < sides; i++) {
+    int j = (i + 1) % sides;
+    float q[4][3], outward[3], mid;
+    uint8_t col[4];
+    for (k = 0; k < 3; k++) {
+      q[0][k] = ring[0][i][k];
+      q[1][k] = ring[1][i][k];
+      q[2][k] = ring[1][j][k];
+      q[3][k] = ring[0][j][k];
+      outward[k] = (ring[0][i][k] + ring[0][j][k]) * 0.5f -
+                   (k == 0 ? x - along[0] * half
+                           : k == 1 ? y + r * 0.75f : z - along[2] * half);
+    }
+    /* Darker on its underside, the bark's own colour on top. */
+    mid = outward[1] / r;
+    for (k = 0; k < 3; k++) {
+      float v = (float)bark[k] * (0.70f + 0.30f * (mid * 0.5f + 0.5f));
+      col[k] = (uint8_t)(v > 255.0f ? 255.0f : v + 0.5f);
+    }
+    col[3] = bark[3];
+    ultraOutQuad(out, (const float (*)[3])q, outward, x, ay, z, col);
+  }
+  for (e = 0; e < 2; e++) {
+    /* An end: a fan of the ring, facing along the log. */
+    float n[3], end[3];
+    uint32_t base = out->vertCount;
+    float sign = e == 0 ? -1.0f : 1.0f;
+    for (k = 0; k < 3; k++) n[k] = along[k] * sign;
+    for (i = 0; i < sides; i++) {
+      ultraTuftVert(out, ring[e][i], n, x, ay, z, cut);
+    }
+    for (k = 0; k < 3; k++) end[k] = ring[e][0][k];
+    for (i = 1; i + 1 < sides; i++) {
+      float e1[3], e2[3], c[3];
+      uint32_t b = base + (uint32_t)i, d = base + (uint32_t)i + 1u;
+      for (k = 0; k < 3; k++) {
+        e1[k] = ring[e][i][k] - end[k];
+        e2[k] = ring[e][i + 1][k] - end[k];
+      }
+      c[0] = e1[1] * e2[2] - e1[2] * e2[1];
+      c[1] = e1[2] * e2[0] - e1[0] * e2[2];
+      c[2] = e1[0] * e2[1] - e1[1] * e2[0];
+      out->indices[out->indexCount++] = base;
+      if (c[0] * n[0] + c[1] * n[1] + c[2] * n[2] >= 0.0f) {
+        out->indices[out->indexCount++] = b;
+        out->indices[out->indexCount++] = d;
+      } else {
+        out->indices[out->indexCount++] = d;
+        out->indices[out->indexCount++] = b;
+      }
+    }
+  }
+  ultraStill(out, first);
+  return true;
+}
+
+/* Where on a forest's square its floor is clear of its trees' trunks
+ * (scene3dGroundTreesAt): the middle, and the middle of each side. */
+static const float kUltraForestFree[5][2] = {
+  { 0.50f, 0.50f }, { 0.50f, 0.08f }, { 0.92f, 0.50f }, { 0.50f, 0.92f },
+  { 0.08f, 0.50f }
+};
+
+/* The forest floor's cover on a forest square at ultra quality, under its
+ * trees: cushions of moss, a stone or two, a fallen log on one square in
+ * six, sticks, and low ferns, each in the clear ground between the trunks.
+ * All of them lie low; only the ferns sway. About twenty five triangles to a
+ * square on average. */
+static bool ultraForestFloor(Scene3dMesh *out, int mx, int my,
+                             const SoftCtx *soft, const uint8_t tint[4]) {
+  static const Rgb kMoss = { SCENE3D_PAL_MOSS },
+                   kMossLow = { SCENE3D_PAL_GRASS_SHADE };
+  static const Rgb kStone = { SCENE3D_PAL_STONE },
+                   kStoneTop = { SCENE3D_PAL_STONE_LIGHT };
+  static const Rgb kBark = { SCENE3D_PAL_WOOD },
+                   kCut = { SCENE3D_PAL_WOOD_PALE };
+  static const Rgb kFernLow = { SCENE3D_PAL_LEAF_DARK },
+                   kFernTip = { SCENE3D_PAL_LEAF };
+  uint32_t h = hashSquare(mx, my, 1801u);
+  int spot = (int)(h % 5u);
+  bool ok = true;
+  int i;
+#define U_FLOOR_AT(k, salt, fx, fz)                                       \
+  do {                                                                    \
+    uint32_t hj = hashSquare(mx, my, (salt));                             \
+    (fx) = kUltraForestFree[(k) % 5][0] + (hashUnit(hj) - 0.5f) * 0.14f;  \
+    (fz) = kUltraForestFree[(k) % 5][1] + (hashUnit(hj >> 8) - 0.5f) * 0.14f; \
+  } while (0)
+  if (hashUnit(h >> 3) < 0.55f) {
+    /* A cushion of moss. */
+    float fx, fz, radius = 0.07f + 0.05f * hashUnit(h >> 7);
+    U_FLOOR_AT(spot, 1811u, fx, fz);
+    ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                   (float)my + fz, radius, 0.022f + 0.02f * hashUnit(h >> 11),
+                   hashUnit(h >> 13) * PI_F, kMossLow, kMoss,
+                   0.9f + 0.2f * hashUnit(h >> 15), tint);
+  }
+  for (i = 0; i < 2 && ok; i++) {
+    /* Stones. */
+    uint32_t hs = hashSquare(mx, my, 1821u + (uint32_t)i);
+    float fx, fz, radius;
+    if (hashUnit(hs) > (i == 0 ? 0.45f : 0.15f)) continue;
+    U_FLOOR_AT(spot + 1 + i, 1831u + (uint32_t)i, fx, fz);
+    radius = 0.03f + 0.03f * hashUnit(hs >> 4);
+    ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                   (float)my + fz, radius, radius * (0.6f + 0.3f * hashUnit(hs >> 8)),
+                   hashUnit(hs >> 12) * PI_F, kStone, kStoneTop,
+                   0.85f + 0.25f * hashUnit(hs >> 16), tint);
+  }
+  if (ok && hashUnit(h >> 17) < 0.17f) {
+    /* A fallen log across the middle. */
+    uint32_t hl = hashSquare(mx, my, 1841u);
+    float fx = 0.42f + 0.16f * hashUnit(hl), fz = 0.42f + 0.16f * hashUnit(hl >> 8);
+    uint8_t bark[4], cut[4];
+    shaded(bark, kBark, 0.85f + 0.25f * hashUnit(hl >> 12), tint);
+    shaded(cut, kCut, 1.0f, tint);
+    ok = ultraLog(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                  (float)my + fz, 0.15f + 0.07f * hashUnit(hl >> 16),
+                  0.024f + 0.012f * hashUnit(hl >> 20),
+                  hashUnit(hl >> 24) * PI_F, 5, bark, cut);
+  }
+  if (ok && hashUnit(h >> 19) < 0.45f) {
+    /* A stick. */
+    uint32_t hk = hashSquare(mx, my, 1851u);
+    float fx, fz;
+    uint8_t bark[4];
+    U_FLOOR_AT(spot + 3, 1853u, fx, fz);
+    shaded(bark, kBark, 0.75f + 0.25f * hashUnit(hk), tint);
+    ok = ultraLog(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                  (float)my + fz, 0.06f + 0.04f * hashUnit(hk >> 4), 0.008f,
+                  hashUnit(hk >> 8) * PI_F, 3, bark, bark);
+  }
+  if (ok && hashUnit(h >> 21) < 0.45f) {
+    /* A low fern. */
+    float fx, fz;
+    uint8_t low[4], tip[4];
+    U_FLOOR_AT(spot + 4, 1861u, fx, fz);
+    shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(h >> 23), tint);
+    shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(h >> 25), tint);
+    ok = ultraClump(out, mx, my, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                    (float)my + fz, 5, 0.08f, 0.026f, 1871u, low, tip);
+  }
+#undef U_FLOOR_AT
+  return ok;
+}
+
+/* The bare-earth patches the drawer paints in grass (ultraGrass in
+ * scene3d.frag.hlsl), from its broad noise alone: 0 none to 1 bare. */
+static float ultraGrassWorn(float x, float z) {
+  float w = ultraNoise(x * 0.43f + 19.1f, z * 0.43f + 19.1f) * 0.7f + 0.15f;
+  w = (w - 0.58f) / 0.22f;
+  w = w < 0.0f ? 0.0f : w > 1.0f ? 1.0f : w;
+  return w * w * (3.0f - 2.0f * w);
+}
+
+/* The small things on a paved field's square at ultra quality: now and then
+ * a weed come up in a joint between its slabs, or a cushion of moss there;
+ * nothing on a square with a mine or under a pillbox. */
+static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
+                              const GroundSquare *mine, uint8_t flags,
+                              const SoftCtx *soft, const uint8_t tint[4]) {
+  static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
+                   kWeedTip = { SCENE3D_PAL_GRASS };
+  static const Rgb kMoss = { SCENE3D_PAL_MOSS };
+  int mx = mine->mx, my = mine->my;
+  uint32_t h = hashSquare(mx, my, 1901u);
+  /* Along the joint between the square's two rows of slabs. */
+  float fx = 0.1f + 0.8f * hashUnit(h >> 4), fz = 0.5f;
+  if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
+  if (hashUnit(h) < 0.16f) {
+    uint8_t low[4], tip[4];
+    shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(h >> 12), tint);
+    shaded(tip, kWeedTip, 0.95f + 0.3f * hashUnit(h >> 16), tint);
+    return ultraClump(out, mx, my, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                      (float)my + fz, 4, 0.05f, 0.018f, 1911u, low, tip);
+  }
+  if (hashUnit(h) < 0.26f) {
+    return ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                     (float)my + fz, 0.035f + 0.02f * hashUnit(h >> 8), 0.012f,
+                     hashUnit(h >> 20) * PI_F, kWeedLow, kMoss,
+                     0.9f + 0.2f * hashUnit(h >> 24), tint);
+  }
+  return true;
+}
+
+/* The small things on the flat top of a wall at ultra quality, at y: on one
+ * square in three a low cushion of moss rooted in its joints. No grass
+ * grows up there: a sound wall's top stays clean stone. */
+static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
+                               const uint8_t tint[4]) {
+  static const Rgb kMoss = { SCENE3D_PAL_MOSS },
+                   kMossLow = { SCENE3D_PAL_GRASS_SHADE };
+  uint32_t h = hashSquare(mx, my, 1931u);
+  bool ok = true;
+  if (hashUnit(h) < 0.33f) {
+    float fx = 0.2f + 0.6f * hashUnit(h >> 4), fz = 0.2f + 0.6f * hashUnit(h >> 8);
+    ok = ultraLump(out, (float)mx + fx, y, (float)my + fz,
+                   0.06f + 0.05f * hashUnit(h >> 12), 0.02f + 0.015f * hashUnit(h >> 14),
+                   hashUnit(h >> 16) * PI_F, kMossLow, kMoss,
+                   0.9f + 0.2f * hashUnit(h >> 18), tint);
+  }
+  return ok;
+}
+
 /* The small things on a square of painted ground at ultra quality, in place
  * of addGroundDetail's: on grass, clumps of fine blades in the shades of the
  * grass round them, wild flowers in small clusters, stones, and low bushes
@@ -8725,7 +9029,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                    kFernTip = { SCENE3D_PAL_LEAF };
   static const Rgb kReedLow = { SCENE3D_PAL_REED },
                    kReedTip = { SCENE3D_PAL_GRASS_DRY };
-  static const Rgb kStone = { SCENE3D_PAL_STONE };
+  static const Rgb kStone = { SCENE3D_PAL_STONE },
+                   kStoneTop = { SCENE3D_PAL_STONE_LIGHT };
   static const Rgb kClod = { SCENE3D_PAL_SOIL };
   static const Rgb kPetal[5] = { { SCENE3D_PAL_FLOWER_PALE },
                                  { SCENE3D_PAL_FLOWER_YELLOW },
@@ -8865,14 +9170,39 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
         if (ok) ultraSwayStem(out, stem, x, gy, z);
       }
     }
-    /* Stones lying in the grass, and more where a neighbour stands a cliff
-       above. */
+    /* Chunky tufts of coarser, yellower grass, in drifts some squares
+       across, as flock tufts lie on a modeller's board; none on bare
+       earth or worn grass. */
+    if (!worn) {
+      float drift = ultraNoise((float)mx * 0.37f + 5.3f, (float)my * 0.37f + 5.3f);
+      float bare = ultraGrassWorn((float)mx + 0.5f, (float)my + 0.5f);
+      int tufts = drift > 0.62f ? 2 : drift > 0.45f ? 1 : 0;
+      if (bare > 0.5f) tufts = 0;
+      for (i = 0; i < tufts && ok; i++) {
+        static const Rgb kTuftLow = { SCENE3D_PAL_GRASS },
+                         kTuftTip = { SCENE3D_PAL_GRASS_DRY };
+        uint32_t ht = hashSquare(mx, my, 1491u + (uint32_t)i * 7u);
+        float fx = 0.12f + 0.76f * hashUnit(ht), fz = 0.12f + 0.76f * hashUnit(ht >> 8);
+        uint8_t foot[4];
+        if (hashUnit(ht >> 16) > 0.7f) continue;
+        follow(rgb, kTuftLow, kBuiltIn.grass, gColours->grass);
+        shaded(foot, rgb, 0.85f + 0.2f * hashUnit(ht >> 4), tint);
+        follow(rgb, kTuftTip, kBuiltIn.grass, gColours->grass);
+        shaded(tip, rgb, 0.9f + 0.25f * hashUnit(ht >> 12), tint);
+        ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                        (float)my + fz, 6, 0.06f + 0.035f * hashUnit(ht >> 20),
+                        0.022f, 1501u + (uint32_t)i * 11u, foot, tip);
+      }
+    }
+    /* Stones lying in the grass, many more on bare earth, and more where a
+       neighbour stands a cliff above. */
     for (i = 0; i < 4 && ok; i++) {
       uint32_t hs = hashSquare(mx, my, 1361u + (uint32_t)i);
       bool cliff = next[i].kind != SCENE3D_GROUND_UNSEEN &&
                    next[i].height - mine->height > SCENE3D_CLIFF_STEP;
       float fx, fz, size;
-      if (hashUnit(hs) > (cliff ? 0.6f : 0.04f)) continue;
+      float bare = ultraGrassWorn((float)mx + 0.5f, (float)my + 0.5f);
+      if (hashUnit(hs) > (cliff ? 0.6f : 0.07f + 0.25f * bare)) continue;
       if (cliff) {
         fx = 0.5f + (float)kEdges[i].dx * 0.24f +
              (hashUnit(hs >> 4) - 0.5f) * 0.4f * (kEdges[i].dx == 0 ? 1.0f : 0.2f);
@@ -8882,12 +9212,12 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
         fx = 0.1f + 0.8f * hashUnit(hs >> 4);
         fz = 0.1f + 0.8f * hashUnit(hs >> 8);
       }
-      size = 0.025f + 0.035f * hashUnit(hs >> 12);
-      shaded(low, kStone, 0.70f + 0.2f * hashUnit(hs >> 2), tint);
-      shaded(tip, kStone, 0.95f + 0.15f * hashUnit(hs >> 6), tint);
-      ok = addSpike(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
-                    size, size * 0.7f, size * 0.25f, 0.0f, hashUnit(hs) * PI_F,
-                    low, tip);
+      /* A chunky stone, a little sunk, paler on top. */
+      size = 0.028f + 0.035f * hashUnit(hs >> 12);
+      ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                     size, size * (0.5f + 0.3f * hashUnit(hs >> 2)),
+                     hashUnit(hs) * PI_F, kStone, kStoneTop,
+                     0.85f + 0.25f * hashUnit(hs >> 6), tint);
     }
     /* Low bushes: along a forest's edge, on the side it lies, and now and
        then in open grass. */
@@ -8913,10 +9243,11 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                      radius, radius * (0.9f + 0.4f * hashUnit(hb >> 20)),
                      hashUnit(hb >> 24) * PI_F, low, tip);
     }
-  } else if (mine->kind == SCENE3D_GROUND_FOREST &&
-             !scene3dGroundForestIsDeep(om, mx, my)) {
-    /* Ferns and undergrowth at a forest's edge, between its trees. */
-    count = 1 + (int)(h % 3u);
+  } else if (mine->kind == SCENE3D_GROUND_FOREST) {
+    /* The floor's cover everywhere in a forest, and ferns and undergrowth
+       at its edge, between its trees. */
+    ok = ultraForestFloor(out, mx, my, soft, tint);
+    count = scene3dGroundForestIsDeep(om, mx, my) ? 0 : 1 + (int)(h % 3u);
     for (i = 0; i < count && ok; i++) {
       uint32_t hf = hashSquare(mx, my, 1401u + (uint32_t)i);
       float fx = 0.1f + 0.8f * hashUnit(hf), fz = 0.1f + 0.8f * hashUnit(hf >> 8);
@@ -8946,7 +9277,109 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                       (float)my + fz, 4 + (int)((hr >> 20) % 3u), 0.20f, 0.016f,
                       1431u + (uint32_t)i * 11u, low, tip);
     }
+    /* Tussocks of pale dead grass and moss, low and round, and on one
+       square in ten a log half sunk in the mud. */
+    count = (int)((h >> 5) % 3u);
+    for (i = 0; i < count && ok; i++) {
+      static const Rgb kTussock = { SCENE3D_PAL_GRASS_DRY },
+                       kTussockLow = { SCENE3D_PAL_REED },
+                       kMossTop = { SCENE3D_PAL_MOSS };
+      uint32_t ht = hashSquare(mx, my, 1961u + (uint32_t)i);
+      float fx = 0.15f + 0.7f * hashUnit(ht), fz = 0.15f + 0.7f * hashUnit(ht >> 8);
+      float radius = 0.06f + 0.04f * hashUnit(ht >> 12);
+      ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                     radius, radius * 0.6f, hashUnit(ht >> 16) * PI_F, kTussockLow,
+                     (ht >> 20) & 1u ? kTussock : kMossTop,
+                     0.85f + 0.25f * hashUnit(ht >> 22), tint);
+    }
+    if (ok && hashUnit(h >> 9) < 0.10f) {
+      static const Rgb kBark = { SCENE3D_PAL_WOOD },
+                       kCut = { SCENE3D_PAL_WOOD_PALE };
+      uint32_t hl = hashSquare(mx, my, 1971u);
+      float fx = 0.35f + 0.3f * hashUnit(hl), fz = 0.35f + 0.3f * hashUnit(hl >> 8);
+      float r = 0.026f + 0.01f * hashUnit(hl >> 12);
+      uint8_t bark[4], cut[4];
+      shaded(bark, kBark, 0.7f + 0.2f * hashUnit(hl >> 16), tint);
+      shaded(cut, kCut, 0.85f, tint);
+      ok = ultraLog(out, (float)mx + fx, U_DETAIL_Y(fx, fz) - r * 0.6f,
+                    (float)my + fz, 0.16f + 0.06f * hashUnit(hl >> 20), r,
+                    hashUnit(hl >> 24) * PI_F, 5, bark, cut);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_RUBBLE) {
+    /* Weeds come up through the rubble, and a dock or two. */
+    count = (int)(h % 3u);
+    for (i = 0; i < count && ok; i++) {
+      static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
+                       kWeedTip = { SCENE3D_PAL_GRASS };
+      uint32_t hw = hashSquare(mx, my, 1981u + (uint32_t)i);
+      float fx = 0.1f + 0.8f * hashUnit(hw), fz = 0.1f + 0.8f * hashUnit(hw >> 8);
+      shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(hw >> 12), tint);
+      shaded(tip, kWeedTip, 0.9f + 0.3f * hashUnit(hw >> 16), tint);
+      ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                      (float)my + fz, 5, 0.06f + 0.03f * hashUnit(hw >> 20),
+                      0.022f, 1991u + (uint32_t)i * 13u, low, tip);
+    }
+  } else if (mine->kind == SCENE3D_GROUND_ROAD) {
+    /* On the verge beside the asphalt: now and then a clump of weeds and a
+       stone, in a corner or along a side the road does not run on to. */
+    static const float kVerge[8][2] = {
+      { 0.09f, 0.09f }, { 0.91f, 0.09f }, { 0.91f, 0.91f }, { 0.09f, 0.91f },
+      { 0.50f, 0.09f }, { 0.50f, 0.91f }, { 0.91f, 0.50f }, { 0.09f, 0.50f }
+    };
+    bool road[4];
+    int spots[8], spare = 0;
+    for (i = 0; i < 4; i++) road[i] = isRoadLike(next[i].kind);
+    for (i = 0; i < 8; i++) {
+      bool verge;
+      if (i < 4) {
+        /* A corner: asphalt only inside a field of road. */
+        int we = kVerge[i][0] < 0.5f ? 3 : 2, ns = kVerge[i][1] < 0.5f ? 0 : 1;
+        verge = !(road[we] && road[ns]);
+      } else {
+        verge = !road[i == 4 ? 0 : i == 5 ? 1 : i == 6 ? 2 : 3];
+      }
+      if (verge) spots[spare++] = i;
+    }
+    for (i = 0; i < 2 && ok && spare > 0; i++) {
+      static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
+                       kWeedTip = { SCENE3D_PAL_GRASS_DRY };
+      uint32_t hv = hashSquare(mx, my, 2001u + (uint32_t)i);
+      int at = spots[(hv >> 4) % (uint32_t)spare];
+      float fx = kVerge[at][0] + (hashUnit(hv >> 8) - 0.5f) * (at < 4 ? 0.06f : 0.3f);
+      float fz = kVerge[at][1] + (hashUnit(hv >> 12) - 0.5f) * (at < 4 ? 0.06f : 0.3f);
+      if (at >= 4) {
+        /* Keep it in the verge's band across the side. */
+        if (kVerge[at][0] == 0.5f) fz = kVerge[at][1];
+        else fx = kVerge[at][0];
+      }
+      if (hashUnit(hv) < (i == 0 ? 0.40f : 0.18f)) {
+        shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(hv >> 16), tint);
+        shaded(tip, kWeedTip, 0.85f + 0.3f * hashUnit(hv >> 20), tint);
+        ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                        (float)my + fz, 5, 0.06f + 0.03f * hashUnit(hv >> 24),
+                        0.022f, 2011u + (uint32_t)i * 17u, low, tip);
+      } else if (hashUnit(hv) < (i == 0 ? 0.55f : 0.26f)) {
+        float size = 0.025f + 0.02f * hashUnit(hv >> 16);
+        ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                       size, size * 0.6f, hashUnit(hv >> 20) * PI_F, kStone,
+                       kStoneTop, 0.85f + 0.2f * hashUnit(hv >> 24), tint);
+      }
+    }
   } else if (mine->kind == SCENE3D_GROUND_CRATER) {
+    /* Stones thrown out with the earth, lying round the rim. */
+    count = 1 + (int)((h >> 6) % 2u);
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hc = hashSquare(mx, my, 2021u + (uint32_t)i);
+      float a = hashUnit(hc) * 2.0f * PI_F;
+      float r = 0.42f + 0.06f * hashUnit(hc >> 8);
+      float fx = 0.5f + cosf(a) * r, fz = 0.5f + sinf(a) * r;
+      float size = 0.025f + 0.025f * hashUnit(hc >> 12);
+      ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                     size, size * 0.6f, hashUnit(hc >> 16) * PI_F, kClod,
+                     kStone, 0.65f + 0.2f * hashUnit(hc >> 20), tint);
+    }
+  }
+  if (mine->kind == SCENE3D_GROUND_CRATER) {
     /* Clods thrown up round the rim. */
     count = 3 + (int)(h % 3u);
     for (i = 0; i < count && ok; i++) {
@@ -9420,12 +9853,16 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   /* Nothing small is scattered on a square where a pillbox stands over the
      ground under it (pillOver), and no shore rocks either. */
-  ok = ok && (paint.ultra ? ultraGroundDetail(out, scratch->detail && !pillOver,
-                                              &mine, next, flags, &ctx, om,
-                                              tint)
-                          : addGroundDetail(out, scratch->detail && !pillOver,
-                                            &mine, next, flags, corner, &ctx,
-                                            tint));
+  if (paint.ultra) {
+    ok = ok && ultraGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+                                 flags, &ctx, om, tint);
+  } else if (gUltra && paved && !paint.blended) {
+    ok = ok && ultraPavingDetail(out, scratch->detail && !pillOver, &mine,
+                                 flags, &ctx, tint);
+  } else {
+    ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+                               flags, corner, &ctx, tint);
+  }
   if (ok && gShore && paint.ultra && !pillOver) {
     ok = ultraShoreRocks(out, scratch, &ctx, &mine, next, tint);
   }
