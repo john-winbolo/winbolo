@@ -550,6 +550,8 @@ function M.update(world, info, tick)
   -- Last, so nothing above can bring a removed item's record back.
   purge_removed(world)
   if C.PT2_START_BUILDER_SAFE then M.track_tank_sight(world, info, tick) end
+  -- PT2_TEAM_ANGER: post our pill readings, take the team's newer ones
+  if C.PT2_TEAM_ANGER then require("pt2_attack").team_anger_sync(world, info, tick) end
   local t1 = clock_us()
 
   metrics.set("us_world_update_objects", t1 - t0)

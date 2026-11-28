@@ -133,9 +133,120 @@ local function tier_val(state, field, knob, dflt)
 end
 M._tier_val = tier_val
 
+-- ── PT2_DBL_KEEP_SAME_VIEW (Nov 28, Andrew's spec) ──────────────────────
+-- An entry past its age (dbl_cache) is kept while our own view of what the
+-- run read is unchanged. The view key: for each centre (the target, the
+-- chain pills and every pill in chain reach of the target), the terrain of
+-- the square box KEEP_R out (gh_pt2_v2.area_sig: a raw read of our map that
+-- primes nothing, as U.ttype_peek; forest apart from grass), then every
+-- pill in a box (square, health, owner, carried, place unknown, and the
+-- anger now to 0.001 unless PT2_TEAM_ANGER), then every base in a box
+-- (square, owner). The tank's own terms (place, armour) are no part of
+-- the key: a kept entry keeps the ones of its run. The key is made when
+-- the run ends (M.view_key), and made again once per tick for an entry
+-- past its age.
+local KEEP_R = 18
+local function owner_code(o)
+  return o == "hostile" and 1 or o == "neutral" and 2 or o == "friendly" and 3 or o == "allied" and 4 or 5
+end
+local function h32(h, v)
+  return (h * 31 + v) % 4294967296
+end
+-- the centres of entry e's run: target, chain, pills in chain reach
+local function view_centres(e, world)
+  local c, seen = {}, {}
+  local function add(x, y)
+    if not x or not y then return end
+    local k = y * 256 + x
+    if not seen[k] then seen[k] = true; c[#c + 1] = { x, y } end
+  end
+  for _, p in ipairs(e.pos or {}) do add(p[1], p[2]) end
+  local a = e.pos and e.pos[1]
+  if a then
+    local pr = (require("shadow").PILL_RANGE + (C.PT2_RANGE_MARGIN_WU or 128)) / 256
+    local pr2 = pr * pr
+    for _, p in pairs(world.pills or {}) do
+      if p.mx and p.my and not p.in_tank then
+        local dx, dy = p.mx - a[1], p.my - a[2]
+        if dx * dx + dy * dy <= pr2 then add(p.mx, p.my) end
+      end
+    end
+  end
+  table.sort(c, function(u, v) return u[2] * 256 + u[1] < v[2] * 256 + v[1] end)
+  return c
+end
+local function in_boxes(c, x, y)
+  for _, q in ipairs(c) do
+    if math.abs(x - q[1]) <= KEEP_R and math.abs(y - q[2]) <= KEEP_R then return true end
+  end
+  return false
+end
+function M.view_key(world, centres, now)
+  local G = rawget(_G, "gh_pt2_v2")
+  local out = {}
+  for _, q in ipairs(centres) do
+    local ht, hf
+    if G and G.area_sig then ht, hf = G.area_sig(q[1] - KEEP_R, q[2] - KEEP_R, q[1] + KEEP_R, q[2] + KEEP_R) end
+    if not ht then
+      local peek = require("util").ttype_peek
+      ht, hf = 17, 0
+      for y = math.max(0, q[2] - KEEP_R), math.min(255, q[2] + KEEP_R) do
+        for x = math.max(0, q[1] - KEEP_R), math.min(255, q[1] + KEEP_R) do ht = h32(ht, peek(x, y) + 1) end
+      end
+    end
+    out[#out + 1] = string.format("%d,%d:%.0f/%.0f", q[1], q[2], ht, hf)
+  end
+  local PA = package.loaded["pt2_attack"]
+  local ang = not C.PT2_TEAM_ANGER
+  local pl = {}
+  for _, p in pairs(world.pills or {}) do
+    if p.mx and p.my and in_boxes(centres, p.mx, p.my) then
+      local a = (ang and PA) and floor(PA.anger_now(p, now) * 1000 + 0.5) or 0
+      pl[#pl + 1] = string.format("%d.%d.%d.%d%d.%d", p.my * 256 + p.mx, p.health or 0, owner_code(p.owner),
+        p.in_tank and 1 or 0, p.pos_unknown and 1 or 0, a)
+    end
+  end
+  table.sort(pl)
+  local bl = {}
+  for _, b in pairs(world.bases or {}) do
+    if b.mx and b.my and in_boxes(centres, b.mx, b.my) then
+      bl[#bl + 1] = string.format("%d.%d", b.my * 256 + b.mx, owner_code(b.owner))
+    end
+  end
+  table.sort(bl)
+  return table.concat(out, " ") .. "|" .. table.concat(pl, " ") .. "|" .. table.concat(bl, " ")
+end
+-- set entry e's view key (the run just ended)
+local function keep_mark(e, world, now)
+  if not C.PT2_DBL_KEEP_SAME_VIEW or not world then return end
+  e.vc = view_centres(e, world)
+  e.vkey = M.view_key(world, e.vc, now)
+  e.vk_t, e.vk_ok = now, true
+end
+M._keep_mark = keep_mark
+-- entry e past its age: is our view of it the same? (once per tick)
+local function keep_ok(e, world, now, state)
+  if e.vk_t == now then return e.vk_ok end
+  local ok = M.view_key(world, e.vc, now) == e.vkey
+  e.vk_t, e.vk_ok = now, ok
+  local s = state and state._pt2_dbl
+  if s then
+    s.n_keep_chk = (s.n_keep_chk or 0) + 1
+    if ok then
+      s.n_keep_ok = (s.n_keep_ok or 0) + 1
+      if not e.kept then e.kept = now; s.n_keep_new = (s.n_keep_new or 0) + 1 end
+    else
+      s.n_keep_fail = (s.n_keep_fail or 0) + 1
+    end
+  end
+  return ok
+end
+
 -- Still true to the world? nil = keep, else the reason it is dropped.
 local function stale_why(e, world, info, now, state)
-  if now - e.tick > tier_val(state, "dbl_cache", "PT2_DBL_CACHE_TICKS", 250) then return "age" end
+  if now - e.tick > tier_val(state, "dbl_cache", "PT2_DBL_CACHE_TICKS", 250) then
+    if not (C.PT2_DBL_KEEP_SAME_VIEW and e.vkey and world and keep_ok(e, world, now, state)) then return "age" end
+  end
   if (info.carried_pills or 0) ~= e.carried then return "carried" end
   -- PT2_V2_CACHE: the trees we carry are no v2 input, so a trees change
   -- keeps the entry; it takes the trees now, and M.qualifies checks them
@@ -252,7 +363,9 @@ local function run(state, world, info, id, pill, now)
     prof.c = G.prof_take()
     M.last_prof = prof
   end
-  return fill_entry(e, res, inp, id)
+  fill_entry(e, res, inp, id)
+  keep_mark(e, world, now)
+  return e
 end
 
 -- ── PT2_DBL_SPLIT: one shadow run as a job of parts over ticks ──────────
@@ -304,9 +417,6 @@ end
 -- (id, health, owner, carried); sig_a: the anger now of each pill in the
 -- area, to 0.001; nban: the banned angles still in force on the group
 -- pills. tank: our tank's square.
-local function h32(h, v)
-  return (h * 31 + v) % 4294967296
-end
 local function job_sig(state, info, inp, g, now)
   local U = require("util")
   local PA = package.loaded["pt2_attack"]
@@ -460,6 +570,7 @@ local function job_part(s, state, job, now)
   if not done then return end
   s.job = nil
   local e = fill_entry(job.e, job.g.res, job.inp, job.id)
+  keep_mark(e, job.world, now)
   s.by_id[job.id] = e
   s.n_runs = s.n_runs + 1
   s.run_us_sum = s.run_us_sum + job.us
@@ -519,7 +630,7 @@ local function start_job(s, state, world, info, id, pill, now)
   local inp = make_inp(state, world, info, pill, now)
   local e = new_entry(info, id, pill, now)
   if not inp then s.by_id[id] = e; return e end
-  local job = { id = id, state = state, t0 = now, e = e, inp = inp, snap = snap_pills(inp),
+  local job = { id = id, state = state, world = world, t0 = now, e = e, inp = inp, snap = snap_pills(inp),
                 g = V2.group_begin(inp), us = clock_us() - t0, n = 0, total = nil }
   if (C.PT2_DBL_STDERR_LOG) then job.sig = job_sig(state, info, inp, job.g, now) end
   s.job = job
@@ -556,6 +667,63 @@ local function may_run(s, state, now)
   return true
 end
 
+-- PT2_PROF_LOG (log only): the cache's real answers. Per get on a pill
+-- with an entry: hit (kept) or the drop reason; every 3000 ticks one
+-- PT2_KEEP_STAT line to stderr with the counts so far.
+local function errline(line)
+  local f = io and io.stderr
+  if f then f:write(line, "\n") end
+end
+local function keep_stat(s, now, why, e)
+  if e then
+    if why then s.n_drop_why = s.n_drop_why or {}; s.n_drop_why[why] = (s.n_drop_why[why] or 0) + 1
+    else s.n_get_hit = (s.n_get_hit or 0) + 1; if e.kept then s.n_get_kept = (s.n_get_kept or 0) + 1 end end
+  else
+    s.n_get_none = (s.n_get_none or 0) + 1
+  end
+  if now - (s.ks_t or -1e9) < 3000 then return end
+  s.ks_t = now
+  local d = {}
+  for k, v in pairs(s.n_drop_why or {}) do d[#d + 1] = k .. "=" .. v end
+  table.sort(d)
+  errline(string.format("PT2_KEEP_STAT p=%s t=%d hit=%d kept=%d none=%d runs=%d chk=%d ok=%d fail=%d new=%d sh=%d shdiff=%d drop=%s",
+    tostring(s.pn), now, s.n_get_hit or 0, s.n_get_kept or 0, s.n_get_none or 0, s.n_runs or 0,
+    s.n_keep_chk or 0, s.n_keep_ok or 0, s.n_keep_fail or 0, s.n_keep_new or 0,
+    s.n_sh or 0, s.n_sh_diff or 0, table.concat(d, ",")))
+end
+-- PT2_DBL_KEEP_SHADOW (check only): a kept entry is run again in one go,
+-- once when it is first kept and then once per dbl_cache ticks, and the
+-- answers are compared (safe, kills, have, need, pills, walls, chain, blk).
+-- One PT2_KEEP_SHADOW line to stderr each; the counts go in PT2_KEEP_STAT.
+-- The kept entry stays what the bot uses.
+local function list_txt(t)
+  if not t then return "" end
+  local c = {}
+  for i, v in ipairs(t) do c[i] = tostring(v) end
+  table.sort(c)
+  return table.concat(c, "-")
+end
+local function keep_shadow(s, state, world, info, id, pill, now, e)
+  local age = tier_val(state, "dbl_cache", "PT2_DBL_CACHE_TICKS", 250)
+  if e.sh_t and now - e.sh_t <= age then return end
+  e.sh_t = now
+  local ok, f = pcall(run, state, world, info, id, pill, now)
+  if not ok then
+    if tostring(f):find("tick_budget_exceeded", 1, true) then error(f, 0) end
+    return
+  end
+  local diff = {}
+  for _, k in ipairs({ "safe", "kills", "have", "need", "pills", "walls" }) do
+    if f[k] ~= e[k] then diff[#diff + 1] = string.format("%s:%s>%s", k, tostring(e[k]), tostring(f[k])) end
+  end
+  if list_txt(f.ids) ~= list_txt(e.ids) then diff[#diff + 1] = "chain:" .. list_txt(e.ids) .. ">" .. list_txt(f.ids) end
+  if list_txt(f.blk) ~= list_txt(e.blk) then diff[#diff + 1] = "blk" end
+  s.n_sh = (s.n_sh or 0) + 1
+  if #diff > 0 then s.n_sh_diff = (s.n_sh_diff or 0) + 1 end
+  errline(string.format("PT2_KEEP_SHADOW p=%s t=%d pill#%s age=%d kept_for=%d same=%d %s",
+    tostring(s.pn), now, tostring(id), now - e.tick, now - e.kept, #diff == 0 and 1 or 0, table.concat(diff, " ")))
+end
+
 -- The cached answer for pill id, fresh, or nil. Runs v2 when the entry is
 -- missing or stale and this tick allows a run.
 -- PT2_DBL_SPLIT: a new run is a job of parts (M.pump runs the rest); the
@@ -566,6 +734,7 @@ function M.get(state, world, info, id, pill, now)
   s.pn = info.player_number
   local e = s.by_id[id]
   local why = e and stale_why(e, world, info, now, state)
+  if C.PT2_PROF_LOG then keep_stat(s, now, why, e) end
   if why then
     -- cache study (log only): why the entry went, and its age
     if (C.PT2_DBL_STDERR_LOG) then
@@ -575,7 +744,10 @@ function M.get(state, world, info, id, pill, now)
     s.by_id[id] = nil
     e = nil
   end
-  if e then return e end
+  if e then
+    if C.PT2_DBL_KEEP_SHADOW and e.kept then keep_shadow(s, state, world, info, id, pill, now, e) end
+    return e
+  end
   if not M.has_partner(world, pill) then return nil end
   if C.PT2_DBL_SPLIT then
     if s.job then return nil end   -- one job at a time

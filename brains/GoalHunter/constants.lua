@@ -1331,6 +1331,27 @@ M.PT2_DOUBLE_TAKE_MULT = 0.6
 -- (50 per second: 250 = 5 s). Andrew's value (Nov 18). The capacity tier
 -- row's dbl_cache (BRAIN_CAPACITY_LEVELS) wins over this knob.
 M.PT2_DBL_CACHE_TICKS = 250
+-- PT2_DBL_KEEP_SAME_VIEW (Nov 28, Andrew's yes to build; default off): an
+-- entry past PT2_DBL_CACHE_TICKS is kept while our own view of what its
+-- run read is the same (pt2_dbl.view_key: the terrain in a box 18 squares
+-- out from the target, the chain pills and the pills in chain reach; the
+-- pills there (square, health, owner, carried) with their anger now to
+-- 0.001 (not with PT2_TEAM_ANGER); the bases there). The other drop rules
+-- stay. The kept entry keeps the tank terms of its run (place, armour).
+-- false = drop at the age, as before. MAST: false.
+M.PT2_DBL_KEEP_SAME_VIEW = false
+-- PT2_DBL_KEEP_SHADOW (check only, debug): a kept entry is run again once
+-- when first kept and once per PT2_DBL_CACHE_TICKS after, and the two
+-- answers are compared (PT2_KEEP_SHADOW / PT2_KEEP_STAT lines on stderr).
+-- It adds runs, so it changes the CPU and the game. MAST: false.
+M.PT2_DBL_KEEP_SHADOW = false
+-- PT2_TEAM_ANGER (Nov 28, Andrew's spec; default off): per pill, pill take
+-- v2 uses the anger reading with the newest anger_tick among the same-team
+-- bots of this process (pt2_attack.team_anger_sync; posts of earlier ticks
+-- only, so no thread order). The decay stays PILL_ANGER_DECAY. With it,
+-- the anger leaves the PT2_DBL_KEEP_SAME_VIEW key. false = each bot's own
+-- reading. MAST: false.
+M.PT2_TEAM_ANGER = false
 -- Shadow v2 runs per tick at most (each 4-19 ms), and only when the last
 -- think left time under the tick budget. Andrew's value (Nov 18). With
 -- PT2_DBL_SPLIT: parts per tick (more when a job needs them to finish in
@@ -9410,6 +9431,9 @@ M.PRESETS.mast = {
   HAUL_KEEP_LGM_KILL                = false,  -- 2.2.1 hauled on pill stamp / tank range
   PT2_DOUBLE_TAKE_DISCOUNT          = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_SPLIT                     = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_KEEP_SAME_VIEW            = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_KEEP_SHADOW               = false,  -- check only
+  PT2_TEAM_ANGER                    = false,  -- 2.2.1: each bot's own anger reading
   PT2_DBL_PART_LEAVE_REST           = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2

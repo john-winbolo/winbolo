@@ -71,10 +71,46 @@ end
 -- the pill (anger_tick) and it falls 1 / PILL_ANGER_DECAY per tick since.
 function M.anger_now(p, now)
   local a = p and p.anger or 0
+  local at = p and p.anger_tick
+  -- PT2_TEAM_ANGER: the team's newer reading of this pill (M.team_anger_sync)
+  if p and p._ta_tick and p._ta_tick > (at or 0) then a, at = p._ta_anger, p._ta_tick end
   if a <= 0 then return 0 end
-  local dt = (now or 0) - (p.anger_tick or now or 0)
+  local dt = (now or 0) - (at or now or 0)
   if dt > 0 then a = a - dt / (C.PILL_ANGER_DECAY or 3000) end
   return a > 0 and a or 0
+end
+
+-- PT2_TEAM_ANGER (Nov 28, Andrew's spec): per pill, the team uses the
+-- reading with the newest anger_tick among the same-team bots of this
+-- process (the DS or one Bot Host). Each bot posts its own readings once
+-- per tick (world.update calls this) and reads the posts of its allies
+-- made on earlier ticks (gh_pt2_v2 ta_post / ta_read), so the answer does
+-- not depend on the order the bots think in. A newer team reading goes in
+-- p._ta_anger / p._ta_tick (p._ta_t: the sync tick); anger_now reads it
+-- while it is newer than our own reading.
+-- The bot's own p.anger / p.anger_tick are not changed. The decay stays
+-- C.PILL_ANGER_DECAY, from the reading's own tick.
+function M.team_anger_sync(world, info, now)
+  local G = rawget(_G, "gh_pt2_v2")
+  if not (G and G.ta_post and world and world.pills and info) then return end
+  local me = info.player_number
+  if type(me) ~= "number" then return end
+  local mask = (info.allies or 0)
+  local flat, n = {}, 0
+  for id, p in pairs(world.pills) do
+    if type(id) == "number" then
+      flat[n + 1], flat[n + 2], flat[n + 3] = id, p.anger or 0, p.anger_tick or 0
+      n = n + 3
+    end
+  end
+  G.ta_post(me, mask, now, flat)
+  local r = G.ta_read(me, mask, now)
+  for i = 1, #r, 4 do
+    local p = world.pills[r[i]]
+    if p and r[i + 2] > (p.anger_tick or 0) then
+      p._ta_t, p._ta_anger, p._ta_tick, p._ta_from = now, r[i + 1], r[i + 2], r[i + 3]
+    end
+  end
 end
 
 -- inp for v2 from the bot's own view. The score is v1's: a point next to a

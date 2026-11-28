@@ -9163,6 +9163,89 @@ static void pc_pill_remap(lua_State *L, Job *j) {
     lua_pop(L, 1);
 }
 
+/* -- PT2_TEAM_ANGER: the team's anger board (one per process) ----------
+ * Each bot posts its own reading of every pill (world id, anger,
+ * anger_tick) once per tick (ta_post). A bot reads the posts of the
+ * other bots of its team (ta_read): a post made on this tick is not
+ * seen, the post before it is. So a read sees only posts of earlier
+ * ticks and does not depend on the order the threads run in. Team:
+ * player q counts when q is in the reader's allies mask and the reader
+ * is in the mask q posted. A spin lock keeps the rows whole (bots can
+ * think on worker threads at the same time). */
+#define TA_PLAYERS 16
+#define TA_PILLS   64
+typedef struct { double post; uint32_t mask; unsigned char has[TA_PILLS]; double anger[TA_PILLS], atick[TA_PILLS]; } TaSnap;
+typedef struct { TaSnap cur, prev; int live; } TaRow;
+static TaRow s_ta[TA_PLAYERS];
+static volatile long s_ta_lock;
+#if defined(_MSC_VER)
+#include <intrin.h>
+static void ta_lock(void) { while (_InterlockedExchange(&s_ta_lock, 1)) { while (s_ta_lock) _mm_pause(); } }
+static void ta_unlock(void) { _InterlockedExchange(&s_ta_lock, 0); }
+#else
+static void ta_lock(void) { while (__sync_lock_test_and_set(&s_ta_lock, 1)) { while (s_ta_lock) { } } }
+static void ta_unlock(void) { __sync_lock_release(&s_ta_lock); }
+#endif
+/* ta_post(player, mask, tick, flat): flat = { id, anger, anger_tick, ... } */
+static int l_ta_post(lua_State *L) {
+    int p = (int)luaL_checkinteger(L, 1);
+    uint32_t mask = (uint32_t)luaL_checknumber(L, 2);
+    double tick = luaL_checknumber(L, 3);
+    luaL_checktype(L, 4, LUA_TTABLE);
+    if (p < 0 || p >= TA_PLAYERS) return 0;
+    TaSnap s;
+    memset(&s, 0, sizeof(s));
+    s.post = tick; s.mask = mask;
+    int n = (int)lua_objlen(L, 4);
+    for (int i = 1; i + 2 <= n; i += 3) {
+        lua_rawgeti(L, 4, i); lua_rawgeti(L, 4, i + 1); lua_rawgeti(L, 4, i + 2);
+        int id = (int)lua_tonumber(L, -3);
+        if (id >= 0 && id < TA_PILLS) { s.has[id] = 1; s.anger[id] = lua_tonumber(L, -2); s.atick[id] = lua_tonumber(L, -1); }
+        lua_pop(L, 3);
+    }
+    ta_lock();
+    TaRow *r = &s_ta[p];
+    if (!r->live || r->cur.post != tick) r->prev = r->cur;
+    r->cur = s; r->live = 1;
+    ta_unlock();
+    return 0;
+}
+/* ta_read(player, mask, now): flat { id, anger, anger_tick, from, ... },
+ * per pill the team post with the newest anger_tick (a tie: the higher
+ * anger, then the lower player), only ticks before now */
+static int l_ta_read(lua_State *L) {
+    int me = (int)luaL_checkinteger(L, 1);
+    uint32_t mask = (uint32_t)luaL_checknumber(L, 2);
+    double now = luaL_checknumber(L, 3);
+    double ba[TA_PILLS], bt[TA_PILLS];
+    int bq[TA_PILLS];
+    for (int k = 0; k < TA_PILLS; k++) bq[k] = -1;
+    ta_lock();
+    for (int q = 0; q < TA_PLAYERS; q++) {
+        if (q == me || !(mask & (1u << q)) || !s_ta[q].live) continue;
+        const TaSnap *s = s_ta[q].cur.post < now ? &s_ta[q].cur : &s_ta[q].prev;
+        if (!(s->post < now)) continue;
+        if (me < 0 || me >= 32 || !(s->mask & (1u << me))) continue;
+        for (int k = 0; k < TA_PILLS; k++) {
+            if (!s->has[k] || s->atick[k] > now) continue;
+            if (bq[k] < 0 || s->atick[k] > bt[k] || (s->atick[k] == bt[k] && s->anger[k] > ba[k])) {
+                bq[k] = q; ba[k] = s->anger[k]; bt[k] = s->atick[k];
+            }
+        }
+    }
+    ta_unlock();
+    lua_newtable(L);
+    int n = 0;
+    for (int k = 0; k < TA_PILLS; k++) {
+        if (bq[k] < 0) continue;
+        lua_pushnumber(L, k); lua_rawseti(L, -2, ++n);
+        lua_pushnumber(L, ba[k]); lua_rawseti(L, -2, ++n);
+        lua_pushnumber(L, bt[k]); lua_rawseti(L, -2, ++n);
+        lua_pushnumber(L, bq[k]); lua_rawseti(L, -2, ++n);
+    }
+    return 1;
+}
+
 static int l_area_sig(lua_State *L) {
     int x0 = (int)luaL_checknumber(L, 1), y0 = (int)luaL_checknumber(L, 2);
     int x1 = (int)luaL_checknumber(L, 3), y1 = (int)luaL_checknumber(L, 4);
@@ -11084,6 +11167,8 @@ static int l_doll_sync(lua_State *L) {
 
 static const luaL_Reg gh_pt2_v2_lib[] = {
     { "area_sig", l_area_sig },
+    { "ta_post", l_ta_post },
+    { "ta_read", l_ta_read },
     { "pc_watch_new", l_pc_watch_new },
     { "pc_snap", l_pc_snap },
     { "pc_wsig", l_pc_wsig },
