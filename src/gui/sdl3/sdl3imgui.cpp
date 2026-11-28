@@ -3110,14 +3110,18 @@ static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
    square under it, and that square stays the choice, with the pointer carried
    along to stay on it, while the tank drives or turns and the picture moves
    under a resting hand. A click then builds where the player pointed and not
-   on whatever has slid under the pointer since. When the square leaves the
-   picture the choice is dropped, and a click builds nothing until the mouse
-   is moved again. */
+   on whatever has slid under the pointer since.
+
+   Only the hand moving the mouse changes the choice. A turn of the camera
+   may take the square out of the picture, behind the camera, or under a
+   panel or the corner map: the pointer is then left where it is and is not
+   carried there, the square stays the choice, and a click still builds on
+   it, so a pillbox put down as cover can be mended while driving or turning
+   away from it. The pointer goes back onto the square when it can be
+   reached again. */
 #define VIEW3D_LATCH_WARPS 4
 static struct {
     bool   on;             /* a square is chosen */
-    bool   needHand;       /* the choice was lost: nothing is picked until
-                              the mouse moves */
     int    x, y;           /* the chosen square */
     float  offX, offY;     /* where on the picture the pointer sat, from the
                               middle of the square as the picture had it */
@@ -3125,11 +3129,14 @@ static struct {
        back a frame or two later and is not the player moving the mouse. */
     ImVec2 warp[VIEW3D_LATCH_WARPS];
     int    warps;
+    /* The corner map as it is drawn this frame, as left, top, right and
+       bottom from the scene's corner, all 0 for none: the pointer is not
+       carried onto it. */
+    float  inset[4];
 } s_view3dLatch;
 
 static void view3dLatchForget(void) {
     s_view3dLatch.on = false;
-    s_view3dLatch.needHand = false;
     s_view3dLatch.warps = 0;
 }
 
@@ -3173,11 +3180,10 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
         *mapY = s_view3dLatch.y;
         return true;
     }
-    if (moved || (!s_view3dLatch.on && !s_view3dLatch.needHand)) {
+    if (moved || !s_view3dLatch.on) {
         int x = 0, y = 0;
         float sx = 0.0f, sy = 0.0f;
         s_view3dLatch.warps = 0;
-        s_view3dLatch.needHand = false;
         s_view3dLatch.on = scene3dViewPickSquare(view, mouse.x - rx,
                                                  mouse.y - ry, &x, &y);
         if (!s_view3dLatch.on) return false;
@@ -3212,11 +3218,17 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
             s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
         }
     }
-    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh) {
-        s_view3dLatch.on = false;
-        s_view3dLatch.needHand = true;
-        s_view3dLatch.warps = 0;
-        return false;
+    /* Out of the picture, behind the camera, or under a panel or the corner
+       map: the pointer cannot go there, and stays where it is. The square
+       is still the choice. */
+    const float *in = s_view3dLatch.inset;
+    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh ||
+        view3dUnderPanel(px, py, VIEW3D_PANEL_BUILD, VIEW3D_PANEL_NEWSWIRE) ||
+        (in[2] > in[0] && px >= in[0] && px <= in[2] && py >= in[1] &&
+         py <= in[3])) {
+        *mapX = s_view3dLatch.x;
+        *mapY = s_view3dLatch.y;
+        return true;
     }
     /* Not while the smart-ping pie is open, which picks its wedge from
        where the pointer is, nor in a window the player is not using. */
@@ -3680,6 +3692,14 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     pingOverlaySetScene3dSurface(rx, ry, rw, rh, onMap && !waiting, view,
                                  clear);
     if (waiting) view3dLatchForget();
+    /* Where the corner map is, for the pointer not to be carried onto it. */
+    SDL_zeroa(s_view3dLatch.inset);
+    if (insetSize > 0.0f) {
+        s_view3dLatch.inset[0] = insetLeft - rx;
+        s_view3dLatch.inset[1] = insetTop - ry;
+        s_view3dLatch.inset[2] = insetLeft - rx + insetSize;
+        s_view3dLatch.inset[3] = insetTop - ry + insetSize;
+    }
     bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
                                       &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
