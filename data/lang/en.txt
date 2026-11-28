@@ -3101,7 +3101,7 @@ STR_LV_SC_ESTIMATE=estimate
 STR_LV_LAG_NOTICE_BACK=View moved back {number} ms
 STR_LV_LAG_NOTICE_LAG=View moved back {number} ms: {string1}'s lag {number2} -> {number3} ms behind (round trip {number4} -> {string2} ms)
 STR_LV_LAG_NOTICE_HOLD=Recording snapshot: game time moved {number} ms in {number2} ms of playback (tick {number3} to {number4})
-STR_LV_SLOW_TICK=Server overrun: tick {number} took {number2} ms
+STR_LV_SLOW_TICK=Server overrun: tick {number} took {number2} ms (
 STR_LV_SLOW_TICK_PART_NET_RECV=network in {number}
 STR_LV_SLOW_TICK_PART_LOCK=lock wait {number}
 STR_LV_SLOW_TICK_PART_BOTS=bots {number}
@@ -3113,4 +3113,6 @@ STR_LV_SLOW_TICK_PART_OTHER=other {number}
 STR_LV_SLOW_TICK_LATE=; started late, {number} ms after the frame before ({number2} ms between them)
 STR_LV_SLOW_TICK_HIDE_SMALL=Hide overruns under 30 ms
 STR_LV_EVT_KIND_OVERRUN=Server overruns
+STR_LV_SLOW_TICK_PART_SEP=, 
+STR_LV_SLOW_TICK_PARTS_END=)
 

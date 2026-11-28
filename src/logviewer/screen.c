@@ -276,9 +276,9 @@ static bool lv_slowTickReadPayload(unsigned short evLen, SlowTickRecord *rec, bo
   return TRUE;
 }
 
-/* Append ", <part> N" (or " (<part> N" for the first) for one part of a
-   slow tick line, when it is 1 ms or more after rounding. always: append it
-   whatever its size. */
+/* Append one part of a slow tick line, "<part> N", when it is 1 ms or more
+   after rounding, with the translation's separator (STR_LV_SLOW_TICK_PART_SEP)
+   before every part but the first. always: append it whatever its size. */
 static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
                                   langid id, uint32_t tenths, bool always) {
   MessageArgs args = {0};
@@ -288,7 +288,8 @@ static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
     return;
   }
   if (used < size) {
-    snprintf(body + used, size - used, "%s%s", *first ? " (" : ", ",
+    snprintf(body + used, size - used, "%s%s",
+             *first ? "" : langGetText(STR_LV_SLOW_TICK_PART_SEP),
              langGetTextFmt(id, &args));
   }
   *first = FALSE;
@@ -296,8 +297,11 @@ static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
 
 /* The events panel line for one slow tick record: "Server overrun: tick
    30498 took 61 ms (bots 4, sim 2, ...)", every part of 1 ms or more and
-   "other" always, then the late start when the record says so. The line is
-   of its own kind (LV_EVK_OVERRUN), so the events filter can hide them all. */
+   "other" always, then the late start when the record says so. The brackets
+   and the comma are the translation's: STR_LV_SLOW_TICK ends with the
+   opening bracket and STR_LV_SLOW_TICK_PARTS_END is the closing one. The
+   line is of its own kind (LV_EVK_OVERRUN), so the events filter can hide
+   them all. */
 static void lv_slowTickPostLine(const SlowTickRecord *rec) {
   char body[512];
   MessageArgs args = {0};
@@ -317,7 +321,8 @@ static void lv_slowTickPostLine(const SlowTickRecord *rec) {
   lv_slowTickAppendPart(body, sizeof(body), &first, STR_LV_SLOW_TICK_PART_OTHER, rec->other, TRUE);
   used = strlen(body);
   if (used < sizeof(body)) {
-    snprintf(body + used, sizeof(body) - used, ")");
+    snprintf(body + used, sizeof(body) - used, "%s",
+             langGetText(STR_LV_SLOW_TICK_PARTS_END));
   }
   if (rec->flags & SLOW_TICK_FLAG_LATE) {
     MessageArgs late = {0};

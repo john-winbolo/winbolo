@@ -119,8 +119,14 @@ static const char *const k_hide_overruns_pref = "Events.HideSmallOverruns";
 static bool s_hide_small_overruns = true;
 static bool s_view_hide_small     = true;   /* s_hide_small_overruns the cache was built with */
 
+/* "1" once the saved list of kinds was written by a build that has the
+ * "Server overruns" kind. A list saved before it has no name for the kind,
+ * which would leave it unticked (lvEventsMaskWithNewKind). */
+static const char *const k_kinds_overrun_pref = "Events.KindsHaveOverrun";
+
 static void save_filter(void) {
     char val[256];
+    lv_platform_config_set_string("LOGVIEWER", k_kinds_overrun_pref, "1");
     lvOverlayMaskToText(s_filter, val, sizeof(val));
     lv_platform_config_set_string("LOGVIEWER", k_kinds_pref, val);
 }
@@ -147,6 +153,20 @@ void lv_imgui_events_init(void) {
         lv_platform_config_get_string("LOGVIEWER", k_hide_overruns_pref, "1", hide,
                                       sizeof(hide));
         s_hide_small_overruns = (hide[0] != '0');
+    }
+    {
+        /* A list saved before the "Server overruns" kind: tick the kind
+         * once, and keep the list under the new mark. */
+        char known[8];
+        unsigned with;
+        lv_platform_config_get_string("LOGVIEWER", k_kinds_overrun_pref, "", known,
+                                      sizeof(known));
+        with = lvEventsMaskWithNewKind(s_filter, val[0] != '\0', known[0] == '1',
+                                       LV_EVK_OVERRUN);
+        if (with != s_filter) {
+            s_filter = with;
+            save_filter();
+        }
     }
     if (val[0] == '\0' && s_filter != LV_OVERLAY_ALL_MASK) {
         /* The old choice was taken over: keep it under the new key. */
@@ -290,9 +310,18 @@ unsigned lv_imgui_events_version(void) {
     return s_version;
 }
 
+/* True for a server overrun line that "Hide overruns under 30 ms" hides now.
+ * The list, the counts in the filter and lv_imgui_events_get_info (the
+ * timeline's markers) all leave such a line out. */
+static bool small_overrun_hidden(const LvEvent &e) {
+    return s_hide_small_overruns && e.overrunMs > 0 &&
+           e.overrunMs < k_small_overrun_ms;
+}
+
 bool lv_imgui_events_get_info(int i, LvEventInfo *out) {
     const LvEvent *e = lvEventListAt(i);
     if (out == nullptr || e == nullptr) return false;
+    if (small_overrun_hidden(*e)) return false;
     /* A summary line is about the whole round, not about a moment. */
     if (e->pinned && !e->seekable) return false;
     if (!e->pinned && !e->showTime) return false;
@@ -379,6 +408,7 @@ static void count_kinds(uint32_t windowStart, uint32_t nowMs) {
     for (int i = 0; i < count; i++) {
         const LvEvent &e = *lvEventListAt(i);
         if (event_is_hidden(e, windowStart, nowMs)) continue;
+        if (small_overrun_hidden(e)) continue;
         if (e.kind >= 0 && e.kind < LV_EVK_COUNT) s_kind_count[e.kind]++;
         s_total_count++;
     }
@@ -415,8 +445,7 @@ static void refresh_view(void) {
         const LvEvent &e = *lvEventListAt(i);
         if (event_is_hidden(e, windowStart, nowMs)) continue;
         if (!lvEventKindTicked(filter, e.kind)) continue;
-        if (s_hide_small_overruns && e.overrunMs > 0 &&
-            e.overrunMs < k_small_overrun_ms) continue;
+        if (small_overrun_hidden(e)) continue;
         s_view.push_back(i);
         s_view_time.push_back(e.pinned ? 0u : e.timeMs);
     }
@@ -571,6 +600,8 @@ void lv_imgui_events_window(void) {
                             &s_hide_small_overruns)) {
             lv_platform_config_set_string("LOGVIEWER", k_hide_overruns_pref,
                                           s_hide_small_overruns ? "1" : "0");
+            /* The counts and the timeline's markers change with the box. */
+            s_version++;
             refresh_view();
         }
         ImGui::Separator();

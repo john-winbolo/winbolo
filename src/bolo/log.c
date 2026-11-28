@@ -1254,9 +1254,10 @@ void logAddEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYTE opt4, un
   }
   /* Feed the same plaintext to the spectator ring's per-tick accumulator, so the
      tap inherits this function's emit decisions and lobby gating. A
-     log_BuilderCheck is for the .wbv only: it is not sent to spectators, so
-     the network traffic stays as it was. */
+     log_BuilderCheck and a log_SlowTick are for the .wbv only: they are not
+     sent to spectators, so the network traffic stays as it was. */
   if (logSpectatorRing != NULL && itemNum != log_BuilderCheck &&
+      itemNum != log_SlowTick &&
       logSpectatorAccLen + eventLen <= (int)sizeof(logSpectatorAcc)) {
     memcpy(logSpectatorAcc + logSpectatorAccLen, event, (size_t)eventLen);
     logSpectatorAccLen += eventLen;

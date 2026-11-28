@@ -468,7 +468,12 @@ void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs) {
 
 /* The start and end of the frame before, in SDL_GetPerformanceCounter
  * counts, for the log_SlowTick record's gap and pause. 0 until the first
- * frame ends, and again after serverLifecycleSlowTickForget. */
+ * frame ends, and again after serverLifecycleSlowTickForget. The tick's
+ * thread writes them after it has released its own hold of the threads
+ * mutex, so the mutex alone does not guard them: a caller of the forget
+ * must be one that no tick runs beside. The client's hosted server is
+ * (its timer holds the mutex round the whole tick, and the resume takes
+ * it), and serverInstanceShutdown is called once the ticks have stopped. */
 static Uint64 s_prevTickStart = 0;
 static Uint64 s_prevTickEnd   = 0;
 
