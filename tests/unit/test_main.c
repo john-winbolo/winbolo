@@ -521,6 +521,7 @@ static const UnitTestEntry s_tests[] = {
     { "brain_list_texts_read",                   run_brain_list_texts_read                   },
     { "brain_docs_compress_roundtrip",           run_brain_docs_compress_roundtrip           },
     { "unit_test_names_match_cmake",             run_unit_test_names_match_cmake             },
+    { "server_options_doc_lists_every_option",   run_server_options_doc_lists_every_option   },
     { "brain_modes_manifest_parses",             run_brain_modes_manifest_parses             },
     { "brain_modes_missing_falls_back",          run_brain_modes_missing_falls_back          },
     { "brain_modes_malformed_lines_skipped",     run_brain_modes_malformed_lines_skipped     },
