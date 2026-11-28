@@ -1780,6 +1780,15 @@ static bool panelsShareKeyboard(void) {
     return panelsStandInForPopOuts() && !inputGamepadIsConnected();
 }
 
+/* The status column of the frame that fills the window (the full screen map
+   and the 3D view), in window pixels, and the ImGui frame it was last laid
+   out in: the place the vote and alliance panels take while that frame is
+   up. A frame count of -10 is never. */
+static struct {
+    int   frame;
+    float xl, xr, y;
+} s_fullFrameAnchor = { -10, 0.0f, 0.0f, 0.0f };
+
 #if defined(WINBOLO_SCENE3D)
 /* -------------------------------------------------------
  * The 3D main view
@@ -5065,6 +5074,19 @@ static void renderOverviewInWindow(ClientSim *cs) {
            path keys off the item being active, not hovered. */
         OverviewHudLayout hud;
         bool haveHud    = sdl3DrawGetOverviewHudLayout(&hud);
+        /* Where the vote and alliance panels go while this frame is up
+           (autoPanelComputeAnchors): over the status column, or against the
+           frame's right side where there is no column. */
+        s_fullFrameAnchor.frame = ImGui::GetFrameCount();
+        s_fullFrameAnchor.y     = ry + (haveHud ? hud.columnY : 0.0f);
+        if (haveHud && hud.columnW > 0.0f) {
+            s_fullFrameAnchor.xl = rx + hud.columnX;
+            s_fullFrameAnchor.xr = rx + hud.columnX + hud.columnW;
+        } else {
+            s_fullFrameAnchor.xr = rx + rw;
+            s_fullFrameAnchor.xl = s_fullFrameAnchor.xr - 200.0f;
+            if (s_fullFrameAnchor.xl < rx) s_fullFrameAnchor.xl = rx;
+        }
         bool overBuild  = false;
         bool overStatus = false;
         bool overNews   = false;
@@ -9421,6 +9443,16 @@ static void autoPanelComputeAnchors(float *anchorXL, float *anchorXR,
             if (anchorY)  *anchorY  = (float)vpY + ImGui::GetStyle().ItemSpacing.y;
             return;
         }
+    }
+    /* The full screen map and the 3D view fill the window and have the
+     * status column where their own layout puts it, not where the classic
+     * screen has it: the classic anchors below put the panel mostly off the
+     * window's right side there. */
+    if (ImGui::GetFrameCount() - s_fullFrameAnchor.frame <= 1) {
+        if (anchorXL) *anchorXL = s_fullFrameAnchor.xl;
+        if (anchorXR) *anchorXR = s_fullFrameAnchor.xr;
+        if (anchorY)  *anchorY  = s_fullFrameAnchor.y;
+        return;
     }
     int rawZoom = sdl3DrawGetZoomFactor();
     if (rawZoom < 1) rawZoom = 1;
