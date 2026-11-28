@@ -2516,9 +2516,9 @@ endif()
 # mapview.o and the standalone LogViewer build are untouched.
 #
 #   * mapViewDraw{Tiles,Shells,Tanks,LGMs} and the file-scope
-#     mapViewCalcSquare/mapViewRenderCentered are renamed lvg_* so the island
-#     copies don't clash with the client's live-game mapview.o; game_view.c's
-#     calls are renamed to match.
+#     mapViewCalcSquare/mapViewCalcGround/mapViewRenderCentered are renamed
+#     lvg_* so the island copies don't clash with the client's live-game
+#     mapview.o; game_view.c's calls are renamed to match.
 #   * The eleven screen* accessors mapView* references rebind to the existing
 #     lv_* bodies (already linked via LOGVIEWER_LIB_SOURCES — no new symbols).
 #     screenTanksGetItem has a different parameter list on the two sides, so it
@@ -2558,6 +2558,7 @@ target_compile_definitions(winbolo_render_island PRIVATE
     mapViewDrawTanks=lvg_mapViewDrawTanks
     mapViewDrawLGMs=lvg_mapViewDrawLGMs
     mapViewCalcSquare=lvg_mapViewCalcSquare
+    mapViewCalcGround=lvg_mapViewCalcGround
     mapViewRenderCentered=lvg_mapViewRenderCentered
     screenGetPos=lv_screenGetPos
     screenIsMine=lv_screenIsMine
@@ -6751,6 +6752,7 @@ set(_unit_test_names
     overview_freeze_no_leak
     overview_pill_capture
     overview_reset
+    overview_pill_under
     overview_decay_mirror
     overview_decay_view_exit
     overview_policy_baseline
@@ -8578,6 +8580,7 @@ set(_unit_test_names
     scene3d_skin_trees_images
     scene3d_skin_trees_image_alpha
     scene3d_ground_tiles
+    scene3d_ground_pill_under
     scene3d_ground_counts
     scene3d_ground_winding
     scene3d_ground_remembered

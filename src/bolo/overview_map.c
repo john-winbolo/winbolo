@@ -79,6 +79,7 @@
 #include "pillbox.h"
 #include "players.h"
 #include "sight.h"
+#include "tilenum.h"
 #include "viewport.h"
 
 /* Every block this file builds round the tank is at most SIGHT_MAX_SIDE on a
@@ -173,6 +174,13 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
   overviewRectTrimToMap(out);
 }
 
+/* TRUE for a tile that is a pillbox's, any armour, friend or foe. */
+static bool overviewTileIsPill(BYTE tile) {
+  return (bool)(tile == PILL_EVIL_15 ||
+                (tile >= PILL_EVIL_14 && tile <= PILL_EVIL_0) ||
+                (tile >= PILL_GOOD_15 && tile <= PILL_GOOD_0));
+}
+
 /* Rewrites every square of an inclusive rect from the current sim state.
  * This is the only writer of OverviewMap::tile in the codebase - nothing
  * else may touch it, or the memory stops being a record of what was seen.
@@ -187,13 +195,19 @@ static void overviewTankBlock(const OverviewViewInputs *in, BYTE tankMX,
  * the mine it last showed, which is the whole of what the player remembers of
  * ground they cannot see into, and carries OVERVIEW_F_HIDDEN in place of the
  * live and sight bits so nothing moving on it is drawn and the fog stays over
- * it. */
+ * it.
+ *
+ * A square showing a pillbox also has the ground under it written to
+ * OverviewMap::under, and every other square written there gets
+ * OVERVIEW_UNSEEN, so a pillbox that has moved off leaves nothing behind. */
 static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
                               const OverviewRect *r, bool setLive,
                               const BYTE *vis) {
   bool changed;  /* Did any byte move */
   bool isMine;   /* Mine visible on this square */
+  bool underMine; /* Mine under a pillbox, which nothing shows */
   BYTE tileNum;  /* Tile the square shows now */
+  BYTE underNum; /* Tile the ground under a pillbox on it shows */
   BYTE liveBits; /* What being inside this rect is worth, the same everywhere */
   BYTE flagBits; /* Flags the square carries now */
   int stride;    /* Squares across the rect, which is the mask's row length */
@@ -222,6 +236,17 @@ static bool overviewStampRect(OverviewMap *om, struct GameSim *sim, BYTE me,
       isMine = FALSE;
       tileNum = viewportCalcSquarePure(sim, me, (BYTE)x, (BYTE)y, &isMine);
       flagBits = (BYTE)(liveBits | (isMine == TRUE ? OVERVIEW_F_MINE : 0));
+      /* What the map has under a pillbox, for the 3D view to stand it on.
+         There are only ever a few pillbox squares, so the extra working out
+         costs next to nothing. */
+      underNum = OVERVIEW_UNSEEN;
+      if (overviewTileIsPill(tileNum) == TRUE) {
+        underNum = viewportCalcGroundPure(sim, (BYTE)x, (BYTE)y, &underMine);
+      }
+      if (om->under[x][y] != underNum) {
+        om->under[x][y] = underNum;
+        changed = TRUE;
+      }
 
       if (om->tile[x][y] == OVERVIEW_UNSEEN && tileNum != OVERVIEW_UNSEEN) {
         om->seenCount++;
@@ -342,6 +367,7 @@ void overviewMapReset(OverviewMap *om) {
 
   memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
   memset(om->flags, 0, sizeof(om->flags));
+  memset(om->under, OVERVIEW_UNSEEN, sizeof(om->under));
   om->hiddenActive = FALSE;
   memset(om->live, 0, sizeof(om->live));
   om->liveCount = 0;

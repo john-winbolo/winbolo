@@ -2622,3 +2622,126 @@ int run_overview_removed_item_has_no_region(void) {
     serverSimDestroy(sim);
     return 0;
 }
+
+/* The ground under a pillbox, which the memory keeps beside its tile for the
+ * 3D view: the tile the square would show with the pillbox gone on a pillbox
+ * square, and OVERVIEW_UNSEEN everywhere else. A change to it alone moves
+ * the generation, as any other change to the memory does, and the pillbox
+ * going takes it away. */
+int run_overview_pill_under(void) {
+    ServerSim *sim = ut_make_running_sim("Under");
+    UT_ASSERT_MSG(sim != NULL, "ut_make_running_sim returned NULL");
+    GameSim *gs = serverSimGetGameSim(sim);
+    UT_ASSERT_MSG(gs != NULL, "serverSimGetGameSim returned NULL");
+    UT_ASSERT_MSG(pillsGetNumPills(&gs->pb) >= 1,
+                  "map has no pillboxes (%u) - test needs one",
+                  pillsGetNumPills(&gs->pb));
+    OverviewMap *om = (OverviewMap *)malloc(sizeof(OverviewMap));
+    UT_ASSERT_MSG(om != NULL, "out of memory");
+
+    /* A square clear of pills and bases, with a run of road through it. */
+    BYTE sqX = 0, sqY = 0;
+    bool found = FALSE;
+    int x, y;
+    for (x = 100; x < 160 && found == FALSE; x++) {
+        for (y = 100; y < 160 && found == FALSE; y++) {
+            bool clear = TRUE;
+            int dx;
+            for (dx = -1; dx <= 1; dx++) {
+                if (pillsExistPos(&gs->pb, (BYTE)(x + dx), (BYTE)y) == TRUE ||
+                    basesExistPos(&gs->bs, (BYTE)(x + dx), (BYTE)y) == TRUE) {
+                    clear = FALSE;
+                }
+            }
+            if (clear == TRUE) {
+                sqX = (BYTE)x;
+                sqY = (BYTE)y;
+                found = TRUE;
+            }
+        }
+    }
+    UT_ASSERT_MSG(found == TRUE, "no clear square in the middle of the map");
+    mapSetPos(gs, &gs->mp, (BYTE)(sqX - 1), sqY, ROAD, TRUE, TRUE);
+    mapSetPos(gs, &gs->mp, sqX, sqY, ROAD, TRUE, TRUE);
+    mapSetPos(gs, &gs->mp, (BYTE)(sqX + 1), sqY, ROAD, TRUE, TRUE);
+
+    bool mine = FALSE;
+    BYTE roadTile = viewportCalcGroundPure(gs, sqX, sqY, &mine);
+    UT_ASSERT_MSG(roadTile == viewportCalcSquarePure(gs, 0, sqX, sqY, &mine),
+                  "the ground of a square with nothing on it, %u, is not "
+                  "its tile", (unsigned)roadTile);
+
+    /* Nothing is known after a reset. */
+    overviewMapReset(om);
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            UT_ASSERT_MSG(om->under[x][y] == OVERVIEW_UNSEEN,
+                          "square %d,%d holds %u under it after a reset", x,
+                          y, (unsigned)om->under[x][y]);
+        }
+    }
+
+    /* Pill 0 on the road: its square shows the pill and keeps the road
+     * under it; every square with no pill on it keeps nothing. */
+    gs->pb->item[0].owner = 0;
+    gs->pb->item[0].inTank = FALSE;
+    gs->pb->item[0].armour = PILLBOX_15;
+    gs->pb->item[0].x = sqX;
+    gs->pb->item[0].y = sqY;
+    overviewMapSeedAll(om, gs, 0);
+    UT_ASSERT_MSG(om->tile[sqX][sqY] != roadTile,
+                  "the pill's square shows the road, not the pill");
+    UT_ASSERT_MSG(om->under[sqX][sqY] == roadTile,
+                  "under the pill: %u, expected the road's tile %u",
+                  (unsigned)om->under[sqX][sqY], (unsigned)roadTile);
+    for (x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (y = 0; y < MAP_ARRAY_SIZE; y++) {
+            if (pillsViewExistPos(&gs->pb, (BYTE)x, (BYTE)y) == TRUE) {
+                UT_ASSERT_MSG(om->under[x][y] != OVERVIEW_UNSEEN,
+                              "pill square %d,%d has nothing under it", x, y);
+                continue;
+            }
+            UT_ASSERT_MSG(om->under[x][y] == OVERVIEW_UNSEEN,
+                          "square %d,%d with no pill holds %u under it", x, y,
+                          (unsigned)om->under[x][y]);
+        }
+    }
+
+    /* Nothing moved, nothing changed. */
+    unsigned gen = om->generation;
+    overviewMapSeedAll(om, gs, 0);
+    UT_ASSERT_MSG(om->generation == gen,
+                  "a stamp with nothing changed moved the generation");
+
+    /* The ground under the pill changes and the pill's tile does not: that is
+     * a change all the same. */
+    BYTE pillTile = om->tile[sqX][sqY];
+    mapSetPos(gs, &gs->mp, sqX, sqY, SWAMP, TRUE, TRUE);
+    overviewMapSeedAll(om, gs, 0);
+    UT_ASSERT_MSG(om->tile[sqX][sqY] == pillTile,
+                  "the pill's tile changed with the ground under it");
+    UT_ASSERT_MSG(om->under[sqX][sqY] == SWAMP,
+                  "under the pill: %u, expected swamp",
+                  (unsigned)om->under[sqX][sqY]);
+    UT_ASSERT_MSG(om->generation == gen + 1,
+                  "the ground under the pill changing moved the generation "
+                  "from %u to %u", gen, om->generation);
+
+    /* The pill goes: the square shows its own ground and keeps nothing under
+     * it. */
+    gs->pb->item[0].x = (BYTE)(sqX + 1);
+    overviewMapSeedAll(om, gs, 0);
+    UT_ASSERT_MSG(om->under[sqX][sqY] == OVERVIEW_UNSEEN,
+                  "the square a pill left still holds %u under it",
+                  (unsigned)om->under[sqX][sqY]);
+    UT_ASSERT_MSG(om->tile[sqX][sqY] == SWAMP,
+                  "the square a pill left shows %u, expected swamp",
+                  (unsigned)om->tile[sqX][sqY]);
+    UT_ASSERT_MSG(om->under[sqX + 1][sqY] ==
+                      viewportCalcGroundPure(gs, (BYTE)(sqX + 1), sqY, &mine),
+                  "the square the pill went to has the wrong ground under it");
+
+    free(om);
+    serverSimDestroy(sim);
+    return 0;
+}

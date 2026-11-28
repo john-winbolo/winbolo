@@ -2205,6 +2205,7 @@ int run_overview_pill_capture(void);
  * memory back to unseen, and a mid-game map resync leaves what has been seen
  * exactly where it was. */
 int run_overview_reset(void);
+int run_overview_pill_under(void);
 
 /* Overview decay clocks (test_overview_map.c): a display tick stamps the items
  * the local tank is beside, for the categories on viewPolicyDecay and no
@@ -5413,6 +5414,7 @@ int run_scene3d_skin_trees_anchors(void);
 int run_scene3d_skin_trees_images(void);
 int run_scene3d_skin_trees_image_alpha(void);
 int run_scene3d_ground_tiles(void);
+int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);
 int run_scene3d_ground_remembered(void);

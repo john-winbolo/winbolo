@@ -126,6 +126,7 @@ void scene3dOverlayApply(const Scene3dOverlay *o, const OverviewMap *om,
     }
     out->tile[s->x][s->y] = s->tile;
     out->flags[s->x][s->y] = s->flags;
+    out->under[s->x][s->y] = s->under;
     if (s->bits & SCENE3D_SUBSTITUTE_HEIGHT) {
       SCENE3D_HEIGHT_AT(outHeights, s->x, s->y) = s->height;
     }

@@ -83,6 +83,13 @@ BYTE viewportCalcSquare(ViewPort *vp, struct GameSim *sim, BYTE myPlayerNum,
  * basesGetAlliancePos take a non-const GameSim *. */
 BYTE viewportCalcSquarePure(struct GameSim *sim, BYTE myPlayerNum,
                             BYTE xValue, BYTE yValue, bool *isMine);
+/* The tile the ground of a square shows with any pillbox or base on it left
+ * out: the terrain the map holds there, shaped by its neighbours as
+ * viewportCalcSquarePure shapes it, and the mine flag through isMine. It is
+ * what viewportCalcSquarePure returns for a square with neither on it, and
+ * what the overview keeps as the ground under a pillbox. */
+BYTE viewportCalcGroundPure(struct GameSim *sim, BYTE xValue, BYTE yValue,
+                            bool *isMine);
 void viewportPanX(ViewPort *vp, int dxTiles);
 void viewportPanY(ViewPort *vp, int dyTiles);
 void viewportFollowTank(ViewPort *vp, ScrollState *scroll, tank myTank);

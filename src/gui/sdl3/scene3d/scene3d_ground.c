@@ -193,6 +193,42 @@ bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly) {
   return true;
 }
 
+uint8_t scene3dGroundTileBeneath(uint8_t tile, uint8_t under) {
+  if (!scene3dGroundPillOfTile(tile, NULL, NULL)) return tile;
+  switch (scene3dGroundKindOfTile(under)) {
+    case SCENE3D_GROUND_GRASS:
+    case SCENE3D_GROUND_SWAMP:
+    case SCENE3D_GROUND_ROAD:
+    case SCENE3D_GROUND_BRIDGE:
+    case SCENE3D_GROUND_CRATER:
+    case SCENE3D_GROUND_RUBBLE:
+    case SCENE3D_GROUND_FOREST:
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+      return under;
+    default:
+      /* Nothing known, or nothing a pillbox can be put down on. */
+      return tile;
+  }
+}
+
+/* The tile a square's ground is built from (scene3dGroundTileBeneath). */
+static uint8_t groundTileAt(const OverviewMap *om, int mx, int my) {
+  return scene3dGroundTileBeneath(om->tile[mx][my], om->under[mx][my]);
+}
+
+/* The kind of a square's ground: for a pillbox, the ground under it where
+ * that is known, and SCENE3D_GROUND_PILL where it is not. */
+static Scene3dGroundKind groundKindAt(const OverviewMap *om, int mx, int my) {
+  return scene3dGroundKindOfTile(groundTileAt(om, mx, my));
+}
+
+/* Whether a pillbox stands on the square over ground drawn as what is
+ * under it, and so is added on top of that ground. */
+static bool pillOverGround(const OverviewMap *om, int mx, int my) {
+  return groundTileAt(om, mx, my) != om->tile[mx][my];
+}
+
 /* The owner's colour for one of the three base tiles. */
 static const uint8_t *baseOwnerColour(uint8_t tile) {
   return tile == BASE_GOOD ? kFriendly : tile == BASE_EVIL ? kHostile
@@ -609,7 +645,7 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
     sq->kind = SCENE3D_GROUND_UNSEEN;
     return;
   }
-  sq->kind = scene3dGroundKindOfTile(om->tile[mx][my]);
+  sq->kind = groundKindAt(om, mx, my);
   if (sq->kind == SCENE3D_GROUND_UNSEEN) return;
   level = levelOfKind(sq->kind, painted);
   if (heights != NULL) {
@@ -633,7 +669,7 @@ static void readSquare(GroundSquare *sq, const OverviewMap *om,
           int x = mx + cx + dx, y = my + cy + dy;
           Scene3dGroundKind k;
           if (!inMap(x, y)) continue;
-          k = scene3dGroundKindOfTile(om->tile[x][y]);
+          k = groundKindAt(om, x, y);
           if (k == SCENE3D_GROUND_UNSEEN) continue;
           if (!isWater(k)) {
             land = true;
@@ -1944,6 +1980,7 @@ typedef struct SoftSample {
 
 static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   Scene3dGroundKind kind = SCENE3D_GROUND_GRASS;
+  bool pill = false; /* a pillbox stands on the square */
 
   if (ctx->kept != NULL) {
     int kx = mx - ctx->keptX, ky = my - ctx->keptY;
@@ -1957,9 +1994,12 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
   if (my < 0) my = 0;
   if (my > MAP_ARRAY_SIZE - 1) my = MAP_ARRAY_SIZE - 1;
   if (ctx->om != NULL) {
-    kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
+    kind = groundKindAt(ctx->om, mx, my);
+    pill = scene3dGroundPillOfTile(ctx->om->tile[mx][my], NULL, NULL);
   } else if (ctx->seen != NULL) {
-    kind = scene3dGroundKindOfTile(ctx->seen->tile[mx][my]);
+    kind = scene3dGroundKindOfTile(scene3dGroundTileBeneath(
+        ctx->seen->tile[mx][my], ctx->seen->under[mx][my]));
+    pill = scene3dGroundPillOfTile(ctx->seen->tile[mx][my], NULL, NULL);
   }
   /* Ground nobody has seen is taken for grass at its own height. */
   n->unknown = kind == SCENE3D_GROUND_UNSEEN;
@@ -1972,8 +2012,11 @@ static void softNode(const SoftCtx *ctx, int mx, int my, SoftNode *n) {
             kind == SCENE3D_GROUND_HALF_BUILDING;
   n->level = n->h + levelOfKind(kind, true);
   n->bed = n->water ? n->level - depthOfKind(kind) : n->h;
+  /* A pillbox on land keeps its square level under it whatever the ground
+     there is; one in water is water like any other. */
   n->weight = (n->wall || kind == SCENE3D_GROUND_ROAD ||
-               kind == SCENE3D_GROUND_PILL || kind == SCENE3D_GROUND_BASE)
+               kind == SCENE3D_GROUND_PILL || kind == SCENE3D_GROUND_BASE ||
+               (pill && !n->water))
                   ? SOFT_HARD_WEIGHT
                   : 1.0f;
   n->deck = kind == SCENE3D_GROUND_BRIDGE;
@@ -2785,7 +2828,7 @@ static void softVertLevel(const SoftCtx *ctx, const SoftNode *own, int mx,
 static bool softDrawnInFull(const SoftCtx *ctx, int mx, int my) {
   Scene3dGroundKind kind;
   if (!inMap(mx, my)) return false;
-  kind = scene3dGroundKindOfTile(ctx->om->tile[mx][my]);
+  kind = groundKindAt(ctx->om, mx, my);
   switch (kind) {
     case SCENE3D_GROUND_UNSEEN:
     case SCENE3D_GROUND_BUILDING:
@@ -4224,6 +4267,78 @@ static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                        &scratch->one, mx, my, corner, centreY, heading, tint);
 }
 
+/* Whether a pillbox standing in water does so on a footing: 1 stands it on
+ * a plain concrete slab that comes up out of the water, 0 stands it in the
+ * water with the foot of its wall under the surface. */
+#define SCENE3D_PILL_WATER_FOOTING 0
+
+/* With no footing: how much of the pillbox's wall is under the water, a
+ * fifth of it, so that the rest stands clear of a bank beside it and the
+ * ring in its owner's colour round its foot shows at the waterline; and how
+ * far in from the square's sides the plain pier under it stops. The pier
+ * fills the gap down to the bed. */
+#define PILL_WATER_SUNK  (SCENE3D_PILL_HEIGHT * 0.2f)
+#define PILL_PIER_INSET  0.24f
+
+#define PILL_FOOTING_INSET 0.03f /* how far in from the square's sides the
+                                    footing stops */
+#define PILL_FOOTING_RISE  0.04f /* how far its top stands over the water */
+#define PILL_FOOTING_SINK  0.02f /* how far it goes on down into the bed */
+
+/* The pillbox tile shows on a square whose ground has been drawn as what is
+ * under it. On land it stands on that ground as on any other. In water it
+ * stands level with the foot of its wall under the surface at waterY, on a pier
+ * down to the bed at the square's middle, bedY, where the bed is deeper, or
+ * on a footing (SCENE3D_PILL_WATER_FOOTING). */
+static bool addPillOver(Scene3dMesh *out, GroundScratch *scratch, int mx,
+                        int my, uint8_t tile, const float corner[4],
+                        float centreY, bool water, float bedY, float waterY,
+                        const uint8_t tint[4]) {
+  int armour = 15;
+  bool friendly = false;
+  uint8_t keep[4];
+  float level[4];
+  int i;
+
+  scene3dGroundPillOfTile(tile, &armour, &friendly);
+  if (water) {
+    centreY = bedY;
+#if SCENE3D_PILL_WATER_FOOTING
+    {
+      uint8_t footCol[4];
+      shaded(footCol, gColours->bridgeEdge, 1.0f, tint);
+      if (!addBoxIn(out, mx, my, PILL_FOOTING_INSET, PILL_FOOTING_INSET,
+                    1.0f - PILL_FOOTING_INSET, 1.0f - PILL_FOOTING_INSET,
+                    bedY - PILL_FOOTING_SINK, waterY + PILL_FOOTING_RISE,
+                    footCol, SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
+                    SCENE3D_MATERIAL_PLAIN)) {
+        return false;
+      }
+      centreY = waterY + PILL_FOOTING_RISE;
+    }
+#else
+    if (waterY - PILL_WATER_SUNK > bedY) {
+      uint8_t pierCol[4];
+      centreY = waterY - PILL_WATER_SUNK;
+      shaded(pierCol, gColours->bridgeEdge, 0.7f, tint);
+      if (!addBoxIn(out, mx, my, PILL_PIER_INSET, PILL_PIER_INSET,
+                    1.0f - PILL_PIER_INSET, 1.0f - PILL_PIER_INSET, bedY,
+                    centreY, pierCol,
+                    SCENE3D_FACE_ALL & ~(SCENE3D_FACE_DOWN | SCENE3D_FACE_UP),
+                    SCENE3D_MATERIAL_PLAIN)) {
+        return false;
+      }
+    }
+#endif
+    for (i = 0; i < 4; i++) level[i] = centreY;
+    corner = level;
+  }
+  return addModel(out, scratch, mx, my, corner, centreY, SCENE3D_MODEL_PILL,
+                  SCENE3D_PILL_DAMAGE_MAX - armour,
+                  itemColour(mx, my, friendly ? kFriendly : kHostile, keep),
+                  0.0f, tint);
+}
+
 /* Places the chunk's mine on the square, built the first time the chunk
  * has one. */
 static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
@@ -4280,7 +4395,8 @@ static bool addRoadLine(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 
 /* Whether a road square is part of a paved field and not of a road through
  * open country: it lies in some block of three squares by three that is all
- * road, bridge, base or pillbox. A road two squares wide is in none. */
+ * road, bridge, base, or a pillbox with nothing known to be under it. A road
+ * two squares wide is in none. */
 static bool roadIsPaved(const OverviewMap *om, int mx, int my) {
   int bx, by, dx, dy;
 
@@ -4294,7 +4410,7 @@ static bool roadIsPaved(const OverviewMap *om, int mx, int my) {
             all = false;
             break;
           }
-          kind = scene3dGroundKindOfTile(om->tile[bx + dx][by + dy]);
+          kind = groundKindAt(om, bx + dx, by + dy);
           all = isRoadLike(kind) || kind == SCENE3D_GROUND_PILL;
         }
       }
@@ -4364,6 +4480,10 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                             SoftEven *even) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
+  /* A pillbox over ground of its own: the ground is drawn as that, with
+     no trees, rubble blocks or small things on it to stand through the
+     pillbox, all of which would lie inside its footing. */
+  bool pillOver = pillOverGround(om, mx, my);
   /* What stands on the square is dimmed as the ground under its middle is,
      so trees and walls fade with the ground and do not step at the edge of
      the live block. */
@@ -4541,14 +4661,18 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                : addSoftFull(out, &ctx, &paint, mx, my);
   }
 
-  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags, corner,
-                             &ctx, tint);
+  ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+                             flags, corner, &ctx, tint);
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
-      ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
+      if (!pillOver) {
+        ok = ok && addRubbleBlocks(out, scratch, mx, my, corner, &ctx, tint);
+      }
       break;
     case SCENE3D_GROUND_FOREST:
-      ok = ok && addTrees(out, scratch, om, mx, my, corner, &ctx, tint);
+      if (!pillOver) {
+        ok = ok && addTrees(out, scratch, om, mx, my, corner, &ctx, tint);
+      }
       break;
     case SCENE3D_GROUND_ROAD:
       if (paved) {
@@ -4605,6 +4729,15 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
     default:
       break;
   }
+  if (ok && pillOver && mine.kind == SCENE3D_GROUND_BRIDGE) {
+    /* On the deck, which lies level with the ground. */
+    ok = addPillOver(out, scratch, mx, my, tile, mine.ground,
+                     withinSquare(mine.ground, 0.5f, 0.5f), false, 0.0f, 0.0f,
+                     tint);
+  } else if (ok && pillOver) {
+    ok = addPillOver(out, scratch, mx, my, tile, corner, centreY, own.water,
+                     softHeightIn(&ctx, mx, my, 0.5f, 0.5f), own.level, tint);
+  }
 
   if (ok && (flags & OVERVIEW_F_MINE) != 0) {
     ok = addMine(out, scratch, mx, my, own.water ? level : corner,
@@ -4620,6 +4753,10 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                         const uint8_t *heights, int mx, int my) {
   uint8_t tile = om->tile[mx][my];
   uint8_t flags = om->flags[mx][my];
+  /* The tile the ground is drawn with, and whether a pillbox stands over it
+     (pillOverGround). */
+  uint8_t groundTile = groundTileAt(om, mx, my);
+  bool pillOver = groundTile != tile;
   const uint8_t *tint = builtDimmed(flags) ? gRemembered : kWhite;
   /* With no tile sheet the ground is painted: blended colours, roads and
      banks as shapes, a bridge as a deck over water. */
@@ -4641,15 +4778,16 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   }
   groundColours(&mine, next, tint, cornerCol, midCol);
 
-  /* A pillbox stands on grass and a boat floats on plain river; everything
-     else is drawn with its own tile. A square whose tile the sheet lacks is
+  /* A pillbox with nothing known under it stands on grass and a boat floats
+     on plain river; everything else, the ground under a pillbox among it, is
+     drawn with its own tile. A square whose tile the sheet lacks is
      painted. */
   if (mine.kind == SCENE3D_GROUND_PILL) {
     uv = rectOf(atlas, GRASS);
   } else if (mine.kind == SCENE3D_GROUND_BOAT) {
     uv = rectOf(atlas, RIVER_SOLID);
   } else {
-    uv = rectOf(atlas, tile);
+    uv = rectOf(atlas, groundTile);
   }
 
 #define SOFT_SURFACE()                                                      \
@@ -4672,7 +4810,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                        : addFan(out, mx, my, mine.corner,
                                 (const uint8_t (*)[4])cornerCol, midCol,
                                 SCENE3D_MATERIAL_GROUND)) &&
-           addRubbleBlocks(out, scratch, mx, my, mine.corner, NULL, tint);
+           (pillOver ||
+            addRubbleBlocks(out, scratch, mx, my, mine.corner, NULL, tint));
       break;
     case SCENE3D_GROUND_CRATER:
       ok = uv != NULL ? addPatch(out, mx, my, mine.corner, uv, tint, -0.15f,
@@ -4682,7 +4821,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       break;
     case SCENE3D_GROUND_FOREST:
       ok = SOFT_SURFACE() &&
-           addTrees(out, scratch, om, mx, my, mine.corner, NULL, tint);
+           (pillOver ||
+            addTrees(out, scratch, om, mx, my, mine.corner, NULL, tint));
       break;
     case SCENE3D_GROUND_ROAD:
       ok = uv != NULL ? addSurface(out, mx, my, mine.corner, uv, tint,
@@ -4756,9 +4896,19 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
       break;
   }
 #undef SOFT_SURFACE
+  if (ok && pillOver) {
+    /* Water from the tile sheet has no bed under it, so a pillbox in it
+       stands as deep as painted water's bed would be. */
+    ok = addPillOver(out, scratch, mx, my, tile, mine.corner,
+                     withinSquare(mine.corner, 0.5f, 0.5f),
+                     isWater(mine.kind) && mine.kind != SCENE3D_GROUND_BRIDGE,
+                     withinSquare(mine.water, 0.5f, 0.5f) -
+                         depthOfKind(mine.kind),
+                     withinSquare(mine.water, 0.5f, 0.5f), tint);
+  }
 
-  ok = ok && addGroundDetail(out, scratch->detail, &mine, next, flags,
-                             mine.corner, NULL, tint);
+  ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+                             flags, mine.corner, NULL, tint);
 
   /* Close the gap to any neighbour whose ground is lower along the shared
      edge. On a flat map that is a matter of comparing two water levels. */
@@ -5120,6 +5270,7 @@ uint8_t scene3dGroundTopOfTile(uint8_t tile) {
 
 void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   memset(seen->tile, OVERVIEW_UNSEEN, sizeof(seen->tile));
+  memset(seen->under, OVERVIEW_UNSEEN, sizeof(seen->under));
   memset(seen->look, 0, sizeof(seen->look));
   memset(seen->tops, 0, sizeof(seen->tops));
   seen->synced = 0;
@@ -5160,6 +5311,11 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t tile = om->tile[x][y];
       uint8_t flags = om->flags[x][y];
+      /* The ground under a pillbox, which is the only square it means
+         anything on. */
+      uint8_t under = scene3dGroundPillOfTile(tile, NULL, NULL)
+                          ? om->under[x][y]
+                          : OVERVIEW_UNSEEN;
       uint8_t look = 0;
       if (tile != OVERVIEW_UNSEEN) {
         if (!seen->litByDrawer && scene3dGroundIsRemembered(flags)) {
@@ -5170,9 +5326,13 @@ int scene3dGroundSync(Scene3dGroundSeen *seen, const OverviewMap *om,
       if (!seen->synced || seen->tile[x][y] != tile) {
         seen->tops[x * MAP_ARRAY_SIZE + y] = scene3dGroundTopOfTile(tile);
       }
-      if (seen->tile[x][y] == tile && seen->look[x][y] == look) continue;
+      if (seen->tile[x][y] == tile && seen->look[x][y] == look &&
+          seen->under[x][y] == under) {
+        continue;
+      }
       seen->tile[x][y] = tile;
       seen->look[x][y] = look;
+      seen->under[x][y] = under;
       scene3dGroundMarkSquare(dirty, x, y);
       changed++;
     }

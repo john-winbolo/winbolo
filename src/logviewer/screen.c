@@ -1404,6 +1404,7 @@ static pillboxes *s_viewPb = NULL;
 *  yValue - The y co-ordinate
 *********************************************************/
 static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut);
+static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut);
 
 BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
 /* Stride is sizeX+1 (not sizeX) because the screen buffer carries a
@@ -1417,10 +1418,10 @@ BYTE lv_screenCalcSquare(BYTE xValue, BYTE yValue, BYTE scrX, BYTE scrY) {
   return returnValue;
 }
 
-/* The tile a square is drawn with, and in *mineOut whether a mine shows on
- * it. Writes nothing else, so it can be asked about any square of the map. */
-static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
-  baseAlliance ba;  /* The allience of a base */
+/* The tile the ground of a square shows with any pillbox or base on it left
+ * out, and in *mineOut whether a mine shows on it: what
+ * lv_screenCalcSquareMine gives a square with neither on it. */
+static BYTE lv_screenCalcGround(BYTE xValue, BYTE yValue, bool *mineOut) {
   BYTE returnValue; /* Value to return */
   BYTE currentPos;
   BYTE aboveLeft;
@@ -1431,9 +1432,125 @@ static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
   BYTE belowLeft;
   BYTE below;
   BYTE belowRight;
-  /* The map and the pillboxes the view is made from: the lag view's
-     drawing copies while lv_screenUpdateView has them, else the present. */
+  /* The map the view is made from: the lag view's drawing copy while
+     lv_screenUpdateView has it, else the present. */
   map *mp = (s_viewMp != NULL) ? s_viewMp : &g_lv->mp;
+
+  *mineOut = FALSE;
+  currentPos = lv_mapGetPos(mp,xValue,yValue);
+  if (lv_mapIsMine(mp, xValue, yValue) == TRUE) {
+    *mineOut = TRUE;
+    if (currentPos != DEEP_SEA) {
+      currentPos = currentPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue-1)) == TRUE) {
+    aboveLeft = ROAD;
+  } else {
+    aboveLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue-1));
+    if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
+      aboveLeft = aboveLeft - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue-1)) == TRUE) {
+    above = ROAD;
+  } else {
+    above = lv_mapGetPos(mp,xValue,(BYTE) (yValue-1));
+    if (above >= MINE_START && above <= MINE_END) {
+      above = above - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue-1)) == TRUE) {
+    aboveRight = ROAD;
+  } else {
+    aboveRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue-1));
+    if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
+      aboveRight = aboveRight - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), yValue) == TRUE) {
+    leftPos = ROAD;
+  } else {
+    leftPos = lv_mapGetPos(mp,(BYTE) (xValue-1),yValue);
+    if (leftPos >= MINE_START && leftPos <= MINE_END) {
+      leftPos = leftPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), yValue) == TRUE) {
+    rightPos = ROAD;
+  } else {
+    rightPos = lv_mapGetPos(mp,(BYTE) (xValue+1),yValue);
+    if (rightPos >= MINE_START && rightPos <= MINE_END) {
+      rightPos = rightPos - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue+1)) == TRUE) {
+    belowLeft = ROAD;
+  } else {
+    belowLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue+1));
+    if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
+      belowLeft = belowLeft - MINE_SUBTRACT;
+    }
+  }
+
+
+  if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue+1)) == TRUE) {
+    below = ROAD;
+  } else {
+    below = lv_mapGetPos(mp,xValue,(BYTE) (yValue+1));
+    if (below >= MINE_START && below <= MINE_END) {
+      below = below - MINE_SUBTRACT;
+    }
+  }
+
+  if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue+1)) == TRUE) {
+    belowRight = ROAD;
+  } else {
+    belowRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue+1));
+    if (belowRight >= MINE_START && belowRight <= MINE_END) {
+      belowRight = belowRight - MINE_SUBTRACT;
+    }
+  }
+
+  switch (currentPos) {
+  case ROAD:
+    returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BUILDING:
+    returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case FOREST:
+    returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case RIVER:
+    returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case DEEP_SEA:
+    returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  case BOAT:
+    returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
+    break;
+  default:
+    returnValue = currentPos;
+    break;
+  }
+  return returnValue;
+}
+
+/* The tile a square is drawn with, and in *mineOut whether a mine shows on
+ * it. Writes nothing else, so it can be asked about any square of the map. */
+static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
+  baseAlliance ba;  /* The allience of a base */
+  BYTE returnValue; /* Value to return */
+  /* The pillboxes the view is made from: the lag view's drawing copies while
+     lv_screenUpdateView has them, else the present. */
   pillboxes *pb = (s_viewPb != NULL) ? s_viewPb : &g_lv->pb;
 
   *mineOut = FALSE;
@@ -1466,110 +1583,7 @@ static BYTE lv_screenCalcSquareMine(BYTE xValue, BYTE yValue, bool *mineOut) {
       returnValue = BASE_EVIL;
     }
   }  else {
-    currentPos = lv_mapGetPos(mp,xValue,yValue);
-    if (lv_mapIsMine(mp, xValue, yValue) == TRUE) {
-      *mineOut = TRUE;
-      if (currentPos != DEEP_SEA) {
-        currentPos = currentPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue-1)) == TRUE) {
-      aboveLeft = ROAD;
-    } else {
-      aboveLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue-1));
-      if (aboveLeft >= MINE_START && aboveLeft <= MINE_END) {
-        aboveLeft = aboveLeft - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue-1)) == TRUE) {
-      above = ROAD;
-    } else {
-      above = lv_mapGetPos(mp,xValue,(BYTE) (yValue-1));
-      if (above >= MINE_START && above <= MINE_END) {
-        above = above - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue-1)) == TRUE) {
-      aboveRight = ROAD;
-    } else {
-      aboveRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue-1));
-      if (aboveRight >= MINE_START && aboveRight <= MINE_END) {
-        aboveRight = aboveRight - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), yValue) == TRUE) {
-      leftPos = ROAD;
-    } else {
-      leftPos = lv_mapGetPos(mp,(BYTE) (xValue-1),yValue);
-      if (leftPos >= MINE_START && leftPos <= MINE_END) {
-        leftPos = leftPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), yValue) == TRUE) {
-      rightPos = ROAD;
-    } else {
-      rightPos = lv_mapGetPos(mp,(BYTE) (xValue+1),yValue);
-      if (rightPos >= MINE_START && rightPos <= MINE_END) {
-        rightPos = rightPos - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue-1), (BYTE) (yValue+1)) == TRUE) {
-      belowLeft = ROAD;
-    } else {
-      belowLeft = lv_mapGetPos(mp,(BYTE) (xValue-1),(BYTE) (yValue+1));
-      if (belowLeft >= MINE_START && belowLeft <= MINE_END) {
-        belowLeft = belowLeft - MINE_SUBTRACT;
-      }
-    }
-
-
-    if (lv_basesExistPos(&g_lv->bs, xValue, (BYTE) (yValue+1)) == TRUE) {
-      below = ROAD;
-    } else {
-      below = lv_mapGetPos(mp,xValue,(BYTE) (yValue+1));
-      if (below >= MINE_START && below <= MINE_END) {
-        below = below - MINE_SUBTRACT;
-      }
-    }
-
-    if (lv_basesExistPos(&g_lv->bs, (BYTE) (xValue+1), (BYTE) (yValue+1)) == TRUE) {
-      belowRight = ROAD;
-    } else {
-      belowRight = lv_mapGetPos(mp,(BYTE) (xValue+1),(BYTE) (yValue+1));
-      if (belowRight >= MINE_START && belowRight <= MINE_END) {
-        belowRight = belowRight - MINE_SUBTRACT;
-      }
-    }
-
-    switch (currentPos) {
-    case ROAD:
-      returnValue = lv_screenCalcRoad(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BUILDING:
-      returnValue = lv_screenCalcBuilding(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case FOREST:
-      returnValue = lv_screenCalcForest(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case RIVER:
-      returnValue = lv_screenCalcRiver(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case DEEP_SEA:
-      returnValue = lv_screenCalcDeepSea(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    case BOAT:
-      returnValue = lv_screenCalcBoat(aboveLeft, above, aboveRight, leftPos, rightPos, belowLeft, below, belowRight);
-      break;
-    default:
-      returnValue = currentPos;
-      break;
-    }
+    returnValue = lv_screenCalcGround(xValue, yValue, mineOut);
   }
   return returnValue;
 }
@@ -1963,6 +1977,13 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
       bool mine = FALSE;
       out->tile[x][y] = lv_screenCalcSquareMine((BYTE) x, (BYTE) y, &mine);
       out->mine[x][y] = mine ? 1 : 0;
+      /* The ground under a pillbox, which the 3D view stands it on. */
+      out->under[x][y] = LV_SCENE_NO_UNDER;
+      if (lv_pillsExistPos(s_viewPb != NULL ? s_viewPb : &g_lv->pb, (BYTE) x,
+                           (BYTE) y) == TRUE) {
+        bool underMine = FALSE;
+        out->under[x][y] = lv_screenCalcGround((BYTE) x, (BYTE) y, &underMine);
+      }
     }
   }
 

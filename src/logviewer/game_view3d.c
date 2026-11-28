@@ -428,9 +428,13 @@ static void feedToMap(void) {
       BYTE tile = s_feed->tile[x][y];
       BYTE flags = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
                    (s_feed->mine[x][y] ? OVERVIEW_F_MINE : 0);
-      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags) {
+      /* LV_SCENE_NO_UNDER is the memory's OVERVIEW_UNSEEN. */
+      BYTE under = s_feed->under[x][y];
+      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags ||
+          s_map->under[x][y] != under) {
         s_map->tile[x][y] = tile;
         s_map->flags[x][y] = flags;
+        s_map->under[x][y] = under;
         changed = true;
       }
     }
@@ -686,10 +690,16 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
       scene3dViewForgetEffects(s_view);
     }
   }
-  if (s_feed == NULL) s_feed = calloc(1, sizeof *s_feed);
+  if (s_feed == NULL) {
+    s_feed = calloc(1, sizeof *s_feed);
+    if (s_feed != NULL) memset(s_feed->under, LV_SCENE_NO_UNDER, sizeof s_feed->under);
+  }
   if (s_map == NULL) {
     s_map = calloc(1, sizeof *s_map);
-    if (s_map != NULL) memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
+    if (s_map != NULL) {
+      memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
+      memset(s_map->under, OVERVIEW_UNSEEN, sizeof s_map->under);
+    }
   }
   if (s_feed == NULL || s_map == NULL) {
     return NULL;
