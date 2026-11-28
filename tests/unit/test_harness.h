@@ -16,6 +16,7 @@
 #include <stdlib.h>
 
 #include "scenario_table.h"  /* ScnTable — the fixture brain's record below */
+#include "builder_check_record.h"  /* BuilderCheckRecord: ut_logBuilderChecks */
 
 #define UT_FAIL(fmt, ...)                                                   \
     do {                                                                    \
@@ -517,6 +518,17 @@ int run_await_join_lobby_latch(void);
 int run_await_join_timeout_and_error(void);
 int run_bot_pool_wire_chunk_transport(void);
 int run_bot_pool_catalog_id(void);
+int run_bot_pool_label_one(void);
+int run_bot_pool_label_several_spaces_case(void);
+int run_bot_pool_label_unknown_falls_back(void);
+int run_bot_pool_label_mixed_known_unknown(void);
+int run_bot_pool_label_file_path_still_loads(void);
+int run_bot_pool_label_path_missing_not_label(void);
+int run_bot_pool_label_none_same_draws(void);
+int run_bot_pool_label_dir_not_file(void);
+int run_bot_pool_label_shipped_missing(void);
+int run_bot_pool_label_catalog_carries_filter(void);
+int run_bot_pool_label_unknown_cut_utf8(void);
 int run_lobby_map_list_chunked(void);
 /* The scripted byte on a map-list entry: the layout by hand-written bytes,
  * and a list carrying a mix of scripted and plain maps. */
@@ -595,6 +607,8 @@ int run_wbn_serverlist_scripts(void);
 int run_wbn_serverlist_server_text(void);
 int run_wbn_map_parse(void);
 int run_wbn_map_fetch_policy(void);
+int run_map_preview_fetch_policy(void);
+int run_local_map_index(void);
 int run_brain_crash_log_writes_file(void);
 int run_brain_crash_log_falls_back_to_luaptr(void);
 int run_brain_push_rules_written_on_change(void);
@@ -613,6 +627,9 @@ int run_brain_bounds_push_replaced_info(void);
 int run_brain_bounds_stamps_bad_tables(void);
 int run_brain_bounds_threat_range(void);
 int run_brain_crash_log_ignores_brain_globals(void);
+int run_brain_crash_log_file_note(void);
+int run_brain_crash_log_line_debug_flag(void);
+int run_brain_crash_log_line_unwritable(void);
 int run_brain_sandbox_hostile_native_preloads(void);
 int run_brain_sandbox_hostile_bytecode_init(void);
 int run_brain_sandbox_hostile_loaders_removed(void);
@@ -648,6 +665,8 @@ int run_brain_modes_counts_clamped(void);
 int run_brain_modes_open_default(void);
 int run_brain_modes_about(void);
 int run_brain_modes_standard_levels(void);
+int run_brain_modes_opt_path(void);
+int run_brain_modes_path_folder_first(void);
 
 /* The brain's terrain window at the map edge (test_brain_view_data.c): the
  * rect brainDataMakeInfo builds is inclusive, so a tank on row or column 240
@@ -1413,6 +1432,7 @@ int run_log_roundtrip_player_lag_recorded(void);
 /* log_OverrunStats: the record through the writer and back, and a recorded
  * round's records at 0:30, 1:00 and the round end. */
 int run_log_roundtrip_overrun_stats(void);
+int run_log_roundtrip_builder_check(void);
 int run_log_roundtrip_overrun_stats_recorded(void);
 /* The same with two thinking bots: each record has each bot's thinks. */
 int run_log_roundtrip_overrun_stats_bots(void);
@@ -1424,6 +1444,14 @@ int run_server_overrun_stats_due(void);
 int run_lv_player_lag_read(void);
 int run_lv_lag_track(void);
 int run_lv_lag_ring(void);
+/* The Tank panel lag graph: the playhead in the middle, and the value at a
+   time (lv_lagGraphFill in lv_lag.h). */
+int run_lv_lag_graph_window(void);
+/* The lag view's notice when the view moves back, on a real recording
+   (WB_LV_LN_WBV; skips with no file). */
+int run_lv_lag_notice_recording(void);
+/* The lines of that notice for one step (lv_lagNoticeFor in lv_lag.h). */
+int run_lv_lag_notice(void);
 /* The lag view's pillboxes and map, one round trip back (lv_lag.h). */
 int run_lv_lag_rtt_back(void);
 int run_lv_lag_ring_back(void);
@@ -1432,12 +1460,22 @@ int run_lv_lag_view_map(void);
 /* Options > Base Numbers: the bases in the view (test_lv_calibration.c). */
 int run_lv_base_spots(void);
 int run_lv_lag_view_toggle(void);
+/* The Screen-True options are on exactly while the lag view is on
+   (test_lv_calibration.c). */
+int run_lv_lag_screen_true(void);
 int run_lv_lag_feature_default_off(void);
 int run_lv_lag_view_draw(void);
 /* The lag view draws the chosen player's own shells at the present
  * (test_lv_calibration.c), and the shell owner matcher on a recording, on
  * ask only (WB_LV_OWNER_WBV). */
 int run_lv_lag_view_own_shells(void);
+/* A new explosion recorded at frame 7 draws the frame 8 picture on its
+ * first step, in the plain view and in the lag view (test_lv_calibration.c). */
+int run_lv_lag_view_first_picture(void);
+/* Which steps give an explosion the dot of Hit Boxes, in forward play and
+ * after a seek (test_lv_calibration.c). */
+int run_lv_new_blast_steps(void);
+int run_lv_lgm_dot(void);
 int run_lv_lag_view_lost_owner(void);
 int run_lv_lag_view_shell_snapshot(void);
 int run_lv_shell_owner_recording(void);
@@ -1454,8 +1492,17 @@ int run_lv_early_blast_rules(void);
 int run_lv_early_blast_ended(void);
 int run_lv_early_blast_frames(void);
 int run_lv_early_blast_match(void);
+int run_lv_early_blast_square_hit(void);
+/* The Server Check of the hit boxes (test_lv_server_check.c). */
+int run_lv_server_check_rule_version(void);
+int run_lv_server_check_estimate_6830(void);
+int run_lv_server_check_exact_record(void);
+int run_lv_server_check_label(void);
+/* The Server Check on a real recording, on ask only, and for a builder the
+   blast killed (test_lv_calibration.c). */
+int run_lv_server_check_recording(void);
+int run_lv_server_check_builder_killed(void);
 int run_lv_early_blast_hide(void);
-int run_lv_early_blast_needs_own_shells(void);
 int run_lv_early_blast_same_place(void);
 int run_lv_early_blast_many_players(void);
 int run_lv_early_blast_watch_miss(void);
@@ -1795,6 +1842,11 @@ int run_spec_seed_decode_info(void);
 /* Extracts the inner "log.dat" from a .wbv zip into a heap buffer (caller
  * frees). Defined in test_log_roundtrip.c; shared with test_stream_load.c. */
 bool extractLogDat(const char *wbvPath, uint8_t **outBuf, size_t *outLen);
+
+/* Every log_BuilderCheck record in a .wbv, decoded (up to max); the count, or
+ * -1 when the file does not read. Defined in test_log_roundtrip.c; shared
+ * with test_tank_blast_at_tank.c. */
+int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max);
 
 /* -log path composition (test_log_dir_path.c). Pins -log <dir> auto-naming
  * the replay inside the directory, vs -log <file> / bare -log. */
@@ -2396,6 +2448,8 @@ int run_overview_snapshot_removed_item_has_no_label(void);
  * sight on stays on the full screen map: the filter asks about the square
  * under the tank, not the hidden corner block its sprite starts in. */
 int run_overview_snapshot_corner_keeps_self(void);
+int run_overview_snapshot_fogged_pill_keeps_number(void);
+int run_item_labels_not_found(void);
 
 /* Sprite placement at a float scale (test_mapview_sprite_scale.c): the
  * arithmetic behind mapViewDrawShells / Tanks / LGMs, shared by the classic
@@ -2711,6 +2765,14 @@ int run_loopback_join_loss(void);
 int run_lgm_wall_behind_tank_under_fire_lagged(void);
 int run_lgm_wall_behind_tank_under_fire_nolag(void);
 int run_loopback_password(void);
+/* The server rewinding a builder to where the firing side saw him when a
+ * shell goes off near him (test_lgm_kill_rewind.c): a lagged shooter, its
+ * clean-link control, the rewind window's bound, and a pill shell that tests
+ * the man where he is, whatever his owner's lag. */
+int run_lgm_kill_rewind_lagged_shooter(void);
+int run_lgm_kill_rewind_nolag_control(void);
+int run_lgm_kill_rewind_bounded(void);
+int run_lgm_kill_rewind_pill_owner_lag(void);
 int run_loopback_lobby_running_loss(void);
 /* Quiet-lobby reliable control delivery under loss with no input flowing:
  * proves control acks ride the standalone PACKET_CHANNEL trailer. */
@@ -2776,6 +2838,7 @@ int run_lobby_bot_pool_join_sends_only_the_id(void);
 int run_loopback_bot_pool_fetch(void);
 int run_loopback_bot_pool_same_not_fetched(void);
 int run_bot_pool_refresh_retakes_catalogue(void);
+int run_bot_pool_label_team_picks_only_chosen(void);
 int run_loopback_bot_pool_survives_bulk_rebase(void);
 int run_loopback_brain_docs_survives_bulk_rebase(void);
 /* Client->server map upload over CHANNEL_BULK (test_loopback_upload.c): a map
@@ -3151,6 +3214,7 @@ int run_dialog_quit(void);
  * -difficulty flag and the "Chosen Difficulty" preference share. */
 int run_bot_init_arg_difficulty_token(void);
 int run_bot_init_arg_mode_tokens(void);
+int run_bot_init_arg_opt_brain_path(void);
 int run_bot_difficulty_names(void);
 
 /* mDNS LAN discovery (test_mdns_discovery.c): unicast-loopback round-trip of
@@ -3235,6 +3299,7 @@ int run_tank_blast_hit_decision_unchanged(void);
 /* Whether that blast kills a builder is decided on the shooter's screen, not
  * by where he stands now (the same file). */
 int run_tank_blast_builder_on_shooter_screen(void);
+int run_tank_blast_builder_check_record(void);
 int run_tank_blast_absent_builder_lives(void);
 int run_tank_blast_builder_back_in_tank(void);
 int run_tank_blast_pill_shell_builder_now(void);
@@ -3276,6 +3341,8 @@ int run_lgm_blast_shape_mac_area(void);
 int run_lgm_blast_shape_solid_square(void);
 int run_lgm_blast_shape_classic_matches_old(void);
 int run_lgm_blast_shape_pill_range(void);
+int run_lgm_blast_shape_classic_144(void);
+int run_lgm_blast_shape_for_version(void);
 int run_teleport_erases_tank_rewind_record(void);
 int run_teleport_shell_hits_new_place(void);
 int run_teleport_rewind_refills(void);
@@ -4777,6 +4844,7 @@ int run_lv_scripts_json_wrong_version(void);
 int run_lv_scripts_json_hostile_values(void);
 int run_lv_scripts_json_over_cap(void);
 int run_lv_scripts_json_close_clears(void);
+int run_lv_scripts_json_blast_shape_by_version(void);
 /* The log viewer's rules at the playhead (test_lv_rule_changes.c, with the
  * rule-change round recorded by lv_scripts_fixture.c): a mid-round change
  * collected at load, LvRules right after seeking either way, a plain round
@@ -4834,6 +4902,8 @@ int run_lv_region_rect_placement(void);
  * and the viewer's own text for the sidebar options and for the arrangement
  * of a sidebar that is off, read back as written and safe on damaged text. */
 int run_lv_dock_fit_sums(void);
+/* The zoom steps up to 16 (test_lv_dock_fit.c, lv_zoom_text.h). */
+int run_lv_zoom_big_sums(void);
 int run_lv_dock_fit_margins(void);
 int run_lv_dock_layout_sides(void);
 int run_lv_dock_layout_tree(void);
@@ -4877,6 +4947,8 @@ int run_lv_tank_bars_sums(void);
 /* The hit areas the log viewer draws round each tank and each builder
  * (test_lv_hitbox.c): the engine's tank circle and builder catch test. */
 int run_lv_hitbox_sums(void);
+/* Which explosions get the dot of Hit Boxes (test_lv_hitbox.c). */
+int run_lv_hitbox_new_blast(void);
 int run_lv_hitbox_lgm_fit(void);
 int run_lv_hitbox_lgm_pick(void);
 int run_lv_hitbox_outline(void);
