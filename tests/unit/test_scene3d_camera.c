@@ -1248,3 +1248,189 @@ int run_scene3d_camera_off_tank(void) {
     }
     return 0;
 }
+
+/* The player's three choices for the camera: north kept up, the angle at the
+ * top of the slide, and a smoothed turn behind the tank. */
+int run_scene3d_camera_choices(void) {
+    const float tx = 90.5f, tz = 110.5f;
+    const float tank[3] = { tx, 0.0f, tz };
+    int i;
+
+    /* ---- north kept up ---- */
+    {
+        Scene3dCamera cam, ref;
+        float at[3], now[3], heading;
+
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        cam.shakeOff = true;
+        scene3dCameraSetNorthUp(&cam, true);
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, 0.0f);
+        /* North at once, from where it stands round a thing with no heading,
+         * the tank in the middle of the picture. */
+        UT_ASSERT(cam.yaw == 0.0f);
+        UT_ASSERT(fabsf(cam.pitch - SCENE3D_CAM_ITEM_PITCH * PI_F / 180.0f) <
+                  1e-5f);
+        UT_ASSERT(fabsf(cam.distance - SCENE3D_CAM_ITEM_DISTANCE) < 1e-4f);
+        UT_ASSERT(offCentred(&cam, tank));
+        /* The tank turning turns nothing, at any slide. */
+        for (i = 0; i < 120; i++) {
+            scene3dCameraSetSlide(&cam, (float)(i % 40) / 39.0f);
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, (float)i * 0.1f, OFF_DT);
+            UT_ASSERT(cam.yaw == 0.0f);
+            UT_ASSERT(offCentred(&cam, tank));
+        }
+        /* A look round still turns it, and let go it comes back north. */
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.5f, 0.0f);
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        UT_ASSERT(offAngle(cam.yaw, 0.5f) < 1e-5f);
+        UT_ASSERT(offCentred(&cam, tank));
+        scene3dCameraLookHold(&cam, false);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        }
+        UT_ASSERT(cam.yaw == 0.0f);
+        /* Moved off the tank, the picture stays as it was and the camera
+         * keeps looking north. */
+        offLeave(&cam, at, &heading);
+        UT_ASSERT(heading == 0.0f);
+        for (i = 0; i < 30; i++) {
+            scene3dCameraUpdate(&cam, at[0], 0.0f, at[2], heading, OFF_DT);
+            scene3dCameraLookedAt(&cam, now);
+            UT_ASSERT(offDist(now, at) < 1e-3f);
+            UT_ASSERT(cam.yaw == 0.0f);
+        }
+        scene3dCameraSetOffTank(&cam, false);
+        scene3dCameraLookKeep(&cam, false);
+
+        /* Turned off again, the camera goes back behind the tank and ends
+         * where one that never had it stands. */
+        scene3dCameraSetNorthUp(&cam, false);
+        for (i = 0; i < 600; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, OFF_DT);
+        }
+        offFollowing(&ref, 0.0f, 2.0f, tx, tz);
+        UT_ASSERT(offAngle(cam.yaw, ref.yaw) < 1e-3f);
+        UT_ASSERT(offDist(cam.eye, ref.eye) < 0.02f);
+    }
+
+    /* ---- the angle at the top of the slide ---- */
+    {
+        Scene3dCamera cam, down;
+        float sx, sy, north[3] = { tx, 0.0f, tz - 5.0f };
+
+        offFollowing(&down, 1.0f, 2.0f, tx, tz);
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, 1280.0f, 720.0f);
+        cam.shakeOff = true;
+        /* Held to what is allowed. */
+        scene3dCameraSetTopPitch(&cam, 10.0f);
+        UT_ASSERT(cam.topPitch == SCENE3D_CAM_TOP_PITCH_MIN);
+        scene3dCameraSetTopPitch(&cam, 200.0f);
+        UT_ASSERT(cam.topPitch == SCENE3D_CAM_TOP_PITCH);
+        scene3dCameraSetTopPitch(&cam, NAN);
+        UT_ASSERT(cam.topPitch == SCENE3D_CAM_TOP_PITCH_MIN);
+
+        scene3dCameraSetTopPitch(&cam, 60.0f);
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 2.0f, 0.0f);
+        /* Tilted, from as far off as straight down is, north still up and
+         * the tank still in the middle. */
+        UT_ASSERT(fabsf(cam.pitch - 60.0f * PI_F / 180.0f) < 1e-5f);
+        UT_ASSERT(cam.yaw == 0.0f);
+        UT_ASSERT(fabsf(cam.distance - down.distance) < 1e-4f);
+        UT_ASSERT(offCentred(&cam, tank));
+        UT_ASSERT(cam.eye[2] > tz + 10.0f && fabsf(cam.eye[0] - tx) < 1e-3f);
+        UT_ASSERT(scene3dCameraWorldToScreen(&cam, north, &sx, &sy));
+        UT_ASSERT(fabsf(sx - 640.0f) < 0.5f && sy < 360.0f - 20.0f);
+        /* The low end of the slide is as it was. */
+        scene3dCameraSetSlide(&cam, 0.0f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(fabsf(cam.pitch - SCENE3D_CAM_CHASE_PITCH * PI_F / 180.0f) <
+                  1e-5f);
+        /* A look round can still bring it to straight down. */
+        scene3dCameraSetSlide(&cam, 1.0f);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.0f, 2.0f);
+        scene3dCameraRefresh(&cam);
+        UT_ASSERT(fabsf(cam.pitch - PI_F * 0.5f) < 1e-5f);
+    }
+
+    /* ---- a smoothed turn ---- */
+    {
+        Scene3dCamera cam, plain, coarse;
+        float last, t;
+
+        offFollowing(&cam, 0.0f, 0.0f, tx, tz);
+        offFollowing(&plain, 0.0f, 0.0f, tx, tz);
+        scene3dCameraSetTurnTime(&cam, 0.5f);
+        UT_ASSERT(cam.turnTime == 0.5f);
+        /* The first step of a turn is gentler than the unsmoothed one. */
+        scene3dCameraUpdate(&cam, tx, 0.0f, tz, 1.0f, OFF_DT);
+        scene3dCameraUpdate(&plain, tx, 0.0f, tz, 1.0f, OFF_DT);
+        UT_ASSERT(cam.followYaw > 0.0f && cam.followYaw < plain.followYaw * 0.5f);
+        /* It never goes back or past, and it gets there. */
+        last = cam.followYaw;
+        for (i = 0; i < 180; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 1.0f, OFF_DT);
+            UT_ASSERT(cam.followYaw >= last - 1e-6f);
+            UT_ASSERT(cam.followYaw <= 1.0f + 1e-5f);
+            last = cam.followYaw;
+        }
+        UT_ASSERT(fabsf(cam.followYaw - 1.0f) < 0.005f);
+        UT_ASSERT(fabsf(cam.followYawRate) < 0.02f);
+
+        /* Much the same turn at 30 frames a second as at 120. */
+        offFollowing(&cam, 0.0f, 0.0f, tx, tz);
+        offFollowing(&coarse, 0.0f, 0.0f, tx, tz);
+        scene3dCameraSetTurnTime(&cam, 0.5f);
+        scene3dCameraSetTurnTime(&coarse, 0.5f);
+        for (i = 0; i < 48; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, 1.0f, 1.0f / 120.0f);
+        }
+        for (i = 0; i < 12; i++) {
+            scene3dCameraUpdate(&coarse, tx, 0.0f, tz, 1.0f, 1.0f / 30.0f);
+        }
+        UT_ASSERT(cam.followYaw > 0.3f && cam.followYaw < 0.95f);
+        UT_ASSERT(fabsf(cam.followYaw - coarse.followYaw) < 0.02f);
+
+        /* The short way round, through south. */
+        offFollowing(&cam, 0.0f, 3.0f, tx, tz);
+        scene3dCameraSetTurnTime(&cam, 0.5f);
+        for (i = 0; i < 240; i++) {
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, -3.0f, OFF_DT);
+            UT_ASSERT(fabsf(cam.followYaw) >= 3.0f - 1e-4f);
+        }
+        UT_ASSERT(offAngle(cam.followYaw, -3.0f) < 0.005f);
+
+        /* A tank that keeps turning is followed from behind its turn, by
+         * more the longer the time. */
+        offFollowing(&cam, 0.0f, 0.0f, tx, tz);
+        offFollowing(&plain, 0.0f, 0.0f, tx, tz);
+        scene3dCameraSetTurnTime(&cam, 0.5f);
+        t = 0.0f;
+        for (i = 0; i < 90; i++) {
+            t += OFF_DT;
+            scene3dCameraUpdate(&cam, tx, 0.0f, tz, t, OFF_DT);
+            scene3dCameraUpdate(&plain, tx, 0.0f, tz, t, OFF_DT);
+        }
+        UT_ASSERT(t - cam.followYaw > t - plain.followYaw);
+        UT_ASSERT(t - cam.followYaw < 0.6f);
+
+        /* A cut, and smoothing taken off, leave no speed behind. */
+        UT_ASSERT(cam.followYawRate > 0.1f);
+        scene3dCameraUpdate(&cam, tx + 50.0f, 0.0f, tz, 0.4f, OFF_DT);
+        UT_ASSERT(fabsf(cam.followYaw - 0.4f) < 1e-5f &&
+                  cam.followYawRate == 0.0f);
+        scene3dCameraUpdate(&cam, tx + 50.0f, 0.0f, tz, 1.4f, OFF_DT);
+        UT_ASSERT(cam.followYawRate != 0.0f);
+        scene3dCameraSetTurnTime(&cam, 0.0f);
+        UT_ASSERT(cam.turnTime == 0.0f && cam.followYawRate == 0.0f);
+        scene3dCameraSetTurnTime(&cam, 99.0f);
+        UT_ASSERT(cam.turnTime == SCENE3D_CAM_TURN_TIME_MAX);
+    }
+    return 0;
+}

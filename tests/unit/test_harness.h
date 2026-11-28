@@ -626,6 +626,9 @@ int run_brain_bounds_push_replaced_info(void);
 int run_brain_bounds_stamps_bad_tables(void);
 int run_brain_bounds_threat_range(void);
 int run_brain_crash_log_ignores_brain_globals(void);
+int run_brain_crash_log_file_note(void);
+int run_brain_crash_log_line_debug_flag(void);
+int run_brain_crash_log_line_unwritable(void);
 int run_brain_sandbox_hostile_native_preloads(void);
 int run_brain_sandbox_hostile_bytecode_init(void);
 int run_brain_sandbox_hostile_loaders_removed(void);
@@ -661,6 +664,8 @@ int run_brain_modes_counts_clamped(void);
 int run_brain_modes_open_default(void);
 int run_brain_modes_about(void);
 int run_brain_modes_standard_levels(void);
+int run_brain_modes_opt_path(void);
+int run_brain_modes_path_folder_first(void);
 
 /* The brain's terrain window at the map edge (test_brain_view_data.c): the
  * rect brainDataMakeInfo builds is inclusive, so a tank on row or column 240
@@ -2216,6 +2221,7 @@ int run_overview_pill_capture(void);
  * memory back to unseen, and a mid-game map resync leaves what has been seen
  * exactly where it was. */
 int run_overview_reset(void);
+int run_overview_pill_under(void);
 
 /* Overview decay clocks (test_overview_map.c): a display tick stamps the items
  * the local tank is beside, for the categories on viewPolicyDecay and no
@@ -3168,6 +3174,7 @@ int run_dialog_quit(void);
  * -difficulty flag and the "Chosen Difficulty" preference share. */
 int run_bot_init_arg_difficulty_token(void);
 int run_bot_init_arg_mode_tokens(void);
+int run_bot_init_arg_opt_brain_path(void);
 int run_bot_difficulty_names(void);
 
 /* mDNS LAN discovery (test_mdns_discovery.c): unicast-loopback round-trip of
@@ -5430,6 +5437,7 @@ int run_scene3d_skin_trees_anchors(void);
 int run_scene3d_skin_trees_images(void);
 int run_scene3d_skin_trees_image_alpha(void);
 int run_scene3d_ground_tiles(void);
+int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);
 int run_scene3d_ground_winding(void);
 int run_scene3d_ground_remembered(void);
@@ -5443,6 +5451,7 @@ int run_scene3d_camera_project(void);
 int run_scene3d_camera_pick(void);
 int run_scene3d_camera_rig(void);
 int run_scene3d_camera_off_tank(void);
+int run_scene3d_camera_choices(void);
 int run_scene3d_entities_heading(void);
 int run_scene3d_entities_lists(void);
 int run_scene3d_entities_motion(void);

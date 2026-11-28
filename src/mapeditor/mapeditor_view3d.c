@@ -324,6 +324,8 @@ static BYTE neighbourTerrain(map *mp, bases *bs, BYTE nx, BYTE ny) {
   return t;
 }
 
+static BYTE squareGround(map *mp, bases *bs, BYTE x, BYTE y);
+
 /* The tile a square shows, worked out from its neighbours as the editor's 2D
  * view does. A pillbox shows by its armour and a base as a neutral one. */
 static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
@@ -345,6 +347,20 @@ static BYTE squareTile(map *mp, pillboxes *pb, bases *bs, BYTE x, BYTE y) {
   if (pending && s_pendObject[x][y] == ME_VIEW3D_PENDING_BASE) {
     return BASE_NEUTRAL;
   }
+  return squareGround(mp, bs, x, y);
+}
+
+/* What the map has under the pillbox a square shows as tile, as squareGround
+ * gives it, or OVERVIEW_UNSEEN for a tile that is no pillbox. */
+static BYTE squareUnder(map *mp, bases *bs, BYTE x, BYTE y, BYTE tile) {
+  if (!scene3dGroundPillOfTile(tile, NULL, NULL)) return OVERVIEW_UNSEEN;
+  return squareGround(mp, bs, x, y);
+}
+
+/* The tile the ground of a square shows, worked out from its neighbours as
+ * the editor's 2D view does, with any pillbox or base on it left out. */
+static BYTE squareGround(map *mp, bases *bs, BYTE x, BYTE y) {
+  bool pending = s_lookPending && s_pendSet[x][y];
   BYTE terrain = pending ? s_pendTerrain[x][y] : (*mp)->mapItem[x][y];
   if (terrain >= MINE_START && terrain <= MINE_END) {
     terrain = (BYTE)(terrain - MINE_SUBTRACT);
@@ -400,12 +416,15 @@ static void mapToView(map *mp, pillboxes *pb, bases *bs, int x0, int y0,
     for (int y = y0; y <= y1; y++) {
       BYTE raw = (*mp)->mapItem[x][y];
       BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
+      BYTE under = squareUnder(mp, bs, (BYTE)x, (BYTE)y, tile);
       BYTE flags = (BYTE)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
                           ((raw >= MINE_START && raw <= MINE_END)
                                ? OVERVIEW_F_MINE : 0));
-      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags) {
+      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags ||
+          s_map->under[x][y] != under) {
         s_map->tile[x][y] = tile;
         s_map->flags[x][y] = flags;
+        s_map->under[x][y] = under;
         changed = true;
       }
       uint8_t height = (*mp)->height[x][y];
@@ -454,11 +473,13 @@ static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
         }
         s_subDone[x][y] = 1;
         BYTE tile = squareTile(mp, pb, bs, (BYTE)x, (BYTE)y);
+        BYTE under = squareUnder(mp, bs, (BYTE)x, (BYTE)y, tile);
         Scene3dSubstitute *sub = &s_subs[s_subCount];
         memset(sub, 0, sizeof *sub);
         sub->x = (uint8_t)x;
         sub->y = (uint8_t)y;
         sub->tile = tile;
+        sub->under = under;
         if (s_pendSet[x][y]) {
           BYTE raw = s_pendTerrain[x][y];
           sub->flags = (uint8_t)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
@@ -469,7 +490,9 @@ static void pendingToView(map *mp, pillboxes *pb, bases *bs) {
             sub->height = s_pendHeight[x][y];
           }
         } else {
-          if (tile == s_map->tile[x][y]) continue;
+          if (tile == s_map->tile[x][y] && under == s_map->under[x][y]) {
+            continue;
+          }
           sub->flags = s_map->flags[x][y];
         }
         s_subCount++;
@@ -596,6 +619,7 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
       return;
     }
     memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
+    memset(s_map->under, OVERVIEW_UNSEEN, sizeof s_map->under);
     s_mapDirty = true;
   }
   if (s_heights == NULL) {

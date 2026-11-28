@@ -226,7 +226,9 @@ typedef enum Scene3dGroundKind {
   SCENE3D_GROUND_BOAT,       /* river quad and a moored boat */
   SCENE3D_GROUND_BUILDING,   /* brick box SCENE3D_WALL_HEIGHT tall */
   SCENE3D_GROUND_HALF_BUILDING, /* four broken stumps of wall */
-  SCENE3D_GROUND_PILL,       /* grass quad and a pillbox */
+  SCENE3D_GROUND_PILL,       /* grass quad and a pillbox, where nothing is
+                                known of the ground under it
+                                (scene3dGroundTileBeneath) */
   SCENE3D_GROUND_BASE        /* the base tile as a quad and a base */
 } Scene3dGroundKind;
 
@@ -235,6 +237,16 @@ Scene3dGroundKind scene3dGroundKindOfTile(uint8_t tile);
 /* For a pillbox tile, its armour 0..15 and whether it is friendly. False for
  * any other tile. */
 bool scene3dGroundPillOfTile(uint8_t tile, int *armour, bool *friendly);
+
+/* The tile a square's ground is built from, given its tile and the ground
+ * the map memory holds under a pillbox there (OverviewMap::under): under,
+ * where tile is a pillbox's and under is ground a pillbox can be put down on;
+ * tile itself everywhere else. A pillbox with nothing known under it keeps
+ * its own tile, and so its kind, SCENE3D_GROUND_PILL, and is drawn on grass.
+ * The pillbox is then built standing on that ground: on the ground itself on
+ * land, and in water on the bed, or on a footing where the builder is built
+ * with one. */
+uint8_t scene3dGroundTileBeneath(uint8_t tile, uint8_t under);
 
 /* For a base tile, the owner's colour its model is drawn in: yellow for a
  * base nobody holds, green for the player's own or an ally's, red for an
@@ -347,6 +359,9 @@ void scene3dGroundImagesFree(Scene3dGroundImages *images);
 typedef struct Scene3dGroundSeen {
   uint8_t tile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   uint8_t look[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* The ground under a pillbox, OverviewMap::under, on a square whose tile
+     is a pillbox's; OVERVIEW_UNSEEN on every other. */
+  uint8_t under[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   /* How far a wall stands above each square, in height units, at
      tops[mx * 256 + my]: scene3dGroundTopsIn. Filled by scene3dGroundSync. */
   uint8_t tops[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];

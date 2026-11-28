@@ -124,7 +124,8 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             reach the thinning dies away */
   float4   uFadeAt[16];  /* x and z: where a tank or a builder stands, in
                             world space; w: how far round it trees are
-                            thinned all the way */
+                            thinned all the way; the first one's y: how much
+                            of its colour a tree thinned all the way loses */
   float4   uFoam;        /* rgb: what multiplies white water's colour, white
                             unless a skin gives another */
   float4   uGroundLayer[5]; /* for each of painted ground's surfaces, four
@@ -273,9 +274,15 @@ float sunAt(float3 worldPos) {
  * that is lit, eased as the ground builder eases it, so the change runs over
  * several squares; ground from a tile sheet reads its square's own. */
 float rememberedAt(float4 lit) {
-  float part = 1.0 - (uLit.y > 0.5 ? lit.g : lit.r);
+  float part = 1.0 - lit.g;
   if (uLit.y < 0.5) {
-    part = part * part * (3.0 - 2.0 * part);
+    /* Painted ground: a square out of sight is dimmed all the way whatever
+     * is round it, so a strip one square wide behind a pillbox shows as
+     * plainly as a whole field, and the eased share only carries the
+     * dimming a little way out over the ground beside it. */
+    float eased = 1.0 - lit.r;
+    eased = eased * eased * (3.0 - 2.0 * eased);
+    part = max(part, eased);
   }
   return saturate(part);
 }
@@ -3413,6 +3420,11 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.a = thin > 0.0 ? -input.distance : input.distance;
   } else if (uFade.y > 0.5 && uFade.y < 1.5) {
     colour.a = lerp(1.0, uFade.z, thin);
+    /* A thinned tree may lose its colour as well, by as much as the first
+     * of uFadeAt says in its y. */
+    float grey = dot(colour.rgb, float3(0.299, 0.587, 0.114));
+    colour.rgb = lerp(colour.rgb, float3(grey, grey, grey),
+                      saturate(thin * uFadeAt[0].y));
   }
   return colour;
 }

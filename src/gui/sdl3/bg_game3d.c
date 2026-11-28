@@ -127,9 +127,17 @@ static bool feedSquares(ServerSim *sim, int x0, int y0, int x1, int y1,
       BYTE tile = mapViewCalcSquare(sim, (BYTE)x, (BYTE)y, &mine, self);
       BYTE flags = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
                    (mine ? OVERVIEW_F_MINE : 0);
-      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags) {
+      /* The ground a pillbox stands on, which the view draws under it. */
+      BYTE under = OVERVIEW_UNSEEN;
+      if (serverSimPillExistsAt(sim, (BYTE)x, (BYTE)y) == TRUE) {
+        bool underMine = false;
+        under = mapViewCalcGround(sim, (BYTE)x, (BYTE)y, &underMine);
+      }
+      if (s_map->tile[x][y] != tile || s_map->flags[x][y] != flags ||
+          s_map->under[x][y] != under) {
         s_map->tile[x][y] = tile;
         s_map->flags[x][y] = flags;
+        s_map->under[x][y] = under;
         changed = true;
       }
     }
@@ -185,6 +193,7 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot) {
       return;
     }
     memset(s_map->tile, OVERVIEW_UNSEEN, sizeof s_map->tile);
+    memset(s_map->under, OVERVIEW_UNSEEN, sizeof s_map->under);
     s_scannedAll = false;
   }
   if (s_heights == NULL) {

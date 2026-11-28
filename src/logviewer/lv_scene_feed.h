@@ -46,6 +46,8 @@ extern "C" {
 #define LV_SCENE_MAX_THINGS 256
 #define LV_SCENE_NAME_LEN   64
 #define LV_SCENE_MAX_ITEMS  32  /* every pillbox and base there can be */
+#define LV_SCENE_NO_UNDER   0xFF /* LvSceneFeed::under where there is no
+                                    pillbox: the map memory's unseen */
 
 /* A tank as the 2D map draws it: mx/my and the offsets are the picture's top
  * left corner, half a square before the tank's centre, and frame carries the
@@ -82,6 +84,9 @@ typedef struct LvSceneThing {
 typedef struct LvSceneFeed {
   uint8_t      tile[LV_SCENE_MAP][LV_SCENE_MAP]; /* [x][y] tile number */
   uint8_t      mine[LV_SCENE_MAP][LV_SCENE_MAP]; /* [x][y] 1 for a shown mine */
+  /* [x][y] for a square with a pillbox on it, the tile its ground would
+   * show with the pillbox gone; LV_SCENE_NO_UNDER on every other square. */
+  uint8_t      under[LV_SCENE_MAP][LV_SCENE_MAP];
   bool         teamColours;  /* tanks, pillboxes and bases are drawn in
                                 their team's colour */
   /* With teamColours, every pillbox and base on the map. None without. */

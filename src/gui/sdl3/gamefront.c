@@ -448,6 +448,9 @@ bool  gameFrontView3dHudPillArmour = TRUE;
 bool  gameFrontView3dHudBaseBeams = TRUE;
 bool  gameFrontView3dGrid = TRUE;
 bool  gameFrontView3dShake = TRUE;
+bool  gameFrontView3dNorthUp = FALSE;
+float gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
+float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
 bool  gameFrontView3dCloudsOverhead = TRUE;
 bool  gameFrontView3dTankSmoke = TRUE;
@@ -5552,6 +5555,20 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   gameFrontView3dGrid = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Camera Shake", "Yes", buff, FILENAME_MAX);
   gameFrontView3dShake = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View North Up", "No", buff, FILENAME_MAX);
+  gameFrontView3dNorthUp = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Top Angle", "90", buff, FILENAME_MAX);
+  gameFrontView3dTopAngle = (float)atof(buff);
+  if (!(gameFrontView3dTopAngle >= VIEW3D_TOP_ANGLE_MIN) ||
+      gameFrontView3dTopAngle > VIEW3D_TOP_ANGLE_MAX) {
+    gameFrontView3dTopAngle = VIEW3D_TOP_ANGLE_MAX;
+  }
+  prefsGetString("WINDOW", "3D View Turn Time", "0.5", buff, FILENAME_MAX);
+  gameFrontView3dTurnTime = (float)atof(buff);
+  if (!(gameFrontView3dTurnTime >= 0.0f) ||
+      gameFrontView3dTurnTime > VIEW3D_TURN_TIME_MAX) {
+    gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
+  }
   prefsGetString("WINDOW", "3D View Clouds", "Yes", buff, FILENAME_MAX);
   gameFrontView3dClouds = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Clouds Overhead", "Yes", buff,
@@ -6190,6 +6207,12 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dGrid));
   prefsSetString("WINDOW", "3D View Camera Shake",
                  TRUEFALSE_TO_STR(gameFrontView3dShake));
+  prefsSetString("WINDOW", "3D View North Up",
+                 TRUEFALSE_TO_STR(gameFrontView3dNorthUp));
+  SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dTopAngle);
+  prefsSetString("WINDOW", "3D View Top Angle", buff);
+  SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dTurnTime);
+  prefsSetString("WINDOW", "3D View Turn Time", buff);
   prefsSetString("WINDOW", "3D View Clouds",
                  TRUEFALSE_TO_STR(gameFrontView3dClouds));
   prefsSetString("WINDOW", "3D View Clouds Overhead",

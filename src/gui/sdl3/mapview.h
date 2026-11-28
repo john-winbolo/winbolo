@@ -161,6 +161,10 @@ void mapViewDrawLGMs(MapViewCtx *ctx, screenLgm *lgms,
    selfPlayer = NEUTRAL (0xFF) for "no self" (bg_game case). */
 BYTE mapViewCalcSquare(ServerSim *sim, BYTE mapX, BYTE mapY, bool *outMine, BYTE selfPlayer);
 
+/* The tile the ground of a square shows with any pillbox or base on it left
+   out: what mapViewCalcSquare returns for a square with neither on it. */
+BYTE mapViewCalcGround(ServerSim *sim, BYTE mapX, BYTE mapY, bool *outMine);
+
 /* Max tile buffer dimensions for mapViewRenderCentered */
 #define MAPVIEW_MAX_TILES_W 256
 #define MAPVIEW_MAX_TILES_H 256

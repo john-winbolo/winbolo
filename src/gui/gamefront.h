@@ -1210,6 +1210,18 @@ extern bool  gameFrontView3dHudBaseBeams;
    camera shaking at an explosion near the tank. */
 extern bool  gameFrontView3dGrid;
 extern bool  gameFrontView3dShake;
+/* The 3D camera's own choices. North kept up: the camera never turns with
+   the tank, and close in it looks north at the tank from higher up. The
+   angle it looks down at from as far out as it goes, in degrees below the
+   horizon: 90 straight down, less a tilted picture. And how many seconds its
+   turn behind the tank is smoothed over, 0 for a camera that turns at once. */
+#define VIEW3D_TOP_ANGLE_MIN     45.0f
+#define VIEW3D_TOP_ANGLE_MAX     90.0f
+#define VIEW3D_TURN_TIME_MAX     1.5f
+#define VIEW3D_TURN_TIME_DEFAULT 0.5f
+extern bool  gameFrontView3dNorthUp;
+extern float gameFrontView3dTopAngle;
+extern float gameFrontView3dTurnTime;
 /* The 3D view's little drifting clouds: whether there are any, and whether
    they are also seen overhead while the camera is below them. The second
    does nothing with the first off. */

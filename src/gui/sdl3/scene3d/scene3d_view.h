@@ -369,6 +369,15 @@ bool scene3dViewGunsightOutline(const Scene3dView *v, float xy[16]);
  * background game is not. */
 void scene3dViewSetShake(Scene3dView *v, bool on);
 
+/* The player's choices for the camera (scene3d_camera.h): north kept up
+ * (scene3dCameraSetNorthUp), how far below the horizon it looks at the top of
+ * the slide in degrees (scene3dCameraSetTopPitch), and how many seconds its
+ * turn behind the tank is smoothed over (scene3dCameraSetTurnTime). Unless
+ * set, a camera that turns with the tank at once and goes to straight down. */
+void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp);
+void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees);
+void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds);
+
 /* Drops the tracks, scorch marks, wrecks and other effects remembered from
  * earlier frames and keeps the ground: for a jump in time, where what is
  * remembered did not lead up to the moment now shown. */

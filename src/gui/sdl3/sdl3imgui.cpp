@@ -1780,6 +1780,15 @@ static bool panelsShareKeyboard(void) {
     return panelsStandInForPopOuts() && !inputGamepadIsConnected();
 }
 
+/* The status column of the frame that fills the window (the full screen map
+   and the 3D view), in window pixels, and the ImGui frame it was last laid
+   out in: the place the vote and alliance panels take while that frame is
+   up. A frame count of -10 is never. */
+static struct {
+    int   frame;
+    float xl, xr, y;
+} s_fullFrameAnchor = { -10, 0.0f, 0.0f, 0.0f };
+
 #if defined(WINBOLO_SCENE3D)
 /* -------------------------------------------------------
  * The 3D main view
@@ -2038,7 +2047,11 @@ static void view3dPlaceWindow(ClientSim *cs) {
     clientMutexWaitFor();
     if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
         clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
-        float angle = (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+        /* With north kept up the camera looks north whichever way the tank
+           faces, and that is the way the window goes. */
+        float angle = gameFrontView3dNorthUp
+            ? 0.0f
+            : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
         float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
         int midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
         int midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
@@ -3097,14 +3110,18 @@ static void view3dBuildStrip(const OverviewHudLayout *hud, float rx, float ry,
    square under it, and that square stays the choice, with the pointer carried
    along to stay on it, while the tank drives or turns and the picture moves
    under a resting hand. A click then builds where the player pointed and not
-   on whatever has slid under the pointer since. When the square leaves the
-   picture the choice is dropped, and a click builds nothing until the mouse
-   is moved again. */
+   on whatever has slid under the pointer since.
+
+   Only the hand moving the mouse changes the choice. A turn of the camera
+   may take the square out of the picture, behind the camera, or under a
+   panel or the corner map: the pointer is then left where it is and is not
+   carried there, the square stays the choice, and a click still builds on
+   it, so a pillbox put down as cover can be mended while driving or turning
+   away from it. The pointer goes back onto the square when it can be
+   reached again. */
 #define VIEW3D_LATCH_WARPS 4
 static struct {
     bool   on;             /* a square is chosen */
-    bool   needHand;       /* the choice was lost: nothing is picked until
-                              the mouse moves */
     int    x, y;           /* the chosen square */
     float  offX, offY;     /* where on the picture the pointer sat, from the
                               middle of the square as the picture had it */
@@ -3112,11 +3129,14 @@ static struct {
        back a frame or two later and is not the player moving the mouse. */
     ImVec2 warp[VIEW3D_LATCH_WARPS];
     int    warps;
+    /* The corner map as it is drawn this frame, as left, top, right and
+       bottom from the scene's corner, all 0 for none: the pointer is not
+       carried onto it. */
+    float  inset[4];
 } s_view3dLatch;
 
 static void view3dLatchForget(void) {
     s_view3dLatch.on = false;
-    s_view3dLatch.needHand = false;
     s_view3dLatch.warps = 0;
 }
 
@@ -3160,11 +3180,10 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
         *mapY = s_view3dLatch.y;
         return true;
     }
-    if (moved || (!s_view3dLatch.on && !s_view3dLatch.needHand)) {
+    if (moved || !s_view3dLatch.on) {
         int x = 0, y = 0;
         float sx = 0.0f, sy = 0.0f;
         s_view3dLatch.warps = 0;
-        s_view3dLatch.needHand = false;
         s_view3dLatch.on = scene3dViewPickSquare(view, mouse.x - rx,
                                                  mouse.y - ry, &x, &y);
         if (!s_view3dLatch.on) return false;
@@ -3199,11 +3218,17 @@ static bool view3dPointerSquare(Scene3dView *view, bool usable, float rx,
             s_view3dLatch.offX = s_view3dLatch.offY = 0.0f;
         }
     }
-    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh) {
-        s_view3dLatch.on = false;
-        s_view3dLatch.needHand = true;
-        s_view3dLatch.warps = 0;
-        return false;
+    /* Out of the picture, behind the camera, or under a panel or the corner
+       map: the pointer cannot go there, and stays where it is. The square
+       is still the choice. */
+    const float *in = s_view3dLatch.inset;
+    if (!inFront || px < 0.0f || py < 0.0f || px >= rw || py >= rh ||
+        view3dUnderPanel(px, py, VIEW3D_PANEL_BUILD, VIEW3D_PANEL_NEWSWIRE) ||
+        (in[2] > in[0] && px >= in[0] && px <= in[2] && py >= in[1] &&
+         py <= in[3])) {
+        *mapX = s_view3dLatch.x;
+        *mapY = s_view3dLatch.y;
+        return true;
     }
     /* Not while the smart-ping pie is open, which picks its wedge from
        where the pointer is, nor in a window the player is not using. */
@@ -3667,6 +3692,14 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     pingOverlaySetScene3dSurface(rx, ry, rw, rh, onMap && !waiting, view,
                                  clear);
     if (waiting) view3dLatchForget();
+    /* Where the corner map is, for the pointer not to be carried onto it. */
+    SDL_zeroa(s_view3dLatch.inset);
+    if (insetSize > 0.0f) {
+        s_view3dLatch.inset[0] = insetLeft - rx;
+        s_view3dLatch.inset[1] = insetTop - ry;
+        s_view3dLatch.inset[2] = insetLeft - rx + insetSize;
+        s_view3dLatch.inset[3] = insetTop - ry + insetSize;
+    }
     bool picked = view3dPointerSquare(view, onMap && !waiting, rx, ry, rw, rh,
                                       &mx, &my);
     sdl3DrawSetScene3dHoverSquare(picked ? mx : -1, picked ? my : -1);
@@ -5061,6 +5094,19 @@ static void renderOverviewInWindow(ClientSim *cs) {
            path keys off the item being active, not hovered. */
         OverviewHudLayout hud;
         bool haveHud    = sdl3DrawGetOverviewHudLayout(&hud);
+        /* Where the vote and alliance panels go while this frame is up
+           (autoPanelComputeAnchors): over the status column, or against the
+           frame's right side where there is no column. */
+        s_fullFrameAnchor.frame = ImGui::GetFrameCount();
+        s_fullFrameAnchor.y     = ry + (haveHud ? hud.columnY : 0.0f);
+        if (haveHud && hud.columnW > 0.0f) {
+            s_fullFrameAnchor.xl = rx + hud.columnX;
+            s_fullFrameAnchor.xr = rx + hud.columnX + hud.columnW;
+        } else {
+            s_fullFrameAnchor.xr = rx + rw;
+            s_fullFrameAnchor.xl = s_fullFrameAnchor.xr - 200.0f;
+            if (s_fullFrameAnchor.xl < rx) s_fullFrameAnchor.xl = rx;
+        }
         bool overBuild  = false;
         bool overStatus = false;
         bool overNews   = false;
@@ -9417,6 +9463,16 @@ static void autoPanelComputeAnchors(float *anchorXL, float *anchorXR,
             if (anchorY)  *anchorY  = (float)vpY + ImGui::GetStyle().ItemSpacing.y;
             return;
         }
+    }
+    /* The full screen map and the 3D view fill the window and have the
+     * status column where their own layout puts it, not where the classic
+     * screen has it: the classic anchors below put the panel mostly off the
+     * window's right side there. */
+    if (ImGui::GetFrameCount() - s_fullFrameAnchor.frame <= 1) {
+        if (anchorXL) *anchorXL = s_fullFrameAnchor.xl;
+        if (anchorXR) *anchorXR = s_fullFrameAnchor.xr;
+        if (anchorY)  *anchorY  = s_fullFrameAnchor.y;
+        return;
     }
     int rawZoom = sdl3DrawGetZoomFactor();
     if (rawZoom < 1) rawZoom = 1;

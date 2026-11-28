@@ -49,7 +49,12 @@
  *  everything on it, and --map a map file, both built by the
  *  3D view's own ground and model builders, textured from
  *  the tile sheet and seen through its camera rig: --slide 0
- *  is the chase camera and 1 is straight down. --zoom moves
+ *  is the chase camera and 1 is straight down. --north-up
+ *  keeps north up at every slide and --top-angle is how far
+ *  below the horizon the camera looks at slide 1, as the 3D
+ *  view's own two settings do. --sight-shadows marks strips
+ *  of ground near the tank as out of its sight, as line of
+ *  sight leaves behind a pillbox. --zoom moves
  *  the eye along its line of sight as the 3D view's zoom
  *  does: 1 is the rig's own distance and 6 the furthest the
  *  view goes, where clouds lie under the eye. --no-clouds
@@ -57,6 +62,11 @@
  *  overhead, and --no-overhead only those overhead, as the
  *  view's two cloud settings do. --heading
  *  turns the tank the camera follows (0..255, 0 is north).
+ *  --scene pills stands pillboxes on each ground a pillbox
+ *  can be put down on, drawn as that ground, round a tank
+ *  looking north at them; --pill-ground draws the ground
+ *  under the pillboxes of the sample map or a map file the
+ *  same way, where without it they stand on grass.
  *  --scene models stands every model in rows on a floor, and
  *  --scene effects the shell and each stage of the explosion
  *  in a row, west to east, with a puff of smoke in front of
@@ -111,6 +121,7 @@
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
+#include "../gui/sdl3/scene3d/scene3d_reveal.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
 #include "../gui/sdl3/scene3d/scene3d_gltf.h"
@@ -417,12 +428,10 @@ static uint8_t shotTerrainAt(const ShotMap *m, int x, int y) {
   return m->terrain[x][y];
 }
 
-/* The tile the game would draw on a square: the terrain and its eight
- * neighbours through the same calculators the game uses. */
-static uint8_t shotTileAt(const ShotMap *m, int x, int y) {
-  if (m->item[x][y] != 0) {
-    return m->item[x][y];
-  }
+/* The tile the game would draw on a square with no pillbox or base on it:
+ * the terrain and its eight neighbours through the same calculators the game
+ * uses. */
+static uint8_t shotGroundTileAt(const ShotMap *m, int x, int y) {
   uint8_t al = shotTerrainAt(m, x - 1, y - 1), a = shotTerrainAt(m, x, y - 1);
   uint8_t ar = shotTerrainAt(m, x + 1, y - 1), l = shotTerrainAt(m, x - 1, y);
   uint8_t r = shotTerrainAt(m, x + 1, y), bl = shotTerrainAt(m, x - 1, y + 1);
@@ -437,6 +446,15 @@ static uint8_t shotTileAt(const ShotMap *m, int x, int y) {
     case CRATER:   return screenCalcCrater(al, a, ar, l, r, bl, b, br);
     default:       return m->terrain[x][y];
   }
+}
+
+/* The tile the game would draw on a square: its pillbox or base, or else its
+ * ground. */
+static uint8_t shotTileAt(const ShotMap *m, int x, int y) {
+  if (m->item[x][y] != 0) {
+    return m->item[x][y];
+  }
+  return shotGroundTileAt(m, x, y);
 }
 
 static void shotFill(ShotMap *m, int x0, int y0, int x1, int y1,
@@ -569,6 +587,44 @@ static void shotSampleMap(ShotMap *m) {
   m->mine[40][37] = 1;
 }
 
+/* Where the pillbox map's tank stands. */
+#define PILLS_TANK_MX 40
+#define PILLS_TANK_MY 50
+
+/* A small island with pillboxes on every ground the game lets one be put
+ * down on, north of a tank at (40, 50) looking north: in the middle of a
+ * paved block of road and on a single road, on swamp, rubble, a crater,
+ * forest and plain grass, and in a river, out in it and by its bank. */
+static void shotPillsMap(ShotMap *m) {
+  memset(m, 0, sizeof *m);
+  memset(m->terrain, DEEP_SEA, sizeof m->terrain);
+  m->focusX = PILLS_TANK_MX;
+  m->focusY = PILLS_TANK_MY;
+
+  shotFill(m, 22, 26, 60, 58, GRASS);
+  /* The front row, nearest the tank. */
+  shotFill(m, 33, 42, 37, 46, ROAD);    /* a paved block */
+  m->item[35][44] = PILL_EVIL_15;
+  shotFill(m, 40, 38, 40, 47, ROAD);    /* a single road, north to south */
+  m->item[40][44] = PILL_GOOD_15;
+  shotFill(m, 43, 43, 45, 45, SWAMP);
+  m->item[44][44] = PILL_EVIL_14 + 6;   /* armour 8 */
+  /* The second row. */
+  shotFill(m, 34, 37, 36, 39, RUBBLE);
+  m->item[35][38] = PILL_EVIL_15;
+  shotFill(m, 37, 37, 38, 39, CRATER);
+  m->item[38][38] = PILL_EVIL_15;
+  shotFill(m, 42, 37, 44, 39, FOREST);
+  m->item[43][38] = PILL_GOOD_15;
+  m->item[30][44] = PILL_EVIL_15;      /* on plain grass */
+  /* A river to the east: one pillbox out in it, one by its bank. */
+  shotFill(m, 47, 32, 52, 48, RIVER);
+  m->item[49][40] = PILL_EVIL_15;
+  m->item[47][45] = PILL_GOOD_15;
+  /* And one on the deep sea off the island's north shore. */
+  m->item[40][25] = PILL_EVIL_15;
+}
+
 /* Reads a map file's terrain, pillboxes and bases. The squares are left
  * where the file puts them (the game moves a map to the middle on loading).
  * Pillboxes are drawn hostile and bases neutral. */
@@ -662,10 +718,48 @@ out:
 /* Fills the map memory the ground builder reads: tiles for every square
  * within MAP_BUILD_HALF of the focus, live inside the block the server would
  * feed and remembered outside it. */
+/* Set by --sight-shadows. */
+static bool gSightShadows = false;
+/* Set once the drawer has been given what is in sight (shotLightByDrawer):
+   the ground is then drawn as the game draws it, dimmed as it is drawn. */
+static bool gDrawLit = false;
+
+/* Hands the drawer what is in sight on the map, as the game's own view
+   does, and marks every known square live so the ground is built as if all
+   of it were in sight: the dimming of what is not is then the drawer's,
+   which is the way the game shows it. */
+static bool shotLightByDrawer(Scene3dGpu *gpu, OverviewMap *om, bool tiles) {
+  Scene3dReveal *reveal = malloc(sizeof *reveal);
+  uint8_t *texels = malloc((size_t)MAP_ARRAY_SIZE * MAP_ARRAY_SIZE * 4);
+  bool ok = reveal != NULL && texels != NULL;
+  if (ok) {
+    scene3dRevealReset(reveal);
+    scene3dRevealAim(reveal, om);
+    scene3dRevealSettle(reveal);
+    scene3dRevealTexels(reveal, texels);
+    ok = scene3dGpuSetLitMap(gpu, texels, tiles);
+  }
+  if (ok) {
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+      for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+        if (om->tile[x][y] != OVERVIEW_UNSEEN) {
+          om->flags[x][y] |= OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+          om->flags[x][y] &= (uint8_t)~OVERVIEW_F_HIDDEN;
+        }
+      }
+    }
+    gDrawLit = true;
+  }
+  free(reveal);
+  free(texels);
+  return ok;
+}
+
 static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
-                             int liveHalf) {
+                             int liveHalf, bool pillGround) {
   memset(om, 0, sizeof *om);
   memset(om->tile, OVERVIEW_UNSEEN, sizeof om->tile);
+  memset(om->under, OVERVIEW_UNSEEN, sizeof om->under);
   for (int x = 1; x < MAP_ARRAY_SIZE - 1; x++) {
     for (int y = 1; y < MAP_ARRAY_SIZE - 1; y++) {
       int dx = abs(x - m->focusX), dy = abs(y - m->focusY);
@@ -673,8 +767,25 @@ static void shotFillOverview(OverviewMap *om, const ShotMap *m, bool allLive,
         continue;
       }
       om->tile[x][y] = shotTileAt(m, x, y);
+      /* With pillGround, the ground under each pillbox as the game's map
+         memory keeps it; without, nothing is known of it and the pillbox
+         stands on grass. */
+      if (pillGround && scene3dGroundPillOfTile(m->item[x][y], NULL, NULL)) {
+        om->under[x][y] = shotGroundTileAt(m, x, y);
+      }
       bool live = allLive ||
                   (dx <= liveHalf && dy <= liveHalf);
+      /* With sightShadows, strips of ground inside the block that the tank
+         cannot see into, as line of sight leaves behind a pillbox or a
+         wall: one square wide to the north-west, two wide to the north-east
+         and a wedge to the east. */
+      if (gSightShadows && live) {
+        int sx = x - m->focusX, sy = y - m->focusY;
+        if ((sx == -3 && sy <= -2) || ((sx == 3 || sx == 4) && sy <= -2) ||
+            (sx >= 3 && sy >= 1 && sy <= 1 + (sx - 3) / 2)) {
+          live = false;
+        }
+      }
       om->flags[x][y] = (uint8_t)((live ? (OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT)
                                         : 0) |
                                   (m->mine[x][y] ? OVERVIEW_F_MINE : 0));
@@ -1766,6 +1877,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       const ShotChunkImages *images = scene->chunkImages[i];
       draw.mesh = scene->chunk[i];
       draw.texture = scene->atlasTex;
+      draw.flags = gDrawLit ? SCENE3D_DRAW_LIT : 0;
       scene3dGpuFrameDraw(gpu, &draw);
       for (int k = 0; images != NULL && k < images->count; k++) {
         draw.mesh = images->mesh[k];
@@ -1800,6 +1912,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 #define SCENE_EFFECTS 3 /* the shell and each stage of the explosion */
 #define SCENE_HERO   4 /* a headland, the sea and an island, for pictures */
 #define HERO_SHOTS   6 /* the hero scene's cameras (--hero-shot) */
+#define SCENE_PILLS  5 /* pillboxes on every ground they stand on */
 
 typedef struct Options {
   const char *out;
@@ -1815,6 +1928,9 @@ typedef struct Options {
   int         scene;      /* SCENE_* */
   const char *map;        /* a map file, or NULL */
   float       slide;      /* the camera rig's slide for the map scenes */
+  bool        northUp;    /* north kept up at every slide */
+  float       topAngle;   /* degrees below the horizon at slide 1; 0 is
+                             straight down */
   float       zoom;       /* and how far out the eye is, as the 3D view's
                              zoom: 1 is the rig's own distance */
   int         heading;    /* the followed tank's facing, 0..255 */
@@ -1892,6 +2008,7 @@ typedef struct Options {
   bool        tiles;      /* ground drawn from the tile sheet, not painted */
   const char *heights;    /* a file of 256x256 height bytes, or NULL */
   bool        hills;      /* made-up hills and a cliff under the sample map */
+  bool        pillGround; /* the ground under each pillbox is known */
   bool        noBeams;    /* no beams over the bases */
   const char *build;      /* the play is instead a builder making this on a
                              square ahead of the player's tank: wall, half
@@ -1929,9 +2046,11 @@ static int usage(void) {
           "                   [--fov degrees] [--msaa 1|2|4|8]\n"
           "                   [--fog start,end] [--tile path/to/tile.bmp]\n"
           "                   [--compose] [--skin folder]\n"
-          "       Scene3dShot --scene sample|models|effects|hero\n"
+          "       Scene3dShot --scene sample|models|effects|hero|pills\n"
           "                   [--slide 0..1]\n"
           "                   [--zoom 0.4..6]\n"
+          "                   [--north-up] [--top-angle 45..90]\n"
+          "                   [--sight-shadows]\n"
           "                   [--heading 0..255] [--time seconds]\n"
           "                   [--all-live] [--tiles] [--plain]\n"
           "                   [--no-beams] [--no-clouds] [--no-overhead]\n"
@@ -1946,6 +2065,9 @@ static int usage(void) {
           "       and --rubble x,y[,x,y...] make those squares half\n"
           "       buildings or rubble\n"
           "       --hills puts made-up hills under the sample map\n"
+          "       --pill-ground draws the ground under each pillbox as\n"
+          "       what the map has there, as --scene pills does, and not\n"
+          "       as grass\n"
           "       --chunks prints each ground chunk's triangles\n"
           "       --quality low|medium|high|ultra; --frames N times N frames;\n"
           "       --flags N adds SCENE3D_FRAME_* bits to the frame\n"
@@ -2105,6 +2227,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->allLive = true;
       continue;
     }
+    if (strcmp(arg, "--sight-shadows") == 0) {
+      gSightShadows = true;
+      continue;
+    }
+    if (strcmp(arg, "--north-up") == 0) {
+      o->northUp = true;
+      continue;
+    }
     if (strcmp(arg, "--no-clouds") == 0) {
       o->noClouds = true;
       continue;
@@ -2132,6 +2262,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--hills") == 0) {
       o->hills = true;
+      continue;
+    }
+    if (strcmp(arg, "--pill-ground") == 0) {
+      o->pillGround = true;
       continue;
     }
     if (strcmp(arg, "--sink") == 0) {
@@ -2225,6 +2359,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
         o->scene = SCENE_BOARD;
       } else if (strcmp(value, "hero") == 0) {
         o->scene = SCENE_HERO;
+      } else if (strcmp(value, "pills") == 0) {
+        o->scene = SCENE_PILLS;
+        o->pillGround = true;
       } else {
         return false;
       }
@@ -2233,6 +2370,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->scene = SCENE_SAMPLE;
     } else if (strcmp(arg, "--slide") == 0) {
       o->slide = (float)atof(value);
+    } else if (strcmp(arg, "--top-angle") == 0) {
+      o->topAngle = (float)atof(value);
+      if (!(o->topAngle > 0.0f)) return false;
     } else if (strcmp(arg, "--zoom") == 0) {
       o->zoom = (float)atof(value);
       if (!(o->zoom > 0.0f)) return false;
@@ -3766,7 +3906,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (o->build != NULL && lgm[0].mx == 0) lgms = NULL;
     if (changed) {
       unsigned generation = om->generation + 1u;
-      shotFillOverview(om, map, o->allLive, o->liveHalf);
+      shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
       om->generation = generation;
     }
     ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
@@ -4296,6 +4436,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dCameraInit(&cam);
   scene3dCameraSetViewport(&cam, (float)o->width, (float)o->height);
   scene3dCameraSetSlide(&cam, o->slide);
+  scene3dCameraSetNorthUp(&cam, o->northUp);
+  if (o->topAngle > 0.0f) scene3dCameraSetTopPitch(&cam, o->topAngle);
   /* Tanks lean smoothly here, through scene3dEntityModelMatrix. */
   scene3dEntitiesLeanInMatrix(true);
   /* A skin's explosion is placed as it is. The drawer tells the entity
@@ -4321,7 +4463,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ok = gHeights != NULL;
     if (ok) {
       heroMap(&map, gHeights);
-      shotFillOverview(om, &map, true, o->liveHalf);
+      shotFillOverview(om, &map, true, o->liveHalf, o->pillGround);
       /* The whole map live, so the sea runs on past where the map scenes
          stop building and no remembered ground shows at the edge of a wide
          view. */
@@ -4362,6 +4504,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       if (!ok) {
         fprintf(stderr, "Scene3dShot: could not read map %s\n", o->map);
       }
+    } else if (o->scene == SCENE_PILLS) {
+      shotPillsMap(&map);
     } else {
       shotSampleMap(&map);
     }
@@ -4411,7 +4555,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
     }
     if (ok) {
-      shotFillOverview(om, &map, o->allLive, o->liveHalf);
+      shotFillOverview(om, &map, o->allLive, o->liveHalf, o->pillGround);
       if (o->unseenGiven) {
         for (int x = o->unseen[0]; x <= o->unseen[2]; x++) {
           for (int y = o->unseen[1]; y <= o->unseen[3]; y++) {
@@ -4423,6 +4567,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
           }
         }
       }
+      if (gSightShadows) ok = shotLightByDrawer(gpu, om, o->tiles);
       shotBuildAtlas(&atlas, sheetW, sheetH);
       /* Ultra quality builds its own buildings, wrecks and rubble. */
       scene3dGroundSetUltra(o->quality == SCENE3D_QUALITY_ULTRA);
@@ -4431,10 +4576,10 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                                      sheetH, false)
                            : scene3dGpuTextureCreateAtlas(
                                  gpu, sheetPixels, sheetW, sheetH, TILE_SIZE_X);
-      ok = scene.atlasTex != NULL &&
+      ok = ok && scene.atlasTex != NULL &&
            mapSceneBuildGround(gpu, &scene, om, o->tiles ? &atlas : NULL);
     }
-    if (ok && o->map == NULL) {
+    if (ok && o->map == NULL && o->scene == SCENE_SAMPLE) {
       float enemy[2] = {o->enemyX, o->enemyZ};
       ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading,
                                      map.focusX, map.focusY,

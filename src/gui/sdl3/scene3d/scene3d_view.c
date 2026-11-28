@@ -3349,6 +3349,24 @@ void scene3dViewSetShake(Scene3dView *v, bool on) {
   }
 }
 
+void scene3dViewSetCameraNorthUp(Scene3dView *v, bool northUp) {
+  if (v != NULL) {
+    scene3dCameraSetNorthUp(&v->camera, northUp);
+  }
+}
+
+void scene3dViewSetCameraTopPitch(Scene3dView *v, float degrees) {
+  if (v != NULL) {
+    scene3dCameraSetTopPitch(&v->camera, degrees);
+  }
+}
+
+void scene3dViewSetCameraTurnTime(Scene3dView *v, float seconds) {
+  if (v != NULL) {
+    scene3dCameraSetTurnTime(&v->camera, seconds);
+  }
+}
+
 void scene3dViewForgetEffects(Scene3dView *v) {
   if (v != NULL) {
     scene3dEntitiesResetIn(v->entities);

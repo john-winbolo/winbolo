@@ -1826,3 +1826,182 @@ done:
     free(om);
     return rc;
 }
+
+/* Whether the mesh has a triangle lying on square (mx, my), its middle
+ * inside the square, whose texture coordinates lie inside rect. */
+static bool squareHasUv(const Scene3dMesh *m, int mx, int my,
+                        const Scene3dUvRect *rect) {
+    uint32_t t;
+    for (t = 0; t < m->indexCount / 3; t++) {
+        const Scene3dVertex *a = &m->verts[m->indices[t * 3]];
+        const Scene3dVertex *b = &m->verts[m->indices[t * 3 + 1]];
+        const Scene3dVertex *c = &m->verts[m->indices[t * 3 + 2]];
+        float cx = (a->pos[0] + b->pos[0] + c->pos[0]) / 3.0f;
+        float cz = (a->pos[2] + b->pos[2] + c->pos[2]) / 3.0f;
+        if (cx < (float)mx || cx > (float)(mx + 1) || cz < (float)my ||
+            cz > (float)(my + 1)) {
+            continue;
+        }
+        if (a->uv[0] >= rect->u0 && a->uv[0] <= rect->u1 &&
+            a->uv[1] >= rect->v0 && a->uv[1] <= rect->v1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The highest point of anything built over the middle of square (mx, my),
+ * which on a pillbox's square is the top of its cap. */
+static float squareTop(const Scene3dMesh *m, int mx, int my) {
+    float top = -1000.0f;
+    uint32_t i;
+    for (i = 0; i < m->vertCount; i++) {
+        const Scene3dVertex *v = &m->verts[i];
+        if (v->pos[0] < (float)mx + 0.3f || v->pos[0] > (float)mx + 0.7f ||
+            v->pos[2] < (float)my + 0.3f || v->pos[2] > (float)my + 0.7f) {
+            continue;
+        }
+        if (v->pos[1] > top) top = v->pos[1];
+    }
+    return top;
+}
+
+/* The ground under a pillbox: which of what the map memory holds there is
+ * taken as the ground (scene3dGroundTileBeneath), that the ground is drawn
+ * as that ground with the pillbox over it, that a pillbox nothing is known
+ * to stand on is drawn on grass as before, that a pillbox in water stands
+ * down in it, and that a change to the ground under a pillbox alone is a
+ * change the record finds. */
+int run_scene3d_ground_pill_under(void) {
+    OverviewMap *om = makeMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    Scene3dMesh m, plain;
+    Scene3dAtlas atlas;
+    const int px = X0 + 7, py = Y0 + 7;
+    float onGrass, inWater;
+    int x, y;
+
+    UT_ASSERT(om != NULL && seen != NULL);
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&plain);
+
+    /* Ground a pillbox can be put down on is taken; nothing known, a wall, a
+     * boat, another pillbox or a base is not, and the pillbox's own tile is
+     * kept. A square with no pillbox keeps its tile whatever under holds. */
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, ROAD_HORZ) == ROAD_HORZ);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_GOOD_0, SWAMP) == SWAMP);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_3, RUBBLE) == RUBBLE);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, CRATER_SINGLE) ==
+              CRATER_SINGLE);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, FOREST_SINGLE) ==
+              FOREST_SINGLE);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, GRASS) == GRASS);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, RIVER_SOLID) ==
+              RIVER_SOLID);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, DEEP_SEA_SOLID) ==
+              DEEP_SEA_SOLID);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, ROAD_WATER9) ==
+              ROAD_WATER9);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, OVERVIEW_UNSEEN) ==
+              PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, BUILDING) == PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, BUILD_SINGLE) ==
+              PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, HALFBUILDING) ==
+              PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, BOAT_0) == PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, PILL_GOOD_15) ==
+              PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(PILL_EVIL_15, BASE_NEUTRAL) ==
+              PILL_EVIL_15);
+    UT_ASSERT(scene3dGroundTileBeneath(GRASS, ROAD_HORZ) == GRASS);
+    UT_ASSERT(scene3dGroundTileBeneath(BASE_GOOD, ROAD_HORZ) == BASE_GOOD);
+    UT_ASSERT(scene3dGroundTileBeneath(OVERVIEW_UNSEEN, ROAD_HORZ) ==
+              OVERVIEW_UNSEEN);
+
+    /* From the tile sheet: the ground under the pillbox is the road's tile
+     * once it is known, and grass's while it is not. */
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+    atlas.tile[ROAD_HORZ].u0 = 0.5f;
+    atlas.tile[ROAD_HORZ].v0 = 0.5f;
+    atlas.tile[ROAD_HORZ].u1 = 0.5625f;
+    atlas.tile[ROAD_HORZ].v1 = 0.5625f;
+    om->tile[px][py] = PILL_EVIL_15;
+    om->under[px][py] = OVERVIEW_UNSEEN;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
+    UT_ASSERT(squareHasUv(&m, px, py, &atlas.tile[GRASS]));
+    UT_ASSERT(!squareHasUv(&m, px, py, &atlas.tile[ROAD_HORZ]));
+    om->under[px][py] = ROAD_HORZ;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, &atlas, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_TILES));
+    UT_ASSERT(squareHasUv(&m, px, py, &atlas.tile[ROAD_HORZ]));
+    UT_ASSERT(!squareHasUv(&m, px, py, &atlas.tile[GRASS]));
+    /* A byte that is no ground a pillbox stands on, as a zeroed memory
+     * holds, builds just as nothing known does. */
+    om->under[px][py] = OVERVIEW_UNSEEN;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&plain, om, NULL, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    om->under[px][py] = 0;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, NULL, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(meshesEqual(&m, &plain));
+    onGrass = squareTop(&m, px, py);
+    UT_ASSERT_MSG(onGrass > 0.4f, "a pillbox on grass stands %.3f high",
+                  (double)onGrass);
+
+    /* In the middle of a river it stands down in the water: its top is as
+     * far below where it is on grass as the river's surface is under the
+     * ground or more, whether or not it has a footing. */
+    for (x = px - 3; x <= px + 3; x++) {
+        for (y = py - 3; y <= py + 3; y++) om->tile[x][y] = RIVER_SOLID;
+    }
+    om->tile[px][py] = PILL_EVIL_15;
+    om->under[px][py] = RIVER_SOLID;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, NULL, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    inWater = squareTop(&m, px, py);
+    UT_ASSERT_MSG(inWater > 0.0f &&
+                      inWater < onGrass + SCENE3D_RIVER_LEVEL + 0.05f,
+                  "a pillbox in a river stands %.3f high, on grass %.3f",
+                  (double)inWater, (double)onGrass);
+    /* The same river with no pillbox has nothing standing over the square. */
+    om->tile[px][py] = RIVER_SOLID;
+    UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, NULL, NULL, CX, CY,
+                                            SCENE3D_GROUND_STYLE_PAINTED));
+    UT_ASSERT(squareTop(&m, px, py) < 0.0f);
+
+    /* The record: the ground under a pillbox changing is a change, on that
+     * square alone; under on a square with no pillbox is no change at all. */
+    om->tile[px][py] = PILL_EVIL_15;
+    om->under[px][py] = RIVER_SOLID;
+    scene3dGroundSeenReset(seen);
+    memset(dirty, 0, sizeof(dirty));
+    (void)scene3dGroundSync(seen, om, dirty);
+    memset(dirty, 0, sizeof(dirty));
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
+    om->under[px][py] = DEEP_SEA_SOLID;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+    UT_ASSERT(countDirty(dirty) == 1);
+    UT_ASSERT(seen->under[px][py] == DEEP_SEA_SOLID);
+    memset(dirty, 0, sizeof(dirty));
+    om->under[px + 1][py] = ROAD_HORZ;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 0);
+    UT_ASSERT(countDirty(dirty) == 0);
+    UT_ASSERT(seen->under[px + 1][py] == OVERVIEW_UNSEEN);
+    /* The pillbox going takes what was under it out of the record too. */
+    om->tile[px][py] = DEEP_SEA_SOLID;
+    UT_ASSERT(scene3dGroundSync(seen, om, dirty) == 1);
+    UT_ASSERT(seen->under[px][py] == OVERVIEW_UNSEEN);
+
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&plain);
+    free(seen);
+    free(om);
+    return 0;
+}

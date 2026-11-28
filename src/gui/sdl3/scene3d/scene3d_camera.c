@@ -278,6 +278,34 @@ void scene3dCameraSetOffTank(Scene3dCamera *cam, bool off) {
   cam->offTank = off;
 }
 
+void scene3dCameraSetNorthUp(Scene3dCamera *cam, bool northUp) {
+  cam->northUp = northUp;
+}
+
+void scene3dCameraSetTopPitch(Scene3dCamera *cam, float degrees) {
+  if (!(degrees >= SCENE3D_CAM_TOP_PITCH_MIN)) {
+    degrees = SCENE3D_CAM_TOP_PITCH_MIN;
+  }
+  if (degrees > SCENE3D_CAM_TOP_PITCH) degrees = SCENE3D_CAM_TOP_PITCH;
+  cam->topPitch = degrees;
+}
+
+void scene3dCameraSetTurnTime(Scene3dCamera *cam, float seconds) {
+  if (!(seconds > 0.0f)) seconds = 0.0f;
+  if (seconds > SCENE3D_CAM_TURN_TIME_MAX) seconds = SCENE3D_CAM_TURN_TIME_MAX;
+  if (seconds < SCENE3D_CAM_TURN_TIME_MIN) {
+    /* No smoothing, and no speed left over from any there was. */
+    seconds = 0.0f;
+    cam->followYawRate = 0.0f;
+  }
+  cam->turnTime = seconds;
+}
+
+/* How far below the horizon the rig looks at slide 1, in degrees. */
+static float rigTopPitch(const Scene3dCamera *cam) {
+  return cam->topPitch > 0.0f ? cam->topPitch : SCENE3D_CAM_TOP_PITCH;
+}
+
 /* How far ahead of its focus, along the way it faces, the camera looks:
    less round a thing that stands still, and none off the tank. */
 static float rigAhead(const Scene3dCamera *cam) {
@@ -342,7 +370,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
      further off, and looks straight at it. */
   const float item = cam->itemBlend;
   cam->pitch = lerp(lerp(SCENE3D_CAM_CHASE_PITCH, SCENE3D_CAM_ITEM_PITCH, item),
-                    SCENE3D_CAM_TOP_PITCH, powf(s, SCENE3D_CAM_PITCH_EASE)) *
+                    rigTopPitch(cam), powf(s, SCENE3D_CAM_PITCH_EASE)) *
                DEG_TO_RAD;
   /* A look round goes on top of the rig's own direction. With none, yaw and
      pitch are the rig's to the last bit. */
@@ -504,9 +532,11 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
   /* Behind a tank while the slide is low, and north up once it is past
      SCENE3D_CAM_FOLLOW_UNTIL or when what is watched faces no way at all.
      The turn from the one to the other is the same eased turn as any. */
-  float wantYaw = cam->item ? 0.0f
-                            : wrapPi(heading) *
-                                  scene3dCameraFollowWeight(cam->slide);
+  /* With north kept up a tank is watched as a thing with no heading is. */
+  const bool still = cam->item || cam->northUp;
+  float wantYaw = still ? 0.0f
+                        : wrapPi(heading) *
+                              scene3dCameraFollowWeight(cam->slide);
   float dx, dy, dz, wreck[3], taken;
   bool cut;
 
@@ -548,7 +578,8 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] = y;
     cam->focus[2] = z;
     cam->followYaw = wantYaw;
-    cam->itemBlend = cam->item ? 1.0f : 0.0f;
+    cam->followYawRate = 0.0f;
+    cam->itemBlend = still ? 1.0f : 0.0f;
     cam->offBlend = cam->offTank ? 1.0f : 0.0f;
     cam->placed = true;
   } else {
@@ -558,9 +589,23 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[1] += dy * move;
     cam->focus[2] += dz * move;
     /* Turn the short way round. */
-    cam->followYaw =
-        wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
-    cam->itemBlend += ((cam->item ? 1.0f : 0.0f) - cam->itemBlend) * turn;
+    if (cam->turnTime >= SCENE3D_CAM_TURN_TIME_MIN) {
+      /* Smoothed: a spring that just fails to overshoot, stepped so that it
+         holds steady at any frame time. It carries its speed from one update
+         to the next, so the turn has no sudden start. */
+      const float omega = 2.0f / cam->turnTime;
+      const float k = omega * dt;
+      const float decay =
+          1.0f / (1.0f + k + 0.48f * k * k + 0.235f * k * k * k);
+      const float gap = wrapPi(cam->followYaw - wantYaw);
+      const float carry = (cam->followYawRate + omega * gap) * dt;
+      cam->followYawRate = (cam->followYawRate - omega * carry) * decay;
+      cam->followYaw = wrapPi(wantYaw + (gap + carry) * decay);
+    } else {
+      cam->followYaw =
+          wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
+    }
+    cam->itemBlend += ((still ? 1.0f : 0.0f) - cam->itemBlend) * turn;
     if (cam->offTank) {
       cam->offBlend = 1.0f;
     } else if (cam->offBlend > 0.0f) {

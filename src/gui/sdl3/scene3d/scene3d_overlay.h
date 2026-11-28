@@ -54,8 +54,10 @@ extern "C" {
 #endif
 
 /* One square drawn in place of the map's: its tile and OVERVIEW_F_* flags,
- * and its height in height units when SCENE3D_SUBSTITUTE_HEIGHT is in bits;
- * without it the map's own height is kept. */
+ * the ground under it where the tile is a pillbox's (OverviewMap::under; 0, as
+ * a zeroed entry has, is taken for nothing known), and its height in height
+ * units when SCENE3D_SUBSTITUTE_HEIGHT is in bits; without it the map's own
+ * height is kept. */
 #define SCENE3D_SUBSTITUTE_HEIGHT 0x1u
 typedef struct Scene3dSubstitute {
   uint8_t x, y;
@@ -63,6 +65,7 @@ typedef struct Scene3dSubstitute {
   uint8_t flags;
   uint8_t height;
   uint8_t bits;
+  uint8_t under;
 } Scene3dSubstitute;
 
 /* The most substitutes kept: every square of the map. */

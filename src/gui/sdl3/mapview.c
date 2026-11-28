@@ -490,6 +490,13 @@ BYTE mapViewCalcSquare(ServerSim *sim, BYTE xValue, BYTE yValue, bool *outMine, 
     return returnValue;
   }
 
+  return mapViewCalcGround(sim, xValue, yValue, outMine);
+}
+
+BYTE mapViewCalcGround(ServerSim *sim, BYTE xValue, BYTE yValue, bool *outMine) {
+  BYTE returnValue;
+  *outMine = false;
+
   /* Regular terrain with adjacency */
   BYTE currentPos = serverSimGetMapTerrain(sim, xValue, yValue);
 
