@@ -563,7 +563,7 @@ bool scene3dModelTankOnBoat(Scene3dMesh *out, const uint8_t team[4]) {
          addBowWave(out);
 }
 
-/* ---- the fuller tank drawn at ultra quality ----
+/* ---- the fuller tank of the miniature look ----
  *
  * The same vehicle as tankAt, in the same box and with the same fixed points
  * (the muzzle, the aerial's foot, the exhausts, the deck the smoke rises
@@ -4612,7 +4612,7 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
   out->exhaust = true;
 }
 
-/* The aerial at ultra quality (scene3dModelAerial with SCENE3D_MODEL_FULL
+/* The aerial of the miniature look (scene3dModelAerial with SCENE3D_MODEL_FULL
  * added): a whip a third as thick on a smaller mount, and a small pennant of
  * cloth in more strips, so that it waves along its length. The pieces are as
  * long as the plain aerial's and the pennant hangs as far under the tip. */
@@ -4795,8 +4795,8 @@ void scene3dModelLeanMatrix(float out[16], float pitch, float roll) {
   out[15] = 1.0f;
 }
 
-/* ---- the fuller pillbox, base, boat, mine, shell and builder drawn at
- * ultra quality ----
+/* ---- the fuller pillbox, base, boat, mine, shell and builder of the
+ * miniature look ----
  *
  * Built from the fuller tank's parts (bevelled slabs, turned parts, faces cut
  * into cells) and then weathered by vertex colour (fmWear): each corner is
@@ -6625,8 +6625,8 @@ bool scene3dModelHasFull(Scene3dModelKind kind) {
   }
 }
 
-int scene3dModelFullParam(Scene3dModelKind kind, int param, bool ultra) {
-  if (!ultra || !scene3dModelHasFull(kind) || param < 0 ||
+int scene3dModelFullParam(Scene3dModelKind kind, int param, bool miniature) {
+  if (!miniature || !scene3dModelHasFull(kind) || param < 0 ||
       param >= SCENE3D_MODEL_FULL) {
     return param;
   }

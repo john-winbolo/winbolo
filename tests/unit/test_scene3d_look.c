@@ -84,6 +84,20 @@ int run_scene3d_look_frame(void) {
     scene3dLookFromSkin(&look, NULL);
     UT_ASSERT(scene3dLookIsBuiltIn(&look));
 
+    /* The skin's look of the world goes into the frame; Plain is the
+     * built-in. */
+    skin.look = SKIN_LOOK_PLAIN;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(scene3dLookIsBuiltIn(&look));
+    skin.look = SKIN_LOOK_MINIATURE;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(!scene3dLookIsBuiltIn(&look));
+    UT_ASSERT(look.style == SCENE3D_STYLE_MINIATURE);
+    after = before;
+    scene3dLookFrame(&look, &after, 10.0f);
+    UT_ASSERT(after.style == SCENE3D_STYLE_MINIATURE);
+    skin.look = SKIN_LOOK_NONE;
+
     /* The frame's own colours. */
     skin.sun = 0xff0000;
     skin.skyLight = 0x00ff00;

@@ -255,7 +255,7 @@ static int runBuilder(int threads) {
     scene3dGroundSeenReset(seen);
     scene3dGroundSeenSetLitByDrawer(seen, true);
     scene3dGroundSeenSetModels(seen, fakeModel, &fake);
-    scene3dGroundSeenSetUltra(seen, true);
+    scene3dGroundSeenSetMiniature(seen, true);
     scene3dGroundSeenSetSurfaces(seen, (1u << SCENE3D_SURFACE_ROAD) |
                                            (1u << SCENE3D_SURFACE_ROOF));
     fillBlock(om, heights);
@@ -518,7 +518,7 @@ static int runModelCap(int threads) {
     scene3dGroundSeenReset(seen);
     scene3dGroundSeenSetLitByDrawer(seen, true);
     scene3dGroundSeenSetModels(seen, fakeModel, &fake);
-    scene3dGroundSeenSetUltra(seen, true);
+    scene3dGroundSeenSetMiniature(seen, true);
     fillBlock(om, heights);
     memset(dirty, 0, sizeof(dirty));
     scene3dGroundSync(seen, om, dirty);

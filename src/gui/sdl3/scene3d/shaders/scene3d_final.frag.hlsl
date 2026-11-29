@@ -89,7 +89,8 @@ cbuffer FinalUniforms : register(b0, space3) {
   float4 uTexel;    /* xy: one pixel of the corners' image in uv; zw: one
                        pixel of the wider glow's */
   float4 uGrade;    /* x: how much of the wider glow is added; y: how much
-                       the corners of the picture darken; z: not used; w: the
+                       the corners of the picture darken; z: 1 grades the
+                       colour (ultraGrade), in the miniature look; w: the
                        height the mist lies on */
   /* The blur of what is out of sight, the line round what is in sight and
    * the focus blurs by distance (scene3dFinishBlurs in scene3d_gpu.c), all 0
@@ -601,7 +602,9 @@ float4 ultraMain(float2 uv) {
   if (cloud > 0.0) {
     colour = lerp(colour, ultraCloudColour(ray, thick, lit, overhead), cloud);
   }
-  colour = ultraGrade(colour, uv);
+  if (uGrade.z > 0.5) {
+    colour = ultraGrade(colour, uv);
+  }
   return float4(colour, 1.0);
 }
 

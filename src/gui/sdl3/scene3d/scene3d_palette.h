@@ -19,9 +19,10 @@
  *Name:          Scene3D Palette
  *Filename:      scene3d_palette.h
  *Purpose:
- *  The colours and the finish of the 3D view at ultra
- *  quality, in one place: every part drawn at ultra quality
- *  takes its colours from here, so that the ground, the
+ *  The colours and the finish of the 3D view's miniature
+ *  look (SCENE3D_STYLE_MINIATURE, which a skin chooses), in
+ *  one place: every part drawn in that look takes its
+ *  colours from here, so that the ground, the
  *  water, the buildings, the trees and the models look
  *  painted by the same hand, as a tabletop model is.
  *
@@ -51,7 +52,9 @@
  *  the colours below are the built-in ones, which a skin's
  *  colour moves as it moved the colours these replace.
  *
- *  Low, medium and high quality do not read this file.
+ *  The plain look does not read this file, at any quality,
+ *  but for ultra quality's water and the sea beyond the
+ *  map.
  *********************************************************/
 
 #ifndef SCENE3D_PALETTE_H

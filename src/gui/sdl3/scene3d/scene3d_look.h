@@ -83,6 +83,10 @@
  *                the sky brighter to the north and darker
  *                to the south, and the clouds gathered in
  *                the east
+ *  And the look of the world (Look, SCENE3D_STYLE_* in
+ *  scene3d_gpu.h): Plain, the built-in, or Miniature, the
+ *  painted tabletop model. The quality only decides how much
+ *  of a look is drawn.
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -144,6 +148,9 @@ typedef struct Scene3dLook {
   float                markHeight;
   float                skyBrightening;
   float                cloudsEast;
+  /* The look of the world (Look): SCENE3D_STYLE_*, which the view hands
+   * its frames, its ground and its models. */
+  uint32_t             style;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north

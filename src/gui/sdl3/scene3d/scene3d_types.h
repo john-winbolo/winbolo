@@ -385,7 +385,9 @@ typedef struct Scene3dAtlas {
  * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust and no
  * camera shake; at ultra explosions, gunfire, fire and smoke are fuller
  * (see "ultra quality" in scene3d_entities.c) and otherwise all is as at
- * high. */
+ * high. scene3dEntitiesSetStyle takes a SCENE3D_STYLE_* of scene3d_gpu.h:
+ * in the miniature look a forest's trees fall as the miniature look's own
+ * trees. */
 #define SCENE3D_CLEARINGS_MAX 16
 /* Where the last build had a tank or a builder standing, so the drawer can
  * thin the trees round it and whatever the lists name is never hidden by a
@@ -406,6 +408,7 @@ const struct Scene3dMesh *scene3dEntitiesMarks(uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesWakes(void);
 bool scene3dEntitiesTakeBuilt(void);
 void scene3dEntitiesSetQuality(uint32_t quality);
+void scene3dEntitiesSetStyle(uint32_t style);
 
 /* The same four for a state a view owns (scene3d_entities.h); NULL is the
  * process's own, which the four above work on. */
@@ -418,6 +421,7 @@ const struct Scene3dMesh *scene3dEntitiesWakesIn(
     const Scene3dEntityState *state);
 bool scene3dEntitiesTakeBuiltIn(Scene3dEntityState *state);
 void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality);
+void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style);
 
 #ifdef __cplusplus
 }

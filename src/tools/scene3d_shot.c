@@ -913,8 +913,9 @@ static Uint64 gSkinFetchNs = 0;
  * --worst every file read is named. */
 static int gPlayFrame = -1;
 static bool gNameReads = false;
-/* The quality is ultra, where the tanks and the wreck are the fuller models
- * (scene3dModelFullParam), as the game's view builds them. */
+/* The skin's look is the miniature one, where the tanks and the wreck are
+ * the fuller models (scene3dModelFullParam), as the game's view builds
+ * them. */
 static bool gFullModels = false;
 
 static bool shotSkinFetchTimed(void *ctx, const char *name, uint8_t **data,
@@ -1351,7 +1352,8 @@ static const PlayModel *playModel(Scene3dGpu *gpu, uint8_t kind, uint8_t param,
        kind == SCENE3D_MODEL_DEBRIS || kind == SCENE3D_MODEL_RIPPLE ||
        kind == SCENE3D_MODEL_WRECK || kind == SCENE3D_MODEL_SPARKS ||
        (kind == SCENE3D_MODEL_TREE && param >= SCENE3D_TREE_FELLED) ||
-       /* and at ultra what is built ahead with the fuller tanks */
+       /* and in the miniature look what is built ahead with the fuller
+          tanks */
        (gFullModels && (kind == SCENE3D_MODEL_BUILDER ||
                         kind == SCENE3D_MODEL_BUILDER_CHUTE ||
                         kind == SCENE3D_MODEL_BOAT)))) {
@@ -3347,7 +3349,8 @@ static bool hitsWaterAt(const ShotMap *map, int x, int y) {
   return t == RIVER || t == DEEP_SEA || t == BOAT;
 }
 
-/* A building or what shooting one leaves, as the ultra look's walls count. */
+/* A building or what shooting one leaves, as the miniature look's walls
+ * count. */
 static bool hitsBuiltAt(const ShotMap *map, int x, int y) {
   if (!hitsIn(x, y)) return false;
   uint8_t t = map->terrain[x][y];
@@ -3905,7 +3908,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     for (int i = 0; i < count && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
       playModel(gpu, ahead[i].kind, ahead[i].param, ahead[i].rgba);
     }
-    /* And at ultra the fuller tanks, as the view builds them ahead. */
+    /* And in the miniature look the fuller tanks, as the view builds them
+       ahead. */
     for (int c = 0; c < 3 && gFullModels; c++) {
       const uint8_t *rgba = c == 0   ? kScene3dColourSelf
                             : c == 1 ? kScene3dColourAlly
@@ -4547,6 +4551,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   if (o->quality == SCENE3D_QUALITY_ULTRA) {
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }
+  scene3dEntitiesSetStyle(gLook.style);
 
   if (ok && o->scene == SCENE_MODELS) {
     ok = mapSceneBuildModelSheet(gpu, &scene);
@@ -4580,7 +4585,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
         }
       }
       shotBuildAtlas(&atlas, sheetW, sheetH);
-      scene3dGroundSetUltra(o->quality == SCENE3D_QUALITY_ULTRA);
+      scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
@@ -4667,8 +4672,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       }
       if (gSightShadows) ok = shotLightByDrawer(gpu, om, o->tiles);
       shotBuildAtlas(&atlas, sheetW, sheetH);
-      /* Ultra quality builds its own buildings, wrecks and rubble. */
-      scene3dGroundSetUltra(o->quality == SCENE3D_QUALITY_ULTRA);
+      /* The miniature look builds its own buildings, wrecks and rubble. */
+      scene3dGroundSetMiniature(gLook.style == SCENE3D_STYLE_MINIATURE);
       scene.atlasTex = o->plain
                            ? scene3dGpuTextureCreate(gpu, sheetPixels, sheetW,
                                                      sheetH, false)
@@ -4935,10 +4940,12 @@ int main(int argc, char **argv) {
     return usage();
   }
   gNameReads = o.worst > 0;
-  gFullModels = o.quality == SCENE3D_QUALITY_ULTRA;
   scene3dLookBuiltIn(&gLook);
   if (o.skin != NULL) {
     shotReadLook(o.skin);
+  }
+  gFullModels = gLook.style == SCENE3D_STYLE_MINIATURE;
+  if (o.skin != NULL) {
     Scene3dSkinProvider provider;
     gSkin = scene3dSkinCreate();
     if (gSkin == NULL) {
@@ -4960,8 +4967,8 @@ int main(int argc, char **argv) {
                                        : scene3dSkinBuildModel,
                            gSkin);
   } else if (gFullModels) {
-    /* At ultra the ground's are the fuller built-in ones, as the game's
-       view has them. */
+    /* In the miniature look the ground's are the fuller built-in ones, as
+       the game's view has them. */
     scene3dGroundSetModels(scene3dSkinBuildModelFull, NULL);
   }
   /* The flash, the aerial and the smoke where the skin's models have them,
@@ -5157,7 +5164,7 @@ done:
   scene3dGroundSetModels(NULL, NULL);
   scene3dGroundSetColours(NULL);
   scene3dGroundSetSurfaces(0);
-  scene3dGroundSetUltra(false);
+  scene3dGroundSetMiniature(false);
   scene3dSkinDestroy(gSkin);
   return exitCode;
 }

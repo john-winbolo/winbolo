@@ -754,6 +754,8 @@ struct Scene3dEntityState {
   uint32_t quality;
   bool     ultra;      /* the quality is ultra: quality says high, and the
                           fuller effects are made */
+  bool     miniature;  /* the look is the miniature one, whose own trees
+                          fall where a forest goes */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
   bool     skinTrees;  /* the trees are a skin's, which leave no stumps */
@@ -951,6 +953,10 @@ void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
   Scene3dEntityState *es = fxOf(state);
   es->ultra = quality == SCENE3D_QUALITY_ULTRA;
   es->quality = es->ultra ? SCENE3D_QUALITY_HIGH : quality;
+}
+
+void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style) {
+  fxOf(state)->miniature = style == SCENE3D_STYLE_MINIATURE;
 }
 
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
@@ -1383,7 +1389,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
-  bool skinTrees = es->skinTrees;
+  bool miniature = es->miniature, skinTrees = es->skinTrees;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
   memset(es, 0, sizeof(*es));
@@ -1395,6 +1401,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->wallOff = wallOff;
   es->quality = quality;
   es->ultra = ultra;
+  es->miniature = miniature;
   es->skinBursts = skinBursts;
   es->skinTrees = skinTrees;
   es->ground = ground;
@@ -1494,6 +1501,9 @@ void scene3dEntitiesSetEffects(bool on) {
 }
 void scene3dEntitiesSetQuality(uint32_t quality) {
   scene3dEntitiesSetQualityIn(NULL, quality);
+}
+void scene3dEntitiesSetStyle(uint32_t style) {
+  scene3dEntitiesSetStyleIn(NULL, style);
 }
 void scene3dEntitiesAdvance(float dt) { scene3dEntitiesAdvanceIn(NULL, dt); }
 void scene3dEntitiesReset(void) { scene3dEntitiesResetIn(NULL); }
@@ -3365,7 +3375,7 @@ static void fxLeaves(Scene3dEntityState *es, float x, float y, float z,
   memcpy(l->rgba, autumn ? kLeafAutumn : kLeafGreen, 4);
 }
 
-/* At ultra quality: the trees that stood on the square, each of its own
+/* In the miniature look: the trees that stood on the square, each of its own
  * kind, size and shade (scene3dGroundFelledAt), fall, one after another,
  * each snapped off over a stump that stands until it has sunk away with the
  * tree; a skin's trees fall whole, with no stump. Which way each falls and
@@ -3443,7 +3453,7 @@ static void fxFellTrees(Scene3dEntityState *es, const OverviewMap *om, int mx,
                         int my, const uint8_t *heights) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   int count, i;
-  if (es->ultra) {
+  if (es->miniature) {
     fxFellUltraTrees(es, om, mx, my, heights);
     return;
   }

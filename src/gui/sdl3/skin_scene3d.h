@@ -53,6 +53,14 @@ extern "C" {
 #define SKIN_NUMBER_NONE (-1.0f)
 #define SKIN_NUMBER_SET(n) ((n) > SKIN_NUMBER_NONE)
 
+/* The look a skin gives the 3D view's world (Look in [Scene3d]): one of the
+   built-in looks, by name. The quality the player chooses only decides how
+   much of it is drawn. Absent is the plain look. */
+#define SKIN_LOOK_NONE      (-1)
+#define SKIN_LOOK_PLAIN     0   /* "Plain": block buildings, the built-in
+                                   models and colours */
+#define SKIN_LOOK_MINIATURE 1   /* "Miniature": a painted tabletop model */
+
 /* The ranges the numbers of [Scene3d] are held to. HazeDistance stops at
    1.5 because the 3D view draws the ground out to about 46 squares round what
    it looks at, and its haze, laid half as far again as it is built, is still
@@ -213,6 +221,8 @@ typedef struct SkinScene3d {
     float   skyMarkHeight;     /* both marks' height over the horizon */
     float   skyBrightening;
     float   cloudsEast;
+    /* The look of the world: SKIN_LOOK_*, or SKIN_LOOK_NONE. */
+    int32_t look;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
@@ -221,8 +231,8 @@ typedef struct SkinScene3d {
 /*********************************************************
  * NAME:          skinScene3dClear
  * PURPOSE:
- *   Every entry absent: SKIN_COLOUR_NONE and
- *   SKIN_NUMBER_NONE.
+ *   Every entry absent: SKIN_COLOUR_NONE, SKIN_NUMBER_NONE
+ *   and SKIN_LOOK_NONE.
  *********************************************************/
 void skinScene3dClear(SkinScene3d *out);
 
@@ -231,8 +241,11 @@ void skinScene3dClear(SkinScene3d *out);
  * PURPOSE:
  *   Sets the entry key names from value. The key is
  *   matched without regard to case. A colour that does not
- *   read, or a number that does not, leaves its entry as it
- *   was; a number outside its range is held to it. True
+ *   read, or a number that does not, or a word that is not
+ *   one of its entry's names (Look's are Plain and
+ *   Miniature, matched without regard to case), leaves its
+ *   entry as it was; a number outside its range is held to
+ *   it. True
  *   when the key is one of [Scene3d]'s, whatever the value.
  *********************************************************/
 bool skinScene3dApplyKey(SkinScene3d *out, const char *key,

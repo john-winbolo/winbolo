@@ -124,19 +124,19 @@ typedef struct GroundScratch {
   unsigned    treeImage[SCENE3D_TREE_VARIANTS]; /* the image each variant's
                                                    forms are drawn with, or
                                                    0 */
-  signed char ownTree[SCENE3D_TREE_VARIANTS]; /* at ultra quality, 1 where
+  signed char ownTree[SCENE3D_TREE_VARIANTS]; /* in the miniature look, 1 where
                                                  the variant is the built-in
-                                                 tree and ultra quality's own
-                                                 trees stand in its place, -1
-                                                 where a skin gives it, 0 not
+                                                 tree and the miniature look's
+                                                 own trees stand in its place,
+                                                 -1 where a skin gives it, 0 not
                                                  yet known */
 
   Scene3dMesh mine;
   bool        haveMine;
   unsigned    mineImage; /* the image the mine is drawn with, or 0 */
   Scene3dMesh one; /* a pillbox, base or boat, rebuilt for each */
-  /* White water round ultra quality's rocks in the water, put in the chunk's
-     mesh after all of its water, so that no water is drawn over it. */
+  /* White water round the miniature look's rocks in the water, put in the
+     chunk's mesh after all of its water, so that no water is drawn over it. */
   Scene3dMesh shoreFoam;
   bool        detail; /* the small things on the ground are built */
   /* Where the models with an image of their own go, or NULL to put every
@@ -612,25 +612,25 @@ bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces) {
   return true;
 }
 
-/* Whether the chunk being built is built for ultra quality: its record's
+/* Whether the chunk being built is built for the miniature look: its record's
  * choice, or the process's for a chunk built with no record. Painted ground
  * alone. */
-static GROUND_THREAD bool gUltra = false;
-static bool gProcessUltra = false;
+static GROUND_THREAD bool gMiniature = false;
+static bool gProcessMiniature = false;
 
-/* Whether the chunk being built gives its shores ultra quality's beaches,
- * banks and rocks, and its water how far it lies from land: at ultra quality
- * where no skin gives the ground an image. gShoreMap is the map that
+/* Whether the chunk being built gives its shores the miniature look's beaches,
+ * banks and rocks, and its water how far it lies from land: in the miniature
+ * look where no skin gives the ground an image. gShoreMap is the map that
  * distance is read from. */
 static GROUND_THREAD bool gShore = false;
 static GROUND_THREAD const OverviewMap *gShoreMap = NULL;
 
-void scene3dGroundSetUltra(bool on) { gProcessUltra = on; }
+void scene3dGroundSetMiniature(bool on) { gProcessMiniature = on; }
 
-bool scene3dGroundSeenSetUltra(Scene3dGroundSeen *seen, bool on) {
+bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on) {
   uint8_t flag = (uint8_t)(on ? 1 : 0);
-  if (seen == NULL || seen->ultra == flag) return false;
-  seen->ultra = flag;
+  if (seen == NULL || seen->miniature == flag) return false;
+  seen->miniature = flag;
   return true;
 }
 
@@ -1675,9 +1675,9 @@ static bool addRoad(Scene3dMesh *out, int mx, int my, const GroundSquare *mine,
   return ok;
 }
 
-/* At ultra quality, with no skin's image for it, tells the drawer what each
- * vertex of a bridge's top from `first` on is, in its texture coordinates as
- * scene3d.frag.hlsl reads them (ultraGroundCode): the deck, which runs along
+/* In the miniature look, with no skin's image for it, tells the drawer what
+ * each vertex of a bridge's top from `first` on is, in its texture coordinates
+ * as scene3d.frag.hlsl reads them (ultraGroundCode): the deck, which runs along
  * x or z or neither, or its kerb. The centre line is left as it is. */
 static void ultraMarkDeck(Scene3dMesh *out, uint32_t first, bool roadX,
                           bool roadZ, const uint8_t asphaltCol[4],
@@ -1686,7 +1686,7 @@ static void ultraMarkDeck(Scene3dMesh *out, uint32_t first, bool roadX,
      U_OWN_STEP: 9 along x, 10 along z, 11 neither, 12 a kerb. */
   float deck = roadX ? 9.0f : roadZ ? 10.0f : 11.0f;
   uint32_t i;
-  if (!gUltra || surfaceHasImage(SCENE3D_SURFACE_BRIDGE_DECK)) return;
+  if (!gMiniature || surfaceHasImage(SCENE3D_SURFACE_BRIDGE_DECK)) return;
   for (i = first; i < out->vertCount; i++) {
     Scene3dVertex *v = &out->verts[i];
     float own;
@@ -2077,9 +2077,9 @@ typedef struct SoftCtx {
      it is live ground's tint (1), remembered ground's (2), or must be worked
      out (0). Anything else, or any other square, is worked out. */
   int                    tintX, tintY, tintState;
-  /* Where land meets water, the shore is ultra quality's beach (softBeach):
-     the land runs down into the water over a band that wanders in and out
-     along the shore and is steeper in some stretches than others. */
+  /* Where land meets water, the shore is the miniature look's beach
+     (softBeach): the land runs down into the water over a band that wanders in
+     and out along the shore and is steeper in some stretches than others. */
   bool                   beach;
 } SoftCtx;
 
@@ -2241,7 +2241,7 @@ static float ultraNoise(float x, float y);
  * water (scene3dGroundHeightAtIn). */
 #define BEACH_WADE 0.06f
 
-/* Ultra quality's beach at a point among four squares' middles that are
+/* The miniature look's beach at a point among four squares' middles that are
  * one body of land and one of water, with no wall, road, pillbox, base or
  * bridge among them: those keep the built edge every quality has. Where the
  * band between land and water lies and how wide it is: the land and the
@@ -2291,8 +2291,9 @@ static bool softBeach(const SoftNode n[4], const int group[4], float x,
   return true;
 }
 
-/* How steep and rocky ultra quality's shore is at a point, 0 a gentle sandy
- * beach to 1 the steepest: softBeach's power, as the builder places rocks. */
+/* How steep and rocky the miniature look's shore is at a point, 0 a gentle
+ * sandy beach to 1 the steepest: softBeach's power, as the builder places
+ * rocks. */
 static float beachSteep(float x, float z) {
   float steep = ultraNoise(x * 0.45f + 5.3f, z * 0.45f + 1.9f);
   return steep * steep;
@@ -2459,13 +2460,13 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
   ctx.kept = NULL;
   ctx.keptX = ctx.keptY = 0;
   ctx.keptPlain = NULL;
-  /* The shores as the chunks were built: ultra quality's beaches where the
-     record's chunks are built for ultra quality and no skin gives the ground
-     an image. */
+  /* The shores as the chunks were built: the miniature look's beaches where the
+     record's chunks are built for the miniature look and no skin gives the
+     ground an image. */
   ctx.beach = !tiles && (seen != NULL
-                             ? seen->ultra == 1 &&
+                             ? seen->miniature == 1 &&
                                    (seen->surfaces & SURFACES_ALL) == 0
-                             : gProcessUltra && gProcessSurfaces == 0);
+                             : gProcessMiniature && gProcessSurfaces == 0);
   if (heights == NULL && seen == NULL) return 0.0f;
   /* Compared as floats first: a number too big for an int, or none at all,
      is not converted. */
@@ -2499,7 +2500,7 @@ float scene3dGroundHeightAtIn(const Scene3dGroundSeen *seen,
     }
   }
   if (ctx.beach) {
-    /* Where ultra quality's beach runs down under the water, what stands
+    /* Where the miniature look's beach runs down under the water, what stands
        there stands no deeper than a tank wading in the water beside it, so
        a tank drives down the beach into the water and wades on at one
        depth. */
@@ -2548,10 +2549,11 @@ typedef struct SoftPaint {
                                  under the deck's own underside, so that none
                                  of it lies in the deck's plane */
   float deckUnder;
-  bool  ultra;                /* drawn with ultra quality's own look: blend
-                                 holds the kinds of the nine squares round it
-                                 (ultraGroundCode), the colour is the square's
-                                 own all over and the drawer does the rest */
+  bool  miniature;            /* drawn in the miniature look: blend holds
+                                 the kinds of the nine squares round it
+                                 (ultraGroundCode), the colour is the
+                                 square's own all over and the drawer does
+                                 the rest */
 } SoftPaint;
 
 /* How far from a point a square still counts towards its tint, in squares
@@ -2723,7 +2725,7 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     if (fz < 0.0f) fz = 0.0f;
     if (fz > 1.0f) fz = 1.0f;
     softGroundColour(paint, fx, fz, rgb);
-    if (paint->crater && !paint->ultra && fx > 0.01f && fx < 0.99f &&
+    if (paint->crater && !paint->miniature && fx > 0.01f && fx < 0.99f &&
         fz > 0.01f && fz < 0.99f) {
       /* A ring of thrown-up earth, paler than the ground, round a dish
          that darkens to its middle: a hole with a lip, where one dark patch
@@ -2740,9 +2742,9 @@ static void softSolidColour(const SoftPaint *paint, const SoftVert *v, int mx,
     } else if (v->s.wet > 0.0f && v->s.water > v->s.y) {
       /* Under water the bed darkens with depth. */
       float t = (v->s.water - v->s.y) / 0.26f;
-      /* Ultra quality's shallows are pale sand: the drawer colours the
+      /* The miniature look's shallows are pale sand: the drawer colours the
          water over them by how far they lie from land. */
-      if (gShore && paint->ultra) t *= 0.4f;
+      if (gShore && paint->miniature) t *= 0.4f;
       if (t > 1.0f) t = 1.0f;
       for (k = 0; k < 3; k++) {
         float deep = (float)gColours->riverBed[k] +
@@ -2778,7 +2780,7 @@ static void softRockColour(const SoftVert *v, float rgb[3]) {
   for (k = 0; k < 3; k++) rgb[k] *= v->tint[k];
 }
 
-/* What a vertex of ground or rock at ultra quality carries beside its
+/* What a vertex of ground or rock in the miniature look carries beside its
  * material, for the drawer's beaches, banks and wet rock: how far it stands
  * over the water's surface close by, from -0.5 to 1.5 squares, plus 1.5,
  * plus 4 where that water is the sea's. Ground with no water close by is
@@ -2826,11 +2828,11 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     rock = !wet || top > water + 0.60f;
   }
   if (!scene3dMeshReserve(out, 3, 3)) return false;
-  /* At ultra quality a triangle with water close by any of its corners says
-     how far each stands over it, for the drawer's beaches and banks. Any
+  /* In the miniature look a triangle with water close by any of its corners
+     says how far each stands over it, for the drawer's beaches and banks. Any
      other says nothing, so level ground stays out of the shadow map. */
   shore = false;
-  for (i = 0; i < 3 && gShore && paint->ultra; i++) {
+  for (i = 0; i < 3 && gShore && paint->miniature; i++) {
     shore = shore || (t[i]->s.wet > 0.0f &&
                       t[i]->pos[1] > t[i]->s.water - SHORE_TOLD_DEPTH);
   }
@@ -2878,7 +2880,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
     putSoftVert(out, t[i]->pos, n, rock ? SCENE3D_MATERIAL_ROCK : material,
                 rgb, 255);
     /* What a skin's images draw it with, where they draw it at all. */
-    if (gSurfaces != 0 || paint->ultra) {
+    if (gSurfaces != 0 || paint->miniature) {
       Scene3dVertex *v = &out->verts[out->vertCount - 1];
       int surface = rock ? SCENE3D_SURFACE_ROCK
                          : flat ? paint->flatSurface : -1;
@@ -2886,8 +2888,8 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
         if (surfaceHasImage(surface)) {
           v->uv[0] = SCENE3D_GROUND_ONE_U(surface, !rock && paint->flatTurned);
           v->uv[1] = SCENE3D_GROUND_ONE_V(0.0f);
-        } else if (paint->ultra && !rock) {
-          /* A road's asphalt or a base's pad, drawn by ultra quality's own
+        } else if (paint->miniature && !rock) {
+          /* A road's asphalt or a base's pad, drawn by the miniature look's own
              look as the ground round it is. */
           v->uv[0] = paint->blend[0];
           v->uv[1] = paint->blend[1];
@@ -2898,7 +2900,7 @@ static bool softTri(Scene3dMesh *out, const SoftPaint *paint, int mx, int my,
       }
     }
     if (shore) {
-      /* For ultra quality's beaches and banks: how far the place stands
+      /* For the miniature look's beaches and banks: how far the place stands
          over the water beside it (shoreAbove). */
       out->verts[out->vertCount - 1].tag[1] =
           shoreAbove(&t[i]->s, t[i]->pos[1]);
@@ -2944,8 +2946,8 @@ static int softRingTris(int across, int down, int tri[][3]) {
   return count;
 }
 
-/* How far ultra quality's water tells how far it lies from land, in squares:
- * anything further is open water. */
+/* How far the miniature look's water tells how far it lies from land, in
+ * squares: anything further is open water. */
 #define SHORE_REACH 4.0f
 
 /* How far a point lies from the nearest square of land, seen, in squares, up
@@ -3021,8 +3023,8 @@ static bool softWater(Scene3dMesh *out, const SoftVert *ring[], int count,
     o->rgba[3] = SCENE3D_WATER_ALPHA(y - v->pos[1]);
     o->uv[0] = o->uv[1] = SCENE3D_UV_NONE;
     o->tag[0] = SCENE3D_TAG_NONE;
-    /* At ultra quality, one more than how far the point lies from land, for
-       the drawer's shallows. */
+    /* In the miniature look, one more than how far the point lies from land,
+       for the drawer's shallows. */
     o->tag[1] = gShore ? 1.0f + shoreDistance(v->pos[0], v->pos[2]) : 0.0f;
   }
   if (across > 0) {
@@ -3971,10 +3973,10 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
   return ok;
 }
 
-/* ---- buildings, wrecks and rubble at ultra quality ----
+/* ---- buildings, wrecks and rubble in the miniature look ----
  *
- * Built in place of the above when the chunk is built for ultra quality
- * (gUltra), painted ground alone. Every choice comes from a hash of map
+ * Built in place of the above when the chunk is built for the miniature look
+ * (gMiniature), painted ground alone. Every choice comes from a hash of map
  * positions, so a square is built the same every time and for every player.
  *
  * Building squares are grouped into lots of two to four squares a side
@@ -4345,8 +4347,8 @@ static void ultraColOf(uint8_t out[4], const uint8_t rgb[3], float shade,
 }
 
 /* What part of a building the vertices from first on are, for the drawer's
- * weathering at ultra quality: kept in tag[1] of a vertex whose material is
- * its normal's length, where nothing else is kept, and read by
+ * weathering in the miniature look: kept in tag[1] of a vertex whose material
+ * is its normal's length, where nothing else is kept, and read by
  * scene3d.frag.hlsl (U_PART_* there). A vertex that names its material in
  * its tag is left alone. */
 #define U_PART_WALL  1.0f  /* a building's face, its reveals and gables */
@@ -5136,7 +5138,7 @@ static bool ultraTakesSpill(Scene3dGroundKind kind) {
 static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
                                const uint8_t tint[4]);
 
-/* A building square at ultra quality. */
+/* A building square in the miniature look. */
 static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                           int my, const GroundSquare *mine,
                           const GroundSquare next[8], const OverviewMap *om,
@@ -5566,7 +5568,7 @@ static bool ultraWreckWall(Scene3dMesh *out, GroundScratch *scratch, int mx,
   return ok;
 }
 
-/* A half building at ultra quality: a wreck. */
+/* A half building in the miniature look: a wreck. */
 static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
                        const SoftCtx *ctx, int mx, int my,
                        const GroundSquare *mine, const GroundSquare next[8],
@@ -5891,7 +5893,7 @@ static bool ultraBreachQuad(Scene3dMesh *out, const float p[4][3],
 
 #define U_BREACH_NODES 9 /* points along a breached wall's broken top */
 
-/* A half building in the line of a wall at ultra quality: the wall broken
+/* A half building in the line of a wall in the miniature look: the wall broken
  * down in a jagged V or in steps to a low stump, its brick and coping
  * running on unbroken from a neighbour that still stands, the rubble core
  * showing along the broken top and down each step, and bricks and coping
@@ -6251,8 +6253,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
-/* A rubble square in the line of a wall at ultra quality: a low bank of the
- * wall's brick along the line, joining whatever stands either side, with
+/* A rubble square in the line of a wall in the miniature look: a low bank of
+ * the wall's brick along the line, joining whatever stands either side, with
  * bricks and a coping stone or two over it. */
 static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
                             const SoftCtx *ctx, const OverviewMap *om, int mx,
@@ -6287,7 +6289,7 @@ static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
-/* A rubble square at ultra quality: a low heap of broken masonry and
+/* A rubble square in the miniature look: a low heap of broken masonry and
  * plenty strewn over it. */
 static bool ultraRubble(Scene3dMesh *out, GroundScratch *scratch,
                         const SoftCtx *ctx, int mx, int my,
@@ -6307,7 +6309,7 @@ static bool ultraRubble(Scene3dMesh *out, GroundScratch *scratch,
   return ok;
 }
 
-/* A crater beside a building, a wreck or rubble at ultra quality: what the
+/* A crater beside a building, a wreck or rubble in the miniature look: what the
  * blast threw, lying round its rim. */
 static bool ultraCraterDebris(Scene3dMesh *out, GroundScratch *scratch,
                               const SoftCtx *ctx, int mx, int my,
@@ -6515,17 +6517,17 @@ static Scene3dMesh *treeDest(Scene3dMesh *out, GroundScratch *scratch,
   return out;
 }
 
-/* ---- trees at ultra quality ----
+/* ---- trees in the miniature look ----
  *
- * Built in place of the built-in tree models at ultra quality (gUltra), where
- * the model builder gives the built-in tree for every variant
- * (ultraOwnTrees). The wood is of firs: each a trunk to its top and five or
- * six ragged tiers of drooping tips, dark underneath, with the trunk showing
- * between them, from 0.8 to 1.35 tall. Among them, more in some stands than
- * in others, stands a broadleaf whose crown is five to nine separate clumps
- * of leaves on a trunk that splits into limbs, with gaps between the clumps.
- * Every tree is made where it stands, from a hash of its square, so no two
- * stand alike and every build makes the same ones. A tree is laid out first
+ * Built in place of the built-in tree models in the miniature look
+ * (gMiniature), where the model builder gives the built-in tree for every
+ * variant (ultraOwnTrees). The wood is of firs: each a trunk to its top and
+ * five or six ragged tiers of drooping tips, dark underneath, with the trunk
+ * showing between them, from 0.8 to 1.35 tall. Among them, more in some stands
+ * than in others, stands a broadleaf whose crown is five to nine separate
+ * clumps of leaves on a trunk that splits into limbs, with gaps between the
+ * clumps. Every tree is made where it stands, from a hash of its square, so no
+ * two stand alike and every build makes the same ones. A tree is laid out first
  * as balls of leaves, sticks of wood and tiers of needles (UtPlant), then
  * written in each form it is drawn in (UT_WHOLE and the rest) through utVert,
  * so that it sways, shrinks into its far crown, casts its shadow and thins
@@ -7543,14 +7545,14 @@ static bool roofRim(const OverviewMap *om, int mx, int my) {
   return false;
 }
 
-/* Whether the trees of `variant` are ultra quality's own: at ultra quality,
- * where the model builder gives the built-in tree for it. */
+/* Whether the trees of `variant` are the miniature look's own: in the miniature
+ * look, where the model builder gives the built-in tree for it. */
 static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
   Scene3dMesh plain;
   const Scene3dMesh *got;
   bool same;
   uint32_t i;
-  if (!gUltra) return false;
+  if (!gMiniature) return false;
   variant %= SCENE3D_TREE_VARIANTS;
   if (scratch->ownTree[variant] != 0) return scratch->ownTree[variant] > 0;
   if (!makeTrees(scratch, variant)) return false;
@@ -7569,17 +7571,17 @@ static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
   return same;
 }
 
-/* Whether the trees of every variant are ultra quality's own. */
+/* Whether the trees of every variant are the miniature look's own. */
 static bool ultraOwnTrees(GroundScratch *scratch) {
   unsigned v;
-  if (!gUltra) return false;
+  if (!gMiniature) return false;
   for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
     if (!ultraOwnTree(scratch, v)) return false;
   }
   return true;
 }
 
-/* ---- wood lying in a forest at ultra quality ---- */
+/* ---- wood lying in a forest in the miniature look ---- */
 
 #define UT_DEADWOOD_MAX 2
 #define DW_FALLEN 0 /* a fir lying where it fell, its top long gone, now and
@@ -7682,8 +7684,8 @@ static bool utFloorClear(float fx, float fz, float clear,
   return true;
 }
 
-/* The wood lying on forest square (mx, my) of a wood of ultra quality's own
- * trees: none or one, now and then two, more often at the forest's edge and
+/* The wood lying on forest square (mx, my) of a wood of the miniature look's
+ * own trees: none or one, now and then two, more often at the forest's edge and
  * where it is thin, and less under the roof. None on a square with a mine
  * that is known, nor on or beside a pillbox or a base, so that nothing lies
  * where a mine is looked for and nothing stands against the things fought
@@ -7891,7 +7893,7 @@ static bool utLying(Scene3dMesh *out, const UtDeadwood *d, int mx, int my,
                 darker, bark);
 }
 
-/* The wood lying on a forest square of ultra quality's own trees
+/* The wood lying on a forest square of the miniature look's own trees
  * (utDeadwoodAt), standing wood built as a tree is. */
 static bool utDeadwood(Scene3dMesh *out, const OverviewMap *om, int mx,
                        int my, const SoftCtx *soft, const uint8_t tint[4]) {
@@ -7912,7 +7914,7 @@ static bool utDeadwood(Scene3dMesh *out, const OverviewMap *om, int mx,
   return true;
 }
 
-/* A forest square of ultra quality's own trees: whole trees in a forest's
+/* A forest square of the miniature look's own trees: whole trees in a forest's
  * two outer rows, and further in a roof of their crowns, with no shade under
  * them; and the wood lying on its floor. */
 static bool utForest(Scene3dMesh *out, const OverviewMap *om, int mx, int my,
@@ -7963,7 +7965,7 @@ static bool utForest(Scene3dMesh *out, const OverviewMap *om, int mx, int my,
   return soft == NULL || utDeadwood(out, om, mx, my, soft, tint);
 }
 
-/* ---- felled trees at ultra quality ----
+/* ---- felled trees in the miniature look ----
  *
  * The trees a square of forest had, for the entity builder to throw down
  * when they go: a fir or a broadleaf snapped off just over its foot, built
@@ -8700,9 +8702,9 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
   return ok;
 }
 
-/* ---- painted ground's look at ultra quality ----
+/* ---- painted ground in the miniature look ----
  *
- * At ultra quality (gUltra) painted ground that wears none of a skin's
+ * In the miniature look (gMiniature) painted ground that wears none of a skin's
  * images is coloured by the drawer, pixel by pixel, from what kind of ground
  * each of the nine squares round a triangle's square is: grass that runs
  * from lush to dry over many squares, worn and mottled, borders between kinds
@@ -8735,7 +8737,7 @@ static bool addKerb(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
 #define U_OWN_DECK_KERB 12u
 /* What the code's second number adds for each step of the own kind, past
  * the twelve bits of slots it holds: the drawer reads a second number this
- * large or larger as ultra quality's code and not a skin's blend. */
+ * large or larger as the miniature look's code and not a skin's blend. */
 #define U_OWN_STEP 4096.0f
 
 static unsigned ultraKindOf(Scene3dGroundKind kind) {
@@ -8780,8 +8782,8 @@ static void ultraGroundCode(const GroundSquare *mine, const GroundSquare next[8]
   code[1] = SCENE3D_GROUND_BLEND_V(slots) + U_OWN_STEP * (float)(own + 1u);
 }
 
-/* The colour every vertex of a square of this kind has at ultra quality, as
- * softColour gives it but with no shade of its own: the drawer divides by it
+/* The colour every vertex of a square of this kind has in the miniature look,
+ * as softColour gives it but with no shade of its own: the drawer divides by it
  * to find the shade and the tint. Its own pad for a base. */
 static const uint8_t *ultraKindBase(Scene3dGroundKind kind) {
   switch (kind) {
@@ -8844,7 +8846,7 @@ static void ultraMix(Rgb out, const Rgb a, const Rgb b, float t) {
 
 /* Added to what a SCENE3D_MATERIAL_TUFT vertex carries, this has the wind
  * sway it, more the higher it stands over the point it shrinks into: grass,
- * reeds, flowers, ferns and bushes at ultra quality, and never a stone.
+ * reeds, flowers, ferns and bushes in the miniature look, and never a stone.
  * scene3d.vert.hlsl reads it back. */
 #define U_TUFT_SWAY 8.0f
 
@@ -9349,10 +9351,10 @@ static bool ultraFloorSpot(int mx, int my, int k, uint32_t salt, float clear,
   return false;
 }
 
-/* The forest floor's cover on a forest square at ultra quality, under its
+/* The forest floor's cover on a forest square in the miniature look, under its
  * trees: cushions of moss, a stone or two, low ferns, and, under trees a
- * skin gives, a fallen log on one square in six and sticks. Under ultra
- * quality's own trees (firs) the wood lying on the floor is theirs
+ * skin gives, a fallen log on one square in six and sticks. Under the
+ * miniature look's own trees (firs) the wood lying on the floor is theirs
  * (utDeadwoodAt), and nothing here lies on it. Each is in the clear ground
  * between the trunks. All of them lie low; only the ferns sway. About twenty
  * five triangles to a square on average. */
@@ -9456,7 +9458,7 @@ static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
   return ok;
 }
 
-/* How much darker the forest floor is under a roof of ultra quality's own
+/* How much darker the forest floor is under a roof of the miniature look's own
  * trees, at a corner whose four squares are all roofed: there the crowns
  * close over it and no sun comes down, where between the whole trees the
  * shadows of their crowns darken it in patches. It goes back to the floor's
@@ -9491,8 +9493,8 @@ static float ultraGrassWorn(float x, float z) {
   return w * w * (3.0f - 2.0f * w);
 }
 
-/* The small things on a paved field's square at ultra quality: now and then
- * a weed come up in a joint between its slabs, or a cushion of moss there;
+/* The small things on a paved field's square in the miniature look: now and
+ * then a weed come up in a joint between its slabs, or a cushion of moss there;
  * nothing on a square with a mine or under a pillbox. */
 static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
                               const GroundSquare *mine, uint8_t flags,
@@ -9521,8 +9523,8 @@ static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
   return true;
 }
 
-/* The small things on the flat top of a wall at ultra quality, at y: on one
- * square in three a low cushion of moss rooted in its joints. No grass
+/* The small things on the flat top of a wall in the miniature look, at y: on
+ * one square in three a low cushion of moss rooted in its joints. No grass
  * grows up there: a sound wall's top stays clean stone. */
 static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
                                const uint8_t tint[4]) {
@@ -9540,9 +9542,9 @@ static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
   return ok;
 }
 
-/* The small things on a square of painted ground at ultra quality, in place
- * of addGroundDetail's: on grass, clumps of fine blades in the shades of the
- * grass round them, wild flowers in small clusters, stones, and low bushes
+/* The small things on a square of painted ground in the miniature look, in
+ * place of addGroundDetail's: on grass, clumps of fine blades in the shades of
+ * the grass round them, wild flowers in small clusters, stones, and low bushes
  * along a forest's edge; undergrowth at a forest's edge; reeds in swamp;
  * clods round a crater. Round the eye, grass also has a clump of blades
  * more, now and then a stalk gone to seed and a low broad-leaved weed, drawn
@@ -9938,7 +9940,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   return ok;
 }
 
-/* ---- rocks along a shore at ultra quality ----
+/* ---- rocks along a shore in the miniature look ----
  *
  * Boulders and outcrops of grey-brown rock along shores, many where a sea's
  * shore runs steep and few on its sandy beaches, a few on a river's banks,
@@ -10109,7 +10111,7 @@ static bool ultraRockless(Scene3dGroundKind kind) {
          kind == SCENE3D_GROUND_BOAT;
 }
 
-/* The rocks on one square along a shore at ultra quality: along each side
+/* The rocks on one square along a shore in the miniature look: along each side
  * that meets the other of land and water, now and then a boulder with one
  * or two smaller ones by it, near the waterline. */
 static bool ultraShoreRocks(Scene3dMesh *out, GroundScratch *scratch,
@@ -10201,7 +10203,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   readSquare(&mine, om, heights, true, mx, my);
   if (mine.kind == SCENE3D_GROUND_UNSEEN) return true;
-  /* A forest of ultra quality's own trees, whose floor is theirs. */
+  /* A forest of the miniature look's own trees, whose floor is theirs. */
   firs = mine.kind == SCENE3D_GROUND_FOREST && ultraOwnTrees(scratch);
   ctx.om = om;
   ctx.tintX = mx;
@@ -10245,7 +10247,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       }
     }
     for (i = 0; i < 4; i++) mine.corner[i] = low;
-    if (gUltra) {
+    if (gMiniature) {
       if (mine.kind == SCENE3D_GROUND_BUILDING) {
         return ultraBuilding(out, scratch, mx, my, &mine, next, om, heights,
                              tint);
@@ -10297,9 +10299,9 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       paint.blend[1] = SCENE3D_GROUND_BLEND_V(slots);
     }
   }
-  if (gUltra && !paint.blended && !(mine.kind == SCENE3D_GROUND_ROAD &&
+  if (gMiniature && !paint.blended && !(mine.kind == SCENE3D_GROUND_ROAD &&
                                     roadIsPaved(om, mx, my))) {
-    /* Ultra quality's own look, where no skin's image is drawn: the
+    /* The miniature look's own ground, where no skin's image is drawn: the
        square's own colour all over, and the kinds round it for the drawer. */
     const uint8_t *base = ultraKindBase(mine.kind);
     for (i = 0; i < 4; i++) {
@@ -10312,7 +10314,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                                                      : ultraKindOf(mine.kind),
                     paint.blend);
     paint.blended = true;
-    paint.ultra = true;
+    paint.miniature = true;
     if (firs) ultraFloorShade(&paint, om, mx, my);
   }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
@@ -10395,34 +10397,34 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
 
   /* Nothing small is scattered on a square where a pillbox stands over the
      ground under it (pillOver), and no shore rocks either. */
-  if (paint.ultra) {
+  if (paint.miniature) {
     ok = ok && ultraGroundDetail(out, scratch->detail && !pillOver, &mine, next,
                                  flags, &ctx, om, firs, tint);
-  } else if (gUltra && paved && !paint.blended) {
+  } else if (gMiniature && paved && !paint.blended) {
     ok = ok && ultraPavingDetail(out, scratch->detail && !pillOver, &mine,
                                  flags, &ctx, tint);
   } else {
     ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
                                flags, corner, &ctx, tint);
   }
-  if (ok && gShore && paint.ultra && !pillOver) {
+  if (ok && gShore && paint.miniature && !pillOver) {
     ok = ultraShoreRocks(out, scratch, &ctx, &mine, next, tint);
   }
   switch (mine.kind) {
     case SCENE3D_GROUND_RUBBLE:
       if (pillOver) {
         /* No rubble blocks or bank of brick through the pillbox. */
-      } else if (gUltra && ultraIsWall(om, mx, my)) {
+      } else if (gMiniature && ultraIsWall(om, mx, my)) {
         /* Rubble in a wall's line is a bank of the wall's brick. */
         ok = ok && ultraWallRubble(out, scratch, &ctx, om, mx, my, tint);
       } else {
-        ok = ok && (gUltra ? ultraRubble(out, scratch, &ctx, mx, my, tint)
+        ok = ok && (gMiniature ? ultraRubble(out, scratch, &ctx, mx, my, tint)
                            : addRubbleBlocks(out, scratch, mx, my, corner,
                                              &ctx, tint));
       }
       break;
     case SCENE3D_GROUND_CRATER:
-      if (gUltra && !pillOver) {
+      if (gMiniature && !pillOver) {
         ok = ok && ultraCraterDebris(out, scratch, &ctx, mx, my, next, tint);
       }
       break;
@@ -10449,8 +10451,8 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
       }
       /* A centre line where the road runs straight on or ends, and none
          on a corner, a junction or a square by itself. */
-      /* At ultra quality the drawer paints it, worn, on the asphalt. */
-      if (!paint.ultra && (((north || south) && !east && !west) ||
+      /* In the miniature look the drawer paints it, worn, on the asphalt. */
+      if (!paint.miniature && (((north || south) && !east && !west) ||
                            ((east || west) && !north && !south))) {
         uint8_t lineCol[4];
         shaded(lineCol, gColours->roadLines, 1.0f, tint);
@@ -10719,7 +10721,7 @@ static int unseenRing(const OverviewMap *om, int mx, int my) {
 }
 
 /* Whether every known square within the dark face's reach of an unseen one
- * is water: at ultra quality such a square has no dark face, so the map's
+ * is water: in the miniature look such a square has no dark face, so the map's
  * sea runs on into the sea beyond it with no dark band between them. */
 static bool ultraSeaOnly(const OverviewMap *om, int mx, int my) {
   int dx, dy;
@@ -10765,7 +10767,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       int mine = UNSEEN_RING(x, y);
 
       if (mine < 1 || mine > SOFT_TINT_SQUARES) continue;
-      if (gUltra && ultraSeaOnly(om, x, y)) continue;
+      if (gMiniature && ultraSeaOnly(om, x, y)) continue;
       scene3dGroundCornerHeights(heights, x, y, corner);
       if (!UNSEEN_WHOLE(x, y)) {
         /* One of the two squares it fades over: see-through by how far out
@@ -10796,7 +10798,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
       }
       if (heights == NULL) {
         while (end < x0 + SCENE3D_CHUNK_SQUARES && UNSEEN_WHOLE(end, y) &&
-               !(gUltra && ultraSeaOnly(om, end, y))) {
+               !(gMiniature && ultraSeaOnly(om, end, y))) {
           end++;
         }
       }
@@ -10815,12 +10817,12 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
 }
 
 /* What a chunk is built in besides the map: its colours, the surfaces it
- * marks, whether it is built for ultra quality, with the small things on the
- * ground, and dimming its remembered squares itself. */
+ * marks, whether it is built for the miniature look, with the small things on
+ * the ground, and dimming its remembered squares itself. */
 typedef struct GroundLook {
   const Scene3dGroundColours *colours;
   uint32_t                    surfaces;
-  bool                        ultra;
+  bool                        miniature;
   bool                        detail;
   bool                        dims;
 } GroundLook;
@@ -10836,7 +10838,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
 static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
   look->colours = coloursOf(seen);
   look->surfaces = surfacesOf(seen);
-  look->ultra = seen != NULL ? seen->ultra == 1 : gProcessUltra;
+  look->miniature = seen != NULL ? seen->miniature == 1 : gProcessMiniature;
   look->detail = seen != NULL && seen->detail != 0 ? seen->detail == 2
                                                    : gDetail;
   look->dims = seen == NULL || !seen->litByDrawer;
@@ -10947,8 +10949,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gBuild = build;
   useColours(look->colours, look->surfaces);
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
-  gUltra = atlas == NULL && look->ultra;
-  gShore = gUltra && gSurfaces == 0;
+  gMiniature = atlas == NULL && look->miniature;
+  gShore = gMiniature && gSurfaces == 0;
   gShoreMap = om;
   /* A skin's images are painted ground's alone. */
   if (atlas != NULL) gSurfaces = 0;
@@ -11022,7 +11024,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   free(keptPlain);
   gBuildDims = true;
   gBuild = NULL;
-  gUltra = false;
+  gMiniature = false;
   gShore = false;
   gShoreMap = NULL;
   /* The calling thread is left with the process's colours, as it was
@@ -11131,8 +11133,8 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   }
   /* And so do the ground's colours. Anything but a yes is the built-in set. */
   if (seen->haveColours != 1) seen->haveColours = 0;
-  /* So is whether they are built for ultra quality. */
-  if (seen->ultra != 1) seen->ultra = 0;
+  /* So is whether they are built for the miniature look. */
+  if (seen->miniature != 1) seen->miniature = 0;
   /* The process's copy goes with the record it is a copy of. A reset of any
      other record leaves it alone. */
   if (gLastOf == seen || gLastOf == NULL) {
@@ -11262,7 +11264,7 @@ int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
 /* The most bytes of vertices and indices the kept models come to before
  * those used longest ago are let go. A map has at most 16 pillboxes and 16
  * bases, so every chunk of a map at once wants at most 16 pillboxes, 16
- * bases, a boat, a mine and the trees' forms: at ultra quality, or with a
+ * bases, a boat, a mine and the trees' forms: in the miniature look, or with a
  * skin, each pillbox about 240 to 340 KB and each base about 215 KB, about
  * 9 MB in all, far more than the few chunks a frame builds want. The cap
  * leaves room over that; it is reached in a long game where every damage

@@ -498,8 +498,8 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage);
  * SCENE3D_AERIAL_PIECES - 1 (the tip, with the pennant), plus
  * SCENE3D_AERIAL_PIECES for the player's own shorter aerial. Each piece
  * stands on the origin and is scene3dModelAerialPieceLength tall; only the
- * top one reads team. With SCENE3D_MODEL_FULL added (ultra quality) it is a
- * thinner whip with a small ball at its tip and a smaller pennant, in the
+ * top one reads team. With SCENE3D_MODEL_FULL added (the miniature look) it is
+ * a thinner whip with a small ball at its tip and a smaller pennant, in the
  * same colour and waved the same way, its pieces as long. */
 #define SCENE3D_AERIAL_PARAMS    (2 * SCENE3D_AERIAL_PIECES)
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
@@ -561,24 +561,25 @@ float scene3dModelBirdRaise(int flap);
  * SCENE3D_BIRD_FADES - 1. A fade out of range is the nearest there is. */
 int scene3dModelBirdAlpha(int fade);
 
-/* The fuller tank, tank on a boat and wreck drawn at ultra quality where no
- * skin gives them, and the other fuller models below. The tank is the same vehicle in the same box, with the
- * same fixed points (scene3dFixedPointsBuiltIn), as scene3dModelTank: a low
- * hull of bevelled plates with a sloped glacis, guards over the tracks with
- * boxes and tools on them, an engine deck with raised grilles, silencers and
- * fuel drums at the back; a cast turret with a mantlet, a round barrel with a
- * fume extractor and a muzzle brake, a domed cupola, a roof gun and smoke
- * dischargers; six road wheels a side, an idler, a toothed sprocket and
- * return rollers inside a track of treads that runs round them as the
- * built-in's does. Hull and turret wear a camouflage of darker and paler
- * patches of the team colour. The wreck is that tank burnt out, a track
- * thrown and the turret blown off askew.
+/* The fuller tank, tank on a boat and wreck of the miniature look
+ * (SCENE3D_STYLE_MINIATURE) where no skin gives them, and the other fuller
+ * models below. The tank is the same vehicle in the same box, with the same
+ * fixed points (scene3dFixedPointsBuiltIn), as scene3dModelTank: a low hull of
+ * bevelled plates with a sloped glacis, guards over the tracks with boxes and
+ * tools on them, an engine deck with raised grilles, silencers and fuel drums
+ * at the back; a cast turret with a mantlet, a round barrel with a fume
+ * extractor and a muzzle brake, a domed cupola, a roof gun and smoke
+ * dischargers; six road wheels a side, an idler, a toothed sprocket and return
+ * rollers inside a track of treads that runs round them as the built-in's does.
+ * Hull and turret wear a camouflage of darker and paler patches of the team
+ * colour. The wreck is that tank burnt out, a track thrown and the turret blown
+ * off askew.
  *
  * They are built by kind with SCENE3D_MODEL_FULL added to the param the
  * plain model takes (a tank's lean, a pillbox's damage, a builder's pose,
  * the shell's SCENE3D_SHELL_HOT, or 0): scene3dModelFullParam gives the
- * param to build at a quality, and scene3dModelPlainParam takes it back
- * off, for a skin's model, which is the same at every quality. The plain
+ * param to build in a look, and scene3dModelPlainParam takes it back
+ * off, for a skin's model, which is the same in every look. The plain
  * models stay what a skin's models are measured against
  * (scene3dGltfSizeCheck). SCENE3D_MODEL_FULL_ONE_SHADE added as well builds
  * the hull and turret in their shades with no camouflage, which a skin's
@@ -590,8 +591,8 @@ bool scene3dModelTankFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelTankOnBoatFull(Scene3dMesh *out, const uint8_t team[4]);
 bool scene3dModelWreckFull(Scene3dMesh *out);
 
-/* The fuller pillbox, base, boat, mine, shell and builder drawn at ultra
- * quality where no skin gives them, each in the box and with the fixed
+/* The fuller pillbox, base, boat, mine, shell and builder of the miniature
+ * look where no skin gives them, each in the box and with the fixed
  * points of its plain model, built by kind with SCENE3D_MODEL_FULL added to
  * its param as the tank is. Every one is weathered by vertex colour:
  * concrete stained, streaked and chipped, steel worn, dust low down; with
@@ -630,9 +631,9 @@ bool scene3dModelMineFull(Scene3dMesh *out);
 bool scene3dModelShellFull(Scene3dMesh *out, bool hot);
 bool scene3dModelBuilderFull(Scene3dMesh *out, const uint8_t team[4],
                              bool parachute, int pose, bool oneShade);
-/* Whether a kind has a fuller model at ultra quality. */
+/* Whether a kind has a fuller model in the miniature look. */
 bool scene3dModelHasFull(Scene3dModelKind kind);
-int scene3dModelFullParam(Scene3dModelKind kind, int param, bool ultra);
+int scene3dModelFullParam(Scene3dModelKind kind, int param, bool miniature);
 int scene3dModelPlainParam(Scene3dModelKind kind, int param);
 
 /* The tank turned nose up by `pitch` radians and right side down by `roll`,

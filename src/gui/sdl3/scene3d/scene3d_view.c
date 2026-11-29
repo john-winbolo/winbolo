@@ -1046,9 +1046,10 @@ static uint32_t viewModelHash(uint8_t kind, uint8_t param,
  * is full. */
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
-  /* At ultra quality every model that has a fuller one is that. */
-  param = (uint8_t)scene3dModelFullParam((Scene3dModelKind)kind, param,
-                                         v->quality == SCENE3D_QUALITY_ULTRA);
+  /* In the miniature look every model that has a fuller one is that. */
+  param = (uint8_t)scene3dModelFullParam(
+      (Scene3dModelKind)kind, param,
+      v->look.style == SCENE3D_STYLE_MINIATURE);
   uint32_t at = viewModelHash(kind, param, rgba) % VIEW_MODEL_SLOTS;
   while (v->modelSlot[at] != 0) {
     const ViewModel *m = &v->models[v->modelSlot[at] - 1];
@@ -1117,10 +1118,11 @@ static void viewBuildAhead(Scene3dView *v) {
       break;
     }
   }
-  /* At ultra quality the fuller tanks, on land and on a boat, in every
+  /* In the miniature look the fuller tanks, on land and on a boat, in every
    * colour a tank is drawn in, once the effects are built: one a frame, so
    * that none is built when a tank first comes into sight. */
-  if (v->quality == SCENE3D_QUALITY_ULTRA && v->aheadDone >= v->aheadCount) {
+  if (v->look.style == SCENE3D_STYLE_MINIATURE &&
+      v->aheadDone >= v->aheadCount) {
     static const uint8_t kinds[2] = {SCENE3D_MODEL_TANK,
                                      SCENE3D_MODEL_TANK_BOAT};
     int colours = v->havePlayerRgba ? MAX_TANKS : 3;
@@ -1150,13 +1152,13 @@ static void viewBuildAhead(Scene3dView *v) {
 }
 
 /* Who builds the pillboxes, bases, boats and mines of the view's ground: the
- * skin while it has a provider, and at ultra quality the built-in's fuller
- * models for whatever the skin does not give. Otherwise the ground builds
- * them as it always has. */
+ * skin while it has a provider, and in the miniature look the built-in's
+ * fuller models for whatever the skin does not give. Otherwise the ground
+ * builds them as it always has. */
 static void viewSupplyChunkModels(Scene3dView *v) {
   bool have = scene3dSkinHasProvider(v->skin);
   scene3dGroundSeenSetModels(v->seen,
-                             v->quality == SCENE3D_QUALITY_ULTRA
+                             v->look.style == SCENE3D_STYLE_MINIATURE
                                  ? scene3dSkinBuildModelFull
                              : have ? scene3dSkinBuildModel
                                     : NULL,
@@ -1187,8 +1189,8 @@ void scene3dViewSetSkinModels(Scene3dView *v,
   }
   scene3dSkinSetProvider(v->skin, provider);
   /* The pillboxes, bases, boats and mines are built into the ground's
-   * chunks, and through the skin only while it has a provider or at ultra
-   * quality, so a view with neither builds them as it always has. */
+   * chunks, and through the skin only while it has a provider or in the
+   * miniature look, so a view with neither builds them as it always has. */
   viewSupplyChunkModels(v);
   viewDropModels(v);
   v->modelsGen++;
@@ -1213,6 +1215,13 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   v->look = now;
   v->modelsGen++;
+  /* The look of the world: the miniature one builds its own buildings,
+   * ground and trees into the chunks, and the fuller models. */
+  viewSupplyChunkModels(v);
+  if (scene3dGroundSeenSetMiniature(
+          v->seen, v->look.style == SCENE3D_STYLE_MINIATURE)) {
+    viewDropChunks(v);
+  }
   /* How the ground's images repeat is the drawer's alone. */
   viewSetGroundRepeats(v);
   /* Where things are put on the models: the entity builder places the
@@ -2978,14 +2987,14 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   /* The skin's images, as the view's own ground wears them. */
   viewSyncGroundImages(v);
   scene3dGroundSeenSetSurfaces(seen, v->seen->surfaces);
-  /* Built as the view's own chunks are, so that at ultra quality the
-   * picture has the fuller pillbox, base, boat and mine and ultra quality's
-   * own buildings and ground, as the map beside it does. Built here, on the
-   * frame's thread, not by the ground's workers. */
-  bool ultra = v->quality == SCENE3D_QUALITY_ULTRA;
-  scene3dGroundSeenSetUltra(seen, ultra);
+  /* Built as the view's own chunks are, so that in the miniature look the
+   * picture has the fuller pillbox, base, boat and mine and the miniature
+   * look's own buildings and ground, as the map beside it does. Built here,
+   * on the frame's thread, not by the ground's workers. */
+  bool miniature = v->look.style == SCENE3D_STYLE_MINIATURE;
+  scene3dGroundSeenSetMiniature(seen, miniature);
   scene3dGroundSeenSetModels(seen,
-                             ultra ? scene3dSkinBuildModelFull
+                             miniature ? scene3dSkinBuildModelFull
                              : scene3dSkinHasProvider(v->skin)
                                  ? scene3dSkinBuildModel
                                  : NULL,
@@ -2998,7 +3007,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
       tiles ? SCENE3D_GROUND_STYLE_TILES : SCENE3D_GROUND_STYLE_PAINTED);
   free(om);
   free(seen);
-  if (ok && ultra) {
+  if (ok && miniature) {
     viewCutToSquare(&v->scratch, (float)sq, (float)sq);
     for (int i = 0; i < images->count; i++) {
       viewCutToSquare(&images->mesh[i], (float)sq, (float)sq);
@@ -3311,19 +3320,15 @@ bool scene3dViewGroundTiles(const Scene3dView *v) {
 void scene3dViewSetQuality(Scene3dView *v, int level) {
   if (v != NULL) {
     /* A quality forced on the drawer from the environment is the view's
-     * too, so the ground, the models and the frame are all built for the
-     * level the frame is drawn at. */
+     * too, so the effects and the frame are built for the level the frame
+     * is drawn at. The look of the ground and the models is the skin's
+     * (scene3dViewSetLook), whatever the quality. */
     uint32_t forced = scene3dGpuForcedQuality(v->gpu);
     v->quality = forced != SCENE3D_QUALITY_DEFAULT ? forced
                : level <= SCENE3D_VIEW_QUALITY_LOW     ? SCENE3D_QUALITY_LOW
                : level >= SCENE3D_VIEW_QUALITY_ULTRA ? SCENE3D_QUALITY_ULTRA
                : level == SCENE3D_VIEW_QUALITY_HIGH  ? SCENE3D_QUALITY_HIGH
                                                       : SCENE3D_QUALITY_MEDIUM;
-    viewSupplyChunkModels(v);
-    if (scene3dGroundSeenSetUltra(v->seen,
-                                  v->quality == SCENE3D_QUALITY_ULTRA)) {
-      viewDropChunks(v);
-    }
   }
 }
 

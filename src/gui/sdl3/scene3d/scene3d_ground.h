@@ -391,10 +391,10 @@ typedef struct Scene3dGroundSeen {
      Scene3dGroundSurface; 0, as a zeroed record has, for none:
      scene3dGroundSeenSetSurfaces. */
   uint32_t             surfaces;
-  /* 1 when its chunks are built with ultra quality's buildings, wrecks and
-     rubble; 0, as a zeroed record has, for the look every other quality
-     has: scene3dGroundSeenSetUltra. */
-  uint8_t              ultra;
+  /* 1 when its chunks are built with the miniature look's buildings,
+     wrecks and rubble; 0, as a zeroed record has, for the plain look:
+     scene3dGroundSeenSetMiniature. */
+  uint8_t              miniature;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -427,16 +427,17 @@ void scene3dGroundSetColours(const Scene3dGroundColours *colours);
 bool scene3dGroundSeenSetSurfaces(Scene3dGroundSeen *seen, uint32_t surfaces);
 void scene3dGroundSetSurfaces(uint32_t surfaces);
 
-/* Whether the painted chunks built with this record are built for ultra
+/* Whether the painted chunks built with this record are built in the
+ * miniature look (SCENE3D_STYLE_MINIATURE), which the skin decides at any
  * quality: buildings that differ from one to the next, with windows, doors
  * and roofs of several kinds, half buildings as wrecks, and more broken
  * masonry on rubble and round craters beside buildings. Off, as a zeroed
  * record has, builds every chunk exactly as before. A reset keeps it. True
  * when it is not what it was, and every chunk built with the record is then
- * out of date. scene3dGroundSetUltra is the same for chunks built with no
+ * out of date. scene3dGroundSetMiniature is the same for chunks built with no
  * record. Ground from a tile sheet is the same either way. */
-bool scene3dGroundSeenSetUltra(Scene3dGroundSeen *seen, bool on);
-void scene3dGroundSetUltra(bool on);
+bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on);
+void scene3dGroundSetMiniature(bool on);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's
@@ -555,9 +556,9 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
 
 /* Whether a square is forest with forest two squares out all round. Such a
  * square is built with no whole trees: the tops of its trees' crowns stand
- * over one dark face, the shade under them (SCENE3D_MATERIAL_CANOPY); at
- * ultra quality, with its own trees, over the forest floor with no face. Any
- * other forest square has its trees, so a forest's two outermost rows are
+ * over one dark face, the shade under them (SCENE3D_MATERIAL_CANOPY); in
+ * the miniature look, with its own trees, over the forest floor with no face.
+ * Any other forest square has its trees, so a forest's two outermost rows are
  * whole trees. */
 bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my);
 
@@ -571,11 +572,11 @@ bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my);
 int scene3dGroundRoofTreesAt(int mx, int my,
                              Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
-/* Felled trees at ultra quality. The trees a forest square stood with at
- * ultra quality, for a square whose trees have just gone (so om is the map
+/* Felled trees in the miniature look. The trees a forest square stood with in
+ * the miniature look, for a square whose trees have just gone (so om is the map
  * after): for each, where it stood and its heading as scene3dGroundTreesAt
  * or scene3dGroundRoofTreesAt gives them, how tall it stood, `which`, the
- * kind of ultra quality's own tree it was and the shade of its leaves, and
+ * kind of the miniature look's own tree it was and the shade of its leaves, and
  * `stump`, the stump it leaves standing where it stood. Both are a `which`
  * that scene3dGroundFelledModel builds: a tree snapped off just over its
  * foot, whole from there up, standing at the origin facing north and about

@@ -386,7 +386,7 @@ bool scene3dSkinImageOf(Scene3dSkin *s, unsigned id, Scene3dSkinImage *image);
 bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
                            const uint8_t colour[4], unsigned *image);
 
-/* The same for ground built at ultra quality: a model the skin does not
+/* The same for ground built in the miniature look: a model the skin does not
  * give, or every model when ctx is NULL or the skin has no provider, is the
  * built-in's fuller one (scene3dModelFullParam), and a model the skin gives
  * is its file as at any other quality. Trees and anything else with no

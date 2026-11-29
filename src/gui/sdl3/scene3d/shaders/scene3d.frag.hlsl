@@ -65,14 +65,14 @@
  * also cut its part out where its alpha is low, as the vertex shader passes
  * on (Image alpha in scene3d_types.h).
  *
- * Ultra quality takes its colours and its finish from scene3d_palette.h.
+ * The miniature look takes its colours and its finish from scene3d_palette.h.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
  * any change. */
 
 #include "../scene3d_palette.h"
 
-/* A colour of ultra quality's palette as a float3, 0..1. */
+/* A colour of the miniature look's palette as a float3, 0..1. */
 #define PAL(c) (float3(c) / 255.0)
 
 Texture2D      uTexture       : register(t0, space2);
@@ -145,8 +145,11 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             it has a finish map; z: the normal map's scale;
                             w not used */
   /* Ultra quality's light (richLight). */
-  float4   uRich;        /* x: 1 lights surfaces as ultra quality does; y
-                            not used; z: how much less ground out of sight
+  float4   uRich;        /* x: 1 lights surfaces as ultra quality does; y:
+                            1 draws the miniature look's surfaces, its
+                            palette, its finish and its dust (the skin's
+                            look, SCENE3D_STYLE_MINIATURE, at any quality);
+                            z: how much less ground out of sight
                             is dimmed, greyed and cooled (rememberedAt), at
                             every quality: 0 as ever, 1 drawn as in sight;
                             w not used */
@@ -556,7 +559,7 @@ float3 rgbOf(float3 hsv) {
   return hsv.z * lerp(float3(1.0, 1.0, 1.0), saturate(abs(k) - 1.0), hsv.y);
 }
 
-/* A scenery colour held to ultra quality's palette (scene3d_palette.h): no
+/* A scenery colour held to the miniature look's palette (scene3d_palette.h): no
  * stronger than its ceiling, a green bluer than the palette's leaves and
  * grass drawn back towards them (SCENE3D_PAL_GREEN_*), and its brightness
  * (HSV's value) kept within the palette's band. */
@@ -575,7 +578,7 @@ float3 paletteHold(float3 c) {
   return rgbOf(hsv);
 }
 
-/* The dust a thing picks up where it meets the ground, at ultra quality:
+/* The dust a thing picks up where it meets the ground, in the miniature look:
  * albedo goes over to the palette's dust by as much as `amount` at its foot,
  * fading out by `high` over it (over: the height over its foot, in squares),
  * a little patchy along it (at). A colour as strong as a team's keeps its
@@ -591,7 +594,7 @@ float3 groundDust(float3 albedo, float3 own, float over, float amount,
   return lerp(albedo, PAL(SCENE3D_DUST_COLOUR), d);
 }
 
-/* Ultra quality's finish on a surface: matt. Nothing is smoother than the
+/* The miniature look's finish on a surface: matt. Nothing is smoother than the
  * palette's least roughness, little of it is bare metal, its shine is held
  * down and paint has no clear coat. Ground that is wet by `wet` (0..1)
  * keeps part of its own smoothness and shine, as water does. */
@@ -1027,13 +1030,13 @@ float3 waterShallows(float3 c, float2 p, float deep, float pixel) {
   return lerp(body, seen, saturate(clear * 1.1));
 }
 
-/* Ultra quality's painted ground ("painted ground's look at ultra quality"
- * in scene3d_ground.c). A triangle of it carries in its texture coordinates
- * the kinds of ground of the nine squares round its own, three bits each in
- * the slots a skin's blend uses (groundBlend), and in the second number, at
- * ULTRA_OWN_STEP and above, what its own square is. Its colour is its own
- * square's base colour (ultraBaseOf) times whatever shade and tint lie on
- * it, which is what is kept of it. The kinds are mixed pixel by pixel, with
+/* The miniature look's painted ground ("painted ground in the miniature
+ * look" in scene3d_ground.c). A triangle of it carries in its texture
+ * coordinates the kinds of ground of the nine squares round its own, three bits
+ * each in the slots a skin's blend uses (groundBlend), and in the second
+ * number, at ULTRA_OWN_STEP and above, what its own square is. Its colour is
+ * its own square's base colour (ultraBaseOf) times whatever shade and tint lie
+ * on it, which is what is kept of it. The kinds are mixed pixel by pixel, with
  * borders that wander and blend, and each is given its own look. Every
  * pattern comes from hashes of whole-numbered cells, so it is the same on
  * every GPU and holds still as the eye moves. */
@@ -1083,7 +1086,7 @@ float3 ultraBaseOf(uint own, bool asphalt) {
   return float3(104.0, 152.0, 70.0) / 255.0;
 }
 
-/* Remembered ground's colour at ultra quality, part of the way remembered:
+/* Remembered ground's colour in the miniature look, part of the way remembered:
  * it loses most of its colour and turns a little cool, as at the other
  * qualities, but in place of being darkened all over its brightness is
  * drawn towards a middle grey and lowered a little, so dark leaves and
@@ -1467,8 +1470,8 @@ float3 ultraBeachNear(float3 sand, float2 p, float above, float sandTop,
   return lerp(sand, c, close);
 }
 
-/* Whether a pixel of a small thing on the ground at ultra quality is drawn:
- * one the builder puts only round the eye (ultraNearOnly in
+/* Whether a pixel of a small thing on the ground in the miniature look is
+ * drawn: one the builder puts only round the eye (ultraNearOnly in
  * scene3d_ground.c) carries in its second texture coordinate how near the
  * eye it must be, made negative and less one, and is left out further off. */
 bool ultraTuftKept(float said, float away) {
@@ -1732,7 +1735,7 @@ float3 ultraCraters(float2 p, uint slots, int2 own, float pixel, float3 c,
   return c;
 }
 
-/* Ultra quality's look of a pixel of painted ground other than a road's
+/* The miniature look of a pixel of painted ground other than a road's
  * asphalt or a bridge's deck: the kinds of the squares round it mixed with
  * borders that wander and blend, each with its own look, and craters and
  * the verges of roads over them. wet is how much of it is swamp, pool how
@@ -1858,8 +1861,8 @@ float3 ultraGroundLook(float2 p, uint slots, uint own, float pixel,
   return ultraCraters(p, slots, ownSq, pixel, c, bump, pool);
 }
 
-/* A road's asphalt at ultra quality: worn tarmac, darker in two ruts where the
- * tyres run, stains, patched repairs, cracks, a faded and chipped centre
+/* A road's asphalt in the miniature look: worn tarmac, darker in two ruts where
+ * the tyres run, stains, patched repairs, cracks, a faded and chipped centre
  * line, and a ragged edge with dust blown in over it. */
 float3 ultraRoadLook(float2 p, uint slots, float pixel) {
   int2 sq = int2(floor(p));
@@ -1972,8 +1975,8 @@ float3 ultraRoadLook(float2 p, uint slots, float pixel) {
   return lerp(c, ultraDust(p, pixel), saturate(max(crumble, dust * 0.6)));
 }
 
-/* A bridge's deck at ultra quality: weathered planks laid across the way it
- * runs, with dark gaps between them, worn paler where wheels run; steel
+/* A bridge's deck in the miniature look: weathered planks laid across the way
+ * it runs, with dark gaps between them, worn paler where wheels run; steel
  * plates where it runs neither way; and a concrete kerb. */
 float3 ultraDeckLook(float2 p, uint own, float pixel) {
   if (own == U_OWN_KERB) {
@@ -2024,8 +2027,8 @@ float3 ultraDeckLook(float2 p, uint own, float pixel) {
   return lerp(wood, PAL(SCENE3D_PAL_CHAR), gapLine * saturate(1.0 - pixel * 18.0));
 }
 
-/* A paved field at ultra quality, in the palette's colours: slabs two rows to
- * a square, every other row half a slab along as at the other qualities, but
+/* A paved field in the miniature look, in the palette's colours: slabs two rows
+ * to a square, every other row half a slab along as at the other qualities, but
  * each slab its own stone, buff, grey or between, a little tipped so it
  * catches the light its own way (tilt), some cracked and a few broken into
  * pieces with grit between; joints dark, filled with grit and in places moss
@@ -2093,10 +2096,10 @@ float3 ultraPavingLook(float2 p, float pixel, out float2 tilt) {
   return c;
 }
 
-/* Ultra quality's buildings ("buildings, wrecks and rubble at ultra quality"
- * in scene3d_ground.c), where no skin's image is drawn on them. A vertex of
- * a building carries in tag[1] which part of it it is (U_PART_*) plus
- * U_PART_STEP times the building's own height in height units, so that its
+/* The miniature look's buildings ("buildings, wrecks and rubble in the
+ * miniature look" in scene3d_ground.c), where no skin's image is drawn on them.
+ * A vertex of a building carries in tag[1] which part of it it is (U_PART_*)
+ * plus U_PART_STEP times the building's own height in height units, so that its
  * look knows how high over the building's foot a point is: the storeys,
  * sills and roof are at fixed heights over it. Each part is given fifty
  * years of weather: brick of many tones in recessed mortar, grime rising
@@ -2787,10 +2790,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     discard;
   }
 
-  /* Ultra quality's painted ground names the kinds round it in its texture
+  /* The miniature look's painted ground names the kinds round it in its texture
    * coordinates; the look below works from its colour as it was built. */
   float4 rawColour = input.colour;
-  bool ultraLook = uRich.x > 0.5 && input.ground.x < -1.5 &&
+  bool ultraLook = uRich.y > 0.5 && input.ground.x < -1.5 &&
                    input.ground.y > ULTRA_OWN_STEP - 0.5;
   uint ultraSlots = 0u;
   uint ultraOwn = 0u;
@@ -2799,10 +2802,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     ultraSlots = (uint)(-input.ground.x - 2.0 + 0.5) | ((high & 4095u) << 15);
     ultraOwn = (high >> 12) - 1u;
   }
-  /* How wet and how much standing water ultra quality's ground is. */
+  /* How wet and how much standing water the miniature look's ground is. */
   float ultraPool = 0.0;
   /* How remembered the ground under the pixel is, 0 in sight to 1, for
-   * ultra quality, which tones down its detail there. */
+   * the miniature look, which tones down its detail there. */
   float forgotten = 0.0;
 
   if (uLit.x > 0.5) {
@@ -2813,7 +2816,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     float4 litHere = uLitMap.SampleLevel(uLitSampler,
                                          input.worldPos.xz / 256.0, 0.0);
     float part = rememberedAt(litHere);
-    if (part > 0.0 && uRich.x > 0.5) {
+    if (part > 0.0 && uRich.y > 0.5) {
       forgotten = part;
       input.colour.rgb = ultraForget(input.colour.rgb, part);
     } else if (part > 0.0) {
@@ -2878,7 +2881,7 @@ float4 main(FragmentInput input) : SV_Target0 {
    * fade to their average so they do not crawl. */
   float2 across = fwidth(input.worldPos.xz);
   float pixel = max(max(across.x, across.y), fwidth(input.worldPos.y));
-  if (uRich.x > 0.5 && material > 15.5 && material < 16.5 &&
+  if (uRich.y > 0.5 && material > 15.5 && material < 16.5 &&
       !ultraTuftKept(input.uv.y, distance)) {
     discard;
   }
@@ -2907,13 +2910,13 @@ float4 main(FragmentInput input) : SV_Target0 {
       builtIn = blend.a;
     }
   }
-  /* Ultra quality's buildings: which part of one a pixel is (U_PART_*), 0
+  /* The miniature look's buildings: which part of one a pixel is (U_PART_*), 0
    * for none, and how high it is over the building's foot. Only where no
    * skin's image or tile sheet draws it. */
   uint buildingPart = 0u;
   float buildingOver = 0.0;
   float buildingWet = 0.0;
-  if (uRich.x > 0.5 && input.tag.x < -0.5 && input.uv.x < -0.5 &&
+  if (uRich.y > 0.5 && input.tag.x < -0.5 && input.uv.x < -0.5 &&
       builtIn > 0.5 && !ultraLook) {
     /* A part's number comes with 1024 added, which keeps it clear of what
      * water and the ground beside it carry in the same place (how far a
@@ -2934,7 +2937,7 @@ float4 main(FragmentInput input) : SV_Target0 {
   bool imageDrawn = false;
   /* Ultra quality's water and white water come out already lit. */
   bool waterDone = false;
-  /* How wet the ground is just above the water, at ultra quality, 0..1. */
+  /* How wet the ground is just above the water, in the miniature look, 0..1. */
   float shoreWet = 0.0;
 
   /* The normal the light is worked out from. Ground leans further than it
@@ -3029,7 +3032,7 @@ float4 main(FragmentInput input) : SV_Target0 {
 
     float2 ultraBump = float2(0.0, 0.0);
     if (ultraLook) {
-      /* Ultra quality: the look of the kinds of ground round the point, in
+      /* The miniature look: the look of the kinds of ground round the point, in
        * place of the mottle, the tufts and the swamp above, kept as the
        * shade and tint on the built colour were. */
       float3 look = ultraGroundLook(input.worldPos.xz, ultraSlots, ultraOwn, pixel,
@@ -3118,8 +3121,8 @@ float4 main(FragmentInput input) : SV_Target0 {
     contour *= saturate(slope * 60.0) * saturate(1.0 - spread * 0.6);
     colour.rgb *= 1.0 - 0.20 * contour;
 
-    if (uRich.x > 0.5) {
-      /* Ultra quality: the bank just above the water (its surface lies at
+    if (uRich.y > 0.5) {
+      /* The miniature look: the bank just above the water (its surface lies at
        * SCENE3D_RIVER_LEVEL, a tenth under level ground) and the bed under
        * it are wet, darker and a little richer, the wet line wandering. */
       float wetTop = -0.050 + (valueNoise(input.worldPos.xz * 3.3) - 0.5) * 0.020;
@@ -3161,9 +3164,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     float crack = smoothstep(0.64, 0.74, valueNoise(p * float2(5.5, 1.6) + 17.0));
     colour.rgb *= 0.80 + 0.30 * lerp(0.5, beds, show) + 0.12 * (lumps - 0.5);
     colour.rgb *= 1.0 - 0.28 * crack * show;
-    if (uRich.x > 0.5 && input.uv.x < -0.5 && input.tag.x > -0.5 &&
+    if (uRich.y > 0.5 && input.uv.x < -0.5 && input.tag.x > -0.5 &&
         input.tag.y > 0.5) {
-      /* Ultra quality's rock by the water, where the builder says how far
+      /* The miniature look's rock by the water, where the builder says how far
        * it stands over the water beside it: dark and wet, a little green,
        * up to where the waves reach, higher on the sea, with white water
        * lapping round it at the waterline. */
@@ -3193,7 +3196,7 @@ float4 main(FragmentInput input) : SV_Target0 {
   } else if (ultraLook && normal.y > 0.5 &&
              ((material > 3.5 && material < 4.5) ||
               (material > 0.5 && material < 1.5))) {
-    /* Ultra quality: a road's asphalt, or a bridge's deck or kerb. */
+    /* The miniature look: a road's asphalt, or a bridge's deck or kerb. */
     bool asphalt = material > 3.5;
     float3 look = asphalt
                       ? ultraRoadLook(input.worldPos.xz, ultraSlots, pixel)
@@ -3224,10 +3227,10 @@ float4 main(FragmentInput input) : SV_Target0 {
       colour.rgb *= 0.94 + 0.10 * lerp(0.5, fine, saturate(1.0 - pixel * 12.0));
     }
   } else if (material > 16.5 && material < 17.5 && builtIn > 0.5 &&
-             uRich.x > 0.5 && normal.y > 0.5) {
-    /* Paving at ultra quality, moved as the vertex's colour is moved from the
-     * builder's own paving colour (kBuiltIn in scene3d_ground.c) by a skin's
-     * paving colour and by remembered ground's dimming. */
+             uRich.y > 0.5 && normal.y > 0.5) {
+    /* Paving in the miniature look, moved as the vertex's colour is moved from
+     * the builder's own paving colour (kBuiltIn in scene3d_ground.c) by a
+     * skin's paving colour and by remembered ground's dimming. */
     float2 tilt;
     float3 look = ultraPavingLook(input.worldPos.xz, pixel, tilt);
     float3 builtPaving = float3(116.0, 112.0, 106.0) / 255.0;
@@ -3593,8 +3596,8 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb *= groundImage;
   }
 
-  if (uShadow.w > 0.0 && uRich.x > 0.5) {
-    /* Ultra quality's line along the edges of the map's squares: thinner
+  if (uShadow.w > 0.0 && uRich.y > 0.5) {
+    /* The miniature look's line along the edges of the map's squares: thinner
      * and fainter than the line below, on level ground and roads only, not
      * on water, a water square's bed or the tops of walls. It is strongest
      * round the point the camera looks at and gone ten squares from it, and
@@ -3658,11 +3661,11 @@ float4 main(FragmentInput input) : SV_Target0 {
   bool leaves = (material > 8.5 && material < 9.5) ||
                 (material > 12.5 && material < 13.5) ||
                 (material > 14.5 && material < 15.5);
-  if (uRich.x > 0.5 && !waterDone && normalLength > 0.001 &&
+  if (uRich.y > 0.5 && !waterDone && normalLength > 0.001 &&
       !(material > 6.5 && material < 7.5) &&
       !(material > 19.5 && material < 21.5) &&
       (leaves || !any(abs(input.local - input.worldPos) > 0.001))) {
-    /* Ultra quality: scenery built where it lies (the ground, buildings,
+    /* The miniature look: scenery built where it lies (the ground, buildings,
      * trees, and what stands on the ground) is held to the palette. Models
      * drawn by themselves keep their colours, a team's or a skin's, and so
      * do the colours of play on a pillbox or a base built into the ground,
@@ -3727,7 +3730,8 @@ float4 main(FragmentInput input) : SV_Target0 {
       /* Wet ground by the water shines a little. */
       finish.rough = lerp(finish.rough, 0.32, shoreWet);
       finish.shine = lerp(finish.shine, 0.55, shoreWet);
-      /* Standing water in a swamp at ultra quality is smooth and shines. */
+      /* Standing water in a swamp in the miniature look is smooth and
+       * shines. */
       finish.rough = lerp(finish.rough, 0.10, ultraPool);
       finish.shine = lerp(finish.shine, 1.0, ultraPool);
       if (buildingPart == U_PART_GLASS) {
@@ -3750,25 +3754,28 @@ float4 main(FragmentInput input) : SV_Target0 {
                        colour.rgb);
       }
     }
-    /* The palette's matt finish (scene3d_palette.h), on models, skins'
-     * models and the ground alike: only wet ground keeps some shine. */
-    ultraMatt(finish, max(shoreWet, ultraPool));
-    /* Dust where a thing meets the ground. */
-    if (placed && !groundMaterial) {
-      colour.rgb = groundDust(colour.rgb, surfaceColour, input.local.y,
-                              SCENE3D_DUST_MODEL, SCENE3D_DUST_MODEL_HIGH,
-                              input.local.xz);
-    } else if (buildingPart != 0u && buildingPart < U_PART_ROOF &&
-               abs(normal.y) < 0.5) {
-      colour.rgb = groundDust(colour.rgb, surfaceColour, buildingOver,
-                              SCENE3D_DUST_WALL * (1.0 - 0.6 * forgotten),
-                              SCENE3D_DUST_WALL_HIGH, input.worldPos.xz);
-    } else if (!placed && !groundMaterial && material < 8.5 &&
-               abs(normal.y) < 0.7) {
-      /* A trunk, a post, a rock's side: built on level ground. */
-      colour.rgb = groundDust(colour.rgb, surfaceColour, input.worldPos.y,
-                              SCENE3D_DUST_WALL * (1.0 - 0.6 * forgotten),
-                              SCENE3D_DUST_WALL_HIGH, input.worldPos.xz);
+    if (uRich.y > 0.5) {
+      /* The miniature look: the palette's matt finish (scene3d_palette.h),
+       * on models, skins' models and the ground alike: only wet ground
+       * keeps some shine. */
+      ultraMatt(finish, max(shoreWet, ultraPool));
+      /* Dust where a thing meets the ground. */
+      if (placed && !groundMaterial) {
+        colour.rgb = groundDust(colour.rgb, surfaceColour, input.local.y,
+                                SCENE3D_DUST_MODEL, SCENE3D_DUST_MODEL_HIGH,
+                                input.local.xz);
+      } else if (buildingPart != 0u && buildingPart < U_PART_ROOF &&
+                 abs(normal.y) < 0.5) {
+        colour.rgb = groundDust(colour.rgb, surfaceColour, buildingOver,
+                                SCENE3D_DUST_WALL * (1.0 - 0.6 * forgotten),
+                                SCENE3D_DUST_WALL_HIGH, input.worldPos.xz);
+      } else if (!placed && !groundMaterial && material < 8.5 &&
+                 abs(normal.y) < 0.7) {
+        /* A trunk, a post, a rock's side: built on level ground. */
+        colour.rgb = groundDust(colour.rgb, surfaceColour, input.worldPos.y,
+                                SCENE3D_DUST_WALL * (1.0 - 0.6 * forgotten),
+                                SCENE3D_DUST_WALL_HIGH, input.worldPos.xz);
+      }
     }
     float3 albedo = colour.rgb;
     colour.rgb = richLight(colour.rgb, shineNormal, lightNormal, toEye, sun,
@@ -3790,8 +3797,8 @@ float4 main(FragmentInput input) : SV_Target0 {
   }
 
   if (forgotten > 0.0 && !(material > 6.5 && material < 7.5)) {
-    /* Ultra quality's remembered ground, lit: its shade and its shadows are
-     * lifted towards a middle grey, so that what lies in them, a forest's
+    /* The miniature look's remembered ground, lit: its shade and its shadows
+     * are lifted towards a middle grey, so that what lies in them, a forest's
      * undersides above all, does not go black; light parts are left as
      * they are. Water loses some of its colour too, keeping the sky in it. */
     if (waterDone) {

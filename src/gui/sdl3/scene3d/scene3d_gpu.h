@@ -108,6 +108,7 @@ typedef struct Scene3dGpuFrame {
   float    gridStrength; /* with SCENE3D_FRAME_GRID, how strong the lines
                             are; 0 and 1 are both the game's faint line */
   uint32_t quality;     /* SCENE3D_QUALITY_*; 0 is medium */
+  uint32_t style;       /* SCENE3D_STYLE_*, the skin's look; 0 is plain */
   float focus[3];       /* with SCENE3D_FRAME_FOCUS, a place the blur at the
                            top and bottom of the picture leaves sharp: the
                            player's tank. Without it, the middle of the
@@ -248,6 +249,19 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_QUALITY_MEDIUM  2u
 #define SCENE3D_QUALITY_HIGH    3u
 #define SCENE3D_QUALITY_ULTRA   4u
+
+/* Scene3dGpuFrame.style: the look of the world, which the skin decides
+ * (Look in its [Scene3d] section), while the quality decides how much of it
+ * is drawn.
+ *   plain      the built-in look: block buildings, the built-in models and
+ *              the ground's plain colours
+ *   miniature  a painted tabletop model: brick lots with pitched roofs,
+ *              rubble, firs, ground cover, the fuller built-in models and
+ *              the palette of scene3d_palette.h, with its surfaces, matt
+ *              finish and colour grade
+ */
+#define SCENE3D_STYLE_PLAIN     0u
+#define SCENE3D_STYLE_MINIATURE 1u
 
 #define SCENE3D_SHADOW_RADIUS   24.0f
 #define SCENE3D_SHADOW_STRENGTH 0.62f

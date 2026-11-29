@@ -975,10 +975,10 @@ static float scene3dPointAt(const SkinScene3d *s, int i) {
 }
 
 /* Every key the section has: the colours, Shadow and HazeDistance, the
- * repeats, the points and the sky's numbers. */
+ * repeats, the points, the sky's numbers and Look. */
 #define SCENE3D_ALL_KEYS \
     (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
-     SCENE3D_SKY_KEYS)
+     SCENE3D_SKY_KEYS + 1)
 
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
@@ -1034,7 +1034,9 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
     if (used < textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
                                  "Shadow=0.4\nhazedistance = 1.25\n"
-                                 "\n[After]\nGrass=#ffffff\nShadow=0.9\n");
+                                 "look = miniature\n"
+                                 "\n[After]\nGrass=#ffffff\nShadow=0.9\n"
+                                 "Look=Plain\n");
     }
     UT_ASSERT_MSG(used < textMax, "the test's skin.ini does not fit");
     if (!SDL_CreateDirectory(dir)) {
@@ -1079,6 +1081,8 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
                       (double)scene3dSkyAt(s, i),
                       (double)kScene3dSkyKeys[i].value);
     }
+    UT_ASSERT_MSG(s->look == SKIN_LOOK_MINIATURE, "%s: Look is %d, want %d",
+                  label, (int)s->look, SKIN_LOOK_MINIATURE);
     UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_ALL_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),
                   SCENE3D_ALL_KEYS);
@@ -1190,6 +1194,17 @@ int run_skin_scene3d_values(void) {
                   "a key in another section was read");
     UT_ASSERT_MSG(skinScene3dCount(&s) == 4, "%d entries set, want 4",
                   skinScene3dCount(&s));
+
+    UT_ASSERT_MSG(s.look == SKIN_LOOK_NONE, "Look set with none given");
+
+    /* Look takes its names alone, in any case; anything else leaves it. */
+    skinScene3dParseIni("[Scene3d]\nLook=Fancy\n", 21, &s);
+    UT_ASSERT_MSG(s.look == SKIN_LOOK_NONE, "'Fancy' read as a look");
+    UT_ASSERT(skinScene3dCount(&s) == 0);
+    skinScene3dParseIni("[Scene3d]\nLook = PLAIN\nLook=x\n", 30, &s);
+    UT_ASSERT_MSG(s.look == SKIN_LOOK_PLAIN, "Look is %d, want plain",
+                  (int)s.look);
+    UT_ASSERT(skinScene3dCount(&s) == 1);
 
     skinScene3dParseIni(ranges, sizeof(ranges) - 1, &s);
     UT_ASSERT(s.shadow == SKIN_SCENE3D_SHADOW_MIN);

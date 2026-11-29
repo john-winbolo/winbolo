@@ -27,7 +27,7 @@
  *    <out>/3d-all/<name>.glb  with --all, every other model
  *                             and param, for testing
  *    <out>/3d-full/<name>.glb with --full, the fuller models
- *                             drawn at ultra quality (the tank,
+ *                             of the miniature look (the tank,
  *                             tank on a boat, wreck, boat,
  *                             builder, pillbox, base, mine and
  *                             shell), for an artist to start a

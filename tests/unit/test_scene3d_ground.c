@@ -624,7 +624,7 @@ int run_scene3d_ground_winding(void) {
                                                               : BUILD_SOLID);
         }
     }
-    scene3dGroundSetUltra(true);
+    scene3dGroundSetMiniature(true);
     for (pass = 0; pass < 2; pass++) {
         UT_ASSERT(scene3dGroundBuildChunk(&m, om, NULL, pass ? heights : NULL,
                                           CX, CY));
@@ -638,7 +638,7 @@ int run_scene3d_ground_winding(void) {
     UT_ASSERT(flat.vertCount == m.vertCount);
     UT_ASSERT(memcmp(flat.verts, m.verts,
                      m.vertCount * sizeof(Scene3dVertex)) == 0);
-    scene3dGroundSetUltra(false);
+    scene3dGroundSetMiniature(false);
 
     scene3dMeshFree(&m);
     scene3dMeshFree(&flat);

@@ -55,15 +55,23 @@ int32_t skinParseColour(const char *v) {
 /* The [Scene3d] keys, where each one lands, and for a number its range. A
    row with min above max is a colour. */
 typedef struct Scene3dKey {
-    const char *key;
-    size_t      offset;
-    float       min, max;
+    const char        *key;
+    size_t             offset;
+    float              min, max;
+    const char *const *words;  /* a word entry's names, in the order of their
+                                  values, ended by NULL; NULL for a colour or
+                                  a number */
 } Scene3dKey;
 
 #define COLOUR_KEY(name, field) \
-    { name, offsetof(SkinScene3d, field), 1.0f, 0.0f }
+    { name, offsetof(SkinScene3d, field), 1.0f, 0.0f, NULL }
 #define NUMBER_KEY(name, field, lo, hi) \
-    { name, offsetof(SkinScene3d, field), lo, hi }
+    { name, offsetof(SkinScene3d, field), lo, hi, NULL }
+#define WORD_KEY(name, field, words) \
+    { name, offsetof(SkinScene3d, field), 1.0f, 0.0f, words }
+
+/* The names of Look's values, SKIN_LOOK_PLAIN first. */
+static const char *const kLookWords[] = {"Plain", "Miniature", NULL};
 
 static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("SkyTop",       skyTop),
@@ -177,6 +185,7 @@ static const Scene3dKey kScene3dKeys[] = {
                SKIN_SCENE3D_BRIGHTENING_MIN, SKIN_SCENE3D_BRIGHTENING_MAX),
     NUMBER_KEY("CloudsEast",        cloudsEast,
                SKIN_SCENE3D_CLOUDS_EAST_MIN, SKIN_SCENE3D_CLOUDS_EAST_MAX),
+    WORD_KEY("Look",                look, kLookWords),
 #undef MARK_SIZE_KEY
 #undef MARK_GLOW_KEY
 #undef HEIGHT_KEY
@@ -204,6 +213,10 @@ static bool keyIsNumber(const Scene3dKey *k) {
     return k->min <= k->max;
 }
 
+static bool keyIsWord(const Scene3dKey *k) {
+    return k->words != NULL;
+}
+
 void skinScene3dClear(SkinScene3d *out) {
     size_t i;
     if (out == NULL) return;
@@ -211,6 +224,8 @@ void skinScene3dClear(SkinScene3d *out) {
         char *at = (char *)out + kScene3dKeys[i].offset;
         if (keyIsNumber(&kScene3dKeys[i])) {
             *(float *)at = SKIN_NUMBER_NONE;
+        } else if (keyIsWord(&kScene3dKeys[i])) {
+            *(int32_t *)at = SKIN_LOOK_NONE;
         } else {
             *(int32_t *)at = SKIN_COLOUR_NONE;
         }
@@ -248,6 +263,14 @@ bool skinScene3dApplyKey(SkinScene3d *out, const char *key,
                 if (n > k->max) n = k->max;
                 *(float *)at = n;
             }
+        } else if (keyIsWord(k)) {
+            int32_t w;
+            for (w = 0; k->words[w] != NULL; w++) {
+                if (SDL_strcasecmp(value, k->words[w]) == 0) {
+                    *(int32_t *)at = w;
+                    break;
+                }
+            }
         } else {
             int32_t rgb = skinParseColour(value);
             if (rgb != SKIN_COLOUR_NONE) *(int32_t *)at = rgb;
@@ -265,6 +288,8 @@ int skinScene3dCount(const SkinScene3d *in) {
         const char *at = (const char *)in + kScene3dKeys[i].offset;
         if (keyIsNumber(&kScene3dKeys[i])) {
             if (SKIN_NUMBER_SET(*(const float *)at)) n++;
+        } else if (keyIsWord(&kScene3dKeys[i])) {
+            if (*(const int32_t *)at != SKIN_LOOK_NONE) n++;
         } else if (*(const int32_t *)at != SKIN_COLOUR_NONE) {
             n++;
         }

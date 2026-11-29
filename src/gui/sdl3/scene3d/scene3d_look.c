@@ -284,6 +284,8 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
 
   pointsFromSkin(&look->points, skin);
   skyFromSkin(look, skin);
+  look->style = skin->look == SKIN_LOOK_MINIATURE ? SCENE3D_STYLE_MINIATURE
+                                                  : SCENE3D_STYLE_PLAIN;
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {
@@ -315,6 +317,7 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
   int i;
   if (look == NULL || frame == NULL) return;
   frame->flags |= look->frameFlags;
+  frame->style = look->style;
   for (i = 0; i < 3; i++) {
     frame->skyTop[i] = look->skyTop[i];
     frame->skyHorizon[i] = look->skyHorizon[i];

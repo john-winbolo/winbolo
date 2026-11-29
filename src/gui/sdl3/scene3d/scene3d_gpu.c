@@ -182,8 +182,10 @@ typedef struct Scene3dFragmentUniforms {
    * draw has a normal map, 1 where it has a finish map, the normal map's
    * scale, not used. */
   float maps[4];
-  /* Ultra quality's light: 1 to light surfaces as ultra does, then not
-   * used; and the sky at the horizon, which metal and paint reflect. */
+  /* Ultra quality's light: 1 to light surfaces as ultra does, 1 to draw
+   * the miniature look's surfaces, palette and finish, how much less ground
+   * out of sight is dimmed, not used; and the sky at the horizon, which
+   * metal and paint reflect. */
   float rich[4];
   float horizon[4];
   /* The sea beyond the map as the sky colours it, which ultra quality's
@@ -333,7 +335,8 @@ typedef struct Scene3dFinalUniforms {
   float texel[4];    /* a pixel of the corners' image in uv (2), and of the
                         wider glow's (2) */
   float grade[4];    /* how much wider glow; how much the picture's corners
-                        darken; not used; the height mist lies on */
+                        darken; 1 grades the colour as the miniature look
+                        does; the height mist lies on */
   /* The blur of ground out of sight, the line round what is in sight and
    * the focus blurs by distance (scene3dFinishBlurs), all 0 for none. */
   float focus[4];     /* the focus blur by distance, 0 for none; how much of
@@ -422,6 +425,9 @@ struct Scene3dGpu {
   bool                    ultra;         /* this frame is drawn at ultra quality;
                                             everything that asks about the level
                                             is told high */
+  bool                    miniature;     /* this frame is drawn in the
+                                            miniature look
+                                            (SCENE3D_STYLE_MINIATURE) */
   bool                    finish;  /* this frame is drawn bright and finished
                                       when it ends */
   /* At ultra quality in a frame that is finished: the solid picture is
@@ -2552,6 +2558,7 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   ff->texel[3] = 1.0f / (float)target->wideHeight;
   ff->grade[0] = gpu->glowOn ? 0.50f : 0.0f;
   ff->grade[1] = 0.20f;
+  ff->grade[2] = gpu->miniature ? 1.0f : 0.0f;
   ff->grade[3] = SCENE3D_BACKDROP_SEA_LEVEL;
 
   /* What takes the bright part: shafts of light from the sun where it is in
@@ -2797,11 +2804,14 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* Ultra is high with more on top: the level is high from here on and
    * gpu->ultra says the extras are wanted. */
   gpu->ultra = quality == SCENE3D_QUALITY_ULTRA;
-  /* At ultra quality the frame is drawn with its sky and haze held to the
-   * palette. */
-  Scene3dGpuFrame held;
+  gpu->miniature = frame->style == SCENE3D_STYLE_MINIATURE;
   if (gpu->ultra) {
     quality = SCENE3D_QUALITY_HIGH;
+  }
+  /* In the miniature look the frame is drawn with its sky and haze held to
+   * the palette. */
+  Scene3dGpuFrame held;
+  if (gpu->miniature) {
     held = *frame;
     scene3dUltraSky(&held);
     frame = &held;
@@ -2813,6 +2823,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * ultra, and its marks are drawn in a frame it was built for. */
   scene3dEntitiesSetQualityIn(gpu->entities,
                               gpu->ultra ? SCENE3D_QUALITY_ULTRA : quality);
+  scene3dEntitiesSetStyleIn(gpu->entities, frame->style);
   gpu->detailDistance = quality == SCENE3D_QUALITY_LOW    ? 8.0f
                         : quality == SCENE3D_QUALITY_HIGH ? 18.0f
                                                           : 12.0f;
@@ -3054,8 +3065,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   fu->lit[3] = (frame->flags & SCENE3D_FRAME_MARKS) ? 2.0f
                                                     : SCENE3D_REVEAL_FRONT_GLOW;
 
-  /* Ultra quality's light, and the sky's horizon it reflects. */
+  /* Ultra quality's light, and the sky's horizon it reflects; and the
+   * miniature look's surfaces, palette and finish. */
   fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
+  fu->rich[1] = gpu->miniature ? 1.0f : 0.0f;
   /* Ground out of sight dimmed less, or not at all, at every quality. */
   fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
                 : frame->sightUndim > 1.0f ? 1.0f
@@ -3078,8 +3091,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene3dUltraFarSea(ultraSea);
     const float *farSea = (frame->flags & SCENE3D_FRAME_FAR_SEA)
                               ? frame->farSea
-                          : gpu->ultra ? ultraSea
-                                       : kFarSea;
+                          : gpu->miniature ? ultraSea
+                                           : kFarSea;
     for (int i = 0; i < 3; i++) {
       fu->farSea[i] = farSea[i] * (frame->ambient[i] +
                                    0.6f * frame->lightColour[i]);
@@ -3133,7 +3146,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     float ultraSea[3];
     scene3dUltraFarSea(ultraSea);
     const float *sea = (frame->flags & SCENE3D_FRAME_FAR_SEA) ? frame->farSea
-                       : gpu->ultra                           ? ultraSea
+                       : gpu->miniature                       ? ultraSea
                                                               : kSeaColour;
     for (int i = 0; i < 3; i++) {
       su->sea[i] = sea[i] * (frame->ambient[i] + 0.6f * frame->lightColour[i]);
@@ -3174,11 +3187,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     ff->picture[1] = gpu->glowOn ? 0.60f : 0.0f;
     ff->picture[2] = 0.72f;
     ff->picture[3] = frame->exposure > 0.0f ? frame->exposure : 1.0f;
-    /* Ultra quality's ground, shading of corners and colour grade leave the
-     * middle of the picture about a seventh darker than high quality's; it
-     * is exposed that much more, and its tone curve keeps the bright things
-     * from burning out. */
-    if (gpu->ultra) ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
+    /* The miniature look's ground and colour grade with ultra quality's
+     * shading of corners leave the middle of the picture about a seventh
+     * darker than high quality's; it is exposed that much more, and ultra
+     * quality's tone curve keeps the bright things from burning out. */
+    if (gpu->ultra && gpu->miniature) ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
     ff->tone[0] = gpu->ultra ? 1.0f : 0.0f;
     /* The blur at the top and bottom comes in as the camera turns to look
      * down and pulls away, and is nothing in the chase view. */
