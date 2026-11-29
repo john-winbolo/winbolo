@@ -1518,6 +1518,111 @@ M.PT2_WALL_MEMO_MAX = 20000
 -- one the Lua gives (test_gh_pt2_v2_parity), with PT2_V2_SPLIT too. An
 -- older exe has no C copy and the Lua runs. false = the Lua copy.
 M.PT2_V2_C = true
+-- PT2_V2_CACHE (Nov 26, Andrew's design, speed only): v2's C copy keeps
+-- the slow parts of each ring point from run to run of one target (one
+-- slow cache entry per source and goal pill; pilltake_v2.lua pc_cache):
+-- the filter, the shot test, the stub or the full record, and the plan.
+-- score_fn, the sort, the band cut, score_of, rerank, leeway and the start
+-- checks run fresh each run. A part is made again when a tank we see is
+-- in the box of its shot walks. The entry is dropped when a pill, a base,
+-- the shell rules or the terrain in its watch area (PT2_V2_CACHE_MARGIN)
+-- change, or at
+-- PT2_V2_CACHE_MAX_AGE_TICKS. A forest change only (cut or grown) drops
+-- the kept plans and keeps the rest (PT2_FOREST_TRANSPARENT). A change of a
+-- run input that the kept rays and square reads use (the builder dead or
+-- back, the stay area, a shell rule) drops those rays and reads. With the knob
+-- on, pt2_dbl keeps an entry when only our trees change (no v2 input).
+-- false = a new cache for each group run, as before. MAST: false.
+-- Default false (Nov 26, Andrew): this cache measured 9% slower than no
+-- cache and used more memory; a per-pill cache is the next design.
+M.PT2_V2_CACHE = false
+-- PT2_V2_CACHE_MAX_AGE_TICKS: an entry older than this is dropped (a
+-- backstop; the inputs above drop it first). pt2_dbl's PT2_DBL_CACHE_TICKS
+-- (250) stays the refresh cadence: a refresh of a kept entry is cheap.
+M.PT2_V2_CACHE_MAX_AGE_TICKS = 3000
+-- PT2_V2_CACHE_MAX_ENTRIES: entries kept per source ("dbl", "take") per
+-- player. When full (this or PT2_V2_CACHE_MAX_TOTAL_BYTES), a new goal pill
+-- runs with no store and the kept entries stay; an entry goes when a drop
+-- rule or the age drops it. A 2v2 on Chew Toy 3 has about 16 goal pills per
+-- player in the shadow runs. Proposal, awaiting Andrew's value.
+M.PT2_V2_CACHE_MAX_ENTRIES = 16
+-- PT2_V2_CACHE_MAX_TOTAL_BYTES: the C store bytes of one source's entries
+-- per player; no new entry past this. 0 = no cap. Proposal, awaiting
+-- Andrew's value.
+M.PT2_V2_CACHE_MAX_TOTAL_BYTES = 160 * 1024 * 1024
+-- PT2_V2_CACHE_MAX_BYTES: an entry's C store past this many bytes is
+-- cleared (its points and plans are made again). 0 = no cap. Proposal,
+-- awaiting Andrew's value.
+M.PT2_V2_CACHE_MAX_BYTES = 32 * 1024 * 1024
+-- PT2_V2_CACHE_MARGIN (Andrew's value, Nov 26): the entry's watch area
+-- is the shooting disks (pill reach: PILL_RANGE + PT2_RANGE_MARGIN_WU) of
+-- the watched pills, made this many squares wider. The watched pills: the
+-- group's pills (the goal and its chain pills), and each pill within
+-- reach + margin of a ring point. Each ring point (and its builder origin)
+-- gets a disk of this many squares too, and each square a kept part read
+-- (shot walks, square flags, builder walk boxes) is watched as well. A
+-- terrain or base change in the watch area drops the entry (a forest
+-- change only: the plans), a pill change there drops it, and a change
+-- outside it drops nothing.
+M.PT2_V2_CACHE_MARGIN = 3
+-- PT2_V2_CACHE_TAKE: the real take (pt2_attack) uses the cache too ("take"
+-- entries). false = only the shadow double-take runs.
+M.PT2_V2_CACHE_TAKE = true
+-- PT2_V2_CACHE_CHECK (log only): each cached group run is run again with
+-- no cache in the same think; a PT2_V2_CACHE_CHK line says if the best
+-- point, its plan, safe and kills are the same. Slow: for tests only.
+M.PT2_V2_CACHE_CHECK = false
+-- PT2_V2_CACHE_CHECK_NOMEMO (log only): with PT2_V2_CACHE_CHECK, the run with
+-- no cache also skips the two walk memos (tank shot memo, aim_wide's clear
+-- shots), as a run made for the store does.
+M.PT2_V2_CACHE_CHECK_NOMEMO = false
+-- PT2_V2_CACHE_CHECK_TWICE / _TMP (log only): with PT2_V2_CACHE_CHECK, run
+-- the group with no cache once more (twice=), and with a new store that is
+-- not kept (tmp=); each is set against the first run with no cache.
+M.PT2_V2_CACHE_CHECK_TWICE = false
+M.PT2_V2_CACHE_CHECK_TMP = false
+-- PT2_V2_CACHE_DROP_LOG (log only, Nov 26): one PT2_V2_CACHE_DROP line
+-- (stderr) per store lookup: the tick, player, source, goal pill, result
+-- (kept, drop, new, full) and for a drop what changed (the pill or base
+-- field, the squares with their old and new tiles, the rules, the age).
+M.PT2_V2_CACHE_DROP_LOG = false
+-- PT2_V2_CACHE_PART_LOG (log only, Nov 26): with the store on, the C marks
+-- what each ring point, ray, plan and pill A level read (gh_pt2_v2.c
+-- pc_part_make). A PT2_V2_CACHE_PART line per lookup says which parts the
+-- changes since the entry's start hit; a PT2_V2_CACHE_XPART line per
+-- evaluate says the same for that pill A's parts shared over goal pills.
+-- It changes no result.
+M.PT2_V2_CACHE_PART_LOG = false
+-- PT2_DG_* (Nov 27, degraded search study, speed only; ALL OFF): cheaper
+-- pill take v2 searches. Each one changes play, so none is on without
+-- Andrew's yes. The study: D:/Development/pt2_prof_nov25/degraded.
+--   PT2_DG_REUSE      banned and score_fn answers kept across the rings
+--   PT2_DG_STEP       every Nth standoff point (1 deg each) only
+--   PT2_DG_STAGGER    with STEP: the kept points move one per ring
+--   PT2_DG_FINE       with STEP: a skipped point in a blocker shadow runs
+--                     too (the centre wedges of each pill X in range)
+--   PT2_DG_EARLY      stop after a ring whose safe best builds nothing
+--                     (or is a chain)
+--   PT2_DG_RINGS3     three rings: the second ring of the radii is left out
+--   PT2_DG_LOCAL_WIN  deg: only the points this near the last best of the
+--                     same player, source and A; a full run each
+--                     PT2_DG_LOCAL_EVERY runs, after a run with no safe
+--                     take and after 200 ticks
+--   PT2_DG_KCAP       the wall search builds at most this many blockers
+--   PT2_DG_TRIES      at most this many plan confirm tries; with KCAP or
+--                     TRIES a run with no safe best runs again in full
+-- A number knob is off at 0. The shadow harness (log only, the played game
+-- stays the same) is the env var WINBOLO_PT2_DG_SHADOW=1 (pt2_dgshadow.lua).
+M.PT2_DG_REUSE = false
+M.PT2_DG_STEP = 0
+M.PT2_DG_STAGGER = false
+M.PT2_DG_FINE = false
+M.PT2_DG_EARLY = false
+M.PT2_DG_RINGS3 = false
+M.PT2_DG_LOCAL_WIN = 0
+M.PT2_DG_LOCAL_EVERY = 8
+M.PT2_DG_KCAP = 0
+M.PT2_DG_TRIES = 0
 -- PP_FRONT_C (Nov 25, speed only): pill_portfolio's front tests
 -- (on_front_line, near_front, the aggro neighbour count) run in C
 -- (braincore.c) on the same influence grid. The same answers. Measured
@@ -8747,6 +8852,8 @@ M.PRESETS = {
     PT2_V2_SPLIT = false,
     --   2026-11-24: pill take v2 in Lua only (no C copy).
     PT2_V2_C = false,
+    --   2026-11-26: no slow cache (a new cache for each group run).
+    PT2_V2_CACHE = false,
     --   2026-11-23: the old pill take evaluator (no shadow map).
     PT2_EVALUATOR = "old",
     PT2_EVAL_BY_TIER = false,
@@ -9151,6 +9258,7 @@ M.PRESETS.mast = {
   PT2_SPLIT_ONE_PART_PER_TICK       = false,  -- 2.2.1 had no pill take v2
   PT2_V2_SPLIT                      = false,  -- 2.2.1 had no pill take v2
   PT2_V2_C                          = false,  -- 2.2.1 had no pill take v2
+  PT2_V2_CACHE                      = false,  -- 2.2.1 had no pill take v2
   PT2_EVALUATOR                     = "old",  -- 2.2.1 had no pill take v2
   PT2_EVAL_BY_TIER                  = false,  -- 2.2.1 had no pill take v2
   WSIM_DRIVE_WHILE_SLIDING          = false,  -- 2.2.1 world sim: no driving while pushed

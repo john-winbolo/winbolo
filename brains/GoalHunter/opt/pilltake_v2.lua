@@ -112,7 +112,60 @@ function M.knob_inp(C, inp)
   inp.wall_memo_max = C.PT2_WALL_MEMO_MAX or 2000
   -- PT2_V2_C: run the C copy (gh_pt2_v2.c) when the exe has it
   inp.v2_c = C.PT2_V2_C ~= false
+  -- PT2_DG_* (degraded search study, all off): see constants.lua
+  M.dg_knobs(C, inp)
   return inp
+end
+
+-- PT2_DG_*: the knobs into inp (nothing when all are off)
+function M.dg_knobs(C, inp)
+  if C.PT2_DG_REUSE then inp.dg_reuse = true end
+  if C.PT2_DG_STEP and C.PT2_DG_STEP > 1 then
+    inp.dg_step = C.PT2_DG_STEP
+    if C.PT2_DG_STAGGER then inp.dg_stagger = true end
+    if C.PT2_DG_FINE then inp.dg_fine = true end
+  end
+  if C.PT2_DG_EARLY then inp.dg_early = true end
+  if C.PT2_DG_RINGS3 and #inp.ring_radii == 4 then table.remove(inp.ring_radii, 2) end
+  if (C.PT2_DG_LOCAL_WIN or 0) > 0 then
+    inp.dg_local_win, inp.dg_local_every = C.PT2_DG_LOCAL_WIN, C.PT2_DG_LOCAL_EVERY or 8
+  end
+  if (C.PT2_DG_KCAP or 0) > 0 then inp.dg_kcap = C.PT2_DG_KCAP end
+  if (C.PT2_DG_TRIES or 0) > 0 then inp.dg_tries = C.PT2_DG_TRIES end
+  return inp
+end
+
+-- PT2_DG_LOCAL_WIN: the last best per player, source, goal pill and A. A run near
+-- it (inp.dg_win, inp.dg_center) or in full: the first run, each
+-- dg_local_every runs, after a run with no safe take, after 200 ticks.
+M.DG_LOCAL = {}
+local function dg_local_pre(inp, goalA)
+  inp.dg_win, inp.dg_center = nil, nil
+  local w = inp.dg_local_win
+  if not w or not inp.A then return nil end
+  local st = inp._dg_local or M.DG_LOCAL
+  local g = goalA or inp.A
+  local k = string.format("%s|%s|%d|%d", tostring(inp._v2_pc_pn), tostring(inp._v2_pc_src or "take"),
+                          g.my * 256 + g.mx, inp.A.my * 256 + inp.A.mx)
+  local e = st[k]
+  local now = inp._v2_pc_now or 0
+  if e and e.deg and e.n < (inp.dg_local_every or 8) and now - e.t <= 200 then
+    inp.dg_win, inp.dg_center = w, e.deg
+  end
+  return k
+end
+local function dg_local_post(inp, k, r)
+  if not k then return end
+  local st = inp._dg_local or M.DG_LOCAL
+  local b = r and r.best
+  local ok = b and b.safe and not b.why_unsafe and not r.no_chain and b.deg
+  local e = st[k] or { n = 0 }
+  st[k] = e
+  e.t = inp._v2_pc_now or 0
+  if not ok then e.deg = nil; return end
+  e.n = inp.dg_win and e.n + 1 or 0
+  e.deg = b.deg
+  inp.dg_win, inp.dg_center = nil, nil
 end
 
 -- PT2_AIM_POINTS = 9 (Nov 23, Andrew's yes, E3): the old 5 aims (centre,
@@ -2535,6 +2588,7 @@ function M.evaluate_c(inp)
   if zones then
     g.prof(true)
     g.prof_take()
+    if g.prof_cut then g.prof_cut() end
   end
   local t0 = pf and cprof_clock()
   local paused, steps, yields = 0, 0, 0
@@ -2572,6 +2626,12 @@ function M.evaluate_c(inp)
           -- game's table
           if zones and inp.v2_zone_log then
             M.cprof_err(M.cprof_line("PT2ZONES", one, inp._prof_head .. " "))
+            -- cache study (log only): stub / record set hashes and the
+            -- planned singles of this evaluate (gh_pt2_v2.prof_cut)
+            if g.prof_cut then
+              M.cprof_err(string.format("PT2CUT %s A=(%s,%s) %s", inp._prof_head,
+                tostring(A and A.mx), tostring(A and A.my), g.prof_cut()))
+            end
           end
         end
         M.cprof_print(M.cprof_line("PT2_C_PROF", one, string.format("A=(%s,%s) ",
@@ -3019,16 +3079,656 @@ function M.evaluate_lua(inp)
            v2 = { stat = st, tm = tm } }
 end
 
+-- ── PT2_V2_CACHE: the slow cache store ────────────────────────────────
+-- A group job's cache table (rays, square reads and the C job with its
+-- ring point store, gh_pt2_v2.c) is kept from run to run of one target:
+-- one entry per (source, goal pill), the newest last, at most
+-- PT2_V2_CACHE_MAX_ENTRIES per source. The source is "dbl" (pt2_dbl's
+-- shadow double-take runs) or "take" (the real take, pt2_attack). An
+-- entry is dropped when an input that v2's kept parts read has changed
+-- in its watch area: a pill (place, alive, in tank, place unknown, owner,
+-- cover), a base (owner, dead, capture armour), the shell rules (in boat,
+-- base hit, base capture), the terrain (a forest square read as grass) or
+-- the age (PT2_V2_CACHE_MAX_AGE_TICKS). A forest change only (cut or
+-- grown) drops the kept plans (the builder's walk reads forest), and the
+-- rays stay: PT2_FOREST_TRANSPARENT. With PT2_FOREST_TRANSPARENT off a
+-- forest change drops the entry. Knob off: a new cache table for each
+-- job, as before.
+--
+-- The watch area (PT2_V2_CACHE_MARGIN, gh_pt2_v2.c l_pc_watch) is made at
+-- the end of each group run from what the C marked. The watched pills are
+-- the group's pills (each run's A) and each pill within reach + margin of
+-- a ring point (reach = pill_range + range_margin, as v2's). The terrain
+-- and the bases watched: those pills' disks (reach + margin), a disk of
+-- margin round each ring point and builder origin, and each square a run
+-- read. The pills watched: a pill on any watched square, or on a square
+-- within reach + margin of a ring point (a new pill there drops it).
+-- A group run can span ticks: the pills, the bases and the map are taken
+-- at the run's start, and the entry's strings and hashes come from that
+-- start, over the watch area made at the run's end. An entry whose last
+-- run did not end is dropped ("open").
+local PCK = require("constants")
+local PCS = {}                    -- [src] = { entry, ... }
+M.pc_count = { checks = 0, diffs = 0, kept = 0, new = 0, age = 0, pill = 0, base = 0,
+               rules = 0, terrain = 0, forest = 0, full = 0, open = 0,
+               w_n = 0, w_pills = 0, w_sq = 0, w_ring = 0,
+               w_out = { tt = 0, po = 0, sqf = 0, base = 0, walk = 0 }, w_out_max = 0 }
+
+local function pc_src(inp)
+  if inp._v2_pc_off or not PCK.PT2_V2_CACHE or not inp.v2_c then return nil end
+  if not rawget(_G, "gh_pt2_v2") or not inp._world or not inp.A then return nil end
+  if (inp.capture_file and inp.capture_file ~= "") or inp.v2_mask_stats or inp.v2_loss_check
+     or inp.v2_confirm_check or inp.v2_confirm_drop then return nil end
+  local src = inp._v2_pc_src or "take"
+  if src == "take" and PCK.PT2_V2_CACHE_TAKE == false then return nil end
+  return src
+end
+
+-- The pills, bases and shell rules now: { mx, my, string } lists.
+local function pc_take(inp, w)
+  local env = inp.env
+  local P = {}
+  for _, p in ipairs(inp.pills or {}) do
+    local mx, my = p.mx, p.my
+    if mx and my then
+      -- health as alive only: v2 reads no other health (A's 1 health for
+      -- finish is in the C key; an ally's cover is its own field)
+      P[#P + 1] = { mx, my, string.format("%d,%d,%s,%s,%s,%s,%s", mx, my, tostring((p.health or 0) > 0),
+        tostring(p.in_tank), tostring(p.pos_unknown), tostring(p.owner),
+        tostring(env.cover_of_pill and env.cover_of_pill(p))),
+        (PCK.PT2_V2_CACHE_DROP_LOG or PCK.PT2_V2_CACHE_PART_LOG) and inp.ids and inp.ids[p] or nil,
+        PCK.PT2_V2_CACHE_PART_LOG and (env.is_ally and env.is_ally(p) and true or false) or nil }
+    end
+  end
+  local B = {}
+  local capmin = PCK.BASE_MIN_ARMOUR_CAPTURE or 0
+  for k, e in pairs(w.base_at or {}) do
+    local bs = e and e.base
+    B[#B + 1] = { k % 256, math.floor(k / 256), string.format("%d:%s:%s:%s", k, tostring(bs and bs.owner),
+      tostring(bs and (bs.health or 1) <= 0), tostring(bs and (bs.health or 0) > capmin)) }
+  end
+  local sr = w._shell_rules
+  local ss = sr and (tostring(sr.inboat) .. "," .. tostring(sr.hit) .. "," .. tostring(sr.cap)) or "-"
+  return P, B, ss
+end
+
+-- The pill and base strings over a watch W (sorted, so the order of the
+-- lists does not count).
+local function pc_wstr(P, B, W)
+  local wq = gh_pt2_v2.pc_wq
+  local t, b = {}, {}
+  for _, x in ipairs(P) do if wq(W, x[1], x[2]) ~= 0 then t[#t + 1] = x[3] end end
+  for _, x in ipairs(B) do if wq(W, x[1], x[2]) % 2 == 1 then b[#b + 1] = x[3] end end
+  table.sort(t); table.sort(b)
+  return table.concat(t, ";"), table.concat(b, ";")
+end
+
+-- A dropped entry's C store is freed now: Lua does not see that memory, so
+-- the job's GC can come late (a busy job keeps it to its GC).
+local function pc_free(e)
+  local j = e.cache and e.cache.c_job
+  local f = rawget(_G, "gh_pt2_v2") and gh_pt2_v2.pc_free
+  if j and f then f(j) end
+end
+
+-- PT2_V2_CACHE_DROP_LOG (log only): a PT2_V2_CACHE_DROP line per lookup.
+-- PCH[src][key] = { t, why }: how the goal pill's last entry went.
+local PCH = {}
+local PCL_T = { [0] = "building", "river", "swamp", "crater", "road", "forest", "rubble", "grass",
+  "halfbuilding", "boat", "mine_swamp", "mine_crater", "mine_road", "mine_forest", "mine_rubble",
+  "mine_grass", [255] = "sea" }
+local PCL_PF = { "mx", "my", "alive", "in_tank", "pos_unknown", "owner", "cover" }
+local PCL_BF = { "k", "owner", "dead", "cap" }
+local PCL_SF = { "inboat", "hit", "cap" }
+local function pcl_split(str, sep)
+  local t = {}
+  for v in string.gmatch(str .. sep, "([^" .. sep .. "]*)" .. sep) do t[#t + 1] = v end
+  return t
+end
+-- the fields of a and b that differ, as items "what@x,y:field:old>new"
+local function pcl_fields(out, what, sq, a, b, sep, names, from)
+  local fa, fb = pcl_split(a, sep), pcl_split(b, sep)
+  for i = from, #names do
+    if fa[i] ~= fb[i] then
+      out[#out + 1] = string.format("%s@%s:%s:%s>%s", what, sq, names[i], tostring(fa[i]), tostring(fb[i]))
+    end
+  end
+end
+-- the watched pills of the entry's last start (Pf) against now (P), by
+-- the world pill id (x[4]); a pill that leaves or joins the watch is a
+-- "place" change, a pill with no old copy is "new"
+local function pcl_pills(Pf, P, W)
+  local wq = gh_pt2_v2.pc_wq
+  local o, n, ids = {}, {}, {}
+  for _, x in ipairs(Pf or {}) do
+    local id = x[4] or -1
+    o[id] = x; ids[id] = true
+  end
+  for _, x in ipairs(P) do
+    local id = x[4] or -1
+    n[id] = x; ids[id] = true
+  end
+  local list = {}
+  for id in pairs(ids) do list[#list + 1] = id end
+  table.sort(list)
+  local out = {}
+  for _, id in ipairs(list) do
+    local a, b = o[id], n[id]
+    local wa = a and wq(W, a[1], a[2]) ~= 0
+    local wb = b and wq(W, b[1], b[2]) ~= 0
+    if wa or wb then
+      if wa and wb then
+        if a[3] ~= b[3] then
+          local sq = a[1] .. "," .. a[2]
+          if a[1] ~= b[1] or a[2] ~= b[2] then
+            out[#out + 1] = string.format("pill%d@%s:place:%s>%d,%d", id, sq, sq, b[1], b[2])
+          end
+          pcl_fields(out, "pill" .. id, sq, a[3], b[3], ",", PCL_PF, 3)
+        end
+      elseif wa then
+        out[#out + 1] = string.format("pill%d@%d,%d:place:%d,%d>%s", id, a[1], a[2], a[1], a[2],
+          b and (b[1] .. "," .. b[2] .. "(unwatched)") or "gone")
+      elseif a then
+        out[#out + 1] = string.format("pill%d@%d,%d:place:%d,%d(unwatched)>%d,%d", id, b[1], b[2], a[1], a[2], b[1], b[2])
+      else
+        out[#out + 1] = string.format("pill%d@%d,%d:new:none>%s", id, b[1], b[2], b[3])
+      end
+    end
+  end
+  return out
+end
+local function pcl_bases(Bf, B, W)
+  local wq = gh_pt2_v2.pc_wq
+  local o, n, ks = {}, {}, {}
+  for _, x in ipairs(Bf or {}) do
+    if wq(W, x[1], x[2]) % 2 == 1 then local k = x[2] * 256 + x[1]; o[k] = x; ks[k] = true end
+  end
+  for _, x in ipairs(B) do
+    if wq(W, x[1], x[2]) % 2 == 1 then local k = x[2] * 256 + x[1]; n[k] = x; ks[k] = true end
+  end
+  local list = {}
+  for k in pairs(ks) do list[#list + 1] = k end
+  table.sort(list)
+  local out = {}
+  for _, k in ipairs(list) do
+    local a, b = o[k], n[k]
+    local sq = (k % 256) .. "," .. math.floor(k / 256)
+    if a and b then
+      if a[3] ~= b[3] then pcl_fields(out, "base", sq, a[3], b[3], ":", PCL_BF, 2) end
+    else
+      out[#out + 1] = string.format("base@%s:%s:%s>%s", sq, a and "gone" or "new", a and a[3] or "none", b and b[3] or "none")
+    end
+  end
+  return out
+end
+-- the changed watched squares (at most 8 listed), "sq@x,y:terrain|forest:old>new"
+local function pcl_squares(W)
+  local n, nt, nf, l = gh_pt2_v2.pc_wdiff(W, 8)
+  local out = {}
+  if not n then return out, 0 end
+  for _, x in ipairs(l) do
+    out[#out + 1] = string.format("sq@%d,%d:%s:%s>%s", x[1] % 256, math.floor(x[1] / 256),
+      x[4] == 1 and "terrain" or "forest", PCL_T[x[2]] or tostring(x[2]), PCL_T[x[3]] or tostring(x[3]))
+  end
+  return out, n
+end
+local function pcl_line(inp, src, key, res, why, age, items, n, extra)
+  local now = inp._v2_pc_now or 0
+  local gs = math.floor(now * 2 / 100)
+  M.cprof_err(string.format("PT2_V2_CACHE_DROP t=%d gt=%d:%02d p=%s src=%s goal=%d,%d res=%s why=%s age=%s n=%d%s d=%s",
+    now, math.floor(gs / 60), gs % 60, tostring(inp._v2_pc_pn), src, math.floor(key / 256), key % 256,
+    res, why or "-", tostring(age or "-"), n or #items, extra or "", #items > 0 and table.concat(items, ";") or "-"))
+end
+-- a drop's items and their count
+local function pcl_detail(e, why, P, B, ss)
+  if why == "pill" then local t = pcl_pills(e.Pf, P, e.W); return t, #t end
+  if why == "base" then local t = pcl_bases(e.Bf, B, e.W); return t, #t end
+  if why == "rules" then
+    local t = {}
+    pcl_fields(t, "rules", "-", e.ss or "", ss or "", ",", PCL_SF, 1)
+    return t, #t
+  end
+  if why == "terrain" or why == "forest" then return pcl_squares(e.W) end
+  return {}, 0
+end
+
+-- PT2_V2_CACHE_PART_LOG (log only): the pill changes from Pf to P by id,
+-- as pc_part_q takes them { o_mx, o_my, n_mx, n_my, fh, fa, ... } (fh: a
+-- hostile pill's place, alive, in_tank, pos_unknown, owner, or it comes or
+-- goes; fa: an ally pill's any change), and whether an ally pill's in_tank
+-- changed (a carried pill)
+local function pcp_pills(Pf, P)
+  local o, n, ids = {}, {}, {}
+  local function id_of(x) return x[4] or ("s" .. x[1] .. "," .. x[2]) end
+  for _, x in ipairs(Pf or {}) do local id = id_of(x); o[id] = x; ids[id] = true end
+  for _, x in ipairs(P or {}) do local id = id_of(x); n[id] = x; ids[id] = true end
+  local out, car, nh, na = {}, false, 0, 0
+  for id in pairs(ids) do
+    local a, b = o[id], n[id]
+    if not (a and b and a[3] == b[3] and a[5] == b[5]) then
+      local fh
+      if a and b then
+        local fa_, fb_ = pcl_split(a[3], ","), pcl_split(b[3], ",")
+        fh = a[5] ~= b[5]
+        for i = 1, 6 do if fa_[i] ~= fb_[i] then fh = true end end
+        if fa_[4] ~= fb_[4] and (a[5] or b[5]) then car = true end
+      else
+        fh = true
+        if (a and a[5]) or (b and b[5]) then car = car or ((a or b)[3]:match("^[^,]*,[^,]*,[^,]*,true") ~= nil) end
+      end
+      fh = fh and ((a and not a[5]) or (b and not b[5])) and 1 or 0
+      local fa = ((a and a[5]) or (b and b[5])) and 1 or 0
+      out[#out + 1] = a and a[1] or -1; out[#out + 1] = a and a[2] or -1
+      out[#out + 1] = b and b[1] or -1; out[#out + 1] = b and b[2] or -1
+      out[#out + 1] = fh; out[#out + 1] = fa
+      nh, na = nh + fh, na + fa
+    end
+  end
+  return out, car, nh, na
+end
+-- the changed bases from Bf to B { mx, my, ... }
+local function pcp_bases(Bf, B)
+  local o, out = {}, {}
+  for _, x in ipairs(Bf or {}) do o[x[2] * 256 + x[1]] = x end
+  local seen = {}
+  for _, x in ipairs(B or {}) do
+    local k = x[2] * 256 + x[1]
+    seen[k] = true
+    if not (o[k] and o[k][3] == x[3]) then out[#out + 1] = x[1]; out[#out + 1] = x[2] end
+  end
+  for k, x in pairs(o) do if not seen[k] then out[#out + 1] = x[1]; out[#out + 1] = x[2] end end
+  return out
+end
+local function pcp_reach(inp)
+  return ((inp.pill_range or 0) + (inp.range_margin or 0)) / 256, PCK.PT2_V2_CACHE_MARGIN or 3
+end
+-- one PT2_V2_CACHE_PART line: a lookup's result and what its parts keep
+local function pcp_line(inp, src, key, e, res, why, P, B, now)
+  local pills, car, nh, na = pcp_pills(e.Pf, P)
+  local bases = pcp_bases(e.Bf, B)
+  local reach, margin = pcp_reach(inp)
+  local st = gh_pt2_v2.pc_part_q(e.part, pills, bases, reach, margin, nil, car)
+  M.cprof_err(string.format("PT2_V2_CACHE_PART t=%d p=%s src=%s goal=%d,%d res=%s why=%s age=%d ph=%d pa=%d car=%s %s",
+    now, tostring(inp._v2_pc_pn), src, math.floor(key / 256), key % 256, res, why or "-", now - e.tick, nh, na,
+    tostring(car), st or "-"))
+end
+-- PXS[src][k] = the last parts of the evaluate with A on square k (any goal)
+local PXS = {}
+local PCP_RUN = 0
+
+-- The cache table for a group job on inp.A.
+local function pc_cache(inp)
+  inp.v2_pcache = nil
+  inp._v2_pc_part = nil
+  local src = pc_src(inp)
+  if not src then return new_cache() end
+  local w, A = inp._world, inp.A
+  local now = inp._v2_pc_now or 0
+  local list = PCS[src]
+  if not list then list = {}; PCS[src] = list end
+  -- no engine map (a test's world): no store
+  if not gh_pt2_v2.pc_watch_new then return new_cache() end
+  local W0 = gh_pt2_v2.pc_watch_new()
+  if W0 == nil then return new_cache() end
+  local P, B, ss = pc_take(inp, w)
+  -- PT2_V2_CACHE_CHECK_TMP (log only): a new entry that is not kept
+  if inp._v2_pc_tmp then
+    local e = { key = -1, tick = now, W = W0, cache = new_cache() }
+    gh_pt2_v2.pc_snap(W0)
+    e.P, e.B, e.ss, e.open = P, B, ss, true
+    e.cache.pc_max_bytes = PCK.PT2_V2_CACHE_MAX_BYTES or 0
+    inp.v2_pcache = true
+    inp._v2_pc_entry = e
+    return e.cache
+  end
+  local cnt = M.pc_count
+  local maxage = PCK.PT2_V2_CACHE_MAX_AGE_TICKS or 3000
+  local dlog = PCK.PT2_V2_CACHE_DROP_LOG
+  local plog = PCK.PT2_V2_CACHE_PART_LOG and gh_pt2_v2.pc_part_q and true or false
+  local hist = dlog and (PCH[src] or {})
+  if dlog then PCH[src] = hist end
+  -- the goal pill by its square: each run's pill tables are new tables
+  local key = (A.mx or -1) * 256 + (A.my or -1)
+  local aged
+  -- entries past the age go (their goal pill may not run again)
+  for i = #list, 1, -1 do
+    local x = list[i]
+    if now - x.tick > maxage then
+      cnt.age = cnt.age + 1
+      if dlog then
+        hist[x.key] = { t = now, why = "age" }
+        if x.key == key then aged = now - x.tick
+        else pcl_line(inp, src, x.key, "evict", "age", now - x.tick, {}, 0) end
+      end
+      pc_free(x); table.remove(list, i)
+    end
+  end
+  local e, at
+  for i, x in ipairs(list) do if x.key == key then e, at = x, i; break end end
+  local why, hf
+  if e then
+    if e.open then why = "open"
+    elseif e.ss ~= ss then why = "rules"
+    else
+      local sp, sb = pc_wstr(P, B, e.W)
+      local ht
+      ht, hf = gh_pt2_v2.pc_wsig(e.W, false)
+      if e.sp ~= sp then why = "pill"
+      elseif e.sb ~= sb then why = "base"
+      elseif e.ht ~= ht then why = "terrain"
+      elseif e.hf ~= hf and inp.env.forest_transparent == false then why = "terrain" end
+    end
+    table.remove(list, at)
+    if plog then
+      local lw = why
+      if why == "terrain" and e.ht == gh_pt2_v2.pc_wsig(e.W, false) then lw = "forest" end
+      if not why and e.hf ~= hf then lw = "forest_plans" end
+      if why == "open" or not e.part then
+        M.cprof_err(string.format("PT2_V2_CACHE_PART t=%d p=%s src=%s goal=%d,%d res=%s why=%s age=%d nopart",
+          now, tostring(inp._v2_pc_pn), src, math.floor(key / 256), key % 256, why and "drop" or "kept",
+          lw or "-", now - e.tick))
+      else
+        pcp_line(inp, src, key, e, why and "drop" or "kept", lw, P, B, now)
+      end
+    end
+    if why and dlog then
+      -- a forest only change with PT2_FOREST_TRANSPARENT off is "forest"
+      local lw = (why == "terrain" and e.ht == gh_pt2_v2.pc_wsig(e.W, false)) and "forest" or why
+      local items, n = pcl_detail(e, lw, P, B, ss)
+      local ex = (lw == "open") and string.format(" run_t=%s", tostring(e.run_t)) or nil
+      pcl_line(inp, src, key, "drop", lw, now - e.tick, items, n, ex)
+      hist[key] = { t = now, why = lw }
+    end
+    if why then cnt[why] = cnt[why] + 1; pc_free(e); e = nil end
+  end
+  if dlog and aged then pcl_line(inp, src, key, "drop", "age", aged, {}, 0) end
+  if e then
+    cnt.kept = cnt.kept + 1
+    if plog then e.lk = "kept" end
+    if e.hf ~= hf then
+      cnt.forest = cnt.forest + 1
+      e.cache.pc_drop_plans = true
+    end
+    if dlog then
+      local items, n = {}, 0
+      if e.hf ~= hf then items, n = pcl_squares(e.W) end
+      pcl_line(inp, src, key, "kept", e.hf ~= hf and "forest_plans" or nil, now - e.tick, items, n)
+    end
+  else
+    -- full (entries or bytes): this run has no store, and the kept
+    -- entries stay (a player runs its targets in turn, so dropping the
+    -- oldest for each new one would keep none of them)
+    local tot = 0
+    for _, x in ipairs(list) do tot = tot + (x.bytes or 0) end
+    local maxb = PCK.PT2_V2_CACHE_MAX_TOTAL_BYTES or 0
+    if #list >= (PCK.PT2_V2_CACHE_MAX_ENTRIES or 16) or (maxb > 0 and tot >= maxb) then
+      cnt.full = cnt.full + 1
+      if plog then
+        -- the all-pills model has no full: does the goal pill's own last
+        -- parts (any goal) exist?
+        local XS = PXS[src]
+        local sh = XS and XS[key]
+        M.cprof_err(string.format("PT2_V2_CACHE_XFULL t=%d p=%s src=%s goal=%d,%d shadow=%s age=%s", now,
+          tostring(inp._v2_pc_pn), src, math.floor(key / 256), key % 256, tostring(sh ~= nil),
+          sh and tostring(now - sh.t) or "-"))
+      end
+      if dlog then
+        local h = hist[key]
+        pcl_line(inp, src, key, "full", (#list >= (PCK.PT2_V2_CACHE_MAX_ENTRIES or 16)) and "entries" or "bytes",
+          nil, {}, 0, string.format(" entries=%d bytes=%d prev=%s", #list, tot,
+            h and (h.why .. "@" .. h.t) or "first"))
+        if not (h and h.t == now) then hist[key] = { t = now, why = "full" } end
+      end
+      return new_cache()
+    end
+    cnt.new = cnt.new + 1
+    local lk = why and ("drop_" .. why) or (aged and "age") or "new"
+    if dlog then
+      local h = hist[key]
+      pcl_line(inp, src, key, "new", h and ("after_" .. h.why) or "first", nil, {}, 0,
+        h and string.format(" prev_t=%d", h.t) or nil)
+    end
+    e = { key = key, tick = now, W = W0, cache = new_cache() }
+    if plog then
+      local h = hist and hist[key]
+      e.lk = (lk == "new" and h) and ("new_after_" .. h.why) or lk
+    end
+  end
+  -- this run's start: the strings and the map that pc_finish hashes
+  gh_pt2_v2.pc_snap(e.W)
+  e.P, e.B, e.ss, e.open = P, B, ss, true
+  e.why = why
+  -- PT2_V2_CACHE_DROP_LOG: this start's lists, for the next lookup's diff
+  if dlog or plog then e.Pf, e.Bf, e.run_t = P, B, now end
+  if plog then
+    PCP_RUN = PCP_RUN + 1
+    inp._v2_pc_part = PCP_RUN
+    e.src = src
+  else
+    inp._v2_pc_part = nil
+  end
+  list[#list + 1] = e
+  e.cache.pc_max_bytes = PCK.PT2_V2_CACHE_MAX_BYTES or 0
+  inp.v2_pcache = true
+  inp._v2_pc_entry = e
+  -- log only: count the walk memo answers that the store runs skip
+  inp._v2_pc_lost = (PCK.PT2_CPROF_LOG or PCK.PT2_V2_CACHE_CHECK) and true or nil
+  return e.cache
+end
+
+-- The pc_* counters of a run's stat (gh_pt2_v2.c push_result).
+local PC_F = { "pc_eh", "pc_em", "pc_et", "pc_en", "pc_ph", "pc_pm", "pc_pt", "pc_pn", "pc_wdrop",
+               "pc_lost_ts", "pc_lost_aw", "pc_lost_ts_us" }
+
+-- PT2_V2_CACHE_PART_LOG (log only): the run's parts into the entry (for
+-- the next lookup's PART line); each pill A's parts set against that pill
+-- A's last parts from any goal (an XPART line), and kept as its new last.
+local function pcp_finish(inp, e, j)
+  local now = inp._v2_pc_now or 0
+  local mk = gh_pt2_v2.pc_part_make
+  local part, info, slots = mk(j, e.W)
+  e.part = part
+  if not part then return end
+  local reach, margin = pcp_reach(inp)
+  local inf = {}
+  for k, v in pairs(info) do inf[#inf + 1] = k .. "=" .. string.format("%.0f", v) end
+  table.sort(inf)
+  local XS = PXS[e.src]
+  if not XS then XS = {}; PXS[e.src] = XS end
+  local maxage = PCK.PT2_V2_CACHE_MAX_AGE_TICKS or 3000
+  local nsh = 0
+  for k, x in pairs(XS) do if now - x.t > maxage then XS[k] = nil end end
+  for _, sl in ipairs(slots) do
+    local sh = XS[sl.k]
+    if sh then
+      nsh = nsh + 1
+      local pills, car, nh, na = pcp_pills(sh.P, e.P)
+      local bases = pcp_bases(sh.B, e.B)
+      local st, tab = gh_pt2_v2.pc_part_q(sh.part, pills, bases, reach, margin, part, car)
+      local ss = sh.slot or {}
+      M.cprof_err(string.format("PT2_V2_CACHE_XPART t=%d p=%s src=%s X=%d,%d goal=%d,%d sgoal=%d,%d age=%d rules=%s"
+          .. " fin=%s co=%s wsig=%s skh=%s st=%.1f ct=%.1f sh=%s ph=%d pa=%d car=%s %s",
+        now, tostring(inp._v2_pc_pn), e.src, sl.k % 256, math.floor(sl.k / 256), math.floor(e.key / 256), e.key % 256,
+        math.floor(sh.goal / 256), sh.goal % 256, now - sh.t, tostring(sh.ss == e.ss),
+        tostring(ss.finish == sl.finish), tostring(ss.co == sl.co), tostring(ss.wsig == sl.wsig),
+        tostring(ss.skh == sl.skh), ss.t or 0, sl.t or 0, tab and tab[sl.k] or "-", nh, na, tostring(car), st or "-"))
+    end
+    local p1, i1, s1 = mk(j, e.W, sl.k)
+    if p1 then
+      XS[sl.k] = { part = p1, P = e.P, B = e.B, ss = e.ss, goal = e.key, t = now, slot = s1 and s1[1],
+                   bytes = i1 and i1.bytes or 0, n_ray = i1 and i1.n_ray or 0, n_filt = i1 and i1.n_filt or 0,
+                   n_point = i1 and i1.n_point or 0 }
+    end
+  end
+  local xn, xb, xr, xf, xp = 0, 0, 0, 0, 0
+  for _, x in pairs(XS) do
+    xn, xb = xn + 1, xb + (x.bytes or 0)
+    xr, xf, xp = xr + (x.n_ray or 0), xf + (x.n_filt or 0), xp + (x.n_point or 0)
+  end
+  M.cprof_err(string.format("PT2_V2_CACHE_PINFO t=%d p=%s src=%s goal=%d,%d lk=%s slots=%d nshadow=%d"
+      .. " xs_n=%d xs_bytes=%.0f xs_ray=%d xs_filt=%d xs_point=%d %s", now,
+    tostring(inp._v2_pc_pn), e.src, math.floor(e.key / 256), e.key % 256, tostring(e.lk), #slots, nsh,
+    xn, xb, xr, xf, xp, table.concat(inf, " ")))
+end
+
+-- The end of a group run with a store: the entry's watch area from the
+-- C's marks, and its strings and hashes from the run's start.
+local function pc_finish(job)
+  local e = job.pc_entry
+  if not (e and e.open and e.P) then return end
+  local inp = job.inp
+  local j = e.cache and e.cache.c_job
+  local cnt = M.pc_count
+  if j then
+    local xy = {}
+    for _, x in ipairs(e.P) do xy[#xy + 1] = x[1]; xy[#xy + 1] = x[2] end
+    local reach = ((inp.pill_range or 0) + (inp.range_margin or 0)) / 256
+    local ns, nt, nr, out = gh_pt2_v2.pc_watch(j, e.W, reach, PCK.PT2_V2_CACHE_MARGIN or 3, xy)
+    cnt.w_n = cnt.w_n + 1
+    cnt.w_pills, cnt.w_sq, cnt.w_ring = cnt.w_pills + ns, cnt.w_sq + nt, cnt.w_ring + nr
+    local o = 0
+    for k, v in pairs(out) do cnt.w_out[k] = cnt.w_out[k] + v; o = o + v end
+    if o > cnt.w_out_max then cnt.w_out_max = o end
+    e.w_sq, e.w_out = nt, o
+  end
+  e.sp, e.sb = pc_wstr(e.P, e.B, e.W)
+  e.ht, e.hf = gh_pt2_v2.pc_wsig(e.W, true)
+  local plog = PCK.PT2_V2_CACHE_PART_LOG
+  if j and plog and gh_pt2_v2.pc_part_make and e.src then pcp_finish(inp, e, j) end
+  e.P, e.B, e.open = nil, nil, nil
+  -- PT2_CPROF_LOG (log only): the store's sums, a line each 100 ends
+  if PCK.PT2_CPROF_LOG and job.pcst and e.key ~= -1 then
+    local T = M.pc_tot or {}
+    M.pc_tot = T
+    for _, k in ipairs(PC_F) do T[k] = (T[k] or 0) + (job.pcst[k] or 0) end
+    T.n = (T.n or 0) + 1
+    if T.n % 100 == 0 then
+      local o = cnt.w_out
+      M.cprof_err(string.format("PT2_V2_CACHE_SUM %s runs=%d eh=%d em=%d ph=%d pm=%d wd=%d lt=%d la=%d ltu=%.0f"
+          .. " kept=%d new=%d age=%d pill=%d base=%d rules=%d terrain=%d forest=%d full=%d open=%d"
+          .. " w_n=%d w_pills=%d w_sq=%d w_ring=%d out_tt=%d out_po=%d out_sqf=%d out_base=%d out_walk=%d out_max=%d",
+        tostring(inp._prof_head or inp._v2_pc_head), T.n, T.pc_eh, T.pc_em, T.pc_ph, T.pc_pm, T.pc_wdrop,
+        T.pc_lost_ts, T.pc_lost_aw, T.pc_lost_ts_us, cnt.kept, cnt.new, cnt.age, cnt.pill, cnt.base, cnt.rules,
+        cnt.terrain, cnt.forest, cnt.full, cnt.open, cnt.w_n, cnt.w_pills, cnt.w_sq, cnt.w_ring,
+        o.tt, o.po, o.sqf, o.base, o.walk, cnt.w_out_max))
+    end
+  end
+end
+
+-- The pc_* counters of a run's stat (gh_pt2_v2.c push_result) into job.pcst.
+local function pc_add(job, r)
+  local st = r and r.v2 and r.v2.stat
+  if not (job.pcst and st) then return end
+  for _, k in ipairs(PC_F) do job.pcst[k] = job.pcst[k] + (st[k] or 0) end
+  job.pcst.bytes = st.pc_bytes or job.pcst.bytes
+  local e = job.pc_entry
+  if e and st.pc_bytes then e.bytes = st.pc_bytes end
+end
+
+-- PT2_V2_CACHE_CHECK (log only): the same group again with no store, in
+-- the same think; a PT2_V2_CACHE_CHK line (stderr) says what differs.
+local function pc_best_str(res)
+  local b = res and res.best
+  if not b then return "none" end
+  local pl = {}
+  for _, s in ipairs(b.plan or {}) do pl[#pl + 1] = tostring(s.kind) .. "@" .. tostring(s.mx) .. "," .. tostring(s.my) end
+  local A = res.A
+  return string.format("A=%s,%s px=%s py=%s safe=%s kills=%s chain=%s base=%s aim=%s plan=%s",
+    tostring(A and A.mx), tostring(A and A.my), tostring(b.px), tostring(b.py), tostring(b.safe),
+    tostring(b.kills), tostring(b.chain and #b.chain), tostring(b.base), tostring(b.aim_idx),
+    table.concat(pl, "/"))
+end
+
+-- the keys of a source's entries, oldest first (the check line)
+local function pc_list_str(src)
+  local t = {}
+  for _, x in ipairs(PCS[src] or {}) do t[#t + 1] = tostring(x.key) end
+  return table.concat(t, "/")
+end
+
+local function pc_check(inp, job)
+  local cnt = M.pc_count
+  cnt.checks = cnt.checks + 1
+  local o_off, o_sl = inp._v2_pc_off, inp.v2_slice
+  inp._v2_pc_off, inp.v2_slice = true, nil
+  -- PT2_V2_CACHE_CHECK_NOMEMO (log only): the fresh run skips the two walk
+  -- memos as a run made for the store does (a test of those memos)
+  inp._v2_pc_nomemo = PCK.PT2_V2_CACHE_CHECK_NOMEMO or nil
+  local ok, j2 = pcall(function()
+    local j = M.group_begin(inp)
+    while not M.group_step(j) do end
+    return j
+  end)
+  inp._v2_pc_off, inp.v2_slice = o_off, o_sl
+  inp._v2_pc_nomemo = nil
+  inp.v2_pcache = true
+  if not ok then M.cprof_err("PT2_V2_CACHE_CHK error " .. tostring(j2)); return end
+  local a, b = pc_best_str(job.res), pc_best_str(j2.res)
+  local same = a == b
+  -- PT2_V2_CACHE_CHECK_TWICE / _TMP (log only): the run with no cache once
+  -- more, and a run with a new store that is not kept, against the first
+  -- run with no cache
+  local extra = ""
+  local function again(tmp)
+    local o_e, o_pc = inp._v2_pc_entry, inp.v2_pcache
+    inp._v2_pc_off, inp.v2_slice, inp._v2_pc_tmp = (not tmp) or nil, nil, tmp or nil
+    local ok2, j3 = pcall(function()
+      local j = M.group_begin(inp)
+      while not M.group_step(j) do end
+      return j
+    end)
+    local te = tmp and inp._v2_pc_entry
+    inp._v2_pc_off, inp.v2_slice, inp._v2_pc_tmp = o_off, o_sl, nil
+    inp._v2_pc_entry, inp.v2_pcache = o_e, o_pc
+    if te and te ~= o_e then pc_free(te) end
+    if not ok2 then return "error" end
+    local c = pc_best_str(j3.res)
+    return c == b and "same" or ("DIFF{" .. c .. "}")
+  end
+  if PCK.PT2_V2_CACHE_CHECK_TWICE then extra = extra .. " twice=" .. again(false) end
+  if PCK.PT2_V2_CACHE_CHECK_TMP then extra = extra .. " tmp=" .. again(true) end
+  if not same then cnt.diffs = cnt.diffs + 1 end
+  local e, s = inp._v2_pc_entry, job.pcst or {}
+  M.cprof_err(string.format("PT2_V2_CACHE_CHK %s %s src=%s why=%s eh=%d em=%d et=%d en=%d ph=%d pm=%d pt=%d pn=%d wd=%d"
+      .. " bytes=%d checks=%d diffs=%d kept=%d new=%d age=%d pill=%d base=%d rules=%d terrain=%d forest=%d full=%d"
+      .. " open=%d wsq=%s wout=%s lt=%d la=%d ltu=%.0f"
+      .. " key=%s list=%s%s cached={%s}%s",
+    tostring(inp._prof_head or inp._v2_pc_head), same and "same" or "DIFF", tostring(inp._v2_pc_src or "take"),
+    tostring(e and e.why), s.pc_eh or 0, s.pc_em or 0, s.pc_et or 0, s.pc_en or 0,
+    s.pc_ph or 0, s.pc_pm or 0, s.pc_pt or 0, s.pc_pn or 0, s.pc_wdrop or 0, s.bytes or 0,
+    cnt.checks, cnt.diffs, cnt.kept, cnt.new, cnt.age, cnt.pill, cnt.base, cnt.rules, cnt.terrain,
+    cnt.forest, cnt.full, cnt.open, tostring(e and e.w_sq), tostring(e and e.w_out),
+    s.pc_lost_ts or 0, s.pc_lost_aw or 0, s.pc_lost_ts_us or 0, tostring(e and e.key), pc_list_str(inp._v2_pc_src or "take"), extra, a,
+    same and "" or (" fresh={" .. b .. "}")))
+end
+
+-- The old world_inp; PT2_V2_CACHE also keeps the world in inp (the area
+-- inputs of the store above).
+function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
+  inp = OLD.world_inp(world, C, U, PC, cpf, inp, no_builder)
+  if C.PT2_V2_CACHE then inp._world = world end
+  return inp
+end
+
 -- ── evaluate_group (as the old one; rays and square reads kept per job) ──
 function M.evaluate_group(inp)
   local job = M.group_begin(inp)
   while not M.group_step(job) do end
+  if PCK.PT2_V2_CACHE_CHECK and inp.v2_pcache then pc_check(inp, job) end
   return job.res
 end
 
 function M.group_begin(inp)
+  -- PT2_DG_SHADOW (log only): the degraded searches on copies of inp
+  if _G._dg_shadow_on and not inp._dg_copy then require("pt2_dgshadow").run(inp, M) end
   if inp.wall_memo then M.wall_memo_check(inp, inp.A) end
-  return { inp = inp, goalA = inp.A, list = nil, i = 1, res = nil, cache = new_cache() }
+  local job = { inp = inp, goalA = inp.A, list = nil, i = 1, res = nil, cache = pc_cache(inp) }
+  if inp.v2_pcache then
+    job.pcst = { pc_eh = 0, pc_em = 0, pc_et = 0, pc_en = 0, pc_ph = 0, pc_pm = 0, pc_pt = 0, pc_pn = 0, pc_wdrop = 0,
+                 pc_lost_ts = 0, pc_lost_aw = 0, pc_lost_ts_us = 0 }
+    job.pc_entry = inp._v2_pc_entry
+  end
+  return job
 end
 
 function M.group_parts_left(job)
@@ -3039,15 +3739,25 @@ end
 local function eval_in_job(job, inp)
   local old, oldx = inp._v2_cache, inp._xcover_later
   inp._v2_cache, inp._xcover_later = job.cache, true
+  local dgk = inp.dg_local_win and dg_local_pre(inp, job.goalA)
   local ok, r = pcall(M.evaluate, inp)
   inp._v2_cache, inp._xcover_later = old, oldx
   if not ok then error(r, 0) end
+  if dgk then dg_local_post(inp, dgk, r) end
+  if job.pcst then pc_add(job, r) end
   return r
 end
 
 -- E5-13: the extra walls of the group's final result, with the result's
 -- A (as its own run had it) and the job's cache.
+local job_done_x
 local function job_done(job)
+  job_done_x(job)
+  -- PT2_DG_SHADOW (log only): the played group's result
+  if _G._dg_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").played(job, M) end
+  if job.pc_entry then pc_finish(job) end
+end
+job_done_x = function(job)
   local inp, res = job.inp, job.res
   res.n_eval, res.n_reject = job.n_eval, job.n_reject
   local b = res.best

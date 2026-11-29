@@ -401,6 +401,52 @@ enum {
     C_zw_ns_qpc,
     C_zw_ns_rewalk,
     C_zw_tsc_mhz,
+    /* the cache study parts (log only): *_t are times (pf ticks here,
+     * us in prof_take), the rest are counts; see PT_ENTER */
+    C_pt_evals,
+    C_pt_lazy_evals,
+    C_pt_filter_t,
+    C_pt_ring_t,
+    C_pt_shot_t,
+    C_pt_stub_t,
+    C_pt_ray_t,
+    C_pt_rej_t,
+    C_pt_score_fn_t,
+    C_pt_full_of_t,
+    C_pt_plan_t,
+    C_pt_plan_empty_t,
+    C_pt_score_of_t,
+    C_pt_rerank_t,
+    C_pt_leeway_t,
+    C_pt_sort_t,
+    C_pt_hold_t,
+    C_pt_ring_n,
+    C_pt_shot_ok,
+    C_pt_stub_n,
+    C_pt_must_cut,
+    C_pt_lazy_n,
+    C_pt_full_rec,
+    C_pt_rej_n,
+    C_pt_tank_pts,
+    C_pt_tank_rej,
+    C_pt_score_fn_n,
+    C_pt_full_of_n,
+    C_pt_singles,
+    C_pt_single_plans,
+    C_pt_plan_skipped,
+    C_pt_plan_cut,
+    C_pt_plan_n,
+    C_pt_plan_ph1,
+    C_pt_plan_ph2,
+    C_pt_plan_ph3,
+    C_pt_plan_ph4,
+    C_pt_plan_ph5,
+    C_pt_plan_ph1_t,
+    C_pt_plan_ph2_t,
+    C_pt_plan_ph3_t,
+    C_pt_plan_ph4_t,
+    C_pt_plan_ph5_t,
+    C_pt_leeway_n,
     C_N
 };
 static const char *s_pc_name[] = {
@@ -452,7 +498,51 @@ static const char *s_pc_name[] = {
     "zw_ns_timer",
     "zw_ns_qpc",
     "zw_ns_rewalk",
-    "zw_tsc_mhz"
+    "zw_tsc_mhz",
+    "pt_evals",
+    "pt_lazy_evals",
+    "pt_filter_t",
+    "pt_ring_t",
+    "pt_shot_t",
+    "pt_stub_t",
+    "pt_ray_t",
+    "pt_rej_t",
+    "pt_score_fn_t",
+    "pt_full_of_t",
+    "pt_plan_t",
+    "pt_plan_empty_t",
+    "pt_score_of_t",
+    "pt_rerank_t",
+    "pt_leeway_t",
+    "pt_sort_t",
+    "pt_hold_t",
+    "pt_ring_n",
+    "pt_shot_ok",
+    "pt_stub_n",
+    "pt_must_cut",
+    "pt_lazy_n",
+    "pt_full_rec",
+    "pt_rej_n",
+    "pt_tank_pts",
+    "pt_tank_rej",
+    "pt_score_fn_n",
+    "pt_full_of_n",
+    "pt_singles",
+    "pt_single_plans",
+    "pt_plan_skipped",
+    "pt_plan_cut",
+    "pt_plan_n",
+    "pt_plan_ph1",
+    "pt_plan_ph2",
+    "pt_plan_ph3",
+    "pt_plan_ph4",
+    "pt_plan_ph5",
+    "pt_plan_ph1_t",
+    "pt_plan_ph2_t",
+    "pt_plan_ph3_t",
+    "pt_plan_ph4_t",
+    "pt_plan_ph5_t",
+    "pt_leeway_n"
 };
 typedef char pt2_pc_names_ok[(sizeof(s_pc_name) / sizeof(s_pc_name[0]) == C_N) ? 1 : -1];
 #define PF_DEPTH 64
@@ -465,6 +555,11 @@ typedef struct {
     double  n[P_N];
     double  cnt[C_N];
     uint64_t zw_n;              /* walks seen, for the 1 in ZW_SAMPLE pick */
+    /* the cache study (log only): planned single keys, stub and record set hashes */
+#define PT_CUT_MAX 2048
+    int      pt_ncut;
+    int      pt_cut[PT_CUT_MAX];
+    uint64_t pt_stub_h, pt_rec_h;
     int64_t  zw_tsc0, zw_qpc0;  /* the TSC calibration start */
 } Pt2Prof;
 #if defined(_WIN32)
@@ -491,6 +586,9 @@ static double pf_tick_us(void) { return 1e-3; }
 #define PF_TLS __thread
 #endif
 static PF_TLS Pt2Prof *t_pf;
+/* the cache study parts (log only): see PT_ENTER */
+static PF_TLS int t_pt_part, t_pt_tank, t_pt_ph;
+static PF_TLS int64_t t_pt_aim;
 /* The walk split timer: the TSC on x86 (a few ns a read), else pf_clock.
  * prof_take turns the TSC sums to ns by the TSC rate against pf_clock
  * since the first sample. */
@@ -529,6 +627,7 @@ static void pf_pop(void) {
  * yield left it as it was) and root is the section of no function */
 static void pf_enter(Pt2Prof *p, int root) {
     t_pf = p->on ? p : NULL;
+    t_pt_part = 0; t_pt_ph = 0;
     if (!t_pf) return;
     p->sp = 0; p->skip = 0; p->stk[0] = root;
     p->n[root] += 1;
@@ -546,6 +645,24 @@ static void pf_leave(void) {
 #define PE() do { if (t_pf) pf_pop(); } while (0)
 #define PC(c, k) do { if (t_pf) t_pf->cnt[c] += (k); } while (0)
 #define PLC(s, L, na, nr) do { PB(s); lua_call((L), (na), (nr)); PE(); } while (0)
+/* The cache study parts (log only, with the profiler on): the time of the
+ * outermost part function on the stack goes to its C_pt_*_t counter; a
+ * part function called inside another part adds nothing. t_pt_part is 0
+ * outside every part. Inside a ring point (point_of_ring) eval_point also
+ * marks the end of the shot test (t_pt_aim) and a tank stop (t_pt_tank),
+ * and score_fn is timed on its own. t_pt_ph tags the plan_point calls by
+ * the ev_run branch. gh_pt2_v2.prof_cut() gives the planned singles of the
+ * evaluate. None of it changes a result. */
+#define PT_ENTER(c) int64_t pt0_ = 0; int pt_mine_ = 0; \
+    if (t_pf && !t_pt_part) { t_pt_part = (c); pt_mine_ = 1; pt0_ = pf_clock(); }
+#define PT_LEAVE(c) do { if (pt_mine_) { t_pf->cnt[c] += (double)(pf_clock() - pt0_); t_pt_part = 0; } } while (0)
+#define PT_PH(x) do { if (t_pf) t_pt_ph = (x); } while (0)
+#define PT_KEY(e, deg) ((e)->ri * 4096 + (int)floor((deg) * 8 + 0.5))
+static uint64_t pt_mix(uint64_t k) {
+    k += 0x9E3779B97F4A7C15ull; k ^= k >> 30; k *= 0xBF58476D1CE4E5B9ull;
+    k ^= k >> 27; k *= 0x94D049BB133111EBull; k ^= k >> 31;
+    return k;
+}
 
 
 /* ── Arena ──────────────────────────────────────────────────────────── */
@@ -819,6 +936,9 @@ typedef struct Rec {
     int     aimnb;              /* RF_AIMNB: PT2_AIM_AVOID_CHAIN_NEIGHBOUR */
     double  bp_tier, wall_far;  /* RF_FBP: PT2_FAVOR_BLOCKER_PLACE */
     struct Rec *done;           /* the lone pass: the plan's record */
+    /* PT2_V2_CACHE: the point store key of the evaluate that made this
+     * record (has_ck = 0: not from the store, so its plan is not kept) */
+    uint64_t ck1, ck2; int has_ck;
     Memo    m, m_ri;
 } Rec;
 
@@ -875,7 +995,31 @@ typedef struct {
     Pill **pills;     /* 1-based */
     int    npills, cap_pills;
     int    freed;
+    uint64_t wsig;   /* PT2_V2_CACHE: pc_csig(e, 1) of the last run (rays, sqm, sqf read it) */
+    int    wsig_set;
+    /* PT2_V2_CACHE: an evaluate on this job has begun and not pushed its
+     * result (pc_free keeps the store of a busy job) */
+    int    busy;
+    /* PT2_V2_CACHE: the ring point store, kept with the job from run to
+     * run (pilltake_v2.lua keeps the job's cache table per target). par
+     * holds the kept records; pts: evaluate key -> PEnt *, pls: plan key
+     * -> PPlan *, flt: ring point key -> the quick filter's answer. */
+    Arena  par;
+    HMap   pts, pls, flt;
+    /* PT2_V2_CACHE watch area (pilltake_v2.lua pc_finish, l_pc_watch):
+     * rpm, per square, what the entry's runs (pc_on) read there: the
+     * PCM_* bits below. */
+    unsigned char *rpm;
+    int    rp_n;
+    /* PT2_V2_CACHE_PART_LOG (log only): the parts' read cells */
+    struct PccJob *pcc;
 } Job;
+
+/* rpm bits: a ring point (raw, nudged or the builder's origin); a group
+ * pill (an evaluate's A); the reads: ttype, pill_on, the square flags
+ * (sqf), base_stops, a builder walk's box (lgm_reach) */
+enum { PCM_RING = 1, PCM_GROUP = 2, PCM_TT = 4, PCM_PO = 8, PCM_SQF = 16, PCM_BASE = 32, PCM_WALK = 64 };
+#define PCM_READS (PCM_TT | PCM_PO | PCM_SQF | PCM_BASE | PCM_WALK)
 
 /* ── The Lua stack of one step ─────────────────────────────────────── */
 /* step(st, paused): 1 = the state, 2 = paused; then the slots below, in
@@ -910,6 +1054,7 @@ struct St {
     Pt2Ctx    *c;
     Job       *job;
     Arena      ar;          /* records, views, plans: this evaluate */
+    Arena     *arp;         /* where NEW allocates: &ar, or &job->par (PT2_V2_CACHE) */
     int        done;        /* the result was made */
     int        pc;          /* where step goes on */
     /* inp */
@@ -919,6 +1064,21 @@ struct St {
     int    chains, link_covers, leeway_on, own_pill_rank, orth_only, aim_nudge, keep_all;
     int    link_clear_front;
     double link_cut_min_shots;
+    /* PT2_DG_* (degraded search study, all off by default): dg_step keeps
+     * every dg_step-th standoff point (dg_stagger: the phase moves one per
+     * ring), dg_fine also keeps a skipped point in a blocker shadow,
+     * dg_win/dg_center keep only the points near the last best (local
+     * search), dg_early stops after a ring with a safe best that needs no
+     * built blocker (or a chain), dg_kcap/dg_tries cap the wall search
+     * and its retries (a second full pass when no safe best), dg_reuse
+     * keeps banned and score_fn answers across the rings */
+    int    dg_step, dg_stagger, dg_fine, dg_early, dg_kcap, dg_tries, dg_reuse;
+    double dg_win, dg_center;
+    int    dg_fb;               /* 1 = the full second pass ran */
+    int    dg_kcap_now, dg_tries_now;
+    signed char *dg_ban;        /* per step index: -1 unknown, 0 or 1 */
+    int    dg_nban;
+    double *dg_sk, *dg_sv; int dg_scap;   /* score_fn reuse: keys, values */
     double max_chain, leeway_ring_wu, leeway_top, pill_range, range_margin;
     double blocker_min_dist, nudge_step_wu, nudge_max_steps;
     int    has_leeway_min; double leeway_min;
@@ -1052,6 +1212,29 @@ struct St {
     /* the wall search's scratch */
     HMap   wsmask, wslane, wsseen;
     double co_bc;
+    /* PT2_V2_CACHE (inp.v2_pcache): the ring point store is on; csig =
+     * the hash of every input the kept parts read that is the same for
+     * the whole run. rb_*: the box of the tank shot walks made while a
+     * part is made for the store (rb_on). */
+    int    pc_on;
+    uint64_t csig;
+    int    rb_on, rb_inf, rb_any;
+    double pc_lost_ts, pc_lost_aw, pc_lost_ts_us;  /* fill runs: walks a memo would have given (log only) */
+    int    pc_wdrop;      /* this run dropped the kept job's rays, sqm and sqf (pc_csig(e, 1) changed) */
+    int    pc_lost;       /* inp._v2_pc_lost (log only): count the memo answers a store run skips */
+    int    pc_nomemo;     /* inp._v2_pc_nomemo (check runs, log only): as rb_on for the memos */
+    double rb_x0, rb_y0, rb_x1, rb_y1;
+    /* store stats: evaluate hits / misses / tank misses / not kept; plan
+     * hits / misses / tank misses / not kept */
+    double pc_eh, pc_em, pc_et, pc_en, pc_ph, pc_pm, pc_pt, pc_pn;
+    /* PT2_V2_CACHE_PART_LOG (log only): the part being made (pcc_stk),
+     * the context part (filter, post or A level), its ring point angle,
+     * this evaluate's slot (the A square) and the clock */
+    int    pcc_on, pcc_slot, pcc_n, pcc_run;
+    struct PObj *pcc_stk[32];
+    struct PObj *pcc_ctx, *pcc_alev, *pcc_last_pt;
+    double pcc_deg;
+    int64_t pcc_t0;
 };
 
 /* PT2_LINK_CLEAR_FRONT with PT2_LINK_CUT_MIN_SHOTS (OLD.link_cut). */
@@ -1216,14 +1399,15 @@ static int call_b2(Ev *e, int fn, double a, double b) {
 
 static double ttype(Ev *e, double mx, double my);
 static int pill_on(Ev *e, double mx, double my);
+static void pc_mark(Ev *e, double mx, double my, int bit);
 
 static int in_map(Ev *e, double mx, double my) {
-    if (!e->n_map) return call_b2(e, S_IN_MAP, mx, my);
+    if (!e->n_map) { pc_mark(e, mx, my, PCM_SQF); return call_b2(e, S_IN_MAP, mx, my); }
     return mx >= 0 && mx <= 255 && my >= 0 && my <= 255;
 }
 
 static int stay_in(Ev *e, double mx, double my) {
-    if (!e->n_stay) return call_b2(e, S_STAY_IN, mx, my);
+    if (!e->n_stay) { pc_mark(e, mx, my, PCM_SQF); return call_b2(e, S_STAY_IN, mx, my); }
     if (e->st_n == 0) return 1;
     for (int i = 0; i < e->st_n; i++) {
         const double *r = e->st_r + 4 * i;
@@ -1233,14 +1417,14 @@ static int stay_in(Ev *e, double mx, double my) {
 }
 
 static int standable(Ev *e, double mx, double my) {
-    if (!e->n_std) return call_b2(e, S_STANDABLE, mx, my);
+    if (!e->n_std) { pc_mark(e, mx, my, PCM_SQF); return call_b2(e, S_STANDABLE, mx, my); }
     double tt = ttype(e, mx, my);
     if (!(tt >= 0 && tt < PT2_TT_N && tt == floor(tt)) || !e->std_ok[(int)tt]) return 0;
     return pill_on(e, mx, my) == 0;
 }
 
 static int buildable(Ev *e, double mx, double my) {
-    if (!e->n_bld) return call_b2(e, S_BUILDABLE, mx, my);
+    if (!e->n_bld) { pc_mark(e, mx, my, PCM_SQF); return call_b2(e, S_BUILDABLE, mx, my); }
     if (e->no_builder) return 0;
     double tt = ttype(e, mx, my);
     for (int i = 0; i < e->nb_n; i++) if (tt == e->nb[i]) return 0;
@@ -1260,8 +1444,10 @@ static void sync_om(Ev *e) {
     e->om_sent = 1; e->sent_omx = e->omx; e->sent_omy = e->omy;
 }
 
-#define NEW(e, T) ((T *)ar_alloc((e)->L, &(e)->ar, sizeof(T)))
-#define NEWN(e, T, n) ((T *)ar_alloc((e)->L, &(e)->ar, sizeof(T) * (size_t)((n) > 0 ? (n) : 1)))
+/* (e)->arp: the evaluate's arena (&e->ar), or the job's store arena
+ * while a part is made for the store (PT2_V2_CACHE) */
+#define NEW(e, T) ((T *)ar_alloc((e)->L, (e)->arp, sizeof(T)))
+#define NEWN(e, T, n) ((T *)ar_alloc((e)->L, (e)->arp, sizeof(T) * (size_t)((n) > 0 ? (n) : 1)))
 #define JNEW(e, T) ((T *)ar_alloc((e)->L, &(e)->job->ar, sizeof(T)))
 #define JNEWN(e, T, n) ((T *)ar_alloc((e)->L, &(e)->job->ar, sizeof(T) * (size_t)((n) > 0 ? (n) : 1)))
 
@@ -1318,6 +1504,221 @@ static int pill_index__p(Ev *e, int idx) {
     return k;
 }
 static int pill_index(Ev *e, int idx) { PB(P_pill_index); int r_ = pill_index__p(e, idx); PE(); return r_; }
+
+/* ── PT2_V2_CACHE_PART_LOG (log only) ──────────────────────────────────
+ * Each part a store run makes or uses gets a PObj: a ray (base_ray), a
+ * ring point's evaluate (eval_point_pc), a centre wedge set, a ring
+ * angle's filter work (FILT) and its later work (POST: scores, plans
+ * with no store, leeway, hold), a plan (plan_point_pc) and the
+ * evaluate's A level work (ALEV). A PObj keeps the squares it read
+ * (also on a memo answer: then the memo's own part is its child), its
+ * children and its own C time. pc_part_make takes the parts the last run
+ * used; pc_part_q says which parts a change set hits. It changes no
+ * result: rpm and every memo stay as they are. */
+enum { PO_RAY = 1, PO_POINT, PO_CWM, PO_FILT, PO_POST, PO_PLAN, PO_ALEV, PO_N };
+enum { PR_T = 1, PR_P = 2, PR_B = 4, PR_W = 8 };
+typedef struct PObj PObj;
+struct PObj {
+    int kind, slot_k, deg10, run;
+    int x, y, ox, oy;             /* POINT: the ring point and its origin; RAY: the pill */
+    double t, t_run;              /* own C time in us (FILT, POST, ALEV, CWM: the most in one run) */
+    uint32_t *rd; int nrd, caprd, nsrt;   /* reads: square << 8 | PR_* */
+    PObj **ch; int nch, capch;
+    PObj *owner;
+    int qi;                       /* pc_part_make scratch */
+};
+#define PCC_MAXSLOT 64
+typedef struct {
+    int k, run;
+    double finish, co;
+    uint64_t wsig, skh;
+} PccSlot;
+typedef struct PccJob {
+    int run;
+    PObj **objs; int nobj, capobj;
+    HMap om;
+    PccSlot slot[PCC_MAXSLOT]; int nslot;
+} PccJob;
+typedef struct { PObj *ctx; double deg; } PccSave;
+
+static void pcc_free(Job *j) {
+    PccJob *pj = j->pcc;
+    if (!pj) return;
+    for (int i = 0; i < pj->nobj; i++) { free(pj->objs[i]->rd); free(pj->objs[i]->ch); free(pj->objs[i]); }
+    free(pj->objs);
+    hm_free(&pj->om);
+    free(pj);
+    j->pcc = NULL;
+}
+
+/* cap grows to hold need items of sz; 0 when out of memory */
+static int pcc_grow(void **p, int *cap, int need, size_t sz) {
+    if (need <= *cap) return 1;
+    int nc = *cap ? *cap * 2 : 8;
+    while (nc < need) nc *= 2;
+    void *q = realloc(*p, sz * (size_t)nc);
+    if (!q) return 0;
+    *p = q; *cap = nc;
+    return 1;
+}
+
+static PObj *pcc_tgt(Ev *e) { return e->pcc_n ? e->pcc_stk[e->pcc_n - 1] : e->pcc_ctx; }
+static int pcc_accum(int kind) { return kind == PO_FILT || kind == PO_POST || kind == PO_ALEV || kind == PO_CWM; }
+static void pcc_use(PccJob *pj, PObj *o) { if (o->run != pj->run) { o->run = pj->run; o->t_run = 0; } }
+
+/* the time since the last tick to the part now open */
+static void pcc_tick(Ev *e) {
+    if (!e->pcc_run) return;
+    int64_t now = pf_clock();
+    PObj *o = pcc_tgt(e);
+    if (o) {
+        pcc_use(e->job->pcc, o);
+        o->t_run += (double)(now - e->pcc_t0) * pf_tick_us();
+        if (!pcc_accum(o->kind) || o->t_run > o->t) o->t = o->t_run;
+    }
+    e->pcc_t0 = now;
+}
+
+static int pcc_slot_k(Ev *e) { return e->job->pcc->slot[e->pcc_slot].k; }
+
+static PObj *pcc_obj(Ev *e, int kind, uint64_t a, uint64_t b, int clear) {
+    PccJob *pj = e->job->pcc;
+    int isnew;
+    HVal *v = hm_put(e->L, &pj->om, pt_mix(a + (uint64_t)kind * 0x9E3779B97F4A7C15ull), b, &isnew);
+    PObj *o = (PObj *)v->p;
+    if (!o) {
+        o = (PObj *)calloc(1, sizeof(PObj));
+        if (!o) return NULL;
+        if (!pcc_grow((void **)&pj->objs, &pj->capobj, pj->nobj + 1, sizeof(PObj *))) { free(o); return NULL; }
+        pj->objs[pj->nobj++] = o;
+        o->kind = kind; o->slot_k = pcc_slot_k(e); o->deg10 = -1; o->run = -1;
+        o->x = o->y = o->ox = o->oy = -1;
+        v->p = o;
+    } else if (clear) {
+        o->nrd = 0; o->nsrt = 0; o->nch = 0; o->t = 0; o->t_run = 0;
+    }
+    pcc_use(pj, o);
+    return o;
+}
+
+static int pcc_rd_lt(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a >> 8, y = *(const uint32_t *)b >> 8;
+    return x < y ? -1 : x > y;
+}
+static void pcc_dedupe(PObj *o) {
+    if (o->nrd > 1) {
+        qsort(o->rd, (size_t)o->nrd, sizeof(uint32_t), pcc_rd_lt);
+        int n = 0;
+        for (int i = 0; i < o->nrd; i++) {
+            if (n && (o->rd[n - 1] >> 8) == (o->rd[i] >> 8)) o->rd[n - 1] |= o->rd[i] & 255u;
+            else o->rd[n++] = o->rd[i];
+        }
+        o->nrd = n;
+    }
+    o->nsrt = o->nrd;
+}
+
+static void pcc_mark(Ev *e, double mx, double my, int bits) {
+    if (!e->pcc_run || !bits) return;
+    if (!(mx >= 0 && mx <= 255 && my >= 0 && my <= 255)) return;
+    PObj *o = pcc_tgt(e);
+    if (!o) return;
+    uint32_t v = ((uint32_t)((int)my * 256 + (int)mx) << 8) | (uint32_t)bits;
+    if (o->nrd && o->rd[o->nrd - 1] == v) return;
+    if (!pcc_grow((void **)&o->rd, &o->caprd, o->nrd + 1, sizeof(uint32_t))) return;
+    o->rd[o->nrd++] = v;
+    if (o->nrd > 2 * o->nsrt + 256) pcc_dedupe(o);
+}
+static void pcc_box(Ev *e, double ax, double ay, double bx, double by) {
+    if (!e->pcc_run) return;
+    double x0 = (ax < bx ? ax : bx) - 1, x1 = (ax < bx ? bx : ax) + 1;
+    double y0 = (ay < by ? ay : by) - 1, y1 = (ay < by ? by : ay) + 1;
+    for (double y = y0; y <= y1; y++) for (double x = x0; x <= x1; x++) pcc_mark(e, x, y, PR_W | PR_T);
+}
+
+static void pcc_child(PObj *p, PObj *c) {
+    if (!p || !c || p == c) return;
+    for (int i = 0; i < p->nch; i++) if (p->ch[i] == c) return;
+    if (!pcc_grow((void **)&p->ch, &p->capch, p->nch + 1, sizeof(PObj *))) return;
+    p->ch[p->nch++] = c;
+    if (!c->owner) c->owner = p;
+}
+
+/* a part is made now: its reads and time go to it until pcc_pop */
+static PObj *pcc_push(Ev *e, int kind, uint64_t a, uint64_t b) {
+    if (!e->pcc_run || e->pcc_n >= 32) return NULL;
+    pcc_tick(e);
+    PObj *o = pcc_obj(e, kind, a, b, 1);
+    if (!o) return NULL;
+    if (e->pcc_deg >= 0 && (kind == PO_POINT || kind == PO_PLAN)) o->deg10 = (int)floor(e->pcc_deg * 10 + 0.5);
+    e->pcc_stk[e->pcc_n++] = o;
+    return o;
+}
+static void pcc_pop(Ev *e, PObj *o) {
+    if (!o || !e->pcc_run) return;
+    pcc_tick(e);
+    if (e->pcc_n && e->pcc_stk[e->pcc_n - 1] == o) e->pcc_n--;
+    pcc_dedupe(o);
+    pcc_child(pcc_tgt(e), o);
+}
+/* a memo answer: the part that made it is a child of the part open now */
+static PObj *pcc_ref(Ev *e, int kind, uint64_t a, uint64_t b) {
+    if (!e->pcc_run) return NULL;
+    PccJob *pj = e->job->pcc;
+    HVal *v = hm_find(&pj->om, pt_mix(a + (uint64_t)kind * 0x9E3779B97F4A7C15ull), b);
+    if (!v || !v->p) return NULL;
+    PObj *o = (PObj *)v->p;
+    pcc_use(pj, o);
+    pcc_child(pcc_tgt(e), o);
+    return o;
+}
+
+/* the context part: kind (FILT or POST) at ring angle deg, or the A
+ * level for deg < 0 */
+static PccSave pcc_enter(Ev *e, int kind, double deg) {
+    PccSave s = { e->pcc_ctx, e->pcc_deg };
+    if (!e->pcc_run) return s;
+    pcc_tick(e);
+    if (deg >= 0) {
+        int d10 = (int)floor(deg * 10 + 0.5);
+        PObj *o = pcc_obj(e, kind, (uint64_t)pcc_slot_k(e), (uint64_t)d10, 0);
+        if (o) { o->deg10 = d10; e->pcc_ctx = o; }
+        e->pcc_deg = deg;
+    } else {
+        e->pcc_ctx = e->pcc_alev; e->pcc_deg = -1;
+    }
+    return s;
+}
+static void pcc_leave(Ev *e, PccSave s) {
+    if (!e->pcc_run) return;
+    pcc_tick(e);
+    e->pcc_ctx = s.ctx; e->pcc_deg = s.deg;
+}
+
+static double pcc_rdeg(const Rec *r) { return (r && (r->flags & RF_POS)) ? r->deg : -1; }
+#define PCC_IN(e, kind, deg) PccSave pcs_ = pcc_enter((e), (kind), (deg))
+#define PCC_OUT(e) pcc_leave((e), pcs_)
+static void pcc_stop(Ev *e) { if (e->pcc_run) { pcc_tick(e); e->pcc_run = 0; } }
+
+/* PT2_V2_CACHE: mark what a store run reads on a square (rpm) */
+static void pc_mark(Ev *e, double mx, double my, int bit) {
+    if (e->pcc_run) {
+        int pb = ((bit & PCM_TT) ? PR_T : 0) | ((bit & PCM_PO) ? PR_P : 0) | ((bit & PCM_SQF) ? PR_T | PR_P : 0)
+               | ((bit & PCM_BASE) ? PR_B : 0) | ((bit & PCM_WALK) ? PR_W | PR_T : 0);
+        pcc_mark(e, mx, my, pb);
+    }
+    if (!e->pc_on || !e->job || !e->job->rpm) return;
+    if (!(mx >= 0 && mx <= 255 && my >= 0 && my <= 255)) return;
+    unsigned char *q = &e->job->rpm[(int)my * 256 + (int)mx];
+    if (!*q) e->job->rp_n += 1;
+    *q |= (unsigned char)bit;
+}
+static void pc_mark_box(Ev *e, double ax, double ay, double bx, double by) {
+    if (!e->pc_on || !e->job || !e->job->rpm) return;
+    double x0 = (ax < bx ? ax : bx) - 1, x1 = (ax < bx ? bx : ax) + 1;
+    double y0 = (ay < by ? ay : by) - 1, y1 = (ay < by ? by : ay) + 1;
+    for (double y = y0; y <= y1; y++) for (double x = x0; x <= x1; x++) pc_mark(e, x, y, PCM_WALK);
+}
 
 static Pill *PI(Ev *e, int k) {
     Pill *p = e->job->pills[k];
@@ -1391,8 +1792,9 @@ static double ttype(Ev *e, double mx, double my) {
     if (mx >= 0 && mx <= 255 && my >= 0 && my <= 255) {
         int k = (int)my * 256 + (int)mx;
         Pt2Ctx *c = e->c;
-        if (c->tt_stamp[k] == c->gen) { e->tt_hits += 1; return c->tt_val[k]; }
+        if (c->tt_stamp[k] == c->gen) { e->tt_hits += 1; if (e->pcc_run) pcc_mark(e, mx, my, PR_T); return c->tt_val[k]; }
         double v = call_ttype(e, mx, my);
+        pc_mark(e, mx, my, PCM_TT);
         PC(C_tt_miss, 1);
         e->tt_miss_n += 1;
         c->tt_stamp[k] = c->gen;
@@ -1420,9 +1822,10 @@ static int pill_on(Ev *e, double mx, double my) {
     if (mx >= 0 && mx <= 255 && my >= 0 && my <= 255) {
         int k = (int)my * 256 + (int)mx;
         Pt2Ctx *c = e->c;
-        if (c->po_stamp[k] == c->gen) { PC(C_po_hit, 1); return c->po_val[k]; }
+        if (c->po_stamp[k] == c->gen) { PC(C_po_hit, 1); if (e->pcc_run) pcc_mark(e, mx, my, PR_P); return c->po_val[k]; }
         PC(C_po_miss, 1);
         int v = call_pill_on(e, mx, my);
+        pc_mark(e, mx, my, PCM_PO);
         c->po_stamp[k] = c->gen;
         c->po_val[k] = v;
         return v;
@@ -1451,6 +1854,7 @@ static int base_stops(Ev *e, double mx, double my) {
     }
     PC(C_zw_bs_lua, 1);
     e->unc_n += 1;
+    pc_mark(e, mx, my, PCM_BASE);
     sync_om(e);
     return call_b2(e, S_BASE_STOPS, mx, my);
 }
@@ -1530,11 +1934,78 @@ static void ray_keep(Ev *e, Arena *a, Ray *res, const int64_t *sq_list, const do
 }
 
 /* keep = 0: scratch (hold_safe), only hit / link / cover are read. */
+/* PT2_V2_CACHE_PART_LOG (log only): doll 0, the walk's geometry. One
+ * ray cast and one tank shot walk in 16 (in a store run with the part log
+ * on) is walked once more with no reads: the steps, the target test and
+ * the square changes only. The C time of the real walk and of that
+ * geometry walk go to a per-thread sum, a PT2_V2_D0 line each 2048. */
+typedef struct {
+    double cast_n, cast_tot, cast_geo, cast_sq, cast_t;
+    double shot_n, shot_tot, shot_geo, shot_sq, shot_t, shot_jump;
+    int64_t tsc0, qpc0;
+    unsigned k, n;
+} D0St;
+static PF_TLS D0St t_d0;
+static volatile double d0_sink;
+static int d0_take(Ev *e) { return e->pcc_on && ((++t_d0.k) & 15u) == 0; }
+static void d0_note(void) {
+    D0St *d = &t_d0;
+    if (!d->tsc0) { d->tsc0 = ZW_TSC(); d->qpc0 = pf_clock(); }
+    if ((++d->n & 2047u) != 0) return;
+    double us = (double)(pf_clock() - d->qpc0) * pf_tick_us();
+    double tsc = (double)(ZW_TSC() - d->tsc0);
+    fprintf(stderr, "PT2_V2_D0 tid=%lu cast_n=%.0f cast_tot=%.0f cast_geo=%.0f cast_sq=%.0f cast_t=%.0f"
+            " shot_n=%.0f shot_tot=%.0f shot_geo=%.0f shot_sq=%.0f shot_t=%.0f shot_jump=%.0f us=%.0f tsc=%.0f\n",
+            (unsigned long)((uintptr_t)&t_d0 >> 4), d->cast_n, d->cast_tot, d->cast_geo, d->cast_sq, d->cast_t,
+            d->shot_n, d->shot_tot, d->shot_geo, d->shot_sq, d->shot_t, d->shot_jump, us, tsc);
+}
+/* the cast's geometry to tick n: the steps, the target test, the square changes */
+static void d0_cast_geo(double x, double y, double xs, double ys, double n, double tx, double ty, double r) {
+    Walk w;
+    walk_init(&w, x, y, xs, ys);
+    double r2 = r * r, last = -1, nsq = 0;
+    for (double t = 1; t <= n; t++) {
+        double mx, my, sq;
+        walk_step(&w, &mx, &my, &sq);
+        if (sq != last) { nsq++; last = sq; }
+        double dx = w.x - tx, dy = w.y - ty;
+        if (dx < r && dx > -r && dy < r && dy > -r && dx * dx + dy * dy < r2) break;
+    }
+    d0_sink += nsq;
+}
+/* the shot walk's geometry to tick n (the jump way or the tick way) */
+static void d0_shot_geo(const Walk *w0, int jump, double n) {
+    double nsq = 0;
+    if (jump) {
+        Pt2wAxis ax, ay;
+        pt2w_ax_init(&ax, w0->xi, w0->xsi);
+        pt2w_ax_init(&ay, w0->yi, w0->ysi);
+        int32_t t = 1, N = (int32_t)n;
+        while (t <= N) {
+            nsq += (double)(pt2w_ax_sq(&ax) + pt2w_ax_sq(&ay));
+            t = ax.k < ay.k ? ax.k : ay.k;
+            if (t > N) break;
+            pt2w_ax_pass(&ax, &ay, t);
+        }
+    } else {
+        Walk w = *w0;
+        double last = -1;
+        for (double t = 1; t <= n; t++) {
+            double mx, my, sq;
+            walk_step(&w, &mx, &my, &sq);
+            if (sq != last) { nsq++; last = sq; }
+        }
+    }
+    d0_sink += nsq;
+}
+
 static Ray *cast_walk__p(Ev *e, Arena *a, double sx, double sy, double tx, double ty, double len,
                       const Extra *extra, int keep, Ray *scratch) {
     int64_t sq_list[PT2_MAX_T];
     double  sq_t[PT2_MAX_T];
     Blk     block[PT2_MAX_T];
+    int d0 = d0_take(e);
+    int64_t d0a = d0 ? ZW_TSC() : 0;
     Ray *res = keep ? (Ray *)ar_alloc(e->L, a, sizeof(Ray)) : scratch;
     memset(res, 0, sizeof(*res));
     double angle = calc_angle(sx, sy, tx, ty);
@@ -1611,6 +2082,14 @@ static Ray *cast_walk__p(Ev *e, Arena *a, double sx, double sy, double tx, doubl
     res->n_sq = nsq; res->n_block = nblk;
     res->end_x = w.x; res->end_y = w.y;
     if (keep) ray_keep(e, a, res, sq_list, sq_t, block, nsq, nblk);
+    if (d0) {
+        int64_t d0b = ZW_TSC();
+        d0_cast_geo(sx + e->sh_add * xa, sy + e->sh_add * ya, xs, ys, n, tx, ty, r);
+        int64_t d0c = ZW_TSC();
+        t_d0.cast_n++; t_d0.cast_tot += (double)(d0b - d0a); t_d0.cast_geo += (double)(d0c - d0b);
+        t_d0.cast_sq += nsq; t_d0.cast_t += hit_t;
+        d0_note();
+    }
     return res;
 }
 static Ray *cast_walk(Ev *e, Arena *a, double sx, double sy, double tx, double ty, double len, const Extra *extra, int keep, Ray *scratch) { PB(P_cast_walk); Ray * r_ = cast_walk__p(e, a, sx, sy, tx, ty, len, extra, keep, scratch); PE(); return r_; }
@@ -1636,15 +2115,15 @@ static int ts_tank_hit(const Ev *e, double x, double y) {
 typedef struct { Lane *l; Chunk *c; size_t off, end; } LaneRes;
 #define LANE_HDR ((sizeof(Lane) + 15) & ~(size_t)15)
 static int64_t *lane_reserve(Ev *e, LaneRes *r) {
-    unsigned char *p = (unsigned char *)ar_alloc(e->L, &e->ar, LANE_HDR + sizeof(int64_t) * PT2_MAX_T);
-    r->c = e->ar.cur;
+    unsigned char *p = (unsigned char *)ar_alloc(e->L, e->arp, LANE_HDR + sizeof(int64_t) * PT2_MAX_T);
+    r->c = e->arp->cur;
     r->off = (size_t)(p - (unsigned char *)r->c->data);
     r->end = r->c->used;
     r->l = (Lane *)p;
     return (int64_t *)(p + LANE_HDR);
 }
 static Lane *lane_done(Ev *e, LaneRes *r, int ok, int nl) {
-    int last = e->ar.cur == r->c && r->c->used == r->end;
+    int last = e->arp->cur == r->c && r->c->used == r->end;
     if (!ok) {
         if (last) r->c->used = r->off;
         return NULL;
@@ -2089,9 +2568,29 @@ static void zw_note(Ev *e, Pt2Prof *p, int zs, int64_t z0, int64_t zr, int64_t z
  * walk. The box has 2 more world units each side for the rounding. With
  * no tank left, the walk can take the jump walk, which is exact when no
  * tank is tested. A life that is not a finite number keeps every tank. */
+/* PT2_V2_CACHE: the walk's path box into the box of the part being made
+ * for the store (rb_on), with or without tanks now: a later run with a
+ * tank in the box makes the part again. A life that is not a finite
+ * number: every tank counts (rb_inf). */
+static void rb_note(Ev *e, const Walk *w, double n) {
+    if (!(n >= 0 && n <= 1e6)) { e->rb_inf = 1; return; }
+    double x0 = w->x, y0 = w->y;
+    double x1 = x0 + n * w->xs / 256, y1 = y0 + n * w->ys / 256;
+    double m = e->sh_hit_r + 2;
+    double xlo = (x0 < x1 ? x0 : x1) - m, xhi = (x0 < x1 ? x1 : x0) + m;
+    double ylo = (y0 < y1 ? y0 : y1) - m, yhi = (y0 < y1 ? y1 : y0) + m;
+    if (!(xlo == xlo && xhi == xhi && ylo == ylo && yhi == yhi)) { e->rb_inf = 1; return; }
+    if (!e->rb_any) { e->rb_any = 1; e->rb_x0 = xlo; e->rb_x1 = xhi; e->rb_y0 = ylo; e->rb_y1 = yhi; return; }
+    if (xlo < e->rb_x0) e->rb_x0 = xlo;
+    if (xhi > e->rb_x1) e->rb_x1 = xhi;
+    if (ylo < e->rb_y0) e->rb_y0 = ylo;
+    if (yhi > e->rb_y1) e->rb_y1 = yhi;
+}
+
 static void ts_path_box(Ev *e, const Walk *w, double n) {
     e->ts_wt = e->ts_t;
     e->ts_wn = e->ts_nt;
+    if (e->rb_on) rb_note(e, w, n);
     if (e->ts_nt <= 0 || !(n >= 0 && n <= 1e6)) return;
     double x0 = w->x, y0 = w->y;
     double x1 = x0 + n * w->xs / 256, y1 = y0 + n * w->ys / 256;
@@ -2194,8 +2693,19 @@ static int tank_shot_walk_angle__p(Ev *e, double ox, double oy, double angle, do
         s_dc.ticks_walks++;
     }
 #else
+    int d0 = d0_take(e);
+    Walk d0w = w;
+    int64_t d0a = d0 ? ZW_TSC() : 0;
     if (jump) why = ts_walk_jump(e, &w, (int32_t)n, omx, omy, tmx, tmy, extra, lane, &nl, &st);
     else why = ts_walk_ticks(e, &w, n, omx, omy, tmx, tmy, extra, lane, &nl, &st);
+    if (d0) {
+        int64_t d0b = ZW_TSC();
+        d0_shot_geo(&d0w, jump, st.t);
+        int64_t d0c = ZW_TSC();
+        t_d0.shot_n++; t_d0.shot_tot += (double)(d0b - d0a); t_d0.shot_geo += (double)(d0c - d0b);
+        t_d0.shot_sq += nl; t_d0.shot_t += st.t; t_d0.shot_jump += jump;
+        d0_note();
+    }
 #endif
     if (zs) z2 = ZW_TSC();
     /* Kept for the reuse: a walk again with the same key reads the same
@@ -2229,7 +2739,20 @@ static int tank_shot_walk_angle(Ev *e, double ox, double oy, double angle, doubl
  * reason, with the ttype reads it would count. Else a new walk. */
 static int tank_shot_walk_again(Ev *e, double ox, double oy, double angle, double tmx, double tmy,
                                 const Extra *extra) {
-    if (e->tsm_ok) {
+    /* PT2_V2_CACHE: a part made for the store walks each shot, so its
+     * box has every walk (the walk gives the same stop reason) */
+    if (e->tsm_ok && e->rb_on && e->pc_lost) {
+        /* log only: would the memo have given this walk? (the walk runs) */
+        Pt2wKey k;
+        ts_key(e, ox, oy, f32(angle), tmx, tmy, extra, e->walk_serial, &k);
+        if (pt2w_key_same(&k, &e->tsm_key)) {
+            int64_t t0 = pf_clock();
+            int r = tank_shot_walk_angle(e, ox, oy, angle, tmx, tmy, extra, NULL);
+            e->pc_lost_ts += 1; e->pc_lost_ts_us += (double)(pf_clock() - t0) * pf_tick_us();
+            return r;
+        }
+    }
+    if (e->tsm_ok && !e->rb_on && !e->pc_nomemo) {
         Pt2wKey k;
         ts_key(e, ox, oy, f32(angle), tmx, tmy, extra, e->walk_serial, &k);
         if (pt2w_key_same(&k, &e->tsm_key)) {
@@ -2292,7 +2815,7 @@ static void auxsort(lua_State *L, void **a, int l, int u, LtFn lt, void *cx) {
     }
 }
 /* table.sort(list) of n entries at a[1..n] */
-static void lsort(lua_State *L, void **a, int n, LtFn lt, void *cx) { PB(P_lsort); auxsort(L, a, 1, n, lt, cx); PE(); }
+static void lsort(lua_State *L, void **a, int n, LtFn lt, void *cx) { PT_ENTER(C_pt_sort_t); PB(P_lsort); auxsort(L, a, 1, n, lt, cx); PE(); PT_LEAVE(C_pt_sort_t); }
 
 /* ── Wedges ─────────────────────────────────────────────────────────── */
 static double bearing(double dx, double dy) { return atan2(dx, -dy); }
@@ -2446,7 +2969,7 @@ static SqV *sq_read__p(Ev *e, double mx, double my) {
     double key = my * 256 + mx;
     int isnew;
     HVal *hv = hm_put(e->L, &e->job->sqm, dbits(key), 0, &isnew);
-    if (!isnew) return (SqV *)hv->p;
+    if (!isnew) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (SqV *)hv->p; }
     hv->p = NULL;
     SqV *v = JNEW(e, SqV);
     v->kind = K_NONE; v->shots = 0; v->pill = 0;
@@ -2476,9 +2999,11 @@ static SqV *sq_read(Ev *e, double mx, double my) { PB(P_sq_read); SqV * r_ = sq_
 static WSet *centre_wedges__p(Ev *e, int X) {
     int isnew;
     HVal *hv = hm_put(e->L, &e->cwm, (uint64_t)X, 0, &isnew);
-    if (!isnew) return (WSet *)hv->p;
+    if (!isnew) { if (e->pcc_run) pcc_ref(e, PO_CWM, (uint64_t)pcc_slot_k(e), (uint64_t)X); return (WSet *)hv->p; }
     hv->p = NULL;
     Pill *P = PI(e, X);
+    PObj *po_ = e->pcc_run ? pcc_push(e, PO_CWM, (uint64_t)pcc_slot_k(e), (uint64_t)X) : NULL;
+    if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
     double reach = e->pill_range + e->range_margin;
     Offs *o = offsets(e, reach);
     Wedge **ws = NEWN(e, Wedge *, o->n + 1);
@@ -2499,6 +3024,7 @@ static WSet *centre_wedges__p(Ev *e, int X) {
     }
     WSet *set = wedge_set(e, ws, n);
     set->X = X;
+    pcc_pop(e, po_);
     hv = hm_find(&e->cwm, (uint64_t)X, 0);
     hv->p = set;
     return set;
@@ -2636,10 +3162,13 @@ static void predict(Ev *e, WSet *set, double px, double py, Pred *out) { PB(P_pr
 static Ray *base_ray__p(Ev *e, int X, double px, double py) {
     double k = (py + 4096) * 131072 + (px + 4096);
     HVal *hv = hm_find(&e->job->rays, (uint64_t)X, dbits(k));
-    if (hv) { e->ray_reuse += 1; return (Ray *)hv->p; }
+    if (hv) { e->ray_reuse += 1; if (e->pcc_run) pcc_ref(e, PO_RAY, (uint64_t)X, dbits(k)); return (Ray *)hv->p; }
     Pill *P = PI(e, X);
     double sx = P->mx * 256 + 128, sy = P->my * 256 + 128;
+    PObj *po_ = e->pcc_run ? pcc_push(e, PO_RAY, (uint64_t)X, dbits(k)) : NULL;
+    if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
     Ray *r = cast(e, &e->job->ar, sx, sy, px, py, e->pill_len, NULL, 1, NULL);
+    pcc_pop(e, po_);
     r->X = X;
     int isnew;
     hv = hm_put(e->L, &e->job->rays, (uint64_t)X, dbits(k), &isnew);
@@ -2768,9 +3297,19 @@ static double aw_diff(double b, double c) { return luamod(b - c + 128, 256) - 12
  * Blockers are whole squares and the shells are checked every 32 wu, so
  * no blocker stops a shell between two shells that reach A: every shot
  * from c out to that shot, f and the samples before f too, reaches A. */
-static int aw_hit(const Ev *e, double px, double py, double tmx, double tmy, const Extra *x,
+static int aw_hit_test(const Ev *e, double px, double py, double tmx, double tmy, const Extra *x,
+                       double c, double f, double side);
+static int aw_hit(Ev *e, double px, double py, double tmx, double tmy, const Extra *x,
                   double c, double f, double side) {
     if (e->ts_nt > 0 || !e->awm_on) return 0;
+    /* PT2_V2_CACHE: a part made for the store walks each shot (its box);
+     * log only: count the answers the memo would have given */
+    if (e->rb_on) { if (e->pc_lost && aw_hit_test(e, px, py, tmx, tmy, x, c, f, side)) e->pc_lost_aw += 1; return 0; }
+    if (e->pc_nomemo) return 0;
+    return aw_hit_test(e, px, py, tmx, tmy, x, c, f, side);
+}
+static int aw_hit_test(const Ev *e, double px, double py, double tmx, double tmy, const Extra *x,
+                       double c, double f, double side) {
     if (!(e->awm_ox == pt2w_bits(px) && e->awm_oy == pt2w_bits(py) && e->awm_tmx == tmx && e->awm_tmy == tmy
           && e->awm_x == x && e->awm_xn == (x ? x->n : -1) && e->awm_gen == e->c->gen)) return 0;
     double df = side * aw_diff(f, c);
@@ -2994,6 +3533,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
         int w = tank_shot(e, px, py, A->mx * 256 + s_aims9[ai - 1][0], A->my * 256 + s_aims9[ai - 1][1],
                           A->mx, A->my, extra, &ln);
         e->n_shot += 1;
+        if (t_pf && w == TS_TANK) t_pt_tank = 1;
         if (w == TS_OK) aw_note(e, px, py, e->ts_last_angle, PI(e, e->A)->mx, PI(e, e->A)->my, extra);
         if (w == TS_OK && !aim_wide(e, px, py, ai, extra)) w = TS_NARROW;
         if (w == TS_OK) { aim_idx = ai; lane = ln; break; }
@@ -3011,6 +3551,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
             set_om(e, floor(px / 256), floor(py / 256));
         }
     }
+    if (t_pf) t_pt_aim = pf_clock();
     if (!aim_idx) { *why = W_OUTGOING; *why_arg = why_out; return NULL; }
     PList *T = pills_in_range(e, px, py);
     int A = e->A;
@@ -3022,6 +3563,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
             int Y = pr.link;
             if (pr.sure && !(Y && pr.used && Y != A && !chain_skip(e, Y))) {
                 e->must_cut += 1;
+                PC(C_pt_must_cut, 1);
                 Rec *s = rec_new(e);
                 s->flags = RF_LAZY;
                 s->px = px; s->py = py; s->nudge_wu = nudge_wu; s->T = T; s->aim_idx = aim_idx;
@@ -3035,6 +3577,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
         int nxt = (e->chains && e->max_chain >= 2 && !vA->cut) ? vA->link : 0;
         if (!nxt || nxt == A || chain_skip(e, nxt)) {
             e->lazy_n += 1;
+            PC(C_pt_lazy_n, 1);
             Rec *s = rec_new(e);
             s->flags = RF_LAZY | RF_ANEED;
             s->px = px; s->py = py; s->nudge_wu = nudge_wu; s->T = T; s->aim_idx = aim_idx;
@@ -3053,7 +3596,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
         if (exact) {
             Pill *P = PI(e, X);
             double sx = P->mx * 256 + 128, sy = P->my * 256 + 128;
-            Ray *r = cast(e, &e->ar, sx, sy, px, py, e->pill_len, extra, 1, NULL);
+            Ray *r = cast(e, e->arp, sx, sy, px, py, e->pill_len, extra, 1, NULL);
             r->X = X;
             e->casts_confirm += 1;
             v = ray_view(e, r, NULL);
@@ -3168,7 +3711,7 @@ static double sq_my(int64_t sq) { return floor((double)sq / 256); }
 static int sqf_get__p(Ev *e, int64_t sq, double mx, double my) {
     lua_State *L = e->L;
     HVal *hv = hm_find(&e->job->sqf, (uint64_t)sq, 0);
-    if (hv) return (int)hv->i;
+    if (hv) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (int)hv->i; }
     int f = SF_NIL;
     int lt = lua_istable(L, S_SQF);
     if (lt) {
@@ -3183,7 +3726,9 @@ static int sqf_get__p(Ev *e, int64_t sq, double mx, double my) {
         } else if (lua_toboolean(L, -1)) f = SF_TRUE;
         lua_pop(L, 1);
     }
+    if (f != SF_NIL && e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P);
     if (f == SF_NIL) {
+        pc_mark(e, mx, my, PCM_SQF);
         if (!in_map(e, mx, my) || !stay_in(e, mx, my)) f = SF_AREA;
         else if (pill_on(e, mx, my)) f = SF_PILL;
         else {
@@ -3308,8 +3853,15 @@ static int slot_ok__p(Ev *e, Rec *rec, Ray *r, int k, const Lane *lane, const in
     double rk = ((om ? rec->omx : 0) * 256 + (om ? rec->omy : 0)) * 65536 + (double)sq;
     HVal *hv = hm_find(&e->reach, dbits(rk), 0);
     int rc;
-    if (hv) rc = (int)hv->i;
-    else {
+    if (hv) {
+        rc = (int)hv->i;
+        if (e->pcc_run) { if (om) pcc_box(e, rec->omx, rec->omy, mx, my); else pcc_mark(e, mx, my, PR_W | PR_T); }
+    } else {
+        /* the builder's walk (brainPathfinderLgmTravelTicksMap) heads
+         * straight at the square and slides on walls: it stays in the
+         * box of its two ends, +1 */
+        if (om) pc_mark_box(e, rec->omx, rec->omy, mx, my);
+        else pc_mark(e, mx, my, PCM_WALK);
         if (!(om && e->cr_on && cr_reach(e, rec->omx, rec->omy, mx, my, &rc))) {
             lua_pushvalue(L, S_LGM_REACH);
             if (om) { lua_pushnumber(L, rec->omx); lua_pushnumber(L, rec->omy); }
@@ -3650,6 +4202,7 @@ static WSOut *ws_run__p(Ev *e, Rec *rec, const Aims *aims, UPath *U, int nU) {
     double P = e->pill_drop_shots, W = e->wall_shots;
     double kcap = e->build_max;
     if ((rec->flags & RF_KMAX) && rec->kmax < kcap) kcap = rec->kmax;
+    if (e->dg_kcap_now > 0 && e->dg_kcap_now < kcap) kcap = e->dg_kcap_now;   /* PT2_DG_KCAP */
     if (kcap < 1) return out;
     double bp = dmin(npb, kcap);
     double bw = kcap - bp;
@@ -4392,7 +4945,7 @@ static void extra_cover__p(Ev *e, Rec *rec) {
     }
     rec->n_xc = m;
 }
-static void extra_cover(Ev *e, Rec *rec) { PB(P_extra_cover); extra_cover__p(e, rec); PE(); }
+static void extra_cover(Ev *e, Rec *rec) { PT_ENTER(C_pt_hold_t); PB(P_extra_cover); PCC_IN(e, PO_POST, pcc_rdeg(rec)); extra_cover__p(e, rec); PCC_OUT(e); PE(); PT_LEAVE(C_pt_hold_t); }
 
 /* ── Plans ──────────────────────────────────────────────────────────── */
 static int same_chain(const PList *a, const PList *b) {
@@ -4430,7 +4983,7 @@ static void plan_empty__p(Ev *e, Rec *rec) {
     rec->extra = extra_new(e);
     rec->flags |= RF_PLAN;
 }
-static void plan_empty(Ev *e, Rec *rec) { PB(P_plan_empty); plan_empty__p(e, rec); PE(); }
+static void plan_empty(Ev *e, Rec *rec) { PT_ENTER(C_pt_plan_empty_t); PB(P_plan_empty); PCC_IN(e, PO_POST, pcc_rdeg(rec)); plan_empty__p(e, rec); PCC_OUT(e); PE(); PT_LEAVE(C_pt_plan_empty_t); }
 
 /* the items of solution so in its trip order */
 static PlanE *sol_items(Ev *e, const Sol *so) {
@@ -4576,6 +5129,7 @@ static Rec *plan_point__p(Ev *e, Rec *rec) {
         int tries = 1;
         for (int i = 2; i <= np; i++) {
             if (tries >= S6_TRIES) break;
+            if (e->dg_tries_now > 0 && tries >= e->dg_tries_now) break;   /* PT2_DG_TRIES */
             S6Pair *q = (S6Pair *)pp[i];
             tries++;
             e->confirm_retry += 1;
@@ -4586,7 +5140,18 @@ static Rec *plan_point__p(Ev *e, Rec *rec) {
     plan_empty(e, rec);
     return rec;
 }
-static Rec *plan_point(Ev *e, Rec *rec) { PB(P_plan_point); Rec * r_ = plan_point__p(e, rec); PE(); return r_; }
+static Rec *plan_point(Ev *e, Rec *rec) {
+    PT_ENTER(C_pt_plan_t);
+    PB(P_plan_point); Rec * r_ = plan_point__p(e, rec); PE();
+    if (pt_mine_) {
+        double dt = (double)(pf_clock() - pt0_);
+        int ph = (t_pt_ph >= 1 && t_pt_ph <= 5) ? t_pt_ph : 0;
+        t_pf->cnt[C_pt_plan_n] += 1;
+        if (ph) { t_pf->cnt[C_pt_plan_ph1 + ph - 1] += 1; t_pf->cnt[C_pt_plan_ph1_t + ph - 1] += dt; }
+    }
+    PT_LEAVE(C_pt_plan_t);
+    return r_;
+}
 
 /* ── Leeway ─────────────────────────────────────────────────────────── */
 static void nb_init(void) {
@@ -4621,7 +5186,7 @@ static double leeway__p(Ev *e, Rec *rec, double ring_wu, LeePt **out) {
     *out = res;
     return n;
 }
-static double leeway(Ev *e, Rec *rec, double ring_wu, LeePt **out) { PB(P_leeway); double r_ = leeway__p(e, rec, ring_wu, out); PE(); return r_; }
+static double leeway(Ev *e, Rec *rec, double ring_wu, LeePt **out) { PT_ENTER(C_pt_leeway_t); if (pt_mine_) t_pf->cnt[C_pt_leeway_n] += 1; PB(P_leeway); PCC_IN(e, PO_POST, pcc_rdeg(rec)); double r_ = leeway__p(e, rec, ring_wu, out); PCC_OUT(e); PE(); PT_LEAVE(C_pt_leeway_t); return r_; }
 
 /* PT2_FAVOR_BLOCKER_PLACE (Nov 24, Andrew's yes): blocker_place as the
  * Lua. bp_tier from the record's friendly blocker pills (its planned pill
@@ -4682,7 +5247,7 @@ static void score_of__p(Ev *e, Rec *fin) {
     blocker_place(e, fin);
     if (e->swb && fin->safe) start_check(e, fin);
 }
-static void score_of(Ev *e, Rec *fin) { PB(P_score_of); score_of__p(e, fin); PE(); }
+static void score_of(Ev *e, Rec *fin) { PT_ENTER(C_pt_score_of_t); PB(P_score_of); PCC_IN(e, PO_POST, pcc_rdeg(fin)); score_of__p(e, fin); PCC_OUT(e); PE(); PT_LEAVE(C_pt_score_of_t); }
 
 static void carry(Rec *fin, const Rec *rec) {
     fin->deg = rec->deg; fin->cx = rec->cx; fin->cy = rec->cy; fin->mx = rec->mx; fin->my = rec->my;
@@ -4819,7 +5384,7 @@ static void rerank__p(Ev *e) {
     set_band(e, e->scored, e->nscored);
     lsort(e->L, (void **)e->scored, e->nscored, better_lt, e);
 }
-static void rerank(Ev *e) { PB(P_rerank); rerank__p(e); PE(); }
+static void rerank(Ev *e) { PT_ENTER(C_pt_rerank_t); PB(P_rerank); rerank__p(e); PE(); PT_LEAVE(C_pt_rerank_t); }
 
 static int pre_rank(void *cx, void *pa, void *pb) {
     (void)cx;
@@ -4846,7 +5411,7 @@ static int hold_safe__p(Ev *e, Rec *b, double hx, double hy, int *why_pill) {
             else if (p == e->A && !b->chain_mode) bar = e->bar_single;
             else if (ci) bar = e->bar_chain;
             else bar = e->bar_other;
-            Ray *r = cast(e, &e->ar, sx, sy, hx, hy, e->pill_len, NULL, 0, &scratch);
+            Ray *r = cast(e, e->arp, sx, sy, hx, hy, e->pill_len, NULL, 0, &scratch);
             int linked = e->link_covers && ci && r->link != 0 && ci < b->chain->n
                          && r->link == b->chain->v[ci]
                          && !(e->link_clear_front && link_cut(e, r->front));
@@ -4881,7 +5446,7 @@ static Hold *hold_point__p(Ev *e, Rec *b) {
     h->why_pill = first_why;
     return h;
 }
-static Hold *hold_point(Ev *e, Rec *b) { PB(P_hold_point); Hold * r_ = hold_point__p(e, b); PE(); return r_; }
+static Hold *hold_point(Ev *e, Rec *b) { PT_ENTER(C_pt_hold_t); PB(P_hold_point); PCC_IN(e, PO_POST, pcc_rdeg(b)); Hold * r_ = hold_point__p(e, b); PCC_OUT(e); PE(); PT_LEAVE(C_pt_hold_t); return r_; }
 
 /* ── Output ─────────────────────────────────────────────────────────── */
 /* An object goes out once per output; later places get the same table. */
@@ -5350,13 +5915,22 @@ static int ctx_gc(lua_State *L) {
     return 0;
 }
 
+static void job_watch_free(Job *j) {
+    pcc_free(j);
+    free(j->rpm);
+    j->rpm = NULL;
+    j->rp_n = 0;
+}
+
 static int job_gc(lua_State *L) {
     Job *j = (Job *)lua_touserdata(L, 1);
     if (j->freed) return 0;
+    job_watch_free(j);
     ar_free(&j->ar);
     hm_free(&j->rays); hm_free(&j->sqm); hm_free(&j->sqf);
     free(j->pills); free(j->sqf_new);
     j->pills = NULL; j->sqf_new = NULL;
+    ar_free(&j->par); hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
     j->freed = 1;
     return 0;
 }
@@ -5477,6 +6051,16 @@ static void ev_read_inp__p(Ev *e) {
     e->orth_only = getbool(L, S_INP, "orth_only");
     e->aim_nudge = getbool(L, S_INP, "aim_nudge");
     e->keep_all = getbool(L, S_INP, "keep_all");
+    e->dg_step = (int)getnum(L, S_INP, "dg_step", 0, NULL);
+    e->dg_stagger = getbool(L, S_INP, "dg_stagger");
+    e->dg_fine = getbool(L, S_INP, "dg_fine");
+    e->dg_early = getbool(L, S_INP, "dg_early");
+    e->dg_kcap = (int)getnum(L, S_INP, "dg_kcap", 0, NULL);
+    e->dg_tries = (int)getnum(L, S_INP, "dg_tries", 0, NULL);
+    e->dg_reuse = getbool(L, S_INP, "dg_reuse");
+    e->dg_win = getnum(L, S_INP, "dg_win", 0, NULL);
+    e->dg_center = getnum(L, S_INP, "dg_center", 0, NULL);
+    e->dg_kcap_now = e->dg_kcap; e->dg_tries_now = e->dg_tries;
     e->max_chain = getnum(L, S_INP, "max_chain", 0, NULL);
     e->leeway_ring_wu = getnum(L, S_INP, "leeway_ring_wu", 0, NULL);
     e->leeway_top = getnum(L, S_INP, "leeway_top", 0, NULL);
@@ -5694,15 +6278,326 @@ static int co_lt(void *cx, void *pa, void *pb) {
     return a->deg < b->deg;
 }
 
+/* ── PT2_V2_CACHE: the ring point store ─────────────────────────────── */
+/* The slow parts of a ring point, kept in the job (Job.par, pts, pls)
+ * from run to run of one target: the point's evaluate (the shot test,
+ * the stub or the full record, or the reject) and the plan made from a
+ * full record. score_fn, the sort, the band cut, score_of, rerank and
+ * leeway run fresh each run. A part is kept only when no tank was in the
+ * box of its tank shot walks; a later run with a tank in that box makes
+ * the part again. pilltake_v2.lua drops the job's cache table when an
+ * input the parts read changes (pill, base, terrain, age). */
+typedef struct { int inf, any; double x0, y0, x1, y1; } PBox;
+typedef struct { Rec *r; int why, wa; PBox b; } PEnt;
+typedef struct {
+    Rec      *out;            /* NULL: the plan is on the record itself */
+    Aims     *clr;
+    Lanes    *lns;
+    double    aims_done;
+    WallBase *wb;
+    SlotMemo  sm; int has_sm;
+    Plan     *plan;
+    Extra    *extra;
+    PBox      b;
+} PPlan;
+
+static void rb_start(Ev *e) { e->rb_on = 1; e->rb_inf = 0; e->rb_any = 0; }
+static void rb_stop(Ev *e, PBox *b) {
+    e->rb_on = 0;
+    b->inf = e->rb_inf; b->any = e->rb_any;
+    b->x0 = e->rb_x0; b->y0 = e->rb_y0; b->x1 = e->rb_x1; b->y1 = e->rb_y1;
+}
+
+/* Is a tank of this run in box b? A place that is not a number is in
+ * every box, as ts_path_box keeps it. */
+static int pc_tank_in(const Ev *e, const PBox *b) {
+    if (e->ts_nt <= 0) return 0;
+    if (b->inf) return 1;
+    if (!b->any) return 0;
+    for (int i = 0; i < e->ts_nt; i++) {
+        double tx = e->ts_t[2 * i], ty = e->ts_t[2 * i + 1];
+        if (tx < b->x0 || tx > b->x1 || ty < b->y0 || ty > b->y1) continue;
+        return 1;
+    }
+    return 0;
+}
+
+static Aims *aims_copy(Ev *e, const Aims *a) {
+    if (!a) return NULL;
+    Aims *c = NEW(e, Aims);
+    *c = *a; c->m.memo = 0; c->m.mg = 0;
+    return c;
+}
+static Lanes *lanes_copy(Ev *e, const Lanes *a) {
+    if (!a) return NULL;
+    Lanes *c = NEW(e, Lanes);
+    *c = *a; c->m.memo = 0; c->m.mg = 0;
+    return c;
+}
+/* a kept record as a new record of this evaluate: its own clear aims and
+ * lanes (clear_aims_of adds to them); the rest is shared and read only */
+static Rec *rec_from_store(Ev *e, const Rec *s) {
+    Rec *c = NEW(e, Rec);
+    *c = *s;
+    memset(&c->m, 0, sizeof(c->m)); memset(&c->m_ri, 0, sizeof(c->m_ri));
+    c->clear = aims_copy(e, s->clear);
+    c->lanes = lanes_copy(e, s->lanes);
+    return c;
+}
+
+static void pc_key(const Ev *e, double px, double py, int aim_fixed, int nudge, int lazy,
+                   uint64_t *k1, uint64_t *k2) {
+    uint64_t f = (uint64_t)aim_fixed * 4 + (uint64_t)(nudge ? 2 : 0) + (uint64_t)(lazy ? 1 : 0);
+    *k1 = pt_mix(e->csig ^ dbits(px));
+    *k2 = pt_mix(dbits(py) ^ pt_mix(e->csig + 0x5bd1e995ull * (f + 1)));
+}
+
+/* eval_point(px, py, NULL, aim_fixed, nudge, 0, lazy) through the store */
+static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge, int lazy,
+                          int *why, int *why_arg) {
+    if (!e->pc_on) return eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, why, why_arg);
+    uint64_t k1, k2;
+    pc_key(e, px, py, aim_fixed, nudge, lazy, &k1, &k2);
+    HVal *hv = hm_find(&e->job->pts, k1, k2);
+    if (hv && hv->p) {
+        PEnt *pe = (PEnt *)hv->p;
+        if (!pc_tank_in(e, &pe->b)) {
+            e->pc_eh += 1;
+            if (e->pcc_run) e->pcc_last_pt = pcc_ref(e, PO_POINT, k1, k2);
+            *why = pe->why; *why_arg = pe->wa;
+            if (!pe->r) {
+                if (pe->why != W_A_OUT) set_om(e, floor(px / 256), floor(py / 256));
+                return NULL;
+            }
+            Rec *c = rec_from_store(e, pe->r);
+            set_om(e, floor(c->px / 256), floor(c->py / 256));
+            return c;
+        }
+        e->pc_et += 1;
+    } else e->pc_em += 1;
+    Arena *save = e->arp;
+    e->arp = &e->job->par;
+    rb_start(e);
+    PObj *po_ = e->pcc_run ? pcc_push(e, PO_POINT, k1, k2) : NULL;
+    if (po_) { po_->x = (int)floor(px / 256); po_->y = (int)floor(py / 256); }
+    Rec *r = eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, why, why_arg);
+    pcc_pop(e, po_);
+    if (e->pcc_run) e->pcc_last_pt = po_;
+    PBox b;
+    rb_stop(e, &b);
+    if (pc_tank_in(e, &b)) {
+        e->pc_en += 1;
+        if (hv) hv->p = NULL;
+    } else {
+        PEnt *pe = NEW(e, PEnt);
+        memset(pe, 0, sizeof(*pe));
+        pe->why = *why; pe->wa = *why_arg; pe->b = b;
+        if (r) {
+            r->ck1 = k1; r->ck2 = k2; r->has_ck = 1;
+            Rec *sn = NEW(e, Rec);
+            *sn = *r;
+            sn->clear = aims_copy(e, r->clear);
+            sn->lanes = lanes_copy(e, r->lanes);
+            pe->r = sn;
+        }
+        int isnew;
+        HVal *v = hm_put(e->L, &e->job->pts, k1, k2, &isnew);
+        v->p = pe;
+    }
+    e->arp = save;
+    return r;
+}
+
+static void plan_key(const Rec *rec, uint64_t *k1, uint64_t *k2) {
+    unsigned fl = rec->flags & (RF_KMAX | RF_OMXY | RF_EXTRA_IN);
+    uint64_t a = rec->ck1 ^ pt_mix(dbits(rec->omx) + 0x51ull) ^ pt_mix(dbits(rec->omy) * 3 + 0x77ull);
+    uint64_t b = rec->ck2 ^ pt_mix(((fl & RF_KMAX) ? dbits(rec->kmax) : 0x12345ull) + fl)
+               ^ pt_mix((uint64_t)rec->aims_done * 7 + (uint64_t)(rec->clear ? rec->clear->n : 0) * 131
+                        + dbits(rec->nudge_wu));
+    *k1 = pt_mix(a); *k2 = pt_mix(b + 0x2545F4914F6CDD1Dull);
+}
+
+/* plan_point(rec) through the store: a record from the store (has_ck)
+ * that is not covered */
+static Rec *plan_point_pc__p(Ev *e, Rec *rec) {
+    if (!e->pc_on || !rec->has_ck || rec->covered) return plan_point(e, rec);
+    uint64_t k1, k2;
+    plan_key(rec, &k1, &k2);
+    HVal *hv = hm_find(&e->job->pls, k1, k2);
+    if (hv && hv->p) {
+        PPlan *pp = (PPlan *)hv->p;
+        if (!pc_tank_in(e, &pp->b)) {
+            e->pc_ph += 1;
+            e->planned += 1;
+            if (e->pcc_run) pcc_ref(e, PO_PLAN, k1, k2);
+            Aims *ca = aims_copy(e, pp->clr);
+            Lanes *ls = lanes_copy(e, pp->lns);
+            rec->clear = ca; rec->lanes = ls; rec->aims_done = pp->aims_done;
+            rec->wb = pp->wb;
+            if (pp->has_sm) {
+                SlotMemo *m = NEW(e, SlotMemo);
+                *m = pp->sm; m->cap = m->n;   /* a new memo entry gets new arrays */
+                rec->sm = m;
+            } else rec->sm = NULL;
+            if (!pp->out) {
+                rec->plan = pp->plan; rec->extra = pp->extra; rec->flags |= RF_PLAN;
+                return rec;
+            }
+            Rec *c = NEW(e, Rec);
+            *c = *pp->out;
+            memset(&c->m, 0, sizeof(c->m)); memset(&c->m_ri, 0, sizeof(c->m_ri));
+            c->clear = ca; c->lanes = ls;
+            return c;
+        }
+        e->pc_pt += 1;
+    } else e->pc_pm += 1;
+    Arena *save = e->arp;
+    e->arp = &e->job->par;
+    rb_start(e);
+    PObj *po_ = e->pcc_run ? pcc_push(e, PO_PLAN, k1, k2) : NULL;
+    Rec *res = plan_point(e, rec);
+    pcc_pop(e, po_);
+    PBox b;
+    rb_stop(e, &b);
+    if (pc_tank_in(e, &b)) {
+        e->pc_pn += 1;
+        if (hv) hv->p = NULL;
+    } else {
+        PPlan *pp = NEW(e, PPlan);
+        memset(pp, 0, sizeof(*pp));
+        pp->b = b;
+        pp->clr = aims_copy(e, rec->clear);
+        pp->lns = lanes_copy(e, rec->lanes);
+        pp->aims_done = rec->aims_done;
+        pp->wb = rec->wb;
+        if (rec->sm) { pp->sm = *rec->sm; pp->has_sm = 1; }
+        if (res == rec) { pp->plan = rec->plan; pp->extra = rec->extra; }
+        else {
+            Rec *o = NEW(e, Rec);
+            *o = *res;
+            o->clear = NULL; o->lanes = NULL;
+            pp->out = o;
+        }
+        int isnew;
+        HVal *v = hm_put(e->L, &e->job->pls, k1, k2, &isnew);
+        v->p = pp;
+    }
+    e->arp = save;
+    return res;
+}
+
+static Rec *plan_point_pc(Ev *e, Rec *rec) {
+    PCC_IN(e, PO_POST, pcc_rdeg(rec));
+    Rec *r_ = plan_point_pc__p(e, rec);
+    PCC_OUT(e);
+    return r_;
+}
+
+/* the bytes of an arena's chunks */
+static double ar_bytes(const Arena *a) {
+    double n = 0;
+    for (const Chunk *c = a->head; c; c = c->next) n += (double)c->cap;
+    return n;
+}
+
+/* csig: the inputs of this run that the kept parts read and that are the
+ * same over the run. A change gives other keys (the old parts are not
+ * found). */
+static void cs_add(uint64_t *h, double v) { *h = pt_mix(*h ^ dbits(v)) + 0x9E3779B97F4A7C15ull; }
+static uint64_t pc_csig(Ev *e, int world) {
+    lua_State *L = e->L;
+    uint64_t h = 0x84222325CBF29CE4ull;
+    const double v[] = {
+        e->A, e->finish, e->co, e->lazy, e->chains, e->max_chain, e->link_covers, e->link_clear_front,
+        e->link_cut_min_shots, e->orth_only, e->aim_nudge, e->nudge_step_wu, e->nudge_max_steps,
+        e->pill_range, e->range_margin, e->blocker_min_dist, e->num_pill_blockers, e->pill_drop_shots,
+        e->wall_shots, e->build_max, e->build_cost, e->bar_single, e->bar_chain, e->bar_other,
+        e->aim_nb_on, e->min_lane_brad, e->naims, e->aim9, e->wall_memo, e->wall_memo_max, e->wkey,
+        e->T_BUILDING, e->T_HALFBUILD, e->T_BOAT, e->T_FOREST, e->e_wall_shots, e->e_half_wall_shots,
+        e->e_boat_shots, e->forest_transparent, e->sh_speed, e->sh_add, e->sh_life, e->sh_hit_r,
+        e->pill_len, e->ts_boats, e->no_builder, e->cr_on, e->cr_max, e->cr_stuck, e->bs_on, e->ba_tab,
+        e->n_map, e->n_stay, e->n_std, e->n_bld, e->nb_n, e->st_n, e->ts_life,
+        e->ts_s1, e->ts_slast, e->ts_step, e->ts_hit, e->ps_s1, e->ps_slast, e->ps_step, e->ps_hit,
+        e->has_env_speed, e->env_speed, e->keep_all, e->has_band, e->radius, e->approach_offset
+    };
+    /* world: the run inputs the job's rays, sqm and sqf read (not the
+     * goal pill, finish or the chain skip set) */
+    for (size_t i = world ? 2 : 0; i < sizeof(v) / sizeof(v[0]); i++) cs_add(&h, v[i]);
+    for (int i = 0; i < PT2_TT_N; i++) cs_add(&h, e->std_ok[i]);
+    for (int i = 0; i < e->nb_n; i++) cs_add(&h, e->nb[i]);
+    for (int i = 0; i < 4 * e->st_n; i++) cs_add(&h, e->st_r[i]);
+    if (world) return h;
+    /* PT2_DG_KCAP / PT2_DG_TRIES: a capped pass keeps its own plans */
+    if (e->dg_kcap_now > 0) cs_add(&h, 1000 + e->dg_kcap_now);
+    if (e->dg_tries_now > 0) cs_add(&h, 2000 + e->dg_tries_now);
+    /* the chain skip set (inp.chain_skip): its pills, in any order */
+    uint64_t sk = 0;
+    if (lua_istable(L, S_CHAIN_SKIP)) {
+        lua_pushnil(L);
+        while (lua_next(L, S_CHAIN_SKIP)) {
+            if (lua_toboolean(L, -1) && lua_istable(L, -2)) {
+                int k = pill_index(e, -2);
+                sk += pt_mix((uint64_t)k * 2654435761ull + 17);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    cs_add(&h, (double)(sk >> 11));
+    return h;
+}
+
+static void pc_pill_remap(lua_State *L, Job *j);
+static void pcc_begin(Ev *e, Job *j, int prun);
+
+static double score_fn_call(Ev *e, double deg, double mx, double my, double cx, double cy);
+/* PT2_DG_REUSE: score_fn reads only deg, mx and my (not cx, cy), and its
+ * inputs do not change in one evaluate, so a repeat (deg, mx, my) on
+ * another ring takes the first answer */
 static double score_fn(Ev *e, double deg, double mx, double my, double cx, double cy) {
+    if (!e->dg_reuse) return score_fn_call(e, deg, mx, my, cx, cy);
+    if (!e->dg_sk) {
+        e->dg_scap = 4096;
+        e->dg_sk = NEWN(e, double, e->dg_scap); e->dg_sv = NEWN(e, double, e->dg_scap);
+        for (int i = 0; i < e->dg_scap; i++) e->dg_sk[i] = -1;
+    }
+    double key = floor(deg * 16 + 0.5) * 65536 + my * 256 + mx;
+    uint64_t h = pt_mix(dbits(key)) & (uint64_t)(e->dg_scap - 1);
+    for (int n = 0; n < e->dg_scap; n++) {
+        if (e->dg_sk[h] == key) return e->dg_sv[h];
+        if (e->dg_sk[h] < 0) {
+            double v = score_fn_call(e, deg, mx, my, cx, cy);
+            e->dg_sk[h] = key; e->dg_sv[h] = v;
+            return v;
+        }
+        h = (h + 1) & (uint64_t)(e->dg_scap - 1);
+    }
+    return score_fn_call(e, deg, mx, my, cx, cy);
+}
+static double score_fn_call(Ev *e, double deg, double mx, double my, double cx, double cy) {
     lua_State *L = e->L;
     lua_pushvalue(L, S_SCORE_FN);
     lua_pushnumber(L, deg); lua_pushnumber(L, mx); lua_pushnumber(L, my);
     lua_pushnumber(L, cx); lua_pushnumber(L, cy);
+    int64_t pt_s0 = t_pf ? pf_clock() : 0;
     PLC(P_cb_score_fn, L, 5, 1);
+    if (t_pf) { t_pf->cnt[C_pt_score_fn_t] += (double)(pf_clock() - pt_s0); t_pf->cnt[C_pt_score_fn_n] += 1; }
     double v = lua_tonumber(L, -1);
     lua_pop(L, 1);
     return v;
+}
+
+/* PT2_DG_FINE: is the standoff point in a blocker shadow? A pill X in
+ * range has a wedge (wall, forest, boat, ally pill) that covers or may
+ * cover its shell path to the point (predict on the centre wedges of X;
+ * built blockers are not in the wedges). */
+static int dg_shadow(Ev *e, double px, double py) {
+    PList *T = pills_in_range(e, px, py);
+    for (int i = 0; i < T->n; i++) {
+        Pred pr;
+        predict(e, centre_wedges(e, T->v[i]), px, py, &pr);
+        if (pr.cover > 0 || !pr.sure) return 1;
+    }
+    return 0;
 }
 
 static void points_of_ring__p(Ev *e) {
@@ -5717,36 +6612,90 @@ static void points_of_ring__p(Ev *e) {
         e->pp_px = NEWN(e, double, need); e->pp_py = NEWN(e, double, need);
         e->pp_hasA = NEWN(e, int, need); e->pp_cant = NEWN(e, int, need);
     }
+    PccSave pfs_ = { e->pcc_ctx, e->pcc_deg };
+    if (e->dg_reuse && !e->dg_ban) {
+        e->dg_nban = need;
+        e->dg_ban = NEWN(e, signed char, need);
+        memset(e->dg_ban, -1, (size_t)need);
+    }
     for (double s = 0; s <= e->nsteps - 1; s++) {
         double deg = s * e->angle_step;
+        /* PT2_DG_LOCAL_WIN: only the points near dg_center */
+        if (e->dg_win > 0) {
+            double dd = fabs(fmod(deg - e->dg_center + 540.0, 360.0) - 180.0);
+            if (dd > e->dg_win + 1e-9) continue;
+        }
+        /* PT2_DG_STEP: a coarse point, else (PT2_DG_FINE) only a point in
+         * a blocker shadow (dg_shadow) */
+        int dg_skip = 0;
+        if (e->dg_step > 1) {
+            int ph = e->dg_stagger ? (e->ri % e->dg_step) : 0;
+            dg_skip = (((int)s + e->dg_step - ph) % e->dg_step) != 0;
+            if (dg_skip && !e->dg_fine) continue;
+        }
+        if (e->pcc_run) (void)pcc_enter(e, PO_FILT, deg);
         if (lua_toboolean(L, S_BANNED)) {
-            lua_pushvalue(L, S_BANNED);
-            lua_pushnumber(L, deg);
-            PLC(P_cb_banned, L, 1, 1);
-            int ban = lua_toboolean(L, -1);
-            lua_pop(L, 1);
+            int ban = -1;
+            if (e->dg_ban && (int)s < e->dg_nban) ban = e->dg_ban[(int)s];
+            if (ban < 0) {
+                lua_pushvalue(L, S_BANNED);
+                lua_pushnumber(L, deg);
+                PLC(P_cb_banned, L, 1, 1);
+                ban = lua_toboolean(L, -1);
+                lua_pop(L, 1);
+                if (e->dg_ban && (int)s < e->dg_nban) e->dg_ban[(int)s] = (signed char)ban;
+            }
             if (ban) continue;
         }
         double cx = e->pcx + sin(deg * PT2_LUA_RAD) * e->R;
         double cy = e->pcy - cos(deg * PT2_LUA_RAD) * e->R;
+        if (dg_skip && !dg_shadow(e, floor(cx * 256), floor(cy * 256))) continue;
         double mx = floor(cx), my = floor(cy);
-        if (in_map(e, mx, my) && stay_in(e, mx, my) && standable(e, mx, my)) {
+        pc_mark(e, mx, my, PCM_RING);
+        /* PT2_V2_CACHE: the quick filter's answer for this ring point
+         * (bit 1 kept, 2 the point passes, 4 hasA, 8 cant); banned above
+         * stays fresh; a Lua stay_in or standable (no C list) stays fresh */
+        HVal *fv = NULL;
+        int64_t fa = 0;
+        uint64_t fk1 = 0, fk2 = 0;
+        int fon = e->pc_on && e->n_stay && e->n_std;
+        if (fon) {
+            fk1 = pt_mix(e->csig ^ dbits(cx) ^ 0x6a09e667f3bcc909ull);
+            fk2 = pt_mix(dbits(cy) + pt_mix(dbits(e->R) ^ dbits(deg)));
+            fv = hm_find(&e->job->flt, fk1, fk2);
+            if (fv) fa = fv->i;
+        }
+        int pass;
+        if (fa & 1) pass = (fa & 2) != 0;
+        else pass = in_map(e, mx, my) && stay_in(e, mx, my) && standable(e, mx, my);
+        if (pass) {
             e->n_eval += 1;
             PC(C_ring_points, 1);
             double px = floor(cx * 256), py = floor(cy * 256);
-            int hasA = A_in_range(e, px, py);
-            int is_cant = 0;
-            if (hasA) {
-                is_cant = cant(e, e->asets, px, py);
-                if (is_cant) e->cant += 1; else e->survive += 1;
+            int hasA, is_cant = 0;
+            if (fa & 1) { hasA = (fa & 4) != 0; is_cant = (fa & 8) != 0; }
+            else {
+                hasA = A_in_range(e, px, py);
+                if (hasA) is_cant = cant(e, e->asets, px, py);
+            }
+            if (hasA) { if (is_cant) e->cant += 1; else e->survive += 1; }
+            if (fon && !(fa & 1)) {
+                int isnew;
+                HVal *v = hm_put(L, &e->job->flt, fk1, fk2, &isnew);
+                v->i = 1 | 2 | (hasA ? 4 : 0) | (is_cant ? 8 : 0);
             }
             int q = e->np++;
             e->pp_deg[q] = deg; e->pp_cx[q] = cx; e->pp_cy[q] = cy; e->pp_mx[q] = mx; e->pp_my[q] = my;
             e->pp_px[q] = px; e->pp_py[q] = py; e->pp_hasA[q] = hasA; e->pp_cant[q] = is_cant;
+        } else if (fon && !(fa & 1)) {
+            int isnew;
+            HVal *v = hm_put(L, &e->job->flt, fk1, fk2, &isnew);
+            v->i = 1;
         }
     }
+    pcc_leave(e, pfs_);
 }
-static void points_of_ring(Ev *e) { PB(P_points_of_ring); points_of_ring__p(e); PE(); }
+static void points_of_ring(Ev *e) { PT_ENTER(C_pt_filter_t); PB(P_points_of_ring); points_of_ring__p(e); PE(); PT_LEAVE(C_pt_filter_t); }
 
 static void point_of_ring__p(Ev *e, int q) {
     double deg = e->pp_deg[q], cx = e->pp_cx[q], cy = e->pp_cy[q], mx = e->pp_mx[q], my = e->pp_my[q];
@@ -5755,7 +6704,24 @@ static void point_of_ring__p(Ev *e, int q) {
     int why = W_NONE, wa = 0;
     if (!e->pp_hasA[q]) why = W_A_OUT;
     else if (e->pp_cant[q]) why = W_CANT;
-    else rec = eval_point(e, px, py, NULL, 0, 1, 0, e->lazy, &why, &wa);
+    else {
+        int64_t pt_e0 = t_pf ? pf_clock() : 0;
+        if (t_pf) { t_pt_tank = 0; t_pt_aim = 0; }
+        e->pcc_last_pt = NULL;
+        rec = eval_point_pc(e, px, py, 0, 1, e->lazy, &why, &wa);
+        if (t_pf) {
+            int64_t pt_e1 = pf_clock();
+            int64_t pa = t_pt_aim ? t_pt_aim : pt_e1;
+            double *k = t_pf->cnt;
+            uint64_t key = (uint64_t)PT_KEY(e, deg);
+            k[C_pt_shot_t] += (double)(pa - pt_e0);
+            if (!rec) { k[C_pt_rej_t] += (double)(pt_e1 - pa); k[C_pt_rej_n] += 1; }
+            else if (rec->flags & RF_LAZY) { k[C_pt_stub_t] += (double)(pt_e1 - pa); k[C_pt_stub_n] += 1; t_pf->pt_stub_h ^= pt_mix(key); }
+            else { k[C_pt_ray_t] += (double)(pt_e1 - pa); k[C_pt_full_rec] += 1; t_pf->pt_rec_h ^= pt_mix(key); }
+            if (rec) k[C_pt_shot_ok] += 1;
+            if (t_pt_tank) { k[C_pt_tank_pts] += 1; if (!rec) k[C_pt_tank_rej] += 1; }
+        }
+    }
     if (rec) {
         if (rec->nudge_wu > 0) {
             cx = rec->px / 256; cy = rec->py / 256;
@@ -5768,6 +6734,9 @@ static void point_of_ring__p(Ev *e, int q) {
         double ax = cx + sin(deg * PT2_LUA_RAD) * e->approach_offset;
         double ay = cy - cos(deg * PT2_LUA_RAD) * e->approach_offset;
         rec->omx = floor(ax); rec->omy = floor(ay); rec->flags |= RF_OMXY;
+        if (e->pcc_run && e->pcc_last_pt) { e->pcc_last_pt->ox = (int)rec->omx; e->pcc_last_pt->oy = (int)rec->omy; }
+        pc_mark(e, mx, my, PCM_RING);
+        pc_mark(e, rec->omx, rec->omy, PCM_RING);
         vec_push(e, &e->cands, &e->ncands, &e->cap_cands, rec);
     } else {
         e->n_reject += 1;
@@ -5778,12 +6747,12 @@ static void point_of_ring__p(Ev *e, int q) {
         }
     }
 }
-static void point_of_ring(Ev *e, int q) { PB(P_point_of_ring); point_of_ring__p(e, q); PE(); }
+static void point_of_ring(Ev *e, int q) { PT_ENTER(C_pt_ring_t); if (t_pf) t_pf->cnt[C_pt_ring_n] += 1; PB(P_point_of_ring); PCC_IN(e, PO_FILT, e->pp_deg[q]); point_of_ring__p(e, q); PCC_OUT(e); PE(); PT_LEAVE(C_pt_ring_t); }
 
 /* the full record of a lazy stub q */
 static Rec *full_of__p(Ev *e, Rec *q) {
     int why, wa;
-    Rec *full = eval_point(e, q->px, q->py, NULL, q->aim_idx, 0, 0, 0, &why, &wa);
+    Rec *full = eval_point_pc(e, q->px, q->py, q->aim_idx, 0, 0, &why, &wa);
     if (!full) luaL_error(e->L, "gh_pt2_v2: a lazy point has no full record");
     full->nudge_wu = q->nudge_wu;
     full->deg = q->deg; full->cx = q->cx; full->cy = q->cy; full->mx = q->mx; full->my = q->my;
@@ -5792,7 +6761,7 @@ static Rec *full_of__p(Ev *e, Rec *q) {
     full->omx = q->omx; full->omy = q->omy; full->flags |= RF_OMXY;
     return full;
 }
-static Rec *full_of(Ev *e, Rec *q) { PB(P_full_of); Rec * r_ = full_of__p(e, q); PE(); return r_; }
+static Rec *full_of(Ev *e, Rec *q) { PT_ENTER(C_pt_full_of_t); if (pt_mine_) t_pf->cnt[C_pt_full_of_n] += 1; PB(P_full_of); PCC_IN(e, PO_FILT, pcc_rdeg(q)); Rec * r_ = full_of__p(e, q); PCC_OUT(e); PE(); PT_LEAVE(C_pt_full_of_t); return r_; }
 
 static double qsf_key(const Rec *r) { return (r->safe ? 1000 : 0) + r->kills; }
 static int qsf_on(Ev *e) { return e->qsf && e->has_band && e->band > 0; }
@@ -5818,11 +6787,16 @@ static int ev_run(Ev *e) {
     Rec *rec, *fin;
     switch (e->pc) {
     case 0:
+    dg_again:
         /* PT2_FARTHEST_RING: the rings are ring_radii (absolute, far to
          * near), every one runs; else radius + radii_offsets */
         for (e->ri = 0; e->ri < (e->far ? e->nring : e->nradii); e->ri++) {
             e->R = e->far ? e->ring[e->ri] : e->radius + e->radii[e->ri];
             e->ncands = 0;
+            if (t_pf && e->ri == 0) {
+                t_pf->cnt[C_pt_evals] += 1;
+                if (e->lazy) t_pf->cnt[C_pt_lazy_evals] += 1;
+            }
             points_of_ring(e);
             if (!e->has_surv1) {
                 e->surv1 = e->survive; e->has_surv1 = 1;
@@ -5843,7 +6817,8 @@ static int ev_run(Ev *e) {
                 for (e->ci = 1; e->ci <= e->ncands; e->ci++) {
                     rec = e->cands[e->ci];
                     if (rec->flags & RF_LAZY) { e->singles[++e->nsingles] = rec; continue; }
-                    fin = plan_point(e, rec);
+                    PT_PH(1);
+                    fin = plan_point_pc(e, rec);
                     carry(fin, rec);
                     score_of(e, fin);
                     scored_push(e, fin);
@@ -5861,14 +6836,21 @@ static int ev_run(Ev *e) {
                     }
                 }
                 lsort(e->L, (void **)e->singles, e->nsingles, single_lt, NULL);
+                if (t_pf) t_pf->cnt[C_pt_singles] += e->nsingles;
                 e->has_m = 0;
                 if (!e->co) {
                     for (e->ci = 1; e->ci <= e->nsingles; e->ci++) {
                         Rec *q = e->singles[e->ci];
                         if (e->has_m && q->lb > e->m + e->band) {
                             e->plan_skipped += e->nsingles - e->ci + 1;
+                            if (t_pf) t_pf->cnt[C_pt_plan_skipped] += e->nsingles - e->ci + 1;
                             break;
                         }
+                        if (t_pf) {
+                            t_pf->cnt[C_pt_single_plans] += 1;
+                            if (t_pf->pt_ncut < PT_CUT_MAX) t_pf->pt_cut[t_pf->pt_ncut++] = PT_KEY(e, q->deg);
+                        }
+                        PT_PH(2);
                         Rec *full = full_of(e, q);
                         fin = NULL;
                         if (!full->covered && e->has_m && e->co_bc > 0) {
@@ -5882,12 +6864,13 @@ static int ev_run(Ev *e) {
                             if (km > kmax) {
                                 plan_empty(e, full);
                                 e->plan_cut += 1;
+                                if (t_pf) t_pf->cnt[C_pt_plan_cut] += 1;
                                 fin = full;
                             } else {
                                 full->kmax = kmax; full->flags |= RF_KMAX;
                             }
                         }
-                        if (!fin) fin = plan_point(e, full);
+                        if (!fin) fin = plan_point_pc(e, full);
                         carry(fin, full);
                         score_of(e, fin);
                         scored_push(e, fin);
@@ -5913,7 +6896,8 @@ static int ev_run(Ev *e) {
                 for (e->ci = 1; e->ci <= e->norder; e->ci++) {
                     rec = e->order[e->ci];
                     if (e->has_m && rec->base > e->m + e->band) break;
-                    fin = plan_point(e, rec);
+                    PT_PH(3);
+                    fin = plan_point_pc(e, rec);
                     carry(fin, rec);
                     score_of(e, fin);
                     rec->done = fin;
@@ -5929,13 +6913,15 @@ static int ev_run(Ev *e) {
                         fin->flags |= RF_UNSEARCH;
                         score_of(e, fin);
                         e->plan_skipped += 1;
+                        if (t_pf) t_pf->cnt[C_pt_plan_skipped] += 1;
                     }
                     scored_push(e, fin);
                 }
             } else {
                 for (e->ci = 1; e->ci <= e->ncands; e->ci++) {
                     rec = e->cands[e->ci];
-                    fin = plan_point(e, rec);
+                    PT_PH(4);
+                    fin = plan_point_pc(e, rec);
                     carry(fin, rec);
                     score_of(e, fin);
                     scored_push(e, fin);
@@ -6003,7 +6989,9 @@ static int ev_run(Ev *e) {
                     for (int i = 1; i <= e->nsingles; i++) {
                         Rec *q = e->singles[i];
                         if (!(q->flags & RF_ANEED)) {
+                            PCC_IN(e, PO_POST, pcc_rdeg(q));
                             Ray *v = ray_view(e, base_ray(e, e->A, q->px, q->py), NULL);
+                            PCC_OUT(e);
                             q->a_need = q->a_bar - v->cover;
                             q->flags |= RF_ANEED;
                         }
@@ -6015,8 +7003,11 @@ static int ev_run(Ev *e) {
                     for (e->ci = 1; e->ci <= e->nsingles; e->ci++) {
                         e->co_single_eval += 1;
                         {
+                            PT_PH(5);
+                            if (t_pf && t_pf->pt_ncut < PT_CUT_MAX)
+                                t_pf->pt_cut[t_pf->pt_ncut++] = (1 << 20) + PT_KEY(e, e->singles[e->ci]->deg);
                             Rec *full = full_of(e, e->singles[e->ci]);
-                            fin = plan_point(e, full);
+                            fin = plan_point_pc(e, full);
                             carry(fin, full);
                             if (fin->safe) { e->no_chain = 1; break; }
                         }
@@ -6039,12 +7030,24 @@ static int ev_run(Ev *e) {
                 if (e->nscored >= 1 && (!e->best || better(e, e->scored[1], e->best, 0))) e->best = e->scored[1];
                 e->has_cmpf = 0;
                 if (e->best && e->best->safe && !e->far) break;
+                /* PT2_DG_EARLY: a safe best that builds nothing, or a chain */
+                if (e->dg_early && e->best && e->best->safe
+                    && (e->best->kills >= 2 || !((e->best->flags & RF_PLAN) && e->best->plan->n > 0))) break;
             }
         }
         if (e->far_single && !(e->best && e->best->safe && e->best->kills >= 2)) {
             e->no_chain = 1;
             e->co_stop += 1;
             e->best = NULL;
+        }
+        /* PT2_DG_KCAP / PT2_DG_TRIES: no safe best on the capped pass, so
+         * the full pass runs (with its own plan keys) */
+        if ((e->dg_kcap_now > 0 || e->dg_tries_now > 0) && !e->no_chain && !(e->best && e->best->safe)) {
+            e->dg_fb = 1;
+            e->dg_kcap_now = 0; e->dg_tries_now = 0;
+            if (e->pc_on) e->csig = pc_csig(e, 0);
+            e->best = NULL; e->far_single = 0; e->nall = 0;
+            goto dg_again;
         }
         if (e->best && e->best->safe && (e->best->flags & RF_PLAN) && e->best->plan->n > 0) {
             e->best->hold = hold_point(e, e->best);
@@ -6063,6 +7066,7 @@ static void stat_put(lua_State *L, const char *k, double v) { setnum(L, k, v); }
 
 static void push_result__p(Ev *e) {
     lua_State *L = e->L;
+    if (e->job) e->job->busy = 0;
     e->c->mgen++;
     if (e->c->mgen == 0) e->c->mgen = 1;
     lua_newtable(L);
@@ -6128,6 +7132,17 @@ static void push_result__p(Ev *e) {
     stat_put(L, "leeway_more", e->leeway_more); stat_put(L, "leeway_more_fail", e->leeway_more_fail);
     stat_put(L, "leeway_single", e->leeway_single);
     stat_put(L, "aimnb_moved", e->aimnb_moved);
+    if (e->dg_kcap || e->dg_tries) stat_put(L, "dg_fb", e->dg_fb);
+    if (e->pc_on) {
+        stat_put(L, "pc_eh", e->pc_eh); stat_put(L, "pc_em", e->pc_em);
+        stat_put(L, "pc_et", e->pc_et); stat_put(L, "pc_en", e->pc_en);
+        stat_put(L, "pc_ph", e->pc_ph); stat_put(L, "pc_pm", e->pc_pm);
+        stat_put(L, "pc_pt", e->pc_pt); stat_put(L, "pc_pn", e->pc_pn);
+        stat_put(L, "pc_bytes", ar_bytes(&e->job->par));
+        stat_put(L, "pc_wdrop", e->pc_wdrop);
+        stat_put(L, "pc_lost_ts", e->pc_lost_ts); stat_put(L, "pc_lost_aw", e->pc_lost_aw);
+        stat_put(L, "pc_lost_ts_us", e->pc_lost_ts_us);
+    }
     lua_setfield(L, -2, "stat");
     {
         static const char *tmk[] = { "wedges", "masks", "cast", "aim", "walls", "confirm", "leeway",
@@ -6163,6 +7178,7 @@ static int l_begin__p(lua_State *L) {
     /* 4: the state */
     Ev *e = (Ev *)lua_newuserdata(L, sizeof(Ev));
     memset(e, 0, sizeof(*e));
+    e->arp = &e->ar;
     if (luaL_newmetatable(L, "gh_pt2_v2_ev_mt")) {
         lua_pushcfunction(L, ev_gc);
         lua_setfield(L, -2, "__gc");
@@ -6233,6 +7249,48 @@ static int l_begin__p(lua_State *L) {
     e->L = L; e->c = c;
     Job *j = (Job *)lua_touserdata(L, S_JOB);
     e->job = j;
+    j->busy = 1;
+    /* PT2_V2_CACHE: the point store needs the job's cache table (a group
+     * run) and inp.v2_pcache. The kept job's pills are read again: their
+     * place and health now (pilltake_v2.lua drops the cache table when a
+     * pill the kept parts read has changed). */
+    lua_getfield(L, S_INP, "v2_pcache");
+    e->pc_on = has_cache && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, S_INP, "_v2_pc_nomemo");
+    e->pc_nomemo = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    lua_getfield(L, S_INP, "_v2_pc_lost");
+    e->pc_lost = lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    if (e->pc_on) {
+        lua_getfield(L, S_INP, "_v2_cache");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "pc_drop_plans");
+            int dp = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+            if (dp) {
+                hm_clear(&j->pls);
+                lua_pushnil(L); lua_setfield(L, -2, "pc_drop_plans");
+            }
+            lua_getfield(L, -1, "pc_max_bytes");
+            double mb = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0;
+            lua_pop(L, 1);
+            if (mb > 0 && ar_bytes(&j->par) > mb) {
+                hm_clear(&j->pts); hm_clear(&j->pls); hm_clear(&j->flt);
+                ar_free(&j->par);
+                lua_pushnumber(L, 1);
+                lua_setfield(L, -2, "pc_resets");
+            }
+        }
+        lua_pop(L, 1);
+        pc_pill_remap(L, j);
+        for (int k = 1; k <= j->npills; k++) {
+            lua_rawgeti(L, S_PILLS, k);
+            if (lua_istable(L, -1)) pill_read(L, lua_gettop(L), j->pills[k]);
+            lua_pop(L, 1);
+        }
+    }
     step_reads(e);
     std_setup(e);
     cr_setup(e);
@@ -6282,13 +7340,104 @@ static int l_begin__p(lua_State *L) {
     }
     Pill *A = PI(e, e->A);
     e->pcx = A->mx + 0.5; e->pcy = A->my + 0.5;
-    e->asets = aim_wedges(e, e->A);
     e->lazy = (!e->keep_all) && e->has_band && e->band > 0;
     e->co = e->chains_only;
     if (e->co) e->lazy = 1;
+    if (e->pc_on) {
+        e->csig = pc_csig(e, 0);
+        /* a kept job's rays, square reads and square facts are keyed by
+         * place only: a change of a run input they read (the builder dead
+         * or back, the stay area, a shell rule) drops them */
+        uint64_t ws = pc_csig(e, 1);
+        if (j->wsig_set && j->wsig != ws) {
+            hm_clear(&j->rays); hm_clear(&j->sqm); hm_clear(&j->sqf);
+            j->n_sqf_new = 0;
+            e->pc_wdrop = 1;
+            lua_getfield(L, S_INP, "_v2_cache");
+            if (lua_istable(L, -1)) {
+                static const char *tk[] = { "rays", "sqm", "sqf", NULL };
+                for (int i = 0; tk[i]; i++) {
+                    lua_getfield(L, -1, tk[i]);
+                    if (lua_istable(L, -1)) {
+                        int t = lua_gettop(L);
+                        lua_pushnil(L);
+                        while (lua_next(L, t)) {
+                            lua_pop(L, 1);
+                            lua_pushvalue(L, -1);
+                            lua_pushnil(L);
+                            lua_rawset(L, t);
+                        }
+                    }
+                    lua_pop(L, 1);
+                }
+            }
+            lua_pop(L, 1);
+        }
+        j->wsig = ws; j->wsig_set = 1;
+        if (!j->rpm) j->rpm = (unsigned char *)calloc(PT2_MAP_SQ, 1);
+        Pill *GA = PI(e, e->A);
+        pc_mark(e, GA->mx, GA->my, PCM_GROUP);
+    }
+    e->pcc_on = 0; e->pcc_run = 0; e->pcc_n = 0; e->pcc_deg = -1;
+    if (e->pc_on) {
+        lua_getfield(L, S_INP, "_v2_pc_part");
+        int prun = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 0;
+        lua_pop(L, 1);
+        if (prun > 0) pcc_begin(e, j, prun);
+    }
+    e->asets = aim_wedges(e, e->A);
     step_end(e);
+    pcc_stop(e);
     lua_settop(L, 1);
     return 1;
+}
+
+/* PT2_V2_CACHE_PART_LOG (log only): this evaluate's slot (its A square)
+ * in the job's part list, for run prun (pilltake_v2.lua inp._v2_pc_part) */
+static void pcc_begin(Ev *e, Job *j, int prun) {
+    lua_State *L = e->L;
+    if (!j->pcc) {
+        j->pcc = (PccJob *)calloc(1, sizeof(PccJob));
+        if (!j->pcc) return;
+        j->pcc->run = -1;
+    }
+    PccJob *pj = j->pcc;
+    pj->run = prun;
+    Pill *A = PI(e, e->A);
+    int k = (int)A->my * 256 + (int)A->mx;
+    int si;
+    for (si = 0; si < pj->nslot; si++) if (pj->slot[si].k == k) break;
+    if (si == pj->nslot) {
+        if (pj->nslot >= PCC_MAXSLOT) return;
+        pj->nslot++;
+        memset(&pj->slot[si], 0, sizeof(PccSlot));
+        pj->slot[si].k = k;
+    }
+    PccSlot *sl = &pj->slot[si];
+    sl->run = prun; sl->finish = e->finish; sl->co = e->co; sl->wsig = j->wsig;
+    /* the chain skip set by its pills' squares */
+    uint64_t sk = 0;
+    if (lua_istable(L, S_CHAIN_SKIP)) {
+        lua_pushnil(L);
+        while (lua_next(L, S_CHAIN_SKIP)) {
+            if (lua_toboolean(L, -1) && lua_istable(L, -2)) {
+                lua_getfield(L, -2, "mx");
+                lua_getfield(L, -3, "my");
+                if (lua_isnumber(L, -2) && lua_isnumber(L, -1))
+                    sk += pt_mix((uint64_t)(lua_tonumber(L, -1) * 256 + lua_tonumber(L, -2)) * 2654435761ull + 17);
+                lua_pop(L, 2);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    sl->skh = sk;
+    e->pcc_slot = si;
+    e->pcc_on = 1; e->pcc_run = 1; e->pcc_n = 0; e->pcc_deg = -1;
+    e->pcc_t0 = pf_clock();
+    e->pcc_alev = NULL; e->pcc_ctx = NULL;
+    PObj *o = pcc_obj(e, PO_ALEV, (uint64_t)k, 0, 0);
+    e->pcc_alev = o; e->pcc_ctx = o;
+    if (!o) e->pcc_on = e->pcc_run = 0;
 }
 
 /* gh_pt2_v2.step(st [, paused]): true, result when done; false when the
@@ -6301,14 +7450,18 @@ static int l_step__p(lua_State *L) {
     e->L = L;
     e->c = get_ctx(L);
     e->job = (Job *)lua_touserdata(L, S_JOB);
+    if (e->pcc_on && e->job && e->job->pcc) {
+        e->pcc_run = 1; e->pcc_n = 0; e->pcc_ctx = e->pcc_alev; e->pcc_deg = -1; e->pcc_t0 = pf_clock();
+    }
     cr_setup(e);
     if (e->pc != 0) step_reads(e);
     else {
         /* the first step goes on from the setup's reads */
         e->om_sent = 0;
     }
-    if (!ev_run(e)) { lua_pushboolean(L, 0); return 1; }
+    if (!ev_run(e)) { pcc_stop(e); lua_pushboolean(L, 0); return 1; }
     step_end(e);
+    pcc_stop(e);
     push_result(e);
     e->done = 1;
     lua_pushboolean(L, 1);
@@ -6369,6 +7522,14 @@ static int l_prof_take(lua_State *L) {
     for (int i = C_zw_ns_setup; i <= C_zw_ns_rewalk; i++)
         p->cnt[i] = tpu > 0 ? floor(p->cnt[i] * 1000.0 / tpu + 0.5) : 0;
     p->cnt[C_zw_tsc_mhz] = p->cnt[C_zw_smp] > 0 ? floor(tpu + 0.5) : 0;
+    {
+        static const int pt_t[] = { C_pt_filter_t, C_pt_ring_t, C_pt_shot_t, C_pt_stub_t, C_pt_ray_t,
+            C_pt_rej_t, C_pt_score_fn_t, C_pt_full_of_t, C_pt_plan_t, C_pt_plan_empty_t, C_pt_score_of_t,
+            C_pt_rerank_t, C_pt_leeway_t, C_pt_sort_t, C_pt_hold_t, C_pt_plan_ph1_t, C_pt_plan_ph2_t,
+            C_pt_plan_ph3_t, C_pt_plan_ph4_t, C_pt_plan_ph5_t };
+        for (size_t i = 0; i < sizeof(pt_t) / sizeof(pt_t[0]); i++)
+            p->cnt[pt_t[i]] = floor(p->cnt[pt_t[i]] * us + 0.5);
+    }
     lua_createtable(L, 0, C_N);
     for (int i = 0; i < C_N; i++) {
         lua_pushnumber(L, p->cnt[i]);
@@ -6378,6 +7539,29 @@ static int l_prof_take(lua_State *L) {
     memset(p->tk, 0, sizeof(p->tk));
     memset(p->n, 0, sizeof(p->n));
     memset(p->cnt, 0, sizeof(p->cnt));
+    return 1;
+}
+
+/* gh_pt2_v2.prof_cut() (log only, cache study): "stub_h rec_h k1,k2,..."
+ * for the ring points since the last call: the hash of the stub keys, the
+ * hash of the full record keys, and the keys of the singles that were
+ * planned (full_of in the lazy loop). key = ring index * 4096 + deg * 8;
+ * a single planned in the co block has 1 << 20 added.
+ * Then all are zero. */
+static int l_prof_cut(lua_State *L) {
+    Pt2Prof *p = &get_ctx(L)->pf;
+    luaL_Buffer b;
+    char tmp[64];
+    luaL_buffinit(L, &b);
+    snprintf(tmp, sizeof(tmp), "%016llx %016llx ", (unsigned long long)p->pt_stub_h, (unsigned long long)p->pt_rec_h);
+    luaL_addstring(&b, tmp);
+    for (int i = 0; i < p->pt_ncut; i++) {
+        snprintf(tmp, sizeof(tmp), i ? ",%d" : "%d", p->pt_cut[i]);
+        luaL_addstring(&b, tmp);
+    }
+    if (p->pt_ncut == 0) luaL_addstring(&b, "-");
+    luaL_pushresult(&b);
+    p->pt_ncut = 0; p->pt_stub_h = 0; p->pt_rec_h = 0;
     return 1;
 }
 
@@ -6409,13 +7593,787 @@ static int l_slices(lua_State *L) {
     return 1;
 }
 
+/* gh_pt2_v2.area_sig(x0, y0, x1, y1) -> h_terrain, h_forest
+ * PT2_V2_CACHE: two hashes of the raw terrain in a map square box (the
+ * engine map, not the brain's terrain change detector). h_terrain has
+ * each forest square read as grass (a mined forest as a mined grass), so
+ * a forest that is cut or grows does not change it. h_forest has only
+ * the places of the forest squares. nil when there is no world. */
+/* gh_pt2_v2.pc_free(job): PT2_V2_CACHE, a cache entry pilltake_v2.lua
+ * drops: free the job's ring point store now (not at the job's GC, which
+ * can come late: Lua does not see this memory). A busy job keeps it.
+ * Returns true when freed. */
+static int l_pc_free(lua_State *L) {
+    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
+    if (j->freed || j->busy) { lua_pushboolean(L, 0); return 1; }
+    hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
+    ar_free(&j->par);
+    job_watch_free(j);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+/* PT2_V2_CACHE: a kept job meets the pills of a new run as new tables (the
+ * world makes them again). A new table of a placed pill (not in a tank)
+ * takes the index of the job's pill on the same square, so the kept parts
+ * (their pill indices: chains, square reads, rays) name the same pill, and
+ * the re-read and the callbacks (is_ally, cover) see the pill now. */
+static void pc_pill_remap(lua_State *L, Job *j) {
+    if (j->npills <= 0) return;
+    lua_getfield(L, S_INP, "pills");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    int lst = lua_gettop(L);
+    unsigned char *taken = (unsigned char *)calloc((size_t)j->npills + 1, 1);
+    if (!taken) { lua_pop(L, 1); return; }
+    int n = (int)lua_objlen(L, lst);
+    /* pass 0: the indices of tables the job knows; pass 1: the new tables */
+    for (int pass = 0; pass < 2; pass++)
+    for (int i = 1; i <= n; i++) {
+        lua_rawgeti(L, lst, i);
+        int t = lua_gettop(L);
+        if (lua_istable(L, t)) {
+            lua_pushvalue(L, t);
+            lua_rawget(L, S_PIDX);
+            int known = lua_type(L, -1) == LUA_TNUMBER;
+            if (known && pass == 0) { int k = (int)lua_tonumber(L, -1); if (k >= 1 && k <= j->npills) taken[k] = 1; }
+            lua_pop(L, 1);
+            if (!known && pass == 1) {
+                Pill q; memset(&q, 0, sizeof(q));
+                pill_read(L, t, &q);
+                if (q.has_mx && !q.in_tank) {
+                    for (int k = 1; k <= j->npills; k++) {
+                        const Pill *o = j->pills[k];
+                        if (taken[k] || !o->has_mx || o->in_tank || o->mx != q.mx || o->my != q.my) continue;
+                        taken[k] = 1;
+                        lua_pushvalue(L, t); lua_rawseti(L, S_PILLS, k);
+                        lua_pushvalue(L, t); lua_pushinteger(L, k); lua_rawset(L, S_PIDX);
+                        break;
+                    }
+                }
+            }
+        }
+        lua_pop(L, 1);
+    }
+    free(taken);
+    lua_pop(L, 1);
+}
+
+static int l_area_sig(lua_State *L) {
+    int x0 = (int)luaL_checknumber(L, 1), y0 = (int)luaL_checknumber(L, 2);
+    int x1 = (int)luaL_checknumber(L, 3), y1 = (int)luaL_checknumber(L, 4);
+    lua_getfield(L, LUA_REGISTRYINDEX, "winbolo_world_ptr_ptr");
+    const unsigned char **wpp = (const unsigned char **)lua_touserdata(L, -1);
+    lua_pop(L, 1);
+    if (!wpp || !*wpp) { lua_pushnil(L); return 1; }
+    const unsigned char *w = *wpp;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > 255) x1 = 255;
+    if (y1 > 255) y1 = 255;
+    uint32_t ht = 2166136261u, hf = 2166136261u;
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            unsigned t = w[y * 256 + x] & 0x0F;
+            if (t == 5 || t == 13) {           /* FOREST, MINE_FOREST */
+                hf = (hf ^ (uint32_t)(y * 256 + x)) * 16777619u;
+                t += 2;                        /* GRASS, MINE_GRASS */
+            }
+            ht = (ht ^ t) * 16777619u;
+        }
+    }
+    lua_pushnumber(L, (double)ht);
+    lua_pushnumber(L, (double)hf);
+    return 2;
+}
+
+
+/* ── PT2_V2_CACHE watch area ────────────────────────────────────────
+ * An entry's watch (pilltake_v2.lua pc_cache, pc_finish): wm per square,
+ * PCW_TERRAIN = a terrain or base change here drops the entry,
+ * PCW_PILL = a pill here (or a pill change here) drops it; snap the map
+ * at the group run's start. */
+enum { PCW_TERRAIN = 1, PCW_PILL = 2 };
+typedef struct { unsigned char wm[PT2_MAP_SQ]; unsigned char snap[PT2_MAP_SQ]; int has_snap; } PWatch;
+
+static const unsigned char *pc_world(lua_State *L) {
+    lua_getfield(L, LUA_REGISTRYINDEX, "winbolo_world_ptr_ptr");
+    const unsigned char **wpp = (const unsigned char **)lua_touserdata(L, -1);
+    lua_pop(L, 1);
+    return (wpp && *wpp) ? *wpp : NULL;
+}
+
+/* pc_watch_new(): a new watch (no map: nil) */
+static int l_pc_watch_new(lua_State *L) {
+    if (!pc_world(L)) { lua_pushnil(L); return 1; }
+    PWatch *w = (PWatch *)lua_newuserdata(L, sizeof(PWatch));
+    memset(w, 0, sizeof(*w));
+    luaL_newmetatable(L, "gh_pt2_v2_watch_mt");
+    lua_setmetatable(L, -2);
+    return 1;
+}
+
+/* pc_snap(W): the map now into W's snap; false with no map */
+static int l_pc_snap(lua_State *L) {
+    PWatch *w = (PWatch *)luaL_checkudata(L, 1, "gh_pt2_v2_watch_mt");
+    const unsigned char *m = pc_world(L);
+    if (!m) { lua_pushboolean(L, 0); return 1; }
+    memcpy(w->snap, m, PT2_MAP_SQ);
+    w->has_snap = 1;
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+/* pc_wsig(W, snap): the terrain hash over the PCW_TERRAIN squares (forest
+ * read as grass) and the forest squares' hash; of the snap or the map now */
+static int l_pc_wsig(lua_State *L) {
+    PWatch *w = (PWatch *)luaL_checkudata(L, 1, "gh_pt2_v2_watch_mt");
+    const unsigned char *m = lua_toboolean(L, 2) ? (w->has_snap ? w->snap : NULL) : pc_world(L);
+    if (!m) { lua_pushnil(L); return 1; }
+    uint32_t ht = 2166136261u, hf = 2166136261u;
+    for (int k = 0; k < PT2_MAP_SQ; k++) {
+        if (!(w->wm[k] & PCW_TERRAIN)) continue;
+        unsigned t = m[k] & 0x0F;
+        if (t == 5 || t == 13) {               /* FOREST, MINE_FOREST */
+            hf = (hf ^ (uint32_t)k) * 16777619u;
+            t += 2;                            /* GRASS, MINE_GRASS */
+        }
+        ht = (ht ^ (uint32_t)k) * 16777619u;
+        ht = (ht ^ t) * 16777619u;
+    }
+    lua_pushnumber(L, (double)ht);
+    lua_pushnumber(L, (double)hf);
+    return 2;
+}
+
+/* pc_wdiff(W, max) (log only, PT2_V2_CACHE_DROP_LOG): the PCW_TERRAIN
+ * squares where the map now differs from W's snap, as pc_wsig reads them.
+ * Returns n (all changed), nt (terrain hash changes), nf (forest only) and
+ * a list of at most max { k, old, new, kind } (kind 1 = terrain, 2 =
+ * forest only; old/new are the tile type, m & 0x0F, or 255 for the sea). */
+static int l_pc_wdiff(lua_State *L) {
+    PWatch *w = (PWatch *)luaL_checkudata(L, 1, "gh_pt2_v2_watch_mt");
+    int mx = (int)luaL_optinteger(L, 2, 8);
+    const unsigned char *m = pc_world(L);
+    if (!m || !w->has_snap) { lua_pushnil(L); return 1; }
+    int n = 0, nt = 0, nf = 0, i = 0;
+    lua_createtable(L, mx > 0 ? mx : 0, 0);
+    for (int k = 0; k < PT2_MAP_SQ; k++) {
+        if (!(w->wm[k] & PCW_TERRAIN)) continue;
+        unsigned a = w->snap[k] & 0x0F, b = m[k] & 0x0F;
+        int fa = (a == 5 || a == 13), fb = (b == 5 || b == 13);
+        unsigned ga = fa ? a + 2 : a, gb = fb ? b + 2 : b;
+        int kind = (ga != gb) ? 1 : (fa != fb) ? 2 : 0;
+        if (!kind) continue;
+        n++; if (kind == 1) nt++; else nf++;
+        if (i < mx) {
+            lua_createtable(L, 4, 0);
+            lua_pushinteger(L, k); lua_rawseti(L, -2, 1);
+            lua_pushinteger(L, w->snap[k] == 0xFF ? 255 : (int)a); lua_rawseti(L, -2, 2);
+            lua_pushinteger(L, m[k] == 0xFF ? 255 : (int)b); lua_rawseti(L, -2, 3);
+            lua_pushinteger(L, kind); lua_rawseti(L, -2, 4);
+            lua_rawseti(L, -2, ++i);
+        }
+    }
+    lua_pushinteger(L, n); lua_pushinteger(L, nt); lua_pushinteger(L, nf);
+    lua_pushvalue(L, -4);
+    return 4;
+}
+
+/* pc_wq(W, mx, my): the watch bits of a square (0 off the map) */
+static int l_pc_wq(lua_State *L) {
+    PWatch *w = (PWatch *)luaL_checkudata(L, 1, "gh_pt2_v2_watch_mt");
+    double mx = luaL_checknumber(L, 2), my = luaL_checknumber(L, 3);
+    int v = 0;
+    if (mx >= 0 && mx <= 255 && my >= 0 && my <= 255 && mx == floor(mx) && my == floor(my))
+        v = w->wm[(int)my * 256 + (int)mx];
+    lua_pushinteger(L, v);
+    return 1;
+}
+
+static void pc_disk(PWatch *w, int cx, int cy, double r, int bit) {
+    int ri = (int)ceil(r);
+    double r2 = r * r;
+    for (int dy = -ri; dy <= ri; dy++) {
+        int y = cy + dy;
+        if (y < 0 || y > 255) continue;
+        for (int dx = -ri; dx <= ri; dx++) {
+            int x = cx + dx;
+            if (x < 0 || x > 255) continue;
+            if ((double)(dx * dx + dy * dy) <= r2) w->wm[y * 256 + x] |= (unsigned char)bit;
+        }
+    }
+}
+
+/* pc_watch(job, W, reach, margin, pills): W's watch from the job's marks.
+ * reach: the pill reach in squares (pill_range + range_margin); margin:
+ * PT2_V2_CACHE_MARGIN; pills: { x1, y1, x2, y2, ... } the placed pills'
+ * squares (at the run's start). The watched pills: the group pills, and
+ * each pill within reach + margin of a ring point. PCW_TERRAIN: each
+ * watched pill's disk (reach + margin), each ring point's disk (margin),
+ * and every square a store run read. PCW_PILL: the watched pills' squares
+ * and every square within reach + margin of a ring point (a pill that
+ * comes there can shoot it). Returns the watched pills, the PCW_TERRAIN
+ * squares, and per read kind the read squares outside the disks. */
+static int l_pc_watch(lua_State *L) {
+    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
+    PWatch *w = (PWatch *)luaL_checkudata(L, 2, "gh_pt2_v2_watch_mt");
+    double reach = luaL_checknumber(L, 3), margin = luaL_checknumber(L, 4);
+    luaL_checktype(L, 5, LUA_TTABLE);
+    memset(w->wm, 0, PT2_MAP_SQ);
+    const unsigned char *rp = j->rpm;
+    double R1 = reach + margin;
+    int ns = 0, nt = 0, nring = 0;
+    int out[7] = { 0, 0, 0, 0, 0, 0, 0 };
+    if (rp) {
+        for (int k = 0; k < PT2_MAP_SQ; k++) {
+            if (rp[k] & PCM_RING) { pc_disk(w, k & 255, k >> 8, R1, PCW_PILL); nring++; }
+        }
+        /* the watched pills: their disks */
+        int n = (int)lua_objlen(L, 5);
+        for (int i = 1; i + 1 <= n; i += 2) {
+            lua_rawgeti(L, 5, i); lua_rawgeti(L, 5, i + 1);
+            double px = lua_tonumber(L, -2), py = lua_tonumber(L, -1);
+            lua_pop(L, 2);
+            if (!(px >= 0 && px <= 255 && py >= 0 && py <= 255)) continue;
+            int k = (int)py * 256 + (int)px;
+            if ((w->wm[k] & PCW_PILL) || (rp[k] & PCM_GROUP)) { pc_disk(w, (int)px, (int)py, R1, PCW_TERRAIN); ns++; }
+        }
+        for (int k = 0; k < PT2_MAP_SQ; k++) {
+            if (rp[k] & PCM_GROUP) { w->wm[k] |= PCW_PILL; pc_disk(w, k & 255, k >> 8, R1, PCW_TERRAIN); }
+            if (rp[k] & PCM_RING) pc_disk(w, k & 255, k >> 8, margin, PCW_TERRAIN);
+        }
+        /* the reads outside the disks (by kind), then watched too */
+        for (int k = 0; k < PT2_MAP_SQ; k++) {
+            int r = rp[k] & PCM_READS;
+            if (!r) continue;
+            if (!(w->wm[k] & PCW_TERRAIN)) {
+                for (int b = 2; b < 7; b++) if (r & (1 << b)) out[b] += 1;
+                w->wm[k] |= PCW_TERRAIN | PCW_PILL;
+            }
+        }
+        for (int k = 0; k < PT2_MAP_SQ; k++) if (w->wm[k] & PCW_TERRAIN) { nt++; w->wm[k] |= PCW_PILL; }
+    }
+    lua_pushinteger(L, ns);
+    lua_pushinteger(L, nt);
+    lua_pushinteger(L, nring);
+    lua_createtable(L, 0, 5);
+    static const char *nm[7] = { NULL, NULL, "tt", "po", "sqf", "base", "walk" };
+    for (int b = 2; b < 7; b++) { lua_pushinteger(L, out[b]); lua_setfield(L, -2, nm[b]); }
+    return 4;
+}
+
+
+/* ── PT2_V2_CACHE_PART_LOG (log only): the parts of a store run ─────── */
+typedef struct { int kind, slot_k, deg10, x, y, ox, oy, home; double t; int rd0, nrd, ch0, nch; } PPo;
+typedef struct {
+    int nobj; PPo *o; uint32_t *rd; int *ch;
+    int nslot; PccSlot slot[PCC_MAXSLOT];
+    unsigned char snap[PT2_MAP_SQ]; int has_snap;
+} PPart;
+
+static int part_gc(lua_State *L) {
+    PPart *p = (PPart *)lua_touserdata(L, 1);
+    free(p->o); free(p->rd); free(p->ch);
+    p->o = NULL; p->rd = NULL; p->ch = NULL; p->nobj = 0;
+    return 0;
+}
+
+static int pcc_member(int kind) {
+    return kind == PO_POINT || kind == PO_FILT || kind == PO_POST || kind == PO_PLAN || kind == PO_ALEV;
+}
+
+static int pcc_sel(PObj *o, PObj ***lst, int *n, int *cap) {
+    if (o->qi >= 0) return 1;
+    if (!pcc_grow((void **)lst, cap, *n + 1, sizeof(PObj *))) return 0;
+    o->qi = *n;
+    (*lst)[(*n)++] = o;
+    for (int i = 0; i < o->nch; i++) if (!pcc_sel(o->ch[i], lst, n, cap)) return 0;
+    return 1;
+}
+
+static void part_home(PPart *p, int i, int h) {
+    PPo *o = &p->o[i];
+    for (int c = 0; c < o->nch; c++) {
+        int ci = p->ch[o->ch0 + c];
+        PPo *q = &p->o[ci];
+        if (q->home < 0 && !pcc_member(q->kind)) { q->home = h; part_home(p, ci, h); }
+    }
+}
+
+static const char *s_po_name[PO_N] = { "-", "ray", "point", "cwm", "filt", "post", "plan", "alev" };
+
+/* pc_part_make(job, W [, k]): the parts the job's last run used (only
+ * slot k's, with k), and W's snap (the run's start). Returns the part (nil
+ * with no parts), an info table (counts and bytes, of the part and of the
+ * job's whole part list) and the slots { { k, finish, co, wsig, skh, t } }. */
+static int l_pc_part_make(lua_State *L) {
+    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
+    PWatch *w = (PWatch *)luaL_checkudata(L, 2, "gh_pt2_v2_watch_mt");
+    int has_k = !lua_isnoneornil(L, 3);
+    int fk = has_k ? (int)luaL_checkinteger(L, 3) : -1;
+    PccJob *pj = j->pcc;
+    if (!pj || j->freed) { lua_pushnil(L); return 1; }
+    for (int i = 0; i < pj->nobj; i++) pj->objs[i]->qi = -1;
+    PObj **sel = NULL; int ns = 0, cap = 0, ok = 1;
+    for (int i = 0; i < pj->nobj && ok; i++) {
+        PObj *o = pj->objs[i];
+        if (pcc_member(o->kind) && o->run == pj->run && (!has_k || o->slot_k == fk)) ok = pcc_sel(o, &sel, &ns, &cap);
+    }
+    if (!ok || ns == 0) { free(sel); lua_pushnil(L); return 1; }
+    int nrd = 0, nch = 0;
+    for (int i = 0; i < ns; i++) { nrd += sel[i]->nrd; nch += sel[i]->nch; }
+    PPart *p = (PPart *)lua_newuserdata(L, sizeof(PPart));
+    memset(p, 0, sizeof(*p));
+    if (luaL_newmetatable(L, "gh_pt2_v2_part_mt")) {
+        lua_pushcfunction(L, part_gc);
+        lua_setfield(L, -2, "__gc");
+    }
+    lua_setmetatable(L, -2);
+    p->o = (PPo *)calloc((size_t)ns, sizeof(PPo));
+    p->rd = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)(nrd > 0 ? nrd : 1));
+    p->ch = (int *)malloc(sizeof(int) * (size_t)(nch > 0 ? nch : 1));
+    if (!p->o || !p->rd || !p->ch) { free(sel); lua_pop(L, 1); lua_pushnil(L); return 1; }
+    p->nobj = ns;
+    int ri = 0, ci = 0;
+    for (int i = 0; i < ns; i++) {
+        PObj *s = sel[i];
+        PPo *o = &p->o[i];
+        o->kind = s->kind; o->slot_k = s->slot_k; o->deg10 = s->deg10;
+        o->x = s->x; o->y = s->y; o->ox = s->ox; o->oy = s->oy; o->t = s->t;
+        o->home = pcc_member(s->kind) ? i : -1;
+        o->rd0 = ri; o->nrd = s->nrd;
+        memcpy(p->rd + ri, s->rd, sizeof(uint32_t) * (size_t)s->nrd); ri += s->nrd;
+        o->ch0 = ci; o->nch = s->nch;
+        for (int c = 0; c < s->nch; c++) p->ch[ci++] = s->ch[c]->qi;
+    }
+    free(sel);
+    for (int i = 0; i < ns; i++) if (pcc_member(p->o[i].kind)) part_home(p, i, i);
+    memcpy(p->snap, w->snap, PT2_MAP_SQ);
+    p->has_snap = w->has_snap;
+    for (int s = 0; s < pj->nslot; s++) {
+        if (pj->slot[s].run != pj->run || (has_k && pj->slot[s].k != fk)) continue;
+        p->slot[p->nslot++] = pj->slot[s];
+    }
+    /* info */
+    lua_createtable(L, 0, 24);
+    int cnt[PO_N] = { 0 }, allc[PO_N] = { 0 };
+    double rdk[PO_N] = { 0 }, allrd = 0, allb = 0, b = 0;
+    for (int i = 0; i < ns; i++) {
+        cnt[p->o[i].kind]++; rdk[p->o[i].kind] += p->o[i].nrd;
+        b += (double)sizeof(PObj) + 4.0 * p->o[i].nrd + 8.0 * p->o[i].nch;
+    }
+    for (int i = 0; i < pj->nobj; i++) {
+        PObj *o = pj->objs[i];
+        allc[o->kind]++; allrd += o->nrd;
+        allb += (double)sizeof(PObj) + 4.0 * o->caprd + 8.0 * o->capch;
+    }
+    char nm[32];
+    for (int k = 1; k < PO_N; k++) {
+        snprintf(nm, sizeof(nm), "n_%s", s_po_name[k]); setnum(L, nm, cnt[k]);
+        snprintf(nm, sizeof(nm), "rd_%s", s_po_name[k]); setnum(L, nm, rdk[k]);
+        snprintf(nm, sizeof(nm), "all_%s", s_po_name[k]); setnum(L, nm, allc[k]);
+    }
+    setnum(L, "bytes", b); setnum(L, "all_rd", allrd); setnum(L, "all_bytes", allb);
+    setnum(L, "all_n", pj->nobj);
+    /* slots */
+    double *th = (double *)calloc((size_t)ns, sizeof(double));
+    lua_createtable(L, p->nslot, 0);
+    for (int s = 0; s < p->nslot; s++) {
+        double t = 0;
+        for (int i = 0; i < ns; i++) {
+            PPo *o = &p->o[i];
+            int h = o->home;
+            if (h >= 0 && p->o[h].slot_k == p->slot[s].k) t += o->t;
+        }
+        lua_createtable(L, 0, 6);
+        setnum(L, "k", p->slot[s].k);
+        setnum(L, "finish", p->slot[s].finish);
+        setnum(L, "co", p->slot[s].co);
+        char hx[40];
+        snprintf(hx, sizeof(hx), "%016llx", (unsigned long long)p->slot[s].wsig);
+        lua_pushstring(L, hx); lua_setfield(L, -2, "wsig");
+        snprintf(hx, sizeof(hx), "%016llx", (unsigned long long)p->slot[s].skh);
+        lua_pushstring(L, hx); lua_setfield(L, -2, "skh");
+        setnum(L, "t", t);
+        lua_rawseti(L, -2, s + 1);
+    }
+    free(th);
+    return 3;
+}
+
+enum { CH_T = 1, CH_F = 2, CH_B = 4, CH_PO = 8, CH_PA = 16 };
+enum { WH_P = 1, WH_B = 2, WH_T = 4, WH_F = 8 };
+#define WH_HIT (WH_P | WH_B | WH_T)
+typedef struct { int o, n, fh, fa; } PChg;   /* squares (-1 none) */
+
+static uint32_t part_h(const PPart *p, int i, const uint32_t *d, uint32_t *h, unsigned char *st) {
+    if (st[i] == 2) return h[i];
+    if (st[i] == 1) return d[i];   /* a loop: its own hits only */
+    st[i] = 1;
+    uint32_t f = d[i];
+    const PPo *o = &p->o[i];
+    for (int c = 0; c < o->nch; c++) f |= part_h(p, p->ch[o->ch0 + c], d, h, st);
+    h[i] = f; st[i] = 2;
+    return f;
+}
+
+static int part_slot(const PPart *p, int k) {
+    for (int s = 0; s < p->nslot; s++) if (p->slot[s].k == k) return s;
+    return -1;
+}
+
+typedef struct { int key, i; } PKey;
+static int pkey_lt(const void *a, const void *b) {
+    const PKey *x = (const PKey *)a, *y = (const PKey *)b;
+    if (x->key != y->key) return x->key < y->key ? -1 : 1;
+    return x->i < y->i ? -1 : x->i > y->i;
+}
+
+static void part_why(char *buf, size_t n, size_t *at, const char *name, int cells, int kept,
+                     const int *why, double T, double Tk) {
+    if (*at >= n) return;
+    int w = snprintf(buf + *at, n - *at, " %s=%d,%d,%d,%d,%d,%d,%.1f,%.1f", name, cells, kept,
+                     why[0], why[1], why[2], why[3], T, Tk);
+    if (w > 0) *at += (size_t)w;
+}
+static void part_doll(char *buf, size_t n, size_t *at, const char *name, int cells, int kept, int reasm,
+                      int rebuild, const int *why, double T, double Tk) {
+    if (*at >= n) return;
+    int w = snprintf(buf + *at, n - *at, " %s=%d,%d,%d,%d,%d,%d,%d,%d,%.1f,%.1f", name, cells, kept, reasm,
+                     rebuild, why[0], why[1], why[2], why[3], T, Tk);
+    if (w > 0) *at += (size_t)w;
+}
+static void why_add(int *why, int f) {
+    if (f & WH_P) why[0]++; else if (f & WH_B) why[1]++; else if (f & WH_T) why[2]++; else if (f & WH_F) why[3]++;
+}
+
+/* pc_part_q(part, pills, bases, reach, margin [, cmp [, carried]]): which
+ * parts the changes since the part's snap hit. pills: { o_mx, o_my, n_mx,
+ * n_my, fh, fa, ... } one change per 6 (a square -1 = none; fh: a hostile
+ * change as rule B counts it, fa: an ally change); bases: { mx, my, ... }
+ * the changed bases; the map: cmp's snap, else the map now. Rules: O (the
+ * read watch: a pill change on a read square or within reach + margin of a
+ * ring point), B (Andrew: a hostile change within reach of a ring point,
+ * an ally change on a ray's square), B1 (B with reach + margin). Returns
+ * the stats string and { [k] = "fO,fB,fB1,t" } (a slot's whole hits). */
+static int l_pc_part_q(lua_State *L) {
+    PPart *p = (PPart *)luaL_checkudata(L, 1, "gh_pt2_v2_part_mt");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    luaL_checktype(L, 3, LUA_TTABLE);
+    double reach = luaL_checknumber(L, 4), margin = luaL_checknumber(L, 5);
+    PPart *cmp = lua_isuserdata(L, 6) ? (PPart *)luaL_checkudata(L, 6, "gh_pt2_v2_part_mt") : NULL;
+    int carried = lua_toboolean(L, 7);
+    double R1 = reach + margin;
+    const unsigned char *m = cmp ? (cmp->has_snap ? cmp->snap : NULL) : pc_world(L);
+    int ns = p->nobj;
+    unsigned char *chg = (unsigned char *)calloc(PT2_MAP_SQ, 1);
+    uint32_t *d = (uint32_t *)calloc((size_t)ns + 1, sizeof(uint32_t));
+    uint32_t *h = (uint32_t *)calloc((size_t)ns + 1, sizeof(uint32_t));
+    uint32_t *mg = (uint32_t *)calloc((size_t)ns + 1, sizeof(uint32_t));
+    double *th = (double *)calloc((size_t)ns + 1, sizeof(double));
+    unsigned char *st = (unsigned char *)calloc((size_t)ns + 1, 1);
+    PKey *ks = (PKey *)calloc((size_t)ns + 1, sizeof(PKey));
+    PChg pc[256]; int npc = 0;
+    if (!chg || !d || !h || !mg || !th || !st || !ks) {
+        free(chg); free(d); free(h); free(mg); free(th); free(st); free(ks);
+        lua_pushnil(L); return 1;
+    }
+    int nterr = 0, nfor = 0;
+    if (m && p->has_snap) {
+        for (int k = 0; k < PT2_MAP_SQ; k++) {
+            unsigned a = p->snap[k] & 0x0F, b = m[k] & 0x0F;
+            if (a == b) continue;
+            int fa = (a == 5 || a == 13), fb = (b == 5 || b == 13);
+            unsigned ga = fa ? a + 2 : a, gb = fb ? b + 2 : b;
+            if (ga != gb) { chg[k] |= CH_T; nterr++; }
+            else if (fa != fb) { chg[k] |= CH_F; nfor++; }
+        }
+    }
+    int nb = (int)lua_objlen(L, 3);
+    for (int i = 1; i + 1 <= nb; i += 2) {
+        lua_rawgeti(L, 3, i); lua_rawgeti(L, 3, i + 1);
+        int x = (int)lua_tonumber(L, -2), y = (int)lua_tonumber(L, -1);
+        lua_pop(L, 2);
+        if (x >= 0 && x <= 255 && y >= 0 && y <= 255) chg[y * 256 + x] |= CH_B;
+    }
+    int np = (int)lua_objlen(L, 2);
+    for (int i = 1; i + 5 <= np && npc < 256; i += 6) {
+        double v[6];
+        for (int q = 0; q < 6; q++) { lua_rawgeti(L, 2, i + q); v[q] = lua_tonumber(L, -1); lua_pop(L, 1); }
+        PChg *c = &pc[npc++];
+        c->o = (v[0] >= 0 && v[0] <= 255 && v[1] >= 0 && v[1] <= 255) ? (int)v[1] * 256 + (int)v[0] : -1;
+        c->n = (v[2] >= 0 && v[2] <= 255 && v[3] >= 0 && v[3] <= 255) ? (int)v[3] * 256 + (int)v[2] : -1;
+        c->fh = v[4] != 0; c->fa = v[5] != 0;
+        if (c->o >= 0) { chg[c->o] |= CH_PO; if (c->fa) chg[c->o] |= CH_PA; }
+        if (c->n >= 0) { chg[c->n] |= CH_PO; if (c->fa) chg[c->n] |= CH_PA; }
+    }
+    /* each part's own hits: d (O | B << 4 | B1 << 8), mg the margin disks */
+    int mr = (int)ceil(margin);
+    for (int i = 0; i < ns; i++) {
+        const PPo *o = &p->o[i];
+        int why = 0, pO = 0, pB = 0;
+        for (int r = 0; r < o->nrd; r++) {
+            uint32_t v = p->rd[o->rd0 + r];
+            int c = chg[v >> 8];
+            if (!c) continue;
+            int bits = (int)(v & 255u);
+            if ((c & CH_T) && (bits & (PR_T | PR_W))) why |= WH_T;
+            if ((c & CH_F) && (bits & PR_W)) why |= WH_F;
+            if ((c & CH_B) && (bits & PR_B)) why |= WH_B;
+            if (c & CH_PO) pO = 1;
+            if ((c & CH_PA) && o->kind == PO_RAY) pB = 1;
+        }
+        uint32_t f0 = (uint32_t)(why | (pO ? WH_P : 0)), f1 = (uint32_t)(why | (pB ? WH_P : 0)), f2 = f1;
+        if (o->kind == PO_POINT && o->x >= 0) {
+            for (int c = 0; c < npc; c++) {
+                int sq[2] = { pc[c].o, pc[c].n };
+                for (int q = 0; q < 2; q++) {
+                    if (sq[q] < 0) continue;
+                    double dx = (sq[q] & 255) - o->x, dy = (sq[q] >> 8) - o->y, d2 = dx * dx + dy * dy;
+                    if (d2 <= R1 * R1) { f0 |= WH_P; if (pc[c].fh) f2 |= WH_P; }
+                    if (pc[c].fh && d2 <= reach * reach) f1 |= WH_P;
+                }
+            }
+            int cx[2] = { o->x, o->ox }, cy[2] = { o->y, o->oy };
+            int mw = 0;
+            for (int q = 0; q < 2; q++) {
+                if (cx[q] < 0) continue;
+                for (int dy = -mr; dy <= mr; dy++) for (int dx = -mr; dx <= mr; dx++) {
+                    if ((double)(dx * dx + dy * dy) > margin * margin) continue;
+                    int x = cx[q] + dx, y = cy[q] + dy;
+                    if (x < 0 || x > 255 || y < 0 || y > 255) continue;
+                    int c = chg[y * 256 + x];
+                    if (c & CH_T) mw |= WH_T;
+                    if (c & CH_B) mw |= WH_B;
+                    if (c & CH_PO) mw |= WH_P;   /* O: a pill there is in reach + margin too */
+                }
+            }
+            mg[i] = (uint32_t)(mw | ((mw & ~WH_P) << 4) | ((mw & ~WH_P) << 8));
+        }
+        if (o->kind == PO_ALEV) {
+            for (int c = 0; c < npc; c++) {
+                if (pc[c].o != o->slot_k && pc[c].n != o->slot_k) continue;
+                f0 |= WH_P;
+                if (pc[c].fh) { f1 |= WH_P; f2 |= WH_P; }
+            }
+        }
+        d[i] = f0 | (f1 << 4) | (f2 << 8);
+    }
+    for (int i = 0; i < ns; i++) part_h(p, i, d, h, st);
+    for (int i = 0; i < ns; i++) if (p->o[i].home >= 0) th[p->o[i].home] += p->o[i].t;
+
+    char buf[4096]; size_t at = 0;
+    at += (size_t)snprintf(buf, sizeof(buf), "nobj=%d nterr=%d nfor=%d npill=%d nbase=%d", ns, nterr, nfor, npc, nb / 2);
+    /* the partitions: P1 (slot), P2 (slot, 60 deg), P3 (slot, 30 deg) */
+    int nsl = p->nslot > 0 ? p->nslot : 1;
+    uint32_t *cf = (uint32_t *)calloc((size_t)nsl * 13, sizeof(uint32_t));
+    double *ct = (double *)calloc((size_t)nsl * 13, sizeof(double));
+    unsigned char *cn = (unsigned char *)calloc((size_t)nsl * 13, 1);
+    int pushed = 0;
+    if (cf && ct && cn) {
+    static const char *rn[3] = { "O", "B", "B1" };
+    for (int part = 1; part <= 3; part++) {
+        memset(cf, 0, sizeof(uint32_t) * (size_t)nsl * 13);
+        memset(ct, 0, sizeof(double) * (size_t)nsl * 13);
+        memset(cn, 0, (size_t)nsl * 13);
+        for (int i = 0; i < ns; i++) {
+            const PPo *o = &p->o[i];
+            if (!pcc_member(o->kind)) continue;
+            int s = part_slot(p, o->slot_k);
+            if (s < 0) continue;
+            int c;
+            if (part == 1 || o->deg10 < 0) c = 12;
+            else {
+                int s12 = (o->deg10 / 300) % 12;
+                c = part == 2 ? s12 / 2 : s12;
+            }
+            cf[s * 13 + c] |= h[i] | mg[i];
+            ct[s * 13 + c] += th[i];
+            cn[s * 13 + c] = 1;
+        }
+        for (int r = 0; r < 3; r++) {
+            int cells = 0, kept = 0, why[4] = { 0, 0, 0, 0 };
+            double T = 0, Tk = 0;
+            for (int s = 0; s < p->nslot; s++) {
+                int fa = (int)((cf[s * 13 + 12] >> (4 * r)) & 15u);
+                if (part == 1) {
+                    cells++;
+                    T += ct[s * 13 + 12];
+                    why_add(why, fa);
+                    if (!(fa & WH_HIT)) { kept++; Tk += ct[s * 13 + 12]; }
+                    continue;
+                }
+                T += ct[s * 13 + 12];
+                if (!(fa & WH_HIT)) Tk += ct[s * 13 + 12];
+                for (int c = 0; c < 12; c++) {
+                    if (!cn[s * 13 + c]) continue;
+                    int f = (int)((cf[s * 13 + c] >> (4 * r)) & 15u) | fa;
+                    cells++;
+                    T += ct[s * 13 + c];
+                    why_add(why, f);
+                    if (!(f & WH_HIT)) { kept++; Tk += ct[s * 13 + c]; }
+                }
+            }
+            char nm[16];
+            snprintf(nm, sizeof(nm), "P%d%s", part, rn[r]);
+            part_why(buf, sizeof(buf), &at, nm, cells, kept, why, T, Tk);
+        }
+    }
+    /* the slot table: P1's hits per slot */
+    lua_pushnil(L);    /* the string goes here */
+    lua_createtable(L, 0, p->nslot);
+    {
+        /* again the P1 cells */
+        memset(cf, 0, sizeof(uint32_t) * (size_t)nsl * 13);
+        memset(ct, 0, sizeof(double) * (size_t)nsl * 13);
+        for (int i = 0; i < ns; i++) {
+            const PPo *o = &p->o[i];
+            if (!pcc_member(o->kind)) continue;
+            int s = part_slot(p, o->slot_k);
+            if (s < 0) continue;
+            cf[s * 13 + 12] |= h[i] | mg[i];
+            ct[s * 13 + 12] += th[i];
+        }
+        for (int s = 0; s < p->nslot; s++) {
+            char sv[96];
+            uint32_t f = cf[s * 13 + 12];
+            snprintf(sv, sizeof(sv), "%u,%u,%u,%.1f", f & 15u, (f >> 4) & 15u, (f >> 8) & 15u, ct[s * 13 + 12]);
+            lua_pushstring(L, sv);
+            lua_rawseti(L, -2, p->slot[s].k);
+        }
+    }
+    /* the dolls (no margin disks): D1 rays, D1c centre wedges, D2 ring
+     * points (a ring angle's evaluates and filter), D3 60 deg slices, D4 the
+     * slot's A level, D5 the slot's plans and later work */
+    {
+        int nk = 0;
+        for (int i = 0; i < ns; i++) {
+            const PPo *o = &p->o[i];
+            if ((o->kind == PO_POINT || o->kind == PO_FILT) && o->deg10 >= 0) {
+                int s = part_slot(p, o->slot_k);
+                if (s < 0) continue;
+                ks[nk].key = s * 4000 + o->deg10; ks[nk].i = i; nk++;
+            }
+        }
+        qsort(ks, (size_t)nk, sizeof(PKey), pkey_lt);
+        static const char *dn[2] = { "O", "B" };
+        for (int r = 0; r < 2; r++) {
+            int sh = 4 * r;
+            int why[4];
+            double Tall = 0, Tlost = 0;
+            for (int i = 0; i < ns; i++) Tall += p->o[i].t;
+            /* D1, D1c */
+            for (int kind = PO_RAY; kind <= PO_CWM; kind += 2) {
+                int cells = 0, kept = 0, reasm = 0, dir = 0; double T = 0, Tk = 0;
+                memset(why, 0, sizeof(why));
+                for (int i = 0; i < ns; i++) {
+                    const PPo *o = &p->o[i];
+                    if (o->kind != kind) continue;
+                    int f = (int)((d[i] >> sh) & 15u) & WH_HIT;
+                    int fi = (int)((h[i] >> sh) & 15u) & WH_HIT;
+                    cells++; T += o->t;
+                    if (f) { dir++; why_add(why, f); Tlost += o->t; }
+                    else { Tk += o->t; if (fi) reasm++; else kept++; }
+                }
+                char nm[16]; snprintf(nm, sizeof(nm), "%s%s", kind == PO_RAY ? "D1" : "D1c", dn[r]);
+                part_doll(buf, sizeof(buf), &at, nm, cells, kept, reasm, dir, why, T, Tk);
+            }
+            /* D2 and D3 from the sorted ring angles */
+            int c2 = 0, k2 = 0, a2 = 0, b2 = 0, w2[4] = { 0, 0, 0, 0 };
+            double T2 = 0, Tk2 = 0;
+            int c3 = 0, k3 = 0, a3 = 0;
+            double T3 = 0, Tk3 = 0;
+            int *slot_ch = (int *)calloc((size_t)nsl, sizeof(int));
+            for (int a = 0; a < nk;) {
+                int b = a;
+                int s = ks[a].key / 4000;
+                int s6 = ((ks[a].key % 4000) / 300) % 12 / 2;
+                /* a slice: from a while the same slot and 60 deg */
+                while (b < nk && ks[b].key / 4000 == s && ((ks[b].key % 4000) / 300) % 12 / 2 == s6) b++;
+                int sl_ch = 0; double sl_t = 0;
+                for (int g = a; g < b;) {
+                    int e2 = g;
+                    while (e2 < b && ks[e2].key == ks[g].key) e2++;
+                    int dir = 0, inner = 0; double t = 0;
+                    for (int q = g; q < e2; q++) {
+                        int i = ks[q].i;
+                        dir |= (int)((d[i] >> sh) & 15u) & WH_HIT;
+                        inner |= (int)((h[i] >> sh) & 15u) & WH_HIT;
+                        t += p->o[i].t;
+                    }
+                    c2++; T2 += t; sl_t += t;
+                    if (dir) { b2++; why_add(w2, dir); Tlost += t; sl_ch = 1; }
+                    else {
+                        Tk2 += t;
+                        if (inner) { a2++; sl_ch = 1; } else k2++;
+                    }
+                    g = e2;
+                }
+                c3++; T3 += sl_t;
+                if (sl_ch) { a3++; slot_ch[s] = 1; } else { k3++; Tk3 += sl_t; }
+                a = b;
+            }
+            part_doll(buf, sizeof(buf), &at, r ? "D2B" : "D2O", c2, k2, a2, b2, w2, T2, Tk2);
+            int z[4] = { 0, 0, 0, 0 };
+            part_doll(buf, sizeof(buf), &at, r ? "D3B" : "D3O", c3, k3, a3, 0, z, T3, Tk3);
+            /* D4, D5 per slot */
+            int c4 = 0, k4 = 0, a4 = 0, b4 = 0, w4[4] = { 0, 0, 0, 0 };
+            int c5 = 0, k5 = 0, a5 = 0, b5 = 0, w5[4] = { 0, 0, 0, 0 };
+            double T4 = 0, Tk4 = 0, T5 = 0, Tk5 = 0;
+            for (int s = 0; s < p->nslot; s++) {
+                int dir4 = 0, in4 = 0, dir5 = 0; double t4 = 0, t5 = 0;
+                for (int i = 0; i < ns; i++) {
+                    const PPo *o = &p->o[i];
+                    if (o->slot_k != p->slot[s].k || !pcc_member(o->kind)) continue;
+                    int f = (int)((d[i] >> sh) & 15u), fi = (int)((h[i] >> sh) & 15u);
+                    if (o->kind == PO_ALEV) { dir4 |= f & WH_HIT; in4 |= fi & WH_HIT; t4 += o->t; }
+                    else if (o->kind == PO_PLAN || o->kind == PO_POST) { dir5 |= f; t5 += o->t; }
+                }
+                if (carried) dir5 |= WH_P;
+                c4++; T4 += t4;
+                if (dir4) { b4++; why_add(w4, dir4); Tlost += t4; }
+                else { Tk4 += t4; if (in4 || slot_ch[s]) a4++; else k4++; }
+                c5++; T5 += t5;
+                if (dir5) { b5++; why_add(w5, dir5); Tlost += t5; }
+                else { Tk5 += t5; if (dir4 || in4 || slot_ch[s]) a5++; else k5++; }
+            }
+            free(slot_ch);
+            part_doll(buf, sizeof(buf), &at, r ? "D4B" : "D4O", c4, k4, a4, b4, w4, T4, Tk4);
+            part_doll(buf, sizeof(buf), &at, r ? "D5B" : "D5O", c5, k5, a5, b5, w5, T5, Tk5);
+            if (at < sizeof(buf)) {
+                int w = snprintf(buf + at, sizeof(buf) - at, " DA%s=%.1f,%.1f", dn[r], Tall, Tlost);
+                if (w > 0) at += (size_t)w;
+            }
+        }
+    }
+    lua_pushstring(L, buf);
+    lua_replace(L, -3);
+    pushed = 1;
+    }
+    free(cf); free(ct); free(cn);
+    free(chg); free(d); free(h); free(mg); free(th); free(st); free(ks);
+    if (!pushed) { lua_pushstring(L, buf); lua_pushnil(L); }
+    return 2;
+}
+
 static const luaL_Reg gh_pt2_v2_lib[] = {
+    { "area_sig", l_area_sig },
+    { "pc_watch_new", l_pc_watch_new },
+    { "pc_snap", l_pc_snap },
+    { "pc_wsig", l_pc_wsig },
+    { "pc_wq", l_pc_wq },
+    { "pc_wdiff", l_pc_wdiff },
+    { "pc_watch", l_pc_watch },
+    { "pc_part_make", l_pc_part_make },
+    { "pc_part_q", l_pc_part_q },
+    { "pc_free", l_pc_free },
     { "begin", l_begin },
     { "step", l_step },
     { "evaluate", l_evaluate },
     { "slices", l_slices },
     { "prof", l_prof },
     { "prof_take", l_prof_take },
+    { "prof_cut", l_prof_cut },
     { NULL, NULL }
 };
 
