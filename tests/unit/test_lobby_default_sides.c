@@ -1350,3 +1350,23 @@ int run_lobby_ds_bot_start_teams(void) {
     UT_ASSERT(start_teams_are(out, NULL, 0));
     return 0;
 }
+
+/* (19) serverSimStartWantsDefaultBrain, whether the dedicated server looks
+ *      for the default brain file at start-up. -bots alone must find it;
+ *      a server with neither -bots nor an AI policy must not look. */
+int run_lobby_ds_bot_default_brain(void) {
+    /* -bots 2 with -ai no (the default) and no -brain. */
+    UT_ASSERT_MSG(serverSimStartWantsDefaultBrain(false, false, 2),
+                  "-bots 2 alone must look for the default brain");
+    /* -ai yes, with or without -bots. */
+    UT_ASSERT(serverSimStartWantsDefaultBrain(false, true, 0));
+    UT_ASSERT(serverSimStartWantsDefaultBrain(false, true, 2));
+    /* Neither -bots nor -ai: no search, as before. */
+    UT_ASSERT_MSG(!serverSimStartWantsDefaultBrain(false, false, 0),
+                  "no -bots and -ai no must not look for a brain");
+    /* -brain given: never search, whatever else is set. */
+    UT_ASSERT(!serverSimStartWantsDefaultBrain(true, false, 0));
+    UT_ASSERT(!serverSimStartWantsDefaultBrain(true, false, 2));
+    UT_ASSERT(!serverSimStartWantsDefaultBrain(true, true, 2));
+    return 0;
+}

@@ -64,6 +64,12 @@
  * one for the always-present generated "Numbered Bots" pool. */
 int  lobbyBotPoolCount(void);
 
+/* Number of themed pools: indices 0..n-1, which never include the
+ * generated "Numbered Bots" pool (it is index n). The dedicated server's
+ * -bots start-up draws team pools from these only, so a server-started
+ * team never gets "Numbered Bots" names by chance. */
+int  lobbyBotPoolThemedCount(void);
+
 /* Display label for the pool dropdown (e.g. "Famous Painters").
  * Returns "Unknown" for out-of-range indices. */
 const char *lobbyBotPoolLabel(int poolIdx);
@@ -160,14 +166,16 @@ bool lobbyBotPoolsLoadDefault(LobbyBotPoolLoadStats *stats);
 
 /* ── Choosing pools by label (WinBoloDS -botnames "<label>,...") ────
  *
- * How many pools a random pool draw may pick from: indices
- * 0..lobbyBotPoolDrawCount()-1. Normally this is lobbyBotPoolCount(),
- * so the generated "Numbered Bots" pool can be drawn as it always
- * could. After lobbyBotPoolsFilterByLabels keeps some pools, it is the
- * themed count only, so draws pick only from the chosen pools. A client
- * that installs such a server's catalogue gets the same draw count (see
- * LOBBY_BOT_CATALOG_FLAG_THEMED_ONLY). Any other install, and a reset,
- * put it back to lobbyBotPoolCount(). */
+ * How many pools the lobby's Add Bot draw may pick from when it gives a
+ * team its first bot: indices 0..lobbyBotPoolDrawCount()-1. The server's
+ * own team draws do not use this count; they use
+ * lobbyBotPoolThemedCount and never pick "Numbered Bots". Normally this
+ * is lobbyBotPoolCount(), so the Add Bot draw can land on the generated
+ * "Numbered Bots" pool. After lobbyBotPoolsFilterByLabels keeps some
+ * pools, it is the themed count only, so the draw picks only from the
+ * chosen pools. A client that installs such a server's catalogue gets
+ * the same draw count (see LOBBY_BOT_CATALOG_FLAG_THEMED_ONLY). Any
+ * other install, and a reset, put it back to lobbyBotPoolCount(). */
 int  lobbyBotPoolDrawCount(void);
 
 /* Unknown labels a filter call can report by name (more are counted). */

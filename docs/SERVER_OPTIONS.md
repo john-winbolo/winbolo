@@ -1,0 +1,406 @@
+# Dedicated server options
+
+Every command-line option of the dedicated server, `WinBoloDS` (`WinBoloDS.exe`
+on Windows). Running the server without its required options prints a
+shorter form of this list to stderr, from `printArgs()` in
+`src/server/servermain.c`. Where that text and the code that reads the
+options differ, this document describes what the code does.
+
+Option names are matched without regard to case: `-MapDir` is `-mapdir`. An
+option is a single word that starts with one dash. An option that takes a
+value reads the next word on the command line, so a value with spaces in it
+must be quoted.
+
+## Contents
+
+- [Required options](#required-options)
+- [Examples](#examples)
+- [Map and game type](#map-and-game-type)
+- [Game rules and server name](#game-rules-and-server-name)
+- [Lobby and host](#lobby-and-host)
+- [Visibility](#visibility)
+- [Scenarios and mods](#scenarios-and-mods)
+- [Map uploads](#map-uploads)
+- [Script uploads](#script-uploads)
+- [Network and ports](#network-and-ports)
+- [Bots and brains](#bots-and-brains)
+- [Bot names](#bot-names)
+- [Teams](#teams)
+- [Brain debugging and profiling](#brain-debugging-and-profiling)
+- [Map rotation and shutdown](#map-rotation-and-shutdown)
+- [Logging and recording](#logging-and-recording)
+- [Testing and debug options](#testing-and-debug-options)
+
+---
+
+## Required options
+
+A server needs three things: a map, a port and a game type.
+
+| Option | Value | What it does |
+|---|---|---|
+| `-map <File>` | path to a `.map` file | The map to play. Instead of `-map` you can give `-inbuilt`, `-randommap` or `-mapdir` (see [Map and game type](#map-and-game-type)). |
+| `-port <Port>` | UDP port number | The port the server listens on. `-port 0` lets the operating system choose a free port; the server prints the port it got. |
+| `-gametype <T>` | `open`, `tournament` or `strict` | The game type. Any other word is an error and the server does not start. |
+
+When one of the three is missing, or a value is wrong, the server prints
+`Error in command line parameters`, then the option list, and exits.
+
+Two options do not start a server and so need none of the three:
+[`-validate`](#scenarios-and-mods) and [`-pack`](#scenarios-and-mods).
+
+## Examples
+
+A server on the built-in map:
+
+```bash
+./build/WinBoloDS -inbuilt -port 27500 -gametype open
+```
+
+A tournament server that picks a random map from a directory for each game,
+with a name in the game finder, a password, and a recording of each game in
+the existing directory `logs`:
+
+```bash
+./build/WinBoloDS -mapdir maps -port 27500 -gametype tournament \
+    -name "Friday Night" -password secret -log logs
+```
+
+A server with eight bots split into two teams of four, with no Internet
+tracker:
+
+```bash
+./build/WinBoloDS -inbuilt -port 27500 -gametype open \
+    -bots 8 -teams 4,4 -notracker
+```
+
+## Map and game type
+
+The first game's map comes from one source. When more than one is given, the
+first of `-map`, `-inbuilt`, `-randommap`, `-mapdir` in that order wins.
+`-mapdir` given beside `-map` still supplies the maps for the games after
+the first.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-map <File>` | path | none | Loads this map file. A scenario script beside the map is loaded with it (see [Scenarios and mods](#scenarios-and-mods)). |
+| `-inbuilt` | none | off | Plays the built-in map, Everard Island, instead of a map file. |
+| `-mapdir <Dir>` | directory | none | A directory of `.map` files. The server checks every file when it starts and leaves out the ones that are not valid maps. After each game the lobby moves to a map picked at random from the list. With `-map` the first game plays that map; without it the first map is picked at random from the directory. Needs the lobby: with `-nolobby` the server does not start, unless `-maprotate` is given. |
+| `-randommap [type] [seed]` | see below | off | Generates a map instead of loading one. The map name shown in the server information is `rand_<seed>`. |
+| `-randommapsize <N>` | `0`, or `24` to `215` | `0` | The side, in map squares, of the square of land a random map uses. `0` uses the whole map. Any other value, or no value, is an error. Only with `-randommap`; with any other map source the server does not start. |
+| `-gametype <T>` | `open`, `tournament`, `strict` | none (required) | The game type. A scenario script that names its own game type replaces it for that game. |
+
+The forms of `-randommap`:
+
+- `-randommap` on its own picks one of the generators `tournament`,
+  `natural`, `maze` and `fractal` when the server starts, and uses that
+  generator for every game, with a new seed each game.
+- `-randommap tournament`, `natural`, `maze` or `fractal` uses that
+  generator.
+- `-randommap maker` picks one of the Map Maker presets when the server
+  starts and keeps it for every game, with a new seed each game.
+- `-randommap <preset>` uses one Map Maker preset: `berserkir`,
+  `sluggo-tournament`, `slugdeath`, `slugfest`, `sluggo-adventurous`,
+  `sluggo-symmetric`, `stoogefest`, `black-lightning`, `bl-islands`,
+  `deathhand`, `megawatt-tc`, `megawatt-islands`, `mosh-pit`, `palpatine`
+  or `chew-toy`.
+- `-randommap <seed>` makes the map a seed describes. The server prints the
+  seed of every map it generates (`Generated random map with seed: ...`), so
+  a map can be made again. A seed that is not valid stops the server.
+- `-randommap <type> <seed>` gives a generator or preset and a seed.
+
+A word after `-randommap` that is not a generator or preset name is read as
+a seed. Tournament maps always get 16 bases, 16 pillboxes and 16 starts.
+
+## Game rules and server name
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-mines <M>` | `yes` or `no` | `yes` | Whether hidden mines are allowed. Any other word stops the server. |
+| `-ai <AiType>` | `no`, `yes`, `yesAdv`, `yesFull` | `no` | Whether computer tanks (bots and brains) are allowed: `yes` allows them, `yesAdv` gives them an advantage, `yesFull` gives them knowledge of the whole map. With `no`, players cannot add bots in the lobby, but `-bots` still adds its bots. Any other word stops the server. See also [Bots and brains](#bots-and-brains). |
+| `-delay <D>` | seconds | `0` | Delay before the game starts. A negative number is read as `0`. |
+| `-limit <L>` | minutes | no limit | Time limit of the game. `0` or a negative number means no time limit. |
+| `-password <P>` | text | none | Password players must give to join. |
+| `-name <N>` | text | from `WinBolo.json` | Short server name the game finder shows in place of the server's address. Up to 32 bytes of UTF-8 (32 plain letters, fewer accented ones). Without `-name`, the server reads `"Server Name"` in the `[HOSTING]` section of `WinBolo.json` in the working directory. `-name ""` sets no name and does not read the file. |
+| `-desc <D>` | text | from `WinBolo.json` | Longer description the game finder shows beside the name. Up to 200 bytes of UTF-8, less when a long scenario name and many mods fill the reply packet; the server prints a note at startup when the description does not fit. Without `-desc`, the server reads `"Server Description"` in the same file. `-desc ""` sets none. |
+
+Control characters are removed from the name and the description. On
+Windows both are read from the Unicode command line, so letters outside the
+system code page work.
+
+## Lobby and host
+
+By default the server opens a lobby: players join, the host chooses the
+settings, and the game starts from the lobby. After each game the server
+returns to the lobby.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-nolobby` | none | off | No lobby: the game starts as soon as the server is up. Turns off the empty-server reset (`-noemptyreset`). |
+| `-autolock` | none | off | The lobby starts with "lock the game when it starts" turned on. |
+| `-ranked` | none | off | The lobby starts flagged Ranked. Also turns on `-autolock`. A ranked game allows no scripts, so with `-mod`, `-mod-required` or `-mod-locked` the server prints a warning and the lobby is not ranked. A ranked game has no bots: `-bots` is ignored, with a warning. |
+| `-openhost` | none | off | The lobby starts with Open Host on, so any connected player can change lobby settings. |
+| `-firstjoinhost` | none | off | On an empty server the next player to join becomes host. When the host leaves, the next player to join takes the place. |
+| `-lock <list>` | comma-separated names | none | Lobby settings no one can change, the host included. The names are `gametype`, `ai`, `mines`, `timelimit` (or `limit`), `autolock`, `password`, `ranked`, `openhost`, `map`, `pillview`, `baseview`, `allyview`, `classicmode`, `alliesintrees`, `overviewwindow`, `lineofsight`, `smartpings`, `mods`, `positionalsound`. An unknown name prints a warning and is skipped. Locking `pillview`, `baseview`, `allyview`, `alliesintrees`, `overviewwindow`, `lineofsight` or `positionalsound` also locks `classicmode`, because classic mode writes those values. Example: `-lock gametype,ranked,map`. |
+| `-maxplayers <N>` | `1` to `16` | `16` | Most players on the server at once. `0`, a negative number or a number above 16 means 16. |
+| `-maxspectators <N>` | `0` to `255` | `16` | Most spectator connections. `0` turns spectating off. A negative number means 16; a number above 255 means 255. |
+| `-specdelay <S>` | seconds, `0` to `65535` | `90` | How far behind the game spectators see it. `0` shows it live. A negative number means 90. |
+
+## Visibility
+
+What players see of pillboxes, bases and allied tanks. All of these are
+lobby settings; the options set the value the lobby starts with.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-pillview <M>` | `always`, `key`, `decay`, `off` | `key` | When a player sees pillboxes. |
+| `-baseview <M>` | `always`, `key`, `decay`, `off` | `off` | The same for bases. |
+| `-allyview <M>` | `always`, `key`, `decay`, `off` | `off` | The same for allied tanks. |
+| `-pillviewdecay <S>` | seconds, `5` to `600` | `30` | How long a pillbox stays visible under `decay`. |
+| `-baseviewdecay <S>` | seconds, `5` to `600` | `30` | The same for bases. |
+| `-allyviewdecay <S>` | seconds, `5` to `600` | `30` | The same for allied tanks. |
+| `-alliesintrees` | none | off | Allied tanks standing in trees are sent to their allies instead of being held back. Fog of war still applies. |
+| `-overviewwindow <M>` | `expanded`, `classic`, `none` | `classic` | Which block of squares the map overview keeps up to date. |
+| `-lineofsight` | none | off | Buildings and stands of trees block sight inside the overview's live block. |
+| `-positionalsound` | none | off | Sounds tell each player which side they came from and roughly how far away they are. Off means every sound is centred. |
+| `-smartpingsoff` | none | off | The server refuses smart pings. Not changed by `-classicmode`. |
+| `-classicmode` | none | off | Classic Bolo view: `-pillview key`, `-baseview off`, `-allyview off`, allies in trees off, overview window `classic`, line of sight off and positional sound off, in place of whatever those options say. The lobby cannot change them while classic mode is on. |
+
+An unknown mode word prints a warning and uses that option's default. A
+decay value outside 5 to 600 prints a warning and is moved to the nearest
+end of the range.
+
+## Scenarios and mods
+
+The scenario API document describes scenarios, mods and the script list in
+detail: [SCENARIO_API.md](SCENARIO_API.md). The options are:
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-moddir <Dir>` | directory | `data/scenarios` | Directory of `.scenario` packages and loose `.lua` scripts this server offers, read on top of the mods that ship with the build. A directory that does not exist means the server offers none of its own, which is not an error. `-scenariodir` is the old name and still works; `-moddir` wins when both are given. See [Mods](SCENARIO_API.md#mods). |
+| `-mod <Names>` | comma-separated names | none | Mods or scenarios from `-moddir` or the shipped mods to put on every game's script list. A name is the file name, with or without `.scenario.lua`. The host may take one off for a game; the next lobby has it again. May be given more than once. A `-mod` scenario gives way to a map's own scenario. |
+| `-mod-required <Names>` | comma-separated names | none | The same, but the host cannot take these off. Also locks the Mods/Scenario checkbox on. A required scenario replaces a map's own scenario. A name given to both `-mod` and `-mod-required` is required. |
+| `-mod-locked <Names>` | comma-separated names | none | The script list is exactly these and no one can change it: the same as `-lock mods` plus a fixed list. Cannot be given with `-mod` or `-mod-required`; the server does not start. |
+| `-setting [<File>:]<id>=<value>` | see text | none | Chooses a value for one of a scenario script's own settings, as the lobby host would. See below. May be given more than once. |
+| `-noscenarios` | none | off | Loads no scenario script beside any map; every map plays plainly. A map that has a script prints which one was not loaded. `-mod`, `-mod-required` and `-mod-locked` are ignored, with a warning. |
+| `-allow-unsafe-scripts` | none | off | Scenario scripts run with the full Lua standard library, no memory limit, no time limits, and precompiled chunks accepted. This also applies to scripts in uploaded maps and to `-validate`. `-scriptuploads off` still refuses uploads. Only for content you trust. |
+| `-validate <File>` | map or `.lua` file | none | Checks the scenario script beside a map, or a `.lua` script named directly, and exits without starting a server. Prints each problem and each warning; exits 0 when the script is playable, 1 when not. |
+| `-pack <File>` | map file | none | Writes the scenario script beside a map into the map file and exits without starting a server. Exits 0 when the map was packed, 1 when not. See [Packaging](SCENARIO_API.md#packaging). |
+
+All three mod options together take at most 10 scripts and one scenario. A
+mod from any of them keeps the server out of ranked games.
+
+`-setting` takes `<File>:<id>=<value>`, or `<id>=<value>` for the map's own
+script. `<File>` is the script's name as `-mod` takes it. `<value>` is a
+number, `true` or `false` for a true/false setting, or one of the words of a
+choice setting (quote words with spaces). On a `-mod` mod the value is the
+default of every new lobby and the host may change it. On a `-mod-required`
+or `-mod-locked` mod the value is locked. Settings not given stay the
+host's. See [Settings](SCENARIO_API.md#settings). Example:
+
+```bash
+./build/WinBoloDS -inbuilt -port 27500 -gametype open \
+    -mod-required MacBoloRules -setting MacBoloRules:pushback=false
+```
+
+## Map uploads
+
+Maps that players send from the lobby. See [Uploads](SCENARIO_API.md#uploads).
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-uploadpolicy <P>` | `off`, `allow`, `persist` | `allow` | `off` refuses uploads. `allow` plays an uploaded map from memory and drops it at the next map change. `persist` also saves it to disk. An unknown word prints a warning and uses `allow`. |
+| `-uploaddir <Dir>` | directory | `<map root>/Uploads` | Where `persist` saves maps. |
+| `-uploadmaxfiles <N>` | `1` to `255` | `64` | Most saved map files under `persist`. A value outside the range is moved to the nearest end, with a warning. |
+| `-uploadmaxstorage <MB>` | `1` to `4095` | `8` | Most disk space, in megabytes, for saved maps under `persist`. A value outside the range is moved to the nearest end, with a warning. |
+
+## Script uploads
+
+Scripts that players send from the lobby. Scripts run on the server's
+computer, so turn this on only for players you trust.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-scriptuploads <P>` | `off`, `allow`, `persist` | `off` | `off` refuses script uploads and does not run a script carried in a map a player uploaded (the map plays plainly, and each script turned down is named). `allow` keeps uploaded scripts until the server stops. `persist` keeps them on disk. An unknown word prints a warning and uses `off`. |
+| `-scriptuploaddir <Dir>` | directory | `<map root>/Uploads/Scripts` | Where `persist` saves scripts. |
+| `-scriptuploadmaxfiles <N>` | `1` to `255` | `32` | Most saved script files under `persist`. |
+| `-scriptuploadmaxstorage <MB>` | `1` to `4095` | `64` | Most disk space, in megabytes, for saved scripts under `persist`. |
+| `-noscriptsharing` | none | off | Refuses players' requests for a copy of this server's mods and scenarios. |
+
+## Network and ports
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-port <Port>` | UDP port | none (required) | See [Required options](#required-options). |
+| `-addr <Address>` | IP address | none | Address the server binds to and reports, for a computer with more than one address. |
+| `-tracker [<host>[:<port>]]` | host name, optional port | `tracker.winbolo.com:50000` | The Internet tracker the server reports to. The tracker is used by default; `-tracker` on its own changes nothing. `-tracker <host>` uses port 50000. |
+| `-notracker` | none | off | Reports to no tracker. Wins over `-tracker`. |
+| `-upnp` | none | off | Asks the router for a port mapping with UPnP or NAT-PMP. |
+| `-no-natpunch` | none | off | Turns off the keepalive the server sends to the tracker so that players behind NAT can reach it. The keepalive is only sent when the tracker is used. |
+| `-wbnhost <Host>` | host name or URL | from `WinBolo.json` | The WinBolo.net host. A bare host name uses https (`-wbnhost wbn.winbolo.net`); give the scheme to use another (`-wbnhost http://wbn.winbolo.net`). |
+| `-nowinbolonet` | none | off | Takes no part in WinBolo.net game tracking. |
+| `-mdns` | none | off | Advertises the game on the local network with mDNS (`_winbolo._udp.local`). |
+| `-voice <M>` | `on`, `off`, `proximity` | `on` | Voice chat forwarding. `off` drops the voice data a client sends instead of passing it on. `proximity` is not implemented and works the same as `on`. An unknown word prints a warning and uses `on`. |
+| `-no-voice` | none | off | The same as `-voice off`. Wins when both are given. `--no-voice` also works. |
+
+## Bots and brains
+
+Bots are computer tanks run by a Lua brain on the server. A bot needs a
+brain. `-bots` adds its bots whatever `-ai` says, but the lobby only lets
+players add bots when `-ai` is not `no`. `-bots` does not change `-ai`.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-bots <N>` | `0` to `16` | `0` | Number of bots the server adds when it starts. They run the `-brain` brain, or the default brain (see below). A number above 16 means 16; with `-maxbots` the number is cut to that limit, with a warning. On a ranked server (`-ranked`) the server prints `Warning: -bots <N> ignored: a ranked game has no bots` and adds none. |
+| `-maxbots <N>` | `0` to `16` | `0` (no limit) | Most bots in the lobby. Limits players' Add Bot requests and `-bots`. A negative number or one above 16 means no limit. |
+| `-brain <path>` | path to a brain's `init.lua` | see below | The brain every bot runs. |
+| `-mode <key>` | a mode key from the brain's `modes.txt` | see below | Mode for the `-bots` bots. Passed to the brain as a `mode=<key>` token. A key the brain does not declare, or no value, prints a warning and uses the default. |
+| `-difficulty <key>` | a level key of the mode, or `easy`, `medium`, `hard` | the mode's own default | Difficulty for the `-bots` bots. Passed to the brain as a `difficulty=<key>` token. A word that is not a level of the mode prints a warning and uses the default. |
+| `-bot-init <spec>` | `range=path[arg],...` | none | A different brain for some player ids. `range` is `a-b` or `n`; the optional `[arg]` becomes that bot's `BRAIN_INIT` Lua table, as `;`-separated `key=value` pairs, where a bare word means the value `1`. Ids not listed use `-brain`. A spec that cannot be read prints a warning and every bot uses `-brain`. Example: `-bot-init 0-3=brains/A/init.lua,4=brains/B/init.lua[llm]`. |
+| `-threads <N>` | number | number of logical cores | Number of bot-think runners, the main thread included. `1` turns the worker pool off. |
+| `-allow-unsafe-brains` | none | off | Opens the full Lua standard library for brains. By default brains run in a sandbox: no shell, no processes, no native code, and file access only inside the brain's directory. Only for brains you trust. `--allow-unsafe-brains` also works. |
+
+Without `-brain`, the server uses the first of these files that exists,
+relative to the working directory: `Brains/GoalHunter/init.lua`,
+`brains/GoalHunter/init.lua`, `data/Brains/GoalHunter/init.lua`, and prints
+`Auto-discovered brain: <path>`. It looks for them when `-ai` is not `no` or
+`-bots` is above 0. With `-ai no` (the default), no `-brain` and no `-bots`,
+the server has no brain. When `-bots` asks for bots and none of the files
+exists, the server prints
+`Warning: -bots specified but no -brain path given, and no default brain (Brains/GoalHunter/init.lua) was found; no bots added. Use -brain <path> to name one`
+and adds no bots.
+
+Without `-mode`, the bots use the brain's starting mode for the game type:
+in an open game that is the mode the brain's `modes.txt` names as
+`open_default`, otherwise the first mode in that file. The game type is the one the game is actually played under,
+so a scenario that names its own game type decides it.
+
+`-mode`, `-difficulty`, `-bot-init`, `-allow-unsafe-brains`, the options
+under [Teams](#teams) and the options under
+[Brain debugging and profiling](#brain-debugging-and-profiling) only take
+effect when the server has a brain, given with `-brain` or found as above.
+
+## Bot names
+
+Bots get their names from the themed pools in `data/bot_names.json`. To use
+only some of them, give `-botnames` one or more pool labels, comma separated
+(case and spaces around each label do not matter). Bots that the server
+starts with `-bots`, and bots that players add in the lobby, then get names
+only from those pools. One exception: a player can still pick the "Numbered
+Bots" pool for a team by hand.
+
+```bash
+./build/WinBoloDS -inbuilt -port 27500 -gametype open -bots 4 -botnames "Classic AI"
+./build/WinBoloDS -inbuilt -port 27500 -gametype open -bots 8 -teams 2 -botnames "Famous Painters, Planes"
+```
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-botnames <path\|labels>` | a JSON file, pool labels, or `list` | every pool in `data/bot_names.json` | Which name pools bots draw from. |
+
+- `-botnames list` (or `-botnames ?`) prints the labels and uses every pool.
+- A value that is an existing file, or that looks like a path (it has `/` or
+  `\` in it, or ends in `.json`), is loaded as your own pool file in the same
+  format instead. A file that cannot be loaded prints a warning and the
+  server uses its built-in names.
+- A label that matches no pool prints a warning that lists the pools. When
+  no label matches, every pool is used.
+- `-botnames` followed by another option, with no value, prints a warning
+  and uses every pool.
+
+Bots the server starts with `-bots` never get the numbered names
+("Bot-01"). Each team of bots gets a themed pool of its own while there are
+pools no other team holds. With more teams than pools, teams share a pool.
+A pool that runs out of names gives "<label> 1", "<label> 2" and so on. The
+pool a team gets is stored on the team, so the lobby's "Bot naming" label
+and its Add Bot button use the same pool. Bots on no team share one pool
+picked at random. Picking the names does not use the game's random
+numbers, so it does not change a game started with `-seed`.
+
+## Teams
+
+These place the `-bots` bots on teams when the server starts. Bots on the
+same team start allied.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-allybots [N]` | team number | `1` | Puts every `-bots` bot on team N, so they start allied. A player joins them by picking the same team in the lobby, or fights them from a different one. A number outside 1 to 15 prints `Warning: -allybots team must be 1-15 (got '<N>'); putting the bots on team 1` and uses team 1. |
+| `-teams <spec>` | `N` or `a,b,c` | none | Splits the `-bots` bots into teams. `N` deals them out in turn to N teams (bot 1 to team 1, bot 2 to team 2, and so on). `a,b,c` makes teams of those sizes in order: the first `a` bots on team 1, the next `b` on team 2, and so on; bots past the total are on no team. Replaces `-allybots`, with a warning. A size below 1 prints a warning and `-teams` is ignored. `-teams 1` puts no bot on a team. A bot that would go on team 16 goes on team 1, with a warning (see below). |
+
+Team numbers run from 1 to 15. A team number of 16 or more, from
+`-allybots 16` or the 16th team of `-teams`, becomes team 1, and the server
+prints a warning saying so. For `-teams` the warning is printed only when a
+bot really reaches team 16: `-teams 16` with 16 bots prints
+`Warning: -teams 16: teams run 1-15; the bot that would be on team 16 goes on team 1`,
+and a 16th block of `-teams a,b,c` that gets bots prints
+`Warning: -teams <spec>: teams run 1-15; the bots in block 16 go on team 1`.
+
+## Brain debugging and profiling
+
+For working on brains. These write files into `debug_sessions/` in the
+working directory, which needs file writes outside the brain's directory, so
+each turns on `-allow-unsafe-brains` and prints a note saying so. Each also
+works with two dashes (`--brain-debug`).
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-brain-debug` | none | off | Turns on `BRAIN_DEBUG_MODE` for every bot. Each bot writes `print2_bot<N>.log` (search for `MSG_TX` and `SYNC_P6` to check what bots send each other), and a `brainrec.btr` recording is written that BrainTest can load. Every game gets its own `debug_sessions/<time>_<N>/` directory. Use a base `-brain` path, not `opt/`: the `print2` calls are removed from the `opt/` brain, so a path with an `opt/` part is changed to the base path. `-braindebug` is the old name. |
+| `-bd-noviz` | none | off | With `-brain-debug`: does not record visualiser overlays. |
+| `-bd-nopool` | none | off | With `-brain-debug`: does not capture the pool breakdown. |
+| `-bd-pool-rr` | none | off | With `-brain-debug`: captures the pool breakdown for one bot per tick in turn, instead of every bot every tick. The recording is about 1/(number of bots) the size. |
+| `-bd-noprint2` | none | off | With `-brain-debug`: no `print2_bot<N>.log` lines. |
+| `-bd-nojsonl` | none | off | With `-brain-debug`: no `brain_p<N>.jsonl` or `player<N>.jsonl` traces. |
+| `-brain-profile-log` | none | off | Profiles the `opt/` brain that ships: writes `optimize.log` and `performance.ticks.log` beside a `brainrec.btr` in `debug_sessions/<time>_<N>/`. Debug mode stays off, and no `print2` logs or pool breakdown are written. When the `-brain` path has no `opt/` part, the server uses the `opt/` copy beside it if there is one. Wins over `-brain-debug` when both are given. `-profile-log` is the old name. |
+
+With `-brain-debug`, a `braindebug_perf.log` (time spent in each phase every
+250 ticks, and the tick rate achieved) is always written to the session
+directory.
+
+## Map rotation and shutdown
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-autoclose` | none | off | The server quits when all players have left the game. |
+| `-quitonwin` | none | off | The server quits when a player or alliance wins. |
+| `-maprotate` | none | off | No-lobby map rotation: when a player or alliance wins, or the server empties, every player is disconnected, the next `-mapdir` map is loaded and a new game starts. The server never quits by itself; stop it with Ctrl-C or the `quit` command. Turns on `-nolobby`, and needs `-mapdir`: without it the server does not start. |
+| `-noemptyreset` | none | off | Turns off the reset of an empty server to the lobby. |
+| `-emptyresetmins <N>` | minutes | `5` | How long the server must be empty before it resets to the lobby. `0` or a negative number keeps the default. |
+| `-ticks <N>` | game ticks | `0` (no limit) | The server exits after N game ticks of play. A game tick is 20 ms, 50 a second. |
+| `-ticklimit <N>` | game ticks | `0` (no limit) | Ends the game after N game ticks of play, but does not exit. With a lobby, the server returns to the lobby. |
+| `-finaljson <F>` | file, or `-` | none | When the game reaches its final end (as `-ticks` makes it do), writes one JSON snapshot of the final state of the game (every tank, pillbox and base, and the winner). `-` writes it to stdout. Nothing is written when the server is stopped by hand. |
+| `-snapjson <F>` | file, or `-` | none | Writes the same snapshot every `-snapinterval` ticks, one JSON object per line, with `"reason":"snapshot"`. The file is emptied when the server starts, and a last line with `"reason":"final"` is added at the same final end. Without a positive `-snapinterval` the server prints a warning and writes nothing. |
+| `-snapinterval <N>` | game ticks | `0` (off) | How often `-snapjson` writes a snapshot. |
+
+## Logging and recording
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-log [name]` | file or directory | off | Records each game to a `.wbv` file that the Log Viewer plays back. `name` is a file name, or an existing directory to make a file in with an automatic name (the time and the map name). `.wbv` is added to a file name that does not end in it. Without `name`, the file gets an automatic name in the working directory. When the server is registered with WinBolo.net, the recording is uploaded there when the server stops. The format is described in [replay-format.md](replay-format.md). |
+| `-dontsendlog` | none | off | Does not upload the `-log` recording to WinBolo.net. |
+| `-servelog <on\|off>` | `on` or `off` | see text | Whether players who ask get the recording of the last finished game, so their game summary can play it. Without the option the server sends it unless it is registered with WinBolo.net. Only with `-log`. Any other word prints a warning and keeps the default. |
+| `-logfile <File>` | file | none | Writes the console output to this file instead of the console. |
+| `-statusFile` | none | off | The console command `status` also writes its list of connected players (name, slot and ping) to `status.txt` in the working directory. |
+| `-memreport [M]` | minutes, decimals allowed | off; `10` when given without M | Prints a memory report every M minutes: the process's memory use, uptime, game tick, number of games, each bot's Lua memory and its growth since the last report, and the sizes of the game's object lists. `0` keeps it off. A negative or unusable number prints a warning and uses 10. The console commands `mem` and `memdeep` print one report at once, with or without this option. |
+| `-memreportdeep` | none | off | Each timed memory report also walks each bot's Lua tables and lists the largest. Turns the timed report on, every 10 minutes unless `-memreport` gives M. Slow: the game pauses during the walk. The walk uses memory inside each bot's Lua state, so do not use it in runs that must repeat exactly. |
+
+The server's own diagnostic log, `winbolods.log`, is set with the
+`WINBOLO_LOG` environment variable, not with an option. See
+[logging.md](logging.md).
+
+## Testing and debug options
+
+For tests, measurement runs and repeatable games. None of these is needed on
+a server for players.
+
+| Option | Value | Default | What it does |
+|---|---|---|---|
+| `-seed <N>` | 64-bit unsigned number | from the clock | Seeds the game's random numbers, for runs that repeat. Hexadecimal with `0x` works. Does not seed the brains' Lua random numbers; see `-brain-lua-seed`. |
+| `-brain-lua-seed <N>` | number | none | Seeds each brain's Lua `math.random` with N plus the player number. Without it each run's brains draw different numbers from the first tick. |
+| `-brain-tier <1..10>` | `1` to `10` | from think times | Fixes every brain's capacity tier instead of deriving it from measured think times. A different tier makes the brain play differently, so measured tiers make two runs with the same seed differ. A number outside 1 to 10 stops the server. |
+| `-brain-no-budget-kill` | none | off | Gives each brain a 1000 ms budget, so the watchdog does not cut a think short. A brain that hangs is still stopped. Also stops the server removing a brain that crashes on many ticks in a row. For measurement runs; use with `-threads 1`. |
+| `-asap` | none | off | Runs game ticks one after another without waiting 20 ms between them. The game itself is unchanged. For headless runs; do not use with players connected. |
+| `-netimpair <spec>` | `key=value,...` | none | Adds delay, jitter and loss to the network in both directions: `-netimpair delay=75,jitter=30,loss=2,burst=2` (delay and jitter in ms, loss in percent, burst is packets dropped per loss). `lanonly=1` applies it only to loopback, private and link-local addresses. Use with `-seed` for a repeatable run. Only in the test build of the server library (`WB_ENABLE_NETIMPAIR`); the `WinBoloDS` that ships neither lists nor reads it. |
+| `-cmd-stdin <File>` | file, or `-` for stdin | none | Reads commands, one JSON object per line, from the file instead of the keyboard, each run at the game tick it names. Used by the baseline tests; see [tests/README.md](../tests/README.md). |
+| `-quiet` | none | off | No keyboard input and no console output. |
+| `-noinput` | none | off | No keyboard input. |
+| `-nocrashreporting` | none | off | Sends no crash reports. Only in builds with crash reporting; matched with case. |

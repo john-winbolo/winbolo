@@ -16,6 +16,7 @@
 #include <stdlib.h>
 
 #include "scenario_table.h"  /* ScnTable — the fixture brain's record below */
+#include "builder_check_record.h"  /* BuilderCheckRecord: ut_logBuilderChecks */
 
 #define UT_FAIL(fmt, ...)                                                   \
     do {                                                                    \
@@ -629,6 +630,9 @@ int run_brain_bounds_push_replaced_info(void);
 int run_brain_bounds_stamps_bad_tables(void);
 int run_brain_bounds_threat_range(void);
 int run_brain_crash_log_ignores_brain_globals(void);
+int run_brain_crash_log_file_note(void);
+int run_brain_crash_log_line_debug_flag(void);
+int run_brain_crash_log_line_unwritable(void);
 int run_brain_sandbox_hostile_native_preloads(void);
 int run_brain_sandbox_hostile_bytecode_init(void);
 int run_brain_sandbox_hostile_loaders_removed(void);
@@ -652,6 +656,11 @@ int run_brain_docs_compress_roundtrip(void);
  * other is found rather than silently never run. */
 int run_unit_test_names_match_cmake(void);
 
+/* Every option printArgs() in servermain.c prints is named in
+ * docs/SERVER_OPTIONS.md, so the document does not fall behind the help
+ * text (test_unit_test_registry.c). */
+int run_server_options_doc_lists_every_option(void);
+
 /* A brain's mode manifest (test_brain_modes.c): brains/<brain>/modes.txt,
  * the API by which a brain tells the lobby which modes it has and which
  * difficulty levels each of them offers. Happy path, the synthesized
@@ -664,6 +673,8 @@ int run_brain_modes_counts_clamped(void);
 int run_brain_modes_open_default(void);
 int run_brain_modes_about(void);
 int run_brain_modes_standard_levels(void);
+int run_brain_modes_opt_path(void);
+int run_brain_modes_path_folder_first(void);
 
 /* The brain's terrain window at the map edge (test_brain_view_data.c): the
  * rect brainDataMakeInfo builds is inclusive, so a tank on row or column 240
@@ -1292,6 +1303,7 @@ int run_lobby_default_sides_map_change_repeated(void);
 int run_lobby_default_sides_same_side_pick_kept(void);
 int run_lobby_ds_bot_team_naming_pools(void);
 int run_lobby_ds_bot_start_teams(void);
+int run_lobby_ds_bot_default_brain(void);
 
 /* Team start sides end to end (test_starts_side_integration.c): lobby
  * reservations, the batch's side table and the spawn scatter put a north
@@ -1430,6 +1442,7 @@ int run_log_roundtrip_player_lag_recorded(void);
 /* log_OverrunStats: the record through the writer and back, and a recorded
  * round's records at 0:30, 1:00 and the round end. */
 int run_log_roundtrip_overrun_stats(void);
+int run_log_roundtrip_builder_check(void);
 int run_log_roundtrip_overrun_stats_recorded(void);
 /* The same with two thinking bots: each record has each bot's thinks. */
 int run_log_roundtrip_overrun_stats_bots(void);
@@ -1441,6 +1454,14 @@ int run_server_overrun_stats_due(void);
 int run_lv_player_lag_read(void);
 int run_lv_lag_track(void);
 int run_lv_lag_ring(void);
+/* The Tank panel lag graph: the playhead in the middle, and the value at a
+   time (lv_lagGraphFill in lv_lag.h). */
+int run_lv_lag_graph_window(void);
+/* The lag view's notice when the view moves back, on a real recording
+   (WB_LV_LN_WBV; skips with no file). */
+int run_lv_lag_notice_recording(void);
+/* The lines of that notice for one step (lv_lagNoticeFor in lv_lag.h). */
+int run_lv_lag_notice(void);
 /* The lag view's pillboxes and map, one round trip back (lv_lag.h). */
 int run_lv_lag_rtt_back(void);
 int run_lv_lag_ring_back(void);
@@ -1449,12 +1470,22 @@ int run_lv_lag_view_map(void);
 /* Options > Base Numbers: the bases in the view (test_lv_calibration.c). */
 int run_lv_base_spots(void);
 int run_lv_lag_view_toggle(void);
+/* The Screen-True options are on exactly while the lag view is on
+   (test_lv_calibration.c). */
+int run_lv_lag_screen_true(void);
 int run_lv_lag_feature_default_off(void);
 int run_lv_lag_view_draw(void);
 /* The lag view draws the chosen player's own shells at the present
  * (test_lv_calibration.c), and the shell owner matcher on a recording, on
  * ask only (WB_LV_OWNER_WBV). */
 int run_lv_lag_view_own_shells(void);
+/* A new explosion recorded at frame 7 draws the frame 8 picture on its
+ * first step, in the plain view and in the lag view (test_lv_calibration.c). */
+int run_lv_lag_view_first_picture(void);
+/* Which steps give an explosion the dot of Hit Boxes, in forward play and
+ * after a seek (test_lv_calibration.c). */
+int run_lv_new_blast_steps(void);
+int run_lv_lgm_dot(void);
 int run_lv_lag_view_lost_owner(void);
 int run_lv_lag_view_shell_snapshot(void);
 int run_lv_shell_owner_recording(void);
@@ -1471,14 +1502,30 @@ int run_lv_early_blast_rules(void);
 int run_lv_early_blast_ended(void);
 int run_lv_early_blast_frames(void);
 int run_lv_early_blast_match(void);
+int run_lv_early_blast_square_hit(void);
+/* The Server Check of the hit boxes (test_lv_server_check.c). */
+int run_lv_server_check_rule_version(void);
+int run_lv_server_check_estimate_6830(void);
+int run_lv_server_check_exact_record(void);
+int run_lv_server_check_label(void);
+/* The Server Check on a real recording, on ask only, and for a builder the
+   blast killed (test_lv_calibration.c). */
+int run_lv_server_check_recording(void);
+int run_lv_server_check_builder_killed(void);
 int run_lv_early_blast_hide(void);
-int run_lv_early_blast_needs_own_shells(void);
 int run_lv_early_blast_same_place(void);
 int run_lv_early_blast_many_players(void);
 int run_lv_early_blast_watch_miss(void);
 int run_lv_lag_view_rename(void);
 /* The viewer reads log_OverrunStats records and gives the one at the playhead. */
 int run_lv_overrun_read(void);
+/* log_SlowTick: one slow server frame through the writer and back, the rule
+ * for which frames get one, and the viewer reading them (and a file with
+ * none). */
+int run_log_roundtrip_slow_tick(void);
+int run_slow_tick_record_rule(void);
+int run_slow_tick_forget(void);
+int run_lv_slow_tick_read(void);
 /* log_Ping's six payload bytes: sender, kind, and two big-endian u16 WORLD
  * coordinates, byte for byte through the writer and back. */
 int run_log_roundtrip_ping(void);
@@ -1805,6 +1852,11 @@ int run_spec_seed_decode_info(void);
 /* Extracts the inner "log.dat" from a .wbv zip into a heap buffer (caller
  * frees). Defined in test_log_roundtrip.c; shared with test_stream_load.c. */
 bool extractLogDat(const char *wbvPath, uint8_t **outBuf, size_t *outLen);
+
+/* Every log_BuilderCheck record in a .wbv, decoded (up to max); the count, or
+ * -1 when the file does not read. Defined in test_log_roundtrip.c; shared
+ * with test_tank_blast_at_tank.c. */
+int ut_logBuilderChecks(const char *wbvPath, BuilderCheckRecord *out, int max);
 
 /* -log path composition (test_log_dir_path.c). Pins -log <dir> auto-naming
  * the replay inside the directory, vs -log <file> / bare -log. */
@@ -2822,6 +2874,11 @@ int run_loopback_bot_pool_same_not_fetched(void);
 int run_bot_pool_refresh_retakes_catalogue(void);
 int run_bot_pool_label_team_picks_only_chosen(void);
 int run_loopback_bot_pool_survives_bulk_rebase(void);
+int run_bot_pool_ds_teams_skip_numbered_custom(void);
+int run_bot_pool_ds_teams_skip_numbered_default(void);
+int run_bot_pool_ds_start_names_from_pools(void);
+int run_bot_pool_ds_start_names_no_team(void);
+int run_bot_pool_lobby_team_meta_keeps_pool(void);
 int run_loopback_brain_docs_survives_bulk_rebase(void);
 /* Client->server map upload over CHANNEL_BULK (test_loopback_upload.c): a map
  * uploaded under loss completes and the server decodes the reassembled bytes. */
@@ -3213,6 +3270,7 @@ int run_dialog_quit(void);
  * -difficulty flag and the "Chosen Difficulty" preference share. */
 int run_bot_init_arg_difficulty_token(void);
 int run_bot_init_arg_mode_tokens(void);
+int run_bot_init_arg_opt_brain_path(void);
 int run_bot_difficulty_names(void);
 
 /* mDNS LAN discovery (test_mdns_discovery.c): unicast-loopback round-trip of
@@ -3306,6 +3364,7 @@ int run_tank_blast_hit_decision_unchanged(void);
 /* Whether that blast kills a builder is decided on the shooter's screen, not
  * by where he stands now (the same file). */
 int run_tank_blast_builder_on_shooter_screen(void);
+int run_tank_blast_builder_check_record(void);
 int run_tank_blast_absent_builder_lives(void);
 int run_tank_blast_builder_back_in_tank(void);
 int run_tank_blast_pill_shell_builder_now(void);
@@ -4935,6 +4994,8 @@ int run_lv_region_rect_placement(void);
  * and the viewer's own text for the sidebar options and for the arrangement
  * of a sidebar that is off, read back as written and safe on damaged text. */
 int run_lv_dock_fit_sums(void);
+/* The zoom steps up to 16 (test_lv_dock_fit.c, lv_zoom_text.h). */
+int run_lv_zoom_big_sums(void);
 int run_lv_dock_fit_margins(void);
 int run_lv_dock_layout_sides(void);
 int run_lv_dock_layout_tree(void);
@@ -4978,6 +5039,8 @@ int run_lv_tank_bars_sums(void);
 /* The hit areas the log viewer draws round each tank and each builder
  * (test_lv_hitbox.c): the engine's tank circle and builder catch test. */
 int run_lv_hitbox_sums(void);
+/* Which explosions get the dot of Hit Boxes (test_lv_hitbox.c). */
+int run_lv_hitbox_new_blast(void);
 int run_lv_hitbox_lgm_fit(void);
 int run_lv_hitbox_lgm_pick(void);
 int run_lv_hitbox_outline(void);
@@ -5059,6 +5122,7 @@ int run_lv_ping_store(void);
 int run_lv_ping_marker(void);
 int run_lv_ping_phase(void);
 int run_lv_dump_ping(void);
+int run_lv_dump_slow_tick(void);
 /* The log viewer's playback times as text and the ring flashed round an
  * event's place (test_lv_time_fmt.c); and a jump to an event stopping on the
  * event's own tick (test_lv_presentation.c). */

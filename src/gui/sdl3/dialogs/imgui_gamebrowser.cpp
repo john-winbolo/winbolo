@@ -852,11 +852,11 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         /* Android assets can't be mmap'd.  Extract the mmdb file from
          * the APK asset to a real filesystem path in the cache dir. */
         {
-            const char *assetPath = "data/dbip-country-lite.mmdb";
+            const char *assetPath = "data/ipinfo_lite.mmdb";
             const char *prefPath = SDL_GetPrefPath("winbolo", "winbolo");
             char cachePath[1024] = {};
             if (prefPath) {
-                SDL_snprintf(cachePath, sizeof(cachePath), "%sdbip-country-lite.mmdb", prefPath);
+                SDL_snprintf(cachePath, sizeof(cachePath), "%sipinfo_lite.mmdb", prefPath);
                 SDL_IOStream *src = SDL_IOFromFile(assetPath, "rb");
                 if (src) {
                     Sint64 sz = SDL_GetIOSize(src);
@@ -879,9 +879,9 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
             }
         }
 #else
-        if (!geoLookupCreate("data/dbip-country-lite.mmdb")) {
+        if (!geoLookupCreate("data/ipinfo_lite.mmdb")) {
             /* Try without data/ prefix */
-            geoLookupCreate("dbip-country-lite.mmdb");
+            geoLookupCreate("ipinfo_lite.mmdb");
         }
 #endif
         WB_LOG_INFO(WB_LOG_CAT_ASSET, "[GameBrowser] GeoIP database loaded: %s", geoLookupIsLoaded() ? "yes" : "no");
@@ -2070,12 +2070,43 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
             ImGui::BeginChild("##MapPreview", ImVec2(boxSize, boxSize),
                               ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
             {
+                /* Breaks the text at spaces into lines that fit the box and
+                 * centres each one, so a message wider than the thumbnail
+                 * wraps instead of running off both edges. A single word
+                 * wider than the box gets a line to itself. */
                 auto centeredDimmed = [](const char *txt) {
-                    ImVec2 ts = ImGui::CalcTextSize(txt);
                     ImVec2 av = ImGui::GetContentRegionAvail();
-                    ImGui::SetCursorPos(ImVec2((av.x - ts.x) * 0.5f,
-                                               (av.y - ts.y) * 0.5f));
-                    ImGui::TextDisabled("%s", txt);
+                    ImVec2 origin = ImGui::GetCursorPos();
+                    std::vector<std::string> lines;
+                    std::string cur;
+                    const char *p = txt;
+                    while (*p != '\0') {
+                        while (*p == ' ') ++p;
+                        if (*p == '\0') break;
+                        const char *w = p;
+                        while (*p != '\0' && *p != ' ') ++p;
+                        std::string word(w, p);
+                        std::string trial = cur.empty() ? word : cur + " " + word;
+                        if (!cur.empty() &&
+                            ImGui::CalcTextSize(trial.c_str()).x > av.x) {
+                            lines.push_back(cur);
+                            cur = word;
+                        } else {
+                            cur = trial;
+                        }
+                    }
+                    if (!cur.empty()) lines.push_back(cur);
+                    float lineH = ImGui::GetTextLineHeightWithSpacing();
+                    float y = origin.y + (av.y - lineH * (float)lines.size()) * 0.5f;
+                    if (y < origin.y) y = origin.y;
+                    for (const std::string &ln : lines) {
+                        float lw = ImGui::CalcTextSize(ln.c_str()).x;
+                        float x = origin.x + (av.x - lw) * 0.5f;
+                        if (x < origin.x) x = origin.x;
+                        ImGui::SetCursorPos(ImVec2(x, y));
+                        ImGui::TextDisabled("%s", ln.c_str());
+                        y += lineH;
+                    }
                 };
 
                 if (sel.mapMd5[0] == '\0') {
@@ -2218,6 +2249,17 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0); label(langGetText(STR_DLGBROWSER_COL_TYPE));
                     ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(gameTypeStr(sel.game));
+
+                    /* Map — in full and wrapped, since the list row clamps
+                     * it. Ranked and random show as badges further down. */
+                    if (sel.mapName[0] != '\0') {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0); label(langGetText(STR_DLGBROWSER_COL_MAP));
+                        ImGui::TableSetColumnIndex(1);
+                        ImGui::PushTextWrapPos(ImGui::GetWindowContentRegionMax().x);
+                        ImGui::TextUnformatted(sel.mapName);
+                        ImGui::PopTextWrapPos();
+                    }
 
                     /* Scenario — its name, and under it the description once
                      * the server's own reply has brought one. A tracker row

@@ -654,6 +654,12 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(MAXMINDDB_BUILD_BINARIES OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(libmaxminddb)
     set(BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS_SAVE}" CACHE BOOL "" FORCE)
+
+    # The country database libmaxminddb reads. Not in the repository: it is
+    # downloaded into a per-user cache and copied into the build outputs.
+    if(NOT EMSCRIPTEN)
+        include(cmake/fetch_geoip.cmake)
+    endif()
 endif()
 
 # libopus — voice codec, forced static.  Outside the guard above, as is
@@ -2823,15 +2829,40 @@ if(HAVE_SENTRY)
     endif()
 endif()
 
-# Copy geo database to server output directory
-if(EXISTS "${CMAKE_SOURCE_DIR}/data/dbip-country-lite.mmdb")
-    add_custom_command(TARGET WinBoloDS POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WinBoloDS>/data"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/data/dbip-country-lite.mmdb"
-            "$<TARGET_FILE_DIR:WinBoloDS>/data/dbip-country-lite.mmdb"
-        COMMENT "Copying geo database to server output directory"
+# Copy the GeoIP database beside WinBoloDS (the server looks up each joining
+# player's country) and beside WinBolo (the game browser looks up each LAN
+# game it finds).
+#
+# This is a target of its own that both programs depend on, not a POST_BUILD
+# step, because a POST_BUILD step only runs when its program relinks: a
+# database downloaded after the programs were built would never be copied.
+# A custom target runs on every build, and the copy does nothing when the
+# file beside the program is already the same.
+#
+# The destinations are written out instead of using $<TARGET_FILE_DIR:...>,
+# which would make this target depend on the programs that depend on it.
+# Both programs are put in CMAKE_BINARY_DIR by set_flat_output below.
+if(DEFINED WINBOLO_GEOIP_DB)
+    set(_geoip_copy_cmds
+        COMMAND ${CMAKE_COMMAND}
+            "-DSOURCE=${WINBOLO_GEOIP_DB}"
+            "-DDEST_DIR=${CMAKE_BINARY_DIR}/data"
+            -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake")
+    if(APPLE)
+        # WinBolo.app reads its data from Contents/Resources.
+        list(APPEND _geoip_copy_cmds
+            COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE=${WINBOLO_GEOIP_DB}"
+                "-DDEST_DIR=${CMAKE_BINARY_DIR}/WinBolo.app/Contents/Resources/data"
+                -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake")
+    endif()
+    add_custom_target(winbolo_geoip_copy
+        ${_geoip_copy_cmds}
+        COMMENT "Copying the GeoIP database beside WinBolo and WinBoloDS"
+        VERBATIM
     )
+    add_dependencies(WinBolo winbolo_geoip_copy)
+    add_dependencies(WinBoloDS winbolo_geoip_copy)
 endif()
 
 # Copy shared libraries next to WinBoloDS (all platforms)
@@ -3856,6 +3887,14 @@ add_custom_target(dist
 
     # Data assets (includes data/lang)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "${DIST_DIR}/data"
+
+    # The GeoIP database, which a release must carry
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE=${WINBOLO_GEOIP_DB}"
+        "-DDEST_DIR=${DIST_DIR}/data"
+        -DREQUIRED=ON
+        "-DMAX_AGE_DAYS=${WINBOLO_GEOIP_MAX_AGE_DAYS}"
+        -P "${CMAKE_SOURCE_DIR}/cmake/copy_geoip.cmake"
 
     # Steam Input action manifest (Steam reads from controller_config/)
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/controller_config" "${DIST_DIR}/controller_config"
@@ -5201,6 +5240,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lv_shell_owner.c
     # The lag view's early blast toggle (test_lv_early_blast.c).
     tests/unit/test_lv_early_blast.c
+    # The Server Check of the hit boxes (test_lv_server_check.c).
+    tests/unit/test_lv_server_check.c
     # Log viewer snapshot index: time lookups and a ten-day log's worth of
     # entries (test_lv_snapshot_index.c).
     tests/unit/test_lv_snapshot_index.c
@@ -6001,6 +6042,9 @@ set(_unit_test_names
     brain_bounds_stamps_bad_tables
     brain_bounds_threat_range
     brain_crash_log_ignores_brain_globals
+    brain_crash_log_file_note
+    brain_crash_log_line_debug_flag
+    brain_crash_log_line_unwritable
     brain_sandbox_hostile_native_preloads
     brain_sandbox_hostile_bytecode_init
     brain_sandbox_hostile_loaders_removed
@@ -6019,6 +6063,7 @@ set(_unit_test_names
     brain_list_texts_read
     brain_docs_compress_roundtrip
     unit_test_names_match_cmake
+    server_options_doc_lists_every_option
     brain_modes_manifest_parses
     brain_modes_missing_falls_back
     brain_modes_malformed_lines_skipped
@@ -6026,9 +6071,12 @@ set(_unit_test_names
     brain_modes_open_default
     brain_modes_about
     brain_modes_standard_levels
+    brain_modes_opt_path
+    brain_modes_path_folder_first
     brain_view_data_edge_rect
     bot_init_arg_difficulty_token
     bot_init_arg_mode_tokens
+    bot_init_arg_opt_brain_path
     bot_difficulty_names
     bolo_rand_golden_sequence
     pf_dijkstra_no_solid_corner_cut
@@ -6118,6 +6166,7 @@ set(_unit_test_names
     log_roundtrip_player_lag
     log_roundtrip_player_lag_recorded
     log_roundtrip_overrun_stats
+    log_roundtrip_builder_check
     log_roundtrip_overrun_stats_recorded
     log_roundtrip_overrun_stats_bots
     log_roundtrip_overrun_stats_every_30s
@@ -6127,13 +6176,20 @@ set(_unit_test_names
     lv_player_lag_read
     lv_lag_track
     lv_lag_ring
+    lv_lag_graph_window
+    lv_lag_notice_recording
+    lv_lag_notice
     lv_lag_rtt_back
     lv_lag_ring_back
     lv_lag_map_undo
     lv_lag_view_toggle
+    lv_lag_screen_true
     lv_lag_feature_default_off
     lv_lag_view_draw
     lv_lag_view_own_shells
+    lv_lag_view_first_picture
+    lv_new_blast_steps
+    lv_lgm_dot
     lv_lag_view_lost_owner
     lv_lag_view_shell_snapshot
     lv_lag_view_map
@@ -6149,13 +6205,23 @@ set(_unit_test_names
     lv_early_blast_ended
     lv_early_blast_frames
     lv_early_blast_match
+    lv_early_blast_square_hit
+    lv_server_check_rule_version
+    lv_server_check_estimate_6830
+    lv_server_check_exact_record
+    lv_server_check_label
+    lv_server_check_recording
+    lv_server_check_builder_killed
     lv_early_blast_hide
-    lv_early_blast_needs_own_shells
     lv_early_blast_same_place
     lv_early_blast_many_players
     lv_early_blast_watch_miss
     lv_lag_view_rename
     lv_overrun_read
+    log_roundtrip_slow_tick
+    slow_tick_record_rule
+    slow_tick_forget
+    lv_slow_tick_read
     log_roundtrip_ping
     log_roundtrip_snapshot_tank_stocks
     log_roundtrip_tank_stock_record
@@ -6473,6 +6539,7 @@ set(_unit_test_names
     lobby_default_sides_same_side_pick_kept
     lobby_ds_bot_team_naming_pools
     lobby_ds_bot_start_teams
+    lobby_ds_bot_default_brain
     starts_side_end_to_end_four_v_twelve
     starts_side_region_sweep
     starts_side_unsided_kept_off_chosen_side
@@ -6801,6 +6868,7 @@ set(_unit_test_names
     tank_blast_zero_rewind_unchanged
     tank_blast_hit_decision_unchanged
     tank_blast_builder_on_shooter_screen
+    tank_blast_builder_check_record
     tank_blast_absent_builder_lives
     tank_blast_builder_back_in_tank
     tank_blast_pill_shell_builder_now
@@ -6899,6 +6967,11 @@ set(_unit_test_names
     bot_pool_refresh_retakes_catalogue
     bot_pool_label_team_picks_only_chosen
     loopback_bot_pool_survives_bulk_rebase
+    bot_pool_ds_teams_skip_numbered_custom
+    bot_pool_ds_teams_skip_numbered_default
+    bot_pool_ds_start_names_from_pools
+    bot_pool_ds_start_names_no_team
+    bot_pool_lobby_team_meta_keeps_pool
     loopback_brain_docs_survives_bulk_rebase
     loopback_map_upload
     loopback_map_change_busy_lifts
@@ -8208,6 +8281,7 @@ set(_unit_test_names
     lv_server_tick_live_feed
     lv_region_rect_placement
     lv_dock_fit_sums
+    lv_zoom_big_sums
     lv_dock_fit_margins
     status_grid_slots
     lv_dock_layout_sides
@@ -8223,6 +8297,7 @@ set(_unit_test_names
     lv_tank_status_sums
     lv_tank_bars_sums
     lv_hitbox_sums
+    lv_hitbox_new_blast
     lv_hitbox_lgm_fit
     lv_hitbox_lgm_pick
     lv_hitbox_outline
@@ -8267,6 +8342,7 @@ set(_unit_test_names
     lv_ping_marker
     lv_ping_phase
     lv_dump_ping
+    lv_dump_slow_tick
     lv_time_fmt_sums
     lv_time_parse_sums
     lv_event_flash_sums
@@ -8448,6 +8524,8 @@ set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
 # A test that needs an input given on ask returns UT_SKIP_RC (test_harness.h)
 # without it, which CTest then shows as skipped.
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)
+set_tests_properties(unit.lv_server_check_recording PROPERTIES SKIP_RETURN_CODE 77)
+set_tests_properties(unit.lv_lag_notice_recording PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---------------------------------------------------------------------------
 # WinBoloWbnTests -- the WinBolo.net HTTP layer against a local TCP listener.
