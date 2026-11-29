@@ -109,6 +109,42 @@ float scene3dHandoverDistance(float squarePx, float fovY, float viewH);
 int scene3dHandoverMapRung(const float *ladder, int count, float tilePx,
                            float wanted, float squarePx3d);
 
+/* A host's 2D view as the change lines the 3D view up with it: the point of
+ * the map at the middle of the 3D picture, in map squares, and how many of
+ * the 3D picture's pixels a square of the 2D view is across. */
+typedef struct Scene3dHandoverMap {
+  float centreX, centreY;
+  float squarePx;
+} Scene3dHandoverMap;
+
+/* What a frame of the change shows (scene3dHandoverShowOf). */
+typedef struct Scene3dHandoverShow {
+  float turn;        /* the camera's share of the way to straight down */
+  float fade;        /* how much of the picture is the 2D view */
+  float distance;    /* the camera's height over the 2D view's middle at
+                        which its squares are the 2D view's size */
+  bool  active;      /* anything of the change is on the picture */
+  bool  scene;       /* the 3D scene is drawn: all but the 2D view alone */
+  bool  mapHasInput; /* the 2D view has the pointer and the keys */
+} Scene3dHandoverShow;
+
+/* The frame of the change h is at, for a 3D picture viewH pixels tall over
+ * the 2D view map. Still at the 3D view it is not active, draws the scene
+ * and wants nothing of the camera. */
+void scene3dHandoverShowOf(const Scene3dHandover *h,
+                           const Scene3dHandoverMap *map, float viewH,
+                           Scene3dHandoverShow *out);
+
+/* The 2D zoom the change lands on, as an index into a host's ladder of zoom
+ * scales (furthest to nearest, count of them, a square tilePx pixels across
+ * at a scale of 1), for a 3D picture viewW x viewH pixels whose zoom goes
+ * out no further than furthestZoom (a view's zoom, scene3dViewSetZoom): the
+ * nearest at or further than SCENE3D_HANDOVER_MAP_ZOOM whose squares are no
+ * bigger than the 3D view's from straight above at that zoom
+ * (scene3dHandoverMapRung). */
+int scene3dHandoverLanding(const float *ladder, int count, float tilePx,
+                           float viewW, float viewH, float furthestZoom);
+
 #ifdef __cplusplus
 }
 #endif

@@ -194,6 +194,28 @@ float scene3dViewZoom(const Scene3dView *v);
 void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
                            float distance);
 
+/* The camera for a frame of the change to a host's 2D view and back
+ * (scene3d_handover.h): turned show->turn of the way to straight down over
+ * the 2D view's middle, from the height at which its squares are the 2D
+ * view's size (scene3dViewSetTopDown), or left to the slide and the zoom
+ * when the change is not on the picture. */
+struct Scene3dHandoverShow;
+struct Scene3dHandoverMap;
+void scene3dViewHandover(Scene3dView *v, const struct Scene3dHandoverShow *show,
+                         const struct Scene3dHandoverMap *map);
+
+/* The cross-fade of the change: draws `over` on the renderer's target over
+ * dest, `share` (0..1) of the way from what is there to it, by the share
+ * alone. Neither picture's own alpha is read: what is there is darkened by a
+ * rect of the share's alpha and `over` added on top, its colours scaled by
+ * the share. A renderer that cannot add like that blends by over's alpha.
+ * Leaves the texture's and the renderer's blend modes as they were drawn
+ * with before (none for the texture). */
+struct SDL_FRect;
+void scene3dViewCrossFade(struct SDL_Renderer *renderer,
+                          struct SDL_Texture *over,
+                          const struct SDL_FRect *dest, float share);
+
 /* Whether little clouds drift between the eye and the ground when the
  * camera is slid far enough towards straight down to stand above them
  * (scene3dCameraClouds in scene3d_camera.h). On unless set; a view a

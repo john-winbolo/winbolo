@@ -3722,7 +3722,7 @@ static void view3dMapForget(void) {
     scene3dHandoverInit(&s_view3dMap.h);
     s_view3dMap.haveMapCamera = false;
     s_view3dMap.mapHadInput = false;
-    sdl3DrawSetScene3dHandover(0.0f, 0.0f, false);
+    sdl3DrawSetScene3dHandover(nullptr);
     overviewViewSetZoomStop(sdl3DrawOverviewInWindowView(), -1);
 }
 
@@ -3744,8 +3744,7 @@ static void view3dMapFrame(bool shown) {
         if (map != nullptr) *overviewViewCamera(map) = s_view3dMap.mapCamera;
         s_view3dMap.haveMapCamera = false;
     }
-    sdl3DrawSetScene3dHandover(scene3dHandoverTurn(h), scene3dHandoverFade(h),
-                               scene3dHandoverMapHasInput(h));
+    sdl3DrawSetScene3dHandover(h);
     overviewViewSetZoomStop(map, active ? s_view3dMap.mapRung : -1);
 }
 
@@ -3770,14 +3769,11 @@ static void view3dMapOut(float rw, float rh) {
             rung.zoomIndex = i;
             ladder[i] = overviewCameraZoomScale(&rung);
         }
-        /* The 3D squares at the furthest zoom, from straight above. */
-        float furthest = scene3dCameraTopDistance(rw, rh) /
-                         scene3dCameraZoomRung(0);
-        float squarePx = scene3dHandoverSquarePx(
-            furthest, SCENE3D_CAM_TOP_FOV * (3.14159265f / 180.0f), rh);
-        s_view3dMap.mapRung = scene3dHandoverMapRung(
-            ladder, count, (float)OVERVIEW_TILE_PX, SCENE3D_HANDOVER_MAP_ZOOM,
-            squarePx);
+        /* The furthest the 3D camera goes is its furthest zoom rung, which
+           is a view's zoom of one over it. */
+        s_view3dMap.mapRung = scene3dHandoverLanding(
+            ladder, count, (float)OVERVIEW_TILE_PX, rw, rh,
+            1.0f / scene3dCameraZoomRung(0));
         float at[3];
         scene3dCameraLookedAt(scene3dViewCamera(view), at);
         oc->zoomIndex = s_view3dMap.mapRung;

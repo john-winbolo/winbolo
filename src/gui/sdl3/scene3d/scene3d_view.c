@@ -40,6 +40,7 @@
 #include "scene3d_entities.h"
 #include "scene3d_gltf.h"
 #include "scene3d_gpu.h"
+#include "scene3d_handover.h"
 #include "scene3d_ground.h"
 #include "scene3d_overlay.h"
 #include "scene3d_reveal.h"
@@ -2772,6 +2773,45 @@ void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
   v->topDownX = mapX;
   v->topDownZ = mapY;
   v->topDownDistance = distance;
+}
+
+void scene3dViewHandover(Scene3dView *v, const Scene3dHandoverShow *show,
+                         const Scene3dHandoverMap *map) {
+  if (show != NULL && map != NULL && show->active) {
+    scene3dViewSetTopDown(v, show->turn, map->centreX, map->centreY,
+                          show->distance);
+  } else {
+    scene3dViewSetTopDown(v, 0.0f, 0.0f, 0.0f, 0.0f);
+  }
+}
+
+void scene3dViewCrossFade(SDL_Renderer *renderer, SDL_Texture *over,
+                          const SDL_FRect *dest, float share) {
+  if (renderer == NULL || over == NULL || !(share > 0.0f)) {
+    return;
+  }
+  Uint8 alpha = (Uint8)((share < 1.0f ? share : 1.0f) * 255.0f + 0.5f);
+  /* target * (1 - share) + over * share. */
+  SDL_BlendMode drawBlend = SDL_BLENDMODE_NONE;
+  SDL_GetRenderDrawBlendMode(renderer, &drawBlend);
+  SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(renderer, 0, 0, 0, alpha);
+  SDL_BlendMode add = SDL_ComposeCustomBlendMode(
+      SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+      SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+  if (SDL_SetTextureBlendMode(over, add)) {
+    SDL_RenderFillRect(renderer, dest);
+    SDL_SetTextureColorMod(over, alpha, alpha, alpha);
+    SDL_RenderTexture(renderer, over, NULL, dest);
+    SDL_SetTextureColorMod(over, 255, 255, 255);
+  } else {
+    SDL_SetTextureBlendMode(over, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureAlphaMod(over, alpha);
+    SDL_RenderTexture(renderer, over, NULL, dest);
+    SDL_SetTextureAlphaMod(over, 255);
+  }
+  SDL_SetTextureBlendMode(over, SDL_BLENDMODE_NONE);
+  SDL_SetRenderDrawBlendMode(renderer, drawBlend);
 }
 
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
