@@ -5039,7 +5039,10 @@ static bool ultraPitchedRoof(Scene3dMesh *out, int mx, int my,
     float p[3][3];
     uint8_t c[3][4];
     uint32_t first = out->vertCount;
-    if (ultraSameLot(mine, beyond) &&
+    /* Left open only where the same roof carries on: a wall square has a
+       flat top, and a square at another height has its ridge elsewhere. */
+    if (ultraSameLot(mine, beyond) && beyond->height == mine->height &&
+        !ultraIsWall(om, beyond->mx, beyond->my) &&
         ultraRidgeAlongX(om, beyond->mx, beyond->my) == alongX) {
       continue;
     }
