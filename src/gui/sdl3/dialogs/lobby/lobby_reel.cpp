@@ -1010,7 +1010,20 @@ static void lobbyReelViewButtons(bool gifTakes2d) {
     ImGui::SameLine();
     const bool player = s_reel.camera.player;
     ImGui::BeginDisabled(!player);
-    if (ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM))) {
+    /* A camera glyph the size of play and pause, with the written label kept
+     * for when the icon did not load; the tooltips below say what it does. */
+    SDL_Texture *camIcon = lobbyIcons()->autoCamera;
+    bool camClicked;
+    if (camIcon) {
+        camClicked = ImGui::ImageButton(
+            "##reelautocam", (ImTextureID)camIcon,
+            ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()),
+            ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0),
+            ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    } else {
+        camClicked = ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM));
+    }
+    if (camClicked) {
         bool give2d = false, give3d = false;
         lobbyReelCameraGiveBack(&s_reel.camera, &give2d, &give3d);
         if (give3d) lv_view3dReelGiveBack();
