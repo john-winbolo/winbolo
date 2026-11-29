@@ -816,6 +816,9 @@ typedef struct Scene3dGroundCapture {
   bool bareRoof;     /* a flat roof built with no parapet over its surface */
   bool wholeParapet; /* a parapet's cells built as whole blocks, their outer
                         faces a little in from the wall's */
+  float wreckRim;    /* over 0: a wreck's broken rim this high at every
+                        corner, which a piece's _rim parts then move from */
+  bool noFallenRoof; /* a wreck built with no roof come down in it */
 } Scene3dGroundCapture;
 
 /* Builds want's square of om (flat where heights is NULL) and puts in out,

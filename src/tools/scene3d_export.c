@@ -835,7 +835,7 @@ static const ExPiece kExPieces[] = {
   { SCENE3D_PIECE_WALL_BREACH, 4,
     CH(WEST_WHOLE) | CH(WEST_END) | CH(EAST_WHOLE) | CH(EAST_END) },
   { SCENE3D_PIECE_WRECK_FLOOR, 3, 0u },
-  { SCENE3D_PIECE_WRECK_WALL, 4, CH(WIN2) | CH(WEST_END) | CH(EAST_END) },
+  { SCENE3D_PIECE_WRECK_WALL, 8, CH(WIN2) | CH(WEST_END) | CH(EAST_END) },
   { SCENE3D_PIECE_WRECK_INSIDE, 6, 0u },
   { SCENE3D_PIECE_SPILL_STRIP, 6, CH(BREACH) },
   { SCENE3D_PIECE_RUBBLE_HEAP, 6, 0u },
@@ -843,7 +843,13 @@ static const ExPiece kExPieces[] = {
 };
 
 /* Sets up case c's map and want for a piece's choices on square (mx, my). */
-static void exSetUp(ExCase *c, int piece, uint32_t ch, int mx, int my) {
+/* The height of a wreck's rim at its corners the wreck pieces are built
+ * with: about the mean of ultraRimAt's, so that what the _rim parts move by
+ * to meet their neighbours is as little as it can be. */
+#define EX_WRECK_RIM 0.37f
+
+static void exSetUp(ExCase *c, int piece, uint32_t ch, int mx, int my,
+                    int variant) {
   OverviewMap *om = c->om;
   Scene3dGroundCapture *w = &c->want;
   Scene3dGroundPieceLook *look = &w->look;
@@ -936,9 +942,16 @@ static void exSetUp(ExCase *c, int piece, uint32_t ch, int mx, int my) {
     case SCENE3D_PIECE_WRECK_INSIDE:
       om->tile[mx][my] = HALFBUILDING;
       w->turn = -1;
+      w->wreckRim = EX_WRECK_RIM;
+      /* A roof come down in one wreck in three, leaning on a wall of the
+         rim's mean height, where the 3D view has one in about two leaning
+         on its highest wall: the piece is turned any way, and may lean on
+         a lower one. */
+      w->noFallenRoof = variant % 3 != 0;
       break;
     case SCENE3D_PIECE_WRECK_WALL:
       om->tile[mx][my] = HALFBUILDING;
+      w->wreckRim = EX_WRECK_RIM;
       if (ch & CH(WEST_END)) om->tile[mx - 1][my] = BUILDING;
       if (ch & CH(EAST_END)) om->tile[mx + 1][my] = BUILDING;
       break;
@@ -1014,7 +1027,7 @@ static bool writePieces(const char *out) {
         exSetFree(&set);
         any = true;
         for (i = 0; i < caseCount && any; i++) {
-          exSetUp(&cases[i], ep->piece, cases[i].choices, mx, my);
+          exSetUp(&cases[i], ep->piece, cases[i].choices, mx, my, variant);
           any = exCapture(&set, &cases[i], i,
                           (uint8_t)((ep->piece == SCENE3D_PIECE_WRECK_WALL ||
                                      ep->piece == SCENE3D_PIECE_WALL_BREACH)

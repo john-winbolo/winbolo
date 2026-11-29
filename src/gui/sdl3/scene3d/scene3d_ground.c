@@ -6590,6 +6590,9 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
   for (i = 0; i < 4; i++) spill[i] = ultraTakesSpill(next[i].kind);
   for (c = 0; c < 4; c++) {
     rim[c] = ultraRimAt(mx + kGrid[c][0], my + kGrid[c][1]);
+    if (gCapture != NULL && gCapture->wreckRim > 0.0f) {
+      rim[c] = gCapture->wreckRim;
+    }
   }
 
   /* A skin's floor, and what lies on it, each in place of the square's
@@ -6746,7 +6749,8 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
 
   /* What fell: the roof come down and leaning on a wall, a heap, burnt
      beams. */
-  if (ok && !inside && (kind == 0u || kind == 2u)) {
+  if (ok && !inside && (kind == 0u || kind == 2u) &&
+      !(gCapture != NULL && gCapture->noFallenRoof)) {
     /* The slab rests on the inside of the highest wall's rim and its other
        end on the floor. */
     int best = -1;
