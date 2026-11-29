@@ -1782,12 +1782,24 @@ static void sysInfoMemorySample(ServerSim *spSim) {
     s_sysMemValid = true;
 }
 
-/* One process figure as "12.3 MB", or the n/a text when it could not be
- * read: a 0 there would read as a real figure. */
-static const char *sysInfoMemMB(char *buf, size_t bufSize, bool have,
-                                uint64_t bytes) {
+/* One memory figure in the largest unit that keeps it at 1 or more, to
+ * three significant figures: "812 KB", "12.3 MB", "3.18 TB". Virtual sizes
+ * run to millions of MB, which are hard to read as one long number. The
+ * n/a text when it could not be read: a 0 there would read as a real
+ * figure. */
+static const char *sysInfoMemSize(char *buf, size_t bufSize, bool have,
+                                  uint64_t bytes) {
+    static const char *const units[] = { "B", "KB", "MB", "GB", "TB" };
     if (!have) return langGetText(STR_DLGSKIN_NA);
-    snprintf(buf, bufSize, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    double v = (double)bytes;
+    int u = 0;
+    while (v >= 1024.0 && u < (int)(sizeof(units) / sizeof(units[0])) - 1) {
+        v /= 1024.0;
+        u++;
+    }
+    if (u == 0 || v >= 100.0) snprintf(buf, bufSize, "%.0f %s", v, units[u]);
+    else if (v >= 10.0)       snprintf(buf, bufSize, "%.1f %s", v, units[u]);
+    else                      snprintf(buf, bufSize, "%.2f %s", v, units[u]);
     return buf;
 }
 
@@ -1817,22 +1829,22 @@ static void renderSysInfoMemory(ServerSim *spSim) {
     ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_MEMORY));
     ImGui::Text("  %s: %s (%s: %s)",
                 langGetText(STR_DLGSYSINFO_MEM_RESIDENT),
-                sysInfoMemMB(a, sizeof(a), pm->haveRss, pm->rss),
+                sysInfoMemSize(a, sizeof(a), pm->haveRss, pm->rss),
                 langGetText(STR_DLGSYSINFO_MEM_PEAK),
-                sysInfoMemMB(b, sizeof(b), pm->havePeakRss, pm->peakRss));
+                sysInfoMemSize(b, sizeof(b), pm->havePeakRss, pm->peakRss));
     ImGui::Text("  %s: %s", langGetText(STR_DLGSYSINFO_MEM_PRIVATE),
-                sysInfoMemMB(a, sizeof(a), pm->havePriv, pm->priv));
+                sysInfoMemSize(a, sizeof(a), pm->havePriv, pm->priv));
     ImGui::Text("  %s: %s", langGetText(STR_DLGSYSINFO_MEM_VIRTUAL),
-                sysInfoMemMB(a, sizeof(a), pm->haveVirt, pm->virt));
+                sysInfoMemSize(a, sizeof(a), pm->haveVirt, pm->virt));
     if (!s_sysMemHosting) return;
 
     ImGui::Text("  %s: %s (%s: %d)", langGetText(STR_DLGSYSINFO_MEM_LUA),
-                sysInfoMemMB(a, sizeof(a), true, s_sysMem.luaTotalBytes),
+                sysInfoMemSize(a, sizeof(a), true, s_sysMem.luaTotalBytes),
                 langGetText(STR_DLGSYSINFO_MEM_BOTS), s_sysMem.botCount);
     for (int i = 0; i < MAX_TANKS; i++) {
         if (!s_sysMem.botLuaValid[i]) continue;
-        ImGui::Text("    %s %d: %u KB", langGetText(STR_DLGSYSINFO_MEM_BOT), i,
-                    (unsigned)(s_sysMem.botLuaBytes[i] / 1024u));
+        ImGui::Text("    %s %d: %s", langGetText(STR_DLGSYSINFO_MEM_BOT), i,
+                    sysInfoMemSize(a, sizeof(a), true, s_sysMem.botLuaBytes[i]));
     }
     ImGui::Text("  %s:", langGetText(STR_DLGSYSINFO_MEM_SERVER_LISTS));
     sysInfoMemLists(&s_sysMem.serverLists);
