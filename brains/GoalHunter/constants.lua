@@ -1623,6 +1623,14 @@ M.PT2_DG_TRIES = 0
 -- sandbox keeps os.getenv (--allow-unsafe-brains, BrainTest). Study:
 -- D:/Development/pt2_prof_nov25/ringshadow.
 M.PT2_RING_SHADOW = false
+-- PT2_RING_DUMP (Nov 29, ring pictures, LOG ONLY, off): with
+-- PT2_RING_SHADOW, each PT2RS line also writes the facts for a picture of
+-- the case (the terrain window, the pills, every ring point's result, the
+-- shells near the played bearing: pt2_dgshadow rd_body), on copies in the
+-- same tick. PT2_RING_DUMP_DEG: the window (deg) around the played bearing
+-- that gets the shells and rays. Tools: D:/Development/pt2_prof_nov25/ringshadow/pics.
+M.PT2_RING_DUMP = false
+M.PT2_RING_DUMP_DEG = 60
 -- PP_FRONT_C (Nov 25, speed only): pill_portfolio's front tests
 -- (on_front_line, near_front, the aggro neighbour count) run in C
 -- (braincore.c) on the same influence grid. The same answers. Measured

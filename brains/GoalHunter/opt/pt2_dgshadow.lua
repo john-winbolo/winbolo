@@ -395,6 +395,241 @@ local function rs_group(inp, V2, keep_outer)
   return ok, res, raw_us() - t0
 end
 
+-- ── PT2_RING_DUMP (Nov 29, ring pictures, LOG ONLY, off) ──────────────
+-- With PT2_RING_SHADOW: at each PT2RS line, the facts for a picture of
+-- the case, on more copies of the same inp in the same tick (the peek
+-- terrain readers, env kept, time left out of clock_us as above):
+--   PT2RT  the bot's terrain bytes (get_terrain, raw: type | vis | mine)
+--          on a 48 x 48 square window around the goal pill, row by row (hex)
+--   PT2RP  each pill: square, health, owner, ally, hostile; PT2RK the
+--          other tanks the shell test knows (env.ts_tanks) and our tank
+--   PT2RA  per A of the group (the goal, then each hostile pill in range
+--          of it), a keep_all evaluate on every ring with no chains-only
+--          cut (so every point is in the result), then one PT2RD line per
+--          ring point: st = F:<filter> (in_map, stay_in, standable,
+--          banned), R:<reject why> (A_OUT_OF_RANGE, CANT, OUTGOING:<why>,
+--          ...), or P (a planned record: safe, kills, chain, the pills
+--          whose ray is not covered, the plan); for an OUTGOING:short
+--          point the nudge walk (nudge_aim's steps, again here); for a
+--          point within PT2_RING_DUMP_DEG of the played bearing (and the
+--          bests) the 5 aims' shells (tank_shot: why, the last square)
+--          and every pill ray (PT2RX: pill, hit, end, link, cover, bar,
+--          blockers)
+local RD_WIN = 24
+local function rd_sq(sq) return string.format("%d.%d", sq % 256, floor(sq / 256)) end
+
+local function rd_aims(cp, V2, A, px, py, extra)
+  local SH = require("shadow")
+  local env = cp.env
+  local aims = (cp.aim_points == 9) and V2.AIMS9 or V2.AIMS
+  local o = {}
+  env.omx, env.omy = floor(px / 256), floor(py / 256)
+  for ai, off in ipairs(aims) do
+    local ok, why, ln = SH.tank_shot(env, px, py, A.mx * 256 + off[1], A.my * 256 + off[2], A.mx, A.my, extra, {})
+    local last = ln and #ln > 0 and rd_sq(ln[#ln]) or "-"
+    o[#o + 1] = string.format("%d:%s:%s", ai, ok and "ok" or tostring(why), last)
+  end
+  return table.concat(o, ",")
+end
+
+-- nudge_aim (pilltake_v2) step by step on a point with no clear aim: how
+-- far it walked toward A and why it stopped
+local function rd_nudge(cp, V2, ctx, A, px, py)
+  local SH = require("shadow")
+  local env = cp.env
+  local aims = ctx.aims
+  local acx, acy = A.mx * 256 + 128, A.my * 256 + 128
+  local dx, dy = acx - px, acy - py
+  local d = math.sqrt(dx * dx + dy * dy)
+  if d < 1 then return "nwhy=d0" end
+  env.omx, env.omy = floor(px / 256), floor(py / 256)
+  local live = {}
+  for ai, off in ipairs(aims) do
+    local ok, why = SH.tank_shot(env, px, py, A.mx * 256 + off[1], A.my * 256 + off[2], A.mx, A.my, nil, {})
+    if not ok and why == "short" then live[#live + 1] = ai end
+  end
+  if #live == 0 then return "nwhy=noshort0" end
+  local tx, ty = A.mx * 256, A.my * 256
+  local lx, ly, last_ok_step = px, py, 0
+  for step = 1, cp.nudge_max_steps do
+    local nw = step * cp.nudge_step_wu
+    local frac = nw / d
+    local nx, ny = floor(px + dx * frac + 0.5), floor(py + dy * frac + 0.5)
+    local mx, my = floor(nx / 256), floor(ny / 256)
+    if cp.in_map(mx, my) and cp.stay_in(mx, my) and cp.standable(mx, my) then
+      env.omx, env.omy = mx, my
+      lx, ly, last_ok_step = nx, ny, step
+      local n, whys = 0, {}
+      for i = 1, #live do
+        local ai = live[i]
+        local off = aims[ai]
+        local ok, why = SH.tank_shot(env, nx, ny, tx + off[1], ty + off[2], A.mx, A.my, nil, {})
+        if ok and V2._aim_wide and not V2._aim_wide(ctx, nx, ny, ai, nil) then ok, why = false, "narrow" end
+        if ok then return string.format("nwhy=found nst=%d nx=%d ny=%d nai=%d", step, nx, ny, ai) end
+        whys[#whys + 1] = tostring(why)
+        if why == "short" then n = n + 1; live[n] = ai end
+      end
+      for k = n + 1, #live do live[k] = nil end
+      if n == 0 then
+        return string.format("nwhy=blocked nst=%d nx=%d ny=%d nlast=%s", step, nx, ny, table.concat(whys, "/"))
+      end
+    end
+  end
+  return string.format("nwhy=max nst=%d nx=%d ny=%d", last_ok_step, lx, ly)
+end
+
+local function rd_rays(tag, rec)
+  for _, r in ipairs(rec.rays or {}) do
+    local X = r.X
+    local bl = {}
+    for _, b in ipairs(r.block or {}) do bl[#bl + 1] = string.format("%s@%s:%s", tostring(b.kind), rd_sq(b.sq), tostring(b.shots)) end
+    local sq = {}
+    for _, s in ipairs(r.sq or {}) do sq[#sq + 1] = rd_sq(s) end
+    err(string.format("PT2RX %s X=%s,%s hit=%s t=%s ex=%s ey=%s link=%s cover=%s front=%s bar=%s ok=%s lc=%s blk=%s sq=%s",
+      tag, tostring(X and X.mx), tostring(X and X.my), tostring(r.hit), tostring(r.t), tostring(r.end_x), tostring(r.end_y),
+      r.link and (r.link.mx .. "," .. r.link.my) or "-", tostring(r.cover), tostring(r.front), tostring(r.bar),
+      tostring(r.ok), tostring(r.link_cover), #bl > 0 and table.concat(bl, ";") or "-", table.concat(sq, ";")))
+  end
+end
+
+local function rd_rec_str(rec)
+  local ch = {}
+  for _, X in ipairs(rec.chain or {}) do ch[#ch + 1] = X.mx .. "." .. X.my end
+  local un = {}
+  for _, ui in ipairs(rec.uncovered or {}) do
+    local r = rec.rays and rec.rays[ui]
+    if r and r.X then un[#un + 1] = string.format("%d.%d:%s:%s/%s", r.X.mx, r.X.my, tostring(r.hit), tostring(r.cover), tostring(r.bar)) end
+  end
+  local pl = {}
+  for _, q in ipairs(rec.plan or {}) do pl[#pl + 1] = string.format("%s@%d.%d", q.kind == "pill" and "p" or "w", q.mx, q.my) end
+  return string.format("safe=%d wu=%s k=%d px=%d py=%d nud=%d ai=%s ch=%s un=%s pl=%s sc=%.2f bp=%s wf=%s aimnb=%s lee=%s",
+    rec.safe and 1 or 0, tostring(rec.why_unsafe or "-"), rec.kills or 0, floor(rec.px or 0), floor(rec.py or 0),
+    floor(rec.nudge_wu or 0), tostring(rec.aim_idx), #ch > 0 and table.concat(ch, ";") or "-",
+    #un > 0 and table.concat(un, ";") or "-", #pl > 0 and table.concat(pl, ";") or "-", rec.score or -1,
+    tostring(rec.bp_tier), tostring(rec.wall_far), tostring(rec.aimnb), tostring(rec.leeway))
+end
+
+local function rd_best(tag, head, cp, V2, b, A)
+  if not b then return end
+  local ex = {}
+  for _, q in ipairs(b.plan or {}) do ex[q.my * 256 + q.mx] = q.shots end
+  err(string.format("PT2RB %s %s A=%d,%d r=%s d=%s %s xc=%s aims=%s", head, tag, A.mx, A.my, tostring(b.radius), tostring(b.deg),
+    rd_rec_str(b), (function()
+      local l = {}
+      for _, w in ipairs(b.extra_cover or {}) do l[#l + 1] = w.mx .. "." .. w.my end
+      return #l > 0 and table.concat(l, ";") or "-"
+    end)(), rd_aims(cp, V2, A, floor(b.px), floor(b.py), ex)))
+  rd_rays(head .. " " .. tag, b)
+end
+
+local function rd_body(job, V2, rc, rsr, head)
+  local C = require("constants")
+  local inp = job.inp
+  local goalA = job.goalA
+  local env = inp.env
+  -- terrain window
+  local x0, y0 = goalA.mx - RD_WIN, goalA.my - RD_WIN
+  for y = y0, y0 + 2 * RD_WIN - 1 do
+    local row = {}
+    for x = x0, x0 + 2 * RD_WIN - 1 do
+      local v = (x >= 0 and x <= 255 and y >= 0 and y <= 255) and get_terrain(x, y) or 255
+      row[#row + 1] = string.format("%02x", v % 256)
+    end
+    err(string.format("PT2RT %s x0=%d y=%d %s", head, x0, y, table.concat(row)))
+  end
+  for i, p in ipairs(inp.pills or {}) do
+    local al = env.is_ally(p) and 1 or 0
+    err(string.format("PT2RP %s i=%d id=%s mx=%s my=%s hp=%s owner=%s ally=%d", head, i, tostring(inp.ids and inp.ids[p]),
+      tostring(p.mx), tostring(p.my), tostring(p.health), tostring(p.owner), al))
+  end
+  local tk = env.ts_tanks or {}
+  local tl = {}
+  for i = 1, #tk, 2 do tl[#tl + 1] = tk[i] .. "," .. tk[i + 1] end
+  err(string.format("PT2RK %s me=%s,%s tanks=%s band=%s step=%s nudge=%s/%sx%s lane=%s far=%s", head, tostring(inp.tank_wx), tostring(inp.tank_wy),
+    #tl > 0 and table.concat(tl, ";") or "-", tostring(inp.travel_band), tostring(inp.angle_step), tostring(inp.aim_nudge),
+    tostring(inp.nudge_max_steps), tostring(inp.nudge_step_wu), tostring(inp.min_lane_brad), tostring(V2.far_on(inp))))
+  -- the bests
+  local pb = job.res and job.res.best
+  local pA = (job.res and job.res.A) or goalA
+  local played_deg = pb and pb.deg
+
+  -- played, control and shadow bests: their own A, the copy's env
+  local cp0 = copy_inp(inp, nil)
+  rd_best("p", head, cp0, V2, pb, pA)
+  if rsr and rsr.best then rd_best("s", head, cp0, V2, rsr.best, rsr.A or goalA) end
+  -- per A
+  local As = { goalA }
+  local pr = inp.pill_range + inp.range_margin
+  for _, p in ipairs((rc and rc.hostile) or {}) do
+    local dx, dy = (p.mx - goalA.mx) * 256, (p.my - goalA.my) * 256
+    if p ~= goalA and dx * dx + dy * dy <= pr * pr and not (inp.chain_skip and inp.chain_skip[p]) then As[#As + 1] = p end
+  end
+  local win = C.PT2_RING_DUMP_DEG or 60
+  for _, A in ipairs(As) do
+    local cp = copy_inp(inp, nil)
+    cp.keep_all = true
+    cp.chains_only = false
+    cp.A = A
+    if cp.set_A then cp.set_A(A) end
+    local t0 = raw_us()
+    local ok, r = pcall(V2.evaluate, cp)
+    local us = raw_us() - t0
+    if not ok or not r then
+      err(string.format("PT2RA %s A=%d,%d err=%s", head, A.mx, A.my, tostring(r):gsub("%s", "_")))
+    else
+      local b = r.best
+      err(string.format("PT2RA %s A=%d,%d goal=%d us=%d nall=%d best_r=%s best_d=%s best_k=%s best_safe=%s",
+        head, A.mx, A.my, A == goalA and 1 or 0, us, r.all and #r.all or -1, tostring(b and b.radius), tostring(b and b.deg),
+        tostring(b and b.kills), tostring(b and b.safe)))
+      -- index the result by ring and degree
+      local byk = {}
+      local pcx, pcy = A.mx + 0.5, A.my + 0.5
+      for _, x in ipairs(r.all or {}) do
+        local R = x.radius
+        if not R and x.cx then
+          local dd = math.sqrt((x.cx - pcx) ^ 2 + (x.cy - pcy) ^ 2)
+          local bestR, bd = nil, 1e9
+          for _, rr in ipairs(cp.ring_radii) do if math.abs(rr - dd) < bd then bd, bestR = math.abs(rr - dd), rr end end
+          R = bestR
+        end
+        local dg = floor((x.deg or -1) + 0.5)
+        byk[tostring(R) .. ":" .. dg] = x
+      end
+      local ctx = V2._new_ctx(cp, A)
+      local nsteps = floor(360 / cp.angle_step + 0.5)
+      for _, R in ipairs(cp.ring_radii) do
+        for s = 0, nsteps - 1 do
+          local deg = s * cp.angle_step
+          local cx = pcx + math.sin(math.rad(deg)) * R
+          local cy = pcy - math.cos(math.rad(deg)) * R
+          local mx, my = floor(cx), floor(cy)
+          local px, py = floor(cx * 256), floor(cy * 256)
+          local st
+          local near = played_deg and (math.abs(((deg - played_deg) + 540) % 360 - 180) <= win)
+          local x = byk[tostring(R) .. ":" .. deg]
+          if cp.banned and cp.banned(deg) then st = "F:banned"
+          elseif not cp.in_map(mx, my) then st = "F:in_map"
+          elseif not cp.stay_in(mx, my) then st = "F:stay_in"
+          elseif not cp.standable(mx, my) then st = "F:standable"
+          elseif not x then st = "F:missing"
+          elseif x.rejected then
+            st = "R:" .. tostring(x.rejected)
+            if x.rejected == "OUTGOING:short" or (near and tostring(x.rejected):match("^OUTGOING")) then
+              st = st .. " " .. rd_nudge(cp, V2, ctx, A, px, py)
+            end
+          else
+            st = "P " .. rd_rec_str(x)
+          end
+          local aims = ""
+          if near and not st:match("^F:") then aims = " aims=" .. rd_aims(cp, V2, A, px, py, nil) end
+          err(string.format("PT2RD %s A=%d,%d r=%s d=%d x=%d y=%d %s%s", head, A.mx, A.my, tostring(R), deg, px, py, st, aims))
+          if near and x and not x.rejected then rd_rays(string.format("%s A=%d,%d r=%s d=%d", head, A.mx, A.my, tostring(R), deg), x) end
+        end
+      end
+    end
+  end
+end
+
 local function rs_body(job, V2, played)
   local inp = job.inp
   local lw, lc = V2.last_work, V2.last_cprof
@@ -415,6 +650,12 @@ local function rs_body(job, V2, played)
     head, v, dsc and string.format("%.2f", dsc) or "-", why, vp, dscp and string.format("%.2f", dscp) or "-",
     rs_same(c, played) and 1 or 0, inp.travel_band or -1, us_c, us_s, #(inp.ring_radii or {}),
     rs_str("p", played), rs_str("c", c), rs_str("s", s)))
+  -- PT2_RING_DUMP (log only): the picture facts of this case
+  if require("constants").PT2_RING_DUMP then
+    local okd, ed = pcall(rd_body, job, V2, rc, rsr, head)
+    V2.last_work, V2.last_cprof = lw, lc
+    if not okd then err(string.format("PT2RA %s err=%s", head, tostring(ed):gsub("%s", "_"))) end
+  end
   return us_c, us_s
 end
 
