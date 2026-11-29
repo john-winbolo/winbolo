@@ -410,6 +410,30 @@ void scene3dEntitiesSetDamage(const float *damage, int count);
 void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
                                 int count);
 
+/* Where the eye is, for the builds from now on, or NULL for not known. The
+ * smoke from the player's own tank is thinned while the eye is close to that
+ * tank, so that with the camera pulled in behind it the view ahead stays
+ * clear. Every other tank's smoke, and the own tank's with the eye further
+ * off or not known, is drawn as it always is. */
+void scene3dEntitiesSetEye(const float eye[3]);
+void scene3dEntitiesSetEyeIn(Scene3dEntityState *state, const float eye[3]);
+
+/* How much the own tank's damage smoke is thinned, 0 (not at all) up to
+ * SCENE3D_OWN_SMOKE_CUT_MOST, for an eye `distance` squares from that tank
+ * and a tank `share` hurt (0 just smoking .. 1 no armour left): none from
+ * SCENE3D_OWN_SMOKE_CLEAR_FROM squares out, the most from
+ * SCENE3D_OWN_SMOKE_THINNEST in, eased between, and more for the darker
+ * smoke of a worse hurt tank. A puff thinned by c is drawn c of the way from
+ * where it is in its fading to gone, and smaller. With the chase camera, the
+ * rig's own distance puts the eye about 4.4 squares from the tank, the two
+ * zoom steps nearer about 2.3 and 1.4, and the next step out about 6.7, so
+ * the default zoom and every nearer one get the most and further out none. */
+#define SCENE3D_OWN_SMOKE_THINNEST   4.6f
+#define SCENE3D_OWN_SMOKE_CLEAR_FROM 6.0f
+#define SCENE3D_OWN_SMOKE_CUT_LEAST  0.50f /* for smoke just begun */
+#define SCENE3D_OWN_SMOKE_CUT_MOST   0.65f /* for a tank with no armour left */
+float scene3dOwnSmokeCut(float distance, float share);
+
 /* The damage list for a game, where a player may know of no tank's armour
  * but their own: every entry SCENE3D_DAMAGE_UNKNOWN but player's, which is
  * how much of fullArmour its armour is short of. A player out of range (-1

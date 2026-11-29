@@ -5601,6 +5601,7 @@ int run_scene3d_entities_aerial(void);
 int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_smoke(void);
+int run_scene3d_entities_own_smoke(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);

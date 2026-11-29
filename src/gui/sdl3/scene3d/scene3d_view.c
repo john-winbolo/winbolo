@@ -2083,6 +2083,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       scene3dEntitiesNoteSelfAliveIn(v->entities, in->selfAlive);
     }
     scene3dEntitiesSetDamageIn(v->entities, v->playerDamage, MAX_TANKS);
+    /* The camera is placed after the build, from what it places, so the
+     * builder goes by where the eye was in the last frame. */
+    scene3dEntitiesSetEyeIn(v->entities, v->haveLast ? v->camera.eye : NULL);
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);

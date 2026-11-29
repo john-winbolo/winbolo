@@ -8777,6 +8777,7 @@ set(_unit_test_names
     scene3d_entities_points
     scene3d_entities_birds
     scene3d_entities_smoke
+    scene3d_entities_own_smoke
     scene3d_inset_size
     scene3d_inset_wedge
     scene3d_compass

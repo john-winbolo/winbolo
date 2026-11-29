@@ -3279,6 +3279,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_points",               run_scene3d_entities_points                 },
     { "scene3d_entities_birds",                run_scene3d_entities_birds                  },
     { "scene3d_entities_smoke",                run_scene3d_entities_smoke                  },
+    { "scene3d_entities_own_smoke",            run_scene3d_entities_own_smoke              },
     { "scene3d_inset_size",                    run_scene3d_inset_size                      },
     { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
     { "scene3d_compass",                       run_scene3d_compass                         },

@@ -2765,6 +2765,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     scene->modelCount = 0;
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
     scene3dEntitiesSetDamage(o->damageGiven ? o->damage : NULL, MAX_TANKS);
+    /* As the 3D view does: the eye of the frame before, which thins the
+       player's own smoke with the camera close. */
+    scene3dEntitiesSetEye(k == 0 ? NULL : cam->eye);
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
     if (o->playFight && k + 1 == o->play) {
