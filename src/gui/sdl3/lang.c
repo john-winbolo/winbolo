@@ -596,7 +596,7 @@ static const LangEntry langTable[] = {
     {3950, "Show the replay as the 2D map. Drag to move and turn the wheel to zoom. After a click on the picture the arrow keys move."},
     {3951, "Automatic camera"},
     {3952, "Give the camera back to the replay, which moves it on its own"},
-    {3953, "The replay is moving the camera on its own. Drag or turn the wheel over the picture to move it yourself."},
+    {3953, "The replay is moving the camera on its own. Click to move it yourself, or drag or turn the wheel over the picture."},
     {757,  "WinBolo - Set Player Name"},
     {758,  "Your player name is set by WinBolo.net."},
     {759,  "Please enter your player name."},

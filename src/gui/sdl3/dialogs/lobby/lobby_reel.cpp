@@ -985,11 +985,13 @@ static void lobbyReelWrappedTooltip(const char *text) {
     }
 }
 
-/* The view switch and the way back to the automatic camera, on the transport
- * row. The switch is there only where the reel can be drawn in 3D, captioned
- * with the view it goes to; it is held while the GIF controls keep the reel
- * in 2D. Automatic camera is pressable while the player has the camera. */
-static void lobbyReelViewButtons(bool gifTakes2d) {
+/* The view switch and the automatic camera toggle, on the transport row. The
+ * switch is there only where the reel can be drawn in 3D, captioned with the
+ * view it goes to; it is held while the GIF controls keep the reel in 2D. The
+ * toggle is lit while the replay moves the camera; a press hands the camera
+ * of the view on show (is3d) to the player where it is, as a drag would, and
+ * a press while the player has it gives it back. */
+static void lobbyReelViewButtons(bool gifTakes2d, bool is3d) {
     const bool can3d = lobbyReelCan3d();
     if (can3d) {
         const bool shows3d = lobbyReelWants3d();
@@ -1009,9 +1011,17 @@ static void lobbyReelViewButtons(bool gifTakes2d) {
 
     ImGui::SameLine();
     const bool player = s_reel.camera.player;
-    ImGui::BeginDisabled(!player);
-    /* A camera glyph the size of play and pause, with the written label kept
-     * for when the icon did not load; the tooltips below say what it does. */
+    const bool automatic = !player;
+    /* Lit as the GIF recording toggle is while it is on: filled orange. */
+    if (automatic) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.4f, 0.1f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                              ImVec4(0.9f, 0.5f, 0.2f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,
+                              ImVec4(0.7f, 0.3f, 0.05f, 1.0f));
+    }
+    /* A glyph the size of play and pause, with the written label kept for
+     * when the icon did not load; the tooltips below say what it does. */
     SDL_Texture *camIcon = lobbyIcons()->autoCamera;
     bool camClicked;
     if (camIcon) {
@@ -1023,14 +1033,25 @@ static void lobbyReelViewButtons(bool gifTakes2d) {
     } else {
         camClicked = ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM));
     }
+    if (automatic) ImGui::PopStyleColor(3);
     if (camClicked) {
-        bool give2d = false, give3d = false;
-        lobbyReelCameraGiveBack(&s_reel.camera, &give2d, &give3d);
-        if (give3d) lv_view3dReelGiveBack();
-        if (give2d) lvEmbedViewPutBack();
+        if (player) {
+            bool give2d = false, give3d = false;
+            lobbyReelCameraGiveBack(&s_reel.camera, &give2d, &give3d);
+            if (give3d) lv_view3dReelGiveBack();
+            if (give2d) lvEmbedViewPutBack();
+        } else {
+            /* What the first drag does: the camera stays where the replay
+             * had it and is the player's from here. */
+            const bool first = lobbyReelCameraTake(
+                &s_reel.camera, is3d ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D);
+            if (is3d) {
+                lv_view3dReelTake();
+            } else if (first) {
+                lvEmbedViewKeep();
+            }
+        }
     }
-    ImGui::EndDisabled();
-    /* The disabled button is the one that says how to take the camera. */
     lobbyReelWrappedTooltip(langGetText(player
                                             ? STR_DLGLOBBY_REEL_AUTO_CAM_TIP
                                             : STR_DLGLOBBY_REEL_AUTO_CAM_ON_TIP));
@@ -1798,7 +1819,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     lobbyReelSpawnButton(cs);
 #endif
 
-    lobbyReelViewButtons(gifTakes2d);
+    lobbyReelViewButtons(gifTakes2d, scene3d != NULL);
 
     /* Seek slider shares the transport row with Play/Pause and takes the rest
      * of the width. Times are the presented window's, which with the lobby
