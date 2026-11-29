@@ -167,8 +167,11 @@ static void lrRead(SOCKET sock, const struct sockaddr_in *serverAddr,
                    LrReply *r) {
     uint8_t in[1024];
     int n;
+    BoloAddr server;
+    boloAddrFromSockaddr((const struct sockaddr *)serverAddr,
+                         (socklen_t)sizeof(*serverAddr), &server);
     while ((n = loopbackRecvFromServer(sock, in, sizeof(in),
-                                       serverAddr)) > 0) {
+                                       &server)) > 0) {
         uint8_t type = getPacketType(in, n);
         if (type == PACKET_JOIN_ACCEPT) {
             r->accept = true;
@@ -308,18 +311,29 @@ static void lrStop(LoopbackHarness *h) {
 
 /* A record for LR_NAME with team LR_TEAM, signed in or not, and the given
  * address. */
+static BoloAddr lrAddr(const char *addr) {
+    BoloAddr a;
+    boloAddrClear(&a);
+    (void)boloAddrParseNumericHost(addr, 0, &a);
+    return a;
+}
+
 static void lrAddRecord(bool signedIn, const char *addr) {
+    BoloAddr a = lrAddr(addr);
     playersRejoinAddPlayer(LR_NAME, 0, 0, LR_TEAM, signedIn);
-    playersRejoinSetAddress(LR_NAME, signedIn, (uint32_t)inet_addr(addr));
+    playersRejoinSetAddress(LR_NAME, signedIn, &a);
 }
 
 /* True when the record for LR_NAME is still as lrAddRecord made it. */
 static bool lrRecordKept(bool signedIn, const char *addr) {
     BYTE team;
     bool recSignedIn;
+    BoloAddr want = lrAddr(addr);
+    BoloAddr got;
     if (!playersRejoinFind(LR_NAME, &team, &recSignedIn)) return false;
     return team == LR_TEAM && recSignedIn == signedIn &&
-           playersRejoinGetAddress(LR_NAME) == (uint32_t)inet_addr(addr);
+           playersRejoinGetAddress(LR_NAME, &got) &&
+           boloAddrSameHost(&got, &want);
 }
 
 /* Pumps a few ticks. */
@@ -672,7 +686,10 @@ int run_join_locked_rejoin_wbn_timeout_rejects(void) {
         UT_FAIL("%s", why);
     }
     /* The owner comes back from the address the record has. */
-    playersRejoinSetAddress(LR_NAME, TRUE, (uint32_t)inet_addr("127.0.0.1"));
+    {
+        BoloAddr loop = lrAddr("127.0.0.1");
+        playersRejoinSetAddress(LR_NAME, TRUE, &loop);
+    }
     if (!lrJoin(&h, LR_WBN_FLAGS, &r) || !r.accept) {
         lrStop(&h);
         UT_FAIL("the owner could not rejoin after the timeout "

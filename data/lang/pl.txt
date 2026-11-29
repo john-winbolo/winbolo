@@ -1206,6 +1206,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Port automatycznie przekierowany przez UPn
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Nie udało się ustanowić bezpośredniego przekierowania portu, ale NAT traversal jest aktywny. Dołączający koordynują się przez tracker, aby przebić zaporę twojej sieci. Działa to w większości sieci domowych; gracze za symetrycznym NAT lub NAT operatora (CGN) mogą nadal nie być w stanie się połączyć.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Wykryto symetryczny NAT — twoja sieć przepisuje port źródłowy dla każdego celu, co uniemożliwia graczom dotarcie do ciebie nawet przez NAT traversal. Aby pomyślnie hostować, przekieruj ręcznie port UDP {number} na swoim routerze do tej maszyny.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Nie udało się automatycznie otworzyć portu zapory (UPnP/NAT-PMP odrzucony lub niedostępny), a tracker nie mógł potwierdzić dwukierunkowej dostępności. Aby pomyślnie hostować, przekieruj ręcznie port UDP {number} na swoim routerze do tej maszyny.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Ten serwer jest osiągalny tylko przez IPv6, pod adresem [{string1}]:{number}. Przekierowanie portów nie jest potrzebne dla IPv6. Gracze bez IPv6 nie mogą dołączyć.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Dostępność serwera
 STR_DLGLOBBY_TEST_CONNECTIVITY=Testuj łączność
 STR_DLGLOBBY_TEST_TESTING=Testowanie…

@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Porta inoltrata automaticamente tramite UP
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Non è stato possibile stabilire l'inoltro diretto della porta, ma il NAT traversal è attivo. I giocatori si coordinano tramite il tracker per attraversare il firewall della tua rete. Funziona per la maggior parte delle reti domestiche; i giocatori con NAT simmetrico o CGN potrebbero comunque non riuscire a connettersi.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Rilevato NAT simmetrico — la tua rete riscrive la porta di origine per ogni destinazione, impedendo ai giocatori di raggiungerti anche tramite NAT traversal. Per ospitare correttamente, inoltra manualmente la porta UDP {number} del tuo router verso questa macchina.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Impossibile aprire automaticamente una porta del firewall (UPnP/NAT-PMP rifiutato o non disponibile) e il tracker non ha potuto confermare la raggiungibilità bidirezionale. Per ospitare correttamente, inoltra manualmente la porta UDP {number} del tuo router verso questa macchina.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Questo server è raggiungibile solo tramite IPv6, all'indirizzo [{string1}]:{number}. Per IPv6 non serve l'inoltro delle porte. I giocatori senza IPv6 non possono collegarsi.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Raggiungibilità del server
 STR_DLGLOBBY_TEST_CONNECTIVITY=Verifica connettività
 STR_DLGLOBBY_TEST_TESTING=Verifica in corso…

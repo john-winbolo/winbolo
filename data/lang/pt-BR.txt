@@ -1206,6 +1206,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Porta encaminhada automaticamente via UPnP
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Não foi possível estabelecer o encaminhamento direto de porta, mas a travessia de NAT está ativa. Quem entrar coordena pelo tracker para atravessar o firewall da sua rede. Isso funciona para a maioria das redes domésticas; jogadores com NAT simétrico ou NAT de operadora (CGN) ainda podem não conseguir conectar.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=NAT simétrico detectado — sua rede reescreve a porta de origem para cada destino, o que impede que jogadores te alcancem mesmo via travessia de NAT. Para hospedar com sucesso, encaminhe manualmente a porta UDP {number} no seu roteador para esta máquina.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Não foi possível abrir uma porta do firewall automaticamente (UPnP/NAT-PMP recusado ou indisponível) e o tracker não conseguiu confirmar a acessibilidade bidirecional. Para hospedar com sucesso, encaminhe manualmente a porta UDP {number} no seu roteador para esta máquina.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Este servidor só pode ser alcançado por IPv6, em [{string1}]:{number}. Não é necessário encaminhar portas para IPv6. Jogadores sem IPv6 não conseguem entrar.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Acessibilidade do servidor
 STR_DLGLOBBY_TEST_CONNECTIVITY=Testar conectividade
 STR_DLGLOBBY_TEST_TESTING=Testando…

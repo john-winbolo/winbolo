@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Port vidarebefordrades automatiskt via UPn
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Direkt portvidarebefordran kunde inte upprättas, men NAT-traversal är aktiv. Anslutande spelare koordinerar via trackern för att ta sig igenom ditt nätverks brandvägg. Detta fungerar för de flesta hemnätverk; spelare bakom symmetrisk NAT eller carrier-grade NAT kan ändå inte ansluta.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Symmetrisk NAT upptäckt — ditt nätverk skriver om källporten för varje destination, vilket hindrar spelare från att nå dig även via NAT-traversal. För att kunna hosta måste du manuellt vidarebefordra UDP-port {number} på din router till den här datorn.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Kunde inte öppna en brandväggsport automatiskt (UPnP/NAT-PMP nekade eller är otillgängligt) och trackern kunde inte bekräfta dubbelriktad åtkomst. För att kunna hosta måste du manuellt vidarebefordra UDP-port {number} på din router till den här datorn.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Den här servern kan bara nås via IPv6, på [{string1}]:{number}. Ingen portvidarebefordran behövs för IPv6. Spelare utan IPv6 kan inte ansluta.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Serveråtkomst
 STR_DLGLOBBY_TEST_CONNECTIVITY=Testa anslutning
 STR_DLGLOBBY_TEST_TESTING=Testar…

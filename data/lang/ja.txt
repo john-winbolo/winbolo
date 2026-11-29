@@ -1206,6 +1206,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=UPnP/NAT-PMP により {string1}:{number} 
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=ポートの直接転送は確立できませんでしたが、NAT traversal は有効です。参加者はトラッカー経由で連携し、あなたのネットワークのファイアウォールを通り抜けます。多くの家庭用ネットワークで機能しますが、対称型 NAT や CGN（キャリアグレード NAT）の参加者は接続できない場合があります。
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=対称型 NAT を検出しました — あなたのネットワークは送信先ごとに送信元ポートを書き換えるため、NAT traversal を使っても参加者があなたに到達できません。ホストを成功させるには、ルーターで UDP ポート {number} をこのマシンへ手動で転送してください。
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=ファイアウォールのポートを自動的に開けず（UPnP/NAT-PMP が拒否または利用不可）、トラッカーは双方向の到達性を確認できませんでした。ホストを成功させるには、ルーターで UDP ポート {number} をこのマシンへ手動で転送してください。
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=このサーバーは IPv6 のみで [{string1}]:{number} から到達できます。IPv6 ではポート転送は不要です。IPv6 を使えない参加者は接続できません。
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=サーバー到達性
 STR_DLGLOBBY_TEST_CONNECTIVITY=接続テスト
 STR_DLGLOBBY_TEST_TESTING=テスト中…

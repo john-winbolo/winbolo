@@ -1521,6 +1521,7 @@
 #define STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH  1197
 #define STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC   1198
 #define STR_DLGLOBBY_PORTMAP_DETAIL_FAILED      1199
+#define STR_DLGLOBBY_PORTMAP_DETAIL_IPV6        3429
 #define STR_DLGLOBBY_PORTMAP_POPUP_TITLE    1200
 #define STR_DLGLOBBY_TEST_CONNECTIVITY      1201
 #define STR_DLGLOBBY_TEST_TESTING           1202
@@ -3113,7 +3114,8 @@
  * after those. tank_hit_sets_off_mines took the next free one at the end of
  * the file after that, and man_dead_pill_terrain_speed took the next free one
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
- * Viewer's strings took 3470, 3471 and 3480 to 3484 since, so 3429 to
+ * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
+ * IPv6 reachability text took 3429, so 3430 to
  * 3469, 3472 to 3477 and 3479 are left free. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
  * matters, and a hole in the numbers costs nothing: langTable is searched by

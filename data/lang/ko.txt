@@ -1206,6 +1206,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=UPnP/NAT-PMP를 통해 {string1}:{number}�
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=직접 포트 포워딩은 설정되지 않았지만 NAT traversal이 활성화되어 있어요. 참가자는 트래커를 통해 협상하여 네트워크 방화벽을 뚫어요. 대부분의 가정용 네트워크에서 작동하지만, 대칭형 NAT나 통신사급 NAT(CGN) 사용자는 여전히 연결되지 않을 수 있어요.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=대칭형 NAT가 감지되었어요 — 네트워크가 목적지마다 소스 포트를 다시 쓰기 때문에 NAT traversal로도 참가자가 도달할 수 없어요. 호스팅에 성공하려면 라우터에서 UDP 포트 {number}를 이 컴퓨터로 수동으로 포워딩하세요.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=방화벽 포트를 자동으로 열 수 없었고(UPnP/NAT-PMP가 거부되었거나 사용할 수 없음) 트래커가 양방향 도달성을 확인할 수 없었어요. 호스팅에 성공하려면 라우터에서 UDP 포트 {number}를 이 컴퓨터로 수동으로 포워딩하세요.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=이 서버는 IPv6로만 [{string1}]:{number}에서 접속할 수 있어요. IPv6에는 포트 포워딩이 필요하지 않아요. IPv6를 사용할 수 없는 참가자는 연결할 수 없어요.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=서버 도달성
 STR_DLGLOBBY_TEST_CONNECTIVITY=연결 테스트
 STR_DLGLOBBY_TEST_TESTING=테스트 중…

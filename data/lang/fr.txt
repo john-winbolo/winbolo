@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Port redirigé automatiquement via UPnP/NA
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=La redirection de port directe n'a pas pu être établie, mais la traversée NAT est active. Les joueurs se coordonnent via le tracker pour percer le pare-feu de votre réseau. Cela fonctionne pour la plupart des réseaux domestiques ; les joueurs derrière un NAT symétrique ou un CGN peuvent ne toujours pas pouvoir se connecter.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=NAT symétrique détecté — votre réseau réécrit le port source pour chaque destination, ce qui empêche les joueurs de vous atteindre même via la traversée NAT. Pour héberger avec succès, redirigez manuellement le port UDP {number} sur votre routeur vers cette machine.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Impossible d'ouvrir automatiquement un port du pare-feu (UPnP/NAT-PMP refusé ou indisponible) et le tracker n'a pas pu confirmer l'accessibilité bidirectionnelle. Pour héberger avec succès, redirigez manuellement le port UDP {number} sur votre routeur vers cette machine.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Ce serveur n'est joignable qu'en IPv6, à l'adresse [{string1}]:{number}. Aucune redirection de port n'est nécessaire pour IPv6. Les joueurs sans IPv6 ne peuvent pas rejoindre.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Accessibilité du serveur
 STR_DLGLOBBY_TEST_CONNECTIVITY=Tester la connectivité
 STR_DLGLOBBY_TEST_TESTING=Test en cours…

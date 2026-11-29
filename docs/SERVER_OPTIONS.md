@@ -232,7 +232,7 @@ computer, so turn this on only for players you trust.
 | Option | Value | Default | What it does |
 |---|---|---|---|
 | `-port <Port>` | UDP port | none (required) | See [Required options](#required-options). |
-| `-addr <Address>` | IP address | none | Address the server binds to and reports, for a computer with more than one address. |
+| `-addr <Address>` | IPv4 or IPv6 address | none | Address the server binds to and reports, for a computer with more than one address. The server does not start when the address cannot be used, for example an IPv6 address on a computer with no IPv6. |
 | `-tracker [<host>[:<port>]]` | host name, optional port | `tracker.winbolo.com:50000` | The Internet tracker the server reports to. The tracker is used by default; `-tracker` on its own changes nothing. `-tracker <host>` uses port 50000. |
 | `-notracker` | none | off | Reports to no tracker. Wins over `-tracker`. |
 | `-upnp` | none | off | Asks the router for a port mapping with UPnP or NAT-PMP. |
