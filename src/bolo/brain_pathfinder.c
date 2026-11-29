@@ -47,6 +47,7 @@
 #include <zlib.h>
 
 #include "brain_pathfinder.h"
+#include "brain_units.h"
 #include "util.h"
 #include "lgm.h"
 #include "sim_rules.h"
@@ -186,6 +187,7 @@ static void heap_push(BrainPathfinder *pf, float f, uint16_t x, uint16_t y, uint
 }
 
 static BrainPFHeapEntry heap_pop(BrainPathfinder *pf) {
+  BU_ADD(BU_PF_POP, 1);  /* model clock study count (log only) */
   BrainPFHeapEntry *h = pf->heap;
   BrainPFHeapEntry result = h[0];
   int n = --pf->open_count;
@@ -262,6 +264,7 @@ static void slate_heap_push(DijkstraSlate *s, float f, uint16_t x, uint16_t y, u
 }
 
 static BrainPFHeapEntry slate_heap_pop(DijkstraSlate *s) {
+  BU_ADD(BU_DIJ_POP, 1);  /* model clock study count (log only) */
   BrainPFHeapEntry *h = s->heap;
   int32_t *pos = s->heap_pos;
   BrainPFHeapEntry result = h[0];

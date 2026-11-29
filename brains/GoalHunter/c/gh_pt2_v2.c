@@ -53,6 +53,7 @@
 
 #include "gh_pt2_v2.h"
 #include "gh_pt2_walk.h"
+#include "brain_units.h"
 /* Two engine calls for the C lgm_reach (cr_reach). Declared here, not by
  * including brain_lua_glue.h / brain_pathfinder.h: those bring windows.h
  * into this file, whose near/far macros and QueryPerformanceCounter
@@ -544,6 +545,7 @@ static const char *s_pc_name[] = {
     "pt_plan_ph5_t",
     "pt_leeway_n"
 };
+typedef char pt2_bu_fits[(P_N <= BU_PT2_BASE + 96) ? 1 : -1];
 typedef char pt2_pc_names_ok[(sizeof(s_pc_name) / sizeof(s_pc_name[0]) == C_N) ? 1 : -1];
 #define PF_DEPTH 64
 typedef struct {
@@ -641,7 +643,8 @@ static void pf_leave(void) {
     p->sp = 0;
     t_pf = NULL;
 }
-#define PB(s) do { if (t_pf) pf_push(s); } while (0)
+/* BU_ADD: the model clock study call count (log only, brain_units.h). */
+#define PB(s) do { BU_ADD(BU_PT2_BASE + (s), 1); if (t_pf) pf_push(s); } while (0)
 #define PE() do { if (t_pf) pf_pop(); } while (0)
 #define PC(c, k) do { if (t_pf) t_pf->cnt[c] += (k); } while (0)
 #define PLC(s, L, na, nr) do { PB(s); lua_call((L), (na), (nr)); PE(); } while (0)

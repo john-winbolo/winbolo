@@ -75,6 +75,133 @@
 #include "brain_record.h"
 #include "../gui/sdl3/luabrainshandler.h"
 
+#include "brain_units.h"
+#if defined(_WIN32)
+/* The model clock study's thread CPU read, declared here to keep
+ * windows.h out of this file. */
+__declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+__declspec(dllimport) void * __stdcall GetCurrentThread(void);
+#endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
+
+/* ---- Model clock study (log only; WINBOLO_MODELCLOCK_LOG=<file>) ----
+ * See brain_units.h. Per think: wall ms, thread CPU ms, Lua hook fires,
+ * Lua heap KB delta and the C unit counts. Written by the producer after
+ * the brain phase, so the workers only fill per-bot slots. */
+int g_brainUnitsOn = 0;
+BU_TLS uint32_t g_brainUnits[BU_N];
+static BU_TLS uint32_t t_buHookFires;
+typedef struct {
+    int      valid;
+    double   wallMs;
+    uint64_t cpu;        /* thread cycles (Windows) or ns (POSIX) */
+    uint32_t hook;
+    int      gcKb;
+    uint32_t u[BU_N];
+} BotModelClockRec;
+static BotModelClockRec s_mc[MAX_TANKS];
+static int    s_mcProbed[MAX_TANKS];
+static FILE  *s_mcLog = NULL;
+static int    s_mcInit = 0;
+/* WINBOLO_MODELCLOCK_NOHOOK=1 (with the log on): skip the budget count
+ * hook, to measure what the hook costs a think. Test runs only: with no
+ * hook the budget kill cannot fire (use -brain-no-budget-kill). */
+static int    s_mcNoHook = 0;
+static double s_mcCpuPerMs = 1.0;   /* cycles per ms (Windows), ns per ms else */
+
+static uint64_t botMcThreadCpu(void) {
+#if defined(_WIN32)
+    unsigned long long c = 0;
+    QueryThreadCycleTime(GetCurrentThread(), &c);
+    return (uint64_t)c;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+static void botMcInit(void) {
+    if (s_mcInit) return;
+    s_mcInit = 1;
+    const char *path = getenv("WINBOLO_MODELCLOCK_LOG");
+    if (path == NULL || path[0] == '\0') return;
+    s_mcLog = fopen(path, "w");
+    if (s_mcLog == NULL) return;
+#if defined(_WIN32)
+    /* QueryThreadCycleTime counts TSC ticks: find the TSC rate against
+     * the performance counter over about 100 ms. */
+    {
+        Uint64 q0 = SDL_GetPerformanceCounter();
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+        uint64_t c0 = __rdtsc();
+        SDL_Delay(100);
+        uint64_t c1 = __rdtsc();
+#else
+        uint64_t c0 = 0, c1 = 0;
+        SDL_Delay(100);
+#endif
+        Uint64 q1 = SDL_GetPerformanceCounter();
+        double ms = (double)(q1 - q0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+        if (ms > 0 && c1 > c0) s_mcCpuPerMs = (double)(c1 - c0) / ms;
+    }
+#else
+    s_mcCpuPerMs = 1e6;
+#endif
+    fprintf(s_mcLog, "# modelclock v1 cpu_per_ms=%.1f units=%d (u: idx:count, 0..95 pt2 P_*, 96 pf_pop, 97 dij_pop)\n",
+            s_mcCpuPerMs, BU_N);
+    fprintf(s_mcLog, "# tick bot wall_ms cpu_ms hook gc_kb u...\n");
+    {
+        const char *nh = getenv("WINBOLO_MODELCLOCK_NOHOOK");
+        s_mcNoHook = (nh != NULL && nh[0] == '1');
+        if (s_mcNoHook) fprintf(s_mcLog, "# nohook: the budget count hook is off\n");
+    }
+    fflush(s_mcLog);
+    g_brainUnitsOn = 1;
+}
+
+static void botMcProbe(int i, lua_State *L) {
+    /* Once per bot: name the VM this brain really runs on, and with
+     * WINBOLO_MODELCLOCK_JITOFF=1 turn the JIT off (a test of the
+     * count hook with no compiled traces; slower, same game). Runs
+     * here on the producer, after the brain phase. */
+    if (s_mcLog != NULL && i >= 0 && i < MAX_TANKS && !s_mcProbed[i] && L != NULL) {
+        const char *jo = getenv("WINBOLO_MODELCLOCK_JITOFF");
+        const char *src = (jo != NULL && jo[0] == '1')
+            ? "if jit then jit.off() jit.flush() end local t = jit and {jit.status()} or {} "
+              "return (jit and (jit.version .. ' status=' .. tostring(t[1]))) or _VERSION"
+            : "local t = jit and {jit.status()} or {} "
+              "return (jit and (jit.version .. ' status=' .. tostring(t[1]))) or _VERSION";
+        int top = lua_gettop(L);
+        const char *vm = "?";
+        if (luaL_loadstring(L, src) == 0 && lua_pcall(L, 0, 1, 0) == 0 && lua_isstring(L, -1)) {
+            vm = lua_tostring(L, -1);
+        }
+        fprintf(s_mcLog, "# vm bot=%d %s\n", i, vm);
+        lua_settop(L, top);
+        s_mcProbed[i] = 1;
+    }
+}
+
+static void botMcWrite(ServerSim *sim, const int *idx, int n) {
+    if (s_mcLog == NULL) return;
+    unsigned long tick = (unsigned long)serverSimGetTick(sim);
+    for (int k = 0; k < n; k++) {
+        int i = idx[k];
+        if (i < 0 || i >= MAX_TANKS || !s_mc[i].valid) continue;
+        BotModelClockRec *r = &s_mc[i];
+        fprintf(s_mcLog, "%lu %d %.4f %.4f %u %d", tick, i, r->wallMs,
+                (double)r->cpu / s_mcCpuPerMs, r->hook, r->gcKb);
+        for (int u = 0; u < BU_N; u++) {
+            if (r->u[u]) fprintf(s_mcLog, " %d:%u", u, r->u[u]);
+        }
+        fputc('\n', s_mcLog);
+        r->valid = 0;
+    }
+}
+
 /* View size for brain map updates — 15x15 centered on tank */
 #define BOT_VIEW_HALF 7
 
@@ -261,6 +388,7 @@ static const char *brainKillSiteName(const lua_Debug *loc) {
  * overrun, sets abort_flag and longjmps out via luaL_error. */
 static void brainBudgetHook(lua_State *L, lua_Debug *ar) {
     (void)ar;
+    t_buHookFires++;   /* model clock study count (log only) */
     BotContext *bot = botFromLua(L);
     if (bot == NULL) return;
     Uint64 now = SDL_GetPerformanceCounter();
@@ -1828,12 +1956,31 @@ static void runBotThinkJob(int botIndex, void *userData) {
     /* Install for brain.think() only — brain.open() (one-time init,
      * called from luaBrainInstanceCreate) is allowed to be unbounded. */
 #if BRAIN_BUDGET_ENFORCE
-    if (bot->brain.L != NULL) {
+    if (bot->brain.L != NULL && !s_mcNoHook) {
         lua_sethook(bot->brain.L, brainBudgetHook, LUA_MASKCOUNT, 1000);
     }
 #endif
 
+    uint64_t mcCpu0 = 0;
+    int mcGc0 = 0;
+    if (g_brainUnitsOn) {
+        memset(g_brainUnits, 0, sizeof(g_brainUnits));
+        t_buHookFires = 0;
+        if (bot->brain.L != NULL) mcGc0 = lua_gc(bot->brain.L, LUA_GCCOUNT, 0);
+        mcCpu0 = botMcThreadCpu();
+    }
+
     runBotThinkJobImpl(j, bot, t0);
+
+    if (g_brainUnitsOn && botIndex >= 0 && botIndex < MAX_TANKS) {
+        BotModelClockRec *r = &s_mc[botIndex];
+        r->cpu = botMcThreadCpu() - mcCpu0;
+        r->wallMs = bot->lastThinkMs;
+        r->hook = t_buHookFires;
+        r->gcKb = (bot->brain.L != NULL) ? lua_gc(bot->brain.L, LUA_GCCOUNT, 0) - mcGc0 : 0;
+        memcpy(r->u, g_brainUnits, sizeof(r->u));
+        r->valid = 1;
+    }
 
     /* Single uninstall point. Leaking the hook into the next tick would
      * fire against a stale deadline and abort spuriously, so this must
@@ -1933,6 +2080,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * below (and any future server info command) reads the same value
      * the brains were given. */
     sim->botMgr.lastTargetMs = botManagerComputePerBotTargetMs(sim, activeCount);
+    botMcInit();
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
         /* wasKilled is a one-tick edge signal: pass the persisted flag
@@ -1978,6 +2126,13 @@ void botManagerTick(ServerSim *sim, aiType ai) {
                          runBotThinkJob, sim);
     }
     Uint64 brainEnd = SDL_GetPerformanceCounter();
+    if (s_mcLog != NULL) {
+        for (int k = 0; k < activeCount; k++) {
+            int i = sim->botMgr.jobIndices[k];
+            botMcProbe(i, sim->botMgr.bots[i].brain.L);
+        }
+    }
+    botMcWrite(sim, sim->botMgr.jobIndices, activeCount);
 
     /* ---- Stage 3: input dispatch (serial, on producer thread) ----
      * The pool's signal/wait pair on each worker's done semaphore acts
