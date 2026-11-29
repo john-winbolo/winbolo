@@ -85,8 +85,10 @@ void screenBulletsDestroy(screenBullets *value) {
 *  frame - Frame identifer of the bullet
 *  wx    - X world offset inside the map square (wx >> 4 == px)
 *  wy    - Y world offset inside the map square (wy >> 4 == py)
+*  angle - A shell's full 0-255 travel angle (utilGetFineDir),
+*          0 for an explosion
 *********************************************************/
-void screenBulletsAddItem(screenBullets *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE frame, BYTE wx, BYTE wy) {
+void screenBulletsAddItem(screenBullets *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE frame, BYTE wx, BYTE wy, BYTE angle) {
   screenBullets q;
   
   New (q);
@@ -97,6 +99,7 @@ void screenBulletsAddItem(screenBullets *value, BYTE mx, BYTE my, BYTE px, BYTE 
   q->wx = wx;
   q->wy = wy;
   q->frame = frame;
+  q->angle = angle;
   q->next = *value;
   *value = q;
 }
@@ -198,4 +201,27 @@ void screenBulletsGetSubPixel(const screenBullets *value, int itemNum, BYTE *wx,
     *wx = q->wx;
     *wy = q->wy;
   }
+}
+
+/*********************************************************
+*NAME:          screenBulletsGetAngle
+*PURPOSE:
+*  Returns a specific item's full 0-255 travel angle: a
+*  shell's, or 0 for an explosion or an item not there
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenBullets data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenBulletsGetAngle(const screenBullets *value, int itemNum) {
+  int count; /* Looping variable */
+  screenBullets q;
+
+  count = 1;
+  q = *value;
+  while (NonEmpty(q) && count < itemNum) {
+    count++;
+    q = ScreenBulletTail(q);
+  }
+  return q != NULL ? q->angle : 0;
 }

@@ -137,9 +137,23 @@ BYTE utilGetDir(TURNTYPE value) {
     returnValue = 15;
   } else {
     returnValue = 0;
-  } 
+  }
 
   return returnValue;
+}
+
+/*********************************************************
+*NAME:          utilGetFineDir
+*PURPOSE:
+*  Converts BRadians to the 0-255 angle drawn for it: the
+*  angle rounded up, so that utilGetDir gives the same
+*  16 step direction for both.
+*
+*ARGUMENTS:
+*  value - The angle in brandians
+*********************************************************/
+BYTE utilGetFineDir(TURNTYPE value) {
+  return (BYTE) (((int) ceilf(value)) & 0xFF);
 }
 
 /*********************************************************

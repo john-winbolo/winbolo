@@ -80,6 +80,19 @@ float scene3dEntityHeadingFromAngle(uint8_t angle) {
   return (float)angle * (TWO_PI_F / 256.0f);
 }
 
+/* Which way a listed shell faces. The frame says only which sixteenth of a
+ * turn, and with free steering a shell flies at any of 256 angles, so the
+ * full angle it is listed with is used when it lies in the frame's
+ * sixteenth (as utilGetDir rounds, from 7 below a step to 8 above it), and
+ * the frame alone when it does not, for a list that gives no angle. */
+static float fxShellHeading(const struct screenBulletsObj *q) {
+  int dir = q->frame - SHELL_DIR0;
+  if (((((int)q->angle + 7) / 16) & 15) == dir) {
+    return scene3dEntityHeadingFromAngle(q->angle);
+  }
+  return (float)dir * (TWO_PI_F / 16.0f);
+}
+
 bool scene3dEntityTankFrame(uint8_t frame, int *dir, uint8_t *flags) {
   uint8_t f = 0;
 
@@ -3163,7 +3176,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         p = nextSlot(out, maxOut, count, &spare);
         count++;
         p->kind = SCENE3D_MODEL_SHELL;
-        p->heading = (float)(q->frame - SHELL_DIR0) * (TWO_PI_F / 16.0f);
+        p->heading = fxShellHeading(q);
         /* Drawn at the muzzle's height. Where it is on the map is the
            game's, as listed. */
         p->pos[1] = fxHeightAt(es, heights, x, z) + fxPoints(es)->muzzleHeight;

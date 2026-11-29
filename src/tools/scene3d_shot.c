@@ -1607,6 +1607,8 @@ typedef struct Options {
   bool        playThicket; /* in place of the play: the player's tank in the
                               big forest, its trees thinned round it, firing
                               into the trees, and a shell bursting by it */
+  bool        playAim;    /* in place of the play: the player's tank on the
+                             road facing --heading, firing along it */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -1689,7 +1691,9 @@ static int usage(void) {
           "       fight round the player's tank, with dozens of shells\n"
           "       in the air and bursting at every stage at once;\n"
           "       --thicket the player's tank in the big forest firing\n"
-          "       west into it, and a shell bursting by it\n"
+          "       west into it, and a shell bursting by it; --aim the\n"
+          "       player's tank on the road facing --heading, which\n"
+          "       need not be one of the sixteen frames, firing twice\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -1749,6 +1753,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playForest = false;
   o->playFight = false;
   o->playThicket = false;
+  o->playAim = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -1841,6 +1846,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--thicket") == 0) {
       o->playThicket = true;
+      continue;
+    }
+    if (strcmp(arg, "--aim") == 0) {
+      o->playAim = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -2528,6 +2537,46 @@ static void fightLists(float t, screenTanks *tanks,
   if (b > 0) *bullets = &shot[0];
 }
 
+/* The --aim play: the player's tank stands on the road facing `angle`
+ * (0..255, clockwise from north), which need not be one of the sixteen
+ * frames, and fires at 0.2 s and again at 0.9 s along that angle at 7
+ * squares a second. A shell is listed as the game lists one: its frame the
+ * nearest of the sixteen, its angle the full one. self is the tank. */
+static void aimLists(float t, int angle, screenTanks *tanks,
+                     struct screenBulletsObj shot[6], screenBullets *bullets,
+                     float self[3]) {
+  const float fireAt[2] = {0.2f, 0.9f};
+  float heading = (float)angle * 6.2831853f / 256.0f;
+  float fx = sinf(heading), fz = -cosf(heading);
+  int b = 0;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = 41.5f;
+  self[1] = 41.2f;
+  self[2] = heading;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < 2; i++) {
+    float run = 0.55f + 7.0f * (t - fireAt[i]);
+    if (t < fireAt[i] || t >= fireAt[i] + 0.5f) continue;
+    playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+              self[0] + fx * run, self[1] + fz * run);
+    shot[b].frame = (BYTE)(SHELL_DIR0 + (((angle + 7) / 16) & 15));
+    shot[b].angle = (BYTE)angle;
+    b++;
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
 /* The --thicket play: the player's tank stands in the big forest facing
  * west, so the trees round it are thinned, and fires at 0.2 s into the trees
  * four squares ahead; at 0.4 s a shell from the east bursts by it, among the
@@ -2685,6 +2734,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playThicket) {
       thicketLists(t, &tanks, shot, &bullets, self);
+      lgms = NULL;
+    } else if (o->playAim) {
+      aimLists(t, o->heading, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
