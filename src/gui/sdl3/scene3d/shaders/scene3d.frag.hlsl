@@ -1540,17 +1540,13 @@ float3 ultraSwamp(float2 p, float pixel, float edge, out float pool) {
   mud = lerp(mud, tussockPick > 0.5 ? PAL(SCENE3D_PAL_GRASS_DRY) * 0.80
                                     : PAL(SCENE3D_PAL_MOSS) * 0.85,
              tussock * 0.35);
-  float2 reedGrid = p * 4.0;
-  float2 reedCell = floor(reedGrid);
-  float reedPick = hash21(reedCell + 71.0);
-  float2 reedAt = float2(hash21(reedCell + 5.0), hash21(reedCell + 23.0)) * 0.5 + 0.25;
-  float ragged = valueNoise(p * 19.0 + 3.0) * 0.12;
-  float clump = 1.0 - smoothstep(0.06, 0.20,
-                                 length(reedGrid - reedCell - reedAt) + ragged);
-  clump *= step(0.55 - 0.35 * edge, reedPick);
+  /* Faint ragged patches of reed litter on the mud; the reeds themselves
+   * stand on it as scatter. Far off, an even reed tint. */
+  float reedPick;
+  float clump = ultraBlobs(p, 4.0, 0.45 + 0.35 * edge, 0.16, 61.0, pixel, reedPick);
   float sharp = saturate(1.0 - pixel * 9.0);
   float3 reed = PAL(SCENE3D_PAL_REED) * 0.8 * (0.85 + 0.3 * reedPick);
-  mud = lerp(mud, reed, lerp(0.12, clump * 0.8, sharp));
+  mud = lerp(mud, reed, lerp(0.12, 0.08 + clump * 0.30, sharp));
   float rim = smoothstep(level - 0.06, level, lie) * (1.0 - pool);
   mud *= 1.0 - 0.3 * rim;
   float ripple = valueNoise(p * 5.0 + float2(time * 0.2, -time * 0.15));
@@ -2312,10 +2308,13 @@ float3 ultraStone(float3 c, float3 p, float3 n, float over, float pixel) {
      * reads from above. */
     c *= 1.06 * 0.84 + 0.22 * valueNoise(p.xz * 5.0 + 3.0) +
          0.10 * (ultraLayer(p.xz, 23.0, 7.0, pixel) - 0.5);
+    /* Lichen and stains in patches each of its own size and shape, gathered
+     * along some stretches of stone and nearly gone from others. */
     float pick;
-    float spot = ultraDots(p.xz, 22.0, 0.35, 0.28, 5.0, pixel, pick);
-    c = lerp(c, c * (pick > 0.6 ? float3(0.78, 0.86, 0.62) : float3(0.45, 0.45, 0.42)),
-             spot * 0.8);
+    float gather = smoothstep(0.35, 0.75, valueNoise(p.xz * 1.6 + 41.0));
+    float spot = ultraBlobs(p.xz, 9.0, 0.15 + 0.55 * gather, 0.15, 5.0, pixel, pick);
+    c = lerp(c, c * (pick > 0.6 ? float3(0.80, 0.88, 0.64) : float3(0.55, 0.55, 0.52)),
+             spot * 0.55);
   } else if (n.y < -0.5) {
     c *= 0.55;
   } else {
@@ -2372,9 +2371,12 @@ float3 ultraWallTop(float3 c, float2 q, float pixel, out float wet) {
   float cushion = ultraBlobs(q, 6.0, 0.25 + 0.55 * damp, 0.16, 17.0, pixel, pick);
   float3 green = pick > 0.6 ? PAL(SCENE3D_PAL_GRASS_DRY) : PAL(SCENE3D_PAL_MOSS);
   green *= (0.8 + 0.35 * pick) * dim;
-  c = lerp(c, green, cushion * 0.85);
+  /* Each patch broken up inside and at its edge, so it reads as moss
+   * growing over the stone and not as a painted spot. */
+  float mottle = smoothstep(0.30, 0.70, ultraLayer(q, 17.0, 71.0, pixel));
+  c = lerp(c, green, cushion * (0.35 + 0.45 * mottle));
   float tuft = ultraBlobs(q, 15.0, 0.5 * damp, 0.14, 41.0, pixel, pick);
-  c = lerp(c, PAL(SCENE3D_PAL_GRASS_SHADE) * dim, tuft * 0.7);
+  c = lerp(c, PAL(SCENE3D_PAL_GRASS_SHADE) * dim, tuft * (0.25 + 0.35 * mottle));
   /* Rain lying in hollows. */
   float lie = valueNoise(q * 2.7 + 23.0) * 0.7 + valueNoise(q * 7.3 + 1.0) * 0.3;
   wet = smoothstep(0.74, 0.76 + pixel * 2.0, lie) * 0.8;
