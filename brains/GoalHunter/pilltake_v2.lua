@@ -3504,6 +3504,23 @@ local function doll_cache(inp, src, now)
   inp.v2_pcache = true
   inp._v2_doll = true
   inp._v2_pc_entry = e
+  -- PT2_TEAM_DOLL / PT2_TEAM_NET_LOG: the team store bits (1 on, 2 shadow
+  -- check, 4 net log), the pill + base view of this run (a teammate's
+  -- record is used only with the same view), the store cap and the margin
+  inp._v2_tm = nil
+  if PCK.PT2_TEAM_DOLL or PCK.PT2_TEAM_NET_LOG then
+    inp._v2_tm = (PCK.PT2_TEAM_DOLL and 1 or 0) + ((PCK.PT2_TEAM_DOLL and PCK.PT2_TEAM_DOLL_SHADOW) and 2 or 0)
+      + (PCK.PT2_TEAM_NET_LOG and 4 or 0)
+    local t, b = {}, {}
+    for i, x in ipairs(P) do t[i] = x[3] .. (x[5] and "+" or "-") end
+    for i, x in ipairs(B) do b[i] = x[3] end
+    table.sort(t); table.sort(b)
+    inp._v2_tm_vs = table.concat(t, ";") .. "|" .. table.concat(b, ";") .. "|" .. ss
+    local jcap = PCK.PT2_V2_DOLL_JOB_CAP_MB
+    inp._v2_tm_cap = type(jcap) == "number" and jcap * 1048576 or 0
+    local _, margin = pcp_reach(inp)
+    inp._v2_tm_margin = margin
+  end
   inp._v2_pc_lost = (PCK.PT2_CPROF_LOG or PCK.PT2_V2_DOLL_CHECK) and true or nil
   return e.cache
 end

@@ -843,8 +843,20 @@ typedef struct {
 } Pill;
 
 /* Output memo: an object is pushed once per output (mg == the output's
- * generation), later places get the same Lua table. */
+ * generation), later places get the same Lua table. memo -1: a team
+ * record's object (PT2_TEAM_DOLL), its memo is in Pt2Ctx.tmemo. */
 typedef struct { int memo; uint32_t mg; } Memo;
+
+/* PT2_TEAM_DOLL stats (Pt2Ctx.tst, per Lua state; gh_pt2_v2.team_stat) */
+enum { TST_LOOK, TST_HIT, TST_MISS, TST_RJ_PILLN, TST_RJ_PILL, TST_RJ_VIEW, TST_RJ_TERR, TST_RJ_TANK,
+       TST_PUB, TST_PUB_BYTES, TST_PUB_BIG, TST_HIT_US, TST_SH_N, TST_SH_BAD,
+       TST_CL_GO, TST_CL_HOLD, TST_CL_WAIT, TST_CL_DUP, TST_CL_REQ,
+       TST_NET1_N, TST_NET1_B, TST_NET1_US, TST_NET2_N, TST_NET2_B, TST_NET2_US, TST_NET4_N, TST_NET4_B, TST_NET4_US,
+       TST_PUB_MIX, TST_N };
+static const char *s_tst_name[TST_N] = { "look", "hit", "miss", "rj_pilln", "rj_pill", "rj_view", "rj_terr", "rj_tank",
+       "pub", "pub_bytes", "pub_big", "hit_us", "sh_n", "sh_bad",
+       "cl_go", "cl_hold", "cl_wait", "cl_dup", "cl_req",
+       "net1_n", "net1_b", "net1_us", "net2_n", "net2_b", "net2_us", "net4_n", "net4_b", "net4_us", "pub_mix" };
 
 /* offsets(reach): kept per floor(reach), as the Lua's OFFS. */
 typedef struct { int key; int n; double *o; } Offs;
@@ -886,6 +898,14 @@ typedef struct {
     int       dl_real_fill, dl_scratch_out, dl_poison, dl_copy_share, dl_pobj_small, dl_hm_fit, dl_pobj_free;
     int       dl_spar_kb, dl_heap_trim;
     double    dl_trim_acc, dl_trim_n;
+    /* PT2_TEAM_DOLL: the output memo of team record objects (their Memo
+     * is marked -1: a team record is read only, so its output memo is
+     * kept here, by object place; tmg: the output it belongs to); the
+     * team tick, player and mask (gh_pt2_v2.team_now); the stats (TST_*) */
+    HMap      tmemo; uint32_t tmg;
+    double    tm_now; int tm_pn, tm_set; uint32_t tm_mask;
+    double    tst[TST_N];
+    double    wu_tot, wu_mk;   /* PT2_SLICE_WORK_UNITS: work units of l_step (work_of) */
 } Pt2Ctx;
 
 typedef struct { int64_t sq; double shots; int kind; double t; int pill; Memo m; } Blk;
@@ -1119,6 +1139,11 @@ typedef struct {
     struct DlMem *dm;
     double dm_zb;
     int dm_src1;          /* the job's source + 1 (inp._v2_dl_src at begin), 0: not known */
+    /* PT2_TEAM_DOLL: the team records this job holds (made or used; let go
+     * when the job goes), and their bytes */
+    struct TBlob **tb;
+    int ntb, captb;
+    double tb_bytes;
 } Job;
 
 /* -- PT2_V2_DOLL_MEM_LOG (log only) ------------------------------------
@@ -1258,6 +1283,7 @@ typedef struct { int has; double k; int nsol; int best; } WMAim;
 
 struct St;
 typedef struct St Ev;
+static void tm_net_unique(Ev *e, int lvl, uint64_t a, uint64_t b, double cb, double us);
 
 /* ── The evaluate state (one evaluate; a userdata) ─────────────────── */
 /* PT2_V2_DOLL_COPY_SHARE: a slot arena's copy map (gen: its job's sp_freed then) */
@@ -1477,6 +1503,20 @@ struct St {
     const void *dle_cv;
     double dl_nbc;        /* PT2_V2_DOLL: the bytes of the parts made inside the part being made */
     int    dl_narrow;     /* PT2_V2_DOLL_NARROW_KEYS: the world signature and filter key leave out what they do not read */
+    /* PT2_TEAM_DOLL (inp._v2_tm bits: 1 the team store, 2 the shadow
+     * check, 4 PT2_TEAM_NET_LOG): tm_vh the pill + base view hash of this
+     * group run, tm_cap the team store cap (bytes per member, 0: none),
+     * tm_margin the doll margin (squares), tm_ph the pill index table
+     * hashes (tm_ph[n]: of indices 1..n), tm_bm a square bit map */
+    int    tm_on, tm_sh, tm_net, tm_src, tm_phn, tm_phcap;
+    uint64_t tm_vh;
+    double tm_cap, tm_margin;
+    uint64_t *tm_ph;
+    uint32_t *tm_bm;
+    HMap   tm_rl;
+    Arena  tm_tmp;
+    void  *tm_st;          /* the team store of this run (TStore) */
+    int    tm_shrun;       /* PT2_TEAM_DOLL_SHADOW: a check run (base_ray keeps no new ray) */
 };
 
 /* PT2_LINK_CLEAR_FRONT with PT2_LINK_CUT_MIN_SHOTS (OLD.link_cut). */
@@ -3729,9 +3769,19 @@ static Ray *base_ray__p(Ev *e, int X, double px, double py) {
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_RAY, (uint64_t)X, dbits(k)) : NULL;
     if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
     double dmb0 = e->job->ar.ntot;
-    Ray *r = cast(e, &e->job->ar, sx, sy, px, py, e->pill_len, NULL, 1, NULL);
+    int64_t tmt0 = e->tm_net ? pf_clock() : 0;
+    /* PT2_TEAM_DOLL_SHADOW check run: the ray is made in the evaluate's
+     * arena and not kept (it has no part) */
+    Ray *r = cast(e, e->tm_shrun ? &e->ar : &e->job->ar, sx, sy, px, py, e->pill_len, NULL, 1, NULL);
     pcc_pop(e, po_);
     r->X = X;
+    if (e->tm_shrun) return r;
+    if (e->tm_net) {
+        double us = (double)(pf_clock() - tmt0) * pf_tick_us(), cb = 40 + 6.0 * r->n_sq + 12.0 * r->n_block;
+        e->c->tst[TST_NET1_N] += 1; e->c->tst[TST_NET1_B] += cb; e->c->tst[TST_NET1_US] += us;
+        tm_net_unique(e, 1, pt_mix((uint64_t)dle_sq_of(e, X) * 1315423911ull + (uint64_t)r->n_sq * 7 + (uint64_t)r->n_block),
+                      dbits(k) ^ pt_mix(dbits(r->end_x) * 3 + dbits(r->end_y)), cb, us);
+    }
     int isnew;
     hv = hm_put(e->L, &e->job->rays, (uint64_t)X, dbits(k), &isnew);
     hv->p = r;
@@ -6024,7 +6074,10 @@ static Hold *hold_point(Ev *e, Rec *b) { PT_ENTER(C_pt_hold_t); PB(P_hold_point)
 
 /* ── Output ─────────────────────────────────────────────────────────── */
 /* An object goes out once per output; later places get the same table. */
+static int tm_mget(Ev *e, Memo *m);
+static void tm_mput(Ev *e, Memo *m);
 static int memo_get__p(Ev *e, Memo *m) {
+    if (m->memo < 0) return tm_mget(e, m);
     if (!m->memo || m->mg != e->c->mgen) return 0;
     lua_rawgeti(e->L, S_MEMO, m->memo);
     return 1;
@@ -6032,6 +6085,7 @@ static int memo_get__p(Ev *e, Memo *m) {
 static int memo_get(Ev *e, Memo *m) { PB(P_memo_get); int r_ = memo_get__p(e, m); PE(); return r_; }
 static int s_memo_n;
 static void memo_put__p(Ev *e, Memo *m) {
+    if (m->memo < 0) { tm_mput(e, m); return; }
     lua_State *L = e->L;
     int k = (int)lua_objlen(L, S_MEMO) + 1;
     lua_pushvalue(L, -1);
@@ -6492,7 +6546,9 @@ static int ctx_gc(lua_State *L) {
     return 0;
 }
 
+static void tm_job_free(Job *j);
 static void job_watch_free(Job *j) {
+    tm_job_free(j);
     pcc_free(j);
     free(j->dsnap); j->dsnap = NULL; j->dsnap_set = 0;
     free(j->dacc); j->dacc = NULL;
@@ -6529,6 +6585,8 @@ static int ev_gc(lua_State *L) {
     free(e->rl_ms); e->rl_ms = NULL; e->rl_nm = e->rl_cm = 0; ar_free(&e->rl_tmp);
     hm_free(&e->reach); hm_free(&e->lgt); hm_free(&e->lgt_v); hm_free(&e->cwm);
     hm_free(&e->wsmask); hm_free(&e->wslane); hm_free(&e->wsseen);
+    free(e->tm_ph); e->tm_ph = NULL; free(e->tm_bm); e->tm_bm = NULL;
+    hm_free(&e->tm_rl); ar_free(&e->tm_tmp);
     return 0;
 }
 
@@ -6983,7 +7041,11 @@ typedef struct RlRange { uintptr_t lo, hi; } RlRange;
  * copied again. A part can change after its copy, so each object is first
  * made in scratch (x->tmp) with its pointers set, and the earlier copy is
  * taken only when its bytes are the same; else a new copy. */
-typedef struct { Ev *e; Arena *dst; HMap *map; int share, depth; } Rl;
+/* x->all (PT2_TEAM_DOLL): every object the record reaches is copied (a
+ * team record holds no pointer out of its own arena), and each copied
+ * object's Memo is marked -1 (its output memo is per Lua state). */
+typedef struct { Ev *e; Arena *dst; HMap *map; int share, depth, all; } Rl;
+#define RL_MK(x, mm) do { if ((x)->all) { (mm).memo = -1; (mm).mg = 0; } } while (0)
 static int rl_rng_lt(const void *a, const void *b) {
     uintptr_t x = ((const RlRange *)a)->lo, y = ((const RlRange *)b)->lo;
     return x < y ? -1 : x > y;
@@ -7021,7 +7083,7 @@ static int rl_in(const Ev *e, const void *p) {
  * time: the caller sets the copy's pointers), else p */
 static void *rl_mem(Rl *x, const void *p, size_t sz, int *nw) {
     *nw = 0;
-    if (!p || !rl_in(x->e, p)) return (void *)p;
+    if (!p || (!x->all && !rl_in(x->e, p))) return (void *)p;
     if (x->share) {
         void *t = ar_alloc(x->e->L, &x->e->rl_tmp, sz > 0 ? sz : 1);
         if (sz) memcpy(t, p, sz);
@@ -7053,7 +7115,7 @@ static size_t rl_n(int n) { return n > 0 ? (size_t)n : 0; }
 /* an array with no pointers: share compares p itself with the earlier copy */
 static void *rl_leaf(Rl *x, const void *p, size_t sz) {
     if (!x->share) { int nw; return rl_mem(x, p, sz, &nw); }
-    if (!p || !rl_in(x->e, p)) return (void *)p;
+    if (!p || (!x->all && !rl_in(x->e, p))) return (void *)p;
     return rl_done(x, p, (void *)p, sz);
 }
 #define RL_ARR(x, f, T, n) do { (f) = (T *)rl_leaf((x), (f), sizeof(T) * rl_n(n)); } while (0)
@@ -7062,13 +7124,14 @@ static Ray *rl_ray(Rl *x, Ray *r) {
     Ray *c = (Ray *)rl_mem(x, r, sizeof(Ray), &nw);
     if (!nw) return c;
     if (++x->depth > 100000) luaL_error(x->e->L, "gh_pt2_v2: copy too deep");
+    RL_MK(x, c->m); RL_MK(x, c->m_sq); RL_MK(x, c->m_sqt); RL_MK(x, c->m_bl);
     RL_ARR(x, c->sq, int64_t, c->n_sq);
     RL_ARR(x, c->sq_t, double, c->n_sq);
     if (c->blk) {
         Blk **b0 = c->blk;
         Blk **b = (Blk **)rl_mem(x, b0, sizeof(Blk *) * rl_n(c->n_block), &nw);
         if (nw) {
-            for (int i = 0; i < c->n_block; i++) RL_ARR(x, b[i], Blk, 1);
+            for (int i = 0; i < c->n_block; i++) { RL_ARR(x, b[i], Blk, 1); if (x->all && b[i]) RL_MK(x, b[i]->m); }
             b = (Blk **)rl_done(x, b0, b, sizeof(Blk *) * rl_n(c->n_block));
         }
         c->blk = b;
@@ -7081,7 +7144,7 @@ static void rl_lane_f(Rl *x, Lane *l) { RL_ARR(x, l->v, int64_t, l->n); }
 static Lane *rl_lane(Rl *x, Lane *l) {
     int nw;
     Lane *c = (Lane *)rl_mem(x, l, sizeof(Lane), &nw);
-    if (nw) { rl_lane_f(x, c); c = (Lane *)rl_done(x, l, c, sizeof(Lane)); }
+    if (nw) { RL_MK(x, c->m); rl_lane_f(x, c); c = (Lane *)rl_done(x, l, c, sizeof(Lane)); }
     return c;
 }
 static void rl_lanes_f(Rl *x, Lanes *l) {
@@ -7090,19 +7153,20 @@ static void rl_lanes_f(Rl *x, Lanes *l) {
 static Lanes *rl_lanes(Rl *x, Lanes *l) {
     int nw;
     Lanes *c = (Lanes *)rl_mem(x, l, sizeof(Lanes), &nw);
-    if (nw) { rl_lanes_f(x, c); c = (Lanes *)rl_done(x, l, c, sizeof(Lanes)); }
+    if (nw) { RL_MK(x, c->m); rl_lanes_f(x, c); c = (Lanes *)rl_done(x, l, c, sizeof(Lanes)); }
     return c;
 }
 static PList *rl_plist(Rl *x, PList *l) {
     int nw;
     PList *c = (PList *)rl_mem(x, l, sizeof(PList), &nw);
-    if (nw) { RL_ARR(x, c->v, int, c->cap); c = (PList *)rl_done(x, l, c, sizeof(PList)); }
+    if (nw) { RL_MK(x, c->m); RL_MK(x, c->m_ic); RL_ARR(x, c->v, int, c->cap); c = (PList *)rl_done(x, l, c, sizeof(PList)); }
     return c;
 }
 static Extra *rl_extra(Rl *x, Extra *l) {
     int nw;
     Extra *c = (Extra *)rl_mem(x, l, sizeof(Extra), &nw);
     if (nw) {
+        RL_MK(x, c->m);
         RL_ARR(x, c->sq, int64_t, c->cap); RL_ARR(x, c->shots, double, c->cap);
         c = (Extra *)rl_done(x, l, c, sizeof(Extra));
     }
@@ -7111,7 +7175,7 @@ static Extra *rl_extra(Rl *x, Extra *l) {
 static Plan *rl_plan(Rl *x, Plan *l) {
     int nw;
     Plan *c = (Plan *)rl_mem(x, l, sizeof(Plan), &nw);
-    if (nw) { RL_ARR(x, c->v, PlanE, c->cap); c = (Plan *)rl_done(x, l, c, sizeof(Plan)); }
+    if (nw) { RL_MK(x, c->m); RL_ARR(x, c->v, PlanE, c->cap); c = (Plan *)rl_done(x, l, c, sizeof(Plan)); }
     return c;
 }
 static void rl_sm_f(Rl *x, SlotMemo *m) { RL_ARR(x, m->sq, int64_t, m->cap); RL_ARR(x, m->v, uint8_t, m->cap); }
@@ -7145,6 +7209,7 @@ static void rl_rec_f(Rl *x, Rec *c) {
         RayList *rl0 = c->rays;
         RayList *rl = (RayList *)rl_mem(x, rl0, sizeof(RayList), &nw);
         if (nw) {
+            RL_MK(x, rl->m);
             if (rl->v) {
                 Ray **v0 = rl->v;
                 Ray **v = (Ray **)rl_mem(x, v0, sizeof(Ray *) * rl_n(rl->n), &nw);
@@ -7160,12 +7225,13 @@ static void rl_rec_f(Rl *x, Rec *c) {
     }
     c->lane = rl_lane(x, c->lane);
     RL_ARR(x, c->clear, Aims, 1);
+    if (x->all && c->clear) RL_MK(x, c->clear->m);
     c->lanes = rl_lanes(x, c->lanes);
     c->extra_in = rl_extra(x, c->extra_in);
     if (c->uncovered) {
         IList *u0 = c->uncovered;
         IList *u = (IList *)rl_mem(x, u0, sizeof(IList), &nw);
-        if (nw) { RL_ARR(x, u->v, int, u->n); u = (IList *)rl_done(x, u0, u, sizeof(IList)); }
+        if (nw) { RL_MK(x, u->m); RL_ARR(x, u->v, int, u->n); u = (IList *)rl_done(x, u0, u, sizeof(IList)); }
         c->uncovered = u;
     }
     c->plan = rl_plan(x, c->plan);
@@ -7205,6 +7271,8 @@ static Rec *rl_rec(Rl *x, Rec *r) {
     Rec *c = (Rec *)rl_mem(x, r, sizeof(Rec), &nw);
     if (nw) {
         if (++x->depth > 100000) luaL_error(x->e->L, "gh_pt2_v2: copy too deep");
+        RL_MK(x, c->m); RL_MK(x, c->m_ri);
+        if (x->all) c->alsh = 0;
         rl_rec_f(x, c);
         x->depth--;
         c = (Rec *)rl_done(x, r, c, sizeof(Rec));
@@ -7411,6 +7479,799 @@ static void dl_slice(Ev *e, int hit) {
     else if (e->dsl_m[s] < 65535) e->dsl_m[s]++;
 }
 
+/* ── PT2_TEAM_DOLL: the team store of standoff point records ──────────
+ * Design: D:/Development/pt2_prof_nov25/teamdoll/design.txt.
+ * One store per (team mask, source), process wide (a DS or a Bot Host:
+ * every bot of the team in this process). A team record (TBlob) is one
+ * standoff point answer (eval_point_pc's PEnt fields and its record, deep
+ * copied with every object it reaches) in its own arena, read only after
+ * it is made, with what a teammate needs to test it: the part tree of the
+ * point (kinds, keys, read lists, children), the maker's map bytes on
+ * every square those parts read (and the margin disks), the pill index
+ * table hash and the pill + base view hash. A bot's new record goes to its
+ * pending list with the tick; the first team access of a later tick takes
+ * the pending lists in player order (0..15), so a look up on tick T finds
+ * only records made before T, whatever thread runs first. Refcounted: a
+ * job holds each record it made or used until the job goes. */
+static const unsigned char *pc_world(lua_State *L);
+#if defined(_MSC_VER)
+#include <intrin.h>
+static void tm_lock(volatile long *l) { while (_InterlockedExchange(l, 1)) { while (*l) _mm_pause(); } }
+static void tm_unlock(volatile long *l) { _InterlockedExchange(l, 0); }
+static long tm_inc(volatile long *p) { return _InterlockedIncrement(p); }
+static long tm_dec(volatile long *p) { return _InterlockedDecrement(p); }
+#else
+static void tm_lock(volatile long *l) { while (__sync_lock_test_and_set(l, 1)) { while (*l) { } } }
+static void tm_unlock(volatile long *l) { __sync_lock_release(l); }
+static long tm_inc(volatile long *p) { return __sync_add_and_fetch(p, 1); }
+static long tm_dec(volatile long *p) { return __sync_sub_and_fetch(p, 1); }
+#endif
+
+/* the output memo of team record objects (Memo.memo == -1) */
+static int tm_mget(Ev *e, Memo *m) {
+    Pt2Ctx *c = e->c;
+    if (c->tmg != c->mgen) { if (c->tmemo.n) hm_clear(&c->tmemo); c->tmg = c->mgen; return 0; }
+    HVal *v = hm_find(&c->tmemo, (uint64_t)(uintptr_t)m, 0x7EA3ull);
+    if (!v) return 0;
+    lua_rawgeti(e->L, S_MEMO, (int)v->i);
+    return 1;
+}
+static void tm_mput(Ev *e, Memo *m) {
+    Pt2Ctx *c = e->c;
+    lua_State *L = e->L;
+    if (c->tmg != c->mgen) { if (c->tmemo.n) hm_clear(&c->tmemo); c->tmg = c->mgen; }
+    int k = (int)lua_objlen(L, S_MEMO) + 1;
+    lua_pushvalue(L, -1);
+    lua_rawseti(L, S_MEMO, k);
+    int isnew;
+    HVal *v = hm_put(L, &c->tmemo, (uint64_t)(uintptr_t)m, 0x7EA3ull, &isnew);
+    v->i = k;
+}
+
+typedef struct {
+    uint8_t kind, pq; int16_t x, y, ox, oy, deg10; int slot_k; uint64_t ka, kb;
+    double pq_th, pq_dmn, pq_dmx; int rd0, nrd, ch0, nch;
+} TNode;
+typedef struct TBlob {
+    volatile long ref;
+    Arena ar;
+    uint64_t k1, k2;
+    Rec *r; int why, wa; PBox b; double w_shot, w_conf, w_nodes, w_memo;
+    TNode *nd; int nnd; uint32_t *rd; int *ci;
+    uint16_t *tsq; uint8_t *tv; int nt;
+    int pn; uint64_t ph, vh;
+    double lastuse, serial, nbytes, tick, us, cbytes;
+    int creator;
+} TBlob;
+static void tb_unref(TBlob *b) {
+    if (b && tm_dec(&b->ref) == 0) { ar_free(&b->ar); free(b); }
+}
+/* the job takes over one ref of b (0: no room, the ref is let go) */
+static int tm_hold(Job *j, TBlob *b) {
+    if (!pcc_grow((void **)&j->tb, &j->captb, j->ntb + 1, sizeof(TBlob *))) { tb_unref(b); j->dlost = 1; return 0; }
+    j->tb[j->ntb++] = b;
+    j->tb_bytes += b->nbytes;
+    return 1;
+}
+static void tm_job_free(Job *j) {
+    for (int i = 0; i < j->ntb; i++) tb_unref(j->tb[i]);
+    free(j->tb);
+    j->tb = NULL; j->ntb = j->captb = 0; j->tb_bytes = 0;
+}
+
+/* ── the stores ── */
+#define TS_N 32
+#define TS_P 16
+#define TS_CL 64
+typedef struct { TBlob *b; double tick; } TPend;
+enum { TCE_REQ = 1, TCE_TOUCH, TCE_DONE };
+typedef struct { int ev, asq; double tick; } TCev;
+typedef struct {
+    int asq, holder;
+    double since, touch, done, seen;
+    double req_t[TS_P], wait0[TS_P], last_run[TS_P];
+} TClaim;
+enum { TSS_MERGED, TSS_REPL, TSS_EVICT, TSS_EVICT_B, TSS_AGE, TSS_LAPSE_T, TSS_LAPSE_N, TSS_WON, TSS_RESET,
+       TSS_N1, TSS_N1B, TSS_N1US, TSS_N2, TSS_N2B, TSS_N2US, TSS_N4, TSS_N4B, TSS_N4US, TSS_BYTES_MAX, TSS_BYTES, TSS_N };
+static const char *s_tss_name[TSS_N] = { "merged", "repl", "evict", "evict_b", "age", "lapse_t", "lapse_n", "won", "reset",
+       "u1_n", "u1_b", "u1_us", "u2_n", "u2_b", "u2_us", "u4_n", "u4_b", "u4_us", "bytes_max", "bytes" };
+typedef struct {
+    volatile long lock;
+    int used, src; uint32_t mask; double lastacc;
+    HMap map; double bytes, serial, cap, mt, age_t, cl_n; int has_mt, members;
+    TPend *pend[TS_P]; int np[TS_P], cp[TS_P];
+    TCev *cev[TS_P]; int nce[TS_P], cce[TS_P];
+    TClaim cl[TS_CL]; int ncl;
+    HMap net1, net2, net4;
+    double st[TSS_N];
+} TStore;
+static TStore s_ts[TS_N];
+static volatile long s_tsg;
+
+static int tm_popc(uint32_t m) { int n = 0; while (m) { n += (int)(m & 1u); m >>= 1; } return n; }
+
+/* every record and claim goes (lock held) */
+static void ts_clear(TStore *s) {
+    for (int i = 0; i < s->map.cap; i++) if (s->map.u && s->map.u[i] && s->map.v[i].p) tb_unref((TBlob *)s->map.v[i].p);
+    hm_free(&s->map);
+    for (int p = 0; p < TS_P; p++) {
+        for (int i = 0; i < s->np[p]; i++) tb_unref(s->pend[p][i].b);
+        s->np[p] = 0; s->nce[p] = 0;
+    }
+    s->ncl = 0;
+    hm_free(&s->net1); hm_free(&s->net2); hm_free(&s->net4);
+    s->bytes = 0; s->has_mt = 0; s->mt = 0; s->age_t = 0;
+    s->st[TSS_RESET] += 1;
+}
+/* the store of (mask, src): found, or made (the least used one goes when
+ * all are taken) */
+static TStore *ts_get(uint32_t mask, int src) {
+    tm_lock(&s_tsg);
+    TStore *f = NULL, *fr = NULL, *old = NULL;
+    for (int i = 0; i < TS_N; i++) {
+        TStore *s = &s_ts[i];
+        if (s->used && s->mask == mask && s->src == src) { f = s; break; }
+        if (!s->used && !fr) fr = s;
+        if (s->used && (!old || s->lastacc < old->lastacc)) old = s;
+    }
+    if (!f) {
+        f = fr ? fr : old;
+        tm_lock(&f->lock);
+        if (f->used) ts_clear(f);
+        f->used = 1; f->mask = mask; f->src = src; f->members = tm_popc(mask);
+        tm_unlock(&f->lock);
+    }
+    tm_unlock(&s_tsg);
+    return f;
+}
+
+static TClaim *cl_get(TStore *s, int asq, int make, double now) {
+    for (int i = 0; i < s->ncl; i++) if (s->cl[i].asq == asq) { s->cl[i].seen = now; return &s->cl[i]; }
+    if (!make) return NULL;
+    TClaim *c = NULL;
+    if (s->ncl < TS_CL) c = &s->cl[s->ncl++];
+    else {
+        /* the claim not held seen longest ago (else the oldest) */
+        for (int i = 0; i < s->ncl; i++) {
+            TClaim *q = &s->cl[i];
+            if (!c || (q->holder < 0 && c->holder >= 0) || ((q->holder < 0) == (c->holder < 0) && q->seen < c->seen)) c = q;
+        }
+    }
+    memset(c, 0, sizeof(*c));
+    c->asq = asq; c->holder = -1; c->since = c->touch = -1; c->done = -1; c->seen = now;
+    for (int p = 0; p < TS_P; p++) { c->req_t[p] = -1; c->wait0[p] = -1; c->last_run[p] = -1; }
+    return c;
+}
+
+static int tb_lt(const void *a, const void *b) {
+    const TBlob *x = *(const TBlob *const *)a, *y = *(const TBlob *const *)b;
+    if (x->lastuse != y->lastuse) return x->lastuse < y->lastuse ? -1 : 1;
+    return x->serial < y->serial ? -1 : (x->serial > y->serial);
+}
+/* drop records: the least used first, until bytes <= goal; age > 0: also
+ * each record not used since now - age */
+static void ts_evict(TStore *s, double goal, double now, double age) {
+    int n = 0;
+    TBlob **a = (TBlob **)malloc(sizeof(TBlob *) * (size_t)(s->map.n + 1));
+    if (!a) return;
+    for (int i = 0; i < s->map.cap; i++) if (s->map.u[i] && s->map.v[i].p) a[n++] = (TBlob *)s->map.v[i].p;
+    qsort(a, (size_t)n, sizeof(TBlob *), tb_lt);
+    for (int i = 0; i < n; i++) {
+        TBlob *b = a[i];
+        int byage = age > 0 && b->lastuse < now - age;
+        if (!byage && !(goal >= 0 && s->bytes > goal)) break;
+        dl_hm_del(&s->map, b->k1, b->k2);
+        s->bytes -= b->nbytes;
+        s->st[byage ? TSS_AGE : TSS_EVICT] += 1;
+        if (!byage) s->st[TSS_EVICT_B] += b->nbytes;
+        tb_unref(b);
+    }
+    free(a);
+}
+
+/* the merge (lock held): the pending records and claim events of ticks
+ * before now, in player order; then the claim decisions and the cap */
+static void ts_merge(lua_State *L, TStore *s, double now) {
+    if (s->has_mt && now < s->mt) ts_clear(s);          /* the ticks went back: a new game */
+    if (s->has_mt && now <= s->mt) return;
+    for (int p = 0; p < TS_P; p++) {
+        int k = 0;
+        for (int i = 0; i < s->np[p]; i++) {
+            TPend *q = &s->pend[p][i];
+            if (q->tick >= now) { s->pend[p][k++] = *q; continue; }
+            TBlob *b = q->b;
+            int isnew;
+            HVal *v = hm_put(L, &s->map, b->k1, b->k2, &isnew);
+            if (!isnew && v->p) {
+                TBlob *o = (TBlob *)v->p;
+                s->bytes -= o->nbytes;
+                s->st[TSS_REPL] += 1;
+                tb_unref(o);
+            }
+            v->p = b;
+            s->serial += 1;
+            b->serial = s->serial;
+            b->lastuse = b->tick;
+            s->bytes += b->nbytes;
+            s->st[TSS_MERGED] += 1;
+        }
+        s->np[p] = k;
+    }
+    for (int p = 0; p < TS_P; p++) {
+        int k = 0;
+        for (int i = 0; i < s->nce[p]; i++) {
+            TCev *q = &s->cev[p][i];
+            if (q->tick >= now) { s->cev[p][k++] = *q; continue; }
+            TClaim *c = cl_get(s, q->asq, q->ev != TCE_TOUCH, now);
+            if (!c) continue;
+            if (q->ev == TCE_REQ) c->req_t[p] = q->tick;
+            else if (q->ev == TCE_TOUCH) { if (c->holder == p) c->touch = q->tick; }
+            else {
+                c->done = q->tick;
+                c->last_run[p] = q->tick;
+                c->req_t[p] = -1;
+                if (c->holder == p) c->holder = -1;
+            }
+        }
+        s->nce[p] = k;
+    }
+    for (int i = 0; i < s->ncl; i++) {
+        TClaim *c = &s->cl[i];
+        if (c->holder >= 0) {
+            if (now - c->touch > 3) { c->holder = -1; s->st[TSS_LAPSE_T] += 1; }
+            else if (s->cl_n > 0 && now - c->since > s->cl_n) { c->holder = -1; s->st[TSS_LAPSE_N] += 1; }
+        }
+        for (int p = 0; p < TS_P; p++) if (c->req_t[p] >= 0 && now - c->req_t[p] > 3) c->req_t[p] = -1;
+        if (c->holder < 0) {
+            for (int p = 0; p < TS_P; p++) {
+                if (c->req_t[p] < 0) continue;
+                c->holder = p; c->since = now; c->touch = now; c->req_t[p] = -1;
+                s->st[TSS_WON] += 1;
+                break;
+            }
+        }
+    }
+    if (s->cap > 0 && s->bytes > s->cap) ts_evict(s, s->cap * 0.9, now, 0);
+    if (now - s->age_t >= 100) { s->age_t = now; ts_evict(s, -1, now, 3000); }
+    if (s->bytes > s->st[TSS_BYTES_MAX]) s->st[TSS_BYTES_MAX] = s->bytes;
+    s->st[TSS_BYTES] = s->bytes;
+    s->mt = now; s->has_mt = 1;
+}
+
+static int ts_pend_grow(void **p, int *cap, int need, size_t sz) { return pcc_grow(p, cap, need, sz); }
+
+/* the store of this evaluate (NULL: the team store is off this run) */
+static TStore *tm_store(Ev *e) {
+    if (!e->tm_on || !e->doll || !e->c || !e->c->tm_set) return NULL;
+    TStore *s = (TStore *)e->tm_st;
+    if (!s || s->mask != e->c->tm_mask || s->src != e->tm_src) { s = ts_get(e->c->tm_mask, e->tm_src); e->tm_st = s; }
+    return s;
+}
+
+/* ── the pill index table hash (indices 1..n) ── */
+static uint64_t tm_pill_h(uint64_t h, const Pill *p) {
+    h = pt_mix(h ^ (uint64_t)(p->has_mx ? 1 : 0)) + dbits(p->mx);
+    h = pt_mix(h ^ dbits(p->my)) + (uint64_t)(p->in_tank ? 3 : 5) + (uint64_t)(p->pos_unknown ? 7 : 11);
+    return pt_mix(h);
+}
+static uint64_t tm_ph(Ev *e, int n) {
+    Job *j = e->job;
+    if (n > j->npills) return 0;
+    if (n > e->tm_phn) {
+        if (n + 1 > e->tm_phcap) {
+            int nc = (j->npills + 1) * 2 + 16;
+            uint64_t *q = (uint64_t *)realloc(e->tm_ph, sizeof(uint64_t) * (size_t)nc);
+            if (!q) return 0;
+            e->tm_ph = q; e->tm_phcap = nc;
+        }
+        if (e->tm_phn == 0) e->tm_ph[0] = 0x51A7E0ull;
+        for (int k = e->tm_phn + 1; k <= n; k++) e->tm_ph[k] = tm_pill_h(e->tm_ph[k - 1], j->pills[k]);
+        e->tm_phn = n;
+    }
+    return e->tm_ph[n];
+}
+
+/* ── the value hash and the compact size of a record (the shadow check
+ * and PT2_TEAM_NET_LOG). The compact size is the bytes a record would need
+ * on the wire: each number in its smallest fitting form (squares 2 bytes,
+ * pill indices 1, shots and times 4). ── */
+typedef struct { uint64_t h; double cb; int depth; uint64_t *gv; } RH;
+/* the shadow check: the hash after each field group of the top record */
+#define RH_G(n_) do { if (x->gv && x->depth == 1) x->gv[n_] = x->h; } while (0)
+static void rh_d(RH *x, double v) { x->h = pt_mix(x->h ^ dbits(v)) + 0x9E3779B97F4A7C15ull; }
+static void rh_i(RH *x, int64_t v) { x->h = pt_mix(x->h ^ (uint64_t)v) + 0x632BE59BD9B4E019ull; }
+static void rh_ray(RH *x, const Ray *r) {
+    if (!r) { rh_i(x, -7); x->cb += 1; return; }
+    if (++x->depth > 64) { x->depth--; return; }
+    rh_d(x, r->angle); rh_i(x, r->tank); rh_d(x, r->t); rh_i(x, r->link); rh_d(x, r->link_t);
+    rh_d(x, r->cover); rh_d(x, r->front); rh_i(x, r->n_sq); rh_i(x, r->n_block);
+    for (int i = 0; r->sq && i < r->n_sq; i++) { rh_i(x, r->sq[i]); if (r->sq_t) rh_d(x, r->sq_t[i]); }
+    for (int i = 0; r->blk && i < r->n_block; i++) {
+        const Blk *b = r->blk[i];
+        if (!b) { rh_i(x, -9); continue; }
+        rh_i(x, b->sq); rh_d(x, b->shots); rh_i(x, b->kind); rh_d(x, b->t); rh_i(x, b->pill);
+    }
+    rh_d(x, r->end_x); rh_d(x, r->end_y); rh_i(x, r->X); rh_i(x, r->own_blk); rh_i(x, r->cut_blk);
+    rh_i(x, r->cut_front); rh_i(x, r->cut); rh_i(x, r->has_bar); rh_d(x, r->bar); rh_i(x, r->link_cover); rh_i(x, r->ok);
+    x->cb += 40 + 6.0 * r->n_sq + 12.0 * r->n_block;
+    rh_ray(x, r->src);
+    x->depth--;
+}
+static void rh_pl(RH *x, const PList *l) {
+    if (!l) { rh_i(x, -3); x->cb += 1; return; }
+    rh_i(x, l->n);
+    for (int i = 0; l->v && i < l->n; i++) rh_i(x, l->v[i]);
+    x->cb += 1 + (double)l->n;
+}
+static void rh_lane(RH *x, const Lane *l) {
+    if (!l) { rh_i(x, -4); x->cb += 1; return; }
+    rh_i(x, l->n);
+    for (int i = 0; l->v && i < l->n; i++) rh_i(x, l->v[i]);
+    x->cb += 1 + 2.0 * l->n;
+}
+static void rh_extra(RH *x, const Extra *l) {
+    if (!l) { rh_i(x, -5); x->cb += 1; return; }
+    rh_i(x, l->n);
+    for (int i = 0; i < l->n; i++) { if (l->sq) rh_i(x, l->sq[i]); if (l->shots) rh_d(x, l->shots[i]); }
+    x->cb += 1 + 6.0 * l->n;
+}
+static void rh_rec(RH *x, const Rec *r) {
+    if (!r) { rh_i(x, -1); x->cb += 1; return; }
+    if (++x->depth > 64) { x->depth--; return; }
+    rh_d(x, r->px); rh_d(x, r->py); rh_d(x, r->nudge_wu); RH_G(0);
+    rh_pl(x, r->T); RH_G(1);
+    if (r->rays) { rh_i(x, r->rays->n); for (int i = 0; r->rays->v && i < r->rays->n; i++) rh_ray(x, r->rays->v[i]); }
+    else rh_i(x, -2); RH_G(2);
+    rh_pl(x, r->chain); rh_i(x, r->chain_mode); rh_i(x, r->aim_idx);
+    rh_lane(x, r->lane); RH_G(3);
+    if (r->clear) { rh_i(x, r->clear->n); for (int i = 0; i < r->clear->n && i < PT2_MAXAIMS; i++) rh_i(x, r->clear->v[i]); x->cb += 1 + r->clear->n; }
+    else rh_i(x, -6); RH_G(4);
+    if (r->lanes) {
+        rh_i(x, r->lanes->n);
+        for (int i = 0; i < r->lanes->n && i < PT2_MAXAIMS; i++) { rh_i(x, r->lanes->ai[i]); rh_lane(x, r->lanes->ln[i]); }
+    } else rh_i(x, -8); RH_G(5);
+    rh_d(x, r->aims_done);
+    rh_extra(x, r->extra_in);
+    rh_i(x, r->covered); RH_G(6);
+    if (r->uncovered) { rh_i(x, r->uncovered->n); for (int i = 0; r->uncovered->v && i < r->uncovered->n; i++) rh_i(x, r->uncovered->v[i]); x->cb += 1 + r->uncovered->n; }
+    rh_i(x, r->safe); rh_i(x, r->max_ok); rh_d(x, r->kills); rh_i(x, r->ally_cover); RH_G(7);
+    rh_d(x, r->need); rh_d(x, r->have); rh_d(x, r->depth); rh_i(x, r->finish); rh_i(x, (int64_t)r->flags); RH_G(8);
+    rh_d(x, r->omx); rh_d(x, r->omy); rh_d(x, r->deg); rh_d(x, r->cx); rh_d(x, r->cy);
+    rh_d(x, r->mx); rh_d(x, r->my); rh_d(x, r->radius); rh_d(x, r->base); RH_G(9);
+    if (r->plan) {
+        rh_i(x, r->plan->n);
+        for (int i = 0; r->plan->v && i < r->plan->n; i++) {
+            const PlanE *p = &r->plan->v[i];
+            rh_i(x, p->sq); rh_d(x, p->mx); rh_d(x, p->my); rh_d(x, p->shots); rh_i(x, p->kind_pill);
+        }
+        x->cb += 1 + 9.0 * r->plan->n;
+    }
+    rh_extra(x, r->extra); RH_G(10);
+    rh_d(x, r->n_built); rh_d(x, r->blk); rh_d(x, r->score); rh_d(x, r->tier_min); rh_i(x, r->in_band); rh_d(x, r->leeway); RH_G(11);
+    if (r->lpts) for (int i = 0; i < 8; i++) { rh_d(x, r->lpts[i].x); rh_d(x, r->lpts[i].y); rh_i(x, r->lpts[i].ok); rh_i(x, r->lpts[i].why); rh_i(x, r->lpts[i].why_arg); }
+    if (r->hold) { rh_d(x, r->hold->fx); rh_d(x, r->hold->fy); rh_d(x, r->hold->d); rh_i(x, r->hold->safe); rh_i(x, r->hold->why_pill); x->cb += 16; }
+    rh_i(x, r->start_now); rh_d(x, r->exposure); rh_d(x, r->shells_through); rh_i(x, r->start_why); RH_G(12);
+    for (int i = 0; r->sp && i < r->n_sp; i++) {
+        rh_d(x, r->sp[i].mx); rh_d(x, r->sp[i].my); rh_d(x, r->sp[i].cover_now); rh_i(x, r->sp[i].np);
+        for (int q = 0; r->sp[i].pl && q < r->sp[i].np; q++) { rh_d(x, r->sp[i].pl[q].mx); rh_d(x, r->sp[i].pl[q].my); rh_d(x, r->sp[i].pl[q].shots); }
+        x->cb += 8 + 8.0 * (r->sp[i].np > 0 ? r->sp[i].np : 0);
+    }
+    for (int i = 0; r->sc && i < r->n_sc; i++) {
+        rh_d(x, r->sc[i].mx); rh_d(x, r->sc[i].my); rh_d(x, r->sc[i].cover_now); rh_i(x, r->sc[i].has_to); rh_d(x, r->sc[i].to);
+        rh_i(x, r->sc[i].np); rh_i(x, r->sc[i].has_count); rh_i(x, r->sc[i].count);
+        for (int q = 0; r->sc[i].pl && q < r->sc[i].np; q++) { rh_d(x, r->sc[i].pl[q].mx); rh_d(x, r->sc[i].pl[q].my); rh_d(x, r->sc[i].pl[q].shots); }
+        x->cb += 14 + 8.0 * (r->sc[i].np > 0 ? r->sc[i].np : 0);
+    }
+    rh_d(x, r->kmax); RH_G(13);
+    for (int i = 0; r->xc && i < r->n_xc; i++) { rh_d(x, r->xc[i].sq); rh_d(x, r->xc[i].mx); rh_d(x, r->xc[i].my); rh_d(x, r->xc[i].shots); x->cb += 10; }
+    if (r->wb) {
+        rh_i(x, r->wb->nf);
+        for (int i = 0; r->wb->forbid && i < r->wb->nf; i++) rh_i(x, r->wb->forbid[i]);
+        x->cb += 2 + 2.0 * r->wb->nf;
+        for (int i = 0; r->wb->U && i < r->wb->nU; i++) {
+            const UBase *u = &r->wb->U[i];
+            rh_ray(x, u->r); rh_d(x, u->need); rh_i(x, u->n_on);
+            for (int q = 0; q < u->n_on; q++) { if (u->on_sq) rh_i(x, u->on_sq[q]); if (u->on_v) rh_d(x, u->on_v[q]); }
+            x->cb += 6 + 6.0 * u->n_on;
+        }
+    }
+    if (r->sm) {
+        rh_i(x, r->sm->n);
+        for (int i = 0; i < r->sm->n; i++) { if (r->sm->sq) rh_i(x, r->sm->sq[i]); if (r->sm->v) rh_i(x, r->sm->v[i]); }
+        x->cb += 2 + 3.0 * r->sm->n;
+    }
+    rh_d(x, r->a_need); rh_d(x, r->a_bar); rh_d(x, r->lb); rh_d(x, r->kmin); rh_i(x, r->aimnb);
+    rh_d(x, r->bp_tier); rh_d(x, r->wall_far); RH_G(14);
+    x->cb += 160;
+    rh_rec(x, r->done);
+    x->depth--;
+}
+
+/* ── the part tree of a point (its subtree in the maker's pcc) ── */
+typedef struct { PObj **v; int n, cap; int nrd, nch; PObj **a; int na, capa; int *rs; int nrs, caprs; } TWalk;
+static void tw_add(Job *j, TWalk *w, PObj *o) {
+    if (!o || o->vis == j->dvis) return;
+    o->vis = j->dvis;
+    if (!pcc_grow((void **)&w->v, &w->cap, w->n + 1, sizeof(PObj *))) return;
+    w->v[w->n++] = o;
+    w->nrd += o->nrd; w->nch += o->nch;
+    for (int i = 0; i < o->nch; i++) tw_add(j, w, o->ch[i]);
+}
+/* the context of a point (its read squares only, not its parts): the
+ * open parts on the stack, the context part (a FILT / POST at the ring
+ * angle, or the A level), the A level and the A level's wedge sets (CWM,
+ * AWS). A point's shot walk reads the wedge stamps, so its record is good
+ * only while these squares are the same. */
+static void tw_anc1(Job *j, TWalk *w, PObj *o) {
+    if (!o || o->vis == j->dvis) return;
+    o->vis = j->dvis;
+    if (!pcc_grow((void **)&w->a, &w->capa, w->na + 1, sizeof(PObj *))) return;
+    w->a[w->na++] = o;
+}
+static void tw_anc(Ev *e, TWalk *w) {
+    Job *j = e->job;
+    for (int i = 0; i < e->pcc_n; i++) tw_anc1(j, w, e->pcc_stk[i]);
+    tw_anc1(j, w, e->pcc_ctx);
+    PObj *al = e->pcc_alev;
+    tw_anc1(j, w, al);
+    for (int i = 0; al && i < al->nch; i++) {
+        PObj *c = al->ch[i];
+        if (c && (c->kind == PO_CWM || c->kind == PO_AWS)) tw_anc1(j, w, c);
+    }
+}
+
+/* the squares of the record's rays (a ray keeps its squares in sq, not
+ * as part reads): its views, their base rays, the wall bases' rays and
+ * the plan's record */
+static void tw_ray(TWalk *w, const Ray *r, int depth) {
+    for (; r && depth < 8; r = r->src, depth++)
+        for (int i = 0; r->sq && i < r->n_sq; i++) {
+            if (!pcc_grow((void **)&w->rs, &w->caprs, w->nrs + 1, sizeof(int))) return;
+            w->rs[w->nrs++] = (int)r->sq[i];
+        }
+}
+static void tw_rec(TWalk *w, const Rec *r, int depth) {
+    if (!r || depth > 8) return;
+    for (int i = 0; r->rays && r->rays->v && i < r->rays->n; i++) tw_ray(w, r->rays->v[i], 0);
+    for (int i = 0; r->wb && r->wb->U && i < r->wb->nU; i++) tw_ray(w, r->wb->U[i].r, 0);
+    tw_rec(w, r->done, depth + 1);
+}
+
+/* the squares to test on the map: the read squares of the parts and of
+ * the context, the margin disks of a point and its origin, a ray or wedge
+ * set's centre, a plan's box + margin (bm: a bit per square, cleared
+ * after) */
+static int tw_squares(Ev *e, const TWalk *w, int **out) {
+    if (!e->tm_bm) { e->tm_bm = (uint32_t *)calloc(PT2_MAP_SQ / 32, sizeof(uint32_t)); if (!e->tm_bm) return -1; }
+    uint32_t *bm = e->tm_bm;
+    int *v = NULL, n = 0, cap = 0, bad = 0;
+    int mr = (int)ceil(e->tm_margin);
+    double m2 = e->tm_margin * e->tm_margin;
+#define TW_SQ(s_) do { int s__ = (s_); if (!bad && s__ >= 0 && s__ < PT2_MAP_SQ && !(bm[s__ >> 5] & (1u << (s__ & 31)))) {         if (!pcc_grow((void **)&v, &cap, n + 1, sizeof(int))) bad = 1;         else { bm[s__ >> 5] |= 1u << (s__ & 31); v[n++] = s__; } } } while (0)
+    for (int i = 0; i < w->nrs && !bad; i++) TW_SQ(w->rs[i]);
+    for (int i = 0; i < w->na && !bad; i++) {
+        const PObj *o = w->a[i];
+        for (int r = 0; r < o->nrd; r++) TW_SQ((int)(o->rd[r] >> 8));
+        if ((o->kind == PO_RAY || o->kind == PO_CWM) && o->x >= 0 && o->y >= 0) TW_SQ(o->y * 256 + o->x);
+    }
+    for (int i = 0; i < w->n && !bad; i++) {
+        const PObj *o = w->v[i];
+        int x0 = 256, y0 = 256, x1 = -1, y1 = -1;
+        for (int r = 0; r < o->nrd; r++) {
+            int sq = (int)(o->rd[r] >> 8);
+            TW_SQ(sq);
+            int x = sq & 255, y = sq >> 8;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        if ((o->kind == PO_RAY || o->kind == PO_CWM) && o->x >= 0 && o->y >= 0) TW_SQ(o->y * 256 + o->x);
+        if (o->kind == PO_POINT) {
+            int cx[2] = { o->x, o->ox }, cy[2] = { o->y, o->oy };
+            for (int q = 0; q < 2; q++) {
+                if (cx[q] < 0) continue;
+                for (int dy = -mr; dy <= mr; dy++) for (int dx = -mr; dx <= mr; dx++) {
+                    if ((double)(dx * dx + dy * dy) > m2) continue;
+                    int x = cx[q] + dx, y = cy[q] + dy;
+                    if (x >= 0 && x <= 255 && y >= 0 && y <= 255) TW_SQ(y * 256 + x);
+                }
+            }
+        }
+        if (o->kind == PO_PLAN && x1 >= 0) {
+            for (int y = y0 - mr; y <= y1 + mr; y++) for (int x = x0 - mr; x <= x1 + mr; x++)
+                if (x >= 0 && x <= 255 && y >= 0 && y <= 255) TW_SQ(y * 256 + x);
+        }
+    }
+#undef TW_SQ
+    for (int i = 0; i < n; i++) bm[v[i] >> 5] = 0;
+    if (bad) { free(v); return -1; }
+    *out = v;
+    return n;
+}
+
+/* a team record of a new point (r in e->ar or the slot arena; po its part) */
+static TBlob *tm_make(Ev *e, Rec *r, PObj *po, uint64_t k1, uint64_t k2, int why, int wa, const PBox *b,
+                      double ws, double wc, double wn, double wm, double us) {
+    lua_State *L = e->L;
+    Job *j = e->job;
+    const unsigned char *m = pc_world(L);
+    if (!m) return NULL;
+    /* no part tree: no read squares to test, no team record */
+    if (!po) return NULL;
+    TWalk w; memset(&w, 0, sizeof(w));
+    if (po) { j->dvis++; tw_add(j, &w, po); tw_anc(e, &w); }
+    tw_rec(&w, r, 0);
+    int *sq = NULL;
+    int nt = tw_squares(e, &w, &sq);
+    free(w.a); free(w.rs);
+    if (nt < 0) { free(w.v); return NULL; }
+    /* a square the record reads changed in this group run (a run goes
+     * over ticks): its parts may be of the older map, so it is not shared */
+    if (j->dacc) for (int i = 0; i < nt; i++) if (j->dacc[sq[i]]) {
+        e->c->tst[TST_PUB_MIX] += 1;
+        free(w.v); free(sq);
+        return NULL;
+    }
+    /* pass 1: the record's bytes (a copy to scratch) */
+    double rb = 0;
+    if (r) {
+        Arena *t = &e->tm_tmp;
+        if (!t->csz) t->csz = (size_t)256 * 1024;
+        if (t->head) { t->head->used = 0; t->cur = t->head; t->ntot = 0; }
+        Rl x; memset(&x, 0, sizeof(x));
+        x.e = e; x.dst = t; x.map = &e->tm_rl; x.all = 1;
+        if (e->tm_rl.n) hm_clear(&e->tm_rl);
+        rl_rec(&x, r);
+        rb = t->ntot;
+    }
+    size_t ex = (size_t)w.n * sizeof(TNode) + (size_t)w.nrd * sizeof(uint32_t) + (size_t)w.nch * sizeof(int)
+              + (size_t)nt * (sizeof(uint16_t) + 1) + 6 * 16;
+    TBlob *tb = (TBlob *)calloc(1, sizeof(TBlob));
+    if (!tb) { free(w.v); free(sq); return NULL; }
+    tb->ar.csz = (size_t)rb + ex + 256;
+    if (r) {
+        Rl x; memset(&x, 0, sizeof(x));
+        x.e = e; x.dst = &tb->ar; x.map = &e->tm_rl; x.all = 1;
+        if (e->tm_rl.n) hm_clear(&e->tm_rl);
+        tb->r = rl_rec(&x, r);
+    }
+    tb->nnd = w.n;
+    if (w.n) {
+        tb->nd = (TNode *)ar_alloc(L, &tb->ar, sizeof(TNode) * (size_t)w.n);
+        tb->rd = (uint32_t *)ar_alloc(L, &tb->ar, sizeof(uint32_t) * (size_t)(w.nrd > 0 ? w.nrd : 1));
+        tb->ci = (int *)ar_alloc(L, &tb->ar, sizeof(int) * (size_t)(w.nch > 0 ? w.nch : 1));
+        if (e->tm_rl.n) hm_clear(&e->tm_rl);
+        for (int i = 0; i < w.n; i++) {
+            int isnew;
+            HVal *v = hm_put(L, &e->tm_rl, (uint64_t)(uintptr_t)w.v[i], 0x70B1ull, &isnew);
+            v->i = i;
+        }
+        int ri = 0, cii = 0;
+        for (int i = 0; i < w.n; i++) {
+            const PObj *o = w.v[i];
+            TNode *t = &tb->nd[i];
+            memset(t, 0, sizeof(*t));
+            t->kind = o->kind; t->pq = o->pq; t->x = o->x; t->y = o->y; t->ox = o->ox; t->oy = o->oy;
+            t->deg10 = o->deg10; t->slot_k = o->slot_k; t->ka = o->ka; t->kb = o->kb;
+            if (o->big) { t->pq_th = o->pq_th; t->pq_dmn = o->pq_dmn; t->pq_dmx = o->pq_dmx; }
+            t->rd0 = ri; t->nrd = o->nrd;
+            if (o->nrd) memcpy(tb->rd + ri, o->rd, sizeof(uint32_t) * (size_t)o->nrd);
+            ri += o->nrd;
+            t->ch0 = cii; t->nch = 0;
+            for (int c = 0; c < o->nch; c++) {
+                HVal *v = o->ch[c] ? hm_find(&e->tm_rl, (uint64_t)(uintptr_t)o->ch[c], 0x70B1ull) : NULL;
+                if (!v) continue;
+                tb->ci[cii++] = (int)v->i;
+                t->nch++;
+            }
+        }
+        hm_clear(&e->tm_rl);
+    }
+    tb->nt = nt;
+    if (nt) {
+        tb->tsq = (uint16_t *)ar_alloc(L, &tb->ar, sizeof(uint16_t) * (size_t)nt);
+        tb->tv = (uint8_t *)ar_alloc(L, &tb->ar, (size_t)nt);
+        for (int i = 0; i < nt; i++) { tb->tsq[i] = (uint16_t)sq[i]; tb->tv[i] = m[sq[i]]; }
+    }
+    free(sq); free(w.v);
+    tb->k1 = k1; tb->k2 = k2; tb->why = why; tb->wa = wa; tb->b = *b;
+    tb->w_shot = ws; tb->w_conf = wc; tb->w_nodes = wn; tb->w_memo = wm;
+    tb->pn = j->npills; tb->ph = tm_ph(e, j->npills); tb->vh = e->tm_vh;
+    tb->tick = e->c->tm_now; tb->us = us; tb->creator = e->c->tm_pn;
+    tb->nbytes = sizeof(TBlob) + ar_bytes(&tb->ar);
+    if (e->tm_net) {   /* the compact size: PT2_TEAM_NET_LOG only (a walk of the whole record) */
+        RH h; memset(&h, 0, sizeof(h));
+        rh_rec(&h, tb->r);
+        tb->cbytes = h.cb + 24.0 * tb->nnd + 3.0 * (tb->nt + (w.nrd > 0 ? w.nrd : 0)) + 32;
+    }
+    tb->ref = 1;
+    return tb;
+}
+
+/* the record goes to this bot's pending list (one more ref) */
+static void tm_pub(Ev *e, TStore *s, TBlob *tb) {
+    int p = e->c->tm_pn;
+    if (p < 0 || p >= TS_P) return;
+    tm_inc(&tb->ref);
+    tm_lock(&s->lock);
+    if (s->mask == e->c->tm_mask && ts_pend_grow((void **)&s->pend[p], &s->cp[p], s->np[p] + 1, sizeof(TPend))) {
+        s->pend[p][s->np[p]].b = tb; s->pend[p][s->np[p]].tick = e->c->tm_now; s->np[p]++;
+        tm_unlock(&s->lock);
+    } else {
+        tm_unlock(&s->lock);
+        tb_unref(tb);
+    }
+    e->c->tst[TST_PUB] += 1; e->c->tst[TST_PUB_BYTES] += tb->nbytes;
+    if (tb->nbytes > e->c->tst[TST_PUB_BIG]) e->c->tst[TST_PUB_BIG] = tb->nbytes;
+}
+
+/* the team record of (k1, k2), with a ref (NULL: none) */
+static TBlob *tm_find(Ev *e, TStore *s, uint64_t k1, uint64_t k2) {
+    double now = e->c->tm_now;
+    TBlob *b = NULL;
+    tm_lock(&s->lock);
+    if (s->mask == e->c->tm_mask) {
+        s->lastacc = now;
+        if (e->tm_cap > 0) s->cap = e->tm_cap * (s->members > 0 ? s->members : 1);
+        ts_merge(e->L, s, now);
+        HVal *v = hm_find(&s->map, k1, k2);
+        if (v && v->p) {
+            b = (TBlob *)v->p;
+            tm_inc(&b->ref);
+            if (now > b->lastuse) b->lastuse = now;
+        }
+    }
+    tm_unlock(&s->lock);
+    return b;
+}
+
+/* may this bot use team record b? 0: yes, else the TST_RJ_* why */
+static int tm_check(Ev *e, const TBlob *b) {
+    Job *j = e->job;
+    if (b->pn > j->npills) return TST_RJ_PILLN;
+    if (tm_ph(e, b->pn) != b->ph) return TST_RJ_PILL;
+    if (b->vh != e->tm_vh) return TST_RJ_VIEW;
+    const unsigned char *m = pc_world(e->L);
+    if (!m) return TST_RJ_TERR;
+    for (int i = 0; i < b->nt; i++) if (m[b->tsq[i]] != b->tv[i]) return TST_RJ_TERR;
+    if (pc_tank_in(e, &b->b)) return TST_RJ_TANK;
+    return 0;
+}
+
+/* this bot's own parts for team record b (its point part, NULL: none): a
+ * part of this job with the same key is used as it is when it is a context
+ * part or its store entry is live; else it is made (again) from b */
+static PObj *tm_nodes(Ev *e, const TBlob *b) {
+    if (!e->pcc_run || !b->nnd || !e->job->pcc) return NULL;
+    Job *j = e->job;
+    PccJob *pj = j->pcc;
+    PObj **loc = (PObj **)malloc(sizeof(PObj *) * (size_t)b->nnd);
+    unsigned char *fr = (unsigned char *)calloc((size_t)b->nnd, 1);
+    if (!loc || !fr) { free(loc); free(fr); j->dlost = 1; return NULL; }
+    for (int i = 0; i < b->nnd; i++) {
+        const TNode *t = &b->nd[i];
+        HVal *v = hm_find(&pj->om, pt_mix(t->ka + (uint64_t)t->kind * 0x9E3779B97F4A7C15ull), t->kb);
+        PObj *o = v ? (PObj *)v->p : NULL;
+        int reuse = 0;
+        if (o && i > 0) {
+            if (t->kind != PO_RAY && t->kind != PO_POINT && t->kind != PO_PLAN) reuse = 1;
+            else {
+                HMap *sm = t->kind == PO_RAY ? &j->rays : (t->kind == PO_POINT ? &j->pts : &j->pls);
+                HVal *sv = hm_find(sm, t->ka, t->kb);
+                reuse = sv && sv->p;
+            }
+        }
+        if (!reuse) {
+            o = pcc_obj(e, t->kind, t->ka, t->kb, 1);
+            if (!o) { free(loc); free(fr); j->dlost = 1; return NULL; }
+            o->slot_k = t->slot_k; o->x = t->x; o->y = t->y; o->ox = t->ox; o->oy = t->oy; o->deg10 = t->deg10;
+            o->pq = t->pq;
+            if (o->big) { o->pq_th = t->pq_th; o->pq_dmn = t->pq_dmn; o->pq_dmx = t->pq_dmx; }
+            else o->pq = 0;
+            if (t->nrd) {
+                if (!pcc_grow((void **)&o->rd, &o->caprd, t->nrd, sizeof(uint32_t))) { free(loc); free(fr); j->dlost = 1; return NULL; }
+                memcpy(o->rd, b->rd + t->rd0, sizeof(uint32_t) * (size_t)t->nrd);
+            }
+            o->nrd = o->nsrt = t->nrd;
+            fr[i] = 1;
+        }
+        loc[i] = o;
+    }
+    for (int i = 0; i < b->nnd; i++) {
+        if (!fr[i]) continue;
+        const TNode *t = &b->nd[i];
+        for (int c = 0; c < t->nch; c++) pcc_child(e, loc[i], loc[b->ci[t->ch0 + c]]);
+    }
+    PObj *root = loc[0];
+    free(loc); free(fr);
+    return root;
+}
+
+/* PT2_TEAM_DOLL_SHADOW: the point made fresh (no store, no parts, the
+ * work counts put back) against team record b. 1: the same. */
+static Rec *eval_point(Ev *e, double px, double py, Extra *extra, int aim_fixed, int nudge, int exact, int lazy, int *why, int *why_arg);
+static int tm_shadow(Ev *e, const TBlob *b, double px, double py, int aim_fixed, int nudge, int lazy) {
+    size_t o0 = offsetof(Ev, sq_reads), o1 = offsetof(Ev, memo_nodes) + sizeof(double);
+    unsigned char sv[1024];
+    if (o1 - o0 > sizeof(sv)) return 1;
+    memcpy(sv, (unsigned char *)e + o0, o1 - o0);
+    double ne = e->n_eval, nr = e->n_reject;
+    int rbo = e->rb_on, rbi = e->rb_inf, rba = e->rb_any;
+    double bx0 = e->rb_x0, by0 = e->rb_y0, bx1 = e->rb_x1, by1 = e->rb_y1;
+    int pr = e->pcc_run;
+    Arena *save = e->arp;
+    e->pcc_run = 0; e->tm_shrun = 1; e->arp = &e->ar;
+    int why = 0, wa = 0;
+    Rec *r = eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, &why, &wa);
+    e->pcc_run = pr; e->tm_shrun = 0; e->arp = save;
+    memcpy((unsigned char *)e + o0, sv, o1 - o0);
+    e->n_eval = ne; e->n_reject = nr;
+    e->rb_on = rbo; e->rb_inf = rbi; e->rb_any = rba;
+    e->rb_x0 = bx0; e->rb_y0 = by0; e->rb_x1 = bx1; e->rb_y1 = by1;
+    RH h1, h2; memset(&h1, 0, sizeof(h1)); memset(&h2, 0, sizeof(h2));
+    uint64_t g1[16], g2[16];
+    memset(g1, 0, sizeof(g1)); memset(g2, 0, sizeof(g2));
+    h1.gv = g1; h2.gv = g2;
+    if (r) { r->ck1 = b->k1; r->ck2 = b->k2; r->has_ck = 1; }
+    rh_rec(&h1, r); rh_rec(&h2, b->r);
+    int g0 = -1;
+    for (int g = 0; g < 15 && g0 < 0; g++) if (g1[g] != g2[g]) g0 = g;
+    int same = why == b->why && wa == b->wa && h1.h == h2.h && (r == NULL) == (b->r == NULL);
+    e->c->tst[TST_SH_N] += 1;
+    if (!same) {
+        e->c->tst[TST_SH_BAD] += 1;
+        if (e->c->tst[TST_SH_BAD] <= 50)
+            fprintf(stderr, "PT2_TEAM_SHADOW bad p=%d t=%.0f maker=%d made=%.0f nnd=%d nt=%d pcc=%d grp=%d pt=(%.0f,%.0f) why=%d/%d wa=%d/%d rec=%d/%d h=%016llx/%016llx\n",
+                e->c->tm_pn, e->c->tm_now, b->creator, b->tick, b->nnd, b->nt, e->pcc_run, g0, px, py, why, b->why, wa, b->wa, r != NULL, b->r != NULL,
+                (unsigned long long)h1.h, (unsigned long long)h2.h);
+        /* the first ray that differs (its view and its base ray) */
+        if (g0 == 2 && r && b->r && r->rays && b->r->rays && e->c->tst[TST_SH_BAD] <= 50) {
+            for (int i = 0; i < r->rays->n && i < b->r->rays->n; i++) {
+                const Ray *a1 = r->rays->v[i], *a2 = b->r->rays->v[i];
+                RH q1, q2; memset(&q1, 0, sizeof(q1)); memset(&q2, 0, sizeof(q2));
+                rh_ray(&q1, a1); rh_ray(&q2, a2);
+                if (q1.h == q2.h) continue;
+                for (int k = 0; k < 2; k++) {
+                    const Ray *v = k ? a2 : a1;
+                    const Ray *sr = v ? v->src : NULL;
+                    fprintf(stderr, "PT2_TEAM_SHADOW ray %s i=%d X=%d ang=%.4f tank=%d t=%.0f link=%d lt=%.0f cov=%.2f fr=%.2f nsq=%d nb=%d end=(%.0f,%.0f) cut=%d ok=%d bar=%.2f"
+                            " | src X=%d tank=%d t=%.0f link=%d cov=%.2f fr=%.2f nsq=%d nb=%d end=(%.0f,%.0f)\n",
+                            k ? "rec" : "new", i, v ? v->X : -1, v ? v->angle : 0, v ? v->tank : -1, v ? v->t : 0, v ? v->link : -1,
+                            v ? v->link_t : 0, v ? v->cover : 0, v ? v->front : 0, v ? v->n_sq : -1, v ? v->n_block : -1,
+                            v ? v->end_x : 0, v ? v->end_y : 0, v ? v->cut : -1, v ? v->ok : -1, v ? v->bar : 0,
+                            sr ? sr->X : -1, sr ? sr->tank : -1, sr ? sr->t : 0, sr ? sr->link : -1, sr ? sr->cover : 0,
+                            sr ? sr->front : 0, sr ? sr->n_sq : -1, sr ? sr->n_block : -1, sr ? sr->end_x : 0, sr ? sr->end_y : 0);
+                    for (int q = 0; v && q < v->n_block && q < 8; q++) if (v->blk && v->blk[q])
+                        fprintf(stderr, "PT2_TEAM_SHADOW blk %s q=%d sq=%lld shots=%.2f kind=%d t=%.0f pill=%d\n", k ? "rec" : "new", q,
+                                (long long)v->blk[q]->sq, v->blk[q]->shots, v->blk[q]->kind, v->blk[q]->t, v->blk[q]->pill);
+                }
+                break;
+            }
+        }
+    }
+    return same;
+}
+
+/* PT2_TEAM_NET_LOG: a unique record per team (log only); key, compact
+ * bytes and C us */
+static void tm_net_unique(Ev *e, int lvl, uint64_t a, uint64_t b, double cb, double us) {
+    if (!e->c || !e->c->tm_set) return;
+    TStore *s = (TStore *)e->tm_st;
+    if (!s || s->mask != e->c->tm_mask || s->src != e->tm_src) { s = ts_get(e->c->tm_mask, e->tm_src); e->tm_st = s; }
+    tm_lock(&s->lock);
+    if (s->mask == e->c->tm_mask) {
+        HMap *m = lvl == 1 ? &s->net1 : (lvl == 2 ? &s->net2 : &s->net4);
+        int o = lvl == 1 ? TSS_N1 : (lvl == 2 ? TSS_N2 : TSS_N4);
+        int isnew;
+        HVal *v = hm_put(e->L, m, a, b, &isnew);
+        if (isnew) { v->i = 1; s->st[o] += 1; s->st[o + 1] += cb; s->st[o + 2] += us; }
+        /* a big set starts again (the uniques of about one game minute) */
+        if (m->n > 200000) hm_clear(m);
+    }
+    tm_unlock(&s->lock);
+}
+
 /* eval_point(px, py, NULL, aim_fixed, nudge, 0, lazy) through the store */
 static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge, int lazy,
                           int *why, int *why_arg) {
@@ -7432,6 +8293,39 @@ static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge,
         dlr.osq = (uint16_t)((int)floor(py / 256) * 256 + (int)floor(px / 256));
         dlr.deg10 = (uint16_t)(e->pcc_deg >= 0 ? (int)floor(e->pcc_deg * 10 + 0.5) : 0xFFFF);
         dlr.field = (uint8_t)dlf;
+    }
+    /* PT2_TEAM_DOLL: a miss in our own store looks in the team store */
+    if (!(hv && hv->p) && e->tm_on && !(e->dl_skip & 17)) {
+        TStore *ts = tm_store(e);
+        TBlob *tb = ts ? tm_find(e, ts, k1, k2) : NULL;
+        if (ts) e->c->tst[TST_LOOK] += 1;
+        if (ts && !tb) e->c->tst[TST_MISS] += 1;
+        if (tb) {
+            int rj = tm_check(e, tb);
+            if (rj) { e->c->tst[rj] += 1; tb_unref(tb); }
+            else {
+                PObj *root = e->pcc_run ? tm_nodes(e, tb) : NULL;
+                int tsi;
+                Arena *tdar = dl_arena(e, &tsi);
+                Arena *tsave = e->arp;
+                e->arp = tdar;
+                PEnt *tpe = NEW(e, PEnt);
+                e->arp = tsave;
+                memset(tpe, 0, sizeof(*tpe));
+                tpe->r = tb->r; tpe->why = tb->why; tpe->wa = tb->wa; tpe->b = tb->b; tpe->si = tsi; tpe->po = root;
+                tpe->w_shot = tb->w_shot; tpe->w_conf = tb->w_conf; tpe->w_nodes = tb->w_nodes; tpe->w_memo = tb->w_memo;
+                if (e->tm_sh) tm_shadow(e, tb, px, py, aim_fixed, nudge, lazy);
+                double hus = tb->us;
+                if (tm_hold(e->job, tb)) {
+                    int isnew;
+                    hv = hm_put(e->L, &e->job->pts, k1, k2, &isnew);
+                    hv->p = tpe;
+                    tin_ = 0;
+                    e->c->tst[TST_HIT] += 1;
+                    e->c->tst[TST_HIT_US] += hus;
+                }
+            }
+        }
     }
     if (hv && hv->p) {
         PEnt *pe = (PEnt *)hv->p;
@@ -7489,7 +8383,9 @@ static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge,
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_POINT, k1, k2) : NULL;
     if (po_) { po_->x = (int)floor(px / 256); po_->y = (int)floor(py / 256); }
     uint64_t dlb_k1 = k1, dlb_k2 = k2;
+    int64_t tmt0 = (e->tm_on || e->tm_net) ? pf_clock() : 0;
     Rec *r = eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, why, why_arg);
+    double tmus = (e->tm_on || e->tm_net) ? (double)(pf_clock() - tmt0) * pf_tick_us() : 0;
     pcc_pop(e, po_);
     if (e->pcc_run) e->pcc_last_pt = po_;
     PBox b;
@@ -7505,8 +8401,24 @@ static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge,
         dnb = &pe->nb;
         pe->w_shot = e->n_shot - w0s; pe->w_conf = e->casts_confirm - w0c;
         pe->w_nodes = e->wall_nodes - w0n; pe->w_memo = e->memo_nodes - w0m;
-        if (r) {
-            r->ck1 = k1; r->ck2 = k2; r->has_ck = 1;
+        /* PT2_TEAM_DOLL: the kept record is the team record (one copy
+         * per team), published to the team at the next tick */
+        TStore *ts = tm_store(e);
+        TBlob *tb = NULL;
+        if (r) { r->ck1 = k1; r->ck2 = k2; r->has_ck = 1; }
+        if (ts) {
+            tb = tm_make(e, r, po_, k1, k2, *why, *why_arg, &b, pe->w_shot, pe->w_conf, pe->w_nodes, pe->w_memo, tmus);
+            if (tb && !tm_hold(e->job, tb)) tb = NULL;
+            if (tb) { pe->r = tb->r; tm_pub(e, ts, tb); }
+        }
+        if (e->tm_net) {
+            RH h; memset(&h, 0, sizeof(h));
+            rh_rec(&h, r);
+            double cb = tb ? tb->cbytes : h.cb + 32;
+            e->c->tst[TST_NET2_N] += 1; e->c->tst[TST_NET2_B] += cb; e->c->tst[TST_NET2_US] += tmus;
+            tm_net_unique(e, 2, k1, k2 ^ h.h, cb, tmus);
+        }
+        if (r && !tb) {
             Rec *sn = NEW(e, Rec);
             *sn = *r;
             sn->clear = aims_copy(e, r->clear);
@@ -8728,6 +9640,39 @@ static int l_begin__p(lua_State *L) {
     ev_read_inp(e);
     e->sl_on = has_ticks;
     e->sl_ticks = ticks; e->sl_slices = 1;
+    /* PT2_TEAM_DOLL: a new job takes inp.pills in list order first, so
+     * teammates give each pill the same index (team records name pills by
+     * index) */
+    {
+        lua_getfield(L, S_INP, "_v2_tm");
+        int tmb = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 0;
+        lua_pop(L, 1);
+        e->tm_on = e->doll && (tmb & 1); e->tm_sh = e->tm_on && (tmb & 2); e->tm_net = e->doll && (tmb & 4);
+        e->tm_phn = 0;
+        if (e->tm_on || e->tm_net) {
+            lua_getfield(L, S_INP, "_v2_tm_vs");
+            size_t vl = 0;
+            const char *vs = lua_tolstring(L, -1, &vl);
+            uint64_t h = 0x7EA4D011ull;
+            for (size_t i = 0; vs && i < vl; i++) h = pt_mix(h ^ (uint64_t)(unsigned char)vs[i]) + i;
+            e->tm_vh = pt_mix(h + vl);
+            lua_pop(L, 1);
+            e->tm_cap = getnum(L, S_INP, "_v2_tm_cap", 0, NULL);
+            e->tm_margin = getnum(L, S_INP, "_v2_tm_margin", 0, NULL);
+            e->tm_src = (int)getnum(L, S_INP, "_v2_dl_src", 1, NULL) & 1;
+        }
+        if (e->tm_on && j->npills == 0) {
+            lua_getfield(L, S_INP, "pills");
+            int pl = lua_gettop(L);
+            for (int i = 1; lua_istable(L, pl); i++) {
+                lua_rawgeti(L, pl, i);
+                if (lua_isnil(L, -1)) { lua_pop(L, 1); break; }
+                if (lua_istable(L, -1)) pill_index(e, -1);
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+        }
+    }
     lua_getfield(L, S_INP, "A");
     if (!lua_istable(L, -1)) return luaL_error(L, "gh_pt2_v2.begin: inp.A is not a table");
     e->A = pill_index(e, -1);
@@ -8875,7 +9820,18 @@ static int l_begin__p(lua_State *L) {
         if (e->doll && !e->pcc_run) j->dlost = 1;
     }
     if (e->doll && (!j->dl_s1set || e->ts_s1 < j->dl_s1min)) { j->dl_s1min = e->ts_s1; j->dl_s1set = 1; }
+    int64_t tmt4 = e->tm_net ? pf_clock() : 0;
     e->asets = aim_wedges(e, e->A);
+    if (e->tm_net) {
+        /* PT2_TEAM_NET_LOG (log only): D4 aim wedges, compact: per aim 4
+         * bytes + 12 per wedge (square 2, kind 1, shots 2, pill 1, the
+         * angles as 3 x 2) */
+        double us = (double)(pf_clock() - tmt4) * pf_tick_us(), cb = 0;
+        uint64_t h = 0xD4ull;
+        for (int ai = 0; ai < e->naims; ai++) { cb += 4 + 12.0 * e->asets[ai].n; h = pt_mix(h + (uint64_t)e->asets[ai].n); }
+        e->c->tst[TST_NET4_N] += 1; e->c->tst[TST_NET4_B] += cb; e->c->tst[TST_NET4_US] += us;
+        tm_net_unique(e, 4, (uint64_t)dle_sq_of(e, e->A), h, cb, us);
+    }
     step_end(e);
     pcc_stop(e);
     lua_settop(L, 1);
@@ -8975,10 +9931,117 @@ static int l_step(lua_State *L) {
     Pt2Ctx *c = get_ctx(L);
     pf_enter(&c->pf, P_other_step);
     PC(C_steps, 1);
+    Ev *ew = (Ev *)luaL_checkudata(L, 1, "gh_pt2_v2_ev_mt");
+    double w0 = work_of(ew);
     int r = l_step__p(L);
+    c->wu_tot += work_of(ew) - w0;
     pf_leave();
     return r;
 }
+
+/* ── PT2_TEAM_DOLL Lua calls ── */
+/* gh_pt2_v2.team_now(pn, allies, tick): this Lua state's player, its team
+ * mask (allies | own bit) and the engine tick, for the team stores */
+static int l_team_now(lua_State *L) {
+    Pt2Ctx *c = get_ctx(L);
+    int pn = (int)luaL_checkinteger(L, 1);
+    uint32_t al = (uint32_t)luaL_checknumber(L, 2);
+    double t = luaL_checknumber(L, 3);
+    c->tm_pn = pn;
+    c->tm_mask = al | (pn >= 0 && pn < 32 ? 1u << pn : 0);
+    c->tm_now = t;
+    c->tm_set = pn >= 0 && pn < TS_P;
+    return 0;
+}
+static void tm_cev(TStore *s, int p, int ev, int asq, double t) {
+    if (!pcc_grow((void **)&s->cev[p], &s->cce[p], s->nce[p] + 1, sizeof(TCev))) return;
+    TCev *q = &s->cev[p][s->nce[p]++];
+    q->ev = ev; q->asq = asq; q->tick = t;
+}
+/* gh_pt2_v2.team_claim(src, asq, N, M): "hold" (this bot holds the claim
+ * on the goal: compute), "go" (a teammate finished it after our last run:
+ * compute, the team records are there), "wait" (not this tick), "dup"
+ * (waited more than M ticks: compute it, a duplicate) */
+static int l_team_claim(lua_State *L) {
+    Pt2Ctx *c = get_ctx(L);
+    int src = (int)luaL_checkinteger(L, 1), asq = (int)luaL_checkinteger(L, 2);
+    double N = luaL_optnumber(L, 3, 50), Mw = luaL_optnumber(L, 4, 100);
+    if (!c->tm_set) { lua_pushliteral(L, "go"); return 1; }
+    TStore *s = ts_get(c->tm_mask, src);
+    int p = c->tm_pn;
+    double now = c->tm_now;
+    const char *res;
+    tm_lock(&s->lock);
+    s->lastacc = now;
+    s->cl_n = N;
+    ts_merge(L, s, now);
+    TClaim *k = cl_get(s, asq, 1, now);
+    c->tst[TST_CL_REQ] += 1;
+    if (k->holder == p) {
+        tm_cev(s, p, TCE_TOUCH, asq, now);
+        res = "hold"; c->tst[TST_CL_HOLD] += 1;
+    } else if (k->done >= 0 && k->done > k->last_run[p]) {
+        res = "go"; c->tst[TST_CL_GO] += 1;
+    } else {
+        if (k->wait0[p] < 0) k->wait0[p] = now;
+        if (now - k->wait0[p] > Mw) { res = "dup"; c->tst[TST_CL_DUP] += 1; }
+        else {
+            tm_cev(s, p, TCE_REQ, asq, now);
+            res = "wait"; c->tst[TST_CL_WAIT] += 1;
+        }
+    }
+    if (res[0] == 'g' || res[0] == 'd') {
+        k->last_run[p] = now; k->wait0[p] = -1;
+        /* our own requests still pending go */
+        int n = 0;
+        for (int i = 0; i < s->nce[p]; i++) if (!(s->cev[p][i].ev == TCE_REQ && s->cev[p][i].asq == asq)) s->cev[p][n++] = s->cev[p][i];
+        s->nce[p] = n;
+    }
+    if (res[0] == 'h') k->wait0[p] = -1;
+    tm_unlock(&s->lock);
+    lua_pushstring(L, res);
+    return 1;
+}
+/* gh_pt2_v2.team_claim_done(src, asq): our run of the goal ended */
+static int l_team_claim_done(lua_State *L) {
+    Pt2Ctx *c = get_ctx(L);
+    int src = (int)luaL_checkinteger(L, 1), asq = (int)luaL_checkinteger(L, 2);
+    if (!c->tm_set) return 0;
+    TStore *s = ts_get(c->tm_mask, src);
+    tm_lock(&s->lock);
+    tm_cev(s, c->tm_pn, TCE_DONE, asq, c->tm_now);
+    tm_unlock(&s->lock);
+    return 0;
+}
+/* gh_pt2_v2.team_stat(): { [name] = n } this Lua state's counters, and
+ * the team stores' (s0_ take, s1_ dbl) */
+static int l_team_stat(lua_State *L) {
+    Pt2Ctx *c = get_ctx(L);
+    lua_createtable(L, 0, TST_N + 2 * TSS_N);
+    for (int i = 0; i < TST_N; i++) { lua_pushnumber(L, c->tst[i]); lua_setfield(L, -2, s_tst_name[i]); }
+    lua_pushnumber(L, c->wu_tot); lua_setfield(L, -2, "wu");
+    if (c->tm_set) {
+        for (int src = 0; src < 2; src++) {
+            TStore *s = ts_get(c->tm_mask, src);
+            char nm[64];
+            tm_lock(&s->lock);
+            for (int i = 0; i < TSS_N; i++) {
+                snprintf(nm, sizeof(nm), "s%d_%s", src, s_tss_name[i]);
+                lua_pushnumber(L, s->st[i]); lua_setfield(L, -2, nm);
+            }
+            snprintf(nm, sizeof(nm), "s%d_n", src);
+            lua_pushnumber(L, s->map.n); lua_setfield(L, -2, nm);
+            snprintf(nm, sizeof(nm), "s%d_members", src);
+            lua_pushnumber(L, s->members); lua_setfield(L, -2, nm);
+            tm_unlock(&s->lock);
+        }
+    }
+    return 1;
+}
+/* gh_pt2_v2.wu_mark(): the work units mark; wu_since(): units since it
+ * (PT2_SLICE_WORK_UNITS: casts, shots, wall nodes, points; work_of) */
+static int l_wu_mark(lua_State *L) { Pt2Ctx *c = get_ctx(L); c->wu_mk = c->wu_tot; return 0; }
+static int l_wu_since(lua_State *L) { Pt2Ctx *c = get_ctx(L); lua_pushnumber(L, c->wu_tot - c->wu_mk); return 1; }
 
 /* gh_pt2_v2.prof(on): the profiler on or off for this lua_State (debug
  * only; it changes no result) */
@@ -10005,6 +11068,7 @@ static double dl_bytes(const Job *j) {
     n += dl_pcc_bytes(j);
     if (j->dsnap) n += 2 * PT2_MAP_SQ;
     n += (double)j->cap_pills * sizeof(Pill *);
+    n += j->tb_bytes;   /* PT2_TEAM_DOLL: the team records it holds */
     return n;
 }
 
@@ -11191,6 +12255,12 @@ static const luaL_Reg gh_pt2_v2_lib[] = {
     { "dl_viz_take", l_dl_viz_take },
     { "begin", l_begin },
     { "step", l_step },
+    { "team_now", l_team_now },
+    { "team_claim", l_team_claim },
+    { "team_claim_done", l_team_claim_done },
+    { "team_stat", l_team_stat },
+    { "wu_mark", l_wu_mark },
+    { "wu_since", l_wu_since },
     { "evaluate", l_evaluate },
     { "slices", l_slices },
     { "prof", l_prof },

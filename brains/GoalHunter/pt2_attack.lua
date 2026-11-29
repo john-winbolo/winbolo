@@ -119,6 +119,45 @@ function M.team_anger_sync(world, info, now)
   end
 end
 
+-- PT2_TEAM_DOLL: the team store's player, team mask and tick (the engine
+-- tick: the same for every bot); PT2_SLICE_WORK_UNITS: the work units mark
+-- of this think. With PT2_PROF_LOG a PT2_TEAM_STAT line each 3000 ticks.
+function M.team_tick(world, info, now)
+  local G = rawget(_G, "gh_pt2_v2")
+  if not (G and G.team_now and info) then return end
+  local me = info.player_number
+  if type(me) ~= "number" then return end
+  local t = info.server_tick or now
+  G.team_now(me, info.allies or 0, t)
+  if C.PT2_SLICE_WORK_UNITS then G.wu_mark() end
+  if C.PT2_PROF_LOG and (C.PT2_TEAM_DOLL or C.PT2_TEAM_NET_LOG) and t - (M._tm_log_t or -1e9) >= 3000 then
+    M._tm_log_t = t
+    local st = G.team_stat()
+    local ks = {}
+    for k in pairs(st) do ks[#ks + 1] = k end
+    table.sort(ks)
+    local o = {}
+    for i, k in ipairs(ks) do o[i] = string.format("%s=%.0f", k, st[k]) end
+    io.stderr:write(string.format("PT2_TEAM_STAT p=%d t=%d %s\n", me, t, table.concat(o, " ")))
+  end
+end
+
+-- PT2_TEAM_DOLL_CLAIM: may this bot run v2 on goal pill A now? "go" when
+-- the claim is off, else the team claim's answer: "hold" / "go" / "dup"
+-- (run) or "wait". src 0 take, 1 dbl. asq: the goal pill's square. A
+-- holder calls it each tick it works on the goal (that keeps the claim).
+function M.team_claim(src, asq)
+  if not (C.PT2_TEAM_DOLL and C.PT2_TEAM_DOLL_CLAIM) then return "go" end
+  local G = rawget(_G, "gh_pt2_v2")
+  if not (G and G.team_claim) then return "go" end
+  return G.team_claim(src, asq, C.PT2_TEAM_DOLL_CLAIM_N or 50, C.PT2_TEAM_DOLL_CLAIM_M or 100)
+end
+function M.team_claim_done(src, asq)
+  if not (C.PT2_TEAM_DOLL and C.PT2_TEAM_DOLL_CLAIM) then return end
+  local G = rawget(_G, "gh_pt2_v2")
+  if G and G.team_claim_done then G.team_claim_done(src, asq) end
+end
+
 -- inp for v2 from the bot's own view. The score is v1's: a point next to a
 -- green spot costs its Dijkstra travel (plus the human-decoy cost, as v1),
 -- any other point 10000 + the spot's adjusted score (so greens always win),
@@ -1485,6 +1524,18 @@ function M.split_step(sp, a, key)
   -- set) gets the same answer again
   if sp.out then return sp.out, true end
   if not sp.done then
+    -- PT2_TEAM_DOLL_CLAIM: a run not started waits while a teammate holds
+    -- the goal (the take waits in its plan); a holder keeps its claim
+    if C.PT2_TEAM_DOLL_CLAIM and C.PT2_TEAM_DOLL then
+      local asq = a.pill.my * 256 + a.pill.mx
+      if sp.n == 0 then
+        local cl = M.team_claim(0, asq)
+        if cl == "wait" then return nil, false end
+        sp.claim, sp.asq = cl, asq
+      elseif sp.claim == "hold" then
+        M.team_claim(0, asq)
+      end
+    end
     local maxt = C.PT2_AFTER_SCAN_MAX_TICKS or 5
     local left = maxt - sp.work
     local need = 1
@@ -1519,6 +1570,7 @@ function M.split_step(sp, a, key)
   local out = finish(sp.a, sp.inp or nil, sp.g and sp.g.res, sp.us)
   sp.in_part = nil
   sp.out = out
+  if sp.asq then M.team_claim_done(0, sp.asq); sp.asq = nil end
   -- PT2_DG_COARSE: the first answer; after a coarse pass the full pass is next
   if sp.co_seen then M.coarse_first(sp, a, out, now) end
   M.last_run = { parts = sp.n, work = sp.work, kills = sp.n_kill, ticks = now - sp.t0 }
