@@ -513,6 +513,10 @@ static const struct {
     { "RoofProps",    SCENE3D_BUILD_PROPS_MIN,  SCENE3D_BUILD_PROPS_MAX,  true },
     { "RubbleSpill",  SCENE3D_BUILD_SPILL_MIN,  SCENE3D_BUILD_SPILL_MAX,  false },
     { "RubbleAmount", SCENE3D_BUILD_AMOUNT_MIN, SCENE3D_BUILD_AMOUNT_MAX, false },
+    { "PieceWeathering", SCENE3D_BUILD_WEATHER_MIN, SCENE3D_BUILD_WEATHER_MAX,
+      true },
+    { "PieceWeatheringAmount", SCENE3D_BUILD_WEATHERING_MIN,
+      SCENE3D_BUILD_WEATHERING_MAX, false },
 };
 
 void skinScene3dBuildingsClear(SkinScene3dBuildings *out) {
@@ -530,7 +534,12 @@ bool skinScene3dBuildingsApplyKey(SkinScene3dBuildings *out, const char *key,
     for (i = 0; i < SKIN_SCENE3D_BUILDINGS; i++) {
         float n;
         if (SDL_strcasecmp(key, kBuildingKeys[i].key) != 0) continue;
-        if (parseNumber(value, &n)) {
+        if (i == SKIN_BUILD_PIECE_WEATHERING &&
+            (SDL_strcasecmp(value, "On") == 0 ||
+             SDL_strcasecmp(value, "Off") == 0)) {
+            /* A switch, by its word. */
+            out->value[i] = SDL_strcasecmp(value, "On") == 0 ? 1.0f : 0.0f;
+        } else if (parseNumber(value, &n)) {
             if (kBuildingKeys[i].whole) n = SDL_floorf(n + 0.5f);
             if (n < kBuildingKeys[i].min) n = kBuildingKeys[i].min;
             if (n > kBuildingKeys[i].max) n = kBuildingKeys[i].max;

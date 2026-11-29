@@ -55,6 +55,14 @@
  *                 where p is two digits of hundredths
  *                 ("06" is 0.06), or <p>_<d> with a
  *                 thousandths digit d ("06_5" is 0.065).
+ *    A building piece (scene3d_pieces.h) may name a colour
+ *    class (wall, stone, roof, glass, door, foot or ruin) in
+ *    place of team, with the same shades; such a part is
+ *    read in its shade of the team colour times its own
+ *    vertex colour. A piece's part names may end in its own
+ *    words too (_rim, _parapet, _if_<choice>, _not_<choice>
+ *    and _weather_<word>), which the reader takes off before
+ *    it reads the rest.
  *    So "team" is the tank's hull, "team_light_34" its track
  *    guards, "flag_team" a base's flag and "track_left" the
  *    tank's left track (-X, the drawer's
@@ -445,10 +453,15 @@ bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
                      const uint8_t team[4], const char **reason);
 
 /* scene3dGltfReadImage with no image, in which every vertex's coordinates
- * say whether it is in a part whose name ends "_rim" (scene3d_pieces.h): u
- * is 1 for one that is and 0 for one that is not, and v is 0. The vertices
- * are scene3dGltfReadImage's, in its order. For a building piece, which is
- * read this way to be measured and never drawn so. */
+ * and tag say what its part's name says of a building piece
+ * (scene3d_pieces.h): u is 1 for a "_rim" part plus 2 for a "_parapet" one;
+ * v is its colour class (SCENE3D_PIECE_CLASS_*, SCENE3D_PIECE_CLASSES for a
+ * part of no class) plus 32 times its weathering word
+ * (SCENE3D_PIECE_WEATHER_*); and the tag is the choices it must and must not
+ * stand on, or SCENE3D_TAG_NONE and 0 for none. A colour class's part is
+ * read in its shade of team times its own colour, as scene3dGltfRead reads
+ * it. The vertices are scene3dGltfReadImage's, in its order. For a building
+ * piece, which is read this way to be measured and never drawn so. */
 bool scene3dGltfReadRims(Scene3dMesh *out, const uint8_t *data, size_t size,
                          const uint8_t team[4], const char **reason);
 

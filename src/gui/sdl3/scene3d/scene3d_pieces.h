@@ -78,6 +78,10 @@
  *                 added to a part's name, as many as it
  *                 needs: the part is there only where the
  *                 choice holds, or does not (Choices, below)
+ *      _weather_<word>
+ *                 added to a part's name: how the miniature
+ *                 look weathers it, where the skin weathers
+ *                 its pieces (Weathering, below)
  *    These words come after the colour, in any order, and
  *    before any "_no_normal".
  *    A point below y 0 is a footing, stretched down to the
@@ -110,6 +114,27 @@
  *    stands free, a breach whose neighbour at that end
  *    stands whole, and spill at the foot of a breached wall
  *    rather than past a wreck.
+ *
+ *  Weathering
+ *    Where a skin's [Scene3dBuildings] PieceWeathering is
+ *    on, the miniature look weathers its pieces as it does
+ *    its own buildings: each part as its _weather_ word
+ *    says (wall, top, stone, glass, frame, door, tiles,
+ *    kit, fort, breach, core, rubble or roof, as
+ *    SCENE3D_PIECE_WEATHER_LIST has them), not at all for
+ *    none, and with no word as its colour class says: wall
+ *    and foot as a building's face (a wall's on the wall
+ *    pieces, a breach's on wall_breach), stone as dressed
+ *    stone (a parapet's top on the parapet pieces), roof as
+ *    a flat roof or the tiles of a pitched one, glass and
+ *    door as theirs. A part of no class, and every part of
+ *    a wreck, of spill and of rubble with no word, is left
+ *    as it is. A roof's weathering knows which of its sides
+ *    have a parapet from the square it is on.
+ *    PieceWeatheringAmount says how much of it shows. With
+ *    PieceWeathering off, the pieces of buildings and walls
+ *    are drawn as they are, and those of wrecks are scorched
+ *    as the 3D view's own wrecks are.
 
  *
  *  The layout
@@ -223,6 +248,33 @@ enum {
 };
 #define SCENE3D_PIECE_CHOICE(key) (1u << SCENE3D_PIECE_CHOICE_AT_##key)
 
+/* The weathering words (Weathering, above), numbered from 1, and the part of
+ * a building each weathers as (U_PART_* in scene3d_ground.c and
+ * scene3d.frag.hlsl), 0 for none. X(key, word, part). */
+#define SCENE3D_PIECE_WEATHER_LIST(X) \
+  X(NONE,   "none",   0)              \
+  X(WALL,   "wall",   1)              \
+  X(TOP,    "top",    2)              \
+  X(STONE,  "stone",  3)              \
+  X(GLASS,  "glass",  4)              \
+  X(FRAME,  "frame",  5)              \
+  X(DOOR,   "door",   6)              \
+  X(TILES,  "tiles",  8)              \
+  X(KIT,    "kit",    9)              \
+  X(FORT,   "fort",   10)             \
+  X(BREACH, "breach", 12)             \
+  X(CORE,   "core",   13)             \
+  X(RUBBLE, "rubble", 14)             \
+  X(ROOF,   "roof",   16)
+
+enum {
+  SCENE3D_PIECE_WEATHER_UNNAMED = 0,
+#define SCENE3D_PIECE_WEATHER_ENUM(key, word, part) SCENE3D_PIECE_WEATHER_##key,
+  SCENE3D_PIECE_WEATHER_LIST(SCENE3D_PIECE_WEATHER_ENUM)
+#undef SCENE3D_PIECE_WEATHER_ENUM
+  SCENE3D_PIECE_WEATHERS
+};
+
 /* The parapet a piece is made for, which a _parapet part's points over the
  * eaves rise from with the lot's own. */
 #define SCENE3D_PIECE_PARAPET 0.10f
@@ -235,10 +287,11 @@ typedef struct Scene3dPiecePart {
   bool     parapet;
   uint32_t ifMask;      /* SCENE3D_PIECE_CHOICE bits that must hold */
   uint32_t notMask;     /* and that must not */
+  int      weather;     /* SCENE3D_PIECE_WEATHER_*, UNNAMED for none */
 } Scene3dPiecePart;
 
-/* Takes the piece's words (_rim, _parapet, _if_ and _not_) off the end of a
- * part's name, which is lower case and ends there, into part, whose
+/* Takes the piece's words (_rim, _parapet, _if_, _not_ and _weather_) off the
+ * end of a part's name, which is lower case and ends there, into part, whose
  * colourClass is left alone. */
 void scene3dPiecePartWords(char *name, Scene3dPiecePart *part);
 
@@ -249,8 +302,18 @@ int scene3dPieceClassOfWord(const char *word, size_t len);
 /* A class's word, "team" for SCENE3D_PIECE_CLASS_TEAM; NULL for none. */
 const char *scene3dPieceClassName(int colourClass);
 
-/* A choice's word, by its bit's place; NULL for none. */
+/* A choice's word, by its bit's place, and a weathering's; NULL for none. */
 const char *scene3dPieceChoiceName(int at);
+const char *scene3dPieceWeatherName(int weather);
+
+/* The building part a weathering word weathers as (U_PART_*), 0 for none. */
+int scene3dPieceWeatherPart(int weather);
+
+/* How a piece's part with no _weather_ word is weathered, by its colour
+ * class (SCENE3D_PIECE_CLASS_*, or SCENE3D_PIECE_CLASSES for a part of no
+ * class): SCENE3D_PIECE_WEATHER_NONE where it is left as it is (Weathering,
+ * above). */
+int scene3dPieceWeatherOf(int piece, int colourClass);
 
 /* Whether a part with these choices shows where `choices` hold. */
 bool scene3dPieceShows(uint32_t ifMask, uint32_t notMask, uint32_t choices);
@@ -320,7 +383,14 @@ bool scene3dPieceSetAny(const Scene3dPieceSet *set);
  *                 of a wreck, and the bank at the foot of a breached wall
  *                 to that share of its built-in reach.
  *   rubbleAmount  how many loose pieces lie on rubble and round wrecks and
- *                 breaches, times the built-in number. */
+ *                 breaches, times the built-in number.
+ *   pieceWeathering
+ *                 1 where the miniature look weathers a skin's pieces as
+ *                 their parts say (Weathering, above), 0 where it draws
+ *                 them as they are.
+ *   pieceWeatheringAmount
+ *                 how much of that weathering shows, 0 none to 1 as much
+ *                 as on the 3D view's own buildings. */
 typedef struct Scene3dBuildings {
   int32_t lotSizeMin;
   int32_t lotSizeMax;
@@ -336,6 +406,8 @@ typedef struct Scene3dBuildings {
   int32_t roofProps;
   float   rubbleSpill;
   float   rubbleAmount;
+  int32_t pieceWeathering;
+  float   pieceWeatheringAmount;
 } Scene3dBuildings;
 
 /* The ranges, and the built-in values. */
@@ -371,6 +443,12 @@ typedef struct Scene3dBuildings {
 #define SCENE3D_BUILD_AMOUNT_MIN     0.0f
 #define SCENE3D_BUILD_AMOUNT_MAX     3.0f
 #define SCENE3D_BUILD_AMOUNT         1.0f
+#define SCENE3D_BUILD_WEATHER_MIN    0
+#define SCENE3D_BUILD_WEATHER_MAX    1
+#define SCENE3D_BUILD_WEATHER        0
+#define SCENE3D_BUILD_WEATHERING_MIN 0.0f
+#define SCENE3D_BUILD_WEATHERING_MAX 1.0f
+#define SCENE3D_BUILD_WEATHERING     1.0f
 
 /* The built-in rules, zeroed whole first; and the same as a constant. */
 void scene3dBuildingsBuiltIn(Scene3dBuildings *out);

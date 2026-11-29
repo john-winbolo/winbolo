@@ -3792,6 +3792,39 @@ static float softHeightIn(const SoftCtx *ctx, int mx, int my, float fx,
   return s.y;
 }
 
+/* What part of a building the vertices from first on are, for the drawer's
+ * weathering in the miniature look: kept in tag[1] of a vertex whose material
+ * is its normal's length, where nothing else is kept, and read by
+ * scene3d.frag.hlsl (U_PART_* there). A vertex that names its material in
+ * its tag is left alone. */
+#define U_PART_WALL  1.0f  /* a building's face, its reveals and gables */
+#define U_PART_TOP   2.0f  /* a coping, a parapet or the top of a wall */
+#define U_PART_STONE 3.0f  /* dressed stone: sills, lintels, quoins, steps */
+#define U_PART_GLASS 4.0f
+#define U_PART_FRAME 5.0f  /* a window's frame */
+#define U_PART_DOOR  6.0f
+#define U_PART_ROOF  16.0f /* a flat roof, plus 1, 2, 4 and 8 for a parapet
+                              along its west, east, north and south side */
+#define U_PART_TILES 8.0f  /* a pitched roof, its lips and ridge */
+#define U_PART_KIT   9.0f  /* what stands on a flat roof */
+#define U_PART_FORT  10.0f /* the face of a wall one square thick */
+#define U_PART_BREACH 12.0f /* the face of a wall broken down to a stump */
+#define U_PART_CORE   13.0f /* the broken brick and mortar inside a wall,
+                               where it is broken */
+#define U_PART_RUBBLE 14.0f /* broken brick fallen from a wall, heaped or
+                               strewn */
+
+/* The building's own height, in SCENE3D_HEIGHT_STEP, which the part carries
+ * too, U_PART_STEP times over, so that the drawer knows how high over its
+ * foot a point of the building is. */
+#define U_PART_STEP 32.0f
+/* A skin's piece weathered less than the 3D view's own buildings carries, after
+ * its part, U_PART_LESS_FROM plus U_PART_LESS times how much less: up to
+ * U_PART_LESS_FROM + U_PART_LESS for none, and nothing for as much
+ * (scene3d.frag.hlsl). */
+#define U_PART_LESS_FROM 0.02f
+#define U_PART_LESS      0.38f
+
 /* ---- a skin's building pieces ----
  *
  * Where a skin gives a piece (scene3d_pieces.h), the square takes it in
@@ -3825,6 +3858,7 @@ typedef struct PiecePlace {
   float   z0, z1;   /* the piece's z 0..1 drawn from z0 to z1 before it is
                        turned: 0 and 1 but for a spill strip */
   PieceLot lot;     /* what its coloured parts take, and its choices */
+  int     roofBits; /* a flat roof's parapets, as U_PART_ROOF has them */
   uint8_t tint[4];
 } PiecePlace;
 
@@ -3938,20 +3972,30 @@ static bool pieceTake(Scene3dMesh *out, GroundScratch *scratch, int piece,
   return true;
 }
 
-/* What the read of a piece for its shades says of its vertex i: its flags
- * (1 rim, 2 parapet), its colour class and whether it shows where `choices`
- * hold. With no such read, none, the piece's own class, and it shows. */
+/* What the read of a piece for its shades says of its vertex i
+ * (scene3dGltfReadRims): its flags (1 rim, 2 parapet), its colour class
+ * (SCENE3D_PIECE_CLASSES for none), its weathering word and whether it shows
+ * where `choices` hold. With no such read, none, the piece's own class, no
+ * word, and it shows. */
 static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
-                       uint32_t choices, int *flags, int *cls, bool *shows) {
+                       uint32_t choices, int *flags, int *cls, int *weather,
+                       bool *shows) {
   const Scene3dVertex *v;
   *flags = 0;
   *cls = SCENE3D_PIECE_CLASS_TEAM;
+  *weather = SCENE3D_PIECE_WEATHER_UNNAMED;
   *shows = true;
   if (!shades) return;
   v = &r->verts[i];
   if (v->uv[0] > 0.5f) *flags = (int)(v->uv[0] + 0.5f);
-  if (v->uv[1] > 0.5f && v->uv[1] < (float)SCENE3D_PIECE_CLASSES) {
-    *cls = (int)(v->uv[1] + 0.5f);
+  if (v->uv[1] > 0.5f) {
+    int code = (int)(v->uv[1] + 0.5f);
+    *cls = code % 32;
+    *weather = code / 32;
+    if (*cls > SCENE3D_PIECE_CLASSES) *cls = SCENE3D_PIECE_CLASS_TEAM;
+    if (*weather >= SCENE3D_PIECE_WEATHERS) {
+      *weather = SCENE3D_PIECE_WEATHER_UNNAMED;
+    }
   }
   if (v->tag[0] >= 0.0f) {
     *shows = scene3dPieceShows((uint32_t)v->tag[0], (uint32_t)v->tag[1],
@@ -3976,6 +4020,22 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
   float lowest = 0.0f, across = pl->z1 - pl->z0;
   float ownWest = 0.0f, ownEast = 0.0f;
   float lift = lot->parapet - SCENE3D_PIECE_PARAPET;
+  /* The weathering, where the skin has it: the building's own height, and
+     how much less than the 3D view's own it shows, after the part
+     (scene3d.frag.hlsl). */
+  bool weathered = gMiniature && gLayout->pieceWeathering != 0;
+  /* Unweathered, a building's piece is drawn as it is: marked as no part of
+     a building, which the drawer would otherwise take its masonry for a
+     wreck's. Wrecks, spill and rubble are left to be taken so. */
+  bool asItIs = gMiniature && !weathered &&
+                job->piece < SCENE3D_PIECE_WRECK_FLOOR;
+  float steps = scene3dPieceLies(job->piece)
+                    ? 0.0f
+                    : floorf(pl->baseY / SCENE3D_HEIGHT_STEP + 0.5f);
+  float less = gLayout->pieceWeatheringAmount >= 1.0f
+                   ? 0.0f
+                   : U_PART_LESS_FROM +
+                         U_PART_LESS * (1.0f - gLayout->pieceWeatheringAmount);
   uint32_t i, kept = 0;
 
   if (!pieceGiven(job->piece)) return true;
@@ -4000,9 +4060,9 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
      each end. */
   for (i = 0; i < m->vertCount; i++) {
     const float *p = m->verts[i].pos;
-    int flags, cls;
+    int flags, cls, weather;
     bool shows;
-    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &shows);
+    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &weather, &shows);
     scratch->pieceMap[i] = shows ? 0u : UINT32_MAX;
     if (!shows) continue;
     kept++;
@@ -4022,12 +4082,28 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     uint8_t col[4];
     Rgb own3;
     const uint8_t *colour;
-    int c, flags, cls;
+    int c, flags, cls, weather;
     bool shows;
 
-    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &shows);
+    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &weather, &shows);
     if (!shows) continue;
-    if (cls == SCENE3D_PIECE_CLASS_TEAM) cls = own;
+    if (weathered && !SCENE3D_VERTEX_NAMED(&v)) {
+      /* Weathered as the miniature look's own buildings, as their part
+         says (U_PART_* and ultraPart), less by the skin's amount. */
+      int part = scene3dPieceWeatherPart(
+          weather != SCENE3D_PIECE_WEATHER_UNNAMED
+              ? weather
+              : scene3dPieceWeatherOf(job->piece, cls));
+      if (part > 0) {
+        if (part == (int)U_PART_ROOF) part += pl->roofBits;
+        v.tag[1] = 1024.0f + (float)part + U_PART_STEP * steps + less;
+      }
+    } else if (asItIs && !SCENE3D_VERTEX_NAMED(&v) && v.tag[1] == 0.0f) {
+      v.tag[1] = 1024.0f;
+    }
+    if (cls == SCENE3D_PIECE_CLASS_TEAM || cls >= SCENE3D_PIECE_CLASSES) {
+      cls = own;
+    }
     colour = lot->colour[cls];
     if ((flags & 1) != 0 && pl->rims && y > 0.0f) {
       /* In proportion, so that its top meets the neighbour's. */
@@ -5037,32 +5113,6 @@ static void ultraColOf(uint8_t out[4], const uint8_t rgb[3], float shade,
   shaded(out, own, shade, tint);
 }
 
-/* What part of a building the vertices from first on are, for the drawer's
- * weathering in the miniature look: kept in tag[1] of a vertex whose material
- * is its normal's length, where nothing else is kept, and read by
- * scene3d.frag.hlsl (U_PART_* there). A vertex that names its material in
- * its tag is left alone. */
-#define U_PART_WALL  1.0f  /* a building's face, its reveals and gables */
-#define U_PART_TOP   2.0f  /* a coping, a parapet or the top of a wall */
-#define U_PART_STONE 3.0f  /* dressed stone: sills, lintels, quoins, steps */
-#define U_PART_GLASS 4.0f
-#define U_PART_FRAME 5.0f  /* a window's frame */
-#define U_PART_DOOR  6.0f
-#define U_PART_ROOF  16.0f /* a flat roof, plus 1, 2, 4 and 8 for a parapet
-                              along its west, east, north and south side */
-#define U_PART_TILES 8.0f  /* a pitched roof, its lips and ridge */
-#define U_PART_KIT   9.0f  /* what stands on a flat roof */
-#define U_PART_FORT  10.0f /* the face of a wall one square thick */
-#define U_PART_BREACH 12.0f /* the face of a wall broken down to a stump */
-#define U_PART_CORE   13.0f /* the broken brick and mortar inside a wall,
-                               where it is broken */
-#define U_PART_RUBBLE 14.0f /* broken brick fallen from a wall, heaped or
-                               strewn */
-
-/* The building's own height, in SCENE3D_HEIGHT_STEP, which the part carries
- * too, U_PART_STEP times over, so that the drawer knows how high over its
- * foot a point of the building is. */
-#define U_PART_STEP 32.0f
 static GROUND_THREAD float gUltraPartBase = 0.0f;
 
 static void ultraPart(Scene3dMesh *out, uint32_t first, float part) {
@@ -5638,6 +5688,8 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
   /* A skin's roof surface over the whole square, under its parapets. */
   pieceAt(&pl, (int)(hashSquare(mx, my, 1641u) & 3u), baseY,
           mine->corner[0], &lot, tint);
+  pl.roofBits = (raised[0][1] ? 1 : 0) + (raised[2][1] ? 2 : 0) +
+                (raised[1][0] ? 4 : 0) + (raised[1][2] ? 8 : 0);
   surface = pieceTake(out, scratch, SCENE3D_PIECE_ROOF_FLAT_MID,
                       hashSquare(mx, my, 1643u), mx, my, &pl, NULL, &ok);
   for (i = 0; i < 3 && ok; i++) {

@@ -1423,7 +1423,8 @@ typedef struct Acc {
 typedef struct ReadPieceVert {
   uint32_t ifMask, notMask;
   uint8_t  flags;   /* 1 rim, 2 parapet */
-  uint8_t  cls;
+  uint8_t  cls;     /* SCENE3D_PIECE_CLASSES for a part of no class */
+  uint8_t  weather;
 } ReadPieceVert;
 
 typedef struct Reader {
@@ -2548,7 +2549,8 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       pv->notMask = mat->piece.notMask;
       pv->flags = (uint8_t)((mat->piece.rim ? 1u : 0u) |
                             (mat->piece.parapet ? 2u : 0u));
-      pv->cls = (uint8_t)(mat->team ? mat->cls : SCENE3D_PIECE_CLASS_TEAM);
+      pv->cls = (uint8_t)(mat->team ? mat->cls : SCENE3D_PIECE_CLASSES);
+      pv->weather = (uint8_t)mat->piece.weather;
     }
     /* A track's side: by its name, or as the drawer has it by x. */
     r->side[first + i] = (uint8_t)(mat->side != 0 ? mat->side
@@ -3574,7 +3576,7 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
     for (i = 0; i < out->vertCount; i++) {
       const ReadPieceVert *pv = &r.pieceVert[i];
       out->verts[i].uv[0] = (float)pv->flags;
-      out->verts[i].uv[1] = (float)pv->cls;
+      out->verts[i].uv[1] = (float)pv->cls + 32.0f * (float)pv->weather;
       if (pv->ifMask != 0u || pv->notMask != 0u) {
         out->verts[i].tag[0] = (float)pv->ifMask;
         out->verts[i].tag[1] = (float)pv->notMask;

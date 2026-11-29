@@ -195,8 +195,8 @@ void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
 void scene3dLookSetBuildings(Scene3dLook *look,
                              const SkinScene3dBuildings *skin) {
   Scene3dBuildings *b;
-  int32_t *whole[12];
-  float *part[2];
+  int32_t *whole[13];
+  float *part[3];
   int i;
   if (look == NULL) return;
   b = &look->buildings;
@@ -215,15 +215,24 @@ void scene3dLookSetBuildings(Scene3dLook *look,
   whole[9] = &b->doors;
   whole[10] = &b->chimneys;
   whole[11] = &b->roofProps;
+  whole[12] = &b->pieceWeathering;
   part[0] = &b->rubbleSpill;
   part[1] = &b->rubbleAmount;
+  part[2] = &b->pieceWeatheringAmount;
   for (i = 0; i < 12; i++) {
     if (SKIN_NUMBER_SET(skin->value[i])) {
       *whole[i] = (int32_t)floorf(skin->value[i] + 0.5f);
     }
   }
+  if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_PIECE_WEATHERING])) {
+    *whole[12] = (int32_t)floorf(skin->value[SKIN_BUILD_PIECE_WEATHERING] +
+                                 0.5f);
+  }
   for (i = 0; i < 2; i++) {
     if (SKIN_NUMBER_SET(skin->value[12 + i])) *part[i] = skin->value[12 + i];
+  }
+  if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_PIECE_WEATHERING_AMOUNT])) {
+    *part[2] = skin->value[SKIN_BUILD_PIECE_WEATHERING_AMOUNT];
   }
   scene3dBuildingsHold(b);
   /* A section that only names the built-in values changes nothing. */

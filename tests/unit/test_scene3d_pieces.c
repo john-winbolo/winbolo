@@ -102,6 +102,7 @@ int run_skin_scene3d_buildings(void) {
     UT_ASSERT(b.wallRun == 5 && b.storeys == 2 && b.doors == 3 &&
               b.chimneys == 3 && b.roofProps == 4);
     UT_ASSERT(b.rubbleSpill == 0.15f && b.rubbleAmount == 1.0f);
+    UT_ASSERT(b.pieceWeathering == 0 && b.pieceWeatheringAmount == 1.0f);
 
     /* Nothing given: every entry absent. */
     skinScene3dBuildingsParseIni(NULL, 0, &fromText);
@@ -150,6 +151,26 @@ int run_skin_scene3d_buildings(void) {
     UT_ASSERT(look.buildings.rubbleSpill == 0.25f);
     UT_ASSERT(look.buildings.rubbleAmount == 0.0f);
     UT_ASSERT(look.buildings.wallRun == 5);
+
+    /* The pieces' weathering: a switch by its word or number, and how much
+       of it, held to 0..1. */
+    skinScene3dBuildingsParseIni("[Scene3dBuildings]\nPieceWeathering=on\n"
+                                 "PieceWeatheringAmount=1.5\n",
+                                 64, &fromText);
+    UT_ASSERT(skinScene3dBuildingsCount(&fromText) == 2);
+    scene3dLookSetBuildings(&look, &fromText);
+    UT_ASSERT(look.haveBuildings && look.buildings.pieceWeathering == 1);
+    UT_ASSERT(look.buildings.pieceWeatheringAmount == 1.0f);
+    skinScene3dBuildingsParseIni("[Scene3dBuildings]\nPieceWeathering=Off\n"
+                                 "PieceWeatheringAmount=0.25\n",
+                                 66, &fromText);
+    scene3dLookSetBuildings(&look, &fromText);
+    UT_ASSERT(look.buildings.pieceWeathering == 0);
+    UT_ASSERT(look.buildings.pieceWeatheringAmount == 0.25f);
+    skinScene3dBuildingsParseIni("[Scene3dBuildings]\nPieceWeathering=2\n",
+                                 37, &fromText);
+    scene3dLookSetBuildings(&look, &fromText);
+    UT_ASSERT(look.buildings.pieceWeathering == 1);
 
     /* No lot narrower than the widest may be. */
     skinScene3dBuildingsParseIni("[Scene3dBuildings]\nLotSizeMin=6\n"
@@ -829,6 +850,25 @@ int run_scene3d_piece_parts(void) {
     UT_CHECK(part.rim && part.parapet);
     UT_CHECK(part.ifMask == SCENE3D_PIECE_CHOICE(WIN2));
     UT_CHECK(part.notMask == SCENE3D_PIECE_CHOICE(PITCHED));
+    snprintf(name, sizeof(name), "masonry_stone_weather_top_rim");
+    scene3dPiecePartWords(name, &part);
+    UT_CHECK(strcmp(name, "masonry_stone") == 0 && part.rim);
+    UT_CHECK(part.weather == SCENE3D_PIECE_WEATHER_TOP);
+    UT_CHECK(scene3dPieceWeatherPart(SCENE3D_PIECE_WEATHER_ROOF) == 16);
+    UT_CHECK(strcmp(scene3dPieceWeatherName(SCENE3D_PIECE_WEATHER_KIT),
+                    "kit") == 0);
+    UT_CHECK(scene3dPieceWeatherOf(SCENE3D_PIECE_WALL_STRAIGHT,
+                                   SCENE3D_PIECE_CLASS_TEAM) ==
+             SCENE3D_PIECE_WEATHER_FORT);
+    UT_CHECK(scene3dPieceWeatherOf(SCENE3D_PIECE_ROOF_PITCH_MID,
+                                   SCENE3D_PIECE_CLASS_ROOF) ==
+             SCENE3D_PIECE_WEATHER_TILES);
+    UT_CHECK(scene3dPieceWeatherOf(SCENE3D_PIECE_WRECK_WALL,
+                                   SCENE3D_PIECE_CLASS_WALL) ==
+             SCENE3D_PIECE_WEATHER_NONE);
+    UT_CHECK(scene3dPieceWeatherOf(SCENE3D_PIECE_FACADE_BAY,
+                                   SCENE3D_PIECE_CLASSES) ==
+             SCENE3D_PIECE_WEATHER_NONE);
     snprintf(name, sizeof(name), "track_left");
     scene3dPiecePartWords(name, &part);
     UT_CHECK(strcmp(name, "track_left") == 0 && !part.rim && part.ifMask == 0u);
@@ -862,6 +902,18 @@ int run_scene3d_piece_parts(void) {
         UT_CHECK(r->uv[1] == (float)SCENE3D_PIECE_CLASS_STONE);
         UT_CHECK(r->tag[0] == (float)SCENE3D_PIECE_CHOICE(WIN2));
         UT_CHECK(r->tag[1] == (float)SCENE3D_PIECE_CHOICE(PITCHED));
+    }
+    /* A part of no class, weathered as what stands on a roof. */
+    scene3dGltfBufferFree(&glb);
+    UT_CHECK(glbNamed(&glb, &m, "masonry_weather_kit"));
+    {
+        static const uint8_t kBlack[4] = { 0, 0, 0, 255 };
+        UT_CHECK(scene3dGltfReadRims(&ref, glb.data, glb.size, kBlack, NULL));
+    }
+    for (i = 0; i < ref.vertCount; i++) {
+        UT_CHECK(ref.verts[i].uv[1] ==
+                 (float)(SCENE3D_PIECE_CLASSES + 32 * SCENE3D_PIECE_WEATHER_KIT));
+        UT_CHECK(ref.verts[i].tag[0] == SCENE3D_TAG_NONE);
     }
     /* A team part still takes the shade alone. */
     scene3dGltfBufferFree(&glb);
@@ -899,6 +951,12 @@ int run_scene3d_piece_parts(void) {
                      pass, mark, other);
         if (!miniature) {
             UT_CHECK(high == 8u * 24u);
+            /* Never weathered in the plain look. */
+            for (i = 0; i < got.vertCount; i++) {
+                if (memcmp(got.verts[i].rgba, kHigh, 3) == 0) {
+                    UT_CHECK(got.verts[i].tag[1] == 0.0f);
+                }
+            }
             /* No choices in the plain look; the stone class is the wall's
                top, which its parapets are too; and the parapet 0.07, less
                the 0.10 pieces are made for. */
@@ -912,7 +970,36 @@ int run_scene3d_piece_parts(void) {
                                  fabsf(v->pos[1] - 1.10f + 0.03f) < 1e-4f,
                              "%f", v->pos[1]);
             }
+        } else {
+            /* Unweathered in the miniature: marked as no part of a
+               building, drawn as it is. */
+            for (i = 0; i < got.vertCount; i++) {
+                if (memcmp(got.verts[i].rgba, kHigh, 3) == 0) {
+                    UT_CHECK(got.verts[i].tag[1] == 1024.0f);
+                }
+            }
         }
+    }
+
+    /* Weathered where the skin has it: the team part of a facade_bay as a
+       building's face (part 1 on a square of height 0), half as much. */
+    {
+        Scene3dBuildings rules;
+        scene3dBuildingsBuiltIn(&rules);
+        rules.pieceWeathering = 1;
+        rules.pieceWeatheringAmount = 0.5f;
+        UT_CHECK(scene3dGroundSeenSetBuildings(seen, &rules));
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        high = 0;
+        for (i = 0; i < got.vertCount; i++) {
+            if (memcmp(got.verts[i].rgba, kHigh, 3) != 0) continue;
+            high++;
+            UT_CHECK_MSG(fabsf(got.verts[i].tag[1] - 1025.21f) < 1e-3f, "%f",
+                         got.verts[i].tag[1]);
+        }
+        UT_CHECK(high > 0u);
+        UT_CHECK(scene3dGroundSeenSetBuildings(seen, NULL));
     }
 
 done:

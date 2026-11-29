@@ -269,11 +269,12 @@ typedef struct SkinScene3dPalette {
    buildings out by (Scene3dBuildings in scene3d/scene3d_pieces.h, where
    each is said), by name: LotSizeMin, LotSizeMax, LotSplit, FlatRoofs,
    TankRoofs, PitchedRoofs, HutRoofs, WallRun, Storeys, Doors, Chimneys and
-   RoofProps, whole numbers, and RubbleSpill and RubbleAmount. Each is a
-   number inside its range (SCENE3D_BUILD_*) or SKIN_NUMBER_NONE; a number
-   outside its range is held to it, and a whole number's is rounded to the
-   nearest. Each entry stands on its own. */
-#define SKIN_SCENE3D_BUILDINGS 14
+   RoofProps, whole numbers, RubbleSpill and RubbleAmount, PieceWeathering,
+   On or Off (or 1 or 0), and PieceWeatheringAmount. Each is a number inside
+   its range (SCENE3D_BUILD_*) or SKIN_NUMBER_NONE; a number outside its
+   range is held to it, and a whole number's is rounded to the nearest. Each
+   entry stands on its own. */
+#define SKIN_SCENE3D_BUILDINGS 16
 typedef struct SkinScene3dBuildings {
     float value[SKIN_SCENE3D_BUILDINGS]; /* in the order above */
 } SkinScene3dBuildings;
@@ -293,6 +294,8 @@ typedef struct SkinScene3dBuildings {
 #define SKIN_BUILD_ROOF_PROPS    11
 #define SKIN_BUILD_RUBBLE_SPILL  12
 #define SKIN_BUILD_RUBBLE_AMOUNT 13
+#define SKIN_BUILD_PIECE_WEATHERING 14
+#define SKIN_BUILD_PIECE_WEATHERING_AMOUNT 15
 
 /*********************************************************
  * NAME:          skinScene3dClear

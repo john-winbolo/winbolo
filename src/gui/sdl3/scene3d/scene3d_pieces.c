@@ -95,6 +95,59 @@ static const char *const kChoiceWords[SCENE3D_PIECE_CHOICES] = {
 #undef CHOICE_WORD
 };
 
+static const struct {
+  const char *word;
+  int         part;
+} kWeathers[SCENE3D_PIECE_WEATHERS] = {
+  { NULL, 0 },
+#define WEATHER_ROW(key, word, part) { word, part },
+  SCENE3D_PIECE_WEATHER_LIST(WEATHER_ROW)
+#undef WEATHER_ROW
+};
+
+const char *scene3dPieceWeatherName(int weather) {
+  if (weather <= 0 || weather >= SCENE3D_PIECE_WEATHERS) return NULL;
+  return kWeathers[weather].word;
+}
+
+int scene3dPieceWeatherPart(int weather) {
+  if (weather <= 0 || weather >= SCENE3D_PIECE_WEATHERS) return 0;
+  return kWeathers[weather].part;
+}
+
+int scene3dPieceWeatherOf(int piece, int colourClass) {
+  bool wall = piece >= SCENE3D_PIECE_WALL_POST &&
+              piece <= SCENE3D_PIECE_WALL_CROSS;
+  if (piece >= SCENE3D_PIECE_WRECK_FLOOR || piece < 0) {
+    /* Wrecks, spill and rubble: as they are. */
+    return SCENE3D_PIECE_WEATHER_NONE;
+  }
+  if (colourClass == SCENE3D_PIECE_CLASS_TEAM) {
+    colourClass = scene3dPieceColour(piece);
+  }
+  switch (colourClass) {
+    case SCENE3D_PIECE_CLASS_WALL:
+    case SCENE3D_PIECE_CLASS_FOOT:
+      return piece == SCENE3D_PIECE_WALL_BREACH ? SCENE3D_PIECE_WEATHER_BREACH
+             : wall                             ? SCENE3D_PIECE_WEATHER_FORT
+                                                : SCENE3D_PIECE_WEATHER_WALL;
+    case SCENE3D_PIECE_CLASS_STONE:
+      return piece == SCENE3D_PIECE_PARAPET_SIDE ||
+                     piece == SCENE3D_PIECE_PARAPET_CORNER
+                 ? SCENE3D_PIECE_WEATHER_TOP
+                 : SCENE3D_PIECE_WEATHER_STONE;
+    case SCENE3D_PIECE_CLASS_ROOF:
+      return piece == SCENE3D_PIECE_ROOF_PITCH_MID ? SCENE3D_PIECE_WEATHER_TILES
+                                                   : SCENE3D_PIECE_WEATHER_ROOF;
+    case SCENE3D_PIECE_CLASS_GLASS:
+      return SCENE3D_PIECE_WEATHER_GLASS;
+    case SCENE3D_PIECE_CLASS_DOOR:
+      return SCENE3D_PIECE_WEATHER_DOOR;
+    default:
+      return SCENE3D_PIECE_WEATHER_NONE;
+  }
+}
+
 int scene3dPieceClassOfWord(const char *word, size_t len) {
   int c;
   if (word == NULL) return -1;
@@ -141,6 +194,7 @@ void scene3dPiecePartWords(char *name, Scene3dPiecePart *part) {
   part->rim = false;
   part->parapet = false;
   part->ifMask = part->notMask = 0u;
+  part->weather = SCENE3D_PIECE_WEATHER_UNNAMED;
   n = strlen(name);
   /* Word by word off the end, in any order. */
   while (more) {
@@ -153,6 +207,12 @@ void scene3dPiecePartWords(char *name, Scene3dPiecePart *part) {
     if (endsWith(name, &n, "", "parapet")) {
       part->parapet = more = true;
       continue;
+    }
+    for (c = 1; c < SCENE3D_PIECE_WEATHERS && !more; c++) {
+      if (endsWith(name, &n, "weather_", kWeathers[c].word)) {
+        part->weather = c;
+        more = true;
+      }
     }
     for (c = 0; c < SCENE3D_PIECE_CHOICES && !more; c++) {
       if (endsWith(name, &n, "if_", kChoiceWords[c])) {
@@ -261,6 +321,8 @@ void scene3dBuildingsBuiltIn(Scene3dBuildings *out) {
   out->roofProps = SCENE3D_BUILD_PROPS;
   out->rubbleSpill = SCENE3D_BUILD_SPILL;
   out->rubbleAmount = SCENE3D_BUILD_AMOUNT;
+  out->pieceWeathering = SCENE3D_BUILD_WEATHER;
+  out->pieceWeatheringAmount = SCENE3D_BUILD_WEATHERING;
 }
 
 const Scene3dBuildings kScene3dBuildingsBuiltIn = {
@@ -269,7 +331,7 @@ const Scene3dBuildings kScene3dBuildingsBuiltIn = {
   SCENE3D_BUILD_PITCHED_ROOFS, SCENE3D_BUILD_HUT_ROOFS,
   SCENE3D_BUILD_WALL_RUN,     SCENE3D_BUILD_STOREYS,  SCENE3D_BUILD_DOORS,
   SCENE3D_BUILD_CHIMNEYS,     SCENE3D_BUILD_PROPS,    SCENE3D_BUILD_SPILL,
-  SCENE3D_BUILD_AMOUNT
+  SCENE3D_BUILD_AMOUNT,       SCENE3D_BUILD_WEATHER,  SCENE3D_BUILD_WEATHERING
 };
 
 bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b) {
@@ -306,4 +368,8 @@ void scene3dBuildingsHold(Scene3dBuildings *b) {
   holdFloat(&b->rubbleSpill, SCENE3D_BUILD_SPILL_MIN, SCENE3D_BUILD_SPILL_MAX);
   holdFloat(&b->rubbleAmount, SCENE3D_BUILD_AMOUNT_MIN,
             SCENE3D_BUILD_AMOUNT_MAX);
+  holdInt(&b->pieceWeathering, SCENE3D_BUILD_WEATHER_MIN,
+          SCENE3D_BUILD_WEATHER_MAX);
+  holdFloat(&b->pieceWeatheringAmount, SCENE3D_BUILD_WEATHERING_MIN,
+            SCENE3D_BUILD_WEATHERING_MAX);
 }

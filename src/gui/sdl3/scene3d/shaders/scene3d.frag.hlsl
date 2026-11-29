@@ -2976,6 +2976,11 @@ float4 main(FragmentInput input) : SV_Target0 {
    * skin's image or tile sheet draws it. */
   uint buildingPart = 0u;
   float buildingOver = 0.0;
+  /* How much of its weathering a building shows: all of it, but for a skin's
+   * piece that carries less after its part, from 0.02 for nearly all to 0.4
+   * for none (U_PART_LESS in scene3d_ground.c); what the tag picks up as it
+   * is carried across a face stays under 0.02. */
+  float buildingAmount = 1.0;
   float buildingWet = 0.0;
   if (uRich.y > 0.5 && input.tag.x < -0.5 && input.uv.x < -0.5 &&
       builtIn > 0.5 && !ultraLook) {
@@ -2987,6 +2992,8 @@ float4 main(FragmentInput input) : SV_Target0 {
       float code = input.tag.y - 1024.0;
       float storey = floor(code / U_PART_STEP);
       buildingPart = (uint)(code - storey * U_PART_STEP + 0.5);
+      buildingAmount = 1.0 - saturate((code - storey * U_PART_STEP -
+                                        float(buildingPart) - 0.02) / 0.38);
       buildingOver = input.worldPos.y - storey * 0.125;
     } else if (abs(input.tag.y) < 0.5 && material > 3.5 && material < 4.5 &&
                abs(normal.y) < 0.3) {
@@ -3253,7 +3260,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb = ultraBuildingLook(colour.rgb, buildingPart, material < 1.5,
                                    input.worldPos, normal, buildingOver, pixel,
                                    buildingWet);
-    colour.rgb = lerp(colour.rgb, plainBuilding, 0.5 * forgotten);
+    /* And a skin's piece only as much of it as the skin says. */
+    colour.rgb = lerp(colour.rgb, plainBuilding,
+                      max(0.5 * forgotten, 1.0 - buildingAmount));
   } else if (ultraLook && normal.y > 0.5 &&
              ((material > 3.5 && material < 4.5) ||
               (material > 0.5 && material < 1.5))) {
