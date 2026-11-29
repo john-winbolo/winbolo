@@ -45,7 +45,14 @@
  *       so a map change keeps the pair; a pool pick does not.
  *  (17) the dedicated server's -bots start-up gives each team with bots
  *       a naming pool no other team holds, and keeps its side;
- *  (18) the -bots start-up team table for -allybots and -teams.
+ *  (18) the -bots start-up team table for -allybots and -teams;
+ *  (20) the near-square test on synthetic grids;
+ *  (21) with randomStartSides the pair keeps the shape's axis and draws
+ *       its order, and a square map takes either axis;
+ *  (22) with randomStartSides a map of the same shape keeps the drawn pair
+ *       and one of the other shape moves it to the other axis;
+ *  (23) with randomStartSides each team's first joiner draws its start from
+ *       its side's own starts.
  *
  * Everard Island is wider than tall, so tests (1) to (11), (14) to (16) make it
  * tall first (make_map_tall: two grass squares out in the sea, the island
@@ -1368,5 +1375,290 @@ int run_lobby_ds_bot_default_brain(void) {
     UT_ASSERT(!serverSimStartWantsDefaultBrain(true, false, 0));
     UT_ASSERT(!serverSimStartWantsDefaultBrain(true, false, 2));
     UT_ASSERT(!serverSimStartWantsDefaultBrain(true, true, 2));
+    return 0;
+}
+
+/* boot_sim with the randomStartSides switch the GUI, web and dedicated
+ * servers turn on. */
+static void boot_sim_random(ServerSim *sim) {
+    ServerInstanceConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.lobbyEnabled     = true;
+    cfg.botAiType        = (BYTE)aiNone;
+    cfg.randomStartSides = true;
+    serverSimApplyInstanceConfig(sim, &cfg);
+}
+
+/* Everard Island with one land square below it, so its land is exactly
+ * square (the setup test 13 uses). */
+static ServerSim *make_square_sim(void) {
+    int minX;
+    int minY;
+    int maxX;
+    int maxY;
+    ServerSim *sim = make_wide_sim();
+    if (sim == NULL) return NULL;
+    if (land_bounds(sim, &minX, &minY, &maxX, &maxY)) {
+        put_land(sim, minX, minY + (maxX - minX));
+    }
+    return sim;
+}
+
+/* Teams 1 and 2 on opposite ends of one axis, both filled-in, and every
+ * other team on no side. *outEastWest says which axis. */
+static bool sides_are_default_pair(const ServerSim *sim, bool *outEastWest) {
+    BYTE a = sim->teams[1].startSide;
+    BYTE b = sim->teams[2].startSide;
+    BYTE t;
+    bool ns = (a == START_SIDE_N && b == START_SIDE_S) ||
+              (a == START_SIDE_S && b == START_SIDE_N);
+    bool ew = (a == START_SIDE_E && b == START_SIDE_W) ||
+              (a == START_SIDE_W && b == START_SIDE_E);
+    if (!ns && !ew) return false;
+    if (!sim->teams[1].sideAutoFilled || !sim->teams[2].sideAutoFilled) return false;
+    for (t = 3; t < MAX_TANKS; t++) {
+        if (sim->teams[t].startSide != START_SIDE_ANY) return false;
+    }
+    if (outEastWest) *outEastWest = ew;
+    return true;
+}
+
+#define RANDOM_SIDE_ROUNDS 32
+
+/* (20) The near-square test on synthetic grids: spans within an eighth of
+ *      the larger one are near square, wider gaps are not, and an all-sea
+ *      grid is not. */
+int run_lobby_default_sides_near_square_rule(void) {
+    grid_clear();
+    grid_paint(100, 100, 160, 160, GRASS);   /* 60 by 60 */
+    UT_ASSERT_MSG(startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                            MAP_ARRAY_SIZE),
+                  "a square island is near square");
+    grid_clear();
+    grid_paint(100, 100, 160, 167, GRASS);   /* 60 by 67: 7 * 8 <= 67 */
+    UT_ASSERT_MSG(startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                            MAP_ARRAY_SIZE),
+                  "spans 60 and 67 are near square");
+    grid_clear();
+    grid_paint(100, 100, 168, 160, GRASS);   /* 68 by 60: 8 * 8 <= 68 */
+    UT_ASSERT_MSG(startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                            MAP_ARRAY_SIZE),
+                  "spans 68 and 60 are near square");
+    grid_clear();
+    grid_paint(100, 100, 160, 170, GRASS);   /* 60 by 70: 10 * 8 > 70 */
+    UT_ASSERT_MSG(!startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                             MAP_ARRAY_SIZE),
+                  "spans 60 and 70 are not near square");
+    grid_clear();
+    grid_paint(90, 110, 170, 140, GRASS);    /* 80 by 30 */
+    UT_ASSERT_MSG(!startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                             MAP_ARRAY_SIZE),
+                  "a wide island is not near square");
+    grid_clear();
+    UT_ASSERT_MSG(!startSideLandIsNearSquare(s_grid, MAP_ARRAY_SIZE, MAP_ARRAY_SIZE,
+                                             MAP_ARRAY_SIZE),
+                  "an all-sea grid is not near square");
+    return 0;
+}
+
+/* (21) With randomStartSides the default pair keeps the map shape's axis
+ *      but draws which team takes which end: a wide map is always east/west
+ *      and a tall one always north/south, each order turning up; a square
+ *      map takes either axis. Every pair is filled-in. Without the switch a
+ *      square map stays north/south (test 13). */
+int run_lobby_default_sides_random_pair(void) {
+    int round;
+    int wideTeam1East = 0;
+    int wideTeam1West = 0;
+    int tallTeam1North = 0;
+    int tallTeam1South = 0;
+    int squareEastWest = 0;
+    int squareNorthSouth = 0;
+
+    for (round = 0; round < RANDOM_SIDE_ROUNDS; round++) {
+        ServerSim *sim;
+        bool eastWest = false;
+
+        bolo_srand((uint64_t)(1000 + round));
+        sim = make_wide_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim_random(sim);
+        UT_ASSERT_MSG(sides_are_default_pair(sim, &eastWest) && eastWest,
+                      "round %d: a wide map must open on east/west in some "
+                      "order (got %u/%u)", round,
+                      sim->teams[1].startSide, sim->teams[2].startSide);
+        if (sim->teams[1].startSide == START_SIDE_E) wideTeam1East++;
+        else wideTeam1West++;
+        serverSimDestroy(sim);
+
+        bolo_srand((uint64_t)(2000 + round));
+        sim = make_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim_random(sim);
+        UT_ASSERT_MSG(sides_are_default_pair(sim, &eastWest) && !eastWest,
+                      "round %d: a tall map must open on north/south in some "
+                      "order (got %u/%u)", round,
+                      sim->teams[1].startSide, sim->teams[2].startSide);
+        if (sim->teams[1].startSide == START_SIDE_N) tallTeam1North++;
+        else tallTeam1South++;
+        serverSimDestroy(sim);
+
+        bolo_srand((uint64_t)(3000 + round));
+        sim = make_square_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim_random(sim);
+        UT_ASSERT_MSG(sides_are_default_pair(sim, &eastWest),
+                      "round %d: a square map must open on an opposite pair "
+                      "(got %u/%u)", round,
+                      sim->teams[1].startSide, sim->teams[2].startSide);
+        if (eastWest) squareEastWest++;
+        else squareNorthSouth++;
+        serverSimDestroy(sim);
+    }
+    UT_ASSERT_MSG(wideTeam1East > 0 && wideTeam1West > 0,
+                  "a wide map must put team 1 on both east and west over %d "
+                  "lobbies (east %d, west %d)", RANDOM_SIDE_ROUNDS,
+                  wideTeam1East, wideTeam1West);
+    UT_ASSERT_MSG(tallTeam1North > 0 && tallTeam1South > 0,
+                  "a tall map must put team 1 on both north and south over %d "
+                  "lobbies (north %d, south %d)", RANDOM_SIDE_ROUNDS,
+                  tallTeam1North, tallTeam1South);
+    UT_ASSERT_MSG(squareEastWest > 0 && squareNorthSouth > 0,
+                  "a square map must use both axes over %d lobbies "
+                  "(east/west %d, north/south %d)", RANDOM_SIDE_ROUNDS,
+                  squareEastWest, squareNorthSouth);
+    return 0;
+}
+
+/* (22) A map change with randomStartSides: a new map of the same shape
+ *      keeps the drawn pair as it is; a map of the other shape moves the
+ *      pair to the other axis. Without the switch, a pair in the reverse
+ *      order (team 1 south) is still the untouched default and follows a
+ *      wide map. */
+int run_lobby_default_sides_random_map_change(void) {
+    static BYTE tallBytes[MAP_COMPRESSED_MAX_SIZE];
+    int tallLen = 0;
+    int round;
+    ServerSim *sim;
+    bool eastWest = false;
+
+    UT_ASSERT_MSG(tall_map_bytes(tallBytes, (int)sizeof(tallBytes), &tallLen),
+                  "setup: the tall map must save");
+
+    for (round = 0; round < 8; round++) {
+        BYTE side1;
+        bolo_srand((uint64_t)(4000 + round));
+        sim = make_wide_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim_random(sim);
+        add_human(sim, 0, 1);
+        add_human(sim, 1, 2);
+        UT_ASSERT_MSG(sides_are_default_pair(sim, &eastWest) && eastWest,
+                      "setup: round %d wide map east/west", round);
+        side1 = sim->teams[1].startSide;
+
+        UT_ASSERT_MSG(reload_wide(sim), "setup: the wide map must reload");
+        UT_ASSERT_MSG(sim->teams[1].startSide == side1 &&
+                      sides_are_default_pair(sim, NULL),
+                      "round %d: a wide map after a wide map must keep the "
+                      "drawn pair (had team 1 on %u, got %u)", round,
+                      (unsigned)side1, sim->teams[1].startSide);
+
+        UT_ASSERT_MSG(reload_bytes(sim, tallBytes, tallLen, "Tall Everard"),
+                      "setup: the tall map must load");
+        UT_ASSERT_MSG(sides_are_default_pair(sim, &eastWest) && !eastWest,
+                      "round %d: a tall map must move the pair to north/south "
+                      "(got %u/%u)", round,
+                      sim->teams[1].startSide, sim->teams[2].startSide);
+        UT_ASSERT_MSG(starts_follow_sides(sim, 2),
+                      "round %d: every start is on its team's side", round);
+        serverSimDestroy(sim);
+    }
+
+    /* Without the switch: team 1 south, team 2 north, both filled-in. */
+    sim = make_sim();
+    UT_ASSERT(sim != NULL);
+    boot_sim(sim, true, false);
+    add_human(sim, 0, 1);
+    add_human(sim, 1, 2);
+    sim->teams[1].startSide = START_SIDE_S;
+    sim->teams[2].startSide = START_SIDE_N;
+    UT_ASSERT_MSG(reload_wide(sim), "setup: the map reload must succeed");
+    UT_ASSERT_MSG(sides_are(sim, START_SIDE_E, START_SIDE_W),
+                  "a reversed untouched pair must follow a wide map "
+                  "(got %u/%u)", sim->teams[1].startSide, sim->teams[2].startSide);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* (23) With randomStartSides the first joiner on each team reserves a start
+ *      drawn from its side's own starts rather than the first one listed:
+ *      over many lobbies the first joiner lands on more than one start, and
+ *      every reservation is on its team's side. Without the switch the
+ *      first joiner always gets the same start. */
+int run_lobby_default_sides_random_joiner_start(void) {
+    bool seenTeam1[9] = { false };
+    bool seenTeam2[9] = { false };
+    int distinct1 = 0;
+    int distinct2 = 0;
+    BYTE fixedPick = 0;
+    int round;
+    int k;
+
+    for (round = 0; round < RANDOM_SIDE_ROUNDS; round++) {
+        ServerSim *sim;
+        BYTE side1;
+        BYTE side2;
+        BYTE idx;
+        bolo_srand((uint64_t)(5000 + round));
+        sim = make_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim_random(sim);
+        inject_columns(sim);
+        add_human(sim, 0, 1);
+        add_human(sim, 1, 2);
+        side1 = sim->teams[1].startSide;
+        side2 = sim->teams[2].startSide;
+        UT_ASSERT_MSG(start_on(sim, 0, startSideBits(side1)),
+                      "round %d: team 1's first joiner must reserve a start on "
+                      "its side %u (holds %u)", round, (unsigned)side1,
+                      sim->lobbyPlayers[0].startIdx);
+        UT_ASSERT_MSG(start_on(sim, 1, startSideBits(side2)),
+                      "round %d: team 2's first joiner must reserve a start on "
+                      "its side %u (holds %u)", round, (unsigned)side2,
+                      sim->lobbyPlayers[1].startIdx);
+        idx = sim->lobbyPlayers[0].startIdx;
+        if (idx >= 1 && idx <= 8) seenTeam1[idx] = true;
+        idx = sim->lobbyPlayers[1].startIdx;
+        if (idx >= 1 && idx <= 8) seenTeam2[idx] = true;
+        serverSimDestroy(sim);
+    }
+    for (k = 1; k <= 8; k++) {
+        if (seenTeam1[k]) distinct1++;
+        if (seenTeam2[k]) distinct2++;
+    }
+    UT_ASSERT_MSG(distinct1 > 1,
+                  "team 1's first joiner must land on more than one start over "
+                  "%d lobbies (got %d)", RANDOM_SIDE_ROUNDS, distinct1);
+    UT_ASSERT_MSG(distinct2 > 1,
+                  "team 2's first joiner must land on more than one start over "
+                  "%d lobbies (got %d)", RANDOM_SIDE_ROUNDS, distinct2);
+
+    /* Without the switch: the same start every time. */
+    for (round = 0; round < 4; round++) {
+        ServerSim *sim;
+        bolo_srand((uint64_t)(6000 + round));
+        sim = make_sim();
+        UT_ASSERT(sim != NULL);
+        boot_sim(sim, true, false);
+        inject_columns(sim);
+        add_human(sim, 0, 1);
+        if (round == 0) fixedPick = sim->lobbyPlayers[0].startIdx;
+        UT_ASSERT_MSG(sim->lobbyPlayers[0].startIdx == fixedPick,
+                      "without random starts the first joiner's start must not "
+                      "change (had %u, got %u)", (unsigned)fixedPick,
+                      sim->lobbyPlayers[0].startIdx);
+        serverSimDestroy(sim);
+    }
     return 0;
 }

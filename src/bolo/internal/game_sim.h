@@ -291,6 +291,11 @@ struct GameSim {
     gameType    game;
     bool        hiddenMines;
 
+    /* Draw the lobby's default team sides and each team's first start on
+     * its side at random rather than in a fixed order. Set from the
+     * server's startup config; false in every sim that does not ask. */
+    bool        randomSideStarts;
+
     /* The gameplay numbers this sim runs on. Filled with the classic values
      * at creation, so a sim that nobody has tuned plays the original game.
      * Shared code reads sim->rules.<field> where it used to read a constant;

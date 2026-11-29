@@ -6515,6 +6515,7 @@ set(_unit_test_names
     starts_side_spread_unsided_team_confined
     starts_side_unsided_team_takes_far_side
     starts_side_shared_side_anchor_stays_on_side
+    starts_side_random_first_start
     lobby_team_side_clamps_and_rejects_non_host
     lobby_side_change_repicks_everyone
     lobby_unassign_and_team_side_claims
@@ -6540,6 +6541,10 @@ set(_unit_test_names
     lobby_ds_bot_team_naming_pools
     lobby_ds_bot_start_teams
     lobby_ds_bot_default_brain
+    lobby_default_sides_near_square_rule
+    lobby_default_sides_random_pair
+    lobby_default_sides_random_map_change
+    lobby_default_sides_random_joiner_start
     starts_side_end_to_end_four_v_twelve
     starts_side_region_sweep
     starts_side_unsided_kept_off_chosen_side
