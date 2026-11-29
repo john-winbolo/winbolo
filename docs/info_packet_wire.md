@@ -51,7 +51,7 @@ request then adds the script bytes below; the tracker update does not.
 | 6 | 1 | u8 | versionRevision | |
 | 7 | 1 | u8 | type | `14` = INFO_RESPONSE |
 | 8 | 36 | char[36] | mapname | Pascal string (byte 0 = length, then chars) |
-| 44 | 4 | in_addr | gameid.serveraddress | network order; `0` ⇒ use UDP source address. Filled with the configured public IP (`inet_addr`) when a public address is set, else `0` |
+| 44 | 4 | in_addr | gameid.serveraddress | network order; `0` ⇒ use UDP source address. Filled with the configured public address when one is set and it is IPv4, else `0`: the field holds 4 bytes, so a server whose public address is IPv6 leaves it `0` |
 | 48 | 2 | u16 | gameid.serverport | little-endian |
 | 50 | 2 | u16 | gameid._padding | explicit padding, `0` |
 | 52 | 4 | u32 | gameid.start_time | big-endian (`htonl`) — the one byte-swapped field |
@@ -252,8 +252,8 @@ little-endian, so that is what the tracker and every client expect. A sender
 writes them with `infoPacketEncode` and a reader takes them with
 `INFO_PACKET_GET16` / `INFO_PACKET_GET32` (`src/bolo/internal/netpacks.h`), so a
 big-endian host sends and reads the same bytes. The exceptions are
-`start_time` (big-endian, `htonl`) and `serveraddress` (network order, from
-`inet_addr`). Every field at offset 59 and beyond that this format adds is either a
+`start_time` (big-endian, `htonl`) and `serveraddress` (network order, the 4 bytes
+of the IPv4 address). Every field at offset 59 and beyond that this format adds is either a
 single byte or a char array, so none of the new fields need byte-swapping.
 
 The mDNS TXT record set below carries the same two view bytes as four hex

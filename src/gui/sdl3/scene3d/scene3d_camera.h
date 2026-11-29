@@ -103,6 +103,12 @@ extern "C" {
 /* How quickly the camera closes on where it should be, per second: the gap
  * shrinks by 1 - exp(-rate * dt) each update. */
 #define SCENE3D_CAM_YAW_RATE          5.0f
+/* When the turn behind the tank is not smoothed, a change in the way the
+ * camera should face of no more than this in one update, radians, is the
+ * tank turning, and the camera turns by all of it at once: the picture turns
+ * with the tank and stops when it stops. Anything larger is a change of
+ * view, which the camera still comes round to at SCENE3D_CAM_YAW_RATE. */
+#define SCENE3D_CAM_YAW_CARRY_MAX     0.2f
 #define SCENE3D_CAM_MOVE_RATE         14.0f
 /* A tank that moves further than this in one update has respawned or been
  * swapped for another, and the camera cuts to it. */
@@ -161,6 +167,8 @@ typedef struct Scene3dCamera {
   float followYaw;  /* the way the rig itself would look along the ground:
                        behind the tank or north, radians clockwise from north,
                        in -pi..pi */
+  float wantYawLast; /* the way the rig was last asked to face, to tell
+                        the tank turning from a change of view */
   float followYawRate; /* how fast followYaw is turning, radians a second:
                           kept only while the turn is smoothed (turnTime) */
   float lookYaw;    /* a look round, added to followYaw and to the rig's

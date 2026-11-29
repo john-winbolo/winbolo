@@ -36,6 +36,7 @@ struct GameSim;
 #include "global.h"
 #include "pillbox.h"
 #include "bases.h"
+#include "bolo_addr.h"
 
 /* The server tick that counts a record's timeOut, SERVER_TICK_LENGTH
  * (server_lifecycle.h), is two game ticks: 20 ms, 50 times a second */
@@ -52,8 +53,8 @@ typedef struct {
   PlayerBitMap bases;
   BYTE team;                        /* Team the player was on when leaving, 0 for none */
   bool signedIn;                    /* The player was signed in to WinBolo.net when leaving */
-  uint32_t ipv4;                    /* The player's IPv4 address when leaving, in network
-                                       byte order, 0 when not known. No port. */
+  BoloAddr addr;                    /* The player's address when leaving, empty when
+                                       not known. Matched by host, never port. */
   int timeOut;                     /* Time left */
 } playerRejoinInfo;
 
@@ -119,30 +120,31 @@ void playersRejoinAddPlayer(char *playerName, PlayerBitMap pills, PlayerBitMap b
 /*********************************************************
 *NAME:          playersRejoinSetAddress
 *PURPOSE:
-* Puts the IPv4 address the player had when leaving (network
-* byte order, no port) in the record for that name and
-* signed-in state. Does nothing when there is no such record.
-* playersRejoinAddPlayer sets the address to 0, so call this
-* after it, with the same signedIn.
+* Puts the address the player had when leaving in the record
+* for that name and signed-in state. Does nothing when there
+* is no such record. playersRejoinAddPlayer empties the
+* address, so call this after it, with the same signedIn.
 *
 *ARGUMENTS:
 *  playerName - The player name
 *  signedIn   - The signed-in state the record was added with
-*  ipv4       - The address, 0 for not known
+*  addr       - The address, NULL or empty for not known
 *********************************************************/
-void playersRejoinSetAddress(const char *playerName, bool signedIn, uint32_t ipv4);
+void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr);
 
 /*********************************************************
 *NAME:          playersRejoinGetAddress
 *PURPOSE:
-* Returns the IPv4 address (network byte order) kept in the
-* record for that name, or 0 when there is no record or no
-* address was kept. Leaves the record in place.
+* Copies the address kept in the record for that name to out
+* and returns true; returns false with out emptied when there
+* is no record or no address was kept. Leaves the record in
+* place.
 *
 *ARGUMENTS:
 *  playerName - The player name
+*  out        - Where the address goes
 *********************************************************/
-uint32_t playersRejoinGetAddress(const char *playerName);
+bool playersRejoinGetAddress(const char *playerName, BoloAddr *out);
 
 /*********************************************************
 *NAME:          playersRejoinGetTeam

@@ -617,6 +617,20 @@ int run_scene3d_camera_rig(void) {
                             1.0f / 60.0f);
     }
     UT_ASSERT(fabsf(cam.yaw + 3.0f) < 0.01f);
+    /* The tank's own turning, a little each frame, is followed at once and
+     * leaves nothing to catch up on when it stops. */
+    for (i = 1; i <= 30; i++) {
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2],
+                            -3.0f + 0.03f * (float)i, 1.0f / 60.0f);
+        UT_ASSERT_MSG(fabsf(cam.yaw - (-3.0f + 0.03f * (float)i)) < 0.01f,
+                      "turning frame %d: yaw %f", i, (double)cam.yaw);
+    }
+    /* Held there, it stays there. */
+    for (i = 0; i < 30; i++) {
+        scene3dCameraUpdate(&cam, tank[0], tank[1], tank[2], -2.1f,
+                            1.0f / 60.0f);
+        UT_ASSERT(fabsf(cam.yaw + 2.1f) < 0.01f);
+    }
     /* A small move is followed smoothly; a big one is a cut. */
     scene3dCameraUpdate(&cam, tank[0] + 1.0f, tank[1], tank[2], -3.0f,
                         1.0f / 60.0f);
