@@ -17,11 +17,13 @@
  *
  * Profiles: speed > 1 = a SLOWER host (model ms x speed); runners = brain
  * threads incl. the producer; serial ms = desktop serial ms x speed.
- *   desktop   speed 1.00 runners 12  the calibration host (this fit)
- *   strong    speed 0.60 runners 16  a faster host: 0.6x desktop CPU per think, 16 runners (guess)
- *   weak      speed 3.00 runners  2  a slow host: 3x desktop CPU per think, 2 runners (guess)
- *   laptop25  speed 2.00 runners  4  Lenovo 192.168.0.25 placeholder, NOT MEASURED
- *   laptop58  speed 2.00 runners  4  Acer 192.168.0.58 placeholder, NOT MEASURED
+ *   strong  speed 1.00 runners 12  desktop Ryzen 5 5600 6c/12t, Windows 10 (the calibration host)
+ *   medium  speed 1.27 runners  4  basement Bot Host .130 i5-6600 4c/4t, Linux (measured 1.268)
+ *   weak    speed 2.32 runners  4  Acer laptop .58 i5-3317U 2c/4t, Linux Mint 20.3 (measured 2.318)
+ * Speed per machine = sum thread CPU ms / sum desktop-table model ms over
+ * the calibration game (model clock off), over the same ratio on the
+ * desktop. Runners = that game's -threads = the logical cores. Profiles
+ * measured 2026-11-29 at 6514f4530 (see PROFILES in the script).
  */
 #ifndef BRAIN_COST_TABLE_H
 #define BRAIN_COST_TABLE_H
@@ -61,11 +63,9 @@ typedef struct {
 } BctProfile;
 
 static const BctProfile kBctProfiles[] = {
-    { "desktop", 1000u, 12, 50u, 1 },
-    { "strong", 600u, 16, 30u, 0 },
-    { "weak", 3000u, 2, 150u, 0 },
-    { "laptop25", 2000u, 4, 100u, 0 },
-    { "laptop58", 2000u, 4, 100u, 0 },
+    { "strong", 1000u, 12, 50u, 1 },
+    { "medium", 1270u, 4, 64u, 1 },
+    { "weak", 2320u, 4, 116u, 1 },
 };
 #define BCT_N_PROFILES ((int)(sizeof(kBctProfiles) / sizeof(kBctProfiles[0])))
 

@@ -293,9 +293,21 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   `brain.targetMs` uses the real formula, (20 - serial - 6 - 2) x runners /
   active bots, with the profile's fixed serial ms and runners. Integer math
   only, so the same seed gives the same game on any PC and any `-threads`,
-  and the brain plans as on the profile's host. The profiles are `desktop`
-  (the calibration host), `strong`, `weak`, and `laptop25` / `laptop58`
-  (placeholders, not measured). Speed > 1 = a slower host.
+  and the brain plans as on the profile's host. Speed > 1 = a slower host.
+  There are three profiles, each set from one real machine:
+
+  | Profile | Machine | Speed | Runners |
+  |---|---|---|---|
+  | `strong` | desktop Ryzen 5 5600, 6c/12t, Windows 10 (the calibration host) | 1.00 | 12 |
+  | `medium` | basement Bot Host, i5-6600, 4c/4t, Linux | 1.27 | 4 |
+  | `weak` | Acer laptop, i5-3317U, 2c/4t, Linux Mint 20.3 | 2.32 | 4 |
+
+  Speed = the machine's sum of thread CPU ms over the sum of the cost
+  table's model ms, for all thinks of the calibration game with the model
+  clock off, divided by the same ratio on the desktop. Runners = the
+  `-threads` of that game = the machine's logical cores. Measured
+  2026-11-29 at 6514f4530. To place another machine, run the same game
+  there and compare its ratio.
 
 With the model clock on, each think's real wall ms, thread CPU ms and model
 ms go to `WINBOLO_MODELCLOCK_LOG` (default `modelclock.log` in the working

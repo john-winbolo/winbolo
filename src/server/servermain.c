@@ -1009,7 +1009,9 @@ void printArgs() {
   fprintf(stderr, "                the C work counts x the cost table (src/bolo/brain_cost_table.h)\n");
   fprintf(stderr, "                x the profile's speed. A seeded game is then the same game on\n");
   fprintf(stderr, "                any PC and any -threads, and the brain plans as on that host.\n");
-  fprintf(stderr, "                Profiles: %s.\n", botManagerModelClockProfiles());
+  fprintf(stderr, "                Profiles: %s. Each is one measured machine:\n", botManagerModelClockProfiles());
+  fprintf(stderr, "                strong = Ryzen 5 5600 (speed 1.0, 12 runners), medium =\n");
+  fprintf(stderr, "                i5-6600 (1.27x, 4 runners), weak = i5-3317U (2.32x, 4 runners).\n");
   fprintf(stderr, "                Real CPU and wall ms go to WINBOLO_MODELCLOCK_LOG (default\n");
   fprintf(stderr, "                modelclock.log). Off by default; never for real play.\n");
   fprintf(stderr, "-asap         - Run game ticks back-to-back instead of one per 20 ms of\n");
