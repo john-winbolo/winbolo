@@ -54,14 +54,15 @@ static inline void wbAddrCopyBounded(char *dst, size_t dstSz, const char *src) {
     dst[i] = '\0';
 }
 
-/* True when s is non-empty, all decimal digits, and its value is in
- * 1..65535. */
+/* True when s is 1 to 5 decimal digits and its value is in 1..65535. Longer
+ * text is refused even when leading zeros make its value valid: callers copy
+ * the port into short buffers, and a cut port is a different port. */
 static inline int wbAddrIsValidPort(const char *s) {
     if (s[0] == '\0') {
         return 0;
     }
     for (const char *q = s; *q; q++) {
-        if (*q < '0' || *q > '9') {
+        if (*q < '0' || *q > '9' || q - s >= 5) {
             return 0;
         }
     }

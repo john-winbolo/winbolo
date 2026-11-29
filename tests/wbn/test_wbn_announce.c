@@ -17,7 +17,8 @@
  *     a custom host with no Host4 or Host6 sends no announce at all.
  *   - announce_posts: a register followed by winbolonetServerAnnounce puts
  *     two server/announce posts on the wire, each with the bearer and the
- *     body {}, read from Host4 and Host6 in a preferences file.
+ *     body {}, one to Host4's listener and one to Host6's, the names read
+ *     from a preferences file.
  */
 
 #include <stdio.h>
@@ -126,8 +127,13 @@ bool wbnTestAnnounceHostsRule(void) {
   /* A command-line override counts as custom, even one naming the default. */
   ok = hostsCase(ok,"override naming the default", TRUE, WBN_DEFAULT_HOST,
                   "", "", "", "");
+  /* With an override Host4 and Host6 are not used either: they come from
+   * the preferences file, and the session's bearer must not go to a name
+   * the command line did not choose. */
   ok = hostsCase(ok,"override, Host6 only", TRUE, "wbn.example.test",
-                  "", "a6.example.test", "", "a6.example.test");
+                  "", "a6.example.test", "", "");
+  ok = hostsCase(ok,"override, both keys", TRUE, "wbn.example.test",
+                  "a4.example.test", "a6.example.test", "", "");
 
   return ok;
 }
@@ -296,34 +302,83 @@ bool wbnTestHostedJobHost(void) {
   return ok;
 }
 
-bool wbnTestAnnouncePosts(void) {
-  WbnTestListener ln;
-  unsigned short port = 0;
-  char baseUrl[64];
-  char prefsPath[1024];
-  char mapName[] = "wbn_test_map";
-  int requests;
-  int i;
-  bool ok = TRUE;
+/* Checks one announce listener saw exactly one request: server/announce
+ * with the bearer and the body {}. Returns okSoFar when it did. */
+static bool announceListenerCase(bool okSoFar, const char *what,
+                                 WbnTestListener *ln) {
+  int requests = SDL_GetAtomicInt(&ln->requests);
 
-  if (!wbnTestListenerStart(&ln, &port, /*holdMs*/ 0)) {
+  if (requests != 1) {
+    fprintf(stderr, "announcePosts: the %s listener saw %d requests, "
+                    "expected 1 announce\n", what, requests);
     return FALSE;
   }
-  snprintf(baseUrl, sizeof(baseUrl), "http://127.0.0.1:%u",
-           (unsigned int)port);
+  if (strcmp(ln->path[0], ANNOUNCE_PATH) != 0) {
+    fprintf(stderr, "announcePosts: the %s listener got %s, expected %s\n",
+            what, ln->path[0], ANNOUNCE_PATH);
+    okSoFar = FALSE;
+  }
+  if (!ln->bearer[0]) {
+    fprintf(stderr, "announcePosts: the %s announce carried no "
+                    "Authorization: Bearer\n", what);
+    okSoFar = FALSE;
+  }
+  if (strcmp(ln->body[0], "{}") != 0 || ln->bodyLen[0] != 2) {
+    fprintf(stderr, "announcePosts: the %s announce body was '%s' (%d "
+                    "bytes), expected {}\n", what, ln->body[0],
+            ln->bodyLen[0]);
+    okSoFar = FALSE;
+  }
+  return okSoFar;
+}
 
-  /* Host4 and Host6 both name the listener: one TCP listener stands in for
-   * both per-family names, so the case shows that each one is posted to and
-   * what each post carries, not which family carried it. */
+bool wbnTestAnnouncePosts(void) {
+  WbnTestListener reg;
+  WbnTestListener ln4;
+  WbnTestListener ln6;
+  unsigned short regPort = 0;
+  unsigned short port4 = 0;
+  unsigned short port6 = 0;
+  char regUrl[64];
+  char url4[64];
+  char url6[64];
+  char prefsPath[1024];
+  char mapName[] = "wbn_test_map";
+  int regRequests;
+  bool ok = TRUE;
+
+  if (!wbnTestListenerStart(&reg, &regPort, /*holdMs*/ 0)) {
+    return FALSE;
+  }
+  if (!wbnTestListenerStart(&ln4, &port4, /*holdMs*/ 0)) {
+    wbnTestListenerStop(&reg);
+    return FALSE;
+  }
+  if (!wbnTestListenerStart(&ln6, &port6, /*holdMs*/ 0)) {
+    wbnTestListenerStop(&ln4);
+    wbnTestListenerStop(&reg);
+    return FALSE;
+  }
+  snprintf(regUrl, sizeof(regUrl), "http://127.0.0.1:%u",
+           (unsigned int)regPort);
+  snprintf(url4, sizeof(url4), "http://127.0.0.1:%u", (unsigned int)port4);
+  snprintf(url6, sizeof(url6), "http://127.0.0.1:%u", (unsigned int)port6);
+
+  /* Host, Host4 and Host6 each name a listener of their own, all read from
+   * a preferences file and with no command-line override (an override
+   * switches Host4 and Host6 off). So the case shows the register goes to
+   * Host and one announce goes to each of the other two names. All three
+   * are IPv4 loopback listeners: which address family carries a post is the
+   * name's doing, not the game's. */
   SDL_CreateDirectory(WB_TEST_SCRATCH_DIR);
   snprintf(prefsPath, sizeof(prefsPath), "%s/wbn_announce_%lu.json",
            WB_TEST_SCRATCH_DIR, ANNOUNCE_PID());
   remove(prefsPath);
   prefsInit(prefsPath);
-  prefsSetString("WINBOLO.NET", "Host4", baseUrl);
-  prefsSetString("WINBOLO.NET", "Host6", baseUrl);
+  prefsSetString("WINBOLO.NET", "Host", regUrl);
+  prefsSetString("WINBOLO.NET", "Host4", url4);
+  prefsSetString("WINBOLO.NET", "Host6", url6);
 
-  httpSetHostOverride(baseUrl);
   if (!winbolonetCreateServer(mapName, /*port*/ 5187, /*gameType*/ 0,
                               /*ai*/ 0, /*mines*/ FALSE, /*password*/ FALSE,
                               /*numBases*/ 4, /*numPills*/ 8,
@@ -334,7 +389,9 @@ bool wbnTestAnnouncePosts(void) {
   } else {
     winbolonetServerAnnounce();
   }
-  requests = wbnTestWaitForRequests(&ln, 3, ANNOUNCE_WAIT_MS);
+  wbnTestWaitForRequests(&reg, 1, ANNOUNCE_WAIT_MS);
+  wbnTestWaitForRequests(&ln4, 1, ANNOUNCE_WAIT_MS);
+  wbnTestWaitForRequests(&ln6, 1, ANNOUNCE_WAIT_MS);
 
   winbolonetThreadDestroy();
   httpDestroy();
@@ -342,42 +399,25 @@ bool wbnTestAnnouncePosts(void) {
   winboloNetRunning = FALSE;
   winboloNetServerKey[0] = '\0';
   winbolonetEventsDestroy();
-  wbnTestListenerStop(&ln);
+  wbnTestListenerStop(&ln6);
+  wbnTestListenerStop(&ln4);
+  wbnTestListenerStop(&reg);
   prefsShutdown();
   remove(prefsPath);
 
   if (!ok) {
     return FALSE;
   }
-  if (requests != 3) {
+  regRequests = SDL_GetAtomicInt(&reg.requests);
+  if (regRequests != 1 ||
+      strcmp(reg.path[0], "/api/v1/server/register") != 0) {
     fprintf(stderr,
-            "announcePosts: listener saw %d requests, expected 3 (register "
-            "and two announces)\n", requests);
-    return FALSE;
-  }
-  if (strcmp(ln.path[0], "/api/v1/server/register") != 0) {
-    fprintf(stderr, "announcePosts: request 0 was %s, expected the "
-                    "register\n", ln.path[0]);
+            "announcePosts: the Host listener saw %d requests, the first "
+            "%s; expected the register alone\n", regRequests,
+            regRequests > 0 ? reg.path[0] : "(none)");
     ok = FALSE;
   }
-  for (i = 1; i < 3; i++) {
-    if (strcmp(ln.path[i], ANNOUNCE_PATH) != 0) {
-      fprintf(stderr, "announcePosts: request %d was %s, expected %s\n",
-              i, ln.path[i], ANNOUNCE_PATH);
-      ok = FALSE;
-    }
-    if (!ln.bearer[i]) {
-      fprintf(stderr,
-              "announcePosts: request %d carried no Authorization: Bearer\n",
-              i);
-      ok = FALSE;
-    }
-    if (strcmp(ln.body[i], "{}") != 0 || ln.bodyLen[i] != 2) {
-      fprintf(stderr,
-              "announcePosts: request %d body was '%s' (%d bytes), expected "
-              "{}\n", i, ln.body[i], ln.bodyLen[i]);
-      ok = FALSE;
-    }
-  }
+  ok = announceListenerCase(ok, "Host4", &ln4);
+  ok = announceListenerCase(ok, "Host6", &ln6);
   return ok;
 }

@@ -334,7 +334,7 @@ int run_join_rate_limit_v6_same_prefix(void) {
             SDL_Log("  join rate limit v6: %llu ms elapsed, a token refilled; "
                     "skipping the shared-bucket check",
                     (unsigned long long)elapsed);
-            return 0;
+            return UT_SKIP_RC;
         }
         UT_FAIL("a second address in the same /64 got a fresh bucket");
     }

@@ -485,6 +485,7 @@ bool discoveryPingServer(const char *address, unsigned short port, DiscoveryPing
   unsigned long blocking = 0;
   BYTE buff[MAX_UDPPACKET_SIZE] = INFOREQUESTHEADER;
   uint32_t sendTime;
+  int sent;
   int len;
 
   if (out == NULL) {
@@ -564,10 +565,19 @@ bool discoveryPingServer(const char *address, unsigned short port, DiscoveryPing
 #endif
 
   sendTime = (uint32_t)SDL_GetTicks();
-  udpSendTo(sock, family, (const uint8_t *)buff, BOLOPACKET_REQUEST_SIZE,
-            &sendable);
-  WB_LOG_TRACE(WB_LOG_CAT_NET, "ping: sent %d bytes to %s:%u",
-               BOLOPACKET_REQUEST_SIZE, address, port);
+  /* sendable is already in the socket's family, so it is sent directly and
+   * the result is checked: a send that fails returns now rather than after
+   * the receive timeout. */
+  sent = (int)sendto(sock, (const char *)buff, BOLOPACKET_REQUEST_SIZE, 0,
+                     (const struct sockaddr *)&sendable.ss, sendable.len);
+  WB_LOG_TRACE(WB_LOG_CAT_NET, "ping: sent %d bytes to %s:%u (expected %d)",
+               sent, address, port, BOLOPACKET_REQUEST_SIZE);
+  if (sent != BOLOPACKET_REQUEST_SIZE) {
+    WB_LOG_WARN(WB_LOG_CAT_NET, "ping: sendto failed for %s:%u", address, port);
+    closesocket(sock);
+    bolo_net_cleanup();
+    return FALSE;
+  }
 
   len = udpRecvFrom(sock, (uint8_t *)buff, MAX_UDPPACKET_SIZE, &from);
   closesocket(sock);

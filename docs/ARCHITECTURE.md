@@ -960,7 +960,7 @@ falls back to its IPv6 one, which is the case on an IPv6-only network.
 
 The one exception is a lookup whose datagram must reach the tracker over
 IPv6. `udpClientSendPunchRequest` (`src/bolo/transport_udp_client.c`) for an
-IPv6 target, and `trackerSecondAddrV6` (`src/server/udp/udp_server_tracker.c`)
+IPv6 target, and `trackerAddrs` (`src/server/udp/udp_server_tracker.c`)
 for the host's second keepalive and probe, pass `AF_INET6`, then check that
 the result is an IPv6 address that is not IPv4-mapped and send nothing when
 it is not (the hint falls back to IPv4 when the tracker's name has no IPv6
@@ -1061,6 +1061,18 @@ send path. `UDP_MAX_PAYLOAD` (1400) is the size of every receive buffer. It
 is larger so that a datagram from a peer built to 1400, the cap senders were
 held to before, is still read whole.
 
+**A snapshot over the cap leaves out shells and tank explosions, never a
+base or a pill.** The fullest snapshot the tables allow is 1385 bytes.
+`udpServerPackSnapshotEntries` (`src/server/udp/udp_server_send.c`) sets
+aside the room every base and pill needs before it packs the tanks, shells
+and tank explosions, so what does not fit is shells first and tank
+explosions after them. A client keeps the owner and armour it last heard for
+a base or pill a snapshot leaves out, while a shell or an explosion left out
+is sent again, or is over, a tick later. Every tank always fits. The order
+of the entries on the wire is unchanged. The unit case
+`send_cap_snapshot_keeps_bases_and_pills` packs the fullest tables against
+the cap.
+
 A new sender budgets against `UDP_MAX_SEND`, never against the size of the
 buffer it builds in. `COMMAND_MAX_SEND_BYTES` (1221,
 `src/bolo/internal/transport_command_codec.h`) is the largest encoded command
@@ -1113,7 +1125,11 @@ address when there is one, and `WinBolo-v6-<last 8 hex digits of the IPv6
 address>-<port>` on a host with only IPv6. The advertised IPv6 address
 (`mdnsFindLocalAddr6`, `src/server/mdns_advertise.c`) is a global or
 unique-local one over a link-local one on the same interface; on a LAN with no
-router a link-local address is all there is, and it is taken.
+router a link-local address is all there is, and it is taken. A host with an
+IPv4 LAN address takes its IPv6 address only from the interface the IPv4
+address is on, and sends no AAAA record when that interface has none: an
+address on another interface would send a browser somewhere it cannot reach
+on this LAN.
 
 **The browser prefers IPv4.** `discoveryMdnsFillServer`
 (`src/bolo/discovery_mdns.c`) takes the A address, else the AAAA address, else
@@ -1187,7 +1203,10 @@ gives and, when that is IPv4, the socket is dual stack, the machine has an
 IPv6 route and the tracker's name has an IPv6 address, a second time to the
 tracker's IPv6 address. The tracker can push a notify or a probe reply to the
 host only over a path the host has opened, so both paths are kept open. The
-host drops a 233 that names a loopback or link-local address. A 234 with an
+tracker's two addresses are looked up at most once a minute (`trackerAddrs`
+keeps them), because these sends run on the server tick and a name lookup
+can block. The host drops a 154 or a 233 that names an unspecified, loopback
+or link-local address. A 234 with an
 IPv6 address is recorded apart from the IPv4 result
 (`serverInstanceRecordProbeReply6`); when no IPv4 path was found and that
 probe answered, the port-mapping status the lobby shows is
@@ -2367,13 +2386,24 @@ otherwise never be announced:
 - `serverInstanceStartup`, after `winbolonetCreateServer` registers the first
   session. That register is synchronous and never reaches the result handler.
 - `serverLifecycleWbnResult`, after a queued round-transition register is
-  applied and just before `serverLifecycleRegisterTail`, so a session the
-  deferred rotation quits at once is not announced.
+  applied and after `serverLifecycleRegisterTail`, so a session the deferred
+  rotation quits at once is not announced.
 - `serverLifecycleQueueRotation`, after the synchronous
   `winbolonetBeginSession` it falls back to when the worker refuses the quit.
   With no worker running the two posts are refused there as well.
 
-**Which names.** `winbolonetAnnounceHosts` decides for each family:
+At the last two the announces are queued after
+`serverLifecycleRegisterTail`'s own posts. The worker sends one post at a
+time, and an announce to a family whose route drops packets waits out its
+connect time, so it must not be ahead of the lobby update and the rekey. A
+post with a host of its own gets a connect time of
+`WBN_HOSTED_CONNECT_TIMEOUT_S` (2 seconds) rather than the 5 seconds every
+other post gets.
+
+**Which names.** With a command-line host override there is no announce,
+whatever `Host4` and `Host6` say: they come from the preferences file, and
+the session's bearer goes only to the host the command line chose. Without
+one, `winbolonetAnnounceHosts` decides for each family:
 `[WINBOLO.NET] Host4` or `Host6` when set; otherwise, when the host in use is
 the default one (no command-line override, and `Host` empty or giving the
 same API URL as `WBN_DEFAULT_HOST`), `WBN_DEFAULT_HOST4`

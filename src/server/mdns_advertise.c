@@ -210,11 +210,13 @@ static bool mdnsFindLocalAddr(struct in_addr *out, char *ifNameOut,
 /*---------------------------------------------------------
  * The IPv6 address sent in the AAAA record. On POSIX
  * systems it is read from getifaddrs: an interface that is
- * up and not loopback, preferring the interface named by
- * preferIf (the one the IPv4 pick used, NULL when there is
- * none), then one that is not point-to-point, and on that
- * interface a global or unique-local address over its
- * link-local one. A LAN with no router has only link-local
+ * up and not loopback. With preferIf (the interface the
+ * IPv4 pick used) only that interface is read, and a host
+ * with no IPv6 address on it sends no AAAA record. With
+ * preferIf NULL (no IPv4 address) an interface that is not
+ * point-to-point is taken over one that is. On the
+ * interface, a global or unique-local address is taken
+ * over its link-local one. A LAN with no router has only link-local
  * addresses, so a link-local address is still taken when
  * it is all there is. Never loopback.
  *
@@ -264,11 +266,14 @@ static bool mdnsFindLocalAddr6(const char *preferIf, BoloAddr *out,
         boloAddrIsMappedV4(&cand)) {
       continue;
     }
-    /* The interface counts for more than the kind of address on it, so a
-     * preferred interface with only a link-local address still wins. */
-    if (preferIf != NULL && ifa->ifa_name != NULL &&
-        strcmp(ifa->ifa_name, preferIf) == 0) {
-      score += 4;
+    /* With a preferred interface (the one the A record's address is on)
+     * no other interface is taken: an AAAA record naming another interface,
+     * such as a peer-to-peer wireless one, would send a browser to an
+     * address it cannot reach on this LAN. Such a host sends no AAAA record
+     * and is found by its A record. */
+    if (preferIf != NULL &&
+        (ifa->ifa_name == NULL || strcmp(ifa->ifa_name, preferIf) != 0)) {
+      continue;
     }
     if (!(ifa->ifa_flags & IFF_POINTOPOINT)) {
       score += 2;

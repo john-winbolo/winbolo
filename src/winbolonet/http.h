@@ -45,6 +45,12 @@ struct cJSON;
  * [WINBOLO.NET] Host names another. */
 #define WBN_DEFAULT_HOST "wbn.winbolo.net"
 
+/* Connect timeout, in seconds, of a post that names its own host
+ * (wbn_api_post_server with a host). Shorter than the 5 seconds every other
+ * post gets, because such a post is expected to fail on a machine with no
+ * working route of that address family. */
+#define WBN_HOSTED_CONNECT_TIMEOUT_S 2L
+
 /*********************************************************
 *NAME:          WbnHostSettings
 *PURPOSE:

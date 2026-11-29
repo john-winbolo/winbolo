@@ -1503,6 +1503,7 @@ static const UnitTestEntry s_tests[] = {
     { "loopback_join_accept_lost_ready",         run_loopback_join_accept_lost_ready         },
     { "send_drains_channels_multi_frame",        run_send_drains_channels_multi_frame        },
     { "send_cap_join_download_play",             run_send_cap_join_download_play             },
+    { "send_cap_snapshot_keeps_bases_and_pills", run_send_cap_snapshot_keeps_bases_and_pills },
     { "loopback_v6_join_download_disconnect",    run_loopback_v6_join_download_disconnect    },
     { "loopback_mixed_family_one_server",        run_loopback_mixed_family_one_server        },
     { "loopback_ipv4_fallback_socket",           run_loopback_ipv4_fallback_socket           },

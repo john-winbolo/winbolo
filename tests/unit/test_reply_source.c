@@ -30,9 +30,17 @@
  *       127.0.0.1 join one server, and each slot stores the loopback address
  *       of the family its client dialled.
  *
- * The cases that need an IPv6 loopback pass as skipped when the machine has
- * none (loopbackIpv6Usable); the mapped cases pass as skipped when the game's
- * socket factory opens the IPv4 fallback.
+ * The cases that need an IPv6 loopback return UT_SKIP_RC when the machine has
+ * none (loopbackIpv6Usable), and the mapped cases do when the game's socket
+ * factory opens the IPv4 fallback, so CTest shows them as skipped, not
+ * passed.
+ *
+ * What the two send cases do not show: a loopback interface has one address
+ * of each family, and the system picks that address as the source whether or
+ * not a source is named. They show that a send naming the source goes out
+ * and arrives from the dialled address. That the named source is what
+ * decides it can only be shown on a machine with two addresses of one
+ * family, which these cases do not need.
  *
  * Every datagram carries a nonce, and a datagram without it is read and
  * dropped: a full ctest -j run has other loopback servers sending to
@@ -286,7 +294,7 @@ static int rsCaseRecvV6(RsSockets *s) {
     if (s->srvFamily != AF_INET6) {
         SDL_Log("  reply_source_recv_reports_local_v6: skipped — the game's "
                 "socket is the IPv4 fallback here");
-        return 0;
+        return UT_SKIP_RC;
     }
     if (rsReceiveOne(s, "::1", &dialled, &from, &localAddr) != 0) {
         return 1;
@@ -310,7 +318,7 @@ int run_reply_source_recv_reports_local_v6(void) {
     RsSockets s;
     int rc;
     if (!loopbackIpv6Usable("reply_source_recv_reports_local_v6")) {
-        return 0;
+        return UT_SKIP_RC;
     }
     rsInit(&s);
     rc = rsCaseRecvV6(&s);
@@ -329,7 +337,7 @@ static int rsCaseRecvV4Mapped(RsSockets *s) {
         SDL_Log("  reply_source_recv_reports_local_v4_mapped: skipped — the "
                 "game's socket is the IPv4 fallback here, so there is no "
                 "dual-stack socket");
-        return 0;
+        return UT_SKIP_RC;
     }
     if (rsReceiveOne(s, "127.0.0.1", &dialled, &from, &localAddr) != 0) {
         return 1;
@@ -367,7 +375,7 @@ static int rsCaseSendFromLocal(RsSockets *s) {
     if (s->srvFamily != AF_INET6) {
         SDL_Log("  reply_source_send_from_local: skipped — the game's socket "
                 "is the IPv4 fallback here");
-        return 0;
+        return UT_SKIP_RC;
     }
 
     if (loopbackIpv6Usable("reply_source_send_from_local (::1)")) {
@@ -506,7 +514,7 @@ int run_reply_source_slot_stores_local(void) {
     LoopbackHarness h;
     int rc;
     if (!loopbackIpv6Usable("reply_source_slot_stores_local")) {
-        return 0;
+        return UT_SKIP_RC;
     }
     memset(&h, 0, sizeof(h));
     rc = rsCaseSlotStoresLocal(&h);

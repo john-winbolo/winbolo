@@ -2823,6 +2823,9 @@ int run_send_drains_channels_multi_frame(void);
  * map download and a minute of game time of play on the loopback harness, the
  * largest datagram either end hands udpSendTo is at most UDP_MAX_SEND. */
 int run_send_cap_join_download_play(void);
+/* A snapshot over the cap leaves out shells and tank explosions and keeps
+ * every tank, base and pill. */
+int run_send_cap_snapshot_keeps_bases_and_pills(void);
 /* Joins over IPv6 and over both families at once (test_loopback_v6.c): a
  * client dialling ::1 joins, downloads the map and disconnects; a client on
  * 127.0.0.1 and one on ::1 are in one game together; and with the IPv4

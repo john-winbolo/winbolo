@@ -43,6 +43,7 @@
 #include "input_packet.h"               /* InputPacket, INPUT_BTN_*, INPUT_ACTION_FIRE */
 #include "transport_udp_internal.h"     /* UDP_MAX_SEND, udpTestLargestSend,
                                          * udpTestResetLargestSend */
+#include "transport_udp_server_internal.h" /* udpServerPackSnapshotEntries */
 #include "test_harness.h"
 #include "loopback_harness.h"
 
@@ -164,4 +165,98 @@ int run_send_cap_join_download_play(void) {
                   "a %d-byte datagram was sent, over the %d-byte send cap",
                   largest, UDP_MAX_SEND);
     return 0;
+}
+
+/*
+ * send_cap_snapshot_keeps_bases_and_pills
+ *
+ * A snapshot whose entries pass the cap leaves out shells and tank
+ * explosions, never a base or a pill. A client keeps the owner and armour it
+ * last heard for a base or pill a snapshot leaves out, so those entries have
+ * to be in every snapshot; a shell or an explosion left out is sent again,
+ * or is over, a tick later.
+ *
+ * The case packs the fullest tables (16 tanks, 64 shells, 16 tank
+ * explosions, 16 bases, 16 pills) through the server's own packer, with
+ * every tank field set so the tanks pack large, against every cap from the
+ * smallest that holds 16 full-size tanks, every base and every pill up to
+ * UDP_MAX_SEND. At each cap every tank, base and pill must be packed and
+ * the datagram must not pass the cap; the smaller caps must have left out
+ * shells and tank explosions, so the checks were made on a cut snapshot.
+ */
+static int scPackFull(int cap, SnapshotHeader *hdr) {
+    static uint8_t buf[2048];
+    static TankSnapshot tanks[MAX_TANKS];
+    static ShellSnapshot shells[MAX_SNAPSHOT_SHELLS];
+    static TkExplosionSnapshot expls[MAX_SNAPSHOT_TK_EXPLOSIONS];
+    static BaseSnapshot bases[MAX_SNAPSHOT_BASES];
+    static PillSnapshot pills[MAX_SNAPSHOT_PILLS];
+    int i;
+
+    /* Every byte of each tank set, so each field group is present and a
+     * tank packs to its full size or close to it; the hidden flag, which
+     * would make it a 1-byte stub, is kept clear. */
+    memset(tanks, 0x55, sizeof(tanks));
+    for (i = 0; i < MAX_TANKS; i++) {
+        tanks[i].playerNum = (uint8_t)i;
+    }
+    memset(shells, 0, sizeof(shells));
+    memset(expls, 0, sizeof(expls));
+    memset(bases, 0, sizeof(bases));
+    memset(pills, 0, sizeof(pills));
+    memset(hdr, 0, sizeof(*hdr));
+    hdr->tankCount        = MAX_TANKS;
+    hdr->shellCount       = MAX_SNAPSHOT_SHELLS;
+    hdr->tkExplosionCount = MAX_SNAPSHOT_TK_EXPLOSIONS;
+    hdr->baseCount        = MAX_SNAPSHOT_BASES;
+    hdr->pillCount        = MAX_SNAPSHOT_PILLS;
+    return udpServerPackSnapshotEntries(
+        buf, PACKET_HEADER_SIZE + SNAPSHOT_HEADER_WIRE_SIZE, cap, hdr,
+        tanks, shells, expls, bases, pills);
+}
+
+int run_send_cap_snapshot_keeps_bases_and_pills(void) {
+    SnapshotHeader hdr;
+    int len;
+    int cap;
+    int sawShellCut = 0;
+    int sawExplosionCut = 0;
+    int rc = 0;
+
+    /* From the smallest cap that holds 16 full-size tanks, every base and
+     * every pill, up to the real one. */
+    for (cap = PACKET_HEADER_SIZE + SNAPSHOT_HEADER_WIRE_SIZE +
+               MAX_TANKS * TANK_SNAPSHOT_WIRE_SIZE +
+               MAX_SNAPSHOT_BASES * BASE_SNAPSHOT_WIRE_SIZE +
+               MAX_SNAPSHOT_PILLS * PILL_SNAPSHOT_WIRE_SIZE;
+         cap <= UDP_MAX_SEND; cap++) {
+        len = scPackFull(cap, &hdr);
+        if (len > cap) {
+            fprintf(stderr, "snapshot packed %d bytes against a cap of %d\n",
+                    len, cap);
+            return 1;
+        }
+        if (hdr.tankCount != MAX_TANKS ||
+            hdr.baseCount != MAX_SNAPSHOT_BASES ||
+            hdr.pillCount != MAX_SNAPSHOT_PILLS) {
+            fprintf(stderr,
+                    "cap %d: packed %u tanks, %u bases, %u pills; every one "
+                    "of each must be packed\n", cap,
+                    (unsigned)hdr.tankCount, (unsigned)hdr.baseCount,
+                    (unsigned)hdr.pillCount);
+            return 1;
+        }
+        if (hdr.tkExplosionCount < MAX_SNAPSHOT_TK_EXPLOSIONS) {
+            sawExplosionCut = 1;
+        }
+        if (hdr.shellCount < MAX_SNAPSHOT_SHELLS) {
+            sawShellCut = 1;
+        }
+    }
+    /* The smaller caps did leave entries out, so the checks above were made
+     * on a snapshot that had been cut. */
+    UT_CHECK_MSG(sawShellCut, "no cap left a shell out");
+    UT_CHECK_MSG(sawExplosionCut, "no cap left a tank explosion out");
+done:
+    return rc;
 }

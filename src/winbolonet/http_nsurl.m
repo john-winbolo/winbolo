@@ -956,7 +956,8 @@ static int wbn_api_post_impl(const char *host, const char *endpoint,
     NSString *reason = nil;
     Uint64 performStartMs = SDL_GetTicks();
     WbnRunResult res = wbnRunRequest(req, t, WBN_POST_TIMEOUT_MS,
-                                     WBN_POST_CONNECT_TIMEOUT_MS, NULL, &reason);
+                                     hosted ? WBN_HOSTED_CONNECT_TIMEOUT_S * 1000L
+                                            : WBN_POST_CONNECT_TIMEOUT_MS, NULL, &reason);
     /* As http.c: a failed request to another host is not reported as slow. */
     if (!hosted || res == WBN_RUN_OK) {
       wbnLogSlowCall(endpoint, performStartMs);

@@ -1528,6 +1528,15 @@ void winbolonetAnnounceHosts(bool hostOverridden, const char *host,
                              char *out6, size_t out6Len) {
   bool isDefault = winbolonetHostIsDefault(hostOverridden, host);
 
+  /* A command-line override names the one host this run talks to. Host4 and
+   * Host6 come from the preferences file and may name the live site, so
+   * with an override they are not used: the session's bearer goes nowhere
+   * the command line did not choose. */
+  if (hostOverridden) {
+    host4 = NULL;
+    host6 = NULL;
+  }
+
   if (out4 != NULL && out4Len > 0) {
     if (host4 != NULL && host4[0] != '\0') {
       snprintf(out4, out4Len, "%s", host4);

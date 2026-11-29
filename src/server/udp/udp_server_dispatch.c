@@ -1760,6 +1760,12 @@ static void handlePunchNotify(ServerSim *sim, uint8_t *buf, int len,
         memcpy(&joinerIp, buf + PACKET_HEADER_SIZE, 4);
         boloAddrFromV4(joinerIp, unpackU16(buf + PACKET_HEADER_SIZE + 4),
                        &joiner);
+        /* As handlePunchNotify6: an unspecified, loopback or link-local
+         * address names no host the burst could reach from here. */
+        if (boloAddrIsUnspecified(&joiner) || boloAddrIsLoopback(&joiner) ||
+            boloAddrIsLinkLocal(&joiner)) {
+            return;
+        }
         punchQueueAdd(&joiner);
     }
 }

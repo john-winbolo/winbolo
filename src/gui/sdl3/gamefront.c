@@ -3862,7 +3862,8 @@ void gameFrontHandleUrlOpen(char *url) {
     /* Parse address/port from the url parameter, then store a link rebuilt
        from the parsed globals in fileName so gameFrontStart() can pick it up
        on restart. An IPv6 host is written back in brackets. */
-    char hostPort[256 + 8];
+    /* Two brackets, a colon, five digits and the terminator past the host. */
+    char hostPort[sizeof(gameFrontUdpAddress) + 10];
     gameFrontSetAddressFromWebLink(url);
     strncpy(fileName, "winbolo://", FILENAME_MAX - 1);
     formatServerAddressHostPort(gameFrontUdpAddress, gameFrontTargetUdp,

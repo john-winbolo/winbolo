@@ -107,6 +107,13 @@ int run_addrparse_bad_port(void) {
     if (check("host:abc", 1, "host:abc", NULL)) return 1;
     if (check("host:", 1, "host:", NULL)) return 1;
     if (check("host:80x", 1, "host:80x", NULL)) return 1;
+    /* More than five digits is not a port, whatever its value: leading
+     * zeros would otherwise pass and then be cut by a caller's buffer. */
+    if (check("host:0000000000000002750", 1, "host:0000000000000002750", NULL)) return 1;
+    if (check("host:027500", 1, "host:027500", NULL)) return 1;
+    if (check("[2001:db8::1]:027500", 1, "2001:db8::1", NULL)) return 1;
+    /* Five digits with a leading zero is still a port. */
+    if (check("host:02750", 1, "host", "02750")) return 1;
     return 0;
 }
 

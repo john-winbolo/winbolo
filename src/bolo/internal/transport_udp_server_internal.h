@@ -506,6 +506,11 @@ void serverProcessPacket(struct ServerSim *sim, uint8_t *buf, int len,
  * reads. */
 void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr);
 
+/* Forgets the tracker addresses src/server/udp/udp_server_tracker.c keeps
+ * between sends, so the next tracker send looks the name up again.
+ * transportUdpServerCreate calls it for each new server socket. */
+void udpServerTrackerAddrCacheReset(void);
+
 /* srvSendTo with no source address and no table lookup, for the tracker
  * sends and the punch bursts in src/server/udp/udp_server_tracker.c: they run
  * outside the server mutex and are never to a peer with a slot. Owned by
@@ -750,6 +755,20 @@ void udpServerResetMapReaskLimit(int idx);
  * again when the bytes are in. */
 bool udpServerScriptUploadFitsCaps(const char *dir, const char *name,
                                    uint32_t len);
+
+/* Packs a snapshot's tank, shell, tank explosion, base and pill entries
+ * from buf + pos, never past cap bytes in all, and returns the new length.
+ * The counts in *hdr come back as what was packed. Room for every base and
+ * pill is set aside first, so when the entries pass cap it is shells, then
+ * tank explosions, that are left out, never a base or a pill. Owned by
+ * src/server/udp/udp_server_send.c, which says why. */
+int udpServerPackSnapshotEntries(uint8_t *buf, int pos, int cap,
+                                 SnapshotHeader *hdr,
+                                 const TankSnapshot *tankSnaps,
+                                 const ShellSnapshot *shellSnaps,
+                                 const TkExplosionSnapshot *tkExplSnaps,
+                                 const BaseSnapshot *baseSnaps,
+                                 const PillSnapshot *pillSnaps);
 
 /* One PACKET_LOBBY_SCENARIO_LIST_RSP chunk, written into the caller's buffer.
  * Owned by src/server/udp/udp_server_dispatch.c, where the request handler

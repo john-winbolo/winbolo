@@ -808,7 +808,11 @@ static int wbn_api_post_run(const char *baseUrl, const char *host,
   /* Cap the connect phase so an unreachable server fails fast rather than
    * stalling teardown-time posts (e.g. the server/quit on leaving a hosted
    * game); a reachable server connects well within this. */
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+  /* A post to a host of its own (server/announce) gets a shorter connect
+   * time: on a machine whose route for that family drops packets it fails
+   * every time, and the worker sends one post at a time. */
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT,
+                   hosted ? WBN_HOSTED_CONNECT_TIMEOUT_S : 5L);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
   if (altIpAddress[0] != '\0') {
     curl_easy_setopt(curl, CURLOPT_INTERFACE, altIpAddress);

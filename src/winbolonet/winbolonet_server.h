@@ -534,7 +534,10 @@ bool winbolonetApplyRegisterResult(int status, const char *response);
 /*********************************************************
 *NAME:          winbolonetAnnounceHosts
 *PURPOSE:
-* Decides which names server/announce goes to. For each
+* Decides which names server/announce goes to. With a
+* command-line host override: none, whatever Host4 and Host6
+* say, so the bearer goes only to the host the command line
+* chose. Otherwise, for each
 * family: Host4 / Host6 when set; otherwise the default name
 * for that family when the configured host is the default
 * one (no command-line override, and Host empty or giving

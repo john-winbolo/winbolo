@@ -178,10 +178,13 @@ static void serverLifecycleQueueRotation(ServerSim *sim) {
           serverSimGetNumPlayers(sim)) == TRUE) {
       /* The new session and its bearer are in place and nothing quits it
        * straight away, so WinBolo.net can record its address of each
-       * family. The two posts are queued; if the worker is down they are
-       * refused, as the rotation was. */
-      winbolonetServerAnnounce();
+       * family. The two posts are queued after the tail's own posts: the
+       * worker sends one post at a time, and an announce to a family with
+       * a dead route waits out its connect time, which must not hold the
+       * lobby update and the rekey behind it. If the worker is down the
+       * two posts are refused, as the rotation was. */
       serverLifecycleRegisterTail(sim);
+      winbolonetServerAnnounce();
     } else {
       /* winbolonetBeginSession has switched WinBolo.net off and cleared the
        * bearer, as a failed queued register does. Close the window anyway. */
@@ -266,13 +269,15 @@ static void serverLifecycleWbnResult(uint32_t id, uint8_t kind, int status,
         return;
       }
     }
-    /* New key and bearer are installed: tell WinBolo.net the session's
-     * address of each family, then close the window, push the held lobby
-     * change, rekey every participating client and re-send the lock. Here
-     * rather than straight after the apply, so a session the deferred
+    /* New key and bearer are installed: close the window, push the held
+     * lobby change, rekey every participating client and re-send the lock,
+     * then tell WinBolo.net the session's address of each family. The
+     * announces go last because the worker sends one post at a time and an
+     * announce to a family with a dead route waits out its connect time.
+     * Here rather than straight after the apply, so a session the deferred
      * rotation above quits at once is not announced. */
-    winbolonetServerAnnounce();
     serverLifecycleRegisterTail(sim);
+    winbolonetServerAnnounce();
   } else {
     /* The register failed, so winbolonetApplyRegisterResult has switched
      * WinBolo.net off and cleared the bearer. Close the window anyway — a

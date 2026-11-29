@@ -338,7 +338,7 @@ int run_mdns_discovery_link_local_scope(void) {
   if (scope == 0) {
     fprintf(stderr, "  mdns_discovery_link_local_scope: skipped — no lo0 or lo "
                     "interface to scope a link-local address to\n");
-    return 0;
+    return UT_SKIP_RC;
   }
 
   bolo_net_init();

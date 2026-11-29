@@ -234,6 +234,23 @@ int run_punch_notify_dispatch(void) {
     UT_CHECK(boloAddrFamily(&punchQueue[1].addr) == AF_INET);
     UT_CHECK(boloAddrEqual(&punchQueue[1].addr, &joiner4));
 
+    /* A loopback, a link-local and an unspecified joiner in the IPv4
+     * PACKET_PUNCH_NOTIFY are dropped, as they are in the newer form. */
+    {
+        static const uint8_t refused[3][4] = {
+            { 127, 0, 0, 1 }, { 169, 254, 7, 9 }, { 0, 0, 0, 0 }
+        };
+        int r;
+        for (r = 0; r < 3; r++) {
+            packHeader(pkt, PACKET_PUNCH_NOTIFY, 0);
+            memcpy(pkt + PACKET_HEADER_SIZE, refused[r], 4);
+            packU16(pkt + PACKET_HEADER_SIZE + 4, 40003);
+            punchDeliver(pkt, PACKET_HEADER_SIZE + 6);
+            UT_CHECK_MSG(punchQueueUsed() == 2,
+                         "an IPv4 joiner that cannot be reached was queued");
+        }
+    }
+
     /* A link-local and a loopback joiner in PACKET_PUNCH_NOTIFY6 are
      * dropped. The bodies are written by hand: packPunchAddr refuses both. */
     {

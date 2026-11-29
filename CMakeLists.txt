@@ -6941,6 +6941,7 @@ set(_unit_test_names
     loopback_join_accept_lost_ready
     send_drains_channels_multi_frame
     send_cap_join_download_play
+    send_cap_snapshot_keeps_bases_and_pills
     loopback_v6_join_download_disconnect
     loopback_mixed_family_one_server
     loopback_ipv4_fallback_socket
@@ -8526,6 +8527,20 @@ set_tests_properties(unit.loopback_script_upload_at_cap PROPERTIES TIMEOUT 180)
 set_tests_properties(unit.lv_shell_owner_recording PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(unit.lv_server_check_recording PROPERTIES SKIP_RETURN_CODE 77)
 set_tests_properties(unit.lv_lag_notice_recording PROPERTIES SKIP_RETURN_CODE 77)
+# The same for the cases that need an IPv6 loopback, a dual-stack socket or a
+# loopback interface to scope a link-local address to, and for the /64
+# rate-limit case when the machine stalled past a token refill: on a machine
+# without them they check nothing, and must not read as passed.
+set_tests_properties(
+    unit.loopback_v6_join_download_disconnect
+    unit.loopback_mixed_family_one_server
+    unit.reply_source_recv_reports_local_v6
+    unit.reply_source_recv_reports_local_v4_mapped
+    unit.reply_source_send_from_local
+    unit.reply_source_slot_stores_local
+    unit.mdns_discovery_link_local_scope
+    unit.join_rate_limit_v6_same_prefix
+    PROPERTIES SKIP_RETURN_CODE 77)
 
 # ---------------------------------------------------------------------------
 # WinBoloWbnTests -- the WinBolo.net HTTP layer against a local TCP listener.

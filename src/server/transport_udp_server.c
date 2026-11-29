@@ -159,9 +159,13 @@ void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr) {
  * outside the server mutex and never go to a peer that holds a slot, so they
  * skip the source lookup srvSendTo makes: it reads the client and spectator
  * tables, which another thread may change under the mutex. The system picks
- * the source. They still pass through the outbound impairment layer. */
+ * the source. They still pass through the outbound impairment layer, by the
+ * same srvImpairPeer rule as srvSendTo: with lanonly=1 the tracker, an
+ * Internet peer, gets no test lag. srvImpairPeer reads only the impairment
+ * settings and the -bothosts list, both set before the server starts. */
 void srvSendToNoSource(const uint8_t *buf, int len, const BoloAddr *addr) {
     if (netImpairEnabled(&srvImpairOut) &&
+        srvImpairPeer(&srvImpairOut, addr) &&
         netImpairOffer(&srvImpairOut, buf, len, addr, srvNow())) {
         return;
     }
@@ -219,6 +223,7 @@ bool transportUdpServerCreate(unsigned short port,
     udpServerFreeScriptUploadBufs();
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
+    udpServerTrackerAddrCacheReset();
 
     udpServer.sockFamily = AF_INET;
     udpServer.sock = createUdpSocket(true, &udpServer.sockFamily);

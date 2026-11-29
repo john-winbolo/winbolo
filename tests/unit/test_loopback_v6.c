@@ -26,7 +26,8 @@
  *
  * The two IPv6 cases need an IPv6 loopback. When creating an AF_INET6 socket
  * or binding ::1 fails, or the game's socket factory falls back to AF_INET,
- * they log that and pass as skipped (loopbackIpv6Usable).
+ * they log that and return UT_SKIP_RC (loopbackIpv6Usable), which CTest
+ * shows as skipped, not passed.
  */
 
 #include <stdint.h>
@@ -117,7 +118,7 @@ int run_loopback_v6_join_download_disconnect(void) {
     int at;
 
     if (!loopbackIpv6Usable("loopback_v6_join_download_disconnect")) {
-        return 0;
+        return UT_SKIP_RC;
     }
 
     if (!loopbackHarnessStartDial(&h, "V6Joiner", /*lobbyMode*/ false,
@@ -191,7 +192,7 @@ int run_loopback_mixed_family_one_server(void) {
     int at;
 
     if (!loopbackIpv6Usable("loopback_mixed_family_one_server")) {
-        return 0;
+        return UT_SKIP_RC;
     }
 
     /* Started with the IPv6 dial, so the server binds the any address and

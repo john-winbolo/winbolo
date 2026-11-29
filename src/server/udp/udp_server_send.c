@@ -200,6 +200,99 @@ void serverHandlePing(const uint8_t *buf, int len,
     srvSendTo(pongBuf, sizeof(pongBuf), fromAddr);
 }
 
+/* Packs a snapshot's entries after its headers, from buf + pos, never past
+ * cap bytes in all, and returns the new length. The counts in *hdr go in as
+ * what the sim built and come back as what was packed.
+ *
+ * The largest snapshot the tables allow (16 full tanks, 64 shells, 16 tank
+ * explosions, 16 bases and 16 pills behind both headers) is 1385 bytes,
+ * which is over UDP_MAX_SEND. Bases and pills are packed last on the wire,
+ * but a client keeps the owner and armour it last heard for a base or pill a
+ * snapshot leaves out, so they are the entries that must not go. Their room
+ * is set aside before the tanks, shells and tank explosions are packed.
+ * What does not fit is then shells first and tank explosions after them: a
+ * shell or an explosion a snapshot leaves out is sent again, or is over, a
+ * tick later. Every tank always fits (16 full tanks, every base and every
+ * pill are 809 bytes with the headers).
+ *
+ * Non-static, and takes arrays rather than a sim, so a unit test can pack
+ * the largest snapshot. */
+int udpServerPackSnapshotEntries(uint8_t *buf, int pos, int cap,
+                                 SnapshotHeader *hdr,
+                                 const TankSnapshot *tankSnaps,
+                                 const ShellSnapshot *shellSnaps,
+                                 const TkExplosionSnapshot *tkExplSnaps,
+                                 const BaseSnapshot *baseSnaps,
+                                 const PillSnapshot *pillSnaps) {
+    int i;
+    /* Every tank at its full size, every base and every pill fit the send
+     * cap behind both headers, so setting the bases' and pills' room aside
+     * never costs a tank. */
+    BOLO_STATIC_ASSERT(PACKET_HEADER_SIZE + SNAPSHOT_HEADER_WIRE_SIZE +
+                           MAX_TANKS * TANK_SNAPSHOT_WIRE_SIZE +
+                           MAX_SNAPSHOT_BASES * BASE_SNAPSHOT_WIRE_SIZE +
+                           MAX_SNAPSHOT_PILLS * PILL_SNAPSHOT_WIRE_SIZE <=
+                           UDP_MAX_SEND,
+                       snapshot_tanks_bases_pills_fit_one_send);
+    /* Room held back for every base and pill; the three loops before them
+     * pack against cap less this. */
+    int tailReserve = hdr->baseCount * BASE_SNAPSHOT_WIRE_SIZE +
+                      hdr->pillCount * PILL_SNAPSHOT_WIRE_SIZE;
+    int earlyCap = cap - tailReserve;
+
+    /* Pack tank snapshots — variable length: a stub is 1 byte; a full entry is
+     * a presence-mask-driven run of at most TANK_SNAPSHOT_WIRE_SIZE bytes
+     * (packTankSnapshot returns the actual size, usually far smaller because
+     * zero field groups are omitted). Reserve the conservative max here. */
+    for (i = 0; i < hdr->tankCount; i++) {
+        bool isStub = (tankSnaps[i].playerNum & TANK_SNAPSHOT_HIDDEN_FLAG) != 0;
+        int needed = isStub ? 1 : TANK_SNAPSHOT_WIRE_SIZE;
+        if (pos + needed > earlyCap) {
+            hdr->tankCount = (uint8_t)i;
+            break;
+        }
+        pos += packTankSnapshot(buf + pos, &tankSnaps[i]);
+    }
+
+    /* Pack shell snapshots */
+    for (i = 0; i < hdr->shellCount; i++) {
+        if (pos + SHELL_SNAPSHOT_WIRE_SIZE > earlyCap) {
+            hdr->shellCount = (uint8_t)i;
+            break;
+        }
+        pos += packShellSnapshot(buf + pos, &shellSnaps[i]);
+    }
+
+    /* Pack tank explosion snapshots */
+    for (i = 0; i < hdr->tkExplosionCount; i++) {
+        if (pos + TK_EXPLOSION_SNAPSHOT_WIRE_SIZE > earlyCap) {
+            hdr->tkExplosionCount = (uint8_t)i;
+            break;
+        }
+        pos += packTkExplosionSnapshot(buf + pos, &tkExplSnaps[i]);
+    }
+
+    /* Pack base snapshots. The tests stay as a guard for a cap too small to
+     * hold even the reserve; under UDP_MAX_SEND they never cut anything. */
+    for (i = 0; i < hdr->baseCount; i++) {
+        if (pos + BASE_SNAPSHOT_WIRE_SIZE > cap) {
+            hdr->baseCount = (uint8_t)i;
+            break;
+        }
+        pos += packBaseSnapshot(buf + pos, &baseSnaps[i]);
+    }
+
+    /* Pack pill snapshots */
+    for (i = 0; i < hdr->pillCount; i++) {
+        if (pos + PILL_SNAPSHOT_WIRE_SIZE > cap) {
+            hdr->pillCount = (uint8_t)i;
+            break;
+        }
+        pos += packPillSnapshot(buf + pos, &pillSnaps[i]);
+    }
+    return pos;
+}
+
 /* Build and send a snapshot to one client.
  * Uses serverSimBuildSnapshot() for all game state, then serializes
  * and appends reliable events from the per-client queue. */
@@ -251,63 +344,12 @@ static void serverSendSnapshot(ServerSim *sim, int clientIdx) {
      * returnToLobbyTicks — the header bytes after the two u32s above. */
     pos += SNAPSHOT_HEADER_WIRE_SIZE - 8;
 
-    /* Every entry below is packed only while it fits UDP_MAX_SEND, not the
-     * size of buf, so the snapshot itself never passes the send cap. The
-     * largest snapshot the tables allow, 16 full tanks, 64 shells, 16 tank
-     * explosions, 16 bases and 16 pills behind both headers, is 1369 bytes;
-     * on a tick that would build one, the entries that do not fit (pills
-     * first, then bases) are left out of this snapshot by the tests below,
-     * and the counts written into the header say how many went. */
-
-    /* Pack tank snapshots — variable length: a stub is 1 byte; a full entry is
-     * a presence-mask-driven run of at most TANK_SNAPSHOT_WIRE_SIZE bytes
-     * (packTankSnapshot returns the actual size, usually far smaller because
-     * zero field groups are omitted). Reserve the conservative max here. */
-    for (i = 0; i < hdr.tankCount; i++) {
-        bool isStub = (tankSnaps[i].playerNum & TANK_SNAPSHOT_HIDDEN_FLAG) != 0;
-        int needed = isStub ? 1 : TANK_SNAPSHOT_WIRE_SIZE;
-        if (pos + needed > UDP_MAX_SEND) {
-            hdr.tankCount = (uint8_t)i;
-            break;
-        }
-        pos += packTankSnapshot(buf + pos, &tankSnaps[i]);
-    }
-
-    /* Pack shell snapshots */
-    for (i = 0; i < hdr.shellCount; i++) {
-        if (pos + SHELL_SNAPSHOT_WIRE_SIZE > UDP_MAX_SEND) {
-            hdr.shellCount = (uint8_t)i;
-            break;
-        }
-        pos += packShellSnapshot(buf + pos, &shellSnaps[i]);
-    }
-
-    /* Pack tank explosion snapshots */
-    for (i = 0; i < hdr.tkExplosionCount; i++) {
-        if (pos + TK_EXPLOSION_SNAPSHOT_WIRE_SIZE > UDP_MAX_SEND) {
-            hdr.tkExplosionCount = (uint8_t)i;
-            break;
-        }
-        pos += packTkExplosionSnapshot(buf + pos, &tkExplSnaps[i]);
-    }
-
-    /* Pack base snapshots */
-    for (i = 0; i < hdr.baseCount; i++) {
-        if (pos + BASE_SNAPSHOT_WIRE_SIZE > UDP_MAX_SEND) {
-            hdr.baseCount = (uint8_t)i;
-            break;
-        }
-        pos += packBaseSnapshot(buf + pos, &baseSnaps[i]);
-    }
-
-    /* Pack pill snapshots */
-    for (i = 0; i < hdr.pillCount; i++) {
-        if (pos + PILL_SNAPSHOT_WIRE_SIZE > UDP_MAX_SEND) {
-            hdr.pillCount = (uint8_t)i;
-            break;
-        }
-        pos += packPillSnapshot(buf + pos, &pillSnaps[i]);
-    }
+    /* Tanks, shells, tank explosions, bases and pills, held to UDP_MAX_SEND
+     * (not the size of buf); the counts in hdr come back as what was
+     * packed. */
+    pos = udpServerPackSnapshotEntries(buf, pos, UDP_MAX_SEND, &hdr,
+                                       tankSnaps, shellSnaps, tkExplSnaps,
+                                       baseSnaps, pillSnaps);
 
     /* No snapshot reliable game-tail — game events ride CHANNEL_GAME. */
 
