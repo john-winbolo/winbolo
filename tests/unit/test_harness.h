@@ -160,6 +160,8 @@ int run_prefs_merge_reset_wins(void);
 int run_prefs_merge_idle_no_write(void);
 int run_prefs_merge_missing_retry(void);
 int run_prefs_merge_adopt_keeps_local(void);
+int run_view3d_setting_prefs_value(void);
+int run_view3d_setting_prefs_key(void);
 int run_join_running_phase_not_lobby(void);
 int run_lobby_settings_codec_and_apply(void);
 /* The scenario the settings event names, onto the ClientSim and back out

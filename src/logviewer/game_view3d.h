@@ -65,6 +65,10 @@ bool lv_view3dAvailable(void);
  * back (logviewer.c). What the viewer's controls call. */
 void lvHostSetView3d(bool on);
 
+/* The 2D/3D switch the key, the menu and the button share: the other view
+ * from the one shown, saved as the game's 3D View setting (logviewer.c). */
+void lvHostSwitchView3d(void);
+
 /* The switch. Turning it on where the view is not available does nothing. */
 bool lv_view3dIsOn(void);
 void lv_view3dSetOn(bool on);
@@ -174,6 +178,7 @@ void lvHostSavePicture(int scale);
  * the same calls, doing nothing. */
 static inline bool lv_view3dAvailable(void) { return false; }
 static inline void lvHostSetView3d(bool on) { (void)on; }
+static inline void lvHostSwitchView3d(void) {}
 static inline bool lv_view3dIsOn(void) { return false; }
 static inline void lv_view3dSetOn(bool on) { (void)on; }
 static inline void lv_view3dShutdown(void) {}

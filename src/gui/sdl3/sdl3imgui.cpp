@@ -78,6 +78,7 @@ extern "C" {
 /* Our own header */
 #include "sdl3imgui.h"
 #include "view3d_switch.h"
+#include "view3d_setting.h"
 #include "input_gate.h"
 #include "sdl3draw.h"
 #include "overview_view.h"
@@ -2046,6 +2047,35 @@ extern "C" void sdl3ImguiView3dSwitchNotice(void) {
     dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dNoticeText);
 }
 
+/* The game's setting and key for the Log Viewer and the map editor when they
+ * run in the game's window (view3d_setting.h). They draw the view themselves
+ * and have asked whether they can; the setting changes only where the game
+ * can draw it too, as with the key in a game. */
+extern "C" bool view3dSettingOn(void) {
+    return gameFrontView3d;
+}
+
+extern "C" void view3dSettingSet(bool on) {
+    if (gameFrontView3d == on || !sdl3DrawScene3dAvailable()) return;
+    gameFrontView3d = on;
+    gameFrontSaveCurrentPrefs();
+}
+
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    if (ev == nullptr || !view3dOffered()) return false;
+    if (ev->type == SDL_EVENT_KEY_DOWN) {
+        if (ev->key.repeat) return false;
+        keyItems keys;
+        windowGetKeys(&keys);
+        return keys.kiView3d > 0 && (int)ev->key.scancode == keys.kiView3d;
+    }
+    return inputGamepadEventIsView3dToggle(ev);
+}
+
+extern "C" const char *view3dSettingKeyName(void) {
+    return view3dKeyName();
+}
+
 /* The menu's Save Picture: the scene of the next frame, without the panels,
  * as a PNG in <pref folder>/clips, where the GIFs go. The message that says
  * where comes up when it is written (view3dFrame). */
@@ -3879,6 +3909,14 @@ extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     return false;
 }
 extern "C" void sdl3ImguiView3dSwitchNotice(void) {}
+/* Nor a Log Viewer or map editor view to open it in (view3d_setting.h). */
+extern "C" bool view3dSettingOn(void) { return false; }
+extern "C" void view3dSettingSet(bool on) { (void)on; }
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    (void)ev;
+    return false;
+}
+extern "C" const char *view3dSettingKeyName(void) { return nullptr; }
 #endif /* WINBOLO_SCENE3D */
 
 /* -------------------------------------------------------

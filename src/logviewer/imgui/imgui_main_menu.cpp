@@ -18,6 +18,7 @@
 #include "platform_config.h"
 #include "../../gui/lang.h"
 #include "../../gui/sdl3/dialogs/imgui_wbn_browser.h"
+#include "../../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 #include <SDL3/SDL.h>
 
 #include <cfloat>
@@ -834,7 +835,9 @@ int lv_imgui_main_menu_bar(void) {
                 sep.item();
                 if (ImGui::MenuItem("3D View (from the next start)", nullptr, asked)) {
                     lv_platform_config_set_bool("LOGVIEWER", "3D View Renderer", asked ? 0 : 1);
-                    lv_platform_config_set_bool("LOGVIEWER", "3D View", asked ? 0 : 1);
+                    /* The game's own 3D View setting, which the viewer opens
+                       in (view3d_setting.h). */
+                    view3dSettingSet(!asked);
                     lv_platform_config_save();
                     clicked = 1;
                 }
@@ -842,8 +845,13 @@ int lv_imgui_main_menu_bar(void) {
 #endif
             if (lv_view3dAvailable()) {
                 sep.item();
-                if (ImGui::MenuItem("3D View", "F3", lv_view3dIsOn(), !s_lv->gameView)) {
-                    lvHostSetView3d(!lv_view3dIsOn());
+#if defined(LV_SCENE3D)
+                const char *view3dKey = view3dSettingKeyName();
+#else
+                const char *view3dKey = nullptr;
+#endif
+                if (ImGui::MenuItem("3D View", view3dKey, lv_view3dIsOn(), !s_lv->gameView)) {
+                    lvHostSwitchView3d();
                     clicked = 1;
                 }
                 sep.item();

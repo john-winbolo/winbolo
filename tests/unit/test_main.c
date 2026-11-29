@@ -89,6 +89,8 @@ static const UnitTestEntry s_tests[] = {
     { "prefs_merge_idle_no_write",       run_prefs_merge_idle_no_write       },
     { "prefs_merge_missing_retry",       run_prefs_merge_missing_retry       },
     { "prefs_merge_adopt_keeps_local",   run_prefs_merge_adopt_keeps_local   },
+    { "view3d_setting_prefs_value",      run_view3d_setting_prefs_value      },
+    { "view3d_setting_prefs_key",        run_view3d_setting_prefs_key        },
     { "join_running_phase_not_lobby",    run_join_running_phase_not_lobby    },
     { "lobby_settings_codec_and_apply",  run_lobby_settings_codec_and_apply  },
     { "lobby_settings_scenario_apply",   run_lobby_settings_scenario_apply   },
