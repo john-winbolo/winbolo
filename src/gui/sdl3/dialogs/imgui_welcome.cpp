@@ -39,6 +39,7 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "imgui_welcome.h"
 #include "../../gamefront.h"
 #include "../../ui_mode.h"
@@ -343,6 +344,9 @@ extern "C" int imguiWelcomeShow(void) {
                         break;
                 }
             }
+            /* The 2D/3D switch, as in a game: the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
             dialogHandleWindowMoveResize(window, &ev);
@@ -834,6 +838,7 @@ extern "C" int imguiWelcomeShow(void) {
         /* About box (opens on version-label click). Renders as a modal
          * popup over the welcome screen. */
         aboutPopupRender();
+        sdl3ImguiView3dSwitchNotice();
 
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for the WinBolo.net login popup */

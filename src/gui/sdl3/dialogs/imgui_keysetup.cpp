@@ -40,6 +40,7 @@ extern "C" {
 #include "../sdl3imgui.h"      /* sdl3ImguiGetUiScale */
 #include "global.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../glyphs.h"
 #include "../input.h"
 #include "../ping_binding.h"   /* the smart-ping chord slots */
@@ -993,6 +994,9 @@ extern "C" int imguiKeySetupShow(void) {
                 inputGamepadProcessEvent(&ev);
             }
 
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -1074,6 +1078,7 @@ extern "C" int imguiKeySetupShow(void) {
         ImGui::End(); /* ##KeySetupPanel */
         ImGui::End(); /* ##KeySetupBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         ImGui::Render();
         SDL_SetRenderDrawColor(renderer, 30, 30, 30, 255);

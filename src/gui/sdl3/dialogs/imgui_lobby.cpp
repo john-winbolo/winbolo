@@ -52,6 +52,7 @@ extern "C" {
 #include "server_sim.h"          /* serverSim* T1 wrappers for SP-host paths */
 #include "../../../server/server_lifecycle.h"
 #include "../sdl3imgui.h"
+#include "../view3d_switch.h"
 #include "../../ui_mode.h"
 #include "../../../bolo/public/wire_limits.h"
 
@@ -3088,6 +3089,9 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
                     continue;
                 }
             }
+            /* The 2D/3D switch, as in a game: the replay follows the setting
+               it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
 #if BOLO_MOBILE
 #if BOLO_LOBBY_REEL
@@ -3202,6 +3206,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
            its two checkboxes from a live tank when it is given one, and a
            lobby has no tank, only an idle slot. */
         imguiKeySetupRenderInGamePopup(NULL);
+        sdl3ImguiView3dSwitchNotice();
 
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */

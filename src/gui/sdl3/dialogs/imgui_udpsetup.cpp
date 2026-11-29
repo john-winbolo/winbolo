@@ -41,6 +41,7 @@
 extern "C" {
 #include "../sdl3draw.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../../gamefront.h"
 #include "global.h"
 #include "util.h"
@@ -210,6 +211,9 @@ extern "C" int imguiUdpSetupShow(void) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -480,6 +484,7 @@ extern "C" int imguiUdpSetupShow(void) {
         ImGui::End(); /* ##UdpSetup panel */
         ImGui::End(); /* ##UdpSetupBg host */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();

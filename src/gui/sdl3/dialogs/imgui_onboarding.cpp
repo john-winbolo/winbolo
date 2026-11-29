@@ -49,6 +49,7 @@ extern "C" {
 #include "../sdl3draw.h"
 #include "global.h"             /* PLAYER_NAME_LEN */
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../../lang.h"
 #include "../../gamefront.h"   /* gameFrontSetOnboardingComplete, name + token */
 #include "playername_validate.h" /* playerNameValidate — Name step gate */
@@ -167,6 +168,9 @@ extern "C" int imguiOnboardingShow(void) {
                 imguiKeySetupHandleInGameScancode((int)ev.key.scancode);
                 continue;
             }
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);   /* B backs out to welcome */
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -435,6 +439,7 @@ extern "C" int imguiOnboardingShow(void) {
         ImGui::End(); /* ##OnboardingPanel */
         ImGui::End(); /* ##OnboardingBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();

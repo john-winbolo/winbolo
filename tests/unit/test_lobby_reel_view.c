@@ -5,8 +5,9 @@
 
 /*
  * test_lobby_reel_view.c - the lobby replay's view and camera rules
- * (lobby_reel_view.h): which view shows before and after the view button,
- * where 3D cannot be drawn, and who has the camera - the replay's own until
+ * (lobby_reel_view.h): the view the 3D View setting shows, which the view
+ * button and the 3D view key change, 2D where 3D cannot be drawn, and who
+ * has the camera - the replay's own until
  * a camera control is used on the picture, the player's until the Automatic
  * camera button or the next replay.
  */
@@ -38,36 +39,27 @@ static LobbyReelInput noInput(void) {
 }
 
 int run_lobby_reel_view_choice(void) {
-    /* Before the button the game's 3D View setting decides. */
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_UNSET, true, true) == LOBBY_REEL_VIEW_3D,
-          "the 3D setting shows 3D before a choice");
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_UNSET, false, true) == LOBBY_REEL_VIEW_2D,
-          "the setting off shows 2D before a choice");
+    /* The game's 3D View setting decides, and nothing else does. */
+    CHECK(lobbyReelViewShown(true, true) == LOBBY_REEL_VIEW_3D,
+          "the 3D setting shows 3D");
+    CHECK(lobbyReelViewShown(false, true) == LOBBY_REEL_VIEW_2D,
+          "the setting off shows 2D");
 
-    /* A press shows the other view, and a second press comes back. */
-    int chosen = lobbyReelViewPressed(LOBBY_REEL_VIEW_UNSET, false, true);
-    CHECK(chosen == LOBBY_REEL_VIEW_3D, "a press from 2D chooses 3D");
-    CHECK(lobbyReelViewShown(chosen, false, true) == LOBBY_REEL_VIEW_3D,
-          "the choice shows 3D");
-    chosen = lobbyReelViewPressed(chosen, false, true);
-    CHECK(chosen == LOBBY_REEL_VIEW_2D, "a second press chooses 2D");
-    chosen = lobbyReelViewPressed(LOBBY_REEL_VIEW_UNSET, true, true);
-    CHECK(chosen == LOBBY_REEL_VIEW_2D, "a press from the 3D setting chooses 2D");
+    /* The view button and the 3D view key both change the setting: the view
+       shown is the other one, and a second press comes back. */
+    bool setting = false;
+    setting = !setting;
+    CHECK(lobbyReelViewShown(setting, true) == LOBBY_REEL_VIEW_3D,
+          "a press from 2D shows 3D");
+    setting = !setting;
+    CHECK(lobbyReelViewShown(setting, true) == LOBBY_REEL_VIEW_2D,
+          "a second press shows 2D");
 
-    /* The choice stands over the setting. */
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_2D, true, true) == LOBBY_REEL_VIEW_2D,
-          "a 2D choice stands over the 3D setting");
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_3D, false, true) == LOBBY_REEL_VIEW_3D,
-          "a 3D choice stands over the setting off");
-
-    /* Where 3D cannot be drawn it is 2D whatever was chosen, and a press
-       changes nothing. */
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_UNSET, true, false) == LOBBY_REEL_VIEW_2D,
+    /* Where 3D cannot be drawn it is 2D whatever the setting. */
+    CHECK(lobbyReelViewShown(true, false) == LOBBY_REEL_VIEW_2D,
           "no 3D: the setting does not show 3D");
-    CHECK(lobbyReelViewShown(LOBBY_REEL_VIEW_3D, true, false) == LOBBY_REEL_VIEW_2D,
-          "no 3D: a 3D choice shows 2D");
-    CHECK(lobbyReelViewPressed(LOBBY_REEL_VIEW_UNSET, true, false) == LOBBY_REEL_VIEW_UNSET,
-          "no 3D: a press keeps the choice as it was");
+    CHECK(lobbyReelViewShown(false, false) == LOBBY_REEL_VIEW_2D,
+          "no 3D: the setting off shows 2D");
     return 0;
 }
 
@@ -151,25 +143,24 @@ int run_lobby_reel_camera_owner(void) {
 
 int run_lobby_reel_view_switch_keeps_camera(void) {
     LobbyReelCamera cam;
-    int chosen = LOBBY_REEL_VIEW_UNSET;
+    bool setting = true;
 
     lobbyReelCameraInit(&cam);
     /* Shown in 3D by the setting, the player takes the 3D camera, then
-       switches to 2D and back: the camera stays the player's throughout,
-       and the session's choice is what was last pressed. */
-    lobbyReelCameraTake(&cam, lobbyReelViewShown(chosen, true, true));
-    chosen = lobbyReelViewPressed(chosen, true, true);
-    CHECK(lobbyReelViewShown(chosen, true, true) == LOBBY_REEL_VIEW_2D, "switched to 2D");
+       switches to 2D and back: the camera stays the player's throughout. */
+    lobbyReelCameraTake(&cam, lobbyReelViewShown(setting, true));
+    setting = !setting;
+    CHECK(lobbyReelViewShown(setting, true) == LOBBY_REEL_VIEW_2D, "switched to 2D");
     CHECK(cam.player && cam.took3d && !cam.took2d, "switching keeps the 3D camera the player's");
-    chosen = lobbyReelViewPressed(chosen, true, true);
-    CHECK(lobbyReelViewShown(chosen, true, true) == LOBBY_REEL_VIEW_3D, "switched back to 3D");
+    setting = !setting;
+    CHECK(lobbyReelViewShown(setting, true) == LOBBY_REEL_VIEW_3D, "switched back to 3D");
     CHECK(cam.player && cam.took3d, "back in 3D the camera is still the player's");
 
-    /* The next replay starts with the automatic camera and the session's
-       choice. */
+    /* The next replay starts with the automatic camera, in the view the
+       setting was left at. */
     lobbyReelCameraInit(&cam);
     CHECK(!cam.player, "the next replay has the automatic camera");
-    CHECK(lobbyReelViewShown(chosen, false, true) == LOBBY_REEL_VIEW_3D,
-          "the next replay keeps the session's choice");
+    CHECK(lobbyReelViewShown(setting, true) == LOBBY_REEL_VIEW_3D,
+          "the next replay shows the setting");
     return 0;
 }

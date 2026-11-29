@@ -7,11 +7,11 @@
  * lobby_reel_view.h - which view the lobby's replay shows, 2D or 3D, and who
  * moves its camera: the replay on its own, or the player.
  *
- * The view: the player's choice from the replay's button, kept for the rest
- * of the session, and before there is one the game's own 3D View setting.
- * 2D whenever the 3D view cannot be drawn. Both views read the one replay,
- * so a change of view changes only the picture: the replay goes on from the
- * moment it was at.
+ * The view: the game's own 3D View setting, which the replay's view button
+ * changes as the 3D view key does on every screen, so a press of either
+ * shows the other view and is kept for the next start. 2D whenever the 3D
+ * view cannot be drawn. Both views read the one replay, so a change of view
+ * changes only the picture: the replay goes on from the moment it was at.
  *
  * The camera: the replay's own until the player uses a camera control on the
  * picture (a drag that started on it, the wheel over it, or a camera key
@@ -33,30 +33,13 @@
 extern "C" {
 #endif
 
-/* The session's choice of view; UNSET until the button is pressed. */
-#define LOBBY_REEL_VIEW_UNSET (-1)
 #define LOBBY_REEL_VIEW_2D    0
 #define LOBBY_REEL_VIEW_3D    1
 
-/* The view the replay shows. chosen is the session's choice or UNSET,
-   prefers3d the game's 3D View setting and can3d whether the 3D view can be
-   drawn here. */
-static inline int lobbyReelViewShown(int chosen, bool prefers3d, bool can3d) {
-    if (!can3d) return LOBBY_REEL_VIEW_2D;
-    if (chosen == LOBBY_REEL_VIEW_UNSET) {
-        return prefers3d ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D;
-    }
-    return chosen == LOBBY_REEL_VIEW_3D ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D;
-}
-
-/* The choice after the view button is pressed: the other view from the one
-   shown. Where the 3D view cannot be drawn there is no button, and a press
-   changes nothing. */
-static inline int lobbyReelViewPressed(int chosen, bool prefers3d, bool can3d) {
-    if (!can3d) return chosen;
-    return lobbyReelViewShown(chosen, prefers3d, can3d) == LOBBY_REEL_VIEW_3D
-               ? LOBBY_REEL_VIEW_2D
-               : LOBBY_REEL_VIEW_3D;
+/* The view the replay shows. prefers3d is the game's 3D View setting and
+   can3d whether the 3D view can be drawn here. */
+static inline int lobbyReelViewShown(bool prefers3d, bool can3d) {
+    return (can3d && prefers3d) ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D;
 }
 
 /* Who has the camera of one replay. */
