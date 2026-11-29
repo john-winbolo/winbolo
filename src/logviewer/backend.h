@@ -42,6 +42,7 @@
 #include "lv_shell_owner.h" /* LvShellOwnerStats */
 #include "lv_early_blast.h" /* LvEarlyBlastStats */
 #include "lv_overrun.h"     /* LvOverrunNow */
+#include "lv_slowtick.h"    /* LvSlowTickNow */
 
 /* Defines */
 
@@ -717,6 +718,9 @@ int lv_screenGetPings(LvPingShown *out, int max);
 /* The kind of ping the line now being added is (lv_messageTagPing,
  * PING_KIND_*), or -1 for a line that is not a map ping. */
 int lv_screenEventPing(void);
+/* The size in ms of the server overrun the line now being added reports
+ * (lv_messageTagOverrun), or 0 for a line that is not one. */
+int lv_screenEventOverrunMs(void);
 /* The first player the line now being added is about (the actor of
  * lv_messageTagPlayers), 0..15, or -1 for none. */
 int lv_screenEventPlayer(void);
@@ -874,6 +878,21 @@ void lv_screenPlayerLagSnapshot(int slot, LvPlayerLag *out);
  * Hold the client mutex. */
 void lv_screenOverrunNow(LvOverrunNow *out);
 
+/* The recording's log_SlowTick record (one server frame that took more than
+ * 20 ms or started late, with the time of each of its parts) read closest to
+ * the playback time ms, no more than withinMs before or after it. The record
+ * lands in the log entry after its frame, so a caller that asks about a
+ * moment gives a window of 40 ms or more. Fills out and returns TRUE when
+ * there is one. out->recorded says whether the recording holds any; the
+ * load's walk collects every record, so this answers for any time of a
+ * loaded file. Hold the client mutex. */
+bool lv_screenSlowTickNear(uint32_t ms, uint32_t withinMs, LvSlowTickNow *out);
+
+/* How many log_SlowTick records the loaded recording's track holds: each
+ * record once, however often playback reads it again. 0 when no log is
+ * loaded. Hold the client mutex. */
+int lv_screenSlowTickCount(void);
+
 /* The lag view ("see what this player saw"): the map draws the other tanks,
  * the builders and the shells as far behind as slot's player's screen was,
  * and that player's own tank and own shells at the present. Set turns it on for slot, or
@@ -886,32 +905,48 @@ void lv_screenOverrunNow(LvOverrunNow *out);
 void lv_screenLagViewSet(int slot);
 int  lv_screenLagViewSlot(void);
 bool lv_screenLagViewStatus(char *name, size_t nameSize, int *behindMs, bool *drawn);
+/* The newest notice that the lag view moved back in forward play
+ * (LvLagNotice in lv_lag.h) into *out (may be NULL). Returns a count that
+ * goes up by one with each new notice; 0 before the first. Hold the client
+ * mutex. */
+uint32_t lv_screenLagNotice(LvLagNotice *out);
 
 /* What the lag view's shell owner matcher (lv_shell_owner.h) did since the
  * viewer started: how many new shells it gave an owner and why the others
  * have none. */
 void lv_screenLagShellOwnerStats(LvShellOwnerStats *out);
 
-/* "Screen-True Own Shells" (lv_shell_owner.h), on by default: in the
- * lag view the chosen player's own shells are drawn from the present frame,
- * as that player's own screen drew them. Off draws them from the old frame,
- * as every other shell is. The value is one bool that lv_screenUpdate
- * and the lag view's capture at each entry (lv_lagEarlyBlastTick) read, so
- * the menu sets and gets it with no client mutex. */
-void lv_screenSetScreenTrueShells(int enabled);
-int  lv_screenGetScreenTrueShells(void);
-
-/* "Screen-True Local Explosions" (lv_early_blast.h), off by
- * default: in the lag view each own shell of the chosen player explodes at the present where it ended, and the
- * server's later explosion of that shell is hidden. It does something only
- * while "Screen-True Own Shells" is on (lv_earlyBlastOn). Stats gives
- * how many own shells ended and how many server explosions were found for
- * them. The toggle is one bool that lv_screenUpdate and the lag view's
- * capture at each entry (lv_lagEarlyBlastTick) read, so the menu sets and
- * gets it with no client mutex; hold the client mutex for the stats. */
-void lv_screenSetScreenTrueExplosions(int enabled);
-int  lv_screenGetScreenTrueExplosions(void);
+/* While "See What the Selected Player Saw" is on, the chosen player's own
+ * shells are always drawn from the present frame ("Screen-True Own Shells",
+ * lv_shell_owner.h), as that player's own screen drew them, and each one
+ * explodes at the present where it ended ("Screen-True Local Explosions",
+ * lv_early_blast.h); the server's later explosion of that shell is hidden.
+ * Stats gives how many own shells ended and how many server explosions
+ * were found for them; hold the client mutex for the stats. */
 void lv_screenEarlyBlastStats(LvEarlyBlastStats *out);
+
+/* The explosions that are new on the map (lvHitboxNewBlasts in
+ * lv_hitbox.h), for the dot of Hit Boxes. lv_screenNewBlasts gives those of
+ * the map lv_screenUpdate drew last, in the lag view too, as map squares and
+ * art pixels; *out points into the viewer's own list. lv_screenShellsNewBlasts
+ * puts those of the present step's shell list into out, at most max. Both
+ * return how many; none when the step before is not known (the first step of
+ * a log, or a seek put playback on a snapshot and read no step since). */
+struct LvHitBlastRec;
+int  lv_screenNewBlasts(const struct LvHitBlastRec **out);
+int  lv_screenShellsNewBlasts(struct LvHitBlastRec *out, int max);
+
+/* The Server Check of the hit boxes (lv_server_check.h): what the server
+ * tested when a shell's blast came near a builder, from the recording's
+ * log_BuilderCheck records, or an estimate for a recording with none.
+ * lv_screenSetServerCheck turns it on and off with the hit boxes
+ * (lv_drawSetHitBoxes); while it is off no check is kept. lv_screenServerChecks
+ * puts the checks shown at the playhead into out, at most max, and the
+ * playhead's time into *nowMs (may be NULL); it returns how many. Hold the
+ * client mutex. */
+struct LvServerCheck;
+void lv_screenSetServerCheck(int on);
+int  lv_screenServerChecks(struct LvServerCheck *out, int max, uint32_t *nowMs);
 
 void lv_screenCentreOnSelectedItem();
 

@@ -392,6 +392,19 @@ static inline unsigned lvEventsMaskFromPrefs(const char *kindsText,
   return LV_OVERLAY_ALL_MASK;
 }
 
+/* The Events panel's ticked kinds with a kind this build added. A saved
+ * list is names, so a list saved before the kind existed leaves it unticked.
+ * listSaved: a list was saved. kindKnown: the list was saved by a build that
+ * has the kind, so its being unticked is the user's choice. The kind is
+ * ticked when a list made before it has at least one kind ticked; "none"
+ * stays none, and with no list saved the mask already has every kind. */
+static inline unsigned lvEventsMaskWithNewKind(unsigned mask, bool listSaved,
+                                               bool kindKnown, int kind) {
+  if (!listSaved || kindKnown || mask == 0u) return mask;
+  if (kind < 0 || kind >= LV_EVK_COUNT) return mask;
+  return mask | (1u << kind);
+}
+
 /* What the closed filter of the Events panel has on it, in the room it has:
  * its whole text ("All events (412)"), only the number ("(412)"), or no
  * text, the arrow alone. frameW is what a combo adds to its text: the
