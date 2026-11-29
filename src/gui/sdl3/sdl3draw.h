@@ -139,6 +139,14 @@ void sdl3DrawScene3dRequestPicture(const char *path);
 int  sdl3DrawScene3dTakePictureResult(void);
 /* The square the 3D view marks as under the mouse; negative for none. */
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY);
+/* The 3D view's change to the full screen map and back (scene3d_handover.h),
+   as the next frames draw it: turn is the camera's share of the way to
+   looking straight down over the middle of the map's picture, from the
+   height at which its squares are the map's size, and fade how much of the
+   picture is the map, each 0..1. mapHasInput says the map has the pointer:
+   from then on the panels are the map's and the 3D scene's own marks are
+   left out. All 0 and false, as it starts, is the 3D view as it is. */
+void sdl3DrawSetScene3dHandover(float turn, float fade, bool mapHasInput);
 /* The snapshot the 3D scene was drawn from by the last
    sdl3DrawFlushOverviewInWindow, handed out once, so a host can draw the
    corner map from the same copy of the sim without filling another. NULL

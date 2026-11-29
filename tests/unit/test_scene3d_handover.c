@@ -1,0 +1,254 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * The 3D view's change to the full screen map and back
+ * (scene3d_handover.c), and the camera's turn to straight
+ * down that lines the two pictures up
+ * (scene3dCameraTowardsTopDown in scene3d_camera.c).
+ *********************************************************/
+
+#include <math.h>
+
+#include "test_harness.h"
+#include "overview_camera.h"
+#include "scene3d/scene3d_camera.h"
+#include "scene3d/scene3d_handover.h"
+
+#define PI_F 3.14159265359f
+
+static int closeTo(float a, float b, float within) {
+    return fabsf(a - b) <= within;
+}
+
+/* The timing: the turn, then the fade, each at its own pace, either way,
+ * and turned round part way. */
+static int handoverTiming(void) {
+    Scene3dHandover h;
+    scene3dHandoverInit(&h);
+    UT_ASSERT(!scene3dHandoverActive(&h));
+    UT_ASSERT(!scene3dHandoverMapHasInput(&h));
+    UT_ASSERT(scene3dHandoverTurn(&h) == 0.0f && scene3dHandoverFade(&h) == 0.0f);
+    /* Going back from the 3D view goes nowhere. */
+    scene3dHandoverTo3d(&h);
+    scene3dHandoverStep(&h, 1.0f);
+    UT_ASSERT(h.along == 0.0f && !scene3dHandoverActive(&h));
+
+    scene3dHandoverToMap(&h);
+    UT_ASSERT(scene3dHandoverActive(&h));
+    UT_ASSERT(scene3dHandoverTowardsMap(&h));
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_TURN_S * 0.5f);
+    UT_ASSERT(closeTo(h.along, 0.5f, 1e-5f));
+    UT_ASSERT(closeTo(scene3dHandoverTurn(&h), 0.5f, 1e-5f));
+    UT_ASSERT(scene3dHandoverFade(&h) == 0.0f);
+    UT_ASSERT(!scene3dHandoverMapHasInput(&h));
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_TURN_S * 0.5f);
+    /* Turned all the way and still: the fade has not begun, and the map
+     * has the pointer from here. */
+    UT_ASSERT(closeTo(h.along, 1.0f, 1e-5f));
+    UT_ASSERT(closeTo(scene3dHandoverTurn(&h), 1.0f, 1e-5f));
+    UT_ASSERT(scene3dHandoverFade(&h) < 1e-4f);
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_FADE_S * 0.5f);
+    UT_ASSERT(closeTo(h.along, 1.5f, 1e-4f));
+    UT_ASSERT(scene3dHandoverTurn(&h) == 1.0f);
+    UT_ASSERT(closeTo(scene3dHandoverFade(&h), 0.5f, 1e-3f));
+    UT_ASSERT(scene3dHandoverMapHasInput(&h));
+    /* One long step takes it to the end and it stops there. */
+    scene3dHandoverStep(&h, 5.0f);
+    UT_ASSERT(h.along == 2.0f && h.way == 0);
+    UT_ASSERT(scene3dHandoverFade(&h) == 1.0f);
+    UT_ASSERT(scene3dHandoverTowardsMap(&h));
+    UT_ASSERT(scene3dHandoverActive(&h));
+    /* Going to the map from the map goes nowhere. */
+    scene3dHandoverToMap(&h);
+    UT_ASSERT(h.way == 0);
+
+    /* Back: the fade first, then the turn, and turned round part way. */
+    scene3dHandoverTo3d(&h);
+    UT_ASSERT(!scene3dHandoverTowardsMap(&h));
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_FADE_S * 0.75f);
+    UT_ASSERT(closeTo(h.along, 1.25f, 1e-4f));
+    scene3dHandoverToMap(&h);
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_FADE_S * 0.25f);
+    UT_ASSERT(closeTo(h.along, 1.5f, 1e-4f));
+    scene3dHandoverTo3d(&h);
+    /* Past the middle, at the turn's pace below it. */
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_FADE_S * 0.5f +
+                                SCENE3D_HANDOVER_TURN_S * 0.25f);
+    UT_ASSERT(closeTo(h.along, 0.75f, 1e-4f));
+    UT_ASSERT(!scene3dHandoverMapHasInput(&h));
+    scene3dHandoverStep(&h, 1.0f);
+    UT_ASSERT(h.along == 0.0f && h.way == 0);
+    UT_ASSERT(!scene3dHandoverActive(&h));
+
+    /* Nothing moves on a step of no time or of time that is not a number. */
+    scene3dHandoverToMap(&h);
+    scene3dHandoverStep(&h, 0.0f);
+    scene3dHandoverStep(&h, NAN);
+    scene3dHandoverStep(&h, -1.0f);
+    UT_ASSERT(h.along == 0.0f && scene3dHandoverActive(&h));
+    return 0;
+}
+
+/* The map zoom it lands on, and the height that gives a square size. */
+static int handoverZoomAndHeight(void) {
+    static const float ladder[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f };
+    const int count = (int)(sizeof ladder / sizeof ladder[0]);
+    const float fov = SCENE3D_CAM_TOP_FOV * PI_F / 180.0f;
+
+    /* The nearest at or out from the wanted zoom with squares no bigger
+     * than the 3D view's at its furthest. */
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 1.0f, 19.2f) == 2);
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 1.0f, 16.0f) == 2);
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 1.0f, 13.8f) == 1);
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 1.0f, 40.0f) == 2);
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 2.0f, 40.0f) == 4);
+    /* A view too small for any: the furthest. */
+    UT_ASSERT(scene3dHandoverMapRung(ladder, count, 16.0f, 1.0f, 3.0f) == 0);
+
+    /* The two are each other's inverse, and a height twice as great gives
+     * squares half the size. */
+    {
+        float d = scene3dHandoverDistance(16.0f, fov, 900.0f);
+        UT_ASSERT(d > 0.0f);
+        UT_ASSERT(closeTo(scene3dHandoverSquarePx(d, fov, 900.0f), 16.0f, 1e-3f));
+        UT_ASSERT(closeTo(scene3dHandoverSquarePx(2.0f * d, fov, 900.0f), 8.0f,
+                        1e-3f));
+        UT_ASSERT(scene3dHandoverDistance(0.0f, fov, 900.0f) == 0.0f);
+    }
+
+    /* For the game's own numbers: the 3D view at its furthest from straight
+     * above, in a 1600 x 900 view, lands on the map at 1x, and the camera
+     * goes up to get there, not down. */
+    {
+        float furthest = scene3dCameraTopDistance(1600.0f, 900.0f) /
+                         scene3dCameraZoomRung(0);
+        float px3d = scene3dHandoverSquarePx(furthest, fov, 900.0f);
+        int rung = scene3dHandoverMapRung(ladder, count, 16.0f,
+                                          SCENE3D_HANDOVER_MAP_ZOOM, px3d);
+        UT_ASSERT(ladder[rung] == 1.0f);
+        UT_ASSERT(scene3dHandoverDistance(16.0f * ladder[rung], fov, 900.0f) >=
+                  furthest);
+        /* A short window goes to the next zoom out, for the same reason. */
+        furthest = scene3dCameraTopDistance(1280.0f, 720.0f) /
+                   scene3dCameraZoomRung(0);
+        px3d = scene3dHandoverSquarePx(furthest, fov, 720.0f);
+        rung = scene3dHandoverMapRung(ladder, count, 16.0f,
+                                      SCENE3D_HANDOVER_MAP_ZOOM, px3d);
+        UT_ASSERT(ladder[rung] == 0.75f);
+        UT_ASSERT(scene3dHandoverDistance(16.0f * ladder[rung], fov, 720.0f) >=
+                  furthest);
+    }
+    return 0;
+}
+
+/* Turned all the way down, the 3D camera's picture of the ground is the
+ * map's: each point of the ground lands on the pixel the map's camera puts
+ * it at, to within the map's rounding to whole pixels, wherever the camera
+ * was before and whatever it was doing. */
+static int handoverLinesUp(void) {
+    const float viewW = 1600.0f, viewH = 900.0f;
+    const float fov = SCENE3D_CAM_TOP_FOV * PI_F / 180.0f;
+    static const float zooms[] = { 0.75f, 1.0f, 1.5f };
+    for (int z = 0; z < 3; z++) {
+        OverviewCamera map;
+        overviewCameraInit(&map);
+        overviewCameraSetZoomScale(&map, zooms[z]);
+        map.cx = 101.37f;
+        map.cy = 77.81f;
+        float squarePx = 16.0f * overviewCameraZoomScale(&map);
+        float distance = scene3dHandoverDistance(squarePx, fov, viewH);
+
+        Scene3dCamera cam;
+        scene3dCameraInit(&cam);
+        scene3dCameraSetViewport(&cam, viewW, viewH);
+        cam.shakeOff = true;
+        /* Low behind a tank facing east, looked round and zoomed in. */
+        scene3dCameraSetSlide(&cam, 0.2f);
+        scene3dCameraUpdate(&cam, 96.0f, 0.0f, 80.0f, PI_F * 0.5f, 0.0f);
+        scene3dCameraLookHold(&cam, true);
+        scene3dCameraLookBy(&cam, 0.4f, 0.1f);
+        scene3dCameraRefresh(&cam);
+        scene3dCameraZoom(&cam, 0.7f);
+
+        /* None of the way changes nothing. */
+        {
+            float eye[3] = { cam.eye[0], cam.eye[1], cam.eye[2] };
+            scene3dCameraTowardsTopDown(&cam, 0.0f, map.cx, map.cy, distance);
+            UT_ASSERT(eye[0] == cam.eye[0] && eye[1] == cam.eye[1] &&
+                      eye[2] == cam.eye[2]);
+        }
+        /* Part of the way is between: higher than it was, short of the end. */
+        {
+            Scene3dCamera half = cam;
+            scene3dCameraTowardsTopDown(&half, 0.5f, map.cx, map.cy, distance);
+            UT_ASSERT(half.distance > cam.distance && half.distance < distance);
+            UT_ASSERT(half.pitch > cam.pitch &&
+                      half.pitch < SCENE3D_CAM_TOP_PITCH * PI_F / 180.0f);
+        }
+        scene3dCameraTowardsTopDown(&cam, 1.0f, map.cx, map.cy, distance);
+        UT_ASSERT(closeTo(cam.eye[0], map.cx, 1e-3f));
+        UT_ASSERT(closeTo(cam.eye[2], map.cy, 1e-3f));
+        UT_ASSERT(closeTo(cam.eye[1], distance, 1e-2f));
+        UT_ASSERT(cam.yaw == 0.0f || fabsf(cam.yaw) < 1e-6f);
+
+        float worst = 0.0f;
+        for (int gy = -20; gy <= 20; gy += 5) {
+            for (int gx = -40; gx <= 40; gx += 5) {
+                float wx = map.cx + (float)gx + 0.25f;
+                float wz = map.cy + (float)gy + 0.6f;
+                float world[3] = { wx, 0.0f, wz };
+                float sx = 0.0f, sy = 0.0f, mx = 0.0f, my = 0.0f;
+                UT_ASSERT(scene3dCameraWorldToScreen(&cam, world, &sx, &sy));
+                overviewCameraWorldToScreen(&map, (int)viewW, (int)viewH, wx, wz,
+                                            &mx, &my);
+                float d = fmaxf(fabsf(sx - mx), fabsf(sy - my));
+                if (d > worst) worst = d;
+            }
+        }
+        /* The map puts its first square on a whole pixel, so up to half a
+         * pixel, with a little over for the float work. */
+        UT_ASSERT(worst <= 0.75f);
+
+        /* And a pick through the 3D picture finds the square the map draws
+         * under the same pixel, away from the squares' edges. */
+        for (int i = 0; i < 6; i++) {
+            float px = 200.0f + 230.0f * (float)i, py = 120.0f + 120.0f * (float)i;
+            int ax = 0, ay = 0, bx = 0, by = 0;
+            float hit[3];
+            if (!overviewCameraScreenToWorld(&map, (int)viewW, (int)viewH, px, py,
+                                             &bx, &by)) {
+                continue;
+            }
+            float cxs = 0.0f, cys = 0.0f;
+            overviewCameraWorldToScreen(&map, (int)viewW, (int)viewH,
+                                        (float)bx + 0.5f, (float)by + 0.5f,
+                                        &cxs, &cys);
+            UT_ASSERT(scene3dCameraPickSurface(&cam, cxs, cys, NULL, NULL, hit,
+                                               &ax, &ay));
+            UT_ASSERT(ax == bx && ay == by);
+        }
+    }
+    return 0;
+}
+
+int run_scene3d_handover(void) {
+    if (handoverTiming() != 0) return 1;
+    if (handoverZoomAndHeight() != 0) return 1;
+    if (handoverLinesUp() != 0) return 1;
+    return 0;
+}

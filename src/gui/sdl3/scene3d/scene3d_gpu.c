@@ -2365,6 +2365,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
       away = away < 0.0f ? 0.0f : away > 1.0f ? 1.0f : away;
       amount = down * down * (3.0f - 2.0f * down) * away;
+      float cut = frame->tiltShiftCut;
+      cut = cut < 0.0f ? 0.0f : cut > 1.0f ? 1.0f : cut;
+      amount *= 1.0f - cut;
     }
     /* Creases are looked for half a square round each pixel. */
     gpu->contactOn = gpu->contactPipeline != NULL && haveLook &&

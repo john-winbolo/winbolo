@@ -390,10 +390,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
                    powf(s, SCENE3D_CAM_FOV_EASE)) *
               DEG_TO_RAD;
-  /* Far enough at the top that the span fits the view's shorter side. */
-  topDistance = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
-                tanf(SCENE3D_CAM_TOP_FOV * DEG_TO_RAD * 0.5f);
-  if (aspect < 1.0f) topDistance /= aspect;
+  topDistance = scene3dCameraTopDistance(cam->viewW, cam->viewH);
   cam->distance = lerp(lerp(SCENE3D_CAM_CHASE_DISTANCE,
                             SCENE3D_CAM_ITEM_DISTANCE, item),
                        topDistance, pullOut);
@@ -453,6 +450,59 @@ void scene3dCameraZoom(Scene3dCamera *cam, float zoom) {
   const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
   const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
   const float up[3] = {sy * sp, cp, -cy * sp};
+  scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
+  scene3dMatMul(cam->viewProj, cam->proj, cam->view);
+  if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
+    scene3dMatIdentity(cam->invViewProj);
+  }
+}
+
+float scene3dCameraTopDistance(float viewW, float viewH) {
+  /* Far enough at the top that the span fits the view's shorter side. */
+  float d = (SCENE3D_CAM_TOP_SPAN * 0.5f) /
+            tanf(SCENE3D_CAM_TOP_FOV * DEG_TO_RAD * 0.5f);
+  if (viewW > 0.0f && viewH > 0.0f && viewW < viewH) d *= viewH / viewW;
+  return d;
+}
+
+void scene3dCameraTowardsTopDown(Scene3dCamera *cam, float share, float x,
+                                 float z, float distance) {
+  if (!(share > 0.0f) || !isfinite(x) || !isfinite(z) ||
+      !(distance > 0.0f) || !isfinite(distance)) {
+    return;
+  }
+  if (share > 1.0f) share = 1.0f;
+  /* What it looks at slides over the ground to (x, z) at the height of the
+     ground it follows, which leaves the shake out by the end. */
+  float target[3] = {cam->target[0] + (x - cam->target[0]) * share,
+                     cam->focus[1],
+                     cam->target[2] + (z - cam->target[2]) * share};
+  cam->yaw = wrapPi(cam->yaw + wrapPi(-cam->yaw) * share);
+  cam->pitch += (SCENE3D_CAM_TOP_PITCH * DEG_TO_RAD - cam->pitch) * share;
+  cam->fovY += (SCENE3D_CAM_TOP_FOV * DEG_TO_RAD - cam->fovY) * share;
+  /* Height changes by the same factor each step of the way, so the picture
+     grows or shrinks evenly rather than rushing at one end. */
+  float from = cam->distance > 0.001f ? cam->distance : distance;
+  cam->distance = from * powf(distance / from, share);
+  /* The near plane keeps the share of the distance it has at the top of the
+     rig; the far one stays well past the ground. */
+  float clipAtTop = cam->distance * SCENE3D_CAM_NEAR_TOP /
+                    scene3dCameraTopDistance(cam->viewW, cam->viewH);
+  cam->nearZ += (clipAtTop - cam->nearZ) * share;
+  if (cam->farZ < cam->distance * 2.0f + 20.0f) {
+    cam->farZ = cam->distance * 2.0f + 20.0f;
+  }
+
+  const float cy = cosf(cam->yaw), sy = sinf(cam->yaw);
+  const float cp = cosf(cam->pitch), sp = sinf(cam->pitch);
+  const float forward[3] = {sy * cp, -sp, -cy * cp};
+  const float up[3] = {sy * sp, cp, -cy * sp};
+  for (int c = 0; c < 3; c++) {
+    cam->target[c] = target[c];
+    cam->eye[c] = target[c] - forward[c] * cam->distance;
+  }
+  float aspect = cam->viewH > 0.0f ? cam->viewW / cam->viewH : 1.0f;
+  scene3dMatPerspective(cam->proj, cam->fovY, aspect, cam->nearZ, cam->farZ);
   scene3dMatLookAt(cam->view, cam->eye, cam->target, up);
   scene3dMatMul(cam->viewProj, cam->proj, cam->view);
   if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {

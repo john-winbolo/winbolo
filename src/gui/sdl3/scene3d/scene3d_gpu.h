@@ -166,6 +166,8 @@ typedef struct Scene3dGpuFrame {
                              north and darker due south, 0 for none */
   float cloudsEast;       /* how far the sky's clouds gather into the east,
                              0 spread evenly to 1 none outside it */
+  float tiltShiftCut;     /* how much of the blur at the top and bottom is
+                             taken away, 0 none to 1 all of it */
 } Scene3dGpuFrame;
 
 /* Scene3dGpuFrame.skyFlags */

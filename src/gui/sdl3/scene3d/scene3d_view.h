@@ -183,6 +183,17 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
 
+/* Takes the camera `share` of the way (0..1) from where the slide and the
+ * zoom put it to looking straight down with north up at the point (mapX,
+ * mapY), in map squares, from `distance` squares above the ground there
+ * (scene3dCameraTowardsTopDown): the picture a 2D map of the same ground
+ * would show, square for square, once share is 1. The blur at the top and
+ * bottom of the picture and the clouds under the eye go as it turns. 0, as
+ * a view starts, leaves the camera as the slide and the zoom put it. Kept
+ * until it is given again. */
+void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
+                           float distance);
+
 /* Whether little clouds drift between the eye and the ground when the
  * camera is slid far enough towards straight down to stand above them
  * (scene3dCameraClouds in scene3d_camera.h). On unless set; a view a

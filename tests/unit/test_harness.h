@@ -5605,6 +5605,9 @@ int run_scene3d_entities_smoke(void);
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);
 int run_scene3d_compass(void);
+/* The 3D view's change to the full screen map and back, and the camera's
+ * turn to straight down that lines the two up (test_scene3d_handover.c). */
+int run_scene3d_handover(void);
 /* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */

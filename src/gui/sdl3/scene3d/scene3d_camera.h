@@ -341,6 +341,22 @@ void scene3dCameraRefresh(Scene3dCamera *cam);
  * a zoom of 1 changes nothing. */
 void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
 
+/* How far the eye stands from what it looks at at slide 1 with no zoom, for
+ * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares
+ * fit across the shorter side. */
+float scene3dCameraTopDistance(float viewW, float viewH);
+
+/* Moves the camera, as an update and a zoom left it, `share` of the way
+ * (0..1) to looking straight down with north up at the point (x, z) on the
+ * ground, from `distance` above it, with the field of view of slide 1, and
+ * works the matrices out again. The height of what it looks at stays the
+ * height of the ground it follows. At a share of 1 that is all there is of
+ * the rig, its look round and its shake: a picture of the ground as a map,
+ * one square as wide as another, at any frame. A share of 0 or less changes
+ * nothing. Call it after scene3dCameraZoom. */
+void scene3dCameraTowardsTopDown(Scene3dCamera *cam, float share, float x,
+                                 float z, float distance);
+
 /* The rungs the player's zoom steps along, as how much nearer the eye is than
  * the rig puts it: SCENE3D_CAM_ZOOM_RUNGS of them, from furthest to nearest
  * (scene3dCameraZoomRung). A view's zoom (scene3dViewSetZoom) is the inverse:
