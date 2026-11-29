@@ -5764,9 +5764,178 @@ static Rec *plan_point__p(Ev *e, Rec *rec) {
     plan_empty(e, rec);
     return rec;
 }
+/* ── PT2_BSOL_PROBE (log only, default off) ─────────────────────────────
+ * Env WINBOLO_PT2_BSOL_PROBE=1: one line per blocker search (plan_point)
+ * to the file WINBOLO_PT2_BSOL_FILE (else stderr). It reads state only
+ * (no Lua calls, no pill_index, raw table reads), so with it on or off
+ * the search and its result are the same. Pills are named by square
+ * (my*256+mx), as the pill index is per job. K: the key parts, G: the
+ * squares and pills the search read, TK: the tank places (own part). */
+static const unsigned char *pc_world(lua_State *L);
+static int s_bsol = -1;
+static FILE *s_bsol_f = NULL;
+static void bs_h(uint64_t *h, double v) { *h = pt_mix(*h ^ dbits(v)) + 0x9E3779B97F4A7C15ull; }
+static double bs_psq(Ev *e, int k) {
+    if (k <= 0 || !e->job || k > e->job->npills) return -1;
+    Pill *p = e->job->pills[k];
+    if (!p->has_mx || p->pos_unknown) return -2;
+    return p->my * 256 + p->mx;
+}
+static void bs_pill(Ev *e, uint64_t *h, int k) {
+    if (k <= 0 || !e->job || k > e->job->npills) { bs_h(h, -1); return; }
+    Pill *p = e->job->pills[k];
+    bs_h(h, bs_psq(e, k)); bs_h(h, p->health); bs_h(h, p->in_tank); bs_h(h, p->pos_unknown);
+    bs_h(h, (p->gen == e->c->gen) ? p->ally : -1);
+}
+static int bs_cmp_d(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y;
+}
+static int bs_cmp_sm(const void *a, const void *b) {
+    const int64_t *x = (const int64_t *)a, *y = (const int64_t *)b; return x[0] < y[0] ? -1 : x[0] > y[0];
+}
+static int bsol_on(void) {
+    if (s_bsol < 0) {
+        const char *v = getenv("WINBOLO_PT2_BSOL_PROBE");
+        s_bsol = (v && v[0] && v[0] != '0') ? 1 : 0;
+        if (s_bsol) {
+            const char *f = getenv("WINBOLO_PT2_BSOL_FILE");
+            s_bsol_f = (f && f[0]) ? fopen(f, "a") : NULL;
+            if (s_bsol_f) setvbuf(s_bsol_f, NULL, _IOFBF, 1 << 16);
+            else s_bsol_f = stderr;
+        }
+    }
+    return s_bsol;
+}
+static void bsol_log(Ev *e, Rec *rec, Rec *res, double us) {
+    lua_State *L = e->L;
+    int top = lua_gettop(L);
+    double tick = -1, pn = -1;
+    char src[16] = "take";
+    lua_getfield(L, S_INP, "_v2_pc_now"); if (lua_isnumber(L, -1)) tick = lua_tonumber(L, -1);
+    lua_getfield(L, S_INP, "_v2_pc_pn"); if (lua_isnumber(L, -1)) pn = lua_tonumber(L, -1);
+    lua_getfield(L, S_INP, "_v2_pc_src");
+    if (lua_type(L, -1) == LUA_TSTRING) { snprintf(src, sizeof(src), "%s", lua_tostring(L, -1)); }
+    lua_settop(L, top);
+    /* chain skip set: pill squares, sorted (raw reads of the key tables) */
+    double cs[64]; int ncs = 0;
+    if (lua_istable(L, S_CHAIN_SKIP)) {
+        lua_pushnil(L);
+        while (lua_next(L, S_CHAIN_SKIP)) {
+            if (lua_toboolean(L, -1) && lua_istable(L, -2) && ncs < 64) {
+                lua_pushstring(L, "mx"); lua_rawget(L, -3);
+                lua_pushstring(L, "my"); lua_rawget(L, -4);
+                cs[ncs++] = (lua_isnumber(L, -2) && lua_isnumber(L, -1)) ? lua_tonumber(L, -1) * 256 + lua_tonumber(L, -2) : -2;
+                lua_pop(L, 2);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_settop(L, top);
+    qsort(cs, (size_t)ncs, sizeof(double), bs_cmp_d);
+    char csb[512]; int o = 0; csb[0] = 0;
+    for (int i = 0; i < ncs && o < 480; i++) o += snprintf(csb + o, sizeof(csb) - (size_t)o, "%s%.0f", i ? "." : "", cs[i]);
+    if (!ncs) snprintf(csb, sizeof(csb), "-");
+    /* clear aim mask (after tanks) */
+    uint32_t cm = 0;
+    if (rec->clear) for (int i = 0; i < rec->clear->n; i++) cm |= 1u << (rec->clear->v[i] & 31);
+    /* chain and target pills (squares, in order) */
+    uint64_t hch = 0x1234567ull, hT = 0x7654321ull, hx = 0xABCDEFull;
+    if (rec->chain) for (int i = 0; i < rec->chain->n; i++) bs_h(&hch, bs_psq(e, rec->chain->v[i]));
+    bs_h(&hch, rec->chain_mode);
+    if (rec->T) for (int i = 0; i < rec->T->n; i++) bs_h(&hT, bs_psq(e, rec->T->v[i]));
+    if ((rec->flags & RF_EXTRA_IN) && rec->extra_in)
+        for (int i = 0; i < rec->extra_in->n; i++) { bs_h(&hx, (double)rec->extra_in->sq[i]); bs_h(&hx, rec->extra_in->shots[i]); }
+    /* per ray link (ally) pill: square, ray cover, link_cover (full yes/no), cut */
+    char alb[768]; int ao = 0; alb[0] = 0;
+    const unsigned char *W = pc_world(L);
+    uint64_t G = 0x47454F4Dull, TK = 0x54414E4Bull;
+    int nr = rec->rays ? rec->rays->n : 0;
+    for (int i = 0; i < nr; i++) {
+        Ray *r = rec->rays->v[i];
+        if (r->link && ao < 720)
+            ao += snprintf(alb + ao, sizeof(alb) - (size_t)ao, "%s%.0f:%d:%g:%g:%d", ao ? "." : "", bs_psq(e, r->link),
+                           r->link_cover, r->cover, r->front, r->cut);
+        /* geometry: the ray's squares, their t, map bytes, blockers, pills */
+        bs_h(&G, r->angle); bs_h(&G, r->tank); bs_h(&G, r->t); bs_h(&G, r->X > 0 ? bs_psq(e, r->X) : -1);
+        bs_pill(e, &G, r->X); bs_pill(e, &G, r->link); bs_h(&G, r->link_t);
+        bs_h(&G, r->n_sq);
+        for (int k = 0; k < r->n_sq; k++) {
+            int64_t q = r->sq[k];
+            bs_h(&G, (double)q); bs_h(&G, r->sq_t ? r->sq_t[k] : 0);
+            bs_h(&G, (W && q >= 0 && q < PT2_MAP_SQ) ? W[q] : 999);
+        }
+        bs_h(&G, r->n_block);
+        for (int k = 0; k < r->n_block && r->blk; k++) {
+            Blk *b = r->blk[k];
+            if (!b) continue;
+            bs_h(&G, (double)b->sq); bs_h(&G, b->shots); bs_h(&G, b->kind); bs_h(&G, b->t);
+            bs_pill(e, &G, b->pill);
+        }
+    }
+    if (!ao) snprintf(alb, sizeof(alb), "-");
+    bs_pill(e, &G, e->A);
+    if (rec->T) for (int i = 0; i < rec->T->n; i++) bs_pill(e, &G, rec->T->v[i]);
+    if (rec->chain) for (int i = 0; i < rec->chain->n; i++) bs_pill(e, &G, rec->chain->v[i]);
+    /* the aims' lanes (tank shot squares) */
+    if (rec->lanes) for (int i = 0; i < rec->lanes->n; i++) {
+        bs_h(&G, rec->lanes->ai[i]);
+        Lane *ln = rec->lanes->ln[i];
+        if (ln) for (int k = 0; k < ln->n; k++) { int64_t q = ln->v[k]; bs_h(&G, (double)q); bs_h(&G, (W && q >= 0 && q < PT2_MAP_SQ) ? W[q] : 999); }
+    }
+    /* candidate squares and their slot_ok (builder reach from om, or from
+     * the builder's own place when om is not set), sorted */
+    int nsm = rec->sm ? rec->sm->n : 0;
+    if (nsm > 0) {
+        int64_t *sv = (int64_t *)malloc(sizeof(int64_t) * 2 * (size_t)nsm);
+        if (sv) {
+            for (int i = 0; i < nsm; i++) { sv[2 * i] = rec->sm->sq[i]; sv[2 * i + 1] = rec->sm->v[i]; }
+            qsort(sv, (size_t)nsm, sizeof(int64_t) * 2, bs_cmp_sm);
+            for (int i = 0; i < nsm; i++) { bs_h(&G, (double)sv[2 * i]); bs_h(&G, (double)sv[2 * i + 1]); }
+            free(sv);
+        }
+    }
+    bs_h(&G, nsm);
+    for (int i = 0; i < e->ts_nt && i < PT2_TS_MAX_TANKS; i++) { bs_h(&TK, floor(e->ts_t[2 * i] / 256)); bs_h(&TK, floor(e->ts_t[2 * i + 1] / 256)); }
+    int om = (rec->flags & RF_OMXY) != 0;
+    double kmax = (rec->flags & RF_KMAX) ? rec->kmax : -1;
+    /* K: every key part (not the point or the geometry) */
+    uint64_t K = 0x4B4559ull;
+    bs_h(&K, e->num_pill_blockers); bs_h(&K, kmax); bs_h(&K, e->finish); bs_h(&K, rec->finish); bs_h(&K, cm);
+    bs_h(&K, e->co); bs_h(&K, e->lazy); bs_h(&K, e->no_chain); bs_h(&K, e->dg_kcap_now); bs_h(&K, e->dg_tries_now);
+    bs_h(&K, om); bs_h(&K, om ? rec->omx : -1); bs_h(&K, om ? rec->omy : -1);
+    bs_h(&K, (double)(hch >> 11)); bs_h(&K, (double)(hT >> 11)); bs_h(&K, (double)(hx >> 11));
+    for (int i = 0; i < ncs; i++) bs_h(&K, cs[i]);
+    for (int i = 0; alb[i]; i++) bs_h(&K, (unsigned char)alb[i]);
+    bs_h(&K, e->build_max); bs_h(&K, e->pill_drop_shots); bs_h(&K, e->wall_shots);
+    /* result */
+    char blb[256]; int bo = 0; blb[0] = 0;
+    int np = (res && (res->flags & RF_PLAN) && res->plan) ? res->plan->n : -1;
+    for (int i = 0; i < np && bo < 230; i++)
+        bo += snprintf(blb + bo, sizeof(blb) - (size_t)bo, "%s%.0f:%d", i ? "." : "", (double)res->plan->v[i].sq, res->plan->v[i].kind_pill);
+    if (bo == 0) snprintf(blb, sizeof(blb), "-");
+    Pill *A = (e->job && e->A > 0 && e->A <= e->job->npills) ? e->job->pills[e->A] : NULL;
+    fprintf(s_bsol_f,
+        "BSOL t=%.0f p=%.0f src=%s A=%.0f ri=%d far=%d deg=%.2f px=%.0f py=%.0f nud=%.0f cov=%d "
+        "npb=%g kmax=%g fin=%d rfin=%d cm=%u co=%d lazy=%d nc=%d kc=%d tl=%d/%d om=%d,%.0f,%.0f "
+        "ch=%016llx T=%016llx xin=%016llx cs=%s al=%s K=%016llx G=%016llx TK=%016llx "
+        "nrays=%d nsm=%d res=%d aim=%d bl=%s us=%.1f\n",
+        tick, pn, src, A ? A->my * 256 + A->mx : -1, e->ri, e->far, (rec->flags & RF_POS) ? rec->deg : -1,
+        rec->px, rec->py, rec->nudge_wu, rec->covered,
+        e->num_pill_blockers, kmax, e->finish, rec->finish, cm, e->co, e->lazy, e->no_chain, e->dg_kcap_now,
+        S6_TRIES, e->dg_tries_now, om, om ? rec->omx : -1, om ? rec->omy : -1,
+        (unsigned long long)hch, (unsigned long long)hT, (unsigned long long)hx, csb, alb,
+        (unsigned long long)K, (unsigned long long)G, (unsigned long long)TK,
+        nr, nsm, np, res ? res->aim_idx : -1, blb, us);
+    static volatile int bs_n_ = 0;
+    if ((++bs_n_ & 31) == 0) fflush(s_bsol_f);
+}
+
 static Rec *plan_point(Ev *e, Rec *rec) {
     PT_ENTER(C_pt_plan_t);
+    int bs_ = bsol_on();
+    int64_t bs0_ = bs_ ? pf_clock() : 0;
     PB(P_plan_point); Rec * r_ = plan_point__p(e, rec); PE();
+    if (bs_) bsol_log(e, rec, r_, (double)(pf_clock() - bs0_) * pf_tick_us());
     if (pt_mine_) {
         double dt = (double)(pf_clock() - pt0_);
         int ph = (t_pt_ph >= 1 && t_pt_ph <= 5) ? t_pt_ph : 0;
