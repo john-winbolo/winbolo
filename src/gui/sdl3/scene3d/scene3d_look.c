@@ -29,7 +29,70 @@
 #include <string.h>
 
 #include "platform_types.h"   /* BOLO_STATIC_ASSERT */
+#include "scene3d_palette.h"
 #include "skin_scene3d.h"
+
+/* ---- the palette ---- */
+
+/* Each list has an entry for every number it counts, in its order. */
+#define PALETTE_COUNT_COLOUR(key, name, value) +1
+#define PALETTE_COUNT_NUMBER(key, name, count, value) +(count)
+BOLO_STATIC_ASSERT(0 SCENE3D_PALETTE_COLOUR_LIST(PALETTE_COUNT_COLOUR) ==
+                       SCENE3D_PAL_COLOURS,
+                   scene3d_palette_colours_listed);
+BOLO_STATIC_ASSERT(0 SCENE3D_PALETTE_NUMBER_LIST(PALETTE_COUNT_NUMBER) ==
+                       SCENE3D_PAL_NUMBERS,
+                   scene3d_palette_numbers_listed);
+#undef PALETTE_COUNT_COLOUR
+#undef PALETTE_COUNT_NUMBER
+
+#define PALETTE_COLOUR(key, name, value) [SCENE3D_PALI_##key] = {value},
+#define PALETTE_NUMBER(key, name, count, value)
+#define PALETTE_NUMBER_ONE(key, value) [SCENE3D_PALN_##key] = value,
+const Scene3dPalette kScene3dPaletteBuiltIn = {
+  .colour = {SCENE3D_PALETTE_COLOUR_LIST(PALETTE_COLOUR)},
+  .number = {
+    PALETTE_NUMBER_ONE(CEILING, SCENE3D_PAL_CEILING)
+    PALETTE_NUMBER_ONE(VALUE_TOP, SCENE3D_PAL_VALUE_TOP)
+    PALETTE_NUMBER_ONE(VALUE_FLOOR, SCENE3D_PAL_VALUE_FLOOR)
+    PALETTE_NUMBER_ONE(GREEN_TOP, SCENE3D_PAL_GREEN_TOP)
+    PALETTE_NUMBER_ONE(GREEN_KEEP, SCENE3D_PAL_GREEN_KEEP)
+    PALETTE_NUMBER_ONE(WATER_SKY, SCENE3D_PAL_WATER_SKY)
+    PALETTE_NUMBER_ONE(WATER_SKY_COLOUR, SCENE3D_PAL_WATER_SKY_COLOUR)
+    PALETTE_NUMBER_ONE(WATER_GLINT, SCENE3D_PAL_WATER_GLINT)
+    PALETTE_NUMBER_ONE(FINISH_ROUGH, SCENE3D_FINISH_ROUGH)
+    PALETTE_NUMBER_ONE(FINISH_METAL, SCENE3D_FINISH_METAL)
+    PALETTE_NUMBER_ONE(FINISH_SHINE, SCENE3D_FINISH_SHINE)
+    PALETTE_NUMBER_ONE(FINISH_WET, SCENE3D_FINISH_WET)
+    PALETTE_NUMBER_ONE(DUST_MODEL, SCENE3D_DUST_MODEL)
+    PALETTE_NUMBER_ONE(DUST_MODEL_HIGH, SCENE3D_DUST_MODEL_HIGH)
+    PALETTE_NUMBER_ONE(DUST_WALL, SCENE3D_DUST_WALL)
+    PALETTE_NUMBER_ONE(DUST_WALL_HIGH, SCENE3D_DUST_WALL_HIGH)
+    PALETTE_NUMBER_ONE(DUST_SPARE, SCENE3D_DUST_SPARE)
+    PALETTE_NUMBER_ONE(LIGHT_SHADOW, SCENE3D_LIGHT_SHADOW)
+    PALETTE_NUMBER_ONE(SKY_COLOUR, SCENE3D_PAL_SKY_COLOUR)
+    PALETTE_NUMBER_ONE(GRADE_COLOUR, SCENE3D_GRADE_COLOUR)
+    [SCENE3D_PALN_LIGHT_KEY] = SCENE3D_LIGHT_KEY,
+    [SCENE3D_PALN_LIGHT_FILL] = SCENE3D_LIGHT_FILL,
+  },
+};
+#undef PALETTE_COLOUR
+#undef PALETTE_NUMBER
+#undef PALETTE_NUMBER_ONE
+
+void scene3dPaletteBuiltIn(Scene3dPalette *out) {
+  if (out == NULL) return;
+  memset(out, 0, sizeof *out);
+  memcpy(out->colour, kScene3dPaletteBuiltIn.colour, sizeof out->colour);
+  memcpy(out->number, kScene3dPaletteBuiltIn.number, sizeof out->number);
+}
+
+bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p) {
+  Scene3dPalette builtIn;
+  if (p == NULL) return true;
+  scene3dPaletteBuiltIn(&builtIn);
+  return memcmp(p, &builtIn, sizeof builtIn) == 0;
+}
 
 /* Where each of a skin's ground colours lands in the ground builder's. */
 static const struct {
@@ -80,6 +143,12 @@ BOLO_STATIC_ASSERT(sizeof(kGroundKeys) / sizeof(kGroundKeys[0]) ==
                        sizeof(Scene3dGroundColours) / 3,
                    scene3d_look_ground_keys_cover_every_colour);
 
+/* One material in the skin's section for each slot. */
+BOLO_STATIC_ASSERT(sizeof(((SkinScene3d *)0)->material) /
+                           sizeof(((SkinScene3d *)0)->material[0]) ==
+                       SCENE3D_MATSLOTS,
+                   scene3d_look_a_material_for_every_slot);
+
 /* One repeat in the skin's section for each surface, in its order. */
 BOLO_STATIC_ASSERT(SKIN_SCENE3D_REPEATS == SCENE3D_SURFACE_COUNT,
                    scene3d_look_a_repeat_for_every_surface);
@@ -99,6 +168,31 @@ void scene3dLookBuiltIn(Scene3dLook *look) {
   memset(look, 0, sizeof *look);
   scene3dGroundColoursBuiltIn(&look->ground);
   scene3dFixedPointsBuiltIn(&look->points);
+  scene3dPaletteBuiltIn(&look->palette);
+}
+
+void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
+  int i;
+  if (look == NULL) return;
+  scene3dPaletteBuiltIn(&look->palette);
+  look->havePalette = false;
+  if (skin == NULL) return;
+  for (i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+    int32_t rgb = skin->colour[i];
+    if (rgb == SKIN_COLOUR_NONE) continue;
+    look->palette.colour[i][0] = (uint8_t)((rgb >> 16) & 0xff);
+    look->palette.colour[i][1] = (uint8_t)((rgb >> 8) & 0xff);
+    look->palette.colour[i][2] = (uint8_t)(rgb & 0xff);
+  }
+  for (i = 0; i < SCENE3D_PAL_NUMBERS; i++) {
+    if (skin->numberSet[i]) look->palette.number[i] = skin->number[i];
+  }
+  /* A section that only names the built-in values changes nothing. */
+  look->havePalette = !scene3dPaletteIsBuiltIn(&look->palette);
+}
+
+const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look) {
+  return look != NULL && look->havePalette ? &look->palette : NULL;
 }
 
 /* A point the skin names, held to its range again for a section filled in by
@@ -286,6 +380,10 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   skyFromSkin(look, skin);
   look->style = skin->look == SKIN_LOOK_MINIATURE ? SCENE3D_STYLE_MINIATURE
                                                   : SCENE3D_STYLE_PLAIN;
+  for (i = 0; i < SCENE3D_MATSLOTS; i++) {
+    int32_t m = skin->material[i];
+    look->materials[i] = (uint8_t)(m > 0 ? m : 0);
+  }
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {
@@ -318,6 +416,8 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
   if (look == NULL || frame == NULL) return;
   frame->flags |= look->frameFlags;
   frame->style = look->style;
+  frame->palette = scene3dLookPalette(look);
+  memcpy(frame->materials, look->materials, sizeof frame->materials);
   for (i = 0; i < 3; i++) {
     frame->skyTop[i] = look->skyTop[i];
     frame->skyHorizon[i] = look->skyHorizon[i];

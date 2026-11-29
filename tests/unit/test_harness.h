@@ -3692,6 +3692,12 @@ int run_skin_scene3d_keys(void);
 int run_skin_scene3d_values(void);
 int run_skin_scene3d_zip(void);
 int run_skin_scene3d_points(void);
+/* A skin's look of the 3D view's world: [Scene3dPalette], the built-in
+ * palette, the named materials and the view's blurs
+ * (test_skin_scene3d_look.c). */
+int run_skin_scene3d_palette(void);
+int run_scene3d_palette_built_in(void);
+int run_skin_scene3d_materials(void);
 int run_skin_source_3d_round_trip(void);
 int run_skin_source_3d_hostile(void);
 

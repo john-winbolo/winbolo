@@ -1222,6 +1222,12 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
           v->seen, v->look.style == SCENE3D_STYLE_MINIATURE)) {
     viewDropChunks(v);
   }
+  /* The palette is in the chunks' vertices too, and in the felled trees the
+   * models are built with outside the chunks. */
+  scene3dGroundSetPalette(scene3dLookPalette(&v->look));
+  if (scene3dGroundSeenSetPalette(v->seen, scene3dLookPalette(&v->look))) {
+    viewDropChunks(v);
+  }
   /* How the ground's images repeat is the drawer's alone. */
   viewSetGroundRepeats(v);
   /* Where things are put on the models: the entity builder places the
@@ -2993,6 +2999,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
    * on the frame's thread, not by the ground's workers. */
   bool miniature = v->look.style == SCENE3D_STYLE_MINIATURE;
   scene3dGroundSeenSetMiniature(seen, miniature);
+  scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull
                              : scene3dSkinHasProvider(v->skin)

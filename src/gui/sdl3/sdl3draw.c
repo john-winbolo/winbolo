@@ -2412,11 +2412,14 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     SDL_COMPILE_TIME_ASSERT(focusKinds,
                             VIEW3D_FOCUS_KINDS == SCENE3D_FOCUS_KINDS);
     Scene3dViewBlurs blurs;
+    int sightBlur, focusBlur, focusStrength;
+    /* The player's, or the skin's while the player has chosen none. */
+    gameFrontView3dBlurs(&sightBlur, &focusBlur, &focusStrength);
     blurs.sightDim = (float)gameFrontView3dSightDim / 100.0f;
-    blurs.sightBlur = (float)gameFrontView3dSightBlur / 100.0f;
+    blurs.sightBlur = (float)sightBlur / 100.0f;
     blurs.sightLine = gameFrontView3dSightLine;
-    blurs.focusBlur = (uint32_t)gameFrontView3dFocusBlur;
-    blurs.focusStrength = (float)gameFrontView3dFocusStrength / 100.0f;
+    blurs.focusBlur = (uint32_t)focusBlur;
+    blurs.focusStrength = (float)focusStrength / 100.0f;
     scene3dViewSetBlurs(gScene3dView, &blurs);
   }
   scene3dFeedDamage();

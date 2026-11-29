@@ -151,6 +151,13 @@ typedef struct Scene3dLook {
   /* The look of the world (Look): SCENE3D_STYLE_*, which the view hands
    * its frames, its ground and its models. */
   uint32_t             style;
+  /* The miniature look's palette: the built-in one but for the entries the
+   * skin's [Scene3dPalette] names, and whether it names any. */
+  bool                 havePalette;
+  Scene3dPalette       palette;
+  /* The miniature look's material for each slot (SCENE3D_MATSLOT_* in
+   * scene3d_types.h, WallMaterial and the rest), 0 the built-in. */
+  uint8_t              materials[SCENE3D_MATSLOTS];
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north
@@ -176,6 +183,16 @@ void scene3dLookBuiltIn(Scene3dLook *look);
 
 /* The look a skin's [Scene3d] section gives. NULL is scene3dLookBuiltIn. */
 void scene3dLookFromSkin(Scene3dLook *look, const struct SkinScene3d *skin);
+
+/* Puts a skin's [Scene3dPalette] section into a look: the built-in palette
+ * with each entry the section names in its place. NULL, or a section that
+ * names nothing, leaves the built-in palette. */
+struct SkinScene3dPalette;
+void scene3dLookSetPalette(Scene3dLook *look,
+                           const struct SkinScene3dPalette *skin);
+
+/* The palette a look draws in, NULL for the built-in one. */
+const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look);
 
 /* Whether a look changes nothing. */
 bool scene3dLookIsBuiltIn(const Scene3dLook *look);

@@ -5253,6 +5253,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # top-level folder must resolve the same relative names to the same
     # bytes.
     tests/unit/test_skin_source.c
+    # A skin's look of the 3D view's world: the palette, the named materials
+    # and the view's blurs a skin may choose.
+    tests/unit/test_skin_scene3d_look.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
@@ -7603,6 +7606,9 @@ set(_unit_test_names
     skin_scene3d_values
     skin_scene3d_zip
     skin_scene3d_points
+    skin_scene3d_palette
+    scene3d_palette_built_in
+    skin_scene3d_materials
     skin_source_3d_round_trip
     skin_source_3d_hostile
     skin_density_scan

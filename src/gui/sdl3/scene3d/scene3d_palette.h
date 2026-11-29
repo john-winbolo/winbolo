@@ -45,8 +45,12 @@
  *  shaders/, which include it, so it holds nothing but
  *  #defines of plain numbers. A colour is three whole
  *  numbers 0..255, red, green and blue, as written in a
- *  colour picker: in C it fills an Rgb ({ SCENE3D_PAL_X }),
- *  in HLSL PAL(SCENE3D_PAL_X) makes it a float3 0..1.
+ *  colour picker. These are the built-in values: a skin may
+ *  replace any of them by name in its skin.ini's
+ *  [Scene3dPalette] section (scene3d_palette_names.h), so
+ *  the ground builder reads them through the palette it
+ *  builds with (PALRGB) and the shaders through their
+ *  uniforms (PAL(SCENE3D_PALI_X) and the rest).
  *
  *  A skin's [Scene3d] colours still change what they change:
  *  the colours below are the built-in ones, which a skin's

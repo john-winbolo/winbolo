@@ -481,6 +481,22 @@ static float withinSquare(const float corner[4], float fx, float fz) {
 
 typedef uint8_t Rgb[3];
 
+/* The miniature look's palette the chunk being built is built with: its
+ * record's, or the process's for a chunk built with no record and for
+ * models built outside a chunk (scene3dGroundSetPalette). PALC is one of its
+ * colours by number (SCENE3D_PALI_*), an Rgb; PALRGB the same as an
+ * initialiser, by name. */
+static GROUND_THREAD const Scene3dPalette *gPalette = &kScene3dPaletteBuiltIn;
+static Scene3dPalette gProcessPalette;
+static bool gHaveProcessPalette = false;
+#define PALC(i) (gPalette->colour[i])
+#define PALRGB(key)                                \
+  {                                                \
+    gPalette->colour[SCENE3D_PALI_##key][0],       \
+    gPalette->colour[SCENE3D_PALI_##key][1],       \
+    gPalette->colour[SCENE3D_PALI_##key][2]        \
+  }
+
 /* The built-in colours. */
 static const Scene3dGroundColours kBuiltIn = {
   /* grass */        { 104, 152, 70 },
@@ -535,6 +551,37 @@ static GROUND_THREAD uint8_t gRemembered[4] = {
   SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G, SCENE3D_REMEMBERED_B, 255
 };
 static GROUND_THREAD int gRememberedKey = 0;
+
+void scene3dGroundSetPalette(const Scene3dPalette *palette) {
+  gHaveProcessPalette = palette != NULL;
+  if (palette != NULL) gProcessPalette = *palette;
+}
+
+bool scene3dGroundSeenSetPalette(Scene3dGroundSeen *seen,
+                                 const Scene3dPalette *palette) {
+  const Scene3dPalette *was;
+  const Scene3dPalette *now;
+  if (seen == NULL) return false;
+  was = seen->havePalette == 1 ? &seen->palette : &kScene3dPaletteBuiltIn;
+  now = palette != NULL ? palette : &kScene3dPaletteBuiltIn;
+  if (memcmp(was, now, sizeof(*now)) == 0) return false;
+  if (palette != NULL) {
+    seen->palette = *palette;
+    seen->havePalette = 1;
+  } else {
+    seen->havePalette = 0;
+  }
+  return true;
+}
+
+/* The palette a chunk is built with: the record's, or the process's for
+ * none. */
+static const Scene3dPalette *paletteOf(const Scene3dGroundSeen *seen) {
+  if (seen != NULL) {
+    return seen->havePalette == 1 ? &seen->palette : &kScene3dPaletteBuiltIn;
+  }
+  return gHaveProcessPalette ? &gProcessPalette : &kScene3dPaletteBuiltIn;
+}
 
 void scene3dGroundSetColours(const Scene3dGroundColours *colours) {
   gHaveProcessColours = colours != NULL;
@@ -4052,30 +4099,30 @@ static void ultraLook(ULook *look, uint32_t key) {
   /* Brick, brown, orange, buff, grey, dark and render, each going with the
      wall's colour; and the roofs with the roof's. */
   /* All of them the palette's (scene3d_palette.h). */
-  static const Rgb kBrick[7] = { { SCENE3D_PAL_BRICK },
-                                 { SCENE3D_PAL_BRICK_DARK },
-                                 { SCENE3D_PAL_ROOF_TERRACOTTA },
-                                 { SCENE3D_PAL_BRICK_BUFF },
-                                 { SCENE3D_PAL_STONE },
-                                 { SCENE3D_PAL_BRICK_BURNT },
-                                 { SCENE3D_PAL_RENDER } };
-  static const Rgb kStone[3] = { { SCENE3D_PAL_STONE_LIGHT },
-                                 { SCENE3D_PAL_CONCRETE },
-                                 { SCENE3D_PAL_RENDER } };
-  static const Rgb kFlat[4] = { { SCENE3D_PAL_DUST },
-                                { SCENE3D_PAL_ROOF_FELT },
-                                { SCENE3D_PAL_CONCRETE },
-                                { SCENE3D_PAL_RUBBLE } };
-  static const Rgb kPitch[3] = { { SCENE3D_PAL_ROOF_TERRACOTTA },
-                                 { SCENE3D_PAL_ROOF_SLATE },
-                                 { SCENE3D_PAL_BRICK_DARK } };
-  static const uint8_t kGlass[3][3] = { { SCENE3D_PAL_GLASS },
-                                        { SCENE3D_PAL_GLASS_GREY },
-                                        { SCENE3D_PAL_GLASS_DARK } };
-  static const uint8_t kDoor[4][3] = { { SCENE3D_PAL_DOOR_RED },
-                                       { SCENE3D_PAL_DOOR_GREEN },
-                                       { SCENE3D_PAL_DOOR_BLUE },
-                                       { SCENE3D_PAL_WOOD } };
+  const Rgb kBrick[7] = { PALRGB(BRICK),
+                                 PALRGB(BRICK_DARK),
+                                 PALRGB(ROOF_TERRACOTTA),
+                                 PALRGB(BRICK_BUFF),
+                                 PALRGB(STONE),
+                                 PALRGB(BRICK_BURNT),
+                                 PALRGB(RENDER) };
+  const Rgb kStone[3] = { PALRGB(STONE_LIGHT),
+                                 PALRGB(CONCRETE),
+                                 PALRGB(RENDER) };
+  const Rgb kFlat[4] = { PALRGB(DUST),
+                                PALRGB(ROOF_FELT),
+                                PALRGB(CONCRETE),
+                                PALRGB(RUBBLE) };
+  const Rgb kPitch[3] = { PALRGB(ROOF_TERRACOTTA),
+                                 PALRGB(ROOF_SLATE),
+                                 PALRGB(BRICK_DARK) };
+  const uint8_t kGlass[3][3] = { PALRGB(GLASS),
+                                        PALRGB(GLASS_GREY),
+                                        PALRGB(GLASS_DARK) };
+  const uint8_t kDoor[4][3] = { PALRGB(DOOR_RED),
+                                       PALRGB(DOOR_GREEN),
+                                       PALRGB(DOOR_BLUE),
+                                       PALRGB(WOOD) };
   unsigned tone = key % 7u;
   unsigned kind = (key >> 4) % 8u;
   float shade = 0.94f + 0.12f * hashUnit(key >> 7);
@@ -4761,9 +4808,9 @@ static int ultraSideAt(int i, int c) {
 static bool ultraRoofThings(Scene3dMesh *out, GroundScratch *scratch, int mx,
                             int my, float roofY, const ULook *look,
                             const uint8_t tint[4]) {
-  static const Rgb kMetal = { SCENE3D_PAL_STONE_LIGHT };
-  static const Rgb kDark = { SCENE3D_PAL_STEEL };
-  static const Rgb kTank = { SCENE3D_PAL_RUST };
+  const Rgb kMetal = PALRGB(STONE_LIGHT);
+  const Rgb kDark = PALRGB(STEEL);
+  const Rgb kTank = PALRGB(RUST);
   uint32_t h = hashSquare(mx, my, 751u);
   float cx = (float)mx + 0.32f + 0.36f * hashUnit(h >> 4);
   float cz = (float)my + 0.32f + 0.36f * hashUnit(h >> 11);
@@ -5241,8 +5288,8 @@ static bool ultraStrew(Scene3dMesh *out, GroundScratch *scratch,
                        float fz0, float fx1, float fz1, const float *floorY,
                        int count, uint32_t salt, const Rgb brick,
                        const uint8_t tint[4]) {
-  static const Rgb kConcrete = { SCENE3D_PAL_CONCRETE };
-  static const Rgb kCharred = { SCENE3D_PAL_CHAR };
+  const Rgb kConcrete = PALRGB(CONCRETE);
+  const Rgb kCharred = PALRGB(CHAR);
   bool ok = true;
   int b;
   for (b = 0; b < count && ok; b++) {
@@ -5297,7 +5344,7 @@ static bool ultraHeap(Scene3dMesh *out, const SoftCtx *ctx, int mx, int my,
                       float fx0, float fz0, float fx1, float fz1, float tall,
                       const float *floorY, uint32_t salt, const Rgb brick,
                       const uint8_t tint[4]) {
-  static const Rgb kDust = { SCENE3D_PAL_DUST };
+  const Rgb kDust = PALRGB(DUST);
   /* How high each ring of the heap stands: the edge, then rounding up. */
   static const float kRise[5] = { 0.0f, 0.55f, 1.0f, 0.55f, 0.0f };
   float pos[5][5][3];
@@ -5366,8 +5413,8 @@ typedef struct UWreckWall {
 static bool ultraWreckWall(Scene3dMesh *out, GroundScratch *scratch, int mx,
                            int my, int i, const UWreckWall *w,
                            const uint8_t tint[4]) {
-  static const Rgb kPlaster = { SCENE3D_PAL_RENDER };
-  static const Rgb kSoot = { SCENE3D_PAL_CHAR };
+  const Rgb kPlaster = PALRGB(RENDER);
+  const Rgb kSoot = PALRGB(CHAR);
   const GroundEdge *e = &kEdges[i];
   const ULook *look = w->look;
   float node[6], at[6], tl[5], tr[5];
@@ -5573,9 +5620,9 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
                        const SoftCtx *ctx, int mx, int my,
                        const GroundSquare *mine, const GroundSquare next[8],
                        const uint8_t *heights, const uint8_t tint[4]) {
-  static const Rgb kFloor = { SCENE3D_PAL_RUBBLE };
-  static const Rgb kSoot = { SCENE3D_PAL_CHAR };
-  static const Rgb kBoards = { SCENE3D_PAL_WOOD };
+  const Rgb kFloor = PALRGB(RUBBLE);
+  const Rgb kSoot = PALRGB(CHAR);
+  const Rgb kBoards = PALRGB(WOOD);
   static const int kGrid[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
   ULook look;
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
@@ -5904,7 +5951,7 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
                         const GroundSquare *mine, const GroundSquare next[8],
                         const OverviewMap *om, const uint8_t tint[4]) {
   /* The core: broken brick and mortar, whatever the wall's face is. */
-  static const Rgb kCore = { SCENE3D_PAL_RUBBLE };
+  const Rgb kCore = PALRGB(RUBBLE);
   ULook look;
   USide face;
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
@@ -7145,14 +7192,11 @@ static bool utOut(UTree *t, const UtPlant *p) {
 
 /* The colours of a kind of tree, which utSetUp moves by its stand's tone and
  * its own, the palette's (scene3d_palette.h). */
-static const Rgb kUtLeaf[2] = { { SCENE3D_PAL_LEAF },
-                                { SCENE3D_PAL_LEAF_DARK } };
-static const Rgb kUtWood[2] = { { SCENE3D_PAL_WOOD },
-                                { SCENE3D_PAL_BRICK_DARK } };
-static const Rgb kUtAutumn[4] = { { SCENE3D_PAL_LEAF_AUTUMN },
-                                  { SCENE3D_PAL_GRASS_DRY },
-                                  { SCENE3D_PAL_LEAF_RUST },
-                                  { SCENE3D_PAL_REED } };
+static const int kUtLeaf[2] = { SCENE3D_PALI_LEAF, SCENE3D_PALI_LEAF_DARK };
+static const int kUtWood[2] = { SCENE3D_PALI_WOOD, SCENE3D_PALI_BRICK_DARK };
+static const int kUtAutumn[4] = { SCENE3D_PALI_LEAF_AUTUMN,
+                                  SCENE3D_PALI_GRASS_DRY,
+                                  SCENE3D_PALI_LEAF_RUST, SCENE3D_PALI_REED };
 
 /* Sets up a tree of `kind` standing at (x, y, z) on square (mx, my), the
  * built-in tree's heading and scale its own. */
@@ -7226,9 +7270,10 @@ static void utSetUp(UTree *t, Scene3dMesh *out, int mx, int my, int slot,
   /* Its colours: its kind's, in its stand's tone and its own. */
   t->autumn = kind == UT_BROADLEAF && utUnit(h, 1u) < 0.008f + 0.025f * warm;
   for (c = 0; c < 3; c++) {
-    const Rgb *leaf = t->autumn ? &kUtAutumn[(h >> 24) % 4u] : &kUtLeaf[kind];
+    const Rgb *leaf = t->autumn ? &PALC(kUtAutumn[(h >> 24) % 4u])
+                                : &PALC(kUtLeaf[kind]);
     t->leaf[c] = (float)(*leaf)[c] * bright * own;
-    t->wood[c] = (float)kUtWood[kind][c] * (0.9f + 0.2f * hashUnit(h >> 6));
+    t->wood[c] = (float)PALC(kUtWood[kind])[c] * (0.9f + 0.2f * hashUnit(h >> 6));
   }
   if (!t->autumn) {
     t->leaf[0] *= 1.0f - 0.22f * cool + 0.20f * warm;
@@ -7246,9 +7291,9 @@ static void utColours(UtPlant *p, const UTree *t, const Rgb dark,
                       const Rgb pale) {
   int c;
   for (c = 0; c < 3; c++) {
-    float base = (float)kUtLeaf[t->kind][c];
+    float base = (float)PALC(kUtLeaf[t->kind])[c];
     float f = base > 0.0f ? t->leaf[c] / base : 1.0f;
-    float w = (float)kUtWood[t->kind][c];
+    float w = (float)PALC(kUtWood[t->kind])[c];
     float fw = w > 0.0f ? t->wood[c] / w : 1.0f;
     if (t->autumn) {
       p->leaf[0][c] = t->leaf[c] * 0.70f;
@@ -7264,12 +7309,12 @@ static void utColours(UtPlant *p, const UTree *t, const Rgb dark,
   }
 }
 
-static const Rgb kUtLeafDark = { SCENE3D_PAL_LEAF_DARK };
-static const Rgb kUtLeafMid = { SCENE3D_PAL_LEAF };
-static const Rgb kUtLeafLight = { SCENE3D_PAL_LEAF_LIGHT };
-static const Rgb kUtBark = { SCENE3D_PAL_WOOD };
-static const Rgb kUtSplit = { SCENE3D_PAL_WOOD_PALE };
-static const Rgb kUtEarth = { SCENE3D_PAL_SOIL_DARK };
+#define UT_LEAF_DARK  PALC(SCENE3D_PALI_LEAF_DARK)
+#define UT_LEAF_MID   PALC(SCENE3D_PALI_LEAF)
+#define UT_LEAF_LIGHT PALC(SCENE3D_PALI_LEAF_LIGHT)
+#define UT_BARK       PALC(SCENE3D_PALI_WOOD)
+#define UT_SPLIT      PALC(SCENE3D_PALI_WOOD_PALE)
+#define UT_EARTH      PALC(SCENE3D_PALI_SOIL_DARK)
 
 /* A broadleaf: a trunk that splits into two or three limbs, each with a
  * twig or two, out to `clumps` separate balls of leaves set round a hollow
@@ -7473,7 +7518,7 @@ static void utLayOut(UtPlant *p, const UTree *t, int kind, float low) {
   switch (kind) {
     case UP_FIR: {
       float tall = 0.80f + 0.55f * utUnit(s, 900u);
-      utColours(p, t, kUtLeafDark, kUtLeafDark, kUtLeafMid, kUtBark, kUtSplit);
+      utColours(p, t, UT_LEAF_DARK, UT_LEAF_DARK, UT_LEAF_MID, UT_BARK, UT_SPLIT);
       /* Darker still underneath. */
       for (c = 0; c < 3; c++) p->leaf[0][c] *= 0.72f;
       utFir(p, s, tall > 1.05f ? 6 : 5, tall, 0.24f + 0.05f * utUnit(s, 901u),
@@ -7481,16 +7526,16 @@ static void utLayOut(UtPlant *p, const UTree *t, int kind, float low) {
       break;
     }
     case UP_SNAPPED:
-      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utColours(p, t, UT_LEAF_DARK, UT_LEAF_MID, UT_LEAF_LIGHT, UT_BARK, UT_SPLIT);
       utSnapped(p, s, 0.34f + 0.26f * utUnit(s, 900u),
                 0.040f + 0.010f * utUnit(s, 901u), 2 + (int)(utHash(s, 902u) % 2u));
       break;
     case UP_STUMP:
-      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utColours(p, t, UT_LEAF_DARK, UT_LEAF_MID, UT_LEAF_LIGHT, UT_BARK, UT_SPLIT);
       utStump(p, s, 0.06f + 0.05f * utUnit(s, 900u), 0.045f + 0.012f * utUnit(s, 901u));
       break;
     default: /* UP_CLUMP */
-      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utColours(p, t, UT_LEAF_DARK, UT_LEAF_MID, UT_LEAF_LIGHT, UT_BARK, UT_SPLIT);
       utClumpTree(p, s, 6 + (int)(utHash(s, 900u) % 3u),
                   0.25f + 0.05f * utUnit(s, 901u) - 0.06f * low,
                   0.20f + 0.03f * utUnit(s, 902u), 0.095f, 0.052f);
@@ -7816,10 +7861,10 @@ static bool utLying(Scene3dMesh *out, const UtDeadwood *d, int mx, int my,
   for (c = 0; c < 3; c++) {
     /* Weathered: greyer and paler than a standing trunk's bark on top. */
     float grey = 0.90f + 0.2f * utUnit(s, 3u);
-    bark[c] = ((float)kUtBark[c] * 0.6f + (float)kUtSplit[c] * 0.4f) * grey;
-    darker[c] = (float)kUtBark[c] * 0.70f;
-    pale[c] = (float)kUtSplit[c];
-    earth[c] = (float)kUtEarth[c];
+    bark[c] = ((float)UT_BARK[c] * 0.6f + (float)UT_SPLIT[c] * 0.4f) * grey;
+    darker[c] = (float)UT_BARK[c] * 0.70f;
+    pale[c] = (float)UT_SPLIT[c];
+    earth[c] = (float)UT_EARTH[c];
   }
   t.form = UT_WHOLE;
   if (!utTube(&t, a, b, r0, r1, fir ? 5 : 3, utUnit(s, 4u) * PI_F, 0.0f,
@@ -7982,7 +8027,8 @@ static int felledLook(const UTree *t) {
   float ratio;
   if (t->autumn) return 3;
   ratio = t->leaf[2] / (t->leaf[1] > 1.0f ? t->leaf[1] : 1.0f) /
-          ((float)kUtLeaf[t->kind][2] / (float)kUtLeaf[t->kind][1]);
+          ((float)PALC(kUtLeaf[t->kind])[2] /
+           (float)PALC(kUtLeaf[t->kind])[1]);
   return ratio > 1.12f ? 0 : ratio < 0.88f ? 2 : 1;
 }
 
@@ -8039,8 +8085,9 @@ bool scene3dGroundFelledModel(Scene3dMesh *out, int which) {
   cool = kTone[look] < 0.0f ? -kTone[look] : 0.0f;
   warm = kTone[look] > 0.0f ? kTone[look] : 0.0f;
   for (c = 0; c < 3; c++) {
-    t.leaf[c] = (float)(t.autumn ? kUtAutumn[0][c] : kUtLeaf[colourKind][c]);
-    t.wood[c] = (float)kUtWood[colourKind][c];
+    t.leaf[c] = (float)(t.autumn ? PALC(kUtAutumn[0])[c]
+                                 : PALC(kUtLeaf[colourKind])[c]);
+    t.wood[c] = (float)PALC(kUtWood[colourKind])[c];
   }
   if (!t.autumn) {
     t.leaf[0] *= 1.0f - 0.22f * cool + 0.20f * warm;
@@ -8050,7 +8097,7 @@ bool scene3dGroundFelledModel(Scene3dMesh *out, int which) {
   if (plant == UP_STUMP) {
     /* Its top where a felled tree snaps off. */
     memset(&p, 0, sizeof p);
-    utColours(&p, &t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+    utColours(&p, &t, UT_LEAF_DARK, UT_LEAF_MID, UT_LEAF_LIGHT, UT_BARK, UT_SPLIT);
     utStump(&p, t.seed, UT_FELLED_SNAP, 0.046f);
     utExtent(&p);
   } else {
@@ -8967,9 +9014,9 @@ static void ultraBladeColours(float x, float z, float shade, float hue,
                               const uint8_t tint[4], uint8_t foot[4],
                               uint8_t tip[4]) {
   /* The palette's grass, lush to dry (scene3d_palette.h), 0..255. */
-  static const float kLushA[3] = { SCENE3D_PAL_GRASS };
-  static const float kLushB[3] = { SCENE3D_PAL_GRASS_LIGHT };
-  static const float kStraw[3] = { SCENE3D_PAL_GRASS_DRY };
+  const float kLushA[3] = PALRGB(GRASS);
+  const float kLushB[3] = PALRGB(GRASS_LIGHT);
+  const float kStraw[3] = PALRGB(GRASS_DRY);
   static const float kBluer[3] = { 0.86f, 0.92f, 0.95f };
   static const float kYellower[3] = { 1.10f, 1.05f, 0.92f };
   float dry = ultraDryness(x, z);
@@ -9361,14 +9408,14 @@ static bool ultraFloorSpot(int mx, int my, int k, uint32_t salt, float clear,
 static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
                              int my, bool firs, const SoftCtx *soft,
                              const uint8_t tint[4]) {
-  static const Rgb kMoss = { SCENE3D_PAL_MOSS },
-                   kMossLow = { SCENE3D_PAL_GRASS_SHADE };
-  static const Rgb kStone = { SCENE3D_PAL_STONE },
-                   kStoneTop = { SCENE3D_PAL_STONE_LIGHT };
-  static const Rgb kBark = { SCENE3D_PAL_WOOD },
-                   kCut = { SCENE3D_PAL_WOOD_PALE };
-  static const Rgb kFernLow = { SCENE3D_PAL_LEAF_DARK },
-                   kFernTip = { SCENE3D_PAL_LEAF };
+  const Rgb kMoss = PALRGB(MOSS),
+                   kMossLow = PALRGB(GRASS_SHADE);
+  const Rgb kStone = PALRGB(STONE),
+                   kStoneTop = PALRGB(STONE_LIGHT);
+  const Rgb kBark = PALRGB(WOOD),
+                   kCut = PALRGB(WOOD_PALE);
+  const Rgb kFernLow = PALRGB(LEAF_DARK),
+                   kFernTip = PALRGB(LEAF);
   float trunk[SCENE3D_TREES_PER_SQUARE][2];
   UtDeadwood wood[UT_DEADWOOD_MAX];
   uint32_t h = hashSquare(mx, my, 1801u);
@@ -9499,9 +9546,9 @@ static float ultraGrassWorn(float x, float z) {
 static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
                               const GroundSquare *mine, uint8_t flags,
                               const SoftCtx *soft, const uint8_t tint[4]) {
-  static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
-                   kWeedTip = { SCENE3D_PAL_GRASS };
-  static const Rgb kMoss = { SCENE3D_PAL_MOSS };
+  const Rgb kWeedLow = PALRGB(GRASS_SHADE),
+                   kWeedTip = PALRGB(GRASS);
+  const Rgb kMoss = PALRGB(MOSS);
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 1901u);
   /* Along the joint between the square's two rows of slabs. */
@@ -9528,8 +9575,8 @@ static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
  * grows up there: a sound wall's top stays clean stone. */
 static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
                                const uint8_t tint[4]) {
-  static const Rgb kMoss = { SCENE3D_PAL_MOSS },
-                   kMossLow = { SCENE3D_PAL_GRASS_SHADE };
+  const Rgb kMoss = PALRGB(MOSS),
+                   kMossLow = PALRGB(GRASS_SHADE);
   uint32_t h = hashSquare(mx, my, 1931u);
   bool ok = true;
   if (hashUnit(h) < 0.33f) {
@@ -9558,20 +9605,20 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                               const SoftCtx *soft, const OverviewMap *om,
                               bool firs, const uint8_t tint[4]) {
   /* The palette's (scene3d_palette.h). */
-  static const Rgb kBushLow = { SCENE3D_PAL_GRASS_SHADE },
-                   kBushTop = { SCENE3D_PAL_LEAF_LIGHT };
-  static const Rgb kFernLow = { SCENE3D_PAL_LEAF_DARK },
-                   kFernTip = { SCENE3D_PAL_LEAF };
-  static const Rgb kReedLow = { SCENE3D_PAL_REED },
-                   kReedTip = { SCENE3D_PAL_GRASS_DRY };
-  static const Rgb kStone = { SCENE3D_PAL_STONE },
-                   kStoneTop = { SCENE3D_PAL_STONE_LIGHT };
-  static const Rgb kClod = { SCENE3D_PAL_SOIL };
-  static const Rgb kPetal[5] = { { SCENE3D_PAL_FLOWER_PALE },
-                                 { SCENE3D_PAL_FLOWER_YELLOW },
-                                 { SCENE3D_PAL_ROOF_SLATE },
-                                 { SCENE3D_PAL_FLOWER_RED },
-                                 { SCENE3D_PAL_FOAM } };
+  const Rgb kBushLow = PALRGB(GRASS_SHADE),
+                   kBushTop = PALRGB(LEAF_LIGHT);
+  const Rgb kFernLow = PALRGB(LEAF_DARK),
+                   kFernTip = PALRGB(LEAF);
+  const Rgb kReedLow = PALRGB(REED),
+                   kReedTip = PALRGB(GRASS_DRY);
+  const Rgb kStone = PALRGB(STONE),
+                   kStoneTop = PALRGB(STONE_LIGHT);
+  const Rgb kClod = PALRGB(SOIL);
+  const Rgb kPetal[5] = { PALRGB(FLOWER_PALE),
+                                 PALRGB(FLOWER_YELLOW),
+                                 PALRGB(ROOF_SLATE),
+                                 PALRGB(FLOWER_RED),
+                                 PALRGB(FOAM) };
   Rgb rgb;
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 1301u);
@@ -9637,8 +9684,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
         float lz = sinf(a) * 0.03f - 0.32f * 0.035f;
         float x = (float)mx + fx, z = (float)my + fz;
         uint32_t first = out->vertCount;
-        static const Rgb kSeed = { SCENE3D_PAL_GRASS_DRY },
-                         kSeedTip = { SCENE3D_PAL_FLOWER_PALE };
+        const Rgb kSeed = PALRGB(GRASS_DRY),
+                         kSeedTip = PALRGB(FLOWER_PALE);
         uint8_t foot[4], head[4], headTip[4];
         ultraBladeColours(x, z, 0.95f, 0.8f, tint, foot, tip);
         follow(rgb, kSeed, kBuiltIn.grass, gColours->grass);
@@ -9657,8 +9704,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       }
       if (ok && hashUnit(h >> 11) < 0.25f) {
         /* A low weed with broad dark leaves, plantain or dock. */
-        static const Rgb kLeaf = { SCENE3D_PAL_GRASS_SHADE },
-                         kLeafMiddle = { SCENE3D_PAL_GRASS };
+        const Rgb kLeaf = PALRGB(GRASS_SHADE),
+                         kLeafMiddle = PALRGB(GRASS);
         uint32_t hw = hashSquare(mx, my, 1481u);
         float fx = 0.12f + 0.76f * hashUnit(hw), fz = 0.12f + 0.76f * hashUnit(hw >> 8);
         uint32_t first = out->vertCount;
@@ -9676,11 +9723,11 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
     /* Wild flowers in small drifts of one colour: little heads clustered on
        thin stems, pale at the rim and the colour of the middle at the top. */
     if (!worn && hashUnit(h >> 4) < 0.24f) {
-      static const Rgb kMiddle[5] = { { SCENE3D_PAL_FLOWER_YELLOW },
-                                      { SCENE3D_PAL_LEAF_AUTUMN },
-                                      { SCENE3D_PAL_FLOWER_PALE },
-                                      { SCENE3D_PAL_BRICK_DARK },
-                                      { SCENE3D_PAL_FLOWER_YELLOW } };
+      const Rgb kMiddle[5] = { PALRGB(FLOWER_YELLOW),
+                                      PALRGB(LEAF_AUTUMN),
+                                      PALRGB(FLOWER_PALE),
+                                      PALRGB(BRICK_DARK),
+                                      PALRGB(FLOWER_YELLOW) };
       int kind = (int)((h >> 12) % 5u);
       const uint8_t *petal = kPetal[kind];
       int heads = 2 + (int)((h >> 15) % 3u);
@@ -9714,8 +9761,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       int tufts = drift > 0.62f ? 2 : drift > 0.45f ? 1 : 0;
       if (bare > 0.5f) tufts = 0;
       for (i = 0; i < tufts && ok; i++) {
-        static const Rgb kTuftLow = { SCENE3D_PAL_GRASS },
-                         kTuftTip = { SCENE3D_PAL_GRASS_DRY };
+        const Rgb kTuftLow = PALRGB(GRASS),
+                         kTuftTip = PALRGB(GRASS_DRY);
         uint32_t ht = hashSquare(mx, my, 1491u + (uint32_t)i * 7u);
         float fx = 0.12f + 0.76f * hashUnit(ht), fz = 0.12f + 0.76f * hashUnit(ht >> 8);
         uint8_t foot[4];
@@ -9822,9 +9869,9 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
        square in ten a log half sunk in the mud. */
     count = (int)((h >> 5) % 3u);
     for (i = 0; i < count && ok; i++) {
-      static const Rgb kTussock = { SCENE3D_PAL_GRASS_DRY },
-                       kTussockLow = { SCENE3D_PAL_REED },
-                       kMossTop = { SCENE3D_PAL_MOSS };
+      const Rgb kTussock = PALRGB(GRASS_DRY),
+                       kTussockLow = PALRGB(REED),
+                       kMossTop = PALRGB(MOSS);
       uint32_t ht = hashSquare(mx, my, 1961u + (uint32_t)i);
       float fx = 0.15f + 0.7f * hashUnit(ht), fz = 0.15f + 0.7f * hashUnit(ht >> 8);
       float radius = 0.06f + 0.04f * hashUnit(ht >> 12);
@@ -9834,8 +9881,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                      0.85f + 0.25f * hashUnit(ht >> 22), tint);
     }
     if (ok && hashUnit(h >> 9) < 0.10f) {
-      static const Rgb kBark = { SCENE3D_PAL_WOOD },
-                       kCut = { SCENE3D_PAL_WOOD_PALE };
+      const Rgb kBark = PALRGB(WOOD),
+                       kCut = PALRGB(WOOD_PALE);
       uint32_t hl = hashSquare(mx, my, 1971u);
       float fx = 0.35f + 0.3f * hashUnit(hl), fz = 0.35f + 0.3f * hashUnit(hl >> 8);
       float r = 0.026f + 0.01f * hashUnit(hl >> 12);
@@ -9850,8 +9897,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
     /* Weeds come up through the rubble, and a dock or two. */
     count = (int)(h % 3u);
     for (i = 0; i < count && ok; i++) {
-      static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
-                       kWeedTip = { SCENE3D_PAL_GRASS };
+      const Rgb kWeedLow = PALRGB(GRASS_SHADE),
+                       kWeedTip = PALRGB(GRASS);
       uint32_t hw = hashSquare(mx, my, 1981u + (uint32_t)i);
       float fx = 0.1f + 0.8f * hashUnit(hw), fz = 0.1f + 0.8f * hashUnit(hw >> 8);
       shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(hw >> 12), tint);
@@ -9882,8 +9929,8 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       if (verge) spots[spare++] = i;
     }
     for (i = 0; i < 2 && ok && spare > 0; i++) {
-      static const Rgb kWeedLow = { SCENE3D_PAL_GRASS_SHADE },
-                       kWeedTip = { SCENE3D_PAL_GRASS_DRY };
+      const Rgb kWeedLow = PALRGB(GRASS_SHADE),
+                       kWeedTip = PALRGB(GRASS_DRY);
       uint32_t hv = hashSquare(mx, my, 2001u + (uint32_t)i);
       int at = spots[(hv >> 4) % (uint32_t)spare];
       float fx = kVerge[at][0] + (hashUnit(hv >> 8) - 0.5f) * (at < 4 ? 0.06f : 0.3f);
@@ -10010,8 +10057,8 @@ static bool ultraRock(Scene3dMesh *out, GroundScratch *scratch, float x,
   static const float kRingOut[3] = { 1.0f, 0.93f, 0.58f };
   static const float kRingLean[3] = { 0.15f, 0.45f, 1.1f };
   static const float kRingShade[3] = { 0.78f, 0.95f, 1.06f };
-  static const Rgb kRock = { SCENE3D_PAL_STONE_LIGHT },
-                   kRockCool = { SCENE3D_PAL_STONE };
+  const Rgb kRock = PALRGB(STONE_LIGHT),
+                   kRockCool = PALRGB(STONE);
   float tall = radius * (0.55f + 0.55f * hashUnit(h >> 3));
   float foot = s->y - radius * 0.35f;
   float height = tall + radius * 0.35f;
@@ -10822,6 +10869,7 @@ static bool addUnseen(Scene3dMesh *out, const OverviewMap *om,
 typedef struct GroundLook {
   const Scene3dGroundColours *colours;
   uint32_t                    surfaces;
+  const Scene3dPalette       *palette;
   bool                        miniature;
   bool                        detail;
   bool                        dims;
@@ -10837,6 +10885,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
  * build's lists point into the record. */
 static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
   look->colours = coloursOf(seen);
+  look->palette = paletteOf(seen);
   look->surfaces = surfacesOf(seen);
   look->miniature = seen != NULL ? seen->miniature == 1 : gProcessMiniature;
   look->detail = seen != NULL && seen->detail != 0 ? seen->detail == 2
@@ -10948,6 +10997,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gBuildDims = look->dims;
   gBuild = build;
   useColours(look->colours, look->surfaces);
+  gPalette = look->palette;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   gMiniature = atlas == NULL && look->miniature;
   gShore = gMiniature && gSurfaces == 0;
@@ -11031,6 +11081,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
      before there were builder threads; a builder's thread with the
      built-in ones, so that it never reads what the caller's thread sets. */
   useColours(build->job != NULL && !build->fill ? &kBuiltIn : NULL, 0);
+  gPalette = build->job != NULL && !build->fill ? &kScene3dPaletteBuiltIn
+                                                : paletteOf(NULL);
   return ok;
 }
 

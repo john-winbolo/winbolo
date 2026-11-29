@@ -863,15 +863,30 @@ static void view3dSightAndFocus() {
                      "greyed and cooled. 100% is the look as it has always "
                      "been; 0% draws it in full colour, as if in sight.");
 
+    /* The blurs as drawn: the player's own, or the skin's until they choose
+     * one. */
+    int shownSight, shownFocus, shownStrength;
+    gameFrontView3dBlurs(&shownSight, &shownFocus, &shownStrength);
+
     ImGui::BeginDisabled(!finished);
-    int blur = gameFrontView3dSightBlur;
+    int blur = shownSight;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
     if (ImGui::SliderInt("Blur ground out of sight", &blur, 0,
                          VIEW3D_SIGHT_BLUR_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dSightBlur = blur;
+        gameFrontView3dSightBlurChosen = true;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    if (gameFrontView3dSightBlurChosen) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Skin's##sightblur")) {
+            gameFrontView3dSightBlurChosen = false;
+            gameFrontSaveCurrentPrefs();
+        }
+        view3dHelpTooltip("Use the skin's choice, or the built-in where the "
+                          "skin makes none.");
+    }
     view3dHelpTooltip(finished
                           ? "How much ground your side cannot see now is "
                             "blurred, as if a little out of focus; what is in "
@@ -893,11 +908,23 @@ static void view3dSightAndFocus() {
                             "By distance from the tank",
                             "Band across the ground",
                             "By distance, close in only" };
-    int kind = gameFrontView3dFocusBlur;
+    int kind = shownFocus;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
     if (ImGui::Combo("Focus blur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
+        /* Choosing one keeps the strength as it was drawn. */
         gameFrontView3dFocusBlur = kind;
+        gameFrontView3dFocusStrength = shownStrength;
+        gameFrontView3dFocusBlurChosen = true;
         gameFrontSaveCurrentPrefs();
+    }
+    if (gameFrontView3dFocusBlurChosen) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Skin's##focusblur")) {
+            gameFrontView3dFocusBlurChosen = false;
+            gameFrontSaveCurrentPrefs();
+        }
+        view3dHelpTooltip("Use the skin's focus blur and strength, or the "
+                          "built-in where the skin makes none.");
     }
     view3dHelpTooltip(ultra
                           ? "Blur that makes the map look like a model "
@@ -909,12 +936,14 @@ static void view3dSightAndFocus() {
                             "tank."
                           : "Needs Ultra quality.");
     ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
-    int strength = gameFrontView3dFocusStrength;
+    int strength = shownStrength;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
     if (ImGui::SliderInt("Focus blur strength", &strength, 0,
                          VIEW3D_FOCUS_STRENGTH_MAX, "%d%%",
                          ImGuiSliderFlags_AlwaysClamp)) {
         gameFrontView3dFocusStrength = strength;
+        gameFrontView3dFocusBlur = kind;
+        gameFrontView3dFocusBlurChosen = true;
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
     view3dHelpTooltip(ultra ? "How strong the focus blur is. 100% is its own "

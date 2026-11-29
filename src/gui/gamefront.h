@@ -1251,6 +1251,22 @@ extern int   gameFrontView3dSightBlur;
 extern bool  gameFrontView3dSightLine;
 extern int   gameFrontView3dFocusBlur;
 extern int   gameFrontView3dFocusStrength;
+/* Whether the player has chosen the blur of ground out of sight, and the
+   focus blur with its strength. Until they have, the active skin's choice
+   ([Scene3d] SightBlur, FocusBlur and FocusBlurStrength) is drawn, or the
+   built-in where the skin makes none, and the values above are not saved. */
+extern bool  gameFrontView3dSightBlurChosen;
+extern bool  gameFrontView3dFocusBlurChosen;
+
+/*********************************************************
+ *NAME:          gameFrontView3dBlurs
+ *PURPOSE:
+ * The blurs the 3D view draws with: each the player's where they have
+ * chosen it, or else the active skin's, or else the built-in. In the
+ * settings' own units: percent of the sight blur, VIEW3D_FOCUS_* and percent
+ * of the focus blur's strength. Any pointer may be NULL.
+ *********************************************************/
+void gameFrontView3dBlurs(int *sightBlur, int *focusBlur, int *focusStrength);
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */

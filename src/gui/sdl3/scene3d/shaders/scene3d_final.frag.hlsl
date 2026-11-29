@@ -74,7 +74,9 @@ cbuffer FinalUniforms : register(b0, space3) {
                             cosine of how far round it the clouds overhead
                             are kept off it */
   float4 uTone;          /* x: 1 folds brightness over white back as ultra
-                            quality does (filmFold); yzw not used */
+                            quality does (filmFold); y: the palette's
+                            GradeColour (SCENE3D_GRADE_COLOUR, or the
+                            skin's); zw not used */
   /* Ultra quality's finish (ultraMain). With it the eye, the way it looks,
    * the way to the sun and uInvViewProj are filled whether there are clouds
    * or not. */
@@ -480,7 +482,7 @@ float3 ultraGrade(float3 colour, float2 uv) {
   colour *= graded / max(l, 1e-4);
   l = graded;
   float middle = saturate(4.0 * l * (1.0 - l));
-  colour = max(l + (colour - l) * (1.0 + SCENE3D_GRADE_COLOUR * middle), 0.0);
+  colour = max(l + (colour - l) * (1.0 + uTone.y * middle), 0.0);
   float lightPart = smoothstep(0.45, 1.0, l);
   float shadePart = 1.0 - smoothstep(0.04, 0.40, l);
   colour *= lerp(float3(1.0, 1.0, 1.0), float3(1.035, 1.005, 0.955), lightPart);

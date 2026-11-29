@@ -109,6 +109,12 @@ typedef struct Scene3dGpuFrame {
                             are; 0 and 1 are both the game's faint line */
   uint32_t quality;     /* SCENE3D_QUALITY_*; 0 is medium */
   uint32_t style;       /* SCENE3D_STYLE_*, the skin's look; 0 is plain */
+  const Scene3dPalette *palette; /* the miniature look's palette, NULL for
+                                    the built-in; read while the frame is
+                                    begun */
+  uint8_t materials[SCENE3D_MATSLOTS]; /* the miniature look's
+                                    material for each slot
+                                    (SCENE3D_MATSLOT_*), 0 the built-in */
   float focus[3];       /* with SCENE3D_FRAME_FOCUS, a place the blur at the
                            top and bottom of the picture leaves sharp: the
                            player's tank. Without it, the middle of the

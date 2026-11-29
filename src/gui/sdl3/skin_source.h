@@ -117,6 +117,9 @@ typedef struct SkinInfo {
                                    when the section is absent */
     SkinScene3d    scene3d;     /* [Scene3d], the 3D view's world colours,
                                    every entry absent when the section is */
+    SkinScene3dPalette scene3dPalette; /* [Scene3dPalette], the miniature
+                                          look's palette, every entry
+                                          absent when the section is */
 } SkinInfo;
 
 /* One skin found on disk. Fixed size: nothing to free. */
@@ -194,7 +197,7 @@ bool        skinSourceReadHead(SkinSource *src, const char *relName,
  * NAME:          skinSourceReadIni
  * PURPOSE:
  *   Fills out from the skin's skin.ini: its [Skin],
- *   [MapPalette] and [Scene3d] sections.
+ *   [MapPalette], [Scene3d] and [Scene3dPalette] sections.
  *   Clears out first, so a missing ini leaves it empty and
  *   recommendedFilter SKIN_FILTER_NONE. Parsed once per
  *   source and cached, so calling it every frame is a

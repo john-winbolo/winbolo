@@ -70,8 +70,20 @@ typedef struct Scene3dKey {
 #define WORD_KEY(name, field, words) \
     { name, offsetof(SkinScene3d, field), 1.0f, 0.0f, words }
 
-/* The names of Look's values, SKIN_LOOK_PLAIN first. */
+/* The names of Look's values, SKIN_LOOK_PLAIN first, and of FocusBlur's, in
+   the order of SCENE3D_FOCUS_*. */
 static const char *const kLookWords[] = {"Plain", "Miniature", NULL};
+static const char *const kFocusWords[] = {"TopAndBottom", "Off", "Depth",
+                                          "Band", "Close", NULL};
+/* Each material slot's choices, the built-in first (SCENE3D_MATSLOT_* in
+   scene3d/scene3d_types.h). */
+static const char *const kWallWords[] = {"Brick", "Render", "Plain", NULL};
+static const char *const kRoofWords[] = {"Tiles", "Plain", NULL};
+static const char *const kFlatRoofWords[] = {"Felt", "Plain", NULL};
+static const char *const kStoneWords[] = {"Stone", "Plain", NULL};
+static const char *const kRoadWords[] = {"Asphalt", "Plain", NULL};
+static const char *const kPavingWords[] = {"Slabs", "Plain", NULL};
+static const char *const kDeckWords[] = {"Planks", "Plain", NULL};
 
 static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("SkyTop",       skyTop),
@@ -186,6 +198,19 @@ static const Scene3dKey kScene3dKeys[] = {
     NUMBER_KEY("CloudsEast",        cloudsEast,
                SKIN_SCENE3D_CLOUDS_EAST_MIN, SKIN_SCENE3D_CLOUDS_EAST_MAX),
     WORD_KEY("Look",                look, kLookWords),
+    WORD_KEY("FocusBlur",           focusBlur, kFocusWords),
+    NUMBER_KEY("FocusBlurStrength", focusBlurStrength,
+               SKIN_SCENE3D_FOCUS_STRENGTH_MIN,
+               SKIN_SCENE3D_FOCUS_STRENGTH_MAX),
+    NUMBER_KEY("SightBlur",         sightBlur,
+               SKIN_SCENE3D_SIGHT_BLUR_MIN, SKIN_SCENE3D_SIGHT_BLUR_MAX),
+    WORD_KEY("WallMaterial",        material[0], kWallWords),
+    WORD_KEY("RoofMaterial",        material[1], kRoofWords),
+    WORD_KEY("FlatRoofMaterial",    material[2], kFlatRoofWords),
+    WORD_KEY("StoneMaterial",       material[3], kStoneWords),
+    WORD_KEY("RoadMaterial",        material[4], kRoadWords),
+    WORD_KEY("PavingMaterial",      material[5], kPavingWords),
+    WORD_KEY("DeckMaterial",        material[6], kDeckWords),
 #undef MARK_SIZE_KEY
 #undef MARK_GLOW_KEY
 #undef HEIGHT_KEY
@@ -225,7 +250,7 @@ void skinScene3dClear(SkinScene3d *out) {
         if (keyIsNumber(&kScene3dKeys[i])) {
             *(float *)at = SKIN_NUMBER_NONE;
         } else if (keyIsWord(&kScene3dKeys[i])) {
-            *(int32_t *)at = SKIN_LOOK_NONE;
+            *(int32_t *)at = SKIN_CHOICE_NONE;
         } else {
             *(int32_t *)at = SKIN_COLOUR_NONE;
         }
@@ -289,7 +314,7 @@ int skinScene3dCount(const SkinScene3d *in) {
         if (keyIsNumber(&kScene3dKeys[i])) {
             if (SKIN_NUMBER_SET(*(const float *)at)) n++;
         } else if (keyIsWord(&kScene3dKeys[i])) {
-            if (*(const int32_t *)at != SKIN_LOOK_NONE) n++;
+            if (*(const int32_t *)at != SKIN_CHOICE_NONE) n++;
         } else if (*(const int32_t *)at != SKIN_COLOUR_NONE) {
             n++;
         }
@@ -301,12 +326,16 @@ int skinScene3dCount(const SkinScene3d *in) {
    and colour of this section comes near. */
 #define LINE_MAX_BYTES 256
 
-void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out) {
+/* Calls apply with every key and value of the section named header (with
+   its brackets) in skin.ini's text, len bytes of it. */
+static void walkSection(const char *text, size_t len, const char *header,
+                        void (*apply)(void *out, const char *key,
+                                      const char *value),
+                        void *out) {
+    size_t headerLen = SDL_strlen(header);
     bool   inSection = false;
     size_t at = 0;
 
-    if (out == NULL) return;
-    skinScene3dClear(out);
     if (text == NULL) return;
     while (at < len && text[at] != '\0') {
         char   line[LINE_MAX_BYTES];
@@ -329,7 +358,7 @@ void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out) {
         while (*p == ' ' || *p == '\t') p++;
 
         if (p[0] == '[') {
-            inSection = SDL_strncasecmp(p, "[Scene3d]", 9) == 0;
+            inSection = SDL_strncasecmp(p, header, headerLen) == 0;
             continue;
         }
         if (!inSection) continue;
@@ -345,6 +374,118 @@ void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out) {
         vend = v + SDL_strlen(v);
         while (vend > v && (vend[-1] == ' ' || vend[-1] == '\t')) *--vend = '\0';
 
-        skinScene3dApplyKey(out, k, v);
+        apply(out, k, v);
     }
+}
+
+static void applyScene3d(void *out, const char *key, const char *value) {
+    skinScene3dApplyKey((SkinScene3d *)out, key, value);
+}
+
+void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out) {
+    if (out == NULL) return;
+    skinScene3dClear(out);
+    walkSection(text, len, "[Scene3d]", applyScene3d, out);
+}
+
+/* ---- [Scene3dPalette] ---- */
+
+/* Each colour's and each number's name, in their order. */
+static const char *const kPaletteColourNames[SCENE3D_PAL_COLOURS] = {
+#define PALETTE_NAME(key, name, value) name,
+    SCENE3D_PALETTE_COLOUR_LIST(PALETTE_NAME)
+#undef PALETTE_NAME
+};
+
+static const struct {
+    const char *name;
+    int         at;     /* its place among the numbers */
+    int         count;  /* 1, or 3 for LightKey and LightFill */
+} kPaletteNumbers[] = {
+#define PALETTE_NUMBER(key, name, count, value) \
+    { name, SCENE3D_PALN_##key, count },
+    SCENE3D_PALETTE_NUMBER_LIST(PALETTE_NUMBER)
+#undef PALETTE_NUMBER
+};
+
+#define PALETTE_NUMBER_KEYS \
+    (sizeof(kPaletteNumbers) / sizeof(kPaletteNumbers[0]))
+
+void skinScene3dPaletteClear(SkinScene3dPalette *out) {
+    int i;
+    if (out == NULL) return;
+    SDL_memset(out, 0, sizeof(*out));
+    for (i = 0; i < SCENE3D_PAL_COLOURS; i++) out->colour[i] = SKIN_COLOUR_NONE;
+}
+
+/* count numbers apart by commas, spaces or both, each read as parseNumber
+   reads one. False unless there are exactly that many. */
+static bool parseNumbers(const char *v, int count, double *out) {
+    char buf[LINE_MAX_BYTES];
+    char *p = buf;
+    int   got = 0;
+    SDL_strlcpy(buf, v, sizeof(buf));
+    while (*p != '\0') {
+        char *end;
+        double d;
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (*p == '\0') break;
+        d = SDL_strtod(p, &end);
+        if (end == p || !(d == d) || d > 1e30 || d < -1e30) return false;
+        if (got == count) return false;
+        out[got++] = d;
+        p = end;
+        if (*p != '\0' && *p != ' ' && *p != '\t' && *p != ',') return false;
+    }
+    return got == count;
+}
+
+bool skinScene3dPaletteApplyKey(SkinScene3dPalette *out, const char *key,
+                                const char *value) {
+    size_t i;
+    if (out == NULL || key == NULL || value == NULL) return false;
+    for (i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+        if (SDL_strcasecmp(key, kPaletteColourNames[i]) == 0) {
+            int32_t rgb = skinParseColour(value);
+            if (rgb != SKIN_COLOUR_NONE) out->colour[i] = rgb;
+            return true;
+        }
+    }
+    for (i = 0; i < PALETTE_NUMBER_KEYS; i++) {
+        double n[3];
+        int    c;
+        if (SDL_strcasecmp(key, kPaletteNumbers[i].name) != 0) continue;
+        if (parseNumbers(value, kPaletteNumbers[i].count, n)) {
+            for (c = 0; c < kPaletteNumbers[i].count; c++) {
+                out->number[kPaletteNumbers[i].at + c] = n[c];
+                out->numberSet[kPaletteNumbers[i].at + c] = 1;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+static void applyPalette(void *out, const char *key, const char *value) {
+    skinScene3dPaletteApplyKey((SkinScene3dPalette *)out, key, value);
+}
+
+void skinScene3dPaletteParseIni(const char *text, size_t len,
+                                SkinScene3dPalette *out) {
+    if (out == NULL) return;
+    skinScene3dPaletteClear(out);
+    walkSection(text, len, "[Scene3dPalette]", applyPalette, out);
+}
+
+int skinScene3dPaletteCount(const SkinScene3dPalette *in) {
+    size_t i;
+    int    n = 0;
+    if (in == NULL) return 0;
+    for (i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+        if (in->colour[i] != SKIN_COLOUR_NONE) n++;
+    }
+    for (i = 0; i < PALETTE_NUMBER_KEYS; i++) {
+        if (in->numberSet[kPaletteNumbers[i].at]) n++;
+    }
+    return n;
 }

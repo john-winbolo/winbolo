@@ -187,6 +187,7 @@ static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
   }
   skinSourceUnlock();
   scene3dLookFromSkin(&look, have ? &info.scene3d : NULL);
+  scene3dLookSetPalette(&look, have ? &info.scene3dPalette : NULL);
   scene3dViewSetLook(view, &look);
   count = have ? skinScene3dCount(&info.scene3d) : 0;
   if (count > 0) {

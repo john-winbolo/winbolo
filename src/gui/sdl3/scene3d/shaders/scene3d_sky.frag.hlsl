@@ -61,7 +61,10 @@ cbuffer SkyUniforms : register(b0, space3) {
                              gives another; w: how far they gather in the
                              east, 0 spread evenly to 1 none elsewhere */
   float4   uUltra;        /* x: 1 to draw the fuller sky of ultra quality
-                             (ultraMain), 0 for the plain one; yzw not used */
+                             (ultraMain), 0 for the plain one; y, z and w:
+                             the palette's WaterSkyColour, WaterSky and
+                             WaterGlint (scene3d_palette_names.h), the
+                             skin's or the built-in */
 };
 
 struct FragmentInput {
@@ -624,14 +627,14 @@ float3 ultraGroundColour(float3 dir, float pixel) {
   float3 mirrored = waterSkyAlong(reflect(dir, n), uHorizon.rgb, uZenith.rgb,
                                   sunWay, sunColour, uCameraPos.w);
   /* As soft a reflection as the water on the map gives (scene3d_palette.h). */
-  mirrored = lerp(lightness(mirrored).xxx, mirrored, SCENE3D_PAL_WATER_SKY_COLOUR);
+  mirrored = lerp(lightness(mirrored).xxx, mirrored, uUltra.y);
   float fresnel = waterFresnel(n, toEye);
   /* The sea's colour as it is given, the palette's unless a skin gives
    * another, as the far water on the map turns into. */
   float3 body = uSea.rgb;
-  float3 sea = lerp(body, mirrored, max(fresnel, SCENE3D_PAL_WATER_SKY)) +
+  float3 sea = lerp(body, mirrored, max(fresnel, uUltra.z)) +
                sunColour * waterGlint(n, toEye, sunWay, rough, at, uZenith.w) *
-                   SCENE3D_PAL_WATER_GLINT;
+                   uUltra.w;
   float haze = 1.0 - exp(-distance / 150.0);
   sea = lerp(sea, horizon, haze);
   return lerp(horizon, sea, outside);

@@ -975,10 +975,11 @@ static float scene3dPointAt(const SkinScene3d *s, int i) {
 }
 
 /* Every key the section has: the colours, Shadow and HazeDistance, the
- * repeats, the points, the sky's numbers and Look. */
+ * repeats, the points, the sky's numbers, Look, the three blurs and the
+ * seven materials. */
 #define SCENE3D_ALL_KEYS \
     (SCENE3D_COLOUR_KEYS + 2 + SCENE3D_REPEAT_KEYS + SCENE3D_POINT_KEYS + \
-     SCENE3D_SKY_KEYS + 1)
+     SCENE3D_SKY_KEYS + 1 + 3 + 7)
 
 /* The repeat the test gives key i, within the range, a different one for
  * each. */
@@ -1035,6 +1036,11 @@ static int writeScene3dSkin(const char *dir, char *text, size_t textMax) {
         used += (size_t)snprintf(text + used, textMax - used,
                                  "Shadow=0.4\nhazedistance = 1.25\n"
                                  "look = miniature\n"
+                                 "focusblur = band\nFocusBlurStrength=1.5\n"
+                                 "SightBlur=0.25\nWallMaterial=Plain\n"
+                                 "RoofMaterial=Plain\nFlatRoofMaterial=Plain\n"
+                                 "StoneMaterial=Plain\nRoadMaterial=Plain\n"
+                                 "PavingMaterial=Plain\nDeckMaterial=Plain\n"
                                  "\n[After]\nGrass=#ffffff\nShadow=0.9\n"
                                  "Look=Plain\n");
     }
@@ -1083,6 +1089,14 @@ static int checkScene3dEvery(const SkinScene3d *s, const char *label) {
     }
     UT_ASSERT_MSG(s->look == SKIN_LOOK_MINIATURE, "%s: Look is %d, want %d",
                   label, (int)s->look, SKIN_LOOK_MINIATURE);
+    UT_ASSERT_MSG(s->focusBlur == 3 && s->focusBlurStrength == 1.5f &&
+                      s->sightBlur == 0.25f,
+                  "%s: the blurs are %d, %f, %f", label, (int)s->focusBlur,
+                  (double)s->focusBlurStrength, (double)s->sightBlur);
+    for (i = 0; i < 7; i++) {
+        UT_ASSERT_MSG(s->material[i] == (i == 0 ? 2 : 1),
+                      "%s: material %d is %d", label, i, (int)s->material[i]);
+    }
     UT_ASSERT_MSG(skinScene3dCount(s) == SCENE3D_ALL_KEYS,
                   "%s: %d entries set, want %d", label, skinScene3dCount(s),
                   SCENE3D_ALL_KEYS);

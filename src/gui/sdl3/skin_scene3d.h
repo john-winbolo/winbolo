@@ -38,6 +38,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "scene3d/scene3d_palette_names.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -53,10 +55,13 @@ extern "C" {
 #define SKIN_NUMBER_NONE (-1.0f)
 #define SKIN_NUMBER_SET(n) ((n) > SKIN_NUMBER_NONE)
 
+/* An absent word entry in [Scene3d] (Look, FocusBlur). */
+#define SKIN_CHOICE_NONE    (-1)
+
 /* The look a skin gives the 3D view's world (Look in [Scene3d]): one of the
    built-in looks, by name. The quality the player chooses only decides how
    much of it is drawn. Absent is the plain look. */
-#define SKIN_LOOK_NONE      (-1)
+#define SKIN_LOOK_NONE      SKIN_CHOICE_NONE
 #define SKIN_LOOK_PLAIN     0   /* "Plain": block buildings, the built-in
                                    models and colours */
 #define SKIN_LOOK_MINIATURE 1   /* "Miniature": a painted tabletop model */
@@ -113,6 +118,14 @@ extern "C" {
 #define SKIN_SCENE3D_BRIGHTENING_MAX    0.5f
 #define SKIN_SCENE3D_CLOUDS_EAST_MIN    0.0f
 #define SKIN_SCENE3D_CLOUDS_EAST_MAX    1.0f
+/* The view's blurs a skin may choose for a player who has not chosen their
+   own: FocusBlur by name (TopAndBottom, Off, Depth, Band, Close, in the
+   order of SCENE3D_FOCUS_*), FocusBlurStrength 0 to 2 (1 its own) and
+   SightBlur, how much ground out of sight is blurred, 0 to 2. */
+#define SKIN_SCENE3D_FOCUS_STRENGTH_MIN 0.0f
+#define SKIN_SCENE3D_FOCUS_STRENGTH_MAX 2.0f
+#define SKIN_SCENE3D_SIGHT_BLUR_MIN     0.0f
+#define SKIN_SCENE3D_SIGHT_BLUR_MAX     2.0f
 
 /* [Scene3d] section of skin.ini. Each colour is 0xRRGGBB or SKIN_COLOUR_NONE,
    each number a value inside its range or SKIN_NUMBER_NONE. Every field is
@@ -223,16 +236,39 @@ typedef struct SkinScene3d {
     float   cloudsEast;
     /* The look of the world: SKIN_LOOK_*, or SKIN_LOOK_NONE. */
     int32_t look;
+    /* The view's blurs while the player has chosen none: the focus blur
+       (SCENE3D_FOCUS_* or SKIN_CHOICE_NONE), its strength and the blur of
+       ground out of sight. */
+    int32_t focusBlur;
+    float   focusBlurStrength;
+    float   sightBlur;
+    /* The miniature look's named material for each slot, by name
+       (WallMaterial=Render and the rest; SCENE3D_MATSLOT_* in
+       scene3d/scene3d_types.h), or SKIN_CHOICE_NONE for the built-in. */
+    int32_t material[7];
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
 #define SKIN_SCENE3D_REPEATS 19
 
+/* [Scene3dPalette] section of skin.ini: any entry of the 3D view's palette
+   (scene3d/scene3d_palette.h) by its name in scene3d_palette_names.h, which
+   the miniature look draws in: a colour as Grass=#5f6a3a, a number as
+   Ceiling=0.45, LightKey and LightFill as three numbers, LightKey=1.1, 1,
+   0.84. Each entry stands on its own: a skin that names three gets those
+   three and the built-in rest. A colour or a number that does not read
+   leaves its entry absent. */
+typedef struct SkinScene3dPalette {
+    int32_t colour[SCENE3D_PAL_COLOURS];  /* 0xRRGGBB or SKIN_COLOUR_NONE */
+    double  number[SCENE3D_PAL_NUMBERS];  /* as written, where numberSet */
+    uint8_t numberSet[SCENE3D_PAL_NUMBERS];
+} SkinScene3dPalette;
+
 /*********************************************************
  * NAME:          skinScene3dClear
  * PURPOSE:
  *   Every entry absent: SKIN_COLOUR_NONE, SKIN_NUMBER_NONE
- *   and SKIN_LOOK_NONE.
+ *   and SKIN_CHOICE_NONE.
  *********************************************************/
 void skinScene3dClear(SkinScene3d *out);
 
@@ -243,7 +279,9 @@ void skinScene3dClear(SkinScene3d *out);
  *   matched without regard to case. A colour that does not
  *   read, or a number that does not, or a word that is not
  *   one of its entry's names (Look's are Plain and
- *   Miniature, matched without regard to case), leaves its
+ *   Miniature, FocusBlur's TopAndBottom, Off, Depth, Band
+ *   and Close, each material's as scene3d_types.h lists
+ *   them, matched without regard to case), leaves its
  *   entry as it was; a number outside its range is held to
  *   it. True
  *   when the key is one of [Scene3d]'s, whatever the value.
@@ -266,6 +304,41 @@ void skinScene3dParseIni(const char *text, size_t len, SkinScene3d *out);
  *   How many entries are set.
  *********************************************************/
 int skinScene3dCount(const SkinScene3d *in);
+
+/*********************************************************
+ * NAME:          skinScene3dPaletteClear
+ * PURPOSE:
+ *   Every entry of a [Scene3dPalette] section absent.
+ *********************************************************/
+void skinScene3dPaletteClear(SkinScene3dPalette *out);
+
+/*********************************************************
+ * NAME:          skinScene3dPaletteApplyKey
+ * PURPOSE:
+ *   Sets the entry key names from value, the key matched
+ *   without regard to case. A colour or a number that does
+ *   not read leaves the entry as it was. True when the key
+ *   is one of the palette's, whatever the value.
+ *********************************************************/
+bool skinScene3dPaletteApplyKey(SkinScene3dPalette *out, const char *key,
+                                const char *value);
+
+/*********************************************************
+ * NAME:          skinScene3dPaletteParseIni
+ * PURPOSE:
+ *   Clears out and fills it from the [Scene3dPalette]
+ *   section of skin.ini's text, as skinScene3dParseIni.
+ *********************************************************/
+void skinScene3dPaletteParseIni(const char *text, size_t len,
+                                SkinScene3dPalette *out);
+
+/*********************************************************
+ * NAME:          skinScene3dPaletteCount
+ * PURPOSE:
+ *   How many entries are set; a three-number entry counts
+ *   once.
+ *********************************************************/
+int skinScene3dPaletteCount(const SkinScene3dPalette *in);
 
 /*********************************************************
  * NAME:          skinParseColour

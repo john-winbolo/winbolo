@@ -145,9 +145,56 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "scene3d_palette_names.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* The miniature look's palette: every entry of scene3d_palette.h, by its
+ * number in scene3d_palette_names.h, the built-in value or a skin's in its
+ * place ([Scene3dPalette] in its skin.ini). A colour is three whole numbers
+ * 0..255, a number as the skin wrote it; LightKey and LightFill take three
+ * places among the numbers. The ground builder builds with it, and the
+ * drawer hands its colours and numbers to the shaders. */
+typedef struct Scene3dPalette {
+  uint8_t colour[SCENE3D_PAL_COLOURS][3];
+  double  number[SCENE3D_PAL_NUMBERS];
+} Scene3dPalette;
+
+/* The miniature look's named materials: built-in surface patterns in the
+ * shader that a skin chooses between for each slot (WallMaterial and the
+ * rest in its [Scene3d] section), colouring them through its palette. 0 is
+ * each slot's built-in material, which the miniature look always had:
+ *   WALL       a building's faces: Brick (rendered where the builder says),
+ *              Render, Plain; coloured by Brick, BrickDark, BrickBuff,
+ *              BrickBurnt, Stone and Render
+ *   ROOF       a pitched roof: Tiles, Plain; RoofTerracotta, RoofSlate,
+ *              BrickDark
+ *   FLAT_ROOF  a flat roof: Felt, Plain; Dust, RoofFelt, Concrete, Rubble
+ *   STONE      dressed stone and the tops of walls: Stone, Plain;
+ *              StoneLight, Concrete, Render
+ *   ROAD       a road: Asphalt, Plain; Asphalt, Oil, LinePaint, Dust
+ *   PAVING     a paved square: Slabs, Plain; Paving, PavingWarm,
+ *              PavingCool
+ *   DECK       a bridge's deck: Planks, Plain; Wood, WoodPale, Steel,
+ *              Rust */
+#define SCENE3D_MATSLOT_WALL      0
+#define SCENE3D_MATSLOT_ROOF      1
+#define SCENE3D_MATSLOT_FLAT_ROOF 2
+#define SCENE3D_MATSLOT_STONE     3
+#define SCENE3D_MATSLOT_ROAD      4
+#define SCENE3D_MATSLOT_PAVING    5
+#define SCENE3D_MATSLOT_DECK      6
+#define SCENE3D_MATSLOTS          7
+
+/* The built-in palette, scene3d_palette.h's, zeroed whole first so that two
+ * palettes compare by their bytes; and the same as a constant. */
+void scene3dPaletteBuiltIn(Scene3dPalette *out);
+extern const Scene3dPalette kScene3dPaletteBuiltIn;
+
+/* Whether a palette is the built-in one. NULL is. */
+bool scene3dPaletteIsBuiltIn(const Scene3dPalette *p);
 
 #define SCENE3D_WALL_HEIGHT 1.0f
 #define SCENE3D_UV_NONE     (-1.0f)

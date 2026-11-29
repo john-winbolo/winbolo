@@ -880,20 +880,31 @@ static void shotDrawMaps(Scene3dGpuDraw *draw, const ShotTexture *maps) {
 /* The colours of --skin's world, from its skin.ini, or the built-in ones. */
 static Scene3dLook gLook;
 
-/* Reads the [Scene3d] section of the skin folder's skin.ini into gLook, and
- * gives the ground builder its ground colours. */
+/* Reads the [Scene3d] and [Scene3dPalette] sections of the skin folder's
+ * skin.ini into gLook, and gives the ground builder its ground colours and
+ * its palette. */
 static void shotReadLook(const char *folder) {
   char path[1024];
   size_t len = 0;
   SkinScene3d section;
+  SkinScene3dPalette palette;
   void *text;
   int count;
   snprintf(path, sizeof path, "%s/skin.ini", folder);
   text = SDL_LoadFile(path, &len);
   skinScene3dParseIni((const char *)text, text != NULL ? len : 0, &section);
+  skinScene3dPaletteParseIni((const char *)text, text != NULL ? len : 0,
+                             &palette);
   SDL_free(text);
   scene3dLookFromSkin(&gLook, &section);
+  scene3dLookSetPalette(&gLook, &palette);
   scene3dGroundSetColours(scene3dLookGround(&gLook));
+  scene3dGroundSetPalette(scene3dLookPalette(&gLook));
+  if (skinScene3dPaletteCount(&palette) > 0) {
+    printf("skin: %d palette entr%s from [Scene3dPalette]\n",
+           skinScene3dPaletteCount(&palette),
+           skinScene3dPaletteCount(&palette) == 1 ? "y" : "ies");
+  }
   count = skinScene3dCount(&section);
   if (text == NULL) {
     printf("skin: no skin.ini: the built-in colours\n");

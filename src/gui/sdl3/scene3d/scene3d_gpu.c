@@ -211,6 +211,22 @@ typedef struct Scene3dFragmentUniforms {
   float blastTop[SCENE3D_GPU_BLASTS][4];
 } Scene3dFragmentUniforms;
 
+/* The fragment shader's second cbuffer, byte for byte: what stays the same
+ * for a whole frame, pushed once into each command buffer that draws with
+ * it. */
+typedef struct Scene3dPaletteUniforms {
+  /* The miniature look's palette: each colour 0..1 and its lightness; and
+   * the colours times fixed numbers the shader takes (SCENE3D_PALS_*). */
+  float palette[SCENE3D_PAL_COLOURS][4];
+  float paletteScaled[SCENE3D_PAL_SCALED][4];
+  /* The palette's numbers, four to a row, then DustSpare less a tenth and
+   * plus a tenth. */
+  float paletteNumbers[(SCENE3D_PAL_NUMBERS + 2 + 3) / 4][4];
+  /* The miniature look's material for each slot (SCENE3D_MATSLOT_*), four
+   * to a row. */
+  float materials[2][4];
+} Scene3dPaletteUniforms;
+
 /* scene3d.frag.hlsl keeps a light's wall tops in one row of four. */
 typedef char scene3dGpuBlastWallsAreFour[SCENE3D_BLAST_WALLS == 4 ? 1 : -1];
 
@@ -239,12 +255,13 @@ static void scene3dKeepColour(float rgb[3], float keep) {
 
 /* The sky and the haze of a frame at ultra quality, held to the palette
  * (scene3d_palette.h): the sky overhead and at the horizon, the haze and the
- * clear colour keep SCENE3D_PAL_SKY_COLOUR of their colour, so that a strong
+ * clear colour keep the palette's SkyColour of their colour, so that a strong
  * blue does not stand apart from the earthy ground under it. The sky
  * overhead is worked out from the haze, as the frame's uniforms would, where
  * the frame does not give it. */
-static void scene3dUltraSky(Scene3dGpuFrame *frame) {
-  const float keep = (float)SCENE3D_PAL_SKY_COLOUR;
+static void scene3dUltraSky(Scene3dGpuFrame *frame,
+                            const Scene3dPalette *palette) {
+  const float keep = (float)palette->number[SCENE3D_PALN_SKY_COLOUR];
   if (!(frame->flags & SCENE3D_FRAME_SKY_TOP)) {
     frame->skyTop[0] = frame->fogColour[0] * 0.42f + 0.02f;
     frame->skyTop[1] = frame->fogColour[1] * 0.62f + 0.06f;
@@ -259,12 +276,52 @@ static void scene3dUltraSky(Scene3dGpuFrame *frame) {
   scene3dKeepColour(frame->clearColour, keep);
 }
 
+/* The miniature look's colours for the shaders, 0..1: the frame's palette,
+ * or the built-in for none. Each colour's lightness (lumaOf in
+ * scene3d.frag.hlsl) goes in its w, and each product the shader takes
+ * (PALS) is worked out here: both as the shader compiler worked them out
+ * when the palette was fixed numbers in the shader, the lightness in single
+ * precision a part at a time and the products in double precision, so the
+ * built-in palette draws exactly as it did then. */
+static void scene3dFillPalette(Scene3dPaletteUniforms *fu,
+                               const Scene3dPalette *palette) {
+  float (*out)[4] = fu->palette;
+  float (*scaled)[4] = fu->paletteScaled;
+  for (int i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+    for (int c = 0; c < 3; c++) {
+      out[i][c] = (float)palette->colour[i][c] / 255.0f;
+    }
+    volatile float light = out[i][0] * 0.30f;
+    light = light + out[i][1] * 0.59f;
+    light = light + out[i][2] * 0.11f;
+    out[i][3] = light;
+  }
+  int at = 0;
+#define PALETTE_SCALED(name, key, k)                                        \
+  for (int c = 0; c < 3; c++) {                                             \
+    scaled[at][c] =                                                         \
+        (float)((double)palette->colour[SCENE3D_PALI_##key][c] / 255.0 * k); \
+  }                                                                         \
+  scaled[at][3] = 0.0f;                                                     \
+  at++;
+  SCENE3D_PALETTE_SCALED_LIST(PALETTE_SCALED)
+#undef PALETTE_SCALED
+  SDL_assert(at == SCENE3D_PAL_SCALED);
+  /* The numbers, four to a row, and DustSpare's edges after them. */
+  float *numbers = &fu->paletteNumbers[0][0];
+  for (int i = 0; i < SCENE3D_PAL_NUMBERS; i++) {
+    numbers[i] = (float)palette->number[i];
+  }
+  double spare = palette->number[SCENE3D_PALN_DUST_SPARE];
+  numbers[SCENE3D_PAL_NUMBERS] = (float)(spare - 0.10);
+  numbers[SCENE3D_PAL_NUMBERS + 1] = (float)(spare + 0.10);
+}
+
 /* The sea beyond the map at ultra quality where no skin gives it, before
  * the light: the palette's (scene3d_palette.h). */
-static void scene3dUltraFarSea(float out[3]) {
-  static const float kSea[3] = {SCENE3D_PAL_SEA_FAR};
+static void scene3dUltraFarSea(float out[3], const Scene3dPalette *palette) {
   for (int i = 0; i < 3; i++) {
-    out[i] = kSea[i] / 255.0f;
+    out[i] = (float)palette->colour[SCENE3D_PALI_SEA_FAR][i] / 255.0f;
   }
 }
 
@@ -282,7 +339,8 @@ typedef struct Scene3dSkyUniforms {
   float write[4];     /* x: the alpha to write */
   float cloud[4];     /* rgb: the clouds' colour; how far they gather in the
                          east */
-  float ultra[4];     /* 1 for the fuller sky of ultra quality; not used */
+  float ultra[4];     /* 1 for the fuller sky of ultra quality; the
+                         palette's WaterSkyColour, WaterSky and WaterGlint */
 } Scene3dSkyUniforms;
 
 typedef struct Scene3dBloomUniforms {
@@ -323,7 +381,8 @@ typedef struct Scene3dFinalUniforms {
   float markClear[2][4]; /* towards each mark in the sky, unit; the cosine of
                             how far round it clouds overhead are kept off */
   float tone[4];         /* 1 to fold brightness over white back as ultra
-                            quality does; the rest not used */
+                            quality does; the palette's GradeColour; the
+                            rest not used */
   /* Ultra quality's finish. */
   float air[4];      /* the sky's colour at the horizon; 1 to finish as ultra
                         quality does */
@@ -522,6 +581,14 @@ struct Scene3dGpu {
   /* The entity state asked for marks, clearings and whether it was built,
    * and told the quality. NULL is the one the process keeps. */
   Scene3dEntityState     *entities;
+  Scene3dPalette          paletteBuiltIn; /* scene3d_palette.h's */
+  const Scene3dPalette   *palette;       /* this frame's palette: its own,
+                                            or paletteBuiltIn */
+  Scene3dPaletteUniforms  paletteUniforms; /* the fragment shader's second
+                                              cbuffer for this frame */
+  bool                    palettePushed;  /* into the frame's command
+                                             buffer */
+  bool                    palettePushedShadow; /* into the shadow map's */
 };
 
 /* One blended draw waiting for the frame's end. */
@@ -1080,7 +1147,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kVertCode =
       SCENE3D_SHADER_CODE(kScene3dVert, 0, 1);
   static const Scene3dShaderCode kFragCode =
-      SCENE3D_SHADER_CODE(kScene3dFrag, SCENE3D_FRAG_SAMPLERS, 1);
+      SCENE3D_SHADER_CODE(kScene3dFrag, SCENE3D_FRAG_SAMPLERS, 2);
   static const Scene3dShaderCode kScreenCode =
       SCENE3D_SHADER_CODE(kScene3dScreenVert, 0, 0);
   static const Scene3dShaderCode kSkyCode =
@@ -2805,6 +2872,12 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * gpu->ultra says the extras are wanted. */
   gpu->ultra = quality == SCENE3D_QUALITY_ULTRA;
   gpu->miniature = frame->style == SCENE3D_STYLE_MINIATURE;
+  if (frame->palette != NULL) {
+    gpu->palette = frame->palette;
+  } else {
+    scene3dPaletteBuiltIn(&gpu->paletteBuiltIn);
+    gpu->palette = &gpu->paletteBuiltIn;
+  }
   if (gpu->ultra) {
     quality = SCENE3D_QUALITY_HIGH;
   }
@@ -2813,7 +2886,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   Scene3dGpuFrame held;
   if (gpu->miniature) {
     held = *frame;
-    scene3dUltraSky(&held);
+    scene3dUltraSky(&held, gpu->palette);
     frame = &held;
   }
   if (quality == SCENE3D_QUALITY_DEFAULT || quality > SCENE3D_QUALITY_HIGH) {
@@ -3069,6 +3142,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * miniature look's surfaces, palette and finish. */
   fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
   fu->rich[1] = gpu->miniature ? 1.0f : 0.0f;
+  scene3dFillPalette(&gpu->paletteUniforms, gpu->palette);
+  for (int i = 0; i < 8; i++) {
+    (&gpu->paletteUniforms.materials[0][0])[i] =
+        i < SCENE3D_MATSLOTS ? (float)frame->materials[i] : 0.0f;
+  }
+  gpu->palettePushed = false;
+  gpu->palettePushedShadow = false;
   /* Ground out of sight dimmed less, or not at all, at every quality. */
   fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
                 : frame->sightUndim > 1.0f ? 1.0f
@@ -3088,7 +3168,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     static const float kFarSea[3] = {SCENE3D_FAR_SEA_R, SCENE3D_FAR_SEA_G,
                                      SCENE3D_FAR_SEA_B};
     float ultraSea[3];
-    scene3dUltraFarSea(ultraSea);
+    scene3dUltraFarSea(ultraSea, gpu->palette);
     const float *farSea = (frame->flags & SCENE3D_FRAME_FAR_SEA)
                               ? frame->farSea
                           : gpu->miniature ? ultraSea
@@ -3144,7 +3224,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                                         SCENE3D_FAR_SEA_B};
     static const float kSunTint[3] = {1.0f, 0.95f, 0.84f};
     float ultraSea[3];
-    scene3dUltraFarSea(ultraSea);
+    scene3dUltraFarSea(ultraSea, gpu->palette);
     const float *sea = (frame->flags & SCENE3D_FRAME_FAR_SEA) ? frame->farSea
                        : gpu->miniature                       ? ultraSea
                                                               : kSeaColour;
@@ -3173,6 +3253,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     su->zenith[3] = fu->shadow[2];
     su->sea[3] = SCENE3D_BACKDROP_SEA_LEVEL;
     su->ultra[0] = gpu->ultra ? 1.0f : 0.0f;
+    su->ultra[1] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY_COLOUR];
+    su->ultra[2] = (float)gpu->palette->number[SCENE3D_PALN_WATER_SKY];
+    su->ultra[3] = (float)gpu->palette->number[SCENE3D_PALN_WATER_GLINT];
   }
 
   /* How the frame is finished. */
@@ -3193,6 +3276,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
      * quality's tone curve keeps the bright things from burning out. */
     if (gpu->ultra && gpu->miniature) ff->picture[3] *= SCENE3D_ULTRA_EXPOSURE;
     ff->tone[0] = gpu->ultra ? 1.0f : 0.0f;
+    ff->tone[1] = (float)gpu->palette->number[SCENE3D_PALN_GRADE_COLOUR];
     /* The blur at the top and bottom comes in as the camera turns to look
      * down and pulls away, and is nothing in the chase view. */
     float amount = 0.0f;
@@ -3457,6 +3541,11 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   gpu->fragmentUniforms.maps[2] = draw->normalScale;
   SDL_PushGPUVertexUniformData(gpu->cmd, 0, &gpu->vertexUniforms,
                                sizeof gpu->vertexUniforms);
+  if (!gpu->palettePushed) {
+    SDL_PushGPUFragmentUniformData(gpu->cmd, 1, &gpu->paletteUniforms,
+                                   sizeof gpu->paletteUniforms);
+    gpu->palettePushed = true;
+  }
   SDL_PushGPUFragmentUniformData(gpu->cmd, 0, &gpu->fragmentUniforms,
                                  sizeof gpu->fragmentUniforms);
 
@@ -3942,6 +4031,11 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
+  if (!gpu->palettePushedShadow) {
+    SDL_PushGPUFragmentUniformData(gpu->shadowCmd, 1, &gpu->paletteUniforms,
+                                   sizeof gpu->paletteUniforms);
+    gpu->palettePushedShadow = true;
+  }
   SDL_PushGPUFragmentUniformData(gpu->shadowCmd, 0,
                                  &gpu->shadowFragmentUniforms,
                                  sizeof gpu->shadowFragmentUniforms);

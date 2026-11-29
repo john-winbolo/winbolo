@@ -713,6 +713,7 @@ static void skinInfoClear(SkinInfo *info) {
        and adding a colour to it needs no edit here. */
     for (i = 0; i < n; i++) c[i] = SKIN_COLOUR_NONE;
     skinScene3dClear(&info->scene3d);
+    skinScene3dPaletteClear(&info->scene3dPalette);
 }
 
 /* The [MapPalette] keys, and where each one lands. */
@@ -800,7 +801,8 @@ typedef enum {
     INI_SECTION_OTHER = 0,
     INI_SECTION_SKIN,
     INI_SECTION_MAP_PALETTE,
-    INI_SECTION_SCENE3D
+    INI_SECTION_SCENE3D,
+    INI_SECTION_SCENE3D_PALETTE
 } IniSection;
 
 static void parseSkinIni(char *text, SkinInfo *out) {
@@ -837,6 +839,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
                 section = INI_SECTION_MAP_PALETTE;
             } else if (SDL_strncasecmp(line, "[Scene3d]", 9) == 0) {
                 section = INI_SECTION_SCENE3D;
+            } else if (SDL_strncasecmp(line, "[Scene3dPalette]", 16) == 0) {
+                section = INI_SECTION_SCENE3D_PALETTE;
             } else {
                 section = INI_SECTION_OTHER;
             }
@@ -861,6 +865,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
             applyPaletteKey(&out->mapPalette, k, v);
         } else if (section == INI_SECTION_SCENE3D) {
             skinScene3dApplyKey(&out->scene3d, k, v);
+        } else if (section == INI_SECTION_SCENE3D_PALETTE) {
+            skinScene3dPaletteApplyKey(&out->scene3dPalette, k, v);
         } else if (SDL_strcasecmp(k, "Name") == 0) {
             SDL_strlcpy(out->name, v, sizeof(out->name));
         } else if (SDL_strcasecmp(k, "Author") == 0) {

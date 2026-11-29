@@ -395,6 +395,11 @@ typedef struct Scene3dGroundSeen {
      wrecks and rubble; 0, as a zeroed record has, for the plain look:
      scene3dGroundSeenSetMiniature. */
   uint8_t              miniature;
+  /* The miniature look's palette its chunks are built with, when
+     havePalette is 1; the built-in one otherwise:
+     scene3dGroundSeenSetPalette. */
+  uint8_t              havePalette;
+  Scene3dPalette       palette;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -438,6 +443,16 @@ void scene3dGroundSetSurfaces(uint32_t surfaces);
  * record. Ground from a tile sheet is the same either way. */
 bool scene3dGroundSeenSetMiniature(Scene3dGroundSeen *seen, bool on);
 void scene3dGroundSetMiniature(bool on);
+
+/* The miniature look's palette the chunks built with this record are built
+ * with: a copy of palette, or the built-in for NULL (Scene3dPalette in
+ * scene3d_types.h). A reset keeps it. True when it is not what it was, and
+ * every chunk built with the record is then out of date.
+ * scene3dGroundSetPalette is the same for chunks built with no record, and
+ * for the models built outside a chunk: felled trees. */
+bool scene3dGroundSeenSetPalette(Scene3dGroundSeen *seen,
+                                 const Scene3dPalette *palette);
+void scene3dGroundSetPalette(const Scene3dPalette *palette);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's
