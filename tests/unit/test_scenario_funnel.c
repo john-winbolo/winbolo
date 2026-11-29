@@ -434,8 +434,10 @@ static void startWatchDeliver(void *ctx, const struct ControlEvent *evt) {
 
 /* The flag covers the window: at the start's first publish the state
  * still reads lobby and startInProgress is already set. The detector
- * only begins a countdown, so the start is called directly. */
-int run_scenario_start_flag_set_during_start(void) {
+ * only begins a countdown, so each start is called directly, from the
+ * lobby, as the console's start command and a lobby skipped at boot call
+ * serverSimStartGame. */
+static int startFlagSetDuring(void (*start)(ServerSim *), const char *name) {
     ServerSim *sim = makeLobbySim();
     StartWatch w;
     SubscriberHandle h;
@@ -447,13 +449,14 @@ int run_scenario_start_flag_set_during_start(void) {
     UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
 
     w.armed = true;
-    serverSimStartGameInPlace(sim);
+    start(sim);
 
-    UT_ASSERT_MSG(w.sawPublish, "the start published nothing to watch");
+    UT_ASSERT_MSG(w.sawPublish, "%s published nothing to watch", name);
     UT_ASSERT_MSG(w.firstWasLobby,
-                  "the start's first publish should still read lobby");
+                  "%s: the first publish should still read lobby", name);
     UT_ASSERT_MSG(w.firstSawFlag,
-                  "startInProgress must already be set at the first publish");
+                  "%s: startInProgress must already be set at the first "
+                  "publish", name);
     UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
 
     serverSimUnregisterSubscriber(sim, h);
@@ -461,10 +464,22 @@ int run_scenario_start_flag_set_during_start(void) {
     return 0;
 }
 
+int run_scenario_start_flag_set_during_start(void) {
+    if (startFlagSetDuring(serverSimStartGameInPlace,
+                           "serverSimStartGameInPlace") != 0) {
+        return 1;
+    }
+    return startFlagSetDuring(serverSimStartGame, "serverSimStartGame");
+}
+
 /* The detector, re-entered from inside that window, returns at its
- * first line — so the start under way is the only one that runs and
- * exactly one game comes out of it. */
-int run_scenario_start_guard_blocks_reentry(void) {
+ * first line, so the start under way is the only one that runs and
+ * exactly one game comes out of it. runningPhases is how many
+ * running-phase publishes the start itself makes: one for
+ * serverSimStartGameInPlace, none for serverSimStartGame, whose caller
+ * publishes it. */
+static int startGuardBlocksReentry(void (*start)(ServerSim *),
+                                   const char *name, int runningPhases) {
     ServerSim *sim = makeLobbySim();
     StartWatch w;
     SubscriberHandle h;
@@ -477,24 +492,35 @@ int run_scenario_start_guard_blocks_reentry(void) {
     UT_ASSERT(h != SUBSCRIBER_HANDLE_INVALID);
 
     w.armed = true;
-    serverSimStartGameInPlace(sim);
+    start(sim);
 
     UT_ASSERT_MSG(w.reentered,
-                  "the callback never reached the detector, so nothing was held");
+                  "%s: the callback never reached the detector, so nothing "
+                  "was held", name);
     UT_ASSERT_MSG(serverSimGetState(sim) == serverStateRunning,
-                  "the start should have finished normally");
-    UT_ASSERT_MSG(w.runningPhases == 1,
-                  "%d running-phase publishes: a second game started on top "
-                  "of the first", w.runningPhases);
+                  "%s should have finished normally", name);
+    UT_ASSERT_MSG(w.runningPhases == runningPhases,
+                  "%s: %d running-phase publishes, expected %d: a second "
+                  "game started on top of the first",
+                  name, w.runningPhases, runningPhases);
     UT_ASSERT_MSG(w.countdownPhases == 0,
-                  "%d countdown-phase publishes: the re-entered detector "
-                  "began a countdown on top of the start", w.countdownPhases);
+                  "%s: %d countdown-phase publishes: the re-entered detector "
+                  "began a countdown on top of the start",
+                  name, w.countdownPhases);
     UT_ASSERT_MSG(!sim->startInProgress,
-                  "the flag must not survive the start it covered");
+                  "%s: the flag must not survive the start it covered", name);
 
     serverSimUnregisterSubscriber(sim, h);
     serverSimDestroy(sim);
     return 0;
+}
+
+int run_scenario_start_guard_blocks_reentry(void) {
+    if (startGuardBlocksReentry(serverSimStartGameInPlace,
+                                "serverSimStartGameInPlace", 1) != 0) {
+        return 1;
+    }
+    return startGuardBlocksReentry(serverSimStartGame, "serverSimStartGame", 0);
 }
 
 /* Both start functions clear the flag on the way out. A start that
