@@ -209,6 +209,12 @@ typedef struct Scene3dGltfTeam {
   Scene3dGltfShade shade[SCENE3D_GLTF_SHADES_MAX];
   int8_t          *vertShade;
   uint32_t         vertCount;
+  /* A building piece's words for each vertex's part (scene3d_pieces.h): the
+     part is named its material, "_" and words[vertWord[i]], in place of a
+     shade, where vertWord[i] is 0 or more. NULL for none; the caller owns
+     both, which scene3dGltfTeamFree leaves alone. */
+  const int32_t     *vertWord;
+  const char *const *words;
 } Scene3dGltfTeam;
 
 void scene3dGltfTeamFree(Scene3dGltfTeam *team);
@@ -362,8 +368,10 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
 
 /* What the reader takes at most. The built-in models need a 47 KB file, a
  * 9.5 KB JSON chunk, 1056 vertices, 506 triangles, 10 primitives, 10
- * materials, one node and no nesting (the tank on its boat); each limit is
- * many times that and far below a size that would slow the game. The file
+ * materials, one node and no nesting (the tank on its boat), and the
+ * Miniature skin's building pieces up to 80 materials, a part each for
+ * every choice of its lot that changes it; each limit is many times the
+ * built-in models' and far below a size that would slow the game. The file
  * has room for its three images at SCENE3D_GLTF_IMAGE_BYTES_MAX each (the
  * image, the normal map and the finish map) and a megabyte of everything
  * else. */
@@ -375,7 +383,7 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
                                                   that draws a mesh again */
 #define SCENE3D_GLTF_READ_NODES_MAX     256u   /* in the file */
 #define SCENE3D_GLTF_READ_DEPTH_MAX     16u    /* nodes under nodes */
-#define SCENE3D_GLTF_READ_MATERIALS_MAX 64u    /* in the file */
+#define SCENE3D_GLTF_READ_MATERIALS_MAX 256u   /* in the file */
 /* Accessors, buffer views and meshes in the file, each. */
 #define SCENE3D_GLTF_READ_ARRAYS_MAX    4096u
 /* How far from the model's origin any vertex may be, in squares, once

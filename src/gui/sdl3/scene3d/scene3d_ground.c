@@ -3825,6 +3825,16 @@ static float softHeightIn(const SoftCtx *ctx, int mx, int my, float fx,
 #define U_PART_LESS_FROM 0.02f
 #define U_PART_LESS      0.38f
 
+/* What scene3dGroundCapturePiece asks for while it builds, NULL otherwise:
+ * every piece is then given, and taken with nothing put in but the one it
+ * asks for, which the square builds itself from gCaptureStart on. */
+static GROUND_THREAD const Scene3dGroundCapture *gCapture = NULL;
+static GROUND_THREAD bool gCaptureHit = false;
+static GROUND_THREAD uint32_t gCaptureStart = 0;
+static GROUND_THREAD uint32_t gCaptureEnd = 0;
+static GROUND_THREAD int gCaptureTurn = 0;
+static GROUND_THREAD float gCaptureZ0 = 0.0f, gCaptureZ1 = 1.0f;
+
 /* ---- a skin's building pieces ----
  *
  * Where a skin gives a piece (scene3d_pieces.h), the square takes it in
@@ -3883,6 +3893,7 @@ static const int kSideTurn[4] = { 0, 2, 1, 3 };
 
 /* Whether the skin gives a piece, for the chunk being built. */
 static bool pieceGiven(int piece) {
+  if (gCapture != NULL) return piece >= 0 && piece < SCENE3D_PIECES;
   return gPieces != NULL && piece >= 0 && piece < SCENE3D_PIECES &&
          gPieces->variants[piece] > 0;
 }
@@ -3936,6 +3947,22 @@ static bool pieceTake(Scene3dMesh *out, GroundScratch *scratch, int piece,
   PieceJob *job;
   unsigned image = 0;
   int got, ref;
+  if (gCapture != NULL) {
+    /* Capturing: the one asked for is built by the square from here on;
+       every other is taken with nothing put in. */
+    if (!gCaptureHit && piece == gCapture->piece && mx == gCapture->mx &&
+        my == gCapture->my &&
+        (gCapture->turn < 0 || gCapture->turn == pl->turn)) {
+      gCaptureHit = true;
+      gCaptureStart = out->vertCount;
+      gCaptureTurn = pl->turn;
+      gCaptureZ0 = pl->z0;
+      gCaptureZ1 = pl->z1;
+      (void)ctx;
+      return false;
+    }
+    return true;
+  }
   if (!pieceGiven(piece)) return false;
   scene3dMeshClear(&scratch->piece);
   scene3dMeshClear(&scratch->pieceRef);
@@ -4106,11 +4133,18 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     }
     colour = lot->colour[cls];
     if ((flags & 1) != 0 && pl->rims && y > 0.0f) {
-      /* In proportion, so that its top meets the neighbour's. */
+      /* Its top meets the neighbour's at each end, and nothing under it
+         there stands higher; between, what stands over its foot rises or
+         falls by as much, shared out along it. */
       if (x <= 0.02f && ownWest > 0.0f) {
-        y = pl->rimWest * (y / ownWest);
+        y = y >= ownWest - 1e-3f ? pl->rimWest : fminf(y, pl->rimWest);
       } else if (x >= 0.98f && ownEast > 0.0f) {
-        y = pl->rimEast * (y / ownEast);
+        y = y >= ownEast - 1e-3f ? pl->rimEast : fminf(y, pl->rimEast);
+      } else if (y > SCENE3D_PIECE_RIM_FOOT && ownWest > 0.0f &&
+                 ownEast > 0.0f) {
+        float by = (1.0f - x) * (pl->rimWest - ownWest) +
+                   x * (pl->rimEast - ownEast);
+        y = fmaxf(SCENE3D_PIECE_RIM_FOOT, y + by);
       }
     }
     if ((flags & 2) != 0 && y > SCENE3D_WALL_HEIGHT + 0.01f) y += lift;
@@ -4847,6 +4881,23 @@ static void ultraLook(ULook *look, uint32_t key) {
   look->grime = 0.3f + 0.7f * hashUnit(key >> 19);
   memcpy(look->glass, kGlass[(key >> 24) % 3u], 3);
   memcpy(look->door, kDoor[(key >> 26) % 4u], 3);
+  if (gCapture != NULL && gCapture->haveLook) {
+    const Scene3dGroundPieceLook *want = &gCapture->look;
+    memcpy(look->brick, want->brick, 3);
+    memcpy(look->stone, want->stone, 3);
+    memcpy(look->roof, want->roof, 3);
+    memcpy(look->glass, want->glass, 3);
+    memcpy(look->door, want->door, 3);
+    look->wallMaterial = SCENE3D_MATERIAL_MASONRY;
+    look->roofKind = want->roofKind;
+    look->parapet = want->parapet;
+    look->windows = want->windows;
+    look->winWide = want->winWide;
+    look->course = want->course;
+    look->quoins = want->quoins;
+    look->lintels = want->lintels;
+    look->grime = want->grime;
+  }
 }
 
 /* The pieces' lot of a building of the miniature look (PieceLot): its
@@ -5665,6 +5716,9 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
   ultraPieceLot(&lot, look, topY - roofY);
 
   for (i = 0; i < 8; i++) rim[i] = open[i] || !ultraSameLot(mine, &next[i]);
+  if (gCapture != NULL && gCapture->bareRoof) {
+    for (i = 0; i < 8; i++) rim[i] = false;
+  }
   for (i = 0; i < 3; i++) {
     for (j = 0; j < 3; j++) {
       bool we = i == 0 ? rim[3] : rim[2];
@@ -5726,6 +5780,20 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
       if (i < 2 ? !raised[i + 1][j] : !open[2]) faces |= SCENE3D_FACE_EAST;
       if (j > 0 ? !raised[i][j - 1] : !open[0]) faces |= SCENE3D_FACE_NORTH;
       if (j < 2 ? !raised[i][j + 1] : !open[1]) faces |= SCENE3D_FACE_SOUTH;
+      if (gCapture != NULL && gCapture->wholeParapet) {
+        /* Every face, those along the square's sides a little in from the
+           wall's, so that a piece of it stands whole wherever it goes. */
+        const float in = 0.002f;
+        ok = addBoxIn(out, mx, my, kCut[i] + (i == 0 ? in : 0.0f),
+                      kCut[j] + (j == 0 ? in : 0.0f),
+                      kCut[i + 1] - (i == 2 ? in : 0.0f),
+                      kCut[j + 1] - (j == 2 ? in : 0.0f), roofY, topY, capCol,
+                      SCENE3D_FACE_ALL & ~SCENE3D_FACE_DOWN,
+                      SCENE3D_MATERIAL_PLAIN);
+        markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
+        ultraPart(out, first, U_PART_TOP);
+        continue;
+      }
       ok = addBoxIn(out, mx, my, kCut[i], kCut[j], kCut[i + 1], kCut[j + 1],
                     roofY, topY, capCol, faces, SCENE3D_MATERIAL_PLAIN);
       markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
@@ -5961,6 +6029,67 @@ static bool ultraTakesSpill(Scene3dGroundKind kind) {
 static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
                                const uint8_t tint[4]);
 
+/* The stone of a building's two sides where they meet at an outside corner
+ * c (as pieceCorners numbers them, clockwise from the north west): what
+ * ultraSide builds there of each side that it builds no more of when the
+ * corner is not an outside one. Its quoins, a little proud of the face,
+ * and the ends of its courses and coping carried round the corner. For
+ * scene3dGroundCapturePiece. */
+static bool ultraCornerDressing(Scene3dMesh *out, int mx, int my, int c,
+                                const ULook *look, float baseY, float topY,
+                                float capY, bool coping,
+                                const uint8_t tint[4]) {
+  static const int kCornerOf[4] = { NW, NE, SE, SW };
+  uint8_t stone[4];
+  bool ok = true;
+  int k;
+  ultraCol(stone, look->stone, 1.0f, tint);
+  for (k = 0; k < 2 && ok; k++) {
+    int i = kCornerSide[c][k];
+    const GroundEdge *e = &kEdges[i];
+    bool atA = e->a == kCornerOf[c];
+    float s0 = atA ? -U_STAND_OUT : 1.0f, s1 = atA ? 0.0f : 1.0f + U_STAND_OUT;
+    int row;
+    if (look->quoins) {
+      float y = baseY + U_PLINTH;
+      int n = 0;
+      while (y + 0.09f < capY && ok) {
+        float wide = (n & 1) ? 0.07f : 0.12f;
+        uint8_t dressed[4];
+        uint32_t first = out->vertCount;
+        ultraCol(dressed, look->stone,
+                 0.92f + 0.12f * hashUnit(hashSquare(mx * 2 + k, my * 16 + n,
+                                                     907u)),
+                 tint);
+        ok = ultraPanel(out, mx, my, e, atA ? 0.0f : 1.0f - wide,
+                        atA ? wide : 1.0f, y, y + 0.09f, -0.002f, false,
+                        dressed, dressed, SCENE3D_MATERIAL_MASONRY);
+        markOne(out, first, SCENE3D_SURFACE_WALL, false, topY);
+        ultraPart(out, first, U_PART_STONE);
+        y += 0.11f;
+        n++;
+      }
+    }
+    if (look->course) {
+      for (row = 1; row < gLayout->storeys && ok; row++) {
+        uint32_t first = out->vertCount;
+        ok = ultraLedge(out, mx, my, e, s0, s1, baseY + ultraCourseLo(row),
+                        baseY + ultraCourseHi(row), U_STAND_OUT * 0.7f, true,
+                        stone, SCENE3D_MATERIAL_PLAIN);
+        ultraPart(out, first, U_PART_STONE);
+      }
+    }
+    if (ok && coping) {
+      uint32_t first = out->vertCount;
+      ok = ultraLedge(out, mx, my, e, s0, s1, topY - 0.035f, topY, U_STAND_OUT,
+                      true, stone, SCENE3D_MATERIAL_PLAIN);
+      markOne(out, first, SCENE3D_SURFACE_WALL_TOP, false, topY);
+      ultraPart(out, first, U_PART_TOP);
+    }
+  }
+  return ok;
+}
+
 /* A building square in the miniature look. */
 static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                           int my, const GroundSquare *mine,
@@ -6017,8 +6146,8 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
     side.topY = topY;
     side.capY = topY - (pitched ? 0.05f : U_COPING + (wall ? 0.0f : 0.02f));
     side.wall = wall;
-    side.cornerA = open[ja];
-    side.cornerB = open[jb];
+    side.cornerA = open[ja] && !(gCapture != NULL && gCapture->noCorners);
+    side.cornerB = open[jb] && !(gCapture != NULL && gCapture->noCorners);
     side.coping = !pitched;
     side.hash = hashSquare(mx, my, 791u + (uint32_t)i);
     /* A door on one side in three that looks out over a road or open
@@ -6028,6 +6157,9 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                 ((hDoor >> (i * 4)) % doors == 0u ||
                  (next[i].kind == SCENE3D_GROUND_ROAD &&
                   (hDoor >> (i * 4)) % doors == 1u));
+    if (gCapture != NULL && gCapture->door >= 0) {
+      side.door = !wall && gCapture->door == 1;
+    }
     pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
     if (!wall && pieceTake(out, scratch,
                            side.door ? SCENE3D_PIECE_FACADE_DOOR
@@ -6040,6 +6172,13 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
   if (!ok) return false;
   if (!wall) {
     pieceCorners(out, scratch, mx, my, open, baseY, lowY, &lot, tint, &ok);
+    if (ok && gCapture != NULL && gCaptureHit &&
+        gCapture->piece == SCENE3D_PIECE_CORNER_OUTER &&
+        out->vertCount == gCaptureStart) {
+      ok = ultraCornerDressing(out, mx, my, gCaptureTurn, &look, baseY, topY,
+                               topY - (pitched ? 0.05f : U_COPING + 0.02f),
+                               !pitched, tint);
+    }
   }
   if (wall) {
     float roof[4];
@@ -12092,6 +12231,14 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
        ok && y < (chunkY + 1) * SCENE3D_CHUNK_SQUARES; y++) {
     for (x = chunkX * SCENE3D_CHUNK_SQUARES;
          ok && x < (chunkX + 1) * SCENE3D_CHUNK_SQUARES; x++) {
+      if (gCapture != NULL) {
+        /* The one square asked for, and where it ends. */
+        if (x != gCapture->mx || y != gCapture->my) continue;
+        ok = buildSquareSoft(out, &scratch, om, heights, kept, keptPlain,
+                             keptX, keptY, x, y, NULL);
+        gCaptureEnd = out->vertCount;
+        continue;
+      }
       ok = atlas != NULL ? buildSquare(out, &scratch, om, atlas, heights, x, y)
                          : buildSquareSoft(
                                out, &scratch, om, heights, kept, keptPlain,
@@ -13138,4 +13285,117 @@ bool scene3dGroundBuilderBuildNow(Scene3dGroundBuilder *b,
   build.fill = true;
   return buildChunk(out, images, om, atlas, heights, chunkX, chunkY, style,
                     &look, &build);
+}
+
+/* ---- the built-in buildings as pieces ---- */
+
+bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
+                               const uint8_t *heights,
+                               const Scene3dGroundCapture *want) {
+  Scene3dMesh built;
+  GroundLook look;
+  GroundBuild build;
+  bool ok, lies;
+  float across;
+  (void)heights;
+  uint32_t i;
+
+  if (out == NULL) return false;
+  scene3dMeshClear(out);
+  if (om == NULL || want == NULL || !inMap(want->mx, want->my) ||
+      want->piece < 0 || want->piece >= SCENE3D_PIECES) {
+    return false;
+  }
+  scene3dMeshInit(&built);
+  memset(&look, 0, sizeof(look));
+  look.colours = &kBuiltIn;
+  look.palette = &kScene3dPaletteBuiltIn;
+  look.layout = &kScene3dBuildingsBuiltIn;
+  look.pieces = NULL;
+  look.surfaces = 0;
+  look.miniature = true;
+  look.detail = true;
+  look.dims = true;
+  memset(&build, 0, sizeof(build));
+  gCapture = want;
+  gCaptureHit = false;
+  gCaptureStart = gCaptureEnd = 0;
+  ok = buildChunk(&built, NULL, om, NULL, heights,
+                  want->mx / SCENE3D_CHUNK_SQUARES,
+                  want->my / SCENE3D_CHUNK_SQUARES,
+                  SCENE3D_GROUND_STYLE_PAINTED, &look, &build);
+  gCapture = NULL;
+  ok = ok && gCaptureHit;
+  if (gCaptureEnd < gCaptureStart) gCaptureEnd = gCaptureStart;
+  lies = scene3dPieceLies(want->piece);
+  across = gCaptureZ1 - gCaptureZ0;
+  if (ok) {
+    float baseY = heights != NULL
+                      ? (float)SCENE3D_HEIGHT_AT(heights, want->mx, want->my) *
+                            SCENE3D_HEIGHT_STEP
+                      : 0.0f;
+    uint32_t count = gCaptureEnd - gCaptureStart;
+    ok = scene3dMeshReserve(out, count, built.indexCount);
+    for (i = 0; ok && i < count; i++) {
+      Scene3dVertex v = built.verts[gCaptureStart + i];
+      float tx = v.pos[0] - (float)want->mx, tz = v.pos[2] - (float)want->my;
+      float tnx = v.normal[0], tnz = v.normal[2];
+      float x, z, nx, nz, y = v.pos[1];
+      /* Back from the turn addPieceNow gives it. */
+      switch (gCaptureTurn) {
+        case 0:
+          x = tx; z = tz; nx = tnx; nz = tnz;
+          break;
+        case 1:
+          x = tz; z = 1.0f - tx; nx = tnz; nz = -tnx;
+          break;
+        case 2:
+          x = 1.0f - tx; z = 1.0f - tz; nx = -tnx; nz = -tnz;
+          break;
+        default:
+          x = 1.0f - tz; z = tx; nx = -tnz; nz = tnx;
+          break;
+      }
+      if (gCaptureZ0 != 0.0f || gCaptureZ1 != 1.0f) {
+        /* Out of the strip it was squeezed into. */
+        float ny = v.normal[1];
+        float len = sqrtf(nx * nx + ny * ny + nz * nz), now;
+        z = across != 0.0f ? (z - gCaptureZ0) / across : z;
+        nz *= across;
+        now = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (now > 0.0f) {
+          nx *= len / now;
+          v.normal[1] = ny * len / now;
+          nz *= len / now;
+        }
+      }
+      if (!lies) {
+        y -= baseY;
+        /* Its foot, at the lowest ground, is its footing. */
+        if (fabsf(y) < 1e-5f) y = -1.0f;
+      }
+      /* One that lies is over level ground at 0: scene3dGroundCapturePiece
+         is for flat maps. */
+      v.pos[0] = x;
+      v.pos[1] = y;
+      v.pos[2] = z;
+      v.normal[0] = nx;
+      v.normal[2] = nz;
+      out->verts[out->vertCount++] = v;
+    }
+    for (i = 0; ok && i + 2 < built.indexCount; i += 3) {
+      uint32_t a = built.indices[i], b = built.indices[i + 1],
+               c = built.indices[i + 2];
+      if (a < gCaptureStart || a >= gCaptureEnd || b < gCaptureStart ||
+          b >= gCaptureEnd || c < gCaptureStart || c >= gCaptureEnd) {
+        continue;
+      }
+      out->indices[out->indexCount++] = a - gCaptureStart;
+      out->indices[out->indexCount++] = b - gCaptureStart;
+      out->indices[out->indexCount++] = c - gCaptureStart;
+    }
+  }
+  scene3dMeshFree(&built);
+  if (!ok) scene3dMeshClear(out);
+  return ok;
 }

@@ -1011,3 +1011,101 @@ done:
     free(om);
     return rc;
 }
+
+/* ---- the built-in buildings as pieces ---- */
+
+/* A building's side, a wreck's wall and a rubble heap, each built as a
+ * piece: inside the bounds a piece has, a wall standing down to its footing
+ * and weathered as a building's face; a side with two windows to it
+ * different from one with one; nothing where the square takes no such
+ * piece; and the ground built as before after. */
+int run_scene3d_ground_capture(void) {
+    OverviewMap *om = pieceMap();
+    Scene3dGroundCapture want;
+    Scene3dMesh one, two, builtIn, again;
+    uint32_t i, faces = 0;
+    bool footing = false;
+    int rc = 0;
+
+    scene3dMeshInit(&one);
+    scene3dMeshInit(&two);
+    scene3dMeshInit(&builtIn);
+    scene3dMeshInit(&again);
+    UT_CHECK(om != NULL);
+    scene3dGroundSetMiniature(true);
+    UT_CHECK(scene3dGroundBuildChunk(&builtIn, om, NULL, NULL, PCX, PCY));
+    om->tile[PX0 + 4][PY0 + 4] = BUILDING;
+    om->tile[PX0 + 10][PY0 + 10] = HALFBUILDING;
+    om->tile[PX0 + 12][PY0 + 4] = RUBBLE;
+
+    memset(&want, 0, sizeof(want));
+    want.piece = SCENE3D_PIECE_FACADE_BAY;
+    want.mx = PX0 + 4;
+    want.my = PY0 + 4;
+    want.turn = 0;
+    want.door = 0;
+    want.noCorners = true;
+    want.haveLook = true;
+    memset(want.look.brick, 140, 3);
+    memset(want.look.stone, 160, 3);
+    memset(want.look.roof, 90, 3);
+    memset(want.look.glass, 40, 3);
+    memset(want.look.door, 70, 3);
+    want.look.windows = 1;
+    want.look.winWide = 0.28f;
+    want.look.grime = 0.37f;
+    want.look.parapet = SCENE3D_PIECE_PARAPET;
+    UT_CHECK(scene3dGroundCapturePiece(&one, om, NULL, &want));
+    UT_CHECK(one.vertCount > 0 && one.indexCount > 0);
+    UT_CHECK(scene3dPieceSizeCheckOf(want.piece, &one, NULL));
+    for (i = 0; i < one.vertCount; i++) {
+        const Scene3dVertex *v = &one.verts[i];
+        if (v->pos[1] == -1.0f) footing = true;
+        if (v->tag[1] > 1000.0f &&
+            (int)(v->tag[1] - 1024.0f + 0.5f) % 32 == 1) {
+            faces++;
+        }
+        /* The north side, facing north. */
+        UT_CHECK(v->pos[2] < 0.1f);
+    }
+    UT_CHECK(footing && faces > 0u);
+    want.look.windows = 2;
+    want.look.winWide = 0.175f;
+    UT_CHECK(scene3dGroundCapturePiece(&two, om, NULL, &want));
+    UT_CHECK(!meshSameAs(&one, &two));
+
+    /* A wreck's wall and a rubble heap. */
+    want.piece = SCENE3D_PIECE_WRECK_WALL;
+    want.mx = PX0 + 10;
+    want.my = PY0 + 10;
+    UT_CHECK(scene3dGroundCapturePiece(&one, om, NULL, &want));
+    UT_CHECK(one.vertCount > 0 && scene3dPieceSizeCheckOf(want.piece, &one,
+                                                          NULL));
+    want.piece = SCENE3D_PIECE_RUBBLE_HEAP;
+    want.mx = PX0 + 12;
+    want.my = PY0 + 4;
+    want.turn = -1;
+    UT_CHECK(scene3dGroundCapturePiece(&one, om, NULL, &want));
+    UT_CHECK(one.vertCount > 0 && scene3dPieceSizeCheckOf(want.piece, &one,
+                                                          NULL));
+    /* A square that takes no such piece. */
+    want.piece = SCENE3D_PIECE_ROOF_GABLE;
+    UT_CHECK(!scene3dGroundCapturePiece(&one, om, NULL, &want));
+    UT_CHECK(one.vertCount == 0);
+
+    /* And the ground as before. */
+    om->tile[PX0 + 4][PY0 + 4] = GRASS;
+    om->tile[PX0 + 10][PY0 + 10] = GRASS;
+    om->tile[PX0 + 12][PY0 + 4] = GRASS;
+    UT_CHECK(scene3dGroundBuildChunk(&again, om, NULL, NULL, PCX, PCY));
+    UT_CHECK(meshSameAs(&again, &builtIn));
+
+done:
+    scene3dGroundSetMiniature(false);
+    scene3dMeshFree(&one);
+    scene3dMeshFree(&two);
+    scene3dMeshFree(&builtIn);
+    scene3dMeshFree(&again);
+    free(om);
+    return rc;
+}

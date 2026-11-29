@@ -782,6 +782,56 @@ bool scene3dGroundBuilderBuildNow(Scene3dGroundBuilder *builder,
                                   const uint8_t *heights, int chunkX,
                                   int chunkY, Scene3dGroundStyle style);
 
+/* ---- the built-in buildings as pieces (Scene3dExport --pieces) ----
+ *
+ * scene3dGroundCapturePiece builds one square of a map in the miniature look
+ * with every building piece given but one, and gives back what the 3D view
+ * builds itself where it would take that piece: the part of the square the
+ * piece stands in for, turned back to face north and laid out as a piece is
+ * (scene3d_pieces.h), with the colours and weathering parts it was built
+ * with. Its look and some of what it builds can be chosen. */
+
+/* A lot's look, as the miniature look chooses one: its colours, which
+ * windows and stone it has, its roof and parapet, its windows' width and how
+ * grimy it is. */
+typedef struct Scene3dGroundPieceLook {
+  uint8_t brick[3], stone[3], roof[3], glass[3], door[3];
+  int     windows;   /* 1 or 2 to a side */
+  bool    course, lintels, quoins;
+  int     roofKind;  /* 0 flat, 1 with tanks, 2 pitched, 3 with huts */
+  float   parapet, winWide, grime;
+} Scene3dGroundPieceLook;
+
+typedef struct Scene3dGroundCapture {
+  int  piece;        /* SCENE3D_PIECE_* */
+  int  mx, my;       /* its square */
+  int  turn;         /* the one turned so, where the square takes several;
+                        -1 for the first */
+  bool haveLook;     /* every lot of the map is `look` */
+  Scene3dGroundPieceLook look;
+  bool noCorners;    /* a building's sides built as if no corner of it stood
+                        out, which corner_outer then dresses */
+  int  door;         /* a building's sides: -1 as the map has them, 0 none
+                        with a door, 1 every one with a door */
+  bool bareRoof;     /* a flat roof built with no parapet over its surface */
+  bool wholeParapet; /* a parapet's cells built as whole blocks, their outer
+                        faces a little in from the wall's */
+} Scene3dGroundCapture;
+
+/* Builds want's square of om (flat where heights is NULL) and puts in out,
+ * emptied first, the piece it would take there, as a piece: x east and z
+ * south 0..1 over the square, y up from its height, its footing at y -1 for
+ * one that stands, y over the ground for one that lies, and a spill strip's
+ * z stretched back over 0..1. The vertices keep their colours, and their tag
+ * the building part they are weathered as (tag[1] 1024 plus the part, as
+ * the miniature look's buildings carry it). For a corner_outer, which the 3D
+ * view has no part of its own for, it is the stone of the two sides that
+ * meet there: their quoins, and their course and coping round the corner.
+ * False where the square takes no such piece, or memory ran out. */
+bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
+                               const uint8_t *heights,
+                               const Scene3dGroundCapture *want);
+
 #ifdef __cplusplus
 }
 #endif

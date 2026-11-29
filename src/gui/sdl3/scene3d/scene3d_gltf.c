@@ -295,6 +295,7 @@ typedef struct PartKey {
                       part's glow (Image alpha in scene3d_types.h), 0 where
                       its material carries something else there */
   bool wingGlow;   /* a wing that is drawn glowing */
+  int  word;       /* a piece's words (Scene3dGltfTeam), or -1 */
 } PartKey;
 
 typedef struct Part {
@@ -336,8 +337,9 @@ static float normalLength(const Scene3dVertex *v) {
                v->normal[2] * v->normal[2]);
 }
 
-static void keyOf(PartKey *k, const Scene3dVertex *v, int shade) {
+static void keyOf(PartKey *k, const Scene3dVertex *v, int shade, int word) {
   memset(k, 0, sizeof(*k));
+  k->word = word;
   k->byTag = SCENE3D_VERTEX_NAMED(v);
   k->hasTag = !sameBits(v->tag[0], SCENE3D_TAG_NONE) || !sameBits(v->tag[1], 0.0f);
   if (k->byTag) {
@@ -372,7 +374,7 @@ static bool keySame(const PartKey *a, const PartKey *b) {
          a->shade == b->shade && a->byTag == b->byTag &&
          a->hasTag == b->hasTag && a->noNormal == b->noNormal &&
          a->textured == b->textured && sameBits(a->said, b->said) &&
-         a->wingGlow == b->wingGlow;
+         a->wingGlow == b->wingGlow && a->word == b->word;
 }
 
 /* Whether a part is a facing one that glows, and what its image's alpha
@@ -437,7 +439,9 @@ static void partName(char out[GLTF_NAME_SIZE], const PartKey *k,
   }
   colour[0] = '\0';
   if (k->shade >= 0) shadeName(colour, sizeof(colour), &team->shade[k->shade]);
-  if (colour[0] != '\0' && k->material == (int)SCENE3D_MATERIAL_PLAIN &&
+  if (k->word >= 0) {
+    snprintf(out, GLTF_NAME_SIZE, "%s_%s", base, team->words[k->word]);
+  } else if (colour[0] != '\0' && k->material == (int)SCENE3D_MATERIAL_PLAIN &&
       k->side == 0) {
     snprintf(out, GLTF_NAME_SIZE, "%s", colour);
   } else if (colour[0] != '\0') {
@@ -482,7 +486,8 @@ static bool cutMesh(Cut *c, const Scene3dMesh *m, const Scene3dGltfTeam *team,
   for (i = 0; i < m->vertCount; i++) {
     const Scene3dVertex *v = &m->verts[i];
     PartKey k;
-    keyOf(&k, v, team != NULL ? team->vertShade[i] : -1);
+    keyOf(&k, v, team != NULL ? team->vertShade[i] : -1,
+          team != NULL && team->vertWord != NULL ? team->vertWord[i] : -1);
     for (p = 0; p < c->partCount; p++) {
       if (keySame(&c->part[p].key, &k)) break;
     }

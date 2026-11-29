@@ -508,7 +508,8 @@ static bool fileReady(Scene3dSkin *s, SkinFile *f) {
      colour. */
   if (!readImages(f, &s->read, &block, &width, &height, &hasNormal,
                   &hasFinish, &normalScale, &why) ||
-      (f->piece ? !scene3dPieceSizeCheck(&s->read, &why)
+      (f->piece ? !scene3dPieceSizeCheckOf(f->param / SCENE3D_PIECE_VARIANTS,
+                                           &s->read, &why)
                 : !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why))) {
     free(block);
     refuse(s, f, why);

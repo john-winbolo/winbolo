@@ -260,12 +260,19 @@ bool scene3dPieceFile(int piece, int variant, char *out, int size) {
 
 /* How far past its square a piece may reach each way, and how far down and
    up it may go. */
-#define PIECE_SLACK 0.02f
+#define PIECE_SLACK 0.08f
 #define PIECE_LOW   (-1.0f)
 #define PIECE_HIGH  2.0f
 
 bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason) {
+  return scene3dPieceSizeCheckOf(-1, m, reason);
+}
+
+bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
+                             const char **reason) {
   const char *unused;
+  float zLow = piece == SCENE3D_PIECE_SPILL_STRIP ? -1.0f : -PIECE_SLACK;
+  float zHigh = piece == SCENE3D_PIECE_SPILL_STRIP ? 2.0f : 1.0f + PIECE_SLACK;
   uint32_t i;
   if (reason == NULL) reason = &unused;
   *reason = NULL;
@@ -283,7 +290,7 @@ bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason) {
       *reason = "it reaches past its square to the east or west";
       return false;
     }
-    if (p[2] < -PIECE_SLACK || p[2] > 1.0f + PIECE_SLACK) {
+    if (p[2] < zLow || p[2] > zHigh) {
       *reason = "it reaches past its square to the north or south";
       return false;
     }

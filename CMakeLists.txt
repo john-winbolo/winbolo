@@ -8772,6 +8772,7 @@ set(_unit_test_names
     scene3d_ground_pieces
     scene3d_ground_rules
     scene3d_piece_parts
+    scene3d_ground_capture
     scene3d_ground_tiles
     scene3d_ground_pill_under
     scene3d_ground_counts
@@ -8858,6 +8859,9 @@ endif()
 # Writes the 3D view's built-in models as glTF binary files laid out as a
 # sample skin folder, with no GPU and no window:
 #   Scene3dExport [--all] <output directory>
+# or the miniature look's buildings as a skin's building pieces, which is how
+# data/skins/miniature/3d is made:
+#   Scene3dExport --pieces <output directory>
 # Built on request only: cmake --build <dir> --target Scene3dExport.
 add_executable(Scene3dExport EXCLUDE_FROM_ALL
     src/tools/scene3d_export.c ${WINBOLO_SCENE3D_SOURCES}

@@ -43,8 +43,10 @@
  *    side seen from the north, a corner is its north west
  *    corner, a wall runs east to west, and the ground
  *    builder turns it by quarter turns to where it goes.
- *    It lies within the square, from -0.02 to 1.02 each
- *    way, and from -1 to 2 up. Its parts are named as the
+ *    It lies within the square, or reaches a little past
+ *    it as a step or a brick thrown down may, from -0.08 to
+ *    1.08 each way (a spill strip from -1 to 2 along z),
+ *    and from -1 to 2 up. Its parts are named as the
  *    model files' are (scene3d_gltf.h), and these names
  *    mean more on a piece:
  *      team       a part coloured by the team colour takes
@@ -60,14 +62,17 @@
  *                 gives, times the part's own vertex colour,
  *                 so white is the class's colour itself
  *      _rim       added to a part's name (masonry_rim,
- *                 masonry_team_rim): its points above y 0 on
- *                 the piece's west side (x 0) are raised or
- *                 lowered in proportion, so that the highest
- *                 of them takes the height of the broken top
- *                 the square shares there with its neighbour,
- *                 and those on the east side (x 1) likewise;
- *                 points between, and its foot, keep their
- *                 own. A wreck's walls and a breach in a wall
+ *                 masonry_team_rim): the highest of its points
+ *                 on the piece's west side (x 0) take the
+ *                 height of the broken top the square shares
+ *                 there with its neighbour, and the rest above
+ *                 y 0 there keep their own but stand no higher;
+ *                 those on the east side (x 1) likewise. Its
+ *                 points between, above SCENE3D_PIECE_RIM_FOOT,
+ *                 rise or fall as its ends did, the west end's
+ *                 change at x 0 running to the east end's at
+ *                 x 1, and no lower than that foot; those
+ *                 lower keep their own. A wreck's walls and a breach in a wall
  *                 meet their neighbours' this way.
  *      _parapet   added to a part's name: its points over
  *                 y 1.01, above a building's eaves, rise or
@@ -275,6 +280,10 @@ enum {
   SCENE3D_PIECE_WEATHERS
 };
 
+/* The foot of a _rim part, its plinth, which stays where it is as the
+ * rest of it meets its neighbours. */
+#define SCENE3D_PIECE_RIM_FOOT 0.12f
+
 /* The parapet a piece is made for, which a _parapet part's points over the
  * eaves rise from with the lot's own. */
 #define SCENE3D_PIECE_PARAPET 0.10f
@@ -337,6 +346,12 @@ bool scene3dPieceFile(int piece, int variant, char *out, int size);
  * above). False, with *reason (when not NULL) saying why, where it does not
  * or is empty or not finite. */
 bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason);
+
+/* The same for a given piece: a spill strip, which is squeezed into a strip
+ * of ground as narrow as a sixth of a square, may reach from -1 to 2 along
+ * z, as what is strewn there may lie past it. */
+bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
+                             const char **reason);
 
 /* How many variants of each piece a skin gives, 0 for a piece it does not
  * give: the ground builds those itself. Zeroed whole for none. */
