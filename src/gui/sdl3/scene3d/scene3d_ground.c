@@ -141,6 +141,9 @@ typedef struct GroundScratch {
      shades and rims (SCENE3D_GLTF_PIECE_REF). */
   Scene3dMesh piece;
   Scene3dMesh pieceRef;
+  /* Where each of a piece's vertices went, UINT32_MAX for one left out. */
+  uint32_t   *pieceMap;
+  uint32_t    pieceMapCap;
   /* White water round the miniature look's rocks in the water, put in the
      chunk's mesh after all of its water, so that no water is drawn over it. */
   Scene3dMesh shoreFoam;
@@ -3798,6 +3801,17 @@ static float softHeightIn(const SoftCtx *ctx, int mx, int my, float fx,
  * the square marks on its own vertices as it goes (markOne, ultraPart) is
  * never marked on a piece's. */
 
+/* What the lot of a building gives the pieces on its squares: the colour of
+ * each class, the choices it made and those of where the piece goes, its
+ * parapet and its walls' material (scene3d_pieces.h). */
+typedef struct PieceLot {
+  Rgb      colour[SCENE3D_PIECE_CLASSES]; /* [SCENE3D_PIECE_CLASS_TEAM] is
+                                             not read */
+  uint32_t choices;  /* SCENE3D_PIECE_CHOICE bits */
+  float    parapet;
+  float    wallMaterial;
+} PieceLot;
+
 /* Where a piece goes on a square. */
 typedef struct PiecePlace {
   int     turn;     /* quarter turns clockwise seen from above, 0 facing
@@ -3810,7 +3824,7 @@ typedef struct PiecePlace {
   float   rimEast;
   float   z0, z1;   /* the piece's z 0..1 drawn from z0 to z1 before it is
                        turned: 0 and 1 but for a spill strip */
-  Rgb     lot;      /* what its team parts take */
+  PieceLot lot;     /* what its coloured parts take, and its choices */
   uint8_t tint[4];
 } PiecePlace;
 
@@ -3840,14 +3854,32 @@ static bool pieceGiven(int piece) {
 }
 
 static void pieceAt(PiecePlace *pl, int turn, float baseY, float lowY,
-                    const uint8_t lot[3], const uint8_t tint[4]) {
+                    const PieceLot *lot, const uint8_t tint[4]) {
   memset(pl, 0, sizeof(*pl));
   pl->turn = turn & 3;
   pl->baseY = baseY;
   pl->lowY = lowY;
   pl->z1 = 1.0f;
-  memcpy(pl->lot, lot, 3);
+  pl->lot = *lot;
   memcpy(pl->tint, tint, 4);
+}
+
+/* The plain look's lot: the skin's colours for its buildings, no choices,
+ * its parapet over every roof (none for a wall, parapet 0) and walls of
+ * masonry. */
+static void plainPieceLot(PieceLot *lot, float parapet) {
+  const Rgb kGlass = PALRGB(GLASS);
+  const Rgb kDoor = PALRGB(DOOR_RED);
+  memset(lot, 0, sizeof(*lot));
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_WALL], gColours->wall, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_STONE], gColours->wallTop, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_ROOF], gColours->roof, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_GLASS], kGlass, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_DOOR], kDoor, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_FOOT], gColours->wallFoot, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_RUIN], gColours->halfWall, 3);
+  lot->parapet = parapet;
+  lot->wallMaterial = SCENE3D_MATERIAL_MASONRY;
 }
 
 static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
@@ -3906,20 +3938,45 @@ static bool pieceTake(Scene3dMesh *out, GroundScratch *scratch, int piece,
   return true;
 }
 
+/* What the read of a piece for its shades says of its vertex i: its flags
+ * (1 rim, 2 parapet), its colour class and whether it shows where `choices`
+ * hold. With no such read, none, the piece's own class, and it shows. */
+static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
+                       uint32_t choices, int *flags, int *cls, bool *shows) {
+  const Scene3dVertex *v;
+  *flags = 0;
+  *cls = SCENE3D_PIECE_CLASS_TEAM;
+  *shows = true;
+  if (!shades) return;
+  v = &r->verts[i];
+  if (v->uv[0] > 0.5f) *flags = (int)(v->uv[0] + 0.5f);
+  if (v->uv[1] > 0.5f && v->uv[1] < (float)SCENE3D_PIECE_CLASSES) {
+    *cls = (int)(v->uv[1] + 0.5f);
+  }
+  if (v->tag[0] >= 0.0f) {
+    *shows = scene3dPieceShows((uint32_t)v->tag[0], (uint32_t)v->tag[1],
+                               choices);
+  }
+}
+
 /* Puts one piece in: from the model builder, turned, stood on the square or
- * laid on its ground, its footing stretched, its rims raised and its team
- * parts coloured. False only where memory ran out. A piece the builder lacks
+ * laid on its ground, its footing stretched, its rims met, its parapet
+ * raised, its coloured parts coloured and the parts its lot's choices leave
+ * out left out. False only where memory ran out. A piece the builder lacks
  * for now is left out and the chunk built again (callModel); one it builds
  * nothing for is left out. */
 static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
                         const PieceJob *job) {
   const PiecePlace *pl = &job->place;
+  const PieceLot *lot = &pl->lot;
   Scene3dMesh *m = &scratch->piece, *r = &scratch->pieceRef, *dest;
   unsigned image = 0;
-  int param, got, ref;
+  int param, got, ref, own = scene3dPieceColour(job->piece);
   bool shades, lies;
   float lowest = 0.0f, across = pl->z1 - pl->z0;
-  uint32_t i, base;
+  float ownWest = 0.0f, ownEast = 0.0f;
+  float lift = lot->parapet - SCENE3D_PIECE_PARAPET;
+  uint32_t i, kept = 0;
 
   if (!pieceGiven(job->piece)) return true;
   param = pieceParam(job->piece, job->hash);
@@ -3932,25 +3989,64 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
   shades = ref == MODEL_BUILT && r->vertCount == m->vertCount;
   lies = scene3dPieceLies(job->piece) && job->haveGround;
   dest = itemDest(out, scratch, m, &image);
-  for (i = 0; i < m->vertCount; i++) {
-    if (m->verts[i].pos[1] < lowest) lowest = m->verts[i].pos[1];
+  if (scratch->pieceMapCap < m->vertCount) {
+    uint32_t *grown = (uint32_t *)realloc(scratch->pieceMap,
+                                          m->vertCount * sizeof(uint32_t));
+    if (grown == NULL) return false;
+    scratch->pieceMap = grown;
+    scratch->pieceMapCap = m->vertCount;
   }
-  if (!scene3dMeshReserve(dest, m->vertCount, m->indexCount)) return false;
-  base = dest->vertCount;
+  /* What shows, the lowest point of it, and the highest of its rims at
+     each end. */
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    int flags, cls;
+    bool shows;
+    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &shows);
+    scratch->pieceMap[i] = shows ? 0u : UINT32_MAX;
+    if (!shows) continue;
+    kept++;
+    if (p[1] < lowest) lowest = p[1];
+    if ((flags & 1) != 0 && p[1] > 0.0f) {
+      if (p[0] <= 0.02f && p[1] > ownWest) ownWest = p[1];
+      if (p[0] >= 0.98f && p[1] > ownEast) ownEast = p[1];
+    }
+  }
+  if (kept == 0) return true;
+  if (!scene3dMeshReserve(dest, kept, m->indexCount)) return false;
   for (i = 0; i < m->vertCount; i++) {
     Scene3dVertex v = m->verts[i];
     float x = v.pos[0], y = v.pos[1], z = v.pos[2];
     float nx = v.normal[0], ny = v.normal[1], nz = v.normal[2];
     float tx, tz, tnx, tnz;
     uint8_t col[4];
-    Rgb own;
-    int c;
+    Rgb own3;
+    const uint8_t *colour;
+    int c, flags, cls;
+    bool shows;
 
-    if (shades && pl->rims && r->verts[i].uv[0] > 0.5f && y > 0.0f) {
-      if (x <= 0.02f) {
-        y = pl->rimWest;
-      } else if (x >= 0.98f) {
-        y = pl->rimEast;
+    pieceRefOf(r, shades, i, lot->choices, &flags, &cls, &shows);
+    if (!shows) continue;
+    if (cls == SCENE3D_PIECE_CLASS_TEAM) cls = own;
+    colour = lot->colour[cls];
+    if ((flags & 1) != 0 && pl->rims && y > 0.0f) {
+      /* In proportion, so that its top meets the neighbour's. */
+      if (x <= 0.02f && ownWest > 0.0f) {
+        y = pl->rimWest * (y / ownWest);
+      } else if (x >= 0.98f && ownEast > 0.0f) {
+        y = pl->rimEast * (y / ownEast);
+      }
+    }
+    if ((flags & 2) != 0 && y > SCENE3D_WALL_HEIGHT + 0.01f) y += lift;
+    if (cls == SCENE3D_PIECE_CLASS_WALL &&
+        lot->wallMaterial != SCENE3D_MATERIAL_MASONRY) {
+      /* The lot's wall in another material: its normal's length. */
+      float len = sqrtf(nx * nx + ny * ny + nz * nz);
+      if (len > SCENE3D_MATERIAL_MASONRY - 0.5f &&
+          len < SCENE3D_MATERIAL_MASONRY + 0.5f) {
+        nx *= lot->wallMaterial / len;
+        ny *= lot->wallMaterial / len;
+        nz *= lot->wallMaterial / len;
       }
     }
     if (pl->z0 != 0.0f || pl->z1 != 1.0f) {
@@ -4002,16 +4098,16 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     for (c = 0; c < 3; c++) {
       float rgb = (float)v.rgba[c];
       if (shades) {
-        /* The team parts' shade, worked out from the two colours they were
-           read in, white and black: the lot's colour where white was
+        /* The coloured parts' shade, worked out from the two colours they
+           were read in, white and black: the class's colour where white was
            itself, and moved towards white or black as the shade was. */
         float black = (float)r->verts[i].rgba[c];
-        rgb = (float)pl->lot[c] * (rgb - black) / 255.0f + black;
+        rgb = (float)colour[c] * (rgb - black) / 255.0f + black;
       }
-      own[c] = (uint8_t)(rgb >= 255.0f ? 255.0f : rgb < 0.0f ? 0.0f
-                                                             : rgb + 0.5f);
+      own3[c] = (uint8_t)(rgb >= 255.0f ? 255.0f : rgb < 0.0f ? 0.0f
+                                                              : rgb + 0.5f);
     }
-    shaded(col, own, 1.0f, pl->tint);
+    shaded(col, own3, 1.0f, pl->tint);
     col[3] = v.rgba[3];
     v.pos[0] = (float)job->mx + tx;
     v.pos[1] = y;
@@ -4020,10 +4116,17 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     v.normal[1] = ny;
     v.normal[2] = tnz;
     memcpy(v.rgba, col, 4);
+    scratch->pieceMap[i] = dest->vertCount;
     dest->verts[dest->vertCount++] = v;
   }
-  for (i = 0; i < m->indexCount; i++) {
-    dest->indices[dest->indexCount++] = base + m->indices[i];
+  for (i = 0; i + 2 < m->indexCount; i += 3) {
+    uint32_t a = scratch->pieceMap[m->indices[i]];
+    uint32_t b = scratch->pieceMap[m->indices[i + 1]];
+    uint32_t d = scratch->pieceMap[m->indices[i + 2]];
+    if (a == UINT32_MAX || b == UINT32_MAX || d == UINT32_MAX) continue;
+    dest->indices[dest->indexCount++] = a;
+    dest->indices[dest->indexCount++] = b;
+    dest->indices[dest->indexCount++] = d;
   }
   return true;
 }
@@ -4084,7 +4187,7 @@ static const int kCornerNext[4] = { 4, 5, 6, 7 };
  * square across the corner does not. */
 static void pieceCorners(Scene3dMesh *out, GroundScratch *scratch, int mx,
                          int my, const bool open[8], float baseY, float lowY,
-                         const uint8_t lot[3], const uint8_t tint[4],
+                         const PieceLot *lot, const uint8_t tint[4],
                          bool *ok) {
   int c;
   for (c = 0; c < 4; c++) {
@@ -4239,8 +4342,10 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
   bool open[8], raised[3][3], any = false;
   bool ok = true, surface = false;
   PiecePlace pl;
+  PieceLot lot;
   int i, j;
 
+  plainPieceLot(&lot, uv != NULL || wall ? 0.0f : ROOF_PARAPET);
   shaded(brickCol, gColours->wall, 1.0f, tint);
   shaded(baseCol, gColours->wallFoot, 1.0f, tint);
   shaded(capCol, gColours->wallTop, wall ? 0.93f : 1.0f, tint);
@@ -4251,7 +4356,7 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
     int turn, piece;
     for (i = 0; i < 4; i++) joined[i] = !open[i];
     piece = pieceOfWall(joined, &turn);
-    pieceAt(&pl, turn, baseY, lowY, gColours->wall, tint);
+    pieceAt(&pl, turn, baseY, lowY, &lot, tint);
     if (pieceTake(out, scratch, piece, hashSquare(mx, my, 1627u), mx, my, &pl,
                   NULL, &ok)) {
       return ok;
@@ -4261,7 +4366,7 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
     uint32_t first = out->vertCount;
     if (!open[i]) continue;
     /* The plain look has no doors: every side is a skin's facade_bay. */
-    pieceAt(&pl, kSideTurn[i], baseY, lowY, gColours->wall, tint);
+    pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
     if (!wall && pieceTake(out, scratch, SCENE3D_PIECE_FACADE_BAY,
                            hashSquare(mx, my, 791u + (uint32_t)i), mx, my,
                            &pl, NULL, &ok)) {
@@ -4318,10 +4423,9 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
          kTone[hashSquare(mx >> 1, my >> 1, 59u) >> 7 & 3u], tint);
   /* A skin's corners, roof surface and parapets, as in the miniature
      look. */
-  pieceCorners(out, scratch, mx, my, open, baseY, lowY, gColours->wall, tint,
-               &ok);
-  pieceAt(&pl, (int)(hashSquare(mx, my, 1641u) & 3u), baseY, lowY,
-          gColours->roof, tint);
+  pieceCorners(out, scratch, mx, my, open, baseY, lowY, &lot, tint, &ok);
+  pieceAt(&pl, (int)(hashSquare(mx, my, 1641u) & 3u), baseY, lowY, &lot,
+          tint);
   surface = pieceTake(out, scratch, SCENE3D_PIECE_ROOF_FLAT_MID,
                       hashSquare(mx, my, 1643u), mx, my, &pl, NULL, &ok);
   if (!any) {
@@ -4331,8 +4435,8 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                    SCENE3D_MATERIAL_MASONRY);
       markOne(out, first, SCENE3D_SURFACE_ROOF, false, roofY);
     }
-    pieceAt(&pl, (int)(hashSquare(mx, my, 1649u) & 3u), baseY, lowY,
-            gColours->roof, tint);
+    pieceAt(&pl, (int)(hashSquare(mx, my, 1649u) & 3u), baseY, lowY, &lot,
+            tint);
     if (ok && plainRoofThing(hashSquare(mx, my, 53u)) &&
         pieceTake(out, scratch, SCENE3D_PIECE_ROOF_PROP,
                   hashSquare(mx, my, 1651u), mx, my, &pl, NULL, &ok)) {
@@ -4348,7 +4452,7 @@ static bool addBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
       if (!raised[i][j] && surface) continue;
       if (raised[i][j]) {
         piece = pieceOfParapet(i, j, &turn);
-        pieceAt(&pl, turn, baseY, lowY, gColours->wallTop, tint);
+        pieceAt(&pl, turn, baseY, lowY, &lot, tint);
         if (pieceTake(out, scratch, piece,
                       hashSquare(mx * 3 + i, my * 3 + j, 1647u), mx, my, &pl,
                       NULL, &ok)) {
@@ -4667,6 +4771,37 @@ static void ultraLook(ULook *look, uint32_t key) {
   look->grime = 0.3f + 0.7f * hashUnit(key >> 19);
   memcpy(look->glass, kGlass[(key >> 24) % 3u], 3);
   memcpy(look->door, kDoor[(key >> 26) % 4u], 3);
+}
+
+/* The pieces' lot of a building of the miniature look (PieceLot): its
+ * colours, its choices and its walls' material, its parapet `parapet` (0
+ * for none). */
+static void ultraPieceLot(PieceLot *lot, const ULook *look, float parapet) {
+  memset(lot, 0, sizeof(*lot));
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_WALL], look->brick, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_STONE], look->stone, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_ROOF], look->roof, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_GLASS], look->glass, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_DOOR], look->door, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_FOOT], look->brick, 3);
+  memcpy(lot->colour[SCENE3D_PIECE_CLASS_RUIN], look->brick, 3);
+  if (look->windows == 2) lot->choices |= SCENE3D_PIECE_CHOICE(WIN2);
+  if (look->course) lot->choices |= SCENE3D_PIECE_CHOICE(COURSE);
+  if (look->lintels) lot->choices |= SCENE3D_PIECE_CHOICE(LINTELS);
+  if (look->quoins) lot->choices |= SCENE3D_PIECE_CHOICE(QUOINS);
+  if (look->grime > 0.45f) lot->choices |= SCENE3D_PIECE_CHOICE(STAINS);
+  if (look->wallMaterial != SCENE3D_MATERIAL_MASONRY) {
+    lot->choices |= SCENE3D_PIECE_CHOICE(RENDER);
+  }
+  if (look->roofKind == U_ROOF_PITCH) {
+    lot->choices |= SCENE3D_PIECE_CHOICE(PITCHED);
+  } else if (look->roofKind == U_ROOF_TANK) {
+    lot->choices |= SCENE3D_PIECE_CHOICE(TANKS);
+  } else if (look->roofKind == U_ROOF_HUT) {
+    lot->choices |= SCENE3D_PIECE_CHOICE(HUTS);
+  }
+  lot->parapet = parapet;
+  lot->wallMaterial = look->wallMaterial;
 }
 
 static bool ultraSameLotAt(const OverviewMap *om, int ax, int ay, int bx,
@@ -5474,7 +5609,10 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
   bool ok = true, surface;
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   PiecePlace pl;
+  PieceLot lot;
   int i, j;
+
+  ultraPieceLot(&lot, look, topY - roofY);
 
   for (i = 0; i < 8; i++) rim[i] = open[i] || !ultraSameLot(mine, &next[i]);
   for (i = 0; i < 3; i++) {
@@ -5499,7 +5637,7 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
   ultraCol(capCol, look->stone, 1.0f, tint);
   /* A skin's roof surface over the whole square, under its parapets. */
   pieceAt(&pl, (int)(hashSquare(mx, my, 1641u) & 3u), baseY,
-          mine->corner[0], look->roof, tint);
+          mine->corner[0], &lot, tint);
   surface = pieceTake(out, scratch, SCENE3D_PIECE_ROOF_FLAT_MID,
                       hashSquare(mx, my, 1643u), mx, my, &pl, NULL, &ok);
   for (i = 0; i < 3 && ok; i++) {
@@ -5510,7 +5648,7 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
       if (!raised[i][j] && surface) continue;
       if (raised[i][j]) {
         piece = pieceOfParapet(i, j, &turn);
-        pieceAt(&pl, turn, baseY, mine->corner[0], look->stone, tint);
+        pieceAt(&pl, turn, baseY, mine->corner[0], &lot, tint);
         if (pieceTake(out, scratch, piece,
                       hashSquare(mx * 3 + i, my * 3 + j, 1647u), mx, my, &pl,
                       NULL, &ok)) {
@@ -5543,7 +5681,7 @@ static bool ultraFlatRoof(Scene3dMesh *out, GroundScratch *scratch, int mx,
     }
   }
   pieceAt(&pl, (int)(hashSquare(mx, my, 1649u) & 3u), baseY,
-          mine->corner[0], look->roof, tint);
+          mine->corner[0], &lot, tint);
   if (ok && ultraRoofThingsAt(mx, my, look) &&
       pieceTake(out, scratch, SCENE3D_PIECE_ROOF_PROP,
                 hashSquare(mx, my, 1651u), mx, my, &pl, NULL, &ok)) {
@@ -5592,10 +5730,13 @@ static bool ultraPitchedRoof(Scene3dMesh *out, GroundScratch *scratch,
   uint32_t tiles = out->vertCount;
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   PiecePlace pl;
+  PieceLot lot;
+
+  ultraPieceLot(&lot, look, 0.0f);
 
   /* A skin's roof over the square, its ridge turned to run the way this
      one's does. */
-  pieceAt(&pl, alongX ? 0 : 1, baseY, mine->corner[0], look->roof, tint);
+  pieceAt(&pl, alongX ? 0 : 1, baseY, mine->corner[0], &lot, tint);
   slopes = pieceTake(out, scratch, SCENE3D_PIECE_ROOF_PITCH_MID,
                      hashSquare(mx, my, 1631u), mx, my, &pl, NULL, &ok);
   ultraCol(tile[0], look->roof, 1.0f, tint);
@@ -5661,7 +5802,7 @@ static bool ultraPitchedRoof(Scene3dMesh *out, GroundScratch *scratch,
       continue;
     }
     pieceAt(&pl, alongX ? (end == 0 ? 3 : 1) : (end == 0 ? 0 : 2), baseY,
-            mine->corner[0], look->brick, tint);
+            mine->corner[0], &lot, tint);
     if (pieceTake(out, scratch, SCENE3D_PIECE_ROOF_GABLE,
                   hashSquare(mx, my, 1637u + (uint32_t)end), mx, my, &pl, NULL,
                   &ok)) {
@@ -5719,7 +5860,7 @@ static bool ultraPitchedRoof(Scene3dMesh *out, GroundScratch *scratch,
       hashSquare(mx, my, 769u) % (uint32_t)gLayout->chimneys == 0u) {
     uint32_t hc = hashSquare(mx, my, 773u);
     pieceAt(&pl, (alongX ? 0 : 1) + (int)((hc >> 8) & 1u) * 2, baseY,
-            mine->corner[0], look->brick, tint);
+            mine->corner[0], &lot, tint);
     if (pieceTake(out, scratch, SCENE3D_PIECE_ROOF_CHIMNEY, hc, mx, my, &pl,
                   NULL, &ok)) {
       return ok;
@@ -5784,6 +5925,7 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
   bool ok = true;
   uint32_t hDoor = hashSquare(mx, my, 787u);
   unsigned doors = (unsigned)gLayout->doors;
+  PieceLot lot;
   int i;
 
   gUltraPartBase = (float)mine->height;
@@ -5796,6 +5938,7 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
   }
   pitched = !wall && look.roofKind == U_ROOF_PITCH;
   topY = wall || pitched ? roofY : roofY + look.parapet;
+  ultraPieceLot(&lot, &look, topY - roofY);
   for (i = 0; i < 8; i++) open[i] = !wallHidden(mine, &next[i], heights);
   if (wall) {
     /* A skin's piece for the wall square, by the sides it joins on to
@@ -5805,7 +5948,7 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
     int turn, piece;
     for (i = 0; i < 4; i++) joined[i] = !open[i];
     piece = pieceOfWall(joined, &turn);
-    pieceAt(&pl, turn, baseY, lowY, look.brick, tint);
+    pieceAt(&pl, turn, baseY, lowY, &lot, tint);
     if (pieceTake(out, scratch, piece, hashSquare(mx, my, 1627u), mx, my, &pl,
                   NULL, &ok)) {
       return ok;
@@ -5833,7 +5976,7 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
                 ((hDoor >> (i * 4)) % doors == 0u ||
                  (next[i].kind == SCENE3D_GROUND_ROAD &&
                   (hDoor >> (i * 4)) % doors == 1u));
-    pieceAt(&pl, kSideTurn[i], baseY, lowY, look.brick, tint);
+    pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
     if (!wall && pieceTake(out, scratch,
                            side.door ? SCENE3D_PIECE_FACADE_DOOR
                                      : SCENE3D_PIECE_FACADE_BAY,
@@ -5844,8 +5987,7 @@ static bool ultraBuilding(Scene3dMesh *out, GroundScratch *scratch, int mx,
   }
   if (!ok) return false;
   if (!wall) {
-    pieceCorners(out, scratch, mx, my, open, baseY, lowY, look.brick, tint,
-                 &ok);
+    pieceCorners(out, scratch, mx, my, open, baseY, lowY, &lot, tint, &ok);
   }
   if (wall) {
     float roof[4];
@@ -6248,9 +6390,11 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
   float spillOut = gLayout->rubbleSpill;
   bool ok = true, floorPiece, inside;
   PiecePlace pl;
+  PieceLot lot;
   int i, c, k;
 
   ultraLook(&look, ultraLotKey(mx, my));
+  ultraPieceLot(&lot, &look, look.parapet);
   for (i = 0; i < 8; i++) open[i] = !wallHidden(mine, &next[i], heights);
   for (i = 0; i < 4; i++) spill[i] = ultraTakesSpill(next[i].kind);
   for (c = 0; c < 4; c++) {
@@ -6259,10 +6403,10 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
 
   /* A skin's floor, and what lies on it, each in place of the square's
      own. */
-  pieceAt(&pl, (int)(h >> 28) & 3, baseY, lowY, look.brick, tint);
+  pieceAt(&pl, (int)(h >> 28) & 3, baseY, lowY, &lot, tint);
   floorPiece = pieceTake(out, scratch, SCENE3D_PIECE_WRECK_FLOOR,
                          hashSquare(mx, my, 1653u), mx, my, &pl, NULL, &ok);
-  pieceAt(&pl, (int)(h >> 26) & 3, baseY, lowY, look.brick, tint);
+  pieceAt(&pl, (int)(h >> 26) & 3, baseY, lowY, &lot, tint);
   inside = pieceTake(out, scratch, SCENE3D_PIECE_WRECK_INSIDE,
                      hashSquare(mx, my, 1657u), mx, my, &pl, NULL, &ok);
 
@@ -6348,8 +6492,10 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
       wall.endB *= 0.7f;
       wall.capA = wall.capB = true;
     }
-    pieceAt(&pl, kSideTurn[i], baseY, lowY, look.brick, tint);
+    pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
     /* The piece's west end is the side's corner b. */
+    if (wall.capB) pl.lot.choices |= SCENE3D_PIECE_CHOICE(WEST_END);
+    if (wall.capA) pl.lot.choices |= SCENE3D_PIECE_CHOICE(EAST_END);
     pl.rims = true;
     pl.rimWest = rim[e->b];
     pl.rimEast = rim[e->a];
@@ -6494,7 +6640,7 @@ static bool ultraWreck(Scene3dMesh *out, GroundScratch *scratch,
     const GroundEdge *e = &kEdges[i];
     float fx0, fz0, fx1, fz1;
     if (!open[i] || !spill[i]) continue;
-    pieceAt(&pl, kSideTurn[i], baseY, lowY, look.brick, tint);
+    pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
     pl.z0 = -spillOut;
     pl.z1 = 0.0f;
     if (pieceTake(out, scratch, SCENE3D_PIECE_SPILL_STRIP,
@@ -6608,6 +6754,26 @@ static void ultraBreachEnds(const GroundSquare *const endSq[2], int mx, int my,
   }
 }
 
+/* A breach's choices for its pieces: an end whose neighbour stands whole,
+ * and an end that stands free, where the wall goes on as rubble or stops;
+ * endSq west or north first, which is the piece's west. */
+static void breachChoices(PieceLot *lot, const GroundSquare *const endSq[2],
+                          const bool standing[2]) {
+  int e;
+  for (e = 0; e < 2; e++) {
+    bool loose = endSq[e]->kind != SCENE3D_GROUND_BUILDING &&
+                 endSq[e]->kind != SCENE3D_GROUND_HALF_BUILDING;
+    if (standing[e]) {
+      lot->choices |= e == 0 ? SCENE3D_PIECE_CHOICE(WEST_WHOLE)
+                             : SCENE3D_PIECE_CHOICE(EAST_WHOLE);
+    }
+    if (loose) {
+      lot->choices |= e == 0 ? SCENE3D_PIECE_CHOICE(WEST_END)
+                             : SCENE3D_PIECE_CHOICE(EAST_END);
+    }
+  }
+}
+
 /* A half building in the line of a wall in the miniature look: the wall broken
  * down in a jagged V or in steps to a low stump, its brick and coping
  * running on unbroken from a neighbour that still stands, the rubble core
@@ -6641,6 +6807,7 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
   bool standing[2], ok = true, wallPiece;
   int e, k, s, c;
   uint32_t rubbleFirst;
+  PieceLot lot;
 
   ultraWallLook(&look, mx, my);
   /* Its parts are weathered as standing on its own square. */
@@ -6658,10 +6825,12 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
   faceSq[0] = way == 0 ? &next[0] : &next[3];
   faceSq[1] = way == 0 ? &next[1] : &next[2];
   ultraBreachEnds(endSq, mx, my, way, h, standing, endY, flat);
+  ultraPieceLot(&lot, &look, 0.0f);
+  breachChoices(&lot, endSq, standing);
   /* A skin's breached wall, its ends meeting its neighbours'. */
   {
     PiecePlace pl;
-    pieceAt(&pl, way == 0 ? 0 : 1, baseY, lowY, look.brick, tint);
+    pieceAt(&pl, way == 0 ? 0 : 1, baseY, lowY, &lot, tint);
     pl.rims = true;
     pl.rimWest = endY[0];
     pl.rimEast = endY[1];
@@ -6909,7 +7078,8 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
          and the loose bricks past it reach. */
       PiecePlace pl;
       pieceAt(&pl, way == 0 ? (s == 0 ? 0 : 2) : (s == 0 ? 3 : 1), baseY,
-              lowY, look.brick, tint);
+              lowY, &lot, tint);
+      pl.lot.choices |= SCENE3D_PIECE_CHOICE(BREACH);
       pl.z0 = -(reach + 0.18f);
       pl.z1 = 0.0f;
       if (pieceTake(out, scratch, SCENE3D_PIECE_SPILL_STRIP,
@@ -6996,9 +7166,11 @@ static bool ultraWallRubble(Scene3dMesh *out, GroundScratch *scratch,
   bool ok = true;
   int k;
   PiecePlace pl;
+  PieceLot lot;
   ultraWallLook(&look, mx, my);
+  ultraPieceLot(&lot, &look, 0.0f);
   pieceAt(&pl, way == 0 ? (int)(h >> 30) & 2 : 1 + ((int)(h >> 30) & 2),
-          0.0f, 0.0f, look.brick, tint);
+          0.0f, 0.0f, &lot, tint);
   if (pieceTake(out, scratch, SCENE3D_PIECE_RUBBLE_WALL, h, mx, my, &pl, ctx,
                 &ok)) {
     return ok;
@@ -7034,8 +7206,10 @@ static bool ultraRubble(Scene3dMesh *out, GroundScratch *scratch,
   float fx = 0.15f + 0.2f * hashUnit(h), fz = 0.15f + 0.2f * hashUnit(h >> 8);
   bool ok = true;
   PiecePlace pl;
+  PieceLot lot;
   ultraLook(&look, ultraLotKey(mx, my));
-  pieceAt(&pl, (int)(h >> 30), 0.0f, 0.0f, look.brick, tint);
+  ultraPieceLot(&lot, &look, look.parapet);
+  pieceAt(&pl, (int)(h >> 30), 0.0f, 0.0f, &lot, tint);
   if (pieceTake(out, scratch, SCENE3D_PIECE_RUBBLE_HEAP, h, mx, my, &pl, ctx,
                 &ok)) {
     return ok;
@@ -7064,9 +7238,11 @@ static bool plainHalfBuilding(Scene3dMesh *out, GroundScratch *scratch,
   float baseY = (float)mine->height * SCENE3D_HEIGHT_STEP;
   float lowY = mine->corner[0];
   PiecePlace pl;
+  PieceLot lot;
   bool ok = true;
   int i;
 
+  plainPieceLot(&lot, 0.0f);
   if (gPieces != NULL && ultraIsWall(om, mx, my)) {
     int way = ultraWallWay(om, mx, my);
     const GroundSquare *endSq[2];
@@ -7076,7 +7252,8 @@ static bool plainHalfBuilding(Scene3dMesh *out, GroundScratch *scratch,
     endSq[1] = way == 0 ? &next[2] : &next[1];
     ultraBreachEnds(endSq, mx, my, way, hashSquare(mx, my, 1543u), standing,
                     endY, flat);
-    pieceAt(&pl, way == 0 ? 0 : 1, baseY, lowY, gColours->wall, tint);
+    breachChoices(&lot, endSq, standing);
+    pieceAt(&pl, way == 0 ? 0 : 1, baseY, lowY, &lot, tint);
     pl.rims = true;
     pl.rimWest = endY[0];
     pl.rimEast = endY[1];
@@ -7092,27 +7269,35 @@ static bool plainHalfBuilding(Scene3dMesh *out, GroundScratch *scratch,
     for (i = 0; i < 4; i++) {
       rim[i] = ultraRimAt(mx + kGrid[i][0], my + kGrid[i][1]);
     }
-    pieceAt(&pl, (int)(h >> 28) & 3, baseY, lowY, gColours->wall, tint);
+    pieceAt(&pl, (int)(h >> 28) & 3, baseY, lowY, &lot, tint);
     pieceTake(out, scratch, SCENE3D_PIECE_WRECK_FLOOR,
               hashSquare(mx, my, 1653u), mx, my, &pl, NULL, &ok);
     for (i = 0; i < 4; i++) {
       const GroundEdge *e = &kEdges[i];
       if (!open[i]) continue;
-      pieceAt(&pl, kSideTurn[i], baseY, lowY, gColours->wall, tint);
+      pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
+      /* Its west end, the side's corner b, stands free where the side
+         there is not open; and likewise its east. */
+      if (!open[ultraSideAt(i, e->b)]) {
+        pl.lot.choices |= SCENE3D_PIECE_CHOICE(WEST_END);
+      }
+      if (!open[ultraSideAt(i, e->a)]) {
+        pl.lot.choices |= SCENE3D_PIECE_CHOICE(EAST_END);
+      }
       pl.rims = true;
       pl.rimWest = rim[e->b];
       pl.rimEast = rim[e->a];
       pieceTake(out, scratch, SCENE3D_PIECE_WRECK_WALL,
                 hashSquare(mx * 4 + i, my, 631u), mx, my, &pl, NULL, &ok);
       if (!ultraTakesSpill(next[i].kind)) continue;
-      pieceAt(&pl, kSideTurn[i], baseY, lowY, gColours->wall, tint);
+      pieceAt(&pl, kSideTurn[i], baseY, lowY, &lot, tint);
       pl.z0 = -gLayout->rubbleSpill;
       pl.z1 = 0.0f;
       pieceTake(out, scratch, SCENE3D_PIECE_SPILL_STRIP,
                 hashSquare(mx, my, 1663u + (uint32_t)i), mx, my, &pl, ctx,
                 &ok);
     }
-    pieceAt(&pl, (int)(h >> 26) & 3, baseY, lowY, gColours->wall, tint);
+    pieceAt(&pl, (int)(h >> 26) & 3, baseY, lowY, &lot, tint);
     if (pieceTake(out, scratch, SCENE3D_PIECE_WRECK_INSIDE,
                   hashSquare(mx, my, 1657u), mx, my, &pl, NULL, &ok)) {
       return ok;
@@ -7128,6 +7313,7 @@ static bool plainRubble(Scene3dMesh *out, GroundScratch *scratch,
                         const SoftCtx *ctx, const OverviewMap *om, int mx,
                         int my, const float corner[4], const uint8_t tint[4]) {
   PiecePlace pl;
+  PieceLot lot;
   bool ok = true;
   if (gPieces != NULL) {
     bool wall = ultraIsWall(om, mx, my);
@@ -7135,7 +7321,8 @@ static bool plainRubble(Scene3dMesh *out, GroundScratch *scratch,
     int turn = wall ? (ultraWallWay(om, mx, my) == 0 ? 0 : 1) +
                           ((int)(h >> 30) & 2)
                     : (int)(h >> 30);
-    pieceAt(&pl, turn, 0.0f, 0.0f, gColours->wall, tint);
+    plainPieceLot(&lot, 0.0f);
+    pieceAt(&pl, turn, 0.0f, 0.0f, &lot, tint);
     if (pieceTake(out, scratch,
                   wall ? SCENE3D_PIECE_RUBBLE_WALL : SCENE3D_PIECE_RUBBLE_HEAP,
                   h, mx, my, &pl, ctx, &ok)) {
@@ -11884,6 +12071,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   scene3dMeshFree(&scratch.one);
   scene3dMeshFree(&scratch.piece);
   scene3dMeshFree(&scratch.pieceRef);
+  free(scratch.pieceMap);
   scene3dMeshFree(&scratch.shoreFoam);
   free(kept);
   free(keptPlain);

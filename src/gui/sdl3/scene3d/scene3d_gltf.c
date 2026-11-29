@@ -42,6 +42,7 @@
 
 #include "cJSON.h"
 #include "scene3d_mesh.h"
+#include "scene3d_pieces.h"
 #include "stb_image.h"
 #include "stb_image_write.h"
 
@@ -1383,8 +1384,11 @@ typedef struct ReadMat {
   bool             team;      /* coloured by shade of the team colour */
   Scene3dGltfShade shade;
   bool             glow;      /* "facing_glow": a facing part that glows */
-  bool             rim;       /* "_rim": a piece's part whose ends take the
-                                 height they share with a neighbour */
+  /* What a building piece's part names (scene3d_pieces.h): its colour class,
+     SCENE3D_PIECE_CLASS_TEAM for "team" or none, whose shade multiplies the
+     vertex colour where it is a class; and its rim and the rest. */
+  int              cls;
+  Scene3dPiecePart piece;
   float            factor[4]; /* baseColorFactor */
   int              alphaMode; /* READ_ALPHA_* */
   float            cutoff;    /* alphaCutoff, for READ_ALPHA_MASK */
@@ -1414,6 +1418,14 @@ typedef struct Acc {
   bool           normalized;
 } Acc;
 
+/* What a building piece's vertex's part names, kept for
+   scene3dGltfReadRims. */
+typedef struct ReadPieceVert {
+  uint32_t ifMask, notMask;
+  uint8_t  flags;   /* 1 rim, 2 parapet */
+  uint8_t  cls;
+} ReadPieceVert;
+
 typedef struct Reader {
   const uint8_t *bin;
   uint32_t       binLength; /* the buffer's byteLength */
@@ -1427,8 +1439,9 @@ typedef struct Reader {
   uint8_t       *work;    /* by vertex: the material to work its tag out for,
                              or WORK_NONE */
   uint8_t       *side;    /* by vertex: its material's side */
-  uint8_t       *rim;     /* by vertex: 1 in a "_rim" part, read for
-                             scene3dGltfReadRims alone; NULL otherwise */
+  ReadPieceVert *pieceVert; /* by vertex: what its part names of a piece,
+                               read for scene3dGltfReadRims alone; NULL
+                               otherwise */
   uint32_t       prims;
   Scene3dMesh   *out;
   const char    *why;
@@ -1738,19 +1751,26 @@ static bool twoDigits(const char *s, int *out) {
   return true;
 }
 
-/* "team", "team_light_34" or "team_dark_06_5". */
-static bool shadeOfName(const char *s, Scene3dGltfShade *shade) {
+/* "team", "team_light_34" or "team_dark_06_5", or the same with a building
+   piece's colour class in place of "team" ("stone_dark_10"), whose class
+   goes in *cls (SCENE3D_PIECE_CLASS_TEAM for "team"). */
+static bool shadeOfName(const char *s, Scene3dGltfShade *shade, int *cls) {
+  size_t word = 0;
   int p, d = 0;
   shade->kind = SCENE3D_GLTF_SHADE_SAME;
   shade->thousandths = 0;
   shade->amount = 0.0f;
-  if (strcmp(s, "team") == 0) return true;
-  if (strncmp(s, "team_light_", 11) == 0) {
+  while (s[word] != '\0' && s[word] != '_') word++;
+  *cls = scene3dPieceClassOfWord(s, word);
+  if (*cls < 0) return false;
+  s += word;
+  if (s[0] == '\0') return true;
+  if (strncmp(s, "_light_", 7) == 0) {
     shade->kind = SCENE3D_GLTF_SHADE_LIGHT;
-    s += 11;
-  } else if (strncmp(s, "team_dark_", 10) == 0) {
+    s += 7;
+  } else if (strncmp(s, "_dark_", 6) == 0) {
     shade->kind = SCENE3D_GLTF_SHADE_DARK;
-    s += 10;
+    s += 6;
   } else {
     return false;
   }
@@ -1773,14 +1793,15 @@ static void parseName(ReadMat *m, const char *name) {
   char s[GLTF_NAME_SIZE];
   const char *colour = NULL;
   size_t n, i;
-  int material, side;
+  int material, side, cls = SCENE3D_PIECE_CLASS_TEAM;
 
   m->material = (int)SCENE3D_MATERIAL_PLAIN;
   m->side = 0;
   m->noNormal = false;
   m->team = false;
   m->glow = false;
-  m->rim = false;
+  m->cls = SCENE3D_PIECE_CLASS_TEAM;
+  memset(&m->piece, 0, sizeof(m->piece));
   n = strlen(name);
   if (n >= sizeof(s)) return;
   for (i = 0; i <= n; i++) {
@@ -1799,26 +1820,27 @@ static void parseName(ReadMat *m, const char *name) {
     s[n] = '\0';
     m->noNormal = true;
   }
-  /* A piece's part whose ends meet its neighbour's (scene3d_pieces.h). */
-  if (n >= 4 && strcmp(s + n - 4, "_rim") == 0) {
-    n -= 4;
-    s[n] = '\0';
-    m->rim = true;
-  }
-  /* The colour is the part from "team" on. */
-  if (strncmp(s, "team", 4) == 0 && (s[4] == '\0' || s[4] == '_')) {
+  /* What a building piece's part says after its colour: its rims and the
+     rest (scene3d_pieces.h). */
+  scene3dPiecePartWords(s, &m->piece);
+  n = strlen(s);
+  /* The colour is the part from "team", or a piece's colour class, on: the
+     first word that starts a colour. */
+  if (shadeOfName(s, &m->shade, &cls)) {
     colour = s;
   } else {
-    char *at = strstr(s, "_team");
-    while (at != NULL && at[5] != '\0' && at[5] != '_') {
-      at = strstr(at + 1, "_team");
-    }
-    if (at != NULL) {
-      *at = '\0';
-      colour = at + 1;
+    char *at;
+    for (at = strchr(s, '_'); at != NULL; at = strchr(at + 1, '_')) {
+      if (shadeOfName(at + 1, &m->shade, &cls)) {
+        *at = '\0';
+        colour = at + 1;
+        break;
+      }
     }
   }
-  if (colour != NULL && !shadeOfName(colour, &m->shade)) {
+  if (colour == NULL &&
+      (strncmp(s, "team", 4) == 0 || strstr(s, "_team") != NULL)) {
+    /* "team" with a shade that does not read: plain. */
     m->noNormal = false;
     return;
   }
@@ -1842,6 +1864,10 @@ static void parseName(ReadMat *m, const char *name) {
   m->material = material;
   m->side = side;
   m->team = colour != NULL;
+  if (m->team) {
+    m->cls = cls;
+    m->piece.colourClass = cls;
+  }
 }
 
 /* The image a material's baseColorTexture (info) shows, and the transform
@@ -2480,7 +2506,16 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
         v->rgba[k] = (uint8_t)((float)v->rgba[k] * mat->factor[k] + 0.5f);
       }
     }
-    if (mat->team) scene3dGltfShadeApply(&mat->shade, r->team, v->rgba);
+    if (mat->team && mat->cls != SCENE3D_PIECE_CLASS_TEAM) {
+      /* A piece's colour class: the shade times the vertex's own colour. */
+      uint8_t shade[4] = { 0, 0, 0, 255 };
+      scene3dGltfShadeApply(&mat->shade, r->team, shade);
+      for (k = 0; k < 3; k++) {
+        v->rgba[k] = (uint8_t)(((unsigned)shade[k] * v->rgba[k] + 127u) / 255u);
+      }
+    } else if (mat->team) {
+      scene3dGltfShadeApply(&mat->shade, r->team, v->rgba);
+    }
     v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
     if (hasUv) {
       for (k = 0; k < 2; k++) {
@@ -2507,7 +2542,14 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       }
     }
     r->work[first + i] = WORK_NONE;
-    if (r->rim != NULL) r->rim[first + i] = mat->rim ? 1u : 0u;
+    if (r->pieceVert != NULL) {
+      ReadPieceVert *pv = &r->pieceVert[first + i];
+      pv->ifMask = mat->piece.ifMask;
+      pv->notMask = mat->piece.notMask;
+      pv->flags = (uint8_t)((mat->piece.rim ? 1u : 0u) |
+                            (mat->piece.parapet ? 2u : 0u));
+      pv->cls = (uint8_t)(mat->team ? mat->cls : SCENE3D_PIECE_CLASS_TEAM);
+    }
     /* A track's side: by its name, or as the drawer has it by x. */
     r->side[first + i] = (uint8_t)(mat->side != 0 ? mat->side
                                    : v->pos[0] < 0.0f ? 1 : 2);
@@ -3469,8 +3511,9 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
   r.normalScale = r.metal = r.rough = 1.0f;
   r.mapsOut = maps;
   if (rims) {
-    r.rim = (uint8_t *)calloc(SCENE3D_GLTF_READ_VERTS_MAX, 1);
-    if (r.rim == NULL) fail(&r, "out of memory");
+    r.pieceVert = (ReadPieceVert *)calloc(SCENE3D_GLTF_READ_VERTS_MAX,
+                                          sizeof(ReadPieceVert));
+    if (r.pieceVert == NULL) fail(&r, "out of memory");
   }
   if (image != NULL) {
     image->rgba = NULL;
@@ -3481,7 +3524,7 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
     maps->normalScale = 1.0f;
   }
 
-  if (rims && r.rim == NULL) {
+  if (rims && r.pieceVert == NULL) {
     /* Out of memory, said above. */
   } else if (data == NULL || size < 12) {
     fail(&r, "too short for a glTF binary file");
@@ -3524,16 +3567,24 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
     }
   }
   cJSON_Delete(root);
-  if (ok && r.rim != NULL) {
-    /* Each vertex's mark where its coordinates were, which the caller
-       never draws. */
+  if (ok && r.pieceVert != NULL) {
+    /* What each vertex's part names, where its coordinates and tag were,
+       which the caller never draws (scene3dGltfReadRims). */
     uint32_t i;
     for (i = 0; i < out->vertCount; i++) {
-      out->verts[i].uv[0] = (float)r.rim[i];
-      out->verts[i].uv[1] = 0.0f;
+      const ReadPieceVert *pv = &r.pieceVert[i];
+      out->verts[i].uv[0] = (float)pv->flags;
+      out->verts[i].uv[1] = (float)pv->cls;
+      if (pv->ifMask != 0u || pv->notMask != 0u) {
+        out->verts[i].tag[0] = (float)pv->ifMask;
+        out->verts[i].tag[1] = (float)pv->notMask;
+      } else {
+        out->verts[i].tag[0] = SCENE3D_TAG_NONE;
+        out->verts[i].tag[1] = 0.0f;
+      }
     }
   }
-  free(r.rim);
+  free(r.pieceVert);
   free((void *)r.acc);
   free((void *)r.view);
   free((void *)r.mesh);

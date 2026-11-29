@@ -45,26 +45,72 @@
  *    builder turns it by quarter turns to where it goes.
  *    It lies within the square, from -0.02 to 1.02 each
  *    way, and from -1 to 2 up. Its parts are named as the
- *    model files' are (scene3d_gltf.h), and two names mean
- *    more on a piece:
+ *    model files' are (scene3d_gltf.h), and these names
+ *    mean more on a piece:
  *      team       a part coloured by the team colour takes
  *                 the colour of the building it is part of,
  *                 in the shade the name gives: the wall's
  *                 brick, the stone of its parapet, or its
  *                 roof (each piece's own, in the table)
+ *      wall, stone, roof, glass, door, foot, ruin
+ *                 in place of team (masonry_stone,
+ *                 plain_glass_light_20): the colour of
+ *                 that class of the building's (Colour
+ *                 classes, below) in the shade the name
+ *                 gives, times the part's own vertex colour,
+ *                 so white is the class's colour itself
  *      _rim       added to a part's name (masonry_rim,
  *                 masonry_team_rim): its points above y 0 on
- *                 the piece's west side (x 0) take the height
- *                 of the broken top the square shares there
- *                 with its neighbour, and those on the east
- *                 side (x 1) the height there; points between,
- *                 and its foot, keep their own. A wreck's walls and a breach in
- *                 a wall meet their neighbours' this way.
+ *                 the piece's west side (x 0) are raised or
+ *                 lowered in proportion, so that the highest
+ *                 of them takes the height of the broken top
+ *                 the square shares there with its neighbour,
+ *                 and those on the east side (x 1) likewise;
+ *                 points between, and its foot, keep their
+ *                 own. A wreck's walls and a breach in a wall
+ *                 meet their neighbours' this way.
+ *      _parapet   added to a part's name: its points over
+ *                 y 1.01, above a building's eaves, rise or
+ *                 fall with the parapet of the building's lot
+ *                 from SCENE3D_PIECE_PARAPET, the parapet the
+ *                 piece is made for
+ *      _if_<choice>, _not_<choice>
+ *                 added to a part's name, as many as it
+ *                 needs: the part is there only where the
+ *                 choice holds, or does not (Choices, below)
+ *    These words come after the colour, in any order, and
+ *    before any "_no_normal".
  *    A point below y 0 is a footing, stretched down to the
  *    lowest ground round the square, the lowest point of
  *    the piece going there. The pieces that lie on the
  *    ground (PIECE_LIES) are laid over it instead, each
  *    point its own height over the ground under it.
+ *
+ *  Colour classes
+ *    Each building's lot has a colour of each class, as
+ *    the 3D view chooses it from the palette and the
+ *    skin's colours: in the miniature look its wall's brick
+ *    or render (wall, and foot and ruin with it), the stone
+ *    of its sills, copings and parapets (stone), its roof,
+ *    the glass of its windows and its doors' paint; in the
+ *    plain look the wall, its foot, its top, the roof and a
+ *    wreck's walls, and the palette's glass and red door.
+ *    A part named for the wall class in masonry takes the
+ *    lot's wall material too, which is plain for a lot in
+ *    render.
+ *
+ *  Choices
+ *    What a lot chose, and where the piece goes, which a
+ *    part may stand on (SCENE3D_PIECE_CHOICE_LIST): two
+ *    windows to a side (win2) or one, a stone course
+ *    between the storeys, lintels over the windows, quoins
+ *    up its corners, stains under the sills, walls in
+ *    render, a pitched roof, water tanks or huts on a flat
+ *    one; a wreck's wall or a breach whose west or east end
+ *    stands free, a breach whose neighbour at that end
+ *    stands whole, and spill at the foot of a breached wall
+ *    rather than past a wreck.
+
  *
  *  The layout
  *    [Scene3dBuildings] in a skin's skin.ini gives the
@@ -80,6 +126,7 @@
 #define SCENE3D_PIECES_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "scene3d_types.h"
@@ -125,11 +172,88 @@ typedef enum Scene3dPiece {
 /* The most variants of one piece. */
 #define SCENE3D_PIECE_VARIANTS 10
 
+/* The colour classes (Colour classes, above), numbered from 1; 0 is a part
+ * named "team", which takes its piece's own class. X(key, word). */
+#define SCENE3D_PIECE_CLASS_LIST(X) \
+  X(WALL,  "wall")                  \
+  X(STONE, "stone")                 \
+  X(ROOF,  "roof")                  \
+  X(GLASS, "glass")                 \
+  X(DOOR,  "door")                  \
+  X(FOOT,  "foot")                  \
+  X(RUIN,  "ruin")
+
+enum {
+  SCENE3D_PIECE_CLASS_TEAM = 0,
+#define SCENE3D_PIECE_CLASS_ENUM(key, word) SCENE3D_PIECE_CLASS_##key,
+  SCENE3D_PIECE_CLASS_LIST(SCENE3D_PIECE_CLASS_ENUM)
+#undef SCENE3D_PIECE_CLASS_ENUM
+  SCENE3D_PIECE_CLASSES
+};
+
 /* What a piece's team parts take: the colour of the wall, of the stone along
  * its top, or of the roof of the building it is part of. */
-#define SCENE3D_PIECE_BRICK 0
-#define SCENE3D_PIECE_STONE 1
-#define SCENE3D_PIECE_ROOF  2
+#define SCENE3D_PIECE_BRICK SCENE3D_PIECE_CLASS_WALL
+#define SCENE3D_PIECE_STONE SCENE3D_PIECE_CLASS_STONE
+#define SCENE3D_PIECE_ROOF  SCENE3D_PIECE_CLASS_ROOF
+
+/* The choices a part may stand on (Choices, above), each a bit of a mask
+ * from 1 << 0. X(key, word). */
+#define SCENE3D_PIECE_CHOICE_LIST(X) \
+  X(WIN2,       "win2")              \
+  X(COURSE,     "course")            \
+  X(LINTELS,    "lintels")           \
+  X(QUOINS,     "quoins")            \
+  X(STAINS,     "stains")            \
+  X(RENDER,     "render")            \
+  X(PITCHED,    "pitched")           \
+  X(TANKS,      "tanks")             \
+  X(HUTS,       "huts")              \
+  X(WEST_END,   "west_end")          \
+  X(EAST_END,   "east_end")          \
+  X(WEST_WHOLE, "west_whole")        \
+  X(EAST_WHOLE, "east_whole")        \
+  X(BREACH,     "breach")
+
+enum {
+#define SCENE3D_PIECE_CHOICE_ENUM(key, word) SCENE3D_PIECE_CHOICE_AT_##key,
+  SCENE3D_PIECE_CHOICE_LIST(SCENE3D_PIECE_CHOICE_ENUM)
+#undef SCENE3D_PIECE_CHOICE_ENUM
+  SCENE3D_PIECE_CHOICES
+};
+#define SCENE3D_PIECE_CHOICE(key) (1u << SCENE3D_PIECE_CHOICE_AT_##key)
+
+/* The parapet a piece is made for, which a _parapet part's points over the
+ * eaves rise from with the lot's own. */
+#define SCENE3D_PIECE_PARAPET 0.10f
+
+/* What a piece's part names say beyond its material and colour (Pieces,
+ * above). */
+typedef struct Scene3dPiecePart {
+  int      colourClass; /* SCENE3D_PIECE_CLASS_*, for a coloured part */
+  bool     rim;
+  bool     parapet;
+  uint32_t ifMask;      /* SCENE3D_PIECE_CHOICE bits that must hold */
+  uint32_t notMask;     /* and that must not */
+} Scene3dPiecePart;
+
+/* Takes the piece's words (_rim, _parapet, _if_ and _not_) off the end of a
+ * part's name, which is lower case and ends there, into part, whose
+ * colourClass is left alone. */
+void scene3dPiecePartWords(char *name, Scene3dPiecePart *part);
+
+/* The class a colour word names: SCENE3D_PIECE_CLASS_TEAM for "team", a
+ * class for its word, and -1 for any other. The word runs for len chars. */
+int scene3dPieceClassOfWord(const char *word, size_t len);
+
+/* A class's word, "team" for SCENE3D_PIECE_CLASS_TEAM; NULL for none. */
+const char *scene3dPieceClassName(int colourClass);
+
+/* A choice's word, by its bit's place; NULL for none. */
+const char *scene3dPieceChoiceName(int at);
+
+/* Whether a part with these choices shows where `choices` hold. */
+bool scene3dPieceShows(uint32_t ifMask, uint32_t notMask, uint32_t choices);
 
 /* A piece's name, as its file has it ("facade_bay"); NULL for none. */
 const char *scene3dPieceName(int piece);

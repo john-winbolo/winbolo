@@ -5592,6 +5592,9 @@ int run_skin_scene3d_buildings(void);
 int run_scene3d_pieces_skin(void);
 int run_scene3d_ground_pieces(void);
 int run_scene3d_ground_rules(void);
+/* A piece's part names: its colour classes, rims, parapet and choices, read
+ * from its file and taken by the ground (test_scene3d_pieces.c). */
+int run_scene3d_piece_parts(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);

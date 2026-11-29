@@ -82,6 +82,91 @@ static const struct {
 #undef PIECE_ROW
 };
 
+static const char *const kClassWords[SCENE3D_PIECE_CLASSES] = {
+  "team",
+#define CLASS_WORD(key, word) word,
+  SCENE3D_PIECE_CLASS_LIST(CLASS_WORD)
+#undef CLASS_WORD
+};
+
+static const char *const kChoiceWords[SCENE3D_PIECE_CHOICES] = {
+#define CHOICE_WORD(key, word) word,
+  SCENE3D_PIECE_CHOICE_LIST(CHOICE_WORD)
+#undef CHOICE_WORD
+};
+
+int scene3dPieceClassOfWord(const char *word, size_t len) {
+  int c;
+  if (word == NULL) return -1;
+  for (c = 0; c < SCENE3D_PIECE_CLASSES; c++) {
+    if (strlen(kClassWords[c]) == len && strncmp(word, kClassWords[c], len) == 0) {
+      return c;
+    }
+  }
+  return -1;
+}
+
+const char *scene3dPieceClassName(int colourClass) {
+  if (colourClass < 0 || colourClass >= SCENE3D_PIECE_CLASSES) return NULL;
+  return kClassWords[colourClass];
+}
+
+const char *scene3dPieceChoiceName(int at) {
+  if (at < 0 || at >= SCENE3D_PIECE_CHOICES) return NULL;
+  return kChoiceWords[at];
+}
+
+bool scene3dPieceShows(uint32_t ifMask, uint32_t notMask, uint32_t choices) {
+  return (ifMask & ~choices) == 0u && (notMask & choices) == 0u;
+}
+
+/* Whether name, n chars long, ends in "_" prefix word; if so, n less them. */
+static bool endsWith(const char *name, size_t *n, const char *prefix,
+                     const char *word) {
+  size_t p = strlen(prefix), w = strlen(word);
+  if (*n < p + w + 1) return false;
+  if (name[*n - p - w - 1] != '_' ||
+      strncmp(name + *n - p - w, prefix, p) != 0 ||
+      strncmp(name + *n - w, word, w) != 0) {
+    return false;
+  }
+  *n -= p + w + 1;
+  return true;
+}
+
+void scene3dPiecePartWords(char *name, Scene3dPiecePart *part) {
+  size_t n;
+  bool more = true;
+  if (name == NULL || part == NULL) return;
+  part->rim = false;
+  part->parapet = false;
+  part->ifMask = part->notMask = 0u;
+  n = strlen(name);
+  /* Word by word off the end, in any order. */
+  while (more) {
+    int c;
+    more = false;
+    if (endsWith(name, &n, "", "rim")) {
+      part->rim = more = true;
+      continue;
+    }
+    if (endsWith(name, &n, "", "parapet")) {
+      part->parapet = more = true;
+      continue;
+    }
+    for (c = 0; c < SCENE3D_PIECE_CHOICES && !more; c++) {
+      if (endsWith(name, &n, "if_", kChoiceWords[c])) {
+        part->ifMask |= 1u << c;
+        more = true;
+      } else if (endsWith(name, &n, "not_", kChoiceWords[c])) {
+        part->notMask |= 1u << c;
+        more = true;
+      }
+    }
+  }
+  name[n] = '\0';
+}
+
 const char *scene3dPieceName(int piece) {
   if (piece < 0 || piece >= SCENE3D_PIECES) return NULL;
   return kPieces[piece].name;

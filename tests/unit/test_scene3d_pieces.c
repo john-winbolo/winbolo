@@ -738,3 +738,189 @@ done:
     free(om);
     return rc;
 }
+
+/* ---- a piece's part names ---- */
+
+/* What the fake builder of run_scene3d_piece_parts gives as a facade_bay: a
+ * slab in the stone class; a box shown only for a lot of two windows to a
+ * side (kMark) and one only for a lot of one (kOther); and a box over the
+ * eaves that rises with the lot's parapet (kHigh). */
+static const uint8_t kOther[4] = { 4, 5, 6, 255 };
+static const uint8_t kHigh[4] = { 7, 8, 9, 255 };
+
+static bool partBox(Scene3dMesh *out, bool isRef, float x0, float y0,
+                    float z0, float x1, float y1, float z1,
+                    const uint8_t rgba[4], int flags, int cls,
+                    uint32_t ifMask, uint32_t notMask) {
+    const float lo[3] = { x0, y0, z0 }, hi[3] = { x1, y1, z1 };
+    uint32_t first = out->vertCount, i;
+    if (!scene3dMeshAddBox(out, lo, hi, rgba, SCENE3D_FACE_ALL)) return false;
+    for (i = first; i < out->vertCount; i++) {
+        Scene3dVertex *v = &out->verts[i];
+        v->uv[0] = isRef ? (float)flags : SCENE3D_UV_NONE;
+        v->uv[1] = isRef ? (float)cls : SCENE3D_UV_NONE;
+        if (isRef && (ifMask != 0u || notMask != 0u)) {
+            v->tag[0] = (float)ifMask;
+            v->tag[1] = (float)notMask;
+        } else {
+            v->tag[0] = SCENE3D_TAG_NONE;
+            v->tag[1] = 0.0f;
+        }
+    }
+    return true;
+}
+
+static bool partsModelFn(void *ctx, Scene3dMesh *out, int kind, int param,
+                         const uint8_t colour[4], unsigned *image) {
+    static const uint8_t kBlack4[4] = { 0, 0, 0, 255 };
+    bool isRef = kind == SCENE3D_GLTF_PIECE_REF;
+    (void)ctx;
+    (void)colour;
+    if (image != NULL) *image = 0;
+    if (kind != SCENE3D_GLTF_PIECE && !isRef) return false;
+    if (param / SCENE3D_PIECE_VARIANTS != SCENE3D_PIECE_FACADE_BAY) {
+        return false;
+    }
+    return partBox(out, isRef, 0.0f, -0.2f, 0.0f, 1.0f, 0.5f, 0.05f,
+                   isRef ? kBlack4 : kWhite4, 0, SCENE3D_PIECE_CLASS_STONE, 0u,
+                   0u) &&
+           partBox(out, isRef, 0.2f, 0.1f, -0.02f, 0.4f, 0.3f, 0.0f, kMark, 0,
+                   0, SCENE3D_PIECE_CHOICE(WIN2), 0u) &&
+           partBox(out, isRef, 0.6f, 0.1f, -0.02f, 0.8f, 0.3f, 0.0f, kOther, 0,
+                   0, 0u, SCENE3D_PIECE_CHOICE(WIN2)) &&
+           partBox(out, isRef, 0.1f, 1.05f, 0.0f, 0.9f, 1.10f, 0.05f, kHigh, 2,
+                   0, 0u, 0u);
+}
+
+/* A part's name read: its colour class, which multiplies its own colour, its
+ * rim and parapet, and its choices, as scene3dGltfReadRims marks them; and
+ * the ground taking a facade_bay whose parts are such, in the plain look
+ * and the miniature. */
+int run_scene3d_piece_parts(void) {
+    static const uint8_t kGrey[4] = { 128, 128, 128, 255 };
+    static const uint8_t kStone[3] = { 204, 192, 170 }; /* the built-in top */
+    OverviewMap *om = NULL;
+    Scene3dGroundSeen *seen = NULL;
+    Scene3dPiecePart part;
+    Scene3dGltfBuffer glb;
+    Scene3dMesh m, got, ref;
+    Scene3dPieceSet set;
+    char name[96];
+    uint32_t i, mark, other, high;
+    int rc = 0, pass;
+
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&ref);
+    scene3dGltfBufferInit(&glb);
+
+    /* The words. */
+    UT_CHECK(scene3dPieceClassOfWord("team", 4) == SCENE3D_PIECE_CLASS_TEAM);
+    UT_CHECK(scene3dPieceClassOfWord("stone_dark", 5) ==
+             SCENE3D_PIECE_CLASS_STONE);
+    UT_CHECK(scene3dPieceClassOfWord("ston", 4) < 0);
+    UT_CHECK(strcmp(scene3dPieceClassName(SCENE3D_PIECE_CLASS_GLASS),
+                    "glass") == 0);
+    UT_CHECK(strcmp(scene3dPieceChoiceName(SCENE3D_PIECE_CHOICE_AT_WEST_END),
+                    "west_end") == 0);
+    snprintf(name, sizeof(name), "masonry_wall_if_win2_rim_not_pitched_parapet");
+    scene3dPiecePartWords(name, &part);
+    UT_CHECK_MSG(strcmp(name, "masonry_wall") == 0, "left %s", name);
+    UT_CHECK(part.rim && part.parapet);
+    UT_CHECK(part.ifMask == SCENE3D_PIECE_CHOICE(WIN2));
+    UT_CHECK(part.notMask == SCENE3D_PIECE_CHOICE(PITCHED));
+    snprintf(name, sizeof(name), "track_left");
+    scene3dPiecePartWords(name, &part);
+    UT_CHECK(strcmp(name, "track_left") == 0 && !part.rim && part.ifMask == 0u);
+    UT_CHECK(scene3dPieceShows(0u, 0u, 0u));
+    UT_CHECK(!scene3dPieceShows(SCENE3D_PIECE_CHOICE(WIN2), 0u, 0u));
+    UT_CHECK(!scene3dPieceShows(0u, SCENE3D_PIECE_CHOICE(WIN2),
+                                SCENE3D_PIECE_CHOICE(WIN2)));
+
+    /* A class part read: the shade of the colour it is read in, times its
+       own colour; and read for its shades, its marks. */
+    UT_CHECK(slab(&m, 0.0f, kGrey));
+    UT_CHECK(glbNamed(&glb, &m,
+                      "masonry_stone_dark_20_if_win2_not_pitched_parapet_rim"));
+    UT_CHECK(scene3dGltfRead(&got, glb.data, glb.size, kWhite4, NULL));
+    {
+        static const uint8_t kBlack[4] = { 0, 0, 0, 255 };
+        UT_CHECK(scene3dGltfReadRims(&ref, glb.data, glb.size, kBlack, NULL));
+    }
+    UT_CHECK(got.vertCount == m.vertCount && ref.vertCount == got.vertCount);
+    for (i = 0; i < got.vertCount; i++) {
+        const Scene3dVertex *v = &got.verts[i], *r = &ref.verts[i];
+        float len = sqrtf(v->normal[0] * v->normal[0] +
+                          v->normal[1] * v->normal[1] +
+                          v->normal[2] * v->normal[2]);
+        /* 204 times 128 over 255, and none of black. */
+        UT_CHECK_MSG(v->rgba[0] == 102 && v->rgba[1] == 102, "%u",
+                     v->rgba[0]);
+        UT_CHECK(r->rgba[0] == 0 && r->rgba[2] == 0);
+        UT_CHECK(fabsf(len - SCENE3D_MATERIAL_MASONRY) < 1e-3f);
+        UT_CHECK(r->uv[0] == 3.0f);
+        UT_CHECK(r->uv[1] == (float)SCENE3D_PIECE_CLASS_STONE);
+        UT_CHECK(r->tag[0] == (float)SCENE3D_PIECE_CHOICE(WIN2));
+        UT_CHECK(r->tag[1] == (float)SCENE3D_PIECE_CHOICE(PITCHED));
+    }
+    /* A team part still takes the shade alone. */
+    scene3dGltfBufferFree(&glb);
+    UT_CHECK(glbNamed(&glb, &m, "masonry_team_dark_20"));
+    UT_CHECK(scene3dGltfRead(&got, glb.data, glb.size, kWhite4, NULL));
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK(got.verts[i].rgba[0] == 204);
+    }
+
+    /* The ground. */
+    om = pieceMap();
+    seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    UT_CHECK(om != NULL && seen != NULL);
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetDetail(seen, false);
+    om->tile[PX0 + 4][PY0 + 4] = BUILDING;
+    om->tile[PX0 + 5][PY0 + 4] = BUILDING;
+    om->tile[PX0 + 4][PY0 + 5] = BUILDING;
+    om->tile[PX0 + 5][PY0 + 5] = BUILDING;
+    memset(&set, 0, sizeof(set));
+    set.variants[SCENE3D_PIECE_FACADE_BAY] = 1;
+    for (pass = 0; pass < 2; pass++) {
+        bool miniature = pass == 1;
+        scene3dGroundSeenSetMiniature(seen, miniature);
+        scene3dGroundSeenSetModels(seen, partsModelFn, NULL);
+        scene3dGroundSeenSetPieces(seen, &set);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        /* Each side one box or the other, never both: eight sides in the
+           plain look, and those with no door in the miniature. */
+        mark = countColour(&got, kMark);
+        other = countColour(&got, kOther);
+        high = countColour(&got, kHigh);
+        UT_CHECK_MSG(mark + other == high && high > 0u, "pass %d: %u and %u",
+                     pass, mark, other);
+        if (!miniature) {
+            UT_CHECK(high == 8u * 24u);
+            /* No choices in the plain look; the stone class is the wall's
+               top, which its parapets are too; and the parapet 0.07, less
+               the 0.10 pieces are made for. */
+            UT_CHECK(mark == 0u);
+            UT_CHECK_MSG(countColour(&got, kStone) >= 8u * 24u, "%u stone",
+                         countColour(&got, kStone));
+            for (i = 0; i < got.vertCount; i++) {
+                const Scene3dVertex *v = &got.verts[i];
+                if (memcmp(v->rgba, kHigh, 3) != 0) continue;
+                UT_CHECK_MSG(fabsf(v->pos[1] - 1.05f + 0.03f) < 1e-4f ||
+                                 fabsf(v->pos[1] - 1.10f + 0.03f) < 1e-4f,
+                             "%f", v->pos[1]);
+            }
+        }
+    }
+
+done:
+    scene3dGltfBufferFree(&glb);
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&ref);
+    free(seen);
+    free(om);
+    return rc;
+}
