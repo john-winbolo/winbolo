@@ -62,6 +62,9 @@ extern "C" {
     void lv_drawDirtyScreen(void);
     #include "../game_view3d.h"
 }
+#if defined(LV_SCENE3D)
+#include "../../gui/sdl3/view3d_setting.h"  /* the name of the game's 2D/3D key */
+#endif
 
 static LogViewerState *s_lv = nullptr;
 
@@ -551,18 +554,33 @@ void lv_imgui_controls_window(void) {
             }
             ImGui::BeginDisabled(!loaded);
             if (ImGui::Button("3D##view3d", ImVec2(top.btnW, btn))) {
-                lvHostSetView3d(!on);
+                lvHostSwitchView3d();
             }
             ImGui::EndDisabled();
             if (on) {
                 ImGui::PopStyleColor();
             }
-            controls_tooltip(on ? "3D view (F3)\n"
-                                  "Drag: move the camera   Right drag: turn it\n"
-                                  "Wheel, Page Up/Down: chase to top-down   Ctrl+wheel: nearer, further\n"
-                                  "Click a tank: follow it   F4: follow / free camera"
-                                : "3D view (F3)",
-                             loaded);
+            /* The game's 2D/3D key, which the viewer shares. */
+#if defined(LV_SCENE3D)
+            const char *view3dKey = view3dSettingKeyName();
+#else
+            const char *view3dKey = nullptr;
+#endif
+            char view3dTip[256];
+            if (view3dKey != nullptr) {
+                snprintf(view3dTip, sizeof(view3dTip), "3D view (%s)", view3dKey);
+            } else {
+                snprintf(view3dTip, sizeof(view3dTip), "3D view");
+            }
+            if (on) {
+                const size_t used = strlen(view3dTip);
+                snprintf(view3dTip + used, sizeof(view3dTip) - used,
+                         "\n"
+                         "Drag: move the camera   Right drag: turn it\n"
+                         "Wheel, Page Up/Down: chase to top-down   Ctrl+wheel: nearer, further\n"
+                         "Click a tank: follow it   F4: follow / free camera");
+            }
+            controls_tooltip(view3dTip, loaded);
         }
 
         /* The speed: its label and a slider. In a panel too narrow for both

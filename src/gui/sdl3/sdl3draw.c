@@ -63,6 +63,7 @@
 #include "scene3d/scene3d_gpu.h" /* SCENE3D_FOCUS_* */
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
+#include "scene3d/scene3d_handover.h"
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #endif
@@ -233,6 +234,10 @@ static int           gScene3dPictureResult = 0;
 static unsigned int  gScene3dTilesGen   = 0;
 static Uint64        gScene3dLastNs     = 0;
 static int           gScene3dHoverX     = -1;
+/* The change to the full screen map (sdl3DrawSetScene3dHandover). */
+static float         gScene3dTurn       = 0.0f;
+static float         gScene3dFade       = 0.0f;
+static bool          gScene3dMapInput   = FALSE;
 static int           gScene3dHoverY     = -1;
 /* Whether a 3D scene has been drawn from the snapshot since the corner map
    last took it (sdl3DrawScene3dTakeSnapshot). */
@@ -2264,6 +2269,18 @@ const struct OverviewSnapshot *sdl3DrawScene3dTakeSnapshot(void) {
 #endif
 }
 
+void sdl3DrawSetScene3dHandover(float turn, float fade, bool mapHasInput) {
+#if defined(WINBOLO_SCENE3D)
+  gScene3dTurn = turn > 0.0f ? (turn < 1.0f ? turn : 1.0f) : 0.0f;
+  gScene3dFade = fade > 0.0f ? (fade < 1.0f ? fade : 1.0f) : 0.0f;
+  gScene3dMapInput = mapHasInput;
+#else
+  (void)turn;
+  (void)fade;
+  (void)mapHasInput;
+#endif
+}
+
 void sdl3DrawSetScene3dHoverSquare(int mapX, int mapY) {
 #if defined(WINBOLO_SCENE3D)
   gScene3dHoverX = mapX;
@@ -3795,21 +3812,57 @@ void sdl3DrawFlushOverviewInWindow(void) {
   OverviewHudLayout hud = gOverviewPrepHud;
 
   SDL_Texture *sceneTex = NULL;
+  /* The map drawn over the 3D scene while the one hands over to the other,
+     and how much of the picture it is. */
+  SDL_Texture *mapOverTex = NULL;
+  Uint8 mapOverAlpha = 255;
+  bool  mapDrawn = FALSE;
+  bool  scene3dMarks = TRUE;
 #if defined(WINBOLO_SCENE3D)
-  if (gScene3dOn) sceneTex = scene3dFrame(w, h);
+  bool handover = gScene3dOn && gScene3dView != NULL &&
+                  (gScene3dTurn > 0.0f || gScene3dFade > 0.0f);
+  if (handover) {
+    /* The map first: wherever its camera has gone this frame, following the
+       tank or held where the player left it, is where the 3D camera looks
+       down from, at the height that gives the map's square size, so the two
+       pictures lie square on square. */
+    overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
+                                gSpritesTex, gSpriteAtlas,
+                                gCrosshairTex, w, h, gOverviewSnapshot, true);
+    mapDrawn = TRUE;
+    const OverviewCamera *oc = overviewViewCamera(gOverviewView);
+    float squarePx = (float)OVERVIEW_TILE_PX * overviewCameraZoomScale(oc);
+    float distance = scene3dHandoverDistance(
+        squarePx, SCENE3D_CAM_TOP_FOV * (3.14159265f / 180.0f), (float)h);
+    scene3dViewSetTopDown(gScene3dView, gScene3dTurn, oc->cx, oc->cy,
+                          distance);
+  } else if (gScene3dView != NULL) {
+    scene3dViewSetTopDown(gScene3dView, 0.0f, 0.0f, 0.0f, 0.0f);
+  }
+  /* Once the map is the whole picture the scene is not drawn at all. */
+  if (gScene3dOn && !(handover && gScene3dFade >= 1.0f)) {
+    sceneTex = scene3dFrame(w, h);
+  }
   gScene3dSnapDrawn = sceneTex != NULL;
   if (sceneTex != NULL && gScene3dPicturePath[0] != '\0') {
     scene3dSavePicture(sceneTex, w, h);
   }
+  /* From the start of the fade the map has the pointer, and the panels, the
+     pings and the blackout are its own. */
+  scene3dMarks = !(handover && gScene3dMapInput);
+  if (sceneTex != NULL && mapDrawn && gScene3dFade > 0.0f) {
+    mapOverTex = overviewViewGetTexture(gOverviewView);
+    mapOverAlpha = (Uint8)(gScene3dFade * 255.0f + 0.5f);
+  }
   /* Over the 3D scene the build strip is the view's own, drawn by the ImGui
      overlay from these pictures, and the classic slice below is left out. */
-  gScene3dBuildStrip = sceneTex != NULL && drawHud &&
+  gScene3dBuildStrip = sceneTex != NULL && scene3dMarks && drawHud &&
                        scene3dPrepareBuildStrip(&hud);
   bool build3d = gScene3dBuildStrip;
 #else
   bool build3d = FALSE;
 #endif
-  if (sceneTex == NULL) {
+  if (sceneTex == NULL && !mapDrawn) {
     overviewViewRenderOffscreen(gOverviewView, gRenderer, gTilesTex, gSheetScale,
                                 gSpritesTex, gSpriteAtlas,
                                 gCrosshairTex, w, h, gOverviewSnapshot, true);
@@ -3852,9 +3905,37 @@ void sdl3DrawFlushOverviewInWindow(void) {
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
     SDL_RenderTexture(gRenderer, tex, NULL, &dest);
 #if defined(WINBOLO_SCENE3D)
-    if (sceneTex != NULL) {
+    if (sceneTex != NULL && scene3dMarks) {
       scene3dDrawPings(&dest);
       scene3dDrawDeathBlackout(&dest);
+    }
+    if (mapOverTex != NULL) {
+      /* scene * (1 - fade) + map * fade, by the fade alone: neither picture's
+         own alpha is to be trusted (see the blit above), so the scene is
+         darkened by a rect of the fade's alpha and the map added on top,
+         its colours scaled by the fade, with a blend that reads no alpha.
+         A renderer that cannot add like that blends by the map's alpha. */
+      SDL_BlendMode drawBlend = SDL_BLENDMODE_NONE;
+      SDL_GetRenderDrawBlendMode(gRenderer, &drawBlend);
+      SDL_SetRenderDrawBlendMode(gRenderer, SDL_BLENDMODE_BLEND);
+      SDL_SetRenderDrawColor(gRenderer, 0, 0, 0, mapOverAlpha);
+      SDL_BlendMode add = SDL_ComposeCustomBlendMode(
+          SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD,
+          SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD);
+      if (SDL_SetTextureBlendMode(mapOverTex, add)) {
+        SDL_RenderFillRect(gRenderer, &dest);
+        SDL_SetTextureColorMod(mapOverTex, mapOverAlpha, mapOverAlpha,
+                               mapOverAlpha);
+        SDL_RenderTexture(gRenderer, mapOverTex, NULL, &dest);
+        SDL_SetTextureColorMod(mapOverTex, 255, 255, 255);
+      } else {
+        SDL_SetTextureBlendMode(mapOverTex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureAlphaMod(mapOverTex, mapOverAlpha);
+        SDL_RenderTexture(gRenderer, mapOverTex, NULL, &dest);
+        SDL_SetTextureAlphaMod(mapOverTex, 255);
+      }
+      SDL_SetTextureBlendMode(mapOverTex, SDL_BLENDMODE_NONE);
+      SDL_SetRenderDrawBlendMode(gRenderer, drawBlend);
     }
 #endif
     /* Both halves work from this rect: the ImGui side puts its pan item and
@@ -3930,7 +4011,8 @@ void sdl3DrawFlushOverviewInWindow(void) {
        ring. */
 #if defined(WINBOLO_SCENE3D)
     const Scene3dCamera *manCamera =
-        (sceneTex != NULL) ? scene3dViewCamera(gScene3dView) : NULL;
+        (sceneTex != NULL && scene3dMarks) ? scene3dViewCamera(gScene3dView)
+                                           : NULL;
 #endif
     bool manBox = haveMan;
 #if defined(WINBOLO_SCENE3D)

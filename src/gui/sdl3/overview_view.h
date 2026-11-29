@@ -98,6 +98,14 @@ OverviewCamera *overviewViewCamera(OverviewView *v);
    places its live block from the classic view is followed on that block. */
 void          overviewViewSetFollowTank(OverviewView *v, bool on);
 
+/* A zoom rung (an index into the camera's ladder) that zooming in stops at,
+   for a host that hands the zoom on to something else past it: from that
+   rung on, a zoom in by the wheel or the zoom in key leaves the camera where
+   it is and is kept for overviewViewTakeZoomPast, which says once that one
+   was asked for. -1, as a view starts, is no stop, and drops any kept. */
+void          overviewViewSetZoomStop(OverviewView *v, int zoomIndex);
+bool          overviewViewTakeZoomPast(OverviewView *v);
+
 /* View pixels off each edge that the host draws its own panels over — the
    status column, the build strip and the newswire in full screen. The view
    treats those strips as covered when it brings something into the picture,

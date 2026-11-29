@@ -358,6 +358,11 @@ struct Scene3dView {
   /* The eye's distance from what it looks at, as a multiple of the rig's
    * own. 1 leaves the rig as it is. */
   float zoom;
+  /* The camera's share of the way to straight down over (topDownX,
+   * topDownZ) from topDownDistance above it (scene3dViewSetTopDown): 0 the
+   * rig as it is. */
+  float topDown;
+  float topDownX, topDownZ, topDownDistance;
   /* Whether a focus the host set comes before the snapshot's own tank. */
   bool  focusFirst;
   /* Whether clouds drift under the eye when it is above their sheet, and
@@ -1529,7 +1534,22 @@ static void viewMoveCamera(Scene3dView *v, const Scene3dViewInput *in,
   scene3dCameraUpdate(&v->camera, x, scene3dGroundHeightAtIn(v->seen, heights, x, z), z,
                       heading, dt);
   scene3dCameraZoom(&v->camera, v->zoom);
+  scene3dCameraTowardsTopDown(&v->camera, v->topDown, v->topDownX,
+                              v->topDownZ, v->topDownDistance);
   viewLiftEye(v, &v->camera, heights);
+}
+
+/* The zoom that what is drawn, hazed and shadowed reaches out by: the
+ * view's own, taken towards the height a turn to straight down is going to
+ * (scene3dViewSetTopDown), and never less than 1. */
+static float viewReach(const Scene3dView *v) {
+  float zoom = v->zoom;
+  if (v->topDown > 0.0f) {
+    float top = scene3dCameraTopDistance(v->camera.viewW, v->camera.viewH);
+    float wanted = top > 0.0f ? v->topDownDistance / top : zoom;
+    zoom += (wanted - zoom) * (v->topDown < 1.0f ? v->topDown : 1.0f);
+  }
+  return zoom > 1.0f ? zoom : 1.0f;
 }
 
 /* ---- motion between sim ticks ---- */
@@ -2054,8 +2074,11 @@ static void viewFrameLight(Scene3dGpuFrame *frame) {
   }
 }
 
-void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
-                          float zoom, uint32_t quality) {
+/* scene3dViewFrameBase, with the haze and shadows reaching out by reach
+ * (viewReach) where the view's own zoom alone does not say how far. */
+static void viewFrameBaseReach(Scene3dGpuFrame *frame,
+                               const Scene3dCamera *cam, float zoom,
+                               float reach, uint32_t quality) {
   /* The sky takes its horizon from this. */
   static const float sky[3] = {0.62f, 0.74f, 0.86f};
   memset(frame, 0, sizeof *frame);
@@ -2070,7 +2093,6 @@ void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
   /* Measured from the eye, so it is pushed out by the eye's own distance
    * from what it looks at: the chase view hazes over within a few tens of
    * squares, and from straight above nothing in the picture is hazed. */
-  float reach = zoom > 1.0f ? zoom : 1.0f;
   float clearing = cam->slide > 0.6f ? (cam->slide - 0.6f) / 0.4f : 0.0f;
   clearing *= clearing * 400.0f;
   frame->fogStart =
@@ -2094,6 +2116,11 @@ void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
   /* The place the focus blurs by distance keep sharp, and the tank the blur
    * of ground out of sight leaves alone: what the camera follows. */
   memcpy(frame->followed, cam->focus, sizeof frame->followed);
+}
+
+void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
+                          float zoom, uint32_t quality) {
+  viewFrameBaseReach(frame, cam, zoom, zoom > 1.0f ? zoom : 1.0f, quality);
 }
 
 void scene3dViewBlursFrame(const Scene3dViewBlurs *blurs,
@@ -2121,7 +2148,10 @@ const uint8_t *scene3dViewOwnColour(void) {
 
 static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   const Scene3dCamera *cam = &v->camera;
-  scene3dViewFrameBase(frame, cam, v->zoom, v->quality);
+  viewFrameBaseReach(frame, cam, v->zoom, viewReach(v), v->quality);
+  /* A turn to straight down is on its way to a flat map, which has no blur
+   * and no clouds: both go as it turns. */
+  frame->tiltShiftCut = v->topDown;
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = v->gridStrength;
@@ -2143,6 +2173,11 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
         v->cloudsOverhead ? scene3dCameraCloudsOverhead(cam) : 0.0f;
     frame->cloudLevel = scene3dCameraCloudLevel(cam);
     frame->cloudSize = scene3dCameraCloudSize(cam, v->zoom);
+    if (v->topDown > 0.0f) {
+      float keep = v->topDown < 1.0f ? 1.0f - v->topDown : 0.0f;
+      frame->clouds *= keep;
+      frame->cloudsOverhead *= keep;
+    }
   }
 }
 
@@ -2499,8 +2534,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
                          : VIEW_REBUILDS_A_FRAME_HERE;
     /* What the builder finished since the last frame goes in first. */
     viewTakeChunks(v);
-    float drawReach = VIEW_DRAW_RADIUS * (v->zoom > 1.0f ? v->zoom : 1.0f) +
-                      VIEW_CHUNK_RADIUS;
+    float drawReach = VIEW_DRAW_RADIUS * viewReach(v) + VIEW_CHUNK_RADIUS;
     bool substitutes = scene3dOverlayActive(&v->overlay);
     viewBuildSubstitutes(v, om, heights, drawReach, forward);
     for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS; cy++) {
@@ -3158,6 +3192,22 @@ void scene3dViewSetZoom(Scene3dView *v, float zoom) {
 
 float scene3dViewZoom(const Scene3dView *v) {
   return v != NULL ? v->zoom : 1.0f;
+}
+
+void scene3dViewSetTopDown(Scene3dView *v, float share, float mapX, float mapY,
+                           float distance) {
+  if (v == NULL) {
+    return;
+  }
+  if (!(share > 0.0f) || !(distance > 0.0f) || !isfinite(mapX) ||
+      !isfinite(mapY)) {
+    v->topDown = 0.0f;
+    return;
+  }
+  v->topDown = share > 1.0f ? 1.0f : share;
+  v->topDownX = mapX;
+  v->topDownZ = mapY;
+  v->topDownDistance = distance;
 }
 
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],

@@ -49,6 +49,9 @@ bool mapEditorImguiProcessEvent(const SDL_Event *event);
 /* Returns true if ImGui wants to capture keyboard input this frame. */
 bool mapEditorImguiWantKeyboard(void);
 
+/* Whether a text field has the keyboard. */
+bool mapEditorImguiWantTextInput(void);
+
 /* Returns true if ImGui wants to capture mouse input this frame. */
 bool mapEditorImguiWantMouse(void);
 

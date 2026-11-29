@@ -64,6 +64,7 @@
 #include "mapeditor_brush.h"
 #ifdef MAPEDITOR_VIEW3D
 #include "mapeditor_view3d.h"
+#include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 #endif
 #include "../gui/sdl3/sprite_positions.h"
 
@@ -87,7 +88,23 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_HEIGHT_REPEAT_DELAY_MS 350
 /* What the status bar and a note over the map say while the 3D preview is
    up and the current tool is one for the flat view only. */
-#define ME_VIEW3D_FLAT_ONLY "This tool works in the flat view: press F3 to go back to it"
+#ifdef MAPEDITOR_VIEW3D
+/* What a tool for the flat view says in the 3D preview, naming the game's
+ * 2D/3D key, which the editor shares (view3d_setting.h). The one buffer, so
+ * the status bar can tell it from its other lines by its address. */
+static const char *meFlatOnlyText(void) {
+    static char text[128];
+    const char *key = view3dSettingKeyName();
+    if (key != NULL) {
+        snprintf(text, sizeof(text),
+                 "This tool works in the flat view: press %s to go back to it", key);
+    } else {
+        snprintf(text, sizeof(text), "This tool works in the flat view");
+    }
+    return text;
+}
+#define ME_VIEW3D_FLAT_ONLY meFlatOnlyText()
+#endif
 /* The most squares the 3D preview outlines under the pointer: the largest
    brush's. */
 #define ME_VIEW3D_OUTLINE_MAX 1024
@@ -4421,6 +4438,15 @@ static void meToggleView3d(MapEditorState *ed) {
         ed->viewCenterY = (WORLD)((fy << 8) + 128);
     }
 }
+
+/* The 2D/3D switch, the key's and the menu's: the other view from the one
+ * shown, saved as the game's 3D View setting, which the editor opens in. */
+static void meSwitchView3d(MapEditorState *ed) {
+    bool on = !ed->showView3d;
+    if (on && !meView3dAvailable(ed->renderer)) return;
+    view3dSettingSet(on);
+    meToggleView3d(ed);
+}
 #endif
 
 void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPath, bool fromMainMenu) {
@@ -4578,6 +4604,12 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
     /* macOS trackpad pinch-to-zoom */
     macOSPinchZoomInit();
 
+#ifdef MAPEDITOR_VIEW3D
+    /* The view the game's 3D View setting says, where the preview can be
+       drawn. */
+    if (view3dSettingOn() && meView3dAvailable(renderer)) meToggleView3d(ed);
+#endif
+
     /* Track whether the unsaved-changes modal needs to be opened */
     bool openUnsavedModal = false;
 
@@ -4619,6 +4651,18 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             mapEditorImguiProcessEvent(&ev);
 #endif
 
+#ifdef MAPEDITOR_VIEW3D
+            /* The game's 2D/3D key (F3 unless Key Setup changed it, and in
+               WinBolo the controller's binding for it). No panel's key, so
+               it works whichever of them has the keyboard, a panel having it
+               from the moment the editor opens until the canvas is clicked;
+               not while a text field has it. */
+            if (view3dSettingIsSwitchPress(&ev) && !mapEditorImguiWantTextInput()) {
+                meSwitchView3d(ed);
+                continue;
+            }
+#endif
+
             switch (ev.type) {
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 /* Embedded, this is WinBolo's window the editor is drawing
@@ -4640,15 +4684,6 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_KEY_DOWN: {
                 if (ev.key.repeat) break;
-#ifdef MAPEDITOR_VIEW3D
-                /* F3 is no panel's key, so it works whichever of them has
-                   the keyboard; a panel has it from the moment the editor
-                   opens until the canvas is clicked. */
-                if (ev.key.key == SDLK_F3) {
-                    meToggleView3d(ed);
-                    break;
-                }
-#endif
                 if (mapEditorImguiWantKeyboard()) break;
 
                 SDL_Keymod mod = SDL_GetModState();
@@ -5827,7 +5862,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             mePointStartsToLand(ed);
         }
 #ifdef MAPEDITOR_VIEW3D
-        if (menuAction.toggleView3d) meToggleView3d(ed);
+        if (menuAction.toggleView3d) meSwitchView3d(ed);
         if (menuAction.wantView3dQuality) {
             meView3dSetQuality(menuAction.view3dQuality);
             meSaveView3dQuality();

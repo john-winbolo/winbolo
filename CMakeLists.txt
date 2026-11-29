@@ -3462,6 +3462,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_camera.c
     src/gui/sdl3/scene3d/scene3d_inset.c
     src/gui/sdl3/scene3d/scene3d_compass.c
+    src/gui/sdl3/scene3d/scene3d_handover.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
@@ -3515,7 +3516,11 @@ endif()
 # built with it too.
 if(TARGET LogViewer)
     target_link_libraries(LogViewer PRIVATE scene3d)
+    # view3d_setting_prefs.c: the game's 3D View setting and its key, read
+    # from the preferences file, so F3 (or the key Key Setup gave it) and
+    # the view the viewer opens in are the game's.
     target_sources(LogViewer PRIVATE src/gui/sdl3/scene3d_skin_host.c
+                   src/gui/sdl3/view3d_setting_prefs.c
                    src/third_party/stb/stb_image_write_impl.c)
     target_compile_definitions(LogViewer PRIVATE LV_SCENE3D=1)
 endif()
@@ -3758,8 +3763,11 @@ bolo_apply_include_rules(MapEditor mapeditor)
 # that calls it. The client's embedded copy of the editor has it too (see the
 # scene3d library above); the iOS build's does not.
 if(TARGET scene3d)
+    # view3d_setting_prefs.c: the game's 3D View setting and its key, as
+    # for the LogViewer above.
     target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c
-                   src/gui/sdl3/scene3d_skin_host.c)
+                   src/gui/sdl3/scene3d_skin_host.c
+                   src/gui/sdl3/view3d_setting_prefs.c)
     target_link_libraries(MapEditor PRIVATE scene3d)
     target_compile_definitions(MapEditor PRIVATE MAPEDITOR_VIEW3D=1)
 endif()
@@ -4246,6 +4254,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_prefs_merge.c
     src/common/prefs_doc.c
     src/common/prefs.c
+    # The 3D View setting and its key as the LogViewer and MapEditor read them.
+    tests/unit/test_view3d_setting.c
+    src/gui/sdl3/view3d_setting_prefs.c
     tests/unit/test_join_running_phase.c
     tests/unit/test_lobby_control_variants.c
     tests/unit/test_command_codec_roundtrip.c
@@ -5652,6 +5663,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_ground.c
     tests/unit/test_scene3d_ground_builder.c
     tests/unit/test_scene3d_camera.c
+    tests/unit/test_scene3d_handover.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
@@ -5872,6 +5884,8 @@ set(_unit_test_names
     prefs_merge_idle_no_write
     prefs_merge_missing_retry
     prefs_merge_adopt_keeps_local
+    view3d_setting_prefs_value
+    view3d_setting_prefs_key
     join_running_phase_not_lobby
     lobby_settings_codec_and_apply
     lobby_settings_scenario_apply
@@ -8769,6 +8783,7 @@ set(_unit_test_names
     scene3d_inset_size
     scene3d_inset_wedge
     scene3d_compass
+    scene3d_handover
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread

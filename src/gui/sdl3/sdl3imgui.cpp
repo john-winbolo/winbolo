@@ -78,12 +78,14 @@ extern "C" {
 /* Our own header */
 #include "sdl3imgui.h"
 #include "view3d_switch.h"
+#include "view3d_setting.h"
 #include "input_gate.h"
 #include "sdl3draw.h"
 #include "overview_view.h"
 #if defined(WINBOLO_SCENE3D)
 #include "scene3d_view.h"
 #include "scene3d_inset.h"
+#include "scene3d_handover.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
 #include "key_claims.h"     /* keyIsClaimedByGame */
@@ -1878,6 +1880,28 @@ static struct {
     int    noticeKind;
 } s_view3dCam;
 
+/* The change to the full screen map that zooming out past the furthest the
+   3D camera goes makes, and the change back (scene3d_handover.h). The 3D
+   View setting stays on through it: the frame is still the 3D view's, and
+   past the change it draws the full screen map, with the map's own zoom,
+   look, pointer and keys. It belongs to this game and to this showing of the
+   view. */
+static struct {
+    Scene3dHandover h;
+    int  mapRung;          /* the map zoom the change lands on */
+    /* The map's camera from before the change, put back when the 3D view
+       has the picture again. */
+    bool haveMapCamera;
+    OverviewCamera mapCamera;
+    bool mapHadInput;      /* the map had the pointer at the last frame */
+    /* The slide bindings on their edge, as they stood last frame. */
+    bool slideUpWas, slideDownWas;
+    int  padSlideWas;
+} s_view3dMap;
+
+static void view3dMapForget(void);
+static void view3dMapFrame(bool shown);
+
 static void view3dCameraForget(void) {
     SDL_zero(s_view3dCam);
     /* The scene goes back to following the tank too, so its first picture
@@ -1919,6 +1943,7 @@ static void view3dLatchForget(void);
 static void view3dApply(bool on) {
     /* While the scene is still up for a view going down. */
     view3dCameraForget();
+    view3dMapForget();
     sdl3DrawSetScene3d(on);
     bool mapWanted = gameFrontFullScreen && fullScreenFlagIsMapChoice(s_window) &&
                      !overviewSuppressed();
@@ -1940,6 +1965,7 @@ static void view3dApply(bool on) {
  * setting stays as the player left it. */
 static void view3dGameOver(void) {
     view3dCameraForget();
+    view3dMapForget();
     sdl3DrawSetScene3d(false);
     s_view3dApplied = false;
     s_view3dOpened  = false;
@@ -2044,6 +2070,35 @@ extern "C" void sdl3ImguiView3dSwitchNotice(void) {
                       ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
                       IM_COL32(0, 0, 0, 200), 4.0f);
     dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dNoticeText);
+}
+
+/* The game's setting and key for the Log Viewer and the map editor when they
+ * run in the game's window (view3d_setting.h). They draw the view themselves
+ * and have asked whether they can; the setting changes only where the game
+ * can draw it too, as with the key in a game. */
+extern "C" bool view3dSettingOn(void) {
+    return gameFrontView3d;
+}
+
+extern "C" void view3dSettingSet(bool on) {
+    if (gameFrontView3d == on || !sdl3DrawScene3dAvailable()) return;
+    gameFrontView3d = on;
+    gameFrontSaveCurrentPrefs();
+}
+
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    if (ev == nullptr || !view3dOffered()) return false;
+    if (ev->type == SDL_EVENT_KEY_DOWN) {
+        if (ev->key.repeat) return false;
+        keyItems keys;
+        windowGetKeys(&keys);
+        return keys.kiView3d > 0 && (int)ev->key.scancode == keys.kiView3d;
+    }
+    return inputGamepadEventIsView3dToggle(ev);
+}
+
+extern "C" const char *view3dSettingKeyName(void) {
+    return view3dKeyName();
 }
 
 /* The menu's Save Picture: the scene of the next frame, without the panels,
@@ -2170,7 +2225,14 @@ static void view3dFrame(ClientSim *cs) {
     if (view3dOffered() && !io.WantTextInput &&
         !imguiKeySetupIsCapturingInGameKey() &&
         ((keyDown && !s_view3dKeyWasDown) || padPressed)) {
-        view3dToggle();
+        /* Zoomed out to the map, the key brings the 3D view back, as
+           zooming in does: the setting is on, and the key is the way to the
+           3D picture. */
+        if (s_view3dApplied && scene3dHandoverActive(&s_view3dMap.h)) {
+            scene3dHandoverTo3d(&s_view3dMap.h);
+        } else {
+            view3dToggle();
+        }
     }
     s_view3dKeyWasDown = keyDown;
 
@@ -2244,6 +2306,7 @@ static void view3dFrame(ClientSim *cs) {
         s_view3dScrollHeld = want;
     }
     if (want) view3dPlaceWindow(cs);
+    view3dMapFrame(want);
 
     {
         int saved = sdl3DrawScene3dTakePictureResult();
@@ -3625,6 +3688,228 @@ static float view3dZoomStep(int zoomSteps, float slide) {
     return zoom;
 }
 
+/* ---- The change to the full screen map and back (s_view3dMap) ---- */
+
+static void view3dMapForget(void) {
+    scene3dHandoverInit(&s_view3dMap.h);
+    s_view3dMap.haveMapCamera = false;
+    s_view3dMap.mapHadInput = false;
+    sdl3DrawSetScene3dHandover(0.0f, 0.0f, false);
+    overviewViewSetZoomStop(sdl3DrawOverviewInWindowView(), -1);
+}
+
+/* Once a frame while the 3D view is up (shown) or not: moves the change on
+   and tells the drawing where it is. Back at the 3D view, the map's camera
+   goes back to where the player had it before. */
+static void view3dMapFrame(bool shown) {
+    Scene3dHandover *h = &s_view3dMap.h;
+    if (!shown) {
+        if (scene3dHandoverActive(h) || s_view3dMap.haveMapCamera) {
+            view3dMapForget();
+        }
+        return;
+    }
+    scene3dHandoverStep(h, ImGui::GetIO().DeltaTime);
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    bool active = scene3dHandoverActive(h);
+    if (!active && s_view3dMap.haveMapCamera) {
+        if (map != nullptr) *overviewViewCamera(map) = s_view3dMap.mapCamera;
+        s_view3dMap.haveMapCamera = false;
+    }
+    sdl3DrawSetScene3dHandover(scene3dHandoverTurn(h), scene3dHandoverFade(h),
+                               scene3dHandoverMapHasInput(h));
+    overviewViewSetZoomStop(map, active ? s_view3dMap.mapRung : -1);
+}
+
+/* Sets off for the map. From the 3D view the map's camera is made ready
+   first: at the zoom the change lands on, looking where the 3D camera looks,
+   and following the tank if the 3D camera follows it. The scene is rw x rh
+   pixels. */
+static void view3dMapOut(float rw, float rh) {
+    Scene3dHandover *h = &s_view3dMap.h;
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (map == nullptr || view == nullptr || rw < 1.0f || rh < 1.0f) return;
+    if (!scene3dHandoverActive(h)) {
+        OverviewCamera *oc = overviewViewCamera(map);
+        s_view3dMap.mapCamera = *oc;
+        s_view3dMap.haveMapCamera = true;
+        float ladder[16];
+        int count = overviewCameraZoomCount();
+        if (count > 16) count = 16;
+        OverviewCamera rung = *oc;
+        for (int i = 0; i < count; i++) {
+            rung.zoomIndex = i;
+            ladder[i] = overviewCameraZoomScale(&rung);
+        }
+        /* The 3D squares at the furthest zoom, from straight above. */
+        float furthest = scene3dCameraTopDistance(rw, rh) /
+                         scene3dCameraZoomRung(0);
+        float squarePx = scene3dHandoverSquarePx(
+            furthest, SCENE3D_CAM_TOP_FOV * (3.14159265f / 180.0f), rh);
+        s_view3dMap.mapRung = scene3dHandoverMapRung(
+            ladder, count, (float)OVERVIEW_TILE_PX, SCENE3D_HANDOVER_MAP_ZOOM,
+            squarePx);
+        float at[3];
+        scene3dCameraLookedAt(scene3dViewCamera(view), at);
+        oc->zoomIndex = s_view3dMap.mapRung;
+        oc->scrolling = false;
+        oc->cx = at[0];
+        oc->cy = at[2];
+        oc->follow = !(s_view3dCam.inItemView ? s_view3dCam.freeAfterItem
+                                              : s_view3dCam.free);
+    }
+    scene3dHandoverToMap(h);
+}
+
+/* The pointer carried to a place in the window, as the 3D view's chosen
+   square carries it (view3dPointerSquare), where that can be done. */
+static void view3dMapWarp(ImVec2 to) {
+    SDL_Window *win = sdl3DrawGetWindow();
+    if (win == nullptr || !cursorWarpWorks() || uiModeIsTablet() ||
+        pingOverlayIsMenuOpen() || SDL_GetMouseFocus() != win ||
+        (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) == 0) {
+        return;
+    }
+    float wx = to.x, wy = to.y;
+    SDL_RenderCoordinatesToWindow(s_renderer ? s_renderer : sdl3DrawGetRenderer(),
+                                  to.x, to.y, &wx, &wy);
+    SDL_WarpMouseInWindow(win, wx, wy);
+    inputSourceNoteCursorWarp();
+}
+
+/* The pointer and the keys go from one view to the other, at the start of
+   the fade one way and at its end the other, with the two pictures lying
+   square on square. The square a click builds on stays the one the player
+   chose: going to the map the pointer is put on the 3D view's chosen square
+   where the map has it, if it is not on it already, and coming back the
+   square under the pointer on the map becomes the 3D view's choice, which it
+   then carries the pointer along with as the camera turns back. Coming back
+   the 3D camera also follows the tank, or stays over the ground the map was
+   left on, as the map's camera did. The scene is at (rx, ry), rw x rh. */
+static void view3dMapPassInput(bool toMap, float rx, float ry, float rw,
+                               float rh) {
+    OverviewView *map = sdl3DrawOverviewInWindowView();
+    Scene3dView *view = sdl3DrawScene3dView();
+    if (map == nullptr) return;
+    OverviewCamera *oc = overviewViewCamera(map);
+    ImVec2 mouse = ImGui::GetIO().MousePos;
+    int w = (int)rw, h = (int)rh;
+    float squarePx = (float)OVERVIEW_TILE_PX * overviewCameraZoomScale(oc);
+    int mx = 0, my = 0;
+    bool onMap = mouse.x >= rx && mouse.y >= ry && mouse.x < rx + rw &&
+                 mouse.y < ry + rh &&
+                 overviewCameraScreenToWorld(oc, w, h, mouse.x - rx,
+                                             mouse.y - ry, &mx, &my);
+    if (toMap) {
+        sdl3DrawSetScene3dHoverSquare(-1, -1);
+        overviewViewShowCameraNotice(map);
+        if (s_view3dLatch.on &&
+            !(onMap && mx == s_view3dLatch.x && my == s_view3dLatch.y)) {
+            /* The same place on the square, kept inside it. */
+            float offX = SDL_clamp(s_view3dLatch.offX / squarePx, -0.4f, 0.4f);
+            float offY = SDL_clamp(s_view3dLatch.offY / squarePx, -0.4f, 0.4f);
+            float sx = 0.0f, sy = 0.0f;
+            overviewCameraWorldToScreen(oc, w, h,
+                                        (float)s_view3dLatch.x + 0.5f + offX,
+                                        (float)s_view3dLatch.y + 0.5f + offY,
+                                        &sx, &sy);
+            if (sx >= 0.0f && sy >= 0.0f && sx < rw && sy < rh) {
+                view3dMapWarp(ImVec2(rx + sx, ry + sy));
+            }
+        }
+        view3dLatchForget();
+        return;
+    }
+    view3dLatchForget();
+    if (onMap) {
+        float sx = 0.0f, sy = 0.0f;
+        overviewCameraWorldToScreen(oc, w, h, (float)mx + 0.5f,
+                                    (float)my + 0.5f, &sx, &sy);
+        s_view3dLatch.on = true;
+        s_view3dLatch.x = mx;
+        s_view3dLatch.y = my;
+        s_view3dLatch.offX = mouse.x - rx - sx;
+        s_view3dLatch.offY = mouse.y - ry - sy;
+    }
+    if (view == nullptr || s_view3dCam.inItemView) return;
+    if (oc->follow) {
+        s_view3dCam.free = false;
+        s_view3dCam.returning = false;
+        scene3dViewSetFocusFirst(view, false);
+        scene3dViewClearFocus(view);
+        scene3dViewLookKeep(view, false);
+        scene3dViewSetOffTank(view, false);
+    } else {
+        if (!s_view3dCam.free) {
+            s_view3dCam.heading = scene3dViewCamera(view)->followYaw;
+        }
+        s_view3dCam.free = true;
+        s_view3dCam.returning = false;
+        s_view3dCam.x = oc->cx;
+        s_view3dCam.y = oc->cy;
+        scene3dViewSetOffTank(view, true);
+        scene3dViewSetFocus(view, s_view3dCam.x, s_view3dCam.y,
+                            s_view3dCam.heading);
+        scene3dViewSetFocusFirst(view, true);
+        scene3dViewLookKeep(view, true);
+    }
+}
+
+/* The two slide bindings, the keys and the controller's, on their edge this
+   frame: away from the ground (up) and towards it (down). Read every frame
+   by whichever view has the keys, so a press is one step. */
+static void view3dSlidePresses(const keyItems *keys, bool keysFree, bool *up,
+                               bool *down) {
+    bool keyUp   = view3dKeyPressed(keys->kiView3dSlideUp,   &s_view3dMap.slideUpWas);
+    bool keyDown = view3dKeyPressed(keys->kiView3dSlideDown, &s_view3dMap.slideDownWas);
+    int pad = inputGamepadGetView3dSlide();
+    bool padUp   = pad > 0 && s_view3dMap.padSlideWas <= 0;
+    bool padDown = pad < 0 && s_view3dMap.padSlideWas >= 0;
+    s_view3dMap.padSlideWas = pad;
+    *up   = (keysFree && keyUp) || padUp;
+    *down = (keysFree && keyDown) || padDown;
+}
+
+/* The map's half of the change, before the map takes this frame's input:
+   the slide bindings step its zoom, away from the ground out and towards it
+   in, as the wheel and the zoom keys do, and one in from the zoom the change
+   landed on goes back to the 3D view. */
+static void view3dMapInputBefore(OverviewView *map, int w, int h,
+                                 const keyItems *keys) {
+    ImGuiIO &io = ImGui::GetIO();
+    bool keysFree = !io.WantTextInput && !imguiKeySetupIsCapturingInGameKey();
+    bool up = false, down = false;
+    view3dSlidePresses(keys, keysFree, &up, &down);
+    OverviewCamera *oc = overviewViewCamera(map);
+    float midX = (float)w * 0.5f, midY = (float)h * 0.5f;
+    if (up) {
+        overviewCameraZoomAt(oc, w, h, midX, midY, -1);
+        if (!scene3dHandoverTowardsMap(&s_view3dMap.h)) {
+            scene3dHandoverToMap(&s_view3dMap.h);
+        }
+    }
+    if (down) {
+        if (oc->zoomIndex >= s_view3dMap.mapRung) {
+            scene3dHandoverTo3d(&s_view3dMap.h);
+        } else {
+            overviewCameraZoomAt(oc, w, h, midX, midY, 1);
+        }
+    }
+}
+
+/* And after it: a zoom in from the zoom the change landed on, which the map
+   left undone (overviewViewSetZoomStop), goes back to the 3D view, and a
+   zoom out on the way back goes to the map again. */
+static void view3dMapInputAfter(OverviewView *map, int zoomBefore) {
+    if (overviewViewTakeZoomPast(map)) {
+        scene3dHandoverTo3d(&s_view3dMap.h);
+    } else if (overviewViewCamera(map)->zoomIndex < zoomBefore &&
+               !scene3dHandoverTowardsMap(&s_view3dMap.h)) {
+        scene3dHandoverToMap(&s_view3dMap.h);
+    }
+}
+
 static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
                         float rh, float insetLeft, float insetTop,
                         float insetSize, const float clear[4], float noteX,
@@ -3652,30 +3937,58 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
 
     float slide = gameFrontView3dSlide;
     int zoomSteps = view3dZoomInput(cs, &keys, onMap, keysFree);
-    if (keysFree) {
-        if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-        if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+    bool slideUp = false, slideDown = false;
+    view3dSlidePresses(&keys, keysFree, &slideUp, &slideDown);
+    Scene3dHandover *handover = &s_view3dMap.h;
+    if (scene3dHandoverActive(handover)) {
+        /* On the way to the map or back from it the camera is the change's,
+           and the slide and the zoom stay as the player left them, for the
+           way back: a step out goes on to the map and a step in comes back
+           to the 3D view. */
+        if (zoomSteps < 0 || slideUp) {
+            view3dMapOut(rw, rh);
+        } else if (zoomSteps > 0 || slideDown) {
+            scene3dHandoverTo3d(handover);
+        }
+        zoomSteps = 0;
+    } else {
+        if (keysFree) {
+            if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
+            if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+        }
+        /* The controller's two slide bindings, held, at the keys' rate. */
+        slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
+        /* Zooming out past the furthest the camera goes carries on by
+           raising it towards straight above, and zooming in from up there
+           brings it back down behind the tank before it comes any nearer:
+           one pull back and one push in, all the way from close behind the
+           tank to the whole view from above. */
+        while (zoomSteps < 0 &&
+               scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
+                   gameFrontView3dZoom &&
+               slide < 1.0f) {
+            slide += VIEW3D_ZOOM_TILT;
+            zoomSteps++;
+        }
+        while (zoomSteps > 0 && slide > 0.0f) {
+            slide -= VIEW3D_ZOOM_TILT;
+            zoomSteps--;
+        }
+        if (slide < 0.0f) slide = 0.0f;
+        if (slide > 1.0f) slide = 1.0f;
+        /* One step out past that, straight above at the furthest zoom, is
+           the change to the full screen map; so is a fresh press of a slide
+           binding away from the ground with the camera already straight
+           above. */
+        bool past = zoomSteps < 0 && slide >= 1.0f &&
+                    scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
+                        gameFrontView3dZoom;
+        if (slideUp && gameFrontView3dSlide >= 1.0f) past = true;
+        if (past) {
+            view3dMapOut(rw, rh);
+            zoomSteps = 0;
+        }
     }
-    /* The controller's two slide bindings, held, at the keys' rate. */
-    slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
-    /* Zooming out past the furthest the camera goes carries on by raising
-       it towards straight above, and zooming in from up there brings it
-       back down behind the tank before it comes any nearer: one pull back
-       and one push in, all the way from close behind the tank to the whole
-       view from above. */
-    while (zoomSteps < 0 &&
-           scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
-               gameFrontView3dZoom &&
-           slide < 1.0f) {
-        slide += VIEW3D_ZOOM_TILT;
-        zoomSteps++;
-    }
-    while (zoomSteps > 0 && slide > 0.0f) {
-        slide -= VIEW3D_ZOOM_TILT;
-        zoomSteps--;
-    }
-    if (slide < 0.0f) slide = 0.0f;
-    if (slide > 1.0f) slide = 1.0f;
     float zoom = view3dZoomStep(zoomSteps, slide);
     if (slide != gameFrontView3dSlide || zoom != gameFrontView3dZoom) {
         gameFrontView3dSlide = slide;
@@ -3879,6 +4192,14 @@ extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     return false;
 }
 extern "C" void sdl3ImguiView3dSwitchNotice(void) {}
+/* Nor a Log Viewer or map editor view to open it in (view3d_setting.h). */
+extern "C" bool view3dSettingOn(void) { return false; }
+extern "C" void view3dSettingSet(bool on) { (void)on; }
+extern "C" bool view3dSettingIsSwitchPress(const SDL_Event *ev) {
+    (void)ev;
+    return false;
+}
+extern "C" const char *view3dSettingKeyName(void) { return nullptr; }
 #endif /* WINBOLO_SCENE3D */
 
 /* -------------------------------------------------------
@@ -5287,10 +5608,21 @@ static void renderOverviewInWindow(ClientSim *cs) {
         }
 
 #if defined(WINBOLO_SCENE3D)
+        /* Zoomed out past the 3D view's furthest, the full screen map has
+           the pointer and the keys from the start of the fade, and the 3D
+           view has them back from the end of the fade the other way
+           (s_view3dMap). */
+        bool scene3d = sdl3DrawIsScene3d();
+        bool mapHasInput = scene3d &&
+                           scene3dHandoverMapHasInput(&s_view3dMap.h);
+        if (scene3d && mapHasInput != s_view3dMap.mapHadInput) {
+            view3dMapPassInput(mapHasInput, rx, ry, rw, rh);
+            s_view3dMap.mapHadInput = mapHasInput;
+        }
         /* The 3D view is on the frame in the map's place, and takes its own
            input: the map's pan, zoom and readout mean nothing to it, and it
            records its own surface for the ping pie (view3dInput). */
-        if (sdl3DrawIsScene3d()) {
+        if (scene3d && !mapHasInput) {
             /* The corner map's side: the player's choice, held to what this
                scene allows. It is left out near straight above, where the
                scene is itself a map round the tank. */
@@ -5345,7 +5677,10 @@ static void renderOverviewInWindow(ClientSim *cs) {
                 insetLeft = rx + (x > 0.0f ? x : 0.0f);
                 insetTop  = ry + (y > 0.0f ? y : 0.0f);
             }
-            if (gameFrontView3dSlide >= 0.9f) insetSize = 0.0f;
+            if (gameFrontView3dSlide >= 0.9f ||
+                scene3dHandoverActive(&s_view3dMap.h)) {
+                insetSize = 0.0f;
+            }
             /* First, so it lies under everything else over the scene, as
                the classic strip drawn before the overlay does. */
             view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
@@ -5364,8 +5699,21 @@ static void renderOverviewInWindow(ClientSim *cs) {
            drive the tank rather than the map. */
         keyItems keys;
         windowGetKeys(&keys);
+#if defined(WINBOLO_SCENE3D)
+        int zoomBefore = overviewViewCamera(view)->zoomIndex;
+        if (mapHasInput) {
+            /* A frame drawn before the map had the pointer still has the
+               3D view's strip, which only this draws. */
+            view3dBuildStrip(haveHud ? &hud : nullptr, rx, ry, hovered);
+            view3dMapInputBefore(view, (int)rw, (int)rh, &keys);
+            zoomBefore = overviewViewCamera(view)->zoomIndex;
+        }
+#endif
         overviewViewHandleInput(view, hovered && !overHud,
                                 (int)rw, (int)rh, cs, &keys, true);
+#if defined(WINBOLO_SCENE3D)
+        if (mapHasInput) view3dMapInputAfter(view, zoomBefore);
+#endif
 
         /* The map the ping pie opens on this frame, recorded for the event
            hook — which runs before ImGui and so has no hover test of its own.

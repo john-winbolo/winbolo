@@ -83,6 +83,7 @@
 #include "imgui/imgui_logviewer_menu.h"
 #include "game_view.h"
 #include "game_view3d.h"
+#include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 
 /* Platform abstraction */
 #include "platform/platform_config.h"
@@ -1319,9 +1320,9 @@ void lv_windowSaveLog(void) {
 /* Photo mode, and what it puts back when it goes off. */
 static bool   s_photoMode = FALSE;
 static bool   s_photoWas3d = FALSE;
-/* The saved 3D setting was on: the view is turned on at the first frame,
- * when there is a renderer to ask whether it can be. */
-static bool s_view3dFromPrefs = FALSE;
+/* The view the game's 3D View setting says is put up at the first frame of
+ * a log, when there is a renderer to ask whether it can be. */
+static bool s_view3dFromSetting = FALSE;
 #endif
 
 static void loadPreferences(void) {
@@ -1332,9 +1333,9 @@ static void loadPreferences(void) {
     BYTE count;
 
 #if defined(LV_SCENE3D)
-    /* The 3D view: on or off, and where its camera was left. */
-    lv_platform_config_get_string("LOGVIEWER", "3D View", "No", line, sizeof(line));
-    s_view3dFromPrefs = (tolower((unsigned char)line[0]) == 'y') ? TRUE : FALSE;
+    /* The 3D view: on or off as the game's setting says (view3d_setting.h),
+     * and where its camera was left. */
+    s_view3dFromSetting = TRUE;
     lv_platform_config_get_string("LOGVIEWER", "3D View Slide", "0.30", line, sizeof(line));
     lv_view3dSetSlide((float)SDL_atof(line));
     lv_platform_config_get_string("LOGVIEWER", "3D View Zoom", "1.00", line, sizeof(line));
@@ -1469,10 +1470,8 @@ static void savePreferences(void) {
     lv_imgui_dialogs_save();
 
 #if defined(LV_SCENE3D)
-    /* The 3D view. Photo mode is not a setting: what it will put back is
-     * what is saved. */
-    lv_platform_config_set_string("LOGVIEWER", "3D View",
-                                  (s_photoMode ? s_photoWas3d : lv_view3dIsOn()) ? "Yes" : "No");
+    /* The 3D view's camera. On or off is the game's 3D View setting, which
+     * the switch saves when it is pressed (lvHostSwitchView3d). */
     snprintf(val, sizeof(val), "%.2f", (double)lv_view3dSlide());
     lv_platform_config_set_string("LOGVIEWER", "3D View Slide", val);
     snprintf(val, sizeof(val), "%.2f", (double)lv_view3dZoom());
@@ -1951,6 +1950,20 @@ void lvHostSetView3d(bool on) {
         g_lv->wantScreenUpdate = TRUE;
     }
 }
+
+/* The 2D/3D switch: the key, the menu item and the button. The other view
+ * from the one shown, and the game's 3D View setting with it, so the game,
+ * the menu's background and the next log open in the same view. Nothing
+ * where the 3D view cannot be drawn. Photo mode's own going on and off is
+ * lvHostSetView3d alone: it is not a choice of view. */
+void lvHostSwitchView3d(void) {
+    bool on = !lv_view3dIsOn();
+    if (on && !lv_view3dAvailable()) {
+        return;
+    }
+    view3dSettingSet(on);
+    lvHostSetView3d(on);
+}
 #endif
 
 #if defined(LV_SCENE3D)
@@ -2053,9 +2066,11 @@ static bool lvHostDrawView3d(void) {
            doing, as it does when photo mode is left by its own key. */
         lvHostSetPhotoMode(FALSE);
     }
-    if (s_view3dFromPrefs && g_lv->isLoaded) {
-        s_view3dFromPrefs = FALSE;
-        if (!g_lv->gameView) lvHostSetView3d(TRUE);
+    if (s_view3dFromSetting && g_lv->isLoaded) {
+        s_view3dFromSetting = FALSE;
+        if (!g_lv->gameView && view3dSettingOn() != lv_view3dIsOn()) {
+            lvHostSetView3d(view3dSettingOn());
+        }
     }
 #endif
     if (!lv_view3dIsOn() || g_lv->gameView) {
@@ -2289,13 +2304,17 @@ static bool lvHostHandleGameViewKey(SDL_Event sdlEvent, bool allowToggle,
         return TRUE;
     }
 
-    /* F3 changes between the 2D map and the 3D view, as it does in the game.
-     * Not in the game view, which is the game's own 2D screen. */
-    if (sdlEvent.type == SDL_EVENT_KEY_DOWN && sdlEvent.key.key == SDLK_F3 &&
-        !sdlEvent.key.repeat && !g_lv->gameView && lv_view3dAvailable()) {
-        lvHostSetView3d(!lv_view3dIsOn());
+#if defined(LV_SCENE3D)
+    /* The game's 2D/3D key (F3 unless Key Setup changed it, and in WinBolo
+     * the controller's binding for it) changes between the 2D map and the
+     * 3D view, and the game's setting with it. Not in the game view, which
+     * is the game's own 2D screen, nor while a text field has the keyboard. */
+    if (!g_lv->gameView && lv_view3dAvailable() &&
+        view3dSettingIsSwitchPress(&sdlEvent) && !lv_imgui_want_text_input()) {
+        lvHostSwitchView3d();
         return TRUE;
     }
+#endif
     /* F8 is photo mode, which Esc also leaves, and F9 saves the 3D scene as a
      * picture: with Shift, at twice the size. */
     if (sdlEvent.type == SDL_EVENT_KEY_DOWN && !sdlEvent.key.repeat &&

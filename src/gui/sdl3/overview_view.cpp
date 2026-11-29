@@ -209,6 +209,12 @@ struct OverviewView {
      * view's window (overviewViewSetFollowTank). */
     bool           followTank;
 
+    /* The zoom rung a zoom in stops at and is handed on from, -1 for none,
+     * and whether one has been asked for since the host last took it
+     * (overviewViewSetZoomStop). */
+    int            zoomStop;
+    bool           zoomPast;
+
     /* The offscreen the host blits. Textures belong to the renderer that
      * made them, so the renderer is tracked alongside the size and all
      * three are what a reallocation tests. */
@@ -1081,6 +1087,7 @@ extern "C" OverviewView *overviewViewCreate(void) {
      * a frame first. */
     mapViewInit();
     overviewCameraInit(&v->cam);
+    v->zoomStop = -1;
     /* A fresh view is one coming up, so it says what it came up with. */
     overviewViewShowCameraNotice(v);
     return v;
@@ -1116,6 +1123,29 @@ extern "C" OverviewCamera *overviewViewCamera(OverviewView *v) {
 
 extern "C" void overviewViewSetFollowTank(OverviewView *v, bool on) {
     if (v) v->followTank = on;
+}
+
+extern "C" void overviewViewSetZoomStop(OverviewView *v, int zoomIndex) {
+    if (!v) return;
+    v->zoomStop = zoomIndex;
+    if (zoomIndex < 0) v->zoomPast = false;
+}
+
+extern "C" bool overviewViewTakeZoomPast(OverviewView *v) {
+    if (!v || !v->zoomPast) return false;
+    v->zoomPast = false;
+    return true;
+}
+
+/* A zoom of `steps` rungs asked of the view, held at the stop: one in from
+ * there is counted for the host and leaves the camera where it is. */
+static void overviewZoomAsked(OverviewView *v, int viewW, int viewH,
+                              float atX, float atY, int steps) {
+    if (steps > 0 && v->zoomStop >= 0 && v->cam.zoomIndex >= v->zoomStop) {
+        v->zoomPast = true;
+        return;
+    }
+    overviewCameraZoomAt(&v->cam, viewW, viewH, atX, atY, steps);
 }
 
 extern "C" void overviewViewSetHudInsets(OverviewView *v, float left, float top,
@@ -1624,8 +1654,8 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
         if (overviewWheelZooms(keys)) {
             ImVec2 rectMin = ImGui::GetItemRectMin();
             ImVec2 mouse   = ImGui::GetMousePos();
-            overviewCameraZoomAt(cam, viewW, viewH,
-                                 mouse.x - rectMin.x, mouse.y - rectMin.y, steps);
+            overviewZoomAsked(v, viewW, viewH,
+                              mouse.x - rectMin.x, mouse.y - rectMin.y, steps);
         } else if (cs && clientSimGetNetStatus(cs) == netRunning) {
             inputBumpGunsight(steps);
         }
@@ -1691,10 +1721,10 @@ extern "C" void overviewViewHandleInput(OverviewView *v, bool hovered,
     float midY = (float)viewH * 0.5f;
     if (!io.WantTextInput) {
         if (zoomInPressed) {
-            overviewCameraZoomAt(cam, viewW, viewH, midX, midY, 1);
+            overviewZoomAsked(v, viewW, viewH, midX, midY, 1);
         }
         if (zoomOutPressed) {
-            overviewCameraZoomAt(cam, viewW, viewH, midX, midY, -1);
+            overviewZoomAsked(v, viewW, viewH, midX, midY, -1);
         }
         /* Following on again wants no centring of its own: the follow tick
          * brings the tank back on the next frame. Off leaves the camera

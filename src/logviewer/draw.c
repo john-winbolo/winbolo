@@ -1105,13 +1105,12 @@ BYTE lv_drawSetup(void) {
         bool fellBack = false;
         bool wanted = gpuRendererEnvWanted();
 #if defined(LV_SCENE3D)
-        /* The 3D view draws with the GPU renderer's device, so a viewer whose
-           3D view was left on, one asked to start with it (the Options menu),
-           and one beside a game whose 3D setting is on all get that renderer
-           without the variable. */
+        /* The 3D view draws with the GPU renderer's device, so a viewer
+           asked to start with it (the Options menu) and one whose 3D View
+           setting is on, the game's, which the viewer opens in, get that
+           renderer without the variable. */
         {
             static const char *const where[][2] = {
-                { "LOGVIEWER", "3D View" },
                 { "LOGVIEWER", "3D View Renderer" },
                 { "WINDOW", "3D View" },
             };

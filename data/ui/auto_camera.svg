@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The replay's "Automatic camera" control: a film camera, two reels over a
-     body with its lens to the right. Flat filled shapes and no strokes, so it
-     survives being rasterised at 18px. Sized to the same margins as the other
-     data/ui glyphs because imguiLoadSvgIconWhite scales by the declared page
-     rather than the drawn bounds. Rendered as a white alpha mask and tinted at
-     draw time. -->
+<!-- The replay's automatic camera toggle: a viewfinder's four corners round a
+     dot, the camera keeping its subject in frame. Apart from the movie camera
+     of the GIF recording toggle beside it. Flat filled shapes and no strokes,
+     so it survives being rasterised at 18px. Sized to the same margins as the
+     other data/ui glyphs because imguiLoadSvgIconWhite scales by the declared
+     page rather than the drawn bounds. Rendered as a white alpha mask and
+     tinted at draw time. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="#000000">
-  <circle cx="6.5" cy="6.5" r="3.5"/>
-  <circle cx="13.5" cy="6.5" r="3.5"/>
-  <rect x="2" y="10.5" width="14" height="10" rx="1.5"/>
-  <path d="M16.5 14 L22 11 L22 20 L16.5 17 Z"/>
+  <path d="M2 2 H9 V4.5 H4.5 V9 H2 Z"/>
+  <path d="M22 2 H15 V4.5 H19.5 V9 H22 Z"/>
+  <path d="M2 22 H9 V19.5 H4.5 V15 H2 Z"/>
+  <path d="M22 22 H15 V19.5 H19.5 V15 H22 Z"/>
+  <circle cx="12" cy="12" r="4"/>
 </svg>

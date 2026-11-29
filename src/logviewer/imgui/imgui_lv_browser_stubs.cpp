@@ -18,7 +18,8 @@
  * - imguiWinbolonetDrawSection renders a short "sign in via WinBolo (in the
  *   main game)" message. LogViewer has no SRP login flow of its own.
  * - sdl3ImguiView3dSwitchEvent / sdl3ImguiView3dSwitchNotice, the game's
- *   2D/3D switch, do nothing: LogViewer has no 3D View setting to change.
+ *   2D/3D switch, do nothing: the WBN browser here has no view to switch.
+ *   The viewer's own 2D/3D key is view3d_setting.h's.
  * - bolo_detect_client_type / bolo_client_type_name name the platform that
  *   winbolonet_client.c puts on its join bodies. They live in src/bolo/util.c,
  *   which LogViewer doesn't link; both are unreachable here.
@@ -124,9 +125,9 @@ void controllerDialogsRenderMenu(void) {}
 
 /* ---- 2D/3D switch stubs ------------------------------------------ */
 /* The browser loop hands its events to the game's 2D/3D switch
- * (view3d_switch.h), which changes the game's 3D View setting. LogViewer has
- * no such setting and draws no background game, so the switch does nothing
- * here. */
+ * (view3d_switch.h), which changes the game's 3D View setting. LogViewer
+ * draws no background game behind the browser, so the switch does nothing
+ * there; the viewer's own key and the setting are view3d_setting.h's. */
 bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     (void)ev;
     return false;

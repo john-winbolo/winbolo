@@ -2661,6 +2661,11 @@ static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
     band = 0.15f * shown > 2.5f ? 0.15f * shown : 2.5f;
     grow = 1.0f / (0.85f * (halfUp > 0.05f ? halfUp : 0.05f));
   }
+  /* A turn to straight down takes these away as it takes the blur at the
+   * top and bottom away. */
+  float cut = frame->tiltShiftCut;
+  cut = cut < 0.0f ? 0.0f : cut > 1.0f ? 1.0f : cut;
+  part *= 1.0f - cut;
   if (part <= 0.0f) {
     return;
   }
@@ -3184,6 +3189,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
       away = away < 0.0f ? 0.0f : away > 1.0f ? 1.0f : away;
       amount = down * down * (3.0f - 2.0f * down) * away;
+      float cut = frame->tiltShiftCut;
+      cut = cut < 0.0f ? 0.0f : cut > 1.0f ? 1.0f : cut;
+      amount *= 1.0f - cut;
     }
     /* At ultra quality the focus blur may be another, or none, or this one
      * stronger or weaker. */

@@ -37,6 +37,9 @@
 #include "mapeditor_stats.h"
 #include "mapeditor_stamp.h"
 #include "mapeditor_wbn_open.h"  /* meWbnOpenAvailable — empty unless MAPEDITOR_WBN_OPEN */
+#ifdef MAPEDITOR_VIEW3D
+#include "../gui/sdl3/view3d_setting.h"  /* the name of the game's 2D/3D key */
+#endif
 #include "tilenum.h"
 #include "../gui/lang.h"
 #include "../gui/tiles.h"
@@ -185,6 +188,10 @@ bool mapEditorImguiProcessEvent(const SDL_Event *event) {
 
 bool mapEditorImguiWantKeyboard(void) {
     return ImGui::GetIO().WantCaptureKeyboard;
+}
+
+bool mapEditorImguiWantTextInput(void) {
+    return ImGui::GetIO().WantTextInput;
 }
 
 bool mapEditorImguiWantMouse(void) {
@@ -423,7 +430,12 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             }
             if (s_view3dOffered) {
                 bool view3d = s_view3dShown;
-                if (ImGui::MenuItem("3D Preview", "F3", &view3d, s_view3dReason == nullptr)) {
+#ifdef MAPEDITOR_VIEW3D
+                const char *view3dKey = view3dSettingKeyName();
+#else
+                const char *view3dKey = "F3";
+#endif
+                if (ImGui::MenuItem("3D Preview", view3dKey, &view3d, s_view3dReason == nullptr)) {
                     action->toggleView3d = true;
                 }
                 if (s_view3dReason != nullptr &&
