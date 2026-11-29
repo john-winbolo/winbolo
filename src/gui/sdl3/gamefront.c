@@ -1129,8 +1129,8 @@ void gameFrontSaveTankPrefs(ClientSim *cs) {
   (void)cs;
 }
 
-/* Snapshot the current key bindings via the winbolo.c global and
-   write the full prefs file. Cheap enough for toggle-handler use. */
+/* The 3D view's blurs as drawn: the player's own, or the active skin's (else
+   the built-in) for each the player has not chosen. */
 void gameFrontView3dBlurs(int *sightBlur, int *focusBlur, int *focusStrength) {
   int sight = gameFrontView3dSightBlur;
   int focus = gameFrontView3dFocusBlur;
@@ -1169,6 +1169,8 @@ void gameFrontView3dBlurs(int *sightBlur, int *focusBlur, int *focusStrength) {
   if (focusStrength != NULL) *focusStrength = strength;
 }
 
+/* Snapshot the current key bindings via the winbolo.c global and
+   write the full prefs file. Cheap enough for toggle-handler use. */
 void gameFrontSaveCurrentPrefs(void) {
   keyItems k;
   windowGetKeys(&k);
