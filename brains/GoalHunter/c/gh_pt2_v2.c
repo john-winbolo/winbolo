@@ -67,16 +67,10 @@ int brainPathfinderLgmTravelTicksMap(BrainPathfinder *pf,
 
 #include <lauxlib.h>
 #include <math.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(_WIN32)
-#include <malloc.h>   /* _heapmin (PT2_V2_DOLL_HEAP_TRIM) */
-#elif defined(__GLIBC__)
-#include <malloc.h>   /* malloc_trim (PT2_V2_DOLL_HEAP_TRIM) */
-#endif
 
 /* PT2_WALK_CHECK=1 (a check build only, never shipped): every tank shot
  * walk runs both ways (ts_walk_ticks and ts_walk_jump) and the results
@@ -269,13 +263,6 @@ enum {
     P_cb_square_test,
     P_cb_ttype,
     P_cb_v2_wkey,
-    P_hit_key,
-    P_hit_ref,
-    P_hit_emu,
-    P_hit_copy,
-    P_pcc_part,
-    P_plan_pc,
-    P_dl_track,
     P_N
 };
 static const char *s_pf_name[] = {
@@ -359,14 +346,7 @@ static const char *s_pf_name[] = {
     "cb_score_fn",
     "cb_square_test",
     "cb_ttype",
-    "cb_v2_wkey",
-    "hit_key",
-    "hit_ref",
-    "hit_emu",
-    "hit_copy",
-    "pcc_part",
-    "plan_pc",
-    "dl_track"
+    "cb_v2_wkey"
 };
 enum {
     C_walk_cast_steps,
@@ -663,16 +643,6 @@ static void pf_leave(void) {
 }
 #define PB(s) do { if (t_pf) pf_push(s); } while (0)
 #define PE() do { if (t_pf) pf_pop(); } while (0)
-/* the hit path's own zones (hit_*, pcc_part, plan_pc, dl_track): their
- * timer calls cost about 600 us per evaluate, so they are in a build
- * with PT2_V2_HIT_ZONES only */
-#ifdef PT2_V2_HIT_ZONES
-#define HB(s) PB(s)
-#define HE() PE()
-#else
-#define HB(s) do { } while (0)
-#define HE() do { } while (0)
-#endif
 #define PC(c, k) do { if (t_pf) t_pf->cnt[c] += (k); } while (0)
 #define PLC(s, L, na, nr) do { PB(s); lua_call((L), (na), (nr)); PE(); } while (0)
 /* The cache study parts (log only, with the profiler on): the time of the
@@ -704,16 +674,12 @@ typedef struct Chunk {
 
 typedef struct {
     Chunk *head, *cur;
-    size_t csz;   /* the chunk size; 0: 1 MB */
-    double ntot;  /* bytes given out since the last free */
-    double cb;    /* the bytes of its chunks (ar_bytes) */
 } Arena;
 
 static void ar_free(Arena *a) {
     Chunk *c = a->head;
     while (c) { Chunk *n = c->next; free(c); c = n; }
     a->head = a->cur = NULL;
-    a->ntot = 0; a->cb = 0;
 }
 
 static void *ar_alloc(lua_State *L, Arena *a, size_t n) {
@@ -723,7 +689,6 @@ static void *ar_alloc(lua_State *L, Arena *a, size_t n) {
         if (c && c->used + n <= c->cap) {
             void *p = (unsigned char *)c->data + c->used;
             c->used += n;
-            a->ntot += (double)n;
             return p;
         }
         if (c && c->next) {
@@ -731,12 +696,10 @@ static void *ar_alloc(lua_State *L, Arena *a, size_t n) {
             a->cur->used = 0;
             continue;
         }
-        size_t base = a->csz ? a->csz : (size_t)(1u << 20);
-        size_t cap = n > base ? n : base;
+        size_t cap = n > (size_t)(1u << 20) ? n : (size_t)(1u << 20);
         Chunk *nc = (Chunk *)malloc(sizeof(Chunk) + cap);
         if (!nc) { luaL_error(L, "gh_pt2_v2: out of memory"); return NULL; }
         nc->next = NULL; nc->used = 0; nc->cap = cap;
-        a->cb += (double)cap;
         if (c) c->next = nc; else a->head = nc;
         a->cur = nc;
     }
@@ -778,8 +741,8 @@ static HVal *hm_find(HMap *m, uint64_t a, uint64_t b) {
     return NULL;
 }
 
-static void hm_resize(lua_State *L, HMap *m, int nc) {
-    int oc = m->cap;
+static void hm_grow(lua_State *L, HMap *m) {
+    int oc = m->cap, nc = oc ? oc * 2 : 256;
     uint64_t *k1 = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)nc);
     uint64_t *k2 = (uint64_t *)malloc(sizeof(uint64_t) * (size_t)nc);
     HVal *v = (HVal *)malloc(sizeof(HVal) * (size_t)nc);
@@ -798,15 +761,6 @@ static void hm_resize(lua_State *L, HMap *m, int nc) {
     }
     free(m->k1); free(m->k2); free(m->v); free(m->u);
     m->k1 = k1; m->k2 = k2; m->v = v; m->u = u; m->cap = nc;
-}
-static void hm_grow(lua_State *L, HMap *m) { hm_resize(L, m, m->cap ? m->cap * 2 : 256); }
-/* PT2_V2_DOLL_HM_FIT: a map under 30% full is made again at the smallest
- * size (from 256) that holds its keys at 70% full at most */
-static void hm_fit(lua_State *L, HMap *m) {
-    if (m->cap <= 256 || (double)m->n * 10 >= (double)m->cap * 3) return;
-    int nc = 256;
-    while ((double)nc * 7 < (double)m->n * 10) nc *= 2;
-    if (nc < m->cap) hm_resize(L, m, nc);
 }
 
 /* The slot of key (a, b), made when new (*isnew = 1). */
@@ -843,20 +797,8 @@ typedef struct {
 } Pill;
 
 /* Output memo: an object is pushed once per output (mg == the output's
- * generation), later places get the same Lua table. memo -1: a team
- * record's object (PT2_TEAM_DOLL), its memo is in Pt2Ctx.tmemo. */
+ * generation), later places get the same Lua table. */
 typedef struct { int memo; uint32_t mg; } Memo;
-
-/* PT2_TEAM_DOLL stats (Pt2Ctx.tst, per Lua state; gh_pt2_v2.team_stat) */
-enum { TST_LOOK, TST_HIT, TST_MISS, TST_RJ_PILLN, TST_RJ_PILL, TST_RJ_VIEW, TST_RJ_TERR, TST_RJ_TANK,
-       TST_PUB, TST_PUB_BYTES, TST_PUB_BIG, TST_HIT_US, TST_SH_N, TST_SH_BAD,
-       TST_CL_GO, TST_CL_HOLD, TST_CL_WAIT, TST_CL_DUP, TST_CL_REQ,
-       TST_NET1_N, TST_NET1_B, TST_NET1_US, TST_NET2_N, TST_NET2_B, TST_NET2_US, TST_NET4_N, TST_NET4_B, TST_NET4_US,
-       TST_PUB_MIX, TST_N };
-static const char *s_tst_name[TST_N] = { "look", "hit", "miss", "rj_pilln", "rj_pill", "rj_view", "rj_terr", "rj_tank",
-       "pub", "pub_bytes", "pub_big", "hit_us", "sh_n", "sh_bad",
-       "cl_go", "cl_hold", "cl_wait", "cl_dup", "cl_req",
-       "net1_n", "net1_b", "net1_us", "net2_n", "net2_b", "net2_us", "net4_n", "net4_b", "net4_us", "pub_mix" };
 
 /* offsets(reach): kept per floor(reach), as the Lua's OFFS. */
 typedef struct { int key; int n; double *o; } Offs;
@@ -871,41 +813,6 @@ typedef struct {
     Offs     *offs; int n_offs, cap_offs;
     uint32_t  mgen;         /* output generation */
     Pt2Prof   pf;           /* PT2_C_PROF (gh_pt2_v2.prof) */
-    void     *dle;          /* PT2_V2_DOLL_EVENT_LOG (log only): DlEv */
-    void     *dm;           /* PT2_V2_DOLL_MEM_LOG (log only): DmAgg */
-    /* gh_pt2_v2.doll_opts (memory only, no result change):
-     * real_fill  PT2_V2_DOLL_REAL_FILL: an arena's given-out count (ntot)
-     *            leaves out the lane block bytes a walk gives back
-     * scratch_out PT2_V2_DOLL_SCRATCH_OUT: a stored part is made in the
-     *            evaluate's arena and only its kept record is copied to
-     *            the slot arena
-     * poison     PT2_V2_DOLL_SCRATCH_POISON (debug): the evaluate's arena
-     *            is filled with 0xA5 before it is freed
-     * copy_share PT2_V2_DOLL_COPY_SHARE: one copy map per evaluate and
-     *            slot arena, so a part two kept records reach is copied once
-     * pobj_small PT2_V2_DOLL_POBJ_SMALL: a part that is not a POINT is made
-     *            without the predict query fields (PO_SMALL bytes)
-     * hm_fit     PT2_V2_DOLL_HM_FIT: doll_sync makes a job map under 30%
-     *            full smaller (70% full at most)
-     * pobj_free  PT2_V2_DOLL_POBJ_FREE: doll_sync frees the parts no store
-     *            entry needs; a part's read and child lists get smaller at
-     *            pcc_pop
-     * spar_kb    PT2_V2_DOLL_SPAR_CHUNK_KB: the slot arena chunk size (KB;
-     *            0 = DL_SPAR_CHUNK, 64 KB)
-     * heap_trim  PT2_V2_DOLL_HEAP_TRIM: after 16 MB of doll frees, the C
-     *            heap gives its free pages back to the system (trim_acc:
-     *            the bytes freed since the last trim) */
-    int       dl_real_fill, dl_scratch_out, dl_poison, dl_copy_share, dl_pobj_small, dl_hm_fit, dl_pobj_free;
-    int       dl_spar_kb, dl_heap_trim;
-    double    dl_trim_acc, dl_trim_n;
-    /* PT2_TEAM_DOLL: the output memo of team record objects (their Memo
-     * is marked -1: a team record is read only, so its output memo is
-     * kept here, by object place; tmg: the output it belongs to); the
-     * team tick, player and mask (gh_pt2_v2.team_now); the stats (TST_*) */
-    HMap      tmemo; uint32_t tmg;
-    double    tm_now; int tm_pn, tm_set; uint32_t tm_mask;
-    double    tst[TST_N];
-    double    wu_tot, wu_mk;   /* PT2_SLICE_WORK_UNITS: work units of l_step (work_of) */
 } Pt2Ctx;
 
 typedef struct { int64_t sq; double shots; int kind; double t; int pill; Memo m; } Blk;
@@ -1032,9 +939,6 @@ typedef struct Rec {
     /* PT2_V2_CACHE: the point store key of the evaluate that made this
      * record (has_ck = 0: not from the store, so its plan is not kept) */
     uint64_t ck1, ck2; int has_ck;
-    /* PT2_V2_DOLL: clear and lanes are a stored record's (read only; a
-     * write makes own copies first) */
-    int     alsh;
     Memo    m, m_ri;
 } Rec;
 
@@ -1109,147 +1013,7 @@ typedef struct {
     int    rp_n;
     /* PT2_V2_CACHE_PART_LOG (log only): the parts' read cells */
     struct PccJob *pcc;
-    /* PT2_V2_DOLL: the job is kept for the whole game (per player and
-     * source); its parts (pcc) say what each kept part read. drun: the
-     * group run (doll_sync adds 1); dlost: a part was not marked (no
-     * memory, too deep, too many slots), so pilltake_v2.lua starts a new
-     * job; dsnap: the map at the last sync. */
-    int    doll, drun, dlost, dsnap_set;
-    unsigned dvis;
-    unsigned flt_gen;     /* PT2_V2_DOLL: 1 more each time flt loses entries (the pcc filter rows) */
-    unsigned char *dsnap;
-    unsigned char *dacc;  /* PT2_V2_DOLL: the change classes (CH_T, CH_F) seen inside a group run */
-    /* PT2_V2_DOLL_WEDGE_NARROW: the least ts_s1 (tank shell first step)
-     * of the job's evaluates, for the cant test bound in doll_sync */
-    double dl_s1min; int dl_s1set;
-    /* PT2_V2_DOLL (log): the bytes of the standoff points and plans stored,
-     * dropped by doll_sync and stored again after a drop, since the last
-     * sync; dlb_bits: a bit per key hash of the dropped ones (2^23 bits) */
-    double dlb_store, dlb_drop, dlb_rebuilt;
-    uint64_t *dlb_bits;
-    int    dl_src, dl_p;  /* PT2_V2_DOLL_EVENT_LOG (log only): the source (0 take, 1 dbl) and player */
-    /* PT2_V2_DOLL: the stored points and plans of each goal pill slot
-     * (PccSlot) in their own arena: a slot whose parts all go frees it */
-    Arena *spar;          /* PCC_MAXSLOT arenas, or NULL */
-    double sp_freed;      /* bytes freed so far (log) */
-    double sp_live, sp_dead;  /* at the last sync: the stored and the dropped bytes in the slot arenas */
-    double sp_dropn;      /* slot arenas dropped by PT2_V2_DOLL_SLOT_DEAD_MAX */
-    /* PT2_V2_DOLL_MEM_LOG (log only): each stored record's bytes and hits
-     * (DlMem); dm_zb: the bytes pc_free left for the job's GC */
-    struct DlMem *dm;
-    double dm_zb;
-    int dm_src1;          /* the job's source + 1 (inp._v2_dl_src at begin), 0: not known */
-    /* PT2_TEAM_DOLL: the team records this job holds (made or used; let go
-     * when the job goes), and their bytes */
-    struct TBlob **tb;
-    int ntb, captb;
-    double tb_bytes;
 } Job;
-
-/* -- PT2_V2_DOLL_MEM_LOG (log only) ------------------------------------
- * A side map per kept job: each stored ray, standoff point, plan and
- * filter answer, with the bytes its making took, the group run that
- * stored it and its hits (any, and in a later group run). Drops, stores
- * over a live key and job ends add to per player sums (Pt2Ctx dm) by
- * the hits the record had. gh_pt2_v2.dl_mem(job, src) writes it all with
- * the byte parts of the job and the process. It changes no result. */
-static int g_dm_on;
-enum { DMK_RAY, DMK_PT, DMK_PL, DMK_FLT, DMK_N };
-#define DM_NHB 5
-typedef struct {
-    double st_n, st_b, rp_n, rp_b, hit_a, hit_l;
-    double dr_n, dr_b, dr_l0_n, dr_l0_b, dr_a0_n, dr_a0_b;
-    double en_n, en_b, en_l0_n, en_l0_b, en_a0_n, en_a0_b;
-    double hb_n[DM_NHB], hb_b[DM_NHB];   /* later-run hits at drop or end: 0, 1, 2-3, 4-15, 16+ */
-} DmK;
-typedef struct { DmK k[3][DMK_N]; double zomb, zomb_max, njobs_end; } DmAgg;
-typedef struct DlMem { HMap h[DMK_N]; int src; } DlMem;
-static int dl_hm_del(HMap *m, uint64_t a, uint64_t b);
-static Pt2Ctx *get_ctx(lua_State *L);
-static double dl_hm_bytes(const HMap *m);
-static void dl_trim(lua_State *L, double freed);
-/* v: nb (bits 0-27) | store drun (28-47) | later hits (48-55) | any hits (56-63) */
-static DmAgg *dm_agg(Pt2Ctx *c) {
-    if (!c) return NULL;
-    if (!c->dm) c->dm = calloc(1, sizeof(DmAgg));
-    return (DmAgg *)c->dm;
-}
-static int dm_hb(unsigned hl) { return hl == 0 ? 0 : hl == 1 ? 1 : hl < 4 ? 2 : hl < 16 ? 3 : 4; }
-/* a record goes (end = 0: drop, 1: job end, 2: stored over) */
-static void dm_gone(Pt2Ctx *c, int src, int k, uint64_t v, int end) {
-    DmAgg *g = dm_agg(c);
-    if (!g) return;
-    DmK *q = &g->k[src < 0 || src > 2 ? 2 : src][k];
-    double nb = (double)(v & 0x0FFFFFFFull);
-    unsigned hl = (unsigned)((v >> 48) & 255), ha = (unsigned)(v >> 56);
-    if (end == 2) { q->rp_n += 1; q->rp_b += nb; }
-    else if (end == 1) {
-        q->en_n += 1; q->en_b += nb;
-        if (!hl) { q->en_l0_n += 1; q->en_l0_b += nb; }
-        if (!ha) { q->en_a0_n += 1; q->en_a0_b += nb; }
-    } else {
-        q->dr_n += 1; q->dr_b += nb;
-        if (!hl) { q->dr_l0_n += 1; q->dr_l0_b += nb; }
-        if (!ha) { q->dr_a0_n += 1; q->dr_a0_b += nb; }
-    }
-    int b = dm_hb(hl);
-    q->hb_n[b] += 1; q->hb_b[b] += nb;
-}
-static void dm_store(lua_State *L, Job *j, int k, uint64_t a, uint64_t b, double nb) {
-    if (!g_dm_on || !j) return;
-    if (!j->dm) {
-        j->dm = (DlMem *)calloc(1, sizeof(DlMem));
-        if (!j->dm) return;
-        j->dm->src = j->dm_src1 > 0 && j->dm_src1 <= 3 ? j->dm_src1 - 1 : 2;
-    }
-    int isnew;
-    HVal *v = hm_put(L, &j->dm->h[k], a, b, &isnew);
-    if (!isnew) dm_gone(get_ctx(L), j->dm->src, k, (uint64_t)v->i, 2);
-    DmAgg *g = dm_agg(get_ctx(L));
-    if (g) { g->k[j->dm->src][k].st_n += 1; g->k[j->dm->src][k].st_b += nb; }
-    uint64_t n = nb < 0 ? 0 : (nb > 268435455.0 ? 268435455u : (uint64_t)nb);
-    v->i = (int64_t)(n | ((uint64_t)(j->drun & 0xFFFFF) << 28));
-}
-static void dm_hit(lua_State *L, Job *j, int k, uint64_t a, uint64_t b) {
-    if (!g_dm_on || !j || !j->dm) return;
-    HVal *v = hm_find(&j->dm->h[k], a, b);
-    if (!v) return;
-    uint64_t x = (uint64_t)v->i;
-    unsigned hl = (unsigned)((x >> 48) & 255), ha = (unsigned)(x >> 56);
-    int later = (int)((x >> 28) & 0xFFFFF) != (j->drun & 0xFFFFF);
-    if (ha < 255) ha++;
-    if (later && hl < 255) hl++;
-    x = (x & 0x0000FFFFFFFFFFFFull) | ((uint64_t)hl << 48) | ((uint64_t)ha << 56);
-    v->i = (int64_t)x;
-    DmAgg *g = dm_agg(get_ctx(L));
-    if (g) { g->k[j->dm->src][k].hit_a += 1; if (later) g->k[j->dm->src][k].hit_l += 1; }
-}
-static void dm_drop(lua_State *L, Job *j, int k, uint64_t a, uint64_t b) {
-    if (!g_dm_on || !j || !j->dm) return;
-    HVal *v = hm_find(&j->dm->h[k], a, b);
-    if (!v) return;
-    dm_gone(get_ctx(L), j->dm->src, k, (uint64_t)v->i, 0);
-    dl_hm_del(&j->dm->h[k], a, b);
-}
-static void dm_clear(lua_State *L, Job *j, int k) {
-    if (!g_dm_on || !j || !j->dm) return;
-    HMap *m = &j->dm->h[k];
-    for (int i = 0; i < m->cap; i++) if (m->u[i]) dm_gone(get_ctx(L), j->dm->src, k, (uint64_t)m->v[i].i, 0);
-    hm_clear(m);
-}
-/* the job ends: its live records go to the end sums */
-static void dm_end(lua_State *L, Job *j) {
-    if (!j || !j->dm) return;
-    Pt2Ctx *c = get_ctx(L);
-    for (int k = 0; k < DMK_N; k++) {
-        HMap *m = &j->dm->h[k];
-        for (int i = 0; i < m->cap; i++) if (m->u[i]) dm_gone(c, j->dm->src, k, (uint64_t)m->v[i].i, 1);
-        hm_free(m);
-    }
-    DmAgg *g = dm_agg(c);
-    if (g) g->njobs_end += 1;
-    free(j->dm); j->dm = NULL;
-}
 
 /* rpm bits: a ring point (raw, nudged or the builder's origin); a group
  * pill (an evaluate's A); the reads: ttype, pill_on, the square flags
@@ -1283,26 +1047,14 @@ typedef struct { int has; double k; int nsol; int best; } WMAim;
 
 struct St;
 typedef struct St Ev;
-static void tm_net_unique(Ev *e, int lvl, uint64_t a, uint64_t b, double cb, double us);
 
 /* ── The evaluate state (one evaluate; a userdata) ─────────────────── */
-/* PT2_V2_DOLL_COPY_SHARE: a slot arena's copy map (gen: its job's sp_freed then) */
-typedef struct RlMap { Arena *dst; HMap m; double gen; } RlMap;
 struct St {
     lua_State *L;
     Pt2Ctx    *c;
     Job       *job;
     Arena      ar;          /* records, views, plans: this evaluate */
     Arena     *arp;         /* where NEW allocates: &ar, or &job->par (PT2_V2_CACHE) */
-    /* PT2_V2_DOLL_SCRATCH_OUT: the knob (from Pt2Ctx at begin), the chunk
-     * ranges of ar (sorted; rl_cb: ar.cb when made) and the poison knob */
-    int        dl_so, dl_poison;
-    struct RlRange *rl_r; int rl_nr, rl_cap; double rl_cb;
-    HMap       rl_map;      /* the copy map, cleared for each kept record */
-    /* PT2_V2_DOLL_COPY_SHARE: the copy map of each slot arena (rl_ms, rl_nm)
-     * and the scratch the copies are made in first (rl_tmp) */
-    struct RlMap *rl_ms; int rl_nm, rl_cm; Arena rl_tmp; int dl_cs;
-    int        dl_ps;       /* PT2_V2_DOLL_POBJ_SMALL */
     int        done;        /* the result was made */
     int        pc;          /* where step goes on */
     /* inp */
@@ -1310,24 +1062,8 @@ struct St {
     double radius, angle_step, approach_offset, num_pill_blockers, pill_drop_shots;
     double wall_shots, build_max, build_cost, bar_single, bar_chain, bar_other;
     int    chains, link_covers, leeway_on, own_pill_rank, orth_only, aim_nudge, keep_all;
-    int    team_dump;   /* PT2_TEAM_LOG (log only): write the scored points to stderr */
     int    link_clear_front;
     double link_cut_min_shots;
-    /* PT2_DG_* (degraded search study, all off by default): dg_step keeps
-     * every dg_step-th standoff point (dg_stagger: the phase moves one per
-     * ring), dg_fine also keeps a skipped point in a blocker shadow,
-     * dg_win/dg_center keep only the points near the last best (local
-     * search), dg_early stops after a ring with a safe best that needs no
-     * built blocker (or a chain), dg_kcap/dg_tries cap the wall search
-     * and its retries (a second full pass when no safe best), dg_reuse
-     * keeps banned and score_fn answers across the rings */
-    int    dg_step, dg_stagger, dg_fine, dg_early, dg_kcap, dg_tries, dg_reuse;
-    double dg_win, dg_center;
-    int    dg_fb;               /* 1 = the full second pass ran */
-    int    dg_kcap_now, dg_tries_now;
-    signed char *dg_ban;        /* per step index: -1 unknown, 0 or 1 */
-    int    dg_nban;
-    double *dg_sk, *dg_sv; int dg_scap;   /* score_fn reuse: keys, values */
     double max_chain, leeway_ring_wu, leeway_top, pill_range, range_margin;
     double blocker_min_dist, nudge_step_wu, nudge_max_steps;
     int    has_leeway_min; double leeway_min;
@@ -1484,39 +1220,6 @@ struct St {
     struct PObj *pcc_ctx, *pcc_alev, *pcc_last_pt;
     double pcc_deg;
     int64_t pcc_t0;
-    int    pcc_time;      /* the parts get their C time (the part log); a doll run only marks */
-    /* PT2_V2_DOLL (inp._v2_doll): the job is the kept one; a store
-     * answer adds the work units its part took when made (the slicer sees
-     * the same work as with no store). dl_*: stats (rays from an earlier
-     * run, rays cast, casts counted for a kept part; the 30 deg slices of
-     * the ring points with a store answer / a part made again) */
-    int    doll;
-    int    dl_wdrop;
-    int    dl_skip;       /* PT2_V2_DOLL_CHECK (log only): store finds skipped (1 points, plans; 2 rays; 4 filter; 8 squares; 16 points; 32 plans) */
-    double dl_ray_old, dl_ray_cast, dl_emu_casts;
-    unsigned short dsl_h[12], dsl_m[12];
-    /* PT2_V2_DOLL_EVENT_LOG (log only): this evaluate's log fields */
-    int    dle_on, dle_p, dle_src, dle_asq;
-    uint32_t dle_ev;
-    double dle_tick;
-    uint64_t dle_csig;
-    const void *dle_cv;
-    double dl_nbc;        /* PT2_V2_DOLL: the bytes of the parts made inside the part being made */
-    int    dl_narrow;     /* PT2_V2_DOLL_NARROW_KEYS: the world signature and filter key leave out what they do not read */
-    /* PT2_TEAM_DOLL (inp._v2_tm bits: 1 the team store, 2 the shadow
-     * check, 4 PT2_TEAM_NET_LOG): tm_vh the pill + base view hash of this
-     * group run, tm_cap the team store cap (bytes per member, 0: none),
-     * tm_margin the doll margin (squares), tm_ph the pill index table
-     * hashes (tm_ph[n]: of indices 1..n), tm_bm a square bit map */
-    int    tm_on, tm_sh, tm_net, tm_src, tm_phn, tm_phcap;
-    uint64_t tm_vh;
-    double tm_cap, tm_margin;
-    uint64_t *tm_ph;
-    uint32_t *tm_bm;
-    HMap   tm_rl;
-    Arena  tm_tmp;
-    void  *tm_st;          /* the team store of this run (TStore) */
-    int    tm_shrun;       /* PT2_TEAM_DOLL_SHADOW: a check run (base_ray keeps no new ray) */
 };
 
 /* PT2_LINK_CLEAR_FRONT with PT2_LINK_CUT_MIN_SHOTS (OLD.link_cut). */
@@ -1797,44 +1500,19 @@ static int pill_index(Ev *e, int idx) { PB(P_pill_index); int r_ = pill_index__p
  * children and its own C time. pc_part_make takes the parts the last run
  * used; pc_part_q says which parts a change set hits. It changes no
  * result: rpm and every memo stay as they are. */
-/* PO_AWS (PT2_V2_DOLL): the aim wedge set of goal pill A (aim_wedges, the
- * cant test's wedges), a child of the A level */
-enum { PO_RAY = 1, PO_POINT, PO_CWM, PO_FILT, PO_POST, PO_PLAN, PO_ALEV, PO_AWS, PO_N };
+enum { PO_RAY = 1, PO_POINT, PO_CWM, PO_FILT, PO_POST, PO_PLAN, PO_ALEV, PO_N };
 enum { PR_T = 1, PR_P = 2, PR_B = 4, PR_W = 8 };
 typedef struct PObj PObj;
-/* Nov 27 (PT2_V2_DOLL_POBJ_SMALL): the fields in size order, the times
- * as float (a time is only shown), the squares as int16 (0..255, -1), and
- * the predict query (pq_th ..) last: only a POINT has it, so the other
- * kinds are made without it (PO_SMALL bytes, 128 against 192 before). */
 struct PObj {
-    PObj **ch; uint32_t *rd;      /* children; reads: square << 8 | PR_* */
+    int kind, slot_k, deg10, run;
+    int x, y, ox, oy;             /* POINT: the ring point and its origin; RAY: the pill */
+    double t, t_run;              /* own C time in us (FILT, POST, ALEV, CWM: the most in one run) */
+    uint32_t *rd; int nrd, caprd, nsrt;   /* reads: square << 8 | PR_* */
+    PObj **ch; int nch, capch;
     PObj *owner;
-    PObj *lp;                     /* the last parent that took it as a child (lpi: its index there) */
-    uint64_t ka, kb;              /* PT2_V2_DOLL: the store key (kind's map) */
-    int slot_k, run;
-    int drun;                     /* PT2_V2_DOLL, RAY: the group run that last cast or counted it */
-    int edrun;                    /* PT2_V2_DOLL: a dl_emu walk in group run edrun at graph edit egen */
-    int evrun;                    /* PT2_V2_DOLL_EVENT_LOG (log only): the group run of its last log record */
-    int nrd, caprd, nsrt, nch, capch, lpi;
     int qi;                       /* pc_part_make scratch */
-    unsigned vis;                 /* PT2_V2_DOLL: walk scratch */
-    unsigned egen;
-    float t, t_run;               /* own C time in us (FILT, POST, ALEV, CWM: the most in one run) */
-    int16_t x, y, ox, oy;         /* POINT: the ring point and its origin; RAY: the pill */
-    int16_t deg10;
-    uint8_t kind, pq, big;        /* big: made with the predict query fields */
-    uint8_t gc;                   /* PT2_V2_DOLL_POBJ_FREE: pcc_sweep mark */
-    /* PT2_V2_DOLL_WEDGE_NARROW, POINT: the predict query on the centre
-     * wedge set (bearing from pill X, the distances wedge_state takes) */
-    double pq_th, pq_dmn, pq_dmx;
 };
-#define PO_SMALL (offsetof(PObj, pq_th))
-#define PO_BYTES(o) ((double)((o)->big ? sizeof(PObj) : PO_SMALL))
-#define PCC_MAXSLOT 128
-#define PCC_CXN 361
-#define PCC_FRN 8
-#define PCC_FSN 361
-typedef struct PccFlt { uint64_t k1, k2; int64_t v; unsigned g; } PccFlt;
+#define PCC_MAXSLOT 64
 typedef struct {
     int k, run;
     double finish, co;
@@ -1843,16 +1521,8 @@ typedef struct {
 typedef struct PccJob {
     int run;
     PObj **objs; int nobj, capobj;
-    int sweep_n;                          /* PT2_V2_DOLL_POBJ_FREE: nobj after the last pcc_sweep */
     HMap om;
     PccSlot slot[PCC_MAXSLOT]; int nslot;
-    unsigned gedit;                       /* 1 more at each new child link or cleared child list */
-    /* the FILT (0) and POST (1) parts of each slot by ring angle (deg10 / 10,
-     * PCC_CXN) without the om look up */
-    PObj **cx[PCC_MAXSLOT][2];
-    /* the filter answers (flt) of each slot, ring kind (far) and ring index
-     * by ring step: a copy of flt entries, good while g == flt_gen + 1 */
-    struct PccFlt *fr[PCC_MAXSLOT][2][PCC_FRN];
 } PccJob;
 typedef struct { PObj *ctx; double deg; } PccSave;
 
@@ -1862,10 +1532,6 @@ static void pcc_free(Job *j) {
     for (int i = 0; i < pj->nobj; i++) { free(pj->objs[i]->rd); free(pj->objs[i]->ch); free(pj->objs[i]); }
     free(pj->objs);
     hm_free(&pj->om);
-    for (int s = 0; s < PCC_MAXSLOT; s++) {
-        free(pj->cx[s][0]); free(pj->cx[s][1]);
-        for (int f = 0; f < 2; f++) for (int r = 0; r < PCC_FRN; r++) free(pj->fr[s][f][r]);
-    }
     free(pj);
     j->pcc = NULL;
 }
@@ -1887,12 +1553,12 @@ static void pcc_use(PccJob *pj, PObj *o) { if (o->run != pj->run) { o->run = pj-
 
 /* the time since the last tick to the part now open */
 static void pcc_tick(Ev *e) {
-    if (!e->pcc_run || !e->pcc_time) return;
+    if (!e->pcc_run) return;
     int64_t now = pf_clock();
     PObj *o = pcc_tgt(e);
     if (o) {
         pcc_use(e->job->pcc, o);
-        o->t_run += (float)((double)(now - e->pcc_t0) * pf_tick_us());
+        o->t_run += (double)(now - e->pcc_t0) * pf_tick_us();
         if (!pcc_accum(o->kind) || o->t_run > o->t) o->t = o->t_run;
     }
     e->pcc_t0 = now;
@@ -1906,19 +1572,15 @@ static PObj *pcc_obj(Ev *e, int kind, uint64_t a, uint64_t b, int clear) {
     HVal *v = hm_put(e->L, &pj->om, pt_mix(a + (uint64_t)kind * 0x9E3779B97F4A7C15ull), b, &isnew);
     PObj *o = (PObj *)v->p;
     if (!o) {
-        size_t osz = (kind == PO_POINT || !e->dl_ps) ? sizeof(PObj) : PO_SMALL;
-        o = (PObj *)calloc(1, osz);
+        o = (PObj *)calloc(1, sizeof(PObj));
         if (!o) return NULL;
-        o->big = osz == sizeof(PObj);
         if (!pcc_grow((void **)&pj->objs, &pj->capobj, pj->nobj + 1, sizeof(PObj *))) { free(o); return NULL; }
         pj->objs[pj->nobj++] = o;
-        o->kind = (uint8_t)kind; o->slot_k = pcc_slot_k(e); o->deg10 = -1; o->run = -1;
+        o->kind = kind; o->slot_k = pcc_slot_k(e); o->deg10 = -1; o->run = -1;
         o->x = o->y = o->ox = o->oy = -1;
-        o->ka = a; o->kb = b;
         v->p = o;
     } else if (clear) {
-        o->nrd = 0; o->nsrt = 0; o->nch = 0; o->t = 0; o->t_run = 0; o->pq = 0;
-        pj->gedit++;
+        o->nrd = 0; o->nsrt = 0; o->nch = 0; o->t = 0; o->t_run = 0;
     }
     pcc_use(pj, o);
     return o;
@@ -1948,7 +1610,7 @@ static void pcc_mark(Ev *e, double mx, double my, int bits) {
     if (!o) return;
     uint32_t v = ((uint32_t)((int)my * 256 + (int)mx) << 8) | (uint32_t)bits;
     if (o->nrd && o->rd[o->nrd - 1] == v) return;
-    if (!pcc_grow((void **)&o->rd, &o->caprd, o->nrd + 1, sizeof(uint32_t))) { e->job->dlost = 1; return; }
+    if (!pcc_grow((void **)&o->rd, &o->caprd, o->nrd + 1, sizeof(uint32_t))) return;
     o->rd[o->nrd++] = v;
     if (o->nrd > 2 * o->nsrt + 256) pcc_dedupe(o);
 }
@@ -1959,105 +1621,58 @@ static void pcc_box(Ev *e, double ax, double ay, double bx, double by) {
     for (double y = y0; y <= y1; y++) for (double x = x0; x <= x1; x++) pcc_mark(e, x, y, PR_W | PR_T);
 }
 
-static void pcc_child(Ev *e, PObj *p, PObj *c) {
+static void pcc_child(PObj *p, PObj *c) {
     if (!p || !c || p == c) return;
-    /* the link of the last call (checked: the list can change) */
-    if (c->lp == p && c->lpi < p->nch && p->ch[c->lpi] == c) return;
-    for (int i = 0; i < p->nch; i++) if (p->ch[i] == c) { c->lp = p; c->lpi = i; return; }
-    if (!pcc_grow((void **)&p->ch, &p->capch, p->nch + 1, sizeof(PObj *))) { e->job->dlost = 1; return; }
-    c->lp = p; c->lpi = p->nch;
+    for (int i = 0; i < p->nch; i++) if (p->ch[i] == c) return;
+    if (!pcc_grow((void **)&p->ch, &p->capch, p->nch + 1, sizeof(PObj *))) return;
     p->ch[p->nch++] = c;
     if (!c->owner) c->owner = p;
-    e->job->pcc->gedit++;
 }
 
 /* a part is made now: its reads and time go to it until pcc_pop */
 static PObj *pcc_push(Ev *e, int kind, uint64_t a, uint64_t b) {
-    if (!e->pcc_run) return NULL;
-    if (e->pcc_n >= 32) { e->job->dlost = 1; return NULL; }
+    if (!e->pcc_run || e->pcc_n >= 32) return NULL;
     pcc_tick(e);
     PObj *o = pcc_obj(e, kind, a, b, 1);
-    if (!o) { e->job->dlost = 1; return NULL; }
-    if (e->pcc_deg >= 0 && (kind == PO_POINT || kind == PO_PLAN)) o->deg10 = (int16_t)floor(e->pcc_deg * 10 + 0.5);
+    if (!o) return NULL;
+    if (e->pcc_deg >= 0 && (kind == PO_POINT || kind == PO_PLAN)) o->deg10 = (int)floor(e->pcc_deg * 10 + 0.5);
     e->pcc_stk[e->pcc_n++] = o;
     return o;
-}
-/* PT2_V2_DOLL_POBJ_FREE: a read or child list at most 2 times too big */
-static void pcc_trim(PObj *o) {
-    if (o->caprd > 16 && o->caprd > 2 * o->nrd) {
-        int nc = o->nrd < 8 ? 8 : o->nrd;
-        void *q = realloc(o->rd, sizeof(uint32_t) * (size_t)nc);
-        if (q) { o->rd = (uint32_t *)q; o->caprd = nc; }
-    }
-    if (o->capch > 16 && o->capch > 2 * o->nch) {
-        int nc = o->nch < 8 ? 8 : o->nch;
-        void *q = realloc(o->ch, sizeof(PObj *) * (size_t)nc);
-        if (q) { o->ch = (PObj **)q; o->capch = nc; }
-    }
 }
 static void pcc_pop(Ev *e, PObj *o) {
     if (!o || !e->pcc_run) return;
     pcc_tick(e);
     if (e->pcc_n && e->pcc_stk[e->pcc_n - 1] == o) e->pcc_n--;
     pcc_dedupe(o);
-    if (e->c && e->c->dl_pobj_free) pcc_trim(o);
-    pcc_child(e, pcc_tgt(e), o);
+    pcc_child(pcc_tgt(e), o);
 }
 /* a memo answer: the part that made it is a child of the part open now */
 static PObj *pcc_ref(Ev *e, int kind, uint64_t a, uint64_t b) {
     if (!e->pcc_run) return NULL;
     PccJob *pj = e->job->pcc;
     HVal *v = hm_find(&pj->om, pt_mix(a + (uint64_t)kind * 0x9E3779B97F4A7C15ull), b);
-    if (!v || !v->p) { e->job->dlost = 1; return NULL; }
+    if (!v || !v->p) return NULL;
     PObj *o = (PObj *)v->p;
     pcc_use(pj, o);
-    pcc_child(e, pcc_tgt(e), o);
-    return o;
-}
-/* pcc_ref with the part itself (kept in the store entry) */
-static PObj *pcc_ref_o(Ev *e, PObj *o) {
-    pcc_use(e->job->pcc, o);
-    pcc_child(e, pcc_tgt(e), o);
-    return o;
-}
-/* the context part of kind at deg10 (pcc_obj, no clear) */
-static PObj *pcc_ctx_obj(Ev *e, int kind, int d10) {
-    PccJob *pj = e->job->pcc;
-    int ki = kind == PO_FILT ? 0 : (kind == PO_POST ? 1 : -1), si = e->pcc_slot;
-    if (ki < 0 || d10 < 0 || d10 % 10 || d10 / 10 >= PCC_CXN || si < 0 || si >= PCC_MAXSLOT)
-        return pcc_obj(e, kind, (uint64_t)pcc_slot_k(e), (uint64_t)d10, 0);
-    PObj **a = pj->cx[si][ki];
-    if (!a) {
-        a = (PObj **)calloc(PCC_CXN, sizeof(PObj *));
-        if (!a) return pcc_obj(e, kind, (uint64_t)pcc_slot_k(e), (uint64_t)d10, 0);
-        pj->cx[si][ki] = a;
-    }
-    PObj *o = a[d10 / 10];
-    if (o) { pcc_use(pj, o); return o; }
-    o = pcc_obj(e, kind, (uint64_t)pcc_slot_k(e), (uint64_t)d10, 0);
-    a[d10 / 10] = o;
+    pcc_child(pcc_tgt(e), o);
     return o;
 }
 
 /* the context part: kind (FILT or POST) at ring angle deg, or the A
  * level for deg < 0 */
-static PccSave pcc_enter__p(Ev *e, int kind, double deg) {
+static PccSave pcc_enter(Ev *e, int kind, double deg) {
     PccSave s = { e->pcc_ctx, e->pcc_deg };
     if (!e->pcc_run) return s;
     pcc_tick(e);
     if (deg >= 0) {
         int d10 = (int)floor(deg * 10 + 0.5);
-        PObj *o = pcc_ctx_obj(e, kind, d10);
+        PObj *o = pcc_obj(e, kind, (uint64_t)pcc_slot_k(e), (uint64_t)d10, 0);
         if (o) { o->deg10 = d10; e->pcc_ctx = o; }
         e->pcc_deg = deg;
     } else {
         e->pcc_ctx = e->pcc_alev; e->pcc_deg = -1;
     }
     return s;
-}
-static PccSave pcc_enter(Ev *e, int kind, double deg) {
-    if (!e->pcc_run) { PccSave s = { e->pcc_ctx, e->pcc_deg }; return s; }
-    HB(P_pcc_part); PccSave s_ = pcc_enter__p(e, kind, deg); HE(); return s_;
 }
 static void pcc_leave(Ev *e, PccSave s) {
     if (!e->pcc_run) return;
@@ -2304,11 +1919,78 @@ static void ray_keep(Ev *e, Arena *a, Ray *res, const int64_t *sq_list, const do
 }
 
 /* keep = 0: scratch (hold_safe), only hit / link / cover are read. */
+/* PT2_V2_CACHE_PART_LOG (log only): doll 0, the walk's geometry. One
+ * ray cast and one tank shot walk in 16 (in a store run with the part log
+ * on) is walked once more with no reads: the steps, the target test and
+ * the square changes only. The C time of the real walk and of that
+ * geometry walk go to a per-thread sum, a PT2_V2_D0 line each 2048. */
+typedef struct {
+    double cast_n, cast_tot, cast_geo, cast_sq, cast_t;
+    double shot_n, shot_tot, shot_geo, shot_sq, shot_t, shot_jump;
+    int64_t tsc0, qpc0;
+    unsigned k, n;
+} D0St;
+static PF_TLS D0St t_d0;
+static volatile double d0_sink;
+static int d0_take(Ev *e) { return e->pcc_on && ((++t_d0.k) & 15u) == 0; }
+static void d0_note(void) {
+    D0St *d = &t_d0;
+    if (!d->tsc0) { d->tsc0 = ZW_TSC(); d->qpc0 = pf_clock(); }
+    if ((++d->n & 2047u) != 0) return;
+    double us = (double)(pf_clock() - d->qpc0) * pf_tick_us();
+    double tsc = (double)(ZW_TSC() - d->tsc0);
+    fprintf(stderr, "PT2_V2_D0 tid=%lu cast_n=%.0f cast_tot=%.0f cast_geo=%.0f cast_sq=%.0f cast_t=%.0f"
+            " shot_n=%.0f shot_tot=%.0f shot_geo=%.0f shot_sq=%.0f shot_t=%.0f shot_jump=%.0f us=%.0f tsc=%.0f\n",
+            (unsigned long)((uintptr_t)&t_d0 >> 4), d->cast_n, d->cast_tot, d->cast_geo, d->cast_sq, d->cast_t,
+            d->shot_n, d->shot_tot, d->shot_geo, d->shot_sq, d->shot_t, d->shot_jump, us, tsc);
+}
+/* the cast's geometry to tick n: the steps, the target test, the square changes */
+static void d0_cast_geo(double x, double y, double xs, double ys, double n, double tx, double ty, double r) {
+    Walk w;
+    walk_init(&w, x, y, xs, ys);
+    double r2 = r * r, last = -1, nsq = 0;
+    for (double t = 1; t <= n; t++) {
+        double mx, my, sq;
+        walk_step(&w, &mx, &my, &sq);
+        if (sq != last) { nsq++; last = sq; }
+        double dx = w.x - tx, dy = w.y - ty;
+        if (dx < r && dx > -r && dy < r && dy > -r && dx * dx + dy * dy < r2) break;
+    }
+    d0_sink += nsq;
+}
+/* the shot walk's geometry to tick n (the jump way or the tick way) */
+static void d0_shot_geo(const Walk *w0, int jump, double n) {
+    double nsq = 0;
+    if (jump) {
+        Pt2wAxis ax, ay;
+        pt2w_ax_init(&ax, w0->xi, w0->xsi);
+        pt2w_ax_init(&ay, w0->yi, w0->ysi);
+        int32_t t = 1, N = (int32_t)n;
+        while (t <= N) {
+            nsq += (double)(pt2w_ax_sq(&ax) + pt2w_ax_sq(&ay));
+            t = ax.k < ay.k ? ax.k : ay.k;
+            if (t > N) break;
+            pt2w_ax_pass(&ax, &ay, t);
+        }
+    } else {
+        Walk w = *w0;
+        double last = -1;
+        for (double t = 1; t <= n; t++) {
+            double mx, my, sq;
+            walk_step(&w, &mx, &my, &sq);
+            if (sq != last) { nsq++; last = sq; }
+        }
+    }
+    d0_sink += nsq;
+}
+
 static Ray *cast_walk__p(Ev *e, Arena *a, double sx, double sy, double tx, double ty, double len,
                       const Extra *extra, int keep, Ray *scratch) {
     int64_t sq_list[PT2_MAX_T];
     double  sq_t[PT2_MAX_T];
     Blk     block[PT2_MAX_T];
+    int d0 = d0_take(e);
+    int64_t d0a = d0 ? ZW_TSC() : 0;
     Ray *res = keep ? (Ray *)ar_alloc(e->L, a, sizeof(Ray)) : scratch;
     memset(res, 0, sizeof(*res));
     double angle = calc_angle(sx, sy, tx, ty);
@@ -2385,6 +2067,14 @@ static Ray *cast_walk__p(Ev *e, Arena *a, double sx, double sy, double tx, doubl
     res->n_sq = nsq; res->n_block = nblk;
     res->end_x = w.x; res->end_y = w.y;
     if (keep) ray_keep(e, a, res, sq_list, sq_t, block, nsq, nblk);
+    if (d0) {
+        int64_t d0b = ZW_TSC();
+        d0_cast_geo(sx + e->sh_add * xa, sy + e->sh_add * ya, xs, ys, n, tx, ty, r);
+        int64_t d0c = ZW_TSC();
+        t_d0.cast_n++; t_d0.cast_tot += (double)(d0b - d0a); t_d0.cast_geo += (double)(d0c - d0b);
+        t_d0.cast_sq += nsq; t_d0.cast_t += hit_t;
+        d0_note();
+    }
     return res;
 }
 static Ray *cast_walk(Ev *e, Arena *a, double sx, double sy, double tx, double ty, double len, const Extra *extra, int keep, Ray *scratch) { PB(P_cast_walk); Ray * r_ = cast_walk__p(e, a, sx, sy, tx, ty, len, extra, keep, scratch); PE(); return r_; }
@@ -2407,33 +2097,27 @@ static int ts_tank_hit(const Ev *e, double x, double y) {
  * stop), but only while it is still the arena's last block: a block with
  * anything allocated after it stays as it is. A lane lives as long as
  * the arena, as before. */
-typedef struct { Lane *l; Chunk *c; Arena *a; size_t off, end; } LaneRes;
+typedef struct { Lane *l; Chunk *c; size_t off, end; } LaneRes;
 #define LANE_HDR ((sizeof(Lane) + 15) & ~(size_t)15)
 static int64_t *lane_reserve(Ev *e, LaneRes *r) {
     unsigned char *p = (unsigned char *)ar_alloc(e->L, e->arp, LANE_HDR + sizeof(int64_t) * PT2_MAX_T);
-    r->a = e->arp;
     r->c = e->arp->cur;
     r->off = (size_t)(p - (unsigned char *)r->c->data);
     r->end = r->c->used;
     r->l = (Lane *)p;
     return (int64_t *)(p + LANE_HDR);
 }
-/* PT2_V2_DOLL_REAL_FILL: the bytes given back leave the arena's ntot */
-static void lane_cut(Ev *e, LaneRes *r, size_t used) {
-    if (e->c && e->c->dl_real_fill && r->c->used > used) r->a->ntot -= (double)(r->c->used - used);
-    r->c->used = used;
-}
 static Lane *lane_done(Ev *e, LaneRes *r, int ok, int nl) {
-    int last = r->a->cur == r->c && r->c->used == r->end;
+    int last = e->arp->cur == r->c && r->c->used == r->end;
     if (!ok) {
-        if (last) lane_cut(e, r, r->off);
+        if (last) r->c->used = r->off;
         return NULL;
     }
     Lane *l = r->l;
     memset(l, 0, sizeof(*l));
     l->n = nl;
     l->v = (int64_t *)((unsigned char *)l + LANE_HDR);
-    if (last) lane_cut(e, r, r->off + ((LANE_HDR + sizeof(int64_t) * (size_t)(nl > 0 ? nl : 1) + 15) & ~(size_t)15));
+    if (last) r->c->used = r->off + ((LANE_HDR + sizeof(int64_t) * (size_t)(nl > 0 ? nl : 1) + 15) & ~(size_t)15);
     return l;
 }
 
@@ -2994,8 +2678,19 @@ static int tank_shot_walk_angle__p(Ev *e, double ox, double oy, double angle, do
         s_dc.ticks_walks++;
     }
 #else
+    int d0 = d0_take(e);
+    Walk d0w = w;
+    int64_t d0a = d0 ? ZW_TSC() : 0;
     if (jump) why = ts_walk_jump(e, &w, (int32_t)n, omx, omy, tmx, tmy, extra, lane, &nl, &st);
     else why = ts_walk_ticks(e, &w, n, omx, omy, tmx, tmy, extra, lane, &nl, &st);
+    if (d0) {
+        int64_t d0b = ZW_TSC();
+        d0_shot_geo(&d0w, jump, st.t);
+        int64_t d0c = ZW_TSC();
+        t_d0.shot_n++; t_d0.shot_tot += (double)(d0b - d0a); t_d0.shot_geo += (double)(d0c - d0b);
+        t_d0.shot_sq += nl; t_d0.shot_t += st.t; t_d0.shot_jump += jump;
+        d0_note();
+    }
 #endif
     if (zs) z2 = ZW_TSC();
     /* Kept for the reuse: a walk again with the same key reads the same
@@ -3259,7 +2954,7 @@ static SqV *sq_read__p(Ev *e, double mx, double my) {
     double key = my * 256 + mx;
     int isnew;
     HVal *hv = hm_put(e->L, &e->job->sqm, dbits(key), 0, &isnew);
-    if (!isnew && !(e->dl_skip & 8)) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (SqV *)hv->p; }
+    if (!isnew) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (SqV *)hv->p; }
     hv->p = NULL;
     SqV *v = JNEW(e, SqV);
     v->kind = K_NONE; v->shots = 0; v->pill = 0;
@@ -3330,11 +3025,6 @@ static WSet *aim_wedges__p(Ev *e, int A) {
     SqV **fv = NEWN(e, SqV *, o->n);
     int nf = 0;
     double amx = P->mx, amy = P->my;
-    /* PT2_V2_DOLL: its reads go to its own part (PO_AWS), a child of the
-     * A level, so doll_sync can say which standoff points' cant tests a
-     * changed square can reach */
-    PObj *po_ = e->doll && e->pcc_run ? pcc_push(e, PO_AWS, (uint64_t)pcc_slot_k(e), 0) : NULL;
-    if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
     for (int i = 0; i < o->n; i++) {
         double mx = amx + o->o[2 * i], my = amy + o->o[2 * i + 1];
         SqV *v = sq_read(e, mx, my);
@@ -3343,7 +3033,6 @@ static WSet *aim_wedges__p(Ev *e, int A) {
             fmx[nf] = mx; fmy[nf] = my; fv[nf] = v; nf++;
         }
     }
-    pcc_pop(e, po_);
     WSet *sets = NEWN(e, WSet, e->naims);
     for (int ai = 0; ai < e->naims; ai++) {
         double ax = PI(e, A)->mx * 256 + s_aims9[ai][0], ay = PI(e, A)->my * 256 + s_aims9[ai][1];
@@ -3407,12 +3096,6 @@ static void predict__p(Ev *e, WSet *set, double px, double py, Pred *out) {
     else if (e->ps_slast < hit_at + e->ps_step + SLACK) out->sure = 0;
     double dmax_in = hit_at;
     double dmax_out = hit_at + e->ps_step;
-    /* PT2_V2_DOLL_WEDGE_NARROW: the query, on the point part that reads
-     * the set (a wedge that wedge_state gives 0 here is not used) */
-    if (e->pcc_run) {
-        PObj *t = pcc_tgt(e);
-        if (t && t->kind == PO_POINT) { t->pq_th = th; t->pq_dmn = e->ps_s1; t->pq_dmx = dmax_out; t->pq = 1; }
-    }
     int b = bin_of(th);
     int nb = set->bin_n[b];
     Wedge **ins = NEWN(e, Wedge *, nb), **maybe = NEWN(e, Wedge *, nb);
@@ -3460,340 +3143,22 @@ static void predict__p(Ev *e, WSet *set, double px, double py, Pred *out) {
 }
 static void predict(Ev *e, WSet *set, double px, double py, Pred *out) { PB(P_predict); predict__p(e, set, px, py, out); PE(); }
 
-static double ar_bytes(const Arena *a);
-/* PT2_V2_DOLL: the arena a stored point or plan of this evaluate goes in:
- * its goal pill slot's, else par */
-#define DL_SPAR_CHUNK ((size_t)64 * 1024)
-static Arena *dl_arena(Ev *e, int *si) {
-    Job *j = e->job;
-    *si = -1;
-    if (!e->doll || !e->pcc_on || !j->pcc || e->pcc_slot < 0 || e->pcc_slot >= PCC_MAXSLOT) return &j->par;
-    if (!j->spar) {
-        j->spar = (Arena *)calloc(PCC_MAXSLOT, sizeof(Arena));
-        if (!j->spar) return &j->par;
-    }
-    Arena *a = &j->spar[e->pcc_slot];
-    a->csz = e->c && e->c->dl_spar_kb > 0 ? (size_t)e->c->dl_spar_kb * 1024 : DL_SPAR_CHUNK;
-    *si = e->pcc_slot;
-    return a;
-}
-static double dl_par_bytes(const Job *j) {
-    double n = ar_bytes(&j->par);
-    if (j->spar) for (int s = 0; s < PCC_MAXSLOT; s++) n += ar_bytes(&j->spar[s]);
-    return n;
-}
-static void dl_spar_free_all(Job *j) {
-    if (!j->spar) return;
-    for (int s = 0; s < PCC_MAXSLOT; s++) { j->sp_freed += ar_bytes(&j->spar[s]); ar_free(&j->spar[s]); }
-}
-
-/* ── PT2_V2_DOLL_EVENT_LOG (log only) ─────────────────────────────────
- * Each doll store lookup (ray, filter answer, ring point, plan) writes a
- * 48-byte record: a hit, or the why of a miss (made again after a drop
- * and the change that dropped it, a cold job and why it was new, a new
- * key and the key field that changed, first use). doll_sync writes the
- * changes it saw and the A levels (rings) they hit; a new job writes a
- * reset record. The keys here are this log's own (pill squares, not the
- * job's pill numbers), so they hold over a new job. It changes no
- * result: the store, the parts and the work units are as with no log. */
-enum { DLV_CHG = 1, DLV_PILL, DLV_SYNC, DLV_RESET, DLV_RING, DLV_RAY = 10, DLV_FLT, DLV_PT, DLV_PL };
-enum { DLR_HIT = 0, DLR_HITRUN, DLR_DROP, DLR_NEWKEY, DLR_COLD, DLR_FIRST, DLR_TANK, DLR_GONE };
-/* drop codes (code), for DLR_DROP and DLV_RING */
-enum { DC_NONE = 0, DC_TERR, DC_FOREST, DC_BASE, DC_PILLSQ, DC_PILLREACH, DC_PILLBOX, DC_MARGIN, DC_BOX,
-       DC_CENTRE, DC_SLOTPILL, DC_FRING, DC_FSLOT, DC_FREACH, DC_WDROP, DC_MAXB, DC_DROPPLANS, DC_SQ };
-enum { DF_CHILD = 1, DF_SLOT = 2, DF_NOTKEPT = 4, DF_STALE = 8 };
-#pragma pack(push, 1)
-typedef struct {
-    uint32_t tick, ev;
-    float    us, ov, nv;
-    uint32_t bytes;
-    uint16_t asq, xsq, osq, deg10, csq, ckind;
-    uint8_t  p, src, lvl, res, code, flags, depth, field;
-    uint32_t run;
-} DlRec;
-#pragma pack(pop)
-typedef char dl_rec_size_ok[(sizeof(DlRec) == 48) ? 1 : -1];
-typedef struct { uint8_t st, code, flags, field; uint16_t csq, ckind; float ov, nv, us; uint32_t tick; } DlSeen;
-enum { DS_LIVE = 1, DS_DROP, DS_COLD };
-#define DLE_NCSV 160
-typedef struct { int n, pad; double v[DLE_NCSV]; } DlCsv;
-typedef struct DlEv {
-    FILE    *f;
-    unsigned char *buf; size_t nb;
-    HMap     seen[2], loose[2], rk[2], csv;
-    Arena    pool;
-    lua_State *L;
-    uint32_t nev;
-    double   nrec, bytes;
-    const void *wlast[2];   /* the last run inputs (DlCsv) by source: the why of a wsig drop */
-    /* BrainTest doll layers (debug only): a copy of each record since the
-     * last dl_viz_take; f is NULL when only the layers asked for records */
-    DlRec   *vz;
-    uint32_t vzn, vzcap;
-    double   vz_lost;
-} DlEv;
-
-static void dle_flush(DlEv *d) {
-    if (d->f && d->nb) { fwrite(d->buf, 1, d->nb, d->f); d->bytes += (double)d->nb; fflush(d->f); }
-    d->nb = 0;
-}
-static void dle_put(DlEv *d, const DlRec *r) {
-    if (!d) return;
-    if (d->vz) {
-        if (d->vzn < d->vzcap) d->vz[d->vzn++] = *r;
-        else d->vz_lost += 1;
-    }
-    if (!d->f) return;
-    if (d->nb + sizeof(DlRec) > (1u << 20)) dle_flush(d);
-    memcpy(d->buf + d->nb, r, sizeof(DlRec));
-    d->nb += sizeof(DlRec);
-    d->nrec += 1;
-}
-static void dle_close(DlEv *d) {
-    if (!d) return;
-    dle_flush(d);
-    if (d->f) fclose(d->f);
-    free(d->buf);
-    free(d->vz);
-    for (int s = 0; s < 2; s++) { hm_free(&d->seen[s]); hm_free(&d->loose[s]); hm_free(&d->rk[s]); }
-    hm_free(&d->csv);
-    ar_free(&d->pool);
-    free(d);
-}
-
-static const char *s_dle_csv_name[] = {
-    "A", "finish", "co", "lazy", "chains", "max_chain", "link_covers", "link_clear_front",
-    "link_cut_min_shots", "orth_only", "aim_nudge", "nudge_step_wu", "nudge_max_steps",
-    "pill_range", "range_margin", "blocker_min_dist", "num_pill_blockers", "pill_drop_shots",
-    "wall_shots", "build_max", "build_cost", "bar_single", "bar_chain", "bar_other",
-    "aim_nb_on", "min_lane_brad", "naims", "aim9", "wall_memo", "wall_memo_max", "wkey",
-    "T_BUILDING", "T_HALFBUILD", "T_BOAT", "T_FOREST", "e_wall_shots", "e_half_wall_shots",
-    "e_boat_shots", "forest_transparent", "sh_speed", "sh_add", "sh_life", "sh_hit_r",
-    "pill_len", "ts_boats", "no_builder", "cr_on", "cr_max", "cr_stuck", "bs_on", "ba_tab",
-    "n_map", "n_stay", "n_std", "n_bld", "nb_n", "st_n", "ts_life",
-    "ts_s1", "ts_slast", "ts_step", "ts_hit", "ps_s1", "ps_slast", "ps_step", "ps_hit",
-    "has_env_speed", "env_speed", "keep_all", "has_band", "radius", "approach_offset", NULL
-};
-#define DLE_NV ((int)(sizeof(s_dle_csv_name) / sizeof(s_dle_csv_name[0])) - 1)
-/* a pill's square by the job's pill number (no PI: no pill gen change) */
-static uint32_t dle_sq_of(Ev *e, int k) {
-    if (!e->job || k < 1 || k > e->job->npills || !e->job->pills[k]) return 0xFFFF;
-    const Pill *p = e->job->pills[k];
-    if (!(p->mx >= 0 && p->mx <= 255 && p->my >= 0 && p->my <= 255)) return 0xFFFF;
-    return (uint32_t)((int)p->my * 256 + (int)p->mx);
-}
-/* pc_csig(e, 0)'s inputs in its order, with the goal pill as its square
- * and the chain skip set by its pills' squares (the job's pill numbers
- * change with a new job). Fields: 0.. the list above, 100 + i std_ok,
- * 130 nb, 140 st_r, 200 the chain skip set. */
-static void dle_csv(Ev *e, DlCsv *o) {
-    lua_State *L = e->L;
-    const double v[] = {
-        (double)dle_sq_of(e, (int)e->A), e->finish, e->co, e->lazy, e->chains, e->max_chain, e->link_covers, e->link_clear_front,
-        e->link_cut_min_shots, e->orth_only, e->aim_nudge, e->nudge_step_wu, e->nudge_max_steps,
-        e->pill_range, e->range_margin, e->blocker_min_dist, e->num_pill_blockers, e->pill_drop_shots,
-        e->wall_shots, e->build_max, e->build_cost, e->bar_single, e->bar_chain, e->bar_other,
-        e->aim_nb_on, e->min_lane_brad, e->naims, e->aim9, e->wall_memo, e->wall_memo_max, e->wkey,
-        e->T_BUILDING, e->T_HALFBUILD, e->T_BOAT, e->T_FOREST, e->e_wall_shots, e->e_half_wall_shots,
-        e->e_boat_shots, e->forest_transparent, e->sh_speed, e->sh_add, e->sh_life, e->sh_hit_r,
-        e->pill_len, e->ts_boats, e->no_builder, e->cr_on, e->cr_max, e->cr_stuck, e->bs_on, e->ba_tab,
-        e->n_map, e->n_stay, e->n_std, e->n_bld, e->nb_n, e->st_n, e->ts_life,
-        e->ts_s1, e->ts_slast, e->ts_step, e->ts_hit, e->ps_s1, e->ps_slast, e->ps_step, e->ps_hit,
-        e->has_env_speed, e->env_speed, e->keep_all, e->has_band, e->radius, e->approach_offset
-    };
-    typedef char dle_nv_ok[(sizeof(v) / sizeof(v[0]) == (size_t)DLE_NV) ? 1 : -1];
-    int n = 0;
-    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]) && n < DLE_NCSV; i++) o->v[n++] = v[i];
-    for (int i = 0; i < PT2_TT_N && n < DLE_NCSV; i++) o->v[n++] = e->std_ok[i];
-    for (int i = 0; i < e->nb_n && n < DLE_NCSV; i++) o->v[n++] = e->nb[i];
-    for (int i = 0; i < 4 * e->st_n && n < DLE_NCSV; i++) o->v[n++] = e->st_r[i];
-    uint64_t sk = 0;
-    if (lua_istable(L, S_CHAIN_SKIP)) {
-        lua_pushnil(L);
-        while (lua_next(L, S_CHAIN_SKIP)) {
-            if (lua_toboolean(L, -1) && lua_istable(L, -2)) {
-                lua_getfield(L, -2, "mx");
-                lua_getfield(L, -3, "my");
-                if (lua_isnumber(L, -2) && lua_isnumber(L, -1))
-                    sk += pt_mix((uint64_t)(lua_tonumber(L, -1) * 256 + lua_tonumber(L, -2)) * 2654435761ull + 17);
-                lua_pop(L, 2);
-            }
-            lua_pop(L, 1);
-        }
-    }
-    if (n < DLE_NCSV) o->v[n++] = (double)(sk >> 11);
-    o->n = n;
-}
-static int dle_field_of(const Ev *e, int i) {
-    if (i < DLE_NV) return i;
-    i -= DLE_NV;
-    if (i < PT2_TT_N) return 100 + i;
-    i -= PT2_TT_N;
-    if (i < e->nb_n) return 130;
-    i -= e->nb_n;
-    if (i < 4 * e->st_n) return 140;
-    return 200;
-}
-static uint64_t dle_csv_hash(const DlCsv *c) {
-    uint64_t h = 0x84222325CBF29CE4ull ^ (uint64_t)c->n;
-    for (int i = 0; i < c->n; i++) h = pt_mix(h ^ dbits(c->v[i])) + 0x9E3779B97F4A7C15ull;
-    return h;
-}
-static uint64_t dle_k(uint64_t h, double v) { return pt_mix(h ^ dbits(v)) + 0x632BE59BD9B4E019ull; }
-
-static DlEv *dle_of(Ev *e) { return (e && e->c && e->dle_on) ? (DlEv *)e->c->dle : NULL; }
-static void dle_rec0(Ev *e, DlRec *r, int lvl) {
-    memset(r, 0, sizeof(*r));
-    r->tick = (uint32_t)e->dle_tick; r->ev = e->dle_ev; r->p = (uint8_t)e->dle_p; r->src = (uint8_t)e->dle_src;
-    r->lvl = (uint8_t)lvl; r->asq = (uint16_t)e->dle_asq; r->xsq = 0xFFFF; r->osq = 0xFFFF; r->deg10 = 0xFFFF;
-    r->csq = 0xFFFF; r->depth = (uint8_t)e->pcc_n; r->run = e->job ? (uint32_t)e->job->drun : 0;
-}
-static DlSeen *dle_seen(DlEv *d, int src, int lvl, uint64_t key, int make) {
-    HMap *m = &d->seen[src & 1];
-    uint64_t a = pt_mix(key + (uint64_t)lvl * 0x9E3779B97F4A7C15ull);
-    if (!make) { HVal *v = hm_find(m, a, (uint64_t)lvl); return v ? (DlSeen *)v->p : NULL; }
-    int isnew;
-    HVal *v = hm_put(d->L, m, a, (uint64_t)lvl, &isnew);
-    if (isnew || !v->p) {
-        DlSeen *s = (DlSeen *)ar_alloc(d->L, &d->pool, sizeof(DlSeen));
-        memset(s, 0, sizeof(*s));
-        v->p = s;
-    }
-    return (DlSeen *)v->p;
-}
-/* the why of a miss: from what this log saw of the key; else the loose
- * key (the same place, other run inputs): the first field that changed */
-static void dle_why(Ev *e, DlEv *d, DlRec *r, uint64_t key, uint64_t loose, const DlCsv *now) {
-    DlSeen *s = dle_seen(d, e->dle_src, r->lvl, key, 0);
-    if (s && s->st == DS_DROP) {
-        r->res = DLR_DROP; r->code = s->code; r->flags |= s->flags; r->field = s->field; r->csq = s->csq;
-        r->ckind = s->ckind; r->ov = s->ov; r->nv = s->nv;
-        return;
-    }
-    if (s && s->st == DS_COLD) { r->res = DLR_COLD; r->code = s->code; return; }
-    if (s && s->st == DS_LIVE) { r->res = DLR_GONE; return; }
-    if (loose) {
-        HVal *lv = hm_find(&d->loose[e->dle_src & 1], pt_mix(loose + (uint64_t)r->lvl * 0x51ull), (uint64_t)r->lvl);
-        if (lv && lv->p && now) {
-            const DlCsv *old = (const DlCsv *)lv->p;
-            int n = old->n < now->n ? old->n : now->n;
-            for (int i = 0; i < n; i++) {
-                if (old->v[i] != now->v[i] && !(old->v[i] != old->v[i] && now->v[i] != now->v[i])) {
-                    r->res = DLR_NEWKEY; r->field = (uint8_t)(r->lvl == DLV_PL ? 220 + i : dle_field_of(e, i));
-                    r->ov = (float)old->v[i]; r->nv = (float)now->v[i];
-                    return;
-                }
-            }
-            if (old->n != now->n) { r->res = DLR_NEWKEY; r->field = 255; r->ov = (float)old->n; r->nv = (float)now->n; return; }
-            /* the same inputs: another key part (the plan's record) */
-            r->res = DLR_NEWKEY; r->field = 254;
-            return;
-        }
-    }
-    r->res = DLR_FIRST;
-}
-static const DlCsv *dle_csv_ref(DlEv *d, const DlCsv *c) {
-    int isnew;
-    HVal *v = hm_put(d->L, &d->csv, dle_csv_hash(c), (uint64_t)c->n, &isnew);
-    if (isnew || !v->p) {
-        DlCsv *n = (DlCsv *)ar_alloc(d->L, &d->pool, sizeof(int) * 2 + sizeof(double) * (size_t)c->n);
-        n->n = c->n;
-        memcpy(n->v, c->v, sizeof(double) * (size_t)c->n);
-        v->p = n;
-    }
-    return (const DlCsv *)v->p;
-}
-static void dle_loose_set(Ev *e, DlEv *d, int lvl, uint64_t loose, const DlCsv *c) {
-    if (!loose || !c) return;
-    int isnew;
-    HVal *v = hm_put(d->L, &d->loose[e->dle_src & 1], pt_mix(loose + (uint64_t)lvl * 0x51ull), (uint64_t)lvl, &isnew);
-    v->p = (void *)c;
-}
-/* the key is in the store now; rk: the job's key to this log's key (for doll_sync) */
-static void dle_live(Ev *e, DlEv *d, int lvl, uint64_t key, uint64_t rk1, uint64_t rk2, float us) {
-    DlSeen *s = dle_seen(d, e->dle_src, lvl, key, 1);
-    s->st = DS_LIVE; s->code = 0; s->flags = 0; s->us = us; s->tick = (uint32_t)e->dle_tick;
-    int isnew;
-    HVal *v = hm_put(d->L, &d->rk[e->dle_src & 1], pt_mix(rk1 + (uint64_t)lvl * 0x9E3779B97F4A7C15ull), rk2, &isnew);
-    v->i = (int64_t)key;
-}
-static uint64_t dle_rk(DlEv *d, int src, int lvl, uint64_t rk1, uint64_t rk2) {
-    HVal *v = hm_find(&d->rk[src & 1], pt_mix(rk1 + (uint64_t)lvl * 0x9E3779B97F4A7C15ull), rk2);
-    return v ? (uint64_t)v->i : 0;
-}
-/* the bytes used in an arena's chunks so far */
-static double dle_ar_used(const Arena *a) {
-    double n = 0;
-    for (const Chunk *c = a->head; c; c = c->next) { n += (double)c->used; if (c == a->cur) break; }
-    return n;
-}
-static int64_t dle_t0(DlEv *d) { return d ? pf_clock() : 0; }
-static float dle_us(int64_t t0) { return (float)((double)(pf_clock() - t0) * pf_tick_us()); }
-
 /* ── Exact rays ─────────────────────────────────────────────────────── */
 static Ray *base_ray__p(Ev *e, int X, double px, double py) {
     double k = (py + 4096) * 131072 + (px + 4096);
-    HVal *hv = (e->dl_skip & 2) ? NULL : hm_find(&e->job->rays, (uint64_t)X, dbits(k));
-    DlEv *dle = dle_of(e);
-    uint64_t dlk = dle ? dle_k(dle_k(0x7261790000000001ull, (double)dle_sq_of(e, X)), k) : 0;
-    if (hv) {
-        PObj *ro = e->pcc_run ? pcc_ref(e, PO_RAY, (uint64_t)X, dbits(k)) : NULL;
-        /* PT2_V2_DOLL: a ray kept from an earlier group run counts as a
-         * cast once per group run, as a new job per run casts it */
-        if (e->doll && ro && ro->drun != e->job->drun) {
-            ro->drun = e->job->drun;
-            e->casts += 1; e->dl_ray_old += 1;
-            if (dle) {
-                DlRec r; dle_rec0(e, &r, DLV_RAY);
-                r.xsq = (uint16_t)dle_sq_of(e, X);
-                r.osq = (uint16_t)((int)floor(py / 256) * 256 + (int)floor(px / 256));
-                DlSeen *s = dle_seen(dle, e->dle_src, DLV_RAY, dlk, 0);
-                r.res = DLR_HIT; r.us = s ? s->us : 0;
-                dle_put(dle, &r);
-            }
-        } else e->ray_reuse += 1;
-        dm_hit(e->L, e->job, DMK_RAY, (uint64_t)X, dbits(k));
-        return (Ray *)hv->p;
-    }
-    DlRec dlr;
-    int64_t dlt0 = 0;
-    if (dle) {
-        dle_rec0(e, &dlr, DLV_RAY);
-        dlr.xsq = (uint16_t)dle_sq_of(e, X);
-        dlr.osq = (uint16_t)((int)floor(py / 256) * 256 + (int)floor(px / 256));
-        dle_why(e, dle, &dlr, dlk, 0, NULL);
-        dlt0 = pf_clock();
-    }
+    HVal *hv = hm_find(&e->job->rays, (uint64_t)X, dbits(k));
+    if (hv) { e->ray_reuse += 1; if (e->pcc_run) pcc_ref(e, PO_RAY, (uint64_t)X, dbits(k)); return (Ray *)hv->p; }
     Pill *P = PI(e, X);
     double sx = P->mx * 256 + 128, sy = P->my * 256 + 128;
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_RAY, (uint64_t)X, dbits(k)) : NULL;
     if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
-    double dmb0 = e->job->ar.ntot;
-    int64_t tmt0 = e->tm_net ? pf_clock() : 0;
-    /* PT2_TEAM_DOLL_SHADOW check run: the ray is made in the evaluate's
-     * arena and not kept (it has no part) */
-    Ray *r = cast(e, e->tm_shrun ? &e->ar : &e->job->ar, sx, sy, px, py, e->pill_len, NULL, 1, NULL);
+    Ray *r = cast(e, &e->job->ar, sx, sy, px, py, e->pill_len, NULL, 1, NULL);
     pcc_pop(e, po_);
     r->X = X;
-    if (e->tm_shrun) return r;
-    if (e->tm_net) {
-        double us = (double)(pf_clock() - tmt0) * pf_tick_us(), cb = 40 + 6.0 * r->n_sq + 12.0 * r->n_block;
-        e->c->tst[TST_NET1_N] += 1; e->c->tst[TST_NET1_B] += cb; e->c->tst[TST_NET1_US] += us;
-        tm_net_unique(e, 1, pt_mix((uint64_t)dle_sq_of(e, X) * 1315423911ull + (uint64_t)r->n_sq * 7 + (uint64_t)r->n_block),
-                      dbits(k) ^ pt_mix(dbits(r->end_x) * 3 + dbits(r->end_y)), cb, us);
-    }
     int isnew;
     hv = hm_put(e->L, &e->job->rays, (uint64_t)X, dbits(k), &isnew);
     hv->p = r;
-    dm_store(e->L, e->job, DMK_RAY, (uint64_t)X, dbits(k), e->job->ar.ntot - dmb0);
-    /* PT2_V2_DOLL: a kept part's answer this run counted it already */
-    if (!(e->doll && po_ && po_->drun == e->job->drun)) e->casts += 1;
-    if (e->doll) { e->dl_ray_cast += 1; if (po_) po_->drun = e->job->drun; }
-    if (dle) {
-        dlr.us = dle_us(dlt0);
-        dle_put(dle, &dlr);
-        dle_live(e, dle, DLV_RAY, dlk, (uint64_t)X, dbits(k), dlr.us);
-    }
+    e->casts += 1;
     return r;
 }
 static Ray *base_ray(Ev *e, int X, double px, double py) { PB(P_base_ray); Ray * r_ = base_ray__p(e, X, px, py); PE(); return r_; }
@@ -4293,13 +3658,9 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
 }
 static Rec *eval_point(Ev *e, double px, double py, Extra *extra, int aim_fixed, int nudge, int exact, int lazy, int *why, int *why_arg) { PB(P_eval_point); Rec * r_ = eval_point__p(e, px, py, extra, aim_fixed, nudge, exact, lazy, why, why_arg); PE(); return r_; }
 
-static Aims *aims_copy(Ev *e, const Aims *a);
-static Lanes *lanes_copy(Ev *e, const Lanes *a);
-
 /* Every clear aim of a record (clear_aims_of). */
 static Aims *clear_aims_of__p(Ev *e, Rec *rec) {
     if (rec->aims_done < e->naims) {
-        if (rec->alsh) { rec->clear = aims_copy(e, rec->clear); rec->lanes = lanes_copy(e, rec->lanes); rec->alsh = 0; }
         set_om(e, floor(rec->px / 256), floor(rec->py / 256));
         for (int ai = (int)rec->aims_done + 1; ai <= e->naims; ai++) {
             Pill *A = PI(e, e->A);
@@ -4334,10 +3695,10 @@ static double sq_my(int64_t sq) { return floor((double)sq / 256); }
  * Lua run on the same job (job_done's extra_cover) reads it there. */
 static int sqf_get__p(Ev *e, int64_t sq, double mx, double my) {
     lua_State *L = e->L;
-    HVal *hv = (e->dl_skip & 8) ? NULL : hm_find(&e->job->sqf, (uint64_t)sq, 0);
+    HVal *hv = hm_find(&e->job->sqf, (uint64_t)sq, 0);
     if (hv) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (int)hv->i; }
     int f = SF_NIL;
-    int lt = !(e->dl_skip & 8) && lua_istable(L, S_SQF);
+    int lt = lua_istable(L, S_SQF);
     if (lt) {
         lua_pushnumber(L, (double)sq);
         lua_rawget(L, S_SQF);
@@ -4826,7 +4187,6 @@ static WSOut *ws_run__p(Ev *e, Rec *rec, const Aims *aims, UPath *U, int nU) {
     double P = e->pill_drop_shots, W = e->wall_shots;
     double kcap = e->build_max;
     if ((rec->flags & RF_KMAX) && rec->kmax < kcap) kcap = rec->kmax;
-    if (e->dg_kcap_now > 0 && e->dg_kcap_now < kcap) kcap = e->dg_kcap_now;   /* PT2_DG_KCAP */
     if (kcap < 1) return out;
     double bp = dmin(npb, kcap);
     double bw = kcap - bp;
@@ -5595,7 +4955,7 @@ static Rec *confirm_plan__p(Ev *e, Rec *rec, int ai, const PlanE *items, int n) 
         f->plan = plan; f->extra = extra; f->flags |= RF_PLAN;
         if (rec->flags & RF_OMXY) { f->omx = rec->omx; f->omy = rec->omy; f->flags |= RF_OMXY; }
         else f->flags &= ~RF_OMXY;
-        f->clear = rec->clear; f->lanes = rec->lanes; f->alsh = rec->alsh;
+        f->clear = rec->clear; f->lanes = rec->lanes;
         return f;
     }
     return NULL;
@@ -5753,7 +5113,6 @@ static Rec *plan_point__p(Ev *e, Rec *rec) {
         int tries = 1;
         for (int i = 2; i <= np; i++) {
             if (tries >= S6_TRIES) break;
-            if (e->dg_tries_now > 0 && tries >= e->dg_tries_now) break;   /* PT2_DG_TRIES */
             S6Pair *q = (S6Pair *)pp[i];
             tries++;
             e->confirm_retry += 1;
@@ -6074,10 +5433,7 @@ static Hold *hold_point(Ev *e, Rec *b) { PT_ENTER(C_pt_hold_t); PB(P_hold_point)
 
 /* ── Output ─────────────────────────────────────────────────────────── */
 /* An object goes out once per output; later places get the same table. */
-static int tm_mget(Ev *e, Memo *m);
-static void tm_mput(Ev *e, Memo *m);
 static int memo_get__p(Ev *e, Memo *m) {
-    if (m->memo < 0) return tm_mget(e, m);
     if (!m->memo || m->mg != e->c->mgen) return 0;
     lua_rawgeti(e->L, S_MEMO, m->memo);
     return 1;
@@ -6085,7 +5441,6 @@ static int memo_get__p(Ev *e, Memo *m) {
 static int memo_get(Ev *e, Memo *m) { PB(P_memo_get); int r_ = memo_get__p(e, m); PE(); return r_; }
 static int s_memo_n;
 static void memo_put__p(Ev *e, Memo *m) {
-    if (m->memo < 0) { tm_mput(e, m); return; }
     lua_State *L = e->L;
     int k = (int)lua_objlen(L, S_MEMO) + 1;
     lua_pushvalue(L, -1);
@@ -6534,24 +5889,17 @@ static Pt2Ctx *get_ctx(lua_State *L) {
     return c;
 }
 
-static void dle_close_ctx(Pt2Ctx *c);
 static int ctx_gc(lua_State *L) {
     Pt2Ctx *c = (Pt2Ctx *)lua_touserdata(L, 1);
-    dle_close_ctx(c);
     free(c->tt_stamp); free(c->tt_val); free(c->po_stamp); free(c->po_val); free(c->ba_stamp);
     for (int i = 0; i < c->n_offs; i++) free(c->offs[i].o);
     free(c->offs);
-    free(c->dm);
     memset(c, 0, sizeof(*c));
     return 0;
 }
 
-static void tm_job_free(Job *j);
 static void job_watch_free(Job *j) {
-    tm_job_free(j);
     pcc_free(j);
-    free(j->dsnap); j->dsnap = NULL; j->dsnap_set = 0;
-    free(j->dacc); j->dacc = NULL;
     free(j->rpm);
     j->rpm = NULL;
     j->rp_n = 0;
@@ -6560,33 +5908,21 @@ static void job_watch_free(Job *j) {
 static int job_gc(lua_State *L) {
     Job *j = (Job *)lua_touserdata(L, 1);
     if (j->freed) return 0;
-    dm_end(L, j);
-    if (j->dm_zb > 0) { DmAgg *g = dm_agg(get_ctx(L)); if (g) g->zomb -= j->dm_zb; j->dm_zb = 0; }
     job_watch_free(j);
     ar_free(&j->ar);
     hm_free(&j->rays); hm_free(&j->sqm); hm_free(&j->sqf);
     free(j->pills); free(j->sqf_new);
     j->pills = NULL; j->sqf_new = NULL;
-    ar_free(&j->par); hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt); j->flt_gen++;
-    dl_spar_free_all(j); free(j->spar); j->spar = NULL;
-    free(j->dlb_bits); j->dlb_bits = NULL;
+    ar_free(&j->par); hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
     j->freed = 1;
     return 0;
 }
 
 static int ev_gc(lua_State *L) {
     Ev *e = (Ev *)lua_touserdata(L, 1);
-    /* PT2_V2_DOLL_SCRATCH_POISON (debug): a kept pointer into this arena
-     * reads 0xA5 bytes after this (a wrong answer or a crash) */
-    if (e->dl_poison) for (Chunk *c = e->ar.head; c; c = c->next) memset(c->data, 0xA5, c->cap);
     ar_free(&e->ar);
-    free(e->rl_r); e->rl_r = NULL; hm_free(&e->rl_map);
-    for (int i = 0; i < e->rl_nm; i++) hm_free(&e->rl_ms[i].m);
-    free(e->rl_ms); e->rl_ms = NULL; e->rl_nm = e->rl_cm = 0; ar_free(&e->rl_tmp);
     hm_free(&e->reach); hm_free(&e->lgt); hm_free(&e->lgt_v); hm_free(&e->cwm);
     hm_free(&e->wsmask); hm_free(&e->wslane); hm_free(&e->wsseen);
-    free(e->tm_ph); e->tm_ph = NULL; free(e->tm_bm); e->tm_bm = NULL;
-    hm_free(&e->tm_rl); ar_free(&e->tm_tmp);
     return 0;
 }
 
@@ -6698,17 +6034,6 @@ static void ev_read_inp__p(Ev *e) {
     e->orth_only = getbool(L, S_INP, "orth_only");
     e->aim_nudge = getbool(L, S_INP, "aim_nudge");
     e->keep_all = getbool(L, S_INP, "keep_all");
-    e->team_dump = getbool(L, S_INP, "team_dump");
-    e->dg_step = (int)getnum(L, S_INP, "dg_step", 0, NULL);
-    e->dg_stagger = getbool(L, S_INP, "dg_stagger");
-    e->dg_fine = getbool(L, S_INP, "dg_fine");
-    e->dg_early = getbool(L, S_INP, "dg_early");
-    e->dg_kcap = (int)getnum(L, S_INP, "dg_kcap", 0, NULL);
-    e->dg_tries = (int)getnum(L, S_INP, "dg_tries", 0, NULL);
-    e->dg_reuse = getbool(L, S_INP, "dg_reuse");
-    e->dg_win = getnum(L, S_INP, "dg_win", 0, NULL);
-    e->dg_center = getnum(L, S_INP, "dg_center", 0, NULL);
-    e->dg_kcap_now = e->dg_kcap; e->dg_tries_now = e->dg_tries;
     e->max_chain = getnum(L, S_INP, "max_chain", 0, NULL);
     e->leeway_ring_wu = getnum(L, S_INP, "leeway_ring_wu", 0, NULL);
     e->leeway_top = getnum(L, S_INP, "leeway_top", 0, NULL);
@@ -6936,9 +6261,7 @@ static int co_lt(void *cx, void *pa, void *pb) {
  * the part again. pilltake_v2.lua drops the job's cache table when an
  * input the parts read changes (pill, base, terrain, age). */
 typedef struct { int inf, any; double x0, y0, x1, y1; } PBox;
-/* w_*: PT2_V2_DOLL, the work units the part took (n_shot, casts_confirm,
- * wall_nodes, memo_nodes) */
-typedef struct { Rec *r; int why, wa; PBox b; double w_shot, w_conf, w_nodes, w_memo; int si; double nb; PObj *po; } PEnt;
+typedef struct { Rec *r; int why, wa; PBox b; } PEnt;
 typedef struct {
     Rec      *out;            /* NULL: the plan is on the record itself */
     Aims     *clr;
@@ -6949,37 +6272,7 @@ typedef struct {
     Plan     *plan;
     Extra    *extra;
     PBox      b;
-    double    w_shot, w_conf, w_nodes, w_memo;
-    int       si;   /* PT2_V2_DOLL: its slot arena (-1: par) */
-    double    nb;   /* PT2_V2_DOLL: the bytes its making took in that arena */
-    PObj     *po;   /* its part (NULL: none made) */
 } PPlan;
-
-/* PT2_V2_DOLL (log): the stored and dropped bytes of standoff points and
- * plans, and the bytes stored again for a key that doll_sync dropped (a
- * bit per key hash: a hash shared by two keys can count wrong, rarely) */
-#define DLB_BITS (1u << 23)
-static uint32_t dlb_h(int kind, uint64_t a, uint64_t b) {
-    uint64_t h = a * 0x9E3779B97F4A7C15ull ^ (b + 0x632BE59BD9B4E019ull) * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)kind;
-    h ^= h >> 31; h *= 0xBF58476D1CE4E5B9ull; h ^= h >> 29;
-    return (uint32_t)(h & (DLB_BITS - 1));
-}
-static void dlb_store(Job *j, int kind, uint64_t a, uint64_t b, double nb) {
-    j->dlb_store += nb;
-    if (!j->dlb_bits) return;
-    uint32_t h = dlb_h(kind, a, b);
-    uint64_t m = 1ull << (h & 63);
-    if (j->dlb_bits[h >> 6] & m) { j->dlb_rebuilt += nb; j->dlb_bits[h >> 6] &= ~m; }
-}
-static void dlb_drop(Job *j, HMap *hm, int kind, uint64_t a, uint64_t b) {
-    HVal *v = hm_find(hm, a, b);
-    if (!v || !v->p) return;
-    j->dlb_drop += kind == PO_POINT ? ((const PEnt *)v->p)->nb : ((const PPlan *)v->p)->nb;
-    if (!j->dlb_bits) j->dlb_bits = (uint64_t *)calloc(DLB_BITS / 64, sizeof(uint64_t));
-    if (!j->dlb_bits) return;
-    uint32_t h = dlb_h(kind, a, b);
-    j->dlb_bits[h >> 6] |= 1ull << (h & 63);
-}
 
 static void rb_start(Ev *e) { e->rb_on = 1; e->rb_inf = 0; e->rb_any = 0; }
 static void rb_stop(Ev *e, PBox *b) {
@@ -7020,300 +6313,9 @@ static Rec *rec_from_store(Ev *e, const Rec *s) {
     Rec *c = NEW(e, Rec);
     *c = *s;
     memset(&c->m, 0, sizeof(c->m)); memset(&c->m_ri, 0, sizeof(c->m_ri));
-    /* every aim done: no write comes, so the stored lists are shared */
-    c->alsh = s->aims_done >= e->naims;
-    c->clear = c->alsh ? s->clear : aims_copy(e, s->clear);
-    c->lanes = c->alsh ? s->lanes : lanes_copy(e, s->lanes);
+    c->clear = aims_copy(e, s->clear);
+    c->lanes = lanes_copy(e, s->lanes);
     return c;
-}
-
-/* -- PT2_V2_DOLL_SCRATCH_OUT -------------------------------------------
- * A stored part (standoff point, plan) is made in the evaluate's arena
- * (e->ar). Then its kept record is copied to the slot arena: each object
- * the record reaches that is in e->ar is copied once (rl map: old place
- * and size to the copy) and the copy's pointers are set the same way.
- * What is not in e->ar (the job's rays, other stored records) is shared,
- * as before. The scratch of the making stays in e->ar and goes with the
- * evaluate. The copy is the record as it was made, so the same results. */
-typedef struct RlRange { uintptr_t lo, hi; } RlRange;
-/* PT2_V2_DOLL_COPY_SHARE (x->share): the map lives the whole evaluate
- * (one per slot arena), so a part an earlier kept record took is not
- * copied again. A part can change after its copy, so each object is first
- * made in scratch (x->tmp) with its pointers set, and the earlier copy is
- * taken only when its bytes are the same; else a new copy. */
-/* x->all (PT2_TEAM_DOLL): every object the record reaches is copied (a
- * team record holds no pointer out of its own arena), and each copied
- * object's Memo is marked -1 (its output memo is per Lua state). */
-typedef struct { Ev *e; Arena *dst; HMap *map; int share, depth, all; } Rl;
-#define RL_MK(x, mm) do { if ((x)->all) { (mm).memo = -1; (mm).mg = 0; } } while (0)
-static int rl_rng_lt(const void *a, const void *b) {
-    uintptr_t x = ((const RlRange *)a)->lo, y = ((const RlRange *)b)->lo;
-    return x < y ? -1 : x > y;
-}
-/* e->ar's chunk ranges, made again when a chunk was added */
-static void rl_ranges(Ev *e) {
-    if (e->rl_r && e->rl_cb == e->ar.cb) return;
-    int n = 0;
-    for (const Chunk *c = e->ar.head; c; c = c->next) n++;
-    if (n + 1 > e->rl_cap) {
-        int nc = n * 2 + 8;
-        RlRange *r = (RlRange *)realloc(e->rl_r, sizeof(RlRange) * (size_t)nc);
-        if (!r) { luaL_error(e->L, "gh_pt2_v2: out of memory"); return; }
-        e->rl_r = r; e->rl_cap = nc;
-    }
-    n = 0;
-    for (const Chunk *c = e->ar.head; c; c = c->next) {
-        e->rl_r[n].lo = (uintptr_t)c->data; e->rl_r[n].hi = (uintptr_t)c->data + c->cap; n++;
-    }
-    qsort(e->rl_r, (size_t)n, sizeof(RlRange), rl_rng_lt);
-    e->rl_nr = n; e->rl_cb = e->ar.cb;
-}
-static int rl_in(const Ev *e, const void *p) {
-    uintptr_t a = (uintptr_t)p;
-    int lo = 0, hi = e->rl_nr - 1;
-    while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        if (a < e->rl_r[m].lo) hi = m - 1;
-        else if (a >= e->rl_r[m].hi) lo = m + 1;
-        else return 1;
-    }
-    return 0;
-}
-/* p (sz bytes): its copy in dst when p is in e->ar (*nw = 1 the first
- * time: the caller sets the copy's pointers), else p */
-static void *rl_mem(Rl *x, const void *p, size_t sz, int *nw) {
-    *nw = 0;
-    if (!p || (!x->all && !rl_in(x->e, p))) return (void *)p;
-    if (x->share) {
-        void *t = ar_alloc(x->e->L, &x->e->rl_tmp, sz > 0 ? sz : 1);
-        if (sz) memcpy(t, p, sz);
-        *nw = 1;
-        return t;
-    }
-    int isnew;
-    HVal *v = hm_put(x->e->L, x->map, (uint64_t)(uintptr_t)p, (uint64_t)sz, &isnew);
-    if (!isnew) return v->p;
-    void *d = ar_alloc(x->e->L, x->dst, sz > 0 ? sz : 1);
-    if (sz) memcpy(d, p, sz);
-    v->p = d;
-    *nw = 1;
-    return d;
-}
-/* share: c (the scratch made for p, its pointers set) to its place in
- * dst: the earlier copy when its bytes are the same, else a new copy */
-static void *rl_done(Rl *x, const void *p, void *c, size_t sz) {
-    if (!x->share) return c;
-    int isnew;
-    HVal *v = hm_put(x->e->L, x->map, (uint64_t)(uintptr_t)p, (uint64_t)sz, &isnew);
-    if (!isnew && v->p && (sz == 0 || memcmp(v->p, c, sz) == 0)) return v->p;
-    void *d = ar_alloc(x->e->L, x->dst, sz > 0 ? sz : 1);
-    if (sz) memcpy(d, c, sz);
-    v->p = d;
-    return d;
-}
-static size_t rl_n(int n) { return n > 0 ? (size_t)n : 0; }
-/* an array with no pointers: share compares p itself with the earlier copy */
-static void *rl_leaf(Rl *x, const void *p, size_t sz) {
-    if (!x->share) { int nw; return rl_mem(x, p, sz, &nw); }
-    if (!p || (!x->all && !rl_in(x->e, p))) return (void *)p;
-    return rl_done(x, p, (void *)p, sz);
-}
-#define RL_ARR(x, f, T, n) do { (f) = (T *)rl_leaf((x), (f), sizeof(T) * rl_n(n)); } while (0)
-static Ray *rl_ray(Rl *x, Ray *r) {
-    int nw;
-    Ray *c = (Ray *)rl_mem(x, r, sizeof(Ray), &nw);
-    if (!nw) return c;
-    if (++x->depth > 100000) luaL_error(x->e->L, "gh_pt2_v2: copy too deep");
-    RL_MK(x, c->m); RL_MK(x, c->m_sq); RL_MK(x, c->m_sqt); RL_MK(x, c->m_bl);
-    RL_ARR(x, c->sq, int64_t, c->n_sq);
-    RL_ARR(x, c->sq_t, double, c->n_sq);
-    if (c->blk) {
-        Blk **b0 = c->blk;
-        Blk **b = (Blk **)rl_mem(x, b0, sizeof(Blk *) * rl_n(c->n_block), &nw);
-        if (nw) {
-            for (int i = 0; i < c->n_block; i++) { RL_ARR(x, b[i], Blk, 1); if (x->all && b[i]) RL_MK(x, b[i]->m); }
-            b = (Blk **)rl_done(x, b0, b, sizeof(Blk *) * rl_n(c->n_block));
-        }
-        c->blk = b;
-    }
-    c->src = rl_ray(x, c->src);
-    x->depth--;
-    return (Ray *)rl_done(x, r, c, sizeof(Ray));
-}
-static void rl_lane_f(Rl *x, Lane *l) { RL_ARR(x, l->v, int64_t, l->n); }
-static Lane *rl_lane(Rl *x, Lane *l) {
-    int nw;
-    Lane *c = (Lane *)rl_mem(x, l, sizeof(Lane), &nw);
-    if (nw) { RL_MK(x, c->m); rl_lane_f(x, c); c = (Lane *)rl_done(x, l, c, sizeof(Lane)); }
-    return c;
-}
-static void rl_lanes_f(Rl *x, Lanes *l) {
-    for (int i = 0; i < l->n && i < PT2_MAXAIMS; i++) l->ln[i] = rl_lane(x, l->ln[i]);
-}
-static Lanes *rl_lanes(Rl *x, Lanes *l) {
-    int nw;
-    Lanes *c = (Lanes *)rl_mem(x, l, sizeof(Lanes), &nw);
-    if (nw) { RL_MK(x, c->m); rl_lanes_f(x, c); c = (Lanes *)rl_done(x, l, c, sizeof(Lanes)); }
-    return c;
-}
-static PList *rl_plist(Rl *x, PList *l) {
-    int nw;
-    PList *c = (PList *)rl_mem(x, l, sizeof(PList), &nw);
-    if (nw) { RL_MK(x, c->m); RL_MK(x, c->m_ic); RL_ARR(x, c->v, int, c->cap); c = (PList *)rl_done(x, l, c, sizeof(PList)); }
-    return c;
-}
-static Extra *rl_extra(Rl *x, Extra *l) {
-    int nw;
-    Extra *c = (Extra *)rl_mem(x, l, sizeof(Extra), &nw);
-    if (nw) {
-        RL_MK(x, c->m);
-        RL_ARR(x, c->sq, int64_t, c->cap); RL_ARR(x, c->shots, double, c->cap);
-        c = (Extra *)rl_done(x, l, c, sizeof(Extra));
-    }
-    return c;
-}
-static Plan *rl_plan(Rl *x, Plan *l) {
-    int nw;
-    Plan *c = (Plan *)rl_mem(x, l, sizeof(Plan), &nw);
-    if (nw) { RL_MK(x, c->m); RL_ARR(x, c->v, PlanE, c->cap); c = (Plan *)rl_done(x, l, c, sizeof(Plan)); }
-    return c;
-}
-static void rl_sm_f(Rl *x, SlotMemo *m) { RL_ARR(x, m->sq, int64_t, m->cap); RL_ARR(x, m->v, uint8_t, m->cap); }
-static WallBase *rl_wb(Rl *x, WallBase *b) {
-    int nw;
-    WallBase *c = (WallBase *)rl_mem(x, b, sizeof(WallBase), &nw);
-    if (!nw) return c;
-    RL_ARR(x, c->forbid, int64_t, c->nf);
-    if (c->U) {
-        UBase *u0 = c->U;
-        UBase *u = (UBase *)rl_mem(x, u0, sizeof(UBase) * rl_n(c->nU), &nw);
-        if (nw) {
-            for (int i = 0; i < c->nU; i++) {
-                RL_ARR(x, u[i].on_sq, int64_t, u[i].n_on);
-                RL_ARR(x, u[i].on_v, double, u[i].n_on);
-                u[i].r = rl_ray(x, u[i].r);
-            }
-            u = (UBase *)rl_done(x, u0, u, sizeof(UBase) * rl_n(c->nU));
-        }
-        c->U = u;
-    }
-    return (WallBase *)rl_done(x, b, c, sizeof(WallBase));
-}
-static Rec *rl_rec(Rl *x, Rec *r);
-/* the pointers of a record copy */
-static void rl_rec_f(Rl *x, Rec *c) {
-    int nw;
-    c->T = rl_plist(x, c->T);
-    c->chain = rl_plist(x, c->chain);
-    if (c->rays) {
-        RayList *rl0 = c->rays;
-        RayList *rl = (RayList *)rl_mem(x, rl0, sizeof(RayList), &nw);
-        if (nw) {
-            RL_MK(x, rl->m);
-            if (rl->v) {
-                Ray **v0 = rl->v;
-                Ray **v = (Ray **)rl_mem(x, v0, sizeof(Ray *) * rl_n(rl->n), &nw);
-                if (nw) {
-                    for (int i = 0; i < rl->n; i++) v[i] = rl_ray(x, v[i]);
-                    v = (Ray **)rl_done(x, v0, v, sizeof(Ray *) * rl_n(rl->n));
-                }
-                rl->v = v;
-            }
-            rl = (RayList *)rl_done(x, rl0, rl, sizeof(RayList));
-        }
-        c->rays = rl;
-    }
-    c->lane = rl_lane(x, c->lane);
-    RL_ARR(x, c->clear, Aims, 1);
-    if (x->all && c->clear) RL_MK(x, c->clear->m);
-    c->lanes = rl_lanes(x, c->lanes);
-    c->extra_in = rl_extra(x, c->extra_in);
-    if (c->uncovered) {
-        IList *u0 = c->uncovered;
-        IList *u = (IList *)rl_mem(x, u0, sizeof(IList), &nw);
-        if (nw) { RL_MK(x, u->m); RL_ARR(x, u->v, int, u->n); u = (IList *)rl_done(x, u0, u, sizeof(IList)); }
-        c->uncovered = u;
-    }
-    c->plan = rl_plan(x, c->plan);
-    c->extra = rl_extra(x, c->extra);
-    RL_ARR(x, c->lpts, LeePt, 8);
-    RL_ARR(x, c->hold, Hold, 1);
-    if (c->sp) {
-        StartPill *sp0 = c->sp;
-        StartPill *sp = (StartPill *)rl_mem(x, sp0, sizeof(StartPill) * rl_n(c->n_sp), &nw);
-        if (nw) {
-            for (int i = 0; i < c->n_sp; i++) RL_ARR(x, sp[i].pl, PlanSq, sp[i].np);
-            sp = (StartPill *)rl_done(x, sp0, sp, sizeof(StartPill) * rl_n(c->n_sp));
-        }
-        c->sp = sp;
-    }
-    if (c->sc) {
-        StartLink *sc0 = c->sc;
-        StartLink *sc = (StartLink *)rl_mem(x, sc0, sizeof(StartLink) * rl_n(c->n_sc), &nw);
-        if (nw) {
-            for (int i = 0; i < c->n_sc; i++) RL_ARR(x, sc[i].pl, PlanSq, sc[i].np);
-            sc = (StartLink *)rl_done(x, sc0, sc, sizeof(StartLink) * rl_n(c->n_sc));
-        }
-        c->sc = sc;
-    }
-    RL_ARR(x, c->xc, XWall, c->n_xc);
-    c->wb = rl_wb(x, c->wb);
-    if (c->sm) {
-        SlotMemo *m0 = c->sm;
-        SlotMemo *m = (SlotMemo *)rl_mem(x, m0, sizeof(SlotMemo), &nw);
-        if (nw) { rl_sm_f(x, m); m = (SlotMemo *)rl_done(x, m0, m, sizeof(SlotMemo)); }
-        c->sm = m;
-    }
-    c->done = rl_rec(x, c->done);
-}
-static Rec *rl_rec(Rl *x, Rec *r) {
-    int nw;
-    Rec *c = (Rec *)rl_mem(x, r, sizeof(Rec), &nw);
-    if (nw) {
-        if (++x->depth > 100000) luaL_error(x->e->L, "gh_pt2_v2: copy too deep");
-        RL_MK(x, c->m); RL_MK(x, c->m_ri);
-        if (x->all) c->alsh = 0;
-        rl_rec_f(x, c);
-        x->depth--;
-        c = (Rec *)rl_done(x, r, c, sizeof(Rec));
-    }
-    return c;
-}
-static void rl_start(Rl *x, Ev *e, Arena *dst) {
-    memset(x, 0, sizeof(*x));
-    x->e = e; x->dst = dst; x->map = &e->rl_map;
-    if (e->dl_cs && e->job) {
-        /* the map of dst; all maps start again when a slot arena was freed */
-        double gen = e->job->sp_freed;
-        int i;
-        for (i = 0; i < e->rl_nm; i++) if (e->rl_ms[i].dst == dst) break;
-        if (i == e->rl_nm) {
-            if (e->rl_nm == e->rl_cm) {
-                int nc = e->rl_cm ? e->rl_cm * 2 : 8;
-                RlMap *m = (RlMap *)realloc(e->rl_ms, sizeof(RlMap) * (size_t)nc);
-                if (!m) { luaL_error(e->L, "gh_pt2_v2: out of memory"); return; }
-                e->rl_ms = m; e->rl_cm = nc;
-            }
-            memset(&e->rl_ms[i], 0, sizeof(RlMap));
-            e->rl_ms[i].dst = dst; e->rl_ms[i].gen = gen;
-            e->rl_nm++;
-        }
-        for (int k = 0; k < e->rl_nm; k++)
-            if (e->rl_ms[k].gen != gen) { if (e->rl_ms[k].m.n) hm_clear(&e->rl_ms[k].m); e->rl_ms[k].gen = gen; }
-        x->map = &e->rl_ms[i].m;
-        x->share = 1;
-        e->rl_tmp.csz = (size_t)64 * 1024;
-    }
-    rl_ranges(e);
-}
-static void rl_end(Rl *x) {
-    if (x->share) {
-        /* the scratch is used again by the next copy */
-        Arena *t = &x->e->rl_tmp;
-        if (t->head) { t->head->used = 0; t->cur = t->head; t->ntot = 0; }
-        return;
-    }
-    if (x->map->n) hm_clear(x->map);
 }
 
 static void pc_key(const Ev *e, double px, double py, int aim_fixed, int nudge, int lazy,
@@ -7323,1114 +6325,52 @@ static void pc_key(const Ev *e, double px, double py, int aim_fixed, int nudge, 
     *k2 = pt_mix(dbits(py) ^ pt_mix(e->csig + 0x5bd1e995ull * (f + 1)));
 }
 
-
-/* every live key of src: now st (cold, or dropped by code) */
-static void dle_mark_all(DlEv *d, int src, int st, int code) {
-    HMap *m = &d->seen[src & 1];
-    for (int i = 0; i < m->cap; i++) {
-        if (!m->u[i] || !m->v[i].p) continue;
-        DlSeen *s = (DlSeen *)m->v[i].p;
-        if (s->st != DS_LIVE) continue;
-        s->st = (uint8_t)st; s->code = (uint8_t)code; s->flags = 0; s->csq = 0xFFFF; s->ckind = 0;
-    }
-}
-static void dle_close_ctx(Pt2Ctx *c) {
-    if (c && c->dle) { dle_close((DlEv *)c->dle); c->dle = NULL; }
-}
-/* gh_pt2_v2.dl_ev_open(path): this lua_State's event log (log only).
- * Writes path .. ".fields" (the key field names) too. */
-static int l_dl_ev_open(lua_State *L) {
-    const char *path = luaL_checkstring(L, 1);
-    Pt2Ctx *c = get_ctx(L);
-    if (c->dle) { lua_pushboolean(L, 1); return 1; }
-    DlEv *d = (DlEv *)calloc(1, sizeof(DlEv));
-    if (!d) { lua_pushboolean(L, 0); return 1; }
-    d->buf = (unsigned char *)malloc(1u << 20);
-    d->f = fopen(path, "wb");
-    if (!d->buf || !d->f) { if (d->f) fclose(d->f); free(d->buf); free(d); lua_pushboolean(L, 0); return 1; }
-    d->L = L;
-    char fp[1024];
-    snprintf(fp, sizeof(fp), "%s.fields", path);
-    FILE *ff = fopen(fp, "w");
-    if (ff) {
-        for (int i = 0; s_dle_csv_name[i]; i++) fprintf(ff, "%d %s\n", i, s_dle_csv_name[i]);
-        for (int i = 0; i < PT2_TT_N; i++) fprintf(ff, "%d std_ok_%d\n", 100 + i, i);
-        fprintf(ff, "130 nb\n140 st_r\n200 chain_skip\n220 plan_point_key\n221 omx\n222 omy\n223 kmax\n224 aims_done\n"
-                    "225 clear_n\n226 nudge_flags\n254 other_key_part\n255 csv_len\n");
-        fclose(ff);
-    }
-    c->dle = d;
-    lua_pushboolean(L, 1);
-    return 1;
-}
-/* gh_pt2_v2.dl_ev_reset(src, code, tick, player): a new job for src (code:
- * 1 open, 2 time, 3 age, 4 rules, 5 lost, 6 busy, 7 nojob, 8 nomap) */
-static int l_dl_ev_reset(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    DlEv *d = (DlEv *)c->dle;
-    if (!d) return 0;
-    int src = (int)luaL_checkinteger(L, 1) & 1, code = (int)luaL_checkinteger(L, 2);
-    dle_mark_all(d, src, DS_COLD, code);
-    DlRec r;
-    memset(&r, 0, sizeof(r));
-    r.tick = (uint32_t)luaL_optnumber(L, 3, 0); r.p = (uint8_t)luaL_optinteger(L, 4, 255);
-    r.src = (uint8_t)src; r.lvl = DLV_RESET; r.code = (uint8_t)code;
-    r.asq = r.xsq = r.osq = r.deg10 = r.csq = 0xFFFF;
-    dle_put(d, &r);
-    return 0;
-}
-/* gh_pt2_v2.dl_ev_stats(): records, bytes written */
-static int l_dl_ev_stats(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    DlEv *d = (DlEv *)c->dle;
-    if (!d) return 0;
-    lua_pushnumber(L, d->nrec);
-    lua_pushnumber(L, d->bytes + (double)d->nb);
-    return 2;
-}
-/* gh_pt2_v2.dl_viz(): the BrainTest doll layers (debug only) want the
- * records: keep a copy of each (with no event log, the records are made
- * for the layers only, no file). Returns true when on. */
-#define DLV_VZCAP (1u << 18)
-static int l_dl_viz(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    DlEv *d = (DlEv *)c->dle;
-    if (!d) {
-        d = (DlEv *)calloc(1, sizeof(DlEv));
-        if (!d) { lua_pushboolean(L, 0); return 1; }
-        d->L = L;
-        c->dle = d;
-    }
-    if (!d->vz) {
-        d->vz = (DlRec *)malloc(sizeof(DlRec) * DLV_VZCAP);
-        d->vzcap = d->vz ? DLV_VZCAP : 0;
-        d->vzn = 0;
-    }
-    lua_pushboolean(L, d->vz != NULL);
-    return 1;
-}
-/* gh_pt2_v2.dl_viz_take(): the records kept since the last take, as a
- * list of tables (the DlRec fields by name), and the count lost (list
- * full). Empties the list. */
-static int l_dl_viz_take(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    DlEv *d = (DlEv *)c->dle;
-    if (!d || !d->vz) { lua_newtable(L); lua_pushnumber(L, 0); return 2; }
-    lua_createtable(L, (int)d->vzn, 0);
-    for (uint32_t i = 0; i < d->vzn; i++) {
-        const DlRec *r = &d->vz[i];
-        lua_createtable(L, 0, 21);
-#define VZF(nm, v) (lua_pushnumber(L, (lua_Number)(v)), lua_setfield(L, -2, nm))
-        VZF("tick", r->tick); VZF("ev", r->ev); VZF("us", r->us); VZF("ov", r->ov); VZF("nv", r->nv);
-        VZF("asq", r->asq); VZF("xsq", r->xsq); VZF("osq", r->osq); VZF("deg10", r->deg10);
-        VZF("csq", r->csq); VZF("ckind", r->ckind); VZF("src", r->src); VZF("lvl", r->lvl);
-        VZF("res", r->res); VZF("code", r->code); VZF("flags", r->flags); VZF("field", r->field);
-        VZF("run", r->run); VZF("bytes", r->bytes); VZF("p", r->p); VZF("depth", r->depth);
-#undef VZF
-        lua_rawseti(L, -2, (int)i + 1);
-    }
-    lua_pushnumber(L, d->vz_lost);
-    d->vzn = 0; d->vz_lost = 0;
-    return 2;
-}
-/* gh_pt2_v2.dl_ev_flush() */
-static int l_dl_ev_flush(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    if (c->dle) dle_flush((DlEv *)c->dle);
-    return 0;
-}
-
-/* PT2_V2_DOLL: a store answer for part o (POINT or PLAN). The rays its
- * making used (o's parts, all levels) count as casts once per group run,
- * and the part's own work units are added: the slicer then sees the work
- * a run with a new job does, and yields at the same places. */
-static void dl_emu_walk(Ev *e, PObj *o) {
-    Job *j = e->job;
-    for (int i = 0; i < o->nch; i++) {
-        PObj *c = o->ch[i];
-        if (c->vis == j->dvis) continue;
-        c->vis = j->dvis;
-        if (c->kind == PO_RAY) {
-            if (c->drun != j->drun) { c->drun = j->drun; e->casts += 1; e->dl_emu_casts += 1; }
-        } else dl_emu_walk(e, c);
-    }
-}
-static void dl_emu(Ev *e, PObj *o, double w_shot, double w_conf, double w_nodes, double w_memo) {
-    if (!o) { e->job->dlost = 1; return; }
-    Job *j = e->job;
-    /* a walk of o in this group run with no graph edit since found every
-     * ray counted: a new walk adds no cast */
-    if (!(o->edrun == j->drun && o->egen == j->pcc->gedit)) {
-        j->dvis++;
-        o->vis = j->dvis;
-        dl_emu_walk(e, o);
-        o->edrun = j->drun; o->egen = j->pcc->gedit;
-    }
-    e->n_shot += w_shot; e->casts_confirm += w_conf;
-    e->wall_nodes += w_nodes; e->memo_nodes += w_memo;
-}
-/* PT2_V2_DOLL stats: a ring point's store answer (hit) or new part, by
- * its 30 deg slice */
-static void dl_slice(Ev *e, int hit) {
-    if (!e->doll || e->pcc_deg < 0) return;
-    int s = ((int)floor(e->pcc_deg * 10 + 0.5) / 300) % 12;
-    if (s < 0) s = 0;
-    if (hit) { if (e->dsl_h[s] < 65535) e->dsl_h[s]++; }
-    else if (e->dsl_m[s] < 65535) e->dsl_m[s]++;
-}
-
-/* ── PT2_TEAM_DOLL: the team store of standoff point records ──────────
- * Design: D:/Development/pt2_prof_nov25/teamdoll/design.txt.
- * One store per (team mask, source), process wide (a DS or a Bot Host:
- * every bot of the team in this process). A team record (TBlob) is one
- * standoff point answer (eval_point_pc's PEnt fields and its record, deep
- * copied with every object it reaches) in its own arena, read only after
- * it is made, with what a teammate needs to test it: the part tree of the
- * point (kinds, keys, read lists, children), the maker's map bytes on
- * every square those parts read (and the margin disks), the pill index
- * table hash and the pill + base view hash. A bot's new record goes to its
- * pending list with the tick; the first team access of a later tick takes
- * the pending lists in player order (0..15), so a look up on tick T finds
- * only records made before T, whatever thread runs first. Refcounted: a
- * job holds each record it made or used until the job goes. */
-static const unsigned char *pc_world(lua_State *L);
-#if defined(_MSC_VER)
-#include <intrin.h>
-static void tm_lock(volatile long *l) { while (_InterlockedExchange(l, 1)) { while (*l) _mm_pause(); } }
-static void tm_unlock(volatile long *l) { _InterlockedExchange(l, 0); }
-static long tm_inc(volatile long *p) { return _InterlockedIncrement(p); }
-static long tm_dec(volatile long *p) { return _InterlockedDecrement(p); }
-#else
-static void tm_lock(volatile long *l) { while (__sync_lock_test_and_set(l, 1)) { while (*l) { } } }
-static void tm_unlock(volatile long *l) { __sync_lock_release(l); }
-static long tm_inc(volatile long *p) { return __sync_add_and_fetch(p, 1); }
-static long tm_dec(volatile long *p) { return __sync_sub_and_fetch(p, 1); }
-#endif
-
-/* the output memo of team record objects (Memo.memo == -1) */
-static int tm_mget(Ev *e, Memo *m) {
-    Pt2Ctx *c = e->c;
-    if (c->tmg != c->mgen) { if (c->tmemo.n) hm_clear(&c->tmemo); c->tmg = c->mgen; return 0; }
-    HVal *v = hm_find(&c->tmemo, (uint64_t)(uintptr_t)m, 0x7EA3ull);
-    if (!v) return 0;
-    lua_rawgeti(e->L, S_MEMO, (int)v->i);
-    return 1;
-}
-static void tm_mput(Ev *e, Memo *m) {
-    Pt2Ctx *c = e->c;
-    lua_State *L = e->L;
-    if (c->tmg != c->mgen) { if (c->tmemo.n) hm_clear(&c->tmemo); c->tmg = c->mgen; }
-    int k = (int)lua_objlen(L, S_MEMO) + 1;
-    lua_pushvalue(L, -1);
-    lua_rawseti(L, S_MEMO, k);
-    int isnew;
-    HVal *v = hm_put(L, &c->tmemo, (uint64_t)(uintptr_t)m, 0x7EA3ull, &isnew);
-    v->i = k;
-}
-
-typedef struct {
-    uint8_t kind, pq; int16_t x, y, ox, oy, deg10; int slot_k; uint64_t ka, kb;
-    double pq_th, pq_dmn, pq_dmx; int rd0, nrd, ch0, nch;
-} TNode;
-typedef struct TBlob {
-    volatile long ref;
-    Arena ar;
-    uint64_t k1, k2;
-    Rec *r; int why, wa; PBox b; double w_shot, w_conf, w_nodes, w_memo;
-    TNode *nd; int nnd; uint32_t *rd; int *ci;
-    uint16_t *tsq; uint8_t *tv; int nt;
-    int pn; uint64_t ph, vh;
-    double lastuse, serial, nbytes, tick, us, cbytes;
-    int creator;
-} TBlob;
-static void tb_unref(TBlob *b) {
-    if (b && tm_dec(&b->ref) == 0) { ar_free(&b->ar); free(b); }
-}
-/* the job takes over one ref of b (0: no room, the ref is let go) */
-static int tm_hold(Job *j, TBlob *b) {
-    if (!pcc_grow((void **)&j->tb, &j->captb, j->ntb + 1, sizeof(TBlob *))) { tb_unref(b); j->dlost = 1; return 0; }
-    j->tb[j->ntb++] = b;
-    j->tb_bytes += b->nbytes;
-    return 1;
-}
-static void tm_job_free(Job *j) {
-    for (int i = 0; i < j->ntb; i++) tb_unref(j->tb[i]);
-    free(j->tb);
-    j->tb = NULL; j->ntb = j->captb = 0; j->tb_bytes = 0;
-}
-
-/* ── the stores ── */
-#define TS_N 32
-#define TS_P 16
-#define TS_CL 64
-typedef struct { TBlob *b; double tick; } TPend;
-enum { TCE_REQ = 1, TCE_TOUCH, TCE_DONE };
-typedef struct { int ev, asq; double tick; } TCev;
-typedef struct {
-    int asq, holder;
-    double since, touch, done, seen;
-    double req_t[TS_P], wait0[TS_P], last_run[TS_P];
-} TClaim;
-enum { TSS_MERGED, TSS_REPL, TSS_EVICT, TSS_EVICT_B, TSS_AGE, TSS_LAPSE_T, TSS_LAPSE_N, TSS_WON, TSS_RESET,
-       TSS_N1, TSS_N1B, TSS_N1US, TSS_N2, TSS_N2B, TSS_N2US, TSS_N4, TSS_N4B, TSS_N4US, TSS_BYTES_MAX, TSS_BYTES, TSS_N };
-static const char *s_tss_name[TSS_N] = { "merged", "repl", "evict", "evict_b", "age", "lapse_t", "lapse_n", "won", "reset",
-       "u1_n", "u1_b", "u1_us", "u2_n", "u2_b", "u2_us", "u4_n", "u4_b", "u4_us", "bytes_max", "bytes" };
-typedef struct {
-    volatile long lock;
-    int used, src; uint32_t mask; double lastacc;
-    HMap map; double bytes, serial, cap, mt, age_t, cl_n; int has_mt, members;
-    TPend *pend[TS_P]; int np[TS_P], cp[TS_P];
-    TCev *cev[TS_P]; int nce[TS_P], cce[TS_P];
-    TClaim cl[TS_CL]; int ncl;
-    HMap net1, net2, net4;
-    double st[TSS_N];
-} TStore;
-static TStore s_ts[TS_N];
-static volatile long s_tsg;
-
-static int tm_popc(uint32_t m) { int n = 0; while (m) { n += (int)(m & 1u); m >>= 1; } return n; }
-
-/* every record and claim goes (lock held) */
-static void ts_clear(TStore *s) {
-    for (int i = 0; i < s->map.cap; i++) if (s->map.u && s->map.u[i] && s->map.v[i].p) tb_unref((TBlob *)s->map.v[i].p);
-    hm_free(&s->map);
-    for (int p = 0; p < TS_P; p++) {
-        for (int i = 0; i < s->np[p]; i++) tb_unref(s->pend[p][i].b);
-        s->np[p] = 0; s->nce[p] = 0;
-    }
-    s->ncl = 0;
-    hm_free(&s->net1); hm_free(&s->net2); hm_free(&s->net4);
-    s->bytes = 0; s->has_mt = 0; s->mt = 0; s->age_t = 0;
-    s->st[TSS_RESET] += 1;
-}
-/* the store of (mask, src): found, or made (the least used one goes when
- * all are taken) */
-static TStore *ts_get(uint32_t mask, int src) {
-    tm_lock(&s_tsg);
-    TStore *f = NULL, *fr = NULL, *old = NULL;
-    for (int i = 0; i < TS_N; i++) {
-        TStore *s = &s_ts[i];
-        if (s->used && s->mask == mask && s->src == src) { f = s; break; }
-        if (!s->used && !fr) fr = s;
-        if (s->used && (!old || s->lastacc < old->lastacc)) old = s;
-    }
-    if (!f) {
-        f = fr ? fr : old;
-        tm_lock(&f->lock);
-        if (f->used) ts_clear(f);
-        f->used = 1; f->mask = mask; f->src = src; f->members = tm_popc(mask);
-        tm_unlock(&f->lock);
-    }
-    tm_unlock(&s_tsg);
-    return f;
-}
-
-static TClaim *cl_get(TStore *s, int asq, int make, double now) {
-    for (int i = 0; i < s->ncl; i++) if (s->cl[i].asq == asq) { s->cl[i].seen = now; return &s->cl[i]; }
-    if (!make) return NULL;
-    TClaim *c = NULL;
-    if (s->ncl < TS_CL) c = &s->cl[s->ncl++];
-    else {
-        /* the claim not held seen longest ago (else the oldest) */
-        for (int i = 0; i < s->ncl; i++) {
-            TClaim *q = &s->cl[i];
-            if (!c || (q->holder < 0 && c->holder >= 0) || ((q->holder < 0) == (c->holder < 0) && q->seen < c->seen)) c = q;
-        }
-    }
-    memset(c, 0, sizeof(*c));
-    c->asq = asq; c->holder = -1; c->since = c->touch = -1; c->done = -1; c->seen = now;
-    for (int p = 0; p < TS_P; p++) { c->req_t[p] = -1; c->wait0[p] = -1; c->last_run[p] = -1; }
-    return c;
-}
-
-static int tb_lt(const void *a, const void *b) {
-    const TBlob *x = *(const TBlob *const *)a, *y = *(const TBlob *const *)b;
-    if (x->lastuse != y->lastuse) return x->lastuse < y->lastuse ? -1 : 1;
-    return x->serial < y->serial ? -1 : (x->serial > y->serial);
-}
-/* drop records: the least used first, until bytes <= goal; age > 0: also
- * each record not used since now - age */
-static void ts_evict(TStore *s, double goal, double now, double age) {
-    int n = 0;
-    TBlob **a = (TBlob **)malloc(sizeof(TBlob *) * (size_t)(s->map.n + 1));
-    if (!a) return;
-    for (int i = 0; i < s->map.cap; i++) if (s->map.u[i] && s->map.v[i].p) a[n++] = (TBlob *)s->map.v[i].p;
-    qsort(a, (size_t)n, sizeof(TBlob *), tb_lt);
-    for (int i = 0; i < n; i++) {
-        TBlob *b = a[i];
-        int byage = age > 0 && b->lastuse < now - age;
-        if (!byage && !(goal >= 0 && s->bytes > goal)) break;
-        dl_hm_del(&s->map, b->k1, b->k2);
-        s->bytes -= b->nbytes;
-        s->st[byage ? TSS_AGE : TSS_EVICT] += 1;
-        if (!byage) s->st[TSS_EVICT_B] += b->nbytes;
-        tb_unref(b);
-    }
-    free(a);
-}
-
-/* the merge (lock held): the pending records and claim events of ticks
- * before now, in player order; then the claim decisions and the cap */
-static void ts_merge(lua_State *L, TStore *s, double now) {
-    if (s->has_mt && now < s->mt) ts_clear(s);          /* the ticks went back: a new game */
-    if (s->has_mt && now <= s->mt) return;
-    for (int p = 0; p < TS_P; p++) {
-        int k = 0;
-        for (int i = 0; i < s->np[p]; i++) {
-            TPend *q = &s->pend[p][i];
-            if (q->tick >= now) { s->pend[p][k++] = *q; continue; }
-            TBlob *b = q->b;
-            int isnew;
-            HVal *v = hm_put(L, &s->map, b->k1, b->k2, &isnew);
-            if (!isnew && v->p) {
-                TBlob *o = (TBlob *)v->p;
-                s->bytes -= o->nbytes;
-                s->st[TSS_REPL] += 1;
-                tb_unref(o);
-            }
-            v->p = b;
-            s->serial += 1;
-            b->serial = s->serial;
-            b->lastuse = b->tick;
-            s->bytes += b->nbytes;
-            s->st[TSS_MERGED] += 1;
-        }
-        s->np[p] = k;
-    }
-    for (int p = 0; p < TS_P; p++) {
-        int k = 0;
-        for (int i = 0; i < s->nce[p]; i++) {
-            TCev *q = &s->cev[p][i];
-            if (q->tick >= now) { s->cev[p][k++] = *q; continue; }
-            TClaim *c = cl_get(s, q->asq, q->ev != TCE_TOUCH, now);
-            if (!c) continue;
-            if (q->ev == TCE_REQ) c->req_t[p] = q->tick;
-            else if (q->ev == TCE_TOUCH) { if (c->holder == p) c->touch = q->tick; }
-            else {
-                c->done = q->tick;
-                c->last_run[p] = q->tick;
-                c->req_t[p] = -1;
-                if (c->holder == p) c->holder = -1;
-            }
-        }
-        s->nce[p] = k;
-    }
-    for (int i = 0; i < s->ncl; i++) {
-        TClaim *c = &s->cl[i];
-        if (c->holder >= 0) {
-            if (now - c->touch > 3) { c->holder = -1; s->st[TSS_LAPSE_T] += 1; }
-            else if (s->cl_n > 0 && now - c->since > s->cl_n) { c->holder = -1; s->st[TSS_LAPSE_N] += 1; }
-        }
-        for (int p = 0; p < TS_P; p++) if (c->req_t[p] >= 0 && now - c->req_t[p] > 3) c->req_t[p] = -1;
-        if (c->holder < 0) {
-            for (int p = 0; p < TS_P; p++) {
-                if (c->req_t[p] < 0) continue;
-                c->holder = p; c->since = now; c->touch = now; c->req_t[p] = -1;
-                s->st[TSS_WON] += 1;
-                break;
-            }
-        }
-    }
-    if (s->cap > 0 && s->bytes > s->cap) ts_evict(s, s->cap * 0.9, now, 0);
-    if (now - s->age_t >= 100) { s->age_t = now; ts_evict(s, -1, now, 3000); }
-    if (s->bytes > s->st[TSS_BYTES_MAX]) s->st[TSS_BYTES_MAX] = s->bytes;
-    s->st[TSS_BYTES] = s->bytes;
-    s->mt = now; s->has_mt = 1;
-}
-
-static int ts_pend_grow(void **p, int *cap, int need, size_t sz) { return pcc_grow(p, cap, need, sz); }
-
-/* the store of this evaluate (NULL: the team store is off this run) */
-static TStore *tm_store(Ev *e) {
-    if (!e->tm_on || !e->doll || !e->c || !e->c->tm_set) return NULL;
-    TStore *s = (TStore *)e->tm_st;
-    if (!s || s->mask != e->c->tm_mask || s->src != e->tm_src) { s = ts_get(e->c->tm_mask, e->tm_src); e->tm_st = s; }
-    return s;
-}
-
-/* ── the pill index table hash (indices 1..n) ── */
-static uint64_t tm_pill_h(uint64_t h, const Pill *p) {
-    h = pt_mix(h ^ (uint64_t)(p->has_mx ? 1 : 0)) + dbits(p->mx);
-    h = pt_mix(h ^ dbits(p->my)) + (uint64_t)(p->in_tank ? 3 : 5) + (uint64_t)(p->pos_unknown ? 7 : 11);
-    return pt_mix(h);
-}
-static uint64_t tm_ph(Ev *e, int n) {
-    Job *j = e->job;
-    if (n > j->npills) return 0;
-    if (n > e->tm_phn) {
-        if (n + 1 > e->tm_phcap) {
-            int nc = (j->npills + 1) * 2 + 16;
-            uint64_t *q = (uint64_t *)realloc(e->tm_ph, sizeof(uint64_t) * (size_t)nc);
-            if (!q) return 0;
-            e->tm_ph = q; e->tm_phcap = nc;
-        }
-        if (e->tm_phn == 0) e->tm_ph[0] = 0x51A7E0ull;
-        for (int k = e->tm_phn + 1; k <= n; k++) e->tm_ph[k] = tm_pill_h(e->tm_ph[k - 1], j->pills[k]);
-        e->tm_phn = n;
-    }
-    return e->tm_ph[n];
-}
-
-/* ── the value hash and the compact size of a record (the shadow check
- * and PT2_TEAM_NET_LOG). The compact size is the bytes a record would need
- * on the wire: each number in its smallest fitting form (squares 2 bytes,
- * pill indices 1, shots and times 4). ── */
-typedef struct { uint64_t h; double cb; int depth; uint64_t *gv; } RH;
-/* the shadow check: the hash after each field group of the top record */
-#define RH_G(n_) do { if (x->gv && x->depth == 1) x->gv[n_] = x->h; } while (0)
-static void rh_d(RH *x, double v) { x->h = pt_mix(x->h ^ dbits(v)) + 0x9E3779B97F4A7C15ull; }
-static void rh_i(RH *x, int64_t v) { x->h = pt_mix(x->h ^ (uint64_t)v) + 0x632BE59BD9B4E019ull; }
-static void rh_ray(RH *x, const Ray *r) {
-    if (!r) { rh_i(x, -7); x->cb += 1; return; }
-    if (++x->depth > 64) { x->depth--; return; }
-    rh_d(x, r->angle); rh_i(x, r->tank); rh_d(x, r->t); rh_i(x, r->link); rh_d(x, r->link_t);
-    rh_d(x, r->cover); rh_d(x, r->front); rh_i(x, r->n_sq); rh_i(x, r->n_block);
-    for (int i = 0; r->sq && i < r->n_sq; i++) { rh_i(x, r->sq[i]); if (r->sq_t) rh_d(x, r->sq_t[i]); }
-    for (int i = 0; r->blk && i < r->n_block; i++) {
-        const Blk *b = r->blk[i];
-        if (!b) { rh_i(x, -9); continue; }
-        rh_i(x, b->sq); rh_d(x, b->shots); rh_i(x, b->kind); rh_d(x, b->t); rh_i(x, b->pill);
-    }
-    rh_d(x, r->end_x); rh_d(x, r->end_y); rh_i(x, r->X); rh_i(x, r->own_blk); rh_i(x, r->cut_blk);
-    rh_i(x, r->cut_front); rh_i(x, r->cut); rh_i(x, r->has_bar); rh_d(x, r->bar); rh_i(x, r->link_cover); rh_i(x, r->ok);
-    x->cb += 40 + 6.0 * r->n_sq + 12.0 * r->n_block;
-    rh_ray(x, r->src);
-    x->depth--;
-}
-static void rh_pl(RH *x, const PList *l) {
-    if (!l) { rh_i(x, -3); x->cb += 1; return; }
-    rh_i(x, l->n);
-    for (int i = 0; l->v && i < l->n; i++) rh_i(x, l->v[i]);
-    x->cb += 1 + (double)l->n;
-}
-static void rh_lane(RH *x, const Lane *l) {
-    if (!l) { rh_i(x, -4); x->cb += 1; return; }
-    rh_i(x, l->n);
-    for (int i = 0; l->v && i < l->n; i++) rh_i(x, l->v[i]);
-    x->cb += 1 + 2.0 * l->n;
-}
-static void rh_extra(RH *x, const Extra *l) {
-    if (!l) { rh_i(x, -5); x->cb += 1; return; }
-    rh_i(x, l->n);
-    for (int i = 0; i < l->n; i++) { if (l->sq) rh_i(x, l->sq[i]); if (l->shots) rh_d(x, l->shots[i]); }
-    x->cb += 1 + 6.0 * l->n;
-}
-static void rh_rec(RH *x, const Rec *r) {
-    if (!r) { rh_i(x, -1); x->cb += 1; return; }
-    if (++x->depth > 64) { x->depth--; return; }
-    rh_d(x, r->px); rh_d(x, r->py); rh_d(x, r->nudge_wu); RH_G(0);
-    rh_pl(x, r->T); RH_G(1);
-    if (r->rays) { rh_i(x, r->rays->n); for (int i = 0; r->rays->v && i < r->rays->n; i++) rh_ray(x, r->rays->v[i]); }
-    else rh_i(x, -2); RH_G(2);
-    rh_pl(x, r->chain); rh_i(x, r->chain_mode); rh_i(x, r->aim_idx);
-    rh_lane(x, r->lane); RH_G(3);
-    if (r->clear) { rh_i(x, r->clear->n); for (int i = 0; i < r->clear->n && i < PT2_MAXAIMS; i++) rh_i(x, r->clear->v[i]); x->cb += 1 + r->clear->n; }
-    else rh_i(x, -6); RH_G(4);
-    if (r->lanes) {
-        rh_i(x, r->lanes->n);
-        for (int i = 0; i < r->lanes->n && i < PT2_MAXAIMS; i++) { rh_i(x, r->lanes->ai[i]); rh_lane(x, r->lanes->ln[i]); }
-    } else rh_i(x, -8); RH_G(5);
-    rh_d(x, r->aims_done);
-    rh_extra(x, r->extra_in);
-    rh_i(x, r->covered); RH_G(6);
-    if (r->uncovered) { rh_i(x, r->uncovered->n); for (int i = 0; r->uncovered->v && i < r->uncovered->n; i++) rh_i(x, r->uncovered->v[i]); x->cb += 1 + r->uncovered->n; }
-    rh_i(x, r->safe); rh_i(x, r->max_ok); rh_d(x, r->kills); rh_i(x, r->ally_cover); RH_G(7);
-    rh_d(x, r->need); rh_d(x, r->have); rh_d(x, r->depth); rh_i(x, r->finish); rh_i(x, (int64_t)r->flags); RH_G(8);
-    rh_d(x, r->omx); rh_d(x, r->omy); rh_d(x, r->deg); rh_d(x, r->cx); rh_d(x, r->cy);
-    rh_d(x, r->mx); rh_d(x, r->my); rh_d(x, r->radius); rh_d(x, r->base); RH_G(9);
-    if (r->plan) {
-        rh_i(x, r->plan->n);
-        for (int i = 0; r->plan->v && i < r->plan->n; i++) {
-            const PlanE *p = &r->plan->v[i];
-            rh_i(x, p->sq); rh_d(x, p->mx); rh_d(x, p->my); rh_d(x, p->shots); rh_i(x, p->kind_pill);
-        }
-        x->cb += 1 + 9.0 * r->plan->n;
-    }
-    rh_extra(x, r->extra); RH_G(10);
-    rh_d(x, r->n_built); rh_d(x, r->blk); rh_d(x, r->score); rh_d(x, r->tier_min); rh_i(x, r->in_band); rh_d(x, r->leeway); RH_G(11);
-    if (r->lpts) for (int i = 0; i < 8; i++) { rh_d(x, r->lpts[i].x); rh_d(x, r->lpts[i].y); rh_i(x, r->lpts[i].ok); rh_i(x, r->lpts[i].why); rh_i(x, r->lpts[i].why_arg); }
-    if (r->hold) { rh_d(x, r->hold->fx); rh_d(x, r->hold->fy); rh_d(x, r->hold->d); rh_i(x, r->hold->safe); rh_i(x, r->hold->why_pill); x->cb += 16; }
-    rh_i(x, r->start_now); rh_d(x, r->exposure); rh_d(x, r->shells_through); rh_i(x, r->start_why); RH_G(12);
-    for (int i = 0; r->sp && i < r->n_sp; i++) {
-        rh_d(x, r->sp[i].mx); rh_d(x, r->sp[i].my); rh_d(x, r->sp[i].cover_now); rh_i(x, r->sp[i].np);
-        for (int q = 0; r->sp[i].pl && q < r->sp[i].np; q++) { rh_d(x, r->sp[i].pl[q].mx); rh_d(x, r->sp[i].pl[q].my); rh_d(x, r->sp[i].pl[q].shots); }
-        x->cb += 8 + 8.0 * (r->sp[i].np > 0 ? r->sp[i].np : 0);
-    }
-    for (int i = 0; r->sc && i < r->n_sc; i++) {
-        rh_d(x, r->sc[i].mx); rh_d(x, r->sc[i].my); rh_d(x, r->sc[i].cover_now); rh_i(x, r->sc[i].has_to); rh_d(x, r->sc[i].to);
-        rh_i(x, r->sc[i].np); rh_i(x, r->sc[i].has_count); rh_i(x, r->sc[i].count);
-        for (int q = 0; r->sc[i].pl && q < r->sc[i].np; q++) { rh_d(x, r->sc[i].pl[q].mx); rh_d(x, r->sc[i].pl[q].my); rh_d(x, r->sc[i].pl[q].shots); }
-        x->cb += 14 + 8.0 * (r->sc[i].np > 0 ? r->sc[i].np : 0);
-    }
-    rh_d(x, r->kmax); RH_G(13);
-    for (int i = 0; r->xc && i < r->n_xc; i++) { rh_d(x, r->xc[i].sq); rh_d(x, r->xc[i].mx); rh_d(x, r->xc[i].my); rh_d(x, r->xc[i].shots); x->cb += 10; }
-    if (r->wb) {
-        rh_i(x, r->wb->nf);
-        for (int i = 0; r->wb->forbid && i < r->wb->nf; i++) rh_i(x, r->wb->forbid[i]);
-        x->cb += 2 + 2.0 * r->wb->nf;
-        for (int i = 0; r->wb->U && i < r->wb->nU; i++) {
-            const UBase *u = &r->wb->U[i];
-            rh_ray(x, u->r); rh_d(x, u->need); rh_i(x, u->n_on);
-            for (int q = 0; q < u->n_on; q++) { if (u->on_sq) rh_i(x, u->on_sq[q]); if (u->on_v) rh_d(x, u->on_v[q]); }
-            x->cb += 6 + 6.0 * u->n_on;
-        }
-    }
-    if (r->sm) {
-        rh_i(x, r->sm->n);
-        for (int i = 0; i < r->sm->n; i++) { if (r->sm->sq) rh_i(x, r->sm->sq[i]); if (r->sm->v) rh_i(x, r->sm->v[i]); }
-        x->cb += 2 + 3.0 * r->sm->n;
-    }
-    rh_d(x, r->a_need); rh_d(x, r->a_bar); rh_d(x, r->lb); rh_d(x, r->kmin); rh_i(x, r->aimnb);
-    rh_d(x, r->bp_tier); rh_d(x, r->wall_far); RH_G(14);
-    x->cb += 160;
-    rh_rec(x, r->done);
-    x->depth--;
-}
-
-/* ── the part tree of a point (its subtree in the maker's pcc) ── */
-typedef struct { PObj **v; int n, cap; int nrd, nch; PObj **a; int na, capa; int *rs; int nrs, caprs; } TWalk;
-static void tw_add(Job *j, TWalk *w, PObj *o) {
-    if (!o || o->vis == j->dvis) return;
-    o->vis = j->dvis;
-    if (!pcc_grow((void **)&w->v, &w->cap, w->n + 1, sizeof(PObj *))) return;
-    w->v[w->n++] = o;
-    w->nrd += o->nrd; w->nch += o->nch;
-    for (int i = 0; i < o->nch; i++) tw_add(j, w, o->ch[i]);
-}
-/* the context of a point (its read squares only, not its parts): the
- * open parts on the stack, the context part (a FILT / POST at the ring
- * angle, or the A level), the A level and the A level's wedge sets (CWM,
- * AWS). A point's shot walk reads the wedge stamps, so its record is good
- * only while these squares are the same. */
-static void tw_anc1(Job *j, TWalk *w, PObj *o) {
-    if (!o || o->vis == j->dvis) return;
-    o->vis = j->dvis;
-    if (!pcc_grow((void **)&w->a, &w->capa, w->na + 1, sizeof(PObj *))) return;
-    w->a[w->na++] = o;
-}
-static void tw_anc(Ev *e, TWalk *w) {
-    Job *j = e->job;
-    for (int i = 0; i < e->pcc_n; i++) tw_anc1(j, w, e->pcc_stk[i]);
-    tw_anc1(j, w, e->pcc_ctx);
-    PObj *al = e->pcc_alev;
-    tw_anc1(j, w, al);
-    for (int i = 0; al && i < al->nch; i++) {
-        PObj *c = al->ch[i];
-        if (c && (c->kind == PO_CWM || c->kind == PO_AWS)) tw_anc1(j, w, c);
-    }
-}
-
-/* the squares of the record's rays (a ray keeps its squares in sq, not
- * as part reads): its views, their base rays, the wall bases' rays and
- * the plan's record */
-static void tw_ray(TWalk *w, const Ray *r, int depth) {
-    for (; r && depth < 8; r = r->src, depth++)
-        for (int i = 0; r->sq && i < r->n_sq; i++) {
-            if (!pcc_grow((void **)&w->rs, &w->caprs, w->nrs + 1, sizeof(int))) return;
-            w->rs[w->nrs++] = (int)r->sq[i];
-        }
-}
-static void tw_rec(TWalk *w, const Rec *r, int depth) {
-    if (!r || depth > 8) return;
-    for (int i = 0; r->rays && r->rays->v && i < r->rays->n; i++) tw_ray(w, r->rays->v[i], 0);
-    for (int i = 0; r->wb && r->wb->U && i < r->wb->nU; i++) tw_ray(w, r->wb->U[i].r, 0);
-    tw_rec(w, r->done, depth + 1);
-}
-
-/* the squares to test on the map: the read squares of the parts and of
- * the context, the margin disks of a point and its origin, a ray or wedge
- * set's centre, a plan's box + margin (bm: a bit per square, cleared
- * after) */
-static int tw_squares(Ev *e, const TWalk *w, int **out) {
-    if (!e->tm_bm) { e->tm_bm = (uint32_t *)calloc(PT2_MAP_SQ / 32, sizeof(uint32_t)); if (!e->tm_bm) return -1; }
-    uint32_t *bm = e->tm_bm;
-    int *v = NULL, n = 0, cap = 0, bad = 0;
-    int mr = (int)ceil(e->tm_margin);
-    double m2 = e->tm_margin * e->tm_margin;
-#define TW_SQ(s_) do { int s__ = (s_); if (!bad && s__ >= 0 && s__ < PT2_MAP_SQ && !(bm[s__ >> 5] & (1u << (s__ & 31)))) {         if (!pcc_grow((void **)&v, &cap, n + 1, sizeof(int))) bad = 1;         else { bm[s__ >> 5] |= 1u << (s__ & 31); v[n++] = s__; } } } while (0)
-    for (int i = 0; i < w->nrs && !bad; i++) TW_SQ(w->rs[i]);
-    for (int i = 0; i < w->na && !bad; i++) {
-        const PObj *o = w->a[i];
-        for (int r = 0; r < o->nrd; r++) TW_SQ((int)(o->rd[r] >> 8));
-        if ((o->kind == PO_RAY || o->kind == PO_CWM) && o->x >= 0 && o->y >= 0) TW_SQ(o->y * 256 + o->x);
-    }
-    for (int i = 0; i < w->n && !bad; i++) {
-        const PObj *o = w->v[i];
-        int x0 = 256, y0 = 256, x1 = -1, y1 = -1;
-        for (int r = 0; r < o->nrd; r++) {
-            int sq = (int)(o->rd[r] >> 8);
-            TW_SQ(sq);
-            int x = sq & 255, y = sq >> 8;
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            if (y > y1) y1 = y;
-        }
-        if ((o->kind == PO_RAY || o->kind == PO_CWM) && o->x >= 0 && o->y >= 0) TW_SQ(o->y * 256 + o->x);
-        if (o->kind == PO_POINT) {
-            int cx[2] = { o->x, o->ox }, cy[2] = { o->y, o->oy };
-            for (int q = 0; q < 2; q++) {
-                if (cx[q] < 0) continue;
-                for (int dy = -mr; dy <= mr; dy++) for (int dx = -mr; dx <= mr; dx++) {
-                    if ((double)(dx * dx + dy * dy) > m2) continue;
-                    int x = cx[q] + dx, y = cy[q] + dy;
-                    if (x >= 0 && x <= 255 && y >= 0 && y <= 255) TW_SQ(y * 256 + x);
-                }
-            }
-        }
-        if (o->kind == PO_PLAN && x1 >= 0) {
-            for (int y = y0 - mr; y <= y1 + mr; y++) for (int x = x0 - mr; x <= x1 + mr; x++)
-                if (x >= 0 && x <= 255 && y >= 0 && y <= 255) TW_SQ(y * 256 + x);
-        }
-    }
-#undef TW_SQ
-    for (int i = 0; i < n; i++) bm[v[i] >> 5] = 0;
-    if (bad) { free(v); return -1; }
-    *out = v;
-    return n;
-}
-
-/* a team record of a new point (r in e->ar or the slot arena; po its part) */
-static TBlob *tm_make(Ev *e, Rec *r, PObj *po, uint64_t k1, uint64_t k2, int why, int wa, const PBox *b,
-                      double ws, double wc, double wn, double wm, double us) {
-    lua_State *L = e->L;
-    Job *j = e->job;
-    const unsigned char *m = pc_world(L);
-    if (!m) return NULL;
-    /* no part tree: no read squares to test, no team record */
-    if (!po) return NULL;
-    TWalk w; memset(&w, 0, sizeof(w));
-    if (po) { j->dvis++; tw_add(j, &w, po); tw_anc(e, &w); }
-    tw_rec(&w, r, 0);
-    int *sq = NULL;
-    int nt = tw_squares(e, &w, &sq);
-    free(w.a); free(w.rs);
-    if (nt < 0) { free(w.v); return NULL; }
-    /* a square the record reads changed in this group run (a run goes
-     * over ticks): its parts may be of the older map, so it is not shared */
-    if (j->dacc) for (int i = 0; i < nt; i++) if (j->dacc[sq[i]]) {
-        e->c->tst[TST_PUB_MIX] += 1;
-        free(w.v); free(sq);
-        return NULL;
-    }
-    /* pass 1: the record's bytes (a copy to scratch) */
-    double rb = 0;
-    if (r) {
-        Arena *t = &e->tm_tmp;
-        if (!t->csz) t->csz = (size_t)256 * 1024;
-        if (t->head) { t->head->used = 0; t->cur = t->head; t->ntot = 0; }
-        Rl x; memset(&x, 0, sizeof(x));
-        x.e = e; x.dst = t; x.map = &e->tm_rl; x.all = 1;
-        if (e->tm_rl.n) hm_clear(&e->tm_rl);
-        rl_rec(&x, r);
-        rb = t->ntot;
-    }
-    size_t ex = (size_t)w.n * sizeof(TNode) + (size_t)w.nrd * sizeof(uint32_t) + (size_t)w.nch * sizeof(int)
-              + (size_t)nt * (sizeof(uint16_t) + 1) + 6 * 16;
-    TBlob *tb = (TBlob *)calloc(1, sizeof(TBlob));
-    if (!tb) { free(w.v); free(sq); return NULL; }
-    tb->ar.csz = (size_t)rb + ex + 256;
-    if (r) {
-        Rl x; memset(&x, 0, sizeof(x));
-        x.e = e; x.dst = &tb->ar; x.map = &e->tm_rl; x.all = 1;
-        if (e->tm_rl.n) hm_clear(&e->tm_rl);
-        tb->r = rl_rec(&x, r);
-    }
-    tb->nnd = w.n;
-    if (w.n) {
-        tb->nd = (TNode *)ar_alloc(L, &tb->ar, sizeof(TNode) * (size_t)w.n);
-        tb->rd = (uint32_t *)ar_alloc(L, &tb->ar, sizeof(uint32_t) * (size_t)(w.nrd > 0 ? w.nrd : 1));
-        tb->ci = (int *)ar_alloc(L, &tb->ar, sizeof(int) * (size_t)(w.nch > 0 ? w.nch : 1));
-        if (e->tm_rl.n) hm_clear(&e->tm_rl);
-        for (int i = 0; i < w.n; i++) {
-            int isnew;
-            HVal *v = hm_put(L, &e->tm_rl, (uint64_t)(uintptr_t)w.v[i], 0x70B1ull, &isnew);
-            v->i = i;
-        }
-        int ri = 0, cii = 0;
-        for (int i = 0; i < w.n; i++) {
-            const PObj *o = w.v[i];
-            TNode *t = &tb->nd[i];
-            memset(t, 0, sizeof(*t));
-            t->kind = o->kind; t->pq = o->pq; t->x = o->x; t->y = o->y; t->ox = o->ox; t->oy = o->oy;
-            t->deg10 = o->deg10; t->slot_k = o->slot_k; t->ka = o->ka; t->kb = o->kb;
-            if (o->big) { t->pq_th = o->pq_th; t->pq_dmn = o->pq_dmn; t->pq_dmx = o->pq_dmx; }
-            t->rd0 = ri; t->nrd = o->nrd;
-            if (o->nrd) memcpy(tb->rd + ri, o->rd, sizeof(uint32_t) * (size_t)o->nrd);
-            ri += o->nrd;
-            t->ch0 = cii; t->nch = 0;
-            for (int c = 0; c < o->nch; c++) {
-                HVal *v = o->ch[c] ? hm_find(&e->tm_rl, (uint64_t)(uintptr_t)o->ch[c], 0x70B1ull) : NULL;
-                if (!v) continue;
-                tb->ci[cii++] = (int)v->i;
-                t->nch++;
-            }
-        }
-        hm_clear(&e->tm_rl);
-    }
-    tb->nt = nt;
-    if (nt) {
-        tb->tsq = (uint16_t *)ar_alloc(L, &tb->ar, sizeof(uint16_t) * (size_t)nt);
-        tb->tv = (uint8_t *)ar_alloc(L, &tb->ar, (size_t)nt);
-        for (int i = 0; i < nt; i++) { tb->tsq[i] = (uint16_t)sq[i]; tb->tv[i] = m[sq[i]]; }
-    }
-    free(sq); free(w.v);
-    tb->k1 = k1; tb->k2 = k2; tb->why = why; tb->wa = wa; tb->b = *b;
-    tb->w_shot = ws; tb->w_conf = wc; tb->w_nodes = wn; tb->w_memo = wm;
-    tb->pn = j->npills; tb->ph = tm_ph(e, j->npills); tb->vh = e->tm_vh;
-    tb->tick = e->c->tm_now; tb->us = us; tb->creator = e->c->tm_pn;
-    tb->nbytes = sizeof(TBlob) + ar_bytes(&tb->ar);
-    if (e->tm_net) {   /* the compact size: PT2_TEAM_NET_LOG only (a walk of the whole record) */
-        RH h; memset(&h, 0, sizeof(h));
-        rh_rec(&h, tb->r);
-        tb->cbytes = h.cb + 24.0 * tb->nnd + 3.0 * (tb->nt + (w.nrd > 0 ? w.nrd : 0)) + 32;
-    }
-    tb->ref = 1;
-    return tb;
-}
-
-/* the record goes to this bot's pending list (one more ref) */
-static void tm_pub(Ev *e, TStore *s, TBlob *tb) {
-    int p = e->c->tm_pn;
-    if (p < 0 || p >= TS_P) return;
-    tm_inc(&tb->ref);
-    tm_lock(&s->lock);
-    if (s->mask == e->c->tm_mask && ts_pend_grow((void **)&s->pend[p], &s->cp[p], s->np[p] + 1, sizeof(TPend))) {
-        s->pend[p][s->np[p]].b = tb; s->pend[p][s->np[p]].tick = e->c->tm_now; s->np[p]++;
-        tm_unlock(&s->lock);
-    } else {
-        tm_unlock(&s->lock);
-        tb_unref(tb);
-    }
-    e->c->tst[TST_PUB] += 1; e->c->tst[TST_PUB_BYTES] += tb->nbytes;
-    if (tb->nbytes > e->c->tst[TST_PUB_BIG]) e->c->tst[TST_PUB_BIG] = tb->nbytes;
-}
-
-/* the team record of (k1, k2), with a ref (NULL: none) */
-static TBlob *tm_find(Ev *e, TStore *s, uint64_t k1, uint64_t k2) {
-    double now = e->c->tm_now;
-    TBlob *b = NULL;
-    tm_lock(&s->lock);
-    if (s->mask == e->c->tm_mask) {
-        s->lastacc = now;
-        if (e->tm_cap > 0) s->cap = e->tm_cap * (s->members > 0 ? s->members : 1);
-        ts_merge(e->L, s, now);
-        HVal *v = hm_find(&s->map, k1, k2);
-        if (v && v->p) {
-            b = (TBlob *)v->p;
-            tm_inc(&b->ref);
-            if (now > b->lastuse) b->lastuse = now;
-        }
-    }
-    tm_unlock(&s->lock);
-    return b;
-}
-
-/* may this bot use team record b? 0: yes, else the TST_RJ_* why */
-static int tm_check(Ev *e, const TBlob *b) {
-    Job *j = e->job;
-    if (b->pn > j->npills) return TST_RJ_PILLN;
-    if (tm_ph(e, b->pn) != b->ph) return TST_RJ_PILL;
-    if (b->vh != e->tm_vh) return TST_RJ_VIEW;
-    const unsigned char *m = pc_world(e->L);
-    if (!m) return TST_RJ_TERR;
-    for (int i = 0; i < b->nt; i++) if (m[b->tsq[i]] != b->tv[i]) return TST_RJ_TERR;
-    if (pc_tank_in(e, &b->b)) return TST_RJ_TANK;
-    return 0;
-}
-
-/* this bot's own parts for team record b (its point part, NULL: none): a
- * part of this job with the same key is used as it is when it is a context
- * part or its store entry is live; else it is made (again) from b */
-static PObj *tm_nodes(Ev *e, const TBlob *b) {
-    if (!e->pcc_run || !b->nnd || !e->job->pcc) return NULL;
-    Job *j = e->job;
-    PccJob *pj = j->pcc;
-    PObj **loc = (PObj **)malloc(sizeof(PObj *) * (size_t)b->nnd);
-    unsigned char *fr = (unsigned char *)calloc((size_t)b->nnd, 1);
-    if (!loc || !fr) { free(loc); free(fr); j->dlost = 1; return NULL; }
-    for (int i = 0; i < b->nnd; i++) {
-        const TNode *t = &b->nd[i];
-        HVal *v = hm_find(&pj->om, pt_mix(t->ka + (uint64_t)t->kind * 0x9E3779B97F4A7C15ull), t->kb);
-        PObj *o = v ? (PObj *)v->p : NULL;
-        int reuse = 0;
-        if (o && i > 0) {
-            if (t->kind != PO_RAY && t->kind != PO_POINT && t->kind != PO_PLAN) reuse = 1;
-            else {
-                HMap *sm = t->kind == PO_RAY ? &j->rays : (t->kind == PO_POINT ? &j->pts : &j->pls);
-                HVal *sv = hm_find(sm, t->ka, t->kb);
-                reuse = sv && sv->p;
-            }
-        }
-        if (!reuse) {
-            o = pcc_obj(e, t->kind, t->ka, t->kb, 1);
-            if (!o) { free(loc); free(fr); j->dlost = 1; return NULL; }
-            o->slot_k = t->slot_k; o->x = t->x; o->y = t->y; o->ox = t->ox; o->oy = t->oy; o->deg10 = t->deg10;
-            o->pq = t->pq;
-            if (o->big) { o->pq_th = t->pq_th; o->pq_dmn = t->pq_dmn; o->pq_dmx = t->pq_dmx; }
-            else o->pq = 0;
-            if (t->nrd) {
-                if (!pcc_grow((void **)&o->rd, &o->caprd, t->nrd, sizeof(uint32_t))) { free(loc); free(fr); j->dlost = 1; return NULL; }
-                memcpy(o->rd, b->rd + t->rd0, sizeof(uint32_t) * (size_t)t->nrd);
-            }
-            o->nrd = o->nsrt = t->nrd;
-            fr[i] = 1;
-        }
-        loc[i] = o;
-    }
-    for (int i = 0; i < b->nnd; i++) {
-        if (!fr[i]) continue;
-        const TNode *t = &b->nd[i];
-        for (int c = 0; c < t->nch; c++) pcc_child(e, loc[i], loc[b->ci[t->ch0 + c]]);
-    }
-    PObj *root = loc[0];
-    free(loc); free(fr);
-    return root;
-}
-
-/* PT2_TEAM_DOLL_SHADOW: the point made fresh (no store, no parts, the
- * work counts put back) against team record b. 1: the same. */
-static Rec *eval_point(Ev *e, double px, double py, Extra *extra, int aim_fixed, int nudge, int exact, int lazy, int *why, int *why_arg);
-static int tm_shadow(Ev *e, const TBlob *b, double px, double py, int aim_fixed, int nudge, int lazy) {
-    size_t o0 = offsetof(Ev, sq_reads), o1 = offsetof(Ev, memo_nodes) + sizeof(double);
-    unsigned char sv[1024];
-    if (o1 - o0 > sizeof(sv)) return 1;
-    memcpy(sv, (unsigned char *)e + o0, o1 - o0);
-    double ne = e->n_eval, nr = e->n_reject;
-    int rbo = e->rb_on, rbi = e->rb_inf, rba = e->rb_any;
-    double bx0 = e->rb_x0, by0 = e->rb_y0, bx1 = e->rb_x1, by1 = e->rb_y1;
-    int pr = e->pcc_run;
-    Arena *save = e->arp;
-    e->pcc_run = 0; e->tm_shrun = 1; e->arp = &e->ar;
-    int why = 0, wa = 0;
-    Rec *r = eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, &why, &wa);
-    e->pcc_run = pr; e->tm_shrun = 0; e->arp = save;
-    memcpy((unsigned char *)e + o0, sv, o1 - o0);
-    e->n_eval = ne; e->n_reject = nr;
-    e->rb_on = rbo; e->rb_inf = rbi; e->rb_any = rba;
-    e->rb_x0 = bx0; e->rb_y0 = by0; e->rb_x1 = bx1; e->rb_y1 = by1;
-    RH h1, h2; memset(&h1, 0, sizeof(h1)); memset(&h2, 0, sizeof(h2));
-    uint64_t g1[16], g2[16];
-    memset(g1, 0, sizeof(g1)); memset(g2, 0, sizeof(g2));
-    h1.gv = g1; h2.gv = g2;
-    if (r) { r->ck1 = b->k1; r->ck2 = b->k2; r->has_ck = 1; }
-    rh_rec(&h1, r); rh_rec(&h2, b->r);
-    int g0 = -1;
-    for (int g = 0; g < 15 && g0 < 0; g++) if (g1[g] != g2[g]) g0 = g;
-    int same = why == b->why && wa == b->wa && h1.h == h2.h && (r == NULL) == (b->r == NULL);
-    e->c->tst[TST_SH_N] += 1;
-    if (!same) {
-        e->c->tst[TST_SH_BAD] += 1;
-        if (e->c->tst[TST_SH_BAD] <= 50)
-            fprintf(stderr, "PT2_TEAM_SHADOW bad p=%d t=%.0f maker=%d made=%.0f nnd=%d nt=%d pcc=%d grp=%d pt=(%.0f,%.0f) why=%d/%d wa=%d/%d rec=%d/%d h=%016llx/%016llx\n",
-                e->c->tm_pn, e->c->tm_now, b->creator, b->tick, b->nnd, b->nt, e->pcc_run, g0, px, py, why, b->why, wa, b->wa, r != NULL, b->r != NULL,
-                (unsigned long long)h1.h, (unsigned long long)h2.h);
-        /* the first ray that differs (its view and its base ray) */
-        if (g0 == 2 && r && b->r && r->rays && b->r->rays && e->c->tst[TST_SH_BAD] <= 50) {
-            for (int i = 0; i < r->rays->n && i < b->r->rays->n; i++) {
-                const Ray *a1 = r->rays->v[i], *a2 = b->r->rays->v[i];
-                RH q1, q2; memset(&q1, 0, sizeof(q1)); memset(&q2, 0, sizeof(q2));
-                rh_ray(&q1, a1); rh_ray(&q2, a2);
-                if (q1.h == q2.h) continue;
-                for (int k = 0; k < 2; k++) {
-                    const Ray *v = k ? a2 : a1;
-                    const Ray *sr = v ? v->src : NULL;
-                    fprintf(stderr, "PT2_TEAM_SHADOW ray %s i=%d X=%d ang=%.4f tank=%d t=%.0f link=%d lt=%.0f cov=%.2f fr=%.2f nsq=%d nb=%d end=(%.0f,%.0f) cut=%d ok=%d bar=%.2f"
-                            " | src X=%d tank=%d t=%.0f link=%d cov=%.2f fr=%.2f nsq=%d nb=%d end=(%.0f,%.0f)\n",
-                            k ? "rec" : "new", i, v ? v->X : -1, v ? v->angle : 0, v ? v->tank : -1, v ? v->t : 0, v ? v->link : -1,
-                            v ? v->link_t : 0, v ? v->cover : 0, v ? v->front : 0, v ? v->n_sq : -1, v ? v->n_block : -1,
-                            v ? v->end_x : 0, v ? v->end_y : 0, v ? v->cut : -1, v ? v->ok : -1, v ? v->bar : 0,
-                            sr ? sr->X : -1, sr ? sr->tank : -1, sr ? sr->t : 0, sr ? sr->link : -1, sr ? sr->cover : 0,
-                            sr ? sr->front : 0, sr ? sr->n_sq : -1, sr ? sr->n_block : -1, sr ? sr->end_x : 0, sr ? sr->end_y : 0);
-                    for (int q = 0; v && q < v->n_block && q < 8; q++) if (v->blk && v->blk[q])
-                        fprintf(stderr, "PT2_TEAM_SHADOW blk %s q=%d sq=%lld shots=%.2f kind=%d t=%.0f pill=%d\n", k ? "rec" : "new", q,
-                                (long long)v->blk[q]->sq, v->blk[q]->shots, v->blk[q]->kind, v->blk[q]->t, v->blk[q]->pill);
-                }
-                break;
-            }
-        }
-    }
-    return same;
-}
-
-/* PT2_TEAM_NET_LOG: a unique record per team (log only); key, compact
- * bytes and C us */
-static void tm_net_unique(Ev *e, int lvl, uint64_t a, uint64_t b, double cb, double us) {
-    if (!e->c || !e->c->tm_set) return;
-    TStore *s = (TStore *)e->tm_st;
-    if (!s || s->mask != e->c->tm_mask || s->src != e->tm_src) { s = ts_get(e->c->tm_mask, e->tm_src); e->tm_st = s; }
-    tm_lock(&s->lock);
-    if (s->mask == e->c->tm_mask) {
-        HMap *m = lvl == 1 ? &s->net1 : (lvl == 2 ? &s->net2 : &s->net4);
-        int o = lvl == 1 ? TSS_N1 : (lvl == 2 ? TSS_N2 : TSS_N4);
-        int isnew;
-        HVal *v = hm_put(e->L, m, a, b, &isnew);
-        if (isnew) { v->i = 1; s->st[o] += 1; s->st[o + 1] += cb; s->st[o + 2] += us; }
-        /* a big set starts again (the uniques of about one game minute) */
-        if (m->n > 200000) hm_clear(m);
-    }
-    tm_unlock(&s->lock);
-}
-
 /* eval_point(px, py, NULL, aim_fixed, nudge, 0, lazy) through the store */
 static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge, int lazy,
                           int *why, int *why_arg) {
     if (!e->pc_on) return eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, why, why_arg);
     uint64_t k1, k2;
-    HB(P_hit_key);
     pc_key(e, px, py, aim_fixed, nudge, lazy, &k1, &k2);
-    HVal *hv = (e->dl_skip & 17) ? NULL : hm_find(&e->job->pts, k1, k2);
-    int tin_ = hv && hv->p ? pc_tank_in(e, &((PEnt *)hv->p)->b) : 0;
-    HE();
-    DlEv *dle = dle_of(e);
-    DlRec dlr;
-    uint64_t dlk = 0, dll = 0;
-    double dlf = (double)aim_fixed * 4 + (nudge ? 2 : 0) + (lazy ? 1 : 0);
-    if (dle) {
-        dlk = dle_k(dle_k(dle_k(e->dle_csig, px), py), dlf);
-        dll = dle_k(dle_k(dle_k(0x706f696e74000001ull + (uint64_t)e->dle_asq, px), py), dlf);
-        dle_rec0(e, &dlr, DLV_PT);
-        dlr.osq = (uint16_t)((int)floor(py / 256) * 256 + (int)floor(px / 256));
-        dlr.deg10 = (uint16_t)(e->pcc_deg >= 0 ? (int)floor(e->pcc_deg * 10 + 0.5) : 0xFFFF);
-        dlr.field = (uint8_t)dlf;
-    }
-    /* PT2_TEAM_DOLL: a miss in our own store looks in the team store */
-    if (!(hv && hv->p) && e->tm_on && !(e->dl_skip & 17)) {
-        TStore *ts = tm_store(e);
-        TBlob *tb = ts ? tm_find(e, ts, k1, k2) : NULL;
-        if (ts) e->c->tst[TST_LOOK] += 1;
-        if (ts && !tb) e->c->tst[TST_MISS] += 1;
-        if (tb) {
-            int rj = tm_check(e, tb);
-            if (rj) { e->c->tst[rj] += 1; tb_unref(tb); }
-            else {
-                PObj *root = e->pcc_run ? tm_nodes(e, tb) : NULL;
-                int tsi;
-                Arena *tdar = dl_arena(e, &tsi);
-                Arena *tsave = e->arp;
-                e->arp = tdar;
-                PEnt *tpe = NEW(e, PEnt);
-                e->arp = tsave;
-                memset(tpe, 0, sizeof(*tpe));
-                tpe->r = tb->r; tpe->why = tb->why; tpe->wa = tb->wa; tpe->b = tb->b; tpe->si = tsi; tpe->po = root;
-                tpe->w_shot = tb->w_shot; tpe->w_conf = tb->w_conf; tpe->w_nodes = tb->w_nodes; tpe->w_memo = tb->w_memo;
-                if (e->tm_sh) tm_shadow(e, tb, px, py, aim_fixed, nudge, lazy);
-                double hus = tb->us;
-                if (tm_hold(e->job, tb)) {
-                    int isnew;
-                    hv = hm_put(e->L, &e->job->pts, k1, k2, &isnew);
-                    hv->p = tpe;
-                    tin_ = 0;
-                    e->c->tst[TST_HIT] += 1;
-                    e->c->tst[TST_HIT_US] += hus;
-                }
-            }
-        }
-    }
+    HVal *hv = hm_find(&e->job->pts, k1, k2);
     if (hv && hv->p) {
         PEnt *pe = (PEnt *)hv->p;
-        if (!tin_) {
+        if (!pc_tank_in(e, &pe->b)) {
             e->pc_eh += 1;
-            dm_hit(e->L, e->job, DMK_PT, k1, k2);
-            if (dle) {
-                PObj *po = e->pcc_run ? (PObj *)NULL : NULL;
-                HVal *pv = e->job->pcc ? hm_find(&e->job->pcc->om, pt_mix(k1 + (uint64_t)PO_POINT * 0x9E3779B97F4A7C15ull), k2) : NULL;
-                po = pv ? (PObj *)pv->p : NULL;
-                DlSeen *s = dle_seen(dle, e->dle_src, DLV_PT, dlk, 0);
-                dlr.res = (po && po->evrun == e->job->drun) ? DLR_HITRUN : DLR_HIT;
-                if (po) po->evrun = e->job->drun;
-                dlr.us = s ? s->us : 0;
-                dle_put(dle, &dlr);
-                dle_loose_set(e, dle, DLV_PT, dll, (const DlCsv *)e->dle_cv);
-            }
-            HB(P_hit_ref);
-            if (e->pcc_run) e->pcc_last_pt = pe->po ? pcc_ref_o(e, pe->po) : pcc_ref(e, PO_POINT, k1, k2);
-            HE();
-            HB(P_hit_emu);
-            if (e->doll) { dl_emu(e, e->pcc_run ? e->pcc_last_pt : NULL, pe->w_shot, pe->w_conf, pe->w_nodes, pe->w_memo); dl_slice(e, 1); }
-            HE();
+            if (e->pcc_run) e->pcc_last_pt = pcc_ref(e, PO_POINT, k1, k2);
             *why = pe->why; *why_arg = pe->wa;
             if (!pe->r) {
                 if (pe->why != W_A_OUT) set_om(e, floor(px / 256), floor(py / 256));
                 return NULL;
             }
-            HB(P_hit_copy);
             Rec *c = rec_from_store(e, pe->r);
-            HE();
             set_om(e, floor(c->px / 256), floor(c->py / 256));
             return c;
         }
         e->pc_et += 1;
-        if (dle) dlr.res = DLR_TANK;
-    } else {
-        e->pc_em += 1;
-        if (dle) dle_why(e, dle, &dlr, dlk, dll, (const DlCsv *)e->dle_cv);
-    }
-    dl_slice(e, 0);
-    int dsi;
-    Arena *dar = dl_arena(e, &dsi);
-    double dnt0 = dar->ntot, *dnb = NULL;
-    double dnc0 = e->dl_nbc;   /* the parts made inside this one count as theirs */
-    e->dl_nbc = 0;
-    int64_t dlt0 = dle ? pf_clock() : 0;
-    double dlb0 = dle ? dle_ar_used(dar) : 0;
-    double w0s = e->n_shot, w0c = e->casts_confirm, w0n = e->wall_nodes, w0m = e->memo_nodes;
+    } else e->pc_em += 1;
     Arena *save = e->arp;
-    /* PT2_V2_DOLL_SCRATCH_OUT: made in e->ar, the kept record copied */
-    int so = e->dl_so && e->doll;
-    e->arp = so ? &e->ar : dar;
+    e->arp = &e->job->par;
     rb_start(e);
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_POINT, k1, k2) : NULL;
     if (po_) { po_->x = (int)floor(px / 256); po_->y = (int)floor(py / 256); }
-    uint64_t dlb_k1 = k1, dlb_k2 = k2;
-    int64_t tmt0 = (e->tm_on || e->tm_net) ? pf_clock() : 0;
     Rec *r = eval_point(e, px, py, NULL, aim_fixed, nudge, 0, lazy, why, why_arg);
-    double tmus = (e->tm_on || e->tm_net) ? (double)(pf_clock() - tmt0) * pf_tick_us() : 0;
     pcc_pop(e, po_);
     if (e->pcc_run) e->pcc_last_pt = po_;
     PBox b;
     rb_stop(e, &b);
     if (pc_tank_in(e, &b)) {
         e->pc_en += 1;
-        if (hv) { hv->p = NULL; dm_drop(e->L, e->job, DMK_PT, k1, k2); }
+        if (hv) hv->p = NULL;
     } else {
-        e->arp = dar;
         PEnt *pe = NEW(e, PEnt);
         memset(pe, 0, sizeof(*pe));
-        pe->why = *why; pe->wa = *why_arg; pe->b = b; pe->si = dsi; pe->po = po_;
-        dnb = &pe->nb;
-        pe->w_shot = e->n_shot - w0s; pe->w_conf = e->casts_confirm - w0c;
-        pe->w_nodes = e->wall_nodes - w0n; pe->w_memo = e->memo_nodes - w0m;
-        /* PT2_TEAM_DOLL: the kept record is the team record (one copy
-         * per team), published to the team at the next tick */
-        TStore *ts = tm_store(e);
-        TBlob *tb = NULL;
-        if (r) { r->ck1 = k1; r->ck2 = k2; r->has_ck = 1; }
-        if (ts) {
-            tb = tm_make(e, r, po_, k1, k2, *why, *why_arg, &b, pe->w_shot, pe->w_conf, pe->w_nodes, pe->w_memo, tmus);
-            if (tb && !tm_hold(e->job, tb)) tb = NULL;
-            if (tb) { pe->r = tb->r; tm_pub(e, ts, tb); }
-        }
-        if (e->tm_net) {
-            RH h; memset(&h, 0, sizeof(h));
-            rh_rec(&h, r);
-            double cb = tb ? tb->cbytes : h.cb + 32;
-            e->c->tst[TST_NET2_N] += 1; e->c->tst[TST_NET2_B] += cb; e->c->tst[TST_NET2_US] += tmus;
-            tm_net_unique(e, 2, k1, k2 ^ h.h, cb, tmus);
-        }
-        if (r && !tb) {
+        pe->why = *why; pe->wa = *why_arg; pe->b = b;
+        if (r) {
+            r->ck1 = k1; r->ck2 = k2; r->has_ck = 1;
             Rec *sn = NEW(e, Rec);
             *sn = *r;
             sn->clear = aims_copy(e, r->clear);
             sn->lanes = lanes_copy(e, r->lanes);
-            sn->alsh = 0;
-            if (so) {
-                /* sn and its clear and lanes are in dar: set their pointers */
-                Rl x; rl_start(&x, e, dar);
-                rl_rec_f(&x, sn);
-                if (sn->lanes) rl_lanes_f(&x, sn->lanes);
-                rl_end(&x);
-            }
             pe->r = sn;
         }
         int isnew;
@@ -8438,21 +6378,6 @@ static Rec *eval_point_pc(Ev *e, double px, double py, int aim_fixed, int nudge,
         v->p = pe;
     }
     e->arp = save;
-    {
-        double tot_ = dar->ntot - dnt0;
-        if (dnb) { *dnb = tot_ - e->dl_nbc; if (e->doll) dlb_store(e->job, PO_POINT, dlb_k1, dlb_k2, *dnb); dm_store(e->L, e->job, DMK_PT, dlb_k1, dlb_k2, *dnb); }
-        e->dl_nbc = dnc0 + tot_;
-    }
-    if (dle) {
-        dlr.us = dle_us(dlt0);
-        double b1 = dle_ar_used(dar);
-        dlr.bytes = (uint32_t)(b1 > dlb0 ? b1 - dlb0 : 0);
-        if (pc_tank_in(e, &b)) dlr.flags |= DF_NOTKEPT;
-        if (po_) po_->evrun = e->job->drun;
-        dle_put(dle, &dlr);
-        if (!(dlr.flags & DF_NOTKEPT)) dle_live(e, dle, DLV_PT, dlk, k1, k2, dlr.us);
-        dle_loose_set(e, dle, DLV_PT, dll, (const DlCsv *)e->dle_cv);
-    }
     return r;
 }
 
@@ -8471,52 +6396,16 @@ static Rec *plan_point_pc__p(Ev *e, Rec *rec) {
     if (!e->pc_on || !rec->has_ck || rec->covered) return plan_point(e, rec);
     uint64_t k1, k2;
     plan_key(rec, &k1, &k2);
-    HVal *hv = (e->dl_skip & 33) ? NULL : hm_find(&e->job->pls, k1, k2);
-    DlEv *dle = dle_of(e);
-    DlRec dlr;
-    uint64_t dlk = 0, dll = 0;
-    DlCsv dlc;
-    if (dle) {
-        unsigned fl = rec->flags & (RF_KMAX | RF_OMXY | RF_EXTRA_IN);
-        uint64_t pk = dle_rk(dle, e->dle_src, DLV_PT, rec->ck1, rec->ck2);
-        dlc.n = 7;
-        dlc.v[0] = (double)(pk >> 11); dlc.v[1] = rec->omx; dlc.v[2] = rec->omy;
-        dlc.v[3] = (fl & RF_KMAX) ? rec->kmax : -1; dlc.v[4] = rec->aims_done;
-        dlc.v[5] = rec->clear ? rec->clear->n : 0; dlc.v[6] = rec->nudge_wu * 16 + fl;
-        dlk = dle_csv_hash(&dlc) ^ 0x706c616e00000001ull;
-        dll = dle_k(dle_k(0x706c616e6c000001ull + (uint64_t)e->dle_asq, rec->px), rec->py);
-        dle_rec0(e, &dlr, DLV_PL);
-        dlr.osq = (uint16_t)((int)floor(rec->py / 256) * 256 + (int)floor(rec->px / 256));
-        dlr.deg10 = (uint16_t)((rec->flags & RF_POS) ? (int)floor(rec->deg * 10 + 0.5) : 0xFFFF);
-    }
+    HVal *hv = hm_find(&e->job->pls, k1, k2);
     if (hv && hv->p) {
         PPlan *pp = (PPlan *)hv->p;
         if (!pc_tank_in(e, &pp->b)) {
             e->pc_ph += 1;
-            dm_hit(e->L, e->job, DMK_PL, k1, k2);
-            if (dle) {
-                DlSeen *s = dle_seen(dle, e->dle_src, DLV_PL, dlk, 0);
-                HVal *pv = e->job->pcc ? hm_find(&e->job->pcc->om, pt_mix(k1 + (uint64_t)PO_PLAN * 0x9E3779B97F4A7C15ull), k2) : NULL;
-                PObj *po = pv ? (PObj *)pv->p : NULL;
-                dlr.res = (po && po->evrun == e->job->drun) ? DLR_HITRUN : DLR_HIT;
-                if (po) po->evrun = e->job->drun;
-                dlr.us = s ? s->us : 0;
-                dle_put(dle, &dlr);
-                dle_loose_set(e, dle, DLV_PL, dll, dle_csv_ref(dle, &dlc));
-            }
             e->planned += 1;
-            HB(P_hit_ref);
-            PObj *pro = e->pcc_run ? (pp->po ? pcc_ref_o(e, pp->po) : pcc_ref(e, PO_PLAN, k1, k2)) : NULL;
-            HE();
-            HB(P_hit_emu);
-            if (e->doll) dl_emu(e, pro, pp->w_shot, pp->w_conf, pp->w_nodes, pp->w_memo);
-            HE();
-            HB(P_hit_copy);
-            /* every aim done: no write comes, so the stored lists are shared */
-            int ash = pp->aims_done >= e->naims;
-            Aims *ca = ash ? pp->clr : aims_copy(e, pp->clr);
-            Lanes *ls = ash ? pp->lns : lanes_copy(e, pp->lns);
-            rec->clear = ca; rec->lanes = ls; rec->aims_done = pp->aims_done; rec->alsh = ash;
+            if (e->pcc_run) pcc_ref(e, PO_PLAN, k1, k2);
+            Aims *ca = aims_copy(e, pp->clr);
+            Lanes *ls = lanes_copy(e, pp->lns);
+            rec->clear = ca; rec->lanes = ls; rec->aims_done = pp->aims_done;
             rec->wb = pp->wb;
             if (pp->has_sm) {
                 SlotMemo *m = NEW(e, SlotMemo);
@@ -8525,67 +6414,31 @@ static Rec *plan_point_pc__p(Ev *e, Rec *rec) {
             } else rec->sm = NULL;
             if (!pp->out) {
                 rec->plan = pp->plan; rec->extra = pp->extra; rec->flags |= RF_PLAN;
-                HE();
                 return rec;
             }
             Rec *c = NEW(e, Rec);
             *c = *pp->out;
             memset(&c->m, 0, sizeof(c->m)); memset(&c->m_ri, 0, sizeof(c->m_ri));
-            c->clear = ca; c->lanes = ls; c->alsh = ash;
-            HE();
+            c->clear = ca; c->lanes = ls;
             return c;
         }
         e->pc_pt += 1;
-        if (dle) dlr.res = DLR_TANK;
-    } else {
-        e->pc_pm += 1;
-        if (dle) dle_why(e, dle, &dlr, dlk, dll, &dlc);
-    }
-    int dsi;
-    Arena *dar = dl_arena(e, &dsi);
-    double dnt0 = dar->ntot, *dnb = NULL;
-    double dnc0 = e->dl_nbc;   /* the parts made inside this one count as theirs */
-    e->dl_nbc = 0;
-    int64_t dlt0 = dle ? pf_clock() : 0;
-    double dlb0 = dle ? dle_ar_used(dar) : 0;
-    double w0s = e->n_shot, w0c = e->casts_confirm, w0n = e->wall_nodes, w0m = e->memo_nodes;
+    } else e->pc_pm += 1;
     Arena *save = e->arp;
-    /* PT2_V2_DOLL_SCRATCH_OUT: made in e->ar, the kept record copied */
-    int so = e->dl_so && e->doll;
-    e->arp = so ? &e->ar : dar;
+    e->arp = &e->job->par;
     rb_start(e);
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_PLAN, k1, k2) : NULL;
-    uint64_t dlb_k1 = 0, dlb_k2 = 0;
-    /* PT2_V2_DOLL: the plan takes the point's record (its clear aims,
-     * lanes): the point's part is its child, so a dropped point drops it */
-    if (po_ && e->doll) {
-        HVal *pv = hm_find(&e->job->pcc->om, pt_mix(rec->ck1 + (uint64_t)PO_POINT * 0x9E3779B97F4A7C15ull), rec->ck2);
-        PObj *pto = pv ? (PObj *)pv->p : NULL;
-        if (!pto) e->job->dlost = 1;
-        else if (pto != po_) {
-            int have = 0;
-            for (int i = 0; i < po_->nch; i++) if (po_->ch[i] == pto) { have = 1; break; }
-            if (!have) {
-                if (!pcc_grow((void **)&po_->ch, &po_->capch, po_->nch + 1, sizeof(PObj *))) e->job->dlost = 1;
-                else { po_->ch[po_->nch++] = pto; e->job->pcc->gedit++; }
-            }
-        }
-    }
     Rec *res = plan_point(e, rec);
     pcc_pop(e, po_);
     PBox b;
     rb_stop(e, &b);
     if (pc_tank_in(e, &b)) {
         e->pc_pn += 1;
-        if (hv) { hv->p = NULL; dm_drop(e->L, e->job, DMK_PL, k1, k2); }
+        if (hv) hv->p = NULL;
     } else {
-        e->arp = dar;
         PPlan *pp = NEW(e, PPlan);
         memset(pp, 0, sizeof(*pp));
-        pp->b = b; pp->si = dsi; pp->po = po_;
-        dnb = &pp->nb;
-        pp->w_shot = e->n_shot - w0s; pp->w_conf = e->casts_confirm - w0c;
-        pp->w_nodes = e->wall_nodes - w0n; pp->w_memo = e->memo_nodes - w0m;
+        pp->b = b;
         pp->clr = aims_copy(e, rec->clear);
         pp->lns = lanes_copy(e, rec->lanes);
         pp->aims_done = rec->aims_done;
@@ -8595,77 +6448,29 @@ static Rec *plan_point_pc__p(Ev *e, Rec *rec) {
         else {
             Rec *o = NEW(e, Rec);
             *o = *res;
-            o->clear = NULL; o->lanes = NULL; o->alsh = 0;
+            o->clear = NULL; o->lanes = NULL;
             pp->out = o;
-        }
-        if (so) {
-            Rl x; rl_start(&x, e, dar);
-            if (pp->lns) rl_lanes_f(&x, pp->lns);
-            pp->wb = rl_wb(&x, pp->wb);
-            if (pp->has_sm) rl_sm_f(&x, &pp->sm);
-            pp->plan = rl_plan(&x, pp->plan);
-            pp->extra = rl_extra(&x, pp->extra);
-            if (pp->out) rl_rec_f(&x, pp->out);
-            rl_end(&x);
         }
         int isnew;
         HVal *v = hm_put(e->L, &e->job->pls, k1, k2, &isnew);
         v->p = pp;
-        dlb_k1 = k1; dlb_k2 = k2;
     }
     e->arp = save;
-    {
-        double tot_ = dar->ntot - dnt0;
-        if (dnb) { *dnb = tot_ - e->dl_nbc; if (e->doll) dlb_store(e->job, PO_PLAN, dlb_k1, dlb_k2, *dnb); dm_store(e->L, e->job, DMK_PL, dlb_k1, dlb_k2, *dnb); }
-        e->dl_nbc = dnc0 + tot_;
-    }
-    if (dle) {
-        dlr.us = dle_us(dlt0);
-        double b1 = dle_ar_used(dar);
-        dlr.bytes = (uint32_t)(b1 > dlb0 ? b1 - dlb0 : 0);
-        if (pc_tank_in(e, &b)) dlr.flags |= DF_NOTKEPT;
-        if (po_) po_->evrun = e->job->drun;
-        dle_put(dle, &dlr);
-        if (!(dlr.flags & DF_NOTKEPT)) dle_live(e, dle, DLV_PL, dlk, k1, k2, dlr.us);
-        dle_loose_set(e, dle, DLV_PL, dll, dle_csv_ref(dle, &dlc));
-    }
     return res;
 }
 
 static Rec *plan_point_pc(Ev *e, Rec *rec) {
-    HB(P_plan_pc);
     PCC_IN(e, PO_POST, pcc_rdeg(rec));
     Rec *r_ = plan_point_pc__p(e, rec);
     PCC_OUT(e);
-    HE();
     return r_;
 }
 
 /* the bytes of an arena's chunks */
-static double ar_bytes(const Arena *a) { return a->cb; }
-
-/* PT2_V2_DOLL: a group run goes over ticks, and the map can change and
- * change back in it. Each evaluate start and step adds the map's changes
- * from the job's snap to dacc (doll_sync takes them too) and snaps again.
- * dacc keeps a forest only change as CH_F; doll_sync makes it CH_T when
- * forest is not see-through. */
-static const unsigned char *pc_world(lua_State *L);
-static void dl_class(unsigned a, unsigned b, int ft, unsigned char *out) {
-    a &= 0x0F; b &= 0x0F;
-    if (a == b) return;
-    int fa = (a == 5 || a == 13), fb = (b == 5 || b == 13);
-    unsigned ga = fa ? a + 2 : a, gb = fb ? b + 2 : b;
-    if (ga != gb || (fa != fb && !ft)) *out |= 1;   /* CH_T */
-    else if (fa != fb) *out |= 2;                   /* CH_F */
-}
-static void dl_track(lua_State *L, Job *j) {
-    if (!j || !j->doll || !j->dsnap_set || !j->dsnap) return;
-    const unsigned char *m = pc_world(L);
-    if (!m || memcmp(j->dsnap, m, PT2_MAP_SQ) == 0) return;
-    if (!j->dacc) j->dacc = (unsigned char *)calloc(PT2_MAP_SQ, 1);
-    if (!j->dacc) { j->dlost = 1; return; }
-    for (int k = 0; k < PT2_MAP_SQ; k++) if (j->dsnap[k] != m[k]) dl_class(j->dsnap[k], m[k], 1, &j->dacc[k]);
-    memcpy(j->dsnap, m, PT2_MAP_SQ);
+static double ar_bytes(const Arena *a) {
+    double n = 0;
+    for (const Chunk *c = a->head; c; c = c->next) n += (double)c->cap;
+    return n;
 }
 
 /* csig: the inputs of this run that the kept parts read and that are the
@@ -8689,20 +6494,12 @@ static uint64_t pc_csig(Ev *e, int world) {
         e->has_env_speed, e->env_speed, e->keep_all, e->has_band, e->radius, e->approach_offset
     };
     /* world: the run inputs the job's rays, sqm and sqf read (not the
-     * goal pill, finish or the chain skip set; not co, lazy or
-     * num_pill_blockers either: only the points and plans read them, and
-     * their keys hold the full csig) */
-    for (size_t i = world ? 2 : 0; i < sizeof(v) / sizeof(v[0]); i++) {
-        if (world && e->dl_narrow && (i == 2 || i == 3 || i == 16)) continue;
-        cs_add(&h, v[i]);
-    }
+     * goal pill, finish or the chain skip set) */
+    for (size_t i = world ? 2 : 0; i < sizeof(v) / sizeof(v[0]); i++) cs_add(&h, v[i]);
     for (int i = 0; i < PT2_TT_N; i++) cs_add(&h, e->std_ok[i]);
     for (int i = 0; i < e->nb_n; i++) cs_add(&h, e->nb[i]);
     for (int i = 0; i < 4 * e->st_n; i++) cs_add(&h, e->st_r[i]);
     if (world) return h;
-    /* PT2_DG_KCAP / PT2_DG_TRIES: a capped pass keeps its own plans */
-    if (e->dg_kcap_now > 0) cs_add(&h, 1000 + e->dg_kcap_now);
-    if (e->dg_tries_now > 0) cs_add(&h, 2000 + e->dg_tries_now);
     /* the chain skip set (inp.chain_skip): its pills, in any order */
     uint64_t sk = 0;
     if (lua_istable(L, S_CHAIN_SKIP)) {
@@ -8722,59 +6519,7 @@ static uint64_t pc_csig(Ev *e, int world) {
 static void pc_pill_remap(lua_State *L, Job *j);
 static void pcc_begin(Ev *e, Job *j, int prun);
 
-/* PT2_V2_DOLL: the filter answer row of this slot, ring kind and ring
- * index (NULL: none, or out of range) */
-static PccFlt *flt_row(Ev *e) {
-    PccJob *pj = e->pcc_run ? e->job->pcc : NULL;
-    int si = e->pcc_slot, f = e->far ? 1 : 0, r = e->ri;
-    if (!pj || si < 0 || si >= PCC_MAXSLOT || r < 0 || r >= PCC_FRN || e->nsteps > PCC_FSN) return NULL;
-    PccFlt *row = pj->fr[si][f][r];
-    if (!row) row = pj->fr[si][f][r] = (PccFlt *)calloc(PCC_FSN, sizeof(PccFlt));
-    return row;
-}
-/* flt look up through the row (exact: an entry of the row is in flt) */
-static int flt_get(Ev *e, int s, uint64_t k1, uint64_t k2, int64_t *out) {
-    PccFlt *row = flt_row(e);
-    unsigned g = e->job->flt_gen + 1;
-    if (row && row[s].g == g && row[s].k1 == k1 && row[s].k2 == k2) { *out = row[s].v; dm_hit(e->L, e->job, DMK_FLT, k1, k2); return 1; }
-    HVal *v = hm_find(&e->job->flt, k1, k2);
-    if (!v) return 0;
-    *out = v->i;
-    dm_hit(e->L, e->job, DMK_FLT, k1, k2);
-    if (row) { row[s].k1 = k1; row[s].k2 = k2; row[s].v = v->i; row[s].g = g; }
-    return 1;
-}
-static void flt_row_put(Ev *e, int s, uint64_t k1, uint64_t k2, int64_t v) {
-    PccFlt *row = flt_row(e);
-    if (row) { row[s].k1 = k1; row[s].k2 = k2; row[s].v = v; row[s].g = e->job->flt_gen + 1; }
-}
-static const unsigned char *pc_world(lua_State *L);
-
-static double score_fn_call(Ev *e, double deg, double mx, double my, double cx, double cy);
-/* PT2_DG_REUSE: score_fn reads only deg, mx and my (not cx, cy), and its
- * inputs do not change in one evaluate, so a repeat (deg, mx, my) on
- * another ring takes the first answer */
 static double score_fn(Ev *e, double deg, double mx, double my, double cx, double cy) {
-    if (!e->dg_reuse) return score_fn_call(e, deg, mx, my, cx, cy);
-    if (!e->dg_sk) {
-        e->dg_scap = 4096;
-        e->dg_sk = NEWN(e, double, e->dg_scap); e->dg_sv = NEWN(e, double, e->dg_scap);
-        for (int i = 0; i < e->dg_scap; i++) e->dg_sk[i] = -1;
-    }
-    double key = floor(deg * 16 + 0.5) * 65536 + my * 256 + mx;
-    uint64_t h = pt_mix(dbits(key)) & (uint64_t)(e->dg_scap - 1);
-    for (int n = 0; n < e->dg_scap; n++) {
-        if (e->dg_sk[h] == key) return e->dg_sv[h];
-        if (e->dg_sk[h] < 0) {
-            double v = score_fn_call(e, deg, mx, my, cx, cy);
-            e->dg_sk[h] = key; e->dg_sv[h] = v;
-            return v;
-        }
-        h = (h + 1) & (uint64_t)(e->dg_scap - 1);
-    }
-    return score_fn_call(e, deg, mx, my, cx, cy);
-}
-static double score_fn_call(Ev *e, double deg, double mx, double my, double cx, double cy) {
     lua_State *L = e->L;
     lua_pushvalue(L, S_SCORE_FN);
     lua_pushnumber(L, deg); lua_pushnumber(L, mx); lua_pushnumber(L, my);
@@ -8785,20 +6530,6 @@ static double score_fn_call(Ev *e, double deg, double mx, double my, double cx, 
     double v = lua_tonumber(L, -1);
     lua_pop(L, 1);
     return v;
-}
-
-/* PT2_DG_FINE: is the standoff point in a blocker shadow? A pill X in
- * range has a wedge (wall, forest, boat, ally pill) that covers or may
- * cover its shell path to the point (predict on the centre wedges of X;
- * built blockers are not in the wedges). */
-static int dg_shadow(Ev *e, double px, double py) {
-    PList *T = pills_in_range(e, px, py);
-    for (int i = 0; i < T->n; i++) {
-        Pred pr;
-        predict(e, centre_wedges(e, T->v[i]), px, py, &pr);
-        if (pr.cover > 0 || !pr.sure) return 1;
-    }
-    return 0;
 }
 
 static void points_of_ring__p(Ev *e) {
@@ -8814,89 +6545,33 @@ static void points_of_ring__p(Ev *e) {
         e->pp_hasA = NEWN(e, int, need); e->pp_cant = NEWN(e, int, need);
     }
     PccSave pfs_ = { e->pcc_ctx, e->pcc_deg };
-    if (e->dg_reuse && !e->dg_ban) {
-        e->dg_nban = need;
-        e->dg_ban = NEWN(e, signed char, need);
-        memset(e->dg_ban, -1, (size_t)need);
-    }
     for (double s = 0; s <= e->nsteps - 1; s++) {
         double deg = s * e->angle_step;
-        /* PT2_DG_LOCAL_WIN: only the points near dg_center */
-        if (e->dg_win > 0) {
-            double dd = fabs(fmod(deg - e->dg_center + 540.0, 360.0) - 180.0);
-            if (dd > e->dg_win + 1e-9) continue;
-        }
-        /* PT2_DG_STEP: a coarse point, else (PT2_DG_FINE) only a point in
-         * a blocker shadow (dg_shadow) */
-        int dg_skip = 0;
-        if (e->dg_step > 1) {
-            int ph = e->dg_stagger ? (e->ri % e->dg_step) : 0;
-            dg_skip = (((int)s + e->dg_step - ph) % e->dg_step) != 0;
-            if (dg_skip && !e->dg_fine) continue;
-        }
         if (e->pcc_run) (void)pcc_enter(e, PO_FILT, deg);
         if (lua_toboolean(L, S_BANNED)) {
-            int ban = -1;
-            if (e->dg_ban && (int)s < e->dg_nban) ban = e->dg_ban[(int)s];
-            if (ban < 0) {
-                lua_pushvalue(L, S_BANNED);
-                lua_pushnumber(L, deg);
-                PLC(P_cb_banned, L, 1, 1);
-                ban = lua_toboolean(L, -1);
-                lua_pop(L, 1);
-                if (e->dg_ban && (int)s < e->dg_nban) e->dg_ban[(int)s] = (signed char)ban;
-            }
+            lua_pushvalue(L, S_BANNED);
+            lua_pushnumber(L, deg);
+            PLC(P_cb_banned, L, 1, 1);
+            int ban = lua_toboolean(L, -1);
+            lua_pop(L, 1);
             if (ban) continue;
         }
         double cx = e->pcx + sin(deg * PT2_LUA_RAD) * e->R;
         double cy = e->pcy - cos(deg * PT2_LUA_RAD) * e->R;
-        if (dg_skip && !dg_shadow(e, floor(cx * 256), floor(cy * 256))) continue;
         double mx = floor(cx), my = floor(cy);
         pc_mark(e, mx, my, PCM_RING);
         /* PT2_V2_CACHE: the quick filter's answer for this ring point
          * (bit 1 kept, 2 the point passes, 4 hasA, 8 cant); banned above
          * stays fresh; a Lua stay_in or standable (no C list) stays fresh */
+        HVal *fv = NULL;
         int64_t fa = 0;
         uint64_t fk1 = 0, fk2 = 0;
         int fon = e->pc_on && e->n_stay && e->n_std;
-        DlEv *dle = fon && e->doll ? dle_of(e) : NULL;
-        DlRec dlr;
-        uint64_t dlk = 0, dll = 0;
-        int64_t dlt0 = 0;
         if (fon) {
-            /* PT2_V2_DOLL: the answer reads only the world inputs (wsig),
-             * the goal pill A and the map (doll_sync drops changed ring
-             * squares and pills), so its key is narrower than csig */
-            uint64_t fsig = e->doll && e->dl_narrow ? pt_mix(e->job->wsig ^ pt_mix(dbits(e->A) + 0x243f6a8885a308d3ull)) : e->csig;
-            fk1 = pt_mix(fsig ^ dbits(cx) ^ 0x6a09e667f3bcc909ull);
+            fk1 = pt_mix(e->csig ^ dbits(cx) ^ 0x6a09e667f3bcc909ull);
             fk2 = pt_mix(dbits(cy) + pt_mix(dbits(e->R) ^ dbits(deg)));
-            if (!(e->dl_skip & 4)) (void)flt_get(e, (int)s, fk1, fk2, &fa);
-        }
-        if (dle) {
-            dlk = dle_k(dle_k(dle_k(dle_k(e->dle_csig ^ 0x666c740000000001ull, cx), cy), e->R), deg);
-            dll = dle_k(dle_k(dle_k(dle_k(0x666c746c00000001ull + (uint64_t)e->dle_asq, cx), cy), e->R), deg);
-            dle_rec0(e, &dlr, DLV_FLT);
-            dlr.osq = (uint16_t)((mx >= 0 && mx <= 255 && my >= 0 && my <= 255) ? (int)(my * 256 + mx) : 0xFFFF);
-            dlr.deg10 = (uint16_t)(int)floor(deg * 10 + 0.5);
-            if (fa & 1) {
-                DlSeen *s = dle_seen(dle, e->dle_src, DLV_FLT, dlk, 0);
-                dlr.res = DLR_HIT; dlr.us = s ? s->us : 0; dlr.field = (uint8_t)(fa & 15);
-                dle_put(dle, &dlr);
-                dle_loose_set(e, dle, DLV_FLT, dll, (const DlCsv *)e->dle_cv);
-                dle = NULL;
-            } else {
-                dle_why(e, dle, &dlr, dlk, dll, (const DlCsv *)e->dle_cv);
-                dlt0 = pf_clock();
-            }
-        }
-        /* PT2_V2_DOLL: the entry also keeps its ring square and its slot
-         * (the A square), for doll_sync (bits 8 and up; the answer is in
-         * bits 0 to 3) */
-        int64_t fx = 0;
-        if (fon && e->doll) {
-            Pill *GA = PI(e, e->A);
-            int64_t sqc = (mx >= 0 && mx <= 255 && my >= 0 && my <= 255) ? (int64_t)(my * 256 + mx) : 0xFFFF;
-            fx = (sqc << 8) | ((int64_t)(GA->my * 256 + GA->mx) << 24);
+            fv = hm_find(&e->job->flt, fk1, fk2);
+            if (fv) fa = fv->i;
         }
         int pass;
         if (fa & 1) pass = (fa & 2) != 0;
@@ -8915,18 +6590,7 @@ static void points_of_ring__p(Ev *e) {
             if (fon && !(fa & 1)) {
                 int isnew;
                 HVal *v = hm_put(L, &e->job->flt, fk1, fk2, &isnew);
-                /* PT2_V2_DOLL_WEDGE_NARROW: the standoff point in its square
-                 * (bits 40 to 55), for the cant test of doll_sync */
-                int64_t fo = fx ? ((((int64_t)(px - mx * 256) & 255) << 40) | (((int64_t)(py - my * 256) & 255) << 48)) : 0;
-                v->i = (1 | 2 | (hasA ? 4 : 0) | (is_cant ? 8 : 0)) | fx | fo;
-                flt_row_put(e, (int)s, fk1, fk2, v->i);
-                dm_store(L, e->job, DMK_FLT, fk1, fk2, 0);
-                if (dle) {
-                    dlr.us = dle_us(dlt0); dlr.field = (uint8_t)(1 | 2 | (hasA ? 4 : 0) | (is_cant ? 8 : 0));
-                    dle_put(dle, &dlr);
-                    dle_live(e, dle, DLV_FLT, dlk, fk1, fk2, dlr.us);
-                    dle_loose_set(e, dle, DLV_FLT, dll, (const DlCsv *)e->dle_cv);
-                }
+                v->i = 1 | 2 | (hasA ? 4 : 0) | (is_cant ? 8 : 0);
             }
             int q = e->np++;
             e->pp_deg[q] = deg; e->pp_cx[q] = cx; e->pp_cy[q] = cy; e->pp_mx[q] = mx; e->pp_my[q] = my;
@@ -8934,15 +6598,7 @@ static void points_of_ring__p(Ev *e) {
         } else if (fon && !(fa & 1)) {
             int isnew;
             HVal *v = hm_put(L, &e->job->flt, fk1, fk2, &isnew);
-            v->i = 1 | fx;
-            flt_row_put(e, (int)s, fk1, fk2, v->i);
-            dm_store(L, e->job, DMK_FLT, fk1, fk2, 0);
-            if (dle) {
-                dlr.us = dle_us(dlt0); dlr.field = 1;
-                dle_put(dle, &dlr);
-                dle_live(e, dle, DLV_FLT, dlk, fk1, fk2, dlr.us);
-                dle_loose_set(e, dle, DLV_FLT, dll, (const DlCsv *)e->dle_cv);
-            }
+            v->i = 1;
         }
     }
     pcc_leave(e, pfs_);
@@ -9039,7 +6695,6 @@ static int ev_run(Ev *e) {
     Rec *rec, *fin;
     switch (e->pc) {
     case 0:
-    dg_again:
         /* PT2_FARTHEST_RING: the rings are ring_radii (absolute, far to
          * near), every one runs; else radius + radii_offsets */
         for (e->ri = 0; e->ri < (e->far ? e->nring : e->nradii); e->ri++) {
@@ -9282,24 +6937,12 @@ static int ev_run(Ev *e) {
                 if (e->nscored >= 1 && (!e->best || better(e, e->scored[1], e->best, 0))) e->best = e->scored[1];
                 e->has_cmpf = 0;
                 if (e->best && e->best->safe && !e->far) break;
-                /* PT2_DG_EARLY: a safe best that builds nothing, or a chain */
-                if (e->dg_early && e->best && e->best->safe
-                    && (e->best->kills >= 2 || !((e->best->flags & RF_PLAN) && e->best->plan->n > 0))) break;
             }
         }
         if (e->far_single && !(e->best && e->best->safe && e->best->kills >= 2)) {
             e->no_chain = 1;
             e->co_stop += 1;
             e->best = NULL;
-        }
-        /* PT2_DG_KCAP / PT2_DG_TRIES: no safe best on the capped pass, so
-         * the full pass runs (with its own plan keys) */
-        if ((e->dg_kcap_now > 0 || e->dg_tries_now > 0) && !e->no_chain && !(e->best && e->best->safe)) {
-            e->dg_fb = 1;
-            e->dg_kcap_now = 0; e->dg_tries_now = 0;
-            if (e->pc_on) e->csig = pc_csig(e, 0);
-            e->best = NULL; e->far_single = 0; e->nall = 0;
-            goto dg_again;
         }
         if (e->best && e->best->safe && (e->best->flags & RF_PLAN) && e->best->plan->n > 0) {
             e->best->hold = hold_point(e, e->best);
@@ -9316,62 +6959,9 @@ static int ev_run(Ev *e) {
 
 static void stat_put(lua_State *L, const char *k, double v) { setnum(L, k, v); }
 
-/* PT2_TEAM_LOG (log only): one PT2TALL line with this evaluate's ranking
- * inputs and every scored standoff point (e->all), for the offline team
- * take summary study. It reads only; it changes no record and no result.
- * Per point: deg radius px py safe kills score base tier_min bp_tier
- * wall_far aimnb n_built start_now depth blk leeway exposure shells_through
- * need have nT flags; -1 = not set (its flag is off). */
-static void team_dump(Ev *e) {
-    lua_State *L = e->L;
-    const char *head = "?";
-    lua_getfield(L, S_INP, "_prof_head");
-    if (lua_type(L, -1) == LUA_TSTRING) head = lua_tostring(L, -1);
-    double amx = -1, amy = -1;
-    lua_getfield(L, S_INP, "A");
-    if (lua_istable(L, -1)) {
-        lua_getfield(L, -1, "mx"); amx = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1; lua_pop(L, 1);
-        lua_getfield(L, -1, "my"); amy = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1; lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-    int bi = -1, n = 0;
-    for (int i = 0; i < e->nall; i++) if (e->all[i].rec) { if (e->all[i].rec == e->best) bi = n; n++; }
-    size_t cap = 512 + (size_t)n * 200, len = 0;
-    char *buf = (char *)malloc(cap);
-    if (!buf) { lua_pop(L, 1); return; }
-    len += (size_t)snprintf(buf + len, cap - len,
-        "PT2TALL %s A=(%.0f,%.0f) n=%d best=%d bestdeg=%.1f bestrad=%.3f lazy=%d band=%g has_band=%d cmpf=%g has_cmpf=%d"
-        " qsf=%d pec=%d swb=%d far=%d mtie=%d lmin=%g has_lmin=%d prev=%d,%.0f,%.0f tank=%d,%.0f,%.0f |",
-        head, amx, amy, n, bi, e->best ? e->best->deg : -1, e->best ? e->best->radius : -1, e->lazy,
-        e->band, e->has_band, e->has_cmpf ? e->cmpf : 0, e->has_cmpf,
-        e->qsf, e->pec, e->swb, e->far, e->mtie, e->has_leeway_min ? e->leeway_min : 0, e->has_leeway_min,
-        e->has_prev, e->prev_px, e->prev_py, e->has_tank, e->tank_wx, e->tank_wy);
-    if (len >= cap) len = cap - 1;
-    for (int i = 0; i < e->nall && len < cap - 220; i++) {
-        Rec *r = e->all[i].rec;
-        if (!r) continue;
-        unsigned f = r->flags;
-        len += (size_t)snprintf(buf + len, cap - len,
-            " %.1f,%.3f,%.0f,%.0f,%d,%g,%.7g,%.7g,%.7g,%g,%g,%d,%g,%d,%g,%g,%g,%g,%g,%g,%g,%d,%x;",
-            (f & RF_POS) ? r->deg : -1, (f & RF_POS) ? r->radius : -1, r->px, r->py, r->safe, r->kills,
-            (f & RF_SCORED) ? r->score : -1, (f & RF_BASE) ? r->base : -1,
-            (f & RF_BAND) ? r->tier_min : -1, (f & RF_FBP) ? r->bp_tier : -1, (f & RF_FBP) ? r->wall_far : -1,
-            (f & RF_AIMNB) ? r->aimnb : -1, (f & RF_SCORED) ? r->n_built : -1,
-            (f & RF_START) ? r->start_now : -1, r->depth, (f & RF_SCORED) ? r->blk : -1,
-            (f & RF_LEEWAY) ? r->leeway : -1, (f & RF_START) ? r->exposure : -1,
-            (f & RF_START) ? r->shells_through : -1, r->need, r->have, r->T ? r->T->n : 0, f);
-        if (len >= cap) len = cap - 1;
-    }
-    if (len < cap - 2) { buf[len++] = 10; buf[len] = 0; }
-    fputs(buf, stderr);
-    fflush(stderr);
-    free(buf);
-    lua_pop(L, 1);
-}
 static void push_result__p(Ev *e) {
     lua_State *L = e->L;
     if (e->job) e->job->busy = 0;
-    if (e->team_dump) team_dump(e);
     e->c->mgen++;
     if (e->c->mgen == 0) e->c->mgen = 1;
     lua_newtable(L);
@@ -9437,33 +7027,15 @@ static void push_result__p(Ev *e) {
     stat_put(L, "leeway_more", e->leeway_more); stat_put(L, "leeway_more_fail", e->leeway_more_fail);
     stat_put(L, "leeway_single", e->leeway_single);
     stat_put(L, "aimnb_moved", e->aimnb_moved);
-    if (e->dg_kcap || e->dg_tries) stat_put(L, "dg_fb", e->dg_fb);
     if (e->pc_on) {
         stat_put(L, "pc_eh", e->pc_eh); stat_put(L, "pc_em", e->pc_em);
         stat_put(L, "pc_et", e->pc_et); stat_put(L, "pc_en", e->pc_en);
         stat_put(L, "pc_ph", e->pc_ph); stat_put(L, "pc_pm", e->pc_pm);
         stat_put(L, "pc_pt", e->pc_pt); stat_put(L, "pc_pn", e->pc_pn);
-        stat_put(L, "pc_bytes", dl_par_bytes(e->job));
+        stat_put(L, "pc_bytes", ar_bytes(&e->job->par));
         stat_put(L, "pc_wdrop", e->pc_wdrop);
         stat_put(L, "pc_lost_ts", e->pc_lost_ts); stat_put(L, "pc_lost_aw", e->pc_lost_aw);
         stat_put(L, "pc_lost_ts_us", e->pc_lost_ts_us);
-    }
-    if (e->doll) {
-        /* D1 rays (from an earlier run / cast), D3 30 deg slices (with a
-         * ring point; all its points from the store), D4 the rings (all
-         * the evaluate's points from the store) */
-        int sl_n = 0, sl_clean = 0, tot = 0, miss = 0;
-        for (int i = 0; i < 12; i++) {
-            int h = e->dsl_h[i], m = e->dsl_m[i];
-            if (h + m == 0) continue;
-            sl_n++; if (m == 0) sl_clean++;
-            tot += h + m; miss += m;
-        }
-        stat_put(L, "dl_ray_old", e->dl_ray_old); stat_put(L, "dl_ray_cast", e->dl_ray_cast);
-        stat_put(L, "dl_emu_casts", e->dl_emu_casts);
-        stat_put(L, "dl_wdrop", e->dl_wdrop);
-        stat_put(L, "dl_sl_n", sl_n); stat_put(L, "dl_sl_clean", sl_clean);
-        stat_put(L, "dl_ring_n", tot > 0); stat_put(L, "dl_ring_clean", tot > 0 && miss == 0);
     }
     lua_setfield(L, -2, "stat");
     {
@@ -9569,7 +7141,6 @@ static int l_begin__p(lua_State *L) {
     lua_pushnil(L);
     slots_push(L);
     e->L = L; e->c = c;
-    e->dl_so = c->dl_scratch_out; e->dl_poison = c->dl_poison; e->dl_cs = c->dl_copy_share; e->dl_ps = c->dl_pobj_small;
     Job *j = (Job *)lua_touserdata(L, S_JOB);
     e->job = j;
     j->busy = 1;
@@ -9586,24 +7157,6 @@ static int l_begin__p(lua_State *L) {
     lua_getfield(L, S_INP, "_v2_pc_lost");
     e->pc_lost = lua_toboolean(L, -1);
     lua_pop(L, 1);
-    /* PT2_V2_DOLL: the kept job of the whole game (pilltake_v2.lua
-     * doll_cache); its first run snaps the map for doll_sync */
-    lua_getfield(L, S_INP, "_v2_doll");
-    e->doll = e->pc_on && lua_toboolean(L, -1);
-    lua_pop(L, 1);
-    lua_getfield(L, S_INP, "_v2_dl_skip");
-    e->dl_skip = e->doll && lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 0;
-    lua_pop(L, 1);
-    if (e->doll) {
-        if (!j->doll) { j->doll = 1; if (j->drun < 1) j->drun = 1; }
-        if (!j->dsnap_set) {
-            const unsigned char *wm = pc_world(L);
-            if (!j->dsnap) j->dsnap = (unsigned char *)malloc(PT2_MAP_SQ);
-            if (wm && j->dsnap) { memcpy(j->dsnap, wm, PT2_MAP_SQ); j->dsnap_set = 1; }
-            else j->dlost = 1;
-        }
-        else dl_track(L, j);
-    }
     if (e->pc_on) {
         lua_getfield(L, S_INP, "_v2_cache");
         if (lua_istable(L, -1)) {
@@ -9611,17 +7164,15 @@ static int l_begin__p(lua_State *L) {
             int dp = lua_toboolean(L, -1);
             lua_pop(L, 1);
             if (dp) {
-                dm_clear(L, j, DMK_PL);
                 hm_clear(&j->pls);
                 lua_pushnil(L); lua_setfield(L, -2, "pc_drop_plans");
             }
             lua_getfield(L, -1, "pc_max_bytes");
             double mb = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0;
             lua_pop(L, 1);
-            if (mb > 0 && dl_par_bytes(j) > mb) {
-                dm_clear(L, j, DMK_PT); dm_clear(L, j, DMK_PL); dm_clear(L, j, DMK_FLT);
-                hm_clear(&j->pts); hm_clear(&j->pls); hm_clear(&j->flt); j->flt_gen++;
-                ar_free(&j->par); dl_spar_free_all(j);
+            if (mb > 0 && ar_bytes(&j->par) > mb) {
+                hm_clear(&j->pts); hm_clear(&j->pls); hm_clear(&j->flt);
+                ar_free(&j->par);
                 lua_pushnumber(L, 1);
                 lua_setfield(L, -2, "pc_resets");
             }
@@ -9640,39 +7191,6 @@ static int l_begin__p(lua_State *L) {
     ev_read_inp(e);
     e->sl_on = has_ticks;
     e->sl_ticks = ticks; e->sl_slices = 1;
-    /* PT2_TEAM_DOLL: a new job takes inp.pills in list order first, so
-     * teammates give each pill the same index (team records name pills by
-     * index) */
-    {
-        lua_getfield(L, S_INP, "_v2_tm");
-        int tmb = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 0;
-        lua_pop(L, 1);
-        e->tm_on = e->doll && (tmb & 1); e->tm_sh = e->tm_on && (tmb & 2); e->tm_net = e->doll && (tmb & 4);
-        e->tm_phn = 0;
-        if (e->tm_on || e->tm_net) {
-            lua_getfield(L, S_INP, "_v2_tm_vs");
-            size_t vl = 0;
-            const char *vs = lua_tolstring(L, -1, &vl);
-            uint64_t h = 0x7EA4D011ull;
-            for (size_t i = 0; vs && i < vl; i++) h = pt_mix(h ^ (uint64_t)(unsigned char)vs[i]) + i;
-            e->tm_vh = pt_mix(h + vl);
-            lua_pop(L, 1);
-            e->tm_cap = getnum(L, S_INP, "_v2_tm_cap", 0, NULL);
-            e->tm_margin = getnum(L, S_INP, "_v2_tm_margin", 0, NULL);
-            e->tm_src = (int)getnum(L, S_INP, "_v2_dl_src", 1, NULL) & 1;
-        }
-        if (e->tm_on && j->npills == 0) {
-            lua_getfield(L, S_INP, "pills");
-            int pl = lua_gettop(L);
-            for (int i = 1; lua_istable(L, pl); i++) {
-                lua_rawgeti(L, pl, i);
-                if (lua_isnil(L, -1)) { lua_pop(L, 1); break; }
-                if (lua_istable(L, -1)) pill_index(e, -1);
-                lua_pop(L, 1);
-            }
-            lua_pop(L, 1);
-        }
-    }
     lua_getfield(L, S_INP, "A");
     if (!lua_istable(L, -1)) return luaL_error(L, "gh_pt2_v2.begin: inp.A is not a table");
     e->A = pill_index(e, -1);
@@ -9716,71 +7234,17 @@ static int l_begin__p(lua_State *L) {
     }
     Pill *A = PI(e, e->A);
     e->pcx = A->mx + 0.5; e->pcy = A->my + 0.5;
-    e->dl_narrow = getnum(L, S_INP, "_v2_dl_narrow", 0, NULL) != 0;
     e->lazy = (!e->keep_all) && e->has_band && e->band > 0;
     e->co = e->chains_only;
     if (e->co) e->lazy = 1;
     if (e->pc_on) {
         e->csig = pc_csig(e, 0);
-        /* PT2_V2_DOLL_MEM_LOG (log only): the job's source for its sums */
-        if (g_dm_on && !e->job->dm_src1) {
-            lua_getfield(L, S_INP, "_v2_dl_src");
-            if (lua_isnumber(L, -1)) e->job->dm_src1 = ((int)lua_tointeger(L, -1) & 1) + 1;
-            lua_pop(L, 1);
-            if (e->job->dm && e->job->dm_src1) e->job->dm->src = e->job->dm_src1 - 1;
-        }
-        /* PT2_V2_DOLL_EVENT_LOG (log only) */
-        e->dle_on = 0;
-        if (e->doll && e->c->dle) {
-            DlEv *d = (DlEv *)e->c->dle;
-            lua_getfield(L, S_INP, "_v2_dl_src");
-            e->dle_src = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) & 1 : 1;
-            lua_pop(L, 1);
-            lua_getfield(L, S_INP, "_v2_pc_now");
-            e->dle_tick = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0;
-            lua_pop(L, 1);
-            lua_getfield(L, S_INP, "_v2_pc_pn");
-            e->dle_p = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 255;
-            lua_pop(L, 1);
-            e->dle_asq = (int)dle_sq_of(e, (int)e->A);
-            e->dle_ev = ++d->nev;
-            DlCsv cv;
-            dle_csv(e, &cv);
-            e->dle_cv = dle_csv_ref(d, &cv);
-            e->dle_csig = dle_csv_hash(&cv);
-            j->dl_src = e->dle_src; j->dl_p = e->dle_p;
-            e->dle_on = 1;
-        }
         /* a kept job's rays, square reads and square facts are keyed by
          * place only: a change of a run input they read (the builder dead
          * or back, the stay area, a shell rule) drops them */
         uint64_t ws = pc_csig(e, 1);
         if (j->wsig_set && j->wsig != ws) {
-            dm_clear(L, j, DMK_RAY);
-            if (e->doll) { dm_clear(L, j, DMK_PT); dm_clear(L, j, DMK_PL); dm_clear(L, j, DMK_FLT); }
             hm_clear(&j->rays); hm_clear(&j->sqm); hm_clear(&j->sqf);
-            /* PT2_V2_DOLL: the kept parts' links to their rays are by
-             * place, so the points, plans and filter answers go too */
-            if (e->doll) { hm_clear(&j->pts); hm_clear(&j->pls); hm_clear(&j->flt); j->flt_gen++; e->dl_wdrop = 1; dl_spar_free_all(j); }
-            if (e->dle_on) {
-                DlEv *d = (DlEv *)e->c->dle;
-                dle_mark_all(d, e->dle_src, DS_DROP, DC_WDROP);
-                /* a RESET record, code 20: the first world input that changed */
-                DlRec r;
-                dle_rec0(e, &r, DLV_RESET);
-                r.code = 20; r.field = 254;
-                const DlCsv *o = (const DlCsv *)d->wlast[e->dle_src & 1], *n = (const DlCsv *)e->dle_cv;
-                if (o && n) {
-                    int nn = (o->n < n->n ? o->n : n->n) - 1;   /* not the chain skip (the last) */
-                    for (int i = 2; i < nn; i++)
-                        if (o->v[i] != n->v[i] && !(o->v[i] != o->v[i] && n->v[i] != n->v[i])) {
-                            r.field = (uint8_t)dle_field_of(e, i); r.ov = (float)o->v[i]; r.nv = (float)n->v[i];
-                            break;
-                        }
-                    if (r.field == 254 && o->n != n->n) { r.field = 255; r.ov = (float)o->n; r.nv = (float)n->n; }
-                }
-                dle_put(d, &r);
-            }
             j->n_sqf_new = 0;
             e->pc_wdrop = 1;
             lua_getfield(L, S_INP, "_v2_cache");
@@ -9804,8 +7268,7 @@ static int l_begin__p(lua_State *L) {
             lua_pop(L, 1);
         }
         j->wsig = ws; j->wsig_set = 1;
-        if (e->dle_on) ((DlEv *)e->c->dle)->wlast[e->dle_src & 1] = e->dle_cv;
-        if (!j->rpm && !e->doll) j->rpm = (unsigned char *)calloc(PT2_MAP_SQ, 1);
+        if (!j->rpm) j->rpm = (unsigned char *)calloc(PT2_MAP_SQ, 1);
         Pill *GA = PI(e, e->A);
         pc_mark(e, GA->mx, GA->my, PCM_GROUP);
     }
@@ -9814,24 +7277,9 @@ static int l_begin__p(lua_State *L) {
         lua_getfield(L, S_INP, "_v2_pc_part");
         int prun = lua_isnumber(L, -1) ? (int)lua_tointeger(L, -1) : 0;
         lua_pop(L, 1);
-        /* the part log times its parts; a doll run only marks them */
-        if (prun > 0) { e->pcc_time = 1; pcc_begin(e, j, prun); }
-        else if (e->doll) { e->pcc_time = 0; pcc_begin(e, j, j->drun); }
-        if (e->doll && !e->pcc_run) j->dlost = 1;
+        if (prun > 0) pcc_begin(e, j, prun);
     }
-    if (e->doll && (!j->dl_s1set || e->ts_s1 < j->dl_s1min)) { j->dl_s1min = e->ts_s1; j->dl_s1set = 1; }
-    int64_t tmt4 = e->tm_net ? pf_clock() : 0;
     e->asets = aim_wedges(e, e->A);
-    if (e->tm_net) {
-        /* PT2_TEAM_NET_LOG (log only): D4 aim wedges, compact: per aim 4
-         * bytes + 12 per wedge (square 2, kind 1, shots 2, pill 1, the
-         * angles as 3 x 2) */
-        double us = (double)(pf_clock() - tmt4) * pf_tick_us(), cb = 0;
-        uint64_t h = 0xD4ull;
-        for (int ai = 0; ai < e->naims; ai++) { cb += 4 + 12.0 * e->asets[ai].n; h = pt_mix(h + (uint64_t)e->asets[ai].n); }
-        e->c->tst[TST_NET4_N] += 1; e->c->tst[TST_NET4_B] += cb; e->c->tst[TST_NET4_US] += us;
-        tm_net_unique(e, 4, (uint64_t)dle_sq_of(e, e->A), h, cb, us);
-    }
     step_end(e);
     pcc_stop(e);
     lua_settop(L, 1);
@@ -9882,9 +7330,6 @@ static void pcc_begin(Ev *e, Job *j, int prun) {
     e->pcc_t0 = pf_clock();
     e->pcc_alev = NULL; e->pcc_ctx = NULL;
     PObj *o = pcc_obj(e, PO_ALEV, (uint64_t)k, 0, 0);
-    /* PT2_V2_DOLL: the A level runs again each evaluate, so it keeps only
-     * this evaluate's reads (doll_sync checks them before the next) */
-    if (o && e->doll) { o->nrd = 0; o->nsrt = 0; o->nch = 0; pj->gedit++; }
     e->pcc_alev = o; e->pcc_ctx = o;
     if (!o) e->pcc_on = e->pcc_run = 0;
 }
@@ -9902,7 +7347,6 @@ static int l_step__p(lua_State *L) {
     if (e->pcc_on && e->job && e->job->pcc) {
         e->pcc_run = 1; e->pcc_n = 0; e->pcc_ctx = e->pcc_alev; e->pcc_deg = -1; e->pcc_t0 = pf_clock();
     }
-    if (e->doll) { HB(P_dl_track); dl_track(L, e->job); HE(); }
     cr_setup(e);
     if (e->pc != 0) step_reads(e);
     else {
@@ -9931,117 +7375,10 @@ static int l_step(lua_State *L) {
     Pt2Ctx *c = get_ctx(L);
     pf_enter(&c->pf, P_other_step);
     PC(C_steps, 1);
-    Ev *ew = (Ev *)luaL_checkudata(L, 1, "gh_pt2_v2_ev_mt");
-    double w0 = work_of(ew);
     int r = l_step__p(L);
-    c->wu_tot += work_of(ew) - w0;
     pf_leave();
     return r;
 }
-
-/* ── PT2_TEAM_DOLL Lua calls ── */
-/* gh_pt2_v2.team_now(pn, allies, tick): this Lua state's player, its team
- * mask (allies | own bit) and the engine tick, for the team stores */
-static int l_team_now(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    int pn = (int)luaL_checkinteger(L, 1);
-    uint32_t al = (uint32_t)luaL_checknumber(L, 2);
-    double t = luaL_checknumber(L, 3);
-    c->tm_pn = pn;
-    c->tm_mask = al | (pn >= 0 && pn < 32 ? 1u << pn : 0);
-    c->tm_now = t;
-    c->tm_set = pn >= 0 && pn < TS_P;
-    return 0;
-}
-static void tm_cev(TStore *s, int p, int ev, int asq, double t) {
-    if (!pcc_grow((void **)&s->cev[p], &s->cce[p], s->nce[p] + 1, sizeof(TCev))) return;
-    TCev *q = &s->cev[p][s->nce[p]++];
-    q->ev = ev; q->asq = asq; q->tick = t;
-}
-/* gh_pt2_v2.team_claim(src, asq, N, M): "hold" (this bot holds the claim
- * on the goal: compute), "go" (a teammate finished it after our last run:
- * compute, the team records are there), "wait" (not this tick), "dup"
- * (waited more than M ticks: compute it, a duplicate) */
-static int l_team_claim(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    int src = (int)luaL_checkinteger(L, 1), asq = (int)luaL_checkinteger(L, 2);
-    double N = luaL_optnumber(L, 3, 50), Mw = luaL_optnumber(L, 4, 100);
-    if (!c->tm_set) { lua_pushliteral(L, "go"); return 1; }
-    TStore *s = ts_get(c->tm_mask, src);
-    int p = c->tm_pn;
-    double now = c->tm_now;
-    const char *res;
-    tm_lock(&s->lock);
-    s->lastacc = now;
-    s->cl_n = N;
-    ts_merge(L, s, now);
-    TClaim *k = cl_get(s, asq, 1, now);
-    c->tst[TST_CL_REQ] += 1;
-    if (k->holder == p) {
-        tm_cev(s, p, TCE_TOUCH, asq, now);
-        res = "hold"; c->tst[TST_CL_HOLD] += 1;
-    } else if (k->done >= 0 && k->done > k->last_run[p]) {
-        res = "go"; c->tst[TST_CL_GO] += 1;
-    } else {
-        if (k->wait0[p] < 0) k->wait0[p] = now;
-        if (now - k->wait0[p] > Mw) { res = "dup"; c->tst[TST_CL_DUP] += 1; }
-        else {
-            tm_cev(s, p, TCE_REQ, asq, now);
-            res = "wait"; c->tst[TST_CL_WAIT] += 1;
-        }
-    }
-    if (res[0] == 'g' || res[0] == 'd') {
-        k->last_run[p] = now; k->wait0[p] = -1;
-        /* our own requests still pending go */
-        int n = 0;
-        for (int i = 0; i < s->nce[p]; i++) if (!(s->cev[p][i].ev == TCE_REQ && s->cev[p][i].asq == asq)) s->cev[p][n++] = s->cev[p][i];
-        s->nce[p] = n;
-    }
-    if (res[0] == 'h') k->wait0[p] = -1;
-    tm_unlock(&s->lock);
-    lua_pushstring(L, res);
-    return 1;
-}
-/* gh_pt2_v2.team_claim_done(src, asq): our run of the goal ended */
-static int l_team_claim_done(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    int src = (int)luaL_checkinteger(L, 1), asq = (int)luaL_checkinteger(L, 2);
-    if (!c->tm_set) return 0;
-    TStore *s = ts_get(c->tm_mask, src);
-    tm_lock(&s->lock);
-    tm_cev(s, c->tm_pn, TCE_DONE, asq, c->tm_now);
-    tm_unlock(&s->lock);
-    return 0;
-}
-/* gh_pt2_v2.team_stat(): { [name] = n } this Lua state's counters, and
- * the team stores' (s0_ take, s1_ dbl) */
-static int l_team_stat(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    lua_createtable(L, 0, TST_N + 2 * TSS_N);
-    for (int i = 0; i < TST_N; i++) { lua_pushnumber(L, c->tst[i]); lua_setfield(L, -2, s_tst_name[i]); }
-    lua_pushnumber(L, c->wu_tot); lua_setfield(L, -2, "wu");
-    if (c->tm_set) {
-        for (int src = 0; src < 2; src++) {
-            TStore *s = ts_get(c->tm_mask, src);
-            char nm[64];
-            tm_lock(&s->lock);
-            for (int i = 0; i < TSS_N; i++) {
-                snprintf(nm, sizeof(nm), "s%d_%s", src, s_tss_name[i]);
-                lua_pushnumber(L, s->st[i]); lua_setfield(L, -2, nm);
-            }
-            snprintf(nm, sizeof(nm), "s%d_n", src);
-            lua_pushnumber(L, s->map.n); lua_setfield(L, -2, nm);
-            snprintf(nm, sizeof(nm), "s%d_members", src);
-            lua_pushnumber(L, s->members); lua_setfield(L, -2, nm);
-            tm_unlock(&s->lock);
-        }
-    }
-    return 1;
-}
-/* gh_pt2_v2.wu_mark(): the work units mark; wu_since(): units since it
- * (PT2_SLICE_WORK_UNITS: casts, shots, wall nodes, points; work_of) */
-static int l_wu_mark(lua_State *L) { Pt2Ctx *c = get_ctx(L); c->wu_mk = c->wu_tot; return 0; }
-static int l_wu_since(lua_State *L) { Pt2Ctx *c = get_ctx(L); lua_pushnumber(L, c->wu_tot - c->wu_mk); return 1; }
 
 /* gh_pt2_v2.prof(on): the profiler on or off for this lua_State (debug
  * only; it changes no result) */
@@ -10163,20 +7500,9 @@ static int l_slices(lua_State *L) {
 static int l_pc_free(lua_State *L) {
     Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
     if (j->freed || j->busy) { lua_pushboolean(L, 0); return 1; }
-    dm_end(L, j);
-    double fr0 = dl_hm_bytes(&j->pts) + dl_hm_bytes(&j->pls) + dl_hm_bytes(&j->flt) + ar_bytes(&j->par) + dl_par_bytes(j);
-    hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt); j->flt_gen++;
+    hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
     ar_free(&j->par);
-    dl_spar_free_all(j); free(j->spar); j->spar = NULL;
     job_watch_free(j);
-    dl_trim(L, fr0);
-    /* PT2_V2_DOLL_MEM_LOG: what stays until the job's GC (rays, square reads) */
-    if (g_dm_on && j->dm_zb == 0) {
-        DmAgg *g = dm_agg(get_ctx(L));
-        j->dm_zb = ar_bytes(&j->ar) + dl_hm_bytes(&j->rays) + dl_hm_bytes(&j->sqm) + dl_hm_bytes(&j->sqf)
-                 + (double)j->cap_pills * sizeof(Pill *);
-        if (g) { g->zomb += j->dm_zb; if (g->zomb > g->zomb_max) g->zomb_max = g->zomb; }
-    }
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -10224,89 +7550,6 @@ static void pc_pill_remap(lua_State *L, Job *j) {
     }
     free(taken);
     lua_pop(L, 1);
-}
-
-/* -- PT2_TEAM_ANGER: the team's anger board (one per process) ----------
- * Each bot posts its own reading of every pill (world id, anger,
- * anger_tick) once per tick (ta_post). A bot reads the posts of the
- * other bots of its team (ta_read): a post made on this tick is not
- * seen, the post before it is. So a read sees only posts of earlier
- * ticks and does not depend on the order the threads run in. Team:
- * player q counts when q is in the reader's allies mask and the reader
- * is in the mask q posted. A spin lock keeps the rows whole (bots can
- * think on worker threads at the same time). */
-#define TA_PLAYERS 16
-#define TA_PILLS   64
-typedef struct { double post; uint32_t mask; unsigned char has[TA_PILLS]; double anger[TA_PILLS], atick[TA_PILLS]; } TaSnap;
-typedef struct { TaSnap cur, prev; int live; } TaRow;
-static TaRow s_ta[TA_PLAYERS];
-static volatile long s_ta_lock;
-#if defined(_MSC_VER)
-#include <intrin.h>
-static void ta_lock(void) { while (_InterlockedExchange(&s_ta_lock, 1)) { while (s_ta_lock) _mm_pause(); } }
-static void ta_unlock(void) { _InterlockedExchange(&s_ta_lock, 0); }
-#else
-static void ta_lock(void) { while (__sync_lock_test_and_set(&s_ta_lock, 1)) { while (s_ta_lock) { } } }
-static void ta_unlock(void) { __sync_lock_release(&s_ta_lock); }
-#endif
-/* ta_post(player, mask, tick, flat): flat = { id, anger, anger_tick, ... } */
-static int l_ta_post(lua_State *L) {
-    int p = (int)luaL_checkinteger(L, 1);
-    uint32_t mask = (uint32_t)luaL_checknumber(L, 2);
-    double tick = luaL_checknumber(L, 3);
-    luaL_checktype(L, 4, LUA_TTABLE);
-    if (p < 0 || p >= TA_PLAYERS) return 0;
-    TaSnap s;
-    memset(&s, 0, sizeof(s));
-    s.post = tick; s.mask = mask;
-    int n = (int)lua_objlen(L, 4);
-    for (int i = 1; i + 2 <= n; i += 3) {
-        lua_rawgeti(L, 4, i); lua_rawgeti(L, 4, i + 1); lua_rawgeti(L, 4, i + 2);
-        int id = (int)lua_tonumber(L, -3);
-        if (id >= 0 && id < TA_PILLS) { s.has[id] = 1; s.anger[id] = lua_tonumber(L, -2); s.atick[id] = lua_tonumber(L, -1); }
-        lua_pop(L, 3);
-    }
-    ta_lock();
-    TaRow *r = &s_ta[p];
-    if (!r->live || r->cur.post != tick) r->prev = r->cur;
-    r->cur = s; r->live = 1;
-    ta_unlock();
-    return 0;
-}
-/* ta_read(player, mask, now): flat { id, anger, anger_tick, from, ... },
- * per pill the team post with the newest anger_tick (a tie: the higher
- * anger, then the lower player), only ticks before now */
-static int l_ta_read(lua_State *L) {
-    int me = (int)luaL_checkinteger(L, 1);
-    uint32_t mask = (uint32_t)luaL_checknumber(L, 2);
-    double now = luaL_checknumber(L, 3);
-    double ba[TA_PILLS], bt[TA_PILLS];
-    int bq[TA_PILLS];
-    for (int k = 0; k < TA_PILLS; k++) bq[k] = -1;
-    ta_lock();
-    for (int q = 0; q < TA_PLAYERS; q++) {
-        if (q == me || !(mask & (1u << q)) || !s_ta[q].live) continue;
-        const TaSnap *s = s_ta[q].cur.post < now ? &s_ta[q].cur : &s_ta[q].prev;
-        if (!(s->post < now)) continue;
-        if (me < 0 || me >= 32 || !(s->mask & (1u << me))) continue;
-        for (int k = 0; k < TA_PILLS; k++) {
-            if (!s->has[k] || s->atick[k] > now) continue;
-            if (bq[k] < 0 || s->atick[k] > bt[k] || (s->atick[k] == bt[k] && s->anger[k] > ba[k])) {
-                bq[k] = q; ba[k] = s->anger[k]; bt[k] = s->atick[k];
-            }
-        }
-    }
-    ta_unlock();
-    lua_newtable(L);
-    int n = 0;
-    for (int k = 0; k < TA_PILLS; k++) {
-        if (bq[k] < 0) continue;
-        lua_pushnumber(L, k); lua_rawseti(L, -2, ++n);
-        lua_pushnumber(L, ba[k]); lua_rawseti(L, -2, ++n);
-        lua_pushnumber(L, bt[k]); lua_rawseti(L, -2, ++n);
-        lua_pushnumber(L, bq[k]); lua_rawseti(L, -2, ++n);
-    }
-    return 1;
 }
 
 static int l_area_sig(lua_State *L) {
@@ -10551,7 +7794,7 @@ static void part_home(PPart *p, int i, int h) {
     }
 }
 
-static const char *s_po_name[PO_N] = { "-", "ray", "point", "cwm", "filt", "post", "plan", "alev", "aws" };
+static const char *s_po_name[PO_N] = { "-", "ray", "point", "cwm", "filt", "post", "plan", "alev" };
 
 /* pc_part_make(job, W [, k]): the parts the job's last run used (only
  * slot k's, with k), and W's snap (the run's start). Returns the part (nil
@@ -10616,7 +7859,7 @@ static int l_pc_part_make(lua_State *L) {
     for (int i = 0; i < pj->nobj; i++) {
         PObj *o = pj->objs[i];
         allc[o->kind]++; allrd += o->nrd;
-        allb += PO_BYTES(o) + 4.0 * o->caprd + 8.0 * o->capch;
+        allb += (double)sizeof(PObj) + 4.0 * o->caprd + 8.0 * o->capch;
     }
     char nm[32];
     for (int k = 1; k < PO_N; k++) {
@@ -11007,1232 +8250,8 @@ static int l_pc_part_q(lua_State *L) {
     return 2;
 }
 
-/* â”€â”€ PT2_V2_DOLL: the kept job's sync â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
- * One job per player and source for the whole game (pilltake_v2.lua
- * doll_cache). Before each group run, doll_sync takes the changes since
- * the last sync (the map against the job's snap, the pill and base
- * changes from the Lua) and drops each kept part they hit: a ray (D1), a
- * ring point's evaluate (D2), a plan (D5), a filter answer, a square read
- * or fact. A part is hit by its own reads, or when one of its parts (all
- * levels) is hit. Pill rule B (Andrew): a hostile pill change hits a ring
- * point within reach + margin; an ally pill change hits a ray that read
- * its square; "exact" also lets any pill change on a read square hit.
- * A ray or a pill's centre wedges: a change of that pill. The A level of
- * a slot (D4): its reads and its rays; a hit drops the slot's points,
- * plans and filter answers. The rest is made again from the kept parts
- * on the next read. */
-static int dl_hm_del(HMap *m, uint64_t a, uint64_t b) {
-    if (!m->cap) return 0;
-    uint64_t mask = (uint64_t)m->cap - 1;
-    uint64_t i = hm_hash(a, b) & mask;
-    while (m->u[i]) {
-        if (m->k1[i] == a && m->k2[i] == b) break;
-        i = (i + 1) & mask;
-    }
-    if (!m->u[i]) return 0;
-    m->u[i] = 0; m->n--;
-    uint64_t q = i;
-    for (;;) {
-        q = (q + 1) & mask;
-        if (!m->u[q]) break;
-        uint64_t k = hm_hash(m->k1[q], m->k2[q]) & mask;
-        /* q stays when its home k is in (i, q] (cyclic) */
-        if (i <= q ? (i < k && k <= q) : (i < k || k <= q)) continue;
-        m->k1[i] = m->k1[q]; m->k2[i] = m->k2[q]; m->v[i] = m->v[q]; m->u[i] = 1;
-        m->u[q] = 0; i = q;
-    }
-    return 1;
-}
-
-static double dl_hm_bytes(const HMap *m) { return (double)m->cap * (2 * sizeof(uint64_t) + sizeof(HVal) + 1); }
-static double dl_pcc_bytes(const Job *j) {
-    double n = 0;
-    const PccJob *pj = j->pcc;
-    if (pj) {
-        n += sizeof(PccJob) + (double)pj->capobj * sizeof(PObj *) + dl_hm_bytes(&pj->om);
-        for (int i = 0; i < pj->nobj; i++) {
-            const PObj *o = pj->objs[i];
-            n += PO_BYTES(o) + (double)o->caprd * sizeof(uint32_t) + (double)o->capch * sizeof(PObj *);
-        }
-        for (int s = 0; s < PCC_MAXSLOT; s++) {
-            n += (pj->cx[s][0] ? PCC_CXN * sizeof(PObj *) : 0) + (pj->cx[s][1] ? PCC_CXN * sizeof(PObj *) : 0);
-            for (int f = 0; f < 2; f++) for (int r = 0; r < PCC_FRN; r++) if (pj->fr[s][f][r]) n += PCC_FSN * sizeof(PccFlt);
-        }
-    }
-    return n;
-}
-static double dl_bytes(const Job *j) {
-    double n = sizeof(Job) + ar_bytes(&j->ar) + dl_par_bytes(j);
-    n += dl_hm_bytes(&j->rays) + dl_hm_bytes(&j->sqm) + dl_hm_bytes(&j->sqf)
-       + dl_hm_bytes(&j->pts) + dl_hm_bytes(&j->pls) + dl_hm_bytes(&j->flt);
-    n += dl_pcc_bytes(j);
-    if (j->dsnap) n += 2 * PT2_MAP_SQ;
-    n += (double)j->cap_pills * sizeof(Pill *);
-    n += j->tb_bytes;   /* PT2_TEAM_DOLL: the team records it holds */
-    return n;
-}
-
-/* -- PT2_V2_DOLL_MEM_LOG (log only): the byte parts -------------------- */
-#ifdef _WIN32
-typedef struct {
-    unsigned long cb, PageFaultCount;
-    size_t PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
-           QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;
-} DmPmc;
-typedef struct { unsigned long cb; size_t cbAllocated, cbCommitted, cbReserved, cbMaxReserve; } DmHsum;
-__declspec(dllimport) void *__stdcall GetCurrentProcess(void);
-__declspec(dllimport) int __stdcall K32GetProcessMemoryInfo(void *p, DmPmc *m, unsigned long cb);
-__declspec(dllimport) unsigned long __stdcall GetProcessHeaps(unsigned long n, void **h);
-__declspec(dllimport) int __stdcall HeapSummary(void *h, unsigned long fl, DmHsum *s);
-#endif
-typedef struct { uintptr_t lo, hi; } DmRange;
-typedef struct { lua_State *L; DmRange *r; int nr; HMap seen; double b; } DmWalk;
-static int dm_rng_lt(const void *a, const void *b) {
-    uintptr_t x = ((const DmRange *)a)->lo, y = ((const DmRange *)b)->lo;
-    return x < y ? -1 : x > y;
-}
-/* p (sz bytes) is in a store arena chunk and not counted yet: count it */
-static int dmw_add(DmWalk *w, const void *p, double sz) {
-    if (!p || sz <= 0) return 0;
-    uintptr_t a = (uintptr_t)p;
-    int lo = 0, hi = w->nr - 1, in = 0;
-    while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        if (a < w->r[m].lo) hi = m - 1;
-        else if (a >= w->r[m].hi) lo = m + 1;
-        else { in = 1; break; }
-    }
-    if (!in) return 0;
-    int isnew;
-    hm_put(w->L, &w->seen, (uint64_t)a, 0, &isnew);
-    if (!isnew) return 0;
-    w->b += (double)(((size_t)sz + 15) & ~(size_t)15);
-    return 1;
-}
-static int dm_n(int n) { return n < 0 ? 0 : (n > 100000 ? 100000 : n); }
-static void dmw_ray(DmWalk *w, const Ray *r, int depth) {
-    if (!r || depth > 4 || !dmw_add(w, r, sizeof(Ray))) return;
-    int ns = dm_n(r->n_sq), nb = dm_n(r->n_block);
-    dmw_add(w, r->sq, 8.0 * ns); dmw_add(w, r->sq_t, 8.0 * ns);
-    if (r->blk && dmw_add(w, r->blk, 8.0 * nb))
-        for (int i = 0; i < nb; i++) dmw_add(w, r->blk[i], sizeof(Blk));
-    dmw_ray(w, r->src, depth + 1);
-}
-static void dmw_lane(DmWalk *w, const Lane *l) { if (l && dmw_add(w, l, sizeof(Lane))) dmw_add(w, l->v, 8.0 * dm_n(l->n)); }
-static void dmw_lanes(DmWalk *w, const Lanes *l) {
-    if (!l || !dmw_add(w, l, sizeof(Lanes))) return;
-    for (int i = 0; i < l->n && i < PT2_MAXAIMS; i++) dmw_lane(w, l->ln[i]);
-}
-static void dmw_plist(DmWalk *w, const PList *l) { if (l && dmw_add(w, l, sizeof(PList))) dmw_add(w, l->v, 4.0 * dm_n(l->cap)); }
-static void dmw_extra(DmWalk *w, const Extra *x) {
-    if (x && dmw_add(w, x, sizeof(Extra))) { dmw_add(w, x->sq, 8.0 * dm_n(x->cap)); dmw_add(w, x->shots, 8.0 * dm_n(x->cap)); }
-}
-static void dmw_plan(DmWalk *w, const Plan *p) { if (p && dmw_add(w, p, sizeof(Plan))) dmw_add(w, p->v, (double)sizeof(PlanE) * dm_n(p->cap)); }
-static void dmw_wb(DmWalk *w, const WallBase *b) {
-    if (!b || !dmw_add(w, b, sizeof(WallBase))) return;
-    dmw_add(w, b->forbid, 8.0 * dm_n(b->nf));
-    if (b->U && dmw_add(w, b->U, (double)sizeof(UBase) * dm_n(b->nU)))
-        for (int i = 0; i < dm_n(b->nU); i++) {
-            dmw_add(w, b->U[i].on_sq, 8.0 * dm_n(b->U[i].n_on)); dmw_add(w, b->U[i].on_v, 8.0 * dm_n(b->U[i].n_on));
-            dmw_ray(w, b->U[i].r, 0);
-        }
-}
-static void dmw_sm(DmWalk *w, const SlotMemo *m) { if (m) { dmw_add(w, m->sq, 8.0 * dm_n(m->cap)); dmw_add(w, m->v, dm_n(m->cap)); } }
-static void dmw_rec(DmWalk *w, const Rec *r, int depth) {
-    if (!r || depth > 4 || !dmw_add(w, r, sizeof(Rec))) return;
-    dmw_plist(w, r->T); dmw_plist(w, r->chain);
-    if (r->rays && dmw_add(w, r->rays, sizeof(RayList))) {
-        int n = dm_n(r->rays->n);
-        if (dmw_add(w, r->rays->v, 8.0 * n)) for (int i = 0; i < n; i++) dmw_ray(w, r->rays->v[i], 0);
-    }
-    dmw_lane(w, r->lane);
-    dmw_add(w, r->clear, sizeof(Aims));
-    dmw_lanes(w, r->lanes);
-    dmw_extra(w, r->extra_in); dmw_extra(w, r->extra);
-    if (r->uncovered && dmw_add(w, r->uncovered, sizeof(IList))) dmw_add(w, r->uncovered->v, 4.0 * dm_n(r->uncovered->n));
-    dmw_plan(w, r->plan);
-    if (r->sp && dmw_add(w, r->sp, (double)sizeof(StartPill) * dm_n(r->n_sp)))
-        for (int i = 0; i < dm_n(r->n_sp); i++) dmw_add(w, r->sp[i].pl, (double)sizeof(PlanSq) * dm_n(r->sp[i].np));
-    if (r->sc && dmw_add(w, r->sc, (double)sizeof(StartLink) * dm_n(r->n_sc)))
-        for (int i = 0; i < dm_n(r->n_sc); i++) dmw_add(w, r->sc[i].pl, (double)sizeof(PlanSq) * dm_n(r->sc[i].np));
-    dmw_add(w, r->xc, (double)sizeof(XWall) * dm_n(r->n_xc));
-    dmw_wb(w, r->wb);
-    if (r->sm && dmw_add(w, r->sm, sizeof(SlotMemo))) dmw_sm(w, r->sm);
-    dmw_add(w, r->hold, sizeof(Hold));
-    dmw_rec(w, r->done, depth + 1);
-}
-static void dm_put_k(char *buf, size_t cap, size_t *at, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    if (*at < cap) { int n = vsnprintf(buf + *at, cap - *at, fmt, ap); if (n > 0) *at += (size_t)n; }
-    if (*at > cap) *at = cap;
-    va_end(ap);
-}
-static void dm_put_hm(char *b, size_t cap, size_t *at, const char *nm, const HMap *m) {
-    dm_put_k(b, cap, at, " %s_n=%d %s_cap=%d %s_b=%.0f", nm, m->n, nm, m->cap, nm, dl_hm_bytes(m));
-}
-static void dm_put_ar(char *b, size_t cap, size_t *at, const char *nm, const Arena *a) {
-    int nc = 0;
-    double fill = 0;
-    for (const Chunk *c = a->head; c; c = c->next) { nc++; fill += (double)c->used; }
-    /* used: bytes given out (ntot, counts lane blocks cut back later);
-     * fill: the bytes in the chunks now */
-    dm_put_k(b, cap, at, " %s_cb=%.0f %s_used=%.0f %s_fill=%.0f %s_nc=%d", nm, a->cb, nm, a->ntot, nm, fill, nm, nc);
-}
-/* gh_pt2_v2.dl_mem_on(on): PT2_V2_DOLL_MEM_LOG; the side maps start now */
-static int l_dl_mem_on(lua_State *L) { g_dm_on = lua_toboolean(L, 1); return 0; }
-/* gh_pt2_v2.doll_opts(real_fill, scratch_out, poison, copy_share, pobj_small, hm_fit, pobj_free, spar_kb, heap_trim): the doll cache's memory knobs (Pt2Ctx);
- * none changes a result */
-static int l_doll_opts(lua_State *L) {
-    Pt2Ctx *c = get_ctx(L);
-    c->dl_real_fill = lua_toboolean(L, 1);
-    c->dl_scratch_out = lua_toboolean(L, 2);
-    c->dl_poison = lua_toboolean(L, 3);
-    c->dl_copy_share = lua_toboolean(L, 4);
-    c->dl_pobj_small = lua_toboolean(L, 5);
-    c->dl_hm_fit = lua_toboolean(L, 6);
-    c->dl_pobj_free = lua_toboolean(L, 7);
-    c->dl_spar_kb = (int)luaL_optnumber(L, 8, 0);
-    if (c->dl_spar_kb < 0 || c->dl_spar_kb > 65536) c->dl_spar_kb = 0;
-    c->dl_heap_trim = lua_toboolean(L, 9);
-    return 0;
-}
-/* gh_pt2_v2.dl_mem_end(job, src): a doll job pilltake_v2.lua drops (before pc_free) */
-static int l_dl_mem_end(lua_State *L) {
-    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
-    int src = (int)luaL_optnumber(L, 2, 2);
-    if (j->dm) j->dm->src = src < 0 || src > 2 ? 2 : src;
-    dm_end(L, j);
-    return 0;
-}
-/* gh_pt2_v2.dl_mem(job or nil, src): a "k=v ..." string of the job's byte
- * parts, its records' hit sums, the player's sums and the process */
-static int l_dl_mem(lua_State *L) {
-    Job *j = lua_isuserdata(L, 1) ? (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt") : NULL;
-    int src = (int)luaL_optnumber(L, 2, 2);
-    if (src < 0 || src > 2) src = 2;
-    size_t cap = 16384, at = 0;
-    char *b = (char *)malloc(cap);
-    if (!b) { lua_pushstring(L, "oom"); return 1; }
-    b[0] = 0;
-    int64_t t0 = pf_clock();
-#ifdef _WIN32
-    {
-        DmPmc pm; memset(&pm, 0, sizeof(pm)); pm.cb = sizeof(pm);
-        K32GetProcessMemoryInfo(GetCurrentProcess(), &pm, sizeof(pm));
-        void *hs[64]; unsigned long nh = GetProcessHeaps(64, hs);
-        double ha = 0, hc = 0, hr = 0;
-        for (unsigned long i = 0; i < nh && i < 64; i++) {
-            DmHsum s; memset(&s, 0, sizeof(s)); s.cb = sizeof(s);
-            if (HeapSummary(hs[i], 0, &s)) { ha += (double)s.cbAllocated; hc += (double)s.cbCommitted; hr += (double)s.cbReserved; }
-        }
-        dm_put_k(b, cap, &at, "ws=%.0f ws_peak=%.0f priv=%.0f nheap=%lu heap_alloc=%.0f heap_commit=%.0f heap_res=%.0f",
-                 (double)pm.WorkingSetSize, (double)pm.PeakWorkingSetSize, (double)pm.PrivateUsage, nh, ha, hc, hr);
-    }
-#else
-    dm_put_k(b, cap, &at, "ws=0 ws_peak=0 priv=0 nheap=0 heap_alloc=0 heap_commit=0 heap_res=0");
-#endif
-    DmAgg *g = dm_agg(get_ctx(L));
-    if (g) dm_put_k(b, cap, &at, " zomb=%.0f zomb_max=%.0f njobs_end=%.0f", g->zomb, g->zomb_max, g->njobs_end);
-    static const char *kn[DMK_N] = { "ray", "pt", "pl", "flt" };
-    if (g) {
-        /* the player's sums of this source (the ended jobs and this one) */
-        for (int k = 0; k < DMK_N; k++) {
-            const DmK *q = &g->k[src][k];
-            dm_put_k(b, cap, &at, " a_%s=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f",
-                     kn[k], q->st_n, q->st_b, q->rp_n, q->rp_b, q->hit_a, q->hit_l, q->dr_n, q->dr_b, q->dr_l0_n, q->dr_l0_b,
-                     q->dr_a0_n, q->dr_a0_b, q->en_n, q->en_b, q->en_l0_n, q->en_l0_b, q->en_a0_n, q->en_a0_b);
-            dm_put_k(b, cap, &at, " h_%s=", kn[k]);
-            for (int i = 0; i < DM_NHB; i++) dm_put_k(b, cap, &at, "%s%.0f:%.0f", i ? "," : "", q->hb_n[i], q->hb_b[i]);
-        }
-    }
-    if (j && !j->freed) {
-        if (j->dm) j->dm->src = src;
-        dm_put_k(b, cap, &at, " drun=%d dl_bytes=%.0f sizeof_job=%u", j->drun, dl_bytes(j), (unsigned)sizeof(Job));
-        dm_put_ar(b, cap, &at, "ar", &j->ar);
-        dm_put_ar(b, cap, &at, "par", &j->par);
-        /* slot arenas: chunk bytes, given out, live record bytes (nb) */
-        double scb = 0, sused = 0, slive = 0, sfill = 0; int nsa = 0, nsc = 0;
-        double lb[PCC_MAXSLOT]; memset(lb, 0, sizeof(lb));
-        int pnull = 0, lnull = 0;
-        for (int i = 0; i < j->pts.cap; i++) if (j->pts.u[i]) {
-            const PEnt *pe = (const PEnt *)j->pts.v[i].p;
-            if (!pe) { pnull++; continue; }
-            if (pe->si >= 0 && pe->si < PCC_MAXSLOT) lb[pe->si] += pe->nb;
-        }
-        for (int i = 0; i < j->pls.cap; i++) if (j->pls.u[i]) {
-            const PPlan *pp = (const PPlan *)j->pls.v[i].p;
-            if (!pp) { lnull++; continue; }
-            if (pp->si >= 0 && pp->si < PCC_MAXSLOT) lb[pp->si] += pp->nb;
-        }
-        if (j->spar) for (int s = 0; s < PCC_MAXSLOT; s++) if (j->spar[s].head) {
-            nsa++; scb += j->spar[s].cb; sused += j->spar[s].ntot; slive += lb[s];
-            for (const Chunk *c = j->spar[s].head; c; c = c->next) { nsc++; sfill += (double)c->used; }
-        }
-        dm_put_k(b, cap, &at, " spar_n=%d spar_nc=%d spar_cb=%.0f spar_used=%.0f spar_fill=%.0f spar_live=%.0f pts_null=%d pls_null=%d",
-                 nsa, nsc, scb, sused, sfill, slive, pnull, lnull);
-        /* the bytes a stored point or plan can reach in the store arenas
-         * (the kept record) against the bytes its making took (nb) */
-        {
-            DmWalk w; memset(&w, 0, sizeof(w)); w.L = L;
-            int nr = 0;
-            for (const Chunk *c = j->par.head; c; c = c->next) nr++;
-            nr += nsc;
-            w.r = (DmRange *)malloc(sizeof(DmRange) * (size_t)(nr + 1));
-            if (w.r) {
-                for (const Chunk *c = j->par.head; c; c = c->next) { w.r[w.nr].lo = (uintptr_t)c->data; w.r[w.nr].hi = (uintptr_t)c->data + c->used; w.nr++; }
-                if (j->spar) for (int s = 0; s < PCC_MAXSLOT; s++)
-                    for (const Chunk *c = j->spar[s].head; c; c = c->next) { w.r[w.nr].lo = (uintptr_t)c->data; w.r[w.nr].hi = (uintptr_t)c->data + c->used; w.nr++; }
-                qsort(w.r, (size_t)w.nr, sizeof(DmRange), dm_rng_lt);
-                double pnb = 0, lnb = 0, prb = 0, lrb = 0;
-                for (int i = 0; i < j->pts.cap; i++) if (j->pts.u[i] && j->pts.v[i].p) {
-                    const PEnt *pe = (const PEnt *)j->pts.v[i].p;
-                    double b0 = w.b;
-                    dmw_add(&w, pe, sizeof(PEnt));
-                    dmw_rec(&w, pe->r, 0);
-                    prb += w.b - b0; pnb += pe->nb;
-                }
-                for (int i = 0; i < j->pls.cap; i++) if (j->pls.u[i] && j->pls.v[i].p) {
-                    const PPlan *pp = (const PPlan *)j->pls.v[i].p;
-                    double b0 = w.b;
-                    dmw_add(&w, pp, sizeof(PPlan));
-                    dmw_rec(&w, pp->out, 0);
-                    dmw_add(&w, pp->clr, sizeof(Aims)); dmw_lanes(&w, pp->lns);
-                    dmw_wb(&w, pp->wb); dmw_plan(&w, pp->plan); dmw_extra(&w, pp->extra);
-                    if (pp->has_sm) dmw_sm(&w, &pp->sm);
-                    lrb += w.b - b0; lnb += pp->nb;
-                }
-                dm_put_k(b, cap, &at, " pt_nb=%.0f pt_reach=%.0f pl_nb=%.0f pl_reach=%.0f walk_seen=%d",
-                         pnb, prb, lnb, lrb, w.seen.n);
-                free(w.r);
-            }
-            hm_free(&w.seen);
-        }
-        dm_put_hm(b, cap, &at, "rays", &j->rays);
-        dm_put_hm(b, cap, &at, "sqm", &j->sqm);
-        dm_put_hm(b, cap, &at, "sqf", &j->sqf);
-        dm_put_hm(b, cap, &at, "pts", &j->pts);
-        dm_put_hm(b, cap, &at, "pls", &j->pls);
-        dm_put_hm(b, cap, &at, "flt", &j->flt);
-        dm_put_k(b, cap, &at, " dsnap=%d dacc=%d dlb_bits=%d rpm=%d pills_cap=%d sqfnew_cap=%d",
-                 j->dsnap ? PT2_MAP_SQ : 0, j->dacc ? PT2_MAP_SQ : 0, j->dlb_bits ? (int)(DLB_BITS / 8) : 0,
-                 j->rpm ? PT2_MAP_SQ : 0, j->cap_pills * (int)sizeof(Pill *), j->cap_sqf_new * (int)sizeof(int64_t));
-        PccJob *pj = j->pcc;
-        if (pj) {
-            double n[PO_N] = { 0 }, rdc[PO_N] = { 0 }, rdu[PO_N] = { 0 }, chc[PO_N] = { 0 }, chu[PO_N] = { 0 };
-            double dn[PO_N] = { 0 }, db[PO_N] = { 0 }, nb[PO_N] = { 0 };
-            for (int i = 0; i < pj->nobj; i++) {
-                const PObj *o = pj->objs[i];
-                int k = o->kind > 0 && o->kind < PO_N ? o->kind : 0;
-                n[k]++; nb[k] += PO_BYTES(o); rdc[k] += (double)o->caprd * 4; rdu[k] += (double)o->nrd * 4;
-                chc[k] += (double)o->capch * 8; chu[k] += (double)o->nch * 8;
-                /* a ray, standoff point or plan part whose record is not stored now */
-                HMap *m = k == PO_RAY ? &j->rays : (k == PO_POINT ? &j->pts : (k == PO_PLAN ? &j->pls : NULL));
-                if (m) {
-                    HVal *v = hm_find(m, o->ka, o->kb);
-                    if (!v || !v->p) { dn[k]++; db[k] += PO_BYTES(o) + (double)o->caprd * 4 + (double)o->capch * 8; }
-                }
-            }
-            int ncx = 0, nfr = 0;
-            for (int s = 0; s < PCC_MAXSLOT; s++) {
-                ncx += (pj->cx[s][0] != NULL) + (pj->cx[s][1] != NULL);
-                for (int f = 0; f < 2; f++) for (int r = 0; r < PCC_FRN; r++) nfr += pj->fr[s][f][r] != NULL;
-            }
-            dm_put_k(b, cap, &at, " sizeof_pobj=%u nobj=%d capobj=%d nslot=%d pccjob=%u cx_n=%d cx_b=%.0f fr_n=%d fr_b=%.0f",
-                     (unsigned)sizeof(PObj), pj->nobj, pj->capobj, pj->nslot, (unsigned)sizeof(PccJob),
-                     ncx, (double)ncx * PCC_CXN * sizeof(PObj *), nfr, (double)nfr * PCC_FSN * sizeof(PccFlt));
-            dm_put_hm(b, cap, &at, "om", &pj->om);
-            static const char *pn[PO_N] = { "x", "ray", "point", "cwm", "filt", "post", "plan", "alev", "aws" };
-            for (int k = 1; k < PO_N; k++)
-                dm_put_k(b, cap, &at, " o_%s=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f", pn[k], n[k], rdc[k], rdu[k], chc[k], chu[k], dn[k], db[k], nb[k]);
-        }
-        if (j->dm) {
-            /* the live records: n, bytes, never hit in a later run, never hit */
-            for (int k = 0; k < DMK_N; k++) {
-                const HMap *m = &j->dm->h[k];
-                double ln = 0, lbb = 0, l0n = 0, l0b = 0, a0n = 0, a0b = 0;
-                for (int i = 0; i < m->cap; i++) if (m->u[i]) {
-                    uint64_t v = (uint64_t)m->v[i].i;
-                    double nb = (double)(v & 0x0FFFFFFFull);
-                    ln++; lbb += nb;
-                    if (!((v >> 48) & 255)) { l0n++; l0b += nb; }
-                    if (!(v >> 56)) { a0n++; a0b += nb; }
-                }
-                dm_put_k(b, cap, &at, " l_%s=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f", kn[k], ln, lbb, l0n, l0b, a0n, a0b);
-            }
-            double sb = 0;
-            for (int k = 0; k < DMK_N; k++) sb += dl_hm_bytes(&j->dm->h[k]);
-            dm_put_k(b, cap, &at, " dm_side_b=%.0f", sb);
-        }
-    }
-    dm_put_k(b, cap, &at, " dm_us=%.0f", (double)(pf_clock() - t0) * pf_tick_us());
-    lua_pushstring(L, b);
-    free(b);
-    return 1;
-}
-
-typedef struct { int sq; int c; } DlSq;
-/* DL_OWNP: a wedge set's own hit is pill changes on its squares only;
- * DL_PONLY: the part is dirty by such hits only (PT2_V2_DOLL_PILL_NARROW).
- * DL_OWNW: a wedge set's own hit has blocking-square changes (terrain on
- * its read squares) that its users test by angle; DL_WONLY: the part is
- * dirty by such hits (and maybe pill-only hits) only
- * (PT2_V2_DOLL_WEDGE_NARROW) */
-enum { DL_OWN = 1, DL_DIRTY = 2, DL_DONE = 4, DL_BUSY = 8, DL_OWNP = 16, DL_PONLY = 32, DL_OWNW = 64, DL_WONLY = 128 };
-
-/* -- PT2_V2_DOLL_WEDGE_NARROW ------------------------------------------
- * A terrain change on square B that a wedge set read (the centre wedges
- * of pill X, PO_CWM; the aim wedges of goal pill A, PO_AWS) changes only
- * B's wedge in the set: the old and the new wedge of B have the same
- * angle range and distances (make_wedge reads only B's place; only the
- * kind and shots differ), so their union is that one wedge. The set's
- * other wedges, their nearest-first order (near, then square) and their
- * bins stay as they were. A user of the set reads it at one bearing:
- *   predict (a standoff point's lazy test, centre wedges of X = goal pill
- *     A): only the wedges with wedge_state != 0 at the point's bearing
- *     from X; the point keeps that query (pq_th, pq_dmn, pq_dmx).
- *   cant (a standoff point's filter answer, aim wedges of A): from each
- *     aim point, only the wedges with wedge_state == 2 at the standoff point.
- * Mode 2 (per point) drops a standoff point whose query B's wedge can
- * meet, and a filter answer (with cant read: bits 2 and 4) whose
- * standoff point is in B's inner range from any of the 9 aim points and at least
- * B's far distance + the least ts_s1 behind it. Mode 1 (per slice) drops
- * each of the 12 slices (30 deg around the goal pill) that meets B's
- * range: from X for the centre wedges (the slice of the point's bearing),
- * from each aim point, widened by the most the bearing from the aim point
- * and from the goal pill centre can differ there, for the aim wedges. No
- * standoff point or plan reads the aim wedges (only cant does), so an A
- * level dirty only by its aim wedge set does not drop its slot. Rays on
- * B, a part whose own reads have B (not a wedge set), and a pill change of
- * X itself drop as before. */
-typedef struct {
-    int qi, kind, x, y;        /* the wedge set part (its index, kind, the pill square) */
-    int s0, n;                 /* its changed squares B in t_dl_wsq[s0 .. s0 + n) */
-    Wedge *w; int wok;         /* B's wedges: CWM n (from X), AWS 9 n (from each aim point) */
-    unsigned char *wv;         /* 0: make_wedge gave none (the set has no such wedge) */
-    unsigned mask; int mok;    /* mode 1: the slices B's wedges meet */
-} DlW;
-static PF_TLS int t_dl_wn;            /* PT2_V2_DOLL_WEDGE_NARROW mode (0 off) */
-static PF_TLS int *t_dl_wsq; static PF_TLS int t_dl_wsqn, t_dl_wsqcap;
-static PF_TLS DlW *t_dl_wr; static PF_TLS int t_dl_wrn, t_dl_wrcap;
-static PF_TLS int *t_dl_wri;          /* part index -> record index + 1 */
-static PF_TLS int t_dl_wns;           /* the part count t_dl_wri has */
-static PF_TLS double t_dl_ws1;        /* the job's least ts_s1 (-1e9: not known) */
-static PF_TLS int64_t t_dl_wclk;      /* the test time (pf_clock ticks) */
-static PF_TLS double t_dl_wtests, t_dl_wpkeep;
-#define DLW_EPS 1e-7
-
-/* B (square sq) of wedge set part o (index o->qi): 0 when out of memory */
-static int dl_w_add(const PObj *o, int sq) {
-    if (!t_dl_wri) {
-        t_dl_wri = (int *)calloc((size_t)t_dl_wns + 1, sizeof(int));
-        if (!t_dl_wri) return 0;
-    }
-    int ri = t_dl_wri[o->qi] - 1;
-    if (ri < 0) {
-        if (!pcc_grow((void **)&t_dl_wr, &t_dl_wrcap, t_dl_wrn + 1, sizeof(DlW))) return 0;
-        ri = t_dl_wrn++;
-        DlW *r = &t_dl_wr[ri];
-        memset(r, 0, sizeof(*r));
-        r->qi = o->qi; r->kind = o->kind; r->x = o->x; r->y = o->y; r->s0 = t_dl_wsqn;
-        t_dl_wri[o->qi] = ri + 1;
-    }
-    if (!pcc_grow((void **)&t_dl_wsq, &t_dl_wsqcap, t_dl_wsqn + 1, sizeof(int))) return 0;
-    t_dl_wsq[t_dl_wsqn++] = sq;
-    t_dl_wr[ri].n++;
-    return 1;
-}
-static void dl_w_free(void) {
-    for (int i = 0; i < t_dl_wrn; i++) { free(t_dl_wr[i].w); free(t_dl_wr[i].wv); }
-    free(t_dl_wr); free(t_dl_wsq); free(t_dl_wri);
-    t_dl_wr = NULL; t_dl_wsq = NULL; t_dl_wri = NULL;
-    t_dl_wrn = t_dl_wrcap = t_dl_wsqn = t_dl_wsqcap = 0;
-}
-/* the wedges of B (as the set's maker made them); 0 when out of memory */
-static int dl_w_wedges(DlW *r) {
-    if (r->wok) return 1;
-    int na = r->kind == PO_AWS ? PT2_MAXAIMS : 1, nw = na * r->n;
-    r->w = (Wedge *)calloc((size_t)nw + 1, sizeof(Wedge));
-    r->wv = (unsigned char *)calloc((size_t)nw + 1, 1);
-    if (!r->w || !r->wv) return 0;
-    for (int b = 0; b < r->n; b++) {
-        int sq = t_dl_wsq[r->s0 + b];
-        double mx = sq & 255, my = sq >> 8;
-        for (int a = 0; a < na; a++) {
-            double ax, ay;
-            if (r->kind == PO_AWS) { ax = r->x * 256.0 + s_aims9[a][0]; ay = r->y * 256.0 + s_aims9[a][1]; }
-            else { ax = r->x * 256.0 + 128; ay = r->y * 256.0 + 128; }
-            r->wv[b * na + a] = (unsigned char)make_wedge(ax, ay, mx, my, K_WALL, 0, 0, &r->w[b * na + a]);
-        }
-    }
-    r->wok = 1;
-    return 1;
-}
-/* the 30 deg slice (0 to 11) of bearing th */
-static int dl_w_slice(double th) {
-    double deg = th * 180 / PT2_PI;
-    if (deg < 0) deg += 360;
-    int s = (int)floor(deg / 30);
-    return s < 0 ? 0 : (s > 11 ? 11 : s);
-}
-/* the slices that the bearings m - h .. m + h meet */
-static unsigned dl_w_smask(double m, double h) {
-    if (h >= PT2_PI) return 0xFFFu;
-    unsigned k = 0;
-    for (int s = 0; s < 12; s++) {
-        double ms = (30.0 * s + 15) * PT2_PI / 180;
-        if (fabs(wrap(m - ms)) <= h + PT2_PI / 12 + DLW_EPS) k |= 1u << s;
-    }
-    return k;
-}
-/* mode 1: the slices of r's B wedges */
-static unsigned dl_w_mask(DlW *r) {
-    if (r->mok) return r->mask;
-    unsigned k = 0;
-    if (!dl_w_wedges(r)) k = 0xFFFu;
-    int na = r->kind == PO_AWS ? PT2_MAXAIMS : 1;
-    for (int b = 0; k != 0xFFFu && b < r->n; b++) {
-        for (int a = 0; a < na; a++) {
-            if (!r->wv[b * na + a]) continue;
-            const Wedge *w = &r->w[b * na + a];
-            if (r->kind == PO_CWM) {
-                /* predict: the outer range, any distance */
-                k |= dl_w_smask(w->c + (w->lo_o + w->hi_o) / 2, (w->hi_o - w->lo_o) / 2);
-                continue;
-            }
-            /* cant: state 2 needs the inner range (none: never 2) and the
-             * standoff point P at least far + ts_s1 from the aim point a; seen
-             * from the goal pill centre O (v = |a - O| away) its bearing
-             * is at most asin(v / |P - O|) off, |P - O| >= that - v */
-            if (w->lo_i > w->hi_i) continue;
-            double vx = s_aims9[a][0] - 128, vy = s_aims9[a][1] - 128, v = sqrt(vx * vx + vy * vy);
-            double dlo = w->far + t_dl_ws1, del;
-            if (v <= 0) del = 0;
-            else if (dlo - v > v) del = asin(v / (dlo - v)) + DLW_EPS;
-            else { k = 0xFFFu; break; }
-            k |= dl_w_smask(w->c + (w->lo_i + w->hi_i) / 2, (w->hi_i - w->lo_i) / 2 + del);
-        }
-    }
-    r->mask = k; r->mok = 1;
-    return k;
-}
-/* a standoff point o whose centre wedge set ch has B hits: 1 when B's
- * wedge can be in its predict query (it must be made again) */
-static int dl_w_point(const PObj *o, const PObj *ch) {
-    int64_t t0 = pf_clock();
-    t_dl_wtests += 1;
-    int hit = 1;
-    int ri = (t_dl_wri && ch->qi >= 0) ? t_dl_wri[ch->qi] - 1 : -1;
-    if (ri >= 0 && o->pq) {
-        DlW *r = &t_dl_wr[ri];
-        if (t_dl_wn == 1) hit = (int)((dl_w_mask(r) >> dl_w_slice(o->pq_th)) & 1u);
-        else if (!dl_w_wedges(r)) hit = 1;
-        else {
-            hit = 0;
-            for (int b = 0; !hit && b < r->n; b++) {
-                if (!r->wv[b]) continue;
-                const Wedge *w = &r->w[b];
-                /* wedge_state(w, th, dmn, dmx) != 0, with a hair of room */
-                double rel = wrap(o->pq_th - w->c);
-                if (rel < w->lo_o - DLW_EPS || rel > w->hi_o + DLW_EPS) continue;
-                if (w->near > o->pq_dmx + SLACK + DLW_EPS || w->far < o->pq_dmn - SLACK - DLW_EPS) continue;
-                hit = 1;
-            }
-        }
-    }
-    if (!hit) t_dl_wpkeep += 1;
-    t_dl_wclk += pf_clock() - t0;
-    return hit;
-}
-/* a filter answer (ring square sq, value v: bits 2 and 4 = cant read,
- * bits 40 to 55 the standoff point in its square) of a slot whose aim wedge
- * set r has B hits: 1 when it must go */
-static int dl_w_flt(DlW *r, int sq, int64_t v) {
-    if ((v & 6) != 6) return 0;   /* no cant test was read */
-    int64_t t0 = pf_clock();
-    t_dl_wtests += 1;
-    double px = (sq & 255) * 256.0 + (double)((v >> 40) & 255), py = (sq >> 8) * 256.0 + (double)((v >> 48) & 255);
-    int hit = 1;
-    if (t_dl_wn == 1) {
-        double ox = r->x * 256.0 + 128, oy = r->y * 256.0 + 128;
-        hit = (int)((dl_w_mask(r) >> dl_w_slice(bearing(px - ox, py - oy))) & 1u);
-    } else if (dl_w_wedges(r)) {
-        hit = 0;
-        for (int b = 0; !hit && b < r->n; b++) {
-            for (int a = 0; a < PT2_MAXAIMS; a++) {
-                if (!r->wv[b * PT2_MAXAIMS + a]) continue;
-                const Wedge *w = &r->w[b * PT2_MAXAIMS + a];
-                if (w->lo_i > w->hi_i) continue;
-                double ax = r->x * 256.0 + s_aims9[a][0], ay = r->y * 256.0 + s_aims9[a][1];
-                double dx = px - ax, dy = py - ay;
-                double rel = wrap(bearing(dx, dy) - w->c);
-                if (rel < w->lo_i - DLW_EPS || rel > w->hi_i + DLW_EPS) continue;
-                /* state 2: far <= d - ts_s1 - SLACK */
-                if (w->far > sqrt(dx * dx + dy * dy) - t_dl_ws1 + DLW_EPS) continue;
-                hit = 1; break;
-            }
-        }
-    }
-    t_dl_wclk += pf_clock() - t0;
-    return hit;
-}
-
-/* PT2_V2_DOLL_EVENT_LOG (log only): why a part was dropped */
-typedef struct { uint8_t code, flags, field; uint16_t csq, ckind; float ov, nv; } DlCause;
-static PF_TLS const unsigned char *t_dl_om, *t_dl_nm;   /* doll_sync's old and new map (log only) */
-static void dl_cz(DlCause *z, int code, int sq, int kind, double ov, double nv, int field) {
-    if (!z) return;
-    z->code = (uint8_t)code; z->csq = (uint16_t)(sq < 0 ? 0xFFFF : sq); z->ckind = (uint16_t)kind;
-    z->ov = (float)ov; z->nv = (float)nv; z->field = (uint8_t)field; z->flags = 0;
-}
-static void dl_cz_sq(DlCause *z, int code, int sq, int kind) {
-    if (!z) return;
-    dl_cz(z, code, sq, kind, t_dl_om ? (t_dl_om[sq] & 0x0F) : -1, t_dl_nm ? (t_dl_nm[sq] & 0x0F) : -1, 0);
-}
-static void dl_cz_pc(DlCause *z, int code, int sq, int kind, const PChg *p) {
-    if (!z) return;
-    dl_cz(z, code, sq, kind, p->o, p->n, (p->fh ? 1 : 0) | (p->fa ? 2 : 0));
-}
-static int dl_own(const PObj *o, const unsigned char *chg, const DlSq *cs, int ncs, const PChg *pc, int npc,
-                  double R1, double margin, int exact, double S, DlCause *cz) {
-    int k = o->kind;
-    /* S >= 0 (PT2_V2_DOLL_PILL_NARROW, rule B): a pill change hits a ring
-     * point or plan within S (pill range + PT2_V2_DOLL_PILL_SHOOT_R_EXTRA)
-     * of its old or new square; a wedge set hit by pill changes on its
-     * squares only is a pill-only hit (2), which a point or plan does not
-     * take from it (its own S test has that pill change) */
-    int narrow = S >= 0 && !exact, pon = 0, wq = 0;
-    /* PT2_V2_DOLL_WEDGE_NARROW: a terrain change on a wedge set's read
-     * square is a wedge hit (4) that its users test by angle */
-    int wn = t_dl_wn && !exact;
-    if (k == PO_AWS) {
-        /* the aim wedges: the A level's own reads before (a pill there
-         * counts only when exact, as for the A level) */
-        for (int r = 0; r < o->nrd; r++) {
-            uint32_t v = o->rd[r];
-            int sq = (int)(v >> 8), c = chg[sq], bits = (int)(v & 255u);
-            if (!c) continue;
-            if ((c & CH_T) && (bits & (PR_T | PR_W))) {
-                if (!wn) { dl_cz_sq(cz, DC_TERR, sq, k); return 1; }
-                if (!wq) dl_cz_sq(cz, DC_TERR, sq, k);
-                if (!dl_w_add(o, sq)) return 1;
-                wq = 1; continue;
-            }
-            if ((c & CH_F) && (bits & PR_W)) { dl_cz_sq(cz, DC_FOREST, sq, k); return 1; }
-            if ((c & CH_B) && (bits & PR_B)) { dl_cz_sq(cz, DC_BASE, sq, k); return 1; }
-            if ((c & CH_PO) && (bits & PR_P) && exact) {
-                if (cz) { for (int q = 0; q < npc; q++) if (pc[q].o == sq || pc[q].n == sq) { dl_cz_pc(cz, DC_PILLSQ, sq, k, &pc[q]); break; } }
-                return 1;
-            }
-        }
-        return wq ? 4 : 0;
-    }
-    if (k != PO_RAY && k != PO_CWM && k != PO_POINT && k != PO_PLAN && k != PO_ALEV) return 0;
-    int x0 = 256, y0 = 256, x1 = -1, y1 = -1;
-    for (int r = 0; r < o->nrd; r++) {
-        uint32_t v = o->rd[r];
-        int sq = (int)(v >> 8);
-        if (k == PO_PLAN) {
-            int x = sq & 255, y = sq >> 8;
-            if (x < x0) x0 = x;
-            if (x > x1) x1 = x;
-            if (y < y0) y0 = y;
-            if (y > y1) y1 = y;
-        }
-        int c = chg[sq];
-        if (!c) continue;
-        int bits = (int)(v & 255u);
-        if ((c & CH_T) && (bits & (PR_T | PR_W))) {
-            if (wn && k == PO_CWM) {
-                if (!wq && !pon) dl_cz_sq(cz, DC_TERR, sq, k);
-                if (!dl_w_add(o, sq)) return 1;
-                wq = 1; continue;
-            }
-            dl_cz_sq(cz, DC_TERR, sq, k); return 1;
-        }
-        if ((c & CH_F) && (bits & PR_W)) { dl_cz_sq(cz, DC_FOREST, sq, k); return 1; }
-        if ((c & CH_B) && (bits & PR_B)) { dl_cz_sq(cz, DC_BASE, sq, k); return 1; }
-        if ((c & CH_PO) && (bits & PR_P)) {
-            /* a ray or wedge set keeps what is on its squares (the link
-             * pill, ally cover): any pill change on them; rule B lets
-             * the other parts take only the in-range test below */
-            if (exact || k == PO_RAY || k == PO_CWM) {
-                if (cz && !pon && !wq) { for (int q = 0; q < npc; q++) if (pc[q].o == sq || pc[q].n == sq) { dl_cz_pc(cz, DC_PILLSQ, sq, k, &pc[q]); break; } }
-                if (narrow && k == PO_CWM) { pon = 1; continue; }
-                return 1;
-            }
-        }
-    }
-    if ((k == PO_RAY || k == PO_CWM) && o->x >= 0 && o->x <= 255 && o->y >= 0 && o->y <= 255
-        && (chg[o->y * 256 + o->x] & CH_PO)) {
-        int sq = o->y * 256 + o->x;
-        if (cz) { dl_cz(cz, DC_CENTRE, sq, k, -1, -1, 0); for (int q = 0; q < npc; q++) if (pc[q].o == sq || pc[q].n == sq) { dl_cz_pc(cz, DC_CENTRE, sq, k, &pc[q]); break; } }
-        return 1;
-    }
-    if (pon || wq) return (pon ? 2 : 0) | (wq ? 4 : 0);
-    if (k == PO_ALEV && o->slot_k >= 0 && o->slot_k < PT2_MAP_SQ && (chg[o->slot_k] & CH_PO)) {
-        int sq = o->slot_k;
-        if (cz) { dl_cz(cz, DC_SLOTPILL, sq, k, -1, -1, 0); for (int q = 0; q < npc; q++) if (pc[q].o == sq || pc[q].n == sq) { dl_cz_pc(cz, DC_SLOTPILL, sq, k, &pc[q]); break; } }
-        return 1;
-    }
-    if (k == PO_POINT && o->x >= 0) {
-        /* narrow: any pill (hostile or ally) within S; else a hostile
-         * pill within R1 */
-        double Rp = narrow ? S : R1;
-        for (int c = 0; c < npc; c++) {
-            if (!narrow && !pc[c].fh) continue;
-            int sq[2] = { pc[c].o, pc[c].n };
-            for (int q = 0; q < 2; q++) {
-                if (sq[q] < 0) continue;
-                double dx = (sq[q] & 255) - o->x, dy = (sq[q] >> 8) - o->y;
-                if (dx * dx + dy * dy <= Rp * Rp) { dl_cz_pc(cz, DC_PILLREACH, sq[q], k, &pc[c]); return 1; }
-            }
-        }
-        /* the margin disks of the point and its builder origin */
-        int cx[2] = { o->x, o->ox }, cy[2] = { o->y, o->oy };
-        for (int i = 0; i < ncs; i++) {
-            if (!(cs[i].c & (CH_T | CH_B))) continue;
-            int x = cs[i].sq & 255, y = cs[i].sq >> 8;
-            for (int q = 0; q < 2; q++) {
-                if (cx[q] < 0) continue;
-                double dx = x - cx[q], dy = y - cy[q];
-                if (dx * dx + dy * dy <= margin * margin) { dl_cz_sq(cz, DC_MARGIN, cs[i].sq, k); return 1; }
-            }
-        }
-    }
-    if (k == PO_PLAN && x1 >= 0) {
-        /* the plan's points test the hostile pills in range (by place,
-         * not by a square read): a pill change in reach of its box */
-        double Rb = narrow ? S : R1;
-        for (int c = 0; c < npc; c++) {
-            int sq[2] = { pc[c].o, pc[c].n };
-            for (int q = 0; q < 2; q++) {
-                if (sq[q] < 0) continue;
-                int x = sq[q] & 255, y = sq[q] >> 8;
-                if (x >= x0 - Rb && x <= x1 + Rb && y >= y0 - Rb && y <= y1 + Rb) { dl_cz_pc(cz, DC_PILLBOX, sq[q], k, &pc[c]); return 1; }
-            }
-        }
-        /* a builder walk can leave its box: a terrain, forest or base
-         * change in the box of the plan's reads + margin */
-        int mr = (int)ceil(margin);
-        for (int i = 0; i < ncs; i++) {
-            if (!(cs[i].c & (CH_T | CH_F | CH_B))) continue;
-            int x = cs[i].sq & 255, y = cs[i].sq >> 8;
-            if (x >= x0 - mr && x <= x1 + mr && y >= y0 - mr && y <= y1 + mr) { dl_cz_sq(cz, DC_BOX, cs[i].sq, k); return 1; }
-        }
-    }
-    return 0;
-}
-
-static PF_TLS DlCause *t_dl_cz;   /* doll_sync's causes by part (log only) */
-static PF_TLS int t_dl_narrow;    /* PT2_V2_DOLL_PILL_NARROW on (rule B) */
-/* PT2_V2_DOLL_POBJ_FREE: free the parts that no store entry needs. Live
- * parts: the context kinds (FILT, POST, ALEV, AWS, CWM), a RAY, POINT or
- * PLAN with its store entry, and each child of a live part. It runs when
- * nobj is 25% (and 4096) more than after the last sweep. Only doll_sync
- * calls it (never in an evaluate: a busy job does not sync). */
-static double pcc_sweep(Job *j) {
-    PccJob *pj = j->pcc;
-    if (!pj || pj->nobj < pj->sweep_n + pj->sweep_n / 4 + 4096) return 0;
-    PObj **stk = (PObj **)malloc(sizeof(PObj *) * (size_t)pj->nobj);
-    if (!stk) return 0;
-    double fb = 0;
-    int ns = 0;
-    for (int i = 0; i < pj->nobj; i++) pj->objs[i]->gc = 0;
-    for (int i = 0; i < pj->nobj; i++) {
-        PObj *o = pj->objs[i];
-        HMap *m = o->kind == PO_RAY ? &j->rays : (o->kind == PO_POINT ? &j->pts : (o->kind == PO_PLAN ? &j->pls : NULL));
-        int live = 1;
-        if (m) { HVal *v = hm_find(m, o->ka, o->kb); live = v && v->p; }
-        if (live && !o->gc) { o->gc = 1; stk[ns++] = o; }
-    }
-    while (ns) {
-        PObj *o = stk[--ns];
-        for (int i = 0; i < o->nch; i++) {
-            PObj *c = o->ch[i];
-            if (c && !c->gc) { c->gc = 1; stk[ns++] = c; }
-        }
-    }
-    free(stk);
-    int n = 0;
-    for (int i = 0; i < pj->nobj; i++) {
-        PObj *o = pj->objs[i];
-        if (o->gc) { pj->objs[n++] = o; continue; }
-        dl_hm_del(&pj->om, pt_mix(o->ka + (uint64_t)o->kind * 0x9E3779B97F4A7C15ull), o->kb);
-        fb += PO_BYTES(o) + (double)o->caprd * sizeof(uint32_t) + (double)o->capch * sizeof(PObj *);
-        free(o->rd); free(o->ch); free(o);
-    }
-    pj->nobj = n; pj->sweep_n = n;
-    if (pj->capobj > 2 * n + 1024) {
-        int nc = n + n / 4 + 64;
-        void *q = realloc(pj->objs, sizeof(PObj *) * (size_t)nc);
-        if (q) { pj->objs = (PObj **)q; pj->capobj = nc; }
-    }
-    return fb;
-}
-
-/* PT2_V2_DOLL_HEAP_TRIM: freed bytes of the doll; after 16 MB the C heap
- * gives its free pages back to the system (Windows _heapmin, glibc
- * malloc_trim) */
-static void dl_trim(lua_State *L, double freed) {
-    Pt2Ctx *c = get_ctx(L);
-    if (!c || !c->dl_heap_trim || !(freed > 0)) return;
-    c->dl_trim_acc += freed;
-    if (c->dl_trim_acc < 16.0 * 1048576) return;
-    c->dl_trim_acc = 0;
-    c->dl_trim_n++;
-#if defined(_WIN32)
-    _heapmin();
-#elif defined(__GLIBC__)
-    malloc_trim(0);
-#endif
-}
-
-static int dl_dirty(PObj *o, unsigned char *fl) {
-    int i = o->qi;
-    if (i < 0) return 0;
-    if (fl[i] & DL_DONE) return (fl[i] & DL_DIRTY) != 0;
-    if (fl[i] & DL_BUSY) return 0;
-    fl[i] |= DL_BUSY;
-    int own = (fl[i] & DL_OWN) != 0;
-    /* full: a hit that is not pill-only (DL_OWNP is set only when narrow)
-     * or wedge-only (DL_OWNW, PT2_V2_DOLL_WEDGE_NARROW) */
-    int full = own && !(fl[i] & (DL_OWNP | DL_OWNW));
-    int hp = own && (fl[i] & DL_OWNP), hw = own && (fl[i] & DL_OWNW);
-    /* narrow: a ring point or plan takes a pill change by its own S test,
-     * not from a pill-only child (the wedge set of a pill X near it) */
-    int skipp = t_dl_narrow && (o->kind == PO_POINT || o->kind == PO_PLAN);
-    for (int c = 0; !full && c < o->nch; c++) {
-        PObj *ch = o->ch[c];
-        /* the A level runs again each run: only the rays and wedges it read */
-        if (o->kind == PO_ALEV && ch->kind != PO_RAY && ch->kind != PO_CWM && ch->kind != PO_AWS) continue;
-        if (dl_dirty(ch, fl)) {
-            int cf = ch->qi >= 0 ? fl[ch->qi] : 0;
-            int d0 = full || hp || hw;
-            if (!(cf & (DL_PONLY | DL_WONLY))) full = 1;
-            else {
-                /* the wedge hits: a standoff point tests its predict query;
-                 * the A level keeps them for its slot's filter answers */
-                if (cf & DL_WONLY) {
-                    if (o->kind == PO_POINT && ch->kind == PO_CWM) { if (dl_w_point(o, ch)) full = 1; }
-                    else if (o->kind == PO_ALEV && ch->kind == PO_AWS) hw = 1;
-                    else full = 1;
-                }
-                /* the A level takes a pill-only child as a full hit (as before) */
-                if (cf & DL_PONLY) {
-                    if (o->kind == PO_ALEV) full = 1;
-                    else if (!skipp) hp = 1;
-                }
-            }
-            int d1 = full || hp || hw;
-            if (t_dl_cz && ch->qi >= 0 && d1 && (!d0 || full)) { t_dl_cz[i] = t_dl_cz[ch->qi]; t_dl_cz[i].flags |= DF_CHILD; }
-        }
-    }
-    int d = full || hp || hw;
-    int ponly = d && !full && hp && o->kind != PO_ALEV;
-    int wonly = d && !full && hw;
-    fl[i] = (unsigned char)((fl[i] & ~DL_BUSY) | DL_DONE | (d ? DL_DIRTY : 0) | (ponly ? DL_PONLY : 0) | (wonly ? DL_WONLY : 0));
-    return d;
-}
-
-static void dl_stat(lua_State *L, const char *k, double v) { lua_pushnumber(L, v); lua_setfield(L, -2, k); }
-
-/* gh_pt2_v2.doll_sync(job, pills, bases, reach, margin, forest_transparent,
- * exact, tick, dead_max, S): S (squares, PT2_V2_DOLL_PILL_NARROW; nil or
- * < 0: the wide rule) is the pill shoot radius of rule B. pills { o_mx, o_my, n_mx, n_my, fh, fa, ... } and bases { mx,
- * my, ... } as pc_part_q takes them (reach and margin in squares). Returns
- * a stats table, or a string when the job must be new ("lost", "busy",
- * "nojob", "nomap"). */
-static int l_doll_sync(lua_State *L) {
-    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
-    luaL_checktype(L, 2, LUA_TTABLE);
-    luaL_checktype(L, 3, LUA_TTABLE);
-    double reach = luaL_checknumber(L, 4), margin = luaL_checknumber(L, 5);
-    int ft = lua_toboolean(L, 6), exact = lua_toboolean(L, 7);
-    double S = luaL_optnumber(L, 10, -1);
-    if (exact) S = -1;
-    /* PT2_V2_DOLL_WEDGE_NARROW: 0 off, 1 per slice, 2 per standoff point */
-    int wn = (int)luaL_optnumber(L, 11, 0);
-    if (exact || wn < 0 || wn > 2) wn = 0;
-    if (j->freed || j->busy || j->dlost || !j->doll || !j->dsnap_set || !j->dsnap) {
-        lua_pushstring(L, j->dlost ? "lost" : (j->busy ? "busy" : "nojob"));
-        return 1;
-    }
-    const unsigned char *m = pc_world(L);
-    if (!m) { lua_pushstring(L, "nomap"); return 1; }
-    int64_t t0 = pf_clock();
-    double spf0 = j->sp_freed, swf = 0;
-    j->drun++;
-    int nb = (int)lua_objlen(L, 3), np = (int)lua_objlen(L, 2);
-    int same = nb == 0 && np == 0 && memcmp(j->dsnap, m, PT2_MAP_SQ) == 0;
-    if (same && j->dacc) for (int k = 0; k < PT2_MAP_SQ; k++) if (j->dacc[k]) { same = 0; break; }
-    lua_createtable(L, 0, 32);
-    /* the byte counts since the last sync (log) */
-    dl_stat(L, "b_store", j->dlb_store); dl_stat(L, "b_rebuilt", j->dlb_rebuilt);
-    j->dlb_store = 0; j->dlb_rebuilt = 0;
-    if (same) {
-        dl_stat(L, "changed", 0);
-        dl_stat(L, "bytes", dl_bytes(j));
-        dl_stat(L, "us", (double)(pf_clock() - t0) * pf_tick_us());
-        DlEv *dle0 = (DlEv *)get_ctx(L)->dle;
-        if (dle0) {
-            DlRec r;
-            memset(&r, 0, sizeof(r));
-            r.tick = (uint32_t)luaL_optnumber(L, 8, 0); r.p = (uint8_t)j->dl_p; r.src = (uint8_t)j->dl_src;
-            r.lvl = DLV_SYNC; r.run = (uint32_t)j->drun; r.asq = r.xsq = r.osq = r.deg10 = r.csq = 0xFFFF;
-            r.us = (float)((double)(pf_clock() - t0) * pf_tick_us()); r.bytes = (uint32_t)(dl_bytes(j) / 1024);
-            dle_put(dle0, &r);
-        }
-        return 1;
-    }
-    unsigned char *chg = (unsigned char *)calloc(PT2_MAP_SQ, 1);
-    int npc_cap = np / 6 + 1;
-    PChg *pc = (PChg *)calloc((size_t)npc_cap, sizeof(PChg));
-    if (!chg || !pc) { free(chg); free(pc); lua_pop(L, 1); lua_pushstring(L, "lost"); return 1; }
-    int nterr = 0, nfor = 0, npc = 0;
-    for (int k = 0; k < PT2_MAP_SQ; k++) {
-        unsigned a = j->dsnap[k] & 0x0F, b = m[k] & 0x0F;
-        if (a == b) continue;
-        int fa = (a == 5 || a == 13), fb = (b == 5 || b == 13);
-        /* forest as grass (map types 5 to 7, 13 to 15), as pc_part_q does */
-        unsigned ga = fa ? a + 2 : a, gb = fb ? b + 2 : b;
-        if (ga != gb || (fa != fb && !ft)) { chg[k] |= CH_T; nterr++; }
-        else if (fa != fb) { chg[k] |= CH_F; nfor++; }
-    }
-    int nmid = 0;
-    if (j->dacc) {
-        for (int k = 0; k < PT2_MAP_SQ; k++) {
-            unsigned char c = j->dacc[k];
-            if (!c) continue;
-            nmid++;
-            /* a forest change: terrain if the run did not have forest as see-through */
-            if (c & 1) chg[k] |= CH_T;
-            if (c & 2) chg[k] |= ft ? CH_F : CH_T;
-        }
-        memset(j->dacc, 0, PT2_MAP_SQ);
-    }
-    for (int i = 1; i + 1 <= nb; i += 2) {
-        lua_rawgeti(L, 3, i); lua_rawgeti(L, 3, i + 1);
-        int x = (int)lua_tonumber(L, -2), y = (int)lua_tonumber(L, -1);
-        lua_pop(L, 2);
-        if (x >= 0 && x <= 255 && y >= 0 && y <= 255) chg[y * 256 + x] |= CH_B;
-    }
-    int nh = 0, na = 0;
-    for (int i = 1; i + 5 <= np && npc < npc_cap; i += 6) {
-        double v[6];
-        for (int q = 0; q < 6; q++) { lua_rawgeti(L, 2, i + q); v[q] = lua_tonumber(L, -1); lua_pop(L, 1); }
-        PChg *c = &pc[npc++];
-        c->o = (v[0] >= 0 && v[0] <= 255 && v[1] >= 0 && v[1] <= 255) ? (int)v[1] * 256 + (int)v[0] : -1;
-        c->n = (v[2] >= 0 && v[2] <= 255 && v[3] >= 0 && v[3] <= 255) ? (int)v[3] * 256 + (int)v[2] : -1;
-        c->fh = v[4] != 0; c->fa = v[5] != 0;
-        nh += c->fh; na += c->fa;
-        if (c->o >= 0) { chg[c->o] |= CH_PO; if (c->fa) chg[c->o] |= CH_PA; }
-        if (c->n >= 0) { chg[c->n] |= CH_PO; if (c->fa) chg[c->n] |= CH_PA; }
-    }
-    int ncs = 0;
-    for (int k = 0; k < PT2_MAP_SQ; k++) if (chg[k]) ncs++;
-    DlSq *cs = (DlSq *)malloc(sizeof(DlSq) * (size_t)(ncs + 1));
-    if (!cs) { free(chg); free(pc); lua_pop(L, 1); lua_pushstring(L, "lost"); return 1; }
-    ncs = 0;
-    for (int k = 0; k < PT2_MAP_SQ; k++) if (chg[k]) { cs[ncs].sq = k; cs[ncs].c = chg[k]; ncs++; }
-    double n_ray0 = j->rays.n, n_pt0 = j->pts.n, n_pl0 = j->pls.n, n_flt0 = j->flt.n;
-    double d_ray = 0, d_pt = 0, d_pl = 0, d_flt = 0, d_sqm = 0, d_sqf = 0, own_n = 0, slots = 0;
-    double own_k[PO_N] = { 0 }, dir_k[PO_N] = { 0 };
-    PccJob *pj = j->pcc;
-    int ns = pj ? pj->nobj : 0;
-    unsigned char *fl = (unsigned char *)calloc((size_t)ns + 1, 1);
-    unsigned char *sdirty = (unsigned char *)calloc(PT2_MAP_SQ, 1);
-    if (!fl || !sdirty) { free(chg); free(pc); free(cs); free(fl); free(sdirty); lua_pop(L, 1); lua_pushstring(L, "lost"); return 1; }
-    /* PT2_V2_DOLL_EVENT_LOG (log only) */
-    DlEv *dle = (DlEv *)get_ctx(L)->dle;
-    uint32_t dtick = (uint32_t)luaL_optnumber(L, 8, 0);
-    DlCause *cz = NULL;
-    int *sobj = NULL;
-    if (dle) {
-        cz = (DlCause *)calloc((size_t)ns + 1, sizeof(DlCause));
-        sobj = (int *)malloc(sizeof(int) * PT2_MAP_SQ);
-        if (!cz || !sobj) { free(cz); free(sobj); cz = NULL; sobj = NULL; dle = NULL; }
-        else for (int k = 0; k < PT2_MAP_SQ; k++) sobj[k] = -1;
-        t_dl_om = j->dsnap; t_dl_nm = m;
-        if (dle) {
-            DlRec r;
-            for (int i = 0; i < ncs; i++) {
-                memset(&r, 0, sizeof(r));
-                r.tick = dtick; r.p = (uint8_t)j->dl_p; r.src = (uint8_t)j->dl_src; r.lvl = DLV_CHG; r.run = (uint32_t)j->drun;
-                r.asq = r.xsq = r.osq = r.deg10 = 0xFFFF; r.csq = (uint16_t)cs[i].sq; r.field = (uint8_t)cs[i].c;
-                r.ov = (float)(j->dsnap[cs[i].sq] & 0x0F); r.nv = (float)(m[cs[i].sq] & 0x0F);
-                dle_put(dle, &r);
-            }
-            for (int i = 0; i < npc; i++) {
-                memset(&r, 0, sizeof(r));
-                r.tick = dtick; r.p = (uint8_t)j->dl_p; r.src = (uint8_t)j->dl_src; r.lvl = DLV_PILL; r.run = (uint32_t)j->drun;
-                r.asq = r.xsq = r.osq = r.deg10 = r.csq = 0xFFFF;
-                r.ov = (float)pc[i].o; r.nv = (float)pc[i].n; r.field = (uint8_t)((pc[i].fh ? 1 : 0) | (pc[i].fa ? 2 : 0));
-                dle_put(dle, &r);
-            }
-        }
-    }
-    t_dl_cz = cz;
-    t_dl_narrow = S >= 0;
-    t_dl_wn = wn; t_dl_wns = ns; t_dl_ws1 = j->dl_s1set ? j->dl_s1min : -1e9;
-    t_dl_wclk = 0; t_dl_wtests = 0; t_dl_wpkeep = 0;
-    /* the slots whose A level is dirty by its aim wedge set only
-     * (sdirty 2): the record of each such set */
-    int *swl = NULL, nswl = 0, capswl = 0;
-    double wn_slots = 0, wn_fkeep = 0;
-    if (ncs > 0 && ns > 0) {
-        double R1 = reach + margin;
-        for (int i = 0; i < ns; i++) pj->objs[i]->qi = i;
-        for (int i = 0; i < ns; i++) {
-            PObj *o = pj->objs[i];
-            int ow = dl_own(o, chg, cs, ncs, pc, npc, R1, margin, exact, S, cz ? &cz[i] : NULL);
-            if (ow) {
-                fl[i] |= DL_OWN | (ow == 1 ? 0 : ((ow & 2 ? DL_OWNP : 0) | (ow & 4 ? DL_OWNW : 0)));
-                own_n++; own_k[o->kind]++;
-            }
-        }
-        for (int i = 0; i < ns; i++) {
-            PObj *o = pj->objs[i];
-            if (o->kind != PO_ALEV || !dl_dirty(o, fl) || o->slot_k < 0 || o->slot_k >= PT2_MAP_SQ) continue;
-            int sk = o->slot_k;
-            if (!(fl[i] & DL_WONLY)) {
-                if (sdirty[sk] != 1) {
-                    if (!sdirty[sk]) slots++;
-                    else wn_slots--;
-                    sdirty[sk] = 1;
-                    if (sobj) sobj[sk] = i;
-                }
-                continue;
-            }
-            if (sdirty[sk] == 1) continue;
-            if (!sdirty[sk]) { sdirty[sk] = 2; slots++; wn_slots++; if (sobj) sobj[sk] = i; }
-            /* the aim wedge sets of this A level with wedge hits */
-            for (int c = 0; c < o->nch; c++) {
-                PObj *ch = o->ch[c];
-                if (ch->kind != PO_AWS || ch->qi < 0 || !(fl[ch->qi] & DL_WONLY)) continue;
-                int ri = t_dl_wri ? t_dl_wri[ch->qi] - 1 : -1;
-                if (ri < 0 || !pcc_grow((void **)&swl, &capswl, nswl + 2, sizeof(int))) {
-                    /* no record: the slot drops whole */
-                    sdirty[sk] = 1; wn_slots--;
-                    break;
-                }
-                swl[nswl++] = sk; swl[nswl++] = ri;
-            }
-        }
-        if (dle) {
-            /* D4: each A level (ring), dirty or clean */
-            for (int i = 0; i < ns; i++) {
-                PObj *o = pj->objs[i];
-                if (o->kind != PO_ALEV) continue;
-                DlRec r;
-                memset(&r, 0, sizeof(r));
-                r.tick = dtick; r.p = (uint8_t)j->dl_p; r.src = (uint8_t)j->dl_src; r.lvl = DLV_RING; r.run = (uint32_t)j->drun;
-                r.asq = (uint16_t)(o->slot_k >= 0 && o->slot_k < PT2_MAP_SQ ? o->slot_k : 0xFFFF);
-                r.xsq = r.osq = r.deg10 = 0xFFFF; r.csq = 0xFFFF;
-                if (fl[i] & DL_DIRTY) {
-                    r.res = DLR_DROP; r.code = cz[i].code; r.flags = cz[i].flags; r.csq = cz[i].csq;
-                    r.ckind = cz[i].ckind; r.ov = cz[i].ov; r.nv = cz[i].nv; r.field = cz[i].field;
-                } else r.res = DLR_HIT;
-                dle_put(dle, &r);
-            }
-        }
-        for (int i = 0; i < ns; i++) {
-            PObj *o = pj->objs[i];
-            int k = o->kind;
-            if (k != PO_RAY && k != PO_POINT && k != PO_PLAN) continue;
-            int d = dl_dirty(o, fl);
-            int vslot = 0;
-            /* a slot dirty by aim wedges only (2) keeps its points and plans:
-             * they do not read the aim wedges (only cant does) */
-            if (!d && k != PO_RAY && o->slot_k >= 0 && o->slot_k < PT2_MAP_SQ && sdirty[o->slot_k] == 1) { d = 1; vslot = 1; }
-            if (!d) continue;
-            dir_k[k]++;
-            double del;
-            if (k == PO_RAY) d_ray += (del = dl_hm_del(&j->rays, o->ka, o->kb));
-            else if (k == PO_POINT) { dlb_drop(j, &j->pts, PO_POINT, o->ka, o->kb); d_pt += (del = dl_hm_del(&j->pts, o->ka, o->kb)); }
-            else { dlb_drop(j, &j->pls, PO_PLAN, o->ka, o->kb); d_pl += (del = dl_hm_del(&j->pls, o->ka, o->kb)); }
-            if (del > 0) dm_drop(L, j, k == PO_RAY ? DMK_RAY : (k == PO_POINT ? DMK_PT : DMK_PL), o->ka, o->kb);
-            if (dle && del > 0) {
-                int lvl = k == PO_RAY ? DLV_RAY : (k == PO_POINT ? DLV_PT : DLV_PL);
-                uint64_t key = dle_rk(dle, j->dl_src, lvl, o->ka, o->kb);
-                DlSeen *s = key ? dle_seen(dle, j->dl_src, lvl, key, 0) : NULL;
-                if (s) {
-                    DlCause z = cz[i];
-                    if (vslot) {
-                        int si = sobj[o->slot_k];
-                        z = si >= 0 ? cz[si] : z;
-                        z.flags |= DF_SLOT;
-                    }
-                    s->st = DS_DROP; s->code = z.code; s->flags = z.flags; s->field = z.field; s->csq = z.csq;
-                    s->ckind = z.ckind; s->ov = z.ov; s->nv = z.nv; s->tick = dtick;
-                }
-            }
-        }
-        for (int i = 0; i < ns; i++) pj->objs[i]->qi = -1;
-    }
-    t_dl_cz = NULL;
-    t_dl_narrow = 0;
-    /* PT2_V2_DOLL: a slot arena with no stored point or plan left goes */
-    /* PT2_V2_DOLL_SLOT_DEAD_MAX (dead_max > 0): a slot arena whose dropped
-     * bytes are more than dead_max x its stored bytes goes with all its
-     * points and plans (they are made again when asked) */
-    double dead_max = luaL_optnumber(L, 9, 0);
-    if (j->spar && (d_pt > 0 || d_pl > 0 || dead_max > 0 || dle)) {
-        j->sp_dead = 0; j->sp_live = 0;
-        int live[PCC_MAXSLOT];
-        double lb[PCC_MAXSLOT], drop[PCC_MAXSLOT];
-        memset(live, 0, sizeof(live));
-        memset(lb, 0, sizeof(lb));
-        memset(drop, 0, sizeof(drop));
-        for (int i = 0; i < j->pts.cap; i++)
-            if (j->pts.u[i] && j->pts.v[i].p) {
-                const PEnt *pe = (const PEnt *)j->pts.v[i].p;
-                int s = pe->si; if (s >= 0 && s < PCC_MAXSLOT) { live[s]++; lb[s] += pe->nb; }
-            }
-        for (int i = 0; i < j->pls.cap; i++)
-            if (j->pls.u[i] && j->pls.v[i].p) {
-                const PPlan *pp = (const PPlan *)j->pls.v[i].p;
-                int s = pp->si; if (s >= 0 && s < PCC_MAXSLOT) { live[s]++; lb[s] += pp->nb; }
-            }
-        int ndrop = 0;
-        for (int s = 0; s < PCC_MAXSLOT; s++) {
-            if (!j->spar[s].head) continue;
-            double dead = j->spar[s].ntot - lb[s];
-            if (live[s] && dead_max > 0 && dead > dead_max * lb[s]) { drop[s] = 1; ndrop++; live[s] = 0; }
-            else { j->sp_live += lb[s]; j->sp_dead += dead > 0 ? dead : 0; }
-        }
-        if (ndrop) {
-            for (int i = 0; i < j->pts.cap; i++)
-                if (j->pts.u[i] && j->pts.v[i].p) {
-                    int s = ((PEnt *)j->pts.v[i].p)->si;
-                    if (s >= 0 && s < PCC_MAXSLOT && drop[s]) { dlb_drop(j, &j->pts, PO_POINT, j->pts.k1[i], j->pts.k2[i]); dm_drop(L, j, DMK_PT, j->pts.k1[i], j->pts.k2[i]); j->pts.v[i].p = NULL; d_pt += dl_hm_del(&j->pts, j->pts.k1[i], j->pts.k2[i]); i--; }
-                }
-            for (int i = 0; i < j->pls.cap; i++)
-                if (j->pls.u[i] && j->pls.v[i].p) {
-                    int s = ((PPlan *)j->pls.v[i].p)->si;
-                    if (s >= 0 && s < PCC_MAXSLOT && drop[s]) { dlb_drop(j, &j->pls, PO_PLAN, j->pls.k1[i], j->pls.k2[i]); dm_drop(L, j, DMK_PL, j->pls.k1[i], j->pls.k2[i]); j->pls.v[i].p = NULL; d_pl += dl_hm_del(&j->pls, j->pls.k1[i], j->pls.k2[i]); i--; }
-                }
-            j->sp_dropn += ndrop;
-        }
-        for (int s = 0; s < PCC_MAXSLOT; s++)
-            if (!live[s] && j->spar[s].head) { j->sp_freed += ar_bytes(&j->spar[s]); ar_free(&j->spar[s]); }
-    }
-    /* the filter answers: their ring square changed, or their slot, or a
-     * pill changed in reach of the ring square (the cant test reads the
-     * wedges of each hostile pill in range). PT2_V2_DOLL_PILL_NARROW:
-     * a pill change within S of the ring square (the cant test's pills in
-     * range, and the wedges of a pill X that a pill near the ring square
-     * shades) */
-    if (j->flt.n > 0) {
-        int cap = j->flt.cap, nd = 0;
-        double R1f = S >= 0 ? S : reach + margin;
-        uint64_t *dk = (uint64_t *)malloc(sizeof(uint64_t) * 2 * (size_t)(j->flt.n + 1));
-        if (dk) {
-            for (int i = 0; i < cap; i++) {
-                if (!j->flt.u[i]) continue;
-                int64_t v = j->flt.v[i].i;
-                int sq = (int)((v >> 8) & 0xFFFF), sk = (int)((v >> 24) & 0xFFFF);
-                int drop = (sq != 0xFFFF && chg[sq]) || sdirty[sk] == 1;
-                /* PT2_V2_DOLL_WEDGE_NARROW: a slot dirty by aim wedges only
-                 * drops the answers whose cant test B's wedges can meet */
-                if (!drop && sdirty[sk] == 2 && sq != 0xFFFF) {
-                    for (int q = 0; !drop && q + 1 < nswl; q += 2)
-                        if (swl[q] == sk && dl_w_flt(&t_dl_wr[swl[q + 1]], sq, v)) drop = 1;
-                    if (!drop && (v & 6) == 6) wn_fkeep += 1;
-                }
-                DlCause fz;
-                memset(&fz, 0, sizeof(fz));
-                if (dle && drop) {
-                    if (sq != 0xFFFF && chg[sq]) { dl_cz_sq(&fz, DC_FRING, sq, PO_FILT); fz.field = chg[sq]; }
-                    else if (sobj && sobj[sk] >= 0) { fz = cz[sobj[sk]]; fz.flags |= DF_SLOT; }
-                    else dl_cz(&fz, DC_FSLOT, sk, PO_FILT, -1, -1, 0);
-                }
-                for (int c = 0; !drop && sq != 0xFFFF && c < npc; c++) {
-                    int ps[2] = { pc[c].o, pc[c].n };
-                    for (int q = 0; q < 2; q++) {
-                        if (ps[q] < 0) continue;
-                        double dx = (ps[q] & 255) - (sq & 255), dy = (ps[q] >> 8) - (sq >> 8);
-                        if (dx * dx + dy * dy <= R1f * R1f) { drop = 1; if (dle) dl_cz_pc(&fz, DC_FREACH, ps[q], PO_FILT, &pc[c]); break; }
-                    }
-                }
-                if (drop) {
-                    dk[2 * nd] = j->flt.k1[i]; dk[2 * nd + 1] = j->flt.k2[i]; nd++;
-                    if (dle) {
-                        uint64_t key = dle_rk(dle, j->dl_src, DLV_FLT, j->flt.k1[i], j->flt.k2[i]);
-                        DlSeen *s = key ? dle_seen(dle, j->dl_src, DLV_FLT, key, 0) : NULL;
-                        if (s) {
-                            s->st = DS_DROP; s->code = fz.code; s->flags = fz.flags; s->field = fz.field; s->csq = fz.csq;
-                            s->ckind = fz.ckind; s->ov = fz.ov; s->nv = fz.nv; s->tick = dtick;
-                        }
-                    }
-                }
-            }
-            if (nd) j->flt_gen++;
-            for (int i = 0; i < nd; i++) { d_flt += dl_hm_del(&j->flt, dk[2 * i], dk[2 * i + 1]); dm_drop(L, j, DMK_FLT, dk[2 * i], dk[2 * i + 1]); }
-            free(dk);
-        } else j->dlost = 1;
-    }
-    /* the square reads and facts of each changed square */
-    for (int i = 0; i < ncs; i++) {
-        d_sqm += dl_hm_del(&j->sqm, dbits((double)cs[i].sq), 0);
-        d_sqf += dl_hm_del(&j->sqf, (uint64_t)(int64_t)cs[i].sq, 0);
-    }
-    /* PT2_V2_DOLL_POBJ_FREE: the parts no store entry needs (before the
-     * map fit, so om can get smaller) */
-    if (get_ctx(L)->dl_pobj_free) swf = pcc_sweep(j);
-    /* PT2_V2_DOLL_HM_FIT: the job's maps after the drops */
-    if (get_ctx(L)->dl_hm_fit) {
-        hm_fit(L, &j->rays); hm_fit(L, &j->sqm); hm_fit(L, &j->sqf);
-        hm_fit(L, &j->pts); hm_fit(L, &j->pls); hm_fit(L, &j->flt);
-        if (j->pcc) hm_fit(L, &j->pcc->om);
-    }
-    memcpy(j->dsnap, m, PT2_MAP_SQ);
-    dl_stat(L, "changed", 1);
-    dl_stat(L, "nterr", nterr); dl_stat(L, "nfor", nfor); dl_stat(L, "nbase", nb / 2);
-    dl_stat(L, "nhost", nh); dl_stat(L, "nally", na); dl_stat(L, "nsq", ncs); dl_stat(L, "nmid", nmid);
-    dl_stat(L, "nobj", ns); dl_stat(L, "own", own_n);
-    dl_stat(L, "own_ray", own_k[PO_RAY]); dl_stat(L, "own_cwm", own_k[PO_CWM]); dl_stat(L, "own_point", own_k[PO_POINT]);
-    dl_stat(L, "own_plan", own_k[PO_PLAN]); dl_stat(L, "own_alev", own_k[PO_ALEV]);
-    dl_stat(L, "dir_ray", dir_k[PO_RAY]); dl_stat(L, "dir_point", dir_k[PO_POINT]); dl_stat(L, "dir_plan", dir_k[PO_PLAN]);
-    dl_stat(L, "slots", slots);
-    dl_stat(L, "n_ray", n_ray0); dl_stat(L, "n_pt", n_pt0); dl_stat(L, "n_pl", n_pl0); dl_stat(L, "n_flt", n_flt0);
-    dl_stat(L, "d_ray", d_ray); dl_stat(L, "d_pt", d_pt); dl_stat(L, "d_pl", d_pl); dl_stat(L, "d_flt", d_flt);
-    dl_stat(L, "d_sqm", d_sqm); dl_stat(L, "d_sqf", d_sqf);
-    dl_stat(L, "b_drop", j->dlb_drop); j->dlb_drop = 0;
-    dl_stat(L, "wn_us", (double)t_dl_wclk * pf_tick_us()); dl_stat(L, "wn_tests", t_dl_wtests);
-    dl_stat(L, "wn_keep", t_dl_wpkeep); dl_stat(L, "wn_fkeep", wn_fkeep); dl_stat(L, "wn_slots", wn_slots);
-    free(swl);
-    dl_w_free(); t_dl_wn = 0; t_dl_wns = 0;
-    dl_stat(L, "bytes", dl_bytes(j));
-    /* the parts of bytes: rays (ar), points and plans (par), part marks */
-    dl_stat(L, "b_ar", ar_bytes(&j->ar)); dl_stat(L, "b_par", dl_par_bytes(j)); dl_stat(L, "b_pcc", dl_pcc_bytes(j));
-    dl_stat(L, "b_live", j->sp_live); dl_stat(L, "b_dead", j->sp_dead); dl_stat(L, "sp_dropn", j->sp_dropn);
-    dl_stat(L, "n_obj", pj ? pj->nobj : 0);
-    free(chg); free(pc); free(cs); free(fl); free(sdirty);
-    dl_trim(L, j->sp_freed - spf0 + swf);
-    dl_stat(L, "trim_n", get_ctx(L)->dl_trim_n);
-    double us_ = (double)(pf_clock() - t0) * pf_tick_us();
-    if (dle) {
-        DlRec r;
-        memset(&r, 0, sizeof(r));
-        r.tick = dtick; r.p = (uint8_t)j->dl_p; r.src = (uint8_t)j->dl_src; r.lvl = DLV_SYNC; r.run = (uint32_t)j->drun;
-        r.asq = r.xsq = r.osq = r.deg10 = r.csq = 0xFFFF; r.field = 1; r.us = (float)us_;
-        r.ov = (float)ncs; r.nv = (float)own_n; r.bytes = (uint32_t)(dl_bytes(j) / 1024);
-        /* the slot arenas: stored and dropped MB */
-        r.csq = (uint16_t)fmin(65534, floor(j->sp_live / 1048576 + 0.5));
-        r.ckind = (uint16_t)fmin(65534, floor(j->sp_dead / 1048576 + 0.5));
-        dle_put(dle, &r);
-    }
-    free(cz); free(sobj);
-    t_dl_om = t_dl_nm = NULL;
-    dl_stat(L, "us", us_);
-    return 1;
-}
-
 static const luaL_Reg gh_pt2_v2_lib[] = {
     { "area_sig", l_area_sig },
-    { "ta_post", l_ta_post },
-    { "ta_read", l_ta_read },
     { "pc_watch_new", l_pc_watch_new },
     { "pc_snap", l_pc_snap },
     { "pc_wsig", l_pc_wsig },
@@ -12242,25 +8261,8 @@ static const luaL_Reg gh_pt2_v2_lib[] = {
     { "pc_part_make", l_pc_part_make },
     { "pc_part_q", l_pc_part_q },
     { "pc_free", l_pc_free },
-    { "doll_sync", l_doll_sync },
-    { "dl_mem_on", l_dl_mem_on },
-    { "doll_opts", l_doll_opts },
-    { "dl_mem_end", l_dl_mem_end },
-    { "dl_mem", l_dl_mem },
-    { "dl_ev_open", l_dl_ev_open },
-    { "dl_ev_reset", l_dl_ev_reset },
-    { "dl_ev_stats", l_dl_ev_stats },
-    { "dl_ev_flush", l_dl_ev_flush },
-    { "dl_viz", l_dl_viz },
-    { "dl_viz_take", l_dl_viz_take },
     { "begin", l_begin },
     { "step", l_step },
-    { "team_now", l_team_now },
-    { "team_claim", l_team_claim },
-    { "team_claim_done", l_team_claim_done },
-    { "team_stat", l_team_stat },
-    { "wu_mark", l_wu_mark },
-    { "wu_since", l_wu_since },
     { "evaluate", l_evaluate },
     { "slices", l_slices },
     { "prof", l_prof },

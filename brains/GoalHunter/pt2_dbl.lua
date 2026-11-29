@@ -165,16 +165,10 @@ local function make_inp(state, world, info, pill, now)
   -- PT2_CHAINS_ONLY (S10): the entry counts only as a safe chain, so v2
   -- plans no single take here (the old evaluator ignores the field)
   if inp and inp.chains_only_runs then inp.chains_only = true end
-  -- PT2_V2_CACHE / PT2_V2_DOLL: this run's slow cache entries (or kept
-  -- job) are the "dbl" ones
-  if inp and (C.PT2_V2_CACHE or C.PT2_V2_DOLL) then inp._v2_pc_src = "dbl" end
+  -- PT2_V2_CACHE: this run's slow cache entries are the "dbl" ones
+  if inp and C.PT2_V2_CACHE then inp._v2_pc_src = "dbl" end
   -- cache study (log only): the profile lines of this run say src=dbl
   if inp and inp._prof_head then inp._prof_head = inp._prof_head .. " src=dbl" end
-  -- PT2_TEAM_LOG (log only): the C record dump on every n-th run
-  if inp and C.PT2_TEAM_LOG then
-    inp.team_dump = nil
-    require("team_log").mark_dump(inp, state, "dbl")
-  end
   return inp
 end
 
@@ -356,33 +350,13 @@ local function est_part_ms(s, state)
 end
 M._est_part_ms = est_part_ms
 
--- PT2_SLICE_WORK_UNITS: the work units per ms (true = 200), or nil (ms)
-local function wu_rate()
-  local v = C.PT2_SLICE_WORK_UNITS
-  if not v then return nil end
-  local G = rawget(_G, "gh_pt2_v2")
-  if not (G and G.wu_since) then return nil end
-  if v == true then return 200 end
-  return type(v) == "number" and v > 0 and v or nil
-end
-local function wu_now()
-  return rawget(_G, "gh_pt2_v2").wu_since()
-end
-
 -- The safety net: this think so far (state._think_t0_us, from Brain.think)
 -- plus the part's estimated cost must stay under the tick target. No
 -- target published: no limit.
--- PT2_SLICE_WORK_UNITS: the same in work units (this think's units since
--- the world update mark + the EWMA of a part's units) against rate x target.
 local function may_part(s, state)
   local br = _G.brain
   local tgt = br and br.targetMs or 0
   if tgt <= 0 then return true end
-  local rate = wu_rate()
-  if rate then
-    local rest = C.PT2_DBL_PART_LEAVE_REST and s.rest_ms or 0
-    return wu_now() + (s.est_part_wu or 0) + rest * rate < tgt * rate
-  end
   local t0 = state._think_t0_us
   local so_far = t0 and (clock_us() - t0) / 1000 or 0
   -- PT2_DBL_PART_LEAVE_REST: leave room for the rest of the think too.
@@ -457,14 +431,8 @@ end
 local function job_part(s, state, job, now)
   local V2 = require("pt2_eval")
   local t0 = clock_us()
-  local rate = wu_rate()
-  local w0 = rate and wu_now()
   local ok, done, yielded = part_call(job, V2)
   local us = clock_us() - t0
-  if rate then
-    local w, a = wu_now() - w0, C.CAPACITY_EWMA_ALPHA or 0.2
-    s.est_part_wu = s.est_part_wu and s.est_part_wu * (1 - a) + w * a or w
-  end
   if s.rest_part_us then s.rest_part_us = s.rest_part_us + us end
   local a = C.CAPACITY_EWMA_ALPHA or 0.2
   s.est_part_ms = (s.n_parts == 0) and us / 1000 or s.est_part_ms * (1 - a) + (us / 1000) * a
@@ -485,7 +453,6 @@ local function job_part(s, state, job, now)
   if not job.total then job.total = job.n + V2.group_parts_left(job.g) end
   if not done then return end
   s.job = nil
-  if job.asq then require("pt2_attack").team_claim_done(1, job.asq) end
   local e = fill_entry(job.e, job.g.res, job.inp, job.id)
   s.by_id[job.id] = e
   s.n_runs = s.n_runs + 1
@@ -515,8 +482,6 @@ function M.pump(state, world, info, now)
   if not job then return end
   s.pn = info.player_number
   local t0 = clock_us()
-  -- PT2_TEAM_DOLL_CLAIM: a holder keeps its claim each tick it works
-  if job.claim == "hold" then require("pt2_attack").team_claim(1, job.asq) end
   local why = job_why(job, world, info, now)
   if why then
     s.job = nil
@@ -580,10 +545,6 @@ local function may_run(s, state, now)
   local last, tgt = br and br.lastThinkMs or 0, br and br.targetMs or 0
   if tgt > 0 then
     if last <= 0 then return false end
-    -- PT2_SLICE_WORK_UNITS: this think's units so far + the EWMA of a run's
-    -- units against rate x target
-    local rate = wu_rate()
-    if rate then return wu_now() + (s.est_wu or 0) < tgt * rate end
     if last + est_ms(s, state, last) >= tgt then return false end
   end
   return true
@@ -610,33 +571,16 @@ function M.get(state, world, info, id, pill, now)
   end
   if e then return e end
   if not M.has_partner(world, pill) then return nil end
-  -- PT2_TEAM_DOLL_CLAIM: wait while a teammate holds this goal
-  local cl, asq
-  if C.PT2_TEAM_DOLL_CLAIM and C.PT2_TEAM_DOLL and not (C.PT2_DBL_SPLIT and s.job) then
-    asq = pill.my * 256 + pill.mx
-    cl = require("pt2_attack").team_claim(1, asq)
-    if cl == "wait" then return nil end
-  end
   if C.PT2_DBL_SPLIT then
     if s.job then return nil end   -- one job at a time
     if not may_part(s, state) then return nil end
-    local r = start_job(s, state, world, info, id, pill, now)
-    if s.job and asq then s.job.claim, s.job.asq = cl, asq
-    elseif asq then require("pt2_attack").team_claim_done(1, asq) end
-    return r
+    return start_job(s, state, world, info, id, pill, now)
   end
   if not may_run(s, state, now) then return nil end
   s.runs = s.runs + 1
   local t0 = clock_us()
-  local rate = wu_rate()
-  local w0 = rate and wu_now()
   local ok, r = pcall(run, state, world, info, id, pill, now)
   local us = clock_us() - t0
-  if rate then
-    local w, a = wu_now() - w0, C.CAPACITY_EWMA_ALPHA or 0.2
-    s.est_wu = s.est_wu and s.est_wu * (1 - a) + w * a or w
-  end
-  if asq then require("pt2_attack").team_claim_done(1, asq) end
   local a = C.CAPACITY_EWMA_ALPHA or 0.2
   -- the first run is the EWMA's start, not a blend with 0
   s.est_ms = (s.n_runs == 0) and us / 1000 or s.est_ms * (1 - a) + (us / 1000) * a

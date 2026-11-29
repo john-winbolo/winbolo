@@ -112,60 +112,7 @@ function M.knob_inp(C, inp)
   inp.wall_memo_max = C.PT2_WALL_MEMO_MAX or 2000
   -- PT2_V2_C: run the C copy (gh_pt2_v2.c) when the exe has it
   inp.v2_c = C.PT2_V2_C ~= false
-  -- PT2_DG_* (degraded search study, all off): see constants.lua
-  M.dg_knobs(C, inp)
   return inp
-end
-
--- PT2_DG_*: the knobs into inp (nothing when all are off)
-function M.dg_knobs(C, inp)
-  if C.PT2_DG_REUSE then inp.dg_reuse = true end
-  if C.PT2_DG_STEP and C.PT2_DG_STEP > 1 then
-    inp.dg_step = C.PT2_DG_STEP
-    if C.PT2_DG_STAGGER then inp.dg_stagger = true end
-    if C.PT2_DG_FINE then inp.dg_fine = true end
-  end
-  if C.PT2_DG_EARLY then inp.dg_early = true end
-  if C.PT2_DG_RINGS3 and #inp.ring_radii == 4 then table.remove(inp.ring_radii, 2) end
-  if (C.PT2_DG_LOCAL_WIN or 0) > 0 then
-    inp.dg_local_win, inp.dg_local_every = C.PT2_DG_LOCAL_WIN, C.PT2_DG_LOCAL_EVERY or 8
-  end
-  if (C.PT2_DG_KCAP or 0) > 0 then inp.dg_kcap = C.PT2_DG_KCAP end
-  if (C.PT2_DG_TRIES or 0) > 0 then inp.dg_tries = C.PT2_DG_TRIES end
-  return inp
-end
-
--- PT2_DG_LOCAL_WIN: the last best per player, source, goal pill and A. A run near
--- it (inp.dg_win, inp.dg_center) or in full: the first run, each
--- dg_local_every runs, after a run with no safe take, after 200 ticks.
-M.DG_LOCAL = {}
-local function dg_local_pre(inp, goalA)
-  inp.dg_win, inp.dg_center = nil, nil
-  local w = inp.dg_local_win
-  if not w or not inp.A then return nil end
-  local st = inp._dg_local or M.DG_LOCAL
-  local g = goalA or inp.A
-  local k = string.format("%s|%s|%d|%d", tostring(inp._v2_pc_pn), tostring(inp._v2_pc_src or "take"),
-                          g.my * 256 + g.mx, inp.A.my * 256 + inp.A.mx)
-  local e = st[k]
-  local now = inp._v2_pc_now or 0
-  if e and e.deg and e.n < (inp.dg_local_every or 8) and now - e.t <= 200 then
-    inp.dg_win, inp.dg_center = w, e.deg
-  end
-  return k
-end
-local function dg_local_post(inp, k, r)
-  if not k then return end
-  local st = inp._dg_local or M.DG_LOCAL
-  local b = r and r.best
-  local ok = b and b.safe and not b.why_unsafe and not r.no_chain and b.deg
-  local e = st[k] or { n = 0 }
-  st[k] = e
-  e.t = inp._v2_pc_now or 0
-  if not ok then e.deg = nil; return end
-  e.n = inp.dg_win and e.n + 1 or 0
-  e.deg = b.deg
-  inp.dg_win, inp.dg_center = nil, nil
 end
 
 -- PT2_AIM_POINTS = 9 (Nov 23, Andrew's yes, E3): the old 5 aims (centre,
@@ -2592,8 +2539,6 @@ function M.evaluate_c(inp)
   end
   local t0 = pf and cprof_clock()
   local paused, steps, yields = 0, 0, 0
-  local DK = require("constants")
-  inp._v2_dl_narrow = DK.PT2_V2_DOLL_NARROW_KEYS ~= false and 1 or 0
   local st = g.begin(inp, M, OLD, s and s.ticks or nil)
   while true do
     local done, res = g.step(st)
@@ -2620,11 +2565,9 @@ function M.evaluate_c(inp)
         if inp._prof_head then
           local w = one.sec.tank_shot_walk_angle
           M.cprof_err(string.format(
-            "PT2EVAL %s A=(%s,%s) ms=%.3f steps=%d slice_ms=%.3f yields=%d c_ms=%.3f walks=%d walk_ms=%.3f%s",
+            "PT2EVAL %s A=(%s,%s) ms=%.3f steps=%d slice_ms=%.3f yields=%d c_ms=%.3f walks=%d walk_ms=%.3f",
             inp._prof_head, tostring(A and A.mx), tostring(A and A.my), us / 1000, steps,
-            us / 1000 / steps, yields, one.c_us / 1000, w and w.n or 0, (w and w.us or 0) / 1000,
-            -- PT2_TEAM_LOG (log only): the view hashes of A's area
-            DK.PT2_TEAM_LOG and require("team_log").eval_tag(inp) or ""))
+            us / 1000 / steps, yields, one.c_us / 1000, w and w.n or 0, (w and w.us or 0) / 1000))
           -- inp.v2_zone_log (C.PT2_CPROF_LOG): this evaluate's section
           -- table as one PT2ZONES line; the lines of a game add up to the
           -- game's table
@@ -3119,17 +3062,12 @@ M.pc_count = { checks = 0, diffs = 0, kept = 0, new = 0, age = 0, pill = 0, base
                w_out = { tt = 0, po = 0, sqf = 0, base = 0, walk = 0 }, w_out_max = 0 }
 
 local function pc_src(inp)
-  if inp._v2_pc_off or not (PCK.PT2_V2_CACHE or PCK.PT2_V2_DOLL) or not inp.v2_c then return nil end
+  if inp._v2_pc_off or not PCK.PT2_V2_CACHE or not inp.v2_c then return nil end
   if not rawget(_G, "gh_pt2_v2") or not inp._world or not inp.A then return nil end
   if (inp.capture_file and inp.capture_file ~= "") or inp.v2_mask_stats or inp.v2_loss_check
      or inp.v2_confirm_check or inp.v2_confirm_drop then return nil end
   local src = inp._v2_pc_src or "take"
-  if src == "take" and PCK.PT2_V2_CACHE_TAKE == false and not PCK.PT2_V2_DOLL then return nil end
-  -- PT2_V2_DOLL_TAKE_STORE = false: a single pill take keeps no doll job,
-  -- but for PT2_DG_COARSE a coarse pass and its full pass share one (the
-  -- pair job, freed by M.dg_pair_end)
-  if src == "take" and PCK.PT2_V2_DOLL and PCK.PT2_V2_DOLL_TAKE_STORE == false
-     and not ((inp._dg_coarse or inp._dg_refine) and (PCK.PT2_DG_COARSE or 0) > 0) then return nil end
+  if src == "take" and PCK.PT2_V2_CACHE_TAKE == false then return nil end
   return src
 end
 
@@ -3145,8 +3083,8 @@ local function pc_take(inp, w)
       P[#P + 1] = { mx, my, string.format("%d,%d,%s,%s,%s,%s,%s", mx, my, tostring((p.health or 0) > 0),
         tostring(p.in_tank), tostring(p.pos_unknown), tostring(p.owner),
         tostring(env.cover_of_pill and env.cover_of_pill(p))),
-        (PCK.PT2_V2_CACHE_DROP_LOG or PCK.PT2_V2_CACHE_PART_LOG or PCK.PT2_V2_DOLL) and inp.ids and inp.ids[p] or nil,
-        (PCK.PT2_V2_CACHE_PART_LOG or PCK.PT2_V2_DOLL) and (env.is_ally and env.is_ally(p) and true or false) or nil }
+        (PCK.PT2_V2_CACHE_DROP_LOG or PCK.PT2_V2_CACHE_PART_LOG) and inp.ids and inp.ids[p] or nil,
+        PCK.PT2_V2_CACHE_PART_LOG and (env.is_ally and env.is_ally(p) and true or false) or nil }
     end
   end
   local B = {}
@@ -3177,10 +3115,6 @@ end
 local function pc_free(e)
   local j = e.cache and e.cache.c_job
   local f = rawget(_G, "gh_pt2_v2") and gh_pt2_v2.pc_free
-  -- PT2_V2_DOLL_MEM_LOG (log only): the job's records to the end sums
-  if j and PCK.PT2_V2_DOLL_MEM_LOG and gh_pt2_v2.dl_mem_end then
-    gh_pt2_v2.dl_mem_end(j, e.src == "take" and 0 or (e.src == "dbl" and 1 or 2))
-  end
   if j and f then f(j) end
 end
 
@@ -3369,242 +3303,14 @@ end
 local PXS = {}
 local PCP_RUN = 0
 
--- ── PT2_V2_DOLL: one kept job per source for the whole game ──────────
--- PDS[src] = { cache, t0, last, P, B, ss, open }. Each group run first
--- syncs the C job (gh_pt2_v2.doll_sync) with the changes since the last
--- run: the C drops the parts they hit. A new job when the entry is older
--- than PT2_V2_CACHE_MAX_AGE_TICKS, the shell rules changed, the last run
--- did not end, the clock went back, or the C lost a part's marks.
-local PDS = {}
-M.dl_count = { runs = 0, new = 0, open = 0, time = 0, age = 0, rules = 0, lost = 0, busy = 0, nojob = 0,
-               nomap = 0, sync = 0, changed = 0, sync_us = 0, own = 0, nsq = 0, nmid = 0, slots = 0,
-               n_ray = 0, n_pt = 0, n_pl = 0, n_flt = 0, d_ray = 0, d_pt = 0, d_pl = 0, d_flt = 0,
-               d_sqm = 0, d_sqf = 0, bytes = 0, bytes_max = 0, btot_max = 0,
-               b_store = 0, b_rebuilt = 0, b_drop = 0, wn_us = 0, wn_tests = 0, wn_keep = 0, wn_fkeep = 0,
-               wn_slots = 0 }
--- summed on each sync (changed or not)
-local DL_ADD2 = { "b_store", "b_rebuilt", "b_drop", "wn_us", "wn_tests", "wn_keep", "wn_fkeep", "wn_slots" }
-local DL_ADD = { "own", "nsq", "nmid", "slots", "n_ray", "n_pt", "n_pl", "n_flt", "d_ray", "d_pt", "d_pl",
-                 "d_flt", "d_sqm", "d_sqf" }
--- every kept job's bytes now (the C's count), by source
-function M.dl_bytes()
-  local t, n = {}, 0
-  for src, e in pairs(PDS) do t[src] = e.bytes or 0; n = n + (e.bytes or 0) end
-  return n, t
-end
--- PT2_V2_DOLL_EVENT_LOG (log only): each C store lookup, drop and reset
--- in a binary file dl_p<player>.bin in the debug session dir (a string
--- knob value: that dir). tools/dl_events.py reads it. A -brain-debug run
--- with PT2_V2_DOLL_VIZ_RECORD (debug only) writes it too, so
--- "dl_events.py at" can say why each recorded layer has its colour.
-local DLE_CODE = { open = 1, time = 2, age = 3, rules = 4, lost = 5, busy = 6, nojob = 7, nomap = 8 }
-local function dle_on()
-  return PCK.PT2_V2_DOLL_EVENT_LOG or (rawget(_G, "BRAIN_DEBUG_MODE") and PCK.PT2_V2_DOLL_VIZ_RECORD) or false
-end
-local dle_state
-local function dle_open(inp)
-  if dle_state ~= nil then return dle_state end
-  dle_state = false
-  local K = dle_on()
-  if not K or not gh_pt2_v2.dl_ev_open then return false end
-  local dir = type(K) == "string" and K or rawget(_G, "DEBUG_SESSION_DIR")
-  if not dir then return false end
-  local path = dir .. "/dl_p" .. tostring(inp._v2_pc_pn or "x") .. ".bin"
-  dle_state = gh_pt2_v2.dl_ev_open(path) and true or false
-  return dle_state
-end
-local function doll_cache(inp, src, now)
-  local cnt = M.dl_count
-  -- the doll's memory knobs (C, per Lua state; no result change)
-  if gh_pt2_v2.doll_opts then
-    gh_pt2_v2.doll_opts(PCK.PT2_V2_DOLL_REAL_FILL ~= false, PCK.PT2_V2_DOLL_SCRATCH_OUT ~= false,
-      PCK.PT2_V2_DOLL_SCRATCH_POISON == true, PCK.PT2_V2_DOLL_COPY_SHARE ~= false,
-      PCK.PT2_V2_DOLL_POBJ_SMALL ~= false, PCK.PT2_V2_DOLL_HM_FIT ~= false,
-      PCK.PT2_V2_DOLL_POBJ_FREE ~= false, tonumber(PCK.PT2_V2_DOLL_SPAR_CHUNK_KB) or 0,
-      PCK.PT2_V2_DOLL_HEAP_TRIM == true)
-  end
-  local dle = dle_on() and dle_open(inp)
-  -- BrainTest doll layers (pt2_viz.lua, debug only): C keeps a copy of
-  -- each record for them (with no event log: no file)
-  if BRAIN_DEBUG_MODE then
-    if gh_pt2_v2.dl_viz and require("pt2_viz").dl_any_on() then dle = gh_pt2_v2.dl_viz() or dle end
-  end
-  local dsrc = src == "take" and 0 or 1
-  inp._v2_dl_src = dsrc
-  local P, B, ss = pc_take(inp, inp._world)
-  local e = PDS[src]
-  local why
-  if e then
-    local j = e.cache.c_job
-    -- PT2_V2_DOLL_KEEP_OPEN: a run that did not end (a split job dropped
-    -- between evaluates) keeps the job: each evaluate is whole, and the
-    -- sync drops what the world changes hit. A run dropped inside an
-    -- evaluate leaves the C job busy: the sync says "busy", a new job.
-    if e.open and not (j and PCK.PT2_V2_DOLL_KEEP_OPEN ~= false) then why = "open"
-    elseif now < e.last then why = "time"
-    elseif now - e.t0 > (PCK.PT2_V2_CACHE_MAX_AGE_TICKS or 3000) then why = "age"
-    elseif e.ss ~= ss then why = "rules" end
-    if not why and j then
-      local pills = pcp_pills(e.P, P)
-      local bases = pcp_bases(e.B, B)
-      local reach, margin = pcp_reach(inp)
-      -- PT2_V2_DOLL_PILL_NARROW: the pill shoot radius S (squares) of
-      -- rule B; -1 = the wide rule
-      local S = -1
-      if PCK.PT2_V2_DOLL_PILL_NARROW and PCK.PT2_V2_DOLL_RULE ~= "exact" then
-        S = (inp.pill_range or 0) / 256 + (PCK.PT2_V2_DOLL_PILL_SHOOT_R_EXTRA or 0.5)
-      end
-      local st = gh_pt2_v2.doll_sync(j, pills, bases, reach, margin, inp.env.forest_transparent ~= false,
-        PCK.PT2_V2_DOLL_RULE == "exact", now, PCK.PT2_V2_DOLL_SLOT_DEAD_MAX or 0, S,
-        PCK.PT2_V2_DOLL_WEDGE_NARROW or 0)
-      if type(st) ~= "table" then why = tostring(st)
-      else
-        cnt.sync = cnt.sync + 1
-        cnt.sync_us = cnt.sync_us + (st.us or 0)
-        e.bytes = st.bytes or e.bytes
-        e.b_ar, e.b_par, e.b_pcc, e.n_obj = st.b_ar or e.b_ar, st.b_par or e.b_par, st.b_pcc or e.b_pcc, st.n_obj or e.n_obj
-        e.b_live, e.b_dead, e.sp_dropn = st.b_live or e.b_live, st.b_dead or e.b_dead, st.sp_dropn or e.sp_dropn
-        e.n_pt, e.n_pl, e.n_ray = st.n_pt or e.n_pt, st.n_pl or e.n_pl, st.n_ray or e.n_ray
-        if (st.bytes or 0) > cnt.bytes_max then cnt.bytes_max = st.bytes end
-        for _, k in ipairs(DL_ADD2) do cnt[k] = cnt[k] + (st[k] or 0) end
-        local nbt = M.dl_bytes()
-        if nbt > cnt.btot_max then cnt.btot_max = nbt end
-        -- PT2_V2_DOLL_TAKE_STORE = N (MB): a take job past N MB starts again
-        local tcap = PCK.PT2_V2_DOLL_TAKE_STORE
-        if src == "take" and type(tcap) == "number" and (st.bytes or 0) > tcap * 1048576 then why = "cap" end
-        -- PT2_V2_DOLL_JOB_CAP_MB = N (MB): a doll job of any source past
-        -- N MB starts again (memory only; the results stay the same)
-        local jcap = PCK.PT2_V2_DOLL_JOB_CAP_MB
-        if not why and type(jcap) == "number" and (st.bytes or 0) > jcap * 1048576 then why = "cap" end
-        if st.changed == 1 then
-          cnt.changed = cnt.changed + 1
-          for _, k in ipairs(DL_ADD) do cnt[k] = cnt[k] + (st[k] or 0) end
-          -- the Lua copies of the rays and square facts (a Lua run on
-          -- the job reads them) are made again
-          local c = e.cache
-          c.rays, c.sqm, c.sqf = {}, {}, {}
-        end
-      end
-    end
-    if why then
-      cnt[why] = (cnt[why] or 0) + 1
-      if dle then gh_pt2_v2.dl_ev_reset(dsrc, DLE_CODE[why] or 9, now, inp._v2_pc_pn) end
-      pc_free(e)
-      e = nil
-    end
-  end
-  if not e then
-    e = { cache = new_cache(), t0 = now, doll = true, src = src }
-    PDS[src] = e
-    cnt.new = cnt.new + 1
-    if dle and not why then gh_pt2_v2.dl_ev_reset(dsrc, 0, now, inp._v2_pc_pn) end
-  end
-  e.P, e.B, e.ss, e.last, e.open = P, B, ss, now, true
-  cnt.runs = cnt.runs + 1
-  inp.v2_pcache = true
-  inp._v2_doll = true
-  inp._v2_pc_entry = e
-  -- PT2_TEAM_DOLL / PT2_TEAM_NET_LOG: the team store bits (1 on, 2 shadow
-  -- check, 4 net log), the pill + base view of this run (a teammate's
-  -- record is used only with the same view), the store cap and the margin
-  inp._v2_tm = nil
-  if PCK.PT2_TEAM_DOLL or PCK.PT2_TEAM_NET_LOG then
-    inp._v2_tm = (PCK.PT2_TEAM_DOLL and 1 or 0) + ((PCK.PT2_TEAM_DOLL and PCK.PT2_TEAM_DOLL_SHADOW) and 2 or 0)
-      + (PCK.PT2_TEAM_NET_LOG and 4 or 0)
-    local t, b = {}, {}
-    for i, x in ipairs(P) do t[i] = x[3] .. (x[5] and "+" or "-") end
-    for i, x in ipairs(B) do b[i] = x[3] end
-    table.sort(t); table.sort(b)
-    inp._v2_tm_vs = table.concat(t, ";") .. "|" .. table.concat(b, ";") .. "|" .. ss
-    local jcap = PCK.PT2_V2_DOLL_JOB_CAP_MB
-    inp._v2_tm_cap = type(jcap) == "number" and jcap * 1048576 or 0
-    local _, margin = pcp_reach(inp)
-    inp._v2_tm_margin = margin
-  end
-  inp._v2_pc_lost = (PCK.PT2_CPROF_LOG or PCK.PT2_V2_DOLL_CHECK) and true or nil
-  return e.cache
-end
-
--- PT2_V2_DOLL_MEM_LOG (log only): each N brain ticks a PT2_V2_DOLL_MEM
--- line per kept doll job (gh_pt2_v2.dl_mem), or one with no job
-local DM_NEXT
-local function dm_sample(inp, now)
-  local K = PCK.PT2_V2_DOLL_MEM_LOG
-  if not K or not gh_pt2_v2.dl_mem then return end
-  if DM_NEXT == nil then gh_pt2_v2.dl_mem_on(true); DM_NEXT = now end
-  if now < DM_NEXT then return end
-  DM_NEXT = now + (type(K) == "number" and K or 500)
-  local kb = collectgarbage("count")
-  local any = false
-  for _, src in ipairs({ "take", "dbl" }) do
-    local e = PDS[src]
-    local j = e and e.cache and e.cache.c_job
-    if j then
-      any = true
-      M.cprof_err(string.format("PT2_V2_DOLL_MEM t=%d p=%s src=%s lua_kb=%.0f %s", now, tostring(inp._v2_pc_pn), src,
-        kb, gh_pt2_v2.dl_mem(j, src == "take" and 0 or 1)))
-    end
-  end
-  if not any then
-    M.cprof_err(string.format("PT2_V2_DOLL_MEM t=%d p=%s src=none lua_kb=%.0f %s", now, tostring(inp._v2_pc_pn),
-      kb, gh_pt2_v2.dl_mem(nil, 2)))
-  end
-end
-
--- PT2_DG_COARSE (coarse first, then full; constants.lua): is the goal
--- pill A cold in the doll job of inp's source? Cold: no doll store, no
--- job yet, or no full group run on A in the job (a new job or a new goal
--- pill). Read only (the job's sync and reset come in group_begin).
-function M.dg_cold(inp)
-  local src = pc_src(inp)
-  if not src or not PCK.PT2_V2_DOLL then return true, "nostore" end
-  local e = PDS[src]
-  if not e then return true, "nojob" end
-  local A = inp.A
-  if not (e.dg_warm and A and e.dg_warm[A.my * 256 + A.mx]) then return true, "goal" end
-  return false, "warm"
-end
--- PT2_DG_COARSE with PT2_V2_DOLL_TAKE_STORE = false: the take doll job
--- lives only from a coarse pass to the end of its full pass
-function M.dg_pair_end()
-  if PCK.PT2_V2_DOLL_TAKE_STORE ~= false then return end
-  local e = PDS.take
-  if e then pc_free(e); PDS.take = nil end
-end
--- a full group run (not the coarse pass, not a shadow copy) on goal pill A
-function M.dg_warm(job)
-  local e, inp, A = job.pc_entry, job.inp, job.goalA
-  if not (e and e.doll and A) or inp._dg_coarse or inp._dg_copy then return end
-  e.dg_warm = e.dg_warm or {}
-  e.dg_warm[A.my * 256 + A.mx] = true
-end
--- the coarse search on inp: 1 step2 (the even standoff points), 2 rings3
--- (the second ring left out), 3 both. inp._dg_full keeps the full search's
--- fields (the shadow's full copy puts them back).
-function M.dg_coarse_apply(inp, set)
-  local rr = {}
-  for i, r in ipairs(inp.ring_radii or {}) do rr[i] = r end
-  inp._dg_full = { dg_step = inp.dg_step, ring_radii = rr }
-  inp._dg_coarse = set
-  if set == 1 or set == 3 then inp.dg_step = 2 end
-  if (set == 2 or set == 3) and inp.ring_radii and #inp.ring_radii == 4 then table.remove(inp.ring_radii, 2) end
-end
-
 -- The cache table for a group job on inp.A.
 local function pc_cache(inp)
   inp.v2_pcache = nil
   inp._v2_pc_part = nil
-  inp._v2_doll = nil
   local src = pc_src(inp)
   if not src then return new_cache() end
   local w, A = inp._world, inp.A
   local now = inp._v2_pc_now or 0
-  if PCK.PT2_V2_DOLL_MEM_LOG then dm_sample(inp, now) end
-  -- no engine map (a test's world): no store
-  if PCK.PT2_V2_DOLL then
-    if not gh_pt2_v2.doll_sync or gh_pt2_v2.pc_watch_new() == nil then return new_cache() end
-    return doll_cache(inp, src, now)
-  end
   local list = PCS[src]
   if not list then list = {}; PCS[src] = list end
   -- no engine map (a test's world): no store
@@ -3814,42 +3520,8 @@ end
 
 -- The end of a group run with a store: the entry's watch area from the
 -- C's marks, and its strings and hashes from the run's start.
--- PT2_V2_DOLL: the evaluates' doll stats (gh_pt2_v2.c push_result)
-local DL_ST = { "dl_ray_old", "dl_ray_cast", "dl_emu_casts", "dl_sl_n", "dl_sl_clean", "dl_ring_n",
-                "dl_ring_clean", "dl_wdrop", "pc_eh", "pc_em", "pc_et", "pc_ph", "pc_pm", "pc_pt" }
-local function dl_finish(job)
-  local e = job.pc_entry
-  e.open = nil
-  local d = M.dl_count
-  d.ends = (d.ends or 0) + 1
-  -- PT2_CPROF_LOG (log only): the doll's sums, a line each 100 ends
-  if PCK.PT2_CPROF_LOG and d.ends % 100 == 0 then
-    local t = {}
-    for _, k in ipairs({ "runs", "new", "open", "time", "age", "rules", "lost", "busy", "nojob", "nomap", "sync",
-                         "changed", "sync_us", "own", "nsq", "nmid", "slots", "n_ray", "n_pt", "n_pl", "n_flt",
-                         "d_ray", "d_pt", "d_pl", "d_flt", "d_sqm", "d_sqf", "bytes_max", "btot_max",
-                         "b_store", "b_rebuilt", "b_drop", "wn_us", "wn_tests", "wn_keep", "wn_fkeep", "wn_slots" }) do
-      t[#t + 1] = string.format("%s=%.0f", k, d[k] or 0)
-    end
-    for _, k in ipairs(DL_ST) do t[#t + 1] = string.format("s_%s=%.0f", k, d["s_" .. k] or 0) end
-    local nb, bs = M.dl_bytes()
-    for _, src in ipairs({ "take", "dbl" }) do
-      local x = PDS[src]
-      if x then
-        t[#t + 1] = string.format("%s_ar=%.0f %s_par=%.0f %s_pcc=%.0f %s_obj=%.0f %s_npt=%.0f %s_npl=%.0f %s_nray=%.0f"
-          .. " %s_live=%.0f %s_dead=%.0f %s_dropn=%.0f",
-          src, x.b_ar or 0, src, x.b_par or 0, src, x.b_pcc or 0, src, x.n_obj or 0, src, x.n_pt or 0,
-          src, x.n_pl or 0, src, x.n_ray or 0, src, x.b_live or 0, src, x.b_dead or 0, src, x.sp_dropn or 0)
-      end
-    end
-    M.cprof_err(string.format("PT2_V2_DOLL_SUM %s ends=%d bytes=%.0f take=%.0f dbl=%.0f %s",
-      tostring(job.inp._prof_head or job.inp._v2_pc_head), d.ends, nb, bs.take or 0, bs.dbl or 0, table.concat(t, " ")))
-  end
-end
-
 local function pc_finish(job)
   local e = job.pc_entry
-  if e and e.doll then dl_finish(job); return end
   if not (e and e.open and e.P) then return end
   local inp = job.inp
   local j = e.cache and e.cache.c_job
@@ -3898,10 +3570,6 @@ local function pc_add(job, r)
   job.pcst.bytes = st.pc_bytes or job.pcst.bytes
   local e = job.pc_entry
   if e and st.pc_bytes then e.bytes = st.pc_bytes end
-  if e and e.doll then
-    local d = M.dl_count
-    for _, k in ipairs(DL_ST) do d["s_" .. k] = (d["s_" .. k] or 0) + (st[k] or 0) end
-  end
 end
 
 -- PT2_V2_CACHE_CHECK (log only): the same group again with no store, in
@@ -3927,7 +3595,6 @@ end
 
 local function pc_check(inp, job)
   local cnt = M.pc_count
-  local doll = job.pc_entry and job.pc_entry.doll
   cnt.checks = cnt.checks + 1
   local o_off, o_sl = inp._v2_pc_off, inp.v2_slice
   inp._v2_pc_off, inp.v2_slice = true, nil
@@ -3969,33 +3636,6 @@ local function pc_check(inp, job)
   if PCK.PT2_V2_CACHE_CHECK_TMP then extra = extra .. " tmp=" .. again(true) end
   if not same then cnt.diffs = cnt.diffs + 1 end
   local e, s = inp._v2_pc_entry, job.pcst or {}
-  -- PT2_V2_DOLL_CHECK: on a DIFF, the doll run again with some store
-  -- finds skipped (1 points and plans, 2 rays, 4 filter, 8 squares, 15
-  -- all, 16 points, 32 plans): which one gives the new job's answer
-  local skip = ""
-  if doll and not same then
-    for _, k in ipairs({ 16, 32, 1, 2, 4, 8, 15 }) do
-      inp._v2_dl_skip = k
-      local ok3, j4 = pcall(function()
-        local j = M.group_begin(inp)
-        while not M.group_step(j) do end
-        return j
-      end)
-      inp._v2_dl_skip = nil
-      local c = ok3 and pc_best_str(j4.res) or "error"
-      skip = skip .. string.format(" skip%d=%s", k, c == b and "same" or "DIFF")
-    end
-  end
-  if doll then
-    local d = M.dl_count
-    M.cprof_err(string.format("PT2_V2_DOLL_CHK %s %s src=%s rule=%s eh=%d em=%d et=%d ph=%d pm=%d pt=%d wd=%d"
-        .. " checks=%d diffs=%d runs=%d new=%d open=%d age=%d rules=%d lost=%d time=%d bytes=%s cached={%s}%s",
-      tostring(inp._prof_head or inp._v2_pc_head), same and "same" or "DIFF", tostring(inp._v2_pc_src or "take"),
-      tostring(PCK.PT2_V2_DOLL_RULE), s.pc_eh or 0, s.pc_em or 0, s.pc_et or 0, s.pc_ph or 0, s.pc_pm or 0,
-      s.pc_pt or 0, s.pc_wdrop or 0, cnt.checks, cnt.diffs, d.runs, d.new, d.open, d.age, d.rules, d.lost,
-      d.time, tostring(e and e.bytes), a, same and "" or (" fresh={" .. b .. "}" .. skip)))
-    return
-  end
   M.cprof_err(string.format("PT2_V2_CACHE_CHK %s %s src=%s why=%s eh=%d em=%d et=%d en=%d ph=%d pm=%d pt=%d pn=%d wd=%d"
       .. " bytes=%d checks=%d diffs=%d kept=%d new=%d age=%d pill=%d base=%d rules=%d terrain=%d forest=%d full=%d"
       .. " open=%d wsq=%s wout=%s lt=%d la=%d ltu=%.0f"
@@ -4013,7 +3653,7 @@ end
 -- inputs of the store above).
 function M.world_inp(world, C, U, PC, cpf, inp, no_builder)
   inp = OLD.world_inp(world, C, U, PC, cpf, inp, no_builder)
-  if C.PT2_V2_CACHE or C.PT2_V2_DOLL then inp._world = world end
+  if C.PT2_V2_CACHE then inp._world = world end
   return inp
 end
 
@@ -4021,15 +3661,11 @@ end
 function M.evaluate_group(inp)
   local job = M.group_begin(inp)
   while not M.group_step(job) do end
-  if PCK.PT2_V2_CACHE_CHECK and inp.v2_pcache and not (job.pc_entry and job.pc_entry.doll) then
-    pc_check(inp, job)
-  end
+  if PCK.PT2_V2_CACHE_CHECK and inp.v2_pcache then pc_check(inp, job) end
   return job.res
 end
 
 function M.group_begin(inp)
-  -- PT2_DG_SHADOW (log only): the degraded searches on copies of inp
-  if _G._dg_shadow_on and not inp._dg_copy then require("pt2_dgshadow").run(inp, M) end
   if inp.wall_memo then M.wall_memo_check(inp, inp.A) end
   local job = { inp = inp, goalA = inp.A, list = nil, i = 1, res = nil, cache = pc_cache(inp) }
   if inp.v2_pcache then
@@ -4048,11 +3684,9 @@ end
 local function eval_in_job(job, inp)
   local old, oldx = inp._v2_cache, inp._xcover_later
   inp._v2_cache, inp._xcover_later = job.cache, true
-  local dgk = inp.dg_local_win and dg_local_pre(inp, job.goalA)
   local ok, r = pcall(M.evaluate, inp)
   inp._v2_cache, inp._xcover_later = old, oldx
   if not ok then error(r, 0) end
-  if dgk then dg_local_post(inp, dgk, r) end
   if job.pcst then pc_add(job, r) end
   return r
 end
@@ -4062,16 +3696,7 @@ end
 local job_done_x
 local function job_done(job)
   job_done_x(job)
-  -- PT2_DG_SHADOW (log only): the played group's result
-  if _G._dg_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").played(job, M) end
-  if job.pc_entry then
-    pc_finish(job)
-    -- PT2_V2_DOLL_CHECK (log only): the same group with a new job (also
-    -- for a run in slices)
-    if PCK.PT2_V2_DOLL_CHECK and job.pc_entry.doll and not job.inp._v2_dl_skip then pc_check(job.inp, job) end
-    -- PT2_DG_COARSE: a full run warms its goal pill in the doll job
-    if (PCK.PT2_DG_COARSE or 0) > 0 or PCK.PT2_DG_COARSE_LOG then M.dg_warm(job) end
-  end
+  if job.pc_entry then pc_finish(job) end
 end
 job_done_x = function(job)
   local inp, res = job.inp, job.res

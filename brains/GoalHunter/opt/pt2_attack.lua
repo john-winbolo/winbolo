@@ -71,85 +71,10 @@ end
 -- the pill (anger_tick) and it falls 1 / PILL_ANGER_DECAY per tick since.
 function M.anger_now(p, now)
   local a = p and p.anger or 0
-  local at = p and p.anger_tick
-  -- PT2_TEAM_ANGER: the team's newer reading of this pill (M.team_anger_sync)
-  if p and p._ta_tick and p._ta_tick > (at or 0) then a, at = p._ta_anger, p._ta_tick end
   if a <= 0 then return 0 end
-  local dt = (now or 0) - (at or now or 0)
+  local dt = (now or 0) - (p.anger_tick or now or 0)
   if dt > 0 then a = a - dt / (C.PILL_ANGER_DECAY or 3000) end
   return a > 0 and a or 0
-end
-
--- PT2_TEAM_ANGER (Nov 28, Andrew's spec): per pill, the team uses the
--- reading with the newest anger_tick among the same-team bots of this
--- process (the DS or one Bot Host). Each bot posts its own readings once
--- per tick (world.update calls this) and reads the posts of its allies
--- made on earlier ticks (gh_pt2_v2 ta_post / ta_read), so the answer does
--- not depend on the order the bots think in. A newer team reading goes in
--- p._ta_anger / p._ta_tick (p._ta_t: the sync tick); anger_now reads it
--- while it is newer than our own reading.
--- The bot's own p.anger / p.anger_tick are not changed. The decay stays
--- C.PILL_ANGER_DECAY, from the reading's own tick.
-function M.team_anger_sync(world, info, now)
-  local G = rawget(_G, "gh_pt2_v2")
-  if not (G and G.ta_post and world and world.pills and info) then return end
-  local me = info.player_number
-  if type(me) ~= "number" then return end
-  local mask = (info.allies or 0)
-  local flat, n = {}, 0
-  for id, p in pairs(world.pills) do
-    if type(id) == "number" then
-      flat[n + 1], flat[n + 2], flat[n + 3] = id, p.anger or 0, p.anger_tick or 0
-      n = n + 3
-    end
-  end
-  G.ta_post(me, mask, now, flat)
-  local r = G.ta_read(me, mask, now)
-  for i = 1, #r, 4 do
-    local p = world.pills[r[i]]
-    if p and r[i + 2] > (p.anger_tick or 0) then
-      p._ta_t, p._ta_anger, p._ta_tick, p._ta_from = now, r[i + 1], r[i + 2], r[i + 3]
-    end
-  end
-end
-
--- PT2_TEAM_DOLL: the team store's player, team mask and tick (the engine
--- tick: the same for every bot); PT2_SLICE_WORK_UNITS: the work units mark
--- of this think. With PT2_PROF_LOG a PT2_TEAM_STAT line each 3000 ticks.
-function M.team_tick(world, info, now)
-  local G = rawget(_G, "gh_pt2_v2")
-  if not (G and G.team_now and info) then return end
-  local me = info.player_number
-  if type(me) ~= "number" then return end
-  local t = info.server_tick or now
-  G.team_now(me, info.allies or 0, t)
-  if C.PT2_SLICE_WORK_UNITS then G.wu_mark() end
-  if C.PT2_PROF_LOG and (C.PT2_TEAM_DOLL or C.PT2_TEAM_NET_LOG) and t - (M._tm_log_t or -1e9) >= 3000 then
-    M._tm_log_t = t
-    local st = G.team_stat()
-    local ks = {}
-    for k in pairs(st) do ks[#ks + 1] = k end
-    table.sort(ks)
-    local o = {}
-    for i, k in ipairs(ks) do o[i] = string.format("%s=%.0f", k, st[k]) end
-    io.stderr:write(string.format("PT2_TEAM_STAT p=%d t=%d %s\n", me, t, table.concat(o, " ")))
-  end
-end
-
--- PT2_TEAM_DOLL_CLAIM: may this bot run v2 on goal pill A now? "go" when
--- the claim is off, else the team claim's answer: "hold" / "go" / "dup"
--- (run) or "wait". src 0 take, 1 dbl. asq: the goal pill's square. A
--- holder calls it each tick it works on the goal (that keeps the claim).
-function M.team_claim(src, asq)
-  if not (C.PT2_TEAM_DOLL and C.PT2_TEAM_DOLL_CLAIM) then return "go" end
-  local G = rawget(_G, "gh_pt2_v2")
-  if not (G and G.team_claim) then return "go" end
-  return G.team_claim(src, asq, C.PT2_TEAM_DOLL_CLAIM_N or 50, C.PT2_TEAM_DOLL_CLAIM_M or 100)
-end
-function M.team_claim_done(src, asq)
-  if not (C.PT2_TEAM_DOLL and C.PT2_TEAM_DOLL_CLAIM) then return end
-  local G = rawget(_G, "gh_pt2_v2")
-  if G and G.team_claim_done then G.team_claim_done(src, asq) end
 end
 
 -- inp for v2 from the bot's own view. The score is v1's: a point next to a
@@ -198,8 +123,6 @@ function M.build_inp(state, goal, info, world, pill, no_builder, npb, radius, no
     -- PT2_CPROF_LOG: each evaluate's section table on stderr (PT2ZONES)
     if C.PT2_CPROF_LOG then inp.v2_zone_log = true end
     inp._prof_head = string.format("p=%s t=%s", tostring(info and info.player_number), tostring(now))
-    -- PT2_TEAM_LOG (log only): the C record dump of this take evaluate
-    if C.PT2_TEAM_LOG then require("team_log").mark_dump(inp, state, "take") end
   end
   return inp
 end
@@ -245,82 +168,75 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
     inp.lgm_ticks = lgm_ticks
   end
   local goalA = inp.A
-  -- the callbacks (banned, set_A, score_fn) and their state; the
-  -- degraded search shadow (pt2_dgshadow) binds a fresh set on its copy
-  local function bind(inp)
-    local curA = goalA
-    inp.banned = function(deg)
-      local bans = state.banned_pill_angles and state.banned_pill_angles[curA.my * 256 + curA.mx]
-      if not bans then return false end
-      local exp = bans[floor((deg % 360) / 5) * 5]
-      return exp ~= nil and now < exp
-    end
-    -- evaluate_group: another pill of the group as A. The goal's scan spots
-    -- are angles around the target, so they count only for the target.
-    inp.set_A = function(p) curA = p end
-    local spots = goal.scan_spots
-    local greens = green_set(spots)
-    local boat = info.inboat and 1 or 0
-    local tmx = floor((info.tankx or 0) / 256)
-    local tmy = floor((info.tanky or 0) / 256)
-    -- A finish (PT2_FINISH_NO_COVER_MAX_ANGER: A's ray needs no cover) is
-    -- a charge with a swerve: v1's green filter is a blocker-era ranking, so
-    -- it must not push the finish to a far spot. A finish point costs its
-    -- travel only. pen_n / pen_skip_n count the points for the log.
-    -- The travel of a finish point also leaves out A's own danger: the
-    -- Dijkstra cost along the same path less A's stamped danger on it
-    -- (threat.pill_contrib[A], the C subtract lookup goals.lua uses for a
-    -- pill it will kill on the way). The danger of every other hostile pill
-    -- stays in. noA_n counts the points priced so, for the log.
-    inp.pen_n, inp.pen_skip_n, inp.noA_n = 0, 0, 0
-    local th = package.loaded["threat"]
-    local contrib_A, contrib_of = nil, nil
-    -- nearest_spot per angle (the scan spots do not change) and finish_ok
-    -- once per A: asked again when A changes, so a later group part (a
-    -- later tick) reads the pill's health and anger again
-    local spot_of, fin_A, fin_v = {}, nil, false
-    inp.score_fn = function(deg, mx, my, cx, cy)
-      local s = nil
-      if curA == goalA then
-        s = spot_of[deg]
-        if s == nil then s = nearest_spot(spots, deg) or false; spot_of[deg] = s end
-        s = s or nil
-      end
-      if fin_A ~= curA then fin_A, fin_v = curA, V2.finish_ok(inp, curA) or false end
-      local fin = fin_v
-      if s and not greens[s] then
-        if fin then
-          inp.pen_skip_n = inp.pen_skip_n + 1
-        else
-          inp.pen_n = inp.pen_n + 1
-          return 10000 + (s._adj_score or 1000)
-        end
-      end
-      local dij
-      if fin then
-        if contrib_of ~= curA then
-          contrib_of = curA
-          contrib_A = th and th.pill_contrib and th.pill_contrib[curA.my * 256 + curA.mx] or nil
-        end
-        if contrib_A then
-          dij = cpf.dijkstra_lookup_subtract_by_kind(cpf.KIND_NORMAL, mx, my, boat, contrib_A)
-          inp.noA_n = inp.noA_n + 1
-        end
-      end
-      if not dij then dij = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
-      if dij >= 1e29 then dij = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
-      return dij + ((s and s._hd_cost) or 0)
-    end
+  local curA = goalA
+  inp.banned = function(deg)
+    local bans = state.banned_pill_angles and state.banned_pill_angles[curA.my * 256 + curA.mx]
+    if not bans then return false end
+    local exp = bans[floor((deg % 360) / 5) * 5]
+    return exp ~= nil and now < exp
   end
-  bind(inp)
-  if _G._dg_shadow_on then inp._dg_rebind = bind end
+  -- evaluate_group: another pill of the group as A. The goal's scan spots
+  -- are angles around the target, so they count only for the target.
+  inp.set_A = function(p) curA = p end
+  local spots = goal.scan_spots
+  local greens = green_set(spots)
+  local boat = info.inboat and 1 or 0
+  local tmx = floor((info.tankx or 0) / 256)
+  local tmy = floor((info.tanky or 0) / 256)
+  -- A finish (PT2_FINISH_NO_COVER_MAX_ANGER: A's ray needs no cover) is
+  -- a charge with a swerve: v1's green filter is a blocker-era ranking, so
+  -- it must not push the finish to a far spot. A finish point costs its
+  -- travel only. pen_n / pen_skip_n count the points for the log.
+  -- The travel of a finish point also leaves out A's own danger: the
+  -- Dijkstra cost along the same path less A's stamped danger on it
+  -- (threat.pill_contrib[A], the C subtract lookup goals.lua uses for a
+  -- pill it will kill on the way). The danger of every other hostile pill
+  -- stays in. noA_n counts the points priced so, for the log.
+  inp.pen_n, inp.pen_skip_n, inp.noA_n = 0, 0, 0
+  local th = package.loaded["threat"]
+  local contrib_A, contrib_of = nil, nil
+  -- nearest_spot per angle (the scan spots do not change) and finish_ok
+  -- once per A: asked again when A changes, so a later group part (a
+  -- later tick) reads the pill's health and anger again
+  local spot_of, fin_A, fin_v = {}, nil, false
+  inp.score_fn = function(deg, mx, my, cx, cy)
+    local s = nil
+    if curA == goalA then
+      s = spot_of[deg]
+      if s == nil then s = nearest_spot(spots, deg) or false; spot_of[deg] = s end
+      s = s or nil
+    end
+    if fin_A ~= curA then fin_A, fin_v = curA, V2.finish_ok(inp, curA) or false end
+    local fin = fin_v
+    if s and not greens[s] then
+      if fin then
+        inp.pen_skip_n = inp.pen_skip_n + 1
+      else
+        inp.pen_n = inp.pen_n + 1
+        return 10000 + (s._adj_score or 1000)
+      end
+    end
+    local dij
+    if fin then
+      if contrib_of ~= curA then
+        contrib_of = curA
+        contrib_A = th and th.pill_contrib and th.pill_contrib[curA.my * 256 + curA.mx] or nil
+      end
+      if contrib_A then
+        dij = cpf.dijkstra_lookup_subtract_by_kind(cpf.KIND_NORMAL, mx, my, boat, contrib_A)
+        inp.noA_n = inp.noA_n + 1
+      end
+    end
+    if not dij then dij = cpf.dijkstra_lookup_by_kind(cpf.KIND_NORMAL, mx, my, boat) end
+    if dij >= 1e29 then dij = cpf.estimate_cost(tmx, tmy, mx, my, boat) end
+    return dij + ((s and s._hd_cost) or 0)
+  end
   -- PT2_CHAIN_CLAIM: chain pills an ally holds against us (pt2_claim.keep)
   if C.PT2_CHAIN_CLAIM then
     inp.chain_skip = require("pt2_claim").chain_skip(state, inp, now, (info and info.player_number) or -1)
   end
-  -- PT2_V2_CACHE / PT2_V2_DOLL: the tick (the store's age) and the log head
-  -- of the check
-  if C.PT2_V2_CACHE or C.PT2_V2_DOLL then
+  -- PT2_V2_CACHE: the tick (the store's age) and the log head of the check
+  if C.PT2_V2_CACHE then
     inp._v2_pc_now = now
     inp._v2_pc_pn = info and info.player_number
     inp._v2_pc_head = string.format("p=%s t=%s", tostring(info and info.player_number), tostring(now))
@@ -1370,8 +1286,7 @@ local function run_part(sp, a)
     if not sp.co then
       sp.save = { g.i, inp.pen_n, inp.pen_skip_n, inp.noA_n }
       sp.co = coroutine.create(function() return V2.group_step(g) end)
-      -- PT2_DG_COARSE: the coarse pass has its own slicer ticks
-      local sl = g.ev.slicer(inp, (sp.co_set and M.coarse_ticks(sp.co_set)) or C.PT2_V2_SPLIT_TICKS or 5, coroutine.yield)
+      local sl = g.ev.slicer(inp, C.PT2_V2_SPLIT_TICKS or 5, coroutine.yield)
       sp.slicer = sl
       inp.v2_slice = sl.fn
     end
@@ -1404,8 +1319,6 @@ local function run_part(sp, a)
     ok, r = pcall(function()
       local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
       if i and BRAIN_DEBUG_MODE and PV.any_on() then i.keep_all = true end
-      -- PT2_DG_COARSE: a cold plan runs the coarse search first
-      if i and ((C.PT2_DG_COARSE or 0) > 0 or C.PT2_DG_COARSE_LOG) then M.coarse_begin(sp, i, a) end
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
       sp.inp, sp.a = i or false, a
       return not i
@@ -1479,18 +1392,6 @@ function M.split_step(sp, a, key)
   -- set) gets the same answer again
   if sp.out then return sp.out, true end
   if not sp.done then
-    -- PT2_TEAM_DOLL_CLAIM: a run not started waits while a teammate holds
-    -- the goal (the take waits in its plan); a holder keeps its claim
-    if C.PT2_TEAM_DOLL_CLAIM and C.PT2_TEAM_DOLL then
-      local asq = a.pill.my * 256 + a.pill.mx
-      if sp.n == 0 then
-        local cl = M.team_claim(0, asq)
-        if cl == "wait" then return nil, false end
-        sp.claim, sp.asq = cl, asq
-      elseif sp.claim == "hold" then
-        M.team_claim(0, asq)
-      end
-    end
     local maxt = C.PT2_AFTER_SCAN_MAX_TICKS or 5
     local left = maxt - sp.work
     local need = 1
@@ -1525,9 +1426,6 @@ function M.split_step(sp, a, key)
   local out = finish(sp.a, sp.inp or nil, sp.g and sp.g.res, sp.us)
   sp.in_part = nil
   sp.out = out
-  if sp.asq then M.team_claim_done(0, sp.asq); sp.asq = nil end
-  -- PT2_DG_COARSE: the first answer; after a coarse pass the full pass is next
-  if sp.co_seen then M.coarse_first(sp, a, out, now) end
   M.last_run = { parts = sp.n, work = sp.work, kills = sp.n_kill, ticks = now - sp.t0 }
   goal._pt2_split_drops = nil
   cprof_plan_end(now, a.pill)
@@ -1622,261 +1520,6 @@ function M.finish_recheck(goal, info, pill, now, sub)
   goal._pt2_fin_q = q
   if q == planned or prev == q then return false end
   return true
-end
-
--- ── PT2_DG_COARSE: coarse first, then full (constants.lua) ───────────────
--- A cold take plan (pilltake_v2.dg_cold: the take doll job has no full run
--- on the goal pill) runs the coarse search (pilltake_v2.dg_coarse_apply) in
--- the split run, and the take goes on with its answer (coarse_first). On
--- the next ticks refine_step (called by attack.lua each tick while
--- goal._pt2_refine is set) runs the full search in parts, as the split run
--- does; the standoff point records of the coarse points come from the doll
--- job. Then the take switches to the full best by the rules in
--- constants.lua (co_apply sets the plan as attack.lua does after a scan).
-local CO_TICKS = { 3, 4, 2 }
-function M.coarse_ticks(set)
-  local t = C.PT2_DG_COARSE_TICKS or 0
-  if t > 0 then return t end
-  return CO_TICKS[set] or C.PT2_V2_SPLIT_TICKS or 5
-end
-
-local function co_log(s)
-  if not C.PT2_DG_COARSE_LOG then return end
-  local e = io and io.stderr
-  if e then e:write("PT2CO ", s, "\n") end
-end
-
--- eff: an effective take; blk: with a blocker (as pt2_dgshadow counts them)
-local function co_class(res)
-  local b = res and res.best
-  if not b then return false, false end
-  local eff = (b.safe and not b.why_unsafe and not res.no_chain) and true or false
-  local _, nk = require("pt2_dgshadow").kinds_of(b)
-  return eff, (eff and nk > 0) or false
-end
-
-local function co_desc(res)
-  local b = res and res.best
-  local eff, blk = co_class(res)
-  if not b then return "eff=0 blk=0 A=- deg=- r=- k=0 sc=0 nb=0" end
-  local A = res.A
-  return string.format("eff=%d blk=%d A=%s,%s deg=%s r=%s k=%d sc=%.2f nb=%d", eff and 1 or 0, blk and 1 or 0,
-    tostring(A and A.mx), tostring(A and A.my), tostring(b.deg), tostring(b.radius), b.kills or 0, b.score or 0,
-    b.plan and #b.plan or 0)
-end
-
-local function co_hits(g)
-  local p = g and g.pcst
-  if not p then return "eh=- em=-" end
-  return string.format("eh=%d em=%d", p.pc_eh or 0, p.pc_em or 0)
-end
-
--- run_part's part 0 (inside its pcall): the plan's cold test and coarse pass
-function M.coarse_begin(sp, i, a)
-  if sp.refine then i._dg_refine = true; return end
-  local NV = require("pilltake_v2")
-  local cold, why = NV.dg_cold(i)
-  sp.co_seen, sp.co_cold = true, cold
-  local set = C.PT2_DG_COARSE or 0
-  if cold and set > 0 then
-    -- a fresh pair job (an old one of a full pass that did not end goes)
-    NV.dg_pair_end()
-    NV.dg_coarse_apply(i, set)
-    sp.co_set = set
-  end
-  co_log(string.format("ev=start p=%s t=%d g=%d,%d t0=%d cold=%d why=%s set=%d",
-    tostring(a.info and a.info.player_number), a.now or 0, i.A.mx, i.A.my, sp.t0 or -1, cold and 1 or 0, why,
-    sp.co_set or 0))
-end
-
--- split_step: the plan's first answer is made (finish). After a coarse
--- pass, the full pass starts on the next tick.
-function M.coarse_first(sp, a, out, now)
-  local goal = a.goal
-  local res = sp.g and sp.g.res
-  co_log(string.format("ev=first p=%s t=%d g=%d,%d t0=%d dt=%d cold=%d set=%d %s parts=%d us=%d drive=%d %s",
-    tostring(a.info and a.info.player_number), now, a.pill.mx, a.pill.my, sp.t0 or -1, now - (sp.t0 or now),
-    sp.co_cold and 1 or 0, sp.co_set or 0, co_desc(res), sp.n or 0, floor(sp.us or 0),
-    (out and out.pt2) and 1 or 0, co_hits(sp.g)))
-  goal._pt2_refine = nil
-  if not sp.co_set then return end
-  local ceff, cblk = co_class(res)
-  -- gid: the goal pill of the plan (finish may retarget the take to a pill
-  -- of its group: tid)
-  local gt = goal._pt2 and goal._pt2.goal_target
-  goal._pt2_refine = { t0 = now, plan_t0 = sp.t0, set = sp.co_set, cres = res, ceff = ceff, cblk = cblk,
-                       gid = (gt and gt.id) or goal.target_id, tid = goal.target_id, no_builder = a.no_builder, npb = a.npb, radius = a.radius,
-                       sscan = out, sp = { n = 0, ms = {}, us = 0, refine = true, kills = 0 } }
-end
-
--- the full answer for the take, set as attack.lua sets a scan's winner.
--- Returns nil when set, else why not.
-local function co_apply(state, goal, world, info, pill, r, now)
-  local sp = r.sp
-  local res = sp.g.res
-  local b = res.best
-  if not (C.PILLTAKE_V2_EVALUATOR and goal._is_ppt and b and b.safe) then return "noppt" end
-  -- the pill the tank shoots (finish retargets the take to it)
-  local A = res.A or pill
-  local pmx, pmy = A.mx, A.my
-  local wb = state.banned_pill_angles and state.banned_pill_angles[pmy * 256 + pmx]
-  if wb and b.deg then
-    local exp = wb[floor((b.deg % 360) / 5) * 5]
-    if exp and (state.tick or 0) < exp then return "banned" end
-  end
-  local off = shield.fire_aim(b.aim_idx or 1)
-  local awx, awy = pmx * 256 + floor(off[1] * 256), pmy * 256 + floor(off[2] * 256)
-  local mlb = C.BLOCKER_MIN_LANE_BRAD or 0
-  if mlb > 0 then
-    local ok = require("attack").aim_lane_wide(floor(b.cx * 256 + 0.5), floor(b.cy * 256 + 0.5), pmx, pmy, world,
-                                               awx, awy, mlb)
-    if not ok then return "lane" end
-  end
-  local a = { state = state, goal = goal, info = info, world = world, pill = pill, sscan = r.sscan,
-              no_builder = r.no_builder, npb = r.npb, radius = r.radius, now = now }
-  local out = finish(a, sp.inp, res, sp.us)
-  if not (out and out.pt2 and out.best) then return "nodrive" end
-  out.created_tick = now
-  if out.num_pill_blockers == nil then out.num_pill_blockers = r.npb end
-  goal._shield_scan = out
-  local w = out.best
-  local o_ax, o_ay = goal.approach_fx, goal.approach_fy
-  goal.standoff_mx, goal.standoff_my = w.mx, w.my
-  goal.standoff_fx, goal.standoff_fy = w.cx, w.cy
-  goal._chosen_deg = w.deg
-  goal._scan_tick = state.tick
-  local dxn, dyn = w.cx - (pmx + 0.5), w.cy - (pmy + 0.5)
-  local dn = sqrt(dxn * dxn + dyn * dyn)
-  if dn > 0.01 then
-    local ux, uy = dxn / dn, dyn / dn
-    goal.approach_fx = w.cx + ux * C.ATTACK_APPROACH_OFFSET
-    goal.approach_fy = w.cy + uy * C.ATTACK_APPROACH_OFFSET
-    goal.approach_mx = U.mclamp(floor(goal.approach_fx))
-    goal.approach_my = U.mclamp(floor(goal.approach_fy))
-  end
-  if out.hold and out.hold.safe then
-    goal.approach_fx, goal.approach_fy = out.hold.fx, out.hold.fy
-    goal.approach_mx = U.mclamp(floor(goal.approach_fx))
-    goal.approach_my = U.mclamp(floor(goal.approach_fy))
-  end
-  off = shield.fire_aim(w.best_aim_idx or 1)
-  goal.aim_mx, goal.aim_my = pmx + off[1], pmy + off[2]
-  goal.aim_wx, goal.aim_wy = pmx * 256 + floor(off[1] * 256), pmy * 256 + floor(off[2] * 256)
-  goal.aim_idx = w.best_aim_idx or 1
-  r.mv = string.format("ap=%.2f,%.2f>%.2f,%.2f", o_ax or -1, o_ay or -1, goal.approach_fx or -1, goal.approach_fy or -1)
-  -- the new plan's walls: build_walls starts again from the approach; the
-  -- trees for them first when the tank has too few
-  if goal.substate == "build_walls" then
-    goal._wall_build_list, goal._wall_build_idx, goal._wall_build_done = nil, nil, nil
-    goal.substate = "approach"
-  end
-  if goal.substate == "approach" then goal._approach_start = nil end
-  local ai = w.best_aim_idx or 1
-  local pots = w.aims[ai] and w.aims[ai].potential_blockers
-  local need = (pots and #pots > 0) and M.plan_trees(pots) or 0
-  if goal.substate ~= "plan_position" and not goal._charge_now and (info.trees or 0) < need then
-    goal.substate = "gather_trees"
-    goal._trees_for_walls = need
-    goal._gather_start = now
-    goal._gather_last_progress = now
-    goal._gather_last_trees = info.trees or 0
-  elseif goal.substate == "gather_trees" then
-    goal._trees_for_walls = need
-  end
-  return nil
-end
-
-local CO_SUB = { plan_position = true, gather_trees = true, approach = true, build_walls = true }
-local CO_PRE = { plan_position = true, gather_trees = true, approach = true }
-
--- attack.lua, each tick of an attack_pill goal with goal._pt2_refine set
-function M.refine_step(state, goal, world, info, now)
-  local r = goal._pt2_refine
-  if not r then return end
-  local sub = goal.substate
-  -- the plan's goal pill (the full pass runs on it, as the coarse pass did)
-  local pill = r.gid and world.pills and world.pills[r.gid]
-  local why
-  if (C.PT2_DG_COARSE or 0) <= 0 then why = "off"
-  elseif goal._shield_scan_pending or goal._pt2_split then why = "replan"
-  elseif goal.target_id ~= r.tid then why = "target"
-  elseif not CO_SUB[sub] then why = "late:" .. tostring(sub)
-  elseif now - r.t0 > (C.PT2_DG_COARSE_REFINE_MAX_TICKS or 500) then why = "age"
-  elseif not pill or (pill.health or 0) <= 0 or pill.in_tank then why = "nopill"
-  elseif now < r.t0 then why = "time" end
-  local sp = r.sp
-  if not why and sp.in_part then
-    -- a budget kill inside the last part: that part again, once
-    sp.kills = sp.kills + 1
-    sp.in_part = nil
-    if sp.kills >= (C.SHIELD_SCAN_BLACKLIST_TRIES or 2) then why = "kills" else restore(sp) end
-  end
-  if why then
-    co_log(string.format("ev=rdrop p=%s t=%d g=%s,%s t0=%d why=%s parts=%d sub=%s",
-      tostring(info.player_number), now, tostring(pill and pill.mx), tostring(pill and pill.my), r.plan_t0 or -1, why,
-      sp.n or 0, tostring(sub)))
-    goal._pt2_refine = nil
-    require("pilltake_v2").dg_pair_end()
-    return
-  end
-  if sp.n > 0 and not may_part(state, (state and state._pt2_split_est_ms) or 0) then return end
-  local done, err, heavy = false, nil, 0
-  repeat
-    if heavy >= 1 then break end
-    if sp.n >= 1 then heavy = heavy + 1 end
-    local yielded
-    local a = sp.a
-    if sp.n == 0 then
-      a = { state = state, goal = goal, info = info, world = world, pill = pill, sscan = r.sscan,
-            no_builder = r.no_builder, npb = r.npb, radius = r.radius, now = now }
-    end
-    done, err, yielded = run_part(sp, a)
-    if err then break end
-    if sp.n == 1 and sp.inp == false then err = "noinp"; break end
-    if yielded then break end
-  until done
-  if err then
-    co_log(string.format("ev=rdrop p=%s t=%d g=%d,%d t0=%d why=err parts=%d sub=%s",
-      tostring(info.player_number), now, pill.mx, pill.my, r.plan_t0 or -1, sp.n or 0, tostring(sub)))
-    goal._pt2_refine = nil
-    require("pilltake_v2").dg_pair_end()
-    return
-  end
-  if not done then return end
-  goal._pt2_refine = nil
-  require("pilltake_v2").dg_pair_end()
-  -- the full answer: switch or keep the coarse take
-  local res = sp.g and sp.g.res
-  local fb, cb = res and res.best, r.cres and r.cres.best
-  local feff, fblk = co_class(res)
-  local fA, cA = res and res.A, r.cres and r.cres.A
-  local sameA = fA and cA and fA.mx == cA.mx and fA.my == cA.my
-  local same = fb and cb and sameA and fb.px == cb.px and fb.py == cb.py and fb.aim_idx == cb.aim_idx
-  local rule, diff
-  local margin = C.PT2_DG_COARSE_SWITCH_MARGIN or 10
-  if same then why = "same"
-  elseif not feff then why = "full_noeff"
-  elseif fblk and not r.cblk then rule = "a"
-  elseif r.ceff and sameA and cb and sp.inp and sp.inp.score_fn then
-    local inp = sp.inp
-    -- score_fn prices for the group's current A: the full best's A
-    if inp.set_A and fA then inp.set_A(fA) end
-    local cnow = inp.score_fn(cb.deg, floor(cb.cx), floor(cb.cy), cb.cx, cb.cy) + (cb.plan and #cb.plan or 0) * (inp.build_cost or 10)
-    diff = cnow - (fb.score or 0)
-    if diff + 1e-9 < margin then why = "margin"
-    elseif not CO_PRE[sub] then why = "reached"
-    else rule = "b" end
-  else why = "no_b" end
-  if rule and (goal._blitz or goal._blitz_committed) then why, rule = "blitz", nil end
-  if rule then
-    local e = co_apply(state, goal, world, info, pill, r, now)
-    if e then why, rule = e, nil end
-  end
-  co_log(string.format("ev=rdone p=%s t=%d g=%d,%d t0=%d dt=%d ft=%d set=%d sw=%s why=%s sub=%s mid=%d diff=%s ceff=%d cblk=%d %s parts=%d us=%d %s %s",
-    tostring(info.player_number), now, pill.mx, pill.my, r.plan_t0 or -1, now - (r.plan_t0 or now), now - r.t0, r.set,
-    rule or "-", why or "-", tostring(sub), (rule and sub == "approach") and 1 or 0,
-    diff and string.format("%.2f", diff) or "-", r.ceff and 1 or 0, r.cblk and 1 or 0, co_desc(res), sp.n or 0,
-    floor(sp.us or 0), co_hits(sp.g), r.mv or "ap=-"))
 end
 
 return M
