@@ -1623,6 +1623,44 @@ M.PT2_DG_LOCAL_WIN = 0
 M.PT2_DG_LOCAL_EVERY = 8
 M.PT2_DG_KCAP = 0
 M.PT2_DG_TRIES = 0
+-- PT2_RING_SHADOW (Nov 29, ring study, LOG ONLY, off): when a played pill
+-- take v2 group picks a point on an inner ring (7.0 or 6.6), run two
+-- copies of its inp in the same tick: a control with the played rings and
+-- a shadow with only the outer rings (7.4, 7.2; nudge and the rest the
+-- same), and log one PT2RS line (pt2_dgshadow.ring_run). The played game
+-- stays the same, and the copies' time is left out of clock_us. In a DS:
+-- -bot-init "0-7=<init.lua>[cfg=PT2_RING_SHADOW=true]". Env
+-- WINBOLO_PT2_RING_SHADOW=1 also turns it on, but only where the brain
+-- sandbox keeps os.getenv (--allow-unsafe-brains, BrainTest). Study:
+-- D:/Development/pt2_prof_nov25/ringshadow.
+M.PT2_RING_SHADOW = false
+-- PT2_RING_DUMP (Nov 29, ring pictures, LOG ONLY, off): with
+-- PT2_RING_SHADOW, each PT2RS line also writes the facts for a picture of
+-- the case (the terrain window, the pills, every ring point's result, the
+-- shells near the played bearing: pt2_dgshadow rd_body), on copies in the
+-- same tick. PT2_RING_DUMP_DEG: the window (deg) around the played bearing
+-- that gets the shells and rays. Tools: D:/Development/pt2_prof_nov25/ringshadow/pics.
+M.PT2_RING_DUMP = false
+-- PT2_ONE_RING_WALK (Nov 29, OFF; only the shadow below runs it so far):
+-- one ring + an inward walk per bearing. Each bearing's 7.4 point is
+-- scored as today (nudge too); when it is good (safe after the leeway
+-- pass, kills >= the run's need) that bearing is done. Else the same
+-- bearing on 7.2, then 7.0, then 6.6, up to the first good point. Every
+-- point scored stays a candidate; the rank is today's. The need: 2 for a
+-- chains-only run (pt2_dbl, a non-goal start pill), else 1 + the hostile
+-- pills within reach of A, at most PT2_MAX_CHAIN. A point the lazy
+-- single search does not plan is not good (its bearing walks on).
+-- gh_pt2_v2.c orw_need_of / orw_mark, pilltake_v2.lua M.orw_need.
+M.PT2_ONE_RING_WALK = false
+-- PT2_ONE_RING_WALK_SHADOW (Nov 29, LOG ONLY, off): for every played v2
+-- group (pilltake_v2.job_done) run two copies of its inp in the same
+-- tick, a control (today's rings) and the walk (one_ring_walk on), and
+-- log one PT2OW line (pt2_dgshadow.ow_run). The played game stays the
+-- same; the copies' time is left out of clock_us. In a DS: -bot-init
+-- "0-7=<init.lua>[cfg=PT2_ONE_RING_WALK_SHADOW=true]". Study:
+-- D:/Development/pt2_prof_nov25/onering.
+M.PT2_ONE_RING_WALK_SHADOW = false
+M.PT2_RING_DUMP_DEG = 60
 -- PP_FRONT_C (Nov 25, speed only): pill_portfolio's front tests
 -- (on_front_line, near_front, the aggro neighbour count) run in C
 -- (braincore.c) on the same influence grid. The same answers. Measured
@@ -9226,6 +9264,7 @@ M.PRESETS.mast = {
   PT2_TRAVEL_BAND_TICKS             = 0,
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
+  PT2_ONE_RING_WALK                 = false,  -- 2.2.1 had no pill take v2
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2

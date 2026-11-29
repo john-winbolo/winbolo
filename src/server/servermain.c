@@ -1223,6 +1223,15 @@ void printArgs() {
   fprintf(stderr, "                crashes every tick stays in the game instead of being\n");
   fprintf(stderr, "                removed. Wanted for measurement (a kick is a huge fork),\n");
   fprintf(stderr, "                surprising on a live server.\n");
+  fprintf(stderr, "-brain-model-clock <profile> - Measurement runs only. Does what\n");
+  fprintf(stderr, "                -brain-no-budget-kill does, and the brain's clocks (clock_us,\n");
+  fprintf(stderr, "                os.clock, brain.lastThinkMs, brain.targetMs) read MODEL time:\n");
+  fprintf(stderr, "                the C work counts x the cost table (src/bolo/brain_cost_table.h)\n");
+  fprintf(stderr, "                x the profile's speed. A seeded game is then the same game on\n");
+  fprintf(stderr, "                any PC and any -threads, and the brain plans as on that host.\n");
+  fprintf(stderr, "                Profiles: %s.\n", botManagerModelClockProfiles());
+  fprintf(stderr, "                Real CPU and wall ms go to WINBOLO_MODELCLOCK_LOG (default\n");
+  fprintf(stderr, "                modelclock.log). Off by default; never for real play.\n");
   fprintf(stderr, "-asap         - Run game ticks back-to-back instead of one per 20 ms of\n");
   fprintf(stderr, "                wall clock. The simulation is unchanged (same ticks, same\n");
   fprintf(stderr, "                order, same -ticks/-snapinterval counting); it just stops\n");
@@ -3194,6 +3203,20 @@ int main(int argc, char **argv) {
         botManagerSetSlowMoDebug(1);
         fprintf(stderr, "Brain budget kill disabled (1000 ms per-bot budget); "
                         "consecutive-crash kick also suppressed\n");
+      }
+      argNum = findArg(argc, argv, "brain-model-clock");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetModelClock((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-model-clock: unknown profile '%s' (profiles: %s)\n",
+                  (char *)argv[argNum], botManagerModelClockProfiles());
+          return 0;
+        }
+        /* The no-kill watchdog of -brain-no-budget-kill: never truncate a
+         * think, no consecutive-crash kick. */
+        botManagerSetSlowMoDebug(1);
+        fprintf(stderr, "Brain model clock on, profile %s: the brain plans on "
+                        "model time; budget kill and crash kick off\n",
+                (char *)argv[argNum]);
       }
     }
     if (!botManagerInit(threadsArg)) {

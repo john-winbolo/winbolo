@@ -53,6 +53,7 @@
 
 #include "gh_pt2_v2.h"
 #include "gh_pt2_walk.h"
+#include "brain_units.h"
 /* Two engine calls for the C lgm_reach (cr_reach). Declared here, not by
  * including brain_lua_glue.h / brain_pathfinder.h: those bring windows.h
  * into this file, whose near/far macros and QueryPerformanceCounter
@@ -544,6 +545,7 @@ static const char *s_pc_name[] = {
     "pt_plan_ph5_t",
     "pt_leeway_n"
 };
+typedef char pt2_bu_fits[(P_N <= BU_PT2_BASE + 96) ? 1 : -1];
 typedef char pt2_pc_names_ok[(sizeof(s_pc_name) / sizeof(s_pc_name[0]) == C_N) ? 1 : -1];
 #define PF_DEPTH 64
 typedef struct {
@@ -641,7 +643,8 @@ static void pf_leave(void) {
     p->sp = 0;
     t_pf = NULL;
 }
-#define PB(s) do { if (t_pf) pf_push(s); } while (0)
+/* BU_ADD: the model clock study call count (log only, brain_units.h). */
+#define PB(s) do { BU_ADD(BU_PT2_BASE + (s), 1); if (t_pf) pf_push(s); } while (0)
 #define PE() do { if (t_pf) pf_pop(); } while (0)
 #define PC(c, k) do { if (t_pf) t_pf->cnt[c] += (k); } while (0)
 #define PLC(s, L, na, nr) do { PB(s); lua_call((L), (na), (nr)); PE(); } while (0)
@@ -1087,6 +1090,15 @@ struct St {
     double finish_min_armour, armour;
     int    has_armour;
     int    pec, swb, rise, chains_only, xcover_later, has_cache;
+    /* PT2_ONE_RING_WALK (Nov 29, off; shadow study only so far): per
+     * bearing, an inner ring point is scored only when every ring before
+     * it at that bearing had no good point (safe, kills >= orw_need).
+     * orw_good: per step index, 1 = a good point on a ring so far.
+     * orw_count (log only): push ring_n (points per ring) and orw_need. */
+    int    orw, orw_count, orw_ngood, orw_has_need;
+    double orw_need;
+    unsigned char *orw_good;
+    double ring_n[PT2_MAXRADII];
     int    aim_nb_on;
     int    fbp_on; double carried_pills;
     int    qsf;                    /* PT2_QUICK_SIDE_FIRST */
@@ -6058,6 +6070,8 @@ static void ev_read_inp__p(Ev *e) {
     e->dg_kcap = (int)getnum(L, S_INP, "dg_kcap", 0, NULL);
     e->dg_tries = (int)getnum(L, S_INP, "dg_tries", 0, NULL);
     e->dg_reuse = getbool(L, S_INP, "dg_reuse");
+    e->orw = getbool(L, S_INP, "one_ring_walk");
+    e->orw_count = getbool(L, S_INP, "_orw_count");
     e->dg_win = getnum(L, S_INP, "dg_win", 0, NULL);
     e->dg_center = getnum(L, S_INP, "dg_center", 0, NULL);
     e->dg_kcap_now = e->dg_kcap; e->dg_tries_now = e->dg_tries;
@@ -6620,6 +6634,8 @@ static void points_of_ring__p(Ev *e) {
     }
     for (double s = 0; s <= e->nsteps - 1; s++) {
         double deg = s * e->angle_step;
+        /* PT2_ONE_RING_WALK: a ring before had a good point at this bearing */
+        if (e->orw && e->ri > 0 && e->orw_good && (int)s < e->orw_ngood && e->orw_good[(int)s]) continue;
         /* PT2_DG_LOCAL_WIN: only the points near dg_center */
         if (e->dg_win > 0) {
             double dd = fabs(fmod(deg - e->dg_center + 540.0, 360.0) - 180.0);
@@ -6694,6 +6710,7 @@ static void points_of_ring__p(Ev *e) {
         }
     }
     pcc_leave(e, pfs_);
+    if (e->ri >= 0 && e->ri < PT2_MAXRADII) e->ring_n[e->ri] += e->np;
 }
 static void points_of_ring(Ev *e) { PT_ENTER(C_pt_filter_t); PB(P_points_of_ring); points_of_ring__p(e); PE(); PT_LEAVE(C_pt_filter_t); }
 
@@ -6782,6 +6799,39 @@ static void qsf_note(Ev *e) {
 
 static void scored_push(Ev *e, Rec *r) { vec_push(e, &e->scored, &e->nscored, &e->cap_scored, r); }
 
+/* PT2_ONE_RING_WALK: the kills a good point needs. A chains-only run
+ * counts only as a chain: 2. Else the chain of every hostile pill that
+ * can chain from A: 1 + the hostile pills within reach of A (the group's
+ * start pill test: pill_range + range_margin, not chain_skip), at most
+ * max_chain; 1 with chains off. */
+static double orw_need_of(Ev *e) {
+    if (e->co) return 2;
+    if (!e->chains || e->max_chain < 2) return 1;
+    double pr = e->pill_range + e->range_margin;
+    Pill *A = PI(e, e->A);
+    int n = 1;
+    for (int i = 0; i < e->hostile->n; i++) {
+        int p = e->hostile->v[i];
+        if (p == e->A) continue;
+        Pill *P = PI(e, p);
+        double dx = (P->mx - A->mx) * 256.0, dy = (P->my - A->my) * 256.0;
+        if (dx * dx + dy * dy <= pr * pr && !chain_skip(e, p)) n++;
+    }
+    return n < e->max_chain ? n : e->max_chain;
+}
+
+/* PT2_ONE_RING_WALK: this ring's good points (scored, safe after the
+ * leeway pass, kills >= need) mark their bearing */
+static void orw_mark(Ev *e) {
+    if (!e->orw_has_need) { e->orw_need = orw_need_of(e); e->orw_has_need = 1; }
+    for (int i = 1; i <= e->nscored; i++) {
+        Rec *r = e->scored[i];
+        if (!r->safe || r->kills < e->orw_need) continue;
+        int s = (int)floor(r->deg / e->angle_step + 0.5);
+        if (s >= 0 && s < e->orw_ngood) e->orw_good[s] = 1;
+    }
+}
+
 /* evaluate_lua as a resumable step: 0 = stopped for a yield, 1 = done */
 static int ev_run(Ev *e) {
     Rec *rec, *fin;
@@ -6793,6 +6843,13 @@ static int ev_run(Ev *e) {
         for (e->ri = 0; e->ri < (e->far ? e->nring : e->nradii); e->ri++) {
             e->R = e->far ? e->ring[e->ri] : e->radius + e->radii[e->ri];
             e->ncands = 0;
+            if (e->orw && e->ri == 0) {
+                int ng = (int)floor(360 / e->angle_step + 0.5) + 1;
+                if (ng < 1) ng = 1;
+                if (!e->orw_good || ng > e->orw_ngood) e->orw_good = NEWN(e, unsigned char, ng);
+                e->orw_ngood = ng;
+                memset(e->orw_good, 0, (size_t)ng);
+            }
             if (t_pf && e->ri == 0) {
                 t_pf->cnt[C_pt_evals] += 1;
                 if (e->lazy) t_pf->cnt[C_pt_lazy_evals] += 1;
@@ -7015,6 +7072,7 @@ static int ev_run(Ev *e) {
                     }
                 }
             }
+            if (e->orw) orw_mark(e);
             if (e->no_chain && e->far) { e->far_single = 1; e->no_chain = 0; }
             else if (e->no_chain) { e->co_stop += 1; e->best = NULL; break; }
             else {
@@ -7105,6 +7163,15 @@ static void push_result__p(Ev *e) {
     push_plist(e, e->hostile); lua_setfield(L, res, "hostile");
     lua_pushvalue(L, S_INP); lua_setfield(L, res, "inp");
     if (e->no_chain) { lua_pushstring(L, "single"); lua_setfield(L, res, "no_chain"); }
+    /* PT2_ONE_RING_WALK study (log only): points per ring, the need */
+    if (e->orw_count) {
+        int nr = e->far ? e->nring : e->nradii;
+        if (nr > PT2_MAXRADII) nr = PT2_MAXRADII;
+        lua_createtable(L, nr, 0);
+        for (int i = 0; i < nr; i++) { lua_pushnumber(L, e->ring_n[i]); lua_rawseti(L, -2, i + 1); }
+        lua_setfield(L, res, "ring_n");
+        if (e->orw_has_need) setnum(L, "orw_need", e->orw_need);
+    }
     if (qsf_on(e)) {
         lua_createtable(L, 0, e->nqf);
         for (int j = 0; j < e->nqf; j++) {
@@ -7471,6 +7538,7 @@ static int l_step__p(lua_State *L) {
 
 /* begin and step with the profiler around them (PT2_C_PROF) */
 static int l_begin(lua_State *L) {
+    BU_ADD(BU_PT2_BEGIN, 1);   /* model clock log count (not in the model) */
     pf_enter(&get_ctx(L)->pf, P_other_begin);
     int r = l_begin__p(L);
     pf_leave();
@@ -7479,6 +7547,7 @@ static int l_begin(lua_State *L) {
 
 static int l_step(lua_State *L) {
     Pt2Ctx *c = get_ctx(L);
+    BU_ADD(BU_PT2_STEP, 1);    /* model clock log count (not in the model) */
     pf_enter(&c->pf, P_other_step);
     PC(C_steps, 1);
     int r = l_step__p(L);

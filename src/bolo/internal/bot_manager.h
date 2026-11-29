@@ -127,6 +127,13 @@ typedef struct {
      * in milliseconds. Updated every botManagerTick. Surfaced via
      * botManagerGetLastThinkMs so HUDs / perf graphs can read it. */
     double          lastThinkMs;
+    /* -brain-model-clock only (zero otherwise): the model ms of the most
+     * recent think (the brain reads it as brain.lastThinkMs), the model
+     * clock at that think's end in ns (the next think starts at or after
+     * it), and the brain's double take part count after it (log only). */
+    double          mcLastModelMs;
+    uint64_t        mcEndNs;
+    double          mcDblParts;
     /* Number of ticks this bot's think exceeded targetMs * 1.5. Counts
      * every overrun; see lastOverrunWarnTick for the rate-limited log.
      * Reset at each round start (botManagerOnGameStart) and when a parked
@@ -1111,6 +1118,23 @@ double botManagerComputePerBotTargetMs(const struct ServerSim *sim,
  *********************************************************/
 void botManagerSetSlowMoDebug(int on);
 int  botManagerGetSlowMoDebug(void);
+
+/*********************************************************
+ *NAME:          botManagerSetModelClock
+ *PURPOSE:
+ *  -brain-model-clock <profile> (measurement runs only). The brain's
+ *  clocks (clock_us, os.clock, brain.lastThinkMs, brain.targetMs) read
+ *  MODEL time made from the C work counts and the cost table
+ *  (brain_cost_table.h) x the profile's speed, so a seeded game is the
+ *  same game on any PC and any -threads, and the brain plans as on the
+ *  profile's host. The caller also turns on slow-mo (no truncation, no
+ *  crash kick). Returns 0 for an unknown profile. Process-global; set
+ *  before any brain loads. Off by default.
+ *********************************************************/
+int  botManagerSetModelClock(const char *profile);
+int  botManagerGetModelClockOn(void);
+/* The profile names, comma separated, for help and errors. */
+const char *botManagerModelClockProfiles(void);
 
 /*********************************************************
  *NAME:          botManagerSetBrainTierOverride
