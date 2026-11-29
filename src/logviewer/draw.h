@@ -491,6 +491,29 @@ int lv_drawGetTargetHeight(void);
 void lv_drawZoomIn(int mouseScreenX, int mouseScreenY);
 void lv_drawZoomOut(int mouseScreenX, int mouseScreenY);
 
+/* A zoom step a zoom in stops at, for the 3D view's change to the 2D map,
+ * which hands the zoom on past it: from that step on lv_drawZoomIn leaves
+ * the map as it is and keeps the asking for lv_drawTakeZoomPast, which says
+ * once that one was asked for. -1, as the viewer starts, is no stop, and
+ * drops any kept. */
+void lv_drawSetZoomStop(int stepIndex);
+bool lv_drawTakeZoomPast(void);
+
+/* The 2D view as the 3D view's change to it lines the two up. Middle: the
+ * point of the map, in squares, at the middle of a wPts x hPts picture with
+ * its corner at the 2D view's (the map's part of the window, or the
+ * embedded reel's picture), and the points a square is across; FALSE with
+ * no log. Put: the 2D view at a zoom step with that point at the middle,
+ * not following a tank. Keep and PutBack: its zoom step, place and whether
+ * it follows a tank, as four numbers, and the view put back to them. The
+ * caller holds the client mutex. */
+bool lv_drawView2dMiddle(float wPts, float hPts, float *mapX, float *mapY,
+                         float *squarePts);
+void lv_drawView2dPut(int stepIndex, float mapX, float mapY, float wPts,
+                      float hPts);
+void lv_drawView2dKeep(int kept[4]);
+void lv_drawView2dPutBack(const int kept[4]);
+
 /*********************************************************
 *NAME:          lv_drawGetZoomLevel
 *PURPOSE:

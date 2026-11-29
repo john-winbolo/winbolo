@@ -64,6 +64,10 @@
 #include "mapeditor_brush.h"
 #ifdef MAPEDITOR_VIEW3D
 #include "mapeditor_view3d.h"
+#ifdef MAPEDITOR_VIEW3D
+#include "../gui/sdl3/scene3d/scene3d_handover.h"
+#include "../gui/sdl3/scene3d/scene3d_freecam.h" /* SCENE3D_FREECAM_ZOOM_PAST */
+#endif
 #include "../gui/sdl3/view3d_setting.h"  /* the game's 3D View setting and its key */
 #endif
 #include "../gui/sdl3/sprite_positions.h"
@@ -2054,19 +2058,108 @@ static void meEnsureOffscreen(MapEditorState *ed, int needW, int needH) {
     ed->offscreenH = needH;
 }
 
+#ifdef MAPEDITOR_VIEW3D
+/* The change from the 3D preview to the 2D canvas that zooming out past the
+ * preview's furthest makes, and the change back (scene3d_handover.h). The 3D
+ * View setting stays on through it: past the change the canvas has the
+ * pointer, the keys and its own zoom. */
+static struct {
+    Scene3dHandover h;
+    int    rung;            /* the canvas zoom step it lands on */
+    bool   kept;            /* the canvas's zoom and place from before */
+    int    keptStep;
+    WORLD  keptX, keptY;
+    float  landX, landY;    /* where it put the canvas's middle */
+    bool   hadInput;        /* the canvas had the input last frame */
+    int    lastStep;        /* the canvas zoom step at the last frame */
+    Uint64 lastNs;
+    /* The square a click edits, held from the change's start, or from when
+       the 3D preview has the input back, until the hand moves the mouse: the
+       camera turning or the picture fading never changes it. */
+    bool   latch;
+    int    latchX, latchY;
+    /* Where a warp of the pointer put it, whose motion is not the hand's. */
+    bool   warped;
+    float  warpX, warpY;
+    /* This frame's wheel over the 3D preview, zoom key presses (+ nearer)
+       and tilt key presses, taken together once a frame as the game's 3D
+       view takes them (meHandHands). */
+    float  wheel;
+    int    zoomKeys;
+    bool   tiltUpPress, tiltDownPress;
+} s_meHand;
+
+/* The 3D preview has the pointer and the keys: on, and not past the change
+   to the canvas. */
+static bool meEditIn3d(const MapEditorState *ed) {
+    return ed->showView3d && !scene3dHandoverMapHasInput(&s_meHand.h);
+}
+#endif
+
+/* The point of the map, in squares, at a point of the 2D canvas, as
+ * meCanvasToMap below finds its square. */
+static void meCanvasPoint(MapEditorState *ed, float sx, float sy, int screenW,
+                          int screenH, float *outX, float *outY) {
+    if (ed->zoomLevel < 1.0f) {
+        sx /= ed->zoomLevel;
+        sy /= ed->zoomLevel;
+        meSubZoomRenderSize(ed, screenW, screenH, &screenW, &screenH);
+    }
+    int zf = ed->zoomFactor;
+    int centerPX = ((int)ed->viewCenterX * TILE_SIZE_X) >> 8;
+    int centerPY = ((int)ed->viewCenterY * TILE_SIZE_Y) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+    *outX = ((float)camPX + sx / (float)zf) / (float)TILE_SIZE_X;
+    *outY = ((float)camPY + sy / (float)zf) / (float)TILE_SIZE_Y;
+}
+
+/* And back: the point of the canvas a point of the map is drawn at. */
+static void meCanvasAt(MapEditorState *ed, float mapX, float mapY, int screenW,
+                       int screenH, float *outX, float *outY) {
+    float scale = 1.0f;
+    if (ed->zoomLevel < 1.0f) {
+        scale = ed->zoomLevel;
+        meSubZoomRenderSize(ed, screenW, screenH, &screenW, &screenH);
+    }
+    int zf = ed->zoomFactor;
+    int centerPX = ((int)ed->viewCenterX * TILE_SIZE_X) >> 8;
+    int centerPY = ((int)ed->viewCenterY * TILE_SIZE_Y) >> 8;
+    int camPX = centerPX - screenW / (2 * zf);
+    int camPY = centerPY - screenH / (2 * zf);
+    *outX = (mapX * (float)TILE_SIZE_X - (float)camPX) * (float)zf * scale;
+    *outY = (mapY * (float)TILE_SIZE_Y - (float)camPY) * (float)zf * scale;
+}
+
+static bool meCanvasToMap(MapEditorState *ed, float sx, float sy,
+                          int screenW, int screenH,
+                          int *outMX, int *outMY);
+
 /* Convert screen coordinates to map tile coordinates.
  * Returns true if the position is within the 256x256 map. */
 static bool meScreenToMap(MapEditorState *ed, float sx, float sy,
                           int screenW, int screenH,
                           int *outMX, int *outMY) {
 #ifdef MAPEDITOR_VIEW3D
+    if (s_meHand.latch) {
+        *outMX = s_meHand.latchX;
+        *outMY = s_meHand.latchY;
+        return true;
+    }
     /* The 3D preview covers the window from its top left corner, so a point
        of the window is a point of its picture: the square is the one the
        picture shows there. */
-    if (ed->showView3d) {
+    if (meEditIn3d(ed)) {
         return meView3dPickSquare(sx, sy, outMX, outMY);
     }
 #endif
+    return meCanvasToMap(ed, sx, sy, screenW, screenH, outMX, outMY);
+}
+
+/* The square of the 2D canvas at a point of it. */
+static bool meCanvasToMap(MapEditorState *ed, float sx, float sy,
+                          int screenW, int screenH,
+                          int *outMX, int *outMY) {
     /* For sub-1x zoom, convert screen coords and viewport to offscreen-texture
        space. The blit is an exact zoomLevel scale, so the coordinate divides by
        it; the viewport comes from meSubZoomRenderSize so a capped offscreen is
@@ -4392,6 +4485,8 @@ static void meScriptShot(SDL_Renderer *renderer) {
 }
 
 #ifdef MAPEDITOR_VIEW3D
+static void meHandForget(void);
+
 /* Switch the 3D preview on or off. Switched on, its camera starts over the
  * square the canvas is centred on. */
 static void meToggleView3d(MapEditorState *ed) {
@@ -4407,6 +4502,7 @@ static void meToggleView3d(MapEditorState *ed) {
     ed->rightDown = false;
     ed->view3dSlideButton = 0;
     ed->view3dTurn = false;
+    meHandForget();
     ed->showView3d = !ed->showView3d;
     if (ed->showView3d) {
         meView3dMapChanged();
@@ -4423,10 +4519,227 @@ static void meToggleView3d(MapEditorState *ed) {
 /* The 2D/3D switch, the key's and the menu's: the other view from the one
  * shown, saved as the game's 3D View setting, which the editor opens in. */
 static void meSwitchView3d(MapEditorState *ed) {
+    /* Zoomed out to the canvas, the key brings the 3D preview back, as
+       zooming in does: the setting is on, and the key is the way to the 3D
+       picture. */
+    if (ed->showView3d && scene3dHandoverActive(&s_meHand.h)) {
+        scene3dHandoverTo3d(&s_meHand.h);
+        return;
+    }
     bool on = !ed->showView3d;
     if (on && !meView3dAvailable(ed->renderer)) return;
     view3dSettingSet(on);
     meToggleView3d(ed);
+}
+
+/* Back at the 3D preview, or with it off, with the canvas left as it is. */
+static void meHandForget(void) {
+    scene3dHandoverInit(&s_meHand.h);
+    s_meHand.kept = false;
+    s_meHand.hadInput = false;
+    s_meHand.latch = false;
+    s_meHand.lastNs = 0;
+    meView3dHandover(NULL, NULL);
+}
+
+/* The pointer put on a point of the window, given in render pixels, where
+   that can be done; its motion there is not the hand's. */
+static void meHandWarp(MapEditorState *ed, float px, float py, float pxScale) {
+    if ((SDL_GetWindowFlags(ed->window) & SDL_WINDOW_MOUSE_FOCUS) == 0) return;
+    s_meHand.warped = true;
+    s_meHand.warpX = px;
+    s_meHand.warpY = py;
+    SDL_WarpMouseInWindow(ed->window, px / pxScale, py / pxScale);
+    ed->mouseX = px;
+    ed->mouseY = py;
+}
+
+/* Sets off for the canvas. From the 3D preview the canvas is made ready
+   first, and what it was kept: at the zoom the change lands on, with the
+   point the camera looks at in its middle. The square under the pointer is
+   held as the one a click edits. */
+static void meHandOut(MapEditorState *ed, float pxScale) {
+    if (!scene3dHandoverActive(&s_meHand.h)) {
+        int screenW = 0, screenH = 0;
+        SDL_GetRenderOutputSize(ed->renderer, &screenW, &screenH);
+        if (screenW < 1 || screenH < 1) return;
+        int density = (int)(pxScale + 0.5f);
+        if (density < 1) density = 1;
+        s_meHand.rung = scene3dHandoverLanding(
+            zoomSteps, (int)ZOOM_STEP_COUNT, (float)(TILE_SIZE_X * density),
+            (float)screenW, (float)screenH, scene3dFreeCamFurthestZoom());
+        int mx = 0, my = 0;
+        s_meHand.latch = meView3dPickSquare(ed->mouseX, ed->mouseY, &mx, &my);
+        s_meHand.latchX = mx;
+        s_meHand.latchY = my;
+        s_meHand.kept = true;
+        s_meHand.keptStep = ed->zoomStepIndex;
+        s_meHand.keptX = ed->viewCenterX;
+        s_meHand.keptY = ed->viewCenterY;
+        float at[2];
+        meView3dLookedAt(&at[0], &at[1]);
+        ed->zoomStepIndex = s_meHand.rung;
+        ed->zoomLevel = zoomSteps[s_meHand.rung];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        int cx = (int)(at[0] * 256.0f), cy = (int)(at[1] * 256.0f);
+        ed->viewCenterX = (WORLD)(cx < 0 ? 0 : cx > 65535 ? 65535 : cx);
+        ed->viewCenterY = (WORLD)(cy < 0 ? 0 : cy > 65535 ? 65535 : cy);
+        meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f,
+                      screenW, screenH, &s_meHand.landX, &s_meHand.landY);
+        s_meHand.lastStep = ed->zoomStepIndex;
+    }
+    scene3dHandoverToMap(&s_meHand.h);
+}
+
+/* The pointer and the keys go from one view to the other, at the start of
+   the fade one way and at its end the other. Going to the canvas the
+   pointer is put on the held square where the canvas has it, if it is not
+   on it already; coming back the canvas's square under the pointer is
+   held, and the 3D preview comes back over the ground the canvas was left
+   on if the player moved it. */
+static void meHandPassInput(MapEditorState *ed, bool toCanvas, int screenW,
+                            int screenH, float pxScale) {
+    /* A camera drag belongs to the view it began in. */
+    ed->view3dSlideButton = 0;
+    ed->view3dTurn = false;
+    ed->dragging = false;
+    ed->rightDown = false;
+    int mx = 0, my = 0;
+    bool onMap = meCanvasToMap(ed, ed->mouseX, ed->mouseY, screenW, screenH,
+                               &mx, &my);
+    if (toCanvas) {
+        if (s_meHand.latch &&
+            !(onMap && mx == s_meHand.latchX && my == s_meHand.latchY)) {
+            float sx = 0.0f, sy = 0.0f;
+            meCanvasAt(ed, (float)s_meHand.latchX + 0.5f,
+                       (float)s_meHand.latchY + 0.5f, screenW, screenH, &sx, &sy);
+            if (sx >= 0.0f && sy >= 0.0f && sx < (float)screenW &&
+                sy < (float)screenH) {
+                meHandWarp(ed, sx, sy, pxScale);
+            }
+        }
+        return;
+    }
+    s_meHand.latch = onMap;
+    s_meHand.latchX = mx;
+    s_meHand.latchY = my;
+    float cx = 0.0f, cy = 0.0f;
+    meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f, screenW,
+                  screenH, &cx, &cy);
+    if (fabsf(cx - s_meHand.landX) > 0.5f || fabsf(cy - s_meHand.landY) > 0.5f) {
+        meView3dSetLook(cx, cy);
+    }
+}
+
+/* Once a frame, after the events: moves the change on and tells the 3D
+   preview where it is. On the canvas, a zoom in from the zoom the change
+   landed on goes back to the 3D preview, and a zoom out on the way back
+   goes to the canvas again. Back at the 3D preview the canvas's zoom and
+   place are put back as they were. */
+static void meHandFrame(MapEditorState *ed, float pxScale) {
+    if (!ed->showView3d) {
+        if (scene3dHandoverActive(&s_meHand.h) || s_meHand.kept ||
+            s_meHand.latch) {
+            meHandForget();
+        }
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    float dt = s_meHand.lastNs == 0 ? 0.0f
+                                    : (float)(now - s_meHand.lastNs) / 1.0e9f;
+    if (dt > 0.25f) dt = 0.25f;
+    s_meHand.lastNs = now;
+    if (!scene3dHandoverActive(&s_meHand.h) && !s_meHand.kept) {
+        meView3dHandover(NULL, NULL);
+        return;
+    }
+    int screenW = 0, screenH = 0;
+    SDL_GetRenderOutputSize(ed->renderer, &screenW, &screenH);
+    if (scene3dHandoverMapHasInput(&s_meHand.h)) {
+        if (ed->zoomStepIndex > s_meHand.rung) {
+            ed->zoomStepIndex = s_meHand.rung;
+            ed->zoomLevel = zoomSteps[s_meHand.rung];
+            ed->zoomFactor = meRenderZoom(ed, pxScale);
+            scene3dHandoverTo3d(&s_meHand.h);
+        } else if (ed->zoomStepIndex < s_meHand.lastStep &&
+                   !scene3dHandoverTowardsMap(&s_meHand.h)) {
+            scene3dHandoverToMap(&s_meHand.h);
+        }
+    }
+    s_meHand.lastStep = ed->zoomStepIndex;
+    scene3dHandoverStep(&s_meHand.h, dt);
+
+    bool input = scene3dHandoverMapHasInput(&s_meHand.h);
+    if (input != s_meHand.hadInput) {
+        meHandPassInput(ed, input, screenW, screenH, pxScale);
+        s_meHand.hadInput = input;
+    }
+    if (!scene3dHandoverActive(&s_meHand.h)) {
+        /* Back at the 3D preview: the canvas as the player had it. */
+        ed->zoomStepIndex = s_meHand.keptStep;
+        ed->zoomLevel = zoomSteps[s_meHand.keptStep];
+        ed->zoomFactor = meRenderZoom(ed, pxScale);
+        ed->viewCenterX = s_meHand.keptX;
+        ed->viewCenterY = s_meHand.keptY;
+        s_meHand.kept = false;
+        meView3dHandover(NULL, NULL);
+        return;
+    }
+    /* Wherever the canvas is this frame is where the 3D camera looks down
+       from, at the height that gives the canvas's square size. */
+    Scene3dHandoverMap canvas;
+    meCanvasPoint(ed, (float)screenW * 0.5f, (float)screenH * 0.5f, screenW,
+                  screenH, &canvas.centreX, &canvas.centreY);
+    canvas.squarePx = meScreenTilePixels(ed);
+    Scene3dHandoverShow show;
+    scene3dHandoverShowOf(&s_meHand.h, &canvas, (float)screenH, &show);
+    meView3dHandover(&show, &canvas);
+}
+
+/* The frame's wheel, zoom keys and tilt keys over the 3D preview, as the
+   game's 3D view takes them: the wheel a step a frame by its sign, the keys
+   a step a press, Page Up and Page Down held tilting it. One step out past
+   straight down at the furthest rung, or a press of Page Up with it
+   already straight down, is the change to the canvas; on the way there or
+   back a step out or Page Up goes on to the canvas and a step in or Page
+   Down comes back. */
+static void meHandHands(MapEditorState *ed, float pxScale, const bool *keystate) {
+    int steps = s_meHand.zoomKeys;
+    if (s_meHand.wheel > 0.0f) steps++;
+    if (s_meHand.wheel < 0.0f) steps--;
+    bool up = s_meHand.tiltUpPress, down = s_meHand.tiltDownPress;
+    s_meHand.wheel = 0.0f;
+    s_meHand.zoomKeys = 0;
+    s_meHand.tiltUpPress = s_meHand.tiltDownPress = false;
+    if (!meEditIn3d(ed)) return;
+    float tilt = 0.0f;
+    if (!mapEditorImguiWantKeyboard() && keystate != NULL) {
+        if (keystate[SDL_SCANCODE_PAGEUP])   tilt += 1.0f;
+        if (keystate[SDL_SCANCODE_PAGEDOWN]) tilt -= 1.0f;
+    }
+    if (scene3dHandoverActive(&s_meHand.h)) {
+        if (steps < 0 || up) {
+            meHandOut(ed, pxScale);
+        } else if (steps > 0 || down) {
+            scene3dHandoverTo3d(&s_meHand.h);
+        }
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    static Uint64 last = 0;
+    float dt = last == 0 ? 0.0f : (float)(now - last) / 1.0e9f;
+    if (dt > 0.25f) dt = 0.25f;
+    last = now;
+    if (meView3dHands(steps, tilt, up, dt) & SCENE3D_FREECAM_ZOOM_PAST) {
+        meHandOut(ed, pxScale);
+    }
+}
+
+/* How much of the picture the 3D preview is: all of it, less through the
+   fade to the canvas, none past it. */
+static float meView3dShare(void) {
+    if (!scene3dHandoverActive(&s_meHand.h)) return 1.0f;
+    return 1.0f - scene3dHandoverFade(&s_meHand.h);
 }
 #endif
 
@@ -4756,6 +5069,29 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     break;
                 }
 
+#ifdef MAPEDITOR_VIEW3D
+                /* Over the 3D preview + and - step its zoom and Page Up and
+                   Page Down tilt it, as the game's keys do its 3D view. */
+                if (meEditIn3d(ed)) {
+                    SDL_Keycode k = ev.key.key;
+                    if (k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
+                        s_meHand.zoomKeys++;
+                        break;
+                    }
+                    if (k == SDLK_MINUS || k == SDLK_KP_MINUS) {
+                        s_meHand.zoomKeys--;
+                        break;
+                    }
+                    if (k == SDLK_PAGEUP && !ev.key.repeat) {
+                        s_meHand.tiltUpPress = true;
+                        break;
+                    }
+                    if (k == SDLK_PAGEDOWN && !ev.key.repeat) {
+                        s_meHand.tiltDownPress = true;
+                        break;
+                    }
+                }
+#endif
                 switch (ev.key.key) {
                 case SDLK_EQUALS:
                 case SDLK_KP_PLUS:
@@ -4881,11 +5217,22 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 ed->mouseX = motionX;
                 ed->mouseY = motionY;
 #ifdef MAPEDITOR_VIEW3D
+                /* The hand moving the mouse chooses the square again; the
+                   pointer carried by a warp does not. */
+                if (s_meHand.warped && fabsf(motionX - s_meHand.warpX) < 1.5f &&
+                    fabsf(motionY - s_meHand.warpY) < 1.5f) {
+                    s_meHand.warped = false;
+                } else {
+                    s_meHand.warped = false;
+                    s_meHand.latch = false;
+                }
+#endif
+#ifdef MAPEDITOR_VIEW3D
                 /* Over the 3D preview a middle or right drag moves its
                    camera. The left button is the tool's, as on the canvas:
                    meScreenToMap below finds the square under the pointer in
                    the preview's picture. */
-                if (ed->showView3d && (ed->view3dSlideButton != 0 || ed->view3dTurn)) {
+                if (meEditIn3d(ed) && (ed->view3dSlideButton != 0 || ed->view3dTurn)) {
                     if (!mapEditorImguiWantMouse()) {
                         meView3dPointer(ev.motion.xrel * pxScale, ev.motion.yrel * pxScale,
                                         ed->view3dSlideButton != 0, ed->view3dTurn);
@@ -4991,7 +5338,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                    Shift, slides the ground and the right turns the camera.
                    The left goes to the tool below, or places a paste waiting
                    to be placed, as on the canvas. */
-                if (ed->showView3d) {
+                if (meEditIn3d(ed)) {
                     bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
                     if (ev.button.button == SDL_BUTTON_MIDDLE ||
                         (ev.button.button == SDL_BUTTON_RIGHT && shift)) {
@@ -5234,7 +5581,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #ifdef MAPEDITOR_VIEW3D
                 /* The camera's buttons let go; the left button's release
                    ends the tool's stroke below, as on the canvas. */
-                if (ed->showView3d && ev.button.button != SDL_BUTTON_LEFT) {
+                if (meEditIn3d(ed) && ev.button.button != SDL_BUTTON_LEFT) {
                     if (ev.button.button == ed->view3dSlideButton) ed->view3dSlideButton = 0;
                     if (ev.button.button == SDL_BUTTON_RIGHT) ed->view3dTurn = false;
                     break;
@@ -5349,13 +5696,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             case SDL_EVENT_MOUSE_WHEEL:
                 if (mapEditorImguiWantMouse()) break;
 #ifdef MAPEDITOR_VIEW3D
-                if (ed->showView3d) {
-                    /* Shift turns some wheels sideways, so with Shift either
-                       way the wheel turns counts. */
-                    bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
-                    float amount = ev.wheel.y;
-                    if (shift && amount == 0.0f) amount = ev.wheel.x;
-                    meView3dWheel(amount, shift);
+                if (meEditIn3d(ed)) {
+                    /* Stepped once a frame, by the sign of the frame's
+                       turns, with or without a modifier, as the game's 3D
+                       view zooms (meHandHands). */
+                    s_meHand.wheel += ev.wheel.y;
                     break;
                 }
 #endif
@@ -5395,6 +5740,11 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
             }
         }
+
+#ifdef MAPEDITOR_VIEW3D
+        meHandHands(ed, pxScale, keystate);
+        meHandFrame(ed, pxScale);
+#endif
 
         /* Handle completed file dialog */
         if (ed->fileDialogGotResult) {
@@ -5582,7 +5932,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
 #ifdef MAPEDITOR_VIEW3D
         /* The 3D preview covers the canvas; the panels are drawn over it. */
-        if (ed->showView3d) {
+        if (ed->showView3d && meView3dShare() > 0.0f) {
             /* The squares the left button would change: every square of
                the brush for the brushes, the one square for anything
                else. */
@@ -5699,7 +6049,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 startCount++;
             }
             meView3dSetStarts(startList, startCount);
-            meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH);
+            meView3dDraw(renderer, &ed->mp, &ed->pb, &ed->bs, 0, 0, screenW, screenH,
+                         meView3dShare());
         }
         mapEditorImguiSetView3d(ed->showView3d,
                                 meView3dAvailable(renderer) ? NULL : meView3dUnavailableReason());
@@ -6485,7 +6836,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #ifdef MAPEDITOR_VIEW3D
         /* In the 3D preview a tool for the flat view says so while it is
            the current one. */
-        if (ed->showView3d && !ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
+        if (meEditIn3d(ed) && !ed->isPasting && !meToolWorksIn3d(ed->activeTool)) {
             mapEditorImguiCanvasNote(ME_VIEW3D_FLAT_ONLY);
             if (startInfoPtr != ed->statusMessage) startInfoPtr = ME_VIEW3D_FLAT_ONLY;
         }

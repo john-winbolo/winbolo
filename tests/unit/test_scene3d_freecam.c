@@ -18,7 +18,8 @@
 /*********************************************************
  * What the mouse and the keys do to the 3D view's free
  * camera (scene3d_freecam.c), by the rules each host that
- * shows the view gives it.
+ * shows the view gives it, and the zoom rungs every host
+ * now steps as the game's 3D view did.
  *********************************************************/
 
 #include <math.h>
@@ -27,7 +28,6 @@
 #include "test_harness.h"
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_freecam.h"
-#include "scene3d/scene3d_view.h"
 
 #define TWO_PI_F 6.2831853f
 
@@ -51,17 +51,46 @@ static Scene3dFreeCamInput noInput(void) {
     return in;
 }
 
-/* The shared numbers: a turn against the drag, the wheel's tilt by its
- * amount and its zoom one step a notch, the keys' tilt by the second. */
+/* The game's 3D view's zoom and tilt as it stepped them before the free
+ * camera took them over (sdl3imgui.cpp's view3dInput), kept here to hold
+ * the shared code to it: the held tilt, then the rung loops, then the step
+ * past. */
+static int referenceStep(float *slide, float *zoom, float tiltKeys, float dt,
+                         int zoomSteps, bool upPress) {
+    float s = *slide;
+    const float before = *slide;
+    s += tiltKeys * dt * 0.8f;
+    if (s < 0.0f) s = 0.0f;
+    if (s > 1.0f) s = 1.0f;
+    while (zoomSteps < 0 && scene3dCameraZoomStep(*zoom, -1, s) == *zoom &&
+           s < 1.0f) {
+        s += 0.125f;
+        zoomSteps++;
+    }
+    while (zoomSteps > 0 && s > 0.0f) {
+        s -= 0.125f;
+        zoomSteps--;
+    }
+    if (s < 0.0f) s = 0.0f;
+    if (s > 1.0f) s = 1.0f;
+    int past = zoomSteps < 0 && s >= 1.0f &&
+               scene3dCameraZoomStep(*zoom, -1, s) == *zoom;
+    if (upPress && before >= 1.0f) past = 1;
+    if (past) zoomSteps = 0;
+    if (zoomSteps != 0) *zoom = scene3dCameraZoomStep(*zoom, zoomSteps, s);
+    *slide = s;
+    return past;
+}
+
+/* The shared numbers, and the turn against the drag. */
 static int freecamShared(void) {
     Scene3dFreeCamRules r;
     scene3dFreeCamRulesInit(&r);
-    UT_ASSERT(r.turnPerPx == 0.008f && r.wheelTilt == 0.08f);
-    UT_ASSERT(r.wheelZoom == 1.15f && r.keyTilt == 0.8f);
+    UT_ASSERT(r.turnPerPx == 0.008f && r.keyTilt == 0.8f);
     UT_ASSERT(r.keyPanPx == 420.0f && r.panMost == 8.0f);
-    UT_ASSERT(r.zoomMin == SCENE3D_VIEW_ZOOM_MIN &&
-              r.zoomMax == SCENE3D_VIEW_ZOOM_MAX);
     UT_ASSERT(r.tiltPerPx == 0.0f && r.lookPerPx == 0.0f);
+    UT_ASSERT(SCENE3D_FREECAM_ZOOM_TILT == 0.125f);
+    UT_ASSERT(scene3dFreeCamFurthestZoom() == 1.0f / scene3dCameraZoomRung(0));
 
     /* Ten pixels right turns the heading back by 0.08, and the turn wraps
      * into 0..two pi. */
@@ -79,40 +108,6 @@ static int freecamShared(void) {
     UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == 0);
     UT_ASSERT(c.slide == 0.3f);
 
-    /* The wheel away from the player lowers the camera by its amount, and
-     * the slide stays 0..1. */
-    in = noInput();
-    in.wheel = 0.5f;
-    in.wheelTilts = true;
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_TILTED);
-    UT_ASSERT(closeTo(c.slide, 0.26f, 1e-5f));
-    in.wheel = -20.0f;
-    scene3dFreeCamApply(&c, &r, &in);
-    UT_ASSERT(c.slide == 1.0f);
-
-    /* Zooming: one step of 1.15 a call whatever the amount, nearer for the
-     * wheel away from the player, held to the rules' range. */
-    c = camAt(0.3f, 1.0f);
-    in = noInput();
-    in.wheel = 3.0f;
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOMED);
-    UT_ASSERT(closeTo(c.zoom, 1.0f / 1.15f, 1e-5f));
-    in.wheel = -0.2f;
-    scene3dFreeCamApply(&c, &r, &in);
-    UT_ASSERT(closeTo(c.zoom, 1.0f, 1e-5f));
-    c.zoom = SCENE3D_VIEW_ZOOM_MAX / 1.1f;
-    in.wheel = -1.0f;
-    /* Out to the furthest is a zoom; out from there is a zoom past it,
-     * which changes nothing. */
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOMED);
-    UT_ASSERT(c.zoom == SCENE3D_VIEW_ZOOM_MAX);
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOM_PAST);
-    UT_ASSERT(c.zoom == SCENE3D_VIEW_ZOOM_MAX);
-    c.zoom = SCENE3D_VIEW_ZOOM_MIN;
-    in.wheel = 1.0f;
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == 0);
-    UT_ASSERT(c.zoom == SCENE3D_VIEW_ZOOM_MIN);
-
     /* The tilt keys by the second, and not without a frame's time. */
     c = camAt(0.5f, 1.0f);
     in = noInput();
@@ -127,38 +122,100 @@ static int freecamShared(void) {
     return 0;
 }
 
+/* The wheel from the editor's and the viewer's first view out to the 2D
+ * view and back: two rungs out, six tilts up to straight down, the change,
+ * then in again by the tilts down before any rung. */
+static int freecamRungs(void) {
+    Scene3dFreeCamRules r;
+    scene3dFreeCamRulesInit(&r);
+    Scene3dFreeCam c = camAt(0.3f, 1.0f);
+    Scene3dFreeCamInput in = noInput();
+    in.zoomSteps = -1;
+    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOMED);
+    UT_ASSERT(closeTo(c.zoom, 1.0f / 0.75f, 1e-5f) && c.slide == 0.3f);
+    scene3dFreeCamApply(&c, &r, &in);
+    UT_ASSERT(c.zoom == 2.0f);
+    UT_ASSERT(scene3dFreeCamDrawnZoom(&c) == 2.0f);
+    for (int i = 0; i < 6; i++) {
+        UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_TILTED);
+        UT_ASSERT(c.zoom == 2.0f);
+    }
+    UT_ASSERT(c.slide == 1.0f);
+    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOM_PAST);
+    UT_ASSERT(c.slide == 1.0f && c.zoom == 2.0f);
+    /* A tilt press away from the ground straight down is the change too. */
+    in = noInput();
+    in.tiltUpPress = true;
+    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOM_PAST);
+    /* In: eight tilts down to the low camera, then the rungs. */
+    in = noInput();
+    in.zoomSteps = 1;
+    for (int i = 0; i < 8; i++) {
+        UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_TILTED);
+    }
+    UT_ASSERT(c.slide == 0.0f && c.zoom == 2.0f);
+    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_ZOOMED);
+    /* Low behind, the nearest rung is held back. */
+    for (int i = 0; i < 5; i++) scene3dFreeCamApply(&c, &r, &in);
+    UT_ASSERT(c.zoom == 1.0f / SCENE3D_CAM_ZOOM_CHASE_NEAREST);
+
+    /* Every mix of keys and steps from every slide and rung does what the
+     * game's own steps did. */
+    static const float slides[] = { 0.0f, 0.2f, 0.34f, 0.5f, 0.875f, 0.95f, 1.0f };
+    static const float zooms[] = { 0.5f, 1.0f / 1.5f, 1.0f, 1.0f / 0.75f, 2.0f };
+    for (int si = 0; si < 7; si++) {
+        for (int zi = 0; zi < 5; zi++) {
+            for (int steps = -3; steps <= 3; steps++) {
+                for (int keys = -1; keys <= 1; keys++) {
+                    for (int press = 0; press < 2; press++) {
+                        float rs = slides[si], rz = zooms[zi];
+                        int past = referenceStep(&rs, &rz, (float)keys, 0.1f,
+                                                 steps, press != 0);
+                        c = camAt(slides[si], zooms[zi]);
+                        in = noInput();
+                        in.dt = 0.1f;
+                        in.tiltKeys = (float)keys;
+                        in.zoomSteps = steps;
+                        in.tiltUpPress = press != 0;
+                        unsigned bits = scene3dFreeCamApply(&c, &r, &in);
+                        UT_ASSERT(c.slide == rs && c.zoom == rz);
+                        UT_ASSERT(((bits & SCENE3D_FREECAM_ZOOM_PAST) != 0) ==
+                                  (past != 0));
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 /* What a host leaves out does nothing, and the editor's tilt from a turning
  * drag goes the way it always has: a drag up looks more nearly down. */
 static int freecamHostRules(void) {
     Scene3dFreeCamRules r;
     scene3dFreeCamRulesInit(&r);
     r.tiltPerPx = 0.004f;
-    r.keyTilt = 0.0f;
     Scene3dFreeCam c = camAt(0.3f, 1.0f);
     Scene3dFreeCamInput in = noInput();
     in.turnDy = -25.0f;
     UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == SCENE3D_FREECAM_TILTED);
     UT_ASSERT(closeTo(c.slide, 0.4f, 1e-5f));
+    r.keyTilt = 0.0f;
     in = noInput();
     in.dt = 1.0f;
     in.tiltKeys = 1.0f;
     UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == 0);
 
-    /* The game's: no turn and no wheel of the free camera's own, a look
-     * round by its rate. */
+    /* The game's: no turn of the free camera's own, a look round by its
+     * rate. */
     scene3dFreeCamRulesInit(&r);
     r.turnPerPx = 0.0f;
-    r.wheelTilt = 0.0f;
-    r.wheelZoom = 0.0f;
     r.lookPerPx = 0.005f;
     c = camAt(0.3f, 1.0f);
     in = noInput();
     in.turnDx = 30.0f;
-    in.wheel = 1.0f;
     UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == 0);
-    in.wheelTilts = true;
-    UT_ASSERT(scene3dFreeCamApply(&c, &r, &in) == 0);
-    UT_ASSERT(c.heading == 1.0f && c.zoom == 1.0f && c.slide == 0.3f);
+    UT_ASSERT(c.heading == 1.0f);
     float yaw = 0.0f, pitch = 0.0f;
     scene3dFreeCamLook(&r, 20.0f, -10.0f, &yaw, &pitch);
     UT_ASSERT(closeTo(yaw, 0.1f, 1e-6f) && closeTo(pitch, -0.05f, 1e-6f));
@@ -220,6 +277,7 @@ static int freecamMoves(void) {
 int run_scene3d_freecam(void) {
     int failed = 0;
     failed |= freecamShared();
+    failed |= freecamRungs();
     failed |= freecamHostRules();
     failed |= freecamMoves();
     return failed;

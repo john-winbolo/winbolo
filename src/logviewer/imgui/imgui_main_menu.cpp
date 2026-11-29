@@ -365,7 +365,7 @@ void lv_imgui_zoom_label(void) {
     const float alpha = lvZoomLabelAlpha((float)(now - s_changedAt));
     if (alpha <= 0.0f) return;
     /* The 3D view is not drawn at the 2D map's zoom. */
-    if (lv_view3dIsOn()) return;
+    if (lv_view3dHasInput()) return;
 
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     ImFont *font = ImGui::GetFont();
@@ -503,12 +503,22 @@ static void handle_keyboard_shortcuts(int *clicked) {
 #else
     if (!io.KeyAlt) {
 #endif
+        int steps = 0;
         if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() + 1);
-            *clicked = 1;
+            steps++;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false)) {
-            zoom_at_center(lv_drawGetZoomStepIndex() - 1);
+            steps--;
+        }
+        if (steps != 0 && lv_view3dHasInput()) {
+            /* Over the 3D scene the keys step its zoom, as the game's zoom
+             * keys step its 3D view's. */
+            Scene3dFreeCamInput in = {};
+            in.zoomSteps = steps;
+            lv_view3dCameraInput(&in, 1.0f);
+            *clicked = 1;
+        } else if (steps != 0) {
+            zoom_at_center(lv_drawGetZoomStepIndex() + steps);
             *clicked = 1;
         }
     }

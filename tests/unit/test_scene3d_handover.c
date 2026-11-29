@@ -289,20 +289,22 @@ static int handoverShowAndLanding(void) {
         UT_ASSERT(scene3dHandoverLanding(ladder, count, 16.0f, 1280.0f, 720.0f,
                                          1.0f / scene3dCameraZoomRung(0)) == rung);
     }
-    /* The Log Viewer's and the editor's: a continuous zoom out to 6 times
-     * the rig's distance, which from straight above is about 156 squares
-     * across the shorter side, so the squares are small and the change lands
-     * on the furthest 2D zoom here. */
+    /* The Log Viewer's and the editor's ladders, which stop at 0.5x: their
+     * 3D views step the game's rungs, so the furthest is the game's, and
+     * the change lands on the 2D view's 1x in a large window and on its
+     * furthest zoom in a short one, never on a zoom with bigger squares. */
     {
         static const float lvLadder[] = { 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f,
                                           1.5f, 2.0f };
+        float furthestZoom = 1.0f / scene3dCameraZoomRung(0);
         int rung = scene3dHandoverLanding(lvLadder, 8, 16.0f, 1600.0f, 900.0f,
-                                          6.0f);
-        UT_ASSERT(rung == 0);
-        /* At the rig's own distance the squares are much bigger: the 2D
-         * view's 1x. */
-        UT_ASSERT(scene3dHandoverLanding(lvLadder, 8, 16.0f, 1600.0f, 900.0f,
-                                         1.0f) == 5);
+                                          furthestZoom);
+        UT_ASSERT(lvLadder[rung] == 1.0f);
+        rung = scene3dHandoverLanding(lvLadder, 8, 16.0f, 800.0f, 600.0f,
+                                      furthestZoom);
+        float px3d = scene3dHandoverSquarePx(
+            scene3dCameraTopDistance(800.0f, 600.0f) * furthestZoom, fov, 600.0f);
+        UT_ASSERT(16.0f * lvLadder[rung] <= px3d + 1e-3f || rung == 0);
     }
     return 0;
 }

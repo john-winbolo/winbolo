@@ -53,6 +53,7 @@
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_freecam.h"
+#include "../gui/sdl3/scene3d/scene3d_handover.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
@@ -72,6 +73,20 @@ extern const uint8_t *lv_blocksGetHeights(void);
 extern uint32_t lv_screenSeekSerial(void);
 /* screen.c: the tank the camera follows, or -1. */
 extern int lv_screenScene3dFollowSlot(void);
+/* draw.c: the 2D map as the change to it lines the 3D view up with it
+ * (draw.h). The client mutex is held round each. */
+extern float lv_drawGetZoomLevel(void);
+extern int   lv_drawGetZoomStepIndex(void);
+extern int   lv_drawGetZoomStepCount(void);
+extern float lv_drawGetZoomStepValue(int index);
+extern void  lv_drawSetZoomStop(int stepIndex);
+extern bool  lv_drawTakeZoomPast(void);
+extern bool  lv_drawView2dMiddle(float wPts, float hPts, float *mapX,
+                                 float *mapY, float *squarePts);
+extern void  lv_drawView2dPut(int stepIndex, float mapX, float mapY,
+                              float wPts, float hPts);
+extern void  lv_drawView2dKeep(int kept[4]);
+extern void  lv_drawView2dPutBack(const int kept[4]);
 
 /* The tile sheet is built this many times the game's 16 pixel tile, so the
  * ground holds up with the camera close to it. */
@@ -142,6 +157,22 @@ static float  s_reelSavedSlide = VIEW3D_DEFAULT_SLIDE;
 
 static SDL_FRect s_rect;
 static bool      s_haveRect = false;
+/* The scene's pixels per point of the host's picture (lv_view3dSetPixelScale). */
+static float     s_pxScale = 1.0f;
+
+/* The change to the 2D map that a zoom out past the furthest makes, and the
+ * change back (scene3d_handover.h). The 3D view stays on through it. */
+static Scene3dHandover     s_hand;
+static Scene3dHandoverShow s_handShow;
+static Scene3dHandoverMap  s_handMap;
+static int    s_handRung = 0;      /* the 2D zoom step it lands on */
+static bool   s_handKept = false;  /* the 2D view from before is kept */
+static int    s_handKeptView[4];
+static float  s_handLandX = 0.0f, s_handLandY = 0.0f; /* where it put the 2D
+                                                         view's middle */
+static bool   s_handHadInput = false;  /* the 2D map had the input last frame */
+static int    s_handLastStep = 0;      /* the 2D zoom step at the last frame */
+static Uint64 s_handLastNs = 0;
 
 /* The device the view could not be made on, so that it is tried once and
  * not again on every frame a host asks for it. */
@@ -156,12 +187,29 @@ bool lv_view3dIsOn(void) {
   return s_on;
 }
 
+/* Back at the 3D view as the player had it, with the 2D map left as it is
+ * and its zoom free. */
+static void handoverForget(void) {
+  scene3dHandoverInit(&s_hand);
+  memset(&s_handShow, 0, sizeof s_handShow);
+  s_handShow.scene = true;
+  s_handKept = false;
+  s_handHadInput = false;
+  s_handLastNs = 0;
+  lv_drawSetZoomStop(-1);
+  scene3dViewHandover(s_view, NULL, NULL);
+}
+
 void lv_view3dSetOn(bool on) {
+  bool was = s_on;
   s_on = on && lv_view3dAvailable();
   if (!s_on) {
     s_haveRect = false;
   }
   s_lastNs = 0;
+  if (s_on != was || !s_on) {
+    handoverForget();
+  }
 }
 
 void lv_view3dReset(void) {
@@ -170,11 +218,13 @@ void lv_view3dReset(void) {
   s_feedWhole = true;
   s_haveFocus = false;
   s_lastNs = 0;
+  handoverForget();
 }
 
 static void dropCapture(void);
 
 void lv_view3dShutdown(void) {
+  handoverForget();
   dropCapture();
   scene3dViewDestroy(s_view);
   s_view = NULL;
@@ -315,9 +365,8 @@ float lv_view3dZoom(void) {
 }
 
 void lv_view3dSetZoom(float zoom) {
-  if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
-  if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
-  s_cam.zoom = zoom;
+  /* The nearest of the zoom rungs every 3D view steps along. */
+  s_cam.zoom = scene3dCameraZoomAllowed(zoom, 1.0f);
 }
 
 static const Scene3dFreeCamRules *rules(void) {
@@ -341,9 +390,72 @@ void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
   scene3dFreeCamMoveBy(&s_cam, rules(), ax, ay, bx, by);
 }
 
+void lv_view3dSetPixelScale(float pxPerPoint) {
+  s_pxScale = pxPerPoint > 0.0f ? pxPerPoint : 1.0f;
+}
+
+/* Sets off for the 2D map. From the 3D view the 2D view is made ready
+ * first, and what it was kept: at the zoom the change lands on, with the
+ * point the camera looks at in its middle. */
+static void handoverOut(void) {
+  if (s_view == NULL || !s_haveRect || s_rect.w < 1.0f || s_rect.h < 1.0f) {
+    return;
+  }
+  if (!scene3dHandoverActive(&s_hand)) {
+    float ladder[32];
+    int count = lv_drawGetZoomStepCount();
+    if (count > 32) count = 32;
+    for (int i = 0; i < count; i++) {
+      ladder[i] = lv_drawGetZoomStepValue(i);
+    }
+    s_handRung = scene3dHandoverLanding(ladder, count,
+                                        (float)TILE_SIZE_X * s_pxScale,
+                                        s_rect.w, s_rect.h,
+                                        scene3dFreeCamFurthestZoom());
+    float at[3];
+    scene3dCameraLookedAt(scene3dViewCamera(s_view), at);
+    const float wPts = s_rect.w / s_pxScale, hPts = s_rect.h / s_pxScale;
+    lv_clientMutexWaitFor();
+    lv_drawView2dKeep(s_handKeptView);
+    s_handKept = true;
+    lv_drawView2dPut(s_handRung, at[0], at[2], wPts, hPts);
+    if (!lv_drawView2dMiddle(wPts, hPts, &s_handLandX, &s_handLandY, NULL)) {
+      s_handLandX = at[0];
+      s_handLandY = at[2];
+    }
+    s_handLastStep = lv_drawGetZoomStepIndex();
+    lv_clientMutexRelease();
+    lv_drawSetZoomStop(s_handRung);
+  }
+  scene3dHandoverToMap(&s_hand);
+}
+
 unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in, float pxScale) {
   const Scene3dFreeCamRules *r = rules();
-  unsigned changed = scene3dFreeCamApply(&s_cam, r, in);
+  unsigned changed;
+  if (scene3dHandoverActive(&s_hand)) {
+    /* On the way to the map or back from it the zoom and the slide stay as
+       the player left them, for the way back: a step out or a tilt press
+       away from the ground goes on to the map, and a step in or a tilt
+       press towards it comes back to the 3D view. */
+    Scene3dFreeCamInput rest = *in;
+    if (in->zoomSteps < 0 || in->tiltUpPress) {
+      handoverOut();
+    } else if (in->zoomSteps > 0 || in->tiltDownPress) {
+      scene3dHandoverTo3d(&s_hand);
+    }
+    rest.zoomSteps = 0;
+    rest.tiltUpPress = false;
+    rest.tiltKeys = 0.0f;
+    changed = scene3dFreeCamApply(&s_cam, r, &rest);
+  } else {
+    changed = scene3dFreeCamApply(&s_cam, r, in);
+    /* One zoom out past straight down at the furthest rung is the change
+       to the 2D map. */
+    if (changed & SCENE3D_FREECAM_ZOOM_PAST) {
+      handoverOut();
+    }
+  }
   /* A turn is the player's: the camera leaves the tank it followed. */
   if (changed & SCENE3D_FREECAM_TURNED) {
     s_mode = LV_VIEW3D_CAMERA_FREE;
@@ -638,6 +750,12 @@ static void moveReelFocus(int followSlot) {
 /* Where the camera looks this frame. */
 static void moveFocus(int followSlot) {
   if (s_mode == LV_VIEW3D_CAMERA_REEL) {
+    /* The reel camera holds still while the camera turns down to the 2D
+       map, fades into it and comes back, so the two pictures stay square
+       on square; it goes on from where it is after. */
+    if (s_haveFocus && scene3dHandoverActive(&s_hand)) {
+      return;
+    }
     moveReelFocus(followSlot);
     return;
   }
@@ -753,12 +871,16 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
     followSlot = -1;
   }
   scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_cam.slide);
-  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom : s_cam.zoom);
+  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom
+                                   : scene3dFreeCamDrawnZoom(&s_cam));
   scene3dViewSetQuality(s_view, s_quality);
   scene3dViewSetBaseBeams(s_view, s_baseBeams);
   scene3dViewSetClouds(s_view, s_clouds);
   scene3dViewSetCloudsOverhead(s_view, s_cloudsOverhead);
   scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
+  /* Turned down over the 2D map's middle, at its square size, through the
+     change to it (lv_view3dHandoverFrame). */
+  scene3dViewHandover(s_view, &s_handShow, &s_handMap);
   /* The ring goes round the tank the viewer has picked. */
   scene3dViewSetMarkedPlayer(s_view, followSlot >= 0 ? followSlot
                                                      : SCENE3D_VIEW_MARK_NONE);
@@ -787,10 +909,97 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
     return false;
   }
   SDL_FRect dest = { x, y, (float)(int)w, (float)(int)h };
-  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-  SDL_RenderTexture(renderer, tex, NULL, &dest);
+  float share = lv_view3dMapShare();
+  if (share > 0.0f) {
+    /* Over the 2D map the host drew first, by what is left of the scene's
+       share of the picture. */
+    scene3dViewCrossFade(renderer, tex, &dest, 1.0f - share);
+  } else {
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(renderer, tex, NULL, &dest);
+  }
   s_rect = dest;
   s_haveRect = true;
+  return true;
+}
+
+void lv_view3dHandoverFrame(float w, float h) {
+  Uint64 now = SDL_GetTicksNS();
+  float dt = (s_handLastNs == 0) ? 0.0f : (float)(now - s_handLastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  s_handLastNs = now;
+  if (!s_on || w < 1.0f || h < 1.0f ||
+      (!scene3dHandoverActive(&s_hand) && !s_handKept)) {
+    memset(&s_handShow, 0, sizeof s_handShow);
+    s_handShow.scene = true;
+    return;
+  }
+  const float wPts = w / s_pxScale, hPts = h / s_pxScale;
+  float cx = s_handMap.centreX, cy = s_handMap.centreY;
+  float squarePts = 0.0f;
+  lv_clientMutexWaitFor();
+  /* A zoom in from the zoom the change landed on, which the 2D map left
+     undone (lv_drawSetZoomStop), goes back to the 3D view, and a zoom out
+     on the way back goes to the map again. */
+  if (lv_drawTakeZoomPast()) {
+    scene3dHandoverTo3d(&s_hand);
+  }
+  int step = lv_drawGetZoomStepIndex();
+  if (scene3dHandoverMapHasInput(&s_hand) && step < s_handLastStep &&
+      !scene3dHandoverTowardsMap(&s_hand)) {
+    scene3dHandoverToMap(&s_hand);
+  }
+  s_handLastStep = step;
+  scene3dHandoverStep(&s_hand, dt);
+  /* Wherever the 2D map is this frame is where the 3D camera looks down
+     from, at the height that gives its square size. */
+  if (lv_drawView2dMiddle(wPts, hPts, &cx, &cy, &squarePts)) {
+    s_handMap.centreX = cx;
+    s_handMap.centreY = cy;
+    s_handMap.squarePx = squarePts * s_pxScale;
+  }
+  bool input = scene3dHandoverMapHasInput(&s_hand);
+  if (!input && s_handHadInput &&
+      (fabsf(cx - s_handLandX) > 0.5f || fabsf(cy - s_handLandY) > 0.5f)) {
+    /* The 3D view has the input back over a 2D map the player moved: the
+       camera comes back over the ground it was left on, the reel camera to
+       go on from there. */
+    s_cam.x = cx;
+    s_cam.y = cy;
+    s_haveFocus = true;
+    if (s_mode == LV_VIEW3D_CAMERA_FOLLOW) {
+      s_mode = LV_VIEW3D_CAMERA_FREE;
+    }
+  }
+  s_handHadInput = input;
+  bool active = scene3dHandoverActive(&s_hand);
+  if (!active && s_handKept) {
+    /* Back at the 3D view: the 2D map as the player had it before. */
+    lv_drawView2dPutBack(s_handKeptView);
+    s_handKept = false;
+  }
+  lv_clientMutexRelease();
+  lv_drawSetZoomStop(active ? s_handRung : -1);
+  scene3dHandoverShowOf(&s_hand, &s_handMap, h, &s_handShow);
+}
+
+bool lv_view3dSceneShown(void) {
+  return s_on && s_handShow.scene;
+}
+
+float lv_view3dMapShare(void) {
+  return (s_on && s_handShow.active) ? s_handShow.fade : 0.0f;
+}
+
+bool lv_view3dHasInput(void) {
+  return s_on && !s_handShow.mapHasInput;
+}
+
+bool lv_view3dHandoverBack(void) {
+  if (!s_on || !scene3dHandoverActive(&s_hand)) {
+    return false;
+  }
+  scene3dHandoverTo3d(&s_hand);
   return true;
 }
 

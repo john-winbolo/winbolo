@@ -245,8 +245,10 @@ static int screen_to_game_coords(float screen_x, float screen_y,
  *
  *   drag            moves the camera over the map (and frees it from a tank)
  *   right drag      turns the camera
- *   wheel           slides between the chase position and straight down
- *   Ctrl + wheel    nearer or further (both in logviewer.c's event loop)
+ *   wheel           nearer or further along the zoom rungs, and past the
+ *                   furthest up towards straight down and on to the 2D
+ *                   map, as in the game (logviewer.c's event loop); + and
+ *                   - the same (imgui_main_menu.cpp)
  *   Page Up / Down  the slide, as in the game
  *   arrow keys      move the camera
  *   click on a tank selects it, and the camera follows it
@@ -332,6 +334,8 @@ static int view3d_process_input(ImGuiIO &io) {
     if (!io.WantCaptureKeyboard) {
         if (ImGui::IsKeyDown(ImGuiKey_PageUp))     in.tiltKeys  += 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_PageDown))   in.tiltKeys  -= 1.0f;
+        in.tiltUpPress   = ImGui::IsKeyPressed(ImGuiKey_PageUp, false);
+        in.tiltDownPress = ImGui::IsKeyPressed(ImGuiKey_PageDown, false);
         if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  in.panAcross -= 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) in.panAcross += 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    in.panAhead  += 1.0f;
@@ -408,7 +412,7 @@ static void view3d_draw_labels(void) {
 void lv_imgui_game_viewport_hover(void) {
     ImGuiIO& io = ImGui::GetIO();
     /* The 2D map's pillbox tooltip asks which square the mouse is over. */
-    if (lv_view3dIsOn()) return;
+    if (lv_view3dHasInput()) return;
     int game_x, game_y;
     int number, team = -1, colour = -1;
     unsigned char owner = NEUTRAL, armour = 0;
@@ -450,7 +454,7 @@ int lv_imgui_game_viewport_process_input(void) {
     if (s_lv->isLoaded == 0) {
         return 0;
     }
-    if (lv_view3dIsOn() && !s_lv->gameView) {
+    if (lv_view3dHasInput() && !s_lv->gameView) {
         s_is_mouse_down = false;
         s_is_dragging = false;
         return view3d_process_input(io);
@@ -667,7 +671,7 @@ void lv_imgui_game_viewport_draw_marks(void) {
     int i, j;
 
     if (s_lv == nullptr || s_lv->isLoaded == 0 || s_lv->gameView) return;
-    if (lv_view3dIsOn()) {
+    if (lv_view3dHasInput()) {
         /* The lines are drawn on the 2D map's squares. */
         view3d_draw_labels();
         return;

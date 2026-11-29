@@ -577,7 +577,8 @@ void lv_imgui_controls_window(void) {
                 snprintf(view3dTip + used, sizeof(view3dTip) - used,
                          "\n"
                          "Drag: move the camera   Right drag: turn it\n"
-                         "Wheel, Page Up/Down: chase to top-down   Ctrl+wheel: nearer, further\n"
+                         "Wheel, + and -: nearer, further, then to top-down and the 2D map\n"
+                         "Page Up/Down: chase to top-down\n"
                          "Click a tank: follow it   F4: follow / free camera");
             }
             controls_tooltip(view3dTip, loaded);

@@ -87,6 +87,7 @@ extern "C" {
 #include "scene3d_inset.h"
 #include "scene3d_handover.h"
 #include "scene3d_freecam.h"
+#include "../../logviewer/game_view3d.h"  /* lv_view3dHandoverBack */
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
 #include "key_claims.h"     /* keyIsClaimedByGame */
@@ -1803,9 +1804,6 @@ static struct {
  * and Page Down), or the mouse wheel over the scene, slide the camera
  * between the chase position and straight down. The three are in the key
  * setup dialog. */
-#define VIEW3D_ZOOM_TILT      0.125f /* how far a zoom step past the furthest
-                                        zoom raises the camera, of the whole
-                                        way to straight above */
 #define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
                                         pixel the pointer is dragged */
 #define VIEW3D_NOTICE_MS      6000
@@ -2030,6 +2028,9 @@ static void view3dToggle(void) {
 
 /* The same switch on the screens outside a game (view3d_switch.h). */
 extern "C" void sdl3ImguiView3dSwitch(void) {
+    /* The lobby's replay zoomed out to its 2D picture comes back to its 3D
+       one, as zooming in does: the setting stays on. */
+    if (lv_view3dHandoverBack()) return;
     view3dToggle();
 }
 
@@ -2051,6 +2052,7 @@ extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
     }
     /* A key still held when a game opens is not a second press there. */
     if (key) s_view3dKeyWasDown = true;
+    if (lv_view3dHandoverBack()) return true;
     view3dToggle();
     return true;
 }
@@ -3463,8 +3465,7 @@ static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
    camera (scene3d_freecam.h): a right drag looks round rather than turning
    the camera, the tilt keys tilt it at the rate the other views share, and
    the arrows move it along the ground. The wheel and the zoom keys step the
-   game's own zoom rungs (view3dZoomStep), so the free camera's wheel is left
-   out. */
+   zoom rungs as in every other 3D view. */
 static const Scene3dFreeCamRules *view3dRules(void) {
     static Scene3dFreeCamRules r;
     static bool made = false;
@@ -3472,8 +3473,6 @@ static const Scene3dFreeCamRules *view3dRules(void) {
         scene3dFreeCamRulesInit(&r);
         r.turnPerPx  = 0.0f;
         r.lookPerPx  = VIEW3D_LOOK_PER_PIXEL;
-        r.wheelTilt  = 0.0f;
-        r.wheelZoom  = 0.0f;
         r.keyPanPx   = 0.0f;
         r.keyPanSpan = VIEW3D_PAN_RATE;
         r.mapSize    = (float)MAP_ARRAY_SIZE;
@@ -3699,21 +3698,6 @@ static int view3dZoomInput(ClientSim *cs, const keyItems *keys, bool onMap,
         if (zoomOut) zoomSteps--;
     }
     return zoomSteps;
-}
-
-/* The player's zoom after that many steps at this slide. A step goes from
-   the rung the camera is drawn at, which the slide may hold nearer than the
-   player's choice, and one that changes the picture puts up the readout. */
-static float view3dZoomStep(int zoomSteps, float slide) {
-    float zoom = gameFrontView3dZoom;
-    if (zoomSteps != 0) {
-        zoom = scene3dCameraZoomStep(zoom, zoomSteps, slide);
-        if (scene3dCameraZoomAllowed(zoom, slide) !=
-            scene3dCameraZoomAllowed(gameFrontView3dZoom, slide)) {
-            view3dCameraNoticeStart(VIEW3D_NOTICE_ZOOM);
-        }
-    }
-    return zoom;
 }
 
 /* ---- The change to the full screen map and back (s_view3dMap) ---- */
@@ -3975,51 +3959,37 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
             scene3dHandoverTo3d(handover);
         }
         zoomSteps = 0;
-    } else {
+    }
+    float zoom = gameFrontView3dZoom;
+    if (!scene3dHandoverActive(handover)) {
+        /* The held tilt keys and the controller's two slide bindings, and
+           the zoom along the rungs, raising the camera past the furthest
+           and handing over to the full screen map one step past that
+           (scene3dFreeCamApply). */
         Scene3dFreeCamInput in = {};
         in.dt = io.DeltaTime;
         if (keysFree) {
             if (view3dKeyDown(keys.kiView3dSlideUp))   in.tiltKeys += 1.0f;
             if (view3dKeyDown(keys.kiView3dSlideDown)) in.tiltKeys -= 1.0f;
         }
-        /* The controller's two slide bindings, held, at the keys' rate. */
         in.tiltKeys += (float)inputGamepadGetView3dSlide();
-        Scene3dFreeCam tilted = {};
-        tilted.slide = slide;
-        scene3dFreeCamApply(&tilted, view3dRules(), &in);
-        slide = tilted.slide;
-        /* Zooming out past the furthest the camera goes carries on by
-           raising it towards straight above, and zooming in from up there
-           brings it back down behind the tank before it comes any nearer:
-           one pull back and one push in, all the way from close behind the
-           tank to the whole view from above. */
-        while (zoomSteps < 0 &&
-               scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
-                   gameFrontView3dZoom &&
-               slide < 1.0f) {
-            slide += VIEW3D_ZOOM_TILT;
-            zoomSteps++;
-        }
-        while (zoomSteps > 0 && slide > 0.0f) {
-            slide -= VIEW3D_ZOOM_TILT;
-            zoomSteps--;
-        }
-        if (slide < 0.0f) slide = 0.0f;
-        if (slide > 1.0f) slide = 1.0f;
-        /* One step out past that, straight above at the furthest zoom, is
-           the change to the full screen map; so is a fresh press of a slide
-           binding away from the ground with the camera already straight
-           above. */
-        bool past = zoomSteps < 0 && slide >= 1.0f &&
-                    scene3dCameraZoomStep(gameFrontView3dZoom, -1, slide) ==
-                        gameFrontView3dZoom;
-        if (slideUp && gameFrontView3dSlide >= 1.0f) past = true;
-        if (past) {
+        in.zoomSteps = zoomSteps;
+        in.tiltUpPress = slideUp;
+        Scene3dFreeCam cam = {};
+        cam.slide = slide;
+        cam.zoom = zoom;
+        if (scene3dFreeCamApply(&cam, view3dRules(), &in) &
+            SCENE3D_FREECAM_ZOOM_PAST) {
             view3dMapOut(rw, rh);
-            zoomSteps = 0;
+        }
+        slide = cam.slide;
+        zoom = cam.zoom;
+        /* A step that changes the picture puts up the readout. */
+        if (scene3dCameraZoomAllowed(zoom, slide) !=
+            scene3dCameraZoomAllowed(gameFrontView3dZoom, slide)) {
+            view3dCameraNoticeStart(VIEW3D_NOTICE_ZOOM);
         }
     }
-    float zoom = view3dZoomStep(zoomSteps, slide);
     if (slide != gameFrontView3dSlide || zoom != gameFrontView3dZoom) {
         gameFrontView3dSlide = slide;
         gameFrontView3dZoom  = zoom;

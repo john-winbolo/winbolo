@@ -27,8 +27,7 @@
 
 #include <math.h>
 
-#include "scene3d_camera.h" /* scene3dCameraGroundMove */
-#include "scene3d_view.h"   /* SCENE3D_VIEW_ZOOM_MIN, SCENE3D_VIEW_ZOOM_MAX */
+#include "scene3d_camera.h" /* scene3dCameraGroundMove, the zoom rungs */
 
 #define FREECAM_TWO_PI 6.2831853f
 /* Squares across a map (MAP_ARRAY_SIZE). */
@@ -50,20 +49,17 @@ void scene3dFreeCamRulesInit(Scene3dFreeCamRules *r) {
   r->turnPerPx = SCENE3D_FREECAM_TURN_PER_PX;
   r->tiltPerPx = 0.0f;
   r->lookPerPx = 0.0f;
-  r->wheelTilt = SCENE3D_FREECAM_WHEEL_TILT;
-  r->wheelZoom = SCENE3D_FREECAM_WHEEL_ZOOM;
   r->keyTilt = SCENE3D_FREECAM_KEY_TILT;
   r->keyPanPx = SCENE3D_FREECAM_KEY_PAN_PX;
   r->keyPanSpan = 0.0f;
   r->panMost = SCENE3D_FREECAM_PAN_MOST;
-  r->zoomMin = SCENE3D_VIEW_ZOOM_MIN;
-  r->zoomMax = SCENE3D_VIEW_ZOOM_MAX;
   r->mapSize = FREECAM_MAP_SQUARES;
 }
 
 unsigned scene3dFreeCamApply(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
                              const Scene3dFreeCamInput *in) {
   unsigned changed = 0;
+  const float slideBefore = cam->slide;
   if (r->turnPerPx != 0.0f && in->turnDx != 0.0f) {
     /* The ground goes the way the pointer does. */
     float h = fmodf(cam->heading - in->turnDx * r->turnPerPx, FREECAM_TWO_PI);
@@ -76,33 +72,53 @@ unsigned scene3dFreeCamApply(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
     /* A drag up looks more nearly straight down. */
     slide = clampSlide(slide - in->turnDy * r->tiltPerPx);
   }
-  if (in->wheel != 0.0f) {
-    if (in->wheelTilts) {
-      if (r->wheelTilt != 0.0f) {
-        slide = clampSlide(slide - in->wheel * r->wheelTilt);
-      }
-    } else if (r->wheelZoom > 0.0f) {
-      if (in->wheel < 0.0f && cam->zoom >= r->zoomMax) {
-        changed |= SCENE3D_FREECAM_ZOOM_PAST;
-      }
-      float zoom = cam->zoom * (in->wheel > 0.0f ? 1.0f / r->wheelZoom
-                                                 : r->wheelZoom);
-      if (!(zoom > r->zoomMin)) zoom = r->zoomMin;
-      if (zoom > r->zoomMax) zoom = r->zoomMax;
-      if (zoom != cam->zoom) {
-        cam->zoom = zoom;
-        changed |= SCENE3D_FREECAM_ZOOMED;
-      }
-    }
-  }
   if (r->keyTilt != 0.0f && in->tiltKeys != 0.0f && in->dt > 0.0f) {
     slide = clampSlide(slide + in->tiltKeys * in->dt * r->keyTilt);
+  }
+  /* Zooming out past the furthest rung carries on by raising the camera
+     towards straight down, and zooming in from up there brings it back
+     down before it comes any nearer. */
+  int steps = in->zoomSteps;
+  while (steps < 0 && scene3dCameraZoomStep(cam->zoom, -1, slide) == cam->zoom &&
+         slide < 1.0f) {
+    slide += SCENE3D_FREECAM_ZOOM_TILT;
+    steps++;
+  }
+  while (steps > 0 && slide > 0.0f) {
+    slide -= SCENE3D_FREECAM_ZOOM_TILT;
+    steps--;
+  }
+  slide = clampSlide(slide);
+  /* One step out past that, straight down at the furthest rung, is the
+     change to the 2D view; so is a fresh press of a tilt key away from the
+     ground with the camera already straight down. */
+  bool past = steps < 0 && slide >= 1.0f &&
+              scene3dCameraZoomStep(cam->zoom, -1, slide) == cam->zoom;
+  if (in->tiltUpPress && slideBefore >= 1.0f) past = true;
+  if (past) {
+    changed |= SCENE3D_FREECAM_ZOOM_PAST;
+    steps = 0;
+  }
+  if (steps != 0) {
+    float zoom = scene3dCameraZoomStep(cam->zoom, steps, slide);
+    if (zoom != cam->zoom) {
+      cam->zoom = zoom;
+      changed |= SCENE3D_FREECAM_ZOOMED;
+    }
   }
   if (slide != cam->slide) {
     cam->slide = slide;
     changed |= SCENE3D_FREECAM_TILTED;
   }
   return changed;
+}
+
+float scene3dFreeCamDrawnZoom(const Scene3dFreeCam *cam) {
+  return scene3dCameraZoomAllowed(cam->zoom, cam->slide);
+}
+
+float scene3dFreeCamFurthestZoom(void) {
+  return 1.0f / scene3dCameraZoomRung(0);
 }
 
 void scene3dFreeCamMoveBy(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,

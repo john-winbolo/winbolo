@@ -235,7 +235,7 @@ static float lvGifScale(void *user) {
     (void)user;
     float src[4], dst[4], pxScale = 1.0f;
     /* The 3D scene is drawn at the window's own pixels. */
-    if (lv_view3dIsOn()) {
+    if (lv_view3dHasInput()) {
         return 1.0f;
     }
     if (!lv_drawGetMapBlit(src, dst, &pxScale) || src[2] <= 0.0f) {
@@ -336,7 +336,7 @@ static bool lvGifMapView(ClipGifRect *slice, ClipGifBox *view, int *blitX,
     {
         /* The 3D scene: all of it shows, over the map's part of the window. */
         int sceneW = 0, sceneH = 0;
-        if (lv_view3dIsOn()) {
+        if (lv_view3dHasInput()) {
             if (!lv_view3dCaptureSize(&sceneW, &sceneH)) {
                 return false;
             }
@@ -444,7 +444,7 @@ static void lvGifStart(void) {
     }
     LvGifShown was = { false, { 0, 0, 0, 0 }, 0, 0 };
     ClipGifBox view = { 0.0f, 0.0f, 0.0f, 0.0f };
-    s_gif.scene3d = lv_view3dIsOn();
+    s_gif.scene3d = lv_view3dHasInput();
     was.have = lvGifMapView(&was.shown, &view, &was.blitX, &was.blitY);
 
     ClipGifStartFrom from = {};
