@@ -478,10 +478,8 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowSendMsg:(id)sender {
     (void)sender;
-    /* Show-and-raise against the pop-out, which is usually sitting behind the
-       game window where hiding it is never what the player meant; a toggle
-       against the in-window panel the full screen map draws instead. See
-       sdl3ImguiSendMsgShortcut in sdl3imgui.cpp. */
+    /* Show-and-raise, against the pop-out and the in-window panel the full
+       screen map draws alike. See sdl3ImguiSendMsgShortcut in sdl3imgui.cpp. */
     sdl3ImguiSendMsgShortcut();
 }
 - (void)onShowPlayersPanel:(id)sender {

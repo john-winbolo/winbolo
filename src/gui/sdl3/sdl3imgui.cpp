@@ -2522,6 +2522,26 @@ static void sendMsgPopOutShow(void) {
  * text input, a "Sending to N players" counter, and a
  * Send button with a 2-second cooldown after each send.
  * ------------------------------------------------------- */
+
+/* True while the in-window Send Message panel is ImGui's focused window. Game
+   keys stay with the panel for as long as it holds focus, not only while its
+   box holds the caret: the box lets go of the caret for a frame on every
+   Enter, and the game reads its keys by polling the keyboard, so keys still
+   held then reached the game (Enter bound to gunsight-shorter shortened the
+   gunsight with each message). A click on the map drops the focus and hands
+   the keys back. */
+static bool s_sendMsgPanelFocused = false;
+
+/* The controller message box closes on the Enter that sends, so that Enter is
+   still down when the game next reads the keyboard. The game reads it as up
+   until the player lets go. */
+static void sendMsgSwallowEnter(void) {
+    const bool *held = SDL_GetKeyboardState(NULL);
+    if (!held) return;
+    if (held[SDL_SCANCODE_RETURN])   inputSwallowKeyUntilRelease((int)SDL_SCANCODE_RETURN);
+    if (held[SDL_SCANCODE_KP_ENTER]) inputSwallowKeyUntilRelease((int)SDL_SCANCODE_KP_ENTER);
+}
+
 static void renderSendMsgContent(ClientSim *cs) {
     /* Recipient radio buttons */
     ImGui::RadioButton(langGetText(STR_DLGMSG_ALLPLAYERS),  &s_sendMsgRecipient, kSendAll);
@@ -2618,6 +2638,17 @@ static void renderSendMsgContent(ClientSim *cs) {
         s_sendMsgFocusInput = true;
         s_sendMsgHideNav = true;
 #endif
+    } else if (pressedEnter) {
+        /* Enter that sends nothing, in the cooldown or with the box empty,
+           still takes the caret out of the box. Put it back where a send
+           would, so the player can carry on typing. */
+#if BOLO_MOBILE
+        if (!uiModeIsTablet())
+#endif
+        {
+            s_sendMsgFocusInput = true;
+            s_sendMsgHideNav = true;
+        }
     }
 }
 
@@ -2644,7 +2675,9 @@ static void renderSendMsgPanel(ClientSim *cs) {
     if (uiModeIsTablet()) flags |= ImGuiWindowFlags_NoCollapse;
     char title[128];
     snprintf(title, sizeof(title), "%s###sendmsg", langGetText(STR_DLGMSG_TITLE));
-    if (!ImGui::Begin(title, pOpen, flags)) {
+    bool expanded = ImGui::Begin(title, pOpen, flags);
+    s_sendMsgPanelFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (!expanded) {
         ImGui::End();
         return;
     }
@@ -2700,6 +2733,7 @@ static void renderCtrlSendMsg(ClientSim *cs) {
         ImGui::SetNextItemWidth(dialogFontW(340.0f));
         bool pressedEnter = ImGui::InputText("##ctrlmsg", s_sendMsgBuf, sizeof(s_sendMsgBuf),
                                              ImGuiInputTextFlags_EnterReturnsTrue);
+        if (pressedEnter) sendMsgSwallowEnter();
         if (wantSelectAll) {
             if (ImGuiInputTextState *st = ImGui::GetInputTextState(ImGui::GetItemID()))
                 st->SelectAll();
@@ -2978,6 +3012,16 @@ static void renderOverviewInWindow(ClientSim *cs) {
                                ImGuiButtonFlags_MouseButtonRight);
         ImGui::PopItemFlag();
         bool hovered = ImGui::IsItemHovered();
+
+        /* A left click on the map is a click on the game, so it takes the
+           focus away from any panel, as a click over no window does. ImGui
+           does not do it here: it leaves the focus alone whenever an item is
+           under the pointer, and the pan item covers the whole map. Without
+           this a focused Send Message panel kept the keys after the player
+           clicked back onto the map. */
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            s_clearNavFocus = true;
+        }
 
         /* The HUD is blitted over the map by sdl3draw.c rather than submitted
            as ImGui items, so the pan item still spans it. Hit-test the three
@@ -9695,8 +9739,7 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 if (!uiModeIsTablet()) {
                     /* Via sdl3ImguiSendMsgShortcut rather than straight to
                        sendMsgPopOutShow: it picks the pop-out, the in-window
-                       panel or the controller modal, and decides raise vs
-                       toggle for each. The pop-out is a separate OS window
+                       panel or the controller modal. The pop-out is a separate OS window
                        that receives no controller input, so on a Deck — where
                        the virtual pad reports as keyboard and can reach this
                        shortcut — opening it directly would leave a pad user
@@ -10713,6 +10756,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     ImGui::NewFrame();
     s_closeAllPopups = false;
+    s_sendMsgPanelFocused = false;   /* set again if the panel is drawn */
 
     /* Clear nav focus when user clicked in the game area last frame,
        so menu close does not restore focus to an ImGui window. */
@@ -11523,19 +11567,14 @@ void sdl3ImguiShowSendMsg(bool open) {
 /* What Ctrl/Cmd+M does, for every desktop entry point that carries that
  * shortcut — the key handler here and the macOS menu item.
  *
- * Against a pop-out it opens and never closes: the pop-out is a separate OS
- * window usually sitting behind the game, the key press lands on the main
- * window, and a player pressing it means "bring the message box forward" —
- * see sendMsgPopOutShow. The pop-out's close box or Escape is the way out.
- *
- * The in-window panel the overview mode draws has no window to be behind. The
- * same press with it already on screen can only mean close it, so there it
- * toggles, matching the Players menu item. */
+ * It opens and never closes. The pop-out is a separate OS window usually
+ * sitting behind the game, the key press lands on the main window, and a
+ * player pressing it means "bring the message box forward" — see
+ * sendMsgPopOutShow. The in-window panel the full screen map draws works the
+ * same way: a click on the map leaves it on screen without the focus, and the
+ * press puts the focus and the caret back in its box. The close box or Escape
+ * is the way out of either. */
 void sdl3ImguiSendMsgShortcut(void) {
-    if (panelsStandInForPopOuts() && s_showSendMsg) {
-        sdl3ImguiShowSendMsg(false);
-        return;
-    }
     sdl3ImguiShowSendMsg(true);
 }
 
@@ -11800,6 +11839,7 @@ bool sdl3ImguiWantsKeyboard(void) {
     InputGateState st;
     st.textInputActive             = io.WantTextInput;
     st.blockingModalOpen           = infoPanelsBlock || playersPanelBlocks ||
+                                     s_sendMsgPanelFocused ||
                                      s_showSettings || s_brainSettingsOpen;
     /* Every popup currently on the stack is blocking (menu-bar dropdowns and
        the password / change-name / key-setup / pause / quick-chat modals).
