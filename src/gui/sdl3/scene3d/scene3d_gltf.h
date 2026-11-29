@@ -316,6 +316,13 @@ bool scene3dGltfGroup(Scene3dMesh *out, const Scene3dMesh *m,
 #define SCENE3D_GLTF_TREE_FAR_TRUNK ((int)SCENE3D_MODEL_COUNT + 1)
 #define SCENE3D_GLTF_TREE_TOP       ((int)SCENE3D_MODEL_COUNT + 2)
 #define SCENE3D_GLTF_BEAM           ((int)SCENE3D_MODEL_COUNT + 3)
+/* A skin's building piece (scene3d_pieces.h), param the piece times
+ * SCENE3D_PIECE_VARIANTS plus its variant: the piece in its team parts'
+ * shades of white, and the same file read by scene3dGltfReadRims with its
+ * team parts in black, which the ground builder reads the shades and the
+ * rims from and never draws. Neither has a built-in model. */
+#define SCENE3D_GLTF_PIECE          ((int)SCENE3D_MODEL_COUNT + 4)
+#define SCENE3D_GLTF_PIECE_REF      ((int)SCENE3D_MODEL_COUNT + 5)
 
 /* Appends model `what` (a Scene3dModelKind or SCENE3D_GLTF_*) to out, as
  * scene3dModelBuild does. False for a `what` that is neither. */
@@ -436,6 +443,14 @@ bool scene3dGltfModelBuilder(Scene3dMesh *out, const uint8_t colour[4],
  * normal is NORMAL times the material's number. */
 bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
                      const uint8_t team[4], const char **reason);
+
+/* scene3dGltfReadImage with no image, in which every vertex's coordinates
+ * say whether it is in a part whose name ends "_rim" (scene3d_pieces.h): u
+ * is 1 for one that is and 0 for one that is not, and v is 0. The vertices
+ * are scene3dGltfReadImage's, in its order. For a building piece, which is
+ * read this way to be measured and never drawn so. */
+bool scene3dGltfReadRims(Scene3dMesh *out, const uint8_t *data, size_t size,
+                         const uint8_t team[4], const char **reason);
 
 /* The same from a file, refusing one over SCENE3D_GLTF_READ_FILE_MAX before
  * reading it. */

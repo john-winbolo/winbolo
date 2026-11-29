@@ -120,6 +120,10 @@ typedef struct SkinInfo {
     SkinScene3dPalette scene3dPalette; /* [Scene3dPalette], the miniature
                                           look's palette, every entry
                                           absent when the section is */
+    SkinScene3dBuildings scene3dBuildings; /* [Scene3dBuildings], the rules
+                                              the 3D view lays its buildings
+                                              out by, every entry absent when
+                                              the section is */
 } SkinInfo;
 
 /* One skin found on disk. Fixed size: nothing to free. */

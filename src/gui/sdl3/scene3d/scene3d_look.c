@@ -169,6 +169,7 @@ void scene3dLookBuiltIn(Scene3dLook *look) {
   scene3dGroundColoursBuiltIn(&look->ground);
   scene3dFixedPointsBuiltIn(&look->points);
   scene3dPaletteBuiltIn(&look->palette);
+  scene3dBuildingsBuiltIn(&look->buildings);
 }
 
 void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
@@ -189,6 +190,48 @@ void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
   }
   /* A section that only names the built-in values changes nothing. */
   look->havePalette = !scene3dPaletteIsBuiltIn(&look->palette);
+}
+
+void scene3dLookSetBuildings(Scene3dLook *look,
+                             const SkinScene3dBuildings *skin) {
+  Scene3dBuildings *b;
+  int32_t *whole[12];
+  float *part[2];
+  int i;
+  if (look == NULL) return;
+  b = &look->buildings;
+  scene3dBuildingsBuiltIn(b);
+  look->haveBuildings = false;
+  if (skin == NULL) return;
+  whole[0] = &b->lotSizeMin;
+  whole[1] = &b->lotSizeMax;
+  whole[2] = &b->lotSplit;
+  whole[3] = &b->flatRoofs;
+  whole[4] = &b->tankRoofs;
+  whole[5] = &b->pitchedRoofs;
+  whole[6] = &b->hutRoofs;
+  whole[7] = &b->wallRun;
+  whole[8] = &b->storeys;
+  whole[9] = &b->doors;
+  whole[10] = &b->chimneys;
+  whole[11] = &b->roofProps;
+  part[0] = &b->rubbleSpill;
+  part[1] = &b->rubbleAmount;
+  for (i = 0; i < 12; i++) {
+    if (SKIN_NUMBER_SET(skin->value[i])) {
+      *whole[i] = (int32_t)floorf(skin->value[i] + 0.5f);
+    }
+  }
+  for (i = 0; i < 2; i++) {
+    if (SKIN_NUMBER_SET(skin->value[12 + i])) *part[i] = skin->value[12 + i];
+  }
+  scene3dBuildingsHold(b);
+  /* A section that only names the built-in values changes nothing. */
+  look->haveBuildings = !scene3dBuildingsIsBuiltIn(b);
+}
+
+const Scene3dBuildings *scene3dLookBuildings(const Scene3dLook *look) {
+  return look != NULL && look->haveBuildings ? &look->buildings : NULL;
 }
 
 const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look) {

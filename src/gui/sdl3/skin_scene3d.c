@@ -489,3 +489,74 @@ int skinScene3dPaletteCount(const SkinScene3dPalette *in) {
     }
     return n;
 }
+
+/* ---- [Scene3dBuildings] ---- */
+
+static const struct {
+    const char *key;
+    float       min, max;
+    bool        whole;
+} kBuildingKeys[SKIN_SCENE3D_BUILDINGS] = {
+    { "LotSizeMin",   SCENE3D_BUILD_LOT_MIN,    SCENE3D_BUILD_LOT_MAX,    true },
+    { "LotSizeMax",   SCENE3D_BUILD_LOT_MIN,    SCENE3D_BUILD_LOT_MAX,    true },
+    { "LotSplit",     SCENE3D_BUILD_SPLIT_MIN,  SCENE3D_BUILD_SPLIT_MAX,  true },
+    { "FlatRoofs",    SCENE3D_BUILD_SHARE_MIN,  SCENE3D_BUILD_SHARE_MAX,  true },
+    { "TankRoofs",    SCENE3D_BUILD_SHARE_MIN,  SCENE3D_BUILD_SHARE_MAX,  true },
+    { "PitchedRoofs", SCENE3D_BUILD_SHARE_MIN,  SCENE3D_BUILD_SHARE_MAX,  true },
+    { "HutRoofs",     SCENE3D_BUILD_SHARE_MIN,  SCENE3D_BUILD_SHARE_MAX,  true },
+    { "WallRun",      SCENE3D_BUILD_WALL_RUN_MIN, SCENE3D_BUILD_WALL_RUN_MAX,
+      true },
+    { "Storeys",      SCENE3D_BUILD_STOREYS_MIN, SCENE3D_BUILD_STOREYS_MAX,
+      true },
+    { "Doors",        SCENE3D_BUILD_ODDS_MIN,   SCENE3D_BUILD_ODDS_MAX,   true },
+    { "Chimneys",     SCENE3D_BUILD_ODDS_MIN,   SCENE3D_BUILD_ODDS_MAX,   true },
+    { "RoofProps",    SCENE3D_BUILD_PROPS_MIN,  SCENE3D_BUILD_PROPS_MAX,  true },
+    { "RubbleSpill",  SCENE3D_BUILD_SPILL_MIN,  SCENE3D_BUILD_SPILL_MAX,  false },
+    { "RubbleAmount", SCENE3D_BUILD_AMOUNT_MIN, SCENE3D_BUILD_AMOUNT_MAX, false },
+};
+
+void skinScene3dBuildingsClear(SkinScene3dBuildings *out) {
+    int i;
+    if (out == NULL) return;
+    for (i = 0; i < SKIN_SCENE3D_BUILDINGS; i++) {
+        out->value[i] = SKIN_NUMBER_NONE;
+    }
+}
+
+bool skinScene3dBuildingsApplyKey(SkinScene3dBuildings *out, const char *key,
+                                  const char *value) {
+    int i;
+    if (out == NULL || key == NULL || value == NULL) return false;
+    for (i = 0; i < SKIN_SCENE3D_BUILDINGS; i++) {
+        float n;
+        if (SDL_strcasecmp(key, kBuildingKeys[i].key) != 0) continue;
+        if (parseNumber(value, &n)) {
+            if (kBuildingKeys[i].whole) n = SDL_floorf(n + 0.5f);
+            if (n < kBuildingKeys[i].min) n = kBuildingKeys[i].min;
+            if (n > kBuildingKeys[i].max) n = kBuildingKeys[i].max;
+            out->value[i] = n;
+        }
+        return true;
+    }
+    return false;
+}
+
+static void applyBuildings(void *out, const char *key, const char *value) {
+    skinScene3dBuildingsApplyKey((SkinScene3dBuildings *)out, key, value);
+}
+
+void skinScene3dBuildingsParseIni(const char *text, size_t len,
+                                  SkinScene3dBuildings *out) {
+    if (out == NULL) return;
+    skinScene3dBuildingsClear(out);
+    walkSection(text, len, "[Scene3dBuildings]", applyBuildings, out);
+}
+
+int skinScene3dBuildingsCount(const SkinScene3dBuildings *in) {
+    int i, n = 0;
+    if (in == NULL) return 0;
+    for (i = 0; i < SKIN_SCENE3D_BUILDINGS; i++) {
+        if (SKIN_NUMBER_SET(in->value[i])) n++;
+    }
+    return n;
+}

@@ -591,6 +591,14 @@ static void viewSyncGroundImages(Scene3dView *v) {
   if (scene3dGroundSeenSetSurfaces(v->seen, surfaces)) {
     viewDropChunks(v);
   }
+  /* The building pieces it gives, read with the ground's images. */
+  {
+    Scene3dPieceSet pieces;
+    scene3dSkinPieces(v->skin, &pieces);
+    if (scene3dGroundSeenSetPieces(v->seen, &pieces)) {
+      viewDropChunks(v);
+    }
+  }
   /* The skin's images for the marks in the sky, read with the ground's. */
   for (int mark = 0; mark < 2; mark++) {
     Scene3dSkinSky sky;
@@ -1226,6 +1234,11 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
    * models are built with outside the chunks. */
   scene3dGroundSetPalette(scene3dLookPalette(&v->look));
   if (scene3dGroundSeenSetPalette(v->seen, scene3dLookPalette(&v->look))) {
+    viewDropChunks(v);
+  }
+  /* And the rules its buildings are laid out by. */
+  if (scene3dGroundSeenSetBuildings(v->seen,
+                                    scene3dLookBuildings(&v->look))) {
     viewDropChunks(v);
   }
   /* How the ground's images repeat is the drawer's alone. */
@@ -3000,6 +3013,8 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   bool miniature = v->look.style == SCENE3D_STYLE_MINIATURE;
   scene3dGroundSeenSetMiniature(seen, miniature);
   scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
+  scene3dGroundSeenSetBuildings(seen, scene3dLookBuildings(&v->look));
+  scene3dGroundSeenSetPieces(seen, &v->seen->pieces);
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull
                              : scene3dSkinHasProvider(v->skin)

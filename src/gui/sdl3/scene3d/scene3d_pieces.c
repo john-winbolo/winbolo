@@ -1,0 +1,224 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Pieces
+ *Filename:      scene3d_pieces.c
+ *Purpose:
+ *  See scene3d_pieces.h. What each piece stands in for,
+ *  and where the ground builder puts it:
+ *    facade_bay      a side of a building over open ground,
+ *                    with no door; in the plain look every
+ *                    side (it has no doors)
+ *    facade_door     a side of a building with a door
+ *    corner_outer    the corner of a building where both
+ *                    sides are open; nothing built-in
+ *    corner_inner    the corner where both sides join on to
+ *                    building but the square across the
+ *                    corner is not; nothing built-in
+ *    roof_flat_mid   a flat roof's surface over the square
+ *    parapet_side    a parapet along one side of a flat roof
+ *    parapet_corner  a parapet's corner
+ *    roof_prop       what stands on a flat roof square that
+ *                    has something on it
+ *    roof_pitch_mid  a pitched roof over the square, its
+ *                    ridge east to west, without its gables
+ *    roof_gable      the gable at the north end of a ridge
+ *                    that runs north to south
+ *    roof_chimney    a chimney, on a roof whose ridge runs
+ *                    east to west
+ *    wall_post, wall_end, wall_straight, wall_corner,
+ *    wall_t, wall_cross
+ *                    a square of a wall by the sides it
+ *                    joins on to building: none; the south;
+ *                    east and west; south and east; east,
+ *                    west and south; all four
+ *    wall_breach     a half building in the line of a wall,
+ *                    the wall east to west; its ends are
+ *                    _rim points
+ *    wreck_floor     a half building's floor
+ *    wreck_wall      its broken wall along an open side;
+ *                    its ends are _rim points
+ *    wreck_inside    what lies inside it; in the plain look
+ *                    its four stumps
+ *    spill_strip     broken brick spilled out past an open
+ *                    side of a wreck or at the foot of a
+ *                    breached wall's face, drawn squeezed
+ *                    into the strip it lies in, its north
+ *                    edge the strip's far one
+ *    rubble_heap     a rubble square
+ *    rubble_wall     a rubble square in the line of a wall,
+ *                    the wall east to west
+ *********************************************************/
+
+#include "scene3d_pieces.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static const struct {
+  const char *name;
+  int         colour;
+  bool        lies;
+} kPieces[SCENE3D_PIECES] = {
+#define PIECE_ROW(key, name, colour, lies) \
+  { name, SCENE3D_PIECE_##colour, lies },
+  SCENE3D_PIECE_LIST(PIECE_ROW)
+#undef PIECE_ROW
+};
+
+const char *scene3dPieceName(int piece) {
+  if (piece < 0 || piece >= SCENE3D_PIECES) return NULL;
+  return kPieces[piece].name;
+}
+
+int scene3dPieceColour(int piece) {
+  if (piece < 0 || piece >= SCENE3D_PIECES) return SCENE3D_PIECE_BRICK;
+  return kPieces[piece].colour;
+}
+
+bool scene3dPieceLies(int piece) {
+  return piece >= 0 && piece < SCENE3D_PIECES && kPieces[piece].lies;
+}
+
+bool scene3dPieceFile(int piece, int variant, char *out, int size) {
+  int n;
+  if (out == NULL || size <= 0) return false;
+  out[0] = '\0';
+  if (piece < 0 || piece >= SCENE3D_PIECES || variant < 0 ||
+      variant >= SCENE3D_PIECE_VARIANTS) {
+    return false;
+  }
+  if (variant == 0) {
+    n = snprintf(out, (size_t)size, "3d/build_%s.glb", kPieces[piece].name);
+  } else {
+    n = snprintf(out, (size_t)size, "3d/build_%s_%d.glb", kPieces[piece].name,
+                 variant + 1);
+  }
+  return n > 0 && n < size;
+}
+
+/* How far past its square a piece may reach each way, and how far down and
+   up it may go. */
+#define PIECE_SLACK 0.02f
+#define PIECE_LOW   (-1.0f)
+#define PIECE_HIGH  2.0f
+
+bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason) {
+  const char *unused;
+  uint32_t i;
+  if (reason == NULL) reason = &unused;
+  *reason = NULL;
+  if (m == NULL || m->vertCount == 0 || m->indexCount == 0) {
+    *reason = "the model is empty";
+    return false;
+  }
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2])) {
+      *reason = "the model is not finite";
+      return false;
+    }
+    if (p[0] < -PIECE_SLACK || p[0] > 1.0f + PIECE_SLACK) {
+      *reason = "it reaches past its square to the east or west";
+      return false;
+    }
+    if (p[2] < -PIECE_SLACK || p[2] > 1.0f + PIECE_SLACK) {
+      *reason = "it reaches past its square to the north or south";
+      return false;
+    }
+    if (p[1] < PIECE_LOW || p[1] > PIECE_HIGH) {
+      *reason = "it reaches further down or up than a piece may";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool scene3dPieceSetAny(const Scene3dPieceSet *set) {
+  int i;
+  if (set == NULL) return false;
+  for (i = 0; i < SCENE3D_PIECES; i++) {
+    if (set->variants[i] != 0) return true;
+  }
+  return false;
+}
+
+void scene3dBuildingsBuiltIn(Scene3dBuildings *out) {
+  if (out == NULL) return;
+  memset(out, 0, sizeof(*out));
+  out->lotSizeMin = SCENE3D_BUILD_LOT_SIZE_MIN;
+  out->lotSizeMax = SCENE3D_BUILD_LOT_SIZE_MAX;
+  out->lotSplit = SCENE3D_BUILD_SPLIT;
+  out->flatRoofs = SCENE3D_BUILD_FLAT_ROOFS;
+  out->tankRoofs = SCENE3D_BUILD_TANK_ROOFS;
+  out->pitchedRoofs = SCENE3D_BUILD_PITCHED_ROOFS;
+  out->hutRoofs = SCENE3D_BUILD_HUT_ROOFS;
+  out->wallRun = SCENE3D_BUILD_WALL_RUN;
+  out->storeys = SCENE3D_BUILD_STOREYS;
+  out->doors = SCENE3D_BUILD_DOORS;
+  out->chimneys = SCENE3D_BUILD_CHIMNEYS;
+  out->roofProps = SCENE3D_BUILD_PROPS;
+  out->rubbleSpill = SCENE3D_BUILD_SPILL;
+  out->rubbleAmount = SCENE3D_BUILD_AMOUNT;
+}
+
+const Scene3dBuildings kScene3dBuildingsBuiltIn = {
+  SCENE3D_BUILD_LOT_SIZE_MIN, SCENE3D_BUILD_LOT_SIZE_MAX, SCENE3D_BUILD_SPLIT,
+  SCENE3D_BUILD_FLAT_ROOFS,   SCENE3D_BUILD_TANK_ROOFS,
+  SCENE3D_BUILD_PITCHED_ROOFS, SCENE3D_BUILD_HUT_ROOFS,
+  SCENE3D_BUILD_WALL_RUN,     SCENE3D_BUILD_STOREYS,  SCENE3D_BUILD_DOORS,
+  SCENE3D_BUILD_CHIMNEYS,     SCENE3D_BUILD_PROPS,    SCENE3D_BUILD_SPILL,
+  SCENE3D_BUILD_AMOUNT
+};
+
+bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b) {
+  Scene3dBuildings builtIn;
+  if (b == NULL) return true;
+  scene3dBuildingsBuiltIn(&builtIn);
+  return memcmp(b, &builtIn, sizeof(builtIn)) == 0;
+}
+
+static void holdInt(int32_t *v, int lo, int hi) {
+  if (*v < lo) *v = lo;
+  if (*v > hi) *v = hi;
+}
+
+static void holdFloat(float *v, float lo, float hi) {
+  if (!(*v >= lo)) *v = lo;
+  if (*v > hi) *v = hi;
+}
+
+void scene3dBuildingsHold(Scene3dBuildings *b) {
+  if (b == NULL) return;
+  holdInt(&b->lotSizeMax, SCENE3D_BUILD_LOT_MIN, SCENE3D_BUILD_LOT_MAX);
+  holdInt(&b->lotSizeMin, SCENE3D_BUILD_LOT_MIN, b->lotSizeMax);
+  holdInt(&b->lotSplit, SCENE3D_BUILD_SPLIT_MIN, SCENE3D_BUILD_SPLIT_MAX);
+  holdInt(&b->flatRoofs, SCENE3D_BUILD_SHARE_MIN, SCENE3D_BUILD_SHARE_MAX);
+  holdInt(&b->tankRoofs, SCENE3D_BUILD_SHARE_MIN, SCENE3D_BUILD_SHARE_MAX);
+  holdInt(&b->pitchedRoofs, SCENE3D_BUILD_SHARE_MIN, SCENE3D_BUILD_SHARE_MAX);
+  holdInt(&b->hutRoofs, SCENE3D_BUILD_SHARE_MIN, SCENE3D_BUILD_SHARE_MAX);
+  holdInt(&b->wallRun, SCENE3D_BUILD_WALL_RUN_MIN, SCENE3D_BUILD_WALL_RUN_MAX);
+  holdInt(&b->storeys, SCENE3D_BUILD_STOREYS_MIN, SCENE3D_BUILD_STOREYS_MAX);
+  holdInt(&b->doors, SCENE3D_BUILD_ODDS_MIN, SCENE3D_BUILD_ODDS_MAX);
+  holdInt(&b->chimneys, SCENE3D_BUILD_ODDS_MIN, SCENE3D_BUILD_ODDS_MAX);
+  holdInt(&b->roofProps, SCENE3D_BUILD_PROPS_MIN, SCENE3D_BUILD_PROPS_MAX);
+  holdFloat(&b->rubbleSpill, SCENE3D_BUILD_SPILL_MIN, SCENE3D_BUILD_SPILL_MAX);
+  holdFloat(&b->rubbleAmount, SCENE3D_BUILD_AMOUNT_MIN,
+            SCENE3D_BUILD_AMOUNT_MAX);
+}

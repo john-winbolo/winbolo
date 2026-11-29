@@ -1,0 +1,740 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * A skin's buildings (scene3d_pieces.h): the rules of its
+ * [Scene3dBuildings] section, read and held to their
+ * ranges; its building pieces, found, read and refused by
+ * the skin; and the ground builder taking them in place of
+ * its own, turned, coloured and meeting at their rims, and
+ * building as before where a skin gives none.
+ *********************************************************/
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <SDL3/SDL.h>
+
+#include "test_harness.h"
+#include "global.h"
+#include "tilenum.h"
+#include "overview_types.h"
+#include "skin_scene3d.h"
+#include "skin_source.h"
+#include "scene3d/scene3d_gltf.h"
+#include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_look.h"
+#include "scene3d/scene3d_mesh.h"
+#include "scene3d/scene3d_pieces.h"
+#include "scene3d/scene3d_skin.h"
+
+#define BUILDINGS_TEST_DIR "skin_scene3d_buildings_test_dir"
+
+static const char kBuildingsIni[] =
+    "[Scene3d]\n"
+    "Storeys=4\n"                    /* [Scene3d]'s, which has none */
+    "\n"
+    "[Scene3dBuildings]\n"
+    "lotsizemin = 2\n"               /* case and spaces */
+    "LotSizeMax=3\n"
+    "LotSplit=0\n"                   /* under its range: 1 */
+    "PitchedRoofs=5.6\n"             /* a whole number: 6 */
+    "TankRoofs=many\n"               /* not a number: left built-in */
+    "Storeys=9\n"                    /* over its range: 4 */
+    "RubbleSpill=0.25\n"
+    "RubbleAmount=-2\n"              /* under its range: 0 */
+    "Windows=3\n"                    /* not an entry */
+    "\n"
+    "[Scene3dBuildingsOld]\n"
+    "WallRun=2\n";                   /* another section */
+
+static int checkBuildingsSection(const SkinScene3dBuildings *s,
+                                 const char *label) {
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_LOT_SIZE_MIN] == 2.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_LOT_SIZE_MAX] == 3.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_LOT_SPLIT] == 1.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_PITCHED_ROOFS] == 6.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_TANK_ROOFS] == SKIN_NUMBER_NONE, "%s",
+                  label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_STOREYS] == 4.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_RUBBLE_SPILL] == 0.25f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_RUBBLE_AMOUNT] == 0.0f, "%s", label);
+    UT_ASSERT_MSG(s->value[SKIN_BUILD_WALL_RUN] == SKIN_NUMBER_NONE, "%s",
+                  label);
+    UT_ASSERT_MSG(skinScene3dBuildingsCount(s) == 7, "%s: %d set", label,
+                  skinScene3dBuildingsCount(s));
+    return 0;
+}
+
+/* [Scene3dBuildings] from text and from a folder skin, the rules it makes,
+ * and the built-in rules, which are the ones the 3D view always had. */
+int run_skin_scene3d_buildings(void) {
+    SkinScene3dBuildings fromText;
+    SkinInfo info;
+    SkinSource *src;
+    Scene3dLook look;
+    Scene3dBuildings b;
+    char path[512];
+    int rc;
+
+    scene3dBuildingsBuiltIn(&b);
+    UT_ASSERT(memcmp(&b, &kScene3dBuildingsBuiltIn, sizeof(b)) == 0);
+    UT_ASSERT(scene3dBuildingsIsBuiltIn(&b) && scene3dBuildingsIsBuiltIn(NULL));
+    UT_ASSERT(b.lotSizeMin == 1 && b.lotSizeMax == 4 && b.lotSplit == 3);
+    UT_ASSERT(b.flatRoofs == 3 && b.tankRoofs == 1 && b.pitchedRoofs == 2 &&
+              b.hutRoofs == 2);
+    UT_ASSERT(b.wallRun == 5 && b.storeys == 2 && b.doors == 3 &&
+              b.chimneys == 3 && b.roofProps == 4);
+    UT_ASSERT(b.rubbleSpill == 0.15f && b.rubbleAmount == 1.0f);
+
+    /* Nothing given: every entry absent. */
+    skinScene3dBuildingsParseIni(NULL, 0, &fromText);
+    UT_ASSERT(skinScene3dBuildingsCount(&fromText) == 0);
+    skinSourceReadIni(NULL, &info);
+    UT_ASSERT(skinScene3dBuildingsCount(&info.scene3dBuildings) == 0);
+
+    skinScene3dBuildingsParseIni(kBuildingsIni, sizeof(kBuildingsIni) - 1,
+                                 &fromText);
+    rc = checkBuildingsSection(&fromText, "text");
+    if (rc != 0) return rc;
+    UT_ASSERT(skinScene3dBuildingsApplyKey(&fromText, "Doors", "x"));
+    UT_ASSERT(!skinScene3dBuildingsApplyKey(&fromText, "Look", "Plain"));
+
+    /* The skin source reads the same from a folder. */
+    if (!SDL_CreateDirectory(BUILDINGS_TEST_DIR)) {
+        UT_FAIL("SDL_CreateDirectory('%s') failed", BUILDINGS_TEST_DIR);
+    }
+    snprintf(path, sizeof(path), "%s/skin.ini", BUILDINGS_TEST_DIR);
+    if (!SDL_SaveFile(path, kBuildingsIni, sizeof(kBuildingsIni) - 1)) {
+        SDL_RemovePath(BUILDINGS_TEST_DIR);
+        UT_FAIL("writing '%s' failed", path);
+    }
+    src = skinSourceOpen(BUILDINGS_TEST_DIR);
+    if (src != NULL) {
+        skinSourceReadIni(src, &info);
+        skinSourceClose(src);
+    }
+    SDL_RemovePath(path);
+    SDL_RemovePath(BUILDINGS_TEST_DIR);
+    UT_ASSERT_MSG(src != NULL, "skinSourceOpen('%s') failed",
+                  BUILDINGS_TEST_DIR);
+    rc = checkBuildingsSection(&info.scene3dBuildings, "folder");
+    if (rc != 0) return rc;
+
+    /* The rules it makes: the built-in ones but for what it names. */
+    scene3dLookBuiltIn(&look);
+    UT_ASSERT(scene3dLookBuildings(&look) == NULL);
+    scene3dLookSetBuildings(&look, &info.scene3dBuildings);
+    UT_ASSERT(look.haveBuildings);
+    UT_ASSERT(scene3dLookBuildings(&look) == &look.buildings);
+    UT_ASSERT(look.buildings.lotSizeMin == 2 && look.buildings.lotSizeMax == 3);
+    UT_ASSERT(look.buildings.lotSplit == 1);
+    UT_ASSERT(look.buildings.pitchedRoofs == 6 && look.buildings.tankRoofs == 1);
+    UT_ASSERT(look.buildings.storeys == 4);
+    UT_ASSERT(look.buildings.rubbleSpill == 0.25f);
+    UT_ASSERT(look.buildings.rubbleAmount == 0.0f);
+    UT_ASSERT(look.buildings.wallRun == 5);
+
+    /* No lot narrower than the widest may be. */
+    skinScene3dBuildingsParseIni("[Scene3dBuildings]\nLotSizeMin=6\n"
+                                 "LotSizeMax=2\n",
+                                 45, &fromText);
+    scene3dLookSetBuildings(&look, &fromText);
+    UT_ASSERT(look.buildings.lotSizeMax == 2 && look.buildings.lotSizeMin == 2);
+
+    /* A section that names only built-in values changes nothing. */
+    skinScene3dBuildingsParseIni("[Scene3dBuildings]\nStoreys=2\nDoors=3\n",
+                                 37, &fromText);
+    UT_ASSERT(skinScene3dBuildingsCount(&fromText) == 2);
+    scene3dLookSetBuildings(&look, &fromText);
+    UT_ASSERT(!look.haveBuildings);
+    UT_ASSERT(scene3dLookBuildings(&look) == NULL);
+    scene3dLookSetBuildings(&look, NULL);
+    UT_ASSERT(scene3dBuildingsIsBuiltIn(&look.buildings));
+    return 0;
+}
+
+/* ---- piece files ---- */
+
+/* A piece: an upright slab along the square's north side, standing from
+   below the ground to y 0.5, in one colour and material. */
+static bool slab(Scene3dMesh *m, float x0, const uint8_t rgba[4]) {
+    const float lo[3] = { x0, -0.2f, 0.0f };
+    const float hi[3] = { 1.0f, 0.5f, 0.1f };
+    uint32_t first = m->vertCount;
+    if (!scene3dMeshAddBox(m, lo, hi, rgba, SCENE3D_FACE_ALL)) return false;
+    scene3dMeshSetMaterial(m, first, SCENE3D_MATERIAL_MASONRY);
+    return true;
+}
+
+/* A .glb of m whose masonry part is named `name`. */
+static bool glbNamed(Scene3dGltfBuffer *out, const Scene3dMesh *m,
+                     const char *name) {
+    Scene3dGltfBuffer raw;
+    uint32_t jsonLength, binLength, total;
+    char *json, *at;
+    size_t was, now;
+    bool ok = false;
+
+    scene3dGltfBufferInit(&raw);
+    scene3dGltfBufferInit(out);
+    if (!scene3dGltfWrite(&raw, m, NULL, "piece")) goto done;
+    memcpy(&jsonLength, raw.data + 12, 4);
+    json = (char *)calloc(jsonLength + strlen(name) + 8, 1);
+    if (json == NULL) goto done;
+    memcpy(json, raw.data + 20, jsonLength);
+    at = strstr(json, "\"name\":\"masonry\"");
+    if (at == NULL) {
+        free(json);
+        goto done;
+    }
+    was = strlen("\"name\":\"masonry\"");
+    now = strlen("\"name\":\"\"") + strlen(name);
+    memmove(at + now, at + was, jsonLength - (size_t)(at - json) - was);
+    memcpy(at, "\"name\":\"", 8);
+    memcpy(at + 8, name, strlen(name));
+    at[now - 1] = '"';
+    jsonLength = (uint32_t)(jsonLength - was + now);
+    while (jsonLength % 4u != 0u) json[jsonLength++] = ' ';
+    {
+        uint32_t oldJson;
+        memcpy(&oldJson, raw.data + 12, 4);
+        memcpy(&binLength, raw.data + 20 + oldJson, 4);
+        total = 12u + 8u + jsonLength + 8u + binLength;
+        out->data = (uint8_t *)malloc(total);
+        if (out->data != NULL) {
+            uint32_t word;
+            memcpy(out->data, raw.data, 12);
+            memcpy(out->data + 8, &total, 4);
+            memcpy(out->data + 12, &jsonLength, 4);
+            word = 0x4E4F534Au;
+            memcpy(out->data + 16, &word, 4);
+            memcpy(out->data + 20, json, jsonLength);
+            memcpy(out->data + 20 + jsonLength, raw.data + 20 + oldJson,
+                   8u + binLength);
+            out->size = total;
+            out->cap = total;
+            ok = true;
+        }
+    }
+    free(json);
+done:
+    scene3dGltfBufferFree(&raw);
+    return ok;
+}
+
+#define PIECE_FILES 8
+
+typedef struct PieceFile {
+    char     name[64];
+    uint8_t *data;
+    size_t   size;
+    int      notes;
+    bool     refused;
+} PieceFile;
+
+typedef struct PieceFake {
+    PieceFile file[PIECE_FILES];
+    int       count;
+} PieceFake;
+
+static bool pieceFetch(void *ctx, const char *name, uint8_t **data,
+                       size_t *size) {
+    PieceFake *f = (PieceFake *)ctx;
+    int i;
+    for (i = 0; i < f->count; i++) {
+        if (strcmp(f->file[i].name, name) != 0) continue;
+        *data = (uint8_t *)malloc(f->file[i].size);
+        if (*data == NULL) return false;
+        memcpy(*data, f->file[i].data, f->file[i].size);
+        *size = f->file[i].size;
+        return true;
+    }
+    return false;
+}
+
+static void pieceNote(void *ctx, const char *name, const char *reason) {
+    PieceFake *f = (PieceFake *)ctx;
+    int i;
+    for (i = 0; i < f->count; i++) {
+        if (strcmp(f->file[i].name, name) != 0) continue;
+        f->file[i].notes++;
+        f->file[i].refused = reason != NULL;
+    }
+}
+
+static bool pieceServe(PieceFake *f, int piece, int variant,
+                       const Scene3dGltfBuffer *glb) {
+    PieceFile *file;
+    if (f->count >= PIECE_FILES) return false;
+    file = &f->file[f->count];
+    memset(file, 0, sizeof(*file));
+    if (!scene3dPieceFile(piece, variant, file->name, sizeof(file->name))) {
+        return false;
+    }
+    file->data = (uint8_t *)malloc(glb->size);
+    if (file->data == NULL) return false;
+    memcpy(file->data, glb->data, glb->size);
+    file->size = glb->size;
+    f->count++;
+    return true;
+}
+
+static PieceFile *pieceFileOf(PieceFake *f, int piece, int variant) {
+    char name[64];
+    int i;
+    scene3dPieceFile(piece, variant, name, sizeof(name));
+    for (i = 0; i < f->count; i++) {
+        if (strcmp(f->file[i].name, name) == 0) return &f->file[i];
+    }
+    return NULL;
+}
+
+/* The skin's pieces: counted up to the first variant missing, a piece
+ * reaching out of its square refused, each read in white with its team
+ * parts and again in black with its rims marked, and a piece the skin does
+ * not give built by nobody. */
+int run_scene3d_pieces_skin(void) {
+    static const uint8_t kOwn[4] = { 200, 100, 50, 255 };
+    PieceFake fake;
+    Scene3dSkinProvider p;
+    Scene3dSkin *s = NULL;
+    Scene3dPieceSet set;
+    Scene3dMesh m, got, ref;
+    Scene3dGltfBuffer plain, team, wide;
+    char name[64];
+    uint32_t i;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&m);
+    scene3dMeshInit(&got);
+    scene3dMeshInit(&ref);
+    scene3dGltfBufferInit(&plain);
+    scene3dGltfBufferInit(&team);
+    scene3dGltfBufferInit(&wide);
+
+    UT_CHECK(scene3dPieceFile(SCENE3D_PIECE_FACADE_BAY, 0, name, sizeof(name)));
+    UT_CHECK(strcmp(name, "3d/build_facade_bay.glb") == 0);
+    UT_CHECK(scene3dPieceFile(SCENE3D_PIECE_RUBBLE_WALL, 9, name, sizeof(name)));
+    UT_CHECK(strcmp(name, "3d/build_rubble_wall_10.glb") == 0);
+    UT_CHECK(!scene3dPieceFile(SCENE3D_PIECE_RUBBLE_WALL, 10, name,
+                               sizeof(name)));
+    UT_CHECK(!scene3dPieceFile(SCENE3D_PIECES, 0, name, sizeof(name)));
+    UT_CHECK(scene3dPieceLies(SCENE3D_PIECE_RUBBLE_HEAP));
+    UT_CHECK(!scene3dPieceLies(SCENE3D_PIECE_FACADE_BAY));
+    UT_CHECK(scene3dPieceColour(SCENE3D_PIECE_ROOF_FLAT_MID) ==
+             SCENE3D_PIECE_ROOF);
+
+    UT_CHECK(slab(&m, 0.0f, kOwn));
+    UT_CHECK(scene3dPieceSizeCheck(&m, NULL));
+    UT_CHECK(glbNamed(&plain, &m, "masonry"));
+    UT_CHECK(glbNamed(&team, &m, "masonry_team_rim"));
+    scene3dMeshClear(&m);
+    UT_CHECK(slab(&m, -0.4f, kOwn));
+    UT_CHECK(!scene3dPieceSizeCheck(&m, NULL));
+    UT_CHECK(glbNamed(&wide, &m, "masonry"));
+
+    /* Two bays, the third missing; a wreck's wall with a team part that is
+       its rim; a gable that reaches out of its square. */
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_FACADE_BAY, 0, &plain));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_FACADE_BAY, 1, &plain));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_FACADE_BAY, 3, &plain));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_WRECK_WALL, 0, &team));
+    UT_CHECK(pieceServe(&fake, SCENE3D_PIECE_ROOF_GABLE, 0, &wide));
+
+    /* No provider: none. */
+    s = scene3dSkinCreate();
+    UT_CHECK(s != NULL);
+    scene3dSkinPieces(s, &set);
+    UT_CHECK(!scene3dPieceSetAny(&set));
+    memset(&p, 0, sizeof(p));
+    p.fetch = pieceFetch;
+    p.note = pieceNote;
+    p.ctx = &fake;
+    scene3dSkinSetProvider(s, &p);
+    scene3dSkinPieces(s, &set);
+    UT_CHECK(scene3dPieceSetAny(&set));
+    UT_CHECK_MSG(set.variants[SCENE3D_PIECE_FACADE_BAY] == 2, "%d bays",
+                 set.variants[SCENE3D_PIECE_FACADE_BAY]);
+    UT_CHECK(set.variants[SCENE3D_PIECE_WRECK_WALL] == 1);
+    UT_CHECK(set.variants[SCENE3D_PIECE_ROOF_GABLE] == 0);
+    UT_CHECK(set.variants[SCENE3D_PIECE_WALL_POST] == 0);
+    UT_CHECK(pieceFileOf(&fake, SCENE3D_PIECE_ROOF_GABLE, 0)->refused);
+    UT_CHECK(!pieceFileOf(&fake, SCENE3D_PIECE_FACADE_BAY, 0)->refused);
+    UT_CHECK(pieceFileOf(&fake, SCENE3D_PIECE_FACADE_BAY, 3)->notes == 0);
+
+    /* A bay as it is, and read again for its shades: no team part, no
+       rims. */
+    UT_CHECK(scene3dSkinBuildModel(s, &got, SCENE3D_GLTF_PIECE,
+                                   SCENE3D_PIECE_FACADE_BAY *
+                                       SCENE3D_PIECE_VARIANTS,
+                                   NULL, NULL));
+    UT_CHECK(scene3dSkinBuildModel(s, &ref, SCENE3D_GLTF_PIECE_REF,
+                                   SCENE3D_PIECE_FACADE_BAY *
+                                       SCENE3D_PIECE_VARIANTS,
+                                   NULL, NULL));
+    UT_CHECK(got.vertCount == 24 && ref.vertCount == got.vertCount);
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK(memcmp(got.verts[i].rgba, kOwn, 4) == 0);
+        UT_CHECK(memcmp(ref.verts[i].rgba, kOwn, 4) == 0);
+        UT_CHECK(ref.verts[i].uv[0] == 0.0f);
+        UT_CHECK(memcmp(got.verts[i].pos, ref.verts[i].pos,
+                        sizeof(got.verts[i].pos)) == 0);
+    }
+    /* The wreck's wall: white and black, every point a rim. */
+    scene3dMeshClear(&got);
+    scene3dMeshClear(&ref);
+    UT_CHECK(scene3dSkinBuildModel(s, &got, SCENE3D_GLTF_PIECE,
+                                   SCENE3D_PIECE_WRECK_WALL *
+                                       SCENE3D_PIECE_VARIANTS,
+                                   NULL, NULL));
+    UT_CHECK(scene3dSkinBuildModel(s, &ref, SCENE3D_GLTF_PIECE_REF,
+                                   SCENE3D_PIECE_WRECK_WALL *
+                                       SCENE3D_PIECE_VARIANTS,
+                                   NULL, NULL));
+    UT_CHECK(ref.vertCount == got.vertCount && got.vertCount > 0);
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK(got.verts[i].rgba[0] == 255 && got.verts[i].rgba[1] == 255);
+        UT_CHECK(ref.verts[i].rgba[0] == 0 && ref.verts[i].rgba[2] == 0);
+        UT_CHECK(ref.verts[i].uv[0] == 1.0f);
+        /* The masonry it is named, rim or not. */
+        UT_CHECK(fabsf(sqrtf(got.verts[i].normal[0] * got.verts[i].normal[0] +
+                             got.verts[i].normal[1] * got.verts[i].normal[1] +
+                             got.verts[i].normal[2] * got.verts[i].normal[2]) -
+                       SCENE3D_MATERIAL_MASONRY) < 1e-3f);
+    }
+    /* A piece it does not give, a variant past those it gives and the
+       refused gable: nothing, and no built-in. */
+    scene3dMeshClear(&got);
+    UT_CHECK(!scene3dSkinBuildModel(s, &got, SCENE3D_GLTF_PIECE,
+                                    SCENE3D_PIECE_WALL_POST *
+                                        SCENE3D_PIECE_VARIANTS,
+                                    NULL, NULL));
+    UT_CHECK(!scene3dSkinBuildModel(s, &got, SCENE3D_GLTF_PIECE,
+                                    SCENE3D_PIECE_FACADE_BAY *
+                                            SCENE3D_PIECE_VARIANTS + 2,
+                                    NULL, NULL));
+    UT_CHECK(!scene3dSkinBuildModel(s, &got, SCENE3D_GLTF_PIECE_REF,
+                                    SCENE3D_PIECE_ROOF_GABLE *
+                                        SCENE3D_PIECE_VARIANTS,
+                                    NULL, NULL));
+    UT_CHECK(got.vertCount == 0);
+
+done:
+    scene3dSkinDestroy(s);
+    for (i = 0; i < (uint32_t)fake.count; i++) free(fake.file[i].data);
+    scene3dGltfBufferFree(&plain);
+    scene3dGltfBufferFree(&team);
+    scene3dGltfBufferFree(&wide);
+    scene3dMeshFree(&m);
+    scene3dMeshFree(&got);
+    scene3dMeshFree(&ref);
+    return rc;
+}
+
+/* ---- the ground taking pieces ---- */
+
+#define PCX 2
+#define PCY 3
+#define PX0 (PCX * SCENE3D_CHUNK_SQUARES)
+#define PY0 (PCY * SCENE3D_CHUNK_SQUARES)
+
+/* A chunk of live grass. */
+static OverviewMap *pieceMap(void) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    int x, y;
+    if (om == NULL) return NULL;
+    scene3dGroundSetDetail(false);
+    memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
+    for (x = PX0; x < PX0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = PY0; y < PY0 + SCENE3D_CHUNK_SQUARES; y++) {
+            om->tile[x][y] = GRASS;
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    return om;
+}
+
+/* What the fake model builder gives: a slab along the north side in its own
+ * colour (kMark), and a team slab in front of it, white read and black for
+ * its shades; a wreck's wall whose top corners are rims. */
+static const uint8_t kMark[4] = { 1, 2, 3, 255 };
+static const uint8_t kWhite4[4] = { 255, 255, 255, 255 };
+
+typedef struct PieceModels {
+    bool give;   /* build anything at all */
+    int  calls;
+} PieceModels;
+
+static bool pieceModelFn(void *ctx, Scene3dMesh *out, int kind, int param,
+                         const uint8_t colour[4], unsigned *image) {
+    PieceModels *pm = (PieceModels *)ctx;
+    int piece = param / SCENE3D_PIECE_VARIANTS;
+    bool isRef = kind == SCENE3D_GLTF_PIECE_REF;
+    uint32_t first = out->vertCount, i;
+    (void)colour;
+    if (image != NULL) *image = 0;
+    pm->calls++;
+    if (kind != SCENE3D_GLTF_PIECE && !isRef) return false;
+    if (!pm->give) return false;
+    if (piece == SCENE3D_PIECE_WRECK_WALL) {
+        /* A quad along the north side, its top corners rims at y 0.5. */
+        static const float pos[4][3] = { { 0.0f, -0.2f, 0.0f },
+                                         { 0.0f, 0.5f, 0.0f },
+                                         { 1.0f, 0.5f, 0.0f },
+                                         { 1.0f, -0.2f, 0.0f } };
+        if (!scene3dMeshReserve(out, 4, 6)) return false;
+        for (i = 0; i < 4; i++) {
+            Scene3dVertex *v = &out->verts[out->vertCount++];
+            memset(v, 0, sizeof(*v));
+            memcpy(v->pos, pos[i], sizeof(v->pos));
+            v->normal[2] = -SCENE3D_MATERIAL_MASONRY;
+            memcpy(v->rgba, kMark, 4);
+            v->uv[0] = isRef && pos[i][1] > 0.0f ? 1.0f : SCENE3D_UV_NONE;
+            v->uv[1] = isRef ? 0.0f : SCENE3D_UV_NONE;
+            v->tag[0] = SCENE3D_TAG_NONE;
+        }
+        out->indices[out->indexCount++] = first;
+        out->indices[out->indexCount++] = first + 1;
+        out->indices[out->indexCount++] = first + 2;
+        out->indices[out->indexCount++] = first;
+        out->indices[out->indexCount++] = first + 2;
+        out->indices[out->indexCount++] = first + 3;
+        return true;
+    }
+    {
+        const float lo[3] = { 0.0f, -0.2f, 0.0f }, hi[3] = { 1.0f, 0.5f, 0.05f };
+        const float tlo[3] = { 0.2f, 0.0f, -0.02f },
+                    thi[3] = { 0.8f, 0.3f, 0.0f };
+        uint8_t black[4] = { 0, 0, 0, 255 };
+        if (!scene3dMeshAddBox(out, lo, hi, kMark, SCENE3D_FACE_ALL) ||
+            !scene3dMeshAddBox(out, tlo, thi, isRef ? black : kWhite4,
+                               SCENE3D_FACE_ALL)) {
+            return false;
+        }
+        for (i = first; i < out->vertCount; i++) {
+            out->verts[i].uv[0] = isRef ? 0.0f : SCENE3D_UV_NONE;
+            out->verts[i].uv[1] = isRef ? 0.0f : SCENE3D_UV_NONE;
+        }
+    }
+    return true;
+}
+
+static bool meshSameAs(const Scene3dMesh *a, const Scene3dMesh *b) {
+    return a->vertCount == b->vertCount && a->indexCount == b->indexCount &&
+           memcmp(a->verts, b->verts, sizeof(Scene3dVertex) * a->vertCount) ==
+               0 &&
+           memcmp(a->indices, b->indices, sizeof(uint32_t) * a->indexCount) ==
+               0;
+}
+
+static uint32_t countColour(const Scene3dMesh *m, const uint8_t rgb[3]) {
+    uint32_t i, n = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        if (memcmp(m->verts[i].rgba, rgb, 3) == 0) n++;
+    }
+    return n;
+}
+
+/* The ground with a skin's pieces: a chunk built exactly as before with no
+ * pieces, with pieces a model builder builds nothing for, and with the
+ * built-in rules given; the plain look's sides of a block of four
+ * buildings each a facade_bay, turned to face out, its team part in the
+ * wall's colour; and a wreck's walls meeting at their rims. */
+int run_scene3d_ground_pieces(void) {
+    static const uint8_t kWall[3] = { 172, 112, 82 }; /* the built-in wall */
+    OverviewMap *om = pieceMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    Scene3dMesh builtIn, got;
+    Scene3dPieceSet set;
+    Scene3dBuildings rules;
+    PieceModels models;
+    uint32_t i, mark;
+    int rc = 0, pass;
+
+    scene3dMeshInit(&builtIn);
+    scene3dMeshInit(&got);
+    UT_CHECK(om != NULL && seen != NULL);
+    memset(&models, 0, sizeof(models));
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetDetail(seen, false);
+    /* A block of four buildings, a wreck and a rubble square. */
+    om->tile[PX0 + 4][PY0 + 4] = BUILDING;
+    om->tile[PX0 + 5][PY0 + 4] = BUILDING;
+    om->tile[PX0 + 4][PY0 + 5] = BUILDING;
+    om->tile[PX0 + 5][PY0 + 5] = BUILDING;
+    om->tile[PX0 + 10][PY0 + 10] = HALFBUILDING;
+    om->tile[PX0 + 12][PY0 + 4] = RUBBLE;
+
+    for (pass = 0; pass < 2; pass++) {
+        bool miniature = pass == 1;
+        UT_CHECK(scene3dGroundSeenSetMiniature(seen, miniature) == miniature);
+        scene3dGroundSeenSetModels(seen, pieceModelFn, &models);
+        scene3dGroundSeenSetPieces(seen, NULL);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &builtIn, om, NULL, NULL, PCX,
+                                           PCY, SCENE3D_GROUND_STYLE_PAINTED));
+        UT_CHECK(countColour(&builtIn, kMark) == 0);
+
+        /* The built-in rules given are none given. */
+        scene3dBuildingsBuiltIn(&rules);
+        UT_CHECK(!scene3dGroundSeenSetBuildings(seen, &rules));
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        UT_CHECK_MSG(meshSameAs(&got, &builtIn), "pass %d", pass);
+
+        /* Every piece given, but the builder builds none: as before. */
+        memset(&set, 0, sizeof(set));
+        for (i = 0; i < SCENE3D_PIECES; i++) set.variants[i] = 1;
+        UT_CHECK(scene3dGroundSeenSetPieces(seen, &set));
+        models.give = false;
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        UT_CHECK_MSG(meshSameAs(&got, &builtIn), "pass %d", pass);
+        models.give = true;
+
+        /* The sides: two to each of the four squares, each a slab facing
+           out; in the plain look the bays alone, and in the miniature look
+           with the doors. */
+        memset(&set, 0, sizeof(set));
+        set.variants[SCENE3D_PIECE_FACADE_BAY] = 1;
+        set.variants[SCENE3D_PIECE_FACADE_DOOR] = 1;
+        scene3dGroundSeenSetPieces(seen, &set);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        mark = countColour(&got, kMark);
+        UT_CHECK_MSG(mark == 8u * 24u, "pass %d: %u marked", pass, mark);
+        for (i = 0; i < got.vertCount; i++) {
+            const Scene3dVertex *v = &got.verts[i];
+            float fx, fz, edge;
+            if (memcmp(v->rgba, kMark, 3) != 0) continue;
+            fx = v->pos[0] - (float)(PX0 + 4);
+            fz = v->pos[2] - (float)(PY0 + 4);
+            /* Within the block, and on its outside. */
+            UT_CHECK(fx >= -1e-4f && fx <= 2.0f + 1e-4f);
+            UT_CHECK(fz >= -1e-4f && fz <= 2.0f + 1e-4f);
+            edge = fminf(fminf(fx, 2.0f - fx), fminf(fz, 2.0f - fz));
+            UT_CHECK_MSG(edge <= 0.05f + 1e-4f, "%f in", edge);
+            /* Its foot stretched down to the ground, which is level at 0. */
+            UT_CHECK(v->pos[1] >= -1e-4f && v->pos[1] <= 0.5f + 1e-4f);
+        }
+        if (!miniature) {
+            /* The team part in the wall's colour, in the plain look. */
+            UT_CHECK(countColour(&got, kWall) >= 8u * 24u);
+            UT_CHECK(countColour(&got, kWhite4) == 0);
+        }
+
+        /* The wreck's walls meet at the square's corners: the two rims at
+           each corner are the same height, which is the corner's and not
+           the piece's own. */
+        memset(&set, 0, sizeof(set));
+        set.variants[SCENE3D_PIECE_WRECK_WALL] = 1;
+        scene3dGroundSeenSetPieces(seen, &set);
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        {
+            float cornerY[2][2];
+            int seenAt[2][2];
+            memset(seenAt, 0, sizeof(seenAt));
+            for (i = 0; i < got.vertCount; i++) {
+                const Scene3dVertex *v = &got.verts[i];
+                int cx, cz;
+                if (memcmp(v->rgba, kMark, 3) != 0 || v->pos[1] <= 0.0f) {
+                    continue;
+                }
+                cx = (int)lroundf(v->pos[0]) - (PX0 + 10);
+                cz = (int)lroundf(v->pos[2]) - (PY0 + 10);
+                UT_CHECK(cx >= 0 && cx <= 1 && cz >= 0 && cz <= 1);
+                UT_CHECK(v->pos[1] != 0.5f);
+                if (seenAt[cx][cz]++ == 0) {
+                    cornerY[cx][cz] = v->pos[1];
+                } else {
+                    UT_CHECK_MSG(v->pos[1] == cornerY[cx][cz],
+                                 "corner %d,%d: %f and %f", cx, cz,
+                                 v->pos[1], cornerY[cx][cz]);
+                }
+            }
+            UT_CHECK(seenAt[0][0] == 2 && seenAt[1][0] == 2 &&
+                     seenAt[0][1] == 2 && seenAt[1][1] == 2);
+        }
+
+        /* No pieces again: as before. */
+        UT_CHECK(scene3dGroundSeenSetPieces(seen, NULL));
+        UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                           SCENE3D_GROUND_STYLE_PAINTED));
+        UT_CHECK(meshSameAs(&got, &builtIn));
+    }
+
+done:
+    scene3dMeshFree(&builtIn);
+    scene3dMeshFree(&got);
+    free(seen);
+    free(om);
+    return rc;
+}
+
+/* The rules change what the miniature look builds, and back. */
+int run_scene3d_ground_rules(void) {
+    OverviewMap *om = pieceMap();
+    Scene3dGroundSeen *seen = (Scene3dGroundSeen *)calloc(1, sizeof(*seen));
+    Scene3dMesh builtIn, got;
+    Scene3dBuildings rules;
+    int rc = 0, x, y;
+
+    scene3dMeshInit(&builtIn);
+    scene3dMeshInit(&got);
+    UT_CHECK(om != NULL && seen != NULL);
+    scene3dGroundSeenReset(seen);
+    scene3dGroundSeenSetDetail(seen, false);
+    scene3dGroundSeenSetMiniature(seen, true);
+    for (x = PX0 + 2; x < PX0 + 12; x++) {
+        for (y = PY0 + 2; y < PY0 + 5; y++) om->tile[x][y] = BUILDING;
+    }
+    om->tile[PX0 + 3][PY0 + 8] = HALFBUILDING;
+    UT_CHECK(scene3dGroundBuildChunkIn(seen, &builtIn, om, NULL, NULL, PCX, PCY,
+                                       SCENE3D_GROUND_STYLE_PAINTED));
+
+    scene3dBuildingsBuiltIn(&rules);
+    rules.storeys = 3;
+    UT_CHECK(scene3dGroundSeenSetBuildings(seen, &rules));
+    UT_CHECK(!scene3dGroundSeenSetBuildings(seen, &rules));
+    UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                       SCENE3D_GROUND_STYLE_PAINTED));
+    UT_CHECK(!meshSameAs(&got, &builtIn));
+
+    scene3dBuildingsBuiltIn(&rules);
+    rules.rubbleAmount = 0.0f;
+    rules.rubbleSpill = 0.0f;
+    UT_CHECK(scene3dGroundSeenSetBuildings(seen, &rules));
+    UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                       SCENE3D_GROUND_STYLE_PAINTED));
+    UT_CHECK(got.vertCount < builtIn.vertCount);
+
+    UT_CHECK(scene3dGroundSeenSetBuildings(seen, NULL));
+    UT_CHECK(scene3dGroundBuildChunkIn(seen, &got, om, NULL, NULL, PCX, PCY,
+                                       SCENE3D_GROUND_STYLE_PAINTED));
+    UT_CHECK(meshSameAs(&got, &builtIn));
+
+done:
+    scene3dMeshFree(&builtIn);
+    scene3dMeshFree(&got);
+    free(seen);
+    free(om);
+    return rc;
+}

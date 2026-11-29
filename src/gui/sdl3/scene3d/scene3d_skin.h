@@ -410,6 +410,16 @@ bool scene3dSkinBuildModelFull(void *ctx, Scene3dMesh *out, int kind,
  * where there are no wing vertices. */
 bool scene3dSkinPoseBird(Scene3dMesh *m, uint32_t first, int param);
 
+/* How many variants of each building piece the skin gives
+ * (scene3d_pieces.h): build_<name>.glb and on from build_<name>_2.glb, up to
+ * the first that is missing or refused, each read and checked now. All 0 for
+ * a skin with no provider. A skin's piece is built through
+ * scene3dSkinBuildModel as SCENE3D_GLTF_PIECE and SCENE3D_GLTF_PIECE_REF
+ * (scene3d_gltf.h), and builds nothing where the skin has no such file: the
+ * ground builds that piece itself. */
+struct Scene3dPieceSet;
+void scene3dSkinPieces(Scene3dSkin *s, struct Scene3dPieceSet *out);
+
 /* Whether the skin's trees are drawn (see Trees), finding out the first time
  * it is asked, and how many variants it supplies, in *variants when not
  * NULL (0 for the built-in trees). */

@@ -888,6 +888,7 @@ static void shotReadLook(const char *folder) {
   size_t len = 0;
   SkinScene3d section;
   SkinScene3dPalette palette;
+  SkinScene3dBuildings buildings;
   void *text;
   int count;
   snprintf(path, sizeof path, "%s/skin.ini", folder);
@@ -895,11 +896,20 @@ static void shotReadLook(const char *folder) {
   skinScene3dParseIni((const char *)text, text != NULL ? len : 0, &section);
   skinScene3dPaletteParseIni((const char *)text, text != NULL ? len : 0,
                              &palette);
+  skinScene3dBuildingsParseIni((const char *)text, text != NULL ? len : 0,
+                               &buildings);
   SDL_free(text);
   scene3dLookFromSkin(&gLook, &section);
   scene3dLookSetPalette(&gLook, &palette);
+  scene3dLookSetBuildings(&gLook, &buildings);
   scene3dGroundSetColours(scene3dLookGround(&gLook));
   scene3dGroundSetPalette(scene3dLookPalette(&gLook));
+  scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
+  if (skinScene3dBuildingsCount(&buildings) > 0) {
+    printf("skin: %d rule%s from [Scene3dBuildings]\n",
+           skinScene3dBuildingsCount(&buildings),
+           skinScene3dBuildingsCount(&buildings) == 1 ? "" : "s");
+  }
   if (skinScene3dPaletteCount(&palette) > 0) {
     printf("skin: %d palette entr%s from [Scene3dPalette]\n",
            skinScene3dPaletteCount(&palette),
@@ -4977,6 +4987,17 @@ int main(int argc, char **argv) {
     scene3dGroundSetModels(gFullModels ? scene3dSkinBuildModelFull
                                        : scene3dSkinBuildModel,
                            gSkin);
+    /* And the building pieces it gives. */
+    {
+      Scene3dPieceSet pieces;
+      int p, count = 0;
+      scene3dSkinPieces(gSkin, &pieces);
+      scene3dGroundSetPieces(&pieces);
+      for (p = 0; p < SCENE3D_PIECES; p++) count += pieces.variants[p] > 0;
+      if (count > 0) {
+        printf("skin: %d building piece%s\n", count, count == 1 ? "" : "s");
+      }
+    }
   } else if (gFullModels) {
     /* In the miniature look the ground's are the fuller built-in ones, as
        the game's view has them. */

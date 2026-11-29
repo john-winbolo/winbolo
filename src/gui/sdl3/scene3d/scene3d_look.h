@@ -100,6 +100,7 @@
 #include "scene3d_ground.h"
 #include "scene3d_gpu.h"
 #include "scene3d_models.h"
+#include "scene3d_pieces.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -158,6 +159,11 @@ typedef struct Scene3dLook {
   /* The miniature look's material for each slot (SCENE3D_MATSLOT_* in
    * scene3d_types.h, WallMaterial and the rest), 0 the built-in. */
   uint8_t              materials[SCENE3D_MATSLOTS];
+  /* The rules its buildings are laid out by: the built-in ones but for the
+   * entries the skin's [Scene3dBuildings] names, and whether those differ
+   * from the built-in. */
+  bool                 haveBuildings;
+  Scene3dBuildings     buildings;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north
@@ -190,6 +196,16 @@ void scene3dLookFromSkin(Scene3dLook *look, const struct SkinScene3d *skin);
 struct SkinScene3dPalette;
 void scene3dLookSetPalette(Scene3dLook *look,
                            const struct SkinScene3dPalette *skin);
+
+/* Puts a skin's [Scene3dBuildings] section into a look: the built-in rules
+ * with each entry the section names in their place, held to their ranges.
+ * NULL, or a section that names nothing, leaves the built-in rules. */
+struct SkinScene3dBuildings;
+void scene3dLookSetBuildings(Scene3dLook *look,
+                             const struct SkinScene3dBuildings *skin);
+
+/* The rules a look lays its buildings out by, NULL for the built-in ones. */
+const Scene3dBuildings *scene3dLookBuildings(const Scene3dLook *look);
 
 /* The palette a look draws in, NULL for the built-in one. */
 const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look);

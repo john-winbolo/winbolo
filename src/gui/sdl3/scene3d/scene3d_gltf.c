@@ -1383,6 +1383,8 @@ typedef struct ReadMat {
   bool             team;      /* coloured by shade of the team colour */
   Scene3dGltfShade shade;
   bool             glow;      /* "facing_glow": a facing part that glows */
+  bool             rim;       /* "_rim": a piece's part whose ends take the
+                                 height they share with a neighbour */
   float            factor[4]; /* baseColorFactor */
   int              alphaMode; /* READ_ALPHA_* */
   float            cutoff;    /* alphaCutoff, for READ_ALPHA_MASK */
@@ -1425,6 +1427,8 @@ typedef struct Reader {
   uint8_t       *work;    /* by vertex: the material to work its tag out for,
                              or WORK_NONE */
   uint8_t       *side;    /* by vertex: its material's side */
+  uint8_t       *rim;     /* by vertex: 1 in a "_rim" part, read for
+                             scene3dGltfReadRims alone; NULL otherwise */
   uint32_t       prims;
   Scene3dMesh   *out;
   const char    *why;
@@ -1776,6 +1780,7 @@ static void parseName(ReadMat *m, const char *name) {
   m->noNormal = false;
   m->team = false;
   m->glow = false;
+  m->rim = false;
   n = strlen(name);
   if (n >= sizeof(s)) return;
   for (i = 0; i <= n; i++) {
@@ -1793,6 +1798,12 @@ static void parseName(ReadMat *m, const char *name) {
     n -= 10;
     s[n] = '\0';
     m->noNormal = true;
+  }
+  /* A piece's part whose ends meet its neighbour's (scene3d_pieces.h). */
+  if (n >= 4 && strcmp(s + n - 4, "_rim") == 0) {
+    n -= 4;
+    s[n] = '\0';
+    m->rim = true;
   }
   /* The colour is the part from "team" on. */
   if (strncmp(s, "team", 4) == 0 && (s[4] == '\0' || s[4] == '_')) {
@@ -2496,6 +2507,7 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       }
     }
     r->work[first + i] = WORK_NONE;
+    if (r->rim != NULL) r->rim[first + i] = mat->rim ? 1u : 0u;
     /* A track's side: by its name, or as the drawer has it by x. */
     r->side[first + i] = (uint8_t)(mat->side != 0 ? mat->side
                                    : v->pos[0] < 0.0f ? 1 : 2);
@@ -3431,7 +3443,7 @@ static bool readRoot(Reader *r, const cJSON *root) {
 static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
                     const uint8_t team[4], const char **reason, bool textured,
                     Scene3dGltfImage *image, Scene3dGltfMaps *maps,
-                    bool pixels) {
+                    bool pixels, bool rims) {
   Reader r;
   cJSON *root = NULL;
   const char *unused;
@@ -3456,6 +3468,10 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
   r.normalImg = r.finishImg = -1;
   r.normalScale = r.metal = r.rough = 1.0f;
   r.mapsOut = maps;
+  if (rims) {
+    r.rim = (uint8_t *)calloc(SCENE3D_GLTF_READ_VERTS_MAX, 1);
+    if (r.rim == NULL) fail(&r, "out of memory");
+  }
   if (image != NULL) {
     image->rgba = NULL;
     image->width = image->height = 0;
@@ -3465,7 +3481,9 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
     maps->normalScale = 1.0f;
   }
 
-  if (data == NULL || size < 12) {
+  if (rims && r.rim == NULL) {
+    /* Out of memory, said above. */
+  } else if (data == NULL || size < 12) {
     fail(&r, "too short for a glTF binary file");
   } else if (size > SCENE3D_GLTF_READ_FILE_MAX) {
     fail(&r, "the file is over the size limit");
@@ -3506,6 +3524,16 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
     }
   }
   cJSON_Delete(root);
+  if (ok && r.rim != NULL) {
+    /* Each vertex's mark where its coordinates were, which the caller
+       never draws. */
+    uint32_t i;
+    for (i = 0; i < out->vertCount; i++) {
+      out->verts[i].uv[0] = (float)r.rim[i];
+      out->verts[i].uv[1] = 0.0f;
+    }
+  }
+  free(r.rim);
   free((void *)r.acc);
   free((void *)r.view);
   free((void *)r.mesh);
@@ -3527,20 +3555,29 @@ static bool readGlb(Scene3dMesh *out, const uint8_t *data, size_t size,
 
 bool scene3dGltfRead(Scene3dMesh *out, const uint8_t *data, size_t size,
                      const uint8_t team[4], const char **reason) {
-  return readGlb(out, data, size, team, reason, false, NULL, NULL, false);
+  return readGlb(out, data, size, team, reason, false, NULL, NULL, false,
+                 false);
+}
+
+bool scene3dGltfReadRims(Scene3dMesh *out, const uint8_t *data, size_t size,
+                         const uint8_t team[4], const char **reason) {
+  return readGlb(out, data, size, team, reason, true, NULL, NULL, false,
+                 true);
 }
 
 bool scene3dGltfReadImage(Scene3dMesh *out, Scene3dGltfImage *image,
                           bool pixels, const uint8_t *data, size_t size,
                           const uint8_t team[4], const char **reason) {
-  return readGlb(out, data, size, team, reason, true, image, NULL, pixels);
+  return readGlb(out, data, size, team, reason, true, image, NULL, pixels,
+                 false);
 }
 
 bool scene3dGltfReadMaps(Scene3dMesh *out, Scene3dGltfImage *image,
                          Scene3dGltfMaps *maps, bool pixels,
                          const uint8_t *data, size_t size,
                          const uint8_t team[4], const char **reason) {
-  return readGlb(out, data, size, team, reason, true, image, maps, pixels);
+  return readGlb(out, data, size, team, reason, true, image, maps, pixels,
+                 false);
 }
 
 bool scene3dGltfDecodeImage(const uint8_t *data, size_t size,

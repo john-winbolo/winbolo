@@ -3469,6 +3469,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
     src/gui/sdl3/scene3d/scene3d_look.c
+    src/gui/sdl3/scene3d/scene3d_pieces.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5256,6 +5257,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # A skin's look of the 3D view's world: the palette, the named materials
     # and the view's blurs a skin may choose.
     tests/unit/test_skin_scene3d_look.c
+    # A skin's buildings: its [Scene3dBuildings] rules and its building
+    # pieces, read by the skin and taken by the ground.
+    tests/unit/test_scene3d_pieces.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
@@ -8763,6 +8767,10 @@ set(_unit_test_names
     scene3d_skin_trees_anchors
     scene3d_skin_trees_images
     scene3d_skin_trees_image_alpha
+    skin_scene3d_buildings
+    scene3d_pieces_skin
+    scene3d_ground_pieces
+    scene3d_ground_rules
     scene3d_ground_tiles
     scene3d_ground_pill_under
     scene3d_ground_counts

@@ -39,6 +39,7 @@
 #include <stdint.h>
 
 #include "scene3d/scene3d_palette_names.h"
+#include "scene3d/scene3d_pieces.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -264,6 +265,35 @@ typedef struct SkinScene3dPalette {
     uint8_t numberSet[SCENE3D_PAL_NUMBERS];
 } SkinScene3dPalette;
 
+/* [Scene3dBuildings] section of skin.ini: the rules the 3D view lays its
+   buildings out by (Scene3dBuildings in scene3d/scene3d_pieces.h, where
+   each is said), by name: LotSizeMin, LotSizeMax, LotSplit, FlatRoofs,
+   TankRoofs, PitchedRoofs, HutRoofs, WallRun, Storeys, Doors, Chimneys and
+   RoofProps, whole numbers, and RubbleSpill and RubbleAmount. Each is a
+   number inside its range (SCENE3D_BUILD_*) or SKIN_NUMBER_NONE; a number
+   outside its range is held to it, and a whole number's is rounded to the
+   nearest. Each entry stands on its own. */
+#define SKIN_SCENE3D_BUILDINGS 14
+typedef struct SkinScene3dBuildings {
+    float value[SKIN_SCENE3D_BUILDINGS]; /* in the order above */
+} SkinScene3dBuildings;
+
+/* The entries' places in it. */
+#define SKIN_BUILD_LOT_SIZE_MIN  0
+#define SKIN_BUILD_LOT_SIZE_MAX  1
+#define SKIN_BUILD_LOT_SPLIT     2
+#define SKIN_BUILD_FLAT_ROOFS    3
+#define SKIN_BUILD_TANK_ROOFS    4
+#define SKIN_BUILD_PITCHED_ROOFS 5
+#define SKIN_BUILD_HUT_ROOFS     6
+#define SKIN_BUILD_WALL_RUN      7
+#define SKIN_BUILD_STOREYS       8
+#define SKIN_BUILD_DOORS         9
+#define SKIN_BUILD_CHIMNEYS      10
+#define SKIN_BUILD_ROOF_PROPS    11
+#define SKIN_BUILD_RUBBLE_SPILL  12
+#define SKIN_BUILD_RUBBLE_AMOUNT 13
+
 /*********************************************************
  * NAME:          skinScene3dClear
  * PURPOSE:
@@ -339,6 +369,40 @@ void skinScene3dPaletteParseIni(const char *text, size_t len,
  *   once.
  *********************************************************/
 int skinScene3dPaletteCount(const SkinScene3dPalette *in);
+
+/*********************************************************
+ * NAME:          skinScene3dBuildingsClear
+ * PURPOSE:
+ *   Every entry of a [Scene3dBuildings] section absent.
+ *********************************************************/
+void skinScene3dBuildingsClear(SkinScene3dBuildings *out);
+
+/*********************************************************
+ * NAME:          skinScene3dBuildingsApplyKey
+ * PURPOSE:
+ *   Sets the entry key names from value, the key matched
+ *   without regard to case. A number that does not read
+ *   leaves the entry as it was. True when the key is one of
+ *   the section's, whatever the value.
+ *********************************************************/
+bool skinScene3dBuildingsApplyKey(SkinScene3dBuildings *out, const char *key,
+                                  const char *value);
+
+/*********************************************************
+ * NAME:          skinScene3dBuildingsParseIni
+ * PURPOSE:
+ *   Clears out and fills it from the [Scene3dBuildings]
+ *   section of skin.ini's text, as skinScene3dParseIni.
+ *********************************************************/
+void skinScene3dBuildingsParseIni(const char *text, size_t len,
+                                  SkinScene3dBuildings *out);
+
+/*********************************************************
+ * NAME:          skinScene3dBuildingsCount
+ * PURPOSE:
+ *   How many entries are set.
+ *********************************************************/
+int skinScene3dBuildingsCount(const SkinScene3dBuildings *in);
 
 /*********************************************************
  * NAME:          skinParseColour

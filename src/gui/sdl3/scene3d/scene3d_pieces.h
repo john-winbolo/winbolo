@@ -1,0 +1,266 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Scene3D Pieces
+ *Filename:      scene3d_pieces.h
+ *Purpose:
+ *  The pieces a skin may build the 3D view's buildings,
+ *  walls and damage from, and the rules a skin may give
+ *  the way the buildings are laid out.
+ *
+ *  Pieces
+ *    A piece is one model file in the skin's 3d folder,
+ *    3d/build_<name>.glb, with up to nine more of the same
+ *    piece, build_<name>_2.glb to build_<name>_10.glb, of
+ *    which each square takes one by a hash of where it is.
+ *    The variants are counted from the first up to the
+ *    first that is missing. Each piece stands in for one
+ *    part of what the 3D view builds itself (the table in
+ *    scene3d_pieces.c), and every piece a skin does not
+ *    give is built as the 3D view builds it, so a skin may
+ *    give its roofs alone. Pieces are drawn in either look.
+ *
+ *    A piece is made for one map square: x east and z
+ *    south from 0 to 1 over the square, its north west
+ *    corner at the origin, and y up from the square's own
+ *    height, where a building stands. Every piece faces
+ *    north: a side of a building is the square's north
+ *    side seen from the north, a corner is its north west
+ *    corner, a wall runs east to west, and the ground
+ *    builder turns it by quarter turns to where it goes.
+ *    It lies within the square, from -0.02 to 1.02 each
+ *    way, and from -1 to 2 up. Its parts are named as the
+ *    model files' are (scene3d_gltf.h), and two names mean
+ *    more on a piece:
+ *      team       a part coloured by the team colour takes
+ *                 the colour of the building it is part of,
+ *                 in the shade the name gives: the wall's
+ *                 brick, the stone of its parapet, or its
+ *                 roof (each piece's own, in the table)
+ *      _rim       added to a part's name (masonry_rim,
+ *                 masonry_team_rim): its points above y 0 on
+ *                 the piece's west side (x 0) take the height
+ *                 of the broken top the square shares there
+ *                 with its neighbour, and those on the east
+ *                 side (x 1) the height there; points between,
+ *                 and its foot, keep their own. A wreck's walls and a breach in
+ *                 a wall meet their neighbours' this way.
+ *    A point below y 0 is a footing, stretched down to the
+ *    lowest ground round the square, the lowest point of
+ *    the piece going there. The pieces that lie on the
+ *    ground (PIECE_LIES) are laid over it instead, each
+ *    point its own height over the ground under it.
+ *
+ *  The layout
+ *    [Scene3dBuildings] in a skin's skin.ini gives the
+ *    rules the miniature look lays its buildings out by,
+ *    and the plain look the ones it has (Scene3dBuildings,
+ *    below). The squares that are buildings are the map's;
+ *    the rules only decide what each is built as.
+ *
+ *  No GPU in it, so the unit tests and the tools build it.
+ *********************************************************/
+
+#ifndef SCENE3D_PIECES_H
+#define SCENE3D_PIECES_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "scene3d_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* The pieces, in the order of their numbers. X(key, name, colour, lies). */
+#define SCENE3D_PIECE_LIST(X)                                      \
+  X(FACADE_BAY,     "facade_bay",     BRICK, false)                \
+  X(FACADE_DOOR,    "facade_door",    BRICK, false)                \
+  X(CORNER_OUTER,   "corner_outer",   BRICK, false)                \
+  X(CORNER_INNER,   "corner_inner",   BRICK, false)                \
+  X(ROOF_FLAT_MID,  "roof_flat_mid",  ROOF,  false)                \
+  X(PARAPET_SIDE,   "parapet_side",   STONE, false)                \
+  X(PARAPET_CORNER, "parapet_corner", STONE, false)                \
+  X(ROOF_PROP,      "roof_prop",      ROOF,  false)                \
+  X(ROOF_PITCH_MID, "roof_pitch_mid", ROOF,  false)                \
+  X(ROOF_GABLE,     "roof_gable",     BRICK, false)                \
+  X(ROOF_CHIMNEY,   "roof_chimney",   BRICK, false)                \
+  X(WALL_POST,      "wall_post",      BRICK, false)                \
+  X(WALL_END,       "wall_end",       BRICK, false)                \
+  X(WALL_STRAIGHT,  "wall_straight",  BRICK, false)                \
+  X(WALL_CORNER,    "wall_corner",    BRICK, false)                \
+  X(WALL_T,         "wall_t",         BRICK, false)                \
+  X(WALL_CROSS,     "wall_cross",     BRICK, false)                \
+  X(WALL_BREACH,    "wall_breach",    BRICK, false)                \
+  X(WRECK_FLOOR,    "wreck_floor",    BRICK, false)                \
+  X(WRECK_WALL,     "wreck_wall",     BRICK, false)                \
+  X(WRECK_INSIDE,   "wreck_inside",   BRICK, false)                \
+  X(SPILL_STRIP,    "spill_strip",    BRICK, true)                 \
+  X(RUBBLE_HEAP,    "rubble_heap",    BRICK, true)                 \
+  X(RUBBLE_WALL,    "rubble_wall",    BRICK, true)
+
+typedef enum Scene3dPiece {
+#define SCENE3D_PIECE_ENUM(key, name, colour, lies) SCENE3D_PIECE_##key,
+  SCENE3D_PIECE_LIST(SCENE3D_PIECE_ENUM)
+#undef SCENE3D_PIECE_ENUM
+  SCENE3D_PIECES
+} Scene3dPiece;
+
+/* The most variants of one piece. */
+#define SCENE3D_PIECE_VARIANTS 10
+
+/* What a piece's team parts take: the colour of the wall, of the stone along
+ * its top, or of the roof of the building it is part of. */
+#define SCENE3D_PIECE_BRICK 0
+#define SCENE3D_PIECE_STONE 1
+#define SCENE3D_PIECE_ROOF  2
+
+/* A piece's name, as its file has it ("facade_bay"); NULL for none. */
+const char *scene3dPieceName(int piece);
+
+/* What a piece's team parts take: SCENE3D_PIECE_BRICK and the rest. */
+int scene3dPieceColour(int piece);
+
+/* Whether a piece lies on the ground, each point over the ground under it,
+ * rather than standing at its square's height. */
+bool scene3dPieceLies(int piece);
+
+/* The file of a variant (0 the first, build_<name>.glb) of a piece, under
+ * the skin's 3d folder: "3d/build_facade_bay_2.glb". False where there is no
+ * such piece or variant or out is too small. */
+bool scene3dPieceFile(int piece, int variant, char *out, int size);
+
+/* Whether a piece's mesh lies inside its square as a piece must (Pieces,
+ * above). False, with *reason (when not NULL) saying why, where it does not
+ * or is empty or not finite. */
+bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason);
+
+/* How many variants of each piece a skin gives, 0 for a piece it does not
+ * give: the ground builds those itself. Zeroed whole for none. */
+typedef struct Scene3dPieceSet {
+  uint8_t variants[SCENE3D_PIECES];
+} Scene3dPieceSet;
+
+/* Whether a set gives any piece. NULL gives none. */
+bool scene3dPieceSetAny(const Scene3dPieceSet *set);
+
+/* The rules buildings are laid out by ([Scene3dBuildings] in a skin's
+ * skin.ini). Every entry holds a value inside its range (SCENE3D_BUILD_*);
+ * the built-in values are the ones the 3D view has always laid its buildings
+ * out by. Zeroed whole first, so that two compare by their bytes.
+ *   lotSizeMin, lotSizeMax  how many squares a lot of the miniature look
+ *                 may run each way: every lotSizeMax-th column and row of
+ *                 the map starts a new lot, and no lot is narrower than
+ *                 lotSizeMin. The squares of one lot share their brick,
+ *                 roof and windows.
+ *   lotSplit      one column (and row) in lotSplit starts a new lot
+ *                 between those; 1 makes each square a lot of its own
+ *                 where lotSizeMin lets it.
+ *   flatRoofs, tankRoofs, pitchedRoofs, hutRoofs
+ *                 the shares of the lots of the miniature look that have a
+ *                 flat roof, a flat roof with water tanks, a pitched roof
+ *                 and a flat roof with huts over the stairs, out of their
+ *                 sum. All 0 is all flat.
+ *   wallRun       how long a line of building one square thick must run to
+ *                 be a wall in the miniature look, not a row of houses.
+ *   storeys       how many storeys a building of the miniature look is,
+ *                 each a row of windows: the building's height is the
+ *                 game's, shared out among them.
+ *   doors         one side in `doors` of a building of the miniature look
+ *                 that looks out over open ground has a door, and one more
+ *                 in `doors` over a road; 0 for none.
+ *   chimneys      one pitched roof square in `chimneys` has a chimney; 0
+ *                 for none.
+ *   roofProps     how many flat roof squares in eight have something on
+ *                 them, a vent, plant or a skylight, in the miniature look
+ *                 (water tanks and huts go with their roofs); and in the
+ *                 plain look one roof square in five for 1 to 4, two in
+ *                 five for 5 to 8 and none for 0.
+ *   rubbleSpill   how far, in squares, broken brick lies out past the side
+ *                 of a wreck, and the bank at the foot of a breached wall
+ *                 to that share of its built-in reach.
+ *   rubbleAmount  how many loose pieces lie on rubble and round wrecks and
+ *                 breaches, times the built-in number. */
+typedef struct Scene3dBuildings {
+  int32_t lotSizeMin;
+  int32_t lotSizeMax;
+  int32_t lotSplit;
+  int32_t flatRoofs;
+  int32_t tankRoofs;
+  int32_t pitchedRoofs;
+  int32_t hutRoofs;
+  int32_t wallRun;
+  int32_t storeys;
+  int32_t doors;
+  int32_t chimneys;
+  int32_t roofProps;
+  float   rubbleSpill;
+  float   rubbleAmount;
+} Scene3dBuildings;
+
+/* The ranges, and the built-in values. */
+#define SCENE3D_BUILD_LOT_MIN        1
+#define SCENE3D_BUILD_LOT_MAX        8
+#define SCENE3D_BUILD_LOT_SIZE_MIN   1   /* built-in lotSizeMin */
+#define SCENE3D_BUILD_LOT_SIZE_MAX   4   /* built-in lotSizeMax */
+#define SCENE3D_BUILD_SPLIT_MIN      1
+#define SCENE3D_BUILD_SPLIT_MAX      16
+#define SCENE3D_BUILD_SPLIT          3
+#define SCENE3D_BUILD_SHARE_MIN      0
+#define SCENE3D_BUILD_SHARE_MAX      16
+#define SCENE3D_BUILD_FLAT_ROOFS     3
+#define SCENE3D_BUILD_TANK_ROOFS     1
+#define SCENE3D_BUILD_PITCHED_ROOFS  2
+#define SCENE3D_BUILD_HUT_ROOFS      2
+#define SCENE3D_BUILD_WALL_RUN_MIN   2
+#define SCENE3D_BUILD_WALL_RUN_MAX   9
+#define SCENE3D_BUILD_WALL_RUN       5
+#define SCENE3D_BUILD_STOREYS_MIN    1
+#define SCENE3D_BUILD_STOREYS_MAX    4
+#define SCENE3D_BUILD_STOREYS        2
+#define SCENE3D_BUILD_ODDS_MIN       0
+#define SCENE3D_BUILD_ODDS_MAX       12
+#define SCENE3D_BUILD_DOORS          3
+#define SCENE3D_BUILD_CHIMNEYS       3
+#define SCENE3D_BUILD_PROPS_MIN      0
+#define SCENE3D_BUILD_PROPS_MAX      8
+#define SCENE3D_BUILD_PROPS          4
+#define SCENE3D_BUILD_SPILL_MIN      0.0f
+#define SCENE3D_BUILD_SPILL_MAX      0.45f
+#define SCENE3D_BUILD_SPILL          0.15f
+#define SCENE3D_BUILD_AMOUNT_MIN     0.0f
+#define SCENE3D_BUILD_AMOUNT_MAX     3.0f
+#define SCENE3D_BUILD_AMOUNT         1.0f
+
+/* The built-in rules, zeroed whole first; and the same as a constant. */
+void scene3dBuildingsBuiltIn(Scene3dBuildings *out);
+extern const Scene3dBuildings kScene3dBuildingsBuiltIn;
+
+/* Whether rules are the built-in ones. NULL is. */
+bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b);
+
+/* Holds every entry to its range, and lotSizeMin to no more than
+ * lotSizeMax. */
+void scene3dBuildingsHold(Scene3dBuildings *b);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCENE3D_PIECES_H */

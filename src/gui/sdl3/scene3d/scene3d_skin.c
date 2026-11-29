@@ -31,9 +31,11 @@
 
 #include "scene3d_gltf.h"
 #include "scene3d_mesh.h"
+#include "scene3d_pieces.h"
 
-/* Room for every file of the skin set: the set has 46 that are read. */
-#define SKIN_FILES_MAX 48
+/* Room for every file of the skin set: the set has 46 that are read, and
+ * each variant of each building piece. */
+#define SKIN_FILES_MAX (48 + SCENE3D_PIECES * SCENE3D_PIECE_VARIANTS)
 #define SKIN_NAME_SIZE 64
 /* Room for a sentence the skin makes up to give the provider. */
 #define SKIN_SAID_SIZE 256
@@ -94,6 +96,8 @@ typedef struct SkinFile {
                                     solid */
   bool     burst;                /* one of the explosion's stages, which go
                                     together */
+  bool     piece;                /* a building piece, which stands in for
+                                    no built-in model */
   uint32_t imageHash;            /* a sum over its image's pixels, to find
                                     another file with the very same image */
   unsigned remarked;             /* REMARK_* the provider has been told */
@@ -504,7 +508,8 @@ static bool fileReady(Scene3dSkin *s, SkinFile *f) {
      colour. */
   if (!readImages(f, &s->read, &block, &width, &height, &hasNormal,
                   &hasFinish, &normalScale, &why) ||
-      !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why)) {
+      (f->piece ? !scene3dPieceSizeCheck(&s->read, &why)
+                : !scene3dGltfSizeCheck(&s->read, f->what, f->param, &why))) {
     free(block);
     refuse(s, f, why);
     return false;
@@ -1409,6 +1414,21 @@ Scene3dSkin *scene3dSkinCreate(void) {
     f->burst = m->what == (int)SCENE3D_MODEL_EXPLOSION;
   }
   free(list);
+  /* The building pieces, each variant a file of its own. */
+  for (i = 0; i < SCENE3D_PIECES * SCENE3D_PIECE_VARIANTS &&
+              s->fileCount < SKIN_FILES_MAX;
+       i++) {
+    SkinFile *f = &s->file[s->fileCount];
+    if (!scene3dPieceFile(i / SCENE3D_PIECE_VARIANTS,
+                          i % SCENE3D_PIECE_VARIANTS, f->name,
+                          (int)sizeof(f->name))) {
+      continue;
+    }
+    s->fileCount++;
+    f->what = SCENE3D_GLTF_PIECE;
+    f->param = i;
+    f->piece = true;
+  }
   return s;
 }
 
@@ -1505,6 +1525,41 @@ void scene3dSkinSetByteCap(Scene3dSkin *s, size_t cap) {
   settle(s, NULL);
 }
 
+/* ---- building pieces ---- */
+
+static const uint8_t kWhite[4] = { 255, 255, 255, 255 };
+static const uint8_t kBlack[4] = { 0, 0, 0, 255 };
+
+/* A piece's file read with its team parts in black and its rims marked
+ * (scene3dGltfReadRims), appended to out. */
+static bool pieceRefFromFile(Scene3dSkin *s, SkinFile *f, Scene3dMesh *out) {
+  const char *why = NULL;
+  if (!fileReady(s, f) || !fetch(s, f)) return false;
+  f->used = ++s->clock;
+  if (!scene3dGltfReadRims(&s->read, f->data, f->size, kBlack, &why)) {
+    refuse(s, f, why);
+    return false;
+  }
+  settle(s, f);
+  return scene3dMeshAppend(out, &s->read, NULL, NULL);
+}
+
+void scene3dSkinPieces(Scene3dSkin *s, Scene3dPieceSet *out) {
+  int p, v;
+  if (out == NULL) return;
+  memset(out, 0, sizeof(*out));
+  if (s == NULL || !s->haveProvider) return;
+  for (p = 0; p < SCENE3D_PIECES; p++) {
+    for (v = 0; v < SCENE3D_PIECE_VARIANTS; v++) {
+      SkinFile *f = findFile(s, SCENE3D_GLTF_PIECE,
+                             p * SCENE3D_PIECE_VARIANTS + v);
+      if (!fileReady(s, f)) break;
+      noteUsed(s, f);
+    }
+    out->variants[p] = (uint8_t)v;
+  }
+}
+
 /* Hands over f's image and maps, which imageReady has. */
 static void imageGive(Scene3dSkinImage *image, const SkinFile *f) {
   size_t plane = (size_t)f->imageW * (size_t)f->imageH * 4u;
@@ -1579,6 +1634,16 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     case SCENE3D_GLTF_TREE_TOP:
       ok = treeFromFile(s, out, treeForm((int)kind), param, &from);
       break;
+    case SCENE3D_GLTF_PIECE:
+      ok = fromFile(s, findFile(s, SCENE3D_GLTF_PIECE, param), out, kWhite,
+                    &from);
+      break;
+    case SCENE3D_GLTF_PIECE_REF:
+      /* Measured and never drawn: no image. */
+      if (pieceRefFromFile(s, findFile(s, SCENE3D_GLTF_PIECE, param), out)) {
+        return SCENE3D_SKIN_SKIN;
+      }
+      break;
     default:
       break;
   }
@@ -1626,7 +1691,9 @@ bool scene3dSkinBuildModel(void *ctx, Scene3dMesh *out, int kind, int param,
   Scene3dSkinImage got;
   bool ok;
   if (image != NULL) *image = 0;
-  if (kind < 0 || (kind >= (int)SCENE3D_MODEL_COUNT && treeForm(kind) < 0)) {
+  if (kind < 0 || (kind >= (int)SCENE3D_MODEL_COUNT && treeForm(kind) < 0 &&
+                   kind != SCENE3D_GLTF_PIECE &&
+                   kind != SCENE3D_GLTF_PIECE_REF)) {
     return false;
   }
   ok = scene3dSkinBuildImage((Scene3dSkin *)ctx, out, (Scene3dModelKind)kind,

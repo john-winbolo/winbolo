@@ -78,6 +78,7 @@
 #include <stdint.h>
 
 #include "overview_types.h"
+#include "scene3d_pieces.h"
 #include "scene3d_types.h"
 
 #ifdef __cplusplus
@@ -400,6 +401,14 @@ typedef struct Scene3dGroundSeen {
      scene3dGroundSeenSetPalette. */
   uint8_t              havePalette;
   Scene3dPalette       palette;
+  /* The rules its chunks' buildings are laid out by, when haveBuildings is
+     1; the built-in ones otherwise: scene3dGroundSeenSetBuildings. */
+  uint8_t              haveBuildings;
+  Scene3dBuildings     buildings;
+  /* The building pieces its chunks take from the skin's model builder
+     (modelFn), all 0, as a zeroed record has, for none:
+     scene3dGroundSeenSetPieces. */
+  Scene3dPieceSet      pieces;
 } Scene3dGroundSeen;
 
 /* Who builds the pillboxes, bases, empty boats and mines of the chunks built
@@ -453,6 +462,29 @@ void scene3dGroundSetMiniature(bool on);
 bool scene3dGroundSeenSetPalette(Scene3dGroundSeen *seen,
                                  const Scene3dPalette *palette);
 void scene3dGroundSetPalette(const Scene3dPalette *palette);
+
+/* The rules the buildings of the chunks built with this record are laid out
+ * by (Scene3dBuildings in scene3d_pieces.h): a copy of buildings, or the
+ * built-in ones for NULL, with which every chunk is built exactly as before.
+ * A reset keeps them. True when they are not what they were, and every chunk
+ * built with the record is then out of date. scene3dGroundSetBuildings is the
+ * same for chunks built with no record. */
+bool scene3dGroundSeenSetBuildings(Scene3dGroundSeen *seen,
+                                   const Scene3dBuildings *buildings);
+void scene3dGroundSetBuildings(const Scene3dBuildings *buildings);
+
+/* The building pieces a skin gives (scene3d_pieces.h) that the painted
+ * chunks built with this record build through its model builder
+ * (scene3dGroundSeenSetModels), as SCENE3D_GLTF_PIECE and
+ * SCENE3D_GLTF_PIECE_REF of scene3d_gltf.h, in place of what the chunk would
+ * build itself there: a copy of pieces, or none for NULL. A piece the model
+ * builder builds nothing for is built as with none. Ground from a tile sheet
+ * takes none. A reset keeps them. True when they are not what they were, and
+ * every chunk built with the record is then out of date.
+ * scene3dGroundSetPieces is the same for chunks built with no record. */
+bool scene3dGroundSeenSetPieces(Scene3dGroundSeen *seen,
+                                const Scene3dPieceSet *pieces);
+void scene3dGroundSetPieces(const Scene3dPieceSet *pieces);
 
 /* Says that the view keeping this record colours remembered ground as it
  * draws (SCENE3D_DRAW_LIT in scene3d_gpu.h, from scene3d_reveal.h's
