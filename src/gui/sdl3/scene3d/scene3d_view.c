@@ -390,6 +390,10 @@ struct Scene3dView {
   /* Whether the edges of the map's squares are drawn on the ground. */
   bool            grid;
   float           gridStrength; /* 1 is the game's faint line */
+  /* How ground out of sight and the focus blur are drawn, once set
+   * (scene3dViewSetBlurs); until then the look as ever. */
+  Scene3dViewBlurs blurs;
+  bool            blursSet;
   Scene3dGpuMesh *beamMesh[VIEW_BEAM_COLOURS][SCENE3D_BEAM_STEPS];
   uint8_t         beamRgba[VIEW_BEAM_COLOURS][4];
   int             beamColours;
@@ -2087,6 +2091,28 @@ void scene3dViewFrameBase(Scene3dGpuFrame *frame, const Scene3dCamera *cam,
   if (zoom < 1.5f) {
     frame->flags |= SCENE3D_FRAME_NO_TILT_SHIFT;
   }
+  /* The place the focus blurs by distance keep sharp, and the tank the blur
+   * of ground out of sight leaves alone: what the camera follows. */
+  memcpy(frame->followed, cam->focus, sizeof frame->followed);
+}
+
+void scene3dViewBlursFrame(const Scene3dViewBlurs *blurs,
+                           Scene3dGpuFrame *frame) {
+  float dim = blurs->sightDim < 0.0f ? 0.0f
+              : blurs->sightDim > 1.0f ? 1.0f
+                                       : blurs->sightDim;
+  frame->sightUndim = 1.0f - dim;
+  frame->sightBlur = blurs->sightBlur > 0.0f ? blurs->sightBlur : 0.0f;
+  if (blurs->sightLine) {
+    frame->flags |= SCENE3D_FRAME_SIGHT_LINE;
+  }
+  frame->focusBlur = blurs->focusBlur < SCENE3D_FOCUS_KINDS
+                         ? blurs->focusBlur
+                         : SCENE3D_FOCUS_BUILT_IN;
+  frame->focusStrength = blurs->focusStrength;
+  if (frame->focusBlur != SCENE3D_FOCUS_OFF && blurs->focusStrength <= 0.0f) {
+    frame->focusBlur = SCENE3D_FOCUS_OFF;
+  }
 }
 
 const uint8_t *scene3dViewOwnColour(void) {
@@ -2099,6 +2125,9 @@ static void viewFrameSetup(const Scene3dView *v, Scene3dGpuFrame *frame) {
   if (v->grid) {
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = v->gridStrength;
+  }
+  if (v->blursSet) {
+    scene3dViewBlursFrame(&v->blurs, frame);
   }
   if (v->haveMarks) {
     frame->flags |= SCENE3D_FRAME_MARKS;
@@ -3220,6 +3249,13 @@ void scene3dViewSetGridStrength(Scene3dView *v, float strength) {
 void scene3dViewSetGrid(Scene3dView *v, bool on) {
   if (v != NULL) {
     v->grid = on;
+  }
+}
+
+void scene3dViewSetBlurs(Scene3dView *v, const Scene3dViewBlurs *blurs) {
+  if (v != NULL && blurs != NULL) {
+    v->blurs = *blurs;
+    v->blursSet = true;
   }
 }
 

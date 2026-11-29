@@ -334,6 +334,23 @@ typedef struct Scene3dFinalUniforms {
                         wider glow's (2) */
   float grade[4];    /* how much wider glow; how much the picture's corners
                         darken; not used; the height mist lies on */
+  /* The blur of ground out of sight, the line round what is in sight and
+   * the focus blurs by distance (scene3dFinishBlurs), all 0 for none. */
+  float focus[4];     /* the focus blur by distance, 0 for none; how much of
+                         it is taken; the half width of what it keeps sharp,
+                         in squares; how fast it grows past that */
+  float focusAt[4];   /* the place followed; its distance along the way the
+                         eye looks */
+  float focusWay[4];  /* the way up the picture along the ground, unit (x,
+                         z); how far round the place followed the focus blur
+                         keeps sharp, in squares; the picture's height in
+                         pixels */
+  float sight[4];     /* 1 blurs ground out of sight; that blur's standard
+                         deviation and the focus blur's, as parts of the
+                         picture's height; 1 draws the line */
+  float softStep[4];  /* one pixel of the scene in uv (2) while this draws the
+                         first step of a blur, 0 otherwise; 1 for the blur of
+                         ground out of sight, 2 for the focus blur; not used */
 } Scene3dFinalUniforms;
 
 /* The shadow map is square. Its size goes with the frame's quality: low,
@@ -352,6 +369,10 @@ struct Scene3dGpu {
    * picture. */
   SDL_GPUGraphicsPipeline *bloomPipeline;
   SDL_GPUGraphicsPipeline *finalPipeline;
+  /* The last pass's shader drawing into the bright format: the first step
+   * of the blur of ground out of sight and of the focus blurs by distance
+   * (scene3dSoftBlur). NULL without it. */
+  SDL_GPUGraphicsPipeline *softPipeline;
   SDL_GPUGraphicsPipeline *contactPipeline;
   /* Depth alone, one-sided and two-sided, for each of the two targets: what
    * finds the nearest of the thinned trees. NULL where they could not be
@@ -414,6 +435,10 @@ struct Scene3dGpu {
   bool                    glowOn;
   int                     glowRounds;
   bool                    contactOn;
+  /* The standard deviations of this frame's blur of ground out of sight and
+   * focus blur by distance, in pixels of the picture, 0 for none. */
+  float                   sightSigma;
+  float                   focusSigma;
   Scene3dContactUniforms  contactUniforms;
   Scene3dBloomUniforms    brightUniforms; /* at ultra quality, the shafts of
                                              light that taking the bright
@@ -605,6 +630,11 @@ struct Scene3dGpuTarget {
    * see-through is drawn over it (Scene3dGpu.softPass). Made the first time
    * a frame wants it. */
   SDL_GPUTexture *solid;
+  /* Two half-size images each for the blur of ground out of sight and the
+   * focus blur by distance ([0] holds the result), made the first time a
+   * frame wants them. */
+  SDL_GPUTexture *sightSoft[2];
+  SDL_GPUTexture *focusSoft[2];
 };
 
 static int scene3dSampleCountNumber(SDL_GPUSampleCount count) {
@@ -1052,7 +1082,7 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   static const Scene3dShaderCode kBloomCode =
       SCENE3D_SHADER_CODE(kScene3dBloomFrag, 1, 1);
   static const Scene3dShaderCode kFinalCode =
-      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 4, 1);
+      SCENE3D_SHADER_CODE(kScene3dFinalFrag, 7, 1);
   static const Scene3dShaderCode kContactCode =
       SCENE3D_SHADER_CODE(kScene3dContactFrag, 1, 1);
 
@@ -1115,6 +1145,8 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
         gpu, screen, bloom, SCENE3D_BRIGHT_FORMAT, false);
     gpu->finalPipeline = scene3dCreateScreenPipeline(
         gpu, screen, final, SCENE3D_COLOUR_FORMAT, false);
+    gpu->softPipeline = scene3dCreateScreenPipeline(
+        gpu, screen, final, SCENE3D_BRIGHT_FORMAT, false);
     if (contact != NULL) {
       gpu->contactPipeline = scene3dCreateScreenPipeline(
           gpu, screen, contact, SCENE3D_BRIGHT_FORMAT, false);
@@ -1234,6 +1266,7 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->skyPipelines[1]);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->bloomPipeline);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->finalPipeline);
+  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->softPipeline);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->contactPipeline);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
@@ -2154,6 +2187,10 @@ void scene3dGpuTargetDestroy(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
   SDL_ReleaseGPUTexture(gpu->device, target->wide[0]);
   SDL_ReleaseGPUTexture(gpu->device, target->wide[1]);
   SDL_ReleaseGPUTexture(gpu->device, target->solid);
+  for (int i = 0; i < 2; i++) {
+    SDL_ReleaseGPUTexture(gpu->device, target->sightSoft[i]);
+    SDL_ReleaseGPUTexture(gpu->device, target->focusSoft[i]);
+  }
   SDL_free(target);
 }
 
@@ -2540,6 +2577,116 @@ static void scene3dFinishUltra(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
   }
 }
 
+/* The standard deviations of the blur of ground out of sight at a
+ * sightBlur of 1, a little out of focus, and of the focus blurs by distance
+ * at their own strength, as parts of the picture's height. */
+#define SCENE3D_SIGHT_SPREAD 0.0018f
+#define SCENE3D_FOCUS_SPREAD 0.008f
+
+/* The blur of ground out of sight, the line round what is in sight, and at
+ * ultra quality the focus blurs by distance, for a finished frame. Each is a
+ * smooth blur of one width (scene3dSoftBlur), of which each pixel takes a
+ * part (sightAmount and focusAmount in scene3d_final.frag.hlsl). The focus
+ * blurs keep the place followed and the ground within three squares of it
+ * sharp:
+ *   SCENE3D_FOCUS_DEPTH  blurs what is more than two squares nearer or
+ *     further than the place followed, by how far beyond that it is over its
+ *     own distance from the eye, as a lens does: the ground near the eye
+ *     most, the far ground and the sky the most it goes.
+ *   SCENE3D_FOCUS_CLOSE  the same, a third wider, with the sharp distance a
+ *     square and a half either way, with the camera low; looking further
+ *     down it weakens and the sharp distance widens, to nothing looking
+ *     straight down.
+ *   SCENE3D_FOCUS_BAND  blurs by how far a point is from the place followed
+ *     along the ground, up or down the picture, over its own distance from
+ *     the eye, as a lens tilted to stand its sharp plane upright across the
+ *     picture would: sharp across the picture in a band through that place
+ *     a seventh of the picture's height in the ground it shows, and whole by
+ *     the top of a picture looking straight down. */
+static void scene3dFinishBlurs(Scene3dGpu *gpu, const Scene3dGpuFrame *frame,
+                               const Scene3dGpuTarget *target,
+                               Scene3dFinalUniforms *ff,
+                               const float inverse[16], const float look[3],
+                               float spread) {
+  float height = (float)target->height;
+  bool sightOn = frame->sightBlur > 0.0f;
+  bool lineOn = (frame->flags & SCENE3D_FRAME_SIGHT_LINE) != 0;
+  bool focusOn = gpu->ultra && frame->focusBlur > SCENE3D_FOCUS_OFF &&
+                 frame->focusBlur < SCENE3D_FOCUS_KINDS;
+  if (!sightOn && !lineOn && !focusOn) {
+    return;
+  }
+  /* The place each pixel shows is worked out from these. */
+  SDL_memcpy(ff->invViewProj, inverse, sizeof ff->invViewProj);
+  for (int i = 0; i < 3; i++) {
+    ff->cloudEye[i] = frame->cameraPos[i];
+    ff->cloudLook[i] = look[i];
+  }
+  float focusAlong = 0.0f;
+  for (int i = 0; i < 3; i++) {
+    focusAlong += (frame->followed[i] - frame->cameraPos[i]) * look[i];
+  }
+  if (focusAlong < 0.5f) focusAlong = 0.5f;
+  SDL_memcpy(ff->focusAt, frame->followed, 3 * sizeof(float));
+  ff->focusAt[3] = focusAlong;
+  ff->focusWay[3] = height;
+  if (sightOn) {
+    float blur = frame->sightBlur > 2.0f ? 2.0f : frame->sightBlur;
+    gpu->sightSigma = SCENE3D_SIGHT_SPREAD * height * blur;
+    ff->sight[0] = 1.0f;
+    ff->sight[1] = SCENE3D_SIGHT_SPREAD * blur;
+  }
+  ff->sight[3] = lineOn ? 1.0f : 0.0f;
+  if (!focusOn) {
+    return;
+  }
+  float aspect = ff->picture[0];
+  float halfUp = spread / SDL_sqrtf(1.0f + aspect * aspect);
+  float strength = frame->focusStrength > 0.0f ? frame->focusStrength : 1.0f;
+  float sigma = SCENE3D_FOCUS_SPREAD * height * strength;
+  float band = 2.0f, grow = 2.0f, part = 1.0f;
+  if (frame->focusBlur == SCENE3D_FOCUS_CLOSE) {
+    float down = (-look[1] - 0.45f) / 0.52f;
+    down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
+    float low = 1.0f - down * down * (3.0f - 2.0f * down);
+    sigma *= 1.35f;
+    part = low;
+    band = 4.5f - 3.0f * low;
+    grow = 1.0f + 1.5f * low;
+  } else if (frame->focusBlur == SCENE3D_FOCUS_BAND) {
+    /* Half the picture's height in squares at the place followed: the sharp
+     * band is a little of it, and the blur is whole by the top of a picture
+     * looking straight down. */
+    float shown = focusAlong * halfUp;
+    band = 0.15f * shown > 2.5f ? 0.15f * shown : 2.5f;
+    grow = 1.0f / (0.85f * (halfUp > 0.05f ? halfUp : 0.05f));
+  }
+  if (part <= 0.0f) {
+    return;
+  }
+  gpu->focusSigma = sigma;
+  ff->focus[0] = (float)frame->focusBlur;
+  ff->focus[1] = part;
+  ff->focus[2] = band;
+  ff->focus[3] = grow;
+  ff->sight[2] = sigma / height;
+  /* Up the picture along the ground: between two points above and below its
+   * middle, which looking straight down is the way the top of the picture
+   * faces and otherwise the way the eye looks. */
+  float upper[4], lower[4];
+  scene3dMatTransform(upper, inverse, 0.0f, 0.5f, 1.0f, 1.0f);
+  scene3dMatTransform(lower, inverse, 0.0f, -0.5f, 1.0f, 1.0f);
+  float wx = look[0], wz = look[2];
+  if (SDL_fabsf(upper[3]) > 1e-12f && SDL_fabsf(lower[3]) > 1e-12f) {
+    wx = upper[0] / upper[3] - lower[0] / lower[3];
+    wz = upper[2] / upper[3] - lower[2] / lower[3];
+  }
+  float wlen = SDL_sqrtf(wx * wx + wz * wz);
+  ff->focusWay[0] = wlen > 1e-6f ? wx / wlen : 0.0f;
+  ff->focusWay[1] = 3.0f;
+  ff->focusWay[2] = wlen > 1e-6f ? wz / wlen : -1.0f;
+}
+
 /* The lights from blasts a frame at ultra quality is lit with: of those the
  * entity builder gives, the ones whose reach comes into the picture, picked
  * by how bright each is and how near the eye, up to SCENE3D_GPU_BLASTS. */
@@ -2904,6 +3051,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 
   /* Ultra quality's light, and the sky's horizon it reflects. */
   fu->rich[0] = gpu->ultra ? 1.0f : 0.0f;
+  /* Ground out of sight dimmed less, or not at all, at every quality. */
+  fu->rich[2] = frame->sightUndim < 0.0f ? 0.0f
+                : frame->sightUndim > 1.0f ? 1.0f
+                                           : frame->sightUndim;
   if (gpu->ultra) {
     scene3dBlastLights(gpu, fu);
     fu->blast[2] = 1.0f / (float)target->width;
@@ -3011,6 +3162,8 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     Scene3dFinalUniforms *ff = &gpu->finalUniforms;
     SDL_zerop(ff);
     gpu->glowOn = !(frame->flags & SCENE3D_FRAME_NO_BLOOM);
+    gpu->sightSigma = 0.0f;
+    gpu->focusSigma = 0.0f;
     gpu->glowRounds = quality == SCENE3D_QUALITY_HIGH ? 2 : 1;
     ff->picture[0] = (float)target->width / (float)target->height;
     ff->picture[1] = gpu->glowOn ? 0.60f : 0.0f;
@@ -3031,6 +3184,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       down = down < 0.0f ? 0.0f : down > 1.0f ? 1.0f : down;
       away = away < 0.0f ? 0.0f : away > 1.0f ? 1.0f : away;
       amount = down * down * (3.0f - 2.0f * down) * away;
+    }
+    /* At ultra quality the focus blur may be another, or none, or this one
+     * stronger or weaker. */
+    if (gpu->ultra && frame->focusBlur != SCENE3D_FOCUS_BUILT_IN) {
+      amount = 0.0f;
+    } else if (gpu->ultra && frame->focusStrength > 0.0f) {
+      amount *= frame->focusStrength;
     }
     /* Creases are looked for half a square round each pixel. */
     gpu->contactOn = gpu->contactPipeline != NULL && haveLook &&
@@ -3120,6 +3280,9 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (gpu->ultra && haveLook) {
       scene3dFinishUltra(gpu, frame, target, ff, inverse, look, zenith,
                          fu->horizon);
+    }
+    if (haveLook) {
+      scene3dFinishBlurs(gpu, frame, target, ff, inverse, look, spread);
     }
   }
 
@@ -3776,7 +3939,7 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
 }
 
 /* One pass that covers the whole of `into` with a screen pipeline reading
- * `count` images, at most four. */
+ * `count` images, at most seven. */
 static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                               SDL_GPUGraphicsPipeline *pipeline,
                               SDL_GPUTexture *const *images, Uint32 count,
@@ -3793,9 +3956,10 @@ static void scene3dScreenPass(Scene3dGpu *gpu, SDL_GPUTexture *into,
                  SDL_GetError());
     return;
   }
-  SDL_GPUTextureSamplerBinding samplers[4];
+  SDL_GPUTextureSamplerBinding samplers[7];
   SDL_zeroa(samplers);
-  for (Uint32 i = 0; i < count && i < 4; i++) {
+  if (count > 7) count = 7;
+  for (Uint32 i = 0; i < count; i++) {
     samplers[i].texture = images[i];
     samplers[i].sampler = gpu->samplerLinear;
   }
@@ -3819,6 +3983,70 @@ static void scene3dSmear(Scene3dGpu *gpu, SDL_GPUTexture *image,
   bu.step[0] = 0.0f;
   bu.step[1] = reach / (float)height;
   scene3dScreenPass(gpu, image, gpu->bloomPipeline, &spare, 1, &bu, sizeof bu);
+}
+
+/* A blurred picture into pair[0], by way of pair[1], both made the first
+ * time at half the target's size: the scene at half the size, each pixel by
+ * how much it is to be blurred (blurSource in scene3d_final.frag.hlsl; which
+ * 1 for ground out of sight, 2 for the focus blur), then smeared across and
+ * down twice, the second time twice as far, to a standard deviation of
+ * sigma pixels of the picture. False, with nothing drawn, where the images
+ * cannot be made. */
+static bool scene3dSoftBlur(Scene3dGpu *gpu, Scene3dGpuTarget *target,
+                            SDL_GPUTexture *pair[2],
+                            SDL_GPUTexture *const images[7], float which,
+                            float sigma) {
+  int width = target->width / 2 > 0 ? target->width / 2 : 1;
+  int height = target->height / 2 > 0 ? target->height / 2 : 1;
+  if (gpu->softPipeline == NULL) {
+    return false;
+  }
+  if (pair[0] == NULL) {
+    SDL_GPUTextureCreateInfo info;
+    SDL_zero(info);
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SCENE3D_BRIGHT_FORMAT;
+    info.usage =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    info.width = (Uint32)width;
+    info.height = (Uint32)height;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    pair[0] = SDL_CreateGPUTexture(gpu->device, &info);
+    pair[1] = SDL_CreateGPUTexture(gpu->device, &info);
+    gpu->texturesMade += 2;
+    if (pair[0] == NULL || pair[1] == NULL) {
+      SDL_ReleaseGPUTexture(gpu->device, pair[0]);
+      SDL_ReleaseGPUTexture(gpu->device, pair[1]);
+      pair[0] = pair[1] = NULL;
+      return false;
+    }
+  }
+  Scene3dFinalUniforms first = gpu->finalUniforms;
+  first.softStep[0] = 1.0f / (float)target->width;
+  first.softStep[1] = 1.0f / (float)target->height;
+  first.softStep[2] = which;
+  scene3dScreenPass(gpu, pair[0], gpu->softPipeline, images, 7, &first,
+                    sizeof first);
+  /* The smear's nine samples make a standard deviation of 1.75 steps; two
+   * rounds of a step and of two steps, 1.75 times the square root of five.
+   * A step is in the half-size image's pixels. */
+  float step = sigma * 0.5f / 3.913f;
+  Scene3dBloomUniforms bu;
+  SDL_zero(bu);
+  bu.params[2] = 4.0f;
+  for (int round = 1; round <= 2; round++) {
+    bu.step[0] = step * (float)round / (float)width;
+    bu.step[1] = 0.0f;
+    scene3dScreenPass(gpu, pair[1], gpu->bloomPipeline, &pair[0], 1, &bu,
+                      sizeof bu);
+    bu.step[0] = 0.0f;
+    bu.step[1] = step * (float)round / (float)height;
+    scene3dScreenPass(gpu, pair[0], gpu->bloomPipeline, &pair[1], 1, &bu,
+                      sizeof bu);
+  }
+  return true;
 }
 
 /* Turns the bright image of the scene into the picture: the glow of what is
@@ -3888,12 +4116,27 @@ static void scene3dFinish(Scene3dGpu *gpu, Scene3dGpuTarget *target) {
                    target->openHeight, 0.8f);
     }
   }
-  SDL_GPUTexture *images[4];
+  SDL_GPUTexture *images[7];
   images[0] = target->bright;
   images[1] = gpu->glowOn ? target->glow[0] : gpu->white;
   images[2] = gpu->contactOn ? target->open[0] : gpu->white;
   images[3] = gpu->ultra && gpu->glowOn ? target->wide[0] : gpu->white;
-  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, images, 4,
+  /* The blurs of ground out of sight and by distance, each bound in its
+   * place only once drawn, the image drawn into being bound nowhere. */
+  images[4] = gpu->white;
+  images[5] = gpu->litMap != NULL ? gpu->litMap->texture : gpu->white;
+  images[6] = gpu->white;
+  if (gpu->sightSigma > 0.0f &&
+      scene3dSoftBlur(gpu, target, target->sightSoft, images, 1.0f,
+                      gpu->sightSigma)) {
+    images[4] = target->sightSoft[0];
+  }
+  if (gpu->focusSigma > 0.0f &&
+      scene3dSoftBlur(gpu, target, target->focusSoft, images, 2.0f,
+                      gpu->focusSigma)) {
+    images[6] = target->focusSoft[0];
+  }
+  scene3dScreenPass(gpu, target->colour, gpu->finalPipeline, images, 7,
                     &gpu->finalUniforms, sizeof gpu->finalUniforms);
 }
 

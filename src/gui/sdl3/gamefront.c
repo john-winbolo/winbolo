@@ -454,6 +454,11 @@ float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
 bool  gameFrontView3dCloudsOverhead = TRUE;
 bool  gameFrontView3dTankSmoke = TRUE;
+int   gameFrontView3dSightDim = VIEW3D_SIGHT_DIM_DEFAULT;
+int   gameFrontView3dSightBlur = 0;
+bool  gameFrontView3dSightLine = FALSE;
+int   gameFrontView3dFocusBlur = VIEW3D_FOCUS_BUILT_IN;
+int   gameFrontView3dFocusStrength = VIEW3D_FOCUS_STRENGTH_DEFAULT;
 float gameFrontView3dInsetSize = 160.0f;
 float gameFrontView3dInsetZoom = 0.5f;
 float gameFrontView3dInsetX = -1.0f;
@@ -5577,6 +5582,35 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("WINDOW", "3D View Smoke From Own Tank", "Yes", buff,
                  FILENAME_MAX);
   gameFrontView3dTankSmoke = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Dim Out Of Sight", "100", buff,
+                 FILENAME_MAX);
+  gameFrontView3dSightDim = atoi(buff);
+  if (gameFrontView3dSightDim < 0 || gameFrontView3dSightDim > 100) {
+    gameFrontView3dSightDim = VIEW3D_SIGHT_DIM_DEFAULT;
+  }
+  prefsGetString("WINDOW", "3D View Blur Out Of Sight", "0", buff,
+                 FILENAME_MAX);
+  gameFrontView3dSightBlur = atoi(buff);
+  if (gameFrontView3dSightBlur < 0 ||
+      gameFrontView3dSightBlur > VIEW3D_SIGHT_BLUR_MAX) {
+    gameFrontView3dSightBlur = 0;
+  }
+  prefsGetString("WINDOW", "3D View Line Round Sight", "No", buff,
+                 FILENAME_MAX);
+  gameFrontView3dSightLine = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Focus Blur", "0", buff, FILENAME_MAX);
+  gameFrontView3dFocusBlur = atoi(buff);
+  if (gameFrontView3dFocusBlur < 0 ||
+      gameFrontView3dFocusBlur >= VIEW3D_FOCUS_KINDS) {
+    gameFrontView3dFocusBlur = VIEW3D_FOCUS_BUILT_IN;
+  }
+  prefsGetString("WINDOW", "3D View Focus Blur Strength", "100", buff,
+                 FILENAME_MAX);
+  gameFrontView3dFocusStrength = atoi(buff);
+  if (gameFrontView3dFocusStrength < 0 ||
+      gameFrontView3dFocusStrength > VIEW3D_FOCUS_STRENGTH_MAX) {
+    gameFrontView3dFocusStrength = VIEW3D_FOCUS_STRENGTH_DEFAULT;
+  }
   prefsGetString("WINDOW", "3D View Corner Map Size", "160", buff, FILENAME_MAX);
   gameFrontView3dInsetSize = (float)atof(buff);
   if (!(gameFrontView3dInsetSize > 0.0f)) gameFrontView3dInsetSize = 160.0f;
@@ -6219,6 +6253,16 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dCloudsOverhead));
   prefsSetString("WINDOW", "3D View Smoke From Own Tank",
                  TRUEFALSE_TO_STR(gameFrontView3dTankSmoke));
+  intToStr(gameFrontView3dSightDim, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Dim Out Of Sight", buff);
+  intToStr(gameFrontView3dSightBlur, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Blur Out Of Sight", buff);
+  prefsSetString("WINDOW", "3D View Line Round Sight",
+                 TRUEFALSE_TO_STR(gameFrontView3dSightLine));
+  intToStr(gameFrontView3dFocusBlur, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Focus Blur", buff);
+  intToStr(gameFrontView3dFocusStrength, buff, sizeof(buff));
+  prefsSetString("WINDOW", "3D View Focus Blur Strength", buff);
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetSize);
   prefsSetString("WINDOW", "3D View Corner Map Size", buff);
   SDL_snprintf(buff, sizeof(buff), "%.2f", (double)gameFrontView3dInsetZoom);

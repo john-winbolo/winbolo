@@ -41,6 +41,15 @@ SamplerState uOpenSampler  : register(s2, space2);
 /* The wider glow of ultra quality, at an eighth of the size. */
 Texture2D    uWide         : register(t3, space2);
 SamplerState uWideSampler  : register(s3, space2);
+/* The blurred pictures of what is out of sight and of the focus blur
+ * (blurSource, smeared), and the lit map, one texel to a square, whose green
+ * is 1 where a square is in sight. */
+Texture2D    uSightSoft    : register(t4, space2);
+SamplerState uSightSampler : register(s4, space2);
+Texture2D    uLitMap       : register(t5, space2);
+SamplerState uLitSampler   : register(s5, space2);
+Texture2D    uFocusSoft    : register(t6, space2);
+SamplerState uFocusSampler : register(s6, space2);
 
 cbuffer FinalUniforms : register(b0, space3) {
   float4 uPicture; /* x: width over height; y: how much glow is added;
@@ -82,6 +91,27 @@ cbuffer FinalUniforms : register(b0, space3) {
   float4 uGrade;    /* x: how much of the wider glow is added; y: how much
                        the corners of the picture darken; z: not used; w: the
                        height the mist lies on */
+  /* The blur of what is out of sight, the line round what is in sight and
+   * the focus blurs by distance (scene3dFinishBlurs in scene3d_gpu.c), all 0
+   * for none of them. With any of them the eye, the way it looks and
+   * uInvViewProj are filled whether there are clouds or not. */
+  float4 uFocus;    /* x: the focus blur by distance, SCENE3D_FOCUS_DEPTH,
+                       _BAND or _CLOSE, 0 for none; y: how much of it is
+                       taken; z: the half width of what it keeps sharp, in
+                       squares; w: how fast it grows past that */
+  float4 uFocusAt;  /* xyz: the place the camera follows; w: its distance
+                       along the way the eye looks */
+  float4 uFocusWay; /* xz: the way up the picture along the ground, unit; y:
+                       how far round the place followed the focus blur keeps
+                       sharp, in squares; w: the picture's height in pixels */
+  float4 uSight;    /* x: 1 blurs what is out of sight; y: that blur's
+                       standard deviation, as a part of the picture's height;
+                       z: the focus blur's; w: 1 draws the line round what is
+                       in sight */
+  float4 uSoftStep; /* xy: one pixel of the scene in uv while this draws the
+                       first step of a blur (blurSource), 0 otherwise; z: 1
+                       for the blur of what is out of sight, 2 for the focus
+                       blur */
 };
 
 struct FragmentInput {
@@ -294,6 +324,126 @@ float3 ultraTilt(float2 uv, float3 colour, float along) {
   return sum / weights;
 }
 
+/* The place a pixel shows, from its place in the picture and its distance
+ * along the way the eye looks. */
+float3 blurPoint(float2 uv, float along) {
+  float4 farPoint = mul(uInvViewProj, float4(uv.x * 2.0 - 1.0,
+                                             1.0 - uv.y * 2.0, 1.0, 1.0));
+  float3 ray = normalize(farPoint.xyz / farPoint.w - uCloudEye.xyz);
+  float facing = max(dot(ray, uCloudLook.xyz), 0.001);
+  return uCloudEye.xyz + ray * (along / facing);
+}
+
+/* How much in sight the ground under a pixel is, the lit map's green read
+ * there between the squares' middles: 1 in sight and for the sky, a half on
+ * the edge between a square in sight and one out of it. */
+float sightSeen(float2 uv, float along) {
+  if (along > 50000.0) {
+    return 1.0;
+  }
+  return uLitMap.SampleLevel(uLitSampler, blurPoint(uv, along).xz / 256.0,
+                             0.0).g;
+}
+
+/* How much of the blur of what is out of sight a pixel takes, 0 to 1:
+ * nothing on the side of the edge in sight, coming in over the half square
+ * past it, and never on the player's own tank or the sky. */
+float sightAmount(float2 uv, float along) {
+  if (along > 50000.0) {
+    return 0.0;
+  }
+  float3 at = blurPoint(uv, along);
+  float seen = uLitMap.SampleLevel(uLitSampler, at.xz / 256.0, 0.0).g;
+  return smoothstep(0.5, 1.0, 1.0 - seen) *
+         smoothstep(0.8, 1.3, length(at.xz - uFocusAt.xz));
+}
+
+/* How much of the focus blur a pixel takes, 0 to 1, by how far past the
+ * part kept sharp it is: along the ground up or down the picture
+ * (SCENE3D_FOCUS_BAND), or nearer or further from the eye, over its own
+ * distance, as a lens blurs. The sky takes it all; the ground round the
+ * place followed none. */
+float focusAmount(float2 uv, float along) {
+  if (along > 50000.0) {
+    return uFocus.y;
+  }
+  float2 off = blurPoint(uv, along).xz - uFocusAt.xz;
+  float past = uFocus.x > 2.5 && uFocus.x < 3.5
+                   ? abs(dot(off, uFocusWay.xz)) - uFocus.z
+                   : abs(along - uFocusAt.w) - uFocus.z;
+  past = max(past, 0.0);
+  float amount =
+      saturate(past * past / (past + 1.0) / max(along, 0.5) * uFocus.w);
+  return amount * smoothstep(uFocusWay.y, uFocusWay.y + 1.5, length(off)) *
+         uFocus.y;
+}
+
+/* A thin light line along the edge of what is in sight, where the lit map's
+ * green crosses a half: about a pixel and a half wide whatever the distance,
+ * faded out where a square is under a few pixels across and where the
+ * ground breaks, as at the edge of a roof, so it does not crawl. */
+float3 sightLine(float3 colour, float seen) {
+  float change = fwidth(seen);
+  float apart = abs(seen - 0.5) / max(change, 1e-4);
+  float mark = 1.0 - smoothstep(0.6, 1.6, apart);
+  mark *= 1.0 - smoothstep(0.12, 0.35, change);
+  return lerp(colour, float3(0.96, 0.94, 0.86), 0.45 * mark);
+}
+
+/* The first step of a blur, drawn into a picture half the size: the scene
+ * there, each part of it by how much it is to be blurred, with that amount
+ * in alpha, from the four of the scene's pixels it covers. What is to stay
+ * sharp counts for nothing, so it never spreads into the blur, and the
+ * brightest is capped, so one bright point does not stand out of it. The
+ * blur itself is this smeared across and down (scene3d_bloom.frag.hlsl). */
+float4 blurSource(float2 uv) {
+  float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+  for (int dy = 0; dy < 2; dy++) {
+    for (int dx = 0; dx < 2; dx++) {
+      float2 at = uv + (float2(dx, dy) - 0.5) * uSoftStep.xy;
+      float4 s = uScene.SampleLevel(uSceneSampler, at, 0.0);
+      float amount = uSoftStep.z > 1.5 ? focusAmount(at, abs(s.a))
+                                       : sightAmount(at, abs(s.a));
+      sum += float4(min(s.rgb, float3(4.0, 4.0, 4.0)) * amount, amount);
+    }
+  }
+  return sum * 0.25;
+}
+
+/* How wide the blur at the top and bottom is at a pixel, as a part of the
+ * picture's height, before what it keeps to one distance. */
+float builtInBlurOf(float2 uv) {
+  float amount = smoothstep(uBlur.y, 0.5, abs(uv.y - 0.5));
+  float2 fromSharp = (uv - uBlur.zw) * float2(uPicture.x, 1.0);
+  amount *= smoothstep(uSharp.x, uSharp.x * 1.8, length(fromSharp));
+  return amount * uBlur.x;
+}
+
+/* The blur of what is out of sight and the focus blur at a pixel, whichever
+ * is the wider there, given how wide the blur at the top and bottom already
+ * done (colour) is, as a standard deviation in parts of the height: where
+ * that is the widest, colour is kept. A blur at a pixel is as much of its
+ * blurred picture as the pixel's own amount, the blurred picture being the
+ * scene round it that is itself blurred, and nothing of what stays sharp. */
+float3 blurBlend(float2 uv, float3 sharp, float3 colour, float along,
+                 float builtIn) {
+  float sightPart = uSight.x > 0.5 ? sightAmount(uv, along) : 0.0;
+  float focusPart = uFocus.x > 0.5 ? focusAmount(uv, along) : 0.0;
+  float sightWide = sightPart * uSight.y;
+  float focusWide = focusPart * uSight.z;
+  if (max(sightWide, focusWide) <= builtIn) {
+    return colour;
+  }
+  bool focusWider = focusWide >= sightWide;
+  float4 soft = focusWider ? uFocusSoft.SampleLevel(uFocusSampler, uv, 0.0)
+                           : uSightSoft.SampleLevel(uSightSampler, uv, 0.0);
+  if (soft.a < 1e-3) {
+    return colour;
+  }
+  float part = focusWider ? focusPart : sightPart;
+  return lerp(sharp, soft.rgb / soft.a, part * saturate(soft.a * 8.0));
+}
+
 /* The air between the eye and what it sees, over what the scene's own haze
  * has done: the sky's colour in that direction, warmer towards the sun,
  * thickening with distance from about half way to where the scene's haze
@@ -345,8 +495,17 @@ float4 ultraMain(float2 uv) {
   float3 colour = here.rgb;
   float along = abs(here.a);
 
+  float3 sharp = colour;
   if (uBlur.x > 0.0) {
     colour = ultraTilt(uv, colour, along);
+  }
+  /* ultraTilt's disc is about as wide as a smear 0.95 times its radius. */
+  if (uSight.x > 0.5 || uFocus.x > 0.5) {
+    float builtIn = uBlur.x > 0.0 ? builtInBlurOf(uv) * 0.95 : 0.0;
+    colour = blurBlend(uv, sharp, colour, along, builtIn);
+  }
+  if (uSight.w > 0.5) {
+    colour = sightLine(colour, sightSeen(uv, along));
   }
   /* Half as much round the place kept sharp, the player's tank, which
    * stays clean, and which thinned trees are seen round. */
@@ -447,6 +606,9 @@ float4 ultraMain(float2 uv) {
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
+  if (uSoftStep.x > 0.0) {
+    return blurSource(input.uv);
+  }
   if (uAir.w > 0.5) {
     return ultraMain(input.uv);
   }
@@ -477,6 +639,15 @@ float4 main(FragmentInput input) : SV_Target0 {
       }
       colour = sum / 13.0;
     }
+  }
+  /* What is out of sight blurred, and the line round what is in sight. The
+   * rings above are about as wide as a smear 0.6 times their radius. */
+  if (uSight.x > 0.5) {
+    float builtIn = uBlur.x > 0.0 ? builtInBlurOf(uv) * 0.6 : 0.0;
+    colour = blurBlend(uv, here.rgb, colour, here.a, builtIn);
+  }
+  if (uSight.w > 0.5) {
+    colour = sightLine(colour, sightSeen(uv, here.a));
   }
 
   /* Creases: 1 in the open, less where things meet. */

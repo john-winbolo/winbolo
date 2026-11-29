@@ -20,7 +20,9 @@
  * into a picture a quarter the size. The second smears that along one
  * direction; run across and then down it is an even blur. Ultra quality has
  * two more: 2 smears the corners' shading, keeping to one distance, and 3
- * shrinks a picture to half its size for the wider glow. The uniform block
+ * shrinks a picture to half its size for the wider glow. And 4 smears as 1
+ * does, alpha too, for the final pass's blurs of ground out of sight and by
+ * distance, at any quality that finishes its frames. The uniform block
  * is Scene3dBloomUniforms in scene3d_gpu.c and must match it byte for byte.
  *
  * Regenerate scene3d_shaders.inc with tools/build_scene3d_shaders.py after
@@ -90,6 +92,18 @@ struct FragmentInput {
 };
 
 float4 main(FragmentInput input) : SV_Target0 {
+  if (uParams.z > 3.5) {
+    /* The smear below, of all four of a picture's parts: a blurred picture
+     * that keeps how much of it there is in alpha (blurSource). */
+    static const float kEven[5] = { 0.2270, 0.1946, 0.1216, 0.0541, 0.0162 };
+    float4 all = uSource.SampleLevel(uSampler, input.uv, 0.0) * kEven[0];
+    for (int i = 1; i < 5; i++) {
+      float2 off = uStep.xy * float(i);
+      all += uSource.SampleLevel(uSampler, input.uv + off, 0.0) * kEven[i];
+      all += uSource.SampleLevel(uSampler, input.uv - off, 0.0) * kEven[i];
+    }
+    return all;
+  }
   if (uParams.z > 2.5) {
     /* Half the size: four samples between the source's pixels. */
     float3 sum = float3(0.0, 0.0, 0.0);

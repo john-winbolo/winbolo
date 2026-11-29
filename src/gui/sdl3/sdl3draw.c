@@ -60,6 +60,7 @@
 #if defined(WINBOLO_SCENE3D)
 #include "sprite_positions.h"
 #include "scene3d/scene3d_view.h"
+#include "scene3d/scene3d_gpu.h" /* SCENE3D_FOCUS_* */
 #include "scene3d/scene3d_entities.h" /* SCENE3D_DAMAGE_UNKNOWN */
 #include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_compass.h"
@@ -2382,6 +2383,27 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   scene3dViewSetCameraTurnTime(gScene3dView, gameFrontView3dTurnTime);
   scene3dViewSetClouds(gScene3dView, gameFrontView3dClouds);
   scene3dViewSetCloudsOverhead(gScene3dView, gameFrontView3dCloudsOverhead);
+  {
+    /* Ground out of sight and the focus blur, the settings' percents as the
+       view's parts of one. Each VIEW3D_FOCUS_* is its SCENE3D_FOCUS_*. */
+    SDL_COMPILE_TIME_ASSERT(focusBuiltIn,
+                            VIEW3D_FOCUS_BUILT_IN == SCENE3D_FOCUS_BUILT_IN);
+    SDL_COMPILE_TIME_ASSERT(focusOff, VIEW3D_FOCUS_OFF == SCENE3D_FOCUS_OFF);
+    SDL_COMPILE_TIME_ASSERT(focusDepth,
+                            VIEW3D_FOCUS_DEPTH == SCENE3D_FOCUS_DEPTH);
+    SDL_COMPILE_TIME_ASSERT(focusBand, VIEW3D_FOCUS_BAND == SCENE3D_FOCUS_BAND);
+    SDL_COMPILE_TIME_ASSERT(focusClose,
+                            VIEW3D_FOCUS_CLOSE == SCENE3D_FOCUS_CLOSE);
+    SDL_COMPILE_TIME_ASSERT(focusKinds,
+                            VIEW3D_FOCUS_KINDS == SCENE3D_FOCUS_KINDS);
+    Scene3dViewBlurs blurs;
+    blurs.sightDim = (float)gameFrontView3dSightDim / 100.0f;
+    blurs.sightBlur = (float)gameFrontView3dSightBlur / 100.0f;
+    blurs.sightLine = gameFrontView3dSightLine;
+    blurs.focusBlur = (uint32_t)gameFrontView3dFocusBlur;
+    blurs.focusStrength = (float)gameFrontView3dFocusStrength / 100.0f;
+    scene3dViewSetBlurs(gScene3dView, &blurs);
+  }
   scene3dFeedDamage();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);

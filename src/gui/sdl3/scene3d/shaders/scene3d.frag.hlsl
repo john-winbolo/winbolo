@@ -145,8 +145,11 @@ cbuffer FragmentUniforms : register(b0, space3) {
                             it has a finish map; z: the normal map's scale;
                             w not used */
   /* Ultra quality's light (richLight). */
-  float4   uRich;        /* x: 1 lights surfaces as ultra quality does; yzw
-                            not used */
+  float4   uRich;        /* x: 1 lights surfaces as ultra quality does; y
+                            not used; z: how much less ground out of sight
+                            is dimmed, greyed and cooled (rememberedAt), at
+                            every quality: 0 as ever, 1 drawn as in sight;
+                            w not used */
   float4   uHorizon;     /* rgb: the sky at the horizon, as the sky behind
                             the scene is drawn */
   float4   uFarSea;      /* rgb: the sea beyond the map as the sky behind the
@@ -291,7 +294,7 @@ float rememberedAt(float4 lit) {
     eased = eased * eased * (3.0 - 2.0 * eased);
     part = max(part, eased);
   }
-  return saturate(part);
+  return saturate(part) * (1.0 - uRich.z);
 }
 
 /* The marks a host has put on squares (scene3dViewSetSquareMarks), read

@@ -166,7 +166,35 @@ typedef struct Scene3dGpuFrame {
                              north and darker due south, 0 for none */
   float cloudsEast;       /* how far the sky's clouds gather into the east,
                              0 spread evenly to 1 none outside it */
+  /* Ground out of sight and the focus blur. Each is left at zero, as a frame
+   * that does not care leaves it, for the look as ever: ground out of sight
+   * dimmed, nothing blurred for it, and the blur at the top and bottom. */
+  float sightUndim;     /* how much less ground out of sight is dimmed, greyed
+                           and cooled, 0..1: 1 draws it as in sight. Every
+                           quality */
+  float sightBlur;      /* how much ground out of sight is blurred, 0 for
+                           none, 1 a little out of focus, up to 2. Medium
+                           quality and up, in a finished frame */
+  uint32_t focusBlur;   /* SCENE3D_FOCUS_*. Its blurs by distance are drawn
+                           at ultra quality alone */
+  float focusStrength;  /* how strong the focus blur is, 0 for 1, its own;
+                           a focus blur of none is SCENE3D_FOCUS_OFF */
+  float followed[3];    /* where the camera follows: the place the focus blurs
+                           by distance keep sharp, and the player's own tank,
+                           which the blur of ground out of sight leaves alone */
 } Scene3dGpuFrame;
+
+/* Scene3dGpuFrame.focusBlur */
+#define SCENE3D_FOCUS_BUILT_IN 0u /* the blur at the top and bottom */
+#define SCENE3D_FOCUS_OFF      1u /* none */
+#define SCENE3D_FOCUS_DEPTH    2u /* by distance from the eye, nearer or
+                                     further than the place followed */
+#define SCENE3D_FOCUS_BAND     3u /* by distance along the ground, up or down
+                                     the picture, from the place followed */
+#define SCENE3D_FOCUS_CLOSE    4u /* SCENE3D_FOCUS_DEPTH, strongest with the
+                                     camera low and nothing looking straight
+                                     down */
+#define SCENE3D_FOCUS_KINDS    5u
 
 /* Scene3dGpuFrame.skyFlags */
 #define SCENE3D_SKY_NORTH_COLOUR 0x1u
@@ -250,6 +278,9 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_FAR_SEA      0x2000u /* farSea is set */
 #define SCENE3D_FRAME_FOAM_COLOUR  0x4000u /* foamColour is set */
 #define SCENE3D_FRAME_REMEMBERED   0x8000u /* rememberedTint is set */
+#define SCENE3D_FRAME_SIGHT_LINE   0x10000u /* a thin line round what is in
+                                               sight, medium quality and up,
+                                               in a finished frame */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */

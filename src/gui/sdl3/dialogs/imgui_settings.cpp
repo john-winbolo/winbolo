@@ -841,6 +841,89 @@ static void view3dHelpTooltip(const char *text) {
 }
 #endif
 
+#if defined(WINBOLO_SCENE3D)
+/* How ground out of sight and the focus blur are drawn in the 3D view, under
+   a heading of their own in its section. A control that does nothing at the
+   chosen quality is shown but cannot be changed, and says which it needs. */
+static void view3dSightAndFocus() {
+    /* gameFrontView3dQuality: 0 low, 1 medium, 2 high, 3 ultra. */
+    bool finished = gameFrontView3dQuality >= 1;
+    bool ultra = gameFrontView3dQuality >= 3;
+    ImGui::SeparatorText("Ground out of sight and focus");
+
+    int dim = gameFrontView3dSightDim;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::SliderInt("Dim ground out of sight", &dim, 0, 100, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        gameFrontView3dSightDim = dim;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    view3dHelpTooltip("How much ground your side cannot see now is darkened, "
+                     "greyed and cooled. 100% is the look as it has always "
+                     "been; 0% draws it in full colour, as if in sight.");
+
+    ImGui::BeginDisabled(!finished);
+    int blur = gameFrontView3dSightBlur;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::SliderInt("Blur ground out of sight", &blur, 0,
+                         VIEW3D_SIGHT_BLUR_MAX, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        gameFrontView3dSightBlur = blur;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    view3dHelpTooltip(finished
+                          ? "How much ground your side cannot see now is "
+                            "blurred, as if a little out of focus; what is in "
+                            "sight stays sharp. 0% is no blur."
+                          : "Needs Medium, High or Ultra quality.");
+    bool line = (bool)gameFrontView3dSightLine;
+    if (ImGui::Checkbox("Line round what is in sight", &line)) {
+        gameFrontView3dSightLine = line;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip(finished
+                          ? "A thin light line on the ground along the edge "
+                            "of what your side can see now."
+                          : "Needs Medium, High or Ultra quality.");
+    ImGui::EndDisabled();
+
+    ImGui::BeginDisabled(!ultra);
+    const char *kinds[] = { "Top and bottom of the picture", "Off",
+                            "By distance from the tank",
+                            "Band across the ground",
+                            "By distance, close in only" };
+    int kind = gameFrontView3dFocusBlur;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::Combo("Focus blur", &kind, kinds, VIEW3D_FOCUS_KINDS)) {
+        gameFrontView3dFocusBlur = kind;
+        gameFrontSaveCurrentPrefs();
+    }
+    view3dHelpTooltip(ultra
+                          ? "Blur that makes the map look like a model "
+                            "photographed close up: at the top and bottom of "
+                            "the picture when the camera is high; by how much "
+                            "nearer or further than your tank a place is; in "
+                            "a band across the ground through your tank; or "
+                            "by distance only with the camera low behind the "
+                            "tank."
+                          : "Needs Ultra quality.");
+    ImGui::BeginDisabled(kind == VIEW3D_FOCUS_OFF);
+    int strength = gameFrontView3dFocusStrength;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 11.0f);
+    if (ImGui::SliderInt("Focus blur strength", &strength, 0,
+                         VIEW3D_FOCUS_STRENGTH_MAX, "%d%%",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        gameFrontView3dFocusStrength = strength;
+    }
+    if (ImGui::IsItemDeactivatedAfterEdit()) gameFrontSaveCurrentPrefs();
+    view3dHelpTooltip(ultra ? "How strong the focus blur is. 100% is its own "
+                              "strength; 0% is none."
+                            : "Needs Ultra quality.");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+}
+#endif
+
 static void renderFullScreenPanelSettings(bool touchLayout) {
     int trans = sdl3DrawGetNewswireTransparency();
     ImGui::SetNextItemWidth(dialogFontW(200.0f));
@@ -1273,6 +1356,7 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "mouse wheel and moved by dragging; a double "
                              "click puts it back on your tank. It is never "
                              "more than a third of the window's smaller side.");
+            view3dSightAndFocus();
         }
     }
 #endif

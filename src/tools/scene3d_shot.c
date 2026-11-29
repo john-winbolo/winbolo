@@ -2030,6 +2030,8 @@ typedef struct Options {
                              player's own tank in the game's colour */
   bool        noGrid;     /* with asGame, no grid, as the view's grid
                              setting off */
+  Scene3dViewBlurs blurs; /* with asGame, ground out of sight and the focus
+                             blur, as the view's settings for them */
   int         liveHalf;   /* how far each way from the tank the ground is
                              live, in squares; -1 for the default */
 } Options;
@@ -2077,6 +2079,13 @@ static int usage(void) {
           "       the tank and remembered past it, and the player's own\n"
           "       tank in the game's colour; --game-own-colour that colour\n"
           "       alone, --own-colour r,g,b another in its place;\n"
+          "       --sight-dim 0..100 dims ground out of sight that many\n"
+          "       percent of the game's look (100), --sight-blur 0..200\n"
+          "       blurs it that many percent of a little out of focus\n"
+          "       (0), --sight-line draws a line round what is in sight,\n"
+          "       --focus-blur builtin|off|depth|band|close picks the\n"
+          "       focus blur and --focus-strength 0..200 how strong it is\n"
+          "       (100), as the 3D view's settings do (--as-game only);\n"
           "       --live N makes the ground live N squares each\n"
           "       way from the tank (14 unless --as-game, which is 7)\n"
           "       --worst N times each frame of --play or --frames and\n"
@@ -2203,6 +2212,11 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->heroSun = 35.0f;
   o->asGame = false;
   o->noGrid = false;
+  o->blurs.sightDim = 1.0f;
+  o->blurs.sightBlur = 0.0f;
+  o->blurs.sightLine = false;
+  o->blurs.focusBlur = SCENE3D_FOCUS_BUILT_IN;
+  o->blurs.focusStrength = 1.0f;
   o->liveHalf = -1;
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
@@ -2258,6 +2272,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-grid") == 0) {
       o->noGrid = true;
+      continue;
+    }
+    if (strcmp(arg, "--sight-line") == 0) {
+      o->blurs.sightLine = true;
       continue;
     }
     if (strcmp(arg, "--hills") == 0) {
@@ -2373,6 +2391,27 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     } else if (strcmp(arg, "--top-angle") == 0) {
       o->topAngle = (float)atof(value);
       if (!(o->topAngle > 0.0f)) return false;
+    } else if (strcmp(arg, "--sight-dim") == 0) {
+      int percent = atoi(value);
+      if (percent < 0 || percent > 100) return false;
+      o->blurs.sightDim = (float)percent / 100.0f;
+    } else if (strcmp(arg, "--sight-blur") == 0) {
+      int percent = atoi(value);
+      if (percent < 0 || percent > 200) return false;
+      o->blurs.sightBlur = (float)percent / 100.0f;
+    } else if (strcmp(arg, "--focus-blur") == 0) {
+      static const char *const kFocusNames[SCENE3D_FOCUS_KINDS] = {
+          "builtin", "off", "depth", "band", "close"};
+      int found = -1;
+      for (int k = 0; k < (int)SCENE3D_FOCUS_KINDS; k++) {
+        if (strcmp(value, kFocusNames[k]) == 0) found = k;
+      }
+      if (found < 0) return false;
+      o->blurs.focusBlur = (uint32_t)found;
+    } else if (strcmp(arg, "--focus-strength") == 0) {
+      int percent = atoi(value);
+      if (percent < 0 || percent > 200) return false;
+      o->blurs.focusStrength = (float)percent / 100.0f;
     } else if (strcmp(arg, "--zoom") == 0) {
       o->zoom = (float)atof(value);
       if (!(o->zoom > 0.0f)) return false;
@@ -2616,6 +2655,7 @@ static void gameSceneLook(Scene3dGpuFrame *frame, const Options *o,
     frame->flags |= SCENE3D_FRAME_GRID;
     frame->gridStrength = 1.0f;
   }
+  scene3dViewBlursFrame(&o->blurs, frame);
   if (o->fogEnd > o->fogStart) {
     frame->fogStart = o->fogStart;
     frame->fogEnd = o->fogEnd;

@@ -260,6 +260,34 @@ void scene3dViewSetGrid(Scene3dView *v, bool on);
  * camera, for a view a map is edited in. */
 void scene3dViewSetGridStrength(Scene3dView *v, float strength);
 
+/* How ground out of sight and the focus blur are drawn. A view starts with
+ * the look as ever: dim 1, blur 0, no line, SCENE3D_FOCUS_BUILT_IN at a
+ * strength of 1.
+ *   sightDim       how much ground out of sight is dimmed, greyed and
+ *                  cooled, 0 (drawn as in sight) to 1 (as ever). Every
+ *                  quality.
+ *   sightBlur      how much it is blurred, 0 for none, 1 a little out of
+ *                  focus, up to 2. Medium quality and up.
+ *   sightLine      a thin line round what is in sight. Medium and up.
+ *   focusBlur      SCENE3D_FOCUS_* (scene3d_gpu.h), and focusStrength how
+ *                  strong, 0 for none to 2, 1 its own. Ultra quality alone;
+ *                  below it the blur at the top and bottom as ever.
+ * The view's other hosts show everything in sight and leave these alone. */
+typedef struct Scene3dViewBlurs {
+  float    sightDim;
+  float    sightBlur;
+  bool     sightLine;
+  uint32_t focusBlur;
+  float    focusStrength;
+} Scene3dViewBlurs;
+void scene3dViewSetBlurs(Scene3dView *v, const Scene3dViewBlurs *blurs);
+
+/* Puts the blurs into a frame scene3dViewFrameBase began: what the view does
+ * with its own, for a still drawn the way the game draws. */
+struct Scene3dGpuFrame;
+void scene3dViewBlursFrame(const Scene3dViewBlurs *blurs,
+                           struct Scene3dGpuFrame *frame);
+
 /* What every frame of a view starts from, for a camera rig at a zoom and a
  * quality (SCENE3D_QUALITY_*): the frame cleared, the camera's matrix and
  * eye, the view's light, sky and haze, its shadows and its sharp picture at
@@ -269,6 +297,7 @@ struct Scene3dGpuFrame;
 void scene3dViewFrameBase(struct Scene3dGpuFrame *frame,
                           const Scene3dCamera *cam, float zoom,
                           uint32_t quality);
+
 
 /* The colour the player's own tank is drawn in when the host gives no
  * colours for the players, as R, G, B, A. */

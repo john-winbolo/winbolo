@@ -1230,6 +1230,27 @@ extern bool  gameFrontView3dCloudsOverhead;
 /* Smoke from the player's own tank in the 3D view when it is damaged. Only
    ever the player's own: no other tank smokes in a game. */
 extern bool  gameFrontView3dTankSmoke;
+/* Ground out of sight in the 3D view: how much it is dimmed, greyed and
+   cooled, 0 to 100 percent of the look as ever; how much it is blurred, 0
+   for not at all to 200 percent of a little out of focus (medium quality and
+   up); and a thin line round what is in sight (medium and up). Then the
+   focus blur, VIEW3D_FOCUS_*, and how strong it is, 0 to 200 percent of its
+   own (ultra quality; below it the blur at the top and bottom as ever). */
+#define VIEW3D_SIGHT_DIM_DEFAULT   100
+#define VIEW3D_SIGHT_BLUR_MAX      200
+#define VIEW3D_FOCUS_BUILT_IN      0 /* the top and bottom of the picture */
+#define VIEW3D_FOCUS_OFF           1
+#define VIEW3D_FOCUS_DEPTH         2 /* by distance from the tank */
+#define VIEW3D_FOCUS_BAND          3 /* a band across the ground */
+#define VIEW3D_FOCUS_CLOSE         4 /* by distance, close in only */
+#define VIEW3D_FOCUS_KINDS         5
+#define VIEW3D_FOCUS_STRENGTH_DEFAULT 100
+#define VIEW3D_FOCUS_STRENGTH_MAX  200
+extern int   gameFrontView3dSightDim;
+extern int   gameFrontView3dSightBlur;
+extern bool  gameFrontView3dSightLine;
+extern int   gameFrontView3dFocusBlur;
+extern int   gameFrontView3dFocusStrength;
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */
