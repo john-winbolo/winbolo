@@ -399,6 +399,11 @@ if C.PT2_RING_SHADOW and rawget(_G, "clock_us") then
   _dg_clock_install()
   _G._rs_shadow_on = true
 end
+-- PT2_ONE_RING_WALK_SHADOW (log only): the knob (cfg=) turns it on
+if C.PT2_ONE_RING_WALK_SHADOW and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._ow_shadow_on = true
+end
 
 local TAG     = "[" .. C.BRAIN_NAME .. "]"
 -- TAG-prefixed brain chatter (goal shifts, stuck warnings, command

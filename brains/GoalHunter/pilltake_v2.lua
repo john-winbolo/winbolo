@@ -112,9 +112,30 @@ function M.knob_inp(C, inp)
   inp.wall_memo_max = C.PT2_WALL_MEMO_MAX or 2000
   -- PT2_V2_C: run the C copy (gh_pt2_v2.c) when the exe has it
   inp.v2_c = C.PT2_V2_C ~= false
+  -- PT2_ONE_RING_WALK (Nov 29, off): see constants.lua (no field when off)
+  if C.PT2_ONE_RING_WALK then inp.one_ring_walk = true end
   -- PT2_DG_* (degraded search study, all off): see constants.lua
   M.dg_knobs(C, inp)
   return inp
+end
+
+-- PT2_ONE_RING_WALK: the kills a good point needs (gh_pt2_v2.c
+-- orw_need_of). A chains-only run counts only as a chain: 2. Else the
+-- chain of every hostile pill that can chain from A: 1 + the hostile
+-- pills within reach of A (pill_range + range_margin, not chain_skip),
+-- at most max_chain; 1 with chains off.
+function M.orw_need(ctx, inp, A, co)
+  if co then return 2 end
+  if not inp.chains or (inp.max_chain or 1) < 2 then return 1 end
+  local pr = inp.pill_range + inp.range_margin
+  local n = 1
+  for _, p in ipairs(ctx.hostile or {}) do
+    if p ~= A then
+      local dx, dy = (p.mx - A.mx) * 256, (p.my - A.my) * 256
+      if dx * dx + dy * dy <= pr * pr and not (inp.chain_skip and inp.chain_skip[p]) then n = n + 1 end
+    end
+  end
+  return math.min(n, inp.max_chain)
 end
 
 -- PT2_DG_*: the knobs into inp (nothing when all are off)
@@ -2712,7 +2733,15 @@ function M.evaluate_lua(inp)
   local far_single = false
   -- PT2_QUICK_SIDE_FIRST: the lowest score per safe and kills over the rings
   local qfloor = (inp.quick_side_first and band and band > 0) and {} or nil
+  -- PT2_ONE_RING_WALK: orw_good[step] = a ring so far had a good point
+  -- (safe, kills >= orw_need) at that bearing; an inner ring skips it.
+  -- ring_n (log only, inp._orw_count): the points per ring.
+  local orw_good = inp.one_ring_walk and {} or nil
+  local orw_need = nil
+  local ring_n = inp._orw_count and {} or nil
+  local ri = 0
   for _, R in ipairs(rings) do
+    ri = ri + 1
     local cands = {}
     local mpts = {}
     local nsteps = floor(360 / inp.angle_step + 0.5)
@@ -2722,7 +2751,7 @@ function M.evaluate_lua(inp)
     local np = 0
     for s = 0, nsteps - 1 do
       local deg = s * inp.angle_step
-      if not (inp.banned and inp.banned(deg)) then
+      if not (orw_good and ri > 1 and orw_good[s]) and not (inp.banned and inp.banned(deg)) then
         local cx = pcx + sin(rad(deg)) * R
         local cy = pcy - cos(rad(deg)) * R
         local mx, my = floor(cx), floor(cy)
@@ -2743,6 +2772,7 @@ function M.evaluate_lua(inp)
         end
       end
     end
+    if ring_n then ring_n[ri] = (ring_n[ri] or 0) + np end
     if not surv1 then
       surv1 = st.survive
       unit(SLICE_PER_SURVIVOR * surv1)
@@ -3039,6 +3069,12 @@ function M.evaluate_lua(inp)
         end
       end
     end
+    if orw_good then
+      if not orw_need then orw_need = M.orw_need(ctx, inp, A, co) end
+      for _, r in ipairs(scored) do
+        if r.safe and r.kills >= orw_need then orw_good[floor(r.deg / inp.angle_step + 0.5)] = true end
+      end
+    end
     if no_chain and far then
       far_single, no_chain = true, nil
     elseif no_chain then st.co_stop = st.co_stop + 1; best = nil; break
@@ -3076,6 +3112,7 @@ function M.evaluate_lua(inp)
                   planned = st.planned, surv1 = surv1 }
   return { best = best, all = inp.keep_all and all or nil, n_eval = n_eval, n_reject = n_reject,
            hostile = ctx.hostile, inp = inp, no_chain = no_chain, qsf_floor = qfloor,
+           ring_n = ring_n, orw_need = ring_n and orw_need or nil,
            v2 = { stat = st, tm = tm } }
 end
 
@@ -3745,6 +3782,13 @@ local function eval_in_job(job, inp)
   if not ok then error(r, 0) end
   if dgk then dg_local_post(inp, dgk, r) end
   if job.pcst then pc_add(job, r) end
+  -- PT2_ONE_RING_WALK study (log only, shadow copies): points per ring
+  local acc = inp._orw_acc
+  if acc and r.ring_n then
+    for i, n in ipairs(r.ring_n) do acc[i] = (acc[i] or 0) + n end
+    acc.runs = (acc.runs or 0) + 1
+    if r.orw_need then acc.need = math.max(acc.need or 0, r.orw_need) end
+  end
   return r
 end
 
@@ -3757,6 +3801,8 @@ local function job_done(job)
   if _G._dg_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").played(job, M) end
   -- PT2_RING_SHADOW (log only): an inner ring pick, again on outer rings only
   if _G._rs_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ring_run(job, M) end
+  -- PT2_ONE_RING_WALK_SHADOW (log only): every run, 4 rings against the walk
+  if _G._ow_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ow_run(job, M) end
   if job.pc_entry then pc_finish(job) end
 end
 job_done_x = function(job)

@@ -688,6 +688,94 @@ function M.ring_run(job, V2)
   _G._dg_think_us = (_G._dg_think_us or 0) + dt
 end
 
+-- ── PT2_ONE_RING_WALK_SHADOW (Nov 29, one ring + inward walk, log only) ──
+-- At every played group's end (pilltake_v2.job_done, far rings on) two
+-- copies of the same inp run in this tick: a control with today's rings
+-- ("c") and the walk (one_ring_walk on, "w"). One PT2OW line per run:
+--   v=  w against c: SAME_POINT (same ring, deg, point and pill A),
+--       SAME_TIER (same safe, kills, blocker tier and aim rule; dsc = w
+--       score - c score; why as PT2RS), WORSE_<field> / BETTER_<field>
+--       (the first rank field that differs), NONE (w has no best, c has),
+--       BOTH_NONE, REF_NONE (c has none, w has: flag)
+--   ctl=1: c's best is the played best
+--   need: the largest kill need of the copies' runs (orw_need)
+--   runs: evaluates per copy (the group's start pills)
+--   pc, pw: points scored (all rings); rc, rw: per ring (7.4/7.2/7.0/6.6)
+--   us_c, us_w: the copies' time (C and Lua together), left out of clock_us
+-- Per best the PT2RS fields (prefix c, w; see rs_str).
+M.ow_n, M.ow_us = 0, 0
+
+local function ow_group(inp, V2, walk)
+  local cp = copy_inp(inp, nil)
+  cp.one_ring_walk = walk and true or nil
+  cp._orw_count, cp._orw_acc = true, {}
+  local t0 = raw_us()
+  local ok, res = pcall(V2.evaluate_group, cp)
+  return ok, res, raw_us() - t0, cp._orw_acc
+end
+
+local function ow_rn(acc, nr)
+  local l, tot = {}, 0
+  for i = 1, nr do
+    local n = acc[i] or 0
+    l[i] = tostring(n)
+    tot = tot + n
+  end
+  return table.concat(l, "/"), tot
+end
+
+local function ow_body(job, V2, played)
+  local inp = job.inp
+  local lw, lc = V2.last_work, V2.last_cprof
+  local okc, rc, us_c, ac = ow_group(inp, V2, false)
+  local okw, rw, us_w, aw = ow_group(inp, V2, true)
+  V2.last_work, V2.last_cprof = lw, lc
+  local g = job.goalA
+  local head = string.format("t=%s p=%s src=%s g=%d,%d", tostring(inp._rs_now), tostring(inp._rs_pn),
+    tostring(inp._rs_src or "take"), g.mx, g.my)
+  if not okc or not okw then
+    err(string.format("PT2OW %s err=%s", head, tostring(okc and rw or rc):gsub("%s", "_")))
+    return
+  end
+  local c, w = rs_rec(rc), rs_rec(rw)
+  local v, dsc, why
+  if not c and not w then v, why = "BOTH_NONE", "-"
+  elseif rs_same(c, w) then v, dsc, why = "SAME_POINT", 0, "-"
+  else v, dsc, why = rs_verdict(w, c) end
+  local nr = #(inp.ring_radii or {})
+  local rcs, pc = ow_rn(ac, nr)
+  local rws, pw = ow_rn(aw, nr)
+  err(string.format("PT2OW %s v=%s dsc=%s why=%s ctl=%d need=%s runs=%d/%d pc=%d pw=%d rc=%s rw=%s us_c=%d us_w=%d band=%.2f %s %s",
+    head, v, dsc and string.format("%.2f", dsc) or "-", why, rs_same(c, played) and 1 or 0,
+    tostring(aw.need or ac.need or "-"), ac.runs or 0, aw.runs or 0, pc, pw, rcs, rws, us_c, us_w,
+    inp.travel_band or -1, rs_str("c", c), rs_str("w", w)))
+end
+
+function M.ow_run(job, V2)
+  local inp = job.inp
+  if not inp._dg_rebind or not job.goalA or not V2.far_on(inp) then M.n_skip = M.n_skip + 1; return end
+  local t0 = raw_us()
+  local played = rs_rec(job.res)
+  -- the same guards as M.run: the peek terrain readers, env kept
+  local keep = env_keep(inp.env)
+  local U = require("util")
+  local o_tt, o_raw = U.ttype, U.traw
+  local env = inp.env
+  local o_ett = env and env.ttype
+  U.ttype = U.ttype_peek
+  U.traw = function(mx, my) return get_terrain(mx, my) end
+  if env and rawequal(o_ett, o_tt) then env.ttype = U.ttype_peek end
+  local ok_b, err_b = pcall(ow_body, job, V2, played)
+  U.ttype, U.traw = o_tt, o_raw
+  if env then env.ttype = o_ett end
+  env_back(inp.env, keep)
+  if not ok_b then err("PT2OW err=" .. tostring(err_b):gsub("%s", "_")) end
+  local dt = raw_us() - t0
+  M.ow_n, M.ow_us = M.ow_n + 1, M.ow_us + dt
+  _G._dg_hide_us = (_G._dg_hide_us or 0) + dt
+  _G._dg_think_us = (_G._dg_think_us or 0) + dt
+end
+
 function M.played(job, V2)
   local inp = job.inp
   if not inp or not job.goalA or not inp._dg_rebind then return end

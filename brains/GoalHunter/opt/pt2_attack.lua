@@ -236,9 +236,9 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
     end
   end
   bind(inp)
-  if _G._dg_shadow_on or _G._rs_shadow_on then inp._dg_rebind = bind end
-  -- PT2_RING_SHADOW (log only): the PT2RS line's tick and player
-  if _G._rs_shadow_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
+  if _G._dg_shadow_on or _G._rs_shadow_on or _G._ow_shadow_on then inp._dg_rebind = bind end
+  -- PT2_RING_SHADOW, PT2_ONE_RING_WALK_SHADOW (log only): the line's tick and player
+  if _G._rs_shadow_on or _G._ow_shadow_on then inp._rs_now, inp._rs_pn = now, info and info.player_number end
   -- PT2_CHAIN_CLAIM: chain pills an ally holds against us (pt2_claim.keep)
   if C.PT2_CHAIN_CLAIM then
     inp.chain_skip = require("pt2_claim").chain_skip(state, inp, now, (info and info.player_number) or -1)
