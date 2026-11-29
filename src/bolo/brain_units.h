@@ -1,15 +1,23 @@
 /*
- * brain_units.h -- the model clock study counters (log only).
+ * brain_units.h -- the brain work counters, and the model clock.
  *
- * WINBOLO_MODELCLOCK_LOG=<file> turns them on (off when unset). Each
- * think then logs its wall ms, its thread CPU ms and counts of the work
- * it did: Lua VM instructions (the budget count hook, 1 fire = 1000
- * instructions run in the interpreter; JIT traces are not counted), the
+ * The counters: WINBOLO_MODELCLOCK_LOG=<file> or -brain-model-clock turns
+ * them on (off otherwise). Each think then counts the work it did: the
  * pill take v2 C function calls (one slot per zone profiler section) and
- * the pathfinder heap pops. Nothing reads the counts back into play.
+ * the pathfinder heap pops. The log also has the think's wall ms, its
+ * thread CPU ms, the Lua VM instructions (the budget count hook, 1 fire =
+ * 1000 instructions run in the interpreter; JIT traces are not counted)
+ * and the Lua heap growth.
  *
  * The array is per thread: a think runs start to end on one worker
  * thread, and bot_manager.c zeroes it before each think.
+ *
+ * The model clock (-brain-model-clock <profile>, measurement runs only):
+ * the brain's clocks (clock_us, os.clock, brain.lastThinkMs,
+ * brain.targetMs) read MODEL time made from these integer counts and the
+ * cost table (brain_cost_table.h) times the profile's speed, so a seeded
+ * game is the same game on any PC and the brain plans as on the chosen
+ * host. Off (the default): nothing reads the counts back into play.
  */
 #ifndef BRAIN_UNITS_H
 #define BRAIN_UNITS_H
@@ -19,6 +27,8 @@
 #define BU_PT2_BASE   0    /* 0..95: pill take v2 zone sections (P_*) */
 #define BU_PF_POP     96   /* A* heap pops (brain_pathfinder.c heap_pop) */
 #define BU_DIJ_POP    97   /* Dijkstra slate heap pops */
+#define BU_PT2_BEGIN  98   /* pill take v2 evaluate begins (log only, not in the model) */
+#define BU_PT2_STEP   99   /* pill take v2 evaluate steps (log only, not in the model) */
 #define BU_N          100
 
 #if defined(_MSC_VER)
@@ -31,5 +41,14 @@ extern int g_brainUnitsOn;
 extern BU_TLS uint32_t g_brainUnits[BU_N];
 
 #define BU_ADD(i, n) do { if (g_brainUnitsOn) g_brainUnits[(i)] += (uint32_t)(n); } while (0)
+
+/* Model clock on (-brain-model-clock). 0 in every real game. */
+extern int g_modelClockOn;
+
+/* The clock the brain sees, in microseconds: the real high-resolution
+ * clock when the model clock is off; the model clock when it is on (the
+ * think's model start plus the model cost of the work counted so far, or
+ * the tick's model time outside a think). bot_manager.c. */
+double brainClockUs(void);
 
 #endif

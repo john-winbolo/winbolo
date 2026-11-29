@@ -17,6 +17,7 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | [`scripts/analyze_optimize_log.py`](#scriptsanalyze_optimize_logpy) | Summarises GoalHunter brain timings from `optimize.log` |
 | [Fixture capture entries](#fixture-capture-entries) | Regenerate committed test fixtures on demand |
 | [Headless test harness](#headless-test-harness) | Scripted server + bot scenario tests |
+| [`tools/fit_brain_cost_table.py`](#model-clock-runs-and-toolsfit_brain_cost_tablepy) | Recalibrates the model clock's cost table (`-brain-model-clock`) |
 
 ---
 
@@ -272,6 +273,44 @@ committed `.map` beside it.
 See **[tests/README.md](../tests/README.md)** for the headless client's own
 arguments, the brain API and how to add a scenario — that document is the
 reference; this is only a pointer to it.
+
+---
+
+## Model clock runs and tools/fit_brain_cost_table.py
+
+Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
+
+- **`-brain-no-budget-kill`** gives each brain a 1000 ms budget. The watchdog
+  never truncates a think, and the consecutive-crash kick is off. With
+  `-seed`, `-brain-lua-seed` and the same map, the game is one canonical game
+  on this PC. The brain still plans on the real clock (its capacity tier and
+  the pill take time checks read wall ms), so the play is "this PC, no load".
+- **`-brain-model-clock <profile>`** does the same, and the brain's clocks
+  (`clock_us`, `os.clock`, `brain.lastThinkMs`, `brain.targetMs`) read MODEL
+  time. A think's model ms = (a fixed cost, or a smaller one when the tank is
+  dead, + the sum of unit cost x the C work counts: pill take v2 zone
+  sections and the A* and Dijkstra heap pops) x the profile's speed.
+  `brain.targetMs` uses the real formula, (20 - serial - 6 - 2) x runners /
+  active bots, with the profile's fixed serial ms and runners. Integer math
+  only, so the same seed gives the same game on any PC and any `-threads`,
+  and the brain plans as on the profile's host. The profiles are `desktop`
+  (the calibration host), `strong`, `weak`, and `laptop25` / `laptop58`
+  (placeholders, not measured). Speed > 1 = a slower host.
+
+With the model clock on, each think's real wall ms, thread CPU ms and model
+ms go to `WINBOLO_MODELCLOCK_LOG` (default `modelclock.log` in the working
+directory). The cost table is `src/bolo/brain_cost_table.h`, a generated C
+header (no file to find or parse at run time, so WinBoloDS and BrainTest
+always use the same numbers). To recalibrate, run a seeded game on the
+calibration host with `WINBOLO_MODELCLOCK_LOG=mc.log` and
+`-brain-no-budget-kill` (no `-brain-model-clock`), then:
+
+```bash
+python tools/fit_brain_cost_table.py --log mc.log --host "<host>" \
+  --commit <sha> --run "<map, seed, ticks>"
+```
+
+Edit `PROFILES` in the script to change a host profile. Rebuild after.
 
 ---
 

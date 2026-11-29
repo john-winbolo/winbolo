@@ -57,6 +57,7 @@
  * used to label the partial print2 flush on the kill path below. Same
  * static lib (bolo_static), so no new link dependency. */
 #include "bot_manager.h"
+#include "brain_units.h"  /* brainClockUs: the model clock (-brain-model-clock) */
 #include "tank.h"  /* tankModPct. The movement rates themselves arrive on
                     * the pathfinder each think, so the stop predictor and
                     * the engine cannot drift apart */
@@ -78,12 +79,17 @@ static int l_bt_yield(lua_State *L) {
 }
 
 static int l_clock_us(lua_State *L) {
-  Uint64 now  = SDL_GetPerformanceCounter();
-  Uint64 freq = SDL_GetPerformanceFrequency();
-  /* Return microseconds as a Lua number (double has 53 bits of mantissa,
-   * good for ~285 years of microseconds before precision loss). */
-  double us = (double)now / (double)freq * 1000000.0;
-  lua_pushnumber(L, us);
+  /* Microseconds as a Lua number (double has 53 bits of mantissa, good
+   * for ~285 years of microseconds before precision loss). The real
+   * high-resolution clock, or with -brain-model-clock the model clock. */
+  lua_pushnumber(L, brainClockUs());
+  return 1;
+}
+
+/* os.clock under -brain-model-clock: model seconds, so the model clock is
+ * the only clock the brain sees. */
+static int l_model_os_clock(lua_State *L) {
+  lua_pushnumber(L, brainClockUs() / 1000000.0);
   return 1;
 }
 
@@ -412,6 +418,14 @@ void brainCoreRegisterConstants(lua_State *L) {
 
   /* High-resolution timer for profiling */
   lua_pushcfunction(L, l_clock_us);       lua_setglobal(L, "clock_us");
+  if (g_modelClockOn) {
+    lua_getglobal(L, "os");
+    if (lua_istable(L, -1)) {
+      lua_pushcfunction(L, l_model_os_clock);
+      lua_setfield(L, -2, "clock");
+    }
+    lua_pop(L, 1);
+  }
 
   /* bt_yield() — calls the host event-pump callback if set.
    * BrainTest registers SDL_PumpEvents so Brain.open() stays responsive.

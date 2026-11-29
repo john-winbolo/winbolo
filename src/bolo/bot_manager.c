@@ -99,6 +99,8 @@ typedef struct {
     uint64_t cpu;        /* thread cycles (Windows) or ns (POSIX) */
     uint32_t hook;
     int      gcKb;
+    int      dead;       /* the tank was dead this think */
+    uint64_t modelNs;    /* this think's model ns (the chosen profile; desktop when off) */
     uint32_t u[BU_N];
 } BotModelClockRec;
 static BotModelClockRec s_mc[MAX_TANKS];
@@ -110,6 +112,69 @@ static int    s_mcInit = 0;
  * hook the budget kill cannot fire (use -brain-no-budget-kill). */
 static int    s_mcNoHook = 0;
 static double s_mcCpuPerMs = 1.0;   /* cycles per ms (Windows), ns per ms else */
+
+/* ---- Model clock (-brain-model-clock <profile>; measurement runs only) ----
+ * The brain's clocks read model time: per think, (the cost table's fixed
+ * cost, or its dead cost for a dead tank, + sum of unit cost x the C work
+ * counts so far) x the profile's speed. Integer picoseconds and ns only,
+ * so the same seeded game gives the same model times on any PC and any
+ * -threads. A think starts at max(tick x 20 ms, the bot's last think end)
+ * on the model clock; outside a think (brain.open, producer calls) the
+ * brain reads the tick's model time. */
+#include "brain_cost_table.h"
+int g_modelClockOn = 0;
+static const BctProfile *s_mcProfile = &kBctProfiles[0];  /* desktop: the log's model column when off */
+static BU_TLS int      t_mcInThink;
+static BU_TLS int      t_mcDead;
+static BU_TLS uint64_t t_mcBaseNs;
+static uint64_t        s_mcIdleNs;     /* producer-written before dispatch */
+static double          s_mcTargetMs;   /* model brain.targetMs this tick */
+
+static uint64_t botMcModelNs(const uint32_t *u, int dead) {
+    uint64_t ps = dead ? kBctDeadPs : kBctFixedPs;
+    for (int k = 0; k < BU_N; k++) {
+        if (kBctUnitPs[k] != 0) ps += kBctUnitPs[k] * (uint64_t)u[k];
+    }
+    /* ps x speedMilli / 1000 = host ps; / 1000 = ns */
+    return ps * (uint64_t)s_mcProfile->speedMilli / 1000000ull;
+}
+
+double brainClockUs(void) {
+    if (!g_modelClockOn) {
+        Uint64 now  = SDL_GetPerformanceCounter();
+        Uint64 freq = SDL_GetPerformanceFrequency();
+        return (double)now / (double)freq * 1000000.0;
+    }
+    if (t_mcInThink) {
+        return (double)(t_mcBaseNs + botMcModelNs(g_brainUnits, t_mcDead)) / 1000.0;
+    }
+    return (double)s_mcIdleNs / 1000.0;
+}
+
+int botManagerSetModelClock(const char *profile) {
+    for (int k = 0; k < BCT_N_PROFILES; k++) {
+        if (profile != NULL && strcmp(profile, kBctProfiles[k].name) == 0) {
+            s_mcProfile = &kBctProfiles[k];
+            g_modelClockOn = 1;
+            g_brainUnitsOn = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+const char *botManagerModelClockProfiles(void) {
+    static char buf[256];
+    buf[0] = '\0';
+    for (int k = 0; k < BCT_N_PROFILES; k++) {
+        if (k) strncat(buf, ", ", sizeof(buf) - strlen(buf) - 1);
+        strncat(buf, kBctProfiles[k].name, sizeof(buf) - strlen(buf) - 1);
+        if (!kBctProfiles[k].measured) strncat(buf, " (not measured)", sizeof(buf) - strlen(buf) - 1);
+    }
+    return buf;
+}
+
+int botManagerGetModelClockOn(void) { return g_modelClockOn; }
 
 static uint64_t botMcThreadCpu(void) {
 #if defined(_WIN32)
@@ -127,6 +192,7 @@ static void botMcInit(void) {
     if (s_mcInit) return;
     s_mcInit = 1;
     const char *path = getenv("WINBOLO_MODELCLOCK_LOG");
+    if ((path == NULL || path[0] == '\0') && g_modelClockOn) path = "modelclock.log";
     if (path == NULL || path[0] == '\0') return;
     s_mcLog = fopen(path, "w");
     if (s_mcLog == NULL) return;
@@ -150,9 +216,16 @@ static void botMcInit(void) {
 #else
     s_mcCpuPerMs = 1e6;
 #endif
-    fprintf(s_mcLog, "# modelclock v1 cpu_per_ms=%.1f units=%d (u: idx:count, 0..95 pt2 P_*, 96 pf_pop, 97 dij_pop)\n",
+    fprintf(s_mcLog, "# modelclock v2 cpu_per_ms=%.1f units=%d (u: idx:count, 0..95 pt2 P_*, 96 pf_pop, 97 dij_pop, 98 pt2 begin, 99 pt2 step)\n",
             s_mcCpuPerMs, BU_N);
-    fprintf(s_mcLog, "# tick bot wall_ms cpu_ms hook gc_kb u...\n");
+    if (g_modelClockOn) {
+        fprintf(s_mcLog, "# model clock profile=%s speed_milli=%u runners=%d serial_us=%u measured=%d table_host=\"%s\" table_commit=%s\n",
+                s_mcProfile->name, s_mcProfile->speedMilli, s_mcProfile->runners,
+                s_mcProfile->serialUs, s_mcProfile->measured, BCT_CALIB_HOST, BCT_CALIB_COMMIT);
+    } else {
+        fprintf(s_mcLog, "# model clock off: model_us = the desktop profile's model (log only), tgt_ms = the real target\n");
+    }
+    fprintf(s_mcLog, "# tick bot wall_ms cpu_ms hook gc_kb dead model_us tgt_ms tier dbl_parts u...\n");
     {
         const char *nh = getenv("WINBOLO_MODELCLOCK_NOHOOK");
         s_mcNoHook = (nh != NULL && nh[0] == '1');
@@ -185,15 +258,76 @@ static void botMcProbe(int i, lua_State *L) {
     }
 }
 
+/* Log only: the brain's capacity tier and its double take part count
+ * (GoalHunter: the `state` upvalue of brain.get_capacity_state_json;
+ * state._capacity_tier, state._pt2_dbl.n_parts). Raw reads with keys the
+ * brain's own code already interned, so it allocates nothing. -1 when the
+ * brain has no such state. */
+static void botMcBrainStats(lua_State *L, int *tier, double *dblParts) {
+    *tier = -1;
+    *dblParts = -1;
+    if (L == NULL) return;
+    int top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (lua_istable(L, -1)) {
+        lua_pushliteral(L, "get_capacity_state_json");
+        lua_rawget(L, -2);
+        if (lua_isfunction(L, -1)) {
+            for (int u = 1; u < 64; u++) {
+                const char *nm = lua_getupvalue(L, -1, u);
+                if (nm == NULL) break;
+                if (lua_istable(L, -1)) {
+                    lua_pushliteral(L, "tick");
+                    lua_rawget(L, -2);
+                    int isState = lua_isnumber(L, -1);
+                    lua_pop(L, 1);
+                    if (isState) {
+                        lua_pushliteral(L, "_capacity_tier");
+                        lua_rawget(L, -2);
+                        *tier = lua_isnumber(L, -1) ? (int)lua_tonumber(L, -1) : 0;
+                        lua_pop(L, 1);
+                        lua_pushliteral(L, "_pt2_dbl");
+                        lua_rawget(L, -2);
+                        if (lua_istable(L, -1)) {
+                            lua_pushliteral(L, "n_parts");
+                            lua_rawget(L, -2);
+                            *dblParts = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : 0;
+                            lua_pop(L, 1);
+                        } else {
+                            *dblParts = 0;
+                        }
+                        lua_pop(L, 2);
+                        break;
+                    }
+                }
+                lua_pop(L, 1);
+            }
+        }
+    }
+    lua_settop(L, top);
+}
+
 static void botMcWrite(ServerSim *sim, const int *idx, int n) {
     if (s_mcLog == NULL) return;
     unsigned long tick = (unsigned long)serverSimGetTick(sim);
+    if (tick % 600 == 0) {
+        fprintf(s_mcLog, "# serial tick=%lu ms=%.4f\n", tick, sim->botMgr.serialMsEwma);
+    }
     for (int k = 0; k < n; k++) {
         int i = idx[k];
         if (i < 0 || i >= MAX_TANKS || !s_mc[i].valid) continue;
         BotModelClockRec *r = &s_mc[i];
-        fprintf(s_mcLog, "%lu %d %.4f %.4f %u %d", tick, i, r->wallMs,
-                (double)r->cpu / s_mcCpuPerMs, r->hook, r->gcKb);
+        BotContext *bot = &sim->botMgr.bots[i];
+        int tier;
+        double parts;
+        botMcBrainStats(bot->brain.L, &tier, &parts);
+        double dParts = (parts >= 0 && bot->mcDblParts >= 0 && parts >= bot->mcDblParts)
+                        ? parts - bot->mcDblParts : 0;
+        bot->mcDblParts = parts;
+        fprintf(s_mcLog, "%lu %d %.4f %.4f %u %d %d %.3f %.4f %d %.0f", tick, i, r->wallMs,
+                (double)r->cpu / s_mcCpuPerMs, r->hook, r->gcKb, r->dead,
+                (double)r->modelNs / 1000.0,
+                g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs, tier, dParts);
         for (int u = 0; u < BU_N; u++) {
             if (r->u[u]) fprintf(s_mcLog, " %d:%u", u, r->u[u]);
         }
@@ -760,6 +894,21 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     if (perBot > brainBudget) {
         perBot = brainBudget;
     }
+    return perBot;
+}
+
+/* -brain-model-clock: the real per-bot target formula with the profile's
+ * numbers: (20 - serial - 6 - 2) x runners / active bots, capped at the
+ * budget. serial is a fixed per-profile term (the desktop's measured serial
+ * EWMA x speed), not this PC's EWMA, and runners come from the profile, not
+ * this PC's pool, so the target is the same on any PC. */
+static double botMcTargetMs(int activeBots) {
+    if (activeBots <= 0) return kTickMs;
+    double brainBudget = kTickMs - (double)s_mcProfile->serialUs / 1000.0
+                         - kReservedSimMs - kSafetyMs;
+    if (brainBudget < 1.0) brainBudget = 1.0;
+    double perBot = brainBudget * (double)s_mcProfile->runners / (double)activeBots;
+    if (perBot > brainBudget) perBot = brainBudget;
     return perBot;
 }
 
@@ -1967,10 +2116,28 @@ static void runBotThinkJob(int botIndex, void *userData) {
         memset(g_brainUnits, 0, sizeof(g_brainUnits));
         t_buHookFires = 0;
         if (bot->brain.L != NULL) mcGc0 = lua_gc(bot->brain.L, LUA_GCCOUNT, 0);
+        t_mcDead = bot->brain.bInfo.dead ? 1 : 0;
+        if (g_modelClockOn) {
+            t_mcBaseNs = (bot->mcEndNs > s_mcIdleNs) ? bot->mcEndNs : s_mcIdleNs;
+            t_mcInThink = 1;
+        }
         mcCpu0 = botMcThreadCpu();
     }
 
     runBotThinkJobImpl(j, bot, t0);
+
+    if (g_brainUnitsOn) {
+        uint64_t mns = botMcModelNs(g_brainUnits, t_mcDead);
+        if (g_modelClockOn) {
+            t_mcInThink = 0;
+            bot->mcEndNs = t_mcBaseNs + mns;
+            bot->mcLastModelMs = (double)mns / 1000000.0;
+        }
+        if (botIndex >= 0 && botIndex < MAX_TANKS) {
+            s_mc[botIndex].dead = t_mcDead;
+            s_mc[botIndex].modelNs = mns;
+        }
+    }
 
     if (g_brainUnitsOn && botIndex >= 0 && botIndex < MAX_TANKS) {
         BotModelClockRec *r = &s_mc[botIndex];
@@ -2081,6 +2248,12 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * the brains were given. */
     sim->botMgr.lastTargetMs = botManagerComputePerBotTargetMs(sim, activeCount);
     botMcInit();
+    if (g_modelClockOn) {
+        /* Model time: the brain plans on the profile's host. The real
+         * lastTargetMs (the slow-mo 1000 ms) still drives the watchdog. */
+        s_mcIdleNs   = (uint64_t)serverSimGetTick(sim) * 20000000ull;
+        s_mcTargetMs = botMcTargetMs(activeCount);
+    }
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
         /* wasKilled is a one-tick edge signal: pass the persisted flag
@@ -2088,8 +2261,9 @@ void botManagerTick(ServerSim *sim, aiType ai) {
          * worker may set sim->botMgr.bots[i].wasKilled = true again
          * below if the count hook fires this tick. */
         luaBrainSetTickInputs(&sim->botMgr.bots[i].brain,
-                              sim->botMgr.bots[i].lastThinkMs,
-                              sim->botMgr.lastTargetMs,
+                              g_modelClockOn ? sim->botMgr.bots[i].mcLastModelMs
+                                             : sim->botMgr.bots[i].lastThinkMs,
+                              g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs,
                               sim->botMgr.bots[i].wasKilled,
                               s_brainTierOverride);
         sim->botMgr.bots[i].wasKilled = false;

@@ -2789,6 +2789,9 @@ static void printUsage(const char *prog) {
         "  --no-bot-kill      Never budget-kill bots. Each bot runs its full tier every\n"
         "                     tick (ticks just take longer) instead of being aborted mid-\n"
         "                     think and throttled to a lower tier. For debugging brains.\n"
+        "  --brain-model-clock P  --no-bot-kill, and the brains' clocks read MODEL time\n"
+        "                     (C work counts x src/bolo/brain_cost_table.h x the profile\n"
+        "                     speed): desktop, strong, weak, laptop25, laptop58.\n"
         "  --max-ticks N      Exit automatically after N ticks (flushes perf log).\n"
         "  --speed-ms N       Tick cadence in ms (snapped to nearest preset; 1 = 20x realtime).\n"
         "  -victim_ids IDS  Comma-sep list of bot ids to flag as test victims\n"
@@ -2907,6 +2910,14 @@ static bool parseArgs(int argc, char **argv) {
         } else if (strcmp(argv[i], "--auto-start") == 0) {
             optAutoStart = 1;
         } else if (strcmp(argv[i], "--no-bot-kill") == 0) {
+            optNoBotKill = 1;
+        } else if (strcmp(argv[i], "--brain-model-clock") == 0 && i + 1 < argc) {
+            /* Set before any brain loads (os.clock is swapped at load). */
+            if (!botManagerSetModelClock(argv[++i])) {
+                fprintf(stderr, "--brain-model-clock: unknown profile '%s' (profiles: %s)\n",
+                        argv[i], botManagerModelClockProfiles());
+                return 1;
+            }
             optNoBotKill = 1;
         } else if (strcmp(argv[i], "--playback-autoplay") == 0) {
             g_playbackAutoplay = 1;

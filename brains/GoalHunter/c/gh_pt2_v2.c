@@ -7538,6 +7538,7 @@ static int l_step__p(lua_State *L) {
 
 /* begin and step with the profiler around them (PT2_C_PROF) */
 static int l_begin(lua_State *L) {
+    BU_ADD(BU_PT2_BEGIN, 1);   /* model clock log count (not in the model) */
     pf_enter(&get_ctx(L)->pf, P_other_begin);
     int r = l_begin__p(L);
     pf_leave();
@@ -7546,6 +7547,7 @@ static int l_begin(lua_State *L) {
 
 static int l_step(lua_State *L) {
     Pt2Ctx *c = get_ctx(L);
+    BU_ADD(BU_PT2_STEP, 1);    /* model clock log count (not in the model) */
     pf_enter(&c->pf, P_other_step);
     PC(C_steps, 1);
     int r = l_step__p(L);

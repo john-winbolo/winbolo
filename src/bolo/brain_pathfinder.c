@@ -57,8 +57,7 @@
 
 /* High-res microseconds via SDL — same source as the Lua-side clock_us */
 static double bp_now_us(void) {
-  return (double)SDL_GetPerformanceCounter() /
-         (double)SDL_GetPerformanceFrequency() * 1000000.0;
+  return brainClockUs();   /* the model clock under -brain-model-clock */
 }
 
 /* ------------------------------------------------------------------ */
