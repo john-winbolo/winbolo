@@ -555,7 +555,7 @@ int run_lv_event_kinds_filter(void) {
         UT_ASSERT_MSG(!lvEventKindTicked(LV_OVERLAY_ALL_MASK & ~(1u << kind), kind),
                       "every kind but %d", kind);
     }
-    UT_ASSERT_MSG(LV_EVK_COUNT == 10, "ten kinds (%d)", (int)LV_EVK_COUNT);
+    UT_ASSERT_MSG(LV_EVK_COUNT == 11, "eleven kinds (%d)", (int)LV_EVK_COUNT);
     /* A kind out of range is never shown, whatever the bits say. */
     UT_ASSERT_MSG(!lvEventKindTicked(0xFFFFFFFFu, -1), "kind -1");
     UT_ASSERT_MSG(!lvEventKindTicked(0xFFFFFFFFu, LV_EVK_COUNT), "one past the last kind");
@@ -620,6 +620,21 @@ int run_lv_event_kinds_prefs(void) {
     UT_ASSERT_MSG(lvEventsMaskFromPrefs(text, "all") == 0u, "none, read back");
     UT_ASSERT_MSG(lvEventsMaskFromPrefs(text, lvEventKindKey(LV_EVK_CHAT)) == 0u,
                   "a saved list wins over the old filter");
+
+    /* A list saved before the "Server overruns" kind gets it ticked; one
+     * saved since keeps the user's choice; none stays none; and with no
+     * list saved nothing changes. */
+    mask = (1u << LV_EVK_TANK_KILLED) | (1u << LV_EVK_CHAT);
+    UT_ASSERT_MSG(lvEventsMaskWithNewKind(mask, true, false, LV_EVK_OVERRUN) ==
+                  (mask | (1u << LV_EVK_OVERRUN)), "an old list gets the new kind");
+    UT_ASSERT_MSG(lvEventsMaskWithNewKind(mask, true, true, LV_EVK_OVERRUN) == mask,
+                  "a list saved since keeps the kind unticked");
+    UT_ASSERT_MSG(lvEventsMaskWithNewKind(0u, true, false, LV_EVK_OVERRUN) == 0u,
+                  "none stays none");
+    UT_ASSERT_MSG(lvEventsMaskWithNewKind(mask, false, false, LV_EVK_OVERRUN) == mask,
+                  "no list saved");
+    UT_ASSERT_MSG(lvEventsMaskWithNewKind(mask, true, false, LV_EVK_COUNT) == mask,
+                  "a kind out of range");
 
     /* Nothing saved: every kind, the default. */
     UT_ASSERT_MSG(lvEventsMaskFromPrefs("", "all") == LV_OVERLAY_ALL_MASK, "a new install");

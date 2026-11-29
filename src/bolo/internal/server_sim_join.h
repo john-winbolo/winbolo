@@ -7,6 +7,7 @@
 #define BOLO_INTERNAL_SERVER_SIM_JOIN_H
 
 #include "server_sim.h"
+#include "bolo_addr.h"
 
 typedef enum {
     LOCAL_JOIN_OK,
@@ -81,12 +82,11 @@ void serverSimRestoreRejoinTeam(ServerSim *sim, BYTE slot);
  * server_sim_players.c. */
 void serverSimRejoinSignedIn(ServerSim *sim, BYTE slot);
 
-/* Gives the sim the IPv4 address (network byte order, no port) of the
- * person in slot. The rejoin record made when the seat leaves keeps it.
+/* Gives the sim the address of the person in slot (NULL for none). The rejoin record made when the seat leaves keeps it.
  * The transport calls it at the join and again just before the seat is
  * removed, so the record has the address the player had when leaving.
  * Defined in server_sim_players.c. */
-void serverSimSetRejoinAddress(ServerSim *sim, BYTE slot, uint32_t ipv4);
+void serverSimSetRejoinAddress(ServerSim *sim, BYTE slot, const BoloAddr *addr);
 
 /* Gives the lobby host role to a person who has just joined, when
  * -firstjoinhost is on and the slot holding the role holds a bot or holds

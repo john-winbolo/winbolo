@@ -135,6 +135,9 @@ static void arDrive(LoopbackHarness *h, SOCKET sock, const uint8_t *joinBuf,
                     int joinLen, const struct sockaddr_in *serverAddr,
                     ArReply *r) {
     int i;
+    BoloAddr server;
+    boloAddrFromSockaddr((const struct sockaddr *)serverAddr,
+                         (socklen_t)sizeof(*serverAddr), &server);
     memset(r, 0, sizeof(*r));
     for (i = 0; i < AR_PUMP_MAX; i++) {
         uint8_t in[1024];
@@ -145,7 +148,7 @@ static void arDrive(LoopbackHarness *h, SOCKET sock, const uint8_t *joinBuf,
         }
         loopbackHarnessPump(h);
         while ((n = loopbackRecvFromServer(sock, in, sizeof(in),
-                                           serverAddr)) > 0) {
+                                           &server)) > 0) {
             uint8_t type = getPacketType(in, n);
             if (type == PACKET_JOIN_ACCEPT) {
                 r->accept = true;
