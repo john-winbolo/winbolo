@@ -1219,6 +1219,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Port byl automaticky přesměrován pomoc�
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Přímé přesměrování portu se nepodařilo nastavit, ale NAT traversal je aktivní. Připojující se hráči se koordinují přes tracker, aby pronikli firewallem tvé sítě. Funguje to ve většině domácích sítí; hráči za symetrickým NAT nebo NAT operátora (CGN) se nemusí podařit připojit.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Zjištěn symetrický NAT — tvá síť přepisuje zdrojový port pro každý cíl, což znemožňuje, aby tě připojující se hráči dosáhli i přes NAT traversal. Pro úspěšné hostování ručně přesměruj UDP port {number} na svém routeru na tento počítač.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Nepodařilo se automaticky otevřít port firewallu (UPnP/NAT-PMP odmítl nebo není dostupný) a tracker nemohl potvrdit obousměrnou dostupnost. Pro úspěšné hostování ručně přesměruj UDP port {number} na svém routeru na tento počítač.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Tento server je dostupný pouze přes IPv6 na adrese [{string1}]:{number}. Pro IPv6 není potřeba přesměrování portů. Hráči bez IPv6 se nemohou připojit.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Dostupnost serveru
 STR_DLGLOBBY_TEST_CONNECTIVITY=Otestovat připojení
 STR_DLGLOBBY_TEST_TESTING=Testuji…

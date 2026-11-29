@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=UPnP/NAT-PMP aracılığıyla {string1}:{n
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Doğrudan port yönlendirmesi kurulamadı, ancak NAT traversal aktif. Katılanlar, ağınızın güvenlik duvarını delmek için tracker üzerinden koordine olur. Çoğu ev ağında çalışır; simetrik NAT veya operatör seviyesi NAT (CGN) arkasındaki oyuncular yine de bağlanamayabilir.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Simetrik NAT tespit edildi — ağınız her hedef için kaynak portunu yeniden yazıyor, bu da NAT traversal kullanılsa bile katılanların size ulaşmasını engelliyor. Başarılı bir şekilde sunmak için yönlendiricinizdeki UDP {number} portunu bu makineye manuel olarak yönlendirin.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Bir güvenlik duvarı portu otomatik olarak açılamadı (UPnP/NAT-PMP reddedildi veya kullanılamıyor) ve tracker çift yönlü erişilebilirliği doğrulayamadı. Başarılı bir şekilde sunmak için yönlendiricinizdeki UDP {number} portunu bu makineye manuel olarak yönlendirin.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Bu sunucuya yalnızca IPv6 üzerinden, [{string1}]:{number} adresinden ulaşılabilir. IPv6 için port yönlendirmesi gerekmez. IPv6 kullanmayan oyuncular katılamaz.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Sunucu Erişilebilirliği
 STR_DLGLOBBY_TEST_CONNECTIVITY=Bağlantıyı test et
 STR_DLGLOBBY_TEST_TESTING=Test ediliyor…

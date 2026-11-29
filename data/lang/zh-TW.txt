@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=連接埠已透過 UPnP/NAT-PMP 自動轉�
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=無法建立直接連接埠轉發，但 NAT 穿透已啟用。加入者透過 tracker 協調以穿透你網路的防火牆。這在大多數家用網路中有效；在對稱型 NAT 或電信級 NAT (CGN) 後的玩家可能仍然無法連線。
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=偵測到對稱型 NAT —— 你的網路為每個目的地重寫來源連接埠，這會阻止加入者透過 NAT 穿透到達你。要成功代管，請在路由器上手動將 UDP 連接埠 {number} 轉發到這台電腦。
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=無法自動開啟防火牆連接埠（UPnP/NAT-PMP 被拒絕或無法使用），且 tracker 無法確認雙向可達性。要成功代管，請在路由器上手動將 UDP 連接埠 {number} 轉發到這台電腦。
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=此伺服器只能透過 IPv6 連線，位址為 [{string1}]:{number}。IPv6 無需連接埠轉發。沒有 IPv6 的玩家無法加入。
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=伺服器可達性
 STR_DLGLOBBY_TEST_CONNECTIVITY=測試連線
 STR_DLGLOBBY_TEST_TESTING=測試中……

@@ -1271,6 +1271,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Puerto reenviado automáticamente mediante
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=No se pudo establecer el reenvío directo de puerto, pero la travesía NAT está activa. Los jugadores se coordinan a través del tracker para atravesar el firewall de tu red. Esto funciona en la mayoría de redes domésticas; los jugadores con NAT simétrico o NAT de operador (CGN) pueden seguir sin poder conectar.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Se detectó NAT simétrico — tu red reescribe el puerto de origen para cada destino, lo que impide que los jugadores te alcancen incluso con travesía NAT. Para hospedar correctamente, reenvía manualmente el puerto UDP {number} en tu router a este equipo.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=No se pudo abrir un puerto del firewall automáticamente (UPnP/NAT-PMP rechazado o no disponible) y el tracker no pudo confirmar la accesibilidad bidireccional. Para hospedar correctamente, reenvía manualmente el puerto UDP {number} en tu router a este equipo.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Este servidor solo es accesible por IPv6, en [{string1}]:{number}. No se necesita reenvío de puertos para IPv6. Los jugadores sin IPv6 no pueden unirse.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Accesibilidad del servidor
 STR_DLGLOBBY_TEST_CONNECTIVITY=Probar conectividad
 STR_DLGLOBBY_TEST_TESTING=Probando…

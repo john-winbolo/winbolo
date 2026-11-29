@@ -1205,6 +1205,7 @@ STR_DLGLOBBY_PORTMAP_DETAIL_SUCCEEDED=Port automatisch per UPnP/NAT-PMP auf {str
 STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH=Direkte Portweiterleitung konnte nicht eingerichtet werden, aber NAT-Traversal ist aktiv. Beitretende Spieler koordinieren sich über den Tracker, um die Firewall deines Netzwerks zu durchbrechen. Dies funktioniert in den meisten Heimnetzwerken; Spieler hinter symmetrischem NAT oder Carrier-Grade-NAT können sich möglicherweise trotzdem nicht verbinden.
 STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC=Symmetrisches NAT erkannt — dein Netzwerk schreibt den Quellport für jedes Ziel um, was verhindert, dass beitretende Spieler dich selbst per NAT-Traversal erreichen können. Um erfolgreich zu hosten, leite den UDP-Port {number} manuell auf deinem Router an diesen Rechner weiter.
 STR_DLGLOBBY_PORTMAP_DETAIL_FAILED=Es konnte kein Firewall-Port automatisch geöffnet werden (UPnP/NAT-PMP verweigert oder nicht verfügbar) und der Tracker konnte die bidirektionale Erreichbarkeit nicht bestätigen. Um erfolgreich zu hosten, leite den UDP-Port {number} manuell auf deinem Router an diesen Rechner weiter.
+STR_DLGLOBBY_PORTMAP_DETAIL_IPV6=Dieser Server ist nur über IPv6 erreichbar, unter [{string1}]:{number}. Für IPv6 ist keine Portweiterleitung nötig. Spieler ohne IPv6 können nicht beitreten.
 STR_DLGLOBBY_PORTMAP_POPUP_TITLE=Server-Erreichbarkeit
 STR_DLGLOBBY_TEST_CONNECTIVITY=Verbindung testen
 STR_DLGLOBBY_TEST_TESTING=Teste…
