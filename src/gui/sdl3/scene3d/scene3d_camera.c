@@ -579,6 +579,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
     cam->focus[2] = z;
     cam->followYaw = wantYaw;
     cam->followYawRate = 0.0f;
+    cam->wantYawLast = wantYaw;
     cam->itemBlend = still ? 1.0f : 0.0f;
     cam->offBlend = cam->offTank ? 1.0f : 0.0f;
     cam->placed = true;
@@ -602,6 +603,13 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       cam->followYawRate = (cam->followYawRate - omega * carry) * decay;
       cam->followYaw = wrapPi(wantYaw + (gap + carry) * decay);
     } else {
+      /* Not smoothed: the tank's own turning is followed at once, so the
+         picture does not go on swinging after the tank has stopped; only
+         what is left of a change of view is closed over a moment. */
+      const float step = wrapPi(wantYaw - cam->wantYawLast);
+      if (fabsf(step) <= SCENE3D_CAM_YAW_CARRY_MAX) {
+        cam->followYaw = wrapPi(cam->followYaw + step);
+      }
       cam->followYaw =
           wrapPi(cam->followYaw + wrapPi(wantYaw - cam->followYaw) * turn);
     }
@@ -615,6 +623,7 @@ void scene3dCameraUpdate(Scene3dCamera *cam, float x, float y, float z,
       if (cam->offBlend < 0.001f) cam->offBlend = 0.0f;
     }
   }
+  cam->wantYawLast = wantYaw;
   if (!cam->lookHeld && !cam->lookKeep &&
       (cam->lookYaw != 0.0f || cam->lookPitch != 0.0f)) {
     /* Let go: back to the rig's own direction, and exactly there at the

@@ -1218,7 +1218,7 @@ extern bool  gameFrontView3dShake;
 #define VIEW3D_TOP_ANGLE_MIN     45.0f
 #define VIEW3D_TOP_ANGLE_MAX     90.0f
 #define VIEW3D_TURN_TIME_MAX     1.5f
-#define VIEW3D_TURN_TIME_DEFAULT 0.5f
+#define VIEW3D_TURN_TIME_DEFAULT 0.0f
 extern bool  gameFrontView3dNorthUp;
 extern float gameFrontView3dTopAngle;
 extern float gameFrontView3dTurnTime;
