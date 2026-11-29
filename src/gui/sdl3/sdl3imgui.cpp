@@ -9739,11 +9739,12 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 if (!uiModeIsTablet()) {
                     /* Via sdl3ImguiSendMsgShortcut rather than straight to
                        sendMsgPopOutShow: it picks the pop-out, the in-window
-                       panel or the controller modal. The pop-out is a separate OS window
-                       that receives no controller input, so on a Deck — where
-                       the virtual pad reports as keyboard and can reach this
-                       shortcut — opening it directly would leave a pad user
-                       with a window they cannot close. */
+                       panel or the controller modal. The pop-out is a
+                       separate OS window that receives no controller input,
+                       so on a Deck — where the virtual pad reports as
+                       keyboard and can reach this shortcut — opening it
+                       directly would leave a pad user with a window they
+                       cannot close. */
                     sdl3ImguiSendMsgShortcut();
                 } else {
 #endif
@@ -11578,6 +11579,18 @@ void sdl3ImguiSendMsgShortcut(void) {
     sdl3ImguiShowSendMsg(true);
 }
 
+/* What a click on the macOS menu bar's Players > Send Message item does. The
+ * item carries a tick, so a click on it while the in-window panel is open
+ * closes the panel, as the in-window Players menu's item does. Against the
+ * pop-out the click raises it and never closes it, as Ctrl/Cmd+M does. */
+void sdl3ImguiSendMsgMenuItem(void) {
+    if (panelsStandInForPopOuts() && s_showSendMsg) {
+        sdl3ImguiShowSendMsg(false);
+        return;
+    }
+    sdl3ImguiShowSendMsg(true);
+}
+
 bool sdl3ImguiIsSendMsgOpen(void) {
 #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IOS)
     /* Reports the in-window panel while the overview owns the window, matching
@@ -11821,12 +11834,12 @@ bool sdl3ImguiWantsKeyboard(void) {
        Info up and the OS-focus gate in input.c muted the keys only once the
        pop-out actually took focus. The in-window stand-in has to match, or
        opening one full screen leaves the tank dead to every key with nothing
-       on screen saying why. Send Message still suspends while its box holds
-       the caret — that is io.WantTextInput above, and clicking back onto the
-       map drops the caret and hands the keys back, the way clicking the game
-       window behind the pop-out does. The Players panel follows them only
-       without a controller, which would steer the tank while navigating its
-       rows (panelsShareKeyboard).
+       on screen saying why. Send Message still suspends while its window has
+       the focus (s_sendMsgPanelFocused below), not only while its box holds
+       the caret, and clicking back onto the map drops the focus and hands
+       the keys back, the way clicking the game window behind the pop-out
+       does. The Players panel follows them only without a controller, which
+       would steer the tank while navigating its rows (panelsShareKeyboard).
 
        Everywhere else they keep blocking, unchanged: the tablet panels, and
        the same panels opened from Settings > Session on a desktop or a Deck,
