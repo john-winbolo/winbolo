@@ -3755,6 +3755,8 @@ local function job_done(job)
   job_done_x(job)
   -- PT2_DG_SHADOW (log only): the played group's result
   if _G._dg_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").played(job, M) end
+  -- PT2_RING_SHADOW (log only): an inner ring pick, again on outer rings only
+  if _G._rs_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ring_run(job, M) end
   if job.pc_entry then pc_finish(job) end
 end
 job_done_x = function(job)

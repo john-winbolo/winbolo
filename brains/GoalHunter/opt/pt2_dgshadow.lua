@@ -317,6 +317,136 @@ run_body = function(inp, V2)
   M.n_run = M.n_run + 1
 end
 
+-- ── PT2_RING_SHADOW (Nov 29, ring study, log only) ─────────────────────
+-- At the played group's end (pilltake_v2.job_done), when its best is on
+-- an inner ring (radius below 7.1: the 7.0 and 6.6 rings), two copies of
+-- the same inp run in this tick: a control with the played rings ("C")
+-- and a shadow with only the rings above 7.1 ("S": 7.4, 7.2). The played
+-- run started some ticks before (PT2_V2_SPLIT), so the verdict compares S
+-- with C (the same tick); ctl=1 when C's best is the played best. One
+-- PT2RS line per inner ring pick:
+--   v=  S against C: NONE (S has no best), SAME_TIER (same safe, kills,
+--       blocker tier and aim rule; dsc = S score - C score; why = the
+--       first other key that differs), or WORSE_<field> / BETTER_<field>:
+--       the first rank field that differs (safe, kills, bp_tier, aimnb)
+--   band: the travel band (score units); out of it the keys after safe
+--       and kills do not rank (PT2_QUICK_SIDE_FIRST), the score does
+--   vp= S against the played best, the same way
+--   us_c, us_s: the copies' time (C and Lua together), left out of clock_us
+-- Per best (prefix p = played, c = control, s = shadow): r ring, d deg,
+-- x y the standoff point (wu), s safe (and a chain if it needs one), k
+-- kills, a aim beside a chain member, b blocker tier, w wall_far, n walls
+-- and pills to build, sc score, u nudge steps (8 wu), A the best's pill A.
+M.rs_n, M.rs_us = 0, 0
+local RS_INNER = 7.1
+
+local function rs_rec(res)
+  local b = res and res.best
+  if not b then return nil end
+  local A = res.A
+  return {
+    eff = (b.safe and not b.why_unsafe and not res.no_chain) and true or false,
+    k = b.kills or 0, a = b.aimnb and true or false, b = b.bp_tier or 0, w = b.wall_far or 0,
+    r = b.radius, d = b.deg, x = floor(b.px or 0), y = floor(b.py or 0),
+    n = b.plan and #b.plan or 0, sc = b.score or 0, u = floor((b.nudge_wu or 0) / 8 + 0.5),
+    amx = A and A.mx, amy = A and A.my,
+  }
+end
+
+local function rs_str(p, q)
+  if not q then return string.format("%sr=none", p) end
+  return string.format("%sr=%s %sd=%s %sx=%d %sy=%d %ss=%d %sk=%d %sa=%d %sb=%d %sw=%d %sn=%d %ssc=%.2f %su=%d %sA=%s,%s",
+    p, tostring(q.r), p, tostring(q.d), p, q.x, p, q.y, p, q.eff and 1 or 0, p, q.k, p, q.a and 1 or 0,
+    p, q.b, p, q.w, p, q.n, p, q.sc, p, q.u, p, tostring(q.amx), tostring(q.amy))
+end
+
+-- s against ref, in the M.better key order (safe, kills, blocker tier,
+-- aim rule). Same on those: SAME_TIER, the score diff and why: the
+-- first other key that differs (wall_far+ = S's walls farther, wall_far-
+-- = nearer; then n walls), or "score".
+local function rs_verdict(s, ref)
+  if not s then return "NONE", nil, "-" end
+  if not ref then return "REF_NONE", nil, "-" end
+  if s.eff ~= ref.eff then return s.eff and "BETTER_safe" or "WORSE_safe", nil, "-" end
+  if s.k ~= ref.k then return s.k > ref.k and "BETTER_kills" or "WORSE_kills", nil, "-" end
+  if s.b ~= ref.b then return s.b < ref.b and "BETTER_bp_tier" or "WORSE_bp_tier", nil, "-" end
+  if s.a ~= ref.a then return (not s.a) and "BETTER_aim" or "WORSE_aim", nil, "-" end
+  local why = "score"
+  if s.w ~= ref.w then why = s.w > ref.w and "wall_far+" or "wall_far-"
+  elseif s.n ~= ref.n then why = s.n > ref.n and "walls+" or "walls-" end
+  return "SAME_TIER", s.sc - ref.sc, why
+end
+
+local function rs_same(a, b)
+  if not a or not b then return a == b end
+  return a.r == b.r and a.d == b.d and a.x == b.x and a.y == b.y and a.amx == b.amx and a.amy == b.amy
+end
+
+-- the copy's group run with the given rings (nil: the played ones)
+local function rs_group(inp, V2, keep_outer)
+  local cp = copy_inp(inp, nil)
+  if keep_outer then
+    local rr = {}
+    for _, r in ipairs(cp.ring_radii) do if r > RS_INNER then rr[#rr + 1] = r end end
+    cp.ring_radii = rr
+  end
+  local t0 = raw_us()
+  local ok, res = pcall(V2.evaluate_group, cp)
+  return ok, res, raw_us() - t0
+end
+
+local function rs_body(job, V2, played)
+  local inp = job.inp
+  local lw, lc = V2.last_work, V2.last_cprof
+  local okc, rc, us_c = rs_group(inp, V2, false)
+  local oks, rsr, us_s = rs_group(inp, V2, true)
+  V2.last_work, V2.last_cprof = lw, lc
+  local g = job.goalA
+  local head = string.format("t=%s p=%s src=%s g=%d,%d", tostring(inp._rs_now), tostring(inp._rs_pn),
+    tostring(inp._rs_src or "take"), g.mx, g.my)
+  if not okc or not oks then
+    err(string.format("PT2RS %s err=%s", head, tostring(okc and rsr or rc):gsub("%s", "_")))
+    return us_c, us_s
+  end
+  local c, s = rs_rec(rc), rs_rec(rsr)
+  local v, dsc, why = rs_verdict(s, c)
+  local vp, dscp = rs_verdict(s, played)
+  err(string.format("PT2RS %s v=%s dsc=%s why=%s vp=%s dscp=%s ctl=%d band=%.2f us_c=%d us_s=%d nrings=%d %s %s %s",
+    head, v, dsc and string.format("%.2f", dsc) or "-", why, vp, dscp and string.format("%.2f", dscp) or "-",
+    rs_same(c, played) and 1 or 0, inp.travel_band or -1, us_c, us_s, #(inp.ring_radii or {}),
+    rs_str("p", played), rs_str("c", c), rs_str("s", s)))
+  return us_c, us_s
+end
+
+function M.ring_run(job, V2)
+  local inp = job.inp
+  local res = job.res
+  local b = res and res.best
+  if not (b and b.radius and b.radius < RS_INNER) then return end
+  if not inp._dg_rebind or not job.goalA or not V2.far_on(inp) then M.n_skip = M.n_skip + 1; return end
+  local t0 = raw_us()
+  local played = rs_rec(res)
+  -- the same guards as M.run: the peek terrain readers, env kept
+  local keep = env_keep(inp.env)
+  local U = require("util")
+  local o_tt, o_raw = U.ttype, U.traw
+  local env = inp.env
+  local o_ett = env and env.ttype
+  U.ttype = U.ttype_peek
+  U.traw = function(mx, my) return get_terrain(mx, my) end
+  if env and rawequal(o_ett, o_tt) then env.ttype = U.ttype_peek end
+  -- inp.A is the goal pill here (group_step puts it back)
+  local ok_b, err_b = pcall(rs_body, job, V2, played)
+  U.ttype, U.traw = o_tt, o_raw
+  if env then env.ttype = o_ett end
+  env_back(inp.env, keep)
+  if not ok_b then err("PT2RS err=" .. tostring(err_b):gsub("%s", "_")) end
+  local dt = raw_us() - t0
+  M.rs_n, M.rs_us = M.rs_n + 1, M.rs_us + dt
+  _G._dg_hide_us = (_G._dg_hide_us or 0) + dt
+  _G._dg_think_us = (_G._dg_think_us or 0) + dt
+end
+
 function M.played(job, V2)
   local inp = job.inp
   if not inp or not job.goalA or not inp._dg_rebind then return end

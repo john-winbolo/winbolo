@@ -166,6 +166,8 @@ local function make_inp(state, world, info, pill, now)
   if inp and inp.chains_only_runs then inp.chains_only = true end
   -- PT2_V2_CACHE: this run's slow cache entries are the "dbl" ones
   if inp and C.PT2_V2_CACHE then inp._v2_pc_src = "dbl" end
+  -- PT2_RING_SHADOW (log only): the PT2RS line's source
+  if inp and _G._rs_shadow_on then inp._rs_src = "dbl" end
   -- cache study (log only): the profile lines of this run say src=dbl
   if inp and inp._prof_head then inp._prof_head = inp._prof_head .. " src=dbl" end
   return inp

@@ -15,10 +15,22 @@ end
 -- WINBOLO_PT2_DG_SHADOW=1 runs the pt2_dgshadow searches. Their time is
 -- left out of clock_us (and of brain.lastThinkMs in Brain.think), so the
 -- game's own time checks see the think they see without the shadow.
-if os and os.getenv and os.getenv("WINBOLO_PT2_DG_SHADOW") == "1" and rawget(_G, "clock_us") then
+-- PT2_RING_SHADOW (ring study, log only) uses the same clock: env
+-- WINBOLO_PT2_RING_SHADOW=1 here, or the knob (constants, cfg=) after the
+-- cfg tokens below.
+local function _dg_clock_install()
+  if _G._dg_clock_on or not rawget(_G, "clock_us") then return end
   local raw = clock_us
-  _G._dg_shadow_on, _G._dg_hide_us, _G._dg_think_us, _G._dg_clock_raw = true, 0, 0, raw
+  _G._dg_clock_on, _G._dg_hide_us, _G._dg_think_us, _G._dg_clock_raw = true, 0, 0, raw
   _G.clock_us = function() return raw() - _G._dg_hide_us end
+end
+if os and os.getenv and os.getenv("WINBOLO_PT2_DG_SHADOW") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._dg_shadow_on = true
+end
+if os and os.getenv and os.getenv("WINBOLO_PT2_RING_SHADOW") == "1" and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rs_env = true
 end
 
 -- =========================================================================
@@ -378,6 +390,14 @@ end
 
 do
   _apply_cfg_tokens(rawget(_G, "BRAIN_INIT_ARG"), "init_arg", false)
+end
+
+-- PT2_RING_SHADOW (log only): the env var or the knob turns it on, before
+-- any module that keeps clock_us is loaded
+if _G._rs_env then C.PT2_RING_SHADOW = true end
+if C.PT2_RING_SHADOW and rawget(_G, "clock_us") then
+  _dg_clock_install()
+  _G._rs_shadow_on = true
 end
 
 local TAG     = "[" .. C.BRAIN_NAME .. "]"
@@ -1616,8 +1636,8 @@ end
 -- =========================================================================
 
 function Brain.think(info)
-  -- PT2_DG_SHADOW: the last think less its shadow time
-  if _G._dg_shadow_on then
+  -- PT2_DG_SHADOW, PT2_RING_SHADOW: the last think less its shadow time
+  if _G._dg_clock_on then
     local br = _G.brain
     if br and br.lastThinkMs and _G._dg_think_us > 0 then
       br.lastThinkMs = math.max(0.001, br.lastThinkMs - _G._dg_think_us / 1000)

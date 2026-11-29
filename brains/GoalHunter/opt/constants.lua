@@ -1612,6 +1612,17 @@ M.PT2_DG_LOCAL_WIN = 0
 M.PT2_DG_LOCAL_EVERY = 8
 M.PT2_DG_KCAP = 0
 M.PT2_DG_TRIES = 0
+-- PT2_RING_SHADOW (Nov 29, ring study, LOG ONLY, off): when a played pill
+-- take v2 group picks a point on an inner ring (7.0 or 6.6), run two
+-- copies of its inp in the same tick: a control with the played rings and
+-- a shadow with only the outer rings (7.4, 7.2; nudge and the rest the
+-- same), and log one PT2RS line (pt2_dgshadow.ring_run). The played game
+-- stays the same, and the copies' time is left out of clock_us. In a DS:
+-- -bot-init "0-7=<init.lua>[cfg=PT2_RING_SHADOW=true]". Env
+-- WINBOLO_PT2_RING_SHADOW=1 also turns it on, but only where the brain
+-- sandbox keeps os.getenv (--allow-unsafe-brains, BrainTest). Study:
+-- D:/Development/pt2_prof_nov25/ringshadow.
+M.PT2_RING_SHADOW = false
 -- PP_FRONT_C (Nov 25, speed only): pill_portfolio's front tests
 -- (on_front_line, near_front, the aggro neighbour count) run in C
 -- (braincore.c) on the same influence grid. The same answers. Measured
