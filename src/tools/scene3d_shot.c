@@ -4446,6 +4446,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
      effects too. */
   scene3dEntitiesSetSkinBurstsIn(NULL,
                                  gSkin != NULL && scene3dSkinBursts(gSkin));
+  scene3dEntitiesSetSkinTreesIn(NULL,
+                                gSkin != NULL && scene3dSkinTrees(gSkin, NULL));
   if (o->quality == SCENE3D_QUALITY_ULTRA) {
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }

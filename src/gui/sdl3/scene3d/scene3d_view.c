@@ -2340,6 +2340,8 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     scene3dEntitiesSetDamageIn(v->entities, v->playerDamage, MAX_TANKS);
     /* A skin's explosion is drawn as it is, at any quality. */
     scene3dEntitiesSetSkinBurstsIn(v->entities, scene3dSkinBursts(v->skin));
+    scene3dEntitiesSetSkinTreesIn(v->entities,
+                                  scene3dSkinTrees(v->skin, NULL));
     total = scene3dEntitiesBuildIn(v->entities, v->placements,
                                    VIEW_MAX_PLACEMENTS,
                                  in->tanks, in->lgms, in->bullets, om, heights);

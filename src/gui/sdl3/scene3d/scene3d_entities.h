@@ -566,6 +566,10 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
  * added round it, and only the built-in one is placed as the fuller blast.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
+/* Whether the trees are a skin's (scene3dSkinTrees): at ultra quality the
+ * built-in trees leave a stump standing as they fall, and a skin's do not.
+ * Off at the start, and kept across a reset. */
+void scene3dEntitiesSetSkinTreesIn(Scene3dEntityState *state, bool skin);
 
 /* One model the entity builder places, as a drawer that keeps a table of
  * built models looks it up: its kind, param and colour. */

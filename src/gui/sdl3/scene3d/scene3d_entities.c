@@ -307,6 +307,8 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   go under */
 #define FX_FELL_TIME     0.9f  /* seconds a tree takes to fall */
 #define FX_FELL_LIFE     1.7f  /* and until it has sunk away */
+#define FX_FELL_STANDS   1     /* a felled spot's rgba[2]: a stump, which
+                                  does not fall */
 #define FX_DEBRIS_LIFE   0.65f
 #define FX_RIPPLE_LIFE   1.8f
 #define FX_RIPPLE_FROM   0.18f /* how big a ring starts, of how big it ends */
@@ -736,6 +738,7 @@ struct Scene3dEntityState {
                           fuller effects are made */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
+  bool     skinTrees;  /* the trees are a skin's, which leave no stumps */
   FxBlast  blast[FX_BLASTS];
   FxBurn   burn[FX_BURNS];
   float    dt;
@@ -930,6 +933,10 @@ void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
 
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
   fxOf(state)->skinBursts = skin;
+}
+
+void scene3dEntitiesSetSkinTreesIn(Scene3dEntityState *state, bool skin) {
+  fxOf(state)->skinTrees = skin;
 }
 
 /* Adds count params from `first` of one kind in one colour to the list. */
@@ -1329,6 +1336,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
+  bool skinTrees = es->skinTrees;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
   memset(es, 0, sizeof(*es));
@@ -1341,6 +1349,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->quality = quality;
   es->ultra = ultra;
   es->skinBursts = skinBursts;
+  es->skinTrees = skinTrees;
   es->ground = ground;
   es->marksMesh = mesh;
   scene3dMeshClear(&es->marksMesh);
@@ -3306,9 +3315,11 @@ static void fxLeaves(Scene3dEntityState *es, float x, float y, float z,
 }
 
 /* At ultra quality: the trees that stood on the square, each of its own
- * kind, size and shade (scene3dGroundFelledAt), fall, one after another.
- * Which way each falls and the leaves shaken from it are left to
- * fxAimFelled, once this build's explosions are known. */
+ * kind, size and shade (scene3dGroundFelledAt), fall, one after another,
+ * each snapped off over a stump that stands until it has sunk away with the
+ * tree; a skin's trees fall whole, with no stump. Which way each falls and
+ * the leaves shaken from it are left to fxAimFelled, once this build's
+ * explosions are known. */
 static void fxFellUltraTrees(Scene3dEntityState *es, const OverviewMap *om,
                              int mx, int my, const uint8_t *heights) {
   Scene3dGroundFelled tree[SCENE3D_TREES_PER_SQUARE];
@@ -3324,6 +3335,16 @@ static void fxFellUltraTrees(Scene3dEntityState *es, const OverviewMap *om,
     /* Not yet aimed, and whether its leaves are autumn's. */
     f->rgba[0] = 1;
     f->rgba[1] = (uint8_t)(tree[i].autumn ? 1 : 0);
+    if (!es->skinTrees) {
+      /* Its stump: aimed nowhere, and left standing (FX_FELL_STANDS). */
+      float y = f->pos[1];
+      f = fxSpot(es, es->felled, FX_FELLED, x, y, z);
+      f->heading = tree[i].heading;
+      f->scale = tree[i].scale;
+      f->param = (uint8_t)(SCENE3D_TREE_FELLED + tree[i].stump);
+      f->born = es->clock + 0.12f * (float)i;
+      f->rgba[2] = FX_FELL_STANDS;
+    }
   }
 }
 
@@ -5527,8 +5548,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     p->heading = f->heading;
     p->scale = f->scale;
     part = fxClamp01(age / FX_FELL_TIME);
-    /* Slowly at first, as a tree goes. */
-    p->pitch = -1.45f * part * part;
+    /* Slowly at first, as a tree goes; a stump stands. */
+    p->pitch = f->rgba[2] == FX_FELL_STANDS ? 0.0f : -1.45f * part * part;
     if (age > FX_FELL_TIME) {
       p->pos[1] -= 0.30f * (age - FX_FELL_TIME) / (FX_FELL_LIFE - FX_FELL_TIME);
     }

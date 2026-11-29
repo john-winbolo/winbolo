@@ -555,7 +555,8 @@ bool scene3dGroundForestIsDeep(const OverviewMap *om, int mx, int my);
 
 /* Whether a square is forest with forest two squares out all round. Such a
  * square is built with no whole trees: the tops of its trees' crowns stand
- * over one dark face, the shade under them (SCENE3D_MATERIAL_CANOPY). Any
+ * over one dark face, the shade under them (SCENE3D_MATERIAL_CANOPY); at
+ * ultra quality, with its own trees, over the forest floor with no face. Any
  * other forest square has its trees, so a forest's two outermost rows are
  * whole trees. */
 bool scene3dGroundForestIsRoofed(const OverviewMap *om, int mx, int my);
@@ -573,15 +574,19 @@ int scene3dGroundRoofTreesAt(int mx, int my,
 /* Felled trees at ultra quality. The trees a forest square stood with at
  * ultra quality, for a square whose trees have just gone (so om is the map
  * after): for each, where it stood and its heading as scene3dGroundTreesAt
- * or scene3dGroundRoofTreesAt gives them, how tall it stood, and `which`,
- * the kind of ultra quality's own tree it was and the shade of its leaves.
- * scene3dGroundFelledModel builds a tree of each `which` whole, standing at
- * the origin facing north and about as tall as the trees of a forest's edge
- * at a scale of 1, for the entity builder to throw down in its place
+ * or scene3dGroundRoofTreesAt gives them, how tall it stood, `which`, the
+ * kind of ultra quality's own tree it was and the shade of its leaves, and
+ * `stump`, the stump it leaves standing where it stood. Both are a `which`
+ * that scene3dGroundFelledModel builds: a tree snapped off just over its
+ * foot, whole from there up, standing at the origin facing north and about
+ * as tall as the trees of a forest's edge at a scale of 1, for the entity
+ * builder to throw down in its place, and the stump under it, for the entity
+ * builder to leave standing until the fallen tree has sunk away
  * (SCENE3D_MODEL_TREE with the param SCENE3D_TREE_FELLED + which, see
  * scene3d_models.h). Its leaves sway as a standing tree's do and are never
  * shrunk into a far crown. Returns how many trees, as the two above do. */
-#define SCENE3D_FELLED_KINDS 6
+#define SCENE3D_FELLED_KINDS 3 /* a broadleaf, a fir, a stump */
+#define SCENE3D_FELLED_STUMP 2 /* the kind that is a stump */
 #define SCENE3D_FELLED_LOOKS 4 /* cool, even, warm, autumn */
 #define SCENE3D_FELLED_COUNT (SCENE3D_FELLED_KINDS * SCENE3D_FELLED_LOOKS)
 typedef struct Scene3dGroundFelled {
@@ -589,6 +594,7 @@ typedef struct Scene3dGroundFelled {
   float heading;
   float scale;
   int   which; /* 0 .. SCENE3D_FELLED_COUNT - 1 */
+  int   stump; /* the same */
   bool  autumn;
 } Scene3dGroundFelled;
 int scene3dGroundFelledAt(const OverviewMap *om, int mx, int my,

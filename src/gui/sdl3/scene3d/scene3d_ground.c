@@ -6514,52 +6514,45 @@ static Scene3dMesh *treeDest(Scene3dMesh *out, GroundScratch *scratch,
 
 /* ---- trees at ultra quality ----
  *
- * Built in place of the built-in tree models at ultra quality (gUltra), for
- * each variant no skin gives. Every tree is made where it stands, from a
- * hash of its square, so no two stand alike and every build makes the same
- * ones. There are five kinds: a broadleaf whose crown is several
- * overlapping masses of leaves, a conifer of drooping tiers, a slim birch
- * with a pale trunk, a low spreading tree and a sapling. Each has a trunk
- * that narrows from a flared foot, and branches into its crown. The leaves
- * are coloured dark inside and underneath and light on top and on the side
- * the light comes from (SCENE3D_LIGHT_BEARING), in a shade that changes
- * from tree to tree and from stand to stand, some stands darker and bluer
- * and some yellower, with now and then an autumn tree or a dead one. The
- * masses are rounded: their normals are a ball's, so the drawer lights them
- * smoothly over few faces.
+ * Built in place of the built-in tree models at ultra quality (gUltra), where
+ * the model builder gives the built-in tree for every variant
+ * (ultraOwnTrees). The wood is of firs: each a trunk to its top and five or
+ * six ragged tiers of drooping tips, dark underneath, with the trunk showing
+ * between them, from 0.8 to 1.35 tall. Among them, more in some stands than
+ * in others, stands a broadleaf whose crown is five to nine separate clumps
+ * of leaves on a trunk that splits into limbs, with gaps between the clumps.
+ * Every tree is made where it stands, from a hash of its square, so no two
+ * stand alike and every build makes the same ones. A tree is laid out first
+ * as balls of leaves, sticks of wood and tiers of needles (UtPlant), then
+ * written in each form it is drawn in (UT_WHOLE and the rest) through utVert,
+ * so that it sways, shrinks into its far crown, casts its shadow and thins
+ * round a tank as the built-in trees do. Its colours are the palette's
+ * (scene3d_palette.h), in a shade that changes from tree to tree and from
+ * stand to stand, some stands darker and bluer and some yellower, with now
+ * and then a broadleaf in autumn.
  *
- * A tree is drawn as the built-in ones are: whole near the eye
- * (SCENE3D_MATERIAL_LEAVES, shrinking into its far crown), its far crown at
- * every distance a little inside it (SCENE3D_MATERIAL_LEAVES_FAR), and in a
- * forest's middle its crown alone (SCENE3D_MATERIAL_CANOPY), larger and of
- * uneven heights so the crowns close up into one roof. */
+ * A forest's two outer rows of squares stand whole trees. Further in, where
+ * forest lies two squares out all round, a square's trees are a roof of
+ * crowns: whole crowns along the roof's rim, where their undersides show over
+ * the whole trees, and the upper tiers alone further in. Nothing is built
+ * under the roof: the forest floor shows between the crowns as it does
+ * between the whole trees, darker under the roof (ultraFloorShade). Wood lies
+ * on the floor here and there, more at a forest's edge and where it thins:
+ * a fallen fir, a stump, a fir snapped off part way up, a loose branch
+ * (utDeadwoodAt). */
 
 static float ultraNoise(float x, float y);
 
-/* The kinds of tree. */
+/* The kinds of tree the colours are worked out for. */
 #define UT_BROADLEAF 0
 #define UT_CONIFER   1
-#define UT_BIRCH     2
-#define UT_SPREADING 3
-#define UT_SAPLING   4
-#define UT_DEAD      5
 
 /* The ways a tree is built. */
 #define UT_WHOLE    0 /* near the eye */
 #define UT_FAR      1 /* its crown from far off */
 #define UT_EDGE     2 /* that crown on a trunk, at a forest's outer row */
-#define UT_ROOF     3 /* its crown in a forest's middle, underside and all */
-#define UT_ROOF_TOP 4 /* the top of that crown alone */
-
-/* The most masses of leaves in a crown. */
-#define UT_MASSES 5
-
-/* One mass of leaves: its middle and its half sizes, in the tree's own
- * units (a trunk's foot at the origin, about 0.8 tall). */
-typedef struct UMass {
-  float c[3];
-  float r[3];
-} UMass;
+#define UT_ROOF     3 /* its crown on a roof's rim, underside and all */
+#define UT_ROOF_TOP 4 /* the top of that crown alone, further in */
 
 /* One tree being built. */
 typedef struct UTree {
@@ -6572,18 +6565,13 @@ typedef struct UTree {
   float          wide, tall; /* how much it is scaled across and up */
   float          target;    /* how far over its foot it shrinks to */
   float          carry;     /* added to what each vertex carries */
-  float          crownLo, crownHi; /* its crown's foot and top */
-  float          spread;    /* how far its crown reaches from the trunk */
   float          leaf[3];   /* its leaves' colour */
   float          wood[3];   /* its trunk's */
   float          sun[2];    /* the way to the light, level: east, south */
   bool           autumn;
+  bool           lying;     /* wood lying on the ground: it neither sways
+                               nor shrinks, and carries `carry` alone */
   const uint8_t *tint;
-  /* Its crown, for the kinds made of masses. */
-  UMass          mass[UT_MASSES];
-  int            masses;
-  float          trunkTop;
-  int            slot;      /* which of its square's trees it is */
   float          low;       /* 1 for a tree in the open at a forest's edge,
                                whose crown comes further down, 0 for one
                                further in */
@@ -6657,15 +6645,19 @@ static uint32_t utVert(UTree *t, const float p[3], const float n[3],
   above = v->pos[1] - t->foot[1];
   switch (t->form) {
     case UT_WHOLE:
-      v->tag[0] = SCENE3D_MATERIAL_LEAVES +
-                  SCENE3D_LEAF_ANCHOR(v->pos[0] - t->foot[0],
-                                      v->pos[2] - t->foot[2]);
+      v->tag[0] = SCENE3D_MATERIAL_LEAVES;
+      if (t->lying) {
+        v->tag[1] = t->carry;
+        break;
+      }
+      v->tag[0] += SCENE3D_LEAF_ANCHOR(v->pos[0] - t->foot[0],
+                                       v->pos[2] - t->foot[2]);
       v->tag[1] = utCarry(above, t->target) + t->carry;
       break;
     case UT_FAR:
     case UT_EDGE:
       v->tag[0] = SCENE3D_MATERIAL_LEAVES_FAR;
-      v->tag[1] = utCarry(above, t->target) + t->carry;
+      v->tag[1] = t->lying ? t->carry : utCarry(above, t->target) + t->carry;
       break;
     default:
       v->tag[0] = SCENE3D_MATERIAL_CANOPY;
@@ -6686,7 +6678,10 @@ static uint32_t utVert(UTree *t, const float p[3], const float n[3],
 }
 
 /* One triangle, wound to face the way its corners' normals do, and begun at
- * the corner whose normal is nearest its face's. */
+ * the corner whose normal is nearest its face's. A sliver turned nearly edge
+ * on to every one of its corners' normals, as where a tier's drooping tip
+ * dips under the middle of its underside, would be lit as facing some other
+ * way, and is left out. */
 static void utTri(UTree *t, uint32_t a, uint32_t b, uint32_t c) {
   const Scene3dVertex *v = t->out->verts;
   uint32_t order[3];
@@ -6721,93 +6716,10 @@ static void utTri(UTree *t, uint32_t a, uint32_t b, uint32_t c) {
       first = k;
     }
   }
+  if (best < 0.15f) return;
   for (k = 0; k < 3; k++) {
     t->out->indices[t->out->indexCount++] = order[(first + k) % 3];
   }
-}
-
-/* The colour of the leaves at p, n facing, in the tree's own space: dark
- * inside the crown and under it, light on its top. */
-static void utLeafRgb(const UTree *t, const float p[3], const float n[3],
-                      float rgb[3]) {
-  float h = (p[1] - t->crownLo) / (t->crownHi - t->crownLo);
-  float reach = sqrtf(p[0] * p[0] + p[2] * p[2]) / t->spread;
-  float shade;
-  int c;
-  h = h < 0.0f ? 0.0f : h > 1.0f ? 1.0f : h;
-  reach = reach > 1.0f ? 1.0f : reach;
-  shade = (0.58f + 0.48f * h) * (0.86f + 0.14f * n[1]) *
-          (0.80f + 0.20f * reach);
-  for (c = 0; c < 3; c++) rgb[c] = t->leaf[c] * shade;
-  /* The tops catch the sky: a little paler and yellower. */
-  if (h > 0.7f) {
-    float top = (h - 0.7f) / 0.3f;
-    rgb[0] += 10.0f * top;
-    rgb[1] += 12.0f * top;
-  }
-}
-
-/* A mass of leaves round c, r its half sizes: a point on top, rings at the
- * latitudes `lat` (radians, highest first) and a point underneath unless it
- * is `open`. Its rings are pushed in and out by up to `lumpy` of their
- * reach, and turned by `spin`. */
-static bool utBlob(UTree *t, const float c[3], const float r[3], int sides,
-                   const float *lat, int rings, bool open, float spin,
-                   float lumpy, uint32_t seed) {
-  uint32_t ring[3][8], top, bottom = 0;
-  float p[3], n[3], rgb[3];
-  int k, i;
-  if (rings > 3) rings = 3;
-  if (sides > 8) sides = 8;
-  if (!scene3dMeshReserve(t->out, (uint32_t)(2 + sides * rings),
-                          (uint32_t)(3 * (2 * sides + 2 * sides * (rings - 1)))))
-    return false;
-  p[0] = c[0];
-  p[1] = c[1] + r[1] * (1.0f + lumpy * (utUnit(seed, 99u) - 0.5f));
-  p[2] = c[2];
-  n[0] = 0.0f;
-  n[1] = 1.0f;
-  n[2] = 0.0f;
-  utLeafRgb(t, p, n, rgb);
-  top = utVert(t, p, n, rgb, 0.10f);
-  for (k = 0; k < rings; k++) {
-    float cl = cosf(lat[k]), sl = sinf(lat[k]);
-    for (i = 0; i < sides; i++) {
-      float a = spin + ((float)i + 0.5f * (float)k) * (2.0f * PI_F / (float)sides);
-      float j = 1.0f + lumpy * (utUnit(seed, (uint32_t)(k * 8 + i)) - 0.5f) * 2.0f;
-      float ca = cosf(a), sa = sinf(a);
-      p[0] = c[0] + cl * ca * r[0] * j;
-      p[1] = c[1] + sl * r[1] * (0.5f + 0.5f * j);
-      p[2] = c[2] + cl * sa * r[2] * j;
-      n[0] = cl * ca / r[0];
-      n[1] = sl / r[1];
-      n[2] = cl * sa / r[2];
-      utNormalise(n);
-      utLeafRgb(t, p, n, rgb);
-      ring[k][i] = utVert(t, p, n, rgb, 0.10f);
-    }
-  }
-  if (!open) {
-    p[0] = c[0];
-    p[1] = c[1] - r[1] * 0.78f;
-    p[2] = c[2];
-    n[0] = 0.0f;
-    n[1] = -1.0f;
-    n[2] = 0.0f;
-    utLeafRgb(t, p, n, rgb);
-    bottom = utVert(t, p, n, rgb, 0.10f);
-  }
-  for (i = 0; i < sides; i++) {
-    int i1 = (i + 1) % sides;
-    utTri(t, top, ring[0][i], ring[0][i1]);
-    for (k = 0; k + 1 < rings; k++) {
-      /* The ring below is turned half a face on. */
-      utTri(t, ring[k][i], ring[k + 1][i], ring[k][i1]);
-      utTri(t, ring[k][i1], ring[k + 1][i], ring[k + 1][i1]);
-    }
-    if (!open) utTri(t, bottom, ring[rings - 1][i1], ring[rings - 1][i]);
-  }
-  return true;
 }
 
 /* A length of trunk or branch from a, r0 across, to b, r1 across or a point
@@ -6868,479 +6780,374 @@ static bool utTube(UTree *t, const float a[3], const float b[3], float r0,
   return true;
 }
 
-/* One tier of a conifer: a point at the trunk, yTop up, out to a ragged rim
- * r out and yRim up, its tips drooping, with a point underneath where
- * `under`. */
-static bool utSkirt(UTree *t, float yTop, float yRim, float r, int sides,
-                    float spin, uint32_t seed, bool under) {
-  uint32_t rim[9], apex, foot = 0;
-  float p[3], n[3], rgb[3];
-  int i;
-  if (sides > 9) sides = 9;
-  if (!scene3dMeshReserve(t->out, (uint32_t)(sides + 2),
-                          (uint32_t)(6 * sides))) {
-    return false;
+/* ---- a tree laid out ---- */
+
+#define UT_BALLS  14
+#define UT_STICKS 24
+#define UT_TIERS  7
+
+/* A ball of leaves: its middle and half sizes in the tree's own units, how
+ * light it is among the tree's three tones (0 the darkest, 1 the lightest),
+ * and whether its far crown and its roof keep it. */
+typedef struct UtBall {
+  float   c[3], r[3];
+  float   tone;
+  uint8_t keep;
+} UtBall;
+
+/* A length of wood from a to b, r0 to r1 across (0 a point), how much of
+ * the wood's colour at each end, and whether it is the trunk, which a
+ * forest's outer row keeps from far off. */
+typedef struct UtStick {
+  float   a[3], b[3];
+  float   r0, r1;
+  int     sides;
+  float   flare;
+  float   shade0, shade1;
+  uint8_t trunk;
+  uint8_t pale; /* its far end is split wood: the pale colour */
+} UtStick;
+
+/* A tier of a fir: a point at the trunk yTop up, out to a ragged rim of
+ * `tips` drooping tips `reach` out at yRim, each tip `droop` lower. */
+typedef struct UtTier {
+  float   yTop, yRim, reach, droop;
+  int     tips;
+  float   tone;
+  uint8_t keep;
+} UtTier;
+
+typedef struct UtPlant {
+  UtBall  ball[UT_BALLS];
+  int     balls;
+  UtStick stick[UT_STICKS];
+  int     sticks;
+  UtTier  tier[UT_TIERS];
+  int     tiers;
+  float   leaf[3][3]; /* dark, mid and light leaves */
+  float   wood[3];
+  float   pale[3];    /* split wood */
+  float   crownLo, crownHi; /* in the tree's own units */
+  float   target;     /* the middle of its far crown, own units */
+} UtPlant;
+
+static UtBall *utBall(UtPlant *p, float x, float y, float z, float rw,
+                      float rh, float tone, bool keep) {
+  UtBall *b;
+  if (p->balls >= UT_BALLS) return NULL;
+  b = &p->ball[p->balls++];
+  b->c[0] = x;
+  b->c[1] = y;
+  b->c[2] = z;
+  b->r[0] = b->r[2] = rw;
+  b->r[1] = rh;
+  b->tone = tone;
+  b->keep = keep ? 1 : 0;
+  return b;
+}
+
+static UtStick *utStick(UtPlant *p, const float a[3], const float b[3],
+                        float r0, float r1, int sides, float shade0,
+                        float shade1) {
+  UtStick *s;
+  if (p->sticks >= UT_STICKS) return NULL;
+  s = &p->stick[p->sticks++];
+  memcpy(s->a, a, sizeof s->a);
+  memcpy(s->b, b, sizeof s->b);
+  s->r0 = r0;
+  s->r1 = r1;
+  s->sides = sides;
+  s->flare = 0.0f;
+  s->shade0 = shade0;
+  s->shade1 = shade1;
+  s->trunk = 0;
+  s->pale = 0;
+  return s;
+}
+
+static void utTier(UtPlant *p, float yTop, float yRim, float reach,
+                   float droop, int tips, float tone, bool keep) {
+  UtTier *t;
+  if (p->tiers >= UT_TIERS) return;
+  t = &p->tier[p->tiers++];
+  t->yTop = yTop;
+  t->yRim = yRim;
+  t->reach = reach;
+  t->droop = droop;
+  t->tips = tips;
+  t->tone = tone;
+  t->keep = keep ? 1 : 0;
+}
+
+/* The crown's extent from its balls and tiers. */
+static void utExtent(UtPlant *p) {
+  int k;
+  p->crownLo = 10.0f;
+  p->crownHi = 0.0f;
+  for (k = 0; k < p->balls; k++) {
+    const UtBall *b = &p->ball[k];
+    if (b->c[1] - b->r[1] < p->crownLo) p->crownLo = b->c[1] - b->r[1];
+    if (b->c[1] + b->r[1] > p->crownHi) p->crownHi = b->c[1] + b->r[1];
   }
-  p[0] = p[2] = 0.0f;
-  p[1] = yTop;
+  for (k = 0; k < p->tiers; k++) {
+    const UtTier *t = &p->tier[k];
+    if (t->yRim - t->droop < p->crownLo) p->crownLo = t->yRim - t->droop;
+    if (t->yTop > p->crownHi) p->crownHi = t->yTop;
+  }
+  if (p->crownHi <= p->crownLo) {
+    /* Bare wood: the sticks' top. */
+    p->crownLo = 0.2f;
+    p->crownHi = 0.3f;
+    for (k = 0; k < p->sticks; k++) {
+      if (p->stick[k].b[1] > p->crownHi) p->crownHi = p->stick[k].b[1];
+    }
+  }
+  p->target = 0.5f * (p->crownLo + p->crownHi);
+}
+
+/* A colour between the tree's dark, mid and light leaves, tone 0..1. */
+static void utTone(const UtPlant *p, float tone, float out[3]) {
+  int c;
+  tone = tone < 0.0f ? 0.0f : tone > 1.0f ? 1.0f : tone;
+  for (c = 0; c < 3; c++) {
+    out[c] = tone < 0.5f
+                 ? p->leaf[0][c] + (p->leaf[1][c] - p->leaf[0][c]) * tone * 2.0f
+                 : p->leaf[1][c] +
+                       (p->leaf[2][c] - p->leaf[1][c]) * (tone - 0.5f) * 2.0f;
+  }
+}
+
+/* The colour of a ball's vertex with normal n, `height` up its tree's crown
+ * (0..1): light on top, dark underneath, a little darker low in the crown,
+ * and speckled as flock is. */
+static void utBallRgb(const UtPlant *p, const UtBall *b, const float n[3],
+                      float height, float speckle, float rgb[3]) {
+  float top = n[1] > 0.0f ? n[1] : 0.0f, under = n[1] < 0.0f ? -n[1] : 0.0f;
+  float shade;
+  int c;
+  utTone(p, b->tone + 0.40f * top - 0.30f * under, rgb);
+  shade = (0.80f + 0.26f * height) * (1.0f - 0.30f * under) * speckle;
+  for (c = 0; c < 3; c++) rgb[c] *= shade;
+}
+
+/* A lumpy ball of leaves round c, r its half sizes, in `sides` faces round
+ * and one or two rings; with `open`, no underside. `inside` shrinks it about
+ * its middle. */
+static bool utBallOut(UTree *t, const UtPlant *p, const UtBall *b, int sides,
+                      int rings, bool open, float inside, uint32_t seed) {
+  static const float kLat1[1] = { 0.05f };
+  static const float kLat2[2] = { 0.50f, -0.28f };
+  const float *lat = rings >= 2 ? kLat2 : kLat1;
+  uint32_t ring[2][8], top, bottom = 0;
+  float p3[3], n[3], rgb[3], r[3], hc;
+  float span = p->crownHi - p->crownLo > 0.05f ? p->crownHi - p->crownLo : 0.05f;
+  float spin = utUnit(seed, 1u) * 2.0f * PI_F;
+  int k, i;
+  if (sides > 8) sides = 8;
+  if (rings > 2) rings = 2;
+  if (!scene3dMeshReserve(t->out, (uint32_t)(2 + sides * rings),
+                          (uint32_t)(3 * (2 * sides + 2 * sides * (rings - 1)))))
+    return false;
+  for (k = 0; k < 3; k++) r[k] = b->r[k] * inside;
+  hc = (b->c[1] - p->crownLo) / span;
+  p3[0] = b->c[0] + r[0] * 0.25f * (utUnit(seed, 2u) - 0.5f);
+  p3[1] = b->c[1] + r[1] * (0.92f + 0.16f * utUnit(seed, 3u));
+  p3[2] = b->c[2] + r[2] * 0.25f * (utUnit(seed, 4u) - 0.5f);
   n[0] = n[2] = 0.0f;
   n[1] = 1.0f;
-  utLeafRgb(t, p, n, rgb);
-  apex = utVert(t, p, n, rgb, 0.10f);
-  for (i = 0; i < sides; i++) {
-    float a = spin + ((float)i + 0.3f * (utUnit(seed, (uint32_t)i) - 0.5f)) *
-                         (2.0f * PI_F / (float)sides);
-    float reach = r * ((i & 1) == 0 ? 1.0f : 0.80f) *
-                  (0.9f + 0.2f * utUnit(seed, 20u + (uint32_t)i));
-    float ca = cosf(a), sa = sinf(a);
-    p[0] = ca * reach;
-    p[1] = yRim + ((i & 1) == 0 ? 0.0f : 0.25f * (yTop - yRim)) +
-           0.02f * (utUnit(seed, 40u + (uint32_t)i) - 0.5f);
-    p[2] = sa * reach;
-    n[0] = ca;
-    n[1] = 0.75f;
-    n[2] = sa;
-    utNormalise(n);
-    utLeafRgb(t, p, n, rgb);
-    rim[i] = utVert(t, p, n, rgb, 0.10f);
+  utBallRgb(p, b, n, hc, 1.0f + 0.10f * (utUnit(seed, 5u) - 0.5f), rgb);
+  top = utVert(t, p3, n, rgb, 0.14f);
+  for (k = 0; k < rings; k++) {
+    float cl = cosf(lat[k]), sl = sinf(lat[k]);
+    for (i = 0; i < sides; i++) {
+      float a = spin + ((float)i + 0.5f * (float)k) * (2.0f * PI_F / (float)sides);
+      float j = 1.0f + 0.30f * (utUnit(seed, 10u + (uint32_t)(k * 8 + i)) - 0.5f);
+      float ca = cosf(a), sa = sinf(a);
+      float sp = 0.86f + 0.28f * utUnit(seed, 40u + (uint32_t)(k * 8 + i));
+      p3[0] = b->c[0] + cl * ca * r[0] * j;
+      p3[1] = b->c[1] + sl * r[1] * (0.6f + 0.4f * j);
+      p3[2] = b->c[2] + cl * sa * r[2] * j;
+      n[0] = cl * ca / r[0];
+      n[1] = sl / r[1];
+      n[2] = cl * sa / r[2];
+      utNormalise(n);
+      utBallRgb(p, b, n, (p3[1] - p->crownLo) / span, sp, rgb);
+      ring[k][i] = utVert(t, p3, n, rgb, 0.14f);
+    }
   }
-  if (under) {
-    p[0] = p[2] = 0.0f;
-    p[1] = yRim - 0.05f;
+  if (!open) {
+    p3[0] = b->c[0];
+    p3[1] = b->c[1] - r[1] * 0.80f;
+    p3[2] = b->c[2];
     n[0] = n[2] = 0.0f;
     n[1] = -1.0f;
-    utLeafRgb(t, p, n, rgb);
-    foot = utVert(t, p, n, rgb, 0.10f);
+    utBallRgb(p, b, n, hc, 0.9f, rgb);
+    bottom = utVert(t, p3, n, rgb, 0.10f);
   }
   for (i = 0; i < sides; i++) {
-    utTri(t, apex, rim[i], rim[(i + 1) % sides]);
-    if (under) utTri(t, foot, rim[(i + 1) % sides], rim[i]);
+    int i1 = (i + 1) % sides;
+    utTri(t, top, ring[0][i], ring[0][i1]);
+    for (k = 0; k + 1 < rings; k++) {
+      utTri(t, ring[k][i], ring[k + 1][i], ring[k][i1]);
+      utTri(t, ring[k][i1], ring[k + 1][i], ring[k + 1][i1]);
+    }
+    if (!open) utTri(t, bottom, ring[rings - 1][i1], ring[rings - 1][i]);
   }
   return true;
 }
 
-/* The trunk, from a flared foot footR across, whose roots the flare makes,
- * narrowing from r to `top`, where it ends inside the crown; darker at its
- * foot. A birch's is pale over a dark foot. */
-static bool utTrunk(UTree *t, float footR, float r, float top, float lean,
-                    float spin) {
-  float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.10f, 0.0f };
-  float c[3], low[3], mid[3], high[3];
-  int k;
-  c[0] = lean * 0.5f;
-  c[1] = top;
-  c[2] = lean * 0.3f;
-  for (k = 0; k < 3; k++) {
-    low[k] = t->wood[k] * 0.62f;
-    mid[k] = t->wood[k] * 0.80f;
-    high[k] = t->wood[k];
+/* A stick of wood, `sides` faces round. */
+static bool utStickOut(UTree *t, const UtPlant *p, const UtStick *s,
+                       int sides, float thick) {
+  float rgb0[3], rgb1[3];
+  int c;
+  for (c = 0; c < 3; c++) {
+    rgb0[c] = p->wood[c] * s->shade0;
+    rgb1[c] = s->pale ? p->pale[c] * s->shade1 : p->wood[c] * s->shade1;
   }
-  if (t->kind == UT_BIRCH) {
-    for (k = 0; k < 3; k++) {
-      low[k] = t->wood[k] * 0.28f;
-      mid[k] = t->wood[k] * 0.78f;
-    }
-    return utTube(t, a, b, footR, r, 5, spin, 0.35f, low, low) &&
-           utTube(t, b, c, r, r * 0.55f, 4, spin, 0.0f, mid, high);
-  }
-  if (t->kind == UT_BROADLEAF || t->kind == UT_SPREADING) {
-    /* Moss on the roots. */
-    low[1] += 8.0f;
-  }
-  return utTube(t, a, c, footR, r * 0.55f, 5, spin, 0.45f, low, high);
+  return utTube(t, s->a, s->b, s->r0 * thick, s->r1 * thick, sides,
+                utUnit(t->seed, 8u) * 2.0f * PI_F, s->flare, rgb0, rgb1);
 }
 
-/* The masses of leaves of a tree of the kinds made of them, and its crown's
- * extent and trunk, from seed. */
-static void utCrown(UTree *t) {
-  uint32_t s = t->seed;
-  float spin = utUnit(s, 1u) * 2.0f * PI_F;
-  int k, lumps;
-  UMass *m = t->mass;
-  switch (t->kind) {
-    case UT_BIRCH: {
-      float cy = 0.60f + 0.06f * utUnit(s, 2u) - 0.08f * t->low;
-      m[0].c[0] = m[0].c[2] = 0.0f;
-      m[0].c[1] = cy;
-      m[0].r[0] = m[0].r[2] = 0.13f + 0.02f * utUnit(s, 3u);
-      m[0].r[1] = 0.22f + 0.04f * utUnit(s, 4u);
-      lumps = 1 + (int)(utHash(s, 5u) % 2u);
-      for (k = 1; k <= lumps; k++) {
-        float a = spin + (float)k * PI_F * 0.9f;
-        float off = 0.08f + 0.03f * utUnit(s, 10u + (uint32_t)k);
-        m[k].c[0] = cosf(a) * off;
-        m[k].c[1] = cy - 0.10f + 0.16f * utUnit(s, 20u + (uint32_t)k);
-        m[k].c[2] = sinf(a) * off;
-        m[k].r[0] = m[k].r[2] = 0.08f + 0.03f * utUnit(s, 30u + (uint32_t)k);
-        m[k].r[1] = m[k].r[0] * 1.3f;
-      }
-      t->masses = 1 + lumps;
-      t->trunkTop = cy + 0.08f;
-      break;
-    }
-    case UT_SPREADING: {
-      float cy = 0.42f + 0.05f * utUnit(s, 2u);
-      m[0].c[0] = m[0].c[2] = 0.0f;
-      m[0].c[1] = cy + 0.05f;
-      m[0].r[0] = m[0].r[2] = 0.17f + 0.03f * utUnit(s, 3u);
-      m[0].r[1] = 0.10f + 0.02f * utUnit(s, 4u);
-      lumps = 3;
-      for (k = 1; k <= lumps; k++) {
-        float a = spin + (float)k * (2.0f * PI_F / 3.0f) +
-                  0.5f * (utUnit(s, 6u + (uint32_t)k) - 0.5f);
-        float off = 0.15f + 0.04f * utUnit(s, 10u + (uint32_t)k);
-        m[k].c[0] = cosf(a) * off;
-        m[k].c[1] = cy - 0.02f + 0.05f * utUnit(s, 20u + (uint32_t)k);
-        m[k].c[2] = sinf(a) * off;
-        m[k].r[0] = m[k].r[2] = 0.12f + 0.03f * utUnit(s, 30u + (uint32_t)k);
-        m[k].r[1] = 0.08f + 0.02f * utUnit(s, 40u + (uint32_t)k);
-      }
-      t->masses = 1 + lumps;
-      t->trunkTop = cy;
-      break;
-    }
-    case UT_SAPLING: {
-      m[0].c[0] = m[0].c[2] = 0.0f;
-      m[0].c[1] = 0.34f + 0.06f * utUnit(s, 2u);
-      m[0].r[0] = m[0].r[2] = 0.09f + 0.03f * utUnit(s, 3u);
-      m[0].r[1] = 0.10f + 0.03f * utUnit(s, 4u);
-      t->masses = 1;
-      t->trunkTop = m[0].c[1];
-      break;
-    }
-    default: { /* a broadleaf: a rounded crown heaped up like a cloud */
-      float cy = 0.49f + 0.05f * utUnit(s, 2u) - 0.09f * t->low;
-      m[0].c[0] = m[0].c[2] = 0.0f;
-      m[0].c[1] = cy;
-      m[0].r[0] = m[0].r[2] = 0.18f + 0.03f * utUnit(s, 3u);
-      m[0].r[1] = 0.17f + 0.03f * utUnit(s, 4u) + 0.05f * t->low;
-      lumps = 2 + (int)(utHash(s, 5u) % 2u);
-      for (k = 1; k <= lumps; k++) {
-        float a = spin + (float)k * (2.0f * PI_F / (float)lumps) +
-                  0.6f * (utUnit(s, 6u + (uint32_t)k) - 0.5f);
-        /* The first heaped high on the crown, the rest out at its sides. */
-        float off = k == 1 ? 0.07f + 0.03f * utUnit(s, 10u)
-                           : 0.13f + 0.04f * utUnit(s, 10u + (uint32_t)k);
-        m[k].c[0] = cosf(a) * off;
-        m[k].c[1] = k == 1 ? cy + 0.11f + 0.04f * utUnit(s, 20u)
-                           : cy - 0.06f + 0.10f * utUnit(s, 20u + (uint32_t)k);
-        m[k].c[2] = sinf(a) * off;
-        m[k].r[0] = m[k].r[2] = 0.11f + 0.03f * utUnit(s, 30u + (uint32_t)k);
-        m[k].r[1] = m[k].r[0] * (0.80f + 0.15f * utUnit(s, 40u + (uint32_t)k));
-      }
-      t->masses = 1 + lumps;
-      t->trunkTop = cy;
-      break;
-    }
+/* A tier of a fir. With `under`, its underside too, coming in to the trunk
+ * just under its rim, so it stands as a plate. */
+static bool utTierOut(UTree *t, const UtPlant *p, const UtTier *tr, int tips,
+                      bool under, float inside, uint32_t seed) {
+  uint32_t rim[18], apex, foot = 0;
+  float p3[3], n[3], rgb[3];
+  float spin = utUnit(seed, 1u) * 2.0f * PI_F;
+  int points = tips * 2, i;
+  if (points > 18) points = 18;
+  if (!scene3dMeshReserve(t->out, (uint32_t)(points + 2),
+                          (uint32_t)(6 * points))) {
+    return false;
   }
-  t->crownLo = 10.0f;
-  t->crownHi = 0.0f;
-  t->spread = 0.05f;
-  for (k = 0; k < t->masses; k++) {
-    float lo = m[k].c[1] - m[k].r[1] * 0.78f, hi = m[k].c[1] + m[k].r[1];
-    float reach = sqrtf(m[k].c[0] * m[k].c[0] + m[k].c[2] * m[k].c[2]) +
-                  m[k].r[0];
-    if (lo < t->crownLo) t->crownLo = lo;
-    if (hi > t->crownHi) t->crownHi = hi;
-    if (reach > t->spread) t->spread = reach;
-  }
-}
-
-/* How far the crown of masses reaches from the trunk the way `a`, at the
- * height of its main mass. */
-static float utReach(const UTree *t, float a) {
-  float ca = cosf(a), sa = sinf(a), most = t->mass[0].r[0];
-  int k;
-  for (k = 1; k < t->masses; k++) {
-    const UMass *m = &t->mass[k];
-    float along = m->c[0] * ca + m->c[2] * sa;
-    float across = -m->c[0] * sa + m->c[2] * ca;
-    float d = m->r[0] * m->r[0] - across * across;
-    if (d > 0.0f && along + sqrtf(d) > most) most = along + sqrtf(d);
-  }
-  return most;
-}
-
-/* The far crown of a tree made of masses: one rounded body of six faces
- * round, from the crown's foot to its top and reaching as far each way as
- * the masses do, scaled by `inside` (a little under 1 to stand inside the
- * whole tree). */
-static bool utFarCrown(UTree *t, float inside) {
-  uint32_t ring[6], apex, bottom;
-  float p[3], n[3], rgb[3], spin = utUnit(t->seed, 1u) * 2.0f * PI_F;
-  float midY = t->mass[0].c[1], hi = t->crownHi, lo = t->crownLo;
-  int i;
-  if (!scene3dMeshReserve(t->out, 8, 36)) return false;
-  p[0] = p[2] = 0.0f;
-  p[1] = midY + (hi - midY) * inside;
+  p3[0] = p3[2] = 0.0f;
+  p3[1] = tr->yTop;
   n[0] = n[2] = 0.0f;
   n[1] = 1.0f;
-  utLeafRgb(t, p, n, rgb);
-  apex = utVert(t, p, n, rgb, 0.10f);
-  for (i = 0; i < 6; i++) {
-    float a = spin + (float)i * (PI_F / 3.0f);
-    float reach = utReach(t, a) * inside;
+  utTone(p, tr->tone + 0.15f, rgb);
+  apex = utVert(t, p3, n, rgb, 0.10f);
+  for (i = 0; i < points; i++) {
+    /* A tip out and drooping, then a notch in and higher between tips. */
+    bool tip = (i & 1) == 0;
+    float a = spin + ((float)i + 0.35f * (utUnit(seed, 2u + (uint32_t)i) - 0.5f)) *
+                         (2.0f * PI_F / (float)points);
+    float reach = tr->reach * inside *
+                  (tip ? 0.88f + 0.24f * utUnit(seed, 30u + (uint32_t)i) : 0.62f);
     float ca = cosf(a), sa = sinf(a);
-    p[0] = ca * reach;
-    p[1] = midY + 0.04f * (utUnit(t->seed, 60u + (uint32_t)i) - 0.5f);
-    p[2] = sa * reach;
+    float sp = 0.90f + 0.20f * utUnit(seed, 60u + (uint32_t)i);
+    int c;
+    p3[0] = ca * reach;
+    p3[1] = tr->yRim + (tip ? -tr->droop * (0.7f + 0.6f * utUnit(seed, 90u + (uint32_t)i))
+                            : 0.30f * (tr->yTop - tr->yRim));
+    p3[2] = sa * reach;
     n[0] = ca;
-    n[1] = 0.25f;
+    n[1] = tip ? 0.55f : 0.9f;
     n[2] = sa;
     utNormalise(n);
-    utLeafRgb(t, p, n, rgb);
-    ring[i] = utVert(t, p, n, rgb, 0.10f);
+    utTone(p, tr->tone + (tip ? 0.22f : -0.10f), rgb);
+    for (c = 0; c < 3; c++) rgb[c] *= sp;
+    rim[i] = utVert(t, p3, n, rgb, 0.12f);
   }
-  p[0] = p[2] = 0.0f;
-  p[1] = midY - (midY - lo) * inside;
-  n[0] = n[2] = 0.0f;
-  n[1] = -1.0f;
-  utLeafRgb(t, p, n, rgb);
-  bottom = utVert(t, p, n, rgb, 0.10f);
-  for (i = 0; i < 6; i++) {
-    utTri(t, apex, ring[i], ring[(i + 1) % 6]);
-    utTri(t, bottom, ring[(i + 1) % 6], ring[i]);
+  if (under) {
+    int c;
+    p3[0] = p3[2] = 0.0f;
+    p3[1] = tr->yRim - 0.01f;
+    n[0] = n[2] = 0.0f;
+    n[1] = -1.0f;
+    utTone(p, tr->tone - 0.6f, rgb);
+    for (c = 0; c < 3; c++) rgb[c] *= 0.7f;
+    foot = utVert(t, p3, n, rgb, 0.0f);
+  }
+  for (i = 0; i < points; i++) {
+    utTri(t, apex, rim[i], rim[(i + 1) % points]);
+    if (under) utTri(t, foot, rim[(i + 1) % points], rim[i]);
   }
   return true;
 }
 
-/* A conifer, in any form. */
-static bool utConifer(UTree *t) {
-  static const int kSides[4] = { 8, 7, 6, 5 };
-  uint32_t s = t->seed;
-  float top = 0.92f + 0.14f * utUnit(s, 2u);
-  float skirtFoot = 0.20f + 0.05f * utUnit(s, 3u) - 0.11f * t->low;
-  float wide = 0.25f + 0.04f * utUnit(s, 4u);
-  float spin = utUnit(s, 1u) * 2.0f * PI_F;
-  float step = (top - skirtFoot) / 4.0f;
-  bool ok = true;
+/* Writes a laid out tree in t's form: whole, with every stick, ball and tier
+ * at full detail; from far off and as a roof, the balls and tiers it keeps,
+ * plainer and a little inside, with its trunk at a forest's outer row; as the
+ * top of a roof, the upper of those alone with no undersides. A far crown
+ * has no undersides either, which are seen only from close by and below:
+ * the crown that stands at a forest's outer row keeps them, since a low
+ * camera sees them along the forest's edge from any distance. */
+static bool utOut(UTree *t, const UtPlant *p) {
+  bool ok = true, leafy = p->balls > 0 || p->tiers > 0;
+  float mid = 0.5f * (p->crownLo + p->crownHi);
   int k;
-  t->crownLo = skirtFoot;
-  t->crownHi = top;
-  t->spread = wide;
-  if (t->form == UT_WHOLE) {
-    ok = utTrunk(t, 0.050f, 0.030f, skirtFoot + 2.0f * step, 0.0f, spin);
-    for (k = 0; k < 4 && ok; k++) {
-      float rim = skirtFoot + step * (float)k * 0.92f;
-      float apex = k == 3 ? top : rim + step * 1.55f;
-      float reach = wide * (1.0f - 0.22f * (float)k) *
-                    (0.92f + 0.16f * utUnit(s, 10u + (uint32_t)k));
-      ok = utSkirt(t, apex, rim, reach, kSides[k], spin + (float)k * 0.9f,
-                   utHash(s, 20u + (uint32_t)k), false);
-    }
-    return ok;
+  t->target = p->target * t->tall;
+  switch (t->form) {
+    case UT_WHOLE:
+      for (k = 0; k < p->sticks && ok; k++) {
+        ok = utStickOut(t, p, &p->stick[k], p->stick[k].sides, 1.0f);
+      }
+      for (k = 0; k < p->tiers && ok; k++) {
+        ok = utTierOut(t, p, &p->tier[k], p->tier[k].tips, true, 1.0f,
+                       utHash(t->seed, 300u + (uint32_t)k));
+      }
+      for (k = 0; k < p->balls && ok; k++) {
+        ok = utBallOut(t, p, &p->ball[k], 6, 2, false, 1.0f,
+                       utHash(t->seed, 400u + (uint32_t)k));
+      }
+      return ok;
+    case UT_FAR:
+    case UT_EDGE:
+    case UT_ROOF:
+      for (k = 0; k < p->sticks && ok; k++) {
+        /* Bare wood keeps its trunk at any distance; a leafy tree only at a
+           forest's outer row. */
+        if (!p->stick[k].trunk) continue;
+        if (leafy && t->form != UT_EDGE) continue;
+        ok = utStickOut(t, p, &p->stick[k], 3, 0.85f);
+      }
+      for (k = 0; k < p->tiers && ok; k++) {
+        if (!p->tier[k].keep) continue;
+        ok = utTierOut(t, p, &p->tier[k], p->tier[k].tips > 6 ? 5 : 4,
+                       t->form != UT_FAR,
+                       t->form == UT_ROOF ? 1.0f : 0.92f,
+                       utHash(t->seed, 300u + (uint32_t)k));
+      }
+      for (k = 0; k < p->balls && ok; k++) {
+        if (!p->ball[k].keep) continue;
+        ok = utBallOut(t, p, &p->ball[k], 5, 1, false,
+                       t->form == UT_ROOF ? 1.0f : 0.90f,
+                       utHash(t->seed, 400u + (uint32_t)k));
+      }
+      return ok;
+    default: /* UT_ROOF_TOP */
+      for (k = 0; k < p->tiers && ok; k++) {
+        if (!p->tier[k].keep ||
+            p->tier[k].yTop < p->crownLo + 0.35f * (p->crownHi - p->crownLo)) {
+          continue;
+        }
+        ok = utTierOut(t, p, &p->tier[k], p->tier[k].tips > 6 ? 5 : 4, false,
+                       1.0f, utHash(t->seed, 300u + (uint32_t)k));
+      }
+      for (k = 0; k < p->balls && ok; k++) {
+        const UtBall *b = &p->ball[k];
+        if (!b->keep || b->c[1] + b->r[1] < mid) continue;
+        ok = utBallOut(t, p, b, 5, 1, true, 1.0f,
+                       utHash(t->seed, 400u + (uint32_t)k));
+      }
+      return ok;
   }
-  if (t->form == UT_ROOF_TOP) {
-    /* The top two tiers. */
-    return utSkirt(t, skirtFoot + step * 3.5f, skirtFoot + step * 1.84f,
-                   wide * 0.62f, 6, spin, utHash(s, 21u), false) &&
-           utSkirt(t, top, skirtFoot + step * 2.76f, wide * 0.42f, 5, spin + 0.9f,
-                   utHash(s, 22u), false);
-  }
-  /* From far off: a lower tier with an underside and a spire. */
-  if (t->form == UT_EDGE) {
-    float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.0f, 0.0f };
-    float rgb[3];
-    for (k = 0; k < 3; k++) rgb[k] = t->wood[k] * 0.75f;
-    b[1] = skirtFoot + step;
-    ok = utTube(t, a, b, 0.032f, 0.0f, 3, spin, 0.0f, rgb, rgb);
-  }
-  return ok &&
-         utSkirt(t, skirtFoot + step * 2.6f, skirtFoot + 0.02f, wide * 0.92f, 6, spin,
-                 utHash(s, 20u), true) &&
-         utSkirt(t, top * 0.97f, skirtFoot + step * 2.0f, wide * 0.55f, 5,
-                 spin + 0.9f, utHash(s, 22u), false);
 }
 
-/* A dead tree: a grey trunk and bare branches, and from far off a thin
- * trunk alone. */
-static bool utDead(UTree *t) {
-  uint32_t s = t->seed;
-  float spin = utUnit(s, 1u) * 2.0f * PI_F, top = 0.62f + 0.1f * utUnit(s, 2u);
-  float rgb[3], tip[3];
-  bool ok = true;
-  int k;
-  t->crownLo = 0.3f;
-  t->crownHi = top;
-  t->spread = 0.25f;
-  for (k = 0; k < 3; k++) {
-    rgb[k] = t->wood[k];
-    tip[k] = t->wood[k] * 1.1f;
-  }
-  if (t->form != UT_WHOLE) {
-    float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.0f, 0.0f };
-    b[1] = top * 0.9f;
-    return utTube(t, a, b, 0.03f, 0.0f, 3, spin, 0.0f, rgb, tip);
-  }
-  ok = utTrunk(t, 0.055f, 0.034f, top, 0.0f, spin);
-  for (k = 0; k < 4 && ok; k++) {
-    float a = spin + (float)k * (PI_F * 0.5f) + 0.4f * (utUnit(s, 5u + (uint32_t)k) - 0.5f);
-    float from[3], to[3], twig[3];
-    from[0] = 0.0f;
-    from[1] = 0.32f + 0.08f * (float)k;
-    from[2] = 0.0f;
-    to[0] = cosf(a) * (0.16f + 0.06f * utUnit(s, 9u + (uint32_t)k));
-    to[1] = from[1] + 0.16f + 0.08f * utUnit(s, 13u + (uint32_t)k);
-    to[2] = sinf(a) * (0.16f + 0.06f * utUnit(s, 9u + (uint32_t)k));
-    ok = utTube(t, from, to, 0.016f, 0.0f, 3, spin, 0.0f, rgb, tip);
-    if (ok) {
-      /* A twig off to one side from part way along the branch. */
-      float mid[3];
-      mid[0] = to[0] * 0.55f;
-      mid[1] = from[1] + (to[1] - from[1]) * 0.55f;
-      mid[2] = to[2] * 0.55f;
-      twig[0] = mid[0] - sinf(a) * 0.09f;
-      twig[1] = mid[1] + 0.10f;
-      twig[2] = mid[2] + cosf(a) * 0.09f;
-      ok = utTube(t, mid, twig, 0.009f, 0.0f, 3, spin, 0.0f, tip, tip);
-    }
-  }
-  return ok;
-}
+/* ---- the kinds of tree ---- */
 
-/* Builds the tree in its form. */
-static bool utBuild(UTree *t) {
-  static const float kLat1[1] = { 0.0f };
-  static const float kLat2[2] = { 0.55f, -0.25f };
-  static const float kLatOpen[1] = { -0.35f };
-  static const float kLatLump[1] = { 0.15f };
-  static const float kLatDome[2] = { 0.50f, -0.30f };
-  bool ok = true;
-  int k;
-  if (t->kind == UT_DEAD) return utDead(t);
-  if (t->kind == UT_CONIFER) return utConifer(t);
-  utCrown(t);
-  if (t->form == UT_WHOLE) {
-    float lean = 0.03f * (utUnit(t->seed, 7u) - 0.5f);
-    float spin = utUnit(t->seed, 8u) * 2.0f * PI_F;
-    float rgb[3], tip[3];
-    if (t->kind == UT_SAPLING) {
-      float a[3] = { 0.0f, 0.0f, 0.0f }, b[3];
-      for (k = 0; k < 3; k++) {
-        rgb[k] = t->wood[k] * 0.7f;
-        tip[k] = t->wood[k];
-      }
-      b[0] = b[2] = 0.0f;
-      b[1] = t->trunkTop + 0.05f;
-      ok = utTube(t, a, b, 0.018f, 0.0f, 3, spin, 0.0f, rgb, tip);
-    } else if (t->kind == UT_BIRCH) {
-      ok = utTrunk(t, 0.036f, 0.024f, t->trunkTop, lean, spin);
-    } else if (t->kind == UT_SPREADING) {
-      ok = utTrunk(t, 0.065f, 0.042f, t->trunkTop, lean, spin);
-    } else {
-      ok = utTrunk(t, 0.060f, 0.036f, t->trunkTop, lean, spin);
-    }
-    /* A branch out to each of the first two masses round the main one. */
-    for (k = 1; k < t->masses && k <= 2 && ok; k++) {
-      float from[3], to[3];
-      const UMass *m = &t->mass[k];
-      for (int c = 0; c < 3; c++) {
-        rgb[c] = t->wood[c] * 0.9f;
-        tip[c] = t->wood[c];
-      }
-      from[0] = 0.0f;
-      from[1] = t->crownLo + 0.02f;
-      from[2] = 0.0f;
-      to[0] = m->c[0] * 0.85f;
-      to[1] = m->c[1] - m->r[1] * 0.2f;
-      to[2] = m->c[2] * 0.85f;
-      ok = utTube(t, from, to, 0.016f, 0.0f, 3, spin, 0.0f, rgb, tip);
-    }
-    /* The main mass rounded, with the others as rounded bumps on it. */
-    for (k = 0; k < t->masses && ok; k++) {
-      const UMass *m = &t->mass[k];
-      float spinK = utUnit(t->seed, 50u + (uint32_t)k) * 2.0f * PI_F;
-      uint32_t seedK = utHash(t->seed, 70u + (uint32_t)k);
-      if (k == 0 && t->kind == UT_SAPLING) {
-        ok = utBlob(t, m->c, m->r, 5, kLat1, 1, false, spinK, 0.16f, seedK);
-      } else if (k == 0) {
-        ok = utBlob(t, m->c, m->r, t->kind == UT_BIRCH ? 5 : 7, kLat2, 2,
-                    false, spinK, 0.14f, seedK);
-      } else {
-        ok = utBlob(t, m->c, m->r, 5, kLatLump, 1, false, spinK, 0.14f,
-                    seedK);
-      }
-    }
-    return ok;
-  }
-  if (t->kind == UT_SAPLING) return true;
-  if (t->form == UT_ROOF_TOP) {
-    /* The top of the crown as one rounded dome: two rings for the large
-       crowns of a square, one for the small one between them. */
-    float r[3];
-    r[0] = r[2] = t->spread * 0.80f;
-    r[1] = t->crownHi - t->mass[0].c[1];
-    return utBlob(t, t->mass[0].c, r, 6, t->slot == 1 ? kLatOpen : kLatDome,
-                  t->slot == 1 ? 1 : 2, true,
-                  utUnit(t->seed, 50u) * 2.0f * PI_F, 0.13f,
-                  utHash(t->seed, 70u));
-  }
-  if (t->form == UT_EDGE) {
-    float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.0f, 0.0f };
-    float rgb[3];
-    for (k = 0; k < 3; k++) rgb[k] = t->wood[k] * 0.8f;
-    b[1] = t->mass[0].c[1];
-    ok = utTube(t, a, b, 0.032f, 0.0f, 3, 0.0f, 0.0f, rgb, rgb);
-  }
-  return ok && utFarCrown(t, t->form == UT_ROOF ? 1.0f : 0.94f);
-}
-
-/* The colours of a kind of tree: its leaves, and its trunk, the palette's
- * (scene3d_palette.h). */
-static const Rgb kUtLeaf[6] = { { SCENE3D_PAL_LEAF },
-                                { SCENE3D_PAL_LEAF_DARK },
-                                { SCENE3D_PAL_LEAF_LIGHT },
-                                { SCENE3D_PAL_GRASS },
-                                { SCENE3D_PAL_LEAF_LIGHT },
-                                { 0, 0, 0 } };
-static const Rgb kUtWood[6] = { { SCENE3D_PAL_WOOD },
-                                { SCENE3D_PAL_BRICK_DARK },
-                                { SCENE3D_PAL_BARK_PALE },
-                                { SCENE3D_PAL_WOOD },
-                                { SCENE3D_PAL_WOOD },
-                                { SCENE3D_PAL_WOOD_PALE } };
+/* The colours of a kind of tree, which utSetUp moves by its stand's tone and
+ * its own, the palette's (scene3d_palette.h). */
+static const Rgb kUtLeaf[2] = { { SCENE3D_PAL_LEAF },
+                                { SCENE3D_PAL_LEAF_DARK } };
+static const Rgb kUtWood[2] = { { SCENE3D_PAL_WOOD },
+                                { SCENE3D_PAL_BRICK_DARK } };
 static const Rgb kUtAutumn[4] = { { SCENE3D_PAL_LEAF_AUTUMN },
                                   { SCENE3D_PAL_GRASS_DRY },
                                   { SCENE3D_PAL_LEAF_RUST },
                                   { SCENE3D_PAL_REED } };
-
-/* Which kind of tree stands in slot `slot` of square (mx, my): mostly the
- * one the built-in variant has the shape of, more conifers in some stands
- * and fewer in others, and at a forest's outer row a sapling now and then
- * in the open space. */
-static int utKindOf(int mx, int my, int slot, unsigned variant, bool edge,
-                    bool roof) {
-  uint32_t h = hashSquare(mx, my, 2711u + (uint32_t)slot);
-  float pine = ultraNoise((float)mx * 0.09f + 5.3f, (float)my * 0.09f + 9.1f);
-  float r = hashUnit(h), r2 = hashUnit(h >> 16);
-  int kind;
-  switch (variant % 4u) {
-    case 1u:
-      kind = UT_CONIFER;
-      break;
-    case 2u:
-      kind = edge && !roof ? UT_SPREADING : UT_BROADLEAF;
-      break;
-    case 3u:
-      kind = r < 0.55f ? UT_BIRCH : UT_CONIFER;
-      break;
-    default:
-      kind = UT_BROADLEAF;
-      break;
-  }
-  if (pine > 0.62f && r2 < (pine - 0.62f) * 2.4f) {
-    kind = UT_CONIFER;
-  } else if (pine < 0.38f && kind == UT_CONIFER &&
-             r2 < (0.38f - pine) * 2.6f) {
-    kind = UT_BROADLEAF;
-  }
-  if (!roof && edge && (slot >= 2 ? r > 0.45f : r < 0.10f)) kind = UT_SAPLING;
-  if (!roof && kind != UT_CONIFER && kind != UT_SAPLING &&
-      hashUnit(h >> 8) < 0.012f) {
-    kind = UT_DEAD;
-  }
-  return kind;
-}
 
 /* Sets up a tree of `kind` standing at (x, y, z) on square (mx, my), the
  * built-in tree's heading and scale its own. */
@@ -7348,7 +7155,7 @@ static void utSetUp(UTree *t, Scene3dMesh *out, int mx, int my, int slot,
                     int kind, float x, float y, float z, float heading,
                     float scale, const uint8_t tint[4]) {
   uint32_t h = hashSquare(mx, my, 2741u + (uint32_t)slot);
-  float lean = (kind == UT_BIRCH ? 0.10f : 0.055f) * hashUnit(h);
+  float lean = 0.055f * hashUnit(h);
   float way = hashUnit(h >> 16) * 2.0f * PI_F;
   float k3[3], ch = cosf(heading), sh = sinf(heading), cl, sl;
   float tone = ultraNoise((float)mx * 0.11f + 17.3f, (float)my * 0.11f + 2.9f) *
@@ -7364,7 +7171,6 @@ static void utSetUp(UTree *t, Scene3dMesh *out, int mx, int my, int slot,
   memset(t, 0, sizeof(*t));
   t->out = out;
   t->kind = kind;
-  t->slot = slot;
   t->seed = hashSquare(mx, my, 2753u + (uint32_t)slot);
   t->foot[0] = x;
   t->foot[1] = y;
@@ -7413,8 +7219,7 @@ static void utSetUp(UTree *t, Scene3dMesh *out, int mx, int my, int slot,
     }
   }
   /* Its colours: its kind's, in its stand's tone and its own. */
-  t->autumn = kind != UT_CONIFER && kind != UT_DEAD &&
-              utUnit(h, 1u) < 0.008f + 0.025f * warm;
+  t->autumn = kind == UT_BROADLEAF && utUnit(h, 1u) < 0.008f + 0.025f * warm;
   for (c = 0; c < 3; c++) {
     const Rgb *leaf = t->autumn ? &kUtAutumn[(h >> 24) % 4u] : &kUtLeaf[kind];
     t->leaf[c] = (float)(*leaf)[c] * bright * own;
@@ -7428,66 +7233,311 @@ static void utSetUp(UTree *t, Scene3dMesh *out, int mx, int my, int slot,
   }
 }
 
-/* The point a tree of the set-up kind shrinks to, over its foot: the middle
- * of its far crown. */
-static float utTarget(UTree *t) {
-  if (t->kind == UT_CONIFER) {
-    return 0.45f * t->tall;
+/* The colours of a plant from the palette, moved as utSetUp moved the
+ * tree's own leaves and wood from its kind's: by its stand's tone and its
+ * own. An autumn tree keeps its autumn leaves. */
+static void utColours(UtPlant *p, const UTree *t, const Rgb dark,
+                      const Rgb mid, const Rgb light, const Rgb wood,
+                      const Rgb pale) {
+  int c;
+  for (c = 0; c < 3; c++) {
+    float base = (float)kUtLeaf[t->kind][c];
+    float f = base > 0.0f ? t->leaf[c] / base : 1.0f;
+    float w = (float)kUtWood[t->kind][c];
+    float fw = w > 0.0f ? t->wood[c] / w : 1.0f;
+    if (t->autumn) {
+      p->leaf[0][c] = t->leaf[c] * 0.70f;
+      p->leaf[1][c] = t->leaf[c];
+      p->leaf[2][c] = t->leaf[c] * 1.18f;
+    } else {
+      p->leaf[0][c] = (float)dark[c] * f;
+      p->leaf[1][c] = (float)mid[c] * f;
+      p->leaf[2][c] = (float)light[c] * f;
+    }
+    p->wood[c] = (float)wood[c] * fw;
+    p->pale[c] = (float)pale[c] * fw;
   }
-  if (t->kind == UT_DEAD) return 0.35f * t->tall;
-  utCrown(t);
-  return t->mass[0].c[1] * t->tall;
 }
 
-/* One tree of a forest square that is not roofed over, whole and as it is
- * drawn far off: tree `slot` of scene3dGroundTreesAt's. */
-static bool ultraTree(Scene3dMesh *out, int mx, int my, int slot,
-                      const Scene3dGroundTree *tree, float y, bool edge,
-                      const uint8_t tint[4]) {
+static const Rgb kUtLeafDark = { SCENE3D_PAL_LEAF_DARK };
+static const Rgb kUtLeafMid = { SCENE3D_PAL_LEAF };
+static const Rgb kUtLeafLight = { SCENE3D_PAL_LEAF_LIGHT };
+static const Rgb kUtBark = { SCENE3D_PAL_WOOD };
+static const Rgb kUtSplit = { SCENE3D_PAL_WOOD_PALE };
+static const Rgb kUtEarth = { SCENE3D_PAL_SOIL_DARK };
+
+/* A broadleaf: a trunk that splits into two or three limbs, each with a
+ * twig or two, out to `clumps` separate balls of leaves set round a hollow
+ * crown, the top one lightest and the low ones darkest, with gaps between
+ * them. `reach` is the crown's half width, `split` how high the trunk
+ * splits, `size` how large each ball is. */
+static void utClumpTree(UtPlant *p, uint32_t s, int clumps, float split,
+                        float reach, float size, float girth) {
+  float spin = utUnit(s, 1u) * 2.0f * PI_F;
+  float lean[2] = { 0.05f * (utUnit(s, 2u) - 0.5f), 0.05f * (utUnit(s, 3u) - 0.5f) };
+  float foot[3] = { 0.0f, 0.0f, 0.0f }, top[3], ends[3][3];
+  int limbs = 2 + (int)(utHash(s, 4u) % 2u), k, i, ring = clumps - 1;
+  float tallC = reach * (0.85f + 0.15f * utUnit(s, 5u));
+  float crownMid = split + tallC * 0.80f;
+  UtStick *st;
+  top[0] = lean[0];
+  top[1] = split;
+  top[2] = lean[1];
+  st = utStick(p, foot, top, girth, girth * 0.72f, 6, 0.62f, 0.95f);
+  if (st != NULL) {
+    st->trunk = 1;
+    st->flare = 0.45f;
+  }
+  for (k = 0; k < limbs; k++) {
+    float a = spin + (float)k * (2.0f * PI_F / (float)limbs) +
+              0.5f * (utUnit(s, 10u + (uint32_t)k) - 0.5f);
+    ends[k][0] = top[0] + cosf(a) * reach * (0.45f + 0.15f * utUnit(s, 13u + (uint32_t)k));
+    ends[k][1] = crownMid - 0.04f + 0.06f * utUnit(s, 16u + (uint32_t)k);
+    ends[k][2] = top[2] + sinf(a) * reach * (0.45f + 0.15f * utUnit(s, 13u + (uint32_t)k));
+    utStick(p, top, ends[k], girth * 0.62f, girth * 0.30f, 4, 0.95f, 1.0f);
+  }
+  /* The top ball, light, a little off the middle. */
+  {
+    float a = spin + PI_F * utUnit(s, 20u);
+    utBall(p, cosf(a) * reach * 0.12f, crownMid + tallC * 0.95f,
+           sinf(a) * reach * 0.12f, size * 1.15f, size * 1.0f, 0.90f, true);
+  }
+  /* The rest over a dome round the crown's middle, low, high and between
+     by turns and each a different way round, so light and sky show
+     between them. */
+  for (i = 0; i < ring; i++) {
+    static const float kRise[8] = { -0.50f, 0.30f, -0.10f, 0.62f,
+                                    -0.38f, 0.10f, 0.45f, -0.25f };
+    float a = spin + (float)i * 2.39996f +
+              0.35f * (utUnit(s, 30u + (uint32_t)i) - 0.5f);
+    float rise = kRise[i & 7] + 0.12f * (utUnit(s, 50u + (uint32_t)i) - 0.5f);
+    float out = reach * cosf(rise) * (0.86f + 0.20f * utUnit(s, 40u + (uint32_t)i));
+    bool high = rise > 0.2f;
+    float y = crownMid + tallC * sinf(rise);
+    float rw = size * (0.80f + 0.42f * utUnit(s, 60u + (uint32_t)i));
+    float b[3], from[3];
+    int closest = 0, j;
+    float best = 1e9f;
+    b[0] = cosf(a) * out;
+    b[1] = y;
+    b[2] = sinf(a) * out;
+    utBall(p, b[0], b[1], b[2], rw, rw * (0.82f + 0.16f * utUnit(s, 70u + (uint32_t)i)),
+           0.42f + 0.45f * sinf(rise) + 0.12f * (utUnit(s, 80u + (uint32_t)i) - 0.5f),
+           rw > size * 0.9f || high);
+    /* A twig to it from the nearest limb, showing in the gaps. */
+    for (j = 0; j < limbs; j++) {
+      float dx = ends[j][0] - b[0], dz = ends[j][2] - b[2];
+      if (dx * dx + dz * dz < best) {
+        best = dx * dx + dz * dz;
+        closest = j;
+      }
+    }
+    for (j = 0; j < 3; j++) from[j] = ends[closest][j];
+    b[1] -= rw * 0.25f;
+    utStick(p, from, b, girth * 0.30f, 0.0f, 3, 1.0f, 1.0f);
+  }
+}
+
+/* A fir: a trunk to its top, and `tiers` ragged drooping tiers with the
+ * trunk showing between them, narrowing to a spire, `tall` high and `wide`
+ * across at its foot. */
+static void utFir(UtPlant *p, uint32_t s, int tiers, float tall, float wide,
+                  float foot, int tips) {
+  float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.0f, 0.0f };
+  float step = (tall - foot) / ((float)tiers + 0.35f);
+  UtStick *st;
+  int k;
+  b[1] = tall * 0.92f;
+  st = utStick(p, a, b, 0.040f, 0.008f, 5, 0.55f, 0.85f);
+  if (st != NULL) {
+    st->trunk = 1;
+    st->flare = 0.35f;
+  }
+  for (k = 0; k < tiers; k++) {
+    float rim = foot + step * (float)k;
+    float apex = k == tiers - 1 ? tall : rim + step * 0.78f;
+    float part = (float)k / (float)tiers;
+    float reach = wide * (1.0f - 0.78f * part) *
+                  (0.90f + 0.20f * utUnit(s, 10u + (uint32_t)k));
+    utTier(p, apex, rim, reach, step * (0.40f + 0.15f * utUnit(s, 20u + (uint32_t)k)),
+           k == tiers - 1 ? tips - 2 : tips - (k >= tiers - 2 ? 1 : 0),
+           0.20f + 0.65f * part, k == 0 || k == tiers - 1 || (k & 1) == 0);
+  }
+}
+
+/* A fir snapped off: a bare trunk, dark, splintered at the top into pale
+ * spikes, with branches snapped off short; `tall` high. */
+static void utSnapped(UtPlant *p, uint32_t s, float tall, float girth,
+                      int stubs) {
+  float a[3] = { 0.0f, 0.0f, 0.0f }, b[3];
+  float lean[2] = { 0.10f * (utUnit(s, 2u) - 0.5f), 0.10f * (utUnit(s, 3u) - 0.5f) };
+  float spin = utUnit(s, 1u) * 2.0f * PI_F;
+  float snap = tall * 0.86f;
+  UtStick *st;
+  int k;
+  b[0] = lean[0];
+  b[1] = snap;
+  b[2] = lean[1];
+  st = utStick(p, a, b, girth, girth * 0.50f, 5, 0.40f, 0.80f);
+  if (st != NULL) {
+    st->trunk = 1;
+    st->flare = 0.50f;
+  }
+  /* Splinters round the break, of different heights. */
+  for (k = 0; k < 3; k++) {
+    float ang = spin + (float)k * 2.1f;
+    float from[3], to[3];
+    from[0] = b[0] + cosf(ang) * girth * 0.30f;
+    from[1] = snap - 0.01f;
+    from[2] = b[2] + sinf(ang) * girth * 0.30f;
+    to[0] = from[0] + cosf(ang) * girth * 0.25f;
+    to[1] = snap + tall * (0.05f + 0.13f * utUnit(s, 5u + (uint32_t)k));
+    to[2] = from[2] + sinf(ang) * girth * 0.25f;
+    st = utStick(p, from, to, girth * 0.36f, 0.0f, 3, 0.8f, 1.0f);
+    if (st != NULL) st->pale = 1;
+  }
+  /* Stub branches, angled up, snapped off. */
+  for (k = 0; k < stubs; k++) {
+    float ang = spin + 0.8f + (float)k * 2.39996f;
+    float h = 0.30f + 0.55f * ((float)k + utUnit(s, 10u + (uint32_t)k)) / (float)stubs;
+    float len = tall * (0.12f + 0.14f * utUnit(s, 20u + (uint32_t)k));
+    float up = 0.4f + 0.6f * utUnit(s, 30u + (uint32_t)k);
+    float from[3], to[3];
+    from[0] = b[0] * h;
+    from[1] = snap * h;
+    from[2] = b[2] * h;
+    to[0] = from[0] + cosf(ang) * len;
+    to[1] = from[1] + up * len;
+    to[2] = from[2] + sinf(ang) * len;
+    st = utStick(p, from, to, girth * 0.30f, girth * 0.14f, 3, 0.8f, 1.0f);
+    if (st != NULL) st->pale = 1;
+  }
+}
+
+/* A stump with a splintered top, `tall` high. */
+static void utStump(UtPlant *p, uint32_t s, float tall, float girth) {
+  float a[3] = { 0.0f, 0.0f, 0.0f }, b[3] = { 0.0f, 0.0f, 0.0f };
+  float spin = utUnit(s, 1u) * 2.0f * PI_F;
+  UtStick *st;
+  int k;
+  b[1] = tall;
+  st = utStick(p, a, b, girth, girth * 0.85f, 6, 0.50f, 0.80f);
+  if (st != NULL) {
+    st->trunk = 1;
+    st->flare = 0.45f;
+  }
+  for (k = 0; k < 3; k++) {
+    float ang = spin + (float)k * 2.1f;
+    float from[3], to[3];
+    from[0] = cosf(ang) * girth * 0.45f;
+    from[1] = tall - 0.005f;
+    from[2] = sinf(ang) * girth * 0.45f;
+    to[0] = from[0] * 1.3f;
+    to[1] = tall + 0.03f + 0.07f * utUnit(s, 5u + (uint32_t)k);
+    to[2] = from[2] * 1.3f;
+    st = utStick(p, from, to, girth * 0.40f, 0.0f, 3, 0.8f, 1.0f);
+    if (st != NULL) st->pale = 1;
+  }
+}
+
+/* What a plant is. */
+#define UP_CLUMP   0 /* a broadleaf */
+#define UP_FIR     1
+#define UP_SNAPPED 2 /* a fir snapped off part way up */
+#define UP_STUMP   3
+
+/* Which tree stands in slot `slot` of square (mx, my): a fir, or now and
+ * then a broadleaf, more of them in some stands than in others. */
+static int utKindOf(int mx, int my, int slot) {
+  uint32_t h = hashSquare(mx, my, 4711u + (uint32_t)slot);
+  float patch = ultraNoise((float)mx * 0.12f + 3.7f, (float)my * 0.12f + 8.2f);
+  return hashUnit(h) < 0.10f + 0.12f * patch ? UP_CLUMP : UP_FIR;
+}
+
+/* The kind of tree a plant's colours start from. */
+static int utColourKind(int kind) {
+  return kind == UP_CLUMP ? UT_BROADLEAF : UT_CONIFER;
+}
+
+/* Lays out a plant of `kind` for the tree set up in t, `low` 1 at a
+ * forest's outer row, where crowns come further down. */
+static void utLayOut(UtPlant *p, const UTree *t, int kind, float low) {
+  uint32_t s = t->seed;
+  int c;
+  memset(p, 0, sizeof *p);
+  switch (kind) {
+    case UP_FIR: {
+      float tall = 0.80f + 0.55f * utUnit(s, 900u);
+      utColours(p, t, kUtLeafDark, kUtLeafDark, kUtLeafMid, kUtBark, kUtSplit);
+      /* Darker still underneath. */
+      for (c = 0; c < 3; c++) p->leaf[0][c] *= 0.72f;
+      utFir(p, s, tall > 1.05f ? 6 : 5, tall, 0.24f + 0.05f * utUnit(s, 901u),
+            0.18f + 0.06f * utUnit(s, 902u) - 0.08f * low, 8);
+      break;
+    }
+    case UP_SNAPPED:
+      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utSnapped(p, s, 0.34f + 0.26f * utUnit(s, 900u),
+                0.040f + 0.010f * utUnit(s, 901u), 2 + (int)(utHash(s, 902u) % 2u));
+      break;
+    case UP_STUMP:
+      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utStump(p, s, 0.06f + 0.05f * utUnit(s, 900u), 0.045f + 0.012f * utUnit(s, 901u));
+      break;
+    default: /* UP_CLUMP */
+      utColours(p, t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+      utClumpTree(p, s, 6 + (int)(utHash(s, 900u) % 3u),
+                  0.25f + 0.05f * utUnit(s, 901u) - 0.06f * low,
+                  0.20f + 0.03f * utUnit(s, 902u), 0.095f, 0.052f);
+      break;
+  }
+  utExtent(p);
+}
+
+/* Builds one plant of `kind` in slot `slot` of square (mx, my), standing at
+ * (x, y, z): whole and from far off, or, with roof, in a roof's form. */
+static bool utPlant(Scene3dMesh *out, int kind, int mx, int my, int slot,
+                    float x, float y, float z, float heading, float scale,
+                    bool edge, int roof, float carry, const uint8_t tint[4]) {
   UTree t;
-  int kind = utKindOf(mx, my, slot, tree->variant, edge, false);
-  float scale = tree->scale * (edge ? 0.92f : 1.0f);
-  utSetUp(&t, out, mx, my, slot, kind, (float)mx + tree->fx, y,
-          (float)my + tree->fz, tree->heading, scale, tint);
-  /* Further in, the crowns close up. */
-  if (!edge) t.wide *= 1.12f;
+  UtPlant p;
+  utSetUp(&t, out, mx, my, slot, utColourKind(kind), x, y, z, heading, scale,
+          tint);
   t.low = edge ? 1.0f : 0.0f;
-  t.target = utTarget(&t);
-  /* A square's third tree is spare: a frame at low quality leaves it out. */
-  t.carry = slot >= 2 ? SCENE3D_CARRY_SPARE : 0.0f;
+  t.carry = carry;
+  utLayOut(&p, &t, kind, t.low);
+  if (roof != 0) {
+    uint32_t h = hashSquare(mx, my, 2767u + (uint32_t)slot);
+    if (roof == UT_ROOF) {
+      t.wide *= 1.05f + 0.10f * hashUnit(h);
+      t.tall *= 0.88f + 0.22f * hashUnit(h >> 8);
+    } else {
+      t.wide *= 1.15f + 0.20f * hashUnit(h);
+      t.tall *= 0.85f + 0.30f * hashUnit(h >> 8);
+    }
+    t.form = roof;
+    return utOut(&t, &p);
+  }
+  if (!edge) t.wide *= 1.06f;
   t.form = UT_WHOLE;
-  if (!utBuild(&t)) return false;
+  if (!utOut(&t, &p)) return false;
   t.form = edge ? UT_EDGE : UT_FAR;
-  return utBuild(&t);
+  return utOut(&t, &p);
 }
 
-/* One crown of a forest square that is roofed over: crown `slot` of
- * scene3dGroundRoofTreesAt's, whole on the rim and its top alone further
- * in. They stand wider than the trees at the edge and at uneven heights,
- * and close up into one roof. */
-static bool ultraRoofCrown(Scene3dMesh *out, int mx, int my, int slot,
-                           const Scene3dGroundTree *tree, float y, bool rim,
-                           const uint8_t tint[4]) {
-  UTree t;
-  int kind = utKindOf(mx, my, slot, tree->variant, false, true);
-  uint32_t h = hashSquare(mx, my, 2767u + (uint32_t)slot);
-  utSetUp(&t, out, mx, my, slot, kind, (float)mx + tree->fx, y,
-          (float)my + tree->fz, tree->heading, tree->scale, tint);
-  if (rim) {
-    t.wide *= 1.05f + 0.10f * hashUnit(h);
-    t.tall *= 0.85f + 0.25f * hashUnit(h >> 8);
-  } else if (slot == 1) {
-    /* The small crown between the two large ones of the square. */
-    t.wide *= 1.0f + 0.15f * hashUnit(h);
-    t.tall *= 0.78f + 0.20f * hashUnit(h >> 8);
-  } else {
-    t.wide *= 1.30f + 0.20f * hashUnit(h);
-    t.tall *= 0.82f + 0.36f * hashUnit(h >> 8);
+/* Whether a roofed square is on the roof's rim: whether one of its corners
+ * has a square round it that is not roofed. */
+static bool roofRim(const OverviewMap *om, int mx, int my) {
+  int cx, cy;
+  for (cy = my; cy <= my + 1; cy++) {
+    for (cx = mx; cx <= mx + 1; cx++) {
+      if (!isRoofed(om, cx - 1, cy - 1) || !isRoofed(om, cx, cy - 1) ||
+          !isRoofed(om, cx - 1, cy) || !isRoofed(om, cx, cy)) {
+        return true;
+      }
+    }
   }
-  t.target = utTarget(&t);
-  t.carry = rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW;
-  t.form = rim ? UT_ROOF : UT_ROOF_TOP;
-  return utBuild(&t);
+  return false;
 }
 
 /* Whether the trees of `variant` are ultra quality's own: at ultra quality,
@@ -7516,19 +7566,416 @@ static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
   return same;
 }
 
+/* Whether the trees of every variant are ultra quality's own. */
+static bool ultraOwnTrees(GroundScratch *scratch) {
+  unsigned v;
+  if (!gUltra) return false;
+  for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+    if (!ultraOwnTree(scratch, v)) return false;
+  }
+  return true;
+}
+
+/* ---- wood lying in a forest at ultra quality ---- */
+
+#define UT_DEADWOOD_MAX 2
+#define DW_FALLEN 0 /* a fir lying where it fell, its top long gone, now and
+                       then with the plate of earth its roots tore up */
+#define DW_STUMP  1
+#define DW_SNAPPED 2 /* a fir snapped off part way up, still standing */
+#define DW_BRANCH 3 /* a branch lying loose */
+
+/* A piece of wood on a forest square: where it lies, fx and fz across the
+ * square, at its middle for one lying and its foot for one standing; the way
+ * it lies, and half its length; how far round it keeps the rest clear. */
+typedef struct UtDeadwood {
+  int      kind;
+  float    fx, fz;
+  float    turn;
+  float    half;
+  float    clear;
+  uint32_t seed;
+} UtDeadwood;
+
+/* How far from a trunk's middle wood on the floor keeps. */
+#define DW_TRUNK_CLEAR 0.10f
+
+/* The trunks standing on a forest square: where its trees stand. */
+static int utTrunksAt(const OverviewMap *om, int mx, int my,
+                      float at[SCENE3D_TREES_PER_SQUARE][2]) {
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  int count = om != NULL && isRoofed(om, mx, my)
+                  ? scene3dGroundRoofTreesAt(mx, my, tree)
+                  : scene3dGroundTreesAt(mx, my, tree);
+  int t;
+  for (t = 0; t < count; t++) {
+    at[t][0] = tree[t].fx;
+    at[t][1] = tree[t].fz;
+  }
+  return count;
+}
+
+/* How far the point (px, pz) is from the length from a to b. */
+static float utFromLength(float px, float pz, const float a[2],
+                          const float b[2]) {
+  float dx = b[0] - a[0], dz = b[1] - a[1];
+  float len2 = dx * dx + dz * dz;
+  float u = len2 > 1e-9f ? ((px - a[0]) * dx + (pz - a[1]) * dz) / len2 : 0.0f;
+  float ex, ez;
+  u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+  ex = a[0] + dx * u - px;
+  ez = a[1] + dz * u - pz;
+  return sqrtf(ex * ex + ez * ez);
+}
+
+/* How far apart the lengths from a to b and from c to e are: nothing where
+ * they cross. */
+static float utLengthsApart(const float a[2], const float b[2],
+                            const float c[2], const float e[2]) {
+  float d1 = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  float d2 = (b[0] - a[0]) * (e[1] - a[1]) - (b[1] - a[1]) * (e[0] - a[0]);
+  float d3 = (e[0] - c[0]) * (a[1] - c[1]) - (e[1] - c[1]) * (a[0] - c[0]);
+  float d4 = (e[0] - c[0]) * (b[1] - c[1]) - (e[1] - c[1]) * (b[0] - c[0]);
+  float most, x;
+  if (((d1 > 0.0f && d2 < 0.0f) || (d1 < 0.0f && d2 > 0.0f)) &&
+      ((d3 > 0.0f && d4 < 0.0f) || (d3 < 0.0f && d4 > 0.0f))) {
+    return 0.0f;
+  }
+  most = utFromLength(a[0], a[1], c, e);
+  x = utFromLength(b[0], b[1], c, e);
+  if (x < most) most = x;
+  x = utFromLength(c[0], c[1], a, b);
+  if (x < most) most = x;
+  x = utFromLength(e[0], e[1], a, b);
+  return x < most ? x : most;
+}
+
+/* The ends of a piece of wood across its square, the same for one standing. */
+static void utDeadwoodEnds(const UtDeadwood *d, float a[2], float b[2]) {
+  float cx = cosf(d->turn) * d->half, cz = sinf(d->turn) * d->half;
+  a[0] = d->fx - cx;
+  a[1] = d->fz - cz;
+  b[0] = d->fx + cx;
+  b[1] = d->fz + cz;
+}
+
+/* Whether the floor at (fx, fz) is clear by `clear` of the square's trunks
+ * and of the wood lying on it. */
+static bool utFloorClear(float fx, float fz, float clear,
+                         const float trunk[][2], int trunks,
+                         const UtDeadwood *wood, int pieces) {
+  int i;
+  for (i = 0; i < trunks; i++) {
+    float dx = fx - trunk[i][0], dz = fz - trunk[i][1];
+    if (dx * dx + dz * dz < (DW_TRUNK_CLEAR + clear) * (DW_TRUNK_CLEAR + clear)) {
+      return false;
+    }
+  }
+  for (i = 0; i < pieces; i++) {
+    float a[2], b[2];
+    utDeadwoodEnds(&wood[i], a, b);
+    if (utFromLength(fx, fz, a, b) < wood[i].clear + clear) return false;
+  }
+  return true;
+}
+
+/* The wood lying on forest square (mx, my) of a wood of ultra quality's own
+ * trees: none or one, now and then two, more often at the forest's edge and
+ * where it is thin, and less under the roof. None on a square with a mine
+ * that is known, nor on or beside a pillbox or a base, so that nothing lies
+ * where a mine is looked for and nothing stands against the things fought
+ * over. Each keeps clear of the square's trunks, of the other and of the
+ * square's sides. */
+static int utDeadwoodAt(const OverviewMap *om, int mx, int my,
+                        UtDeadwood out[UT_DEADWOOD_MAX]) {
+  float trunk[SCENE3D_TREES_PER_SQUARE][2];
+  int trunks, open = 0, count = 0, i, dx, dy;
+  bool edge = false, roofed;
+  float chance;
+  if (!isForestAt(om, mx, my) || (om->flags[mx][my] & OVERVIEW_F_MINE) != 0) {
+    return 0;
+  }
+  for (dy = -2; dy <= 2; dy++) {
+    for (dx = -2; dx <= 2; dx++) {
+      Scene3dGroundKind kind;
+      if (dx == 0 && dy == 0) continue;
+      if (!isForestAt(om, mx + dx, my + dy)) {
+        open++;
+        if (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) edge = true;
+      }
+      if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || !inMap(mx + dx, my + dy)) {
+        continue;
+      }
+      kind = scene3dGroundKindOfTile(om->tile[mx + dx][my + dy]);
+      if (kind == SCENE3D_GROUND_PILL || kind == SCENE3D_GROUND_BASE) return 0;
+    }
+  }
+  roofed = open == 0;
+  chance = roofed ? 0.12f
+                  : 0.20f + (edge ? 0.16f : 0.0f) + 0.45f * (float)open / 24.0f;
+  trunks = utTrunksAt(om, mx, my, trunk);
+  for (i = 0; i < UT_DEADWOOD_MAX; i++) {
+    uint32_t h = hashSquare(mx, my, 5101u + (uint32_t)i * 7u);
+    float pick = hashUnit(h >> 8), length;
+    UtDeadwood *d = &out[count];
+    int tries;
+    if (hashUnit(h) >= (i == 0 ? chance : chance * 0.35f)) continue;
+    /* Under the roof a fallen fir or a branch: nothing stands up there to
+       be seen but the roof. */
+    if (pick < 0.42f || (roofed && pick < 0.72f)) {
+      d->kind = DW_FALLEN;
+    } else if (pick < 0.72f || roofed) {
+      d->kind = DW_BRANCH;
+    } else if (pick < 0.88f) {
+      d->kind = DW_STUMP;
+    } else {
+      d->kind = DW_SNAPPED;
+    }
+    d->seed = h;
+    length = d->kind == DW_FALLEN   ? 0.45f + 0.20f * hashUnit(h >> 4)
+             : d->kind == DW_BRANCH ? 0.16f + 0.10f * hashUnit(h >> 4)
+                                    : 0.0f;
+    d->half = 0.5f * length;
+    d->clear = d->kind == DW_FALLEN ? 0.08f : d->kind == DW_BRANCH ? 0.04f
+                                                                    : 0.06f;
+    for (tries = 0; tries < 16; tries++) {
+      uint32_t ht = hashSquare(mx, my, 5141u + (uint32_t)(i * 16 + tries));
+      float a[2], b[2], keep = 0.04f + d->clear;
+      int k;
+      bool ok = true;
+      d->turn = hashUnit(ht) * PI_F;
+      d->fx = 0.20f + 0.60f * hashUnit(ht >> 8);
+      d->fz = 0.20f + 0.60f * hashUnit(ht >> 16);
+      utDeadwoodEnds(d, a, b);
+      /* Inside the square, clear of its sides. */
+      if (a[0] < keep || a[0] > 1.0f - keep || a[1] < keep || a[1] > 1.0f - keep ||
+          b[0] < keep || b[0] > 1.0f - keep || b[1] < keep || b[1] > 1.0f - keep) {
+        continue;
+      }
+      for (k = 0; k < trunks && ok; k++) {
+        ok = utFromLength(trunk[k][0], trunk[k][1], a, b) >=
+             DW_TRUNK_CLEAR + d->clear;
+      }
+      for (k = 0; k < count && ok; k++) {
+        float c[2], e[2];
+        utDeadwoodEnds(&out[k], c, e);
+        ok = utLengthsApart(a, b, c, e) >= out[k].clear + d->clear;
+      }
+      if (ok) break;
+    }
+    if (tries < 16) count++;
+  }
+  return count;
+}
+
+/* A fir lying on the floor, or a branch: its bark from end to end, its
+ * broken stubs, and, on a fir now and then, the plate of earth and roots it
+ * tore up at its foot. Its ends follow the ground. It is drawn whole near
+ * the eye and as its trunk alone from further off, the same as a tree, and
+ * like a tree is thinned round a tank; it neither sways nor shrinks. */
+static bool utLying(Scene3dMesh *out, const UtDeadwood *d, int mx, int my,
+                    const SoftCtx *soft, const uint8_t tint[4]) {
+  float a2[2], b2[2], a[3], b[3], dir[3], side[3], len;
+  float r0, r1, bark[3], darker[3], pale[3], earth[3];
+  bool fir = d->kind == DW_FALLEN, plate;
+  uint32_t s = d->seed;
+  UTree t;
+  int k, c;
+  utDeadwoodEnds(d, a2, b2);
+  utSetUp(&t, out, mx, my, 40 + (int)(s % 7u), UT_CONIFER, (float)mx + d->fx,
+          softHeightIn(soft, mx, my, d->fx, d->fz), (float)my + d->fz, 0.0f,
+          1.0f, tint);
+  /* In the world's own units, straight, not leaning. */
+  memset(t.turn, 0, sizeof t.turn);
+  t.turn[0] = t.turn[4] = t.turn[8] = 1.0f;
+  t.wide = t.tall = 1.0f;
+  t.lying = true;
+  r0 = fir ? 0.040f + 0.012f * utUnit(s, 1u) : 0.010f;
+  r1 = fir ? r0 * 0.50f : 0.005f;
+  plate = fir && utUnit(s, 2u) < 0.5f;
+  a[0] = a2[0] - d->fx;
+  a[2] = a2[1] - d->fz;
+  b[0] = b2[0] - d->fx;
+  b[2] = b2[1] - d->fz;
+  /* Lying half sunk in the litter. */
+  a[1] = softHeightIn(soft, mx, my, a2[0], a2[1]) - t.foot[1] + r0 * 0.65f;
+  b[1] = softHeightIn(soft, mx, my, b2[0], b2[1]) - t.foot[1] + r1 * 0.65f;
+  for (k = 0; k < 3; k++) dir[k] = b[k] - a[k];
+  len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+  if (len < 1e-4f) return true;
+  for (k = 0; k < 3; k++) dir[k] /= len;
+  side[0] = -dir[2];
+  side[1] = 0.0f;
+  side[2] = dir[0];
+  utNormalise(side);
+  for (c = 0; c < 3; c++) {
+    /* Weathered: greyer and paler than a standing trunk's bark on top. */
+    float grey = 0.90f + 0.2f * utUnit(s, 3u);
+    bark[c] = ((float)kUtBark[c] * 0.6f + (float)kUtSplit[c] * 0.4f) * grey;
+    darker[c] = (float)kUtBark[c] * 0.70f;
+    pale[c] = (float)kUtSplit[c];
+    earth[c] = (float)kUtEarth[c];
+  }
+  t.form = UT_WHOLE;
+  if (!utTube(&t, a, b, r0, r1, fir ? 5 : 3, utUnit(s, 4u) * PI_F, 0.0f,
+              darker, bark)) {
+    return false;
+  }
+  /* Its broken branches: stubs out to the sides and up, most along its top
+     half, where the tiers were. */
+  {
+    int stubs = fir ? 3 + (int)(utHash(s, 5u) % 2u) : 1;
+    for (k = 0; k < stubs; k++) {
+      float along = fir ? 0.25f + 0.70f * ((float)k + utUnit(s, 10u + (uint32_t)k)) /
+                                       (float)stubs
+                        : 0.40f + 0.30f * utUnit(s, 10u);
+      float way = (k & 1) == 0 ? 1.0f : -1.0f;
+      float reach = fir ? 0.05f + 0.03f * utUnit(s, 20u + (uint32_t)k)
+                        : 0.05f + 0.03f * utUnit(s, 20u);
+      float rise = 0.25f + 0.6f * utUnit(s, 30u + (uint32_t)k);
+      float r = r0 + (r1 - r0) * along;
+      float from[3], to[3];
+      for (c = 0; c < 3; c++) from[c] = a[c] + (b[c] - a[c]) * along;
+      for (c = 0; c < 3; c++) {
+        to[c] = from[c] + side[c] * way * reach + dir[c] * reach * 0.35f;
+      }
+      to[1] += rise * reach;
+      if (!utTube(&t, from, to, r * 0.45f, 0.0f, 3, 0.0f, 0.0f, bark,
+                  fir ? pale : bark)) {
+        return false;
+      }
+    }
+  }
+  if (plate) {
+    /* The plate of roots and earth, standing on edge across its foot, a
+       ragged ring round a point a little in from the foot, sunk in the
+       ground below its middle. */
+    uint32_t ring[2][7], mid[2];
+    float n[3], p3[3], rgb[3], radius = 0.055f + 0.020f * utUnit(s, 6u);
+    float up[3] = { 0.0f, 1.0f, 0.0f };
+    int i, f;
+    if (!scene3dMeshReserve(t.out, 16, 42)) return false;
+    for (c = 0; c < 3; c++) p3[c] = a[c] - dir[c] * 0.01f;
+    p3[1] += radius * 0.35f;
+    for (f = 0; f < 2; f++) {
+      /* Its face away from the trunk, then its face towards it. */
+      float facing = f == 0 ? -1.0f : 1.0f;
+      for (c = 0; c < 3; c++) {
+        n[c] = dir[c] * facing;
+        rgb[c] = earth[c] * (f == 0 ? 0.9f : 0.75f);
+      }
+      mid[f] = utVert(&t, p3, n, rgb, 0.10f);
+      for (i = 0; i < 7; i++) {
+        float ang = (float)i * (2.0f * PI_F / 7.0f) + utUnit(s, 7u);
+        float r = radius * (0.75f + 0.45f * utUnit(s, 50u + (uint32_t)i));
+        float q[3];
+        for (c = 0; c < 3; c++) {
+          q[c] = p3[c] + side[c] * cosf(ang) * r + up[c] * sinf(ang) * r;
+          n[c] = side[c] * cosf(ang) + up[c] * sinf(ang) + dir[c] * facing * 1.5f;
+          rgb[c] = ((i & 1) == 0 ? earth[c] : darker[c]) * (f == 0 ? 1.0f : 0.8f);
+        }
+        ring[f][i] = utVert(&t, q, n, rgb, 0.12f);
+      }
+      for (i = 0; i < 7; i++) {
+        utTri(&t, mid[f], ring[f][i], ring[f][(i + 1) % 7]);
+      }
+    }
+  }
+  if (!fir) return true;
+  /* From further off its trunk alone, a little inside it. */
+  t.form = UT_FAR;
+  return utTube(&t, a, b, r0 * 0.85f, 0.0f, 3, utUnit(s, 4u) * PI_F, 0.0f,
+                darker, bark);
+}
+
+/* The wood lying on a forest square of ultra quality's own trees
+ * (utDeadwoodAt), standing wood built as a tree is. */
+static bool utDeadwood(Scene3dMesh *out, const OverviewMap *om, int mx,
+                       int my, const SoftCtx *soft, const uint8_t tint[4]) {
+  UtDeadwood wood[UT_DEADWOOD_MAX];
+  int count = utDeadwoodAt(om, mx, my, wood), i;
+  for (i = 0; i < count; i++) {
+    const UtDeadwood *d = &wood[i];
+    if (d->kind == DW_FALLEN || d->kind == DW_BRANCH) {
+      if (!utLying(out, d, mx, my, soft, tint)) return false;
+    } else if (!utPlant(out, d->kind == DW_STUMP ? UP_STUMP : UP_SNAPPED, mx,
+                        my, 20 + i, (float)mx + d->fx,
+                        softHeightIn(soft, mx, my, d->fx, d->fz),
+                        (float)my + d->fz, d->turn, 1.0f, true, 0, 0.0f,
+                        tint)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* A forest square of ultra quality's own trees: whole trees in a forest's
+ * two outer rows, and further in a roof of their crowns, with no shade under
+ * them; and the wood lying on its floor. */
+static bool utForest(Scene3dMesh *out, const OverviewMap *om, int mx, int my,
+                     const float corner[4], const SoftCtx *soft,
+                     const uint8_t tint[4]) {
+  Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
+  bool roofed = isRoofed(om, mx, my), edge = false;
+  int count, t, ex, ey;
+#define UT_Y(fx, fz) (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz)) \
+                                   : withinSquare(corner, (fx), (fz)))
+
+  if (roofed) {
+    /* The rim's crowns whole and in the shadow map, which is all of the
+       roof that casts on anything but the forest itself; the rest their
+       tops alone. */
+    bool rim = roofRim(om, mx, my);
+    count = scene3dGroundRoofTreesAt(mx, my, tree);
+    for (t = 0; t < count; t++) {
+      if (!utPlant(out, utKindOf(mx, my, t), mx, my, t,
+                   (float)mx + tree[t].fx, UT_Y(tree[t].fx, tree[t].fz),
+                   (float)my + tree[t].fz, tree[t].heading, tree[t].scale,
+                   false, rim ? UT_ROOF : UT_ROOF_TOP,
+                   rim ? 0.0f : SCENE3D_CARRY_NO_SHADOW, tint)) {
+        return false;
+      }
+    }
+  } else {
+    /* A forest's outermost row: its trees keep a trunk at any distance, so
+       the edge of a forest stands on the ground from a low camera. */
+    for (ey = -1; ey <= 1; ey++) {
+      for (ex = -1; ex <= 1; ex++) {
+        if (!isForestAt(om, mx + ex, my + ey)) edge = true;
+      }
+    }
+    count = scene3dGroundTreesAt(mx, my, tree);
+    for (t = 0; t < count; t++) {
+      /* A square's third tree is spare: a frame at low quality leaves it
+         out. */
+      if (!utPlant(out, utKindOf(mx, my, t), mx, my, t, (float)mx + tree[t].fx,
+                   UT_Y(tree[t].fx, tree[t].fz), (float)my + tree[t].fz,
+                   tree[t].heading, tree[t].scale, edge, 0,
+                   t >= 2 ? SCENE3D_CARRY_SPARE : 0.0f, tint)) {
+        return false;
+      }
+    }
+  }
+#undef UT_Y
+  return soft == NULL || utDeadwood(out, om, mx, my, soft, tint);
+}
+
 /* ---- felled trees at ultra quality ----
  *
  * The trees a square of forest had, for the entity builder to throw down
- * when they go: each of ultra quality's own kinds, built once for every shade
- * of leaf (SCENE3D_FELLED_LOOKS), with the kind and the shade of each tree
- * that stood there worked out as the square was built. */
+ * when they go: a fir or a broadleaf snapped off just over its foot, built
+ * once for every shade of leaf (SCENE3D_FELLED_LOOKS), and the stump it
+ * leaves standing, with the kind and the shade of each tree that stood there
+ * worked out as the square was built. */
+
+/* How high a felled tree snaps off: its stump's top. */
+#define UT_FELLED_SNAP 0.05f
 
 /* The shade of leaf a tree set up by utSetUp has: autumn, or by how far its
  * stand's tone took its leaves towards blue or towards yellow. */
 static int felledLook(const UTree *t) {
   float ratio;
   if (t->autumn) return 3;
-  if (t->kind == UT_DEAD || kUtLeaf[t->kind][2] == 0) return 1;
   ratio = t->leaf[2] / (t->leaf[1] > 1.0f ? t->leaf[1] : 1.0f) /
           ((float)kUtLeaf[t->kind][2] / (float)kUtLeaf[t->kind][1]);
   return ratio > 1.12f ? 0 : ratio < 0.88f ? 2 : 1;
@@ -7538,27 +7985,26 @@ int scene3dGroundFelledAt(const OverviewMap *om, int mx, int my,
                           Scene3dGroundFelled out[SCENE3D_TREES_PER_SQUARE]) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   bool roof = om != NULL && scene3dGroundForestWasRoofed(om, mx, my);
-  bool edge = false;
-  int count, t, ex, ey;
-  for (ey = -1; ey <= 1 && om != NULL; ey++) {
-    for (ex = -1; ex <= 1; ex++) {
-      if ((ex != 0 || ey != 0) && !isForestAt(om, mx + ex, my + ey)) {
-        edge = true;
-      }
-    }
-  }
+  int count, t;
   count = roof ? scene3dGroundRoofTreesAt(mx, my, tree)
                : scene3dGroundTreesAt(mx, my, tree);
   for (t = 0; t < count; t++) {
     UTree u;
-    int kind = utKindOf(mx, my, t, tree[t].variant, edge && !roof, roof);
-    utSetUp(&u, NULL, mx, my, t, kind, 0.0f, 0.0f, 0.0f, tree[t].heading,
-            tree[t].scale * (edge && !roof ? 0.92f : 1.0f), kWhite);
+    int kind = utKindOf(mx, my, t);
+    int look;
+    utSetUp(&u, NULL, mx, my, t, utColourKind(kind), 0.0f, 0.0f, 0.0f,
+            tree[t].heading, tree[t].scale, kWhite);
+    if (roof) {
+      uint32_t h = hashSquare(mx, my, 2767u + (uint32_t)t);
+      u.tall *= 0.88f + 0.22f * hashUnit(h >> 8);
+    }
+    look = felledLook(&u);
     out[t].fx = tree[t].fx;
     out[t].fz = tree[t].fz;
     out[t].heading = tree[t].heading;
     out[t].scale = u.tall;
-    out[t].which = kind * SCENE3D_FELLED_LOOKS + felledLook(&u);
+    out[t].which = kind * SCENE3D_FELLED_LOOKS + look;
+    out[t].stump = SCENE3D_FELLED_STUMP * SCENE3D_FELLED_LOOKS + look;
     out[t].autumn = u.autumn;
   }
   return count;
@@ -7568,33 +8014,54 @@ bool scene3dGroundFelledModel(Scene3dMesh *out, int which) {
   /* The stand's tone each shade is made with, as utSetUp mixes it. */
   static const float kTone[SCENE3D_FELLED_LOOKS] = { -0.7f, 0.0f, 0.7f, 0.0f };
   int kind = which / SCENE3D_FELLED_LOOKS, look = which % SCENE3D_FELLED_LOOKS;
+  int plant = kind == SCENE3D_FELLED_STUMP ? UP_STUMP
+              : kind == 0                  ? UP_CLUMP
+                                           : UP_FIR;
+  int colourKind = utColourKind(plant);
   float cool, warm;
   uint32_t first = out->vertCount, i;
+  UtPlant p;
   UTree t;
-  int c;
+  int c, k;
   if (which < 0 || kind >= SCENE3D_FELLED_KINDS) return false;
   /* A square of its own for each, far from any map's forest, so each is
      shaped its own way. */
-  utSetUp(&t, out, 300 + which, 300, 0, kind, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-          kWhite);
+  utSetUp(&t, out, 300 + which, 300, 0, colourKind, 0.0f, 0.0f, 0.0f, 0.0f,
+          1.0f, kWhite);
   t.wide = t.tall = 1.0f;
   t.low = 0.5f;
-  t.autumn = look == 3 && kind != UT_CONIFER && kind != UT_DEAD;
+  t.autumn = look == 3 && colourKind == UT_BROADLEAF;
   cool = kTone[look] < 0.0f ? -kTone[look] : 0.0f;
   warm = kTone[look] > 0.0f ? kTone[look] : 0.0f;
   for (c = 0; c < 3; c++) {
-    t.leaf[c] = (float)(t.autumn ? kUtAutumn[0][c] : kUtLeaf[kind][c]);
-    t.wood[c] = (float)kUtWood[kind][c];
+    t.leaf[c] = (float)(t.autumn ? kUtAutumn[0][c] : kUtLeaf[colourKind][c]);
+    t.wood[c] = (float)kUtWood[colourKind][c];
   }
   if (!t.autumn) {
     t.leaf[0] *= 1.0f - 0.22f * cool + 0.20f * warm;
     t.leaf[1] *= 1.0f - 0.08f * cool + 0.06f * warm;
     t.leaf[2] *= 1.0f + 0.30f * cool - 0.30f * warm;
   }
-  t.target = utTarget(&t);
+  if (plant == UP_STUMP) {
+    /* Its top where a felled tree snaps off. */
+    memset(&p, 0, sizeof p);
+    utColours(&p, &t, kUtLeafDark, kUtLeafMid, kUtLeafLight, kUtBark, kUtSplit);
+    utStump(&p, t.seed, UT_FELLED_SNAP, 0.046f);
+    utExtent(&p);
+  } else {
+    /* The tree from where it snapped off its stump up, lighter at the
+       break. */
+    utLayOut(&p, &t, plant, t.low);
+    for (k = 0; k < p.sticks; k++) {
+      if (!p.stick[k].trunk) continue;
+      p.stick[k].a[1] = UT_FELLED_SNAP;
+      p.stick[k].flare = 0.0f;
+      p.stick[k].shade0 = 1.1f;
+    }
+  }
   t.carry = 0.0f;
   t.form = UT_WHOLE;
-  if (!utBuild(&t)) return false;
+  if (!utOut(&t, &p)) return false;
   /* It is drawn whole wherever it is: nothing says where its trunk is. */
   for (i = first; i < out->vertCount; i++) {
     out->verts[i].tag[0] = SCENE3D_VERTEX_MATERIAL(out->verts[i].tag[0]);
@@ -7697,12 +8164,6 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     Scene3dMesh *dest;
     uint32_t from, v;
 
-    if (ultraOwnTree(scratch, variant)) {
-      if (!ultraRoofCrown(out, mx, my, t, &tree[t], y, rim, tint)) {
-        return false;
-      }
-      continue;
-    }
     if (!makeTrees(scratch, variant)) return false;
     dest = treeDest(out, scratch, variant);
     from = dest->vertCount;
@@ -7731,6 +8192,9 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
   bool edge = false;
   int count, t, ex, ey;
 
+  if (ultraOwnTrees(scratch)) {
+    return utForest(out, om, mx, my, corner, soft, tint);
+  }
   if (isRoofed(om, mx, my)) {
     return addCanopy(out, scratch, om, mx, my, corner, soft, tint);
   }
@@ -7751,10 +8215,6 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
 
-    if (ultraOwnTree(scratch, variant)) {
-      if (!ultraTree(out, mx, my, t, &tree[t], y, edge, tint)) return false;
-      continue;
-    }
     if (!makeTrees(scratch, variant)) return false;
     /* Both forms go in one mesh, the chunk's or that of the tree's image,
        which the drawer draws with each other's detail. */
@@ -8859,20 +9319,43 @@ static bool ultraLog(Scene3dMesh *out, float x, float y, float z, float half,
   return true;
 }
 
-/* Where on a forest's square its floor is clear of its trees' trunks
- * (scene3dGroundTreesAt): the middle, and the middle of each side. */
+/* Where on a forest's square its floor's cover is put first: the middle, and
+ * the middle of each side, which are clear of its trunks where its trees
+ * stand in their slots (scene3dGroundTreesAt). */
 static const float kUltraForestFree[5][2] = {
   { 0.50f, 0.50f }, { 0.50f, 0.08f }, { 0.92f, 0.50f }, { 0.50f, 0.92f },
   { 0.08f, 0.50f }
 };
 
+/* A place on a forest's floor for a thing `clear` across, clear of the
+ * square's trunks and of the wood lying on it: the first of the places
+ * kUltraForestFree names, from the k'th on, that is clear, each moved a
+ * little by a hash of the square and `salt`. False where none is. */
+static bool ultraFloorSpot(int mx, int my, int k, uint32_t salt, float clear,
+                           const float trunk[][2], int trunks,
+                           const UtDeadwood *wood, int pieces, float *fx,
+                           float *fz) {
+  uint32_t hj = hashSquare(mx, my, salt);
+  float jx = (hashUnit(hj) - 0.5f) * 0.14f, jz = (hashUnit(hj >> 8) - 0.5f) * 0.14f;
+  int i;
+  for (i = 0; i < 5; i++) {
+    *fx = kUltraForestFree[(k + i) % 5][0] + jx;
+    *fz = kUltraForestFree[(k + i) % 5][1] + jz;
+    if (utFloorClear(*fx, *fz, clear, trunk, trunks, wood, pieces)) return true;
+  }
+  return false;
+}
+
 /* The forest floor's cover on a forest square at ultra quality, under its
- * trees: cushions of moss, a stone or two, a fallen log on one square in
- * six, sticks, and low ferns, each in the clear ground between the trunks.
- * All of them lie low; only the ferns sway. About twenty five triangles to a
- * square on average. */
-static bool ultraForestFloor(Scene3dMesh *out, int mx, int my,
-                             const SoftCtx *soft, const uint8_t tint[4]) {
+ * trees: cushions of moss, a stone or two, low ferns, and, under trees a
+ * skin gives, a fallen log on one square in six and sticks. Under ultra
+ * quality's own trees (firs) the wood lying on the floor is theirs
+ * (utDeadwoodAt), and nothing here lies on it. Each is in the clear ground
+ * between the trunks. All of them lie low; only the ferns sway. About twenty
+ * five triangles to a square on average. */
+static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
+                             int my, bool firs, const SoftCtx *soft,
+                             const uint8_t tint[4]) {
   static const Rgb kMoss = { SCENE3D_PAL_MOSS },
                    kMossLow = { SCENE3D_PAL_GRASS_SHADE };
   static const Rgb kStone = { SCENE3D_PAL_STONE },
@@ -8881,72 +9364,119 @@ static bool ultraForestFloor(Scene3dMesh *out, int mx, int my,
                    kCut = { SCENE3D_PAL_WOOD_PALE };
   static const Rgb kFernLow = { SCENE3D_PAL_LEAF_DARK },
                    kFernTip = { SCENE3D_PAL_LEAF };
+  float trunk[SCENE3D_TREES_PER_SQUARE][2];
+  UtDeadwood wood[UT_DEADWOOD_MAX];
   uint32_t h = hashSquare(mx, my, 1801u);
   int spot = (int)(h % 5u);
+  int trunks = utTrunksAt(om, mx, my, trunk);
+  int pieces = firs ? utDeadwoodAt(om, mx, my, wood) : 0;
   bool ok = true;
+  float fx, fz;
   int i;
-#define U_FLOOR_AT(k, salt, fx, fz)                                       \
-  do {                                                                    \
-    uint32_t hj = hashSquare(mx, my, (salt));                             \
-    (fx) = kUltraForestFree[(k) % 5][0] + (hashUnit(hj) - 0.5f) * 0.14f;  \
-    (fz) = kUltraForestFree[(k) % 5][1] + (hashUnit(hj >> 8) - 0.5f) * 0.14f; \
-  } while (0)
   if (hashUnit(h >> 3) < 0.55f) {
     /* A cushion of moss. */
-    float fx, fz, radius = 0.07f + 0.05f * hashUnit(h >> 7);
-    U_FLOOR_AT(spot, 1811u, fx, fz);
-    ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                   (float)my + fz, radius, 0.022f + 0.02f * hashUnit(h >> 11),
-                   hashUnit(h >> 13) * PI_F, kMossLow, kMoss,
-                   0.9f + 0.2f * hashUnit(h >> 15), tint);
+    float radius = 0.07f + 0.05f * hashUnit(h >> 7);
+    if (ultraFloorSpot(mx, my, spot, 1811u, radius, trunk, trunks, wood,
+                       pieces, &fx, &fz)) {
+      ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                     (float)my + fz, radius, 0.022f + 0.02f * hashUnit(h >> 11),
+                     hashUnit(h >> 13) * PI_F, kMossLow, kMoss,
+                     0.9f + 0.2f * hashUnit(h >> 15), tint);
+    }
   }
   for (i = 0; i < 2 && ok; i++) {
     /* Stones. */
     uint32_t hs = hashSquare(mx, my, 1821u + (uint32_t)i);
-    float fx, fz, radius;
+    float radius;
     if (hashUnit(hs) > (i == 0 ? 0.45f : 0.15f)) continue;
-    U_FLOOR_AT(spot + 1 + i, 1831u + (uint32_t)i, fx, fz);
     radius = 0.03f + 0.03f * hashUnit(hs >> 4);
+    if (!ultraFloorSpot(mx, my, spot + 1 + i, 1831u + (uint32_t)i, radius,
+                        trunk, trunks, wood, pieces, &fx, &fz)) {
+      continue;
+    }
     ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
                    (float)my + fz, radius, radius * (0.6f + 0.3f * hashUnit(hs >> 8)),
                    hashUnit(hs >> 12) * PI_F, kStone, kStoneTop,
                    0.85f + 0.25f * hashUnit(hs >> 16), tint);
   }
-  if (ok && hashUnit(h >> 17) < 0.17f) {
-    /* A fallen log across the middle. */
+  if (ok && !firs && hashUnit(h >> 17) < 0.17f) {
+    /* A fallen log across the middle, where it lies clear of the trunks. */
     uint32_t hl = hashSquare(mx, my, 1841u);
-    float fx = 0.42f + 0.16f * hashUnit(hl), fz = 0.42f + 0.16f * hashUnit(hl >> 8);
+    UtDeadwood log;
     uint8_t bark[4], cut[4];
-    shaded(bark, kBark, 0.85f + 0.25f * hashUnit(hl >> 12), tint);
-    shaded(cut, kCut, 1.0f, tint);
-    ok = ultraLog(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                  (float)my + fz, 0.15f + 0.07f * hashUnit(hl >> 16),
-                  0.024f + 0.012f * hashUnit(hl >> 20),
-                  hashUnit(hl >> 24) * PI_F, 5, bark, cut);
+    log.fx = 0.42f + 0.16f * hashUnit(hl);
+    log.fz = 0.42f + 0.16f * hashUnit(hl >> 8);
+    log.half = 0.15f + 0.07f * hashUnit(hl >> 16);
+    log.turn = hashUnit(hl >> 24) * PI_F;
+    log.clear = 0.03f;
+    {
+      float a[2], b[2];
+      int k;
+      bool clear = true;
+      utDeadwoodEnds(&log, a, b);
+      for (k = 0; k < trunks && clear; k++) {
+        clear = utFromLength(trunk[k][0], trunk[k][1], a, b) >=
+                DW_TRUNK_CLEAR + log.clear;
+      }
+      if (clear) {
+        shaded(bark, kBark, 0.85f + 0.25f * hashUnit(hl >> 12), tint);
+        shaded(cut, kCut, 1.0f, tint);
+        ok = ultraLog(out, (float)mx + log.fx,
+                      softHeightIn(soft, mx, my, log.fx, log.fz),
+                      (float)my + log.fz, log.half,
+                      0.024f + 0.012f * hashUnit(hl >> 20), log.turn, 5, bark,
+                      cut);
+      }
+    }
   }
-  if (ok && hashUnit(h >> 19) < 0.45f) {
+  if (ok && !firs && hashUnit(h >> 19) < 0.45f &&
+      ultraFloorSpot(mx, my, spot + 3, 1853u, 0.08f, trunk, trunks, wood,
+                     pieces, &fx, &fz)) {
     /* A stick. */
     uint32_t hk = hashSquare(mx, my, 1851u);
-    float fx, fz;
     uint8_t bark[4];
-    U_FLOOR_AT(spot + 3, 1853u, fx, fz);
     shaded(bark, kBark, 0.75f + 0.25f * hashUnit(hk), tint);
     ok = ultraLog(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
                   (float)my + fz, 0.06f + 0.04f * hashUnit(hk >> 4), 0.008f,
                   hashUnit(hk >> 8) * PI_F, 3, bark, bark);
   }
-  if (ok && hashUnit(h >> 21) < 0.45f) {
+  if (ok && hashUnit(h >> 21) < 0.45f &&
+      ultraFloorSpot(mx, my, spot + 4, 1861u, 0.08f, trunk, trunks, wood,
+                     pieces, &fx, &fz)) {
     /* A low fern. */
-    float fx, fz;
     uint8_t low[4], tip[4];
-    U_FLOOR_AT(spot + 4, 1861u, fx, fz);
     shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(h >> 23), tint);
     shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(h >> 25), tint);
     ok = ultraClump(out, mx, my, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
                     (float)my + fz, 5, 0.08f, 0.026f, 1871u, low, tip);
   }
-#undef U_FLOOR_AT
   return ok;
+}
+
+/* How much darker the forest floor is under a roof of ultra quality's own
+ * trees, at a corner whose four squares are all roofed: there the crowns
+ * close over it and no sun comes down, where between the whole trees the
+ * shadows of their crowns darken it in patches. It goes back to the floor's
+ * own colour over the roof's rim, so the floor is one floor. */
+#define U_FLOOR_UNDER_ROOF 0.40f
+
+/* Darkens a forest square's painted floor under a roof of crowns. */
+static void ultraFloorShade(SoftPaint *paint, const OverviewMap *om, int mx,
+                            int my) {
+  static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
+  float sum = 0.0f;
+  int i, k;
+  for (i = 0; i < 4; i++) {
+    int cx = mx + kAt[i][0], cy = my + kAt[i][1];
+    int roofed = (isRoofed(om, cx - 1, cy - 1) ? 1 : 0) +
+                 (isRoofed(om, cx, cy - 1) ? 1 : 0) +
+                 (isRoofed(om, cx - 1, cy) ? 1 : 0) +
+                 (isRoofed(om, cx, cy) ? 1 : 0);
+    float shade = 1.0f - U_FLOOR_UNDER_ROOF * (float)roofed / 4.0f;
+    for (k = 0; k < 3; k++) paint->corner[i][k] *= shade;
+    sum += shade;
+  }
+  for (k = 0; k < 3; k++) paint->mid[k] *= sum / 4.0f;
 }
 
 /* The bare-earth patches the drawer paints in grass (ultraGrass in
@@ -9021,7 +9551,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
                               const GroundSquare *mine,
                               const GroundSquare next[8], uint8_t flags,
                               const SoftCtx *soft, const OverviewMap *om,
-                              const uint8_t tint[4]) {
+                              bool firs, const uint8_t tint[4]) {
   /* The palette's (scene3d_palette.h). */
   static const Rgb kBushLow = { SCENE3D_PAL_GRASS_SHADE },
                    kBushTop = { SCENE3D_PAL_LEAF_LIGHT };
@@ -9246,11 +9776,17 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   } else if (mine->kind == SCENE3D_GROUND_FOREST) {
     /* The floor's cover everywhere in a forest, and ferns and undergrowth
        at its edge, between its trees. */
-    ok = ultraForestFloor(out, mx, my, soft, tint);
+    float trunk[SCENE3D_TREES_PER_SQUARE][2];
+    UtDeadwood wood[UT_DEADWOOD_MAX];
+    int trunks = utTrunksAt(om, mx, my, trunk);
+    int pieces = firs ? utDeadwoodAt(om, mx, my, wood) : 0;
+    ok = ultraForestFloor(out, om, mx, my, firs, soft, tint);
     count = scene3dGroundForestIsDeep(om, mx, my) ? 0 : 1 + (int)(h % 3u);
     for (i = 0; i < count && ok; i++) {
       uint32_t hf = hashSquare(mx, my, 1401u + (uint32_t)i);
       float fx = 0.1f + 0.8f * hashUnit(hf), fz = 0.1f + 0.8f * hashUnit(hf >> 8);
+      /* Not in a trunk, nor on the wood lying there. */
+      if (!utFloorClear(fx, fz, 0.06f, trunk, trunks, wood, pieces)) continue;
       shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(hf >> 4), tint);
       shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(hf >> 12), tint);
       if ((hf >> 20) & 1u) {
@@ -9655,13 +10191,15 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
   SoftPaint paint;
   uint8_t cornerCol[4][4], midCol[4];
   float corner[4], level[4], centreY;
-  bool plain, paved = false, ok = true;
+  bool plain, paved = false, ok = true, firs;
   bool north, south, east, west;
   Scene3dGroundKind wetKind;
   int i, j, k;
 
   readSquare(&mine, om, heights, true, mx, my);
   if (mine.kind == SCENE3D_GROUND_UNSEEN) return true;
+  /* A forest of ultra quality's own trees, whose floor is theirs. */
+  firs = mine.kind == SCENE3D_GROUND_FOREST && ultraOwnTrees(scratch);
   ctx.om = om;
   ctx.tintX = mx;
   ctx.tintY = my;
@@ -9772,6 +10310,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
                     paint.blend);
     paint.blended = true;
     paint.ultra = true;
+    if (firs) ultraFloorShade(&paint, om, mx, my);
   }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
   if (mine.kind == SCENE3D_GROUND_BRIDGE) {
@@ -9855,7 +10394,7 @@ static bool buildSquareSoft(Scene3dMesh *out, GroundScratch *scratch,
      ground under it (pillOver), and no shore rocks either. */
   if (paint.ultra) {
     ok = ok && ultraGroundDetail(out, scratch->detail && !pillOver, &mine, next,
-                                 flags, &ctx, om, tint);
+                                 flags, &ctx, om, firs, tint);
   } else if (gUltra && paved && !paint.blended) {
     ok = ok && ultraPavingDetail(out, scratch->detail && !pillOver, &mine,
                                  flags, &ctx, tint);
