@@ -1,6 +1,7 @@
 -- =========================================================================
 -- test_capacity.lua — standalone unit tests for Brain.capacity
--- (capacity.lua, knobs C.CAPACITY_K and C.CAPACITY_REF_1T). No engine.
+-- (capacity.lua, knobs C.CAPACITY_K, C.CAPACITY_REF_1T and C.CAPACITY_V2).
+-- No engine.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_capacity.lua
@@ -54,6 +55,48 @@ local k = C.CAPACITY_K
 C.CAPACITY_K = 0.5
 check("CAPACITY_K 0.5 gives 8 x 0.5 = 4", cap(machine(8, 25000)), 4)
 C.CAPACITY_K = k
+
+-- C.CAPACITY_V2 (off by default, so every case above is the old formula).
+check("knob CAPACITY_V2 is off", C.CAPACITY_V2, false)
+local function machine2(logical, physical, speed1t, workers)
+  return {
+    cpu_name = "test", logical_cores = logical, physical_cores = physical,
+    speed_1t = speed1t, speed_all = speed1t * physical, scaling = physical,
+    worker_threads = workers, on_battery = false, version = "test",
+  }
+end
+local strong = machine2(12, 6, 30314, 11)  -- Ryzen 5 5600
+local medium = machine2(4, 4, 23504, 3)    -- i5-6600 (.130)
+local weak   = machine2(4, 2, 13070, 3)    -- i5-3317U (.58)
+local lenovo = machine2(16, 8, 17675, 15)  -- Ryzen 7 5825U (.25)
+check("off: Ryzen 5 5600 is 6 x 30314 / 25000 x 1.5 = 10", cap(strong), 10)
+check("off: i5-6600 is 4 x 23504 / 25000 x 1.5 = 5", cap(medium), 5)
+check("off: i5-3317U is 1", cap(weak), 1)
+check("off: Ryzen 7 5825U is 8", cap(lenovo), 8)
+
+C.CAPACITY_V2 = true
+-- Server budget B = 20 - 0.05 s - 6 - 2; T(N) = min(B, B x runners / N).
+check("v2: Ryzen 5 5600 at 16 bots has 8.96 ms >= 3.6 -> 16", cap(strong), 16)
+check("v2: i5-6600 10 bots 3.70 ms, 11 bots 3.36 ms -> 10", cap(medium), 10)
+check("v2: i5-3317U 5 bots 4.10 ms, 6 bots 3.42 ms -> 5", cap(weak), 5)
+check("v2: Ryzen 7 5825U 16 runners, 6.96 ms at 16 -> 16", cap(lenovo), 16)
+check("v2: no pool uses logical cores (4) -> 10",
+      cap(machine2(4, 4, 23504, 0)), 10)
+check("v2: one slow core still gives 1", cap(machine2(1, 1, 3000, 0)), 1)
+check("v2: no speed test result gives nil", cap(machine2(4, 4, 0, 3)), nil)
+check("v2: no cores gives nil", cap(machine2(0, 0, 23504, 0)), nil)
+check("v2: no machine table gives nil", cap(nil, nil), nil)
+local _, desk = require("capacity").v2_target(1.0, 12, 16)
+check("v2: Ryzen 5 5600 target at 16 bots is 8.9625 ms",
+      math.floor(desk * 10000 + 0.5), 89625)
+-- CAPACITY_V2_BOT_MS 11 is the "full strength" cut.
+local need = C.CAPACITY_V2_BOT_MS
+C.CAPACITY_V2_BOT_MS = 11
+check("v2 full: Ryzen 5 5600 -> 13", cap(strong), 13)
+check("v2 full: i5-6600 -> 1", cap(medium), 1)
+C.CAPACITY_V2_BOT_MS = need
+C.CAPACITY_V2 = false
+check("off again: i5-6600 is 5", cap(medium), 5)
 
 if failures > 0 then
   print(failures .. " FAILED")
