@@ -272,6 +272,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->state = serverStateLobby;
     sim->lobbyEnabled = TRUE;
     sim->countdownTicks = 0;
+    sim->lobbyCountdownTicks = LOBBY_COUNTDOWN_TICKS;
     sim->hadPlayersEver = FALSE;
     sim->quitOnWin = FALSE;
     sim->autoCloseOnEmpty = FALSE;

@@ -603,6 +603,10 @@ same arm via `clientSimSubmitCommand`. The detector always enters
 the countdown state, and `serverSimStartGame` runs when the countdown
 expires. Single player and multiplayer, first round and later rounds,
 all start this way.
+The countdown is five seconds on a server that accepts remote
+clients and 20 ticks on a server that does not (single player, the
+browser game); only the length differs. The single player lobby shows no
+countdown text and plays no countdown sound for it.
 
 `serverSimStartGameInPlace` starts a round on the loaded world with no
 countdown and no world reset. No game path calls it; unit tests use it

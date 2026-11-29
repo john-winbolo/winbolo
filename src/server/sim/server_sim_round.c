@@ -1236,7 +1236,7 @@ void serverSimLobbyCheckAllReady(ServerSim *sim) {
      * starts with, regardless of the 30s batch window. */
     serverSimWbnLobbyUpdate(sim, TRUE);
     sim->state = serverStateCountdown;
-    sim->countdownTicks = LOBBY_COUNTDOWN_TICKS;
+    sim->countdownTicks = sim->lobbyCountdownTicks;
     /* The countdown is the window the held seats' runners are built in
        (serverSimWarmOneHeldSeat). A seat it refuses is named once per
        countdown, so the record of what it refused starts empty here. */

@@ -503,10 +503,13 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
         /* Countdown tick: one cue per second while the start countdown runs.
          * clientSimGetCountdownSeconds decrements once per second, so playing
          * only on a change to a positive value yields one tick per second
-         * (5,4,3,2,1); reaching 0 is the game start, handled below. */
+         * (5,4,3,2,1); reaching 0 is the game start, handled below.
+         * Not in single player: its countdown is under half a second
+         * (LOBBY_COUNTDOWN_TICKS_LOCAL) and is neither heard nor shown. */
         int curCountdown = clientSimGetCountdownSeconds(cs);
         if (clientSimGetNetStatus(cs) == netLobbyCountdown &&
-            curCountdown > 0 && curCountdown != prevCountdown) {
+            curCountdown > 0 && curCountdown != prevCountdown &&
+            !clientSimIsSinglePlayer(cs)) {
             soundPlayEffect(lobbyCountdown);
         }
         prevCountdown = curCountdown;
@@ -2529,8 +2532,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
         if (wantLeaveConfirm)
             ImGui::OpenPopup(leavePopupModalId);
 
-        /* --- Countdown overlay --- */
-        if (clientSimGetNetStatus(cs) == netLobbyCountdown && clientSimGetCountdownSeconds(cs) > 0) {
+        /* --- Countdown overlay --- Not in single player, as with the
+         * countdown sound above. */
+        if (clientSimGetNetStatus(cs) == netLobbyCountdown && clientSimGetCountdownSeconds(cs) > 0 &&
+            !clientSimIsSinglePlayer(cs)) {
             char countdownText[64];
             MessageArgs args = {};
             args.number = clientSimGetCountdownSeconds(cs);

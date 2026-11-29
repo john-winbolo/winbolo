@@ -466,7 +466,7 @@ static int fq_ready_and_start(ServerSim *sim, ClientSim *cs, FqStart *out) {
 }
 
 /* The first game from a single player lobby starts the same way as the
- * second: the same countdown the client is shown, of the same length, ending
+ * second: the same short countdown, of the same length, ending
  * with the client out of the lobby and holding its tank. The two used to
  * differ, with the first game starting on the ready-up itself, and code that
  * was right for one was wrong for the other. */
@@ -479,17 +479,15 @@ int run_sp_lobby_first_start_matches_second(void) {
     UT_ASSERT(fq_setup_lobby(&sim, &cs));
 
     if (fq_ready_and_start(sim, cs, &first) != 0) return 1;
-    UT_ASSERT_MSG(first.frames == LOBBY_COUNTDOWN_TICKS,
+    /* The short countdown, not the five seconds a server with remote
+     * clients counts. */
+    UT_ASSERT_MSG(first.frames == LOBBY_COUNTDOWN_TICKS_LOCAL,
                   "the first game started %d frames after the ready-up, "
-                  "expected %d", first.frames, LOBBY_COUNTDOWN_TICKS);
-    UT_ASSERT_MSG(first.secondsCount == 5,
-                  "the client was shown %d countdown values, expected 5",
-                  first.secondsCount);
-    for (i = 0; i < 5; i++) {
-        UT_ASSERT_MSG(first.seconds[i] == 5 - i,
-                      "countdown value %d was %d, expected %d",
-                      i, first.seconds[i], 5 - i);
-    }
+                  "expected %d", first.frames, LOBBY_COUNTDOWN_TICKS_LOCAL);
+    UT_ASSERT_MSG(first.secondsCount == 1 && first.seconds[0] == 1,
+                  "the client was shown %d countdown values, the first %d; "
+                  "expected the single value 1",
+                  first.secondsCount, first.seconds[0]);
 
     /* Back to the lobby, as the end of a game does it. */
     threadsWaitForMutex();
