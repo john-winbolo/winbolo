@@ -860,11 +860,12 @@ static void lobbyReelZoomInput(bool hovered, ImVec2 imgMin) {
  * from item to item, Page Up and Page Down scrolling) leave them alone, and
  * the chat box, which has the keyboard while it is typed in, never reaches
  * them. The 2D drag itself is the pan below, which the crop frame can take. */
-#define REEL_3D_TURN_RATE   0.008f  /* radians per point of a right drag */
-#define REEL_3D_KEY_SLIDE   0.8f    /* slide per second while Page Up or Down is held */
-#define REEL_3D_WHEEL_SLIDE 0.08f   /* slide per wheel notch */
-#define REEL_3D_WHEEL_ZOOM  1.15f   /* distance per wheel notch with Ctrl */
-#define REEL_ARROW_RATE     420.0f  /* points per second an arrow key moves the view */
+/* The 3D camera's numbers are the Log Viewer's, the 3D view's free camera's
+ * (scene3d_freecam.h, through lv_view3dCameraInput); the 2D view's arrow
+ * keys go at the 3D view's rate. */
+#define REEL_ARROW_RATE     SCENE3D_FREECAM_KEY_PAN_PX  /* points per second an
+                                                          arrow key moves the
+                                                          2D view */
 
 static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
                                  bool active, bool focused, ImVec2 imgMin) {
@@ -941,32 +942,19 @@ static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
         lv_view3dPan(toX - io.MouseDelta.x * fb, toY - io.MouseDelta.y * fb,
                      toX, toY);
     }
-    if (rightDrag && io.MouseDelta.x != 0.0f) {
-        /* The ground goes the way the mouse does. */
-        lv_view3dTurn(-io.MouseDelta.x * REEL_3D_TURN_RATE);
+    /* A right drag turns it, the wheel tilts it and with Ctrl zooms it,
+     * Page Up and Page Down tilt it and the arrows drag the picture. */
+    Scene3dFreeCamInput hands = {};
+    hands.dt = io.DeltaTime;
+    if (rightDrag) hands.turnDx = io.MouseDelta.x;
+    if (hovered) {
+        hands.wheel = io.MouseWheel;
+        hands.wheelTilts = !io.KeyCtrl;
     }
-    if (hovered && io.MouseWheel != 0.0f) {
-        if (io.KeyCtrl) {
-            lv_view3dSetZoom(lv_view3dZoom() *
-                             (io.MouseWheel > 0.0f ? 1.0f / REEL_3D_WHEEL_ZOOM
-                                                   : REEL_3D_WHEEL_ZOOM));
-        } else {
-            lv_view3dSetSlide(lv_view3dSlide() -
-                              io.MouseWheel * REEL_3D_WHEEL_SLIDE);
-        }
-    }
-    if (tilt != 0.0f) {
-        lv_view3dSetSlide(lv_view3dSlide() +
-                          tilt * io.DeltaTime * REEL_3D_KEY_SLIDE);
-    }
-    float rw = 0.0f, rh = 0.0f;
-    if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(NULL, NULL, &rw, &rh)) {
-        /* A drag from the middle of the lower half of the scene, where the
-         * ground is near at every slide. */
-        const float cx = rw * 0.5f, cy = rh * 0.7f;
-        const float step = REEL_ARROW_RATE * io.DeltaTime * fb;
-        lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
-    }
+    hands.tiltKeys = tilt;
+    hands.panAcross = -ax;
+    hands.panAhead = ay;
+    lv_view3dCameraInput(&hands, fb);
 }
 
 /* A tooltip for the last item, wrapped to a readable width: the view

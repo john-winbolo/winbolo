@@ -98,8 +98,9 @@ void meView3dPointer(float dx, float dy, bool slide, bool turn);
 
 /* The wheel over the pane: amount is the wheel's turn, positive away from
  * the user. It moves the eye nearer or further, or with tilt set slides the
- * camera between the chase position and straight down. */
-void meView3dWheel(float amount, bool tilt);
+ * camera between the chase position and straight down. What it changed, as
+ * scene3d_freecam.h's SCENE3D_FREECAM_* bits. */
+unsigned meView3dWheel(float amount, bool tilt);
 
 /* The map square under (px, py), measured from the pane's top left corner,
  * in the last picture drawn. False for sky, ground off the map, or before

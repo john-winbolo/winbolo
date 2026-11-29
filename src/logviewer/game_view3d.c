@@ -52,6 +52,7 @@
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
+#include "../gui/sdl3/scene3d/scene3d_freecam.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/scene3d/scene3d_view_parts.h"
@@ -94,17 +95,20 @@ static struct screenLgmObj     s_lgmNodes[LV_SCENE_MAX_TANKS];
 static struct screenBulletsObj s_bulletNodes[LV_SCENE_MAX_THINGS];
 
 static int   s_mode = LV_VIEW3D_CAMERA_FOLLOW;
-static float s_slide = VIEW3D_DEFAULT_SLIDE;
-static float s_zoom = 1.0f;
 static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
 static bool  s_baseBeams = true;
 static bool  s_clouds = true;
 static bool  s_cloudsOverhead = true;
 static bool  s_tankSmoke = true;
-/* Where the camera looks: the followed tank while there is one, and the
- * place the viewer left it otherwise. Map squares and radians. */
-static float s_focusX = 128.0f, s_focusY = 128.0f, s_focusHeading = 0.0f;
+/* The camera: where it looks, the followed tank while there is one and the
+ * place the viewer left it otherwise, the way it faces, its slide and its
+ * zoom (scene3d_freecam.h). */
+static Scene3dFreeCam s_cam = {128.0f, 128.0f, 0.0f, VIEW3D_DEFAULT_SLIDE, 1.0f};
 static bool  s_haveFocus = false;
+/* What the viewer's mouse and keys may do to it: the numbers the lobby's
+ * replay and the map editor share, with no tilt from a turning drag. */
+static Scene3dFreeCamRules s_rules;
+static bool                s_haveRules = false;
 
 /* The land box of the last feed. */
 static bool s_boxHave = false;
@@ -180,13 +184,13 @@ void lv_view3dShutdown(void) {
   s_haveRect = false;
   if (s_reelTaken) {
     s_reelTaken = false;
-    s_slide = s_reelSavedSlide;
+    s_cam.slide = s_reelSavedSlide;
     s_mode = LV_VIEW3D_CAMERA_REEL;
   }
   if (s_mode == LV_VIEW3D_CAMERA_REEL) {
     /* The next host starts with the viewer's own camera and zoom. */
     s_mode = LV_VIEW3D_CAMERA_FOLLOW;
-    s_zoom = 1.0f;
+    s_cam.zoom = 1.0f;
   }
   free(s_feed);
   s_feed = NULL;
@@ -218,7 +222,7 @@ int lv_view3dCameraMode(void) {
 void lv_view3dSetCameraMode(int mode) {
   if (s_reelTaken) {
     s_reelTaken = false;
-    s_slide = s_reelSavedSlide;
+    s_cam.slide = s_reelSavedSlide;
   }
   s_mode = (mode == LV_VIEW3D_CAMERA_FREE || mode == LV_VIEW3D_CAMERA_REEL)
                ? mode : LV_VIEW3D_CAMERA_FOLLOW;
@@ -240,12 +244,12 @@ void lv_view3dReelTake(void) {
   if (s_mode != LV_VIEW3D_CAMERA_REEL || s_reelTaken) {
     return;
   }
-  /* The free camera draws at s_slide and s_zoom; the reel camera at its own
-     slide and its distance times s_zoom. Taking those over keeps the picture
+  /* The free camera draws at s_cam.slide and s_cam.zoom; the reel camera at its own
+     slide and its distance times s_cam.zoom. Taking those over keeps the picture
      where it was. */
-  s_reelSavedSlide = s_slide;
-  s_slide = REEL_SLIDE;
-  lv_view3dSetZoom(REEL_ZOOM * s_zoom);
+  s_reelSavedSlide = s_cam.slide;
+  s_cam.slide = REEL_SLIDE;
+  lv_view3dSetZoom(REEL_ZOOM * s_cam.zoom);
   s_mode = LV_VIEW3D_CAMERA_FREE;
   s_reelTaken = true;
 }
@@ -255,8 +259,8 @@ void lv_view3dReelGiveBack(void) {
     return;
   }
   s_reelTaken = false;
-  s_slide = s_reelSavedSlide;
-  s_zoom = 1.0f;
+  s_cam.slide = s_reelSavedSlide;
+  s_cam.zoom = 1.0f;
   /* Back with the tank it was with, gliding there from where the player left
      the view rather than jumping, and with a whole stay before it moves on. */
   s_mode = LV_VIEW3D_CAMERA_REEL;
@@ -297,23 +301,31 @@ void lv_view3dSetTankSmoke(bool on) {
 }
 
 float lv_view3dSlide(void) {
-  return s_slide;
+  return s_cam.slide;
 }
 
 void lv_view3dSetSlide(float slide) {
   if (!(slide > 0.0f)) slide = 0.0f;
   if (slide > 1.0f) slide = 1.0f;
-  s_slide = slide;
+  s_cam.slide = slide;
 }
 
 float lv_view3dZoom(void) {
-  return s_zoom;
+  return s_cam.zoom;
 }
 
 void lv_view3dSetZoom(float zoom) {
   if (!(zoom > SCENE3D_VIEW_ZOOM_MIN)) zoom = SCENE3D_VIEW_ZOOM_MIN;
   if (zoom > SCENE3D_VIEW_ZOOM_MAX) zoom = SCENE3D_VIEW_ZOOM_MAX;
-  s_zoom = zoom;
+  s_cam.zoom = zoom;
+}
+
+static const Scene3dFreeCamRules *rules(void) {
+  if (!s_haveRules) {
+    scene3dFreeCamRulesInit(&s_rules);
+    s_haveRules = true;
+  }
+  return &s_rules;
 }
 
 void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
@@ -326,35 +338,36 @@ void lv_view3dPan(float fromX, float fromY, float toX, float toY) {
       !scene3dViewPickPoint(s_view, toX, toY, &bx, &by)) {
     return;
   }
-  /* A pixel near the horizon is a long way off; one drag step is held to a
-     few squares so the camera cannot be thrown across the map. */
-  float dx = ax - bx, dy = ay - by;
-  float len = sqrtf(dx * dx + dy * dy);
-  float most = 8.0f * (s_zoom > 1.0f ? s_zoom : 1.0f);
-  if (len > most) {
-    dx *= most / len;
-    dy *= most / len;
+  scene3dFreeCamMoveBy(&s_cam, rules(), ax, ay, bx, by);
+}
+
+unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in, float pxScale) {
+  const Scene3dFreeCamRules *r = rules();
+  unsigned changed = scene3dFreeCamApply(&s_cam, r, in);
+  /* A turn is the player's: the camera leaves the tank it followed. */
+  if (changed & SCENE3D_FREECAM_TURNED) {
+    s_mode = LV_VIEW3D_CAMERA_FREE;
   }
-  s_focusX += dx;
-  s_focusY += dy;
-  if (s_focusX < 0.0f) s_focusX = 0.0f;
-  if (s_focusY < 0.0f) s_focusY = 0.0f;
-  if (s_focusX > (float)MAP_ARRAY_SIZE) s_focusX = (float)MAP_ARRAY_SIZE;
-  if (s_focusY > (float)MAP_ARRAY_SIZE) s_focusY = (float)MAP_ARRAY_SIZE;
+  float from[2], to[2];
+  if (s_haveRect &&
+      scene3dFreeCamKeyDrag(r, in, s_rect.w, s_rect.h, pxScale, from, to)) {
+    lv_view3dPan(from[0], from[1], to[0], to[1]);
+  }
+  return changed;
 }
 
 void lv_view3dLookAt(float mapX, float mapY) {
   s_mode = LV_VIEW3D_CAMERA_FREE;
-  s_focusX = mapX;
-  s_focusY = mapY;
+  s_cam.x = mapX;
+  s_cam.y = mapY;
   s_haveFocus = true;
 }
 
 void lv_view3dTurn(float radians) {
   const float turn = 6.2831853f;
   s_mode = LV_VIEW3D_CAMERA_FREE;
-  s_focusHeading = fmodf(s_focusHeading + radians, turn);
-  if (s_focusHeading < 0.0f) s_focusHeading += turn;
+  s_cam.heading = fmodf(s_cam.heading + radians, turn);
+  if (s_cam.heading < 0.0f) s_cam.heading += turn;
 }
 
 /* A tank's centre in map squares: the listed place is the picture's corner. */
@@ -587,7 +600,7 @@ static void moveReelFocus(int followSlot) {
     s_reelSinceMs = now;
   }
 
-  float toX = s_focusX, toY = s_focusY;
+  float toX = s_cam.x, toY = s_cam.y;
   if (now < s_reelLookUntilMs) {
     toX = s_reelLookX;
     toY = s_reelLookY;
@@ -602,12 +615,12 @@ static void moveReelFocus(int followSlot) {
     }
   }
   if (!s_haveFocus) {
-    s_focusX = toX;
-    s_focusY = toY;
-    s_focusHeading = 0.6f;
+    s_cam.x = toX;
+    s_cam.y = toY;
+    s_cam.heading = 0.6f;
     s_haveFocus = true;
   } else {
-    float dx = toX - s_focusX, dy = toY - s_focusY;
+    float dx = toX - s_cam.x, dy = toY - s_cam.y;
     float a = 1.0f - expf(-REEL_GLIDE_RATE * s_reelDt);
     dx *= a;
     dy *= a;
@@ -616,10 +629,10 @@ static void moveReelFocus(int followSlot) {
       dx *= REEL_GLIDE_STEP / len;
       dy *= REEL_GLIDE_STEP / len;
     }
-    s_focusX += dx;
-    s_focusY += dy;
+    s_cam.x += dx;
+    s_cam.y += dy;
   }
-  s_focusHeading = fmodf(s_focusHeading + REEL_TURN_RATE * s_reelDt, 6.2831853f);
+  s_cam.heading = fmodf(s_cam.heading + REEL_TURN_RATE * s_reelDt, 6.2831853f);
 }
 
 /* Where the camera looks this frame. */
@@ -632,8 +645,8 @@ static void moveFocus(int followSlot) {
     for (int i = 0; i < s_feed->tankCount; i++) {
       const LvSceneTank *t = &s_feed->tanks[i];
       if ((int)t->slot == followSlot) {
-        tankCentre(t, &s_focusX, &s_focusY);
-        s_focusHeading = scene3dEntityHeadingFromAngle(t->angle);
+        tankCentre(t, &s_cam.x, &s_cam.y);
+        s_cam.heading = scene3dEntityHeadingFromAngle(t->angle);
         s_haveFocus = true;
         return;
       }
@@ -642,12 +655,12 @@ static void moveFocus(int followSlot) {
   if (!s_haveFocus) {
     /* Nothing followed yet and nowhere left: the middle of the land. */
     if (s_feed->haveLand) {
-      s_focusX = (float)(s_feed->landX0 + s_feed->landX1 + 1) * 0.5f;
-      s_focusY = (float)(s_feed->landY0 + s_feed->landY1 + 1) * 0.5f;
+      s_cam.x = (float)(s_feed->landX0 + s_feed->landX1 + 1) * 0.5f;
+      s_cam.y = (float)(s_feed->landY0 + s_feed->landY1 + 1) * 0.5f;
     } else {
-      s_focusX = s_focusY = (float)MAP_ARRAY_SIZE * 0.5f;
+      s_cam.x = s_cam.y = (float)MAP_ARRAY_SIZE * 0.5f;
     }
-    s_focusHeading = 0.0f;
+    s_cam.heading = 0.0f;
     s_haveFocus = true;
   }
 }
@@ -739,13 +752,13 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   if (reel) {
     followSlot = -1;
   }
-  scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_slide);
-  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_zoom : s_zoom);
+  scene3dViewSetSlide(s_view, reel ? REEL_SLIDE : s_cam.slide);
+  scene3dViewSetZoom(s_view, reel ? REEL_ZOOM * s_cam.zoom : s_cam.zoom);
   scene3dViewSetQuality(s_view, s_quality);
   scene3dViewSetBaseBeams(s_view, s_baseBeams);
   scene3dViewSetClouds(s_view, s_clouds);
   scene3dViewSetCloudsOverhead(s_view, s_cloudsOverhead);
-  scene3dViewSetFocus(s_view, s_focusX, s_focusY, s_focusHeading);
+  scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
   /* The ring goes round the tank the viewer has picked. */
   scene3dViewSetMarkedPlayer(s_view, followSlot >= 0 ? followSlot
                                                      : SCENE3D_VIEW_MARK_NONE);

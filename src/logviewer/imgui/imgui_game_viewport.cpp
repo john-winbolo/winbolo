@@ -251,9 +251,8 @@ static int screen_to_game_coords(float screen_x, float screen_y,
  *   arrow keys      move the camera
  *   click on a tank selects it, and the camera follows it
  *   F4              follow the selected tank / leave the camera free */
-#define VIEW3D_KEY_RATE   0.8f    /* slide per second while a key is held */
-#define VIEW3D_TURN_RATE  0.008f  /* radians per point of a right drag */
-#define VIEW3D_ARROW_RATE 420.0f  /* points per second an arrow key drags */
+/* How far each goes is the 3D view's free camera's (scene3d_freecam.h),
+ * through lv_view3dCameraInput. */
 
 static bool s_v3d_left_down = false;
 static bool s_v3d_dragging = false;
@@ -319,38 +318,32 @@ static int view3d_process_input(ImGuiIO &io) {
         }
     }
 
+    Scene3dFreeCamInput in = {};
+    in.dt = io.DeltaTime;
     if (!overUi && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         view3d_local(io.MousePos, &lx, &ly)) {
         s_v3d_right_down = true;
         s_v3d_last = io.MousePos;
     } else if (s_v3d_right_down && io.MouseDelta.x != 0.0f) {
-        /* The ground goes the way the mouse does. */
-        lv_view3dTurn(-io.MouseDelta.x * VIEW3D_TURN_RATE);
+        /* Turns the camera; the ground goes the way the mouse does. */
+        in.turnDx = io.MouseDelta.x;
+    }
+
+    if (!io.WantCaptureKeyboard) {
+        if (ImGui::IsKeyDown(ImGuiKey_PageUp))     in.tiltKeys  += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_PageDown))   in.tiltKeys  -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  in.panAcross -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) in.panAcross += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    in.panAhead  += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  in.panAhead  -= 1.0f;
+    }
+    if (lv_view3dCameraInput(&in, io.DisplayFramebufferScale.x) != 0 ||
+        (lv_view3dRect(NULL, NULL, NULL, NULL) &&
+         (in.panAcross != 0.0f || in.panAhead != 0.0f))) {
         processed = 1;
     }
 
     if (!io.WantCaptureKeyboard) {
-        float slide = lv_view3dSlide();
-        if (ImGui::IsKeyDown(ImGuiKey_PageUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-        if (ImGui::IsKeyDown(ImGuiKey_PageDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
-        if (slide != lv_view3dSlide()) {
-            lv_view3dSetSlide(slide);
-            processed = 1;
-        }
-        float ax = 0.0f, ay = 0.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  ax += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) ax -= 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    ay += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  ay -= 1.0f;
-        float rx, ry, rw, rh;
-        if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(&rx, &ry, &rw, &rh)) {
-            /* A drag from the middle of the lower half of the scene, where
-             * the ground is near in every slide. */
-            const float cx = rw * 0.5f, cy = rh * 0.7f;
-            const float step = VIEW3D_ARROW_RATE * io.DeltaTime * io.DisplayFramebufferScale.x;
-            lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
-            processed = 1;
-        }
         if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
             lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
                                        ? LV_VIEW3D_CAMERA_FREE

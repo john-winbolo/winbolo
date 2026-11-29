@@ -2263,12 +2263,14 @@ static bool lvHostWheelView3d(const SDL_Event *sdlEvent) {
     if (lv_imgui_want_capture_mouse() || g_lv->gameView || !lv_view3dIsOn()) {
         return FALSE;
     }
-    if (SDL_GetModState() & SDL_KMOD_CTRL) {
-        lv_view3dSetZoom(lv_view3dZoom() *
-                         (sdlEvent->wheel.y > 0.0f ? 1.0f / 1.15f : 1.15f));
-    } else {
-        lv_view3dSetSlide(lv_view3dSlide() - sdlEvent->wheel.y * 0.08f);
+#if defined(LV_SCENE3D)
+    {
+        Scene3dFreeCamInput in = { 0 };
+        in.wheel = sdlEvent->wheel.y;
+        in.wheelTilts = (SDL_GetModState() & SDL_KMOD_CTRL) == 0;
+        lv_view3dCameraInput(&in, 1.0f);
     }
+#endif
     return TRUE;
 }
 

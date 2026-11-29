@@ -5608,6 +5608,9 @@ int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
 int run_scene3d_handover(void);
+/* What the mouse and the keys do to the 3D view's free camera, by each
+ * host's rules (test_scene3d_freecam.c). */
+int run_scene3d_freecam(void);
 /* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */

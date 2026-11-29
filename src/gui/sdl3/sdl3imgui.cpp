@@ -86,6 +86,7 @@ extern "C" {
 #include "scene3d_view.h"
 #include "scene3d_inset.h"
 #include "scene3d_handover.h"
+#include "scene3d_freecam.h"
 #endif
 #include "fullscreen_key.h"  /* what Alt+Enter does */
 #include "key_claims.h"     /* keyIsClaimedByGame */
@@ -1802,11 +1803,9 @@ static struct {
  * and Page Down), or the mouse wheel over the scene, slide the camera
  * between the chase position and straight down. The three are in the key
  * setup dialog. */
-#define VIEW3D_WHEEL_STEP     0.08f
 #define VIEW3D_ZOOM_TILT      0.125f /* how far a zoom step past the furthest
                                         zoom raises the camera, of the whole
                                         way to straight above */
-#define VIEW3D_KEY_RATE       0.8f   /* slide per second while a key is held */
 #define VIEW3D_LOOK_PER_PIXEL 0.005f /* radians a look round turns for each
                                         pixel the pointer is dragged */
 #define VIEW3D_NOTICE_MS      6000
@@ -3460,6 +3459,29 @@ static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
 #define VIEW3D_PAN_RATE   0.9f
 #define VIEW3D_RETURN_S   0.45f
 
+/* What the player's hands do to the 3D camera, through the 3D view's free
+   camera (scene3d_freecam.h): a right drag looks round rather than turning
+   the camera, the tilt keys tilt it at the rate the other views share, and
+   the arrows move it along the ground. The wheel and the zoom keys step the
+   game's own zoom rungs (view3dZoomStep), so the free camera's wheel is left
+   out. */
+static const Scene3dFreeCamRules *view3dRules(void) {
+    static Scene3dFreeCamRules r;
+    static bool made = false;
+    if (!made) {
+        scene3dFreeCamRulesInit(&r);
+        r.turnPerPx  = 0.0f;
+        r.lookPerPx  = VIEW3D_LOOK_PER_PIXEL;
+        r.wheelTilt  = 0.0f;
+        r.wheelZoom  = 0.0f;
+        r.keyPanPx   = 0.0f;
+        r.keyPanSpan = VIEW3D_PAN_RATE;
+        r.mapSize    = (float)MAP_ARRAY_SIZE;
+        made = true;
+    }
+    return &r;
+}
+
 /* The camera comes off the tank where it is looking now, facing the way it
    faces now: its place off the tank is the point it looks at
    (scene3dCameraSetOffTank). */
@@ -3571,12 +3593,18 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
     if (across != 0.0f || ahead != 0.0f) {
         if (!s_view3dCam.free) view3dCameraLetGo(view);
         const Scene3dCamera *cam = scene3dViewCamera(view);
-        float step = VIEW3D_PAN_RATE * scene3dCameraGroundSpan(cam) * io.DeltaTime;
-        float dx = 0.0f, dy = 0.0f;
-        scene3dCameraGroundMove(cam->yaw, across * step, ahead * step, &dx, &dy);
+        Scene3dFreeCamInput in = {};
+        in.dt = io.DeltaTime;
+        in.panAcross = across;
+        in.panAhead = ahead;
+        Scene3dFreeCam moved = {};
+        moved.x = s_view3dCam.x;
+        moved.y = s_view3dCam.y;
         /* Kept on the map, as the full screen map's centre is. */
-        s_view3dCam.x = SDL_clamp(s_view3dCam.x + dx, 0.0f, (float)MAP_ARRAY_SIZE);
-        s_view3dCam.y = SDL_clamp(s_view3dCam.y + dy, 0.0f, (float)MAP_ARRAY_SIZE);
+        scene3dFreeCamKeyMove(&moved, view3dRules(), &in, cam->yaw,
+                              scene3dCameraGroundSpan(cam));
+        s_view3dCam.x = moved.x;
+        s_view3dCam.y = moved.y;
     }
 
     if (s_view3dCam.returning && !inItem && haveTank) {
@@ -3952,12 +3980,18 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         }
         zoomSteps = 0;
     } else {
+        Scene3dFreeCamInput in = {};
+        in.dt = io.DeltaTime;
         if (keysFree) {
-            if (view3dKeyDown(keys.kiView3dSlideUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-            if (view3dKeyDown(keys.kiView3dSlideDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
+            if (view3dKeyDown(keys.kiView3dSlideUp))   in.tiltKeys += 1.0f;
+            if (view3dKeyDown(keys.kiView3dSlideDown)) in.tiltKeys -= 1.0f;
         }
         /* The controller's two slide bindings, held, at the keys' rate. */
-        slide += (float)inputGamepadGetView3dSlide() * io.DeltaTime * VIEW3D_KEY_RATE;
+        in.tiltKeys += (float)inputGamepadGetView3dSlide();
+        Scene3dFreeCam tilted = {};
+        tilted.slide = slide;
+        scene3dFreeCamApply(&tilted, view3dRules(), &in);
+        slide = tilted.slide;
         /* Zooming out past the furthest the camera goes carries on by
            raising it towards straight above, and zooming in from up there
            brings it back down behind the tank before it comes any nearer:
@@ -4031,8 +4065,10 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
         if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Right) &&
                 !ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-                scene3dViewLookBy(view, io.MouseDelta.x * VIEW3D_LOOK_PER_PIXEL,
-                                  io.MouseDelta.y * VIEW3D_LOOK_PER_PIXEL);
+                float yaw = 0.0f, pitch = 0.0f;
+                scene3dFreeCamLook(view3dRules(), io.MouseDelta.x,
+                                   io.MouseDelta.y, &yaw, &pitch);
+                scene3dViewLookBy(view, yaw, pitch);
             }
         } else {
             scene3dViewLookHold(view, false);

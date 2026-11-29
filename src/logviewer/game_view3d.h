@@ -50,6 +50,10 @@ extern "C" {
 
 struct Scene3dView;
 
+/* Plain C with nothing drawn, so every build of the viewer can name its
+ * types. */
+#include "../gui/sdl3/scene3d/scene3d_freecam.h"
+
 #define LV_VIEW3D_CAMERA_FOLLOW 0
 #define LV_VIEW3D_CAMERA_FREE   1
 /* The camera of a reel nobody steers: low, turning slowly round a tank, and
@@ -137,6 +141,13 @@ void  lv_view3dSetTankSmoke(bool on);
 void lv_view3dPan(float fromX, float fromY, float toX, float toY);
 /* Turns the free camera clockwise by radians. Changes to the free camera. */
 void lv_view3dTurn(float radians);
+/* This frame's mouse and keys on the camera (scene3d_freecam.h), by the
+ * rules the viewer and the lobby's replay share: a turning drag turns it
+ * (and changes to the free camera), the wheel tilts it or with the host's
+ * modifier zooms it, the tilt keys tilt it and the arrow keys drag the
+ * picture, pxScale being the scene's pixels per point. What changed, as
+ * SCENE3D_FREECAM_* bits. */
+unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in, float pxScale);
 /* Puts the camera over a point of the map, in squares. Changes to the free
  * camera. */
 void lv_view3dLookAt(float mapX, float mapY);
@@ -220,6 +231,12 @@ static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) 
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }
 static inline void lv_view3dTurn(float radians) { (void)radians; }
+static inline unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in,
+                                            float pxScale) {
+  (void)in;
+  (void)pxScale;
+  return 0;
+}
 static inline void lv_view3dLookAt(float mapX, float mapY) { (void)mapX; (void)mapY; }
 static inline int lv_view3dTankAt(float px, float py) {
   (void)px; (void)py;
