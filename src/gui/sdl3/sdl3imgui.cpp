@@ -2575,6 +2575,16 @@ static void renderSendMsgContent(ClientSim *cs) {
         if (ImGuiInputTextState *state = ImGui::GetInputTextState(ImGui::GetItemID()))
             state->SelectAll();
     }
+    /* A click on the map takes the caret out of the box but leaves this
+       window focused: ImGui drops focus on a click over no window only when
+       no item is active, and the box was active when the click came. Space
+       is ImGui's keyboard activate key, so the next Space put the caret
+       back in the box and the player found themselves typing. Drop the
+       focus as ImGui would have. */
+    if (ImGui::IsItemDeactivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        GImGui->HoveredWindow == nullptr) {
+        s_clearNavFocus = true;
+    }
 
     /* Send button with cooldown */
     bool inCooldown = (s_sendMsgCooldownEnd != 0 &&
