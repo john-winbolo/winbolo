@@ -155,6 +155,11 @@ bool inputGamepadIsViewPlayersEdge(void);      /* D-pad Right press, consumed on
    only: Steam Input has no action for it and reads 0. */
 int  inputGamepadGetView3dSlide(void);
 bool inputGamepadIsView3dToggleEdge(void);     /* 3D view press, consumed on read */
+/* Whether an event is a press of the 3D view binding: a button bound to it
+   going down, or a trigger bound to it crossing to pressed. For the screens
+   outside a game, whose loops do not hand events to inputGamepadProcessEvent
+   and so leave every other action's edge alone. Any pad's events count. */
+bool inputGamepadEventIsView3dToggle(const SDL_Event *e);
 
 /* --- Smart ping --- */
 /* Is the pie-menu binding held? The pie opens while it is and sends what the

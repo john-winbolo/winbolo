@@ -55,6 +55,8 @@ struct screenBulletsObj {
   BYTE wx;    /* X world offset inside the map square, 0-255. wx >> 4 == px */
   BYTE wy;    /* Y world offset inside the map square, 0-255. wy >> 4 == py */
   BYTE frame; /* Frame identifier type */
+  BYTE angle; /* A shell's full 0-255 travel angle, frame being the 16
+                 step version; 0 for an explosion */
 };
 
 /* Prototypes */
@@ -89,8 +91,10 @@ screenBullets screenBulletsCreate(void);
 *  frame - Frame identifer of the bullet
 *  wx    - X world offset inside the map square (wx >> 4 == px)
 *  wy    - Y world offset inside the map square (wy >> 4 == py)
+*  angle - A shell's full 0-255 travel angle (utilGetFineDir),
+*          0 for an explosion
 *********************************************************/
-void screenBulletsAddItem(screenBullets *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE frame, BYTE wx, BYTE wy);
+void screenBulletsAddItem(screenBullets *value, BYTE mx, BYTE my, BYTE px, BYTE py, BYTE frame, BYTE wx, BYTE wy, BYTE angle);
 
 /*********************************************************
 *NAME:          screenBulletsGetNumEntries
@@ -153,6 +157,18 @@ void screenBulletsGetItem(const screenBullets *value, int itemNum, BYTE *mx, BYT
 *  wy      - Y world offset inside the map square
 *********************************************************/
 void screenBulletsGetSubPixel(const screenBullets *value, int itemNum, BYTE *wx, BYTE *wy);
+
+/*********************************************************
+*NAME:          screenBulletsGetAngle
+*PURPOSE:
+*  Returns a specific item's full 0-255 travel angle: a
+*  shell's, or 0 for an explosion or an item not there
+*
+*ARGUMENTS:
+*  value   - Pointer to the screenBullets data structure
+*  itemNum - The item number to get
+*********************************************************/
+BYTE screenBulletsGetAngle(const screenBullets *value, int itemNum);
 
 #endif /* SCREENBULLETS_H */
 

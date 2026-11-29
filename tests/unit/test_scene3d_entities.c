@@ -285,6 +285,35 @@ int run_scene3d_entities_lists(void) {
     UT_ASSERT(out[2].kind == SCENE3D_MODEL_EXPLOSION && out[2].param == 7);
     UT_ASSERT(out[2].param < SCENE3D_EXPLOSION_STAGES);
 
+    /* With free steering a shell flies at any of 256 angles, and the frame
+     * is only the nearest sixteenth of a turn. A shell listed with its full
+     * angle faces that angle, anywhere in the frame's sixteenth (57..72 for
+     * SHELL_DIR4, as utilGetDir rounds); an angle outside it is a list that
+     * gave the frame alone, and the frame is used. */
+    {
+        static const struct { BYTE angle; BYTE facing; } kShell[] = {
+            { BRADIANS_EAST + 7, BRADIANS_EAST + 7 },
+            { BRADIANS_EAST - 7, BRADIANS_EAST - 7 },
+            { BRADIANS_EAST + 8, BRADIANS_EAST + 8 },
+            { BRADIANS_EAST - 8, BRADIANS_EAST },
+            { BRADIANS_EAST + 9, BRADIANS_EAST },
+            { 0, BRADIANS_EAST },
+        };
+        size_t i;
+        for (i = 0; i < sizeof(kShell) / sizeof(kShell[0]); i++) {
+            float want = scene3dEntityHeadingFromAngle(kShell[i].facing);
+            shell.angle = kShell[i].angle;
+            count = scene3dEntitiesBuild(out, 16, NULL, NULL, &bullets, om,
+                                         NULL);
+            UT_ASSERT(count == 3 && out[0].kind == SCENE3D_MODEL_SHELL);
+            UT_ASSERT_MSG(fabsf(out[0].heading - want) < 1e-6f,
+                          "a SHELL_DIR4 shell at angle %d faces %f, "
+                          "expected %f", (int)kShell[i].angle,
+                          (double)out[0].heading, (double)want);
+        }
+        shell.angle = 0;
+    }
+
     /* All three lists together come out tanks, builders, shells; a short
      * array is filled and the full count still comes back. */
     count = scene3dEntitiesBuild(out, 16, &tanks, &lgms, &bullets, om, NULL);

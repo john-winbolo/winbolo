@@ -145,7 +145,7 @@ static bool feedSquares(ServerSim *sim, int x0, int y0, int x1, int y1,
   return changed;
 }
 
-static void addBullet(WORLD x, WORLD y, BYTE frame) {
+static void addBullet(WORLD x, WORLD y, BYTE frame, BYTE angle) {
   if (s_bulletCount >= BG3D_MAX_BULLETS) {
     return;
   }
@@ -157,6 +157,7 @@ static void addBullet(WORLD x, WORLD y, BYTE frame) {
   n->px = (BYTE)(n->wx >> 4);
   n->py = (BYTE)(n->wy >> 4);
   n->frame = frame;
+  n->angle = angle;
 }
 
 /* The next tank after `from` that is alive, or -1. */
@@ -323,7 +324,8 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot) {
   int count = serverSimGetShellSnapshot(sim, shells, 256);
   for (int i = 0; i < count && i < 256; i++) {
     addBullet(shells[i].x, shells[i].y,
-              (BYTE)(SHELL_DIR0 + utilGetDir(shells[i].angle)));
+              (BYTE)(SHELL_DIR0 + utilGetDir(shells[i].angle)),
+              utilGetFineDir(shells[i].angle));
   }
   count = serverSimGetExplosionSnapshot(sim, explosions, 128);
   for (int i = 0; i < count && i < 128; i++) {
@@ -332,11 +334,12 @@ void bgGame3dFeed(ServerSim *sim, const int box[4], BYTE preferSlot) {
       continue;
     }
     addBullet((WORLD)(((WORLD)e->mx << 8) + ((WORLD)e->px << 4)),
-              (WORLD)(((WORLD)e->my << 8) + ((WORLD)e->py << 4)), e->length);
+              (WORLD)(((WORLD)e->my << 8) + ((WORLD)e->py << 4)), e->length,
+              0);
   }
   count = serverSimGetTankExplosionSnapshot(sim, tankExplosions, 64);
   for (int i = 0; i < count && i < 64; i++) {
-    addBullet(tankExplosions[i].x, tankExplosions[i].y, SHELL_EXPLOSION1);
+    addBullet(tankExplosions[i].x, tankExplosions[i].y, SHELL_EXPLOSION1, 0);
   }
   s_fed = true;
 }

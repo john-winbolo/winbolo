@@ -56,6 +56,7 @@ extern "C" {
 #include "spec_delay.h"  /* HOSTING_SPEC_DELAY_MAX_SECS — hosting spectator delay */
 #include "playername_validate.h"
 #include "../bg_game.h"
+#include "../view3d_switch.h"
 #include "../skin_source.h"
 #include "../skin_preview.h"
 #include "../gfx_settings.h"
@@ -1174,7 +1175,8 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
         }
         ImGui::EndDisabled();
         view3dHelpTooltip("Shows the game in 3D with a camera that follows your "
-                         "tank. F3 switches it in a game; Page Up and Page Down "
+                         "tank. F3 switches it, on the menu and in the lobby as "
+                         "in a game; Page Up and Page Down "
                          "move the camera between behind the tank and straight "
                          "above it, and the map's zoom keys, or Ctrl with the "
                          "mouse wheel, bring it nearer or further, going on up "
@@ -2896,6 +2898,9 @@ static void settingsShowLoop(bool inEditor) {
         Uint64 frameCapStart = dialogFrameCapBegin();
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            /* The 2D/3D switch, as in a game; the background game follows
+               the setting it changes. */
+            sdl3ImguiView3dSwitchEvent(&ev);
             ImGui_ImplSDL3_ProcessEvent(&ev);
             dialogHandleGamepadCancelEvent(window, &ev);
             if (dialogHandleDevicePresetEvent(window, &ev)) continue;
@@ -3212,6 +3217,7 @@ static void settingsShowLoop(bool inEditor) {
         ImGui::End(); /* ##SettingsPanel */
         ImGui::End(); /* ##SettingsBg */
 
+        sdl3ImguiView3dSwitchNotice();
         dialogDrawNavOutline();
         keyboardUpdate();   /* controller text entry for this dialog's fields */
         ImGui::Render();

@@ -217,6 +217,7 @@ typedef struct LobbyIconCache {
     SDL_Texture  *play;
     SDL_Texture  *pause;
     SDL_Texture  *openWindow;
+    SDL_Texture  *autoCamera;
     bool          attempted;
     /* The renderer instance the icons above were created against. SDL_Texture
      * is tied to the renderer that created it, so if the renderer instance

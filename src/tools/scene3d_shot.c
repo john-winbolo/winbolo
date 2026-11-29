@@ -1987,6 +1987,8 @@ typedef struct Options {
                              it had a builder */
   int         groundThreads; /* the builder's threads, or -1 for as many as
                                 the game's view has */
+  bool        playAim;    /* in place of the play: the player's tank on the
+                             road facing --heading, firing along it */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   float       enemyX, enemyZ;
   int         enemyAngle;
@@ -2123,6 +2125,9 @@ static int usage(void) {
           "       frame's thread, as the view did before its builder;\n"
           "       --ground-threads N gives the builder N threads (0:\n"
           "       on the frame's thread, one a frame)\n"
+          "       --aim the player's tank on the road facing --heading,\n"
+          "       which need not be one of the sixteen frames, firing\n"
+          "       twice along it\n"
           "       --enemy x,z,angle stands one more enemy tank there\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
@@ -2198,6 +2203,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playHits = false;
   o->syncChunks = false;
   o->groundThreads = -1;
+  o->playAim = false;
   o->enemyGiven = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
@@ -2344,6 +2350,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-ahead") == 0) {
       o->noAhead = true;
+      continue;
+    }
+    if (strcmp(arg, "--aim") == 0) {
+      o->playAim = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -3110,6 +3120,46 @@ static void fightLists(float t, screenTanks *tanks,
     float since = fmodf(t + (float)i * (FIGHT_EVERY / (float)FIGHT_GUNS),
                         FIGHT_EVERY);
     playShot(since, 0.0f, x, z, (i * 7) % 16, shot, &b);
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
+/* The --aim play: the player's tank stands on the road facing `angle`
+ * (0..255, clockwise from north), which need not be one of the sixteen
+ * frames, and fires at 0.2 s and again at 0.9 s along that angle at 7
+ * squares a second. A shell is listed as the game lists one: its frame the
+ * nearest of the sixteen, its angle the full one. self is the tank. */
+static void aimLists(float t, int angle, screenTanks *tanks,
+                     struct screenBulletsObj shot[6], screenBullets *bullets,
+                     float self[3]) {
+  const float fireAt[2] = {0.2f, 0.9f};
+  float heading = (float)angle * 6.2831853f / 256.0f;
+  float fx = sinf(heading), fz = -cosf(heading);
+  int b = 0;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = 41.5f;
+  self[1] = 41.2f;
+  self[2] = heading;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < 2; i++) {
+    float run = 0.55f + 7.0f * (t - fireAt[i]);
+    if (t < fireAt[i] || t >= fireAt[i] + 0.5f) continue;
+    playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+              self[0] + fx * run, self[1] + fz * run);
+    shot[b].frame = (BYTE)(SHELL_DIR0 + (((angle + 7) / 16) & 15));
+    shot[b].angle = (BYTE)angle;
+    b++;
   }
   for (int i = 0; i < b; i++) {
     shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
@@ -3936,6 +3986,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       changed = hitsLists(t, o->playStep, (float)map->focusX + 0.5f,
                           (float)map->focusY + 0.5f, map, &tanks, hits,
                           &bullets, self);
+      lgms = NULL;
+    } else if (o->playAim) {
+      aimLists(t, o->heading, &tanks, shot, &bullets, self);
       lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);

@@ -908,6 +908,31 @@ int inputGamepadGetView3dSlide(void) {
   return up ? 1 : -1;
 }
 
+bool inputGamepadEventIsView3dToggle(const SDL_Event *e) {
+  /* Each trigger's state as these events last left it, kept apart from the
+     game's own so neither reads an edge the other has seen. */
+  static bool s_triggerDown[2] = { false, false };
+  if (!e) return false;
+  seedBindingsIfNeeded();
+  const GamepadActionBindings *ab = &s_bindings.b[GP_ACT_VIEW3D_TOGGLE];
+  if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+    return (ab->pri.kind == GP_BIND_BUTTON && ab->pri.code == e->gbutton.button) ||
+           (ab->sec.kind == GP_BIND_BUTTON && ab->sec.code == e->gbutton.button);
+  }
+  if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+      (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+       e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+    int slot = (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) ? 0 : 1;
+    bool nowDown = (float)e->gaxis.value * AXIS_NORM > TRIGGER_THRESHOLD;
+    bool wasDown = s_triggerDown[slot];
+    s_triggerDown[slot] = nowDown;
+    if (!nowDown || wasDown) return false;
+    return (ab->pri.kind == GP_BIND_TRIGGER && ab->pri.code == (int)e->gaxis.axis) ||
+           (ab->sec.kind == GP_BIND_TRIGGER && ab->sec.code == (int)e->gaxis.axis);
+  }
+  return false;
+}
+
 bool inputGamepadIsView3dToggleEdge(void) {
   bool v = s_view3dToggleEdge;
   s_view3dToggleEdge = false;

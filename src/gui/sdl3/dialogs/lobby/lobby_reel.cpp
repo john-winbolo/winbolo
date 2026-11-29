@@ -62,6 +62,7 @@ extern "C" {
 #include "client_sim.h"   /* ClientSim / ClientLobbySlot, the round-log getters and CLIENT_ROUND_LOG_*; RoundStatsSummary + ROUND_STATS_LOGKEY_LEN */
 #include "client_net.h"   /* clientSimNetSendRoundLogRequest — the ask that starts a transfer */
 #include "../../sdl3draw.h"      /* sdl3DrawGetWindow / sdl3DrawGetRenderer — what the viewer draws into */
+#include "../../view3d_switch.h" /* sdl3ImguiView3dSwitch — the view button changes the 3D View setting */
 #include "../../macos_pinch.h"   /* macOSPinchZoomConsume — trackpad pinch over the reel */
 #include "../../../lang.h"       /* langGetText / langGetTextFmt / MessageArgs / STR_DLGLOBBY_REEL_* / STR_LV_* */
 #include "../../../gamefront.h"  /* gameFrontHasLocalServer — only a round this process recorded plays from file */
@@ -660,11 +661,6 @@ static void lobbyReelDrawTankLabels(ImVec2 imgMin, ImVec2 imgSize,
     dl->PopClipRect();
 }
 
-/* The view the player picked with the reel's view button, kept for the rest
- * of the session; until then the game's own 3D View setting decides
- * (lobby_reel_view.h). Not part of LobbyReelState, which each reel clears. */
-static int s_reelViewChoice = LOBBY_REEL_VIEW_UNSET;
-
 /* Whether the reel can be drawn in 3D here. The game's own check of whether a
  * view can be made on this device is made once; the reel draws on the same
  * device and goes by it. */
@@ -672,9 +668,11 @@ static bool lobbyReelCan3d(void) {
     return lv_view3dAvailable() && sdl3DrawScene3dAvailable();
 }
 
+/* The game's own 3D View setting decides, read every frame, so the view
+ * key and the reel's button change the picture at once (lobby_reel_view.h). */
 static bool lobbyReelWants3d(void) {
-    return lobbyReelViewShown(s_reelViewChoice, gameFrontView3d,
-                              lobbyReelCan3d()) == LOBBY_REEL_VIEW_3D;
+    return lobbyReelViewShown(gameFrontView3d, lobbyReelCan3d()) ==
+           LOBBY_REEL_VIEW_3D;
 }
 
 /* The reel as a 3D scene, when the 3D view is the one shown and the renderer
@@ -999,8 +997,9 @@ static void lobbyReelViewButtons(bool gifTakes2d) {
         ImGui::BeginDisabled(gifTakes2d);
         if (ImGui::Button(langGetText(shows3d ? STR_DLGLOBBY_REEL_VIEW_2D
                                               : STR_DLGLOBBY_REEL_VIEW_3D))) {
-            s_reelViewChoice = lobbyReelViewPressed(s_reelViewChoice,
-                                                    gameFrontView3d, can3d);
+            /* The 3D view key's switch: the setting changes, here and for
+               the menu and the next game. */
+            sdl3ImguiView3dSwitch();
         }
         ImGui::EndDisabled();
         lobbyReelWrappedTooltip(langGetText(shows3d
@@ -1011,7 +1010,20 @@ static void lobbyReelViewButtons(bool gifTakes2d) {
     ImGui::SameLine();
     const bool player = s_reel.camera.player;
     ImGui::BeginDisabled(!player);
-    if (ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM))) {
+    /* A camera glyph the size of play and pause, with the written label kept
+     * for when the icon did not load; the tooltips below say what it does. */
+    SDL_Texture *camIcon = lobbyIcons()->autoCamera;
+    bool camClicked;
+    if (camIcon) {
+        camClicked = ImGui::ImageButton(
+            "##reelautocam", (ImTextureID)camIcon,
+            ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()),
+            ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0),
+            ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    } else {
+        camClicked = ImGui::Button(langGetText(STR_DLGLOBBY_REEL_AUTO_CAM));
+    }
+    if (camClicked) {
         bool give2d = false, give3d = false;
         lobbyReelCameraGiveBack(&s_reel.camera, &give2d, &give3d);
         if (give3d) lv_view3dReelGiveBack();

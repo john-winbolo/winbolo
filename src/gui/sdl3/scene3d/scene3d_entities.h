@@ -42,7 +42,11 @@
  *             sprite drawn from its corner.
  *    Shell    frames SHELL_DIR0..SHELL_DIR15 are a shell in
  *             flight at exactly the listed point, facing
- *             frame * 1/16 turn. Frames SHELL_EXPLOSION1
+ *             its angle (0..255, clockwise from north) when
+ *             that is within the frame's sixteenth of a
+ *             turn, as the game lists it, and frame * 1/16
+ *             turn when it is not (a list that gives the
+ *             frame alone). Frames SHELL_EXPLOSION1
  *             (8, drawn first) down to SHELL_EXPLOSION8 (1)
  *             are an explosion, a whole-square sprite drawn
  *             from its corner.

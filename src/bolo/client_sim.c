@@ -4315,7 +4315,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ss->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, swx, swy);
+                             spx, spy, sframe, swx, swy,
+                             utilGetFineDir((TURNTYPE)ss->angle));
       }
     }
   } else {
@@ -4342,7 +4343,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
         spy = (BYTE)conv;
         sframe = (BYTE)(utilGetDir((TURNTYPE)ps->angle) + SHELL_START_EXPLODE + 1);
         screenBulletsAddItem(sb, (BYTE)(smx - originX), (BYTE)(smy - originY),
-                             spx, spy, sframe, (BYTE)sx, (BYTE)sy);
+                             spx, spy, sframe, (BYTE)sx, (BYTE)sy,
+                             utilGetFineDir((TURNTYPE)ps->angle));
       }
     }
   }
@@ -4370,7 +4372,8 @@ void clientSimBuildShellList(ClientSim *cs, screenBullets *sb,
       ppy = (BYTE)conv;
       pframe = (BYTE)(utilGetDir(ps->angle) + SHELL_START_EXPLODE + 1);
       screenBulletsAddItem(sb, (BYTE)(pmx - originX), (BYTE)(pmy - originY),
-                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y);
+                           ppx, ppy, pframe, (BYTE)ps->x, (BYTE)ps->y,
+                           utilGetFineDir(ps->angle));
     }
   }
 }
@@ -4599,7 +4602,8 @@ static void overviewViewFilterEntities(const OverviewMap *om, BYTE me,
     screenBulletsGetItem(allSb, bullet, &mx, &my, &px, &py, &frame);
     if (!overviewSquareIsLive(om, mx, my)) continue;
     screenBulletsGetSubPixel(allSb, bullet, &wx, &wy);
-    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy);
+    screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy,
+                         screenBulletsGetAngle(allSb, bullet));
   }
 }
 

@@ -77,6 +77,7 @@ extern "C" {
 
 /* Our own header */
 #include "sdl3imgui.h"
+#include "view3d_switch.h"
 #include "input_gate.h"
 #include "sdl3draw.h"
 #include "overview_view.h"
@@ -2002,6 +2003,49 @@ static void view3dToggle(void) {
     s_view3dNoticeUntil = SDL_GetTicks() + VIEW3D_NOTICE_MS;
 }
 
+/* The same switch on the screens outside a game (view3d_switch.h). */
+extern "C" void sdl3ImguiView3dSwitch(void) {
+    view3dToggle();
+}
+
+extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
+    if (ev == nullptr || !view3dOffered()) return false;
+    bool key = false;
+    if (ev->type == SDL_EVENT_KEY_DOWN && !ev->key.repeat) {
+        keyItems keys;
+        windowGetKeys(&keys);
+        key = keys.kiView3d > 0 && (int)ev->key.scancode == keys.kiView3d;
+    }
+    bool pad = !key && inputGamepadEventIsView3dToggle(ev);
+    if (!key && !pad) return false;
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantTextInput) {
+        return false;
+    }
+    if (imguiKeySetupIsCapturingInGameKey() || imguiKeySetupIsCapturingInGamePad()) {
+        return false;
+    }
+    /* A key still held when a game opens is not a second press there. */
+    if (key) s_view3dKeyWasDown = true;
+    view3dToggle();
+    return true;
+}
+
+extern "C" void sdl3ImguiView3dSwitchNotice(void) {
+    if (s_view3dNoticeText == nullptr || SDL_GetTicks() >= s_view3dNoticeUntil) {
+        return;
+    }
+    ImGuiIO    &io   = ImGui::GetIO();
+    ImDrawList *dl   = ImGui::GetForegroundDrawList();
+    ImVec2      size = ImGui::CalcTextSize(s_view3dNoticeText);
+    const float pad  = ImGui::GetFontSize() * 0.5f;
+    ImVec2      pos(SDL_floorf((io.DisplaySize.x - size.x) * 0.5f),
+                    SDL_floorf(ImGui::GetFontSize() + pad));
+    dl->AddRectFilled(ImVec2(pos.x - pad, pos.y - pad * 0.6f),
+                      ImVec2(pos.x + size.x + pad, pos.y + size.y + pad * 0.6f),
+                      IM_COL32(0, 0, 0, 200), 4.0f);
+    dl->AddText(pos, IM_COL32(255, 255, 255, 255), s_view3dNoticeText);
+}
+
 /* The menu's Save Picture: the scene of the next frame, without the panels,
  * as a PNG in <pref folder>/clips, where the GIFs go. The message that says
  * where comes up when it is written (view3dFrame). */
@@ -2110,7 +2154,10 @@ static void view3dRestoreWindow(ClientSim *cs) {
 }
 
 /* Once a frame in a game: the switch key, bringing the view in line with the
- * setting, and the message that says why the view did not come up. */
+ * setting, and the message that says why the view did not come up. The key
+ * changes the setting in every state of the game's frame, as it does on the
+ * screens outside a game (view3d_switch.h); the view follows it once the game
+ * is running. */
 static void view3dFrame(ClientSim *cs) {
     bool running = (cs != nullptr && clientSimIsRunning(cs));
     ImGuiIO &io = ImGui::GetIO();
@@ -2120,7 +2167,7 @@ static void view3dFrame(ClientSim *cs) {
     /* The controller's binding is read every frame so a press made outside
        a game is not kept for the next one. */
     bool padPressed = inputGamepadIsView3dToggleEdge();
-    if (running && view3dOffered() && !io.WantTextInput &&
+    if (view3dOffered() && !io.WantTextInput &&
         !imguiKeySetupIsCapturingInGameKey() &&
         ((keyDown && !s_view3dKeyWasDown) || padPressed)) {
         view3dToggle();
@@ -3824,6 +3871,14 @@ static void view3dInput(ClientSim *cs, bool onMap, float rx, float ry, float rw,
     }
     dl->PopClipRect();
 }
+#else
+/* No 3D view in this build, so nothing to switch (view3d_switch.h). */
+extern "C" void sdl3ImguiView3dSwitch(void) {}
+extern "C" bool sdl3ImguiView3dSwitchEvent(const SDL_Event *ev) {
+    (void)ev;
+    return false;
+}
+extern "C" void sdl3ImguiView3dSwitchNotice(void) {}
 #endif /* WINBOLO_SCENE3D */
 
 /* -------------------------------------------------------

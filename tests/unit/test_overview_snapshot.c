@@ -326,7 +326,8 @@ static void snapOldFilter(const OverviewMap *om, BYTE me, bool selfAlive,
         screenBulletsGetItem(allSb, bullet, &mx, &my, &px, &py, &frame);
         if (!overviewEntityIsVisible(om, mx, my)) continue;
         screenBulletsGetSubPixel(allSb, bullet, &wx, &wy);
-        screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy);
+        screenBulletsAddItem(outSb, mx, my, px, py, frame, wx, wy,
+                             screenBulletsGetAngle(allSb, bullet));
     }
 }
 
@@ -391,7 +392,9 @@ static bool snapBulletsEqual(const screenBullets *a, const screenBullets *b) {
         screenBulletsGetSubPixel(a, count, &awx, &awy);
         screenBulletsGetSubPixel(b, count, &bwx, &bwy);
         if (amx != bmx || amy != bmy || apx != bpx || apy != bpy ||
-            aframe != bframe || awx != bwx || awy != bwy) {
+            aframe != bframe || awx != bwx || awy != bwy ||
+            screenBulletsGetAngle(a, count) !=
+                screenBulletsGetAngle(b, count)) {
             return FALSE;
         }
     }
