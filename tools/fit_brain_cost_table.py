@@ -26,12 +26,19 @@ FIT_UNITS = list(range(0, 98))   # pt2 sections + A* pops + Dijkstra pops
 
 # name, speed (x desktop CPU ms), runners (brain threads incl. producer),
 # measured?, note. Serial ms = the desktop's measured serial ms x speed.
+# The first profile is the speed 1.0 one: the log's model column when the
+# model clock is off.
+#
+# Each profile is one real machine. Speed = (sum of thread CPU ms) / (sum of
+# desktop-table model ms) over all thinks of the calibration game (Chew Toy
+# 3, 4v4, seed 20261125, lua seed 42, -brain-no-budget-kill, 12000 ticks,
+# model clock off), divided by the same ratio on the desktop (mean of two
+# desktop games). Runners = the -threads of that game = the machine's
+# logical cores. Measured 2026-11-29 at 6514f4530.
 PROFILES = [
-    ("desktop",  1.0, 12, True,  "the calibration host (this fit)"),
-    ("strong",   0.6, 16, False, "a faster host: 0.6x desktop CPU per think, 16 runners (guess)"),
-    ("weak",     3.0,  2, False, "a slow host: 3x desktop CPU per think, 2 runners (guess)"),
-    ("laptop25", 2.0,  4, False, "Lenovo 192.168.0.25 placeholder, NOT MEASURED"),
-    ("laptop58", 2.0,  4, False, "Acer 192.168.0.58 placeholder, NOT MEASURED"),
+    ("strong", 1.00, 12, True, "desktop Ryzen 5 5600 6c/12t, Windows 10 (the calibration host)"),
+    ("medium", 1.27,  4, True, "basement Bot Host .130 i5-6600 4c/4t, Linux (measured 1.268)"),
+    ("weak",   2.32,  4, True, "Acer laptop .58 i5-3317U 2c/4t, Linux Mint 20.3 (measured 2.318)"),
 ]
 
 
@@ -131,7 +138,11 @@ def main():
     w(" * Profiles: speed > 1 = a SLOWER host (model ms x speed); runners = brain")
     w(" * threads incl. the producer; serial ms = desktop serial ms x speed.")
     for n, sp, ru, meas, note in PROFILES:
-        w(" *   %-9s speed %.2f runners %2d  %s" % (n, sp, ru, note))
+        w(" *   %-7s speed %.2f runners %2d  %s" % (n, sp, ru, note))
+    w(" * Speed per machine = sum thread CPU ms / sum desktop-table model ms over")
+    w(" * the calibration game (model clock off), over the same ratio on the")
+    w(" * desktop. Runners = that game's -threads = the logical cores. Profiles")
+    w(" * measured 2026-11-29 at 6514f4530 (see PROFILES in the script).")
     w(" */")
     w("#ifndef BRAIN_COST_TABLE_H")
     w("#define BRAIN_COST_TABLE_H")

@@ -100,7 +100,7 @@ typedef struct {
     uint32_t hook;
     int      gcKb;
     int      dead;       /* the tank was dead this think */
-    uint64_t modelNs;    /* this think's model ns (the chosen profile; desktop when off) */
+    uint64_t modelNs;    /* this think's model ns (the chosen profile; strong, speed 1.0, when off) */
     uint32_t u[BU_N];
 } BotModelClockRec;
 static BotModelClockRec s_mc[MAX_TANKS];
@@ -123,7 +123,7 @@ static double s_mcCpuPerMs = 1.0;   /* cycles per ms (Windows), ns per ms else *
  * brain reads the tick's model time. */
 #include "brain_cost_table.h"
 int g_modelClockOn = 0;
-static const BctProfile *s_mcProfile = &kBctProfiles[0];  /* desktop: the log's model column when off */
+static const BctProfile *s_mcProfile = &kBctProfiles[0];  /* strong (speed 1.0): the log's model column when off */
 static BU_TLS int      t_mcInThink;
 static BU_TLS int      t_mcDead;
 static BU_TLS uint64_t t_mcBaseNs;
@@ -223,7 +223,7 @@ static void botMcInit(void) {
                 s_mcProfile->name, s_mcProfile->speedMilli, s_mcProfile->runners,
                 s_mcProfile->serialUs, s_mcProfile->measured, BCT_CALIB_HOST, BCT_CALIB_COMMIT);
     } else {
-        fprintf(s_mcLog, "# model clock off: model_us = the desktop profile's model (log only), tgt_ms = the real target\n");
+        fprintf(s_mcLog, "# model clock off: model_us = the strong (speed 1.0) profile's model (log only), tgt_ms = the real target\n");
     }
     fprintf(s_mcLog, "# tick bot wall_ms cpu_ms hook gc_kb dead model_us tgt_ms tier dbl_parts u...\n");
     {
