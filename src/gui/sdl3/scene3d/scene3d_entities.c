@@ -391,6 +391,9 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_HURT_THIN_1   0.22f
 #define FX_HURT_TRAIL    0.30f /* squares a second it is pushed back off the
                                   hull, so it streams behind a moving tank */
+#define FX_OWN_SMOKE_SHRINK 0.45f /* the player's own smoke, thinned by c
+                                     with the eye close, is drawn this
+                                     times c smaller (scene3dOwnSmokeCut) */
 /* Its shade, by how hurt: pale, grey from FX_HURT_GREY on, nearly black
  * from FX_HURT_BLACK on. Three shades, so a drawer that keeps a model of
  * each colour keeps three. With the classic 40 armour and SCENE3D_SMOKE_FROM
@@ -607,6 +610,8 @@ typedef struct FxPuff {
   uint8_t rgba[4];
   bool    hurt;     /* smoke from a damaged tank */
   bool    dust;     /* dust from tracks at ultra quality (SCENE3D_PUFF_DUST) */
+  bool    own;      /* and that tank the player's own */
+  float   share;    /* how hurt that tank was, as fxHurtShare */
   float   thin;     /* 0..1, how far into its fading it was born */
   /* At ultra quality: drawn as a billow of smoke (SCENE3D_PUFF_BILLOW), how
      quickly its drift along the ground dies away (a share a second) and how
@@ -838,6 +843,10 @@ struct Scene3dEntityState {
   float    selfHeading; /* and which way it faced */
   float    selfWreckAt; /* the clock when the player's own tank blew up */
   float    selfWreckPos[3];
+  /* Where the eye is (scene3dEntitiesSetEyeIn), and whether it is known:
+     the own tank's smoke is thinned with the eye close to it. */
+  float    eye[3];
+  bool     eyeKnown;
   /* The ground this state's heights are read from: a view's own record of
      its map, or NULL for the one the process keeps. */
   const Scene3dGroundSeen *ground;
@@ -1131,6 +1140,31 @@ void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
 
 void scene3dEntitiesSetDamage(const float *damage, int count) {
   scene3dEntitiesSetDamageIn(NULL, damage, count);
+}
+
+void scene3dEntitiesSetEyeIn(Scene3dEntityState *state, const float eye[3]) {
+  Scene3dEntityState *es = fxOf(state);
+  es->eyeKnown = eye != NULL && isfinite(eye[0]) && isfinite(eye[1]) &&
+                 isfinite(eye[2]);
+  if (es->eyeKnown) memcpy(es->eye, eye, sizeof(es->eye));
+}
+
+void scene3dEntitiesSetEye(const float eye[3]) {
+  scene3dEntitiesSetEyeIn(NULL, eye);
+}
+
+float scene3dOwnSmokeCut(float distance, float share) {
+  float close, most;
+  if (!(distance < SCENE3D_OWN_SMOKE_CLEAR_FROM)) return 0.0f;
+  close = (SCENE3D_OWN_SMOKE_CLEAR_FROM - distance) /
+          (SCENE3D_OWN_SMOKE_CLEAR_FROM - SCENE3D_OWN_SMOKE_THINNEST);
+  if (close > 1.0f) close = 1.0f;
+  close = close * close * (3.0f - 2.0f * close);
+  if (!(share > 0.0f)) share = 0.0f;
+  if (share > 1.0f) share = 1.0f;
+  most = SCENE3D_OWN_SMOKE_CUT_LEAST +
+         (SCENE3D_OWN_SMOKE_CUT_MOST - SCENE3D_OWN_SMOKE_CUT_LEAST) * share;
+  return close * most;
 }
 
 /* Takes the smoke of damaged tanks out of the air: after a pause it would
@@ -1531,6 +1565,8 @@ static FxPuff *fxAddPuff(Scene3dEntityState *es,
   memcpy(p->rgba, rgba, 4);
   p->hurt = false;
   p->dust = false;
+  p->own = false;
+  p->share = 0.0f;
   p->thin = 0.0f;
   p->billow = false;
   p->drag = 0.0f;
@@ -1586,6 +1622,8 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
   s->drift[0] -= fx * FX_HURT_TRAIL;
   s->drift[2] -= fz * FX_HURT_TRAIL;
   s->hurt = true;
+  s->own = (p->flags & SCENE3D_ENT_SELF) != 0;
+  s->share = share;
   s->thin = fxMix(FX_HURT_THIN_0, FX_HURT_THIN_1, share);
   t->hurtIn = fxMix(FX_HURT_EVERY_0, FX_HURT_EVERY_1, share) *
               (0.8f + 0.4f * fxRandom(es));
@@ -5675,7 +5713,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     FxPuff *f = &es->puff[i];
     Scene3dPlacement *p;
-    float part;
+    float part, scale;
     if (!f->used) continue;
     f->age += dt;
     /* A damaged tank's smoke is not had at low quality, even what was in
@@ -5690,6 +5728,24 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     f->pos[1] += f->drift[1] * dt;
     f->pos[2] += f->drift[2] * dt;
     part = f->thin + (1.0f - f->thin) * (f->age / f->life);
+    scale = f->scale;
+    if (f->own && es->eyeKnown) {
+      /* The player's own smoke, with the eye pulled in close behind the
+         tank, is drawn further into its fading and smaller, so the view
+         past it stays clear. It is measured from the tank, not the puff,
+         so a puff drifting back towards the eye at the usual distance is
+         drawn as ever. The billows of a badly hurt tank at ultra quality
+         are thinned the same way. */
+      float dx = es->eye[0] - es->selfPos[0];
+      float dy = es->eye[1] - es->selfPos[1];
+      float dz = es->eye[2] - es->selfPos[2];
+      float cut = scene3dOwnSmokeCut(sqrtf(dx * dx + dy * dy + dz * dz),
+                                     f->share);
+      if (cut > 0.0f) {
+        part += (1.0f - part) * cut;
+        scale *= 1.0f - FX_OWN_SMOKE_SHRINK * cut;
+      }
+    }
     if (f->billow) {
       /* Slowing to the wind's pace along the ground, growing quickly at
          first. */
@@ -5705,7 +5761,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                   f->rgba);
       memcpy(p->pos, f->pos, sizeof(p->pos));
       p->heading = f->heading;
-      p->scale = f->scale * (1.0f + f->grow * (1.0f - expf(-f->age / 0.7f)));
+      p->scale = scale * (1.0f + f->grow * (1.0f - expf(-f->age / 0.7f)));
       continue;
     }
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
@@ -5716,7 +5772,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 f->rgba);
     memcpy(p->pos, f->pos, sizeof(p->pos));
     p->heading = f->heading;
-    p->scale = f->scale;
+    p->scale = scale;
   }
 
   if (om != NULL) {

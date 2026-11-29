@@ -699,7 +699,63 @@ static SDL_Texture *lobbyReelScene3d(ImVec2 rect, bool wanted) {
     lv_view3dSetBaseBeams(gameFrontView3dHudBaseBeams);
     float fb = ImGui::GetIO().DisplayFramebufferScale.x;
     if (fb <= 0.0f) fb = 1.0f;
+    /* Zoomed out past the furthest, the 2D reel takes over (scene3d's
+     * change to the 2D map): once it is the whole picture the scene is not
+     * drawn, and the 2D reel is. */
+    lv_view3dSetPixelScale(fb);
+    lv_view3dHandoverFrame((float)(int)(rect.x * fb), (float)(int)(rect.y * fb));
+    if (!lv_view3dSceneShown()) {
+        return NULL;
+    }
     return lv_view3dReelFrame((int)(rect.x * fb), (int)(rect.y * fb));
+}
+
+/* A frame of the fade from the 3D reel to the 2D one or back: the 2D slice
+ * the 2D reel would show, drawn as it would be into a picture the size of
+ * the scene's, and the scene over it by its share. NULL when the picture
+ * cannot be made, and the scene is shown alone. */
+static SDL_Texture *s_reelFadeTex = NULL;
+static int          s_reelFadeW = 0, s_reelFadeH = 0;
+
+static SDL_Texture *lobbyReelFadeFrame(SDL_Texture *scene, void *tex, int srcX,
+                                       int srcY, int srcW, int srcH,
+                                       ImVec2 rect) {
+    SDL_Renderer *renderer = sdl3DrawGetRenderer();
+    float fb = ImGui::GetIO().DisplayFramebufferScale.x;
+    if (fb <= 0.0f) fb = 1.0f;
+    const int w = (int)(rect.x * fb), h = (int)(rect.y * fb);
+    if (renderer == NULL || tex == NULL || w < 1 || h < 1) return NULL;
+    if (s_reelFadeTex == NULL || s_reelFadeW != w || s_reelFadeH != h) {
+        if (s_reelFadeTex != NULL) SDL_DestroyTexture(s_reelFadeTex);
+        s_reelFadeTex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                          SDL_TEXTUREACCESS_TARGET, w, h);
+        s_reelFadeW = w;
+        s_reelFadeH = h;
+        if (s_reelFadeTex == NULL) return NULL;
+    }
+    SDL_Texture *before = SDL_GetRenderTarget(renderer);
+    if (!SDL_SetRenderTarget(renderer, s_reelFadeTex)) return NULL;
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+    /* The slice as the 2D reel draws it: from the sub-square pan, each
+     * source pixel zoom points across. */
+    const float zoom = lvEmbedGetZoomLevel() > 0.0f ? lvEmbedGetZoomLevel() : 1.0f;
+    int visW = (int)floorf(rect.x / zoom), visH = (int)floorf(rect.y / zoom);
+    if (visW > srcW) visW = srcW;
+    if (visH > srcH) visH = srcH;
+    SDL_FRect from = { (float)srcX, (float)srcY, (float)visW, (float)visH };
+    SDL_FRect to = { 0.0f, 0.0f, (float)visW * zoom * fb, (float)visH * zoom * fb };
+    SDL_Texture *map = (SDL_Texture *)tex;
+    SDL_ScaleMode mode = SDL_SCALEMODE_LINEAR;
+    SDL_GetTextureScaleMode(map, &mode);
+    SDL_SetTextureScaleMode(map, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(map, SDL_BLENDMODE_NONE);
+    SDL_RenderTexture(renderer, map, &from, &to);
+    SDL_SetTextureScaleMode(map, mode);
+    SDL_FRect all = { 0.0f, 0.0f, (float)w, (float)h };
+    scene3dViewCrossFade(renderer, scene, &all, 1.0f - lv_view3dMapShare());
+    SDL_SetRenderTarget(renderer, before);
+    return s_reelFadeTex;
 }
 
 /* The names over the 3D reel, laid out by the view, with a thin line back to
@@ -847,10 +903,11 @@ static void lobbyReelZoomInput(bool hovered, ImVec2 imgMin) {
 /* The camera controls on the reel's picture, the Log Viewer's own:
  *
  *   2D: drag moves, the wheel zooms, the arrow keys move.
- *   3D: drag moves over the ground, a right drag turns, the wheel tilts
- *       between the low camera and straight down, Ctrl and the wheel go
- *       nearer or further, the arrow keys move and Page Up and Page Down
- *       tilt.
+ *   3D: drag moves over the ground, a right drag turns, the wheel and +
+ *       and - zoom as in the game's 3D view (nearer and further along its
+ *       rungs, up towards straight down past the furthest, and on to the
+ *       2D reel one step past that), the arrow keys move and Page Up and
+ *       Page Down tilt.
  *
  * The wheel counts over the picture, a drag when it started on the picture,
  * and the keys only while the picture has the keyboard (a press on it gives
@@ -860,22 +917,36 @@ static void lobbyReelZoomInput(bool hovered, ImVec2 imgMin) {
  * from item to item, Page Up and Page Down scrolling) leave them alone, and
  * the chat box, which has the keyboard while it is typed in, never reaches
  * them. The 2D drag itself is the pan below, which the crop frame can take. */
-#define REEL_3D_TURN_RATE   0.008f  /* radians per point of a right drag */
-#define REEL_3D_KEY_SLIDE   0.8f    /* slide per second while Page Up or Down is held */
-#define REEL_3D_WHEEL_SLIDE 0.08f   /* slide per wheel notch */
-#define REEL_3D_WHEEL_ZOOM  1.15f   /* distance per wheel notch with Ctrl */
-#define REEL_ARROW_RATE     420.0f  /* points per second an arrow key moves the view */
+/* The 3D camera's numbers are the Log Viewer's, the 3D view's free camera's
+ * (scene3d_freecam.h, through lv_view3dCameraInput); the 2D view's arrow
+ * keys go at the 3D view's rate. */
+#define REEL_ARROW_RATE     SCENE3D_FREECAM_KEY_PAN_PX  /* points per second an
+                                                          arrow key moves the
+                                                          2D view */
 
 static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
                                  bool active, bool focused, ImVec2 imgMin) {
     static const ImGuiKey kKeys[] = {
         ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow,
         ImGuiKey_DownArrow, ImGuiKey_PageUp, ImGuiKey_PageDown,
+        ImGuiKey_Equal, ImGuiKey_Minus, ImGuiKey_KeypadAdd,
+        ImGuiKey_KeypadSubtract,
     };
     const ImGuiIO &io = ImGui::GetIO();
     const bool keyboard = focused && !io.WantTextInput;
-    const int  keyCount = is3d ? 6 : 4;
+    const int  keyCount = is3d ? 10 : 4;
     float ax = 0.0f, ay = 0.0f, tilt = 0.0f;
+    /* The 3D view's zoom keys and tilt presses, as the game's. */
+    int zoomKeys = 0;
+    bool tiltUpPress = false, tiltDownPress = false;
+    if (keyboard && is3d) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Equal, false, reelId) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false, reelId)) zoomKeys++;
+        if (ImGui::IsKeyPressed(ImGuiKey_Minus, false, reelId) ||
+            ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false, reelId)) zoomKeys--;
+        tiltUpPress = ImGui::IsKeyPressed(ImGuiKey_PageUp, false, reelId);
+        tiltDownPress = ImGui::IsKeyPressed(ImGuiKey_PageDown, false, reelId);
+    }
     if (keyboard) {
         for (int i = 0; i < keyCount; i++) {
             ImGui::SetKeyOwner(kKeys[i], reelId);
@@ -901,7 +972,7 @@ static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
     in.wheel     = io.MouseWheel != 0.0f;
     in.focused   = focused;
     in.typing    = io.WantTextInput;
-    in.cameraKey = ax != 0.0f || ay != 0.0f || tilt != 0.0f;
+    in.cameraKey = ax != 0.0f || ay != 0.0f || tilt != 0.0f || zoomKeys != 0;
     if (lobbyReelCameraUsed(&in)) {
         const bool first = lobbyReelCameraTake(
             &s_reel.camera, is3d ? LOBBY_REEL_VIEW_3D : LOBBY_REEL_VIEW_2D);
@@ -941,32 +1012,23 @@ static void lobbyReelCameraInput(bool is3d, ImGuiID reelId, bool hovered,
         lv_view3dPan(toX - io.MouseDelta.x * fb, toY - io.MouseDelta.y * fb,
                      toX, toY);
     }
-    if (rightDrag && io.MouseDelta.x != 0.0f) {
-        /* The ground goes the way the mouse does. */
-        lv_view3dTurn(-io.MouseDelta.x * REEL_3D_TURN_RATE);
-    }
+    /* A right drag turns it, the wheel and the zoom keys step its zoom as
+     * the game's 3D view does (on to the 2D reel past straight down at the
+     * furthest), Page Up and Page Down tilt it and the arrows drag the
+     * picture. */
+    Scene3dFreeCamInput hands = {};
+    hands.dt = io.DeltaTime;
+    if (rightDrag) hands.turnDx = io.MouseDelta.x;
     if (hovered && io.MouseWheel != 0.0f) {
-        if (io.KeyCtrl) {
-            lv_view3dSetZoom(lv_view3dZoom() *
-                             (io.MouseWheel > 0.0f ? 1.0f / REEL_3D_WHEEL_ZOOM
-                                                   : REEL_3D_WHEEL_ZOOM));
-        } else {
-            lv_view3dSetSlide(lv_view3dSlide() -
-                              io.MouseWheel * REEL_3D_WHEEL_SLIDE);
-        }
+        hands.zoomSteps = io.MouseWheel > 0.0f ? 1 : -1;
     }
-    if (tilt != 0.0f) {
-        lv_view3dSetSlide(lv_view3dSlide() +
-                          tilt * io.DeltaTime * REEL_3D_KEY_SLIDE);
-    }
-    float rw = 0.0f, rh = 0.0f;
-    if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(NULL, NULL, &rw, &rh)) {
-        /* A drag from the middle of the lower half of the scene, where the
-         * ground is near at every slide. */
-        const float cx = rw * 0.5f, cy = rh * 0.7f;
-        const float step = REEL_ARROW_RATE * io.DeltaTime * fb;
-        lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
-    }
+    hands.zoomSteps += zoomKeys;
+    hands.tiltKeys = tilt;
+    hands.tiltUpPress = tiltUpPress;
+    hands.tiltDownPress = tiltDownPress;
+    hands.panAcross = -ax;
+    hands.panAhead = ay;
+    lv_view3dCameraInput(&hands, fb);
 }
 
 /* A tooltip for the last item, wrapped to a readable width: the view
@@ -1000,7 +1062,8 @@ static void lobbyReelViewButtons(bool gifTakes2d, bool is3d) {
         if (ImGui::Button(langGetText(shows3d ? STR_DLGLOBBY_REEL_VIEW_2D
                                               : STR_DLGLOBBY_REEL_VIEW_3D))) {
             /* The 3D view key's switch: the setting changes, here and for
-               the menu and the next game. */
+               the menu and the next game. Zoomed out to the 2D reel it
+               brings the 3D one back, as the key does. */
             sdl3ImguiView3dSwitch();
         }
         ImGui::EndDisabled();
@@ -1616,9 +1679,22 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
 #endif
     SDL_Texture *scene3d =
         have2d ? lobbyReelScene3d(rect, transport && !gifTakes2d) : NULL;
+    /* Through the change to the 2D reel the scene fades over the 2D picture,
+     * and from the start of the fade the 2D reel has the pointer, the keys
+     * and the names over the picture. */
+    const bool reel3dInput = scene3d != NULL && lv_view3dHasInput();
+    SDL_Texture *faded = (scene3d != NULL && lv_view3dMapShare() > 0.0f)
+        ? lobbyReelFadeFrame(scene3d, tex, srcX, srcY, srcW, srcH, rect)
+        : NULL;
     if (scene3d != NULL) {
-        ImGui::Image((ImTextureID)scene3d, rect);
-        lobbyReelDrawScene3dLabels(imgMin, rect);
+        ImGui::Image((ImTextureID)(faded != NULL ? faded : scene3d), rect);
+        if (reel3dInput) {
+            lobbyReelDrawScene3dLabels(imgMin, rect);
+        } else {
+            float zoom = lvEmbedGetZoomLevel();
+            lobbyReelDrawTankLabels(imgMin, rect, srcX, srcY,
+                                    zoom > 0.0f ? zoom : 1.0f);
+        }
     } else if (have2d) {
         /* The tile grid is fitted to the rect by rounding to whole tiles, so
          * the slice it reports rarely lands on the rect exactly. Trim the
@@ -1686,7 +1762,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
      * a press on the picture makes it the item with the keyboard, which is
      * what the camera keys wait for. */
     ImGui::InvisibleButton("##ReelView", imgSize,
-                           scene3d != NULL
+                           reel3dInput
                                ? (ImGuiButtonFlags_MouseButtonLeft |
                                   ImGuiButtonFlags_MouseButtonRight)
                                : ImGuiButtonFlags_MouseButtonLeft);
@@ -1704,7 +1780,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     const bool reelPanActive =
         ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
     ImVec2 reelPanDrag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-    lobbyReelCameraInput(scene3d != NULL, reelId, reelHovered,
+    lobbyReelCameraInput(reel3dInput, reelId, reelHovered,
                          ImGui::IsItemActive(), ImGui::IsItemFocused(), imgMin);
 
     /* The crop frame goes on after the reel's own overlay so its handles win
@@ -1715,7 +1791,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     /* The crop frame is a GIF control, so it is drawn whenever they are:
      * a GIF always takes the part of the view in the frame. It is fitted to
      * the slice the blit above used, as the capture fits it. */
-    if (scene3d == NULL && lobbyReelGifToolsShown()) {
+    if (!reel3dInput && lobbyReelGifToolsShown()) {
         static ClipGifCropDrag s_cropDrag = { 0, false };
         cropTookMouse = clipGifCropFrame(
             "##ReelCropGrab", ImGui::GetWindowDrawList(), imgMin, imgSize,
@@ -1724,7 +1800,7 @@ static void lobbyReelRenderPlayer(ClientSim *cs, ImVec2 rect, bool chatTime,
     }
 #endif
 
-    if (!cropTookMouse && scene3d == NULL) {
+    if (!cropTookMouse && !reel3dInput) {
         if (reelPanActivated) {
             lvEmbedPanBegin();
         }

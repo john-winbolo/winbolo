@@ -26,6 +26,11 @@
 #include "scene3d_handover.h"
 
 #include <math.h>
+#include <stddef.h>
+
+#include "scene3d_camera.h" /* scene3dCameraTopDistance, SCENE3D_CAM_TOP_FOV */
+
+#define HANDOVER_DEG_TO_RAD (3.14159265f / 180.0f)
 
 static float handoverEase(float t) {
   if (!(t > 0.0f)) return 0.0f;
@@ -111,4 +116,30 @@ int scene3dHandoverMapRung(const float *ladder, int count, float tilePx,
     }
   }
   return best;
+}
+
+void scene3dHandoverShowOf(const Scene3dHandover *h,
+                           const Scene3dHandoverMap *map, float viewH,
+                           Scene3dHandoverShow *out) {
+  out->turn = scene3dHandoverTurn(h);
+  out->fade = scene3dHandoverFade(h);
+  out->mapHasInput = scene3dHandoverMapHasInput(h);
+  out->active = out->turn > 0.0f || out->fade > 0.0f;
+  out->distance = 0.0f;
+  if (out->active && map != NULL) {
+    out->distance = scene3dHandoverDistance(
+        map->squarePx, SCENE3D_CAM_TOP_FOV * HANDOVER_DEG_TO_RAD, viewH);
+  }
+  /* Once the 2D view is the whole picture the scene is not drawn at all. */
+  out->scene = !(out->active && out->fade >= 1.0f);
+}
+
+int scene3dHandoverLanding(const float *ladder, int count, float tilePx,
+                           float viewW, float viewH, float furthestZoom) {
+  /* The 3D squares at the furthest zoom, from straight above. */
+  float furthest = scene3dCameraTopDistance(viewW, viewH) * furthestZoom;
+  float squarePx = scene3dHandoverSquarePx(
+      furthest, SCENE3D_CAM_TOP_FOV * HANDOVER_DEG_TO_RAD, viewH);
+  return scene3dHandoverMapRung(ladder, count, tilePx,
+                                SCENE3D_HANDOVER_MAP_ZOOM, squarePx);
 }

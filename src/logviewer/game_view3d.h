@@ -50,6 +50,10 @@ extern "C" {
 
 struct Scene3dView;
 
+/* Plain C with nothing drawn, so every build of the viewer can name its
+ * types. */
+#include "../gui/sdl3/scene3d/scene3d_freecam.h"
+
 #define LV_VIEW3D_CAMERA_FOLLOW 0
 #define LV_VIEW3D_CAMERA_FREE   1
 /* The camera of a reel nobody steers: low, turning slowly round a tank, and
@@ -137,6 +141,42 @@ void  lv_view3dSetTankSmoke(bool on);
 void lv_view3dPan(float fromX, float fromY, float toX, float toY);
 /* Turns the free camera clockwise by radians. Changes to the free camera. */
 void lv_view3dTurn(float radians);
+/* This frame's mouse and keys on the camera (scene3d_freecam.h), by the
+ * rules the viewer and the lobby's replay share: a turning drag turns it
+ * (and changes to the free camera), the wheel and the zoom keys step it
+ * along the zoom rungs as in the game's 3D view, raising it past the
+ * furthest and going on to the 2D map one step past straight down, the
+ * tilt keys tilt it and the arrow keys drag the picture, pxScale being the
+ * scene's pixels per point. What changed, as SCENE3D_FREECAM_* bits. */
+unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in, float pxScale);
+/* The scene's pixels per point of the host's picture of it: the window's
+ * pixel density, or the framebuffer scale of the lobby's replay. 1 unless
+ * set. */
+void lv_view3dSetPixelScale(float pxPerPoint);
+
+/* The change to the 2D map (scene3d_handover.h). A zoom out past the
+ * furthest (lv_view3dCameraInput) turns the camera straight down over the
+ * point it looks at, at the height where its squares are the size of the 2D
+ * map's at the zoom it lands on, and fades into the 2D map, put at that zoom
+ * with that point in the middle; a zoom in from there (draw.c's zoom stop)
+ * or lv_view3dHandoverBack fades back and turns the camera back to the
+ * slide and the zoom the player had, with the 2D map put back as it was.
+ * The view stays on through it.
+ *
+ * HandoverFrame moves it on, once a frame while the view is on and before
+ * it is drawn, for a picture w x h pixels whose corner is the 2D map's.
+ * Then: SceneShown says whether the scene is drawn at all (not once the 2D
+ * map is the whole picture), MapShare how much of the picture is the 2D
+ * map (the host draws the map first and the scene over it, which
+ * lv_view3dFrame fades by that), and HasInput whether the scene, and not
+ * the 2D map, has the pointer and the keys. HandoverBack starts back to the
+ * 3D view and says true when the change was under way: the 2D/3D key's
+ * press then, and not a change of the setting. */
+void  lv_view3dHandoverFrame(float w, float h);
+bool  lv_view3dSceneShown(void);
+float lv_view3dMapShare(void);
+bool  lv_view3dHasInput(void);
+bool  lv_view3dHandoverBack(void);
 /* Puts the camera over a point of the map, in squares. Changes to the free
  * camera. */
 void lv_view3dLookAt(float mapX, float mapY);
@@ -220,6 +260,18 @@ static inline void lv_view3dPan(float fromX, float fromY, float toX, float toY) 
   (void)fromX; (void)fromY; (void)toX; (void)toY;
 }
 static inline void lv_view3dTurn(float radians) { (void)radians; }
+static inline unsigned lv_view3dCameraInput(const Scene3dFreeCamInput *in,
+                                            float pxScale) {
+  (void)in;
+  (void)pxScale;
+  return 0;
+}
+static inline void  lv_view3dSetPixelScale(float pxPerPoint) { (void)pxPerPoint; }
+static inline void  lv_view3dHandoverFrame(float w, float h) { (void)w; (void)h; }
+static inline bool  lv_view3dSceneShown(void) { return false; }
+static inline float lv_view3dMapShare(void) { return 0.0f; }
+static inline bool  lv_view3dHasInput(void) { return false; }
+static inline bool  lv_view3dHandoverBack(void) { return false; }
 static inline void lv_view3dLookAt(float mapX, float mapY) { (void)mapX; (void)mapY; }
 static inline int lv_view3dTankAt(float px, float py) {
   (void)px; (void)py;

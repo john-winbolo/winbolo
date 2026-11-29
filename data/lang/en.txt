@@ -695,7 +695,7 @@ STR_DLGLOBBY_REEL_SPAWN_STARTED=Log Viewer started
 # The lobby replay's view switch and automatic camera button.
 STR_DLGLOBBY_REEL_VIEW_3D=3D
 STR_DLGLOBBY_REEL_VIEW_2D=2D
-STR_DLGLOBBY_REEL_VIEW_3D_TIP=Show the replay in 3D. Drag to move over the ground, drag with the right button to turn, turn the wheel to tilt, and hold Ctrl with the wheel to go nearer or further. After a click on the picture the arrow keys move and Page Up and Page Down tilt.
+STR_DLGLOBBY_REEL_VIEW_3D_TIP=Show the replay in 3D. Drag to move over the ground, drag with the right button to turn, and turn the wheel to go nearer or further, as in a game: past the furthest the camera rises to look straight down, and one more turn shows the 2D map. After a click on the picture the arrow keys move, + and - zoom, and Page Up and Page Down tilt.
 STR_DLGLOBBY_REEL_VIEW_2D_TIP=Show the replay as the 2D map. Drag to move and turn the wheel to zoom. After a click on the picture the arrow keys move.
 STR_DLGLOBBY_REEL_AUTO_CAM=Automatic camera
 STR_DLGLOBBY_REEL_AUTO_CAM_TIP=Give the camera back to the replay, which moves it on its own

@@ -246,9 +246,73 @@ static int handoverLinesUp(void) {
     return 0;
 }
 
+/* What a frame of the change shows, for a host's 2D view, and the zoom it
+ * lands on for a host whose 3D zoom is continuous as for one with rungs. */
+static int handoverShowAndLanding(void) {
+    const float fov = SCENE3D_CAM_TOP_FOV * PI_F / 180.0f;
+    Scene3dHandover h;
+    Scene3dHandoverMap map = { 40.5f, 60.25f, 12.0f };
+    Scene3dHandoverShow show;
+    scene3dHandoverInit(&h);
+    scene3dHandoverShowOf(&h, &map, 720.0f, &show);
+    UT_ASSERT(!show.active && show.scene && !show.mapHasInput);
+    UT_ASSERT(show.turn == 0.0f && show.fade == 0.0f && show.distance == 0.0f);
+    /* Set off but not yet moved is still the 3D view alone. */
+    scene3dHandoverToMap(&h);
+    scene3dHandoverShowOf(&h, &map, 720.0f, &show);
+    UT_ASSERT(!show.active && show.scene);
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_TURN_S * 0.5f);
+    scene3dHandoverShowOf(&h, &map, 720.0f, &show);
+    UT_ASSERT(show.active && show.scene && !show.mapHasInput);
+    UT_ASSERT(closeTo(show.turn, scene3dHandoverTurn(&h), 1e-6f));
+    UT_ASSERT(closeTo(show.distance, scene3dHandoverDistance(12.0f, fov, 720.0f),
+                      1e-4f));
+    scene3dHandoverStep(&h, SCENE3D_HANDOVER_TURN_S * 0.5f +
+                                SCENE3D_HANDOVER_FADE_S * 0.5f);
+    scene3dHandoverShowOf(&h, &map, 720.0f, &show);
+    UT_ASSERT(show.active && show.scene && show.mapHasInput);
+    UT_ASSERT(show.fade > 0.0f && show.fade < 1.0f && show.turn == 1.0f);
+    scene3dHandoverStep(&h, 1.0f);
+    scene3dHandoverShowOf(&h, &map, 720.0f, &show);
+    UT_ASSERT(show.active && !show.scene && show.fade == 1.0f);
+
+    /* The game's: its furthest rung, as the view's zoom of one over it, in
+     * the map's ladder, gives what the camera's numbers give. */
+    static const float ladder[] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+    const int count = 5;
+    {
+        float furthest = scene3dCameraTopDistance(1280.0f, 720.0f) /
+                         scene3dCameraZoomRung(0);
+        int rung = scene3dHandoverMapRung(
+            ladder, count, 16.0f, SCENE3D_HANDOVER_MAP_ZOOM,
+            scene3dHandoverSquarePx(furthest, fov, 720.0f));
+        UT_ASSERT(scene3dHandoverLanding(ladder, count, 16.0f, 1280.0f, 720.0f,
+                                         1.0f / scene3dCameraZoomRung(0)) == rung);
+    }
+    /* The Log Viewer's and the editor's ladders, which stop at 0.5x: their
+     * 3D views step the game's rungs, so the furthest is the game's, and
+     * the change lands on the 2D view's 1x in a large window and on its
+     * furthest zoom in a short one, never on a zoom with bigger squares. */
+    {
+        static const float lvLadder[] = { 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f,
+                                          1.5f, 2.0f };
+        float furthestZoom = 1.0f / scene3dCameraZoomRung(0);
+        int rung = scene3dHandoverLanding(lvLadder, 8, 16.0f, 1600.0f, 900.0f,
+                                          furthestZoom);
+        UT_ASSERT(lvLadder[rung] == 1.0f);
+        rung = scene3dHandoverLanding(lvLadder, 8, 16.0f, 800.0f, 600.0f,
+                                      furthestZoom);
+        float px3d = scene3dHandoverSquarePx(
+            scene3dCameraTopDistance(800.0f, 600.0f) * furthestZoom, fov, 600.0f);
+        UT_ASSERT(16.0f * lvLadder[rung] <= px3d + 1e-3f || rung == 0);
+    }
+    return 0;
+}
+
 int run_scene3d_handover(void) {
     if (handoverTiming() != 0) return 1;
     if (handoverZoomAndHeight() != 0) return 1;
     if (handoverLinesUp() != 0) return 1;
+    if (handoverShowAndLanding() != 0) return 1;
     return 0;
 }

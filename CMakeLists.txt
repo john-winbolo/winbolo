@@ -3463,6 +3463,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_inset.c
     src/gui/sdl3/scene3d/scene3d_compass.c
     src/gui/sdl3/scene3d/scene3d_handover.c
+    src/gui/sdl3/scene3d/scene3d_freecam.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
@@ -5664,6 +5665,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_ground_builder.c
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
+    tests/unit/test_scene3d_freecam.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
@@ -8780,10 +8782,12 @@ set(_unit_test_names
     scene3d_entities_points
     scene3d_entities_birds
     scene3d_entities_smoke
+    scene3d_entities_own_smoke
     scene3d_inset_size
     scene3d_inset_wedge
     scene3d_compass
     scene3d_handover
+    scene3d_freecam
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread

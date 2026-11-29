@@ -85,10 +85,12 @@ void meView3dFocusSquare(int *tileX, int *tileY);
 void meView3dResetCamera(int tileX, int tileY);
 
 /* Draws the whole map at (x, y, w, h) of the render output. mp, pb and bs
- * are the editor's own (the caller passes &ed->mp and so on). Draws
- * nothing when the view is not available or could not be made. */
+ * are the editor's own (the caller passes &ed->mp and so on). share is the
+ * scene's share of the picture: 1 over all of it, less through the fade to
+ * the 2D canvas drawn under it. Draws nothing when the view is not
+ * available or could not be made. */
 void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
-                  int x, int y, int w, int h);
+                  int x, int y, int w, int h, float share);
 
 /* The quality the view draws at, SCENE3D_VIEW_QUALITY_LOW to
  * SCENE3D_VIEW_QUALITY_ULTRA (0 to 3, as the game's 3D quality setting);
@@ -102,15 +104,33 @@ void meView3dSetQuality(int level);
  * or down. */
 void meView3dPointer(float dx, float dy, bool slide, bool turn);
 
-/* The wheel over the pane: amount is the wheel's turn, positive away from
- * the user. It moves the eye nearer or further, or with tilt set slides the
- * camera between the chase position and straight down. */
-void meView3dWheel(float amount, bool tilt);
+/* This frame's wheel, zoom keys and tilt keys on the camera, as the game's
+ * 3D view takes them (scene3dFreeCamApply): zoomSteps along the zoom rungs
+ * (+ nearer), raising the camera past the furthest; tiltKeys held (+ away
+ * from the ground) for dt seconds; tiltUpPress a fresh press away from the
+ * ground. What changed, as scene3d_freecam.h's SCENE3D_FREECAM_* bits,
+ * SCENE3D_FREECAM_ZOOM_PAST being the change to the 2D canvas. */
+unsigned meView3dHands(int zoomSteps, float tiltKeys, bool tiltUpPress,
+                       float dt);
 
 /* The map square under (px, py), measured from the pane's top left corner,
  * in the last picture drawn. False for sky, ground off the map, or before
  * the first picture. */
 bool meView3dPickSquare(float px, float py, int *tileX, int *tileY);
+
+/* The change to the 2D canvas that a zoom out past the furthest makes
+ * (scene3d_handover.h), on the camera's side. LookedAt is the point of the
+ * map the camera looks at, in squares; SetLook puts the camera over a point
+ * of the map, the canvas's middle when the 3D view has the pointer back over
+ * a canvas the player moved. Handover hands the view this frame of the
+ * change, which the next meView3dDraw turns the camera by: straight down
+ * over the canvas's middle at its square size. NULL for none. */
+struct Scene3dHandoverShow;
+struct Scene3dHandoverMap;
+void meView3dLookedAt(float *mapX, float *mapY);
+void meView3dSetLook(float mapX, float mapY);
+void meView3dHandover(const struct Scene3dHandoverShow *show,
+                      const struct Scene3dHandoverMap *map);
 
 /* Frees the view. Call before the renderer is destroyed. */
 void meView3dShutdown(void);

@@ -812,8 +812,98 @@ static void lv_drawApplyZoomStep(int newStepIndex, int mouseScreenX, int mouseSc
     lv_windowNeedRedraw();
 }
 
+/* The zoom step a zoom in stops at, -1 for none, and whether one has been
+ * asked for there since the 3D view last took it (lv_drawSetZoomStop). */
+static int  g_zoomStop = -1;
+static bool g_zoomPast = false;
+
 void lv_drawZoomIn(int mouseScreenX, int mouseScreenY) {
+    if (g_zoomStop >= 0 && g_zoomStepIndex >= g_zoomStop) {
+        g_zoomPast = true;
+        return;
+    }
     lv_drawApplyZoomStep(g_zoomStepIndex + 1, mouseScreenX, mouseScreenY);
+}
+
+void lv_drawSetZoomStop(int stepIndex) {
+    g_zoomStop = stepIndex;
+    if (stepIndex < 0) g_zoomPast = false;
+}
+
+bool lv_drawTakeZoomPast(void) {
+    bool past = g_zoomPast;
+    g_zoomPast = false;
+    return past;
+}
+
+/* The map's whole pixels from its top left corner to the 2D view's, at a
+ * zoom of 1. The caller holds the client mutex. */
+static void lvDrawViewStartPx(int *pxX, int *pxY) {
+    BYTE offX = 0, offY = 0;
+    int subX = 0, subY = 0;
+    lv_screenGetOffsets(&offX, &offY);
+    lv_screenGetSubOffset(&subX, &subY);
+    *pxX = (int)offX * TILE_SIZE_X + subX;
+    *pxY = (int)offY * TILE_SIZE_Y + subY;
+}
+
+bool lv_drawView2dMiddle(float wPts, float hPts, float *mapX, float *mapY,
+                         float *squarePts) {
+    LogViewerState *lv = lv_screenGetState();
+    int pxX = 0, pxY = 0;
+    if (lv == NULL || !lv->isLoaded || g_zoomLevel <= 0.0f) return FALSE;
+    lvDrawViewStartPx(&pxX, &pxY);
+    /* A point of the window's picture of the map is a whole number of
+     * points from its corner, which is the start pixel's: each point is
+     * 1/zoom map pixels on. */
+    if (mapX != NULL) {
+        *mapX = ((float)pxX + wPts * 0.5f / g_zoomLevel) / (float)TILE_SIZE_X;
+    }
+    if (mapY != NULL) {
+        *mapY = ((float)pxY + hPts * 0.5f / g_zoomLevel) / (float)TILE_SIZE_Y;
+    }
+    if (squarePts != NULL) *squarePts = (float)TILE_SIZE_X * g_zoomLevel;
+    return TRUE;
+}
+
+void lv_drawView2dPut(int stepIndex, float mapX, float mapY, float wPts,
+                      float hPts) {
+    LogViewerState *lv = lv_screenGetState();
+    if (lv == NULL || !lv->isLoaded) return;
+    if (stepIndex != g_zoomStepIndex) {
+        lv_drawApplyZoomStep(stepIndex, 0, 0);
+    }
+    lv->centredTank = FALSE;
+    lv_screenPanToTotalPixels(
+        (int)SDL_floorf(mapX * (float)TILE_SIZE_X - wPts * 0.5f / g_zoomLevel + 0.5f),
+        (int)SDL_floorf(mapY * (float)TILE_SIZE_Y - hPts * 0.5f / g_zoomLevel + 0.5f));
+    lv_drawDirtyScreen();
+    lv_windowNeedRedraw();
+    lv->wantScreenUpdate = TRUE;
+}
+
+void lv_drawView2dKeep(int kept[4]) {
+    LogViewerState *lv = lv_screenGetState();
+    kept[0] = g_zoomStepIndex;
+    lvDrawViewStartPx(&kept[1], &kept[2]);
+    kept[3] = (lv != NULL && lv->centredTank) ? 1 : 0;
+}
+
+void lv_drawView2dPutBack(const int kept[4]) {
+    LogViewerState *lv = lv_screenGetState();
+    if (lv == NULL || !lv->isLoaded) return;
+    /* The zoom first, since it sizes the tile grid the place is kept in. */
+    if (kept[0] != g_zoomStepIndex) {
+        lv_drawApplyZoomStep(kept[0], 0, 0);
+    }
+    lv_screenPanToTotalPixels(kept[1], kept[2]);
+    lv->centredTank = kept[3] != 0;
+    if (lv->centredTank) {
+        lv_screenFollowCentredTank();
+    }
+    lv_drawDirtyScreen();
+    lv_windowNeedRedraw();
+    lv->wantScreenUpdate = TRUE;
 }
 
 void lv_drawZoomOut(int mouseScreenX, int mouseScreenY) {
@@ -834,6 +924,12 @@ float lv_drawGetZoomStepValue(int index) {
 }
 
 void lv_drawSetZoomStep(int stepIndex, int mouseScreenX, int mouseScreenY) {
+    /* A zoom in held at the stop, as lv_drawZoomIn holds one. */
+    if (g_zoomStop >= 0 && stepIndex > g_zoomStepIndex &&
+        g_zoomStepIndex >= g_zoomStop) {
+        g_zoomPast = true;
+        return;
+    }
     lv_drawApplyZoomStep(stepIndex, mouseScreenX, mouseScreenY);
 }
 

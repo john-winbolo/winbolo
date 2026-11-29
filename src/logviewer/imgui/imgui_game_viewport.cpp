@@ -245,15 +245,16 @@ static int screen_to_game_coords(float screen_x, float screen_y,
  *
  *   drag            moves the camera over the map (and frees it from a tank)
  *   right drag      turns the camera
- *   wheel           slides between the chase position and straight down
- *   Ctrl + wheel    nearer or further (both in logviewer.c's event loop)
+ *   wheel           nearer or further along the zoom rungs, and past the
+ *                   furthest up towards straight down and on to the 2D
+ *                   map, as in the game (logviewer.c's event loop); + and
+ *                   - the same (imgui_main_menu.cpp)
  *   Page Up / Down  the slide, as in the game
  *   arrow keys      move the camera
  *   click on a tank selects it, and the camera follows it
  *   F4              follow the selected tank / leave the camera free */
-#define VIEW3D_KEY_RATE   0.8f    /* slide per second while a key is held */
-#define VIEW3D_TURN_RATE  0.008f  /* radians per point of a right drag */
-#define VIEW3D_ARROW_RATE 420.0f  /* points per second an arrow key drags */
+/* How far each goes is the 3D view's free camera's (scene3d_freecam.h),
+ * through lv_view3dCameraInput. */
 
 static bool s_v3d_left_down = false;
 static bool s_v3d_dragging = false;
@@ -319,38 +320,34 @@ static int view3d_process_input(ImGuiIO &io) {
         }
     }
 
+    Scene3dFreeCamInput in = {};
+    in.dt = io.DeltaTime;
     if (!overUi && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         view3d_local(io.MousePos, &lx, &ly)) {
         s_v3d_right_down = true;
         s_v3d_last = io.MousePos;
     } else if (s_v3d_right_down && io.MouseDelta.x != 0.0f) {
-        /* The ground goes the way the mouse does. */
-        lv_view3dTurn(-io.MouseDelta.x * VIEW3D_TURN_RATE);
+        /* Turns the camera; the ground goes the way the mouse does. */
+        in.turnDx = io.MouseDelta.x;
+    }
+
+    if (!io.WantCaptureKeyboard) {
+        if (ImGui::IsKeyDown(ImGuiKey_PageUp))     in.tiltKeys  += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_PageDown))   in.tiltKeys  -= 1.0f;
+        in.tiltUpPress   = ImGui::IsKeyPressed(ImGuiKey_PageUp, false);
+        in.tiltDownPress = ImGui::IsKeyPressed(ImGuiKey_PageDown, false);
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  in.panAcross -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) in.panAcross += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    in.panAhead  += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  in.panAhead  -= 1.0f;
+    }
+    if (lv_view3dCameraInput(&in, io.DisplayFramebufferScale.x) != 0 ||
+        (lv_view3dRect(NULL, NULL, NULL, NULL) &&
+         (in.panAcross != 0.0f || in.panAhead != 0.0f))) {
         processed = 1;
     }
 
     if (!io.WantCaptureKeyboard) {
-        float slide = lv_view3dSlide();
-        if (ImGui::IsKeyDown(ImGuiKey_PageUp))   slide += io.DeltaTime * VIEW3D_KEY_RATE;
-        if (ImGui::IsKeyDown(ImGuiKey_PageDown)) slide -= io.DeltaTime * VIEW3D_KEY_RATE;
-        if (slide != lv_view3dSlide()) {
-            lv_view3dSetSlide(slide);
-            processed = 1;
-        }
-        float ax = 0.0f, ay = 0.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))  ax += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_RightArrow)) ax -= 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    ay += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  ay -= 1.0f;
-        float rx, ry, rw, rh;
-        if ((ax != 0.0f || ay != 0.0f) && lv_view3dRect(&rx, &ry, &rw, &rh)) {
-            /* A drag from the middle of the lower half of the scene, where
-             * the ground is near in every slide. */
-            const float cx = rw * 0.5f, cy = rh * 0.7f;
-            const float step = VIEW3D_ARROW_RATE * io.DeltaTime * io.DisplayFramebufferScale.x;
-            lv_view3dPan(cx, cy, cx + ax * step, cy + ay * step);
-            processed = 1;
-        }
         if (ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
             lv_view3dSetCameraMode(lv_view3dCameraMode() == LV_VIEW3D_CAMERA_FOLLOW
                                        ? LV_VIEW3D_CAMERA_FREE
@@ -415,7 +412,7 @@ static void view3d_draw_labels(void) {
 void lv_imgui_game_viewport_hover(void) {
     ImGuiIO& io = ImGui::GetIO();
     /* The 2D map's pillbox tooltip asks which square the mouse is over. */
-    if (lv_view3dIsOn()) return;
+    if (lv_view3dHasInput()) return;
     int game_x, game_y;
     int number, team = -1, colour = -1;
     unsigned char owner = NEUTRAL, armour = 0;
@@ -457,7 +454,7 @@ int lv_imgui_game_viewport_process_input(void) {
     if (s_lv->isLoaded == 0) {
         return 0;
     }
-    if (lv_view3dIsOn() && !s_lv->gameView) {
+    if (lv_view3dHasInput() && !s_lv->gameView) {
         s_is_mouse_down = false;
         s_is_dragging = false;
         return view3d_process_input(io);
@@ -674,7 +671,7 @@ void lv_imgui_game_viewport_draw_marks(void) {
     int i, j;
 
     if (s_lv == nullptr || s_lv->isLoaded == 0 || s_lv->gameView) return;
-    if (lv_view3dIsOn()) {
+    if (lv_view3dHasInput()) {
         /* The lines are drawn on the 2D map's squares. */
         view3d_draw_labels();
         return;

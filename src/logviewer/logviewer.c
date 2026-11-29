@@ -1957,6 +1957,12 @@ void lvHostSetView3d(bool on) {
  * where the 3D view cannot be drawn. Photo mode's own going on and off is
  * lvHostSetView3d alone: it is not a choice of view. */
 void lvHostSwitchView3d(void) {
+    /* Zoomed out to the 2D map, the key brings the 3D view back, as zooming
+     * in does: the setting is on, and the key is the way to the 3D
+     * picture. */
+    if (lv_view3dHandoverBack()) {
+        return;
+    }
     bool on = !lv_view3dIsOn();
     if (on && !lv_view3dAvailable()) {
         return;
@@ -2054,9 +2060,44 @@ static void lvHostWritePicture(void) {
 }
 #endif /* LV_SCENE3D */
 
+/* The 3D scene's place for a frame whose 2D map is drawn first, under it,
+ * as the change to the 2D map fades (lvHostDrawView3dOverMap). */
+static bool  s_view3dOverMap = FALSE;
+static float s_view3dOverAt[4];
+
+/* The scene over the rectangle, in window pixels, and what goes over it. */
+static bool lvHostDrawView3dScene(float x, float y, float w, float h) {
+    SDL_SetRenderTarget(g_lv->renderer, NULL);
+    if (!lv_view3dFrame(x, y, w, h)) {
+        return FALSE;
+    }
+#if defined(LV_SCENE3D)
+    /* Photo mode is the scene alone, and once the 2D map has the pointer
+     * its marks are the map's. */
+    if (!lvHostPhotoMode() && lv_view3dHasInput() &&
+        lv_view3dRect(&x, &y, &w, &h)) {
+        lv_drawView3dOverlays(lv_view3dView(), x, y, w, h);
+    }
+#endif
+    return TRUE;
+}
+
+/* After the 2D map of a frame of the change to it: the scene over the map,
+ * by its share of the picture. */
+static void lvHostDrawView3dOverMap(void) {
+    if (!s_view3dOverMap) {
+        return;
+    }
+    s_view3dOverMap = FALSE;
+    lvHostDrawView3dScene(s_view3dOverAt[0], s_view3dOverAt[1],
+                          s_view3dOverAt[2], s_view3dOverAt[3]);
+}
+
 /* The 3D view in place of the 2D map: over the part of the window the
  * sidebars and the menu bar leave, or over all of it in photo mode. FALSE
- * when it is off or could not be drawn. */
+ * when it is off or could not be drawn, or when the 2D map is to be drawn:
+ * zoomed out past the 3D view's furthest, the 2D map alone, or the 2D map
+ * with the scene fading over it after (lvHostDrawView3dOverMap). */
 static bool lvHostDrawView3d(void) {
     float x, y, w, h, density;
 
@@ -2089,18 +2130,24 @@ static bool lvHostDrawView3d(void) {
     }
     density = SDL_GetWindowPixelDensity(g_lv->window);
     if (!(density > 0.0f)) density = 1.0f;
-    SDL_SetRenderTarget(g_lv->renderer, NULL);
-    if (!lv_view3dFrame(SDL_floorf(x * density), SDL_floorf(y * density),
-                        SDL_floorf(w * density), SDL_floorf(h * density))) {
+    x = SDL_floorf(x * density);
+    y = SDL_floorf(y * density);
+    w = SDL_floorf(w * density);
+    h = SDL_floorf(h * density);
+    lv_view3dSetPixelScale(density);
+    lv_view3dHandoverFrame(w, h);
+    if (!lv_view3dSceneShown()) {
         return FALSE;
     }
-#if defined(LV_SCENE3D)
-    /* Photo mode is the scene alone. */
-    if (!lvHostPhotoMode() && lv_view3dRect(&x, &y, &w, &h)) {
-        lv_drawView3dOverlays(lv_view3dView(), x, y, w, h);
+    if (lv_view3dMapShare() > 0.0f) {
+        s_view3dOverMap = TRUE;
+        s_view3dOverAt[0] = x;
+        s_view3dOverAt[1] = y;
+        s_view3dOverAt[2] = w;
+        s_view3dOverAt[3] = h;
+        return FALSE;
     }
-#endif
-    return TRUE;
+    return lvHostDrawView3dScene(x, y, w, h);
 }
 
 /* A check for machines with nobody at them, in the style of the client's
@@ -2118,8 +2165,34 @@ static bool lvHostDrawView3d(void) {
  *   <prefix>-3d-far.bmp   the free camera straight down from far off
  * Called just before the frame is presented. */
 static void lvHostDebugShots(void) {
-    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; bool photo; };
-    static const struct Step steps[] = {
+    struct Step { const char *name; bool view3d; int mode; float slide; float zoom; float turn; bool photo; int wheel; int wait; };
+    /* With WINBOLO_DEBUG_LV_HANDOVER=1 the pictures are of the wheel alone
+     * over the 3D view from where it opens: out along the zoom rungs, up to
+     * straight down, on to the 2D map and back in, a wheel notch a frame as
+     * lvHostWheelView3d gives them (the 2D map's zoom once it has the
+     * wheel): <prefix>-w-*.bmp. A step with a wait is that many frames, so
+     * the fade's frames are caught one by one. */
+    static const struct Step handoverSteps[] = {
+        { "w-1-default",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 14 },
+        { "w-2-rungs",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -2, 14 },
+        { "w-3-last-3d",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -6, 14 },
+        { "w-4-out-a",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE, -1, 2 },
+        { "w-4-out-b",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-c",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-d",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-e",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-4-out-f",    TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-5-2d",       TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 20 },
+        { "w-6-in-a",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  1, 2 },
+        { "w-6-in-b",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-c",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-d",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-e",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-6-in-f",     TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 1 },
+        { "w-7-back-3d",  TRUE, LV_VIEW3D_CAMERA_FOLLOW, 0.30f, 1.0f, 0.0f, FALSE,  0, 20 },
+    };
+    static int wheelLeft = 0;
+    static const struct Step plainSteps[] = {
         { "2d",      FALSE, LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
         { "3d-000",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.0f,  1.0f, 0.0f },
         { "3d-050",  TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.5f,  1.0f, 0.0f },
@@ -2131,6 +2204,8 @@ static void lvHostDebugShots(void) {
         { "photo",   TRUE,  LV_VIEW3D_CAMERA_FREE,   0.25f, 1.3f, 0.9f, TRUE },
         { "after",   TRUE,  LV_VIEW3D_CAMERA_FOLLOW, 0.4f,  1.0f, 0.0f },
     };
+    static const struct Step *steps = plainSteps;
+    static int stepCount = (int)(sizeof(plainSteps) / sizeof(plainSteps[0]));
     static int step = -2;      /* -2 not looked yet, -1 off or finished */
     static int framesIn = 0;
     static const char *prefix = NULL;
@@ -2139,6 +2214,13 @@ static void lvHostDebugShots(void) {
     if (step == -2) {
         prefix = SDL_getenv("WINBOLO_DEBUG_LV_SHOTS");
         if (prefix == NULL || prefix[0] == '\0') { step = -1; return; }
+        {
+            const char *ho = SDL_getenv("WINBOLO_DEBUG_LV_HANDOVER");
+            if (ho != NULL && SDL_strcmp(ho, "1") == 0) {
+                steps = handoverSteps;
+                stepCount = (int)(sizeof(handoverSteps) / sizeof(handoverSteps[0]));
+            }
+        }
         step = -3;
     }
     if (!g_lv->isLoaded || s_loading) return;
@@ -2167,7 +2249,13 @@ static void lvHostDebugShots(void) {
         g_lv->wantScreenUpdate = TRUE;
         step = 0;
         framesIn = 0;
-        lvHostSetView3d(FALSE);
+        lvHostSetView3d(steps == handoverSteps);
+        if (steps == handoverSteps) {
+            lv_view3dSetSlide(steps[0].slide);
+            lv_view3dSetZoom(steps[0].zoom);
+            lv_view3dSetCameraMode(steps[0].mode);
+            wheelLeft = steps[0].wheel;
+        }
         return;
     }
     /* WINBOLO_DEBUG_LV_GIF=1 makes a GIF during the 3d-050 picture's wait,
@@ -2211,6 +2299,25 @@ static void lvHostDebugShots(void) {
             lv_drawEventFlashStart(fx, fy, -1);
         }
     }
+    if (wheelLeft != 0) {
+        /* A notch this frame, where the wheel over the picture would go. */
+        int notch = wheelLeft > 0 ? 1 : -1;
+        wheelLeft -= notch;
+        if (lv_view3dHasInput()) {
+            Scene3dFreeCamInput in = { 0 };
+            in.zoomSteps = notch;
+            lv_view3dCameraInput(&in, 1.0f);
+        } else {
+            float x, y, w, h;
+            lvHostMapArea(&x, &y, &w, &h);
+            if (notch > 0) {
+                lv_drawZoomIn((int)(x + w * 0.5f), (int)(y + h * 0.5f));
+            } else {
+                lv_drawZoomOut((int)(x + w * 0.5f), (int)(y + h * 0.5f));
+            }
+        }
+        return;
+    }
     if (steps[step].photo && framesIn == 8) lvHostSavePicture(1);
     if (steps[step].photo && framesIn == 10) lvHostSavePicture(2);
     {
@@ -2219,6 +2326,7 @@ static void lvHostDebugShots(void) {
          * the smoke from a damaged tank. */
         const char *frames = SDL_getenv("WINBOLO_DEBUG_LV_FRAMES");
         int wait = (frames != NULL && SDL_atoi(frames) > 14) ? SDL_atoi(frames) : 14;
+        if (steps[step].wait > 0) wait = steps[step].wait;
         if (++framesIn < wait) return;
     }
     {
@@ -2236,9 +2344,14 @@ static void lvHostDebugShots(void) {
     }
     step++;
     framesIn = 0;
-    if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
+    if (step >= stepCount) {
         step = -1;
         g_lv->quit = TRUE;
+        return;
+    }
+    if (steps == handoverSteps) {
+        /* The camera as the wheel leaves it. */
+        wheelLeft = steps[step].wheel;
         return;
     }
     lvHostSetPhotoMode(steps[step].photo);
@@ -2255,20 +2368,23 @@ static void lvHostDebugShots(void) {
     lv_view3dSetCameraMode(steps[step].mode);
 }
 
-/* The wheel over the 3D view, for both of the viewer's loops: it slides the
- * camera between the chase position and straight down, as in the game, and
- * with Ctrl it moves the eye nearer or further. FALSE when the 3D view is
- * not what the wheel is over, and the 2D map's zoom has it. */
+/* The wheel over the 3D view, for both of the viewer's loops: it steps the
+ * zoom as the game's 3D view does (lv_view3dCameraInput). FALSE when the 3D
+ * view is not what the wheel is over, and the 2D map's zoom has it. */
 static bool lvHostWheelView3d(const SDL_Event *sdlEvent) {
-    if (lv_imgui_want_capture_mouse() || g_lv->gameView || !lv_view3dIsOn()) {
+    if (lv_imgui_want_capture_mouse() || g_lv->gameView || !lv_view3dHasInput()) {
         return FALSE;
     }
-    if (SDL_GetModState() & SDL_KMOD_CTRL) {
-        lv_view3dSetZoom(lv_view3dZoom() *
-                         (sdlEvent->wheel.y > 0.0f ? 1.0f / 1.15f : 1.15f));
-    } else {
-        lv_view3dSetSlide(lv_view3dSlide() - sdlEvent->wheel.y * 0.08f);
+#if defined(LV_SCENE3D)
+    {
+        /* A notch a step along the zoom rungs, with or without a
+         * modifier, as the game's 3D view zooms. */
+        Scene3dFreeCamInput in = { 0 };
+        in.zoomSteps = sdlEvent->wheel.y > 0.0f ? 1
+                     : sdlEvent->wheel.y < 0.0f ? -1 : 0;
+        lv_view3dCameraInput(&in, 1.0f);
     }
+#endif
     return TRUE;
 }
 
@@ -2648,6 +2764,7 @@ static void lvHostRenderFrame(const char *overlay) {
         } else {
             lv_drawBlitGameTexture();
         }
+        lvHostDrawView3dOverMap();
     }
 
     /* This frame's share of a GIF being made (the GIF button of recording mode): the log

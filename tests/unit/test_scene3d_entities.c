@@ -3665,3 +3665,51 @@ int run_scene3d_entities_points(void) {
     UT_ASSERT_MSG(rc == 0, "a placement did not follow the points");
     return 0;
 }
+
+/* The thinning of the player's own damage smoke with the eye close to the
+ * tank (scene3dOwnSmokeCut): none from the clear distance out, whatever the
+ * damage, the most from the thinnest distance in, growing steadily between,
+ * and more for a worse hurt tank. */
+int run_scene3d_entities_own_smoke(void) {
+    static const float kShares[3] = { 0.0f, 0.5f, 1.0f };
+    float last = 2.0f, d;
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        float s = kShares[i];
+        float most = SCENE3D_OWN_SMOKE_CUT_LEAST +
+                     (SCENE3D_OWN_SMOKE_CUT_MOST - SCENE3D_OWN_SMOKE_CUT_LEAST) * s;
+        UT_ASSERT_MSG(scene3dOwnSmokeCut(SCENE3D_OWN_SMOKE_CLEAR_FROM, s) == 0.0f,
+                      "thinned at the clear distance, share %.2f", s);
+        /* Every step further out than the rig's own distance. */
+        UT_ASSERT(scene3dOwnSmokeCut(6.7f, s) == 0.0f);
+        UT_ASSERT(scene3dOwnSmokeCut(11.0f, s) == 0.0f);
+        UT_ASSERT(scene3dOwnSmokeCut(1000.0f, s) == 0.0f);
+        UT_ASSERT(scene3dOwnSmokeCut(NAN, s) == 0.0f);
+        /* The rig's own distance, the two nearer steps, and the eye on top
+           of the tank. */
+        UT_ASSERT(fabsf(scene3dOwnSmokeCut(SCENE3D_OWN_SMOKE_THINNEST, s) -
+                        most) < 1e-5f);
+        UT_ASSERT(fabsf(scene3dOwnSmokeCut(4.4f, s) - most) < 1e-5f);
+        UT_ASSERT(fabsf(scene3dOwnSmokeCut(1.4f, s) - most) < 1e-5f);
+        UT_ASSERT(fabsf(scene3dOwnSmokeCut(0.0f, s) - most) < 1e-5f);
+    }
+    /* Eased in steadily as the eye comes in, never more than the most. */
+    for (d = SCENE3D_OWN_SMOKE_CLEAR_FROM; d >= SCENE3D_OWN_SMOKE_THINNEST - 0.2f;
+         d -= 0.05f) {
+        float c = scene3dOwnSmokeCut(d, 1.0f);
+        UT_ASSERT_MSG(c >= 0.0f && c <= SCENE3D_OWN_SMOKE_CUT_MOST + 1e-6f,
+                      "%.3f thinned by %.3f", d, c);
+        UT_ASSERT_MSG(last > 1.5f || c >= last, "%.3f thinned less", d);
+        last = c;
+    }
+    /* Halfway in, partly thinned. */
+    d = 0.5f * (SCENE3D_OWN_SMOKE_THINNEST + SCENE3D_OWN_SMOKE_CLEAR_FROM);
+    UT_ASSERT(scene3dOwnSmokeCut(d, 1.0f) > 0.2f &&
+              scene3dOwnSmokeCut(d, 1.0f) < 0.45f);
+    /* Darker smoke is thinned more; a share out of range is held to 0..1. */
+    UT_ASSERT(scene3dOwnSmokeCut(2.0f, 1.0f) > scene3dOwnSmokeCut(2.0f, 0.0f));
+    UT_ASSERT(scene3dOwnSmokeCut(2.0f, -1.0f) == scene3dOwnSmokeCut(2.0f, 0.0f));
+    UT_ASSERT(scene3dOwnSmokeCut(2.0f, 3.0f) == scene3dOwnSmokeCut(2.0f, 1.0f));
+    return 0;
+}

@@ -592,7 +592,7 @@ static const LangEntry langTable[] = {
     /* Lobby "Last round" panel — the reel's view switch and automatic camera button. */
     {3947, "3D"},
     {3948, "2D"},
-    {3949, "Show the replay in 3D. Drag to move over the ground, drag with the right button to turn, turn the wheel to tilt, and hold Ctrl with the wheel to go nearer or further. After a click on the picture the arrow keys move and Page Up and Page Down tilt."},
+    {3949, "Show the replay in 3D. Drag to move over the ground, drag with the right button to turn, and turn the wheel to go nearer or further, as in a game: past the furthest the camera rises to look straight down, and one more turn shows the 2D map. After a click on the picture the arrow keys move, + and - zoom, and Page Up and Page Down tilt."},
     {3950, "Show the replay as the 2D map. Drag to move and turn the wheel to zoom. After a click on the picture the arrow keys move."},
     {3951, "Automatic camera"},
     {3952, "Give the camera back to the replay, which moves it on its own"},
