@@ -126,8 +126,8 @@ extern "C" {
 #define SKIN_SCENE3D_BRIGHTENING_MAX    0.5f
 #define SKIN_SCENE3D_CLOUDS_EAST_MIN    0.0f
 #define SKIN_SCENE3D_CLOUDS_EAST_MAX    1.0f
-/* The view's blurs a skin may choose for a player who has not chosen their
-   own: FocusBlur by name (TopAndBottom, Off, Depth, Band, Close, in the
+/* The view's blurs a skin recommends, which the player may take as their
+   own in Settings; the view always draws the player's: FocusBlur by name (TopAndBottom, Off, Depth, Band, Close, in the
    order of SCENE3D_FOCUS_*), FocusBlurStrength 0 to 2 (1 its own) and
    SightBlur, how much ground out of sight is blurred, 0 to 2. */
 #define SKIN_SCENE3D_FOCUS_STRENGTH_MIN 0.0f

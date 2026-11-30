@@ -1251,22 +1251,29 @@ extern int   gameFrontView3dSightBlur;
 extern bool  gameFrontView3dSightLine;
 extern int   gameFrontView3dFocusBlur;
 extern int   gameFrontView3dFocusStrength;
-/* Whether the player has chosen the blur of ground out of sight, and the
-   focus blur with its strength. Until they have, the active skin's choice
-   ([Scene3d] SightBlur, FocusBlur and FocusBlurStrength) is drawn, or the
-   built-in where the skin makes none, and the values above are not saved. */
-extern bool  gameFrontView3dSightBlurChosen;
-extern bool  gameFrontView3dFocusBlurChosen;
+/* The blurs a skin recommends: which of them it names (VIEW3D_SKIN_*) and
+   their values in the settings' own units, percent of the sight blur,
+   VIEW3D_FOCUS_* and percent of the focus blur's strength. */
+#define VIEW3D_SKIN_SIGHT_BLUR     0x1u
+#define VIEW3D_SKIN_FOCUS_BLUR     0x2u
+#define VIEW3D_SKIN_FOCUS_STRENGTH 0x4u
+typedef struct {
+  unsigned named;
+  int      sightBlur;
+  int      focusBlur;
+  int      focusStrength;
+} View3dSkinBlurs;
 
 /*********************************************************
- *NAME:          gameFrontView3dBlurs
+ *NAME:          gameFrontView3dSkinBlurs
  *PURPOSE:
- * The blurs the 3D view draws with: each the player's where they have
- * chosen it, or else the active skin's, or else the built-in. In the
- * settings' own units: percent of the sight blur, VIEW3D_FOCUS_* and percent
- * of the focus blur's strength. Any pointer may be NULL.
+ * The blurs the active skin recommends in its [Scene3d] SightBlur, FocusBlur
+ * and FocusBlurStrength. They are only a recommendation: the 3D view always
+ * draws the player's own blurs, which Settings may set to these.
+ *ARGUMENTS:
+ *  out - Filled; out->named is 0 when the skin recommends none
  *********************************************************/
-void gameFrontView3dBlurs(int *sightBlur, int *focusBlur, int *focusStrength);
+void gameFrontView3dSkinBlurs(View3dSkinBlurs *out);
 /* The small classic map in the 3D view's corner: its side in pixels, which
    the grip on its corner and Settings both set and the view holds to what
    the window allows, and its zoom as a scale on the overview's ladder. */

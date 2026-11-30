@@ -459,8 +459,6 @@ int   gameFrontView3dSightDim = VIEW3D_SIGHT_DIM_DEFAULT;
 int   gameFrontView3dSightBlur = 0;
 bool  gameFrontView3dSightLine = FALSE;
 int   gameFrontView3dFocusBlur = VIEW3D_FOCUS_BUILT_IN;
-bool  gameFrontView3dSightBlurChosen = false;
-bool  gameFrontView3dFocusBlurChosen = false;
 int   gameFrontView3dFocusStrength = VIEW3D_FOCUS_STRENGTH_DEFAULT;
 float gameFrontView3dInsetSize = 160.0f;
 float gameFrontView3dInsetZoom = 0.5f;
@@ -1129,44 +1127,36 @@ void gameFrontSaveTankPrefs(ClientSim *cs) {
   (void)cs;
 }
 
-/* The 3D view's blurs as drawn: the player's own, or the active skin's (else
-   the built-in) for each the player has not chosen. */
-void gameFrontView3dBlurs(int *sightBlur, int *focusBlur, int *focusStrength) {
-  int sight = gameFrontView3dSightBlur;
-  int focus = gameFrontView3dFocusBlur;
-  int strength = gameFrontView3dFocusStrength;
-  if (!gameFrontView3dSightBlurChosen || !gameFrontView3dFocusBlurChosen) {
-    SkinInfo info;
-    bool have = false;
-    SkinSource *src;
-    skinSourceLock();
-    src = skinGetActiveSource();
-    if (src != NULL) {
-      skinSourceReadIni(src, &info);
-      have = true;
-    }
-    skinSourceUnlock();
-    if (!gameFrontView3dSightBlurChosen) {
-      sight = 0;
-      if (have && SKIN_NUMBER_SET(info.scene3d.sightBlur)) {
-        sight = (int)SDL_lroundf(info.scene3d.sightBlur * 100.0f);
-      }
-    }
-    if (!gameFrontView3dFocusBlurChosen) {
-      focus = VIEW3D_FOCUS_BUILT_IN;
-      strength = VIEW3D_FOCUS_STRENGTH_DEFAULT;
-      if (have && info.scene3d.focusBlur >= 0 &&
-          info.scene3d.focusBlur < VIEW3D_FOCUS_KINDS) {
-        focus = (int)info.scene3d.focusBlur;
-      }
-      if (have && SKIN_NUMBER_SET(info.scene3d.focusBlurStrength)) {
-        strength = (int)SDL_lroundf(info.scene3d.focusBlurStrength * 100.0f);
-      }
-    }
+/* The blurs the active skin recommends; the view draws the player's own. */
+void gameFrontView3dSkinBlurs(View3dSkinBlurs *out) {
+  SkinInfo info;
+  bool have = false;
+  SkinSource *src;
+  SDL_memset(out, 0, sizeof(*out));
+  skinSourceLock();
+  src = skinGetActiveSource();
+  if (src != NULL) {
+    skinSourceReadIni(src, &info);
+    have = true;
   }
-  if (sightBlur != NULL) *sightBlur = sight;
-  if (focusBlur != NULL) *focusBlur = focus;
-  if (focusStrength != NULL) *focusStrength = strength;
+  skinSourceUnlock();
+  if (!have) {
+    return;
+  }
+  if (SKIN_NUMBER_SET(info.scene3d.sightBlur)) {
+    out->sightBlur = (int)SDL_lroundf(info.scene3d.sightBlur * 100.0f);
+    out->named |= VIEW3D_SKIN_SIGHT_BLUR;
+  }
+  if (info.scene3d.focusBlur >= 0 &&
+      info.scene3d.focusBlur < VIEW3D_FOCUS_KINDS) {
+    out->focusBlur = (int)info.scene3d.focusBlur;
+    out->named |= VIEW3D_SKIN_FOCUS_BLUR;
+  }
+  if (SKIN_NUMBER_SET(info.scene3d.focusBlurStrength)) {
+    out->focusStrength =
+        (int)SDL_lroundf(info.scene3d.focusBlurStrength * 100.0f);
+    out->named |= VIEW3D_SKIN_FOCUS_STRENGTH;
+  }
 }
 
 /* Snapshot the current key bindings via the winbolo.c global and
@@ -5642,9 +5632,6 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   if (gameFrontView3dSightDim < 0 || gameFrontView3dSightDim > 100) {
     gameFrontView3dSightDim = VIEW3D_SIGHT_DIM_DEFAULT;
   }
-  prefsGetString("WINDOW", "3D View Blur Out Of Sight Chosen", "No", buff,
-                 FILENAME_MAX);
-  gameFrontView3dSightBlurChosen = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Blur Out Of Sight", "0", buff,
                  FILENAME_MAX);
   gameFrontView3dSightBlur = atoi(buff);
@@ -5655,9 +5642,6 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("WINDOW", "3D View Line Round Sight", "No", buff,
                  FILENAME_MAX);
   gameFrontView3dSightLine = YESNO_TO_TRUEFALSE(buff[0]);
-  prefsGetString("WINDOW", "3D View Focus Blur Chosen", "No", buff,
-                 FILENAME_MAX);
-  gameFrontView3dFocusBlurChosen = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Focus Blur", "0", buff, FILENAME_MAX);
   gameFrontView3dFocusBlur = atoi(buff);
   if (gameFrontView3dFocusBlur < 0 ||
@@ -6317,14 +6301,10 @@ void gameFrontFlushWindowSettings(void) {
   prefsSetString("WINDOW", "3D View Dim Out Of Sight", buff);
   intToStr(gameFrontView3dSightBlur, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Blur Out Of Sight", buff);
-  prefsSetString("WINDOW", "3D View Blur Out Of Sight Chosen",
-                 TRUEFALSE_TO_STR(gameFrontView3dSightBlurChosen));
   prefsSetString("WINDOW", "3D View Line Round Sight",
                  TRUEFALSE_TO_STR(gameFrontView3dSightLine));
   intToStr(gameFrontView3dFocusBlur, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Focus Blur", buff);
-  prefsSetString("WINDOW", "3D View Focus Blur Chosen",
-                 TRUEFALSE_TO_STR(gameFrontView3dFocusBlurChosen));
   intToStr(gameFrontView3dFocusStrength, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Focus Blur Strength", buff);
   SDL_snprintf(buff, sizeof(buff), "%.0f", (double)gameFrontView3dInsetSize);
