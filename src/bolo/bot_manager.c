@@ -2492,6 +2492,10 @@ void botRunnerCollectGarbage(BotContext *bot) {
     }
 }
 
+/* The bot-comms debug log's flush and close (defined beside botMsgDebugLog). */
+static void botMsgDebugLogFlush(void);
+static void botMsgDebugLogClose(void);
+
 void botManagerTick(ServerSim *sim, aiType ai) {
     int activeCount = 0;
 
@@ -2835,6 +2839,10 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * safe to read/eval. */
     brainRecordTick(sim);
 
+    /* Bot-comms debug log (-braindebug only): write out this tick's buffered
+     * lines here, outside every bot's timed think. */
+    botMsgDebugLogFlush();
+
     (void)ai;
 }
 
@@ -3140,6 +3148,7 @@ void botManagerDestroy(ServerSim *sim) {
             botManagerReleaseParkedRunner(sim, i);
         }
     }
+    botMsgDebugLogClose();
 }
 
 BYTE botManagerGetNumBots(const ServerSim *sim) {
@@ -3362,26 +3371,65 @@ int botManagerGetActiveBotCount(const ServerSim *sim) {
 
 /* Gate + sink for the bot-comms debug log. Enabled by SetDefaultDebugMode
  * (-braindebug). Appends one line per call to botmsg_debug.log in the CWD;
- * a no-op when off, so production pays nothing. Opened per-call (low volume:
- * a few /info messages per second across all bots) to avoid a held handle. */
+ * a no-op when off, so production pays nothing.
+ *
+ * The inbox line comes once per bot per tick (about 70k lines a game), and it
+ * is written from inside each bot's timed think. So the file is opened once
+ * (on the first line, so no empty file when nothing is logged) with a 64 KB
+ * buffer, and botManagerTick flushes it on the main thread after the bot
+ * phase. A mutex keeps whole lines in time order across the worker threads.
+ * botManagerDestroy (and turning the log off) closes it; the next line opens
+ * it again in append mode. */
 static bool g_botMsgDebugLog = false;
+static SDL_Mutex *g_botMsgLogMutex = NULL;
+static FILE *g_botMsgLogFile = NULL;
+static char g_botMsgLogBuf[64 * 1024];
 
 void botMsgDebugLog(const char *fmt, ...) {
-    if (!g_botMsgDebugLog) return;
-    FILE *f = fopen("botmsg_debug.log", "a");
-    if (f == NULL) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
-    va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    if (!g_botMsgDebugLog || g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile == NULL) {
+        g_botMsgLogFile = fopen("botmsg_debug.log", "a");
+        if (g_botMsgLogFile != NULL) {
+            setvbuf(g_botMsgLogFile, g_botMsgLogBuf, _IOFBF, sizeof(g_botMsgLogBuf));
+        }
+    }
+    if (g_botMsgLogFile != NULL) {
+        va_list ap;
+        va_start(ap, fmt);
+        vfprintf(g_botMsgLogFile, fmt, ap);
+        va_end(ap);
+        fputc('\n', g_botMsgLogFile);
+    }
+    SDL_UnlockMutex(g_botMsgLogMutex);
+}
+
+/* Main thread, after the bot phase of each tick: write out the buffered lines
+ * so the file stays current while the game runs. */
+static void botMsgDebugLogFlush(void) {
+    if (g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile != NULL) fflush(g_botMsgLogFile);
+    SDL_UnlockMutex(g_botMsgLogMutex);
+}
+
+static void botMsgDebugLogClose(void) {
+    if (g_botMsgLogMutex == NULL) return;
+    SDL_LockMutex(g_botMsgLogMutex);
+    if (g_botMsgLogFile != NULL) {
+        fclose(g_botMsgLogFile);
+        g_botMsgLogFile = NULL;
+    }
+    SDL_UnlockMutex(g_botMsgLogMutex);
 }
 
 void botManagerSetDefaultDebugMode(ServerSim *sim, bool enabled) {
     if (sim == NULL) return;
     sim->botMgr.defaultDebugMode = enabled;
     sim->botMgr.brainDebugMode   = enabled;
+    /* Made here, on the main thread, before any bot thinks with the log on. */
+    if (enabled && g_botMsgLogMutex == NULL) g_botMsgLogMutex = SDL_CreateMutex();
+    if (!enabled) botMsgDebugLogClose();
     g_botMsgDebugLog             = enabled;
 }
 
