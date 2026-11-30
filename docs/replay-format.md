@@ -169,6 +169,8 @@ Selected event types (see the `logitem` enum for the complete list):
 | 70 | `log_MapName` | Pascal-form name of the map the round is played on. Written when the round starts. A log that opens in the lobby writes its header before the host chooses the map, so the header can name the previous round's map; a reader shows this name in its place |
 | 71 | `log_PlayerLag` | One player's network lag: RTT and the rewind the server used (below) |
 | 72 | `log_OverrunStats` | The server's tick timing and each bot's overruns, as the console's overrun lines print them (below) |
+| 74 | `log_BuilderCheck` | What the server tested when a shell's blast came near a builder who was out, and what it found (below). In the `.wbv` only, never in the spectator stream. Code 73 is reserved for `log_BotHostData` |
+| 75 | `log_SlowTick` | One server frame that took more than 20 ms, or started late, and the time of each of its parts (below) |
 
 ### `log_GameSettings` payload
 
@@ -360,7 +362,10 @@ Written by the scenario funnel's set-rule arm
 (`src/server/sim/server_sim_scenario.c`). The viewer collects every change
 when it loads the recording, with the time playback reaches it, and shows each
 rule's value at the playhead: the last change at or before it, else the value
-`scripts.json` says the round opened on, else the classic value. A record
+`scripts.json` says the round opened on, else the classic value. A recording
+with no `lgm_blast_shape` reads the classic value of the version in its
+header: 0 before 2.2.2, else 2. A live spectator feed gets no server version,
+so it reads this build's classic value, 2. A record
 whose length is not 8, whose rule index names no rule or whose value is not
 finite is consumed and ignored. A live feed has no file to walk, so there the
 changes are collected as playback reaches them.
@@ -751,6 +756,117 @@ record shorter than 44 bytes, or with version 0, is consumed and ignored. A
 viewer made before this record skips it by its framed length, the same as any
 other event it does not know. `tools/wbv_overruns.py` prints a file's records
 as text.
+
+### `log_BuilderCheck` payload
+
+What the server tested when a shell's blast came near a builder, and what it
+found: the builder's tested place, the rule, the rewind and the result. The
+Log Viewer's "Server Check" picture draws it with Hit Boxes on. Built and read
+by `builderCheckRecordEncode` and `builderCheckRecordDecode`
+(`src/bolo/public/builder_check_record.h`). Every multi-byte field is a
+big-endian `u16`. A place is in world units (a map square is 256), the same
+numbers the server tested, with no rounding.
+
+23 bytes:
+
+| Bytes | Field | Notes |
+|---|---|---|
+| 0 | Version | `u8`, 1. A later version adds its fields after the ones below |
+| 1 | Builder | `u8`, the builder's player slot |
+| 2 | Shooter | `u8`, the shell's player slot; 255 for a pillbox's shell |
+| 3 | Pillbox | `u8`, the pillbox index whose shell it was; 255 for none |
+| 4 | Result | `u8`. 0 lives: tested, the blast did not catch him. 1 dies. 2 host refused: caught, and the host (a scenario's `can_die`) refused the death. 3 not tested: the shooter's screen showed no builder, or he was in a tank that could not be hit |
+| 5 | Flags | Bit 0: the square rule (the blast's square is solid, or the shell hit the thing on it). Bit 1: the tested place is on the blast's square. Bit 2: the tested place is from the builder's history, as the shooter's screen had him. Bit 3: he was in his tank on the server. Bit 4: the shell hit a pillbox, wall, forest, boat, shore or bridge |
+| 6 | Shape | `u8`, the `lgm_blast_shape` rule: the open-ground area (0 half-square circle, 1 Mac box, 2 Mac area) |
+| 7 | Rewind | `u8`, game ticks the test went back. 0 is the present |
+| 8 | Shell rewind | `u8`, the shell's own rewind, before the builder's one tick less (`shell_lgm_rewind.h`) |
+| 9–10 | Blast X | `u16` world units |
+| 11–12 | Blast Y | |
+| 13–14 | Tested X | `u16`, where the server tested him |
+| 15–16 | Tested Y | |
+| 17–18 | Present X | `u16`, where he was on the server at that tick, before the test |
+| 19–20 | Present Y | |
+| 21–22 | Pill range | `u16` world units, the `pill_range` rule, which also caps the open-ground area |
+
+Written by the server (`shellsLogBuilderCheck`, `src/bolo/shells.c`) while a
+round log is recorded, once for each builder test of a shell that ended (a
+hit or a shell that ran out), when the builder was out (out now, or out on
+the shooter's screen) and his tested place or his present place is on the
+blast's square or one of its eight neighbours. Mines and tank explosions write
+none. It is written to the `.wbv` only: the spectator stream does not carry it,
+so the network traffic is the same, and it changes nothing in the game.
+
+A reader takes the fields it knows and skips the rest by the framed length. A
+record shorter than 23 bytes, or with version 0, is consumed and ignored. A
+viewer made before this record skips it by its framed length, the same as any
+other event it does not know.
+
+### `log_SlowTick` payload
+
+One server frame that took more than its 20 ms, or that started late, and how
+long each part of it took. A frame on time gets no record, so a round where
+the server keeps up has none. Built and read by `slowTickRecordEncode` and
+`slowTickRecordDecode` (`src/bolo/public/slow_tick_record.h`). Every
+multi-byte field is big-endian. A time is in tenths of a millisecond, so 612
+is 61.2 ms: a part is a `u16`, and 65535 (6553.5 ms) is the most it holds;
+the total, the gap and the pause are `u32`.
+
+34 bytes:
+
+| Bytes | Field | Notes |
+|---|---|---|
+| 0 | Version | `u8`, 1. A later version adds its fields after the ones below |
+| 1 | Flags | Bit 0, long: the frame took more than 20 ms. Bit 1, late: the frame started late (below). Both can be set |
+| 2–5 | Tick | `u32`. The server's game tick when the frame started, on the clock `log_ServerTick` counts. A running frame runs two ticks, this one and the next |
+| 6–9 | Total | `u32` tenths of a ms. The frame's whole time, start to end |
+| 10–13 | Gap | `u32` tenths of a ms. From the start of the frame before to the start of this one. 20 ms on a server that keeps up; 0 for the server's first frame |
+| 14–17 | Pause | `u32` tenths of a ms. From the end of the frame before to the start of this one: the time outside both frames |
+| 18–19 | Network receive | `u16` tenths of a ms. Reading the players' packets and the work they queue |
+| 20–21 | Lock wait | `u16` tenths of a ms. Waiting for the tick mutex that the console and other threads also take |
+| 22–23 | Bots | `u16` tenths of a ms. The bots' think (`serverSimLocalBotTick`) |
+| 24–25 | Simulation | `u16` tenths of a ms. The two simulation steps, less the scenario and the round log parts, which run inside them. Out of the running state, the lobby's one step |
+| 26–27 | Scenario | `u16` tenths of a ms. The scenario script's hook (Lua mods) and the fill and roster work it queues |
+| 28–29 | Recording | `u16` tenths of a ms. The round log's tick (`serverSimLogTick`: snapshots, records, the zip write) and the brain debug recording's block roll and disk check. Not in it: the brain debug block's close at game over and the round log's close at the end of the round, which are counted in Other |
+| 30–31 | Network send | `u16` tenths of a ms. Sending the snapshots and the events; out of the running state, the timeout check and a game-start send |
+| 32–33 | Other | `u16` tenths of a ms. The total less every part above: the mDNS and WinBolo.net work, the round's edges (game over, rotation, empty reset), the brain debug block's close at game over, the round log's close at the end of the round, the tracker and NAT work. 0 when the parts, each rounded on its own, add to more than the total |
+
+The rule (`slowTickRecordReason`):
+
+- Long when the total is more than 20 ms (`SLOW_TICK_LONG_MS`).
+- Late when the gap is more than 40 ms (`SLOW_TICK_LATE_GAP_MS`, one missed
+  slot) and the pause is more than 20 ms (`SLOW_TICK_LATE_PAUSE_MS`). The
+  pause test is there because the frame straight after a long frame starts at
+  once to catch up: its gap is the long frame's own time, which that frame's
+  record already holds, and its pause is close to 0. A pause of more than one
+  frame is time the server lost between frames, such as a host that stopped
+  the process or a timer that slept too long.
+
+Written by the server's tick (`serverInstanceTick`,
+`src/server/server_lifecycle.c`) after the frame's end is measured, so the
+record's own write is not in the time it reports. The frame's own entry of
+the log is written during the frame, so the record lands in the next entry:
+about 20 ms after the frame it is about. A reader goes by the tick field, not
+by the entry. The frame that closes a recording therefore has its record in
+the next recording, when one is open by then, or in no recording. Written in
+every state while a round log is recording: in the lobby and the countdown
+too. Not written with `-asap`, which runs the frames back-to-back with no
+20 ms clock (`serverLifecycleSetSlowTickRecord`). A frame after a
+single-player pause, and the first frame of a second game hosted in the same
+process, have a gap and a pause of 0 (`serverLifecycleSlowTickForget`), so
+the pause is not reported as a late start. The same hosts write it as `log_OverrunStats`:
+WinBoloDS and a game hosted from the desktop, iOS or Android client.
+WinBoloHeadless and the browser build write none. It is written to the `.wbv`
+only: the spectator stream does not carry it, so the network traffic is the
+same, and a live spectator's Log Viewer shows no overrun lines.
+
+A reader takes the fields it knows and skips the rest by the framed length. A
+record shorter than 34 bytes, or with version 0, is consumed and ignored. A
+viewer made before this record skips it by its framed length, the same as any
+other event it does not know, and a recording made before it has none.
+
+The Log Viewer posts each record as an events panel line of its own kind,
+"Server overruns" (`LV_EVK_OVERRUN`), so the events filter can hide them all,
+and `Log Viewer.exe -dump` prints each one's fields as text.
 
 ## Snapshot body
 

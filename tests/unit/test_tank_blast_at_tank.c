@@ -44,6 +44,10 @@
  *       is far from it now, and one it showed outside the blast lives though
  *       he stands inside it now; the shooter's own builder is treated the
  *       same
+ *   run_tank_blast_builder_check_record       - recorded, the first case
+ *       above writes one log_BuilderCheck record for each builder: he dies,
+ *       tested where the shooter's screen showed him, with his present place
+ *       and the rewind the test used
  *   run_tank_blast_absent_builder_lives        - a builder who was inside
  *       his tank on the frame the shooter saw is not killed by the blast on
  *       that tank, though he stands beside the hit side now; with the record
@@ -78,6 +82,7 @@
 #include "server_sim_lifecycle.h"  /* serverSimSetLobbyEnabled, StartGame */
 #include "input_packet.h"          /* EVENT_EXPLOSION, EVENT_SOUND_TANK_HIT */
 #include "game_sim.h"
+#include "hit_rules.h"              /* LGM_BLAST_MAC_AREA_RADIUS */
 #include "bases.h"
 #include "bolo_map.h"
 #include "lgm.h"
@@ -90,6 +95,8 @@
 #include "explosions.h"
 #include "minesexp.h"
 #include "everard_map.h"
+#include "log.h"                   /* logStart: the record test */
+#include "builder_check_record.h"  /* log_BuilderCheck payload */
 #include "test_harness.h"
 
 #define TBT_SHOOTER 0
@@ -122,14 +129,14 @@
 #define TBT_SHELL_STOP_SHORT 96
 
 /* Builders beside the hit tank, in world units along the lane from the
-   tank's centre. A blast kills a builder on open ground within half a square
-   (MAP_SQUARE_MIDDLE, 128) of it, and the blast is TBT_SHELL_STOP_SHORT west
-   of the centre. The near builder is 196 west of the centre, 100 from the
-   blast: he dies. The far builder is 48 east of the centre, 144 from the
-   blast: he lives. He is only 48 from the centre, so a blast at the centre
-   would kill him. */
+   tank's centre. A blast kills a builder on open ground within the classic
+   lgm_blast_shape's circle (LGM_BLAST_MAC_AREA_RADIUS, 144, edge included) of
+   it, and the blast is TBT_SHELL_STOP_SHORT west of the centre. The near
+   builder is 196 west of the centre, 100 from the blast: he dies. The far
+   builder is 56 east of the centre, 152 from the blast: he lives. He is only
+   56 from the centre, so a blast at the centre would kill him. */
 #define TBT_NEAR_WEST 196
-#define TBT_FAR_EAST  48
+#define TBT_FAR_EAST  56
 
 /* What the shell-death callback was told. */
 static int     tbtDeaths;
@@ -449,9 +456,9 @@ int run_tank_blast_zero_rewind_unchanged(void) {
     UT_ASSERT_MSG(sim != NULL, "setup: no sim, tanks or clear lane");
     gs = &sim->sim;
     UT_CHECK(gs->lgmen[TBT_SHOOTER] != NULL && gs->lgmen[TBT_TARGET] != NULL);
-    UT_CHECK(TBT_NEAR_WEST - TBT_SHELL_STOP_SHORT <= MAP_SQUARE_MIDDLE);
-    UT_CHECK(TBT_FAR_EAST + TBT_SHELL_STOP_SHORT > MAP_SQUARE_MIDDLE);
-    UT_CHECK(TBT_FAR_EAST <= MAP_SQUARE_MIDDLE);
+    UT_CHECK(TBT_NEAR_WEST - TBT_SHELL_STOP_SHORT <= LGM_BLAST_MAC_AREA_RADIUS);
+    UT_CHECK(TBT_FAR_EAST + TBT_SHELL_STOP_SHORT > LGM_BLAST_MAC_AREA_RADIUS);
+    UT_CHECK(TBT_FAR_EAST <= LGM_BLAST_MAC_AREA_RADIUS);
 
     /* (a) A hit. The blast point is the shell's point: on the lane, 96 short
        of the tank's centre, on the west side of the tank. */
@@ -486,7 +493,7 @@ int run_tank_blast_zero_rewind_unchanged(void) {
                  "a builder 100 units from the shell's point, on the hit side "
                  "of the tank, survived");
     UT_CHECK_MSG(gs->lgmen[TBT_TARGET]->isDead == FALSE,
-                 "a builder on the far side of the tank, 144 units from the "
+                 "a builder on the far side of the tank, 152 units from the "
                  "shell's point, was killed");
     tbtEnd(sim);
 
@@ -902,6 +909,101 @@ done:
         }
     }
     return 0;
+}
+
+/* ================================================================
+ * 5b. The round log writes what the builder test checked.
+ *
+ * The first case of section 5, recorded: the shooter's screen showed both
+ * builders inside the blast, and both stand far from it now. Each one gets
+ * one log_BuilderCheck record that says he dies, tested at the place the
+ * shooter's screen showed him, with his present place and the rewind the
+ * test used. The game does what section 5 checks; the record only reports.
+ * ================================================================ */
+int run_tank_blast_builder_check_record(void) {
+    const char        *fname = "test_tank_blast_builder_check.wbv";
+    BYTE               lx = 0, ly = 0;
+    ServerSim         *sim;
+    GameSim           *gs;
+    TbtHit             g;
+    BuilderCheckRecord recs[8];
+    const BuilderCheckRecord *forTarget = NULL, *forShooter = NULL;
+    int                n, i;
+    int                rc = 0;
+
+    remove(fname);
+    sim = tbtSim(&lx, &ly);
+    UT_ASSERT_MSG(sim != NULL, "setup: no sim, tanks or clear lane");
+    gs = &sim->sim;
+    UT_CHECK(gs->lgmen[TBT_SHOOTER] != NULL && gs->lgmen[TBT_TARGET] != NULL);
+    tbtRewoundHit(sim, lx, ly, &g);
+    tbtBuilder(sim, TBT_TARGET,
+               true, (WORLD)(g.blastX - TBT_IN_BLAST), g.blastY,
+               true, (WORLD)(g.blastX + TBT_OUT_BLAST), g.blastY);
+    tbtBuilder(sim, TBT_SHOOTER,
+               true, g.blastX, (WORLD)(g.blastY + TBT_IN_BLAST),
+               true, (WORLD)(g.blastX + TBT_OUT_BLAST),
+               (WORLD)(g.blastY + TBT_IN_BLAST));
+
+    logSetStopHook(NULL);
+    logCreate();
+    if (!logStart((char *)fname, sim, 0, MAX_TANKS, FALSE)) {
+        logDestroy();
+        UT_CHECK_MSG(false, "logStart failed");
+    }
+    tbtFire(sim, lx, ly, TBT_COMP);
+    i = tbtFly(sim);
+    logWriteTick();
+    logStop();
+    logDestroy();
+    if (tbtCheckRewoundHit(&g, i, SHELL_OUTCOME_TANK_HIT) != 0) {
+        rc = 1;
+        goto done;
+    }
+    UT_CHECK_MSG(gs->lgmen[TBT_TARGET]->isDead == TRUE &&
+                 gs->lgmen[TBT_SHOOTER]->isDead == TRUE,
+                 "setup: both builders should die, as in section 5");
+
+    n = ut_logBuilderChecks(fname, recs, 8);
+    UT_CHECK_MSG(n == 2, "%d log_BuilderCheck records (want 2)", n);
+    for (i = 0; i < n; i++) {
+        if (recs[i].builder == TBT_TARGET) forTarget = &recs[i];
+        if (recs[i].builder == TBT_SHOOTER) forShooter = &recs[i];
+    }
+    UT_CHECK_MSG(forTarget != NULL && forShooter != NULL,
+                 "no record for one of the two builders");
+    for (i = 0; i < 2; i++) {
+        const BuilderCheckRecord *r = (i == 0) ? forTarget : forShooter;
+        WORLD seenX = (i == 0) ? (WORLD)(g.blastX - TBT_IN_BLAST) : g.blastX;
+        WORLD seenY = (i == 0) ? g.blastY : (WORLD)(g.blastY + TBT_IN_BLAST);
+        WORLD nowY = (i == 0) ? g.blastY : (WORLD)(g.blastY + TBT_IN_BLAST);
+        UT_CHECK(r->version == BUILDER_CHECK_RECORD_VERSION);
+        UT_CHECK_MSG(r->shooter == TBT_SHOOTER && r->pill == BUILDER_CHECK_NONE,
+                     "shooter %u pill %u", (unsigned)r->shooter, (unsigned)r->pill);
+        UT_CHECK_MSG(r->result == BUILDER_CHECK_DIES, "result %u", (unsigned)r->result);
+        UT_CHECK_MSG((r->flags & BUILDER_CHECK_FLAG_REWOUND) != 0 &&
+                     (r->flags & (BUILDER_CHECK_FLAG_SOLID |
+                                  BUILDER_CHECK_FLAG_SQUARE_HIT |
+                                  BUILDER_CHECK_FLAG_IN_TANK)) == 0,
+                     "flags 0x%02x", (unsigned)r->flags);
+        UT_CHECK_MSG(r->rewind == TBT_COMP - 1 && r->shellRewind == TBT_COMP,
+                     "rewind %u, shell rewind %u", (unsigned)r->rewind,
+                     (unsigned)r->shellRewind);
+        UT_CHECK_MSG(r->blastX == g.blastX && r->blastY == g.blastY,
+                     "blast (%u,%u), want (%u,%u)", (unsigned)r->blastX,
+                     (unsigned)r->blastY, (unsigned)g.blastX, (unsigned)g.blastY);
+        UT_CHECK_MSG(r->testedX == seenX && r->testedY == seenY,
+                     "tested (%u,%u), want (%u,%u)", (unsigned)r->testedX,
+                     (unsigned)r->testedY, (unsigned)seenX, (unsigned)seenY);
+        UT_CHECK_MSG(r->presentX == (WORLD)(g.blastX + TBT_OUT_BLAST) &&
+                     r->presentY == nowY,
+                     "present (%u,%u)", (unsigned)r->presentX, (unsigned)r->presentY);
+        UT_CHECK(r->shape == (uint8_t)gs->rules.lgm_blast_shape);
+    }
+done:
+    tbtEnd(sim);
+    remove(fname);
+    return rc;
 }
 
 /* ================================================================

@@ -186,23 +186,23 @@ void playersRejoinAddPlayer(char *playerName, PlayerBitMap pills, PlayerBitMap b
   rejoin.item[best].bases = bases;
   rejoin.item[best].team = team;
   rejoin.item[best].signedIn = signedIn;
-  rejoin.item[best].ipv4 = 0;
+  boloAddrClear(&rejoin.item[best].addr);
   rejoin.item[best].timeOut = 0;
 }
 
 /*********************************************************
 *NAME:          playersRejoinSetAddress
 *PURPOSE:
-* Puts the IPv4 address the player had when leaving in the
-* record for that name and signed-in state. Does nothing when
-* there is no such record.
+* Puts the address the player had when leaving in the record
+* for that name and signed-in state. Does nothing when there
+* is no such record.
 *
 *ARGUMENTS:
 *  playerName - The player name
 *  signedIn   - The signed-in state the record was added with
-*  ipv4       - The address (network byte order), 0 for none
+*  addr       - The address, NULL or empty for none
 *********************************************************/
-void playersRejoinSetAddress(const char *playerName, bool signedIn, uint32_t ipv4) {
+void playersRejoinSetAddress(const char *playerName, bool signedIn, const BoloAddr *addr) {
   BYTE count; /* Looping variable */
 
   if (playerName == NULL) {
@@ -212,7 +212,11 @@ void playersRejoinSetAddress(const char *playerName, bool signedIn, uint32_t ipv
   while (count < MAX_TANKS) {
     if (rejoin.item[count].inUse == TRUE && strcmp(rejoin.item[count].playerName, playerName) == 0 &&
         rejoin.item[count].signedIn == signedIn) {
-      rejoin.item[count].ipv4 = ipv4;
+      if (addr != NULL) {
+        rejoin.item[count].addr = *addr;
+      } else {
+        boloAddrClear(&rejoin.item[count].addr);
+      }
       return;
     }
     count++;
@@ -222,19 +226,23 @@ void playersRejoinSetAddress(const char *playerName, bool signedIn, uint32_t ipv
 /*********************************************************
 *NAME:          playersRejoinGetAddress
 *PURPOSE:
-* Returns the IPv4 address kept in the record for that name,
-* or 0 when there is no record or no address was kept.
+* Copies the address kept in the record for that name to out
+* and returns true; returns false with out emptied when there
+* is no record or no address was kept.
 *
 *ARGUMENTS:
 *  playerName - The player name
+*  out        - Where the address goes
 *********************************************************/
-uint32_t playersRejoinGetAddress(const char *playerName) {
+bool playersRejoinGetAddress(const char *playerName, BoloAddr *out) {
   int num = rejoinFindRecord(playerName);
 
-  if (num < 0) {
-    return 0;
+  boloAddrClear(out);
+  if (num < 0 || boloAddrFamily(&rejoin.item[num].addr) == 0) {
+    return false;
   }
-  return rejoin.item[num].ipv4;
+  *out = rejoin.item[num].addr;
+  return true;
 }
 
 /*********************************************************
