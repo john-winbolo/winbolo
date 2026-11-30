@@ -694,11 +694,6 @@ static void *ar_alloc(lua_State *L, Arena *a, size_t n) {
             c->used += n;
             return p;
         }
-        if (c && c->next) {
-            a->cur = c->next;
-            a->cur->used = 0;
-            continue;
-        }
         size_t cap = n > (size_t)(1u << 20) ? n : (size_t)(1u << 20);
         Chunk *nc = (Chunk *)malloc(sizeof(Chunk) + cap);
         if (!nc) { luaL_error(L, "gh_pt2_v2: out of memory"); return NULL; }
@@ -1059,6 +1054,7 @@ struct St {
     Arena      ar;          /* records, views, plans: this evaluate */
     Arena     *arp;         /* where NEW allocates: &ar, or &job->par (PT2_V2_CACHE) */
     int        done;        /* the result was made */
+    int        job_own;     /* the job is this evaluate's own (no inp._v2_cache) */
     int        pc;          /* where step goes on */
     /* inp */
     int    A;
@@ -1254,8 +1250,11 @@ static int link_cut(const Ev *e, double front) {
     return front > 0 && front >= e->link_cut_min_shots;
 }
 
-static double NB[8][2];
-static int    s_nb_ready = 0;
+/* The 8 neighbour directions, filled by nb_init on first use. One copy per
+ * thread: bots think on worker threads, and a shared table filled with no
+ * lock is a data race by the C rules. Each copy has the same values. */
+static PF_TLS double NB[8][2];
+static PF_TLS int    s_nb_ready = 0;
 
 /* ── Helpers ────────────────────────────────────────────────────────── */
 static double f32(double x) { return (double)(float)x; }
@@ -1958,7 +1957,7 @@ typedef struct {
     unsigned k, n;
 } D0St;
 static PF_TLS D0St t_d0;
-static volatile double d0_sink;
+static PF_TLS volatile double d0_sink;   /* per thread: written from worker threads */
 static int d0_take(Ev *e) { return e->pcc_on && ((++t_d0.k) & 15u) == 0; }
 static void d0_note(void) {
     D0St *d = &t_d0;
@@ -5177,6 +5176,7 @@ static void nb_init(void) {
 
 static double leeway__p(Ev *e, Rec *rec, double ring_wu, LeePt **out) {
     double n = 0;
+    nb_init();   /* this thread's copy (a split evaluate can move threads) */
     LeePt *res = NEWN(e, LeePt, 8);
     for (int k = 0; k < 8; k++) {
         double qx = floor(rec->px + NB[k][0] * ring_wu + 0.5);
@@ -5468,7 +5468,6 @@ static int memo_get__p(Ev *e, Memo *m) {
     return 1;
 }
 static int memo_get(Ev *e, Memo *m) { PB(P_memo_get); int r_ = memo_get__p(e, m); PE(); return r_; }
-static int s_memo_n;
 static void memo_put__p(Ev *e, Memo *m) {
     lua_State *L = e->L;
     int k = (int)lua_objlen(L, S_MEMO) + 1;
@@ -5934,9 +5933,9 @@ static void job_watch_free(Job *j) {
     j->rp_n = 0;
 }
 
-static int job_gc(lua_State *L) {
-    Job *j = (Job *)lua_touserdata(L, 1);
-    if (j->freed) return 0;
+/* Free the job's C memory (its arenas, maps and lists). Once only. */
+static void job_release(Job *j) {
+    if (j->freed) return;
     job_watch_free(j);
     ar_free(&j->ar);
     hm_free(&j->rays); hm_free(&j->sqm); hm_free(&j->sqf);
@@ -5944,14 +5943,30 @@ static int job_gc(lua_State *L) {
     j->pills = NULL; j->sqf_new = NULL;
     ar_free(&j->par); hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
     j->freed = 1;
+}
+
+static int job_gc(lua_State *L) {
+    job_release((Job *)lua_touserdata(L, 1));
     return 0;
 }
 
-static int ev_gc(lua_State *L) {
-    Ev *e = (Ev *)lua_touserdata(L, 1);
+/* Free the evaluate's C memory (its arena and maps). Safe to call again:
+ * ar_free and hm_free leave empty, freeable values. */
+static void ev_release(Ev *e) {
     ar_free(&e->ar);
     hm_free(&e->reach); hm_free(&e->lgt); hm_free(&e->lgt_v); hm_free(&e->cwm);
     hm_free(&e->wsmask); hm_free(&e->wslane); hm_free(&e->wsseen);
+}
+
+/* A finished evaluate has freed its memory already (l_step); this is for one
+ * that was dropped before it finished. Such an evaluate also leaves its job
+ * marked busy: clear it, so pc_free can free a kept job. (A job collected in
+ * the same cycle still has its block until the next one, so the write is
+ * safe.) */
+static int ev_gc(lua_State *L) {
+    Ev *e = (Ev *)lua_touserdata(L, 1);
+    if (e->job && !e->done) e->job->busy = 0;
+    ev_release(e);
     return 0;
 }
 
@@ -7238,8 +7253,12 @@ static int l_begin__p(lua_State *L) {
         c->po_stamp = (uint32_t *)calloc(PT2_MAP_SQ, sizeof(uint32_t));
         c->po_val = (int *)calloc(PT2_MAP_SQ, sizeof(int));
         c->ba_stamp = (uint32_t *)calloc(PT2_MAP_SQ, sizeof(uint32_t));
-        if (!c->tt_stamp || !c->tt_val || !c->po_stamp || !c->po_val || !c->ba_stamp)
+        if (!c->tt_stamp || !c->tt_val || !c->po_stamp || !c->po_val || !c->ba_stamp) {
+            /* all five or none: the next begin tries again */
+            free(c->tt_stamp); free(c->tt_val); free(c->po_stamp); free(c->po_val); free(c->ba_stamp);
+            c->tt_stamp = NULL; c->tt_val = NULL; c->po_stamp = NULL; c->po_val = NULL; c->ba_stamp = NULL;
             return luaL_error(L, "gh_pt2_v2: out of memory");
+        }
     }
     nb_init();
     /* 4: the state */
@@ -7316,6 +7335,7 @@ static int l_begin__p(lua_State *L) {
     e->L = L; e->c = c;
     Job *j = (Job *)lua_touserdata(L, S_JOB);
     e->job = j;
+    e->job_own = !has_cache;
     j->busy = 1;
     /* PT2_V2_CACHE: the point store needs the job's cache table (a group
      * run) and inp.v2_pcache. The kept job's pills are read again: their
@@ -7531,6 +7551,13 @@ static int l_step__p(lua_State *L) {
     pcc_stop(e);
     push_result(e);
     e->done = 1;
+    /* The result is all in Lua tables now. Free the C memory at once, not at
+     * the userdata's GC: Lua counts only sizeof(Ev) and sizeof(Job), so the
+     * megabytes in the arenas would not move the GC's start line. A job kept
+     * in inp._v2_cache keeps its memory for the next run. */
+    ev_release(e);
+    if (e->job_own && e->job) job_release(e->job);
+    e->job = NULL;
     lua_pushboolean(L, 1);
     lua_insert(L, -2);
     return 2;
