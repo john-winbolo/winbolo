@@ -489,6 +489,12 @@ typedef struct
 	// Appended, like everything else here.
 	uint16_t ping_ms;
 
+	// The lobby's positional sound option (info.gameinfo.positional_sound),
+	// as this player's client knows it (CTRL_LOBBY_SETTINGS). On, a human
+	// hears a sound's side and rough distance; off, only near or far. A
+	// brain reads it to hear no more than a human would. Appended.
+	BYTE    positional_sound;
+
 	} BrainInfo;
 
 #pragma pack(pop)

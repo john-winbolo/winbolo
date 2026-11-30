@@ -5841,10 +5841,13 @@ print("decoy_getaway.lua -- the decoy getaway")
   -- gives a live brain.
   EVENT_SOUND = EVENT_SOUND or 8
   SND_SHOT_BUILDING_NEAR = SND_SHOT_BUILDING_NEAR or 4
-  local function hit(b, w, t)
+  -- pos: the lobby's positional sound option (info.gameinfo); on unless
+  -- false is given.  The bot hears only the pan and band (M.hear).
+  local function hit(b, w, t, pos)
     b.inf.events = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, w.mx, w.my, 0xFF } } }
+    b.inf.gameinfo = { positional_sound = pos ~= false }
     lock(b, t)
-    b.inf.events = nil
+    b.inf.events, b.inf.gameinfo = nil, nil
   end
   local function lastb(hb) return hb.ga.blk and hb.ga.blk.list and hb.ga.blk.list[1] end
 
@@ -5903,6 +5906,19 @@ print("decoy_getaway.lua -- the decoy getaway")
   TMAP[K(W1)] = C.T_HALFBUILD
   hit(b, W1, 256)
   check("the first shell's sound and its damaged change are 1 hit: 4 shots",
+        held(hb) and hb.ga.blk.shots == 4 and lastb(hb).hits == 1, tostring(hb.ga.blk.shots))
+
+  -- POSITIONAL SOUND OFF: a human hears only near or far, centred.  A
+  -- wall-hit 5 squares east of the last wall is near too, so it is heard as
+  -- that wall's hit; with the option on its pan differs and it is not.
+  b, hb = on_sq1(260)
+  TMAP[K(W1)] = C.T_BUILDING
+  lock(b, 265)
+  hit(b, { mx = W1.mx + 5, my = W1.my }, 266, true)
+  check("positional sound on: a wall-hit 5 squares east has another pan, not counted",
+        held(hb) and hb.ga.blk.shots == 5 and lastb(hb).hits == 0, tostring(hb.ga.blk.shots))
+  hit(b, { mx = W1.mx + 5, my = W1.my }, 267, false)
+  check("positional sound off: the same sound is near and centred, 1 hit: 4 shots",
         held(hb) and hb.ga.blk.shots == 4 and lastb(hb).hits == 1, tostring(hb.ga.blk.shots))
 
   -- A HIT IN THE THINK THE WALL BECOMES THE LAST BLOCKER: the ledger entry

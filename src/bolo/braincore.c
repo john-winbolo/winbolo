@@ -953,6 +953,9 @@ void brainCorePushInfo(lua_State *L, const BrainInfo *info) {
     lua_pushboolean(L, info->gameinfo.assist_AI);         lua_setfield(L, -2, "assist_ai");
     lua_pushinteger(L, info->gameinfo.start_delay);       lua_setfield(L, -2, "start_delay");
     lua_pushinteger(L, info->gameinfo.time_limit);        lua_setfield(L, -2, "time_limit");
+    /* The lobby's positional sound option, as a human player's client has
+     * it: off, a human hears only near or far of each sound (no side). */
+    lua_pushboolean(L, info->positional_sound);           lua_setfield(L, -2, "positional_sound");
     lua_pop(L, 1);
   }
 
