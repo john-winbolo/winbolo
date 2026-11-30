@@ -1715,6 +1715,9 @@ function Brain.think(info)
   -- (pt2_dbl may_part: this think so far plus a part under the target).
   -- PT2_AFTER_SCAN_SPLIT: the same safety net for the split v2 parts.
   if C.PT2_DBL_SPLIT or C.PT2_AFTER_SCAN_SPLIT then state._think_t0_us = clock_us() end
+  -- PT2_SLICE_BY_TIME: this think's target (state._v2_tgt_us) and the
+  -- margin's decay, for the v2 deadline (pt2_dbl.v2_deadline)
+  if C.PT2_SLICE_BY_TIME then require("pt2_dbl").time_think_start(state) end
   state.tick = state.tick + 1
   state._last_info = info
   attack.walls_reset()   -- wall-pass flag never outlives a budget-killed think
@@ -2207,8 +2210,19 @@ function Brain.think(info)
 
     local cur = prev_tier
     if kill_cut then
-      cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
-      state._tier_killed[prev_tier] = state.tick
+      -- CAPACITY_KILL_CUT_FLOOR (0 = off): a kill streak does not take the
+      -- tier below the floor, and a tier at or below the floor is not marked
+      -- killed (so the raise path can come back to the floor tier). A tier
+      -- already below the floor (from the ratio rule) is held, never raised.
+      -- The ratio rule below can still go under the floor.
+      local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+      if floor > 0 then
+        cur = math.max(prev_tier - C.CAPACITY_KILLED_CUT, math.min(prev_tier, floor))
+        if cur < prev_tier then state._tier_killed[prev_tier] = state.tick end
+      else
+        cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
+        state._tier_killed[prev_tier] = state.tick
+      end
     elseif killed then
       -- A kill below the streak count: hold the tier this tick.
     elseif tgt_ms > 0 and last_ms > 0 then
@@ -2311,6 +2325,9 @@ function Brain.think(info)
     -- that skips it (escape_water etc.) would report stale stage times.
     state._plite_cp_prelude, state._plite_cp_replan, state._plite_cp_handler = nil, nil, nil
     print2("BEGIN bot tick=", now, " state.goal.kind = ", state.goal.kind, ", state.goal.substate = ", tostring(state.goal.substate))
+    -- PT2_KILL_GAP is made at the think start, before set_tick above
+    -- cleared the buffer; write it now (log only).
+    if state._pt2_kill_gap_line or state._pt2_gap_sample_line then require("pt2_dbl").emit_kill_gap(state) end
     -- TEST AID: log the never-refuel roll once, HERE — the roll runs far
     -- earlier (first think, ~line 830) but print2.set_bot only binds this bot's
     -- file just above, so logging up there drops the line. Gate the latch on
@@ -12363,9 +12380,19 @@ function Brain.think(info)
   -- ally/bot-only internal channel; a nonzero bitmask = specific recipients).
   if BRAIN_DEBUG_MODE and send_msg and send_msg ~= "" then print2(string.format("MSG_TX t=%d dest=%d msg=%s", now, msg_dest or 0, tostring(send_msg))) end
 
+  -- PT2_DBL_PUMP_AT_END: the shadow job's parts run here, last (skipped
+  -- while the pathfinder runs, as in goals.step_eval_queue)
+  if C.PT2_DBL_PUMP_AT_END and state._pt2_dbl and not (state.pf and state.pf.status == "running") then
+    local PD = require("pt2_dbl")
+    if PD.pump_at_end() and C.PT2_DOUBLE_TAKE_DISCOUNT then PD.pump_end(state, world, info, now) end
+  end
   -- PT2_DBL_PART_LEAVE_REST: the rest-of-think sample for the shadow parts.
   if C.PT2_DBL_PART_LEAVE_REST and state._pt2_dbl then
     require("pt2_dbl").note_think_end(state, now)
+  end
+  -- PT2_SLICE_BY_TIME: the rest-of-think samples of the v2 sites
+  if C.PT2_SLICE_BY_TIME and state._v2_time then
+    require("pt2_dbl").time_think_end(state, now)
   end
 
   -- ── PROFILING LITE: TICK_COST / NEAR_BUDGET ─────────────────────────────
@@ -12418,6 +12445,9 @@ function Brain.think(info)
   -- Normal completion: clear the tick-budget kill marker written at the top.
   -- Anything still set at the next think's top means that think was killed.
   state._think_attempt = nil
+
+  -- PT2_REST_TAIL: the tail sample (end pump's exit to here), last
+  if C.PT2_REST_TAIL and state._v2_time then require("pt2_dbl").time_tail_end(state, now) end
 
   -- Output. ORD.out_ping takes ONE queued smart ping off state.orders and
   -- writes ping_kind / ping_x / ping_y into this table; the engine turns it

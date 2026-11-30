@@ -1101,12 +1101,18 @@ static bool brain_instance_create(LuaBrainInstance *inst, const char *path,
   return true;
 }
 
+/* The real clock in us (never the model clock), for the gap stamps. */
+static double lbhRealUs(void) {
+  return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+}
+
 bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   bool ok;
 
   if (!inst->running) {
     return false;
   }
+  inst->gapEnterUs = lbhRealUs();
 
 #if defined(WB_LUAJIT_MACOS_JIT_GUARD)
   /* LuaJIT's hardened-runtime path toggles per-thread JIT write
@@ -1128,6 +1134,7 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
                     *clientSimGetAllowComputerTanks(inst->cs));
   inst->isFirst = false;
   inst->bInfo.operation = BRAIN_THINK;
+  inst->gapInfoUs = lbhRealUs();
 
   inst->worldPtr = inst->bInfo.theWorld;
   if (inst->pathfinder) {
@@ -1136,6 +1143,7 @@ bool luaBrainInstanceTick(LuaBrainInstance *inst) {
   if (inst->worldsim) {
     brainWorldSimSetMap(inst->worldsim, inst->bInfo.theWorld);
   }
+  inst->gapMapUs = lbhRealUs();
   /* wasKilled is recorded on the instance so the caller (bot_manager
    * runBotThinkJobImpl) can disambiguate the budget-abort recovery
    * path from a real Lua error after the call returns. Reset to false
@@ -1204,6 +1212,69 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
     lua_rawset(L, -3);
     lua_pushstring(L, "wasKilled");
     lua_pushboolean(L, wasKilled ? 1 : 0);
+    lua_rawset(L, -3);
+    lua_settop(L, top);
+}
+
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs) {
+    lua_State *L;
+    int top;
+
+    if (inst == NULL || !inst->running || inst->L == NULL) {
+        return;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return;
+    }
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    lua_pushstring(L, "deadline_us");
+    lua_pushnumber(L, deadlineUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_ret_us");
+    lua_pushnumber(L, lastRetUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_post_us");
+    lua_pushnumber(L, lastPostUs);
+    lua_rawset(L, -3);
+    lua_settop(L, top);
+}
+
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g) {
+    lua_State *L;
+    int top;
+    static const char *const names[] = { "gap_pre_us", "gap_info_us", "gap_map_us", "gap_push_us",
+                                         "gap_wall_us", "gap_cpu_us", "gap_call_us" };
+    double v[7];
+    int i;
+
+    if (inst == NULL || g == NULL || !inst->running || inst->L == NULL) {
+        return;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return;
+    }
+    v[0] = g->preUs; v[1] = g->infoUs; v[2] = g->mapUs; v[3] = g->pushUs;
+    v[4] = g->wallUs; v[5] = g->cpuUs; v[6] = g->callUs;
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    for (i = 0; i < 7; i++) {
+        lua_pushstring(L, names[i]);
+        lua_pushnumber(L, v[i]);
+        lua_rawset(L, -3);
+    }
+    lua_pushstring(L, "gap_coast");
+    lua_pushinteger(L, g->coast);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "gap_valid");
+    lua_pushinteger(L, g->valid);
     lua_rawset(L, -3);
     lua_settop(L, top);
 }

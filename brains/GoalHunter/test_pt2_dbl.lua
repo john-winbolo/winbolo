@@ -11,6 +11,8 @@
 --   * the run cost before the first run (first tick, seed, last think).
 --   * the exclusions: summed contrib, the other pills' coverage disks.
 --   * the row text: chip and every excluded amount.
+--   * a killed part: counted next think, job and v2 cache dropped, the
+--     kill cost held until a real take measures v2 (PT2_DBL_KILL_SAMPLE).
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_pt2_dbl.lua
@@ -19,8 +21,18 @@
 package.path = "./?.lua;" .. package.path
 
 local C = require("constants")
+-- the old (work budget) rules; the time rules have their own section
+C.PT2_SLICE_BY_TIME = false
+-- the pump before the queue; PT2_DBL_PUMP_AT_END has its own section
+C.PT2_DBL_PUMP_AT_END = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
+-- the step 5 knobs have their own section; the sections before it run
+-- the old rules
+C.PT2_SLICE_MARGIN_FROM_MISS = false
+C.PT2_SPLIT_HEALTH_REFRESH = false
+C.PT2_SPLIT_DROP_NO_GIVEUP = false
+C.PT2_SPLIT_FIRST = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -338,6 +350,473 @@ do
   OLD.group_step, OLD.slicer = step0, nil
   part_us, n_parts_job = 900, 3
   C.PT2_DBL_SPLIT = false
+end
+
+-- ── a killed part (PT2_DBL_KILL_SAMPLE) ─────────────────────────────────
+print("kill")
+do
+  C.PT2_DBL_SPLIT = true
+  local o_ks = C.PT2_DBL_KILL_SAMPLE
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  local aborted = 0
+  OLD.group_abort = function() aborted = aborted + 1 end
+  local st = { tick = 200 }
+  local function at(t) st.tick = t; return t end
+  part_us, n_parts_job = 900, 3
+  _G.brain = { lastThinkMs = 5, targetMs = 10 }
+  st._think_t0_us = T
+  st._pt2_v2_last_us = 900
+  -- the kill: the part's think never returns (the error rises past pump)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  local ok = pcall(D.get, st, world, info, 1, A, at(200))
+  local s = st._pt2_dbl
+  check("killed: error rises", not ok)
+  check("killed: part left open", s.part_open ~= nil)
+  OLD.group_step = step0
+  C.PT2_DBL_KILL_SAMPLE = true
+  _G.brain = { lastThinkMs = 10, targetMs = 10, wasKilled = true }
+  st._think_t0_us = T
+  D.pump(st, world, info, at(201))
+  check("next think: kill counted, job and v2 cache dropped",
+        s.n_kill == 1 and s.job == nil and s.part_open == nil and aborted == 1 and s.kills_by_id[1] == 1)
+  check("estimate = target x CAPACITY_KILLED_COST_MULT",
+        math.abs(D._est_part_ms(s, st) - 10 * C.CAPACITY_KILLED_COST_MULT) < 1e-9, D._est_part_ms(s, st))
+  _G.brain = { lastThinkMs = 5, targetMs = 10 }
+  check("kill cost holds: no new job", D.get(st, world, info, 1, A, at(202)) == nil and s.job == nil)
+  st._pt2_v2_last_us = 800   -- a real take measured v2 again
+  check("new take measure ends the hold", math.abs(D._est_part_ms(s, st) - 0.8) < 1e-9, D._est_part_ms(s, st))
+  D.get(st, world, info, 1, A, at(203))
+  check("then a job starts", s.job ~= nil and s.job.n == 1)
+  -- knob off: the job still goes, the estimate stays
+  s.job = nil; s.by_id[1] = nil
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  pcall(D.get, st, world, info, 1, A, at(210))
+  OLD.group_step = step0
+  C.PT2_DBL_KILL_SAMPLE = false
+  local est0 = D._est_part_ms(s, st)
+  D.pump(st, world, info, at(211))
+  check("knob off: job dropped, estimate kept",
+        s.n_kill == 2 and s.job == nil and aborted == 2 and D._est_part_ms(s, st) == est0, D._est_part_ms(s, st))
+  -- an error that is not a kill clears the open part at once
+  OLD.group_step = function() error("boom", 0) end
+  D.get(st, world, info, 1, A, at(220))
+  OLD.group_step = step0
+  check("other error: no open part", s.part_open == nil and s.n_kill == 2)
+  OLD.group_abort = nil
+  C.PT2_DBL_KILL_SAMPLE = o_ks
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
+  st._think_t0_us = nil
+end
+
+-- ── PT2_SLICE_BY_TIME: parts run to a deadline ──────────────────────────
+print("time")
+do
+  C.PT2_DBL_SPLIT = true
+  C.PT2_SLICE_BY_TIME = true
+  local o_lr = C.PT2_DBL_PART_LEAVE_REST
+  C.PT2_DBL_PART_LEAVE_REST = false
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  -- the fake part: two stop points, each 600 us of work; the slicer stops
+  -- at a point at or past the deadline (no progress rule in this stub)
+  local made, by_time_arg = 0, nil
+  OLD.slicer = function(inp, n, yield, bt)
+    made, by_time_arg = made + 1, bt
+    return { fn = function() T = T + 600; if T >= (inp.v2_deadline_us or math.huge) then yield() end end, ticks = n }
+  end
+  OLD.group_step = function(job)
+    local fn = job.inp.v2_slice
+    if fn then fn(); fn() end
+    return step0(job)
+  end
+  local st = { tick = 300 }
+  local function at(t) st.tick = t; return t end
+  local function think(t, tgt, killed, last)
+    -- last: brain.lastThinkMs (nil: no hidden-time sample)
+    _G.brain = { targetMs = tgt, lastThinkMs = last, wasKilled = killed or false }
+    st._think_t0_us = T
+    D.time_think_start(st)
+    return at(t)
+  end
+  part_us, n_parts_job = 900, 2
+  -- the deadline: think start + target - (rest_hi + margin)
+  think(300, 10)
+  local t = st._v2_time
+  check("margin starts at PT2_SLICE_MARGIN_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MS, t.margin_ms)
+  check("deadline = t0 + tgt - margin", D.v2_deadline(st, "dbl") == st._think_t0_us + 10000 - C.PT2_SLICE_MARGIN_MS * 1000,
+        D.v2_deadline(st, "dbl"))
+  -- deadline past at the part's start: no job starts
+  T = st._think_t0_us + 10000 - C.PT2_SLICE_MARGIN_MS * 1000 - 999
+  check("< PT2_SLICE_MIN_FREE_MS free: no start", D.get(st, world, info, 1, A, 300) == nil and st._pt2_dbl.job == nil)
+  -- a new think with time: the job starts, the slicer is by time
+  -- 1 ms free: the part starts, and its second stop point is past the
+  -- deadline (it yields there)
+  think(301, 10)
+  T = D.v2_deadline(st, "dbl") - 1000
+  D.get(st, world, info, 1, A, 301)
+  local s = st._pt2_dbl
+  check("time on: every part sliced, by time", made == 1 and by_time_arg == true and s.job and s.job.co ~= nil)
+  check("part 0 cost logged", s.job.us0 ~= nil)
+  -- the next think starts 50 us before its deadline: the part waits, state kept
+  local co0, sl0 = s.job.co, s.job.slices
+  think(302, 10)
+  T = D.v2_deadline(st, "dbl") - 50
+  D.pump(st, world, info, 302)
+  check("deadline past at the start: part waits with its state", s.job and s.job.co == co0 and s.job.slices == sl0)
+  -- a think with time: it goes on, to the end of the job
+  for k = 303, 340 do
+    if not s.job then break end
+    think(k, 10)
+    D.pump(st, world, info, k)
+  end
+  check("job done by time", s.job == nil and s.by_id[1] ~= nil)
+  -- no dbl_split cap drop in time mode: a job older than the cap goes on
+  s.by_id[1] = nil
+  think(400, 10)
+  D.get(st, world, info, 1, A, 400)
+  local job = s.job
+  think(400 + (C.PT2_DBL_SPLIT_MAX_TICKS or 10) + 3, 10)
+  T = D.v2_deadline(st, "dbl") - 50      -- no time: the job only waits
+  D.pump(st, world, info, st.tick)
+  check("no cap drop by time", s.job == job and s.n_drop_cap == 0, s.n_drop_cap)
+  -- the rest sample: exit - mark - v2 us after the mark; rest_hi decays
+  think(500, 10)
+  D.time_mark(st, "dbl", 500)
+  D.v2_add_us(st, 2000)
+  T = T + 5000
+  D.time_think_end(st, 500)
+  check("rest sample = 3 ms", math.abs((t.rest_hi.dbl or 0) - 3) < 1e-9, t.rest_hi.dbl)
+  think(501, 10)
+  D.time_mark(st, "dbl", 501)
+  T = T + 1000
+  D.time_think_end(st, 501)
+  check("rest_hi = max(sample, rest_hi x (1 - decay))",
+        math.abs(t.rest_hi.dbl - 3 * (1 - C.PT2_REST_HI_DECAY)) < 1e-9, t.rest_hi.dbl)
+  check("deadline takes rest_hi off", math.abs(D.v2_deadline(st, "dbl")
+        - (st._think_t0_us + 10000 - (t.rest_hi.dbl + t.margin_ms) * 1000)) < 1e-6)
+  check("a site with no mark this think: no sample", (t.rest_hi.split or 0) == 0)
+  -- the hidden part of a think: lastThinkMs less the part seen (t0 to exit)
+  check("no lastThinkMs: no hidden sample", (t.rest_hi.hid or 0) == 0, t.rest_hi.hid)
+  think(510, 10, false, 1 + 2.5)          -- the last think saw 1 ms (T + 1000)
+  check("hidden = lastThinkMs - seen (2.5 ms)", math.abs((t.rest_hi.hid or 0) - 2.5) < 1e-9, t.rest_hi.hid)
+  check("deadline takes the hidden part off too", math.abs(D.v2_deadline(st, "dbl")
+        - (st._think_t0_us + 10000 - (t.rest_hi.dbl + 2.5 + t.margin_ms) * 1000)) < 1e-6)
+  T = T + 1000
+  D.time_think_end(st, 510)
+  think(511, 10, true, 20)                -- a killed think: no hidden sample
+  check("killed think: no hidden sample", math.abs(t.rest_hi.hid - 2.5) < 1e-9, t.rest_hi.hid)
+  think(512, 10, false, 30)               -- no exit seen since: no sample
+  check("no exit seen: no hidden sample", math.abs(t.rest_hi.hid - 2.5) < 1e-9, t.rest_hi.hid)
+  t.rest_hi.hid = nil
+  -- a kill: margin + max(0.5, over), capped; no decay after a killed think
+  local m0 = t.margin_ms
+  think(600, 10, true, 10.2)
+  check("killed think: no decay", t.margin_ms == m0, t.margin_ms)
+  D.time_kill(st)
+  check("kill: margin + 0.5 (over 0.2 < 0.5)", math.abs(t.margin_ms - (m0 + 0.5)) < 1e-9, t.margin_ms)
+  think(601, 10, true, 13)
+  D.time_kill(st)
+  check("kill: margin + over (3 ms)", math.abs(t.margin_ms - (m0 + 3.5)) < 1e-9, t.margin_ms)
+  think(602, 10, true, 20)
+  D.time_kill(st)
+  check("margin capped at PT2_SLICE_MARGIN_MAX_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MAX_MS, t.margin_ms)
+  think(603, 10)
+  check("decay after a think with no kill", math.abs(t.margin_ms - (C.PT2_SLICE_MARGIN_MAX_MS - C.PT2_SLICE_MARGIN_DECAY_MS)) < 1e-9, t.margin_ms)
+  t.margin_ms = C.PT2_SLICE_MARGIN_MS
+  think(604, 10)
+  check("margin floor PT2_SLICE_MARGIN_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MS, t.margin_ms)
+  -- a killed part in time mode: the step 1 discard and a bigger margin
+  s.job = nil; s.by_id[1] = nil
+  think(700, 10)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  pcall(D.get, st, world, info, 1, A, 700)
+  OLD.group_step = step0
+  local nk = s.n_kill
+  think(701, 10, true, 12)
+  D.pump(st, world, info, 701)
+  check("killed part: discarded, margin + 2", s.n_kill == nk + 1 and s.job == nil
+        and math.abs(t.margin_ms - (C.PT2_SLICE_MARGIN_MS + 2)) < 1e-9, t.margin_ms)
+  -- ── PT2_DBL_PUMP_AT_END: the pump at the think's end ──
+  C.PT2_DBL_PUMP_AT_END = true
+  t.margin_ms = C.PT2_SLICE_MARGIN_MS
+  t.rest_hi.dbl, t.rest_hi.split, t.rest_hi.hid = 4, 0, 1.5
+  t.sampled.dbl = true
+  think(800, 10)
+  check("at end: pump_at_end on", D.pump_at_end() == true)
+  check("at end: \"end\" deadline = t0 + tgt - hid - margin (no dbl rest)",
+        math.abs(D.v2_deadline(st, "end") - (st._think_t0_us + 10000 - (1.5 + t.margin_ms) * 1000)) < 1e-6,
+        D.v2_deadline(st, "end"))
+  check("at end: the dbl deadline still takes the dbl rest",
+        math.abs(D.v2_deadline(st, "dbl") - (st._think_t0_us + 10000 - (4 + 1.5 + t.margin_ms) * 1000)) < 1e-6)
+  -- get opens the job (part 0) but runs no part: the pump at the end does
+  s.job = nil; s.by_id[2] = nil
+  local made0 = made
+  D.get(st, world, info, 2, A, 800)
+  check("at end: get opens the job, no part yet", s.job and s.job.n == 0 and s.job.co == nil and made == made0)
+  -- mark_site: the dbl mark at the old place, no part runs there
+  D.mark_site(st, 800)
+  check("at end: mark_site marks dbl", t.mark_tick.dbl == 800 and s.job.co == nil)
+  -- the pump at the end: room up to the "end" deadline, not the dbl one
+  T = D.v2_deadline(st, "dbl") + 500      -- past the dbl deadline
+  D.pump_end(st, world, info, 800)
+  check("at end: the part runs past the dbl deadline", s.job == nil or s.job.co ~= nil or s.job.n >= 1, s.job and s.job.n)
+  check("at end: site cleared after the pump", s.site == nil)
+  check("at end: the end pump makes no dbl mark", t.mark_tick.dbl == 800)
+  -- a kill inside the end pump goes on up (the think is killed)
+  s.job = nil; s.by_id[3] = nil
+  think(810, 10)
+  D.get(st, world, info, 3, A, 810)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  local okk, ek = pcall(D.pump_end, st, world, info, 810)
+  OLD.group_step = step0
+  check("at end: a kill in the end pump is raised", okk == false and tostring(ek):find("tick_budget_exceeded", 1, true) ~= nil)
+  check("at end: site cleared after a kill", s.site == nil)
+  check("at end: the killed part is open for settle_kill", s.part_open ~= nil)
+  -- PT2_REST_WARN: no warning on a first sample of 0, a flag on > 0
+  t.rest_hi.split, t.sampled.split, t.pos.split, t.warned.split = nil, nil, nil, nil
+  think(820, 10)
+  D.time_mark(st, "split", 820)
+  D.time_think_end(st, 820)
+  check("rest warn: a first sample of 0 is not flagged", not t.warned.split and not t.pos.split)
+  think(821, 10)
+  D.time_mark(st, "split", 821)
+  T = T + 700
+  D.time_think_end(st, 821)
+  check("rest warn: a sample > 0 is noted", t.pos.split == true and not t.warned.split)
+  C.PT2_DBL_PUMP_AT_END = false
+  s.job, s.part_open = nil, nil
+  -- no target published: no deadline
+  _G.brain = { targetMs = 0 }
+  D.time_think_start(st)
+  check("no target: no deadline", D.v2_deadline(st, "dbl") == math.huge)
+  OLD.group_step, OLD.slicer = step0, nil
+  part_us, n_parts_job = 900, 3
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_DBL_PART_LEAVE_REST = o_lr
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
+  st._think_t0_us = nil
+end
+
+-- ── step 5 (Nov 30): PT2_SLICE_MARGIN_FROM_MISS, PT2_SPLIT_FIRST ─────────
+print("step 5")
+do
+  C.PT2_DBL_SPLIT = true
+  C.PT2_SLICE_BY_TIME = true
+  local o_lr = C.PT2_DBL_PART_LEAVE_REST
+  C.PT2_DBL_PART_LEAVE_REST = false
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  OLD.slicer = function(inp, n, yield, bt)
+    return { fn = function() T = T + 600; if T >= (inp.v2_deadline_us or math.huge) then yield() end end, ticks = n }
+  end
+  OLD.group_step = function(job)
+    local fn = job.inp.v2_slice
+    if fn then fn(); fn() end
+    return step0(job)
+  end
+  local st = { tick = 900 }
+  local function think(t, tgt, killed, last)
+    _G.brain = { targetMs = tgt, lastThinkMs = last, wasKilled = killed or false }
+    st._think_t0_us = T
+    D.time_think_start(st)
+    st.tick = t
+    return t
+  end
+  local function near(a, b) return math.abs(a - b) < 1e-9 end
+  -- the margin from measured misses
+  C.PT2_SLICE_MARGIN_FROM_MISS = true
+  local lo, pad = C.PT2_SLICE_MARGIN_MS, C.PT2_SLICE_MISS_PAD_MS
+  local o_win, o_rank = C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK
+  C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK = 4, 2
+  think(900, 10)
+  local t = st._v2_time
+  check("miss: margin starts at PT2_SLICE_MARGIN_MS", t.margin_ms == lo, t.margin_ms)
+  D.time_dl_used(st, "split")              -- v2 ran to the split deadline
+  think(901, 10, false, 11)                -- planned end 10 - 1.5: over 2.5
+  check("miss: one sample, rank 2 not reached: margin stays", t.ov_hi == 0 and t.margin_ms == lo
+        and t.ov_n.split == 1, t.margin_ms)
+  D.time_dl_used(st, "dbl")
+  think(902, 10, false, 10)                -- over 1.5
+  check("miss: rank 2 of (2.5, 1.5) = 1.5", near(t.ov_hi, 1.5) and near(t.margin_ms, 1.5 + pad), t.ov_hi)
+  local m2 = t.margin_ms
+  think(903, 10, false, 30)                -- no deadline used: no sample
+  check("miss: no deadline used, no sample, no change", near(t.ov_hi, 1.5) and t.margin_ms == m2, t.margin_ms)
+  D.time_dl_used(st, "dbl")
+  think(904, 10, false, 5)                 -- an early end: a low sample
+  check("miss: an early end does not lower rank 2 yet", near(t.ov_hi, 1.5) and t.ov_n.dbl == 2, t.ov_hi)
+  D.time_dl_used(st, "dbl")
+  think(905, 10, false, 5)
+  D.time_dl_used(st, "dbl")
+  think(906, 10, false, 5)                 -- window now holds 1.5 and three low samples
+  check("miss: old stall leaves the window", t.ov_hi == 0 and t.margin_ms == lo, t.ov_hi)
+  -- one stall alone does not raise the margin; a second one does
+  D.time_dl_used(st, "dbl")
+  think(907, 10, false, 20)
+  check("miss: one stall alone: margin stays", t.margin_ms == lo, t.margin_ms)
+  -- a kill inside v2 work: measured like a miss; the kill adds nothing
+  D.v2_open(st, true)
+  think(908, 10, true, 12)                 -- over = 12 - (10 - lo) = 3.5; rank 2 = 3.5
+  local want = 12 - (10 - lo) + pad
+  check("miss: kill in v2 work measured", t.ov_n.kill == 1 and near(t.margin_ms, want), t.margin_ms)
+  D.time_kill(st)
+  check("miss: time_kill adds nothing", near(t.margin_ms, want), t.margin_ms)
+  D.v2_open(st, true)
+  think(909, 10, true, 40)
+  check("miss: capped at PT2_SLICE_MARGIN_MAX_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MAX_MS, t.margin_ms)
+  -- a kill outside v2 work (no deadline used): no sample
+  local hi0 = t.ov_hi
+  think(910, 10, true, 40)
+  check("miss: kill outside v2 work, no sample", t.ov_hi == hi0, t.ov_hi)
+  C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK = o_win, o_rank
+  t.ov_win, t.ov_wpos, t.ov_hi, t.margin_ms = {}, 0, 0, lo
+  check("miss: log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) ~= nil)
+  C.PT2_SLICE_MARGIN_FROM_MISS = false
+  check("miss off: no log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) == nil)
+  -- PT2_SPLIT_FIRST: no new shadow part on a tick with an open split run
+  t.margin_ms = lo
+  C.PT2_SPLIT_FIRST = true
+  local s
+  think(950, 1000)
+  st._pt2_split_open = 950
+  D.get(st, world, info, 1, A, 950)
+  s = st._pt2_dbl
+  check("split first: get opens the job, no part", s.job and s.job.n == 0 and s.job.co == nil
+        and s.n_split_first == 1, s.n_split_first)
+  think(951, 1000)
+  st._pt2_split_open = 951
+  D.pump(st, world, info, 951)
+  check("split first: the pump starts no part", s.job and s.job.n == 0 and s.n_split_first == 2, s.n_split_first)
+  think(952, 1000)
+  D.pump(st, world, info, 952)
+  check("split first: no open run, the part runs", s.job == nil or s.job.n > 0 or s.job.co ~= nil)
+  -- the pump at the think's end runs after the split: it may start a part
+  s.job = nil; s.by_id[1] = nil
+  think(953, 1000)
+  st._pt2_split_open = 953
+  D.get(st, world, info, 1, A, 953)
+  local nsf = s.n_split_first
+  check("split first: a new job waits for the split", s.job and s.job.n == 0, s.job and s.job.n)
+  think(954, 1000)
+  st._pt2_split_open = 954
+  D.pump_end(st, world, info, 954)
+  check("split first: the end pump runs a part after the split",
+        (s.job == nil or s.job.n > 0 or s.job.co ~= nil) and s.n_split_first == nsf, s.n_split_first)
+  C.PT2_SPLIT_FIRST = false
+  -- PT2_SLICE_REAL_DEADLINE: the host's deadline less post_hi and the margin
+  local o_real = C.PT2_SLICE_REAL_DEADLINE
+  C.PT2_SLICE_REAL_DEADLINE = true
+  local tt = st._v2_time
+  tt.post_hi = nil
+  _G.brain = { targetMs = 10, lastThinkMs = 5, wasKilled = false, deadline_us = T + 9000,
+               last_ret_us = T - 1000, last_post_us = 300 }
+  st._think_t0_us = T
+  D.time_think_start(st)
+  check("real dl: post_hi from last_post_us", near(tt.post_hi, 0.3), tt.post_hi)
+  check("real dl: end site", near(D.v2_deadline(st, "end"), T + 9000 - (0.3 + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  check("real dl: split site keeps the rest", D.v2_deadline(st, "split") <= D.v2_deadline(st, "end"))
+  check("real dl: the deadline is kept for the kill log", tt.dl_last == T + 9000, tt.dl_last)
+  _G.brain.last_post_us = 100
+  D.time_think_start(st)
+  check("real dl: post_hi is a high mark", tt.post_hi > 0.1 and tt.post_hi <= 0.3, tt.post_hi)
+  -- the kill log waits for the think's print2.set_tick in debug builds
+  local o_dbg, o_print = rawget(_G, "BRAIN_DEBUG_MODE"), print
+  local o_se, o_ef = C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE
+  local got = {}
+  C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE = true, nil
+  _G.print = function(l) if type(l) == "string" and l:find("^PT2_KILL_GAP") then got[#got + 1] = l end end
+  _G.BRAIN_DEBUG_MODE = true
+  _G.brain.wasKilled, _G.brain.last_ret_us, _G.brain.lastThinkMs = true, T + 9500, 10
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local kept = st._pt2_kill_gap_line
+  D.emit_kill_gap(st)
+  local n_debug = #got
+  _G.BRAIN_DEBUG_MODE = false
+  D.time_think_start(st)
+  _G.print, _G.BRAIN_DEBUG_MODE = o_print, o_dbg
+  C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE = o_se, o_ef
+  _G.brain.wasKilled = false
+  check("kill gap: debug build keeps the line for after set_tick", kept ~= nil and kept:find("^PT2_KILL_GAP") ~= nil, kept)
+  check("kill gap: emit writes it once and clears it", n_debug == 1 and st._pt2_kill_gap_line == nil, n_debug)
+  check("kill gap: release build writes it at once", #got == 2, #got)
+  -- PT2_GAP_SAMPLE_EVERY: one think in N logs the last think's gap parts
+  local o_every = C.PT2_GAP_SAMPLE_EVERY
+  C.PT2_GAP_SAMPLE_EVERY = 2
+  _G.BRAIN_DEBUG_MODE = true
+  local b = _G.brain
+  b.gap_valid, b.gap_pre_us, b.gap_info_us, b.gap_map_us, b.gap_push_us = 1, 100, 1200, 30, 400
+  b.gap_wall_us, b.gap_cpu_us, b.gap_call_us, b.gap_coast = 1730, 1500, T - 50, 3
+  b.last_ret_us = T + 100
+  tt.n_gap = 0
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local l1 = st._pt2_gap_sample_line
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local l2 = st._pt2_gap_sample_line
+  _G.BRAIN_DEBUG_MODE = o_dbg
+  check("gap sample: one think in N", l1 == nil and l2 ~= nil and l2:find("^PT2_GAP_SAMPLE") ~= nil, l2)
+  check("gap sample: the parts", l2 and l2:find("info_ms=1.200", 1, true) and l2:find("cpu_ms=1.500", 1, true)
+        and l2:find("luapre_ms=0.050", 1, true) and l2:find("coast=3", 1, true), l2)
+  st._pt2_gap_sample_line = nil
+  C.PT2_GAP_SAMPLE_EVERY = 0
+  tt.n_gap = 0
+  D.time_think_start(st)
+  D.time_think_start(st)
+  check("gap sample: 0 = off", st._pt2_gap_sample_line == nil)
+  C.PT2_GAP_SAMPLE_EVERY = o_every
+  -- PT2_REST_TAIL: the end site keeps room for the Lua after the end pump
+  local o_tail = C.PT2_REST_TAIL
+  C.PT2_REST_TAIL = true
+  tt.rest_hi.tail = nil
+  s.job = nil
+  D.pump_end(st, world, info, 960)
+  check("tail: the end pump marks its exit", tt.tail_mark_us == T and tt.tail_mark_tick == 960, tt.tail_mark_us)
+  T = T + 700
+  D.time_tail_end(st, 960)
+  check("tail: a sample at the think's return", near(tt.rest_hi.tail, 0.7) and tt.tail_mark_us == nil, tt.rest_hi.tail)
+  check("tail: end site", near(D.v2_deadline(st, "end"), b.deadline_us - (tt.post_hi + 0.7 + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  D.time_tail_end(st, 960)
+  check("tail: no mark, no sample", near(tt.rest_hi.tail, 0.7), tt.rest_hi.tail)
+  D.pump_end(st, world, info, 961)
+  T = T + 300
+  D.time_tail_end(st, 962)
+  check("tail: a mark of another tick gives no sample", near(tt.rest_hi.tail, 0.7), tt.rest_hi.tail)
+  D.pump_end(st, world, info, 963)
+  T = T + 300
+  D.time_tail_end(st, 963)
+  check("tail: a high mark", tt.rest_hi.tail < 0.7 and tt.rest_hi.tail > 0.3, tt.rest_hi.tail)
+  D.pump_end(st, world, info, 964)
+  b.wasKilled, b.last_ret_us = true, tt.tail_mark_us + 2500
+  st._think_t0_us = T
+  D.time_think_start(st)
+  b.wasKilled = false
+  check("tail: a kill after the end pump gives a sample", near(tt.rest_hi.tail, 2.5) and tt.tail_mark_us == nil, tt.rest_hi.tail)
+  C.PT2_REST_TAIL = false
+  check("tail off: end site as before", near(D.v2_deadline(st, "end"), b.deadline_us - (tt.post_hi + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  D.pump_end(st, world, info, 965)
+  check("tail off: no mark", tt.tail_mark_us == nil, tt.tail_mark_us)
+  C.PT2_REST_TAIL = o_tail
+  C.PT2_SLICE_REAL_DEADLINE = false
+  check("real dl off: target rule", near(D.v2_deadline(st, "end"),
+        T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
+  _G.brain.deadline_us = nil
+  C.PT2_SLICE_REAL_DEADLINE = true
+  check("real dl: no host deadline, target rule", near(D.v2_deadline(st, "end"),
+        T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
+  C.PT2_SLICE_REAL_DEADLINE = o_real
+  s.job = nil; s.by_id[1] = nil
+  OLD.group_step, OLD.slicer = step0, nil
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_DBL_PART_LEAVE_REST = o_lr
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
 end
 
 -- ── row condition ────────────────────────────────────────────────────────

@@ -91,7 +91,8 @@ end
 -- Keep what the layers draw. v1: pt2_attack's view of v1's winner or nil.
 -- cmp: the PT2_CMP text. Writes only goal._pt2_viz, which nothing but
 -- draw() reads.
-function M.capture(goal, inp, res, v1, cmp, now)
+-- no_cells: leave out the shadow cells (pt2_attack, PT2_SPLIT_FULL_VIZ)
+function M.capture(goal, inp, res, v1, cmp, now, no_cells)
   local best = res and res.best
   -- evaluate_group picked another pill of the group as A: draw around it
   if res and res.A and res.A ~= inp.A then
@@ -99,7 +100,7 @@ function M.capture(goal, inp, res, v1, cmp, now)
   end
   local cap = { tick = now, inp = inp, res = res, best = best, v1 = v1, cmp = cmp,
                 pill_mx = inp.A.mx, pill_my = inp.A.my }
-  if best and viz.is_on("pt2_shadow") then cap.cells = shadow_cells(inp, best) end
+  if best and not no_cells and viz.is_on("pt2_shadow") then cap.cells = shadow_cells(inp, best) end
   goal._pt2_viz = cap
 end
 

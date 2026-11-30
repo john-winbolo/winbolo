@@ -2477,12 +2477,50 @@ M.SLICE_W = { cast = SLICE_W_CAST, shot = SLICE_W_SHOT, node = SLICE_W_NODE, poi
 -- s.wu (the work of each slice), s.over (steps between two calls that
 -- alone are over the budget: one plan's wall search, which is not cut).
 -- The slicers by their fn (M.evaluate_c finds the slicer of inp.v2_slice).
+-- PT2_SLICE_BY_TIME (by_time): the stop rule is the clock, not the work
+-- budget. The fn stops at a unit when clock_us() >= inp.v2_deadline_us
+-- (set by the caller before each resume; nil = no stop), with no
+-- estimate needed and no slice count limit. Each resume passes its first
+-- unit before it may stop (progress), as the C does (gh_pt2_v2 unit_fn).
+-- s.gap_max: the longest us between two units, or a resume and its first
+-- unit (log only). The work record (wu, over, budget) is kept as before.
 local SLICERS = setmetatable({}, { __mode = "k" })
-function M.slicer(inp, ticks, yield)
+local slice_clock = rawget(_G, "clock_us") or function() return os.clock() * 1e6 end
+function M.slicer(inp, ticks, yield, by_time)
   ticks = ticks or 5
   local clk = inp.v2_clock
   local s = { budget = nil, slices = 1, wu = {}, over = 0, ticks = ticks, yield = yield }
   local start, last = 0, 0
+  if by_time then
+    s.by_time, s.gap_max = true, 0
+    local fresh, t_last = true, slice_clock()
+    s.fn = function(wu, est, fin)
+      local now = slice_clock()
+      if now - t_last > s.gap_max then s.gap_max = now - t_last end
+      t_last = now
+      -- the wu record keeps the first 63 slices (as the C's 64-slot record)
+      if fin then if s.slices < 64 then s.wu[s.slices] = wu - start end; return 0 end
+      if est and not s.budget then
+        local b = math.ceil(est / math.max(1, ticks))
+        s.budget = b < 1 and 1 or b
+      end
+      local b = s.budget
+      if b and wu - last > b then s.over = s.over + 1 end
+      last = wu
+      if fresh then fresh = false; return 0 end
+      local dl = inp.v2_deadline_us
+      if not dl or now < dl then return 0 end
+      if s.slices < 64 then s.wu[s.slices] = wu - start end
+      start = wu
+      s.slices = s.slices + 1
+      local t = clk and clk()
+      yield()
+      fresh, t_last = true, slice_clock()
+      return t and (clk() - t) or 0
+    end
+    SLICERS[s.fn] = s
+    return s
+  end
   s.fn = function(wu, est, fin)
     if fin then s.wu[s.slices] = wu - start; return 0 end
     if est and not s.budget then
@@ -2614,13 +2652,24 @@ function M.evaluate_c(inp)
   local t0 = pf and cprof_clock()
   local paused, steps, yields = 0, 0, 0
   local st = g.begin(inp, M, OLD, s and s.ticks or nil)
+  -- PT2_SLICE_BY_TIME: the C stops by the deadline (an older exe with no
+  -- set_deadline stops by the work budget)
+  local set_dl = s and s.by_time and g.set_deadline
   while true do
+    if set_dl then set_dl(st, inp.v2_deadline_us or math.huge) end
     local done, res = g.step(st)
     steps = steps + 1
     if done then
       if s then
         local info = g.slices(st)
         s.slices, s.wu, s.over, s.budget = info.slices, info.wu, info.over, info.budget
+        if s.by_time and info.gap_max and info.gap_max > (s.gap_max or 0) then
+          s.gap_max, s.gap_from, s.gap_to = info.gap_max, info.gap_from, info.gap_to
+        end
+        -- log only: the C's own us (begin, steps less push_result, push)
+        s.begin_us = (s.begin_us or 0) + (info.begin_us or 0)
+        s.step_us = (s.step_us or 0) + (info.step_us or 0)
+        s.push_us = (s.push_us or 0) + (info.push_us or 0)
       end
       if pf then
         local us = cprof_clock() - t0 - paused
@@ -2700,6 +2749,12 @@ function M.evaluate_lua(inp)
       if not slicer_st or slicer_st.slices ~= s0 then ctx.aw_gen = ctx.aw_gen + 1 end
     end
   end
+  -- PT2_SLICE_BY_TIME only: the more stop points (the C's TUNIT, same
+  -- places); with the work budget they are not there
+  local tu = slicer_st and slicer_st.by_time
+  local function tunit()
+    if tu then unit() end
+  end
   local pcx, pcy = A.mx + 0.5, A.my + 0.5
   local all, best = {}, nil
   local n_reject = 0
@@ -2745,6 +2800,7 @@ function M.evaluate_lua(inp)
     local cands = {}
     local mpts = {}
     local nsteps = floor(360 / inp.angle_step + 0.5)
+    if ri > 1 then tunit() end
     -- P1b: the mask pass first (the square tests, pills in range, the mask
     -- test of every point of the ring), then the points it keeps; the
     -- first ring's survivors give the slicer its estimate
@@ -2970,6 +3026,7 @@ function M.evaluate_lua(inp)
         unit()
       end
     end
+    tunit()
     ts = clk and clk()
     OLD.set_band(scored, band)
     table.sort(scored, function(a, b) return M.better(a, b, cap, band, inp.prefer_existing_cover, inp.start_while_building, false, far, inp) end)
@@ -3013,6 +3070,7 @@ function M.evaluate_lua(inp)
               L.safe, L.why_unsafe = false, "LEEWAY"
               st.leeway_more_fail = st.leeway_more_fail + 1
             end
+            tunit()
             again = true
             rerank()
           end
@@ -3025,6 +3083,7 @@ function M.evaluate_lua(inp)
         local any = false
         for _, rec in ipairs(top) do
           if rec.kills < 2 and rec.leeway == nil then
+            tunit()
             rec.leeway, rec.leeway_pts = leeway(ctx, rec, inp.leeway_ring_wu)
             st.leeway_single = st.leeway_single + 1
             any = true
@@ -3046,6 +3105,7 @@ function M.evaluate_lua(inp)
         local bc = inp.build_cost
         for _, q in ipairs(singles_co) do
           if q.a_need == nil then
+            tunit()
             q.a_need = q.a_bar - ray_view(base_ray(ctx, A, q.px, q.py), nil).cover
           end
           q.kmin = kmin_co(q.a_need)
@@ -3099,6 +3159,7 @@ function M.evaluate_lua(inp)
     if inp.v2_confirm_check then confirm_exact(ctx, best) end
     best.hold = OLD.hold_point(ctx, best)
   end
+  tunit()
   -- E5-13: a group run asks for the extra walls once, on its final result
   if best and best.safe and (inp.extra_cover_walls or 0) > 0 and not inp._xcover_later then
     local t3 = clk and clk()
@@ -3771,6 +3832,32 @@ end
 function M.group_parts_left(job)
   if not job.list then return 1 end
   return #job.list - job.i + 1
+end
+
+-- A group job that a budget kill cut off (pt2_dbl): its cache and C job
+-- may be half made, so no later run may use them. The store entry goes
+-- (as an "open" one would at its next lookup) and the C job's store is
+-- freed; a job still marked busy (a kill inside a C callback) is let go
+-- to its GC.
+function M.group_abort(job)
+  local e = job.pc_entry
+  if e then
+    for _, list in pairs(PCS) do
+      for i = #list, 1, -1 do
+        if list[i] == e then table.remove(list, i) end
+      end
+    end
+    M.pc_count.open = M.pc_count.open + 1
+    pc_free(e)
+    if e.cache then e.cache.c_job = nil end
+    e.P, e.B, e.open = nil, nil, nil
+  end
+  local cache = job.cache
+  if cache and cache.c_job then
+    pc_free({ cache = cache })
+    cache.c_job = nil
+  end
+  job.cache, job.pc_entry = nil, nil
 end
 
 local function eval_in_job(job, inp)

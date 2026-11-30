@@ -1385,6 +1385,16 @@ M.PT2_DBL_SPLIT = true
 -- an 18 ms target ran over on every part (Bot Host with no gh_pt2_old, game
 -- 20261119_122256). EWMA weight: CAPACITY_EWMA_ALPHA. KEEL / MAST: false.
 M.PT2_DBL_PART_LEAVE_REST = true
+-- PT2_DBL_KILL_SAMPLE (Nov 30, overnight v2 capacity step 1): a split part
+-- whose think was budget-killed gave no cost sample (the kill never lets
+-- the part return), so may_part started the same part again on the next
+-- tick and it was killed again. With this knob the next think charges the
+-- part estimate max(estimate, tick target x CAPACITY_KILLED_COST_MULT), as
+-- the capacity tiers charge a killed think; it holds until a real take
+-- measures v2 again (state._pt2_v2_last_us). Off: the old estimate. The
+-- killed job and its v2 cache are dropped either way (bug fix).
+-- MAST: false (MAST has no pill take v2, so the row is inert there).
+M.PT2_DBL_KILL_SAMPLE = true
 -- Ticks one split job is spread over, brain ticks: part k of n (k from 0,
 -- one whole v2 evaluate each) runs on tick floor(k * spread / n) of the
 -- job. A due part also waits while this think so far plus its estimated
@@ -1405,6 +1415,144 @@ M.PT2_DBL_SPLIT_MAX_TICKS = 10
 -- part in one call only when the map changes between two slices. 0 = off,
 -- the part in one call (KEEL / MAST).
 M.PT2_DBL_PART_SLICE_TICKS = 0
+-- PT2_SLICE_BY_TIME (Nov 30, overnight v2 capacity step 2; scheduling
+-- only): v2 work runs to a deadline in each think, so a part no longer
+-- has to fit in one think. Every heavy part of the shadow job (pt2_dbl)
+-- and of the split take run (pt2_attack.split_step) is sliced; a slice
+-- stops at the first stop point at or past
+--   deadline = think start + tick target - (rest_hi[site] + margin)
+-- (pilltake_v2.slicer by_time, gh_pt2_v2 unit_fn), after one stop point
+-- at least. A part or a slice starts only with PT2_SLICE_MIN_FREE_MS to
+-- the deadline. rest_hi: the highest time the think takes after the site,
+-- decaying by PT2_REST_HI_DECAY per sample. margin: PT2_SLICE_MARGIN_MS,
+-- plus max(0.5, killed think ms - target) on each budget kill in a part,
+-- up to PT2_SLICE_MARGIN_MAX_MS, less PT2_SLICE_MARGIN_DECAY_MS per think
+-- after a think with no kill. With it on, the part cost estimate decides
+-- no start, and these tick limits do not apply: the shadow job's
+-- dbl_split cap drop, the split run's PT2_AFTER_SCAN_MAX_TICKS and its
+-- share of parts per tick (the stale rules alone end a job). false: as
+-- before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SLICE_BY_TIME = true
+M.PT2_SLICE_MARGIN_MS = 1.5
+M.PT2_SLICE_MARGIN_MAX_MS = 6.0
+M.PT2_SLICE_MARGIN_DECAY_MS = 0.01
+M.PT2_SLICE_MIN_FREE_MS = 1.0
+M.PT2_REST_HI_DECAY = 0.02
+-- PT2_SLICE_MARGIN_FROM_MISS (Nov 30, overnight v2 capacity step 5; with
+-- PT2_SLICE_BY_TIME only): the margin comes from measured misses, not from
+-- kills. On each think after a think whose v2 work ran to a deadline (the
+-- dbl or split site, a v2 slice or a kill in v2 work), the overshoot is
+-- that think's full ms less the end the deadlines planned (target less the
+-- margin). The last PT2_SLICE_MISS_WIN samples are kept, and the high mark
+-- is the PT2_SLICE_MISS_RANK-th largest of them (3 of 64: about the 95th
+-- percentile), so one stall does not hold a big margin for hundreds of
+-- ticks and starve the split run and the shield scan. The margin is that
+-- high mark plus PT2_SLICE_MISS_PAD_MS, no less than PT2_SLICE_MARGIN_MS and no more than
+-- PT2_SLICE_MARGIN_MAX_MS. A kill adds nothing of its own (its overshoot
+-- is measured like any other). false: the kill bump and the 0.01 decay
+-- above (MAST: 2.2.1 had no pill take v2). Off by default since step 6
+-- (Nov 30): in the stage 3c A/B the rank-3 margin's worst bot was worse in
+-- one of the two pairs (0.413% against 0.401%), and the rule kept it only
+-- if it was no worse in both.
+M.PT2_SLICE_MARGIN_FROM_MISS = false
+M.PT2_SLICE_MISS_WIN = 64
+M.PT2_SLICE_MISS_RANK = 3
+M.PT2_SLICE_MISS_PAD_MS = 0.25
+-- PT2_SPLIT_HEALTH_REFRESH (Nov 30, step 5): v2 reads a pill's health only
+-- as alive, as health 1 (the finish rule) and as an allied pill's cover
+-- (5 shots per floor(health / 5)). A split take run is kept through a
+-- health change that leaves all three the same; finish() reads the health
+-- it outputs from the live pill. Other health changes, and owner, place,
+-- in tank, key and target changes, still drop the run. false: any health
+-- change drops it (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_HEALTH_REFRESH = true
+-- PT2_SPLIT_DROP_NO_GIVEUP (Nov 30, step 5; with PT2_SLICE_BY_TIME only):
+-- drops of a split take run never give v2 up (the run starts again);
+-- SHIELD_SCAN_BLACKLIST_TRIES drops no longer end in GIVEUP why=drops.
+-- false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_DROP_NO_GIVEUP = true
+-- PT2_SPLIT_FIRST (Nov 30, step 5): on a tick where a split take run is
+-- open, the double take shadow pump starts no new part (a part already
+-- started goes on). false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_FIRST = true
+-- PT2_SLICE_REAL_DEADLINE (Nov 30, step 6; with PT2_SLICE_BY_TIME only): the
+-- v2 deadlines come from the host's real kill deadline (brain.deadline_us,
+-- in clock_us units) less the high mark of the host's C time after the
+-- brain returns (brain.last_post_us, decay PT2_REST_HI_DECAY) and the
+-- margin, in place of the think's start plus the target less the hidden
+-- time. Each budget kill logs PT2_KILL_GAP (kill time less the brain's own
+-- time). false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SLICE_REAL_DEADLINE = true
+-- PT2_SPLIT_STATE_DROP (Nov 30, step 6): a split take part whose evaluate
+-- finds the map changed under a lazy point (gh_pt2_v2 "STATE" error) drops
+-- the run (PT2_SPLIT_DROP why=state) and starts it again; no GIVEUP. The
+-- double take shadow drops its job the same way. false: the error gives v2
+-- up as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_STATE_DROP = true
+-- PT2_REST_TAIL (Dec 1, step 7; with PT2_SLICE_REAL_DEADLINE only): the
+-- shadow pump at the think's end ("end" site) also keeps room for the Lua
+-- work after it (the rest-of-think bookkeeping, the TICK_COST line, the log
+-- flush, the output table): a high mark of its own (rest_hi.tail, decay
+-- PT2_REST_HI_DECAY), sampled from the pump's exit to the think's return;
+-- a think killed after the pump gives its kill time less the pump's exit.
+-- "end" deadline = deadline_us - (post_hi + tail_hi + margin). Scheduling
+-- only. false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_REST_TAIL = true
+-- PT2_GAP_SAMPLE_EVERY (Dec 1, step 7; with PT2_SLICE_REAL_DEADLINE only;
+-- log only): one think in this many logs PT2_GAP_SAMPLE, the last think's
+-- host C time before its Lua call in parts (brain.gap_*: entry, info
+-- build, map set, info push, wall and thread CPU, coastal mask builds).
+-- 0: no samples (PT2_KILL_GAP still has the parts).
+M.PT2_GAP_SAMPLE_EVERY = 50
+-- SHIELD_SCAN_SLICED (Nov 30, step 5; with PT2_SLICE_BY_TIME only): v1's
+-- shield scan runs in slices under the split site's start rule and
+-- deadline (attack_shield.scan_slice). The scan's state is kept in the goal
+-- until done; it starts again only on a new scan key. Its result is cached
+-- with its start tick (SHIELD_SCAN_CACHE_TICKS counts from the start). A
+-- budget kill inside a unit puts the unit back; no
+-- SHIELD_SCAN_BLACKLIST_TRIES skip. The result is the one-call result.
+-- false: one call per scan (MAST: 2.2.1 had no pill take v2).
+M.SHIELD_SCAN_SLICED = true
+-- PT2_KILL_STRIDE2 (Nov 30, overnight v2 capacity step 3; with
+-- PT2_SLICE_BY_TIME only): a budget kill in a split take part never gives
+-- up v2 (the part runs again, the margin grows). From the 2nd kill of the
+-- same part on, that part runs again at angle step 2 (the tier 9 stride),
+-- with the part's state kept; the next part goes back to
+-- PT2_ANGLE_STEP_DEG. false: the reruns keep PT2_ANGLE_STEP_DEG (MAST:
+-- 2.2.1 had no pill take v2).
+M.PT2_KILL_STRIDE2 = true
+-- PT2_SPLIT_FULL_VIZ (Nov 30, overnight v2 capacity step 3): with
+-- PT2_SLICE_BY_TIME and a recording with the pill take overlay on, the
+-- split take keeps every point for the overlay (keep_all) and its finish
+-- finds the overlay's shadow cells (pt2_shadow) only when this is true.
+-- keep_all turns off the lazy single takes and makes push_result build
+-- every record: on the Acer Bot Host (it records) the push took 10 ms
+-- (max 19 ms). The shadow cells (a ray per cell) made the finish 15 ms
+-- (0.3 ms on the desktop with no overlay) and it was killed 3 and 4 times
+-- a game. So a recorded game did not run as a game with no recording.
+-- false: the overlay shows the plan with no other points and no shadow.
+-- With no time slices both stay as they were (MAST true).
+M.PT2_SPLIT_FULL_VIZ = false
+-- PT2_DBL_PUMP_AT_END (Nov 30, overnight v2 capacity step 4; with
+-- PT2_DBL_SPLIT and PT2_SLICE_BY_TIME): the shadow double-take job's parts
+-- (pt2_dbl.pump) run at the end of the think, just before the rest-of-think
+-- samples, not before the pool queue (goals.step_eval_queue). Nothing of
+-- the think comes after them, so their deadline is think start + target -
+-- margin - the hidden host time (rest_hi_hid), with no "dbl" rest. A job
+-- the pool opens (pt2_dbl.get) runs its first part at that end too. A job
+-- that ends at the think end is first read on the next think (one tick
+-- later than before). The "dbl" rest mark stays at the old place: it is
+-- the rest for the job's inputs (part 0) in get. Still skipped while the
+-- pathfinder is running. false: the pump runs before the queue, as before
+-- (MAST: 2.2.1 had no pill take v2).
+M.PT2_DBL_PUMP_AT_END = true
+-- PT2_TIER_STRIDE (Nov 30, overnight v2 capacity step 4; Andrew's tier 9
+-- rule, every second standoff point): the pill take v2 input (split take and
+-- shadow, pt2_attack.build_inp) takes its angle step from the capacity tier
+-- row (BRAIN_CAPACITY_LEVELS pt2_angle_step: tier 10 = 1, tier 9 and lower =
+-- 2). false: PT2_ANGLE_STEP_DEG at every tier (MAST: 2.2.1 had no pill
+-- take v2).
+M.PT2_TIER_STRIDE = true
 -- Bench log: PT2_DBL_CPU / PT2_DBL_RUN / PT2_DBL_DROP as plain print()
 -- lines without -brain-debug (log only, no play change). A release DS
 -- drops print(): with PT2_DBL_EVENT_FILE set to a file name the lines also
@@ -5178,6 +5326,10 @@ M.WSIM_TRUNCATED_COST       = 25
 --                this tier (pt2_dbl.lua). Andrew's values (Nov 18): cache
 --                250 and 1 run per tick at every tier; spread 5 (tier 10)
 --                up to 25 (tier 1); cap = 2 x spread.
+--   pt2_angle_step : the pill take v2 standoff angle step in degrees for
+--                this tier (PT2_TIER_STRIDE; else PT2_ANGLE_STEP_DEG).
+--                Andrew's tier 9 rule (Nov 30): tier 10 = 1 (every point),
+--                tier 9 and lower = 2 (every second point).
 --   pt2_eval   : the pill take evaluator of this tier, "v2" or "old"; it
 --                wins over PT2_EVALUATOR when PT2_EVAL_BY_TIER is on
 --                (pt2_eval.lua). Andrew approved Nov 23: tiers
@@ -5190,16 +5342,16 @@ M.WSIM_TRUNCATED_COST       = 25
 --                coverage stays similar but per-scan cost drops.
 -- =========================================================================
 M.BRAIN_CAPACITY_LEVELS = {
-  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2" },
-  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2" },
-  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=11, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2" },
-  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=10, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2" },
-  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=8, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old" },
-  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=5, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old" },
-  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=5, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old" },
-  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=4, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old" },
-  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=3, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old" },
-  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old" },
+  [10] = { dij_short=500, dij_long=560, scan_step=5,  pp_spread=1,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=5, dbl_split=10, pt2_eval="v2", pt2_angle_step=1 },
+  [9]  = { dij_short=500, dij_long=450, scan_step=5,  pp_spread=6,  ttl_mult=1.0, eval_iv=1, wsim=nil,   place_r=12, tank_step=5,  sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=6, dbl_split=12, pt2_eval="v2", pt2_angle_step=2 },
+  [8]  = { dij_short=450, dij_long=350, scan_step=10, pp_spread=12, ttl_mult=1.1, eval_iv=1, wsim=5,     place_r=11, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=7, dbl_split=14, pt2_eval="v2", pt2_angle_step=2 },
+  [7]  = { dij_short=400, dij_long=275, scan_step=10, pp_spread=17, ttl_mult=1.3, eval_iv=1, wsim=5,     place_r=10, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=8, dbl_split=16, pt2_eval="v2", pt2_angle_step=2 },
+  [6]  = { dij_short=400, dij_long=200, scan_step=20, pp_spread=22, ttl_mult=1.5, eval_iv=2, wsim=3,     place_r=8, tank_step=10, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=10, dbl_split=20, pt2_eval="old", pt2_angle_step=2 },
+  [5]  = { dij_short=400, dij_long=150, scan_step=20, pp_spread=28, ttl_mult=1.7, eval_iv=2, wsim=3,     place_r=5, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=12, dbl_split=24, pt2_eval="old", pt2_angle_step=2 },
+  [4]  = { dij_short=400, dij_long=100, scan_step=20, pp_spread=33, ttl_mult=2.0, eval_iv=3, wsim=1,     place_r=5, tank_step=20, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=14, dbl_split=28, pt2_eval="old", pt2_angle_step=2 },
+  [3]  = { dij_short=400, dij_long=75,  scan_step=45, pp_spread=39, ttl_mult=2.5, eval_iv=3, wsim=1,     place_r=4, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=16, dbl_split=32, pt2_eval="old", pt2_angle_step=2 },
+  [2]  = { dij_short=400, dij_long=50,  scan_step=45, pp_spread=44, ttl_mult=3.0, eval_iv=4, wsim=false, place_r=3, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=20, dbl_split=40, pt2_eval="old", pt2_angle_step=2 },
+  [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2 },
 }
 
 -- Hard ceiling on the angles ONE advance_pill_eval_chunk call may sweep,
@@ -5261,6 +5413,12 @@ M.CAPACITY_KILLED_AVOID     = 50    -- ticks to avoid a tier that just got kille
 -- slow still drops through the ratio test. KEEL 1: every kill cuts.
 M.CAPACITY_KILL_STREAK_N      = 2
 M.CAPACITY_KILL_STREAK_WINDOW = 100   -- ticks
+-- CAPACITY_KILL_CUT_FLOOR (Nov 30, overnight v2 capacity step 4b; inside
+-- Andrew's approved tier 9 rule): a kill streak cuts the tier no lower than
+-- this, and a tier at or below it is not marked killed. A tier already below
+-- it is held on a kill, never raised. The ratio rule (> 1.2 / > 1.5) can still
+-- go below it. 0 = off (cut to 1, mark every cut tier, as before). MAST 0.
+M.CAPACITY_KILL_CUT_FLOOR     = 9
 M.CAPACITY_RAISE_HEADROOM   = 0.90  -- raise only if next-tier history < target * this.
 M.CAPACITY_DEFAULT_TIER     = 10    -- start at full quality; throttle on observed pressure.
 -- Test override: when non-nil, ignore brain.targetMs and pretend this is
@@ -9295,7 +9453,8 @@ M.PRESETS.mast = {
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,
   BUILDER_SEND_CERTAIN_DEATH_ONLY   = false,
-  CAPACITY_KILL_STREAK_N            = 1,      -- every kill cuts tiers
+  CAPACITY_KILL_CUT_FLOOR           = 0,      -- a kill cut can go to tier 1
+  CAPACITY_KILL_STREAK_N            = 1,      -- every kill cuts tiers (2.2.1)
   CAPTURE_PILL_BUILDER_FREE         = false,
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,
@@ -9353,6 +9512,26 @@ M.PRESETS.mast = {
   PT2_DOUBLE_TAKE_DISCOUNT          = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_SPLIT                     = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_PART_LEAVE_REST           = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_KILL_SAMPLE               = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_BY_TIME                 = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_MS               = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_MAX_MS           = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_DECAY_MS         = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
+  PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_FROM_MISS        = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_HEALTH_REFRESH          = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_DROP_NO_GIVEUP          = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_FIRST                   = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_REAL_DEADLINE           = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_STATE_DROP              = false,  -- 2.2.1 had no pill take v2
+  PT2_REST_TAIL                     = false,  -- 2.2.1 had no pill take v2
+  PT2_GAP_SAMPLE_EVERY              = 0,      -- 2.2.1 had no pill take v2 (log only)
+  SHIELD_SCAN_SLICED                = false,  -- 2.2.1 had no pill take v2
+  PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_FULL_VIZ                = true,   -- 2.2.1 had no pill take v2
+  PT2_DBL_PUMP_AT_END               = false,  -- 2.2.1 had no pill take v2
+  PT2_TIER_STRIDE                   = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box

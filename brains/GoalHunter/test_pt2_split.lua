@@ -28,8 +28,16 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- the old (work budget) rules; the time rules have their own section
+C.PT2_SLICE_BY_TIME = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
+-- the step 5 knobs have their own section; the sections before it run
+-- the old rules
+C.PT2_SLICE_MARGIN_FROM_MISS = false
+C.PT2_SPLIT_HEALTH_REFRESH = false
+C.PT2_SPLIT_DROP_NO_GIVEUP = false
+C.PT2_SPLIT_FIRST = false
 local U   = require("util")
 local cpf = require("cpathfinder")
 local SH  = require("shadow")
@@ -564,6 +572,182 @@ do
   C.PT2_EVALUATOR = "old"
 end
 
+-- ── PT2_SLICE_BY_TIME: each slice stops at the "split" deadline ─────────
+print("== PT2_SLICE_BY_TIME")
+do
+  local NV = require("pilltake_v2")
+  local PD = require("pt2_dbl")
+  C.PT2_EVALUATOR = "v2"
+  local o_cache, o_free = C.SHIELD_SCAN_CACHE_TICKS, C.PT2_SLICE_MIN_FREE_MS
+  local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+  -- dl: "past" (the deadline is long gone) or "far" (no stop)
+  local function set_dl(env, dl)
+    local now = clk()
+    env.state._think_t0_us = dl == "past" and now - 1e9 or now
+    env.state._v2_tgt_us = 1e9
+    _G.brain = { targetMs = 1e6 }
+  end
+  local function run_to(env, dl, max)
+    local res = {}
+    for _ = 1, max or 100000 do
+      set_dl(env, dl)
+      local r = tick(env)
+      res[#res + 1] = r
+      if r == "set" or r == "idle" then break end
+    end
+    return res
+  end
+  for _, ng in ipairs({ 0, 3 }) do
+    local name = string.format("time, group %d: ", ng)
+    -- the reference: the old rules, no target (every part in one tick)
+    C.PT2_SLICE_BY_TIME = false
+    _G.brain = { targetMs = 0 }
+    local env0 = new_env(ng, 100)
+    run(env0)
+    C.PT2_SLICE_BY_TIME = true
+    -- deadline far: one tick does it all
+    local envf = new_env(ng, 100)
+    local resf = run_to(envf, "far")
+    check(name .. "deadline far: plan tick + 1 work tick", #resf == 2 and resf[2] == "set", table.concat(resf, ","))
+    check(name .. "deadline far: same answer", deep_eq(envf.goal._shield_scan, env0.goal._shield_scan), nil)
+    -- deadline past, start rule open: each resume passes one stop point and
+    -- stops at the next (the progress rule); the stale rules alone end a run
+    C.SHIELD_SCAN_CACHE_TICKS = 1e9
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    local envp = new_env(ng, 100)
+    local resp = run_to(envp, "past")
+    check(name .. "deadline past: set", resp[#resp] == "set", #resp)
+    check(name .. "deadline past: many slices", #resp > 2 * (PA.last_run.parts or 0), #resp)
+    check(name .. "deadline past: same answer as one call", deep_eq(envp.goal._shield_scan, env0.goal._shield_scan), nil)
+    check(name .. "deadline past: same goal._pt2", deep_eq(envp.goal._pt2, env0.goal._pt2), nil)
+    check(name .. "no GIVEUP", PA.last_run.giveup == nil, PA.last_run.giveup)
+    -- deadline past at the part's start (start rule): the part waits, state kept
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    local envw = new_env(ng, 100)
+    run_to(envw, "far", 1)                 -- the plan tick
+    local r1 = run_to(envw, "past", 3)
+    local sp = envw.goal._pt2_split
+    check(name .. "no free time: waits, no part run", r1[3] == "wait" and sp and sp.n == 0 and sp.co == nil,
+          sp and sp.n)
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    run_to(envw, "past", 6)                -- a few slices
+    sp = envw.goal._pt2_split
+    local n0, co0 = sp.n, sp.co
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    run_to(envw, "past", 2)
+    check(name .. "no free time mid part: coroutine kept", sp.co == co0 and sp.n == n0, sp.n)
+    local t_p0 = sp.a and sp.a.now
+    local rw = run_to(envw, "far")
+    -- the inputs are part 0's (anger is read on its tick): one go on that tick
+    local refw = one_go(ng, t_p0)
+    check(name .. "then done, same answer as one go on part 0's tick", rw[#rw] == "set"
+          and deep_eq(envw.goal._shield_scan, refw), t_p0)
+    -- a budget kill in a slice: the part runs again, the margin grows
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    local envk = new_env(ng, 100)
+    run_to(envk, "far", 1)                 -- the plan tick
+    local real_slicer = NV.slicer
+    local calls = 0
+    NV.slicer = function(inp, ticks, yield, bt)
+      local s = real_slicer(inp, ticks, yield, bt)
+      local fn = s.fn
+      s.fn = function(...)
+        calls = calls + 1
+        if calls == 5 then error("tick_budget_exceeded (slice)", 0) end
+        return fn(...)
+      end
+      return s
+    end
+    local m0 = C.PT2_SLICE_MARGIN_MS
+    -- the kill comes on the first heavy part's 5th stop point
+    local rk = run_to(envk, "past")
+    NV.slicer = real_slicer
+    check(name .. "kill in a slice: set", rk[#rk] == "set", #rk)
+    check(name .. "kill in a slice: 1 kill", PA.last_run.kills == 1, PA.last_run.kills)
+    check(name .. "kill in a slice: same answer", deep_eq(envk.goal._shield_scan, env0.goal._shield_scan), nil)
+    check(name .. "kill in a slice: margin grew", envk.state._v2_time.margin_ms > m0, envk.state._v2_time.margin_ms)
+    -- two kills in the same part: no give-up; PT2_KILL_STRIDE2 runs that
+    -- part again at angle step 2, and the next part has the old step
+    local o_s2 = C.PT2_KILL_STRIDE2
+    C.PT2_KILL_STRIDE2 = true
+    local env2 = new_env(ng, 100)
+    run_to(env2, "far", 1)                 -- the plan tick
+    calls = 0
+    local steps = {}
+    NV.slicer = function(inp, ticks, yield, bt)
+      steps[#steps + 1] = inp.angle_step
+      local s = real_slicer(inp, ticks, yield, bt)
+      local fn = s.fn
+      s.fn = function(...)
+        calls = calls + 1
+        if calls == 5 or calls == 8 then error("tick_budget_exceeded (slice)", 0) end
+        return fn(...)
+      end
+      return s
+    end
+    local r2 = run_to(env2, "past")
+    NV.slicer = real_slicer
+    local a0 = steps[1]
+    check(name .. "2 kills: set, no GIVEUP", r2[#r2] == "set" and PA.last_run.giveup == nil, PA.last_run.giveup)
+    check(name .. "2 kills: 2 kills", PA.last_run.kills == 2, PA.last_run.kills)
+    check(name .. "2 kills: rerun at angle step 2", steps[3] == 2 and a0 ~= 2, table.concat(steps, ","))
+    if ng > 0 then
+      check(name .. "2 kills: next part back to the old step", steps[4] == a0, table.concat(steps, ","))
+    end
+    C.PT2_KILL_STRIDE2 = o_s2
+    -- PT2_SPLIT_STATE_DROP: a "STATE" error (the map changed under a lazy
+    -- point) drops the run and starts it again: no GIVEUP, no v1 plan
+    if ng > 0 then
+      local o_sd = C.PT2_SPLIT_STATE_DROP
+      C.PT2_SPLIT_STATE_DROP = true
+      local envs = new_env(ng, 100)
+      run_to(envs, "far", 1)               -- the plan tick
+      calls = 0
+      NV.slicer = function(inp, ticks, yield, bt)
+        local s = real_slicer(inp, ticks, yield, bt)
+        local fn = s.fn
+        s.fn = function(...)
+          calls = calls + 1
+          if calls == 5 then error("gh_pt2_v2: STATE a lazy point has no full record (test)", 0) end
+          return fn(...)
+        end
+        return s
+      end
+      local d0 = PA.n_state_drops or 0
+      local rs = run_to(envs, "past")
+      NV.slicer = real_slicer
+      check(name .. "state error: set, no GIVEUP", rs[#rs] == "set" and PA.last_run.giveup == nil, PA.last_run.giveup)
+      check(name .. "state error: one state drop", (PA.n_state_drops or 0) == d0 + 1, PA.n_state_drops)
+      check(name .. "state error: v2's plan, not v1's", envs.goal._shield_scan ~= envs.v1)
+      -- knob off: the error gives v2 up, as before
+      C.PT2_SPLIT_STATE_DROP = false
+      local envo = new_env(ng, 100)
+      run_to(envo, "far", 1)
+      calls = 0
+      NV.slicer = function(inp, ticks, yield, bt)
+        local s = real_slicer(inp, ticks, yield, bt)
+        local fn = s.fn
+        s.fn = function(...)
+          calls = calls + 1
+          if calls == 5 then error("gh_pt2_v2: STATE a lazy point has no full record (test)", 0) end
+          return fn(...)
+        end
+        return s
+      end
+      local ro = run_to(envo, "past")
+      NV.slicer = real_slicer
+      check(name .. "state error, knob off: GIVEUP error", PA.last_run.giveup == "error", PA.last_run.giveup)
+      C.PT2_SPLIT_STATE_DROP = o_sd
+    end
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    C.SHIELD_SCAN_CACHE_TICKS = o_cache
+  end
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_EVALUATOR = "old"
+  _G.brain = { targetMs = 0 }
+  local _ = PD
+end
+
 -- ── PT2_WALL_MEMO (M1): the wall searches' memo across evaluates ─────────
 print("== PT2_WALL_MEMO")
 do
@@ -619,6 +803,128 @@ do
   NV.wall_memo_clear()
   C.PT2_WALL_MEMO = false
   C.PT2_EVALUATOR = "old"
+end
+
+-- ── step 5 knobs (Nov 30) ────────────────────────────────────────────────
+print("== PT2_SPLIT_HEALTH_REFRESH")
+do
+  C.PT2_SPLIT_HEALTH_REFRESH = true
+  -- a group pill's health change in the same class (alive, not 1, no ally
+  -- cover): the run is kept; the answer is a fresh run with the new health
+  -- on the same (frozen) inputs
+  for _, hp in ipairs({ 10, 2 }) do
+    _G.brain = { targetMs = 12 }
+    local env = new_env(3, 100)
+    env.state._think_t0_us = -1e12
+    PA.last_drop = nil
+    tick(env)                                -- the plan tick
+    tick(env)                                -- part 0 snapshots the pills
+    env.world.pills[3].health = hp
+    _G.brain = { targetMs = 0 }
+    local res = run(env)
+    check(string.format("health 15 to %d: run kept (no drop)", hp), PA.last_drop == nil, PA.last_drop)
+    check(string.format("health 15 to %d: v1 ran once", hp), env.v1_runs == 1, env.v1_runs)
+    check(string.format("health 15 to %d: plan set", hp), res[#res] == "set", table.concat(res, ","))
+    local world, pill = make_world(3)
+    world.pills[3].health = hp
+    local goal = { scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY }
+    local ref = PA.after_scan(args(goal, world, pill, v1_scan(world, pill), 101))
+    check(string.format("health 15 to %d: same answer as a fresh run with the new health", hp),
+          deep_eq(env.goal._shield_scan, ref), nil)
+    check(string.format("health 15 to %d: same goal._pt2", hp), deep_eq(env.goal._pt2, goal._pt2), nil)
+  end
+  -- a class change still drops: health 1 (the finish rule), dead, and an
+  -- allied pill's cover (5 shots per floor(health / 5))
+  local cases = {
+    { "health 15 to 1", function(w) w.pills[3].health = 1 end },
+    { "health 15 to 0", function(w) w.pills[3].health = 0 end },
+  }
+  for _, c in ipairs(cases) do
+    _G.brain = { targetMs = 12 }
+    local env = new_env(3, 100)
+    env.state._think_t0_us = -1e12
+    PA.last_drop = nil
+    tick(env); tick(env)
+    c[2](env.world)
+    _G.brain = { targetMs = 0 }
+    run(env)
+    check(c[1] .. ": dropped, why=pill", PA.last_drop == "pill", PA.last_drop)
+  end
+  -- the class key itself
+  local env = { is_ally = function(p) return p.owner == "friendly" end,
+                cover_of_pill = function(p) return 5 * math.floor((p.health or 0) / 5) end }
+  local k = PA._hp_class
+  check("class: ally 14 and 12 the same (2 walls)", k({ owner = "friendly", health = 14 }, env)
+        == k({ owner = "friendly", health = 12 }, env))
+  check("class: ally 15 and 14 differ (3 to 2 walls)", k({ owner = "friendly", health = 15 }, env)
+        ~= k({ owner = "friendly", health = 14 }, env))
+  check("class: enemy 15 and 2 the same", k({ owner = "hostile", health = 15 }, env)
+        == k({ owner = "hostile", health = 2 }, env))
+  check("class: enemy 2 and 1 differ", k({ owner = "hostile", health = 2 }, env)
+        ~= k({ owner = "hostile", health = 1 }, env))
+  check("class: alive and dead differ", k({ owner = "hostile", health = 1 }, env)
+        ~= k({ owner = "hostile", health = 0 }, env))
+  -- knob off: any health change drops
+  C.PT2_SPLIT_HEALTH_REFRESH = false
+  _G.brain = { targetMs = 12 }
+  local env2 = new_env(3, 100)
+  env2.state._think_t0_us = -1e12
+  PA.last_drop = nil
+  tick(env2); tick(env2)
+  env2.world.pills[3].health = 10
+  _G.brain = { targetMs = 0 }
+  run(env2)
+  check("knob off: health 15 to 10 drops", PA.last_drop == "pill", PA.last_drop)
+  _G.brain = { targetMs = 0 }
+end
+
+print("== PT2_SPLIT_DROP_NO_GIVEUP and PT2_SPLIT_FIRST (time mode)")
+do
+  C.PT2_EVALUATOR = "v2"
+  C.PT2_SLICE_BY_TIME = true
+  local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+  local function far(env)
+    env.state._think_t0_us = clk()
+    env.state._v2_tgt_us = 1e9
+    _G.brain = { targetMs = 1e6 }
+  end
+  for _, on in ipairs({ true, false }) do
+    C.PT2_SPLIT_DROP_NO_GIVEUP = on
+    local env = new_env(3, 100)
+    env.goal._pt2_split_drops = 5              -- past SHIELD_SCAN_BLACKLIST_TRIES
+    PA.last_run = nil
+    far(env)
+    local r1 = tick(env)
+    if on then
+      check("no give-up from drops: the run starts again", r1 == "wait" and env.goal._pt2_split ~= nil, r1)
+      local res = { r1 }
+      for _ = 1, 50 do
+        far(env)
+        local r = tick(env)
+        res[#res + 1] = r
+        if r == "set" then break end
+      end
+      check("no give-up from drops: v2 plan set, no GIVEUP", res[#res] == "set" and PA.last_run
+            and PA.last_run.giveup == nil, table.concat(res, ","))
+    else
+      check("knob off: give up, why=drops", r1 == "set" and PA.last_run and PA.last_run.giveup == "drops",
+            PA.last_run and PA.last_run.giveup)
+    end
+  end
+  C.PT2_SPLIT_DROP_NO_GIVEUP = false
+  -- PT2_SPLIT_FIRST: an open run marks its tick for the shadow pump
+  C.PT2_SPLIT_FIRST = true
+  local env = new_env(3, 100)
+  far(env); tick(env)                         -- the plan tick
+  far(env); tick(env)                         -- a work tick (101)
+  check("split first: open run marks its tick", env.state._pt2_split_open == 101, env.state._pt2_split_open)
+  C.PT2_SPLIT_FIRST = false
+  local env3 = new_env(3, 100)
+  far(env3); tick(env3); far(env3); tick(env3)
+  check("split first off: no mark", env3.state._pt2_split_open == nil, env3.state._pt2_split_open)
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_EVALUATOR = "old"
+  _G.brain = { targetMs = 0 }
 end
 
 -- ── knob off: split_get finds nothing, after_scan unchanged ──────────────

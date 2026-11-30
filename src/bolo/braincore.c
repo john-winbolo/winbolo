@@ -40,6 +40,15 @@
 #include <unistd.h>
 #define brc_getpid() getpid()
 #endif
+#if defined(_WIN32)
+/* brainThreadCpuUs's thread CPU read, declared here (as in bot_manager.c)
+ * to keep windows.h out of this file. */
+__declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles);
+__declspec(dllimport) void * __stdcall GetCurrentThread(void);
+#endif
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <intrin.h>
+#endif
 
 #include <lua.h>
 #include <lualib.h>
@@ -1543,6 +1552,62 @@ static void brc_finish_kill(lua_State *L, int top) {
   lua_settop(L, top);
 }
 
+/* brainClockUs at the return of this thread's last brain.think() Lua call. */
+static BU_TLS double t_brcRetUs;
+double brainCoreLastReturnUs(void) { return t_brcRetUs; }
+
+/* Think-start gap measure (log only): the real clock and this thread's CPU
+ * time just before the last brain.think() lua_pcall on this thread. */
+static BU_TLS double t_brcCallRealUs;
+static BU_TLS double t_brcCallCpuUs;
+double brainCoreLastCallRealUs(void) { return t_brcCallRealUs; }
+double brainCoreLastCallCpuUs(void) { return t_brcCallCpuUs; }
+
+double brainRealUs(void) {
+  return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+}
+
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+/* QueryThreadCycleTime counts TSC ticks. The TSC rate comes from the TSC
+ * and the performance counter since the first call (no wait): unknown (-1)
+ * for the first 200 ms of the process. */
+static SDL_AtomicInt s_tscAnchorSet;
+static volatile uint64_t s_tscAnchor, s_qpcAnchor;
+static volatile double s_tscPerUs;
+#endif
+
+double brainThreadCpuUs(void) {
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+  unsigned long long c = 0;
+  double r = s_tscPerUs;
+  if (r <= 0.0) {
+    Uint64 q = SDL_GetPerformanceCounter();
+    uint64_t tsc = __rdtsc();
+    if (SDL_CompareAndSwapAtomicInt(&s_tscAnchorSet, 0, 1)) {
+      s_qpcAnchor = q;
+      s_tscAnchor = tsc;
+      SDL_SetAtomicInt(&s_tscAnchorSet, 2);
+      return -1.0;
+    }
+    if (SDL_GetAtomicInt(&s_tscAnchorSet) != 2) return -1.0;
+    {
+      double us = (double)(q - s_qpcAnchor) / (double)SDL_GetPerformanceFrequency() * 1000000.0;
+      if (us < 200000.0) return -1.0;
+      r = (double)(tsc - s_tscAnchor) / us;
+      if (us >= 2000000.0) s_tscPerUs = r;  /* fixed from 2 s on */
+    }
+  }
+  QueryThreadCycleTime(GetCurrentThread(), &c);
+  return (double)c / r;
+#elif defined(_WIN32)
+  return -1.0;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0) return -1.0;
+  return (double)ts.tv_sec * 1000000.0 + (double)ts.tv_nsec / 1000.0;
+#endif
+}
+
 static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
   int top = lua_gettop(L);
 
@@ -1586,7 +1651,11 @@ static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
 
   brainCorePushInfo(L, info);                 /* [brain, msgh, think, info] */
 
-  if (lua_pcall(L, 1, 1, msgh_idx) != LUA_OK) {
+  t_brcCallRealUs = brainRealUs();
+  t_brcCallCpuUs = brainThreadCpuUs();
+  int callRc = lua_pcall(L, 1, 1, msgh_idx);
+  t_brcRetUs = brainClockUs();
+  if (callRc != LUA_OK) {
     const char *errMsg = lua_tostring(L, -1);
     /* Budget-hook sentinel: Lua prepends "<chunkname>:<line>: " to
      * luaL_error messages, so the suffix is the stable match point.

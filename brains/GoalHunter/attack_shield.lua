@@ -207,10 +207,20 @@ for _ni = 0, 32 do _NUDGE_IDX[_ni * 8] = _ni end
 -- precomp_out:   {mx=,my=} table list (from simulate_shot), or nil
 -- precomp_flat:  flat {dx1,dy1,...} relative to (pmx,pmy) for outgoing shot, or nil
 -- return_flat:   flat {dx1,dy1,...} relative to (pmx,pmy) for return-fire path, or nil
+-- score_aim cost record (step 4b measurement; no decision reads it). On only
+-- in a scan of a debug or profiled brain (M.scan sets _sap.on). Per scan:
+-- calls, total and max us, return-path spots looked at, builder walk calls
+-- (cpf.lgm_travel_ticks_map) and their us. A call >= _SAP_SLOW_US prints at
+-- once, so a scan that a budget kill stops still leaves its slow calls.
+local _sap = { on = false, n = 0, us = 0, max_us = 0, max_spots = 0, max_lgm = 0,
+               spots = 0, lgm = 0, lgm_us = 0, lgm_max_us = 0 }
+local _SAP_SLOW_US = 1000
 local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
                           pmx, pmy, pill_wx, pill_wy,
                           aim_offset, return_tiles_set, return_tiles_list,
                           world, no_builder, precomp_out, precomp_flat, return_flat)
+  local _sap_t0 = _sap.on and clock_us()
+  local _sap_spots, _sap_lgm, _sap_lgm_us = 0, 0, 0
   local target_wx = (bit.lshift(pmx, 8)) + aim_offset[1]
   local target_wy = (bit.lshift(pmy, 8)) + aim_offset[2]
 
@@ -325,6 +335,7 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
         tmx, tmy = t.mx, t.my
       end
       local idx = tmy * 256 + tmx
+      _sap_spots = _sap_spots + 1
       if tmx == pmx and tmy == pmy then
         dbgadd(tmx, tmy, "skip", "pill tile")
       elseif C.BLOCKER_ORTHOGONAL_ONLY and
@@ -408,8 +419,15 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
             else
               local reachable = true
               if math.abs(tmx - origin_mx) + math.abs(tmy - origin_my) > 1 then
+                local _lt0 = _sap_t0 and clock_us()
                 local ticks = cpf.lgm_travel_ticks_map(
                   origin_mx, origin_my, tmx, tmy, 0, 0, 2000, 150)
+                if _lt0 then
+                  local lus = clock_us() - _lt0
+                  _sap_lgm = _sap_lgm + 1
+                  _sap_lgm_us = _sap_lgm_us + lus
+                  if lus > _sap.lgm_max_us then _sap.lgm_max_us = lus end
+                end
                 reachable = ticks ~= -1
               end
               if reachable then
@@ -426,6 +444,21 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
           end
         end
       end
+    end
+  end
+  if _sap_t0 then
+    local us = clock_us() - _sap_t0
+    _sap.n = _sap.n + 1
+    _sap.us = _sap.us + us
+    _sap.spots = _sap.spots + _sap_spots
+    _sap.lgm = _sap.lgm + _sap_lgm
+    _sap.lgm_us = _sap.lgm_us + _sap_lgm_us
+    if us > _sap.max_us then _sap.max_us = us end
+    if _sap_spots > _sap.max_spots then _sap.max_spots = _sap_spots end
+    if _sap_lgm > _sap.max_lgm then _sap.max_lgm = _sap_lgm end
+    if us >= _SAP_SLOW_US and BRAIN_DEBUG_MODE then
+      print2(string.format("SHIELD_AIM_SLOW us=%d spots=%d lgm=%d lgm_us=%d",
+        us, _sap_spots, _sap_lgm, _sap_lgm_us))
     end
   end
   return out_tiles_result, outgoing_blocked_by_wall, actual_blockers, potential_blockers, unreachable_blockers, dbg
@@ -669,6 +702,9 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
                 standoff_cx, standoff_cy, radius, no_builder, tank_armour,
                 positions, step_deg, num_pill_blockers, banned, ban_now)
   if not pill or not world then return { candidates = {}, best = nil } end
+  -- SHIELD_SCAN_SLICED: M.scan_slice runs this scan in a coroutine and sets
+  -- M._slice (nil in a one-call scan). See sl_unit below.
+  local SL = M._slice
   -- How many friendly pillboxes we can drop onto buildable slots (carried pills,
   -- capped by the caller). The combo scorer counts each as PILL_WE walls of cover.
   num_pill_blockers = num_pill_blockers or 0
@@ -873,6 +909,43 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   -- nudged aim, it uses the neighbor's position at the same nudge distance —
   -- pre-computed here as a full ring so no trajectory is simulated more than
   -- once per (nudge_wu, aim_idx) across all candidates.
+  -- SHIELD_SCAN_SLICED: the slate calls are kept in SL.buf and made in order
+  -- just before run_neighbor_bonus (another scan between two slices may use
+  -- the slate). One call: straight to gh_shield, as before.
+  local function slate_clear(n)
+    if SL then SL.buf[#SL.buf + 1] = { 0, n } else gh_shield.slate_clear(n) end
+  end
+  local function slate_set(...)
+    if SL then SL.buf[#SL.buf + 1] = { 1, ... } else gh_shield.slate_set(...) end
+  end
+  local function slate_set_nudge_used(ci, ai0, ni)
+    if SL then SL.buf[#SL.buf + 1] = { 2, ci, ai0, ni } else gh_shield.slate_set_nudge_used(ci, ai0, ni) end
+  end
+  -- SHIELD_SCAN_SLICED: one unit of work (fn(a1, a2)). A slice stops before
+  -- a unit when the slice's stop time (SL.stop) is past and the slice ran a
+  -- unit already. A budget kill inside a unit puts the unit back (its slate
+  -- calls are cut, undo() undoes its other writes), the slice ends with the
+  -- kill (M.scan_slice raises it again) and the unit runs again on the next
+  -- slice. Every unit writes only its own outputs, so a run again is the same.
+  local function sl_unit(undo, fn, a1, a2)
+    if not SL then return fn(a1, a2) end
+    while true do
+      if SL.ran and clock_us() >= SL.stop then coroutine.yield("slice") end
+      local n0 = #SL.buf
+      local ok, err = pcall(fn, a1, a2)
+      if ok then
+        SL.ran = true
+        SL.units = SL.units + 1
+        return
+      end
+      for i = #SL.buf, n0 + 1, -1 do SL.buf[i] = nil end
+      if undo then undo(a1, a2) end
+      if not tostring(err):find("tick_budget_exceeded", 1, true) then error(err, 0) end
+      SL.n_kill = SL.n_kill + 1
+      coroutine.yield("kill", err)
+    end
+  end
+
   local NUDGE_STEP_WU = 8    -- 0.03125 tiles per step (half a gu)
   local NUDGE_MAX_STEPS = 32 -- cap at 256 wu = 1 tile forward
 
@@ -912,7 +985,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
     if not ring_d then ring_d = {}; nudge_rings[nudge_wu] = ring_d end
     if ring_d[ai] then return ring_d[ai] end
     local aim_ring = {}
-    for ci, c in ipairs(candidates) do
+    local function ring_entry(ci, c)
       local nwx, nwy = nudge_origin(ci, nudge_wu)
       local nmx = math.floor(nwx / 256)
       local nmy = math.floor(nwy / 256)
@@ -960,7 +1033,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       -- Populate slate nudge slot for this (ci, nudge, ai).
       if gh_shield then
         local ni = __idiv(nudge_wu, NUDGE_STEP_WU)
-        gh_shield.slate_set(ci, ni, ai - 1, blk and true or false,
+        slate_set(ci, ni, ai - 1, blk and true or false,
           #a_list,
           a_list[1] and a_list[1].mx - pmx or 0, a_list[1] and a_list[1].my - pmy or 0,
           a_list[2] and a_list[2].mx - pmx or 0, a_list[2] and a_list[2].my - pmy or 0,
@@ -975,6 +1048,8 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
           p_list[5] and p_list[5].mx - pmx or 0, p_list[5] and p_list[5].my - pmy or 0)
       end
     end
+    local function ring_undo(ci) aim_ring[ci] = nil end
+    for ci, c in ipairs(candidates) do sl_unit(ring_undo, ring_entry, ci, c) end
     ring_d[ai] = aim_ring
     return aim_ring
   end
@@ -988,10 +1063,15 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   end
   -- ── End nudge infrastructure ─────────────────────────────────────────────
 
-  if gh_shield then gh_shield.slate_clear(#candidates) end
+  if gh_shield then slate_clear(#candidates) end
 
   local _t_score_cands = clock_us()
-  for ci, c in ipairs(candidates) do
+  _sap.on = (BRAIN_DEBUG_MODE or BRAIN_PROFILE) and true or false
+  if _sap.on then
+    _sap.n, _sap.us, _sap.max_us, _sap.max_spots, _sap.max_lgm = 0, 0, 0, 0, 0
+    _sap.spots, _sap.lgm, _sap.lgm_us, _sap.lgm_max_us = 0, 0, 0, 0
+  end
+  local function cand_unit(ci, c)
     score_candidate(c, pill, world, pill_wx, pill_wy, no_builder, num_pill_blockers, PILL_WE)
     -- Populate slate with base (nudge=0) blocker data for neighbor bonus.
     if gh_shield then
@@ -999,7 +1079,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
         local a = c.aims and c.aims[ai]
         if a then
           local act, pot = a.blockers or {}, a.potential_blockers or {}
-          gh_shield.slate_set(ci, 0, ai - 1, a.blocked and true or false,
+          slate_set(ci, 0, ai - 1, a.blocked and true or false,
             #act,
             act[1] and act[1].mx - pmx or 0, act[1] and act[1].my - pmy or 0,
             act[2] and act[2].mx - pmx or 0, act[2] and act[2].my - pmy or 0,
@@ -1016,6 +1096,9 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
       end
     end
   end
+  -- score_candidate writes every field of c again, so a unit put back by a
+  -- kill needs no undo
+  for ci, c in ipairs(candidates) do sl_unit(nil, cand_unit, ci, c) end
   local _t_nudge_start = clock_us()
 
   -- ── Nudge pass ───────────────────────────────────────────────────────────
@@ -1079,7 +1162,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
           }
           -- Record which nudge slot to use in the neighbor check.
           if gh_shield then
-            gh_shield.slate_set_nudge_used(ci, ai - 1, __idiv(found_wu, NUDGE_STEP_WU))
+            slate_set_nudge_used(ci, ai - 1, __idiv(found_wu, NUDGE_STEP_WU))
           end
         else
           -- Pill unreachable even at max nudge — discard this aim.
@@ -1121,6 +1204,16 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   local tier_label      = "NONE"
 
   if gh_shield then
+    sl_unit(nil, function()
+    -- SHIELD_SCAN_SLICED: the slate calls, in their order, then the bonus
+    -- (no stop point between them). A put back unit makes them again.
+    if SL then
+      for _, e in ipairs(SL.buf) do
+        if e[1] == 0 then gh_shield.slate_clear(e[2])
+        elseif e[1] == 1 then gh_shield.slate_set(unpack(e, 2))
+        else gh_shield.slate_set_nudge_used(e[2], e[3], e[4]) end
+      end
+    end
     -- ── C neighbor bonus ─────────────────────────────────────────────────
     if pill_hp >= M.WOUNDED_HP_FULL_MIN and pill_hp <= M.WOUNDED_HP_FULL_MAX then
       fav_bonus_by_size[M.WOUNDED_HP_FULL_FAV2_BLOCKERS] = M.WOUNDED_HP_FULL_BONUS2
@@ -1190,6 +1283,7 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
         c.blockers_count  = 0
       end
     end
+    end)
 
   else
   -- ── Lua neighbor bonus (fallback when C slate not available) ─────────
@@ -1464,6 +1558,16 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   end  -- end else (Lua neighbor bonus fallback)
 
   local _t_end = clock_us()
+  if _sap.on then
+    _sap.on = false
+    local line = string.format(
+      "SHIELD_AIM_PROF cands=%d calls=%d mean_us=%.0f max_us=%d spots=%d max_spots=%d lgm=%d max_lgm=%d lgm_ms=%.2f lgm_max_us=%d aim_ms=%.2f scan_ms=%.2f",
+      #candidates, _sap.n, _sap.n > 0 and _sap.us / _sap.n or 0, _sap.max_us,
+      _sap.spots, _sap.max_spots, _sap.lgm, _sap.max_lgm, _sap.lgm_us / 1000,
+      _sap.lgm_max_us, _sap.us / 1000, (_t_end - _t_score_cands) / 1000)
+    if BRAIN_DEBUG_MODE then print2(line) end
+    if BRAIN_PROFILE_LOG then opt.append("optimize.log", "  " .. line) end
+  end
   if BRAIN_PROFILE_LOG then
     if _t_end - _t_score_cands > 3000 then
       opt.append("optimize.log", string.format(
@@ -2250,6 +2354,50 @@ function M.draw_overlay(scan, now_tick)
       end
     end
   end
+end
+
+-- SHIELD_SCAN_SLICED: the shield scan in slices. job = { args = { n = 15,
+-- <M.scan's args> } } is kept by the caller (attack.lua keeps it in the
+-- goal) until the scan is done. One call runs one slice: the scan stops at
+-- stop_us (clock_us) after one unit or more (sl_unit in M.scan).
+-- Returns the scan result when done, or M.SCAN_WAIT. A budget kill in a unit
+-- is raised again here (the unit runs again on the next slice); a kill the
+-- units did not catch ends the coroutine, so the scan starts again from the
+-- start on the next call (job.restarts counts them).
+M.SCAN_WAIT = setmetatable({}, { __tostring = function() return "SCAN_WAIT" end })
+
+function M.scan_slice(job, stop_us)
+  if not job.co then
+    job.sl = { buf = {}, n_kill = 0, units = 0 }
+    local a = job.args
+    job.co = coroutine.create(function() return M.scan(unpack(a, 1, a.n)) end)
+    job.starts = (job.starts or 0) + 1
+  end
+  local sl = job.sl
+  sl.stop, sl.ran = stop_us, false
+  local prev = M._slice
+  M._slice = sl
+  local ok, r, err = coroutine.resume(job.co)
+  M._slice = prev
+  job.slices = (job.slices or 0) + 1
+  if ok and coroutine.status(job.co) == "dead" then
+    job.co = nil
+    job.kills = (job.kills or 0) + sl.n_kill
+    job.units = (job.units or 0) + sl.units
+    return r
+  end
+  if ok then
+    if r == "kill" then error(err, 0) end
+    return M.SCAN_WAIT
+  end
+  -- the coroutine died: start again next call
+  job.co = nil
+  job.kills = (job.kills or 0) + sl.n_kill
+  job.units = (job.units or 0) + sl.units
+  if tostring(r):find("tick_budget_exceeded", 1, true) then
+    job.restarts = (job.restarts or 0) + 1
+  end
+  error(r, 0)
 end
 
 return M

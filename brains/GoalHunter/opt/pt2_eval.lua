@@ -58,6 +58,12 @@ function M.group_parts_left(job)
   return (job.ev or OLD).group_parts_left(job)
 end
 
+-- Drop a job a budget kill cut off (only pilltake_v2 keeps state in one).
+function M.group_abort(job)
+  local ev = job.ev or OLD
+  if ev.group_abort then ev.group_abort(job) end
+end
+
 function M.evaluate_group(inp)
   return (inp._pt2_ev or pick()).evaluate_group(inp)
 end

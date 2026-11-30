@@ -205,6 +205,15 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
   (void)inst; (void)lastThinkMs; (void)targetMs; (void)wasKilled; (void)tierOverride;
 }
 
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs) {
+  (void)inst; (void)deadlineUs; (void)lastRetUs; (void)lastPostUs;
+}
+
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g) {
+  (void)inst; (void)g;
+}
+
 void luaBrainInstanceSetDebugMode(LuaBrainInstance *inst, bool enabled) {
   (void)inst; (void)enabled;
 }

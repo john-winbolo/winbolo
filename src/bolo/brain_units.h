@@ -60,4 +60,17 @@ extern int g_modelClockOn;
  * the tick's model time outside a think). bot_manager.c. */
 double brainClockUs(void);
 
+/* brainClockUs read just after this thread's last brain.think() Lua call
+ * returned (or was killed). braincore.c. */
+double brainCoreLastReturnUs(void);
+
+/* Think-start gap measure (log only, braincore.c). brainRealUs: the real
+ * high-resolution clock in us (never the model clock). brainThreadCpuUs:
+ * this thread's CPU time in us, -1 when not known. The other two: those
+ * values read just before this thread's last brain.think() lua_pcall. */
+double brainRealUs(void);
+double brainThreadCpuUs(void);
+double brainCoreLastCallRealUs(void);
+double brainCoreLastCallCpuUs(void);
+
 #endif

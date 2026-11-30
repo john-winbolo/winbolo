@@ -337,7 +337,27 @@ typedef struct {
      * the brain's Brain.capacity answer, kept by brain name + version
      * (brain_capacity.h). BRAIN_CAPACITY_UNKNOWN (-1) when not asked. */
     int capacity;
+    /* Think-start gap measure (log only): the real clock (us) at
+     * luaBrainInstanceTick's entry, after brainDataMakeInfo and after the
+     * pathfinder / world sim map set, in the most recent tick. */
+    double gapEnterUs;
+    double gapInfoUs;
+    double gapMapUs;
 } LuaBrainInstance;
+
+/* The last think's C time before its Lua call, in parts (us, real clock;
+ * log only). Written to the brain's table by luaBrainSetGap. */
+typedef struct {
+    double preUs;    /* host t0 to luaBrainInstanceTick entry */
+    double infoUs;   /* brainDataMakeInfo */
+    double mapUs;    /* brainPathfinderSetMap + brainWorldSimSetMap */
+    double pushUs;   /* map set to just before the Lua call (info push) */
+    double wallUs;   /* host t0 to just before the Lua call */
+    double cpuUs;    /* this thread's CPU time over the same span; -1 unknown */
+    double callUs;   /* the real clock just before the Lua call */
+    int    coast;    /* coastal mask builds so far on this brain */
+    int    valid;    /* 1 when the last think reached its Lua call */
+} LuaBrainGap;
 
 /*********************************************************
 *NAME:          luaBrainInstanceCreate
@@ -641,6 +661,35 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double targetMs,
                            bool   wasKilled,
                            int    tierOverride);
+
+/*********************************************************
+*NAME:          luaBrainSetDeadline
+*PURPOSE:
+*  Writes this think's kill deadline and the last think's
+*  return times onto the brain's Lua table, all in brainClockUs
+*  units (us):
+*    brain.deadline_us  - the clock value at which this think is
+*                         killed (real or model clock)
+*    brain.last_ret_us  - the clock when the last think's Lua
+*                         call returned
+*    brain.last_post_us - the C time after that return up to the
+*                         last think's end
+*  Called on the bot's worker just before the think, on the
+*  brain's own lua_State. Raw writes; stack-balanced.
+*********************************************************/
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs);
+
+/*********************************************************
+*NAME:          luaBrainSetGap
+*PURPOSE:
+*  Writes the last think's C time before its Lua call onto the
+*  brain's table (log only): brain.gap_pre_us, gap_info_us,
+*  gap_map_us, gap_push_us, gap_wall_us, gap_cpu_us, gap_call_us,
+*  gap_coast, gap_valid. Called on the bot's worker before the
+*  think, next to luaBrainSetDeadline. Raw writes; stack-balanced.
+*********************************************************/
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g);
 
 /*********************************************************
 *NAME:          luaBrainSeedRandom
