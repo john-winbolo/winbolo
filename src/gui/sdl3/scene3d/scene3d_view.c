@@ -2702,18 +2702,10 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   frame.time = frameTime;
   if (blackout) {
     /* Nothing of the world is drawn while the player waits to come back, and
-     * the picture is black, not an empty sky. */
-    for (int i = 0; i < 3; i++) {
-      frame.clearColour[i] = 0.0f;
-      frame.fogColour[i] = 0.0f;
-      frame.lightColour[i] = 0.0f;
-      frame.ambient[i] = 0.0f;
-    }
-    /* A skin's sky is no more drawn than the built-in one. */
-    frame.flags &= ~(SCENE3D_FRAME_SKY_TOP | SCENE3D_FRAME_SKY_HORIZON |
-                     SCENE3D_FRAME_CLOUD_COLOUR | SCENE3D_FRAME_FAR_SEA);
-    frame.clouds = 0.0f;
-    frame.cloudsOverhead = 0.0f;
+     * the picture is black, not an empty sky: the sky, its sun, moon, stars
+     * and clouds and the sea beyond the map go with the ground and come back
+     * with it. */
+    scene3dLookBlackout(&frame);
   }
   {
     /* The blur at the top and bottom of a picture taken from far above

@@ -555,3 +555,18 @@ void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
     frame->fogEnd = hazeFrom + (frame->fogEnd - hazeFrom) * look->hazeDistance;
   }
 }
+
+void scene3dLookBlackout(Scene3dGpuFrame *frame) {
+  if (frame == NULL) return;
+  for (int i = 0; i < 3; i++) {
+    frame->clearColour[i] = 0.0f;
+    frame->fogColour[i] = 0.0f;
+    frame->lightColour[i] = 0.0f;
+    frame->ambient[i] = 0.0f;
+  }
+  frame->flags &= ~(SCENE3D_FRAME_SKY_TOP | SCENE3D_FRAME_SKY_HORIZON |
+                    SCENE3D_FRAME_CLOUD_COLOUR | SCENE3D_FRAME_FAR_SEA);
+  frame->flags |= SCENE3D_FRAME_NO_SKY | SCENE3D_FRAME_NO_CLOUDS;
+  frame->clouds = 0.0f;
+  frame->cloudsOverhead = 0.0f;
+}

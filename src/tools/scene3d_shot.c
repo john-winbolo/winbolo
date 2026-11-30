@@ -1923,6 +1923,9 @@ static Uint64 gFrameEndNs = 0;
 static float gFlagsDown[SCENE3D_FLAGS_MOVING][4];
 static int gFlagsDownCount = 0;
 
+/* --blackout: mapSceneDraw draws nothing of the world. */
+static bool gBlackout = false;
+
 static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          const MapScene *scene, const Scene3dGpuFrame *frame) {
   if (!scene3dGpuFrameBegin(gpu, target, frame)) {
@@ -1935,7 +1938,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   Scene3dGpuDraw draw;
   memset(&draw, 0, sizeof draw);
   matIdentity(draw.model);
-  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT && !gBlackout; i++) {
     if (scene->chunk[i] != NULL) {
       const ShotChunkImages *images = scene->chunkImages[i];
       draw.mesh = scene->chunk[i];
@@ -1952,7 +1955,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
   }
   draw.texture = NULL;
-  for (int i = 0; i < scene->modelCount; i++) {
+  for (int i = 0; i < scene->modelCount && !gBlackout; i++) {
     draw.mesh = scene->model[i];
     memcpy(draw.model, scene->modelMat[i], sizeof draw.model);
     draw.flags = scene->modelFlags[i];
@@ -2044,6 +2047,9 @@ typedef struct Options {
                              felling the trees of the square it bursts on */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
+  bool        blackout;   /* the picture drawn as the game's view draws a
+                             player waiting to come back: nothing of the
+                             world */
   bool        playPillFire; /* in place of the play: a pillbox firing three
                                times at the player's tank, each shell
                                hitting it */
@@ -2197,6 +2203,8 @@ static int usage(void) {
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
           "       unless --damage holds it\n"
+          "       --blackout draws the picture as the game's view draws a\n"
+          "       player waiting to come back: nothing of the world\n"
           "       --sync-chunks builds the chunks a play changes on the\n"
           "       frame's thread, as the view did before its builder;\n"
           "       --ground-threads N gives the builder N threads (0:\n"
@@ -2270,6 +2278,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playDrive = false;
   o->playCapture = false;
   o->playPillFire = false;
+  o->blackout = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2386,6 +2395,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--blackout") == 0) {
+      o->blackout = true;
       continue;
     }
     if (strcmp(arg, "--pill-fire") == 0) {
@@ -5042,6 +5055,11 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
     frame.quality = o->quality;
     frame.flags |= o->frameFlags;
+    if (o->blackout) {
+      /* Nothing of the world: no chunk and no model is drawn. */
+      scene3dLookBlackout(&frame);
+      gBlackout = true;
+    }
     ok = mapSceneDraw(gpu, target, &scene, &frame) &&
          scene3dGpuTargetReadPixels(gpu, target, rgbaOut);
     if (ok && o->frames > 0) {

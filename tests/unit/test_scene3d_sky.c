@@ -492,3 +492,48 @@ int run_scene3d_sky_images(void) {
     free(wide.data);
     return rc;
 }
+
+/* The black of a player waiting to come back: the frame keeps no light, no
+ * haze and no sky, a skin's sky included, so nothing but black is drawn. */
+int run_scene3d_sky_blackout(void) {
+    Scene3dLook look;
+    Scene3dGpuFrame frame;
+    SkinScene3d s;
+    int i;
+
+    skinScene3dClear(&s);
+    s.skyTop = 0x4080c0;
+    s.skyHorizon = 0xa0b0c0;
+    s.clouds = 0xffffff;
+    s.farSea = 0x204060;
+    scene3dLookFromSkin(&look, &s);
+    memset(&frame, 0, sizeof(frame));
+    for (i = 0; i < 3; i++) {
+        frame.clearColour[i] = 0.6f;
+        frame.fogColour[i] = 0.6f;
+        frame.lightColour[i] = 1.0f;
+        frame.ambient[i] = 0.4f;
+    }
+    frame.clouds = 0.8f;
+    frame.cloudsOverhead = 0.5f;
+    scene3dLookFrame(&look, &frame, 0.0f);
+    UT_ASSERT(frame.flags & SCENE3D_FRAME_SKY_TOP);
+    UT_ASSERT(frame.flags & SCENE3D_FRAME_FAR_SEA);
+
+    scene3dLookBlackout(&frame);
+    UT_ASSERT(frame.flags & SCENE3D_FRAME_NO_SKY);
+    UT_ASSERT(frame.flags & SCENE3D_FRAME_NO_CLOUDS);
+    UT_ASSERT(!(frame.flags & (SCENE3D_FRAME_SKY_TOP |
+                               SCENE3D_FRAME_SKY_HORIZON |
+                               SCENE3D_FRAME_CLOUD_COLOUR |
+                               SCENE3D_FRAME_FAR_SEA)));
+    for (i = 0; i < 3; i++) {
+        UT_ASSERT(frame.clearColour[i] == 0.0f);
+        UT_ASSERT(frame.fogColour[i] == 0.0f);
+        UT_ASSERT(frame.lightColour[i] == 0.0f);
+        UT_ASSERT(frame.ambient[i] == 0.0f);
+    }
+    UT_ASSERT(frame.clouds == 0.0f && frame.cloudsOverhead == 0.0f);
+    scene3dLookBlackout(NULL);
+    return 0;
+}

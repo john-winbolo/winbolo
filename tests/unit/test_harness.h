@@ -5707,6 +5707,7 @@ int run_scene3d_sky_keys(void);
 int run_scene3d_sky_look(void);
 int run_scene3d_sky_marks(void);
 int run_scene3d_sky_images(void);
+int run_scene3d_sky_blackout(void);
 /* The squares a host lays over the 3D view's map: substitutes and marks
  * (test_scene3d_overlay.c). */
 int run_scene3d_overlay_chunks(void);

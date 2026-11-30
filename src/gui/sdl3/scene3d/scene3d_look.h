@@ -261,6 +261,13 @@ float scene3dLookRepeat(const Scene3dLook *look, int surface);
 void scene3dLookFrame(const Scene3dLook *look, Scene3dGpuFrame *frame,
                       float hazeFrom);
 
+/* Turns a frame into the black of a player waiting to come back, whom
+ * nothing of the world is drawn for: no light, no haze, and the clear colour
+ * black where nothing is drawn, with no sky, sun, moon, stars, clouds or sea
+ * beyond the map, so the whole picture is black at once, as the ground goes.
+ * Called after the look is put in, so a skin's sky goes too. */
+void scene3dLookBlackout(Scene3dGpuFrame *frame);
+
 #ifdef __cplusplus
 }
 #endif

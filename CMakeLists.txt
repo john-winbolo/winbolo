@@ -8870,6 +8870,7 @@ set(_unit_test_names
     scene3d_sky_look
     scene3d_sky_marks
     scene3d_sky_images
+    scene3d_sky_blackout
     status_base_pick
 )
 # wire_corpus_capture is intentionally omitted: it runs a loopback session to

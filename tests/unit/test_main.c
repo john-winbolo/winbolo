@@ -3348,6 +3348,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_sky_look",                      run_scene3d_sky_look                        },
     { "scene3d_sky_marks",                     run_scene3d_sky_marks                       },
     { "scene3d_sky_images",                    run_scene3d_sky_images                      },
+    { "scene3d_sky_blackout",                  run_scene3d_sky_blackout                    },
     { "scene3d_overlay_chunks",                run_scene3d_overlay_chunks                  },
     { "scene3d_overlay_apply",                 run_scene3d_overlay_apply                   },
     { "scene3d_overlay_marks",                 run_scene3d_overlay_marks                   },
