@@ -14,7 +14,48 @@
 #include "bot_manager.h"
 #include "test_harness.h"
 
-static const BotHostTierCfg kCfg = { 1.0, 10.0, 1.2, 0.7 };
+/* Cheaper-only off: the plain hold rule. */
+static const BotHostTierCfg kCfg = { 1.0, 10.0, 1.2, 0.7, 0.0, 0.05 };
+/* Cheaper-only on (today's defaults). */
+static const BotHostTierCfg kCheap = { 1.0, 10.0, 1.2, 0.7, 1.0, 0.05 };
+
+/* Cheaper-only, steady outside load that costs the same at every tier
+ * (ratio 2.0 for 60 s): one probe drop 10 -> 9, then it sees 9 saves
+ * nothing and stays at 9. */
+int run_bot_host_tier_cheaper_equal_cost(void) {
+    BotHostTier h;
+    uint32_t k;
+    int t = 10, minT = 10;
+    botManagerHostTierReset(&h, 0);
+    for (k = 0; k < 50 * 60; k++) {
+        t = botManagerHostTierStep(&h, &kCheap, 2.0, k);
+        if (t < minT) minT = t;
+    }
+    UT_ASSERT_MSG(t == 9, "equal cost per tier: tier %d after 60 s, expected 9", t);
+    UT_ASSERT_MSG(minT == 9, "equal cost per tier: went down to %d", minT);
+    return 0;
+}
+
+/* Cheaper-only, lower tiers really cost less (ratio 0.2 x tier): it keeps
+ * dropping 1 step per second until the smoothed ratio is no longer over
+ * 1.2 (tier 6 = 1.14), and no lower. */
+int run_bot_host_tier_cheaper_real_savings(void) {
+    BotHostTier h;
+    uint32_t k;
+    int t = 10;
+    botManagerHostTierReset(&h, 0);
+    for (k = 0; k < 50 * 60; k++) {
+        t = botManagerHostTierStep(&h, &kCheap, 0.19 * (double)h.tier, k);
+    }
+    UT_ASSERT_MSG(t == 6, "cheaper lower tiers: tier %d after 60 s, expected 6", t);
+    /* 1 step per second: drops at 0, 1 s and 2 s, so tier 7 at 2.5 s. */
+    botManagerHostTierReset(&h, 0);
+    for (k = 0; k < 125; k++) {
+        t = botManagerHostTierStep(&h, &kCheap, 0.19 * (double)h.tier, k);
+    }
+    UT_ASSERT_MSG(t == 7, "not 1 step per second: tier %d at 2.5 s", t);
+    return 0;
+}
 
 /* Feed `ratio` every tick from `from` to `to` - 1; return the tier. */
 static int ht_run(BotHostTier *h, double ratio, uint32_t from, uint32_t to) {

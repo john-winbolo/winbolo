@@ -619,11 +619,13 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
 *PURPOSE:
 *  Reads the host tier values a brain sent on its brain table:
 *  out[0] brain.host_drop_hold_s, out[1] host_raise_hold_s,
-*  out[2] host_drop_ratio, out[3] host_raise_ratio. False (out
+*  out[2] host_drop_ratio, out[3] host_raise_ratio,
+*  out[4] host_drop_cheaper_only (0/1), out[5]
+*  host_drop_cheaper_min. False (out
 *  partly written) when the brain has not sent all four.
 *  Producer-thread only, like luaBrainSetTickInputs.
 *********************************************************/
-bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[4]);
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]);
 
 /*********************************************************
 *NAME:          luaBrainSetDeadline

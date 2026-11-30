@@ -951,6 +951,23 @@ void botManagerHostTierReset(BotHostTier *h, uint32_t tick) {
     h->calmSinceTick = tick;
 }
 
+/* Cheaper-only test for a drop from h->tier to h->tier - 1. A lower tier
+ * with a value must be at least cheaperMin under the current tier. A lower
+ * tier with no value yet is a probe: allowed from tier 10, or when the step
+ * that brought the host down to this tier was itself cheaper. So under a
+ * load that costs the same at every tier the host probes one tier, sees it
+ * saves nothing, and stops there. */
+static bool botHostTierDropIsCheaper(const BotHostTier *h, const BotHostTierCfg *cfg) {
+    int t = h->tier;
+    double keep = 1.0 - cfg->cheaperMin;
+    if (cfg->cheaperOnly == 0.0) return true;
+    if (h->tierSeen[t - 1]) {
+        return h->tierRatio[t - 1] < h->tierRatio[t] * keep;
+    }
+    if (t >= 10 || !h->tierSeen[t + 1]) return true;
+    return h->tierRatio[t] < h->tierRatio[t + 1] * keep;
+}
+
 int botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
                            double ratio, uint32_t tick) {
     uint32_t dropTicks, raiseTicks;
@@ -964,10 +981,20 @@ int botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
     }
     dropTicks  = (uint32_t)(cfg->dropHoldS  * BOT_HOST_TIER_TICKS_PER_S + 0.5);
     raiseTicks = (uint32_t)(cfg->raiseHoldS * BOT_HOST_TIER_TICKS_PER_S + 0.5);
+    /* Cheaper-only: this tick's ratio was measured at the current tier. */
+    if (h->tierSeen[h->tier]) {
+        h->tierRatio[h->tier] = h->tierRatio[h->tier] * (1.0 - BOT_HOST_TIER_ALPHA)
+                              + ratio * BOT_HOST_TIER_ALPHA;
+    } else {
+        h->tierRatio[h->tier] = ratio;
+        h->tierSeen[h->tier] = true;
+    }
     if (h->ratioEwma > cfg->dropRatio) {
-        /* A drop condition: the raise clock starts again. */
+        /* A drop condition: the raise clock starts again. A drop that is not
+         * cheaper does not happen and does not start the drop hold. */
         h->calmSinceTick = tick;
-        if (h->tier > 1 && (!h->dropped || tick - h->lastDropTick >= dropTicks)) {
+        if (h->tier > 1 && (!h->dropped || tick - h->lastDropTick >= dropTicks)
+            && botHostTierDropIsCheaper(h, cfg)) {
             h->tier--;
             h->lastDropTick = tick;
             h->dropped = true;
@@ -995,12 +1022,14 @@ static void botHostTierUpdate(ServerSim *sim, int activeCount) {
         BotContext *bot = &bm->bots[bm->jobIndices[k]];
         double ms;
         if (!bm->hostCfgSet) {
-            double v[4];
+            double v[6];
             if (luaBrainGetHostTierCfg(&bot->brain, v)) {
-                bm->hostCfg.dropHoldS  = v[0];
-                bm->hostCfg.raiseHoldS = v[1];
-                bm->hostCfg.dropRatio  = v[2];
-                bm->hostCfg.raiseRatio = v[3];
+                bm->hostCfg.dropHoldS   = v[0];
+                bm->hostCfg.raiseHoldS  = v[1];
+                bm->hostCfg.dropRatio   = v[2];
+                bm->hostCfg.raiseRatio  = v[3];
+                bm->hostCfg.cheaperOnly = v[4];
+                bm->hostCfg.cheaperMin  = v[5];
                 bm->hostCfgSet = true;
             }
         }
@@ -1345,6 +1374,8 @@ void botManagerInitInSim(BotManager *bm, ServerSim *sim, int threads) {
     bm->hostCfg.raiseHoldS = 10.0;
     bm->hostCfg.dropRatio  = 1.2;
     bm->hostCfg.raiseRatio = 0.7;
+    bm->hostCfg.cheaperOnly = 1.0;
+    bm->hostCfg.cheaperMin  = 0.05;
     if (threads <= 0) {
         int pool = botWorkerPoolGetSize();
         bm->threadsConfig = (pool > 0) ? pool + 1 : 1;

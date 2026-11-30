@@ -6202,6 +6202,8 @@ set(_unit_test_names
     bot_host_tier_raise_hold
     bot_host_tier_hold_band
     bot_host_tier_round_reset
+    bot_host_tier_cheaper_equal_cost
+    bot_host_tier_cheaper_real_savings
     bot_tier_player_pin_store
     bot_model_kill_decision_and_flag
     bot_model_kill_fixed_so_far

@@ -5350,8 +5350,12 @@ M.CAPACITY_KILL_CUT_FLOOR     = 9
 -- CAPACITY_HOST_DROP_HOLD_S while the smoothed ratio is over
 -- CAPACITY_DROP_RATIO. It rises 1 step only when the ratio is under
 -- CAPACITY_RAISE_RATIO and no drop condition was seen for
--- CAPACITY_HOST_RAISE_HOLD_S. A brain reads these four values once and
--- passes them to the host (brain.host_drop_hold_s and the others).
+-- CAPACITY_HOST_RAISE_HOLD_S. With CAPACITY_DROP_CHEAPER_ONLY the host also
+-- drops only to a tier whose own smoothed ratio is at least
+-- CAPACITY_DROP_CHEAPER_MIN lower; an untried lower tier is probed only from
+-- tier 10 or after a step down that was cheaper, so a load that costs the
+-- same at every tier stops after one probe. A brain passes these six values
+-- to the host once (brain.host_drop_hold_s and the others).
 -- One bot with a kill streak (CAPACITY_KILL_STREAK_N kills in
 -- CAPACITY_KILL_STREAK_WINDOW) goes 1 tier under the host tier (never more,
 -- and not under CAPACITY_KILL_CUT_FLOOR), and comes back to the host tier
@@ -5362,8 +5366,8 @@ M.CAPACITY_HOST_TIER          = true
 M.CAPACITY_HOST_DROP_HOLD_S   = 1     -- seconds between two host tier drops
 M.CAPACITY_HOST_RAISE_HOLD_S  = 10    -- seconds with no drop condition before a raise
 -- Anti-bounce for the per-bot rule (Dec 1, approved by Andrew). Used when
--- CAPACITY_HOST_TIER is false, and CAPACITY_DROP_CHEAPER_ONLY also for the
--- kill-streak step under the host tier.
+-- CAPACITY_HOST_TIER is false; CAPACITY_DROP_CHEAPER_ONLY / _MIN also for the
+-- host tier's drops and the kill-streak step under the host tier.
 --   CAPACITY_RAISE_HOLD_S: after a drop, no raise for this many seconds.
 --   CAPACITY_DROP_HOLD_S: after a raise, no ratio drop for this many
 --     seconds. A kill streak cut can still drop.

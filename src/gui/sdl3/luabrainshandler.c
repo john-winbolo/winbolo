@@ -1080,9 +1080,10 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
     lua_settop(L, top);
 }
 
-bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[4]) {
-    static const char *const names[4] = { "host_drop_hold_s", "host_raise_hold_s",
-                                          "host_drop_ratio", "host_raise_ratio" };
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]) {
+    static const char *const names[6] = { "host_drop_hold_s", "host_raise_hold_s",
+                                          "host_drop_ratio", "host_raise_ratio",
+                                          "host_drop_cheaper_only", "host_drop_cheaper_min" };
     lua_State *L;
     int top, i;
     bool ok = true;
@@ -1098,7 +1099,7 @@ bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[4]) {
         return false;
     }
     /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
-    for (i = 0; i < 4 && ok; i++) {
+    for (i = 0; i < 6 && ok; i++) {
         lua_pushstring(L, names[i]);
         lua_rawget(L, -2);
         if (lua_type(L, -1) == LUA_TNUMBER) {

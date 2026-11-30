@@ -207,7 +207,7 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
   (void)hostTier;
 }
 
-bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[4]) {
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]) {
   (void)inst; (void)out;
   return false;
 }

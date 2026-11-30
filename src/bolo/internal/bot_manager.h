@@ -236,6 +236,10 @@ typedef struct {
     bool     dropped;        /* lastDropTick holds a value */
     uint32_t lastDropTick;   /* game tick of the last drop */
     uint32_t calmSinceTick;  /* last tick with a drop condition, or of the last raise */
+    /* Cheaper-only (cfg->cheaperOnly): the smoothed ratio measured while the
+     * host ran at each tier (index 1..10), and whether it has a value. */
+    double   tierRatio[11];
+    bool     tierSeen[11];
 } BotHostTier;
 
 /* The host tier's rule values. A brain sends them (brain.host_drop_hold_s,
@@ -246,6 +250,8 @@ typedef struct {
     double raiseHoldS;  /* seconds with no drop condition before a raise (10) */
     double dropRatio;   /* drop condition: smoothed ratio over this (1.2) */
     double raiseRatio;  /* raise only with the smoothed ratio under this (0.7) */
+    double cheaperOnly; /* != 0: a drop must be cheaper (CAPACITY_DROP_CHEAPER_ONLY, 1) */
+    double cheaperMin;  /* "cheaper" = at least this fraction lower (0.05) */
 } BotHostTierCfg;
 
 /* Per-bot scratch carried across the three within-tick stages
@@ -1147,7 +1153,12 @@ int  botManagerGetBrainTierPlayer(int player);
  *  Step: feed one tick's average think ms / target ms. The
  *  smoothed ratio (0.8 old + 0.2 new) over cfg->dropRatio is a
  *  drop condition: it drops 1 step if cfg->dropHoldS has passed
- *  since the last drop. Under cfg->raiseRatio, with no drop
+ *  since the last drop. With cfg->cheaperOnly, the ratio is also
+ *  smoothed per tier, and tier t drops to t-1 only when t-1 is at
+ *  least cfg->cheaperMin lower than t; a t-1 with no value yet
+ *  counts as cheaper only if the step down to t was itself cheaper
+ *  (or t is 10). A drop that is not cheaper does not happen and
+ *  does not start the drop hold. Under cfg->raiseRatio, with no drop
  *  condition for cfg->raiseHoldS, it raises 1 step. Holds are in
  *  game ticks, 50 per second. Returns the tier.
  *********************************************************/

@@ -662,6 +662,8 @@ static const UnitTestEntry s_tests[] = {
     { "bot_host_tier_raise_hold",                run_bot_host_tier_raise_hold                },
     { "bot_host_tier_hold_band",                 run_bot_host_tier_hold_band                 },
     { "bot_host_tier_round_reset",               run_bot_host_tier_round_reset               },
+    { "bot_host_tier_cheaper_equal_cost",        run_bot_host_tier_cheaper_equal_cost        },
+    { "bot_host_tier_cheaper_real_savings",      run_bot_host_tier_cheaper_real_savings      },
     { "bot_tier_player_pin_store",               run_bot_tier_player_pin_store               },
     { "bot_model_kill_decision_and_flag",        run_bot_model_kill_decision_and_flag        },
     { "bot_model_kill_fixed_so_far",             run_bot_model_kill_fixed_so_far             },

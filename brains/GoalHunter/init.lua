@@ -2171,7 +2171,7 @@ function Brain.think(info)
     -- The host tier (CAPACITY_HOST_TIER): one tier for every bot on this
     -- host, from the host's average think load (bot_manager.c). nil when the
     -- knob is off or the host did not send one (then the per-bot rule runs).
-    -- The brain sends the host its hold values once.
+    -- The brain sends the host its hold and cheaper-only values once.
     local host_tier = nil
     local pin = _G._BT_TIER_OVERRIDE
     do
@@ -2185,6 +2185,8 @@ function Brain.think(info)
           B.host_raise_hold_s = C.CAPACITY_HOST_RAISE_HOLD_S or 10
           B.host_drop_ratio   = C.CAPACITY_DROP_RATIO
           B.host_raise_ratio  = C.CAPACITY_RAISE_RATIO
+          B.host_drop_cheaper_only = C.CAPACITY_DROP_CHEAPER_ONLY and 1 or 0
+          B.host_drop_cheaper_min  = C.CAPACITY_DROP_CHEAPER_MIN or 0
         end
       end
     end
