@@ -286,8 +286,8 @@ void udpServerClearReauthPending(BYTE slot) {
  * given (udpServerLockedSignInStep). An entry is a joiner (address and
  * name) and the player_key it sent. The verify runs on the WinBolo.net
  * worker; the joiner's next JOIN reads the result. The table has MAX_TANKS
- * entries, and a source IP has at most one check that runs, so one
- * address cannot fill it. An entry is freed when its JOIN reads the end of
+ * entries, and a source IP (for IPv6, a source /64) has at most one check
+ * that runs, so one address cannot fill it. An entry is freed when its JOIN reads the end of
  * the check, or reused once WBN_REAUTH_HOLD_TICKS have gone. Cleared with
  * the re-authentication table. */
 typedef enum {
@@ -301,7 +301,7 @@ static struct {
     LockedEntryState   state;
     uint32_t           jobId;
     uint32_t           untilTick;  /* the check lapses at this tick */
-    struct sockaddr_in addr;
+    BoloAddr           addr;
     char               name[PACKET_MAX_PLAYER_NAME];
     char               key[WBN_JOIN_KEY_WIRE_LEN];
     bool               hasSteam;
@@ -347,7 +347,7 @@ static bool lockedSignInLapsed(int i, uint32_t nowTick) {
     return (int32_t)(nowTick - s_lockedSignIn[i].untilTick) >= 0;
 }
 
-LockedSignInStep udpServerLockedSignInStep(const struct sockaddr_in *addr,
+LockedSignInStep udpServerLockedSignInStep(const BoloAddr *addr,
                                            const char *name,
                                            const char *joinKey,
                                            uint32_t nowTick,
@@ -358,11 +358,12 @@ LockedSignInStep udpServerLockedSignInStep(const struct sockaddr_in *addr,
     int found = -1;
     int freeIdx = -1;
     uint32_t jobId;
+    uint8_t prefix[BOLO_ADDR_KEY_LEN];
+    uint8_t entryPrefix[BOLO_ADDR_KEY_LEN];
 
     for (i = 0; i < MAX_TANKS; i++) {
         if (s_lockedSignIn[i].state == LOCKED_ENTRY_FREE) continue;
-        if (s_lockedSignIn[i].addr.sin_addr.s_addr == addr->sin_addr.s_addr &&
-            s_lockedSignIn[i].addr.sin_port == addr->sin_port &&
+        if (boloAddrEqual(&s_lockedSignIn[i].addr, addr) &&
             playerNameCompare(s_lockedSignIn[i].name, name) == 0) {
             found = i;
             break;
@@ -390,15 +391,18 @@ LockedSignInStep udpServerLockedSignInStep(const struct sockaddr_in *addr,
     }
     if (joinKey[0] == '\0') return LOCKED_SIGN_IN_ASK;
 
-    /* A new check. One source IP has at most one check that runs. */
+    /* A new check. One source IP, or IPv6 /64, has at most one check that
+     * runs. */
+    boloAddrPrefixKey(addr, prefix);
     for (i = 0; i < MAX_TANKS; i++) {
         if (s_lockedSignIn[i].state == LOCKED_ENTRY_FREE ||
             lockedSignInLapsed(i, nowTick)) {
             if (freeIdx < 0) freeIdx = i;
             continue;
         }
-        if (s_lockedSignIn[i].state == LOCKED_ENTRY_WAITING &&
-            s_lockedSignIn[i].addr.sin_addr.s_addr == addr->sin_addr.s_addr) {
+        if (s_lockedSignIn[i].state != LOCKED_ENTRY_WAITING) continue;
+        boloAddrPrefixKey(&s_lockedSignIn[i].addr, entryPrefix);
+        if (memcmp(entryPrefix, prefix, sizeof(prefix)) == 0) {
             return LOCKED_SIGN_IN_REFUSED;
         }
     }
@@ -822,7 +826,7 @@ void transportUdpServerHandleWbnReauth(ServerSim *sim, BYTE slot,
  * lost request, and the client would sit waiting for bytes that never come.
  * Wire: [header 8] [reqSeq 4 BE] [code 1]. */
 void serverSendRoundLogErr(uint32_t reqSeq, uint8_t code,
-                           const struct sockaddr_in *toAddr) {
+                           const BoloAddr *toAddr) {
     uint8_t err[PACKET_HEADER_SIZE + 5];
     packHeader(err, PACKET_ROUND_LOG_ERR, 0);
     packU32(err + PACKET_HEADER_SIZE, reqSeq);

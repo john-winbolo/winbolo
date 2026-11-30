@@ -52,6 +52,7 @@
 #include "spectator_ring.h"
 #include "log_internal.h"   /* logSetSpectatorRing */
 #include "log.h"            /* logSetStopHook — the round-end overrun record */
+#include "slow_tick_record.h" /* the log_SlowTick record of a slow frame */
 
 /* Round-end log hooks installed by WinBoloDS via
  * serverLifecycleSetRoundLogHooks. NULL on every other binary that
@@ -175,7 +176,15 @@ static void serverLifecycleQueueRotation(ServerSim *sim) {
           serverSimGetNumNeutralBases(sim),
           serverSimGetNumNeutralPills(sim),
           serverSimGetNumPlayers(sim)) == TRUE) {
+      /* The new session and its bearer are in place and nothing quits it
+       * straight away, so WinBolo.net can record its address of each
+       * family. The two posts are queued after the tail's own posts: the
+       * worker sends one post at a time, and an announce to a family with
+       * a dead route waits out its connect time, which must not hold the
+       * lobby update and the rekey behind it. If the worker is down the
+       * two posts are refused, as the rotation was. */
       serverLifecycleRegisterTail(sim);
+      winbolonetServerAnnounce();
     } else {
       /* winbolonetBeginSession has switched WinBolo.net off and cleared the
        * bearer, as a failed queued register does. Close the window anyway. */
@@ -261,8 +270,14 @@ static void serverLifecycleWbnResult(uint32_t id, uint8_t kind, int status,
       }
     }
     /* New key and bearer are installed: close the window, push the held
-     * lobby change, rekey every participating client and re-send the lock. */
+     * lobby change, rekey every participating client and re-send the lock,
+     * then tell WinBolo.net the session's address of each family. The
+     * announces go last because the worker sends one post at a time and an
+     * announce to a family with a dead route waits out its connect time.
+     * Here rather than straight after the apply, so a session the deferred
+     * rotation above quits at once is not announced. */
     serverLifecycleRegisterTail(sim);
+    winbolonetServerAnnounce();
   } else {
     /* The register failed, so winbolonetApplyRegisterResult has switched
      * WinBolo.net off and cleared the bearer. Close the window anyway — a
@@ -293,6 +308,14 @@ static bool  probeReceived        = FALSE; /* any reply ever arrived       */
 static bool  probeTimedOut        = FALSE; /* deadline elapsed w/o reply   */
 static char  probeReflexiveIp[64];
 static unsigned short probeReflexivePort = 0;
+
+/* The same state for the probe sent over IPv6, answered with
+ * PACKET_PUNCH_PROBE_REPLY6. It is sent and timed with the IPv4 probe. */
+static int   probe6ReplyWaitTicks = 0;
+static bool  probe6Received       = FALSE;
+static bool  probe6TimedOut       = FALSE;
+static char  probe6ReflexiveIp[64];
+static unsigned short probe6ReflexivePort = 0;
 
 #define PROBE_SEND_INTERVAL_TICKS  500   /* 10 s @ 50 Hz */
 #define PROBE_TIMEOUT_TICKS       1500   /* 30 s @ 50 Hz */
@@ -465,6 +488,84 @@ void serverLifecycleGetSimStats(double *outLastMs, double *outEwmaMs) {
   if (outEwmaMs)  *outEwmaMs  = s_simMsEwma;
 }
 
+/* The start and end of the frame before, in SDL_GetPerformanceCounter
+ * counts, for the log_SlowTick record's gap and pause. 0 until the first
+ * frame ends, and again after serverLifecycleSlowTickForget. The tick's
+ * thread writes them after it has released its own hold of the threads
+ * mutex, so the mutex alone does not guard them: a caller of the forget
+ * must be one that no tick runs beside. The client's hosted server is
+ * (its timer holds the mutex round the whole tick, and the resume takes
+ * it), and serverInstanceShutdown is called once the ticks have stopped. */
+static Uint64 s_prevTickStart = 0;
+static Uint64 s_prevTickEnd   = 0;
+
+/* FALSE: no log_SlowTick records (serverLifecycleSetSlowTickRecord). */
+static bool s_slowTickRecordOn = TRUE;
+
+/* Counts to ms. */
+static double serverLifecycleCountsMs(Uint64 counts, double freq) {
+  return (double)counts * 1000.0 / freq;
+}
+
+void serverLifecycleSlowTickForget(void) {
+  s_prevTickStart = 0;
+  s_prevTickEnd   = 0;
+}
+
+void serverLifecycleSetSlowTickRecord(bool on) {
+  s_slowTickRecordOn = on;
+}
+
+void serverLifecycleSlowTickGap(uint64_t tickStart, uint64_t tickEnd, double freq,
+                                double *outGapMs, double *outPauseMs) {
+  double gapMs   = 0.0;
+  double pauseMs = 0.0;
+
+  if (s_prevTickStart != 0 && tickStart >= s_prevTickEnd) {
+    gapMs   = serverLifecycleCountsMs(tickStart - s_prevTickStart, freq);
+    pauseMs = serverLifecycleCountsMs(tickStart - s_prevTickEnd, freq);
+  }
+  s_prevTickStart = tickStart;
+  s_prevTickEnd   = tickEnd;
+  if (outGapMs)   *outGapMs   = gapMs;
+  if (outPauseMs) *outPauseMs = pauseMs;
+}
+
+/* The log_SlowTick record for the frame that has just ended, when it took
+ * more than 20 ms or started late (slowTickRecordReason). Called after the
+ * frame's end is measured, so the record's own write is not part of the
+ * time it reports; that cost falls in the next frame's "other". A normal
+ * frame costs a few subtractions and two compares here. */
+static void serverLifecycleSlowTickCheck(uint32_t tick, Uint64 tickStart,
+                                         Uint64 tickEnd, double freq,
+                                         const SlowTickParts *parts) {
+  double totalMs = serverLifecycleCountsMs(tickEnd - tickStart, freq);
+  double gapMs;
+  double pauseMs;
+  uint8_t flags;
+
+  if (!s_slowTickRecordOn) {
+    return;
+  }
+  serverLifecycleSlowTickGap(tickStart, tickEnd, freq, &gapMs, &pauseMs);
+  flags = slowTickRecordReason(totalMs, gapMs, pauseMs);
+  if (flags == 0 || !logIsRecording()) {
+    return;
+  }
+  {
+    SlowTickRecord rec;
+    uint8_t payload[SLOW_TICK_RECORD_BYTES];
+    int len;
+    slowTickRecordFill(&rec, flags, tick, totalMs, gapMs, pauseMs, parts);
+    len = slowTickRecordEncode(&rec, payload, (int)sizeof(payload));
+    if (len > 0) {
+      threadsWaitForMutex();
+      logAddEvent(log_SlowTick, 0, 0, 0, 0, (unsigned short)len, (char *)payload);
+      threadsReleaseMutex();
+    }
+  }
+}
+
 /* The live delayed-stream ring for this instance, NULL when spectating is
  * disabled (maxSpectators == 0) or no MP server is up. Single instance per
  * process, matching the instance* file-statics above. */
@@ -620,16 +721,21 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
     /* Populate the WBN lobby snapshot so register carries the
      * extended settings + human/bot counts on the first POST. */
     serverSimRefreshWbnLobbyInfo(sim);
-    winbolonetCreateServer(sim->mapName, boundPort,
-                           (BYTE)gameTypeGet(&sim->sim.game),
-                           cfg->compTanks,
-                           (BYTE)sim->sim.hiddenMines,
-                           (BYTE)sim->hasPassword,
-                           basesGetNumActive(&sim->sim.bs),
-                           pillsGetNumActive(&sim->sim.pb),
-                           serverSimGetNumNeutralBases(sim),
-                           serverSimGetNumNeutralPills(sim),
-                           serverSimGetNumPlayers(sim));
+    if (winbolonetCreateServer(sim->mapName, boundPort,
+                               (BYTE)gameTypeGet(&sim->sim.game),
+                               cfg->compTanks,
+                               (BYTE)sim->sim.hiddenMines,
+                               (BYTE)sim->hasPassword,
+                               basesGetNumActive(&sim->sim.bs),
+                               pillsGetNumActive(&sim->sim.pb),
+                               serverSimGetNumNeutralBases(sim),
+                               serverSimGetNumNeutralPills(sim),
+                               serverSimGetNumPlayers(sim)) == TRUE) {
+      /* The first session is registered, its bearer is in place and the
+       * worker has been started, so WinBolo.net can record its address of
+       * each family. Nothing quits the first session straight away. */
+      winbolonetServerAnnounce();
+    }
     if (!sim->lobbyEnabled) {
       winbolonetSendLobbyStatus(FALSE);
     }
@@ -668,6 +774,11 @@ bool serverInstanceStartup(ServerSim *sim, const ServerInstanceConfig *cfg) {
   probeTimedOut        = FALSE;
   probeReflexiveIp[0]  = '\0';
   probeReflexivePort   = 0;
+  probe6ReplyWaitTicks = 0;
+  probe6Received       = FALSE;
+  probe6TimedOut       = FALSE;
+  probe6ReflexiveIp[0] = '\0';
+  probe6ReflexivePort  = 0;
   manualProbeState     = MANUAL_PROBE_IDLE;
   manualProbeWaitTicks = 0;
   if (instanceUseNatPortmap) {
@@ -947,16 +1058,30 @@ void serverInstanceTick(ServerSim *sim) {
    * the EWMA captures contention wait time too. Single bottom-of-function
    * end measurement; the function has no early-return paths. */
   Uint64 tickStart = SDL_GetPerformanceCounter();
+  /* The parts of this frame for the log_SlowTick record, in counts. Each
+   * is a pair of counter reads round work the frame does anyway. */
+  Uint64 partStart;
+  Uint64 partRecv      = 0;
+  Uint64 partLock      = 0;
+  Uint64 partRecording = 0;
+  Uint64 partSend      = 0;
+  Uint64 partLocal     = 0;
+  uint32_t frameTick   = serverSimGetTick(sim);
 
   trackerTime++;
   wbnTime++;
 
+  partStart = SDL_GetPerformanceCounter();
   transportUdpServerDrainPunchQueue();
+  partRecv += SDL_GetPerformanceCounter() - partStart;
 
+  partStart = SDL_GetPerformanceCounter();
   threadsWaitForMutex();
+  partLock += SDL_GetPerformanceCounter() - partStart;
   /* Reads sim state (player/base/pill counts, lobby phase) for the mDNS TXT
    * records, so it runs under the tick mutex to avoid a torn read. */
   transportUdpServerPollMdnsAdvertiser(sim);
+  partStart = SDL_GetPerformanceCounter();
   /* Receive packets — queues inputs for both ticks */
   if (transportUdpServerHasRecvThread()) {
     transportUdpServerDrainRecvQueue(sim);
@@ -968,6 +1093,7 @@ void serverInstanceTick(ServerSim *sim) {
    * queue overflow). Done here, after recv processing and outside any
    * publish, so serverSimRemovePlayer can safely fan its events out. */
   transportUdpServerDrainPendingRemovals(sim);
+  partRecv += SDL_GetPerformanceCounter() - partStart;
 
   /* Hand back whatever the WinBolo.net worker finished since the last tick.
    * Alongside the removal drain above for the same reason: deferred work
@@ -975,6 +1101,7 @@ void serverInstanceTick(ServerSim *sim) {
   winbolonetThreadDrainResults(serverLifecycleWbnResult, sim);
 
   ServerState preTickState = sim->state;
+  partStart = SDL_GetPerformanceCounter();
   if (preTickState == serverStateRunning) {
     /* First running tick of this game → open a fresh recording session
      * (deferred from startup so lobby/countdown time is excluded and the
@@ -1028,6 +1155,7 @@ void serverInstanceTick(ServerSim *sim) {
       }
     }
   }
+  partRecording += SDL_GetPerformanceCounter() - partStart;
 
   /* The lobby and round sequence: the bot tick and sim tick with the
    * game-over edge in the running state; the sim tick, balance proposal,
@@ -1037,8 +1165,13 @@ void serverInstanceTick(ServerSim *sim) {
    * to sit between its steps rides in the hooks above; the work that
    * follows an edge is keyed off the edge it returns. */
   double simMs = 0.0;
+  sim->tickPartBots      = 0;
+  sim->tickPartScenario  = 0;
+  sim->tickPartRecording = 0;
+  partStart = SDL_GetPerformanceCounter();
   ServerLocalEdge edge = serverSimLocalTick(sim, transportUdpServerGetTickCount(),
                                             &s_localTickHooks, &simMs);
+  partLocal = SDL_GetPerformanceCounter() - partStart;
 
   if (preTickState == serverStateRunning) {
     if (edge == serverLocalEdgeGameOver) {
@@ -1049,6 +1182,7 @@ void serverInstanceTick(ServerSim *sim) {
         serverLifecycleRotateRound(sim, true);
       }
     }
+    partStart = SDL_GetPerformanceCounter();
     if (sim->state == serverStateRunning) {
       if (instanceAcceptRemoteClients) {
         transportUdpServerDrainEvents(sim);
@@ -1061,6 +1195,7 @@ void serverInstanceTick(ServerSim *sim) {
         transportUdpServerSend(sim);
       }
     }
+    partSend += SDL_GetPerformanceCounter() - partStart;
   } else {
     if (edge == serverLocalEdgeGameStart) {
       /* Notify WBN that we are now in-game */
@@ -1088,12 +1223,16 @@ void serverInstanceTick(ServerSim *sim) {
        * reset on LOBBY to make that first snapshot run the init
        * branch (stocks, camera centre). */
       if (instanceAcceptRemoteClients) {
+        partStart = SDL_GetPerformanceCounter();
         transportUdpServerSend(sim);
+        partSend += SDL_GetPerformanceCounter() - partStart;
       }
     }
 
     /* Timeout check — not called via transportUdpServerSend() during lobby */
+    partStart = SDL_GetPerformanceCounter();
     transportUdpServerCheckTimeouts(sim);
+    partSend += SDL_GetPerformanceCounter() - partStart;
   }
 
   /* Auto-close / empty-rotation check — works in any state but game over.
@@ -1315,6 +1454,11 @@ void serverInstanceTick(ServerSim *sim) {
         probeTimedOut = TRUE;
       }
     }
+    if (!probe6Received) {
+      if (++probe6ReplyWaitTicks >= PROBE_TIMEOUT_TICKS) {
+        probe6TimedOut = TRUE;
+      }
+    }
   }
 
   if (manualProbeState == MANUAL_PROBE_IN_PROGRESS) {
@@ -1327,6 +1471,32 @@ void serverInstanceTick(ServerSim *sim) {
   double freq = (double)SDL_GetPerformanceFrequency();
   double tickMs = (double)(tickEnd - tickStart) * 1000.0 / freq;
   serverLifecycleRecordTickMs(tickMs);
+
+  /* The log_SlowTick record, for a frame that took more than 20 ms or
+   * started late. The sim part is the two simulation steps less the
+   * scenario hook and the round log's tick, which run inside them. Out of
+   * the running state no step is timed on its own, and the whole local
+   * tick less the bots stands for it. */
+  {
+    SlowTickParts parts;
+    double botsMs     = serverLifecycleCountsMs(sim->tickPartBots, freq);
+    double scenarioMs = serverLifecycleCountsMs(sim->tickPartScenario, freq);
+    double logMs      = serverLifecycleCountsMs(sim->tickPartRecording, freq);
+    double stepsMs    = (preTickState == serverStateRunning)
+                            ? simMs
+                            : serverLifecycleCountsMs(partLocal, freq) - botsMs;
+    parts.netRecv   = serverLifecycleCountsMs(partRecv, freq);
+    parts.lockWait  = serverLifecycleCountsMs(partLock, freq);
+    parts.bots      = botsMs;
+    parts.sim       = stepsMs - scenarioMs - logMs;
+    if (parts.sim < 0.0) {
+      parts.sim = 0.0;
+    }
+    parts.scenario  = scenarioMs;
+    parts.recording = serverLifecycleCountsMs(partRecording, freq) + logMs;
+    parts.netSend   = serverLifecycleCountsMs(partSend, freq);
+    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq, &parts);
+  }
 
   /* The overrun lines on the console, once a minute into the round and then
    * every five minutes, and the overrun record in the round log, every 30
@@ -1343,6 +1513,9 @@ void serverInstanceTick(ServerSim *sim) {
 }
 
 void serverInstanceShutdown(ServerSim *sim) {
+  /* A second game hosted in this process must not see this game's last
+   * frame as its frame before. */
+  serverLifecycleSlowTickForget();
   /* Unregister + free the live ring first, so nothing taps it during the rest
    * of teardown. NULL-safe — a no-op for a sim that never had a ring. */
   serverInstanceDestroySpectatorRing();
@@ -1378,6 +1551,11 @@ void serverInstanceShutdown(ServerSim *sim) {
   probeTimedOut        = FALSE;
   probeReflexiveIp[0]  = '\0';
   probeReflexivePort   = 0;
+  probe6ReplyWaitTicks = 0;
+  probe6Received       = FALSE;
+  probe6TimedOut       = FALSE;
+  probe6ReflexiveIp[0] = '\0';
+  probe6ReflexivePort  = 0;
   manualProbeState     = MANUAL_PROBE_IDLE;
   manualProbeWaitTicks = 0;
 }
@@ -1421,6 +1599,12 @@ void serverInstanceGetPortmapInfo(ServerPortmapInfo *out) {
   } else {
     out->status = SERVER_PORTMAP_PENDING;
   }
+  /* No IPv4 path was found, but the probe sent over IPv6 came back: joiners
+   * with IPv6 can reach the server. Any IPv4 outcome above stands as it is,
+   * whether or not the IPv6 probe answered. */
+  if (out->status == SERVER_PORTMAP_FAILED && probe6Received) {
+    out->status = SERVER_PORTMAP_IPV6_OK;
+  }
   out->internalPort   = instanceUdpPort;
   out->externalIp[0]  = '\0';
   out->externalPort   = 0;
@@ -1429,6 +1613,11 @@ void serverInstanceGetPortmapInfo(ServerPortmapInfo *out) {
             sizeof(out->externalIp) - 1);
     out->externalIp[sizeof(out->externalIp) - 1] = '\0';
     out->externalPort = instancePortMap.externalPort;
+  } else if (out->status == SERVER_PORTMAP_IPV6_OK) {
+    strncpy(out->externalIp, probe6ReflexiveIp,
+            sizeof(out->externalIp) - 1);
+    out->externalIp[sizeof(out->externalIp) - 1] = '\0';
+    out->externalPort = probe6ReflexivePort;
   } else if (probeReceived) {
     strncpy(out->externalIp, probeReflexiveIp,
             sizeof(out->externalIp) - 1);
@@ -1453,6 +1642,56 @@ void serverInstanceRecordProbeReply(const char *reflexiveIp,
   }
   threadsReleaseMutex();
 }
+
+void serverInstanceRecordProbeReply6(const char *reflexiveIp,
+                                     unsigned short reflexivePort) {
+  if (reflexiveIp == NULL) return;
+  threadsWaitForMutex();
+  strncpy(probe6ReflexiveIp, reflexiveIp, sizeof(probe6ReflexiveIp) - 1);
+  probe6ReflexiveIp[sizeof(probe6ReflexiveIp) - 1] = '\0';
+  probe6ReflexivePort  = reflexivePort;
+  probe6Received       = TRUE;
+  probe6TimedOut       = FALSE;
+  probe6ReplyWaitTicks = 0;
+  /* The manual test asks whether the tracker can reach this server; an
+   * answer over IPv6 is a yes, as the status it gives says. */
+  if (manualProbeState == MANUAL_PROBE_IN_PROGRESS) {
+    manualProbeState = MANUAL_PROBE_SUCCESS;
+  }
+  threadsReleaseMutex();
+}
+
+#if defined(WB_ENABLE_NETIMPAIR) && WB_ENABLE_NETIMPAIR
+void serverInstanceTestSetPortmapState(bool useNatPortmap,
+                                       const char *mappedIp,
+                                       unsigned short mappedPort,
+                                       bool portmapTimedOut,
+                                       bool probesTimedOut) {
+  threadsWaitForMutex();
+  instanceUseNatPortmap = useNatPortmap;
+  memset(&instancePortMap, 0, sizeof(instancePortMap));
+  if (mappedIp != NULL) {
+    instancePortMap.mapped = TRUE;
+    strncpy(instancePortMap.externalIp, mappedIp,
+            sizeof(instancePortMap.externalIp) - 1);
+    instancePortMap.externalPort = mappedPort;
+  }
+  natPortmapTimedOut   = portmapTimedOut;
+  probeReplyWaitTicks  = 0;
+  probeReceived        = FALSE;
+  probeTimedOut        = probesTimedOut;
+  probeReflexiveIp[0]  = '\0';
+  probeReflexivePort   = 0;
+  probe6ReplyWaitTicks = 0;
+  probe6Received       = FALSE;
+  probe6TimedOut       = probesTimedOut;
+  probe6ReflexiveIp[0] = '\0';
+  probe6ReflexivePort  = 0;
+  manualProbeState     = MANUAL_PROBE_IDLE;
+  manualProbeWaitTicks = 0;
+  threadsReleaseMutex();
+}
+#endif
 
 void serverInstanceTriggerManualProbe(void) {
   threadsWaitForMutex();

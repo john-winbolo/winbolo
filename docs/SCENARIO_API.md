@@ -1128,9 +1128,9 @@ Those runners are built before the round is played: one a frame across the
 countdown, for every seat the template is holding. So a round holds one runner
 per held seat from the moment it begins, rather than from the first wave that
 needs one, and `max_bots` bounds that. They are built ahead only for a round
-that starts from the lobby's countdown: a first single-player round, a server
-started without a lobby, and a map rotation each build a seat's runner at the
-first wave that fields it instead. A seat whose team gives it an `init` here is
+that starts from the lobby's countdown: a server started without a lobby and a
+map rotation each build a seat's runner at the first wave that fields it
+instead. A seat whose team gives it an `init` here is
 warmed with that table, so a spawn naming the seat with no table of its own, or
 with the same one, is a resume from the first wave on. A spawn carrying a
 different table builds its runner then, because the table is read when the VM is
@@ -2869,7 +2869,7 @@ they are impassable by terrain type rather than by having no speed.
 | `lgm_pill_drop_search` | 10 | 1 to 255 | Removed, does nothing. The name is still accepted, so a script that sets it still runs. |
 | `lgm_boat_leave_offset` | 144 | 0 to 255 | Not a distance he steps. While the tank is on a boat, this is the half-width of a box around it, in world units on each axis. Inside the box a builder setting out ignores the terrain and walks at `man_speed_refuel_base`, which is how he gets off the boat over water. |
 | `lgm_boat_return_offset` | 160 | 0 to 255 | The same box for a builder coming back to a tank on a boat, which is how he gets back across the water to it. |
-| `lgm_blast_shape` | 0 | 0 to 2 | The area of open ground round an explosion that kills a builder, measured from the explosion to the builder. 0, "Half-square circle", the classic table, is the WinBolo rule: a circle of radius 128 world units, half a square, edge included. 1, "Mac Bolo box", is the Mac Bolo rule: a box that reaches under 128 from the explosion on each axis, so a builder 127 across and 127 down, about 180 off, dies. 2, "Mac Bolo equivalent area circle", is a circle of radius 144, edge included, about the same area as the box. An explosion on a building, a half building, a pillbox or a base still kills only a builder on that square, whatever the value. Every shape also stops at `pill_range`: a builder further than `pill_range` from the explosion is safe. That changes a shape only when `pill_range` is under its reach (128, about 180 and 144). The Mac Bolo Rules mod sets 1. |
+| `lgm_blast_shape` | 2 | 0 to 2 | The area of open ground round an explosion that kills a builder, measured from the explosion to the builder. 0, "Half-square circle", is the old WinBolo rule: a circle of radius 128 world units, half a square, edge included. 1, "Mac Bolo box", is the Mac Bolo rule: a box that reaches under 128 from the explosion on each axis, so a builder 127 across and 127 down, about 180 off, dies. 2, "Mac Bolo equivalent area circle", the classic table, is a circle of radius 144, edge included, about the same area as the box. An explosion on a building, a half building, a pillbox or a base still kills only a builder on that square, whatever the value. Every shape also stops at `pill_range`: a builder further than `pill_range` from the explosion is safe. That changes a shape only when `pill_range` is under its reach (128, about 180 and 144). The Mac Bolo Rules mod sets 1. |
 
 **A fast parachute needs no wider `lgm_arrive_tolerance`.** The drop flies
 straight at the tank and counts as landed once both axes are inside the
