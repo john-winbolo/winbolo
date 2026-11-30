@@ -457,6 +457,7 @@ void transportUdpServerFuzzInit(ServerSim *sim) {
     udpServerFreeScriptUploadBufs();  /* the memset would lose them */
     memset(&udpServer, 0, sizeof(udpServer));
     memset(punchQueue, 0, sizeof(punchQueue));
+    serverBotHostsReset();
     udpServer.sock = INVALID_SOCKET;
     udpServer.sockFamily = AF_INET;
     udpServer.running = true;

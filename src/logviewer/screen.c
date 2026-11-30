@@ -385,10 +385,38 @@ void lv_screenOverrunNow(LvOverrunNow *out) {
   }
 }
 
+/* --- Bot host records --------------------------------------------------
+ * What the server's bot placement measured and chose for each host, as the
+ * recording's log_BotHostData records state them (bothost_record.h).
+ * Collected the way the overrun records are: by the load's walk and by
+ * playback, which on a live feed is the only collector. */
+static LvBotHostTrack s_botHostTrack;
+
+/* Read the payload at the cursor, evLen bytes, into the track at ms. The
+   caller sets the cursor to the frame's end after. FALSE when the bytes are
+   not there. */
+static bool lv_botHostReadPayload(uint32_t ms, unsigned short evLen) {
+  BYTE b[BOTHOST_RECORD_MAX_BYTES];
+  int want = evLen < (unsigned short) sizeof(b) ? (int) evLen : (int) sizeof(b);
+  if (want < 3) {
+    return TRUE;   /* too short to be one: consumed and ignored */
+  }
+  if (logReadBytes(b, want) != want) {
+    return FALSE;
+  }
+  lv_botHostTrackAddPayload(&s_botHostTrack, ms, b, want);
+  return TRUE;
+}
+
+const LvBotHostTrack *lv_screenBotHostTrack(void) {
+  return &s_botHostTrack;
+}
+
 static void lv_scReset(void);   /* the Server Check, below */
 
 /* Drop the records, the history and the view, as every load and close
-   does. The overrun records go with them, and the Server Check's checks. */
+   does. The overrun and bot host records go with them, and the Server
+   Check's checks. */
 static void lv_lagReset(void) {
   int i;
   for (i = 0; i < LV_LAG_SLOTS; i++) {
@@ -407,6 +435,7 @@ static void lv_lagReset(void) {
   lv_overrunTrackClear(&s_overrunTrack);
   lv_scReset();
   lv_slowTickTrackClear(&s_slowTickTrack);
+  lv_botHostTrackClear(&s_botHostTrack);
 }
 
 /* Take one log_PlayerLag payload's first four bytes (the player, the RTT as
@@ -4524,6 +4553,14 @@ void lv_screenProcessLog(unsigned short numEvents) {
         lv_overrunReadPayload(g_lv->timeRunning, evLen);
       }
       break;
+    case log_BotHostData:
+      /* The server's bot placement for one host. Only a framed file has
+         them, and the frame's length below ends the record wherever the
+         read stopped. */
+      if (isV2) {
+        lv_botHostReadPayload(g_lv->timeRunning, evLen);
+      }
+      break;
     case log_BuilderCheck:
       /* What the server tested when a shell's blast came near a builder,
          for the Server Check of the hit boxes. Only a framed file has
@@ -6128,6 +6165,7 @@ typedef struct {
   bool     lag;        /* log_PlayerLag into the lag tracks; framed files only */
   bool     overrun;    /* log_OverrunStats into the overrun track; framed files only */
   bool     slowTick;   /* log_SlowTick into the slow tick track; framed files only */
+  bool     botHost;    /* log_BotHostData into the bot host track; framed files only */
   /* Set by walkScanEvents for the block it read, for the server tick count:
      whether it held log_EntityMasks, and its first four-byte log_ServerTick. */
   bool     masks;
@@ -6192,6 +6230,12 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
       if (w->overrun && code == log_OverrunStats &&
           !lv_overrunReadPayload(ms, evLen)) {
         w->overrun = FALSE;
+      }
+      if (w->botHost && code == log_BotHostData) {
+        lv_logSetPosition(payloadPos);
+        if (!lv_botHostReadPayload(ms, evLen)) {
+          w->botHost = FALSE;
+        }
       }
       if (code == log_BuilderCheck) {
         /* The Server Check uses the records, and makes no estimate. */
@@ -6298,6 +6342,7 @@ static void lv_walkLoadBegin(void) {
   s_walk.w.lag     = s_walk.w.framed;
   s_walk.w.overrun = s_walk.w.framed;
   s_walk.w.slowTick = s_walk.w.framed;
+  s_walk.w.botHost = s_walk.w.framed;
 
   lv_ruleChangesClear();
   lv_presReset();

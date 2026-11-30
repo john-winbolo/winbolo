@@ -27,6 +27,39 @@ M.LOG_STANDOFF_CANDIDATES = false  -- print every standoff candidate (very verbo
 M.MODE = "default"
 M.DIFFICULTY = "hard"
 
+-- How many GoalHunter bots this machine can run at full strength, the
+-- answer Brain.capacity gives the engine (capacity.lua):
+--   floor(physical_cores * (speed_1t / CAPACITY_REF_1T) * CAPACITY_K)
+-- clamped to 1..16. CAPACITY_REF_1T is the 1-thread CPU speed test score of
+-- the reference machine (a 4-core i5-6600, about 25,000); CAPACITY_K scales
+-- the whole answer. Advice only: the lobby stops Add Bot at this count on
+-- the machine the bots run on; it changes nothing in a game. 1.5 (was
+-- 1.0): a 6-core Ryzen 5 5600 (speed_1t about 33,500) answers 12.
+M.CAPACITY_K = 1.5
+M.CAPACITY_REF_1T = 25000
+
+-- CAPACITY_V2 (default false; MAST false): the answer from one core's
+-- speed and the per-bot budget, fitted to the model clock sweep of Nov 29
+-- (D:/Development/pt2_prof_nov25/modelclock/capacity). A think runs on one
+-- core, so one-core speed decides whether a bot fits its budget:
+--   s       = CAPACITY_V2_REF_1T / speed_1t   (1.0 = the Ryzen 5 5600)
+--   runners = worker_threads + 1 (logical_cores when no pool)
+--   B       = 20 - CAPACITY_V2_SERIAL_MS * s - CAPACITY_V2_RESERVE_MS
+--             - CAPACITY_V2_SAFETY_MS          (the server's brain budget)
+--   T(N)    = min(B, B * runners / N)          (the per-bot target)
+-- The answer is the largest N in 1..16 with T(N) / s >= CAPACITY_V2_BOT_MS
+-- (1 when none). CAPACITY_V2_BOT_MS = 3.6 desktop ms is the "playable"
+-- cut (worst bot tier mean >= 7, overrun <= 5%): the sweep passes at 3.76
+-- and 3.42 (tier 7.1) and fails at 3.42 (tier 6.6) and 3.13. 11 gives
+-- "full strength" (tier 9.5, overrun 1%, pill take v2 alive). Advice only.
+M.CAPACITY_V2 = false
+M.CAPACITY_V2_REF_1T = 30314
+M.CAPACITY_V2_BOT_MS = 3.6
+M.CAPACITY_V2_SERIAL_MS = 0.05
+M.CAPACITY_V2_RESERVE_MS = 6.0
+M.CAPACITY_V2_SAFETY_MS = 2.0
+M.CAPACITY_V2_TICK_MS = 20.0
+
 M.TWO_PI = 2 * math.pi
 M.MAP_W  = 256
 M.WU     = 256   -- world-units per map square; centre = +0x80
