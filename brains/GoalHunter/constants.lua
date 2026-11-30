@@ -1405,6 +1405,14 @@ M.PT2_SLICE_MARGIN_MAX_MS = 6.0
 M.PT2_SLICE_MARGIN_DECAY_MS = 0.01
 M.PT2_SLICE_MIN_FREE_MS = 1.0
 M.PT2_REST_HI_DECAY = 0.02
+-- PT2_KILL_STRIDE2 (Nov 30, overnight v2 capacity step 3; with
+-- PT2_SLICE_BY_TIME only): a budget kill in a split take part never gives
+-- up v2 (the part runs again, the margin grows). From the 2nd kill of the
+-- same part on, that part runs again at angle step 2 (the tier 9 stride),
+-- with the part's state kept; the next part goes back to
+-- PT2_ANGLE_STEP_DEG. false: the reruns keep PT2_ANGLE_STEP_DEG (MAST:
+-- 2.2.1 had no pill take v2).
+M.PT2_KILL_STRIDE2 = true
 -- Bench log: PT2_DBL_CPU / PT2_DBL_RUN / PT2_DBL_DROP as plain print()
 -- lines without -brain-debug (log only, no play change). A release DS
 -- drops print(): with PT2_DBL_EVENT_FILE set to a file name the lines also
@@ -9309,6 +9317,7 @@ M.PRESETS.mast = {
   PT2_SLICE_MARGIN_DECAY_MS         = 0,      -- 2.2.1 had no pill take v2
   PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
   PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
+  PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box

@@ -1227,6 +1227,14 @@ struct St {
      * longest us between two of them in this evaluate (log only). */
     int    dl_on, sl_fresh;
     double dl_us, sl_gap_t, sl_gap_max;
+    /* log only: the longest gap's ends (the UNIT n before it, or 0x100 +
+     * pc at a step's entry; the UNIT n after it, 99 = the evaluate's end),
+     * and the us of begin, of the steps (push_result left out) and of
+     * push_result (brainClockUs units) */
+    int    sl_gap_pt, sl_gap_from, sl_gap_to;
+    /* PT2_SLICE_BY_TIME stop points 10 and 11: the loop places */
+    int    li, li_any, si;
+    double t_begin_us, t_step_us, t_push_us;
     /* the wall search's scratch */
     HMap   wsmask, wslane, wsseen;
     double co_bc;
@@ -6254,15 +6262,19 @@ static double work_of(Ev *e) {
  * UNIT point; the work budget, the estimate and the slice count do not
  * decide then (the budget record is kept for the log), as M.slicer's
  * by_time fn in pilltake_v2.lua. */
-static int unit_fn(Ev *e, double est, int has_est, int fin) {
+static int unit_fn(Ev *e, int n, double est, int has_est, int fin) {
     if (!e->sl_on) return 0;
     double wu = work_of(e);
     int si = (int)e->sl_slices;
     double now = 0;
     if (e->dl_on) {
         now = brainClockUs();
-        if (now - e->sl_gap_t > e->sl_gap_max) e->sl_gap_max = now - e->sl_gap_t;
+        if (now - e->sl_gap_t > e->sl_gap_max) {
+            e->sl_gap_max = now - e->sl_gap_t;
+            e->sl_gap_from = e->sl_gap_pt; e->sl_gap_to = n;
+        }
         e->sl_gap_t = now;
+        e->sl_gap_pt = n;
     }
     if (fin) { if (si < 64) e->sl_wu[si] = wu - e->sl_start; return 0; }
     if (e->dl_on) {
@@ -6297,9 +6309,15 @@ static int unit_fn(Ev *e, double est, int has_est, int fin) {
 }
 
 #define UNIT(n, est, has_est) do { \
-        if (unit_fn(e, (est), (has_est), 0)) { e->pc = (n); step_end(e); return 0; } \
+        if (unit_fn(e, (n), (est), (has_est), 0)) { e->pc = (n); step_end(e); return 0; } \
         case (n):; \
     } while (0)
+
+/* PT2_SLICE_BY_TIME only (a deadline is set): more stop points, where a
+ * stretch with no stop point was long (step 3 of the v2 capacity work).
+ * With no deadline they are not there, so the work-budget slices stay as
+ * they were. The Lua copy has the same ones (pilltake_v2.lua, tunit). */
+#define TUNIT(n) if (e->dl_on) UNIT((n), 0, 0)
 
 static void vec_push(Ev *e, Rec ***v, int *n, int *cap, Rec *r) {
     if (*n + 1 >= *cap) {
@@ -6912,6 +6930,7 @@ static int ev_run(Ev *e) {
                 t_pf->cnt[C_pt_evals] += 1;
                 if (e->lazy) t_pf->cnt[C_pt_lazy_evals] += 1;
             }
+            if (e->ri > 0) TUNIT(9);
             points_of_ring(e);
             if (!e->has_surv1) {
                 e->surv1 = e->survive; e->has_surv1 = 1;
@@ -7043,6 +7062,7 @@ static int ev_run(Ev *e) {
                     UNIT(6, 0, 0);
                 }
             }
+            TUNIT(12);
             rerank(e);
             if (e->leeway_on) {
                 e->ntop = (int)dmin(e->leeway_top, e->nscored);
@@ -7074,23 +7094,25 @@ static int ev_run(Ev *e) {
                                 e->Lr->safe = 0; e->Lr->flags |= RF_WHYUNSAFE;
                                 e->leeway_more_fail += 1;
                             }
+                            TUNIT(14);
                             e->again = 1;
                             rerank(e);
                         }
                     }
                 }
                 if (!e->X) {
-                    int any = 0;
-                    for (int i = 1; i <= e->ntop; i++) {
-                        Rec *r = e->top[i];
-                        if (r->kills < 2 && !(r->flags & RF_LEEWAY)) {
+                    e->li_any = 0;
+                    for (e->li = 1; e->li <= e->ntop; e->li++) {
+                        if (e->top[e->li]->kills < 2 && !(e->top[e->li]->flags & RF_LEEWAY)) {
+                            TUNIT(10);
+                            Rec *r = e->top[e->li];
                             r->leeway = leeway(e, r, e->leeway_ring_wu, &r->lpts);
                             r->flags |= RF_LEEWAY;
                             e->leeway_single += 1;
-                            any = 1;
+                            e->li_any = 1;
                         }
                     }
-                    if (any) rerank(e);
+                    if (e->li_any) rerank(e);
                 }
             }
             if (e->co && e->has_singles_co && e->nsingles > 0
@@ -7101,15 +7123,17 @@ static int ev_run(Ev *e) {
                     if (r->safe && r->kills >= 2) { has_chain = 1; break; }
                 }
                 if (!has_chain) {
-                    for (int i = 1; i <= e->nsingles; i++) {
-                        Rec *q = e->singles[i];
-                        if (!(q->flags & RF_ANEED)) {
+                    for (e->si = 1; e->si <= e->nsingles; e->si++) {
+                        if (!(e->singles[e->si]->flags & RF_ANEED)) {
+                            TUNIT(11);
+                            Rec *q = e->singles[e->si];
                             PCC_IN(e, PO_POST, pcc_rdeg(q));
                             Ray *v = ray_view(e, base_ray(e, e->A, q->px, q->py), NULL);
                             PCC_OUT(e);
                             q->a_need = q->a_bar - v->cover;
                             q->flags |= RF_ANEED;
                         }
+                        Rec *q = e->singles[e->si];
                         q->kmin = kmin_of(e, q->a_need);
                         q->lb = q->base + q->kmin * e->build_cost;
                         q->flags |= RF_KMIN | RF_LB;
@@ -7169,8 +7193,9 @@ static int ev_run(Ev *e) {
             e->best->hold = hold_point(e, e->best);
             e->best->flags |= RF_HOLD;
         }
+        TUNIT(13);
         if (e->best && e->best->safe && e->extra_cover_walls > 0 && !e->xcover_later) extra_cover(e, e->best);
-        unit_fn(e, 0, 0, 1);
+        unit_fn(e, 99, 0, 0, 1);
         e->pc = 99;
         return 1;
     default:
@@ -7590,7 +7615,7 @@ static int l_step__p(lua_State *L) {
     }
     cr_setup(e);
     /* PT2_SLICE_BY_TIME: this step passes one UNIT point before it may stop */
-    if (e->dl_on) { e->sl_fresh = 1; e->sl_gap_t = brainClockUs(); }
+    if (e->dl_on) { e->sl_fresh = 1; e->sl_gap_t = brainClockUs(); e->sl_gap_pt = 0x100 + e->pc; }
     if (e->pc != 0) step_reads(e);
     else {
         /* the first step goes on from the setup's reads */
@@ -7599,7 +7624,11 @@ static int l_step__p(lua_State *L) {
     if (!ev_run(e)) { pcc_stop(e); lua_pushboolean(L, 0); return 1; }
     step_end(e);
     pcc_stop(e);
-    push_result(e);
+    {
+        double tp = brainClockUs();
+        push_result(e);
+        e->t_push_us += brainClockUs() - tp;
+    }
     e->done = 1;
     /* The result is all in Lua tables now. Free the C memory at once, not at
      * the userdata's GC: Lua counts only sizeof(Ev) and sizeof(Job), so the
@@ -7617,7 +7646,10 @@ static int l_step__p(lua_State *L) {
 static int l_begin(lua_State *L) {
     BU_ADD(BU_PT2_BEGIN, 1);   /* model clock log count (not in the model) */
     pf_enter(&get_ctx(L)->pf, P_other_begin);
+    double t0 = brainClockUs();
     int r = l_begin__p(L);
+    Ev *e = r >= 1 ? (Ev *)lua_touserdata(L, -1) : NULL;
+    if (e) e->t_begin_us += brainClockUs() - t0;
     pf_leave();
     return r;
 }
@@ -7627,7 +7659,10 @@ static int l_step(lua_State *L) {
     BU_ADD(BU_PT2_STEP, 1);    /* model clock log count (not in the model) */
     pf_enter(&c->pf, P_other_step);
     PC(C_steps, 1);
+    Ev *e = (Ev *)luaL_checkudata(L, 1, "gh_pt2_v2_ev_mt");
+    double t0 = brainClockUs(), p0 = e->t_push_us;
     int r = l_step__p(L);
+    e->t_step_us += brainClockUs() - t0 - (e->t_push_us - p0);
     pf_leave();
     return r;
 }
@@ -7742,7 +7777,14 @@ static int l_slices(lua_State *L) {
     lua_createtable(L, 0, 5);
     setnum(L, "slices", e->sl_slices);
     setnum(L, "over", e->sl_over);
-    if (e->dl_on) setnum(L, "gap_max", e->sl_gap_max);
+    if (e->dl_on) {
+        setnum(L, "gap_max", e->sl_gap_max);
+        setnum(L, "gap_from", e->sl_gap_from);
+        setnum(L, "gap_to", e->sl_gap_to);
+    }
+    setnum(L, "begin_us", e->t_begin_us);
+    setnum(L, "step_us", e->t_step_us);
+    setnum(L, "push_us", e->t_push_us);
     if (e->sl_has_budget) setnum(L, "budget", e->sl_budget);
     lua_createtable(L, (int)e->sl_slices, 0);
     for (int i = 1; i <= (int)e->sl_slices && i < 64; i++) {

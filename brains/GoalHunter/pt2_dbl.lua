@@ -162,7 +162,7 @@ local function tstore(state)
   local t = state._v2_time
   if not t then
     t = { margin_ms = C.PT2_SLICE_MARGIN_MS or 0, rest_hi = {}, mark_tick = {}, mark_us = {},
-          mark_v2 = {}, v2_us = 0, n_bump = 0 }
+          mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {} }
     state._v2_time = t
   end
   return t
@@ -186,6 +186,27 @@ function M.time_think_start(state)
     local hi = (t.rest_hi.hid or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
     t.rest_hi.hid = hid > hi and hid or hi
   end
+  -- A think killed after a site's mark, outside a v2 part: its exit hook
+  -- never ran, so the mark is still set. The rest after the mark was at
+  -- least the killed think's ms less the time to the mark and the v2 work
+  -- done after the mark. A think killed inside v2 work gives no sample.
+  local kt0 = t.t0_last
+  if br and br.wasKilled and kt0 and not t.v2_open and (br.lastThinkMs or 0) > 0 then
+    for _, site in ipairs({ "dbl", "split" }) do
+      if t.mark_tick[site] then
+        local ms = br.lastThinkMs - (t.mark_us[site] - kt0) / 1000 - (t.v2_us - t.mark_v2[site]) / 1000
+        if ms > 0 then
+          local hi = (t.rest_hi[site] or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
+          t.rest_hi[site] = ms > hi and ms or hi
+          t.sampled[site] = true
+          t.n_ksample = t.n_ksample + 1
+        end
+      end
+    end
+  end
+  for _, site in ipairs({ "dbl", "split" }) do t.mark_tick[site] = nil end
+  t.v2_open = nil
+  t.t0_last = state._think_t0_us
   if not (br and br.wasKilled) then
     local lo = C.PT2_SLICE_MARGIN_MS or 0
     local m = t.margin_ms - (C.PT2_SLICE_MARGIN_DECAY_MS or 0)
@@ -197,6 +218,13 @@ end
 function M.v2_add_us(state, us)
   local t = state and state._v2_time
   if t then t.v2_us = t.v2_us + us end
+end
+
+-- A v2 part (or the split's finish) is running: a kill now is a kill in v2
+-- work, and gives no rest sample (time_think_start).
+function M.v2_open(state, on)
+  local t = state and state._v2_time
+  if t then t.v2_open = on or nil end
 end
 
 -- The site's mark for this think's rest sample.
@@ -220,6 +248,14 @@ function M.time_think_end(state, now)
       if ms < 0 then ms = 0 end
       local hi = (t.rest_hi[site] or 0) * keep
       t.rest_hi[site] = ms > hi and ms or hi
+      t.sampled[site] = true
+      -- log only: a site with a sample and still no rest is a bug
+      if t.rest_hi[site] <= 0 and not t.warned[site] then
+        t.warned[site] = true
+        local line = string.format("PT2_REST_WARN t=%d site=%s rest_hi=0 after a sample (ms=%.3f)", now, site, ms)
+        local e = io and io.stderr
+        if e then e:write(line, "\n") end
+      end
     end
     t.mark_tick[site] = nil
   end
@@ -231,13 +267,35 @@ function M.v2_deadline(state, site)
   local t0, tgt = state._think_t0_us, state._v2_tgt_us
   if not t0 or not tgt or tgt <= 0 then return math.huge end
   local t = tstore(state)
-  return t0 + tgt - ((t.rest_hi[site] or 0) + (t.rest_hi.hid or 0) + t.margin_ms) * 1000
+  local rest = t.rest_hi[site] or 0
+  -- no sample of its own yet: the largest rest of the sites
+  if not t.sampled[site] then
+    local d, sp = t.rest_hi.dbl or 0, t.rest_hi.split or 0
+    local m = d > sp and d or sp
+    if m > rest then rest = m end
+  end
+  return t0 + tgt - (rest + (t.rest_hi.hid or 0) + t.margin_ms) * 1000
 end
 
 -- The start rule: a part or a slice starts only with PT2_SLICE_MIN_FREE_MS
 -- left to the deadline.
-function M.time_free_ok(state, site)
-  return M.v2_deadline(state, site) - clock_us() >= (C.PT2_SLICE_MIN_FREE_MS or 0) * 1000
+-- new_part: a new part (a new evaluate) also needs room for the C's begin
+-- and push_result (their running means est_begin_ms and est_push_ms). Those
+-- two have no stop point in them.
+function M.time_free_ok(state, site, new_part)
+  local need = C.PT2_SLICE_MIN_FREE_MS or 0
+  if new_part then
+    local t = tstore(state)
+    need = need + (t.est_begin_ms or 0) + (t.est_push_ms or 0)
+  end
+  return M.v2_deadline(state, site) - clock_us() >= need * 1000
+end
+
+-- The free ms to the site's deadline now (math.huge with no target).
+function M.time_free_ms(state, site)
+  local dl = M.v2_deadline(state, site)
+  if dl == math.huge then return math.huge end
+  return (dl - clock_us()) / 1000
 end
 
 -- A budget kill in a v2 part (seen on the next think): a bigger margin.
@@ -254,8 +312,31 @@ end
 -- After one slice of a part ran to deadline dl: count a miss (the slice
 -- ended past dl + margin, so it used the rest's room) and the slice's
 -- longest gap between two stop points. rec: the job or split run.
-function M.time_note(state, rec, dl, sl)
-  if sl and sl.gap_max and sl.gap_max > (rec.gap_max or 0) then rec.gap_max = sl.gap_max end
+-- us: this resume's us. Log only: when the part's evaluate is done (the
+-- slicer has the C's step_us), the part's glue (its resumes' us less the
+-- C's begin, steps and push_result) and those costs go to rec.
+function M.time_note(state, rec, dl, sl, us)
+  if sl and sl.gap_max and sl.gap_max > (rec.gap_max or 0) then
+    rec.gap_max, rec.gap_from, rec.gap_to = sl.gap_max, sl.gap_from, sl.gap_to
+  end
+  if us then
+    rec.part_us = (rec.part_us or 0) + us
+    if sl and sl.step_us then
+      local b, p = sl.begin_us or 0, sl.push_us or 0
+      local g = rec.part_us - sl.step_us - b - p
+      rec.part_us = 0
+      rec.n_cost = (rec.n_cost or 0) + 1
+      rec.begin_sum, rec.push_sum, rec.glue_sum = (rec.begin_sum or 0) + b, (rec.push_sum or 0) + p, (rec.glue_sum or 0) + g
+      if b > (rec.begin_max or 0) then rec.begin_max = b end
+      if p > (rec.push_max or 0) then rec.push_max = p end
+      if g > (rec.glue_max or 0) then rec.glue_max = g end
+      -- the start rule's running means (time_free_ok)
+      local t = tstore(state)
+      local al = C.CAPACITY_EWMA_ALPHA or 0.2
+      t.est_begin_ms = t.est_begin_ms and t.est_begin_ms * (1 - al) + b / 1000 * al or b / 1000
+      t.est_push_ms = t.est_push_ms and t.est_push_ms * (1 - al) + p / 1000 * al or p / 1000
+    end
+  end
   if not dl or dl == math.huge then return end
   local t = tstore(state)
   local over = clock_us() - dl
@@ -266,9 +347,15 @@ end
 -- The log fields of a finished job or split run (time mode).
 function M.time_fields(state, rec)
   local t = tstore(state)
-  return string.format(" p0_us=%d misses=%d over_max_us=%d gap_max_us=%d margin_ms=%.2f rest_hi_dbl=%.2f rest_hi_split=%.2f rest_hi_hid=%.2f bumps=%d",
-    rec.us0 or 0, rec.misses or 0, rec.over_max or 0, rec.gap_max or 0, t.margin_ms,
-    t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.rest_hi.hid or 0, t.n_bump)
+  local n = rec.n_cost or 0
+  local function avg(v) return n > 0 and (v or 0) / n or 0 end
+  return string.format(" p0_us=%d misses=%d over_max_us=%d gap_max_us=%d gap_from=%s gap_to=%s begin_us=%d/%d push_us=%d/%d glue_us=%d/%d margin_ms=%.2f rest_hi_dbl=%.2f rest_hi_split=%.2f rest_hi_hid=%.2f bumps=%d",
+    rec.us0 or 0, rec.misses or 0, rec.over_max or 0, rec.gap_max or 0,
+    rec.gap_from and string.format("%d", rec.gap_from) or "-", rec.gap_to and string.format("%d", rec.gap_to) or "-",
+    avg(rec.begin_sum), rec.begin_max or 0, avg(rec.push_sum), rec.push_max or 0, avg(rec.glue_sum), rec.glue_max or 0,
+    t.margin_ms, t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.rest_hi.hid or 0, t.n_bump)
+    .. string.format(" est_begin_ms=%.3f est_push_ms=%.3f est_fin_ms=%.3f ksamples=%d fin_waits=%d",
+      t.est_begin_ms or 0, t.est_push_ms or 0, t.est_fin_ms or 0, t.n_ksample or 0, t.n_fin_wait or 0)
 end
 
 -- Still true to the world? nil = keep, else the reason it is dropped.
@@ -547,9 +634,9 @@ M._settle_kill = settle_kill
 -- The safety net: this think so far (state._think_t0_us, from Brain.think)
 -- plus the part's estimated cost must stay under the tick target. No
 -- target published: no limit.
-local function may_part(s, state)
+local function may_part(s, state, new_part)
   -- PT2_SLICE_BY_TIME: only the free time to the deadline decides
-  if by_time() then return M.time_free_ok(state, "dbl") end
+  if by_time() then return M.time_free_ok(state, "dbl", new_part) end
   local br = _G.brain
   local tgt = br and br.targetMs or 0
   if tgt <= 0 then return true end
@@ -626,9 +713,10 @@ local function part_call(job, V2)
     dl = M.v2_deadline(job.state, "dbl")
     job.inp.v2_deadline_us = dl
   end
+  local tr = clock_us()
   local ok, done = coroutine.resume(job.co)
   job.slices = job.slices + 1
-  if job.slicer then M.time_note(job.state, job, dl, job.slicer) end
+  if job.slicer then M.time_note(job.state, job, dl, job.slicer, clock_us() - tr) end
   if ok and coroutine.status(job.co) ~= "dead" then return true, false, true end
   job.co, job.inp.v2_slice, job.slicer = nil, nil, nil
   return ok, done, false
@@ -641,7 +729,9 @@ local function job_part(s, state, job, now)
   local t0 = clock_us()
   -- a budget kill leaves this set (settle_kill, next think)
   s.part_open, job.part_tick = job, now
+  M.v2_open(state, true)
   local ok, done, yielded = part_call(job, V2)
+  M.v2_open(state, false)
   -- returned: no kill (a kill error caught by the pcall keeps it set)
   if ok or not tostring(done):find("tick_budget_exceeded", 1, true) then s.part_open = nil end
   local us = clock_us() - t0
@@ -714,7 +804,7 @@ function M.pump(state, world, info, now)
     -- goes on first (it is due: it started); a part that yields ends this
     -- tick's work.
     while s.job == job and (job.co and job.slice_tick ~= now or not job.co and part_due(job, now)) do
-      if not may_part(s, state) then s.n_wait = s.n_wait + 1; break end
+      if not may_part(s, state, not job.co) then s.n_wait = s.n_wait + 1; break end
       job_part(s, state, job, now)
       if job.co then break end
     end
@@ -740,7 +830,7 @@ local function start_job(s, state, world, info, id, pill, now)
   if by_time() then
     job.us0 = job.us
     M.v2_add_us(state, job.us)
-    if not may_part(s, state) then s.n_wait = s.n_wait + 1; return nil end
+    if not may_part(s, state, true) then s.n_wait = s.n_wait + 1; return nil end
   end
   job_part(s, state, job, now)
   if s.by_id[id] == e then return e end
@@ -798,7 +888,7 @@ function M.get(state, world, info, id, pill, now)
   if not M.has_partner(world, pill) then return nil end
   if C.PT2_DBL_SPLIT then
     if s.job then return nil end   -- one job at a time
-    if not may_part(s, state) then return nil end
+    if not may_part(s, state, true) then return nil end
     return start_job(s, state, world, info, id, pill, now)
   end
   if not may_run(s, state, now) then return nil end

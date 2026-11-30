@@ -660,6 +660,35 @@ do
     check(name .. "kill in a slice: 1 kill", PA.last_run.kills == 1, PA.last_run.kills)
     check(name .. "kill in a slice: same answer", deep_eq(envk.goal._shield_scan, env0.goal._shield_scan), nil)
     check(name .. "kill in a slice: margin grew", envk.state._v2_time.margin_ms > m0, envk.state._v2_time.margin_ms)
+    -- two kills in the same part: no give-up; PT2_KILL_STRIDE2 runs that
+    -- part again at angle step 2, and the next part has the old step
+    local o_s2 = C.PT2_KILL_STRIDE2
+    C.PT2_KILL_STRIDE2 = true
+    local env2 = new_env(ng, 100)
+    run_to(env2, "far", 1)                 -- the plan tick
+    calls = 0
+    local steps = {}
+    NV.slicer = function(inp, ticks, yield, bt)
+      steps[#steps + 1] = inp.angle_step
+      local s = real_slicer(inp, ticks, yield, bt)
+      local fn = s.fn
+      s.fn = function(...)
+        calls = calls + 1
+        if calls == 5 or calls == 8 then error("tick_budget_exceeded (slice)", 0) end
+        return fn(...)
+      end
+      return s
+    end
+    local r2 = run_to(env2, "past")
+    NV.slicer = real_slicer
+    local a0 = steps[1]
+    check(name .. "2 kills: set, no GIVEUP", r2[#r2] == "set" and PA.last_run.giveup == nil, PA.last_run.giveup)
+    check(name .. "2 kills: 2 kills", PA.last_run.kills == 2, PA.last_run.kills)
+    check(name .. "2 kills: rerun at angle step 2", steps[3] == 2 and a0 ~= 2, table.concat(steps, ","))
+    if ng > 0 then
+      check(name .. "2 kills: next part back to the old step", steps[4] == a0, table.concat(steps, ","))
+    end
+    C.PT2_KILL_STRIDE2 = o_s2
     C.PT2_SLICE_MIN_FREE_MS = o_free
     C.SHIELD_SCAN_CACHE_TICKS = o_cache
   end

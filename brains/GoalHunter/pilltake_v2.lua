@@ -2663,7 +2663,13 @@ function M.evaluate_c(inp)
       if s then
         local info = g.slices(st)
         s.slices, s.wu, s.over, s.budget = info.slices, info.wu, info.over, info.budget
-        if s.by_time and info.gap_max and info.gap_max > (s.gap_max or 0) then s.gap_max = info.gap_max end
+        if s.by_time and info.gap_max and info.gap_max > (s.gap_max or 0) then
+          s.gap_max, s.gap_from, s.gap_to = info.gap_max, info.gap_from, info.gap_to
+        end
+        -- log only: the C's own us (begin, steps less push_result, push)
+        s.begin_us = (s.begin_us or 0) + (info.begin_us or 0)
+        s.step_us = (s.step_us or 0) + (info.step_us or 0)
+        s.push_us = (s.push_us or 0) + (info.push_us or 0)
       end
       if pf then
         local us = cprof_clock() - t0 - paused
@@ -2743,6 +2749,12 @@ function M.evaluate_lua(inp)
       if not slicer_st or slicer_st.slices ~= s0 then ctx.aw_gen = ctx.aw_gen + 1 end
     end
   end
+  -- PT2_SLICE_BY_TIME only: the more stop points (the C's TUNIT, same
+  -- places); with the work budget they are not there
+  local tu = slicer_st and slicer_st.by_time
+  local function tunit()
+    if tu then unit() end
+  end
   local pcx, pcy = A.mx + 0.5, A.my + 0.5
   local all, best = {}, nil
   local n_reject = 0
@@ -2788,6 +2800,7 @@ function M.evaluate_lua(inp)
     local cands = {}
     local mpts = {}
     local nsteps = floor(360 / inp.angle_step + 0.5)
+    if ri > 1 then tunit() end
     -- P1b: the mask pass first (the square tests, pills in range, the mask
     -- test of every point of the ring), then the points it keeps; the
     -- first ring's survivors give the slicer its estimate
@@ -3013,6 +3026,7 @@ function M.evaluate_lua(inp)
         unit()
       end
     end
+    tunit()
     ts = clk and clk()
     OLD.set_band(scored, band)
     table.sort(scored, function(a, b) return M.better(a, b, cap, band, inp.prefer_existing_cover, inp.start_while_building, false, far, inp) end)
@@ -3056,6 +3070,7 @@ function M.evaluate_lua(inp)
               L.safe, L.why_unsafe = false, "LEEWAY"
               st.leeway_more_fail = st.leeway_more_fail + 1
             end
+            tunit()
             again = true
             rerank()
           end
@@ -3068,6 +3083,7 @@ function M.evaluate_lua(inp)
         local any = false
         for _, rec in ipairs(top) do
           if rec.kills < 2 and rec.leeway == nil then
+            tunit()
             rec.leeway, rec.leeway_pts = leeway(ctx, rec, inp.leeway_ring_wu)
             st.leeway_single = st.leeway_single + 1
             any = true
@@ -3089,6 +3105,7 @@ function M.evaluate_lua(inp)
         local bc = inp.build_cost
         for _, q in ipairs(singles_co) do
           if q.a_need == nil then
+            tunit()
             q.a_need = q.a_bar - ray_view(base_ray(ctx, A, q.px, q.py), nil).cover
           end
           q.kmin = kmin_co(q.a_need)
@@ -3142,6 +3159,7 @@ function M.evaluate_lua(inp)
     if inp.v2_confirm_check then confirm_exact(ctx, best) end
     best.hold = OLD.hold_point(ctx, best)
   end
+  tunit()
   -- E5-13: a group run asks for the extra walls once, on its final result
   if best and best.safe and (inp.extra_cover_walls or 0) > 0 and not inp._xcover_later then
     local t3 = clk and clk()
