@@ -34,6 +34,21 @@
 -- shot every 5 ticks. WinBolo fires as the count runs out, and floors it
 -- at pill_attack_min_ticks, 6 by default. This part sets it to 5.
 --
+-- Starting pillbox fire rate. A map gives each pillbox its own ticks
+-- between shots, and many maps start theirs at 50 where calm is
+-- pill_attack_ticks, 100. A pillbox faster than calm cools one tick every
+-- pill_cooldown_ticks, so a 50 takes about the first half minute of a
+-- round to get there. Mac Bolo had no lobby: the game was really running
+-- while the players arrived, so the pillboxes had calmed down by
+-- themselves before the real start, when the alliances were formed and
+-- someone said "go". A WinBolo round starts with everyone already in it,
+-- so its players meet the map's number. This part sets every pillbox the
+-- map started faster than calm to one tick short of calm before the
+-- round's first tick, and it cools the last tick within a second. It is
+-- set one short, not to calm itself, because the cooldown the map's
+-- number started is still counting and would carry a pillbox set to calm
+-- one tick past it.
+--
 -- Base defence. When a base is shot, every allied pillbox near it gets
 -- angry and fires faster. WinBolo has always counted "near" as a square:
 -- up to 9 map squares away on each axis, edge included, which reaches a
@@ -101,6 +116,8 @@
 --   pill_aim            pillbox aiming and massage (pill_aim_mac).
 --   pill_anger          angry pillbox fire rate
 --                       (pill_attack_min_ticks, 5).
+--   pill_calm_start     starting pillbox fire rate: every pillbox starts
+--                       calm, whatever the map says.
 --   base_defence        base defence circle (pill_base_defend_shape, with
 --                       pill_base_defend_range 7).
 --   superboom           superboom threshold
@@ -117,7 +134,8 @@
 -- A part that is off sets none of its rules: the round plays the classic
 -- table there, or the value another script on the list sets. With
 -- spawn_starts off, on_choose_start names no start and the engine picks
--- every start as it always does.
+-- every start as it always does. With pill_calm_start off, on_setup
+-- changes no pillbox and each starts at the map's number.
 --
 -- The rules table is built from the settings when the file runs, so the
 -- rules are in force before the opening tanks are built and keep the list's
@@ -134,12 +152,13 @@ scenario = {
   name = "Mac Bolo Rules",
   description = "Plays the Mac Bolo shell pushback, pillbox shell cap, " ..
                 "tank clearance, pillbox massage, angry pillbox fire " ..
-                "rate, base defence circle, superboom threshold, " ..
-                "parachute speed, builder blast box and spawn starts. " ..
+                "rate, calm pillboxes at the start, base defence circle, " ..
+                "superboom threshold, parachute speed, builder blast box " ..
+                "and spawn starts. " ..
                 "Each part can be turned off in the lobby.",
   api = 1,
   author = "WinBolo",
-  updated = "2026-11-23T14:25Z",
+  updated = "2026-11-28T12:46Z",
   kind = "mod",
   bound = false,
 
@@ -166,6 +185,11 @@ scenario = {
     -- Angry pillbox fire rate: Mac Bolo's fastest, a shot every 5 ticks.
     { id = "pill_anger", label = "Mac Bolo angry pillbox fire rate",
       type = "bool", default = true },
+
+    -- Starting pillbox fire rate: every pillbox starts calm, as one had
+    -- become by the time a Mac Bolo game really started.
+    { id = "pill_calm_start", label = "Pillboxes start calm", type = "bool",
+      default = true },
 
     -- Base defence: a circle of radius 7 round a shot base instead of a
     -- square.
@@ -195,6 +219,7 @@ scenario = {
   },
 
   callbacks = {
+    on_setup = "Sets each pillbox the map starts faster than calm to one tick short of calm; it is calm within a second. Pillboxes start calm off: none is changed.",
     on_choose_start = "Keeps the lobby's start for an opening tank; else Mac Bolo's pick: a start with no tank or pill near, else none of the enemy's. Spawn starts off: engine picks.",
   },
 }
@@ -213,6 +238,7 @@ local SHELL_CAP         = game.setting("shell_cap")
 local TANK_BOXES        = game.setting("tank_boxes")
 local PILL_AIM          = game.setting("pill_aim")
 local PILL_ANGER        = game.setting("pill_anger")
+local PILL_CALM_START   = game.setting("pill_calm_start")
 local BASE_DEFENCE      = game.setting("base_defence")
 local SUPERBOOM         = game.setting("superboom")
 local PARACHUTE         = game.setting("parachute")
@@ -282,6 +308,28 @@ if BUILDER_BLAST then
 end
 
 scenario.rules = rules
+
+-- ---- Starting pillbox fire rate ------------------------------------------
+
+-- Once, after the round's rules are applied and before the round's first
+-- tick. Calm is read from the round's own rules, so a script that changes
+-- pill_attack_ticks is followed. A pillbox the map started faster than calm
+-- is set to one tick short of it, and the cooldown that write arms walks it
+-- the last tick. One already calm is left alone.
+function on_setup()
+  -- With the part off, every pillbox starts at the map's number.
+  if not PILL_CALM_START then
+    return
+  end
+
+  local calm = game.rule("pill_attack_ticks")
+  for n = 1, game.num_pills() do
+    local pill = game.pill(n)
+    if pill ~= nil and pill.speed < calm then
+      game.set_pill_speed(n, calm - 1)
+    end
+  end
+end
 
 -- ---- Starts --------------------------------------------------------------
 
