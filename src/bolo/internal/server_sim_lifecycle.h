@@ -9,9 +9,14 @@
 #include "server_sim.h"
 #include "../../server/server_lifecycle.h"  /* ServerInstanceConfig */
 
-/* Lobby/round lifecycle transitions. Callers: the UDP server's
- * countdown / all-ready paths, dedicated server admin /start,
- * headless --cmd-stdin scripted ops, gamefront SP host. */
+/* Lobby/round lifecycle transitions. Callers: the all-ready
+ * detector and the countdown, dedicated server admin /start,
+ * headless --cmd-stdin scripted ops, gamefront SP host.
+ *
+ * serverSimStartGameInPlace starts a round on the world as it stands,
+ * with no countdown and no world reset. No game path calls it; unit
+ * tests use it to start a round on a world they have set up by hand,
+ * which serverSimStartGame's reset would reload. */
 void serverSimStartGameInPlace(ServerSim *sim);
 void serverSimStartGame(ServerSim *sim);
 void serverSimEnterLobby(ServerSim *sim);
@@ -213,7 +218,11 @@ void serverSimSetTeamMeta(ServerSim *sim, BYTE teamId,
 /* Give a team a bot naming pool that no other in-use team holds, and
  * return the pool the team then has. choice selects one of the free
  * pools (choice modulo the number of free pools), so a caller passes a
- * random number to get a random free pool. The write goes through
+ * random number to get a random free pool. Only the themed pools are
+ * offered (lobbyBotPoolThemedCount: every themed pool, or only the ones
+ * -botnames named by label), never the generated "Numbered Bots" pool;
+ * when every themed pool is held, the team shares one. The
+ * write goes through
  * serverSimSetTeamMeta with the team's own colour, side and name, so
  * clients get the pool in CTRL_LOBBY_TEAM_META; a team not in use yet is
  * marked in use with the default colour and "Team N" name. An in-use
@@ -221,6 +230,22 @@ void serverSimSetTeamMeta(ServerSim *sim, BYTE teamId,
  * server's -bots start-up, which names each team's bots from the
  * returned pool. Returns 0 for team 0 or an out-of-range team. */
 uint8_t serverSimPickTeamNamingPool(ServerSim *sim, BYTE teamId, uint32_t choice);
+
+/* Size of one name in serverSimDrawStartBotNames' output. */
+#define SERVER_START_BOT_NAME_LEN 64
+
+/* Names for the dedicated server's -bots start bots, written to
+ * names[0..numBots-1] (numBots is clamped to MAX_TANKS). botTeam[i] is
+ * bot i's team (serverSimStartBotTeams). Each team with bots gets its
+ * pool from serverSimPickTeamNamingPool, so the pool is a themed one
+ * that no other team holds where one is free, and is stored on the team;
+ * bots on no team share one random themed pool. Names are unique across
+ * all the bots. A team whose pool runs out of names gets "<label> N"
+ * (lobbyBotPoolPick). The draws are wrapped in a bolo_rand save/restore,
+ * so the game's random stream for a given -seed is not changed. */
+void serverSimDrawStartBotNames(ServerSim *sim, int numBots,
+                                const int *botTeam,
+                                char names[][SERVER_START_BOT_NAME_LEN]);
 
 /* The team each of the dedicated server's -bots start bots goes on,
  * written to botTeam[0..numBots-1] (numBots is clamped to MAX_TANKS).
@@ -237,6 +262,14 @@ uint8_t serverSimPickTeamNamingPool(ServerSim *sim, BYTE teamId, uint32_t choice
 void serverSimStartBotTeams(int numBots, int allyTeam,
                             const int *teamSizes, int numTeamSizes,
                             int numTeams, int *botTeam);
+
+/* Whether the dedicated server looks for a default brain file at start-up.
+ * brainGiven is whether -brain named one, aiAllowed whether -ai is
+ * anything but "no", numBots the -bots count after it is clamped. True
+ * when no brain was given and either the AI policy lets the lobby add bots
+ * or -bots asks for some. Changes no setting: -bots does not turn -ai on. */
+bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
+                                     int numBots);
 
 /* Clear a team's metadata back to zero (in_use=0, color=0, pool=0,
  * empty name), publish CTRL_LOBBY_TEAM_META, and clear humans' ready

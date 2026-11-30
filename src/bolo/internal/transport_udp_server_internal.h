@@ -27,7 +27,8 @@
 #include "bot_host_machine.h" /* BotHostSlotOverride, MACHINE_HASH_LEN */
 #include "global.h"         /* BYTE, MAX_TANKS, PlayerBitMap */
 #include "lang_message.h"   /* langid — the localized server->client sends */
-#include "platform_net.h"   /* SOCKET, struct sockaddr_in */
+#include "platform_net.h"   /* SOCKET */
+#include "bolo_addr.h"      /* BoloAddr — every stored and passed peer address */
 #include "netpacks.h"       /* MAP_DOWNLOAD_MAX_SIZE, PACKET_MAX_PLAYER_NAME */
 #include "scenario_defs.h"  /* ScnDirEntry — the scenario list chunk's input */
 #include "transport_udp.h"  /* UdpServerClient, MAX_SPECTATORS, SubscriberHandle */
@@ -103,7 +104,10 @@
 typedef struct {
     uint8_t data[UDP_MAX_PAYLOAD];
     int     len;
-    struct sockaddr_in fromAddr;
+    BoloAddr fromAddr;
+    /* The server address the datagram was sent to, from udpRecvFromLocal;
+     * empty when the socket did not report one. */
+    BoloAddr localAddr;
 } RecvQueueEntry;
 
 /* Map transfer flavor armed on a slot's bulk channel. */
@@ -148,10 +152,14 @@ typedef struct {
 
 #define UPLOAD_MAX_BYTES (64u * 1024u)
 
-#define JOIN_RL_MAX_SOURCES 64    /* LRU of recent source IPs */
+#define JOIN_RL_MAX_SOURCES 64    /* LRU of recent sources */
 
+/* One source's bucket. The key is boloAddrPrefixKey of the source: an IPv4
+ * address (plain or mapped) is its own bucket, and every IPv6 address in one
+ * /64 shares one, since one home connection holds a whole /64. */
 typedef struct {
-    uint32_t srcAddr;  /* network-order sin_addr.s_addr; 0 = empty entry */
+    bool     inUse;    /* false = empty entry */
+    uint8_t  key[BOLO_ADDR_KEY_LEN];
     uint32_t tokens;   /* tokens remaining */
     uint64_t lastMs;   /* SDL_GetTicks() at last touch */
 } JoinRateEntry;
@@ -162,7 +170,10 @@ typedef struct {
  * own ChannelMux (forward events + acks) and BulkSender (seed keyframe). No
  * map-event queue / upload receiver / subscriber handle. */
 typedef struct {
-    struct sockaddr_in addr;
+    BoloAddr addr;
+    /* The server address this viewer's join was sent to, which every send
+     * to it names as the source (see UdpServerClient.localAddr). */
+    BoloAddr localAddr;
     bool     connected;
     uint64_t connId;
     char     playerName[PACKET_MAX_PLAYER_NAME];
@@ -230,7 +241,7 @@ typedef struct {
 } SpectatorConn;
 
 typedef struct {
-    struct sockaddr_in addr;
+    BoloAddr addr;
     int packetsRemaining;   /* 0 = slot empty */
     int ticksUntilNext;
 } PunchQueueEntry;
@@ -243,10 +254,10 @@ typedef struct {
  * players; the server sends it the assign, unassign, init table, hint and team
  * message events on its own CHANNEL_CONTROL. */
 typedef struct {
-    struct sockaddr_in addr;
+    BoloAddr addr;
     /* Where the host listens for QUERY and INVITE: the join's address with
      * the listen port the join carries (0 from a host that sent none). */
-    struct sockaddr_in listenAddr;
+    BoloAddr listenAddr;
     bool     connected;
     uint64_t connId;
     char     name[JOIN_BOT_HOST_NAME_LEN];
@@ -477,6 +488,9 @@ typedef struct {
 /* Server-side global state */
 typedef struct UdpServerState {
     SOCKET sock;
+    /* The family createUdpSocket opened: AF_INET6 (dual stack, IPv4 peers
+     * arrive mapped) or AF_INET (the fallback). Every send passes it. */
+    int    sockFamily;
     /* The port bind() actually gave us, read back with getsockname(). Equal
      * to the requested port in the normal case; with a requested port of 0
      * it is the one the OS picked, which is the only place the real port
@@ -484,6 +498,14 @@ typedef struct UdpServerState {
      * (mDNS, the tracker, WBN) must use this and not the request. */
     unsigned short boundPort;
     bool running;
+    /* The source and the local address of the datagram being handled, set
+     * by the receive dispatch just before serverProcessPacket runs and
+     * cleared as it returns; both empty at any other time. srvSendTo answers
+     * a datagram from rxLocalAddr, which covers peers with no slot yet (the
+     * join challenge, a join reject, the info reply). rxLocalAddr is empty
+     * when the socket reported no local address. */
+    BoloAddr rxFromAddr;
+    BoloAddr rxLocalAddr;
     UdpServerClient clients[MAX_TANKS];
     SpectatorConn   spectators[MAX_SPECTATORS];
     uint32_t tickCount;
@@ -634,8 +656,8 @@ typedef struct UdpServerState {
     uint8_t      scriptUploadMaxFiles;
     uint32_t     scriptUploadMaxStorageBytes;
 
-    /* LRU token buckets for the per-source-IP JOIN rate limit. A zeroed
-     * table reads as all-empty (srcAddr 0), so the existing
+    /* LRU token buckets for the per-source JOIN rate limit. A zeroed
+     * table reads as all-empty (inUse false), so the existing
      * memset(&udpServer, 0, …) is the only reset needed. */
     JoinRateEntry joinRate[JOIN_RL_MAX_SOURCES];
 
@@ -750,7 +772,7 @@ typedef struct UdpServerState {
     uint32_t     botHostUnwantedSince;
     /* Hosts not on the list that were already logged, so each is logged
      * once. */
-    struct sockaddr_in botHostIgnored[32];
+    BoloAddr     botHostIgnored[32];
     int          botHostIgnoredCount;
     BotHostConn botHosts[MAX_BOT_HOSTS];
     BotHostSeat botSeats[MAX_TANKS];
@@ -774,13 +796,38 @@ extern UdpServerState udpServer;
  * per-packet handler; src/server/transport_udp_server.c calls it from both the
  * polled fallback and the recv-thread drain path. */
 void serverProcessPacket(struct ServerSim *sim, uint8_t *buf, int len,
-                         struct sockaddr_in *fromAddr);
+                         BoloAddr *fromAddr);
 
 /* Outbound datagram wrapper every server->peer send routes through, so the
  * outbound impairment layer can delay/drop/reorder it. Owned by
  * src/server/transport_udp_server.c, which holds the impairment state it
  * reads. */
-void srvSendTo(const uint8_t *buf, int len, const struct sockaddr_in *addr);
+void srvSendTo(const uint8_t *buf, int len, const BoloAddr *addr);
+
+/* Forgets the tracker addresses src/server/udp/udp_server_tracker.c keeps
+ * between sends, so the next tracker send looks the name up again.
+ * transportUdpServerCreate calls it for each new server socket. */
+void udpServerTrackerAddrCacheReset(void);
+
+/* srvSendTo with no source address and no table lookup, for the tracker
+ * sends and the punch bursts in src/server/udp/udp_server_tracker.c: they run
+ * outside the server mutex and are never to a peer with a slot. Owned by
+ * src/server/transport_udp_server.c. */
+void srvSendToNoSource(const uint8_t *buf, int len, const BoloAddr *addr);
+
+/* Puts one datagram on the wire now, past the impairment layer, from the
+ * source srvSendTo's rules choose: the local address of the datagram being
+ * handled when addr is its source, else the stored local address of the
+ * connected client or spectator at addr, else none (the system picks). The
+ * outbound impairment drain sends its delayed datagrams through here. Owned
+ * by src/server/transport_udp_server.c. */
+void srvSendToWire(const uint8_t *buf, int len, const BoloAddr *addr);
+
+/* Writes the local address of the datagram being handled into *out when
+ * from is that datagram's source, and clears *out otherwise. The join, the
+ * spectator accept and the re-home store a slot's localAddr through it.
+ * Owned by src/server/transport_udp_server.c. */
+void srvRxLocalAddrFor(const BoloAddr *from, BoloAddr *out);
 
 /* The server transport's clock: SDL_GetTicks, or in the test build of the
  * library the clock a caller set with transportUdpServerSetClock. The ping
@@ -796,10 +843,10 @@ uint64_t srvNow(void);
  * src/server/udp/udp_server_dispatch.c calls both from the packet-type switch.
  * The rest of the file is public API and is declared in transport_udp.h. */
 void serverHandleInput(const uint8_t *buf, int len,
-                       const struct sockaddr_in *fromAddr,
+                       const BoloAddr *fromAddr,
                        struct ServerSim *sim);
 void serverHandlePing(const uint8_t *buf, int len,
-                      const struct sockaddr_in *fromAddr);
+                      const BoloAddr *fromAddr);
 
 /* The server-info query protocol: the INFO_PACKET filled from the current sim
  * state, the reply built from it, the old-protocol form of the request, and
@@ -823,7 +870,7 @@ size_t buildInfoScriptTail(struct ServerSim *sim, uint8_t *out, size_t cap);
  * INFO_SERVER_DESC_MAX. The dedicated server prints a note when the
  * description is longer than this. */
 size_t infoReplyServerDescRoom(struct ServerSim *sim);
-void serverHandleInfoRequest(const struct sockaddr_in *fromAddr,
+void serverHandleInfoRequest(const BoloAddr *fromAddr,
                              struct ServerSim *sim);
 bool isOldProtocolInfoRequest(const uint8_t *buf, int len);
 
@@ -847,10 +894,10 @@ extern NetImpair srvImpairOut;
 
 /* True when a datagram to or from addr goes through the impairment layer
  * ni. Always true unless the spec has lanonly=1; then only loopback,
- * private and link-local IPv4 peers are impaired (netImpairAddrIsLan).
- * In a build with Bot Host support a -bothosts address is never
- * impaired. */
-bool srvImpairPeer(const NetImpair *ni, const struct sockaddr_in *addr);
+ * private and link-local IPv4 peers (netImpairAddrIsLan) and loopback,
+ * link-local and unique local IPv6 peers are impaired. In a build with
+ * Bot Host support a -bothosts address is never impaired. */
+bool srvImpairPeer(const NetImpair *ni, const BoloAddr *addr);
 
 /* Recv-thread lifecycle. The thread, its SPSC ring and the drop counter are
  * private to src/server/udp/udp_server_recv.c, which owns them; the transport's
@@ -877,13 +924,13 @@ void serverPumpVoice(struct ServerSim *sim);
  * The seven value-only decision helpers this file's join path also uses
  * (wbnJoinArm and friends) are declared in transport_udp.h, as is
  * transportUdpServerFindByConnId. */
-int      serverFindClient(const struct sockaddr_in *addr);
+int      serverFindClient(const BoloAddr *addr);
 void     serverHandleJoinRequest(const uint8_t *buf, int len,
-                                 const struct sockaddr_in *fromAddr,
+                                 const BoloAddr *fromAddr,
                                  struct ServerSim *sim);
 void     serverSendJoinAccept(int slot, struct ServerSim *sim,
-                              const struct sockaddr_in *addr);
-void     serverSendJoinReject(const struct sockaddr_in *addr, langid id,
+                              const BoloAddr *addr);
+void     serverSendJoinReject(const BoloAddr *addr, langid id,
                               int argCount, const char *const args[]);
 bool     packLocalizedPayload(uint8_t *buf, int *pos, int bufSize,
                               langid id, int argCount,
@@ -892,8 +939,14 @@ void     packConnId(uint8_t *buf, uint64_t connId);
 uint64_t unpackConnId(const uint8_t *buf);
 uint64_t serverNextConnId(void);
 uint64_t serverCookieCurrentWindow(void);
-bool     serverCookieCompute(const struct sockaddr_in *addr, uint64_t window,
+bool     serverCookieCompute(const BoloAddr *addr, uint64_t window,
                              uint8_t out[JOIN_COOKIE_LEN]);
+/* The join rate limiter's token bucket for fromAddr's boloAddrPrefixKey:
+ * true and one token consumed when the source may be challenged, false when
+ * it is over-rate. The join path calls it for a JOIN with no valid cookie;
+ * test_join_rate_limit.c drives it directly with IPv6 sources the loopback
+ * interface cannot bind. */
+bool     serverJoinRateLimitAllow(const BoloAddr *fromAddr);
 void     serverPreemptRename(struct ServerSim *sim, int victimSlot,
                              const char *chosenName,
                              const char *incomingName,
@@ -927,7 +980,7 @@ bool     udpServerLockedSignInServerKey(uint8_t *out);
  * queued. On LOCKED_SIGN_IN_OK the accepted key and its account flags are
  * copied out (keyOut is WINBOLONET_KEY_LEN bytes) and the entry is freed.
  * On LOCKED_SIGN_IN_REFUSED the entry is freed. */
-LockedSignInStep udpServerLockedSignInStep(const struct sockaddr_in *addr,
+LockedSignInStep udpServerLockedSignInStep(const BoloAddr *addr,
                                            const char *name,
                                            const char *joinKey,
                                            uint32_t nowTick,
@@ -960,7 +1013,7 @@ void serverDisconnectClient(struct ServerSim *sim, int idx, bool graceful);
  * path that would tear a player down calls instead for a bot connection: the
  * seat goes back in-process without a word to anyone. */
 bool serverFillRandomBytes(uint8_t *buf, size_t n);
-int  serverFindBotHost(const struct sockaddr_in *addr);
+int  serverFindBotHost(const BoloAddr *addr);
 /* True for a connected Bot Host that the idle release may let go once no
  * bot has been wanted for a while: not a player's host, not the dedicated
  * server's own child, with no seat and no recording to send. */
@@ -969,26 +1022,26 @@ bool serverBotHostIdleReleasable(int h);
  * for a source on this computer: a loopback address or one of the
  * server's own addresses, the same test the child's join takes. The join
  * handler does not rate-limit such a source. */
-bool serverDsChildJoinSource(const struct sockaddr_in *fromAddr);
+bool serverDsChildJoinSource(const BoloAddr *fromAddr);
 void serverSendBotHostAccept(int h, struct ServerSim *sim);
 void serverAcceptBotHost(struct ServerSim *sim,
-                         const struct sockaddr_in *fromAddr,
+                         const BoloAddr *fromAddr,
                          const char *name, const uint8_t *extra,
                          int extraLen);
 void serverBindBotSlot(struct ServerSim *sim,
-                       const struct sockaddr_in *fromAddr,
+                       const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType);
 bool serverBotHostHandlePing(const uint8_t *buf, int len,
-                             const struct sockaddr_in *fromAddr);
+                             const BoloAddr *fromAddr);
 bool serverBotHostHandleChannel(const uint8_t *buf, int len,
-                                const struct sockaddr_in *fromAddr);
+                                const BoloAddr *fromAddr);
 bool serverBotHostHandleQuit(struct ServerSim *sim,
-                             const struct sockaddr_in *fromAddr);
+                             const BoloAddr *fromAddr);
 /* PACKET_BOT_HOST_ANNOUNCE from any address: invite a listed host with free
  * slots while this server wants bots run. */
 void serverBotHostHandleAnnounce(struct ServerSim *sim, const uint8_t *buf,
-                                 int len, const struct sockaddr_in *fromAddr);
+                                 int len, const BoloAddr *fromAddr);
 bool serverBotSlotOnInput(struct ServerSim *sim, int slot);
 void serverBotSlotLost(struct ServerSim *sim, int slot, const char *why);
 /* Player slot is leaving: the Bot Host inside its client is dropped and its
@@ -1127,6 +1180,20 @@ void udpServerResetMapReaskLimit(int idx);
 bool udpServerScriptUploadFitsCaps(const char *dir, const char *name,
                                    uint32_t len);
 
+/* Packs a snapshot's tank, shell, tank explosion, base and pill entries
+ * from buf + pos, never past cap bytes in all, and returns the new length.
+ * The counts in *hdr come back as what was packed. Room for every base and
+ * pill is set aside first, so when the entries pass cap it is shells, then
+ * tank explosions, that are left out, never a base or a pill. Owned by
+ * src/server/udp/udp_server_send.c, which says why. */
+int udpServerPackSnapshotEntries(uint8_t *buf, int pos, int cap,
+                                 SnapshotHeader *hdr,
+                                 const TankSnapshot *tankSnaps,
+                                 const ShellSnapshot *shellSnaps,
+                                 const TkExplosionSnapshot *tkExplSnaps,
+                                 const BaseSnapshot *baseSnaps,
+                                 const PillSnapshot *pillSnaps);
+
 /* One PACKET_LOBBY_SCENARIO_LIST_RSP chunk, written into the caller's buffer.
  * Owned by src/server/udp/udp_server_dispatch.c, where the request handler
  * calls it in a loop and sends what it returns.
@@ -1135,7 +1202,9 @@ bool udpServerScriptUploadFitsCaps(const char *dir, const char *name,
  * count and the final flag, and leaves *next at the first entry it did not
  * write — equal to count when this was the last chunk. Returns the chunk's
  * length in bytes, or 0 for a buffer too small to hold even an empty chunk.
- * A count of 0 is a whole answer: one chunk, final set, no entries.
+ * A count of 0 is a whole answer: one chunk, final set, no entries. The
+ * request handler passes UDP_MAX_SEND as bufLen, not the size of its buffer,
+ * so a chunk never passes the send cap.
  *
  * Non-static, and takes a buffer rather than a socket, so the unit tests can
  * hold what the server would send against committed golden bytes and feed the
@@ -1154,7 +1223,7 @@ int udpServerPackScenarioListChunk(uint8_t *buf, int bufLen,
  * serverEnumSpectatorRoster is not called directly, it is handed to
  * serverSimSetSpectatorRosterEnumerator in transportUdpServerCreate. */
 void serverAcceptSpectator(struct ServerSim *sim,
-                           const struct sockaddr_in *fromAddr,
+                           const BoloAddr *fromAddr,
                            const char *name,
                            uint8_t clientType, uint8_t clientHints,
                            const char *spectatorKey, uint8_t wbnFlags,
@@ -1168,9 +1237,9 @@ void serverEnumSpectatorRoster(void *enumCtx,
  * Bot Host left out) and every live spectator, as the spectator roster rows
  * go. */
 void serverBroadcastLobbyControl(const ControlEvent *evt);
-int  serverFindSpectator(const struct sockaddr_in *addr);
+int  serverFindSpectator(const BoloAddr *addr);
 void serverSendSpectatorAccept(int s, struct ServerSim *sim,
-                               const struct sockaddr_in *addr);
+                               const BoloAddr *addr);
 void serverServiceSpectators(struct ServerSim *sim);
 
 /* The server's WinBolo.net-facing work: the session rekey sent to one client
@@ -1193,7 +1262,7 @@ void serverServiceSpectators(struct ServerSim *sim);
 extern RoundLogSource s_roundLogSource;
 extern bool           s_roundLogSourceSet;
 void serverSendRoundLogErr(uint32_t reqSeq, uint8_t code,
-                           const struct sockaddr_in *toAddr);
+                           const BoloAddr *toAddr);
 void transportUdpServerSendWbnRekey(UdpServerClient *c);
 void udpServerResetRoundLogLimits(int idx);
 

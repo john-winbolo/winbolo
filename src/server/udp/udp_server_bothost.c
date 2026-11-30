@@ -347,17 +347,23 @@ static void botHostDrop(ServerSim *sim, int h, const char *why);
 static void botSeatFallBack(ServerSim *sim, int s, const char *why,
                             bool tellHost);
 
-static bool botHostAddrEqual(const struct sockaddr_in *a,
-                             const struct sockaddr_in *b) {
-    return a->sin_addr.s_addr == b->sin_addr.s_addr &&
-           a->sin_port == b->sin_port;
+static bool botHostAddrEqual(const BoloAddr *a, const BoloAddr *b) {
+    return boloAddrEqual(a, b) != 0;
 }
 
-static const char *botHostAddrStr(const struct sockaddr_in *a,
-                                  char *buf, size_t sz) {
-    snprintf(buf, sz, "%s:%u", inet_ntoa(a->sin_addr),
-             (unsigned)ntohs(a->sin_port));
+static const char *botHostAddrStr(const BoloAddr *a, char *buf, size_t sz) {
+    if (!boloAddrFormat(a, buf, sz)) {
+        snprintf(buf, sz, "?");
+    }
     return buf;
+}
+
+/* The IPv4 address (network order) of a plain or mapped IPv4 address, or 0.
+ * The -bothosts list and the own-machine test are IPv4. */
+static uint32_t botHostV4(const BoloAddr *a) {
+    struct in_addr v4;
+    if (!boloAddrV4(a, &v4)) return 0;
+    return v4.s_addr;
 }
 
 /* Compare two byte strings in a time that does not depend on where they
@@ -371,7 +377,7 @@ static bool botHostBytesEqual(const uint8_t *a, const uint8_t *b, size_t n) {
     return diff == 0;
 }
 
-int serverFindBotHost(const struct sockaddr_in *addr) {
+int serverFindBotHost(const BoloAddr *addr) {
     int h;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         if (udpServer.botHosts[h].connected &&
@@ -428,7 +434,7 @@ static bool botHostOwnerHere(int h) {
 }
 
 /* Log a host that is not on the list, once per address. */
-static void botHostLogIgnored(const struct sockaddr_in *from, const char *what) {
+static void botHostLogIgnored(const BoloAddr *from, const char *what) {
     char addr[48];
     int i;
     for (i = 0; i < udpServer.botHostIgnoredCount; i++) {
@@ -447,11 +453,11 @@ static void botHostLogIgnored(const struct sockaddr_in *from, const char *what) 
 }
 
 /* The connected host that listens at addr, or -1. */
-static int botHostFindByListen(const struct sockaddr_in *addr) {
+static int botHostFindByListen(const BoloAddr *addr) {
     int h;
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         if (udpServer.botHosts[h].connected &&
-            udpServer.botHosts[h].listenAddr.sin_port != 0 &&
+            boloAddrPort(&udpServer.botHosts[h].listenAddr) != 0 &&
             botHostAddrEqual(&udpServer.botHosts[h].listenAddr, addr)) {
             return h;
         }
@@ -460,13 +466,13 @@ static int botHostFindByListen(const struct sockaddr_in *addr) {
 }
 
 /* Where list entry i listens. */
-static void botHostEntryAddr(int i, struct sockaddr_in *out) {
-    memset(out, 0, sizeof(*out));
-    out->sin_family = AF_INET;
-    out->sin_addr.s_addr = udpServer.botHostAllow[i].ip;
-    out->sin_port = htons(udpServer.botHostAllow[i].port != 0
-                              ? udpServer.botHostAllow[i].port
-                              : BOT_HOST_DEFAULT_LISTEN_PORT);
+static void botHostEntryAddr(int i, BoloAddr *out) {
+    struct in_addr v4;
+    v4.s_addr = udpServer.botHostAllow[i].ip;
+    boloAddrFromV4(v4, (uint16_t)(udpServer.botHostAllow[i].port != 0
+                                      ? udpServer.botHostAllow[i].port
+                                      : BOT_HOST_DEFAULT_LISTEN_PORT),
+                   out);
 }
 
 /* The server wants bots run when it is in the lobby or a game and holds a
@@ -494,7 +500,7 @@ static bool botHostWanted(ServerSim *sim, int *humans) {
 static void botHostSendQueries(const char *why) {
     int i, sent = 0;
     for (i = 0; i < udpServer.botHostAllowCount; i++) {
-        struct sockaddr_in to;
+        BoloAddr to;
         uint8_t buf[PACKET_HEADER_SIZE + BOT_HOST_LINK_SHORT_LEN];
         botHostEntryAddr(i, &to);
         if (botHostFindByListen(&to) >= 0) continue;
@@ -841,7 +847,7 @@ static void botHostMachineUpdate(void) {
         in[h].present = true;
         in[h].playerHost = hc->playerHost;
         in[h].addrServer = !otherComputer && botHostAddrIsServerMachine(
-            hc->addr.sin_addr.s_addr, botHostOwnIp, botHostOwnIpCount);
+            botHostV4(&hc->addr), botHostOwnIp, botHostOwnIpCount);
         in[h].hashHave = hc->machineHave && hc->machineSeq == botHostSaltSeq;
         memcpy(in[h].hash, hc->machineHash, sizeof(in[h].hash));
         in[h].joinSeq = hc->joinSeq;
@@ -2756,7 +2762,7 @@ void serverSendBotHostAccept(int h, ServerSim *sim) {
     srvSendTo(buf, pos, &hc->addr);
 }
 
-void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
+void serverAcceptBotHost(ServerSim *sim, const BoloAddr *fromAddr,
                          const char *name, const uint8_t *extra,
                          int extraLen) {
     uint8_t key[JOIN_BOT_HOST_KEY_LEN];
@@ -2785,7 +2791,7 @@ void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
         const uint8_t *pm = extra + baseLen + 2;
         botHostOwnIpsRefresh();
         if (!udpServer.botHostEnabled || !udpServer.dsChildHaveSecret ||
-            !botHostAddrIsServerMachine(fromAddr->sin_addr.s_addr,
+            !botHostAddrIsServerMachine(botHostV4(fromAddr),
                                         botHostOwnIp, botHostOwnIpCount) ||
             !botHostBytesEqual(pm + 2, udpServer.dsChildSecret,
                                BOT_HOST_TICKET_LEN)) {
@@ -2869,7 +2875,7 @@ void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
         if (oc == NULL || !oc->connected || oc->botSlot ||
             oc->connId == 0 ||
             udpServer.playerTicketConnId[owner] != oc->connId ||
-            oc->addr.sin_addr.s_addr != fromAddr->sin_addr.s_addr ||
+            !boloAddrSameHost(&oc->addr, fromAddr) ||
             !botHostBytesEqual(pm + 2, udpServer.playerTicket[owner],
                                BOT_HOST_TICKET_LEN)) {
             fprintf(stderr, "[bothost] player Bot Host join from %s refused: "
@@ -2944,7 +2950,7 @@ void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
         serverSendJoinReject(fromAddr, STR_REJECT_INCORRECT_PASSWORD, 0, NULL);
         return;
     }
-    if (!botHostListed(fromAddr->sin_addr.s_addr, listenPort, &entry)) {
+    if (!botHostListed(botHostV4(fromAddr), listenPort, &entry)) {
         /* Not on the list: ignored, as its announces are. */
         botHostLogIgnored(fromAddr, "Bot Host join");
         return;
@@ -2973,8 +2979,8 @@ void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
     if (listenPort != 0) {
         /* The same host joining again on a new socket: the old connection
          * is gone. */
-        struct sockaddr_in la = *fromAddr;
-        la.sin_port = htons(listenPort);
+        BoloAddr la = *fromAddr;
+        boloAddrSetPort(&la, listenPort);
         h = botHostFindByListen(&la);
         if (h >= 0) botHostDrop(sim, h, "it joined again");
     }
@@ -2997,7 +3003,7 @@ void serverAcceptBotHost(ServerSim *sim, const struct sockaddr_in *fromAddr,
         hc->addr = *fromAddr;
         if (listenPort != 0) {
             hc->listenAddr = *fromAddr;
-            hc->listenAddr.sin_port = htons(listenPort);
+            boloAddrSetPort(&hc->listenAddr, listenPort);
         }
         hc->connected = true;
         hc->connId = serverNextConnId();
@@ -3089,7 +3095,7 @@ static void botHostCacheText(const BotHostAnnounce *a, char *out, size_t sz) {
 }
 
 void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
-                                 const struct sockaddr_in *fromAddr) {
+                                 const BoloAddr *fromAddr) {
     BotHostAnnounce a;
     char addr[48];
     int entry, h, freeIdx = -1;
@@ -3103,7 +3109,7 @@ void serverBotHostHandleAnnounce(ServerSim *sim, const uint8_t *buf, int len,
                                (size_t)(len - PACKET_HEADER_SIZE), &a)) {
         return;
     }
-    if (!botHostListed(fromAddr->sin_addr.s_addr, ntohs(fromAddr->sin_port),
+    if (!botHostListed(botHostV4(fromAddr), boloAddrPort(fromAddr),
                        &entry)) {
         botHostLogIgnored(fromAddr, "Bot Host announce");
         return;
@@ -3186,7 +3192,7 @@ static void botSlotSendAlliances(ServerSim *sim, int s) {
     udpClientDeliverControl(&udpServer.clients[s], &evt);
 }
 
-void serverBindBotSlot(ServerSim *sim, const struct sockaddr_in *fromAddr,
+void serverBindBotSlot(ServerSim *sim, const BoloAddr *fromAddr,
                        const uint8_t *extra, int extraLen,
                        uint8_t clientType) {
     char addr[48];
@@ -3213,11 +3219,11 @@ void serverBindBotSlot(ServerSim *sim, const struct sockaddr_in *fromAddr,
         /* A player's host: its bot connections come from its own address. */
         const BotHostConn *hc =
             &udpServer.botHosts[udpServer.botSeats[found].host];
-        if (hc->addr.sin_addr.s_addr != fromAddr->sin_addr.s_addr) {
+        if (!boloAddrSameHost(&hc->addr, fromAddr)) {
             botHostLogIgnored(fromAddr, "bot connection");
             return;
         }
-    } else if (!botHostIpListed(fromAddr->sin_addr.s_addr)) {
+    } else if (!botHostIpListed(botHostV4(fromAddr))) {
         botHostLogIgnored(fromAddr, "bot connection");
         return;
     }
@@ -3360,7 +3366,7 @@ bool serverBotSlotPingAllowed(ServerSim *sim, int slot) {
 }
 
 bool serverBotHostHandlePing(const uint8_t *buf, int len,
-                             const struct sockaddr_in *fromAddr) {
+                             const BoloAddr *fromAddr) {
     int h = serverFindBotHost(fromAddr);
     BotHostConn *hc;
     uint32_t clientTime, echoed, now;
@@ -3383,7 +3389,7 @@ bool serverBotHostHandlePing(const uint8_t *buf, int len,
 }
 
 bool serverBotHostHandleChannel(const uint8_t *buf, int len,
-                                const struct sockaddr_in *fromAddr) {
+                                const BoloAddr *fromAddr) {
     int h = serverFindBotHost(fromAddr);
     BotHostConn *hc;
     uint8_t out[CHANNEL_MAX_SEG];
@@ -3409,7 +3415,7 @@ bool serverBotHostHandleChannel(const uint8_t *buf, int len,
     return true;
 }
 
-bool serverBotHostHandleQuit(ServerSim *sim, const struct sockaddr_in *fromAddr) {
+bool serverBotHostHandleQuit(ServerSim *sim, const BoloAddr *fromAddr) {
     int h = serverFindBotHost(fromAddr);
     if (h < 0) return false;
     botHostDrop(sim, h, "quit");
@@ -3610,9 +3616,10 @@ bool transportUdpServerSetBotHostList(ServerSim *sim, const char *arg) {
     }
     for (i = 0; i < list.count; i++) {
         struct in_addr ip;
-        ip.s_addr = inet_addr(list.e[i].host);
-        if (ip.s_addr == INADDR_NONE &&
-            bolo_resolve_ipv4(list.e[i].host, &ip) != 0) {
+        BoloAddr resolved;
+        /* The allow list is IPv4: a name must give an IPv4 address. */
+        if (bolo_resolve_addr(list.e[i].host, 0, AF_INET, &resolved) != 0 ||
+            !boloAddrV4(&resolved, &ip)) {
             fprintf(stderr, "[bothost] -bothosts: cannot resolve \"%s\"; "
                             "list not used\n", list.e[i].host);
             return false;
@@ -3693,10 +3700,10 @@ void transportUdpServerDsChildGiveUp(ServerSim *sim) {
     if (sim != NULL) botHostApplySettings(sim);
 }
 
-bool serverDsChildJoinSource(const struct sockaddr_in *fromAddr) {
+bool serverDsChildJoinSource(const BoloAddr *fromAddr) {
     if (!udpServer.dsChildWanted || fromAddr == NULL) return false;
     botHostOwnIpsRefresh();
-    return botHostAddrIsServerMachine(fromAddr->sin_addr.s_addr,
+    return botHostAddrIsServerMachine(botHostV4(fromAddr),
                                       botHostOwnIp, botHostOwnIpCount);
 }
 
@@ -6066,7 +6073,7 @@ void transportUdpServerPrintBotHosts(void) {
         fprintf(stdout, "\nBot Hosts: none connected\n");
     }
     for (h = 0; h < udpServer.botHostAllowCount; h++) {
-        struct sockaddr_in la;
+        BoloAddr la;
         const BotHostAnnounce *a = &udpServer.botHostAnnounce[h];
         botHostEntryAddr(h, &la);
         if (h == 0) fprintf(stdout, "Bot Host list (-bothosts):\n");

@@ -544,11 +544,6 @@ struct ServerSim {
     bool     gameBotLimitSet;
     BYTE     maxSpectators;        /* 0 = spectating disabled */
     uint32_t specDelayTicks;       /* spectator view delay in ticks (50 ticks/s) */
-    bool     worldPreLoaded;       /* TRUE while the world is fresh from
-                                    * serverSimCreate*; FALSE after the first
-                                    * serverSimResetGameWorld. Drives the
-                                    * all-ready detector to pick
-                                    * StartGameInPlace vs countdown+StartGame. */
 
     /* Game-settings mirrors — needed for live mid-lobby change broadcasts.
      * The authoritative values live in GameSim/serverSim CLI args; these
@@ -559,6 +554,12 @@ struct ServerSim {
     uint16_t timeMinutes;          /* user-facing minutes (display + edit) */
 
     int32_t      countdownTicks;     /* Countdown timer (in ticks) */
+    int32_t      lobbyCountdownTicks; /* Length the all-ready check starts
+                                       * the countdown at:
+                                       * LOBBY_COUNTDOWN_TICKS, or
+                                       * LOBBY_COUNTDOWN_TICKS_LOCAL on a
+                                       * server that takes no remote clients
+                                       * (serverSimApplyInstanceConfig). */
     int32_t      originalGameLength; /* Cached for reset between rounds; frames, 50/s */
 
     /* Operator-configured lobby settings captured once at startup (end of
@@ -753,6 +754,17 @@ struct ServerSim {
     bool     lagLogPending[MAX_TANKS];          /* a change came in the gap after the
                                                  * last record (serverSimLagLogStep) */
 
+    /* The wall-clock time of three parts of the current server frame, in
+     * SDL_GetPerformanceCounter counts, for the log_SlowTick record
+     * (slow_tick_record.h): the bots' think, the scenario hook with its
+     * queued work, and the round log's tick. serverSimLocalTick and
+     * serverSimTick add to them; the server's tick (serverInstanceTick)
+     * zeroes them before the frame and reads them after. Reads only;
+     * never gate sim behaviour on these. */
+    uint64_t tickPartBots;
+    uint64_t tickPartScenario;
+    uint64_t tickPartRecording;
+
 #ifdef WB_NETDEBUG
     /* Net-debug rig: sim-executed turn half-steps and mine lays per
      * player. Test-only — never compiled into production builds. */
@@ -937,7 +949,7 @@ struct ServerSim {
      * muted sender's EVENT_PING never reaches r (its own copy is unaffected —
      * a player cannot mute itself). Set through serverSimSetPingMute from the
      * CMD_PLAYER_PING_MUTE dispatch arm; independent of the transport's
-     * voiceMuteMask, which gates voice and chat. Session-scoped: cleared, both
+     * voiceMuteMask, which gates voice. Session-scoped: cleared, both
      * a leaver's own row and every other row's bit for the leaver, when a slot
      * is released (server_sim_players.c). */
     PlayerBitMap pingMuteMask[MAX_TANKS];
@@ -961,12 +973,12 @@ struct ServerSim {
      * keeps its choice. */
     BYTE         rejoinJoinTeam[MAX_TANKS];
 
-    /* The IPv4 address (network byte order, no port) of the person in each
-     * seat, given by the transport (serverSimSetRejoinAddress). The rejoin
-     * record made when the seat leaves keeps it, so that a rejoin on a
-     * locked game can be matched by address. 0 when not known, and for
-     * bots. Cleared when the seat leaves. */
-    uint32_t     rejoinAddr[MAX_TANKS];
+    /* The address of the person in each seat, given by the transport
+     * (serverSimSetRejoinAddress). The rejoin record made when the seat
+     * leaves keeps it, so that a rejoin on a locked game can be matched by
+     * address (host only, never port). Empty when not known, and for bots.
+     * Cleared when the seat leaves. */
+    BoloAddr     rejoinAddr[MAX_TANKS];
 
     /* Bot configuration — cached from CLI args for lobby bot creation */
     char         botBrainPath[260];       /* Brain path for lobby bot creation */
