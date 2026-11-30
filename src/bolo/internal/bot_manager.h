@@ -1055,6 +1055,12 @@ uint64_t botManagerModelKillLimitNs(double targetMs);
 /* 1 when a think with this model elapsed ns is at or past the limit; never
  * for limit 0 (the model kill is off). */
 int  botManagerModelKillDue(uint64_t elapsedNs, uint64_t limitNs);
+/* The model kill's share of the fixed think cost, in ps, after hookFires
+ * budget hook fires (1000 Lua instructions each): the fixed cost (the dead
+ * one for a dead tank) x hookFires / the typical fire count of a think,
+ * rounded down, and the whole fixed cost from that count on. 0 at 0 fires.
+ * The model ms the brain reads always has the whole fixed cost. */
+uint64_t botManagerModelFixedSoFarPs(uint32_t hookFires, int dead);
 
 /*********************************************************
  *NAME:          botManagerSetBrainTierOverride

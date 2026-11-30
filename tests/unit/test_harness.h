@@ -1014,6 +1014,7 @@ int run_bot_sim_reserve_envelope_and_clamp(void);
 int run_bot_sim_reserve_auto_warmup_and_round_reset(void);
 /* The model budget kill (test_bot_model_kill.c). */
 int run_bot_model_kill_decision_and_flag(void);
+int run_bot_model_kill_fixed_so_far(void);
 
 /* Subscriber-arm orphan regressions (test_subscriber_arm_orphans.c).
  * Each captures a side effect that was orphaned when its standalone
