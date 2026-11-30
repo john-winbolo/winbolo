@@ -2477,12 +2477,50 @@ M.SLICE_W = { cast = SLICE_W_CAST, shot = SLICE_W_SHOT, node = SLICE_W_NODE, poi
 -- s.wu (the work of each slice), s.over (steps between two calls that
 -- alone are over the budget: one plan's wall search, which is not cut).
 -- The slicers by their fn (M.evaluate_c finds the slicer of inp.v2_slice).
+-- PT2_SLICE_BY_TIME (by_time): the stop rule is the clock, not the work
+-- budget. The fn stops at a unit when clock_us() >= inp.v2_deadline_us
+-- (set by the caller before each resume; nil = no stop), with no
+-- estimate needed and no slice count limit. Each resume passes its first
+-- unit before it may stop (progress), as the C does (gh_pt2_v2 unit_fn).
+-- s.gap_max: the longest us between two units, or a resume and its first
+-- unit (log only). The work record (wu, over, budget) is kept as before.
 local SLICERS = setmetatable({}, { __mode = "k" })
-function M.slicer(inp, ticks, yield)
+local slice_clock = rawget(_G, "clock_us") or function() return os.clock() * 1e6 end
+function M.slicer(inp, ticks, yield, by_time)
   ticks = ticks or 5
   local clk = inp.v2_clock
   local s = { budget = nil, slices = 1, wu = {}, over = 0, ticks = ticks, yield = yield }
   local start, last = 0, 0
+  if by_time then
+    s.by_time, s.gap_max = true, 0
+    local fresh, t_last = true, slice_clock()
+    s.fn = function(wu, est, fin)
+      local now = slice_clock()
+      if now - t_last > s.gap_max then s.gap_max = now - t_last end
+      t_last = now
+      -- the wu record keeps the first 63 slices (as the C's 64-slot record)
+      if fin then if s.slices < 64 then s.wu[s.slices] = wu - start end; return 0 end
+      if est and not s.budget then
+        local b = math.ceil(est / math.max(1, ticks))
+        s.budget = b < 1 and 1 or b
+      end
+      local b = s.budget
+      if b and wu - last > b then s.over = s.over + 1 end
+      last = wu
+      if fresh then fresh = false; return 0 end
+      local dl = inp.v2_deadline_us
+      if not dl or now < dl then return 0 end
+      if s.slices < 64 then s.wu[s.slices] = wu - start end
+      start = wu
+      s.slices = s.slices + 1
+      local t = clk and clk()
+      yield()
+      fresh, t_last = true, slice_clock()
+      return t and (clk() - t) or 0
+    end
+    SLICERS[s.fn] = s
+    return s
+  end
   s.fn = function(wu, est, fin)
     if fin then s.wu[s.slices] = wu - start; return 0 end
     if est and not s.budget then
@@ -2614,13 +2652,18 @@ function M.evaluate_c(inp)
   local t0 = pf and cprof_clock()
   local paused, steps, yields = 0, 0, 0
   local st = g.begin(inp, M, OLD, s and s.ticks or nil)
+  -- PT2_SLICE_BY_TIME: the C stops by the deadline (an older exe with no
+  -- set_deadline stops by the work budget)
+  local set_dl = s and s.by_time and g.set_deadline
   while true do
+    if set_dl then set_dl(st, inp.v2_deadline_us or math.huge) end
     local done, res = g.step(st)
     steps = steps + 1
     if done then
       if s then
         local info = g.slices(st)
         s.slices, s.wu, s.over, s.budget = info.slices, info.wu, info.over, info.budget
+        if s.by_time and info.gap_max and info.gap_max > (s.gap_max or 0) then s.gap_max = info.gap_max end
       end
       if pf then
         local us = cprof_clock() - t0 - paused

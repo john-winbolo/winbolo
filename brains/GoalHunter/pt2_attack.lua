@@ -1298,7 +1298,12 @@ local function giveup(goal, pill, sscan, now, why, sp)
   return sscan
 end
 
+-- PT2_SLICE_BY_TIME: pt2_dbl keeps the deadline state (state._v2_time)
+local function PD() return package.loaded["pt2_dbl"] or require("pt2_dbl") end
+
 local function may_part(state, est_ms)
+  -- PT2_SLICE_BY_TIME: only the free time to the "split" deadline decides
+  if C.PT2_SLICE_BY_TIME then return PD().time_free_ok(state or {}, "split") end
   local br = _G.brain
   local tgt = br and br.targetMs or 0
   if tgt <= 0 then return true end
@@ -1319,7 +1324,7 @@ end
 -- Only a job of an evaluator with a slicer (pilltake_v2; the old one has
 -- none) is sliced.
 local function v2_split_on(g)
-  return C.PT2_V2_SPLIT and coroutine ~= nil and g and g.ev and g.ev.slicer and true or false
+  return (C.PT2_V2_SPLIT or C.PT2_SLICE_BY_TIME) and coroutine ~= nil and g and g.ev and g.ev.slicer and true or false
 end
 
 -- Run part sp.n. Returns true when the run is done; (false, nil, true)
@@ -1332,16 +1337,30 @@ local function run_part(sp, a)
   local t0 = clock_us()
   if k >= 1 and (sp.co or v2_split_on(sp.g)) then
     local inp, g = sp.inp, sp.g
+    local bt = C.PT2_SLICE_BY_TIME and true or false
     if not sp.co then
       sp.save = { g.i, inp.pen_n, inp.pen_skip_n, inp.noA_n }
       sp.co = coroutine.create(function() return V2.group_step(g) end)
-      local sl = g.ev.slicer(inp, C.PT2_V2_SPLIT_TICKS or 5, coroutine.yield)
+      -- PT2_SLICE_BY_TIME: the slicer stops by the deadline (64 = the
+      -- slice record's size, not a stop rule)
+      local sl = g.ev.slicer(inp, bt and 64 or (C.PT2_V2_SPLIT_TICKS or 5), coroutine.yield, bt)
       sp.slicer = sl
       inp.v2_slice = sl.fn
+    end
+    local dl = nil
+    local st0 = a and a.state
+    if bt and st0 then
+      dl = PD().v2_deadline(st0, "split")
+      inp.v2_deadline_us = dl
     end
     ok, r = coroutine.resume(sp.co)
     local us = clock_us() - t0
     sp.us = sp.us + us
+    if bt and st0 then
+      PD().v2_add_us(st0, us)
+      sp.slices = (sp.slices or 0) + 1
+      PD().time_note(st0, sp, dl, sp.slicer)
+    end
     if BRAIN_DEBUG_MODE then sp.ms[#sp.ms + 1] = us / 1000 end
     -- the cost estimate is the cost of one tick's slice
     local st = a and a.state
@@ -1390,6 +1409,11 @@ local function run_part(sp, a)
   sp.n = k + 1
   if BRAIN_DEBUG_MODE then sp.ms[#sp.ms + 1] = us / 1000 end
   sp.us = sp.us + us
+  -- PT2_SLICE_BY_TIME: part 0's cost (log), and the v2 time of this think
+  if C.PT2_SLICE_BY_TIME and a.state then
+    if k == 0 then sp.us0 = us end
+    PD().v2_add_us(a.state, us)
+  end
   local st = a.state
   if st then
     local al = C.CAPACITY_EWMA_ALPHA or 0.2
@@ -1435,6 +1459,8 @@ function M.split_step(sp, a, key)
     sp.kills[k] = (sp.kills[k] or 0) + 1
     sp.n_kill, sp.last_kill = sp.n_kill + 1, k
     if k ~= "fin" then restore(sp) end
+    -- PT2_SLICE_BY_TIME: a kill in a part grows the margin
+    if C.PT2_SLICE_BY_TIME and k ~= "fin" and a.state then PD().time_kill(a.state) end
     print2(string.format("PT2_SPLIT_KILL t=%d pill=(%d,%d) part=%s kills=%d/%d",
       now, a.pill.mx, a.pill.my, tostring(k), sp.kills[k], tries))
     if sp.kills[k] >= tries then
@@ -1444,6 +1470,25 @@ function M.split_step(sp, a, key)
   -- the answer is made: a kill after it (in attack.lua, before the plan is
   -- set) gets the same answer again
   if sp.out then return sp.out, true end
+  if not sp.done and C.PT2_SLICE_BY_TIME then
+    -- PT2_SLICE_BY_TIME: each part and each slice (part 0 too) starts when
+    -- the "split" deadline is PT2_SLICE_MIN_FREE_MS away or more; a slice
+    -- stops at the deadline. No share of parts per tick, no work-tick
+    -- limit: the stale rules (split_get) alone end a run.
+    local st = a.state
+    if st then PD().time_mark(st, "split", now) end
+    local done, err = false, nil
+    repeat
+      if not may_part(st, 0) then break end
+      local yielded
+      done, err, yielded = run_part(sp, (sp.n == 0) and a or sp.a)
+      if err then return giveup(goal, a.pill, sp.sscan, now, "error", sp), true end
+      if yielded then break end
+    until done
+    sp.work = sp.work + 1
+    if not done then return nil, false end
+    sp.done = true
+  end
   if not sp.done then
     local maxt = C.PT2_AFTER_SCAN_MAX_TICKS or 5
     local left = maxt - sp.work
@@ -1484,7 +1529,9 @@ function M.split_step(sp, a, key)
     local ms = {}
     for i, v in ipairs(sp.ms) do ms[i] = string.format("%.2f", v) end
     print2(string.format("PT2_SPLIT t=%d pill=(%d,%d) parts=%d ms=%s total_ms=%.2f ticks=%d work_ticks=%d kills=%d start=%d",
-      now, a.pill.mx, a.pill.my, sp.n, table.concat(ms, ","), sp.us / 1000, now - sp.t0, sp.work, sp.n_kill, sp.t0))
+      now, a.pill.mx, a.pill.my, sp.n, table.concat(ms, ","), sp.us / 1000, now - sp.t0, sp.work, sp.n_kill, sp.t0)
+      .. (C.PT2_SLICE_BY_TIME and a.state and (string.format(" slices=%d", sp.slices or 0)
+          .. PD().time_fields(a.state, sp)) or ""))
   end
   goal._pt2_split_drops = nil
   cprof_plan_end(now, a.pill)

@@ -21,6 +21,8 @@
 package.path = "./?.lua;" .. package.path
 
 local C = require("constants")
+-- the old (work budget) rules; the time rules have their own section
+C.PT2_SLICE_BY_TIME = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
 
@@ -395,6 +397,133 @@ do
   check("other error: no open part", s.part_open == nil and s.n_kill == 2)
   OLD.group_abort = nil
   C.PT2_DBL_KILL_SAMPLE = o_ks
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
+  st._think_t0_us = nil
+end
+
+-- ── PT2_SLICE_BY_TIME: parts run to a deadline ──────────────────────────
+print("time")
+do
+  C.PT2_DBL_SPLIT = true
+  C.PT2_SLICE_BY_TIME = true
+  local o_lr = C.PT2_DBL_PART_LEAVE_REST
+  C.PT2_DBL_PART_LEAVE_REST = false
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  -- the fake part: two stop points, each 600 us of work; the slicer stops
+  -- at a point at or past the deadline (no progress rule in this stub)
+  local made, by_time_arg = 0, nil
+  OLD.slicer = function(inp, n, yield, bt)
+    made, by_time_arg = made + 1, bt
+    return { fn = function() T = T + 600; if T >= (inp.v2_deadline_us or math.huge) then yield() end end, ticks = n }
+  end
+  OLD.group_step = function(job)
+    local fn = job.inp.v2_slice
+    if fn then fn(); fn() end
+    return step0(job)
+  end
+  local st = { tick = 300 }
+  local function at(t) st.tick = t; return t end
+  local function think(t, tgt, killed, last)
+    _G.brain = { targetMs = tgt, lastThinkMs = last or 5, wasKilled = killed or false }
+    st._think_t0_us = T
+    D.time_think_start(st)
+    return at(t)
+  end
+  part_us, n_parts_job = 900, 2
+  -- the deadline: think start + target - (rest_hi + margin)
+  think(300, 10)
+  local t = st._v2_time
+  check("margin starts at PT2_SLICE_MARGIN_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MS, t.margin_ms)
+  check("deadline = t0 + tgt - margin", D.v2_deadline(st, "dbl") == st._think_t0_us + 10000 - C.PT2_SLICE_MARGIN_MS * 1000,
+        D.v2_deadline(st, "dbl"))
+  -- deadline past at the part's start: no job starts
+  T = st._think_t0_us + 10000 - C.PT2_SLICE_MARGIN_MS * 1000 - 999
+  check("< PT2_SLICE_MIN_FREE_MS free: no start", D.get(st, world, info, 1, A, 300) == nil and st._pt2_dbl.job == nil)
+  -- a new think with time: the job starts, the slicer is by time
+  -- 1 ms free: the part starts, and its second stop point is past the
+  -- deadline (it yields there)
+  think(301, 10)
+  T = D.v2_deadline(st, "dbl") - 1000
+  D.get(st, world, info, 1, A, 301)
+  local s = st._pt2_dbl
+  check("time on: every part sliced, by time", made == 1 and by_time_arg == true and s.job and s.job.co ~= nil)
+  check("part 0 cost logged", s.job.us0 ~= nil)
+  -- the next think starts 50 us before its deadline: the part waits, state kept
+  local co0, sl0 = s.job.co, s.job.slices
+  think(302, 10)
+  T = D.v2_deadline(st, "dbl") - 50
+  D.pump(st, world, info, 302)
+  check("deadline past at the start: part waits with its state", s.job and s.job.co == co0 and s.job.slices == sl0)
+  -- a think with time: it goes on, to the end of the job
+  for k = 303, 340 do
+    if not s.job then break end
+    think(k, 10)
+    D.pump(st, world, info, k)
+  end
+  check("job done by time", s.job == nil and s.by_id[1] ~= nil)
+  -- no dbl_split cap drop in time mode: a job older than the cap goes on
+  s.by_id[1] = nil
+  think(400, 10)
+  D.get(st, world, info, 1, A, 400)
+  local job = s.job
+  think(400 + (C.PT2_DBL_SPLIT_MAX_TICKS or 10) + 3, 10)
+  T = D.v2_deadline(st, "dbl") - 50      -- no time: the job only waits
+  D.pump(st, world, info, st.tick)
+  check("no cap drop by time", s.job == job and s.n_drop_cap == 0, s.n_drop_cap)
+  -- the rest sample: exit - mark - v2 us after the mark; rest_hi decays
+  think(500, 10)
+  D.time_mark(st, "dbl", 500)
+  D.v2_add_us(st, 2000)
+  T = T + 5000
+  D.time_think_end(st, 500)
+  check("rest sample = 3 ms", math.abs((t.rest_hi.dbl or 0) - 3) < 1e-9, t.rest_hi.dbl)
+  think(501, 10)
+  D.time_mark(st, "dbl", 501)
+  T = T + 1000
+  D.time_think_end(st, 501)
+  check("rest_hi = max(sample, rest_hi x (1 - decay))",
+        math.abs(t.rest_hi.dbl - 3 * (1 - C.PT2_REST_HI_DECAY)) < 1e-9, t.rest_hi.dbl)
+  check("deadline takes rest_hi off", math.abs(D.v2_deadline(st, "dbl")
+        - (st._think_t0_us + 10000 - (t.rest_hi.dbl + t.margin_ms) * 1000)) < 1e-6)
+  check("a site with no mark this think: no sample", (t.rest_hi.split or 0) == 0)
+  -- a kill: margin + max(0.5, over), capped; no decay after a killed think
+  local m0 = t.margin_ms
+  think(600, 10, true, 10.2)
+  check("killed think: no decay", t.margin_ms == m0, t.margin_ms)
+  D.time_kill(st)
+  check("kill: margin + 0.5 (over 0.2 < 0.5)", math.abs(t.margin_ms - (m0 + 0.5)) < 1e-9, t.margin_ms)
+  think(601, 10, true, 13)
+  D.time_kill(st)
+  check("kill: margin + over (3 ms)", math.abs(t.margin_ms - (m0 + 3.5)) < 1e-9, t.margin_ms)
+  think(602, 10, true, 20)
+  D.time_kill(st)
+  check("margin capped at PT2_SLICE_MARGIN_MAX_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MAX_MS, t.margin_ms)
+  think(603, 10)
+  check("decay after a think with no kill", math.abs(t.margin_ms - (C.PT2_SLICE_MARGIN_MAX_MS - C.PT2_SLICE_MARGIN_DECAY_MS)) < 1e-9, t.margin_ms)
+  t.margin_ms = C.PT2_SLICE_MARGIN_MS
+  think(604, 10)
+  check("margin floor PT2_SLICE_MARGIN_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MS, t.margin_ms)
+  -- a killed part in time mode: the step 1 discard and a bigger margin
+  s.job = nil; s.by_id[1] = nil
+  think(700, 10)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  pcall(D.get, st, world, info, 1, A, 700)
+  OLD.group_step = step0
+  local nk = s.n_kill
+  think(701, 10, true, 12)
+  D.pump(st, world, info, 701)
+  check("killed part: discarded, margin + 2", s.n_kill == nk + 1 and s.job == nil
+        and math.abs(t.margin_ms - (C.PT2_SLICE_MARGIN_MS + 2)) < 1e-9, t.margin_ms)
+  -- no target published: no deadline
+  _G.brain = { targetMs = 0 }
+  D.time_think_start(st)
+  check("no target: no deadline", D.v2_deadline(st, "dbl") == math.huge)
+  OLD.group_step, OLD.slicer = step0, nil
+  part_us, n_parts_job = 900, 3
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_DBL_PART_LEAVE_REST = o_lr
   C.PT2_DBL_SPLIT = false
   _G.brain = nil
   st._think_t0_us = nil

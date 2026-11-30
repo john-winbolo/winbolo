@@ -1666,6 +1666,9 @@ function Brain.think(info)
   -- (pt2_dbl may_part: this think so far plus a part under the target).
   -- PT2_AFTER_SCAN_SPLIT: the same safety net for the split v2 parts.
   if C.PT2_DBL_SPLIT or C.PT2_AFTER_SCAN_SPLIT then state._think_t0_us = clock_us() end
+  -- PT2_SLICE_BY_TIME: this think's target (state._v2_tgt_us) and the
+  -- margin's decay, for the v2 deadline (pt2_dbl.v2_deadline)
+  if C.PT2_SLICE_BY_TIME then require("pt2_dbl").time_think_start(state) end
   state.tick = state.tick + 1
   state._last_info = info
   attack.walls_reset()   -- wall-pass flag never outlives a budget-killed think
@@ -9640,6 +9643,10 @@ function Brain.think(info)
   -- PT2_DBL_PART_LEAVE_REST: the rest-of-think sample for the shadow parts.
   if C.PT2_DBL_PART_LEAVE_REST and state._pt2_dbl then
     require("pt2_dbl").note_think_end(state, now)
+  end
+  -- PT2_SLICE_BY_TIME: the rest-of-think samples of the v2 sites
+  if C.PT2_SLICE_BY_TIME and state._v2_time then
+    require("pt2_dbl").time_think_end(state, now)
   end
 
   -- ── PROFILING LITE: TICK_COST / NEAR_BUDGET ─────────────────────────────

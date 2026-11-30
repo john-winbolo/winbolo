@@ -28,6 +28,8 @@ if math.atan2 then
 end
 
 local C   = require("constants")
+-- the old (work budget) rules; the time rules have their own section
+C.PT2_SLICE_BY_TIME = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
 local U   = require("util")
@@ -562,6 +564,109 @@ do
   C.PT2_V2_SPLIT = true
   C.PT2_SPLIT_ONE_PART_PER_TICK = false
   C.PT2_EVALUATOR = "old"
+end
+
+-- ── PT2_SLICE_BY_TIME: each slice stops at the "split" deadline ─────────
+print("== PT2_SLICE_BY_TIME")
+do
+  local NV = require("pilltake_v2")
+  local PD = require("pt2_dbl")
+  C.PT2_EVALUATOR = "v2"
+  local o_cache, o_free = C.SHIELD_SCAN_CACHE_TICKS, C.PT2_SLICE_MIN_FREE_MS
+  local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+  -- dl: "past" (the deadline is long gone) or "far" (no stop)
+  local function set_dl(env, dl)
+    local now = clk()
+    env.state._think_t0_us = dl == "past" and now - 1e9 or now
+    env.state._v2_tgt_us = 1e9
+    _G.brain = { targetMs = 1e6 }
+  end
+  local function run_to(env, dl, max)
+    local res = {}
+    for _ = 1, max or 100000 do
+      set_dl(env, dl)
+      local r = tick(env)
+      res[#res + 1] = r
+      if r == "set" or r == "idle" then break end
+    end
+    return res
+  end
+  for _, ng in ipairs({ 0, 3 }) do
+    local name = string.format("time, group %d: ", ng)
+    -- the reference: the old rules, no target (every part in one tick)
+    C.PT2_SLICE_BY_TIME = false
+    _G.brain = { targetMs = 0 }
+    local env0 = new_env(ng, 100)
+    run(env0)
+    C.PT2_SLICE_BY_TIME = true
+    -- deadline far: one tick does it all
+    local envf = new_env(ng, 100)
+    local resf = run_to(envf, "far")
+    check(name .. "deadline far: plan tick + 1 work tick", #resf == 2 and resf[2] == "set", table.concat(resf, ","))
+    check(name .. "deadline far: same answer", deep_eq(envf.goal._shield_scan, env0.goal._shield_scan), nil)
+    -- deadline past, start rule open: each resume passes one stop point and
+    -- stops at the next (the progress rule); the stale rules alone end a run
+    C.SHIELD_SCAN_CACHE_TICKS = 1e9
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    local envp = new_env(ng, 100)
+    local resp = run_to(envp, "past")
+    check(name .. "deadline past: set", resp[#resp] == "set", #resp)
+    check(name .. "deadline past: many slices", #resp > 2 * (PA.last_run.parts or 0), #resp)
+    check(name .. "deadline past: same answer as one call", deep_eq(envp.goal._shield_scan, env0.goal._shield_scan), nil)
+    check(name .. "deadline past: same goal._pt2", deep_eq(envp.goal._pt2, env0.goal._pt2), nil)
+    check(name .. "no GIVEUP", PA.last_run.giveup == nil, PA.last_run.giveup)
+    -- deadline past at the part's start (start rule): the part waits, state kept
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    local envw = new_env(ng, 100)
+    run_to(envw, "far", 1)                 -- the plan tick
+    local r1 = run_to(envw, "past", 3)
+    local sp = envw.goal._pt2_split
+    check(name .. "no free time: waits, no part run", r1[3] == "wait" and sp and sp.n == 0 and sp.co == nil,
+          sp and sp.n)
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    run_to(envw, "past", 6)                -- a few slices
+    sp = envw.goal._pt2_split
+    local n0, co0 = sp.n, sp.co
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    run_to(envw, "past", 2)
+    check(name .. "no free time mid part: coroutine kept", sp.co == co0 and sp.n == n0, sp.n)
+    local t_p0 = sp.a and sp.a.now
+    local rw = run_to(envw, "far")
+    -- the inputs are part 0's (anger is read on its tick): one go on that tick
+    local refw = one_go(ng, t_p0)
+    check(name .. "then done, same answer as one go on part 0's tick", rw[#rw] == "set"
+          and deep_eq(envw.goal._shield_scan, refw), t_p0)
+    -- a budget kill in a slice: the part runs again, the margin grows
+    C.PT2_SLICE_MIN_FREE_MS = -1e12
+    local envk = new_env(ng, 100)
+    run_to(envk, "far", 1)                 -- the plan tick
+    local real_slicer = NV.slicer
+    local calls = 0
+    NV.slicer = function(inp, ticks, yield, bt)
+      local s = real_slicer(inp, ticks, yield, bt)
+      local fn = s.fn
+      s.fn = function(...)
+        calls = calls + 1
+        if calls == 5 then error("tick_budget_exceeded (slice)", 0) end
+        return fn(...)
+      end
+      return s
+    end
+    local m0 = C.PT2_SLICE_MARGIN_MS
+    -- the kill comes on the first heavy part's 5th stop point
+    local rk = run_to(envk, "past")
+    NV.slicer = real_slicer
+    check(name .. "kill in a slice: set", rk[#rk] == "set", #rk)
+    check(name .. "kill in a slice: 1 kill", PA.last_run.kills == 1, PA.last_run.kills)
+    check(name .. "kill in a slice: same answer", deep_eq(envk.goal._shield_scan, env0.goal._shield_scan), nil)
+    check(name .. "kill in a slice: margin grew", envk.state._v2_time.margin_ms > m0, envk.state._v2_time.margin_ms)
+    C.PT2_SLICE_MIN_FREE_MS = o_free
+    C.SHIELD_SCAN_CACHE_TICKS = o_cache
+  end
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_EVALUATOR = "old"
+  _G.brain = { targetMs = 0 }
+  local _ = PD
 end
 
 -- ── PT2_WALL_MEMO (M1): the wall searches' memo across evaluates ─────────

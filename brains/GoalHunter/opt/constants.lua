@@ -1382,6 +1382,29 @@ M.PT2_DBL_SPLIT_MAX_TICKS = 10
 -- part in one call only when the map changes between two slices. 0 = off,
 -- the part in one call (KEEL / MAST).
 M.PT2_DBL_PART_SLICE_TICKS = 0
+-- PT2_SLICE_BY_TIME (Nov 30, overnight v2 capacity step 2; scheduling
+-- only): v2 work runs to a deadline in each think, so a part no longer
+-- has to fit in one think. Every heavy part of the shadow job (pt2_dbl)
+-- and of the split take run (pt2_attack.split_step) is sliced; a slice
+-- stops at the first stop point at or past
+--   deadline = think start + tick target - (rest_hi[site] + margin)
+-- (pilltake_v2.slicer by_time, gh_pt2_v2 unit_fn), after one stop point
+-- at least. A part or a slice starts only with PT2_SLICE_MIN_FREE_MS to
+-- the deadline. rest_hi: the highest time the think takes after the site,
+-- decaying by PT2_REST_HI_DECAY per sample. margin: PT2_SLICE_MARGIN_MS,
+-- plus max(0.5, killed think ms - target) on each budget kill in a part,
+-- up to PT2_SLICE_MARGIN_MAX_MS, less PT2_SLICE_MARGIN_DECAY_MS per think
+-- after a think with no kill. With it on, the part cost estimate decides
+-- no start, and these tick limits do not apply: the shadow job's
+-- dbl_split cap drop, the split run's PT2_AFTER_SCAN_MAX_TICKS and its
+-- share of parts per tick (the stale rules alone end a job). false: as
+-- before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SLICE_BY_TIME = true
+M.PT2_SLICE_MARGIN_MS = 1.5
+M.PT2_SLICE_MARGIN_MAX_MS = 6.0
+M.PT2_SLICE_MARGIN_DECAY_MS = 0.01
+M.PT2_SLICE_MIN_FREE_MS = 1.0
+M.PT2_REST_HI_DECAY = 0.02
 -- Bench log: PT2_DBL_CPU / PT2_DBL_RUN / PT2_DBL_DROP as plain print()
 -- lines without -brain-debug (log only, no play change). A release DS
 -- drops print(): with PT2_DBL_EVENT_FILE set to a file name the lines also
@@ -9280,6 +9303,12 @@ M.PRESETS.mast = {
   PT2_DBL_SPLIT                     = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_PART_LEAVE_REST           = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_KILL_SAMPLE               = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_BY_TIME                 = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_MS               = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_MAX_MS           = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_DECAY_MS         = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
+  PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box

@@ -1220,6 +1220,13 @@ struct St {
     double sl_ticks, sl_budget; int sl_has_budget;
     double sl_slices, sl_start, sl_last, sl_over;
     double sl_wu[64];
+    /* PT2_SLICE_BY_TIME (gh_pt2_v2.set_deadline): stop by the clock.
+     * dl_us: the deadline (brainClockUs units); sl_fresh: this step has
+     * passed no UNIT point yet (it may not stop before one); sl_gap_t /
+     * sl_gap_max: the clock at the last UNIT point (or step entry) and the
+     * longest us between two of them in this evaluate (log only). */
+    int    dl_on, sl_fresh;
+    double dl_us, sl_gap_t, sl_gap_max;
     /* the wall search's scratch */
     HMap   wsmask, wslane, wsseen;
     double co_bc;
@@ -6242,12 +6249,38 @@ static double work_of(Ev *e) {
         + SLICE_W_NODE * (e->wall_nodes - e->memo_nodes) + SLICE_W_POINT * e->n_eval;
 }
 
-/* 1: stop here (the Lua's yield) */
+/* 1: stop here (the Lua's yield). PT2_SLICE_BY_TIME (dl_on): stop when
+ * the clock is at or past the deadline, once this step has passed one
+ * UNIT point; the work budget, the estimate and the slice count do not
+ * decide then (the budget record is kept for the log), as M.slicer's
+ * by_time fn in pilltake_v2.lua. */
 static int unit_fn(Ev *e, double est, int has_est, int fin) {
     if (!e->sl_on) return 0;
     double wu = work_of(e);
     int si = (int)e->sl_slices;
+    double now = 0;
+    if (e->dl_on) {
+        now = brainClockUs();
+        if (now - e->sl_gap_t > e->sl_gap_max) e->sl_gap_max = now - e->sl_gap_t;
+        e->sl_gap_t = now;
+    }
     if (fin) { if (si < 64) e->sl_wu[si] = wu - e->sl_start; return 0; }
+    if (e->dl_on) {
+        if (has_est && !e->sl_has_budget) {
+            double t = e->sl_ticks < 1 ? 1 : e->sl_ticks;
+            double b = ceil(est / t);
+            e->sl_budget = b < 1 ? 1 : b;
+            e->sl_has_budget = 1;
+        }
+        if (e->sl_has_budget && wu - e->sl_last > e->sl_budget) e->sl_over += 1;
+        e->sl_last = wu;
+        if (e->sl_fresh) { e->sl_fresh = 0; return 0; }
+        if (now < e->dl_us) return 0;
+        if (si < 64) e->sl_wu[si] = wu - e->sl_start;
+        e->sl_start = wu;
+        e->sl_slices += 1;
+        return 1;
+    }
     if (has_est && !e->sl_has_budget) {
         double t = e->sl_ticks < 1 ? 1 : e->sl_ticks;
         double b = ceil(est / t);
@@ -7556,6 +7589,8 @@ static int l_step__p(lua_State *L) {
         e->pcc_run = 1; e->pcc_n = 0; e->pcc_ctx = e->pcc_alev; e->pcc_deg = -1; e->pcc_t0 = pf_clock();
     }
     cr_setup(e);
+    /* PT2_SLICE_BY_TIME: this step passes one UNIT point before it may stop */
+    if (e->dl_on) { e->sl_fresh = 1; e->sl_gap_t = brainClockUs(); }
     if (e->pc != 0) step_reads(e);
     else {
         /* the first step goes on from the setup's reads */
@@ -7688,12 +7723,26 @@ static int l_evaluate(lua_State *L) {
     return 1;
 }
 
-/* gh_pt2_v2.slices(st): the slicer's record { slices, wu = {}, over, budget } */
+/* gh_pt2_v2.set_deadline(st, us): PT2_SLICE_BY_TIME, the next steps stop
+ * at the first UNIT point at or past us (brainClockUs, the brain's
+ * clock_us), after one UNIT point each. pilltake_v2.evaluate_c sets it
+ * before each step. */
+static int l_set_deadline(lua_State *L) {
+    Ev *e = (Ev *)luaL_checkudata(L, 1, "gh_pt2_v2_ev_mt");
+    e->dl_us = luaL_checknumber(L, 2);
+    e->dl_on = 1;
+    return 0;
+}
+
+/* gh_pt2_v2.slices(st): the slicer's record { slices, wu = {}, over,
+ * budget, gap_max (PT2_SLICE_BY_TIME: longest us between two UNIT
+ * points) } */
 static int l_slices(lua_State *L) {
     Ev *e = (Ev *)luaL_checkudata(L, 1, "gh_pt2_v2_ev_mt");
-    lua_createtable(L, 0, 4);
+    lua_createtable(L, 0, 5);
     setnum(L, "slices", e->sl_slices);
     setnum(L, "over", e->sl_over);
+    if (e->dl_on) setnum(L, "gap_max", e->sl_gap_max);
     if (e->sl_has_budget) setnum(L, "budget", e->sl_budget);
     lua_createtable(L, (int)e->sl_slices, 0);
     for (int i = 1; i <= (int)e->sl_slices && i < 64; i++) {
@@ -8496,6 +8545,7 @@ static const luaL_Reg gh_pt2_v2_lib[] = {
     { "step", l_step },
     { "evaluate", l_evaluate },
     { "slices", l_slices },
+    { "set_deadline", l_set_deadline },
     { "prof", l_prof },
     { "prof_take", l_prof_take },
     { "prof_cut", l_prof_cut },

@@ -213,7 +213,7 @@ end
 local cov = { cases = 0, best = 0, safe = 0, chain = 0, plan = 0, nudge = 0, hold = 0,
               hold_unsafe = 0, leeway = 0, reject = 0, finish = 0, why_unsafe = 0,
               ally_cover = 0, unsearched = 0, std_on = 0, start = 0, xcover = 0, no_chain = 0,
-              memo = 0, memo_hits = 0, split = 0, split_yields = 0, group = 0, aim9 = 0,
+              memo = 0, memo_hits = 0, split = 0, split_yields = 0, time_split = 0, time_yields = 0, group = 0, aim9 = 0,
               aimnb = 0, aimnb_moved = 0, far = 0, far_near = 0,
               fbp = 0, bpt1 = 0, bpt2 = 0, wfar = 0 }
 
@@ -306,11 +306,12 @@ local function cmp_run(a, b, inputs, tag, sq_in_c)
 end
 
 -- A sliced run: f in a coroutine with the slicer over ticks.
-local function sliced(f, inp, pid, ticks)
+-- by_time (PT2_SLICE_BY_TIME): the slicer stops by inp.v2_deadline_us.
+local function sliced(f, inp, pid, ticks, by_time)
   prep(inp)
   LOG = new_log(pid)
   local co = coroutine.create(function() return f(inp) end)
-  local sl = V2.slicer(inp, ticks, coroutine.yield)
+  local sl = V2.slicer(inp, ticks, coroutine.yield, by_time)
   inp.v2_slice = sl.fn
   local yields, ok, r = 0, nil, nil
   while true do
@@ -403,6 +404,26 @@ local function run_case(inp, pills)
     if e and not inp.wall_memo then return "split Lua against one call: " .. e end
     cov.split = cov.split + 1
     cov.split_yields = cov.split_yields + a.yields
+    -- PT2_SLICE_BY_TIME, the deadline already past: each step passes one
+    -- stop point and stops at the next; the same stops in the Lua and the
+    -- C, and the same answer as one call
+    inp.v2_deadline_us = -math.huge
+    local ta = sliced(V2.evaluate_lua, inp, pid, 64, true)
+    local tb = sliced(V2.evaluate_c, inp, pid, 64, true)
+    inp.v2_deadline_us = nil
+    if not ta.ok or not tb.ok then
+      return "time split: Lua ok=" .. tostring(ta.ok) .. " C ok=" .. tostring(tb.ok) .. ": " .. tostring(ta.ok and tb.r or ta.r)
+    end
+    e = cmp_run(ta, tb, inputs, "time split: ", false)
+    if e then return e end
+    e = cmp_slicer(ta, tb)
+    if e then return "time " .. e end
+    e = compare(L[1].r, ta.r, inputs)
+    if e and not inp.wall_memo then return "time split Lua against one call: " .. e end
+    e = compare(L[1].r, tb.r, inputs)
+    if e and not inp.wall_memo then return "time split C against one call: " .. e end
+    cov.time_split = cov.time_split + 1
+    cov.time_yields = cov.time_yields + tb.yields
   end
   -- group
   if N_GROUP > 0 and inp.chains and n_case_run % N_GROUP == 0 then
@@ -643,13 +664,14 @@ local cv = {}
 for _, k in ipairs({ "cases", "best", "safe", "chain", "plan", "nudge", "hold", "hold_unsafe",
                      "leeway", "reject", "finish", "why_unsafe", "ally_cover", "unsearched", "std_on",
                      "start", "xcover", "no_chain", "memo", "memo_hits", "split", "split_yields",
+                     "time_split", "time_yields",
                      "group", "aim9", "aimnb", "aimnb_moved", "far", "far_near",
                      "fbp", "bpt1", "bpt2", "wfar" }) do
   cv[#cv + 1] = k .. "=" .. cov[k]
 end
 local cvs = string.format("%d random + %d live shell + %d tank shot blockers + %d recorded; %s",
   N_RANDOM, N_LIVE, N_BLOCK, n_rec, table.concat(cv, " "))
-for _, k in ipairs({ "split", "group", "std_on", "memo" }) do
+for _, k in ipairs({ "split", "time_split", "group", "std_on", "memo" }) do
   if cov[k] == 0 then
     bad = bad + 1
     first = first or ("no " .. k .. " case ran")
