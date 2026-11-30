@@ -3773,6 +3773,32 @@ function M.group_parts_left(job)
   return #job.list - job.i + 1
 end
 
+-- A group job that a budget kill cut off (pt2_dbl): its cache and C job
+-- may be half made, so no later run may use them. The store entry goes
+-- (as an "open" one would at its next lookup) and the C job's store is
+-- freed; a job still marked busy (a kill inside a C callback) is let go
+-- to its GC.
+function M.group_abort(job)
+  local e = job.pc_entry
+  if e then
+    for _, list in pairs(PCS) do
+      for i = #list, 1, -1 do
+        if list[i] == e then table.remove(list, i) end
+      end
+    end
+    M.pc_count.open = M.pc_count.open + 1
+    pc_free(e)
+    if e.cache then e.cache.c_job = nil end
+    e.P, e.B, e.open = nil, nil, nil
+  end
+  local cache = job.cache
+  if cache and cache.c_job then
+    pc_free({ cache = cache })
+    cache.c_job = nil
+  end
+  job.cache, job.pc_entry = nil, nil
+end
+
 local function eval_in_job(job, inp)
   local old, oldx = inp._v2_cache, inp._xcover_later
   inp._v2_cache, inp._xcover_later = job.cache, true

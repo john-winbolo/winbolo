@@ -11,6 +11,8 @@
 --   * the run cost before the first run (first tick, seed, last think).
 --   * the exclusions: summed contrib, the other pills' coverage disks.
 --   * the row text: chip and every excluded amount.
+--   * a killed part: counted next think, job and v2 cache dropped, the
+--     kill cost held until a real take measures v2 (PT2_DBL_KILL_SAMPLE).
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_pt2_dbl.lua
@@ -338,6 +340,64 @@ do
   OLD.group_step, OLD.slicer = step0, nil
   part_us, n_parts_job = 900, 3
   C.PT2_DBL_SPLIT = false
+end
+
+-- ── a killed part (PT2_DBL_KILL_SAMPLE) ─────────────────────────────────
+print("kill")
+do
+  C.PT2_DBL_SPLIT = true
+  local o_ks = C.PT2_DBL_KILL_SAMPLE
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  local aborted = 0
+  OLD.group_abort = function() aborted = aborted + 1 end
+  local st = { tick = 200 }
+  local function at(t) st.tick = t; return t end
+  part_us, n_parts_job = 900, 3
+  _G.brain = { lastThinkMs = 5, targetMs = 10 }
+  st._think_t0_us = T
+  st._pt2_v2_last_us = 900
+  -- the kill: the part's think never returns (the error rises past pump)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  local ok = pcall(D.get, st, world, info, 1, A, at(200))
+  local s = st._pt2_dbl
+  check("killed: error rises", not ok)
+  check("killed: part left open", s.part_open ~= nil)
+  OLD.group_step = step0
+  C.PT2_DBL_KILL_SAMPLE = true
+  _G.brain = { lastThinkMs = 10, targetMs = 10, wasKilled = true }
+  st._think_t0_us = T
+  D.pump(st, world, info, at(201))
+  check("next think: kill counted, job and v2 cache dropped",
+        s.n_kill == 1 and s.job == nil and s.part_open == nil and aborted == 1 and s.kills_by_id[1] == 1)
+  check("estimate = target x CAPACITY_KILLED_COST_MULT",
+        math.abs(D._est_part_ms(s, st) - 10 * C.CAPACITY_KILLED_COST_MULT) < 1e-9, D._est_part_ms(s, st))
+  _G.brain = { lastThinkMs = 5, targetMs = 10 }
+  check("kill cost holds: no new job", D.get(st, world, info, 1, A, at(202)) == nil and s.job == nil)
+  st._pt2_v2_last_us = 800   -- a real take measured v2 again
+  check("new take measure ends the hold", math.abs(D._est_part_ms(s, st) - 0.8) < 1e-9, D._est_part_ms(s, st))
+  D.get(st, world, info, 1, A, at(203))
+  check("then a job starts", s.job ~= nil and s.job.n == 1)
+  -- knob off: the job still goes, the estimate stays
+  s.job = nil; s.by_id[1] = nil
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  pcall(D.get, st, world, info, 1, A, at(210))
+  OLD.group_step = step0
+  C.PT2_DBL_KILL_SAMPLE = false
+  local est0 = D._est_part_ms(s, st)
+  D.pump(st, world, info, at(211))
+  check("knob off: job dropped, estimate kept",
+        s.n_kill == 2 and s.job == nil and aborted == 2 and D._est_part_ms(s, st) == est0, D._est_part_ms(s, st))
+  -- an error that is not a kill clears the open part at once
+  OLD.group_step = function() error("boom", 0) end
+  D.get(st, world, info, 1, A, at(220))
+  OLD.group_step = step0
+  check("other error: no open part", s.part_open == nil and s.n_kill == 2)
+  OLD.group_abort = nil
+  C.PT2_DBL_KILL_SAMPLE = o_ks
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
+  st._think_t0_us = nil
 end
 
 -- ── row condition ────────────────────────────────────────────────────────

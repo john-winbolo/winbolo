@@ -1352,6 +1352,16 @@ M.PT2_DBL_SPLIT = true
 -- an 18 ms target ran over on every part (Bot Host with no gh_pt2_old, game
 -- 20261119_122256). EWMA weight: CAPACITY_EWMA_ALPHA. KEEL / MAST: false.
 M.PT2_DBL_PART_LEAVE_REST = true
+-- PT2_DBL_KILL_SAMPLE (Nov 30, overnight v2 capacity step 1): a split part
+-- whose think was budget-killed gave no cost sample (the kill never lets
+-- the part return), so may_part started the same part again on the next
+-- tick and it was killed again. With this knob the next think charges the
+-- part estimate max(estimate, tick target x CAPACITY_KILLED_COST_MULT), as
+-- the capacity tiers charge a killed think; it holds until a real take
+-- measures v2 again (state._pt2_v2_last_us). Off: the old estimate. The
+-- killed job and its v2 cache are dropped either way (bug fix).
+-- MAST: false (MAST has no pill take v2, so the row is inert there).
+M.PT2_DBL_KILL_SAMPLE = true
 -- Ticks one split job is spread over, brain ticks: part k of n (k from 0,
 -- one whole v2 evaluate each) runs on tick floor(k * spread / n) of the
 -- job. A due part also waits while this think so far plus its estimated
@@ -9269,6 +9279,7 @@ M.PRESETS.mast = {
   PT2_DOUBLE_TAKE_DISCOUNT          = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_SPLIT                     = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_PART_LEAVE_REST           = false,  -- 2.2.1 had no pill take v2
+  PT2_DBL_KILL_SAMPLE               = false,  -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box

@@ -45,6 +45,9 @@ local function store(state)
           job = nil, est_part_ms = 0,
           n_parts = 0, part_us_sum = 0, part_us_max = 0, n_jobs = 0, n_drop = 0,
           n_drop_cap = 0, n_wait = 0, n_big = 0, big_us_sum = 0, job_ticks = {},
+          -- budget kills: the part that was running (part_open), kills in
+          -- all, and kills per target pill id
+          part_open = nil, n_kill = 0, kills_by_id = {},
           -- CPU account (M.charge): every us this feature adds, per tick
           t_first = nil, t_cur = -1, us_cur = 0, us_sum = 0, us_tick_max = 0, t_log = 0 }
     state._pt2_dbl = s
@@ -345,12 +348,62 @@ end
 
 -- The cost of the next part in ms: the EWMA of our parts. Before our first
 -- part: the last real v2 run of a take (state._pt2_v2_last_us), else 0.
+-- PT2_DBL_KILL_SAMPLE: after a killed part the kill's cost (settle_kill)
+-- holds until a real take measures v2 again (state._pt2_v2_last_us is
+-- new); that measure is then the estimate, as before the first part.
 local function est_part_ms(s, state)
+  local kv = s.est_kill
+  if kv ~= nil then
+    local seed = state._pt2_v2_last_us
+    if not seed or seed == kv then return s.est_part_ms end
+    s.est_kill = nil
+    s.est_part_ms = seed / 1000
+    return s.est_part_ms
+  end
   if s.n_parts > 0 then return s.est_part_ms end
   local seed = state._pt2_v2_last_us
   return seed and seed / 1000 or 0
 end
 M._est_part_ms = est_part_ms
+
+-- A part whose think was killed never returned (the kill lands at the
+-- next Lua line after the part's C work, and it rises again on each line
+-- to the think's top): it left s.part_open set. The next think, here,
+-- counts the kill, drops the job and its v2 cache and C job (half made:
+-- no later part may use them), and with PT2_DBL_KILL_SAMPLE charges the
+-- part estimate the kill's cost, max(estimate, target x
+-- CAPACITY_KILLED_COST_MULT), as the capacity tiers charge a killed think.
+-- So may_part starts no part again until that cost fits.
+local function settle_kill(s, state, now)
+  local job = s.part_open
+  if not job then return end
+  s.part_open = nil
+  -- only a kill gets past job_part's pcall and its clear of part_open
+  local br = _G.brain
+  s.n_kill = s.n_kill + 1
+  job.kills = (job.kills or 0) + 1
+  local kp = (s.kills_by_id[job.id] or 0) + 1
+  s.kills_by_id[job.id] = kp
+  if s.job == job then
+    s.job = nil
+    s.n_drop = s.n_drop + 1
+  end
+  if job.g then require("pt2_eval").group_abort(job.g) end
+  local tgt = br and br.targetMs or 0
+  if C.PT2_DBL_KILL_SAMPLE and tgt > 0 then
+    local est = est_part_ms(s, state)
+    local k = tgt * (C.CAPACITY_KILLED_COST_MULT or 1.5)
+    if k > est then est = k end
+    s.est_part_ms = est
+    s.est_kill = state._pt2_v2_last_us or false
+  end
+  if (BRAIN_DEBUG_MODE or C.PT2_DBL_STDERR_LOG) then
+    logline(string.format("PT2_DBL_KILL p=%s t=%d pill#%s kt=%d parts=%d/%d ticks=%d job_kills=%d pill_kills=%d kills=%d tgt_ms=%.2f est_part_ms=%.2f",
+      tostring(s.pn), now, tostring(job.id), job.part_tick or -1, job.n, job.total or 0,
+      now - job.t0, job.kills, kp, s.n_kill, tgt, s.est_part_ms))
+  end
+end
+M._settle_kill = settle_kill
 
 -- The safety net: this think so far (state._think_t0_us, from Brain.think)
 -- plus the part's estimated cost must stay under the tick target. No
@@ -433,7 +486,11 @@ end
 local function job_part(s, state, job, now)
   local V2 = require("pt2_eval")
   local t0 = clock_us()
+  -- a budget kill leaves this set (settle_kill, next think)
+  s.part_open, job.part_tick = job, now
   local ok, done, yielded = part_call(job, V2)
+  -- returned: no kill (a kill error caught by the pcall keeps it set)
+  if ok or not tostring(done):find("tick_budget_exceeded", 1, true) then s.part_open = nil end
   local us = clock_us() - t0
   if s.rest_part_us then s.rest_part_us = s.rest_part_us + us end
   local a = C.CAPACITY_EWMA_ALPHA or 0.2
@@ -479,6 +536,7 @@ end
 function M.pump(state, world, info, now)
   if not on() or not C.PT2_DBL_SPLIT then return end
   local s = state and state._pt2_dbl
+  if s then settle_kill(s, state, now) end
   if s and C.PT2_DBL_PART_LEAVE_REST then rest_mark(s, now) end
   local job = s and s.job
   if not job then return end
@@ -560,6 +618,7 @@ function M.get(state, world, info, id, pill, now)
   if not on() or not live_enemy(pill) then return nil end
   local s = store(state)
   s.pn = info.player_number
+  settle_kill(s, state, now)
   local e = s.by_id[id]
   local why = e and stale_why(e, world, info, now, state)
   if why then
@@ -646,9 +705,9 @@ function M.charge(state, now, us)
       tostring(s.pn), now, ticks, s.n_runs, s.n_runs > 0 and s.run_us_sum / s.n_runs or 0, s.run_us_max,
       s.us_sum / ticks, math.max(s.us_tick_max, s.us_cur), s.n_jobs, s.n_drop, s.n_parts,
       s.n_parts > 0 and s.part_us_sum / s.n_parts or 0, s.part_us_max)
-      .. string.format(" drops_cap=%d waits=%d big2ms=%d big_mean_us=%.0f job_ticks_mean=%.2f job_ticks_p90=%d est_part_ms=%.2f rest_ms=%.2f",
+      .. string.format(" drops_cap=%d waits=%d big2ms=%d big_mean_us=%.0f job_ticks_mean=%.2f job_ticks_p90=%d est_part_ms=%.2f rest_ms=%.2f kills=%d",
       s.n_drop_cap, s.n_wait, s.n_big, s.n_big > 0 and s.big_us_sum / s.n_big or 0,
-      nj > 0 and sj / nj or 0, p90, s.est_part_ms, s.rest_ms or 0)
+      nj > 0 and sj / nj or 0, p90, s.est_part_ms, s.rest_ms or 0, s.n_kill or 0)
     logline(line)
   end
 end

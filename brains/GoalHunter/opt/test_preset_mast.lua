@@ -858,6 +858,7 @@ local R221 = {
   PT2_DOUBLE_TAKE_DISCOUNT = false,
   PT2_DBL_SPLIT = false,
   PT2_DBL_PART_LEAVE_REST = false,
+  PT2_DBL_KILL_SAMPLE = false,
   PT2_DBL_CAN_WIN = false,
   PT2_LIVE_SHELL = false,
   SHOT_SIM_ENGINE_EXACT = false,
