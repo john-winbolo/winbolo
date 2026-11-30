@@ -649,6 +649,7 @@ static bool svResolve(HostServer *sv) {
                             "trying again later\n", sv->host);
         }
         sv->resolved = false;
+        return false;
     }
     sv->resolved = true;
     return true;
