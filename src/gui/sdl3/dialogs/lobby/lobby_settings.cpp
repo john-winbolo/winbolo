@@ -39,6 +39,7 @@
 #include "imgui_internal.h"  /* ImGui::GetCurrentWindow — the body's font scale */
 #include "lobby_internal.h"
 #include "dialog_footer.h"   /* WBUI::DialogFooter — the Visibility popup's Close */
+#include "../../wb_theme.h"    /* g_theme — the less capacity band's colour */
 extern "C" {
 #include "client_sim.h"
 #include "client_net.h"  /* clientSimNetSendLobbyOpenHost / SetPassword */
@@ -1341,6 +1342,253 @@ void lobbyRenderGameSettingsPanel(ClientSim *cs,
     lobbyRenderGameSettingsBody(cs, myPlayerNum, s);
 }
 
+/* A value's capacity band in a bot slots box: 0 full (normal text), 1
+ * less (amber), 2 limited, or over the recommendation with no less band
+ * (grey). */
+enum { SLOTS_BAND_FULL = 0, SLOTS_BAND_LESS = 1, SLOTS_BAND_OVER = 2 };
+
+static int lobbySlotsBand(int v, int recommended, int less) {
+    if (recommended < 0 || v <= recommended) return SLOTS_BAND_FULL;
+    if (less > recommended && v <= less) return SLOTS_BAND_LESS;
+    return SLOTS_BAND_OVER;
+}
+
+/* The text colour of a band, pushed as ImGuiCol_Text; false for full. The
+ * amber is mixed with the text colour, so it reads on a light or a dark
+ * frame. */
+static bool lobbyPushSlotsBandColor(int band) {
+    if (band == SLOTS_BAND_FULL) return false;
+    if (band == SLOTS_BAND_LESS) {
+        const ImVec4 text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        const ImVec4 amber = wbThemeColor(g_theme->capacityLessText);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImLerp(text, amber, 0.8f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
+    return true;
+}
+
+/* The mouse-over of a band: with a less band the band's own line, else
+ * overTip. NULL for full. */
+static const char *lobbySlotsBandTip(int band, bool haveLess,
+                                     const char *overTip, const char *lessTip,
+                                     const char *limitedTip) {
+    if (band == SLOTS_BAND_FULL) return NULL;
+    if (!haveLess) return overTip;
+    return band == SLOTS_BAND_LESS ? lessTip : limitedTip;
+}
+
+/* The Server bot slots row: how many bots the server runs in its own
+ * process. Values above the CPU test's recommendation show in their
+ * capacity band's colour, in the list and on the closed box, with a
+ * mouse-over warning. Read-only for a player who may not change the other
+ * Server Settings, and for everyone when -botcapacity set it. No row from
+ * a server that does not send the value. */
+int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
+                       int recommended, bool editable, const char *tip,
+                       bool tipFirst, const char *overTip, int floor,
+                       const char *floorTip, int less, const char *lessTip,
+                       const char *limitedTip) {
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const bool haveLess = recommended >= 0 && less > recommended;
+    const int valueBand = lobbySlotsBand(value, recommended, less);
+    const float comboW = ImMax(ImGui::CalcTextSize("00").x,
+                               ImGui::CalcTextSize(preview).x)
+                       + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight();
+    int picked = -1;
+    if (!editable) ImGui::BeginDisabled();
+    const bool pushed = lobbyPushSlotsBandColor(valueBand);
+    ImGui::SetNextItemWidth(comboW);
+    bool open = ImGui::BeginCombo(id, preview);
+    if (pushed) ImGui::PopStyleColor();
+    if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char *bandTip = lobbySlotsBandTip(valueBand, haveLess, overTip,
+                                                lessTip, limitedTip);
+        if (tip != NULL && tipFirst) {
+            ImGui::SetTooltip("%s", tip);
+        } else if (bandTip != NULL) {
+            ImGui::SetTooltip("%s", bandTip);
+        } else if (tip != NULL) {
+            ImGui::SetTooltip("%s", tip);
+        }
+    }
+    if (open) {
+        for (int v = 0; v <= MAX_TANKS; v++) {
+            const int band = lobbySlotsBand(v, recommended, less);
+            const char *bandTip = lobbySlotsBandTip(band, haveLess, overTip,
+                                                    lessTip, limitedTip);
+            char item[8];
+            SDL_snprintf(item, sizeof(item), "%d", v);
+            const bool grey = lobbyPushSlotsBandColor(band);
+            /* Below the slot floor: the bots there have nowhere to go, so
+             * the value may not be picked. A raise is always allowed. */
+            const bool low = v < floor && v < value;
+            if (low) ImGui::BeginDisabled();
+            if (ImGui::Selectable(item, v == value) && v != value && !low) {
+                picked = v;
+            }
+            if (low) {
+                ImGui::EndDisabled();
+                if (floorTip != NULL && floorTip[0] != '\0' &&
+                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", floorTip);
+                }
+            }
+            if (grey) {
+                ImGui::PopStyleColor();
+                if (!low && bandTip != NULL && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", bandTip);
+                }
+            }
+            if (v == value) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (!editable) ImGui::EndDisabled();
+    return picked;
+}
+
+void lobbySlotsBandTips(const char *warn, char *lessOut, size_t lessLen,
+                        char *limitedOut, size_t limitedLen) {
+    if (lessOut != NULL && lessLen > 0) {
+        SDL_snprintf(lessOut, lessLen, "%s%s%s", warn ? warn : "",
+                     warn ? "\n" : "", langGetText(STR_DLGLOBBY_SLOTS_LESS));
+    }
+    if (limitedOut != NULL && limitedLen > 0) {
+        SDL_snprintf(limitedOut, limitedLen, "%s%s%s", warn ? warn : "",
+                     warn ? "\n" : "",
+                     langGetText(STR_DLGLOBBY_SLOTS_LIMITED));
+    }
+}
+
+void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
+                       int floor) {
+    if (out == NULL || outLen == 0) return;
+    out[0] = '\0';
+    if (floor <= 0) return;
+    MessageArgs ma = {};
+    ma.number = bots;
+    ma.number2 = floor;
+    ma.number3 = bots - floor;
+    langid id;
+    if (bots - floor <= 0) {
+        id = server ? STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM
+                    : STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM;
+    } else {
+        id = server ? STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM
+                    : STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM;
+    }
+    SDL_strlcpy(out, langGetTextFmt(id, &ma), outLen);
+}
+
+/* Over UDP the server's value; in single player the in-process server's,
+ * for this computer (lobbyLocalBotSlots), with the brain's answer as the
+ * recommendation. The box's mouse-over also carries the Add Bot capacity
+ * warning (lobbyAddBotWarning): past the capacity Add Bot stays on. */
+static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
+    ClientServerBotSlots sb;
+    const bool botsHere = !clientSimIsUdpTransport(cs);
+    if (botsHere ? !lobbyLocalBotSlots(cs, &sb)
+              : !clientSimGetServerBotSlots(cs, &sb)) {
+        return;
+    }
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const bool haveRec = sb.recommended >= 0;
+    const bool editable = mayEdit && !sb.locked;
+    char preview[64];
+    if (sb.value >= 0) {
+        SDL_snprintf(preview, sizeof(preview), "%d", sb.value);
+    } else if (sb.value == -2) {
+        SDL_strlcpy(preview, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_MEASURING),
+                    sizeof(preview));
+    } else {
+        SDL_strlcpy(preview, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_NONE),
+                    sizeof(preview));
+    }
+    MessageArgs ma = {};
+    ma.number = sb.recommended;
+    char overTip[256];
+    SDL_strlcpy(overTip,
+                langGetTextFmt(botsHere ? STR_DLGLOBBY_LOCAL_BOT_SLOTS_OVER
+                                     : STR_DLGLOBBY_SERVER_BOT_SLOTS_OVER, &ma),
+                sizeof(overTip));
+
+    char tip[256] = "";
+    if (sb.locked) {
+        SDL_strlcpy(tip, langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS_LOCKED),
+                    sizeof(tip));
+    } else if (haveRec) {
+        SDL_strlcpy(tip,
+                    langGetTextFmt(botsHere ? STR_DLGLOBBY_LOCAL_BOT_SLOTS_TIP
+                                         : STR_DLGLOBBY_SERVER_BOT_SLOTS_TIP,
+                                   &ma),
+                    sizeof(tip));
+    }
+    /* The capacity warning: first, on its own line, and on both mouse-over
+     * lines (the value's and the one above the recommendation). */
+    const char *warn = lobbyAddBotWarning(cs);
+    if (warn != NULL) {
+        char both[512];
+        SDL_snprintf(both, sizeof(both), "%s%s%s", warn,
+                     tip[0] != '\0' ? "\n" : "", tip);
+        SDL_strlcpy(tip, both, sizeof(tip));
+        SDL_snprintf(both, sizeof(both), "%s\n%s", warn, overTip);
+        SDL_strlcpy(overTip, both, sizeof(overTip));
+    }
+
+    /* "Server bot slots:", with the colon added here as the Visibility
+     * row does, so the lang string stays the bare name. */
+    char label[96];
+    SDL_snprintf(label, sizeof(label), "%s:",
+                 langGetText(STR_DLGLOBBY_SERVER_BOT_SLOTS));
+    float comboW = ImMax(ImGui::CalcTextSize("00").x,
+                         ImGui::CalcTextSize(preview).x)
+                 + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight();
+    /* Measured before the label is drawn: the box goes beside it when
+     * both fit, else under it. */
+    const bool oneLine = ImGui::CalcTextSize(label).x + st.ItemSpacing.x +
+                         comboW <= ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    if (oneLine) ImGui::SameLine();
+    /* The slot floor: over UDP the server's (its bots less the room on
+     * the Bot Hosts); in single player every bot in the game. */
+    char floorTip[256] = "";
+    if (botsHere && sb.floor > 0) {
+        MessageArgs fa = {};
+        fa.number = sb.floor;
+        SDL_strlcpy(floorTip,
+                    langGetTextFmt(STR_DLGLOBBY_LOCAL_SLOTS_FLOOR, &fa),
+                    sizeof(floorTip));
+    } else {
+        lobbySlotFloorTip(floorTip, sizeof(floorTip), true, sb.bots,
+                          sb.floor);
+    }
+    /* The capacity bands, each with the Add Bot warning first as on
+     * overTip. */
+    char lessTip[512], limitedTip[512];
+    lobbySlotsBandTips(warn, lessTip, sizeof(lessTip), limitedTip,
+                       sizeof(limitedTip));
+    int v = lobbyBotSlotsCombo("##serverbotslots", sb.value, preview,
+                               sb.recommended, editable,
+                               tip[0] != '\0' ? tip : NULL, sb.locked,
+                               overTip, sb.floor, floorTip, sb.less, lessTip,
+                               limitedTip);
+    if (v >= 0) {
+        if (botsHere) {
+            lobbySetLocalBotSlots(cs, v);
+        } else {
+            uint8_t b = (uint8_t)v;
+            lobbySendSetting(cs, LST_SERVER_BOT_SLOTS, &b, 1);
+            /* Saved only when this computer runs the server (a game
+             * hosted here): a pick on another server is not this
+             * player's own default. */
+            if (gameFrontHasLocalServer()) lobbySaveServerBotSlots(false, v);
+        }
+    }
+}
+
 /* The password box. Named because the Server Settings column has to be
    measured before it is drawn and the two have to agree. */
 static const float kLobbyPasswordBoxW = 180.0f;
@@ -2046,6 +2294,11 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
                 }
             }
         }
+
+        /* How many bots the server runs itself: over UDP the server's
+         * value, in single player this computer's (the row draws nothing
+         * for any other game). */
+        lobbyRenderServerBotSlotsRow(cs, effectiveHost);
 
         /* Which scenario is loaded, and the way in to change it. The line
          * is prose plus its own buttons, so it goes under the two rows

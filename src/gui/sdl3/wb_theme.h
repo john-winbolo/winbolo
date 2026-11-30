@@ -109,6 +109,9 @@ struct WbTheme {
     ImU32 scenarioTagBg;
     ImU32 scenarioTagBorder;
     ImU32 scenarioTagText;
+    /* The "less capacity" band of a bot slots box (an amber the box mixes
+     * with the text colour, so it reads on a light or a dark frame). */
+    ImU32 capacityLessText;
 };
 
 /* Single global theme pointer. Swapped on theme change. */
