@@ -634,6 +634,14 @@ static int SDLCALL recMergeThread(void *data) {
     return 0;
 }
 
+/* The IPv4 address (network order) of a plain or mapped IPv4 host address,
+ * or 0. The merge job keys a host by this. */
+static uint32_t recHostV4(const BoloAddr *a) {
+    struct in_addr v4;
+    if (!boloAddrV4(a, &v4)) return 0;
+    return (uint32_t)v4.s_addr;
+}
+
 /* Start the merge of host h's finished upload. */
 static void recMergeStart(int h) {
     BotHostConn *hc = &udpServer.botHosts[h];
@@ -642,7 +650,7 @@ static void recMergeStart(int h) {
     s_job.h = h;
     s_job.connId = hc->connId;
     s_job.playerHost = hc->playerHost;
-    s_job.addr = hc->addr.sin_addr.s_addr;
+    s_job.addr = recHostV4(&hc->addr);
     recHostSafe(hc, safe, sizeof(safe));
     SDL_strlcpy(s_job.hostName, safe, sizeof(s_job.hostName));
     SDL_strlcpy(s_job.block, hc->recBlock, sizeof(s_job.block));
@@ -698,7 +706,7 @@ int serverBotRecAckTarget(int was, uint64_t connId, bool playerHost,
         const BotHostConn *hc = &udpServer.botHosts[h];
         char safe[JOIN_BOT_HOST_NAME_LEN];
         if (!hc->connected || hc->playerHost != playerHost) continue;
-        if ((uint32_t)hc->addr.sin_addr.s_addr != addr) continue;
+        if (recHostV4(&hc->addr) != addr) continue;
         recHostSafe(hc, safe, sizeof(safe));
         if (strcmp(safe, hostSafe) != 0) continue;
         if (strcmp(hc->recBlock, block) == 0 || hc->recMergeWant ||

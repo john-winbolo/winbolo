@@ -66,6 +66,12 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
   serverSimSetServerName(sim, cfg->serverName);
   serverSimSetServerDescription(sim, cfg->serverDescription);
 
+  /* A server nobody can join over the network counts down for 20 ticks
+   * and not five seconds: there is nobody else to warn. Same countdown, same start. */
+  sim->lobbyCountdownTicks = cfg->acceptRemoteClients
+                                 ? LOBBY_COUNTDOWN_TICKS
+                                 : LOBBY_COUNTDOWN_TICKS_LOCAL;
+
   /* lobbyEnabled and skipLobby drive state transitions. If neither is
    * set, the sim stays in whatever state serverSimCreate* left it
    * (today's dedicated-server-with-no-cfg-fields behaviour). */
@@ -1077,6 +1083,12 @@ void serverSimStartBotTeams(int numBots, int allyTeam,
     for (i = 0; i < numBots; i++) {
         if (botTeam[i] >= MAX_TANKS) botTeam[i] = 1;
     }
+}
+
+bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
+                                     int numBots) {
+    if (brainGiven) return false;
+    return aiAllowed || numBots > 0;
 }
 
 void serverSimClearTeamMeta(ServerSim *sim, BYTE teamId) {

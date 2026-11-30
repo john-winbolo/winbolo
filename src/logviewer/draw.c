@@ -565,9 +565,9 @@ static void lvDrawPingsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawPillNumbersOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawBaseNumbersOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
+static void lvDrawShellsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawHitDotsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 static void lvDrawServerCheckOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
-static void lvDrawShellsOverBlit(const SDL_FRect *src, const SDL_FRect *dst);
 
 static void lvDrawSpriteSheetsNearest(void) {
     if (textureTiles) SDL_SetTextureScaleMode(textureTiles, SDL_SCALEMODE_NEAREST);
@@ -1774,11 +1774,11 @@ void lv_drawShells(screenBullets *sBullets) {
     int total, count, srcX, srcY, srcW, srcH;
     float fx, fy;
     BYTE px, py, frame, mx, my, zf;
+    bool inTarget = g_embedded || s_shellsInTarget;
     const LvHitBlastRec *newBlast = NULL;
     int newBlastCount = 0;
     BYTE viewX = 0, viewY = 0;
-    bool inTarget = g_embedded || s_shellsInTarget;
-    
+
     total = lv_screenBulletsGetNumEntries(sBullets);
     zf = lv_windowGetZoomFactor();
     s_shellSpriteCount = 0;
@@ -2678,8 +2678,11 @@ BYTE lv_drawGetBaseNumbers(void) {
 void lv_drawSetHitBoxes(BYTE on) {
     s_hitBoxes = on ? TRUE : FALSE;
     /* The Server Check goes with the hit boxes: screen.c keeps its checks
-       only while they are on. */
+       only while they are on. Playback adds checks on the timer thread
+       under the client mutex, so the list is emptied under it too. */
+    lv_clientMutexWaitFor();
     lv_screenSetServerCheck(on ? 1 : 0);
+    lv_clientMutexRelease();
 }
 
 BYTE lv_drawGetHitBoxes(void) {

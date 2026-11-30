@@ -399,9 +399,13 @@ void serverSimRejoinSignedIn(ServerSim *sim, BYTE playerNum) {
     serverSimRestoreRejoinTeam(sim, playerNum);
 }
 
-void serverSimSetRejoinAddress(ServerSim *sim, BYTE playerNum, uint32_t ipv4) {
+void serverSimSetRejoinAddress(ServerSim *sim, BYTE playerNum, const BoloAddr *addr) {
     if (sim == NULL || playerNum >= MAX_TANKS) return;
-    sim->rejoinAddr[playerNum] = ipv4;
+    if (addr != NULL) {
+        sim->rejoinAddr[playerNum] = *addr;
+    } else {
+        boloAddrClear(&sim->rejoinAddr[playerNum]);
+    }
 }
 
 void serverSimAddPlayer(ServerSim *sim, BYTE playerNum, const char *playerName, bool wantRejoin) {
@@ -751,7 +755,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
                 playersRejoinAddPlayer(pName, pillBits, baseBits, team,
                                        signedIn);
                 playersRejoinSetAddress(pName, signedIn,
-                                        sim->rejoinAddr[playerNum]);
+                                        &sim->rejoinAddr[playerNum]);
             }
         }
     }
@@ -759,7 +763,7 @@ void serverSimRemovePlayer(ServerSim *sim, BYTE playerNum) {
     sim->rejoinTeam[playerNum] = 0;
     sim->rejoinAwaitSignIn[playerNum] = false;
     sim->rejoinJoinTeam[playerNum] = 0;
-    sim->rejoinAddr[playerNum] = 0;
+    boloAddrClear(&sim->rejoinAddr[playerNum]);
 
     /* Migrate or neutralize pillboxes owned by the leaving player */
     {

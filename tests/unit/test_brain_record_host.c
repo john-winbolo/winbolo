@@ -1394,7 +1394,11 @@ int run_brainrec_host_ack_target_rejoined(void) {
     SDL_strlcpy(a->name, "andrew-lenovo", sizeof(a->name));
     a->connected = true;
     a->connId = 11;
-    a->addr.sin_addr.s_addr = ip;
+    {
+        struct in_addr v4;
+        v4.s_addr = ip;
+        boloAddrFromV4(v4, 0, &a->addr);
+    }
 
     /* Still the same connection. */
     same = serverBotRecAckTarget(0, 11, false, ip, "andrew-lenovo", block);
@@ -1408,7 +1412,11 @@ int run_brainrec_host_ack_target_rejoined(void) {
     SDL_strlcpy(c->name, "andrew-bsmt", sizeof(c->name));
     c->connected = true;
     c->connId = 13;
-    c->addr.sin_addr.s_addr = ip;
+    {
+        struct in_addr v4;
+        v4.s_addr = ip;
+        boloAddrFromV4(v4, 0, &c->addr);
+    }
     rejoined = serverBotRecAckTarget(0, 11, false, ip, "andrew-lenovo", block);
     otherName = serverBotRecAckTarget(0, 11, false, ip, "andrew-laptop", block);
     otherIp = serverBotRecAckTarget(0, 11, false, ip + 1u, "andrew-lenovo",

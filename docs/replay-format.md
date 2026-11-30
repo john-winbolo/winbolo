@@ -986,7 +986,9 @@ single-player pause, and the first frame of a second game hosted in the same
 process, have a gap and a pause of 0 (`serverLifecycleSlowTickForget`), so
 the pause is not reported as a late start. The same hosts write it as `log_OverrunStats`:
 WinBoloDS and a game hosted from the desktop, iOS or Android client.
-WinBoloHeadless and the browser build write none.
+WinBoloHeadless and the browser build write none. It is written to the `.wbv`
+only: the spectator stream does not carry it, so the network traffic is the
+same, and a live spectator's Log Viewer shows no overrun lines.
 
 A reader takes the fields it knows and skips the rest by the framed length. A
 record shorter than 34 bytes, or with version 0, is consumed and ignored. A

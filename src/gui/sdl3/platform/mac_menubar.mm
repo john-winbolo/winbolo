@@ -80,6 +80,7 @@ extern "C" void sdl3ImguiShowSendMsg(bool open);
 extern "C" void sdl3ImguiShowPlayersPanel(bool open);
 extern "C" void sdl3ImguiTogglePlayersPanel(void);
 extern "C" void sdl3ImguiSendMsgShortcut(void);
+extern "C" void sdl3ImguiSendMsgMenuItem(void);
 extern "C" void clientSimCheckAllNonePlayers(struct ClientSim *cs, bool check);
 extern "C" void clientSimCheckAlliedPlayers(struct ClientSim *cs);
 extern "C" void clientSimCheckNearbyPlayers(struct ClientSim *cs);
@@ -480,11 +481,20 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onShowSendMsg:(id)sender {
     (void)sender;
-    /* Show-and-raise against the pop-out, which is usually sitting behind the
-       game window where hiding it is never what the player meant; a toggle
-       against the in-window panel the full screen map draws instead. See
-       sdl3ImguiSendMsgShortcut in sdl3imgui.cpp. */
-    sdl3ImguiSendMsgShortcut();
+    /* Two behaviours behind one action, as onShowPlayersPanel below. The
+       ⇧⌘M key equivalent shows and raises, against the pop-out and the
+       in-window panel the full screen map draws alike, as Ctrl/Cmd+M does.
+       A click on the ticked item closes the in-window panel when it is open,
+       as the in-window Players menu's item does. AppKit sends both through
+       this one selector; a key-down event tells them apart. See
+       sdl3ImguiSendMsgShortcut and sdl3ImguiSendMsgMenuItem in
+       sdl3imgui.cpp. */
+    NSEvent *trigger = [NSApp currentEvent];
+    if (trigger && [trigger type] == NSEventTypeKeyDown) {
+        sdl3ImguiSendMsgShortcut();
+    } else {
+        sdl3ImguiSendMsgMenuItem();
+    }
 }
 - (void)onShowPlayersPanel:(id)sender {
     (void)sender;

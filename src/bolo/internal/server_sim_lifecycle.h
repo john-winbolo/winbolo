@@ -9,9 +9,14 @@
 #include "server_sim.h"
 #include "../../server/server_lifecycle.h"  /* ServerInstanceConfig */
 
-/* Lobby/round lifecycle transitions. Callers: the UDP server's
- * countdown / all-ready paths, dedicated server admin /start,
- * headless --cmd-stdin scripted ops, gamefront SP host. */
+/* Lobby/round lifecycle transitions. Callers: the all-ready
+ * detector and the countdown, dedicated server admin /start,
+ * headless --cmd-stdin scripted ops, gamefront SP host.
+ *
+ * serverSimStartGameInPlace starts a round on the world as it stands,
+ * with no countdown and no world reset. No game path calls it; unit
+ * tests use it to start a round on a world they have set up by hand,
+ * which serverSimStartGame's reset would reload. */
 void serverSimStartGameInPlace(ServerSim *sim);
 void serverSimStartGame(ServerSim *sim);
 void serverSimEnterLobby(ServerSim *sim);
@@ -257,6 +262,14 @@ void serverSimDrawStartBotNames(ServerSim *sim, int numBots,
 void serverSimStartBotTeams(int numBots, int allyTeam,
                             const int *teamSizes, int numTeamSizes,
                             int numTeams, int *botTeam);
+
+/* Whether the dedicated server looks for a default brain file at start-up.
+ * brainGiven is whether -brain named one, aiAllowed whether -ai is
+ * anything but "no", numBots the -bots count after it is clamped. True
+ * when no brain was given and either the AI policy lets the lobby add bots
+ * or -bots asks for some. Changes no setting: -bots does not turn -ai on. */
+bool serverSimStartWantsDefaultBrain(bool brainGiven, bool aiAllowed,
+                                     int numBots);
 
 /* Clear a team's metadata back to zero (in_use=0, color=0, pool=0,
  * empty name), publish CTRL_LOBBY_TEAM_META, and clear humans' ready

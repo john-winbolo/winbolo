@@ -752,11 +752,7 @@ static void serverQuiesceGameTimer(void) {
 #define DEFAULT_TRACKER_PORT 50000
 
 void printArgs() {
-#ifdef _WIN32
   fprintf(stderr, "Usage:\nWinBoloDS -map <Filename> -port <Port> -gametype <GameType> [options]\n\n");
-#else
-  fprintf(stderr, "Usage:\nLinBoloDS -map <Filename> -port <Port> -gametype <GameType> [options]\n\n");
-#endif
   fprintf(stderr, "Map selection:\n");
   fprintf(stderr, "-map <File>   - Path and file name of the map file to open (-inbuilt can be\n");
   fprintf(stderr, "                used instead of -map to enable inbuilt map Everard Island)\n");
@@ -851,10 +847,12 @@ void printArgs() {
   fprintf(stderr, "-ai <AiType>  - Specifies allowing brains. Valid values are \"no\" for\n");
   fprintf(stderr, "                disallowing, \"yes\" for allowing, \"yesAdv\" for giving\n");
   fprintf(stderr, "                them an advantage, or \"yesFull\" for full map advantage.\n");
-  fprintf(stderr, "                (disallowed if not specified)\n");
+  fprintf(stderr, "                (disallowed if not specified). With \"no\", players\n");
+  fprintf(stderr, "                cannot add bots in the lobby; -bots still adds its bots.\n");
   fprintf(stderr, "-delay <D>    - Specifies the start delay (in seconds) (none if not specified)\n");
   fprintf(stderr, "-limit <L>    - Specifies the game time limit (in minutes)\n");
-  fprintf(stderr, "                \"-1\" for no time limit (none if not specified)\n");
+  fprintf(stderr, "                \"0\" or any negative number for no time limit (none\n");
+  fprintf(stderr, "                if not specified)\n");
   fprintf(stderr, "-password <P> - Game Password (none if not specified)\n");
   fprintf(stderr, "-name <N>     - Short server name the game finder shows instead of this\n");
   fprintf(stderr, "                server's address: up to 32 bytes of UTF-8, which is 32\n");
@@ -889,10 +887,14 @@ void printArgs() {
   fprintf(stderr, "                locks classicmode, which writes those values.\n");
   fprintf(stderr, "                e.g. -lock gametype,ranked,map\n");
   fprintf(stderr, "-maxplayers <N> - Specifies the maximum number of players that can be on this\n");
-  fprintf(stderr, "                server.\n");
-  fprintf(stderr, "-maxspectators <N> - Maximum number of spectator connections (default 16,\n");
-  fprintf(stderr, "                0 disables spectating).\n");
-  fprintf(stderr, "-specdelay <S> - Spectator view delay in seconds (default 90, 0 = live).\n");
+  fprintf(stderr, "                server, 1-16 (default 16). 0, a negative number or a\n");
+  fprintf(stderr, "                number above 16 means 16.\n");
+  fprintf(stderr, "-maxspectators <N> - Maximum number of spectator connections, 0-255\n");
+  fprintf(stderr, "                (default 16, 0 disables spectating). A negative number\n");
+  fprintf(stderr, "                means 16; a number above 255 means 255.\n");
+  fprintf(stderr, "-specdelay <S> - Spectator view delay in seconds, 0-65535 (default 90,\n");
+  fprintf(stderr, "                0 = live). A negative number means 90; a number above\n");
+  fprintf(stderr, "                65535 means 65535.\n");
 
   fprintf(stderr, "\nVisibility (what players see of pills, bases and allied tanks):\n");
   fprintf(stderr, "-pillview <M> - Pillbox visibility: always, key (default), decay, off\n");
@@ -951,7 +953,11 @@ void printArgs() {
   fprintf(stderr, "                mods and scenarios. Sharing is on by default.\n");
 
   fprintf(stderr, "\nBots & AI:\n");
-  fprintf(stderr, "-bots <N>     - Number of AI bot players to add (default: 0)\n");
+  fprintf(stderr, "-bots <N>     - Number of AI bot players to add, 0-16 (default: 0). A\n");
+  fprintf(stderr, "                number above 16 means 16. The bots run the -brain\n");
+  fprintf(stderr, "                brain, or the default brain (see -brain). -bots does not\n");
+  fprintf(stderr, "                change -ai: with -ai no players cannot add bots in the\n");
+  fprintf(stderr, "                lobby. With -ranked, -bots warns and adds no bots.\n");
   fprintf(stderr, "-botcapacity <N> - The most bots this server runs in its own process\n");
   fprintf(stderr, "                (0-16; 0 = none). Skips the CPU speed test. Without it\n");
   fprintf(stderr, "                the server runs the 2 s test the first time its lobby\n");
@@ -964,13 +970,18 @@ void printArgs() {
   fprintf(stderr, "                and the same 0-16 range. It is NOT a limit on the\n");
   fprintf(stderr, "                bots in the game. When both are given, -botcapacity\n");
   fprintf(stderr, "                wins.\n");
-  fprintf(stderr, "-brain <path> - Path to the Lua brain script for bots (default: the\n");
-  fprintf(stderr, "                first of Brains/GoalHunter/init.lua,\n");
+  fprintf(stderr, "-brain <path> - Path to the Lua brain script for bots. Without -brain,\n");
+  fprintf(stderr, "                when -ai is not \"no\" or -bots is above 0, the server\n");
+  fprintf(stderr, "                uses the first of Brains/GoalHunter/init.lua,\n");
   fprintf(stderr, "                brains/GoalHunter/init.lua,\n");
-  fprintf(stderr, "                data/Brains/GoalHunter/init.lua that exists)\n");
+  fprintf(stderr, "                data/Brains/GoalHunter/init.lua that exists. When none\n");
+  fprintf(stderr, "                exists, -bots warns and adds no bots.\n");
   fprintf(stderr, "-mode <key> - Mode for the -bots bots, one of the mode keys in the\n");
-  fprintf(stderr, "                brain's modes.txt (default 'default'). Handed to the\n");
-  fprintf(stderr, "                brain as a 'mode=<key>' BRAIN_INIT_ARG token.\n");
+  fprintf(stderr, "                brain's modes.txt (default: the brain's starting mode\n");
+  fprintf(stderr, "                for the game type: in an Open game the mode modes.txt\n");
+  fprintf(stderr, "                names as open_default, otherwise the first mode in the\n");
+  fprintf(stderr, "                file). Handed to the brain as a 'mode=<key>'\n");
+  fprintf(stderr, "                BRAIN_INIT_ARG token.\n");
   fprintf(stderr, "-difficulty <key> - Difficulty for the -bots bots: a level key from the\n");
   fprintf(stderr, "                selected mode, or easy|medium|hard (default: the mode's\n");
   fprintf(stderr, "                own default, which is hard). Handed to the brain as a\n");
@@ -994,12 +1005,16 @@ void printArgs() {
   fprintf(stderr, "                with fewer pools than teams, teams share a pool, and a\n");
   fprintf(stderr, "                pool that runs out of names gives \"<label> 1\",\n");
   fprintf(stderr, "                \"<label> 2\" and so on.\n");
-  fprintf(stderr, "-allybots [N] - Place all -bots on the same team (1-16, default 1) so\n");
+  fprintf(stderr, "-allybots [N] - Place all -bots on the same team (1-15, default 1) so\n");
   fprintf(stderr, "                they start allied. Pick the same team in the lobby to join\n");
-  fprintf(stderr, "                them, or a different one to fight against them.\n");
+  fprintf(stderr, "                them, or a different one to fight against them. Any other\n");
+  fprintf(stderr, "                number warns and puts them on team 1.\n");
   fprintf(stderr, "-teams <spec> - Split -bots into teams. 'N' = round-robin into N teams;\n");
   fprintf(stderr, "                'a,b,c' = contiguous blocks of those sizes (first a bots ->\n");
-  fprintf(stderr, "                team 1, next b -> team 2, ...). Overrides -allybots.\n");
+  fprintf(stderr, "                team 1, next b -> team 2, ...); bots past the listed\n");
+  fprintf(stderr, "                total are on no team. Overrides -allybots. Teams run\n");
+  fprintf(stderr, "                1-15: bots that would be on team 16 warn and go on\n");
+  fprintf(stderr, "                team 1.\n");
   fprintf(stderr, "-threads <N>  - Total concurrent bot-think runners including the main\n");
   fprintf(stderr, "                thread. 1 disables the worker pool. Default: logical cores.\n");
   fprintf(stderr, "-brain-debug  - Enable BRAIN_DEBUG_MODE for bots: per-bot print2_bot<N>.log\n");
@@ -1037,7 +1052,7 @@ void printArgs() {
 
   fprintf(stderr, "\nNetworking:\n");
   fprintf(stderr, "-port <Port>  - Port to run the server on\n");
-  fprintf(stderr, "-addr         - Specify a different address to use if avaliable\n");
+  fprintf(stderr, "-addr <Addr>  - Specify a different address to use if avaliable\n");
   fprintf(stderr, "-tracker      - Internet tracker to notify. On by default (%s:%d).\n", DEFAULT_TRACKER_ADDR, DEFAULT_TRACKER_PORT);
   fprintf(stderr, "                -tracker <host> uses <host> with default port %d\n", DEFAULT_TRACKER_PORT);
   fprintf(stderr, "                -tracker <host:port> uses the specified host and port\n");
@@ -1182,12 +1197,14 @@ void printArgs() {
   fprintf(stderr, "\nLogging & diagnostics:\n");
   fprintf(stderr, "-log [name]   - Create game log file. Optional [name] is a filename, or a\n");
   fprintf(stderr, "                directory (e.g. -log /tmp) to auto-name the log inside it.\n");
-  fprintf(stderr, "-logfile      - Write all output to file instead of console.\n");
+  fprintf(stderr, "-logfile <File> - Write all output to file instead of console.\n");
   fprintf(stderr, "-dontsendlog  - Don't upload game log to winbolo.net\n");
   fprintf(stderr, "-servelog <on|off> - Hand the last finished round's log to players who ask\n");
   fprintf(stderr, "                for it, so their post-game recap plays. Omitted, the server\n");
   fprintf(stderr, "                serves unless it is registered with winbolo.net. Needs -log.\n");
-  fprintf(stderr, "-statusFile   - Save list of unlocked players to a file.\n");
+  fprintf(stderr, "-statusFile   - Each time the console command status runs, also write\n");
+  fprintf(stderr, "                its list of connected players (name, slot and ping) to\n");
+  fprintf(stderr, "                status.txt in the working directory.\n");
   fprintf(stderr, "-memreport [M] - Turn on the timed memory report: one line every M minutes\n");
   fprintf(stderr, "                (default %d; decimals allowed; 0 keeps it off). Off when\n", SERVER_MEMREPORT_DEFAULT_MINUTES);
   fprintf(stderr, "                not given. The line gives the process's RSS / private /\n");
@@ -1267,8 +1284,13 @@ void printArgs() {
 #endif
   fprintf(stderr, "                Combine with -seed for a reproducible impaired run.\n");
 #endif
+  fprintf(stderr, "-cmd-stdin <File> - Read commands from File, one JSON object per line,\n");
+  fprintf(stderr, "                instead of the keyboard; each runs at the game tick it\n");
+  fprintf(stderr, "                names. \"-\" reads standard input. For scripted tests.\n");
   fprintf(stderr, "-quiet        - No screen input or output (silent mode)\n");
   fprintf(stderr, "-noinput      - No keyboard input\n");
+  fprintf(stderr, "-nocrashreporting - Send no crash reports. Only applies to builds with\n");
+  fprintf(stderr, "                crash reporting. Matched with case.\n");
 }
 
 
@@ -2304,7 +2326,7 @@ int main(int argc, char **argv) {
     SDL_SetLogPriority(SDL_LOG_CATEGORY_SYSTEM, sysPrio);
   }
 #endif
-  /* IP-to-country geolocation (DB-IP Lite). Resolve the database relative to
+  /* IP-to-country geolocation (IPinfo Lite). Resolve the database relative to
      the executable directory so the server works regardless of the CWD it was
      launched from; fall back to the CWD-relative path if that fails. */
   bool geoLookupOk = FALSE;
@@ -2313,14 +2335,14 @@ int main(int argc, char **argv) {
     const char *basePath = SDL_GetBasePath();
     if (basePath != NULL) {
       char mmdbPath[FILENAME_MAX];
-      snprintf(mmdbPath, sizeof(mmdbPath), "%sdata/dbip-country-lite.mmdb",
+      snprintf(mmdbPath, sizeof(mmdbPath), "%sdata/ipinfo_lite.mmdb",
                basePath);
       geoLookupOk = geoLookupCreate(mmdbPath);
     }
   }
 #endif
   if (geoLookupOk == FALSE) {
-    geoLookupOk = geoLookupCreate("data/dbip-country-lite.mmdb");
+    geoLookupOk = geoLookupCreate("data/ipinfo_lite.mmdb");
   }
 
   /* Create server simulation */
@@ -3131,9 +3153,11 @@ int main(int argc, char **argv) {
        * again so joiners are offered the pools loaded here. */
       serverSimRefreshBotPools(serverSim);
     }
-    /* If no -brain specified but AI is enabled, auto-discover a brain path
-     * so that lobby "Add Bot" requests have a brain to use. */
-    if (brainPath[0] == '\0' && ai != aiNone) {
+    /* No -brain: find the default brain when AI is enabled, so lobby "Add
+     * Bot" requests have a brain to use, or when -bots asks for bots. -ai
+     * is left as given (serverSimStartWantsDefaultBrain). */
+    if (serverSimStartWantsDefaultBrain(brainPath[0] != '\0', ai != aiNone,
+                                        numBots)) {
       static const char *candidates[] = {
         "Brains/GoalHunter/init.lua",
         "brains/GoalHunter/init.lua",
@@ -3801,6 +3825,14 @@ int main(int argc, char **argv) {
      * from elsewhere (hosts adding lobby bots): -brain-debug used to be
      * silently ignored without -bots. With numBots == 0 the spawn/team
      * loops below are natural no-ops. */
+    /* A ranked game has no bots: turning ranked on in the lobby removes
+     * them (LST_RANKED). Read from the sim, not -ranked: operator mods or
+     * an attached scenario have already taken the lobby out of ranked. */
+    if (numBots > 0 && serverSimGetRanked(serverSim)) {
+      fprintf(stderr, "Warning: -bots %d ignored: a ranked game has no "
+                      "bots\n", numBots);
+      numBots = 0;
+    }
     if (brainPath[0] != '\0') {
       int i;
       /* Brain debug / profiling flags. Canonical names are -brain-debug and
@@ -3969,16 +4001,21 @@ int main(int argc, char **argv) {
                         "blocks (_1,_2,...). Use a base -brain path, not opt/, so "
                         "print2 isn't stripped)\n");
       }
-      int allyTeam = 0;  /* 0 = no allying; 1-16 = team to place bots on */
+      /* 0 = no allying; 1 to MAX_TANKS - 1 = team to place bots on. Team
+       * numbers stop one short of MAX_TANKS: serverSimSetTeamBatch turns
+       * any higher number into team 1. */
+      int allyTeam = 0;
       if (argExist(argc, argv, "allybots") == TRUE) {
         int aArg = findArg(argc, argv, "allybots");
         allyTeam = 1;
         if (aArg != ARG_NOT_FOUND && argv[aArg][0] != '-') {
           int t = atoi((char *)argv[aArg]);
-          if (t >= 1 && t <= 16) {
+          if (t >= 1 && t <= MAX_TANKS - 1) {
             allyTeam = t;
           } else {
-            fprintf(stderr, "Warning: -allybots team must be 1-16, defaulting to 1\n");
+            fprintf(stderr, "Warning: -allybots team must be 1-%d (got '%s'); "
+                            "putting the bots on team 1\n",
+                    MAX_TANKS - 1, (const char *)argv[aArg]);
           }
         }
       }
@@ -4010,10 +4047,29 @@ int main(int argc, char **argv) {
               p = comma + 1;
             }
             numTeams = numTeamSizes;
+            /* A 16th size names team MAX_TANKS, which serverSimStartBotTeams
+             * turns into team 1. Only worth a warning when some bot gets
+             * that far. */
+            if (numTeamSizes >= MAX_TANKS) {
+              int before = 0;
+              for (int t = 0; t < MAX_TANKS - 1; t++) before += teamSizes[t];
+              if (before < numBots) {
+                fprintf(stderr, "Warning: -teams %s: teams run 1-%d; the bots "
+                                "in block %d go on team 1\n",
+                        tv, MAX_TANKS - 1, MAX_TANKS);
+              }
+            }
           } else {
             numTeams = atoi(tv);
             if (numTeams < 0) numTeams = 0;
             if (numTeams > MAX_TANKS) numTeams = MAX_TANKS;
+            /* Round-robin into MAX_TANKS teams puts the 16th bot on team
+             * MAX_TANKS, which serverSimStartBotTeams turns into team 1. */
+            if (numTeams >= MAX_TANKS && numBots >= MAX_TANKS) {
+              fprintf(stderr, "Warning: -teams %s: teams run 1-%d; the bot "
+                              "that would be on team %d goes on team 1\n",
+                      tv, MAX_TANKS - 1, MAX_TANKS);
+            }
           }
         } else {
           fprintf(stderr, "Warning: -teams given with no value; ignoring\n");
@@ -4193,7 +4249,9 @@ int main(int argc, char **argv) {
        * -nolobby round is already running here and this does nothing. */
       serverSimRepickAllLobbyStarts(serverSim);
     } else if (numBots > 0) {
-      fprintf(stderr, "Warning: -bots specified but no -brain path given\n");
+      fprintf(stderr, "Warning: -bots specified but no -brain path given, and "
+                      "no default brain (Brains/GoalHunter/init.lua) was "
+                      "found; no bots added. Use -brain <path> to name one\n");
     }
   }
 

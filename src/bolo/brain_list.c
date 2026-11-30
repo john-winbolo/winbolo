@@ -154,6 +154,11 @@ static void brainListMaybeAdd(BrainList *out,
                               char (*paths)[BRAIN_LIST_PATH_LEN],
                               const char *brainDir, const char *name) {
     if (out->count >= BRAIN_LIST_MAX) return;
+    /* A folder named opt directly under a brains folder is never listed:
+     * brainListNameFromPath reads "Brains/opt/init.lua" as the stripped copy
+     * of a brain named Brains. A brain's own stripped copy is one folder
+     * further down ("Brains/GoalHunter/opt"), which this scan never visits. */
+    if (SDL_strcasecmp(name, "opt") == 0) return;
     if (!brainListHasInit(brainDir)) return;
     for (int i = 0; i < out->count; i++) {
         if (SDL_strcasecmp(out->entries[i].name, name) == 0) return;
@@ -348,6 +353,8 @@ bool brainListResolve(const char *name, char *outPath, size_t outLen) {
        value that paths anywhere, and one that opens with a dot, are not names
        the scan would have catalogued either. */
     if (strpbrk(name, "/\\") != NULL || name[0] == '.') return false;
+    /* Nor is opt, which the scan leaves out (brainListMaybeAdd). */
+    if (SDL_strcasecmp(name, "opt") == 0) return false;
 
     count = brainListParents(parents);
     for (i = 0; i < count; i++) {

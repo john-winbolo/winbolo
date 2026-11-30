@@ -276,9 +276,9 @@ static bool lv_slowTickReadPayload(unsigned short evLen, SlowTickRecord *rec, bo
   return TRUE;
 }
 
-/* Append ", <part> N" (or " (<part> N" for the first) for one part of a
-   slow tick line, when it is 1 ms or more after rounding. always: append it
-   whatever its size. */
+/* Append one part of a slow tick line, "<part> N", when it is 1 ms or more
+   after rounding, with the translation's separator (STR_LV_SLOW_TICK_PART_SEP)
+   before every part but the first. always: append it whatever its size. */
 static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
                                   langid id, uint32_t tenths, bool always) {
   MessageArgs args = {0};
@@ -288,7 +288,8 @@ static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
     return;
   }
   if (used < size) {
-    snprintf(body + used, size - used, "%s%s", *first ? " (" : ", ",
+    snprintf(body + used, size - used, "%s%s",
+             *first ? "" : langGetText(STR_LV_SLOW_TICK_PART_SEP),
              langGetTextFmt(id, &args));
   }
   *first = FALSE;
@@ -296,8 +297,11 @@ static void lv_slowTickAppendPart(char *body, size_t size, bool *first,
 
 /* The events panel line for one slow tick record: "Server overrun: tick
    30498 took 61 ms (bots 4, sim 2, ...)", every part of 1 ms or more and
-   "other" always, then the late start when the record says so. The line is
-   of its own kind (LV_EVK_OVERRUN), so the events filter can hide them all. */
+   "other" always, then the late start when the record says so. The brackets
+   and the comma are the translation's: STR_LV_SLOW_TICK ends with the
+   opening bracket and STR_LV_SLOW_TICK_PARTS_END is the closing one. The
+   line is of its own kind (LV_EVK_OVERRUN), so the events filter can hide
+   them all. */
 static void lv_slowTickPostLine(const SlowTickRecord *rec) {
   char body[512];
   MessageArgs args = {0};
@@ -317,7 +321,8 @@ static void lv_slowTickPostLine(const SlowTickRecord *rec) {
   lv_slowTickAppendPart(body, sizeof(body), &first, STR_LV_SLOW_TICK_PART_OTHER, rec->other, TRUE);
   used = strlen(body);
   if (used < sizeof(body)) {
-    snprintf(body + used, sizeof(body) - used, ")");
+    snprintf(body + used, sizeof(body) - used, "%s",
+             langGetText(STR_LV_SLOW_TICK_PARTS_END));
   }
   if (rec->flags & SLOW_TICK_FLAG_LATE) {
     MessageArgs late = {0};
@@ -428,9 +433,9 @@ static void lv_lagReset(void) {
     lv_lagTrackClear(&s_lagJoins[i]);
   }
   lv_overrunTrackClear(&s_overrunTrack);
+  lv_scReset();
   lv_slowTickTrackClear(&s_slowTickTrack);
   lv_botHostTrackClear(&s_botHostTrack);
-  lv_scReset();
 }
 
 /* Take one log_PlayerLag payload's first four bytes (the player, the RTT as
@@ -2749,6 +2754,9 @@ void lv_screenUpdate(updateType value) {
           prev[nPrev].frame = before;
           nPrev++;
         }
+      }
+      if (nCur > 0) {
+        lv_screenNoteNewBlasts(prev, nPrev, now->ms >= LV_LAG_ENTRY_MS && !prevFull, cur, nCur);
       }
       if (nCur > 0) {
         lv_screenNoteNewBlasts(prev, nPrev, now->ms >= LV_LAG_ENTRY_MS && !prevFull, cur, nCur);
@@ -5230,9 +5238,11 @@ bool lv_screenLogTick() {
   BYTE bottom = 0;
   unsigned short len = 0;
   /* The tick moves the playhead on, so the lag view's history takes a frame
-     at its end. The text dump and the load only read ahead and take none. */
-  const bool lagCapture = ((s_lagFeature || s_scOn) && g_lv->isPlaying == TRUE &&
-                           !s_eventScan && !s_scanGathers);
+     at its end. The text dump and the load only read ahead and take none.
+     With the lag display off, the Server Check needs the history only for
+     its estimate: a recording with log_BuilderCheck records takes none. */
+  const bool lagCapture = ((s_lagFeature || (s_scOn && !s_scRecorded)) &&
+                           g_lv->isPlaying == TRUE && !s_eventScan && !s_scanGathers);
 
   bool process = FALSE;
   bool snapshotTick = FALSE;
@@ -9285,7 +9295,9 @@ static void lv_screenSeekToAbsoluteMs(uint32_t targetTime) {
      target were read from their start, and their dots are as forward play
      shows them (lv_screenShellsReset). This is longer than the lag
      history, so the lag view also has its frames when the seek ends,
-     whether or not the view is on yet. */
+     whether or not the view is on yet. Every seek takes this lead, with
+     Hit Boxes on or off, as an explosion's first picture (lvHitboxDrawFrame)
+     is drawn with them off too: the cost is about 50 more steps decoded. */
   haveSnap = lv_snapshotFindByTime(&g_lv->snap,
                                    (targetTime > LV_SHS_SEEK_LEAD_MS)
                                        ? targetTime - LV_SHS_SEEK_LEAD_MS : 0,

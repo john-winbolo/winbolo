@@ -161,7 +161,7 @@ log_BuilderCheck = 74, // what the server tested when a shell's blast came near 
 /* Codes 73 and 74 are log_BotHostData and log_BuilderCheck, which other
    branches add after log_OverrunStats: log_SlowTick keeps 75 so they never
    meet. */
-log_SlowTick = 75    // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry (layout in docs/replay-format.md)
+log_SlowTick = 75    // one server frame that took more than 20 ms, or started late, and the time of each of its parts: a payload of short1 bytes (slow_tick_record.h). Written after each such frame, in the next entry, to the .wbv only, never to the spectator stream (layout in docs/replay-format.md)
 } logitem;
 
 typedef struct {

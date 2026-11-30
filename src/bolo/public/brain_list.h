@@ -283,7 +283,14 @@ bool brainListLoadModes(const char *name, BrainModes *out);
 
 /* Same, keyed off a brain's init.lua path ("Brains/GoalHunter/init.lua")
  * rather than its catalogue name — the shape the dedicated server, the
- * single-player seed and the bot manager all hold. */
+ * single-player seed and the bot manager all hold.
+ *
+ * The lobby does not use this call. It knows a brain by name only and reads
+ * its list with brainListLoadModes, from the fixed brains folders of the
+ * computer it runs on. Mode and level are sent as indexes into the list, so
+ * a brain kept outside the fixed folders must not share its name with a
+ * brain inside them unless both have the same modes.txt: the lobby would
+ * show one list and the server would start the bot from the other. */
 bool brainListLoadModesForPath(const char *brainPath, BrainModes *out);
 
 /* The brain an init.lua path belongs to. "Brains/GoalHunter/init.lua" gives
@@ -292,7 +299,8 @@ bool brainListLoadModesForPath(const char *brainPath, BrainModes *out);
  * holding folder called opt (any case) gives way to the folder above it,
  * where modes.txt, announce.txt and commands.txt live. Either slash works.
  * Because of this rule a brain folder cannot be named opt: "Brains/opt/
- * init.lua" gives dir and name "Brains". The rule does not go up when the
+ * init.lua" gives dir and name "Brains", and brainListScan and
+ * brainListResolve leave such a folder out. The rule does not go up when the
  * folder above opt is empty, ".", ".." or ends with ':' ("C:\opt\init.lua",
  * "./opt/init.lua", "../opt/init.lua" keep dir ".../opt" and name "opt").
  * Both return false (and an empty string) when the path has no directory

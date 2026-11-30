@@ -433,7 +433,8 @@ typedef struct {
     char       host[BOT_HOST_LINK_HOST_LEN];
     uint16_t   port;
     char       label[BOT_HOST_LINK_HOST_LEN + 8];   /* "host:port" */
-    struct sockaddr_in addr;
+    BoloAddr   addr;
+    int        sockFamily;  /* the family createUdpSocket opened sock with */
     bool       resolved;
     bool       resolveLogged;
     /* The server refused the key: it is not tried again. */
@@ -514,6 +515,7 @@ static uint8_t         hostFreeValue = (uint8_t)MACHINE_CPU_FREE_UNKNOWN;
 static uint32_t        hostFreeSeq;
 static uint32_t        hostFreeAtMs;
 static SOCKET     listenSock = INVALID_SOCKET;
+static int        listenFamily = AF_INET;
 
 static int serverIndex(const HostServer *sv) {
     return (int)(sv - servers);
@@ -639,21 +641,14 @@ static void ctlCloseSocket(HostServer *sv) {
 }
 
 static bool svResolve(HostServer *sv) {
-    struct sockaddr_in *out = &sv->addr;
-    memset(out, 0, sizeof(*out));
-    out->sin_family = AF_INET;
-    out->sin_port = htons(sv->port);
-    out->sin_addr.s_addr = inet_addr(sv->host);
-    if (out->sin_addr.s_addr == INADDR_NONE) {
-        if (bolo_resolve_ipv4(sv->host, &out->sin_addr) != 0) {
-            if (!sv->resolveLogged) {
-                sv->resolveLogged = true;
-                fprintf(stderr, "[bothost] cannot resolve server \"%s\"; "
-                                "trying again later\n", sv->host);
-            }
-            sv->resolved = false;
-            return false;
+    if (bolo_resolve_addr(sv->host, sv->port, BOLO_RESOLVE_PREFER,
+                          &sv->addr) != 0) {
+        if (!sv->resolveLogged) {
+            sv->resolveLogged = true;
+            fprintf(stderr, "[bothost] cannot resolve server \"%s\"; "
+                            "trying again later\n", sv->host);
         }
+        sv->resolved = false;
     }
     sv->resolved = true;
     return true;
@@ -699,7 +694,7 @@ static void ctlSendJoin(HostServer *sv) {
         memcpy(buf + pos, embedTicket, BOT_HOST_TICKET_LEN);
         pos += BOT_HOST_TICKET_LEN;
     }
-    udpSendTo(sv->sock, buf, pos, &sv->addr);
+    udpSendTo(sv->sock, sv->sockFamily, buf, pos, &sv->addr);
     sv->lastJoinMs = nowMs();
 }
 
@@ -708,7 +703,7 @@ static void ctlSendJoin(HostServer *sv) {
 static void ctlStartJoin(HostServer *sv) {
     ctlCloseSocket(sv);
     if (!sv->resolved && !svResolve(sv)) return;
-    sv->sock = createUdpSocket(false);
+    sv->sock = createUdpSocket(false, &sv->sockFamily);
     if (sv->sock == INVALID_SOCKET) {
         fprintf(stderr, "[bothost] cannot open a UDP socket\n");
         return;
@@ -732,7 +727,7 @@ static void ctlSendPing(HostServer *sv) {
     packHeader(buf, PACKET_PING, sv->outSeq++);
     packU32(buf + PACKET_HEADER_SIZE, t);
     packU32(buf + PACKET_HEADER_SIZE + 4, 0);
-    udpSendTo(sv->sock, buf, sizeof(buf), &sv->addr);
+    udpSendTo(sv->sock, sv->sockFamily, buf, sizeof(buf), &sv->addr);
     sv->lastPingMs = t;
 }
 
@@ -740,7 +735,7 @@ static void ctlSendQuit(HostServer *sv) {
     uint8_t buf[PACKET_HEADER_SIZE];
     if (sv->sock == INVALID_SOCKET || sv->state != CTL_CONNECTED) return;
     packHeader(buf, PACKET_QUIT, sv->outSeq++);
-    udpSendTo(sv->sock, buf, sizeof(buf), &sv->addr);
+    udpSendTo(sv->sock, sv->sockFamily, buf, sizeof(buf), &sv->addr);
 }
 
 /* The wide bulk send rings, one for each server place, made the first time
@@ -790,7 +785,8 @@ static void ctlPump(HostServer *sv) {
                                     UDP_MAX_PAYLOAD - PACKET_HEADER_SIZE);
         if (len <= 2) break;
         packHeader(buf, PACKET_CHANNEL, sv->outSeq++);
-        udpSendTo(sv->sock, buf, PACKET_HEADER_SIZE + len, &sv->addr);
+        udpSendTo(sv->sock, sv->sockFamily, buf, PACKET_HEADER_SIZE + len,
+                  &sv->addr);
     }
 }
 
@@ -2338,14 +2334,13 @@ static void ctlDrop(HostServer *sv, const char *why) {
 
 static void ctlReceive(HostServer *sv) {
     uint8_t buf[UDP_MAX_PAYLOAD + 64];
-    struct sockaddr_in from;
+    BoloAddr from;
     int len;
 
     if (sv->sock == INVALID_SOCKET) return;
     while ((len = udpRecvFrom(sv->sock, buf, sizeof(buf), &from)) > 0) {
         uint8_t type;
-        if (from.sin_addr.s_addr != sv->addr.sin_addr.s_addr ||
-            from.sin_port != sv->addr.sin_port) {
+        if (!boloAddrEqual(&from, &sv->addr)) {
             continue;
         }
         if (len < PACKET_HEADER_SIZE) continue;
@@ -2430,7 +2425,7 @@ static void ctlReceive(HostServer *sv) {
                         packHeader(echo, PACKET_PING, sv->outSeq++);
                         packU32(echo + PACKET_HEADER_SIZE, 0);
                         packU32(echo + PACKET_HEADER_SIZE + 4, sv->serverNow);
-                        udpSendTo(sv->sock, echo, sizeof(echo), &sv->addr);
+                        udpSendTo(sv->sock, sv->sockFamily, echo, sizeof(echo), &sv->addr);
                     }
                 }
                 break;
@@ -2546,7 +2541,7 @@ static void ctlService(HostServer *sv) {
 /* Announce, query and invite                                          */
 /* ------------------------------------------------------------------ */
 
-static void announceSend(HostServer *sv, const struct sockaddr_in *to) {
+static void announceSend(HostServer *sv, const BoloAddr *to) {
     BotHostAnnounce a;
     uint8_t buf[PACKET_HEADER_SIZE + 1024];
     int len;
@@ -2570,7 +2565,7 @@ static void announceSend(HostServer *sv, const struct sockaddr_in *to) {
                                 sizeof(buf) - PACKET_HEADER_SIZE);
     if (len < 0) return;
     packHeader(buf, PACKET_BOT_HOST_ANNOUNCE, 0);
-    udpSendTo(listenSock, buf, PACKET_HEADER_SIZE + len, to);
+    udpSendTo(listenSock, listenFamily, buf, PACKET_HEADER_SIZE + len, to);
     (void)sv;
 }
 
@@ -2601,12 +2596,10 @@ static void announceService(void) {
     }
 }
 
-static HostServer *serverForAddr(const struct sockaddr_in *a) {
+static HostServer *serverForAddr(const BoloAddr *a) {
     int i;
     for (i = 0; i < serverCount; i++) {
-        if (servers[i].resolved &&
-            servers[i].addr.sin_addr.s_addr == a->sin_addr.s_addr &&
-            servers[i].addr.sin_port == a->sin_port) {
+        if (servers[i].resolved && boloAddrEqual(&servers[i].addr, a)) {
             return &servers[i];
         }
     }
@@ -2615,10 +2608,10 @@ static HostServer *serverForAddr(const struct sockaddr_in *a) {
 
 /* QUERY and INVITE on the listen port. */
 static void listenReceive(void) {
-    static struct sockaddr_in logged[32];
+    static BoloAddr logged[32];
     static int loggedCount = 0;
     uint8_t buf[UDP_MAX_PAYLOAD + 64];
-    struct sockaddr_in from;
+    BoloAddr from;
     int len;
 
     if (listenSock == INVALID_SOCKET) return;
@@ -2637,18 +2630,20 @@ static void listenReceive(void) {
             int k;
             bool seen = false;
             for (k = 0; k < loggedCount; k++) {
-                if (logged[k].sin_addr.s_addr == from.sin_addr.s_addr &&
-                    logged[k].sin_port == from.sin_port) {
+                if (boloAddrEqual(&logged[k], &from)) {
                     seen = true;
                 }
             }
             if (!seen) {
+                char fromText[BOLO_ADDR_STR_LEN];
+                if (!boloAddrFormat(&from, fromText, sizeof(fromText))) {
+                    SDL_strlcpy(fromText, "?", sizeof(fromText));
+                }
                 if (loggedCount < 32) logged[loggedCount++] = from;
-                fprintf(stderr, "[bothost] %s from %s:%u ignored: not on the "
+                fprintf(stderr, "[bothost] %s from %s ignored: not on the "
                                 "--servers list (logged once)\n",
                         type == PACKET_BOT_HOST_QUERY ? "query" : "invite",
-                        inet_ntoa(from.sin_addr),
-                        (unsigned)ntohs(from.sin_port));
+                        fromText);
             }
             continue;
         }
@@ -3271,14 +3266,11 @@ static bool parseArgs(int argc, char **argv) {
 
 #ifndef WINBOLO_BOTHOST_EMBED
 static bool openListenSocket(void) {
-    struct sockaddr_in a;
-    listenSock = createUdpSocket(true);
+    BoloAddr a;
+    listenSock = createUdpSocket(true, &listenFamily);
     if (listenSock == INVALID_SOCKET) return false;
-    memset(&a, 0, sizeof(a));
-    a.sin_family = AF_INET;
-    a.sin_addr.s_addr = htonl(INADDR_ANY);
-    a.sin_port = htons(optListenPort);
-    if (bind(listenSock, (struct sockaddr *)&a, sizeof(a)) != 0) {
+    boloAddrAny(listenFamily, optListenPort, &a);
+    if (bind(listenSock, (const struct sockaddr *)&a.ss, a.len) != 0) {
         closesocket(listenSock);
         listenSock = INVALID_SOCKET;
         return false;

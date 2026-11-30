@@ -92,27 +92,9 @@ file instead. Running `WinBoloDS` without the required arguments prints the
 full list of options. A client can also host a game itself
 from the in-game menu, without a separate server.
 
-Bots that the server starts with `-bots` get their names from the themed
-pools in `data/bot_names.json` (or the file given with `-botnames`), never
-the numbered names ("Bot-01", "Bot-02"). Each team gets a pool of its own
-while there are free pools; with more teams than pools, teams share a pool.
-A pool that runs out of names gives "<label> 1", "<label> 2" and so on.
-
-Bots get their names from the themed pools in `data/bot_names.json`. To use
-only some of them, give `-botnames` one or more pool labels, comma separated
-(case and spaces around each label do not matter). Bots that the server
-starts with `-bots`, and bots that players add in the lobby, then get names
-only from those pools. One exception: a player can still pick the "Numbered
-Bots" pool for a team by hand.
-
-```bash
-./build/WinBoloDS -inbuilt -bots 4 -botnames "Classic AI"
-./build/WinBoloDS -inbuilt -bots 8 -teams 2 -botnames "Famous Painters, Planes"
-```
-
-`-botnames list` prints the labels. A value that is an existing file, or
-that looks like a path (it has `/` or `\` in it, or ends in `.json`), is
-loaded as your own pool file in the same format instead.
+[docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
+option: maps, lobby, bots and bot names, teams, uploads, logging and the
+testing options.
 
 ## Tests
 
@@ -136,6 +118,7 @@ baseline scenario.
 |---|---|
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, packaging and releasing on every platform |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the source is split into layers, and which directories may include which headers |
+| [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) | Every command-line option of the dedicated server, `WinBoloDS` |
 | [docs/TOOLS.md](docs/TOOLS.md) | Developer tools that are not part of a normal build |
 | [docs/SCENARIO_API.md](docs/SCENARIO_API.md) | Writing scenario scripts |
 | [docs/SKINS.md](docs/SKINS.md) | Making a skin |

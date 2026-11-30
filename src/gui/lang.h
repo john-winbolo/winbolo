@@ -462,7 +462,7 @@
  * = hosts), a row ({string1} = host name, {string2} = its state, {number} =
  * bots it runs, {number2} = bots it can run), and the states */
 #define STR_DLGLOBBY_BOTHOSTS_FMT           3599
-#define STR_DLGLOBBY_BOTHOST_ROW_FMT        3429
+#define STR_DLGLOBBY_BOTHOST_ROW_FMT        3438
 #define STR_DLGLOBBY_BOTHOST_CONNECTED      3430
 #define STR_DLGLOBBY_BOTHOST_SYNCING_FMT    3431
 #define STR_DLGLOBBY_BOTHOST_READY          3432
@@ -1582,6 +1582,7 @@
 #define STR_DLGLOBBY_PORTMAP_DETAIL_HOLE_PUNCH  1197
 #define STR_DLGLOBBY_PORTMAP_DETAIL_SYMMETRIC   1198
 #define STR_DLGLOBBY_PORTMAP_DETAIL_FAILED      1199
+#define STR_DLGLOBBY_PORTMAP_DETAIL_IPV6        3429
 #define STR_DLGLOBBY_PORTMAP_POPUP_TITLE    1200
 #define STR_DLGLOBBY_TEST_CONNECTIVITY      1201
 #define STR_DLGLOBBY_TEST_TESTING           1202
@@ -2110,7 +2111,7 @@
 #define STR_PLAYER_TIP_VOICE_SELF_MUTED         2051
 
 /* Players panel — per-player smart-ping mute toggle (independent of the
-   voice/chat mute above) */
+   voice mute above) */
 #define STR_PLAYER_TIP_PING_SHOWN               2162
 #define STR_PLAYER_TIP_PING_MUTED               2163
 
@@ -3186,7 +3187,8 @@
  * after those. tank_hit_sets_off_mines took the next free one at the end of
  * the file after that, and man_dead_pill_terrain_speed took the next free one
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
- * Viewer's strings took 3470, 3471 and 3480 to 3484 since, so 3429 to
+ * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
+ * IPv6 reachability text took 3429, so 3430 to
  * 3469, 3472 to 3477 and 3479 are left free. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
  * matters, and a hole in the numbers costs nothing: langTable is searched by
@@ -3887,7 +3889,7 @@
  * of the four result words, {number} the builder's distance from the blast
  * in world units and {number2} the limit of the rule. The rewind and
  * estimate parts follow the rest, after a space. The ids start at 3960:
- * 3947 to 3951 are taken by the bot host branch (#652). */
+ * 3947 to 3959 are reserved. */
 #define STR_LV_SC_LIVES                          3960
 #define STR_LV_SC_DIES                           3961
 #define STR_LV_SC_REFUSED                        3962
@@ -3909,15 +3911,16 @@
 #define STR_LV_LAG_NOTICE_BACK                   3972
 #define STR_LV_LAG_NOTICE_LAG                    3973
 #define STR_LV_LAG_NOTICE_HOLD                   3974
-
 /* The Log Viewer's line for a log_SlowTick record (one server frame that took
  * more than 20 ms or started late). SLOW_TICK: {number} the server tick,
  * {number2} the frame's ms. Each PART is one part of the frame, {number} its
- * ms; the line puts them after SLOW_TICK in brackets, split by commas. LATE
- * goes after the brackets: {number} the ms from the start of the frame
- * before, {number2} the ms between the two frames. HIDE_SMALL is the events
- * panel's checkbox. The ids start at 3990: 3947 to 3974 are taken by
- * other branches. */
+ * ms. The line is SLOW_TICK, which ends with the opening bracket, then the
+ * parts with PART_SEP between them, then PARTS_END, the closing bracket, so
+ * a translation chooses its own brackets and comma. LATE goes after that:
+ * {number} the ms from the start of the frame before, {number2} the ms
+ * between the two frames. HIDE_SMALL is the events panel's checkbox. The
+ * ids start at 3990: 3960 to 3974 are the Server Check and the lag notice
+ * above, and 3975 to 3989 are left free. */
 #define STR_LV_SLOW_TICK                         3990
 #define STR_LV_SLOW_TICK_PART_NET_RECV           3991
 #define STR_LV_SLOW_TICK_PART_LOCK               3992
@@ -3932,6 +3935,10 @@
 /* The events filter's name for the kind of the slow tick lines
  * (LV_EVK_OVERRUN). */
 #define STR_LV_EVT_KIND_OVERRUN                  4001
+/* What goes between two parts of a slow tick line, and what ends the list
+ * of parts. */
+#define STR_LV_SLOW_TICK_PART_SEP                4002
+#define STR_LV_SLOW_TICK_PARTS_END               4003
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler
