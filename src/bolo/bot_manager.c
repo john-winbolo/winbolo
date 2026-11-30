@@ -2907,8 +2907,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         int pin = s_playerTierPin[i] != 0 ? s_playerTierPin[i] : s_brainTierOverride;
         if (pin != 0 && !sim->botMgr.bots[i].tierPinLogged) {
             sim->botMgr.bots[i].tierPinLogged = true;
-            fprintf(stderr, "bot %d: capacity tier pinned to %d for the whole game (%s)
-",
+            fprintf(stderr, "bot %d: capacity tier pinned to %d for the whole game (%s)\n",
                     i, pin, s_playerTierPin[i] != 0 ? "-brain-tier-player" : "-brain-tier");
         }
         botRunnerBeginTick(&sim->botMgr.bots[i], sim->botMgr.lastTargetMs, pin,
