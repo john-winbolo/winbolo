@@ -3803,7 +3803,15 @@ local function job_done(job)
   if _G._rs_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ring_run(job, M) end
   -- PT2_ONE_RING_WALK_SHADOW (log only): every run, 4 rings against the walk
   if _G._ow_shadow_on and not job.inp._dg_copy then require("pt2_dgshadow").ow_run(job, M) end
-  if job.pc_entry then pc_finish(job) end
+  if job.pc_entry then pc_finish(job)
+  else
+    -- the job's own cache (not a PT2_V2_CACHE store entry): free the C job's
+    -- memory now, not at its GC; no later run reads it (c_job dropped)
+    local c = job.cache
+    local j = c and c.c_job
+    local f = j and rawget(_G, "gh_pt2_v2") and gh_pt2_v2.job_free
+    if f and f(j) then c.c_job = nil end
+  end
 end
 job_done_x = function(job)
   local inp, res = job.inp, job.res

@@ -134,6 +134,10 @@ typedef struct {
     double          mcLastModelMs;
     uint64_t        mcEndNs;
     double          mcDblParts;
+    /* The last budget kill was the model kill (1), or the wall deadline
+     * (0: the real kill, or with the model clock on the 1000 ms hang stop).
+     * Set by brainBudgetHook on the worker, read after the join. */
+    int             killByModel;
     /* Number of ticks this bot's think exceeded targetMs * 1.5. Counts
      * every overrun; see lastOverrunWarnTick for the rate-limited log.
      * Reset at each round start (botManagerOnGameStart) and when a parked

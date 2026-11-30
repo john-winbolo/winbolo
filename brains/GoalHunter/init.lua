@@ -449,7 +449,6 @@ local percept  = require("perception")
 local strategy = require("strategy")
 local comms    = require("comms")
 local threat   = require("threat")
-local hearing  = require("hearing")
 local print2   = require("print2")
 local opt      = require("optimize")
 local prof     = require("profiler")
@@ -1032,7 +1031,6 @@ function Brain.open(info)
   U.live_physics.apply(info)
   danger.reset()
   threat.reset()
-  hearing.reset()
   shot_tracker.reset()
   for i = #changes.terrain, 1, -1 do changes.terrain[i] = nil end
   local t_open_resets = BRAIN_PROFILE and clock_us() or 0
@@ -3622,19 +3620,12 @@ function Brain.think(info)
     opt(string.format("danger done %.2f ms", (t2 - t1) / 1000))
   end
 
-  -- Process sound events into combat heat map
-  local t_hearing0 = BRAIN_PROFILE and clock_us() or 0
-  hearing.update(info, now)
-  local t_hearing1 = BRAIN_PROFILE and clock_us() or 0
-  if BRAIN_PROFILE then
-    opt(string.format("  hearing.update done %.2f ms", (t_hearing1 - t_hearing0) / 1000))
-  end
-
   -- Rebuild spatial threat grid (pill + tank layers, O(1) lookup for consumers)
+  local t_threat0 = BRAIN_PROFILE and clock_us() or 0
   threat.update(state, world, info)
   local t_threat_upd = BRAIN_PROFILE and clock_us() or 0
   if BRAIN_PROFILE then
-    opt(string.format("  threat.update done %.2f ms", (t_threat_upd - t_hearing1) / 1000))
+    opt(string.format("  threat.update done %.2f ms", (t_threat_upd - t_threat0) / 1000))
   end
 
   -- Populate C pathfinder danger grid from Lua threat grid (single source of
@@ -4936,8 +4927,8 @@ function Brain.think(info)
   end
 
   -- Bot-command PINGS. The engine hands a teammate's smart ping to the brain
-  -- as an EVENT_PING in info.events (the same array world.process_events and
-  -- hearing.lua read); this is the one call that turns the BOT COMMAND kind
+  -- as an EVENT_PING in info.events (the same array world.process_events
+  -- reads); this is the one call that turns the BOT COMMAND kind
   -- into an order and the CAUTION kind into a cancel or a retreat. It runs
   -- before ORD.update so a ping's bid goes out on the same tick.
   ORD.on_events(state, world, info, now)

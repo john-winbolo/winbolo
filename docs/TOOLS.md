@@ -367,9 +367,17 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   `-brain-model-clock` only. `on` is the default with the model clock. A
   think is killed when its model elapsed ms reaches the model
   `brain.targetMs`. This is the rule of the real kill (wall elapsed ms
-  against the real target), on model time. Model time grows only in the C
-  work counts, so the check is made on each count: the count that reaches
-  the limit sets the budget hook to fire on the next Lua instruction. The
+  against the real target), on model time. For the kill, the fixed think
+  cost (the plain Lua work the C counts do not see) is charged as the think
+  runs, in proportion to its Lua instructions (the budget hook's fires),
+  full at the instruction count of a typical think; on a real host that
+  time also passes over the whole think. The model ms the brain reads
+  still has the whole fixed cost from the start. The check is made on each
+  C work count and on each hook fire: the one that reaches the limit sets
+  the budget hook to fire on the next Lua instruction. A model target at
+  or below the fixed cost x speed (for example weak, `-brain-sim-reserve
+  6`, 16 bots: 2.97 ms against 3.09 ms) kills every alive think part way;
+  the server warns once when that happens. The
   hook raises only at a safe point: while a brain C binding (other than
   `pcall`, `xpcall` or `coroutine.resume`) is on the stack, for example
   during a Lua callback from `gh_pt2_v2.c`, the hook waits until that C
@@ -380,7 +388,8 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   the game. The kill goes through the same `tick_budget_exceeded` path: the think stops,
   the bot sends no input that tick, `brain.wasKilled` is true on the next
   tick, the overrun count goes up and `killbot.log` gets a
-  `KILLED (model)` line in model ms. The kill uses model time only, so it
+  `KILLED (model)` line in model ms. A think stopped by the 1000 ms wall
+  deadline gets a line with no "(model)", in wall ms. The kill uses model time only, so it
   lands at the same place in every run of a seeded game. Thus a weak
   profile game shows the kills a slow host gets. `off` gives the model runs
   from before this option: no think is killed, JIT on. The 1000 ms wall deadline

@@ -583,16 +583,43 @@ function M.sound_pan_dist(lx, ly, mx, my)
   return q * 2, band
 end
 
--- The pan and band a human player gets for a sound event d. An in-server
--- bot is sent the square (d[2], d[3]); it is turned into the pan and band
--- the server would send a human at our tank's square, and the square is not
--- used for anything else. nil when we have no tank place (a human with no
--- tank hears nothing). #652 (client-bot-hosts) merge: a Bot Host bot is sent
--- the pan (a signed byte) and the band in d[2], d[3] already.
-function M.heard_pan_dist(info, d)
+-- The lobby's positional sound option (info.gameinfo.positional_sound, from
+-- the client's CTRL_LOBBY_SETTINGS; braincore.c). Off, or not given: a human
+-- hears only near or far, centred (soundPickOffer).
+function M.positional_sound(info)
+  local g = info.gameinfo
+  return g ~= nil and g.positional_sound == true
+end
+
+-- What a human at our tank's square hears of a sound on square (mx, my):
+-- the pan and band of M.sound_pan_dist, or with positional sound off pan 0
+-- and band 15 (near) or 39 (far), as soundPickOffer sends them. nil when we
+-- have no tank place (a human with no tank hears nothing) or the square is
+-- out of hearing range. Every bot use of a sound's place goes through this
+-- (world.lua heard pill shot, decoy_getaway.hear); none reads the square.
+function M.heard_square(info, mx, my)
   if info.dead or not (info.tankx and info.tanky) then return nil end
-  if not (d[2] and d[3]) then return nil end
-  return M.sound_pan_dist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), d[2], d[3])
+  if not (mx and my) then return nil end
+  local pan, band = M.sound_pan_dist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), mx, my)
+  if pan and not M.positional_sound(info) then
+    return 0, (band <= 15) and 15 or 39
+  end
+  return pan, band
+end
+
+-- The pan and band a human player gets for a sound event d. An in-server
+-- bot is sent the square (d[2], d[3]); it is turned into what the server
+-- would send a human at our tank's square (M.heard_square), and the square
+-- is not used for anything else. The server already sends only the closest
+-- sound of each id per snapshot, to a bot as to a human (soundPickOffer).
+-- #652 (client-bot-hosts) merge: this must change there. A Bot Host bot is
+-- a wire client, so it is sent the pan (a signed byte) and the band in
+-- d[2], d[3], and nothing in the event says which form it has
+-- (input_packet.h, "Sound event payloads"). The brain then needs a flag
+-- from its host that it is a Bot Host bot, and reads d[2], d[3] as the pan
+-- and band directly. Read as a square they give the wrong place.
+function M.heard_pan_dist(info, d)
+  return M.heard_square(info, d[2], d[3])
 end
 
 -- ---------------------------------------------------------------------------
@@ -880,17 +907,26 @@ function M.process_events(world, info, state)
       -- target's last shell hit a pill at once, so none was in the air,
       -- and the shot heard at 782 was the only trace of its reload phase.
       -- The bot uses only what a human player hears: the pan and the
-      -- distance band of the sound from its own tank (M.heard_pan_dist,
-      -- the same numbers the server sends a human). The pill is known
-      -- only when exactly one live pill the bot knows gives that pan and
-      -- band; with two or more it cannot tell them apart.
+      -- distance band of the sound from its own tank, or only near or far
+      -- with the lobby's positional sound off (M.heard_pan_dist, the same
+      -- numbers the server sends a human). The pill is known only when
+      -- exactly one live pill the bot knows gives that pan and band; with
+      -- two or more it cannot tell them apart. A live pill whose square
+      -- the bot does not know (world.pills_unk: put down out of view) can
+      -- be anywhere, so it could be the one that fired: then no pill is
+      -- marked (the unknown-phase rule of quick_repair.pill_next_fire).
       local pan, band = M.heard_pan_dist(info, d)
-      if pan then
+      local unk = false
+      if pan and world.pills_unk then
+        for _, pu in pairs(world.pills_unk) do
+          if (pu.health or 0) > 0 then unk = true; break end
+        end
+      end
+      if pan and not unk then
         local hit, n = nil, 0
-        local lx, ly = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
         for _, pm in pairs(world.pills) do
           if (pm.health or 0) > 0 and not pm.in_tank and pm.mx and pm.my then
-            local ppan, pband = M.sound_pan_dist(lx, ly, pm.mx, pm.my)
+            local ppan, pband = M.heard_square(info, pm.mx, pm.my)
             if ppan == pan and pband == band then
               n = n + 1
               hit = pm

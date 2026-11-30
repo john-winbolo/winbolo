@@ -4143,7 +4143,7 @@ M.LGM_KILL_IMPROVED    = true
 -- The default equals the real open-ground blast: 128 wu.  2026-11-13 Andrew
 -- set it to 128 (it was 256) because a shot whose predicted impact is more
 -- than 128 wu from the predicted builder does not kill him.  KEEL: 64.
--- 2026-11-13: 144, the classic builder kill circle from #668
+-- 2026-11-30: 144, the classic builder kill circle from #668
 -- (lgm_blast_shape 2). Never below 144 (Andrew).
 M.LGM_KILL_FIRE_WU     = 144  -- wu: take the shot inside the engine's blast reach (the classic builder kill circle of 144, #668)
 
@@ -9342,7 +9342,6 @@ M.PRESETS.mast = {
   PT2_TRAVEL_BAND_TICKS             = 0,
   PT2_FINISH_NO_COVER_MAX_ANGER     = -1,
   PT2_FAST_SETUP                    = false,
-  PT2_ONE_RING_WALK                 = false,  -- 2.2.1 had no pill take v2
   SHOT_TRACK_OWN_SHELLS_ONLY        = false,
   PF_DANGER_INITIAL_LOAD            = false,  -- 2.2.1 copied danger only on rebuild
   PT2_HAUL_KEEP_TAKE                = false,  -- 2.2.1 had no pill take v2
@@ -9375,7 +9374,6 @@ M.PRESETS.mast = {
   PT2_SPLIT_ONE_PART_PER_TICK       = false,  -- 2.2.1 had no pill take v2
   PT2_V2_SPLIT                      = false,  -- 2.2.1 had no pill take v2
   PT2_V2_C                          = false,  -- 2.2.1 had no pill take v2
-  PT2_V2_CACHE                      = false,  -- 2.2.1 had no pill take v2
   PT2_EVALUATOR                     = "old",  -- 2.2.1 had no pill take v2
   PT2_EVAL_BY_TIER                  = false,  -- 2.2.1 had no pill take v2
   WSIM_DRIVE_WHILE_SLIDING          = false,  -- 2.2.1 world sim: no driving while pushed

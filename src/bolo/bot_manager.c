@@ -135,9 +135,9 @@ static double          s_mcTargetMs;   /* model brain.targetMs this tick */
  * producer-written before dispatch, like s_mcTargetMs. */
 static int             s_mcKillMode = -1;
 static uint64_t        s_mcKillNs;
-/* Per runner, during a think with a model kill limit: the think's model ps
- * so far (fixed or dead cost + unit costs; botMcModelNs's sum, kept as the
- * units come in) and the brain to stop. */
+/* Per runner, during a think with a model kill limit: the think's unit
+ * model ps so far (the unit costs of botMcModelNs's sum, kept as the units
+ * come in; the kill adds botMcFixedSoFarPs) and the brain to stop. */
 BU_TLS int              g_buKillArmed;
 static BU_TLS uint64_t  t_mcAccPs;
 static BU_TLS lua_State *t_mcKillL;
@@ -214,6 +214,42 @@ static uint64_t botMcPsToNs(uint64_t ps) {
     return ps * (uint64_t)s_mcProfile->speedMilli / 1000000ull;
 }
 
+/* The model kill's share of the fixed (or dead) think cost so far. The
+ * fixed cost is the fit's intercept: the think's plain Lua work, which the
+ * C work counts do not see. On a real host that time passes over the whole
+ * think, so the real kill (wall elapsed against the target) lands after
+ * the think has done part of it. Charged up front, it made the model kill
+ * land earlier than that, by up to the fixed cost x speed (3.09 ms on
+ * weak); with a target at or below it, every think died on its first
+ * instruction and no bot acted. So the kill charges it as the think runs:
+ * in proportion to the Lua instructions so far (the budget hook's fires,
+ * 1000 instructions each, the JIT off), full at the instruction count of a
+ * typical think. The counts are the median of the thinks the model kill
+ * did not stop in a weak DH-Oil Rig 2v2 game (seed 20261130, lua seed 42,
+ * 2026-11-30): alive 187 (p10 82, p90 227), dead about 13. Instruction
+ * counts only, so the kill place is the same in every run. The model ms
+ * the brain reads (brainClockUs, brain.lastThinkMs) still has the whole
+ * fixed cost: only the kill decision changes. */
+#define BOT_MC_SPREAD_FIRES_ALIVE 187u
+#define BOT_MC_SPREAD_FIRES_DEAD  13u
+static uint64_t botMcFixedSoFarPs(void) {
+    uint64_t full = t_mcDead ? kBctDeadPs : kBctFixedPs;
+    uint64_t k = t_mcDead ? BOT_MC_SPREAD_FIRES_DEAD : BOT_MC_SPREAD_FIRES_ALIVE;
+    uint64_t f = t_buHookFires;
+    return (f >= k) ? full : full * f / k;
+}
+
+/* The think's model ns for the kill: the units so far plus the fixed share
+ * above (botMcModelNs with botMcFixedSoFarPs in place of the fixed cost;
+ * the same table and the same rounding as botMcUnitsStep's running sum). */
+static uint64_t botMcKillNs(const uint32_t *u) {
+    uint64_t ps = botMcFixedSoFarPs();
+    for (int k = 0; k < BU_N; k++) {
+        if (kBctUnitPs[k] != 0) ps += kBctUnitPs[k] * (uint64_t)u[k];
+    }
+    return botMcPsToNs(ps);
+}
+
 /* The think has reached its model limit: disarm and make the budget hook
  * fire on the next Lua instruction. The hook then sees the same sum
  * (botMcModelNs) at or past the limit and raises tick_budget_exceeded.
@@ -235,7 +271,13 @@ static void botMcKillReached(void) {
  * hook waits. The count-1 hook stays on, so the kill raises on the first
  * Lua instruction after that C function returns. That point depends only
  * on the instruction flow, so it is the same in every run. The safe list
- * is read once per runner thread (no allocation, so no GC effect). */
+ * is read once per runner thread (no allocation, so no GC effect).
+ *
+ * The safe list is for PUC Lua only. Under LuaJIT pcall, xpcall and
+ * coroutine.resume are assembler fast functions: lua_tocfunction gives NULL
+ * for them (lj_api.c), so the list stays empty, and botMcInBrainC skips
+ * them by its f == NULL test (as it does every fast function). The result
+ * is the same on both. */
 static BU_TLS lua_CFunction t_mcSafeCf[4];
 static BU_TLS int           t_mcSafeN = -1;
 
@@ -274,7 +316,7 @@ static int botMcInBrainC(lua_State *L) {
 void botMcUnitsStep(int unit, uint32_t n) {
     if (unit < 0 || unit >= BU_N) return;
     t_mcAccPs += kBctUnitPs[unit] * (uint64_t)n;
-    if (botManagerModelKillDue(botMcPsToNs(t_mcAccPs), s_mcKillNs)) botMcKillReached();
+    if (botManagerModelKillDue(botMcPsToNs(t_mcAccPs + botMcFixedSoFarPs()), s_mcKillNs)) botMcKillReached();
 }
 
 static uint64_t botMcThreadCpu(void) {
@@ -646,11 +688,17 @@ static void brainBudgetHook(lua_State *L, lua_Debug *ar) {
      * deadline (the no-kill 1000 ms) still stops a hung think. */
     int wallDue = now >= bot->thinkDeadlineCounter;
     int modelDue = !wallDue && s_mcKillNs != 0 && t_mcInThink &&
-                   botManagerModelKillDue(botMcModelNs(g_brainUnits, t_mcDead), s_mcKillNs);
-    /* The model kill waits for a safe point (botMcInBrainC). */
-    if (modelDue && botMcInBrainC(L)) return;
+                   botManagerModelKillDue(botMcKillNs(g_brainUnits), s_mcKillNs);
+    /* The model kill waits for a safe point (botMcInBrainC). The fixed
+     * share can bring it due here (not on a unit count): set the count-1
+     * hook, so the wait ends on the first instruction after the C call. */
+    if (modelDue && botMcInBrainC(L)) { botMcKillReached(); return; }
     if (wallDue || modelDue) {
         SDL_SetAtomicInt(&bot->abort_flag, 1);
+        /* Which limit fired, for killbot.log and the warning: the model
+         * kill, or the wall deadline (with the model clock on that is the
+         * 1000 ms hang stop, not a model kill). */
+        bot->killByModel = modelDue ? 1 : 0;
         /* Record where the budget ran out, allocation-free, into per-bot
          * storage. braincore.c's killed branch reads it back via
          * botManagerLastKillSite() to head the partial print2 flush, and
@@ -727,8 +775,9 @@ static void botLogKill(ServerSim *sim, int botIndex) {
     /* Kill site captured by brainBudgetHook ("<short_src>:<line>"). Empty
      * when the hook couldn't resolve a frame — suppress the " at " then. */
     const char *killSite = bot->killSite;
-    /* Under -brain-model-kill the kill is on model time: log model ms. */
-    int    model  = s_mcKillNs != 0;
+    /* A model kill is on model time: log model ms. A wall deadline stop
+     * (the 1000 ms hang stop when the model clock is on) logs wall ms. */
+    int    model  = bot->killByModel != 0;
     double took   = model ? bot->mcLastModelMs : bot->lastThinkMs;
     double budget = model ? s_mcTargetMs : sim->botMgr.lastTargetMs;
 
@@ -2347,6 +2396,7 @@ void botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick) {
     Uint64 freq = SDL_GetPerformanceFrequency();
     bot->thinkDeadlineCounter =
         t0 + (Uint64)(targetMs * (double)freq / 1000.0);
+    bot->killByModel = 0;
 
     /* Install for brain.think() only — brain.open() (one-time init,
      * called from luaBrainInstanceCreate) is allowed to be unbounded. */
@@ -2374,7 +2424,7 @@ void botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick) {
             /* -brain-model-kill: watch the units for the limit (only
              * with the budget hook on; it is what raises the kill). */
             if (s_mcKillNs != 0 && bot->brain.L != NULL && !s_mcNoHook) {
-                t_mcAccPs = t_mcDead ? kBctDeadPs : kBctFixedPs;
+                t_mcAccPs = 0;   /* units only; the fixed share is botMcFixedSoFarPs */
                 t_mcKillL = bot->brain.L;
                 if (t_mcSafeN < 0) botMcSafeInit(t_mcKillL);
                 g_buKillArmed = 1;
@@ -2627,6 +2677,18 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         s_mcTargetMs = botMcTargetMs(activeCount);
         s_mcKillNs   = botManagerGetModelKillOn()
                        ? botManagerModelKillLimitNs(s_mcTargetMs) : 0;
+        /* A model target at or below the fixed think cost: every alive
+         * think is killed part way (botMcFixedSoFarPs). Said once. */
+        {
+            static int s_mcLowWarned = 0;
+            if (s_mcKillNs != 0 && !s_mcLowWarned && s_mcKillNs <= botMcPsToNs(kBctFixedPs)) {
+                s_mcLowWarned = 1;
+                WB_LOG_WARN(WB_LOG_CAT_LUA,
+                            "model clock: the model target %.2f ms is at or below the fixed think cost "
+                            "%.2f ms (%d bots); every think is killed part way",
+                            s_mcTargetMs, (double)botMcPsToNs(kBctFixedPs) / 1000000.0, activeCount);
+            }
+        }
     }
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
@@ -2817,8 +2879,8 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             if ((serverSimGetTick(sim) - sim->botMgr.bots[i].lastOverrunWarnTick) > 50) {
                 WB_LOG_WARN(WB_LOG_CAT_LUA,
                             "bot %d think aborted (%sbudget %.1fms exceeded; overruns=%u)",
-                            i, s_mcKillNs != 0 ? "model " : "",
-                            s_mcKillNs != 0 ? s_mcTargetMs : sim->botMgr.lastTargetMs,
+                            i, sim->botMgr.bots[i].killByModel ? "model " : "",
+                            sim->botMgr.bots[i].killByModel ? s_mcTargetMs : sim->botMgr.lastTargetMs,
                             sim->botMgr.bots[i].overrunCount);
                 sim->botMgr.bots[i].lastOverrunWarnTick = serverSimGetTick(sim);
             }

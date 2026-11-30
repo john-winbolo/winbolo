@@ -306,9 +306,12 @@ end
 -- gives that pan and band.
 print("heard pill fire")
 do
-  local function heard(world, tick, ev, tank)
+  -- pos: the lobby's positional sound option (info.gameinfo); on unless
+  -- false is given
+  local function heard(world, tick, ev, tank, pos)
     local i = ally_info(nil, { ev })
     if tank then i.tankx, i.tanky = tank[1] * 256 + 128, tank[2] * 256 + 128 end
+    i.gameinfo = { positional_sound = pos ~= false }
     W.process_events(world, i, { tick = tick })
   end
   local TANK = { 120, 118 }
@@ -341,6 +344,41 @@ do
         p and p._heard_fire)
   check("two pills, same pan and band: second not marked", p2 and p2._heard_fire == nil,
         p2 and p2._heard_fire)
+
+  -- Positional sound off: a human hears only near (15 squares or less on
+  -- the larger axis) or far, centred. Pill 1 at 6 east and pill 3 at 9
+  -- west, 4 north are both near: no pill is marked. Alone, pill 1 is.
+  check("heard_square, off: near is pan 0 band 15",
+        select(1, W.heard_square({ tankx = 120 * 256, tanky = 118 * 256, gameinfo = {} }, 126, 118)) == 0
+        and select(2, W.heard_square({ tankx = 120 * 256, tanky = 118 * 256, gameinfo = {} }, 126, 118)) == 15)
+  check("heard_square, off: far is band 39",
+        select(2, W.heard_square({ tankx = 120 * 256, tanky = 118 * 256 }, 140, 118)) == 39)
+  local w2 = new_world()
+  events(w2, 700, pill_ev(1, 126, 118, 0xFF, POS_CURRENT, 6))
+  events(w2, 700, pill_ev(3, 111, 114, 0xFF, POS_CURRENT, 6))
+  local q1, q3 = w2.pills[1], w2.pills[3]
+  heard(w2, 800, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK, false)
+  check("off: two near pills, neither marked", q1 and q1._heard_fire == nil and q3 and q3._heard_fire == nil,
+        tostring(q1 and q1._heard_fire) .. " " .. tostring(q3 and q3._heard_fire))
+  heard(w2, 801, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK, true)
+  check("on: the same shot has pan 6, band 10: pill 1 only", q1 and q1._heard_fire == 801
+        and q3._heard_fire == nil, tostring(q1 and q1._heard_fire))
+  local w3 = new_world()
+  events(w3, 700, pill_ev(1, 126, 118, 0xFF, POS_CURRENT, 6))
+  local r1 = w3.pills[1]
+  heard(w3, 802, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK, false)
+  check("off: one near pill, marked", r1 and r1._heard_fire == 802, r1 and r1._heard_fire)
+  heard(w3, 803, { type = EVENT_SOUND_SHOOT, data = { 1, 150, 118, 255 } }, TANK, false)
+  check("off: a far shot is not the near pill's", r1 and r1._heard_fire == 802, r1 and r1._heard_fire)
+
+  -- A live pill whose square the bot does not know (world.pills_unk) can
+  -- be the one that fired: no pill is marked. A dead one cannot fire.
+  w3.pills_unk = { [9] = { health = 0, pos_unknown = true } }
+  heard(w3, 804, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK)
+  check("a dead pill out of view does not stop the mark", r1 and r1._heard_fire == 804, r1 and r1._heard_fire)
+  w3.pills_unk[9].health = 5
+  heard(w3, 805, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK)
+  check("a live pill with no known square: not marked", r1 and r1._heard_fire == 804, r1 and r1._heard_fire)
 end
 
 print(string.format("%d passed, %d failed", pass, fail))
