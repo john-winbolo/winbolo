@@ -969,11 +969,20 @@ function M.hear(led, events, now, info)
   local n = 0
   local near, far = SND_SHOT_BUILDING_NEAR, SND_SHOT_BUILDING_FAR
   -- The think a ledger wall is first seen gone (every think, before the
-  -- sounds, so the think it went is the one stamped).
-  for _, le in pairs(led) do
+  -- sounds, so the think it went is the one stamped).  A wall seen gone
+  -- and now a wall again was rebuilt: it gets a new entry here, so it is a
+  -- candidate for the hits again (not only when it is the last blocker and
+  -- M.led_entry is called).  The new entry is as M.led_entry and
+  -- M.wall_shots make it for the wall seen now.
+  for k, le in pairs(led) do
+    local tt = U.ttype(le.mx, le.my)
+    local wall = tt == C.T_BUILDING or tt == C.T_HALFBUILD
     if le.gone_t == nil then
-      local tt = U.ttype(le.mx, le.my)
-      if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD then le.gone_t = now end
+      if not wall then le.gone_t = now end
+    elseif wall then
+      local kind = tt == C.T_BUILDING and "wall" or "wall_damaged"
+      led[k] = { mx = le.mx, my = le.my, park = kind, start = M.shots_left(kind),
+                 hits = 0, ticks = {}, dmg_seen = (kind == "wall_damaged") or nil }
     end
   end
   for _, ev in ipairs(events) do
