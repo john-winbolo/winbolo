@@ -934,15 +934,16 @@ end
 -- The engine's utilIsTankInTrees for our tank at world (wx, wy): its own
 -- square and the square beside it on each axis (the side of the square
 -- centre it is on) are forest with no pill or base on them.
+local function tree_square(world, x, y)
+  return U.ttype(x, y) == C.T_FOREST
+     and not M.pill_at(world, x, y) and not M.base_at(world, x, y)
+end
 local function tank_in_trees(world, wx, wy)
   local mx, my = bit.rshift(wx, 8), bit.rshift(wy, 8)
   local nx = (wx % 256) >= 128 and mx + 1 or mx - 1
   local ny = (wy % 256) >= 128 and my + 1 or my - 1
-  for _, q in ipairs({ { mx, my }, { nx, my }, { mx, ny } }) do
-    if U.ttype(q[1], q[2]) ~= C.T_FOREST then return false end
-    if M.pill_at(world, q[1], q[2]) or M.base_at(world, q[1], q[2]) then return false end
-  end
-  return true
+  return tree_square(world, mx, my) and tree_square(world, nx, my)
+     and tree_square(world, mx, ny)
 end
 
 -- PT2_START_BUILDER_SAFE (run_c6): the tick each pill first saw our tank

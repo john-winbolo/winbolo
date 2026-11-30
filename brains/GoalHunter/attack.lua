@@ -691,10 +691,13 @@ function M.take_blocker_tiles(state, world)
     hard = L and alive and L or nil
   end
   local pend
-  local best, bcost = nil, 1e29
-  for _, ce in pairs(state.cost_cache or _EMPTY) do
-    if ce._p == 6 and not ce._reject and ce.cost and ce.cost < bcost then
-      best, bcost = ce, ce.cost
+  -- The lowest cost; a tie goes to the lower key, so the pick does not
+  -- depend on the table's walk order.
+  local best, bcost, bkey = nil, 1e29, nil
+  for k, ce in pairs(state.cost_cache or _EMPTY) do
+    if ce._p == 6 and not ce._reject and ce.cost
+       and (ce.cost < bcost or (ce.cost == bcost and best and tostring(k) < bkey)) then
+      best, bcost, bkey = ce, ce.cost, tostring(k)
     end
   end
   if best and best._dbl and not best._dbl.skip then pend = best._dbl.blk end
