@@ -5954,8 +5954,23 @@ print("decoy_getaway.lua -- the decoy getaway")
     check("after that: only wall A stands, its hit is counted", n3 == 1 and led[K(WA)].hits == 1
           and led[K(WB)].hits == 0, tostring(n3))
     TMAP[K(WB)] = C.T_BUILDING
+    -- Rebuilt and seen by M.hear before M.led_entry (round 7 nit 1): it is
+    -- a candidate again, so the hit is shared again and none is counted.
+    local oldB = led[K(WB)]
+    local n4 = GA.hear(led, ev, 4, inf)
+    check("wall B rebuilt, seen by hear: a new entry, a candidate again, none counted",
+          n4 == 0 and led[K(WB)] ~= oldB and led[K(WB)].gone_t == nil and led[K(WB)].hits == 0
+          and led[K(WB)].park == "wall" and led[K(WA)].hits == 1, tostring(n4))
     local e = GA.led_entry(led, { mx = WB.mx, my = WB.my, kind = "wall" })
     check("wall B rebuilt: a new entry, standing", e.gone_t == nil and e.hits == 0 and led[K(WB)] == e, "?")
+    -- Gone again, then rebuilt damaged: the new entry is a damaged wall.
+    TMAP[K(WB)] = C.T_RUBBLE
+    GA.hear(led, {}, 5, inf)
+    TMAP[K(WB)] = C.T_HALFBUILD
+    GA.hear(led, {}, 6, inf)
+    local eb = led[K(WB)]
+    check("wall B rebuilt damaged: a new entry, park wall_damaged, 1 shot",
+          eb.gone_t == nil and eb.park == "wall_damaged" and eb.start == 1 and eb.dmg_seen == true, "?")
     TMAP[K(WA)], TMAP[K(WB)] = nil, nil
   end
 

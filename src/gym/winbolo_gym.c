@@ -110,12 +110,14 @@ static void gymDeliverEvent(void *ctx, const GameEvent *evt) {
 /* Copy this frame's events into the pre-allocated cache.
  * Called after each server frame, before the next one clears them.
  *
- * Sounds go through the server's own per-recipient pick, the one a bot's
- * snapshot is built with: the closest instance of each sound id, the agent's
- * own shots left out, and nothing out of earshot. So the agent hears what a
- * bot in a real game hears, and the in-game model, which reads a client's
- * events, is not handed a quieter world than it was trained in. Everything
- * else is kept when the observation reads it. */
+ * Sounds go through the server's own per-recipient pick (soundPickOffer):
+ * the closest instance of each sound id, the agent's own shots left out, and
+ * nothing out of earshot, so the in-game model, which reads a client's
+ * events, is not handed a quieter world than it was trained in. The gym is
+ * not the same as a bot in a game: it keeps each sound's square (keepSquare
+ * true) and also gets a far manLayingMineNear. A bot in a game gets only the
+ * pan and distance band, as a human does, and no far manLayingMineNear.
+ * Everything else is kept when the observation reads it. */
 static void gymBufferServerEvents(WinBoloGym *g) {
     ServerSim *ss = g->serverSim;
     int evCount = serverSimGetEventCount(ss);
