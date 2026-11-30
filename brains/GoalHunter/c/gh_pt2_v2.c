@@ -998,6 +998,9 @@ typedef struct {
     /* PT2_V2_CACHE: an evaluate on this job has begun and not pushed its
      * result (pc_free keeps the store of a busy job) */
     int    busy;
+    /* the evaluate that set busy (an Ev *; only compared, never read): a
+     * dropped evaluate clears busy only when it is still the owner */
+    const void *busy_by;
     /* PT2_V2_CACHE: the ring point store, kept with the job from run to
      * run (pilltake_v2.lua keeps the job's cache table per target). par
      * holds the kept records; pts: evaluate key -> PEnt *, pls: plan key
@@ -2978,10 +2981,11 @@ static Offs *offsets(Ev *e, double reach) { PB(P_offsets); Offs * r_ = offsets__
 /* sq_read: what square (mx, my) holds, read once per job. */
 static SqV *sq_read__p(Ev *e, double mx, double my) {
     double key = my * 256 + mx;
-    int isnew;
-    HVal *hv = hm_put(e->L, &e->job->sqm, dbits(key), 0, &isnew);
-    if (!isnew) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (SqV *)hv->p; }
-    hv->p = NULL;
+    HVal *hv = hm_find(&e->job->sqm, dbits(key), 0);
+    /* A NULL value would be a read that did not end (a budget kill raised
+     * inside one of the callbacks below). No path makes one now, as the slot
+     * is made after them; a NULL found is read again, not returned. */
+    if (hv && hv->p) { if (e->pcc_run) pcc_mark(e, mx, my, PR_T | PR_P); return (SqV *)hv->p; }
     SqV *v = JNEW(e, SqV);
     v->kind = K_NONE; v->shots = 0; v->pill = 0;
     if (in_map(e, mx, my)) {
@@ -2997,9 +3001,12 @@ static SqV *sq_read__p(Ev *e, double mx, double my) {
             else if (tt == e->T_FOREST && !e->forest_transparent) { v->kind = K_FOREST; v->shots = 1; }
         }
     }
-    /* the slot may have moved while the callbacks ran (a new pill does
-     * not touch sqm, but keep to the rule: look it up again) */
-    hv = hm_find(&e->job->sqm, dbits(key), 0);
+    /* The slot is made only now, after the Lua callbacks (as sqf_get): the
+     * budget kill is a Lua error that can fire inside any of them, and the
+     * job outlives it (a group run keeps its job), so a slot made before
+     * them would stay with no value. */
+    int isnew;
+    hv = hm_put(e->L, &e->job->sqm, dbits(key), 0, &isnew);
     hv->p = v;
     e->sq_reads += 1;
     return v;
@@ -3008,10 +3015,9 @@ static SqV *sq_read(Ev *e, double mx, double my) { PB(P_sq_read); SqV * r_ = sq_
 
 /* The centre wedges of hostile pill X (ctx.cw: once per evaluate). */
 static WSet *centre_wedges__p(Ev *e, int X) {
-    int isnew;
-    HVal *hv = hm_put(e->L, &e->cwm, (uint64_t)X, 0, &isnew);
-    if (!isnew) { if (e->pcc_run) pcc_ref(e, PO_CWM, (uint64_t)pcc_slot_k(e), (uint64_t)X); return (WSet *)hv->p; }
-    hv->p = NULL;
+    HVal *hv = hm_find(&e->cwm, (uint64_t)X, 0);
+    /* NULL: a set that a budget kill left unmade (as sq_read). Make it again. */
+    if (hv && hv->p) { if (e->pcc_run) pcc_ref(e, PO_CWM, (uint64_t)pcc_slot_k(e), (uint64_t)X); return (WSet *)hv->p; }
     Pill *P = PI(e, X);
     PObj *po_ = e->pcc_run ? pcc_push(e, PO_CWM, (uint64_t)pcc_slot_k(e), (uint64_t)X) : NULL;
     if (po_) { po_->x = (int)P->mx; po_->y = (int)P->my; }
@@ -3036,7 +3042,9 @@ static WSet *centre_wedges__p(Ev *e, int X) {
     WSet *set = wedge_set(e, ws, n);
     set->X = X;
     pcc_pop(e, po_);
-    hv = hm_find(&e->cwm, (uint64_t)X, 0);
+    /* the slot is made after the square reads (their Lua callbacks), as sq_read */
+    int isnew;
+    hv = hm_put(e->L, &e->cwm, (uint64_t)X, 0, &isnew);
     hv->p = set;
     return set;
 }
@@ -5960,12 +5968,14 @@ static void ev_release(Ev *e) {
 
 /* A finished evaluate has freed its memory already (l_step); this is for one
  * that was dropped before it finished. Such an evaluate also leaves its job
- * marked busy: clear it, so pc_free can free a kept job. (A job collected in
- * the same cycle still has its block until the next one, so the write is
- * safe.) */
+ * marked busy: clear it, so pc_free can free a kept job. Only when this
+ * evaluate is still the job's owner: a newer evaluate that began on the same
+ * kept job owns the mark now, and pc_free must keep the store it uses. (A
+ * job collected in the same cycle still has its block until the next one,
+ * so the read and the write are safe.) */
 static int ev_gc(lua_State *L) {
     Ev *e = (Ev *)lua_touserdata(L, 1);
-    if (e->job && !e->done) e->job->busy = 0;
+    if (e->job && !e->done && e->job->busy_by == e) { e->job->busy = 0; e->job->busy_by = NULL; }
     ev_release(e);
     return 0;
 }
@@ -7139,7 +7149,7 @@ static void stat_put(lua_State *L, const char *k, double v) { setnum(L, k, v); }
 
 static void push_result__p(Ev *e) {
     lua_State *L = e->L;
-    if (e->job) e->job->busy = 0;
+    if (e->job && e->job->busy_by == e) { e->job->busy = 0; e->job->busy_by = NULL; }
     e->c->mgen++;
     if (e->c->mgen == 0) e->c->mgen = 1;
     lua_newtable(L);
@@ -7337,6 +7347,7 @@ static int l_begin__p(lua_State *L) {
     e->job = j;
     e->job_own = !has_cache;
     j->busy = 1;
+    j->busy_by = e;
     /* PT2_V2_CACHE: the point store needs the job's cache table (a group
      * run) and inp.v2_pcache. The kept job's pills are read again: their
      * place and health now (pilltake_v2.lua drops the cache table when a
@@ -7705,6 +7716,19 @@ static int l_pc_free(lua_State *L) {
     hm_free(&j->pts); hm_free(&j->pls); hm_free(&j->flt);
     ar_free(&j->par);
     job_watch_free(j);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+/* gh_pt2_v2.job_free(job): a group run's own job (not kept in the
+ * PT2_V2_CACHE store) is done: free all its C memory now, not at the job's
+ * GC (Lua does not see this memory, so the GC can come late). A busy job
+ * keeps it. The caller drops its c_job, so no later run uses the job.
+ * Returns true when freed. */
+static int l_job_free(lua_State *L) {
+    Job *j = (Job *)luaL_checkudata(L, 1, "gh_pt2_v2_job_mt");
+    if (j->freed || j->busy) { lua_pushboolean(L, 0); return 1; }
+    job_release(j);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -8456,6 +8480,7 @@ static const luaL_Reg gh_pt2_v2_lib[] = {
     { "area_sig", l_area_sig },
     { "pc_watch_new", l_pc_watch_new },
     { "pc_snap", l_pc_snap },
+    { "job_free", l_job_free },
     { "pc_wsig", l_pc_wsig },
     { "pc_wq", l_pc_wq },
     { "pc_wdiff", l_pc_wdiff },
