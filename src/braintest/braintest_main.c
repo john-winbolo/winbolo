@@ -2793,6 +2793,11 @@ static void printUsage(const char *prog) {
         "                     (C work counts x src/bolo/brain_cost_table.h x the profile\n"
         "                     speed): strong (Ryzen 5 5600, 1.0x, 12 runners), medium\n"
         "                     (i5-6600, 1.27x, 4), weak (i5-3317U, 2.32x, 4).\n"
+        "  --brain-sim-reserve auto|MS  The ms the per-bot target keeps back for the\n"
+        "                     frame's non-brain work. auto (default): 1.5 x the\n"
+        "                     measured envelope + 0.5, clamped 1..6 ms (6 ms for the first\n"
+        "                     50 frames); under --brain-model-clock a fixed reserve per\n"
+        "                     profile. MS = fixed (0..20); 6 = the old fixed reserve.\n"
         "  --max-ticks N      Exit automatically after N ticks (flushes perf log).\n"
         "  --speed-ms N       Tick cadence in ms (snapped to nearest preset; 1 = 20x realtime).\n"
         "  -victim_ids IDS  Comma-sep list of bot ids to flag as test victims\n"
@@ -2920,6 +2925,12 @@ static bool parseArgs(int argc, char **argv) {
                 return 1;
             }
             optNoBotKill = 1;
+        } else if (strcmp(argv[i], "--brain-sim-reserve") == 0 && i + 1 < argc) {
+            if (!botManagerSetSimReserve(argv[++i])) {
+                fprintf(stderr, "--brain-sim-reserve: expected auto or a ms value 0..20 (got '%s')\n",
+                        argv[i]);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--playback-autoplay") == 0) {
             g_playbackAutoplay = 1;
         } else if (strcmp(argv[i], "--max-ticks") == 0 && i + 1 < argc) {
@@ -7807,8 +7818,17 @@ int main(int argc, char *argv[]) {
                         app.playbackMode = false;
                     }
                 } else {
+                    /* The sim reserve's frame sample (-brain-sim-reserve
+                     * auto): this frame's sim + bot tick work, without the
+                     * wait to the next tick or the render. */
+                    Uint64 frameWorkStart = SDL_GetPerformanceCounter();
                     appTickSim(&app);
                     appTickBrain(&app);
+                    if (app.simValid && app.numBots > 0) {
+                        botManagerRecordFrameMs(app.sim,
+                            (double)(SDL_GetPerformanceCounter() - frameWorkStart)
+                                * 1000.0 / (double)SDL_GetPerformanceFrequency());
+                    }
                     recordingCapture(&app);
                     firstBrainSeeded = true;
                     if (!autoPauseDone && serverSimGetTick(app.sim) >= 4) {

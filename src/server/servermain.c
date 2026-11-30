@@ -1014,6 +1014,17 @@ void printArgs() {
   fprintf(stderr, "                i5-6600 (1.27x, 4 runners), weak = i5-3317U (2.32x, 4 runners).\n");
   fprintf(stderr, "                Real CPU and wall ms go to WINBOLO_MODELCLOCK_LOG (default\n");
   fprintf(stderr, "                modelclock.log). Off by default; never for real play.\n");
+  fprintf(stderr, "-brain-sim-reserve auto|<ms> - The ms each frame's per-bot brain target\n");
+  fprintf(stderr, "                keeps back for the frame's non-brain work (sim, serial,\n");
+  fprintf(stderr, "                network, mutex): target = (20 - serial - reserve - 2) x\n");
+  fprintf(stderr, "                runners / bots. auto (the default) measures it: env = the\n");
+  fprintf(stderr, "                frame's non-brain ms, up at once, down 2%% per frame;\n");
+  fprintf(stderr, "                reserve = 1.5 x env + 0.5, clamped to 1..6 ms; 6 ms for\n");
+  fprintf(stderr, "                the first 50 frames of a round. With -brain-model-clock,\n");
+  fprintf(stderr, "                auto is a fixed reserve per profile (1.5 x 0.3 ms x speed\n");
+  fprintf(stderr, "                + 0.5, clamped to 1..6: strong 1.00, medium 1.07, weak\n");
+  fprintf(stderr, "                1.54 ms). <ms> = that fixed reserve (0..20); 6 = the old\n");
+  fprintf(stderr, "                fixed reserve.\n");
   fprintf(stderr, "-asap         - Run game ticks back-to-back instead of one per 20 ms of\n");
   fprintf(stderr, "                wall clock. The simulation is unchanged (same ticks, same\n");
   fprintf(stderr, "                order, same -ticks/-snapinterval counting); it just stops\n");
@@ -2861,6 +2872,16 @@ int main(int argc, char **argv) {
         botManagerSetSlowMoDebug(1);
         fprintf(stderr, "Brain budget kill disabled (1000 ms per-bot budget); "
                         "consecutive-crash kick also suppressed\n");
+      }
+      argNum = findArg(argc, argv, "brain-sim-reserve");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetSimReserve((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-sim-reserve: expected auto or a ms value 0..20 (got '%s')\n",
+                  (char *)argv[argNum]);
+          return 0;
+        }
+        fprintf(stderr, "Brain sim reserve: %s%s\n", (char *)argv[argNum],
+                strcmp((char *)argv[argNum], "auto") == 0 ? "" : " ms (fixed)");
       }
       argNum = findArg(argc, argv, "brain-model-clock");
       if (argNum != ARG_NOT_FOUND) {

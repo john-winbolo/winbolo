@@ -334,10 +334,18 @@ typedef struct BotManager {
     double       lastSerialMs;
 
     /* Wall-clock cost of the most recent dispatched brain-think stage, in
-     * milliseconds. Set per-tick at the end of botManagerTick; reserved
-     * for future refinements (e.g. computing the EWMA from the full
-     * serverInstanceTick instead of approximating it via kReservedSimMs). */
+     * milliseconds. Set per-tick at the end of botManagerTick. The frame
+     * recorder (botManagerRecordFrameMs) takes it off the whole frame's
+     * work to get the frame's non-brain ms for the sim reserve. */
     double       lastBrainPhaseMs;
+    /* Sim reserve (-brain-sim-reserve auto): the envelope of the non-brain
+     * ms per frame (whole frame work minus the brain dispatch: sim, serial,
+     * network, mutex). Up at once to a bigger frame, down 2% per frame
+     * toward a smaller one. reserveFrames counts the frames recorded since
+     * the round start; the first BOT_SIM_RESERVE_WARMUP_FRAMES use the
+     * fixed 6 ms while the envelope collects data. */
+    double       nonBrainEnvMs;
+    uint32_t     reserveFrames;
     /* EWMA of the brain-think stage cost (ms). Display-only — the budget
      * formula reads serialMsEwma, not this. */
     double       brainPhaseMsEwma;
@@ -1071,6 +1079,71 @@ void botManagerFlushBrainLogs(struct ServerSim *sim);
  *       serial stages (snapshot/sync + input send).
  *********************************************************/
 void botManagerRecordSerialMs(struct ServerSim *sim, double ms);
+
+/*********************************************************
+ *NAME:          botManagerSetSimReserve
+ *PURPOSE:
+ *  -brain-sim-reserve auto|<ms> (process-global). The ms
+ *  the per-bot target keeps back for the frame's non-brain
+ *  work (sim, serial, network, mutex).
+ *  "auto" (the default): reserve = clamp(1.5 x env + 0.5,
+ *  1, 6) ms, env = the envelope of the measured non-brain
+ *  ms per frame (up at once, down 2% per frame); 6 ms for
+ *  the first 50 frames of a round. Under the model clock,
+ *  "auto" is a fixed reserve per profile with no wall-clock
+ *  measurement: clamp(1.5 x 300 us x speed + 500 us,
+ *  1000 us, 6000 us).
+ *  "<ms>": that fixed reserve, live and model alike ("6" is
+ *  the old fixed reserve). 0..20.
+ *
+ *RETURNS:
+ *  1 on success, 0 if the text is neither auto nor a ms
+ *  value in range.
+ *********************************************************/
+int  botManagerSetSimReserve(const char *spec);
+
+/*********************************************************
+ *NAME:          botManagerRecordFrameMs
+ *PURPOSE:
+ *  Feed the sim reserve envelope with one running frame's
+ *  whole work ms (no sleep to the next frame). The frame's
+ *  non-brain ms is that minus the frame's brain dispatch
+ *  ms (lastBrainPhaseMs). Producer thread only, once per
+ *  frame that ran the bot tick.
+ *********************************************************/
+void botManagerRecordFrameMs(struct ServerSim *sim, double frameWorkMs);
+
+/*********************************************************
+ *NAME:          botManagerGetSimReserveMs
+ *PURPOSE:
+ *  The sim reserve the next target uses, in ms: the model
+ *  reserve under the model clock, else the live one.
+ *********************************************************/
+double botManagerGetSimReserveMs(const struct ServerSim *sim);
+
+/*********************************************************
+ *NAME:          botManagerSimReserveEnvStep
+ *PURPOSE:
+ *  One envelope step (pure; for tests): up at once to a
+ *  bigger sample, else down 2% of the gap.
+ *********************************************************/
+double botManagerSimReserveEnvStep(double env, double sampleMs);
+
+/*********************************************************
+ *NAME:          botManagerSimReserveFromEnv
+ *PURPOSE:
+ *  reserve = clamp(1.5 x env + 0.5, 1, 6) ms (pure).
+ *********************************************************/
+double botManagerSimReserveFromEnv(double envMs);
+
+/*********************************************************
+ *NAME:          botManagerModelSimReserveUs
+ *PURPOSE:
+ *  The model clock's auto reserve in us for a profile
+ *  speed (pure, integer): clamp(450 x speedMilli / 1000 +
+ *  500, 1000, 6000).
+ *********************************************************/
+uint32_t botManagerModelSimReserveUs(uint32_t speedMilli);
 
 /*********************************************************
  *NAME:          botManagerHasAnyBot

@@ -4605,6 +4605,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lobby_runtime_fixes.c
     tests/unit/test_bot_chat_routing.c
     tests/unit/test_bot_ping.c
+    tests/unit/test_bot_sim_reserve.c
     tests/unit/test_brain_internal_msg_routing.c
     tests/unit/test_subscriber_arm_orphans.c
     tests/unit/test_identity_survives_reset.c
@@ -6108,6 +6109,8 @@ set(_unit_test_names
     internal_msg_skips_inactive_bot_slot
     internal_msg_handles_oversized_body
     internal_msg_null_inputs_are_noop
+    bot_sim_reserve_envelope_and_clamp
+    bot_sim_reserve_auto_warmup_and_round_reset
     alliance_request_flags_addressed
     alliance_request_ignores_other_slot
     phase_lobby_sets_inlobby
