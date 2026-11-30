@@ -407,7 +407,7 @@ float4 blurSource(float2 uv) {
       float4 s = uScene.SampleLevel(uSceneSampler, at, 0.0);
       float amount = uSoftStep.z > 1.5 ? focusAmount(at, abs(s.a))
                                        : sightAmount(at, abs(s.a));
-      sum += float4(min(s.rgb, float3(4.0, 4.0, 4.0)) * amount, amount);
+      sum += float4(clamp(s.rgb, 0.0, 4.0) * amount, amount);
     }
   }
   return sum * 0.25;
@@ -599,6 +599,9 @@ float4 ultraMain(float2 uv) {
   }
   colour += wide * 0.25 * uGrade.x;
   colour *= uPicture.w;
+  /* The grade keeps a colour's balance by its lightness, and would turn
+   * one whose lightness is below nothing bright: there is none. */
+  colour = max(colour, 0.0);
   colour = filmFold(colour, uPicture.z);
 
   if (cloud > 0.0) {

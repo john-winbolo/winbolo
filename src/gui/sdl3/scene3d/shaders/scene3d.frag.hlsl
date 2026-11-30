@@ -2829,6 +2829,12 @@ float4 main(FragmentInput input) : SV_Target0 {
   /* And the point in the model's own space, for ultra quality's wear. */
   float3 localAcross = ddx(input.local);
   float3 localDown = ddy(input.local);
+  /* A vertex's colour is 0..1. With multisampling a pixel only partly
+   * covered by a triangle is shaded at its middle, which may lie well
+   * outside a thin one, a blade of grass or a stalk, where the colour is
+   * carried on past its corners to far below nothing or far over white: it
+   * is held to what a corner can have. */
+  input.colour = saturate(input.colour);
 
   /* A tree's pixel thinned round a tank or a builder, as uFade.y says. */
   float thin = 0.0;
@@ -3951,5 +3957,9 @@ float4 main(FragmentInput input) : SV_Target0 {
     colour.rgb = lerp(colour.rgb, float3(grey, grey, grey),
                       saturate(thin * uFadeAt[0].y));
   }
+  /* Nothing is darker than black. A colour below nothing in any part would
+   * be spread by the glow, and the final pass's grade, which keeps a
+   * colour's balance by its lightness, would turn it bright. */
+  colour.rgb = max(colour.rgb, 0.0);
   return colour;
 }

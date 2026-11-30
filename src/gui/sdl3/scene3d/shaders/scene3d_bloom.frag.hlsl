@@ -41,6 +41,15 @@ cbuffer BloomUniforms : register(b0, space3) {
   float4 uSun;    /* rgb: the sun's colour; w: width over height */
 };
 
+/* A pixel of the scene as the bright part takes it: capped at 8, so one
+ * very bright pixel does not flicker as it moves, and nothing below
+ * nothing or not a number, which the smears would spread into a disc. Of
+ * the two sides of each comparison the number is kept, so a part that is
+ * not a number comes out 0 on Direct3D. */
+float3 usable(float3 c) {
+  return min(max(c, float3(0.0, 0.0, 0.0)), float3(8.0, 8.0, 8.0));
+}
+
 /* Ultra quality's bright part: what is brighter than white, as the plain
  * step takes it, and with the sun near the picture, shafts of its light:
  * the open sky between a pixel and the sun, less where something stands in
@@ -51,9 +60,8 @@ float3 ultraBright(float2 uv) {
   for (int dy = 0; dy < 2; dy++) {
     for (int dx = 0; dx < 2; dx++) {
       float2 at = uv + (float2(dx, dy) * 2.0 - 1.0) * uParams.xy;
-      float3 c = uSource.SampleLevel(uSampler, at, 0.0).rgb;
+      float3 c = usable(uSource.SampleLevel(uSampler, at, 0.0).rgb);
       float bright = max(c.r, max(c.g, c.b));
-      c = min(c, float3(8.0, 8.0, 8.0));
       sum += c * smoothstep(uParams.w, uParams.w + 0.7, bright);
     }
   }
@@ -162,10 +170,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     for (int dy = 0; dy < 2; dy++) {
       for (int dx = 0; dx < 2; dx++) {
         float2 at = input.uv + (float2(dx, dy) * 2.0 - 1.0) * uParams.xy;
-        float3 c = uSource.SampleLevel(uSampler, at, 0.0).rgb;
+        /* One very bright pixel must not flicker as it moves: capped
+         * (usable). */
+        float3 c = usable(uSource.SampleLevel(uSampler, at, 0.0).rgb);
         float bright = max(c.r, max(c.g, c.b));
-        /* One very bright pixel must not flicker as it moves: cap it. */
-        c = min(c, float3(8.0, 8.0, 8.0));
         sum += c * smoothstep(uParams.w, uParams.w + 0.7, bright);
       }
     }

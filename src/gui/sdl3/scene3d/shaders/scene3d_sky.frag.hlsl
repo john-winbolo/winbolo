@@ -268,7 +268,8 @@ float3 sunHue() {
 float facingRound(float3 dir, float3 way) {
   float2 a = dir.xz / max(length(dir.xz), 1e-4);
   float2 b = way.xz / max(length(way.xz), 1e-4);
-  return 0.5 + 0.5 * dot(a, b);
+  /* Held to 0..1: a rounding just under 0 would be raised to a power. */
+  return saturate(0.5 + 0.5 * dot(a, b));
 }
 
 /* The air: the plain sky's horizon and overhead colours, made deeper
