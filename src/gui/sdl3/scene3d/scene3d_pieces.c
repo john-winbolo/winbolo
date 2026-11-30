@@ -63,6 +63,9 @@
  *    rubble_heap     a rubble square
  *    rubble_wall     a rubble square in the line of a wall,
  *                    the wall east to west
+ *  and the ground cover's, each standing in for one of the
+ *  small things the ground builder scatters (scene3d_ground.c,
+ *  coverBuild has what each is built as).
  *********************************************************/
 
 #include "scene3d_pieces.h"
@@ -80,6 +83,10 @@ static const struct {
   { name, SCENE3D_PIECE_##colour, lies },
   SCENE3D_PIECE_LIST(PIECE_ROW)
 #undef PIECE_ROW
+#define COVER_ROW(key, name, word, grounds) \
+  { name, SCENE3D_PIECE_CLASS_RISE, false },
+  SCENE3D_COVER_LIST(COVER_ROW)
+#undef COVER_ROW
 };
 
 static const char *const kClassWords[SCENE3D_PIECE_CLASSES] = {
@@ -113,6 +120,14 @@ const char *scene3dPieceWeatherName(int weather) {
 int scene3dPieceWeatherPart(int weather) {
   if (weather <= 0 || weather >= SCENE3D_PIECE_WEATHERS) return 0;
   return kWeathers[weather].part;
+}
+
+bool scene3dPieceIsCover(int piece) {
+  return piece >= SCENE3D_PIECE_BUILDINGS && piece < SCENE3D_PIECES;
+}
+
+int scene3dPieceCoverKind(int piece) {
+  return scene3dPieceIsCover(piece) ? piece - SCENE3D_PIECE_BUILDINGS : -1;
 }
 
 int scene3dPieceWeatherOf(int piece, int colourClass) {
@@ -249,11 +264,15 @@ bool scene3dPieceFile(int piece, int variant, char *out, int size) {
       variant >= SCENE3D_PIECE_VARIANTS) {
     return false;
   }
-  if (variant == 0) {
-    n = snprintf(out, (size_t)size, "3d/build_%s.glb", kPieces[piece].name);
-  } else {
-    n = snprintf(out, (size_t)size, "3d/build_%s_%d.glb", kPieces[piece].name,
-                 variant + 1);
+  {
+    const char *kind = scene3dPieceIsCover(piece) ? "cover" : "build";
+    if (variant == 0) {
+      n = snprintf(out, (size_t)size, "3d/%s_%s.glb", kind,
+                   kPieces[piece].name);
+    } else {
+      n = snprintf(out, (size_t)size, "3d/%s_%s_%d.glb", kind,
+                   kPieces[piece].name, variant + 1);
+    }
   }
   return n > 0 && n < size;
 }
@@ -263,6 +282,30 @@ bool scene3dPieceFile(int piece, int variant, char *out, int size) {
 #define PIECE_SLACK 0.08f
 #define PIECE_LOW   (-1.0f)
 #define PIECE_HIGH  2.0f
+
+/* A ground cover piece: within SCENE3D_COVER_REACH of its foot each way,
+   from a little under the ground to SCENE3D_COVER_TALLEST. */
+#define COVER_LOW (-0.10f)
+
+static bool coverSizeCheck(const Scene3dMesh *m, const char **reason) {
+  uint32_t i;
+  for (i = 0; i < m->vertCount; i++) {
+    const float *p = m->verts[i].pos;
+    if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2])) {
+      *reason = "the model is not finite";
+      return false;
+    }
+    if (fabsf(p[0]) > SCENE3D_COVER_REACH || fabsf(p[2]) > SCENE3D_COVER_REACH) {
+      *reason = "it reaches further from its foot than ground cover may";
+      return false;
+    }
+    if (p[1] < COVER_LOW || p[1] > SCENE3D_COVER_TALLEST) {
+      *reason = "it stands taller, or goes further down, than ground cover may";
+      return false;
+    }
+  }
+  return true;
+}
 
 bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason) {
   return scene3dPieceSizeCheckOf(-1, m, reason);
@@ -280,6 +323,7 @@ bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
     *reason = "the model is empty";
     return false;
   }
+  if (scene3dPieceIsCover(piece)) return coverSizeCheck(m, reason);
   for (i = 0; i < m->vertCount; i++) {
     const float *p = m->verts[i].pos;
     if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2])) {
@@ -379,4 +423,94 @@ void scene3dBuildingsHold(Scene3dBuildings *b) {
           SCENE3D_BUILD_WEATHER_MAX);
   holdFloat(&b->pieceWeatheringAmount, SCENE3D_BUILD_WEATHERING_MIN,
             SCENE3D_BUILD_WEATHERING_MAX);
+}
+
+/* ---- ground cover ---- */
+
+static const struct {
+  const char *word;
+  uint32_t    grounds;
+} kCover[SCENE3D_COVERS] = {
+#define COVER_KIND(key, name, word, grounds) { word, grounds },
+  SCENE3D_COVER_LIST(COVER_KIND)
+#undef COVER_KIND
+};
+
+/* Per kind, in SCENE3D_COVER_LIST's order: how many stand on a square of
+   ground given by a skin, and the size its piece is made at. */
+static const float kCoverRate[SCENE3D_COVERS] = {
+  1.5f, 0.6f, 0.7f, 0.4f, 0.25f, 0.6f, 0.5f, 0.3f,
+  1.0f, 2.5f, 1.0f, 0.5f, 0.12f, 0.4f, 4.0f
+};
+static const float kCoverNominal[SCENE3D_COVERS] = {
+  0.145f, 0.0775f, 0.075f, 0.235f, 0.065f, 0.075f, 0.0455f, 0.07f,
+  0.085f, 0.20f,   0.08f,  0.09f,  0.18f,  0.08f,  0.0345f
+};
+
+static const char *const kCoverGroundWords[SCENE3D_COVER_GROUNDS] = {
+#define COVER_GROUND_WORD(key, word) word,
+  SCENE3D_COVER_GROUND_LIST(COVER_GROUND_WORD)
+#undef COVER_GROUND_WORD
+};
+
+const char *scene3dCoverWord(int kind) {
+  if (kind < 0 || kind >= SCENE3D_COVERS) return NULL;
+  return kCover[kind].word;
+}
+
+const char *scene3dCoverGroundWord(int ground) {
+  if (ground < 0 || ground >= SCENE3D_COVER_GROUNDS) return NULL;
+  return kCoverGroundWords[ground];
+}
+
+uint32_t scene3dCoverGroundsBuiltIn(int kind) {
+  if (kind < 0 || kind >= SCENE3D_COVERS) return 0u;
+  return kCover[kind].grounds;
+}
+
+float scene3dCoverRate(int kind) {
+  if (kind < 0 || kind >= SCENE3D_COVERS) return 0.0f;
+  return kCoverRate[kind];
+}
+
+float scene3dCoverNominal(int kind) {
+  if (kind < 0 || kind >= SCENE3D_COVERS) return 1.0f;
+  return kCoverNominal[kind];
+}
+
+const Scene3dCover kScene3dCoverBuiltIn = { {
+#define COVER_BUILT_IN(key, name, word, grounds) { 1.0f, 1.0f, 1.0f, grounds },
+  SCENE3D_COVER_LIST(COVER_BUILT_IN)
+#undef COVER_BUILT_IN
+} };
+
+void scene3dCoverBuiltIn(Scene3dCover *out) {
+  int k;
+  if (out == NULL) return;
+  memset(out, 0, sizeof(*out));
+  for (k = 0; k < SCENE3D_COVERS; k++) {
+    out->kind[k].density = 1.0f;
+    out->kind[k].size = 1.0f;
+    out->kind[k].spread = 1.0f;
+    out->kind[k].grounds = kCover[k].grounds;
+  }
+}
+
+bool scene3dCoverIsBuiltIn(const Scene3dCover *c) {
+  Scene3dCover builtIn;
+  if (c == NULL) return true;
+  scene3dCoverBuiltIn(&builtIn);
+  return memcmp(c, &builtIn, sizeof(builtIn)) == 0;
+}
+
+void scene3dCoverHold(Scene3dCover *c) {
+  int k;
+  if (c == NULL) return;
+  for (k = 0; k < SCENE3D_COVERS; k++) {
+    Scene3dCoverRule *r = &c->kind[k];
+    holdFloat(&r->density, SCENE3D_COVER_DENSITY_MIN, SCENE3D_COVER_DENSITY_MAX);
+    holdFloat(&r->size, SCENE3D_COVER_SIZE_MIN, SCENE3D_COVER_SIZE_MAX);
+    holdFloat(&r->spread, SCENE3D_COVER_SPREAD_MIN, SCENE3D_COVER_SPREAD_MAX);
+    r->grounds &= (1u << SCENE3D_COVER_GROUNDS) - 1u;
+  }
 }

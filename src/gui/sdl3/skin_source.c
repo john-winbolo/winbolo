@@ -715,6 +715,7 @@ static void skinInfoClear(SkinInfo *info) {
     skinScene3dClear(&info->scene3d);
     skinScene3dPaletteClear(&info->scene3dPalette);
     skinScene3dBuildingsClear(&info->scene3dBuildings);
+    skinScene3dCoverClear(&info->scene3dCover);
 }
 
 /* The [MapPalette] keys, and where each one lands. */
@@ -804,7 +805,8 @@ typedef enum {
     INI_SECTION_MAP_PALETTE,
     INI_SECTION_SCENE3D,
     INI_SECTION_SCENE3D_PALETTE,
-    INI_SECTION_SCENE3D_BUILDINGS
+    INI_SECTION_SCENE3D_BUILDINGS,
+    INI_SECTION_SCENE3D_COVER
 } IniSection;
 
 static void parseSkinIni(char *text, SkinInfo *out) {
@@ -845,6 +847,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
                 section = INI_SECTION_SCENE3D_PALETTE;
             } else if (SDL_strncasecmp(line, "[Scene3dBuildings]", 18) == 0) {
                 section = INI_SECTION_SCENE3D_BUILDINGS;
+            } else if (SDL_strncasecmp(line, "[Scene3dCover]", 14) == 0) {
+                section = INI_SECTION_SCENE3D_COVER;
             } else {
                 section = INI_SECTION_OTHER;
             }
@@ -873,6 +877,8 @@ static void parseSkinIni(char *text, SkinInfo *out) {
             skinScene3dPaletteApplyKey(&out->scene3dPalette, k, v);
         } else if (section == INI_SECTION_SCENE3D_BUILDINGS) {
             skinScene3dBuildingsApplyKey(&out->scene3dBuildings, k, v);
+        } else if (section == INI_SECTION_SCENE3D_COVER) {
+            skinScene3dCoverApplyKey(&out->scene3dCover, k, v);
         } else if (SDL_strcasecmp(k, "Name") == 0) {
             SDL_strlcpy(out->name, v, sizeof(out->name));
         } else if (SDL_strcasecmp(k, "Author") == 0) {

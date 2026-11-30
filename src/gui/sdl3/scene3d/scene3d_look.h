@@ -164,6 +164,11 @@ typedef struct Scene3dLook {
    * from the built-in. */
   bool                 haveBuildings;
   Scene3dBuildings     buildings;
+  /* How its ground cover grows: the built-in ways but for the entries the
+   * skin's [Scene3dCover] names, and whether those differ from the
+   * built-in. */
+  bool                 haveCover;
+  Scene3dCover         cover;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north
@@ -206,6 +211,16 @@ void scene3dLookSetBuildings(Scene3dLook *look,
 
 /* The rules a look lays its buildings out by, NULL for the built-in ones. */
 const Scene3dBuildings *scene3dLookBuildings(const Scene3dLook *look);
+
+/* Puts a skin's [Scene3dCover] section into a look: the built-in ways with
+ * each entry the section names in their place, held to their ranges. NULL,
+ * or a section that names nothing, leaves the built-in ways. */
+struct SkinScene3dCover;
+void scene3dLookSetCover(Scene3dLook *look,
+                         const struct SkinScene3dCover *skin);
+
+/* How a look's ground cover grows, NULL for the built-in ways. */
+const Scene3dCover *scene3dLookCover(const Scene3dLook *look);
 
 /* The palette a look draws in, NULL for the built-in one. */
 const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look);

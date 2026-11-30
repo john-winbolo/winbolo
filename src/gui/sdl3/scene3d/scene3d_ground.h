@@ -405,6 +405,10 @@ typedef struct Scene3dGroundSeen {
      1; the built-in ones otherwise: scene3dGroundSeenSetBuildings. */
   uint8_t              haveBuildings;
   Scene3dBuildings     buildings;
+  /* How its chunks' ground cover grows, when haveCover is 1; the built-in
+     ways otherwise: scene3dGroundSeenSetCover. */
+  uint8_t              haveCover;
+  Scene3dCover         cover;
   /* The building pieces its chunks take from the skin's model builder
      (modelFn), all 0, as a zeroed record has, for none:
      scene3dGroundSeenSetPieces. */
@@ -472,6 +476,16 @@ void scene3dGroundSetPalette(const Scene3dPalette *palette);
 bool scene3dGroundSeenSetBuildings(Scene3dGroundSeen *seen,
                                    const Scene3dBuildings *buildings);
 void scene3dGroundSetBuildings(const Scene3dBuildings *buildings);
+
+/* How the ground cover of the chunks built with this record grows
+ * (Scene3dCover in scene3d_pieces.h): a copy of cover, or the built-in ways
+ * for NULL, with which every chunk is built exactly as before. A reset keeps
+ * them. True when they are not what they were, and every chunk built with
+ * the record is then out of date. scene3dGroundSetCover is the same for
+ * chunks built with no record. */
+bool scene3dGroundSeenSetCover(Scene3dGroundSeen *seen,
+                               const Scene3dCover *cover);
+void scene3dGroundSetCover(const Scene3dCover *cover);
 
 /* The building pieces a skin gives (scene3d_pieces.h) that the painted
  * chunks built with this record build through its model builder
@@ -834,6 +848,20 @@ typedef struct Scene3dGroundCapture {
 bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
                                const uint8_t *heights,
                                const Scene3dGroundCapture *want);
+
+/* Builds one thing of a kind of ground cover (SCENE3D_COVER_*) as the
+ * miniature look does, the variant-th of its kind, and puts it in out,
+ * emptied first, as a cover piece is made (scene3d_pieces.h): its foot at
+ * the origin, at the size the piece is made at. Every colour it would take
+ * from the ground is built from colours[] in place: its low, tip and inner
+ * colour, times its own shade. A vertex that sways is in the tuft material,
+ * the rest plain. False where memory ran out. */
+bool scene3dGroundCaptureCover(Scene3dMesh *out, int kind, int variant,
+                               const uint8_t colours[3][3]);
+
+/* The low, tip and inner colours a kind of ground cover is built in with
+ * the built-in palette and colours, at full shade and untinted. */
+void scene3dGroundCoverColours(int kind, uint8_t out[3][3]);
 
 #ifdef __cplusplus
 }

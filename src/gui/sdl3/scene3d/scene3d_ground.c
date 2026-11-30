@@ -144,6 +144,14 @@ typedef struct GroundScratch {
   /* Where each of a piece's vertices went, UINT32_MAX for one left out. */
   uint32_t   *pieceMap;
   uint32_t    pieceMapCap;
+  /* A skin's ground cover pieces, each kind's variants read once for each
+     build, the same read for their shades, how tall each stands, and
+     whether it is read: 0 not yet, 1 read, 2 the builder's copies lack it
+     for now, -1 the builder builds nothing for it. */
+  Scene3dMesh cover[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
+  Scene3dMesh coverRef[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
+  float       coverTop[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
+  signed char coverRead[SCENE3D_COVERS][SCENE3D_PIECE_VARIANTS];
   /* White water round the miniature look's rocks in the water, put in the
      chunk's mesh after all of its water, so that no water is drawn over it. */
   Scene3dMesh shoreFoam;
@@ -628,6 +636,40 @@ static const Scene3dBuildings *layoutOf(const Scene3dGroundSeen *seen) {
                                     : &kScene3dBuildingsBuiltIn;
   }
   return gHaveProcessLayout ? &gProcessLayout : &kScene3dBuildingsBuiltIn;
+}
+
+/* How the ground cover of the chunk being built grows, as the layout is. */
+static GROUND_THREAD const Scene3dCover *gCover = &kScene3dCoverBuiltIn;
+static Scene3dCover gProcessCover;
+static bool gHaveProcessCover = false;
+
+void scene3dGroundSetCover(const Scene3dCover *cover) {
+  gHaveProcessCover = cover != NULL;
+  if (cover != NULL) gProcessCover = *cover;
+}
+
+bool scene3dGroundSeenSetCover(Scene3dGroundSeen *seen,
+                               const Scene3dCover *cover) {
+  const Scene3dCover *was;
+  const Scene3dCover *now;
+  if (seen == NULL) return false;
+  was = seen->haveCover == 1 ? &seen->cover : &kScene3dCoverBuiltIn;
+  now = cover != NULL ? cover : &kScene3dCoverBuiltIn;
+  if (memcmp(was, now, sizeof(*now)) == 0) return false;
+  if (cover != NULL) {
+    seen->cover = *cover;
+    seen->haveCover = 1;
+  } else {
+    seen->haveCover = 0;
+  }
+  return true;
+}
+
+static const Scene3dCover *coverOf(const Scene3dGroundSeen *seen) {
+  if (seen != NULL) {
+    return seen->haveCover == 1 ? &seen->cover : &kScene3dCoverBuiltIn;
+  }
+  return gHaveProcessCover ? &gProcessCover : &kScene3dCoverBuiltIn;
 }
 
 /* The building pieces the chunk being built takes from its model builder:
@@ -9546,13 +9588,269 @@ static bool addSpike(Scene3dMesh *out, float x, float y, float z, float half,
   return true;
 }
 
+/* Added to what a SCENE3D_MATERIAL_TUFT vertex carries, this has the wind
+ * sway it, more the higher it stands over the point it shrinks into: grass,
+ * reeds, flowers, ferns and bushes in the miniature look, and never a stone.
+ * scene3d.vert.hlsl reads it back. */
+#define U_TUFT_SWAY 8.0f
+
+/* ---- ground cover from a skin's pieces ----
+ *
+ * Each small thing on the ground is of a kind (SCENE3D_COVER_* in
+ * scene3d_pieces.h). Where the skin gives a piece for its kind, the piece is
+ * put where the built-in would stand, turned and scaled as it would be and
+ * coloured as it would be; where it does not, the built-in is built. How
+ * many of each kind, how big, how spread out and on what ground are the
+ * skin's ways (gCover), which built in change nothing. */
+
+/* Where one thing of ground cover stands, and its colours: its foot, its
+ * turn, how much bigger than its piece is made it is, the low, tip and inner
+ * colours its classes take, tinted, and how near the eye it is drawn from
+ * (0 for as far as the rest, ultraNearOnly). */
+typedef struct CoverAt {
+  float   x, y, z;
+  float   turn;
+  float   scale;
+  uint8_t low[4], tip[4], inner[4];
+  float   drop;
+} CoverAt;
+
+/* The colours a capture for Scene3dExport builds in (scene3dGroundCaptureCover),
+ * NULL otherwise: what ultraBladeColours gives every blade in place of the
+ * grass's. */
+static GROUND_THREAD const uint8_t (*gCoverCapture)[3] = NULL;
+
+static bool coverOn(int kind, int ground) {
+  return (gCover->kind[kind].grounds & (1u << ground)) != 0u;
+}
+
+/* 0..1 from a hash, never 1, apart from hashUnit's bits. */
+static float coverUnit(uint32_t h) {
+  return (float)((h >> 9) & 0xFFFFu) / 65536.0f;
+}
+
+/* How many of a kind stand where the built-in has n: n by the skin's
+ * density, a fraction of one more on some squares by hash. */
+static int coverCount(int kind, int n, uint32_t h) {
+  float d = gCover->kind[kind].density;
+  int got;
+  if (d == 1.0f) return n;
+  got = (int)floorf((float)n * d + coverUnit(h));
+  return got < 0 ? 0 : got;
+}
+
+/* The odds of one of a kind standing where the built-in's are p. */
+static float coverOdds(int kind, float p) {
+  float d = gCover->kind[kind].density;
+  if (d == 1.0f) return p;
+  p *= d;
+  return p > 1.0f ? 1.0f : p;
+}
+
+/* What the built-in's sizes are times, for a kind whose tallest is `tall`
+ * built in: the skin's size, held so that it stands no taller than
+ * SCENE3D_COVER_TALLEST. */
+static float coverScale(int kind, float tall) {
+  float s = gCover->kind[kind].size;
+  if (s == 1.0f) return 1.0f;
+  if (tall * s > SCENE3D_COVER_TALLEST) s = SCENE3D_COVER_TALLEST / tall;
+  return s;
+}
+
+/* Where on its square a thing stands, moved in towards the middle or out
+ * by the skin's spread, and kept on the square. */
+static void coverSpot(int kind, float *fx, float *fz) {
+  float sp = gCover->kind[kind].spread;
+  if (sp == 1.0f) return;
+  *fx = 0.5f + (*fx - 0.5f) * sp;
+  *fz = 0.5f + (*fz - 0.5f) * sp;
+  if (*fx < 0.02f) *fx = 0.02f;
+  if (*fx > 0.98f) *fx = 0.98f;
+  if (*fz < 0.02f) *fz = 0.02f;
+  if (*fz > 0.98f) *fz = 0.98f;
+}
+
+/* Reads variant v of a kind's piece into the build's scratch, once. */
+static signed char coverReadOnce(GroundScratch *scratch, int kind, int v) {
+  int param = SCENE3D_COVER_PIECE(kind) * SCENE3D_PIECE_VARIANTS + v;
+  Scene3dMesh *m = &scratch->cover[kind][v], *r = &scratch->coverRef[kind][v];
+  int got, ref;
+  uint32_t i;
+  float top = 0.0f;
+  if (scratch->coverRead[kind][v] != 0) return scratch->coverRead[kind][v];
+  scene3dMeshClear(m);
+  scene3dMeshClear(r);
+  /* No image: a cover piece is drawn in its vertex colours. */
+  got = callModel(m, SCENE3D_GLTF_PIECE, param, NULL, NULL);
+  ref = callModel(r, SCENE3D_GLTF_PIECE_REF, param, NULL, NULL);
+  if (got == MODEL_FAILED || m->vertCount == 0) {
+    scratch->coverRead[kind][v] = -1;
+  } else if (got == MODEL_WANTED || ref == MODEL_WANTED) {
+    scratch->coverRead[kind][v] = 2;
+  } else {
+    for (i = 0; i < m->vertCount; i++) {
+      if (m->verts[i].pos[1] > top) top = m->verts[i].pos[1];
+    }
+    scratch->coverTop[kind][v] = top > 0.001f ? top : 0.001f;
+    scratch->coverRead[kind][v] = 1;
+  }
+  return scratch->coverRead[kind][v];
+}
+
+/* Whether the skin gives a kind's piece for the chunk being built. */
+static bool coverGiven(int kind) {
+  return gCapture == NULL && pieceGiven(SCENE3D_COVER_PIECE(kind));
+}
+
+/* Puts the skin's piece for a kind in at `at`, the variant hash picks: true
+ * where the skin gives the kind, and the square builds none of its own
+ * there; false where the built-in is to be built. A piece the builder's
+ * copies lack for now is left out, and the chunk built again (callModel).
+ * *ok goes false where memory ran out. */
+static bool coverTake(Scene3dMesh *out, GroundScratch *scratch, int kind,
+                      uint32_t hash, const CoverAt *at, bool *ok) {
+  int piece = SCENE3D_COVER_PIECE(kind), v;
+  signed char state;
+  const Scene3dMesh *m, *r;
+  float s, c, sn, top;
+  bool shades;
+  uint32_t i, base;
+  if (!coverGiven(kind)) return false;
+  v = (int)(hash % (uint32_t)gPieces->variants[piece]);
+  state = coverReadOnce(scratch, kind, v);
+  if (state < 0) return false;
+  if (state == 2) return true;
+  m = &scratch->cover[kind][v];
+  r = &scratch->coverRef[kind][v];
+  shades = r->vertCount == m->vertCount;
+  top = scratch->coverTop[kind][v];
+  s = at->scale;
+  if (top * s > SCENE3D_COVER_TALLEST) s = SCENE3D_COVER_TALLEST / top;
+  c = cosf(at->turn);
+  sn = sinf(at->turn);
+  if (!scene3dMeshReserve(out, m->vertCount, m->indexCount)) {
+    *ok = false;
+    return true;
+  }
+  base = out->vertCount;
+  for (i = 0; i < m->vertCount; i++) {
+    const Scene3dVertex *p = &m->verts[i];
+    Scene3dVertex *o = &out->verts[out->vertCount++];
+    float px = p->pos[0] * s, pz = p->pos[2] * s;
+    float nx = p->normal[0], ny = p->normal[1], nz = p->normal[2], len, up;
+    bool sways = gMiniature && SCENE3D_VERTEX_NAMED(p) &&
+                 SCENE3D_VERTEX_MATERIAL(p->tag[0]) ==
+                     SCENE3D_MATERIAL_TUFT;
+    int flags, cls, weather, k;
+    bool shows;
+    const uint8_t *colour;
+    uint8_t mix[3];
+    o->pos[0] = at->x + px * c - pz * sn;
+    o->pos[1] = at->y + p->pos[1] * s;
+    o->pos[2] = at->z + px * sn + pz * c;
+    len = sqrtf(nx * nx + ny * ny + nz * nz);
+    if (len < 1e-12f) {
+      nx = 0.0f;
+      ny = 1.0f;
+      nz = 0.0f;
+      len = 1.0f;
+    }
+    o->normal[0] = (nx * c - nz * sn) / len;
+    o->normal[1] = ny / len;
+    o->normal[2] = (nx * sn + nz * c) / len;
+    o->uv[0] = SCENE3D_UV_NONE;
+    o->uv[1] = at->drop > 0.0f ? -1.0f - at->drop : SCENE3D_UV_NONE;
+    up = o->pos[1] - (at->y - 0.02f);
+    o->tag[0] = SCENE3D_MATERIAL_TUFT +
+                SCENE3D_LEAF_ANCHOR(o->pos[0] - at->x, o->pos[2] - at->z);
+    o->tag[1] = (up > 0.0f ? up : 0.0f) + (sways ? U_TUFT_SWAY : 0.0f);
+    pieceRefOf(r, shades, i, 0u, &flags, &cls, &weather, &shows);
+    if (cls == SCENE3D_PIECE_CLASS_LOW) {
+      colour = at->low;
+    } else if (cls == SCENE3D_PIECE_CLASS_TIP) {
+      colour = at->tip;
+    } else if (cls == SCENE3D_PIECE_CLASS_INNER) {
+      colour = at->inner;
+    } else {
+      /* Rise, and team, and a building's class: low at the foot to tip at
+         the top. */
+      float t = p->pos[1] / top;
+      t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+      for (k = 0; k < 3; k++) {
+        float mv = (float)at->low[k] +
+                   ((float)at->tip[k] - (float)at->low[k]) * t;
+        mix[k] = (uint8_t)(mv + 0.5f);
+      }
+      colour = mix;
+    }
+    for (k = 0; k < 3; k++) {
+      float rgb = (float)p->rgba[k];
+      if (shades && cls < SCENE3D_PIECE_CLASSES) {
+        /* The class's colour where white was itself, moved towards white or
+           black as the part's shade was (addPieceNow). */
+        float black = (float)r->verts[i].rgba[k];
+        rgb = (float)colour[k] * (rgb - black) / 255.0f + black;
+      }
+      o->rgba[k] = (uint8_t)(rgb >= 255.0f ? 255.0f : rgb < 0.0f ? 0.0f
+                                                             : rgb + 0.5f);
+    }
+    o->rgba[3] = p->rgba[3];
+  }
+  for (i = 0; i < m->indexCount; i++) {
+    out->indices[out->indexCount++] = base + m->indices[i];
+  }
+  return true;
+}
+
+/* A CoverAt with its foot, turn, scale and two colours, and the third the
+ * same as the tip. */
+static void coverAt(CoverAt *at, float x, float y, float z, float turn,
+                    float scale, const uint8_t low[4], const uint8_t tip[4]) {
+  at->x = x;
+  at->y = y;
+  at->z = z;
+  at->turn = turn;
+  at->scale = scale;
+  memcpy(at->low, low, 4);
+  memcpy(at->tip, tip, 4);
+  memcpy(at->inner, tip, 4);
+  at->drop = 0.0f;
+}
+
+/* Things of each kind a skin has grow on ground the built-in has none of
+ * them on, at places of their own (coverExtra, after the miniature look's
+ * small things). */
+static bool coverExtra(Scene3dMesh *out, GroundScratch *scratch, int ground,
+                       int mx, int my, const SoftCtx *soft,
+                       const float corner[4], const uint8_t tint[4]);
+
+/* The ground a square of this kind is, for its cover; -1 for none. */
+static int coverGroundOf(Scene3dGroundKind kind) {
+  switch (kind) {
+    case SCENE3D_GROUND_GRASS:
+      return SCENE3D_COVER_GROUND_GRASS;
+    case SCENE3D_GROUND_SWAMP:
+      return SCENE3D_COVER_GROUND_SWAMP;
+    case SCENE3D_GROUND_FOREST:
+      return SCENE3D_COVER_GROUND_FOREST;
+    case SCENE3D_GROUND_RUBBLE:
+      return SCENE3D_COVER_GROUND_RUBBLE;
+    case SCENE3D_GROUND_ROAD:
+      return SCENE3D_COVER_GROUND_ROAD;
+    case SCENE3D_GROUND_CRATER:
+      return SCENE3D_COVER_GROUND_CRATER;
+    default:
+      return -1;
+  }
+}
+
 /* The small things that stand on open ground, drawn only from close by
  * (SCENE3D_MATERIAL_TUFT): tufts on grass, with a flower here and there,
  * reeds in swamp, and stones at the foot of a cliff. None is as tall as a
  * builder or wide enough to hide a mine, and a square with a mine has none.
  * At most twenty one triangles to a square and about four on average. */
-static bool addGroundDetail(Scene3dMesh *out, bool detail,
-                            const GroundSquare *mine,
+static bool addGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
+                            bool detail, const GroundSquare *mine,
                             const GroundSquare next[8], uint8_t flags,
                             const float corner[4], const SoftCtx *soft,
                             const uint8_t tint[4]) {
@@ -9570,6 +9868,7 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
   uint8_t low[4], tip[4];
   bool ok = true;
   int count, i;
+  CoverAt at;
 
   if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
   follow(tuftLowRgb, kTuftLowBuiltIn, kBuiltIn.grass, gColours->grass);
@@ -9580,71 +9879,114 @@ static bool addGroundDetail(Scene3dMesh *out, bool detail,
 #define DETAIL_Y(fx, fz)                                         \
   (soft != NULL ? softHeightIn(soft, mx, my, (fx), (fz))         \
                 : withinSquare(corner, (fx), (fz)))
-  if (mine->kind == SCENE3D_GROUND_SWAMP) {
+  if (mine->kind == SCENE3D_GROUND_SWAMP &&
+      coverOn(SCENE3D_COVER_REED, SCENE3D_COVER_GROUND_SWAMP)) {
     /* Reeds: on two squares in three, a clump of two or three. */
-    if (hashUnit(h) > 0.66f) return true;
-    count = 2 + (int)((h >> 9) & 1u);
-    for (i = 0; i < count && ok; i++) {
-      uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
-      float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
-      float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
-      shaded(low, reedLowRgb, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
-      shaded(tip, reedTipRgb, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
-      ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
-                    0.026f, 0.14f + 0.08f * hashUnit(hr >> 11),
-                    (hashUnit(hr >> 4) - 0.5f) * 0.07f,
-                    (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
-                    low, tip);
+    float sc = coverScale(SCENE3D_COVER_REED, 0.22f);
+    if (hashUnit(h) <= coverOdds(SCENE3D_COVER_REED, 0.66f)) {
+      count = coverCount(SCENE3D_COVER_REED, 2 + (int)((h >> 9) & 1u), h);
+      for (i = 0; i < count && ok; i++) {
+        uint32_t hr = hashSquare(mx, my, 59u + (uint32_t)i);
+        float fx = 0.2f + 0.6f * hashUnit(h >> 3) + (hashUnit(hr) - 0.5f) * 0.16f;
+        float fz = 0.2f + 0.6f * hashUnit(h >> 7) + (hashUnit(hr >> 6) - 0.5f) * 0.16f;
+        float tall = (0.14f + 0.08f * hashUnit(hr >> 11)) * sc;
+        coverSpot(SCENE3D_COVER_REED, &fx, &fz);
+        shaded(low, reedLowRgb, 0.9f + 0.2f * hashUnit(hr >> 3), tint);
+        shaded(tip, reedTipRgb, 0.9f + 0.2f * hashUnit(hr >> 9), tint);
+        coverAt(&at, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hr) * PI_F,
+                tall / scene3dCoverNominal(SCENE3D_COVER_REED), low, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_REED, hr, &at, &ok)) {
+          continue;
+        }
+        ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+                      0.026f * sc, tall, (hashUnit(hr >> 4) - 0.5f) * 0.07f,
+                      (hashUnit(hr >> 8) - 0.5f) * 0.07f, hashUnit(hr) * PI_F,
+                      low, tip);
+      }
     }
   } else if (mine->kind == SCENE3D_GROUND_GRASS) {
     /* Stones where a neighbour stands a cliff above. */
-    for (i = 0; i < 4 && ok; i++) {
+    float sc = coverScale(SCENE3D_COVER_STONE, 0.085f * 0.9f);
+    for (i = 0; i < 4 && ok &&
+                coverOn(SCENE3D_COVER_STONE, SCENE3D_COVER_GROUND_GRASS);
+         i++) {
       uint32_t hs = hashSquare(mx, my, 67u + (uint32_t)i);
       float fx, fz, size;
       if (next[i].kind == SCENE3D_GROUND_UNSEEN ||
           next[i].height - mine->height <= SCENE3D_CLIFF_STEP ||
-          hashUnit(hs) > 0.6f) {
+          hashUnit(hs) > coverOdds(SCENE3D_COVER_STONE, 0.6f)) {
         continue;
       }
       fx = 0.5f + (float)kEdges[i].dx * 0.24f + (hashUnit(hs >> 4) - 0.5f) * 0.4f *
                                                     (kEdges[i].dx == 0 ? 1.0f : 0.2f);
       fz = 0.5f + (float)kEdges[i].dy * 0.24f + (hashUnit(hs >> 8) - 0.5f) * 0.4f *
                                                     (kEdges[i].dy == 0 ? 1.0f : 0.2f);
-      size = 0.045f + 0.04f * hashUnit(hs >> 12);
+      coverSpot(SCENE3D_COVER_STONE, &fx, &fz);
+      size = (0.045f + 0.04f * hashUnit(hs >> 12)) * sc;
       shaded(low, stoneRgb, 0.78f + 0.2f * hashUnit(hs >> 2), tint);
       shaded(tip, stoneRgb, 1.0f + 0.12f * hashUnit(hs >> 6), tint);
+      coverAt(&at, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hs) * PI_F,
+              size / scene3dCoverNominal(SCENE3D_COVER_STONE), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_STONE, hs, &at, &ok)) continue;
       ok = addSpike(out, (float)mx + fx, DETAIL_Y(fx, fz), (float)my + fz,
                     size, size * 0.9f, size * 0.3f, 0.0f, hashUnit(hs) * PI_F,
                     low, tip);
     }
     /* Tufts: on one square in three, three blades that lean apart. */
-    if (hashUnit(h) < 0.34f) {
+    if (coverOn(SCENE3D_COVER_TUFT, SCENE3D_COVER_GROUND_GRASS) &&
+        hashUnit(h) < coverOdds(SCENE3D_COVER_TUFT, 0.34f)) {
       uint32_t ht = hashSquare(mx, my, 71u);
       float fx = 0.14f + 0.72f * hashUnit(ht);
       float fz = 0.14f + 0.72f * hashUnit(ht >> 7);
-      float y = DETAIL_Y(fx, fz);
-      float tall = 0.11f + 0.07f * hashUnit(ht >> 11);
-      float turn = hashUnit(ht >> 5) * 2.0f * PI_F;
+      float y, tall, turn;
+      float sc = coverScale(SCENE3D_COVER_TUFT, 0.18f);
+      coverSpot(SCENE3D_COVER_TUFT, &fx, &fz);
+      y = DETAIL_Y(fx, fz);
+      tall = (0.11f + 0.07f * hashUnit(ht >> 11)) * sc;
+      turn = hashUnit(ht >> 5) * 2.0f * PI_F;
       shaded(low, tuftLowRgb, 0.9f + 0.2f * hashUnit(ht >> 3), tint);
       shaded(tip, tuftTipRgb, 0.9f + 0.2f * hashUnit(ht >> 9), tint);
-      for (i = 0; i < 3 && ok; i++) {
-        float a = turn + (float)i * 2.1f;
-        ok = addSpike(out, (float)mx + fx + cosf(a) * 0.03f, y,
-                      (float)my + fz + sinf(a) * 0.04f, 0.045f,
-                      tall * (i == 0 ? 1.0f : 0.78f), cosf(a) * 0.09f,
-                      sinf(a) * 0.09f, a, low, tip);
+      coverAt(&at, (float)mx + fx, y, (float)my + fz, turn,
+              tall / scene3dCoverNominal(SCENE3D_COVER_TUFT), low, tip);
+      if (!coverTake(out, scratch, SCENE3D_COVER_TUFT, ht, &at, &ok)) {
+        for (i = 0; i < 3 && ok; i++) {
+          float a = turn + (float)i * 2.1f;
+          ok = addSpike(out, (float)mx + fx + cosf(a) * 0.03f * sc, y,
+                        (float)my + fz + sinf(a) * 0.04f * sc, 0.045f * sc,
+                        tall * (i == 0 ? 1.0f : 0.78f), cosf(a) * 0.09f * sc,
+                        sinf(a) * 0.09f * sc, a, low, tip);
+        }
       }
-    } else if (hashUnit(h) > 0.93f) {
+    } else if (coverOn(SCENE3D_COVER_FLOWER, SCENE3D_COVER_GROUND_GRASS) &&
+               hashUnit(h) > (gCover->kind[SCENE3D_COVER_FLOWER].density == 1.0f
+                                  ? 0.93f
+                                  : 1.0f - coverOdds(SCENE3D_COVER_FLOWER,
+                                                     0.07f))) {
       /* A flower: a stalk with a small pale head. */
       float fx = 0.15f + 0.7f * hashUnit(h >> 4);
       float fz = 0.15f + 0.7f * hashUnit(h >> 10);
-      float y = DETAIL_Y(fx, fz);
+      float y, sc = coverScale(SCENE3D_COVER_FLOWER, 0.105f);
+      coverSpot(SCENE3D_COVER_FLOWER, &fx, &fz);
+      y = DETAIL_Y(fx, fz);
       shaded(low, tuftLowRgb, 1.0f, tint);
       shaded(tip, kPetal[(h >> 13) % 3u], 1.0f, tint);
-      ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.014f, 0.08f,
-                    0.0f, 0.0f, 0.0f, low, low) &&
-           addSpike(out, (float)mx + fx, y + 0.065f, (float)my + fz, 0.045f,
-                    0.04f, 0.0f, 0.0f, 0.5f, tip, tip);
+      coverAt(&at, (float)mx + fx, y, (float)my + fz,
+              hashUnit(h >> 16) * 2.0f * PI_F,
+              0.08f * sc / scene3dCoverNominal(SCENE3D_COVER_FLOWER), low, tip);
+      if (!coverTake(out, scratch, SCENE3D_COVER_FLOWER, h, &at, &ok)) {
+        ok = addSpike(out, (float)mx + fx, y, (float)my + fz, 0.014f * sc,
+                      0.08f * sc, 0.0f, 0.0f, 0.0f, low, low) &&
+             addSpike(out, (float)mx + fx, y + 0.065f * sc, (float)my + fz,
+                      0.045f * sc, 0.04f * sc, 0.0f, 0.0f, 0.5f, tip, tip);
+      }
+    }
+  }
+  {
+    int ground = coverGroundOf(mine->kind);
+    if (ok && ground >= 0) {
+      ok = coverExtra(out, scratch, ground, mx, my, soft, corner, tint);
     }
   }
 #undef DETAIL_Y
@@ -10062,12 +10404,6 @@ static void ultraMix(Rgb out, const Rgb a, const Rgb b, float t) {
   }
 }
 
-/* Added to what a SCENE3D_MATERIAL_TUFT vertex carries, this has the wind
- * sway it, more the higher it stands over the point it shrinks into: grass,
- * reeds, flowers, ferns and bushes in the miniature look, and never a stone.
- * scene3d.vert.hlsl reads it back. */
-#define U_TUFT_SWAY 8.0f
-
 /* Writes one vertex of a small thing on the ground: its material, where the
  * point it shrinks into lies from it, and how far above that point it is
  * (SCENE3D_MATERIAL_TUFT), swaying in the wind. */
@@ -10197,6 +10533,17 @@ static void ultraBladeColours(float x, float z, float shade, float hue,
   float patchy = ultraNoise(x * 0.55f + 41.3f, z * 0.55f + 41.3f);
   Rgb lowRgb, tipRgb, rgb;
   int k;
+  if (gCoverCapture != NULL) {
+    /* Captured for a piece: the colours asked for, in the blade's shade. */
+    for (k = 0; k < 3; k++) {
+      float f = (float)gCoverCapture[0][k] * shade;
+      float t = (float)gCoverCapture[1][k] * shade;
+      foot[k] = (uint8_t)(f > 255.0f ? 255.0f : f + 0.5f);
+      tip[k] = (uint8_t)(t > 255.0f ? 255.0f : t + 0.5f);
+    }
+    foot[3] = tip[3] = 255;
+    return;
+  }
   for (k = 0; k < 3; k++) {
     float c = (kLushA[k] + (kLushB[k] - kLushA[k]) * t1) / 255.0f;
     float lean = (k == 0 ? 0.10f : k == 1 ? 0.02f : -0.18f) * (hue - 0.4f);
@@ -10405,13 +10752,20 @@ static void ultraStill(Scene3dMesh *out, uint32_t first) {
 /* A stone lying on the ground, or a cushion of moss: a low rounded lump of
  * five sides, `radius` across each way and `tall` high, its foot's middle at
  * (x, y, z), darker low down than on top. */
+/* The colours of a lump's foot and top, `shade` bright, tinted. */
+static void ultraLumpColours(uint8_t lowCol[4], uint8_t topCol[4],
+                             const Rgb low, const Rgb top, float shade,
+                             const uint8_t tint[4]) {
+  shaded(lowCol, low, shade * 0.74f, tint);
+  shaded(topCol, top, shade * 0.94f, tint);
+}
+
 static bool ultraLump(Scene3dMesh *out, float x, float y, float z,
                       float radius, float tall, float turn, const Rgb low,
                       const Rgb top, float shade, const uint8_t tint[4]) {
   uint8_t lowCol[4], topCol[4];
   uint32_t first = out->vertCount;
-  shaded(lowCol, low, shade * 0.74f, tint);
-  shaded(topCol, top, shade * 0.94f, tint);
+  ultraLumpColours(lowCol, topCol, low, top, shade, tint);
   if (!ultraBush(out, x, y, z, radius, tall, turn, lowCol, topCol)) {
     return false;
   }
@@ -10542,6 +10896,264 @@ static bool ultraLog(Scene3dMesh *out, float x, float y, float z, float half,
   return true;
 }
 
+/* One thing of a kind of ground cover as the miniature look builds it, its
+ * foot at (x, y, z), `scale` times the size its piece is made at
+ * (scene3dCoverNominal), turned by `turn` where its turn is not its own
+ * hash's, in the colours its classes take; salt picks the rest. What a skin
+ * adds on ground the built-in has none of a kind on is built so, and so is
+ * each piece Scene3dExport writes. */
+static bool coverBuild(Scene3dMesh *out, int kind, int mx, int my, float x,
+                       float y, float z, float turn, float scale,
+                       uint32_t salt, const uint8_t low[4],
+                       const uint8_t tip[4], const uint8_t inner[4],
+                       const uint8_t tint[4]) {
+  float n = scene3dCoverNominal(kind) * scale;
+  uint32_t first = out->vertCount;
+  uint32_t h = hashSquare(mx, my, salt);
+  switch (kind) {
+    case SCENE3D_COVER_GRASS:
+      return ultraGrassClump(out, mx, my, x, y, z, 3 + (int)(h % 3u), n, salt,
+                             tint);
+    case SCENE3D_COVER_TUFT:
+      return ultraClump(out, mx, my, x, y, z, 6, n, 0.022f * scale, salt, low,
+                        tip);
+    case SCENE3D_COVER_FLOWER: {
+      /* A drift of heads on thin stems, as on grass. */
+      int heads = 2 + (int)((h >> 15) % 3u), i;
+      bool ok = true;
+      for (i = 0; i < heads && ok; i++) {
+        uint32_t hf = hashSquare(mx, my, salt + 1u + (uint32_t)i);
+        float a = hashUnit(hf) * 2.0f * PI_F, r = 0.07f * scale * hashUnit(hf >> 8);
+        float hx = x + cosf(a) * r, hz = z + sinf(a) * r;
+        float tall = n * (0.67f + 0.67f * hashUnit(hf >> 16));
+        float lx = ((hashUnit(hf >> 20) - 0.5f) * 0.03f - 0.95f * 0.012f) * scale;
+        float lz = ((hashUnit(hf >> 24) - 0.5f) * 0.03f - 0.32f * 0.012f) * scale;
+        float size = (0.010f + 0.006f * hashUnit(hf >> 4)) * scale;
+        uint32_t stem = out->vertCount;
+        ok = ultraBlade(out, hx, y, hz, 0.003f * scale, tall, lx, lz, a, hx, hz,
+                        low, low) &&
+             ultraFlowerHead(out, hx + lx, y + tall, hz + lz, size,
+                             hashUnit(hf >> 12) * PI_F, tip, inner);
+        if (ok) ultraSwayStem(out, stem, hx, y, hz);
+      }
+      return ok;
+    }
+    case SCENE3D_COVER_SEED: {
+      float tall = n * (0.81f + 0.38f * hashUnit(h >> 16));
+      float a = turn;
+      float lx = (cosf(a) * 0.03f - 0.95f * 0.035f) * scale;
+      float lz = (sinf(a) * 0.03f - 0.32f * 0.035f) * scale;
+      bool ok = ultraBlade(out, x, y, z, 0.0035f * scale, tall, lx, lz,
+                           a + PI_F * 0.5f, x, z, low, tip) &&
+                ultraBlade(out, x + lx * 0.72f, y + tall * 0.72f + 0.01f * scale,
+                           z + lz * 0.72f, 0.008f * scale, tall * 0.32f,
+                           lx * 0.4f, lz * 0.4f, a + PI_F * 0.5f, x, z, tip,
+                           inner);
+      if (ok) ultraSwayStem(out, first, x, y, z);
+      return ok;
+    }
+    case SCENE3D_COVER_DOCK:
+      /* Its middle lies lowest: low, and its leaves' edges tip. */
+      return ultraRosette(out, x, y, z, n, turn, low, tip);
+    case SCENE3D_COVER_WEED:
+      return ultraClump(out, mx, my, x, y, z, 5, n, 0.022f * scale, salt, low,
+                        tip);
+    case SCENE3D_COVER_STONE:
+    case SCENE3D_COVER_TUSSOCK:
+    case SCENE3D_COVER_MOSS: {
+      /* A low lump that stands still. */
+      float tall = kind == SCENE3D_COVER_STONE ? n * (0.5f + 0.3f * hashUnit(h >> 2))
+                   : kind == SCENE3D_COVER_TUSSOCK ? n * 0.6f
+                                                    : n * 0.33f;
+      if (!ultraBush(out, x, y, z, n, tall, turn, low, tip)) return false;
+      ultraStill(out, first);
+      return true;
+    }
+    case SCENE3D_COVER_BUSH:
+      return ultraBush(out, x, y, z, n, n * (0.9f + 0.4f * hashUnit(h >> 20)),
+                       turn, low, tip);
+    case SCENE3D_COVER_FERN:
+      return ultraClump(out, mx, my, x, y, z, 5, n, 0.028f * scale, salt, low,
+                        tip);
+    case SCENE3D_COVER_REED:
+      return ultraClump(out, mx, my, x, y, z, 4 + (int)((h >> 20) % 3u), n,
+                        0.016f * scale, salt, low, tip);
+    case SCENE3D_COVER_LOG:
+      return ultraLog(out, x, y, z, n, (0.026f + 0.01f * hashUnit(h >> 12)) * scale,
+                      turn, 5, low, inner);
+    case SCENE3D_COVER_STICK:
+      return ultraLog(out, x, y, z, n, 0.008f * scale, turn, 3, low, low);
+    case SCENE3D_COVER_CLOD:
+      return addSpike(out, x, y, z, n, n * 0.6f, 0.0f, 0.0f, turn, low, tip);
+    default:
+      return true;
+  }
+}
+
+/* The colours a kind of cover is built in at (x, z) on the ground, shade
+ * bright, by the palette and the skin's colours, as the miniature look's own
+ * are: what a skin adds on other ground is built in. */
+static void coverColours(int kind, float x, float z, float shade,
+                         const uint8_t tint[4], uint8_t low[4], uint8_t tip[4],
+                         uint8_t inner[4]) {
+  Rgb a, b, c, rgb;
+  bool grass = false, swamp = false;
+  switch (kind) {
+    case SCENE3D_COVER_GRASS:
+    case SCENE3D_COVER_SEED:
+      ultraBladeColours(x, z, shade, 0.4f, tint, low, tip);
+      {
+        const Rgb kSeed = PALRGB(GRASS_DRY), kSeedTip = PALRGB(FLOWER_PALE);
+        if (kind == SCENE3D_COVER_SEED) {
+          follow(rgb, kSeed, kBuiltIn.grass, gColours->grass);
+          shaded(tip, rgb, shade, tint);
+        }
+        follow(rgb, kSeedTip, kBuiltIn.grass, gColours->grass);
+        shaded(inner, rgb, 1.0f, tint);
+      }
+      return;
+    case SCENE3D_COVER_TUFT: {
+      const Rgb kA = PALRGB(GRASS), kB = PALRGB(GRASS_DRY);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      grass = true;
+      break;
+    }
+    case SCENE3D_COVER_FLOWER: {
+      const Rgb kB = PALRGB(FLOWER_YELLOW), kC = PALRGB(LEAF_AUTUMN);
+      ultraBladeColours(x, z, 0.95f, 0.3f, tint, low, tip);
+      shaded(tip, kB, shade, tint);
+      shaded(inner, kC, 1.0f, tint);
+      return;
+    }
+    case SCENE3D_COVER_DOCK: {
+      const Rgb kA = PALRGB(GRASS), kB = PALRGB(GRASS_SHADE);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      grass = true;
+      break;
+    }
+    case SCENE3D_COVER_WEED: {
+      const Rgb kA = PALRGB(GRASS_SHADE), kB = PALRGB(GRASS);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_STONE: {
+      const Rgb kA = PALRGB(STONE), kB = PALRGB(STONE_LIGHT);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_BUSH: {
+      const Rgb kA = PALRGB(GRASS_SHADE), kB = PALRGB(LEAF_LIGHT);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_FERN: {
+      const Rgb kA = PALRGB(LEAF_DARK), kB = PALRGB(LEAF);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_REED: {
+      const Rgb kA = PALRGB(REED), kB = PALRGB(GRASS_DRY);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      swamp = true;
+      break;
+    }
+    case SCENE3D_COVER_TUSSOCK: {
+      const Rgb kA = PALRGB(REED), kB = PALRGB(GRASS_DRY);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_MOSS: {
+      const Rgb kA = PALRGB(GRASS_SHADE), kB = PALRGB(MOSS);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+    case SCENE3D_COVER_LOG:
+    case SCENE3D_COVER_STICK: {
+      const Rgb kA = PALRGB(WOOD), kB = PALRGB(WOOD_PALE);
+      memcpy(a, kA, 3);
+      memcpy(b, kA, 3);
+      memcpy(c, kB, 3);
+      shaded(low, a, shade, tint);
+      shaded(tip, b, shade, tint);
+      shaded(inner, c, 1.0f, tint);
+      return;
+    }
+    default: {
+      const Rgb kA = PALRGB(SOIL), kB = PALRGB(STONE);
+      memcpy(a, kA, 3);
+      memcpy(b, kB, 3);
+      break;
+    }
+  }
+  if (grass) {
+    follow(rgb, a, kBuiltIn.grass, gColours->grass);
+    memcpy(a, rgb, 3);
+    follow(rgb, b, kBuiltIn.grass, gColours->grass);
+    memcpy(b, rgb, 3);
+  } else if (swamp) {
+    follow(rgb, a, kBuiltIn.swamp, gColours->swamp);
+    memcpy(a, rgb, 3);
+    follow(rgb, b, kBuiltIn.swamp, gColours->swamp);
+    memcpy(b, rgb, 3);
+  }
+  shaded(low, a, shade * 0.85f, tint);
+  shaded(tip, b, shade, tint);
+  memcpy(inner, tip, 4);
+}
+
+static bool coverExtra(Scene3dMesh *out, GroundScratch *scratch, int ground,
+                       int mx, int my, const SoftCtx *soft,
+                       const float corner[4], const uint8_t tint[4]) {
+  bool ok = true;
+  int kind;
+  if (scene3dCoverIsBuiltIn(gCover)) return true;
+  for (kind = 0; kind < SCENE3D_COVERS && ok; kind++) {
+    uint32_t bit = 1u << ground;
+    uint32_t h = hashSquare(mx, my, 2101u + (uint32_t)kind * 37u);
+    float want;
+    int count, i;
+    if ((gCover->kind[kind].grounds & bit) == 0u ||
+        (scene3dCoverGroundsBuiltIn(kind) & bit) != 0u) {
+      continue;
+    }
+    want = scene3dCoverRate(kind) * gCover->kind[kind].density;
+    count = (int)floorf(want + coverUnit(h));
+    for (i = 0; i < count && ok; i++) {
+      uint32_t hi = hashSquare(mx, my, 2111u + (uint32_t)kind * 37u +
+                                           (uint32_t)i * 7u);
+      float fx = 0.12f + 0.76f * hashUnit(hi), fz = 0.12f + 0.76f * hashUnit(hi >> 8);
+      float x, y, z, turn = hashUnit(hi >> 16) * 2.0f * PI_F;
+      float sc = coverScale(kind, scene3dCoverNominal(kind) * 1.3f);
+      float grow = sc * (0.8f + 0.4f * hashUnit(hi >> 4));
+      CoverAt at;
+      uint8_t low[4], tip[4], inner[4];
+      coverSpot(kind, &fx, &fz);
+      x = (float)mx + fx;
+      z = (float)my + fz;
+      y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
+                       : withinSquare(corner, fx, fz);
+      coverColours(kind, x, z, 0.9f + 0.2f * hashUnit(hi >> 12), tint, low,
+                   tip, inner);
+      coverAt(&at, x, y, z, turn, grow, low, tip);
+      memcpy(at.inner, inner, 4);
+      if (coverTake(out, scratch, kind, hi, &at, &ok)) continue;
+      ok = coverBuild(out, kind, mx, my, x, y, z, turn, grow,
+                      2121u + (uint32_t)kind * 37u + (uint32_t)i * 7u, low,
+                      tip, inner, tint);
+    }
+  }
+  return ok;
+}
+
 /* Where on a forest's square its floor's cover is put first: the middle, and
  * the middle of each side, which are clear of its trunks where its trees
  * stand in their slots (scene3dGroundTreesAt). */
@@ -10576,9 +11188,9 @@ static bool ultraFloorSpot(int mx, int my, int k, uint32_t salt, float clear,
  * (utDeadwoodAt), and nothing here lies on it. Each is in the clear ground
  * between the trunks. All of them lie low; only the ferns sway. About twenty
  * five triangles to a square on average. */
-static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
-                             int my, bool firs, const SoftCtx *soft,
-                             const uint8_t tint[4]) {
+static bool ultraForestFloor(Scene3dMesh *out, GroundScratch *scratch,
+                             const OverviewMap *om, int mx, int my, bool firs,
+                             const SoftCtx *soft, const uint8_t tint[4]) {
   const Rgb kMoss = PALRGB(MOSS),
                    kMossLow = PALRGB(GRASS_SHADE);
   const Rgb kStone = PALRGB(STONE),
@@ -10595,41 +11207,65 @@ static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
   int pieces = firs ? utDeadwoodAt(om, mx, my, wood) : 0;
   bool ok = true;
   float fx, fz;
-  int i;
-  if (hashUnit(h >> 3) < 0.55f) {
+  int i, stones;
+  CoverAt at;
+  const int kForest = SCENE3D_COVER_GROUND_FOREST;
+  if (coverOn(SCENE3D_COVER_MOSS, kForest) &&
+      hashUnit(h >> 3) < coverOdds(SCENE3D_COVER_MOSS, 0.55f)) {
     /* A cushion of moss. */
-    float radius = 0.07f + 0.05f * hashUnit(h >> 7);
+    float sc = coverScale(SCENE3D_COVER_MOSS, 0.042f);
+    float radius = (0.07f + 0.05f * hashUnit(h >> 7)) * sc;
     if (ultraFloorSpot(mx, my, spot, 1811u, radius, trunk, trunks, wood,
                        pieces, &fx, &fz)) {
-      ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                     (float)my + fz, radius, 0.022f + 0.02f * hashUnit(h >> 11),
-                     hashUnit(h >> 13) * PI_F, kMossLow, kMoss,
-                     0.9f + 0.2f * hashUnit(h >> 15), tint);
+      float y, tall = (0.022f + 0.02f * hashUnit(h >> 11)) * sc;
+      float shade = 0.9f + 0.2f * hashUnit(h >> 15);
+      coverSpot(SCENE3D_COVER_MOSS, &fx, &fz);
+      y = softHeightIn(soft, mx, my, fx, fz);
+      coverAt(&at, (float)mx + fx, y, (float)my + fz, hashUnit(h >> 13) * PI_F,
+              radius / scene3dCoverNominal(SCENE3D_COVER_MOSS), tint, tint);
+      ultraLumpColours(at.low, at.tip, kMossLow, kMoss, shade, tint);
+      if (!coverTake(out, scratch, SCENE3D_COVER_MOSS, h, &at, &ok)) {
+        ok = ultraLump(out, (float)mx + fx, y, (float)my + fz, radius, tall,
+                       hashUnit(h >> 13) * PI_F, kMossLow, kMoss, shade, tint);
+      }
     }
   }
-  for (i = 0; i < 2 && ok; i++) {
+  stones = coverOn(SCENE3D_COVER_STONE, kForest)
+               ? coverCount(SCENE3D_COVER_STONE, 2, h >> 1)
+               : 0;
+  for (i = 0; i < stones && ok; i++) {
     /* Stones. */
     uint32_t hs = hashSquare(mx, my, 1821u + (uint32_t)i);
-    float radius;
-    if (hashUnit(hs) > (i == 0 ? 0.45f : 0.15f)) continue;
-    radius = 0.03f + 0.03f * hashUnit(hs >> 4);
+    float radius, y, tall, shade;
+    float sc = coverScale(SCENE3D_COVER_STONE, 0.054f);
+    if (hashUnit(hs) > (i == 0 ? 0.45f : 0.15f) && i < 2) continue;
+    radius = (0.03f + 0.03f * hashUnit(hs >> 4)) * sc;
     if (!ultraFloorSpot(mx, my, spot + 1 + i, 1831u + (uint32_t)i, radius,
                         trunk, trunks, wood, pieces, &fx, &fz)) {
       continue;
     }
-    ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                   (float)my + fz, radius, radius * (0.6f + 0.3f * hashUnit(hs >> 8)),
-                   hashUnit(hs >> 12) * PI_F, kStone, kStoneTop,
-                   0.85f + 0.25f * hashUnit(hs >> 16), tint);
+    coverSpot(SCENE3D_COVER_STONE, &fx, &fz);
+    y = softHeightIn(soft, mx, my, fx, fz);
+    tall = radius * (0.6f + 0.3f * hashUnit(hs >> 8));
+    shade = 0.85f + 0.25f * hashUnit(hs >> 16);
+    coverAt(&at, (float)mx + fx, y, (float)my + fz, hashUnit(hs >> 12) * PI_F,
+            radius / scene3dCoverNominal(SCENE3D_COVER_STONE), tint, tint);
+    ultraLumpColours(at.low, at.tip, kStone, kStoneTop, shade, tint);
+    if (coverTake(out, scratch, SCENE3D_COVER_STONE, hs, &at, &ok)) continue;
+    ok = ultraLump(out, (float)mx + fx, y, (float)my + fz, radius, tall,
+                   hashUnit(hs >> 12) * PI_F, kStone, kStoneTop, shade, tint);
   }
-  if (ok && !firs && hashUnit(h >> 17) < 0.17f) {
+  if (ok && !firs && coverOn(SCENE3D_COVER_LOG, kForest) &&
+      hashUnit(h >> 17) < coverOdds(SCENE3D_COVER_LOG, 0.17f)) {
     /* A fallen log across the middle, where it lies clear of the trunks. */
     uint32_t hl = hashSquare(mx, my, 1841u);
     UtDeadwood log;
     uint8_t bark[4], cut[4];
+    float sc = coverScale(SCENE3D_COVER_LOG, 0.08f);
     log.fx = 0.42f + 0.16f * hashUnit(hl);
     log.fz = 0.42f + 0.16f * hashUnit(hl >> 8);
-    log.half = 0.15f + 0.07f * hashUnit(hl >> 16);
+    coverSpot(SCENE3D_COVER_LOG, &log.fx, &log.fz);
+    log.half = (0.15f + 0.07f * hashUnit(hl >> 16)) * sc;
     log.turn = hashUnit(hl >> 24) * PI_F;
     log.clear = 0.03f;
     {
@@ -10642,36 +11278,57 @@ static bool ultraForestFloor(Scene3dMesh *out, const OverviewMap *om, int mx,
                 DW_TRUNK_CLEAR + log.clear;
       }
       if (clear) {
+        float y = softHeightIn(soft, mx, my, log.fx, log.fz);
         shaded(bark, kBark, 0.85f + 0.25f * hashUnit(hl >> 12), tint);
         shaded(cut, kCut, 1.0f, tint);
-        ok = ultraLog(out, (float)mx + log.fx,
-                      softHeightIn(soft, mx, my, log.fx, log.fz),
-                      (float)my + log.fz, log.half,
-                      0.024f + 0.012f * hashUnit(hl >> 20), log.turn, 5, bark,
-                      cut);
+        coverAt(&at, (float)mx + log.fx, y, (float)my + log.fz, log.turn,
+                log.half / scene3dCoverNominal(SCENE3D_COVER_LOG), bark, bark);
+        memcpy(at.inner, cut, 4);
+        if (!coverTake(out, scratch, SCENE3D_COVER_LOG, hl, &at, &ok)) {
+          ok = ultraLog(out, (float)mx + log.fx, y, (float)my + log.fz,
+                        log.half, (0.024f + 0.012f * hashUnit(hl >> 20)) * sc,
+                        log.turn, 5, bark, cut);
+        }
       }
     }
   }
-  if (ok && !firs && hashUnit(h >> 19) < 0.45f &&
+  if (ok && !firs && coverOn(SCENE3D_COVER_STICK, kForest) &&
+      hashUnit(h >> 19) < coverOdds(SCENE3D_COVER_STICK, 0.45f) &&
       ultraFloorSpot(mx, my, spot + 3, 1853u, 0.08f, trunk, trunks, wood,
                      pieces, &fx, &fz)) {
     /* A stick. */
     uint32_t hk = hashSquare(mx, my, 1851u);
     uint8_t bark[4];
+    float y, half, sc = coverScale(SCENE3D_COVER_STICK, 0.02f);
+    coverSpot(SCENE3D_COVER_STICK, &fx, &fz);
+    y = softHeightIn(soft, mx, my, fx, fz);
+    half = (0.06f + 0.04f * hashUnit(hk >> 4)) * sc;
     shaded(bark, kBark, 0.75f + 0.25f * hashUnit(hk), tint);
-    ok = ultraLog(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                  (float)my + fz, 0.06f + 0.04f * hashUnit(hk >> 4), 0.008f,
-                  hashUnit(hk >> 8) * PI_F, 3, bark, bark);
+    coverAt(&at, (float)mx + fx, y, (float)my + fz, hashUnit(hk >> 8) * PI_F,
+            half / scene3dCoverNominal(SCENE3D_COVER_STICK), bark, bark);
+    if (!coverTake(out, scratch, SCENE3D_COVER_STICK, hk, &at, &ok)) {
+      ok = ultraLog(out, (float)mx + fx, y, (float)my + fz, half, 0.008f * sc,
+                    hashUnit(hk >> 8) * PI_F, 3, bark, bark);
+    }
   }
-  if (ok && hashUnit(h >> 21) < 0.45f &&
+  if (ok && coverOn(SCENE3D_COVER_FERN, kForest) &&
+      hashUnit(h >> 21) < coverOdds(SCENE3D_COVER_FERN, 0.45f) &&
       ultraFloorSpot(mx, my, spot + 4, 1861u, 0.08f, trunk, trunks, wood,
                      pieces, &fx, &fz)) {
     /* A low fern. */
     uint8_t low[4], tip[4];
+    float y, sc = coverScale(SCENE3D_COVER_FERN, 0.08f);
+    coverSpot(SCENE3D_COVER_FERN, &fx, &fz);
+    y = softHeightIn(soft, mx, my, fx, fz);
     shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(h >> 23), tint);
     shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(h >> 25), tint);
-    ok = ultraClump(out, mx, my, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                    (float)my + fz, 5, 0.08f, 0.026f, 1871u, low, tip);
+    coverAt(&at, (float)mx + fx, y, (float)my + fz,
+            hashUnit(hashSquare(mx, my, 1871u)) * 2.0f * PI_F,
+            0.08f * sc / scene3dCoverNominal(SCENE3D_COVER_FERN), low, tip);
+    if (!coverTake(out, scratch, SCENE3D_COVER_FERN, h >> 2, &at, &ok)) {
+      ok = ultraClump(out, mx, my, (float)mx + fx, y, (float)my + fz, 5,
+                      0.08f * sc, 0.026f * sc, 1871u, low, tip);
+    }
   }
   return ok;
 }
@@ -10714,31 +11371,61 @@ static float ultraGrassWorn(float x, float z) {
 /* The small things on a paved field's square in the miniature look: now and
  * then a weed come up in a joint between its slabs, or a cushion of moss there;
  * nothing on a square with a mine or under a pillbox. */
-static bool ultraPavingDetail(Scene3dMesh *out, bool detail,
-                              const GroundSquare *mine, uint8_t flags,
-                              const SoftCtx *soft, const uint8_t tint[4]) {
+static bool ultraPavingDetail(Scene3dMesh *out, GroundScratch *scratch,
+                              bool detail, const GroundSquare *mine,
+                              uint8_t flags, const SoftCtx *soft,
+                              const uint8_t tint[4]) {
   const Rgb kWeedLow = PALRGB(GRASS_SHADE),
                    kWeedTip = PALRGB(GRASS);
   const Rgb kMoss = PALRGB(MOSS);
+  const int kPaving = SCENE3D_COVER_GROUND_PAVING;
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 1901u);
   /* Along the joint between the square's two rows of slabs. */
   float fx = 0.1f + 0.8f * hashUnit(h >> 4), fz = 0.5f;
+  /* A weed below the first odds, moss below the second. */
+  float weedOdds = coverOn(SCENE3D_COVER_WEED, kPaving)
+                       ? coverOdds(SCENE3D_COVER_WEED, 0.16f)
+                       : 0.0f;
+  float mossOdds = !coverOn(SCENE3D_COVER_MOSS, kPaving) ? weedOdds
+                   : weedOdds == 0.16f &&
+                           gCover->kind[SCENE3D_COVER_MOSS].density == 1.0f
+                       ? 0.26f
+                       : weedOdds + coverOdds(SCENE3D_COVER_MOSS, 0.10f);
+  CoverAt at;
+  bool ok = true;
   if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
-  if (hashUnit(h) < 0.16f) {
+  if (hashUnit(h) < weedOdds) {
     uint8_t low[4], tip[4];
+    float sc = coverScale(SCENE3D_COVER_WEED, 0.05f);
+    coverSpot(SCENE3D_COVER_WEED, &fx, &fz);
     shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(h >> 12), tint);
     shaded(tip, kWeedTip, 0.95f + 0.3f * hashUnit(h >> 16), tint);
-    return ultraClump(out, mx, my, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                      (float)my + fz, 4, 0.05f, 0.018f, 1911u, low, tip);
+    coverAt(&at, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+            (float)my + fz, hashUnit(hashSquare(mx, my, 1911u)) * 2.0f * PI_F,
+            0.05f * sc / scene3dCoverNominal(SCENE3D_COVER_WEED), low, tip);
+    if (!coverTake(out, scratch, SCENE3D_COVER_WEED, h, &at, &ok)) {
+      ok = ultraClump(out, mx, my, (float)mx + fx,
+                      softHeightIn(soft, mx, my, fx, fz), (float)my + fz, 4,
+                      0.05f * sc, 0.018f * sc, 1911u, low, tip);
+    }
+  } else if (hashUnit(h) < mossOdds) {
+    float sc = coverScale(SCENE3D_COVER_MOSS, 0.012f);
+    float radius = (0.035f + 0.02f * hashUnit(h >> 8)) * sc;
+    float shade = 0.9f + 0.2f * hashUnit(h >> 24);
+    coverSpot(SCENE3D_COVER_MOSS, &fx, &fz);
+    coverAt(&at, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+            (float)my + fz, hashUnit(h >> 20) * PI_F,
+            radius / scene3dCoverNominal(SCENE3D_COVER_MOSS), tint, tint);
+    ultraLumpColours(at.low, at.tip, kWeedLow, kMoss, shade, tint);
+    if (!coverTake(out, scratch, SCENE3D_COVER_MOSS, h, &at, &ok)) {
+      ok = ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
+                     (float)my + fz, radius, 0.012f * sc,
+                     hashUnit(h >> 20) * PI_F, kWeedLow, kMoss, shade, tint);
+    }
   }
-  if (hashUnit(h) < 0.26f) {
-    return ultraLump(out, (float)mx + fx, softHeightIn(soft, mx, my, fx, fz),
-                     (float)my + fz, 0.035f + 0.02f * hashUnit(h >> 8), 0.012f,
-                     hashUnit(h >> 20) * PI_F, kWeedLow, kMoss,
-                     0.9f + 0.2f * hashUnit(h >> 24), tint);
-  }
-  return true;
+  if (ok) ok = coverExtra(out, scratch, kPaving, mx, my, soft, NULL, tint);
+  return ok;
 }
 
 /* The small things on the flat top of a wall in the miniature look, at y: on
@@ -10770,8 +11457,8 @@ static bool ultraWallTopDetail(Scene3dMesh *out, int mx, int my, float y,
  * is worn, with fewer clumps and none of those or the flowers. None is as
  * tall as a builder or wide enough to hide a mine, and a square with a mine
  * has none. About thirty triangles to a square of grass on average. */
-static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
-                              const GroundSquare *mine,
+static bool ultraGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
+                              bool detail, const GroundSquare *mine,
                               const GroundSquare next[8], uint8_t flags,
                               const SoftCtx *soft, const OverviewMap *om,
                               bool firs, const uint8_t tint[4]) {
@@ -10796,17 +11483,21 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
   uint8_t low[4], tip[4];
   bool ok = true, byForest = false;
   int count, i;
+  CoverAt at;
 
   if (!detail || (flags & OVERVIEW_F_MINE) != 0) return true;
   for (i = 0; i < 8; i++) {
     byForest = byForest || next[i].kind == SCENE3D_GROUND_FOREST;
   }
 #define U_DETAIL_Y(fx, fz) softHeightIn(soft, mx, my, (fx), (fz))
+#define U_ON(kind, ground) \
+  coverOn(SCENE3D_COVER_##kind, SCENE3D_COVER_GROUND_##ground)
   if (mine->kind == SCENE3D_GROUND_GRASS) {
     /* Beside a road, a base or a pillbox, where tanks drive, the grass is
        worn: fewer clumps, and none of the thick grass, weeds and flowers
        that grow round the eye elsewhere. */
     bool worn = false;
+    float grassSc = coverScale(SCENE3D_COVER_GRASS, 0.18f);
     for (i = 0; i < 8; i++) {
       worn = worn || next[i].kind == SCENE3D_GROUND_ROAD ||
              next[i].kind == SCENE3D_GROUND_BASE ||
@@ -10819,81 +11510,135 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       static const int kClumps[8] = { 0, 1, 1, 1, 2, 2, 2, 3 };
       count = kClumps[h & 7u];
       if (worn) count /= 2;
+      count = U_ON(GRASS, GRASS) ? coverCount(SCENE3D_COVER_GRASS, count, h)
+                                 : 0;
     }
     for (i = 0; i < count && ok; i++) {
       uint32_t hc = hashSquare(mx, my, 1311u + (uint32_t)i * 17u);
       float fx = 0.1f + 0.8f * hashUnit(hc), fz = 0.1f + 0.8f * hashUnit(hc >> 8);
-      float dry = ultraDryness((float)mx + fx, (float)my + fz);
+      float dry, tall;
+      uint32_t salt = 1321u + (uint32_t)i * 31u;
+      coverSpot(SCENE3D_COVER_GRASS, &fx, &fz);
+      dry = ultraDryness((float)mx + fx, (float)my + fz);
+      tall = (0.11f + 0.07f * (1.0f - dry)) * grassSc;
+      if (coverGiven(SCENE3D_COVER_GRASS)) {
+        ultraBladeColours((float)mx + fx, (float)my + fz, 1.0f, 0.4f, tint,
+                          low, tip);
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hashSquare(mx, my, salt)) * 2.0f * PI_F,
+                tall / scene3dCoverNominal(SCENE3D_COVER_GRASS), low, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_GRASS, hc, &at, &ok)) {
+          continue;
+        }
+      }
       ok = ultraGrassClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                           (float)my + fz, 3 + (int)((hc >> 20) % 3u),
-                           0.11f + 0.07f * (1.0f - dry), 1321u + (uint32_t)i * 31u,
-                           tint);
+                           (float)my + fz, 3 + (int)((hc >> 20) % 3u), tall,
+                           salt, tint);
     }
     /* Round the eye: more clumps between those, a taller stalk gone to seed
        here and there, and low broad-leaved weeds, each drawn only within
        its own distance of the eye, from four and a half to ten squares. */
     if (!worn) {
-      int extra = 1;
+      int extra = U_ON(GRASS, GRASS) ? coverCount(SCENE3D_COVER_GRASS, 1, h >> 3)
+                                     : 0;
       for (i = 0; i < extra && ok; i++) {
         uint32_t hc = hashSquare(mx, my, 1451u + (uint32_t)i * 13u);
         float fx = 0.08f + 0.84f * hashUnit(hc), fz = 0.08f + 0.84f * hashUnit(hc >> 8);
-        float dry = ultraDryness((float)mx + fx, (float)my + fz);
+        float dry, tall, drop = 4.5f + 5.5f * hashUnit(hc >> 16);
         uint32_t first = out->vertCount;
+        uint32_t salt = 1461u + (uint32_t)i * 29u;
+        coverSpot(SCENE3D_COVER_GRASS, &fx, &fz);
+        dry = ultraDryness((float)mx + fx, (float)my + fz);
+        tall = (0.08f + 0.06f * (1.0f - dry)) * grassSc;
+        if (coverGiven(SCENE3D_COVER_GRASS)) {
+          ultraBladeColours((float)mx + fx, (float)my + fz, 1.0f, 0.4f, tint,
+                            low, tip);
+          coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                  hashUnit(hashSquare(mx, my, salt)) * 2.0f * PI_F,
+                  tall / scene3dCoverNominal(SCENE3D_COVER_GRASS), low, tip);
+          at.drop = drop;
+          if (coverTake(out, scratch, SCENE3D_COVER_GRASS, hc, &at, &ok)) {
+            continue;
+          }
+        }
         ok = ultraGrassClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                             (float)my + fz, 5, 0.08f + 0.06f * (1.0f - dry),
-                             1461u + (uint32_t)i * 29u, tint);
-        if (ok) ultraNearOnly(out, first, 4.5f + 5.5f * hashUnit(hc >> 16));
+                             (float)my + fz, 5, tall, salt, tint);
+        if (ok) ultraNearOnly(out, first, drop);
       }
-      if (ok && hashUnit(h >> 7) < 0.4f) {
+      if (ok && U_ON(SEED, GRASS) &&
+          hashUnit(h >> 7) < coverOdds(SCENE3D_COVER_SEED, 0.4f)) {
         /* A stalk gone to seed: a thin stem and a pale head on it, swaying
            as one. */
         uint32_t hs = hashSquare(mx, my, 1471u);
         float fx = 0.1f + 0.8f * hashUnit(hs), fz = 0.1f + 0.8f * hashUnit(hs >> 8);
-        float y = U_DETAIL_Y(fx, fz), tall = 0.19f + 0.09f * hashUnit(hs >> 16);
+        float sc = coverScale(SCENE3D_COVER_SEED, 0.30f);
+        float y, tall = (0.19f + 0.09f * hashUnit(hs >> 16)) * sc;
         float a = hashUnit(hs >> 4) * 2.0f * PI_F;
-        float lx = cosf(a) * 0.03f - 0.95f * 0.035f;
-        float lz = sinf(a) * 0.03f - 0.32f * 0.035f;
-        float x = (float)mx + fx, z = (float)my + fz;
+        float lx = (cosf(a) * 0.03f - 0.95f * 0.035f) * sc;
+        float lz = (sinf(a) * 0.03f - 0.32f * 0.035f) * sc;
+        float x, z, drop = 5.0f + 5.0f * hashUnit(hs >> 20);
         uint32_t first = out->vertCount;
         const Rgb kSeed = PALRGB(GRASS_DRY),
                          kSeedTip = PALRGB(FLOWER_PALE);
         uint8_t foot[4], head[4], headTip[4];
+        coverSpot(SCENE3D_COVER_SEED, &fx, &fz);
+        y = U_DETAIL_Y(fx, fz);
+        x = (float)mx + fx;
+        z = (float)my + fz;
         ultraBladeColours(x, z, 0.95f, 0.8f, tint, foot, tip);
         follow(rgb, kSeed, kBuiltIn.grass, gColours->grass);
         shaded(head, rgb, 0.9f + 0.2f * hashUnit(hs >> 12), tint);
         follow(rgb, kSeedTip, kBuiltIn.grass, gColours->grass);
         shaded(headTip, rgb, 1.0f, tint);
-        ok = ultraBlade(out, x, y, z, 0.0035f, tall, lx, lz, a + PI_F * 0.5f, x,
-                        z, foot, head) &&
-             ultraBlade(out, x + lx * 0.72f, y + tall * 0.72f + 0.01f,
-                        z + lz * 0.72f, 0.008f, tall * 0.32f, lx * 0.4f,
-                        lz * 0.4f, a + PI_F * 0.5f, x, z, head, headTip);
-        if (ok) {
-          ultraSwayStem(out, first, x, y, z);
-          ultraNearOnly(out, first, 5.0f + 5.0f * hashUnit(hs >> 20));
+        coverAt(&at, x, y, z, a,
+                tall / scene3dCoverNominal(SCENE3D_COVER_SEED), foot, head);
+        memcpy(at.inner, headTip, 4);
+        at.drop = drop;
+        if (!coverTake(out, scratch, SCENE3D_COVER_SEED, hs, &at, &ok)) {
+          ok = ultraBlade(out, x, y, z, 0.0035f * sc, tall, lx, lz,
+                          a + PI_F * 0.5f, x, z, foot, head) &&
+               ultraBlade(out, x + lx * 0.72f, y + tall * 0.72f + 0.01f * sc,
+                          z + lz * 0.72f, 0.008f * sc, tall * 0.32f, lx * 0.4f,
+                          lz * 0.4f, a + PI_F * 0.5f, x, z, head, headTip);
+          if (ok) {
+            ultraSwayStem(out, first, x, y, z);
+            ultraNearOnly(out, first, drop);
+          }
         }
       }
-      if (ok && hashUnit(h >> 11) < 0.25f) {
+      if (ok && U_ON(DOCK, GRASS) &&
+          hashUnit(h >> 11) < coverOdds(SCENE3D_COVER_DOCK, 0.25f)) {
         /* A low weed with broad dark leaves, plantain or dock. */
         const Rgb kLeaf = PALRGB(GRASS_SHADE),
                          kLeafMiddle = PALRGB(GRASS);
         uint32_t hw = hashSquare(mx, my, 1481u);
         float fx = 0.12f + 0.76f * hashUnit(hw), fz = 0.12f + 0.76f * hashUnit(hw >> 8);
+        float sc = coverScale(SCENE3D_COVER_DOCK, 0.08f);
+        float radius = (0.05f + 0.03f * hashUnit(hw >> 16)) * sc;
+        float drop = 4.5f + 4.0f * hashUnit(hw >> 24);
         uint32_t first = out->vertCount;
         uint8_t middle[4], edge[4];
+        coverSpot(SCENE3D_COVER_DOCK, &fx, &fz);
         follow(rgb, kLeafMiddle, kBuiltIn.grass, gColours->grass);
         shaded(middle, rgb, 0.9f + 0.2f * hashUnit(hw >> 4), tint);
         follow(rgb, kLeaf, kBuiltIn.grass, gColours->grass);
         shaded(edge, rgb, 0.8f + 0.25f * hashUnit(hw >> 12), tint);
-        ok = ultraRosette(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
-                          0.05f + 0.03f * hashUnit(hw >> 16),
-                          hashUnit(hw >> 20) * 2.0f * PI_F, middle, edge);
-        if (ok) ultraNearOnly(out, first, 4.5f + 4.0f * hashUnit(hw >> 24));
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hw >> 20) * 2.0f * PI_F,
+                radius / scene3dCoverNominal(SCENE3D_COVER_DOCK), middle, edge);
+        at.drop = drop;
+        if (!coverTake(out, scratch, SCENE3D_COVER_DOCK, hw, &at, &ok)) {
+          ok = ultraRosette(out, (float)mx + fx, U_DETAIL_Y(fx, fz),
+                            (float)my + fz, radius,
+                            hashUnit(hw >> 20) * 2.0f * PI_F, middle, edge);
+          if (ok) ultraNearOnly(out, first, drop);
+        }
       }
     }
     /* Wild flowers in small drifts of one colour: little heads clustered on
        thin stems, pale at the rim and the colour of the middle at the top. */
-    if (!worn && hashUnit(h >> 4) < 0.24f) {
+    if (!worn && U_ON(FLOWER, GRASS) &&
+        hashUnit(h >> 4) < coverOdds(SCENE3D_COVER_FLOWER, 0.24f)) {
       const Rgb kMiddle[5] = { PALRGB(FLOWER_YELLOW),
                                       PALRGB(LEAF_AUTUMN),
                                       PALRGB(FLOWER_PALE),
@@ -10903,19 +11648,33 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       const uint8_t *petal = kPetal[kind];
       int heads = 2 + (int)((h >> 15) % 3u);
       float cx = 0.2f + 0.6f * hashUnit(h >> 9), cz = 0.2f + 0.6f * hashUnit(h >> 18);
-      float gy = U_DETAIL_Y(cx, cz);
+      float gy, sc = coverScale(SCENE3D_COVER_FLOWER, 0.12f);
+      coverSpot(SCENE3D_COVER_FLOWER, &cx, &cz);
+      gy = U_DETAIL_Y(cx, cz);
+      if (coverGiven(SCENE3D_COVER_FLOWER)) {
+        ultraBladeColours((float)mx + cx, (float)my + cz, 0.95f, 0.3f, tint,
+                          low, tip);
+        shaded(tip, petal, 1.0f, tint);
+        coverAt(&at, (float)mx + cx, gy, (float)my + cz,
+                hashUnit(h >> 21) * 2.0f * PI_F, sc, low, tip);
+        shaded(at.inner, kMiddle[kind], 1.0f, tint);
+        if (coverTake(out, scratch, SCENE3D_COVER_FLOWER, h >> 5, &at, &ok)) {
+          heads = 0;
+        }
+      }
       for (i = 0; i < heads && ok; i++) {
         uint32_t hf = hashSquare(mx, my, 1341u + (uint32_t)i);
-        float a = hashUnit(hf) * 2.0f * PI_F, r = 0.07f * hashUnit(hf >> 8);
+        float a = hashUnit(hf) * 2.0f * PI_F, r = 0.07f * hashUnit(hf >> 8) * sc;
         float x = (float)mx + cx + cosf(a) * r, z = (float)my + cz + sinf(a) * r;
-        float tall = 0.05f + 0.05f * hashUnit(hf >> 16);
-        float lx = (hashUnit(hf >> 20) - 0.5f) * 0.03f - 0.95f * 0.012f;
-        float lz = (hashUnit(hf >> 24) - 0.5f) * 0.03f - 0.32f * 0.012f;
-        float size = 0.010f + 0.006f * hashUnit(hf >> 4);
+        float tall = (0.05f + 0.05f * hashUnit(hf >> 16)) * sc;
+        float lx = ((hashUnit(hf >> 20) - 0.5f) * 0.03f - 0.95f * 0.012f) * sc;
+        float lz = ((hashUnit(hf >> 24) - 0.5f) * 0.03f - 0.32f * 0.012f) * sc;
+        float size = (0.010f + 0.006f * hashUnit(hf >> 4)) * sc;
         uint32_t stem = out->vertCount;
         uint8_t midCol[4];
         ultraBladeColours(x, z, 0.95f, 0.3f, tint, low, tip);
-        ok = ultraBlade(out, x, gy, z, 0.003f, tall, lx, lz, a, x, z, low, low);
+        ok = ultraBlade(out, x, gy, z, 0.003f * sc, tall, lx, lz, a, x, z, low,
+                        low);
         shaded(tip, petal, 0.9f + 0.15f * hashUnit(hf >> 6), tint);
         shaded(midCol, kMiddle[kind], 1.0f, tint);
         ok = ok && ultraFlowerHead(out, x + lx, gy + tall, z + lz, size,
@@ -10926,36 +11685,50 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
     /* Chunky tufts of coarser, yellower grass, in drifts some squares
        across, as flock tufts lie on a modeller's board; none on bare
        earth or worn grass. */
-    if (!worn) {
+    if (!worn && U_ON(TUFT, GRASS)) {
       float drift = ultraNoise((float)mx * 0.37f + 5.3f, (float)my * 0.37f + 5.3f);
       float bare = ultraGrassWorn((float)mx + 0.5f, (float)my + 0.5f);
       int tufts = drift > 0.62f ? 2 : drift > 0.45f ? 1 : 0;
+      float sc = coverScale(SCENE3D_COVER_TUFT, 0.095f);
       if (bare > 0.5f) tufts = 0;
+      tufts = coverCount(SCENE3D_COVER_TUFT, tufts, h >> 6);
       for (i = 0; i < tufts && ok; i++) {
         const Rgb kTuftLow = PALRGB(GRASS),
                          kTuftTip = PALRGB(GRASS_DRY);
         uint32_t ht = hashSquare(mx, my, 1491u + (uint32_t)i * 7u);
         float fx = 0.12f + 0.76f * hashUnit(ht), fz = 0.12f + 0.76f * hashUnit(ht >> 8);
+        float tall;
         uint8_t foot[4];
         if (hashUnit(ht >> 16) > 0.7f) continue;
+        coverSpot(SCENE3D_COVER_TUFT, &fx, &fz);
+        tall = (0.06f + 0.035f * hashUnit(ht >> 20)) * sc;
         follow(rgb, kTuftLow, kBuiltIn.grass, gColours->grass);
         shaded(foot, rgb, 0.85f + 0.2f * hashUnit(ht >> 4), tint);
         follow(rgb, kTuftTip, kBuiltIn.grass, gColours->grass);
         shaded(tip, rgb, 0.9f + 0.25f * hashUnit(ht >> 12), tint);
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hashSquare(mx, my, 1501u + (uint32_t)i * 11u)) * 2.0f *
+                    PI_F,
+                tall / scene3dCoverNominal(SCENE3D_COVER_TUFT), foot, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_TUFT, ht, &at, &ok)) continue;
         ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                        (float)my + fz, 6, 0.06f + 0.035f * hashUnit(ht >> 20),
-                        0.022f, 1501u + (uint32_t)i * 11u, foot, tip);
+                        (float)my + fz, 6, tall, 0.022f * sc,
+                        1501u + (uint32_t)i * 11u, foot, tip);
       }
     }
     /* Stones lying in the grass, many more on bare earth, and more where a
        neighbour stands a cliff above. */
-    for (i = 0; i < 4 && ok; i++) {
+    for (i = 0; i < 4 && ok && U_ON(STONE, GRASS); i++) {
       uint32_t hs = hashSquare(mx, my, 1361u + (uint32_t)i);
       bool cliff = next[i].kind != SCENE3D_GROUND_UNSEEN &&
                    next[i].height - mine->height > SCENE3D_CLIFF_STEP;
-      float fx, fz, size;
+      float fx, fz, size, shade;
       float bare = ultraGrassWorn((float)mx + 0.5f, (float)my + 0.5f);
-      if (hashUnit(hs) > (cliff ? 0.6f : 0.07f + 0.25f * bare)) continue;
+      float sc = coverScale(SCENE3D_COVER_STONE, 0.063f * 0.8f);
+      if (hashUnit(hs) > coverOdds(SCENE3D_COVER_STONE,
+                                   cliff ? 0.6f : 0.07f + 0.25f * bare)) {
+        continue;
+      }
       if (cliff) {
         fx = 0.5f + (float)kEdges[i].dx * 0.24f +
              (hashUnit(hs >> 4) - 0.5f) * 0.4f * (kEdges[i].dx == 0 ? 1.0f : 0.2f);
@@ -10965,21 +11738,37 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
         fx = 0.1f + 0.8f * hashUnit(hs >> 4);
         fz = 0.1f + 0.8f * hashUnit(hs >> 8);
       }
+      coverSpot(SCENE3D_COVER_STONE, &fx, &fz);
       /* A chunky stone, a little sunk, paler on top. */
-      size = 0.028f + 0.035f * hashUnit(hs >> 12);
+      size = (0.028f + 0.035f * hashUnit(hs >> 12)) * sc;
+      shade = 0.85f + 0.25f * hashUnit(hs >> 6);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hs) * PI_F,
+              size / scene3dCoverNominal(SCENE3D_COVER_STONE), tint, tint);
+      ultraLumpColours(at.low, at.tip, kStone, kStoneTop, shade, tint);
+      if (coverTake(out, scratch, SCENE3D_COVER_STONE, hs, &at, &ok)) continue;
       ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
                      size, size * (0.5f + 0.3f * hashUnit(hs >> 2)),
-                     hashUnit(hs) * PI_F, kStone, kStoneTop,
-                     0.85f + 0.25f * hashUnit(hs >> 6), tint);
+                     hashUnit(hs) * PI_F, kStone, kStoneTop, shade, tint);
     }
     /* Low bushes: along a forest's edge, on the side it lies, and now and
        then in open grass. */
-    count = byForest ? 1 + (int)((h >> 20) % 2u)
-                     : (hashUnit(h >> 22) < 0.02f ? 1 : 0);
+    if (byForest) {
+      count = 1 + (int)((h >> 20) % 2u);
+      count = U_ON(BUSH, GRASS) ? coverCount(SCENE3D_COVER_BUSH, count, h >> 8)
+                                : 0;
+    } else {
+      count = U_ON(BUSH, GRASS) &&
+                      hashUnit(h >> 22) < coverOdds(SCENE3D_COVER_BUSH, 0.02f)
+                  ? 1
+                  : 0;
+    }
     for (i = 0; i < count && ok; i++) {
       uint32_t hb = hashSquare(mx, my, 1381u + (uint32_t)i);
       float fx = 0.18f + 0.64f * hashUnit(hb), fz = 0.18f + 0.64f * hashUnit(hb >> 8);
-      float radius = 0.05f + 0.04f * hashUnit(hb >> 16);
+      float sc = coverScale(SCENE3D_COVER_BUSH, 0.117f);
+      float radius = (0.05f + 0.04f * hashUnit(hb >> 16)) * sc;
+      float tall;
       int k;
       if (byForest) {
         /* Towards the forest beside it. */
@@ -10990,11 +11779,16 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
           break;
         }
       }
+      coverSpot(SCENE3D_COVER_BUSH, &fx, &fz);
+      tall = radius * (0.9f + 0.4f * hashUnit(hb >> 20));
       shaded(low, kBushLow, 0.85f + 0.3f * hashUnit(hb >> 4), tint);
       shaded(tip, kBushTop, 0.85f + 0.3f * hashUnit(hb >> 12), tint);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hb >> 24) * PI_F,
+              radius / scene3dCoverNominal(SCENE3D_COVER_BUSH), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_BUSH, hb, &at, &ok)) continue;
       ok = ultraBush(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
-                     radius, radius * (0.9f + 0.4f * hashUnit(hb >> 20)),
-                     hashUnit(hb >> 24) * PI_F, low, tip);
+                     radius, tall, hashUnit(hb >> 24) * PI_F, low, tip);
     }
   } else if (mine->kind == SCENE3D_GROUND_FOREST) {
     /* The floor's cover everywhere in a forest, and ferns and undergrowth
@@ -11003,80 +11797,141 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
     UtDeadwood wood[UT_DEADWOOD_MAX];
     int trunks = utTrunksAt(om, mx, my, trunk);
     int pieces = firs ? utDeadwoodAt(om, mx, my, wood) : 0;
-    ok = ultraForestFloor(out, om, mx, my, firs, soft, tint);
+    /* A bush or a fern each, by hash: as many as the commoner of the two
+       wants, each kept by its own share of that. */
+    float dBush = U_ON(BUSH, FOREST) ? gCover->kind[SCENE3D_COVER_BUSH].density
+                                     : 0.0f;
+    float dFern = U_ON(FERN, FOREST) ? gCover->kind[SCENE3D_COVER_FERN].density
+                                     : 0.0f;
+    float most = dBush > dFern ? dBush : dFern;
+    bool asBuilt = dBush == 1.0f && dFern == 1.0f;
+    ok = ultraForestFloor(out, scratch, om, mx, my, firs, soft, tint);
     count = scene3dGroundForestIsDeep(om, mx, my) ? 0 : 1 + (int)(h % 3u);
+    if (!asBuilt) count = (int)floorf((float)count * most + coverUnit(h));
     for (i = 0; i < count && ok; i++) {
       uint32_t hf = hashSquare(mx, my, 1401u + (uint32_t)i);
       float fx = 0.1f + 0.8f * hashUnit(hf), fz = 0.1f + 0.8f * hashUnit(hf >> 8);
+      bool bush = ((hf >> 20) & 1u) != 0u;
+      int kind = bush ? SCENE3D_COVER_BUSH : SCENE3D_COVER_FERN;
+      if (!asBuilt && coverUnit(hf) * most >= (bush ? dBush : dFern)) continue;
+      coverSpot(kind, &fx, &fz);
       /* Not in a trunk, nor on the wood lying there. */
       if (!utFloorClear(fx, fz, 0.06f, trunk, trunks, wood, pieces)) continue;
       shaded(low, kFernLow, 0.85f + 0.3f * hashUnit(hf >> 4), tint);
       shaded(tip, kFernTip, 0.85f + 0.3f * hashUnit(hf >> 12), tint);
-      if ((hf >> 20) & 1u) {
+      if (bush) {
+        float sc = coverScale(SCENE3D_COVER_BUSH, 0.07f);
+        float radius = (0.06f + 0.04f * hashUnit(hf >> 16)) * sc;
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hf >> 24) * PI_F,
+                radius / scene3dCoverNominal(SCENE3D_COVER_BUSH), low, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_BUSH, hf, &at, &ok)) continue;
         ok = ultraBush(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
-                       0.06f + 0.04f * hashUnit(hf >> 16), 0.07f,
-                       hashUnit(hf >> 24) * PI_F, low, tip);
+                       radius, 0.07f * sc, hashUnit(hf >> 24) * PI_F, low, tip);
       } else {
+        float sc = coverScale(SCENE3D_COVER_FERN, 0.09f);
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hashSquare(mx, my, 1411u + (uint32_t)i * 13u)) * 2.0f *
+                    PI_F,
+                0.09f * sc / scene3dCoverNominal(SCENE3D_COVER_FERN), low, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_FERN, hf, &at, &ok)) continue;
         ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                        (float)my + fz, 5, 0.09f, 0.03f, 1411u + (uint32_t)i * 13u,
-                        low, tip);
+                        (float)my + fz, 5, 0.09f * sc, 0.03f * sc,
+                        1411u + (uint32_t)i * 13u, low, tip);
       }
     }
   } else if (mine->kind == SCENE3D_GROUND_SWAMP) {
     /* Reeds: two or three clumps, tall and pale at the tips. */
-    count = 2 + (int)(h % 2u);
+    float sc = coverScale(SCENE3D_COVER_REED, 0.24f);
+    count = U_ON(REED, SWAMP) ? coverCount(SCENE3D_COVER_REED, 2 + (int)(h % 2u), h)
+                              : 0;
     for (i = 0; i < count && ok; i++) {
       uint32_t hr = hashSquare(mx, my, 1421u + (uint32_t)i);
       float fx = 0.15f + 0.7f * hashUnit(hr), fz = 0.15f + 0.7f * hashUnit(hr >> 8);
+      coverSpot(SCENE3D_COVER_REED, &fx, &fz);
       follow(rgb, kReedLow, kBuiltIn.swamp, gColours->swamp);
       shaded(low, rgb, 0.85f + 0.3f * hashUnit(hr >> 4), tint);
       follow(rgb, kReedTip, kBuiltIn.swamp, gColours->swamp);
       shaded(tip, rgb, 0.85f + 0.3f * hashUnit(hr >> 12), tint);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hashSquare(mx, my, 1431u + (uint32_t)i * 11u)) * 2.0f *
+                  PI_F,
+              0.20f * sc / scene3dCoverNominal(SCENE3D_COVER_REED), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_REED, hr, &at, &ok)) continue;
       ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                      (float)my + fz, 4 + (int)((hr >> 20) % 3u), 0.20f, 0.016f,
-                      1431u + (uint32_t)i * 11u, low, tip);
+                      (float)my + fz, 4 + (int)((hr >> 20) % 3u), 0.20f * sc,
+                      0.016f * sc, 1431u + (uint32_t)i * 11u, low, tip);
     }
     /* Tussocks of pale dead grass and moss, low and round, and on one
        square in ten a log half sunk in the mud. */
-    count = (int)((h >> 5) % 3u);
+    count = U_ON(TUSSOCK, SWAMP)
+                ? coverCount(SCENE3D_COVER_TUSSOCK, (int)((h >> 5) % 3u), h >> 2)
+                : 0;
     for (i = 0; i < count && ok; i++) {
       const Rgb kTussock = PALRGB(GRASS_DRY),
                        kTussockLow = PALRGB(REED),
                        kMossTop = PALRGB(MOSS);
       uint32_t ht = hashSquare(mx, my, 1961u + (uint32_t)i);
       float fx = 0.15f + 0.7f * hashUnit(ht), fz = 0.15f + 0.7f * hashUnit(ht >> 8);
-      float radius = 0.06f + 0.04f * hashUnit(ht >> 12);
+      float sc = coverScale(SCENE3D_COVER_TUSSOCK, 0.06f);
+      float radius = (0.06f + 0.04f * hashUnit(ht >> 12)) * sc;
+      float shade = 0.85f + 0.25f * hashUnit(ht >> 22);
+      const uint8_t *topRgb = (ht >> 20) & 1u ? kTussock : kMossTop;
+      coverSpot(SCENE3D_COVER_TUSSOCK, &fx, &fz);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(ht >> 16) * PI_F,
+              radius / scene3dCoverNominal(SCENE3D_COVER_TUSSOCK), tint, tint);
+      ultraLumpColours(at.low, at.tip, kTussockLow, topRgb, shade, tint);
+      if (coverTake(out, scratch, SCENE3D_COVER_TUSSOCK, ht, &at, &ok)) continue;
       ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
                      radius, radius * 0.6f, hashUnit(ht >> 16) * PI_F, kTussockLow,
-                     (ht >> 20) & 1u ? kTussock : kMossTop,
-                     0.85f + 0.25f * hashUnit(ht >> 22), tint);
+                     topRgb, shade, tint);
     }
-    if (ok && hashUnit(h >> 9) < 0.10f) {
+    if (ok && U_ON(LOG, SWAMP) &&
+        hashUnit(h >> 9) < coverOdds(SCENE3D_COVER_LOG, 0.10f)) {
       const Rgb kBark = PALRGB(WOOD),
                        kCut = PALRGB(WOOD_PALE);
       uint32_t hl = hashSquare(mx, my, 1971u);
       float fx = 0.35f + 0.3f * hashUnit(hl), fz = 0.35f + 0.3f * hashUnit(hl >> 8);
-      float r = 0.026f + 0.01f * hashUnit(hl >> 12);
+      float sc = coverScale(SCENE3D_COVER_LOG, 0.08f);
+      float r = (0.026f + 0.01f * hashUnit(hl >> 12)) * sc;
+      float half = (0.16f + 0.06f * hashUnit(hl >> 20)) * sc;
       uint8_t bark[4], cut[4];
+      coverSpot(SCENE3D_COVER_LOG, &fx, &fz);
       shaded(bark, kBark, 0.7f + 0.2f * hashUnit(hl >> 16), tint);
       shaded(cut, kCut, 0.85f, tint);
-      ok = ultraLog(out, (float)mx + fx, U_DETAIL_Y(fx, fz) - r * 0.6f,
-                    (float)my + fz, 0.16f + 0.06f * hashUnit(hl >> 20), r,
-                    hashUnit(hl >> 24) * PI_F, 5, bark, cut);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz) - r * 0.6f, (float)my + fz,
+              hashUnit(hl >> 24) * PI_F,
+              half / scene3dCoverNominal(SCENE3D_COVER_LOG), bark, bark);
+      memcpy(at.inner, cut, 4);
+      if (!coverTake(out, scratch, SCENE3D_COVER_LOG, hl, &at, &ok)) {
+        ok = ultraLog(out, (float)mx + fx, U_DETAIL_Y(fx, fz) - r * 0.6f,
+                      (float)my + fz, half, r, hashUnit(hl >> 24) * PI_F, 5,
+                      bark, cut);
+      }
     }
   } else if (mine->kind == SCENE3D_GROUND_RUBBLE) {
     /* Weeds come up through the rubble, and a dock or two. */
-    count = (int)(h % 3u);
+    count = U_ON(WEED, RUBBLE) ? coverCount(SCENE3D_COVER_WEED, (int)(h % 3u), h)
+                               : 0;
     for (i = 0; i < count && ok; i++) {
       const Rgb kWeedLow = PALRGB(GRASS_SHADE),
                        kWeedTip = PALRGB(GRASS);
       uint32_t hw = hashSquare(mx, my, 1981u + (uint32_t)i);
       float fx = 0.1f + 0.8f * hashUnit(hw), fz = 0.1f + 0.8f * hashUnit(hw >> 8);
+      float sc = coverScale(SCENE3D_COVER_WEED, 0.09f);
+      float tall = (0.06f + 0.03f * hashUnit(hw >> 20)) * sc;
+      coverSpot(SCENE3D_COVER_WEED, &fx, &fz);
       shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(hw >> 12), tint);
       shaded(tip, kWeedTip, 0.9f + 0.3f * hashUnit(hw >> 16), tint);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hashSquare(mx, my, 1991u + (uint32_t)i * 13u)) * 2.0f *
+                  PI_F,
+              tall / scene3dCoverNominal(SCENE3D_COVER_WEED), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_WEED, hw, &at, &ok)) continue;
       ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                      (float)my + fz, 5, 0.06f + 0.03f * hashUnit(hw >> 20),
-                      0.022f, 1991u + (uint32_t)i * 13u, low, tip);
+                      (float)my + fz, 5, tall, 0.022f * sc,
+                      1991u + (uint32_t)i * 13u, low, tip);
     }
   } else if (mine->kind == SCENE3D_GROUND_ROAD) {
     /* On the verge beside the asphalt: now and then a clump of weeds and a
@@ -11086,6 +11941,9 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       { 0.50f, 0.09f }, { 0.50f, 0.91f }, { 0.91f, 0.50f }, { 0.09f, 0.50f }
     };
     bool road[4];
+    bool asBuilt = gCover->kind[SCENE3D_COVER_WEED].density == 1.0f &&
+                   gCover->kind[SCENE3D_COVER_STONE].density == 1.0f &&
+                   U_ON(WEED, ROAD) && U_ON(STONE, ROAD);
     int spots[8], spare = 0;
     for (i = 0; i < 4; i++) road[i] = isRoadLike(next[i].kind);
     for (i = 0; i < 8; i++) {
@@ -11103,57 +11961,108 @@ static bool ultraGroundDetail(Scene3dMesh *out, bool detail,
       const Rgb kWeedLow = PALRGB(GRASS_SHADE),
                        kWeedTip = PALRGB(GRASS_DRY);
       uint32_t hv = hashSquare(mx, my, 2001u + (uint32_t)i);
-      int at = spots[(hv >> 4) % (uint32_t)spare];
-      float fx = kVerge[at][0] + (hashUnit(hv >> 8) - 0.5f) * (at < 4 ? 0.06f : 0.3f);
-      float fz = kVerge[at][1] + (hashUnit(hv >> 12) - 0.5f) * (at < 4 ? 0.06f : 0.3f);
-      if (at >= 4) {
-        /* Keep it in the verge's band across the side. */
-        if (kVerge[at][0] == 0.5f) fz = kVerge[at][1];
-        else fx = kVerge[at][0];
+      int at0 = spots[(hv >> 4) % (uint32_t)spare];
+      float fx = kVerge[at0][0] + (hashUnit(hv >> 8) - 0.5f) * (at0 < 4 ? 0.06f : 0.3f);
+      float fz = kVerge[at0][1] + (hashUnit(hv >> 12) - 0.5f) * (at0 < 4 ? 0.06f : 0.3f);
+      /* A weed below the first odds, a stone below the second. */
+      float pWeed = i == 0 ? 0.40f : 0.18f, pStone = i == 0 ? 0.55f : 0.26f;
+      if (!asBuilt) {
+        float w = U_ON(WEED, ROAD) ? coverOdds(SCENE3D_COVER_WEED, pWeed) : 0.0f;
+        float st = U_ON(STONE, ROAD)
+                       ? coverOdds(SCENE3D_COVER_STONE, pStone - pWeed)
+                       : 0.0f;
+        pWeed = w;
+        pStone = w + st;
       }
-      if (hashUnit(hv) < (i == 0 ? 0.40f : 0.18f)) {
+      if (at0 >= 4) {
+        /* Keep it in the verge's band across the side. */
+        if (kVerge[at0][0] == 0.5f) fz = kVerge[at0][1];
+        else fx = kVerge[at0][0];
+      }
+      if (hashUnit(hv) < pWeed) {
+        float sc = coverScale(SCENE3D_COVER_WEED, 0.09f);
+        float tall = (0.06f + 0.03f * hashUnit(hv >> 24)) * sc;
+        coverSpot(SCENE3D_COVER_WEED, &fx, &fz);
         shaded(low, kWeedLow, 0.85f + 0.3f * hashUnit(hv >> 16), tint);
         shaded(tip, kWeedTip, 0.85f + 0.3f * hashUnit(hv >> 20), tint);
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hashSquare(mx, my, 2011u + (uint32_t)i * 17u)) * 2.0f *
+                    PI_F,
+                tall / scene3dCoverNominal(SCENE3D_COVER_WEED), low, tip);
+        if (coverTake(out, scratch, SCENE3D_COVER_WEED, hv, &at, &ok)) continue;
         ok = ultraClump(out, mx, my, (float)mx + fx, U_DETAIL_Y(fx, fz),
-                        (float)my + fz, 5, 0.06f + 0.03f * hashUnit(hv >> 24),
-                        0.022f, 2011u + (uint32_t)i * 17u, low, tip);
-      } else if (hashUnit(hv) < (i == 0 ? 0.55f : 0.26f)) {
-        float size = 0.025f + 0.02f * hashUnit(hv >> 16);
+                        (float)my + fz, 5, tall, 0.022f * sc,
+                        2011u + (uint32_t)i * 17u, low, tip);
+      } else if (hashUnit(hv) < pStone) {
+        float sc = coverScale(SCENE3D_COVER_STONE, 0.027f);
+        float size = (0.025f + 0.02f * hashUnit(hv >> 16)) * sc;
+        float shade = 0.85f + 0.2f * hashUnit(hv >> 24);
+        coverSpot(SCENE3D_COVER_STONE, &fx, &fz);
+        coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+                hashUnit(hv >> 20) * PI_F,
+                size / scene3dCoverNominal(SCENE3D_COVER_STONE), tint, tint);
+        ultraLumpColours(at.low, at.tip, kStone, kStoneTop, shade, tint);
+        if (coverTake(out, scratch, SCENE3D_COVER_STONE, hv, &at, &ok)) continue;
         ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
                        size, size * 0.6f, hashUnit(hv >> 20) * PI_F, kStone,
-                       kStoneTop, 0.85f + 0.2f * hashUnit(hv >> 24), tint);
+                       kStoneTop, shade, tint);
       }
     }
   } else if (mine->kind == SCENE3D_GROUND_CRATER) {
     /* Stones thrown out with the earth, lying round the rim. */
-    count = 1 + (int)((h >> 6) % 2u);
+    count = U_ON(STONE, CRATER)
+                ? coverCount(SCENE3D_COVER_STONE, 1 + (int)((h >> 6) % 2u), h)
+                : 0;
     for (i = 0; i < count && ok; i++) {
       uint32_t hc = hashSquare(mx, my, 2021u + (uint32_t)i);
       float a = hashUnit(hc) * 2.0f * PI_F;
       float r = 0.42f + 0.06f * hashUnit(hc >> 8);
       float fx = 0.5f + cosf(a) * r, fz = 0.5f + sinf(a) * r;
-      float size = 0.025f + 0.025f * hashUnit(hc >> 12);
+      float sc = coverScale(SCENE3D_COVER_STONE, 0.03f);
+      float size = (0.025f + 0.025f * hashUnit(hc >> 12)) * sc;
+      float shade = 0.65f + 0.2f * hashUnit(hc >> 20);
+      coverSpot(SCENE3D_COVER_STONE, &fx, &fz);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hc >> 16) * PI_F,
+              size / scene3dCoverNominal(SCENE3D_COVER_STONE), tint, tint);
+      ultraLumpColours(at.low, at.tip, kClod, kStone, shade, tint);
+      if (coverTake(out, scratch, SCENE3D_COVER_STONE, hc, &at, &ok)) continue;
       ok = ultraLump(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
                      size, size * 0.6f, hashUnit(hc >> 16) * PI_F, kClod,
-                     kStone, 0.65f + 0.2f * hashUnit(hc >> 20), tint);
+                     kStone, shade, tint);
     }
   }
   if (mine->kind == SCENE3D_GROUND_CRATER) {
     /* Clods thrown up round the rim. */
-    count = 3 + (int)(h % 3u);
+    float sc = coverScale(SCENE3D_COVER_CLOD, 0.03f);
+    count = U_ON(CLOD, CRATER)
+                ? coverCount(SCENE3D_COVER_CLOD, 3 + (int)(h % 3u), h >> 4)
+                : 0;
     for (i = 0; i < count && ok; i++) {
       uint32_t hc = hashSquare(mx, my, 1441u + (uint32_t)i);
       float a = hashUnit(hc) * 2.0f * PI_F;
       float r = 0.40f + 0.08f * hashUnit(hc >> 8);
       float fx = 0.5f + cosf(a) * r, fz = 0.5f + sinf(a) * r;
-      float size = 0.022f + 0.025f * hashUnit(hc >> 12);
+      float size = (0.022f + 0.025f * hashUnit(hc >> 12)) * sc;
+      coverSpot(SCENE3D_COVER_CLOD, &fx, &fz);
       shaded(low, kClod, 0.6f + 0.2f * hashUnit(hc >> 4), tint);
       shaded(tip, kClod, 0.9f + 0.2f * hashUnit(hc >> 16), tint);
+      coverAt(&at, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
+              hashUnit(hc >> 20) * PI_F,
+              size / scene3dCoverNominal(SCENE3D_COVER_CLOD), low, tip);
+      if (coverTake(out, scratch, SCENE3D_COVER_CLOD, hc, &at, &ok)) continue;
       ok = addSpike(out, (float)mx + fx, U_DETAIL_Y(fx, fz), (float)my + fz,
                     size, size * 0.6f, 0.0f, 0.0f, hashUnit(hc >> 20) * PI_F,
                     low, tip);
     }
   }
+  {
+    int ground = coverGroundOf(mine->kind);
+    if (ok && ground >= 0) {
+      ok = coverExtra(out, scratch, ground, mx, my, soft, NULL, tint);
+    }
+  }
+#undef U_ON
 #undef U_DETAIL_Y
   return ok;
 }
@@ -11618,13 +12527,16 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   /* Nothing small is scattered on a square where a pillbox stands over the
      ground under it (pillOver), and no shore rocks either. */
   if (paint.miniature) {
-    ok = ok && ultraGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+    ok = ok && ultraGroundDetail(out, scratch, scratch->detail && !pillOver,
+                                 &mine, next,
                                  flags, &ctx, om, firs, tint);
   } else if (gMiniature && paved && !paint.blended) {
-    ok = ok && ultraPavingDetail(out, scratch->detail && !pillOver, &mine,
+    ok = ok && ultraPavingDetail(out, scratch, scratch->detail && !pillOver,
+                                 &mine,
                                  flags, &ctx, tint);
   } else {
-    ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+    ok = ok && addGroundDetail(out, scratch, scratch->detail && !pillOver,
+                             &mine, next,
                                flags, corner, &ctx, tint);
   }
   if (ok && gShore && paint.miniature && !pillOver) {
@@ -11901,7 +12813,8 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                      withinSquare(mine.water, 0.5f, 0.5f), tint);
   }
 
-  ok = ok && addGroundDetail(out, scratch->detail && !pillOver, &mine, next,
+  ok = ok && addGroundDetail(out, scratch, scratch->detail && !pillOver,
+                             &mine, next,
                              flags, mine.corner, NULL, tint);
 
   /* Close the gap to any neighbour whose ground is lower along the shared
@@ -12058,6 +12971,7 @@ typedef struct GroundLook {
   uint32_t                    surfaces;
   const Scene3dPalette       *palette;
   const Scene3dBuildings     *layout;
+  const Scene3dCover         *cover;
   const Scene3dPieceSet      *pieces; /* NULL for none */
   bool                        miniature;
   bool                        detail;
@@ -12076,6 +12990,7 @@ static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
   look->colours = coloursOf(seen);
   look->palette = paletteOf(seen);
   look->layout = layoutOf(seen);
+  look->cover = coverOf(seen);
   look->pieces = piecesOf(seen);
   look->surfaces = surfacesOf(seen);
   look->miniature = seen != NULL ? seen->miniature == 1 : gProcessMiniature;
@@ -12190,6 +13105,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   useColours(look->colours, look->surfaces);
   gPalette = look->palette;
   gLayout = look->layout;
+  gCover = look->cover;
   if (style != SCENE3D_GROUND_STYLE_TILES) atlas = NULL;
   /* A skin's pieces are painted ground's alone. */
   gPieces = atlas == NULL && build->fn != NULL ? look->pieces : NULL;
@@ -12275,6 +13191,15 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   scene3dMeshFree(&scratch.piece);
   scene3dMeshFree(&scratch.pieceRef);
   free(scratch.pieceMap);
+  {
+    int k, v;
+    for (k = 0; k < SCENE3D_COVERS; k++) {
+      for (v = 0; v < SCENE3D_PIECE_VARIANTS; v++) {
+        scene3dMeshFree(&scratch.cover[k][v]);
+        scene3dMeshFree(&scratch.coverRef[k][v]);
+      }
+    }
+  }
   scene3dMeshFree(&scratch.shoreFoam);
   free(kept);
   free(keptPlain);
@@ -12291,6 +13216,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
                                                 : paletteOf(NULL);
   gLayout = build->job != NULL && !build->fill ? &kScene3dBuildingsBuiltIn
                                               : layoutOf(NULL);
+  gCover = build->job != NULL && !build->fill ? &kScene3dCoverBuiltIn
+                                             : coverOf(NULL);
   gPieces = NULL;
   return ok;
 }
@@ -12396,8 +13323,9 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   if (seen->haveColours != 1) seen->haveColours = 0;
   /* So is whether they are built for the miniature look. */
   if (seen->miniature != 1) seen->miniature = 0;
-  /* And the buildings' rules and pieces. */
+  /* And the buildings' rules and pieces, and the ground cover's ways. */
   if (seen->haveBuildings != 1) seen->haveBuildings = 0;
+  if (seen->haveCover != 1) seen->haveCover = 0;
   {
     int p;
     for (p = 0; p < SCENE3D_PIECES; p++) {
@@ -12594,6 +13522,7 @@ struct GroundJob {
   Scene3dGroundColours colours;
   GroundLook          look;
   Scene3dBuildings    layout;
+  Scene3dCover        cover;
   Scene3dPieceSet     pieces;
   Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
   GroundBuild         build;
@@ -13095,6 +14024,8 @@ bool scene3dGroundBuilderStart(Scene3dGroundBuilder *b,
   j->look.colours = &j->colours;
   j->layout = *j->look.layout;
   j->look.layout = &j->layout;
+  j->cover = *j->look.cover;
+  j->look.cover = &j->cover;
   if (j->look.pieces != NULL) {
     j->pieces = *j->look.pieces;
     j->look.pieces = &j->pieces;
@@ -13315,6 +14246,7 @@ bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
   look.colours = &kBuiltIn;
   look.palette = &kScene3dPaletteBuiltIn;
   look.layout = &kScene3dBuildingsBuiltIn;
+  look.cover = &kScene3dCoverBuiltIn;
   look.pieces = NULL;
   look.surfaces = 0;
   look.miniature = true;
@@ -13400,6 +14332,85 @@ bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
     }
   }
   scene3dMeshFree(&built);
+  if (!ok) scene3dMeshClear(out);
+  return ok;
+}
+
+/* ---- the built-in ground cover as pieces ---- */
+
+void scene3dGroundCoverColours(int kind, uint8_t out[3][3]) {
+  static const uint8_t kNoTint[4] = { 255, 255, 255, 255 };
+  const Scene3dGroundColours *wasColours = gColours;
+  const Scene3dPalette *wasPalette = gPalette;
+  uint8_t low[4], tip[4], inner[4];
+  gColours = &kBuiltIn;
+  gPalette = &kScene3dPaletteBuiltIn;
+  coverColours(kind, 0.5f, 0.5f, 1.0f, kNoTint, low, tip, inner);
+  gColours = wasColours;
+  gPalette = wasPalette;
+  memcpy(out[0], low, 3);
+  memcpy(out[1], tip, 3);
+  memcpy(out[2], inner, 3);
+}
+
+bool scene3dGroundCaptureCover(Scene3dMesh *out, int kind, int variant,
+                               const uint8_t colours[3][3]) {
+  static const uint8_t kNoTint[4] = { 255, 255, 255, 255 };
+  const Scene3dGroundColours *wasColours = gColours;
+  const Scene3dPalette *wasPalette = gPalette;
+  const Scene3dCover *wasCover = gCover;
+  bool wasMiniature = gMiniature;
+  uint8_t low[4], tip[4], inner[4];
+  int mx = 40 + variant * 13, my = 60 + variant * 7;
+  float turn;
+  bool ok;
+  uint32_t i;
+
+  if (out == NULL) return false;
+  scene3dMeshClear(out);
+  if (kind < 0 || kind >= SCENE3D_COVERS || colours == NULL) return false;
+  memcpy(low, colours[0], 3);
+  memcpy(tip, colours[1], 3);
+  memcpy(inner, colours[2], 3);
+  low[3] = tip[3] = inner[3] = 255;
+  gColours = &kBuiltIn;
+  gPalette = &kScene3dPaletteBuiltIn;
+  gCover = &kScene3dCoverBuiltIn;
+  gMiniature = true;
+  gCoverCapture = colours;
+  /* Facing the way a piece is put at no turn: a clump's own turn is its
+     hash's, as it is where it is put. */
+  turn = 0.0f;
+  ok = coverBuild(out, kind, mx, my, 0.0f, 0.0f, 0.0f, turn, 1.0f,
+                  2141u + (uint32_t)variant * 7u, low, tip, inner, kNoTint);
+  gCoverCapture = NULL;
+  gColours = wasColours;
+  gPalette = wasPalette;
+  gCover = wasCover;
+  gMiniature = wasMiniature;
+  for (i = 0; ok && i < out->vertCount; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    bool sways = SCENE3D_VERTEX_NAMED(v) && v->tag[1] >= U_TUFT_SWAY;
+    float len = sqrtf(v->normal[0] * v->normal[0] +
+                      v->normal[1] * v->normal[1] +
+                      v->normal[2] * v->normal[2]);
+    int k;
+    v->uv[0] = v->uv[1] = SCENE3D_UV_NONE;
+    if (len < 1e-12f) {
+      v->normal[0] = v->normal[2] = 0.0f;
+      v->normal[1] = len = 1.0f;
+    }
+    for (k = 0; k < 3; k++) v->normal[k] /= len;
+    if (sways) {
+      /* The tuft material, which sways where it is put. */
+      v->tag[0] = SCENE3D_MATERIAL_TUFT;
+      v->tag[1] = 0.0f;
+    } else {
+      /* Plain, which stands still. */
+      v->tag[0] = SCENE3D_TAG_NONE;
+      v->tag[1] = 0.0f;
+    }
+  }
   if (!ok) scene3dMeshClear(out);
   return ok;
 }

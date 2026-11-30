@@ -568,6 +568,10 @@ all, or the other way round.
   look, or an image of your own for each), how the sky brightens from south to
   north, and how the clouds gather in the east. See
   [The sky's way round](#the-skys-way-round).
+- **Ground cover.** The small things on the ground, grass, tufts, flowers,
+  reeds, stones, bushes, ferns, moss, logs and the like: a model of your own
+  for each kind, and how much of each grows, how big, how spread out and on
+  which ground. See [Ground cover](#ground-cover).
 - **Where things go on your models.** Where the muzzle flash, the aerial, the
   exhaust and a damaged tank's smoke come from, how high a tank stands on a
   boat, and where a base's beam of light starts. See
@@ -1066,6 +1070,104 @@ so on, or their images will not meet round a building's corners.
   wears your tile sheet, and these images are not used.
 - There is no image for `Earth`: painted ground has no steps of bare earth.
 
+### Ground cover
+
+The 3D view scatters small things over the ground, drawn only from close by
+and not at all at the lowest quality: grass, tufts and flowers on grass, reeds
+in swamp, ferns, moss and fallen wood in forests, weeds through rubble and
+along roads, stones, and clods round craters. A skin can give a model for
+each kind, and say in a `[Scene3dCover]` section how each grows.
+
+**The kinds.** Each kind's model is `3d/cover_<kind>.glb`, with up to nine
+more, `cover_<kind>_2.glb` to `cover_<kind>_10.glb`, of which each place takes
+one by a hash of where it is:
+
+| Kind | What the 3D view puts there | Made at |
+|------|-----------------------------|---------|
+| `grass` | a clump of fine blades | 0.145 tall |
+| `tuft` | a coarse tuft | 0.0775 tall |
+| `flower` | a few flowers on thin stems | 0.075 tall |
+| `seed` | a stalk gone to seed | 0.235 tall |
+| `dock` | a broad-leaved weed lying flat | 0.065 radius |
+| `weed` | a clump of weeds | 0.075 tall |
+| `stone` | a stone | 0.0455 radius |
+| `bush` | a low bush | 0.07 radius |
+| `fern` | a fern | 0.085 tall |
+| `reed` | a clump of reeds | 0.20 tall |
+| `tussock` | a tussock | 0.08 radius |
+| `moss` | a cushion of moss | 0.09 radius |
+| `log` | a fallen log | 0.18, half its length |
+| `stick` | a stick | 0.08, half its length |
+| `clod` | a clod of earth | 0.0345 radius |
+
+A kind you give no model for is drawn built in. `Scene3dExport --pieces
+mytheme` writes the 3D view's own as `mytheme/3d/cover_*.glb` to start from.
+
+**How a cover model is made.** Its foot is at the origin, where it stands on
+the ground: x east, z south, y up, in squares. Make it the size in the table,
+the size the 3D view's own is on the whole; each place scales it to the size
+the thing it stands in for has there, and turns it any way. It may reach at
+most 0.45 from its foot each way, and stand at most 0.30 tall, well under a
+tank, so that no cover can hide one; a bigger file is refused (see
+[When a file is refused](#when-a-file-is-refused)), and however big a place
+or `Size` makes it, it is drawn no taller than 0.30. Its image, if it has
+one, is not used: it is drawn in its vertex colours.
+
+**Swaying.** A part in the `tuft` material sways in the wind in the miniature
+look; a part in any other material (`plain`, say) stands still, as stones and
+logs do.
+
+**Colours from where it stands.** A part named for a class after its
+material takes that colour of the place it stands, times its own vertex
+colour, so white is the colour itself:
+
+- `low` the kind's darker colour there: the foot of a blade, a stone's
+  underside, bark.
+- `tip` its lighter one: a blade's tip, a stone's top, a flower's petals.
+- `rise` low at the model's foot to tip at its top, by height.
+- `inner` a third: a flower's middle, a log's cut ends.
+
+`tuft_rise`, `plain_low` and `tuft_tip_light_20` are such names (a shade
+works as it does on `team`). A part with no class keeps its own colours.
+Grass takes the colours the ground has under it, which follow your
+`Grass` colour and palette.
+
+**How each kind grows.** `[Scene3dCover]` has four entries for each kind, by
+its name with a capital (`Grass`, `Tuft`, `Flower`, `Seed`, `Dock`, `Weed`,
+`Stone`, `Bush`, `Fern`, `Reed`, `Tussock`, `Moss`, `Log`, `Stick`,
+`Clod`):
+
+```ini
+[Scene3dCover]
+ReedDensity=2
+ReedGrounds=Swamp, Grass
+StoneSize=1.5
+BushSpread=0.5
+MossGrounds=None
+```
+
+- `<Kind>Density`, 0 to 3, 1 built in: how many, times the built-in number.
+  Where several stand on a square there are that many times as many; where
+  one stands now and then it stands that many times as often. 0 is none.
+- `<Kind>Size`, 0.25 to 2, 1 built in: how big, times the built-in size,
+  never taller than 0.30.
+- `<Kind>Spread`, 0 to 1.5, 1 built in: how far from the middle of its square
+  each stands, times the built-in. 0 gathers them in the middle.
+- `<Kind>Grounds`: the ground it grows on, any of `Grass`, `Swamp`, `Forest`,
+  `Rubble`, `Road`, `Crater` and `Paving` (a paved square of road in the
+  miniature look) apart by commas or spaces, or `None`. Built in, each grows
+  where the 3D view puts it: grass, tufts, flowers, seed stalks and docks on
+  grass; weeds on rubble, along roads and on paving; stones on grass, in
+  forests, along roads and round craters; bushes on grass and in forests;
+  ferns, sticks in forests; reeds and tussocks in swamp; moss in forests and
+  on paving; logs in forests and swamp; clods round craters. On ground you
+  add, a kind grows at places of its own, about as thickly as on its own
+  ground times its density.
+
+A number outside its range is held to it, and an entry that does not read,
+or a ground list with a word that is not a ground, is left out. The quality
+still decides whether any cover is drawn.
+
 ### The [Scene3d] section
 
 `skin.ini`'s `[Scene3d]` section holds the 3D view's colours, how often each
@@ -1411,6 +1513,8 @@ tree built in, and a refused explosion stage every stage; a refused
   markers drawn on the ground (the gunsight, the square under the cursor) and
   the names over tanks.
 - The colours the game gives each side.
+- Ground cover taller than 0.30 squares, or so thick it would hide a tank:
+  see [Ground cover](#ground-cover).
 - How anything moves or plays. A skin is how things look.
 
 ## Packaging a .wsf

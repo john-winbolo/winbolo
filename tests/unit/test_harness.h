@@ -5598,6 +5598,11 @@ int run_scene3d_piece_parts(void);
 /* The miniature look's own buildings built as pieces, for Scene3dExport
  * --pieces (test_scene3d_pieces.c). */
 int run_scene3d_ground_capture(void);
+/* A skin's ground cover: its [Scene3dCover] ways, its cover pieces taken by
+ * the ground, and the built-in cover built as pieces (test_scene3d_cover.c). */
+int run_skin_scene3d_cover(void);
+int run_scene3d_ground_cover(void);
+int run_scene3d_cover_capture(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);

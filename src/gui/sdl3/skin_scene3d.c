@@ -569,3 +569,126 @@ int skinScene3dBuildingsCount(const SkinScene3dBuildings *in) {
     }
     return n;
 }
+
+/* ---- [Scene3dCover] ---- */
+
+/* Each kind's word and each ground's, from scene3d_pieces.h's lists. */
+static const char *const kCoverWords[SCENE3D_COVERS] = {
+#define COVER_WORD(key, name, word, grounds) word,
+    SCENE3D_COVER_LIST(COVER_WORD)
+#undef COVER_WORD
+};
+static const char *const kCoverGroundWords[SCENE3D_COVER_GROUNDS] = {
+#define COVER_GROUND_WORD(key, word) word,
+    SCENE3D_COVER_GROUND_LIST(COVER_GROUND_WORD)
+#undef COVER_GROUND_WORD
+};
+
+void skinScene3dCoverClear(SkinScene3dCover *out) {
+    int k;
+    if (out == NULL) return;
+    for (k = 0; k < SCENE3D_COVERS; k++) {
+        out->kind[k].density = SKIN_NUMBER_NONE;
+        out->kind[k].size = SKIN_NUMBER_NONE;
+        out->kind[k].spread = SKIN_NUMBER_NONE;
+        out->kind[k].grounds = SKIN_CHOICE_NONE;
+    }
+}
+
+/* Ground names apart by commas or spaces, or None, as SCENE3D_COVER_ON
+   bits. False where a name is not a ground. */
+static bool parseGrounds(const char *v, int32_t *out) {
+    char     buf[LINE_MAX_BYTES];
+    char    *p = buf;
+    uint32_t bits = 0u;
+    SDL_strlcpy(buf, v, sizeof(buf));
+    if (SDL_strcasecmp(buf, "None") == 0) {
+        *out = 0;
+        return true;
+    }
+    while (*p != '\0') {
+        char *end;
+        int   g;
+        bool  found = false;
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (*p == '\0') break;
+        end = p;
+        while (*end != '\0' && *end != ' ' && *end != '\t' && *end != ',') end++;
+        for (g = 0; g < SCENE3D_COVER_GROUNDS && !found; g++) {
+            const char *word = kCoverGroundWords[g];
+            size_t      n = SDL_strlen(word);
+            if ((size_t)(end - p) == n && SDL_strncasecmp(p, word, n) == 0) {
+                bits |= 1u << g;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        p = end;
+    }
+    *out = (int32_t)bits;
+    return true;
+}
+
+bool skinScene3dCoverApplyKey(SkinScene3dCover *out, const char *key,
+                              const char *value) {
+    static const struct {
+        const char *what;
+        float       min, max;
+    } kParts[3] = {
+        { "Density", SCENE3D_COVER_DENSITY_MIN, SCENE3D_COVER_DENSITY_MAX },
+        { "Size",    SCENE3D_COVER_SIZE_MIN,    SCENE3D_COVER_SIZE_MAX },
+        { "Spread",  SCENE3D_COVER_SPREAD_MIN,  SCENE3D_COVER_SPREAD_MAX },
+    };
+    int k;
+    if (out == NULL || key == NULL || value == NULL) return false;
+    for (k = 0; k < SCENE3D_COVERS; k++) {
+        const char *word = kCoverWords[k];
+        size_t      n = SDL_strlen(word);
+        const char *rest;
+        int         i;
+        if (SDL_strncasecmp(key, word, n) != 0) continue;
+        rest = key + n;
+        if (SDL_strcasecmp(rest, "Grounds") == 0) {
+            int32_t bits;
+            if (parseGrounds(value, &bits)) out->kind[k].grounds = bits;
+            return true;
+        }
+        for (i = 0; i < 3; i++) {
+            float f;
+            float *at = i == 0 ? &out->kind[k].density
+                        : i == 1 ? &out->kind[k].size
+                                 : &out->kind[k].spread;
+            if (SDL_strcasecmp(rest, kParts[i].what) != 0) continue;
+            if (parseNumber(value, &f)) {
+                if (f < kParts[i].min) f = kParts[i].min;
+                if (f > kParts[i].max) f = kParts[i].max;
+                *at = f;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static void applyCover(void *out, const char *key, const char *value) {
+    skinScene3dCoverApplyKey((SkinScene3dCover *)out, key, value);
+}
+
+void skinScene3dCoverParseIni(const char *text, size_t len,
+                              SkinScene3dCover *out) {
+    if (out == NULL) return;
+    skinScene3dCoverClear(out);
+    walkSection(text, len, "[Scene3dCover]", applyCover, out);
+}
+
+int skinScene3dCoverCount(const SkinScene3dCover *in) {
+    int k, n = 0;
+    if (in == NULL) return 0;
+    for (k = 0; k < SCENE3D_COVERS; k++) {
+        if (SKIN_NUMBER_SET(in->kind[k].density)) n++;
+        if (SKIN_NUMBER_SET(in->kind[k].size)) n++;
+        if (SKIN_NUMBER_SET(in->kind[k].spread)) n++;
+        if (in->kind[k].grounds != SKIN_CHOICE_NONE) n++;
+    }
+    return n;
+}

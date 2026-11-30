@@ -889,6 +889,7 @@ static void shotReadLook(const char *folder) {
   SkinScene3d section;
   SkinScene3dPalette palette;
   SkinScene3dBuildings buildings;
+  SkinScene3dCover cover;
   void *text;
   int count;
   snprintf(path, sizeof path, "%s/skin.ini", folder);
@@ -898,13 +899,21 @@ static void shotReadLook(const char *folder) {
                              &palette);
   skinScene3dBuildingsParseIni((const char *)text, text != NULL ? len : 0,
                                &buildings);
+  skinScene3dCoverParseIni((const char *)text, text != NULL ? len : 0, &cover);
   SDL_free(text);
   scene3dLookFromSkin(&gLook, &section);
   scene3dLookSetPalette(&gLook, &palette);
   scene3dLookSetBuildings(&gLook, &buildings);
+  scene3dLookSetCover(&gLook, &cover);
   scene3dGroundSetColours(scene3dLookGround(&gLook));
   scene3dGroundSetPalette(scene3dLookPalette(&gLook));
   scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
+  scene3dGroundSetCover(scene3dLookCover(&gLook));
+  if (skinScene3dCoverCount(&cover) > 0) {
+    printf("skin: %d entr%s from [Scene3dCover]\n",
+           skinScene3dCoverCount(&cover),
+           skinScene3dCoverCount(&cover) == 1 ? "y" : "ies");
+  }
   if (skinScene3dBuildingsCount(&buildings) > 0) {
     printf("skin: %d rule%s from [Scene3dBuildings]\n",
            skinScene3dBuildingsCount(&buildings),

@@ -297,6 +297,28 @@ typedef struct SkinScene3dBuildings {
 #define SKIN_BUILD_PIECE_WEATHERING 14
 #define SKIN_BUILD_PIECE_WEATHERING_AMOUNT 15
 
+/* [Scene3dCover] section of skin.ini: how the 3D view's ground cover grows
+   (Scene3dCover in scene3d/scene3d_pieces.h, where each is said), four
+   entries for each kind by its word (Grass, Tuft, Flower, Seed, Dock, Weed,
+   Stone, Bush, Fern, Reed, Tussock, Moss, Log, Stick and Clod):
+   <Kind>Density, <Kind>Size and <Kind>Spread, numbers, and <Kind>Grounds,
+   the ground it grows on by name (Grass, Swamp, Forest, Rubble, Road,
+   Crater and Paving) apart by commas or spaces, or None. Each number is
+   inside its range (SCENE3D_COVER_*) or SKIN_NUMBER_NONE, and a number
+   outside its range is held to it; grounds are SCENE3D_COVER_ON bits or
+   SKIN_CHOICE_NONE, and a list with a name that is not a ground leaves the
+   entry as it was. Each entry stands on its own. */
+typedef struct SkinScene3dCoverKind {
+    float   density;
+    float   size;
+    float   spread;
+    int32_t grounds;
+} SkinScene3dCoverKind;
+
+typedef struct SkinScene3dCover {
+    SkinScene3dCoverKind kind[SCENE3D_COVERS];
+} SkinScene3dCover;
+
 /*********************************************************
  * NAME:          skinScene3dClear
  * PURPOSE:
@@ -406,6 +428,41 @@ void skinScene3dBuildingsParseIni(const char *text, size_t len,
  *   How many entries are set.
  *********************************************************/
 int skinScene3dBuildingsCount(const SkinScene3dBuildings *in);
+
+/*********************************************************
+ * NAME:          skinScene3dCoverClear
+ * PURPOSE:
+ *   Every entry of a [Scene3dCover] section absent.
+ *********************************************************/
+void skinScene3dCoverClear(SkinScene3dCover *out);
+
+/*********************************************************
+ * NAME:          skinScene3dCoverApplyKey
+ * PURPOSE:
+ *   Sets the entry key names from value, the key matched
+ *   without regard to case, as are the ground names. A
+ *   value that does not read leaves the entry as it was.
+ *   True when the key is one of the section's, whatever
+ *   the value.
+ *********************************************************/
+bool skinScene3dCoverApplyKey(SkinScene3dCover *out, const char *key,
+                              const char *value);
+
+/*********************************************************
+ * NAME:          skinScene3dCoverParseIni
+ * PURPOSE:
+ *   Clears out and fills it from the [Scene3dCover]
+ *   section of skin.ini's text, as skinScene3dParseIni.
+ *********************************************************/
+void skinScene3dCoverParseIni(const char *text, size_t len,
+                              SkinScene3dCover *out);
+
+/*********************************************************
+ * NAME:          skinScene3dCoverCount
+ * PURPOSE:
+ *   How many entries are set.
+ *********************************************************/
+int skinScene3dCoverCount(const SkinScene3dCover *in);
 
 /*********************************************************
  * NAME:          skinParseColour

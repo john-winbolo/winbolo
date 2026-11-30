@@ -1241,6 +1241,10 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
                                     scene3dLookBuildings(&v->look))) {
     viewDropChunks(v);
   }
+  /* And how its ground cover grows. */
+  if (scene3dGroundSeenSetCover(v->seen, scene3dLookCover(&v->look))) {
+    viewDropChunks(v);
+  }
   /* How the ground's images repeat is the drawer's alone. */
   viewSetGroundRepeats(v);
   /* Where things are put on the models: the entity builder places the
@@ -3014,6 +3018,7 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenSetMiniature(seen, miniature);
   scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
   scene3dGroundSeenSetBuildings(seen, scene3dLookBuildings(&v->look));
+  scene3dGroundSeenSetCover(seen, scene3dLookCover(&v->look));
   scene3dGroundSeenSetPieces(seen, &v->seen->pieces);
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull

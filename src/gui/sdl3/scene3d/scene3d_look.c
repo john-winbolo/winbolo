@@ -170,6 +170,7 @@ void scene3dLookBuiltIn(Scene3dLook *look) {
   scene3dFixedPointsBuiltIn(&look->points);
   scene3dPaletteBuiltIn(&look->palette);
   scene3dBuildingsBuiltIn(&look->buildings);
+  scene3dCoverBuiltIn(&look->cover);
 }
 
 void scene3dLookSetPalette(Scene3dLook *look, const SkinScene3dPalette *skin) {
@@ -241,6 +242,29 @@ void scene3dLookSetBuildings(Scene3dLook *look,
 
 const Scene3dBuildings *scene3dLookBuildings(const Scene3dLook *look) {
   return look != NULL && look->haveBuildings ? &look->buildings : NULL;
+}
+
+void scene3dLookSetCover(Scene3dLook *look, const SkinScene3dCover *skin) {
+  int k;
+  if (look == NULL) return;
+  scene3dCoverBuiltIn(&look->cover);
+  look->haveCover = false;
+  if (skin == NULL) return;
+  for (k = 0; k < SCENE3D_COVERS; k++) {
+    const SkinScene3dCoverKind *in = &skin->kind[k];
+    Scene3dCoverRule *r = &look->cover.kind[k];
+    if (SKIN_NUMBER_SET(in->density)) r->density = in->density;
+    if (SKIN_NUMBER_SET(in->size)) r->size = in->size;
+    if (SKIN_NUMBER_SET(in->spread)) r->spread = in->spread;
+    if (in->grounds != SKIN_CHOICE_NONE) r->grounds = (uint32_t)in->grounds;
+  }
+  scene3dCoverHold(&look->cover);
+  /* A section that only names the built-in values changes nothing. */
+  look->haveCover = !scene3dCoverIsBuiltIn(&look->cover);
+}
+
+const Scene3dCover *scene3dLookCover(const Scene3dLook *look) {
+  return look != NULL && look->haveCover ? &look->cover : NULL;
 }
 
 const Scene3dPalette *scene3dLookPalette(const Scene3dLook *look) {

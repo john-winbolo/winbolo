@@ -142,6 +142,44 @@
  *    as the 3D view's own wrecks are.
 
  *
+ *  Ground cover
+ *    The small things on the ground, which the 3D view
+ *    draws only from close by and not at all at low
+ *    quality (SCENE3D_MATERIAL_TUFT), may be pieces too:
+ *    3d/cover_<name>.glb and its variants, cover_<name>_2.glb
+ *    to cover_<name>_10.glb, one for each kind of thing
+ *    (SCENE3D_COVER_LIST): grass, a coarse tuft, a flower,
+ *    a stalk gone to seed, a dock leaf, a weed, a stone, a
+ *    bush, a fern, a reed, a tussock, moss, a log, a stick
+ *    and a clod. Each kind a skin does not give is built as
+ *    the 3D view builds it. A cover piece is made for the
+ *    point it stands on: its foot at the origin, x east, z
+ *    south and y up from the ground there, facing any way,
+ *    for it is turned to any angle where it goes, and made
+ *    at the size the 3D view's own is on the whole
+ *    (scene3dCoverNominal), which it is scaled from. It
+ *    reaches no more than SCENE3D_COVER_REACH from its foot
+ *    and stands no taller than SCENE3D_COVER_TALLEST. A
+ *    part in the tuft material sways in the wind in the
+ *    miniature look; a part in any other stands still. All
+ *    of it is drawn as the small things on the ground are,
+ *    shrinking into the ground with distance, and its
+ *    image, if it has one, is not used. Its colours come
+ *    from the place it stands, by these classes in place of
+ *    team (tuft_rise, plain_low_light_20):
+ *      low        the kind's darker colour there: the foot
+ *                 of a blade, a stone's underside, bark
+ *      tip        its lighter one: a blade's tip, a stone's
+ *                 top, a flower's petals
+ *      rise       low at the piece's foot, tip at its top,
+ *                 and between the two by its height
+ *      inner      a third: a flower's middle, a log's cut
+ *                 ends, a seed head's tip
+ *    each times the part's own vertex colour; team is rise.
+ *    [Scene3dCover] in skin.ini says how much of each kind
+ *    grows, how big, how spread out and on which ground
+ *    (Scene3dCover, below).
+ *
  *  The layout
  *    [Scene3dBuildings] in a skin's skin.ini gives the
  *    rules the miniature look lays its buildings out by,
@@ -192,12 +230,77 @@ extern "C" {
   X(RUBBLE_HEAP,    "rubble_heap",    BRICK, true)                 \
   X(RUBBLE_WALL,    "rubble_wall",    BRICK, true)
 
+/* The ground cover pieces (Ground cover, below), numbered on from the
+ * building pieces. X(key, name, word, grounds): the piece's file name, its
+ * word in a skin's [Scene3dCover] section, and the ground it grows on built
+ * in, as SCENE3D_COVER_ON bits. */
+#define SCENE3D_COVER_LIST(X)                                          \
+  X(GRASS,   "grass",   "Grass",   SCENE3D_COVER_ON(GRASS))            \
+  X(TUFT,    "tuft",    "Tuft",    SCENE3D_COVER_ON(GRASS))            \
+  X(FLOWER,  "flower",  "Flower",  SCENE3D_COVER_ON(GRASS))            \
+  X(SEED,    "seed",    "Seed",    SCENE3D_COVER_ON(GRASS))            \
+  X(DOCK,    "dock",    "Dock",    SCENE3D_COVER_ON(GRASS))            \
+  X(WEED,    "weed",    "Weed",                                        \
+    SCENE3D_COVER_ON(RUBBLE) | SCENE3D_COVER_ON(ROAD) |                \
+        SCENE3D_COVER_ON(PAVING))                                      \
+  X(STONE,   "stone",   "Stone",                                       \
+    SCENE3D_COVER_ON(GRASS) | SCENE3D_COVER_ON(FOREST) |               \
+        SCENE3D_COVER_ON(ROAD) | SCENE3D_COVER_ON(CRATER))             \
+  X(BUSH,    "bush",    "Bush",                                        \
+    SCENE3D_COVER_ON(GRASS) | SCENE3D_COVER_ON(FOREST))                \
+  X(FERN,    "fern",    "Fern",    SCENE3D_COVER_ON(FOREST))           \
+  X(REED,    "reed",    "Reed",    SCENE3D_COVER_ON(SWAMP))            \
+  X(TUSSOCK, "tussock", "Tussock", SCENE3D_COVER_ON(SWAMP))            \
+  X(MOSS,    "moss",    "Moss",                                        \
+    SCENE3D_COVER_ON(FOREST) | SCENE3D_COVER_ON(PAVING))               \
+  X(LOG,     "log",     "Log",                                         \
+    SCENE3D_COVER_ON(FOREST) | SCENE3D_COVER_ON(SWAMP))                \
+  X(STICK,   "stick",   "Stick",   SCENE3D_COVER_ON(FOREST))           \
+  X(CLOD,    "clod",    "Clod",    SCENE3D_COVER_ON(CRATER))
+
+/* The ground ground cover grows on, a bit each. X(key, word). */
+#define SCENE3D_COVER_GROUND_LIST(X) \
+  X(GRASS,  "Grass")                 \
+  X(SWAMP,  "Swamp")                 \
+  X(FOREST, "Forest")                \
+  X(RUBBLE, "Rubble")                \
+  X(ROAD,   "Road")                  \
+  X(CRATER, "Crater")                \
+  X(PAVING, "Paving")
+
+enum {
+#define SCENE3D_COVER_GROUND_ENUM(key, word) SCENE3D_COVER_GROUND_##key,
+  SCENE3D_COVER_GROUND_LIST(SCENE3D_COVER_GROUND_ENUM)
+#undef SCENE3D_COVER_GROUND_ENUM
+  SCENE3D_COVER_GROUNDS
+};
+#define SCENE3D_COVER_ON(key) (1u << SCENE3D_COVER_GROUND_##key)
+
 typedef enum Scene3dPiece {
 #define SCENE3D_PIECE_ENUM(key, name, colour, lies) SCENE3D_PIECE_##key,
   SCENE3D_PIECE_LIST(SCENE3D_PIECE_ENUM)
 #undef SCENE3D_PIECE_ENUM
+#define SCENE3D_COVER_PIECE_ENUM(key, name, word, grounds) \
+  SCENE3D_PIECE_COVER_##key,
+  SCENE3D_COVER_LIST(SCENE3D_COVER_PIECE_ENUM)
+#undef SCENE3D_COVER_PIECE_ENUM
   SCENE3D_PIECES
 } Scene3dPiece;
+
+/* The kinds of ground cover, from 0, and the piece of each. */
+enum {
+#define SCENE3D_COVER_ENUM(key, name, word, grounds) SCENE3D_COVER_##key,
+  SCENE3D_COVER_LIST(SCENE3D_COVER_ENUM)
+#undef SCENE3D_COVER_ENUM
+  SCENE3D_COVERS
+};
+#define SCENE3D_PIECE_BUILDINGS SCENE3D_PIECE_COVER_GRASS
+#define SCENE3D_COVER_PIECE(kind) (SCENE3D_PIECE_BUILDINGS + (kind))
+
+/* Whether a piece is one of ground cover, and its kind (SCENE3D_COVER_*),
+ * -1 for a building's. */
+bool scene3dPieceIsCover(int piece);
+int scene3dPieceCoverKind(int piece);
 
 /* The most variants of one piece. */
 #define SCENE3D_PIECE_VARIANTS 10
@@ -211,7 +314,15 @@ typedef enum Scene3dPiece {
   X(GLASS, "glass")                 \
   X(DOOR,  "door")                  \
   X(FOOT,  "foot")                  \
-  X(RUIN,  "ruin")
+  X(RUIN,  "ruin")                  \
+  X(LOW,   "low")                   \
+  X(TIP,   "tip")                   \
+  X(RISE,  "rise")                  \
+  X(INNER, "inner")
+
+/* The first of the classes of ground cover (Ground cover, above); a
+ * building's piece takes these as its own class. */
+#define SCENE3D_PIECE_CLASS_COVER SCENE3D_PIECE_CLASS_LOW
 
 enum {
   SCENE3D_PIECE_CLASS_TEAM = 0,
@@ -338,8 +449,9 @@ int scene3dPieceColour(int piece);
 bool scene3dPieceLies(int piece);
 
 /* The file of a variant (0 the first, build_<name>.glb) of a piece, under
- * the skin's 3d folder: "3d/build_facade_bay_2.glb". False where there is no
- * such piece or variant or out is too small. */
+ * the skin's 3d folder: "3d/build_facade_bay_2.glb", and for ground cover
+ * "3d/cover_reed_2.glb". False where there is no such piece or variant or out
+ * is too small. */
 bool scene3dPieceFile(int piece, int variant, char *out, int size);
 
 /* Whether a piece's mesh lies inside its square as a piece must (Pieces,
@@ -349,7 +461,9 @@ bool scene3dPieceSizeCheck(const Scene3dMesh *m, const char **reason);
 
 /* The same for a given piece: a spill strip, which is squeezed into a strip
  * of ground as narrow as a sixth of a square, may reach from -1 to 2 along
- * z, as what is strewn there may lie past it. */
+ * z, as what is strewn there may lie past it; a cover piece reaches no
+ * further than SCENE3D_COVER_REACH from its foot each way and stands from
+ * -0.1 to SCENE3D_COVER_TALLEST (Ground cover, above). */
 bool scene3dPieceSizeCheckOf(int piece, const Scene3dMesh *m,
                              const char **reason);
 
@@ -475,6 +589,75 @@ bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b);
 /* Holds every entry to its range, and lotSizeMin to no more than
  * lotSizeMax. */
 void scene3dBuildingsHold(Scene3dBuildings *b);
+
+/* How a skin's ground cover grows ([Scene3dCover] in its skin.ini), each
+ * kind on its own (Ground cover, above). Every entry holds a value inside
+ * its range (SCENE3D_COVER_*); the built-in values are the ones the 3D view
+ * has always scattered its small things by. Zeroed whole first, so that two
+ * compare by their bytes.
+ *   density  how many there are, times the built-in number: where several
+ *            stand on a square that many times as many, and where one
+ *            stands now and then that many times as often, at most always
+ *   size     how big each is, times the built-in size; none is ever drawn
+ *            taller than SCENE3D_COVER_TALLEST
+ *   spread   how far from the middle of its square each stands, times the
+ *            built-in: 0 gathers them all in the middle
+ *   grounds  the ground it grows on, SCENE3D_COVER_ON bits; on ground the
+ *            built-in has none of it on, it stands at places of its own,
+ *            density times scene3dCoverRate to a square */
+typedef struct Scene3dCoverRule {
+  float    density;
+  float    size;
+  float    spread;
+  uint32_t grounds;
+} Scene3dCoverRule;
+
+typedef struct Scene3dCover {
+  Scene3dCoverRule kind[SCENE3D_COVERS];
+} Scene3dCover;
+
+/* The ranges. A density over the top would hide nothing a tank could not
+ * already be seen behind, but it is held there so that a square of cover
+ * stays a few things on the ground. */
+#define SCENE3D_COVER_DENSITY_MIN 0.0f
+#define SCENE3D_COVER_DENSITY_MAX 3.0f
+#define SCENE3D_COVER_SIZE_MIN    0.25f
+#define SCENE3D_COVER_SIZE_MAX    2.0f
+#define SCENE3D_COVER_SPREAD_MIN  0.0f
+#define SCENE3D_COVER_SPREAD_MAX  1.5f
+/* The tallest any ground cover stands, a skin's piece or the built-in at
+ * any size, in squares: well under a tank's hull, so that no cover can hide
+ * a tank (SCENE3D_TANK_HEIGHT is 0.40 to the turret's roof). A cover piece
+ * reaches at most SCENE3D_COVER_REACH from its foot either way. */
+#define SCENE3D_COVER_TALLEST     0.30f
+#define SCENE3D_COVER_REACH       0.45f
+
+/* The built-in ways, zeroed whole first; and the same as a constant. */
+void scene3dCoverBuiltIn(Scene3dCover *out);
+extern const Scene3dCover kScene3dCoverBuiltIn;
+
+/* Whether ways are the built-in ones. NULL is. */
+bool scene3dCoverIsBuiltIn(const Scene3dCover *c);
+
+/* Holds every entry to its range, and grounds to the ones there are. */
+void scene3dCoverHold(Scene3dCover *c);
+
+/* A kind's word in [Scene3dCover] ("Grass"), a ground's ("Swamp"), and the
+ * ground a kind grows on built in; NULL and 0 for none. */
+const char *scene3dCoverWord(int kind);
+const char *scene3dCoverGroundWord(int ground);
+uint32_t scene3dCoverGroundsBuiltIn(int kind);
+
+/* How many of a kind stand on a square of ground it grows on only by a
+ * skin's word, at a density of 1: about as many as the built-in has on the
+ * ground it grows on. */
+float scene3dCoverRate(int kind);
+
+/* The size a kind's piece is made at, in squares: the height of its
+ * tallest blade, or the radius of a stone, a bush, moss or a tussock, or
+ * half a log's or a stick's length, as the 3D view builds it on the whole.
+ * A piece is drawn at the size of the thing it stands in for over this. */
+float scene3dCoverNominal(int kind);
 
 #ifdef __cplusplus
 }

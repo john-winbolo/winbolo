@@ -124,6 +124,9 @@ typedef struct SkinInfo {
                                               the 3D view lays its buildings
                                               out by, every entry absent when
                                               the section is */
+    SkinScene3dCover scene3dCover; /* [Scene3dCover], how the 3D view's
+                                      ground cover grows, every entry
+                                      absent when the section is */
 } SkinInfo;
 
 /* One skin found on disk. Fixed size: nothing to free. */

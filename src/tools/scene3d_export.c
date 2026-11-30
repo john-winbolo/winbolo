@@ -47,7 +47,11 @@
  *  whose hash-picked details differ. A part the choices
  *  change is named for those it is there for; one coloured
  *  by its lot is named for its colour class; and each is
- *  named for the weathering it was built with.
+ *  named for the weathering it was built with. It writes
+ *  the miniature look's ground cover too, as cover pieces,
+ *  <out>/3d/cover_<name>.glb and its variants, each built
+ *  at its foot (scene3dGroundCaptureCover), its parts named
+ *  for the class of colour each takes where it stands.
  *
  *  Usage: Scene3dExport [--all] [--full] <output directory>
  *         Scene3dExport --pieces <output directory>
@@ -543,7 +547,9 @@ static void exWords(char *out, size_t size, const ExVert *v, uint32_t ifMask,
     }
     if ((notMask >> c) & 1u) EX_ADD("_not_%s", scene3dPieceChoiceName(c));
   }
-  EX_ADD("_weather_%s", scene3dPieceWeatherName(v->weather));
+  if (v->weather > 0) {
+    EX_ADD("_weather_%s", scene3dPieceWeatherName(v->weather));
+  }
   if (v->flags & 1u) EX_ADD("_rim");
   if (v->flags & 2u) EX_ADD("_parapet");
 #undef EX_ADD
@@ -733,11 +739,12 @@ static bool exWrite(const char *dir, int piece, int variant,
     ok = ok && scene3dGltfWrite(&bytes, &merged, &team, scene3dPieceName(piece));
     if (ok) {
       FILE *f;
+      const char *kind = scene3dPieceIsCover(piece) ? "cover" : "build";
       if (variant == 0) {
-        snprintf(file, sizeof(file), "build_%s.glb", scene3dPieceName(piece));
+        snprintf(file, sizeof(file), "%s_%s.glb", kind, scene3dPieceName(piece));
       } else {
-        snprintf(file, sizeof(file), "build_%s_%d.glb", scene3dPieceName(piece),
-                 variant + 1);
+        snprintf(file, sizeof(file), "%s_%s_%d.glb", kind,
+                 scene3dPieceName(piece), variant + 1);
       }
       snprintf(path, sizeof(path), "%s/%s", dir, file);
       f = fopen(path, "wb");
@@ -983,6 +990,197 @@ static bool exPossible(uint32_t ch) {
   return true;
 }
 
+/* ---- --pieces: the miniature look's ground cover as cover pieces ---- */
+
+/* How many variants of each kind. */
+static const int kExCoverVariants[SCENE3D_COVERS] = {
+  6, 4, 4, 3, 3, 4, 6, 4, 4, 4, 4, 4, 3, 3, 4
+};
+
+/* The colour a vertex of a part of class cls takes where its kind's colours
+ * are `colours`, t of the way up the piece. */
+static void exCoverWant(const uint8_t colours[3][3], int cls, float t,
+                        float want[3]) {
+  int c3;
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  for (c3 = 0; c3 < 3; c3++) {
+    float lo = (float)colours[0][c3], hi = (float)colours[1][c3];
+    want[c3] = cls == SCENE3D_PIECE_CLASS_LOW     ? lo
+               : cls == SCENE3D_PIECE_CLASS_TIP   ? hi
+               : cls == SCENE3D_PIECE_CLASS_INNER ? (float)colours[2][c3]
+                                                  : (float)(uint8_t)(lo + (hi - lo) * t + 0.5f);
+  }
+}
+
+/* Builds variant v of a kind in its own colours and again with each class's
+ * halved, finds which class each part takes, and adds its triangles to set
+ * as the one case. False where it builds nothing or memory ran out. */
+static bool exCaptureCover(ExSet *set, int kind, int variant) {
+  static const int kClass[3] = { SCENE3D_PIECE_CLASS_LOW, SCENE3D_PIECE_CLASS_TIP,
+                                 SCENE3D_PIECE_CLASS_INNER };
+  Scene3dMesh base, other;
+  uint8_t colours[3][3];
+  uint8_t *took = NULL;
+  int *parent = NULL, *groupCls = NULL;
+  float *groupLight = NULL;
+  uint32_t i, n;
+  bool ok;
+  int k, c3;
+
+  scene3dMeshInit(&base);
+  scene3dMeshInit(&other);
+  float top = 0.0f;
+  scene3dGroundCoverColours(kind, colours);
+  ok = scene3dGroundCaptureCover(&base, kind, variant, colours) &&
+       base.vertCount > 0;
+  n = base.vertCount;
+  for (i = 0; ok && i < n; i++) {
+    if (base.verts[i].pos[1] > top) top = base.verts[i].pos[1];
+  }
+  if (top < 0.001f) top = 0.001f;
+  if (ok) {
+    took = (uint8_t *)calloc(n, 1);
+    parent = (int *)malloc(n * sizeof(int));
+    groupCls = (int *)malloc(n * sizeof(int));
+    groupLight = (float *)calloc(n, sizeof(float));
+    ok = took != NULL && parent != NULL && groupCls != NULL &&
+         groupLight != NULL;
+  }
+  for (k = 0; k < 3 && ok; k++) {
+    uint8_t halved[3][3];
+    memcpy(halved, colours, sizeof(halved));
+    for (c3 = 0; c3 < 3; c3++) halved[k][c3] = (uint8_t)(colours[k][c3] / 2);
+    ok = scene3dGroundCaptureCover(&other, kind, variant, halved) &&
+         other.vertCount == n;
+    for (i = 0; ok && i < n; i++) {
+      float d = 0.0f;
+      for (c3 = 0; c3 < 3; c3++) {
+        d += fabsf((float)base.verts[i].rgba[c3] - (float)other.verts[i].rgba[c3]);
+      }
+      if (d > 4.0f) took[i] |= (uint8_t)(1u << k);
+    }
+  }
+  if (!ok) {
+    fprintf(stderr, "Scene3dExport: cover %s %d does not build alike in "
+                    "other colours\n", scene3dCoverWord(kind), variant + 1);
+  }
+  if (ok) {
+    /* The vertices that share triangles share a part: rise where it has both
+       a low and a tip colour, and otherwise the commonest class in it. */
+    int (*votes)[4] = (int (*)[4])calloc(n, sizeof(*votes));
+    ok = votes != NULL;
+    for (i = 0; i < n; i++) parent[i] = (int)i;
+    for (i = 0; ok && i + 2 < base.indexCount; i += 3) {
+      int a = exFind(parent, (int)base.indices[i]);
+      int b = exFind(parent, (int)base.indices[i + 1]);
+      int d = exFind(parent, (int)base.indices[i + 2]);
+      parent[b] = a;
+      parent[exFind(parent, d)] = a;
+    }
+    for (i = 0; ok && i < n; i++) {
+      int g = exFind(parent, (int)i);
+      for (k = 0; k < 3; k++) {
+        if (took[i] & (1u << k)) votes[g][k]++;
+      }
+      if ((took[i] & 3u) == 3u) votes[g][3]++;
+    }
+    for (i = 0; ok && i < n; i++) {
+      int g = exFind(parent, (int)i), most = -1;
+      if (g != (int)i) continue;
+      if (votes[g][3] > 0 || (votes[g][0] > 0 && votes[g][1] > 0)) {
+        groupCls[g] = SCENE3D_PIECE_CLASS_RISE;
+        continue;
+      }
+      for (k = 0; k < 3; k++) {
+        if (votes[g][k] > 0 && (most < 0 || votes[g][k] > votes[g][most])) {
+          most = k;
+        }
+      }
+      groupCls[g] = most < 0 ? -1 : kClass[most];
+    }
+    free(votes);
+    /* A shade light enough for the lightest of each part. */
+    for (i = 0; ok && i < n; i++) {
+      int g = exFind(parent, (int)i);
+      float want[3];
+      if (groupCls[g] < 0) continue;
+      exCoverWant(colours, groupCls[g], base.verts[i].pos[1] / top, want);
+      for (c3 = 0; c3 < 3; c3++) {
+        float t = (float)base.verts[i].rgba[c3], cc = want[c3];
+        if (t > cc) {
+          float need = (t - cc) / (255.0f - cc);
+          if (need > groupLight[g]) groupLight[g] = need;
+        }
+      }
+    }
+  }
+  for (i = 0; ok && i + 2 < base.indexCount; i += 3) {
+    ExTri t;
+    int q;
+    memset(&t, 0, sizeof(t));
+    t.cases = 1u;
+    for (q = 0; q < 3; q++) {
+      const Scene3dVertex *v = &base.verts[base.indices[i + q]];
+      ExVert *e = &t.v[q];
+      int g = exFind(parent, (int)base.indices[i + q]);
+      memcpy(e->pos, v->pos, sizeof(e->pos));
+      memcpy(e->normal, v->normal, sizeof(e->normal));
+      memcpy(e->rgba, v->rgba, 4);
+      memcpy(e->tag, v->tag, sizeof(e->tag));
+      e->weather = 0;
+      e->flags = 0;
+      e->cls = -1;
+      if (groupCls[g] >= 0) {
+        int light = (int)ceilf(groupLight[g] * 20.0f - 1e-4f);
+        float want[3];
+        if (light > 19) light = 19;
+        exCoverWant(colours, groupCls[g], v->pos[1] / top, want);
+        e->cls = (int8_t)groupCls[g];
+        e->light = (int8_t)light;
+        for (c3 = 0; c3 < 3; c3++) {
+          float lit = want[c3] + (255.0f - want[c3]) * (float)light / 20.0f;
+          float m = lit > 0.0f ? 255.0f * (float)v->rgba[c3] / lit : 255.0f;
+          e->rgba[c3] = (uint8_t)(m > 255.0f ? 255.0f : m + 0.5f);
+        }
+      }
+    }
+    ok = exSetAdd(set, &t);
+  }
+  free(took);
+  free(parent);
+  free(groupCls);
+  free(groupLight);
+  scene3dMeshFree(&base);
+  scene3dMeshFree(&other);
+  return ok;
+}
+
+/* Writes every kind's cover pieces into dir. */
+static bool writeCover(const char *dir, int *written, int *failed) {
+  int kind;
+  for (kind = 0; kind < SCENE3D_COVERS; kind++) {
+    int variant;
+    for (variant = 0; variant < kExCoverVariants[kind]; variant++) {
+      ExCase one;
+      ExSet set;
+      bool ok;
+      memset(&one, 0, sizeof(one));
+      memset(&set, 0, sizeof(set));
+      ok = exCaptureCover(&set, kind, variant) &&
+           exWrite(dir, SCENE3D_COVER_PIECE(kind), variant, &one, 1, 0u, &set);
+      exSetFree(&set);
+      if (ok) {
+        (*written)++;
+      } else {
+        (*failed)++;
+        break;
+      }
+    }
+  }
+  return true;
+}
+
 static bool writePieces(const char *out) {
   char dir[1024];
   OverviewMap *om = exMap();
@@ -1063,6 +1261,7 @@ static bool writePieces(const char *out) {
     }
   }
   free(om);
+  if (!writeCover(dir, &written, &failed)) failed++;
   printf("%d pieces written, %d failed, %d warnings\n", written, failed,
          s_exWarnings);
   return failed == 0;
