@@ -29,6 +29,7 @@
                                             * packBaseSnapshot, packPillSnapshot,
                                             * packGameEvent, ClientEventQueue,
                                             * PACKET_HEADER_SIZE, UDP_MAX_PAYLOAD,
+                                            * UDP_MAX_SEND,
                                             * INPUT_PACKET_WIRE_SIZE,
                                             * SNAPSHOT_HEADER_WIRE_SIZE,
                                             * RELIABLE_EVENT_BUFFER_SIZE */
@@ -37,9 +38,7 @@
                                             * serverPumpVoice,
                                             * serverServiceMapTransfer,
                                             * serverServiceSpectators,
-                                            * MAP_DOWNLOAD_FRAMES_PER_TICK, and via
-                                            * platform_net.h the sockaddr_in /
-                                            * inet_ntoa / ntohs the re-home log uses */
+                                            * MAP_DOWNLOAD_FRAMES_PER_TICK */
 #include "transport_udp.h"   /* UdpServerClient, transportUdpServerFindByConnId,
                               * transportUdpServerSend, transportUdpServerCheckTimeouts */
 #include "netpacks.h"        /* PACKET_PONG, PACKET_STATE_SNAPSHOT, PACKET_CHANNEL,
@@ -59,11 +58,13 @@
                               * channelBuildFrame, CHANNEL_MAP,
                               * channelChargeBestEffortLeftover */
 #include "bulk_transfer.h"   /* bulkSenderPump */
+#include "bolo_addr.h"       /* BoloAddr, boloAddrFormat, BOLO_ADDR_STR_LEN —
+                              * the re-home log */
 #include "../../common/wb_log.h" /* WB_LOG_INFO, WB_LOG_WARN, WB_LOG_CAT_NET */
 
 /* Handle input packet from a connected client */
 void serverHandleInput(const uint8_t *buf, int len,
-                       const struct sockaddr_in *fromAddr,
+                       const BoloAddr *fromAddr,
                        ServerSim *sim) {
     int clientIdx;
     /* INPUT framing: [header 8][connId 8][count 1][25-byte inputs…]. */
@@ -84,15 +85,19 @@ void serverHandleInput(const uint8_t *buf, int len,
                                                fromAddr, &rehome);
     if (clientIdx >= 0) {
         if (rehome) {
-            char oldAddr[32];
-            snprintf(oldAddr, sizeof(oldAddr), "%s:%u",
-                     inet_ntoa(udpServer.clients[clientIdx].addr.sin_addr),
-                     (unsigned)ntohs(udpServer.clients[clientIdx].addr.sin_port));
+            char oldAddr[BOLO_ADDR_STR_LEN];
+            char newAddr[BOLO_ADDR_STR_LEN];
+            boloAddrFormat(&udpServer.clients[clientIdx].addr, oldAddr,
+                           sizeof(oldAddr));
+            boloAddrFormat(fromAddr, newAddr, sizeof(newAddr));
             WB_LOG_INFO(WB_LOG_CAT_NET,
-                "slot %d NAT rebind: %s -> %s:%u (connId match, re-homing)",
-                clientIdx, oldAddr, inet_ntoa(fromAddr->sin_addr),
-                (unsigned)ntohs(fromAddr->sin_port));
+                "slot %d NAT rebind: %s -> %s (connId match, re-homing)",
+                clientIdx, oldAddr, newAddr);
             udpServer.clients[clientIdx].addr = *fromAddr;
+            /* The rebound client may be reaching a different server
+             * address too; answer from the one this INPUT came in on. */
+            srvRxLocalAddrFor(fromAddr,
+                              &udpServer.clients[clientIdx].localAddr);
         }
     } else {
         clientIdx = serverFindClient(fromAddr);
@@ -156,7 +161,7 @@ void serverHandleInput(const uint8_t *buf, int len,
 
 /* Handle ping from client — respond with pong */
 void serverHandlePing(const uint8_t *buf, int len,
-                       const struct sockaddr_in *fromAddr) {
+                       const BoloAddr *fromAddr) {
     uint8_t pongBuf[PACKET_HEADER_SIZE + 8];
     uint32_t clientTime;
 
@@ -193,6 +198,99 @@ void serverHandlePing(const uint8_t *buf, int len,
     }
     /* wire-only: per-client handshake (response to a single client's request) */
     srvSendTo(pongBuf, sizeof(pongBuf), fromAddr);
+}
+
+/* Packs a snapshot's entries after its headers, from buf + pos, never past
+ * cap bytes in all, and returns the new length. The counts in *hdr go in as
+ * what the sim built and come back as what was packed.
+ *
+ * The largest snapshot the tables allow (16 full tanks, 64 shells, 16 tank
+ * explosions, 16 bases and 16 pills behind both headers) is 1385 bytes,
+ * which is over UDP_MAX_SEND. Bases and pills are packed last on the wire,
+ * but a client keeps the owner and armour it last heard for a base or pill a
+ * snapshot leaves out, so they are the entries that must not go. Their room
+ * is set aside before the tanks, shells and tank explosions are packed.
+ * What does not fit is then shells first and tank explosions after them: a
+ * shell or an explosion a snapshot leaves out is sent again, or is over, a
+ * tick later. Every tank always fits (16 full tanks, every base and every
+ * pill are 809 bytes with the headers).
+ *
+ * Non-static, and takes arrays rather than a sim, so a unit test can pack
+ * the largest snapshot. */
+int udpServerPackSnapshotEntries(uint8_t *buf, int pos, int cap,
+                                 SnapshotHeader *hdr,
+                                 const TankSnapshot *tankSnaps,
+                                 const ShellSnapshot *shellSnaps,
+                                 const TkExplosionSnapshot *tkExplSnaps,
+                                 const BaseSnapshot *baseSnaps,
+                                 const PillSnapshot *pillSnaps) {
+    int i;
+    /* Every tank at its full size, every base and every pill fit the send
+     * cap behind both headers, so setting the bases' and pills' room aside
+     * never costs a tank. */
+    BOLO_STATIC_ASSERT(PACKET_HEADER_SIZE + SNAPSHOT_HEADER_WIRE_SIZE +
+                           MAX_TANKS * TANK_SNAPSHOT_WIRE_SIZE +
+                           MAX_SNAPSHOT_BASES * BASE_SNAPSHOT_WIRE_SIZE +
+                           MAX_SNAPSHOT_PILLS * PILL_SNAPSHOT_WIRE_SIZE <=
+                           UDP_MAX_SEND,
+                       snapshot_tanks_bases_pills_fit_one_send);
+    /* Room held back for every base and pill; the three loops before them
+     * pack against cap less this. */
+    int tailReserve = hdr->baseCount * BASE_SNAPSHOT_WIRE_SIZE +
+                      hdr->pillCount * PILL_SNAPSHOT_WIRE_SIZE;
+    int earlyCap = cap - tailReserve;
+
+    /* Pack tank snapshots — variable length: a stub is 1 byte; a full entry is
+     * a presence-mask-driven run of at most TANK_SNAPSHOT_WIRE_SIZE bytes
+     * (packTankSnapshot returns the actual size, usually far smaller because
+     * zero field groups are omitted). Reserve the conservative max here. */
+    for (i = 0; i < hdr->tankCount; i++) {
+        bool isStub = (tankSnaps[i].playerNum & TANK_SNAPSHOT_HIDDEN_FLAG) != 0;
+        int needed = isStub ? 1 : TANK_SNAPSHOT_WIRE_SIZE;
+        if (pos + needed > earlyCap) {
+            hdr->tankCount = (uint8_t)i;
+            break;
+        }
+        pos += packTankSnapshot(buf + pos, &tankSnaps[i]);
+    }
+
+    /* Pack shell snapshots */
+    for (i = 0; i < hdr->shellCount; i++) {
+        if (pos + SHELL_SNAPSHOT_WIRE_SIZE > earlyCap) {
+            hdr->shellCount = (uint8_t)i;
+            break;
+        }
+        pos += packShellSnapshot(buf + pos, &shellSnaps[i]);
+    }
+
+    /* Pack tank explosion snapshots */
+    for (i = 0; i < hdr->tkExplosionCount; i++) {
+        if (pos + TK_EXPLOSION_SNAPSHOT_WIRE_SIZE > earlyCap) {
+            hdr->tkExplosionCount = (uint8_t)i;
+            break;
+        }
+        pos += packTkExplosionSnapshot(buf + pos, &tkExplSnaps[i]);
+    }
+
+    /* Pack base snapshots. The tests stay as a guard for a cap too small to
+     * hold even the reserve; under UDP_MAX_SEND they never cut anything. */
+    for (i = 0; i < hdr->baseCount; i++) {
+        if (pos + BASE_SNAPSHOT_WIRE_SIZE > cap) {
+            hdr->baseCount = (uint8_t)i;
+            break;
+        }
+        pos += packBaseSnapshot(buf + pos, &baseSnaps[i]);
+    }
+
+    /* Pack pill snapshots */
+    for (i = 0; i < hdr->pillCount; i++) {
+        if (pos + PILL_SNAPSHOT_WIRE_SIZE > cap) {
+            hdr->pillCount = (uint8_t)i;
+            break;
+        }
+        pos += packPillSnapshot(buf + pos, &pillSnaps[i]);
+    }
+    return pos;
 }
 
 /* Build and send a snapshot to one client.
@@ -246,55 +344,12 @@ static void serverSendSnapshot(ServerSim *sim, int clientIdx) {
      * returnToLobbyTicks — the header bytes after the two u32s above. */
     pos += SNAPSHOT_HEADER_WIRE_SIZE - 8;
 
-    /* Pack tank snapshots — variable length: a stub is 1 byte; a full entry is
-     * a presence-mask-driven run of at most TANK_SNAPSHOT_WIRE_SIZE bytes
-     * (packTankSnapshot returns the actual size, usually far smaller because
-     * zero field groups are omitted). Reserve the conservative max here. */
-    for (i = 0; i < hdr.tankCount; i++) {
-        bool isStub = (tankSnaps[i].playerNum & TANK_SNAPSHOT_HIDDEN_FLAG) != 0;
-        int needed = isStub ? 1 : TANK_SNAPSHOT_WIRE_SIZE;
-        if (pos + needed > (int)sizeof(buf)) {
-            hdr.tankCount = (uint8_t)i;
-            break;
-        }
-        pos += packTankSnapshot(buf + pos, &tankSnaps[i]);
-    }
-
-    /* Pack shell snapshots */
-    for (i = 0; i < hdr.shellCount; i++) {
-        if (pos + SHELL_SNAPSHOT_WIRE_SIZE > (int)sizeof(buf)) {
-            hdr.shellCount = (uint8_t)i;
-            break;
-        }
-        pos += packShellSnapshot(buf + pos, &shellSnaps[i]);
-    }
-
-    /* Pack tank explosion snapshots */
-    for (i = 0; i < hdr.tkExplosionCount; i++) {
-        if (pos + TK_EXPLOSION_SNAPSHOT_WIRE_SIZE > (int)sizeof(buf)) {
-            hdr.tkExplosionCount = (uint8_t)i;
-            break;
-        }
-        pos += packTkExplosionSnapshot(buf + pos, &tkExplSnaps[i]);
-    }
-
-    /* Pack base snapshots */
-    for (i = 0; i < hdr.baseCount; i++) {
-        if (pos + BASE_SNAPSHOT_WIRE_SIZE > (int)sizeof(buf)) {
-            hdr.baseCount = (uint8_t)i;
-            break;
-        }
-        pos += packBaseSnapshot(buf + pos, &baseSnaps[i]);
-    }
-
-    /* Pack pill snapshots */
-    for (i = 0; i < hdr.pillCount; i++) {
-        if (pos + PILL_SNAPSHOT_WIRE_SIZE > (int)sizeof(buf)) {
-            hdr.pillCount = (uint8_t)i;
-            break;
-        }
-        pos += packPillSnapshot(buf + pos, &pillSnaps[i]);
-    }
+    /* Tanks, shells, tank explosions, bases and pills, held to UDP_MAX_SEND
+     * (not the size of buf); the counts in hdr come back as what was
+     * packed. */
+    pos = udpServerPackSnapshotEntries(buf, pos, UDP_MAX_SEND, &hdr,
+                                       tankSnaps, shellSnaps, tkExplSnaps,
+                                       baseSnaps, pillSnaps);
 
     /* No snapshot reliable game-tail — game events ride CHANNEL_GAME. */
 
@@ -357,7 +412,7 @@ static void serverSendSnapshot(ServerSim *sim, int clientIdx) {
 
     /* Parallel channel layer rides as a trailer on the snapshot: tick the
      * mux on this client's clock+RTT, then append one channel frame after
-     * the event tails, keeping the datagram within UDP_MAX_PAYLOAD.  The
+     * the event tails, keeping the datagram within UDP_MAX_SEND.  The
      * client recovers it as the bytes past the snapshot's parsed end.
      * Anything the trailer had no room for goes out in the standalone frames
      * after the send below. */
@@ -365,7 +420,7 @@ static void serverSendSnapshot(ServerSim *sim, int clientIdx) {
     channelTick(&udpServer.channelMux[clientIdx], udpServer.tickCount,
                 client->pingMs);
     {
-        int budget = UDP_MAX_PAYLOAD - pos;
+        int budget = UDP_MAX_SEND - pos;
         if (budget >= 2) {
             pos += channelBuildFrame(&udpServer.channelMux[clientIdx],
                                      buf + pos, budget);
@@ -388,7 +443,7 @@ static void serverSendSnapshot(ServerSim *sim, int clientIdx) {
             uint8_t cbuf[UDP_MAX_PAYLOAD];
             int frameLen = channelBuildFrame(
                 &udpServer.channelMux[clientIdx], cbuf + PACKET_HEADER_SIZE,
-                UDP_MAX_PAYLOAD - PACKET_HEADER_SIZE);
+                UDP_MAX_SEND - PACKET_HEADER_SIZE);
             if (frameLen <= 2) break;   /* nothing left to carry this tick */
             packHeader(cbuf, PACKET_CHANNEL, client->outSequence++);
             srvSendTo(cbuf, PACKET_HEADER_SIZE + frameLen, &client->addr);
@@ -443,7 +498,7 @@ void transportUdpServerSend(ServerSim *sim) {
                 uint8_t cbuf[UDP_MAX_PAYLOAD];
                 int frameLen = channelBuildFrame(
                     &udpServer.channelMux[i], cbuf + PACKET_HEADER_SIZE,
-                    UDP_MAX_PAYLOAD - PACKET_HEADER_SIZE);
+                    UDP_MAX_SEND - PACKET_HEADER_SIZE);
                 if (frameLen <= 2) break;   /* nothing left to carry this tick */
                 packHeader(cbuf, PACKET_CHANNEL,
                            udpServer.clients[i].outSequence++);

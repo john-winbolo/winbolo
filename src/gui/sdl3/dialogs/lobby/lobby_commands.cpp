@@ -122,9 +122,8 @@ void lobbyCommandReset(void) {
  */
 void lobbySendReadyToggle(ClientSim *cs, bool ready) {
     /* Both single-player and multiplayer now go through the same
-     * ready toggle. The server's all-ready detector trips the
-     * lobby→running transition (synchronously via StartGameInPlace
-     * when worldPreLoaded, via countdown+StartGame otherwise).
+     * ready toggle. The server's all-ready detector starts the
+     * countdown, and serverSimStartGame runs when it ends.
      * Rich presence is driven by the lobby/game loops' throttled
      * gameFrontTickSteamPresence* refreshers, so there's nothing to
      * push from here. */
