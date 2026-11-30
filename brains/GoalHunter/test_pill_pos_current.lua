@@ -307,11 +307,18 @@ end
 print("heard pill fire")
 do
   -- pos: the lobby's positional sound option (info.gameinfo); on unless
-  -- false is given
+  -- false is given. ev is written with the sound's square; it is sent in
+  -- the server's form, as to every player: the pan (a signed byte) and
+  -- the band from the tank (W.heard_square gives the numbers soundPickOffer
+  -- does), and no event at all out of range or with no tank.
   local function heard(world, tick, ev, tank, pos)
-    local i = ally_info(nil, { ev })
+    local i = ally_info(nil, {})
     if tank then i.tankx, i.tanky = tank[1] * 256 + 128, tank[2] * 256 + 128 end
     i.gameinfo = { positional_sound = pos ~= false }
+    local pan, band = W.heard_square(i, ev.data[2], ev.data[3])
+    if pan then
+      i.events = { { type = ev.type, data = { ev.data[1], pan % 256, band, ev.data[4] } } }
+    end
     W.process_events(world, i, { tick = tick })
   end
   local TANK = { 120, 118 }
@@ -321,6 +328,13 @@ do
   check("pan clamps at 8, band 39 far", W.sound_pan_dist(100, 100, 138, 100) == 8
         and select(2, W.sound_pan_dist(100, 100, 138, 100)) == 39)
   check("out of range at 40", W.sound_pan_dist(100, 100, 140, 100) == nil)
+  -- The event form every player gets: d[2] the pan as a signed byte, d[3]
+  -- the band.
+  local ti = { tankx = 120 * 256, tanky = 118 * 256 }
+  check("heard_pan_dist: byte 250 is pan -6", select(1, W.heard_pan_dist(ti, { 1, 250, 10, 255 })) == -6
+        and select(2, W.heard_pan_dist(ti, { 1, 250, 10, 255 })) == 10)
+  check("heard_pan_dist: byte 6 is pan 6", W.heard_pan_dist(ti, { 1, 6, 5, 255 }) == 6)
+  check("heard_pan_dist: no tank, nothing", W.heard_pan_dist({ dead = true }, { 1, 6, 5, 255 }) == nil)
   local world = new_world()
   events(world, 700, pill_ev(1, 126, 118, 0xFF, POS_CURRENT, 6))
   local p = world.pills[1]
