@@ -464,6 +464,9 @@ typedef struct {
     int      activeBots;        /* currently-active bot count */
     double   ewmaSerialMs;      /* serial-stage EWMA */
     double   currentTargetMs;   /* per-bot budget for next tick */
+    double   currentReserveMs;  /* sim reserve (ms) that budget keeps back */
+    double   lastTargetMs;      /* per-bot target the last tick's thinks used */
+    double   lastReserveMs;     /* sim reserve that last target kept back */
     double   lastBrainPhaseMs;  /* wall-clock of last brain dispatch */
     double   ewmaBrainPhaseMs;  /* EWMA of brain dispatch wall-clock */
     double   lastSerialMs;      /* last serial-stage cost (ms) */
@@ -3367,13 +3370,13 @@ typedef struct TankRenderInfo {
        either way. */
     TURNTYPE angle;
     bool  on_boat;
-    bool  alive;     /* false when slot is empty or tank is in death-wait */
+    bool  alive;     /* false when the tank is in death-wait or destroyed */
 } TankRenderInfo;
 
 /* Populate *out from sim->tanks[i]. Returns false (without touching
  * *out) if i >= MAX_TANKS or the slot is empty. When the slot is
- * occupied but the tank is in death-wait, returns true with
- * out->alive = false. */
+ * occupied but the tank is in death-wait, or destroyed and not yet
+ * respawned, returns true with out->alive = false. */
 bool serverSimGetTankRender(ServerSim *sim, BYTE i, TankRenderInfo *out);
 
 /* Fuller per-slot snapshot for scoreboard / end-of-game readers:

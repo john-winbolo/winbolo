@@ -877,11 +877,11 @@ static void serverLifecycleRotateRound(ServerSim *sim, bool bootClients) {
  * Recording is split into fixed wall-clock BLOCKS so a long run produces a
  * sequence of bounded files instead of one giant .btr. Each block is its own
  * debug_sessions/<baseTS>_<N>/ dir: <baseTS> is the GAME's start time and <N>
- * is the 1-based 15-minute block, so block N began at baseTS + (N-1)*15 min
- * (just add 15 min per suffix to read the wall-clock of each). A new game
+ * is the 1-based 3-minute block, so block N began at baseTS + (N-1)*3 min
+ * (just add 3 min per suffix to read the wall-clock of each). A new game
  * resets the base timestamp and block counter. */
-#define BRAINDBG_BLOCK_MS         (15u * 60u * 1000u)            /* 15-minute blocks */
-#define BRAINDBG_DISK_FLOOR_BYTES (50ULL * 1024 * 1024 * 1024)  /* stop recording below 50 GB free */
+#define BRAINDBG_BLOCK_MS         (3u * 60u * 1000u)             /* 3-minute blocks */
+#define BRAINDBG_DISK_FLOOR_BYTES (30ULL * 1024 * 1024 * 1024)  /* stop recording below 30 GB free */
 #define BRAINDBG_DISK_CHECK_MS    5000u                         /* throttle the free-space syscall */
 
 static bool   s_braindbgSessionOpen     = false;  /* a block is currently open */
@@ -1053,6 +1053,50 @@ static const ServerSimLocalTickHooks s_localTickHooks = {
   lifecycleBeforeReturnToLobby,
 };
 
+/* WINBOLO_TICKPROF_LOG=<file> (log only, off when unset): one line per
+ * running frame with that frame's wall-clock split, for profiling a real
+ * game without the brain profiler. Columns: frame, game tick, whole tick
+ * ms, serverSimTick ms (engine), brain dispatch ms, bot serial ms (prep +
+ * input send), per-bot target ms and sim reserve ms (the target this frame's
+ * thinks were given and the reserve it kept back for the non-brain work,
+ * -brain-sim-reserve), then per bot "slot:think_ms:thinks:overruns". Whole minus the three parts is network and the
+ * rest; whole minus brain is the non-brain ms the auto reserve measures.
+ * Reads numbers the tick already measured; it changes nothing in the game. */
+static FILE    *s_tickProf = NULL;
+static bool     s_tickProfTried = false;
+static uint32_t s_tickProfFrame = 0;
+
+static void serverTickProfWrite(ServerSim *sim, double tickMs) {
+  if (!s_tickProfTried) {
+    const char *path = getenv("WINBOLO_TICKPROF_LOG");
+    s_tickProfTried = true;
+    if (path != NULL && path[0] != '\0') {
+      s_tickProf = fopen(path, "w");
+      if (s_tickProf != NULL) {
+        setvbuf(s_tickProf, NULL, _IOFBF, 1 << 20);
+        fprintf(s_tickProf, "# frame gametick tick_ms sim_ms brain_ms "
+                "serial_ms target_ms reserve_ms slot:think_ms:thinks:overruns...\n");
+      }
+    }
+  }
+  if (s_tickProf == NULL) return;
+  BotPoolStats ps;
+  memset(&ps, 0, sizeof(ps));
+  botManagerGetPoolStats(sim, &ps);
+  fprintf(s_tickProf, "%u %u %.3f %.3f %.3f %.3f %.2f %.3f",
+          (unsigned)s_tickProfFrame++, (unsigned)serverSimGetTick(sim),
+          tickMs, s_lastSimMs, ps.lastBrainPhaseMs, ps.lastSerialMs,
+          ps.lastTargetMs, ps.lastReserveMs);
+  for (BYTE i = 0; i < MAX_TANKS; i++) {
+    BotInfo bi;
+    if (!botManagerGetBotInfo(sim, i, &bi) || !bi.hasBrain) continue;
+    fprintf(s_tickProf, " %u:%.3f:%u:%u", (unsigned)i, bi.lastThinkMs,
+            (unsigned)bi.thinkCount, (unsigned)bi.overrunCount);
+  }
+  fputc('\n', s_tickProf);
+  if ((s_tickProfFrame % 250u) == 0u) fflush(s_tickProf);
+}
+
 void serverInstanceTick(ServerSim *sim) {
   /* Measure the entire tick wall-clock — outside the mutex acquire so
    * the EWMA captures contention wait time too. Single bottom-of-function
@@ -1078,6 +1122,9 @@ void serverInstanceTick(ServerSim *sim) {
   partStart = SDL_GetPerformanceCounter();
   threadsWaitForMutex();
   partLock += SDL_GetPerformanceCounter() - partStart;
+  /* The frame's start, for the after-think GC that runs after all thinks
+   * when bots are more than runners (it works up to 20 ms from here). */
+  botManagerSetFrameStart(sim, tickStart);
   /* Reads sim state (player/base/pill counts, lobby phase) for the mDNS TXT
    * records, so it runs under the tick mutex to avoid a torn read. */
   transportUdpServerPollMdnsAdvertiser(sim);
@@ -1124,7 +1171,7 @@ void serverInstanceTick(ServerSim *sim) {
       /* First running tick of this game → open recording block 1, unless the
        * disk is already below the floor. */
       if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-        fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — recording NOT started\n");
+        fprintf(stderr, "brain_record: LOW DISK (<30 GB free) — recording NOT started\n");
         brainRecordSetEnabled(false);
       } else {
         serverLifecycleStartBrainDebugSession(sim);
@@ -1137,7 +1184,7 @@ void serverInstanceTick(ServerSim *sim) {
       if (nowMs - s_braindbgLastDiskCheckMs >= BRAINDBG_DISK_CHECK_MS) {
         s_braindbgLastDiskCheckMs = nowMs;
         if (serverLifecycleFreeDiskBytes() < BRAINDBG_DISK_FLOOR_BYTES) {
-          fprintf(stderr, "brain_record: LOW DISK (<50 GB free) — stopping recording\n");
+          fprintf(stderr, "brain_record: LOW DISK (<30 GB free) — stopping recording\n");
           lifecycleCloseBraindbgBlock();
           brainRecordSetEnabled(false);
           for (int i = 0; i < MAX_TANKS; i++) {
@@ -1147,7 +1194,7 @@ void serverInstanceTick(ServerSim *sim) {
           }
         }
       }
-      /* 15-minute block roll: finalize the current block and open the next,
+      /* 3-minute block roll: finalize the current block and open the next,
        * seamlessly (no game interruption). */
       if (s_braindbgSessionOpen && (nowMs - s_braindbgBlockStartMs) >= BRAINDBG_BLOCK_MS) {
         s_braindbgBlockNum++;
@@ -1471,6 +1518,15 @@ void serverInstanceTick(ServerSim *sim) {
   double freq = (double)SDL_GetPerformanceFrequency();
   double tickMs = (double)(tickEnd - tickStart) * 1000.0 / freq;
   serverLifecycleRecordTickMs(tickMs);
+  if (preTickState == serverStateRunning && sim->state == serverStateRunning) {
+    /* The sim reserve's frame sample: this frame's whole work (tickStart to
+     * here; the sleep to the next 20 ms frame is outside this function)
+     * minus its brain dispatch. Only a frame that ran the round, so the bot
+     * tick and its lastBrainPhaseMs belong to this frame. The profile line
+     * prints the target and reserve this frame's thinks used. */
+    botManagerRecordFrameMs(sim, tickMs);
+    serverTickProfWrite(sim, tickMs);
+  }
 
   /* The log_SlowTick record, for a frame that took more than 20 ms or
    * started late. The sim part is the two simulation steps less the
@@ -1516,6 +1572,10 @@ void serverInstanceShutdown(ServerSim *sim) {
   /* A second game hosted in this process must not see this game's last
    * frame as its frame before. */
   serverLifecycleSlowTickForget();
+  if (s_tickProf != NULL) {
+    fclose(s_tickProf);
+    s_tickProf = NULL;
+  }
   /* Unregister + free the live ring first, so nothing taps it during the rest
    * of teardown. NULL-safe — a no-op for a sim that never had a ring. */
   serverInstanceDestroySpectatorRing();

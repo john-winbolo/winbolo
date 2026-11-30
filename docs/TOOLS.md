@@ -17,6 +17,7 @@ binaries (`WinBolo`, `WinBoloDS`, `LogViewer`, `MapEditor`, `WinBoloHeadless`,
 | [`scripts/analyze_optimize_log.py`](#scriptsanalyze_optimize_logpy) | Summarises GoalHunter brain timings from `optimize.log` |
 | [Fixture capture entries](#fixture-capture-entries) | Regenerate committed test fixtures on demand |
 | [Headless test harness](#headless-test-harness) | Scripted server + bot scenario tests |
+| [`tools/fit_brain_cost_table.py`](#model-clock-runs-and-toolsfit_brain_cost_tablepy) | Recalibrates the model clock's cost table (`-brain-model-clock`) |
 
 ---
 
@@ -272,6 +273,82 @@ committed `.map` beside it.
 See **[tests/README.md](../tests/README.md)** for the headless client's own
 arguments, the brain API and how to add a scenario — that document is the
 reference; this is only a pointer to it.
+
+---
+
+## Model clock runs and tools/fit_brain_cost_table.py
+
+Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
+
+- **`-brain-no-budget-kill`** gives each brain a 1000 ms budget. The watchdog
+  never truncates a think, and the consecutive-crash kick is off. With
+  `-seed`, `-brain-lua-seed` and the same map, the game is one canonical game
+  on this PC. The brain still plans on the real clock (its capacity tier and
+  the pill take time checks read wall ms), so the play is "this PC, no load".
+- **`-brain-model-clock <profile>`** does the same, and the brain's clocks
+  (`clock_us`, `os.clock`, `brain.lastThinkMs`, `brain.targetMs`) read MODEL
+  time. A think's model ms = (a fixed cost, or a smaller one when the tank is
+  dead, + the sum of unit cost x the C work counts: pill take v2 zone
+  sections and the A* and Dijkstra heap pops) x the profile's speed.
+  `brain.targetMs` uses the real formula, (20 - serial - reserve - 2) x
+  runners / active bots, with the profile's fixed serial ms, reserve and
+  runners (the reserve: see `-brain-sim-reserve` below). Integer math
+  only, so the same seed gives the same game on any PC and any `-threads`,
+  and the brain plans as on the profile's host. Speed > 1 = a slower host.
+  There are three profiles, each set from one real machine:
+
+  | Profile | Machine | Speed | Runners |
+  |---|---|---|---|
+  | `strong` | desktop Ryzen 5 5600, 6c/12t, Windows 10 (the calibration host) | 1.00 | 12 |
+  | `medium` | basement Bot Host, i5-6600, 4c/4t, Linux | 1.27 | 4 |
+  | `weak` | Acer laptop, i5-3317U, 2c/4t, Linux Mint 20.3 | 2.32 | 4 |
+
+  Speed = the machine's sum of thread CPU ms over the sum of the cost
+  table's model ms, for all thinks of the calibration game with the model
+  clock off, divided by the same ratio on the desktop. Runners = the
+  `-threads` of that game = the machine's logical cores. Measured
+  2026-11-29 at 6514f4530. To place another machine, run the same game
+  there and compare its ratio.
+
+With the model clock on, each think's real wall ms, thread CPU ms and model
+ms go to `WINBOLO_MODELCLOCK_LOG` (default `modelclock.log` in the working
+directory). The cost table is `src/bolo/brain_cost_table.h`, a generated C
+header (no file to find or parse at run time, so WinBoloDS and BrainTest
+always use the same numbers). To recalibrate, run a seeded game on the
+calibration host with `WINBOLO_MODELCLOCK_LOG=mc.log` and
+`-brain-no-budget-kill` (no `-brain-model-clock`), then:
+
+```bash
+python tools/fit_brain_cost_table.py --log mc.log --host "<host>" \
+  --commit <sha> --run "<map, seed, ticks>"
+```
+
+Edit `PROFILES` in the script to change a host profile. Rebuild after.
+
+### The sim reserve: `-brain-sim-reserve auto|<ms>`
+
+The per-bot brain target keeps back a reserve for each frame's non-brain
+work (the two sim half-steps, the serial bot stages, network send, mutex):
+target = (20 - serial EWMA - reserve - 2 safety) x runners / bots, capped at
+the budget. `WinBoloDS -brain-sim-reserve` and `BrainTest --brain-sim-reserve`
+set it:
+
+- **`auto`** (the default). Each running frame gives one sample, non-brain
+  ms = the frame's whole work ms (not the sleep to the next 20 ms frame)
+  minus its brain dispatch ms. An envelope follows it: a bigger sample sets
+  it at once, a smaller one moves it down 2% of the gap per frame. Reserve =
+  clamp(1.5 x env + 0.5, 1, 6) ms. For the first 50 frames of each round the
+  reserve is 6 ms while the envelope collects data.
+- **`auto` with `-brain-model-clock`**: no wall-clock measurement. A fixed
+  reserve per profile, in integer us: clamp(1.5 x (300 us x speed) + 500 us,
+  1000 us, 6000 us) = strong 1.000, medium 1.071, weak 1.544 ms.
+- **`<ms>`**: that fixed reserve (0..20), live and model alike. `6` is the
+  old fixed reserve and gives the old games bit for bit.
+
+`WINBOLO_TICKPROF_LOG=<file>` writes one line per running frame: frame, game
+tick, tick_ms, sim_ms, brain_ms, serial_ms, target_ms, reserve_ms, then per
+bot `slot:think_ms:thinks:overruns`. reserve_ms is the reserve the next
+frame's target uses; tick_ms - brain_ms is the sample the auto reserve takes.
 
 ---
 
