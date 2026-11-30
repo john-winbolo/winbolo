@@ -233,6 +233,10 @@ void scene3dViewSetCloudsOverhead(Scene3dView *v, bool on);
  * a view a map is edited in turns them off. */
 void scene3dViewSetBirds(Scene3dView *v, bool on);
 
+/* Whether a damaged tank gives off smoke and fire. On unless set; off, the
+ * damage it is given still shows the tank being hit. */
+void scene3dViewSetHurtSmoke(Scene3dView *v, bool on);
+
 /* The colour each player's tank is drawn in, by player number, in place of
  * the self, ally and enemy colours: a recording's team colours. count is how
  * many entries rgba holds; players past it are grey. NULL goes back to the

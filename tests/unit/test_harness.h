@@ -5648,6 +5648,10 @@ int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_smoke(void);
 int run_scene3d_entities_own_smoke(void);
+/* A pillbox firing and a tank hit (test_scene3d_pill_fire.c). */
+int run_scene3d_pill_fire_pairing(void);
+int run_scene3d_pill_fire_hit(void);
+int run_scene3d_pill_fire_limits(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);

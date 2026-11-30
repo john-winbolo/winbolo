@@ -98,6 +98,28 @@
  *             none. Above low quality the hull rocks back
  *             nose up as the gun fires and settles in 0.6 s,
  *             a boat less; the camera does not follow it.
+ *    Pillbox flash
+ *             A shell in no list the build before, 0.45 to
+ *             1.05 squares out from the middle of a pillbox
+ *             with armour on a square in sight, within 0.2
+ *             of the line from it and going away from it:
+ *             a flash at its slit facing the shell's way,
+ *             and at ultra quality a little smoke. A tank
+ *             also nearer behind the shell, going its way,
+ *             takes it instead. Missed: a shell first
+ *             listed further out, and a shot at a tank so
+ *             close that its shell is never listed.
+ *    Hit      The host's damage for a listed tank going up
+ *             (scene3dEntitiesSetDamage) with armour left,
+ *             the tank listed within 0.25 s: sparks and a
+ *             small flash on the hull where a shell of the
+ *             last build coming at it, or else an explosion
+ *             first seen beside it, says it was hit (on top
+ *             with neither), the hull shuddering away from
+ *             it for 0.4 s and its aerial thrown. Not at
+ *             low quality. Missed: any tank the host says
+ *             nothing of, which in a game is every tank but
+ *             the player's own.
  *    Own wreck
  *             The player's own tank listed with the frame
  *             that draws nothing (TANK_TRANSPARENT) after
@@ -646,6 +668,9 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
 /* Whether birds fly up out of forests (see Birds above). On at the start,
  * and kept across a reset. */
 void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on);
+/* Whether a damaged tank gives off smoke, and at ultra quality fire. On at
+ * the start, and kept across a reset. Off, the damage still shows hits. */
+void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt);
 float scene3dEntitiesTakeShakeIn(Scene3dEntityState *state);
 bool scene3dEntitiesSelfWreckIn(const Scene3dEntityState *state, float pos[3],

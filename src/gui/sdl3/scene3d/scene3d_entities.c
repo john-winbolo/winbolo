@@ -432,6 +432,58 @@ static float tankOnGround(const Scene3dEntityState *es,
  * and nearly black from 10. */
 #define FX_HURT_GREY     0.33f
 #define FX_HURT_BLACK    0.66f
+/* A pillbox firing (fxPillShotFrom). The game puts a pillbox's shell
+ * shell_start_add steps of shell_speed out from the pillbox's middle (5 of
+ * 32 in 256, 0.625 of a square) and moves it a step on (0.125) in the same
+ * game tick, so it is first listed 0.75 out along its line, or a step or two
+ * further when a list is missed. A shell in no list the build before that
+ * lies FX_PILL_FROM to FX_PILL_TO out from the middle of a pillbox with
+ * armour, on a square in sight, and no more than FX_PILL_ASIDE off the line
+ * from it, has just left it. The flash is at the wall FX_PILL_GUN_OUT out
+ * from the middle the way the shell went, FX_PILL_GUN_HIGH up (the firing
+ * slits), FX_PILL_FLASH_SCALE the size of a tank's, for FX_PILL_FLASH_TIME
+ * seconds: about as long as a tank's flash lasts, which is while its shell
+ * is within FX_FLASH_REACH. At ultra quality a little smoke rolls out of
+ * the slit, a single puff for a pillbox that fired in the last
+ * FX_PILL_SMOKE_AGAIN seconds. */
+#define FX_PILL_FROM        0.45f
+#define FX_PILL_TO          1.05f
+#define FX_PILL_ASIDE       0.20f
+#define FX_PILL_GUN_OUT     0.40f
+#define FX_PILL_GUN_HIGH    0.29f
+#define FX_PILL_FLASH_SCALE 0.75f
+#define FX_PILL_FLASH_TIME  0.12f
+#define FX_PILL_SHOTS       8     /* pillboxes' shots remembered at once */
+#define FX_PILL_SMOKE_LIFE  1.4f
+#define FX_PILL_SMOKE_AGAIN 0.30f
+/* A tank hit (fxHitNote): the host's damage for it rose by more than
+ * FX_HIT_RISE and still leaves it armour, and the tank is listed within
+ * FX_HIT_WAIT seconds of being told. Where on the hull is taken from a shell
+ * of the build before within FX_HIT_NEAR coming at it, or an explosion first
+ * seen within FX_HIT_NEAR in the last FX_HIT_WAIT seconds. Sparks fly there
+ * for FX_HIT_SPARK_LIFE seconds, drawn FX_HIT_SPARK_SCALE times a hammer's,
+ * with a flash FX_HIT_FLASH_SCALE a gun's for FX_HIT_FLASH_TIME; the hull
+ * shudders away from the hit, FX_HIT_SHUDDER radians at most (on a boat
+ * FX_HIT_SHUDDER_BOAT), dying to a third every FX_HIT_SETTLE seconds and
+ * still by FX_HIT_TIME; and its aerial's tip is thrown away from it at
+ * FX_HIT_JOLT radians a second, on top of what the explosion throws. On the
+ * hull: SCENE3D_TANK_LENGTH and _WIDTH, a little in, FX_HIT_HIGH up; on top,
+ * FX_HIT_TOP up. */
+#define FX_HIT_RISE         0.001f
+#define FX_HIT_WAIT         0.25f
+#define FX_HIT_NEAR         0.90f
+#define FX_HIT_SPARK_LIFE   0.20f
+#define FX_HIT_SPARK_SCALE  1.4f
+#define FX_HIT_FLASH_TIME   0.09f
+#define FX_HIT_FLASH_SCALE  0.45f
+#define FX_HIT_SHUDDER      0.05f
+#define FX_HIT_SHUDDER_BOAT 0.03f
+#define FX_HIT_SETTLE       0.09f
+#define FX_HIT_RATE         38.0f /* radians a second: a shake in 0.17 s */
+#define FX_HIT_TIME         0.40f
+#define FX_HIT_JOLT         4.0f
+#define FX_HIT_HIGH         0.22f
+#define FX_HIT_TOP          0.38f
 
 
 /* The effects' colours, the palette's (scene3d_palette.h): those of the
@@ -475,7 +527,8 @@ static float tankOnGround(const Scene3dEntityState *es,
   X(kWet, TREAD_WET, 172) \
   X(kScorch, SCORCH, 84) \
   X(kScorchRich, SCORCH_RICH, 100) \
-  X(kFoam, FX_WAKE_FOAM, 255)
+  X(kFoam, FX_WAKE_FOAM, 255) \
+  X(kPillGunSmoke, FX_PILL_GUN_SMOKE, 255)
 
 #define FX_COLOUR_DEFINE(name, key, alpha) \
   static uint8_t name[4] = { SCENE3D_PAL_##key, alpha };
@@ -711,6 +764,14 @@ typedef struct FxTank {
      speed (squares a second a second), both eased. */
   float   bend[2], bendRate[2];
   float   footVel[2], footAcc[2];
+  /* A hit (fxHitNote): the clock when the host's damage for it rose, 0 for
+     none waiting; the clock when it was shown, 0 for never; and where on
+     the hull, forward, to the right and up from its middle on the ground,
+     squares, with the way out from there (forward and right, a length of
+     1, or 0 for the top). */
+  float   hitOwed, hitAt;
+  float   hitAlong, hitAcross, hitHigh;
+  float   hitOut[2];
 } FxTank;
 
 /* A mark on the ground. A track mark runs from (ax, az) to (bx, bz) as two
@@ -769,6 +830,7 @@ struct Scene3dEntityState {
   bool     leanInMatrix;
   bool     effectsOff;
   bool     birdsOff; /* the host has no birds */
+  bool     hurtSmokeOff; /* damaged tanks give off no smoke or fire */
   bool     haveDt;
   bool     built;
   bool     gap;     /* too long has passed since the last build to compare
@@ -878,6 +940,13 @@ struct Scene3dEntityState {
     uint8_t mx, my, armour;
   } pill[FX_PILLS];
   int      pillCount;
+  /* Pillboxes that have just fired (fxPillShotFrom): the square, the way
+     the shell went, and the clock when it was first listed; 0 for an empty
+     slot. */
+  struct {
+    uint8_t mx, my;
+    float   heading, at;
+  } pillShot[FX_PILL_SHOTS];
   unsigned pillGeneration;
   const OverviewMap *pillMap;
   int      pillAge;
@@ -1029,6 +1098,10 @@ void scene3dEntitiesSetBirdsIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->birdsOff = !on;
 }
 
+void scene3dEntitiesSetHurtSmokeIn(Scene3dEntityState *state, bool on) {
+  fxOf(state)->hurtSmokeOff = !on;
+}
+
 void scene3dEntitiesSetWallClockIn(Scene3dEntityState *state, bool on) {
   fxOf(state)->wallOff = !on;
 }
@@ -1165,7 +1238,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
        burning on (FxBurn): their fire, their smoke, their hearts and a big
        one's streamers. And the flash a gun throws on the ground. */
     static const uint8_t *const kBillowColours[] = {kBlastSoot, kPillSmoke,
-                                                    kGunSmoke};
+                                                    kGunSmoke, kPillGunSmoke};
     static const uint8_t *const kBurnColours[] = {kBlastSmoke, kBurnSmoke};
     for (c = 0; c < sizeof kBillowColours / sizeof kBillowColours[0]; c++) {
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_BILLOW,
@@ -1238,9 +1311,17 @@ void scene3dEntitiesSetDamageIn(Scene3dEntityState *state, const float *damage,
   int i;
   for (i = 0; i < MAX_TANKS; i++) {
     float d = (damage != NULL && i < count) ? damage[i] : SCENE3D_DAMAGE_UNKNOWN;
+    bool known = d >= 0.0f;
+    float now = known ? (d < 1.0f ? d : 1.0f) : 0.0f;
+    /* Known before and now, gone up, and armour left: the tank was hit. A
+       tank with none left has died, which its wreck shows. */
+    if (known && es->hurtKnown[i] && now > es->hurt[i] + FX_HIT_RISE &&
+        now < 1.0f) {
+      es->tank[i].hitOwed = es->clock > 1.0f ? es->clock : 1.0f;
+    }
     /* Anything that is not a number from 0 up is not known. */
-    es->hurtKnown[i] = d >= 0.0f;
-    es->hurt[i] = es->hurtKnown[i] ? (d < 1.0f ? d : 1.0f) : 0.0f;
+    es->hurtKnown[i] = known;
+    es->hurt[i] = now;
   }
 }
 
@@ -1316,7 +1397,10 @@ static void fxWrapClock(Scene3dEntityState *es) {
     fxWrapTime(&es->tank[i].firedAt);
     fxWrapTime(&es->tank[i].goneAt);
     fxWrapTime(&es->tank[i].rockAt);
+    fxWrapTime(&es->tank[i].hitOwed);
+    fxWrapTime(&es->tank[i].hitAt);
   }
+  for (i = 0; i < FX_PILL_SHOTS; i++) fxWrapTime(&es->pillShot[i].at);
   for (i = 0; i < FX_FLOCKS; i++) es->flock[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_QUIETS; i++) fxWrapTime(&es->quiet[i].at);
   for (i = 0; i < FX_BANGS; i++) fxWrapTime(&es->bang[i].seenAt);
@@ -1363,8 +1447,11 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
     es->tank[i].goneAt = 0.0f;
     es->tank[i].firedAt = 0.0f;
     es->tank[i].rockAt = 0.0f;
+    es->tank[i].hitOwed = 0.0f;
+    es->tank[i].hitAt = 0.0f;
     es->tank[i].marking = false;
   }
+  memset(es->pillShot, 0, sizeof(es->pillShot));
   /* Birds in the air go with the pause, as if they had flown on while
      nobody was looking. */
   memset(es->flock, 0, sizeof(es->flock));
@@ -1486,6 +1573,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dEntityState *es = fxOf(state);
   bool lean = es->leanInMatrix, off = es->effectsOff, wallOff = es->wallOff;
   bool birdsOff = es->birdsOff, havePoints = es->havePoints;
+  bool hurtSmokeOff = es->hurtSmokeOff;
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
@@ -1503,6 +1591,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->leanInMatrix = lean;
   es->effectsOff = off;
   es->birdsOff = birdsOff;
+  es->hurtSmokeOff = hurtSmokeOff;
   es->wallOff = wallOff;
   es->quality = quality;
   es->ultra = ultra;
@@ -1731,7 +1820,7 @@ static void fxHurtSmoke(Scene3dEntityState *es, FxTank *t,
   const uint8_t *shade;
   FxPuff *s;
 
-  if (share < 0.0f || fxLowQuality(es)) {
+  if (share < 0.0f || fxLowQuality(es) || es->hurtSmokeOff) {
     t->hurtIn = 0.0f;
     return;
   }
@@ -3064,6 +3153,262 @@ static bool fxCannotHide(const OverviewMap *om, float x, float z) {
   return true;
 }
 
+/* ---- pillboxes firing, and tanks hit ---- */
+
+static Scene3dPlacement *fxPlace(Scene3dPlacement *out, int maxOut, int *count,
+                                 Scene3dPlacement *spare, uint8_t kind,
+                                 int param, const uint8_t rgba[4]);
+
+/* Whether a shell first listed at (x, z) going `heading` has just left a
+ * pillbox: one with armour on a square in sight, whose middle the shell's
+ * line runs back through, FX_PILL_FROM to FX_PILL_TO behind it and no more
+ * than FX_PILL_ASIDE off the line. Gives the square and returns how far
+ * behind the shell its middle is, or -1 for none. A tank cannot stand on a
+ * square with a pillbox that has armour, so a tank's middle is never there. */
+static float fxPillShotFrom(const OverviewMap *om, float x, float z,
+                            float heading, int *mx, int *my) {
+  float fx = sinf(heading), fz = -cosf(heading);
+  float mid = 0.5f * (FX_PILL_FROM + FX_PILL_TO), closest = FX_PILL_ASIDE;
+  float behind = -1.0f;
+  int cx = (int)floorf(x - fx * mid), cz = (int)floorf(z - fz * mid), i, j;
+  if (om == NULL) return -1.0f;
+  for (i = -1; i <= 1; i++) {
+    for (j = -1; j <= 1; j++) {
+      int sx = cx + i, sz = cz + j, armour = 0;
+      float dx, dz, along, aside;
+      if (!fxInSight(om, sx, sz) ||
+          !scene3dGroundPillOfTile(om->tile[sx][sz], &armour, NULL) ||
+          armour <= 0) {
+        continue;
+      }
+      dx = x - ((float)sx + 0.5f);
+      dz = z - ((float)sz + 0.5f);
+      along = dx * fx + dz * fz;
+      aside = fabsf(dx * fz - dz * fx);
+      if (along < FX_PILL_FROM || along > FX_PILL_TO || aside > closest) {
+        continue;
+      }
+      closest = aside;
+      behind = along;
+      *mx = sx;
+      *my = sz;
+    }
+  }
+  return behind;
+}
+
+/* Square (mx, my)'s pillbox has fired a shell going `heading`: its flash is
+ * placed from now on for FX_PILL_FLASH_TIME (fxDrawPillShots), and at ultra
+ * quality a little smoke rolls out of the slit, slowing and hanging for a
+ * moment. With every slot in use the oldest makes way. */
+static void fxPillFired(Scene3dEntityState *es, const uint8_t *heights,
+                        int mx, int my, float heading) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float fx = sinf(heading), fz = -cosf(heading);
+  float slit[3];
+  bool again = false;
+  int i, slot = 0, k;
+  for (i = 0; i < FX_PILL_SHOTS; i++) {
+    if (es->pillShot[i].at > 0.0f && es->pillShot[i].mx == mx &&
+        es->pillShot[i].my == my &&
+        es->clock - es->pillShot[i].at < FX_PILL_SMOKE_AGAIN) {
+      again = true;
+    }
+    if (es->pillShot[i].at < es->pillShot[slot].at) slot = i;
+  }
+  es->pillShot[slot].mx = (uint8_t)mx;
+  es->pillShot[slot].my = (uint8_t)my;
+  es->pillShot[slot].heading = heading;
+  es->pillShot[slot].at = es->clock;
+  if (!es->ultra) return;
+  slit[0] = cx + fx * FX_PILL_GUN_OUT;
+  slit[1] = fxHeightAt(es, heights, cx, cz) + FX_PILL_GUN_HIGH;
+  slit[2] = cz + fz * FX_PILL_GUN_OUT;
+  for (k = 0; k < (again ? 1 : 3); k++) {
+    float side = (k & 1) ? 1.0f : -1.0f;
+    float along = 0.04f + 0.10f * (float)k;
+    float aside = side * 0.02f * (float)k;
+    float speed = 1.3f - 0.3f * (float)k + 0.3f * fxRandom(es);
+    float spread = side * (0.20f + 0.45f * fxRandom(es));
+    FxPuff *f = fxAddPuff(es, slit[0] + fx * along - fz * aside,
+                          slit[1] + 0.01f * (float)k,
+                          slit[2] + fz * along + fx * aside, 0.10f, 0.08f,
+                          FX_PILL_SMOKE_LIFE, kPillGunSmoke);
+    f->billow = true;
+    f->drift[0] += fx * speed - fz * spread;
+    f->drift[2] += fz * speed + fx * spread;
+    f->drag = 2.4f;
+    f->scale = 0.11f + 0.03f * (float)k;
+    f->grow = 2.2f;
+    f->thin = 0.25f;
+  }
+}
+
+/* The flash at each pillbox that has just fired: at its slit facing the way
+ * the shell went, through the stages of a gun's flash. */
+static void fxDrawPillShots(Scene3dEntityState *es, const uint8_t *heights,
+                            Scene3dPlacement *out, int maxOut, int *count,
+                            Scene3dPlacement *spare) {
+  int i;
+  for (i = 0; i < FX_PILL_SHOTS; i++) {
+    float age = es->clock - es->pillShot[i].at;
+    float cx = (float)es->pillShot[i].mx + 0.5f;
+    float cz = (float)es->pillShot[i].my + 0.5f;
+    float h = es->pillShot[i].heading;
+    int stage;
+    Scene3dPlacement *p;
+    if (es->pillShot[i].at <= 0.0f || age < 0.0f ||
+        age >= FX_PILL_FLASH_TIME) {
+      continue;
+    }
+    stage = (int)(age / FX_PILL_FLASH_TIME *
+                  (float)SCENE3D_MUZZLE_FLASH_STAGES);
+    if (stage >= SCENE3D_MUZZLE_FLASH_STAGES) {
+      stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
+    }
+    p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_MUZZLE_FLASH,
+                stage + (es->ultra ? SCENE3D_FLASH_FULL : 0),
+                kScene3dColourPlain);
+    p->heading = h;
+    p->pos[0] = cx + sinf(h) * FX_PILL_GUN_OUT;
+    p->pos[1] = fxHeightAt(es, heights, cx, cz) + FX_PILL_GUN_HIGH;
+    p->pos[2] = cz - cosf(h) * FX_PILL_GUN_OUT;
+    p->scale = FX_PILL_FLASH_SCALE;
+  }
+}
+
+/* A tank listed in this build at `pos` facing `heading` whose damage the
+ * host said rose a moment ago (hitOwed) was hit. Where: a shell of the
+ * build before within FX_HIT_NEAR of it and coming at it hit the side it
+ * came from; with none, an explosion first seen within FX_HIT_NEAR in the
+ * last FX_HIT_WAIT seconds went off on the side it is on; with neither, or
+ * an explosion on its middle, the hit is on top. Its aerial is thrown away
+ * from it. Nothing at low quality, after a pause, or for a rise that waited
+ * longer than FX_HIT_WAIT for the tank to be listed. */
+static void fxHitNote(Scene3dEntityState *es, FxTank *t, const float pos[3],
+                      float heading) {
+  float fx = sinf(heading), fz = -cosf(heading);
+  float best = FX_HIT_NEAR * FX_HIT_NEAR, wx = 0.0f, wz = 0.0f;
+  float ua, uc, len, reach;
+  float owed = t->hitOwed;
+  bool found = false;
+  int i;
+  t->hitOwed = 0.0f;
+  if (owed <= 0.0f || es->gap || fxLowQuality(es) ||
+      es->clock - owed > FX_HIT_WAIT) {
+    return;
+  }
+  for (i = 0; i < es->shellCount; i++) {
+    float sh = (float)(es->shell[i].frame - SHELL_DIR0) * (TWO_PI_F / 16.0f);
+    float sx = sinf(sh), sz = -cosf(sh);
+    float dx = pos[0] - es->shell[i].x, dz = pos[2] - es->shell[i].z;
+    float d = dx * dx + dz * dz;
+    if (d >= best || dx * sx + dz * sz <= 0.0f) continue;
+    best = d;
+    wx = -sx;
+    wz = -sz;
+    found = true;
+  }
+  for (i = 0; i < FX_BANGS && !found; i++) {
+    float dx = es->bang[i].x - pos[0], dz = es->bang[i].z - pos[2];
+    float d = dx * dx + dz * dz;
+    if (es->bang[i].seenAt <= 0.0f || !es->bang[i].fresh ||
+        es->clock - es->bang[i].seenAt > FX_HIT_WAIT || d >= best) {
+      continue;
+    }
+    best = d;
+    wx = dx;
+    wz = dz;
+  }
+  len = sqrtf(wx * wx + wz * wz);
+  t->hitAt = es->clock;
+  if (len < 0.1f) {
+    /* On top: its aerial is thrown back. */
+    t->hitAlong = t->hitAcross = 0.0f;
+    t->hitHigh = FX_HIT_TOP;
+    t->hitOut[0] = t->hitOut[1] = 0.0f;
+    fxAerialKick(t, -0.6f * FX_HIT_JOLT, 0.0f);
+    return;
+  }
+  /* The way out to the hit, forward and to the right, and where that way
+     leaves the hull's box, a little in. */
+  ua = (wx * fx + wz * fz) / len;
+  uc = (wz * fx - wx * fz) / len;
+  reach = 1e6f;
+  if (fabsf(ua) > 1e-4f) reach = SCENE3D_TANK_LENGTH * 0.5f / fabsf(ua);
+  if (fabsf(uc) > 1e-4f && SCENE3D_TANK_WIDTH * 0.5f / fabsf(uc) < reach) {
+    reach = SCENE3D_TANK_WIDTH * 0.5f / fabsf(uc);
+  }
+  reach *= 0.95f;
+  t->hitAlong = ua * reach;
+  t->hitAcross = uc * reach;
+  t->hitHigh = FX_HIT_HIGH;
+  t->hitOut[0] = ua;
+  t->hitOut[1] = uc;
+  fxAerialKick(t, -ua * FX_HIT_JOLT, -uc * FX_HIT_JOLT);
+}
+
+/* A hit shown on a tank at `pos` facing `heading` (fxHitNote): the hull
+ * (when it is in `out`) shudders away from it, and sparks and a small flash
+ * fly out of the hull where it was hit. */
+static void fxDrawHit(Scene3dEntityState *es, FxTank *t,
+                      Scene3dPlacement *hull, const float pos[3],
+                      float heading, Scene3dPlacement *out, int maxOut,
+                      int *count, Scene3dPlacement *spare) {
+  float age = es->clock - t->hitAt;
+  float fx = sinf(heading), fz = -cosf(heading);
+  float ox, oz, at[3];
+  Scene3dPlacement *p;
+  if (t->hitAt <= 0.0f || age < 0.0f || fxLowQuality(es)) return;
+  if (age >= FX_HIT_TIME) {
+    t->hitAt = 0.0f;
+    return;
+  }
+  if (hull != NULL) {
+    float most = hull->kind == SCENE3D_MODEL_TANK_BOAT ? FX_HIT_SHUDDER_BOAT
+                                                        : FX_HIT_SHUDDER;
+    float swing = most * expf(-age / FX_HIT_SETTLE) * sinf(age * FX_HIT_RATE);
+    bool top = t->hitOut[0] == 0.0f && t->hitOut[1] == 0.0f;
+    /* Pushed away from the hit: one on the front tips it back, nose up, one
+       on its right side tips it to the left; one on top bounces it. */
+    hull->pitch += top ? -0.5f * swing : swing * t->hitOut[0];
+    hull->roll -= top ? 0.0f : swing * t->hitOut[1];
+    if (hull->kind == SCENE3D_MODEL_TANK && !es->leanInMatrix) {
+      hull->param = (uint8_t)scene3dModelTankLeanParam(hull->pitch, hull->roll);
+    }
+  }
+  at[0] = pos[0] + fx * t->hitAlong - fz * t->hitAcross;
+  at[1] = pos[1] + t->hitHigh;
+  at[2] = pos[2] + fz * t->hitAlong + fx * t->hitAcross;
+  ox = fx * t->hitOut[0] - fz * t->hitOut[1];
+  oz = fz * t->hitOut[0] + fx * t->hitOut[1];
+  if (age < FX_HIT_SPARK_LIFE) {
+    p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_SPARKS,
+                (int)(age / FX_HIT_SPARK_LIFE * (float)SCENE3D_SPARK_STAGES),
+                kScene3dColourPlain);
+    memcpy(p->pos, at, sizeof(p->pos));
+    p->heading = atan2f(ox, -oz);
+    p->scale = FX_HIT_SPARK_SCALE;
+  }
+  if (age < FX_HIT_FLASH_TIME) {
+    int stage = (int)(age / FX_HIT_FLASH_TIME *
+                      (float)SCENE3D_MUZZLE_FLASH_STAGES);
+    p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_MUZZLE_FLASH,
+                stage + (es->ultra ? SCENE3D_FLASH_FULL : 0),
+                kScene3dColourPlain);
+    memcpy(p->pos, at, sizeof(p->pos));
+    if (ox == 0.0f && oz == 0.0f) {
+      /* Up out of the top. */
+      p->heading = heading;
+      p->pitch = 1.45f;
+    } else {
+      p->heading = atan2f(ox, -oz);
+      p->pitch = 0.25f;
+    }
+    p->scale = FX_HIT_FLASH_SCALE;
+  }
+}
+
 /* ---- birds ---- */
 
 static Scene3dPlacement *fxPlace(Scene3dPlacement *out, int maxOut, int *count,
@@ -4188,7 +4533,7 @@ static void fxUltraHurtFire(Scene3dEntityState *es, const float pos[3],
   const Scene3dFixedPoints *pts = fxPoints(es);
   float fx = sinf(heading), fz = -cosf(heading);
   Scene3dPlacement *p;
-  if (fxHurtShare(es, player) < FX_HURT_BLACK) return;
+  if (es->hurtSmokeOff || fxHurtShare(es, player) < FX_HURT_BLACK) return;
   p = fxPlace(out, maxOut, count, spare, SCENE3D_MODEL_FLAME,
               SCENE3D_FLAME_FULL + ((int)(es->clock * 12.0f) + which * 3) %
                                        SCENE3D_FLAME_STAGES,
@@ -5035,7 +5380,8 @@ static void fxNoteLights(Scene3dEntityState *es, const Scene3dPlacement *out,
       fxAddLight(es, at, (big ? 3.4f : 2.5f) * scale, b,
                  b * (0.66f - 0.30f * cool), b * (0.34f - 0.26f * cool));
     } else if (p->kind == SCENE3D_MODEL_MUZZLE_FLASH) {
-      float b = kFlash[p->param % SCENE3D_MUZZLE_FLASH_STAGES];
+      /* A smaller flash (a pillbox's, a hit's) is dimmer. */
+      float b = kFlash[p->param % SCENE3D_MUZZLE_FLASH_STAGES] * scale;
       fxAddLight(es, at, 2.0f, b, b * 0.70f, b * 0.38f);
     } else if (p->kind == SCENE3D_MODEL_FLAME) {
       uint32_t h = fxHash(tick, (uint32_t)(at[0] * 64.0f),
@@ -5459,6 +5805,11 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       float x = (float)q->mx + (float)q->wx / WORLD_PER_SQUARE;
       float z = (float)q->my + (float)q->wy / WORLD_PER_SQUARE;
       bool isNew;
+      /* A new shell's pillbox (fxPillShotFrom), how far behind it, and
+         whether a tank took the shell for its own. */
+      int pillX = 0, pillY = 0;
+      float pillBehind = -1.0f;
+      bool tankTook = false;
 
       if (offMap(q->mx, q->my)) continue;
 
@@ -5491,9 +5842,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
             shells++;
           }
         }
+        if (effects && isNew) {
+          pillBehind = fxPillShotFrom(om, x, z, p->heading, &pillX, &pillY);
+        }
         /* A shell just ahead of a tank and going the way it faces is that
            tank's while it is new, and for a moment after. A shell that
-           passes a tank from behind was never new there. */
+           passes a tank from behind was never new there. A new one that a
+           pillbox is nearer behind is the pillbox's. */
         for (i = 0; i < guns; i++) {
           float fx = sinf(gun[i].heading), fz = -cosf(gun[i].heading);
           float dx = x - gun[i].pos[0], dz = z - gun[i].pos[2];
@@ -5502,7 +5857,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           float turn = fabsf(remainderf(p->heading - gun[i].heading, TWO_PI_F));
           int stage;
           if (ahead < 0.05f || ahead > FX_FLASH_REACH || aside > 0.25f ||
-              turn > 0.30f) {
+              turn > 0.30f ||
+              (isNew && pillBehind > 0.0f && pillBehind < ahead)) {
             continue;
           }
           stage = (int)(ahead / FX_FLASH_REACH *
@@ -5511,7 +5867,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
             stage = SCENE3D_MUZZLE_FLASH_STAGES - 1;
           }
           if (gun[i].flash < 0 || stage < gun[i].flash) gun[i].flash = stage;
-          if (isNew) gun[i].fired = true;
+          if (isNew) gun[i].fired = tankTook = true;
+        }
+        if (pillBehind > 0.0f && !tankTook) {
+          fxPillFired(es, heights, pillX, pillY, p->heading);
         }
       } else if (q->frame >= SHELL_EXPLOSION8 && q->frame <= SHELL_EXPLOSION1) {
         int stage = SHELL_EXPLOSION1 - q->frame;
@@ -5559,6 +5918,12 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   }
 
   es->selfTold = false;
+  /* Tanks hit: read while the last build's shells are still remembered. */
+  for (i = 0; effects && i < guns; i++) {
+    if (gun[i].player < MAX_TANKS) {
+      fxHitNote(es, &es->tank[gun[i].player], gun[i].pos, gun[i].heading);
+    }
+  }
   if (effects) {
     memcpy(es->shell, shell, sizeof(es->shell[0]) * (size_t)shells);
     es->shellCount = shells;
@@ -5619,6 +5984,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           gun[i].pitch += rock;
         }
       }
+      fxDrawHit(es, t, gun[i].slot >= 0 ? &out[gun[i].slot] : NULL,
+                gun[i].pos, gun[i].heading, out, maxOut, &count, &spare);
       t->recoil -= dt / FX_RECOIL_TIME;
       if (t->recoil < 0.0f) t->recoil = 0.0f;
     }
@@ -5640,6 +6007,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                  maxOut, &count, &spare);
     }
   }
+  fxDrawPillShots(es, heights, out, maxOut, &count, &spare);
   /* What this build's explosions throw. */
   for (i = 0; i < throwCount; i++) {
     Scene3dPlacement *p = fxPlace(out, maxOut, &count, &spare,

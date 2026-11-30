@@ -2044,6 +2044,9 @@ typedef struct Options {
                              felling the trees of the square it bursts on */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
+  bool        playPillFire; /* in place of the play: a pillbox firing three
+                               times at the player's tank, each shell
+                               hitting it */
   bool        playHits;   /* in place of the play: shells landing all round
                              the player's tank many times a second, each
                              changing the square it lands on, on the sample
@@ -2190,7 +2193,10 @@ static int usage(void) {
           "       sample map or, with --map, round --focus; --capture\n"
           "       the enemy base ahead of the player's tank taken by the\n"
           "       player, its flag coming down and going back up green\n"
-          "       at ultra quality\n"
+          "       at ultra quality; --pill-fire the pillbox south of the\n"
+          "       player's tank firing at it three times, each shell\n"
+          "       hitting its right side and its armour going down\n"
+          "       unless --damage holds it\n"
           "       --sync-chunks builds the chunks a play changes on the\n"
           "       frame's thread, as the view did before its builder;\n"
           "       --ground-threads N gives the builder N threads (0:\n"
@@ -2263,6 +2269,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playSink = false;
   o->playDrive = false;
   o->playCapture = false;
+  o->playPillFire = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2379,6 +2386,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--pill-fire") == 0) {
+      o->playPillFire = true;
       continue;
     }
     if (strcmp(arg, "--drive") == 0) {
@@ -3674,6 +3685,75 @@ static bool captureLists(float t, float step, ShotMap *map,
   return true;
 }
 
+/* The --pill-fire play: the player's tank stands north of the enemy
+ * pillbox at (PILL_FIRE_X, PILL_FIRE_Y) facing east, and the pillbox fires
+ * north at it at each of PILL_FIRE_AT. A shell is listed as the game lists a
+ * pillbox's, a game tick at a time: first 0.75 of a square out from the
+ * pillbox's middle and a step of 0.125 on each tick, and gone with an
+ * explosion where it is once it reaches the tank's side, the tank's armour
+ * going down a shell's worth in the same step. `damage` is what the host
+ * says of each tank's: the player's own from a little hurt at the start,
+ * the rest unknown. self is the tank. */
+#define PILL_FIRE_X     37
+#define PILL_FIRE_Y     45
+#define PILL_FIRE_TANK  41.9f /* the tank's middle, south to north */
+#define PILL_FIRE_SHOTS 3
+static const float kPillFireAt[PILL_FIRE_SHOTS] = { 0.30f, 1.10f, 1.90f };
+static void pillFireLists(float t, screenTanks *tanks,
+                          struct screenBulletsObj shot[6],
+                          screenBullets *bullets, float self[3],
+                          float damage[MAX_TANKS]) {
+  const float tick = DRIVE_TICK, step = 0.125f;
+  const float from = (float)PILL_FIRE_Y + 0.5f - 0.75f;
+  /* Where a shell going north meets the tank's right side. */
+  const float side = PILL_FIRE_TANK + SCENE3D_TANK_WIDTH * 0.5f;
+  int b = 0, hits = 0;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = (float)PILL_FIRE_X + 0.5f;
+  self[1] = PILL_FIRE_TANK;
+  self[2] = 1.5707963f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 64;
+  tanks->pos[0].frame = TANK_SELF_4;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < PILL_FIRE_SHOTS; i++) {
+    int ticks = (int)floorf((t - kPillFireAt[i]) / tick);
+    int flying = (int)ceilf((from - side) / step);
+    float z = from - step * (float)ticks;
+    if (t < kPillFireAt[i]) continue;
+    if (ticks < flying) {
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                self[0], z);
+      shot[b].frame = SHELL_DIR0;
+      shot[b].angle = 0;
+      b++;
+      continue;
+    }
+    hits++;
+    {
+      /* Listed by the game pixel half a square before where it ended. */
+      float ended = from - step * (float)flying;
+      BYTE frame = playBangFrame(t - kPillFireAt[i] - (float)flying * tick);
+      if (frame == 0) continue;
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                floorf((self[0] - 0.5f) * 16.0f) / 16.0f,
+                floorf((ended - 0.5f) * 16.0f) / 16.0f);
+      shot[b].frame = frame;
+      b++;
+    }
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+  for (int i = 0; i < MAX_TANKS; i++) damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+  damage[0] = 0.10f + 0.075f * (float)hits;
+}
+
 /* How far the flag of the base model the play's ground is built with comes
  * down, as the game's view measures it. */
 static float captureFlagDrop(void) {
@@ -4034,6 +4114,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   static struct screenBulletsObj hits[HITS_SHOWN];
   static screenTanks tanks;
   static Scene3dPlacement placed[PLAY_PLACED_MAX];
+  float pillDamage[MAX_TANKS];
   Scene3dMesh mesh;
   Scene3dGroundImages images;
   char path[1024];
@@ -4160,6 +4241,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playAim) {
       aimLists(t, o->heading, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->playPillFire) {
+      pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
+      lgms = NULL;
     } else if (o->playCapture) {
       captureLists(t, o->playStep, map, &tanks, self);
       /* The map memory filled again every frame: the flags may hold the
@@ -4193,7 +4277,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     time.lists = at - began;
     began = at;
     scene3dEntitiesAdvance(k == 0 ? 0.0f : o->playStep);
-    scene3dEntitiesSetDamage(o->damageGiven ? o->damage : NULL, MAX_TANKS);
+    /* --pill-fire's armour goes down unless --damage holds it. */
+    scene3dEntitiesSetDamage(o->damageGiven    ? o->damage
+                             : o->playPillFire ? pillDamage
+                                               : NULL,
+                             MAX_TANKS);
     /* As the 3D view does: the eye of the frame before, which thins the
        player's own smoke with the camera close. */
     scene3dEntitiesSetEye(k == 0 ? NULL : cam->eye);

@@ -2338,21 +2338,23 @@ static void scene3dMakeView(void) {
   }
 }
 
-/* How damaged the tanks the 3D view draws are, for the smoke from them: the
-   player's own tank alone, from its own armour, while it lives and the
-   setting is on. The server sends a client no other tank's armour, and none
-   is ever given here whatever the client holds: the smoke must tell the
-   player nothing of anyone else's tank. */
+/* How damaged the tanks the 3D view draws are, for the smoke from them and
+   the hits shown on them: the player's own tank alone, from its own armour,
+   while it lives. The setting turns only the smoke off. The server sends a
+   client no other tank's armour, and none is ever given here whatever the
+   client holds: the view must tell the player nothing of anyone else's
+   tank. */
 static void scene3dFeedDamage(void) {
   float damage[MAX_TANKS];
   int own = SDL_GetAtomicInt(&gOwnArmour) - 1;
   int me = -1;
-  if (gameFrontView3dTankSmoke && own >= 0 &&
+  if (own >= 0 &&
       overviewSnapshotTankAlive(gOverviewSnapshot)) {
     me = overviewSnapshotMyPlayerNum(gOverviewSnapshot);
   }
   scene3dDamageOwnTank(damage, me, own >> 8, own & 0xFF);
   scene3dViewSetPlayerDamage(gScene3dView, damage, MAX_TANKS);
+  scene3dViewSetHurtSmoke(gScene3dView, gameFrontView3dTankSmoke);
 }
 
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or

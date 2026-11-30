@@ -1532,7 +1532,8 @@ water; these are drawn in both looks, at every quality:
   `FxFire...`); smoke (`FxSmokeHang`, `FxSmokePill`, `FxSmokePillDead`,
   `FxSmokeHurtPale`, `FxSmokeHurtGrey`, `FxSmokeHurtBlack`, `FxBlastSmoke`,
   `FxBlastSoot`, `FxGunSmoke`, `FxBurnSmoke`, `FxExhaust`, `FxBillowPale`,
-  `FxStreamer`, and the chimneys' `FxSmokeChimney`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
+  `FxStreamer`, the chimneys' `FxSmokeChimney`, and at ultra quality the
+  puff out of a pillbox's slit as it fires, `FxPillGunSmoke`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
   `FxDustRoad`, `FxDustEarth`, `FxDustFloor`, `FxBits...`, `FxLeafGreen`,
   `FxLeafAutumn`, `FxChar`); water (`FxWake`, `FxWakeFoam`, `FxSpray`,
   `FxSplashFoam`, `FxSplashSpray`, `FxSplashMist`, `FxRipple`,

@@ -325,6 +325,8 @@
 #define SCENE3D_PAL_FX_STREAMER          176, 170, 164
 /* the thin smoke from some of the chimneys at ultra */
 #define SCENE3D_PAL_FX_SMOKE_CHIMNEY     196, 190, 182
+/* the puff out of a pillbox's slit as it fires, at ultra */
+#define SCENE3D_PAL_FX_PILL_GUN_SMOKE    186, 180, 170
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the
