@@ -1288,8 +1288,17 @@ end
 
 -- An evaluator error's text: print (as before), print2 and stderr, so a
 -- release DS and a Bot Host log keep it too.
-function M.err_log(sp, msg)
-  local line = string.format("[pt2] evaluator error, v1 kept: part=%s %s", tostring(sp and sp.n), msg)
+function M.err_log(sp, msg, co)
+  -- what the part ran with (a wrong inp.A after a kill, step 3) and where
+  local inp, g = sp and sp.inp, sp and sp.g
+  local why = string.format(" | A=%s goalA=%s i=%s list=%s kills=%s last_kill=%s save=%s keep_all=%s",
+    type(inp and inp.A), type(g and g.goalA), tostring(g and g.i), tostring(g and g.list and #g.list),
+    tostring(sp and sp.n_kill), tostring(sp and sp.last_kill), tostring(sp and sp.save and sp.save[1]),
+    tostring(inp and inp.keep_all))
+  local tb = co and debug and debug.traceback and debug.traceback(co, "", 0) or ""
+  tb = tb:gsub("%s*\n%s*", " < ")
+  local line = string.format("[pt2] evaluator error, v1 kept: part=%s %s%s%s", tostring(sp and sp.n), msg, why,
+    tb ~= "" and (" | tb" .. tb) or "")
   print(line)
   print2(line)
   local e = io and io.stderr
@@ -1388,12 +1397,13 @@ local function run_part(sp, a)
       sp.in_part = nil
       return false, nil, true
     end
+    local co = sp.co
     sp.co, sp.slicer, inp.v2_slice = nil, nil, nil
     if not ok then
       local msg = tostring(r)
       if msg:find("tick_budget_exceeded", 1, true) then error(r, 0) end
       sp.in_part = nil
-      M.err_log(sp, msg)
+      M.err_log(sp, msg, co)
       return nil, msg
     end
     sp.in_part = nil
@@ -1403,7 +1413,11 @@ local function run_part(sp, a)
   if k == 0 then
     ok, r = pcall(function()
       local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
-      if i and BRAIN_DEBUG_MODE and PV.any_on() then i.keep_all = true end
+      -- PT2_SPLIT_KEEP_ALL: with time slices, the overlay's every point
+      -- only on ask (it makes the run much slower than with no recording)
+      if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_KEEP_ALL or not C.PT2_SLICE_BY_TIME) then
+        i.keep_all = true
+      end
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
       sp.inp, sp.a = i or false, a
       return not i
