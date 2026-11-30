@@ -1129,9 +1129,9 @@ static const ServerSimLocalTickHooks s_localTickHooks = {
  * running frame with that frame's wall-clock split, for profiling a real
  * game without the brain profiler. Columns: frame, game tick, whole tick
  * ms, serverSimTick ms (engine), brain dispatch ms, bot serial ms (prep +
- * input send), per-bot target ms, sim reserve ms (what the next target keeps
- * back for the non-brain work, -brain-sim-reserve), then per bot "slot:
- * think_ms:thinks:overruns". Whole minus the three parts is network and the
+ * input send), per-bot target ms and sim reserve ms (the target this frame's
+ * thinks were given and the reserve it kept back for the non-brain work,
+ * -brain-sim-reserve), then per bot "slot:think_ms:thinks:overruns". Whole minus the three parts is network and the
  * rest; whole minus brain is the non-brain ms the auto reserve measures.
  * Reads numbers the tick already measured; it changes nothing in the game. */
 static FILE    *s_tickProf = NULL;
@@ -1158,7 +1158,7 @@ static void serverTickProfWrite(ServerSim *sim, double tickMs) {
   fprintf(s_tickProf, "%u %u %.3f %.3f %.3f %.3f %.2f %.3f",
           (unsigned)s_tickProfFrame++, (unsigned)serverSimGetTick(sim),
           tickMs, s_lastSimMs, ps.lastBrainPhaseMs, ps.lastSerialMs,
-          ps.currentTargetMs, ps.currentReserveMs);
+          ps.lastTargetMs, ps.lastReserveMs);
   for (BYTE i = 0; i < MAX_TANKS; i++) {
     BotInfo bi;
     if (!botManagerGetBotInfo(sim, i, &bi) || !bi.hasBrain) continue;
@@ -1194,6 +1194,9 @@ void serverInstanceTick(ServerSim *sim) {
   partStart = SDL_GetPerformanceCounter();
   threadsWaitForMutex();
   partLock += SDL_GetPerformanceCounter() - partStart;
+  /* The frame's start, for the after-think GC that runs after all thinks
+   * when bots are more than runners (it works up to 20 ms from here). */
+  botManagerSetFrameStart(sim, tickStart);
   /* Reads sim state (player/base/pill counts, lobby phase) for the mDNS TXT
    * records, so it runs under the tick mutex to avoid a torn read. */
   transportUdpServerPollMdnsAdvertiser(sim);
@@ -1622,8 +1625,8 @@ void serverInstanceTick(ServerSim *sim) {
     /* The sim reserve's frame sample: this frame's whole work (tickStart to
      * here; the sleep to the next 20 ms frame is outside this function)
      * minus its brain dispatch. Only a frame that ran the round, so the bot
-     * tick and its lastBrainPhaseMs belong to this frame. Before the profile
-     * line, so its reserve_ms is the reserve the next frame's target uses. */
+     * tick and its lastBrainPhaseMs belong to this frame. The profile line
+     * prints the target and reserve this frame's thinks used. */
     botManagerRecordFrameMs(sim, tickMs);
     serverTickProfWrite(sim, tickMs);
   }

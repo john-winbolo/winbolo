@@ -402,9 +402,25 @@ typedef struct BotManager {
      * before dispatch so the input-send overrun check and any future server
      * info command can read the same number the brains were given. */
     double       lastTargetMs;
+    /* The sim reserve that lastTargetMs kept back (same tick). */
+    double       lastReserveMs;
+
+    /* The DS frame's start (SDL performance counter), set by the host
+     * through botManagerSetFrameStart just before the frame's sim tick and
+     * taken (then zeroed) by botManagerTick. 0 = not set this frame; the
+     * tick then uses its own start. */
+    uint64_t     frameStartCounter;
+    /* After-think GC moved out of the think jobs (bots > runners): the
+     * frame deadline the GC run works to. Written by the producer before
+     * the GC run, read by its jobs. */
+    bool         deferGc;
+    uint64_t     gcDeadlineCounter;
 
     BotJobCtx    jobs[MAX_TANKS];
     int          jobIndices[MAX_TANKS];
+    /* jobIndices in dispatch order: longest last think first, ties by
+     * slot. Only the pool reads it; every serial stage walks jobIndices. */
+    int          dispatchOrder[MAX_TANKS];
 
     void       (*preThinkHook)(int playerNum);
 
@@ -1087,11 +1103,17 @@ double botManagerGetLastThinkMs(const struct ServerSim *sim, BYTE playerNum);
 /*********************************************************
  *NAME:          botManagerComputePerBotTargetMs
  *PURPOSE:
- *  Returns the per-bot brain-tick budget for the next
- *  tick, in milliseconds, given the currently active bot
- *  count. Folds in an EWMA of recent serial-stage cost so
- *  the budget tightens when the rest of the tick gets
- *  busier and loosens when it doesn't.
+ *  Returns the per-bot brain-tick budget estimate, in
+ *  milliseconds, for the given bot count, with the fixed
+ *  6 ms sim reserve. This is the figure for bot-count
+ *  estimates (the lobby's bot host rows): it does not move
+ *  with the live sim reserve, so an estimate does not jump
+ *  after a round. The target the brains are given each
+ *  tick uses the live reserve (-brain-sim-reserve) instead;
+ *  read it from botManagerGetPoolStats / GetBotInfo.
+ *  Folds in an EWMA of recent serial-stage cost so the
+ *  budget tightens when the rest of the tick gets busier
+ *  and loosens when it doesn't.
  *
  *  Producer-thread only — reads the EWMA without
  *  synchronisation. Returns the full tick target if the
@@ -1102,6 +1124,18 @@ double botManagerGetLastThinkMs(const struct ServerSim *sim, BYTE playerNum);
  *********************************************************/
 double botManagerComputePerBotTargetMs(const struct ServerSim *sim,
                                        int activeBots);
+
+/*********************************************************
+ *NAME:          botManagerSetFrameStart
+ *PURPOSE:
+ *  The host gives the start of this frame (an SDL
+ *  performance counter) before the frame's sim tick. When
+ *  bots are more than runners, the after-think GC runs
+ *  after all thinks, up to 20 ms from this start minus the
+ *  2 ms safety margin. Without it the tick uses its own
+ *  start. Producer thread only.
+ *********************************************************/
+void botManagerSetFrameStart(struct ServerSim *sim, uint64_t counter);
 
 /*********************************************************
  *NAME:          botManagerSetSlowMoDebug / botManagerGetSlowMoDebug

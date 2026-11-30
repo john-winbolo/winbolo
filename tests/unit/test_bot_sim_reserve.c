@@ -76,14 +76,27 @@ int run_bot_sim_reserve_auto_warmup_and_round_reset(void) {
     UT_ASSERT_MSG(sr_near(botManagerGetSimReserveMs(sim), 6.0),
                   "reserve %.3f after round start, expected 6", botManagerGetSimReserveMs(sim));
 
-    /* Fixed wins, live. */
-    UT_ASSERT(botManagerSetSimReserve("2.5"));
-    UT_ASSERT_MSG(sr_near(botManagerGetSimReserveMs(sim), 2.5), "fixed 2.5 not used");
-    UT_ASSERT(!botManagerSetSimReserve("fast"));
-    UT_ASSERT(!botManagerSetSimReserve("-1"));
-    UT_ASSERT(!botManagerSetSimReserve("21"));
-    UT_ASSERT(botManagerSetSimReserve("auto"));
-
-    serverSimDestroy(sim);
+    /* Fixed wins, live. The reserve is process-wide, so take every result
+     * first and put "auto" back before any assert can return early. */
+    {
+        int    set25    = botManagerSetSimReserve("2.5");
+        double got25    = botManagerGetSimReserveMs(sim);
+        /* The bot-count estimate keeps the fixed 6 ms reserve (one bot:
+         * the whole budget, 20 - serial - 6 - 2). */
+        double est      = botManagerComputePerBotTargetMs(sim, 1);
+        double estWant  = 20.0 - sim->botMgr.serialMsEwma - 6.0 - 2.0;
+        int    setFast  = botManagerSetSimReserve("fast");
+        int    setNeg   = botManagerSetSimReserve("-1");
+        int    set21    = botManagerSetSimReserve("21");
+        int    setAuto  = botManagerSetSimReserve("auto");
+        serverSimDestroy(sim);
+        UT_ASSERT(set25);
+        UT_ASSERT_MSG(sr_near(got25, 2.5), "fixed 2.5 not used (%.3f)", got25);
+        UT_ASSERT_MSG(sr_near(est, estWant), "estimate %.3f, expected %.3f (fixed 6 ms)", est, estWant);
+        UT_ASSERT(!setFast);
+        UT_ASSERT(!setNeg);
+        UT_ASSERT(!set21);
+        UT_ASSERT(setAuto);
+    }
     return 0;
 }
