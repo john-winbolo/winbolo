@@ -173,6 +173,18 @@ function M.time_think_start(state)
   local t = tstore(state)
   local br = _G.brain
   state._v2_tgt_us = ((br and br.targetMs) or 0) * 1000
+  -- The hidden part of the last think: its full time (brain.lastThinkMs)
+  -- less the part this brain saw (state._think_t0_us to the think's exit).
+  -- The work before t0 and after the exit (the host's own cost) is not in
+  -- the site samples, so it is a high-water mark of its own (rest_hi.hid).
+  local vis = t.vis_ms
+  t.vis_ms = nil
+  if vis and br and not br.wasKilled and (br.lastThinkMs or 0) > 0 then
+    local hid = br.lastThinkMs - vis
+    if hid < 0 then hid = 0 end
+    local hi = (t.rest_hi.hid or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
+    t.rest_hi.hid = hid > hi and hid or hi
+  end
   if not (br and br.wasKilled) then
     local lo = C.PT2_SLICE_MARGIN_MS or 0
     local m = t.margin_ms - (C.PT2_SLICE_MARGIN_DECAY_MS or 0)
@@ -199,6 +211,7 @@ function M.time_think_end(state, now)
   if not t then return end
   local keep = 1 - (C.PT2_REST_HI_DECAY or 0)
   local cu = clock_us()
+  if state._think_t0_us then t.vis_ms = (cu - state._think_t0_us) / 1000 end
   for _, site in ipairs({ "dbl", "split" }) do
     local tk = t.mark_tick[site]
     if tk == now then
@@ -217,7 +230,7 @@ function M.v2_deadline(state, site)
   local t0, tgt = state._think_t0_us, state._v2_tgt_us
   if not t0 or not tgt or tgt <= 0 then return math.huge end
   local t = tstore(state)
-  return t0 + tgt - ((t.rest_hi[site] or 0) + t.margin_ms) * 1000
+  return t0 + tgt - ((t.rest_hi[site] or 0) + (t.rest_hi.hid or 0) + t.margin_ms) * 1000
 end
 
 -- The start rule: a part or a slice starts only with PT2_SLICE_MIN_FREE_MS
@@ -252,9 +265,9 @@ end
 -- The log fields of a finished job or split run (time mode).
 function M.time_fields(state, rec)
   local t = tstore(state)
-  return string.format(" p0_us=%d misses=%d over_max_us=%d gap_max_us=%d margin_ms=%.2f rest_hi_dbl=%.2f rest_hi_split=%.2f bumps=%d",
+  return string.format(" p0_us=%d misses=%d over_max_us=%d gap_max_us=%d margin_ms=%.2f rest_hi_dbl=%.2f rest_hi_split=%.2f rest_hi_hid=%.2f bumps=%d",
     rec.us0 or 0, rec.misses or 0, rec.over_max or 0, rec.gap_max or 0, t.margin_ms,
-    t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.n_bump)
+    t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.rest_hi.hid or 0, t.n_bump)
 end
 
 -- Still true to the world? nil = keep, else the reason it is dropped.

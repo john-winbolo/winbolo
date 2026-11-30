@@ -426,7 +426,8 @@ do
   local st = { tick = 300 }
   local function at(t) st.tick = t; return t end
   local function think(t, tgt, killed, last)
-    _G.brain = { targetMs = tgt, lastThinkMs = last or 5, wasKilled = killed or false }
+    -- last: brain.lastThinkMs (nil: no hidden-time sample)
+    _G.brain = { targetMs = tgt, lastThinkMs = last, wasKilled = killed or false }
     st._think_t0_us = T
     D.time_think_start(st)
     return at(t)
@@ -488,6 +489,19 @@ do
   check("deadline takes rest_hi off", math.abs(D.v2_deadline(st, "dbl")
         - (st._think_t0_us + 10000 - (t.rest_hi.dbl + t.margin_ms) * 1000)) < 1e-6)
   check("a site with no mark this think: no sample", (t.rest_hi.split or 0) == 0)
+  -- the hidden part of a think: lastThinkMs less the part seen (t0 to exit)
+  check("no lastThinkMs: no hidden sample", (t.rest_hi.hid or 0) == 0, t.rest_hi.hid)
+  think(510, 10, false, 1 + 2.5)          -- the last think saw 1 ms (T + 1000)
+  check("hidden = lastThinkMs - seen (2.5 ms)", math.abs((t.rest_hi.hid or 0) - 2.5) < 1e-9, t.rest_hi.hid)
+  check("deadline takes the hidden part off too", math.abs(D.v2_deadline(st, "dbl")
+        - (st._think_t0_us + 10000 - (t.rest_hi.dbl + 2.5 + t.margin_ms) * 1000)) < 1e-6)
+  T = T + 1000
+  D.time_think_end(st, 510)
+  think(511, 10, true, 20)                -- a killed think: no hidden sample
+  check("killed think: no hidden sample", math.abs(t.rest_hi.hid - 2.5) < 1e-9, t.rest_hi.hid)
+  think(512, 10, false, 30)               -- no exit seen since: no sample
+  check("no exit seen: no hidden sample", math.abs(t.rest_hi.hid - 2.5) < 1e-9, t.rest_hi.hid)
+  t.rest_hi.hid = nil
   -- a kill: margin + max(0.5, over), capped; no decay after a killed think
   local m0 = t.margin_ms
   think(600, 10, true, 10.2)
