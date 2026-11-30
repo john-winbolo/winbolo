@@ -1091,3 +1091,77 @@ int run_bot_host_enforce_off_keeps_fall_back(void) {
     }
     return 0;
 }
+
+/* ================================================================
+ * The slot floor: the lowest slots a place may be set to now
+ * ================================================================ */
+
+int run_bot_host_slot_floor(void) {
+    static const int slots[2] = { 4, 6 };
+    int bots[2] = { 4, 2 };
+    BotHostPlaceHost h[3];
+    int i, moves;
+
+    /* The plain math: bots less the room elsewhere, not below 0. */
+    UT_ASSERT(botHostSlotFloor(5, 0) == 5);
+    UT_ASSERT(botHostSlotFloor(5, 3) == 2);
+    UT_ASSERT(botHostSlotFloor(5, 5) == 0);
+    UT_ASSERT(botHostSlotFloor(5, 9) == 0);
+    UT_ASSERT(botHostSlotFloor(0, 0) == 0);
+    UT_ASSERT(botHostSlotFloor(3, -1) == 3);
+
+    /* Server 3 slots 3 bots; host 1 4 of 4; host 2 2 of 6. */
+    keepTable(h, 3, 3, 3, slots, bots, 2.0);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 0) == 4);   /* host 2 only */
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 4);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 2) == 0);   /* the rest are full */
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 0) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 2) == 2);
+
+    /* A place that is not open (not ready, or late) has no room. */
+    h[2].open = false;
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 1) == 4);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 0) == 3);
+    /* A place over its slots gives no room (not a minus). */
+    h[2].open = true;
+    h[2].bots = 8;
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 1) == 0);
+    UT_ASSERT(botHostPlaceRoomFor(h, 3, 0) == 0);
+
+    /* Out of range: no floor. */
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, 3) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(h, 3, -1) == 0);
+    UT_ASSERT(botHostPlaceSlotFloor(NULL, 3, 0) == 0);
+
+    /* The floor is what the mover can do: each place set to its floor,
+     * the moves end with no place over its slots. */
+    for (i = 0; i < 3; i++) {
+        int f;
+        bots[0] = 4;
+        bots[1] = 2;
+        keepTable(h, 3, 3, 3, slots, bots, 2.0);
+        f = botHostPlaceSlotFloor(h, 3, i);
+        h[i].slots = f;
+        moves = keepSettle(h, 3, false);
+        UT_ASSERT_MSG(moves >= 0, "place %d: no end", i);
+        UT_ASSERT_MSG(h[0].bots <= h[0].slots && h[1].bots <= h[1].slots &&
+                      h[2].bots <= h[2].slots,
+                      "place %d floor %d: %d/%d %d/%d %d/%d", i, f,
+                      h[0].bots, h[0].slots, h[1].bots, h[1].slots,
+                      h[2].bots, h[2].slots);
+        UT_ASSERT(h[0].bots + h[1].bots + h[2].bots == 9);
+    }
+
+    /* The refusal rule: below the floor is refused unless it is a raise. */
+    UT_ASSERT(!botHostSlotFloorRefuses(4, 4, 6));
+    UT_ASSERT(!botHostSlotFloorRefuses(5, 4, 6));
+    UT_ASSERT(botHostSlotFloorRefuses(3, 4, 6));
+    UT_ASSERT(botHostSlotFloorRefuses(0, 4, 6));
+    UT_ASSERT(!botHostSlotFloorRefuses(3, 4, 2));   /* 2 to 3: a raise */
+    UT_ASSERT(!botHostSlotFloorRefuses(2, 4, 2));   /* the value in use */
+    UT_ASSERT(botHostSlotFloorRefuses(3, 4, -1));   /* no value yet */
+    UT_ASSERT(!botHostSlotFloorRefuses(0, 0, 6));   /* no floor */
+    return 0;
+}

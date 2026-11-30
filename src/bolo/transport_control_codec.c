@@ -3932,8 +3932,10 @@ static bool decodeBotHostCpuBotBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_SERVER_BOT_SLOTS body: [value 1][recommended 1][flags 1], bit 0 of
- * flags = locked. Later bytes skipped. */
+ * flags = locked, then [floor 1][bots 1] (the slot floor). An older server
+ * sends only the first three: no floor. Later bytes skipped. */
 #define SERVER_BOT_SLOTS_LEN 3
+#define SERVER_BOT_SLOTS_LEN_FLOOR 5
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
@@ -3941,11 +3943,13 @@ static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
                                              uint8_t *buf, size_t bufCap,
                                              size_t *outLen) {
     (void)recipient;
-    if (bufCap < SERVER_BOT_SLOTS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < SERVER_BOT_SLOTS_LEN_FLOOR) return ENCODE_OVERFLOW;
     buf[0] = evt->u.serverBotSlots.value;
     buf[1] = evt->u.serverBotSlots.recommended;
     buf[2] = evt->u.serverBotSlots.locked ? 1u : 0u;
-    *outLen = SERVER_BOT_SLOTS_LEN;
+    buf[3] = evt->u.serverBotSlots.floor;
+    buf[4] = evt->u.serverBotSlots.bots;
+    *outLen = SERVER_BOT_SLOTS_LEN_FLOOR;
     return ENCODE_OK;
 }
 
@@ -3959,6 +3963,11 @@ static bool decodeServerBotSlotsBody(const uint8_t *buf, size_t len,
     outEvt->u.serverBotSlots.value = buf[0];
     outEvt->u.serverBotSlots.recommended = buf[1];
     outEvt->u.serverBotSlots.locked = (buf[2] & 1u) ? 1u : 0u;
+    if (len >= SERVER_BOT_SLOTS_LEN_FLOOR && buf[3] <= MAX_TANKS &&
+        buf[4] <= MAX_TANKS) {
+        outEvt->u.serverBotSlots.floor = buf[3];
+        outEvt->u.serverBotSlots.bots = buf[4];
+    }
     return true;
 }
 
@@ -4049,24 +4058,28 @@ static bool decodeBotHostMachineAnswerBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_BOT_HOST_ROW_SLOTS body: [idx][machineKind][machineOther]
- * [slotOverride][flags], flags bit 0 = locked, bit 1 = zero. Later bytes
- * skipped. A row that is not a Bot Host row, or an override above 16 that
- * is not "none", is refused. */
+ * [slotOverride][flags], flags bit 0 = locked, bit 1 = zero, then
+ * [floor][bots] (the slot floor). An older server sends only the first
+ * five: no floor. Later bytes skipped. A row that is not a Bot Host row,
+ * or an override above 16 that is not "none", is refused. */
 #define BOT_HOST_ROW_SLOTS_LEN 5
+#define BOT_HOST_ROW_SLOTS_LEN_FLOOR 7
 
 static EncodeResult encodeBotHostRowSlotsBody(const ControlEvent *evt,
                                               const struct UdpServerClient *recipient,
                                               uint8_t *buf, size_t bufCap,
                                               size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_ROW_SLOTS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_ROW_SLOTS_LEN_FLOOR) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostRowSlots.idx;
     buf[1] = evt->u.botHostRowSlots.machineKind;
     buf[2] = evt->u.botHostRowSlots.machineOther;
     buf[3] = evt->u.botHostRowSlots.slotOverride;
     buf[4] = (uint8_t)((evt->u.botHostRowSlots.slotLocked ? 1u : 0u) |
                        (evt->u.botHostRowSlots.zero ? 2u : 0u));
-    *outLen = BOT_HOST_ROW_SLOTS_LEN;
+    buf[5] = evt->u.botHostRowSlots.floor;
+    buf[6] = evt->u.botHostRowSlots.bots;
+    *outLen = BOT_HOST_ROW_SLOTS_LEN_FLOOR;
     return ENCODE_OK;
 }
 
@@ -4087,6 +4100,11 @@ static bool decodeBotHostRowSlotsBody(const uint8_t *buf, size_t len,
     outEvt->u.botHostRowSlots.slotOverride = buf[3];
     outEvt->u.botHostRowSlots.slotLocked = (buf[4] & 1u) ? 1u : 0u;
     outEvt->u.botHostRowSlots.zero = (buf[4] & 2u) ? 1u : 0u;
+    if (len >= BOT_HOST_ROW_SLOTS_LEN_FLOOR && buf[5] <= MAX_TANKS &&
+        buf[6] <= MAX_TANKS) {
+        outEvt->u.botHostRowSlots.floor = buf[5];
+        outEvt->u.botHostRowSlots.bots = buf[6];
+    }
     return true;
 }
 

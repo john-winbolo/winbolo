@@ -2431,6 +2431,17 @@ bool          serverSimIsServerBotSlotsLocked(const ServerSim *sim);
 bool          serverSimSetServerBotSlots(ServerSim *sim, int slots);
 /* -botcapacity N: the choice is N and no player may change it. */
 void          serverSimLockServerBotSlots(ServerSim *sim, int slots);
+/* The slot floor of the server's own process (botHostPlaceSlotFloor):
+ * the UDP server sets it each tick from the bots it runs (bots) and the
+ * room the Bot Hosts have. A change publishes CTRL_SERVER_BOT_SLOTS
+ * only. LST_SERVER_BOT_SLOTS refuses a value below it (and below the
+ * value in use). 0 until set: no floor. */
+void          serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor,
+                                              int bots);
+int           serverSimGetServerBotSlotsFloor(const ServerSim *sim);
+/* The bots that run in this process now: bot seats with a brain here, not
+ * on a Bot Host and not held for lack of room. The single player floor. */
+int           serverSimCountProcessBots(const ServerSim *sim);
 
 /* -bothost-stale-keys-ms: when a Bot Host sends no input for a bot it
  * runs for this many ms, the server clears that bot's keys (the tank stops

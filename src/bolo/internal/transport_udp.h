@@ -973,6 +973,8 @@ enum {
     BOT_HOST_SLOT_SET_LOCKED,    /* -bothost-slots locks the row */
     BOT_HOST_SLOT_SET_INVALID,   /* above the host's slots, or no such row */
     BOT_HOST_SLOT_SET_NOT_OWNER, /* only a player's own host, by that player */
+    BOT_HOST_SLOT_SET_FLOOR,     /* below the row's slot floor: its extra
+                                  * bots have no room elsewhere */
 };
 struct ServerSim;
 int  serverBotHostSetSlotOverride(struct ServerSim *sim, int row, int value,

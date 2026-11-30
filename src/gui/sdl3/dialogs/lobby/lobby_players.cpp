@@ -700,8 +700,14 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", langGetText(STR_DLGLOBBY_BOTHOST_MAX_LABEL));
     ImGui::SameLine();
+    /* The slot floor: the bots this host runs that the other places have
+     * no room for. An old server sends none (0). */
+    char floorTip[256];
+    lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
+                      (int)r->slotFloorBots, (int)r->slotFloor);
     const int v = lobbyBotSlotsCombo("##bothostmax", value, preview, fits,
-                                     own, tip, false, overTip);
+                                     own, tip, false, overTip,
+                                     (int)r->slotFloor, floorTip);
     if (v >= 0 && own) {
         char text[16];
         botHostMaxFormat(v, text, sizeof(text));

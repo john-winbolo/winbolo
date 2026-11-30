@@ -3935,6 +3935,18 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
+/* The slot floor of a bot slots box (botHostPlaceSlotFloor): the line on
+ * a value that may not be picked now, for the server's row and a Bot Host
+ * row, when the other places have no room or room for only some
+ * ({number} = bots it runs, {number2} = the lowest value, {number3} = the
+ * room); in single player ({number} = bots in the game); and the reject
+ * toast (CMD_REJECT_SLOT_FLOOR). */
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM  4004
+#define STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM     4005
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM   4006
+#define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4007
+#define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4008
+#define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4009
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

@@ -570,11 +570,20 @@ void lobbySendSetting(ClientSim *cs,
  * slots box of each Bot Host row. Values above recommended (-1: none yet)
  * show greyer, in the list and on the closed box, with overTip on mouse-
  * over; they stay selectable. tip shows on the closed box otherwise, or
- * first when tipFirst; NULL for none. Read-only when !editable. Returns the
- * value picked, or -1. */
+ * first when tipFirst; NULL for none. Read-only when !editable. Values
+ * below floor (the slot floor: the bots that run there and have no room
+ * elsewhere) and below value may not be picked: they show disabled, with
+ * floorTip on mouse-over. 0 for no floor. Returns the value picked, or -1. */
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
-                       bool tipFirst, const char *overTip);
+                       bool tipFirst, const char *overTip, int floor,
+                       const char *floorTip);
+
+/* The slot floor's mouse-over line for a bots slots box: bots it runs, the
+ * floor, and whether the other places have some room. server picks the
+ * server's words, else a Bot Host's. Empty when floor is 0. */
+void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
+                       int floor);
 
 /* chooser */
 void lobbyChooserReset(void);

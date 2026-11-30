@@ -209,17 +209,27 @@ int run_server_bot_slots_codec(void) {
     in.u.serverBotSlots.value = 6;
     in.u.serverBotSlots.recommended = 4;
     in.u.serverBotSlots.locked = 1;
+    in.u.serverBotSlots.floor = 2;
+    in.u.serverBotSlots.bots = 5;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 3);
+    UT_ASSERT(len == 5);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.type == CTRL_SERVER_BOT_SLOTS);
     UT_ASSERT(out.u.serverBotSlots.value == 6);
     UT_ASSERT(out.u.serverBotSlots.recommended == 4);
     UT_ASSERT(out.u.serverBotSlots.locked == 1);
-    buf[3] = 0x55;   /* later bytes skipped */
-    UT_ASSERT(dec(buf, 4, &out));
+    UT_ASSERT(out.u.serverBotSlots.floor == 2);
+    UT_ASSERT(out.u.serverBotSlots.bots == 5);
+    buf[5] = 0x55;   /* later bytes skipped */
+    UT_ASSERT(dec(buf, 6, &out));
+    UT_ASSERT(out.u.serverBotSlots.floor == 2);
+    /* An old server's 3 bytes: no floor. */
+    UT_ASSERT(dec(buf, 3, &out));
+    UT_ASSERT(out.u.serverBotSlots.value == 6);
+    UT_ASSERT(out.u.serverBotSlots.floor == 0);
+    UT_ASSERT(out.u.serverBotSlots.bots == 0);
     UT_ASSERT(!dec(buf, 2, &out));
-    UT_ASSERT(enc(&in, NULL, buf, 2, &len) != ENCODE_OK);
+    UT_ASSERT(enc(&in, NULL, buf, 4, &len) != ENCODE_OK);
 
     /* The sim's event: the test still runs, no choice yet. */
     sim = make_addbot_ready_sim();
@@ -310,6 +320,54 @@ int run_server_bot_slots_locked(void) {
     UT_ASSERT(serverSimGetServerBotSlots(sim) == 2);
     serverSimFillServerBotSlotsEvent(sim, &evt);
     UT_ASSERT(evt.u.serverBotSlots.value == 2 && evt.u.serverBotSlots.locked);
+    serverSimDestroy(sim);
+    return 0;
+}
+
+/* The slot floor: a value below it is refused (the server runs more bots
+ * than the Bot Hosts have room for), a raise is not. */
+int run_server_bot_slots_floor(void) {
+    ServerSim *sim = make_addbot_ready_sim();
+    uint8_t v = 6;
+    ControlEvent evt;
+    UT_ASSERT(sim != NULL);
+    serverSimSetHostBotCapacity(sim, 8);
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == 6);
+
+    /* 5 bots here, room for 1 elsewhere: the lowest is 4. */
+    serverSimSetServerBotSlotsFloor(sim, 4, 5);
+    UT_ASSERT(serverSimGetServerBotSlotsFloor(sim) == 4);
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    UT_ASSERT(evt.u.serverBotSlots.floor == 4);
+    UT_ASSERT(evt.u.serverBotSlots.bots == 5);
+
+    v = 3;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == 6);
+    v = 0;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
+    v = 4;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == 4);
+
+    /* Under the floor already (the bots came after): a raise is fine. */
+    serverSimSetServerBotSlotsFloor(sim, 7, 7);
+    v = 5;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == 5);
+    v = 3;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_REJECT_SLOT_FLOOR);
+
+    /* No floor (an old view, or no bots): any value. */
+    serverSimSetServerBotSlotsFloor(sim, 0, 0);
+    v = 0;
+    UT_ASSERT(apply_server_bot_slots(sim, 0, &v, 1) == CMD_OK);
+    UT_ASSERT(serverSimGetServerBotSlots(sim) == 0);
+
+    /* Out of range values are clamped. */
+    serverSimSetServerBotSlotsFloor(sim, 99, -3);
+    UT_ASSERT(serverSimGetServerBotSlotsFloor(sim) == MAX_TANKS);
     serverSimDestroy(sim);
     return 0;
 }

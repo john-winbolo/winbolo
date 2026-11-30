@@ -1829,6 +1829,11 @@ typedef struct ControlEvent {
             uint8_t value;
             uint8_t recommended;
             uint8_t locked;
+            /* The slot floor of the server's own process: the lowest value
+             * it may be set to now, and the bots it runs. 0 and 0 from an
+             * older server: no floor. */
+            uint8_t floor;
+            uint8_t bots;
         } serverBotSlots;
 
         /* CTRL_BOT_HOST_LAG — see the enum. */
@@ -1856,6 +1861,11 @@ typedef struct ControlEvent {
             uint8_t zero;
             uint8_t slotOverride;
             uint8_t slotLocked;
+            /* The slot floor (botHostPlaceSlotFloor): the lowest Max slots
+             * the row may be set to now, and the bots it runs. 0 and 0
+             * from an older server: no floor. */
+            uint8_t floor;
+            uint8_t bots;
         } botHostRowSlots;
 
         /* CTRL_BOT_HOST_SYNC_CAPS — see the enum. */

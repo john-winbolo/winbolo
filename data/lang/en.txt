@@ -3245,3 +3245,12 @@ STR_LV_EVT_KIND_OVERRUN=Server overruns
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
 
+# The slot floor of a bot slots box ({number} = bots it runs, {number2} = the
+# lowest value, {number3} = the room elsewhere); single player; the reject toast
+STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM={number} bots run on the server now and the Bot Hosts have no room for them. Remove bots first to set fewer than {number2}.
+STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM={number} bots run on the server now and the Bot Hosts have room for only {number3} of them. Remove bots first to set fewer than {number2}.
+STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM={number} bots run on this Bot Host now and the other places have no room for them. Remove bots first to set fewer than {number2}.
+STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM={number} bots run on this Bot Host now and the other places have room for only {number3} of them. Remove bots first to set fewer than {number2}.
+STR_DLGLOBBY_LOCAL_SLOTS_FLOOR={number} bots run in this game now. Remove bots first to set fewer than {number}.
+STR_DLGLOBBY_REJECT_SLOT_FLOOR=Too many bots run there now, and the other places have no room for them
+

@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "bot_manager.h"              /* botManagerSetBrainIdx, botManagerAddBot */
+#include "bot_host_link.h"            /* botHostSlotFloorRefuses */
 #include "brain_list.h"               /* BRAIN_MODES_MAX, BRAIN_LEVELS_MAX */
 #include "client_command.h"
 #include "client_sim_internal.h"  /* LOBBY_SCENARIO_LIST_MAX — the cap the
@@ -452,6 +453,7 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             case BOT_HOST_SLOT_SET_OK:        return CMD_OK;
             case BOT_HOST_SLOT_SET_LOCKED:    return CMD_REJECT_LOCKED;
             case BOT_HOST_SLOT_SET_NOT_OWNER: return CMD_REJECT_NOT_HOST;
+            case BOT_HOST_SLOT_SET_FLOOR:     return CMD_REJECT_SLOT_FLOOR;
             default:                          return CMD_REJECT_INVALID;
             }
         }
@@ -465,6 +467,22 @@ static CmdResult applyCommandInner(ServerSim *sim, int senderSlot,
             }
             if (p->valueLen != 1 || p->value[0] > MAX_TANKS) {
                 return CMD_REJECT_INVALID;
+            }
+            /* The slot floor: no value below the bots the server runs
+               less the room the Bot Hosts have for them. A raise is never
+               refused. */
+            if (botHostSlotFloorRefuses((int)p->value[0],
+                                        serverSimGetServerBotSlotsFloor(sim),
+                                        serverSimGetHostBotCapacity(sim))) {
+                fprintf(stderr, "Server bot slots: %d by player %d refused "
+                        "(the server runs %d bots and the Bot Hosts have "
+                        "room for %d of them, so the lowest is %d)\n",
+                        (int)p->value[0], (int)senderSlot + 1,
+                        sim->serverBotSlotsBots,
+                        sim->serverBotSlotsBots -
+                            serverSimGetServerBotSlotsFloor(sim),
+                        serverSimGetServerBotSlotsFloor(sim));
+                return CMD_REJECT_SLOT_FLOOR;
             }
             if (serverSimGetServerBotSlots(sim) != (int)p->value[0]) {
                 fprintf(stderr, "Server bot slots: %d (player %d; the CPU "

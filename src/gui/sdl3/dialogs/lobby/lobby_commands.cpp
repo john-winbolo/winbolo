@@ -822,6 +822,10 @@ bool lobbyLocalBotSlots(ClientSim *cs, ClientServerBotSlots *out) {
         out->value = slots >= 0 ? slots : rec;
         out->recommended = rec;
         out->locked = false;
+        /* No Bot Host in single player: every bot runs here, so the slot
+         * floor is all of them. */
+        out->bots = serverSimCountProcessBots(sim);
+        out->floor = out->bots;
     }
     return true;
 }
@@ -831,6 +835,13 @@ void lobbySetLocalBotSlots(ClientSim *cs, int slots) {
     ServerSim *sim = gameFrontGetSinglePlayerServerSim();
     if (!sim) return;
     threadsWaitForMutex();
+    /* Not below the bots in the game (the slot floor), except as a raise
+     * (the rule of botHostSlotFloorRefuses on the server). */
+    const int cur = serverSimGetServerBotSlots(sim);
+    if (slots < serverSimCountProcessBots(sim) && !(cur >= 0 && slots >= cur)) {
+        threadsReleaseMutex();
+        return;
+    }
     const bool set = serverSimSetServerBotSlots(sim, slots);
     threadsReleaseMutex();
     if (set) lobbySaveServerBotSlots(true, slots);

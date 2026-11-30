@@ -188,7 +188,19 @@ static struct {
     ServerState lastSt;
     uint32_t    lastProbeTick;
     bool        probed;
-} botHostPlace = { 0, 0, serverStateLobby, 0, false };
+    /* A place whose slots went down below its bots (a lower Max slots or
+     * Server bot slots): its extra bots move at once, with no wait
+     * between the moves, until it is at or under its slots. lastSlots is
+     * the slots of the step before, -1 before the first. */
+    int         lastSlots[1 + MAX_BOT_HOSTS];
+    bool        cut[1 + MAX_BOT_HOSTS];
+} botHostPlace = { 0, 0, serverStateLobby, 0, false, { 0 }, { false } };
+
+/* The slot floor of each place (index 0 the server, h + 1 Bot Host h):
+ * the lowest slots it may be set to now, and the bots it runs
+ * (botHostUpdateFloors, each tick). */
+static int botHostFloor[1 + MAX_BOT_HOSTS];
+static int botHostFloorBots[1 + MAX_BOT_HOSTS];
 
 static void botHostPlaceStateReset(void) {
     botHostSrvSlots.known = -1;
@@ -198,6 +210,12 @@ static void botHostPlaceStateReset(void) {
     botHostSrvSlots.logged = -1;
     memset(&botHostPlace, 0, sizeof(botHostPlace));
     botHostPlace.lastSt = serverStateLobby;
+    {
+        int i;
+        for (i = 0; i <= MAX_BOT_HOSTS; i++) botHostPlace.lastSlots[i] = -1;
+    }
+    memset(botHostFloor, 0, sizeof(botHostFloor));
+    memset(botHostFloorBots, 0, sizeof(botHostFloorBots));
 }
 
 /* -bothost-nomove: no bot moves while a game runs. */
@@ -937,6 +955,8 @@ static void botHostFillRowSlots(int h, ControlEvent *evt) {
         hc->slotOvr.override < 0 ? (uint8_t)BOT_HOST_SLOT_OVERRIDE_NONE
                                  : (uint8_t)hc->slotOvr.override;
     evt->u.botHostRowSlots.slotLocked = hc->slotOvr.locked ? 1u : 0u;
+    evt->u.botHostRowSlots.floor = (uint8_t)botHostFloor[h + 1];
+    evt->u.botHostRowSlots.bots = (uint8_t)botHostFloorBots[h + 1];
 }
 
 bool transportUdpServerAddBotHostSlots(const char *arg, char *err,
@@ -965,6 +985,18 @@ int serverBotHostSetSlotOverride(ServerSim *sim, int row, int value,
                         "refused (set by -bothost-slots)\n",
                 hc->name, player);
         return BOT_HOST_SLOT_SET_LOCKED;
+    }
+    if (value >= 0 && value <= MAX_TANKS &&
+        botHostSlotFloorRefuses(value, botHostFloor[row + 1],
+                                botHostEffSlots(row))) {
+        fprintf(stderr, "[bothost] Bot Host \"%s\": slot change to %d by "
+                        "player %d refused (it runs %d bots and the other "
+                        "places have room for %d of them, so the lowest is "
+                        "%d)\n",
+                hc->name, value, player, botHostFloorBots[row + 1],
+                botHostFloorBots[row + 1] - botHostFloor[row + 1],
+                botHostFloor[row + 1]);
+        return BOT_HOST_SLOT_SET_FLOOR;
     }
     if (!botHostSlotOverrideSet(&hc->slotOvr, (int)hc->slots, value)) {
         fprintf(stderr, "[bothost] Bot Host \"%s\": slot change to %d by "
@@ -1628,6 +1660,21 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
                 hc->slotsLogged = true;
                 hc->slotsLogTick = udpServer.tickCount;
             }
+        }
+        if (botHostSlotFloorRefuses((int)evt.u.botHostSlots.slots,
+                                    botHostFloor[h + 1],
+                                    (int)hc->slots)) {
+            /* The host's own Max slots, not a lobby command: there is
+             * nothing to refuse, since the host may also leave. The bots
+             * over its slots stay until a place has room for them (a 0
+             * gives them all back below). The lobby box does not offer
+             * this value. */
+            fprintf(stderr, "[bothost] Bot Host \"%s\" offers %u slots, below "
+                            "its slot floor %d (it runs %d bots and the "
+                            "other places have room for %d of them)\n",
+                    hc->name, (unsigned)evt.u.botHostSlots.slots,
+                    botHostFloor[h + 1], botHostFloorBots[h + 1],
+                    botHostFloorBots[h + 1] - botHostFloor[h + 1]);
         }
         hc->slots = evt.u.botHostSlots.slots;
         {
@@ -5226,6 +5273,17 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
      * override, the same-computer groups and Max slots already set
      * those). */
     memcpy(raw, hosts, sizeof(raw));
+    /* A place whose slots just went down below its bots: its extra bots
+     * move at once (the cut flag), see the wait below. */
+    for (h = 0; h <= MAX_BOT_HOSTS; h++) {
+        if (botHostPlace.lastSlots[h] >= 0 &&
+            raw[h].slots < botHostPlace.lastSlots[h] &&
+            raw[h].bots > raw[h].slots) {
+            botHostPlace.cut[h] = true;
+        }
+        if (raw[h].bots <= raw[h].slots) botHostPlace.cut[h] = false;
+        botHostPlace.lastSlots[h] = raw[h].slots;
+    }
     if (running) {
         botHostOvrApply(hosts, true);
     } else {
@@ -5293,7 +5351,9 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
                      BOT_HOST_START_PLACE_TICKS;
         bool spaced = udpServer.tickCount - botHostPlace.lastMoveTick >=
                       BOT_HOST_MOVE_TICKS;
-        if (!spaced && !(early && from == 0)) return;
+        /* A place set lower than its bots gives them at once. */
+        bool cut = why == BOT_HOST_SPREAD_OVER_SLOTS && botHostPlace.cut[from];
+        if (!spaced && !(early && from == 0) && !cut) return;
     }
     /* Which bot: the first that did not leave the target place within the
      * stay time. A move off a place over its slots is forced: with no
@@ -5377,6 +5437,35 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
                     place, s, reason, cfg->stepSecs);
         }
     }
+}
+
+/* The slot floor of every place, each tick: the table the placement
+ * counts room in (each connected host's slots after its override and
+ * same-computer group, open when it takes bots now; the server with its
+ * own slots), then botHostPlaceSlotFloor for each. The server's floor goes
+ * to the sim, which sends it with CTRL_SERVER_BOT_SLOTS; each Bot Host's
+ * goes with its CTRL_BOT_HOST_ROW_SLOTS. With no Bot Host (single player
+ * too) the server's floor is all its bots. */
+static void botHostUpdateFloors(ServerSim *sim) {
+    BotHostPlaceHost hosts[1 + MAX_BOT_HOSTS];
+    int h;
+    memset(hosts, 0, sizeof(hosts));
+    for (h = 0; h < MAX_BOT_HOSTS; h++) {
+        if (!udpServer.botHosts[h].connected) continue;
+        hosts[h + 1].slots = botHostEffSlots(h);
+        hosts[h + 1].bots = botHostUsedSlots(h);
+        hosts[h + 1].open = botHostTakesBots(sim, h);
+    }
+    hosts[0].slots = botHostServerSlots(sim);
+    hosts[0].bots = serverBotHostServerBots(sim);
+    hosts[0].open = true;
+    for (h = 0; h <= MAX_BOT_HOSTS; h++) {
+        int bots = hosts[h].bots;
+        if (bots > MAX_TANKS) bots = MAX_TANKS;
+        botHostFloor[h] = botHostPlaceSlotFloor(hosts, 1 + MAX_BOT_HOSTS, h);
+        botHostFloorBots[h] = bots;
+    }
+    serverSimSetServerBotSlotsFloor(sim, botHostFloor[0], botHostFloorBots[0]);
 }
 
 BotHostSyncWait serverBotHostSyncStep(int h, bool needed, bool skipsGame) {
@@ -5670,6 +5759,7 @@ void serverServiceBotHosts(ServerSim *sim) {
     /* Uploads and merges only between games: game over and the lobby. */
     serverBotRecService(sim, st == serverStateLobby ||
                                  st == serverStateGameOver);
+    botHostUpdateFloors(sim);
     botHostBroadcastRows();
 
     /* Finding hosts: ask the listed ones for free slots when the first

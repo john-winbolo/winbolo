@@ -520,6 +520,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->serverBotSlots.recommended =
             lobbyHostBotCapacityFromWire(evt->u.serverBotSlots.recommended);
         cs->serverBotSlots.locked = evt->u.serverBotSlots.locked != 0;
+        cs->serverBotSlots.floor = evt->u.serverBotSlots.floor;
+        cs->serverBotSlots.bots = evt->u.serverBotSlots.bots;
         break;
 
     case CTRL_BOT_HOST_ROW_SLOTS:
@@ -532,6 +534,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                 r->machineZero  = evt->u.botHostRowSlots.zero != 0;
                 r->slotOverride = evt->u.botHostRowSlots.slotOverride;
                 r->slotLocked   = evt->u.botHostRowSlots.slotLocked != 0;
+                r->slotFloor    = evt->u.botHostRowSlots.floor;
+                r->slotFloorBots = evt->u.botHostRowSlots.bots;
             }
         }
         break;

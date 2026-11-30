@@ -537,6 +537,12 @@ struct ServerSim {
     int      serverBotSlots;       /* the lobby's Server bot slots: 0..16,
                                     * or -1 to follow hostBotCapacity */
     bool     serverBotSlotsLocked; /* -botcapacity set it: no change */
+    int      serverBotSlotsFloor;  /* the slot floor: the lowest Server bot
+                                    * slots allowed now (the UDP server's
+                                    * bots less the Bot Hosts' room); 0
+                                    * for none */
+    int      serverBotSlotsBots;   /* the bots it runs, for the floor's
+                                    * words in the lobby */
     int      gameBotLimit;         /* the game bot limit (the server's bot
                                     * slots plus each Bot Host's), when
                                     * gameBotLimitSet; else the limit is
