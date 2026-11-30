@@ -115,8 +115,9 @@ static void gymDeliverEvent(void *ctx, const GameEvent *evt) {
  * nothing out of earshot, so the in-game model, which reads a client's
  * events, is not handed a quieter world than it was trained in. The gym is
  * not the same as a bot in a game: it keeps each sound's square (keepSquare
- * true) and also gets a far manLayingMineNear. A bot in a game gets only the
- * pan and distance band, as a human does, and no far manLayingMineNear.
+ * true) and also gets a far bubbles or manLayingMineNear. A bot in a game
+ * gets only the pan and distance band, as a human does, and no far bubbles
+ * or manLayingMineNear.
  * Everything else is kept when the observation reads it. */
 static void gymBufferServerEvents(WinBoloGym *g) {
     ServerSim *ss = g->serverSim;
