@@ -2310,6 +2310,9 @@ function Brain.think(info)
     -- that skips it (escape_water etc.) would report stale stage times.
     state._plite_cp_prelude, state._plite_cp_replan, state._plite_cp_handler = nil, nil, nil
     print2("BEGIN bot tick=", now, " state.goal.kind = ", state.goal.kind, ", state.goal.substate = ", tostring(state.goal.substate))
+    -- PT2_KILL_GAP is made at the think start, before set_tick above
+    -- cleared the buffer; write it now (log only).
+    if state._pt2_kill_gap_line then require("pt2_dbl").emit_kill_gap(state) end
     -- TEST AID: log the never-refuel roll once, HERE — the roll runs far
     -- earlier (first think, ~line 830) but print2.set_bot only binds this bot's
     -- file just above, so logging up there drops the line. Gate the latch on

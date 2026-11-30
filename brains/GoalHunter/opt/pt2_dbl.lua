@@ -171,6 +171,13 @@ local function tstore(state)
 end
 M._tstore = tstore
 
+-- The PT2_KILL_GAP line made by time_think_start, written once print2 is
+-- bound to this think (debug builds only; log only).
+function M.emit_kill_gap(state)
+  local line = state._pt2_kill_gap_line
+  if line then state._pt2_kill_gap_line = nil; logline(line) end
+end
+
 -- Brain.think, at the think's start (after state._think_t0_us).
 function M.time_think_start(state)
   local t = tstore(state)
@@ -200,9 +207,13 @@ function M.time_think_start(state)
     if br.wasKilled and t.t0_last and (br.last_ret_us or 0) > 0 then
       local own = (br.last_ret_us - t.t0_last) / 1000
       local cms = br.lastThinkMs or 0
-      logline(string.format("PT2_KILL_GAP t=%d c_ms=%.3f lua_ms=%.3f gap_ms=%.3f kml_ms=%.3f post_ms=%.3f site=%s",
+      local line = string.format("PT2_KILL_GAP t=%d c_ms=%.3f lua_ms=%.3f gap_ms=%.3f kml_ms=%.3f post_ms=%.3f site=%s",
         state.tick or 0, cms, own, cms - own,
-        t.dl_last and (br.last_ret_us - t.dl_last) / 1000 or 0, post, tostring(t.v2_open and "v2" or "other")))
+        t.dl_last and (br.last_ret_us - t.dl_last) / 1000 or 0, post, tostring(t.v2_open and "v2" or "other"))
+      -- This runs before the think's print2.set_tick, which clears the line
+      -- buffer: in debug builds Brain.think writes it after set_tick
+      -- (M.emit_kill_gap).
+      if not BRAIN_DEBUG_MODE then logline(line) end
     end
     t.dl_last = br.deadline_us
   end

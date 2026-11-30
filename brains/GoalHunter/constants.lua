@@ -1417,8 +1417,11 @@ M.PT2_REST_HI_DECAY = 0.02
 -- high mark plus PT2_SLICE_MISS_PAD_MS, no less than PT2_SLICE_MARGIN_MS and no more than
 -- PT2_SLICE_MARGIN_MAX_MS. A kill adds nothing of its own (its overshoot
 -- is measured like any other). false: the kill bump and the 0.01 decay
--- above (MAST: 2.2.1 had no pill take v2).
-M.PT2_SLICE_MARGIN_FROM_MISS = true
+-- above (MAST: 2.2.1 had no pill take v2). Off by default since step 6
+-- (Nov 30): in the stage 3c A/B the rank-3 margin's worst bot was worse in
+-- one of the two pairs (0.413% against 0.401%), and the rule kept it only
+-- if it was no worse in both.
+M.PT2_SLICE_MARGIN_FROM_MISS = false
 M.PT2_SLICE_MISS_WIN = 64
 M.PT2_SLICE_MISS_RANK = 3
 M.PT2_SLICE_MISS_PAD_MS = 0.25

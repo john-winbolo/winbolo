@@ -722,6 +722,27 @@ do
   _G.brain.last_post_us = 100
   D.time_think_start(st)
   check("real dl: post_hi is a high mark", tt.post_hi > 0.1 and tt.post_hi <= 0.3, tt.post_hi)
+  -- the kill log waits for the think's print2.set_tick in debug builds
+  local o_dbg, o_print = rawget(_G, "BRAIN_DEBUG_MODE"), print
+  local o_se, o_ef = C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE
+  local got = {}
+  C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE = true, nil
+  _G.print = function(l) if type(l) == "string" and l:find("^PT2_KILL_GAP") then got[#got + 1] = l end end
+  _G.BRAIN_DEBUG_MODE = true
+  _G.brain.wasKilled, _G.brain.last_ret_us, _G.brain.lastThinkMs = true, T + 9500, 10
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local kept = st._pt2_kill_gap_line
+  D.emit_kill_gap(st)
+  local n_debug = #got
+  _G.BRAIN_DEBUG_MODE = false
+  D.time_think_start(st)
+  _G.print, _G.BRAIN_DEBUG_MODE = o_print, o_dbg
+  C.PT2_DBL_STDERR_LOG, C.PT2_DBL_EVENT_FILE = o_se, o_ef
+  _G.brain.wasKilled = false
+  check("kill gap: debug build keeps the line for after set_tick", kept ~= nil and kept:find("^PT2_KILL_GAP") ~= nil, kept)
+  check("kill gap: emit writes it once and clears it", n_debug == 1 and st._pt2_kill_gap_line == nil, n_debug)
+  check("kill gap: release build writes it at once", #got == 2, #got)
   C.PT2_SLICE_REAL_DEADLINE = false
   check("real dl off: target rule", near(D.v2_deadline(st, "end"),
         T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
