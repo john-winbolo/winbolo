@@ -177,6 +177,20 @@ M._tstore = tstore
 function M.emit_kill_gap(state)
   local line = state._pt2_kill_gap_line
   if line then state._pt2_kill_gap_line = nil; logline(line) end
+  line = state._pt2_gap_sample_line
+  if line then state._pt2_gap_sample_line = nil; logline(line) end
+end
+
+-- The last think's host C time before its Lua call, in parts (brain.gap_*,
+-- log only), and the Lua time from that call to the brain's own t0 (kt0:
+-- the last think's state._think_t0_us).
+local function gap_fields(br, kt0)
+  if not br or br.gap_valid ~= 1 then return " gv=0" end
+  local lpre = (kt0 and br.gap_call_us and br.gap_call_us > 0) and (kt0 - br.gap_call_us) / 1000 or -1
+  return string.format(" pre_ms=%.3f info_ms=%.3f map_ms=%.3f push_ms=%.3f wall_ms=%.3f cpu_ms=%.3f luapre_ms=%.3f coast=%d gv=1",
+    (br.gap_pre_us or 0) / 1000, (br.gap_info_us or 0) / 1000, (br.gap_map_us or 0) / 1000,
+    (br.gap_push_us or 0) / 1000, (br.gap_wall_us or 0) / 1000,
+    (br.gap_cpu_us or -1000) / 1000, lpre, br.gap_coast or 0)
 end
 
 -- Brain.think, at the think's start (after state._think_t0_us).
@@ -211,14 +225,42 @@ function M.time_think_start(state)
       local line = string.format("PT2_KILL_GAP t=%d c_ms=%.3f lua_ms=%.3f gap_ms=%.3f kml_ms=%.3f post_ms=%.3f site=%s",
         state.tick or 0, cms, own, cms - own,
         t.dl_last and (br.last_ret_us - t.dl_last) / 1000 or 0, post, tostring(t.v2_open and "v2" or "other"))
+        .. gap_fields(br, t.t0_last)
+        .. ((C.PT2_REST_TAIL and t.tail_mark_us) and string.format(" tail_ms=%.3f", (br.last_ret_us - t.tail_mark_us) / 1000) or "")
       -- This runs before the think's print2.set_tick, which clears the line
       -- buffer: in debug builds Brain.think writes it after set_tick
       -- (M.emit_kill_gap).
       if BRAIN_DEBUG_MODE then state._pt2_kill_gap_line = line end
       if not BRAIN_DEBUG_MODE then logline(line) end
     end
+    -- PT2_GAP_SAMPLE_EVERY: one think in N logs the last think's gap parts
+    -- (log only; written after set_tick like PT2_KILL_GAP)
+    local every = C.PT2_GAP_SAMPLE_EVERY or 0
+    if every > 0 and (BRAIN_DEBUG_MODE or C.PT2_DBL_STDERR_LOG) then
+      t.n_gap = (t.n_gap or 0) + 1
+      if t.n_gap >= every and br.gap_valid == 1 and not br.wasKilled and t.t0_last and (br.last_ret_us or 0) > 0 then
+        t.n_gap = 0
+        local own = (br.last_ret_us - t.t0_last) / 1000
+        local cms = br.lastThinkMs or 0
+        local line = string.format("PT2_GAP_SAMPLE t=%d c_ms=%.3f lua_ms=%.3f gap_ms=%.3f post_ms=%.3f",
+          state.tick or 0, cms, own, cms - own, post) .. gap_fields(br, t.t0_last)
+        if BRAIN_DEBUG_MODE then state._pt2_gap_sample_line = line end
+        if not BRAIN_DEBUG_MODE then logline(line) end
+      end
+    end
+    -- PT2_REST_TAIL: a think killed after the end pump's exit: its tail was
+    -- at least the kill time less the exit
+    if C.PT2_REST_TAIL and br.wasKilled and t.tail_mark_us and (br.last_ret_us or 0) > 0 then
+      local ms = (br.last_ret_us - t.tail_mark_us) / 1000
+      if ms > 0 then
+        local hi = (t.rest_hi.tail or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
+        t.rest_hi.tail = ms > hi and ms or hi
+        t.n_tail_k = (t.n_tail_k or 0) + 1
+      end
+    end
     t.dl_last = br.deadline_us
   end
+  t.tail_mark_us = nil
   -- A think killed after a site's mark, outside a v2 part: its exit hook
   -- never ran, so the mark is still set. The rest after the mark was at
   -- least the killed think's ms less the time to the mark and the v2 work
@@ -361,7 +403,8 @@ function M.v2_deadline(state, site)
   local dl = br and br.deadline_us
   if dl then
     local post = t.post_hi or 0
-    if site == "end" then return dl - (post + t.margin_ms) * 1000 end
+    -- PT2_REST_TAIL: the Lua work after the end pump too
+    if site == "end" then return dl - (post + (C.PT2_REST_TAIL and t.rest_hi.tail or 0) + t.margin_ms) * 1000 end
     local rest = t.rest_hi[site] or 0
     if not t.sampled[site] then
       local d, sp = t.rest_hi.dbl or 0, t.rest_hi.split or 0
@@ -466,6 +509,8 @@ function M.time_fields(state, rec)
     t.margin_ms, t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.rest_hi.hid or 0, t.n_bump)
     .. string.format(" est_begin_ms=%.3f est_push_ms=%.3f est_fin_ms=%.3f ksamples=%d fin_waits=%d",
       t.est_begin_ms or 0, t.est_push_ms or 0, t.est_fin_ms or 0, t.n_ksample or 0, t.n_fin_wait or 0)
+    .. (C.PT2_REST_TAIL and string.format(" rest_hi_tail=%.2f post_hi=%.2f tail_ksamples=%d",
+      t.rest_hi.tail or 0, t.post_hi or 0, t.n_tail_k or 0) or "")
     .. (C.PT2_SLICE_MARGIN_FROM_MISS and string.format(" ov_hi=%.2f ov_n=%d/%d/%d ov_pos=%d ov_max=%.2f/%.2f/%.2f",
       t.ov_hi or 0, t.ov_n.dbl or 0, t.ov_n.split or 0, t.ov_n.kill or 0, t.ov_pos or 0,
       t.ov_max.dbl or 0, t.ov_max.split or 0, t.ov_max.kill or 0) or "")
@@ -967,6 +1012,23 @@ function M.pump_end(state, world, info, now)
   local ok, err = pcall(M.pump, state, world, info, now)
   s.site = nil
   if not ok then error(err, 0) end
+  -- PT2_REST_TAIL: the tail sample's mark (M.time_tail_end)
+  if C.PT2_REST_TAIL and C.PT2_SLICE_REAL_DEADLINE then
+    local t = state._v2_time
+    if t then t.tail_mark_us, t.tail_mark_tick = clock_us(), now end
+  end
+end
+
+-- PT2_REST_TAIL: Brain.think's last line before its return: the Lua time
+-- since the end pump's exit, into the high mark rest_hi.tail.
+function M.time_tail_end(state, now)
+  local t = state and state._v2_time
+  if not t or not t.tail_mark_us or t.tail_mark_tick ~= now then return end
+  local ms = (clock_us() - t.tail_mark_us) / 1000
+  t.tail_mark_us = nil
+  if ms < 0 then ms = 0 end
+  local hi = (t.rest_hi.tail or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
+  t.rest_hi.tail = ms > hi and ms or hi
 end
 
 -- PT2_DBL_SPLIT: open a job on pill id and run its first part. Returns the

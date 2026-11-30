@@ -126,6 +126,7 @@ struct BrainPathfinder {
    * ocean. Computed once per map in brainPathfinderSetMap. */
   uint8_t  coastal_boat_mask[65536];
   const BYTE *coastal_mask_map;       /* map ptr the mask was computed for (recompute on change) */
+  int coastal_builds;                 /* coastal mask builds so far (log only) */
   /* LGM overlay: 0 = the terrain decides, BRAIN_PF_LGM_BLOCKED = a wall,
    * BRAIN_PF_LGM_ROAD = road speed (a dead pillbox). Stamped by the brain
    * each tick with live pills and enemy bases the LGM can't walk onto —
@@ -358,6 +359,8 @@ struct BrainPathfinder {
 BrainPathfinder *brainPathfinderCreate(void);
 void brainPathfinderDestroy(BrainPathfinder *pf);
 void brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map);
+/* Coastal mask builds so far on this pathfinder (log only). */
+int brainPathfinderCoastalBuilds(const BrainPathfinder *pf);
 
 /* Set the cooperative abort flag the inner A* / Dijkstra loops poll.
  * `flag` is an SDL_AtomicInt * (void * here so callers without SDL

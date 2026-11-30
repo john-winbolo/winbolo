@@ -603,9 +603,14 @@ void brainPathfinderSetMap(BrainPathfinder *pf, const BYTE *map) {
     if (pf->coastal_mask_map != map) {
       brainPathfinderBuildCoastalMask(pf, map);
       pf->coastal_mask_map = map;
+      pf->coastal_builds++;
     }
     pf->map = map;
   }
+}
+
+int brainPathfinderCoastalBuilds(const BrainPathfinder *pf) {
+  return pf ? pf->coastal_builds : 0;
 }
 
 void brainPathfinderSetAbortFlag(BrainPathfinder *pf, void *flag) {

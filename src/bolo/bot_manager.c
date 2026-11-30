@@ -2363,6 +2363,10 @@ static void runBotThinkJob(int botIndex, void *userData) {
     bot->thinkDeadlineCounter =
         t0 + (Uint64)(sim->botMgr.lastTargetMs * (double)freq / 1000.0);
     bot->killByModel = 0;
+    /* Think-start gap measure (log only): t0 on the real us clock and this
+     * thread's CPU time at t0. */
+    double gapT0Us  = (double)t0 / (double)freq * 1000000.0;
+    double gapCpu0  = brainThreadCpuUs();
 
     /* Install for brain.think() only — brain.open() (one-time init,
      * called from luaBrainInstanceCreate) is allowed to be unbounded. */
@@ -2414,10 +2418,33 @@ static void runBotThinkJob(int botIndex, void *userData) {
             dlUs = (double)bot->thinkDeadlineCounter / (double)freq * 1000000.0;
         }
         luaBrainSetDeadline(&bot->brain, dlUs, bot->lastRetUs, bot->lastPostUs);
+        luaBrainSetGap(&bot->brain, &bot->lastGap);
     }
     double callUs0 = brainClockUs();
 
     runBotThinkJobImpl(j, bot, t0);
+
+    /* The gap parts of this think, for the next one (brain.gap_*). Stamps
+     * from before this think's t0 belong to another think: not valid. */
+    {
+        LuaBrainGap *g = &bot->lastGap;
+        double cu = brainCoreLastCallRealUs();
+        memset(g, 0, sizeof(*g));
+        if (cu >= gapT0Us && bot->brain.gapEnterUs >= gapT0Us &&
+            bot->brain.gapMapUs >= bot->brain.gapInfoUs && cu >= bot->brain.gapMapUs) {
+            double cc = brainCoreLastCallCpuUs();
+            g->preUs  = bot->brain.gapEnterUs - gapT0Us;
+            g->infoUs = bot->brain.gapInfoUs - bot->brain.gapEnterUs;
+            g->mapUs  = bot->brain.gapMapUs - bot->brain.gapInfoUs;
+            g->pushUs = cu - bot->brain.gapMapUs;
+            g->wallUs = cu - gapT0Us;
+            g->cpuUs  = (gapCpu0 >= 0.0 && cc >= gapCpu0) ? cc - gapCpu0 : -1.0;
+            g->callUs = cu;
+            g->valid  = 1;
+        }
+        g->coast = bot->brain.pathfinder != NULL
+                       ? brainPathfinderCoastalBuilds(bot->brain.pathfinder) : 0;
+    }
 
     /* Measured before the model clock leaves the think, so both ends are on
      * the same clock as brain.deadline_us. A return time from before this

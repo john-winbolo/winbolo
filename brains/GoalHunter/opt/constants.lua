@@ -1456,6 +1456,21 @@ M.PT2_SLICE_REAL_DEADLINE = true
 -- double take shadow drops its job the same way. false: the error gives v2
 -- up as before (MAST: 2.2.1 had no pill take v2).
 M.PT2_SPLIT_STATE_DROP = true
+-- PT2_REST_TAIL (Dec 1, step 7; with PT2_SLICE_REAL_DEADLINE only): the
+-- shadow pump at the think's end ("end" site) also keeps room for the Lua
+-- work after it (the rest-of-think bookkeeping, the TICK_COST line, the log
+-- flush, the output table): a high mark of its own (rest_hi.tail, decay
+-- PT2_REST_HI_DECAY), sampled from the pump's exit to the think's return;
+-- a think killed after the pump gives its kill time less the pump's exit.
+-- "end" deadline = deadline_us - (post_hi + tail_hi + margin). Scheduling
+-- only. false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_REST_TAIL = true
+-- PT2_GAP_SAMPLE_EVERY (Dec 1, step 7; with PT2_SLICE_REAL_DEADLINE only;
+-- log only): one think in this many logs PT2_GAP_SAMPLE, the last think's
+-- host C time before its Lua call in parts (brain.gap_*: entry, info
+-- build, map set, info push, wall and thread CPU, coastal mask builds).
+-- 0: no samples (PT2_KILL_GAP still has the parts).
+M.PT2_GAP_SAMPLE_EVERY = 50
 -- SHIELD_SCAN_SLICED (Nov 30, step 5; with PT2_SLICE_BY_TIME only): v1's
 -- shield scan runs in slices under the split site's start rule and
 -- deadline (attack_shield.scan_slice). The scan's state is kept in the goal
@@ -9426,6 +9441,8 @@ M.PRESETS.mast = {
   PT2_SPLIT_FIRST                   = false,  -- 2.2.1 had no pill take v2
   PT2_SLICE_REAL_DEADLINE           = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_STATE_DROP              = false,  -- 2.2.1 had no pill take v2
+  PT2_REST_TAIL                     = false,  -- 2.2.1 had no pill take v2
+  PT2_GAP_SAMPLE_EVERY              = 0,      -- 2.2.1 had no pill take v2 (log only)
   SHIELD_SCAN_SLICED                = false,  -- 2.2.1 had no pill take v2
   PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_FULL_VIZ                = true,   -- 2.2.1 had no pill take v2

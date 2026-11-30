@@ -2312,7 +2312,7 @@ function Brain.think(info)
     print2("BEGIN bot tick=", now, " state.goal.kind = ", state.goal.kind, ", state.goal.substate = ", tostring(state.goal.substate))
     -- PT2_KILL_GAP is made at the think start, before set_tick above
     -- cleared the buffer; write it now (log only).
-    if state._pt2_kill_gap_line then require("pt2_dbl").emit_kill_gap(state) end
+    if state._pt2_kill_gap_line or state._pt2_gap_sample_line then require("pt2_dbl").emit_kill_gap(state) end
     -- TEST AID: log the never-refuel roll once, HERE — the roll runs far
     -- earlier (first think, ~line 830) but print2.set_bot only binds this bot's
     -- file just above, so logging up there drops the line. Gate the latch on
@@ -12420,6 +12420,9 @@ function Brain.think(info)
   -- Normal completion: clear the tick-budget kill marker written at the top.
   -- Anything still set at the next think's top means that think was killed.
   state._think_attempt = nil
+
+  -- PT2_REST_TAIL: the tail sample (end pump's exit to here), last
+  if C.PT2_REST_TAIL and state._v2_time then require("pt2_dbl").time_tail_end(state, now) end
 
   -- Output. ORD.out_ping takes ONE queued smart ping off state.orders and
   -- writes ping_kind / ping_x / ping_y into this table; the engine turns it

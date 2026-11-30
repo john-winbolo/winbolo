@@ -145,6 +145,9 @@ typedef struct {
      * only, like lastThinkMs. */
     double          lastRetUs;
     double          lastPostUs;
+    /* The last think's C time before its Lua call, in parts (log only;
+     * brain.gap_*, luaBrainSetGap). Written by the bot's worker only. */
+    LuaBrainGap     lastGap;
     /* Number of ticks this bot's think exceeded targetMs * 1.5. Counts
      * every overrun; see lastOverrunWarnTick for the rate-limited log.
      * Reset at each round start (botManagerOnGameStart) and when a parked

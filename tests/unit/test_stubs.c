@@ -210,6 +210,10 @@ void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
   (void)inst; (void)deadlineUs; (void)lastRetUs; (void)lastPostUs;
 }
 
+void luaBrainSetGap(LuaBrainInstance *inst, const LuaBrainGap *g) {
+  (void)inst; (void)g;
+}
+
 void luaBrainInstanceSetDebugMode(LuaBrainInstance *inst, bool enabled) {
   (void)inst; (void)enabled;
 }

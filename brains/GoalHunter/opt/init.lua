@@ -9694,6 +9694,9 @@ function Brain.think(info)
   -- Anything still set at the next think's top means that think was killed.
   state._think_attempt = nil
 
+  -- PT2_REST_TAIL: the tail sample (end pump's exit to here), last
+  if C.PT2_REST_TAIL and state._v2_time then require("pt2_dbl").time_tail_end(state, now) end
+
   -- Output. ORD.out_ping takes ONE queued smart ping off state.orders and
   -- writes ping_kind / ping_x / ping_y into this table; the engine turns it
   -- into a CMD_PING from this bot's own player slot. It is written as a call
