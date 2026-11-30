@@ -22,7 +22,8 @@
 -- way (block() below), so it goes to squares those pills would still shoot
 -- at but that something else shields.  So a chain is ready before the
 -- blocker falls, and THE BLOCKER STEP has a next square to step to.  A pill
--- whose shell runs out or stops on an enemy pill or a base is not in Ps.
+-- whose shell runs out or stops on an enemy pill is not in Ps.  (A pill
+-- shell flies over every base: U.base_stops_pill_shell.)
 --
 -- STAY THE CLOSEST (DECOY_GETAWAY_STAY_CLOSEST, Oct 6).  A pill shoots the
 -- closest tank, so a decoy square must stay closer to the pill than any
@@ -42,7 +43,8 @@
 --   * the shell stops on a full wall (T_BUILDING)       -> DECOY_GETAWAY_WALL_FULL
 --   * the shell stops on a damaged wall (T_HALFBUILD)   -> DECOY_GETAWAY_WALL_DAMAGED
 --   * the shell stops on OUR (or an ally's) live pill   -> health / PILLS_MAX_HEALTH
---   * the shell stops on an enemy pill or on a base     -> 0
+--   * the shell stops on an enemy pill                  -> 0
+--     (a pill shell never stops on a base: U.base_stops_pill_shell)
 --   * the shell trace fails (the C call errors)         -> 0   "error"
 -- The shell is the real one: goals.sea_shot_reaches, with WALLS ONLY as the
 -- terrain that eats it.  A tree or a boat is shot away, so it is not cover:
@@ -798,9 +800,10 @@ end
 --                  it, so the SMALLEST value is used: 1 (move sooner).
 --   pill           its armour, pill_shell_damage (1) off per shell:
 --                  ceil(armour / pill_shell_damage).
--- building_life and pill_shell_damage are rules the brain cannot read, so
--- they are the engine defaults: DECOY_GETAWAY_WALL_LIFE (BUILDING_LIFE 4)
--- and DECOY_GETAWAY_PILL_SHELL_DAMAGE (PILLBOX_SHELL_DAMAGE 1).  A wall's
+-- building_life is DECOY_GETAWAY_WALL_LIFE: the classic BUILDING_LIFE 4
+-- in constants.lua, set to the live info.rules.building_life by
+-- live_physics.lua (group WALL).  pill_shell_damage is
+-- DECOY_GETAWAY_PILL_SHELL_DAMAGE (PILLBOX_SHELL_DAMAGE 1).  A wall's
 -- count after that is THE HIT LEDGER's (below M.blockers).
 function M.shots_left(kind, pill)
   if kind == "wall" then return (C.DECOY_GETAWAY_WALL_LIFE or 4) + 1 end
@@ -894,6 +897,7 @@ function M.led_entry(led, b)
   local k = b.my * 256 + b.mx
   local e = led[k]
   if e and b.kind == "wall" and e.dmg_seen then e = nil end  -- rebuilt
+  if e and e.gone_t then e = nil end  -- seen gone, now standing: rebuilt
   if not e then
     e = { mx = b.mx, my = b.my, park = b.kind, start = M.shots_left(b.kind),
           hits = 0, ticks = {} }
@@ -919,33 +923,73 @@ end
 
 -- HEARING THE HITS: a shell that stops on a wall plays shotBuildingNear on
 -- the wall's square (src/bolo/shells.c, the BUILDING and HALFBUILDING
--- cases).  The server sends it as EVENT_SOUND [soundId, mx, my, player]
--- (server_sim_callbacks.c serverSimCbSoundDist), and a bot keeps the
--- square (input_packet.h, sound payloads; server_sim_snapshot.c
--- serverSimRecipientKeepsSoundSquares).  info.events has it
--- (brain_data.c, the EVENT_SOUND case).  Each such sound on a wall in the
--- ledger is one hit.  Note: the server sends only the CLOSEST sound of each
--- id per snapshot (soundPickOffer), so two walls hit in the same snapshot
--- give one sound; the damaged-change check in M.wall_shots covers the
--- first hit only.  Every shell counts, whoever fired it (a pill, an enemy
+-- cases).  The server sends it to every player, a bot as a human, as
+-- EVENT_SOUND [soundId, pan, band, player]: the pan and distance band from
+-- the player's own tank, or only near or far with the lobby's positional
+-- sound off (input_packet.h, sound payloads; server_sim_snapshot.c
+-- soundPickOffer).  info.events has it (brain_data.c, the EVENT_SOUND
+-- case); world.heard_pan_dist reads it.  A sound is one hit on the ledger
+-- wall that gives the same pan and band, when exactly one ledger wall that
+-- still stands does; with two or more a human cannot tell which wall it
+-- was, and none is counted.  A ledger wall the bot sees gone (rubble or
+-- grass on its map) on an earlier think is left out: it cannot be hit, so
+-- it must not make a hit on a standing wall look shared.  A wall seen gone
+-- first on this think still counts, as the sound can be the shell that
+-- took it.  With positional sound off every wall hit within 15 squares
+-- is "near, centre", so with one standing ledger wall each such hit
+-- counts on it (the safe side: the bot leaves early).  A
+-- wall out of the ledger hit with the same pan and band counts too: a human
+-- hears it the same way.  Note: the server sends only the CLOSEST sound of
+-- each id per snapshot (soundPickOffer), so two walls hit in the same
+-- snapshot give one sound; the damaged-change check in M.wall_shots covers
+-- the first hit only.  Every shell counts, whoever fired it (a pill, an enemy
 -- tank, this tank, an ally): the engine takes one life off the wall for
 -- each shell that stops on it (shells.c, buildingAddItem in the BUILDING
 -- and HALFBUILDING cases, with no owner test).  So a shell of ours or an
 -- ally's that hits the wall uses up its cover exactly as a pill shell
 -- does, and the ledger counts the wall's life, not the pill's shells.
 -- Returns the number of hits counted.
-function M.hear(led, events, now)
-  if not (led and events) then return 0 end
+local world_mod = nil
+function M.hear(led, events, now, info)
+  if not (led and events and info) then return 0 end
+  if not world_mod then world_mod = require("world") end
+  local Wm = world_mod
   local n = 0
   local near, far = SND_SHOT_BUILDING_NEAR, SND_SHOT_BUILDING_FAR
+  -- The think a ledger wall is first seen gone (every think, before the
+  -- sounds, so the think it went is the one stamped).  A wall seen gone
+  -- and now a wall again was rebuilt: it gets a new entry here, so it is a
+  -- candidate for the hits again (not only when it is the last blocker and
+  -- M.led_entry is called).  The new entry is as M.led_entry and
+  -- M.wall_shots make it for the wall seen now.
+  for k, le in pairs(led) do
+    local tt = U.ttype(le.mx, le.my)
+    local wall = tt == C.T_BUILDING or tt == C.T_HALFBUILD
+    if le.gone_t == nil then
+      if not wall then le.gone_t = now end
+    elseif wall then
+      local kind = tt == C.T_BUILDING and "wall" or "wall_damaged"
+      led[k] = { mx = le.mx, my = le.my, park = kind, start = M.shots_left(kind),
+                 hits = 0, ticks = {}, dmg_seen = (kind == "wall_damaged") or nil }
+    end
+  end
   for _, ev in ipairs(events) do
     local d = ev.data
     if ev.type == EVENT_SOUND and d and (d[1] == near or d[1] == far) then
-      local e = led[(d[3] or -1) * 256 + (d[2] or -1)]
-      if e then
-        e.hits = e.hits + 1
-        e.ticks[#e.ticks + 1] = now
-        n = n + 1
+      local pan, band = Wm.heard_pan_dist(info, d)
+      if pan then
+        local e, m = nil, 0
+        for _, le in pairs(led) do
+          if le.gone_t == nil or le.gone_t == now then
+            local lp, lb = Wm.heard_square(info, le.mx, le.my)
+            if lp == pan and lb == band then e = le; m = m + 1 end
+          end
+        end
+        if m == 1 then
+          e.hits = e.hits + 1
+          e.ticks[#e.ticks + 1] = now
+          n = n + 1
+        end
       end
     end
   end
@@ -1166,7 +1210,7 @@ function M.update(state, world, info, h, now)
       if p then
         if why == "last" and list[1].kind ~= "pill" then M.led_entry(ga.led, list[1]) end
       end
-      if M.hear(ga.led, info.events, now) > 0 then
+      if M.hear(ga.led, info.events, now, info) > 0 then
         for _, e in pairs(ga.led) do
           if e.ticks[#e.ticks] == now then
           end

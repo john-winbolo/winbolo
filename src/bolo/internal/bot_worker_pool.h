@@ -96,10 +96,14 @@ void botWorkerPoolDestroy(void);
  *  producer.
  *
  *  Distribution rule: if the pool is created and count>1,
- *  the first count-1 jobs run on workers and the last job
- *  runs inline on the calling thread. This makes a pool of
- *  size N-1 deliver honest N-way parallelism rather than
- *  leaving the producer idle on the wait.
+ *  up to count-1 workers wake, and every free runner (those
+ *  workers and the calling thread) takes the next job in
+ *  list order until none is left. So a pool of size N-1
+ *  delivers N-way parallelism, the producer is never idle
+ *  on the wait, and no job waits while a runner is free.
+ *  Jobs start in the order of botIndices (the caller puts
+ *  the longest expected job first); which runner runs which
+ *  job is not fixed.
  *
  *  Fast paths: if the pool is uncreated or count<=1, jobs
  *  run serially on the calling thread without touching any

@@ -919,7 +919,7 @@ struct ServerSim {
     bool         lastTankValid[MAX_TANKS];
 
     /* Slots whose in-process consumer reads a sound's map square (the gym
-     * agent, the headless brain harness). Set through
+     * agent). Set through
      * serverSimSetSoundSquares; never reachable from the wire. Cleared when
      * the slot is joined or freed. */
     bool         soundSquares[MAX_TANKS];
@@ -1837,8 +1837,9 @@ void soundPickOffer(SoundPick *pick, const GameEvent *ev, BYTE recipient,
                     int listenerMX, int listenerMY, bool keepSquare,
                     bool positional);
 
-/* True when an in-process recipient is sent a sound's real map square: a
- * bot-manager bot, or a slot flagged through serverSimSetSoundSquares. */
+/* True when an in-process recipient is sent a sound's real map square: only
+ * a slot flagged through serverSimSetSoundSquares. A bot-manager bot is sent
+ * the pan and dist a human is. */
 bool serverSimRecipientKeepsSoundSquares(ServerSim *sim, BYTE playerNum);
 
 /* Per-client copies of the terrain (clientKnownMap above). Seed points a
