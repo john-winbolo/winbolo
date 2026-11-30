@@ -63,6 +63,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_entities.h"
+#include "scene3d_flags.h"
 #include "scene3d_ground.h"
 #include "scene3d_look.h"
 #include "scene3d_palette.h"
@@ -130,6 +131,11 @@ typedef struct Scene3dVertexUniforms {
    * of the end of its trail, and how hard it pushes, not used. */
   float push[SCENE3D_GPU_PUSHES][4];
   float pushTail[SCENE3D_GPU_PUSHES][4];
+  /* The bases' flags on their way down their poles or back up, at ultra
+   * quality (scene3dGpuSetFlagsDown): x and y the base's square, z how far
+   * its cloth is lowered. more[1] says how many there are, in a draw of the
+   * ground, and is 0 in any other. */
+  float flags[SCENE3D_FLAGS_MOVING][4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -516,6 +522,9 @@ struct Scene3dGpu {
   SDL_GPURenderPass      *shadowPass;
   Scene3dVertexUniforms   shadowVertexUniforms;
   Scene3dFragmentUniforms shadowFragmentUniforms;
+  /* How many of the bases' flags this frame lowers, in both sets of vertex
+   * uniforms' flags: scene3dGpuSetFlagsDown. */
+  int                     flagsDown;
   /* What is blended once the solid picture is done: the see-through part of
    * each mesh drawn this frame and every draw that asked for blending. */
   struct Scene3dKept     *kept;
@@ -3085,6 +3094,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
   scene3dPushes(gpu, &gpu->vertexUniforms);
+  /* No flag is lowered until the frame is told of one. */
+  gpu->flagsDown = 0;
+  SDL_zeroa(gpu->vertexUniforms.flags);
+  SDL_zeroa(gpu->shadowVertexUniforms.flags);
   /* Where the entity builder has tanks and builders standing, the trees are
    * thinned. Only what the build placed this frame is there: a frame drawn
    * with no build before it thins nothing. */
@@ -3525,6 +3538,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   scene3dDrawMotion(draw, gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   SDL_memcpy(gpu->vertexUniforms.track, draw->track,
              sizeof gpu->vertexUniforms.track);
+  gpu->vertexUniforms.more[1] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -3852,6 +3867,26 @@ static bool scene3dBatchAddWakes(Scene3dGpu *gpu, const Scene3dMesh *wakes) {
 #define SCENE3D_RANK_GROUND 1.0e30f
 #define SCENE3D_RANK_ASKED  (-1.0f)
 
+void scene3dGpuSetFlagsDown(Scene3dGpu *gpu, const float (*down)[4],
+                            int count) {
+  if (gpu == NULL || gpu->cmd == NULL) {
+    return;
+  }
+  if (!gpu->ultra || down == NULL || count < 0) {
+    count = 0;
+  }
+  if (count > SCENE3D_FLAGS_MOVING) {
+    count = SCENE3D_FLAGS_MOVING;
+  }
+  SDL_zeroa(gpu->vertexUniforms.flags);
+  for (int i = 0; i < count; i++) {
+    SDL_memcpy(gpu->vertexUniforms.flags[i], down[i], 4 * sizeof(float));
+  }
+  SDL_memcpy(gpu->shadowVertexUniforms.flags, gpu->vertexUniforms.flags,
+             sizeof gpu->shadowVertexUniforms.flags);
+  gpu->flagsDown = count;
+}
+
 void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   if (gpu == NULL || gpu->pass == NULL || draw == NULL ||
       draw->mesh == NULL || draw->mesh->indexCount == 0) {
@@ -4029,6 +4064,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                     gpu->shadowVertexUniforms.anim);
   SDL_memcpy(gpu->shadowVertexUniforms.track, draw->track,
              sizeof gpu->shadowVertexUniforms.track);
+  gpu->shadowVertexUniforms.more[1] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);

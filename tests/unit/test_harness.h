@@ -5658,6 +5658,12 @@ int run_scene3d_reveal_spread(void);
 int run_scene3d_reveal_waits(void);
 int run_scene3d_reveal_texels(void);
 int run_scene3d_reveal_front(void);
+/* A base's flag coming down its pole and going back up when the base changes
+ * hands in sight (test_scene3d_flags.c). */
+int run_scene3d_flags_timing(void);
+int run_scene3d_flags_changes(void);
+int run_scene3d_flags_again(void);
+int run_scene3d_flags_drop(void);
 int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);

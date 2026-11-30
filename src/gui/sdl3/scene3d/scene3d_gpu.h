@@ -327,6 +327,9 @@ typedef struct Scene3dGpuFrame {
                                        as the ground builder makes it. For
                                        chunks built with every square live
                                        (scene3dGroundSeenSetLitByDrawer) */
+#define SCENE3D_DRAW_GROUND    0x20u /* a mesh of the ground's chunks, whose
+                                       bases' flags are lowered as
+                                       scene3dGpuSetFlagsDown says */
 
 /* One mesh drawn once.
  *
@@ -570,6 +573,16 @@ bool scene3dGpuTargetReadPixels(Scene3dGpu *gpu,
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame);
 void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw);
+
+/* The bases' flags the frame in progress draws on their way down their poles
+ * or back up (scene3d_flags.h): for each, down[i][0] and [1] its base's
+ * square and down[i][2] how far its cloth is lowered, as scene3dFlagsDownIn
+ * gives them, up to SCENE3D_FLAGS_MOVING. The cloth (SCENE3D_MATERIAL_CLOTH)
+ * on those squares of every draw marked SCENE3D_DRAW_GROUND from then on is
+ * drawn that much lower, in the picture and in the shadows. A frame starts
+ * with none, and one not drawn at ultra quality keeps none. */
+void scene3dGpuSetFlagsDown(Scene3dGpu *gpu, const float (*down)[4],
+                            int count);
 /* Ends the frame and hands it to the GPU. The target's colour image holds
  * the picture for anything submitted after this returns. */
 bool scene3dGpuFrameEnd(Scene3dGpu *gpu);

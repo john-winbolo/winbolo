@@ -35,7 +35,9 @@ cbuffer VertexUniforms : register(b0, space1) {
                       whole tree has shrunk away into the crown that stands
                       in for it (0: trees are not shrunk) */
   float4   uMore;  /* x: how far from the eye the small things on the ground
-                      have shrunk into it (0: they are not shrunk) */
+                      have shrunk into it (0: they are not shrunk); y: how
+                      many of uFlag a draw of the ground lowers, 0 in any
+                      other draw */
   float4   uTrackLeft;  /* a textured track's, x < 0: xy how far its
                            coordinates are moved, zw how far they move for
                            each square round the loop */
@@ -47,6 +49,9 @@ cbuffer VertexUniforms : register(b0, space1) {
   /* For a tank: xy the world x and z where its trail ends, z how hard it
      pushes; for an explosion z alone, falling as it ages. */
   float4   uPushTail[8];
+  /* A base's flag on its way down its pole or back up, at ultra quality:
+     x and y the base's square, z how far its cloth is lowered. */
+  float4   uFlag[8];
 };
 
 struct VertexInput {
@@ -347,6 +352,16 @@ VertexOutput main(VertexInput input) {
     }
     world.xyz += swayBy * (1.0 - gone);
   } else if (material > 9.5 && material < 10.5) {
+    /* Cloth on a base's square whose flag is on its way down or up: lowered
+     * down the pole, whatever model the base is. */
+    for (int f = 0; f < 8; f++) {
+      if (float(f) < uMore.y) {
+        float2 into = world.xz - uFlag[f].xy;
+        if (into.x >= 0.0 && into.x < 1.0 && into.y >= 0.0 && into.y < 1.0) {
+          world.y -= uFlag[f].z;
+        }
+      }
+    }
     /* Cloth: a wave runs along a flag from its pole, which stays still. */
     float t = uClock.x;
     float wave = sin(t * 7.0 - carried * 24.0 + world.x * 1.3);

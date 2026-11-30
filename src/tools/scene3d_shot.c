@@ -119,6 +119,7 @@
 #include "../gui/tiles.h"
 #include "../gui/sdl3/scene3d/scene3d_camera.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
+#include "../gui/sdl3/scene3d/scene3d_flags.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
 #include "../gui/sdl3/scene3d/scene3d_ground.h"
 #include "../gui/sdl3/scene3d/scene3d_reveal.h"
@@ -1899,10 +1900,19 @@ static bool mapSceneBuildEffectSheet(Scene3dGpu *gpu, MapScene *scene,
 /* How long the last mapSceneDraw spent in scene3dGpuFrameEnd. */
 static Uint64 gFrameEndNs = 0;
 
+/* The bases' flags the next frame drawn lowers (scene3dGpuSetFlagsDown):
+ * set by the --capture play. */
+static float gFlagsDown[SCENE3D_FLAGS_MOVING][4];
+static int gFlagsDownCount = 0;
+
 static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                          const MapScene *scene, const Scene3dGpuFrame *frame) {
   if (!scene3dGpuFrameBegin(gpu, target, frame)) {
     return false;
+  }
+  if (gFlagsDownCount > 0) {
+    scene3dGpuSetFlagsDown(gpu, (const float (*)[4])gFlagsDown,
+                           gFlagsDownCount);
   }
   Scene3dGpuDraw draw;
   memset(&draw, 0, sizeof draw);
@@ -1912,7 +1922,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       const ShotChunkImages *images = scene->chunkImages[i];
       draw.mesh = scene->chunk[i];
       draw.texture = scene->atlasTex;
-      draw.flags = gDrawLit ? SCENE3D_DRAW_LIT : 0;
+      draw.flags = (gDrawLit ? SCENE3D_DRAW_LIT : 0) | SCENE3D_DRAW_GROUND;
       scene3dGpuFrameDraw(gpu, &draw);
       for (int k = 0; images != NULL && k < images->count; k++) {
         draw.mesh = images->mesh[k];
@@ -2013,6 +2023,8 @@ typedef struct Options {
   bool        playFell;   /* in place of the play: the player's tank firing
                              twice into the big forest's edge, each shell
                              felling the trees of the square it bursts on */
+  bool        playCapture; /* in place of the play: the base ahead of the
+                              player's tank taken from the enemy */
   bool        playHits;   /* in place of the play: shells landing all round
                              the player's tank many times a second, each
                              changing the square it lands on, on the sample
@@ -2155,7 +2167,10 @@ static int usage(void) {
           "       --hits shells landing round the player's tank many\n"
           "       times a second, each knocking down a wall, felling\n"
           "       trees or cratering the ground it lands on, on the\n"
-          "       sample map or, with --map, round --focus\n"
+          "       sample map or, with --map, round --focus; --capture\n"
+          "       the enemy base ahead of the player's tank taken by the\n"
+          "       player, its flag coming down and going back up green\n"
+          "       at ultra quality\n"
           "       --sync-chunks builds the chunks a play changes on the\n"
           "       frame's thread, as the view did before its builder;\n"
           "       --ground-threads N gives the builder N threads (0:\n"
@@ -2226,6 +2241,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playDie = false;
   o->playSink = false;
   o->playDrive = false;
+  o->playCapture = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2333,6 +2349,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--die") == 0) {
       o->playDie = true;
+      continue;
+    }
+    if (strcmp(arg, "--capture") == 0) {
+      o->playCapture = true;
       continue;
     }
     if (strcmp(arg, "--drive") == 0) {
@@ -3602,6 +3622,86 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
   return changed;
 }
 
+/* The --capture play: the player's tank stands south of the neutral base on
+ * the sample map, made the enemy's, and takes it CAPTURE_AT seconds in.
+ * Returns true when the map changed at this step. */
+#define CAPTURE_SQUARE_X 44
+#define CAPTURE_SQUARE_Y 41
+#define CAPTURE_AT       0.5f
+static bool captureLists(float t, float step, ShotMap *map,
+                         screenTanks *tanks, float self[3]) {
+  uint8_t *item = &map->item[CAPTURE_SQUARE_X][CAPTURE_SQUARE_Y];
+  uint8_t want = t < CAPTURE_AT ? BASE_EVIL : BASE_GOOD;
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = (float)CAPTURE_SQUARE_X + 0.5f;
+  self[1] = (float)CAPTURE_SQUARE_Y + 3.0f;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  (void)step;
+  if (*item == want) return false;
+  *item = want;
+  return true;
+}
+
+/* How far the flag of the base model the play's ground is built with comes
+ * down, as the game's view measures it. */
+static float captureFlagDrop(void) {
+  uint8_t rgba[4];
+  Scene3dMesh base;
+  bool built;
+  scene3dGroundBaseColour(BASE_NEUTRAL, rgba);
+  scene3dMeshInit(&base);
+  if (gSkin != NULL || gFullModels) {
+    built = (gFullModels ? scene3dSkinBuildModelFull : scene3dSkinBuildModel)(
+        gSkin, &base, SCENE3D_MODEL_BASE, 0, rgba, NULL);
+  } else {
+    built = scene3dModelBuild(&base, SCENE3D_MODEL_BASE, 0, rgba);
+  }
+  float drop = built ? scene3dFlagDropOf(&base) : 0.0f;
+  scene3dMeshFree(&base);
+  return drop;
+}
+
+/* The bases of the map memory, in sight or not, as the game's view hands
+ * them to the flags; those whose flags are coming down are then put back in
+ * the map memory in the colour they had, which is how the view holds them
+ * (with the ground's colours for pillboxes and bases). */
+static void captureFlags(Scene3dFlags *flags, OverviewMap *om, float dt,
+                         float drop) {
+  Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
+  uint8_t squares[SCENE3D_FLAGS_MOVING][2], rgba[SCENE3D_FLAGS_MOVING][4];
+  int n = 0;
+  for (int x = 0; x < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; y++) {
+      if (!scene3dGroundBaseColour(om->tile[x][y], now[n].rgba)) continue;
+      now[n].mx = (uint8_t)x;
+      now[n].my = (uint8_t)y;
+      now[n].live = !scene3dGroundIsRemembered(om->flags[x][y]);
+      n++;
+    }
+  }
+  scene3dFlagsStep(flags, dt);
+  scene3dFlagsSee(flags, now, n);
+  int held = scene3dFlagsHeldIn(flags, squares, rgba, SCENE3D_FLAGS_MOVING);
+  for (int h = 0; h < held; h++) {
+    static const uint8_t kTiles[3] = {BASE_GOOD, BASE_NEUTRAL, BASE_EVIL};
+    for (int k = 0; k < 3; k++) {
+      uint8_t c[4];
+      scene3dGroundBaseColour(kTiles[k], c);
+      if (memcmp(c, rgba[h], 4) == 0) {
+        om->tile[squares[h][0]][squares[h][1]] = kTiles[k];
+      }
+    }
+  }
+  gFlagsDownCount = scene3dFlagsDownIn(flags, drop, gFlagsDown,
+                                       SCENE3D_FLAGS_MOVING);
+}
+
 /* What one frame of a play cost, for --worst. */
 typedef struct PlayTime {
   int      frame;
@@ -3919,6 +4019,13 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dMeshInit(&mesh);
   scene3dGroundImagesInit(&images);
   PlayGround *ground = &gPlayGround;
+  static Scene3dFlags flags;
+  float flagDrop = o->playCapture ? captureFlagDrop() : 0.0f;
+  scene3dFlagsReset(&flags);
+  gFlagsDownCount = 0;
+  if (o->playCapture) {
+    printf("capture: the base's flag comes down %.3f squares\n", flagDrop);
+  }
   memset(ground, 0, sizeof *ground);
   scene3dMeshInit(&ground->mesh);
   scene3dGroundImagesInit(&ground->images);
@@ -4027,6 +4134,12 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playAim) {
       aimLists(t, o->heading, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->playCapture) {
+      captureLists(t, o->playStep, map, &tanks, self);
+      /* The map memory filled again every frame: the flags may hold the
+         base in the colour it had. */
+      changed = true;
+      lgms = NULL;
     } else if (o->build != NULL) {
       changed = buildLists(t, o->playStep, o->build, map, &tanks, lgm, self);
     } else {
@@ -4038,6 +4151,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       unsigned generation = om->generation + 1u;
       shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
       om->generation = generation;
+    }
+    if (o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) {
+      captureFlags(&flags, om, k == 0 ? 0.0f : o->playStep, flagDrop);
     }
     ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
                               changed, k % o->playEvery == 0);
@@ -4128,6 +4244,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     }
   }
   gPlayFrame = -1;
+  gFlagsDownCount = 0;
   /* The picture drawn after the play shows the ground as it was left, every
      chunk built. */
   ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, o->play,

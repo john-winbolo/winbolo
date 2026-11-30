@@ -3465,6 +3465,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_handover.c
     src/gui/sdl3/scene3d/scene3d_freecam.c
     src/gui/sdl3/scene3d/scene3d_reveal.c
+    src/gui/sdl3/scene3d/scene3d_flags.c
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
@@ -5682,6 +5683,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
+    tests/unit/test_scene3d_flags.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
@@ -8827,6 +8829,10 @@ set(_unit_test_names
     scene3d_overlay_apply
     scene3d_overlay_marks
     scene3d_reveal_front
+    scene3d_flags_timing
+    scene3d_flags_changes
+    scene3d_flags_again
+    scene3d_flags_drop
     scene3d_ground_lit_by_drawer
     scene3d_ground_images_place
     scene3d_ground_images_none

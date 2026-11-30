@@ -38,6 +38,7 @@
 
 #include "scene3d_camera.h"
 #include "scene3d_entities.h"
+#include "scene3d_flags.h"
 #include "scene3d_gltf.h"
 #include "scene3d_gpu.h"
 #include "scene3d_handover.h"
@@ -288,6 +289,28 @@ struct Scene3dView {
   uint8_t           *litTexels;
   bool               litSent;  /* the drawer has litTexels as they are */
   bool               litTiles; /* the style it was told with them */
+  /* The bases' flags that come down their poles and go back up when a base
+   * in sight changes hands, at ultra quality (scene3d_flags.h). flagSquares
+   * are the squares with a base's tile, found whenever the ground is
+   * synced. flagDrop is how far the flag of the base model the chunks are
+   * built with comes down, measured for flagDropGen of modelsGen and the
+   * model builder flagDropFn. */
+  Scene3dFlags        flags;
+  uint8_t             flagSquares[SCENE3D_FLAGS_BASES][2];
+  int                 flagSquareCount;
+  float               flagDrop;
+  bool                flagDropKnown;
+  unsigned            flagDropGen;
+  Scene3dGroundModelFn flagDropFn;
+  /* The colours of the pillboxes and bases the host gave
+   * (scene3dViewSetItemColours), and the bases held in the colour they had
+   * while their flags come down, as last handed to the ground's record with
+   * them. */
+  Scene3dGroundItemColour hostItems[SCENE3D_GROUND_ITEM_COLOURS];
+  int                 hostItemCount;
+  uint8_t             heldSquares[SCENE3D_FLAGS_MOVING][2];
+  uint8_t             heldRgba[SCENE3D_FLAGS_MOVING][4];
+  int                 heldCount;
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
@@ -630,6 +653,9 @@ static void viewDropChunks(Scene3dView *v) {
   scene3dGroundSeenReset(v->seen);
   scene3dRevealReset(v->reveal);
   v->synced = false;
+  /* Ground built again from nothing lowers no flag for what it finds. */
+  scene3dFlagsReset(&v->flags);
+  v->flagSquareCount = 0;
 }
 
 Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
@@ -1293,6 +1319,124 @@ static uint32_t viewHeightsSum(const uint8_t *heights) {
   return sum;
 }
 
+/* ---- the bases' flags ---- */
+
+/* The squares whose tiles are a base's, up to SCENE3D_FLAGS_BASES. */
+static void viewFlagsFindBases(Scene3dView *v, const OverviewMap *om) {
+  int n = 0;
+  for (int x = 0; x < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; x++) {
+    for (int y = 0; y < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; y++) {
+      if (scene3dGroundBaseColour(om->tile[x][y], NULL)) {
+        v->flagSquares[n][0] = (uint8_t)x;
+        v->flagSquares[n][1] = (uint8_t)y;
+        n++;
+      }
+    }
+  }
+  v->flagSquareCount = n;
+}
+
+/* Hands the ground's record the host's colours for the pillboxes and bases
+ * with the held bases' colours in place of theirs. A chunk whose colours
+ * change is built again. */
+static void viewApplyItemColours(Scene3dView *v) {
+  Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
+  int n = v->hostItemCount;
+  memcpy(items, v->hostItems, sizeof(items[0]) * (size_t)n);
+  for (int h = 0; h < v->heldCount; h++) {
+    int at = 0;
+    while (at < n && (items[at].mx != v->heldSquares[h][0] ||
+                      items[at].my != v->heldSquares[h][1])) {
+      at++;
+    }
+    if (at == n) {
+      if (n >= SCENE3D_GROUND_ITEM_COLOURS) {
+        continue;
+      }
+      n++;
+    }
+    items[at].mx = v->heldSquares[h][0];
+    items[at].my = v->heldSquares[h][1];
+    memcpy(items[at].rgba, v->heldRgba[h], 4);
+  }
+  scene3dGroundSeenSetItemColours(v->seen, items, n, v->dirty);
+}
+
+/* How far the flag of the base model the chunks are built with comes down,
+ * measured again when the models or who builds them change. */
+static float viewFlagDrop(Scene3dView *v) {
+  Scene3dGroundModelFn fn = v->seen->modelFn;
+  if (v->flagDropKnown && v->flagDropGen == v->modelsGen &&
+      v->flagDropFn == fn) {
+    return v->flagDrop;
+  }
+  uint8_t rgba[4];
+  Scene3dMesh base;
+  bool built;
+  scene3dGroundBaseColour(BASE_NEUTRAL, rgba);
+  scene3dMeshInit(&base);
+  built = fn != NULL
+              ? fn(v->seen->modelCtx, &base, SCENE3D_MODEL_BASE, 0, rgba, NULL)
+              : scene3dModelBuild(&base, SCENE3D_MODEL_BASE, 0, rgba);
+  v->flagDrop = built ? scene3dFlagDropOf(&base) : 0.0f;
+  scene3dMeshFree(&base);
+  v->flagDropKnown = true;
+  v->flagDropGen = v->modelsGen;
+  v->flagDropFn = fn;
+  return v->flagDrop;
+}
+
+/* Moves the bases' flags on by dt, starts those of bases that changed hands
+ * in sight, holds the bases whose flags are coming down in the colour they
+ * had, and tells the frame how far each flag is lowered. At any quality but
+ * ultra no flag moves and a base changes colour at once. */
+static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
+  uint8_t squares[SCENE3D_FLAGS_MOVING][2];
+  uint8_t rgba[SCENE3D_FLAGS_MOVING][4];
+  int held = 0;
+  if (v->quality == SCENE3D_QUALITY_ULTRA) {
+    Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
+    int n = 0;
+    for (int i = 0; i < v->flagSquareCount; i++) {
+      int x = v->flagSquares[i][0], y = v->flagSquares[i][1];
+      Scene3dFlagBase *b = &now[n];
+      if (!scene3dGroundBaseColour(om->tile[x][y], b->rgba)) {
+        continue;
+      }
+      /* The host's colour for it where it gave one. */
+      for (int k = 0; k < v->hostItemCount; k++) {
+        if (v->hostItems[k].mx == x && v->hostItems[k].my == y) {
+          memcpy(b->rgba, v->hostItems[k].rgba, 4);
+        }
+      }
+      b->mx = (uint8_t)x;
+      b->my = (uint8_t)y;
+      b->live = !scene3dGroundIsRemembered(om->flags[x][y]);
+      n++;
+    }
+    scene3dFlagsStep(&v->flags, dt);
+    scene3dFlagsSee(&v->flags, now, n);
+    held = scene3dFlagsHeldIn(&v->flags, squares, rgba, SCENE3D_FLAGS_MOVING);
+  } else if (v->flags.primed) {
+    scene3dFlagsReset(&v->flags);
+  }
+  if (held != v->heldCount ||
+      memcmp(squares, v->heldSquares, sizeof(squares[0]) * (size_t)held) !=
+          0 ||
+      memcmp(rgba, v->heldRgba, sizeof(rgba[0]) * (size_t)held) != 0) {
+    memcpy(v->heldSquares, squares, sizeof(squares[0]) * (size_t)held);
+    memcpy(v->heldRgba, rgba, sizeof(rgba[0]) * (size_t)held);
+    v->heldCount = held;
+    viewApplyItemColours(v);
+  }
+  if (scene3dFlagsMoving(&v->flags)) {
+    float down[SCENE3D_FLAGS_MOVING][4];
+    int count = scene3dFlagsDownIn(&v->flags, viewFlagDrop(v), down,
+                                   SCENE3D_FLAGS_MOVING);
+    scene3dGpuSetFlagsDown(v->gpu, (const float (*)[4])down, count);
+  }
+}
+
 static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
                            const uint8_t *heights) {
   /* The generation says when the memory changed. It restarts with a new
@@ -1315,6 +1459,9 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
+  if (v->quality == SCENE3D_QUALITY_ULTRA) {
+    viewFlagsFindBases(v, om);
+  }
   scene3dRevealAim(v->reveal, om);
   v->syncedGeneration = om->generation;
   v->synced = true;
@@ -2558,6 +2705,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     }
 
     viewSyncGround(v, om, heights);
+    viewFlagsStep(v, om, dt);
     /* Squares coming into sight brighten and those going out of it dim, in
      * the drawer, so no chunk is built again for it. */
     scene3dRevealStep(v->reveal, dt);
@@ -2580,7 +2728,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     memset(&draw, 0, sizeof draw);
     scene3dMatIdentity(draw.model);
     draw.texture = v->groundTiles ? v->atlasTex : NULL;
-    draw.flags = SCENE3D_DRAW_LIT;
+    draw.flags = SCENE3D_DRAW_LIT | SCENE3D_DRAW_GROUND;
     /* A chunk whose ground changed is built again, and a tank crossing a
      * square changes several at once. Only the VIEW_REBUILDS_A_FRAME nearest
      * what the camera looks at are started this frame, on the ground
@@ -3345,7 +3493,6 @@ void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,
 
 void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
                                const uint8_t (*rgba)[4], int count) {
-  Scene3dGroundItemColour items[SCENE3D_GROUND_ITEM_COLOURS];
   int n = 0;
   if (v == NULL) {
     return;
@@ -3353,12 +3500,13 @@ void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
   for (int i = 0; squares != NULL && rgba != NULL && i < count &&
                   n < SCENE3D_GROUND_ITEM_COLOURS;
        i++) {
-    items[n].mx = squares[i][0];
-    items[n].my = squares[i][1];
-    memcpy(items[n].rgba, rgba[i], 4);
+    v->hostItems[n].mx = squares[i][0];
+    v->hostItems[n].my = squares[i][1];
+    memcpy(v->hostItems[n].rgba, rgba[i], 4);
     n++;
   }
-  scene3dGroundSeenSetItemColours(v->seen, items, n, v->dirty);
+  v->hostItemCount = n;
+  viewApplyItemColours(v);
 }
 
 void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {
