@@ -935,7 +935,11 @@ function M.process_events(world, info, state)
             end
           end
         end
-        if n == 1 then hit._heard_fire = tick end
+        if n == 1 then
+          hit._heard_fire = tick
+          print2(string.format("HEARD_PILL_FIRE t=%d pill=(%d,%d) pan=%d band=%d",
+                 tick or -1, hit.mx, hit.my, pan, band))
+        end
       end
 
     elseif ev.type == EVENT_LGM_LOST and d then
