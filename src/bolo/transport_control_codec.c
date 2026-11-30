@@ -3932,10 +3932,12 @@ static bool decodeBotHostCpuBotBody(const uint8_t *buf, size_t len,
 }
 
 /* CTRL_SERVER_BOT_SLOTS body: [value 1][recommended 1][flags 1], bit 0 of
- * flags = locked, then [floor 1][bots 1] (the slot floor). An older server
- * sends only the first three: no floor. Later bytes skipped. */
+ * flags = locked, then [floor 1][bots 1] (the slot floor), then [less 1]
+ * (the "less capacity" top, 0 none). An older server sends only the first
+ * three (no floor) or five (no less band). Later bytes skipped. */
 #define SERVER_BOT_SLOTS_LEN 3
 #define SERVER_BOT_SLOTS_LEN_FLOOR 5
+#define SERVER_BOT_SLOTS_LEN_LESS 6
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
@@ -3943,13 +3945,14 @@ static EncodeResult encodeServerBotSlotsBody(const ControlEvent *evt,
                                              uint8_t *buf, size_t bufCap,
                                              size_t *outLen) {
     (void)recipient;
-    if (bufCap < SERVER_BOT_SLOTS_LEN_FLOOR) return ENCODE_OVERFLOW;
+    if (bufCap < SERVER_BOT_SLOTS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.serverBotSlots.value;
     buf[1] = evt->u.serverBotSlots.recommended;
     buf[2] = evt->u.serverBotSlots.locked ? 1u : 0u;
     buf[3] = evt->u.serverBotSlots.floor;
     buf[4] = evt->u.serverBotSlots.bots;
-    *outLen = SERVER_BOT_SLOTS_LEN_FLOOR;
+    buf[5] = evt->u.serverBotSlots.less;
+    *outLen = SERVER_BOT_SLOTS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -3967,6 +3970,9 @@ static bool decodeServerBotSlotsBody(const uint8_t *buf, size_t len,
         buf[4] <= MAX_TANKS) {
         outEvt->u.serverBotSlots.floor = buf[3];
         outEvt->u.serverBotSlots.bots = buf[4];
+    }
+    if (len >= SERVER_BOT_SLOTS_LEN_LESS && buf[5] <= MAX_TANKS) {
+        outEvt->u.serverBotSlots.less = buf[5];
     }
     return true;
 }
@@ -4237,10 +4243,13 @@ static bool decodeBotHostHeldBody(const uint8_t *buf, size_t len,
     return true;
 }
 
-/* CTRL_BOT_HOST_LIMITS body: [start 1][ceiling 1][reserve 1]. Later bytes
- * skipped. A ceiling above 16 that is not "none", or a
- * reserve above 100 that is not "none", is refused. */
+/* CTRL_BOT_HOST_LIMITS body: [start 1][ceiling 1][reserve 1], then
+ * [less 1] (the host's "less capacity" top, 0 none; an older peer sends
+ * three bytes: none). Later bytes skipped. A ceiling above 16 that is not
+ * "none", or a reserve above 100 that is not "none", is refused. A less
+ * above 16 reads as none. */
 #define BOT_HOST_LIMITS_LEN 3
+#define BOT_HOST_LIMITS_LEN_LESS 4
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeBotHostLimitsBody(const ControlEvent *evt,
@@ -4248,11 +4257,12 @@ static EncodeResult encodeBotHostLimitsBody(const ControlEvent *evt,
                                             uint8_t *buf, size_t bufCap,
                                             size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_LIMITS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_LIMITS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostLimits.start;
     buf[1] = evt->u.botHostLimits.ceiling;
     buf[2] = evt->u.botHostLimits.reserve;
-    *outLen = BOT_HOST_LIMITS_LEN;
+    buf[3] = evt->u.botHostLimits.less;
+    *outLen = BOT_HOST_LIMITS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -4272,13 +4282,19 @@ static bool decodeBotHostLimitsBody(const uint8_t *buf, size_t len,
             ? (uint8_t)MAX_TANKS : buf[0];
     outEvt->u.botHostLimits.ceiling = buf[1];
     outEvt->u.botHostLimits.reserve = buf[2];
+    if (len >= BOT_HOST_LIMITS_LEN_LESS && buf[3] <= MAX_TANKS) {
+        outEvt->u.botHostLimits.less = buf[3];
+    }
     return true;
 }
 
-/* CTRL_BOT_HOST_ROW_LIMITS body: [idx 1][ceiling 1][reserve 1][fits 1].
- * Later bytes skipped. A row that is not a Bot Host row, a ceiling above
- * 16 or a reserve above 100 is refused. */
+/* CTRL_BOT_HOST_ROW_LIMITS body: [idx 1][ceiling 1][reserve 1][fits 1],
+ * then [less 1] (the host's "less capacity" top, 0 none; an older server
+ * sends four bytes: none). Later bytes skipped. A row that is not a Bot
+ * Host row, a ceiling above 16 or a reserve above 100 is refused. A less
+ * above 16 reads as none. */
 #define BOT_HOST_ROW_LIMITS_LEN 4
+#define BOT_HOST_ROW_LIMITS_LEN_LESS 5
 
 /* recipient: safe — ignored. */
 static EncodeResult encodeBotHostRowLimitsBody(const ControlEvent *evt,
@@ -4286,12 +4302,13 @@ static EncodeResult encodeBotHostRowLimitsBody(const ControlEvent *evt,
                                                uint8_t *buf, size_t bufCap,
                                                size_t *outLen) {
     (void)recipient;
-    if (bufCap < BOT_HOST_ROW_LIMITS_LEN) return ENCODE_OVERFLOW;
+    if (bufCap < BOT_HOST_ROW_LIMITS_LEN_LESS) return ENCODE_OVERFLOW;
     buf[0] = evt->u.botHostRowLimits.idx;
     buf[1] = evt->u.botHostRowLimits.ceiling;
     buf[2] = evt->u.botHostRowLimits.reserve;
     buf[3] = evt->u.botHostRowLimits.fits;
-    *outLen = BOT_HOST_ROW_LIMITS_LEN;
+    buf[4] = evt->u.botHostRowLimits.less;
+    *outLen = BOT_HOST_ROW_LIMITS_LEN_LESS;
     return ENCODE_OK;
 }
 
@@ -4308,6 +4325,9 @@ static bool decodeBotHostRowLimitsBody(const uint8_t *buf, size_t len,
     outEvt->u.botHostRowLimits.ceiling = buf[1];
     outEvt->u.botHostRowLimits.reserve = buf[2];
     outEvt->u.botHostRowLimits.fits = buf[3];
+    if (len >= BOT_HOST_ROW_LIMITS_LEN_LESS && buf[4] <= MAX_TANKS) {
+        outEvt->u.botHostRowLimits.less = buf[4];
+    }
     return true;
 }
 

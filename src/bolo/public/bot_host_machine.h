@@ -183,6 +183,9 @@ typedef struct {
     int raiseAfterCutSecs; /* -bothost-raise-after-cut-secs */
     int carryLimit;        /* -bothost-carry-limit <0|1> */
     int reserveRecentSecs; /* -bothost-reserve-recent-secs, 0: off */
+    int aboveLimit;        /* -bothost-dynamic-above-limit <0|1>: 1 lets a
+                            * live limit go above the chosen limit, up to
+                            * the old ceiling */
 } BotHostDynamicFlags;
 /* Every value at its default (-1). */
 void botHostDynamicFlagsInit(BotHostDynamicFlags *f);

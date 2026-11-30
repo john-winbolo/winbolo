@@ -573,11 +573,22 @@ void lobbySendSetting(ClientSim *cs,
  * first when tipFirst; NULL for none. Read-only when !editable. Values
  * below floor (the slot floor: the bots that run there and have no room
  * elsewhere) and below value may not be picked: they show disabled, with
- * floorTip on mouse-over. 0 for no floor. Returns the value picked, or -1. */
+ * floorTip on mouse-over. 0 for no floor. Returns the value picked, or -1.
+ * less: the top of the brain's "less capacity" band (-1 or not above
+ * recommended: none). With a band, values above recommended and at most
+ * less show amber with lessTip, and values above less show greyer with
+ * limitedTip, in place of overTip. The closed box takes its value's
+ * colour. */
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
                        bool tipFirst, const char *overTip, int floor,
-                       const char *floorTip);
+                       const char *floorTip, int less, const char *lessTip,
+                       const char *limitedTip);
+
+/* The less and limited capacity mouse-over lines of a bot slots box, each
+ * after warn and a line break (warn NULL: none). */
+void lobbySlotsBandTips(const char *warn, char *lessOut, size_t lessLen,
+                        char *limitedOut, size_t limitedLen);
 
 /* The slot floor's mouse-over line for a bots slots box: bots it runs, the
  * floor, and whether the other places have some room. server picks the

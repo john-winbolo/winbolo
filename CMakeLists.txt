@@ -6541,6 +6541,7 @@ set(_unit_test_names
     bot_host_place_keep_free_batch
     bot_host_place_keep_batch_no_target
     bot_host_slot_floor
+    bot_host_dyn_cap
     bot_host_place_keep_batch_off
     bot_host_place_keep_batch_server_room
     bot_host_place_keep_batch_no_reading
@@ -8637,6 +8638,7 @@ set(_unit_test_names
     brain_capacity_c_brain
     brain_capacity_name_from_path
     brain_capacity_lua_fallback
+    brain_capacity_less
     brain_capacity_add_state
     brain_capacity_parse_override
     host_bot_capacity

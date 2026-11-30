@@ -41,6 +41,7 @@
 typedef struct {
   char key[BRAIN_CAPACITY_KEY_LEN];
   int value;
+  int less; /* top of the "less capacity" band; BRAIN_CAPACITY_UNKNOWN */
 } BrainCapacityEntry;
 
 typedef struct {
@@ -280,6 +281,86 @@ int brainCapacityLookup(const char *name, const char *version) {
   return value;
 }
 
+int brainCapacityLessFromAnswer(bool ok, double value, int full) {
+  int less;
+
+  if (ok == false || isfinite(value) == 0 || full < 0) {
+    return BRAIN_CAPACITY_UNKNOWN;
+  }
+  if (value >= (double)BRAIN_CAPACITY_MAX) {
+    less = BRAIN_CAPACITY_MAX;
+  } else if (value <= (double)BRAIN_CAPACITY_MIN) {
+    less = BRAIN_CAPACITY_MIN;
+  } else {
+    less = (int)floor(value);
+  }
+  return less < full ? full : less;
+}
+
+/* The entry for name with any version, newest first, or -1. Under s_lock. */
+static int findNameLocked(const char *name, size_t len) {
+  /* Newest first: a new answer for a name is added at the end. */
+  for (int i = s_cacheCount - 1; i >= 0; i--) {
+    if (strncmp(s_cache[i].key, name, len) == 0 &&
+        s_cache[i].key[len] == '@') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+int brainCapacityLookupLess(const char *name, const char *version) {
+  char key[BRAIN_CAPACITY_KEY_LEN];
+  int value = BRAIN_CAPACITY_UNKNOWN;
+
+  capacityKey(key, sizeof(key), name, version);
+  SDL_LockSpinlock(&s_lock);
+  for (int i = 0; i < s_cacheCount; i++) {
+    if (strcmp(s_cache[i].key, key) == 0) {
+      value = s_cache[i].less;
+      break;
+    }
+  }
+  SDL_UnlockSpinlock(&s_lock);
+  return value;
+}
+
+int brainCapacityLookupNameLess(const char *name) {
+  int value = BRAIN_CAPACITY_UNKNOWN;
+  int i;
+
+  if (name == NULL || name[0] == '\0') {
+    return BRAIN_CAPACITY_UNKNOWN;
+  }
+  SDL_LockSpinlock(&s_lock);
+  i = findNameLocked(name, strlen(name));
+  if (i >= 0) {
+    value = s_cache[i].less;
+  }
+  SDL_UnlockSpinlock(&s_lock);
+  return value;
+}
+
+void brainCapacityStoreLess(const char *name, const char *version, int less) {
+  char key[BRAIN_CAPACITY_KEY_LEN];
+
+  capacityKey(key, sizeof(key), name, version);
+  if (less != BRAIN_CAPACITY_UNKNOWN) {
+    less = clampCapacity(less);
+  }
+  SDL_LockSpinlock(&s_lock);
+  for (int i = 0; i < s_cacheCount; i++) {
+    if (strcmp(s_cache[i].key, key) == 0) {
+      s_cache[i].less =
+          less != BRAIN_CAPACITY_UNKNOWN && less < s_cache[i].value
+              ? s_cache[i].value
+              : less;
+      break;
+    }
+  }
+  SDL_UnlockSpinlock(&s_lock);
+}
+
 int brainCapacityLookupName(const char *name) {
   int value = BRAIN_CAPACITY_UNKNOWN;
   size_t len;
@@ -323,6 +404,7 @@ void brainCapacityStore(const char *name, const char *version, int value) {
       i = BRAIN_CAPACITY_CACHE_MAX - 1;
     }
     SDL_strlcpy(s_cache[i].key, key, sizeof(s_cache[i].key));
+    s_cache[i].less = BRAIN_CAPACITY_UNKNOWN;
   }
   s_cache[i].value = value;
   SDL_UnlockSpinlock(&s_lock);

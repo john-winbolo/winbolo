@@ -1165,3 +1165,74 @@ int run_bot_host_slot_floor(void) {
     UT_ASSERT(!botHostSlotFloorRefuses(0, 0, 6));   /* no floor */
     return 0;
 }
+
+/* ================================================================
+ * Dynamic slots stop at the chosen limit; only bots with no room
+ * under any limit go past one (botHostDynCapExtra)
+ * ================================================================ */
+static void dyn_cap_place(BotHostDynCapPlace *p, bool open, int bots,
+                          int chosen, int ceiling, int fits) {
+    p->open = open;
+    p->bots = bots;
+    p->chosen = chosen;
+    p->ceiling = ceiling;
+    p->fits = fits;
+}
+
+int run_bot_host_dyn_cap(void) {
+    BotHostDynCapPlace p[3];
+    int extra[3];
+
+    /* The bots fit under the chosen limits: no extra anywhere. */
+    dyn_cap_place(&p[0], true, 3, 4, 7, 9);
+    dyn_cap_place(&p[1], true, 2, 4, 4, 6);
+    dyn_cap_place(&p[2], false, 0, 0, 0, -1);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 8, extra) == 0);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 0 && extra[2] == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 0, extra) == 0);
+
+    /* Two bots have no room: the server has the most CPU room (9 - 4
+     * against 6 - 4), so it takes both. */
+    UT_ASSERT(botHostDynCapExtra(p, 3, 10, extra) == 2);
+    UT_ASSERT(extra[0] == 2 && extra[1] == 0);
+
+    /* The room counts each extra given: 9 - 4 = 5 and 8 - 4 = 4; after
+     * one extra the server has 4 too, and a tie goes to the server. */
+    p[1].ceiling = 8;
+    p[1].fits = 8;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 11, extra) == 3);
+    UT_ASSERT(extra[0] == 2 && extra[1] == 1);
+
+    /* A Bot Host with more room takes the bot first. */
+    p[1].fits = 12;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 9, extra) == 1);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 1);
+
+    /* Never past a place's ceiling: the server stops at 7, the rest go
+     * to the Bot Host even with less room. */
+    p[1].fits = 5;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 12, extra) == 4);
+    UT_ASSERT(extra[0] == 3 && extra[1] == 1);
+
+    /* Every place at its ceiling: fewer given than the bots with no room. */
+    UT_ASSERT(botHostDynCapExtra(p, 3, 20, extra) == 7);
+    UT_ASSERT(extra[0] == 3 && extra[1] == 4);
+
+    /* Fits not known counts as 0 room: a place with a known room wins. */
+    p[0].fits = -1;
+    p[1].fits = 5;
+    UT_ASSERT(botHostDynCapExtra(p, 3, 9, extra) == 1);
+    UT_ASSERT(extra[0] == 0 && extra[1] == 1);
+
+    /* A place that is not open counts its bots, takes no extra. */
+    dyn_cap_place(&p[2], false, 3, 6, 6, 10);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 11, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 12, extra) == 1);
+    UT_ASSERT(extra[2] == 0 && extra[1] == 1);
+
+    /* Bad input. */
+    UT_ASSERT(botHostDynCapExtra(NULL, 3, 5, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 0, 5, extra) == 0);
+    UT_ASSERT(botHostDynCapExtra(p, 3, 5, NULL) == 0);
+    return 0;
+}

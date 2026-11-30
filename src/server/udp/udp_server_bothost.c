@@ -297,6 +297,19 @@ static int               botHostDynRaiseReserve =
 static int               botHostDynClientReserve =
                              BOT_HOST_CLIENT_RESERVE_PCT_DEFAULT;
 static int               botHostDynServerCeil;
+/* -bothost-dynamic-above-limit: false (the default) stops each place's
+ * live limit at its chosen limit (botHostDynChosen: the lobby's Server bot
+ * slots or Max slots, or the brain's answer); true gives the old ceilings
+ * (botHostDynOldCeil: -botcapacity-max or logical CPUs - 1 for the server,
+ * a Bot Host program's --slots-max). botHostDynExtra: the bots a place may
+ * take past its live limit when the game's bots have no room under the
+ * chosen limits (botHostDynCapExtra); botHostDynExtraLogged: the extras
+ * last logged. */
+static bool              botHostDynAboveLimit = false;
+static int               botHostDynChosen[1 + MAX_BOT_HOSTS];
+static int               botHostDynOldCeil[1 + MAX_BOT_HOSTS];
+static int               botHostDynExtra[1 + MAX_BOT_HOSTS];
+static int               botHostDynExtraLogged[1 + MAX_BOT_HOSTS];
 /* The CTRL_BOT_HOST_ROW_LIMITS values last sent, one per Bot Host row. */
 static bool              botHostRowLimitsSentHave[MAX_BOT_HOSTS];
 static ControlEvent      botHostRowLimitsSent[MAX_BOT_HOSTS];
@@ -1598,7 +1611,8 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
         /* Dynamic slots: the host's start, ceiling and reserve. */
         if (!hc->limHave || hc->limStart != evt.u.botHostLimits.start ||
             hc->limCeil != evt.u.botHostLimits.ceiling ||
-            hc->limReserve != evt.u.botHostLimits.reserve) {
+            hc->limReserve != evt.u.botHostLimits.reserve ||
+            hc->limLess != evt.u.botHostLimits.less) {
             char start[16], reserve[24];
             if (evt.u.botHostLimits.start == BOT_HOST_LIMIT_NONE) {
                 SDL_strlcpy(start, "the server's", sizeof(start));
@@ -1613,14 +1627,16 @@ static void botHostOnControl(int h, const uint8_t *msg, uint16_t len) {
                              (unsigned)evt.u.botHostLimits.reserve);
             }
             fprintf(stderr, "[bothost] Bot Host \"%s\": dynamic slots, start "
-                            "%s, ceiling %u, CPU reserve %s\n",
+                            "%s, ceiling %u, CPU reserve %s, less capacity "
+                            "%u (0 none)\n",
                     hc->name, start, (unsigned)evt.u.botHostLimits.ceiling,
-                    reserve);
+                    reserve, (unsigned)evt.u.botHostLimits.less);
         }
         hc->limHave = true;
         hc->limStart = evt.u.botHostLimits.start;
         hc->limCeil = evt.u.botHostLimits.ceiling;
         hc->limReserve = evt.u.botHostLimits.reserve;
+        hc->limLess = evt.u.botHostLimits.less;
         return;
     }
     if (evt.type == CTRL_BOT_HOST_CPU_FREE) {
@@ -2104,6 +2120,9 @@ static void botHostFillRowLimits(int h, ControlEvent *evt) {
     evt->u.botHostRowLimits.fits =
         fits < 0 ? (uint8_t)BOT_HOST_LIMIT_NONE
                  : (uint8_t)(fits > MAX_TANKS ? MAX_TANKS : fits);
+    /* The host brain's "less capacity" top, for the box's amber band. */
+    evt->u.botHostRowLimits.less =
+        hc->limHave && hc->limLess <= MAX_TANKS ? hc->limLess : 0u;
 }
 
 static void botHostBroadcastRows(void) {
@@ -4277,8 +4296,20 @@ static const char *botHostSpreadReason(BotHostSpreadWhy why, int from,
  * host at its lowered limit has no room, and a host whose free CPU does not
  * show room for one more bot takes none. The server stays the last
  * fall-back: this only changes where the spread puts bots. */
+/* The table slots of place i with live limit lim: lim, plus the bots it
+ * may take past its chosen limit (botHostDynExtra), never above its
+ * ceiling. */
+static int botHostDynTableSlots(int i, int lim) {
+    int extra = botHostDynExtra[i];
+    if (extra <= 0) return lim;
+    lim += extra;
+    if (lim > botHostDynOldCeil[i]) lim = botHostDynOldCeil[i];
+    return lim;
+}
+
 /* Dynamic slots: each place with a live limit has at most that many slots
- * in the table the spread uses. The lobby fills each place up to it. */
+ * in the table the spread uses (with the extra of botHostDynExtra). The
+ * lobby fills each place up to it. */
 static void botHostDynApply(BotHostPlaceHost *hosts) {
     const BotHostOverrunCfg *cfg = botHostOvrConfig();
     int i, lim;
@@ -4286,11 +4317,66 @@ static void botHostDynApply(BotHostPlaceHost *hosts) {
     for (i = 0; i <= MAX_BOT_HOSTS; i++) {
         if (i > 0 && !udpServer.botHosts[i - 1].connected) continue;
         if (!botHostOverrunDynamic(&botHostOvr[i], cfg)) continue;
-        lim = botHostOverrunLimit(&botHostOvr[i], hosts[i].slots);
+        lim = botHostDynTableSlots(
+            i, botHostOverrunLimit(&botHostOvr[i], hosts[i].slots));
         if (lim < hosts[i].slots) {
             hosts[i].slots = lim;
             if (i == 0) hosts[0].unlimited = false;
+        } else if (lim > hosts[i].slots) {
+            hosts[i].slots = lim;   /* an extra past the slots */
         }
+    }
+}
+
+static void botHostOvrPlaceText(int i, char *out, size_t sz);
+
+/* The bots past the chosen limits (botHostDynCapExtra), with a stderr
+ * line when they change. */
+static void botHostDynCapExtras(const BotHostPlaceHost *hosts, int gameBots) {
+    const BotHostOverrunCfg *cfg = botHostOvrConfig();
+    BotHostDynCapPlace places[1 + MAX_BOT_HOSTS];
+    int i, given, need = gameBots;
+    bool changed = false;
+    for (i = 0; i <= MAX_BOT_HOSTS; i++) {
+        places[i].open = (i == 0 || udpServer.botHosts[i - 1].connected) &&
+                         hosts[i].open;
+        places[i].bots = hosts[i].bots;
+        places[i].chosen = botHostDynChosen[i];
+        places[i].ceiling = botHostDynOldCeil[i];
+        places[i].fits = (i == 0 || udpServer.botHosts[i - 1].connected)
+                             ? botHostOverrunFits(&botHostOvr[i], cfg,
+                                                  hosts[i].bots)
+                             : -1;
+        need -= places[i].open ? places[i].chosen : places[i].bots;
+    }
+    given = botHostDynCapExtra(places, 1 + MAX_BOT_HOSTS, gameBots,
+                               botHostDynExtra);
+    for (i = 0; i <= MAX_BOT_HOSTS; i++) {
+        if (botHostDynExtra[i] != botHostDynExtraLogged[i]) changed = true;
+    }
+    if (!changed) return;
+    for (i = 0; i <= MAX_BOT_HOSTS; i++) {
+        char place[96];
+        if (botHostDynExtra[i] == botHostDynExtraLogged[i]) continue;
+        botHostOvrPlaceText(i, place, sizeof(place));
+        if (botHostDynExtra[i] > 0) {
+            fprintf(stderr, "[bothost] dynamic slots: %s may run %d bot(s) "
+                            "above its chosen limit of %d: %d bot(s) of the "
+                            "game have no room under the places' limits "
+                            "(owners left, or limits set lower) and it has "
+                            "the most CPU room\n",
+                    place, botHostDynExtra[i], botHostDynChosen[i], need);
+        } else {
+            fprintf(stderr, "[bothost] dynamic slots: %s is back to its "
+                            "chosen limit of %d\n", place,
+                    botHostDynChosen[i]);
+        }
+        botHostDynExtraLogged[i] = botHostDynExtra[i];
+    }
+    if (given < need) {
+        fprintf(stderr, "[bothost] dynamic slots: %d bot(s) have no room "
+                        "even at the places' ceilings; the placement "
+                        "puts them as before\n", need - given);
     }
 }
 
@@ -4300,9 +4386,12 @@ static void botHostDynApply(BotHostPlaceHost *hosts) {
  * sent CTRL_BOT_HOST_LIMITS starts at its start (a player's computer at
  * -bothost-client-start) and goes up to what it offers; one that sent
  * none keeps fixed slots. */
-static void botHostDynSetup(BotHostPlaceHost *hosts) {
+static void botHostDynSetup(BotHostPlaceHost *hosts, int gameBots) {
     const BotHostOverrunCfg *cfg = botHostOvrConfig();
     int h, cap = hosts[0].slots, ceil;
+    /* -bothost-dynamic-above-limit 0: each live limit stops at the chosen
+     * limit. */
+    const bool capOn = cfg->dynamic && !botHostDynAboveLimit;
     botHostOvrEnsure();
     ceil = botHostDynServerMax;
     if (ceil < 0) {
@@ -4317,8 +4406,11 @@ static void botHostDynSetup(BotHostPlaceHost *hosts) {
     }
     if (ceil > MAX_TANKS) ceil = MAX_TANKS;
     if (ceil < cap) ceil = cap;
-    botHostDynServerCeil = ceil;
-    botHostOverrunSetStart(&botHostOvr[0], cfg->dynamic ? cap : -1, ceil,
+    botHostDynOldCeil[0] = ceil;
+    botHostDynChosen[0] = capOn ? cap : ceil;
+    botHostDynServerCeil = botHostDynChosen[0];
+    botHostOverrunSetStart(&botHostOvr[0], cfg->dynamic ? cap : -1,
+                           botHostDynServerCeil,
                            (double)botHostDynReserve(0), false);
     if (botHostOverrunDynamic(&botHostOvr[0], cfg) &&
         botHostOvr[0].limit > cap) {
@@ -4327,6 +4419,8 @@ static void botHostDynSetup(BotHostPlaceHost *hosts) {
     for (h = 0; h < MAX_BOT_HOSTS; h++) {
         const BotHostConn *hc = &udpServer.botHosts[h];
         int start = -1, ceiling = hosts[h + 1].slots;
+        botHostDynOldCeil[h + 1] = ceiling;
+        botHostDynChosen[h + 1] = ceiling;
         if (!hc->connected) continue;
         if (cfg->dynamic && hc->limHave) {
             if (hc->limStart != BOT_HOST_LIMIT_NONE) {
@@ -4336,9 +4430,24 @@ static void botHostDynSetup(BotHostPlaceHost *hosts) {
             } else {
                 start = ceiling;
             }
+            /* A Bot Host program offers its --slots-max; its chosen limit
+             * is its --slots (its start), or the row's override. A
+             * player's computer offers its Max slots, already chosen. */
+            if (capOn && !hc->playerHost &&
+                hc->limStart != BOT_HOST_LIMIT_NONE &&
+                hc->slotOvr.override < 0 && hc->limStart < ceiling) {
+                botHostDynChosen[h + 1] = hc->limStart;
+            }
         }
-        botHostOverrunSetStart(&botHostOvr[h + 1], start, ceiling,
+        botHostOverrunSetStart(&botHostOvr[h + 1], start,
+                               botHostDynChosen[h + 1],
                                (double)botHostDynReserve(h + 1), true);
+    }
+    if (capOn) {
+        botHostDynCapExtras(hosts, gameBots);
+    } else {
+        memset(botHostDynExtra, 0, sizeof(botHostDynExtra));
+        memset(botHostDynExtraLogged, 0, sizeof(botHostDynExtraLogged));
     }
 }
 
@@ -4355,9 +4464,14 @@ static void botHostOvrApply(BotHostPlaceHost *hosts, bool log) {
         int lim;
         if (i > 0 && !udpServer.botHosts[i - 1].connected) continue;
         lim = botHostOverrunLimit(&botHostOvr[i], hosts[i].slots);
+        if (botHostOverrunDynamic(&botHostOvr[i], cfg)) {
+            lim = botHostDynTableSlots(i, lim);
+        }
         if (lim < hosts[i].slots) {
             hosts[i].slots = lim;
             if (i == 0) hosts[0].unlimited = false;
+        } else if (lim > hosts[i].slots) {
+            hosts[i].slots = lim;   /* an extra past the slots */
         }
         if (!hosts[i].open) continue;
         if (hosts[i].bots >= hosts[i].slots &&
@@ -4520,9 +4634,10 @@ static bool botHostOvrProbeAll(ServerSim *sim, const BotHostPlaceHost *raw,
         in.thinks = thinks[i];
         in.bots = bots[i];
         in.slots = raw[i].slots;
-        if (i == 0 && botHostOverrunDynamic(&botHostOvr[0], cfg)) {
-            /* The server's live limit may go up to its ceiling. */
-            in.slots = botHostDynServerCeil;
+        if (botHostOverrunDynamic(&botHostOvr[i], cfg)) {
+            /* The live limit may go up to the ceiling: the chosen limit,
+             * or with -bothost-dynamic-above-limit 1 the old ceiling. */
+            in.slots = botHostDynChosen[i];
         }
         in.botCpu = i == 0 ? botHostServerCpuValue
                            : udpServer.botHosts[i - 1].cpu;
@@ -4851,6 +4966,7 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
         cfg->reserveRecentSecs = f->reserveRecentSecs > 3600
                                      ? 3600 : f->reserveRecentSecs;
     }
+    if (f->aboveLimit >= 0) botHostDynAboveLimit = f->aboveLimit != 0;
     if (!cfg->dynamic) {
         fprintf(stderr, "[bothost] dynamic slots: off (fixed slots); the "
                         "server and each Bot Host program try to keep %d%% "
@@ -4885,6 +5001,16 @@ void transportUdpServerSetBotHostDynamic(const BotHostDynamicFlags *f) {
                 botHostDynRaiseReserve, botHostDynClientReserve, lag,
                 cfg->raiseAfterCutSecs,
                 cfg->carryLimit ? "carries" : "does not carry");
+        fprintf(stderr, "[bothost] dynamic slots "
+                        "(-bothost-dynamic-above-limit %d): %s\n",
+                botHostDynAboveLimit ? 1 : 0,
+                botHostDynAboveLimit
+                    ? "a limit may go up to the old ceiling (the server's "
+                      "-botcapacity-max, a Bot Host program's --slots-max)"
+                    : "a limit stops at the chosen value (Server bot slots, "
+                      "Max slots, or the brain's answer); only bots with no "
+                      "room under any limit go past one, to the place with "
+                      "the most CPU room");
     }
 }
 
@@ -5200,7 +5326,7 @@ static void botHostPlaceStep(ServerSim *sim, ServerState st) {
     hosts[0].capped = botHostEnforceServerLimit;
     hosts[0].lagMs = 0.0;  /* the server's own process */
     /* Dynamic slots: each place's start, ceiling and reserve. */
-    botHostDynSetup(hosts);
+    botHostDynSetup(hosts, botHostGameBots(sim));
     for (s = 0; s < MAX_TANKS; s++) {
         BotHostSeat *seat = &udpServer.botSeats[s];
         botHostNoMoveSeat(&botHostNoMove, s, serverSimIsBot(sim, (BYTE)s),

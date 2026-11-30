@@ -3947,6 +3947,11 @@
 #define STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM      4007
 #define STR_DLGLOBBY_LOCAL_SLOTS_FLOOR           4008
 #define STR_DLGLOBBY_REJECT_SLOT_FLOOR           4009
+/* The capacity bands of a bot slots box: the mouse-over of a value above
+ * the brain's answer and at most its "less capacity" top, and of a value
+ * above that top. */
+#define STR_DLGLOBBY_SLOTS_LESS                  4010
+#define STR_DLGLOBBY_SLOTS_LIMITED               4011
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

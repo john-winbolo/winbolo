@@ -21,6 +21,14 @@
 --
 -- With no speed test result it returns nil, and the engine uses its
 -- default (logical cores - 1, at least 1).
+--
+-- M.capacity_bands(machine, measured) gives two answers: full (the same
+-- number as M.capacity) and less, the top of the lobby's "less capacity"
+-- band: floor(x * C.CAPACITY_LESS_MULT) for x the raw answer before it is
+-- rounded down (with C.CAPACITY_V2, the largest N whose per-bot target
+-- times C.CAPACITY_LESS_MULT is at least C.CAPACITY_V2_BOT_MS). Both are
+-- clamped to 1..16, and less is never below full. init.lua sets
+-- Brain.capacity_bands to it; the engine asks it for less only.
 -- =========================================================================
 
 local C = require("constants")
@@ -44,7 +52,9 @@ local function v2_target(s, runners, n)
 end
 M.v2_target = v2_target
 
-local function capacity_v2(machine, speed1t)
+-- mult scales the per-bot target before it is checked (1 for the full
+-- answer, C.CAPACITY_LESS_MULT for the top of the less band).
+local function capacity_v2(machine, speed1t, mult)
   local ref = tonumber(C.CAPACITY_V2_REF_1T) or 0
   local need = tonumber(C.CAPACITY_V2_BOT_MS) or 0
   if ref <= 0 or need <= 0 then return nil end
@@ -57,9 +67,22 @@ local function capacity_v2(machine, speed1t)
   local best = CAPACITY_MIN
   for n = CAPACITY_MIN, CAPACITY_MAX do
     local _, desk = v2_target(s, runners, n)
-    if desk >= need then best = n end
+    if desk * mult >= need then best = n end
   end
   return best
+end
+
+local function clamp(n)
+  if n < CAPACITY_MIN then n = CAPACITY_MIN end
+  if n > CAPACITY_MAX then n = CAPACITY_MAX end
+  return n
+end
+
+-- The less band's multiplier: C.CAPACITY_LESS_MULT, never below 1.
+local function less_mult()
+  local m = tonumber(C.CAPACITY_LESS_MULT) or 1
+  if m < 1 then m = 1 end
+  return m
 end
 
 function M.capacity(machine, measured)
@@ -68,15 +91,31 @@ function M.capacity(machine, measured)
   local speed1t = tonumber(machine.speed_1t) or 0
   if C.CAPACITY_V2 then
     if speed1t <= 0 then return nil end
-    return capacity_v2(machine, speed1t)
+    return capacity_v2(machine, speed1t, 1)
   end
   local ref = tonumber(C.CAPACITY_REF_1T) or 0
   local k = tonumber(C.CAPACITY_K) or 0
   if physical <= 0 or speed1t <= 0 or ref <= 0 then return nil end
-  local n = math.floor(physical * (speed1t / ref) * k)
-  if n < CAPACITY_MIN then n = CAPACITY_MIN end
-  if n > CAPACITY_MAX then n = CAPACITY_MAX end
-  return n
+  return clamp(math.floor(physical * (speed1t / ref) * k))
+end
+
+-- full, less: see the top of this file. nil, nil with no answer.
+function M.capacity_bands(machine, measured)
+  local full = M.capacity(machine, measured)
+  if full == nil then return nil, nil end
+  local mult = less_mult()
+  local less
+  if C.CAPACITY_V2 then
+    less = capacity_v2(machine, tonumber(machine.speed_1t), mult) or full
+  else
+    local x = (tonumber(machine.physical_cores) or 0)
+            * ((tonumber(machine.speed_1t) or 0)
+               / (tonumber(C.CAPACITY_REF_1T) or 1))
+            * (tonumber(C.CAPACITY_K) or 0)
+    less = clamp(math.floor(x * mult))
+  end
+  if less < full then less = full end
+  return full, less
 end
 
 return M

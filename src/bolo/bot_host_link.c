@@ -818,6 +818,39 @@ bool botHostSlotFloorRefuses(int value, int floor, int cur) {
     return true;
 }
 
+int botHostDynCapExtra(const BotHostDynCapPlace *places, int n,
+                       int gameBots, int *extra) {
+    int i, need = gameBots, given = 0;
+    if (places == NULL || extra == NULL || n <= 0) return 0;
+    for (i = 0; i < n; i++) {
+        extra[i] = 0;
+        if (places[i].open) {
+            need -= places[i].chosen > 0 ? places[i].chosen : 0;
+        } else {
+            need -= places[i].bots > 0 ? places[i].bots : 0;
+        }
+    }
+    while (need > 0) {
+        int best = -1, bestRoom = 0;
+        for (i = 0; i < n; i++) {
+            int room;
+            if (!places[i].open) continue;
+            if (places[i].chosen + extra[i] >= places[i].ceiling) continue;
+            room = (places[i].fits >= 0 ? places[i].fits - places[i].chosen
+                                        : 0) - extra[i];
+            if (best < 0 || room > bestRoom) {
+                best = i;
+                bestRoom = room;
+            }
+        }
+        if (best < 0) break;
+        extra[best]++;
+        given++;
+        need--;
+    }
+    return given;
+}
+
 /* ---- No quick way back ------------------------------------------------- */
 
 void botHostTrailReset(BotHostTrail *t) {

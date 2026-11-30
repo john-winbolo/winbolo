@@ -1451,6 +1451,24 @@ void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
     evt->u.serverBotSlots.locked = sim->serverBotSlotsLocked ? 1 : 0;
     evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
     evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
+    evt->u.serverBotSlots.less =
+        sim->hostBotCapacityLess > 0 && sim->hostBotCapacity >= 0
+            ? (uint8_t)sim->hostBotCapacityLess : 0u;
+}
+
+void serverSimSetHostBotCapacityLess(ServerSim *sim, int less) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (less <= 0) less = -1;
+    if (less > MAX_TANKS) less = MAX_TANKS;
+    if (sim->hostBotCapacityLess == less) return;
+    sim->hostBotCapacityLess = less;
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetHostBotCapacityLess(const ServerSim *sim) {
+    return sim ? sim->hostBotCapacityLess : -1;
 }
 
 void serverSimSetHostBotCapacity(ServerSim *sim, int capacity) {

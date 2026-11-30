@@ -484,6 +484,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                     r->limitCeiling  = keep.limitCeiling;
                     r->limitReserve  = keep.limitReserve;
                     r->limitFits     = keep.limitFits;
+                    r->limitLess     = keep.limitLess;
                 }
                 if (cpuBotHave) {
                     r->cpuBotHave = true;
@@ -522,6 +523,8 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->serverBotSlots.locked = evt->u.serverBotSlots.locked != 0;
         cs->serverBotSlots.floor = evt->u.serverBotSlots.floor;
         cs->serverBotSlots.bots = evt->u.serverBotSlots.bots;
+        cs->serverBotSlots.less = evt->u.serverBotSlots.less > 0
+                                      ? (int)evt->u.serverBotSlots.less : -1;
         break;
 
     case CTRL_BOT_HOST_ROW_SLOTS:
@@ -548,6 +551,7 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
                 r->limitCeiling = evt->u.botHostRowLimits.ceiling;
                 r->limitReserve = evt->u.botHostRowLimits.reserve;
                 r->limitFits    = evt->u.botHostRowLimits.fits;
+                r->limitLess    = evt->u.botHostRowLimits.less;
             }
         }
         break;

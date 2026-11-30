@@ -304,6 +304,7 @@ void botHostDynamicFlagsInit(BotHostDynamicFlags *f) {
     f->raiseReservePct = f->clientReservePct = f->raiseLagMaxMs = -1;
     f->raiseStep = f->raiseAfterCutSecs = f->carryLimit = -1;
     f->reserveRecentSecs = -1;
+    f->aboveLimit = -1;
 }
 
 void botHostDynamicFlagsKeel(BotHostDynamicFlags *f) {
@@ -318,6 +319,7 @@ void botHostDynamicFlagsKeel(BotHostDynamicFlags *f) {
     f->raiseAfterCutSecs = 0;
     f->carryLimit = 0;
     f->reserveRecentSecs = 0;
+    f->aboveLimit = 1;         /* the old ceilings (dynamic is off too) */
 }
 
 bool botHostSlotOverrideSet(BotHostSlotOverride *o, int reported, int value) {

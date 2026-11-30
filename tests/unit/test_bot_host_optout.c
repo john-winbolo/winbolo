@@ -910,21 +910,26 @@ int run_bot_host_limits_codec(void) {
     in.u.botHostLimits.ceiling = BOT_HOST_LIMIT_NONE;
     in.u.botHostLimits.reserve = BOT_HOST_LIMIT_NONE;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 3);
+    UT_ASSERT(len == 4);
     memset(&out, 0xAB, sizeof(out));
     UT_ASSERT(dec(buf, len, &out) && out.type == CTRL_BOT_HOST_LIMITS);
     UT_ASSERT(out.u.botHostLimits.start == BOT_HOST_LIMIT_NONE);
     UT_ASSERT(out.u.botHostLimits.ceiling == BOT_HOST_LIMIT_NONE);
     UT_ASSERT(out.u.botHostLimits.reserve == BOT_HOST_LIMIT_NONE);
-    /* The host's answer, with its --cpu-reserve. */
+    UT_ASSERT(out.u.botHostLimits.less == 0);
+    /* The host's answer, with its --cpu-reserve and its less band. */
     in.u.botHostLimits.start = 2;
     in.u.botHostLimits.ceiling = 11;
     in.u.botHostLimits.reserve = 30;
+    in.u.botHostLimits.less = 14;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.u.botHostLimits.start == 2);
     UT_ASSERT(out.u.botHostLimits.ceiling == 11);
     UT_ASSERT(out.u.botHostLimits.reserve == 30);
+    UT_ASSERT(out.u.botHostLimits.less == 14);
+    /* An older host's 3 bytes: no less band. */
+    UT_ASSERT(dec(buf, 3, &out) && out.u.botHostLimits.less == 0);
     /* Short, a ceiling above 16, a reserve above 100: refused. A later
      * byte from a newer host is skipped. */
     UT_ASSERT(!dec(buf, 2, &out));
@@ -932,9 +937,12 @@ int run_bot_host_limits_codec(void) {
     UT_ASSERT(!dec(buf, 3, &out));
     buf[1] = 11; buf[2] = 101;
     UT_ASSERT(!dec(buf, 3, &out));
-    buf[2] = 30; buf[3] = 0x7F;
+    buf[2] = 30; buf[3] = 0x7F;   /* a less above 16 reads as none */
     UT_ASSERT(dec(buf, 4, &out) && out.u.botHostLimits.reserve == 30);
-    UT_ASSERT(enc(&in, NULL, buf, 2, &len) != ENCODE_OK);
+    UT_ASSERT(out.u.botHostLimits.less == 0);
+    buf[3] = 14; buf[4] = 0x7F;   /* a later byte is skipped */
+    UT_ASSERT(dec(buf, 5, &out) && out.u.botHostLimits.less == 14);
+    UT_ASSERT(enc(&in, NULL, buf, 3, &len) != ENCODE_OK);
 
     /* A lobby row's limits. */
     memset(&in, 0, sizeof(in));
@@ -943,14 +951,19 @@ int run_bot_host_limits_codec(void) {
     in.u.botHostRowLimits.ceiling = 6;
     in.u.botHostRowLimits.reserve = 25;
     in.u.botHostRowLimits.fits = BOT_HOST_LIMIT_NONE;
+    in.u.botHostRowLimits.less = 8;
     UT_ASSERT(renc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 4);
+    UT_ASSERT(len == 5);
     memset(&out, 0xAB, sizeof(out));
     UT_ASSERT(rdec(buf, len, &out) && out.type == CTRL_BOT_HOST_ROW_LIMITS);
     UT_ASSERT(out.u.botHostRowLimits.idx == 1);
     UT_ASSERT(out.u.botHostRowLimits.ceiling == 6);
     UT_ASSERT(out.u.botHostRowLimits.reserve == 25);
     UT_ASSERT(out.u.botHostRowLimits.fits == BOT_HOST_LIMIT_NONE);
+    UT_ASSERT(out.u.botHostRowLimits.less == 8);
+    /* An older server's 4 bytes: no less band. */
+    UT_ASSERT(rdec(buf, 4, &out) && out.u.botHostRowLimits.less == 0);
+    UT_ASSERT(renc(&in, NULL, buf, 4, &len) != ENCODE_OK);
     UT_ASSERT(!rdec(buf, 3, &out));
     buf[1] = 17;
     UT_ASSERT(!rdec(buf, 4, &out));

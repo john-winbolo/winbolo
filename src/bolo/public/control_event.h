@@ -1834,6 +1834,10 @@ typedef struct ControlEvent {
              * older server: no floor. */
             uint8_t floor;
             uint8_t bots;
+            /* The top of the "less capacity" band of the recommended value
+             * (brainCapacityLookupNameLess), 1..16; 0: none (an older
+             * server, -botcapacity, or a brain with no capacity_bands). */
+            uint8_t less;
         } serverBotSlots;
 
         /* CTRL_BOT_HOST_LAG — see the enum. */
@@ -1953,6 +1957,9 @@ typedef struct ControlEvent {
             uint8_t start;       /* BOT_HOST_LIMIT_NONE: the server's */
             uint8_t ceiling;     /* at most BOT_HOST_MAX_SLOTS */
             uint8_t reserve;     /* percent; BOT_HOST_LIMIT_NONE: the server's */
+            uint8_t less;        /* host to server: its brain's "less
+                                  * capacity" top, 1..16; 0: none (older
+                                  * host, or not known) */
         } botHostLimits;
 
         /* CTRL_BOT_HOST_ROW_LIMITS — see the enum. */
@@ -1961,6 +1968,8 @@ typedef struct ControlEvent {
             uint8_t ceiling;     /* 0..16 */
             uint8_t reserve;     /* percent */
             uint8_t fits;        /* BOT_HOST_LIMIT_NONE: not known */
+            uint8_t less;        /* the brain's "less capacity" top on that
+                                  * host, 1..16; 0: none (older server) */
         } botHostRowLimits;
 
         /* CTRL_BOT_HOST_REC_BYTES — see the enum. */
