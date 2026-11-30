@@ -743,6 +743,66 @@ do
   check("kill gap: debug build keeps the line for after set_tick", kept ~= nil and kept:find("^PT2_KILL_GAP") ~= nil, kept)
   check("kill gap: emit writes it once and clears it", n_debug == 1 and st._pt2_kill_gap_line == nil, n_debug)
   check("kill gap: release build writes it at once", #got == 2, #got)
+  -- PT2_GAP_SAMPLE_EVERY: one think in N logs the last think's gap parts
+  local o_every = C.PT2_GAP_SAMPLE_EVERY
+  C.PT2_GAP_SAMPLE_EVERY = 2
+  _G.BRAIN_DEBUG_MODE = true
+  local b = _G.brain
+  b.gap_valid, b.gap_pre_us, b.gap_info_us, b.gap_map_us, b.gap_push_us = 1, 100, 1200, 30, 400
+  b.gap_wall_us, b.gap_cpu_us, b.gap_call_us, b.gap_coast = 1730, 1500, T - 50, 3
+  b.last_ret_us = T + 100
+  tt.n_gap = 0
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local l1 = st._pt2_gap_sample_line
+  st._think_t0_us = T
+  D.time_think_start(st)
+  local l2 = st._pt2_gap_sample_line
+  _G.BRAIN_DEBUG_MODE = o_dbg
+  check("gap sample: one think in N", l1 == nil and l2 ~= nil and l2:find("^PT2_GAP_SAMPLE") ~= nil, l2)
+  check("gap sample: the parts", l2 and l2:find("info_ms=1.200", 1, true) and l2:find("cpu_ms=1.500", 1, true)
+        and l2:find("luapre_ms=0.050", 1, true) and l2:find("coast=3", 1, true), l2)
+  st._pt2_gap_sample_line = nil
+  C.PT2_GAP_SAMPLE_EVERY = 0
+  tt.n_gap = 0
+  D.time_think_start(st)
+  D.time_think_start(st)
+  check("gap sample: 0 = off", st._pt2_gap_sample_line == nil)
+  C.PT2_GAP_SAMPLE_EVERY = o_every
+  -- PT2_REST_TAIL: the end site keeps room for the Lua after the end pump
+  local o_tail = C.PT2_REST_TAIL
+  C.PT2_REST_TAIL = true
+  tt.rest_hi.tail = nil
+  s.job = nil
+  D.pump_end(st, world, info, 960)
+  check("tail: the end pump marks its exit", tt.tail_mark_us == T and tt.tail_mark_tick == 960, tt.tail_mark_us)
+  T = T + 700
+  D.time_tail_end(st, 960)
+  check("tail: a sample at the think's return", near(tt.rest_hi.tail, 0.7) and tt.tail_mark_us == nil, tt.rest_hi.tail)
+  check("tail: end site", near(D.v2_deadline(st, "end"), b.deadline_us - (tt.post_hi + 0.7 + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  D.time_tail_end(st, 960)
+  check("tail: no mark, no sample", near(tt.rest_hi.tail, 0.7), tt.rest_hi.tail)
+  D.pump_end(st, world, info, 961)
+  T = T + 300
+  D.time_tail_end(st, 962)
+  check("tail: a mark of another tick gives no sample", near(tt.rest_hi.tail, 0.7), tt.rest_hi.tail)
+  D.pump_end(st, world, info, 963)
+  T = T + 300
+  D.time_tail_end(st, 963)
+  check("tail: a high mark", tt.rest_hi.tail < 0.7 and tt.rest_hi.tail > 0.3, tt.rest_hi.tail)
+  D.pump_end(st, world, info, 964)
+  b.wasKilled, b.last_ret_us = true, tt.tail_mark_us + 2500
+  st._think_t0_us = T
+  D.time_think_start(st)
+  b.wasKilled = false
+  check("tail: a kill after the end pump gives a sample", near(tt.rest_hi.tail, 2.5) and tt.tail_mark_us == nil, tt.rest_hi.tail)
+  C.PT2_REST_TAIL = false
+  check("tail off: end site as before", near(D.v2_deadline(st, "end"), b.deadline_us - (tt.post_hi + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  D.pump_end(st, world, info, 965)
+  check("tail off: no mark", tt.tail_mark_us == nil, tt.tail_mark_us)
+  C.PT2_REST_TAIL = o_tail
   C.PT2_SLICE_REAL_DEADLINE = false
   check("real dl off: target rule", near(D.v2_deadline(st, "end"),
         T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
