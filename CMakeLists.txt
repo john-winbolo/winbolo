@@ -3471,6 +3471,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_skin.c
     src/gui/sdl3/scene3d/scene3d_look.c
     src/gui/sdl3/scene3d/scene3d_pieces.c
+    src/gui/sdl3/scene3d/scene3d_chimney.c
 )
 # scene3d_view.c joins the two halves: it owns the drawer, the chunk meshes,
 # the model table and the camera, and turns an overview snapshot into a
@@ -5691,6 +5692,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_look.c
     tests/unit/test_scene3d_surfaces.c
     tests/unit/test_scene3d_sky.c
+    tests/unit/test_scene3d_chimney.c
 )
 
 if(WB_NETDEBUG)
@@ -8781,6 +8783,12 @@ set(_unit_test_names
     scene3d_pieces_skin
     scene3d_ground_pieces
     scene3d_ground_rules
+    scene3d_chimney_share
+    scene3d_chimney_steady
+    scene3d_chimney_cap
+    scene3d_chimney_look
+    skin_scene3d_chimney_smoke
+    scene3d_ground_chimney_smoke
     scene3d_piece_parts
     scene3d_ground_capture
     skin_scene3d_cover

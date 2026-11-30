@@ -118,6 +118,7 @@
 #include "sprite_positions.h"
 #include "../gui/tiles.h"
 #include "../gui/sdl3/scene3d/scene3d_camera.h"
+#include "../gui/sdl3/scene3d/scene3d_chimney.h"
 #include "../gui/sdl3/scene3d/scene3d_entities.h"
 #include "../gui/sdl3/scene3d/scene3d_flags.h"
 #include "../gui/sdl3/scene3d/scene3d_gpu.h"
@@ -1083,6 +1084,8 @@ typedef struct ShotChunkImages {
  * kept models, and in a play those whose ground changed, on its threads as
  * the game's view builds them. */
 static Scene3dGroundBuilder *gGroundBuilder = NULL;
+/* The chimneys that smoke, as the map scene's ground was built. */
+static Scene3dChimneySmoke gShotChimneys;
 
 /* What the builder's threads work out for each mesh, as the view's do. */
 static void *shotPrepareMesh(void *ctx, const Scene3dMesh *mesh) {
@@ -1719,6 +1722,7 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
   Uint64 building = 0, uploading = 0;
   uint64_t vertices = 0;
   int built = 0, imageMeshes = 0;
+  scene3dChimneySmokeReset(&gShotChimneys);
   for (int cy = 0; cy < SCENE3D_CHUNKS_ACROSS && ok; cy++) {
     for (int cx = 0; cx < SCENE3D_CHUNKS_ACROSS && ok; cx++) {
       Uint64 began = SDL_GetTicksNS();
@@ -1736,6 +1740,9 @@ static bool mapSceneBuildGround(Scene3dGpu *gpu, MapScene *scene,
         scene->chunkHashKnown[i] = scene->chunk[i] != NULL;
         ok = scene->chunk[i] != NULL &&
              mapSceneSetChunkImages(gpu, scene, i, &images);
+        scene3dChimneySmokeSetChunk(&gShotChimneys, i,
+                                    (const float (*)[3])images.smoke,
+                                    images.smokeCount);
         uploading += SDL_GetTicksNS() - sent;
         vertices += mesh.vertCount;
         scene->triangles += mesh.indexCount / 3;
@@ -4641,6 +4648,36 @@ static void heroLook(Scene3dGpuFrame *frame, const Options *o) {
 
 /* Draws the sample map, a map file or the model sheet and leaves the picture
  * in rgbaOut. */
+/* The smoke of the chimneys the ground was built with, at ultra quality, at
+ * the picture's time, as the game's view places it (viewChimneySmoke), with
+ * no shadow. False only where a model could not be added. */
+static bool mapSceneAddChimneySmoke(Scene3dGpu *gpu, MapScene *scene,
+                                    const Scene3dCamera *cam,
+                                    const Options *o) {
+  static Scene3dPlacement puffs[SCENE3D_CHIMNEY_DRAWN * SCENE3D_CHIMNEY_PUFFS];
+  const Scene3dPalette *palette = scene3dLookPalette(&gLook);
+  const uint8_t *rgb = (palette != NULL ? palette : &kScene3dPaletteBuiltIn)
+                           ->colour[SCENE3D_PALI_FX_SMOKE_CHIMNEY];
+  uint8_t rgba[4] = {rgb[0], rgb[1], rgb[2], 255};
+  float forward[3];
+  if (!(cam->distance > 0.0f)) return true;
+  for (int c = 0; c < 3; c++) {
+    forward[c] = (cam->target[c] - cam->eye[c]) / cam->distance;
+  }
+  gShotChimneys.clock = o->time;
+  int count = scene3dChimneySmokePlace(
+      &gShotChimneys, cam->eye, cam->target, forward,
+      46.0f * (o->zoom > 1.0f ? o->zoom : 1.0f), rgba, puffs,
+      SCENE3D_CHIMNEY_DRAWN * SCENE3D_CHIMNEY_PUFFS);
+  for (int i = 0; i < count; i++) {
+    if (!mapSceneAddPlacement(gpu, scene, &puffs[i])) return false;
+    scene->modelFlags[scene->modelCount - 1] = SCENE3D_DRAW_NO_SHADOW;
+  }
+  printf("chimneys: %d smoking, %d puffs placed\n", gShotChimneys.count,
+         count);
+  return true;
+}
+
 static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                         const Options *o, const uint8_t *sheetPixels,
                         int sheetW, int sheetH, uint8_t *rgbaOut) {
@@ -4863,6 +4900,9 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok && !o->noBeams) {
       ok = mapSceneAddBeams(gpu, &scene, om, (float)map.focusX + 0.5f,
                             (float)map.focusY + 0.5f, o->slide);
+    }
+    if (ok && o->quality == SCENE3D_QUALITY_ULTRA && o->play == 0) {
+      ok = mapSceneAddChimneySmoke(gpu, &scene, &cam, o);
     }
   }
 

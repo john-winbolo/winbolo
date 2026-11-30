@@ -81,6 +81,7 @@
 #include "tilenum.h"
 
 #include "scene3d_camera.h"
+#include "scene3d_chimney.h"
 #include "scene3d_gltf.h"
 #include "scene3d_look.h"
 #include "scene3d_mesh.h"
@@ -402,6 +403,7 @@ void scene3dGroundImagesInit(Scene3dGroundImages *images) {
   int i;
   if (images == NULL) return;
   images->count = 0;
+  images->smokeCount = 0;
   for (i = 0; i < SCENE3D_GROUND_IMAGES_MAX; i++) {
     images->image[i] = 0;
     scene3dMeshInit(&images->mesh[i]);
@@ -416,6 +418,7 @@ void scene3dGroundImagesFree(Scene3dGroundImages *images) {
     images->image[i] = 0;
   }
   images->count = 0;
+  images->smokeCount = 0;
 }
 
 /* The mesh in `images` for image, taken from the free ones the first time
@@ -4014,6 +4017,23 @@ static void plainPieceLot(PieceLot *lot, float parapet) {
 static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
                         const PieceJob *job);
 
+/* Lists the smoke of the chimney on square (mx, my) beside the chunk, from
+ * (x, y, z), where the chunk is built with its list and the layout's share
+ * says that chimney smokes (scene3d_chimney.h). */
+static void noteChimneySmoke(GroundScratch *scratch, int mx, int my, float x,
+                             float y, float z) {
+  Scene3dGroundImages *images = scratch->images;
+  if (images == NULL || gCapture != NULL ||
+      images->smokeCount >= SCENE3D_GROUND_SMOKE_MAX ||
+      !scene3dChimneySmokes(mx, my, gLayout->chimneySmoke)) {
+    return;
+  }
+  images->smoke[images->smokeCount][0] = x;
+  images->smoke[images->smokeCount][1] = y;
+  images->smoke[images->smokeCount][2] = z;
+  images->smokeCount++;
+}
+
 /* The model builder's param for the variant of piece hash picks. */
 static int pieceParam(int piece, uint32_t hash) {
   return piece * SCENE3D_PIECE_VARIANTS +
@@ -4112,6 +4132,57 @@ static void pieceRefOf(const Scene3dMesh *r, bool shades, uint32_t i,
     *shows = scene3dPieceShows((uint32_t)v->tag[0], (uint32_t)v->tag[1],
                                choices);
   }
+}
+
+/* How far under the highest point of a skin's chimney, or of its _smoke
+ * parts, a point still counts as at its top. */
+#define PIECE_SMOKE_TOP 0.02f
+
+/* Lists the smoke of a skin's chimney the job just put in, where it smokes:
+ * from the middle of the highest points of its _smoke parts, or of the
+ * whole piece where it has none, as they were put in (dest's vertices by
+ * scratch->pieceMap, UINT32_MAX for one left out). */
+static void pieceChimneySmoke(GroundScratch *scratch, const PieceJob *job,
+                              const Scene3dMesh *dest, const Scene3dMesh *m,
+                              const Scene3dMesh *r, bool shades) {
+  float top[2] = {-1.0e9f, -1.0e9f};
+  float sum[3] = {0.0f, 0.0f, 0.0f};
+  int n = 0, use;
+  uint32_t i;
+  bool named = false;
+  /* The highest point of the whole piece and of its _smoke parts. */
+  for (i = 0; i < m->vertCount; i++) {
+    int flags, cls, weather;
+    bool shows;
+    float y;
+    if (scratch->pieceMap[i] == UINT32_MAX) continue;
+    pieceRefOf(r, shades, i, job->place.lot.choices, &flags, &cls, &weather,
+               &shows);
+    y = dest->verts[scratch->pieceMap[i]].pos[1];
+    if (y > top[0]) top[0] = y;
+    if ((flags & 4) != 0) {
+      named = true;
+      if (y > top[1]) top[1] = y;
+    }
+  }
+  use = named ? 1 : 0;
+  for (i = 0; i < m->vertCount; i++) {
+    int flags, cls, weather;
+    bool shows;
+    const float *p;
+    if (scratch->pieceMap[i] == UINT32_MAX) continue;
+    pieceRefOf(r, shades, i, job->place.lot.choices, &flags, &cls, &weather,
+               &shows);
+    if (named && (flags & 4) == 0) continue;
+    p = dest->verts[scratch->pieceMap[i]].pos;
+    if (p[1] < top[use] - PIECE_SMOKE_TOP) continue;
+    sum[0] += p[0];
+    sum[2] += p[2];
+    n++;
+  }
+  if (n == 0) return;
+  noteChimneySmoke(scratch, job->mx, job->my, sum[0] / (float)n, top[use],
+                   sum[2] / (float)n);
 }
 
 /* Puts one piece in: from the model builder, turned, stood on the square or
@@ -4321,6 +4392,9 @@ static bool addPieceNow(Scene3dMesh *out, GroundScratch *scratch,
     dest->indices[dest->indexCount++] = a;
     dest->indices[dest->indexCount++] = b;
     dest->indices[dest->indexCount++] = d;
+  }
+  if (job->piece == SCENE3D_PIECE_ROOF_CHIMNEY) {
+    pieceChimneySmoke(scratch, job, dest, m, r, shades);
   }
   return true;
 }
@@ -6099,6 +6173,7 @@ static bool ultraPitchedRoof(Scene3dMesh *out, GroundScratch *scratch,
       ok = scene3dMeshAddBox(out, lo, hi, cap, SCENE3D_FACE_ALL);
       ultraPart(out, first, U_PART_STONE);
     }
+    if (ok) noteChimneySmoke(scratch, mx, my, c[0], hi[1], c[2]);
   }
   return ok;
 }
@@ -13243,7 +13318,10 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   int x, y, i;
 
   scene3dMeshClear(out);
-  if (images != NULL) images->count = 0;
+  if (images != NULL) {
+    images->count = 0;
+    images->smokeCount = 0;
+  }
   if (chunkX < 0 || chunkX >= SCENE3D_CHUNKS_ACROSS || chunkY < 0 ||
       chunkY >= SCENE3D_CHUNKS_ACROSS) {
     return true;
@@ -13975,7 +14053,10 @@ static void jobRun(Scene3dGroundBuilder *b, GroundJob *j) {
                   j->haveAtlas ? &j->atlas : NULL,
                   j->haveHeights ? j->heights : NULL, j->chunkX, j->chunkY,
                   j->style, &j->look, &j->build);
-  if (!j->withImages) out->images.count = 0;
+  if (!j->withImages) {
+    out->images.count = 0;
+    out->images.smokeCount = 0;
+  }
   out->wanted = j->wantCount > 0 || j->wantMore;
   out->ok = ok && !out->wanted;
   if (!out->ok) return;

@@ -203,7 +203,8 @@
 #define SCENE3D_PALI_ROCK_FOAM            161
 #define SCENE3D_PALI_SHORE_ROCK           162
 #define SCENE3D_PALI_SHORE_ROCK_COOL      163
-#define SCENE3D_PAL_COLOURS 164
+#define SCENE3D_PALI_FX_SMOKE_CHIMNEY     164
+#define SCENE3D_PAL_COLOURS 165
 /* The colours the shaders read, the first of them; the rest are the
  * builders' alone. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
@@ -373,7 +374,8 @@
   X(CLIFF_LIP, "CliffLip", SCENE3D_PAL_CLIFF_LIP) \
   X(ROCK_FOAM, "RockFoam", SCENE3D_PAL_ROCK_FOAM) \
   X(SHORE_ROCK, "ShoreRock", SCENE3D_PAL_SHORE_ROCK) \
-  X(SHORE_ROCK_COOL, "ShoreRockCool", SCENE3D_PAL_SHORE_ROCK_COOL)
+  X(SHORE_ROCK_COOL, "ShoreRockCool", SCENE3D_PAL_SHORE_ROCK_COOL) \
+  X(FX_SMOKE_CHIMNEY, "FxSmokeChimney", SCENE3D_PAL_FX_SMOKE_CHIMNEY)
 
 /* ---- the numbers: each its place among the palette's numbers, a
  * three-number entry (LightKey, LightFill) taking three places ---- */

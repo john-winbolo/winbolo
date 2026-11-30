@@ -5596,6 +5596,15 @@ int run_skin_scene3d_buildings(void);
 int run_scene3d_pieces_skin(void);
 int run_scene3d_ground_pieces(void);
 int run_scene3d_ground_rules(void);
+/* Smoke from some of the chimneys at ultra quality: which smoke, how it
+ * keeps on, the cap, a puff, the skin's keys and the chimneys the ground
+ * lists (test_scene3d_chimney.c). */
+int run_scene3d_chimney_share(void);
+int run_scene3d_chimney_steady(void);
+int run_scene3d_chimney_cap(void);
+int run_scene3d_chimney_look(void);
+int run_skin_scene3d_chimney_smoke(void);
+int run_scene3d_ground_chimney_smoke(void);
 /* A piece's part names: its colour classes, rims, parapet and choices, read
  * from its file and taken by the ground (test_scene3d_pieces.c). */
 int run_scene3d_piece_parts(void);

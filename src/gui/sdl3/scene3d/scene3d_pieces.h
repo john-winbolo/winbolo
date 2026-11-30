@@ -87,6 +87,12 @@
  *                 added to a part's name: how the miniature
  *                 look weathers it, where the skin weathers
  *                 its pieces (Weathering, below)
+ *      _smoke     added to a part's name on a roof_chimney:
+ *                 where the chimney's smoke comes from at
+ *                 ultra quality, the middle of the part's
+ *                 highest points; a chimney with no such
+ *                 part smokes from the middle of its own
+ *                 highest points (scene3d_chimney.h)
  *    These words come after the colour, in any order, and
  *    before any "_no_normal".
  *    A point below y 0 is a footing, stretched down to the
@@ -413,12 +419,13 @@ typedef struct Scene3dPiecePart {
   int      colourClass; /* SCENE3D_PIECE_CLASS_*, for a coloured part */
   bool     rim;
   bool     parapet;
+  bool     smoke;
   uint32_t ifMask;      /* SCENE3D_PIECE_CHOICE bits that must hold */
   uint32_t notMask;     /* and that must not */
   int      weather;     /* SCENE3D_PIECE_WEATHER_*, UNNAMED for none */
 } Scene3dPiecePart;
 
-/* Takes the piece's words (_rim, _parapet, _if_, _not_ and _weather_) off the
+/* Takes the piece's words (_rim, _parapet, _smoke, _if_, _not_ and _weather_) off the
  * end of a part's name, which is lower case and ends there, into part, whose
  * colourClass is left alone. */
 void scene3dPiecePartWords(char *name, Scene3dPiecePart *part);
@@ -527,7 +534,9 @@ bool scene3dPieceSetAny(const Scene3dPieceSet *set);
  *                 them as they are.
  *   pieceWeatheringAmount
  *                 how much of that weathering shows, 0 none to 1 as much
- *                 as on the 3D view's own buildings. */
+ *                 as on the 3D view's own buildings.
+ *   chimneySmoke  the share of the chimneys that smoke at ultra quality
+ *                 (scene3d_chimney.h), 0 none to 1 every one. */
 typedef struct Scene3dBuildings {
   int32_t lotSizeMin;
   int32_t lotSizeMax;
@@ -545,6 +554,7 @@ typedef struct Scene3dBuildings {
   float   rubbleAmount;
   int32_t pieceWeathering;
   float   pieceWeatheringAmount;
+  float   chimneySmoke;
 } Scene3dBuildings;
 
 /* The ranges, and the built-in values. */
@@ -586,6 +596,9 @@ typedef struct Scene3dBuildings {
 #define SCENE3D_BUILD_WEATHERING_MIN 0.0f
 #define SCENE3D_BUILD_WEATHERING_MAX 1.0f
 #define SCENE3D_BUILD_WEATHERING     1.0f
+#define SCENE3D_BUILD_SMOKE_MIN      0.0f
+#define SCENE3D_BUILD_SMOKE_MAX      1.0f
+#define SCENE3D_BUILD_SMOKE          0.25f
 
 /* The built-in rules, zeroed whole first; and the same as a constant. */
 void scene3dBuildingsBuiltIn(Scene3dBuildings *out);

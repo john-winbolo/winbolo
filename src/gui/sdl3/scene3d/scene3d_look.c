@@ -235,6 +235,9 @@ void scene3dLookSetBuildings(Scene3dLook *look,
   if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_PIECE_WEATHERING_AMOUNT])) {
     *part[2] = skin->value[SKIN_BUILD_PIECE_WEATHERING_AMOUNT];
   }
+  if (SKIN_NUMBER_SET(skin->value[SKIN_BUILD_CHIMNEY_SMOKE])) {
+    b->chimneySmoke = skin->value[SKIN_BUILD_CHIMNEY_SMOKE];
+  }
   scene3dBuildingsHold(b);
   /* A section that only names the built-in values changes nothing. */
   look->haveBuildings = !scene3dBuildingsIsBuiltIn(b);

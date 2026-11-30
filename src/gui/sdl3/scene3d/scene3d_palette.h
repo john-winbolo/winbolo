@@ -323,6 +323,8 @@
 #define SCENE3D_PAL_FX_BILLOW_PALE       172, 168, 162 /* a billow of smoke */
 /* a big blast's streamers */
 #define SCENE3D_PAL_FX_STREAMER          176, 170, 164
+/* the thin smoke from some of the chimneys at ultra */
+#define SCENE3D_PAL_FX_SMOKE_CHIMNEY     196, 190, 182
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the

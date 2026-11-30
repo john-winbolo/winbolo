@@ -523,6 +523,7 @@ static const struct {
       true },
     { "PieceWeatheringAmount", SCENE3D_BUILD_WEATHERING_MIN,
       SCENE3D_BUILD_WEATHERING_MAX, false },
+    { "ChimneySmoke", SCENE3D_BUILD_SMOKE_MIN, SCENE3D_BUILD_SMOKE_MAX, false },
 };
 
 void skinScene3dBuildingsClear(SkinScene3dBuildings *out) {

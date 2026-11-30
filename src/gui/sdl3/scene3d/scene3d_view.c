@@ -37,6 +37,7 @@
 #include "tilenum.h"
 
 #include "scene3d_camera.h"
+#include "scene3d_chimney.h"
 #include "scene3d_entities.h"
 #include "scene3d_flags.h"
 #include "scene3d_gltf.h"
@@ -311,6 +312,9 @@ struct Scene3dView {
   uint8_t             heldSquares[SCENE3D_FLAGS_MOVING][2];
   uint8_t             heldRgba[SCENE3D_FLAGS_MOVING][4];
   int                 heldCount;
+  /* The smoke from some of the chimneys at ultra quality
+   * (scene3d_chimney.h): the chimneys of the chunks as last built. */
+  Scene3dChimneySmoke chimneys;
 
   ViewModel models[VIEW_MAX_MODELS];
   int       modelCount;
@@ -656,6 +660,7 @@ static void viewDropChunks(Scene3dView *v) {
   /* Ground built again from nothing lowers no flag for what it finds. */
   scene3dFlagsReset(&v->flags);
   v->flagSquareCount = 0;
+  scene3dChimneySmokeReset(&v->chimneys);
 }
 
 Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
@@ -1494,6 +1499,9 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
                          NULL);
       v->dirty[index] = 0;
       v->chunkBuilds++;
+      scene3dChimneySmokeSetChunk(
+          &v->chimneys, index, (const float (*)[3])v->scratchImages.smoke,
+          v->scratchImages.smokeCount);
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
   } else if (v->dirty[index] && mayRebuild && !v->building[index] &&
@@ -1532,6 +1540,9 @@ static void viewTakeChunks(Scene3dView *v) {
       viewSetChunkImages(v, &v->chunkImages[index], &built->images,
                          built->imageHash, built->imagePrepared);
       v->chunkBuilds++;
+      scene3dChimneySmokeSetChunk(&v->chimneys, index,
+                                  (const float (*)[3])built->images.smoke,
+                                  built->images.smokeCount);
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
     scene3dGroundBuilderGive(v->builder, built);
@@ -1743,6 +1754,32 @@ static float viewReach(const Scene3dView *v) {
     zoom += (wanted - zoom) * (v->topDown < 1.0f ? v->topDown : 1.0f);
   }
   return zoom > 1.0f ? zoom : 1.0f;
+}
+
+/* Moves the chimneys' smoke on by dt and, at ultra quality, places the
+ * puffs of the chimneys nearest the eye in the drawn area after the `total`
+ * placements there are, in FxSmokeChimney. The camera is placed after the
+ * placements, so this goes by where it was in the last frame. Gives how
+ * many it placed. */
+static int viewChimneySmoke(Scene3dView *v, int total, float dt) {
+  scene3dChimneySmokeAdvance(&v->chimneys, dt);
+  if (v->quality != SCENE3D_QUALITY_ULTRA || !v->haveLast ||
+      total >= VIEW_MAX_PLACEMENTS || !(v->camera.distance > 0.0f)) {
+    return 0;
+  }
+  const Scene3dCamera *cam = &v->camera;
+  const Scene3dPalette *palette = scene3dLookPalette(&v->look);
+  const uint8_t *rgb = (palette != NULL ? palette : &kScene3dPaletteBuiltIn)
+                           ->colour[SCENE3D_PALI_FX_SMOKE_CHIMNEY];
+  uint8_t rgba[4] = {rgb[0], rgb[1], rgb[2], 255};
+  float forward[3];
+  for (int c = 0; c < 3; c++) {
+    forward[c] = (cam->target[c] - cam->eye[c]) / cam->distance;
+  }
+  return scene3dChimneySmokePlace(&v->chimneys, cam->eye, cam->target, forward,
+                                  VIEW_DRAW_RADIUS * viewReach(v), rgba,
+                                  v->placements + total,
+                                  VIEW_MAX_PLACEMENTS - total);
 }
 
 /* ---- motion between sim ticks ---- */
@@ -2640,6 +2677,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         memcpy(p->rgba, kViewOwnColour, 4);
       }
     }
+  }
+  if (om != NULL && !blackout) {
+    total += viewChimneySmoke(v, total, dt);
   }
   viewSmoothPlacements(v, total, dt);
   const Scene3dPlacement *self = NULL;

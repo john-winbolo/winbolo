@@ -1428,7 +1428,7 @@ typedef struct Acc {
    scene3dGltfReadRims. */
 typedef struct ReadPieceVert {
   uint32_t ifMask, notMask;
-  uint8_t  flags;   /* 1 rim, 2 parapet */
+  uint8_t  flags;   /* 1 rim, 2 parapet, 4 smoke */
   uint8_t  cls;     /* SCENE3D_PIECE_CLASSES for a part of no class */
   uint8_t  weather;
 } ReadPieceVert;
@@ -2554,7 +2554,8 @@ static bool readPrimitive(Reader *r, const cJSON *prim, const double m[16]) {
       pv->ifMask = mat->piece.ifMask;
       pv->notMask = mat->piece.notMask;
       pv->flags = (uint8_t)((mat->piece.rim ? 1u : 0u) |
-                            (mat->piece.parapet ? 2u : 0u));
+                            (mat->piece.parapet ? 2u : 0u) |
+                            (mat->piece.smoke ? 4u : 0u));
       pv->cls = (uint8_t)(mat->team ? mat->cls : SCENE3D_PIECE_CLASSES);
       pv->weather = (uint8_t)mat->piece.weather;
     }

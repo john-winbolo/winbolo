@@ -208,6 +208,7 @@ void scene3dPiecePartWords(char *name, Scene3dPiecePart *part) {
   if (name == NULL || part == NULL) return;
   part->rim = false;
   part->parapet = false;
+  part->smoke = false;
   part->ifMask = part->notMask = 0u;
   part->weather = SCENE3D_PIECE_WEATHER_UNNAMED;
   n = strlen(name);
@@ -221,6 +222,10 @@ void scene3dPiecePartWords(char *name, Scene3dPiecePart *part) {
     }
     if (endsWith(name, &n, "", "parapet")) {
       part->parapet = more = true;
+      continue;
+    }
+    if (endsWith(name, &n, "", "smoke")) {
+      part->smoke = more = true;
       continue;
     }
     for (c = 1; c < SCENE3D_PIECE_WEATHERS && !more; c++) {
@@ -374,6 +379,7 @@ void scene3dBuildingsBuiltIn(Scene3dBuildings *out) {
   out->rubbleAmount = SCENE3D_BUILD_AMOUNT;
   out->pieceWeathering = SCENE3D_BUILD_WEATHER;
   out->pieceWeatheringAmount = SCENE3D_BUILD_WEATHERING;
+  out->chimneySmoke = SCENE3D_BUILD_SMOKE;
 }
 
 const Scene3dBuildings kScene3dBuildingsBuiltIn = {
@@ -382,7 +388,8 @@ const Scene3dBuildings kScene3dBuildingsBuiltIn = {
   SCENE3D_BUILD_PITCHED_ROOFS, SCENE3D_BUILD_HUT_ROOFS,
   SCENE3D_BUILD_WALL_RUN,     SCENE3D_BUILD_STOREYS,  SCENE3D_BUILD_DOORS,
   SCENE3D_BUILD_CHIMNEYS,     SCENE3D_BUILD_PROPS,    SCENE3D_BUILD_SPILL,
-  SCENE3D_BUILD_AMOUNT,       SCENE3D_BUILD_WEATHER,  SCENE3D_BUILD_WEATHERING
+  SCENE3D_BUILD_AMOUNT,       SCENE3D_BUILD_WEATHER,  SCENE3D_BUILD_WEATHERING,
+  SCENE3D_BUILD_SMOKE
 };
 
 bool scene3dBuildingsIsBuiltIn(const Scene3dBuildings *b) {
@@ -423,6 +430,7 @@ void scene3dBuildingsHold(Scene3dBuildings *b) {
           SCENE3D_BUILD_WEATHER_MAX);
   holdFloat(&b->pieceWeatheringAmount, SCENE3D_BUILD_WEATHERING_MIN,
             SCENE3D_BUILD_WEATHERING_MAX);
+  holdFloat(&b->chimneySmoke, SCENE3D_BUILD_SMOKE_MIN, SCENE3D_BUILD_SMOKE_MAX);
 }
 
 /* ---- ground cover ---- */

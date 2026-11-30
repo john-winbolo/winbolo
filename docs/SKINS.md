@@ -1483,6 +1483,39 @@ Trees=Firs
   trees, or the miniature look's firs, with the wood lying under them where
   you give none. Each look has its own without it.
 
+### Chimney smoke
+
+At ultra quality some of the chimneys on the miniature look's pitched roofs
+let out a thin drift of pale smoke, which rises slowly and is carried off the
+way the clouds drift, gone within a square or two. A chimney smokes or not by
+where it stands, so the same ones always do; by default a quarter of them.
+Only the twelve smoking chimneys nearest the camera are drawn smoking at
+once. Below ultra quality, and in the plain look, which builds no chimneys,
+there is none. A skin may change two things:
+
+```ini
+[Scene3dBuildings]
+ChimneySmoke=0.25
+
+[Scene3dPalette]
+FxSmokeChimney=#c4beb6
+```
+
+- `ChimneySmoke`, 0 to 1: the share of the chimneys that smoke. 0 turns the
+  smoke off, and 1 makes every chimney smoke. How many roofs have a chimney at
+  all is `Chimneys`, one pitched roof square in that many.
+- `FxSmokeChimney`: the smoke's colour (see [The palette](#the-palette)). It
+  is drawn faint whatever the colour, so it never hides a tank.
+
+A skin that gives its own chimney, `3d/build_roof_chimney.glb` (a building
+piece written by `Scene3dExport --pieces`), says where its smoke comes from
+with a part whose name ends in `_smoke`, as in `stone_smoke`: the smoke rises
+from the middle of that part's highest points. Make it the chimney pot, or a
+small part inside the flue. A chimney with no `_smoke` part smokes from the
+middle of its own highest points, which is the top of the flue for a plain
+stack. A piece that stands where a chimney would but is not one, such as a
+spire or an aerial, should set `ChimneySmoke=0`.
+
 ### The palette
 
 `[Scene3dPalette]` names colours and numbers of the 3D view's palette, one
@@ -1499,7 +1532,7 @@ water; these are drawn in both looks, at every quality:
   `FxFire...`); smoke (`FxSmokeHang`, `FxSmokePill`, `FxSmokePillDead`,
   `FxSmokeHurtPale`, `FxSmokeHurtGrey`, `FxSmokeHurtBlack`, `FxBlastSmoke`,
   `FxBlastSoot`, `FxGunSmoke`, `FxBurnSmoke`, `FxExhaust`, `FxBillowPale`,
-  `FxStreamer`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
+  `FxStreamer`, and the chimneys' `FxSmokeChimney`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
   `FxDustRoad`, `FxDustEarth`, `FxDustFloor`, `FxBits...`, `FxLeafGreen`,
   `FxLeafAutumn`, `FxChar`); water (`FxWake`, `FxWakeFoam`, `FxSpray`,
   `FxSplashFoam`, `FxSplashSpray`, `FxSplashMist`, `FxRipple`,

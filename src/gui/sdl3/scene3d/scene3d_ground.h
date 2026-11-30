@@ -340,12 +340,20 @@ typedef bool (*Scene3dGroundModelFn)(void *ctx, Scene3dMesh *out, int kind,
  * boat, a mine and four trees; past it a model goes into the chunk's own
  * mesh with no texture coordinates. Made by the caller, readied by
  * scene3dGroundImagesInit and kept from one build to the next so that its
- * meshes keep their memory. */
+ * meshes keep their memory.
+ *
+ * Beside them, the chimneys of the chunk that smoke (scene3d_chimney.h):
+ * where each one's smoke comes from, in world space, the top of its flue,
+ * up to SCENE3D_GROUND_SMOKE_MAX of them in the order they were built. Only
+ * the chimneys built are listed, so a building that is gone has none. */
 #define SCENE3D_GROUND_IMAGES_MAX 23
+#define SCENE3D_GROUND_SMOKE_MAX  32
 typedef struct Scene3dGroundImages {
   int         count;
   unsigned    image[SCENE3D_GROUND_IMAGES_MAX];
   Scene3dMesh mesh[SCENE3D_GROUND_IMAGES_MAX];
+  int         smokeCount;
+  float       smoke[SCENE3D_GROUND_SMOKE_MAX][3];
 } Scene3dGroundImages;
 
 void scene3dGroundImagesInit(Scene3dGroundImages *images);
