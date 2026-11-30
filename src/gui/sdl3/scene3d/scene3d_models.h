@@ -437,6 +437,14 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
 #define SCENE3D_CANOPY        (SCENE3D_STREAMERS + SCENE3D_STREAMER_STAGES)
 #define SCENE3D_CANOPY_STAGES 6
 
+/* A piece knocked off the top of a pillbox's wall as its armour goes down:
+ * a broken block of it in `colour`, SCENE3D_MODEL_DEBRIS with the param
+ * SCENE3D_PILL_CHUNK, its foot on y = 0 and its outer face, the wall's
+ * outside, facing north (-z). SCENE3D_PILL_CHUNK_HEIGHT tall at a scale of
+ * 1. */
+#define SCENE3D_PILL_CHUNK        (SCENE3D_CANOPY + SCENE3D_CANOPY_STAGES)
+#define SCENE3D_PILL_CHUNK_HEIGHT 0.16f
+
 /* Soft lobes. Every lobe of smoke, dust, spray and fire in the fuller
  * effects of ultra quality (the blast, the muzzle flash, the splash, the
  * flame's glow, the hot shell's glow and the soft puff) is a shape of its
@@ -485,6 +493,17 @@ bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage);
 /* A parachute's canopy coming down, SCENE3D_CANOPY's stage 0 .. 
  * SCENE3D_CANOPY_STAGES - 1. */
 bool scene3dModelCanopy(Scene3dMesh *out, int stage);
+
+/* The SCENE3D_PILL_CHUNK piece. */
+bool scene3dModelPillChunk(Scene3dMesh *out, const uint8_t colour[4]);
+
+/* How high piece `piece` (0..7) of a pillbox's wall stands when the pillbox
+ * is `hurt`, 0 whole to 1 dead, as the built-in pillboxes draw it: the
+ * pieces go one at a time, each down to a stump. Piece i lies between the
+ * corners at 22.5 + 45 i and 67.5 + 45 i degrees round from +x towards +z,
+ * SCENE3D_PILL_WALL_RADIUS out. */
+float scene3dModelPillWallTop(int piece, float hurt);
+#define SCENE3D_PILL_WALL_RADIUS 0.37f
 bool scene3dModelRipple(Scene3dMesh *out, int param);
 bool scene3dModelWreck(Scene3dMesh *out);
 

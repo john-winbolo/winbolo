@@ -3308,6 +3308,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_entities_smoke",                run_scene3d_entities_smoke                  },
     { "scene3d_entities_own_smoke",            run_scene3d_entities_own_smoke              },
     { "scene3d_entities_landing",              run_scene3d_entities_landing                },
+    { "scene3d_entities_pill_knock",           run_scene3d_entities_pill_knock             },
     { "scene3d_pill_fire_pairing",             run_scene3d_pill_fire_pairing               },
     { "scene3d_pill_fire_hit",                 run_scene3d_pill_fire_hit                   },
     { "scene3d_pill_fire_limits",              run_scene3d_pill_fire_limits                },

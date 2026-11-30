@@ -2305,7 +2305,12 @@ int run_scene3d_entities_building(void) {
     om->tile[60][60] = PILL_GOOD_15 + 8; /* armour 7: shot */
     om->generation++;
     count = buildAfter(out, 160, &lgms, om, NULL, 0.05f);
-    UT_ASSERT(count == 1 && out[0].param != SCENE3D_BUILDER_WORK_A);
+    /* Not mended: no work. What is knocked off its wall falls
+     * (test_scene3d_ground_events.c), and nothing else. */
+    b = builderOf(out, count);
+    UT_ASSERT(b != NULL && b->param != SCENE3D_BUILDER_WORK_A);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SCAFFOLD) == 0);
+    UT_ASSERT(countKind(out, count, SCENE3D_MODEL_SPARKS) == 0);
 
     /* Trees cut down: chips fly at his blows, with no boards and no sparks;
      * a road throws grit. */

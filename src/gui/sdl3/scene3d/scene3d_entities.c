@@ -355,6 +355,9 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   does not fall */
 #define FX_DEBRIS_LIFE   0.65f
 #define FX_CANOPIES      4     /* parachutes coming down at once */
+#define FX_CHUNKS        12    /* pieces of pillbox wall falling at once */
+#define FX_CHUNK_FALL    0.5f  /* seconds a piece takes to tumble down */
+#define FX_CHUNK_LIFE    1.3f  /* and until it has sunk away */
 #define FX_LAND_DROP     0.25f /* seconds a builder that has landed is drawn
                                   coming down the last of the way under his
                                   parachute */
@@ -915,6 +918,7 @@ struct Scene3dEntityState {
   FxSpot   leaves[FX_LEAVES];
   FxSpot   debris[FX_DEBRIS];
   FxSpot   canopy[FX_CANOPIES];
+  FxSpot   chunk[FX_CHUNKS];
   FxSpot   ripple[FX_RIPPLES];
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
@@ -967,6 +971,8 @@ struct Scene3dEntityState {
      the Scene3dGroundKind, with FX_KIND_LIVE added while it is in sight and
      in FX_KIND_LOOKS how many looks it has been in sight for. */
   uint8_t  kind[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* The tile each square had at the last look, read with kind. */
+  uint8_t  lookTile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   const OverviewMap *kindMap;
   unsigned kindGeneration;
   bool     haveKinds;
@@ -1245,6 +1251,10 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
               plain);
   at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_CANOPY,
               SCENE3D_CANOPY_STAGES, plain);
+  at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_PILL_CHUNK, 1,
+              kConcrete);
+  at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
+              kConcrete);
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
   if (ultra) {
@@ -1426,6 +1436,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CANOPIES; i++) es->canopy[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_CHUNKS; i++) es->chunk[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
@@ -3997,6 +4008,56 @@ static void fxBreakWall(Scene3dEntityState *es, int mx, int my,
   }
 }
 
+/* A pillbox in view has lost armour, from `from` to `to`: each piece of its
+ * wall that comes down (scene3dModelPillWallTop) has its top broken off,
+ * which tumbles off the wall outwards with chips of it and dust. */
+static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
+                        const uint8_t *heights, int from, int to) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  float base = fxHeightAt(es, heights, cx, cz);
+  float hurtWas = (float)(SCENE3D_PILL_DAMAGE_MAX - from) /
+                  (float)SCENE3D_PILL_DAMAGE_MAX;
+  float hurtNow = (float)(SCENE3D_PILL_DAMAGE_MAX - to) /
+                  (float)SCENE3D_PILL_DAMAGE_MAX;
+  int i, falls = 0;
+  for (i = 0; i < 8; i++) {
+    float was = scene3dModelPillWallTop(i, hurtWas);
+    float now = scene3dModelPillWallTop(i, hurtNow);
+    float lost = was - now;
+    /* The middle of the piece's outside, round from +x towards +z. */
+    float turn = (45.0f + 45.0f * (float)i) * (TWO_PI_F / 360.0f);
+    float ox = cosf(turn), oz = sinf(turn);
+    float r = SCENE3D_PILL_WALL_RADIUS * 0.68f;
+    FxSpot *c;
+    if (lost < 0.04f) continue;
+    c = fxSpot(es, es->chunk, FX_CHUNKS, cx + ox * r, base + now, cz + oz * r);
+    /* Facing out, the way it falls. */
+    c->heading = atan2f(ox, -oz);
+    c->scale = fxClamp01(lost / (SCENE3D_PILL_CHUNK_HEIGHT * 1.25f));
+    if (c->scale < 0.5f) c->scale = 0.5f;
+    c->born = es->clock + 0.06f * (float)falls;
+    c->param = (uint8_t)(fxRandom(es) * 255.0f);
+    memcpy(c->rgba, kConcrete, 4);
+    {
+      /* Chips off it and dust where it broke. */
+      FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx + ox * r,
+                         base + now + 0.04f, cz + oz * r);
+      int k, puffs = fxLowQuality(es) ? 1 : es->ultra ? 3 : 2;
+      memcpy(d->rgba, kConcrete, 4);
+      d->heading = fxRandom(es) * TWO_PI_F;
+      d->scale = 0.6f;
+      for (k = 0; k < puffs; k++) {
+        FxPuff *f = fxAddPuff(es, cx + ox * (r + 0.08f * (float)k),
+                              base + now + 0.06f,
+                              cz + oz * (r + 0.08f * (float)k), 0.22f, 0.25f,
+                              0.8f, kDust);
+        f->scale = 0.7f;
+      }
+    }
+    falls++;
+  }
+}
+
 /* Compares what stands on each square with the last look and starts what a
  * change in sight sets off. A square counts only if it has been in sight for
  * FX_LOOKS_SEEN looks and still is. One that has just come into sight is
@@ -4006,7 +4067,9 @@ static void fxBreakWall(Scene3dEntityState *es, int mx, int my,
 static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
                           const uint8_t *heights) {
   struct {
-    uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls */
+    uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls,
+                           4 a pillbox's wall is knocked down */
+    uint8_t from, to;   /* 4: the pillbox's armour before and after */
   } event[13];
   int x, y, events = 0, i;
   bool first = !es->haveKinds || om != es->kindMap || es->gap;
@@ -4021,6 +4084,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
     for (y = 0; y < MAP_ARRAY_SIZE; y++) {
       uint8_t before = es->kind[x][y];
       uint8_t was = (uint8_t)(before & FX_KIND_MASK);
+      uint8_t tileWas = es->lookTile[x][y];
       uint8_t kind = (uint8_t)scene3dGroundKindOfTile(om->tile[x][y]);
       bool live = kind != SCENE3D_GROUND_UNSEEN && fxInSight(om, x, y);
       int looks = (before & FX_KIND_LOOKS) / FX_KIND_LOOK;
@@ -4034,6 +4098,23 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       }
       es->kind[x][y] = (uint8_t)(kind | (live ? FX_KIND_LIVE : 0) |
                                  (looks * FX_KIND_LOOK));
+      es->lookTile[x][y] = om->tile[x][y];
+      if (kind == SCENE3D_GROUND_PILL && was == SCENE3D_GROUND_PILL && live &&
+          watched && tileWas != om->tile[x][y]) {
+        /* A pillbox in sight that has lost armour. */
+        int from = 0, to = 0;
+        if (scene3dGroundPillOfTile(tileWas, &from, NULL) &&
+            scene3dGroundPillOfTile(om->tile[x][y], &to, NULL) && to < from) {
+          i = events < 13 ? events : 12;
+          event[i].x = (uint8_t)x;
+          event[i].y = (uint8_t)y;
+          event[i].what = 4;
+          event[i].from = (uint8_t)from;
+          event[i].to = (uint8_t)to;
+          events++;
+        }
+        continue;
+      }
       if (es->ultra && !first && kind != was &&
           kind != SCENE3D_GROUND_UNSEEN && was != SCENE3D_GROUND_UNSEEN) {
         fxDropMarksOn(es, x, y);
@@ -4059,7 +4140,10 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   }
   if (events > 12) return;
   for (i = 0; i < events; i++) {
-    if (event[i].what == 1) {
+    if (event[i].what == 4) {
+      fxKnockPill(es, event[i].x, event[i].y, heights, event[i].from,
+                  event[i].to);
+    } else if (event[i].what == 1) {
       fxFellTrees(es, om, event[i].x, event[i].y, heights);
       fxScatter(es, om, heights, event[i].x, event[i].y,
                 (float)event[i].x + 0.5f, (float)event[i].y + 0.5f);
@@ -6301,6 +6385,42 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     memcpy(p->pos, d->pos, sizeof(p->pos));
     p->heading = d->heading;
     p->scale = d->scale;
+  }
+
+  /* Pieces knocked off a pillbox's wall: tipping off it outwards and
+     tumbling down beside it, lying a moment and sinking away. */
+  for (i = 0; i < FX_CHUNKS; i++) {
+    FxSpot *c = &es->chunk[i];
+    Scene3dPlacement *p;
+    float age, t, ground, ox, oz;
+    if (!c->used) continue;
+    age = es->clock - c->born;
+    if (age >= FX_CHUNK_LIFE) {
+      c->used = false;
+      continue;
+    }
+    if (age < 0.0f) age = 0.0f;
+    t = fxClamp01(age / FX_CHUNK_FALL);
+    ox = sinf(c->heading);
+    oz = -cosf(c->heading);
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_PILL_CHUNK, c->rgba);
+    p->pos[0] = c->pos[0] + ox * 0.26f * t;
+    p->pos[2] = c->pos[2] + oz * 0.26f * t;
+    ground = fxHeightAt(es, heights, p->pos[0], p->pos[2]);
+    /* Up a little off the wall and down beside it, faster as it goes. */
+    p->pos[1] = c->pos[1] + (ground - c->pos[1]) * t * t +
+                0.07f * sinf(t * 3.14159265f);
+    if (p->pos[1] < ground) p->pos[1] = ground;
+    p->heading = c->heading;
+    /* Tipping over outwards, nose down, and a little to one side. */
+    p->pitch = -1.9f * t;
+    p->roll = ((c->param & 1) ? 0.5f : -0.5f) * t;
+    p->scale = c->scale;
+    if (age > FX_CHUNK_FALL + 0.4f) {
+      p->pos[1] -= 0.10f * (age - FX_CHUNK_FALL - 0.4f) /
+                   (FX_CHUNK_LIFE - FX_CHUNK_FALL - 0.4f);
+    }
   }
 
   /* Parachutes that have come down: falling in behind the builder, lying

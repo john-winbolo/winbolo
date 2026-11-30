@@ -2047,6 +2047,9 @@ typedef struct Options {
                              felling the trees of the square it bursts on */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
+  bool        playPillKnock; /* in place of the play: the player's tank
+                                firing three times at a pillbox, its wall
+                                knocked down at each hit */
   bool        blackout;   /* the picture drawn as the game's view draws a
                              player waiting to come back: nothing of the
                              world */
@@ -2205,6 +2208,9 @@ static int usage(void) {
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
           "       unless --damage holds it\n"
+          "       --pill-knock the player's tank firing three times at\n"
+          "       the pillbox south of it, its armour going down 3 at\n"
+          "       each hit\n"
           "       --blackout draws the picture as the game's view draws a\n"
           "       player waiting to come back: nothing of the world\n"
           "       --sync-chunks builds the chunks a play changes on the\n"
@@ -2281,6 +2287,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playCapture = false;
   o->playPillFire = false;
   o->blackout = false;
+  o->playPillKnock = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2397,6 +2404,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--pill-knock") == 0) {
+      o->playPillKnock = true;
       continue;
     }
     if (strcmp(arg, "--blackout") == 0) {
@@ -3819,6 +3830,77 @@ static void pillFireLists(float t, screenTanks *tanks,
   damage[0] = 0.10f + 0.075f * (float)hits;
 }
 
+/* The --pill-knock play: the player's tank stands north of the enemy
+ * pillbox at (PILL_FIRE_X, PILL_FIRE_Y) facing south and fires at it at each
+ * of kPillKnockAt, a shell going south at the game's 0.125 of a square a
+ * tick and bursting on the pillbox's north side, which takes
+ * PILL_KNOCK_ARMOUR off the pillbox's armour in the map at each hit (a
+ * number for the play, not the game's). Returns true when the map changed
+ * at this step. */
+#define PILL_KNOCK_TANK   42.6f
+#define PILL_KNOCK_ARMOUR 3
+/* Late enough that the 3D view has had the pillbox in sight for a while. */
+static const float kPillKnockAt[PILL_FIRE_SHOTS] = { 1.00f, 1.80f, 2.60f };
+static bool pillKnockLists(float t, float step, ShotMap *map,
+                           screenTanks *tanks,
+                           struct screenBulletsObj shot[6],
+                           screenBullets *bullets, float self[3]) {
+  const float tick = DRIVE_TICK, speed = 0.125f;
+  const float from = PILL_KNOCK_TANK + 0.55f;
+  const float face = (float)PILL_FIRE_Y + 0.12f;
+  int b = 0, hits = 0, armour;
+  bool changed = false;
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  self[0] = (float)PILL_FIRE_X + 0.5f;
+  self[1] = PILL_KNOCK_TANK;
+  self[2] = 3.14159265f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 128;
+  tanks->pos[0].frame = TANK_SELF_8;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  for (int i = 0; i < PILL_FIRE_SHOTS; i++) {
+    int ticks = (int)floorf((t - kPillKnockAt[i]) / tick);
+    int flying = (int)ceilf((face - from) / speed);
+    if (t < kPillKnockAt[i]) continue;
+    if (ticks < flying) {
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy, self[0],
+                from + speed * (float)ticks);
+      shot[b].frame = SHELL_DIR8;
+      shot[b].angle = 128;
+      b++;
+      continue;
+    }
+    hits++;
+    {
+      BYTE frame = playBangFrame(t - kPillKnockAt[i] - (float)flying * tick);
+      if (frame == 0) continue;
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                floorf((self[0] - 0.5f) * 16.0f) / 16.0f,
+                floorf((face - 0.5f) * 16.0f) / 16.0f);
+      shot[b].frame = frame;
+      b++;
+    }
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+  armour = 15 - PILL_KNOCK_ARMOUR * hits;
+  {
+    uint8_t want = armour >= 15 ? PILL_EVIL_15 : (uint8_t)(PILL_EVIL_0 - armour);
+    if (map->item[PILL_FIRE_X][PILL_FIRE_Y] != want) {
+      map->item[PILL_FIRE_X][PILL_FIRE_Y] = want;
+      changed = true;
+    }
+  }
+  (void)step;
+  return changed;
+}
+
 /* How far the flag of the base model the play's ground is built with comes
  * down, as the game's view measures it. */
 static float captureFlagDrop(void) {
@@ -4308,6 +4390,10 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
+      lgms = NULL;
+    } else if (o->playPillKnock) {
+      changed = pillKnockLists(t, o->playStep, map, &tanks, shot, &bullets,
+                               self);
       lgms = NULL;
     } else if (o->playCapture) {
       captureLists(t, o->playStep, map, &tanks, self);

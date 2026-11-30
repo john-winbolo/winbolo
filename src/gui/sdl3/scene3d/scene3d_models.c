@@ -2394,7 +2394,7 @@ bool scene3dModelBuilder(Scene3dMesh *out, const uint8_t team[4],
  * `hurt`, 0 whole to 1 dead. The pieces go one at a time, each down to a
  * stump, in an order that takes them from all round: how many still stand is
  * how much armour is left, and a dead pillbox is a ring of stumps. */
-static float pillWallTop(int piece, float hurt) {
+float scene3dModelPillWallTop(int piece, float hurt) {
   static const int kTurn[8] = { 2, 6, 0, 4, 7, 3, 1, 5 };
   float stump = 0.07f + 0.035f * (float)(piece % 3);
   float gone = hurt * 8.0f - (float)kTurn[piece & 7];
@@ -2443,7 +2443,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
                                    8, PI_F / 8.0f, skirtCol, SCENE3D_CAP_END);
   for (i = 0; i < 8 && ok; i++) {
     float wedge[3][2];
-    float top = pillWallTop(i, hurt);
+    float top = scene3dModelPillWallTop(i, hurt);
     uint8_t col[4];
     /* Alternate pieces a shade apart so the breaks read from a distance. */
     if (i & 1) {
@@ -2466,7 +2466,7 @@ bool scene3dModelPill(Scene3dMesh *out, const uint8_t colour[4], int damage) {
     static const float kOut[4][2] = {
       { 1.0f, 0.0f }, { 0.0f, 1.0f }, { -1.0f, 0.0f }, { 0.0f, -1.0f }
     };
-    float top = pillWallTop(kPiece[i], hurt);
+    float top = scene3dModelPillWallTop(kPiece[i], hurt);
     float reach = radius * 0.92388f;
     float cx = kOut[i][0] * reach, cz = kOut[i][1] * reach;
     float hx = kOut[i][0] != 0.0f ? 0.012f : 0.10f;
@@ -3311,6 +3311,24 @@ bool scene3dModelCanopy(Scene3dMesh *out, int stage) {
     }
   }
   return ok;
+}
+
+bool scene3dModelPillChunk(Scene3dMesh *out, const uint8_t colour[4]) {
+  /* The piece's outline from above: the wall's outer face along the north
+     edge, narrowing in towards the pillbox's middle, as a wedge of the
+     wall is; and a smaller lump broken off its top. */
+  static const float kOutline[4][2] = {
+    { -0.13f, -0.12f }, { -0.06f, 0.10f }, { 0.07f, 0.10f }, { 0.14f, -0.12f }
+  };
+  static const float kLump[4][2] = {
+    { -0.07f, -0.09f }, { -0.03f, 0.05f }, { 0.05f, 0.04f }, { 0.08f, -0.10f }
+  };
+  const float h = SCENE3D_PILL_CHUNK_HEIGHT;
+  uint8_t dark[4];
+  if (colour == NULL) colour = kGrey;
+  darken(dark, colour, 0.18f);
+  return addOutlineY(out, kOutline, 4, 0.0f, h * 0.72f, colour) &&
+         addOutlineY(out, kLump, 4, h * 0.72f, h, dark);
 }
 
 bool scene3dModelRipple(Scene3dMesh *out, int param) {
@@ -5226,8 +5244,8 @@ static bool fmAppendEffects(Scene3dMesh *out, const Scene3dMesh *src) {
  * the compass), its walls leaning in from FP_FOOT at the apron to FP_TOP at
  * FP_WALL, under a roof slab to FP_ROOF and a cupola to about where the
  * plain pillbox's cap reaches. Each of the eight wall pieces is two columns,
- * which come down in the plain pillbox's order (pillWallTop), each a little
- * apart from the other, to jagged stumps. */
+ * which come down in the plain pillbox's order (scene3dModelPillWallTop),
+ * each a little apart from the other, to jagged stumps. */
 #define FP_FOOT   0.385f /* the casemate's corners at the apron */
 #define FP_TOP    0.362f /* and at the top of the wall */
 #define FP_IN     0.300f /* the inside of the wall */
@@ -5251,8 +5269,8 @@ static float fpReach(float y) {
 }
 
 /* How far a column of wall piece `piece` has come down, 0 standing to 1 a
- * stump: the pieces in pillWallTop's order, each column a little before or
- * after the other. */
+ * stump: the pieces in scene3dModelPillWallTop's order, each column a
+ * little before or after the other. */
 static float fpColumnGone(int piece, int c, float hurt) {
   static const int kTurn[8] = { 2, 6, 0, 4, 7, 3, 1, 5 };
   float gone = fmUnit(hurt * 8.0f - (float)kTurn[piece & 7]);
@@ -6843,6 +6861,9 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       if (param >= SCENE3D_CANOPY &&
           param < SCENE3D_CANOPY + SCENE3D_CANOPY_STAGES) {
         return scene3dModelCanopy(out, param - SCENE3D_CANOPY);
+      }
+      if (param == SCENE3D_PILL_CHUNK) {
+        return scene3dModelPillChunk(out, colour);
       }
       if (param >= SCENE3D_DEBRIS_STAGES && param < SCENE3D_THROWN_PARAMS) {
         int which = param - SCENE3D_DEBRIS_STAGES;

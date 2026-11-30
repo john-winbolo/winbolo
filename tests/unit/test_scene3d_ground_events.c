@@ -18,7 +18,8 @@
 /*********************************************************
  * What the 3D view's entity builder (scene3d_entities.c)
  * plays when it sees something arrive or change on the
- * ground: a builder landing from his parachute.
+ * ground: a builder landing from his parachute and a
+ * pillbox losing armour.
  *********************************************************/
 
 #include <math.h>
@@ -206,6 +207,147 @@ int run_scene3d_entities_landing(void) {
     count = eventsBuild(out, &lgms, om, 0.05f);
     UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_BUILDER) == 1);
     scene3dEntitiesSetEffects(true);
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+/* Builds with no lists for long enough that every square in sight has been
+ * looked at often enough for a change to it to count. */
+static void eventsSettle(Scene3dPlacement *out, const OverviewMap *om) {
+    int i;
+    for (i = 0; i < 8; i++) eventsBuild(out, NULL, om, 0.2f);
+}
+
+static int eventsChunks(const Scene3dPlacement *out, int count) {
+    int i, n = 0;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_DEBRIS &&
+            out[i].param == SCENE3D_PILL_CHUNK) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The pieces of a pillbox's wall that come down between armour `from` and
+ * `to`, as the entity builder counts them. */
+static int eventsPiecesLost(int from, int to) {
+    int i, n = 0;
+    for (i = 0; i < 8; i++) {
+        float was = scene3dModelPillWallTop(i, (15.0f - (float)from) / 15.0f);
+        float now = scene3dModelPillWallTop(i, (15.0f - (float)to) / 15.0f);
+        if (was - now >= 0.04f) n++;
+    }
+    return n;
+}
+
+static uint8_t eventsPillTile(int armour) {
+    return armour >= 15 ? PILL_EVIL_15 : (uint8_t)(PILL_EVIL_0 - armour);
+}
+
+/* A pillbox in sight that loses armour has the top of each piece of its
+ * wall that comes down knocked off, tumbling off it outwards and down to
+ * the ground; one out of sight, one just come into sight, one first seen
+ * after a reset and one mended play nothing. */
+int run_scene3d_entities_pill_knock(void) {
+    OverviewMap *om = eventsMap();
+    static Scene3dPlacement out[EVENTS_OUT];
+    int count, i, most = 0, want;
+    float firstY = -1.0f, lastY = 100.0f;
+    bool outward = true;
+
+    UT_ASSERT(om != NULL);
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+    want = eventsPiecesLost(15, 12);
+    UT_ASSERT(want >= 1 && want <= 3);
+
+    scene3dEntitiesReset();
+    om->tile[60][60] = eventsPillTile(15);
+    om->generation++;
+    eventsSettle(out, om);
+    om->tile[60][60] = eventsPillTile(12);
+    om->generation++;
+    for (i = 0; i < 40; i++) {
+        int k, n;
+        count = eventsBuild(out, NULL, om, 0.05f);
+        n = eventsChunks(out, count);
+        if (n > most) most = n;
+        if (i == 0) {
+            UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_PUFF) > 0);
+        }
+        for (k = 0; k < count; k++) {
+            float dx, dz;
+            if (out[k].kind != SCENE3D_MODEL_DEBRIS ||
+                out[k].param != SCENE3D_PILL_CHUNK) {
+                continue;
+            }
+            dx = out[k].pos[0] - 60.5f;
+            dz = out[k].pos[2] - 60.5f;
+            /* Off the wall, never inside it, and facing away from the
+               middle. */
+            outward = outward && dx * dx + dz * dz > 0.2f * 0.2f &&
+                      dx * sinf(out[k].heading) - dz * cosf(out[k].heading) >
+                          0.0f;
+            if (firstY < 0.0f) firstY = out[k].pos[1];
+            lastY = out[k].pos[1];
+        }
+        if (i > 5 && n == 0) break;
+    }
+    UT_ASSERT_MSG(most == want, "%d pieces fell, %d wanted", most, want);
+    UT_ASSERT(outward);
+    /* From the top of the stump down to the ground and into it. */
+    UT_ASSERT(firstY > 0.05f && lastY <= 0.0f);
+    UT_ASSERT(i < 40);
+
+    /* Out of sight: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = eventsPillTile(15);
+    om->generation++;
+    eventsSettle(out, om);
+    om->flags[60][60] = OVERVIEW_F_LIVE;
+    om->tile[60][60] = eventsPillTile(12);
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(eventsChunks(out, count) == 0);
+    }
+    /* Just come back into sight, damaged while out of it: nothing. */
+    om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+    om->tile[60][60] = eventsPillTile(9);
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(eventsChunks(out, count) == 0);
+    }
+
+    /* Changed straight after a reset, before it has been looked at long
+     * enough: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = eventsPillTile(15);
+    om->generation++;
+    eventsBuild(out, NULL, om, 0.05f);
+    om->tile[60][60] = eventsPillTile(12);
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(eventsChunks(out, count) == 0);
+    }
+
+    /* Mended: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = eventsPillTile(6);
+    om->generation++;
+    eventsSettle(out, om);
+    om->tile[60][60] = eventsPillTile(12);
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(eventsChunks(out, count) == 0);
+    }
 
     scene3dEntitiesReset();
     free(om);
