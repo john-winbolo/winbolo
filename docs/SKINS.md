@@ -1535,7 +1535,10 @@ water; these are drawn in both looks, at every quality:
   `FxStreamer`, the chimneys' `FxSmokeChimney`, and at ultra quality the
   puff out of a pillbox's slit as it fires, `FxPillGunSmoke`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
   `FxDustRoad`, `FxDustEarth`, `FxDustFloor`, `FxBits...`, `FxLeafGreen`,
-  `FxLeafAutumn`, `FxChar`); water (`FxWake`, `FxWakeFoam`, `FxSpray`,
+  `FxLeafAutumn`, `FxChar`); a builder's parachute falling in round him as
+  he lands (`FxChuteCloth`, `FxChuteStripe`, its cloth and the stripes
+  between, which a skin whose `builder_chute.glb` is of other colours names
+  to match it); water (`FxWake`, `FxWakeFoam`, `FxSpray`,
   `FxSplashFoam`, `FxSplashSpray`, `FxSplashMist`, `FxRipple`,
   `FxRippleTrough`); and the marks left on the ground (`TrackGrass`,
   `TrackSwamp`, `TrackRubble`, `Tread`, `TreadFloor`, `TreadGrit`,

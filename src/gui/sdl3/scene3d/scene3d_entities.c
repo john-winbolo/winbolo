@@ -354,6 +354,14 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_FELL_STANDS   1     /* a felled spot's rgba[2]: a stump, which
                                   does not fall */
 #define FX_DEBRIS_LIFE   0.65f
+#define FX_CANOPIES      4     /* parachutes coming down at once */
+#define FX_LAND_DROP     0.25f /* seconds a builder that has landed is drawn
+                                  coming down the last of the way under his
+                                  parachute */
+#define FX_CANOPY_FALL   0.5f  /* and his parachute then takes to fall in
+                                  round him */
+#define FX_CANOPY_LIE    0.6f  /* to lie on the ground */
+#define FX_CANOPY_LIFE   1.4f  /* and until it has sunk away */
 #define FX_RIPPLE_LIFE   1.8f
 #define FX_RIPPLE_FROM   0.18f /* how big a ring starts, of how big it ends */
 #define FX_SHAKE_REACH   7.0f  /* an explosion further off shakes nothing */
@@ -906,6 +914,7 @@ struct Scene3dEntityState {
   FxSpot   felled[FX_FELLED];
   FxSpot   leaves[FX_LEAVES];
   FxSpot   debris[FX_DEBRIS];
+  FxSpot   canopy[FX_CANOPIES];
   FxSpot   ripple[FX_RIPPLES];
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
@@ -930,6 +939,10 @@ struct Scene3dEntityState {
     float dustAt;  /* walked, at its last puff of dust */
     bool  knowsTile; /* tile is what stood on the square (tileX, tileY) it
                         was on in the last build */
+    bool  chute;     /* drawn under his parachute in the last build */
+    float landedAt;  /* the clock when he was seen to land, 0 for none or
+                        once his parachute has come down */
+    float landHeading; /* the way he faced as he came in */
     uint8_t tileX, tileY, tile;
   } builder[FX_BUILDERS];
   const OverviewMap *tileMap; /* the map the builders' tiles were read from */
@@ -1230,6 +1243,8 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
   }
   at = fxKeys(out, max, at, SCENE3D_MODEL_SPARKS, 0, SCENE3D_SPARK_STAGES,
               plain);
+  at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_CANOPY,
+              SCENE3D_CANOPY_STAGES, plain);
   at = fxKeys(out, max, at, SCENE3D_MODEL_RIPPLE, 0, SCENE3D_RIPPLE_PARAMS,
               plain);
   if (ultra) {
@@ -1410,6 +1425,8 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_FELLED; i++) es->felled[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_CANOPIES; i++) es->canopy[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < MAX_TANKS; i++) {
@@ -1463,8 +1480,12 @@ static void fxForget(Scene3dEntityState *es, bool keepSelf) {
      leaves no second mark and starts nothing. Where a fireball has been is
      kept too, so the rest of its trail is still placed as its trail. */
   for (i = 0; i < FX_BANGS; i++) es->bang[i].fresh = false;
-  /* What stood under each builder is not compared across the pause. */
-  for (i = 0; i < FX_BUILDERS; i++) es->builder[i].knowsTile = false;
+  /* What stood under each builder is not compared across the pause, nor
+     whether he was under his parachute. */
+  for (i = 0; i < FX_BUILDERS; i++) {
+    es->builder[i].knowsTile = false;
+    es->builder[i].chute = false;
+  }
   es->shellCount = 0;
   es->listedCount = 0;
   es->started = false;
@@ -4158,6 +4179,77 @@ static void fxBuilderDust(Scene3dEntityState *es, const float *walked,
   d->thin = 0.40f;
 }
 
+/* Dust kicked up off the ground at (x, y, z) by something coming down on
+ * it: `count` puffs round it, `reach` squares out, in the dust every
+ * quality draws, one less at low quality, and at ultra quality as many
+ * again of the dust of the ground it is, low and wide. On water, rings of
+ * ripples instead. */
+static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
+                          Scene3dGroundKind kind, int count, float reach) {
+  const uint8_t *colour = NULL;
+  int i;
+  switch (kind) {
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+    case SCENE3D_GROUND_BOAT:
+      fxSpot(es, es->ripple, FX_RIPPLES, x, y + SCENE3D_RIVER_LEVEL, z);
+      return;
+    case SCENE3D_GROUND_GRASS:
+      colour = kEarthDust;
+      break;
+    case SCENE3D_GROUND_FOREST:
+      colour = kFloorDust;
+      break;
+    case SCENE3D_GROUND_SWAMP:
+      colour = kMud;
+      break;
+    case SCENE3D_GROUND_ROAD:
+    case SCENE3D_GROUND_RUBBLE:
+    case SCENE3D_GROUND_CRATER:
+      colour = kRoadDust;
+      break;
+    default:
+      colour = kDust;
+      break;
+  }
+  if (fxLowQuality(es) && count > 1) count--;
+  for (i = 0; i < count; i++) {
+    float turn = ((float)i + 0.3f * fxRandom(es)) * TWO_PI_F / (float)count;
+    FxPuff *d = fxAddPuff(es, x + sinf(turn) * reach, y + 0.05f,
+                          z - cosf(turn) * reach, 0.12f, 0.30f, 0.8f,
+                          kind == SCENE3D_GROUND_SWAMP ? kMud : kDust);
+    d->scale = 0.6f;
+  }
+  for (i = 0; es->ultra && i < count; i++) {
+    float turn = ((float)i + 0.5f) * TWO_PI_F / (float)count;
+    FxPuff *d = fxAddDust(es, x + sinf(turn) * reach * 1.4f, y + 0.01f,
+                          z - cosf(turn) * reach * 1.4f, 0.05f, 0.16f, 1.0f,
+                          colour);
+    d->scale = 0.34f;
+    d->thin = 0.35f;
+  }
+}
+
+/* A builder on foot who was under his parachute in the last build has just
+ * landed. For FX_LAND_DROP he is drawn coming down the last of the way under
+ * it; then his parachute falls in round him (fxLandedDown). */
+static void fxLanded(Scene3dEntityState *es, int slot, float heading) {
+  es->builder[slot].landedAt = es->clock > 0.0f ? es->clock : 1e-6f;
+  es->builder[slot].landHeading = heading;
+}
+
+/* The landing's drop is over: the parachute falls in behind him where he
+ * stands, and dust is kicked up round his feet. */
+static void fxLandedDown(Scene3dEntityState *es, int slot,
+                         const Scene3dPlacement *p, Scene3dGroundKind kind) {
+  FxSpot *c = fxSpot(es, es->canopy, FX_CANOPIES, p->pos[0], p->pos[1],
+                     p->pos[2]);
+  c->heading = es->builder[slot].landHeading;
+  c->scale = 1.0f;
+  es->builder[slot].landedAt = 0.0f;
+  fxGroundPuffs(es, p->pos[0], p->pos[1], p->pos[2], kind, 3, 0.12f);
+}
+
 /* ---- building ---- */
 
 /* What a builder has made of a square that was `before` and is now `after`,
@@ -5749,7 +5841,35 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       fxClearing(es, x, z, SCENE3D_CLEARING_BUILDER);
       if (!effects) continue;
       slot = fxBuilder(es, p, dt);
-      if (slot < 0 || om == NULL) continue;
+      if (slot < 0) continue;
+      {
+        /* Landed from his parachute, seen to: he comes down the last of the
+           way and it falls in round him. */
+        bool wasChute = es->builder[slot].chute;
+        es->builder[slot].chute = !onFoot;
+        if (!onFoot) {
+          es->builder[slot].landedAt = 0.0f;
+        } else if (wasChute && !es->gap && om != NULL &&
+                   fxInSight(om, (int)x, (int)z)) {
+          fxLanded(es, slot, p->heading);
+        }
+        if (onFoot && es->builder[slot].landedAt > 0.0f) {
+          float age = es->clock - es->builder[slot].landedAt;
+          if (age < FX_LAND_DROP) {
+            float left = 1.0f - age / FX_LAND_DROP;
+            p->kind = SCENE3D_MODEL_BUILDER_CHUTE;
+            p->param = 0;
+            p->heading = es->builder[slot].landHeading;
+            p->pos[1] += SCENE3D_CHUTE_HEIGHT * left;
+            p->roll = 0.10f * left * sinf(es->clock * 2.3f + (float)slot);
+            p->pitch = 0.06f * left * sinf(es->clock * 1.7f + 1.0f +
+                                           (float)slot);
+          } else {
+            fxLandedDown(es, slot, p, kindAt(om, x, z));
+          }
+        }
+      }
+      if (om == NULL) continue;
       if (onFoot) {
         /* The square under him changed while he stood on it: he has built
            something there. Both are on the player's screen. */
@@ -6181,6 +6301,33 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     memcpy(p->pos, d->pos, sizeof(p->pos));
     p->heading = d->heading;
     p->scale = d->scale;
+  }
+
+  /* Parachutes that have come down: falling in behind the builder, lying
+     on the ground a moment and sinking away. */
+  for (i = 0; i < FX_CANOPIES; i++) {
+    FxSpot *c = &es->canopy[i];
+    Scene3dPlacement *p;
+    float age;
+    int stage;
+    if (!c->used) continue;
+    age = es->clock - c->born;
+    if (age >= FX_CANOPY_LIFE) {
+      c->used = false;
+      continue;
+    }
+    if (age < 0.0f) age = 0.0f;
+    stage = (int)(age / FX_CANOPY_FALL * (float)(SCENE3D_CANOPY_STAGES - 1) +
+                  0.5f);
+    if (stage > SCENE3D_CANOPY_STAGES - 1) stage = SCENE3D_CANOPY_STAGES - 1;
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_DEBRIS,
+                SCENE3D_CANOPY + stage, kScene3dColourPlain);
+    memcpy(p->pos, c->pos, sizeof(p->pos));
+    p->heading = c->heading;
+    if (age > FX_CANOPY_FALL + FX_CANOPY_LIE) {
+      p->pos[1] -= 0.06f * (age - FX_CANOPY_FALL - FX_CANOPY_LIE) /
+                   (FX_CANOPY_LIFE - FX_CANOPY_FALL - FX_CANOPY_LIE);
+    }
   }
 
   for (i = 0; i < FX_SPARKS; i++) {

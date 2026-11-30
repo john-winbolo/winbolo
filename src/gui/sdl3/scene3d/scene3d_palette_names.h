@@ -205,7 +205,9 @@
 #define SCENE3D_PALI_SHORE_ROCK_COOL      163
 #define SCENE3D_PALI_FX_SMOKE_CHIMNEY     164
 #define SCENE3D_PALI_FX_PILL_GUN_SMOKE    165
-#define SCENE3D_PAL_COLOURS 166
+#define SCENE3D_PALI_FX_CHUTE_CLOTH       166
+#define SCENE3D_PALI_FX_CHUTE_STRIPE      167
+#define SCENE3D_PAL_COLOURS 168
 /* The colours the shaders read, the first of them; the rest are the
  * builders' alone. */
 #define SCENE3D_PAL_SHADER_COLOURS 61
@@ -377,7 +379,9 @@
   X(SHORE_ROCK, "ShoreRock", SCENE3D_PAL_SHORE_ROCK) \
   X(SHORE_ROCK_COOL, "ShoreRockCool", SCENE3D_PAL_SHORE_ROCK_COOL) \
   X(FX_SMOKE_CHIMNEY, "FxSmokeChimney", SCENE3D_PAL_FX_SMOKE_CHIMNEY) \
-  X(FX_PILL_GUN_SMOKE, "FxPillGunSmoke", SCENE3D_PAL_FX_PILL_GUN_SMOKE)
+  X(FX_PILL_GUN_SMOKE, "FxPillGunSmoke", SCENE3D_PAL_FX_PILL_GUN_SMOKE) \
+  X(FX_CHUTE_CLOTH, "FxChuteCloth", SCENE3D_PAL_FX_CHUTE_CLOTH) \
+  X(FX_CHUTE_STRIPE, "FxChuteStripe", SCENE3D_PAL_FX_CHUTE_STRIPE)
 
 /* ---- the numbers: each its place among the palette's numbers, a
  * three-number entry (LightKey, LightFill) taking three places ---- */

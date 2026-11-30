@@ -3243,6 +3243,76 @@ bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage) {
   return ok;
 }
 
+bool scene3dModelCanopy(Scene3dMesh *out, int stage) {
+  /* The dome's shape in the air, as scene3dModelBuilderPose's canopy: its
+     rings from the vent down to the skirt, by angle from the top. */
+  enum { GORES = 12, RINGS = 5 };
+  static const float kPhi[RINGS] = { 0.0f, 0.45f, 0.86f, 1.20f, 1.48f };
+  const float ra = 0.31f, rb = 0.23f, yc = 0.58f;
+  const uint8_t *cloth = fxColour(SCENE3D_PALI_FX_CHUTE_CLOTH);
+  const uint8_t *stripe = fxColour(SCENE3D_PALI_FX_CHUTE_STRIPE);
+  uint8_t clothIn[4], stripeIn[4];
+  float ring[RINGS][GORES][3], inside[3];
+  float down, c;
+  bool ok = true;
+  int g, r;
+
+  if (stage < 0) stage = 0;
+  if (stage >= SCENE3D_CANOPY_STAGES) stage = SCENE3D_CANOPY_STAGES - 1;
+  /* How far it has come down, 0 in the air to 1 lying flat; eased so the
+     dome holds for a moment and then sags quickly. */
+  c = (float)stage / (float)(SCENE3D_CANOPY_STAGES - 1);
+  down = c * c * (3.0f - 2.0f * c);
+  darken(clothIn, cloth, 0.30f);
+  darken(stripeIn, stripe, 0.30f);
+  for (r = 0; r < RINGS; r++) {
+    for (g = 0; g < GORES; g++) {
+      float th = (float)g / (float)GORES * 2.0f * PI_F;
+      float spread = ra * sinf(kPhi[r]);
+      float rise = rb * cosf(kPhi[r]);
+      /* Folds: the cloth bunches between its seams as it settles, more
+         towards its skirt. */
+      float fold = 0.035f * down * (0.4f + 0.6f * (float)r / (RINGS - 1)) *
+                   (0.5f + 0.5f * sinf(3.0f * th + 1.7f * (float)r));
+      float *p = ring[r][g];
+      /* It tips over backwards as it falls and lies in a long heap behind
+         him: narrower across, longer behind, the top, which the last of
+         the air pulls, furthest off. */
+      p[0] = spread * cosf(th) * (1.0f - 0.30f * down);
+      p[2] = spread * sinf(th) * (1.0f + 0.55f * down) +
+             down * (0.42f + 0.38f * (rise / rb));
+      p[1] = (yc - 0.58f * down) + rise * (1.0f - 0.95f * down) + fold;
+      if (p[1] < 0.012f) p[1] = 0.012f;
+    }
+  }
+  /* A point inside the cloth, which the outside faces away from: the dome's
+     middle in the air, sinking under the ground as it flattens. */
+  inside[0] = 0.0f;
+  inside[1] = yc * (1.0f - down) - 0.40f * down;
+  inside[2] = 0.55f * down;
+  for (g = 0; g < GORES && ok; g++) {
+    int h = (g + 1) % GORES;
+    const uint8_t *out1 = (g & 1) ? stripe : cloth;
+    const uint8_t *in1 = (g & 1) ? stripeIn : clothIn;
+    for (r = 0; r + 1 < RINGS && ok; r++) {
+      const float *a = ring[r][g], *b = ring[r][h];
+      const float *d = ring[r + 1][g], *e = ring[r + 1][h];
+      float away[3];
+      int k;
+      for (k = 0; k < 3; k++) {
+        away[k] = (a[k] + b[k] + d[k] + e[k]) * 0.5f - inside[k];
+      }
+      if (r > 0) {
+        ok = addTriAwayFrom(out, a, b, e, inside, out1) &&
+             addTriAwayFrom(out, a, b, e, away, in1);
+      }
+      ok = ok && addTriAwayFrom(out, a, e, d, inside, out1) &&
+           addTriAwayFrom(out, a, e, d, away, in1);
+    }
+  }
+  return ok;
+}
+
 bool scene3dModelRipple(Scene3dMesh *out, int param) {
   const uint8_t *kWhite = fxColour(SCENE3D_PALI_FX_RIPPLE);
   const uint8_t *kTrough = fxColour(SCENE3D_PALI_FX_RIPPLE_TROUGH);
@@ -6769,6 +6839,10 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
       if (param >= SCENE3D_STREAMERS &&
           param < SCENE3D_STREAMERS + SCENE3D_STREAMER_STAGES) {
         return streamersFlying(out, param - SCENE3D_STREAMERS);
+      }
+      if (param >= SCENE3D_CANOPY &&
+          param < SCENE3D_CANOPY + SCENE3D_CANOPY_STAGES) {
+        return scene3dModelCanopy(out, param - SCENE3D_CANOPY);
       }
       if (param >= SCENE3D_DEBRIS_STAGES && param < SCENE3D_THROWN_PARAMS) {
         int which = param - SCENE3D_DEBRIS_STAGES;

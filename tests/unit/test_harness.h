@@ -5648,6 +5648,9 @@ int run_scene3d_entities_points(void);
 int run_scene3d_entities_birds(void);
 int run_scene3d_entities_smoke(void);
 int run_scene3d_entities_own_smoke(void);
+/* What the entity builder plays when something arrives or changes on the
+ * ground (test_scene3d_ground_events.c). */
+int run_scene3d_entities_landing(void);
 /* A pillbox firing and a tank hit (test_scene3d_pill_fire.c). */
 int run_scene3d_pill_fire_pairing(void);
 int run_scene3d_pill_fire_hit(void);

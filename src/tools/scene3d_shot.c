@@ -2176,7 +2176,9 @@ static int usage(void) {
           "       player's own tank; --sink blows up the ally on its\n"
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
-          "       on a square ahead of the tank instead; --drive plays\n"
+          "       on a square ahead of the tank instead, and --build land\n"
+          "       the builder landing from his parachute by the tank and\n"
+          "       walking back to it; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
           "       shot at instead; with --eye the camera stays put;\n"
           "       --wade plays a tank wading into a river and firing, and\n"
@@ -2574,7 +2576,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     } else if (strcmp(arg, "--build") == 0) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
-          strcmp(value, "road") != 0 && strcmp(value, "trees") != 0) {
+          strcmp(value, "road") != 0 && strcmp(value, "trees") != 0 &&
+          strcmp(value, "land") != 0) {
         return false;
       }
       o->build = value;
@@ -3609,9 +3612,58 @@ static bool hitsLists(float t, float step, float x, float z, ShotMap *map,
  * the square becomes what --build names the moment he reaches its middle, as
  * it does in the game, he stands there BUILD_STAND seconds and then walks
  * back. Returns true when the map changed at this step. */
+/* --build land: the player's builder comes in under his parachute from the
+ * north west at the game's speed (lgm_helicopter_speed, 3 world units a
+ * tick), lands LAND_AT seconds in on the grass north west of the tank, and
+ * walks back to it. The list gives a builder on the helicopter frame half a
+ * square up and left of where he is, as the game does. */
+#define LAND_X     40.3f
+#define LAND_Z     39.6f
+#define LAND_AT    1.2f
+#define LAND_SPEED (3.0f * 50.0f / 256.0f) /* squares a second */
+static void landLists(float t, screenTanks *tanks, struct screenLgmObj lgm[2],
+                      float self[3]) {
+  const float walkTo[2] = {41.5f, 41.2f};
+  const float go = 0.7071f;
+  memset(tanks, 0, sizeof *tanks);
+  memset(lgm, 0, 2 * sizeof lgm[0]);
+  self[0] = walkTo[0];
+  self[1] = walkTo[1];
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_2;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (t < LAND_AT) {
+    float back = (LAND_AT - t) * LAND_SPEED * go;
+    playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
+              LAND_X - back - 0.5f, LAND_Z - back - 0.5f);
+    lgm[0].frame = LGM3;
+    return;
+  }
+  {
+    /* Then on foot, after a moment's stand, back to the tank. */
+    float dx = walkTo[0] - LAND_X, dz = walkTo[1] - LAND_Z;
+    float d = sqrtf(dx * dx + dz * dz);
+    float walked = t < LAND_AT + 0.3f ? 0.0f
+                                      : (t - LAND_AT - 0.3f) * BUILD_WALK;
+    if (walked >= d - 0.2f) return; /* in the tank: off the list */
+    playPlace(&lgm[0].mx, &lgm[0].my, &lgm[0].wx, &lgm[0].wy,
+              LAND_X + dx / d * walked - 1.0f / 32.0f,
+              LAND_Z + dz / d * walked - 1.0f / 32.0f);
+    lgm[0].frame = (BYTE)(walked > 0.0f ? (int)(t * 50.0f) % 3 : 0);
+  }
+}
+
 static bool buildLists(float t, float step, const char *what, ShotMap *map,
                        screenTanks *tanks, struct screenLgmObj lgm[2],
                        float self[3]) {
+  if (strcmp(what, "land") == 0) {
+    landLists(t, tanks, lgm, self);
+    return false;
+  }
   const float there = (float)BUILD_SQUARE_Y + 0.5f;
   const float arrive = (BUILD_FROM_Z - there) / BUILD_WALK;
   const float leave = arrive + BUILD_STAND;

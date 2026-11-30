@@ -5684,6 +5684,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_freecam.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
+    tests/unit/test_scene3d_ground_events.c
     tests/unit/test_scene3d_inset.c
     tests/unit/test_scene3d_reveal.c
     tests/unit/test_scene3d_flags.c
@@ -8826,6 +8827,7 @@ set(_unit_test_names
     scene3d_entities_birds
     scene3d_entities_smoke
     scene3d_entities_own_smoke
+    scene3d_entities_landing
     scene3d_pill_fire_pairing
     scene3d_pill_fire_hit
     scene3d_pill_fire_limits

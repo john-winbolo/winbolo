@@ -327,6 +327,10 @@
 #define SCENE3D_PAL_FX_SMOKE_CHIMNEY     196, 190, 182
 /* the puff out of a pillbox's slit as it fires, at ultra */
 #define SCENE3D_PAL_FX_PILL_GUN_SMOKE    186, 180, 170
+/* a builder's parachute coming down round him as he lands: its cloth and
+ * the stripes between, as the built-in builder's parachute has them */
+#define SCENE3D_PAL_FX_CHUTE_CLOTH       242, 240, 230
+#define SCENE3D_PAL_FX_CHUTE_STRIPE      228, 100, 48
 
 /* The small things on the plain look's ground, and the plain look's
  * buildings' and ground's bits (scene3d_ground.c). Each goes with the

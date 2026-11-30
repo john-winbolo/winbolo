@@ -426,6 +426,17 @@ bool scene3dModelThrown(Scene3dMesh *out, const uint8_t colour[4], int form,
 #define SCENE3D_LEAVES       SCENE3D_THROWN_PARAMS
 #define SCENE3D_LEAF_PHASES  4
 
+/* A builder's parachute coming down round him as he lands: its canopy,
+ * built as SCENE3D_MODEL_DEBRIS with the param SCENE3D_CANOPY + stage (0 ..
+ * SCENE3D_CANOPY_STAGES - 1), from the dome it is in the air (stage 0, as
+ * the builder under his parachute has it) to a sheet of cloth lying in
+ * folds on the ground behind him (the last), its skirt round y = 0 and
+ * falling towards +z, which is behind a builder facing north. Its gores are
+ * the palette's FxChuteCloth and FxChuteStripe. Its params run on from the
+ * streamers'. */
+#define SCENE3D_CANOPY        (SCENE3D_STREAMERS + SCENE3D_STREAMER_STAGES)
+#define SCENE3D_CANOPY_STAGES 6
+
 /* Soft lobes. Every lobe of smoke, dust, spray and fire in the fuller
  * effects of ultra quality (the blast, the muzzle flash, the splash, the
  * flame's glow, the hot shell's glow and the soft puff) is a shape of its
@@ -470,6 +481,10 @@ bool scene3dModelSplash(Scene3dMesh *out, int stage);
  * rings on water and a burnt-out tank: see Scene3dModelKind. */
 bool scene3dModelFlame(Scene3dMesh *out, int stage);
 bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage);
+
+/* A parachute's canopy coming down, SCENE3D_CANOPY's stage 0 .. 
+ * SCENE3D_CANOPY_STAGES - 1. */
+bool scene3dModelCanopy(Scene3dMesh *out, int stage);
 bool scene3dModelRipple(Scene3dMesh *out, int param);
 bool scene3dModelWreck(Scene3dMesh *out);
 
