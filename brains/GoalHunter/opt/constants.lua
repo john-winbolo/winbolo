@@ -1413,15 +1413,18 @@ M.PT2_REST_HI_DECAY = 0.02
 -- PT2_ANGLE_STEP_DEG. false: the reruns keep PT2_ANGLE_STEP_DEG (MAST:
 -- 2.2.1 had no pill take v2).
 M.PT2_KILL_STRIDE2 = true
--- PT2_SPLIT_KEEP_ALL (Nov 30, overnight v2 capacity step 3): with
+-- PT2_SPLIT_FULL_VIZ (Nov 30, overnight v2 capacity step 3): with
 -- PT2_SLICE_BY_TIME and a recording with the pill take overlay on, the
--- split take keeps every point for the overlay (keep_all) only when this
--- is true. keep_all turns off the lazy single takes and makes
--- push_result build every record: on the Acer Bot Host (it records) the
--- push took 10 ms (max 19 ms) and the finish 14 ms, so a recorded game
--- did not run as a game with no recording. false: the overlay shows the
--- plan only. With no time slices keep_all stays as it was (MAST true).
-M.PT2_SPLIT_KEEP_ALL = false
+-- split take keeps every point for the overlay (keep_all) and its finish
+-- finds the overlay's shadow cells (pt2_shadow) only when this is true.
+-- keep_all turns off the lazy single takes and makes push_result build
+-- every record: on the Acer Bot Host (it records) the push took 10 ms
+-- (max 19 ms). The shadow cells (a ray per cell) made the finish 15 ms
+-- (0.3 ms on the desktop with no overlay) and it was killed 3 and 4 times
+-- a game. So a recorded game did not run as a game with no recording.
+-- false: the overlay shows the plan with no other points and no shadow.
+-- With no time slices both stay as they were (MAST true).
+M.PT2_SPLIT_FULL_VIZ = false
 -- Bench log: PT2_DBL_CPU / PT2_DBL_RUN / PT2_DBL_DROP as plain print()
 -- lines without -brain-debug (log only, no play change). A release DS
 -- drops print(): with PT2_DBL_EVENT_FILE set to a file name the lines also
@@ -9327,7 +9330,7 @@ M.PRESETS.mast = {
   PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
   PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
   PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
-  PT2_SPLIT_KEEP_ALL                = true,   -- 2.2.1 had no pill take v2
+  PT2_SPLIT_FULL_VIZ                = true,   -- 2.2.1 had no pill take v2
   PT2_DBL_CAN_WIN                   = false,  -- 2.2.1 had no pill take v2
   PT2_LIVE_SHELL                    = false,  -- 2.2.1 had no pill take v2
   SHOT_SIM_ENGINE_EXACT             = false,  -- 2.2.1 shot sim: atan2 pill angle, 128 box

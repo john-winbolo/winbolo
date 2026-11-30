@@ -404,7 +404,11 @@ local function finish(a, inp, res, cost)
   local v1 = (log or viz_on) and v1_view(a.world, a.sscan, a.npb) or nil
   local line = (log or viz_on) and cmp_line(a.now, pill, inp, res, v1, cost, drive, log) or nil
   -- BrainTest layers: goal._pt2_viz is read only by pt2_viz.draw.
-  if viz_on then PV.capture(goal, inp, res, v1, line, a.now) end
+  -- PT2_SPLIT_FULL_VIZ: with time slices, no shadow cells (a ray per
+  -- cell) unless asked: the finish must fit in one tick
+  if viz_on then
+    PV.capture(goal, inp, res, v1, line, a.now, C.PT2_SLICE_BY_TIME and not C.PT2_SPLIT_FULL_VIZ)
+  end
   if not drive then
     if master then goal._pt2 = nil end
     return a.sscan
@@ -1371,9 +1375,9 @@ local function run_part(sp, a)
   if k == 0 then
     ok, r = pcall(function()
       local i = M.build_inp(a.state, a.goal, a.info, a.world, a.pill, a.no_builder, a.npb, a.radius, a.now)
-      -- PT2_SPLIT_KEEP_ALL: with time slices, the overlay's every point
+      -- PT2_SPLIT_FULL_VIZ: with time slices, the overlay's every point
       -- only on ask (it makes the run much slower than with no recording)
-      if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_KEEP_ALL or not C.PT2_SLICE_BY_TIME) then
+      if i and BRAIN_DEBUG_MODE and PV.any_on() and (C.PT2_SPLIT_FULL_VIZ or not C.PT2_SLICE_BY_TIME) then
         i.keep_all = true
       end
       if i then sp.g, sp.snap = V2.group_begin(i), snap_pills(i) end
