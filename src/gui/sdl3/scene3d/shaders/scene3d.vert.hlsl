@@ -30,14 +30,16 @@ cbuffer VertexUniforms : register(b0, space1) {
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
   float4   uClock; /* x: the time in seconds; y: how hard the wind blows;
-                      z: not used; w: 1 leaves out the spare trees */
+                      z: the water's own time, as the fragment shader's
+                      uShadow.z; w: 1 leaves out the spare trees */
   float4   uEye;   /* xyz: the eye, in world space; w: how far from it a
                       whole tree has shrunk away into the crown that stands
                       in for it (0: trees are not shrunk) */
   float4   uMore;  /* x: how far from the eye the small things on the ground
                       have shrunk into it (0: they are not shrunk); y: how
                       many of uFlag a draw of the ground lowers, 0 in any
-                      other draw */
+                      other draw; z: 1 at ultra quality, where boats moored
+                      in the ground ride the swell */
   float4   uTrackLeft;  /* a textured track's, x < 0: xy how far its
                            coordinates are moved, zw how far they move for
                            each square round the loop */
@@ -52,6 +54,9 @@ cbuffer VertexUniforms : register(b0, space1) {
   /* A base's flag on its way down its pole or back up, at ultra quality:
      x and y the base's square, z how far its cloth is lowered. */
   float4   uFlag[8];
+  /* This draw's ride on the swell, a boat's at ultra quality: x how far it
+     is lifted, y its nose up and z its right side down, radians. */
+  float4   uSwell;
 };
 
 struct VertexInput {
@@ -93,6 +98,66 @@ struct VertexOutput {
                                   it */
   float4 clipPos  : SV_Position;
 };
+
+/* The long swell of the water at ultra quality: the first two layers of
+ * waterSlope in scene3d.frag.hlsl, its long waves and its shorter ones, by
+ * the same clock. Their height is each layer's noise less a half over its
+ * size, so that their slope is how that height changes. scene3d_swell.c
+ * works the same out for a tank's boat and must stay the same. */
+float swellHash(float2 p) {
+  uint2 q = asuint(int2(floor(p))) * uint2(1597334673u, 3812015801u);
+  uint n = (q.x ^ q.y) * 1597334673u;
+  return float(n >> 8) * (1.0 / 16777216.0);
+}
+
+float3 swellNoise(float2 p) {
+  float2 i = floor(p);
+  float2 f = p - i;
+  float2 u = f * f * (3.0 - 2.0 * f);
+  float2 du = 6.0 * f * (1.0 - f);
+  float a = swellHash(i);
+  float b = swellHash(i + float2(1.0, 0.0));
+  float c = swellHash(i + float2(0.0, 1.0));
+  float d = swellHash(i + float2(1.0, 1.0));
+  float k = a - b - c + d;
+  return float3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y,
+                du * float2(b - a + k * u.y, c - a + k * u.x));
+}
+
+/* One layer: its height, and its slope east and south. */
+float3 swellLayer(float2 p, float time, float f, float2 turn, float2 drift,
+                  float weight) {
+  float2 q = float2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
+  float3 n = swellNoise(q * f + drift * time);
+  return float3((n.x - 0.5) / f, n.y * turn.x + n.z * turn.y,
+                -n.y * turn.y + n.z * turn.x) * weight;
+}
+
+/* How a boat with its middle at p rides the swell: how far it is lifted,
+ * and the slope of its deck east and south, each held under its limit
+ * (SCENE3D_SWELL_* in scene3d_swell.h). open and sea as waterSlope has
+ * them; a moored boat lies on a river, where both are 0. */
+float3 boatSwell(float2 p, float time, float open, float sea) {
+  float3 s = swellLayer(p, time, 0.31, float2(0.80, 0.60), float2(0.12, 0.20),
+                        0.075 * open) +
+             swellLayer(p, time, 0.83, float2(-0.47, 0.88),
+                        float2(-0.28, 0.22), 0.070 * (0.30 + 0.70 * open));
+  s *= 0.65 + 0.35 * sea;
+  float lift = s.x * (0.25 / 0.03);
+  float lean2 = dot(s.yz, s.yz) / (0.06 * 0.06);
+  return float3(0.03 * lift / sqrt(1.0 + lift * lift),
+                s.yz / sqrt(1.0 + lean2));
+}
+
+/* v leaned as scene3dModelLeanMatrix leans it: nose up by pitch about the x
+ * axis, after right side down by roll about the z axis. */
+float3 swellLean(float3 v, float pitch, float roll) {
+  float cp = cos(pitch), sp = sin(pitch);
+  float cr = cos(-roll), sr = sin(-roll);
+  return float3(cr * v.x - sr * v.y,
+                cp * sr * v.x + cp * cr * v.y - sp * v.z,
+                sp * sr * v.x + sp * cr * v.y + cp * v.z);
+}
 
 VertexOutput main(VertexInput input) {
   VertexOutput output;
@@ -140,9 +205,24 @@ VertexOutput main(VertexInput input) {
   /* A gun going off rocks the whole model back on its tracks. */
   pos.y -= pos.z * uAnim.z * 0.05;
   pos.z += uAnim.z * 0.025;
+  float3 modelNormal = input.normal;
+  /* A boat riding the swell is lifted and leaned about its origin, at the
+   * waterline, by what the draw says; the white water round it, its bow
+   * wave and foam, stays on the flat water, and a facing shape or a soft
+   * lobe is placed by the draw's origin alone. A lean keeps a normal's
+   * length, which may name the material. */
+  bool stays = (material > 11.5 && material < 12.5) ||
+               (material > 13.5 && material < 14.5) ||
+               (material > 17.5 && material < 18.5) ||
+               (material > 19.5 && material < 20.5);
+  if (any(uSwell.xyz != 0.0) && !stays) {
+    pos = swellLean(pos, uSwell.y, uSwell.z) + float3(0.0, uSwell.x, 0.0);
+    modelNormal = swellLean(modelNormal, uSwell.y, uSwell.z);
+  }
 
   float4 world = mul(uModel, float4(pos, 1.0));
-  float3 normal = mul((float3x3)uModel, input.normal);
+  float3 normal = mul((float3x3)uModel, modelNormal);
+  float2 placed = world.xz;
   float imageCut = 0.0;
   if (uv.x > -0.5 && uv.y > -0.5 &&
       (material < 7.5 || (material > 13.5 && material < 14.5) ||
@@ -367,6 +447,26 @@ VertexOutput main(VertexInput input) {
     float wave = sin(t * 7.0 - carried * 24.0 + world.x * 1.3);
     world.z += wave * carried * 0.32 * uClock.y;
     world.y += cos(t * 5.0 - carried * 17.0) * carried * 0.10 * uClock.y;
+  }
+  /* A boat moored in the ground rides the swell at ultra quality: its
+   * vertices are marked by a fraction added to their tag (scene3dSwellMark
+   * in scene3d_swell.h), which says the square whose middle it turns about
+   * from the square the vertex was placed over. It is lifted, and leaned
+   * by moving each point up or down by the slope times how far it lies
+   * from that middle; its normal is leaned to match and keeps its length. */
+  float mark = input.tag.x - floor(input.tag.x + 0.5);
+  if (uMore.z > 0.5 && mark > 0.5 / 32.0) {
+    float code = floor(mark * 32.0 + 0.5) - 1.0;
+    float east = floor(code / 3.0);
+    float2 middle = floor(placed) +
+                    float2(east - 1.0, code - east * 3.0 - 1.0) + 0.5;
+    float3 ride = boatSwell(middle, uClock.z, 0.0, 0.0);
+    world.y += ride.x + dot(ride.yz, world.xz - middle);
+    float was = length(normal);
+    float3 leaned = float3(normal.x - ride.y * normal.y, normal.y,
+                           normal.z - ride.z * normal.y);
+    float now = length(leaned);
+    normal = now > 1e-6 ? leaned * (was / now) : normal;
   }
   output.worldPos = world.xyz;
   /* The model matrices the view uses turn, move and scale evenly, so the

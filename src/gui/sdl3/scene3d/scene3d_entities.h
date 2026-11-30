@@ -307,6 +307,13 @@ typedef struct Scene3dPlacement {
                             so that a textured track's coordinates can be
                             moved by it (scene3dTrackShift). Zero for
                             anything that is not a tank */
+  float   swell[3];  /* a tank on its boat riding the swell at ultra quality
+                        (scene3d_swell.h): how far it is lifted, its nose up
+                        and its right side down, radians, about its origin
+                        under the lean its matrix gives it, as the drawer is
+                        to draw it (Scene3dGpuDraw.swell). The aerial is
+                        placed with it. Zero for anything else, and below
+                        ultra quality */
 } Scene3dPlacement;
 
 #define SCENE3D_ENT_EFFECT 0x20 /* not in the snapshot: a flash, dust, smoke */
@@ -647,6 +654,13 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state);
 /* scene3dEntitiesMarksIn, scene3dEntitiesClearingsIn,
  * scene3dEntitiesTakeBuiltIn and scene3dEntitiesSetQualityIn are declared in
  * scene3d_types.h. */
+
+/* The time the next builds' frames are drawn at (scene3dGpuClock), which
+ * the water's waves move by: a tank on its boat rides them by the same at
+ * ultra quality. Until it is given, nothing rides them.
+ * scene3dEntitiesSetSwellTime is the same for the builds with no state. */
+void scene3dEntitiesSetSwellTimeIn(Scene3dEntityState *state, float time);
+void scene3dEntitiesSetSwellTime(float time);
 
 #ifdef __cplusplus
 }

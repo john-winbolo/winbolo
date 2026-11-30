@@ -422,7 +422,19 @@ typedef struct Scene3dGpuDraw {
   const Scene3dGpuTexture *normalMap;
   const Scene3dGpuTexture *finishMap;
   float                    normalScale;
+  /* A boat riding the swell (scene3d_swell.h): how far the model is lifted,
+   * its nose up and its right side down, radians, about its origin, before
+   * the matrix places it; the white water round it (bow wave and foam)
+   * stays on the flat water. Zero for anything else, and a draw with any of
+   * it never goes into the frame's batch. */
+  float                    swell[4];
 } Scene3dGpuDraw;
+
+/* The time a frame whose Scene3dGpuFrame.time is frameTime is drawn at,
+ * in seconds: frameTime, or for 0 the drawer's own clock, which comes round
+ * once an hour. The water's waves move by it, and a boat riding them is
+ * placed by the same (scene3d_swell.h). */
+float scene3dGpuClock(float frameTime);
 
 /* Builds the shaders, pipelines and samplers on a device the caller owns and
  * keeps alive until scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is

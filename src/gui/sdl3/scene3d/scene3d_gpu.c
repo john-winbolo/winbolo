@@ -116,12 +116,15 @@ typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
-  float clock[4]; /* the time, how hard the wind blows, not used, 1 to
+  float clock[4]; /* the time, how hard the wind blows, the water's own
+                     time (the fragment shader's shadow[2], unwrapped), 1 to
                      leave out the spare trees */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
-                     have shrunk into it; 0 for none. The rest not used */
+                     have shrunk into it; 0 for none. y: below. z: 1 at
+                     ultra quality, where boats moored in the ground ride
+                     the swell (scene3d_swell.h). w not used */
   float track[2][4]; /* a textured track's, left then right: the shift of
                         its coordinates and how far they move per square
                         round the loop (Scene3dGpuDraw.track) */
@@ -136,6 +139,9 @@ typedef struct Scene3dVertexUniforms {
    * its cloth is lowered. more[1] says how many there are, in a draw of the
    * ground, and is 0 in any other. */
   float flags[SCENE3D_FLAGS_MOVING][4];
+  /* The draw's own ride on the swell (Scene3dGpuDraw.swell): how far it is
+   * lifted, its nose up and its right side down, and not used. */
+  float swell[4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -2433,6 +2439,8 @@ static void scene3dShadowBegin(Scene3dGpu *gpu, float strength,
   SDL_memcpy(gpu->shadowVertexUniforms.eye, gpu->vertexUniforms.eye,
              3 * sizeof(float));
   SDL_zeroa(gpu->shadowVertexUniforms.more);
+  /* Moored boats ride the swell there as in the picture. */
+  gpu->shadowVertexUniforms.more[2] = gpu->vertexUniforms.more[2];
   /* Small things on the ground are pushed aside there as in the picture. */
   SDL_memcpy(gpu->shadowVertexUniforms.push, gpu->vertexUniforms.push,
              sizeof gpu->shadowVertexUniforms.push);
@@ -2863,6 +2871,13 @@ static void scene3dPushes(const Scene3dGpu *gpu, Scene3dVertexUniforms *vu) {
   }
 }
 
+float scene3dGpuClock(float frameTime) {
+  /* A frame that gives no time is drawn by this clock, kept under an hour so
+   * the float holds a millisecond. */
+  return frameTime != 0.0f ? frameTime
+                           : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+}
+
 bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
                           const Scene3dGpuFrame *frame) {
   if (gpu == NULL || target == NULL || frame == NULL || gpu->cmd != NULL) {
@@ -3070,11 +3085,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   /* What each surface of painted ground is drawn with. */
   SDL_memcpy(fu->groundLayer, gpu->groundLayer, sizeof fu->groundLayer);
   SDL_memcpy(fu->groundScale, gpu->groundScale, sizeof fu->groundScale);
-  /* A frame that gives no time is drawn by this clock, kept under an hour so
-   * the float holds a millisecond. */
-  fu->shadow[2] = frame->time != 0.0f
-                      ? frame->time
-                      : (float)(SDL_GetTicks() % 3600000u) / 1000.0f;
+  fu->shadow[2] = scene3dGpuClock(frame->time);
   SDL_zeroa(gpu->vertexUniforms.anim);
   /* The vertex shader takes sines of the time at several rates, and a float
    * holding hours of seconds steps too coarsely for those to run smoothly.
@@ -3084,7 +3095,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.clock[0] =
       (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
   gpu->vertexUniforms.clock[1] = 1.0f;
-  gpu->vertexUniforms.clock[2] = 0.0f;
+  gpu->vertexUniforms.clock[2] = fu->shadow[2];
   gpu->vertexUniforms.clock[3] = gpu->fewerTrees ? 1.0f : 0.0f;
   /* A whole tree has shrunk into its far crown by the distance at which it
    * is no longer drawn. */
@@ -3093,6 +3104,7 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->vertexUniforms.eye[2] = frame->cameraPos[2];
   gpu->vertexUniforms.eye[3] = gpu->detailDistance;
   gpu->vertexUniforms.more[0] = gpu->tuftDistance;
+  gpu->vertexUniforms.more[2] = gpu->ultra ? 1.0f : 0.0f;
   scene3dPushes(gpu, &gpu->vertexUniforms);
   /* No flag is lowered until the frame is told of one. */
   gpu->flagsDown = 0;
@@ -3538,6 +3550,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
   scene3dDrawMotion(draw, gpu->vertexUniforms.model, gpu->vertexUniforms.anim);
   SDL_memcpy(gpu->vertexUniforms.track, draw->track,
              sizeof gpu->vertexUniforms.track);
+  SDL_memcpy(gpu->vertexUniforms.swell, draw->swell,
+             sizeof gpu->vertexUniforms.swell);
   gpu->vertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
@@ -3728,7 +3742,8 @@ static bool scene3dBatches(const Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
   }
   scene3dDrawMotion(draw, model, anim);
   return anim[0] == 0.0f && anim[1] == 0.0f && anim[2] == 0.0f &&
-         anim[3] == 0.0f;
+         anim[3] == 0.0f && draw->swell[0] == 0.0f &&
+         draw->swell[1] == 0.0f && draw->swell[2] == 0.0f;
 }
 
 /* Puts a kept draw's see-through triangles into the batch where the draw
@@ -4064,6 +4079,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
                     gpu->shadowVertexUniforms.anim);
   SDL_memcpy(gpu->shadowVertexUniforms.track, draw->track,
              sizeof gpu->shadowVertexUniforms.track);
+  SDL_memcpy(gpu->shadowVertexUniforms.swell, draw->swell,
+             sizeof gpu->shadowVertexUniforms.swell);
   gpu->shadowVertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;

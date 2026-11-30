@@ -87,6 +87,7 @@
 #include "scene3d_mesh.h"
 #include "scene3d_models.h"
 #include "scene3d_palette.h"
+#include "scene3d_swell.h"
 
 #define PI_F 3.14159265359f
 
@@ -10274,6 +10275,33 @@ static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                        &scratch->one, mx, my, corner, centreY, heading, tint);
 }
 
+/* A boat moored on its square, as addModel puts it there, with its vertices
+ * marked for the vertex shader to ride the swell at ultra quality, turning
+ * about the square's middle (scene3dSwellMark). */
+static bool addBoat(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
+                    const float corner[4], float centreY, float heading,
+                    const uint8_t tint[4]) {
+  unsigned image = 0;
+  Scene3dMesh *dest;
+  uint32_t first, i;
+  scene3dMeshClear(&scratch->one);
+  if (!buildItemModel(&scratch->one, SCENE3D_MODEL_BOAT, 0, NULL,
+                      scratch->images != NULL ? &image : NULL)) {
+    return false;
+  }
+  dest = itemDest(out, scratch, &scratch->one, &image);
+  first = dest->vertCount;
+  if (!appendOnSlope(dest, &scratch->one, mx, my, corner, centreY, heading,
+                     tint)) {
+    return false;
+  }
+  for (i = first; i < dest->vertCount; i++) {
+    Scene3dVertex *v = &dest->verts[i];
+    v->tag[0] = scene3dSwellMark(v->tag[0], v->pos[0], v->pos[2], mx, my);
+  }
+  return true;
+}
+
 /* Whether a pillbox standing in water does so on a footing: 1 stands it on
  * a plain concrete slab that comes up out of the water, 0 stands it in the
  * water with the foot of its wall under the surface. */
@@ -12816,9 +12844,8 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
       ok = ok && addBridge(out, mx, my, &mine, next, tint);
       break;
     case SCENE3D_GROUND_BOAT:
-      ok = ok && addModel(out, scratch, mx, my, level, own.level,
-                          SCENE3D_MODEL_BOAT, 0, NULL, boatHeading(tile),
-                          tint);
+      ok = ok && addBoat(out, scratch, mx, my, level, own.level,
+                         boatHeading(tile), tint);
       break;
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
@@ -12977,9 +13004,9 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                                     SCENE3D_MATERIAL_WATER)
                        : addWater(out, mx, my, &mine, next, tint,
                                   (const uint8_t (*)[4])cornerCol)) &&
-           addModel(out, scratch, mx, my, mine.water,
-                    withinSquare(mine.water, 0.5f, 0.5f), SCENE3D_MODEL_BOAT,
-                    0, NULL, boatHeading(tile), tint);
+           addBoat(out, scratch, mx, my, mine.water,
+                   withinSquare(mine.water, 0.5f, 0.5f), boatHeading(tile),
+                   tint);
       break;
     case SCENE3D_GROUND_PILL: {
       int armour = 15;

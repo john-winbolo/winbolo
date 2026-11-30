@@ -5673,6 +5673,12 @@ int run_scene3d_flags_timing(void);
 int run_scene3d_flags_changes(void);
 int run_scene3d_flags_again(void);
 int run_scene3d_flags_drop(void);
+/* A boat riding the water's swell at ultra quality (test_scene3d_swell.c). */
+int run_scene3d_swell_water(void);
+int run_scene3d_swell_limits(void);
+int run_scene3d_swell_pose(void);
+int run_scene3d_swell_mark(void);
+int run_scene3d_swell_ultra_only(void);
 int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);

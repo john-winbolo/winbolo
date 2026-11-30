@@ -562,9 +562,9 @@ float2 waterSlope(float2 p, float time, float open, float calm, float pixel,
                   out float rough) {
   float lost = 0.0;
   float2 s = float2(0.0, 0.0);
-  s += waterLayer(p, 0.31, float2(0.80, 0.60), float2(0.06, 0.10),
+  s += waterLayer(p, 0.31, float2(0.80, 0.60), float2(0.12, 0.20),
                   0.075 * open, time, pixel, lost);
-  s += waterLayer(p, 0.83, float2(-0.47, 0.88), float2(-0.14, 0.11),
+  s += waterLayer(p, 0.83, float2(-0.47, 0.88), float2(-0.28, 0.22),
                   0.070 * lerp(0.30, 1.0, open), time, pixel, lost);
   s += waterLayer(p, 2.1, float2(0.96, -0.28), float2(0.25, 0.22),
                   0.075 * lerp(0.55, 1.0, open), time, pixel, lost);

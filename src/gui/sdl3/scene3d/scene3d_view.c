@@ -2626,8 +2626,12 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->statModels = 0;
 
   int total = 0;
+  /* The time the frame is drawn at, which the water's waves move by, read
+   * once so that a boat riding them is placed by the same. */
+  float frameTime = scene3dGpuClock(0.0f);
   if (om != NULL && !blackout) {
     scene3dEntitiesAdvanceIn(v->entities, dt);
+    scene3dEntitiesSetSwellTimeIn(v->entities, frameTime);
     if (in->haveSelfAlive) {
       scene3dEntitiesNoteSelfAliveIn(v->entities, in->selfAlive);
     }
@@ -2695,6 +2699,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
 
   Scene3dGpuFrame frame;
   viewFrameSetup(v, &frame);
+  frame.time = frameTime;
   if (blackout) {
     /* Nothing of the world is drawn while the player waits to come back, and
      * the picture is black, not an empty sky. */
@@ -2894,6 +2899,7 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       scene3dEntityPlaceMatrixIn(v->entities, p, draw.model);
       memcpy(draw.anim, p->anim, sizeof draw.anim);
+      memcpy(draw.swell, p->swell, sizeof p->swell);
       draw.flags |= SCENE3D_DRAW_ANIM;
       if (p->kind == SCENE3D_MODEL_EXPLOSION ||
           (p->flags & SCENE3D_ENT_EFFECT)) {

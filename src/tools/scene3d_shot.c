@@ -1111,6 +1111,7 @@ typedef struct MapScene {
                                                     not the scene's own */
   const ShotTexture *modelMaps[MAP_MODELS_MAX];  /* and its maps, or NULL */
   float              modelTrack[MAP_MODELS_MAX][2][4]; /* Scene3dGpuDraw's */
+  float              modelSwell[MAP_MODELS_MAX][4];    /* Scene3dGpuDraw's */
   int                modelCount;
   bool               modelsKept; /* the models are the play's table's
                                     (playModel), not the scene's own */
@@ -1284,6 +1285,7 @@ static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
     scene->modelTex[i] =
         scene->modelMaps[i] != NULL ? scene->modelMaps[i]->texture : NULL;
     memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
+    memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
     if (scene->modelTex[i] != NULL) {
       float advance[2][2];
       scene3dGltfTrackAdvance(&mesh, advance);
@@ -1326,6 +1328,7 @@ static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
                           p->rgba, mat, p->trackLinks)) {
     return false;
   }
+  memcpy(scene->modelSwell[scene->modelCount - 1], p->swell, sizeof p->swell);
   for (int k = 0; k < pieces; k++) {
     if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
                             aerial[k].rgba, aerial[k].model, NULL)) {
@@ -1444,6 +1447,7 @@ static bool mapSceneAddKept(MapScene *scene, const PlayModel *pm,
   scene->modelMaps[i] = pm->maps;
   scene->modelTex[i] = pm->maps != NULL ? pm->maps->texture : NULL;
   memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
+  memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
   if (scene->modelTex[i] != NULL) {
     for (int side = 0; side < 2; side++) {
       scene3dTrackShift(pm->advance[side],
@@ -1465,8 +1469,12 @@ static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
   int pieces = scene3dEntityAerial(p, aerial);
   const PlayModel *pm = playModel(gpu, p->kind, p->param, p->rgba);
   scene3dEntityModelMatrix(p, mat);
-  if (pm != NULL && !mapSceneAddKept(scene, pm, mat, p->trackLinks)) {
-    return false;
+  if (pm != NULL) {
+    if (!mapSceneAddKept(scene, pm, mat, p->trackLinks)) {
+      return false;
+    }
+    memcpy(scene->modelSwell[scene->modelCount - 1], p->swell,
+           sizeof p->swell);
   }
   for (int k = 0; k < pieces; k++) {
     pm = playModel(gpu, SCENE3D_MODEL_AERIAL, (uint8_t)aerial[k].param,
@@ -1486,7 +1494,8 @@ static void playPlace(BYTE *mx, BYTE *my, BYTE *wx, BYTE *wy, float x,
 static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
                                       const OverviewMap *om, uint8_t heading,
                                       int focusX, int focusY,
-                                      const float *enemy, int enemyAngle) {
+                                      const float *enemy, int enemyAngle,
+                                      bool enemyBoat) {
   static struct screenLgmObj walker, chute;
   static struct screenBulletsObj shell, fired, bangs[4];
   static screenTanks tanks;
@@ -1527,7 +1536,8 @@ static bool mapSceneAddSampleEntities(Scene3dGpu *gpu, MapScene *scene,
     playPlace(&tanks.pos[5].mx, &tanks.pos[5].my, &tanks.pos[5].wx,
               &tanks.pos[5].wy, enemy[0] - 0.5f, enemy[1] - 0.5f);
     tanks.pos[5].angle = (BYTE)enemyAngle;
-    tanks.pos[5].frame = TANK_EVIL_9;
+    tanks.pos[5].frame =
+        (BYTE)(enemyBoat ? TANK_EVIL_9 + TANK_BOAT_ADD : TANK_EVIL_9);
     tanks.pos[5].playerNum = 5;
     tanks.numTanksScreen = 6;
   }
@@ -1662,6 +1672,7 @@ static bool mapSceneAddBeams(Scene3dGpu *gpu, MapScene *scene,
         scene->modelTex[i] = NULL;
         scene->modelMaps[i] = NULL;
         memset(scene->modelTrack[i], 0, sizeof scene->modelTrack[i]);
+        memset(scene->modelSwell[i], 0, sizeof scene->modelSwell[i]);
         ok = scene->model[i] != NULL;
         if (ok) {
           scene->modelCount++;
@@ -1948,6 +1959,7 @@ static bool mapSceneDraw(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     draw.texture = scene->modelTex[i];
     shotDrawMaps(&draw, scene->modelMaps[i]);
     memcpy(draw.track, scene->modelTrack[i], sizeof draw.track);
+    memcpy(draw.swell, scene->modelSwell[i], sizeof draw.swell);
     scene3dGpuFrameDraw(gpu, &draw);
   }
   Uint64 began = SDL_GetTicksNS();
@@ -2044,6 +2056,7 @@ typedef struct Options {
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
+  bool        enemyBoat;  /* on a boat */
   float       enemyX, enemyZ;
   int         enemyAngle;
   int         playEvery;  /* write every this many frames; the rest are
@@ -2185,7 +2198,8 @@ static int usage(void) {
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it\n"
-          "       --enemy x,z,angle stands one more enemy tank there\n"
+          "       --enemy x,z,angle stands one more enemy tank there,\n"
+          "       and with --enemy-boat on its boat\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
           "       D (0 whole .. 1 no armour left) in a play: the player's\n"
           "       own is 0, the enemy 1 and the ally on its boat 2\n"
@@ -2263,6 +2277,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->groundThreads = -1;
   o->playAim = false;
   o->enemyGiven = false;
+  o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
   o->enemyAngle = 0;
   o->playEvery = 1;
@@ -2319,6 +2334,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--no-overhead") == 0) {
       o->noOverhead = true;
+      continue;
+    }
+    if (strcmp(arg, "--enemy-boat") == 0) {
+      o->enemyBoat = true;
       continue;
     }
     if (strcmp(arg, "--no-beams") == 0) {
@@ -4178,6 +4197,7 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     /* As the 3D view does: the eye of the frame before, which thins the
        player's own smoke with the camera close. */
     scene3dEntitiesSetEye(k == 0 ? NULL : cam->eye);
+    scene3dEntitiesSetSwellTime(10.0f + t);
     int count =scene3dEntitiesBuild(placed, PLAY_PLACED_MAX, &tanks, &lgms,
                                      &bullets, om, gHeights);
     if (o->playFight && k + 1 == o->play) {
@@ -4731,6 +4751,8 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
      builder the quality as each frame starts, which is after the first
      build: ultra is told before it, so the first picture has the fuller
      effects too. */
+  /* A boat rides the swell by the time the picture is drawn at. */
+  scene3dEntitiesSetSwellTime(o->time != 0.0f ? o->time : 0.001f);
   scene3dEntitiesSetSkinBurstsIn(NULL,
                                  gSkin != NULL && scene3dSkinBursts(gSkin));
   {
@@ -4885,7 +4907,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       ok = mapSceneAddSampleEntities(gpu, &scene, om, (uint8_t)o->heading,
                                      map.focusX, map.focusY,
                                      o->enemyGiven ? enemy : NULL,
-                                     o->enemyAngle);
+                                     o->enemyAngle, o->enemyBoat);
     } else if (ok) {
       ok = mapSceneAddMapTank(gpu, &scene, om, &map, (uint8_t)o->heading);
     }

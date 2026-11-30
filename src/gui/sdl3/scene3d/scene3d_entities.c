@@ -63,6 +63,7 @@
 #include "scene3d_ground.h"
 #include "scene3d_mesh.h"
 #include "scene3d_palette.h"
+#include "scene3d_swell.h"
 
 #define TWO_PI_F 6.28318530718f
 
@@ -148,6 +149,35 @@ static bool offMap(int mx, int my) {
 static bool isWaterKind(Scene3dGroundKind kind) {
   return kind == SCENE3D_GROUND_RIVER || kind == SCENE3D_GROUND_DEEP_SEA;
 }
+
+/* How much of the sea a square's water is, 0 or 1, and how far it is out in
+ * open sea: 1 for the sea away from land, a half for the sea beside it, and
+ * 0 for a river. */
+static void fxSeaOf(const OverviewMap *om, int mx, int my, float *sea,
+                    float *open) {
+  int i, j;
+  *sea = *open = 0.0f;
+  if (mx < 0 || my < 0 || mx >= MAP_ARRAY_SIZE || my >= MAP_ARRAY_SIZE ||
+      scene3dGroundKindOfTile(om->tile[mx][my]) != SCENE3D_GROUND_DEEP_SEA) {
+    return;
+  }
+  *sea = 1.0f;
+  *open = 1.0f;
+  for (j = -1; j <= 1; j++) {
+    for (i = -1; i <= 1; i++) {
+      Scene3dGroundKind kind;
+      if (mx + i < 0 || my + j < 0 || mx + i >= MAP_ARRAY_SIZE ||
+          my + j >= MAP_ARRAY_SIZE) {
+        continue;
+      }
+      kind = scene3dGroundKindOfTile(om->tile[mx + i][my + j]);
+      if (!isWaterKind(kind) && kind != SCENE3D_GROUND_BOAT) {
+        *open = 0.5f;
+      }
+    }
+  }
+}
+
 
 /* ---- leaning ---- */
 
@@ -776,6 +806,9 @@ struct Scene3dEntityState {
   uint32_t quality;
   bool     ultra;      /* the quality is ultra: quality says high, and the
                           fuller effects are made */
+  bool     swellTold;  /* swellTime has been given */
+  float    swellTime;  /* the time the frames are drawn at, which a boat
+                          rides the swell by */
   bool     miniature;  /* the look is the miniature one, whose own trees
                           fall where a forest goes */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
@@ -1008,6 +1041,12 @@ void scene3dEntitiesSetQualityIn(Scene3dEntityState *state, uint32_t quality) {
   Scene3dEntityState *es = fxOf(state);
   es->ultra = quality == SCENE3D_QUALITY_ULTRA;
   es->quality = es->ultra ? SCENE3D_QUALITY_HIGH : quality;
+}
+
+void scene3dEntitiesSetSwellTimeIn(Scene3dEntityState *state, float time) {
+  Scene3dEntityState *es = fxOf(state);
+  es->swellTold = true;
+  es->swellTime = time;
 }
 
 void scene3dEntitiesSetStyleIn(Scene3dEntityState *state, uint32_t style) {
@@ -1539,6 +1578,14 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
     scene3dModelLeanMatrix(turn, pitch, roll);
     scene3dMatMul(m, m, turn);
   }
+  /* Riding the swell as the vertex shader moves the hull: lifted, then
+     leaned about the origin. */
+  if (p->swell[0] != 0.0f || p->swell[1] != 0.0f || p->swell[2] != 0.0f) {
+    scene3dMatModel(turn, 0.0f, p->swell[0], 0.0f, 0.0f, 1.0f);
+    scene3dMatMul(m, m, turn);
+    scene3dModelLeanMatrix(turn, p->swell[1], p->swell[2]);
+    scene3dMatMul(m, m, turn);
+  }
   scene3dMatModel(turn, pts->aerialX,
                   pts->aerialFoot + (boat ? pts->boatDeck : 0.0f),
                   pts->aerialZ, 0.0f, 1.0f);
@@ -1575,6 +1622,9 @@ void scene3dEntitiesSetQuality(uint32_t quality) {
 }
 void scene3dEntitiesSetStyle(uint32_t style) {
   scene3dEntitiesSetStyleIn(NULL, style);
+}
+void scene3dEntitiesSetSwellTime(float time) {
+  scene3dEntitiesSetSwellTimeIn(NULL, time);
 }
 void scene3dEntitiesAdvance(float dt) { scene3dEntitiesAdvanceIn(NULL, dt); }
 void scene3dEntitiesReset(void) { scene3dEntitiesResetIn(NULL); }
@@ -2944,6 +2994,31 @@ static void fxTankMoved(Scene3dEntityState *es, Scene3dPlacement *p,
     made++;
   }
   if (t->owed > FX_DUST_EVERY) t->owed = FX_DUST_EVERY;
+}
+
+/* A tank on its boat at (x, z) riding the swell at ultra quality: the sea
+ * and how far out it is are blended between the middles of the four squares
+ * round it, so that nothing changes at once as it crosses from river to
+ * sea. */
+static void fxSwell(const Scene3dEntityState *es, const OverviewMap *om,
+                    Scene3dPlacement *p) {
+  float fx = p->pos[0] - 0.5f, fz = p->pos[2] - 0.5f;
+  int mx = (int)floorf(fx), my = (int)floorf(fz);
+  float ax = fx - (float)mx, az = fz - (float)my;
+  float sea = 0.0f, open = 0.0f;
+  int i, j;
+  if (!es->ultra || !es->swellTold || om == NULL) return;
+  for (j = 0; j < 2; j++) {
+    for (i = 0; i < 2; i++) {
+      float w = (i ? ax : 1.0f - ax) * (j ? az : 1.0f - az);
+      float s, o;
+      fxSeaOf(om, mx + i, my + j, &s, &o);
+      sea += s * w;
+      open += o * w;
+    }
+  }
+  scene3dSwellPose(p->pos[0], p->pos[2], es->swellTime, p->heading, open, sea,
+                   p->swell);
 }
 
 /* How far a tank's hull is rocked back, nose up, by its gun having fired:
@@ -5201,12 +5276,13 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
           es->tank[p->playerNum].inSight = fxCannotHide(om, x, z);
         }
       }
+      if (flags & SCENE3D_ENT_ON_BOAT) fxSwell(es, om, p);
       memcpy(gun[guns].pos, p->pos, sizeof(gun[guns].pos));
       if (flags & SCENE3D_ENT_ON_BOAT) {
-        gun[guns].pos[1] += fxPoints(es)->boatDeck;
+        gun[guns].pos[1] += fxPoints(es)->boatDeck + p->swell[0];
       }
       gun[guns].heading = p->heading;
-      gun[guns].pitch = p->pitch;
+      gun[guns].pitch = p->pitch + p->swell[1];
       gun[guns].flash = -1;
       gun[guns].fired = false;
       gun[guns].player = p->playerNum;
