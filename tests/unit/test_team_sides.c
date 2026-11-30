@@ -1757,22 +1757,28 @@ int run_team_sides_rejoin_signed_in_outlives_same_name_rejoin(void) {
 int run_team_sides_rejoin_signed_in_keeps_address(void) {
     const BYTE teams[3] = { 1, 1, 2 };
     ServerSim *sim = tsRunningSim(teams, 3);
-    const uint32_t signedAddr = 0x0100000aU;
-    const uint32_t otherAddr = 0x0200000aU;
+    BoloAddr signedAddr;
+    BoloAddr otherAddr;
+    BoloAddr got;
+    char gotText[BOLO_ADDR_STR_LEN];
 
     UT_ASSERT(sim != NULL);
+    UT_ASSERT(boloAddrParseNumericHost("10.0.0.1", 0, &signedAddr));
+    UT_ASSERT(boloAddrParseNumericHost("10.0.0.2", 0, &otherAddr));
     playersSetClientFlags(&sim->sim.plyrs, 1, PLAYER_FLAG_WBN_VERIFIED);
-    serverSimSetRejoinAddress(sim, 1, signedAddr);
+    serverSimSetRejoinAddress(sim, 1, &signedAddr);
     serverSimRemovePlayer(sim, 1);
-    UT_ASSERT(playersRejoinGetAddress("P1") == signedAddr);
+    UT_ASSERT(playersRejoinGetAddress("P1", &got) &&
+              boloAddrSameHost(&got, &signedAddr));
 
     serverSimAddPlayer(sim, 1, "P1", false);
     playersSetClientFlags(&sim->sim.plyrs, 1, 0);
-    serverSimSetRejoinAddress(sim, 1, otherAddr);
+    serverSimSetRejoinAddress(sim, 1, &otherAddr);
     serverSimRemovePlayer(sim, 1);
-    UT_ASSERT_MSG(playersRejoinGetAddress("P1") == signedAddr,
-                  "the signed-in record has the address %08x",
-                  (unsigned)playersRejoinGetAddress("P1"));
+    (void)playersRejoinGetAddress("P1", &got);
+    (void)boloAddrFormat(&got, gotText, sizeof(gotText));
+    UT_ASSERT_MSG(boloAddrSameHost(&got, &signedAddr),
+                  "the signed-in record has the address %s", gotText);
     serverSimDestroy(sim);
     return 0;
 }
