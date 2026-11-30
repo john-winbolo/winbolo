@@ -32,9 +32,11 @@
  * call only samples the heap for the stats line.
  *
  * The state for each bot lives in its lua_State's registry, so it starts
- * fresh with each new state and needs no field in any host struct. Only the
- * thread that runs the bot's thinks may call this. On a PUC-Lua build the
- * call does nothing. */
+ * fresh with each new state and needs no field in any host struct. Only one
+ * thread at a time may call this for a lua_State, and never while that
+ * state's think runs: the thread that ran the think, or (bot_manager.c's GC
+ * run after all thinks) another pool runner, which the pool's semaphores
+ * order after the think. On a PUC-Lua build the call does nothing. */
 
 #ifndef BRAIN_GC_H
 #define BRAIN_GC_H
