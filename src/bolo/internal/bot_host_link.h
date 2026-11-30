@@ -307,6 +307,28 @@ int  botHostPlaceSlotFloor(const BotHostPlaceHost *hosts, int n, int i);
 int  botHostSlotFloor(int bots, int roomElsewhere);
 bool botHostSlotFloorRefuses(int value, int floor, int cur);
 
+/* Dynamic slots stop at the chosen limit (-bothost-dynamic-above-limit 0):
+ * no place's live limit goes above its chosen limit (the lobby's Server
+ * bot slots or Max slots, or Auto: the brain's answer). The one exception
+ * is when the bots of the game do not fit: the open places' chosen limits,
+ * with the bots on the places that are not open, are fewer than the game's
+ * bots. Then botHostDynCapExtra gives the bots that have no room, one at a
+ * time, to the open place with the most CPU room (its fits less its chosen
+ * limit less the extra it has; fits not known counts as 0 room; a tie goes
+ * to the lower index, so the server first), and never takes a place past
+ * its ceiling (the most it took before this rule). extra[i] gets each
+ * place's extra (0 for none). Returns the bots given; fewer than the bots
+ * with no room when every open place is at its ceiling. */
+typedef struct {
+    bool open;     /* it may take bots */
+    int  bots;     /* bots on it now (counted only when it is not open) */
+    int  chosen;   /* its chosen limit */
+    int  ceiling;  /* the most it may take, at least chosen */
+    int  fits;     /* botHostOverrunFits; below 0: not known */
+} BotHostDynCapPlace;
+int  botHostDynCapExtra(const BotHostDynCapPlace *places, int n,
+                        int gameBots, int *extra);
+
 /* ---- No quick way back (the stay rule of the placement) --------------
  *
  * Each seat keeps the place its bot last left by a placement decision (a

@@ -334,6 +334,7 @@ typedef struct {
     uint8_t  limStart;
     uint8_t  limCeil;
     uint8_t  limReserve;
+    uint8_t  limLess;   /* the host brain's "less capacity" top; 0 none */
     ChannelMux channelMux;
 
     /* Brain sync. The manifest and the file pieces go out on this

@@ -98,6 +98,32 @@ C.CAPACITY_V2_BOT_MS = need
 C.CAPACITY_V2 = false
 check("off again: i5-6600 is 5", cap(medium), 5)
 
+-- capacity_bands: full (the same as capacity) and less, the top of the
+-- "less capacity" band, floor(x x CAPACITY_LESS_MULT).
+local bands = require("capacity").capacity_bands
+local function both(m) local f, l = bands(m, nil); return tostring(f) .. "/" .. tostring(l) end
+check("knob CAPACITY_LESS_MULT is 1.28", C.CAPACITY_LESS_MULT, 1.28)
+check("bands: Ryzen 5 5600 x 10.91 -> 10, 13.97 -> 13", both(strong), "10/13")
+check("bands: Ryzen 7 5825U x 8.48 -> 8, 10.86 -> 10", both(lenovo), "8/10")
+check("bands: i5-6600 x 5.64 -> 5, 7.22 -> 7", both(medium), "5/7")
+check("bands: i5-3317U x 1.57 -> 1, 2.01 -> 2", both(weak), "1/2")
+check("bands: full is the same as capacity", select(1, bands(lenovo)), cap(lenovo))
+check("bands: very fast machine clamps both to 16", both(machine(64, 50000)), "16/16")
+check("bands: very slow core clamps both up to 1", both(machine(1, 1000)), "1/1")
+check("bands: no speed test result gives nil", both(machine(4, 0)), "nil/nil")
+check("bands: no machine table gives nil", both(nil), "nil/nil")
+local lm = C.CAPACITY_LESS_MULT
+C.CAPACITY_LESS_MULT = 0.5
+check("bands: less is never below full", both(strong), "10/10")
+C.CAPACITY_LESS_MULT = lm
+C.CAPACITY_V2 = true
+check("bands v2: i5-6600 10 bots 3.70 ms; x 1.28 -> 13", both(medium), "10/13")
+check("bands v2: i5-3317U 5 bots; x 1.28 -> 7", both(weak), "5/7")
+check("bands v2: Ryzen 5 5600 -> 16/16", both(strong), "16/16")
+check("bands v2: no speed test result gives nil", both(machine2(4, 4, 0, 3)), "nil/nil")
+C.CAPACITY_V2 = false
+check("bands: capacity unchanged after the bands", cap(medium), 5)
+
 if failures > 0 then
   print(failures .. " FAILED")
   os.exit(1)

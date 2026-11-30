@@ -822,6 +822,14 @@ bool lobbyLocalBotSlots(ClientSim *cs, ClientServerBotSlots *out) {
         out->value = slots >= 0 ? slots : rec;
         out->recommended = rec;
         out->locked = false;
+        /* The brain's "less capacity" band, beside its answer. */
+        out->less = -1;
+        if (rec >= 0) {
+            char name[BRAIN_LIST_NAME_LEN];
+            lobbyNextBotBrainName(cs, name, sizeof(name));
+            int less = brainCapacityLookupNameLess(name);
+            if (less > rec) out->less = less;
+        }
         /* No Bot Host in single player: every bot runs here, so the slot
          * floor is all of them. */
         out->bots = serverSimCountProcessBots(sim);

@@ -366,6 +366,7 @@ static void serverSimInit(ServerSim *sim, gameType game, bool hiddenMines, int32
     sim->modsOff        = FALSE;
     sim->maxPlayers          = MAX_TANKS;
     sim->hostBotCapacity     = SERVER_HOST_BOT_CAPACITY_NONE;
+    sim->hostBotCapacityLess = -1;
     sim->serverBotSlots      = -1;
     sim->serverBotSlotsLocked = false;
     sim->gameBotLimit        = SERVER_HOST_BOT_CAPACITY_NONE;

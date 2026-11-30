@@ -409,6 +409,78 @@ int run_brain_capacity_lua_fallback(void) {
   return 0;
 }
 
+/* The "less capacity" band: the safe answer, the store beside the full
+   answer, and Brain.capacity_bands' second answer read by the resolve. */
+int run_brain_capacity_less(void) {
+  /* LessFromAnswer: floor, clamp, never below full; no answer, none. */
+  UT_ASSERT(brainCapacityLessFromAnswer(true, 13.97, 10) == 13);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, 10.86, 8) == 10);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, 5.0, 8) == 8);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, 99.0, 8) == 16);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, -4.0, 0) == 0);
+  UT_ASSERT(brainCapacityLessFromAnswer(false, 12.0, 8) ==
+            BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, NAN, 8) ==
+            BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(brainCapacityLessFromAnswer(true, 12.0, BRAIN_CAPACITY_UNKNOWN) ==
+            BRAIN_CAPACITY_UNKNOWN);
+
+  /* The store: none until given; kept beside its answer; by name the
+     newest entry's; a new Store of the same key keeps it. */
+  brainCapacityClear();
+  brainCapacityStoreLess("UtLess", "", 9);   /* no answer kept: nothing */
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == BRAIN_CAPACITY_UNKNOWN);
+  brainCapacityStore("UtLess", "", 8);
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == BRAIN_CAPACITY_UNKNOWN);
+  brainCapacityStoreLess("UtLess", "", 10);
+  UT_ASSERT(brainCapacityLookup("UtLess", "") == 8);
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == 10);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLess") == 10);
+  brainCapacityStoreLess("UtLess", "", 3);   /* below the answer: raised */
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == 8);
+  brainCapacityStoreLess("UtLess", "", 40);  /* clamped */
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == 16);
+  brainCapacityStore("UtLess", "2", 5);      /* newer version, no less */
+  UT_ASSERT(brainCapacityLookupNameLess("UtLess") == BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLes") == BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(brainCapacityLookupNameLess(NULL) == BRAIN_CAPACITY_UNKNOWN);
+  brainCapacityStoreLess("UtLess", "", BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(brainCapacityLookupLess("UtLess", "") == BRAIN_CAPACITY_UNKNOWN);
+
+  /* The resolve asks capacity_bands for less beside capacity. */
+  brainCapacityClear();
+  brainCapacitySetMachineFromTest("Ut CPU", 6, 6, 30000.0, 150000.0);
+  UT_ASSERT(luaCapacity("return { capacity = function() return 8.4 end, "
+                        "capacity_bands = function(m, meas) "
+                        "assert(m.physical_cores == 6); assert(meas == nil); "
+                        "return 8, 10.9 end }", "UtLuaBands") == 8);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLuaBands") == 10);
+  /* No capacity_bands, an error, or a string: no less band. */
+  UT_ASSERT(luaCapacity("return { capacity = function() return 4 end }",
+                        "UtLuaNoBands") == 4);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLuaNoBands") ==
+            BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(luaCapacity("return { capacity = function() return 4 end, "
+                        "capacity_bands = function() error('boom') end }",
+                        "UtLuaBandsErr") == 4);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLuaBandsErr") ==
+            BRAIN_CAPACITY_UNKNOWN);
+  UT_ASSERT(luaCapacity("return { capacity = function() return 4 end, "
+                        "capacity_bands = function() return 4, 'x' end }",
+                        "UtLuaBandsStr") == 4);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLuaBandsStr") ==
+            BRAIN_CAPACITY_UNKNOWN);
+  /* No real capacity answer (the default): capacity_bands is not asked. */
+  UT_ASSERT(luaCapacity("return { capacity = function() return nil end, "
+                        "capacity_bands = function() return 3, 9 end }",
+                        "UtLuaBandsDef") == 5);
+  UT_ASSERT(brainCapacityLookupNameLess("UtLuaBandsDef") ==
+            BRAIN_CAPACITY_UNKNOWN);
+  brainCapacitySetMachine(NULL);
+  brainCapacityClear();
+  return 0;
+}
+
 int run_brain_capacity_add_state(void) {
   /* Bots that run here. */
   UT_ASSERT(brainCapacityAddState(true, 0, 5, true) ==

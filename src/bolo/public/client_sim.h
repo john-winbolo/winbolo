@@ -202,11 +202,13 @@ typedef struct {
      * (an older server never does). limitCeiling: the row's Max slots;
      * limitReserve: the free CPU percent it tries to keep; limitFits: the
      * slots its CPU estimate says fit while it keeps that free, 0xFF
-     * before the first reading. */
+     * before the first reading. limitLess: the top of the host brain's
+     * "less capacity" band, 0 for none (an older server or host). */
     bool    rowLimitsHave;
     uint8_t limitCeiling;
     uint8_t limitReserve;
     uint8_t limitFits;
+    uint8_t limitLess;
     /* CTRL_BOT_HOST_REC_BYTES while the row uploads its recordings:
      * recBytesHave once the server sends one (an older server or host
      * never does), recRate the samples for the time left. Cleared when
@@ -1470,6 +1472,10 @@ typedef struct {
      * runs. 0 and 0 from an older server: no floor. */
     int  floor;
     int  bots;
+    /* The top of the recommended value's "less capacity" band: above
+     * recommended and at most less, bots play a little weaker; above less,
+     * much weaker. -1: none (an older server, or no band). */
+    int  less;
 } ClientServerBotSlots;
 bool        clientSimGetServerBotSlots(const ClientSim *cs,
                                        ClientServerBotSlots *out);

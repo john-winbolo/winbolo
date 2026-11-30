@@ -1145,6 +1145,10 @@ void printArgs() {
   fprintf(stderr, "                start and its ceiling; it goes up while the place has free CPU, low lag and no overruns,\n");
   fprintf(stderr, "                and down by the overrun rules. 0: fixed slots. Off in a determinism run (-seed with\n");
   fprintf(stderr, "                -brain-lua-seed and -brain-no-budget-kill) (default 1)\n");
+  fprintf(stderr, "-bothost-dynamic-above-limit <0|1> - 0: a live limit stops at the chosen limit (the lobby's Server\n");
+  fprintf(stderr, "                bot slots or Max slots, or the brain's answer); only bots with no room under any\n");
+  fprintf(stderr, "                limit go past one, to the place with the most CPU room. 1: a limit may go up to the\n");
+  fprintf(stderr, "                old ceiling (-botcapacity-max, a Bot Host program's --slots-max) (default 0)\n");
   fprintf(stderr, "-botcapacity-max <N> - the server's ceiling for its own bots with dynamic slots (default -botcapacity\n");
   fprintf(stderr, "                when given, else logical CPUs - 1)\n");
   fprintf(stderr, "-bothost-client-start <N> - the bots a player's computer starts a game with; 0 = its Max slots (default 2)\n");
@@ -3731,13 +3735,14 @@ int main(int argc, char **argv) {
          * KEEL value of each (today's fixed slots), and a flag given as
          * well still counts. */
         BotHostDynamicFlags d;
-        static const char *const names[10] = {
+        static const char *const names[11] = {
             "bothost-dynamic-slots", "botcapacity-max",
             "bothost-client-start", "bothost-raise-reserve-pct",
             "bothost-client-reserve-pct", "bothost-raise-lag-max-ms",
             "bothost-raise-step", "bothost-raise-after-cut-secs",
-            "bothost-carry-limit", "bothost-reserve-recent-secs"};
-        int *vals[10];
+            "bothost-carry-limit", "bothost-reserve-recent-secs",
+            "bothost-dynamic-above-limit"};
+        int *vals[11];
         int k, a;
         botHostDynamicFlagsInit(&d);
         if (argExist(argc, argv, "bothost-keel") == TRUE) {
@@ -3758,7 +3763,8 @@ int main(int argc, char **argv) {
         vals[7] = &d.raiseAfterCutSecs;
         vals[8] = &d.carryLimit;
         vals[9] = &d.reserveRecentSecs;
-        for (k = 0; k < 10; k++) {
+        vals[10] = &d.aboveLimit;
+        for (k = 0; k < 11; k++) {
           a = findArg(argc, argv, names[k]);
           if (a != ARG_NOT_FOUND && a < argc) *vals[k] = atoi(argv[a]);
         }

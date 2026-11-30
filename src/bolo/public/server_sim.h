@@ -2491,6 +2491,12 @@ void          serverSimSetHostBotCapacity(ServerSim *sim, int capacity);
  * else the host bot capacity. The host bot capacity itself (the CPU speed
  * test, or -botcapacity) is the recommended value. */
 int           serverSimGetHostBotCapacityRecommended(const ServerSim *sim);
+/* The top of the recommended value's "less capacity" band (the brain's
+ * capacity_bands: above the recommended value and at most this, bots play
+ * a little weaker), 1..16, or -1 for none. Sent with CTRL_SERVER_BOT_SLOTS;
+ * a change publishes that event only. 0 or below clears it. */
+void          serverSimSetHostBotCapacityLess(ServerSim *sim, int less);
+int           serverSimGetHostBotCapacityLess(const ServerSim *sim);
 /* The lobby's choice, 0..16, or -1 when there is none. */
 int           serverSimGetServerBotSlots(const ServerSim *sim);
 bool          serverSimIsServerBotSlotsLocked(const ServerSim *sim);

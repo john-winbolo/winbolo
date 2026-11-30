@@ -38,6 +38,20 @@ M.DIFFICULTY = "hard"
 M.CAPACITY_K = 1.5
 M.CAPACITY_REF_1T = 25000
 
+-- The "less capacity" band of the lobby's bot slots boxes: with x the raw
+-- answer before it is rounded down (x = physical_cores * (speed_1t /
+-- CAPACITY_REF_1T) * CAPACITY_K, or the CAPACITY_V2 value), a count n is
+--   full capacity     n <= floor(x)
+--   less capacity     floor(x) < n <= floor(x * CAPACITY_LESS_MULT)
+--   limited capacity  n > floor(x * CAPACITY_LESS_MULT)
+-- In the less band the bots play at tiers 7-9 (pill take v2 kept); past it
+-- they fall to tier 6 and lower (the old pill evaluator). Measured Dec 1:
+-- the desktop ran 16 bots (x 10.91) with 0.083% overruns on its worst bot,
+-- the Lenovo 11 bots (x 8.48) with 0.240%, and the tiers stayed 9-10. 1.28
+-- fits the Lenovo, the tighter machine. Advice only (capacity_bands): it
+-- changes nothing in a game.
+M.CAPACITY_LESS_MULT = 1.28
+
 -- CAPACITY_V2 (default false; MAST false): the answer from one core's
 -- speed and the per-bot budget, fitted to the model clock sweep of Nov 29
 -- (D:/Development/pt2_prof_nov25/modelclock/capacity). A think runs on one

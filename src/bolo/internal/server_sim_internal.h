@@ -534,6 +534,10 @@ struct ServerSim {
                                     * Only the dedicated server sets it.
                                     * The recommended value for the
                                     * lobby's Server bot slots. */
+    int      hostBotCapacityLess;  /* the top of the "less capacity" band
+                                    * of hostBotCapacity (the brain's
+                                    * capacity_bands), 1..16, or -1 for
+                                    * none */
     int      serverBotSlots;       /* the lobby's Server bot slots: 0..16,
                                     * or -1 to follow hostBotCapacity */
     bool     serverBotSlotsLocked; /* -botcapacity set it: no change */

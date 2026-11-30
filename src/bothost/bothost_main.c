@@ -125,6 +125,10 @@
 
 static uint16_t optListenPort  = BOT_HOST_DEFAULT_LISTEN_PORT;
 static int      optSlots       = 4;
+/* The top of the brain's "less capacity" band beside optSlots (the host
+ * inside a client asks its brain; capacity_bands), sent to a server with
+ * dynamic slots for the lobby's Max slots box. 0: none. */
+static int      optSlotsLess   = 0;
 /* --slots-max: the ceiling for a server with dynamic slots; 0 for
  * max(--slots, logical CPUs - 1), at most BOT_HOST_MAX_SLOTS. */
 static int      optSlotsMax    = 0;
@@ -859,12 +863,17 @@ static void ctlSendSlots(HostServer *sv, uint8_t refuseSeat, uint16_t refuseGen)
     sv->lastSlotsSent = slots;
 }
 
-/* The dynamic slots answer, packed to see a change: start, ceiling and
- * reserve. The host inside a client leaves start and reserve to the server
- * (-bothost-client-start, -bothost-client-reserve-pct). */
-static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve) {
+/* The dynamic slots answer, packed to see a change: start, ceiling,
+ * reserve and the brain's less capacity top (0 none). The host inside a
+ * client leaves start and reserve to the server (-bothost-client-start,
+ * -bothost-client-reserve-pct). */
+static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve,
+                       uint8_t *less) {
     int c = hostStopped() ? 0 : hostCeiling();
     *ceiling = (uint8_t)(c > BOT_HOST_MAX_SLOTS ? BOT_HOST_MAX_SLOTS : c);
+    *less = (uint8_t)(optSlotsLess > optSlots &&
+                              optSlotsLess <= BOT_HOST_MAX_SLOTS
+                          ? optSlotsLess : 0);
     if (HOST_EMBED) {
         *start = (uint8_t)BOT_HOST_LIMIT_NONE;
         *reserve = (uint8_t)BOT_HOST_LIMIT_NONE;
@@ -875,9 +884,9 @@ static void hostLimits(uint8_t *start, uint8_t *ceiling, uint8_t *reserve) {
 }
 
 static int hostLimitsPacked(void) {
-    uint8_t s, c, r;
-    hostLimits(&s, &c, &r);
-    return (int)s | ((int)c << 8) | ((int)r << 16);
+    uint8_t s, c, r, l;
+    hostLimits(&s, &c, &r, &l);
+    return (int)s | ((int)c << 8) | ((int)r << 16) | ((int)l << 24);
 }
 
 /* Tell a server with dynamic slots this host's start, ceiling and
@@ -887,7 +896,7 @@ static void ctlSendLimits(HostServer *sv) {
     memset(&evt, 0, sizeof(evt));
     evt.type = CTRL_BOT_HOST_LIMITS;
     hostLimits(&evt.u.botHostLimits.start, &evt.u.botHostLimits.ceiling,
-               &evt.u.botHostLimits.reserve);
+               &evt.u.botHostLimits.reserve, &evt.u.botHostLimits.less);
     ctlSendEvent(sv, &evt);
     sv->lastLimitsSent = hostLimitsPacked();
 }
@@ -1077,11 +1086,12 @@ static bool syncBrainInitPath(const HostSync *hs, const BrainSyncBrain *br,
 }
 
 #ifdef WINBOLO_BOTHOST_EMBED
-static int embedCapacityFor(const HostServer *sv);
+static int embedCapacityFor(const HostServer *sv, int *lessOut);
 #else
 /* Only the Bot Host inside a client asks the brain (HOST_EMBED is 0). */
-static int embedCapacityFor(const HostServer *sv) {
+static int embedCapacityFor(const HostServer *sv, int *lessOut) {
     (void)sv;
+    *lessOut = 0;
     return optSlots;
 }
 #endif
@@ -1093,12 +1103,13 @@ static int embedCapacityFor(const HostServer *sv) {
  * server's bots: the brain's code does not run then. */
 static void syncCapacityIfOwed(HostServer *sv) {
     HostSync *hs = &sv->sync;
-    int cap;
+    int cap, less = 0;
     if (!HOST_EMBED || embedSlotsFixed != 0 || !hs->ready) return;
     if (embedCapacityGen == hs->gen) return;
     if (hostWithheld() || syncOffersNone(hs)) return;
-    cap = embedCapacityFor(sv);
+    cap = embedCapacityFor(sv, &less);
     embedCapacityGen = hs->gen;
+    optSlotsLess = less > cap ? less : 0;
     if (cap != optSlots) {
         HOST_EVENT("[bothost] Bot Host \"%s\": brain \"%s\" can run %d "
                    "bots on this computer; slots %d -> %d", optName,
@@ -3460,11 +3471,13 @@ static int           embedSavedParts[4];
  * stock brain's answer. */
 #define BOT_HOST_CAPACITY_BUDGET_MS 10000u
 
-static int embedCapacityFor(const HostServer *sv) {
+static int embedCapacityFor(const HostServer *sv, int *lessOut) {
     BrainMachineInfo machine;
     const BrainSyncBrain *br = NULL;
     char path[512];
     int cap = BRAIN_CAPACITY_UNKNOWN;
+
+    *lessOut = 0;
 
     brainCapacityGetMachine(&machine);
     if (sv->sync.haveManifest) {
@@ -3478,6 +3491,11 @@ static int embedCapacityFor(const HostServer *sv) {
         cap = luaBrainQueryCapacityLimited(path, br->name,
                                            BOT_HOST_CAPACITY_BUDGET_MS,
                                            &embedStop);
+        /* The brain's "less capacity" top, kept beside its answer. */
+        if (cap >= 0) {
+            int less = brainCapacityLookupNameLess(br->name);
+            if (less > cap) *lessOut = less;
+        }
     }
     if (cap < 0) cap = brainCapacityDefault(&machine);
     if (cap > BOT_HOST_MAX_SLOTS) cap = BOT_HOST_MAX_SLOTS;

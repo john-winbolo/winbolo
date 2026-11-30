@@ -705,9 +705,17 @@ static void renderBotHostMaxBox(int idx, const ClientBotHostRow *r,
     char floorTip[256];
     lobbySlotFloorTip(floorTip, sizeof(floorTip), false,
                       (int)r->slotFloorBots, (int)r->slotFloor);
+    /* The capacity bands: full up to fits, less up to the host brain's
+     * "less capacity" top (none from an older server or host). */
+    const int less = (r->rowLimitsHave && r->limitLess > 0)
+                         ? (int)r->limitLess : -1;
+    char lessTip[256], limitedTip[256];
+    lobbySlotsBandTips(NULL, lessTip, sizeof(lessTip), limitedTip,
+                       sizeof(limitedTip));
     const int v = lobbyBotSlotsCombo("##bothostmax", value, preview, fits,
                                      own, tip, false, overTip,
-                                     (int)r->slotFloor, floorTip);
+                                     (int)r->slotFloor, floorTip, less,
+                                     lessTip, limitedTip);
     if (v >= 0 && own) {
         char text[16];
         botHostMaxFormat(v, text, sizeof(text));

@@ -211,8 +211,9 @@ int run_server_bot_slots_codec(void) {
     in.u.serverBotSlots.locked = 1;
     in.u.serverBotSlots.floor = 2;
     in.u.serverBotSlots.bots = 5;
+    in.u.serverBotSlots.less = 9;
     UT_ASSERT(enc(&in, NULL, buf, sizeof(buf), &len) == ENCODE_OK);
-    UT_ASSERT(len == 5);
+    UT_ASSERT(len == 6);
     UT_ASSERT(dec(buf, len, &out));
     UT_ASSERT(out.type == CTRL_SERVER_BOT_SLOTS);
     UT_ASSERT(out.u.serverBotSlots.value == 6);
@@ -220,16 +221,25 @@ int run_server_bot_slots_codec(void) {
     UT_ASSERT(out.u.serverBotSlots.locked == 1);
     UT_ASSERT(out.u.serverBotSlots.floor == 2);
     UT_ASSERT(out.u.serverBotSlots.bots == 5);
-    buf[5] = 0x55;   /* later bytes skipped */
+    UT_ASSERT(out.u.serverBotSlots.less == 9);
+    /* An older server's 5 bytes: no less band. */
+    UT_ASSERT(dec(buf, 5, &out));
+    UT_ASSERT(out.u.serverBotSlots.bots == 5);
+    UT_ASSERT(out.u.serverBotSlots.less == 0);
+    buf[5] = 0x55;   /* a less above 16 reads as none */
     UT_ASSERT(dec(buf, 6, &out));
     UT_ASSERT(out.u.serverBotSlots.floor == 2);
+    UT_ASSERT(out.u.serverBotSlots.less == 0);
+    buf[6] = 0x55;   /* later bytes skipped */
+    buf[5] = 9;
+    UT_ASSERT(dec(buf, 7, &out) && out.u.serverBotSlots.less == 9);
     /* An old server's 3 bytes: no floor. */
     UT_ASSERT(dec(buf, 3, &out));
     UT_ASSERT(out.u.serverBotSlots.value == 6);
     UT_ASSERT(out.u.serverBotSlots.floor == 0);
     UT_ASSERT(out.u.serverBotSlots.bots == 0);
     UT_ASSERT(!dec(buf, 2, &out));
-    UT_ASSERT(enc(&in, NULL, buf, 4, &len) != ENCODE_OK);
+    UT_ASSERT(enc(&in, NULL, buf, 5, &len) != ENCODE_OK);
 
     /* The sim's event: the test still runs, no choice yet. */
     sim = make_addbot_ready_sim();

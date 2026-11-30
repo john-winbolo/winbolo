@@ -39,6 +39,7 @@
 #include "imgui_internal.h"  /* ImGui::GetCurrentWindow — the body's font scale */
 #include "lobby_internal.h"
 #include "dialog_footer.h"   /* WBUI::DialogFooter — the Visibility popup's Close */
+#include "../../wb_theme.h"    /* g_theme — the less capacity band's colour */
 extern "C" {
 #include "client_sim.h"
 #include "client_net.h"  /* clientSimNetSendLobbyOpenHost / SetPassword */
@@ -1341,49 +1342,85 @@ void lobbyRenderGameSettingsPanel(ClientSim *cs,
     lobbyRenderGameSettingsBody(cs, myPlayerNum, s);
 }
 
+/* A value's capacity band in a bot slots box: 0 full (normal text), 1
+ * less (amber), 2 limited, or over the recommendation with no less band
+ * (grey). */
+enum { SLOTS_BAND_FULL = 0, SLOTS_BAND_LESS = 1, SLOTS_BAND_OVER = 2 };
+
+static int lobbySlotsBand(int v, int recommended, int less) {
+    if (recommended < 0 || v <= recommended) return SLOTS_BAND_FULL;
+    if (less > recommended && v <= less) return SLOTS_BAND_LESS;
+    return SLOTS_BAND_OVER;
+}
+
+/* The text colour of a band, pushed as ImGuiCol_Text; false for full. The
+ * amber is mixed with the text colour, so it reads on a light or a dark
+ * frame. */
+static bool lobbyPushSlotsBandColor(int band) {
+    if (band == SLOTS_BAND_FULL) return false;
+    if (band == SLOTS_BAND_LESS) {
+        const ImVec4 text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        const ImVec4 amber = wbThemeColor(g_theme->capacityLessText);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImLerp(text, amber, 0.8f));
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Text,
+                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    }
+    return true;
+}
+
+/* The mouse-over of a band: with a less band the band's own line, else
+ * overTip. NULL for full. */
+static const char *lobbySlotsBandTip(int band, bool haveLess,
+                                     const char *overTip, const char *lessTip,
+                                     const char *limitedTip) {
+    if (band == SLOTS_BAND_FULL) return NULL;
+    if (!haveLess) return overTip;
+    return band == SLOTS_BAND_LESS ? lessTip : limitedTip;
+}
+
 /* The Server bot slots row: how many bots the server runs in its own
- * process. Values above the CPU test's recommendation show greyer, in the
- * list and on the closed box, with a mouse-over warning. Read-only for a
- * player who may not change the other Server Settings, and for everyone
- * when -botcapacity set it. No row from a server that does not send the
- * value. */
+ * process. Values above the CPU test's recommendation show in their
+ * capacity band's colour, in the list and on the closed box, with a
+ * mouse-over warning. Read-only for a player who may not change the other
+ * Server Settings, and for everyone when -botcapacity set it. No row from
+ * a server that does not send the value. */
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
                        bool tipFirst, const char *overTip, int floor,
-                       const char *floorTip) {
+                       const char *floorTip, int less, const char *lessTip,
+                       const char *limitedTip) {
     const ImGuiStyle &st = ImGui::GetStyle();
-    const bool haveRec = recommended >= 0;
-    const bool over = haveRec && value > recommended;
+    const bool haveLess = recommended >= 0 && less > recommended;
+    const int valueBand = lobbySlotsBand(value, recommended, less);
     const float comboW = ImMax(ImGui::CalcTextSize("00").x,
                                ImGui::CalcTextSize(preview).x)
                        + st.FramePadding.x * 2.0f + ImGui::GetFrameHeight();
     int picked = -1;
     if (!editable) ImGui::BeginDisabled();
-    if (over) {
-        ImGui::PushStyleColor(ImGuiCol_Text,
-                              ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    }
+    const bool pushed = lobbyPushSlotsBandColor(valueBand);
     ImGui::SetNextItemWidth(comboW);
     bool open = ImGui::BeginCombo(id, preview);
-    if (over) ImGui::PopStyleColor();
+    if (pushed) ImGui::PopStyleColor();
     if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        const char *bandTip = lobbySlotsBandTip(valueBand, haveLess, overTip,
+                                                lessTip, limitedTip);
         if (tip != NULL && tipFirst) {
             ImGui::SetTooltip("%s", tip);
-        } else if (over && overTip != NULL) {
-            ImGui::SetTooltip("%s", overTip);
+        } else if (bandTip != NULL) {
+            ImGui::SetTooltip("%s", bandTip);
         } else if (tip != NULL) {
             ImGui::SetTooltip("%s", tip);
         }
     }
     if (open) {
         for (int v = 0; v <= MAX_TANKS; v++) {
-            const bool grey = haveRec && v > recommended;
+            const int band = lobbySlotsBand(v, recommended, less);
+            const char *bandTip = lobbySlotsBandTip(band, haveLess, overTip,
+                                                    lessTip, limitedTip);
             char item[8];
             SDL_snprintf(item, sizeof(item), "%d", v);
-            if (grey) {
-                ImGui::PushStyleColor(ImGuiCol_Text,
-                                      ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            }
+            const bool grey = lobbyPushSlotsBandColor(band);
             /* Below the slot floor: the bots there have nowhere to go, so
              * the value may not be picked. A raise is always allowed. */
             const bool low = v < floor && v < value;
@@ -1400,8 +1437,8 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
             }
             if (grey) {
                 ImGui::PopStyleColor();
-                if (!low && overTip != NULL && ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("%s", overTip);
+                if (!low && bandTip != NULL && ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", bandTip);
                 }
             }
             if (v == value) ImGui::SetItemDefaultFocus();
@@ -1410,6 +1447,19 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
     }
     if (!editable) ImGui::EndDisabled();
     return picked;
+}
+
+void lobbySlotsBandTips(const char *warn, char *lessOut, size_t lessLen,
+                        char *limitedOut, size_t limitedLen) {
+    if (lessOut != NULL && lessLen > 0) {
+        SDL_snprintf(lessOut, lessLen, "%s%s%s", warn ? warn : "",
+                     warn ? "\n" : "", langGetText(STR_DLGLOBBY_SLOTS_LESS));
+    }
+    if (limitedOut != NULL && limitedLen > 0) {
+        SDL_snprintf(limitedOut, limitedLen, "%s%s%s", warn ? warn : "",
+                     warn ? "\n" : "",
+                     langGetText(STR_DLGLOBBY_SLOTS_LIMITED));
+    }
 }
 
 void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
@@ -1515,10 +1565,16 @@ static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
         lobbySlotFloorTip(floorTip, sizeof(floorTip), true, sb.bots,
                           sb.floor);
     }
+    /* The capacity bands, each with the Add Bot warning first as on
+     * overTip. */
+    char lessTip[512], limitedTip[512];
+    lobbySlotsBandTips(warn, lessTip, sizeof(lessTip), limitedTip,
+                       sizeof(limitedTip));
     int v = lobbyBotSlotsCombo("##serverbotslots", sb.value, preview,
                                sb.recommended, editable,
                                tip[0] != '\0' ? tip : NULL, sb.locked,
-                               overTip, sb.floor, floorTip);
+                               overTip, sb.floor, floorTip, sb.less, lessTip,
+                               limitedTip);
     if (v >= 0) {
         if (botsHere) {
             lobbySetLocalBotSlots(cs, v);
