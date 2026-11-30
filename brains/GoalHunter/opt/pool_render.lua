@@ -158,6 +158,17 @@ end
 -- the display string on first access (cold path: BrainTest UI only) and
 -- caches the result in e.formula so subsequent calls are free.
 local reject_with_breakdown   -- forward decl (mutual recursion w/ get_formula_inner)
+-- The Turtle2 far-base chip and detail (goals.lua M.turtle_far_text). The
+-- goals module is read only when it is loaded, so this file still loads
+-- without the brain; with no goals module, or no turtle term, both are "".
+local function turtle_far_text(d, m, src)
+  local G = package and package.loaded and package.loaded["goals"]
+  if d == nil or type(G) ~= "table" or G.turtle_far_text == nil then
+    return "", ""
+  end
+  return G.turtle_far_text(d, m, src)
+end
+
 local function get_formula_inner(e)
   local p = e._p
   local raw = e.raw
@@ -743,18 +754,23 @@ local function get_formula_inner(e)
       })[e._steal_rej] or e._steal_rej
       _d_steal = "|steal:no -- " .. why
     end
+    -- Turtle far-base multiplier: the whole sum is multiplied, BEFORE the
+    -- steal snap. "(" .. sum .. ") x turtle_far{..}" only when it applies.
+    local _tf_chip, _tf_det = turtle_far_text(e._tf_d, e._tf_m or 1, e._tf_s)
+    local _tf_open = (_tf_chip ~= "") and "(" or ""
+    local _tf_close = (_tf_chip ~= "") and (")" .. _tf_chip) or ""
     if e._steal then
       -- The snap floor is a min(), not another term: print it as one so the
       -- displayed chain still resolves to the cost the pool competed.
       f = string.format(
-        "min(A*{%.0f}@(%d,%d) + base{%s} + threat{%.0f} + stale{%.0f},%s)||base:%s|threat:%s|stale:%s%s",
-        raw, e._mx or 0, e._my or 0, _b_chip, e._thr, e._stale, _st_chip,
-        _d_base, _d_threat, _d_stale, _d_steal)
+        "min(%sA*{%.0f}@(%d,%d) + base{%s} + threat{%.0f} + stale{%.0f}%s,%s)||base:%s|threat:%s|stale:%s%s%s",
+        _tf_open, raw, e._mx or 0, e._my or 0, _b_chip, e._thr, e._stale, _tf_close, _st_chip,
+        _d_base, _d_threat, _d_stale, _d_steal, _tf_det)
     else
       f = string.format(
-        "A*{%.0f}@(%d,%d) + base{%s} + threat{%.0f} + stale{%.0f}%s||base:%s|threat:%s|stale:%s%s",
-        raw, e._mx or 0, e._my or 0, _b_chip, e._thr, e._stale, _st_chip,
-        _d_base, _d_threat, _d_stale, _d_steal)
+        "%sA*{%.0f}@(%d,%d) + base{%s} + threat{%.0f} + stale{%.0f}%s%s||base:%s|threat:%s|stale:%s%s%s",
+        _tf_open, raw, e._mx or 0, e._my or 0, _b_chip, e._thr, e._stale, _tf_close, _st_chip,
+        _d_base, _d_threat, _d_stale, _d_steal, _tf_det)
     end
   elseif p == 4 then
     -- Rejected dead-pill rows: short-circuit with a "REJECT: <reason>"
@@ -1020,10 +1036,13 @@ local function get_formula_inner(e)
         "|nobuild_danger:LOADED, BUILDER-LESS — threat.at(base)%.1f × DANGER_SCALE{%.3f} × CAPTURE_BASE_NO_LGM_DANGER_MULT{%d} = %.1f, ADDED. A base is a tile you have to sit on, and sitting on a covered one with an unplaceable stack aboard loses the whole load. At the keel value 0 this term does not exist, which is what pool 3 did before",
         e._p3_dv or 0, C.CAPTURE_PILL_DANGER_SCALE, e._p3_mult, e._p3_dang or 0)
     end
+    -- Turtle far-base multiplier on the whole sum (absent off-turtle).
+    local _tf_chip, _tf_det = turtle_far_text(e._tf_d, e._tf_m or 1, e._tf_s)
     f = string.format(
-      "A*{%.0f}@(%d,%d) + stale{%.0f}%s||A*:danger-weighted dijkstra travel to base; danger at base tile=%.1f is BAKED INTO the path cost (not a separate term) — that's why a near dangerous base can cost more than a far safe one|stale:%s%s",
-      raw, e._mx or 0, e._my or 0, e._stale or 0, _cb_nb_chip, _cb_dv,
-      fmt_stale_detail(e._age, e._stale), _cb_nb_det)
+      "%sA*{%.0f}@(%d,%d) + stale{%.0f}%s%s||A*:danger-weighted dijkstra travel to base; danger at base tile=%.1f is BAKED INTO the path cost (not a separate term) — that's why a near dangerous base can cost more than a far safe one|stale:%s%s%s",
+      (_tf_chip ~= "") and "(" or "", raw, e._mx or 0, e._my or 0, e._stale or 0, _cb_nb_chip,
+      (_tf_chip ~= "") and (")" .. _tf_chip) or "", _cb_dv,
+      fmt_stale_detail(e._age, e._stale), _cb_nb_det, _tf_det)
   else
     f = string.format("A*{%.0f}@(%d,%d) + stale{%.0f}||stale:%s",
       raw, e._mx or 0, e._my or 0, e._stale, fmt_stale_detail(e._age, e._stale))
