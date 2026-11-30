@@ -21,7 +21,7 @@
 #include <stddef.h>  /* size_t — the encoder's bodyLen */
 
 #include "transport_udp_internal.h"        /* packHeader, packU16,
-                                            * UDP_MAX_PAYLOAD */
+                                            * UDP_MAX_PAYLOAD, UDP_MAX_SEND */
 #include "transport_udp_server_internal.h" /* udpServer, UdpServerClient, srvSendTo,
                                             * transportUdpServerFlushChannel,
                                             * udpClientDeliverControl */
@@ -119,7 +119,7 @@ void transportUdpServerFlushChannel(int clientIdx) {
                 client->pingMs);
     frameLen = channelBuildFrame(&udpServer.channelMux[clientIdx],
                                  cbuf + PACKET_HEADER_SIZE,
-                                 UDP_MAX_PAYLOAD - PACKET_HEADER_SIZE);
+                                 UDP_MAX_SEND - PACKET_HEADER_SIZE);
     if (frameLen > 2) {
         packHeader(cbuf, PACKET_CHANNEL, client->outSequence++);
         srvSendTo(cbuf, PACKET_HEADER_SIZE + frameLen, &client->addr);
@@ -184,17 +184,6 @@ void udpClientDeliverControl(void *ctx, const ControlEvent *evt) {
                           idx, (int)dest, (int)client->playerNum);
                 return;
             }
-        }
-        /* Per-recipient mute, applied after the destination rules so it can
-         * only ever remove a line this client would otherwise have seen.
-         * Guarded on a real player slot: server-source messages arrive with
-         * fromPlayer 0xFF (localized) or 0xFE (raw English) and must stay
-         * unsilenceable — no player may suppress a server announcement. */
-        if (from < MAX_TANKS &&
-            (client->voiceMuteMask & ((PlayerBitMap)1u << from)) != 0) {
-            mpDiagLog("[srv] deliver FILTER slot=%d type=CHAT reason=muted from=%d",
-                      idx, (int)from);
-            return;
         }
     }
     if (evt->type == CTRL_SERVER_TEXT && evt->u.serverText.destTeam != 0) {

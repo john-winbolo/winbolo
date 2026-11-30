@@ -135,10 +135,10 @@ uint32_t    clientSimGetViewTick(const ClientSim *cs);
 /* === Send wrappers === */
 void clientSimNetSendChat(ClientSim *cs, BYTE destPlayer, const char *message);
 /* Mute or unmute one player for this client: the server stops forwarding
- * that player's voice and chat. Session-scoped. */
+ * that player's voice. Their chat still arrives. Session-scoped. */
 void clientSimNetSendPlayerMute(ClientSim *cs, BYTE targetPlayer, bool muted);
 /* Mute or unmute one player's smart pings for this client, independent of the
- * voice/chat mute above: the server stops delivering that player's EVENT_PING
+ * voice mute above: the server stops delivering that player's EVENT_PING
  * to this client. Session-scoped. */
 void clientSimNetSendPlayerPingMute(ClientSim *cs, BYTE targetPlayer, bool muted);
 /* The host's manual pause (CMD_PAUSE_SET): target 0 = the bots, 1 = the
@@ -220,7 +220,11 @@ void clientSimNetSendLobbySetMap(ClientSim *cs, const char *mapRelPath);
  * entry: a list half applied is one the host never asked for.
  *
  * A no-op here, sending nothing, when count is outside 0..CMD_SCRIPT_LIST_MAX
- * or a name is empty or too long for the field to carry.
+ * or a name is empty or too long for the field to carry. Also a no-op, with
+ * nothing queued, when the names together are too long for the command to
+ * fit one datagram: ten names may hold 1198 bytes between them, not
+ * the 1270 the fields allow. A command that can never be sent would stay at
+ * the head of the outbound queue and hold every later command behind it.
  *
  * The result comes back as the lobby settings event and the script list
  * event together, which is what the clientSimGetLobbyScript* accessors

@@ -54,6 +54,7 @@
 #include "client_sim_internal.h"   /* hasPredictedTank */
 #include "client_net.h"
 #include "threads.h"
+#include "everard_map.h"
 #include "test_harness.h"
 
 /* Server frames that are sure to cross a full sync (FULL_SYNC_INTERVAL is
@@ -367,6 +368,147 @@ int run_sp_frame_queue_resets_on_lobby(void) {
     fq_server_frame(sim, cs);
     clientSimNetTick(cs);
     UT_ASSERT(fq_client_tile(cs, fqX, fqY) == GRASS);
+
+    fq_teardown(sim, cs);
+    return 0;
+}
+
+/* ── The single player lobby's start ───────────────────────────── */
+
+/* What one lobby start looked like from the client: the server frames from
+ * the ready-up to the running phase, and each seconds-left value shown. */
+typedef struct {
+    int frames;
+    int seconds[8];
+    int secondsCount;
+} FqStart;
+
+/* A single player server sitting in its lobby with the player's client in
+ * slot 0, set up the way gameFrontSetDlgState sets up a single player game:
+ * the lobby enabled, no remote clients, a passive local client and the
+ * client's lobby flags set by hand after the connect. */
+static bool fq_setup_lobby(ServerSim **outSim, ClientSim **outCs) {
+    BYTE emap[6000] = E_MAP;
+    ServerInstanceConfig cfg;
+    ServerSim *sim;
+    ClientSim *cs;
+
+    if (!threadsCreate(TRUE)) return false;
+    sim = serverSimCreateCompressed(emap, E_MAP_LEN, "Everard Island",
+                                    gameOpen, false, 0, -1);
+    if (sim == NULL) return false;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.udpPort             = 0;
+    cfg.bindAddr            = "";
+    cfg.password            = "";
+    cfg.maxPlayers          = MAX_TANKS;
+    cfg.acceptRemoteClients = false;
+    cfg.compTanks           = aiNone;
+    cfg.trackerAddr         = "";
+    cfg.lobbyEnabled        = true;
+    if (!serverInstanceStartup(sim, &cfg)) return false;
+    cs = clientSimAlloc();
+    clientSimCreate(cs);
+    if (!clientSimConnectLocalPassive(cs, sim, "Player", "", 0, 0)) return false;
+    clientSimSetIsSinglePlayer(cs, true);
+    clientSimSetInLobby(cs, true);
+    clientSimSetNetStatus(cs, netLobby);
+    clientSimSetMapDownloadComplete(cs, true);
+    fq_set_queue(cs, true);
+    *outSim = sim;
+    *outCs = cs;
+    return true;
+}
+
+/* Readies the player and runs the host timer's frames until the client reads
+ * running, recording what the client was shown on the way. Then checks the
+ * client left the lobby and was handed its tank. */
+static int fq_ready_and_start(ServerSim *sim, ClientSim *cs, FqStart *out) {
+    int last = -1;
+    int i;
+
+    memset(out, 0, sizeof(*out));
+    UT_ASSERT(serverSimGetState(sim) == serverStateLobby);
+    UT_ASSERT(clientSimIsInLobby(cs));
+    UT_ASSERT(clientSimGetNetStatus(cs) == netLobby);
+
+    clientSimNetSendReady(cs, true);
+    UT_ASSERT_MSG(serverSimGetState(sim) == serverStateCountdown,
+                  "the ready-up left the server in state %d, expected the "
+                  "countdown", (int)serverSimGetState(sim));
+    UT_ASSERT_MSG(clientSimGetNetStatus(cs) == netLobbyCountdown,
+                  "the client was not told the countdown had begun");
+
+    for (i = 0; i < 2 * LOBBY_COUNTDOWN_TICKS; i++) {
+        int secs = clientSimGetCountdownSeconds(cs);
+        if (clientSimGetNetStatus(cs) == netRunning) break;
+        if (secs != last && out->secondsCount < 8) {
+            out->seconds[out->secondsCount++] = secs;
+            last = secs;
+        }
+        fq_server_frame(sim, cs);
+        clientSimNetTick(cs);
+        out->frames++;
+    }
+    UT_ASSERT_MSG(clientSimGetNetStatus(cs) == netRunning,
+                  "the client never read running after %d frames", out->frames);
+    UT_ASSERT(serverSimGetState(sim) == serverStateRunning);
+    UT_ASSERT_MSG(!clientSimIsInLobby(cs),
+                  "the client is still in the lobby in a running game");
+
+    fq_server_frame(sim, cs);
+    clientSimNetTick(cs);
+    UT_ASSERT_MSG(cs->clientState.hasPredictedTank,
+                  "the client was not handed its tank after the start");
+    UT_ASSERT_MSG(sim->sim.tanks[clientSimGetMyPlayerNum(cs)] != NULL,
+                  "the server built no tank for the player");
+    return 0;
+}
+
+/* The first game from a single player lobby starts the same way as the
+ * second: the same short countdown, of the same length, ending
+ * with the client out of the lobby and holding its tank. The two used to
+ * differ, with the first game starting on the ready-up itself, and code that
+ * was right for one was wrong for the other. */
+int run_sp_lobby_first_start_matches_second(void) {
+    ServerSim *sim = NULL;
+    ClientSim *cs = NULL;
+    FqStart first, second;
+    int i;
+
+    UT_ASSERT(fq_setup_lobby(&sim, &cs));
+
+    if (fq_ready_and_start(sim, cs, &first) != 0) return 1;
+    /* The short countdown, not the five seconds a server with remote
+     * clients counts. */
+    UT_ASSERT_MSG(first.frames == LOBBY_COUNTDOWN_TICKS_LOCAL,
+                  "the first game started %d frames after the ready-up, "
+                  "expected %d", first.frames, LOBBY_COUNTDOWN_TICKS_LOCAL);
+    UT_ASSERT_MSG(first.secondsCount == 1 && first.seconds[0] == 1,
+                  "the client was shown %d countdown values, the first %d; "
+                  "expected the single value 1",
+                  first.secondsCount, first.seconds[0]);
+
+    /* Back to the lobby, as the end of a game does it. */
+    threadsWaitForMutex();
+    serverSimReturnToLobby(sim);
+    serverSimLocalOnReturnToLobby(sim);
+    threadsReleaseMutex();
+    fq_server_frame(sim, cs);
+    clientSimNetTick(cs);
+    UT_ASSERT(clientSimIsInLobby(cs));
+    UT_ASSERT(!cs->clientState.hasPredictedTank);
+
+    if (fq_ready_and_start(sim, cs, &second) != 0) return 1;
+    UT_ASSERT_MSG(second.frames == first.frames,
+                  "the second game took %d frames to start and the first %d",
+                  second.frames, first.frames);
+    UT_ASSERT_MSG(second.secondsCount == first.secondsCount,
+                  "the second countdown showed %d values and the first %d",
+                  second.secondsCount, first.secondsCount);
+    for (i = 0; i < first.secondsCount; i++) {
+        UT_ASSERT(second.seconds[i] == first.seconds[i]);
+    }
 
     fq_teardown(sim, cs);
     return 0;

@@ -858,8 +858,11 @@ static bool cmdDispatchFast(const CmdLine *cmd) {
     case CMD_OP_SET_READY:
       serverSimSetReady(fastServerSim, cmd->slot, cmd->ready);
       /* Mirror the real lobby dispatch: readying up can complete the
-       * all-ready condition and start the game — the SP Ready-click
-       * path this fast mode exists to reproduce. */
+       * all-ready condition and start the countdown, the Ready-click
+       * path this fast mode exists to reproduce. The fast loop finishes
+       * the start when the countdown ends (fastModeCountdownEdge).
+       * start_game below runs serverSimStartGame alone and publishes no
+       * running phase. */
       serverSimLobbyCheckAllReady(fastServerSim);
       return true;
     case CMD_OP_NAME_CHANGE:
@@ -2610,6 +2613,25 @@ static void fastModeTeardownGame(void) {
   transportActive = FALSE;
 }
 
+/* What the server's tick does around a countdown tick, for the fast loop.
+ * The local transport ticks the server with serverSimTick alone, which
+ * counts the countdown down and runs serverSimStartGame at its end but
+ * publishes nothing. So after a tick that began in the countdown this
+ * publishes the seconds left, or, on the tick that started the round, the
+ * running phase, and wires the bots and re-applies team alliances
+ * (serverSimLocalOnGameStart), as serverSimLocalTick does for the game and
+ * the dedicated server. preTickState is the server's state before the tick. */
+static void fastModeCountdownEdge(ServerState preTickState) {
+  if (preTickState != serverStateCountdown) {
+    return;
+  }
+  if (serverSimGetState(fastServerSim) == serverStateRunning) {
+    serverSimLocalOnGameStart(fastServerSim);
+  } else {
+    serverSimLocalCountdownTick(fastServerSim);
+  }
+}
+
 static int runFastMode(void) {
   int tickCount = 0;
   int rc = 0;
@@ -2837,7 +2859,11 @@ static int runFastMode(void) {
       }
       clientSimGameTick(humanSim, &pkt, brainRunning);
       clientSimNetSendInput(humanSim, &pkt);
-      clientSimNetTick(humanSim);  /* localTick pulls + applies the snapshot */
+      {
+        ServerState preTickState = serverSimGetState(fastServerSim);
+        clientSimNetTick(humanSim);  /* localTick pulls + applies the snapshot */
+        fastModeCountdownEdge(preTickState);
+      }
       logChangesCollectEvents();
       clientSimDisplayTick(humanSim, brainRunning);
       simTickCounter++;

@@ -32,6 +32,7 @@
 #define SCAN_ROOT "wbtest_brainscan"
 #define BRAIN_DIR_NAME "MyTestBrain"
 #define EMPTY_DIR_NAME "NoInitHere"
+#define OPT_DIR_NAME "Opt"
 
 static void rm(const char *p) { SDL_RemovePath(p); }
 
@@ -44,6 +45,11 @@ static void cleanup(void) {
     SDL_snprintf(p, sizeof(p), "%s%c%s", SCAN_ROOT, SEP, BRAIN_DIR_NAME);
     rm(p);
     SDL_snprintf(p, sizeof(p), "%s%c%s", SCAN_ROOT, SEP, EMPTY_DIR_NAME);
+    rm(p);
+    SDL_snprintf(p, sizeof(p), "%s%c%s%cinit.lua", SCAN_ROOT, SEP,
+                 OPT_DIR_NAME, SEP);
+    rm(p);
+    SDL_snprintf(p, sizeof(p), "%s%c%s", SCAN_ROOT, SEP, OPT_DIR_NAME);
     rm(p);
     rm(SCAN_ROOT);
 }
@@ -70,6 +76,19 @@ int run_brain_list_scan_path_resolves(void) {
     SDL_snprintf(p, sizeof(p), "%s%c%s%cinit.lua", SCAN_ROOT, SEP,
                  BRAIN_DIR_NAME, SEP);
     UT_ASSERT_MSG(write_file(p, "return {}\n") == 0, "could not write %s", p);
+    /* SCAN_ROOT/Opt/init.lua: a folder named opt (any case) is never a
+     * brain, init.lua or not, because an init.lua path through a folder
+     * named opt is read as the stripped copy of the brain above it. */
+    SDL_snprintf(p, sizeof(p), "%s%c%s", SCAN_ROOT, SEP, OPT_DIR_NAME);
+    UT_ASSERT(SDL_CreateDirectory(p));
+    SDL_snprintf(p, sizeof(p), "%s%c%s%cinit.lua", SCAN_ROOT, SEP,
+                 OPT_DIR_NAME, SEP);
+    UT_ASSERT_MSG(write_file(p, "return {}\n") == 0, "could not write %s", p);
+    {
+        char resolved[BRAIN_LIST_PATH_LEN];
+        UT_ASSERT(!brainListResolve("opt", resolved, sizeof(resolved)));
+        UT_ASSERT(!brainListResolve("OPT", resolved, sizeof(resolved)));
+    }
 
     BrainList list;
     char paths[BRAIN_LIST_MAX][BRAIN_LIST_PATH_LEN];
