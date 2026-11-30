@@ -1846,11 +1846,36 @@ void startsAssignBatch(GameSim *sim, starts *value,
        * every corner is the same distance from it, so nearest-to-anchor
        * put the whole team in whichever corner the start list happened to
        * name first. The team's first member still takes the anchor, which
-       * is what puts the team on its side to begin with. */
+       * is what puts the team on its side to begin with, unless the sim
+       * asks for random starts (randomPick below). */
       bool spread = (groupSide[g] != START_SIDE_ANY || groupOtherMask[g] != 0) &&
                     startsBatchTeamClaimCount(numStarts, startClaimed, startToPlayer,
                                               teamNumber, teamNumber[rep]) > 0;
-      for (i = 0; i < numStarts; i++) {
+      /* The first member of a team with a side, when the sim asks for
+       * random starts: any start on the side alone, in the team's own
+       * region and with no hostile pill or base near it, drawn at random
+       * instead of the one nearest the anchor. The same set the lobby's
+       * picker draws from (startsPickIncremental). With none of those the
+       * ranking below decides, as it does without random starts. */
+      int randomPick = -1;
+      if (!spread && sim != NULL && sim->randomSideStarts &&
+          groupSide[g] != START_SIDE_ANY) {
+        BYTE pool[MAX_STARTS];
+        int poolSize = 0;
+        BYTE ownBits = startSideBits(groupSide[g]);
+        for (i = 0; i < numStarts; i++) {
+          if (startClaimed[i]) continue;
+          if (startsIsUsable(sim, value, (BYTE)i) == FALSE) continue;
+          if (sideMask[i] != ownBits) continue;
+          if (!startsAnchorOwns(value, &anchors, teamNumber[rep], (BYTE)i)) continue;
+          if (startsHasHostileNearAtStart(sim, value, i, rep)) continue;
+          pool[poolSize++] = (BYTE)i;
+        }
+        if (poolSize > 0) {
+          randomPick = pool[bolo_rand_below((uint32_t)poolSize)];
+        }
+      }
+      for (i = 0; randomPick < 0 && i < numStarts; i++) {
         int dist;
         int score;
         if (startClaimed[i]) continue;
@@ -1932,6 +1957,7 @@ void startsAssignBatch(GameSim *sim, starts *value,
           bestScore = score;
         }
       }
+      if (randomPick >= 0) bestStart = randomPick;
       if (bestStart >= 0) {
         startClaimed[bestStart] = TRUE;
         startToPlayer[bestStart] = groups[g].players[p];
@@ -2287,24 +2313,46 @@ BYTE startsPickIncremental(struct GameSim *sim, starts *value,
         }
       }
     } else {
-      /* Farthest-first: maximise the min distance to all taken starts. */
-      int bestMinDist = -1;
-      for (i = 0; i < numStarts; i++) {
-        int minD = INT_MAX;
-        if (startTier[i] != tier) continue;
-        if (region == 0 && !startsAnchorOwns(value, anchors, myTeam, i)) continue;
-        for (j = 0; j < numStarts; j++) {
-          int d;
-          if (!taken[j]) continue;
-          if ((*value)->active[j] == FALSE) continue;
-          d = startsMapDistance((*value)->item[i].x, (*value)->item[i].y,
-                                (*value)->item[j].x, (*value)->item[j].y);
-          if (d < minD) minD = d;
+      /* The first of a team with a side to pick, when the sim asks for
+       * random starts: any start on its side alone, in its own region,
+       * drawn at random. A start on one side alone sits within 22.5
+       * degrees of that side's direction from the centre, so it is never
+       * near a start on the opposite side alone, and the team is still as
+       * far from the team facing it as the sides make it. Diagonal starts
+       * stay with farthest-first below, which takes them only when the
+       * side has nothing of its own. */
+      int pool[MAX_STARTS];
+      int poolSize = 0;
+      if (sim != NULL && sim->randomSideStarts && ownBits != 0) {
+        for (i = 0; i < numStarts; i++) {
+          if (startTier[i] != tier) continue;
+          if (sideMask[i] != ownBits) continue;
+          if (region == 0 && !startsAnchorOwns(value, anchors, myTeam, i)) continue;
+          pool[poolSize++] = i;
         }
-        if (minD == INT_MAX) minD = MAP_ARRAY_SIZE; /* nothing taken — any start qualifies */
-        if (minD > bestMinDist) {
-          bestMinDist = minD;
-          bestStart = i;
+      }
+      if (poolSize > 0) {
+        bestStart = pool[bolo_rand_below((uint32_t)poolSize)];
+      } else {
+        /* Farthest-first: maximise the min distance to all taken starts. */
+        int bestMinDist = -1;
+        for (i = 0; i < numStarts; i++) {
+          int minD = INT_MAX;
+          if (startTier[i] != tier) continue;
+          if (region == 0 && !startsAnchorOwns(value, anchors, myTeam, i)) continue;
+          for (j = 0; j < numStarts; j++) {
+            int d;
+            if (!taken[j]) continue;
+            if ((*value)->active[j] == FALSE) continue;
+            d = startsMapDistance((*value)->item[i].x, (*value)->item[i].y,
+                                  (*value)->item[j].x, (*value)->item[j].y);
+            if (d < minD) minD = d;
+          }
+          if (minD == INT_MAX) minD = MAP_ARRAY_SIZE; /* nothing taken — any start qualifies */
+          if (minD > bestMinDist) {
+            bestMinDist = minD;
+            bestStart = i;
+          }
         }
       }
     }

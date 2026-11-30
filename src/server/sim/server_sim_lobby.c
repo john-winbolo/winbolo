@@ -37,7 +37,7 @@
 #include "netpacks.h"               /* lobbyTimeMinutesIsValid — the LST_TIME_MINUTES range check */
 #include "wire_limits.h"            /* the LST_* selectors carried in PACKET_LOBBY_SET_SETTING */
 #include "lobby_bot_pools.h"        /* lobbyBotPoolThemedCount / Pick — the per-team naming pools */
-#include "bolo_rand.h"              /* bolo_rand_save / restore around the -bots name draws */
+#include "bolo_rand.h"              /* bolo_rand_save / restore around the -bots name draws; the random default sides */
 #include "brain_list.h"             /* BrainModes — the remembered mode/level keys */
 #include "start_sides.h"            /* START_SIDE_ANY / START_SIDE_COUNT — the team start-side range */
 
@@ -48,6 +48,7 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
   sim->specDelayTicks = (uint32_t)cfg->specDelaySeconds * 50u;   /* 50 ticks/s */
 
   serverSimSetEmptyResetEnabled(sim, cfg->emptyResetEnabled);
+  sim->sim.randomSideStarts = cfg->randomStartSides;
   serverSimSetHasPassword(sim, cfg->hasPassword);
   if (cfg->botBrainPath != NULL) {
     serverSimSetBotBrainPath(sim, cfg->botBrainPath);
@@ -753,28 +754,39 @@ static void lobbyMirrorSideToLoneOtherTeam(ServerSim *sim, BYTE teamId,
 SDL_COMPILE_TIME_ASSERT(start_side_deep_sea,
                         START_SIDE_TERRAIN_DEEP_SEA == DEEP_SEA);
 
-/* The sides a fresh lobby starts on, from the shape of the live map. The
- * squares that are not deep sea are measured (startSideDefaultIsEastWest):
- * when they span more columns than rows the pair is east/west, otherwise
- * (a tie included) north/south. The lower team id takes the first side of
- * the pair and the next one the second, the order the map preview's
- * compass assigns an axis in (lobby_side_axis.h): north then south, east
- * then west. Pills, bases and starts do not count on their own; a start on
- * deep sea is one square and does not change the answer on a real map. A
- * buffer that cannot be had gives north/south, the answer before the map
- * was measured. */
-static void lobbyDefaultSidePair(const ServerSim *sim,
-                                 uint8_t *outA, uint8_t *outB) {
+/* The axis a fresh lobby puts teams 1 and 2 on, from the shape of the live
+ * map. The squares that are not deep sea are measured
+ * (startSideDefaultIsEastWest): when they span more columns than rows the
+ * axis is east/west, otherwise (a tie included) north/south. *nearSquare
+ * says the two spans are close enough that either axis keeps the teams as
+ * far apart (startSideLandIsNearSquare). Pills, bases and starts do not
+ * count on their own; a start on deep sea is one square and does not change
+ * the answer on a real map. A buffer that cannot be had gives north/south
+ * and not near square, the answer before the map was measured. */
+static void lobbyDefaultAxis(const ServerSim *sim, bool *eastWest,
+                             bool *nearSquare) {
     BYTE *terrain;
-    bool eastWest = false;
+    *eastWest = false;
+    *nearSquare = false;
     terrain = (BYTE *)SDL_malloc(SERVER_SIM_TERRAIN_BYTES);
     if (terrain != NULL) {
         if (serverSimGetMapTerrainBuffer(sim, terrain, SERVER_SIM_TERRAIN_BYTES)) {
-            eastWest = startSideDefaultIsEastWest(terrain, MAP_ARRAY_SIZE,
-                                                  MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+            *eastWest = startSideDefaultIsEastWest(terrain, MAP_ARRAY_SIZE,
+                                                   MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
+            *nearSquare = startSideLandIsNearSquare(terrain, MAP_ARRAY_SIZE,
+                                                    MAP_ARRAY_SIZE, MAP_ARRAY_SIZE);
         }
         SDL_free(terrain);
     }
+}
+
+/* The two sides of an axis for teams 1 and 2. Without randomSideStarts the
+ * lower team id takes the first side of the pair, the order the map
+ * preview's compass assigns an axis in (lobby_side_axis.h): north then
+ * south, east then west. With it, a coin decides which team takes which
+ * end. */
+static void lobbySidesOnAxis(const ServerSim *sim, bool eastWest,
+                             uint8_t *outA, uint8_t *outB) {
     if (eastWest) {
         *outA = START_SIDE_E;
         *outB = START_SIDE_W;
@@ -782,6 +794,26 @@ static void lobbyDefaultSidePair(const ServerSim *sim,
         *outA = START_SIDE_N;
         *outB = START_SIDE_S;
     }
+    if (sim->sim.randomSideStarts && bolo_rand_below(2u) != 0) {
+        uint8_t swap = *outA;
+        *outA = *outB;
+        *outB = swap;
+    }
+}
+
+/* The sides a fresh lobby starts on: the axis lobbyDefaultAxis gives for
+ * the map's shape, and on it the order lobbySidesOnAxis gives. With
+ * randomSideStarts a near-square map takes either axis at random, since
+ * neither keeps the teams farther apart than the other. */
+static void lobbyDefaultSidePair(const ServerSim *sim,
+                                 uint8_t *outA, uint8_t *outB) {
+    bool eastWest;
+    bool nearSquare;
+    lobbyDefaultAxis(sim, &eastWest, &nearSquare);
+    if (sim->sim.randomSideStarts && nearSquare) {
+        eastWest = (bolo_rand_below(2u) != 0);
+    }
+    lobbySidesOnAxis(sim, eastWest, outA, outB);
 }
 
 /* The sides a fresh lobby starts on: teams 1 and 2 on the pair
@@ -819,11 +851,15 @@ void serverSimApplyDefaultTeamSides(ServerSim *sim) {
 }
 
 /* The map has changed under a lobby. When teams 1 and 2 still hold the
- * default pair untouched — both sides filled-in, north/south or east/west
- * in the default order — the pair is picked again for the new map's shape
- * and both teams are published. Only the default does both marks at once:
- * a side the host names clears its mark, and the two-team mirror marks
- * only the side it fills in, so any side the host chose is left as it is.
+ * default pair untouched — both sides filled-in, on opposite ends of one
+ * axis — the pair is picked again for the new map's shape and both teams
+ * are published. With randomSideStarts a pair whose axis still suits the
+ * new map (the axis its shape gives, or either axis on a near-square map)
+ * is kept as it is, so paging through maps of one shape does not move the
+ * teams about; only a change of axis draws a new order. Only the default
+ * does both marks at once: a side the host names clears its mark, and the
+ * two-team mirror marks only the side it fills in, so any side the host
+ * chose is left as it is.
  * Run before the reservations are reconciled, so the starts are re-picked
  * against the new sides. Returns true when the sides changed. */
 bool serverSimRefreshDefaultTeamSides(ServerSim *sim) {
@@ -839,9 +875,21 @@ bool serverSimRefreshDefaultTeamSides(ServerSim *sim) {
     if (!t1->sideAutoFilled || !t2->sideAutoFilled) return false;
     isDefaultPair =
         (t1->startSide == START_SIDE_N && t2->startSide == START_SIDE_S) ||
-        (t1->startSide == START_SIDE_E && t2->startSide == START_SIDE_W);
+        (t1->startSide == START_SIDE_S && t2->startSide == START_SIDE_N) ||
+        (t1->startSide == START_SIDE_E && t2->startSide == START_SIDE_W) ||
+        (t1->startSide == START_SIDE_W && t2->startSide == START_SIDE_E);
     if (!isDefaultPair) return false;
-    lobbyDefaultSidePair(sim, &a, &b);
+    if (sim->sim.randomSideStarts) {
+        bool eastWest;
+        bool nearSquare;
+        bool onEastWest = (t1->startSide == START_SIDE_E ||
+                           t1->startSide == START_SIDE_W);
+        lobbyDefaultAxis(sim, &eastWest, &nearSquare);
+        if (nearSquare || onEastWest == eastWest) return false;
+        lobbySidesOnAxis(sim, eastWest, &a, &b);
+    } else {
+        lobbyDefaultSidePair(sim, &a, &b);
+    }
     if (t1->startSide == a && t2->startSide == b) return false;
     t1->startSide = a;
     t2->startSide = b;

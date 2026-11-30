@@ -152,6 +152,12 @@ typedef struct {
                                        * headless --fast). Mutually exclusive
                                        * with lobbyEnabled. */
   bool           emptyResetEnabled;   /* serverSimSetEmptyResetEnabled */
+  bool           randomStartSides;    /* the default team sides and each
+                                       * team's first start on its side are
+                                       * drawn at random (GameSim
+                                       * randomSideStarts). false keeps
+                                       * team 1 on north or east and the
+                                       * first start in list order. */
   bool           hasPassword;         /* serverSimSetHasPassword */
   const char    *botBrainPath;        /* serverSimSetBotBrainPath; NULL =
                                        * leave unset */
