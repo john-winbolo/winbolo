@@ -1254,24 +1254,48 @@ end
 -- (health, owner, square, carried), or it is older than
 -- SHIELD_SCAN_CACHE_TICKS (v1's result would be old in v1's own cache).
 
+-- PT2_SPLIT_HEALTH_REFRESH: v2 reads a pill's health only as its class:
+-- alive (health > 0), health 1 (the finish rule, finish_ok and the C's
+-- A->health == 1) and an allied pill's cover (env.cover_of_pill, 5 shots
+-- per floor(health / 5)). finish() reads the health it outputs (to_scan_result
+-- pill_hp) from the live pill, so it is always the health now.
+local function hp_class(p, env)
+  local hp = p.health or 0
+  local cov = 0
+  if env and env.is_ally and env.cover_of_pill and env.is_ally(p) then cov = env.cover_of_pill(p) or 0 end
+  return string.format("%s,%s,%s", tostring(hp > 0), tostring(hp == 1), tostring(cov))
+end
+M._hp_class = hp_class
+
 local function snap_pills(inp)
   local sn = {}
+  local env = C.PT2_SPLIT_HEALTH_REFRESH and inp.env or nil
   for i, p in ipairs(inp.pills) do
-    sn[i] = { p, p.health or 0, p.owner, p.mx, p.my, p.in_tank and true or false }
+    sn[i] = { p, p.health or 0, p.owner, p.mx, p.my, p.in_tank and true or false,
+              env and hp_class(p, env) or nil }
   end
+  sn.env = env
   return sn
 end
 
+-- The pill that changed, or nil. PT2_SPLIT_HEALTH_REFRESH: a health change
+-- inside the same class (hp_class) keeps the run (sn.n_hp counts them).
 local function snap_changed(sn)
   for _, r in ipairs(sn) do
     local p = r[1]
-    if (p.health or 0) ~= r[2] or p.owner ~= r[3] or p.mx ~= r[4] or p.my ~= r[5]
+    if p.owner ~= r[3] or p.mx ~= r[4] or p.my ~= r[5]
        or (p.in_tank and true or false) ~= r[6] then
       return true
+    end
+    if (p.health or 0) ~= r[2] then
+      if not r[7] or hp_class(p, sn.env) ~= r[7] then return true end
+      r[2] = p.health or 0
+      sn.n_hp = (sn.n_hp or 0) + 1
     end
   end
   return false
 end
+M._snap_pills, M._snap_changed = snap_pills, snap_changed
 
 -- The last run's outcome, for the tests (the log lines are debug only):
 -- { parts, work, kills, ticks, giveup = why or nil }, and the last drop's why.
@@ -1489,7 +1513,10 @@ function M.split_step(sp, a, key)
   if not sp then
     if not v2_wanted(goal) then return a.sscan, true end
     local tries = C.SHIELD_SCAN_BLACKLIST_TRIES or 2
-    if (goal._pt2_split_drops or 0) >= tries then
+    -- PT2_SPLIT_DROP_NO_GIVEUP (time mode): a dropped run starts again,
+    -- drops never give v2 up
+    local no_gu = C.PT2_SPLIT_DROP_NO_GIVEUP and C.PT2_SLICE_BY_TIME
+    if not no_gu and (goal._pt2_split_drops or 0) >= tries then
       return giveup(goal, a.pill, a.sscan, now, "drops", nil), true
     end
     -- the plan tick: v1 only (with PT2_V2_FIRST, nothing: v1_later, v1's
@@ -1535,6 +1562,8 @@ function M.split_step(sp, a, key)
   -- the answer is made: a kill after it (in attack.lua, before the plan is
   -- set) gets the same answer again
   if sp.out then return sp.out, true end
+  -- PT2_SPLIT_FIRST: the shadow pump starts no new part on this tick
+  if C.PT2_SPLIT_FIRST and a.state then a.state._pt2_split_open = now end
   if not sp.done and C.PT2_SLICE_BY_TIME then
     -- PT2_SLICE_BY_TIME: each part and each slice (part 0 too) starts when
     -- the "split" deadline is PT2_SLICE_MIN_FREE_MS away or more; a slice
@@ -1613,6 +1642,7 @@ function M.split_step(sp, a, key)
       return nil, false
     end
     P.v2_open(fst, true)
+    P.time_dl_used(fst, "split")
     ft = clock_us()
   end
   -- finish is marked as a part too ("fin"): killed TRIES times, v1 stays
@@ -1637,8 +1667,8 @@ function M.split_step(sp, a, key)
     for i, v in ipairs(sp.ms) do ms[i] = string.format("%.2f", v) end
     print2(string.format("PT2_SPLIT t=%d pill=(%d,%d) parts=%d ms=%s total_ms=%.2f ticks=%d work_ticks=%d kills=%d start=%d",
       now, a.pill.mx, a.pill.my, sp.n, table.concat(ms, ","), sp.us / 1000, now - sp.t0, sp.work, sp.n_kill, sp.t0)
-      .. (C.PT2_SLICE_BY_TIME and a.state and (string.format(" slices=%d fin_us=%d fin_wait=%d stride2=%d", sp.slices or 0,
-          sp.fin_us or 0, sp.fin_waits or 0, sp.n_stride2 or 0)
+      .. (C.PT2_SLICE_BY_TIME and a.state and (string.format(" slices=%d fin_us=%d fin_wait=%d stride2=%d hp_keep=%d", sp.slices or 0,
+          sp.fin_us or 0, sp.fin_waits or 0, sp.n_stride2 or 0, sp.snap and sp.snap.n_hp or 0)
           .. PD().time_fields(a.state, sp)) or ""))
   end
   goal._pt2_split_drops = nil

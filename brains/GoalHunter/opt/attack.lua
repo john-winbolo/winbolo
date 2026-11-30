@@ -6471,8 +6471,63 @@ local function update_attack_substate_body(goal, state, world, info)
       -- A local function so PT2_V2_FIRST can run it after v2 (below).
       local _sc_hit = _sc and _sc.key == _scan_key
          and (_now - (_sc.tick or -1000000)) < (C.SHIELD_SCAN_CACHE_TICKS or 25)
+      -- SHIELD_SCAN_SLICED (time mode): the scan runs in slices under the
+      -- "split" site's start rule and deadline (pt2_dbl), kept in
+      -- goal._sscan_job until done. It starts again only on a new scan key;
+      -- its result is cached with its start tick. No budget-kill blacklist:
+      -- a kill puts the unit back and the scan goes on next tick.
+      -- Returns shield.SCAN_WAIT until done.
+      local function _v1_scan_sliced()
+        local PDm = require("pt2_dbl")
+        local job = goal._sscan_job
+        if job and job.key ~= _scan_key then
+          job = nil
+        end
+        if not job then
+          job = { key = _scan_key, t0 = _now, waits = 0, args = { n = 15,
+            pill, world, goal.standoff_mx, goal.standoff_my, goal._chosen_deg or 0,
+            goal.standoff_fx, goal.standoff_fy, scan_radius, no_builder, info.armour,
+            _sb_pos, _sb_step, _num_pill_blockers,
+            state.banned_pill_angles and state.banned_pill_angles[pmy * 256 + pmx] or nil,
+            state.tick or 0 } }
+          goal._sscan_job = job
+        end
+        local t = PDm._tstore(state)
+        if t.mark_tick.split ~= _now then PDm.time_mark(state, "split", _now) end
+        if not PDm.time_free_ok(state, "split") then
+          job.waits = job.waits + 1
+          return shield.SCAN_WAIT
+        end
+        local dl = PDm.v2_deadline(state, "split")
+        local stop = dl - (C.PT2_SLICE_MIN_FREE_MS or 0) * 1000
+        PDm.v2_open(state, true)
+        local t0 = clock_us()
+        local r = shield.scan_slice(job, stop)
+        local us = clock_us() - t0
+        PDm.v2_open(state, false)
+        PDm.v2_add_us(state, us)
+        job.us = (job.us or 0) + us
+        if r == shield.SCAN_WAIT then
+          -- the slice ran to the deadline
+          if dl ~= math.huge then PDm.time_dl_used(state, "split") end
+          return r
+        end
+        goal._sscan_job = nil
+        state._shield_scan_cache = { key = _scan_key, result = r, tick = job.t0 }
+        return r
+      end
+      local _sliced = C.SHIELD_SCAN_SLICED and C.PT2_SLICE_BY_TIME
       local function _v1_scan()
         if _sc_hit then return _sc.result end
+        if _sliced then
+          local _ok, r = xpcall(_v1_scan_sliced, debug.traceback)
+          if _ok then return r end
+          local msg = tostring(r)
+          if msg:find("tick_budget_exceeded", 1, true) then error(r, 0) end
+          goal._sscan_job = nil
+          print(TAG .. " SHIELD SCAN CRASH:\n" .. msg)
+          return nil
+        end
         if _att and (_att.count or 0) >= (C.SHIELD_SCAN_BLACKLIST_TRIES or 2) then
           return nil
         end
@@ -6535,6 +6590,7 @@ local function update_attack_substate_body(goal, state, world, info)
       local _v1_later = false
       if _v1_only then
         sscan = _v1_scan()
+        if sscan == shield.SCAN_WAIT then goto shield_split_wait end
       elseif _split then
         sscan = _split.sscan
         _v1_later = _split.v1_later or false
@@ -6542,6 +6598,7 @@ local function update_attack_substate_body(goal, state, world, info)
         _v1_later = true
       else
         sscan = _v1_scan()
+        if sscan == shield.SCAN_WAIT then goto shield_split_wait end
       end
       -- PT2_AFTER_SCAN_SPLIT and C.SHIELD_SCAN_PENDING_SURVIVES_V2 (v2 in one
       -- go): the flag stays until goal._shield_scan is set below, so a budget
@@ -6573,6 +6630,7 @@ local function update_attack_substate_body(goal, state, world, info)
           if _split_pa then _split_pa.split_done(goal) end
           goal._pt2_v1_need = _scan_key
           sscan = _v1_scan()
+          if sscan == shield.SCAN_WAIT then goto shield_split_wait end
         end
         -- v2 picked another pill of the target's group to shoot (its chain
         -- kills the target too): this take now aims at that pill.

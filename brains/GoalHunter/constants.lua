@@ -1405,6 +1405,46 @@ M.PT2_SLICE_MARGIN_MAX_MS = 6.0
 M.PT2_SLICE_MARGIN_DECAY_MS = 0.01
 M.PT2_SLICE_MIN_FREE_MS = 1.0
 M.PT2_REST_HI_DECAY = 0.02
+-- PT2_SLICE_MARGIN_FROM_MISS (Nov 30, overnight v2 capacity step 5; with
+-- PT2_SLICE_BY_TIME only): the margin comes from measured misses, not from
+-- kills. On each think after a think whose v2 work ran to a deadline (the
+-- dbl or split site, a v2 slice or a kill in v2 work), the overshoot is
+-- that think's full ms less the end the deadlines planned (target less the
+-- margin). A high mark keeps the largest overshoot, less
+-- PT2_SLICE_MISS_DECAY_MS per think. The margin is that high mark plus
+-- PT2_SLICE_MISS_PAD_MS, no less than PT2_SLICE_MARGIN_MS and no more than
+-- PT2_SLICE_MARGIN_MAX_MS. A kill adds nothing of its own (its overshoot
+-- is measured like any other). false: the kill bump and the 0.01 decay
+-- above (MAST: 2.2.1 had no pill take v2).
+M.PT2_SLICE_MARGIN_FROM_MISS = true
+M.PT2_SLICE_MISS_DECAY_MS = 0.002
+M.PT2_SLICE_MISS_PAD_MS = 0.25
+-- PT2_SPLIT_HEALTH_REFRESH (Nov 30, step 5): v2 reads a pill's health only
+-- as alive, as health 1 (the finish rule) and as an allied pill's cover
+-- (5 shots per floor(health / 5)). A split take run is kept through a
+-- health change that leaves all three the same; finish() reads the health
+-- it outputs from the live pill. Other health changes, and owner, place,
+-- in tank, key and target changes, still drop the run. false: any health
+-- change drops it (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_HEALTH_REFRESH = true
+-- PT2_SPLIT_DROP_NO_GIVEUP (Nov 30, step 5; with PT2_SLICE_BY_TIME only):
+-- drops of a split take run never give v2 up (the run starts again);
+-- SHIELD_SCAN_BLACKLIST_TRIES drops no longer end in GIVEUP why=drops.
+-- false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_DROP_NO_GIVEUP = true
+-- PT2_SPLIT_FIRST (Nov 30, step 5): on a tick where a split take run is
+-- open, the double take shadow pump starts no new part (a part already
+-- started goes on). false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_FIRST = true
+-- SHIELD_SCAN_SLICED (Nov 30, step 5; with PT2_SLICE_BY_TIME only): v1's
+-- shield scan runs in slices under the split site's start rule and
+-- deadline (attack_shield.scan_slice). The scan's state is kept in the goal
+-- until done; it starts again only on a new scan key. Its result is cached
+-- with its start tick (SHIELD_SCAN_CACHE_TICKS counts from the start). A
+-- budget kill inside a unit puts the unit back; no
+-- SHIELD_SCAN_BLACKLIST_TRIES skip. The result is the one-call result.
+-- false: one call per scan (MAST: 2.2.1 had no pill take v2).
+M.SHIELD_SCAN_SLICED = true
 -- PT2_KILL_STRIDE2 (Nov 30, overnight v2 capacity step 3; with
 -- PT2_SLICE_BY_TIME only): a budget kill in a split take part never gives
 -- up v2 (the part runs again, the margin grows). From the 2nd kill of the
@@ -9360,6 +9400,11 @@ M.PRESETS.mast = {
   PT2_SLICE_MARGIN_DECAY_MS         = 0,      -- 2.2.1 had no pill take v2
   PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
   PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
+  PT2_SLICE_MARGIN_FROM_MISS        = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_HEALTH_REFRESH          = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_DROP_NO_GIVEUP          = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_FIRST                   = false,  -- 2.2.1 had no pill take v2
+  SHIELD_SCAN_SLICED                = false,  -- 2.2.1 had no pill take v2
   PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_FULL_VIZ                = true,   -- 2.2.1 had no pill take v2
   PT2_DBL_PUMP_AT_END               = false,  -- 2.2.1 had no pill take v2

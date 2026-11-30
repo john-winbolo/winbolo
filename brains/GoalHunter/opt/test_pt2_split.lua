@@ -32,6 +32,12 @@ local C   = require("constants")
 C.PT2_SLICE_BY_TIME = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
+-- the step 5 knobs have their own section; the sections before it run
+-- the old rules
+C.PT2_SLICE_MARGIN_FROM_MISS = false
+C.PT2_SPLIT_HEALTH_REFRESH = false
+C.PT2_SPLIT_DROP_NO_GIVEUP = false
+C.PT2_SPLIT_FIRST = false
 local U   = require("util")
 local cpf = require("cpathfinder")
 local SH  = require("shadow")
@@ -753,6 +759,128 @@ do
   NV.wall_memo_clear()
   C.PT2_WALL_MEMO = false
   C.PT2_EVALUATOR = "old"
+end
+
+-- ── step 5 knobs (Nov 30) ────────────────────────────────────────────────
+print("== PT2_SPLIT_HEALTH_REFRESH")
+do
+  C.PT2_SPLIT_HEALTH_REFRESH = true
+  -- a group pill's health change in the same class (alive, not 1, no ally
+  -- cover): the run is kept; the answer is a fresh run with the new health
+  -- on the same (frozen) inputs
+  for _, hp in ipairs({ 10, 2 }) do
+    _G.brain = { targetMs = 12 }
+    local env = new_env(3, 100)
+    env.state._think_t0_us = -1e12
+    PA.last_drop = nil
+    tick(env)                                -- the plan tick
+    tick(env)                                -- part 0 snapshots the pills
+    env.world.pills[3].health = hp
+    _G.brain = { targetMs = 0 }
+    local res = run(env)
+    check(string.format("health 15 to %d: run kept (no drop)", hp), PA.last_drop == nil, PA.last_drop)
+    check(string.format("health 15 to %d: v1 ran once", hp), env.v1_runs == 1, env.v1_runs)
+    check(string.format("health 15 to %d: plan set", hp), res[#res] == "set", table.concat(res, ","))
+    local world, pill = make_world(3)
+    world.pills[3].health = hp
+    local goal = { scan_spots = spots(), _is_ppt = true, target_id = 1, mx = PMX, my = PMY }
+    local ref = PA.after_scan(args(goal, world, pill, v1_scan(world, pill), 101))
+    check(string.format("health 15 to %d: same answer as a fresh run with the new health", hp),
+          deep_eq(env.goal._shield_scan, ref), nil)
+    check(string.format("health 15 to %d: same goal._pt2", hp), deep_eq(env.goal._pt2, goal._pt2), nil)
+  end
+  -- a class change still drops: health 1 (the finish rule), dead, and an
+  -- allied pill's cover (5 shots per floor(health / 5))
+  local cases = {
+    { "health 15 to 1", function(w) w.pills[3].health = 1 end },
+    { "health 15 to 0", function(w) w.pills[3].health = 0 end },
+  }
+  for _, c in ipairs(cases) do
+    _G.brain = { targetMs = 12 }
+    local env = new_env(3, 100)
+    env.state._think_t0_us = -1e12
+    PA.last_drop = nil
+    tick(env); tick(env)
+    c[2](env.world)
+    _G.brain = { targetMs = 0 }
+    run(env)
+    check(c[1] .. ": dropped, why=pill", PA.last_drop == "pill", PA.last_drop)
+  end
+  -- the class key itself
+  local env = { is_ally = function(p) return p.owner == "friendly" end,
+                cover_of_pill = function(p) return 5 * math.floor((p.health or 0) / 5) end }
+  local k = PA._hp_class
+  check("class: ally 14 and 12 the same (2 walls)", k({ owner = "friendly", health = 14 }, env)
+        == k({ owner = "friendly", health = 12 }, env))
+  check("class: ally 15 and 14 differ (3 to 2 walls)", k({ owner = "friendly", health = 15 }, env)
+        ~= k({ owner = "friendly", health = 14 }, env))
+  check("class: enemy 15 and 2 the same", k({ owner = "hostile", health = 15 }, env)
+        == k({ owner = "hostile", health = 2 }, env))
+  check("class: enemy 2 and 1 differ", k({ owner = "hostile", health = 2 }, env)
+        ~= k({ owner = "hostile", health = 1 }, env))
+  check("class: alive and dead differ", k({ owner = "hostile", health = 1 }, env)
+        ~= k({ owner = "hostile", health = 0 }, env))
+  -- knob off: any health change drops
+  C.PT2_SPLIT_HEALTH_REFRESH = false
+  _G.brain = { targetMs = 12 }
+  local env2 = new_env(3, 100)
+  env2.state._think_t0_us = -1e12
+  PA.last_drop = nil
+  tick(env2); tick(env2)
+  env2.world.pills[3].health = 10
+  _G.brain = { targetMs = 0 }
+  run(env2)
+  check("knob off: health 15 to 10 drops", PA.last_drop == "pill", PA.last_drop)
+  _G.brain = { targetMs = 0 }
+end
+
+print("== PT2_SPLIT_DROP_NO_GIVEUP and PT2_SPLIT_FIRST (time mode)")
+do
+  C.PT2_EVALUATOR = "v2"
+  C.PT2_SLICE_BY_TIME = true
+  local clk = rawget(_G, "clock_us") or function() return math.floor(os.clock() * 1e6) end
+  local function far(env)
+    env.state._think_t0_us = clk()
+    env.state._v2_tgt_us = 1e9
+    _G.brain = { targetMs = 1e6 }
+  end
+  for _, on in ipairs({ true, false }) do
+    C.PT2_SPLIT_DROP_NO_GIVEUP = on
+    local env = new_env(3, 100)
+    env.goal._pt2_split_drops = 5              -- past SHIELD_SCAN_BLACKLIST_TRIES
+    PA.last_run = nil
+    far(env)
+    local r1 = tick(env)
+    if on then
+      check("no give-up from drops: the run starts again", r1 == "wait" and env.goal._pt2_split ~= nil, r1)
+      local res = { r1 }
+      for _ = 1, 50 do
+        far(env)
+        local r = tick(env)
+        res[#res + 1] = r
+        if r == "set" then break end
+      end
+      check("no give-up from drops: v2 plan set, no GIVEUP", res[#res] == "set" and PA.last_run
+            and PA.last_run.giveup == nil, table.concat(res, ","))
+    else
+      check("knob off: give up, why=drops", r1 == "set" and PA.last_run and PA.last_run.giveup == "drops",
+            PA.last_run and PA.last_run.giveup)
+    end
+  end
+  C.PT2_SPLIT_DROP_NO_GIVEUP = false
+  -- PT2_SPLIT_FIRST: an open run marks its tick for the shadow pump
+  C.PT2_SPLIT_FIRST = true
+  local env = new_env(3, 100)
+  far(env); tick(env)                         -- the plan tick
+  far(env); tick(env)                         -- a work tick (101)
+  check("split first: open run marks its tick", env.state._pt2_split_open == 101, env.state._pt2_split_open)
+  C.PT2_SPLIT_FIRST = false
+  local env3 = new_env(3, 100)
+  far(env3); tick(env3); far(env3); tick(env3)
+  check("split first off: no mark", env3.state._pt2_split_open == nil, env3.state._pt2_split_open)
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_EVALUATOR = "old"
+  _G.brain = { targetMs = 0 }
 end
 
 -- ── knob off: split_get finds nothing, after_scan unchanged ──────────────

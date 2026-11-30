@@ -27,6 +27,12 @@ C.PT2_SLICE_BY_TIME = false
 C.PT2_DBL_PUMP_AT_END = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
+-- the step 5 knobs have their own section; the sections before it run
+-- the old rules
+C.PT2_SLICE_MARGIN_FROM_MISS = false
+C.PT2_SPLIT_HEALTH_REFRESH = false
+C.PT2_SPLIT_DROP_NO_GIVEUP = false
+C.PT2_SPLIT_FIRST = false
 
 local pass, fail = 0, 0
 local function check(name, cond, got)
@@ -592,6 +598,92 @@ do
   C.PT2_DBL_SPLIT = false
   _G.brain = nil
   st._think_t0_us = nil
+end
+
+-- ── step 5 (Nov 30): PT2_SLICE_MARGIN_FROM_MISS, PT2_SPLIT_FIRST ─────────
+print("step 5")
+do
+  C.PT2_DBL_SPLIT = true
+  C.PT2_SLICE_BY_TIME = true
+  local o_lr = C.PT2_DBL_PART_LEAVE_REST
+  C.PT2_DBL_PART_LEAVE_REST = false
+  local OLD = package.loaded["pilltake_v2_old"]
+  local step0 = OLD.group_step
+  OLD.slicer = function(inp, n, yield, bt)
+    return { fn = function() T = T + 600; if T >= (inp.v2_deadline_us or math.huge) then yield() end end, ticks = n }
+  end
+  OLD.group_step = function(job)
+    local fn = job.inp.v2_slice
+    if fn then fn(); fn() end
+    return step0(job)
+  end
+  local st = { tick = 900 }
+  local function think(t, tgt, killed, last)
+    _G.brain = { targetMs = tgt, lastThinkMs = last, wasKilled = killed or false }
+    st._think_t0_us = T
+    D.time_think_start(st)
+    st.tick = t
+    return t
+  end
+  local function near(a, b) return math.abs(a - b) < 1e-9 end
+  -- the margin from measured misses
+  C.PT2_SLICE_MARGIN_FROM_MISS = true
+  local lo, pad, dec = C.PT2_SLICE_MARGIN_MS, C.PT2_SLICE_MISS_PAD_MS, C.PT2_SLICE_MISS_DECAY_MS
+  think(900, 10)
+  local t = st._v2_time
+  check("miss: margin starts at PT2_SLICE_MARGIN_MS", t.margin_ms == lo, t.margin_ms)
+  D.time_dl_used(st, "split")              -- v2 ran to the split deadline
+  think(901, 10, false, 11)                -- planned end 10 - 1.5: over 2.5
+  check("miss: overshoot measured (2.5 ms)", near(t.ov_hi, 2.5) and t.ov_n.split == 1, t.ov_hi)
+  check("miss: margin = high mark + pad", near(t.margin_ms, 2.5 + pad), t.margin_ms)
+  think(902, 10, false, 30)                -- no deadline used: no sample
+  check("miss: no deadline used, no sample (decay only)", near(t.ov_hi, 2.5 - dec)
+        and near(t.margin_ms, 2.5 - dec + pad), t.margin_ms)
+  D.time_dl_used(st, "dbl")
+  think(903, 10, false, 5)                 -- an early end: no rise
+  check("miss: an early end lowers nothing but the decay", near(t.ov_hi, 2.5 - 2 * dec) and t.ov_n.dbl == 1, t.ov_hi)
+  -- a kill inside v2 work: measured like a miss; the kill adds nothing
+  D.v2_open(st, true)
+  local mk = t.margin_ms
+  think(904, 10, true, 12)                 -- over = 12 - (10 - mk)
+  local want = 12 - (10 - mk) + pad
+  check("miss: kill in v2 work measured", t.ov_n.kill == 1 and near(t.margin_ms, want), t.margin_ms)
+  D.time_kill(st)
+  check("miss: time_kill adds nothing", near(t.margin_ms, want), t.margin_ms)
+  D.v2_open(st, true)
+  think(905, 10, true, 40)
+  check("miss: capped at PT2_SLICE_MARGIN_MAX_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MAX_MS, t.margin_ms)
+  -- a kill outside v2 work (no deadline used): no sample
+  t.ov_hi = 0
+  think(906, 10, true, 40)
+  check("miss: kill outside v2 work, no sample", t.ov_hi == 0 and t.margin_ms == lo, t.margin_ms)
+  check("miss: log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) ~= nil)
+  C.PT2_SLICE_MARGIN_FROM_MISS = false
+  check("miss off: no log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) == nil)
+  -- PT2_SPLIT_FIRST: no new shadow part on a tick with an open split run
+  t.margin_ms = lo
+  C.PT2_SPLIT_FIRST = true
+  local s
+  think(950, 1000)
+  st._pt2_split_open = 950
+  D.get(st, world, info, 1, A, 950)
+  s = st._pt2_dbl
+  check("split first: get opens the job, no part", s.job and s.job.n == 0 and s.job.co == nil
+        and s.n_split_first == 1, s.n_split_first)
+  think(951, 1000)
+  st._pt2_split_open = 951
+  D.pump(st, world, info, 951)
+  check("split first: the pump starts no part", s.job and s.job.n == 0 and s.n_split_first == 2, s.n_split_first)
+  think(952, 1000)
+  D.pump(st, world, info, 952)
+  check("split first: no open run, the part runs", s.job == nil or s.job.n > 0 or s.job.co ~= nil)
+  C.PT2_SPLIT_FIRST = false
+  s.job = nil; s.by_id[1] = nil
+  OLD.group_step, OLD.slicer = step0, nil
+  C.PT2_SLICE_BY_TIME = false
+  C.PT2_DBL_PART_LEAVE_REST = o_lr
+  C.PT2_DBL_SPLIT = false
+  _G.brain = nil
 end
 
 -- ── row condition ────────────────────────────────────────────────────────

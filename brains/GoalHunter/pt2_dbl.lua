@@ -164,7 +164,8 @@ local function tstore(state)
   local t = state._v2_time
   if not t then
     t = { margin_ms = C.PT2_SLICE_MARGIN_MS or 0, rest_hi = {}, mark_tick = {}, mark_us = {},
-          mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {}, pos = {} }
+          mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {}, pos = {},
+          ov_hi = 0, ov_n = {}, ov_max = {}, ov_pos = 0 }
     state._v2_time = t
   end
   return t
@@ -207,13 +208,44 @@ function M.time_think_start(state)
     end
   end
   for _, site in ipairs({ "dbl", "split" }) do t.mark_tick[site] = nil end
+  -- PT2_SLICE_MARGIN_FROM_MISS: the last think's overshoot, when v2 work
+  -- ran to a deadline in it (or was killed inside v2 work): its full time
+  -- less the end the deadlines planned (target - margin).
+  if C.PT2_SLICE_MARGIN_FROM_MISS then
+    local site = t.dl_site or (t.v2_open and "kill") or nil
+    local hi = (t.ov_hi or 0) - (C.PT2_SLICE_MISS_DECAY_MS or 0)
+    if hi < 0 then hi = 0 end
+    if site and br and (br.lastThinkMs or 0) > 0 and (t.dl_tgt_ms or 0) > 0 then
+      local over = br.lastThinkMs - (t.dl_tgt_ms - t.margin_ms)
+      if over > hi then hi = over end
+      local k = (site == "end") and "dbl" or site
+      t.ov_n[k] = (t.ov_n[k] or 0) + 1
+      if over > 0 then t.ov_pos = t.ov_pos + 1 end
+      if over > (t.ov_max[k] or -1e9) then t.ov_max[k] = over end
+    end
+    t.ov_hi = hi
+    local m = hi + (C.PT2_SLICE_MISS_PAD_MS or 0)
+    local lo, top = C.PT2_SLICE_MARGIN_MS or 0, C.PT2_SLICE_MARGIN_MAX_MS or 0
+    if m < lo then m = lo end
+    if m > top then m = top end
+    t.margin_ms = m
+  end
+  t.dl_site = nil
+  t.dl_tgt_ms = (br and br.targetMs) or 0
   t.v2_open = nil
   t.t0_last = state._think_t0_us
-  if not (br and br.wasKilled) then
+  if not (br and br.wasKilled) and not C.PT2_SLICE_MARGIN_FROM_MISS then
     local lo = C.PT2_SLICE_MARGIN_MS or 0
     local m = t.margin_ms - (C.PT2_SLICE_MARGIN_DECAY_MS or 0)
     t.margin_ms = m < lo and lo or m
   end
+end
+
+-- PT2_SLICE_MARGIN_FROM_MISS: v2 work ran to the site's deadline in this
+-- think (its overshoot is measured on the next think start).
+function M.time_dl_used(state, site)
+  local t = state and state._v2_time
+  if t and not t.dl_site then t.dl_site = site or "?" end
 end
 
 -- us of v2 work (parts, part 0) in this think, for the rest samples.
@@ -271,6 +303,7 @@ function M.v2_deadline(state, site)
   local t0, tgt = state._think_t0_us, state._v2_tgt_us
   if not t0 or not tgt or tgt <= 0 then return math.huge end
   local t = tstore(state)
+  t.last_site = site
   -- PT2_DBL_PUMP_AT_END: the pump at the think's end ("end"): nothing of
   -- the think comes after it, only the hidden host time and the margin
   if site == "end" then return t0 + tgt - ((t.rest_hi.hid or 0) + t.margin_ms) * 1000 end
@@ -309,11 +342,14 @@ end
 function M.time_kill(state)
   local t = tstore(state)
   local br = _G.brain
+  t.n_bump = t.n_bump + 1
+  -- PT2_SLICE_MARGIN_FROM_MISS: the kill's overshoot is measured at the
+  -- think start (time_think_start) like any other
+  if C.PT2_SLICE_MARGIN_FROM_MISS then return end
   local over = ((br and br.lastThinkMs) or 0) - ((br and br.targetMs) or 0)
   local m = t.margin_ms + (over > 0.5 and over or 0.5)
   local hi = C.PT2_SLICE_MARGIN_MAX_MS or 0
   t.margin_ms = m > hi and hi or m
-  t.n_bump = t.n_bump + 1
 end
 
 -- After one slice of a part ran to deadline dl: count a miss (the slice
@@ -346,6 +382,7 @@ function M.time_note(state, rec, dl, sl, us)
   end
   if not dl or dl == math.huge then return end
   local t = tstore(state)
+  M.time_dl_used(state, t.last_site)
   local over = clock_us() - dl
   if over > (rec.over_max or 0) then rec.over_max = over end
   if over > t.margin_ms * 1000 then rec.misses = (rec.misses or 0) + 1 end
@@ -363,6 +400,9 @@ function M.time_fields(state, rec)
     t.margin_ms, t.rest_hi.dbl or 0, t.rest_hi.split or 0, t.rest_hi.hid or 0, t.n_bump)
     .. string.format(" est_begin_ms=%.3f est_push_ms=%.3f est_fin_ms=%.3f ksamples=%d fin_waits=%d",
       t.est_begin_ms or 0, t.est_push_ms or 0, t.est_fin_ms or 0, t.n_ksample or 0, t.n_fin_wait or 0)
+    .. (C.PT2_SLICE_MARGIN_FROM_MISS and string.format(" ov_hi=%.2f ov_n=%d/%d/%d ov_pos=%d ov_max=%.2f/%.2f/%.2f",
+      t.ov_hi or 0, t.ov_n.dbl or 0, t.ov_n.split or 0, t.ov_n.kill or 0, t.ov_pos or 0,
+      t.ov_max.dbl or 0, t.ov_max.split or 0, t.ov_max.kill or 0) or "")
 end
 
 -- Still true to the world? nil = keep, else the reason it is dropped.
@@ -813,6 +853,12 @@ function M.pump(state, world, info, now)
     -- goes on first (it is due: it started); a part that yields ends this
     -- tick's work.
     while s.job == job and (job.co and job.slice_tick ~= now or not job.co and part_due(job, now)) do
+      -- PT2_SPLIT_FIRST: a split take run open on this tick
+      -- (pt2_attack.split_step) has the time; no new shadow part
+      if C.PT2_SPLIT_FIRST and not job.co and state._pt2_split_open == now then
+        s.n_split_first = (s.n_split_first or 0) + 1
+        break
+      end
       if not may_part(s, state, not job.co) then s.n_wait = s.n_wait + 1; break end
       job_part(s, state, job, now)
       if job.co then break end
@@ -867,6 +913,11 @@ local function start_job(s, state, world, info, id, pill, now)
     M.v2_add_us(state, job.us)
     if not may_part(s, state, true) then s.n_wait = s.n_wait + 1; return nil end
     if M.pump_at_end() then return nil end
+    -- PT2_SPLIT_FIRST: no new shadow part while a split run is open
+    if C.PT2_SPLIT_FIRST and state._pt2_split_open == now then
+      s.n_split_first = (s.n_split_first or 0) + 1
+      return nil
+    end
   end
   job_part(s, state, job, now)
   if s.by_id[id] == e then return e end
@@ -1003,6 +1054,7 @@ function M.charge(state, now, us)
       .. string.format(" stale=%d stale_age=%d stale_carried=%d stale_trees=%d stale_pill=%d",
       s.n_stale or 0, (s.stale_why or {}).age or 0, (s.stale_why or {}).carried or 0,
       (s.stale_why or {}).trees or 0, (s.stale_why or {}).pill or 0)
+      .. string.format(" split_first=%d", s.n_split_first or 0)
     logline(line)
   end
 end
