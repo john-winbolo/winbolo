@@ -309,6 +309,29 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   `-threads` of that game = the machine's logical cores. Measured
   2026-11-29 at 6514f4530. To place another machine, run the same game
   there and compare its ratio.
+- **`-brain-model-kill on|off`** (BrainTest: `--brain-model-kill`), with
+  `-brain-model-clock` only. `on` is the default with the model clock. A
+  think is killed when its model elapsed ms reaches the model
+  `brain.targetMs`. This is the rule of the real kill (wall elapsed ms
+  against the real target), on model time. Model time grows only in the C
+  work counts, so the check is made on each count: the count that reaches
+  the limit sets the budget hook to fire on the next Lua instruction. The
+  hook raises only at a safe point: while a brain C binding (other than
+  `pcall`, `xpcall` or `coroutine.resume`) is on the stack, for example
+  during a Lua callback from `gh_pt2_v2.c`, the hook waits until that C
+  function returns. An error through a C binding can leave its state half
+  made and crash a later think. The real kill can also fire in such a
+  callback; the model kill does not. The brain VMs run with the LuaJIT JIT off, because LuaJIT calls no hook
+  inside compiled code. The JIT changes only wall time, not model time or
+  the game. The kill goes through the same `tick_budget_exceeded` path: the think stops,
+  the bot sends no input that tick, `brain.wasKilled` is true on the next
+  tick, the overrun count goes up and `killbot.log` gets a
+  `KILLED (model)` line in model ms. The kill uses model time only, so it
+  lands at the same place in every run of a seeded game. Thus a weak
+  profile game shows the kills a slow host gets. `off` gives the model runs
+  from before this option: no think is killed, JIT on. The 1000 ms wall deadline
+  still stops a hung think in both cases. With
+  `WINBOLO_MODELCLOCK_NOHOOK=1` there is no hook, so no model kill.
 
 With the model clock on, each think's real wall ms, thread CPU ms and model
 ms go to `WINBOLO_MODELCLOCK_LOG` (default `modelclock.log` in the working

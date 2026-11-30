@@ -615,6 +615,16 @@ void luaBrainSeedRandom(LuaBrainInstance *inst, long seed);
 void luaBrainSetDefaultRandomSeed(long base);
 
 /*********************************************************
+*NAME:          luaBrainSetDefaultJitOff
+*PURPOSE:
+*  1: each new brain VM turns the LuaJIT JIT off before any brain code
+*  runs (-brain-model-kill, so the count hook is never skipped inside
+*  compiled code). 0 (the default) leaves the VM alone. No-op under
+*  PUC Lua.
+*********************************************************/
+void luaBrainSetDefaultJitOff(int off);
+
+/*********************************************************
 *NAME:          luaBrainInstanceSetDebugMode
 *PURPOSE:
 *  Updates the BRAIN_DEBUG_MODE Lua global on this instance's

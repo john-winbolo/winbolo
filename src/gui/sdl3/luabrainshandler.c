@@ -128,6 +128,7 @@ static char s_run_script_path[1024] = "";
  * luaBrainInstanceCreate without threading an argument through every caller --
  * the same shape the debug-mode default uses. */
 static long s_defaultRandomSeed = 0;
+static int  s_defaultJitOff     = 0;   /* luaBrainSetDefaultJitOff */
 static void seedRandomOnState(lua_State *L, long seed);
 
 static int s_profile     = 0;
@@ -503,6 +504,18 @@ bool luaBrainInstanceCreate(LuaBrainInstance *inst, const char *path,
   *(void **)lua_getextraspace(L) = NULL;
 
   luaL_openlibs(L);
+
+  /* -brain-model-kill: LuaJIT calls no count hook inside compiled code,
+   * so with the JIT on the model kill would land where a trace happens to
+   * end, which differs between runs. With the JIT off the hook fires on
+   * every instruction it is due. Before any brain code runs; no-op under
+   * PUC Lua. */
+  if (s_defaultJitOff) {
+    if (luaL_loadstring(L, "if jit then jit.off() jit.flush() end") == 0) {
+      (void)lua_pcall(L, 0, 0, 0);
+    }
+    lua_settop(L, 0);
+  }
 
   /* Replace stock print() (writes to stdout) with one that routes brain
    * output through wb_log, so brains stay silent unless WINBOLO_LOG asks
@@ -1054,6 +1067,7 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
 }
 
 void luaBrainSetDefaultRandomSeed(long base) { s_defaultRandomSeed = base; }
+void luaBrainSetDefaultJitOff(int off) { s_defaultJitOff = off ? 1 : 0; }
 
 void luaBrainSeedRandom(LuaBrainInstance *inst, long seed) {
     if (inst == NULL) return;

@@ -1031,6 +1031,28 @@ int  botManagerGetModelClockOn(void);
 const char *botManagerModelClockProfiles(void);
 
 /*********************************************************
+ *NAME:          botManagerSetModelKill
+ *PURPOSE:
+ *  -brain-model-kill on|off (with -brain-model-clock only). On: the
+ *  budget hook kills a think when its MODEL elapsed time reaches the
+ *  model target (brain.targetMs), the same rule as the real kill on wall
+ *  time, through the same tick_budget_exceeded path (brain.wasKilled next
+ *  tick, overrun count, killbot.log). Model time only, so it is
+ *  deterministic. Default: on when the model clock is on. Off: model runs
+ *  as before (no think is killed). Returns 0 for a bad spec.
+ *  Process-global. botManagerGetModelKillOn is 1 only with the model
+ *  clock on and the kill not turned off.
+ *********************************************************/
+int  botManagerSetModelKill(const char *spec);
+int  botManagerGetModelKillOn(void);
+/* The model kill limit in ns for a model target in ms (rounded); 0 for a
+ * target <= 0. */
+uint64_t botManagerModelKillLimitNs(double targetMs);
+/* 1 when a think with this model elapsed ns is at or past the limit; never
+ * for limit 0 (the model kill is off). */
+int  botManagerModelKillDue(uint64_t elapsedNs, uint64_t limitNs);
+
+/*********************************************************
  *NAME:          botManagerSetBrainTierOverride
  *PURPOSE:
  *  Pin every brain's capacity tier to `tier` (1..10); 0 restores

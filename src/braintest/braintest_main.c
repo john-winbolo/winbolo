@@ -2793,6 +2793,11 @@ static void printUsage(const char *prog) {
         "                     (C work counts x src/bolo/brain_cost_table.h x the profile\n"
         "                     speed): strong (Ryzen 5 5600, 1.0x, 12 runners), medium\n"
         "                     (i5-6600, 1.27x, 4), weak (i5-3317U, 2.32x, 4).\n"
+        "  --brain-model-kill on|off  With --brain-model-clock only. on (the default\n"
+        "                     with the model clock): kill a think when its MODEL time\n"
+        "                     reaches the model brain.targetMs (the real kill's rule on\n"
+        "                     model time; the same in every run; JIT off). off: no think\n"
+        "                     is killed.\n"
         "  --brain-sim-reserve auto|MS  The ms the per-bot target keeps back for the\n"
         "                     frame's non-brain work. auto (default): 1.5 x the\n"
         "                     measured envelope + 0.5, clamped 1..6 ms (6 ms for the first\n"
@@ -2925,6 +2930,11 @@ static bool parseArgs(int argc, char **argv) {
                 return 1;
             }
             optNoBotKill = 1;
+        } else if (strcmp(argv[i], "--brain-model-kill") == 0 && i + 1 < argc) {
+            if (!botManagerSetModelKill(argv[++i])) {
+                fprintf(stderr, "--brain-model-kill: expected on or off (got '%s')\n", argv[i]);
+                return 1;
+            }
         } else if (strcmp(argv[i], "--brain-sim-reserve") == 0 && i + 1 < argc) {
             if (!botManagerSetSimReserve(argv[++i])) {
                 fprintf(stderr, "--brain-sim-reserve: expected auto or a ms value 0..20 (got '%s')\n",
@@ -6641,6 +6651,8 @@ int main(int argc, char *argv[]) {
          * count hook never fires — each runs its full tier every tick (the tick
          * just takes longer) instead of being aborted mid-think and throttled. */
         if (optNoBotKill) botManagerSetSlowMoDebug(1);
+        /* --brain-model-kill needs the JIT off (the hook must fire). */
+        luaBrainSetDefaultJitOff(botManagerGetModelKillOn());
     }
     /* Pre-think hook needs the per-sim BotManager; install it now that
      * app.sim exists. Bots have not been added yet, so no tick can fire
