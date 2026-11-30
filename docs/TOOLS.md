@@ -344,8 +344,9 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   time. A think's model ms = (a fixed cost, or a smaller one when the tank is
   dead, + the sum of unit cost x the C work counts: pill take v2 zone
   sections and the A* and Dijkstra heap pops) x the profile's speed.
-  `brain.targetMs` uses the real formula, (20 - serial - 6 - 2) x runners /
-  active bots, with the profile's fixed serial ms and runners. Integer math
+  `brain.targetMs` uses the real formula, (20 - serial - reserve - 2) x
+  runners / active bots, with the profile's fixed serial ms, reserve and
+  runners (the reserve: see `-brain-sim-reserve` below). Integer math
   only, so the same seed gives the same game on any PC and any `-threads`,
   and the brain plans as on the profile's host. Speed > 1 = a slower host.
   There are three profiles, each set from one real machine:
@@ -377,6 +378,31 @@ python tools/fit_brain_cost_table.py --log mc.log --host "<host>" \
 ```
 
 Edit `PROFILES` in the script to change a host profile. Rebuild after.
+
+### The sim reserve: `-brain-sim-reserve auto|<ms>`
+
+The per-bot brain target keeps back a reserve for each frame's non-brain
+work (the two sim half-steps, the serial bot stages, network send, mutex):
+target = (20 - serial EWMA - reserve - 2 safety) x runners / bots, capped at
+the budget. `WinBoloDS -brain-sim-reserve` and `BrainTest --brain-sim-reserve`
+set it:
+
+- **`auto`** (the default). Each running frame gives one sample, non-brain
+  ms = the frame's whole work ms (not the sleep to the next 20 ms frame)
+  minus its brain dispatch ms. An envelope follows it: a bigger sample sets
+  it at once, a smaller one moves it down 2% of the gap per frame. Reserve =
+  clamp(1.5 x env + 0.5, 1, 6) ms. For the first 50 frames of each round the
+  reserve is 6 ms while the envelope collects data.
+- **`auto` with `-brain-model-clock`**: no wall-clock measurement. A fixed
+  reserve per profile, in integer us: clamp(1.5 x (300 us x speed) + 500 us,
+  1000 us, 6000 us) = strong 1.000, medium 1.071, weak 1.544 ms.
+- **`<ms>`**: that fixed reserve (0..20), live and model alike. `6` is the
+  old fixed reserve and gives the old games bit for bit.
+
+`WINBOLO_TICKPROF_LOG=<file>` writes one line per running frame: frame, game
+tick, tick_ms, sim_ms, brain_ms, serial_ms, target_ms, reserve_ms, then per
+bot `slot:think_ms:thinks:overruns`. reserve_ms is the reserve the next
+frame's target uses; tick_ms - brain_ms is the sample the auto reserve takes.
 
 ---
 

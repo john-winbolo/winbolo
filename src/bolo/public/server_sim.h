@@ -471,6 +471,7 @@ typedef struct {
     int      activeBots;        /* currently-active bot count */
     double   ewmaSerialMs;      /* serial-stage EWMA */
     double   currentTargetMs;   /* per-bot budget for next tick */
+    double   currentReserveMs;  /* sim reserve (ms) that budget keeps back */
     double   lastBrainPhaseMs;  /* wall-clock of last brain dispatch */
     double   ewmaBrainPhaseMs;  /* EWMA of brain dispatch wall-clock */
     double   lastSerialMs;      /* last serial-stage cost (ms) */

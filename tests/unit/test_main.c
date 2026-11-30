@@ -829,6 +829,8 @@ static const UnitTestEntry s_tests[] = {
     { "internal_msg_skips_inactive_bot_slot",    run_internal_msg_skips_inactive_bot_slot    },
     { "internal_msg_handles_oversized_body",     run_internal_msg_handles_oversized_body     },
     { "internal_msg_null_inputs_are_noop",       run_internal_msg_null_inputs_are_noop       },
+    { "bot_sim_reserve_envelope_and_clamp",      run_bot_sim_reserve_envelope_and_clamp      },
+    { "bot_sim_reserve_auto_warmup_and_round_reset", run_bot_sim_reserve_auto_warmup_and_round_reset },
     { "alliance_request_flags_addressed",        run_alliance_request_flags_addressed        },
     { "alliance_request_ignores_other_slot",     run_alliance_request_ignores_other_slot     },
     { "phase_lobby_sets_inlobby",                run_phase_lobby_sets_inlobby                },

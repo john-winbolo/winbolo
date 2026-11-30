@@ -445,11 +445,22 @@ static void applyPendingThreadResize(ServerSim *sim) {
 static const double kAlpha = 0.1;
 /* Server tick target: 50 Hz → 20 ms. */
 static const double kTickMs = 1000.0 / 50.0;
-/* Conservative reserve for serverSimTick × 2 plus mutex acquire/release.
- * The EWMA only measures the serial stages inside botManagerTick itself,
- * so this fills in for the rest of serverInstanceTick. Refine via direct
- * measurement from server_lifecycle.c if profiling shows a mismatch. */
+/* Sim reserve: the ms the per-bot target keeps back for the rest of the
+ * frame (serverSimTick x 2, serial, network, mutex). The serial EWMA only
+ * measures the serial stages inside botManagerTick itself. kReservedSimMs is
+ * the old fixed reserve (a guess, never measured): the cap of the auto
+ * reserve and its value for the first frames of a round. -brain-sim-reserve
+ * auto (the default) measures the frame instead (botManagerRecordFrameMs);
+ * -brain-sim-reserve <ms> fixes it. */
 static const double kReservedSimMs = BOT_RUNNER_SERVER_SIM_RESERVE_MS;
+static const double kSimReserveFloorMs = 1.0;
+static const double kSimReserveGain = 1.5;      /* reserve = 1.5 x env + 0.5 */
+static const double kSimReserveOffsetMs = 0.5;
+static const double kSimReserveEnvDown = 0.02;  /* env falls 2% of the gap per frame */
+#define BOT_SIM_RESERVE_WARMUP_FRAMES 50u
+/* < 0 = auto; else the fixed reserve in ms. Process-global, like the model
+ * clock and slow-mo toggles. */
+static double s_simReserveFixedMs = -1.0;
 /* Headroom subtracted from the per-tick budget. */
 static const double kSafetyMs = 2.0;
 
@@ -867,6 +878,68 @@ static void botLagQueueInput(BotContext *bot, const InputPacket *pkt) {
     lag->inqCount++;
 }
 
+int botManagerSetSimReserve(const char *spec) {
+    if (spec == NULL || spec[0] == '\0') return 0;
+    if (strcmp(spec, "auto") == 0) {
+        s_simReserveFixedMs = -1.0;
+        return 1;
+    }
+    char *end = NULL;
+    double ms = strtod(spec, &end);
+    if (end == spec || *end != '\0' || !(ms >= 0.0 && ms <= kTickMs)) return 0;
+    s_simReserveFixedMs = ms;
+    return 1;
+}
+
+double botManagerSimReserveEnvStep(double env, double sampleMs) {
+    if (sampleMs > env) return sampleMs;
+    return env + kSimReserveEnvDown * (sampleMs - env);
+}
+
+double botManagerSimReserveFromEnv(double envMs) {
+    double r = kSimReserveGain * envMs + kSimReserveOffsetMs;
+    if (r < kSimReserveFloorMs) r = kSimReserveFloorMs;
+    if (r > kReservedSimMs) r = kReservedSimMs;
+    return r;
+}
+
+uint32_t botManagerModelSimReserveUs(uint32_t speedMilli) {
+    /* 1.5 x (300 us x speed) + 500 us, speed = speedMilli / 1000. */
+    uint32_t us = (uint32_t)(450ull * (uint64_t)speedMilli / 1000ull) + 500u;
+    if (us < 1000u) us = 1000u;
+    if (us > 6000u) us = 6000u;
+    return us;
+}
+
+void botManagerRecordFrameMs(ServerSim *sim, double frameWorkMs) {
+    if (sim == NULL) return;
+    double nonBrain = frameWorkMs - sim->botMgr.lastBrainPhaseMs;
+    if (nonBrain < 0.0) nonBrain = 0.0;
+    sim->botMgr.nonBrainEnvMs =
+        botManagerSimReserveEnvStep(sim->botMgr.nonBrainEnvMs, nonBrain);
+    if (sim->botMgr.reserveFrames < 0xFFFFFFFFu) sim->botMgr.reserveFrames++;
+}
+
+/* The live (wall-clock) reserve: fixed, or auto from the envelope. */
+static double botLiveSimReserveMs(const ServerSim *sim) {
+    if (s_simReserveFixedMs >= 0.0) return s_simReserveFixedMs;
+    if (sim->botMgr.reserveFrames < BOT_SIM_RESERVE_WARMUP_FRAMES) return kReservedSimMs;
+    return botManagerSimReserveFromEnv(sim->botMgr.nonBrainEnvMs);
+}
+
+/* The model clock's reserve: fixed, or the profile's (no wall clock, so the
+ * same seeded game stays the same game on any PC). */
+static double botMcSimReserveMs(void) {
+    if (s_simReserveFixedMs >= 0.0) return s_simReserveFixedMs;
+    return (double)botManagerModelSimReserveUs(s_mcProfile->speedMilli) / 1000.0;
+}
+
+double botManagerGetSimReserveMs(const ServerSim *sim) {
+    if (g_modelClockOn) return botMcSimReserveMs();
+    if (sim == NULL) return kReservedSimMs;
+    return botLiveSimReserveMs(sim);
+}
+
 double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     /* Slow-motion debug: hand out an oversized budget so the brain runs its
      * full tier and is never budget-killed. The same value drives the deadline
@@ -891,18 +964,22 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     if (sim->botMgr.threadsConfig > runners) {
         runners = sim->botMgr.threadsConfig;
     }
-    return botRunnerTargetMs(sim->botMgr.serialMsEwma, runners, activeBots);
+    return botRunnerTargetMsReserve(sim->botMgr.serialMsEwma,
+                                    botLiveSimReserveMs(sim), runners,
+                                    activeBots);
 }
 
 /* -brain-model-clock: the real per-bot target formula with the profile's
- * numbers: (20 - serial - 6 - 2) x runners / active bots, capped at the
- * budget. serial is a fixed per-profile term (the desktop's measured serial
- * EWMA x speed), not this PC's EWMA, and runners come from the profile, not
- * this PC's pool, so the target is the same on any PC. */
+ * numbers: (20 - serial - reserve - 2) x runners / active bots, capped at
+ * the budget. serial is a fixed per-profile term (the desktop's measured
+ * serial EWMA x speed), not this PC's EWMA, reserve is the profile's fixed
+ * reserve (or -brain-sim-reserve <ms>), not this PC's measured one, and
+ * runners come from the profile, not this PC's pool, so the target is the
+ * same on any PC. */
 static double botMcTargetMs(int activeBots) {
     if (activeBots <= 0) return kTickMs;
     double brainBudget = kTickMs - (double)s_mcProfile->serialUs / 1000.0
-                         - kReservedSimMs - kSafetyMs;
+                         - botMcSimReserveMs() - kSafetyMs;
     if (brainBudget < 1.0) brainBudget = 1.0;
     double perBot = brainBudget * (double)s_mcProfile->runners / (double)activeBots;
     if (perBot > brainBudget) perBot = brainBudget;
@@ -2547,6 +2624,10 @@ void botManagerOnGameStart(ServerSim *sim) {
     BYTE i;
     if (sim == NULL) return;
     sim->botMgr.gameStarts++;
+    /* Round start: the sim reserve goes back to the fixed 6 ms for the first
+     * frames while the envelope collects this round's frames. */
+    sim->botMgr.nonBrainEnvMs = 0.0;
+    sim->botMgr.reserveFrames = 0;
     for (i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
         /* A parked runner is not this function's to deal with. It is released
@@ -3145,6 +3226,7 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     out->activeBots       = active;
     out->ewmaSerialMs     = sim->botMgr.serialMsEwma;
     out->currentTargetMs  = botManagerComputePerBotTargetMs(sim, active);
+    out->currentReserveMs = botManagerGetSimReserveMs(sim);
     out->lastBrainPhaseMs = sim->botMgr.lastBrainPhaseMs;
     out->ewmaBrainPhaseMs = sim->botMgr.brainPhaseMsEwma;
     out->lastSerialMs     = sim->botMgr.lastSerialMs;

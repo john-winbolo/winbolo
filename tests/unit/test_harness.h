@@ -1195,6 +1195,9 @@ int run_internal_msg_skips_non_allied_bot(void);
 int run_internal_msg_skips_inactive_bot_slot(void);
 int run_internal_msg_handles_oversized_body(void);
 int run_internal_msg_null_inputs_are_noop(void);
+/* The per-bot target's sim reserve (test_bot_sim_reserve.c). */
+int run_bot_sim_reserve_envelope_and_clamp(void);
+int run_bot_sim_reserve_auto_warmup_and_round_reset(void);
 
 /* Subscriber-arm orphan regressions (test_subscriber_arm_orphans.c).
  * Each captures a side effect that was orphaned when its standalone
