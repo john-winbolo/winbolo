@@ -203,7 +203,7 @@ bool clientSimCreate(ClientSim *cs) {
    * controlObserverCb/Ctx: external test-harness lifetime,
    * independent of map reloads.
    *
-   * serverAddress / serverPort / isLanOnly: connection-lifetime
+   * serverAddr / serverPort / isLanOnly: connection-lifetime
    * state — set once at join, never re-published. */
   Transport savedTransport = cs->transport;
   bool savedHasTransport   = cs->hasTransport;
@@ -219,7 +219,7 @@ bool clientSimCreate(ClientSim *cs) {
   void             *savedObserverCtx = cs->controlObserverCtx;
   ControlObserverCb savedTransportObserverCb  = cs->transportObserverCb;
   void             *savedTransportObserverCtx = cs->transportObserverCtx;
-  struct in_addr savedServerAddress  = cs->serverAddress;
+  BoloAddr       savedServerAddr     = cs->serverAddr;
   unsigned short savedServerPort     = cs->serverPort;
   bool           savedIsLanOnly      = cs->isLanOnly;
   memset(cs, 0, sizeof(*cs));
@@ -235,7 +235,7 @@ bool clientSimCreate(ClientSim *cs) {
   cs->controlObserverCtx = savedObserverCtx;
   cs->transportObserverCb  = savedTransportObserverCb;
   cs->transportObserverCtx = savedTransportObserverCtx;
-  cs->serverAddress      = savedServerAddress;
+  cs->serverAddr         = savedServerAddr;
   cs->serverPort         = savedServerPort;
   cs->isLanOnly          = savedIsLanOnly;
   cs->pendingAllianceRequestFrom = 0xFF;
@@ -2860,7 +2860,32 @@ const OverviewMap *clientSimGetOverviewMap(const ClientSim *cs) {
 }
 
 struct in_addr clientSimGetServerAddress(const ClientSim *cs) {
-  return cs->serverAddress;
+  struct in_addr v4;
+  boloAddrV4(&cs->serverAddr, &v4);
+  return v4;
+}
+
+bool clientSimGetServerAddr(const ClientSim *cs, BoloAddr *out) {
+  if (out == NULL) {
+    return false;
+  }
+  if (cs == NULL || boloAddrFamily(&cs->serverAddr) == 0) {
+    boloAddrClear(out);
+    return false;
+  }
+  *out = cs->serverAddr;
+  return true;
+}
+
+void clientSimSetServerAddr(ClientSim *cs, const BoloAddr *addr) {
+  if (cs == NULL) {
+    return;
+  }
+  if (addr == NULL) {
+    boloAddrClear(&cs->serverAddr);
+  } else {
+    cs->serverAddr = *addr;
+  }
 }
 
 GameSim       *clientSimGetGameSim(ClientSim *cs)    { return &cs->sim; }
@@ -3167,7 +3192,6 @@ void clientSimSetMyLastPlayerName(ClientSim *cs, const char *name) {
 void clientSimSetInLobby(ClientSim *cs, bool v)             { cs->inLobby = v; }
 void clientSimSetMapDownloadComplete(ClientSim *cs, bool v) { cs->mapDownloadComplete = v; }
 
-void clientSimSetServerAddress(ClientSim *cs, struct in_addr v) { cs->serverAddress = v; }
 void clientSimSetServerPort(ClientSim *cs, unsigned short v)    { cs->serverPort = v; }
 void clientSimSetIsBot(ClientSim *cs, bool v)                   { cs->isBot = v; }
 
@@ -4654,8 +4678,8 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
    * classic view draws — pillsGetViewPillNum / basesGetBaseNum at that
    * square, less one — so two pills the sim reports on one square number as
    * the classic view numbers them. Which squares show a number is decided at
-   * draw time from the memory copy above: the tile there, and whether it is
-   * live. An item a removal has taken off the map is left out here: its slot
+   * draw time from the memory copy above: only the remembered tile there is
+   * asked, not whether the square is live. An item a removal has taken off the map is left out here: its slot
    * still holds a record, but no lookup by square would find it, and the
    * number that lookup gives is nothing a label can draw. */
   {

@@ -1951,63 +1951,28 @@ int run_scenario_wave_cost_abort_countdown_releases(void) {
  * would cost that seat its warm in every countdown after it, and the round
  * would field the seat by building its runner mid-play.
  *
- * Reaching a second countdown takes a first round. A fresh sim holds the world
- * the create loaded and this binary has no wire clients, so the first all-
- * ready check starts the round in place with no countdown at all; the return
- * to lobby resets the world, which is what makes every later round take the
- * countdown. So the first round here is driven by the all-ready check itself,
- * and the stale bit is planted in the lobby it comes back to. */
+ * The stale bit is planted in the lobby before the check, as one left over
+ * from a countdown that was abandoned would be. */
 int run_scenario_wave_cost_all_ready_clears_skips(void) {
     ServerSim *sim;
     const BYTE seat = WC_FIRST_SEAT;
-    int i;
 
     UT_ASSERT(wcMakeBrainFile("all_ready_clears_skips"));
     ut_brain_stub_arm(true);
     sim = wcLobbySim();
     UT_ASSERT(sim != NULL);
     UT_ASSERT(wcSeatTeam(sim));
-
-    /* The first round. The human in slot 0 is ready and the seats read ready
-       as they are seated, so the check has everything it needs. */
     UT_ASSERT(sim->state == serverStateLobby);
-    serverSimLobbyCheckAllReady(sim);
-    UT_ASSERT_MSG(sim->state == serverStateRunning,
-                  "the first all-ready check left the server in state %d, "
-                  "expected it to start the round in place", (int)sim->state);
-    UT_ASSERT_MSG(wcSeatCreates() == 0,
-                  "the round that started without a countdown made %d brains, "
-                  "expected 0 — there was no countdown to warm in",
-                  wcSeatCreates());
-
-    /* Back to the lobby, which resets the world and so sends the next round
-       through the countdown. */
-    serverSimReturnToLobby(sim);
-    UT_ASSERT_MSG(sim->state == serverStateLobby,
-                  "the round end left the server in state %d, expected the "
-                  "lobby", (int)sim->state);
-    for (i = 0; i < WC_SEATS; i++) {
-        UT_ASSERT_MSG(sim->playerConnected[WC_FIRST_SEAT + i],
-                      "the round end emptied seat %d", WC_FIRST_SEAT + i);
-        UT_ASSERT_MSG(sim->lobbyPlayers[WC_FIRST_SEAT + i].ready,
-                      "seat %d does not read as ready back in the lobby",
-                      WC_FIRST_SEAT + i);
-    }
 
     /* A bit left over from a countdown that has been and gone, on the first
        seat. The index is the player slot, so this is slot WC_FIRST_SEAT. */
     sim->warmSkippedSlots = (uint16_t)(1u << WC_FIRST_SEAT);
-    /* The human readies up again — the round end cleared every human's ready
-       flag, and that is what drives the check. */
-    sim->lobbyPlayers[0].ready = true;
 
     serverSimLobbyCheckAllReady(sim);
 
     UT_ASSERT_MSG(sim->state == serverStateCountdown,
-                  "the second all-ready check left the server in state %d, "
-                  "expected a countdown — the world is no longer the one the "
-                  "create loaded, so this round cannot start in place",
-                  (int)sim->state);
+                  "the all-ready check left the server in state %d, expected "
+                  "a countdown", (int)sim->state);
     UT_ASSERT_MSG(sim->warmSkippedSlots == 0,
                   "the countdown opened with slots 0x%04x marked as refused, "
                   "expected none — the record is one countdown's",

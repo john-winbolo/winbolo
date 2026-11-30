@@ -27,6 +27,12 @@ void serverInstanceRecordProbeReply(const char *reflexiveIp,
   (void)reflexivePort;
 }
 
+void serverInstanceRecordProbeReply6(const char *reflexiveIp,
+                                     unsigned short reflexivePort) {
+  (void)reflexiveIp;
+  (void)reflexivePort;
+}
+
 /* server_sim.c references these from serverSimInformation. The full
  * implementations live in server_lifecycle.c, which BrainTest doesn't
  * link — report zero so the diagnostic prints fall through cleanly. */
@@ -95,7 +101,7 @@ void transportUdpServerKickPlayer(struct ServerSim *sim, const char *name) {
 }
 /* server_command_dispatch.c's CMD_PLAYER_MUTE arm records the mute in
  * the UDP server's per-client table. The non-server binaries have no
- * such table — and no remote voice or chat to gate — so the stub is a
+ * such table — and no remote voice to gate — so the stub is a
  * no-op. */
 void transportUdpServerSetVoiceMute(BYTE clientSlot, BYTE targetPlayer,
                                     bool muted) {
@@ -118,7 +124,6 @@ void transportUdpServerHandleWbnReauth(struct ServerSim *sim,
 }
 const char *transportUdpServerGetClientCountryCode(BYTE playerNum) { (void)playerNum; return ""; }
 uint8_t transportUdpServerGetClientType(BYTE playerNum) { (void)playerNum; return 0; /* CLIENT_TYPE_UNKNOWN */ }
-bool transportUdpServerHasAnyClient(void) { return false; }
 bool transportUdpServerGetClientAddrStr(BYTE playerNum, char *out, size_t outLen) {
   (void)playerNum; (void)out; (void)outLen; return false;
 }

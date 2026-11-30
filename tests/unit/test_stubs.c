@@ -7,6 +7,7 @@
  */
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -766,6 +767,14 @@ bool winbolonetApplyRegisterResult(int status, const char *response) {
   return wbnStubApplyRegisterOk;
 }
 
+/* server/announce spy (test_round_transition_tick.c): counts the calls the
+ * lifecycle makes after a register has succeeded. */
+int wbnStubAnnounceCalls = 0;
+
+void winbolonetServerAnnounce(void) {
+  wbnStubAnnounceCalls++;
+}
+
 /* ── client/verify queue spy (test_reauth_result.c) ─────────────────────
  * The reauth path queues client/verify for the worker and stamps the slot
  * from udpServerApplyReauthResult when the reply lands. These record the
@@ -950,21 +959,37 @@ int wbn_prefs_put(const char *bearerToken, const char *json_body,
 }
 
 /* The public game-list transport lives in http.c; stubbed here to keep curl
- * out of the link. wbnFetchServerList is never exercised by the unit tests —
- * only the pure wbnServerListParse is. */
+ * out of the link. Every request is refused. The path of the last one is
+ * kept so a test can read the request wbnFetchServerList made; empty until
+ * the first call. */
+static char s_ut_getPublicPath[256] = "";
+
+const char *ut_wbn_get_public_last_path(void) {
+  return s_ut_getPublicPath;
+}
+
 int wbn_api_get_public(const char *path, char **response_out) {
-  (void)path;
+  SDL_strlcpy(s_ut_getPublicPath, path ? path : "", sizeof(s_ut_getPublicPath));
   if (response_out) *response_out = NULL;
   return -1;
 }
 
 /* POST transport lives in http.c; stubbed to keep curl out of the link.
- * wbnMapFetchByMd5 is never exercised by the unit tests — only the pure
- * wbnMapParseResponse is. */
+ * It answers with whatever test_wbn_map.c put in these two, and with a
+ * transport failure (-1, no body) when left alone. */
+int         g_stubWbnApiPostCode = -1;
+const char *g_stubWbnApiPostBody = NULL;
 int wbn_api_post(const char *endpoint, const char *json_body, char **response_out) {
   (void)endpoint; (void)json_body;
-  if (response_out) *response_out = NULL;
-  return -1;
+  if (response_out) {
+    *response_out = NULL;
+    if (g_stubWbnApiPostBody != NULL) {
+      size_t n = strlen(g_stubWbnApiPostBody) + 1;
+      *response_out = malloc(n);
+      if (*response_out != NULL) memcpy(*response_out, g_stubWbnApiPostBody, n);
+    }
+  }
+  return g_stubWbnApiPostCode;
 }
 
 /* GET transport lives in http.c; stubbed to keep curl out of the link. The

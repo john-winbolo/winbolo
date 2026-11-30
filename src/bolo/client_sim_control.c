@@ -1057,10 +1057,9 @@ void clientSimApplyControl(ClientSim *cs, const ControlEvent *evt) {
         cs->netStat = netRunning;
         cs->countdownSeconds = 0;
         /* Frontends flip out of the lobby view on the running
-         * transition; previously the SP finisher set this by hand
-         * after StartGameInPlace, but now StartGameInPlace publishes
-         * the RUNNING phase event and every subscriber should pick
-         * up the lobby→game flip from this event. */
+         * transition; every round start publishes the RUNNING
+         * phase event and every subscriber picks up the
+         * lobby→game flip from it. */
         cs->inLobby = false;
         /* Clear the lobby chat as the round starts so the lobby we
          * return to shows only this round's exit reason (and any new
