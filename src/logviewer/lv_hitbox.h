@@ -32,13 +32,25 @@
  *    the pill_range rule, so when pill_range is under the
  *    shape's reach the area is cut to a circle of pill_range.
  *
- *    The outline is for an explosion with no square hit: a
- *    mine, a tank's explosion, and a shell that bursts on open
- *    ground (it ran out, or hit a tank). A shell that hits a
- *    wall, a live pillbox, forest, a boat, the shore a boat's
- *    shell stops on or a bridge catches only a builder on that
- *    square (the squareHit of lgmBlastCatches), wherever he is
- *    on it. The outline does not show that case.
+ *    A dead pillbox's square is open ground (pillsIsPillHit,
+ *    armour above 0; lvHitboxPillSolid), except on the frame
+ *    of the hit that killed it: that shot is a hit on the
+ *    pill's square. A square that the frame's shot changed
+ *    (a wall to rubble, a forest to grass, a boat to river,
+ *    the shore or a bridge a boat's shell hit) is solid on
+ *    that frame too (lvHitboxSquareSolid): that shot was a
+ *    hit on the square (the squareHit of lgmBlastCatches), so
+ *    it catches only a builder on that square, wherever he is
+ *    on it. Both rules are only in games after 2.2.1
+ *    (lvHitboxSquareHitForVersion, from the recording's
+ *    version). In an older game every pillbox on the map makes
+ *    its square solid, dead or alive, and the changed square
+ *    is open ground on that frame, as the recording has it.
+ *
+ *    The outline cannot show a shell's hit that changes
+ *    nothing in the recording: the first hits on the shore a
+ *    boat's shell stops on, and a hit on a mined shore square
+ *    or a mined bridge.
  *
  *  Sizes are in world units: 256 to a map square, 16 to a
  *  pixel of the map's art.
@@ -318,6 +330,57 @@ static inline int lvHitboxBuilderReach(int shape, int pillRange) {
     return pillRange < full ? pillRange : full;
 }
 
+/* Whether a recorded game plays the builder blast square rules, from the
+   version bytes of the recording's header: a shell's hit that changes its
+   square (the last hit on a wall, a forest, a boat, the shore, a bridge) is
+   a hit on that square, and a dead pillbox's square is open ground. 2.2.1
+   (the Steam release) played neither: a builder within 128 of the changed
+   square's middle died, and every pillbox on the map, dead or alive, made
+   its square solid. Every later version plays both. The engine has no
+   version check (it always plays the new rules); this is only so the
+   viewer draws an older recording as it was played. A development build
+   between 2.2.1 and the next release also reports 2.2.1, so its recordings
+   draw with the old rules. */
+#define LV_HITBOX_SQUARE_HIT_MAJOR    2
+#define LV_HITBOX_SQUARE_HIT_MINOR    2
+#define LV_HITBOX_SQUARE_HIT_REVISION 2
+static inline bool lvHitboxSquareHitForVersion(int major, int minor, int revision) {
+    if (major != LV_HITBOX_SQUARE_HIT_MAJOR) return major > LV_HITBOX_SQUARE_HIT_MAJOR;
+    if (minor != LV_HITBOX_SQUARE_HIT_MINOR) return minor > LV_HITBOX_SQUARE_HIT_MINOR;
+    return revision >= LV_HITBOX_SQUARE_HIT_REVISION;
+}
+
+/* Whether a pillbox makes its square solid for the builder test: it is on
+   the map, not in a tank, and alive (armour above 0), as pillsIsPillHit
+   asks in lgmBlastCatches. A dead pillbox's square is open ground. armour is
+   the pill's armour as the recording has it. hitNow: the pill lost its last
+   armour on this frame. That was a hit on the pill, and a shell's hit on a
+   pill is a hit on its square whatever armour it leaves (shells.c
+   outSquareHit), so the square stays solid on that frame. deadPillOpen: the
+   game plays the dead-pill rule (lvHitboxSquareHitForVersion). When it is
+   false (an older game) armour and hitNow are not read: every pillbox on
+   the map, dead or alive, makes its square solid, as those games played. */
+static inline bool lvHitboxPillSolid(bool onMap, bool inTank, unsigned armour,
+                                     bool hitNow, bool deadPillOpen) {
+    if (!onMap || inTank) return false;
+    return !deadPillOpen || armour > 0 || hitNow;
+}
+
+/* Whether a square's terrain makes it solid for the builder test. wall: the
+   square is a building or a half building as the recording has it.
+   hitNow: a shell's hit on this square changed it on this frame: a wall to
+   rubble (its last hit), a forest to grass, a boat to river, or a boat's
+   shell on the shore or a bridge. Each is a hit on the square (shells.c
+   outSquareHit), so the square is solid on that frame although the
+   recording already has it as open ground. squareHitRule: the game plays
+   that rule (lvHitboxSquareHitForVersion). When it is false (an older game)
+   hitNow is not read: the square is solid only when it is a wall, the
+   open-ground rule those games played. */
+static inline bool lvHitboxSquareSolid(bool wall, bool hitNow,
+                                       bool squareHitRule) {
+    return wall || (squareHitRule && hitNow);
+}
+
 /* The builder test, as lgmBlastCatches makes it, for an explosion at (x, y)
    and a builder at (bx, by), both in world units measured from the top left
    corner of the square the builder is on. So the builder's square is the one
@@ -325,9 +388,10 @@ static inline int lvHitboxBuilderReach(int shape, int pillRange) {
    by 256 (rounding down). solid is a mask of the 3 by 3 squares round the
    builder's: bit (row * 3 + col), with col and row 0, 1 or 2 and the
    builder's own square at col 1, row 1. A set bit is a building, a half
-   building, a live pillbox or a base. shape and pillRange are the
-   lgm_blast_shape and pill_range rules. The rule is hitRulesBuilderCaught,
-   the one lgmBlastCatches applies.
+   building, a live pillbox (lvHitboxPillSolid), a square a shell's hit
+   changed on this frame (lvHitboxSquareSolid) or a base. shape and
+   pillRange are the lgm_blast_shape and pill_range rules. The rule is
+   hitRulesBuilderCaught, the one lgmBlastCatches applies.
 
    An explosion off the 3 by 3 squares is further than
    LV_HITBOX_BUILDER_REACH from the builder on one axis, so it never
