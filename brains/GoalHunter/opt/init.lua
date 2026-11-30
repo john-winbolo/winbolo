@@ -2140,8 +2140,19 @@ function Brain.think(info)
 
     local cur = prev_tier
     if kill_cut then
-      cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
-      state._tier_killed[prev_tier] = state.tick
+      -- CAPACITY_KILL_CUT_FLOOR (0 = off): a kill streak does not take the
+      -- tier below the floor, and a tier at or below the floor is not marked
+      -- killed (so the raise path can come back to the floor tier). A tier
+      -- already below the floor (from the ratio rule) is held, never raised.
+      -- The ratio rule below can still go under the floor.
+      local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+      if floor > 0 then
+        cur = math.max(prev_tier - C.CAPACITY_KILLED_CUT, math.min(prev_tier, floor))
+        if cur < prev_tier then state._tier_killed[prev_tier] = state.tick end
+      else
+        cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
+        state._tier_killed[prev_tier] = state.tick
+      end
     elseif killed then
       -- A kill below the streak count: hold the tier this tick.
     elseif tgt_ms > 0 and last_ms > 0 then

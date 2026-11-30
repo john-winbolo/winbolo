@@ -5262,6 +5262,12 @@ M.CAPACITY_KILLED_AVOID     = 50    -- ticks to avoid a tier that just got kille
 -- slow still drops through the ratio test. KEEL 1: every kill cuts.
 M.CAPACITY_KILL_STREAK_N      = 2
 M.CAPACITY_KILL_STREAK_WINDOW = 100   -- ticks
+-- CAPACITY_KILL_CUT_FLOOR (Nov 30, overnight v2 capacity step 4b; inside
+-- Andrew's approved tier 9 rule): a kill streak cuts the tier no lower than
+-- this, and a tier at or below it is not marked killed. A tier already below
+-- it is held on a kill, never raised. The ratio rule (> 1.2 / > 1.5) can still
+-- go below it. 0 = off (cut to 1, mark every cut tier, as before). MAST 0.
+M.CAPACITY_KILL_CUT_FLOOR     = 9
 M.CAPACITY_RAISE_HEADROOM   = 0.90  -- raise only if next-tier history < target * this.
 M.CAPACITY_DEFAULT_TIER     = 10    -- start at full quality; throttle on observed pressure.
 -- Test override: when non-nil, ignore brain.targetMs and pretend this is
@@ -9288,7 +9294,8 @@ M.PRESETS.mast = {
   BUILDER_NO_IDLE_FARM_UNDER_FIRE   = false,
   BUILDER_REPAIR_CLAIM_SHARE        = false,
   BUILDER_SEND_CERTAIN_DEATH_ONLY   = false,
-  CAPACITY_KILL_STREAK_N            = 1,      -- every kill cuts tiers
+  CAPACITY_KILL_CUT_FLOOR           = 0,      -- a kill cut can go to tier 1
+  CAPACITY_KILL_STREAK_N            = 1,      -- every kill cuts tiers (2.2.1)
   CAPTURE_PILL_BUILDER_FREE         = false,
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,
