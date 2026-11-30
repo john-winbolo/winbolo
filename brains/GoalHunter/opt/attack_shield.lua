@@ -207,10 +207,20 @@ for _ni = 0, 32 do _NUDGE_IDX[_ni * 8] = _ni end
 -- precomp_out:   {mx=,my=} table list (from simulate_shot), or nil
 -- precomp_flat:  flat {dx1,dy1,...} relative to (pmx,pmy) for outgoing shot, or nil
 -- return_flat:   flat {dx1,dy1,...} relative to (pmx,pmy) for return-fire path, or nil
+-- score_aim cost record (step 4b measurement; no decision reads it). On only
+-- in a scan of a debug or profiled brain (M.scan sets _sap.on). Per scan:
+-- calls, total and max us, return-path spots looked at, builder walk calls
+-- (cpf.lgm_travel_ticks_map) and their us. A call >= _SAP_SLOW_US prints at
+-- once, so a scan that a budget kill stops still leaves its slow calls.
+local _sap = { on = false, n = 0, us = 0, max_us = 0, max_spots = 0, max_lgm = 0,
+               spots = 0, lgm = 0, lgm_us = 0, lgm_max_us = 0 }
+local _SAP_SLOW_US = 1000
 local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
                           pmx, pmy, pill_wx, pill_wy,
                           aim_offset, return_tiles_set, return_tiles_list,
                           world, no_builder, precomp_out, precomp_flat, return_flat)
+  local _sap_t0 = _sap.on and clock_us()
+  local _sap_spots, _sap_lgm, _sap_lgm_us = 0, 0, 0
   local target_wx = (bit.lshift(pmx, 8)) + aim_offset[1]
   local target_wy = (bit.lshift(pmy, 8)) + aim_offset[2]
 
@@ -325,6 +335,7 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
         tmx, tmy = t.mx, t.my
       end
       local idx = tmy * 256 + tmx
+      _sap_spots = _sap_spots + 1
       if tmx == pmx and tmy == pmy then
         dbgadd(tmx, tmy, "skip", "pill tile")
       elseif C.BLOCKER_ORTHOGONAL_ONLY and
@@ -408,8 +419,15 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
             else
               local reachable = true
               if math.abs(tmx - origin_mx) + math.abs(tmy - origin_my) > 1 then
+                local _lt0 = _sap_t0 and clock_us()
                 local ticks = cpf.lgm_travel_ticks_map(
                   origin_mx, origin_my, tmx, tmy, 0, 0, 2000, 150)
+                if _lt0 then
+                  local lus = clock_us() - _lt0
+                  _sap_lgm = _sap_lgm + 1
+                  _sap_lgm_us = _sap_lgm_us + lus
+                  if lus > _sap.lgm_max_us then _sap.lgm_max_us = lus end
+                end
                 reachable = ticks ~= -1
               end
               if reachable then
@@ -426,6 +444,19 @@ local function score_aim(spot_wx, spot_wy, origin_mx, origin_my,
           end
         end
       end
+    end
+  end
+  if _sap_t0 then
+    local us = clock_us() - _sap_t0
+    _sap.n = _sap.n + 1
+    _sap.us = _sap.us + us
+    _sap.spots = _sap.spots + _sap_spots
+    _sap.lgm = _sap.lgm + _sap_lgm
+    _sap.lgm_us = _sap.lgm_us + _sap_lgm_us
+    if us > _sap.max_us then _sap.max_us = us end
+    if _sap_spots > _sap.max_spots then _sap.max_spots = _sap_spots end
+    if _sap_lgm > _sap.max_lgm then _sap.max_lgm = _sap_lgm end
+    if us >= _SAP_SLOW_US and BRAIN_DEBUG_MODE then
     end
   end
   return out_tiles_result, outgoing_blocked_by_wall, actual_blockers, potential_blockers, unreachable_blockers, dbg
@@ -988,6 +1019,11 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   if gh_shield then gh_shield.slate_clear(#candidates) end
 
   local _t_score_cands = clock_us()
+  _sap.on = (BRAIN_DEBUG_MODE or BRAIN_PROFILE) and true or false
+  if _sap.on then
+    _sap.n, _sap.us, _sap.max_us, _sap.max_spots, _sap.max_lgm = 0, 0, 0, 0, 0
+    _sap.spots, _sap.lgm, _sap.lgm_us, _sap.lgm_max_us = 0, 0, 0, 0
+  end
   for ci, c in ipairs(candidates) do
     score_candidate(c, pill, world, pill_wx, pill_wy, no_builder, num_pill_blockers, PILL_WE)
     -- Populate slate with base (nudge=0) blocker data for neighbor bonus.
@@ -1461,6 +1497,15 @@ function M.scan(pill, world, standoff_mx, standoff_my, standoff_deg,
   end  -- end else (Lua neighbor bonus fallback)
 
   local _t_end = clock_us()
+  if _sap.on then
+    _sap.on = false
+    local line = string.format(
+      "SHIELD_AIM_PROF cands=%d calls=%d mean_us=%.0f max_us=%d spots=%d max_spots=%d lgm=%d max_lgm=%d lgm_ms=%.2f lgm_max_us=%d aim_ms=%.2f scan_ms=%.2f",
+      #candidates, _sap.n, _sap.n > 0 and _sap.us / _sap.n or 0, _sap.max_us,
+      _sap.spots, _sap.max_spots, _sap.lgm, _sap.max_lgm, _sap.lgm_us / 1000,
+      _sap.lgm_max_us, _sap.us / 1000, (_t_end - _t_score_cands) / 1000)
+    if BRAIN_PROFILE_LOG then opt.append("optimize.log", "  " .. line) end
+  end
   if BRAIN_PROFILE_LOG then
     if _t_end - _t_score_cands > 3000 then
       opt.append("optimize.log", string.format(
