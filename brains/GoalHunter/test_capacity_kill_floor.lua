@@ -2,8 +2,8 @@
 -- test_capacity_kill_floor.lua — standalone unit tests (2026-11-30) for
 -- CAPACITY_KILL_CUT_FLOOR, the floor under a kill-streak tier cut.
 -- The tier rule lives inline in Brain.think (init.lua), so this test cuts
--- that block (from "local kill_cut = false" to the BrainTest override
--- comment) out of init.lua and runs it as a function: it tests the real code.
+-- that block (from after "so they test the real code." to "End of the tier
+-- rule") out of init.lua and runs it as a function: it tests the real code.
 --
 -- Run from this directory with the LuaJIT built beside the game:
 --   ../../build/_deps/luajit_src-src/src/luajit.exe test_capacity_kill_floor.lua
@@ -25,10 +25,11 @@ end
 local f = assert(io.open("init.lua", "rb"))
 local src = f:read("*a")
 f:close()
-local a = src:find("    local kill_cut = false", 1, true)
-local b = src:find("    -- BrainTest panel override", 1, true)
+local a0 = src:find("    -- this file and run it, so they test the real code.", 1, true)
+local a = a0 and src:find("\n", a0, true) + 1
+local b = src:find("    -- End of the tier rule.", 1, true)
 assert(a and b and b > a, "tier block not found in init.lua")
-local chunk = "return function(state, C, killed, prev_tier, tgt_ms, last_ms)\n"
+local chunk = "return function(state, C, killed, prev_tier, tgt_ms, last_ms, host_tier, pin)\n"
   .. src:sub(a, b - 1) .. "\n  return cur\nend"
 local tier_step = assert((loadstring or load)(chunk, "init_tier_block"))()
 

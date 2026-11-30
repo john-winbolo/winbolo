@@ -639,6 +639,9 @@ static int s_slowMoDebug = 0;
  * cadence -- so runs diverge from the first tick. 0 = leave alone. */
 static int    s_brainTierOverride = 0;
 static long   s_brainLuaSeed      = 0;
+/* -brain-tier-player <player>:<tier> (test only): a pinned tier per player
+ * (0 = none). Wins over s_brainTierOverride and the host tier. */
+static int    s_playerTierPin[MAX_TANKS];
 
 void botManagerSetPreThinkHook(ServerSim *sim,
                                void (*hook)(int playerNum)) {
@@ -924,6 +927,102 @@ void botManagerSetBrainTierOverride(int tier) {
     s_brainTierOverride = (tier >= 1 && tier <= 10) ? tier : 0;
 }
 int  botManagerGetBrainTierOverride(void) { return s_brainTierOverride; }
+
+bool botManagerSetBrainTierPlayer(int player, int tier) {
+    if (player < 0 || player >= MAX_TANKS || tier < 0 || tier > 10) return false;
+    s_playerTierPin[player] = tier;
+    return true;
+}
+int  botManagerGetBrainTierPlayer(int player) {
+    if (player < 0 || player >= MAX_TANKS) return 0;
+    return s_playerTierPin[player];
+}
+
+/* ---- Host tier (CAPACITY_HOST_TIER) ---------------------------------- */
+
+#define BOT_HOST_TIER_TICKS_PER_S 50.0
+#define BOT_HOST_TIER_ALPHA       0.2   /* same smoothing as CAPACITY_EWMA_ALPHA */
+#define BOT_HOST_TIER_KILL_MULT   1.5   /* same charge as CAPACITY_KILLED_COST_MULT */
+
+void botManagerHostTierReset(BotHostTier *h, uint32_t tick) {
+    if (h == NULL) return;
+    memset(h, 0, sizeof(*h));
+    h->tier = 10;
+    h->calmSinceTick = tick;
+}
+
+int botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
+                           double ratio, uint32_t tick) {
+    uint32_t dropTicks, raiseTicks;
+    if (h == NULL || cfg == NULL) return 10;
+    if (h->tier < 1 || h->tier > 10) botManagerHostTierReset(h, tick);
+    if (!h->seeded) {
+        h->ratioEwma = ratio;
+        h->seeded = true;
+    } else {
+        h->ratioEwma = h->ratioEwma * (1.0 - BOT_HOST_TIER_ALPHA) + ratio * BOT_HOST_TIER_ALPHA;
+    }
+    dropTicks  = (uint32_t)(cfg->dropHoldS  * BOT_HOST_TIER_TICKS_PER_S + 0.5);
+    raiseTicks = (uint32_t)(cfg->raiseHoldS * BOT_HOST_TIER_TICKS_PER_S + 0.5);
+    if (h->ratioEwma > cfg->dropRatio) {
+        /* A drop condition: the raise clock starts again. */
+        h->calmSinceTick = tick;
+        if (h->tier > 1 && (!h->dropped || tick - h->lastDropTick >= dropTicks)) {
+            h->tier--;
+            h->lastDropTick = tick;
+            h->dropped = true;
+        }
+    } else if (h->ratioEwma < cfg->raiseRatio && h->tier < 10
+               && tick - h->calmSinceTick >= raiseTicks) {
+        h->tier++;
+        h->calmSinceTick = tick;   /* the next raise waits raiseHoldS again */
+    }
+    return h->tier;
+}
+
+/* Feed this tick's host load into the host tier, before the tick inputs go
+ * to the brains. The load is the average over the bots that have thought
+ * this round of (last think ms / target ms), with the same ms the brains
+ * read (model ms under the model clock) and a budget-killed think charged at
+ * least 1.5 x the target, as the brain charges it. */
+static void botHostTierUpdate(ServerSim *sim, int activeCount) {
+    BotManager *bm = &sim->botMgr;
+    double tgt = g_modelClockOn ? s_mcTargetMs : bm->lastTargetMs;
+    double sum = 0.0;
+    int n = 0;
+    int k;
+    for (k = 0; k < activeCount; k++) {
+        BotContext *bot = &bm->bots[bm->jobIndices[k]];
+        double ms;
+        if (!bm->hostCfgSet) {
+            double v[4];
+            if (luaBrainGetHostTierCfg(&bot->brain, v)) {
+                bm->hostCfg.dropHoldS  = v[0];
+                bm->hostCfg.raiseHoldS = v[1];
+                bm->hostCfg.dropRatio  = v[2];
+                bm->hostCfg.raiseRatio = v[3];
+                bm->hostCfgSet = true;
+            }
+        }
+        if (bot->thinkCount == 0) continue;
+        ms = g_modelClockOn ? bot->mcLastModelMs : bot->lastThinkMs;
+        if (ms <= 0.0) continue;
+        if (bot->wasKilled && ms < tgt * BOT_HOST_TIER_KILL_MULT) ms = tgt * BOT_HOST_TIER_KILL_MULT;
+        if (tgt > 0.0) {
+            sum += ms / tgt;
+            n++;
+        }
+    }
+    if (n == 0) return;
+    {
+        int prev = bm->hostTier.tier;
+        int t = botManagerHostTierStep(&bm->hostTier, &bm->hostCfg, sum / n, serverSimGetTick(sim));
+        if (t != prev && prev >= 1 && prev <= 10) {
+            WB_LOG_INFO(WB_LOG_CAT_LUA, "host tier %d -> %d (smoothed ratio %.2f, %d bots)",
+                        prev, t, bm->hostTier.ratioEwma, n);
+        }
+    }
+}
 
 void botManagerSetBrainLuaSeed(long seed) {
     s_brainLuaSeed = seed;
@@ -1241,6 +1340,11 @@ void botManagerInitInSim(BotManager *bm, ServerSim *sim, int threads) {
     memset(bm, 0, sizeof(*bm));
     bm->sim = sim;
     bm->pendingThreads = -1;
+    botManagerHostTierReset(&bm->hostTier, 0);
+    bm->hostCfg.dropHoldS  = 1.0;
+    bm->hostCfg.raiseHoldS = 10.0;
+    bm->hostCfg.dropRatio  = 1.2;
+    bm->hostCfg.raiseRatio = 0.7;
     if (threads <= 0) {
         int pool = botWorkerPoolGetSize();
         bm->threadsConfig = (pool > 0) ? pool + 1 : 1;
@@ -2633,8 +2737,21 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             }
         }
     }
+    /* The host tier reads this tick's wasKilled flags, so it runs before
+     * the loop below clears them. */
+    botHostTierUpdate(sim, activeCount);
     for (int k = 0; k < activeCount; k++) {
         int i = sim->botMgr.jobIndices[k];
+        /* A pinned tier: -brain-tier-player for this player, else -brain-tier.
+         * It holds for the whole game; the brain applies it over every other
+         * rule. Said once per bot per round on stderr, so a bench can show
+         * which tier each player ran at. */
+        int pin = s_playerTierPin[i] != 0 ? s_playerTierPin[i] : s_brainTierOverride;
+        if (pin != 0 && !sim->botMgr.bots[i].tierPinLogged) {
+            sim->botMgr.bots[i].tierPinLogged = true;
+            fprintf(stderr, "bot %d: capacity tier pinned to %d for the whole game (%s)\n",
+                    i, pin, s_playerTierPin[i] != 0 ? "-brain-tier-player" : "-brain-tier");
+        }
         /* wasKilled is a one-tick edge signal: pass the persisted flag
          * from the previous tick, then reset so it does not stick. The
          * worker may set sim->botMgr.bots[i].wasKilled = true again
@@ -2644,7 +2761,8 @@ void botManagerTick(ServerSim *sim, aiType ai) {
                                              : sim->botMgr.bots[i].lastThinkMs,
                               g_modelClockOn ? s_mcTargetMs : sim->botMgr.lastTargetMs,
                               sim->botMgr.bots[i].wasKilled,
-                              s_brainTierOverride);
+                              pin,
+                              sim->botMgr.hostTier.tier);
         sim->botMgr.bots[i].wasKilled = false;
         /* Clean abort flag so the worker starts each tick unflagged.
          * Atomic store pairs with the worker's atomic load on the
@@ -2910,8 +3028,13 @@ void botManagerOnGameStart(ServerSim *sim) {
      * frames while the envelope collects this round's frames. */
     sim->botMgr.nonBrainEnvMs = 0.0;
     sim->botMgr.reserveFrames = 0;
+    /* Round start: the host tier starts again at 10, and the brains send
+     * their host tier values again. */
+    botManagerHostTierReset(&sim->botMgr.hostTier, serverSimGetTick(sim));
+    sim->botMgr.hostCfgSet = false;
     for (i = 0; i < MAX_TANKS; i++) {
         BotContext *bot = &sim->botMgr.bots[i];
+        bot->tierPinLogged = false;
         /* A parked runner is not this function's to deal with. It is released
          * at the round END (serverSimReturnToLobby, the rotation and the
          * empty reset), not here: this runs only when the pool already holds

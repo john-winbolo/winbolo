@@ -4654,6 +4654,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_bot_chat_routing.c
     tests/unit/test_bot_ping.c
     tests/unit/test_bot_sim_reserve.c
+    tests/unit/test_bot_host_tier.c
     tests/unit/test_bot_model_kill.c
     tests/unit/test_brain_internal_msg_routing.c
     tests/unit/test_subscriber_arm_orphans.c
@@ -6197,6 +6198,11 @@ set(_unit_test_names
     internal_msg_null_inputs_are_noop
     bot_sim_reserve_envelope_and_clamp
     bot_sim_reserve_auto_warmup_and_round_reset
+    bot_host_tier_drop_hold
+    bot_host_tier_raise_hold
+    bot_host_tier_hold_band
+    bot_host_tier_round_reset
+    bot_tier_player_pin_store
     bot_model_kill_decision_and_flag
     bot_model_kill_fixed_so_far
     alliance_request_flags_addressed

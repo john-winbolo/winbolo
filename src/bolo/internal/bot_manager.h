@@ -217,7 +217,36 @@ typedef struct {
      * that have not yet "arrived". NULL when the option is off, which is
      * every real game. Owned here; freed by botTearDownRunner. */
     struct BotLagState *lag;
+    /* The pinned tier line (-brain-tier, -brain-tier-player) was written to
+     * stderr for this bot this round. Cleared at each round start, so the
+     * line comes once per bot per game. */
+    bool            tierPinLogged;
 } BotContext;
+
+/* The host tier (CAPACITY_HOST_TIER in the GoalHunter constants): one
+ * capacity tier for every bot this host runs. Fed each tick with the average
+ * over the bots of think ms / target ms; botManagerHostTierStep smooths it
+ * and moves the tier at most 1 step per dropHoldS (down) and only after
+ * raiseHoldS with no drop condition (up). Passed to each brain as
+ * brain.host_tier. */
+typedef struct {
+    int      tier;           /* 1..10; anything else means "not set up yet" */
+    double   ratioEwma;      /* smoothed average think ms / target ms */
+    bool     seeded;         /* ratioEwma holds a value */
+    bool     dropped;        /* lastDropTick holds a value */
+    uint32_t lastDropTick;   /* game tick of the last drop */
+    uint32_t calmSinceTick;  /* last tick with a drop condition, or of the last raise */
+} BotHostTier;
+
+/* The host tier's rule values. A brain sends them (brain.host_drop_hold_s,
+ * host_raise_hold_s, host_drop_ratio, host_raise_ratio); these are the
+ * defaults when no brain has. */
+typedef struct {
+    double dropHoldS;   /* seconds between two drops (1) */
+    double raiseHoldS;  /* seconds with no drop condition before a raise (10) */
+    double dropRatio;   /* drop condition: smoothed ratio over this (1.2) */
+    double raiseRatio;  /* raise only with the smoothed ratio under this (0.7) */
+} BotHostTierCfg;
 
 /* Per-bot scratch carried across the three within-tick stages
  * (snapshot/sync, brain tick, input dispatch). One instance per bot
@@ -389,6 +418,13 @@ typedef struct BotManager {
     int          dispatchOrder[MAX_TANKS];
 
     void       (*preThinkHook)(int playerNum);
+
+    /* The host tier for all bots on this host (see BotHostTier). Set back to
+     * tier 10 at each round start. hostCfg holds the values the first brain
+     * that sent them sent (hostCfgSet), else the defaults. */
+    BotHostTier    hostTier;
+    BotHostTierCfg hostCfg;
+    bool           hostCfgSet;
 } BotManager;
 
 /*********************************************************
@@ -1088,6 +1124,36 @@ uint64_t botManagerModelFixedSoFarPs(uint32_t hookFires, int dead);
  *********************************************************/
 void botManagerSetBrainTierOverride(int tier);
 int  botManagerGetBrainTierOverride(void);
+
+/*********************************************************
+ *NAME:          botManagerSetBrainTierPlayer
+ *PURPOSE:
+ *  Test only (-brain-tier-player <player>:<tier>): pin one player's
+ *  capacity tier to `tier` (1..10) for the whole game; 0 clears it.
+ *  `player` is the 0-based player number the server logs print
+ *  ("bot N"). Wins over -brain-tier and over the host tier for that
+ *  player. Returns false for a player or tier out of range.
+ *
+ *  Process-global (a debug toggle, not per-sim game state).
+ *********************************************************/
+bool botManagerSetBrainTierPlayer(int player, int tier);
+int  botManagerGetBrainTierPlayer(int player);
+
+/*********************************************************
+ *NAME:          botManagerHostTierReset / botManagerHostTierStep
+ *PURPOSE:
+ *  The host tier rule as pure functions (unit tested).
+ *  Reset: tier 10, no history, calm from `tick`.
+ *  Step: feed one tick's average think ms / target ms. The
+ *  smoothed ratio (0.8 old + 0.2 new) over cfg->dropRatio is a
+ *  drop condition: it drops 1 step if cfg->dropHoldS has passed
+ *  since the last drop. Under cfg->raiseRatio, with no drop
+ *  condition for cfg->raiseHoldS, it raises 1 step. Holds are in
+ *  game ticks, 50 per second. Returns the tier.
+ *********************************************************/
+void botManagerHostTierReset(BotHostTier *h, uint32_t tick);
+int  botManagerHostTierStep(BotHostTier *h, const BotHostTierCfg *cfg,
+                            double ratio, uint32_t tick);
 
 /*********************************************************
  *NAME:          botManagerSetBrainLuaSeed

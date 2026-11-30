@@ -602,12 +602,28 @@ void luaBrainInstanceDestroy(LuaBrainInstance *inst);
 *  tierOverride (1..10) pins the brain's capacity tier by setting
 *  the _BT_TIER_OVERRIDE global the brain already honours; 0 clears
 *  it and restores the dynamic controller.
+*
+*  hostTier (1..10) is written as brain.host_tier: the one tier the
+*  host picked for all its bots (CAPACITY_HOST_TIER). Anything else
+*  writes nothing.
 *********************************************************/
 void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double lastThinkMs,
                            double targetMs,
                            bool   wasKilled,
-                           int    tierOverride);
+                           int    tierOverride,
+                           int    hostTier);
+
+/*********************************************************
+*NAME:          luaBrainGetHostTierCfg
+*PURPOSE:
+*  Reads the host tier values a brain sent on its brain table:
+*  out[0] brain.host_drop_hold_s, out[1] host_raise_hold_s,
+*  out[2] host_drop_ratio, out[3] host_raise_ratio. False (out
+*  partly written) when the brain has not sent all four.
+*  Producer-thread only, like luaBrainSetTickInputs.
+*********************************************************/
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[4]);
 
 /*********************************************************
 *NAME:          luaBrainSetDeadline
