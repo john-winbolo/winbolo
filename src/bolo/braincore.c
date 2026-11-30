@@ -1534,6 +1534,10 @@ static void brc_finish_kill(lua_State *L, int top) {
   lua_settop(L, top);
 }
 
+/* brainClockUs at the return of this thread's last brain.think() Lua call. */
+static BU_TLS double t_brcRetUs;
+double brainCoreLastReturnUs(void) { return t_brcRetUs; }
+
 static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
   int top = lua_gettop(L);
 
@@ -1577,7 +1581,9 @@ static bool brc_call_think(lua_State *L, BrainInfo *info, bool *out_killed) {
 
   brainCorePushInfo(L, info);                 /* [brain, msgh, think, info] */
 
-  if (lua_pcall(L, 1, 1, msgh_idx) != LUA_OK) {
+  int callRc = lua_pcall(L, 1, 1, msgh_idx);
+  t_brcRetUs = brainClockUs();
+  if (callRc != LUA_OK) {
     const char *errMsg = lua_tostring(L, -1);
     /* Budget-hook sentinel: Lua prepends "<chunkname>:<line>: " to
      * luaL_error messages, so the suffix is the stable match point.

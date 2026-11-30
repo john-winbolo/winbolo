@@ -1439,6 +1439,20 @@ M.PT2_SPLIT_DROP_NO_GIVEUP = true
 -- open, the double take shadow pump starts no new part (a part already
 -- started goes on). false: as before (MAST: 2.2.1 had no pill take v2).
 M.PT2_SPLIT_FIRST = true
+-- PT2_SLICE_REAL_DEADLINE (Nov 30, step 6; with PT2_SLICE_BY_TIME only): the
+-- v2 deadlines come from the host's real kill deadline (brain.deadline_us,
+-- in clock_us units) less the high mark of the host's C time after the
+-- brain returns (brain.last_post_us, decay PT2_REST_HI_DECAY) and the
+-- margin, in place of the think's start plus the target less the hidden
+-- time. Each budget kill logs PT2_KILL_GAP (kill time less the brain's own
+-- time). false: as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SLICE_REAL_DEADLINE = true
+-- PT2_SPLIT_STATE_DROP (Nov 30, step 6): a split take part whose evaluate
+-- finds the map changed under a lazy point (gh_pt2_v2 "STATE" error) drops
+-- the run (PT2_SPLIT_DROP why=state) and starts it again; no GIVEUP. The
+-- double take shadow drops its job the same way. false: the error gives v2
+-- up as before (MAST: 2.2.1 had no pill take v2).
+M.PT2_SPLIT_STATE_DROP = true
 -- SHIELD_SCAN_SLICED (Nov 30, step 5; with PT2_SLICE_BY_TIME only): v1's
 -- shield scan runs in slices under the split site's start rule and
 -- deadline (attack_shield.scan_slice). The scan's state is kept in the goal
@@ -9407,6 +9421,8 @@ M.PRESETS.mast = {
   PT2_SPLIT_HEALTH_REFRESH          = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_DROP_NO_GIVEUP          = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_FIRST                   = false,  -- 2.2.1 had no pill take v2
+  PT2_SLICE_REAL_DEADLINE           = false,  -- 2.2.1 had no pill take v2
+  PT2_SPLIT_STATE_DROP              = false,  -- 2.2.1 had no pill take v2
   SHIELD_SCAN_SLICED                = false,  -- 2.2.1 had no pill take v2
   PT2_KILL_STRIDE2                  = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_FULL_VIZ                = true,   -- 2.2.1 had no pill take v2

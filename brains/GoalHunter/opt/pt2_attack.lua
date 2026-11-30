@@ -1300,6 +1300,21 @@ function M.err_log(sp, msg, co)
   if e then e:write(line, "\n") end
 end
 
+-- PT2_SPLIT_STATE_DROP: the evaluator found the map changed under a lazy
+-- point (gh_pt2_v2 "STATE" error). Not an evaluator error: the run drops.
+function M.is_state_err(msg)
+  return C.PT2_SPLIT_STATE_DROP and type(msg) == "string" and msg:find("gh_pt2_v2: STATE", 1, true) ~= nil or false
+end
+
+-- PT2_SPLIT_STATE_DROP: drop the run (its C job too); the caller starts it
+-- again. No give-up, and not a drop that counts to SHIELD_SCAN_BLACKLIST_TRIES.
+local function state_drop(goal, a, sp, now, err)
+  if sp.g then V2.group_abort(sp.g) end
+  goal._pt2_split = nil
+  M.last_drop = "state"
+  M.n_state_drops = (M.n_state_drops or 0) + 1
+end
+
 -- Give up v2 for this plan: v1's sscan, as after_scan's evaluator error.
 local function giveup(goal, pill, sscan, now, why, sp)
   goal._pt2_split = nil
@@ -1396,7 +1411,7 @@ local function run_part(sp, a)
       local msg = tostring(r)
       if msg:find("tick_budget_exceeded", 1, true) then error(r, 0) end
       sp.in_part = nil
-      M.err_log(sp, msg, co)
+      if not M.is_state_err(msg) then M.err_log(sp, msg, co) end
       return nil, msg
     end
     sp.in_part = nil
@@ -1425,7 +1440,7 @@ local function run_part(sp, a)
     local msg = tostring(r)
     if msg:find("tick_budget_exceeded", 1, true) then error(r, 0) end
     sp.in_part = nil
-    M.err_log(sp, msg)
+    if not M.is_state_err(msg) then M.err_log(sp, msg) end
     return nil, msg
   end
   sp.in_part = nil
@@ -1537,6 +1552,10 @@ function M.split_step(sp, a, key)
         if sp.inp then sp.inp.angle_step = s2.old end
         sp.stride2 = nil
       end
+      if err and M.is_state_err(err) then
+        state_drop(goal, a, sp, now, err)
+        return M.split_step(nil, a, key)
+      end
       if err then return giveup(goal, a.pill, sp.sscan, now, "error", sp), true end
       if yielded then break end
     until done
@@ -1565,6 +1584,10 @@ function M.split_step(sp, a, key)
       if sp.n >= 1 then heavy = heavy + 1 end
       local yielded
       done, err, yielded = run_part(sp, (sp.n == 0) and a or sp.a)
+      if err and M.is_state_err(err) then
+        state_drop(goal, a, sp, now, err)
+        return M.split_step(nil, a, key)
+      end
       if err then return giveup(goal, a.pill, sp.sscan, now, "error", sp), true end
       ran = ran + 1
       -- PT2_V2_SPLIT: a sliced part used this tick's budget

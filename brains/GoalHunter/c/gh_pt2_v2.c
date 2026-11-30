@@ -931,6 +931,7 @@ typedef struct Rec {
     SlotMemo *sm;
     /* the lazy stub */
     double  a_need, a_bar, lb, kmin;
+    uint32_t stub_gen;          /* the step (Pt2Ctx.gen) that made the stub (log only) */
     int     aimnb;              /* RF_AIMNB: PT2_AIM_AVOID_CHAIN_NEIGHBOUR */
     double  bp_tier, wall_far;  /* RF_FBP: PT2_FAVOR_BLOCKER_PLACE */
     struct Rec *done;           /* the lone pass: the plan's record */
@@ -3601,6 +3602,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
                 Rec *s = rec_new(e);
                 s->flags = RF_LAZY;
                 s->px = px; s->py = py; s->nudge_wu = nudge_wu; s->T = T; s->aim_idx = aim_idx;
+                s->stub_gen = e->c->gen;
                 s->chain = plist_new(e, 1); plist_push(e, s->chain, A); s->kills = 1;
                 s->a_bar = bar;
                 return s;
@@ -3615,6 +3617,7 @@ static Rec *eval_point__p(Ev *e, double px, double py, Extra *extra, int aim_fix
             Rec *s = rec_new(e);
             s->flags = RF_LAZY | RF_ANEED;
             s->px = px; s->py = py; s->nudge_wu = nudge_wu; s->T = T; s->aim_idx = aim_idx;
+            s->stub_gen = e->c->gen;
             s->chain = plist_new(e, 1); plist_push(e, s->chain, A); s->kills = 1;
             s->a_need = bar - vA->cover;
             return s;
@@ -6844,9 +6847,19 @@ static void point_of_ring(Ev *e, int q) { PT_ENTER(C_pt_ring_t); if (t_pf) t_pf-
 
 /* the full record of a lazy stub q */
 static Rec *full_of__p(Ev *e, Rec *q) {
-    int why, wa;
+    int why = 0, wa = 0;
+    double eh0 = e->pc_eh;
     Rec *full = eval_point_pc(e, q->px, q->py, q->aim_idx, 0, 0, &why, &wa);
-    if (!full) luaL_error(e->L, "gh_pt2_v2: a lazy point has no full record");
+    if (!full) {
+        /* The full check of a stub that passed the lazy check fails: the
+         * map read since the stub was made changed (a sliced evaluate reads
+         * the map again on each step). "STATE": the caller drops the run
+         * and starts it again (PT2_SPLIT_STATE_DROP). */
+        luaL_error(e->L, "gh_pt2_v2: STATE a lazy point has no full record "
+                   "(why=%d wa=%d cache_hit=%d stub_gen=%d gen=%d px=%f py=%f ai=%d nudge=%f)",
+                   why, wa, (int)(e->pc_eh != eh0), (int)q->stub_gen, (int)e->c->gen,
+                   q->px, q->py, q->aim_idx, q->nudge_wu);
+    }
     full->nudge_wu = q->nudge_wu;
     full->deg = q->deg; full->cx = q->cx; full->cy = q->cy; full->mx = q->mx; full->my = q->my;
     full->radius = q->radius; full->flags |= RF_POS;

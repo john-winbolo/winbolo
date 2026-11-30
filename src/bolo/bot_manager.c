@@ -2399,7 +2399,37 @@ static void runBotThinkJob(int botIndex, void *userData) {
         mcCpu0 = botMcThreadCpu();
     }
 
+    /* The kill deadline in brainClockUs units, for the brain's own slicer
+     * (brain.deadline_us): the real deadline above, or with the model clock
+     * the think's model start plus its model kill limit (the target when the
+     * model kill is off). Also the last think's Lua return time and the C
+     * time after it (brain.last_ret_us / last_post_us). */
+    {
+        double dlUs;
+        if (g_modelClockOn && g_brainUnitsOn) {
+            uint64_t lim = s_mcKillNs != 0 ? s_mcKillNs
+                                           : (uint64_t)(s_mcTargetMs * 1000000.0);
+            dlUs = (double)(t_mcBaseNs + lim) / 1000.0;
+        } else {
+            dlUs = (double)bot->thinkDeadlineCounter / (double)freq * 1000000.0;
+        }
+        luaBrainSetDeadline(&bot->brain, dlUs, bot->lastRetUs, bot->lastPostUs);
+    }
+    double callUs0 = brainClockUs();
+
     runBotThinkJobImpl(j, bot, t0);
+
+    /* Measured before the model clock leaves the think, so both ends are on
+     * the same clock as brain.deadline_us. A return time from before this
+     * think is another think's on this thread (no Lua call ran): none. */
+    bot->lastRetUs = brainCoreLastReturnUs();
+    if (bot->lastRetUs < callUs0) {
+        bot->lastRetUs = 0;
+        bot->lastPostUs = 0;
+    } else {
+        bot->lastPostUs = brainClockUs() - bot->lastRetUs;
+        if (bot->lastPostUs < 0) bot->lastPostUs = 0;
+    }
 
     if (g_brainUnitsOn) {
         uint64_t mns = botMcModelNs(g_brainUnits, t_mcDead);

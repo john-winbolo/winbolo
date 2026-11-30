@@ -1066,6 +1066,34 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
     lua_settop(L, top);
 }
 
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs) {
+    lua_State *L;
+    int top;
+
+    if (inst == NULL || !inst->running || inst->L == NULL) {
+        return;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return;
+    }
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    lua_pushstring(L, "deadline_us");
+    lua_pushnumber(L, deadlineUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_ret_us");
+    lua_pushnumber(L, lastRetUs);
+    lua_rawset(L, -3);
+    lua_pushstring(L, "last_post_us");
+    lua_pushnumber(L, lastPostUs);
+    lua_rawset(L, -3);
+    lua_settop(L, top);
+}
+
 void luaBrainSetDefaultRandomSeed(long base) { s_defaultRandomSeed = base; }
 void luaBrainSetDefaultJitOff(int off) { s_defaultJitOff = off ? 1 : 0; }
 

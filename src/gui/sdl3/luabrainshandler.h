@@ -590,6 +590,24 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            int    tierOverride);
 
 /*********************************************************
+*NAME:          luaBrainSetDeadline
+*PURPOSE:
+*  Writes this think's kill deadline and the last think's
+*  return times onto the brain's Lua table, all in brainClockUs
+*  units (us):
+*    brain.deadline_us  - the clock value at which this think is
+*                         killed (real or model clock)
+*    brain.last_ret_us  - the clock when the last think's Lua
+*                         call returned
+*    brain.last_post_us - the C time after that return up to the
+*                         last think's end
+*  Called on the bot's worker just before the think, on the
+*  brain's own lua_State. Raw writes; stack-balanced.
+*********************************************************/
+void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
+                         double lastRetUs, double lastPostUs);
+
+/*********************************************************
 *NAME:          luaBrainSeedRandom
 *PURPOSE:
 *  Calls math.randomseed(seed) on the brain's Lua state, so

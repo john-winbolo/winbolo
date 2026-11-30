@@ -188,6 +188,24 @@ function M.time_think_start(state)
     local hi = (t.rest_hi.hid or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
     t.rest_hi.hid = hid > hi and hid or hi
   end
+  -- PT2_SLICE_REAL_DEADLINE: the host's C time after the last think's
+  -- return (brain.last_post_us, measured in C) as a high mark of its own;
+  -- and on a kill, the kill time less the brain's own time (log only).
+  if C.PT2_SLICE_REAL_DEADLINE and br and br.deadline_us then
+    local post = (br.last_post_us or 0) / 1000
+    if (br.last_ret_us or 0) > 0 then
+      local hi = (t.post_hi or 0) * (1 - (C.PT2_REST_HI_DECAY or 0))
+      t.post_hi = post > hi and post or hi
+    end
+    if br.wasKilled and t.t0_last and (br.last_ret_us or 0) > 0 then
+      local own = (br.last_ret_us - t.t0_last) / 1000
+      local cms = br.lastThinkMs or 0
+      logline(string.format("PT2_KILL_GAP t=%d c_ms=%.3f lua_ms=%.3f gap_ms=%.3f kml_ms=%.3f post_ms=%.3f site=%s",
+        state.tick or 0, cms, own, cms - own,
+        t.dl_last and (br.last_ret_us - t.dl_last) / 1000 or 0, post, tostring(t.v2_open and "v2" or "other")))
+    end
+    t.dl_last = br.deadline_us
+  end
   -- A think killed after a site's mark, outside a v2 part: its exit hook
   -- never ran, so the mark is still set. The rest after the mark was at
   -- least the killed think's ms less the time to the mark and the v2 work
@@ -323,6 +341,22 @@ function M.v2_deadline(state, site)
   if not t0 or not tgt or tgt <= 0 then return math.huge end
   local t = tstore(state)
   t.last_site = site
+  -- PT2_SLICE_REAL_DEADLINE: the host's kill deadline less the host's C
+  -- time after the return (post_hi) and the margin; the dbl and split sites
+  -- also keep room for the rest of the think after them
+  local br = C.PT2_SLICE_REAL_DEADLINE and _G.brain
+  local dl = br and br.deadline_us
+  if dl then
+    local post = t.post_hi or 0
+    if site == "end" then return dl - (post + t.margin_ms) * 1000 end
+    local rest = t.rest_hi[site] or 0
+    if not t.sampled[site] then
+      local d, sp = t.rest_hi.dbl or 0, t.rest_hi.split or 0
+      local m = d > sp and d or sp
+      if m > rest then rest = m end
+    end
+    return dl - (rest + post + t.margin_ms) * 1000
+  end
   -- PT2_DBL_PUMP_AT_END: the pump at the think's end ("end"): nothing of
   -- the think comes after it, only the hidden host time and the margin
   if site == "end" then return t0 + tgt - ((t.rest_hi.hid or 0) + t.margin_ms) * 1000 end
@@ -817,6 +851,16 @@ local function job_part(s, state, job, now)
     s.job = nil
     local msg = tostring(done)
     if msg:find("tick_budget_exceeded", 1, true) then error(done, 0) end
+    -- PT2_SPLIT_STATE_DROP: the map changed under a lazy point: drop the
+    -- job (its C job too); the next get opens it again
+    if C.PT2_SPLIT_STATE_DROP and msg:find("gh_pt2_v2: STATE", 1, true) then
+      if job.g then V2.group_abort(job.g) end
+      s.n_drop = s.n_drop + 1
+      s.n_drop_state = (s.n_drop_state or 0) + 1
+      logline(string.format("PT2_DBL_DROP p=%s t=%d pill#%s why=state parts=%d/%d ticks=%d us=%d | %s",
+        tostring(s.pn), now, tostring(job.id), job.n, job.total or 0, now - job.t0, job.us, msg))
+      return
+    end
     print("[pt2_dbl] shadow part error: " .. msg)
     return
   end
@@ -873,8 +917,10 @@ function M.pump(state, world, info, now)
     -- tick's work.
     while s.job == job and (job.co and job.slice_tick ~= now or not job.co and part_due(job, now)) do
       -- PT2_SPLIT_FIRST: a split take run open on this tick
-      -- (pt2_attack.split_step) has the time; no new shadow part
-      if C.PT2_SPLIT_FIRST and not job.co and state._pt2_split_open == now then
+      -- (pt2_attack.split_step) goes first; no new shadow part before it.
+      -- The pump at the think's end ("end") runs after the split: it
+      -- may start a part in the time left, under the start rule.
+      if C.PT2_SPLIT_FIRST and s.site ~= "end" and not job.co and state._pt2_split_open == now then
         s.n_split_first = (s.n_split_first or 0) + 1
         break
       end

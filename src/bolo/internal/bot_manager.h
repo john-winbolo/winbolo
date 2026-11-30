@@ -138,6 +138,13 @@ typedef struct {
      * (0: the real kill, or with the model clock on the 1000 ms hang stop).
      * Set by brainBudgetHook on the worker, read after the join. */
     int             killByModel;
+    /* The brain clock (brainClockUs) when the last think's Lua call returned,
+     * and the C time after that return up to the think's end, in us. The
+     * next think gets both (brain.last_ret_us, brain.last_post_us) beside
+     * its own kill deadline (brain.deadline_us). Written by the bot's worker
+     * only, like lastThinkMs. */
+    double          lastRetUs;
+    double          lastPostUs;
     /* Number of ticks this bot's think exceeded targetMs * 1.5. Counts
      * every overrun; see lastOverrunWarnTick for the rate-limited log.
      * Reset at each round start (botManagerOnGameStart) and when a parked

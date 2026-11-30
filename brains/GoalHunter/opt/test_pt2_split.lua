@@ -695,6 +695,50 @@ do
       check(name .. "2 kills: next part back to the old step", steps[4] == a0, table.concat(steps, ","))
     end
     C.PT2_KILL_STRIDE2 = o_s2
+    -- PT2_SPLIT_STATE_DROP: a "STATE" error (the map changed under a lazy
+    -- point) drops the run and starts it again: no GIVEUP, no v1 plan
+    if ng > 0 then
+      local o_sd = C.PT2_SPLIT_STATE_DROP
+      C.PT2_SPLIT_STATE_DROP = true
+      local envs = new_env(ng, 100)
+      run_to(envs, "far", 1)               -- the plan tick
+      calls = 0
+      NV.slicer = function(inp, ticks, yield, bt)
+        local s = real_slicer(inp, ticks, yield, bt)
+        local fn = s.fn
+        s.fn = function(...)
+          calls = calls + 1
+          if calls == 5 then error("gh_pt2_v2: STATE a lazy point has no full record (test)", 0) end
+          return fn(...)
+        end
+        return s
+      end
+      local d0 = PA.n_state_drops or 0
+      local rs = run_to(envs, "past")
+      NV.slicer = real_slicer
+      check(name .. "state error: set, no GIVEUP", rs[#rs] == "set" and PA.last_run.giveup == nil, PA.last_run.giveup)
+      check(name .. "state error: one state drop", (PA.n_state_drops or 0) == d0 + 1, PA.n_state_drops)
+      check(name .. "state error: v2's plan, not v1's", envs.goal._shield_scan ~= envs.v1)
+      -- knob off: the error gives v2 up, as before
+      C.PT2_SPLIT_STATE_DROP = false
+      local envo = new_env(ng, 100)
+      run_to(envo, "far", 1)
+      calls = 0
+      NV.slicer = function(inp, ticks, yield, bt)
+        local s = real_slicer(inp, ticks, yield, bt)
+        local fn = s.fn
+        s.fn = function(...)
+          calls = calls + 1
+          if calls == 5 then error("gh_pt2_v2: STATE a lazy point has no full record (test)", 0) end
+          return fn(...)
+        end
+        return s
+      end
+      local ro = run_to(envo, "past")
+      NV.slicer = real_slicer
+      check(name .. "state error, knob off: GIVEUP error", PA.last_run.giveup == "error", PA.last_run.giveup)
+      C.PT2_SPLIT_STATE_DROP = o_sd
+    end
     C.PT2_SLICE_MIN_FREE_MS = o_free
     C.SHIELD_SCAN_CACHE_TICKS = o_cache
   end

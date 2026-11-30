@@ -60,4 +60,8 @@ extern int g_modelClockOn;
  * the tick's model time outside a think). bot_manager.c. */
 double brainClockUs(void);
 
+/* brainClockUs read just after this thread's last brain.think() Lua call
+ * returned (or was killed). braincore.c. */
+double brainCoreLastReturnUs(void);
+
 #endif

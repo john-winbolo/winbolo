@@ -692,7 +692,44 @@ do
   think(952, 1000)
   D.pump(st, world, info, 952)
   check("split first: no open run, the part runs", s.job == nil or s.job.n > 0 or s.job.co ~= nil)
+  -- the pump at the think's end runs after the split: it may start a part
+  s.job = nil; s.by_id[1] = nil
+  think(953, 1000)
+  st._pt2_split_open = 953
+  D.get(st, world, info, 1, A, 953)
+  local nsf = s.n_split_first
+  check("split first: a new job waits for the split", s.job and s.job.n == 0, s.job and s.job.n)
+  think(954, 1000)
+  st._pt2_split_open = 954
+  D.pump_end(st, world, info, 954)
+  check("split first: the end pump runs a part after the split",
+        (s.job == nil or s.job.n > 0 or s.job.co ~= nil) and s.n_split_first == nsf, s.n_split_first)
   C.PT2_SPLIT_FIRST = false
+  -- PT2_SLICE_REAL_DEADLINE: the host's deadline less post_hi and the margin
+  local o_real = C.PT2_SLICE_REAL_DEADLINE
+  C.PT2_SLICE_REAL_DEADLINE = true
+  local tt = st._v2_time
+  tt.post_hi = nil
+  _G.brain = { targetMs = 10, lastThinkMs = 5, wasKilled = false, deadline_us = T + 9000,
+               last_ret_us = T - 1000, last_post_us = 300 }
+  st._think_t0_us = T
+  D.time_think_start(st)
+  check("real dl: post_hi from last_post_us", near(tt.post_hi, 0.3), tt.post_hi)
+  check("real dl: end site", near(D.v2_deadline(st, "end"), T + 9000 - (0.3 + tt.margin_ms) * 1000),
+        D.v2_deadline(st, "end"))
+  check("real dl: split site keeps the rest", D.v2_deadline(st, "split") <= D.v2_deadline(st, "end"))
+  check("real dl: the deadline is kept for the kill log", tt.dl_last == T + 9000, tt.dl_last)
+  _G.brain.last_post_us = 100
+  D.time_think_start(st)
+  check("real dl: post_hi is a high mark", tt.post_hi > 0.1 and tt.post_hi <= 0.3, tt.post_hi)
+  C.PT2_SLICE_REAL_DEADLINE = false
+  check("real dl off: target rule", near(D.v2_deadline(st, "end"),
+        T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
+  _G.brain.deadline_us = nil
+  C.PT2_SLICE_REAL_DEADLINE = true
+  check("real dl: no host deadline, target rule", near(D.v2_deadline(st, "end"),
+        T + 10000 - ((tt.rest_hi.hid or 0) + tt.margin_ms) * 1000), D.v2_deadline(st, "end"))
+  C.PT2_SLICE_REAL_DEADLINE = o_real
   s.job = nil; s.by_id[1] = nil
   OLD.group_step, OLD.slicer = step0, nil
   C.PT2_SLICE_BY_TIME = false
