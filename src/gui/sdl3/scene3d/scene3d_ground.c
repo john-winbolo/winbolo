@@ -12670,8 +12670,9 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   }
 
   /* Nothing small is scattered on a square where a pillbox stands over the
-     ground under it (pillOver), and no shore rocks either. */
-  if (paint.miniature) {
+     ground under it (pillOver), and no shore rocks either. The miniature
+     look's small things grow on ground a skin paints with its images too. */
+  if (paint.miniature || (gMiniature && paint.blended)) {
     ok = ok && ultraGroundDetail(out, scratch, scratch->detail && !pillOver,
                                  &mine, next,
                                  flags, &ctx, om, firs, tint);

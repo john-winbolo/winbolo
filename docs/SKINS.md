@@ -1093,7 +1093,9 @@ The 3D view scatters small things over the ground, drawn only from close by
 and not at all at the lowest quality: grass, tufts and flowers on grass, reeds
 in swamp, ferns, moss and fallen wood in forests, weeds through rubble and
 along roads, stones, and clods round craters. A skin can give a model for
-each kind, and say in a `[Scene3dCover]` section how each grows.
+each kind, and say in a `[Scene3dCover]` section how each grows. It grows
+on ground the skin paints with its own images (see
+[Ground images](#ground-images)) as it does on the 3D view's own.
 
 **The kinds.** Each kind's model is `3d/cover_<kind>.glb`, with up to nine
 more, `cover_<kind>_2.glb` to `cover_<kind>_10.glb`, of which each place takes
