@@ -53,7 +53,7 @@ local function copy_inp(inp, v)
   local cp = {}
   for k, x in pairs(inp) do cp[k] = x end
   cp._dg_copy = true
-  cp._v2_cache, cp.v2_pcache, cp._v2_doll, cp._v2_pc_entry, cp._v2_pc_part = nil, nil, nil, nil, nil
+  cp._v2_cache, cp.v2_pcache, cp._v2_pc_entry, cp._v2_pc_part = nil, nil, nil, nil
   cp._v2_pc_off = true
   -- the wall memo (PT2_WALL_MEMO) is shared module state: a hit is not
   -- counted as slicer work, so a copy that fills it moves the played

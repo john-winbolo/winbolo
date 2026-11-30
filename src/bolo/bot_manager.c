@@ -2693,13 +2693,24 @@ void botManagerTick(ServerSim *sim, aiType ai) {
                          runBotThinkJob, sim);
         if (sim->botMgr.deferGc) {
             /* Every think is done: GC on the free runners, up to the frame
-             * deadline (20 ms from the frame start minus the safety
-             * margin). Inside the brain phase, as the in-job GC was. */
+             * deadline: 20 ms from the frame start, less the sim reserve
+             * this frame's thinks kept free and the safety margin, so the
+             * GC never takes the reserve. Inside the brain phase, as the
+             * in-job GC was. */
             double freqD = (double)SDL_GetPerformanceFrequency();
+            double gcMs = kTickMs - sim->botMgr.lastReserveMs - kSafetyMs;
+            if (gcMs < 0.0) gcMs = 0.0;
             sim->botMgr.gcDeadlineCounter =
-                frameStart + (Uint64)((kTickMs - kSafetyMs) * freqD / 1000.0);
-            botWorkerPoolRun(sim->botMgr.dispatchOrder, activeCount,
-                             runBotGcJob, sim);
+                frameStart + (Uint64)(gcMs * freqD / 1000.0);
+            /* The GC list starts one bot further on each frame, so the bots
+             * at the end of the think order (the shortest thinks) are not
+             * always the last to get a runner before the deadline. */
+            int gcOrder[MAX_TANKS];
+            int rot = (int)(serverSimGetTick(sim) % (unsigned)activeCount);
+            for (int k = 0; k < activeCount; k++) {
+                gcOrder[k] = sim->botMgr.dispatchOrder[(k + rot) % activeCount];
+            }
+            botWorkerPoolRun(gcOrder, activeCount, runBotGcJob, sim);
         }
     }
     Uint64 brainEnd = SDL_GetPerformanceCounter();

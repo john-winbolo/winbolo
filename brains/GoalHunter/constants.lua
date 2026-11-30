@@ -1690,6 +1690,11 @@ M.PT2_RING_DUMP_DEG = 60
 -- (-28 %), p95 4.13 to 1.82 ms.
 -- false = the Lua loops over cpf.influence_at.
 M.PP_FRONT_C = true
+-- INF_SKIP (fa1d900c8, speed only): the influence grid is built again only
+-- when its stamp list or the tail can change; otherwise the last complete
+-- grid is kept. The same grid. false = the grid is built on every think,
+-- as in 2.2.1. MAST: false.
+M.INF_SKIP = true
 -- SHIELD_SCAN_PENDING_SURVIVES_V2 (Nov 22, Andrew: "Fix it"): with
 -- PT2_AFTER_SCAN_SPLIT off, v2 runs in one go on the plan tick. true: keep
 -- goal._shield_scan_pending until goal._shield_scan is set, so a budget kill
@@ -4139,7 +4144,7 @@ M.LGM_KILL_IMPROVED    = true
 -- set it to 128 (it was 256) because a shot whose predicted impact is more
 -- than 128 wu from the predicted builder does not kill him.  KEEL: 64.
 -- 2026-11-13: 144, the classic builder kill circle from #668
--- (lgm_blast_shape 2).
+-- (lgm_blast_shape 2). Never below 144 (Andrew).
 M.LGM_KILL_FIRE_WU     = 144  -- wu: take the shot inside the engine's blast reach (the classic builder kill circle of 144, #668)
 
 -- ── Aim target: a QUARTER tile (2026-09-13, Andrew) ───────────────────────
@@ -9426,6 +9431,9 @@ M.PRESETS.mast = {
   SPIKE_REPAIR_PRIORITY             = false,
   STEER_CAPTURE_TURN_CIRCLE_CAP     = false,
   STEER_TURN_CAP_NEXT_SQUARE        = false,
+  INF_SKIP                          = false,  -- 2.2.1 built the influence grid every think
+  LGM_BLAST_SHAPE                   = 0,      -- 2.2.1 had no blast shape rule (#691)
+  PP_FRONT_C                        = false,  -- 2.2.1 ran the front tests in Lua
 }
 
 -- ── SIDE SETTINGS (2026-09-29, Andrew; Virus) ─────────────────────────

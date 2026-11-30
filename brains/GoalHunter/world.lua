@@ -559,6 +559,43 @@ function M.update(world, info, tick)
 end
 
 -- ---------------------------------------------------------------------------
+-- What a human player hears of a sound: the server's soundPanAndDist
+-- (src/server/sim/server_sim_snapshot.c, input_packet.h "Sound event
+-- payloads"). From listener square (lx, ly) to sound square (mx, my): pan =
+-- the east-west offset clamped to +-8 and cut towards zero to a multiple of
+-- 2; band = the top of the 5-wide band of the larger axis distance (5, 10 ..
+-- 35, 39). nil when the sound is out of hearing range (40 squares on an axis).
+-- ---------------------------------------------------------------------------
+function M.sound_pan_dist(lx, ly, mx, my)
+  local dx, dy = mx - lx, my - ly
+  local ax, ay = math.abs(dx), math.abs(dy)
+  if ax >= 40 or ay >= 40 then return nil end
+  local c = dx
+  if c > 8 then c = 8 elseif c < -8 then c = -8 end
+  local q = c / 2
+  if q >= 0 then q = math.floor(q) else q = math.ceil(q) end
+  local d = ax > ay and ax or ay
+  local band = 5
+  if d > 5 then
+    band = (math.floor((d - 1) / 5) + 1) * 5
+    if band > 39 then band = 39 end
+  end
+  return q * 2, band
+end
+
+-- The pan and band a human player gets for a sound event d. An in-server
+-- bot is sent the square (d[2], d[3]); it is turned into the pan and band
+-- the server would send a human at our tank's square, and the square is not
+-- used for anything else. nil when we have no tank place (a human with no
+-- tank hears nothing). #652 (client-bot-hosts) merge: a Bot Host bot is sent
+-- the pan (a signed byte) and the band in d[2], d[3] already.
+function M.heard_pan_dist(info, d)
+  if info.dead or not (info.tankx and info.tanky) then return nil end
+  if not (d[2] and d[3]) then return nil end
+  return M.sound_pan_dist(bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8), d[2], d[3])
+end
+
+-- ---------------------------------------------------------------------------
 -- M.process_events(world, info, state)
 -- Process game events received from the C brain interface.
 -- Events provide instant updates before the normal object-scan in M.update().
@@ -837,16 +874,30 @@ function M.process_events(world, info, state)
       -- Player left; downstream systems will notice missing objects.
 
     elseif ev.type == (EVENT_SOUND_SHOOT or 16) and d and d[4] == 255 then
-      -- data: [soundId, mx, my, firingPlayer] (a bot gets the square). A
-      -- pill fired from (mx, my) this tick: the tick its reload starts from
+      -- data: [soundId, mx, my, firingPlayer]. A shot with firing player
+      -- 255 is a pill's. The tick its reload starts from
       -- (quick_repair.pill_next_fire). run_c15 beside_n t=785: the take
       -- target's last shell hit a pill at once, so none was in the air,
       -- and the shot heard at 782 was the only trace of its reload phase.
-      local list = d[2] and d[3] and world.pill_at and world.pill_at[mkey(d[2], d[3])]
-      if list then
-        for _, e in ipairs(list) do
-          if e.pill then e.pill._heard_fire = tick end
+      -- The bot uses only what a human player hears: the pan and the
+      -- distance band of the sound from its own tank (M.heard_pan_dist,
+      -- the same numbers the server sends a human). The pill is known
+      -- only when exactly one live pill the bot knows gives that pan and
+      -- band; with two or more it cannot tell them apart.
+      local pan, band = M.heard_pan_dist(info, d)
+      if pan then
+        local hit, n = nil, 0
+        local lx, ly = bit.rshift(info.tankx, 8), bit.rshift(info.tanky, 8)
+        for _, pm in pairs(world.pills) do
+          if (pm.health or 0) > 0 and not pm.in_tank and pm.mx and pm.my then
+            local ppan, pband = M.sound_pan_dist(lx, ly, pm.mx, pm.my)
+            if ppan == pan and pband == band then
+              n = n + 1
+              hit = pm
+            end
+          end
         end
+        if n == 1 then hit._heard_fire = tick end
       end
 
     elseif ev.type == EVENT_LGM_LOST and d then
@@ -883,15 +934,16 @@ end
 -- The engine's utilIsTankInTrees for our tank at world (wx, wy): its own
 -- square and the square beside it on each axis (the side of the square
 -- centre it is on) are forest with no pill or base on them.
+local function tree_square(world, x, y)
+  return U.ttype(x, y) == C.T_FOREST
+     and not M.pill_at(world, x, y) and not M.base_at(world, x, y)
+end
 local function tank_in_trees(world, wx, wy)
   local mx, my = bit.rshift(wx, 8), bit.rshift(wy, 8)
   local nx = (wx % 256) >= 128 and mx + 1 or mx - 1
   local ny = (wy % 256) >= 128 and my + 1 or my - 1
-  for _, q in ipairs({ { mx, my }, { nx, my }, { mx, ny } }) do
-    if U.ttype(q[1], q[2]) ~= C.T_FOREST then return false end
-    if M.pill_at(world, q[1], q[2]) or M.base_at(world, q[1], q[2]) then return false end
-  end
-  return true
+  return tree_square(world, mx, my) and tree_square(world, nx, my)
+     and tree_square(world, mx, ny)
 end
 
 -- PT2_START_BUILDER_SAFE (run_c6): the tick each pill first saw our tank
