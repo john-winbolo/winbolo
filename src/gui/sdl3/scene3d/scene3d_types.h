@@ -462,6 +462,13 @@ void scene3dEntitiesSetStyle(uint32_t style);
 typedef struct Scene3dEntityState Scene3dEntityState;
 int scene3dEntitiesClearingsIn(const Scene3dEntityState *state,
                                float (*clear)[4], int max);
+/* The squares in sight that have just become forest, whose trees the drawer
+ * grows up out of the ground: for each, the square's x and y, how far its
+ * trees have grown, 0..1, and the height of the ground at its middle.
+ * Returns how many were written, at most `max`. */
+#define SCENE3D_GROWING_MAX 8
+int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
+                             float (*grow)[4], int max);
 const struct Scene3dMesh *scene3dEntitiesMarksIn(
     const Scene3dEntityState *state, uint32_t *revision);
 const struct Scene3dMesh *scene3dEntitiesWakesIn(

@@ -39,7 +39,8 @@ cbuffer VertexUniforms : register(b0, space1) {
                       have shrunk into it (0: they are not shrunk); y: how
                       many of uFlag a draw of the ground lowers, 0 in any
                       other draw; z: 1 at ultra quality, where boats moored
-                      in the ground ride the swell */
+                      in the ground ride the swell; w: how many of uGrow a
+                      draw of the ground grows, 0 in any other draw */
   float4   uTrackLeft;  /* a textured track's, x < 0: xy how far its
                            coordinates are moved, zw how far they move for
                            each square round the loop */
@@ -57,6 +58,10 @@ cbuffer VertexUniforms : register(b0, space1) {
   /* This draw's ride on the swell, a boat's at ultra quality: x how far it
      is lifted, y its nose up and z its right side down, radians. */
   float4   uSwell;
+  /* Trees growing on a square that has just become forest: x and y the
+     square, z how far grown, 0..1, w the height of the ground at its
+     middle. */
+  float4   uGrow[8];
 };
 
 struct VertexInput {
@@ -321,6 +326,27 @@ VertexOutput main(VertexInput input) {
         float away = length(trunk - uEye.xyz);
         float keep = 1.0 - smoothstep(uEye.w * 0.65, uEye.w, away);
         world.xyz = lerp(trunk, world.xyz, keep);
+      }
+    }
+    /* Trees on a square that has just become forest grow up out of the
+     * ground: a whole tree towards the foot of its trunk, and what stands in
+     * for trees far off or in a forest's middle towards the square's middle,
+     * on the ground. */
+    for (int g = 0; g < 8; g++) {
+      if (float(g) < uMore.w) {
+        float east = floor(anchor / 128.0);
+        float south = anchor - east * 128.0;
+        bool anchored = leaves && east > 0.5;
+        float2 trunk = anchored
+            ? world.xz - float2((east - 64.0) / 128.0, (south - 64.0) / 128.0)
+            : world.xz;
+        float2 into = trunk - uGrow[g].xy;
+        if (into.x >= 0.0 && into.x < 1.0 && into.y >= 0.0 && into.y < 1.0) {
+          float3 foot = anchored ? float3(trunk.x, uGrow[g].w, trunk.y)
+                                 : float3(uGrow[g].x + 0.5, uGrow[g].w,
+                                          uGrow[g].y + 0.5);
+          world.xyz = lerp(foot, world.xyz, uGrow[g].z);
+        }
       }
     }
     /* Leaves, whole, as they are drawn far off, or in a forest's middle: the

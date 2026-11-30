@@ -20,7 +20,7 @@
  * plays when it sees something arrive or change on the
  * ground: a builder landing from his parachute, a
  * pillbox losing armour, a builder laying a mine and a
- * tank picking up a dead pillbox.
+ * tank picking up a dead pillbox, and trees growing.
  *********************************************************/
 
 #include <math.h>
@@ -584,6 +584,81 @@ int run_scene3d_entities_pill_pickup(void) {
     for (i = 0; i < 10; i++) {
         count = eventsBuildTank(out, &tanks, om, 60.5f, 60.5f, 0.05f);
         UT_ASSERT(eventsPills(out, count) == 0);
+    }
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+/* A square in sight that becomes forest has its trees grown up out of the
+ * ground over a second, from small to whole; one that was forest when first
+ * seen, one out of sight and one that becomes forest just after a reset grow
+ * nothing. */
+int run_scene3d_entities_trees_grow(void) {
+    OverviewMap *om = eventsMap();
+    static Scene3dPlacement out[EVENTS_OUT];
+    float grow[SCENE3D_GROWING_MAX][4], last = 0.0f;
+    int i, n, seen = 0;
+
+    UT_ASSERT(om != NULL);
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+
+    scene3dEntitiesReset();
+    eventsSettle(out, om);
+    UT_ASSERT(scene3dEntitiesGrowingIn(NULL, grow, SCENE3D_GROWING_MAX) == 0);
+    om->tile[60][61] = FOREST;
+    om->generation++;
+    for (i = 0; i < 30; i++) {
+        eventsBuild(out, NULL, om, 0.05f);
+        n = scene3dEntitiesGrowingIn(NULL, grow, SCENE3D_GROWING_MAX);
+        if (n == 0) break;
+        UT_ASSERT(n == 1);
+        UT_ASSERT(grow[0][0] == 60.0f && grow[0][1] == 61.0f);
+        UT_ASSERT(grow[0][2] > last && grow[0][2] <= 1.0f);
+        if (seen == 0) UT_ASSERT(grow[0][2] < 0.3f);
+        last = grow[0][2];
+        seen++;
+    }
+    UT_ASSERT(seen >= 17 && seen <= 21);
+    UT_ASSERT(last > 0.95f);
+    /* Asking for fewer gives fewer. */
+    UT_ASSERT(scene3dEntitiesGrowingIn(NULL, grow, 0) == 0);
+
+    /* Forest already when first seen: nothing. */
+    scene3dEntitiesReset();
+    for (i = 0; i < 20; i++) {
+        eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(scene3dEntitiesGrowingIn(NULL, grow,
+                                           SCENE3D_GROWING_MAX) == 0);
+    }
+    om->tile[60][61] = GRASS;
+
+    /* Out of sight: nothing. */
+    scene3dEntitiesReset();
+    om->flags[60][61] = OVERVIEW_F_LIVE;
+    eventsSettle(out, om);
+    om->tile[60][61] = FOREST;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(scene3dEntitiesGrowingIn(NULL, grow,
+                                           SCENE3D_GROWING_MAX) == 0);
+    }
+    om->flags[60][61] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+    om->tile[60][61] = GRASS;
+
+    /* Just after a reset: nothing. */
+    scene3dEntitiesReset();
+    eventsBuild(out, NULL, om, 0.05f);
+    om->tile[60][61] = FOREST;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        eventsBuild(out, NULL, om, 0.05f);
+        UT_ASSERT(scene3dEntitiesGrowingIn(NULL, grow,
+                                           SCENE3D_GROWING_MAX) == 0);
     }
 
     scene3dEntitiesReset();

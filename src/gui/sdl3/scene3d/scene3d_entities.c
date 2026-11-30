@@ -357,6 +357,8 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_CANOPIES      4     /* parachutes coming down at once */
 #define FX_CHUNKS        12    /* pieces of pillbox wall falling at once */
 #define FX_PICKUPS       4     /* pillboxes going into tanks at once */
+#define FX_GROW_TIME     1.0f  /* seconds new trees take to grow */
+#define FX_GROW_FROM     0.08f /* how big they start, of how big they end */
 #define FX_PICKUP_TIME   0.5f  /* seconds one takes */
 #define FX_PICKUP_REACH  1.1f  /* a tank whose middle is this near a dead
                                   pillbox's square, each way, past the
@@ -927,6 +929,9 @@ struct Scene3dEntityState {
   FxSpot   debris[FX_DEBRIS];
   FxSpot   canopy[FX_CANOPIES];
   FxSpot   chunk[FX_CHUNKS];
+  /* Squares that have just become forest, their trees growing: one to a
+     square, its middle and the ground's height there. */
+  FxSpot   grow[SCENE3D_GROWING_MAX];
   /* Dead pillboxes going into the tank that drove over them: from where
      the pillbox stood (x, y, z) to the tank's middle (tx, tz). */
   struct {
@@ -1453,6 +1458,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_CANOPIES; i++) es->canopy[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CHUNKS; i++) es->chunk[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_PICKUPS; i++) es->pickup[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < SCENE3D_GROWING_MAX; i++) es->grow[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
@@ -4077,6 +4083,38 @@ static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
 static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
                           Scene3dGroundKind kind, int count, float reach);
 
+/* A square in view has become forest: the trees the ground now has on it
+ * grow up out of it (scene3dEntitiesGrowingIn). */
+static void fxGrowTrees(Scene3dEntityState *es, int mx, int my,
+                        const uint8_t *heights) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  FxSpot *g = fxSpot(es, es->grow, SCENE3D_GROWING_MAX, cx,
+                     fxHeightAt(es, heights, cx, cz), cz);
+  g->heading = 0.0f;
+  g->scale = 1.0f;
+}
+
+int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
+                             float (*grow)[4], int max) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  int i, count = 0;
+  for (i = 0; i < SCENE3D_GROWING_MAX && count < max; i++) {
+    const FxSpot *g = &es->grow[i];
+    float t;
+    if (!g->used) continue;
+    t = fxClamp01((es->clock - g->born) / FX_GROW_TIME);
+    if (t >= 1.0f) continue;
+    /* Quickly out of the ground, slowing as they reach their height. */
+    t = 1.0f - (1.0f - t) * (1.0f - t);
+    grow[count][0] = g->pos[0] - 0.5f;
+    grow[count][1] = g->pos[2] - 0.5f;
+    grow[count][2] = FX_GROW_FROM + (1.0f - FX_GROW_FROM) * t;
+    grow[count][3] = g->pos[1];
+    count++;
+  }
+  return count;
+}
+
 /* A dead pillbox in view, `tile`, has gone from square (mx, my) as a tank
  * whose middle is (tx, tz) drove over it: it folds down into the tank,
  * sinking as it goes, with dust off the square. */
@@ -4117,7 +4155,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   struct {
     uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls,
                            4 a pillbox's wall is knocked down, 5 a dead
-                           pillbox is picked up */
+                           pillbox is picked up, 6 trees grow */
     uint8_t from, to;   /* 4: the pillbox's armour before and after;
                            5: from is the pillbox's tile */
     float   tx, tz;     /* 5: the middle of the tank that picked it up */
@@ -4217,6 +4255,8 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       event[i].y = (uint8_t)y;
       if (was == SCENE3D_GROUND_FOREST) {
         event[i].what = 1;
+      } else if (kind == SCENE3D_GROUND_FOREST) {
+        event[i].what = 6;
       } else if (was == SCENE3D_GROUND_BUILDING &&
                  (kind == SCENE3D_GROUND_HALF_BUILDING ||
                   kind == SCENE3D_GROUND_RUBBLE)) {
@@ -4232,7 +4272,9 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   }
   if (events > 12) return;
   for (i = 0; i < events; i++) {
-    if (event[i].what == 5) {
+    if (event[i].what == 6) {
+      fxGrowTrees(es, event[i].x, event[i].y, heights);
+    } else if (event[i].what == 5) {
       fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].from,
                    event[i].tx, event[i].tz);
     } else if (event[i].what == 4) {

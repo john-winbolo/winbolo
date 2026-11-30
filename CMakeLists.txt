@@ -8831,6 +8831,7 @@ set(_unit_test_names
     scene3d_entities_pill_knock
     scene3d_entities_mine_laid
     scene3d_entities_pill_pickup
+    scene3d_entities_trees_grow
     scene3d_pill_fire_pairing
     scene3d_pill_fire_hit
     scene3d_pill_fire_limits

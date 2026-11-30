@@ -2047,6 +2047,8 @@ typedef struct Options {
                              felling the trees of the square it bursts on */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
+  bool        playGrow;   /* in place of the play: a square of grass by the
+                             player's tank becoming forest */
   bool        playPickup; /* in place of the play: the player's tank driving
                              over a dead pillbox and picking it up */
   bool        playPillKnock; /* in place of the play: the player's tank
@@ -2211,6 +2213,8 @@ static int usage(void) {
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
           "       unless --damage holds it\n"
+          "       --grow a square of grass by the player's tank becoming\n"
+          "       forest, its trees growing\n"
           "       --pickup the player's tank driving north over the dead\n"
           "       pillbox ahead of it and picking it up\n"
           "       --pill-knock the player's tank firing three times at\n"
@@ -2294,6 +2298,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->blackout = false;
   o->playPillKnock = false;
   o->playPickup = false;
+  o->playGrow = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2410,6 +2415,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--grow") == 0) {
+      o->playGrow = true;
       continue;
     }
     if (strcmp(arg, "--pickup") == 0) {
@@ -3943,6 +3952,38 @@ static bool pickupLists(float t, ShotMap *map, screenTanks *tanks,
   return true;
 }
 
+/* The --grow play: the player's tank stands on the road facing north, and
+ * the grass at (GROW_X, GROW_Y) ahead of it becomes forest GROW_AT seconds
+ * in, as a tree grows in the game. Returns true when the map changed at
+ * this step. */
+#define GROW_X  40
+#define GROW_Y  39
+#define GROW_AT 1.2f
+static bool growLists(float t, float step, ShotMap *map, screenTanks *tanks,
+                      float self[3]) {
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = 41.5f;
+  self[1] = 41.2f;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (t < step * 0.5f) {
+    map->terrain[GROW_X][GROW_Y] = GRASS;
+    map->item[GROW_X][GROW_Y] = 0;
+    map->mine[GROW_X][GROW_Y] = 0;
+    return true;
+  }
+  if (t >= GROW_AT && map->terrain[GROW_X][GROW_Y] != FOREST) {
+    map->terrain[GROW_X][GROW_Y] = FOREST;
+    return true;
+  }
+  return false;
+}
+
 /* How far the flag of the base model the play's ground is built with comes
  * down, as the game's view measures it. */
 static float captureFlagDrop(void) {
@@ -4432,6 +4473,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
+      lgms = NULL;
+    } else if (o->playGrow) {
+      changed = growLists(t, o->playStep, map, &tanks, self);
       lgms = NULL;
     } else if (o->playPickup) {
       changed = pickupLists(t, map, &tanks, self);

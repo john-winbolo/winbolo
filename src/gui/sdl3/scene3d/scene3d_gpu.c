@@ -122,9 +122,9 @@ typedef struct Scene3dVertexUniforms {
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
-                     have shrunk into it; 0 for none. y: below. z: 1 at
-                     ultra quality, where boats moored in the ground ride
-                     the swell (scene3d_swell.h). w not used */
+                     have shrunk into it; 0 for none. y and w: below. z: 1
+                     at ultra quality, where boats moored in the ground ride
+                     the swell (scene3d_swell.h) */
   float track[2][4]; /* a textured track's, left then right: the shift of
                         its coordinates and how far they move per square
                         round the loop (Scene3dGpuDraw.track) */
@@ -142,6 +142,11 @@ typedef struct Scene3dVertexUniforms {
   /* The draw's own ride on the swell (Scene3dGpuDraw.swell): how far it is
    * lifted, its nose up and its right side down, and not used. */
   float swell[4];
+  /* Trees growing on squares that have just become forest
+   * (scene3dEntitiesGrowingIn): x and y the square, z how far grown, w the
+   * ground's height at its middle. more[3] says how many there are, in a
+   * draw of the ground, and is 0 in any other. */
+  float grow[SCENE3D_GROWING_MAX][4];
 } Scene3dVertexUniforms;
 
 /* Rows of four that hold a number for each of painted ground's surfaces. */
@@ -531,6 +536,9 @@ struct Scene3dGpu {
   /* How many of the bases' flags this frame lowers, in both sets of vertex
    * uniforms' flags: scene3dGpuSetFlagsDown. */
   int                     flagsDown;
+  /* How many of the vertex uniforms' grow are in use: the entity builder's
+   * (scene3dEntitiesGrowingIn), read as the frame begins. */
+  int                     growing;
   /* What is blended once the solid picture is done: the see-through part of
    * each mesh drawn this frame and every draw that asked for blending. */
   struct Scene3dKept     *kept;
@@ -3110,6 +3118,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   gpu->flagsDown = 0;
   SDL_zeroa(gpu->vertexUniforms.flags);
   SDL_zeroa(gpu->shadowVertexUniforms.flags);
+  /* Trees growing where squares have just become forest. */
+  SDL_zeroa(gpu->vertexUniforms.grow);
+  gpu->growing = scene3dEntitiesGrowingIn(gpu->entities,
+                                          gpu->vertexUniforms.grow,
+                                          SCENE3D_GROWING_MAX);
+  SDL_memcpy(gpu->shadowVertexUniforms.grow, gpu->vertexUniforms.grow,
+             sizeof gpu->shadowVertexUniforms.grow);
   /* Where the entity builder has tanks and builders standing, the trees are
    * thinned. Only what the build placed this frame is there: a frame drawn
    * with no build before it thins nothing. */
@@ -3554,6 +3569,8 @@ static void scene3dDrawRange(Scene3dGpu *gpu, const Scene3dGpuDraw *draw,
              sizeof gpu->vertexUniforms.swell);
   gpu->vertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
+  gpu->vertexUniforms.more[3] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->growing : 0.0f;
   gpu->fragmentUniforms.params[2] = draw->alphaCutoff;
   gpu->fragmentUniforms.params[3] = draw->haze;
   gpu->fragmentUniforms.more[2] =
@@ -4083,6 +4100,8 @@ void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw) {
              sizeof gpu->shadowVertexUniforms.swell);
   gpu->shadowVertexUniforms.more[1] =
       (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->flagsDown : 0.0f;
+  gpu->shadowVertexUniforms.more[3] =
+      (draw->flags & SCENE3D_DRAW_GROUND) ? (float)gpu->growing : 0.0f;
   gpu->shadowFragmentUniforms.params[2] = draw->alphaCutoff;
   SDL_PushGPUVertexUniformData(gpu->shadowCmd, 0, &gpu->shadowVertexUniforms,
                                sizeof gpu->shadowVertexUniforms);
