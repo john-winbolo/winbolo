@@ -934,7 +934,9 @@ double botManagerGetSimReserveMs(const ServerSim *sim) {
     return botLiveSimReserveMs(sim);
 }
 
-double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
+/* The per-bot target with the given sim reserve. */
+static double botPerBotTargetMs(const ServerSim *sim, int activeBots,
+                                double reserveMs) {
     /* Slow-motion debug: hand out an oversized budget so the brain runs its
      * full tier and is never budget-killed. The same value drives the deadline
      * (no truncation) and the brain's targetMs (top tier). BrainTest paces the
@@ -945,7 +947,7 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
     if (sim == NULL || activeBots <= 0) {
         return kTickMs;
     }
-    double brainBudget = kTickMs - sim->botMgr.serialMsEwma - botLiveSimReserveMs(sim) - kSafetyMs;
+    double brainBudget = kTickMs - sim->botMgr.serialMsEwma - reserveMs - kSafetyMs;
     if (brainBudget < 1.0) {
         brainBudget = 1.0;
     }
@@ -968,6 +970,23 @@ double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
         perBot = brainBudget;
     }
     return perBot;
+}
+
+/* The target the brains are given: the live reserve (-brain-sim-reserve). */
+static double botLivePerBotTargetMs(const ServerSim *sim, int activeBots) {
+    return botPerBotTargetMs(sim, activeBots,
+                             sim != NULL ? botLiveSimReserveMs(sim) : kReservedSimMs);
+}
+
+/* Bot-count estimates (the lobby's bot host rows) keep the fixed 6 ms
+ * reserve, so they do not move with the live reserve. */
+double botManagerComputePerBotTargetMs(const ServerSim *sim, int activeBots) {
+    return botPerBotTargetMs(sim, activeBots, kReservedSimMs);
+}
+
+void botManagerSetFrameStart(ServerSim *sim, uint64_t counter) {
+    if (sim == NULL) return;
+    sim->botMgr.frameStartCounter = counter;
 }
 
 /* -brain-model-clock: the real per-bot target formula with the profile's
@@ -2252,9 +2271,30 @@ static void runBotThinkJob(int botIndex, void *userData) {
             / (double)SDL_GetPerformanceFrequency());
     }
 
-    botRunnerCollectGarbage(bot);
+    /* With more bots than runners, a queued bot would wait behind this
+     * GC; the tick runs it after all thinks instead (runBotGcJob). */
+    if (!sim->botMgr.deferGc) {
+        botRunnerCollectGarbage(bot);
+    }
 
     if (sim->botMgr.preThinkHook) sim->botMgr.preThinkHook(-1);
+}
+
+/* The after-think GC of one bot, run after every think of the frame (bots >
+ * runners). Its window ends at the frame deadline, and is never longer than
+ * a think target from when it starts, as the in-job GC window was never
+ * longer than the bot's target; brainGcAfterThink keeps its own margin and
+ * its forced-collection rules. */
+static void runBotGcJob(int botIndex, void *userData) {
+    ServerSim *sim = (ServerSim *)userData;
+    BotContext *bot = sim->botMgr.jobs[botIndex].bot;
+    if (bot == NULL || bot->brain.L == NULL || !bot->brain.running) return;
+    Uint64 now = SDL_GetPerformanceCounter();
+    Uint64 cap = now + (Uint64)(sim->botMgr.lastTargetMs *
+                                (double)SDL_GetPerformanceFrequency() / 1000.0);
+    Uint64 deadline = sim->botMgr.gcDeadlineCounter;
+    if (cap < deadline) deadline = cap;
+    brainGcAfterThink(bot->brain.L, deadline, (int)bot->playerNum, NULL);
 }
 
 void botRunnerCollectGarbage(BotContext *bot) {
@@ -2321,7 +2361,8 @@ void botManagerTick(ServerSim *sim, aiType ai) {
      * Saved into sim->botMgr.lastTargetMs so the input-send overrun check
      * below (and any future server info command) reads the same value
      * the brains were given. */
-    sim->botMgr.lastTargetMs = botManagerComputePerBotTargetMs(sim, activeCount);
+    sim->botMgr.lastTargetMs = botLivePerBotTargetMs(sim, activeCount);
+    sim->botMgr.lastReserveMs = botManagerGetSimReserveMs(sim);
     botMcInit();
     if (g_modelClockOn) {
         /* Model time: the brain plans on the profile's host. The real
@@ -2362,6 +2403,39 @@ void botManagerTick(ServerSim *sim, aiType ai) {
             break;
         }
     }
+    /* The frame's start: the host's (before the sim tick), else ours.
+     * Taken once so a stale value never carries into the next frame. */
+    Uint64 frameStart = sim->botMgr.frameStartCounter != 0
+                        ? (Uint64)sim->botMgr.frameStartCounter : setupStart;
+    sim->botMgr.frameStartCounter = 0;
+
+    /* More bots than runners: the after-think GC leaves the think jobs, so
+     * no queued think waits behind another bot's GC. Not under slow-mo or
+     * the model clock (their targets are not wall time), and not on a
+     * first tick (serial). */
+    int runners = botWorkerPoolGetSize() + 1;
+    if (sim->botMgr.threadsConfig > runners) runners = sim->botMgr.threadsConfig;
+    sim->botMgr.deferGc = !anyFirstTick && !s_slowMoDebug && !g_modelClockOn &&
+                          activeCount > runners;
+
+    /* Longest-first (LPT) dispatch order by each bot's last think, ties by
+     * slot, so a long think starts early instead of last. Only the start
+     * order changes: each job is one bot's own work, and every serial
+     * stage below still walks jobIndices in slot order. */
+    for (int k = 0; k < activeCount; k++) {
+        int i = sim->botMgr.jobIndices[k];
+        double ms = sim->botMgr.bots[i].lastThinkMs;
+        int m = k;
+        while (m > 0) {
+            int o = sim->botMgr.dispatchOrder[m - 1];
+            double oms = sim->botMgr.bots[o].lastThinkMs;
+            if (oms > ms || (oms == ms && o < i)) break;
+            sim->botMgr.dispatchOrder[m] = o;
+            m--;
+        }
+        sim->botMgr.dispatchOrder[m] = i;
+    }
+
     Uint64 brainStart = SDL_GetPerformanceCounter();
     if (anyFirstTick) {
         for (int k = 0; k < activeCount; k++) {
@@ -2371,8 +2445,18 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         /* botWorkerPoolRun has its own serial fallback when the pool
          * has 0 workers, so the panel resize-to-1 case Just Works
          * without an extra check here. */
-        botWorkerPoolRun(sim->botMgr.jobIndices, activeCount,
+        botWorkerPoolRun(sim->botMgr.dispatchOrder, activeCount,
                          runBotThinkJob, sim);
+        if (sim->botMgr.deferGc) {
+            /* Every think is done: GC on the free runners, up to the frame
+             * deadline (20 ms from the frame start minus the safety
+             * margin). Inside the brain phase, as the in-job GC was. */
+            double freqD = (double)SDL_GetPerformanceFrequency();
+            sim->botMgr.gcDeadlineCounter =
+                frameStart + (Uint64)((kTickMs - kSafetyMs) * freqD / 1000.0);
+            botWorkerPoolRun(sim->botMgr.dispatchOrder, activeCount,
+                             runBotGcJob, sim);
+        }
     }
     Uint64 brainEnd = SDL_GetPerformanceCounter();
     if (s_mcLog != NULL) {
@@ -2972,7 +3056,7 @@ bool botManagerGetBotInfo(const ServerSim *sim, BYTE playerNum, BotInfo *out) {
     out->hasBrain     = bot->brain.running;
     out->lastThinkMs  = bot->lastThinkMs;
     out->maxThinkMs   = bot->maxThinkMs;
-    out->targetMs     = botManagerComputePerBotTargetMs(sim, active);
+    out->targetMs     = botLivePerBotTargetMs(sim, active);
     out->overrunCount = bot->overrunCount;
     out->thinkCount   = bot->thinkCount;
 
@@ -3043,8 +3127,10 @@ void botManagerGetPoolStats(const ServerSim *sim, BotPoolStats *out) {
     out->workerCount      = botWorkerPoolGetSize();
     out->activeBots       = active;
     out->ewmaSerialMs     = sim->botMgr.serialMsEwma;
-    out->currentTargetMs  = botManagerComputePerBotTargetMs(sim, active);
+    out->currentTargetMs  = botLivePerBotTargetMs(sim, active);
     out->currentReserveMs = botManagerGetSimReserveMs(sim);
+    out->lastTargetMs     = sim->botMgr.lastTargetMs;
+    out->lastReserveMs    = sim->botMgr.lastReserveMs;
     out->lastBrainPhaseMs = sim->botMgr.lastBrainPhaseMs;
     out->ewmaBrainPhaseMs = sim->botMgr.brainPhaseMsEwma;
     out->lastSerialMs     = sim->botMgr.lastSerialMs;
