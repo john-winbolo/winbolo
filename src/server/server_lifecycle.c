@@ -1638,31 +1638,6 @@ void serverInstanceTick(ServerSim *sim) {
     serverLifecycleTickStatsAdd(tickMs, lockWaitMs);
   }
 
-  /* The log_SlowTick record, for a frame that took more than 20 ms or
-   * started late. The sim part is the two simulation steps less the
-   * scenario hook and the round log's tick, which run inside them. Out of
-   * the running state no step is timed on its own, and the whole local
-   * tick less the bots stands for it. */
-  {
-    SlowTickParts parts;
-    double botsMs     = serverLifecycleCountsMs(sim->tickPartBots, freq);
-    double scenarioMs = serverLifecycleCountsMs(sim->tickPartScenario, freq);
-    double logMs      = serverLifecycleCountsMs(sim->tickPartRecording, freq);
-    double stepsMs    = (preTickState == serverStateRunning)
-                            ? simMs
-                            : serverLifecycleCountsMs(partLocal, freq) - botsMs;
-    parts.netRecv   = serverLifecycleCountsMs(partRecv, freq);
-    parts.lockWait  = serverLifecycleCountsMs(partLock, freq);
-    parts.bots      = botsMs;
-    parts.sim       = stepsMs - scenarioMs - logMs;
-    if (parts.sim < 0.0) {
-      parts.sim = 0.0;
-    }
-    parts.scenario  = scenarioMs;
-    parts.recording = serverLifecycleCountsMs(partRecording, freq) + logMs;
-    parts.netSend   = serverLifecycleCountsMs(partSend, freq);
-    serverLifecycleSlowTickCheck(frameTick, tickStart, tickEnd, freq, &parts);
-  }
   if (preTickState == serverStateRunning && sim->state == serverStateRunning) {
     /* The sim reserve's frame sample: this frame's whole work (tickStart to
      * here; the sleep to the next 20 ms frame is outside this function)

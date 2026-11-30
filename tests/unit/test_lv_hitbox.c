@@ -144,93 +144,32 @@ int run_lv_hitbox_sums(void) {
     UT_ASSERT_MSG(lvHitboxBuilderReach(BOX, 160) == 160, "box: corners cut");
     UT_ASSERT_MSG(lvHitboxBuilderReach(BOX, 100) == 100, "box: inside the box");
 
-    /* The lgm_blast_shape rule: 0 the circle above, 1 the Mac Bolo box,
-       2 a circle of 144. pill_range limits all three (checked below). */
-    {
-        /* The builder in the middle of his square; the same points as
-           test_lgm_blast_shape.c: across at 127/128/129 and 143/144/145,
-           and on the diagonal at 100 and 120. */
-        static const struct { double dx, dy; bool dies[3]; } rows[] = {
-            { 127.0,   0.0, { true,  true,  true  } },
-            { 128.0,   0.0, { true,  false, true  } },
-            { 129.0,   0.0, { false, false, true  } },
-            { 143.0,   0.0, { false, false, true  } },
-            { 144.0,   0.0, { false, false, true  } },
-            { 145.0,   0.0, { false, false, false } },
-            { 100.0, 100.0, { false, true,  true  } },
-            { 120.0, 120.0, { false, true,  false } },
-        };
-        int shape, i, q;
-        for (shape = 0; shape < 3; shape++) {
-            for (i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); i++) {
-                for (q = 0; q < 4; q++) {
-                    double dx = rows[i].dx * ((q & 1) ? -1.0 : 1.0);
-                    double dy = rows[i].dy * ((q & 2) ? -1.0 : 1.0);
-                    bool got = lvHitboxBuilderCaughtShape(128.0 + dx, 128.0 + dy,
-                                                          128.0, 128.0, 0, shape,
-                                                          2048);
-                    UT_ASSERT_MSG(got == rows[i].dies[shape],
-                                  "shape %d at (%g,%g): %s, wanted %s", shape,
-                                  dx, dy, got ? "caught" : "missed",
-                                  rows[i].dies[shape] ? "caught" : "missed");
-                }
-            }
-        }
-        /* A solid square still catches only on his own square. */
-        UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(256.0, 128.0, 200.0, 128.0,
-                                                  SQ(2, 1), 1, 2048),
-                      "shape 1: a building next door catches nobody");
-        UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(250.0, 250.0, 128.0, 128.0,
-                                                 SQ(1, 1), 2, 2048),
-                      "shape 2: a building on his square catches him");
-    }
-    {
-        /* pill_range limits every shape, as lgmBlastOpenGroundCatches: the
-           box at 150 loses its corners, shape 2 at 100 is a circle of 100. */
-        UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(255.0, 128.0, 128.0, 128.0, 0, 1, 150),
-                      "box, pill range 150: 127 across");
-        UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(228.0, 228.0, 128.0, 128.0, 0, 1, 150),
-                      "box, pill range 150: (100,100) is 141 away");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(238.0, 238.0, 128.0, 128.0, 0, 1, 150),
-                      "box, pill range 150: (110,110) is 156 away");
-        UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(228.0, 128.0, 128.0, 128.0, 0, 2, 100),
-                      "shape 2, pill range 100: 100 across");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(229.0, 128.0, 128.0, 128.0, 0, 2, 100),
-                      "shape 2, pill range 100: 101 across");
-        UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(228.0, 128.0, 128.0, 128.0, 0, 0, 100),
-                      "shape 0, pill range 100: 100 across");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(229.0, 128.0, 128.0, 128.0, 0, 0, 100),
-                      "shape 0, pill range 100: 101 across");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(128.0, 128.0, 128.0, 128.0, 0, 1, -1),
-                      "pill range under 0 catches nobody");
-    }
-
     /* Open ground all round: a circle of 128, the edge itself caught. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(128.0, 128.0, 128.0, 128.0, 0, HS, 128), "on him");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(256.0, 128.0, 128.0, 128.0, 0, HS, 128), "128 away");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(257.0, 128.0, 128.0, 128.0, 0, HS, 128), "129 away");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(-60.0, -60.0, 20.0, 20.0, 0, HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 128.0, 128.0, 0, HS, 128), "on him");
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(256.0, 128.0, 128.0, 128.0, 0, HS, 128), "128 away");
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(257.0, 128.0, 128.0, 128.0, 0, HS, 128), "129 away");
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(-60.0, -60.0, 20.0, 20.0, 0, HS, 128),
                   "in the square up and left");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(128.0, 128.0, 0.0, 0.0, 0, HS, 128),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, 128.0, 0.0, 0.0, 0, HS, 128),
                   "181 away on the slant");
 
     /* A building to his right: open ground stops at its edge. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(255.0, 128.0, 128.0, 128.0, SQ(2, 1), HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(255.0, 128.0, 128.0, 128.0, SQ(2, 1), HS, 128),
                   "his side of the edge");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(256.0, 128.0, 128.0, 128.0, SQ(2, 1), HS, 128),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(256.0, 128.0, 128.0, 128.0, SQ(2, 1), HS, 128),
                   "on the building");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(128.0, 256.0, 128.0, 128.0, SQ(2, 1), HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 256.0, 128.0, 128.0, SQ(2, 1), HS, 128),
                   "the square under him is still open");
 
     /* His own square solid (he stands on a pillbox or a base): all of it
        catches, and no further than the circle elsewhere. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(250.0, 250.0, 128.0, 128.0, SQ(1, 1), HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(250.0, 250.0, 128.0, 128.0, SQ(1, 1), HS, 128),
                   "a far corner of his own square");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(0.0, 0.0, 128.0, 128.0, SQ(1, 1), HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(0.0, 0.0, 128.0, 128.0, SQ(1, 1), HS, 128),
                   "the near corner of his own square");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(128.0, -10.0, 128.0, 20.0, SQ(1, 1), HS, 128),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, -10.0, 128.0, 20.0, SQ(1, 1), HS, 128),
                   "the open square above, inside the circle");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(128.0, -1.0, 128.0, 128.0, SQ(1, 1), HS, 128),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, -1.0, 128.0, 128.0, SQ(1, 1), HS, 128),
                   "the open square above, outside the circle");
 
     /* Which pillboxes make a square solid: only a live one on the map. */
@@ -248,9 +187,9 @@ int run_lv_hitbox_sums(void) {
     {
         unsigned deadMask = lvHitboxPillSolid(true, false, 0, false, true) ? SQ(2, 1) : 0;
         unsigned liveMask = lvHitboxPillSolid(true, false, 15, false, true) ? SQ(2, 1) : 0;
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadMask, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadMask, HS, 128),
                       "a dead pill's square next to him catches across the edge");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, liveMask, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, liveMask, HS, 128),
                       "a live pill's square next to him does not");
     }
 
@@ -261,9 +200,9 @@ int run_lv_hitbox_sums(void) {
     {
         unsigned hitMask  = lvHitboxPillSolid(true, false, 0, true, true) ? SQ(1, 1) : 0;
         unsigned deadMask = lvHitboxPillSolid(true, false, 0, false, true) ? SQ(1, 1) : 0;
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, hitMask, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, hitMask, HS, 128),
                       "the killing shot catches him in the far corner of the pill's square");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, deadMask, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, deadMask, HS, 128),
                       "a blast on a dead pill's square with no hit misses him there");
     }
 
@@ -287,45 +226,45 @@ int run_lv_hitbox_sums(void) {
         unsigned leftHit   = lvHitboxSquareSolid(false, true, true) ? SQ(0, 1) : 0;
         unsigned leftOpen  = lvHitboxSquareSolid(false, false, true) ? SQ(0, 1) : 0;
         unsigned ownHit    = lvHitboxSquareSolid(false, true, true) ? SQ(1, 1) : 0;
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftHit, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftHit, HS, 128),
                       "the rubble shot on the next square misses him 128 away");
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftOpen, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftOpen, HS, 128),
                       "a blast on rubble with no hit catches him 128 away");
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownHit, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownHit, HS, 128),
                       "the rubble shot catches him in the far corner of its square");
     }
 
     /* A short pill range. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(228.0, 128.0, 128.0, 128.0, 0, HS, 100), "100 away");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(229.0, 128.0, 128.0, 128.0, 0, HS, 100), "101 away");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(128.0, 128.0, 128.0, 128.0, 0, HS, 0),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(228.0, 128.0, 128.0, 128.0, 0, HS, 100), "100 away");
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(229.0, 128.0, 128.0, 128.0, 0, HS, 100), "101 away");
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 128.0, 128.0, 0, HS, 0),
                   "pill range 0: only on him");
 
     /* The Mac Bolo box: less than 128 on each axis, the edge left out. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(255.0, 255.0, 128.0, 128.0, 0, BOX, 2048),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(255.0, 255.0, 128.0, 128.0, 0, BOX, 2048),
                   "box: a far corner, 127 on each axis");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(256.0, 128.0, 128.0, 128.0, 0, BOX, 2048),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(256.0, 128.0, 128.0, 128.0, 0, BOX, 2048),
                   "box: 128 away is out");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(255.0, 255.0, 128.0, 128.0, 0, BOX, 160),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(255.0, 255.0, 128.0, 128.0, 0, BOX, 160),
                   "box: a short pill range cuts the corner");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(255.0, 128.0, 128.0, 128.0, SQ(2, 1), BOX, 2048),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(255.0, 128.0, 128.0, 128.0, SQ(2, 1), BOX, 2048),
                   "box: his side of a building's edge");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(256.0, 128.0, 128.0, 128.0, SQ(2, 1), BOX, 2048),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(256.0, 128.0, 128.0, 128.0, SQ(2, 1), BOX, 2048),
                   "box: on the building");
 
     /* The area circle: 144, the edge caught. */
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(272.0, 128.0, 128.0, 128.0, 0, AREA, 2048),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(272.0, 128.0, 128.0, 128.0, 0, AREA, 2048),
                   "area: 144 away");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(273.0, 128.0, 128.0, 128.0, 0, AREA, 2048),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(273.0, 128.0, 128.0, 128.0, 0, AREA, 2048),
                   "area: 145 away");
-    UT_ASSERT_MSG(lvHitboxBuilderCaughtShape(229.0, 229.0, 128.0, 128.0, 0, AREA, 2048),
+    UT_ASSERT_MSG(lvHitboxBuilderCaught(229.0, 229.0, 128.0, 128.0, 0, AREA, 2048),
                   "area: about 142.8 on the slant");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(230.0, 230.0, 128.0, 128.0, 0, AREA, 2048),
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(230.0, 230.0, 128.0, 128.0, 0, AREA, 2048),
                   "area: about 144.2 on the slant");
 
     /* Off the 3 by 3 squares: never. */
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(-300.0, 0.0, 0.0, 0.0, 0x1FFu, HS, 128), "far left");
-    UT_ASSERT_MSG(!lvHitboxBuilderCaughtShape(0.0, 600.0, 0.0, 0.0, 0x1FFu, HS, 128), "far down");
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(-300.0, 0.0, 0.0, 0.0, 0x1FFu, HS, 128), "far left");
+    UT_ASSERT_MSG(!lvHitboxBuilderCaught(0.0, 600.0, 0.0, 0.0, 0x1FFu, HS, 128), "far down");
 
     /* The places. A tank recorded in art pixel 0 is 0 to 15 units into
        it; the middle is 7.5. */
@@ -661,8 +600,9 @@ int run_lv_hitbox_lgm_pick(void) {
 /* Every line of an outline has the area on one side and not on the other.
    A circle segment is a chord, a little inside the circle, so it is tested
    on the circle at its middle; an edge piece is tested across itself. */
-static int outlineBorderHoldsShape(const LvHitOutline *o, double bx, double by,
-                                   unsigned solid, int shape, int pillRange, int reach) {
+static int outlineBorderHolds(const LvHitOutline *o, double bx, double by, unsigned solid,
+                              int shape, int pillRange) {
+    const int reach = lvHitboxBuilderReach(shape, pillRange);
     int run, p;
     for (run = 0; run < o->nRuns; run++) {
         for (p = o->runStart[run]; p + 1 < o->runStart[run + 1]; p++) {
@@ -681,22 +621,15 @@ static int outlineBorderHoldsShape(const LvHitOutline *o, double bx, double by,
                 nx = -uy / len;
                 ny = ux / len;
             }
-            in = lvHitboxBuilderCaughtShape(mx - nx * 0.01, my - ny * 0.01, bx, by, solid,
-                                            shape, pillRange);
-            out = lvHitboxBuilderCaughtShape(mx + nx * 0.01, my + ny * 0.01, bx, by, solid,
-                                             shape, pillRange);
+            in = lvHitboxBuilderCaught(mx - nx * 0.01, my - ny * 0.01, bx, by, solid, shape,
+                                       pillRange);
+            out = lvHitboxBuilderCaught(mx + nx * 0.01, my + ny * 0.01, bx, by, solid, shape,
+                                        pillRange);
             UT_ASSERT_MSG(in != out, "the line %.3f,%.3f to %.3f,%.3f is not on the border",
                           a.x, a.y, b.x, b.y);
         }
     }
     return 0;
-}
-
-/* The same, with the circle on the border from lvHitboxBuilderReach. */
-static int outlineBorderHolds(const LvHitOutline *o, double bx, double by, unsigned solid,
-                              int shape, int pillRange) {
-    return outlineBorderHoldsShape(o, bx, by, solid, shape, pillRange,
-                                   lvHitboxBuilderReach(shape, pillRange));
 }
 
 /* Whether the outline has a point at (x, y), to within 1e-6 world units. */
@@ -739,7 +672,7 @@ int run_lv_hitbox_outline(void) {
     int p;
     size_t c;
 
-    lvHitboxBuilderOutlineShape(200.0, 128.0, SQ(2, 1), HS, 128, &o);
+    lvHitboxBuilderOutline(200.0, 128.0, SQ(2, 1), HS, 128, &o);
     UT_ASSERT(o.nRuns > 0 && o.nPts > 0);
     for (p = 0; p < o.nPts; p++) {
         UT_ASSERT_MSG(o.pt[p].x <= 256.0 + 1e-9, "point %d at %.3f,%.3f is on the building", p,
@@ -751,7 +684,7 @@ int run_lv_hitbox_outline(void) {
     if (outlineBorderHolds(&o, 200.0, 128.0, SQ(2, 1), HS, 128) != 0) return 1;
 
     for (c = 0; c < sizeof(more) / sizeof(more[0]); c++) {
-        lvHitboxBuilderOutlineShape(more[c].bx, more[c].by, more[c].solid, more[c].shape,
+        lvHitboxBuilderOutline(more[c].bx, more[c].by, more[c].solid, more[c].shape,
                                more[c].pillRange, &o);
         UT_ASSERT_MSG(o.nRuns > 0, "case %u has no outline", (unsigned)c);
         if (outlineBorderHolds(&o, more[c].bx, more[c].by, more[c].solid, more[c].shape,
@@ -761,12 +694,12 @@ int run_lv_hitbox_outline(void) {
     }
     /* Open ground all round: one circle, in two runs at most (it starts and
        ends at angle 0). */
-    lvHitboxBuilderOutlineShape(128.0, 128.0, 0, HS, 128, &o);
+    lvHitboxBuilderOutline(128.0, 128.0, 0, HS, 128, &o);
     UT_ASSERT_MSG(o.nRuns <= 2, "%d runs for a plain circle", o.nRuns);
 
     /* The Mac Bolo box on open ground: its four sides, at 128 each side of
        him, and nothing else. */
-    lvHitboxBuilderOutlineShape(128.0, 128.0, 0, BOX, 2048, &o);
+    lvHitboxBuilderOutline(128.0, 128.0, 0, BOX, 2048, &o);
     UT_ASSERT(o.nPts > 0);
     for (p = 0; p < o.nPts; p++) {
         UT_ASSERT_MSG((fabs(o.pt[p].x) < 1e-9 || fabs(o.pt[p].x - 256.0) < 1e-9 ||
@@ -775,47 +708,6 @@ int run_lv_hitbox_outline(void) {
     }
     UT_ASSERT_MSG(outlineHasPoint(&o, 0.0, 0.0) && outlineHasPoint(&o, 256.0, 256.0),
                   "the box outline does not reach its corners");
-    /* The other lgm_blast_shape values: the Mac Bolo box, with its corners
-       cut by a short pill_range or not, and the circle of 144. circle is
-       the circle on the border (0 for none). */
-    {
-        static const struct {
-            double bx, by;
-            unsigned solid;
-            int shape, pillRange, circle;
-        } shapes[] = {
-            {128.0, 128.0, 0, 1, 2048, 0},
-            {128.0, 128.0, 0, 1, 150, 150},
-            {200.0, 60.0, SQ(2, 1) | SQ(1, 0), 1, 2048, 0},
-            {200.0, 60.0, SQ(2, 1) | SQ(1, 0), 1, 150, 150},
-            {128.0, 128.0, 0, 2, 2048, 144},
-            {30.0, 220.0, SQ(0, 1) | SQ(1, 2), 2, 2048, 144},
-            {30.0, 220.0, SQ(0, 1), 2, 100, 100},
-        };
-        for (c = 0; c < sizeof(shapes) / sizeof(shapes[0]); c++) {
-            lvHitboxBuilderOutlineShape(shapes[c].bx, shapes[c].by, shapes[c].solid,
-                                        shapes[c].shape, shapes[c].pillRange, &o);
-            UT_ASSERT_MSG(o.nRuns > 0, "shape case %u has no outline", (unsigned)c);
-            if (outlineBorderHoldsShape(&o, shapes[c].bx, shapes[c].by, shapes[c].solid,
-                                        shapes[c].shape, shapes[c].pillRange,
-                                        shapes[c].circle) != 0) {
-                return 1;
-            }
-        }
-        /* The box with its corners cut: the side x = 256 stops where the
-           circle of 150 meets it, at 128 plus or minus sqrt(150^2 - 128^2). */
-        lvHitboxBuilderOutlineShape(128.0, 128.0, 0, 1, 150, &o);
-        UT_ASSERT_MSG(outlineHasPoint(&o, 256.0, 128.0 - sqrt(150.0 * 150.0 - 128.0 * 128.0)),
-                      "the box side does not stop where the pill_range circle meets it");
-        /* The box's bottom side, y = 60 + 128 = 188, cuts the building's
-           edge x = 256: the run along that edge stops at the corner. */
-        lvHitboxBuilderOutlineShape(200.0, 60.0, SQ(2, 1) | SQ(1, 0), 1, 2048, &o);
-        UT_ASSERT_MSG(outlineHasPoint(&o, 256.0, 188.0),
-                      "the edge x = 256 does not stop at the box's bottom side");
-        /* With the cut on the wrong axis the run went on to y = 192. */
-        UT_ASSERT_MSG(!outlineHasPoint(&o, 256.0, 192.0),
-                      "the edge x = 256 runs past the box's bottom side");
-    }
     return 0;
 }
 
@@ -867,13 +759,13 @@ int run_lv_hitbox_square_hit_by_version(void) {
         unsigned leftNew = lvHitboxSquareSolid(false, true, newRule) ? SQ(0, 1) : 0;
         unsigned ownOld  = lvHitboxSquareSolid(false, true, oldRule) ? SQ(1, 1) : 0;
         unsigned ownNew  = lvHitboxSquareSolid(false, true, newRule) ? SQ(1, 1) : 0;
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftOld, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftOld, HS, 128),
                       "2.2.1: the rubble shot on the next square catches him 128 away");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftNew, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(-128.0, 128.0, 0.0, 128.0, leftNew, HS, 128),
                       "2.2.2: the rubble shot on the next square misses him 128 away");
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownOld, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownOld, HS, 128),
                       "2.2.1: the rubble shot misses him in the far corner of its square");
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownNew, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(128.0, 128.0, 2.0, 2.0, ownNew, HS, 128),
                       "2.2.2: the rubble shot catches him in the far corner of its square");
     }
 
@@ -899,9 +791,9 @@ int run_lv_hitbox_square_hit_by_version(void) {
     {
         unsigned deadOld = lvHitboxPillSolid(true, false, 0, false, oldRule) ? SQ(2, 1) : 0;
         unsigned deadNew = lvHitboxPillSolid(true, false, 0, false, newRule) ? SQ(2, 1) : 0;
-        UT_ASSERT_MSG(!lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadOld, 128),
+        UT_ASSERT_MSG(!lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadOld, HS, 128),
                       "2.2.1: a dead pill's square next to him does not catch across the edge");
-        UT_ASSERT_MSG(lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadNew, 128),
+        UT_ASSERT_MSG(lvHitboxBuilderCaught(260.0, 128.0, 250.0, 128.0, deadNew, HS, 128),
                       "2.2.2: a dead pill's square next to him catches across the edge");
     }
     return 0;

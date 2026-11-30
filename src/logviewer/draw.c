@@ -1997,20 +1997,22 @@ void lv_drawTanks(screenTanks *tks) {
     if (simple) SDL_SetRenderDrawBlendMode(sdlRenderer, oldBlend);
 }
 
-/* Whether a live pillbox is on square (x, y), for the builder hit box: the
-   pill's armour as recorded, through lvHitboxPillSolid. A dead pill's square
-   is open ground, as in lgmBlastCatches, except on the frame of the hit that
-   killed it (lv_screenPillHitNow): that shot is a hit on its square.
-   deadPillOpen: the recorded game plays that rule (2.2.2 and later); in an
-   older game every pill on the map makes its square solid. */
+/* Whether a pillbox on square (x, y) makes it solid for the builder hit box,
+   through lvHitboxPillSolid: a live pill does; a dead pill's square is open
+   ground, as in lgmBlastCatches, except on the frame of the hit that killed
+   it (lv_screenPillHitNow): that shot is a hit on its square. deadPillOpen:
+   the recorded game plays that rule (2.2.2 and later); in an older game
+   every pill on the map makes its square solid. The pills are read through
+   pillbox.c's accessors, which number them from 1. */
 static bool lvDrawPillSolidAt(pillboxes *pb, BYTE x, BYTE y, bool deadPillOpen) {
-    BYTE count;
-    for (count = 0; count < (*pb)->numPills; count++) {
-        if ((*pb)->item[count].x == x && (*pb)->item[count].y == y &&
-            lvHitboxPillSolid((*pb)->active[count] != FALSE,
-                              (*pb)->item[count].inTank != FALSE,
-                              (*pb)->item[count].armour,
-                              lv_screenPillHitNow(count), deadPillOpen)) {
+    BYTE num, total = lv_pillsGetNumPills(pb);
+    for (num = 1; num <= total && num != 0; num++) {
+        pillbox item;
+        if (!lv_pillsIsActive(pb, num)) continue;
+        lv_pillsGetPill(pb, &item, num);
+        if (item.x == x && item.y == y &&
+            lvHitboxPillSolid(true, item.inTank != FALSE, item.armour,
+                              lv_screenPillHitNow((BYTE)(num - 1)), deadPillOpen)) {
             return true;
         }
     }
@@ -2018,10 +2020,12 @@ static bool lvDrawPillSolidAt(pillboxes *pb, BYTE x, BYTE y, bool deadPillOpen) 
 }
 
 /* Note a builder's hit area: his place, his square, and which of the 3 by 3
-   squares round his are a building, a half building, a live pillbox or a
-   base (lgmBlastCatches). mx, my are his square on the screen; the screen starts
-   at the view's offset, as lv_playersMakeScreenLgm made the list. The
-   squares are read now, as the map is drawn. */
+   squares round his are a building, a half building, a live pillbox
+   (lvDrawPillSolidAt), a square a shell's hit changed on this frame
+   (lvHitboxSquareSolid) or a base (lgmBlastCatches). mx, my are his square
+   on the screen; the screen starts at the view's offset, as
+   lv_playersMakeScreenLgm made the list. The squares are read now, as the
+   map is drawn. */
 static void lvDrawNoteLgmHit(BYTE mx, BYTE my, BYTE px, BYTE py, BYTE slot, BYTE zf) {
     LogViewerState *lv = lv_screenGetState();
     LvHitLgmPos *h = &s_hitLgmPos[s_hitLgmCount];
@@ -2031,10 +2035,10 @@ static void lvDrawNoteLgmHit(BYTE mx, BYTE my, BYTE px, BYTE py, BYTE slot, BYTE
     bool squareHitRule;
 
     if (lv == NULL) return;
-    /* Whether the recorded game counts a shell's hit that changes its square
-       as a hit on that square (2.2.2 and later), from the recording's
-       version, as the engine decides it. The same version also has a dead
-       pill's square as open ground (lvDrawPillSolidAt). */
+    /* Whether the recorded game plays the builder blast square rules (2.2.2
+       and later), from the recording's version: a shell's hit that changes
+       its square is a hit on that square, and a dead pill's square is open
+       ground (lvDrawPillSolidAt). */
     squareHitRule = lvHitboxSquareHitForVersion(
                         (int)lv->versionMajor, (int)lv->versionMinor,
                         (int)lv->versionRevision);
@@ -2691,7 +2695,7 @@ BYTE lv_drawGetHitBoxes(void) {
 
 static void lvDrawRingBand(float cx, float cy, float rIn, float rOut, SDL_FColor col);
 
-/* Each builder's outline (lvHitboxBuilderOutlineShape) on the screen, worked out
+/* Each builder's outline (lvHitboxBuilderOutline) on the screen, worked out
    again every frame the hit areas are drawn (not kept from one frame to the
    next) and then drawn twice, dark and in its colour. The cost is small:
    one outline for each builder out of his tank, a few hundred tests each. */
@@ -2736,7 +2740,7 @@ static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
     Uint8 oldR, oldG, oldB, oldA;
     bool alive[MAX_TANKS];
-    int tankZone, tankSize, builderPillRange, builderShape;
+    int tankZone, tankSize, builderShape, pillRange;
 
     if (!s_hitBoxes || lv == NULL) return;
     if (s_tankBarCount == 0 && s_hitLgmCount == 0) return;
@@ -2749,7 +2753,7 @@ static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
     tankZone = lv->rules.tankHitZone;
     tankSize = lvHitboxTankZoneSize(tankZone, lv->rules.tankHitRadius);
     builderShape = lv->rules.lgmBlastShape;
-    builderPillRange = lv->rules.pillRange;
+    pillRange = lv->rules.pillRange;
     lv_clientMutexRelease();
 
     scale = dst->w / src->w;
@@ -2766,8 +2770,8 @@ static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
         float ox = dst->x + (h->sqX - src->x) * scale;
         float oy = dst->y + (h->sqY - src->y) * scale;
         int run, p;
-        lvHitboxBuilderOutlineShape(h->bx, h->by, h->solid, builderShape, builderPillRange,
-                                    &s_hitOutline);
+        lvHitboxBuilderOutline(h->bx, h->by, h->solid, builderShape, pillRange,
+                               &s_hitOutline);
         for (run = 0; run < s_hitOutline.nRuns && nRuns < LV_HIT_SCREEN_RUNS; run++) {
             int a = s_hitOutline.runStart[run], b = s_hitOutline.runStart[run + 1];
             if (nPts + (b - a) > LV_HIT_SCREEN_PTS) break;
@@ -2823,8 +2827,7 @@ static void lvDrawHitBoxesOverBlit(const SDL_FRect *src, const SDL_FRect *dst) {
             }
         }
 
-        /* Builders: the area of lgmBlastCatches, in the lgm_blast_shape
-           rule's shape, worked out above. */
+        /* Builders: the area of lgmBlastCatches, worked out above. */
         if (pass == 0) {
             SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, 200);
         } else {

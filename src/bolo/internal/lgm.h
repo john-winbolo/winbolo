@@ -35,7 +35,7 @@
 /* Includes */
 #include "global.h"
 #include "types.h"
-#include "hit_rules.h"        /* LGM_BLAST_SHAPE_*, hitRulesBuilderOpenGroundShape */
+#include "hit_rules.h"
 
 struct GameSim;
 
@@ -124,28 +124,9 @@ struct GameSim;
 #define LGM_BRAIN_PARTIAL 1
 #define LGM_BRAIN_TOTAL 2
 
-/* The lgm_blast_shape rule and its LGM_BLAST_SHAPE_* values are in
- * hit_rules.h, which the Log Viewer shares. */
-
-/*********************************************************
-*NAME:          lgmBlastOpenGroundCatches
-*PURPOSE:
-*  Whether an explosion on open ground (not a building, a
-*  half building, a pillbox or a base) catches a builder
-*  dx, dy world units from it, by the lgm_blast_shape
-*  rule: hitRulesBuilderOpenGroundShape (hit_rules.h).
-*
-*ARGUMENTS:
-*  shape     - The lgm_blast_shape rule
-*  pillRange - The pill_range rule
-*  dx        - Explosion X less the builder's X
-*  dy        - Explosion Y less the builder's Y
-*********************************************************/
-static inline bool lgmBlastOpenGroundCatches(int32_t shape, int32_t pillRange,
-                                             long dx, long dy) {
-  return hitRulesBuilderOpenGroundShape((int) shape, (int) pillRange, (double) dx,
-                                        (double) dy);
-}
+/* The lgm_blast_shape rule (LGM_BLAST_SHAPE_*) and its open-ground test,
+   lgmBlastOpenGroundCatches, are in hit_rules.h, so the Log Viewer draws
+   the builder's hit box from the engine's own test. */
 
 typedef struct lgmObj *lgm;
 

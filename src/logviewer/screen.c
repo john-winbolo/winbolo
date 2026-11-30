@@ -2364,29 +2364,20 @@ void lv_screenUpdateView(updateType value) {
 
 
 
-/*********************************************************
-*NAME:          lv_screenSetup
-*AUTHOR:        John Morrison
-*CREATION DATE: 28/10/98
-*LAST MODIFIED: 28/10/98
-*PURPOSE:
-*  Sets up all the variables - Should be run when the
-*  program starts.
-*
-*ARGUMENTS:
-*
-*********************************************************/
 /* The frame (timeRunning + 1, 0 for none) on which a recorded health event
    took each pill from above 0 armour to 0: the hit that killed it. Read by
    the builder hit box through lv_screenPillHitNow. A stamp, not a flag, so a
    seek or a rewind that does not read that frame again never shows it. */
 static uint32_t s_pillHitAt[MAX_PILLS];
 
-/* A recorded health event for pill `pill`: notes a hit that killed it, then
-   sets the armour. */
+/* A recorded health event for pill `pill` (0 based): notes a hit that killed
+   it, then sets the armour. pillbox.c's accessors number the pills from 1. */
 static void lv_screenPillSetHealth(BYTE pill, BYTE health) {
   if (pill < MAX_PILLS && g_lv->pb != NULL) {
-    if (g_lv->pb->item[pill].armour > 0 && health == 0) {
+    pillbox item;
+    item.armour = 0;
+    lv_pillsGetPill(&g_lv->pb, &item, (BYTE)(pill + 1));
+    if (item.armour > 0 && health == 0) {
       s_pillHitAt[pill] = g_lv->timeRunning + 1;
     }
   }
@@ -2467,6 +2458,18 @@ bool lv_screenSquareHitNow(BYTE x, BYTE y) {
   return false;
 }
 
+/*********************************************************
+*NAME:          lv_screenSetup
+*AUTHOR:        John Morrison
+*CREATION DATE: 28/10/98
+*LAST MODIFIED: 28/10/98
+*PURPOSE:
+*  Sets up all the variables - Should be run when the
+*  program starts.
+*
+*ARGUMENTS:
+*
+*********************************************************/
 void lv_screenSetup() {
   int a = 0;
   memset(s_pillHitAt, 0, sizeof(s_pillHitAt));
@@ -2754,9 +2757,6 @@ void lv_screenUpdate(updateType value) {
           prev[nPrev].frame = before;
           nPrev++;
         }
-      }
-      if (nCur > 0) {
-        lv_screenNoteNewBlasts(prev, nPrev, now->ms >= LV_LAG_ENTRY_MS && !prevFull, cur, nCur);
       }
       if (nCur > 0) {
         lv_screenNoteNewBlasts(prev, nPrev, now->ms >= LV_LAG_ENTRY_MS && !prevFull, cur, nCur);

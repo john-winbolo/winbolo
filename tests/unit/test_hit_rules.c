@@ -7,7 +7,7 @@
  * The hit rules the engine and the Log Viewer share (hit_rules.h) give the
  * same answers as the engine.
  *
- *   hit_rules_builder_matches_engine - hitRulesBuilderCaughtShape, the rule the
+ *   hit_rules_builder_matches_engine - hitRulesBuilderCaught, the rule the
  *       Log Viewer draws the builder's hit box from, against the engine's
  *       own builder death test today (lgmDeathCheckAtPosition on a running
  *       sim). Every lgm_blast_shape, pill ranges from 0 to 2048, open
@@ -169,8 +169,8 @@ int run_hit_rules_builder_matches_engine(void) {
               BYTE mx = (BYTE)(wx >> M_W_SHIFT_SIZE), my = (BYTE)(wy >> M_W_SHIFT_SIZE);
               bool solid = building && mx == (BYTE)(cx + 1) && my == cy;
               bool want = hrEngineKills(sim, lx, ly, wx, wy);
-              bool got = hitRulesBuilderCaughtShape(shape, solid, mx == cx && my == cy,
-                                                    (double)dx, (double)dy, ranges[r]);
+              bool got = hitRulesBuilderCaught(solid, mx == cx && my == cy, (double)dx,
+                                               (double)dy, shape, ranges[r]);
               if (want != got) {
                 serverSimDestroy(sim);
                 UT_ASSERT_MSG(false,
@@ -216,10 +216,10 @@ int run_hit_rules_builder_matches_engine(void) {
   UT_ASSERT_MSG(checked > 0, "no places checked");
 
   /* The solid squares: only his own. */
-  UT_ASSERT(hitRulesBuilderCaughtShape(LGM_BLAST_SHAPE_HALF_SQUARE, true, true, 500.0, 500.0, 2048));
-  UT_ASSERT(!hitRulesBuilderCaughtShape(LGM_BLAST_SHAPE_HALF_SQUARE, true, false, 0.0, 0.0, 2048));
-  UT_ASSERT(hitRulesBuilderCaughtShape(LGM_BLAST_SHAPE_HALF_SQUARE, false, false, 0.0, 128.0, 2048));
-  UT_ASSERT(!hitRulesBuilderCaughtShape(LGM_BLAST_SHAPE_HALF_SQUARE, false, true, 0.0, 129.0, 2048));
+  UT_ASSERT(hitRulesBuilderCaught(true, true, 500.0, 500.0, LGM_BLAST_SHAPE_HALF_SQUARE, 2048));
+  UT_ASSERT(!hitRulesBuilderCaught(true, false, 0.0, 0.0, LGM_BLAST_SHAPE_HALF_SQUARE, 2048));
+  UT_ASSERT(hitRulesBuilderCaught(false, false, 0.0, 128.0, LGM_BLAST_SHAPE_HALF_SQUARE, 2048));
+  UT_ASSERT(!hitRulesBuilderCaught(false, true, 0.0, 129.0, LGM_BLAST_SHAPE_HALF_SQUARE, 2048));
   return 0;
 }
 

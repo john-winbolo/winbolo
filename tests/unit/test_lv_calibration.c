@@ -4044,7 +4044,6 @@ int run_lv_bothost_read(void) {
 }
 
 /* A log_SlowTick payload for the viewer test: a long frame at tick, of
-/* A log_SlowTick payload for the viewer test: a long frame at tick, of
  * totalMs, with 50 ms of recording in it. */
 static int slowTickTestPayload(uint8_t *out, int cap, uint32_t tick, double totalMs) {
   SlowTickRecord rec;

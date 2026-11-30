@@ -58,7 +58,6 @@
 #include "tank.h"
 #include "types.h"
 #include "util.h"
-#include "hit_rules.h"       /* hitRulesBuilderCaughtShape */
 #include "../winbolonet/winbolonet_core.h"
 
 
@@ -1732,15 +1731,14 @@ static bool lgmBlastCatches(GameSim *sim, WORLD lgmWorldX, WORLD lgmWorldY, WORL
     out->solid = solid;
     out->onSquare = (checkMapX == mx && checkMapY == my);
   }
-  /* The rule (hit_rules.h), the one the Log Viewer draws its hit boxes
-     from: on a solid square only his own square, on open ground the
+  /* On a solid square only his own square; on open ground the
      lgm_blast_shape rule's area round the explosion (a circle of radius
-     144, within pill_range, in the classic table). */
-  return hitRulesBuilderCaughtShape(sim->rules.lgm_blast_shape, solid,
-                                    checkMapX == mx && checkMapY == my,
-                                    (double) ((long) wx - (long) lgmWorldX),
-                                    (double) ((long) wy - (long) lgmWorldY),
-                                    sim->rules.pill_range);
+     144, within pill_range, in the classic table). The rule is in
+     hit_rules.h, which the Log Viewer draws the builder's hit box from. */
+  return hitRulesBuilderCaught(solid, checkMapX == mx && checkMapY == my,
+                               (double) ((long) wx - (long) lgmWorldX),
+                               (double) ((long) wy - (long) lgmWorldY),
+                               sim->rules.lgm_blast_shape, sim->rules.pill_range);
 }
 
 /* hit_rules.h measures the half-square circle in HIT_RULES_HALF_SQUARE. */
