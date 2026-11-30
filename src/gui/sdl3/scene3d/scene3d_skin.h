@@ -119,17 +119,29 @@
  *    The ground plants a forest's trees in four forms for
  *    each variant (scene3dModelTree and the three crowns of
  *    scene3d_models.h), and the view draws a tree as it falls
- *    in the whole form. A skin gives all of them or none.
- *    For each variant it supplies, the author draws two files:
- *    tree_<n>.glb, the whole tree, and tree_<n>_far.glb, its
- *    far crown, which stands in for it from far off and casts
- *    its shadow. tree_0 and tree_0_far must both be there for
- *    the skin to give any tree; tree_1 .. tree_3 each come as
- *    a pair or not at all, and a variant the skin lacks is
- *    the n-th of those it has, counting round (with tree_0
- *    and tree_1, variant 2 is tree_0 and variant 3 tree_1).
+ *    in the whole form. A skin gives each of up to
+ *    SCENE3D_TREE_SLOTS variants on its own, as two files:
+ *    tree_<n>.glb (n 0 to 9), the whole tree, and
+ *    tree_<n>_far.glb, its far crown, which stands in for it
+ *    from far off and casts its shadow. The names are the
+ *    ones skins with four trees have always used, so tree_2
+ *    stays variant 2. A forest picks among the built-in
+ *    four, or among as many as the highest variant the skin
+ *    gives (scene3dSkinTreeSlots); each variant it does not
+ *    give, or whose whole tree is refused, is built in: the
+ *    plain look's round tree, or the miniature look's fir
+ *    where the look has firs (scene3dGroundFirTree). A far
+ *    crown that is missing or refused is the whole tree
+ *    where that has no more triangles than a far crown may,
+ *    and the built-in far crown of its variant otherwise; a
+ *    far crown with no whole tree beside it is refused.
  *    The game makes the other two forms from the far crown
- *    (scene3dSkinTreeForms). As the forest plants a tree in
+ *    (scene3dSkinTreeForms). Parts named for a tree's colour
+ *    class (leafdark, leaf, leaflight, wood, woodpale, in
+ *    place of team: leaves_leafdark_light_10) take the
+ *    palette's colour of that name (scene3dSkinSetPalette)
+ *    in the shade the name gives, times the part's own
+ *    colour. As the forest plants a tree in
  *    every form, each file is changed as it is read: every
  *    vertex of the whole tree becomes a leaf
  *    (SCENE3D_MATERIAL_LEAVES) and every vertex of the far
@@ -148,15 +160,15 @@
  *    from it take it too where tree_<n>_far.glb carries the
  *    very same image, and are otherwise drawn in their vertex
  *    colours, which the provider is told once. Each file must
- *    pass the size check against the built-in of its own
- *    variant, have no more than SCENE3D_SKIN_TREE_TRIS_MAX or
+ *    pass the size check against the bigger of the built-in
+ *    round tree and fir of its own variant, have no more than
+ *    SCENE3D_SKIN_TREE_TRIS_MAX or
  *    SCENE3D_SKIN_TREE_CROWN_TRIS_MAX triangles, and cover,
  *    seen from straight above, at least
- *    SCENE3D_SKIN_TREE_COVER_LEAST of what that built-in
- *    covers (scene3dSkinTreeCover). Any one tree file that
- *    is refused, and a pair with one file missing, leaves
- *    every tree built-in, so a forest is never of two kinds;
- *    the file is named to the provider with the reason.
+ *    SCENE3D_SKIN_TREE_COVER_LEAST of what the built-in round
+ *    tree or fir of its variant covers, whichever is less
+ *    (scene3dSkinTreeCover). A refused file is
+ *    named to the provider with the reason.
  *
  *  Memory
  *    A file's bytes are kept once read, so the same model in
@@ -171,7 +183,7 @@
  *    again. scene3dSkinDrop forgets all of it, for a skin
  *    change. The trees, in the forms the forest plants, are
  *    made once and kept apart from the cap until a drop: at
- *    the triangle limits below, under 100 KB for all four.
+ *    the triangle limits below, under 600 KB for all ten.
  *
  *  Ground images
  *    3d/ground_<name>.png, or .jpg where there is no .png,
@@ -268,17 +280,17 @@ typedef struct Scene3dSkinProvider {
 } Scene3dSkinProvider;
 
 /* The most triangles a skin's whole tree (tree_<n>.glb) may have. A forest
- * plants thousands of trees: the built-in whole trees have 23 to 38
- * triangles, so this lets an author draw one up to three or four times as
- * finely and keeps a forest's whole trees, which are drawn only near the
- * eye, within about that of the built-in's. */
-#define SCENE3D_SKIN_TREE_TRIS_MAX 96u
+ * plants thousands of trees: the plain look's round trees have 23 to 38
+ * triangles and the miniature look's firs and broadleaves 158 to 241, which
+ * the miniature look draws in every forest; this lets a skin's trees be as
+ * fine as those, which are drawn only near the eye. */
+#define SCENE3D_SKIN_TREE_TRIS_MAX 256u
 /* The most a far crown (tree_<n>_far.glb) may have: far fewer, since the
  * crowns are drawn at every distance, cast every tree's shadow and make the
- * middle of every forest. The built-in crowns have 10, so a forest of the
- * skin's crowns is at most 2.4 times the built-in's, and a map that is
- * mostly forest stays within about three times its built-in triangles. */
-#define SCENE3D_SKIN_TREE_CROWN_TRIS_MAX 24u
+ * middle of every forest. The round trees' crowns have 10 and the miniature
+ * look's 28 to 60, so a forest of the skin's crowns is at most about as many
+ * as the miniature look's own. */
+#define SCENE3D_SKIN_TREE_CROWN_TRIS_MAX 64u
 /* How much of what the built-in tree of the same variant covers, seen from
  * straight above, a skin's whole tree and its far crown must each cover, so
  * that a forest still hides a tank in it from a camera overhead. A round
@@ -424,6 +436,18 @@ void scene3dSkinPieces(Scene3dSkin *s, struct Scene3dPieceSet *out);
  * it is asked, and how many variants it supplies, in *variants when not
  * NULL (0 for the built-in trees). */
 bool scene3dSkinTrees(Scene3dSkin *s, int *variants);
+
+/* How many kinds of tree the forests pick between with this skin's trees:
+ * SCENE3D_TREE_VARIANTS, or more where it gives tree_4.glb and on, up to
+ * SCENE3D_TREE_SLOTS; *given (may be NULL) a bit for each variant it gives,
+ * the rest being built in. */
+int scene3dSkinTreeSlots(Scene3dSkin *s, uint32_t *given);
+
+/* The palette (scene3d_palette.h) the parts of the skin's trees named for a
+ * tree's colour class (leafdark, leaf, leaflight, wood, woodpale) take their
+ * colours from; NULL the built-in one, as before it is given. A change reads
+ * the trees again. */
+void scene3dSkinSetPalette(Scene3dSkin *s, const Scene3dPalette *palette);
 
 /* Whether the skin's explosion is drawn (see Shell and explosion), finding
  * out the first time it is asked: false for a skin with no provider. */

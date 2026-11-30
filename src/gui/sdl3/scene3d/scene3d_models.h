@@ -42,6 +42,14 @@
 extern "C" {
 #endif
 
+/* The palette (scene3d_palette.h) the effects are built in: the
+ * explosions, flashes, fire, splashes, sparks, ripples and bow waves, at
+ * every quality and in both looks. NULL is the built-in one, which they are
+ * built in until it is given. Models built before keep their colours, so a
+ * view that gives another builds its effects again. */
+struct Scene3dPalette;
+void scene3dModelSetPalette(const struct Scene3dPalette *palette);
+
 typedef enum Scene3dModelKind {
   SCENE3D_MODEL_TANK = 0,      /* param: 0 level, or a lean from
                                   scene3dModelTankLeanParam */
@@ -97,6 +105,9 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_PILL_HEIGHT        0.5f  /* an undamaged pillbox's wall */
 #define SCENE3D_PILL_DAMAGE_MAX    15
 #define SCENE3D_TREE_VARIANTS      4
+/* The most kinds of tree a forest may have: the built-in four, or a skin's
+ * trees up to ten, each of the rest built in (scene3d_skin.h, Trees). */
+#define SCENE3D_TREE_SLOTS         10
 #define SCENE3D_EXPLOSION_STAGES   8
 #define SCENE3D_PUFF_STAGES        6
 #define SCENE3D_MUZZLE_FLASH_STAGES 3

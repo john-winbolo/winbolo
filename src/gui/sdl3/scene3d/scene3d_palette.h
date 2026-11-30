@@ -56,9 +56,16 @@
  *  the colours below are the built-in ones, which a skin's
  *  colour moves as it moved the colours these replace.
  *
- *  The plain look does not read this file, at any quality,
- *  but for ultra quality's water and the sea beyond the
- *  map.
+ *  Its last sections hold the colours of both looks that
+ *  a skin may name as well: the effects (explosions, fire,
+ *  smoke, dust, splashes and the marks tracks leave), the
+ *  plain look's small things and bits on the ground, white
+ *  water and rocks along a shore, and, read by no skin, the
+ *  plain look's colours of the ground built in, which a
+ *  skin's [Scene3d] section sets. Only the first
+ *  SCENE3D_PAL_SHADER_COLOURS colours reach the shaders.
+ *  Otherwise the plain look reads nothing here but for
+ *  ultra quality's water and the sea beyond the map.
  *********************************************************/
 
 #ifndef SCENE3D_PALETTE_H
@@ -201,5 +208,184 @@
 /* How much the frame's finish adds to the strength of colour in the middle
  * tones (it added 0.16). */
 #define SCENE3D_GRADE_COLOUR      -0.04
+
+/* Effects at every quality and in both looks: what a tank, a shell or a fall
+ * throws up and leaves (scene3d_entities.c). */
+/* dust a tank or a shell throws up */
+#define SCENE3D_PAL_FX_DUST              176, 156, 118
+#define SCENE3D_PAL_FX_MUD               96, 90, 62 /* mud thrown up in swamp */
+/* grit off rubble and craters */
+#define SCENE3D_PAL_FX_GRIT              146, 136, 124
+/* white water off a boat */
+#define SCENE3D_PAL_FX_WAKE              232, 240, 246
+#define SCENE3D_PAL_FX_SMOKE_HANG        148, 142, 136 /* smoke left hanging */
+/* a damaged pillbox's smoke */
+#define SCENE3D_PAL_FX_SMOKE_PILL        104, 100, 98
+#define SCENE3D_PAL_FX_SMOKE_PILL_DEAD   12, 11, 11 /* a dead pillbox's */
+/* a hurt tank's, a little hurt */
+#define SCENE3D_PAL_FX_SMOKE_HURT_PALE   200, 198, 194
+#define SCENE3D_PAL_FX_SMOKE_HURT_GREY   96, 92, 90 /* badly hurt */
+#define SCENE3D_PAL_FX_SMOKE_HURT_BLACK  46, 44, 43 /* nearly dead */
+/* bits of a wall flung out */
+#define SCENE3D_PAL_FX_BITS_BRICK        150, 96, 74
+#define SCENE3D_PAL_FX_BITS_TIMBER       176, 140, 92 /* bits of a tree */
+#define SCENE3D_PAL_FX_BITS_CHIPS        150, 112, 66 /* wood chips */
+#define SCENE3D_PAL_FX_BITS_EARTH        104, 82, 56 /* clods flung out */
+/* bits of a pillbox or road */
+#define SCENE3D_PAL_FX_BITS_CONCRETE     156, 152, 144
+#define SCENE3D_PAL_FX_BITS_METAL        70, 66, 62 /* bits of a tank */
+#define SCENE3D_PAL_FX_BLAST_SMOKE       140, 128, 116 /* a blast's smoke */
+#define SCENE3D_PAL_FX_BLAST_SOOT        46, 42, 40 /* its soot */
+#define SCENE3D_PAL_FX_GUN_SMOKE         206, 198, 186 /* a gun's smoke */
+#define SCENE3D_PAL_FX_BURN_SMOKE        100, 88, 78 /* a big blast's smoke */
+#define SCENE3D_PAL_FX_CHAR              34, 31, 30 /* a wreck's burnt black */
+#define SCENE3D_PAL_FX_EXHAUST           62, 60, 60 /* a tank's exhaust */
+/* dust off a road or rubble */
+#define SCENE3D_PAL_FX_DUST_ROAD         200, 192, 176
+#define SCENE3D_PAL_FX_DUST_EARTH        182, 164, 132 /* dust off grass */
+/* dust off a forest's floor */
+#define SCENE3D_PAL_FX_DUST_FLOOR        136, 118, 90
+#define SCENE3D_PAL_FX_LEAF_GREEN        76, 118, 46 /* leaves knocked off */
+/* turned leaves knocked off */
+#define SCENE3D_PAL_FX_LEAF_AUTUMN       164, 112, 44
+/* a wake's foam at ultra quality */
+#define SCENE3D_PAL_FX_WAKE_FOAM         236, 243, 248
+/* a track's mark on grass */
+#define SCENE3D_PAL_TRACK_GRASS          52, 44, 26
+#define SCENE3D_PAL_TRACK_SWAMP          36, 32, 22 /* in swamp */
+#define SCENE3D_PAL_TRACK_RUBBLE         66, 62, 58 /* on rubble */
+/* a track's links pressed in at ultra */
+#define SCENE3D_PAL_TREAD                44, 36, 22
+#define SCENE3D_PAL_TREAD_FLOOR          34, 28, 18 /* on a forest's floor */
+#define SCENE3D_PAL_TREAD_GRIT           58, 54, 50 /* on rubble and craters */
+/* filled with water in swamp */
+#define SCENE3D_PAL_TREAD_WET            14, 20, 17
+/* a scorch where a shell burst */
+#define SCENE3D_PAL_SCORCH               46, 42, 38
+#define SCENE3D_PAL_SCORCH_RICH          40, 33, 26 /* at ultra quality */
+
+/* Effects at every quality and in both looks: the explosions, flashes, fire,
+ * splashes and sparks (scene3d_models.c). */
+/* an explosion's flash */
+#define SCENE3D_PAL_FX_FLASH             255, 250, 214
+#define SCENE3D_PAL_FX_FIRE              255, 164, 48 /* its fire */
+#define SCENE3D_PAL_FX_EMBER             206, 76, 30 /* its embers */
+#define SCENE3D_PAL_FX_SMOKE             150, 144, 138 /* its smoke */
+#define SCENE3D_PAL_FX_SOOT              74, 70, 70 /* its soot */
+#define SCENE3D_PAL_FX_DEBRIS            58, 50, 44 /* what it throws */
+#define SCENE3D_PAL_FX_RING              255, 236, 190 /* its ring */
+/* a gun's flash, its heart */
+#define SCENE3D_PAL_FX_MUZZLE_HOT        255, 252, 224
+#define SCENE3D_PAL_FX_MUZZLE_WARM       255, 190, 70 /* its edge */
+#define SCENE3D_PAL_FX_SPRAY             238, 246, 252 /* a splash's spray */
+#define SCENE3D_PAL_FX_SPLASH_FOAM       232, 242, 250 /* a splash's foam */
+#define SCENE3D_PAL_FX_FLAME_CORE        255, 236, 150 /* a fire's heart */
+#define SCENE3D_PAL_FX_FLAME             255, 150, 40 /* its flames */
+#define SCENE3D_PAL_FX_FLAME_TIP         232, 84, 26 /* their tips */
+/* rings spreading on water */
+#define SCENE3D_PAL_FX_RIPPLE            236, 244, 250
+#define SCENE3D_PAL_FX_RIPPLE_TROUGH     44, 74, 98 /* between them */
+#define SCENE3D_PAL_FX_SPARK_HOT         255, 246, 200 /* sparks */
+#define SCENE3D_PAL_FX_SPARK_WARM        255, 176, 60 /* cooling sparks */
+#define SCENE3D_PAL_FX_HEAT_0            96, 24, 8 /* fire from dull red */
+#define SCENE3D_PAL_FX_HEAT_1            176, 50, 14
+#define SCENE3D_PAL_FX_HEAT_2            238, 100, 26
+#define SCENE3D_PAL_FX_HEAT_3            255, 154, 46
+#define SCENE3D_PAL_FX_HEAT_4            255, 210, 110
+/* to white, at ultra quality */
+#define SCENE3D_PAL_FX_HEAT_5            255, 248, 228
+/* a blast's dust at ultra */
+#define SCENE3D_PAL_FX_BLAST_DUST        156, 134, 106
+#define SCENE3D_PAL_FX_BLAST_DUST_OLD    138, 126, 112 /* as it settles */
+#define SCENE3D_PAL_FX_BLAST_SMOKE_NEW   118, 96, 80 /* its new smoke */
+#define SCENE3D_PAL_FX_BLAST_SMOKE_OLD   142, 132, 122 /* its old smoke */
+#define SCENE3D_PAL_FX_BLAST_SOOT_DARK   58, 50, 46 /* its soot */
+#define SCENE3D_PAL_FX_BLAST_HALO        255, 222, 160 /* its glow */
+#define SCENE3D_PAL_FX_BLAST_RING_HOT    255, 214, 150 /* its ring, hot */
+#define SCENE3D_PAL_FX_BLAST_RING_DUST   198, 178, 148 /* its ring of dust */
+/* a gun's flash at ultra */
+#define SCENE3D_PAL_FX_FLASH_CORE        255, 248, 214
+#define SCENE3D_PAL_FX_FLASH_SHEATH      255, 176, 70
+#define SCENE3D_PAL_FX_FLASH_BURST       255, 136, 40
+#define SCENE3D_PAL_FX_FLASH_JET         255, 206, 120
+#define SCENE3D_PAL_FX_FLASH_WHITE       255, 253, 244
+/* its glow on the ground */
+#define SCENE3D_PAL_FX_FLASH_GLOW        255, 186, 104
+/* the dust it kicks up */
+#define SCENE3D_PAL_FX_FLASH_KICKED      178, 160, 128
+#define SCENE3D_PAL_FX_SPLASH_SPRAY      238, 245, 252 /* a splash at ultra */
+#define SCENE3D_PAL_FX_SPLASH_MIST       226, 236, 244 /* its mist */
+/* a fire at ultra, outside */
+#define SCENE3D_PAL_FX_FIRE_OUTER        232, 78, 20
+#define SCENE3D_PAL_FX_FIRE_MIDDLE       255, 156, 46
+#define SCENE3D_PAL_FX_FIRE_CORE         255, 236, 168
+#define SCENE3D_PAL_FX_FIRE_HALO         255, 130, 44 /* its glow */
+#define SCENE3D_PAL_FX_BILLOW_PALE       172, 168, 162 /* a billow of smoke */
+/* a big blast's streamers */
+#define SCENE3D_PAL_FX_STREAMER          176, 170, 164
+
+/* The small things on the plain look's ground, and the plain look's
+ * buildings' and ground's bits (scene3d_ground.c). Each goes with the
+ * plain look's colour of the ground or the walls it is on, which a skin's
+ * [Scene3d] section sets. */
+/* a tuft's foot, with Grass */
+#define SCENE3D_PAL_PLAIN_TUFT_LOW       56, 106, 44
+#define SCENE3D_PAL_PLAIN_TUFT_TIP       156, 196, 92 /* its tips */
+/* a reed's foot, with Swamp */
+#define SCENE3D_PAL_PLAIN_REED_LOW       84, 100, 50
+#define SCENE3D_PAL_PLAIN_REED_TIP       150, 150, 84 /* its tips */
+#define SCENE3D_PAL_PLAIN_STONE          138, 134, 126 /* a stone, with Rock */
+#define SCENE3D_PAL_PLAIN_PETAL_WHITE    244, 240, 226 /* a flower */
+#define SCENE3D_PAL_PLAIN_PETAL_YELLOW   240, 214, 96
+#define SCENE3D_PAL_PLAIN_PETAL_MAUVE    176, 150, 214
+#define SCENE3D_PAL_PLAIN_VENT           150, 148, 142 /* a vent on a roof */
+#define SCENE3D_PAL_PLAIN_SKYLIGHT       104, 116, 124 /* a skylight */
+#define SCENE3D_PAL_PLAIN_PANEL          160, 128, 96 /* a panel */
+#define SCENE3D_PAL_PLAIN_FLOOR          52, 104, 50 /* a forest's floor */
+#define SCENE3D_PAL_PLAIN_BLOCK_BRICK    150, 104, 80 /* rubble, with Wall */
+#define SCENE3D_PAL_PLAIN_BLOCK_STONE    156, 150, 142
+#define SCENE3D_PAL_PLAIN_BLOCK_DARK     118, 100, 88
+/* the pale lip of a cliff */
+#define SCENE3D_PAL_CLIFF_LIP            232, 226, 196
+/* white water round a shore's rock */
+#define SCENE3D_PAL_ROCK_FOAM            255, 255, 255
+#define SCENE3D_PAL_SHORE_ROCK           162, 157, 146 /* rocks along a shore */
+#define SCENE3D_PAL_SHORE_ROCK_COOL      125, 122, 114 /* their cooler side */
+
+/* The plain look's colours of the ground, the water and the buildings,
+ * built in (kBuiltIn in scene3d_ground.c), which a skin's [Scene3d] section
+ * replaces one by one. The miniature look's drawer measures what a skin
+ * changes against them. */
+#define SCENE3D_PAL_BASE_GRASS          104, 152, 70
+#define SCENE3D_PAL_BASE_SWAMP          92, 126, 92
+#define SCENE3D_PAL_BASE_RUBBLE         132, 118, 100
+#define SCENE3D_PAL_BASE_CRATER         124, 104, 76
+#define SCENE3D_PAL_BASE_CRATER_FLOOR   70, 56, 44
+#define SCENE3D_PAL_BASE_CRATER_RIM     172, 148, 108
+#define SCENE3D_PAL_BASE_ROAD           86, 90, 98
+#define SCENE3D_PAL_BASE_ROAD_LINES     214, 208, 182
+#define SCENE3D_PAL_BASE_PAVING         116, 112, 106
+#define SCENE3D_PAL_BASE_KERB           186, 182, 170
+#define SCENE3D_PAL_BASE_BASE_PAD       170, 166, 150
+#define SCENE3D_PAL_BASE_FOREST_FLOOR   62, 104, 52
+#define SCENE3D_PAL_BASE_FOREST_SHADE   26, 58, 36
+#define SCENE3D_PAL_BASE_ROCK           168, 152, 132
+#define SCENE3D_PAL_BASE_ROCK_FOOT      62, 56, 52
+#define SCENE3D_PAL_BASE_EARTH          116, 94, 68
+#define SCENE3D_PAL_BASE_RIVER          58, 132, 186
+#define SCENE3D_PAL_BASE_DEEP_SEA       20, 58, 124
+#define SCENE3D_PAL_BASE_SHORE          184, 170, 122
+#define SCENE3D_PAL_BASE_RIVER_BED      104, 118, 96
+#define SCENE3D_PAL_BASE_SEA_BED        34, 54, 84
+#define SCENE3D_PAL_BASE_WALL           172, 112, 82
+#define SCENE3D_PAL_BASE_WALL_FOOT      112, 78, 62
+#define SCENE3D_PAL_BASE_WALL_TOP       204, 192, 170
+#define SCENE3D_PAL_BASE_ROOF           192, 156, 116
+#define SCENE3D_PAL_BASE_HALF_WALL      146, 100, 76
+#define SCENE3D_PAL_BASE_HALF_WALL_TOP  168, 146, 124
+#define SCENE3D_PAL_BASE_BRIDGE_EDGE    168, 164, 154
+#define SCENE3D_PAL_BASE_BRIDGE_RAIL    206, 200, 186
+#define SCENE3D_PAL_BASE_BRIDGE_PIER    112, 108, 102
+#define SCENE3D_PAL_BASE_UNSEEN         44, 50, 58
 
 #endif /* SCENE3D_PALETTE_H */

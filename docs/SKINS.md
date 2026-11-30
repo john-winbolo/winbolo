@@ -851,24 +851,37 @@ boat.
 
 ### Trees
 
-A forest is drawn from four kinds of tree. For each kind you give two files:
-`tree_<n>.glb`, the whole tree, drawn close to, and `tree_<n>_far.glb`, its
-crown alone, which is drawn instead from further off and casts the tree's
-shadow at every distance. The game makes two more forms from the far crown
-itself: the crown on a plain trunk, for a forest's outer row, and its top
-half, for a forest's middle.
+A forest is drawn from up to ten kinds of tree. For each kind you give two
+files: `tree_<n>.glb` (`n` from 0 to 9), the whole tree, drawn close to, and
+`tree_<n>_far.glb`, its crown alone, which is drawn instead from further off
+and casts the tree's shadow at every distance. The game makes two more forms
+from the far crown itself: the crown on a plain trunk, for a forest's outer
+row, and its top half, for a forest's middle. The names are the ones skins
+have always used, so a skin made for four kinds of tree still loads as it
+did.
 
-- `tree_0.glb` and `tree_0_far.glb` must both be there for any tree to be
-  yours. `tree_1` to `tree_3` each come as a pair or not at all.
-- A kind of tree you leave out is one you gave, counting round: with
-  `tree_0` and `tree_1` only, kind 2 is `tree_0` and kind 3 is `tree_1`.
-- A whole tree may have at most 96 triangles, a far crown at most 24. A
-  forest plants thousands of trees.
+- Each kind stands on its own. A forest picks among four kinds, or as many
+  as your highest: with `tree_6.glb`, among seven. Every kind you leave out,
+  or whose whole tree is refused, is the built-in one: the plain look's
+  round tree, or in the miniature look (and with `Trees=Firs`) its fir or
+  broadleaf. So a skin may give two trees and have the rest built in.
+- A far crown that is missing or refused is made from the whole tree, where
+  that has no more triangles than a far crown may, and is the built-in far
+  crown of its kind otherwise. A far crown with no whole tree beside it is
+  refused, and its kind is built in.
+- A whole tree may have at most 256 triangles, a far crown at most 64: about
+  as many as the miniature look's own firs. A forest plants thousands of
+  trees.
 - Seen from straight above, the whole tree and the far crown must each cover
-  at least four fifths of what the built-in tree of the same kind covers, so
-  a forest still hides a tank in it.
-- Each file is held to the size rule against the built-in tree of its own
-  kind.
+  at least four fifths of what the built-in round tree or fir of the same
+  kind covers, whichever covers less, so a forest still hides a tank in it.
+- Each file is held to the size rule against the bigger of the built-in
+  round tree and fir of its own kind: a tree may stand as tall as a fir.
+- A part named for a tree's colour class in place of `team` takes that
+  colour of the palette (see [The palette](#the-palette)), times the part's
+  own colour: `leafdark`, `leaf`, `leaflight`, `wood` and `woodpale` are
+  `LeafDark`, `Leaf`, `LeafLight`, `Wood` and `WoodPale`, and a shade works as
+  it does on `team` (`leaves_leafdark_light_10`).
 - Every part of a whole tree sways as `leaves` and every part of a far crown
   as `leaves_far`, whatever it is named: a part made to sway keeps its own
   sway, and any other sways by its height as the built-in trees do. Every
@@ -878,9 +891,13 @@ half, for a forest's middle.
 - The far crown and the forms made from it are drawn with the whole tree's
   image only where `tree_<n>_far.glb` carries the very same image; otherwise
   they are drawn in their vertex colours, and the log says so once.
-- If any tree file is refused, or a pair has one file missing, every tree is
-  drawn built in, so a forest is never of two kinds. The log names the file
-  and says why.
+- A tree from your files falls whole when its square is shot down, in either
+  look. A built-in fir snaps off over a stump; a built-in round tree falls
+  whole.
+- `Scene3dExport --pieces mytheme` writes the miniature look's firs as
+  `mytheme/3d/tree_0.glb` to `tree_9.glb` with their far crowns, named for
+  the palette's colours, to start from; the Miniature skin carries them. It
+  writes the plain look's four round trees into `mytheme/3d-plain-trees`.
 
 ### The shell and the explosion
 
@@ -1439,6 +1456,65 @@ leave a clear edge a few pixels wide: the outermost pixels are not drawn.
 - The mark's glow is still drawn round an image, in the `NorthMark` or
   `SouthMark` colour; set `NorthMarkGlow=0` or `SouthMarkGlow=0` for none.
 
+### The look of the world
+
+`Look` in `[Scene3d]` picks one of the 3D view's two built-in looks: `Plain`,
+the one it has always had and the one with no `Look`, or `Miniature`, a
+painted tabletop model with brick houses, firs and ground cover. The quality
+the player picks decides only how much of a look is drawn. Two of the choices
+a look makes for itself a skin may make the other way:
+
+```ini
+[Scene3d]
+Look=Plain
+PaletteSky=On
+Trees=Firs
+```
+
+- `PaletteSky`, `On` or `Off`: whether the sky and the haze keep only the
+  palette's `SkyColour` of their colour, so that a strong blue does not stand
+  apart from an earthy ground. The miniature look does this and the plain
+  look does not; `On` asks for it in the plain look and `Off` turns it off in
+  the miniature look.
+- `Trees`, `Plain` or `Firs`: which built-in tree stands for each kind of
+  tree your skin does not give (see [Trees](#trees)): the plain look's round
+  trees, or the miniature look's firs, with the wood lying under them where
+  you give none. Each look has its own without it.
+
+### The palette
+
+`[Scene3dPalette]` names colours and numbers of the 3D view's palette, one
+entry each, and leaves the rest built in: `Grass=#5f6a3a`. The Miniature
+skin's `skin.ini` lists every entry with its built-in value, which is the
+place to start. Most are the miniature look's ground, buildings, trees and
+water; these are drawn in both looks, at every quality:
+
+- **Effects.** Explosions, flashes, fire and sparks (`FxFlash`, `FxFire`,
+  `FxEmber`, `FxSmoke`, `FxSoot`, `FxDebris`, `FxRing`, `FxMuzzleHot`,
+  `FxMuzzleWarm`, `FxFlame`, `FxFlameCore`, `FxFlameTip`, `FxSparkHot`,
+  `FxSparkWarm`, and at ultra quality `FxHeat0` to `FxHeat5`, the run from
+  dull red to white that fire cools along, `FxBlast...`, `FxFlash...` and
+  `FxFire...`); smoke (`FxSmokeHang`, `FxSmokePill`, `FxSmokePillDead`,
+  `FxSmokeHurtPale`, `FxSmokeHurtGrey`, `FxSmokeHurtBlack`, `FxBlastSmoke`,
+  `FxBlastSoot`, `FxGunSmoke`, `FxBurnSmoke`, `FxExhaust`, `FxBillowPale`,
+  `FxStreamer`); dust and what is thrown (`FxDust`, `FxMud`, `FxGrit`,
+  `FxDustRoad`, `FxDustEarth`, `FxDustFloor`, `FxBits...`, `FxLeafGreen`,
+  `FxLeafAutumn`, `FxChar`); water (`FxWake`, `FxWakeFoam`, `FxSpray`,
+  `FxSplashFoam`, `FxSplashSpray`, `FxSplashMist`, `FxRipple`,
+  `FxRippleTrough`); and the marks left on the ground (`TrackGrass`,
+  `TrackSwamp`, `TrackRubble`, `Tread`, `TreadFloor`, `TreadGrit`,
+  `TreadWet`, `Scorch`, `ScorchRich`).
+- **The plain look's small things and bits.** Tufts, reeds, stones and
+  flowers (`PlainTuftLow`, `PlainTuftTip`, `PlainReedLow`, `PlainReedTip`,
+  `PlainStone`, `PlainPetalWhite`, `PlainPetalYellow`, `PlainPetalMauve`),
+  what stands on roofs (`PlainVent`, `PlainSkylight`, `PlainPanel`), a
+  forest's floor (`PlainFloor`), broken blocks on rubble (`PlainBlockBrick`,
+  `PlainBlockStone`, `PlainBlockDark`) and the pale lip of a cliff
+  (`CliffLip`). Each goes with the plain look's colour of what it stands on,
+  which `[Scene3d]` sets (`Grass`, `Swamp`, `Rock`, `Wall`).
+- **Shores.** White water round a rock (`RockFoam`) and the rocks along a
+  shore (`ShoreRock`, `ShoreRockCool`).
+
 ### Trying a 3D skin
 
 **Pick it.** Choose the skin in Settings, under Display & Sound, Skin. Its 3D
@@ -1502,8 +1578,8 @@ tree built in, and a refused explosion stage every stage; a refused
 
 - The other effects: dust, exhaust and smoke puffs, fire, splashes, rings on
   water, wakes, sparks, flying bits of wall and tree, the scaffolding round a
-  building going up and the beam of light over a base. Only where some
-  of them come from (see
+  building going up and the beam of light over a base. Only their colours
+  (see [The palette](#the-palette)) and where some of them come from (see
   [Where things go on your models](#where-things-go-on-your-models)).
 - The aerial's own look: a skin can move it or leave it off.
 - The shape of the ground and of buildings, walls, bridges and water: only

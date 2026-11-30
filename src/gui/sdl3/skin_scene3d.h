@@ -67,6 +67,13 @@ extern "C" {
                                    models and colours */
 #define SKIN_LOOK_MINIATURE 1   /* "Miniature": a painted tabletop model */
 
+/* A switch in [Scene3d] (PaletteSky), and the built-in trees a skin picks
+   (Trees). */
+#define SKIN_SWITCH_OFF     0
+#define SKIN_SWITCH_ON      1
+#define SKIN_TREES_PLAIN    0   /* "Plain": the plain look's round trees */
+#define SKIN_TREES_FIRS     1   /* "Firs": the miniature look's firs */
+
 /* The ranges the numbers of [Scene3d] are held to. HazeDistance stops at
    1.5 because the 3D view draws the ground out to about 46 squares round what
    it looks at, and its haze, laid half as far again as it is built, is still
@@ -247,6 +254,13 @@ typedef struct SkinScene3d {
        (WallMaterial=Render and the rest; SCENE3D_MATSLOT_* in
        scene3d/scene3d_types.h), or SKIN_CHOICE_NONE for the built-in. */
     int32_t material[7];
+    /* Whether the sky and the haze are held to the palette's SkyColour
+       (PaletteSky Off or On, SKIN_SWITCH_*), and which of the built-in
+       trees stand in the forests (Trees Plain or Firs, SKIN_TREES_*), or
+       SKIN_CHOICE_NONE for the look's own: held and firs in the miniature
+       look, neither in the plain one. */
+    int32_t paletteSky;
+    int32_t trees;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
@@ -336,7 +350,8 @@ void skinScene3dClear(SkinScene3d *out);
  *   one of its entry's names (Look's are Plain and
  *   Miniature, FocusBlur's TopAndBottom, Off, Depth, Band
  *   and Close, each material's as scene3d_types.h lists
- *   them, matched without regard to case), leaves its
+ *   them, PaletteSky's Off and On and Trees' Plain and
+ *   Firs, matched without regard to case), leaves its
  *   entry as it was; a number outside its range is held to
  *   it. True
  *   when the key is one of [Scene3d]'s, whatever the value.

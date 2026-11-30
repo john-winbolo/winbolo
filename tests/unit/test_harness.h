@@ -5586,6 +5586,10 @@ int run_scene3d_skin_trees_limits(void);
 int run_scene3d_skin_trees_anchors(void);
 int run_scene3d_skin_trees_images(void);
 int run_scene3d_skin_trees_image_alpha(void);
+/* A skin's tree parts named for a colour class, and the miniature look's
+ * firs filling the variants a skin does not give (test_scene3d_skin_trees.c). */
+int run_scene3d_skin_trees_classes(void);
+int run_scene3d_ground_tree_fill(void);
 /* A skin's buildings: its [Scene3dBuildings] rules and its building pieces,
  * read by the skin and taken by the ground (test_scene3d_pieces.c). */
 int run_skin_scene3d_buildings(void);
@@ -5603,6 +5607,12 @@ int run_scene3d_ground_capture(void);
 int run_skin_scene3d_cover(void);
 int run_scene3d_ground_cover(void);
 int run_scene3d_cover_capture(void);
+/* The rest of a skin's world: its sky held to the palette, its trees, its
+ * effects' colours and the plain look's small things' colours
+ * (test_scene3d_world_look.c). */
+int run_skin_scene3d_world(void);
+int run_scene3d_effects_palette(void);
+int run_scene3d_ground_world(void);
 int run_scene3d_ground_tiles(void);
 int run_scene3d_ground_pill_under(void);
 int run_scene3d_ground_counts(void);

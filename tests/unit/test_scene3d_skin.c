@@ -339,17 +339,19 @@ int run_scene3d_skin_models(void) {
     /* The skin set less its eight tree files: 28 models, the shell and the
        explosion's eight stages, which joined the set, and the bird. */
     UT_CHECK_MSG(files == 38, "%d files", files);
-    /* tree_1 with no tree_0: the tree is the built-in, and the file is
-       refused for it, once. */
+    /* tree_1 alone, with no tree_0 and no far crown: variant 1 is the
+       skin's, its far crown made from it, and variant 0 is built in; the
+       file is read once and noted once, as used. */
     UT_CHECK(serve(&fake, modelOf(SCENE3D_MODEL_TREE, 1), 1.0f));
-    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) ==
-             SCENE3D_SKIN_BUILT_IN);
-    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) ==
+    scene3dSkinDrop(s);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 1, NULL) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(build(s, &got, SCENE3D_MODEL_TREE, 0, NULL) ==
              SCENE3D_SKIN_BUILT_IN);
     UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->asked == 1);
     UT_CHECK(fakeFind(&fake, "3d/tree_1.glb", false)->notes == 1 &&
-             fakeFind(&fake, "3d/tree_1.glb", false)->refused);
-    UT_CHECK(builtIn(&want, SCENE3D_MODEL_TREE, 1, NULL));
+             !fakeFind(&fake, "3d/tree_1.glb", false)->refused);
+    UT_CHECK(builtIn(&want, SCENE3D_MODEL_TREE, 0, NULL));
     UT_CHECK(meshSame(&got, &want));
 done:
     scene3dSkinDestroy(s);
@@ -399,10 +401,10 @@ int run_scene3d_skin_built_in(void) {
     }
     /* Every file of the set but the pillbox's stages past 0 and the
      * explosion's past 0, which are not asked for once stage 0 is found
-     * missing: of the 46 files, 38 models (the shell, the explosion's eight
-     * stages and the bird joined the set) and the 8 tree files, which a tree
-     * asks for together. */
-    UT_CHECK_MSG(fake.count == 46 - SCENE3D_PILL_DAMAGE_MAX -
+     * missing: of the 58 files, 38 models (the shell, the explosion's eight
+     * stages and the bird joined the set) and the 20 tree files, which a
+     * tree asks for together. */
+    UT_CHECK_MSG(fake.count == 58 - SCENE3D_PILL_DAMAGE_MAX -
                                    (SCENE3D_EXPLOSION_STAGES - 1),
                  "%d files asked for", fake.count);
     UT_CHECK(fakeFind(&fake, "3d/explosion_1.glb", false) == NULL);

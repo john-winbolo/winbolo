@@ -303,6 +303,12 @@ typedef struct Scene3dGpuFrame {
 #define SCENE3D_FRAME_SIGHT_LINE   0x10000u /* a thin line round what is in
                                                sight, medium quality and up,
                                                in a finished frame */
+#define SCENE3D_FRAME_SKY_HELD     0x20000u /* the sky and the haze held to
+                                               the palette's SkyColour in any
+                                               look */
+#define SCENE3D_FRAME_SKY_FREE     0x40000u /* and not held, even in the
+                                               miniature look, where they are
+                                               held otherwise */
 
 /* Scene3dGpuDraw.flags */
 #define SCENE3D_DRAW_TWO_SIDED 0x1u /* draw back faces too (cut-out sprites) */

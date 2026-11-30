@@ -217,7 +217,7 @@ typedef struct Scene3dFragmentUniforms {
 typedef struct Scene3dPaletteUniforms {
   /* The miniature look's palette: each colour 0..1 and its lightness; and
    * the colours times fixed numbers the shader takes (SCENE3D_PALS_*). */
-  float palette[SCENE3D_PAL_COLOURS][4];
+  float palette[SCENE3D_PAL_SHADER_COLOURS][4];
   float paletteScaled[SCENE3D_PAL_SCALED][4];
   /* The palette's numbers, four to a row, then DustSpare less a tenth and
    * plus a tenth. */
@@ -287,7 +287,7 @@ static void scene3dFillPalette(Scene3dPaletteUniforms *fu,
                                const Scene3dPalette *palette) {
   float (*out)[4] = fu->palette;
   float (*scaled)[4] = fu->paletteScaled;
-  for (int i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+  for (int i = 0; i < SCENE3D_PAL_SHADER_COLOURS; i++) {
     for (int c = 0; c < 3; c++) {
       out[i][c] = (float)palette->colour[i][c] / 255.0f;
     }
@@ -2882,9 +2882,10 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     quality = SCENE3D_QUALITY_HIGH;
   }
   /* In the miniature look the frame is drawn with its sky and haze held to
-   * the palette. */
+   * the palette, and in any look a skin asks for it in. */
   Scene3dGpuFrame held;
-  if (gpu->miniature) {
+  if ((gpu->miniature && !(frame->flags & SCENE3D_FRAME_SKY_FREE)) ||
+      (frame->flags & SCENE3D_FRAME_SKY_HELD)) {
     held = *frame;
     scene3dUltraSky(&held, gpu->palette);
     frame = &held;

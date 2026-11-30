@@ -318,11 +318,19 @@ int scene3dPieceCoverKind(int piece);
   X(LOW,   "low")                   \
   X(TIP,   "tip")                   \
   X(RISE,  "rise")                  \
-  X(INNER, "inner")
+  X(INNER, "inner")                 \
+  X(LEAFDARK,  "leafdark")          \
+  X(LEAF,      "leaf")              \
+  X(LEAFLIGHT, "leaflight")         \
+  X(WOOD,      "wood")              \
+  X(WOODPALE,  "woodpale")
 
 /* The first of the classes of ground cover (Ground cover, above); a
  * building's piece takes these as its own class. */
 #define SCENE3D_PIECE_CLASS_COVER SCENE3D_PIECE_CLASS_LOW
+/* The classes of a skin's tree file (scene3d_skin.h, Trees): each the
+ * palette's colour of that name (LeafDark, Leaf, LeafLight, Wood, WoodPale). */
+#define SCENE3D_PIECE_CLASS_TREE SCENE3D_PIECE_CLASS_LEAFDARK
 
 enum {
   SCENE3D_PIECE_CLASS_TEAM = 0,

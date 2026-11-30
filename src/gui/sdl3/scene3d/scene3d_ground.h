@@ -409,6 +409,13 @@ typedef struct Scene3dGroundSeen {
      ways otherwise: scene3dGroundSeenSetCover. */
   uint8_t              haveCover;
   Scene3dCover         cover;
+  /* Which built-in trees its chunks' forests have, SCENE3D_TREES_*; 0, as
+     a zeroed record has, for the look's own: scene3dGroundSeenSetTrees. */
+  uint8_t              trees;
+  /* How many kinds of tree its forests pick between, the skin's count or 0,
+     as a zeroed record has, for the built-in SCENE3D_TREE_VARIANTS:
+     scene3dGroundSeenSetTrees. */
+  uint8_t              treeSlots;
   /* The building pieces its chunks take from the skin's model builder
      (modelFn), all 0, as a zeroed record has, for none:
      scene3dGroundSeenSetPieces. */
@@ -486,6 +493,34 @@ void scene3dGroundSetBuildings(const Scene3dBuildings *buildings);
 bool scene3dGroundSeenSetCover(Scene3dGroundSeen *seen,
                                const Scene3dCover *cover);
 void scene3dGroundSetCover(const Scene3dCover *cover);
+
+/* Which of the built-in trees stand in the forests of the chunks built with
+ * this record for each variant the model builder gives the built-in tree
+ * for: the look's own (SCENE3D_TREES_OWN: firs in the miniature look, the
+ * round trees in the plain one, which builds every chunk exactly as before),
+ * the plain look's round trees (SCENE3D_TREES_PLAIN) or the miniature look's
+ * firs (SCENE3D_TREES_FIRS), with the wood lying under them where every
+ * variant is built in; and how many variants its forests pick between,
+ * `slots`, SCENE3D_TREE_VARIANTS to SCENE3D_TREE_SLOTS (a skin's count,
+ * scene3dSkinTreeSlots). A reset keeps both. True when either is not what it
+ * was, and every chunk built with the record is then out of date.
+ * scene3dGroundSetTrees is the same for chunks built with no record. */
+#define SCENE3D_TREES_OWN   0
+#define SCENE3D_TREES_PLAIN 1
+#define SCENE3D_TREES_FIRS  2
+bool scene3dGroundSeenSetTrees(Scene3dGroundSeen *seen, int trees, int slots);
+void scene3dGroundSetTrees(int trees, int slots);
+
+/* The miniature look's own tree of variant `slot` (0 to SCENE3D_TREE_SLOTS
+ * - 1) in one of the forms of a model tree: 0 whole, 1 its far crown, 2 that
+ * crown on a trunk, 3 its top, standing at the origin facing north at a
+ * scale of 1, coloured by palette (NULL the built-in one). A fir, or for one
+ * variant in five a broadleaf. It is what the forest builds where a skin
+ * gives some of its trees and the rest are built in, in the miniature look
+ * (or with SCENE3D_TREES_FIRS), and what Scene3dExport --pieces writes as a
+ * skin's tree files. */
+bool scene3dGroundFirTree(Scene3dMesh *out, int slot, int form,
+                          const Scene3dPalette *palette);
 
 /* The building pieces a skin gives (scene3d_pieces.h) that the painted
  * chunks built with this record build through its model builder
@@ -599,6 +634,12 @@ typedef struct Scene3dGroundTree {
 #define SCENE3D_TREES_PER_SQUARE 4
 int scene3dGroundTreesAt(int mx, int my,
                          Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
+/* The same with the variants among `slots` kinds of tree
+ * (SCENE3D_TREE_VARIANTS to SCENE3D_TREE_SLOTS), as a skin's trees have
+ * them (scene3dSkinTreeSlots); scene3dGroundTreesAt picks among the chunk's
+ * being built, or the built-in four outside a build. */
+int scene3dGroundTreesAtIn(int slots, int mx, int my,
+                           Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
 /* Whether chunks are built with the small things that stand on open ground:
  * tufts and a few flowers on grass, reeds in swamp, stones at a cliff's
@@ -632,6 +673,8 @@ bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my);
  * and wider than it stands at a forest's edge. Always three. */
 int scene3dGroundRoofTreesAt(int mx, int my,
                              Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
+int scene3dGroundRoofTreesAtIn(int slots, int mx, int my,
+                               Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]);
 
 /* Felled trees in the miniature look. The trees a forest square stood with in
  * the miniature look, for a square whose trees have just gone (so om is the map

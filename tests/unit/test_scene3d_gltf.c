@@ -1338,7 +1338,8 @@ static void moveMesh(Scene3dMesh *out, const Scene3dMesh *in, float scale,
 }
 
 /* Every built-in stands in for itself; one under half its size, half as big
- * again, or moved two squares east does not. The shell, the explosion's
+ * again (for a tree, which may be as big as a fir, two and a half times),
+ * or moved two squares east does not. The shell, the explosion's
  * stages and the bird are held to a looser rule
  * (run_scene3d_gltf_size_effects), which takes those three, so for them it
  * is one a fifth of its size, two and a half times as big, or moved three
@@ -1347,7 +1348,8 @@ int run_scene3d_gltf_size_check(void) {
     static const struct {
         float scale, east;
     } kWrong[] = { { 0.4f, 0.0f }, { 1.5f, 0.0f }, { 1.0f, 2.0f } },
-      kWrongEffect[] = { { 0.2f, 0.0f }, { 2.5f, 0.0f }, { 1.0f, 3.0f } };
+      kWrongEffect[] = { { 0.2f, 0.0f }, { 2.5f, 0.0f }, { 1.0f, 3.0f } },
+      kWrongTree[] = { { 0.4f, 0.0f }, { 2.5f, 0.0f }, { 1.0f, 2.0f } };
     Scene3dMesh built, moved;
     const char *why = NULL;
     int rc = 0, i, w;
@@ -1366,8 +1368,16 @@ int run_scene3d_gltf_size_check(void) {
             bool effect = model->what == SCENE3D_MODEL_SHELL ||
                           model->what == SCENE3D_MODEL_EXPLOSION ||
                           model->what == SCENE3D_MODEL_BIRD;
-            float scale = effect ? kWrongEffect[w].scale : kWrong[w].scale;
-            float east = effect ? kWrongEffect[w].east : kWrong[w].east;
+            /* A tree may be as big as the miniature look's fir of its
+               variant, which stands taller than the round one. */
+            bool tree = model->what == SCENE3D_MODEL_TREE ||
+                        model->what == SCENE3D_GLTF_TREE_FAR;
+            float scale = effect ? kWrongEffect[w].scale
+                          : tree ? kWrongTree[w].scale
+                                 : kWrong[w].scale;
+            float east = effect ? kWrongEffect[w].east
+                         : tree ? kWrongTree[w].east
+                                : kWrong[w].east;
             moveMesh(&moved, &built, scale, east);
             why = NULL;
             UT_CHECK_MSG(!scene3dGltfSizeCheck(&moved, model->what, model->param, &why),

@@ -38,6 +38,27 @@
 
 static const uint8_t kGrey[4] = { 128, 128, 128, 255 };
 
+/* The palette's colours (scene3d_palette.h) the effects are built in, each
+ * with an alpha of 255: the palette scene3dModelSetPalette last gave, the
+ * built-in one before that. */
+static uint8_t gFxColour[SCENE3D_PAL_COLOURS][4];
+static bool gFxReady = false;
+
+void scene3dModelSetPalette(const Scene3dPalette *palette) {
+  const Scene3dPalette *use = palette != NULL ? palette : &kScene3dPaletteBuiltIn;
+  int i;
+  for (i = 0; i < SCENE3D_PAL_COLOURS; i++) {
+    memcpy(gFxColour[i], use->colour[i], 3);
+    gFxColour[i][3] = 255;
+  }
+  gFxReady = true;
+}
+
+static const uint8_t *fxColour(int i) {
+  if (!gFxReady) scene3dModelSetPalette(NULL);
+  return gFxColour[i];
+}
+
 static void setRgb(uint8_t out[4], int r, int g, int b) {
   out[0] = (uint8_t)r;
   out[1] = (uint8_t)g;
@@ -2915,13 +2936,13 @@ bool scene3dModelShell(Scene3dMesh *out) {
 }
 
 bool scene3dModelExplosion(Scene3dMesh *out, int stage) {
-  static const uint8_t kFlash[4] = { 255, 250, 214, 255 };
-  static const uint8_t kFire[4] = { 255, 164, 48, 255 };
-  static const uint8_t kEmber[4] = { 206, 76, 30, 255 };
-  static const uint8_t kSmoke[4] = { 150, 144, 138, 255 };
-  static const uint8_t kSoot[4] = { 74, 70, 70, 255 };
-  static const uint8_t kDebris[4] = { 58, 50, 44, 255 };
-  static const uint8_t kRing[4] = { 255, 236, 190, 255 };
+  const uint8_t *kFlash = fxColour(SCENE3D_PALI_FX_FLASH);
+  const uint8_t *kFire = fxColour(SCENE3D_PALI_FX_FIRE);
+  const uint8_t *kEmber = fxColour(SCENE3D_PALI_FX_EMBER);
+  const uint8_t *kSmoke = fxColour(SCENE3D_PALI_FX_SMOKE);
+  const uint8_t *kSoot = fxColour(SCENE3D_PALI_FX_SOOT);
+  const uint8_t *kDebris = fxColour(SCENE3D_PALI_FX_DEBRIS);
+  const uint8_t *kRing = fxColour(SCENE3D_PALI_FX_RING);
   /* Where the spikes point and where the smoke goes: spread round the
      compass and tipped up, the same every time. */
   static const float kRay[7][3] = {
@@ -3074,8 +3095,8 @@ bool scene3dModelPuff(Scene3dMesh *out, const uint8_t colour[4], int stage) {
 }
 
 bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {
-  static const uint8_t kHot[4] = { 255, 252, 224, 255 };
-  static const uint8_t kWarm[4] = { 255, 190, 70, 255 };
+  const uint8_t *kHot = fxColour(SCENE3D_PALI_FX_MUZZLE_HOT);
+  const uint8_t *kWarm = fxColour(SCENE3D_PALI_FX_MUZZLE_WARM);
   /* Forward, and four ways out to the sides. */
   static const float kRay[5][3] = {
     { 0.0f, 0.0f, -1.0f },   { 0.55f, 0.20f, -0.55f }, { -0.55f, 0.20f, -0.55f },
@@ -3110,8 +3131,8 @@ bool scene3dModelMuzzleFlash(Scene3dMesh *out, int stage) {
 }
 
 bool scene3dModelSplash(Scene3dMesh *out, int stage) {
-  static const uint8_t kSpray[4] = { 238, 246, 252, 255 };
-  static const uint8_t kFoam[3] = { 232, 242, 250 };
+  const uint8_t *kSpray = fxColour(SCENE3D_PALI_FX_SPRAY);
+  const uint8_t *kFoam = fxColour(SCENE3D_PALI_FX_SPLASH_FOAM);
   static const float kDrop[6][2] = {
     { 0.95f, 0.20f }, { -0.70f, 0.60f }, { 0.25f, 0.95f },
     { -0.40f, -0.90f }, { 0.70f, -0.65f }, { -0.95f, -0.15f }
@@ -3163,9 +3184,9 @@ bool scene3dModelSplash(Scene3dMesh *out, int stage) {
 }
 
 bool scene3dModelFlame(Scene3dMesh *out, int stage) {
-  static const uint8_t kCore[4] = { 255, 236, 150, 255 };
-  static const uint8_t kFire[4] = { 255, 150, 40, 255 };
-  static const uint8_t kTip[4] = { 232, 84, 26, 255 };
+  const uint8_t *kCore = fxColour(SCENE3D_PALI_FX_FLAME_CORE);
+  const uint8_t *kFire = fxColour(SCENE3D_PALI_FX_FLAME);
+  const uint8_t *kTip = fxColour(SCENE3D_PALI_FX_FLAME_TIP);
   /* How tall each stage stands and which way its tip leans: a flicker. */
   static const float kTall[SCENE3D_FLAME_STAGES] = { 0.30f, 0.38f, 0.26f,
                                                      0.34f };
@@ -3223,8 +3244,8 @@ bool scene3dModelDebris(Scene3dMesh *out, const uint8_t colour[4], int stage) {
 }
 
 bool scene3dModelRipple(Scene3dMesh *out, int param) {
-  static const uint8_t kWhite[3] = { 236, 244, 250 };
-  static const uint8_t kTrough[3] = { 44, 74, 98 };
+  const uint8_t *kWhite = fxColour(SCENE3D_PALI_FX_RIPPLE);
+  const uint8_t *kTrough = fxColour(SCENE3D_PALI_FX_RIPPLE_TROUGH);
   /* Out from the middle: calm water, a fainter ring behind the first, a
      darker trough, the bright leading crest and its soft outer edge. */
   static const float kRad[5] = { 0.30f, 0.50f, 0.66f, 0.86f, 1.04f };
@@ -3340,8 +3361,8 @@ bool scene3dModelScaffold(Scene3dMesh *out, int param) {
 }
 
 bool scene3dModelSparks(Scene3dMesh *out, int stage) {
-  static const uint8_t kHot[4] = { 255, 246, 200, 255 };
-  static const uint8_t kWarm[4] = { 255, 176, 60, 255 };
+  const uint8_t *kHot = fxColour(SCENE3D_PALI_FX_SPARK_HOT);
+  const uint8_t *kWarm = fxColour(SCENE3D_PALI_FX_SPARK_WARM);
   /* Out and up, each its own way, the same every time. */
   static const float kFly[6][3] = {
     { 0.90f, 0.70f, 0.20f },   { -0.75f, 0.85f, 0.35f }, { 0.20f, 1.00f, -0.80f },
@@ -3396,10 +3417,9 @@ static float clampUnit(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; 
 
 /* The colour of fire `heat` hot, 0 (dull red) to 1 (white). */
 static void heatColour(uint8_t out[4], float heat) {
-  static const uint8_t kRamp[6][4] = {
-    { 96, 24, 8, 255 },     { 176, 50, 14, 255 },  { 238, 100, 26, 255 },
-    { 255, 154, 46, 255 },  { 255, 210, 110, 255 }, { 255, 248, 228, 255 }
-  };
+  const uint8_t *kRamp[6];
+  int i;
+  for (i = 0; i < 6; i++) kRamp[i] = fxColour(SCENE3D_PALI_FX_HEAT_0 + i);
   float f = clampUnit(heat) * 5.0f;
   int k = (int)f;
   if (k >= 5) {
@@ -3594,14 +3614,14 @@ bool scene3dModelBlast(Scene3dMesh *out, int form, int variant, int stage) {
     0.0f, 0.02f, 0.05f, 0.09f, 0.15f, 0.22f, 0.30f, 0.39f
   };
   static const float kRing[4] = { 0.26f, 0.60f, 0.92f, 1.10f };
-  static const uint8_t kDust[4] = { 156, 134, 106, 255 };
-  static const uint8_t kDustOld[4] = { 138, 126, 112, 255 };
-  static const uint8_t kSmokeNew[4] = { 118, 96, 80, 255 };
-  static const uint8_t kSmokeOld[4] = { 142, 132, 122, 255 };
-  static const uint8_t kSoot[4] = { 58, 50, 46, 255 };
-  static const uint8_t kHalo[4] = { 255, 222, 160, 255 };
-  static const uint8_t kRingHot[4] = { 255, 214, 150, 255 };
-  static const uint8_t kRingDust[4] = { 198, 178, 148, 255 };
+  const uint8_t *kDust = fxColour(SCENE3D_PALI_FX_BLAST_DUST);
+  const uint8_t *kDustOld = fxColour(SCENE3D_PALI_FX_BLAST_DUST_OLD);
+  const uint8_t *kSmokeNew = fxColour(SCENE3D_PALI_FX_BLAST_SMOKE_NEW);
+  const uint8_t *kSmokeOld = fxColour(SCENE3D_PALI_FX_BLAST_SMOKE_OLD);
+  const uint8_t *kSoot = fxColour(SCENE3D_PALI_FX_BLAST_SOOT_DARK);
+  const uint8_t *kHalo = fxColour(SCENE3D_PALI_FX_BLAST_HALO);
+  const uint8_t *kRingHot = fxColour(SCENE3D_PALI_FX_BLAST_RING_HOT);
+  const uint8_t *kRingDust = fxColour(SCENE3D_PALI_FX_BLAST_RING_DUST);
   bool big = form == SCENE3D_BLAST_BIG;
   int lobes = big ? 11 : 9, columns = big ? 9 : 7, dusts = big ? 5 : 4;
   float grow = big ? 1.15f : 1.0f;
@@ -3938,11 +3958,11 @@ static bool addJet(Scene3dMesh *out, const float dir[3], float length,
  * swept a little back; and a white heart. It shrinks, shortens and cools
  * with its stage. The smoke it leaves is the entity builder's. */
 static bool flashFull(Scene3dMesh *out, int stage) {
-  static const uint8_t kCore[4] = { 255, 248, 214, 255 };
-  static const uint8_t kSheath[4] = { 255, 176, 70, 255 };
-  static const uint8_t kBurst[4] = { 255, 136, 40, 255 };
-  static const uint8_t kJet[4] = { 255, 206, 120, 255 };
-  static const uint8_t kWhite[4] = { 255, 253, 244, 255 };
+  const uint8_t *kCore = fxColour(SCENE3D_PALI_FX_FLASH_CORE);
+  const uint8_t *kSheath = fxColour(SCENE3D_PALI_FX_FLASH_SHEATH);
+  const uint8_t *kBurst = fxColour(SCENE3D_PALI_FX_FLASH_BURST);
+  const uint8_t *kJet = fxColour(SCENE3D_PALI_FX_FLASH_JET);
+  const uint8_t *kWhite = fxColour(SCENE3D_PALI_FX_FLASH_WHITE);
   static const float kSize[SCENE3D_MUZZLE_FLASH_STAGES] = { 1.0f, 0.78f, 0.48f };
   static const float kLong[SCENE3D_MUZZLE_FLASH_STAGES] = { 1.0f, 0.85f, 0.45f };
   float size, len, cool, dir[3];
@@ -4012,8 +4032,8 @@ static bool flashFull(Scene3dMesh *out, int stage) {
  * (SCENE3D_FLASH_GROUND + stage): a warm glow lying on the ground round the
  * origin and dust kicked up off it, low and wide. */
 static bool flashGround(Scene3dMesh *out, int stage) {
-  static const uint8_t kGlow[4] = { 255, 186, 104, 255 };
-  static const uint8_t kKicked[4] = { 178, 160, 128, 255 };
+  const uint8_t *kGlow = fxColour(SCENE3D_PALI_FX_FLASH_GLOW);
+  const uint8_t *kKicked = fxColour(SCENE3D_PALI_FX_FLASH_KICKED);
   bool ok;
   int i;
   float t;
@@ -4038,9 +4058,9 @@ static bool flashGround(Scene3dMesh *out, int stage) {
 /* The splash at ultra quality: SCENE3D_SPLASH_FULL + stage, or for a tank
  * going down SCENE3D_SPLASH_BIG + stage. */
 static bool splashFull(Scene3dMesh *out, bool big, int stage) {
-  static const uint8_t kSpray[4] = { 238, 245, 252, 255 };
-  static const uint8_t kMist[4] = { 226, 236, 244, 255 };
-  static const uint8_t kFoam[3] = { 232, 242, 250 };
+  const uint8_t *kSpray = fxColour(SCENE3D_PALI_FX_SPLASH_SPRAY);
+  const uint8_t *kMist = fxColour(SCENE3D_PALI_FX_SPLASH_MIST);
+  const uint8_t *kFoam = fxColour(SCENE3D_PALI_FX_SPLASH_FOAM);
   float t, time, tall, grow = big ? 1.4f : 1.0f;
   uint32_t first;
   bool ok = true;
@@ -4122,10 +4142,10 @@ static bool splashFull(Scene3dMesh *out, bool big, int stage) {
  * inside another, each soft at its tip, over a glow, and now and then a
  * tongue torn off above. */
 static bool flameFull(Scene3dMesh *out, int stage) {
-  static const uint8_t kOuter[4] = { 232, 78, 20, 255 };
-  static const uint8_t kMiddle[4] = { 255, 156, 46, 255 };
-  static const uint8_t kCore[4] = { 255, 236, 168, 255 };
-  static const uint8_t kHalo[4] = { 255, 130, 44, 255 };
+  const uint8_t *kOuter = fxColour(SCENE3D_PALI_FX_FIRE_OUTER);
+  const uint8_t *kMiddle = fxColour(SCENE3D_PALI_FX_FIRE_MIDDLE);
+  const uint8_t *kCore = fxColour(SCENE3D_PALI_FX_FIRE_CORE);
+  const uint8_t *kHalo = fxColour(SCENE3D_PALI_FX_FIRE_HALO);
   static const float kTall[SCENE3D_FLAME_STAGES] = { 0.42f, 0.52f, 0.37f,
                                                      0.47f };
   static const float kLean[SCENE3D_FLAME_STAGES][2] = {
@@ -4311,7 +4331,7 @@ static bool puffFire(Scene3dMesh *out, const uint8_t colour[4], int stage,
  * radius of 1 round the origin: four soft lobes in `colour`, darker
  * underneath, which thin, spread and pale with the stage. */
 static bool puffBillow(Scene3dMesh *out, const uint8_t colour[4], int stage) {
-  static const uint8_t kPale[4] = { 172, 168, 162, 255 };
+  const uint8_t *kPale = fxColour(SCENE3D_PALI_FX_BILLOW_PALE);
   float t, alpha;
   uint8_t col[4], low[4], high[4];
   bool ok = true;
@@ -4378,7 +4398,7 @@ static void streamerAt(float out[3], uint32_t h, float time, float ground) {
  * line of smoke along the way it came, which spreads and fades. Nothing
  * goes under SCENE3D_STREAMER_GROUND. */
 static bool streamersFlying(Scene3dMesh *out, int stage) {
-  static const uint8_t kTrail[4] = { 176, 170, 164, 255 };
+  const uint8_t *kTrail = fxColour(SCENE3D_PALI_FX_STREAMER);
   const int segs = 5;
   float time;
   bool ok = true;

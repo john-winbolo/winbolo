@@ -907,8 +907,11 @@ static void shotReadLook(const char *folder) {
   scene3dLookSetCover(&gLook, &cover);
   scene3dGroundSetColours(scene3dLookGround(&gLook));
   scene3dGroundSetPalette(scene3dLookPalette(&gLook));
+  scene3dModelSetPalette(scene3dLookPalette(&gLook));
+  scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
   scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
   scene3dGroundSetCover(scene3dLookCover(&gLook));
+  scene3dGroundSetTrees(gLook.trees, SCENE3D_TREE_VARIANTS);
   if (skinScene3dCoverCount(&cover) > 0) {
     printf("skin: %d entr%s from [Scene3dCover]\n",
            skinScene3dCoverCount(&cover),
@@ -4576,8 +4579,19 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
      effects too. */
   scene3dEntitiesSetSkinBurstsIn(NULL,
                                  gSkin != NULL && scene3dSkinBursts(gSkin));
-  scene3dEntitiesSetSkinTreesIn(NULL,
-                                gSkin != NULL && scene3dSkinTrees(gSkin, NULL));
+  {
+    uint32_t given = 0u;
+    int slots;
+    /* The skin's trees' colour classes take the look's palette. */
+    scene3dSkinSetPalette(gSkin, scene3dLookPalette(&gLook));
+    slots = scene3dSkinTreeSlots(gSkin, &given);
+    scene3dGroundSetTrees(gLook.trees, slots);
+    scene3dEntitiesSetTreesIn(
+        NULL, slots, given,
+        gLook.trees == SCENE3D_TREES_FIRS ||
+            (gLook.trees == SCENE3D_TREES_OWN &&
+             gLook.style == SCENE3D_STYLE_MINIATURE));
+  }
   if (o->quality == SCENE3D_QUALITY_ULTRA) {
     scene3dEntitiesSetQuality(SCENE3D_QUALITY_ULTRA);
   }

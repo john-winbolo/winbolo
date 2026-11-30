@@ -5263,6 +5263,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # A skin's ground cover: its [Scene3dCover] ways and its cover pieces,
     # taken by the ground, and the built-in cover built as pieces.
     tests/unit/test_scene3d_cover.c
+    # The rest of a skin's world: its sky, its trees and its effects'
+    # colours.
+    tests/unit/test_scene3d_world_look.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/skin_scene3d.c
     src/gui/sdl3/gfx_settings.c
@@ -8770,6 +8773,8 @@ set(_unit_test_names
     scene3d_skin_trees_anchors
     scene3d_skin_trees_images
     scene3d_skin_trees_image_alpha
+    scene3d_skin_trees_classes
+    scene3d_ground_tree_fill
     skin_scene3d_buildings
     scene3d_pieces_skin
     scene3d_ground_pieces
@@ -8779,6 +8784,9 @@ set(_unit_test_names
     skin_scene3d_cover
     scene3d_ground_cover
     scene3d_cover_capture
+    skin_scene3d_world
+    scene3d_effects_palette
+    scene3d_ground_world
     scene3d_ground_tiles
     scene3d_ground_pill_under
     scene3d_ground_counts

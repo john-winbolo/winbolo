@@ -1236,6 +1236,14 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   if (scene3dGroundSeenSetPalette(v->seen, scene3dLookPalette(&v->look))) {
     viewDropChunks(v);
   }
+  /* And in the effects: the entity builder colours its dust, smoke and
+   * marks from it as it builds, and the effects' models are built in it,
+   * so those built so far are built again. */
+  scene3dEntitiesSetPaletteIn(v->entities, scene3dLookPalette(&v->look));
+  scene3dModelSetPalette(scene3dLookPalette(&v->look));
+  viewDropModels(v);
+  /* And in the skin's trees' colour classes, which are read again. */
+  scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
   /* And the rules its buildings are laid out by. */
   if (scene3dGroundSeenSetBuildings(v->seen,
                                     scene3dLookBuildings(&v->look))) {
@@ -1243,6 +1251,11 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   }
   /* And how its ground cover grows. */
   if (scene3dGroundSeenSetCover(v->seen, scene3dLookCover(&v->look))) {
+    viewDropChunks(v);
+  }
+  /* And which built-in trees stand in its forests. */
+  if (scene3dGroundSeenSetTrees(v->seen, v->look.trees,
+                                scene3dSkinTreeSlots(v->skin, NULL))) {
     viewDropChunks(v);
   }
   /* How the ground's images repeat is the drawer's alone. */
@@ -2437,8 +2450,21 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
     scene3dEntitiesSetDamageIn(v->entities, v->playerDamage, MAX_TANKS);
     /* A skin's explosion is drawn as it is, at any quality. */
     scene3dEntitiesSetSkinBurstsIn(v->entities, scene3dSkinBursts(v->skin));
-    scene3dEntitiesSetSkinTreesIn(v->entities,
-                                  scene3dSkinTrees(v->skin, NULL));
+    /* The skin's trees, each variant it gives from its files and the rest
+     * built in: the forests pick among as many, and the felled ones fall
+     * as their kind does. */
+    {
+      uint32_t given = 0u;
+      int slots = scene3dSkinTreeSlots(v->skin, &given);
+      if (scene3dGroundSeenSetTrees(v->seen, v->look.trees, slots)) {
+        viewDropChunks(v);
+      }
+      scene3dEntitiesSetTreesIn(
+          v->entities, slots, given,
+          v->look.trees == SCENE3D_TREES_FIRS ||
+              (v->look.trees == SCENE3D_TREES_OWN &&
+               v->look.style == SCENE3D_STYLE_MINIATURE));
+    }
     /* The camera is placed after the build, from what it places, so the
      * builder goes by where the eye was in the last frame. */
     scene3dEntitiesSetEyeIn(v->entities, v->haveLast ? v->camera.eye : NULL);
@@ -3019,6 +3045,8 @@ static bool viewDrawSquarePicture(Scene3dView *v, ViewSquarePicture *p,
   scene3dGroundSeenSetPalette(seen, scene3dLookPalette(&v->look));
   scene3dGroundSeenSetBuildings(seen, scene3dLookBuildings(&v->look));
   scene3dGroundSeenSetCover(seen, scene3dLookCover(&v->look));
+  scene3dGroundSeenSetTrees(seen, v->look.trees,
+                            scene3dSkinTreeSlots(v->skin, NULL));
   scene3dGroundSeenSetPieces(seen, &v->seen->pieces);
   scene3dGroundSeenSetModels(seen,
                              miniature ? scene3dSkinBuildModelFull

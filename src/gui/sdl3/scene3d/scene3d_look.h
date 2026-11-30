@@ -86,7 +86,15 @@
  *  And the look of the world (Look, SCENE3D_STYLE_* in
  *  scene3d_gpu.h): Plain, the built-in, or Miniature, the
  *  painted tabletop model. The quality only decides how much
- *  of a look is drawn.
+ *  of a look is drawn. And two choices a look makes that a
+ *  skin may make the other way:
+ *    PaletteSky  On holds the sky and the haze to the
+ *                palette's SkyColour (SCENE3D_FRAME_SKY_HELD),
+ *                as the miniature look does; Off does not, in
+ *                either look (SCENE3D_FRAME_SKY_FREE)
+ *    Trees       Plain, the plain look's round trees, or Firs,
+ *                the miniature look's (SCENE3D_TREES_* in
+ *                scene3d_ground.h)
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -169,6 +177,9 @@ typedef struct Scene3dLook {
    * built-in. */
   bool                 haveCover;
   Scene3dCover         cover;
+  /* Which built-in trees stand in its forests (Trees): SCENE3D_TREES_*, the
+   * look's own for SCENE3D_TREES_OWN. */
+  uint8_t              trees;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north

@@ -62,6 +62,7 @@
 #include "scene3d_gpu.h"
 #include "scene3d_ground.h"
 #include "scene3d_mesh.h"
+#include "scene3d_palette.h"
 
 #define TWO_PI_F 6.28318530718f
 
@@ -402,19 +403,54 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_HURT_GREY     0.33f
 #define FX_HURT_BLACK    0.66f
 
-static const uint8_t kDust[4] = { 176, 156, 118, 255 };
-static const uint8_t kMud[4] = { 96, 90, 62, 255 };
-static const uint8_t kGrit[4] = { 146, 136, 124, 255 };
-static const uint8_t kWake[4] = { 232, 240, 246, 255 };
-static const uint8_t kHangSmoke[4] = { 148, 142, 136, 255 };
-static const uint8_t kPillSmoke[4] = { 104, 100, 98, 255 };
-static const uint8_t kPillSmokeDead[4] = { 12, 11, 11, 255 };
-static const uint8_t kHurtPale[4] = { 200, 198, 194, 255 };
-static const uint8_t kHurtGrey[4] = { 96, 92, 90, 255 };
-static const uint8_t kHurtBlack[4] = { 46, 44, 43, 255 };
-static const uint8_t kBrick[4] = { 150, 96, 74, 255 };
-static const uint8_t kTimber[4] = { 176, 140, 92, 255 };
-static const uint8_t kChips[4] = { 150, 112, 66, 255 };
+
+/* The effects' colours, the palette's (scene3d_palette.h): those of the
+ * palette this build's state was given (scene3dEntitiesSetPaletteIn), filled
+ * in as each build starts and as time moves on (fxUsePalette), each with the
+ * alpha it is drawn with. X(name, palette entry, alpha). */
+#define FX_COLOUR_LIST(X)                       \
+  X(kDust, FX_DUST, 255) \
+  X(kMud, FX_MUD, 255) \
+  X(kGrit, FX_GRIT, 255) \
+  X(kWake, FX_WAKE, 255) \
+  X(kHangSmoke, FX_SMOKE_HANG, 255) \
+  X(kPillSmoke, FX_SMOKE_PILL, 255) \
+  X(kPillSmokeDead, FX_SMOKE_PILL_DEAD, 255) \
+  X(kHurtPale, FX_SMOKE_HURT_PALE, 255) \
+  X(kHurtGrey, FX_SMOKE_HURT_GREY, 255) \
+  X(kHurtBlack, FX_SMOKE_HURT_BLACK, 255) \
+  X(kBrick, FX_BITS_BRICK, 255) \
+  X(kTimber, FX_BITS_TIMBER, 255) \
+  X(kChips, FX_BITS_CHIPS, 255) \
+  X(kEarth, FX_BITS_EARTH, 255) \
+  X(kConcrete, FX_BITS_CONCRETE, 255) \
+  X(kMetal, FX_BITS_METAL, 255) \
+  X(kBlastSmoke, FX_BLAST_SMOKE, 255) \
+  X(kBlastSoot, FX_BLAST_SOOT, 255) \
+  X(kGunSmoke, FX_GUN_SMOKE, 255) \
+  X(kBurnSmoke, FX_BURN_SMOKE, 255) \
+  X(kChar, FX_CHAR, 255) \
+  X(kExhaust, FX_EXHAUST, 255) \
+  X(kRoadDust, FX_DUST_ROAD, 255) \
+  X(kEarthDust, FX_DUST_EARTH, 255) \
+  X(kFloorDust, FX_DUST_FLOOR, 255) \
+  X(kLeafGreen, FX_LEAF_GREEN, 255) \
+  X(kLeafAutumn, FX_LEAF_AUTUMN, 255) \
+  X(kOnGrass, TRACK_GRASS, 120) \
+  X(kOnSwamp, TRACK_SWAMP, 130) \
+  X(kOnRubble, TRACK_RUBBLE, 100) \
+  X(kPressed, TREAD, 96) \
+  X(kPressedFloor, TREAD_FLOOR, 104) \
+  X(kPressedGrit, TREAD_GRIT, 92) \
+  X(kWet, TREAD_WET, 172) \
+  X(kScorch, SCORCH, 84) \
+  X(kScorchRich, SCORCH_RICH, 100) \
+  X(kFoam, FX_WAKE_FOAM, 255)
+
+#define FX_COLOUR_DEFINE(name, key, alpha) \
+  static uint8_t name[4] = { SCENE3D_PAL_##key, alpha };
+FX_COLOUR_LIST(FX_COLOUR_DEFINE)
+#undef FX_COLOUR_DEFINE
 
 /* ---- ultra quality ----
  *
@@ -504,15 +540,6 @@ static const uint8_t kChips[4] = { 150, 112, 66, 255 };
  * muzzle and to the sides, slowing, and left hanging. */
 #define FX_GUN_BILLOWS    6
 #define FX_GUN_SMOKE_LIFE 2.8f
-static const uint8_t kEarth[4] = { 104, 82, 56, 255 };
-static const uint8_t kConcrete[4] = { 156, 152, 144, 255 };
-static const uint8_t kMetal[4] = { 70, 66, 62, 255 };
-static const uint8_t kBlastSmoke[4] = { 140, 128, 116, 255 };
-static const uint8_t kBlastSoot[4] = { 46, 42, 40, 255 };
-static const uint8_t kGunSmoke[4] = { 206, 198, 186, 255 };
-static const uint8_t kBurnSmoke[4] = { 100, 88, 78, 255 }; /* a big blast's */
-static const uint8_t kChar[4] = { 34, 31, 30, 255 }; /* a wreck */
-static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
 
 /* Tanks and the ground at ultra quality. A tank on dry ground trails low
  * dust from the back of each track, more the faster it goes, the harder it
@@ -541,11 +568,6 @@ static const uint8_t kExhaust[4] = { 62, 60, 60, 255 };
 #define FX_LEAVES       24     /* drifts of leaves in the air at once */
 #define FX_LEAF_LIFE    2.8f
 #define FX_BUILDER_DUST 0.20f  /* squares a builder walks for each puff */
-static const uint8_t kRoadDust[4] = { 200, 192, 176, 255 };
-static const uint8_t kEarthDust[4] = { 182, 164, 132, 255 };
-static const uint8_t kFloorDust[4] = { 136, 118, 90, 255 };
-static const uint8_t kLeafGreen[4] = { 76, 118, 46, 255 };
-static const uint8_t kLeafAutumn[4] = { 164, 112, 44, 255 };
 
 /* A tank's blast at ultra quality: its own explosion, bigger than a shell's,
  * where its wreck is left. */
@@ -758,7 +780,14 @@ struct Scene3dEntityState {
                           fall where a forest goes */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
-  bool     skinTrees;  /* the trees are a skin's, which leave no stumps */
+  /* The forest's trees (scene3dEntitiesSetTreesIn): how many kinds it
+     picks between, a bit for each the skin gives, which fall whole, and
+     whether the rest are the miniature look's firs, which snap off over a
+     stump, or the round trees, which fall whole. */
+  int      treeSlots;
+  uint32_t treeGiven;
+  bool     treeFirs;
+  bool     treeTold;
   FxBlast  blast[FX_BLASTS];
   FxBurn   burn[FX_BURNS];
   float    dt;
@@ -857,6 +886,11 @@ struct Scene3dEntityState {
      points until it does. */
   bool               havePoints;
   Scene3dFixedPoints points;
+  /* The palette its effects are coloured from, as the host said
+     (scene3dEntitiesSetPaletteIn), and whether it said: the built-in one
+     until it does. */
+  bool               havePalette;
+  Scene3dPalette     palette;
   /* The light the last build's explosions, gunfire and fires give at ultra
      quality (scene3dEntitiesLightsIn). */
   Scene3dBlastLight  light[SCENE3D_BLAST_LIGHTS_MAX];
@@ -900,6 +934,27 @@ void scene3dEntitiesSetPointsIn(Scene3dEntityState *state,
 
 void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points) {
   scene3dEntitiesSetPointsIn(NULL, points);
+}
+
+void scene3dEntitiesSetPaletteIn(Scene3dEntityState *state,
+                                 const Scene3dPalette *palette) {
+  Scene3dEntityState *es = fxOf(state);
+  es->havePalette = palette != NULL;
+  if (palette != NULL) es->palette = *palette;
+}
+
+void scene3dEntitiesSetPalette(const Scene3dPalette *palette) {
+  scene3dEntitiesSetPaletteIn(NULL, palette);
+}
+
+/* Fills in the effects' colours from this state's palette. */
+static void fxUsePalette(const Scene3dEntityState *es) {
+  const Scene3dPalette *p =
+      es->havePalette ? &es->palette : &kScene3dPaletteBuiltIn;
+#define FX_COLOUR_FILL(name, key, alpha) \
+  memcpy(name, p->colour[SCENE3D_PALI_##key], 3);
+  FX_COLOUR_LIST(FX_COLOUR_FILL)
+#undef FX_COLOUR_FILL
 }
 
 /* The ground's height as this state's view draws it. */
@@ -963,8 +1018,13 @@ void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
   fxOf(state)->skinBursts = skin;
 }
 
-void scene3dEntitiesSetSkinTreesIn(Scene3dEntityState *state, bool skin) {
-  fxOf(state)->skinTrees = skin;
+void scene3dEntitiesSetTreesIn(Scene3dEntityState *state, int slots,
+                               uint32_t given, bool firs) {
+  Scene3dEntityState *es = fxOf(state);
+  es->treeSlots = slots;
+  es->treeGiven = given;
+  es->treeFirs = firs;
+  es->treeTold = true;
 }
 
 /* Adds count params from `first` of one kind in one colour to the list. */
@@ -1111,6 +1171,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
 
 void scene3dEntitiesAdvanceIn(Scene3dEntityState *state, float dt) {
   Scene3dEntityState *es = fxOf(state);
+  fxUsePalette(es);
   es->haveDt = true;
   es->gap = dt >= FX_GAP;
   es->dt = dt > 0.0f ? (dt < 0.25f ? dt : 0.25f) : 0.0f;
@@ -1389,7 +1450,12 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
-  bool miniature = es->miniature, skinTrees = es->skinTrees;
+  bool miniature = es->miniature, treeFirs = es->treeFirs;
+  bool treeTold = es->treeTold;
+  int treeSlots = es->treeSlots;
+  uint32_t treeGiven = es->treeGiven;
+  bool havePalette = es->havePalette;
+  Scene3dPalette palette = es->palette;
   const Scene3dGroundSeen *ground = es->ground;
   Scene3dMesh mesh = es->marksMesh, wakes = es->wakeMesh;
   memset(es, 0, sizeof(*es));
@@ -1403,7 +1469,12 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->ultra = ultra;
   es->miniature = miniature;
   es->skinBursts = skinBursts;
-  es->skinTrees = skinTrees;
+  es->treeSlots = treeSlots;
+  es->treeGiven = treeGiven;
+  es->treeFirs = treeFirs;
+  es->treeTold = treeTold;
+  es->havePalette = havePalette;
+  es->palette = palette;
   es->ground = ground;
   es->marksMesh = mesh;
   scene3dMeshClear(&es->marksMesh);
@@ -1778,9 +1849,6 @@ static void fxScorchRim(const FxMark *m, float xz[8][2]) {
 static void fxTrackMark(Scene3dEntityState *es, const uint8_t *heights,
                         const OverviewMap *om, float ax, float az, float bx,
                         float bz) {
-  static const uint8_t kOnGrass[4] = { 52, 44, 26, 120 };
-  static const uint8_t kOnSwamp[4] = { 36, 32, 22, 130 };
-  static const uint8_t kOnRubble[4] = { 66, 62, 58, 100 };
   Scene3dGroundKind kind = kindAt(om, bx, bz);
   float xz[8][2];
   FxMark *m;
@@ -1829,10 +1897,6 @@ static void fxTreadMark(Scene3dEntityState *es, const uint8_t *heights,
                         const OverviewMap *om, float ax, float az, float ha,
                         const float runA[2], float bx, float bz, float hb,
                         const float runB[2]) {
-  static const uint8_t kPressed[4] = { 44, 36, 22, 96 };
-  static const uint8_t kPressedFloor[4] = { 34, 28, 18, 104 };
-  static const uint8_t kPressedGrit[4] = { 58, 54, 50, 92 };
-  static const uint8_t kWet[4] = { 14, 20, 17, 172 };
   Scene3dGroundKind kind = kindAt(om, bx, bz);
   float xz[8][2];
   FxMark *m;
@@ -1881,7 +1945,6 @@ static void fxDropMarksOn(Scene3dEntityState *es, int mx, int my) {
 static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
                          const OverviewMap *om, float x, float z) {
   /* A thin stain of soot, small and pale beside a crater's dark dish. */
-  static const uint8_t kScorch[4] = { 46, 42, 38, 84 };
   float xz[8][2];
   FxMark *m;
   int i;
@@ -1893,7 +1956,6 @@ static void fxScorchMark(Scene3dEntityState *es, const uint8_t *heights,
   memcpy(m->rgba, kScorch, 4);
   if (es->ultra) {
     /* Wider, and darker in its middle: built with a ring between. */
-    static const uint8_t kScorchRich[4] = { 40, 33, 26, 100 };
     m->bx *= 1.5f;
     m->rich = true;
     memcpy(m->rgba, kScorchRich, 4);
@@ -2240,7 +2302,6 @@ static void fxTrailNote(Scene3dEntityState *es, FxTrail *w, float x, float y,
  * each arm of the V bright where it starts and spreading, breaking up and
  * fading as it ages, with churned water between them that fades sooner. */
 static void fxWakeTrail(Scene3dEntityState *es, FxTrail *w, Scene3dMesh *mesh) {
-  static const uint8_t kFoam[3] = { 236, 243, 248 };
   FxTrailPoint at[FX_TRAIL_POINTS + 1];
   float side[FX_TRAIL_POINTS + 1][2];
   int n = 0, i, j, k;
@@ -3375,17 +3436,20 @@ static void fxLeaves(Scene3dEntityState *es, float x, float y, float z,
   memcpy(l->rgba, autumn ? kLeafAutumn : kLeafGreen, 4);
 }
 
-/* In the miniature look: the trees that stood on the square, each of its own
+/* The miniature look's own trees that stood on the square, each of its own
  * kind, size and shade (scene3dGroundFelledAt), fall, one after another,
  * each snapped off over a stump that stands until it has sunk away with the
- * tree; a skin's trees fall whole, with no stump. Which way each falls and
- * the leaves shaken from it are left to fxAimFelled, once this build's
- * explosions are known. */
+ * tree: the ones whose variant the skin does not give (`given`, a bit for
+ * each of the square's trees, gives it). Which way each falls and the leaves
+ * shaken from it are left to fxAimFelled, once this build's explosions are
+ * known. */
 static void fxFellUltraTrees(Scene3dEntityState *es, const OverviewMap *om,
-                             int mx, int my, const uint8_t *heights) {
+                             int mx, int my, const uint8_t *heights,
+                             uint32_t given) {
   Scene3dGroundFelled tree[SCENE3D_TREES_PER_SQUARE];
   int count = scene3dGroundFelledAt(om, mx, my, tree), i;
   for (i = 0; i < count; i++) {
+    if ((given >> i) & 1u) continue;
     float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
     FxSpot *f = fxSpot(es, es->felled, FX_FELLED, x,
                        fxHeightAt(es, heights, x, z), z);
@@ -3396,7 +3460,7 @@ static void fxFellUltraTrees(Scene3dEntityState *es, const OverviewMap *om,
     /* Not yet aimed, and whether its leaves are autumn's. */
     f->rgba[0] = 1;
     f->rgba[1] = (uint8_t)(tree[i].autumn ? 1 : 0);
-    if (!es->skinTrees) {
+    {
       /* Its stump: aimed nowhere, and left standing (FX_FELL_STANDS). */
       float y = f->pos[1];
       f = fxSpot(es, es->felled, FX_FELLED, x, y, z);
@@ -3453,17 +3517,22 @@ static void fxFellTrees(Scene3dEntityState *es, const OverviewMap *om, int mx,
                         int my, const uint8_t *heights) {
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
   int count, i;
-  if (es->miniature) {
-    fxFellUltraTrees(es, om, mx, my, heights);
-    return;
-  }
+  uint32_t firs = 0u;
   count = scene3dGroundForestWasRoofed(om, mx, my)
-              ? scene3dGroundRoofTreesAt(mx, my, tree)
-              : scene3dGroundTreesAt(mx, my, tree);
+              ? scene3dGroundRoofTreesAtIn(es->treeSlots, mx, my, tree)
+              : scene3dGroundTreesAtIn(es->treeSlots, mx, my, tree);
+  /* A tree from the skin's files falls whole in either look, as does a
+     built-in round tree; a built-in fir snaps off over its stump. */
+  for (i = 0; i < count && (es->treeTold ? es->treeFirs : es->miniature);
+       i++) {
+    if (!((es->treeGiven >> tree[i].variant) & 1u)) firs |= 1u << i;
+  }
+  if (firs != 0u) fxFellUltraTrees(es, om, mx, my, heights, ~firs);
   for (i = 0; i < count; i++) {
     float x = (float)mx + tree[i].fx, z = (float)my + tree[i].fz;
-    FxSpot *f = fxSpot(es, es->felled, FX_FELLED, x,
-                       fxHeightAt(es, heights, x, z), z);
+    FxSpot *f;
+    if ((firs >> i) & 1u) continue;
+    f = fxSpot(es, es->felled, FX_FELLED, x, fxHeightAt(es, heights, x, z), z);
     f->heading = tree[i].heading;
     f->scale = tree[i].scale;
     f->param = (uint8_t)tree[i].variant;
@@ -4988,6 +5057,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                            const screenLgm *lgms, const screenBullets *bullets,
                            const OverviewMap *om, const uint8_t *heights) {
   Scene3dEntityState *es = fxOf(state);
+  fxUsePalette(es);
   /* What a muzzle flash needs to know of each tank. */
   struct {
     float pos[3], heading, pitch;

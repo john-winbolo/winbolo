@@ -204,7 +204,7 @@ cbuffer FragmentUniforms : register(b0, space3) {
 cbuffer PaletteUniforms : register(b1, space3) {
   /* The miniature look's palette (PAL): each colour of scene3d_palette.h,
    * or the skin's in its place, 0..1, and in w its lightness (lumaOf). */
-  float4   uPalette[SCENE3D_PAL_COLOURS];
+  float4   uPalette[SCENE3D_PAL_SHADER_COLOURS];
   /* Palette colours times fixed numbers (PALS), 0..1. */
   float4   uPaletteScaled[SCENE3D_PAL_SCALED];
   /* The palette's numbers (PALN), four to a row, and after them DustSpare
@@ -1002,7 +1002,7 @@ float seaShare(float3 c) {
  * scene3d_ground.c), which a skin's water colours and remembered ground's
  * dimming move, moves it the same way. */
 float3 waterTint(float3 c, float sea) {
-  float3 builtIn = lerp(float3(58.0, 132.0, 186.0), float3(20.0, 58.0, 124.0),
+  float3 builtIn = lerp(float3(SCENE3D_PAL_BASE_RIVER), float3(SCENE3D_PAL_BASE_DEEP_SEA),
                         sea) / 255.0;
   return clamp(c / builtIn, 0.0, 2.0);
 }
@@ -1121,16 +1121,16 @@ uint ultraKindNear(uint slots, int2 own, int2 sq) {
  * asphalt and a bridge's deck, grass for a road's verge. */
 float3 ultraBaseOf(uint own, bool asphalt) {
   if (asphalt || (own >= U_OWN_DECK_X && own <= U_OWN_DECK)) {
-    return float3(86.0, 90.0, 98.0) / 255.0;
+    return float3(SCENE3D_PAL_BASE_ROAD) / 255.0;
   }
-  if (own == U_KIND_SWAMP) return float3(92.0, 126.0, 92.0) / 255.0;
-  if (own == U_KIND_RUBBLE) return float3(132.0, 118.0, 100.0) / 255.0;
-  if (own == U_KIND_CRATER) return float3(124.0, 104.0, 76.0) / 255.0;
-  if (own == U_KIND_FOREST) return float3(62.0, 104.0, 52.0) / 255.0;
-  if (own == U_KIND_WATER) return float3(184.0, 170.0, 122.0) / 255.0;
-  if (own == U_OWN_BASE) return float3(170.0, 166.0, 150.0) / 255.0;
-  if (own == U_OWN_KERB) return float3(168.0, 164.0, 154.0) / 255.0;
-  return float3(104.0, 152.0, 70.0) / 255.0;
+  if (own == U_KIND_SWAMP) return float3(SCENE3D_PAL_BASE_SWAMP) / 255.0;
+  if (own == U_KIND_RUBBLE) return float3(SCENE3D_PAL_BASE_RUBBLE) / 255.0;
+  if (own == U_KIND_CRATER) return float3(SCENE3D_PAL_BASE_CRATER) / 255.0;
+  if (own == U_KIND_FOREST) return float3(SCENE3D_PAL_BASE_FOREST_FLOOR) / 255.0;
+  if (own == U_KIND_WATER) return float3(SCENE3D_PAL_BASE_SHORE) / 255.0;
+  if (own == U_OWN_BASE) return float3(SCENE3D_PAL_BASE_BASE_PAD) / 255.0;
+  if (own == U_OWN_KERB) return float3(SCENE3D_PAL_BASE_BRIDGE_EDGE) / 255.0;
+  return float3(SCENE3D_PAL_BASE_GRASS) / 255.0;
 }
 
 /* Remembered ground's colour in the miniature look, part of the way remembered:
@@ -3311,7 +3311,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     float3 look = uMaterials[1].y > 0.5
                       ? PAL(SCENE3D_PALI_PAVING)
                       : ultraPavingLook(input.worldPos.xz, pixel, tilt);
-    float3 builtPaving = float3(116.0, 112.0, 106.0) / 255.0;
+    float3 builtPaving = float3(SCENE3D_PAL_BASE_PAVING) / 255.0;
     colour.rgb = look * clamp(colour.rgb / builtPaving, 0.0, 2.0);
     lightNormal = normalize(lightNormal +
                             float3(tilt.x, 0.0, tilt.y) * (1.0 - 0.7 * forgotten));

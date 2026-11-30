@@ -497,6 +497,15 @@ void scene3dEntitiesSetPoints(const Scene3dFixedPoints *points);
 void scene3dEntitiesSetPointsIn(Scene3dEntityState *state,
                                 const Scene3dFixedPoints *points);
 
+/* The palette (scene3d_palette.h) the effects of the builds with this state
+ * are coloured from: the dust, mud, smoke, bits thrown and the marks tracks
+ * and bursts leave, at every quality and in both looks; NULL is the
+ * built-in one, which they are coloured from until it is given.
+ * scene3dEntitiesSetPalette is the same for the builds with no state. */
+void scene3dEntitiesSetPalette(const Scene3dPalette *palette);
+void scene3dEntitiesSetPaletteIn(Scene3dEntityState *state,
+                                 const Scene3dPalette *palette);
+
 /* scene3dEntitiesMarks, scene3dEntitiesTakeBuilt and
  * scene3dEntitiesSetQuality are declared in scene3d_types.h, where the drawer
  * finds them. */
@@ -594,10 +603,15 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
  * added round it, and only the built-in one is placed as the fuller blast.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
-/* Whether the trees are a skin's (scene3dSkinTrees): in the miniature look
- * the built-in trees leave a stump standing as they fall, and a skin's do not.
- * Off at the start, and kept across a reset. */
-void scene3dEntitiesSetSkinTreesIn(Scene3dEntityState *state, bool skin);
+/* The forest's trees: how many kinds of tree it picks between (`slots`,
+ * scene3dSkinTreeSlots), a bit for each the skin gives in `given`, and
+ * whether the rest are the miniature look's firs. A tree from the skin's
+ * files falls whole in either look, as a built-in round tree does; a
+ * built-in fir snaps off over a stump that stands until it has sunk away.
+ * Until it is told, a state takes the built-in four, none given, and firs in
+ * the miniature look; what is told is kept across a reset. */
+void scene3dEntitiesSetTreesIn(Scene3dEntityState *state, int slots,
+                               uint32_t given, bool firs);
 
 /* One model the entity builder places, as a drawer that keeps a table of
  * built models looks it up: its kind, param and colour. */

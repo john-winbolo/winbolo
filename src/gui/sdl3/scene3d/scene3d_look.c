@@ -460,6 +460,14 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
     int32_t m = skin->material[i];
     look->materials[i] = (uint8_t)(m > 0 ? m : 0);
   }
+  if (skin->paletteSky == SKIN_SWITCH_ON) {
+    look->frameFlags |= SCENE3D_FRAME_SKY_HELD;
+  } else if (skin->paletteSky == SKIN_SWITCH_OFF) {
+    look->frameFlags |= SCENE3D_FRAME_SKY_FREE;
+  }
+  look->trees = skin->trees == SKIN_TREES_PLAIN  ? SCENE3D_TREES_PLAIN
+                : skin->trees == SKIN_TREES_FIRS ? SCENE3D_TREES_FIRS
+                                                 : SCENE3D_TREES_OWN;
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

@@ -51,7 +51,12 @@
  *  the miniature look's ground cover too, as cover pieces,
  *  <out>/3d/cover_<name>.glb and its variants, each built
  *  at its foot (scene3dGroundCaptureCover), its parts named
- *  for the class of colour each takes where it stands.
+ *  for the class of colour each takes where it stands. And
+ *  it writes the miniature look's trees as a skin's tree
+ *  files, <out>/3d/tree_<n>.glb and tree_<n>_far.glb for
+ *  every variant, named for the palette colours each part
+ *  takes, and the plain look's round trees, which no skin
+ *  carries, into <out>/3d-plain-trees.
  *
  *  Usage: Scene3dExport [--all] [--full] <output directory>
  *         Scene3dExport --pieces <output directory>
@@ -611,6 +616,13 @@ static int exCover(const ExCase *cases, int caseCount, uint32_t bits,
 
 /* Writes the triangles of set, each in the parts its cases call for, as
  * dir/build_<name>[_<variant + 1>].glb. */
+/* While a tree is written by exWrite: its file's name, less ".glb", and
+ * the model it is checked against for its size. */
+static struct {
+  const char *name;
+  int         what, slot;
+} s_exTree;
+
 static bool exWrite(const char *dir, int piece, int variant,
                     const ExCase *cases, int caseCount, uint32_t bits,
                     const ExSet *set) {
@@ -719,7 +731,10 @@ static bool exWrite(const char *dir, int piece, int variant,
     if (ok) {
       team.vertCount = merged.vertCount;
       team.vertWord = mergedWord;
-      ok = scene3dPieceSizeCheckOf(piece, &merged, &why);
+      ok = s_exTree.name != NULL
+               ? scene3dGltfSizeCheck(&merged, s_exTree.what, s_exTree.slot,
+                                      &why)
+               : scene3dPieceSizeCheckOf(piece, &merged, &why);
       if (!ok) {
         float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
         uint32_t j;
@@ -736,11 +751,15 @@ static bool exWrite(const char *dir, int piece, int variant,
                 hi[1], lo[2], hi[2]);
       }
     }
-    ok = ok && scene3dGltfWrite(&bytes, &merged, &team, scene3dPieceName(piece));
+    ok = ok && scene3dGltfWrite(&bytes, &merged, &team,
+                                s_exTree.name != NULL ? s_exTree.name
+                                                      : scene3dPieceName(piece));
     if (ok) {
       FILE *f;
       const char *kind = scene3dPieceIsCover(piece) ? "cover" : "build";
-      if (variant == 0) {
+      if (s_exTree.name != NULL) {
+        snprintf(file, sizeof(file), "%s.glb", s_exTree.name);
+      } else if (variant == 0) {
         snprintf(file, sizeof(file), "%s_%s.glb", kind, scene3dPieceName(piece));
       } else {
         snprintf(file, sizeof(file), "%s_%s_%d.glb", kind,
@@ -1181,6 +1200,190 @@ static bool writeCover(const char *dir, int *written, int *failed) {
   return true;
 }
 
+/* ---- --pieces: the miniature look's trees as a skin's tree files ---- */
+
+/* The tree colour classes and the palette colour each is built in. */
+#define EX_TREE_CLASSES 5
+static const int kExTreeClass[EX_TREE_CLASSES][2] = {
+  { SCENE3D_PIECE_CLASS_LEAFDARK, SCENE3D_PALI_LEAF_DARK },
+  { SCENE3D_PIECE_CLASS_LEAF, SCENE3D_PALI_LEAF },
+  { SCENE3D_PIECE_CLASS_LEAFLIGHT, SCENE3D_PALI_LEAF_LIGHT },
+  { SCENE3D_PIECE_CLASS_WOOD, SCENE3D_PALI_WOOD },
+  { SCENE3D_PIECE_CLASS_WOODPALE, SCENE3D_PALI_WOOD_PALE }
+};
+
+/* Builds a slot's tree in a form with the built-in palette and again with
+ * each class's colour halved, finds which class each part takes (the
+ * commonest among its vertices), and adds its triangles to set. */
+static bool exCaptureTree(ExSet *set, int slot, int form) {
+  const Scene3dPalette *pal = &kScene3dPaletteBuiltIn;
+  Scene3dMesh base, other;
+  int8_t *cls = NULL;
+  int *parent = NULL, *groupCls = NULL;
+  float *groupLight = NULL;
+  uint32_t i, n;
+  bool ok;
+  int k, c3;
+
+  scene3dMeshInit(&base);
+  scene3dMeshInit(&other);
+  ok = scene3dGroundFirTree(&base, slot, form, pal) && base.vertCount > 0;
+  n = base.vertCount;
+  if (ok) {
+    cls = (int8_t *)malloc(n);
+    parent = (int *)malloc(n * sizeof(int));
+    groupCls = (int *)malloc(n * sizeof(int));
+    groupLight = (float *)calloc(n, sizeof(float));
+    ok = cls != NULL && parent != NULL && groupCls != NULL &&
+         groupLight != NULL;
+  }
+  for (i = 0; ok && i < n; i++) cls[i] = -1;
+  for (k = 0; ok && k < EX_TREE_CLASSES; k++) {
+    Scene3dPalette halved = *pal;
+    for (c3 = 0; c3 < 3; c3++) {
+      halved.colour[kExTreeClass[k][1]][c3] =
+          (uint8_t)(halved.colour[kExTreeClass[k][1]][c3] / 2);
+    }
+    scene3dMeshClear(&other);
+    ok = scene3dGroundFirTree(&other, slot, form, &halved) &&
+         other.vertCount == n;
+    for (i = 0; ok && i < n; i++) {
+      float d = 0.0f;
+      for (c3 = 0; c3 < 3; c3++) {
+        d += fabsf((float)base.verts[i].rgba[c3] - (float)other.verts[i].rgba[c3]);
+      }
+      if (d > 4.0f) cls[i] = (int8_t)k;
+    }
+  }
+  if (ok) {
+    int (*votes)[EX_TREE_CLASSES + 1] =
+        (int (*)[EX_TREE_CLASSES + 1])calloc(n, sizeof(*votes));
+    ok = votes != NULL;
+    for (i = 0; i < n; i++) parent[i] = (int)i;
+    for (i = 0; ok && i + 2 < base.indexCount; i += 3) {
+      int a = exFind(parent, (int)base.indices[i]);
+      int b = exFind(parent, (int)base.indices[i + 1]);
+      int d = exFind(parent, (int)base.indices[i + 2]);
+      parent[b] = a;
+      parent[exFind(parent, d)] = a;
+    }
+    for (i = 0; ok && i < n; i++) votes[exFind(parent, (int)i)][cls[i] + 1]++;
+    for (i = 0; ok && i < n; i++) {
+      int g = exFind(parent, (int)i), most = 0, kk;
+      if (g != (int)i) continue;
+      for (kk = 1; kk <= EX_TREE_CLASSES; kk++) {
+        if (votes[g][kk] > votes[g][most] || (most == 0 && votes[g][kk] > 0)) {
+          most = kk;
+        }
+      }
+      groupCls[g] = most - 1;
+    }
+    free(votes);
+    /* A shade light enough for the lightest of each part. */
+    for (i = 0; ok && i < n; i++) {
+      int g = exFind(parent, (int)i);
+      if (groupCls[g] < 0) continue;
+      for (c3 = 0; c3 < 3; c3++) {
+        float t = (float)base.verts[i].rgba[c3];
+        float cc = (float)pal->colour[kExTreeClass[groupCls[g]][1]][c3];
+        if (t > cc && cc < 255.0f) {
+          float need = (t - cc) / (255.0f - cc);
+          if (need > groupLight[g]) groupLight[g] = need;
+        }
+      }
+    }
+  }
+  for (i = 0; ok && i + 2 < base.indexCount; i += 3) {
+    ExTri t;
+    int q;
+    memset(&t, 0, sizeof(t));
+    t.cases = 1u;
+    for (q = 0; q < 3; q++) {
+      const Scene3dVertex *v = &base.verts[base.indices[i + q]];
+      ExVert *e = &t.v[q];
+      int g = exFind(parent, (int)base.indices[i + q]);
+      memcpy(e->pos, v->pos, sizeof(e->pos));
+      memcpy(e->normal, v->normal, sizeof(e->normal));
+      memcpy(e->rgba, v->rgba, 4);
+      e->tag[0] = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
+      e->tag[1] = 0.0f;
+      e->cls = -1;
+      if (groupCls[g] >= 0) {
+        int light = (int)ceilf(groupLight[g] * 20.0f - 1e-4f);
+        const uint8_t *col = pal->colour[kExTreeClass[groupCls[g]][1]];
+        if (light > 19) light = 19;
+        e->cls = (int8_t)kExTreeClass[groupCls[g]][0];
+        e->light = (int8_t)light;
+        for (c3 = 0; c3 < 3; c3++) {
+          float lit = (float)col[c3] +
+                      (255.0f - (float)col[c3]) * (float)light / 20.0f;
+          float m = lit > 0.0f ? 255.0f * (float)v->rgba[c3] / lit : 255.0f;
+          e->rgba[c3] = (uint8_t)(m > 255.0f ? 255.0f : m + 0.5f);
+        }
+      }
+    }
+    ok = exSetAdd(set, &t);
+  }
+  free(cls);
+  free(parent);
+  free(groupCls);
+  free(groupLight);
+  scene3dMeshFree(&base);
+  scene3dMeshFree(&other);
+  return ok;
+}
+
+/* Writes the miniature look's trees as a skin's tree files into dir,
+ * tree_<n>.glb and tree_<n>_far.glb for every variant, and the plain look's
+ * round trees, which a skin may start from too, into plainDir. */
+static bool writeTrees(const char *dir, const char *plainDir, int *written,
+                       int *failed) {
+  int slot, form;
+  for (slot = 0; slot < SCENE3D_TREE_SLOTS; slot++) {
+    for (form = 0; form < 2; form++) {
+      char name[32];
+      ExCase one;
+      ExSet set;
+      bool ok;
+      snprintf(name, sizeof(name), form == 0 ? "tree_%d" : "tree_%d_far", slot);
+      memset(&one, 0, sizeof(one));
+      memset(&set, 0, sizeof(set));
+      s_exTree.name = name;
+      s_exTree.what = form == 0 ? (int)SCENE3D_MODEL_TREE : SCENE3D_GLTF_TREE_FAR;
+      s_exTree.slot = slot;
+      ok = exCaptureTree(&set, slot, form) &&
+           exWrite(dir, 0, 0, &one, 1, 0u, &set);
+      s_exTree.name = NULL;
+      exSetFree(&set);
+      if (ok) {
+        (*written)++;
+      } else {
+        fprintf(stderr, "Scene3dExport: %s does not write\n", name);
+        (*failed)++;
+      }
+    }
+  }
+  if (!makeDir(plainDir)) return false;
+  for (slot = 0; slot < SCENE3D_TREE_VARIANTS; slot++) {
+    for (form = 0; form < 2; form++) {
+      Scene3dGltfModel m;
+      int before = s_failed;
+      memset(&m, 0, sizeof(m));
+      snprintf(m.name, sizeof(m.name), form == 0 ? "tree_%d" : "tree_%d_far",
+               slot);
+      m.what = form == 0 ? (int)SCENE3D_MODEL_TREE : SCENE3D_GLTF_TREE_FAR;
+      m.param = slot;
+      writeOne(plainDir, &m);
+      if (s_failed != before) {
+        (*failed)++;
+      } else {
+        (*written)++;
+      }
+    }
+  }
+  return true;
+}
+
 static bool writePieces(const char *out) {
   char dir[1024];
   OverviewMap *om = exMap();
@@ -1262,6 +1465,11 @@ static bool writePieces(const char *out) {
   }
   free(om);
   if (!writeCover(dir, &written, &failed)) failed++;
+  {
+    char plainDir[1024];
+    snprintf(plainDir, sizeof(plainDir), "%s/3d-plain-trees", out);
+    if (!writeTrees(dir, plainDir, &written, &failed)) failed++;
+  }
   printf("%d pieces written, %d failed, %d warnings\n", written, failed,
          s_exWarnings);
   return failed == 0;

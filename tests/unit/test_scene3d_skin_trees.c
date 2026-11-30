@@ -51,7 +51,7 @@
 
 /* ---- the provider ---- */
 
-#define FAKE_FILES 16
+#define FAKE_FILES 32
 
 typedef struct FakeFile {
     char     name[64];
@@ -359,7 +359,11 @@ int run_scene3d_skin_trees_sample(void) {
     for (v = 0; v < 2 * SCENE3D_TREE_VARIANTS; v++) {
         for (k = 0; k < 4; k++) {
             UT_CHECK(builtForm(&want, kForms[k], v));
-            UT_CHECK(skinForm(s, &got, kForms[k], v) == SCENE3D_SKIN_SKIN);
+            /* The four it gives are its own; the variants past them are
+               built in, the same trees. */
+            UT_CHECK(skinForm(s, &got, kForms[k], v) ==
+                     (v < SCENE3D_TREE_VARIANTS ? SCENE3D_SKIN_SKIN
+                                                : SCENE3D_SKIN_BUILT_IN));
             UT_CHECK_MSG(meshesEqual(&got, &want), "variant %d form %d", v, k);
         }
     }
@@ -374,6 +378,8 @@ int run_scene3d_skin_trees_sample(void) {
         UT_CHECK_MSG(meshesEqual(&got, &want), "pass %d", pass);
     }
     for (k = 0; k < fake.count; k++) {
+        /* The files it has; the rest were only asked for. */
+        if (fake.file[k].data == NULL) continue;
         UT_CHECK_MSG(fake.file[k].notes == 1 && !fake.file[k].refused &&
                          fake.file[k].remarks == 0,
                      "%s", fake.file[k].name);
@@ -463,12 +469,13 @@ done:
     return rc;
 }
 
-/* A skin that supplies one, two or three variants, or two with a gap: every
- * variant is the n-th the skin has, counting round them, in all four forms,
- * the forms made from that variant's crown. */
+/* A skin that gives some variants and not others, one past the built-in
+ * four: each variant it gives is its own in all four forms, the forms made
+ * from that variant's crown, and each it does not is built in; the forests
+ * pick among as many as its highest, and never fewer than four. */
 int run_scene3d_skin_trees_wrap(void) {
-    static const int kSets[4][4] = {
-        { 1, 0, 0, 0 }, { 2, 0, 1, 0 }, { 3, 0, 1, 2 }, { 2, 0, 2, 0 }
+    static const int kSets[5][3] = {
+        { 1, 0, 0 }, { 2, 0, 2 }, { 2, 1, 3 }, { 1, 5, 0 }, { 2, 2, 9 }
     };
     Fake fake;
     Scene3dSkin *s = NULL;
@@ -478,24 +485,41 @@ int run_scene3d_skin_trees_wrap(void) {
     memset(&fake, 0, sizeof(fake));
     scene3dMeshInit(&got);
     scene3dMeshInit(&want);
-    for (set = 0; set < 4; set++) {
-        int count = kSets[set][0];
+    for (set = 0; set < 5; set++) {
+        int count = kSets[set][0], highest = 0;
+        uint32_t given = 0u, told = 0u;
         fakeFree(&fake);
-        for (i = 0; i < count; i++) UT_CHECK(putPair(&fake, kSets[set][1 + i]));
+        for (i = 0; i < count; i++) {
+            UT_CHECK(putPair(&fake, kSets[set][1 + i]));
+            given |= 1u << kSets[set][1 + i];
+            if (kSets[set][1 + i] + 1 > highest) highest = kSets[set][1 + i] + 1;
+        }
         scene3dSkinDestroy(s);
         s = skinOf(&fake);
         UT_CHECK(s != NULL);
-        UT_CHECK(scene3dSkinTrees(s, &variants) && variants == count);
-        for (v = 0; v < 2 * SCENE3D_TREE_VARIANTS; v++) {
-            int from = kSets[set][1 + v % count];
+        if (highest < SCENE3D_TREE_VARIANTS) highest = SCENE3D_TREE_VARIANTS;
+        UT_CHECK_MSG(scene3dSkinTrees(s, &variants) && variants == highest,
+                     "set %d: %d variants", set, variants);
+        UT_CHECK(scene3dSkinTreeSlots(s, &told) == highest && told == given);
+        for (v = 0; v < SCENE3D_TREE_SLOTS; v++) {
+            bool own = ((given >> v) & 1u) != 0u;
             for (k = 0; k < 4; k++) {
-                UT_CHECK(builtForm(&want, kForms[k], from));
-                UT_CHECK(skinForm(s, &got, kForms[k], v) == SCENE3D_SKIN_SKIN);
+                UT_CHECK(builtForm(&want, kForms[k], v));
+                UT_CHECK_MSG(skinForm(s, &got, kForms[k], v) ==
+                                 (own ? SCENE3D_SKIN_SKIN
+                                      : SCENE3D_SKIN_BUILT_IN),
+                             "set %d variant %d form %d", set, v, k);
                 UT_CHECK_MSG(meshesEqual(&got, &want),
                              "set %d variant %d form %d", set, v, k);
             }
         }
     }
+    /* None: the built-in four. */
+    fakeFree(&fake);
+    scene3dSkinDestroy(s);
+    s = skinOf(&fake);
+    UT_CHECK(!scene3dSkinTrees(s, &variants) && variants == 0);
+    UT_CHECK(scene3dSkinTreeSlots(s, NULL) == SCENE3D_TREE_VARIANTS);
 done:
     scene3dSkinDestroy(s);
     fakeFree(&fake);
@@ -504,11 +528,10 @@ done:
     return rc;
 }
 
-/* Every form of every variant the built-in one, and the forest the built-in
- * forest, for a skin that has tree_1 .. tree_3 but no tree_0, one that has
- * no tree_0_far, one that has tree_2 with no tree_2_far, and one with no
- * tree at all; each but the last names one file to the provider with the
- * reason, once. */
+/* A far crown with no whole tree beside it is refused, once, and its
+ * variant built in, while the next variant the skin gives is its own; a
+ * whole tree with no far crown is its own, its far crown made from it; and
+ * a skin with no tree builds the built-in forest with nothing told. */
 int run_scene3d_skin_trees_missing(void) {
     Fake fake;
     Scene3dSkin *s = NULL;
@@ -517,56 +540,57 @@ int run_scene3d_skin_trees_missing(void) {
     Scene3dMesh got, want;
     char name[64];
     FakeFile *told;
-    int rc = 0, c, v, k, variants;
+    uint32_t given;
+    int rc = 0, c, v, k;
 
     memset(&fake, 0, sizeof(fake));
     scene3dMeshInit(&got);
     scene3dMeshInit(&want);
     UT_CHECK(seen != NULL && om != NULL);
-    for (c = 0; c < 4; c++) {
+    for (c = 0; c < 3; c++) {
         fakeFree(&fake);
-        switch (c) {
-            case 0:
-                for (v = 1; v < 4; v++) UT_CHECK(putPair(&fake, v));
-                break;
-            case 1:
-                UT_CHECK(putBuiltIn(&fake, 0, false));
-                for (v = 1; v < 4; v++) UT_CHECK(putPair(&fake, v));
-                break;
-            case 2:
-                UT_CHECK(putPair(&fake, 0) && putPair(&fake, 1));
-                UT_CHECK(putBuiltIn(&fake, 2, false));
-                break;
-            default:
-                break;
+        if (c == 0) {
+            UT_CHECK(putBuiltIn(&fake, 0, true) && putPair(&fake, 1));
+        } else if (c == 1) {
+            UT_CHECK(putBuiltIn(&fake, 0, false));
         }
         scene3dSkinDestroy(s);
         s = skinOf(&fake);
         UT_CHECK(s != NULL);
-        UT_CHECK(!scene3dSkinTrees(s, &variants) && variants == 0);
+        given = 0u;
+        UT_CHECK(scene3dSkinTreeSlots(s, &given) == SCENE3D_TREE_VARIANTS);
+        UT_CHECK_MSG(given == (c == 0 ? 2u : c == 1 ? 1u : 0u), "case %d: %u",
+                     c, (unsigned)given);
         for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
             for (k = 0; k < 4; k++) {
+                Scene3dSkinFrom from = skinForm(s, &got, kForms[k], v);
+                UT_CHECK(from == (((given >> v) & 1u) ? SCENE3D_SKIN_SKIN
+                                                      : SCENE3D_SKIN_BUILT_IN));
                 UT_CHECK(builtForm(&want, kForms[k], v));
-                UT_CHECK(skinForm(s, &got, kForms[k], v) ==
-                         SCENE3D_SKIN_BUILT_IN);
-                UT_CHECK(meshesEqual(&got, &want));
+                if (c == 1 && v == 0 && k > 0) {
+                    /* The crown and its forms from the whole tree. */
+                    UT_CHECK(got.vertCount >= want.vertCount);
+                } else {
+                    UT_CHECK_MSG(meshesEqual(&got, &want), "case %d %d %d", c,
+                                 v, k);
+                }
             }
         }
-        UT_CHECK(forestChunk(seen, NULL, &want, NULL, om, NULL));
-        UT_CHECK(forestChunk(seen, s, &got, NULL, om, NULL));
-        UT_CHECK_MSG(meshesEqual(&got, &want), "case %d", c);
-        told = c == 0   ? fakeFind(&fake, treeName(1, false, name, 64), false)
-               : c == 1 ? fakeFind(&fake, treeName(0, false, name, 64), false)
-               : c == 2 ? fakeFind(&fake, treeName(2, false, name, 64), false)
-                        : NULL;
-        if (c < 3) {
-            UT_CHECK(told != NULL);
-            UT_CHECK_MSG(told->notes == 1 && told->refused, "case %d", c);
-            UT_CHECK(strstr(told->reason, "every tree is drawn built-in") !=
-                     NULL);
-            UT_CHECK_MSG(fake.notes == 1, "case %d: %d notes", c, fake.notes);
-        } else {
-            UT_CHECK(fake.notes == 0);
+        {
+            int refused = 0;
+            for (k = 0; k < fake.count; k++) refused += fake.file[k].refused;
+            UT_CHECK_MSG(refused == (c == 0 ? 1 : 0), "case %d: %d refused", c,
+                         refused);
+        }
+        if (c == 0) {
+            told = fakeFind(&fake, treeName(0, true, name, 64), false);
+            UT_CHECK(told != NULL && told->notes == 1 && told->refused);
+            UT_CHECK(strstr(told->reason, "is drawn built in") != NULL);
+        }
+        if (c == 2) {
+            UT_CHECK(forestChunk(seen, NULL, &want, NULL, om, NULL));
+            UT_CHECK(forestChunk(seen, s, &got, NULL, om, NULL));
+            UT_CHECK(meshesEqual(&got, &want));
         }
     }
 done:
@@ -581,8 +605,8 @@ done:
 }
 
 /* Puts the built-in pair of variant 0 and a crown or whole tree of its own
- * in place of one of them; true where the skin's trees are then drawn. The
- * file put is in *file. */
+ * in place of one of them; true where the file is taken. The file put is in
+ * *file. */
 static bool trySkin(Fake *fake, const Scene3dMesh *m, bool crown,
                     Scene3dSkin **s, FakeFile **file) {
     char name[64];
@@ -594,7 +618,8 @@ static bool trySkin(Fake *fake, const Scene3dMesh *m, bool crown,
     *file = fakeFind(fake, name, false);
     scene3dSkinDestroy(*s);
     *s = skinOf(fake);
-    return *s != NULL && scene3dSkinTrees(*s, NULL);
+    /* Read first: the file is refused, or not, as the trees are read. */
+    return *s != NULL && scene3dSkinTrees(*s, NULL) && !(*file)->refused;
 }
 
 /* A crown of two upright boards crossed, as wide, deep and tall as the
@@ -626,7 +651,7 @@ static int remarksOn(Fake *fake, int variant, bool crown) {
 
 /* Too many triangles in a whole tree and in a far crown, a crown or a whole
  * tree that covers too little from above (crossed boards, and a round crown
- * drawn smaller), each refused with its reason and every tree built-in; one
+ * drawn smaller), each refused with its reason; one
  * a little smaller, and the most triangles allowed, taken. See-through
  * vertices and a see-through image made solid, and a crown's parts named
  * leaves and a whole tree's named leaves_far taken as the other, each
@@ -647,22 +672,23 @@ int run_scene3d_skin_trees_limits(void) {
     scene3dMeshInit(&part);
     scene3dMeshInit(&got);
 
-    /* Triangles: the whole tree drawn three times over is 99, over 96; the
-       crown three times over is 30, over 24. Twice over each is taken. */
+    /* Triangles: the whole tree drawn eight times over is 264, over 256;
+       the crown seven times over is 70, over 64. Seven and six times over
+       are taken. */
     UT_CHECK(builtForm(&part, SCENE3D_MODEL_TREE, 0));
-    UT_CHECK(repeated(&m, &part, 3));
+    UT_CHECK(repeated(&m, &part, 8));
     UT_CHECK(m.indexCount / 3u > SCENE3D_SKIN_TREE_TRIS_MAX);
     UT_CHECK(!trySkin(&fake, &m, false, &s, &file));
     UT_CHECK(file->refused && strstr(file->reason, "triangles") != NULL);
-    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 1) == SCENE3D_SKIN_BUILT_IN);
-    UT_CHECK(repeated(&m, &part, 2));
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 0) == SCENE3D_SKIN_BUILT_IN);
+    UT_CHECK(repeated(&m, &part, 7));
     UT_CHECK(trySkin(&fake, &m, false, &s, &file));
     UT_CHECK(builtForm(&part, SCENE3D_GLTF_TREE_FAR, 0));
-    UT_CHECK(repeated(&m, &part, 3));
+    UT_CHECK(repeated(&m, &part, 7));
     UT_CHECK(m.indexCount / 3u > SCENE3D_SKIN_TREE_CROWN_TRIS_MAX);
     UT_CHECK(!trySkin(&fake, &m, true, &s, &file));
     UT_CHECK(file->refused && strstr(file->reason, "triangles") != NULL);
-    UT_CHECK(repeated(&m, &part, 2));
+    UT_CHECK(repeated(&m, &part, 6));
     UT_CHECK(trySkin(&fake, &m, true, &s, &file));
 
     /* Cover: crossed boards pass the size check and cover nothing. */
@@ -671,8 +697,8 @@ int run_scene3d_skin_trees_limits(void) {
     UT_CHECK(scene3dSkinTreeCover(&m) == 0.0f);
     UT_CHECK(!trySkin(&fake, &m, true, &s, &file));
     UT_CHECK(file->refused && strstr(file->reason, "covers") != NULL);
-    UT_CHECK(skinForm(s, &got, SCENE3D_GLTF_TREE_FAR, 0) ==
-             SCENE3D_SKIN_BUILT_IN);
+    /* Its whole tree is still the skin's, and the far crown made from it. */
+    UT_CHECK(skinForm(s, &got, SCENE3D_GLTF_TREE_FAR, 0) == SCENE3D_SKIN_SKIN);
     /* A whole tree of a trunk and the boards. */
     UT_CHECK(builtForm(&m, SCENE3D_GLTF_TREE_FAR_TRUNK, 0));
     m.vertCount = 3 * 3;
@@ -704,7 +730,8 @@ int run_scene3d_skin_trees_limits(void) {
     UT_CHECK(trySkin(&fake, &m, false, &s, &file));
     UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 0) == SCENE3D_SKIN_SKIN);
     for (i = 0; i < got.vertCount; i++) UT_CHECK(got.verts[i].rgba[3] == 255);
-    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 2) == SCENE3D_SKIN_SKIN);
+    /* A variant the skin does not give is built in. */
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 2) == SCENE3D_SKIN_BUILT_IN);
     UT_CHECK(remarksOn(&fake, 0, false) == 1);
     UT_CHECK(remarksOn(&fake, 0, true) == 0);
 
@@ -950,19 +977,23 @@ static bool putTextured(Fake *f, bool same) {
     image.width = image.height = 8;
     image.rgba = (uint8_t *)malloc(8u * 8u * 4u);
     if (image.rgba == NULL) return false;
-    for (k = 0; ok && k < 2; k++) {
+    /* Every variant, so that no tree of the forest is built in. */
+    for (k = 0; ok && k < 2 * SCENE3D_TREE_VARIANTS; k++) {
+        bool crown = (k & 1) != 0;
+        char name[32];
         for (i = 0; i < 8u * 8u * 4u; i++) {
-            image.rgba[i] = (uint8_t)(i * 13u + (k == 1 && !same ? 1u : 0u));
+            image.rgba[i] = (uint8_t)(i * 13u + (crown && !same ? 1u : 0u));
             if (i % 4u == 3u) image.rgba[i] = 255;
         }
-        ok = builtForm(&m, k == 0 ? SCENE3D_MODEL_TREE : SCENE3D_GLTF_TREE_FAR,
-                       0);
+        ok = builtForm(&m, crown ? SCENE3D_GLTF_TREE_FAR : SCENE3D_MODEL_TREE,
+                       k / 2);
         for (i = 0; ok && i < m.vertCount; i++) {
             m.verts[i].uv[0] = m.verts[i].pos[0] + 1.0f;
             m.verts[i].uv[1] = m.verts[i].pos[1] + 1.0f;
         }
-        ok = ok && put(f, k == 0 ? "3d/tree_0.glb" : "3d/tree_0_far.glb", &m,
-                       &image);
+        snprintf(name, sizeof(name), "3d/tree_%d%s.glb", k / 2,
+                 crown ? "_far" : "");
+        ok = ok && put(f, name, &m, &image);
     }
     scene3dGltfImageFree(&image);
     scene3dMeshFree(&m);
@@ -1118,5 +1149,168 @@ done:
     scene3dSkinDestroy(s);
     fakeFree(&fake);
     scene3dMeshFree(&got);
+    return rc;
+}
+
+/* ---- colour classes and the trees each variant is filled with ---- */
+
+/* Writes the built-in whole tree of variant 0 with every part named for
+ * the leafdark class, all white, as tree_0.glb, and its far crown as it is. */
+static bool putClassTree(Fake *f) {
+    Scene3dGltfTeam team;
+    Scene3dGltfBuffer b;
+    Scene3dMesh m;
+    const char *words[1] = { "leafdark" };
+    int32_t *vertWord;
+    FakeFile *file;
+    uint32_t i;
+    bool ok;
+    scene3dMeshInit(&m);
+    scene3dGltfBufferInit(&b);
+    memset(&team, 0, sizeof(team));
+    ok = builtForm(&m, SCENE3D_MODEL_TREE, 0) && putBuiltIn(f, 0, true);
+    vertWord = (int32_t *)calloc(m.vertCount > 0 ? m.vertCount : 1,
+                                 sizeof(int32_t));
+    team.vertShade = (int8_t *)malloc(m.vertCount > 0 ? m.vertCount : 1);
+    ok = ok && vertWord != NULL && team.vertShade != NULL;
+    if (ok) {
+        memset(team.vertShade, -1, m.vertCount);
+        for (i = 0; i < m.vertCount; i++) {
+            memset(m.verts[i].rgba, 255, 4);
+        }
+        team.vertCount = m.vertCount;
+        team.vertWord = vertWord;
+        team.words = words;
+        ok = scene3dGltfWrite(&b, &m, &team, "tree");
+    }
+    file = ok ? fakeFind(f, "3d/tree_0.glb", true) : NULL;
+    ok = file != NULL;
+    if (ok) {
+        free(file->data);
+        file->data = b.data;
+        file->size = b.size;
+        b.data = NULL;
+    }
+    free(vertWord);
+    free(team.vertShade);
+    scene3dGltfBufferFree(&b);
+    scene3dMeshFree(&m);
+    return ok;
+}
+
+/* A tree's part named for a colour class takes the palette's colour of
+ * that name, and another when the skin is given another palette. */
+int run_scene3d_skin_trees_classes(void) {
+    static const uint8_t kDark[3] = { 10, 200, 30 };
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dPalette pal;
+    Scene3dMesh got;
+    uint32_t i;
+    int rc = 0;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&got);
+    UT_CHECK(putClassTree(&fake));
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTrees(s, NULL));
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 0) == SCENE3D_SKIN_SKIN);
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK(memcmp(got.verts[i].rgba,
+                        kScene3dPaletteBuiltIn.colour[SCENE3D_PALI_LEAF_DARK],
+                        3) == 0);
+    }
+    scene3dPaletteBuiltIn(&pal);
+    memcpy(pal.colour[SCENE3D_PALI_LEAF_DARK], kDark, 3);
+    scene3dSkinSetPalette(s, &pal);
+    UT_CHECK(skinForm(s, &got, SCENE3D_MODEL_TREE, 0) == SCENE3D_SKIN_SKIN);
+    UT_CHECK(got.vertCount > 0);
+    for (i = 0; i < got.vertCount; i++) {
+        UT_CHECK_MSG(memcmp(got.verts[i].rgba, kDark, 3) == 0, "%u: %u %u %u",
+                     (unsigned)i, got.verts[i].rgba[0], got.verts[i].rgba[1],
+                     got.verts[i].rgba[2]);
+    }
+done:
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&got);
+    return rc;
+}
+
+/* A skin that gives two of its trees in the miniature look: the forest has
+ * the skin's two and firs for the rest, built neither as the miniature look's
+ * own forest nor with the round trees for the rest (Trees=Plain); the
+ * miniature look's fir of each variant stands inside what a tree file may
+ * be, with no more triangles than one may have. */
+int run_scene3d_ground_tree_fill(void) {
+    Fake fake;
+    Scene3dSkin *s = NULL;
+    Scene3dGroundSeen *seen = newSeen();
+    OverviewMap *om = makeForest(NULL);
+    Scene3dMesh own, firs, round, m;
+    int rc = 0, v;
+
+    memset(&fake, 0, sizeof(fake));
+    scene3dMeshInit(&own);
+    scene3dMeshInit(&firs);
+    scene3dMeshInit(&round);
+    scene3dMeshInit(&m);
+    UT_CHECK(seen != NULL && om != NULL);
+    for (v = 0; v < SCENE3D_TREE_SLOTS; v++) {
+        int form;
+        for (form = 0; form < 2; form++) {
+            const char *why = NULL;
+            scene3dMeshClear(&m);
+            UT_CHECK(scene3dGroundFirTree(&m, v, form, NULL));
+            UT_CHECK(m.indexCount / 3u <=
+                     (form == 0 ? SCENE3D_SKIN_TREE_TRIS_MAX
+                                : SCENE3D_SKIN_TREE_CROWN_TRIS_MAX));
+            UT_CHECK_MSG(scene3dGltfSizeCheck(&m,
+                                              form == 0 ? (int)SCENE3D_MODEL_TREE
+                                                        : SCENE3D_GLTF_TREE_FAR,
+                                              v, &why),
+                         "variant %d form %d: %s", v, form, why);
+        }
+    }
+    /* The built-in round trees a little narrower, so that the ground does
+       not take them for its own. */
+    for (v = 0; v < 4; v++) {
+        int k;
+        uint32_t i;
+        char name[64];
+        if (v != 0 && v != 2) continue;
+        for (k = 0; k < 2; k++) {
+            UT_CHECK(builtForm(&m, k == 0 ? SCENE3D_MODEL_TREE
+                                          : SCENE3D_GLTF_TREE_FAR, v));
+            for (i = 0; i < m.vertCount; i++) {
+                m.verts[i].pos[0] *= 0.95f;
+                m.verts[i].pos[2] *= 0.95f;
+            }
+            UT_CHECK(put(&fake, treeName(v, k == 1, name, sizeof(name)), &m,
+                         NULL));
+        }
+    }
+    s = skinOf(&fake);
+    UT_CHECK(s != NULL && scene3dSkinTreeSlots(s, NULL) == 4);
+    UT_CHECK(scene3dGroundSeenSetMiniature(seen, true));
+    UT_CHECK(forestChunk(seen, NULL, &own, NULL, om, NULL));
+    UT_CHECK(forestChunk(seen, s, &firs, NULL, om, NULL));
+    scene3dGroundSeenSetTrees(seen, SCENE3D_TREES_PLAIN, 4);
+    UT_CHECK(forestChunk(seen, s, &round, NULL, om, NULL));
+    UT_CHECK(!meshesEqual(&firs, &own));
+    UT_CHECK(!meshesEqual(&firs, &round));
+    /* The firs are finer than the round trees they stand in for. */
+    UT_CHECK_MSG(firs.indexCount > round.indexCount, "%u and %u",
+                 (unsigned)firs.indexCount, (unsigned)round.indexCount);
+done:
+    scene3dGroundSeenSetModels(seen, NULL, NULL);
+    scene3dSkinDestroy(s);
+    fakeFree(&fake);
+    scene3dMeshFree(&own);
+    scene3dMeshFree(&firs);
+    scene3dMeshFree(&round);
+    scene3dMeshFree(&m);
+    free(seen);
+    free(om);
     return rc;
 }

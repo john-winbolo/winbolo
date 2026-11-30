@@ -118,20 +118,23 @@ static const uint8_t kNeutral[4] = { 236, 200, 56, 255 };
 
 /* The models a chunk places many times, built once for each build. */
 typedef struct GroundScratch {
-  Scene3dMesh tree[SCENE3D_TREE_VARIANTS];
-  Scene3dMesh treeFar[SCENE3D_TREE_VARIANTS];
-  Scene3dMesh treeEdge[SCENE3D_TREE_VARIANTS]; /* treeFar on a trunk */
-  Scene3dMesh treeTop[SCENE3D_TREE_VARIANTS];
-  bool        haveTree[SCENE3D_TREE_VARIANTS];
-  unsigned    treeImage[SCENE3D_TREE_VARIANTS]; /* the image each variant's
+  Scene3dMesh tree[SCENE3D_TREE_SLOTS];
+  Scene3dMesh treeFar[SCENE3D_TREE_SLOTS];
+  Scene3dMesh treeEdge[SCENE3D_TREE_SLOTS]; /* treeFar on a trunk */
+  Scene3dMesh treeTop[SCENE3D_TREE_SLOTS];
+  bool        haveTree[SCENE3D_TREE_SLOTS];
+  unsigned    treeImage[SCENE3D_TREE_SLOTS]; /* the image each variant's
                                                    forms are drawn with, or
                                                    0 */
-  signed char ownTree[SCENE3D_TREE_VARIANTS]; /* in the miniature look, 1 where
+  signed char ownTree[SCENE3D_TREE_SLOTS]; /* in the miniature look, 1 where
                                                  the variant is the built-in
                                                  tree and the miniature look's
                                                  own trees stand in its place,
                                                  -1 where a skin gives it, 0 not
                                                  yet known */
+  bool        firForms[SCENE3D_TREE_SLOTS]; /* a built-in variant's forms
+                                               made the miniature look's fir
+                                               (firFill) */
 
   Scene3dMesh mine;
   bool        haveMine;
@@ -516,37 +519,37 @@ static bool gHaveProcessPalette = false;
 
 /* The built-in colours. */
 static const Scene3dGroundColours kBuiltIn = {
-  /* grass */        { 104, 152, 70 },
-  /* swamp */        { 92, 126, 92 },
-  /* rubble */       { 132, 118, 100 },
-  /* crater */       { 124, 104, 76 },
-  /* craterFloor */  { 70, 56, 44 },
-  /* craterRim */    { 172, 148, 108 },
-  /* road */         { 86, 90, 98 },
-  /* roadLines */    { 214, 208, 182 },
-  /* paving */       { 116, 112, 106 },
-  /* kerb */         { 186, 182, 170 },
-  /* basePad */      { 170, 166, 150 },
-  /* forestFloor */  { 62, 104, 52 },
-  /* forestShade */  { 26, 58, 36 },
-  /* rock */         { 168, 152, 132 },
-  /* rockFoot */     { 62, 56, 52 },
-  /* earth */        { 116, 94, 68 },
-  /* river */        { 58, 132, 186 },
-  /* deepSea */      { 20, 58, 124 },
-  /* shore */        { 184, 170, 122 },
-  /* riverBed */     { 104, 118, 96 },
-  /* seaBed */       { 34, 54, 84 },
-  /* wall */         { 172, 112, 82 },
-  /* wallFoot */     { 112, 78, 62 },
-  /* wallTop */      { 204, 192, 170 },
-  /* roof */         { 192, 156, 116 },
-  /* halfWall */     { 146, 100, 76 },
-  /* halfWallTop */  { 168, 146, 124 },
-  /* bridgeEdge */   { 168, 164, 154 },
-  /* bridgeRail */   { 206, 200, 186 },
-  /* bridgePier */   { 112, 108, 102 },
-  /* unseen */       { 44, 50, 58 },
+  /* grass */ { SCENE3D_PAL_BASE_GRASS },
+  /* swamp */ { SCENE3D_PAL_BASE_SWAMP },
+  /* rubble */ { SCENE3D_PAL_BASE_RUBBLE },
+  /* crater */ { SCENE3D_PAL_BASE_CRATER },
+  /* craterFloor */ { SCENE3D_PAL_BASE_CRATER_FLOOR },
+  /* craterRim */ { SCENE3D_PAL_BASE_CRATER_RIM },
+  /* road */ { SCENE3D_PAL_BASE_ROAD },
+  /* roadLines */ { SCENE3D_PAL_BASE_ROAD_LINES },
+  /* paving */ { SCENE3D_PAL_BASE_PAVING },
+  /* kerb */ { SCENE3D_PAL_BASE_KERB },
+  /* basePad */ { SCENE3D_PAL_BASE_BASE_PAD },
+  /* forestFloor */ { SCENE3D_PAL_BASE_FOREST_FLOOR },
+  /* forestShade */ { SCENE3D_PAL_BASE_FOREST_SHADE },
+  /* rock */ { SCENE3D_PAL_BASE_ROCK },
+  /* rockFoot */ { SCENE3D_PAL_BASE_ROCK_FOOT },
+  /* earth */ { SCENE3D_PAL_BASE_EARTH },
+  /* river */ { SCENE3D_PAL_BASE_RIVER },
+  /* deepSea */ { SCENE3D_PAL_BASE_DEEP_SEA },
+  /* shore */ { SCENE3D_PAL_BASE_SHORE },
+  /* riverBed */ { SCENE3D_PAL_BASE_RIVER_BED },
+  /* seaBed */ { SCENE3D_PAL_BASE_SEA_BED },
+  /* wall */ { SCENE3D_PAL_BASE_WALL },
+  /* wallFoot */ { SCENE3D_PAL_BASE_WALL_FOOT },
+  /* wallTop */ { SCENE3D_PAL_BASE_WALL_TOP },
+  /* roof */ { SCENE3D_PAL_BASE_ROOF },
+  /* halfWall */ { SCENE3D_PAL_BASE_HALF_WALL },
+  /* halfWallTop */ { SCENE3D_PAL_BASE_HALF_WALL_TOP },
+  /* bridgeEdge */ { SCENE3D_PAL_BASE_BRIDGE_EDGE },
+  /* bridgeRail */ { SCENE3D_PAL_BASE_BRIDGE_RAIL },
+  /* bridgePier */ { SCENE3D_PAL_BASE_BRIDGE_PIER },
+  /* unseen */ { SCENE3D_PAL_BASE_UNSEEN },
   /* remembered */   { SCENE3D_REMEMBERED_R, SCENE3D_REMEMBERED_G,
                        SCENE3D_REMEMBERED_B }
 };
@@ -662,6 +665,45 @@ bool scene3dGroundSeenSetCover(Scene3dGroundSeen *seen,
   } else {
     seen->haveCover = 0;
   }
+  return true;
+}
+
+/* Which built-in trees the chunk being built has (SCENE3D_TREES_*), and
+ * whether they are firs; the process's for a chunk built with no record. */
+static int gProcessTrees = SCENE3D_TREES_OWN;
+static GROUND_THREAD bool gFirs = false;
+/* How many kinds of tree the chunk being built picks between
+ * (SCENE3D_TREE_VARIANTS to SCENE3D_TREE_SLOTS), and the process's. */
+static int gProcessTreeSlots = SCENE3D_TREE_VARIANTS;
+static GROUND_THREAD int gTreeSlots = SCENE3D_TREE_VARIANTS;
+
+/* A count of kinds of tree held to its range. */
+static int treeSlotsOf(int slots) {
+  return slots < SCENE3D_TREE_VARIANTS ? SCENE3D_TREE_VARIANTS
+         : slots > SCENE3D_TREE_SLOTS  ? SCENE3D_TREE_SLOTS
+                                       : slots;
+}
+
+static int treesOf(int trees) {
+  return trees >= SCENE3D_TREES_OWN && trees <= SCENE3D_TREES_FIRS
+             ? trees
+             : SCENE3D_TREES_OWN;
+}
+
+void scene3dGroundSetTrees(int trees, int slots) {
+  gProcessTrees = treesOf(trees);
+  gProcessTreeSlots = treeSlotsOf(slots);
+}
+
+bool scene3dGroundSeenSetTrees(Scene3dGroundSeen *seen, int trees, int slots) {
+  uint8_t now = (uint8_t)treesOf(trees);
+  uint8_t count = (uint8_t)treeSlotsOf(slots);
+  if (seen == NULL) return false;
+  if (seen->trees == now && treeSlotsOf(seen->treeSlots) == count) {
+    return false;
+  }
+  seen->trees = now;
+  seen->treeSlots = count;
   return true;
 }
 
@@ -1706,7 +1748,7 @@ static bool addEdgeStrip(Scene3dMesh *out, int mx, int my, const GroundEdge *e,
 static bool addCliffMarks(Scene3dMesh *out, int mx, int my,
                           const GroundSquare *mine, const GroundSquare next[8],
                           const uint8_t tint[4]) {
-  static const Rgb kLip = { 232, 226, 196 };
+  const Rgb kLip = PALRGB(CLIFF_LIP);
   uint8_t shade[4] = { 0, 0, 0, 150 }, clear[4] = { 0, 0, 0, 0 };
   uint8_t lip[4], lipClear[4];
   bool ok = true;
@@ -4439,9 +4481,9 @@ static bool plainRoofThing(uint32_t h) {
 static bool addRoofFurniture(Scene3dMesh *out, int mx, int my, float roofY,
                              const uint8_t tint[4]) {
   /* Each goes with the roof. */
-  static const Rgb kVentBuiltIn = { 150, 148, 142 };
-  static const Rgb kSkylightBuiltIn = { 104, 116, 124 };
-  static const Rgb kPanelBuiltIn = { 160, 128, 96 };
+  const Rgb kVentBuiltIn = PALRGB(PLAIN_VENT);
+  const Rgb kSkylightBuiltIn = PALRGB(PLAIN_SKYLIGHT);
+  const Rgb kPanelBuiltIn = PALRGB(PLAIN_PANEL);
   Rgb ventRgb, skylightRgb, panelRgb;
   uint32_t h = hashSquare(mx, my, 53u);
   float cx = 0.36f + 0.28f * hashUnit(h >> 4);
@@ -4701,8 +4743,9 @@ static bool addRubbleBlocks(Scene3dMesh *out, GroundScratch *scratch, int mx,
                             int my, const float corner[4],
                             const SoftCtx *soft, const uint8_t tint[4]) {
   /* Broken wall, so they go with the wall. */
-  static const Rgb kBlockBuiltIn[3] = { { 150, 104, 80 }, { 156, 150, 142 },
-                                        { 118, 100, 88 } };
+  const Rgb kBlockBuiltIn[3] = { PALRGB(PLAIN_BLOCK_BRICK),
+                                 PALRGB(PLAIN_BLOCK_STONE),
+                                 PALRGB(PLAIN_BLOCK_DARK) };
   Rgb blockRgb[3];
   bool ok = true;
   int b;
@@ -7596,6 +7639,11 @@ static bool ultraCraterDebris(Scene3dMesh *out, GroundScratch *scratch,
 
 int scene3dGroundTreesAt(int mx, int my,
                          Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
+  return scene3dGroundTreesAtIn(gTreeSlots, mx, my, out);
+}
+
+int scene3dGroundTreesAtIn(int slots, int mx, int my,
+                           Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
   static const float kSlot[4][2] = {
     { 0.27f, 0.27f }, { 0.74f, 0.30f }, { 0.70f, 0.74f }, { 0.28f, 0.72f }
   };
@@ -7607,7 +7655,7 @@ int scene3dGroundTreesAt(int mx, int my,
   for (t = 0; t < count; t++) {
     uint32_t ht = hashSquare(mx, my, 17u + (uint32_t)t);
     const float *slot = kSlot[(firstSlot + t) & 3];
-    out[t].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    out[t].variant = (ht >> 3) % (uint32_t)treeSlotsOf(slots);
     out[t].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
     out[t].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
     out[t].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
@@ -7664,7 +7712,12 @@ bool scene3dGroundForestWasRoofed(const OverviewMap *om, int mx, int my) {
 
 int scene3dGroundRoofTreesAt(int mx, int my,
                              Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
-  int count = scene3dGroundTreesAt(mx, my, out);
+  return scene3dGroundRoofTreesAtIn(gTreeSlots, mx, my, out);
+}
+
+int scene3dGroundRoofTreesAtIn(int slots, int mx, int my,
+                               Scene3dGroundTree out[SCENE3D_TREES_PER_SQUARE]) {
+  int count = scene3dGroundTreesAtIn(slots, mx, my, out);
   int t;
 
   if (count < 3) {
@@ -7675,7 +7728,7 @@ int scene3dGroundRoofTreesAt(int mx, int my,
     uint32_t h = hashSquare(mx, my, 11u);
     uint32_t ht = hashSquare(mx, my, 41u);
     const float *slot = kSlot[(((h >> 4) & 3u) + 2u) & 3u];
-    out[2].variant = (ht >> 3) % SCENE3D_TREE_VARIANTS;
+    out[2].variant = (ht >> 3) % (uint32_t)treeSlotsOf(slots);
     out[2].fx = slot[0] + (hashUnit(ht) - 0.5f) * 0.18f;
     out[2].fz = slot[1] + (hashUnit(ht >> 8) - 0.5f) * 0.18f;
     out[2].scale = 0.78f + 0.30f * hashUnit(ht >> 16);
@@ -8803,15 +8856,16 @@ static bool roofRim(const OverviewMap *om, int mx, int my) {
   return false;
 }
 
-/* Whether the trees of `variant` are the miniature look's own: in the miniature
- * look, where the model builder gives the built-in tree for it. */
+/* Whether the trees of `variant` are the miniature look's own: where the
+ * chunk has firs (gFirs), and the model builder gives the built-in tree for
+ * it. */
 static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
   Scene3dMesh plain;
   const Scene3dMesh *got;
   bool same;
   uint32_t i;
-  if (!gMiniature) return false;
-  variant %= SCENE3D_TREE_VARIANTS;
+  if (!gFirs) return false;
+  variant %= SCENE3D_TREE_SLOTS;
   if (scratch->ownTree[variant] != 0) return scratch->ownTree[variant] > 0;
   if (!makeTrees(scratch, variant)) return false;
   got = &scratch->tree[variant];
@@ -8832,11 +8886,94 @@ static bool ultraOwnTree(GroundScratch *scratch, unsigned variant) {
 /* Whether the trees of every variant are the miniature look's own. */
 static bool ultraOwnTrees(GroundScratch *scratch) {
   unsigned v;
-  if (!gMiniature) return false;
-  for (v = 0; v < SCENE3D_TREE_VARIANTS; v++) {
+  if (!gFirs) return false;
+  for (v = 0; v < (unsigned)gTreeSlots; v++) {
     if (!ultraOwnTree(scratch, v)) return false;
   }
   return true;
+}
+
+/* The kind of the miniature look's tree built as variant `slot` of a model
+ * tree: a broadleaf for one in five, as many as stand among the firs, and a
+ * fir for the rest. */
+static int utSlotKind(int slot) {
+  return slot % 5 == 4 ? UP_CLUMP : UP_FIR;
+}
+
+/* Appends the miniature look's tree of variant `slot` (0 to
+ * SCENE3D_TREE_SLOTS - 1) in one form (UT_WHOLE, UT_FAR, UT_EDGE or
+ * UT_ROOF_TOP), standing at the origin as a model tree does, facing north
+ * and at a scale of 1, coloured by the palette the chunk is built with. A
+ * square of its own for each, far from any map's forest, shapes and shades
+ * it. A whole tree says nothing of where its trunk is: the forest says it
+ * where it plants it, as for any model tree. */
+static bool utSlotForm(Scene3dMesh *out, int slot, int form) {
+  UTree t;
+  UtPlant p;
+  int kind = utSlotKind(slot);
+  bool edge = form == UT_EDGE;
+  uint32_t first = out->vertCount, i;
+  int c;
+  utSetUp(&t, out, 320 + slot, 320, 0, utColourKind(kind), 0.0f, 0.0f, 0.0f,
+          0.0f, 1.0f, kWhite);
+  /* In its kind's own colours, as a stand of no tone of its own has them,
+     a little lighter or darker from one variant to the next. */
+  t.autumn = false;
+  for (c = 0; c < 3; c++) {
+    float shade = 0.92f + 0.16f * (float)(slot % 5) / 4.0f;
+    t.leaf[c] = (float)PALC(kUtLeaf[utColourKind(kind)])[c] * shade;
+    t.wood[c] = (float)PALC(kUtWood[utColourKind(kind)])[c];
+  }
+  t.low = edge ? 1.0f : 0.0f;
+  utLayOut(&p, &t, kind, t.low);
+  if (form == UT_WHOLE || form == UT_FAR) t.wide *= 1.06f;
+  t.form = form;
+  if (!utOut(&t, &p)) return false;
+  for (i = first; i < out->vertCount; i++) {
+    Scene3dVertex *v = &out->verts[i];
+    v->tag[0] = SCENE3D_VERTEX_MATERIAL(v->tag[0]);
+  }
+  return true;
+}
+
+/* Where variant `slot` is the built-in tree and the chunk has firs, makes
+ * its four forms the miniature look's fir (or broadleaf) of that variant in
+ * place of the plain look's round tree, once for each build: for a forest
+ * where the skin gives some of the trees, whose others are built in. */
+static bool firFill(GroundScratch *scratch, unsigned slot) {
+  static const int kUt[4] = { UT_WHOLE, UT_FAR, UT_EDGE, UT_ROOF_TOP };
+  Scene3dMesh *form[4];
+  int k;
+  if (!gFirs || slot >= SCENE3D_TREE_SLOTS || scratch->firForms[slot] ||
+      !ultraOwnTree(scratch, slot)) {
+    return true;
+  }
+  form[0] = &scratch->tree[slot];
+  form[1] = &scratch->treeFar[slot];
+  form[2] = &scratch->treeEdge[slot];
+  form[3] = &scratch->treeTop[slot];
+  for (k = 0; k < 4; k++) {
+    scene3dMeshClear(form[k]);
+    if (!utSlotForm(form[k], (int)slot, kUt[k])) return false;
+  }
+  scratch->treeImage[slot] = 0;
+  scratch->firForms[slot] = true;
+  return true;
+}
+
+bool scene3dGroundFirTree(Scene3dMesh *out, int slot, int form,
+                          const Scene3dPalette *palette) {
+  static const int kUt[4] = { UT_WHOLE, UT_FAR, UT_EDGE, UT_ROOF_TOP };
+  const Scene3dPalette *was = gPalette;
+  bool ok;
+  if (out == NULL || slot < 0 || slot >= SCENE3D_TREE_SLOTS || form < 0 ||
+      form > 3) {
+    return false;
+  }
+  gPalette = palette != NULL ? palette : &kScene3dPaletteBuiltIn;
+  ok = utSlotForm(out, slot, kUt[form]);
+  gPalette = was;
+  return ok;
 }
 
 /* ---- wood lying in a forest in the miniature look ---- */
@@ -9352,7 +9489,7 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
                       const float corner[4], const SoftCtx *soft,
                       const uint8_t tint[4]) {
   /* The ground under the rim's crowns goes with the forest floor. */
-  static const Rgb kFloorBuiltIn = { 52, 104, 50 };
+  const Rgb kFloorBuiltIn = PALRGB(PLAIN_FLOOR);
   Rgb floorRgb;
   static const int kAt[4][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 0 } };
   Scene3dGroundTree tree[SCENE3D_TREES_PER_SQUARE];
@@ -9363,9 +9500,10 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
   follow(floorRgb, kFloorBuiltIn, kBuiltIn.forestFloor, gColours->forestFloor);
 
   /* Four faces round a point in the middle, which follows the ground at
-     the square's middle. */
-  if (!scene3dMeshReserve(out, 5, 12)) return false;
-  {
+     the square's middle. In the miniature look the floor shows between
+     the crowns instead, darker under them (ultraFloorShade). */
+  if (!gMiniature && !scene3dMeshReserve(out, 5, 12)) return false;
+  if (!gMiniature) {
     float sum = 0.0f, mid[3] = { 0.0f, 0.0f, 0.0f }, part;
     Scene3dVertex *v;
     for (i = 0; i < 4; i++) {
@@ -9429,7 +9567,9 @@ static bool addCanopy(Scene3dMesh *out, GroundScratch *scratch,
     Scene3dMesh *dest;
     uint32_t from, v;
 
-    if (!makeTrees(scratch, variant)) return false;
+    if (!makeTrees(scratch, variant) || !firFill(scratch, variant)) {
+      return false;
+    }
     dest = treeDest(out, scratch, variant);
     from = dest->vertCount;
     if (!scene3dMeshAppendAt(dest,
@@ -9480,7 +9620,9 @@ static bool addTrees(Scene3dMesh *out, GroundScratch *scratch,
     float y = soft != NULL ? softHeightIn(soft, mx, my, fx, fz)
                            : withinSquare(corner, fx, fz);
 
-    if (!makeTrees(scratch, variant)) return false;
+    if (!makeTrees(scratch, variant) || !firFill(scratch, variant)) {
+      return false;
+    }
     /* Both forms go in one mesh, the chunk's or that of the tree's image,
        which the drawer draws with each other's detail. */
     dest = treeDest(out, scratch, variant);
@@ -9855,13 +9997,13 @@ static bool addGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
                             const float corner[4], const SoftCtx *soft,
                             const uint8_t tint[4]) {
   /* Tufts go with grass, reeds with swamp and stones with rock. */
-  static const Rgb kTuftLowBuiltIn = { 56, 106, 44 };
-  static const Rgb kTuftTipBuiltIn = { 156, 196, 92 };
-  static const Rgb kReedLowBuiltIn = { 84, 100, 50 };
-  static const Rgb kReedTipBuiltIn = { 150, 150, 84 };
-  static const Rgb kStoneBuiltIn = { 138, 134, 126 };
-  static const Rgb kPetal[3] = { { 244, 240, 226 }, { 240, 214, 96 },
-                                 { 176, 150, 214 } };
+  const Rgb kTuftLowBuiltIn = PALRGB(PLAIN_TUFT_LOW);
+  const Rgb kTuftTipBuiltIn = PALRGB(PLAIN_TUFT_TIP);
+  const Rgb kReedLowBuiltIn = PALRGB(PLAIN_REED_LOW);
+  const Rgb kReedTipBuiltIn = PALRGB(PLAIN_REED_TIP);
+  const Rgb kStoneBuiltIn = PALRGB(PLAIN_STONE);
+  const Rgb kPetal[3] = { PALRGB(PLAIN_PETAL_WHITE), PALRGB(PLAIN_PETAL_YELLOW),
+                          PALRGB(PLAIN_PETAL_MAUVE) };
   Rgb tuftLowRgb, tuftTipRgb, reedLowRgb, reedTipRgb, stoneRgb;
   int mx = mine->mx, my = mine->my;
   uint32_t h = hashSquare(mx, my, 53u);
@@ -12086,7 +12228,7 @@ static bool ultraGroundDetail(Scene3dMesh *out, GroundScratch *scratch,
 static bool ultraRockFoam(Scene3dMesh *foam, float x, float y, float z,
                           float inner, float outer, float amount,
                           const uint8_t tint[4]) {
-  static const Rgb kWhiteRgb = { 255, 255, 255 };
+  const Rgb kWhiteRgb = PALRGB(ROCK_FOAM);
   uint8_t col[4];
   uint32_t base = foam->vertCount;
   int i, k;
@@ -12137,8 +12279,8 @@ static bool ultraRock(Scene3dMesh *out, GroundScratch *scratch, float x,
   static const float kRingOut[3] = { 1.0f, 0.93f, 0.58f };
   static const float kRingLean[3] = { 0.15f, 0.45f, 1.1f };
   static const float kRingShade[3] = { 0.78f, 0.95f, 1.06f };
-  const Rgb kRock = PALRGB(STONE_LIGHT),
-                   kRockCool = PALRGB(STONE);
+  const Rgb kRock = PALRGB(SHORE_ROCK),
+                   kRockCool = PALRGB(SHORE_ROCK_COOL);
   float tall = radius * (0.55f + 0.55f * hashUnit(h >> 3));
   float foot = s->y - radius * 0.35f;
   float height = tall + radius * 0.35f;
@@ -12444,7 +12586,10 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
                     paint.blend);
     paint.blended = true;
     paint.miniature = true;
-    if (firs) ultraFloorShade(&paint, om, mx, my);
+    /* Under any trees in the miniature look, its own or a skin's. */
+    if (firs || (gMiniature && mine.kind == SCENE3D_GROUND_FOREST)) {
+      ultraFloorShade(&paint, om, mx, my);
+    }
   }
   paint.crater = mine.kind == SCENE3D_GROUND_CRATER;
   if (mine.kind == SCENE3D_GROUND_BRIDGE) {
@@ -12972,6 +13117,8 @@ typedef struct GroundLook {
   const Scene3dPalette       *palette;
   const Scene3dBuildings     *layout;
   const Scene3dCover         *cover;
+  int                         trees;  /* SCENE3D_TREES_* */
+  int                         treeSlots;
   const Scene3dPieceSet      *pieces; /* NULL for none */
   bool                        miniature;
   bool                        detail;
@@ -12991,6 +13138,9 @@ static void lookOf(const Scene3dGroundSeen *seen, GroundLook *look) {
   look->palette = paletteOf(seen);
   look->layout = layoutOf(seen);
   look->cover = coverOf(seen);
+  look->trees = seen != NULL ? seen->trees : gProcessTrees;
+  look->treeSlots = seen != NULL ? treeSlotsOf(seen->treeSlots)
+                                 : gProcessTreeSlots;
   look->pieces = piecesOf(seen);
   look->surfaces = surfacesOf(seen);
   look->miniature = seen != NULL ? seen->miniature == 1 : gProcessMiniature;
@@ -13111,6 +13261,11 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gPieces = atlas == NULL && build->fn != NULL ? look->pieces : NULL;
   gPieceJobCount = 0;
   gMiniature = atlas == NULL && look->miniature;
+  /* The miniature look's firs, in its own look or where the skin asks for
+     them; painted ground's alone. */
+  gFirs = atlas == NULL && (look->trees == SCENE3D_TREES_FIRS ||
+                            (look->trees == SCENE3D_TREES_OWN && gMiniature));
+  gTreeSlots = treeSlotsOf(look->treeSlots);
   gShore = gMiniature && gSurfaces == 0;
   gShoreMap = om;
   /* A skin's images are painted ground's alone. */
@@ -13180,7 +13335,7 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   if (ok) ok = scene3dMeshAppend(out, &scratch.shoreFoam, NULL, NULL);
   if (ok) ok = addUnseen(out, om, heights, chunkX, chunkY);
 
-  for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
+  for (i = 0; i < SCENE3D_TREE_SLOTS; i++) {
     scene3dMeshFree(&scratch.tree[i]);
     scene3dMeshFree(&scratch.treeFar[i]);
     scene3dMeshFree(&scratch.treeEdge[i]);
@@ -13206,6 +13361,8 @@ static bool buildChunk(Scene3dMesh *out, Scene3dGroundImages *images,
   gBuildDims = true;
   gBuild = NULL;
   gMiniature = false;
+  gFirs = false;
+  gTreeSlots = SCENE3D_TREE_VARIANTS;
   gShore = false;
   gShoreMap = NULL;
   /* The calling thread is left with the process's colours, as it was
@@ -13326,6 +13483,8 @@ void scene3dGroundSeenReset(Scene3dGroundSeen *seen) {
   /* And the buildings' rules and pieces, and the ground cover's ways. */
   if (seen->haveBuildings != 1) seen->haveBuildings = 0;
   if (seen->haveCover != 1) seen->haveCover = 0;
+  if (seen->trees > SCENE3D_TREES_FIRS) seen->trees = SCENE3D_TREES_OWN;
+  if (seen->treeSlots > SCENE3D_TREE_SLOTS) seen->treeSlots = 0;
   {
     int p;
     for (p = 0; p < SCENE3D_PIECES; p++) {
@@ -14247,6 +14406,8 @@ bool scene3dGroundCapturePiece(Scene3dMesh *out, const OverviewMap *om,
   look.palette = &kScene3dPaletteBuiltIn;
   look.layout = &kScene3dBuildingsBuiltIn;
   look.cover = &kScene3dCoverBuiltIn;
+  look.trees = SCENE3D_TREES_OWN;
+  look.treeSlots = SCENE3D_TREE_VARIANTS;
   look.pieces = NULL;
   look.surfaces = 0;
   look.miniature = true;

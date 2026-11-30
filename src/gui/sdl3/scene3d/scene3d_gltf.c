@@ -41,6 +41,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "scene3d_ground.h"
 #include "scene3d_mesh.h"
 #include "scene3d_pieces.h"
 #include "stb_image.h"
@@ -3780,13 +3781,31 @@ bool scene3dGltfSizeCheck(const Scene3dMesh *m, int what, int param,
     }
   }
   have = ok && boxOf(&built, blo, bhi);
-  scene3dMeshFree(&built);
   if (have && what != (int)SCENE3D_MODEL_BIRD) {
+    /* At least a share of the built-in, the round tree for a tree. */
     for (k = 0; k < 3; k++) {
       llo[k] = blo[k];
       lhi[k] = bhi[k];
     }
   }
+  if (have && (what == (int)SCENE3D_MODEL_TREE ||
+               what == SCENE3D_GLTF_TREE_FAR) &&
+      param >= 0 && param < SCENE3D_TREE_SLOTS) {
+    /* A tree may stand as big as either built-in tree of its variant: the
+       plain look's round one or the miniature look's fir
+       (scene3dGroundFirTree). */
+    float flo[3], fhi[3];
+    scene3dMeshClear(&built);
+    if (scene3dGroundFirTree(&built, param,
+                             what == (int)SCENE3D_MODEL_TREE ? 0 : 1, NULL) &&
+        boxOf(&built, flo, fhi)) {
+      for (k = 0; k < 3; k++) {
+        if (flo[k] < blo[k]) blo[k] = flo[k];
+        if (fhi[k] > bhi[k]) bhi[k] = fhi[k];
+      }
+    }
+  }
+  scene3dMeshFree(&built);
   if (!have) {
     *reason = "there is no such built-in model";
     return false;
