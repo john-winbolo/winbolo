@@ -1410,14 +1410,17 @@ M.PT2_REST_HI_DECAY = 0.02
 -- kills. On each think after a think whose v2 work ran to a deadline (the
 -- dbl or split site, a v2 slice or a kill in v2 work), the overshoot is
 -- that think's full ms less the end the deadlines planned (target less the
--- margin). A high mark keeps the largest overshoot, less
--- PT2_SLICE_MISS_DECAY_MS per think. The margin is that high mark plus
--- PT2_SLICE_MISS_PAD_MS, no less than PT2_SLICE_MARGIN_MS and no more than
+-- margin). The last PT2_SLICE_MISS_WIN samples are kept, and the high mark
+-- is the PT2_SLICE_MISS_RANK-th largest of them (3 of 64: about the 95th
+-- percentile), so one stall does not hold a big margin for hundreds of
+-- ticks and starve the split run and the shield scan. The margin is that
+-- high mark plus PT2_SLICE_MISS_PAD_MS, no less than PT2_SLICE_MARGIN_MS and no more than
 -- PT2_SLICE_MARGIN_MAX_MS. A kill adds nothing of its own (its overshoot
 -- is measured like any other). false: the kill bump and the 0.01 decay
 -- above (MAST: 2.2.1 had no pill take v2).
 M.PT2_SLICE_MARGIN_FROM_MISS = true
-M.PT2_SLICE_MISS_DECAY_MS = 0.002
+M.PT2_SLICE_MISS_WIN = 64
+M.PT2_SLICE_MISS_RANK = 3
 M.PT2_SLICE_MISS_PAD_MS = 0.25
 -- PT2_SPLIT_HEALTH_REFRESH (Nov 30, step 5): v2 reads a pill's health only
 -- as alive, as health 1 (the finish rule) and as an allied pill's cover

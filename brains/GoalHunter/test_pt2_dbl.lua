@@ -628,35 +628,50 @@ do
   local function near(a, b) return math.abs(a - b) < 1e-9 end
   -- the margin from measured misses
   C.PT2_SLICE_MARGIN_FROM_MISS = true
-  local lo, pad, dec = C.PT2_SLICE_MARGIN_MS, C.PT2_SLICE_MISS_PAD_MS, C.PT2_SLICE_MISS_DECAY_MS
+  local lo, pad = C.PT2_SLICE_MARGIN_MS, C.PT2_SLICE_MISS_PAD_MS
+  local o_win, o_rank = C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK
+  C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK = 4, 2
   think(900, 10)
   local t = st._v2_time
   check("miss: margin starts at PT2_SLICE_MARGIN_MS", t.margin_ms == lo, t.margin_ms)
   D.time_dl_used(st, "split")              -- v2 ran to the split deadline
   think(901, 10, false, 11)                -- planned end 10 - 1.5: over 2.5
-  check("miss: overshoot measured (2.5 ms)", near(t.ov_hi, 2.5) and t.ov_n.split == 1, t.ov_hi)
-  check("miss: margin = high mark + pad", near(t.margin_ms, 2.5 + pad), t.margin_ms)
-  think(902, 10, false, 30)                -- no deadline used: no sample
-  check("miss: no deadline used, no sample (decay only)", near(t.ov_hi, 2.5 - dec)
-        and near(t.margin_ms, 2.5 - dec + pad), t.margin_ms)
+  check("miss: one sample, rank 2 not reached: margin stays", t.ov_hi == 0 and t.margin_ms == lo
+        and t.ov_n.split == 1, t.margin_ms)
   D.time_dl_used(st, "dbl")
-  think(903, 10, false, 5)                 -- an early end: no rise
-  check("miss: an early end lowers nothing but the decay", near(t.ov_hi, 2.5 - 2 * dec) and t.ov_n.dbl == 1, t.ov_hi)
+  think(902, 10, false, 10)                -- over 1.5
+  check("miss: rank 2 of (2.5, 1.5) = 1.5", near(t.ov_hi, 1.5) and near(t.margin_ms, 1.5 + pad), t.ov_hi)
+  local m2 = t.margin_ms
+  think(903, 10, false, 30)                -- no deadline used: no sample
+  check("miss: no deadline used, no sample, no change", near(t.ov_hi, 1.5) and t.margin_ms == m2, t.margin_ms)
+  D.time_dl_used(st, "dbl")
+  think(904, 10, false, 5)                 -- an early end: a low sample
+  check("miss: an early end does not lower rank 2 yet", near(t.ov_hi, 1.5) and t.ov_n.dbl == 2, t.ov_hi)
+  D.time_dl_used(st, "dbl")
+  think(905, 10, false, 5)
+  D.time_dl_used(st, "dbl")
+  think(906, 10, false, 5)                 -- window now holds 1.5 and three low samples
+  check("miss: old stall leaves the window", t.ov_hi == 0 and t.margin_ms == lo, t.ov_hi)
+  -- one stall alone does not raise the margin; a second one does
+  D.time_dl_used(st, "dbl")
+  think(907, 10, false, 20)
+  check("miss: one stall alone: margin stays", t.margin_ms == lo, t.margin_ms)
   -- a kill inside v2 work: measured like a miss; the kill adds nothing
   D.v2_open(st, true)
-  local mk = t.margin_ms
-  think(904, 10, true, 12)                 -- over = 12 - (10 - mk)
-  local want = 12 - (10 - mk) + pad
+  think(908, 10, true, 12)                 -- over = 12 - (10 - lo) = 3.5; rank 2 = 3.5
+  local want = 12 - (10 - lo) + pad
   check("miss: kill in v2 work measured", t.ov_n.kill == 1 and near(t.margin_ms, want), t.margin_ms)
   D.time_kill(st)
   check("miss: time_kill adds nothing", near(t.margin_ms, want), t.margin_ms)
   D.v2_open(st, true)
-  think(905, 10, true, 40)
+  think(909, 10, true, 40)
   check("miss: capped at PT2_SLICE_MARGIN_MAX_MS", t.margin_ms == C.PT2_SLICE_MARGIN_MAX_MS, t.margin_ms)
   -- a kill outside v2 work (no deadline used): no sample
-  t.ov_hi = 0
-  think(906, 10, true, 40)
-  check("miss: kill outside v2 work, no sample", t.ov_hi == 0 and t.margin_ms == lo, t.margin_ms)
+  local hi0 = t.ov_hi
+  think(910, 10, true, 40)
+  check("miss: kill outside v2 work, no sample", t.ov_hi == hi0, t.ov_hi)
+  C.PT2_SLICE_MISS_WIN, C.PT2_SLICE_MISS_RANK = o_win, o_rank
+  t.ov_win, t.ov_wpos, t.ov_hi, t.margin_ms = {}, 0, 0, lo
   check("miss: log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) ~= nil)
   C.PT2_SLICE_MARGIN_FROM_MISS = false
   check("miss off: no log fields", D.time_fields(st, {}):find("ov_hi=", 1, true) == nil)

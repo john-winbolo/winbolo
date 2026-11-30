@@ -165,7 +165,7 @@ local function tstore(state)
   if not t then
     t = { margin_ms = C.PT2_SLICE_MARGIN_MS or 0, rest_hi = {}, mark_tick = {}, mark_us = {},
           mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {}, pos = {},
-          ov_hi = 0, ov_n = {}, ov_max = {}, ov_pos = 0 }
+          ov_hi = 0, ov_n = {}, ov_max = {}, ov_pos = 0, ov_win = {}, ov_wpos = 0 }
     state._v2_time = t
   end
   return t
@@ -213,17 +213,37 @@ function M.time_think_start(state)
   -- less the end the deadlines planned (target - margin).
   if C.PT2_SLICE_MARGIN_FROM_MISS then
     local site = t.dl_site or (t.v2_open and "kill") or nil
-    local hi = (t.ov_hi or 0) - (C.PT2_SLICE_MISS_DECAY_MS or 0)
-    if hi < 0 then hi = 0 end
     if site and br and (br.lastThinkMs or 0) > 0 and (t.dl_tgt_ms or 0) > 0 then
       local over = br.lastThinkMs - (t.dl_tgt_ms - t.margin_ms)
-      if over > hi then hi = over end
       local k = (site == "end") and "dbl" or site
       t.ov_n[k] = (t.ov_n[k] or 0) + 1
       if over > 0 then t.ov_pos = t.ov_pos + 1 end
       if over > (t.ov_max[k] or -1e9) then t.ov_max[k] = over end
+      -- the last PT2_SLICE_MISS_WIN samples; the margin takes the
+      -- PT2_SLICE_MISS_RANK-th largest, so one stall (a GC step, the host
+      -- busy once) does not hold a big margin for long
+      local win = C.PT2_SLICE_MISS_WIN or 64
+      t.ov_wpos = (t.ov_wpos or 0) % win + 1
+      t.ov_win[t.ov_wpos] = over
+      local r = C.PT2_SLICE_MISS_RANK or 1
+      local top = t.ov_top
+      if not top then top = {}; t.ov_top = top end
+      for i = #top, 1, -1 do top[i] = nil end
+      for i = 1, win do
+        local v = t.ov_win[i]
+        if v then
+          local j = #top
+          if j < r or v > top[j] then
+            if j == r then top[j] = nil; j = j - 1 end
+            while j >= 1 and top[j] < v do top[j + 1] = top[j]; j = j - 1 end
+            top[j + 1] = v
+          end
+        end
+      end
+      local hi = top[r] or 0
+      t.ov_hi = hi > 0 and hi or 0
     end
-    t.ov_hi = hi
+    local hi = t.ov_hi or 0
     local m = hi + (C.PT2_SLICE_MISS_PAD_MS or 0)
     local lo, top = C.PT2_SLICE_MARGIN_MS or 0, C.PT2_SLICE_MARGIN_MAX_MS or 0
     if m < lo then m = lo end
