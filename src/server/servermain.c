@@ -1295,6 +1295,11 @@ void printArgs() {
   fprintf(stderr, "                measurements, so the same seed yields different tiers -- and\n");
   fprintf(stderr, "                a different tier is a different brain. Timing telemetry still\n");
   fprintf(stderr, "                reports real values.\n");
+  fprintf(stderr, "-brain-tier-player <player>:<tier> - Test only, repeatable: pin one\n");
+  fprintf(stderr, "                player's capacity tier (1..10) for the whole game, e.g.\n");
+  fprintf(stderr, "                -brain-tier-player 0:7 -brain-tier-player 1:9. The player is\n");
+  fprintf(stderr, "                0-based, as the server logs print it (\"bot N\"). Wins over\n");
+  fprintf(stderr, "                -brain-tier and the host tier for that player.\n");
   fprintf(stderr, "-brain-lua-seed <N> - Seed each brain's Lua math.random with N + player\n");
   fprintf(stderr, "                number. Without it PUC-Lua auto-seeds per process and runs\n");
   fprintf(stderr, "                diverge from the first tick.\n");
@@ -3313,6 +3318,24 @@ int main(int argc, char **argv) {
         botManagerSetBrainTierOverride(tier);
         fprintf(stderr, "Brain capacity tier pinned to %d "
                         "(dynamic controller disabled)\n", tier);
+      }
+      /* -brain-tier-player <player>:<tier>, repeatable (test only): pin one
+       * player's tier for the whole game. Wins over -brain-tier and over the
+       * host tier for that player. */
+      {
+        int ai;
+        for (ai = 0; ai + 1 < argc; ai++) {
+          int pl = -1, tr = -1;
+          char extra;
+          if (!argIsFlag((char *)argv[ai], "brain-tier-player")) continue;
+          if (sscanf((char *)argv[ai + 1], "%d:%d%c", &pl, &tr, &extra) != 2
+              || tr < 1 || tr > 10 || !botManagerSetBrainTierPlayer(pl, tr)) {
+            fprintf(stderr, "-brain-tier-player must be <player 0..%d>:<tier 1..10> (got %s)\n",
+                    MAX_TANKS - 1, (char *)argv[ai + 1]);
+            return 0;
+          }
+          fprintf(stderr, "Brain capacity tier of player %d pinned to %d\n", pl, tr);
+        }
       }
       argNum = findArg(argc, argv, "brain-lua-seed");
       if (argNum != ARG_NOT_FOUND) {

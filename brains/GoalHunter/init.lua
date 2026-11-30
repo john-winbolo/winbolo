@@ -2185,79 +2185,157 @@ function Brain.think(info)
                                  + ratio * C.CAPACITY_EWMA_ALPHA
     end
 
-    -- Kill streak: a kill cuts tiers only when it is at least the
-    -- CAPACITY_KILL_STREAK_N-th kill inside the last
-    -- CAPACITY_KILL_STREAK_WINDOW ticks (this one counted). N <= 1 (KEEL)
-    -- cuts on every kill and keeps no list.
-    local kill_cut = false
-    if killed then
-      local need = C.CAPACITY_KILL_STREAK_N or 1
-      if need <= 1 then
-        kill_cut = true
-      else
-        local kt = state._capacity_kill_ticks
-        if not kt then kt = {}; state._capacity_kill_ticks = kt end
-        local win = C.CAPACITY_KILL_STREAK_WINDOW or 100
-        local now_t = state.tick
-        local n = 0
-        for i = 1, #kt do
-          if now_t - kt[i] < win then n = n + 1; kt[n] = kt[i] end
+    -- The host tier (CAPACITY_HOST_TIER): one tier for every bot on this
+    -- host, from the host's average think load (bot_manager.c). nil when the
+    -- knob is off or the host did not send one (then the per-bot rule runs).
+    -- The brain sends the host its hold and cheaper-only values once.
+    local host_tier = nil
+    local pin = _G._BT_TIER_OVERRIDE
+    do
+      local B = _G.brain
+      if C.CAPACITY_HOST_TIER and B then
+        local h = B.host_tier
+        if type(h) == "number" and h >= 1 and h <= 10 then host_tier = math.floor(h) end
+        if not state._host_cfg_sent then
+          state._host_cfg_sent = true
+          B.host_drop_hold_s  = C.CAPACITY_HOST_DROP_HOLD_S or 1
+          B.host_raise_hold_s = C.CAPACITY_HOST_RAISE_HOLD_S or 10
+          B.host_drop_ratio   = C.CAPACITY_DROP_RATIO
+          B.host_raise_ratio  = C.CAPACITY_RAISE_RATIO
+          B.host_drop_cheaper_only = C.CAPACITY_DROP_CHEAPER_ONLY and 1 or 0
+          B.host_drop_cheaper_min  = C.CAPACITY_DROP_CHEAPER_MIN or 0
         end
-        for i = #kt, n + 1, -1 do kt[i] = nil end
-        n = n + 1
-        kt[n] = now_t
-        kill_cut = n >= need
       end
     end
 
+    -- Tier rule. test_capacity_kill_floor.lua and test_capacity_host_tier.lua
+    -- cut this block (from the next line to "End of the tier rule") out of
+    -- this file and run it, so they test the real code.
     local cur = prev_tier
-    if kill_cut then
-      -- CAPACITY_KILL_CUT_FLOOR (0 = off): a kill streak does not take the
-      -- tier below the floor, and a tier at or below the floor is not marked
-      -- killed (so the raise path can come back to the floor tier). A tier
-      -- already below the floor (from the ratio rule) is held, never raised.
-      -- The ratio rule below can still go under the floor.
-      local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
-      if floor > 0 then
-        cur = math.max(prev_tier - C.CAPACITY_KILLED_CUT, math.min(prev_tier, floor))
-        if cur < prev_tier then state._tier_killed[prev_tier] = state.tick end
-      else
-        cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
-        state._tier_killed[prev_tier] = state.tick
+    if type(pin) == "number" and pin >= 1 and pin <= 10 then
+      -- A pinned tier (-brain-tier, -brain-tier-player, WINBOLO_BRAIN_TIER,
+      -- the BrainTest panel) holds for the whole game: no kill cut, no
+      -- kill-streak step, no ratio drop or raise, no host tier.
+      cur = math.floor(pin)
+    else
+      -- Holds are in thinks; a bot thinks once per game tick, 50 per second.
+      local now_t = state.tick
+
+      -- Kill streak: a kill cuts tiers only when it is at least the
+      -- CAPACITY_KILL_STREAK_N-th kill inside the last
+      -- CAPACITY_KILL_STREAK_WINDOW ticks (this one counted). N <= 1 (KEEL)
+      -- cuts on every kill and keeps no list.
+      local kill_cut = false
+      if killed then
+        local need = C.CAPACITY_KILL_STREAK_N or 1
+        if need <= 1 then
+          kill_cut = true
+        else
+          local kt = state._capacity_kill_ticks
+          if not kt then kt = {}; state._capacity_kill_ticks = kt end
+          local win = C.CAPACITY_KILL_STREAK_WINDOW or 100
+          local n = 0
+          for i = 1, #kt do
+            if now_t - kt[i] < win then n = n + 1; kt[n] = kt[i] end
+          end
+          for i = #kt, n + 1, -1 do kt[i] = nil end
+          n = n + 1
+          kt[n] = now_t
+          kill_cut = n >= need
+        end
       end
-    elseif killed then
-      -- A kill below the streak count: hold the tier this tick.
-    elseif tgt_ms > 0 and last_ms > 0 then
-      local sm = state._capacity_ratio_ewma
-      if sm > C.CAPACITY_DROP_BIG_RATIO and cur > 1 then
-        cur = math.max(1, cur - 2)
-      elseif sm > C.CAPACITY_DROP_RATIO and cur > 1 then
-        cur = cur - 1
-      elseif cur < 10 then
-        local next_t = cur + 1
-        local k = state._tier_killed[next_t]
-        local recently_killed = k and (state.tick - k) < C.CAPACITY_KILLED_AVOID
-        if not recently_killed then
-          if sm < C.CAPACITY_RAISE_FREE_RATIO then
-            cur = next_t  -- big headroom: raise even without corroboration
-          elseif sm < C.CAPACITY_RAISE_RATIO then
-            local hist = state._tier_ms[next_t]
-            if not hist or hist < tgt_ms * C.CAPACITY_RAISE_HEADROOM then
-              cur = next_t  -- raise only if history shows next tier fits
+
+      if host_tier then
+        -- Host tier. A kill streak puts this one bot 1 tier under the host
+        -- tier (never more, never under CAPACITY_KILL_CUT_FLOOR) until the
+        -- streak window passes. CAPACITY_DROP_CHEAPER_ONLY: only when that
+        -- tier's own ms history is cheaper (or there is none yet).
+        if kill_cut then state._capacity_streak_tick = now_t end
+        cur = host_tier
+        local st = state._capacity_streak_tick
+        if st and now_t - st < (C.CAPACITY_KILL_STREAK_WINDOW or 100) and host_tier > 1 then
+          local low = host_tier - 1
+          local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+          if floor > 0 and low < floor then low = math.min(host_tier, floor) end
+          if low < host_tier and C.CAPACITY_DROP_CHEAPER_ONLY then
+            local base = state._tier_ms[host_tier]
+            local h = state._tier_ms[low]
+            if h and base and h >= base * (1 - (C.CAPACITY_DROP_CHEAPER_MIN or 0)) then
+              low = host_tier
+            end
+          end
+          cur = low
+        end
+      else
+        -- Per-bot rule. Anti-bounce holds (0 = off, MAST): after a drop no
+        -- raise for CAPACITY_RAISE_HOLD_S, after a raise no ratio drop for
+        -- CAPACITY_DROP_HOLD_S (a kill streak cut still drops).
+        local hold_r = (C.CAPACITY_RAISE_HOLD_S or 0) * 50
+        local hold_d = (C.CAPACITY_DROP_HOLD_S or 0) * 50
+        local ld = state._capacity_drop_tick
+        local lr = state._capacity_raise_tick
+        if kill_cut then
+          -- CAPACITY_KILL_CUT_FLOOR (0 = off): a kill streak does not take the
+          -- tier below the floor, and a tier at or below the floor is not marked
+          -- killed (so the raise path can come back to the floor tier). A tier
+          -- already below the floor (from the ratio rule) is held, never raised.
+          -- The ratio rule below can still go under the floor.
+          local floor = C.CAPACITY_KILL_CUT_FLOOR or 0
+          if floor > 0 then
+            cur = math.max(prev_tier - C.CAPACITY_KILLED_CUT, math.min(prev_tier, floor))
+            if cur < prev_tier then state._tier_killed[prev_tier] = state.tick end
+          else
+            cur = math.max(1, prev_tier - C.CAPACITY_KILLED_CUT)
+            state._tier_killed[prev_tier] = state.tick
+          end
+        elseif killed then
+          -- A kill below the streak count: hold the tier this tick.
+        elseif tgt_ms > 0 and last_ms > 0 then
+          local sm = state._capacity_ratio_ewma
+          local drop_n = 0
+          if sm > C.CAPACITY_DROP_BIG_RATIO and cur > 1 then
+            drop_n = 2
+          elseif sm > C.CAPACITY_DROP_RATIO and cur > 1 then
+            drop_n = 1
+          end
+          if drop_n > 0 then
+            if not (lr and hold_d > 0 and now_t - lr < hold_d) then
+              local to = math.max(1, cur - drop_n)
+              if C.CAPACITY_DROP_CHEAPER_ONLY then
+                -- Lowest cheaper tier first (cur-2 before cur-1); a tier with
+                -- no history counts as cheaper. None cheaper: stay.
+                local base = state._tier_ms[cur]
+                local keep = 1 - (C.CAPACITY_DROP_CHEAPER_MIN or 0)
+                local pick = cur
+                for t = to, cur - 1 do
+                  local h = state._tier_ms[t]
+                  if not h or not base or h < base * keep then pick = t; break end
+                end
+                to = pick
+              end
+              cur = to
+            end
+          elseif cur < 10 and not (ld and hold_r > 0 and now_t - ld < hold_r) then
+            local next_t = cur + 1
+            local k = state._tier_killed[next_t]
+            local recently_killed = k and (state.tick - k) < C.CAPACITY_KILLED_AVOID
+            if not recently_killed then
+              if sm < C.CAPACITY_RAISE_FREE_RATIO then
+                cur = next_t  -- big headroom: raise even without corroboration
+              elseif sm < C.CAPACITY_RAISE_RATIO then
+                local hist = state._tier_ms[next_t]
+                if not hist or hist < tgt_ms * C.CAPACITY_RAISE_HEADROOM then
+                  cur = next_t  -- raise only if history shows next tier fits
+                end
+              end
             end
           end
         end
+        if cur < prev_tier then state._capacity_drop_tick = now_t
+        elseif cur > prev_tier then state._capacity_raise_tick = now_t end
       end
     end
-
-    -- BrainTest panel override: when _G._BT_TIER_OVERRIDE is set
-    -- (integer 1..10), force the capacity tier to that value regardless
-    -- of the dynamic algorithm. Lets the user lock the bot into a
-    -- specific tier from the T-window for testing.
-    local _ovr = _G._BT_TIER_OVERRIDE
-    if type(_ovr) == "number" and _ovr >= 1 and _ovr <= 10 then
-      cur = math.floor(_ovr)
-    end
+    -- End of the tier rule.
 
     state._capacity_tier = cur
     state._capacity = C.BRAIN_CAPACITY_LEVELS[cur]

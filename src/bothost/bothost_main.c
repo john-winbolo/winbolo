@@ -2916,7 +2916,10 @@ static void hostTick(uint32_t startLate) {
     for (i = 0; i < active; i++) {
         HostSeat *hs = &seats[jobIndices[i]];
         int k;
-        botRunnerBeginTick(&hs->bot, lastTargetMs);
+        /* No host tier in the Bot Host program yet (0): each bot keeps the
+         * per-bot tier rule. */
+        botRunnerBeginTick(&hs->bot, lastTargetMs,
+                           botManagerGetBrainTierOverride(), 0);
         if (hs->bot.brain.isFirst) anyFirst = true;
         /* The pool capture plan for the worker: the recorder's state and
          * the seat's round-robin place, the same count as the recorder's

@@ -5433,6 +5433,43 @@ M.CAPACITY_KILL_STREAK_WINDOW = 100   -- ticks
 -- it is held on a kill, never raised. The ratio rule (> 1.2 / > 1.5) can still
 -- go below it. 0 = off (cut to 1, mark every cut tier, as before). MAST 0.
 M.CAPACITY_KILL_CUT_FLOOR     = 9
+-- CAPACITY_HOST_TIER (Dec 1, approved by Andrew): one tier for every bot the
+-- host runs. The host (bot_manager.c, in the DS and in the Bot Host program)
+-- smooths the average of each bot's think ms over its target, and passes the
+-- tier as brain.host_tier. The host tier drops at most 1 step per
+-- CAPACITY_HOST_DROP_HOLD_S while the smoothed ratio is over
+-- CAPACITY_DROP_RATIO. It rises 1 step only when the ratio is under
+-- CAPACITY_RAISE_RATIO and no drop condition was seen for
+-- CAPACITY_HOST_RAISE_HOLD_S. With CAPACITY_DROP_CHEAPER_ONLY the host also
+-- drops only to a tier whose own smoothed ratio is at least
+-- CAPACITY_DROP_CHEAPER_MIN lower; an untried lower tier is probed only from
+-- tier 10 or after a step down that was cheaper, so a load that costs the
+-- same at every tier stops after one probe. A brain passes these six values
+-- to the host once (brain.host_drop_hold_s and the others).
+-- One bot with a kill streak (CAPACITY_KILL_STREAK_N kills in
+-- CAPACITY_KILL_STREAK_WINDOW) goes 1 tier under the host tier (never more,
+-- and not under CAPACITY_KILL_CUT_FLOOR), and comes back to the host tier
+-- when the streak window passes. false = the per-bot rule below (MAST).
+-- A pinned tier (-brain-tier, -brain-tier-player, WINBOLO_BRAIN_TIER or the
+-- BrainTest panel) wins over all of this, for the whole game.
+M.CAPACITY_HOST_TIER          = true
+M.CAPACITY_HOST_DROP_HOLD_S   = 1     -- seconds between two host tier drops
+M.CAPACITY_HOST_RAISE_HOLD_S  = 10    -- seconds with no drop condition before a raise
+-- Anti-bounce for the per-bot rule (Dec 1, approved by Andrew). Used when
+-- CAPACITY_HOST_TIER is false; CAPACITY_DROP_CHEAPER_ONLY / _MIN also for the
+-- host tier's drops and the kill-streak step under the host tier.
+--   CAPACITY_RAISE_HOLD_S: after a drop, no raise for this many seconds.
+--   CAPACITY_DROP_HOLD_S: after a raise, no ratio drop for this many
+--     seconds. A kill streak cut can still drop.
+--   CAPACITY_DROP_CHEAPER_ONLY: a ratio drop goes only to a tier whose own
+--     ms history (state._tier_ms) is at least CAPACITY_DROP_CHEAPER_MIN
+--     (a fraction) under the current tier's history. A tier with no history
+--     yet counts as cheaper. If no lower tier is cheaper, the tier stays.
+-- MAST: 0, 0, false (2.2.1 had no holds).
+M.CAPACITY_RAISE_HOLD_S       = 5
+M.CAPACITY_DROP_HOLD_S        = 2
+M.CAPACITY_DROP_CHEAPER_ONLY  = true
+M.CAPACITY_DROP_CHEAPER_MIN   = 0.05
 M.CAPACITY_RAISE_HEADROOM   = 0.90  -- raise only if next-tier history < target * this.
 M.CAPACITY_DEFAULT_TIER     = 10    -- start at full quality; throttle on observed pressure.
 -- Test override: when non-nil, ignore brain.targetMs and pretend this is
@@ -9469,6 +9506,10 @@ M.PRESETS.mast = {
   BUILDER_SEND_CERTAIN_DEATH_ONLY   = false,
   CAPACITY_KILL_CUT_FLOOR           = 0,      -- a kill cut can go to tier 1
   CAPACITY_KILL_STREAK_N            = 1,      -- every kill cuts tiers (2.2.1)
+  CAPACITY_HOST_TIER                = false,  -- each bot picks its own tier (2.2.1)
+  CAPACITY_RAISE_HOLD_S             = 0,      -- no hold after a drop (2.2.1)
+  CAPACITY_DROP_HOLD_S              = 0,      -- no hold after a raise (2.2.1)
+  CAPACITY_DROP_CHEAPER_ONLY        = false,  -- a drop need not be cheaper (2.2.1)
   CAPTURE_PILL_BUILDER_FREE         = false,
   CHARGE_LEEWAY                     = false,
   CLEAR_TURN_TAP_PROGRESS           = false,
@@ -9533,7 +9574,6 @@ M.PRESETS.mast = {
   PT2_SLICE_MARGIN_DECAY_MS         = 0,      -- 2.2.1 had no pill take v2
   PT2_SLICE_MIN_FREE_MS             = 0,      -- 2.2.1 had no pill take v2
   PT2_REST_HI_DECAY                 = 0,      -- 2.2.1 had no pill take v2
-  PT2_SLICE_MARGIN_FROM_MISS        = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_HEALTH_REFRESH          = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_DROP_NO_GIVEUP          = false,  -- 2.2.1 had no pill take v2
   PT2_SPLIT_FIRST                   = false,  -- 2.2.1 had no pill take v2

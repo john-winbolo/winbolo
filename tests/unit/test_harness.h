@@ -1212,6 +1212,14 @@ int run_internal_msg_null_inputs_are_noop(void);
 /* The per-bot target's sim reserve (test_bot_sim_reserve.c). */
 int run_bot_sim_reserve_envelope_and_clamp(void);
 int run_bot_sim_reserve_auto_warmup_and_round_reset(void);
+/* The host tier and the per-player tier pin (test_bot_host_tier.c). */
+int run_bot_host_tier_drop_hold(void);
+int run_bot_host_tier_raise_hold(void);
+int run_bot_host_tier_hold_band(void);
+int run_bot_host_tier_round_reset(void);
+int run_bot_host_tier_cheaper_equal_cost(void);
+int run_bot_host_tier_cheaper_real_savings(void);
+int run_bot_tier_player_pin_store(void);
 /* The model budget kill (test_bot_model_kill.c). */
 int run_bot_model_kill_decision_and_flag(void);
 int run_bot_model_kill_fixed_so_far(void);

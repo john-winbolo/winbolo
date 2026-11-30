@@ -1171,7 +1171,8 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
                            double lastThinkMs,
                            double targetMs,
                            bool   wasKilled,
-                           int    tierOverride) {
+                           int    tierOverride,
+                           int    hostTier) {
     lua_State *L;
     int top;
 
@@ -1213,7 +1214,45 @@ void luaBrainSetTickInputs(LuaBrainInstance *inst,
     lua_pushstring(L, "wasKilled");
     lua_pushboolean(L, wasKilled ? 1 : 0);
     lua_rawset(L, -3);
+    if (hostTier >= 1 && hostTier <= 10) {
+        lua_pushstring(L, "host_tier");
+        lua_pushinteger(L, hostTier);
+        lua_rawset(L, -3);
+    }
     lua_settop(L, top);
+}
+
+bool luaBrainGetHostTierCfg(LuaBrainInstance *inst, double out[6]) {
+    static const char *const names[6] = { "host_drop_hold_s", "host_raise_hold_s",
+                                          "host_drop_ratio", "host_raise_ratio",
+                                          "host_drop_cheaper_only", "host_drop_cheaper_min" };
+    lua_State *L;
+    int top, i;
+    bool ok = true;
+
+    if (inst == NULL || out == NULL || !inst->running || inst->L == NULL) {
+        return false;
+    }
+    L = inst->L;
+    top = lua_gettop(L);
+    brainCoreGetGlobalRaw(L, "brain");
+    if (!lua_istable(L, -1)) {
+        lua_settop(L, top);
+        return false;
+    }
+    /* Raw, like luaBrainSetTickInputs: outside any lua_pcall. */
+    for (i = 0; i < 6 && ok; i++) {
+        lua_pushstring(L, names[i]);
+        lua_rawget(L, -2);
+        if (lua_type(L, -1) == LUA_TNUMBER) {
+            out[i] = lua_tonumber(L, -1);
+        } else {
+            ok = false;
+        }
+        lua_pop(L, 1);
+    }
+    lua_settop(L, top);
+    return ok;
 }
 
 void luaBrainSetDeadline(LuaBrainInstance *inst, double deadlineUs,
