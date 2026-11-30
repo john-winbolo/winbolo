@@ -2402,14 +2402,16 @@ local _SLATE_ORDER = { 0, 1, 2, 3 }
 --      (TTL = 250 ticks / 5 s), the chunk call returns "cached" — no
 --      work done, plan_position uses the cached spots.
 --   3. Otherwise, M.evaluate_pill_difficulty processes one chunk
---      (ceil(72 / pp_spread) angles).  Progress lives in
---      state._pill_eval_progress[pid].
+--      (ceil(72 / pp_spread) angles, at most PP_ANGLES_PER_TICK_CAP).
+--      Progress lives in state._pill_eval_progress[pid].
 --   4. When the cursor reaches 360 the sweep finalizes — result
 --      stored at state._pill_eval_cache[pid], progress entry cleared.
 --
--- pp_spread = 1 (tier 10): one chunk = all 72 angles → single tick.
--- pp_spread = 50 (tier 1): one chunk =  ceil(72/50) = 2 angles → ~36
--- ticks (~0.72 s) wall-clock per sweep.
+-- With PP_ANGLES_PER_TICK_CAP = 12, tiers 10 (pp_spread 1) and 9
+-- (pp_spread 6) both do 12 angles per tick: 6 ticks per sweep.
+-- pp_spread = 12 (tier 8): 6 angles per tick, 12 ticks per sweep.
+-- pp_spread = 50 (tier 1): ceil(72/50) = 2 angles per tick, 36 ticks
+-- (~0.72 s) per sweep.
 -- =========================================================================
 local _PILL_EVAL_CACHE_TTL = 250  -- ticks (5 s @ 50 Hz)
 
@@ -5968,9 +5970,9 @@ local function update_attack_substate_body(goal, state, world, info)
       -- acceptable; downstream shield scan + standoff selection still
       -- run fresh each time, picking up wall/blocker changes.
       -- Capacity-tier pp_spread: this is the heaviest single scan in
-      -- the brain (~9 ms at 5° × 72 angles). When the tier requests a
-      -- spread > 1 we coarsen to 45° — 8 angles via precomputed
-      -- stamps, ~1 ms.  Cache hit path skips both costs.
+      -- the brain (~9 ms at 5° × 72 angles). It always keeps all 72
+      -- angles at 5°; the tier only spreads them over more ticks
+      -- (see M.advance_pill_eval_chunk). Cache hit path skips it.
       -- Chunked plan_position angle sweep. State lives in
       -- state._pill_eval_progress[pid]; result lands in
       -- state._pill_eval_cache[pid] (TTL 250 ticks). No background
