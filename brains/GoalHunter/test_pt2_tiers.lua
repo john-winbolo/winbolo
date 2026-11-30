@@ -769,5 +769,15 @@ do
   check("an earlier key comes before the angle", NV.better(g, h, 8, 0) == true and NV.better(h, g, 8, 0) == false)
 end
 
+-- PT2_TIER_STRIDE: the tier rows' angle step (Andrew's tier 9 rule)
+do
+  local L = C.BRAIN_CAPACITY_LEVELS
+  check("tier 10 angle step 1", L[10].pt2_angle_step == 1, L[10].pt2_angle_step)
+  local all2 = true
+  for k = 1, 9 do if L[k].pt2_angle_step ~= 2 then all2 = false end end
+  check("tiers 9..1 angle step 2", all2)
+  check("PT2_TIER_STRIDE in MAST preset is false", C.PRESETS and C.PRESETS.mast and C.PRESETS.mast.PT2_TIER_STRIDE == false)
+  check("PT2_DBL_PUMP_AT_END in MAST preset is false", C.PRESETS and C.PRESETS.mast and C.PRESETS.mast.PT2_DBL_PUMP_AT_END == false)
+end
 print(string.format("\n%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

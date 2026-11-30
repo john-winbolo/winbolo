@@ -48,6 +48,8 @@ local function store(state)
           -- budget kills: the part that was running (part_open), kills in
           -- all, and kills per target pill id
           part_open = nil, n_kill = 0, kills_by_id = {},
+          -- cached results dropped as stale (get), and by reason (log only)
+          n_stale = 0, stale_why = {},
           -- CPU account (M.charge): every us this feature adds, per tick
           t_first = nil, t_cur = -1, us_cur = 0, us_sum = 0, us_tick_max = 0, t_log = 0 }
     state._pt2_dbl = s
@@ -161,7 +163,7 @@ local function tstore(state)
   local t = state._v2_time
   if not t then
     t = { margin_ms = C.PT2_SLICE_MARGIN_MS or 0, rest_hi = {}, mark_tick = {}, mark_us = {},
-          mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {} }
+          mark_v2 = {}, v2_us = 0, n_bump = 0, sampled = {}, n_ksample = 0, warned = {}, pos = {} }
     state._v2_time = t
   end
   return t
@@ -248,8 +250,10 @@ function M.time_think_end(state, now)
       local hi = (t.rest_hi[site] or 0) * keep
       t.rest_hi[site] = ms > hi and ms or hi
       t.sampled[site] = true
-      -- log only: a site with a sample and still no rest is a bug
-      if t.rest_hi[site] <= 0 and not t.warned[site] then
+      if ms > 0 then t.pos[site] = true end
+      -- log only: a site with a sample > 0 once and no rest now is a bug
+      -- (a first sample of 0 is real: nothing ran after the site)
+      if t.pos[site] and t.rest_hi[site] <= 0 and not t.warned[site] then
         t.warned[site] = true
         local line = string.format("PT2_REST_WARN t=%d site=%s rest_hi=0 after a sample (ms=%.3f)", now, site, ms)
         local e = io and io.stderr
@@ -266,6 +270,9 @@ function M.v2_deadline(state, site)
   local t0, tgt = state._think_t0_us, state._v2_tgt_us
   if not t0 or not tgt or tgt <= 0 then return math.huge end
   local t = tstore(state)
+  -- PT2_DBL_PUMP_AT_END: the pump at the think's end ("end"): nothing of
+  -- the think comes after it, only the hidden host time and the margin
+  if site == "end" then return t0 + tgt - ((t.rest_hi.hid or 0) + t.margin_ms) * 1000 end
   local rest = t.rest_hi[site] or 0
   -- no sample of its own yet: the largest rest of the sites
   if not t.sampled[site] then
@@ -635,7 +642,7 @@ M._settle_kill = settle_kill
 -- target published: no limit.
 local function may_part(s, state, new_part)
   -- PT2_SLICE_BY_TIME: only the free time to the deadline decides
-  if by_time() then return M.time_free_ok(state, "dbl", new_part) end
+  if by_time() then return M.time_free_ok(state, s.site or "dbl", new_part) end
   local br = _G.brain
   local tgt = br and br.targetMs or 0
   if tgt <= 0 then return true end
@@ -709,7 +716,8 @@ local function part_call(job, V2)
   -- PT2_SLICE_BY_TIME: the deadline of this resume
   local dl = nil
   if job.slicer then
-    dl = M.v2_deadline(job.state, "dbl")
+    local s = job.state._pt2_dbl
+    dl = M.v2_deadline(job.state, s and s.site or "dbl")
     job.inp.v2_deadline_us = dl
   end
   local tr = clock_us()
@@ -782,8 +790,9 @@ function M.pump(state, world, info, now)
   local s = state and state._pt2_dbl
   if s then settle_kill(s, state, now) end
   if s and C.PT2_DBL_PART_LEAVE_REST then rest_mark(s, now) end
-  -- PT2_SLICE_BY_TIME: the "dbl" site's rest mark
-  if state and by_time() then M.time_mark(state, "dbl", now) end
+  -- PT2_SLICE_BY_TIME: the "dbl" site's rest mark (PT2_DBL_PUMP_AT_END:
+  -- made at the old place, M.mark_site)
+  if state and by_time() and not (s and s.site == "end") then M.time_mark(state, "dbl", now) end
   local job = s and s.job
   if not job then return end
   s.pn = info.player_number
@@ -811,8 +820,34 @@ function M.pump(state, world, info, now)
   M.charge(state, now, clock_us() - t0)
 end
 
+-- PT2_DBL_PUMP_AT_END (with PT2_DBL_SPLIT and PT2_SLICE_BY_TIME): is the
+-- pump at the think's end?
+function M.pump_at_end()
+  return C.PT2_DBL_PUMP_AT_END and C.PT2_DBL_SPLIT and by_time() and true or false
+end
+
+-- PT2_DBL_PUMP_AT_END: the old pump place (goals.step_eval_queue) keeps
+-- the "dbl" rest mark only.
+function M.mark_site(state, now)
+  if not on() then return end
+  if state and by_time() then M.time_mark(state, "dbl", now) end
+end
+
+-- PT2_DBL_PUMP_AT_END: the pump at the think's end, with the "end"
+-- deadline (no rest after it). A job that ends here is read next think.
+function M.pump_end(state, world, info, now)
+  local s = state and state._pt2_dbl
+  if not s then return end
+  s.site = "end"
+  local ok, err = pcall(M.pump, state, world, info, now)
+  s.site = nil
+  if not ok then error(err, 0) end
+end
+
 -- PT2_DBL_SPLIT: open a job on pill id and run its first part. Returns the
 -- entry when the job is done at once, else nil.
+-- PT2_DBL_PUMP_AT_END: the first part waits for the pump at the think's
+-- end (only the inputs, part 0, run here).
 local function start_job(s, state, world, info, id, pill, now)
   local V2 = require("pt2_eval")
   local t0 = clock_us()
@@ -830,6 +865,7 @@ local function start_job(s, state, world, info, id, pill, now)
     job.us0 = job.us
     M.v2_add_us(state, job.us)
     if not may_part(s, state, true) then s.n_wait = s.n_wait + 1; return nil end
+    if M.pump_at_end() then return nil end
   end
   job_part(s, state, job, now)
   if s.by_id[id] == e then return e end
@@ -880,6 +916,8 @@ function M.get(state, world, info, id, pill, now)
       logline(string.format("PT2_DBL_STALE p=%s t=%d pill#%s why=%s age=%d",
         tostring(s.pn), now, tostring(id), why, now - e.tick))
     end
+    s.n_stale = s.n_stale + 1
+    s.stale_why[why] = (s.stale_why[why] or 0) + 1
     s.by_id[id] = nil
     e = nil
   end
@@ -946,6 +984,9 @@ function M.charge(state, now, us)
       .. string.format(" drops_cap=%d waits=%d big2ms=%d big_mean_us=%.0f job_ticks_mean=%.2f job_ticks_p90=%d est_part_ms=%.2f rest_ms=%.2f kills=%d",
       s.n_drop_cap, s.n_wait, s.n_big, s.n_big > 0 and s.big_us_sum / s.n_big or 0,
       nj > 0 and sj / nj or 0, p90, s.est_part_ms, s.rest_ms or 0, s.n_kill or 0)
+      .. string.format(" stale=%d stale_age=%d stale_carried=%d stale_trees=%d stale_pill=%d",
+      s.n_stale or 0, (s.stale_why or {}).age or 0, (s.stale_why or {}).carried or 0,
+      (s.stale_why or {}).trees or 0, (s.stale_why or {}).pill or 0)
     logline(line)
   end
 end

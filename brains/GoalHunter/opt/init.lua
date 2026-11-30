@@ -9640,6 +9640,12 @@ function Brain.think(info)
   -- content of state-slate, bes/bd, bco/bcc/bcq, replies, etc. (dest 0 = the
   -- ally/bot-only internal channel; a nonzero bitmask = specific recipients).
 
+  -- PT2_DBL_PUMP_AT_END: the shadow job's parts run here, last (skipped
+  -- while the pathfinder runs, as in goals.step_eval_queue)
+  if C.PT2_DBL_PUMP_AT_END and state._pt2_dbl and not (state.pf and state.pf.status == "running") then
+    local PD = require("pt2_dbl")
+    if PD.pump_at_end() and C.PT2_DOUBLE_TAKE_DISCOUNT then PD.pump_end(state, world, info, now) end
+  end
   -- PT2_DBL_PART_LEAVE_REST: the rest-of-think sample for the shadow parts.
   if C.PT2_DBL_PART_LEAVE_REST and state._pt2_dbl then
     require("pt2_dbl").note_think_end(state, now)

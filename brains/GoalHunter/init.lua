@@ -12341,6 +12341,12 @@ function Brain.think(info)
   -- ally/bot-only internal channel; a nonzero bitmask = specific recipients).
   if BRAIN_DEBUG_MODE and send_msg and send_msg ~= "" then print2(string.format("MSG_TX t=%d dest=%d msg=%s", now, msg_dest or 0, tostring(send_msg))) end
 
+  -- PT2_DBL_PUMP_AT_END: the shadow job's parts run here, last (skipped
+  -- while the pathfinder runs, as in goals.step_eval_queue)
+  if C.PT2_DBL_PUMP_AT_END and state._pt2_dbl and not (state.pf and state.pf.status == "running") then
+    local PD = require("pt2_dbl")
+    if PD.pump_at_end() and C.PT2_DOUBLE_TAKE_DISCOUNT then PD.pump_end(state, world, info, now) end
+  end
   -- PT2_DBL_PART_LEAVE_REST: the rest-of-think sample for the shadow parts.
   if C.PT2_DBL_PART_LEAVE_REST and state._pt2_dbl then
     require("pt2_dbl").note_think_end(state, now)

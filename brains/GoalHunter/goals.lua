@@ -12600,10 +12600,17 @@ function M.step_eval_queue(state, world, info)
 
   -- PT2_DBL_SPLIT: the open double-take job runs its next parts every tick,
   -- before the queue (pt2_dbl.pump).
+  -- PT2_DBL_PUMP_AT_END: the pump runs at the think's end (init.lua); the
+  -- "dbl" rest mark stays here (the rest for a job's inputs in get).
   if C.PT2_DBL_SPLIT and C.PT2_DOUBLE_TAKE_DISCOUNT then
-    local _zt = BRAIN_PROFILE and clock_us()
-    require("pt2_dbl").pump(state, world, info, state.tick or 0)
-    if _zt then M._sqz_add("dbl_pump", clock_us() - _zt) end
+    local PD = require("pt2_dbl")
+    if PD.pump_at_end() then
+      PD.mark_site(state, state.tick or 0)
+    else
+      local _zt = BRAIN_PROFILE and clock_us()
+      PD.pump(state, world, info, state.tick or 0)
+      if _zt then M._sqz_add("dbl_pump", clock_us() - _zt) end
+    end
   end
 
   -- Capacity tier eval_iv: pop a candidate only every Nth tick when

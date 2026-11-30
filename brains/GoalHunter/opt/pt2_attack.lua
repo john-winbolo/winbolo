@@ -132,6 +132,13 @@ build_inp_body = function(state, goal, info, world, pill, no_builder, npb, radiu
   V2.use(state)
   local inp = V2.knob_inp(C, {})
   inp._pt2_ev = V2.pick()
+  -- PT2_TIER_STRIDE: the capacity tier's angle step (tier 9 and lower:
+  -- every second standoff point), else PT2_ANGLE_STEP_DEG (knob_inp)
+  if C.PT2_TIER_STRIDE then
+    local cap = state and state._capacity
+    local st = cap and cap.pt2_angle_step
+    if st then inp.angle_step = st end
+  end
   -- profile (C.PT2_PROF_LOG, log only): the world_inp part of build_inp
   local tw = C.PT2_PROF_LOG and clock_us()
   V2.world_inp(world, C, U, PC, cpf, inp, no_builder)

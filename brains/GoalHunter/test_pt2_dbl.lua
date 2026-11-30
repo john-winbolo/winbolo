@@ -23,6 +23,8 @@ package.path = "./?.lua;" .. package.path
 local C = require("constants")
 -- the old (work budget) rules; the time rules have their own section
 C.PT2_SLICE_BY_TIME = false
+-- the pump before the queue; PT2_DBL_PUMP_AT_END has its own section
+C.PT2_DBL_PUMP_AT_END = false
 -- these tests stub pilltake_v2_old: run the old evaluator (pt2_eval)
 C.PT2_EVALUATOR = "old"
 
@@ -530,6 +532,55 @@ do
   D.pump(st, world, info, 701)
   check("killed part: discarded, margin + 2", s.n_kill == nk + 1 and s.job == nil
         and math.abs(t.margin_ms - (C.PT2_SLICE_MARGIN_MS + 2)) < 1e-9, t.margin_ms)
+  -- ── PT2_DBL_PUMP_AT_END: the pump at the think's end ──
+  C.PT2_DBL_PUMP_AT_END = true
+  t.margin_ms = C.PT2_SLICE_MARGIN_MS
+  t.rest_hi.dbl, t.rest_hi.split, t.rest_hi.hid = 4, 0, 1.5
+  t.sampled.dbl = true
+  think(800, 10)
+  check("at end: pump_at_end on", D.pump_at_end() == true)
+  check("at end: \"end\" deadline = t0 + tgt - hid - margin (no dbl rest)",
+        math.abs(D.v2_deadline(st, "end") - (st._think_t0_us + 10000 - (1.5 + t.margin_ms) * 1000)) < 1e-6,
+        D.v2_deadline(st, "end"))
+  check("at end: the dbl deadline still takes the dbl rest",
+        math.abs(D.v2_deadline(st, "dbl") - (st._think_t0_us + 10000 - (4 + 1.5 + t.margin_ms) * 1000)) < 1e-6)
+  -- get opens the job (part 0) but runs no part: the pump at the end does
+  s.job = nil; s.by_id[2] = nil
+  local made0 = made
+  D.get(st, world, info, 2, A, 800)
+  check("at end: get opens the job, no part yet", s.job and s.job.n == 0 and s.job.co == nil and made == made0)
+  -- mark_site: the dbl mark at the old place, no part runs there
+  D.mark_site(st, 800)
+  check("at end: mark_site marks dbl", t.mark_tick.dbl == 800 and s.job.co == nil)
+  -- the pump at the end: room up to the "end" deadline, not the dbl one
+  T = D.v2_deadline(st, "dbl") + 500      -- past the dbl deadline
+  D.pump_end(st, world, info, 800)
+  check("at end: the part runs past the dbl deadline", s.job == nil or s.job.co ~= nil or s.job.n >= 1, s.job and s.job.n)
+  check("at end: site cleared after the pump", s.site == nil)
+  check("at end: the end pump makes no dbl mark", t.mark_tick.dbl == 800)
+  -- a kill inside the end pump goes on up (the think is killed)
+  s.job = nil; s.by_id[3] = nil
+  think(810, 10)
+  D.get(st, world, info, 3, A, 810)
+  OLD.group_step = function() error("x.lua:1: tick_budget_exceeded", 0) end
+  local okk, ek = pcall(D.pump_end, st, world, info, 810)
+  OLD.group_step = step0
+  check("at end: a kill in the end pump is raised", okk == false and tostring(ek):find("tick_budget_exceeded", 1, true) ~= nil)
+  check("at end: site cleared after a kill", s.site == nil)
+  check("at end: the killed part is open for settle_kill", s.part_open ~= nil)
+  -- PT2_REST_WARN: no warning on a first sample of 0, a flag on > 0
+  t.rest_hi.split, t.sampled.split, t.pos.split, t.warned.split = nil, nil, nil, nil
+  think(820, 10)
+  D.time_mark(st, "split", 820)
+  D.time_think_end(st, 820)
+  check("rest warn: a first sample of 0 is not flagged", not t.warned.split and not t.pos.split)
+  think(821, 10)
+  D.time_mark(st, "split", 821)
+  T = T + 700
+  D.time_think_end(st, 821)
+  check("rest warn: a sample > 0 is noted", t.pos.split == true and not t.warned.split)
+  C.PT2_DBL_PUMP_AT_END = false
+  s.job, s.part_open = nil, nil
   -- no target published: no deadline
   _G.brain = { targetMs = 0 }
   D.time_think_start(st)
