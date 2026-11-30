@@ -2179,7 +2179,8 @@ static int usage(void) {
           "       player's own tank; --sink blows up the ally on its\n"
           "       boat and puts the camera there; --build wall|half|\n"
           "       pill|repair|road|trees plays a builder making that\n"
-          "       on a square ahead of the tank instead, and --build land\n"
+          "       on a square ahead of the tank instead (mine: laying a\n"
+          "       mine the map memory shows), and --build land\n"
           "       the builder landing from his parachute by the tank and\n"
           "       walking back to it; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
@@ -2588,7 +2589,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       if (strcmp(value, "wall") != 0 && strcmp(value, "half") != 0 &&
           strcmp(value, "pill") != 0 && strcmp(value, "repair") != 0 &&
           strcmp(value, "road") != 0 && strcmp(value, "trees") != 0 &&
-          strcmp(value, "land") != 0) {
+          strcmp(value, "land") != 0 && strcmp(value, "mine") != 0) {
         return false;
       }
       o->build = value;
@@ -3716,6 +3717,7 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
     if (strcmp(what, "half") == 0) *terrain = HALFBUILDING;
     if (strcmp(what, "trees") == 0) *terrain = FOREST;
     if (strcmp(what, "repair") == 0) *item = PILL_GOOD_15 + 9; /* armour 6 */
+    map->mine[BUILD_SQUARE_X][BUILD_SQUARE_Y] = 0;
     changed = true;
   }
   if (t >= arrive && t - step < arrive) {
@@ -3727,6 +3729,9 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
       *item = PILL_GOOD_15 + 4; /* armour 11 */
     } else if (strcmp(what, "road") == 0) {
       *terrain = ROAD;
+    } else if (strcmp(what, "mine") == 0) {
+      /* The ground stays as it was; the map memory shows the mine. */
+      map->mine[BUILD_SQUARE_X][BUILD_SQUARE_Y] = 1;
     } else {
       *terrain = GRASS;
     }

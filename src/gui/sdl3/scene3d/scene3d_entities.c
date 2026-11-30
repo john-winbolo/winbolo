@@ -702,7 +702,8 @@ typedef enum FxMake {
   FX_MAKE_ROAD,
   FX_MAKE_BRIDGE,
   FX_MAKE_BOAT,
-  FX_MAKE_FARM    /* trees cut down */
+  FX_MAKE_FARM,   /* trees cut down */
+  FX_MAKE_MINE    /* a mine laid, which the map memory shows */
 } FxMake;
 
 /* A square a builder is at work on. */
@@ -948,6 +949,7 @@ struct Scene3dEntityState {
                         once his parachute has come down */
     float landHeading; /* the way he faced as he came in */
     uint8_t tileX, tileY, tile;
+    bool  tileMine;  /* and whether the map memory showed a mine there */
   } builder[FX_BUILDERS];
   const OverviewMap *tileMap; /* the map the builders' tiles were read from */
   FxSite   site[FX_SITES];
@@ -1181,7 +1183,7 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
       kDust, kBlastSmoke, kHangSmoke, kPillSmoke, kPillSmokeDead,
       kBlastSoot, kGunSmoke};
   static const uint8_t *const kDebrisColours[] = {kBrick, kTimber, kGrit,
-                                                  kChips};
+                                                  kChips, kEarth};
   const Scene3dEntityState *es = state != NULL ? state : &gDefault;
   const uint8_t *plain = kScene3dColourPlain;
   bool ultra = quality == SCENE3D_QUALITY_ULTRA;
@@ -1292,8 +1294,6 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
       at = fxKeys(out, max, at, SCENE3D_MODEL_PUFF, SCENE3D_PUFF_DUST,
                   SCENE3D_PUFF_STAGES, kUltraDust[c]);
     }
-    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
-                kEarth);
     at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
                 kMud);
     at = fxKeys(out, max, at, SCENE3D_MODEL_TREE, SCENE3D_TREE_FELLED,
@@ -4438,11 +4438,13 @@ static FxSite *fxSiteAt(Scene3dEntityState *es, int mx, int my) {
 }
 
 /* A builder on foot has stood on square (mx, my) since the last build, and
- * its tile has gone from `before` to `after` under him. Starts the work on it
- * if that is something a builder makes. */
+ * its tile has gone from `before` to `after` under him, or, with mineLaid,
+ * a mine the map memory shows has appeared there. Starts the work on it if
+ * that is something a builder makes. */
 static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
-                        int mx, int my, uint8_t before, uint8_t after) {
-  FxMake make = fxWhatIsMade(before, after);
+                        int mx, int my, uint8_t before, uint8_t after,
+                        bool mineLaid) {
+  FxMake make = mineLaid ? FX_MAKE_MINE : fxWhatIsMade(before, after);
   float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
   float y;
   FxSite *s = NULL;
@@ -4478,6 +4480,13 @@ static void fxStartSite(Scene3dEntityState *es, const uint8_t *heights,
       float ox = (i & 1) ? 0.45f : -0.45f, oz = (i & 2) ? 0.45f : -0.45f;
       fxAddPuff(es, cx + ox, low + 0.12f, cz + oz, 0.25f, 0.35f, 0.9f, kDust);
     }
+  } else if (make == FX_MAKE_MINE) {
+    /* Soil thrown up as he digs it in. */
+    FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, cx, y + 0.02f, cz);
+    memcpy(d->rgba, kEarth, 4);
+    d->heading = fxRandom(es) * TWO_PI_F;
+    d->scale = 0.45f;
+    fxGroundPuffs(es, cx, y, cz, scene3dGroundKindOfTile(after), 2, 0.10f);
   } else if (make == FX_MAKE_BOAT || make == FX_MAKE_BRIDGE) {
     fxSpot(es, es->ripple, FX_RIPPLES, cx, y + SCENE3D_RIVER_LEVEL, cz);
     fxAddPuff(es, cx, y + 0.05f, cz, 0.20f, 0.40f, 0.6f, kWake);
@@ -4565,10 +4574,13 @@ static void fxAtWork(Scene3dEntityState *es, Scene3dPlacement *p, FxSite *s,
     float z = p->pos[2] - cosf(p->heading) * ahead;
     float y = p->pos[1] + 0.04f;
     if (s->make == FX_MAKE_FARM || s->make == FX_MAKE_ROAD ||
-        s->make == FX_MAKE_BOAT || s->make == FX_MAKE_BRIDGE) {
+        s->make == FX_MAKE_BOAT || s->make == FX_MAKE_BRIDGE ||
+        s->make == FX_MAKE_MINE) {
       FxSpot *d = fxSpot(es, es->debris, FX_DEBRIS, x, y, z);
-      memcpy(d->rgba, s->make == FX_MAKE_ROAD ? kGrit
-                      : s->make == FX_MAKE_FARM ? kChips : kTimber, 4);
+      memcpy(d->rgba, s->make == FX_MAKE_ROAD   ? kGrit
+                      : s->make == FX_MAKE_FARM ? kChips
+                      : s->make == FX_MAKE_MINE ? kEarth
+                                                : kTimber, 4);
       d->heading = fxRandom(es) * TWO_PI_F;
       d->scale = 0.35f;
     } else {
@@ -5963,15 +5975,23 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         if (es->ultra) fxBuilderDust(es, &es->builder[slot].walked,
                                      &es->builder[slot].dustAt, p,
                                      kindAt(om, x, z));
+        bool mine = (om->flags[mx][my] & OVERVIEW_F_MINE) != 0;
         if (es->builder[slot].knowsTile && es->builder[slot].tileX == mx &&
-            es->builder[slot].tileY == my &&
-            es->builder[slot].tile != tile && fxInSight(om, mx, my)) {
-          fxStartSite(es, heights, mx, my, es->builder[slot].tile, tile);
+            es->builder[slot].tileY == my && fxInSight(om, mx, my)) {
+          if (es->builder[slot].tile != tile) {
+            fxStartSite(es, heights, mx, my, es->builder[slot].tile, tile,
+                        false);
+          } else if (mine && !es->builder[slot].tileMine) {
+            /* A mine the player is shown has appeared under him: he has
+               laid it. */
+            fxStartSite(es, heights, mx, my, tile, tile, true);
+          }
         }
         es->builder[slot].knowsTile = true;
         es->builder[slot].tileX = (uint8_t)mx;
         es->builder[slot].tileY = (uint8_t)my;
         es->builder[slot].tile = tile;
+        es->builder[slot].tileMine = mine;
         /* At work while he stands on the middle of a square being built. */
         site = fxSiteAt(es, mx, my);
         if (site != NULL &&

@@ -18,8 +18,8 @@
 /*********************************************************
  * What the 3D view's entity builder (scene3d_entities.c)
  * plays when it sees something arrive or change on the
- * ground: a builder landing from his parachute and a
- * pillbox losing armour.
+ * ground: a builder landing from his parachute, a
+ * pillbox losing armour and a builder laying a mine.
  *********************************************************/
 
 #include <math.h>
@@ -33,6 +33,7 @@
 #include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_ground.h"
 #include "scene3d/scene3d_models.h"
+#include "scene3d/scene3d_palette.h"
 
 #define EVENTS_OUT 256
 
@@ -348,6 +349,110 @@ int run_scene3d_entities_pill_knock(void) {
         count = eventsBuild(out, NULL, om, 0.05f);
         UT_ASSERT(eventsChunks(out, count) == 0);
     }
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+static int eventsDebrisIn(const Scene3dPlacement *out, int count,
+                          const uint8_t rgb[3]) {
+    int i, n = 0;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_DEBRIS &&
+            out[i].param < SCENE3D_DEBRIS_STAGES &&
+            memcmp(out[i].rgba, rgb, 3) == 0) {
+            n++;
+        }
+    }
+    return n;
+}
+
+static const Scene3dPlacement *eventsBuilder(const Scene3dPlacement *out,
+                                             int count) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_BUILDER) return &out[i];
+    }
+    return NULL;
+}
+
+/* A builder standing on a square where a mine the map memory shows appears
+ * digs it in, throwing up soil; a mine shown with no builder on it, one
+ * under a builder out of sight and a builder first seen on a mine play
+ * nothing. */
+int run_scene3d_entities_mine_laid(void) {
+    static const uint8_t kSoil[3] = { SCENE3D_PAL_FX_BITS_EARTH };
+    OverviewMap *om = eventsMap();
+    static Scene3dPlacement out[EVENTS_OUT];
+    struct screenLgmObj man;
+    screenLgm lgms = &man;
+    const Scene3dPlacement *b;
+    int count, i;
+    bool dug = false, soil = false;
+
+    UT_ASSERT(om != NULL);
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+
+    /* Standing on the middle of (60, 60), then the mine. */
+    scene3dEntitiesReset();
+    eventsMan(&man, false, 60, 60, 7, 7);
+    for (i = 0; i < 4; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 0);
+    }
+    om->flags[60][60] |= OVERVIEW_F_MINE;
+    om->generation++;
+    count = eventsBuild(out, &lgms, om, 0.05f);
+    UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 1);
+    UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_PUFF) > 0);
+    for (i = 0; i < 10; i++) {
+        b = eventsBuilder(out, count);
+        UT_ASSERT(b != NULL);
+        dug = dug || b->param == SCENE3D_BUILDER_WORK_A ||
+              b->param == SCENE3D_BUILDER_WORK_B;
+        soil = soil || (i > 0 && eventsDebrisIn(out, count, kSoil) > 0);
+        count = eventsBuild(out, &lgms, om, 0.05f);
+    }
+    UT_ASSERT(dug && soil);
+    /* And it ends. */
+    for (i = 0; i < 30; i++) count = eventsBuild(out, &lgms, om, 0.05f);
+    b = eventsBuilder(out, count);
+    UT_ASSERT(b != NULL && b->param == SCENE3D_BUILDER_STAND);
+    UT_ASSERT(count == 1);
+
+    /* First seen standing on a mine: nothing. */
+    scene3dEntitiesReset();
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 0);
+    }
+    om->flags[60][60] &= (uint8_t)~OVERVIEW_F_MINE;
+
+    /* A mine shown beside him, where he does not stand: nothing. */
+    scene3dEntitiesReset();
+    for (i = 0; i < 4; i++) eventsBuild(out, &lgms, om, 0.05f);
+    om->flags[61][60] |= OVERVIEW_F_MINE;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 0);
+    }
+    om->flags[61][60] &= (uint8_t)~OVERVIEW_F_MINE;
+
+    /* Under him out of sight: nothing. */
+    scene3dEntitiesReset();
+    om->flags[60][60] = OVERVIEW_F_LIVE;
+    for (i = 0; i < 4; i++) eventsBuild(out, &lgms, om, 0.05f);
+    om->flags[60][60] |= OVERVIEW_F_MINE;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 0);
+    }
+    om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
 
     scene3dEntitiesReset();
     free(om);
