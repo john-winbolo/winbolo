@@ -803,6 +803,38 @@ int botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
     return given;
 }
 
+/* ---- The slot floor ------------------------------------------------------ */
+
+int botHostPlaceRoomFor(const BotHostPlaceHost *hosts, int n, int i) {
+    int j, room = 0;
+    if (hosts == NULL) return 0;
+    for (j = 0; j < n; j++) {
+        if (j == i || !hosts[j].open) continue;
+        if (hosts[j].slots > hosts[j].bots) {
+            room += hosts[j].slots - hosts[j].bots;
+        }
+    }
+    return room;
+}
+
+int botHostSlotFloor(int bots, int roomElsewhere) {
+    if (roomElsewhere < 0) roomElsewhere = 0;
+    if (bots <= roomElsewhere) return 0;
+    return bots - roomElsewhere;
+}
+
+int botHostPlaceSlotFloor(const BotHostPlaceHost *hosts, int n, int i) {
+    if (hosts == NULL || i < 0 || i >= n) return 0;
+    return botHostSlotFloor(hosts[i].bots, botHostPlaceRoomFor(hosts, n, i));
+}
+
+bool botHostSlotFloorRefuses(int value, int floor, int cur) {
+    if (value >= floor) return false;
+    /* A raise (or the value in use) is never refused. */
+    if (cur >= 0 && value >= cur) return false;
+    return true;
+}
+
 /* ---- No quick way back ------------------------------------------------- */
 
 void botHostTrailReset(BotHostTrail *t) {

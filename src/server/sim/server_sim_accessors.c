@@ -34,6 +34,7 @@
 #include "wire_limits.h"   /* LobbySettingType, LOBBY_LOCK_* for serverSimGetSettingLockBit */
 #include "server_sim_internal.h"
 #include "lobby_bot_pools.h"
+#include "bot_manager.h"   /* botManagerIsBot / IsRemote / IsHeldNoRoom */
 #include "start_sides.h"            /* START_SIDE_ANY, START_SIDE_COUNT for serverSimGetLobbySide */
 #include "server_sim_lifecycle.h"   /* lobbyAutoUnreadyOnChange — the setters that clear ready state */
 
@@ -1404,6 +1405,39 @@ void serverSimLockServerBotSlots(ServerSim *sim, int slots) {
     serverSimPublishLobbySettings(sim);
 }
 
+void serverSimSetServerBotSlotsFloor(ServerSim *sim, int floor, int bots) {
+    ControlEvent evt;
+    if (sim == NULL) return;
+    if (floor < 0) floor = 0;
+    if (floor > MAX_TANKS) floor = MAX_TANKS;
+    if (bots < 0) bots = 0;
+    if (bots > MAX_TANKS) bots = MAX_TANKS;
+    if (sim->serverBotSlotsFloor == floor && sim->serverBotSlotsBots == bots) {
+        return;
+    }
+    sim->serverBotSlotsFloor = floor;
+    sim->serverBotSlotsBots = bots;
+    /* Only this event: the other settings did not change. */
+    serverSimFillServerBotSlotsEvent(sim, &evt);
+    serverSimPublishControl(sim, &evt);
+}
+
+int serverSimGetServerBotSlotsFloor(const ServerSim *sim) {
+    return sim ? sim->serverBotSlotsFloor : 0;
+}
+
+int serverSimCountProcessBots(const ServerSim *sim) {
+    int s, n = 0;
+    if (sim == NULL) return 0;
+    for (s = 0; s < MAX_TANKS; s++) {
+        if (!botManagerIsBot(sim, (BYTE)s)) continue;
+        if (botManagerIsRemote(sim, (BYTE)s)) continue;
+        if (botManagerIsHeldNoRoom(sim, (BYTE)s)) continue;
+        n++;
+    }
+    return n;
+}
+
 void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
                                       ControlEvent *evt) {
     memset(evt, 0, sizeof(*evt));
@@ -1418,6 +1452,8 @@ void serverSimFillServerBotSlotsEvent(const ServerSim *sim,
     evt->u.serverBotSlots.recommended =
         lobbyHostBotCapacityToWire(sim->hostBotCapacity);
     evt->u.serverBotSlots.locked = sim->serverBotSlotsLocked ? 1 : 0;
+    evt->u.serverBotSlots.floor = (uint8_t)sim->serverBotSlotsFloor;
+    evt->u.serverBotSlots.bots = (uint8_t)sim->serverBotSlotsBots;
 }
 
 void serverSimSetHostBotCapacity(ServerSim *sim, int capacity) {

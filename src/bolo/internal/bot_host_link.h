@@ -287,6 +287,26 @@ int  botHostPlaceBadBatch(BotHostPlaceHost *hosts, int n, int smallSlots,
                           double bias, const BotHostPlaceLag *lag, int src,
                           int want, const int *room, int *to);
 
+/* ---- The lowest slots a place may be set to (the slot floor) ----------
+ *
+ * A place (the server, or a Bot Host's Max slots) may be set lower than
+ * the bots it runs now only when the other places have room for the
+ * bots over the new value. Room is what rule 1 above counts as room: each
+ * other open place's slots less its bots, 0 when it has none free. The
+ * server counts its own slots here like every other place (not the bots
+ * it takes past them).
+ *
+ * PlaceRoomFor: the free slots of every open place but place i.
+ * PlaceSlotFloor: the bots of place i less that room, never below 0.
+ * SlotFloor: the same from the two numbers.
+ * SlotFloorRefuses: a new value is refused when it is below the floor
+ *   and below the value in use now (cur; below 0 for none). A raise is
+ *   never refused, even when it is still below the floor. */
+int  botHostPlaceRoomFor(const BotHostPlaceHost *hosts, int n, int i);
+int  botHostPlaceSlotFloor(const BotHostPlaceHost *hosts, int n, int i);
+int  botHostSlotFloor(int bots, int roomElsewhere);
+bool botHostSlotFloorRefuses(int value, int floor, int cur);
+
 /* ---- No quick way back (the stay rule of the placement) --------------
  *
  * Each seat keeps the place its bot last left by a placement decision (a

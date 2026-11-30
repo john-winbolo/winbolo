@@ -6860,6 +6860,7 @@ set(_unit_test_names
     bot_host_place_keep_step_min_old
     bot_host_place_keep_free_batch
     bot_host_place_keep_batch_no_target
+    bot_host_slot_floor
     bot_host_place_keep_batch_off
     bot_host_place_keep_batch_server_room
     bot_host_place_keep_batch_no_reading
@@ -8214,6 +8215,7 @@ set(_unit_test_names
     server_bot_slots_codec
     server_bot_slots_setting
     server_bot_slots_locked
+    server_bot_slots_floor
     lobby_bot_count_counts_only_connected_bots
     empty_return_to_lobby_removes_bots_and_unlocks
     bot_pool_wire_chunk_transport

@@ -193,6 +193,11 @@ typedef struct {
     bool    machineZero;
     uint8_t slotOverride;
     bool    slotLocked;
+    /* The slot floor from the same event: the lowest Max slots the row may
+     * be set to now (its bots less the room the other places have for
+     * them), and the bots it runs. 0 and 0 from an older server. */
+    uint8_t slotFloor;
+    uint8_t slotFloorBots;
     /* CTRL_BOT_HOST_ROW_LIMITS: rowLimitsHave once the server sends one
      * (an older server never does). limitCeiling: the row's Max slots;
      * limitReserve: the free CPU percent it tries to keep; limitFits: the
@@ -1460,6 +1465,11 @@ typedef struct {
     int  value;
     int  recommended;
     bool locked;
+    /* The slot floor: the lowest value the server may be set to now (its
+     * bots less the room the Bot Hosts have for them), and the bots it
+     * runs. 0 and 0 from an older server: no floor. */
+    int  floor;
+    int  bots;
 } ClientServerBotSlots;
 bool        clientSimGetServerBotSlots(const ClientSim *cs,
                                        ClientServerBotSlots *out);

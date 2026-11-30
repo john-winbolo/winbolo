@@ -1349,7 +1349,8 @@ void lobbyRenderGameSettingsPanel(ClientSim *cs,
  * value. */
 int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                        int recommended, bool editable, const char *tip,
-                       bool tipFirst, const char *overTip) {
+                       bool tipFirst, const char *overTip, int floor,
+                       const char *floorTip) {
     const ImGuiStyle &st = ImGui::GetStyle();
     const bool haveRec = recommended >= 0;
     const bool over = haveRec && value > recommended;
@@ -1383,10 +1384,23 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
                 ImGui::PushStyleColor(ImGuiCol_Text,
                                       ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             }
-            if (ImGui::Selectable(item, v == value) && v != value) picked = v;
+            /* Below the slot floor: the bots there have nowhere to go, so
+             * the value may not be picked. A raise is always allowed. */
+            const bool low = v < floor && v < value;
+            if (low) ImGui::BeginDisabled();
+            if (ImGui::Selectable(item, v == value) && v != value && !low) {
+                picked = v;
+            }
+            if (low) {
+                ImGui::EndDisabled();
+                if (floorTip != NULL && floorTip[0] != '\0' &&
+                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", floorTip);
+                }
+            }
             if (grey) {
                 ImGui::PopStyleColor();
-                if (overTip != NULL && ImGui::IsItemHovered()) {
+                if (!low && overTip != NULL && ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", overTip);
                 }
             }
@@ -1396,6 +1410,26 @@ int lobbyBotSlotsCombo(const char *id, int value, const char *preview,
     }
     if (!editable) ImGui::EndDisabled();
     return picked;
+}
+
+void lobbySlotFloorTip(char *out, size_t outLen, bool server, int bots,
+                       int floor) {
+    if (out == NULL || outLen == 0) return;
+    out[0] = '\0';
+    if (floor <= 0) return;
+    MessageArgs ma = {};
+    ma.number = bots;
+    ma.number2 = floor;
+    ma.number3 = bots - floor;
+    langid id;
+    if (bots - floor <= 0) {
+        id = server ? STR_DLGLOBBY_SERVER_SLOTS_FLOOR_NO_ROOM
+                    : STR_DLGLOBBY_BOTHOST_MAX_FLOOR_NO_ROOM;
+    } else {
+        id = server ? STR_DLGLOBBY_SERVER_SLOTS_FLOOR_ROOM
+                    : STR_DLGLOBBY_BOTHOST_MAX_FLOOR_ROOM;
+    }
+    SDL_strlcpy(out, langGetTextFmt(id, &ma), outLen);
 }
 
 /* Over UDP the server's value; in single player the in-process server's,
@@ -1468,10 +1502,23 @@ static void lobbyRenderServerBotSlotsRow(ClientSim *cs, bool mayEdit) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
     if (oneLine) ImGui::SameLine();
+    /* The slot floor: over UDP the server's (its bots less the room on
+     * the Bot Hosts); in single player every bot in the game. */
+    char floorTip[256] = "";
+    if (botsHere && sb.floor > 0) {
+        MessageArgs fa = {};
+        fa.number = sb.floor;
+        SDL_strlcpy(floorTip,
+                    langGetTextFmt(STR_DLGLOBBY_LOCAL_SLOTS_FLOOR, &fa),
+                    sizeof(floorTip));
+    } else {
+        lobbySlotFloorTip(floorTip, sizeof(floorTip), true, sb.bots,
+                          sb.floor);
+    }
     int v = lobbyBotSlotsCombo("##serverbotslots", sb.value, preview,
                                sb.recommended, editable,
                                tip[0] != '\0' ? tip : NULL, sb.locked,
-                               overTip);
+                               overTip, sb.floor, floorTip);
     if (v >= 0) {
         if (botsHere) {
             lobbySetLocalBotSlots(cs, v);

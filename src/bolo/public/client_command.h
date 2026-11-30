@@ -138,7 +138,13 @@ typedef enum {
      * Appended like
      * the one above. A client older than this value has no line for it
      * and its toast shows the generic "rejected" line. */
-    CMD_REJECT_SCENARIO_TEAM
+    CMD_REJECT_SCENARIO_TEAM,
+    /* A lower Server bot slots, or a lower slot override of a Bot Host
+     * row, below its slot floor: the place runs more bots than the new
+     * value and the other places have no room for the extra ones
+     * (botHostSlotFloorRefuses). Appended like the two above; an older
+     * client shows the generic "rejected" line. */
+    CMD_REJECT_SLOT_FLOOR
 } CmdResult;
 
 /* CMD_TEAM_SET — set the team number for a lobby slot. Sender must
