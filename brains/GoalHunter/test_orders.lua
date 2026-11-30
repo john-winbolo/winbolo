@@ -5842,10 +5842,14 @@ print("decoy_getaway.lua -- the decoy getaway")
   EVENT_SOUND = EVENT_SOUND or 8
   SND_SHOT_BUILDING_NEAR = SND_SHOT_BUILDING_NEAR or 4
   -- pos: the lobby's positional sound option (info.gameinfo); on unless
-  -- false is given.  The bot hears only the pan and band (M.hear).
+  -- false is given.  The bot hears only the pan and band (M.hear): the
+  -- event carries what the server sends every player, the pan (a signed
+  -- byte) and the band from the tank (world.heard_square gives the same
+  -- numbers as soundPickOffer), or no event out of range.
   local function hit(b, w, t, pos)
-    b.inf.events = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, w.mx, w.my, 0xFF } } }
     b.inf.gameinfo = { positional_sound = pos ~= false }
+    local pan, band = require("world").heard_square(b.inf, w.mx, w.my)
+    b.inf.events = pan and { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } } or {}
     lock(b, t)
     b.inf.events, b.inf.gameinfo = nil, nil
   end
@@ -5920,6 +5924,40 @@ print("decoy_getaway.lua -- the decoy getaway")
   hit(b, { mx = W1.mx + 5, my = W1.my }, 267, false)
   check("positional sound off: the same sound is near and centred, 1 hit: 4 shots",
         held(hb) and hb.ga.blk.shots == 4 and lastb(hb).hits == 1, tostring(hb.ga.blk.shots))
+
+  -- A LEDGER WALL THAT IS GONE (round 6 nit 3): two ledger walls side by
+  -- side give the same pan and band (pan 0 at 0 and 1 square east, band
+  -- 10), so a hit is not counted while both stand.  The think one is seen
+  -- gone it still counts (the shell can be the one that took it); after
+  -- that only the standing wall counts, so its hit is counted.  Seen
+  -- standing again (rebuilt), the gone wall gets a new entry.
+  do
+    local WA, WB = { mx = 100, my = 90 }, { mx = 101, my = 90 }
+    local inf = { tankx = 100 * 256 + 128, tanky = 100 * 256 + 128,
+                  gameinfo = { positional_sound = true } }
+    local pan, band = require("world").heard_square(inf, WA.mx, WA.my)
+    local pb, bb = require("world").heard_square(inf, WB.mx, WB.my)
+    local ev = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } }
+    local led = {}
+    TMAP[K(WA)], TMAP[K(WB)] = C.T_BUILDING, C.T_BUILDING
+    GA.led_entry(led, { mx = WA.mx, my = WA.my, kind = "wall" })
+    GA.led_entry(led, { mx = WB.mx, my = WB.my, kind = "wall" })
+    check("gone rig: both walls give pan 0 band 10", pan == 0 and pb == 0 and band == 10 and bb == 10,
+          tostring(pan) .. " " .. tostring(pb) .. " " .. tostring(band) .. " " .. tostring(bb))
+    local n1 = GA.hear(led, ev, 1, inf)
+    check("both walls stand: the hit is shared, none counted", n1 == 0, tostring(n1))
+    TMAP[K(WB)] = C.T_RUBBLE
+    local n2 = GA.hear(led, ev, 2, inf)
+    check("the think wall B is seen gone: it still counts, none counted", n2 == 0
+          and led[K(WB)].gone_t == 2, tostring(n2))
+    local n3 = GA.hear(led, ev, 3, inf)
+    check("after that: only wall A stands, its hit is counted", n3 == 1 and led[K(WA)].hits == 1
+          and led[K(WB)].hits == 0, tostring(n3))
+    TMAP[K(WB)] = C.T_BUILDING
+    local e = GA.led_entry(led, { mx = WB.mx, my = WB.my, kind = "wall" })
+    check("wall B rebuilt: a new entry, standing", e.gone_t == nil and e.hits == 0 and led[K(WB)] == e, "?")
+    TMAP[K(WA)], TMAP[K(WB)] = nil, nil
+  end
 
   -- A HIT IN THE THINK THE WALL BECOMES THE LAST BLOCKER: the ledger entry
   -- is made before the sounds are heard, so the hit counts: 5 - 1 = 4.
@@ -6275,7 +6313,9 @@ print("decoy_getaway.lua -- the decoy getaway")
     return b, b.st.orders.held
   end
   local function sound(b, t)
-    b.inf.events = { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, 126, 113, 0xFF } } }
+    -- The server's form: the pan and band of (126, 113) from the tank.
+    local pan, band = require("world").heard_square(b.inf, 126, 113)
+    b.inf.events = pan and { { type = EVENT_SOUND, data = { SND_SHOT_BUILDING_NEAR, pan % 256, band, 0xFF } } } or {}
     lock(b, t)
     b.inf.events = nil
   end

@@ -638,23 +638,24 @@ function M.take_blocker_tiles(state, world)
   local L = state._take_blk
   if g and g.kind == "attack_pill" and g.target_id then
     if #cur > 0 then
-      -- the latch's tables are filled again in place (no new tables each
-      -- think of a take); nothing outside this function holds them
-      local ids, set
-      if L then
-        ids, set = L.ids, L.set
-        for k in pairs(ids) do ids[k] = nil end
-        for k in pairs(set) do set[k] = nil end
-      else
-        ids, set = {}, {}
-        L = { ids = ids, set = set }
-        state._take_blk = L
-      end
+      -- Two latches swap (no new tables each think of a take; nothing
+      -- outside this function holds them): the spare is cleared and filled,
+      -- then made the latch in one store.  A budget kill in the fill leaves
+      -- the old latch whole.  A kill between the two stores leaves the
+      -- spare the same table as the latch: it is then made new once.
+      local S = state._take_blk_spare
+      if not S or S == L then S = { ids = {}, set = {} } end
+      local ids, set = S.ids, S.set
+      for k in pairs(ids) do ids[k] = nil end
+      for k in pairs(set) do set[k] = nil end
       local chain = g._pt2 and g._pt2.ids
       if chain then for k, id in pairs(chain) do ids[k] = id end end
       ids[#ids + 1] = g.target_id
       for _, id in pairs(ids) do set[id] = true end
-      L.tiles = cur
+      S.tiles = cur
+      state._take_blk = S
+      state._take_blk_spare = L
+      L = S
     elseif L and not L.set[g.target_id] then
       L = nil
       state._take_blk = nil

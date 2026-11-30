@@ -662,9 +662,9 @@ bool   serverSimIsBot(ServerSim *sim, BYTE playerNum);
  * places them. */
 uint16_t serverSimHeldBotSeats(ServerSim *sim);
 /* Mark a slot whose in-process consumer reads the map square a sound was
- * raised at — the gym agent, the headless brain harness. A human client is
- * sent a near/far tier and a bearing in place of the square; a bot-manager
- * bot keeps the square without being marked. Only the process that owns the
+ * raised at — the gym agent. A human client and a bot-manager bot are each
+ * sent a near/far tier and a bearing in place of the square, so a bot hears
+ * only what a player would. Only the process that owns the
  * ServerSim can call this, so the wire cannot claim it. Cleared when the slot
  * is joined or freed. */
 void   serverSimSetSoundSquares(ServerSim *sim, BYTE playerNum, bool keep);

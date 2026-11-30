@@ -232,11 +232,14 @@ static uint64_t botMcPsToNs(uint64_t ps) {
  * fixed cost: only the kill decision changes. */
 #define BOT_MC_SPREAD_FIRES_ALIVE 187u
 #define BOT_MC_SPREAD_FIRES_DEAD  13u
-static uint64_t botMcFixedSoFarPs(void) {
-    uint64_t full = t_mcDead ? kBctDeadPs : kBctFixedPs;
-    uint64_t k = t_mcDead ? BOT_MC_SPREAD_FIRES_DEAD : BOT_MC_SPREAD_FIRES_ALIVE;
-    uint64_t f = t_buHookFires;
+uint64_t botManagerModelFixedSoFarPs(uint32_t hookFires, int dead) {
+    uint64_t full = dead ? kBctDeadPs : kBctFixedPs;
+    uint64_t k = dead ? BOT_MC_SPREAD_FIRES_DEAD : BOT_MC_SPREAD_FIRES_ALIVE;
+    uint64_t f = hookFires;
     return (f >= k) ? full : full * f / k;
+}
+static uint64_t botMcFixedSoFarPs(void) {
+    return botManagerModelFixedSoFarPs(t_buHookFires, t_mcDead);
 }
 
 /* The think's model ns for the kill: the units so far plus the fixed share
@@ -2677,16 +2680,21 @@ void botManagerTick(ServerSim *sim, aiType ai) {
         s_mcTargetMs = botMcTargetMs(activeCount);
         s_mcKillNs   = botManagerGetModelKillOn()
                        ? botManagerModelKillLimitNs(s_mcTargetMs) : 0;
-        /* A model target at or below the fixed think cost: every alive
-         * think is killed part way (botMcFixedSoFarPs). Said once. */
+        /* A model target at or below the fixed think cost: an alive think
+         * of a typical length or more (BOT_MC_SPREAD_FIRES_ALIVE hook fires)
+         * is killed part way, at the fire where the share charged so far
+         * (botMcFixedSoFarPs) and its C work reach the target. A shorter
+         * think with little C work can end with no kill. Said once. */
         {
             static int s_mcLowWarned = 0;
             if (s_mcKillNs != 0 && !s_mcLowWarned && s_mcKillNs <= botMcPsToNs(kBctFixedPs)) {
                 s_mcLowWarned = 1;
                 WB_LOG_WARN(WB_LOG_CAT_LUA,
                             "model clock: the model target %.2f ms is at or below the fixed think cost "
-                            "%.2f ms (%d bots); every think is killed part way",
-                            s_mcTargetMs, (double)botMcPsToNs(kBctFixedPs) / 1000000.0, activeCount);
+                            "%.2f ms (%d bots); a think of %u or more hook fires is killed part way, "
+                            "a shorter one with little C work can end with no kill",
+                            s_mcTargetMs, (double)botMcPsToNs(kBctFixedPs) / 1000000.0, activeCount,
+                            BOT_MC_SPREAD_FIRES_ALIVE);
             }
         }
     }

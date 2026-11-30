@@ -7299,7 +7299,11 @@ static int l_begin__p(lua_State *L) {
     int jobi = 0;
     if (has_cache) {
         lua_getfield(L, cache, "c_job");
-        if (lua_type(L, -1) != LUA_TUSERDATA) {
+        /* A freed job is not used again: its pill list is gone, and its pill
+         * index table still names indices into it. pilltake_v2.lua job_done
+         * drops c_job before it calls job_free; this is the second guard. */
+        if (lua_type(L, -1) != LUA_TUSERDATA ||
+            ((Job *)lua_touserdata(L, -1))->freed) {
             lua_pop(L, 1);
             job_new(L);
             lua_pushvalue(L, -1);

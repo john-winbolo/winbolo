@@ -1211,6 +1211,7 @@ int run_bot_sim_reserve_envelope_and_clamp(void);
 int run_bot_sim_reserve_auto_warmup_and_round_reset(void);
 /* The model budget kill (test_bot_model_kill.c). */
 int run_bot_model_kill_decision_and_flag(void);
+int run_bot_model_kill_fixed_so_far(void);
 
 /* Subscriber-arm orphan regressions (test_subscriber_arm_orphans.c).
  * Each captures a side effect that was orphaned when its standalone
@@ -2409,9 +2410,10 @@ int run_viewport_floor(void);
  * losing the ammo, sends a tank hit to the player hit at any range, and drops
  * manLayingMineNear once its dist is past SDIST_SOFT; the delivered payload
  * carries a pan and a dist for a human recipient — never the sound's map
- * square, in or out of its viewport rects — while a bot keeps the square, and
- * so does a local slot flagged through serverSimSetSoundSquares until the flag
- * is cleared; and soundPanAndDist, over every offset out to 40 squares, gives
+ * square, in or out of its viewport rects — and a bot-manager bot is sent the
+ * same pan and dist, while a local slot flagged through
+ * serverSimSetSoundSquares keeps the square until the flag is cleared; and
+ * soundPanAndDist, over every offset out to 40 squares, gives
  * only the nine pans and eight band tops, keeps the near/far split and the
  * range cull, and mirrors east and west; with positional sound off
  * soundPickOffer sends a human pan 0 and only a near or far dist. */

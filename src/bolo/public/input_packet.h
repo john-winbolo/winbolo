@@ -405,16 +405,16 @@ typedef struct {
  * EVENT_SOUND_SHOOT each carry four bytes, and the middle two carry one of two
  * shapes:
  *
- *   to a human: [soundId, pan, dist, sourcePlayer]
- *   to a bot:   [soundId, mx, my, sourcePlayer]
+ *   to a player:      [soundId, pan, dist, sourcePlayer]
+ *   to a marked slot: [soundId, mx, my, sourcePlayer]
  *
- * Nothing on the wire says which. A recipient tells them apart by knowing its
- * own client type: the server works the pan and dist out against the human
- * recipient's own tank and sends those instead of the square, while a bot
- * keeps the square its observation builder reads. "Bot" here means a
- * bot-manager bot or a local slot the host marked with
- * serverSimSetSoundSquares (the gym agent, the headless brain harness). A
- * wire client is always sent the pan and dist.
+ * Nothing on the wire says which. The server works the pan and dist out
+ * against the recipient's own tank and sends those instead of the square to
+ * every player: a human, a bot-manager bot, a Bot Host bot and a brain a
+ * player's own client runs all get the same form, so a bot hears only what a
+ * human would. Only a local slot the host marked with serverSimSetSoundSquares
+ * (the gym agent, whose observation builder reads the square) keeps the
+ * square. A wire client is always sent the pan and dist.
  *
  * pan is a signed int8_t stored in the byte: the east-west offset in squares
  * from the listener, east positive, clamped to +-SOUND_PAN_MAX and truncated

@@ -589,8 +589,9 @@ end
 -- the pan and band of M.sound_pan_dist, or with positional sound off pan 0
 -- and band 15 (near) or 39 (far), as soundPickOffer sends them. nil when we
 -- have no tank place (a human with no tank hears nothing) or the square is
--- out of hearing range. Every bot use of a sound's place goes through this
--- (world.lua heard pill shot, decoy_getaway.hear); none reads the square.
+-- out of hearing range. The heard sound itself comes as a pan and band
+-- (M.heard_pan_dist); this gives the same numbers for each candidate pill
+-- or wall, so the two can be compared.
 function M.heard_square(info, mx, my)
   if info.dead or not (info.tankx and info.tanky) then return nil end
   if not (mx and my) then return nil end
@@ -601,19 +602,20 @@ function M.heard_square(info, mx, my)
   return pan, band
 end
 
--- The pan and band a human player gets for a sound event d. An in-server
--- bot is sent the square (d[2], d[3]); it is turned into what the server
--- would send a human at our tank's square (M.heard_square), and the square
--- is not used for anything else. The server already sends only the closest
--- sound of each id per snapshot, to a bot as to a human (soundPickOffer).
--- #652 (client-bot-hosts) merge: this must change there. A Bot Host bot is
--- a wire client, so it is sent the pan (a signed byte) and the band in
--- d[2], d[3], and nothing in the event says which form it has
--- (input_packet.h, "Sound event payloads"). The brain then needs a flag
--- from its host that it is a Bot Host bot, and reads d[2], d[3] as the pan
--- and band directly. Read as a square they give the wrong place.
+-- The pan and band of a sound event d, as every player gets them: d[2] is
+-- the pan, a signed byte (128 and above is negative), d[3] the band top
+-- (input_packet.h, "Sound event payloads"). The server measures them from
+-- our tank's square and applies the lobby's positional sound
+-- (soundPickOffer), for an in-server bot, a Bot Host bot and a human
+-- alike; no brain is sent the square. nil when we have no tank place (the
+-- candidates cannot be measured; the server sends a tankless player no
+-- sound) or the bytes are missing.
 function M.heard_pan_dist(info, d)
-  return M.heard_square(info, d[2], d[3])
+  if info.dead or not (info.tankx and info.tanky) then return nil end
+  local pan, band = d[2], d[3]
+  if not (pan and band) then return nil end
+  if pan >= 128 then pan = pan - 256 end
+  return pan, band
 end
 
 -- ---------------------------------------------------------------------------
@@ -883,7 +885,7 @@ function M.process_events(world, info, state)
       -- Player left; downstream systems will notice missing objects.
 
     elseif ev.type == (EVENT_SOUND_SHOOT or 16) and d and d[4] == 255 then
-      -- data: [soundId, mx, my, firingPlayer]. A shot with firing player
+      -- data: [soundId, pan, band, firingPlayer]. A shot with firing player
       -- 255 is a pill's. The tick its reload starts from
       -- (quick_repair.pill_next_fire). run_c15 beside_n t=785: the take
       -- target's last shell hit a pill at once, so none was in the air,
@@ -915,7 +917,9 @@ function M.process_events(world, info, state)
             end
           end
         end
-        if n == 1 then hit._heard_fire = tick end
+        if n == 1 then
+          hit._heard_fire = tick
+        end
       end
 
     elseif ev.type == EVENT_LGM_LOST and d then

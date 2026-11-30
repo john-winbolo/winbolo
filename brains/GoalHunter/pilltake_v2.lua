@@ -3806,11 +3806,19 @@ local function job_done(job)
   if job.pc_entry then pc_finish(job)
   else
     -- the job's own cache (not a PT2_V2_CACHE store entry): free the C job's
-    -- memory now, not at its GC; no later run reads it (c_job dropped)
+    -- memory now, not at its GC; no later run reads it (c_job dropped).
+    -- c_job is dropped BEFORE the free: a budget kill between the two
+    -- would else leave a freed job in the cache for the rerun of this last
+    -- part (gh_pt2_v2.c l_begin also makes a new job for a freed one).  A
+    -- busy job that job_free refuses is not freed, so it goes back, as
+    -- before; a kill before that only costs a new job.
     local c = job.cache
     local j = c and c.c_job
     local f = j and rawget(_G, "gh_pt2_v2") and gh_pt2_v2.job_free
-    if f and f(j) then c.c_job = nil end
+    if f then
+      c.c_job = nil
+      if not f(j) then c.c_job = j end
+    end
   end
 end
 job_done_x = function(job)

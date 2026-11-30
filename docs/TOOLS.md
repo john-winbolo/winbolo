@@ -374,10 +374,18 @@ Two `WinBoloDS` flags for bot measurement runs. Neither is for real play.
   time also passes over the whole think. The model ms the brain reads
   still has the whole fixed cost from the start. The check is made on each
   C work count and on each hook fire: the one that reaches the limit sets
-  the budget hook to fire on the next Lua instruction. A model target at
-  or below the fixed cost x speed (for example weak, `-brain-sim-reserve
-  6`, 16 bots: 2.97 ms against 3.09 ms) kills every alive think part way;
-  the server warns once when that happens. The
+  the budget hook to fire on the next Lua instruction. With a model target
+  at or below the fixed cost x speed (for example weak, `-brain-sim-reserve
+  6`, 16 bots: 2.97 ms against 3.09 ms), an alive think of a typical
+  length or more (187 hook fires) is killed part way, at the fire where
+  the share charged so far and its C work reach the target (fire 180 in
+  that example with no C work). A shorter think with little C work can end
+  with no kill. The server warns once when the target is that low. A think
+  can also end with its model ms above the target and no kill, by up to
+  the part of the fixed cost not charged yet: the brain then reads
+  `brain.lastThinkMs` above `brain.targetMs` with `brain.wasKilled` false.
+  `killbot.log` shows the whole model ms of a killed think, which can be
+  above the sum that made the kill. The
   hook raises only at a safe point: while a brain C binding (other than
   `pcall`, `xpcall` or `coroutine.resume`) is on the stack, for example
   during a Lua callback from `gh_pt2_v2.c`, the hook waits until that C

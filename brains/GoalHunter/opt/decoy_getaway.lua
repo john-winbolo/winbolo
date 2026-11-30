@@ -897,6 +897,7 @@ function M.led_entry(led, b)
   local k = b.my * 256 + b.mx
   local e = led[k]
   if e and b.kind == "wall" and e.dmg_seen then e = nil end  -- rebuilt
+  if e and e.gone_t then e = nil end  -- seen gone, now standing: rebuilt
   if not e then
     e = { mx = b.mx, my = b.my, park = b.kind, start = M.shots_left(b.kind),
           hits = 0, ticks = {} }
@@ -922,16 +923,21 @@ end
 
 -- HEARING THE HITS: a shell that stops on a wall plays shotBuildingNear on
 -- the wall's square (src/bolo/shells.c, the BUILDING and HALFBUILDING
--- cases).  The server sends it as EVENT_SOUND [soundId, mx, my, player]
--- (server_sim_callbacks.c serverSimCbSoundDist), and a bot keeps the
--- square (input_packet.h, sound payloads; server_sim_snapshot.c
--- serverSimRecipientKeepsSoundSquares).  info.events has it
--- (brain_data.c, the EVENT_SOUND case).  The bot uses only what a human
--- player hears of it: the pan and distance band from its own tank, or only
--- near or far with the lobby's positional sound off (world.heard_pan_dist;
--- the square is not read).  A sound is one hit on the ledger wall that
--- gives the same pan and band, when exactly one ledger wall does; with two
--- or more a human cannot tell which wall it was, and none is counted.  A
+-- cases).  The server sends it to every player, a bot as a human, as
+-- EVENT_SOUND [soundId, pan, band, player]: the pan and distance band from
+-- the player's own tank, or only near or far with the lobby's positional
+-- sound off (input_packet.h, sound payloads; server_sim_snapshot.c
+-- soundPickOffer).  info.events has it (brain_data.c, the EVENT_SOUND
+-- case); world.heard_pan_dist reads it.  A sound is one hit on the ledger
+-- wall that gives the same pan and band, when exactly one ledger wall that
+-- still stands does; with two or more a human cannot tell which wall it
+-- was, and none is counted.  A ledger wall the bot sees gone (rubble or
+-- grass on its map) on an earlier think is left out: it cannot be hit, so
+-- it must not make a hit on a standing wall look shared.  A wall seen gone
+-- first on this think still counts, as the sound can be the shell that
+-- took it.  With positional sound off every wall hit within 15 squares
+-- is "near, centre", so with one standing ledger wall each such hit
+-- counts on it (the safe side: the bot leaves early).  A
 -- wall out of the ledger hit with the same pan and band counts too: a human
 -- hears it the same way.  Note: the server sends only the CLOSEST sound of
 -- each id per snapshot (soundPickOffer), so two walls hit in the same
@@ -950,6 +956,14 @@ function M.hear(led, events, now, info)
   local Wm = world_mod
   local n = 0
   local near, far = SND_SHOT_BUILDING_NEAR, SND_SHOT_BUILDING_FAR
+  -- The think a ledger wall is first seen gone (every think, before the
+  -- sounds, so the think it went is the one stamped).
+  for _, le in pairs(led) do
+    if le.gone_t == nil then
+      local tt = U.ttype(le.mx, le.my)
+      if tt ~= C.T_BUILDING and tt ~= C.T_HALFBUILD then le.gone_t = now end
+    end
+  end
   for _, ev in ipairs(events) do
     local d = ev.data
     if ev.type == EVENT_SOUND and d and (d[1] == near or d[1] == far) then
@@ -957,8 +971,10 @@ function M.hear(led, events, now, info)
       if pan then
         local e, m = nil, 0
         for _, le in pairs(led) do
-          local lp, lb = Wm.heard_square(info, le.mx, le.my)
-          if lp == pan and lb == band then e = le; m = m + 1 end
+          if le.gone_t == nil or le.gone_t == now then
+            local lp, lb = Wm.heard_square(info, le.mx, le.my)
+            if lp == pan and lb == band then e = le; m = m + 1 end
+          end
         end
         if m == 1 then
           e.hits = e.hits + 1

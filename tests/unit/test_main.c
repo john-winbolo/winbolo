@@ -839,6 +839,7 @@ static const UnitTestEntry s_tests[] = {
     { "bot_sim_reserve_envelope_and_clamp",      run_bot_sim_reserve_envelope_and_clamp      },
     { "bot_sim_reserve_auto_warmup_and_round_reset", run_bot_sim_reserve_auto_warmup_and_round_reset },
     { "bot_model_kill_decision_and_flag",        run_bot_model_kill_decision_and_flag        },
+    { "bot_model_kill_fixed_so_far",             run_bot_model_kill_fixed_so_far             },
     { "alliance_request_flags_addressed",        run_alliance_request_flags_addressed        },
     { "alliance_request_ignores_other_slot",     run_alliance_request_ignores_other_slot     },
     { "phase_lobby_sets_inlobby",                run_phase_lobby_sets_inlobby                },
