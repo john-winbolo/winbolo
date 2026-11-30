@@ -4233,10 +4233,16 @@ function Brain.think(info)
   -- think's merge IS this think's grid (nothing else writes it), so the
   -- clear, the stamps and the merge are skipped. A state field, not a
   -- local: think is at its upvalue cap.
+  -- state._inf_done: the last build of the grid ran to its end (the stamps
+  -- and the tail merge). A budget kill between the clear and the merge
+  -- leaves it false, so the next think builds the grid again; the skip uses
+  -- only a complete grid. C.INF_SKIP false: build it on every think.
+  -- cpf.inf_stamps_same runs either way, so its key list stays current.
   state._inf_skip = cpf.inf_stamps_same(state, world)
+    and C.INF_SKIP and state._inf_done
     and not (C.EXPAND_ENABLED
              and (now - (state._tail_tick or -1e9)) >= (C.EXPAND_REFRESH_TICKS or 250))
-  if not state._inf_skip then cpf.clear_influence() end
+  if not state._inf_skip then state._inf_done = false; cpf.clear_influence() end
   local _inf_bf, _inf_bh, _inf_pf, _inf_ph, _inf_sig = 0, 0, 0, 0, 0
   -- Neutral-pill signature for the influence tail below. Accumulated in the
   -- same pill walk as the friendly/hostile stamps rather than in a second
@@ -4357,6 +4363,8 @@ function Brain.think(info)
       end
     end
   end
+  -- The grid is complete: the stamps ran, and the tail merge when it is on.
+  state._inf_done = true
   -- KWDIAG (temporary): per-object allegiance + last_seen so allied bots can be
   -- diffed to find residual divergence and its cause (lag vs missed broadcast).
   -- Token: <id><cls><lastseen>; pills add 'T' when in_tank, 'A' if ally-sourced.
