@@ -319,3 +319,72 @@ done:
     free(writers);
     return rc;
 }
+
+/* A character of an option name: "-mod-required", "-bd-pool-rr". */
+static bool utrOptChar(char c) {
+    return utrIdentChar(c) || c == '-';
+}
+
+/* Every option printArgs() in servermain.c prints is named in
+ * docs/SERVER_OPTIONS.md. An option line in printArgs reads
+ * fprintf(stderr, "-name ...  or, for the -bd-* sub-options,
+ * fprintf(stderr, "  -name ...; continuation lines are indented further
+ * and are not read. The name must appear in the document as a whole word,
+ * so "-mod" is not satisfied by "-mod-required". */
+int run_server_options_doc_lists_every_option(void) {
+    char       *src = utrSlurp("src/server/servermain.c");
+    char       *doc = utrSlurp("docs/SERVER_OPTIONS.md");
+    const char *start;
+    const char *end;
+    const char *p;
+    int         found = 0, missing = 0;
+    int         rc = 0;
+
+    if (src == NULL || doc == NULL) { rc = 1; goto done; }
+    start = strstr(src, "void printArgs() {");
+    end = (start != NULL) ? strstr(start, "\n}\n") : NULL;
+    UT_ASSERT_MSG(start != NULL && end != NULL,
+                  "printArgs() not found in src/server/servermain.c");
+
+    for (p = strstr(start, "fprintf(stderr, \""); p != NULL && p < end;
+         p = strstr(p + 1, "fprintf(stderr, \"")) {
+        const char *q = p + strlen("fprintf(stderr, \"");
+        const char *e;
+        char        name[UTR_NAME_MAX];
+        const char *hit;
+        bool        listed = false;
+
+        if (q[0] == ' ' && q[1] == ' ') q += 2;
+        if (q[0] != '-' || !utrIdentChar(q[1])) continue;
+        for (e = q + 1; utrOptChar(*e); e++) {}
+        while (e > q && e[-1] == '-') e--;  /* "-firstjoinhost- On ..." */
+        if ((size_t)(e - q) >= sizeof(name)) continue;
+        memcpy(name, q, (size_t)(e - q));
+        name[e - q] = '\0';
+        found++;
+
+        for (hit = strstr(doc, name); hit != NULL && !listed;
+             hit = strstr(hit + 1, name)) {
+            char after = hit[strlen(name)];
+            listed = (hit == doc || !utrOptChar(hit[-1])) &&
+                     !utrOptChar(after);
+        }
+        if (!listed) {
+            fprintf(stderr, "printArgs prints %s but docs/SERVER_OPTIONS.md "
+                            "does not name it\n", name);
+            missing++;
+        }
+    }
+
+    UT_ASSERT_MSG(found > 100,
+                  "only %d option lines parsed out of printArgs() — the "
+                  "parser has lost the shape of the function", found);
+    UT_ASSERT_MSG(missing == 0,
+                  "%d server option(s) are missing from "
+                  "docs/SERVER_OPTIONS.md (named above)", missing);
+
+done:
+    free(src);
+    free(doc);
+    return rc;
+}

@@ -92,6 +92,10 @@ file instead. Running `WinBoloDS` without the required arguments prints the
 full list of options. A client can also host a game itself
 from the in-game menu, without a separate server.
 
+[docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) describes every server
+option: maps, lobby, bots and bot names, teams, uploads, logging and the
+testing options.
+
 ## Tests
 
 The unit tests and the baseline tests (scripted games played by headless bots,
@@ -114,6 +118,7 @@ baseline scenario.
 |---|---|
 | [docs/BUILDING.md](docs/BUILDING.md) | Building, packaging and releasing on every platform |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the source is split into layers, and which directories may include which headers |
+| [docs/SERVER_OPTIONS.md](docs/SERVER_OPTIONS.md) | Every command-line option of the dedicated server, `WinBoloDS` |
 | [docs/TOOLS.md](docs/TOOLS.md) | Developer tools that are not part of a normal build |
 | [docs/SCENARIO_API.md](docs/SCENARIO_API.md) | Writing scenario scripts |
 | [docs/SKINS.md](docs/SKINS.md) | Making a skin |

@@ -529,6 +529,29 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 #define PACKET_PUNCH_PROBE_REQUEST  156   /* host → tracker, this commit */
 #define PACKET_PUNCH_PROBE_REPLY    157   /* tracker → host, this commit */
 
+/* The same three punch packets for an address of either family. 153, 154 and
+ * 157 carry a 4-byte IPv4 address and stay for IPv4 targets and for trackers
+ * that know only them. These three carry the punch address body
+ * [family 1][address 16][port 2, big endian], PUNCH_ADDR_WIRE_SIZE bytes after
+ * the header: family 6 is an IPv6 address in all 16 bytes, family 4 is an IPv4
+ * address in the first 4 bytes and 12 zero bytes. No scope id is carried, so a
+ * link-local address is never sent. The numbers must match the tracker's own
+ * header (tracker/udp.h); they are not fixed until the tracker uses them.
+ *   PACKET_PUNCH_REQUEST6: joiner → tracker over IPv6; body is the host's
+ *     address. The tracker takes the joiner's address from the datagram.
+ *   PACKET_PUNCH_NOTIFY6: tracker → host; body is the joiner's address as
+ *     the tracker saw it.
+ *   PACKET_PUNCH_PROBE_REPLY6: tracker → host, the answer to a
+ *     PACKET_PUNCH_PROBE_REQUEST that reached the tracker over IPv6; body is
+ *     the host's address as the tracker saw it. */
+#define PACKET_PUNCH_REQUEST6       232   /* joiner → tracker */
+#define PACKET_PUNCH_NOTIFY6        233   /* tracker → host */
+#define PACKET_PUNCH_PROBE_REPLY6   234   /* tracker → host */
+
+#define PUNCH_ADDR_WIRE_SIZE        19    /* family 1 + address 16 + port 2 */
+#define PUNCH_ADDR_FAMILY_V4        4
+#define PUNCH_ADDR_FAMILY_V6        6
+
 /* Server -> Client: lobby-wide settings (map, game type, limits, ...).
  * Produced by the CTRL_LOBBY_SETTINGS codec encoder; replaces the
  * settings-tail portion of the legacy composite PACKET_LOBBY_STATE.
@@ -811,9 +834,9 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               { targetPlayer 1, muted 1 }
                                               per-recipient mute: the
                                               server stops forwarding
-                                              that player's voice and
-                                              chat to the sender. Not
-                                              echoed to anyone else. */
+                                              that player's voice to the
+                                              sender. Chat is not muted.
+                                              Not echoed to anyone else. */
 
 #define PACKET_VOICE_STATE             217  /* client → server
                                               { hasMic 1, selfMuted 1 }
@@ -899,7 +922,7 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               states neither. An entry cut short
                                               is a malformed chunk.
                                               Entries are packed until the next
-                                              will not fit in UDP_MAX_PAYLOAD;
+                                              will not fit in UDP_MAX_SEND;
                                               the last chunk sets final, and an
                                               empty directory is one chunk with
                                               count 0 and final 1. A string
@@ -922,11 +945,16 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               a splice. count 0 clears the
                                               list, and a one-row list picks
                                               a single script.
-                                              Worst case on the wire is
+                                              The fields allow
                                               8 + 4 + 1 + 10 * (1 + 127)
-                                              = 1293 bytes, which is why
-                                              COMMAND_MAX_WIRE_BYTES is
-                                              1400. */
+                                              = 1293 bytes, which
+                                              COMMAND_MAX_WIRE_BYTES (1400)
+                                              holds for decoding. A sender
+                                              may put at most
+                                              COMMAND_MAX_SEND_BYTES (1221)
+                                              on the wire, so the encoder
+                                              and the client refuse a list
+                                              longer than that. */
 
 #define PACKET_LOBBY_SCENARIO_DETAILS_REQ 227 /* client -> server
                                               { fileLen 1, file N }
@@ -1006,14 +1034,16 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               dropped, and the client asks
                                               again. */
 
-#define PACKET_BOT_TEAM_MSG            232  /* Bot Host bot -> server
+/* The Bot Host packets take 241 to 245: 232 to 234 are the IPv6 punch
+ * packets above, whose numbers the tracker shares. */
+#define PACKET_BOT_TEAM_MSG            241  /* Bot Host bot -> server
                                               { textLen u8, text }
                                               a team message from a brain on
                                               a Bot Host (CMD_BOT_TEAM_MSG).
                                               Refused from any connection
                                               that is not a Bot Host bot. */
 
-#define PACKET_BOT_STATS               233  /* Bot Host bot -> server
+#define PACKET_BOT_STATS               242  /* Bot Host bot -> server
                                               { think stats, tier, host name }
                                               a Bot Host bot's think
                                               statistics (CMD_BOT_STATS).
@@ -1022,20 +1052,20 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
 
 /* How a Bot Host and a server find each other (bot_host_link.h). None of the
  * three belongs to a connection. */
-#define PACKET_BOT_HOST_ANNOUNCE       234  /* Bot Host -> server game port
+#define PACKET_BOT_HOST_ANNOUNCE       243  /* Bot Host -> server game port
                                               { BotHostAnnounce }
                                               "I am open to take bots".
                                               Taken only from a host on the
                                               server's -bothosts list (any
                                               host when the server has a key
                                               and no list). */
-#define PACKET_BOT_HOST_QUERY          235  /* server -> Bot Host listen port
+#define PACKET_BOT_HOST_QUERY          244  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "do you have free slots?" The
                                               host answers with an ANNOUNCE
                                               when the server is on its
                                               --servers list. */
-#define PACKET_BOT_HOST_INVITE         236  /* server -> Bot Host listen port
+#define PACKET_BOT_HOST_INVITE         245  /* server -> Bot Host listen port
                                               { proto 1 }
                                               "connect now": the host opens
                                               its control connection. */

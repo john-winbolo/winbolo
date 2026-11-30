@@ -128,6 +128,7 @@ extern "C" {
 #include "dialogs/imgui_controller_disconnect.h"
 #include "imgui_steam_nav.h"
 #include "dialogs/imgui_server_address.h"
+#include "dialogs/server_address_parse.h"  /* parseServerAddressPaste, formatServerAddressHostPort */
 #include "dialogs/dialog_footer.h"
 #include "dialogs/imgui_keysetup.h"
 #include "dialogs/imgui_settings.h"
@@ -1816,12 +1817,24 @@ static void sysInfoMemorySample(ServerSim *spSim) {
     s_sysMemValid = true;
 }
 
-/* One process figure as "12.3 MB", or the n/a text when it could not be
- * read: a 0 there would read as a real figure. */
-static const char *sysInfoMemMB(char *buf, size_t bufSize, bool have,
-                                uint64_t bytes) {
+/* One memory figure in the largest unit that keeps it at 1 or more, to
+ * three significant figures: "812 KB", "12.3 MB", "3.18 TB". Virtual sizes
+ * run to millions of MB, which are hard to read as one long number. The
+ * n/a text when it could not be read: a 0 there would read as a real
+ * figure. */
+static const char *sysInfoMemSize(char *buf, size_t bufSize, bool have,
+                                  uint64_t bytes) {
+    static const char *const units[] = { "B", "KB", "MB", "GB", "TB" };
     if (!have) return langGetText(STR_DLGSKIN_NA);
-    snprintf(buf, bufSize, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    double v = (double)bytes;
+    int u = 0;
+    while (v >= 1024.0 && u < (int)(sizeof(units) / sizeof(units[0])) - 1) {
+        v /= 1024.0;
+        u++;
+    }
+    if (u == 0 || v >= 100.0) snprintf(buf, bufSize, "%.0f %s", v, units[u]);
+    else if (v >= 10.0)       snprintf(buf, bufSize, "%.1f %s", v, units[u]);
+    else                      snprintf(buf, bufSize, "%.2f %s", v, units[u]);
     return buf;
 }
 
@@ -1851,22 +1864,22 @@ static void renderSysInfoMemory(ServerSim *spSim) {
     ImGui::TextUnformatted(langGetText(STR_DLGSYSINFO_MEMORY));
     ImGui::Text("  %s: %s (%s: %s)",
                 langGetText(STR_DLGSYSINFO_MEM_RESIDENT),
-                sysInfoMemMB(a, sizeof(a), pm->haveRss, pm->rss),
+                sysInfoMemSize(a, sizeof(a), pm->haveRss, pm->rss),
                 langGetText(STR_DLGSYSINFO_MEM_PEAK),
-                sysInfoMemMB(b, sizeof(b), pm->havePeakRss, pm->peakRss));
+                sysInfoMemSize(b, sizeof(b), pm->havePeakRss, pm->peakRss));
     ImGui::Text("  %s: %s", langGetText(STR_DLGSYSINFO_MEM_PRIVATE),
-                sysInfoMemMB(a, sizeof(a), pm->havePriv, pm->priv));
+                sysInfoMemSize(a, sizeof(a), pm->havePriv, pm->priv));
     ImGui::Text("  %s: %s", langGetText(STR_DLGSYSINFO_MEM_VIRTUAL),
-                sysInfoMemMB(a, sizeof(a), pm->haveVirt, pm->virt));
+                sysInfoMemSize(a, sizeof(a), pm->haveVirt, pm->virt));
     if (!s_sysMemHosting) return;
 
     ImGui::Text("  %s: %s (%s: %d)", langGetText(STR_DLGSYSINFO_MEM_LUA),
-                sysInfoMemMB(a, sizeof(a), true, s_sysMem.luaTotalBytes),
+                sysInfoMemSize(a, sizeof(a), true, s_sysMem.luaTotalBytes),
                 langGetText(STR_DLGSYSINFO_MEM_BOTS), s_sysMem.botCount);
     for (int i = 0; i < MAX_TANKS; i++) {
         if (!s_sysMem.botLuaValid[i]) continue;
-        ImGui::Text("    %s %d: %u KB", langGetText(STR_DLGSYSINFO_MEM_BOT), i,
-                    (unsigned)(s_sysMem.botLuaBytes[i] / 1024u));
+        ImGui::Text("    %s %d: %s", langGetText(STR_DLGSYSINFO_MEM_BOT), i,
+                    sysInfoMemSize(a, sizeof(a), true, s_sysMem.botLuaBytes[i]));
     }
     ImGui::Text("  %s:", langGetText(STR_DLGSYSINFO_MEM_SERVER_LISTS));
     sysInfoMemLists(&s_sysMem.serverLists);
@@ -2301,7 +2314,7 @@ static void renderNetInfoContent(ClientSim *cs) {
      * networked game (reverse-DNS resolved asynchronously, visual only). Falls
      * back to the legacy label ("Single Player Game") otherwise. */
     {
-        char dispIp[64];
+        char dispIp[BOLO_ADDR_STR_LEN];
         unsigned dispPort = 0;
         if (guiServerDisplayAddress(cs, dispIp, sizeof(dispIp), &dispPort)) {
             ImGui::TextUnformatted(langGetText(STR_DLGNETINFO_SERVER));
@@ -2319,7 +2332,21 @@ static void renderNetInfoContent(ClientSim *cs) {
         clientSimGetPlayerLocation(cs, clientSimGetMyPlayerNum(cs), addr,
                                    sizeof(addr));
         netGetOurAddressStr(cs, str);
-        const char *portPart = strchr(str, ':');
+        /* The ":port" suffix: after the ']' of a bracketed IPv6 address,
+         * else from the only ':' of "host:port". A bare IPv6 address with
+         * several ':' and no brackets has no port to take. */
+        const char *portPart = NULL;
+        if (str[0] == '[') {
+            const char *closeBracket = strchr(str, ']');
+            if (closeBracket && closeBracket[1] == ':') {
+                portPart = closeBracket + 1;
+            }
+        } else {
+            const char *colon = strchr(str, ':');
+            if (colon && strchr(colon + 1, ':') == NULL) {
+                portPart = colon;
+            }
+        }
         if (portPart) {
             size_t addrLen = strlen(addr);
             strncat(addr, portPart, sizeof(addr) - addrLen - 1);
@@ -2713,6 +2740,26 @@ static void sendMsgPopOutShow(void) {
  * text input, a "Sending to N players" counter, and a
  * Send button with a 2-second cooldown after each send.
  * ------------------------------------------------------- */
+
+/* True while the in-window Send Message panel is ImGui's focused window. Game
+   keys stay with the panel for as long as it holds focus, not only while its
+   box holds the caret: the box lets go of the caret for a frame on every
+   Enter, and the game reads its keys by polling the keyboard, so keys still
+   held then reached the game (Enter bound to gunsight-shorter shortened the
+   gunsight with each message). A click on the map drops the focus and hands
+   the keys back. */
+static bool s_sendMsgPanelFocused = false;
+
+/* The controller message box closes on the Enter that sends, so that Enter is
+   still down when the game next reads the keyboard. The game reads it as up
+   until the player lets go. */
+static void sendMsgSwallowEnter(void) {
+    const bool *held = SDL_GetKeyboardState(NULL);
+    if (!held) return;
+    if (held[SDL_SCANCODE_RETURN])   inputSwallowKeyUntilRelease((int)SDL_SCANCODE_RETURN);
+    if (held[SDL_SCANCODE_KP_ENTER]) inputSwallowKeyUntilRelease((int)SDL_SCANCODE_KP_ENTER);
+}
+
 static void renderSendMsgContent(ClientSim *cs) {
     /* Recipient radio buttons */
     ImGui::RadioButton(langGetText(STR_DLGMSG_ALLPLAYERS),  &s_sendMsgRecipient, kSendAll);
@@ -2766,6 +2813,16 @@ static void renderSendMsgContent(ClientSim *cs) {
         if (ImGuiInputTextState *state = ImGui::GetInputTextState(ImGui::GetItemID()))
             state->SelectAll();
     }
+    /* A click on the map takes the caret out of the box but leaves this
+       window focused: ImGui drops focus on a click over no window only when
+       no item is active, and the box was active when the click came. Space
+       is ImGui's keyboard activate key, so the next Space put the caret
+       back in the box and the player found themselves typing. Drop the
+       focus as ImGui would have. */
+    if (ImGui::IsItemDeactivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        GImGui->HoveredWindow == nullptr) {
+        s_clearNavFocus = true;
+    }
 
     /* Send button with cooldown */
     bool inCooldown = (s_sendMsgCooldownEnd != 0 &&
@@ -2799,6 +2856,17 @@ static void renderSendMsgContent(ClientSim *cs) {
         s_sendMsgFocusInput = true;
         s_sendMsgHideNav = true;
 #endif
+    } else if (pressedEnter) {
+        /* Enter that sends nothing, in the cooldown or with the box empty,
+           still takes the caret out of the box. Put it back where a send
+           would, so the player can carry on typing. */
+#if BOLO_MOBILE
+        if (!uiModeIsTablet())
+#endif
+        {
+            s_sendMsgFocusInput = true;
+            s_sendMsgHideNav = true;
+        }
     }
 }
 
@@ -2825,7 +2893,9 @@ static void renderSendMsgPanel(ClientSim *cs) {
     if (uiModeIsTablet()) flags |= ImGuiWindowFlags_NoCollapse;
     char title[128];
     snprintf(title, sizeof(title), "%s###sendmsg", langGetText(STR_DLGMSG_TITLE));
-    if (!ImGui::Begin(title, pOpen, flags)) {
+    bool expanded = ImGui::Begin(title, pOpen, flags);
+    s_sendMsgPanelFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (!expanded) {
         ImGui::End();
         return;
     }
@@ -2881,6 +2951,7 @@ static void renderCtrlSendMsg(ClientSim *cs) {
         ImGui::SetNextItemWidth(dialogFontW(340.0f));
         bool pressedEnter = ImGui::InputText("##ctrlmsg", s_sendMsgBuf, sizeof(s_sendMsgBuf),
                                              ImGuiInputTextFlags_EnterReturnsTrue);
+        if (pressedEnter) sendMsgSwallowEnter();
         if (wantSelectAll) {
             if (ImGuiInputTextState *st = ImGui::GetInputTextState(ImGui::GetItemID()))
                 st->SelectAll();
@@ -3159,6 +3230,16 @@ static void renderOverviewInWindow(ClientSim *cs) {
                                ImGuiButtonFlags_MouseButtonRight);
         ImGui::PopItemFlag();
         bool hovered = ImGui::IsItemHovered();
+
+        /* A left click on the map is a click on the game, so it takes the
+           focus away from any panel, as a click over no window does. ImGui
+           does not do it here: it leaves the focus alone whenever an item is
+           under the pointer, and the pan item covers the whole map. Without
+           this a focused Send Message panel kept the keys after the player
+           clicked back onto the map. */
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            s_clearNavFocus = true;
+        }
 
         /* The HUD is blitted over the map by sdl3draw.c rather than submitted
            as ImGui items, so the pan item still spans it. Hit-test the three
@@ -7295,10 +7376,12 @@ static void renderJoinConfirmModal(void) {
         if (s_closeAllPopups) { ImGui::PopStyleVar(); ImGui::CloseCurrentPopup(); ImGui::EndPopup(); return; }
         ImGui::TextUnformatted(langGetText(STR_DLGJOIN_BLURB));
         ImGui::Spacing();
-        if (s_joinConfirmPort > 0) {
-            ImGui::Text("%s:%d", s_joinConfirmAddr, s_joinConfirmPort);
-        } else {
-            ImGui::TextUnformatted(s_joinConfirmAddr);
+        {
+            char joinText[sizeof(s_joinConfirmAddr) + 8];
+            formatServerAddressHostPort(s_joinConfirmAddr,
+                                        s_joinConfirmPort > 0 ? (unsigned)s_joinConfirmPort : 0u,
+                                        joinText, sizeof(joinText));
+            ImGui::TextUnformatted(joinText);
         }
         int f = WBUI::DialogFooter(langGetText(STR_CANCEL),
                                    langGetText(STR_DLGJOIN_BUTTON));
@@ -9880,12 +9963,12 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 if (!uiModeIsTablet()) {
                     /* Via sdl3ImguiSendMsgShortcut rather than straight to
                        sendMsgPopOutShow: it picks the pop-out, the in-window
-                       panel or the controller modal, and decides raise vs
-                       toggle for each. The pop-out is a separate OS window
-                       that receives no controller input, so on a Deck — where
-                       the virtual pad reports as keyboard and can reach this
-                       shortcut — opening it directly would leave a pad user
-                       with a window they cannot close. */
+                       panel or the controller modal. The pop-out is a
+                       separate OS window that receives no controller input,
+                       so on a Deck — where the virtual pad reports as
+                       keyboard and can reach this shortcut — opening it
+                       directly would leave a pad user with a window they
+                       cannot close. */
                     sdl3ImguiSendMsgShortcut();
                 } else {
 #endif
@@ -10159,19 +10242,24 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                     /* In-game: show confirmation popup instead of switching immediately */
                     strncpy(s_joinConfirmUrl, url, sizeof(s_joinConfirmUrl) - 1);
                     s_joinConfirmUrl[sizeof(s_joinConfirmUrl) - 1] = '\0';
-                    /* Parse address and port for display */
-                    const char *hostStart = url + 10; /* skip "winbolo://" */
-                    const char *colon = strchr(hostStart, ':');
-                    if (colon) {
-                        size_t len = (size_t)(colon - hostStart);
-                        if (len >= sizeof(s_joinConfirmAddr)) len = sizeof(s_joinConfirmAddr) - 1;
-                        memcpy(s_joinConfirmAddr, hostStart, len);
-                        s_joinConfirmAddr[len] = '\0';
-                        s_joinConfirmPort = atoi(colon + 1);
-                    } else {
-                        strncpy(s_joinConfirmAddr, hostStart, sizeof(s_joinConfirmAddr) - 1);
-                        s_joinConfirmAddr[sizeof(s_joinConfirmAddr) - 1] = '\0';
-                        s_joinConfirmPort = 0;
+                    /* Parse address and port for display the way
+                       gameFrontSetAddressFromWebLink reads the link when Join
+                       is pressed: brackets taken off an IPv6 host, and the
+                       host cut at a single ':' the parser kept because the
+                       port after it was invalid. */
+                    char joinPort[16];
+                    s_joinConfirmAddr[0] = '\0';
+                    s_joinConfirmPort = 0;
+                    if (parseServerAddressPaste(url, s_joinConfirmAddr,
+                                                sizeof(s_joinConfirmAddr),
+                                                joinPort, sizeof(joinPort))) {
+                        char *colon = strchr(s_joinConfirmAddr, ':');
+                        if (colon != NULL && strchr(colon + 1, ':') == NULL) {
+                            *colon = '\0';
+                        }
+                        if (joinPort[0] != '\0') {
+                            s_joinConfirmPort = atoi(joinPort);
+                        }
                     }
                     s_showJoinConfirm = true;
                 } else {
@@ -10898,6 +10986,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
 
     ImGui::NewFrame();
     s_closeAllPopups = false;
+    s_sendMsgPanelFocused = false;   /* set again if the panel is drawn */
 
     /* Clear nav focus when user clicked in the game area last frame,
        so menu close does not restore focus to an ImGui window. */
@@ -10985,12 +11074,8 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
                the desktop blocking loop's netRunning break. A Leave or a
                dropped connection exits the lobby too, but not into
                netRunning, so those stay silent. (Desktop never takes this
-               edge — the blocking lobby owns the frame while inLobby.)
-               SP jumps straight to running with no real-time countdown and
-               gets no countdown cues, so suppress the start noise too for a
-               silent SP entry (matches imguiLobbyShow). MP still plays it. */
-            if (cs && clientSimGetNetStatus(cs) == netRunning &&
-                !clientSimIsSinglePlayer(cs)) {
+               edge — the blocking lobby owns the frame while inLobby.) */
+            if (cs && clientSimGetNetStatus(cs) == netRunning) {
                 soundPlayEffect(lobbyGameStart);
             }
         }
@@ -11710,15 +11795,22 @@ void sdl3ImguiShowSendMsg(bool open) {
 /* What Ctrl/Cmd+M does, for every desktop entry point that carries that
  * shortcut — the key handler here and the macOS menu item.
  *
- * Against a pop-out it opens and never closes: the pop-out is a separate OS
- * window usually sitting behind the game, the key press lands on the main
- * window, and a player pressing it means "bring the message box forward" —
- * see sendMsgPopOutShow. The pop-out's close box or Escape is the way out.
- *
- * The in-window panel the overview mode draws has no window to be behind. The
- * same press with it already on screen can only mean close it, so there it
- * toggles, matching the Players menu item. */
+ * It opens and never closes. The pop-out is a separate OS window usually
+ * sitting behind the game, the key press lands on the main window, and a
+ * player pressing it means "bring the message box forward" — see
+ * sendMsgPopOutShow. The in-window panel the full screen map draws works the
+ * same way: a click on the map leaves it on screen without the focus, and the
+ * press puts the focus and the caret back in its box. The close box or Escape
+ * is the way out of either. */
 void sdl3ImguiSendMsgShortcut(void) {
+    sdl3ImguiShowSendMsg(true);
+}
+
+/* What a click on the macOS menu bar's Players > Send Message item does. The
+ * item carries a tick, so a click on it while the in-window panel is open
+ * closes the panel, as the in-window Players menu's item does. Against the
+ * pop-out the click raises it and never closes it, as Ctrl/Cmd+M does. */
+void sdl3ImguiSendMsgMenuItem(void) {
     if (panelsStandInForPopOuts() && s_showSendMsg) {
         sdl3ImguiShowSendMsg(false);
         return;
@@ -11969,12 +12061,12 @@ bool sdl3ImguiWantsKeyboard(void) {
        Info up and the OS-focus gate in input.c muted the keys only once the
        pop-out actually took focus. The in-window stand-in has to match, or
        opening one full screen leaves the tank dead to every key with nothing
-       on screen saying why. Send Message still suspends while its box holds
-       the caret — that is io.WantTextInput above, and clicking back onto the
-       map drops the caret and hands the keys back, the way clicking the game
-       window behind the pop-out does. The Players panel follows them only
-       without a controller, which would steer the tank while navigating its
-       rows (panelsShareKeyboard).
+       on screen saying why. Send Message still suspends while its window has
+       the focus (s_sendMsgPanelFocused below), not only while its box holds
+       the caret, and clicking back onto the map drops the focus and hands
+       the keys back, the way clicking the game window behind the pop-out
+       does. The Players panel follows them only without a controller, which
+       would steer the tank while navigating its rows (panelsShareKeyboard).
 
        Everywhere else they keep blocking, unchanged: the tablet panels, and
        the same panels opened from Settings > Session on a desktop or a Deck,
@@ -11987,6 +12079,7 @@ bool sdl3ImguiWantsKeyboard(void) {
     InputGateState st;
     st.textInputActive             = io.WantTextInput;
     st.blockingModalOpen           = infoPanelsBlock || playersPanelBlocks ||
+                                     s_sendMsgPanelFocused ||
                                      s_showSettings || s_brainSettingsOpen;
     /* Every popup currently on the stack is blocking (menu-bar dropdowns and
        the password / change-name / key-setup / pause / quick-chat modals).
@@ -12560,7 +12653,7 @@ void renderPlayerMicCell(ClientSim *cs, int playerNum, uint8_t clientFlags,
             } else {
                 /* Both legs, always: the local one covers the round trip
                  * while the server is being told, and the server is the
-                 * authority — it also stops that player's chat. */
+                 * authority. Voice only — that player's chat still shows. */
                 voiceSetPlayerMuted(playerNum, !voiceIsPlayerMuted(playerNum));
                 clientSimNetSendPlayerMute(cs, (BYTE)playerNum, voiceIsPlayerMuted(playerNum));
             }

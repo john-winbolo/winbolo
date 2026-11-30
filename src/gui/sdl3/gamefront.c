@@ -81,6 +81,7 @@
 #include "dialog_backend.h"
 #include "dialogs/imgui_mapchooser.h"
 #include "dialogs/imgui_messagebox.h"
+#include "dialogs/server_address_parse.h"  /* parseServerAddressPaste, formatServerAddressHostPort, formatSteamConnectString */
 #include "bg_game.h"
 #include "tutorial_maps.h"
 #include "client_frontend_common.h"  /* clientFrontTellScenarioPlayer */
@@ -576,7 +577,17 @@ static Uint32 SDLCALL hostedServerTimerCb(void *userdata, SDL_TimerID id, Uint32
 }
 
 void gameFrontSetServerPaused(bool paused) {
+  threadsWaitForMutex();
+  /* On a resume, forget the frame before the pause, so the first frame
+   * after it does not get a false "started late" log_SlowTick record. The
+   * mutex is what keeps this apart from a tick: hostedServerTimerCb holds
+   * it from its test of spServerPaused to the end of serverInstanceTick,
+   * which is where the tick writes the times this forgets. */
+  if (spServerPaused && !paused) {
+    serverLifecycleSlowTickForget();
+  }
   spServerPaused = paused ? true : false;
+  threadsReleaseMutex();
 }
 
 /* UDP multiplayer transport state — the Transport handle itself now
@@ -640,18 +651,22 @@ static void gameFrontSetConnectIfAvailable(ClientSim *cs) {
       serverInstanceIsNatPunchActive()) {
     ServerPortmapInfo pm;
     serverInstanceGetPortmapInfo(&pm);
-    if (pm.externalIp[0] != '\0' && pm.externalPort != 0) {
-      snprintf(connect, sizeof(connect), "+connect %.255s:%u",
-               pm.externalIp, (unsigned)pm.externalPort);
+    if (pm.externalIp[0] != '\0' && pm.externalPort != 0 &&
+        formatSteamConnectString(pm.externalIp, (unsigned)pm.externalPort,
+                                 connect, sizeof(connect))) {
       steam_set_rich_presence("connect", connect);
       return;
     }
   }
   /* Client (or host before its external address has resolved): the address
-   * we joined is reachable by our friends too. */
-  if (udpTransportActive && gameFrontUdpAddress[0] != '\0') {
-    snprintf(connect, sizeof(connect), "+connect %.255s:%u",
-             gameFrontUdpAddress, (unsigned)gameFrontTargetUdp);
+   * we joined is reachable by our friends too, unless it is a loopback,
+   * link-local or unspecified address, which formatSteamConnectString
+   * refuses; a host joined to itself over 127.0.0.1 publishes nothing. The
+   * IPv6 form is bracketed so the friend's client reads the port back. */
+  if (udpTransportActive && gameFrontUdpAddress[0] != '\0' &&
+      formatSteamConnectString(gameFrontUdpAddress,
+                               (unsigned)gameFrontTargetUdp, connect,
+                               sizeof(connect))) {
     steam_set_rich_presence("connect", connect);
   }
 }
@@ -1977,18 +1992,9 @@ static void gameFrontJoinStartClient(void) {
 static void gameFrontJoinLanded(void) {
   udpTransportActive = TRUE;
 
-  /* Store server address in ClientSim for brain info */
-  {
-    struct sockaddr_in saddr;
-    memset(&saddr, 0, sizeof(saddr));
-    saddr.sin_family = AF_INET;
-    saddr.sin_addr.s_addr = inet_addr(gameFrontUdpAddress);
-    if (saddr.sin_addr.s_addr == INADDR_NONE) {
-      bolo_resolve_ipv4(gameFrontUdpAddress, &saddr.sin_addr);
-    }
-    clientSimSetServerAddress(humanSim, saddr.sin_addr);
-    clientSimSetServerPort(humanSim, gameFrontTargetUdp);
-  }
+  /* Store the server port in ClientSim for brain info. The transport stored
+   * the address it resolved when it connected. */
+  clientSimSetServerPort(humanSim, gameFrontTargetUdp);
 
   clientSimSetChatSendFunc(humanSim, gameFrontChatSendCallback);
   clientSimSetNameChangeSendFunc(humanSim, gameFrontNameChangeSendCallback);
@@ -2798,8 +2804,8 @@ bool gameFrontSetDlgState(openingStates newState) {
                      gameFrontWbnToken, "");
             /* Non-tutorial SP enters the lobby; the host clicks Start
              * to fire clientSimNetSendReady, which trips the
-             * all-ready detector and (worldPreLoaded → TRUE) runs
-             * StartGameInPlace synchronously. netSetup just overwrote
+             * all-ready detector and starts the countdown, as in a
+             * networked lobby. netSetup just overwrote
              * netStat to netRunning, so we re-set the four lobby
              * flags here (after netSetup, the right moment). */
             if (!isScenarioTutorial) {
@@ -3847,36 +3853,42 @@ void gameFrontSetRegistryKeys(void) {
   /* No-op on macOS/Linux/iOS — registration is handled by Info.plist / .desktop file */
 }
 
+/* Reads the host and port of a winbolo:// link into gameFrontUdpAddress and
+ * gameFrontTargetUdp. The link is "winbolo://host[:port][/...]" or, for an
+ * IPv6 address, "winbolo://[addr]:port"; a link with no valid port leaves
+ * gameFrontTargetUdp at 0. The link text is not modified. */
 void gameFrontSetAddressFromWebLink(char *address) {
-  char *tok;
-  char *ptr;
+  char host[sizeof(gameFrontUdpAddress)];
+  char port[16];
 
   gameFrontTargetUdp = 0;
-  ptr = address + strlen("winbolo://");
-  tok = strtok(ptr, ":");
-  if (tok != NULL) {
-    strcpy(gameFrontUdpAddress, tok);
-    tok = strtok(NULL, ":");
-    if (tok != NULL) {
-      gameFrontTargetUdp = atoi(tok);
+  if (parseServerAddressPaste(address, host, sizeof(host), port, sizeof(port))) {
+    /* A single ':' left in the host is an invalid port the parser kept (for
+     * example "host:0"); the host is the part before it, as it always was
+     * for these links. Two or more ':' is an IPv6 address and stays whole. */
+    char *colon = strchr(host, ':');
+    if (colon != NULL && strchr(colon + 1, ':') == NULL) {
+      *colon = '\0';
+    }
+    wbAddrCopyBounded(gameFrontUdpAddress, sizeof(gameFrontUdpAddress), host);
+    if (port[0] != '\0') {
+      gameFrontTargetUdp = (unsigned short)atoi(port);
     }
   }
 }
 
 void gameFrontHandleUrlOpen(char *url) {
   if (strncmp(url, "winbolo://", 10) == 0 && strcmp(url, "winbolo:///") != 0) {
-    /* Parse address/port from the url parameter (gameFrontSetAddressFromWebLink
-       uses strtok which modifies the string in place). Then store the original
-       URL in fileName so gameFrontStart() can pick it up on restart. */
+    /* Parse address/port from the url parameter, then store a link rebuilt
+       from the parsed globals in fileName so gameFrontStart() can pick it up
+       on restart. An IPv6 host is written back in brackets. */
+    /* Two brackets, a colon, five digits and the terminator past the host. */
+    char hostPort[sizeof(gameFrontUdpAddress) + 10];
     gameFrontSetAddressFromWebLink(url);
     strncpy(fileName, "winbolo://", FILENAME_MAX - 1);
-    /* Reconstruct a clean URL from the parsed globals so fileName
-       is not mangled by strtok. */
-    if (gameFrontTargetUdp > 0) {
-      snprintf(fileName, FILENAME_MAX, "winbolo://%.255s:%d", gameFrontUdpAddress, gameFrontTargetUdp);
-    } else {
-      snprintf(fileName, FILENAME_MAX, "winbolo://%.255s", gameFrontUdpAddress);
-    }
+    formatServerAddressHostPort(gameFrontUdpAddress, gameFrontTargetUdp,
+                                hostPort, sizeof(hostPort));
+    snprintf(fileName, FILENAME_MAX, "winbolo://%s", hostPort);
     dlgState = openInternetManual;
   }
 }

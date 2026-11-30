@@ -514,17 +514,13 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
         /* Countdown tick: one cue per second while the start countdown runs.
          * clientSimGetCountdownSeconds decrements once per second, so playing
          * only on a change to a positive value yields one tick per second
-         * (5,4,3,2,1); reaching 0 is the game start, handled below. */
+         * (5,4,3,2,1); reaching 0 is the game start, handled below.
+         * Not in single player: its countdown is under half a second
+         * (LOBBY_COUNTDOWN_TICKS_LOCAL) and is neither heard nor shown. */
         int curCountdown = clientSimGetCountdownSeconds(cs);
         if (clientSimGetNetStatus(cs) == netLobbyCountdown &&
             curCountdown > 0 && curCountdown != prevCountdown &&
             !clientSimIsSinglePlayer(cs)) {
-            /* SP starts instantly: the in-process server runs the real
-             * countdown state but isn't rate-limited to 50 Hz, so it burns
-             * all 250 ticks in ~a frame. The client still receives the
-             * initial CTRL_GAME_PHASE_COUNTDOWN (secs=5) and would play one
-             * stray leading tick before RUNNING arrives. SP has no real-time
-             * countdown to sonify; gate it out. MP keeps 5,4,3,2,1. */
             soundPlayEffect(lobbyCountdown);
         }
         prevCountdown = curCountdown;
@@ -789,7 +785,7 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
             /* Server address (loopback->LAN and host external-NAT
              * substitution) plus async reverse-DNS and the clickable
              * join-link are all handled by the shared GUI helper. */
-            char dispIp[64];
+            char dispIp[BOLO_ADDR_STR_LEN] = "";
             unsigned dispPort = 0;
             bool haveServerAddr =
                 guiServerDisplayAddress(cs, dispIp, sizeof(dispIp), &dispPort);
@@ -2583,8 +2579,10 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
         if (wantLeaveConfirm)
             ImGui::OpenPopup(leavePopupModalId);
 
-        /* --- Countdown overlay --- */
-        if (clientSimGetNetStatus(cs) == netLobbyCountdown && clientSimGetCountdownSeconds(cs) > 0) {
+        /* --- Countdown overlay --- Not in single player, as with the
+         * countdown sound above. */
+        if (clientSimGetNetStatus(cs) == netLobbyCountdown && clientSimGetCountdownSeconds(cs) > 0 &&
+            !clientSimIsSinglePlayer(cs)) {
             char countdownText[64];
             MessageArgs args = {};
             args.number = clientSimGetCountdownSeconds(cs);
@@ -3093,12 +3091,7 @@ extern "C" int imguiLobbyShow(ClientSim *cs) {
 
         /* Check for game start */
         if (clientSimGetNetStatus(cs) == netRunning) {
-            /* SP jumps straight to running with no real-time countdown, so it
-             * gets no countdown cues (gated above); suppress the start noise
-             * too for a silent SP entry. MP still plays it. */
-            if (!clientSimIsSinglePlayer(cs)) {
-                soundPlayEffect(lobbyGameStart);
-            }
+            soundPlayEffect(lobbyGameStart);
             result = 1;
             running = false;
             break;
