@@ -702,6 +702,13 @@ void brainRecordTick(ServerSim *sim) {
     }
     wr_u8((uint8_t)botCount);
 
+    /* While the bots are paused no brain runs. The world part of the frame
+     * above is still written, so a human's play during a bot pause is in
+     * the recording. Each bot's part is written with a think time of 0, no
+     * overlay and no pool, so the viewer shows no stale decision. The goal
+     * is the one from the last think. */
+    bool botsPaused = serverSimAreBotsPaused(sim);
+
     for (int i = 0; i < MAX_TANKS; i++) {
         if (!serverSimIsBot(sim, (BYTE)i)) continue;
         BYTE slot = (BYTE)i;
@@ -726,7 +733,7 @@ void brainRecordTick(ServerSim *sim) {
             }
         }
 
-        double thinkMs = serverSimGetBotLastThinkMs(sim, slot);
+        double thinkMs = botsPaused ? 0.0 : serverSimGetBotLastThinkMs(sim, slot);
         g_pfThinkMs += thinkMs;
 
         BrainGoalInfo gi;
@@ -738,7 +745,7 @@ void brainRecordTick(ServerSim *sim) {
          * -bd-noviz: write an empty block (the brain also stops emitting,
          * so ocount is 0 anyway -- this keeps the file valid regardless). */
         uint64_t _tb0 = SDL_GetPerformanceCounter();
-        OverlayCmdBuffer *ovl = g_recViz ? serverSimGetBotOverlayCmds(sim, slot) : NULL;
+        OverlayCmdBuffer *ovl = (g_recViz && !botsPaused) ? serverSimGetBotOverlayCmds(sim, slot) : NULL;
         /* This slot's own skip set when it has one, else the fallback. */
         const bool *skip = (slot < MAX_TANKS && g_haveSkipSlot[slot]) ? g_skipVizSlot[slot]
                          : (g_haveSkip ? g_skipViz : NULL);
@@ -753,7 +760,7 @@ void brainRecordTick(ServerSim *sim) {
          * serial section only writes; the inline eval is the fallback for
          * a budget-killed think or a bot that skipped its job. */
         char *pj = NULL;
-        if (brainRecordPoolCaptureWanted(sim, slot)) {
+        if (!botsPaused && brainRecordPoolCaptureWanted(sim, slot)) {
             pj = g_poolStash[slot];
             g_poolStash[slot] = NULL;
             if (!pj) {

@@ -124,7 +124,8 @@
     X(PACKET_BOT_STATS, "BOT_STATS") \
     X(PACKET_BOT_HOST_ANNOUNCE, "BOT_HOST_ANNOUNCE") \
     X(PACKET_BOT_HOST_QUERY, "BOT_HOST_QUERY") \
-    X(PACKET_BOT_HOST_INVITE, "BOT_HOST_INVITE")
+    X(PACKET_BOT_HOST_INVITE, "BOT_HOST_INVITE") \
+    X(PACKET_PAUSE_SET, "PAUSE_SET")
 
 int run_packet_type_names(void) {
     /* Every mapped type returns its exact name. */

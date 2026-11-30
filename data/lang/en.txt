@@ -3249,3 +3249,21 @@ STR_LV_EVT_KIND_OVERRUN=Server overruns
 STR_LV_SLOW_TICK_PART_SEP=, 
 STR_LV_SLOW_TICK_PARTS_END=)
 
+
+# Players menu: stop every bot (single-player host only)
+STR_MENU_PAUSE_AI=Pause AI Players
+
+# Players menu: let the bots think again
+STR_MENU_RESUME_AI=Resume AI Players
+
+# Players menu: stop the whole game (single-player host only)
+STR_MENU_PAUSE_GAME=Pause Game
+
+# Players menu: go on with the game
+STR_MENU_RESUME_GAME=Resume Game
+
+# On-screen note while the bots are paused
+STR_PAUSE_NOTE_AI=AI players paused
+
+# On-screen note while the whole game is paused
+STR_PAUSE_NOTE_GAME=Game paused
