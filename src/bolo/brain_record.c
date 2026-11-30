@@ -62,16 +62,17 @@ static uint32_t g_frameCount = 0;
 
 /* First and last frame tick written to the open .btr, and how many frames.
  * At close they go into brainrec_ticks.txt, so BrainTest can show the game
- * length without reading the whole gzip stream. */
+ * length without reading the whole recording. */
 static uint32_t g_fileFirstTick = 0;
 static uint32_t g_fileLastTick  = 0;
 static uint64_t g_fileFrames    = 0;
 
 /* Close the open .btr and write its tick-range note beside it. */
 static void closeFileWithTicks(void) {
-    if (!g_gz) return;
-    gzclose(g_gz);
-    g_gz = NULL;
+    if (!g_out) return;
+    if (!brainRecOutClose(g_out))
+        fprintf(stderr, "brain_record: write error closing the recording\n");
+    g_out = NULL;
     if (g_fileFrames > 0 && g_sessionDir[0]) {
         if (!brainRecTicksWrite(g_sessionDir, g_fileFirstTick, g_fileLastTick, g_fileFrames))
             fprintf(stderr, "brain_record: could not write %s/%s\n",
@@ -402,6 +403,7 @@ static bool ensureOpen(ServerSim *sim) {
     const char *mn = serverSimGetMapName(sim);
     if (mn) { strncpy(hdr.mapName, mn, sizeof(hdr.mapName) - 1); }
     brainRecOutWrite(g_out, &hdr, sizeof hdr);
+    saveSessionMap(sim);
 
     /* One-time legend: overlay viz_idx -> category name, so the loader can
      * label/filter recorded overlays. The blob is ONE length-prefixed string
@@ -712,6 +714,25 @@ void brainRecordTick(ServerSim *sim) {
         BYTE slot = (BYTE)i;
 
         wr_u8(slot);
+
+        /* A bot whose brain runs on a Bot Host: no brain here, so write the
+         * hosted marker (brain_record_host.h). The host's own records
+         * replace it when its files are merged after the game. */
+        {
+            uint16_t placeGen = 0;
+            char hostName[32];
+            hostName[0] = 0;
+            if (g_hostedFn != NULL && g_hostedFn(slot, &placeGen, hostName)) {
+                brainRecBufReset(&g_body);
+                brainRecBodyEncodeHosted(&g_body, placeGen, hostName,
+                                         serverSimGetLastProcessedInput(sim, slot));
+                wr_buf(g_body.data, g_body.len);
+                free(g_poolStash[slot]);
+                g_poolStash[slot] = NULL;
+                continue;
+            }
+        }
+
         double thinkMs = botsPaused ? 0.0 : serverSimGetBotLastThinkMs(sim, slot);
         g_pfThinkMs += thinkMs;
 
@@ -793,6 +814,9 @@ void brainRecordTick(ServerSim *sim) {
         wr_u32(pillMask);
         wr_u32(baseMask);
     }
+
+    /* ── Recorded Dijkstra box (v8) ── keyframe on the map's keyframes. */
+    writeDijkstra(sim, mapKeyframe);
 
     /* Throttled flush: a zstd flush every ~64 frames puts every frame so far
      * in the file (a hard kill loses at most ~1-2s) without the ratio cost of

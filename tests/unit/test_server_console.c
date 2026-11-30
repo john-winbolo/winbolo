@@ -119,6 +119,8 @@ static bool recBotSet(int player, const char *what, const char *value,
     snprintf(g_rec.lastBotValue, sizeof(g_rec.lastBotValue), "%s", value);
     snprintf(msg, msgLen, "set");
     return true;
+}
+
 static void recSetPause(int target, bool paused, char *msg, size_t msgLen) {
     g_rec.pauseCalls++;
     g_rec.lastPauseTarget = target;

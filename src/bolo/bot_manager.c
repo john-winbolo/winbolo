@@ -1998,6 +1998,15 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
                               j->events, j->hdr.reliableEventCount,
                               bot->playerNum);
 
+    if (lag != NULL && lag->captured > 0) {
+        /* Put back the brain map as the server's terrain left it last frame,
+         * so the refresh in botRunnerPrepareThink builds on the live map,
+         * not the late one. */
+        memcpy(clientSimGetBrainMap(bot->cs),
+               lag->frames[(lag->captured - 1) % BOT_LAG_RING].brainMap,
+               sizeof(lagCur->brainMap));
+    }
+
     /* The tank's modifiers come from the ServerSim, which is immutable
      * during the brain phase. */
     {
@@ -2007,6 +2016,15 @@ static bool botSyncSnapshotForJob(BotJobCtx *j) {
             tankGetModifiers(gs->tanks[bot->playerNum], &mods);
         }
         botRunnerPrepareThink(bot, gs, &mods);
+    }
+    if (lag != NULL) {
+        /* Keep this frame's map, and show the brain the one as old as the
+         * snapshot it read. */
+        memcpy(lagCur->brainMap, clientSimGetBrainMap(bot->cs),
+               sizeof(lagCur->brainMap));
+        memcpy(clientSimGetBrainMap(bot->cs), lagSeen->brainMap,
+               sizeof(lagSeen->brainMap));
+        lag->captured++;
     }
     return true;
 }
@@ -2036,6 +2054,9 @@ void botRunnerPrepareThink(BotContext *bot, GameSim *world,
                                      world->rules.shell_speed,
                                      world->rules.shell_start_add,
                                      world->rules.gunsight_max);
+        brainPathfinderSetShotRules(bot->brain.pathfinder,
+                                    world->rules.pill_fire_length,
+                                    world->rules.tank_hit_radius);
     }
 
     /* NOTE: dead tanks (waiting to respawn) used to skip the think entirely.
@@ -2200,6 +2221,129 @@ static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
                              serverSimGetTick(sim) + 1);
     *clientSimGetBrainHoldKeys(bot->cs) = 0;
     j->hasInput = true;
+}
+
+void botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick) {
+    BotContext *bot = j->bot;
+
+    /* Compute this bot's absolute deadline and arm the count hook
+     * before the tick. Capturing t0 here (after the pre-think hook)
+     * means lastThinkMs measures only the brain work itself. */
+    Uint64 t0   = SDL_GetPerformanceCounter();
+    Uint64 freq = SDL_GetPerformanceFrequency();
+    bot->thinkDeadlineCounter =
+        t0 + (Uint64)(targetMs * (double)freq / 1000.0);
+
+    /* Install for brain.think() only — brain.open() (one-time init,
+     * called from luaBrainInstanceCreate) is allowed to be unbounded. */
+#if BRAIN_BUDGET_ENFORCE
+    if (bot->brain.L != NULL && !s_mcNoHook) {
+        lua_sethook(bot->brain.L, brainBudgetHook, LUA_MASKCOUNT, 1000);
+    }
+#endif
+
+    /* Model clock study and -brain-model-clock (bot pool only: a Bot Host
+     * never turns g_brainUnitsOn on, so this is inert there). The bot's
+     * slot is its playerNum. */
+    int botIndex = (int)bot->playerNum;
+    uint64_t mcCpu0 = 0;
+    int mcGc0 = 0;
+    if (g_brainUnitsOn) {
+        memset(g_brainUnits, 0, sizeof(g_brainUnits));
+        t_buHookFires = 0;
+        if (bot->brain.L != NULL) mcGc0 = lua_gc(bot->brain.L, LUA_GCCOUNT, 0);
+        t_mcDead = bot->brain.bInfo.dead ? 1 : 0;
+        if (g_modelClockOn) {
+            t_mcBaseNs = (bot->mcEndNs > s_mcIdleNs) ? bot->mcEndNs : s_mcIdleNs;
+            t_mcInThink = 1;
+        }
+        mcCpu0 = botMcThreadCpu();
+    }
+
+    runBotThinkJobImpl(j, bot, t0, tick);
+
+    if (g_brainUnitsOn) {
+        uint64_t mns = botMcModelNs(g_brainUnits, t_mcDead);
+        if (g_modelClockOn) {
+            t_mcInThink = 0;
+            bot->mcEndNs = t_mcBaseNs + mns;
+            bot->mcLastModelMs = (double)mns / 1000000.0;
+        }
+        if (botIndex >= 0 && botIndex < MAX_TANKS) {
+            s_mc[botIndex].dead = t_mcDead;
+            s_mc[botIndex].modelNs = mns;
+        }
+    }
+
+    if (g_brainUnitsOn && botIndex >= 0 && botIndex < MAX_TANKS) {
+        BotModelClockRec *r = &s_mc[botIndex];
+        r->cpu = botMcThreadCpu() - mcCpu0;
+        r->wallMs = bot->lastThinkMs;
+        r->hook = t_buHookFires;
+        r->gcKb = (bot->brain.L != NULL) ? lua_gc(bot->brain.L, LUA_GCCOUNT, 0) - mcGc0 : 0;
+        memcpy(r->u, g_brainUnits, sizeof(r->u));
+        r->valid = 1;
+    }
+
+    /* Single uninstall point. Leaking the hook into the next tick would
+     * fire against a stale deadline and abort spuriously, so this must
+     * run on the success path AND the error/budget-kill path. */
+#if BRAIN_BUDGET_ENFORCE
+    if (bot->brain.L != NULL) {
+        lua_sethook(bot->brain.L, NULL, 0, 0);
+    }
+#endif
+}
+
+void botRunnerBeginTick(BotContext *bot, double targetMs) {
+    /* wasKilled is a one-tick edge signal: pass the persisted flag
+     * from the previous tick, then reset so it does not stick. The
+     * worker may set bot->wasKilled = true again if the count hook
+     * fires this tick. */
+    /* -brain-model-clock: the brain sees model times (bot pool only;
+     * g_modelClockOn is never on in a Bot Host). */
+    luaBrainSetTickInputs(&bot->brain,
+                          g_modelClockOn ? bot->mcLastModelMs : bot->lastThinkMs,
+                          g_modelClockOn ? s_mcTargetMs : targetMs,
+                          bot->wasKilled, s_brainTierOverride);
+    bot->wasKilled = false;
+    /* Clean abort flag so the worker starts each tick unflagged.
+     * Atomic store pairs with the worker's atomic load on the
+     * other side of the pool's release/acquire on dispatch. */
+    SDL_SetAtomicInt(&bot->abort_flag, 0);
+}
+
+double botRunnerTargetMs(double serialMsEwma, int runners, int activeBots) {
+    return botRunnerTargetMsReserve(serialMsEwma, kReservedSimMs, runners,
+                                    activeBots);
+}
+
+double botRunnerTargetMsReserve(double serialMsEwma, double reservedSimMs,
+                                int runners, int activeBots) {
+    if (s_slowMoDebug) {
+        return BOT_SLOWMO_BUDGET_MS;
+    }
+    if (activeBots <= 0) {
+        return kTickMs;
+    }
+    double brainBudget = kTickMs - serialMsEwma - reservedSimMs - kSafetyMs;
+    if (brainBudget < 1.0) {
+        brainBudget = 1.0;
+    }
+    double perBot = brainBudget * (double)runners / (double)activeBots;
+    if (perBot > brainBudget) {
+        perBot = brainBudget;
+    }
+    return perBot;
+}
+
+int botRunnerRunnersKeepOne(int runners) {
+    return runners > 1 ? runners - 1 : 1;
+}
+
+double botRunnerEwma(double prev, double sample) {
+    if (prev <= 0.0) return sample;
+    return 0.1 * sample + 0.9 * prev;
 }
 
 static void runBotThinkJob(int botIndex, void *userData) {

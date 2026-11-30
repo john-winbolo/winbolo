@@ -1018,7 +1018,8 @@ static inline ServerVoiceMode infoPacketReadVoiceMode(BYTE flags) {
                                               is dropped, and the client
                                               asks again. */
 
-/* 237: 232 to 234 are the IPv6 punch packets. */
+/* 237: 232 to 234 are the IPv6 punch packets, and 241 to 245 the Bot Host
+ * packets below. */
 #define PACKET_PAUSE_SET               237  /* client -> server
                                               { target 1, paused 1 }
                                               host / admin only: the manual

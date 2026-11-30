@@ -443,6 +443,8 @@ static const ServerConsoleOps serverConsoleOps = {
   consoleOpSetHost,
   consoleOpReloadScenario,
   consoleOpMemReport,
+  consoleOpBotSet,
+  consoleOpDebugCmd,
   consoleOpSetPause,
   consoleOpPauseStatus
 };
@@ -1232,6 +1234,17 @@ void printArgs() {
   fprintf(stderr, "                Not used with -maprotate, which has its own empty rotation.\n");
   fprintf(stderr, "                A value that is not a whole number from 1 to 715827 is\n");
   fprintf(stderr, "                ignored, with a warning.\n");
+  fprintf(stderr, "-idlepause <S> - Pause when no human has been in the server for S seconds;\n");
+  fprintf(stderr, "                resume at once when a human joins. 0 pauses at once, -1\n");
+  fprintf(stderr, "                never pauses (default). Bots count as no one: -autoclose\n");
+  fprintf(stderr, "                and the empty reset still see them as players, so they do\n");
+  fprintf(stderr, "                not fire while bots are in, paused or not.\n");
+  fprintf(stderr, "-idlepausemode <bots|game> - What -idlepause stops (default: bots).\n");
+  fprintf(stderr, "                bots: no bot thinks and their tanks brake to a stop; the\n");
+  fprintf(stderr, "                game clock and -ticklimit go on. game: the whole game\n");
+  fprintf(stderr, "                stops; the clock, -ticklimit, the round time and the\n");
+  fprintf(stderr, "                recording stand still. In a lobby round that had a human,\n");
+  fprintf(stderr, "                the game mode waits for the return to the lobby.\n");
   fprintf(stderr, "-ticks <N>    - Exit cleanly after N game-ticks of running play.\n");
   fprintf(stderr, "                \"0\" or omitted means unlimited (default).\n");
   fprintf(stderr, "-ticklimit <N> - End the current game (transition to GAME_OVER) after N\n");

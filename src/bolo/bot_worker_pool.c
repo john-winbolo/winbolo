@@ -267,6 +267,7 @@ void botWorkerPoolRun(const int *botIndices, int count,
         return;
     }
 
+    SDL_LockMutex(g_pool.runLock);
     /* Wake only as many workers as there are jobs past the producer's
      * own first one; a woken worker that finds no job left just signals
      * done. */

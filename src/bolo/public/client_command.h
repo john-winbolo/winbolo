@@ -85,6 +85,10 @@ typedef enum {
     CMD_LOBBY_RELOAD_SCENARIO,
     CMD_SET_SCRIPT_LIST,
     CMD_SET_SCRIPT_SETTING,
+    /* Bot Host bot connections only; the server refuses both from any other
+     * connection. */
+    CMD_BOT_TEAM_MSG,
+    CMD_BOT_STATS,
     /* PACKET_PAUSE_SET. The host or an admin turns a manual pause on or off.
      * The single-player menu sends it over the local transport; a remote
      * host or admin tool sends it over UDP. */

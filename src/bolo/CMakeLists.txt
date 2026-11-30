@@ -29,7 +29,19 @@ add_library(bolo_static STATIC
     brain_list.c
     brain_overlay.c
     brain_record.c
+    brain_record_body.c
     brain_record_dij.c
+    brain_record_io.c
+    brain_record_merge.c
+    brain_record_walk.c
+    brain_sync.c
+    brain_pack.c
+    bot_host_link.c
+    bot_host_guard.c
+    machine_cpu_free.c
+    machine_id.c
+    bot_host_machine.c
+    bot_host_lockstep.c
     brain_pathfinder.c
     brain_pathfinder_serial.c
     brain_sandbox.c

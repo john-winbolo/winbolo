@@ -98,6 +98,8 @@
 #include "brain_record.h"
 #include "brain_record_ticks.h"
 #include "braintest_loadbrowser.h"
+#include "braintest_session_ticks.h"
+#include "braintest_tank_dead.h"
 #include "brain_record_io.h"
 #include <time.h>
 #include "braintest_viz_registry.h"
@@ -800,6 +802,10 @@ static bool btPeekSession(const char *path, char mapNameOut[64], int *numBotsOut
         }
         brainRecInSkip(g, MAX_TANKS * 4);   /* v5 per-player alliance words */
         if (hdr.version >= 7u) brainRecInSkip(g, 8);   /* v7 on-map masks */
+        if (hdr.version >= 8u) {                          /* v8 Dijkstra box */
+            uint32_t dl = bt_gz_u32(g);
+            if (dl) brainRecInSkip(g, dl);
+        }
         if (!deepScan) break;
         fm = bt_gz_u32(g);
     }
@@ -1221,10 +1227,10 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
                     uint8_t *nb = (uint8_t *)realloc(dijScratch, dl);
                     if (nb) { dijScratch = nb; dijScratchCap = dl; }
                 }
-                if (dl <= dijScratchCap && gzread(g, dijScratch, dl) == (int)dl) {
+                if (dl <= dijScratchCap && brainRecInRead(g, dijScratch, dl) == (size_t)dl) {
                     brainRecDijStoreSet(&g_dijStore, rb->count, dijScratch, dl);
                 } else if (dl > dijScratchCap) {
-                    gzseek(g, (z_off_t)dl, SEEK_CUR);
+                    brainRecInSkip(g, dl);
                 }
             }
         }
@@ -1239,6 +1245,15 @@ static int btLoadSession(BrainTestApp *app, const char *path) {
     else if (brainRecInError(g))
         fprintf(stderr, "Load session: decode error after %d frames.\n", loaded);
     brainRecInClose(g);
+    free(dijScratch);
+    if (brainRecDijStoreHasData(&g_dijStore)) {
+        fprintf(stderr, "Load session: recorded Dijkstra box (%dx%d) in %d of %d frames, "
+                        "%zu bytes\n", BRAINREC_DIJ_BOX, BRAINREC_DIJ_BOX,
+                g_dijStore.framesWithData, loaded, g_dijStore.len);
+    } else {
+        fprintf(stderr, "Load session: no recorded Dijkstra box (brainrec v%u)\n",
+                (unsigned)hdr.version);
+    }
 
     if (poolPjCount > 0)
         fprintf(stderr, "Load session: pool data — %ld blobs from .btr\n", poolPjCount);

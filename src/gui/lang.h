@@ -3939,7 +3939,6 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
-
 /* The host's pause of the AI players or of the whole game: the Players
  * menu items and the note on the screen while a pause is on. The ids start
  * at 3952: 3947 to 3951 are the Bot Host settings strings. */
