@@ -254,6 +254,11 @@ uint8_t scene3dGroundTileBeneath(uint8_t tile, uint8_t under);
  * enemy's, as the tile says. False for any other tile. */
 bool scene3dGroundBaseColour(uint8_t tile, uint8_t rgba[4]);
 
+/* For a pillbox tile, the colour its model is drawn in where the host gives
+ * the square no colour of its own: green for the player's own or an ally's,
+ * red for an enemy's. False for any other tile. */
+bool scene3dGroundPillColour(uint8_t tile, uint8_t rgba[4]);
+
 /* Whether a square with these OVERVIEW_F_* flags is drawn dimmed: not live,
  * or hidden. */
 bool scene3dGroundIsRemembered(uint8_t flags);

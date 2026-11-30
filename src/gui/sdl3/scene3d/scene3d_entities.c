@@ -356,6 +356,13 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_DEBRIS_LIFE   0.65f
 #define FX_CANOPIES      4     /* parachutes coming down at once */
 #define FX_CHUNKS        12    /* pieces of pillbox wall falling at once */
+#define FX_PICKUPS       4     /* pillboxes going into tanks at once */
+#define FX_PICKUP_TIME   0.5f  /* seconds one takes */
+#define FX_PICKUP_REACH  1.1f  /* a tank whose middle is this near a dead
+                                  pillbox's square, each way, past the
+                                  square's edge, may have picked it up: the
+                                  game's reach (tank_pill_pickup_inset) is
+                                  at most a square */
 #define FX_CHUNK_FALL    0.5f  /* seconds a piece takes to tumble down */
 #define FX_CHUNK_LIFE    1.3f  /* and until it has sunk away */
 #define FX_LAND_DROP     0.25f /* seconds a builder that has landed is drawn
@@ -920,6 +927,14 @@ struct Scene3dEntityState {
   FxSpot   debris[FX_DEBRIS];
   FxSpot   canopy[FX_CANOPIES];
   FxSpot   chunk[FX_CHUNKS];
+  /* Dead pillboxes going into the tank that drove over them: from where
+     the pillbox stood (x, y, z) to the tank's middle (tx, tz). */
+  struct {
+    bool    used;
+    float   x, y, z, tx, tz;
+    float   born;
+    uint8_t rgba[4];
+  } pickup[FX_PICKUPS];
   FxSpot   ripple[FX_RIPPLES];
   FxTrail  trail[MAX_TANKS];
   Scene3dMesh wakeMesh; /* the trails as white water, made at every build */
@@ -1437,6 +1452,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CANOPIES; i++) es->canopy[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CHUNKS; i++) es->chunk[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_PICKUPS; i++) es->pickup[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BUILDERS; i++) fxWrapTime(&es->builder[i].landedAt);
   for (i = 0; i < FX_RIPPLES; i++) es->ripple[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_BLASTS; i++) es->blast[i].born -= FX_CLOCK_WRAP;
@@ -4058,6 +4074,38 @@ static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
   }
 }
 
+static void fxGroundPuffs(Scene3dEntityState *es, float x, float y, float z,
+                          Scene3dGroundKind kind, int count, float reach);
+
+/* A dead pillbox in view, `tile`, has gone from square (mx, my) as a tank
+ * whose middle is (tx, tz) drove over it: it folds down into the tank,
+ * sinking as it goes, with dust off the square. */
+static void fxPickUpPill(Scene3dEntityState *es, const OverviewMap *om,
+                         int mx, int my, const uint8_t *heights, uint8_t tile,
+                         float tx, float tz) {
+  float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
+  int i, slot = 0;
+  for (i = 0; i < FX_PICKUPS; i++) {
+    if (!es->pickup[i].used) {
+      slot = i;
+      break;
+    }
+    if (es->pickup[i].born < es->pickup[slot].born) slot = i;
+  }
+  es->pickup[slot].used = true;
+  es->pickup[slot].x = cx;
+  es->pickup[slot].y = fxHeightAt(es, heights, cx, cz);
+  es->pickup[slot].z = cz;
+  es->pickup[slot].tx = tx;
+  es->pickup[slot].tz = tz;
+  es->pickup[slot].born = es->clock;
+  if (!scene3dGroundPillColour(tile, es->pickup[slot].rgba)) {
+    memcpy(es->pickup[slot].rgba, kScene3dColourPlain, 4);
+  }
+  fxGroundPuffs(es, cx, es->pickup[slot].y, cz,
+                kindAt(om, cx, cz), 3, 0.30f);
+}
+
 /* Compares what stands on each square with the last look and starts what a
  * change in sight sets off. A square counts only if it has been in sight for
  * FX_LOOKS_SEEN looks and still is. One that has just come into sight is
@@ -4065,11 +4113,14 @@ static void fxKnockPill(Scene3dEntityState *es, int mx, int my,
  * while nobody was looking: that is the memory being put right, not anything
  * happening. So is a great many squares changing at once. */
 static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
-                          const uint8_t *heights) {
+                          const uint8_t *heights, const screenTanks *tanks) {
   struct {
     uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls,
-                           4 a pillbox's wall is knocked down */
-    uint8_t from, to;   /* 4: the pillbox's armour before and after */
+                           4 a pillbox's wall is knocked down, 5 a dead
+                           pillbox is picked up */
+    uint8_t from, to;   /* 4: the pillbox's armour before and after;
+                           5: from is the pillbox's tile */
+    float   tx, tz;     /* 5: the middle of the tank that picked it up */
   } event[13];
   int x, y, events = 0, i;
   bool first = !es->haveKinds || om != es->kindMap || es->gap;
@@ -4120,6 +4171,47 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
         fxDropMarksOn(es, x, y);
       }
       if (kind == was || !live || !watched) continue;
+      if (was == SCENE3D_GROUND_PILL) {
+        /* A dead pillbox gone from under a tank: the tank has picked it
+           up. */
+        int armour = 1, k;
+        float tx = 0.0f, tz = 0.0f, best = 1e9f;
+        scene3dGroundPillOfTile(tileWas, &armour, NULL);
+        for (k = 0; armour == 0 && tanks != NULL &&
+                    k < tanks->numTanksScreen && k < MAX_TANKS;
+             k++) {
+          const screenPosTank *t = &tanks->pos[k];
+          float cx, cz, dx, dz;
+          if (offMap(t->mx, t->my) ||
+              !scene3dEntityTankFrame(t->frame, NULL, NULL)) {
+            continue;
+          }
+          cx = (float)t->mx +
+               ((float)t->wx + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
+          cz = (float)t->my +
+               ((float)t->wy + TANK_CENTRE_OFFSET) / WORLD_PER_SQUARE;
+          dx = fabsf(cx - ((float)x + 0.5f));
+          dz = fabsf(cz - ((float)y + 0.5f));
+          if (dx > 0.5f + FX_PICKUP_REACH || dz > 0.5f + FX_PICKUP_REACH ||
+              dx * dx + dz * dz >= best) {
+            continue;
+          }
+          best = dx * dx + dz * dz;
+          tx = cx;
+          tz = cz;
+        }
+        if (best < 1e9f) {
+          i = events < 13 ? events : 12;
+          event[i].x = (uint8_t)x;
+          event[i].y = (uint8_t)y;
+          event[i].what = 5;
+          event[i].from = tileWas;
+          event[i].tx = tx;
+          event[i].tz = tz;
+          events++;
+        }
+        continue;
+      }
       i = events < 13 ? events : 12;
       event[i].x = (uint8_t)x;
       event[i].y = (uint8_t)y;
@@ -4140,7 +4232,10 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
   }
   if (events > 12) return;
   for (i = 0; i < events; i++) {
-    if (event[i].what == 4) {
+    if (event[i].what == 5) {
+      fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].from,
+                   event[i].tx, event[i].tz);
+    } else if (event[i].what == 4) {
       fxKnockPill(es, event[i].x, event[i].y, heights, event[i].from,
                   event[i].to);
     } else if (event[i].what == 1) {
@@ -5734,7 +5829,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < MAX_TANKS; i++) es->trail[i].live = false;
   es->selfSeen = false;
   es->clearCount = 0;
-  if (effects && om != NULL) fxWatchGround(es, om, heights);
+  if (effects && om != NULL) fxWatchGround(es, om, heights, tanks);
 
   if (tanks != NULL) {
     for (i = 0; i < tanks->numTanksScreen && i < MAX_TANKS; i++) {
@@ -6405,6 +6500,28 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     memcpy(p->pos, d->pos, sizeof(p->pos));
     p->heading = d->heading;
     p->scale = d->scale;
+  }
+
+  /* Dead pillboxes picked up: drawn dead, they fold down towards the
+     tank's middle and sink under it. */
+  for (i = 0; i < FX_PICKUPS; i++) {
+    Scene3dPlacement *p;
+    float age, t, ease;
+    if (!es->pickup[i].used) continue;
+    age = es->clock - es->pickup[i].born;
+    if (age >= FX_PICKUP_TIME) {
+      es->pickup[i].used = false;
+      continue;
+    }
+    if (age < 0.0f) age = 0.0f;
+    t = age / FX_PICKUP_TIME;
+    ease = t * t * (3.0f - 2.0f * t);
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PILL,
+                SCENE3D_PILL_DAMAGE_MAX, es->pickup[i].rgba);
+    p->pos[0] = es->pickup[i].x + (es->pickup[i].tx - es->pickup[i].x) * ease;
+    p->pos[2] = es->pickup[i].z + (es->pickup[i].tz - es->pickup[i].z) * ease;
+    p->pos[1] = es->pickup[i].y - 0.20f * t * t;
+    p->scale = 1.0f - 0.85f * ease;
   }
 
   /* Pieces knocked off a pillbox's wall: tipping off it outwards and

@@ -19,7 +19,8 @@
  * What the 3D view's entity builder (scene3d_entities.c)
  * plays when it sees something arrive or change on the
  * ground: a builder landing from his parachute, a
- * pillbox losing armour and a builder laying a mine.
+ * pillbox losing armour, a builder laying a mine and a
+ * tank picking up a dead pillbox.
  *********************************************************/
 
 #include <math.h>
@@ -453,6 +454,137 @@ int run_scene3d_entities_mine_laid(void) {
         UT_ASSERT(eventsDebrisIn(out, count, kSoil) == 0);
     }
     om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+/* One build with one tank listed, its middle at (x, z). */
+static int eventsBuildTank(Scene3dPlacement *out, screenTanks *tanks,
+                           const OverviewMap *om, float x, float z,
+                           float dt) {
+    int wx = (int)(x * 256.0f) - 128, wz = (int)(z * 256.0f) - 128;
+    memset(tanks, 0, sizeof(*tanks));
+    tanks->numTanksScreen = 1;
+    tanks->pos[0].mx = (BYTE)(wx / 256);
+    tanks->pos[0].my = (BYTE)(wz / 256);
+    tanks->pos[0].wx = (BYTE)(wx % 256);
+    tanks->pos[0].wy = (BYTE)(wz % 256);
+    tanks->pos[0].frame = TANK_SELF_0;
+    tanks->pos[0].playerNum = 0;
+    scene3dEntitiesAdvance(dt);
+    return scene3dEntitiesBuild(out, EVENTS_OUT, tanks, NULL, NULL, om, NULL);
+}
+
+static int eventsPills(const Scene3dPlacement *out, int count) {
+    int i, n = 0;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_PILL &&
+            (out[i].flags & SCENE3D_ENT_EFFECT)) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* A dead pillbox in sight that goes from its square with a tank on it goes
+ * into the tank: drawn dead, shrinking towards the tank's middle and sinking;
+ * one with no tank by it, a live one, one out of sight and one gone just
+ * after a reset play nothing. */
+int run_scene3d_entities_pill_pickup(void) {
+    OverviewMap *om = eventsMap();
+    static Scene3dPlacement out[EVENTS_OUT];
+    static screenTanks tanks;
+    int count, i, k, seen = 0;
+    float lastScale = 2.0f, lastAway = 100.0f;
+
+    UT_ASSERT(om != NULL);
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+
+    scene3dEntitiesReset();
+    om->tile[60][60] = PILL_EVIL_0;
+    om->generation++;
+    for (i = 0; i < 8; i++) eventsBuildTank(out, &tanks, om, 60.5f, 62.5f, 0.2f);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 20; i++) {
+        count = eventsBuildTank(out, &tanks, om, 60.5f, 60.4f, 0.05f);
+        if (i == 0) {
+            UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_PUFF) > 0);
+        }
+        for (k = 0; k < count; k++) {
+            float dx, dz, away;
+            if (out[k].kind != SCENE3D_MODEL_PILL ||
+                !(out[k].flags & SCENE3D_ENT_EFFECT)) {
+                continue;
+            }
+            UT_ASSERT(out[k].param == 15);
+            dx = out[k].pos[0] - 60.5f;
+            dz = out[k].pos[2] - 60.4f;
+            away = sqrtf(dx * dx + dz * dz);
+            UT_ASSERT(away <= lastAway + 0.005f);
+            UT_ASSERT(out[k].scale <= lastScale + 1e-4f);
+            UT_ASSERT(out[k].pos[1] <= 0.0f);
+            lastAway = away;
+            lastScale = out[k].scale;
+            seen++;
+        }
+    }
+    UT_ASSERT(seen >= 8 && seen <= 11);
+    UT_ASSERT(lastScale < 0.3f && lastAway < 0.02f);
+
+    /* No tank near it: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = PILL_EVIL_0;
+    om->generation++;
+    for (i = 0; i < 8; i++) eventsBuildTank(out, &tanks, om, 60.5f, 64.5f, 0.2f);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuildTank(out, &tanks, om, 60.5f, 64.5f, 0.05f);
+        UT_ASSERT(eventsPills(out, count) == 0);
+    }
+
+    /* A live pillbox gone from under a tank: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = PILL_EVIL_0 - 4;
+    om->generation++;
+    for (i = 0; i < 8; i++) eventsBuildTank(out, &tanks, om, 60.5f, 61.4f, 0.2f);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuildTank(out, &tanks, om, 60.5f, 60.5f, 0.05f);
+        UT_ASSERT(eventsPills(out, count) == 0);
+    }
+
+    /* Out of sight: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = PILL_EVIL_0;
+    om->flags[60][60] = OVERVIEW_F_LIVE;
+    om->generation++;
+    for (i = 0; i < 8; i++) eventsBuildTank(out, &tanks, om, 60.5f, 61.4f, 0.2f);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuildTank(out, &tanks, om, 60.5f, 60.5f, 0.05f);
+        UT_ASSERT(eventsPills(out, count) == 0);
+    }
+    om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+
+    /* Gone straight after a reset: nothing. */
+    scene3dEntitiesReset();
+    om->tile[60][60] = PILL_EVIL_0;
+    om->generation++;
+    eventsBuildTank(out, &tanks, om, 60.5f, 61.4f, 0.05f);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 10; i++) {
+        count = eventsBuildTank(out, &tanks, om, 60.5f, 60.5f, 0.05f);
+        UT_ASSERT(eventsPills(out, count) == 0);
+    }
 
     scene3dEntitiesReset();
     free(om);

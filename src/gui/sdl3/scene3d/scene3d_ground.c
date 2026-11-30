@@ -294,6 +294,13 @@ bool scene3dGroundBaseColour(uint8_t tile, uint8_t rgba[4]) {
   return true;
 }
 
+bool scene3dGroundPillColour(uint8_t tile, uint8_t rgba[4]) {
+  bool friendly = false;
+  if (!scene3dGroundPillOfTile(tile, NULL, &friendly)) return false;
+  if (rgba != NULL) memcpy(rgba, friendly ? kFriendly : kHostile, 4);
+  return true;
+}
+
 bool scene3dGroundIsRemembered(uint8_t flags) {
   return (flags & OVERVIEW_F_LIVE) == 0 || (flags & OVERVIEW_F_HIDDEN) != 0;
 }

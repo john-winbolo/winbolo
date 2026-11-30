@@ -2047,6 +2047,8 @@ typedef struct Options {
                              felling the trees of the square it bursts on */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
+  bool        playPickup; /* in place of the play: the player's tank driving
+                             over a dead pillbox and picking it up */
   bool        playPillKnock; /* in place of the play: the player's tank
                                 firing three times at a pillbox, its wall
                                 knocked down at each hit */
@@ -2209,6 +2211,8 @@ static int usage(void) {
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
           "       unless --damage holds it\n"
+          "       --pickup the player's tank driving north over the dead\n"
+          "       pillbox ahead of it and picking it up\n"
           "       --pill-knock the player's tank firing three times at\n"
           "       the pillbox south of it, its armour going down 3 at\n"
           "       each hit\n"
@@ -2289,6 +2293,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playPillFire = false;
   o->blackout = false;
   o->playPillKnock = false;
+  o->playPickup = false;
   o->playWade = false;
   o->playBirds = false;
   o->playSail = false;
@@ -2405,6 +2410,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--pickup") == 0) {
+      o->playPickup = true;
       continue;
     }
     if (strcmp(arg, "--pill-knock") == 0) {
@@ -3906,6 +3915,34 @@ static bool pillKnockLists(float t, float step, ShotMap *map,
   return changed;
 }
 
+/* The --pickup play: the player's tank drives north at 1.4 squares a second
+ * over the dead enemy pillbox at (PICKUP_X, PICKUP_Y) and picks it up as its
+ * middle comes within the game's built-in reach (tank_pill_pickup_inset, 16
+ * world units) of the square: the pillbox goes from the map. Returns true
+ * when the map changed at this step. */
+#define PICKUP_X    43
+#define PICKUP_Y    45
+#define PICKUP_FROM 48.3f
+static bool pickupLists(float t, ShotMap *map, screenTanks *tanks,
+                        float self[3]) {
+  float z = PICKUP_FROM - 1.4f * t;
+  bool taken = z <= (float)PICKUP_Y + 1.0f + 16.0f / 256.0f;
+  uint8_t want = taken ? 0 : PILL_EVIL_0;
+  memset(tanks, 0, sizeof *tanks);
+  self[0] = (float)PICKUP_X + 0.5f;
+  self[1] = z;
+  self[2] = 0.0f;
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = 0;
+  tanks->pos[0].frame = TANK_SELF_0;
+  tanks->pos[0].playerNum = 0;
+  tanks->numTanksScreen = 1;
+  if (map->item[PICKUP_X][PICKUP_Y] == want) return false;
+  map->item[PICKUP_X][PICKUP_Y] = want;
+  return true;
+}
+
 /* How far the flag of the base model the play's ground is built with comes
  * down, as the game's view measures it. */
 static float captureFlagDrop(void) {
@@ -4395,6 +4432,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
+      lgms = NULL;
+    } else if (o->playPickup) {
+      changed = pickupLists(t, map, &tanks, self);
       lgms = NULL;
     } else if (o->playPillKnock) {
       changed = pillKnockLists(t, o->playStep, map, &tanks, shot, &bullets,
