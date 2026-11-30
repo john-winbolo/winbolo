@@ -2167,82 +2167,39 @@ static void runBotThinkJobImpl(BotJobCtx *j, BotContext *bot, Uint64 t0,
     j->hasInput = true;
 }
 
-void botRunnerThink(BotJobCtx *j, double targetMs, uint32_t tick) {
-    BotContext *bot = j->bot;
-
-    /* Compute this bot's absolute deadline and arm the count hook
-     * before the tick. Capturing t0 here (after the pre-think hook)
-     * means lastThinkMs measures only the brain work itself. */
-    Uint64 t0   = SDL_GetPerformanceCounter();
-    Uint64 freq = SDL_GetPerformanceFrequency();
-    bot->thinkDeadlineCounter =
-        t0 + (Uint64)(targetMs * (double)freq / 1000.0);
-
-    /* Install for brain.think() only — brain.open() (one-time init,
-     * called from luaBrainInstanceCreate) is allowed to be unbounded. */
-#if BRAIN_BUDGET_ENFORCE
-    if (bot->brain.L != NULL) {
-        lua_sethook(bot->brain.L, brainBudgetHook, LUA_MASKCOUNT, 1000);
+/* A bot's frame while the bots are paused (botMgr.paused). The sync before
+ * this has already cleared the brain keys and the build order, so nothing
+ * the brain asked for last frame carries over. The brain is not run, and no
+ * budget hook is armed, so the bot cannot be budget-killed; lastThinkMs and
+ * the think count stay as they were, so the resume starts from the last
+ * real think and has no backlog of time to make up. The tank is sent a
+ * brake-only input: an empty frame would make the server repeat the last
+ * held buttons and keep the tank driving and turning. A brake never fires,
+ * lays a mine or builds, and the builder does what the engine does with no
+ * orders. */
+static void runBotPausedJob(BotJobCtx *j, BotContext *bot) {
+    ServerSim *sim = j->sim;
+    /* A dead tank gets no input, as in the normal job: it cannot act. The
+     * normal job clears newTank after a think, so the brain sees a respawn
+     * once. No think runs here, so newTank is left for the first think
+     * after the resume to see. */
+    if (MY_TANK(bot->cs) == NULL ||
+        tankGetDeathWait(&MY_TANK(bot->cs)) > 0) {
+        return;
     }
-#endif
-
-    runBotThinkJobImpl(j, bot, t0, tick);
-
-    /* Single uninstall point. Leaking the hook into the next tick would
-     * fire against a stale deadline and abort spuriously, so this must
-     * run on the success path AND the error/budget-kill path. */
-#if BRAIN_BUDGET_ENFORCE
-    if (bot->brain.L != NULL) {
-        lua_sethook(bot->brain.L, NULL, 0, 0);
-    }
-#endif
-}
-
-void botRunnerBeginTick(BotContext *bot, double targetMs) {
-    /* wasKilled is a one-tick edge signal: pass the persisted flag
-     * from the previous tick, then reset so it does not stick. The
-     * worker may set bot->wasKilled = true again if the count hook
-     * fires this tick. */
-    luaBrainSetTickInputs(&bot->brain, bot->lastThinkMs, targetMs,
-                          bot->wasKilled, s_brainTierOverride);
-    bot->wasKilled = false;
-    /* Clean abort flag so the worker starts each tick unflagged.
-     * Atomic store pairs with the worker's atomic load on the
-     * other side of the pool's release/acquire on dispatch. */
-    SDL_SetAtomicInt(&bot->abort_flag, 0);
-}
-
-double botRunnerTargetMs(double serialMsEwma, int runners, int activeBots) {
-    return botRunnerTargetMsReserve(serialMsEwma, kReservedSimMs, runners,
-                                    activeBots);
-}
-
-double botRunnerTargetMsReserve(double serialMsEwma, double reservedSimMs,
-                                int runners, int activeBots) {
-    if (s_slowMoDebug) {
-        return BOT_SLOWMO_BUDGET_MS;
-    }
-    if (activeBots <= 0) {
-        return kTickMs;
-    }
-    double brainBudget = kTickMs - serialMsEwma - reservedSimMs - kSafetyMs;
-    if (brainBudget < 1.0) {
-        brainBudget = 1.0;
-    }
-    double perBot = brainBudget * (double)runners / (double)activeBots;
-    if (perBot > brainBudget) {
-        perBot = brainBudget;
-    }
-    return perBot;
-}
-
-int botRunnerRunnersKeepOne(int runners) {
-    return runners > 1 ? runners - 1 : 1;
-}
-
-double botRunnerEwma(double prev, double sample) {
-    if (prev <= 0.0) return sample;
-    return 0.1 * sample + 0.9 * prev;
+    unsigned long hold = 0;
+    setkey(hold, KEY_slower);
+    *clientSimGetBrainHoldKeys(bot->cs) = (uint32_t)hold;
+    *clientSimGetBrainTapKeys(bot->cs) = 0;
+    bool firstIsGame = (serverSimGetTick(sim) % 2) == 0;
+    clientBuildInputPacket(bot->cs, &j->pkt1, 0, FALSE, FALSE,
+                             TRUE, firstIsGame, bot->playerNum,
+                             serverSimGetTick(sim));
+    clientBuildInputPacket(bot->cs, &j->pkt2, 0, FALSE, FALSE,
+                             TRUE, !firstIsGame, bot->playerNum,
+                             serverSimGetTick(sim) + 1);
+    *clientSimGetBrainHoldKeys(bot->cs) = 0;
+    j->hasInput = true;
 }
 
 static void runBotThinkJob(int botIndex, void *userData) {
@@ -2256,6 +2213,14 @@ static void runBotThinkJob(int botIndex, void *userData) {
      * before t0/hook so its cost lands in the brain-phase wall-clock,
      * not the per-bot think deadline (lastThinkMs stays brain-only). */
     if (!botSyncSnapshotForJob(j)) {
+        return;
+    }
+
+    /* Read once: the flag only changes on the producer thread between
+     * ticks, under the server mutex. */
+    if (sim->botMgr.paused) {
+        if (j->poolJson) { free(j->poolJson); j->poolJson = NULL; }
+        runBotPausedJob(j, bot);
         return;
     }
 
@@ -2600,7 +2565,7 @@ void botManagerTick(ServerSim *sim, aiType ai) {
          * bot->lastThinkMs which the worker wrote — visible here via
          * the pool's release/acquire on the done semaphore. */
         double ms = sim->botMgr.bots[i].lastThinkMs;
-        if (ms > sim->botMgr.lastTargetMs * 1.5) {
+        if (!sim->botMgr.paused && ms > sim->botMgr.lastTargetMs * 1.5) {
             sim->botMgr.bots[i].overrunCount++;
             if ((serverSimGetTick(sim) - sim->botMgr.bots[i].lastOverrunWarnTick) > 50) {
                 WB_LOG_WARN(WB_LOG_CAT_LUA,
@@ -2631,7 +2596,9 @@ void botManagerTick(ServerSim *sim, aiType ai) {
     /* Brain-decision recorder (winbolods -braindebug). Inert unless enabled.
      * Runs here, after the worker pool joined and input was dispatched, so
      * every bot's overlay buffer + Lua state is settled and single-thread
-     * safe to read/eval. */
+     * safe to read/eval. It runs while the bots are paused too, so the world
+     * (and a human's play) stays in the recording; brainRecordTick writes no
+     * decision data for a paused bot. */
     brainRecordTick(sim);
 
     (void)ai;
