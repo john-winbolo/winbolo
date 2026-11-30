@@ -40,7 +40,16 @@
 extern int g_brainUnitsOn;
 extern BU_TLS uint32_t g_brainUnits[BU_N];
 
-#define BU_ADD(i, n) do { if (g_brainUnitsOn) g_brainUnits[(i)] += (uint32_t)(n); } while (0)
+/* -brain-model-kill: 1 on a runner while its think has a model kill limit
+ * and has not yet reached it. botMcUnitsStep adds the unit's model cost and,
+ * on the add that reaches the limit, sets the budget hook to fire on the
+ * next Lua instruction, so the kill lands at a point fixed by the work, not
+ * by where a 1000-instruction count happens to end. 0 in every real game. */
+extern BU_TLS int g_buKillArmed;
+void botMcUnitsStep(int unit, uint32_t n);
+
+#define BU_ADD(i, n) do { if (g_brainUnitsOn) { g_brainUnits[(i)] += (uint32_t)(n); \
+    if (g_buKillArmed) botMcUnitsStep((i), (uint32_t)(n)); } } while (0)
 
 /* Model clock on (-brain-model-clock). 0 in every real game. */
 extern int g_modelClockOn;

@@ -300,22 +300,47 @@ do
 end
 
 -- run_c15 beside_n: a pill's shot heard (EVENT_SOUND_SHOOT, firing player
--- 255, the pill's square) stamps p._heard_fire, the tick
--- quick_repair.pill_next_fire starts its reload from.
+-- 255) stamps p._heard_fire, the tick quick_repair.pill_next_fire starts
+-- its reload from. The bot uses only what a human hears: the pan and the
+-- distance band from its tank. The pill is known only when one live pill
+-- gives that pan and band.
 print("heard pill fire")
 do
+  local function heard(world, tick, ev, tank)
+    local i = ally_info(nil, { ev })
+    if tank then i.tankx, i.tanky = tank[1] * 256 + 128, tank[2] * 256 + 128 end
+    W.process_events(world, i, { tick = tick })
+  end
+  local TANK = { 120, 118 }
+  check("pan/band 6 squares east", select(1, W.sound_pan_dist(120, 118, 126, 118)) == 6
+        and select(2, W.sound_pan_dist(120, 118, 126, 118)) == 10)
+  check("pan cut towards zero west", W.sound_pan_dist(120, 118, 117, 118) == -2)
+  check("pan clamps at 8, band 39 far", W.sound_pan_dist(100, 100, 138, 100) == 8
+        and select(2, W.sound_pan_dist(100, 100, 138, 100)) == 39)
+  check("out of range at 40", W.sound_pan_dist(100, 100, 140, 100) == nil)
   local world = new_world()
   events(world, 700, pill_ev(1, 126, 118, 0xFF, POS_CURRENT, 6))
   local p = world.pills[1]
   check("pill on its square", p and p.mx == 126 and p.my == 118)
-  events(world, 782, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } })
+  heard(world, 782, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK)
   check("shot heard at 782", p and p._heard_fire == 782, p and p._heard_fire)
-  events(world, 783, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 2 } })
-  check("a tank's shot on the square is not the pill's", p and p._heard_fire == 782,
+  heard(world, 783, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 2 } }, TANK)
+  check("a tank's shot is not the pill's", p and p._heard_fire == 782,
         p and p._heard_fire)
-  events(world, 784, { type = EVENT_SOUND_SHOOT, data = { 1, 125, 118, 255 } })
-  check("another square's shot is not this pill's", p and p._heard_fire == 782,
+  heard(world, 784, { type = EVENT_SOUND_SHOOT, data = { 1, 125, 118, 255 } }, TANK)
+  check("a shot with another pan is not this pill's", p and p._heard_fire == 782,
         p and p._heard_fire)
+  heard(world, 785, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, nil)
+  check("no tank place: nothing heard", p and p._heard_fire == 782, p and p._heard_fire)
+  -- A second pill one square further east has the same pan and band: a
+  -- human cannot tell which one fired, so neither is marked.
+  events(world, 786, pill_ev(2, 127, 118, 0xFF, POS_CURRENT, 6))
+  local p2 = world.pills[2]
+  heard(world, 790, { type = EVENT_SOUND_SHOOT, data = { 1, 126, 118, 255 } }, TANK)
+  check("two pills, same pan and band: first not marked", p and p._heard_fire == 782,
+        p and p._heard_fire)
+  check("two pills, same pan and band: second not marked", p2 and p2._heard_fire == nil,
+        p2 and p2._heard_fire)
 end
 
 print(string.format("%d passed, %d failed", pass, fail))

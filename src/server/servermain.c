@@ -1317,6 +1317,13 @@ void printArgs() {
   fprintf(stderr, "                i5-6600 (1.27x, 4 runners), weak = i5-3317U (2.32x, 4 runners).\n");
   fprintf(stderr, "                Real CPU and wall ms go to WINBOLO_MODELCLOCK_LOG (default\n");
   fprintf(stderr, "                modelclock.log). Off by default; never for real play.\n");
+  fprintf(stderr, "-brain-model-kill on|off - With -brain-model-clock only. on (the\n");
+  fprintf(stderr, "                default with the model clock): kill a think when its MODEL\n");
+  fprintf(stderr, "                elapsed time reaches the model brain.targetMs: the real\n");
+  fprintf(stderr, "                budget kill's rule on model time, so a seeded game shows\n");
+  fprintf(stderr, "                slow-host kills, the same in every run. off: no think is\n");
+  fprintf(stderr, "                killed (model runs as before this option). With on,\n");
+  fprintf(stderr, "                the brains run with the LuaJIT JIT off (the hook must fire).\n");
   fprintf(stderr, "-brain-sim-reserve auto|<ms> - The ms each frame's per-bot brain target\n");
   fprintf(stderr, "                keeps back for the frame's non-brain work (sim, serial,\n");
   fprintf(stderr, "                network, mutex): target = (20 - serial - reserve - 2) x\n");
@@ -3359,8 +3366,27 @@ int main(int argc, char **argv) {
          * think, no consecutive-crash kick. */
         botManagerSetSlowMoDebug(1);
         fprintf(stderr, "Brain model clock on, profile %s: the brain plans on "
-                        "model time; budget kill and crash kick off\n",
+                        "model time; wall-time budget kill and crash kick off\n",
                 (char *)argv[argNum]);
+      }
+      argNum = findArg(argc, argv, "brain-model-kill");
+      if (argNum != ARG_NOT_FOUND) {
+        if (!botManagerSetModelKill((char *)argv[argNum])) {
+          fprintf(stderr, "-brain-model-kill: expected on or off (got '%s')\n",
+                  (char *)argv[argNum]);
+          return 0;
+        }
+        if (!botManagerGetModelClockOn()) {
+          fprintf(stderr, "-brain-model-kill: no effect without -brain-model-clock\n");
+        }
+      }
+      /* The model kill needs the JIT off (the hook must fire). */
+      luaBrainSetDefaultJitOff(botManagerGetModelKillOn());
+      if (botManagerGetModelClockOn()) {
+        fprintf(stderr, "Brain model kill %s\n",
+                botManagerGetModelKillOn()
+                    ? "on: a think is killed when its model time reaches the model target"
+                    : "off: no think is killed");
       }
     }
     if (!botManagerInit(threadsArg)) {
