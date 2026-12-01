@@ -57,13 +57,13 @@
 
 extern bool smoothScrollingEnabled;
 
-/* Smooth-scroll speed: game pixels advanced per scroll tick.
-   Tile = 16 game pixels, game runs at 20 ticks/sec, so:
-     px=4  →  5 tiles/sec
-     px=6  →  7.5 tiles/sec  (default)
-     px=8  → 10 tiles/sec
-     px=12 → 15 tiles/sec
-   Adjust to taste. */
+/* Smooth-scroll speed: game pixels advanced per key poll.
+   Tile = 16 game pixels, and the keys are polled every GAME_TICK_LENGTH
+   (10 ms, 100 times a second), so:
+     px=4  → 25 tiles/sec
+     px=6  → 37.5 tiles/sec  (default)
+     px=8  → 50 tiles/sec
+   Adjust to taste. inputScrollKeySquaresPerSecond works it out. */
 static int smoothScrollSpeedPx = 6;
 
 /* Sub-tile pixel accumulators for smooth scrolling (in zoomed pixels,
@@ -472,6 +472,17 @@ static int smoothScrollGetStepPx(void) {
   int stepZoomed = smoothScrollSpeedPx * zoom;
   if (stepZoomed < 1) stepZoomed = 1;
   return stepZoomed;
+}
+
+/* The keys are polled once a GAME_TICK_LENGTH, on the keys and the game
+   halves of the frontend's tick alike (clientFrontRunTickStep). */
+float inputScrollKeySquaresPerSecond(void) {
+  const float polls = 1000.0f / (float)GAME_TICK_LENGTH;
+  if (!smoothScrollingEnabled) {
+    return polls / (float)INPUT_SCROLL_WAIT_TIME;
+  }
+  /* The step and the square are both in zoomed pixels, so the zoom goes out. */
+  return polls * (float)smoothScrollSpeedPx / (float)TILE_SIZE_X;
 }
 
 /*********************************************************

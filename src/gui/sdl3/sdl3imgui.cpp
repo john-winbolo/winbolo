@@ -2127,6 +2127,25 @@ static void view3dSavePicture(void) {
     sdl3DrawScene3dRequestPicture(s_view3dPicturePath);
 }
 
+static const Scene3dFreeCamRules *view3dRules(void);
+
+/* Under an overview window placed from the classic view, a camera moved off
+ * the tank goes no further from it than the classic view's scroll keys take
+ * that view: the window of the classic view's size round the square it looks
+ * at keeps the whole tank inside it and stays on the map. The window is put
+ * there (view3dPlaceWindow), so what the camera looks at is live, as the
+ * classic view shows it; and a tank driven to the window's edge pushes the
+ * camera along. The tank is at (tankX, tankY). Call with the client locked. */
+static void view3dHoldToWindow(ClientSim *cs, float tankX, float tankY) {
+    if (!s_view3dCam.free || !clientSimOverviewWindowFollowsView(cs)) return;
+    Scene3dFreeCam at = {};
+    at.x = s_view3dCam.x;
+    at.y = s_view3dCam.y;
+    scene3dFreeCamHoldToWindow(&at, view3dRules(), tankX, tankY);
+    s_view3dCam.x = at.x;
+    s_view3dCam.y = at.y;
+}
+
 /* How far ahead of the tank, in squares, the middle of the classic view's
  * window is put while the chase camera is behind the tank. That leaves four
  * live squares behind the tank, which is as far back as the chase camera
@@ -2142,25 +2161,43 @@ static void view3dSavePicture(void) {
  * put round the tank instead, moved ahead of it by as much as the camera
  * looks ahead: all the way at the chase position, not at all from straight
  * above. A window a square off is left alone so it does not move back and
- * forth as the tank turns. */
+ * forth as the tank turns. A camera the player has moved off the tank takes
+ * the window with it instead (view3dHoldToWindow). */
 static void view3dPlaceWindow(ClientSim *cs) {
     float tankX = 0.0f, tankY = 0.0f;
     clientMutexWaitFor();
     if (!clientSimIsInItemView(cs) && clientSimIsMyTankAlive(cs) &&
         clientSimGetMyTankMapPosF(cs, &tankX, &tankY)) {
-        /* With north kept up the camera looks north whichever way the tank
-           faces, and that is the way the window goes. */
-        float angle = gameFrontView3dNorthUp
-            ? 0.0f
-            : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
-        float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
-        int midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
-        int midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
+        int midX = 0, midY = 0;
+        /* A camera the player has moved off the tank under a window placed
+           from the classic view has the window round the square it looks
+           at, as the scroll keys would have put it in the classic view, and
+           it goes there exactly. */
+        bool onCamera = s_view3dCam.free &&
+                        clientSimOverviewWindowFollowsView(cs);
+        if (onCamera) {
+            view3dHoldToWindow(cs, tankX, tankY);
+            Scene3dFreeCam at = {};
+            at.x = s_view3dCam.x;
+            at.y = s_view3dCam.y;
+            scene3dFreeCamWindowSquare(&at, &midX, &midY);
+        } else {
+            /* With north kept up the camera looks north whichever way the
+               tank faces, and that is the way the window goes. */
+            float angle = gameFrontView3dNorthUp
+                ? 0.0f
+                : (float)clientSimGetTank256Dir(cs) * (6.2831853f / 256.0f);
+            float lead  = VIEW3D_WINDOW_LEAD * (1.0f - gameFrontView3dSlide);
+            midX = (int)SDL_floorf(tankX + SDL_sinf(angle) * lead);
+            midY = (int)SDL_floorf(tankY - SDL_cosf(angle) * lead);
+        }
         /* The view's offset is the square before its first column and row,
            and the window is fifteen squares across. */
         int dx = (midX - 8) - (int)clientSimGetXOffset(cs);
         int dy = (midY - 8) - (int)clientSimGetYOffset(cs);
-        if (dx > 1 || dx < -1 || dy > 1 || dy < -1) {
+        bool move = onCamera ? (dx != 0 || dy != 0)
+                             : (dx > 1 || dx < -1 || dy > 1 || dy < -1);
+        if (move) {
             clientSimPanX(cs, dx);
             clientSimPanY(cs, dy);
         }
@@ -3455,17 +3492,17 @@ static void view3dCameraNotice(ImDrawList *dl, const keyItems *keys, float x,
                 IM_COL32(230, 230, 230, (int)(255.0f * alpha)), text);
 }
 
-/* How fast the keys move the camera over the ground, in heights of the
-   picture a second, so it crosses the picture at the same pace at any height
-   or zoom; and how long the way back to the tank takes, in seconds. */
-#define VIEW3D_PAN_RATE   0.9f
+/* How long the way back to the tank takes, in seconds. */
 #define VIEW3D_RETURN_S   0.45f
 
 /* What the player's hands do to the 3D camera, through the 3D view's free
    camera (scene3d_freecam.h): a right drag looks round rather than turning
    the camera, the tilt keys tilt it at the rate the other views share, and
-   the arrows move it along the ground. The wheel and the zoom keys step the
-   zoom rungs as in every other 3D view. */
+   the arrows and the scroll keys move it along the ground as many squares a
+   second as the scroll keys move the classic view, at any height or zoom.
+   Under an overview window placed from the classic view it goes no further
+   from the tank than that view scrolls (view3dHoldToWindow). The wheel and
+   the zoom keys step the zoom rungs as in every other 3D view. */
 static const Scene3dFreeCamRules *view3dRules(void) {
     static Scene3dFreeCamRules r;
     static bool made = false;
@@ -3474,10 +3511,12 @@ static const Scene3dFreeCamRules *view3dRules(void) {
         r.turnPerPx  = 0.0f;
         r.lookPerPx  = VIEW3D_LOOK_PER_PIXEL;
         r.keyPanPx   = 0.0f;
-        r.keyPanSpan = VIEW3D_PAN_RATE;
         r.mapSize    = (float)MAP_ARRAY_SIZE;
+        r.windowSquares = (float)MAIN_SCREEN_SIZE_X;
         made = true;
     }
+    /* Smooth Scrolling can be changed in a game. */
+    r.keyPanSquares = inputScrollKeySquaresPerSecond();
     return &r;
 }
 
@@ -3516,12 +3555,14 @@ static void view3dCameraBack(bool alive) {
    moves the camera in an item view, where the scroll keys step between
    pillboxes, bases or allies. Unlike the full screen map, the scroll keys
    move it under an overview window placed from the classic view too: the 3D
-   view places that window round the tank itself, so the classic scroll they
-   would otherwise go to can do nothing with them (overviewOwnsScrollKeys in
-   input.c).
+   view places that window itself, so the classic scroll they would
+   otherwise go to can do nothing with them (overviewOwnsScrollKeys in
+   input.c). There the camera goes as far from the tank as that scroll would
+   take the classic view and no further, and the window goes with it
+   (view3dHoldToWindow).
    Up moves the camera away from itself along the ground and left and right
-   across the picture, whichever way it faces, at a pace that keeps to the
-   picture at any height.
+   across the picture, whichever way it faces, as many squares a second as
+   the scroll keys move the classic view, at any height or zoom.
 
    An item view has the camera while it lasts, as before; a camera moved off
    the tank before it goes back there after. A death leaves a moved camera
@@ -3604,6 +3645,11 @@ static void view3dMoveCamera(ClientSim *cs, Scene3dView *view,
                               scene3dCameraGroundSpan(cam));
         s_view3dCam.x = moved.x;
         s_view3dCam.y = moved.y;
+    }
+    if (cs != nullptr && haveTank && !inItem) {
+        clientMutexWaitFor();
+        view3dHoldToWindow(cs, tankX, tankY);
+        clientMutexRelease();
     }
 
     if (s_view3dCam.returning && !inItem && haveTank) {

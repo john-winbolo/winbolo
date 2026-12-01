@@ -85,6 +85,11 @@ typedef struct Scene3dFreeCamRules {
   float keyPanSpan; /* or picture heights per second an arrow key moves
                        the camera along the ground (scene3dFreeCamKeyMove);
                        0 none */
+  float keyPanSquares; /* or squares per second, at any height or zoom; used
+                          in place of keyPanSpan when above 0 */
+  float windowSquares; /* the squares across a window that must keep the
+                          tank wholly inside it (scene3dFreeCamHoldToWindow);
+                          0 none */
   float panMost;    /* the most squares one drag step moves, times the zoom
                        when that is over 1 */
   float mapSize;    /* squares across the map; where it looks stays on it */
@@ -160,10 +165,29 @@ bool scene3dFreeCamKeyDrag(const Scene3dFreeCamRules *r,
 
 /* The arrow keys held as a move along the ground, for a camera facing yaw
  * whose picture is `span` squares tall: the same share of the picture a
- * second at any height. Kept on the map. false when nothing moved. */
+ * second at any height, or with keyPanSquares the same number of squares a
+ * second whatever the picture. Kept on the map. false when nothing moved. */
 bool scene3dFreeCamKeyMove(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
                            const Scene3dFreeCamInput *in, float yaw,
                            float span);
+
+/* Holds where the camera looks to the places the classic view's window may
+ * be scrolled to with the tank, of one square, at (tankX, tankY): the window
+ * of the rules' windowSquares (odd) squares round the square the camera
+ * looks at must hold the whole tank, and lie on the map with a square to
+ * spare before it, as the classic view's offset is the square before its
+ * first column and row. At the ends of that, the camera goes no further out
+ * than the middle of the last square allowed, which is as far as the classic
+ * view's middle goes. Nothing without windowSquares; false when the camera
+ * did not move. */
+bool scene3dFreeCamHoldToWindow(Scene3dFreeCam *cam,
+                                const Scene3dFreeCamRules *r, float tankX,
+                                float tankY);
+
+/* The square the camera looks at: the middle of the window that
+ * scene3dFreeCamHoldToWindow keeps it to. */
+void scene3dFreeCamWindowSquare(const Scene3dFreeCam *cam, int *mapX,
+                                int *mapY);
 
 /* A look round's drag as how far the eye turns, radians across and down. */
 void scene3dFreeCamLook(const Scene3dFreeCamRules *r, float dx, float dy,

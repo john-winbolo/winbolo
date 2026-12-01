@@ -52,6 +52,8 @@ void scene3dFreeCamRulesInit(Scene3dFreeCamRules *r) {
   r->keyTilt = SCENE3D_FREECAM_KEY_TILT;
   r->keyPanPx = SCENE3D_FREECAM_KEY_PAN_PX;
   r->keyPanSpan = 0.0f;
+  r->keyPanSquares = 0.0f;
+  r->windowSquares = 0.0f;
   r->panMost = SCENE3D_FREECAM_PAN_MOST;
   r->mapSize = FREECAM_MAP_SQUARES;
 }
@@ -158,10 +160,12 @@ bool scene3dFreeCamKeyDrag(const Scene3dFreeCamRules *r,
 bool scene3dFreeCamKeyMove(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
                            const Scene3dFreeCamInput *in, float yaw,
                            float span) {
-  if (r->keyPanSpan <= 0.0f || (in->panAcross == 0.0f && in->panAhead == 0.0f)) {
+  float rate = r->keyPanSquares > 0.0f ? r->keyPanSquares
+                                        : r->keyPanSpan * span;
+  if (!(rate > 0.0f) || (in->panAcross == 0.0f && in->panAhead == 0.0f)) {
     return false;
   }
-  float step = r->keyPanSpan * span * in->dt;
+  float step = rate * in->dt;
   float dx = 0.0f, dy = 0.0f;
   scene3dCameraGroundMove(yaw, in->panAcross * step, in->panAhead * step, &dx,
                           &dy);
@@ -169,6 +173,58 @@ bool scene3dFreeCamKeyMove(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
   cam->y += dy;
   keepOnMap(cam, r);
   return true;
+}
+
+/* The squares one side of the window's middle may be at with the window
+   holding the tank, (lo..hi), and on the map. False for none. */
+static bool windowMiddles(float tank, float half, float mapSize, int *lo,
+                          int *hi) {
+  /* The window is the squares middle - half to middle + half, so it reaches
+     from middle - half to middle + half + 1; the tank is a square wide about
+     where it is. */
+  int tankLo = (int)ceilf(tank - half - 0.5f);
+  int tankHi = (int)floorf(tank + half - 0.5f);
+  int mapLo = (int)half + 1;
+  int mapHi = (int)mapSize - 1 - (int)half;
+  *lo = tankLo > mapLo ? tankLo : mapLo;
+  *hi = tankHi < mapHi ? tankHi : mapHi;
+  if (*lo > *hi) {
+    /* A tank against the map's edge: the tank first. */
+    *lo = tankLo;
+    *hi = tankHi;
+  }
+  return *lo <= *hi;
+}
+
+static float holdTo(float at, int lo, int hi) {
+  float least = (float)lo + 0.5f, most = (float)hi + 0.5f;
+  if (at < least) return least;
+  if (at > most) return most;
+  return at;
+}
+
+bool scene3dFreeCamHoldToWindow(Scene3dFreeCam *cam,
+                                const Scene3dFreeCamRules *r, float tankX,
+                                float tankY) {
+  if (!(r->windowSquares > 0.0f) || !isfinite(tankX) || !isfinite(tankY)) {
+    return false;
+  }
+  const float half = floorf(r->windowSquares * 0.5f);
+  const float x = cam->x, y = cam->y;
+  int lo, hi;
+  if (windowMiddles(tankX, half, r->mapSize, &lo, &hi)) {
+    cam->x = holdTo(cam->x, lo, hi);
+  }
+  if (windowMiddles(tankY, half, r->mapSize, &lo, &hi)) {
+    cam->y = holdTo(cam->y, lo, hi);
+  }
+  return cam->x != x || cam->y != y;
+}
+
+void scene3dFreeCamWindowSquare(const Scene3dFreeCam *cam, int *mapX,
+                                int *mapY) {
+  *mapX = (int)floorf(cam->x);
+  *mapY = (int)floorf(cam->y);
 }
 
 void scene3dFreeCamLook(const Scene3dFreeCamRules *r, float dx, float dy,

@@ -274,11 +274,152 @@ static int freecamMoves(void) {
     return 0;
 }
 
+/* The classic view's own rule for how far the scroll keys may take it
+ * (client_render.c's manualScrollKeepsTankOnScreen): an offset of whole
+ * squares, the square before the fifteen it shows, at least 0 and no more
+ * than 240, with the tank's one-square sprite wholly inside what it shows.
+ * The middle of what it shows is the offset and 8.5. The least and most
+ * middles for a tank at `tank`, one side at a time; false for none. */
+static int classicMiddles(float tank, float *least, float *most) {
+    int found = 0;
+    const int t = (int)lroundf(tank * 256.0f);
+    for (int off = 0; off + 15 <= 255; off++) {
+        if (t - 128 < (off + 1) * 256 || t + 128 > (off + 16) * 256) continue;
+        float middle = (float)off + 8.5f;
+        if (!found || middle < *least) *least = middle;
+        if (!found || middle > *most) *most = middle;
+        found = 1;
+    }
+    return found;
+}
+
+/* The game's 3D camera under a window placed from the classic view: the
+ * keys move it as many squares a second as the classic view's scroll, at any
+ * height, and it goes exactly as far from the tank as the classic view can
+ * be scrolled, the window round the square it looks at. */
+static int freecamWindow(void) {
+    Scene3dFreeCamRules r;
+    scene3dFreeCamRulesInit(&r);
+    /* Left out, neither the pace nor the hold does anything, so the Log
+     * Viewer and the map editor are as they were. */
+    UT_ASSERT(r.keyPanSquares == 0.0f && r.windowSquares == 0.0f);
+    Scene3dFreeCam c = camAt(0.3f, 1.0f);
+    c.x = 300.0f;
+    UT_ASSERT(!scene3dFreeCamHoldToWindow(&c, &r, 100.5f, 120.5f));
+    UT_ASSERT(c.x == 300.0f);
+
+    /* Squares a second, whatever the picture's height. */
+    r.keyPanSpan = 0.9f;
+    r.keyPanSquares = 37.5f;
+    Scene3dFreeCamInput in = noInput();
+    in.dt = 0.1f;
+    in.panAcross = 1.0f;
+    for (int i = 0; i < 2; i++) {
+        c = camAt(0.3f, 1.0f);
+        /* Facing east, right is south (map y grows). */
+        UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, TWO_PI_F * 0.25f,
+                                        i == 0 ? 8.0f : 26.0f));
+        UT_ASSERT(closeTo(c.x, 100.0f, 1e-3f) && closeTo(c.y, 123.75f, 1e-3f));
+    }
+
+    /* The hold is the classic view's own rule, for a tank anywhere on the
+     * map, at the middle of a square or anywhere in it. */
+    r.windowSquares = 15.0f;
+    for (int i = 0; i <= 2550; i++) {
+        float tank = 0.5f + (float)i * 0.1f;
+        float least = 0.0f, most = 0.0f;
+        if (!classicMiddles(tank, &least, &most)) continue;
+        c = camAt(0.3f, 1.0f);
+        c.x = -50.0f;
+        c.y = 500.0f;
+        scene3dFreeCamHoldToWindow(&c, &r, tank, tank);
+        UT_ASSERT(closeTo(c.x, least, 1e-4f) && closeTo(c.y, most, 1e-4f));
+        c.x = 500.0f;
+        c.y = -50.0f;
+        scene3dFreeCamHoldToWindow(&c, &r, tank, tank);
+        UT_ASSERT(closeTo(c.x, most, 1e-4f) && closeTo(c.y, least, 1e-4f));
+    }
+    /* Seven squares either way for a tank in the middle of a square, as the
+     * classic view's middle goes; a camera inside is left where it is. */
+    c = camAt(0.3f, 1.0f);
+    c.x = 200.0f;
+    c.y = 124.5f;
+    UT_ASSERT(scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f));
+    UT_ASSERT(c.x == 191.5f && c.y == 124.5f);
+    UT_ASSERT(!scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f));
+    c.x = 180.25f;
+    UT_ASSERT(!scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f));
+    UT_ASSERT(c.x == 180.25f);
+    /* A tank driving off pushes the camera along with it. */
+    c.x = 177.5f;
+    UT_ASSERT(scene3dFreeCamHoldToWindow(&c, &r, 186.5f, 124.5f));
+    UT_ASSERT(c.x == 179.5f);
+    /* The window's middle is the square looked at. */
+    int mx = 0, my = 0;
+    c.x = 191.99f;
+    c.y = 7.0f;
+    scene3dFreeCamWindowSquare(&c, &mx, &my);
+    UT_ASSERT(mx == 191 && my == 7);
+    /* Nowhere for a tank that is not a number. */
+    c.x = 400.0f;
+    UT_ASSERT(!scene3dFreeCamHoldToWindow(&c, &r, NAN, 10.0f));
+
+    /* Held down from where the camera starts on the tank, it reaches the
+     * classic view's furthest in the time the classic view's scroll takes,
+     * and stops there. */
+    c = camAt(0.3f, 1.0f);
+    c.x = 184.5f;
+    c.y = 124.5f;
+    in = noInput();
+    in.dt = 1.0f / 60.0f;
+    in.panAcross = 1.0f;
+    int frames = 0;
+    while (c.x < 191.5f && frames < 600) {
+        scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 8.0f);
+        scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f);
+        frames++;
+    }
+    /* 7 squares at 37.5 a second is 0.187 seconds: twelve frames. */
+    UT_ASSERT(frames == 12);
+    for (int i = 0; i < 60; i++) {
+        scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 8.0f);
+        scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f);
+    }
+    UT_ASSERT(c.x == 191.5f && closeTo(c.y, 124.5f, 1e-4f));
+
+    /* And the picture follows it there: the 3D camera, off the tank, given
+     * where it looks each frame, keeps up with it and settles on it. */
+    Scene3dCamera cam;
+    scene3dCameraInit(&cam);
+    scene3dCameraSetViewport(&cam, 1280.0f, 800.0f);
+    scene3dCameraSetSlide(&cam, 1.0f);
+    scene3dCameraUpdate(&cam, 184.5f, 0.0f, 124.5f, 0.0f, 0.0f);
+    scene3dCameraSetOffTank(&cam, true);
+    c.x = 184.5f;
+    float at[3];
+    float lag = 0.0f;
+    for (int i = 0; i < 30; i++) {
+        scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 8.0f);
+        scene3dFreeCamHoldToWindow(&c, &r, 184.5f, 124.5f);
+        scene3dCameraUpdate(&cam, c.x, 0.0f, c.y, 0.0f, in.dt);
+        scene3dCameraLookedAt(&cam, at);
+        if (c.x - at[0] > lag) lag = c.x - at[0];
+        /* Never past where it is going. */
+        UT_ASSERT(at[0] <= c.x + 1e-4f);
+    }
+    /* The ease keeps it within three squares behind at full pace, and half
+     * a second after the key it is all but there. */
+    UT_ASSERT(lag > 0.0f && lag < 3.0f);
+    UT_ASSERT(closeTo(at[0], 191.5f, 0.05f));
+    return 0;
+}
+
 int run_scene3d_freecam(void) {
     int failed = 0;
     failed |= freecamShared();
     failed |= freecamRungs();
     failed |= freecamHostRules();
     failed |= freecamMoves();
+    failed |= freecamWindow();
     return failed;
 }

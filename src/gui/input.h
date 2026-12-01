@@ -194,6 +194,18 @@ bool inputIsMineKeyPressed(keyItems *setKeys, bool isMenu);
 *********************************************************/
 void inputScroll(struct ClientSim *cs, keyItems *setKeys, bool isMenu);
 
+/*********************************************************
+*NAME:          inputScrollKeySquaresPerSecond
+*PURPOSE:
+*  How many map squares a second the scroll keys move the
+*  classic view while held: the smooth scroll's step at
+*  every key poll, or a whole square every
+*  INPUT_SCROLL_WAIT_TIME polls with Smooth Scrolling off.
+*  The 3D view moves its camera at this pace, so the keys
+*  go as fast there as in the classic view.
+*********************************************************/
+float inputScrollKeySquaresPerSecond(void);
+
 #ifdef __cplusplus
 }
 #endif
