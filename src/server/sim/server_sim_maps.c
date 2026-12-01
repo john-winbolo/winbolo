@@ -2446,7 +2446,7 @@ static void serverSimApplyMapChange(ServerSim *sim, bool mapIsNewer) {
 
     /* Pillboxes start heated is a choice about one map's pillboxes, so it
        does not carry over to the next map: back to what the operator
-       started the server with, which is off unless -pillsheated was given. */
+       started the server with, which is off unless -mappillheat was given. */
     if (sim->originalLobbySettings.valid) {
         sim->pillsStartHeated = sim->originalLobbySettings.pillsStartHeated;
     }

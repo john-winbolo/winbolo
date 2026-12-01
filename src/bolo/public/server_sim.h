@@ -2864,8 +2864,8 @@ uint8_t     serverSimGetLineOfSight(const ServerSim *sim);
  * the map file gives it. Off, the default, starts every pillbox at the
  * normal interval, because many maps hold a faster speed nobody chose. The
  * host owns it from the lobby (LST_PILLS_START_HEATED) and the dedicated
- * server's -pillsheated sets it for every map. A host's choice lasts until
- * the map changes, and -lock pillsheated (LOBBY_LOCK_PILLS_HEATED) stops a
+ * server's -mappillheat sets it for every map. A host's choice lasts until
+ * the map changes, and -lock mappillheat (LOBBY_LOCK_PILLS_HEATED) stops a
  * host changing it. The rule pill_start_from_map keeps the map's speeds
  * too, whatever this holds. */
 void        serverSimSetPillsStartHeated(ServerSim *sim, bool on);

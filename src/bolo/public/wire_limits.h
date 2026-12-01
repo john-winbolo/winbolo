@@ -106,8 +106,8 @@
  * sends with CMD_REJECT_LOCKED. */
 #define LOBBY_LOCK_SCRIPT_LIST       (1u << 19)
 /* The lobby's Pillboxes start heated checkbox (LST_PILLS_START_HEATED). Set
- * by the dedicated server's -lock pillsheated. The value it holds in place
- * is the operator's: off, or on with -pillsheated. */
+ * by the dedicated server's -lock mappillheat. The value it holds in place
+ * is the operator's: off, or on with -mappillheat. */
 #define LOBBY_LOCK_PILLS_HEATED      (1u << 20)
 
 /* LST_TIME_MINUTES accepted range. Surfaced publicly so the lobby
