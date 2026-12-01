@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "client_frontend_pause.h" /* ClientFrontPause, clientFrontAnyPause */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,16 +41,9 @@ void clientFrontSaveMapAutoNamed(struct ClientSim *cs, const char *dir);
  * the tutorial), and hands the sound back as it found it. A multiplayer game
  * keeps running. The suspend is the one that also engages outside a solo
  * game: the app going to the background. One body for the desktop and iOS;
- * the web client's pause hooks are no-ops and do not use these. */
-typedef enum {
-    CLIENT_FRONT_PAUSE_SUSPEND = 0,     /* app in the background */
-    CLIENT_FRONT_PAUSE_OVERLAY,         /* the Steam overlay */
-    CLIENT_FRONT_PAUSE_CONTROLLER_LOST, /* the controller-disconnected dialog */
-    CLIENT_FRONT_PAUSE_DECK,            /* the pause menu (Start / Escape) */
-    CLIENT_FRONT_PAUSE_TUTORIAL,        /* a popup in a shipped tutorial */
-    CLIENT_FRONT_PAUSE_SAVE_DIALOG,     /* the native save-map dialog */
-    CLIENT_FRONT_PAUSE_COUNT
-} ClientFrontPause;
+ * the web client's pause hooks are no-ops and do not use these. The table of
+ * pause reasons (ClientFrontPause) and which of them are on is in
+ * client_frontend_pause.h. */
 
 /* A solo session: a single-player game. */
 bool clientFrontIsSoloSession(struct ClientSim *cs);
@@ -75,9 +70,6 @@ bool clientFrontSoloPause(struct ClientSim *cs, ClientFrontPause which, bool act
 bool clientFrontSuspend(struct ClientSim *cs);
 bool clientFrontResumeBegin(void);
 void clientFrontResumeEnd(struct ClientSim *cs);
-
-/* Whether any freeze or the suspend is on: the driver runs no game ticks. */
-bool clientFrontAnyPause(void);
 
 /* Once a frame in a single-player game, with the client mutex free:
  *   - hide the main menu's Tutorial button, and save that, once a shipped

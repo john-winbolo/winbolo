@@ -287,9 +287,10 @@ bool clientFrontPopupPausesGame(ClientSim *cs) {
  *
  * Not in the web build: its pause hooks are no-ops, and it has no
  * hosted-server pause gate (gameFrontSetServerPaused is gamefront.c's).
+ * Which pause reasons are on is kept in client_frontend_pause.c, which every
+ * build compiles; this section adds the sound and the hosted-server pause.
  * ------------------------------------------------------- */
 
-static bool s_pauseOn[CLIENT_FRONT_PAUSE_COUNT];
 /* Mute state captured when each pause engaged, restored verbatim when it
  * releases. A pause must hand audio back to whatever it found — not force it
  * unmuted — so it doesn't clobber a user mute or another still-active pause's
@@ -298,14 +299,6 @@ static bool s_pausePrevMuted[CLIENT_FRONT_PAUSE_COUNT];
 
 bool clientFrontIsSoloSession(ClientSim *cs) {
   return cs != NULL && clientSimIsSinglePlayer(cs);
-}
-
-bool clientFrontAnyPause(void) {
-  int i;
-  for (i = 0; i < CLIENT_FRONT_PAUSE_COUNT; i++) {
-    if (s_pauseOn[i]) return true;
-  }
-  return false;
 }
 
 /* Recompute the hosted-server pause gate.  The server tick only freezes for
@@ -326,8 +319,7 @@ bool clientFrontSoloPause(ClientSim *cs, ClientFrontPause which, bool active) {
         !clientFrontPopupPausesGame(cs)) {
       return false;
     }
-    if (s_pauseOn[which]) return false;          /* idempotent */
-    s_pauseOn[which] = true;
+    if (!clientFrontPauseSet(which, true)) return false;  /* idempotent */
     clientFrontUpdateServerPause(cs);
     s_pausePrevMuted[which] = soundIsMuted();
     soundSetMuted(TRUE);
@@ -335,8 +327,7 @@ bool clientFrontSoloPause(ClientSim *cs, ClientFrontPause which, bool active) {
   }
   /* Always clear on close — even if the mode changed while the pause was
      up — so a stale pause can't freeze a later game. */
-  if (!s_pauseOn[which]) return false;
-  s_pauseOn[which] = false;
+  if (!clientFrontPauseSet(which, false)) return false;
   clientFrontUpdateServerPause(cs);
   soundSetMuted(s_pausePrevMuted[which]);
   return true;
@@ -344,8 +335,7 @@ bool clientFrontSoloPause(ClientSim *cs, ClientFrontPause which, bool active) {
 
 bool clientFrontSuspend(ClientSim *cs) {
   /* Idempotent — duplicate WILL_ENTER_BACKGROUND events from SDL are safe. */
-  if (s_pauseOn[CLIENT_FRONT_PAUSE_SUSPEND]) return false;
-  s_pauseOn[CLIENT_FRONT_PAUSE_SUSPEND] = true;
+  if (!clientFrontPauseSet(CLIENT_FRONT_PAUSE_SUSPEND, true)) return false;
   clientFrontUpdateServerPause(cs);
   s_pausePrevMuted[CLIENT_FRONT_PAUSE_SUSPEND] = soundIsMuted();
   soundSetMuted(TRUE);
@@ -353,9 +343,7 @@ bool clientFrontSuspend(ClientSim *cs) {
 }
 
 bool clientFrontResumeBegin(void) {
-  if (!s_pauseOn[CLIENT_FRONT_PAUSE_SUSPEND]) return false;
-  s_pauseOn[CLIENT_FRONT_PAUSE_SUSPEND] = false;
-  return true;
+  return clientFrontPauseSet(CLIENT_FRONT_PAUSE_SUSPEND, false);
 }
 
 void clientFrontResumeEnd(ClientSim *cs) {

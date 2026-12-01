@@ -489,6 +489,7 @@ set(ANDROID_SOURCES
     # the tutorial sequencer, and the single-player lobby seeding.
     ${PROJ_ROOT}/src/client_frontend/client_frontend_connect.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_tick.c
+    ${PROJ_ROOT}/src/client_frontend/client_frontend_pause.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_common.c
     ${PROJ_ROOT}/src/client_frontend/client_frontend_sp.c
     ${PROJ_ROOT}/src/gui/sdl3/bg_game.c

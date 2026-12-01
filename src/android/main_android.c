@@ -207,6 +207,7 @@ static void windowRunGameTick(ClientSim *cs);
 void windowTutorialPause(ClientSim *cs, bool active);
 void windowDeckPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
+void windowUserPause(ClientSim *cs, bool active);
 void windowSuspendBackground(ClientSim *cs);
 void windowResumeForeground(ClientSim *cs);
 static void androidTouchSpace(int *tw, int *th);
@@ -287,9 +288,9 @@ static bool SDLCALL androidBackKeyFilter(void *userdata, SDL_Event *ev) {
 }
 
 /* -------------------------------------------------------
- * The solo-game freezes and the background suspend. The pause state, the
- * solo-session test and the hosted-server pause are in
- * client_frontend_common.c, one body with the desktop and iOS.
+ * The solo-game freezes and the background suspend. The pause state is in
+ * client_frontend_pause.c; the solo-session test and the hosted-server pause
+ * are in client_frontend_common.c, one body with the desktop and iOS.
  * ------------------------------------------------------- */
 
 /* One solo freeze's open or close edge, through the shared body. Closing
@@ -313,6 +314,10 @@ void windowDeckPause(ClientSim *cs, bool active) {
 }
 void windowTutorialPause(ClientSim *cs, bool active) {
   androidSoloPause(cs, CLIENT_FRONT_PAUSE_TUTORIAL, active);
+}
+/* The player's own pause of a single player game. Solo games only. */
+void windowUserPause(ClientSim *cs, bool active) {
+  androidSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active);
 }
 
 /* The move to and from the background. The shared suspend pauses a solo
@@ -1166,6 +1171,7 @@ android_game_start:
   windowTutorialPause(NULL, false);
   windowDeckPause(NULL, false);
   windowControllerLostPause(NULL, false);
+  windowUserPause(NULL, false);
 
   if (!winboloQuit) {
     WB_LOG_INFO(WB_LOG_CAT_PLATFORM, "[Android] Returning to menu (windowNewGame)");

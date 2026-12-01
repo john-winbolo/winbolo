@@ -415,6 +415,7 @@ set(WASM_SOURCES
     # drift per platform).
     ${SRC_ROOT}/client_frontend/client_frontend_connect.c
     ${SRC_ROOT}/client_frontend/client_frontend_tick.c
+    ${SRC_ROOT}/client_frontend/client_frontend_pause.c
     ${SRC_ROOT}/client_frontend/client_frontend_common.c
     # The single-player lobby seeding the practice start shares with the
     # desktop's single-player start.

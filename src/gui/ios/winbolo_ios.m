@@ -143,8 +143,9 @@ static Uint64 lastFrameTime = 0;
 
 /* The solo-game freezes (a tutorial message, the pause overlay, the
    controller-disconnected dialog; the last two are drawn only in the iPad's
-   desktop layout) are held in client_frontend_common.c, one body with the
-   desktop: clientFrontSoloPause and clientFrontAnyPause. */
+   desktop layout) are held in client_frontend_common.c and
+   client_frontend_pause.c, one body with the desktop: clientFrontSoloPause
+   and clientFrontAnyPause. */
 
 /* A joined game over UDP survives a stay in the background only while the
    server still holds the slot. The server drops a client it has heard
@@ -230,6 +231,7 @@ static bool SDLCALL iosLifecycleWatch(void *userdata, SDL_Event *ev) {
 void windowTutorialPause(ClientSim *cs, bool active);
 void windowDeckPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
+void windowUserPause(ClientSim *cs, bool active);
 
 /* -------------------------------------------------------
  * SDL message handler
@@ -721,6 +723,7 @@ ios_game_start:
     windowTutorialPause(NULL, false);
     windowDeckPause(NULL, false);
     windowControllerLostPause(NULL, false);
+    windowUserPause(NULL, false);
 
     if (!winboloQuit) {
         WB_LOG_INFO(WB_LOG_CAT_PLATFORM, "[iOS] Returning to menu (windowNewGame)");
@@ -1186,6 +1189,10 @@ void windowDeckPause(ClientSim *cs, bool active) {
 }
 void windowTutorialPause(ClientSim *cs, bool active) {
     iosSoloPause(cs, CLIENT_FRONT_PAUSE_TUTORIAL, active);
+}
+/* The player's own pause of a single player game. Solo games only. */
+void windowUserPause(ClientSim *cs, bool active) {
+    iosSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active);
 }
 
 /* -------------------------------------------------------
