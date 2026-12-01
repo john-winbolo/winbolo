@@ -99,12 +99,14 @@ typedef struct Scene3dViewLabel {
  * towards it: an armour bar, an arrow at the picture's edge. (x, y) is the
  * point over the tank a name is centred on, in pixels from the picture's top
  * left; it is meaningful only while inFront is set, and inView says it also
- * lies inside the picture. */
+ * lies inside the picture. inReach says the camera is near enough for the
+ * tank's name (scene3dLabelInReach), so marks over the tank go by it. */
 typedef struct Scene3dViewTank {
   float   mapX, mapY;  /* the tank's centre, in map squares */
   float   x, y;
   bool    inFront;
   bool    inView;
+  bool    inReach;
   uint8_t relation;    /* SCENE3D_VIEW_TANK_* */
   uint8_t playerNum;
   uint8_t rgba[4];

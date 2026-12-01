@@ -3332,6 +3332,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_pill_fire_limits",              run_scene3d_pill_fire_limits                },
     { "scene3d_inset_size",                    run_scene3d_inset_size                      },
     { "scene3d_inset_wedge",                   run_scene3d_inset_wedge                     },
+    { "scene3d_label_reach",                   run_scene3d_label_reach                     },
     { "scene3d_compass",                       run_scene3d_compass                         },
     { "scene3d_handover",                      run_scene3d_handover                        },
     { "scene3d_freecam",                       run_scene3d_freecam                         },

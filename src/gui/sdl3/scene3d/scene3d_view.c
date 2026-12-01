@@ -44,6 +44,7 @@
 #include "scene3d_gpu.h"
 #include "scene3d_handover.h"
 #include "scene3d_ground.h"
+#include "scene3d_label_reach.h"
 #include "scene3d_overlay.h"
 #include "scene3d_reveal.h"
 #include "scene3d_mesh.h"
@@ -221,12 +222,6 @@ typedef struct ViewShared {
 #define VIEW_GAP_NS 500000000ull
 /* A leader line shorter than this is not drawn. */
 #define VIEW_LABEL_LEADER_MIN 6.0f
-/* Below this slide a label is left out when its owner is further from the
- * eye than the camera's own distance and this many squares more, a number
- * that grows with the slide. */
-#define VIEW_LABEL_FAR_SLIDE     0.6f
-#define VIEW_LABEL_FAR_LOW       11.0f
-#define VIEW_LABEL_FAR_PER_SLIDE 30.0f
 
 /* What a label was collected with, beside the label itself: who it names,
  * how far that is from the eye, and the owner's box in the picture as an
@@ -2154,14 +2149,8 @@ static void viewAddLabel(Scene3dView *v, const float world[3], float raise,
   float dy = world[1] - v->camera.eye[1];
   float dz = world[2] - v->camera.eye[2];
   float dist2 = dx * dx + dy * dy + dz * dz;
-  if (v->camera.slide < VIEW_LABEL_FAR_SLIDE) {
-    /* A low camera looks along the ground, and the names of everything far
-     * off would come together in a row under the horizon. */
-    float reach = v->camera.distance + VIEW_LABEL_FAR_LOW +
-                  VIEW_LABEL_FAR_PER_SLIDE * v->camera.slide;
-    if (dist2 > reach * reach) {
-      return;
-    }
+  if (!scene3dLabelInReach(v->camera.slide, v->camera.distance, dist2)) {
+    return;
   }
   ViewLabelWant *w = &v->labelWants[v->labelCount];
   w->key = key;
@@ -2438,6 +2427,13 @@ static void viewAddTank(Scene3dView *v, const Scene3dPlacement *p) {
   }
   t->inView = t->inFront && t->x >= 0.0f && t->y >= 0.0f &&
               t->x <= cam->viewW && t->y <= cam->viewH;
+  {
+    float dx = world[0] - cam->eye[0];
+    float dy = world[1] - cam->eye[1];
+    float dz = world[2] - cam->eye[2];
+    t->inReach = scene3dLabelInReach(cam->slide, cam->distance,
+                                      dx * dx + dy * dy + dz * dz);
+  }
   t->relation = (p->flags & SCENE3D_ENT_SELF) ? SCENE3D_VIEW_TANK_SELF
               : (p->flags & SCENE3D_ENT_ALLY) ? SCENE3D_VIEW_TANK_ALLY
               : (p->flags & SCENE3D_ENT_ENEMY) ? SCENE3D_VIEW_TANK_ENEMY

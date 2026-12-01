@@ -5683,6 +5683,9 @@ int run_scene3d_pill_fire_limits(void);
 /* The corner map's sizes and the camera wedge on it (test_scene3d_inset.c). */
 int run_scene3d_inset_size(void);
 int run_scene3d_inset_wedge(void);
+/* How far off a low 3D camera still shows a tank's name and the marks over
+ * it (test_scene3d_label_reach.c). */
+int run_scene3d_label_reach(void);
 int run_scene3d_compass(void);
 /* The 3D view's change to the full screen map and back, and the camera's
  * turn to straight down that lines the two up (test_scene3d_handover.c). */
