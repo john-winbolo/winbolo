@@ -34,7 +34,7 @@
 #include "scene3d_mesh.h"
 #include "scene3d_pieces.h"
 
-/* Room for every file of the skin set: the set has 46 that are read, and
+/* Room for every file of the skin set: the set has 47 that are read, and
  * each variant of each building piece. */
 #define SKIN_FILES_MAX (48 + 2 * (SCENE3D_TREE_SLOTS - SCENE3D_TREE_VARIANTS) + \
                         SCENE3D_PIECES * SCENE3D_PIECE_VARIANTS)
@@ -1771,8 +1771,24 @@ Scene3dSkinFrom scene3dSkinBuildImage(Scene3dSkin *s, Scene3dMesh *out,
     case SCENE3D_MODEL_BIRD:
       ok = birdFromFile(s, out, param, colour, &from);
       break;
+    case SCENE3D_MODEL_BUILDER_CHUTE: {
+      /* The empty craft rising away: builder_lander.glb, or the skin's
+       * builder_chute.glb with none, faded as it goes. */
+      int p = scene3dModelPlainParam(kind, param);
+      if (p >= SCENE3D_LANDER && p < SCENE3D_LANDER + SCENE3D_LANDER_FADES) {
+        SkinFile *f = findFile(s, kind, SCENE3D_LANDER);
+        if (!fileReady(s, f)) f = findFile(s, kind, 0);
+        ok = fromFile(s, f, out, colour, &from);
+        if (ok) {
+          scene3dModelFadeFrom(out, verts,
+                               scene3dModelLanderAlpha(p - SCENE3D_LANDER));
+        }
+      } else {
+        ok = fromFile(s, findFile(s, kind, 0), out, colour, &from);
+      }
+      break;
+    }
     case SCENE3D_MODEL_BOAT:
-    case SCENE3D_MODEL_BUILDER_CHUTE:
     case SCENE3D_MODEL_BASE:
     case SCENE3D_MODEL_MINE:
     case SCENE3D_MODEL_WRECK:

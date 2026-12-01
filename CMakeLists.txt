@@ -8828,6 +8828,7 @@ set(_unit_test_names
     scene3d_entities_smoke
     scene3d_entities_own_smoke
     scene3d_entities_landing
+    scene3d_entities_hover_landing
     scene3d_entities_pill_knock
     scene3d_entities_mine_laid
     scene3d_entities_pill_pickup

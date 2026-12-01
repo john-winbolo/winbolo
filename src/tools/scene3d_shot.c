@@ -911,6 +911,7 @@ static void shotReadLook(const char *folder) {
   scene3dGroundSetPalette(scene3dLookPalette(&gLook));
   scene3dModelSetPalette(scene3dLookPalette(&gLook));
   scene3dEntitiesSetPalette(scene3dLookPalette(&gLook));
+  scene3dEntitiesSetLanding(gLook.landing);
   scene3dGroundSetBuildings(scene3dLookBuildings(&gLook));
   scene3dGroundSetCover(scene3dLookCover(&gLook));
   scene3dGroundSetTrees(gLook.trees, SCENE3D_TREE_VARIANTS);
@@ -2185,8 +2186,8 @@ static int usage(void) {
           "       pill|repair|road|trees plays a builder making that\n"
           "       on a square ahead of the tank instead (mine: laying a\n"
           "       mine the map memory shows), and --build land\n"
-          "       the builder landing from his parachute by the tank and\n"
-          "       walking back to it; --drive plays\n"
+          "       the builder landing from his parachute (or the skin's\n"
+          "       craft) by the tank and walking back to it; --drive plays\n"
           "       an enemy tank setting off, turning, stopping and being\n"
           "       shot at instead; with --eye the camera stays put;\n"
           "       --wade plays a tank wading into a river and firing, and\n"

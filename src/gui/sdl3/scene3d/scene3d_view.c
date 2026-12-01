@@ -1252,7 +1252,14 @@ void scene3dViewSetLook(Scene3dView *v, const Scene3dLook *look) {
   if (scene3dLookSame(&now, &v->look)) {
     return;
   }
+  if (now.landing != v->look.landing) {
+    /* The craft's models are built ahead for a craft, and the parachute's
+     * for a parachute. */
+    v->aheadCount = 0;
+  }
   v->look = now;
+  /* How a builder lands. */
+  scene3dEntitiesSetLandingIn(v->entities, v->look.landing);
   v->modelsGen++;
   /* The look of the world: the miniature one builds its own buildings,
    * ground and trees into the chunks, and the fuller models. */

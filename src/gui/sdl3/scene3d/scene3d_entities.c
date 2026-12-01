@@ -374,6 +374,15 @@ static float tankOnGround(const Scene3dEntityState *es,
                                   round him */
 #define FX_CANOPY_LIE    0.6f  /* to lie on the ground */
 #define FX_CANOPY_LIFE   1.4f  /* and until it has sunk away */
+#define FX_LANDERS       4     /* craft rising away at once */
+#define FX_HOVER_DROP    0.45f /* seconds a builder set down by a craft
+                                  (SCENE3D_LANDING_HOVER) is drawn riding
+                                  it down the last of the way */
+#define FX_LANDER_WAIT   0.15f /* and the craft then hovers over him */
+#define FX_LANDER_LIFE   1.15f /* and has risen away and faded by */
+#define FX_LANDER_RISE   1.1f  /* squares it rises in that time */
+#define FX_HOVER_BOB     0.03f /* how far a craft bobs up and down in
+                                  flight */
 #define FX_RIPPLE_LIFE   1.8f
 #define FX_RIPPLE_FROM   0.18f /* how big a ring starts, of how big it ends */
 #define FX_SHAKE_REACH   7.0f  /* an explosion further off shakes nothing */
@@ -896,6 +905,7 @@ struct Scene3dEntityState {
                           fall where a forest goes */
   bool     skinBursts; /* the explosion is a skin's, which is drawn as at
                           high quality */
+  uint8_t  landing;    /* how a builder lands, SCENE3D_LANDING_* */
   /* The forest's trees (scene3dEntitiesSetTreesIn): how many kinds it
      picks between, a bit for each the skin gives, which fall whole, and
      whether the rest are the miniature look's firs, which snap off over a
@@ -928,6 +938,7 @@ struct Scene3dEntityState {
   FxSpot   leaves[FX_LEAVES];
   FxSpot   debris[FX_DEBRIS];
   FxSpot   canopy[FX_CANOPIES];
+  FxSpot   lander[FX_LANDERS];
   FxSpot   chunk[FX_CHUNKS];
   /* Squares that have just become forest, their trees growing: one to a
      square, its middle and the ground's height there. */
@@ -1171,6 +1182,16 @@ void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin) {
   fxOf(state)->skinBursts = skin;
 }
 
+void scene3dEntitiesSetLandingIn(Scene3dEntityState *state, int landing) {
+  fxOf(state)->landing = (uint8_t)(landing == SCENE3D_LANDING_HOVER
+                                       ? SCENE3D_LANDING_HOVER
+                                       : SCENE3D_LANDING_CANOPY);
+}
+
+void scene3dEntitiesSetLanding(int landing) {
+  scene3dEntitiesSetLandingIn(NULL, landing);
+}
+
 void scene3dEntitiesSetTreesIn(Scene3dEntityState *state, int slots,
                                uint32_t given, bool firs) {
   Scene3dEntityState *es = fxOf(state);
@@ -1271,8 +1292,13 @@ int scene3dEntitiesEffectModelsIn(const Scene3dEntityState *state,
   }
   at = fxKeys(out, max, at, SCENE3D_MODEL_SPARKS, 0, SCENE3D_SPARK_STAGES,
               plain);
-  at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_CANOPY,
-              SCENE3D_CANOPY_STAGES, plain);
+  if (es->landing == SCENE3D_LANDING_HOVER) {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_BUILDER_CHUTE, SCENE3D_LANDER,
+                SCENE3D_LANDER_FADES, plain);
+  } else {
+    at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_CANOPY,
+                SCENE3D_CANOPY_STAGES, plain);
+  }
   at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, SCENE3D_PILL_CHUNK, 1,
               kConcrete);
   at = fxKeys(out, max, at, SCENE3D_MODEL_DEBRIS, 0, SCENE3D_DEBRIS_STAGES,
@@ -1456,6 +1482,7 @@ static void fxWrapClock(Scene3dEntityState *es) {
   for (i = 0; i < FX_LEAVES; i++) es->leaves[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_DEBRIS; i++) es->debris[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CANOPIES; i++) es->canopy[i].born -= FX_CLOCK_WRAP;
+  for (i = 0; i < FX_LANDERS; i++) es->lander[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_CHUNKS; i++) es->chunk[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < FX_PICKUPS; i++) es->pickup[i].born -= FX_CLOCK_WRAP;
   for (i = 0; i < SCENE3D_GROWING_MAX; i++) es->grow[i].born -= FX_CLOCK_WRAP;
@@ -1631,6 +1658,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   Scene3dFixedPoints points = es->points;
   uint32_t quality = es->quality, revision = es->marksRevision;
   bool ultra = es->ultra, skinBursts = es->skinBursts;
+  uint8_t landing = es->landing;
   bool miniature = es->miniature, treeFirs = es->treeFirs;
   bool treeTold = es->treeTold;
   int treeSlots = es->treeSlots;
@@ -1651,6 +1679,7 @@ void scene3dEntitiesResetIn(Scene3dEntityState *state) {
   es->ultra = ultra;
   es->miniature = miniature;
   es->skinBursts = skinBursts;
+  es->landing = landing;
   es->treeSlots = treeSlots;
   es->treeGiven = treeGiven;
   es->treeFirs = treeFirs;
@@ -4344,7 +4373,13 @@ static int fxBuilder(Scene3dEntityState *es, Scene3dPlacement *p, float dt) {
     es->builder[best].still += dt;
   }
   p->heading = es->builder[best].heading;
-  if (chute) {
+  if (chute && es->landing == SCENE3D_LANDING_HOVER) {
+    /* A craft holds itself level as it flies, bobbing a little and tipping
+       gently, slower than a parachute swings. */
+    p->pos[1] += FX_HOVER_BOB * sinf(es->clock * 2.1f + (float)best);
+    p->roll = 0.05f * sinf(es->clock * 1.3f + (float)best);
+    p->pitch = 0.035f * sinf(es->clock * 1.1f + 1.0f + (float)best);
+  } else if (chute) {
     p->roll = 0.16f * sinf(es->clock * 2.3f + (float)best);
     p->pitch = 0.09f * sinf(es->clock * 1.7f + 1.0f + (float)best);
   } else if (es->builder[best].still > 0.12f &&
@@ -4469,6 +4504,44 @@ static void fxLandedDown(Scene3dEntityState *es, int slot,
   c->scale = 1.0f;
   es->builder[slot].landedAt = 0.0f;
   fxGroundPuffs(es, p->pos[0], p->pos[1], p->pos[2], kind, 3, 0.12f);
+}
+
+/* The craft that set a builder down at (x, y, z), his feet there, has done
+ * so: a ring of dust and a ring of light spread round him on the ground,
+ * and the craft, now empty, hovers a moment over him and rises away
+ * (FX_LANDER_LIFE). */
+static void fxHoverDown(Scene3dEntityState *es, int slot,
+                        const Scene3dPlacement *p, Scene3dGroundKind kind) {
+  FxSpot *c = fxSpot(es, es->lander, FX_LANDERS, p->pos[0], p->pos[1],
+                     p->pos[2]);
+  c->heading = es->builder[slot].landHeading;
+  es->builder[slot].landedAt = 0.0f;
+  fxGroundPuffs(es, p->pos[0], p->pos[1], p->pos[2], kind, 6, 0.16f);
+  switch (kind) {
+    case SCENE3D_GROUND_RIVER:
+    case SCENE3D_GROUND_DEEP_SEA:
+    case SCENE3D_GROUND_BOAT:
+      /* fxGroundPuffs has rippled the water. */
+      break;
+    default: {
+      FxSpot *r = fxSpot(es, es->ripple, FX_RIPPLES, p->pos[0], p->pos[1],
+                         p->pos[2]);
+      r->param = SCENE3D_RIPPLE_GENTLE;
+      r->scale = 0.45f;
+      break;
+    }
+  }
+}
+
+/* How high over the ground a builder riding a craft down is drawn, `age`
+ * seconds after he was seen to land: from SCENE3D_CHUTE_HEIGHT, slowing as
+ * the craft settles, to 0 at FX_HOVER_DROP. */
+static float fxHoverDropHeight(float age) {
+  float t = age / FX_HOVER_DROP, left;
+  if (t < 0.0f) t = 0.0f;
+  if (t > 1.0f) t = 1.0f;
+  left = 1.0f - t;
+  return SCENE3D_CHUTE_HEIGHT * left * left * (1.0f + 2.0f * t);
 }
 
 /* ---- building ---- */
@@ -6086,7 +6159,22 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                    fxInSight(om, (int)x, (int)z)) {
           fxLanded(es, slot, p->heading);
         }
-        if (onFoot && es->builder[slot].landedAt > 0.0f) {
+        if (onFoot && es->builder[slot].landedAt > 0.0f &&
+            es->landing == SCENE3D_LANDING_HOVER) {
+          /* Riding his craft down the last of the way, level, which then
+             sets him down and rises away. */
+          float age = es->clock - es->builder[slot].landedAt;
+          if (age < FX_HOVER_DROP) {
+            p->kind = SCENE3D_MODEL_BUILDER_CHUTE;
+            p->param = 0;
+            p->heading = es->builder[slot].landHeading;
+            p->pos[1] += fxHoverDropHeight(age);
+            p->roll = 0.0f;
+            p->pitch = 0.0f;
+          } else {
+            fxHoverDown(es, slot, p, kindAt(om, x, z));
+          }
+        } else if (onFoot && es->builder[slot].landedAt > 0.0f) {
           float age = es->clock - es->builder[slot].landedAt;
           if (age < FX_LAND_DROP) {
             float left = 1.0f - age / FX_LAND_DROP;
@@ -6627,6 +6715,36 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p->pos[1] -= 0.06f * (age - FX_CANOPY_FALL - FX_CANOPY_LIE) /
                    (FX_CANOPY_LIFE - FX_CANOPY_FALL - FX_CANOPY_LIE);
     }
+  }
+
+  /* Craft that have set a builder down: hovering over him a moment, then
+     rising away and fading. */
+  for (i = 0; i < FX_LANDERS; i++) {
+    FxSpot *c = &es->lander[i];
+    Scene3dPlacement *p;
+    float age, rise, part;
+    int fade;
+    if (!c->used) continue;
+    age = es->clock - c->born;
+    if (age >= FX_LANDER_LIFE) {
+      c->used = false;
+      continue;
+    }
+    if (age < 0.0f) age = 0.0f;
+    rise = age > FX_LANDER_WAIT ? (age - FX_LANDER_WAIT) /
+                                      (FX_LANDER_LIFE - FX_LANDER_WAIT)
+                                : 0.0f;
+    /* Faded by steps as it goes, solid while it waits. */
+    part = rise * (float)SCENE3D_LANDER_FADES;
+    fade = (int)part;
+    if (fade > SCENE3D_LANDER_FADES - 1) fade = SCENE3D_LANDER_FADES - 1;
+    p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_BUILDER_CHUTE,
+                SCENE3D_LANDER + fade, kScene3dColourPlain);
+    memcpy(p->pos, c->pos, sizeof(p->pos));
+    /* Slowly away and then faster, tipping a little as it goes. */
+    p->pos[1] += FX_LANDER_RISE * rise * rise;
+    p->heading = c->heading + 0.6f * rise * rise;
+    p->pitch = 0.08f * rise;
   }
 
   for (i = 0; i < FX_SPARKS; i++) {

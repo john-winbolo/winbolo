@@ -4642,6 +4642,22 @@ float scene3dModelBirdRaise(int flap) {
   return kBirdRaise[flap];
 }
 
+int scene3dModelLanderAlpha(int fade) {
+  if (fade <= 0) return 255;
+  if (fade > SCENE3D_LANDER_FADES - 1) fade = SCENE3D_LANDER_FADES - 1;
+  return 255 - (255 * fade) / SCENE3D_LANDER_FADES;
+}
+
+void scene3dModelFadeFrom(Scene3dMesh *out, uint32_t first, int alpha) {
+  uint32_t i;
+  if (out == NULL || alpha >= 255) return;
+  if (alpha < 0) alpha = 0;
+  for (i = first; i < out->vertCount; i++) {
+    uint8_t *a = &out->verts[i].rgba[3];
+    *a = (uint8_t)(((unsigned)*a * (unsigned)alpha + 127u) / 255u);
+  }
+}
+
 int scene3dModelBirdAlpha(int fade) {
   if (fade <= 0) return 255;
   if (fade > SCENE3D_BIRD_FADES - 1) fade = SCENE3D_BIRD_FADES - 1;
@@ -6769,9 +6785,18 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     case SCENE3D_MODEL_BUILDER:
       if (full) return scene3dModelBuilderFull(out, colour, false, param, !camo);
       return scene3dModelBuilderPose(out, colour, false, param);
-    case SCENE3D_MODEL_BUILDER_CHUTE:
-      if (full) return scene3dModelBuilderFull(out, colour, true, 0, !camo);
-      return scene3dModelBuilder(out, colour, true);
+    case SCENE3D_MODEL_BUILDER_CHUTE: {
+      /* The craft rising away is the parachute here, faded as it goes. */
+      uint32_t first = out->vertCount;
+      bool ok = full ? scene3dModelBuilderFull(out, colour, true, 0, !camo)
+                     : scene3dModelBuilder(out, colour, true);
+      if (ok && param > SCENE3D_LANDER &&
+          param < SCENE3D_LANDER + SCENE3D_LANDER_FADES) {
+        scene3dModelFadeFrom(out, first,
+                             scene3dModelLanderAlpha(param - SCENE3D_LANDER));
+      }
+      return ok;
+    }
     case SCENE3D_MODEL_PILL:
       if (full) return scene3dModelPillFull(out, colour, param, !camo);
       return scene3dModelPill(out, colour, param);

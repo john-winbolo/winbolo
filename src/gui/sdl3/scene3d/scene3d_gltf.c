@@ -1292,6 +1292,8 @@ int scene3dGltfModels(Scene3dGltfModel *out, int max) {
     listAdd(&l, false, SCENE3D_MODEL_BUILDER, i, "%s", kPose[i]);
   }
   listAdd(&l, false, SCENE3D_MODEL_BUILDER_CHUTE, 0, "builder_chute");
+  listAdd(&l, false, SCENE3D_MODEL_BUILDER_CHUTE, SCENE3D_LANDER,
+          "builder_lander");
   for (i = 0; i <= SCENE3D_PILL_DAMAGE_MAX; i++) {
     listAdd(&l, false, SCENE3D_MODEL_PILL, i, "pill_%02d", i);
   }

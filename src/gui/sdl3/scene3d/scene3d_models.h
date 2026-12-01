@@ -146,6 +146,20 @@ typedef enum Scene3dModelKind {
 #define SCENE3D_BUILDER_WORK_A     3 /* hammer up */
 #define SCENE3D_BUILDER_WORK_B     4 /* hammer down */
 #define SCENE3D_BUILDER_POSES      5
+/* How a builder comes down to the ground (BuilderLanding in a skin's
+ * [Scene3d], scene3dEntitiesSetLandingIn): under his parachute, or on a
+ * craft that hovers down, sets him on the ground and rises away. */
+#define SCENE3D_LANDING_CANOPY     0
+#define SCENE3D_LANDING_HOVER      1
+/* SCENE3D_MODEL_BUILDER_CHUTE's params: 0 is the builder in the air, under
+ * his parachute or on the craft he rides; SCENE3D_LANDER + fade is the
+ * craft with nobody on it, rising away once it has set him down, `fade`
+ * from 0, solid, to SCENE3D_LANDER_FADES - 1, nearly gone
+ * (scene3dModelLanderAlpha). A skin gives that craft as builder_lander.glb,
+ * or without one its builder_chute.glb is drawn for it; the built-in is the
+ * parachute. */
+#define SCENE3D_LANDER             1
+#define SCENE3D_LANDER_FADES       6
 /* A tank model can be built already leaning, for a drawer that places models
  * by position and heading alone: SCENE3D_TANK_LEAN_LEVELS steps of
  * SCENE3D_TANK_LEAN_STEP radians each way of level, in pitch and in roll. */
@@ -605,6 +619,15 @@ float scene3dModelBirdRaise(int flap);
 /* The alpha of a bird `fade` steps faded: 255 at 0, and less at each step to
  * SCENE3D_BIRD_FADES - 1. A fade out of range is the nearest there is. */
 int scene3dModelBirdAlpha(int fade);
+
+/* The alpha of a builder's craft `fade` steps faded as it rises away
+ * (SCENE3D_LANDER): 255 at 0, and less at each step to
+ * SCENE3D_LANDER_FADES - 1. A fade out of range is the nearest there is. */
+int scene3dModelLanderAlpha(int fade);
+
+/* Every vertex of `out` from `first` on drawn see-through, its alpha times
+ * alpha / 255. 255 changes nothing. */
+void scene3dModelFadeFrom(Scene3dMesh *out, uint32_t first, int alpha);
 
 /* The fuller tank, tank on a boat and wreck of the miniature look
  * (SCENE3D_STYLE_MINIATURE) where no skin gives them, and the other fuller

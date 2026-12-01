@@ -675,7 +675,8 @@ the file are ignored.
 | `tank_boat.glb` | A tank on a boat, with the boat. | Without it, the game puts `tank.glb` on `boat.glb` where the skin has both, `BoatDeckHeight` up (see [Where things go on your models](#where-things-go-on-your-models)), with the built-in white water at the bow; that tank is drawn with `tank.glb`'s image and the boat in its vertex colours. With neither, it is built in. |
 | `boat.glb` | An empty boat. | |
 | `builder_stand.glb`, `builder_walk_a.glb`, `builder_walk_b.glb`, `builder_work_a.glb`, `builder_work_b.glb` | The builder standing, walking (left foot, then right foot forward) and at work (hammer up, then down). | Each pose is its own file: one you leave out is the built-in pose. Give all five, or none. |
-| `builder_chute.glb` | The builder under his parachute. | |
+| `builder_chute.glb` | The builder under his parachute, or on the craft he rides down (see [How the builder lands](#how-the-builder-lands)). | |
+| `builder_lander.glb` | The craft with nobody on it, rising away once it has set the builder down. | Only drawn with `BuilderLanding=Hover`; without it, `builder_chute.glb` is drawn for it. In `builder_chute.glb`'s place and box. |
 | `pill_00.glb` to `pill_15.glb` | A pillbox, whole (00) to dead (15). | `pill_00.glb` must be there for any stage to be yours. A stage with no file uses the nearest lower stage that has one. |
 | `base.glb` | A base. | |
 | `mine.glb` | A mine. | |
@@ -1482,6 +1483,31 @@ Trees=Firs
   tree your skin does not give (see [Trees](#trees)): the plain look's round
   trees, or the miniature look's firs, with the wood lying under them where
   you give none. Each look has its own without it.
+
+### How the builder lands
+
+`BuilderLanding` in `[Scene3d]` says how the builder comes down to the
+ground, `Canopy` or `Hover`:
+
+```ini
+[Scene3d]
+BuilderLanding=Hover
+```
+
+- `Canopy`, the one with no `BuilderLanding`: he flies in under his
+  parachute, which swings, comes down the last of the way under it, and it
+  falls in round him and sinks away, in the palette's `FxChuteCloth` and
+  `FxChuteStripe`.
+- `Hover`: `builder_chute.glb` is a craft he rides. It flies level with a
+  gentle bob and tip, carries him down to the ground, and sets him there with
+  a ring of dust and a ring of light round his feet; then, empty, it hovers
+  over him a moment and rises away, fading, in about a second. It is drawn
+  rising away as `builder_lander.glb`, the same craft with nobody on it, in
+  the same place and box; without one, `builder_chute.glb` is drawn for it.
+
+The builder's feet are at the model's origin in both files, so the craft
+stands over him as it would over his head (a parachute's canopy stands
+there too).
 
 ### Chimney smoke
 

@@ -88,6 +88,8 @@ static const char *const kDeckWords[] = {"Planks", "Plain", NULL};
    first. */
 static const char *const kSwitchWords[] = {"Off", "On", NULL};
 static const char *const kTreeWords[] = {"Plain", "Firs", NULL};
+/* BuilderLanding's words, SKIN_LANDING_CANOPY first. */
+static const char *const kLandingWords[] = {"Canopy", "Hover", NULL};
 
 static const Scene3dKey kScene3dKeys[] = {
     COLOUR_KEY("SkyTop",       skyTop),
@@ -217,6 +219,7 @@ static const Scene3dKey kScene3dKeys[] = {
     WORD_KEY("DeckMaterial",        material[6], kDeckWords),
     WORD_KEY("PaletteSky",          paletteSky, kSwitchWords),
     WORD_KEY("Trees",               trees, kTreeWords),
+    WORD_KEY("BuilderLanding",      builderLanding, kLandingWords),
 #undef MARK_SIZE_KEY
 #undef MARK_GLOW_KEY
 #undef HEIGHT_KEY

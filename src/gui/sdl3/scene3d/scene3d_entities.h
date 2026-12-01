@@ -632,6 +632,16 @@ void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
  * added round it, and only the built-in one is placed as the fuller blast.
  * Off at the start, and kept across a reset. */
 void scene3dEntitiesSetSkinBurstsIn(Scene3dEntityState *state, bool skin);
+/* How a builder comes down to the ground, SCENE3D_LANDING_* (BuilderLanding
+ * in a skin's [Scene3d]): under his parachute, which falls in round him as
+ * he lands, or on the craft that a skin's builder_chute.glb is, which flies
+ * level with a gentle bob, carries him down to the ground, and then with a
+ * ring of dust and light round him hovers a moment and rises away, fading
+ * (SCENE3D_LANDER). Anything else is the parachute, which is also what a
+ * state has until it is told, and what it is told is kept across a
+ * reset. */
+void scene3dEntitiesSetLandingIn(Scene3dEntityState *state, int landing);
+void scene3dEntitiesSetLanding(int landing);
 /* The forest's trees: how many kinds of tree it picks between (`slots`,
  * scene3dSkinTreeSlots), a bit for each the skin gives in `given`, and
  * whether the rest are the miniature look's firs. A tree from the skin's

@@ -5651,6 +5651,7 @@ int run_scene3d_entities_own_smoke(void);
 /* What the entity builder plays when something arrives or changes on the
  * ground (test_scene3d_ground_events.c). */
 int run_scene3d_entities_landing(void);
+int run_scene3d_entities_hover_landing(void);
 int run_scene3d_entities_pill_knock(void);
 int run_scene3d_entities_mine_laid(void);
 int run_scene3d_entities_pill_pickup(void);

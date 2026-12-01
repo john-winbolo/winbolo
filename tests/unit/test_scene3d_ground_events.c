@@ -30,9 +30,12 @@
 #include "test_harness.h"
 #include "global.h"
 #include "tilenum.h"
+#include "skin_scene3d.h"
 #include "scene3d/scene3d_entities.h"
 #include "scene3d/scene3d_gpu.h"
 #include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_look.h"
+#include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_palette.h"
 
@@ -661,6 +664,217 @@ int run_scene3d_entities_trees_grow(void) {
                                            SCENE3D_GROWING_MAX) == 0);
     }
 
+    scene3dEntitiesReset();
+    free(om);
+    return 0;
+}
+
+/* The empty craft rising away among `count`, or NULL. */
+static const Scene3dPlacement *eventsLander(const Scene3dPlacement *out,
+                                            int count) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_BUILDER_CHUTE &&
+            out[i].param >= SCENE3D_LANDER &&
+            out[i].param < SCENE3D_LANDER + SCENE3D_LANDER_FADES) {
+            return &out[i];
+        }
+    }
+    return NULL;
+}
+
+/* The builder in the air among `count` (the chute model's param 0), or
+ * NULL. */
+static const Scene3dPlacement *eventsRider(const Scene3dPlacement *out,
+                                           int count) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_BUILDER_CHUTE && out[i].param == 0) {
+            return &out[i];
+        }
+    }
+    return NULL;
+}
+
+/* BuilderLanding in a skin's [Scene3d] picks the landing; with Hover a
+ * builder flies in level on his craft, rides it down to the ground in about
+ * half a second, and the craft, empty, waits over him a moment and rises
+ * away, fading, within about a second, with dust and a ring round his feet
+ * and no parachute anywhere. */
+int run_scene3d_entities_hover_landing(void) {
+    static const char kHover[] = "[Scene3d]\nBuilderLanding=hover\n";
+    static const char kCanopy[] = "[Scene3d]\nBuilderLanding=Canopy\n";
+    static const char kOther[] = "[Scene3d]\nBuilderLanding=Rocket\n";
+    OverviewMap *om = eventsMap();
+    static Scene3dPlacement out[EVENTS_OUT];
+    static Scene3dModelKey keys[SCENE3D_EFFECT_MODELS_MAX];
+    struct screenLgmObj man;
+    screenLgm lgms = &man;
+    SkinScene3d skin;
+    Scene3dLook look;
+    Scene3dMesh solid, faded;
+    const Scene3dPlacement *c;
+    int count, i, k, frames, fade = -1, keyCount;
+    bool sawPuff = false, sawRing = false, sawWait = false, lander = false;
+    bool canopy = false;
+    float lastY = 100.0f, landed = 0.0f;
+
+    UT_ASSERT(om != NULL);
+
+    /* The key, without regard to case; anything else is the parachute. */
+    skinScene3dParseIni(kHover, sizeof kHover - 1, &skin);
+    UT_ASSERT(skin.builderLanding == SKIN_LANDING_HOVER);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.landing == SCENE3D_LANDING_HOVER);
+    skinScene3dParseIni(kCanopy, sizeof kCanopy - 1, &skin);
+    UT_ASSERT(skin.builderLanding == SKIN_LANDING_CANOPY);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.landing == SCENE3D_LANDING_CANOPY);
+    skinScene3dParseIni(kOther, sizeof kOther - 1, &skin);
+    UT_ASSERT(skin.builderLanding == SKIN_CHOICE_NONE);
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.landing == SCENE3D_LANDING_CANOPY);
+    scene3dLookBuiltIn(&look);
+    UT_ASSERT(look.landing == SCENE3D_LANDING_CANOPY);
+    UT_ASSERT(scene3dLookIsBuiltIn(&look));
+
+    /* The craft's fades: solid, then thinner each step, never gone. */
+    UT_ASSERT(scene3dModelLanderAlpha(0) == 255);
+    for (k = 1; k < SCENE3D_LANDER_FADES; k++) {
+        UT_ASSERT(scene3dModelLanderAlpha(k) < scene3dModelLanderAlpha(k - 1));
+        UT_ASSERT(scene3dModelLanderAlpha(k) > 0);
+    }
+    scene3dMeshInit(&solid);
+    scene3dMeshInit(&faded);
+    UT_ASSERT(scene3dModelBuild(&solid, SCENE3D_MODEL_BUILDER_CHUTE, 0,
+                                kScene3dColourPlain));
+    UT_ASSERT(scene3dModelBuild(&faded, SCENE3D_MODEL_BUILDER_CHUTE,
+                                SCENE3D_LANDER + 3, kScene3dColourPlain));
+    UT_ASSERT(solid.vertCount == faded.vertCount && solid.vertCount > 0);
+    for (i = 0; i < (int)solid.vertCount; i++) {
+        unsigned want = ((unsigned)solid.verts[i].rgba[3] *
+                             (unsigned)scene3dModelLanderAlpha(3) + 127u) /
+                        255u;
+        UT_ASSERT(faded.verts[i].rgba[3] == want);
+    }
+    scene3dMeshFree(&solid);
+    scene3dMeshFree(&faded);
+
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+    scene3dEntitiesSetLanding(SCENE3D_LANDING_HOVER);
+    scene3dEntitiesReset();
+
+    /* Built ahead: the craft's fades, not the parachute's canopy. */
+    keyCount = scene3dEntitiesEffectModelsIn(NULL, SCENE3D_QUALITY_DEFAULT,
+                                             keys, SCENE3D_EFFECT_MODELS_MAX);
+    for (i = 0; i < keyCount && i < SCENE3D_EFFECT_MODELS_MAX; i++) {
+        if (keys[i].kind == SCENE3D_MODEL_BUILDER_CHUTE &&
+            keys[i].param >= SCENE3D_LANDER) {
+            lander = true;
+        }
+        if (keys[i].kind == SCENE3D_MODEL_DEBRIS &&
+            keys[i].param >= SCENE3D_CANOPY &&
+            keys[i].param < SCENE3D_CANOPY + SCENE3D_CANOPY_STAGES) {
+            canopy = true;
+        }
+    }
+    UT_ASSERT(lander && !canopy);
+
+    /* Flying in: level but for a gentle bob and tip. */
+    for (i = 0; i < 12; i++) {
+        eventsMan(&man, true, 60, 60, 2 + i / 3, 8);
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        c = eventsRider(out, count);
+        UT_ASSERT(c != NULL);
+        UT_ASSERT(fabsf(c->pos[1] - SCENE3D_CHUTE_HEIGHT) < 0.031f);
+        UT_ASSERT(fabsf(c->roll) <= 0.051f && fabsf(c->pitch) <= 0.036f);
+        UT_ASSERT(eventsLander(out, count) == NULL);
+    }
+
+    /* Landed: he rides it down, lower each build, level. */
+    eventsMan(&man, false, 60, 60, 6, 8);
+    for (frames = 0; frames < 40; frames++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsCanopy(out, count) == NULL);
+        c = eventsRider(out, count);
+        if (c == NULL) break;
+        UT_ASSERT(c->pos[1] > 0.0f && c->pos[1] < lastY);
+        UT_ASSERT(c->roll == 0.0f && c->pitch == 0.0f);
+        UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_BUILDER) == 0);
+        lastY = c->pos[1];
+    }
+    /* The ride down takes FX_HOVER_DROP, 0.45 seconds. */
+    UT_ASSERT(frames * 0.05f >= 0.40f - 1e-4f && frames * 0.05f <= 0.55f);
+
+    /* Then he stands on the ground and the empty craft waits over him, then
+       rises away, fading, and is gone. */
+    for (i = 0; i < 40; i++) {
+        if (i > 0) count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsCount(out, count, SCENE3D_MODEL_BUILDER) == 1);
+        UT_ASSERT(eventsRider(out, count) == NULL);
+        UT_ASSERT(eventsCanopy(out, count) == NULL);
+        sawPuff = sawPuff || eventsCount(out, count, SCENE3D_MODEL_PUFF) > 0;
+        sawRing = sawRing || eventsCount(out, count, SCENE3D_MODEL_RIPPLE) > 0;
+        c = eventsLander(out, count);
+        if (c == NULL) break;
+        UT_ASSERT(c->flags & SCENE3D_ENT_EFFECT);
+        UT_ASSERT((int)c->param - SCENE3D_LANDER >= fade);
+        if (i == 0) {
+            landed = c->pos[1];
+            UT_ASSERT(fabsf(landed) < 0.01f);
+        }
+        if ((int)c->param == SCENE3D_LANDER && c->pos[1] == landed) {
+            sawWait = true;
+        }
+        UT_ASSERT(c->pos[1] >= landed);
+        UT_ASSERT(fabsf(c->pos[0] - (60.0f + 6.5f / 16.0f)) < 0.05f);
+        fade = (int)c->param - SCENE3D_LANDER;
+        lastY = c->pos[1];
+    }
+    UT_ASSERT(sawWait && sawPuff && sawRing);
+    UT_ASSERT(fade == SCENE3D_LANDER_FADES - 1);
+    UT_ASSERT(lastY > landed + 0.5f);
+    /* Gone within FX_LANDER_LIFE, 1.15 seconds. */
+    UT_ASSERT(i * 0.05f >= 1.0f && i * 0.05f <= 1.25f);
+
+    /* Out of sight: nothing but the man. */
+    scene3dEntitiesReset();
+    om->flags[60][60] = OVERVIEW_F_LIVE;
+    eventsMan(&man, true, 60, 60, 4, 8);
+    eventsBuild(out, &lgms, om, 0.05f);
+    eventsMan(&man, false, 60, 60, 6, 8);
+    for (i = 0; i < 30; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsLander(out, count) == NULL);
+        UT_ASSERT(eventsRider(out, count) == NULL);
+    }
+    om->flags[60][60] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+
+    /* Kept across a reset, and back to the parachute when told; anything
+       else is the parachute. */
+    scene3dEntitiesReset();
+    eventsMan(&man, true, 60, 60, 4, 8);
+    eventsBuild(out, &lgms, om, 0.05f);
+    eventsMan(&man, false, 60, 60, 6, 8);
+    for (i = 0; i < 12; i++) eventsBuild(out, &lgms, om, 0.05f);
+    count = eventsBuild(out, &lgms, om, 0.05f);
+    UT_ASSERT(eventsLander(out, count) != NULL);
+    scene3dEntitiesSetLanding(99);
+    scene3dEntitiesReset();
+    eventsMan(&man, true, 60, 60, 4, 8);
+    eventsBuild(out, &lgms, om, 0.05f);
+    eventsMan(&man, false, 60, 60, 6, 8);
+    canopy = false;
+    for (i = 0; i < 30; i++) {
+        count = eventsBuild(out, &lgms, om, 0.05f);
+        UT_ASSERT(eventsLander(out, count) == NULL);
+        canopy = canopy || eventsCanopy(out, count) != NULL;
+    }
+    UT_ASSERT(canopy);
+
+    scene3dEntitiesSetLanding(SCENE3D_LANDING_CANOPY);
     scene3dEntitiesReset();
     free(om);
     return 0;

@@ -73,6 +73,11 @@ extern "C" {
 #define SKIN_SWITCH_ON      1
 #define SKIN_TREES_PLAIN    0   /* "Plain": the plain look's round trees */
 #define SKIN_TREES_FIRS     1   /* "Firs": the miniature look's firs */
+/* How the builder comes down to the ground (BuilderLanding): under his
+   parachute, which falls in round him, or on a craft that hovers down, sets
+   him down and rises away. Absent is the parachute. */
+#define SKIN_LANDING_CANOPY 0   /* "Canopy" */
+#define SKIN_LANDING_HOVER  1   /* "Hover" */
 
 /* The ranges the numbers of [Scene3d] are held to. HazeDistance stops at
    1.5 because the 3D view draws the ground out to about 46 squares round what
@@ -261,6 +266,9 @@ typedef struct SkinScene3d {
        look, neither in the plain one. */
     int32_t paletteSky;
     int32_t trees;
+    /* How the builder lands (BuilderLanding Canopy or Hover,
+       SKIN_LANDING_*), or SKIN_CHOICE_NONE for the parachute. */
+    int32_t builderLanding;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
@@ -351,8 +359,9 @@ void skinScene3dClear(SkinScene3d *out);
  *   one of its entry's names (Look's are Plain and
  *   Miniature, FocusBlur's TopAndBottom, Off, Depth, Band
  *   and Close, each material's as scene3d_types.h lists
- *   them, PaletteSky's Off and On and Trees' Plain and
- *   Firs, matched without regard to case), leaves its
+ *   them, PaletteSky's Off and On, Trees' Plain and Firs
+ *   and BuilderLanding's Canopy and Hover, matched without
+ *   regard to case), leaves its
  *   entry as it was; a number outside its range is held to
  *   it. True
  *   when the key is one of [Scene3d]'s, whatever the value.

@@ -471,6 +471,9 @@ void scene3dLookFromSkin(Scene3dLook *look, const SkinScene3d *skin) {
   look->trees = skin->trees == SKIN_TREES_PLAIN  ? SCENE3D_TREES_PLAIN
                 : skin->trees == SKIN_TREES_FIRS ? SCENE3D_TREES_FIRS
                                                  : SCENE3D_TREES_OWN;
+  look->landing = skin->builderLanding == SKIN_LANDING_HOVER
+                      ? SCENE3D_LANDING_HOVER
+                      : SCENE3D_LANDING_CANOPY;
 }
 
 float scene3dLookRepeat(const Scene3dLook *look, int surface) {

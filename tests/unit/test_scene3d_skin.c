@@ -337,8 +337,9 @@ int run_scene3d_skin_models(void) {
         files++;
     }
     /* The skin set less its eight tree files: 28 models, the shell and the
-       explosion's eight stages, which joined the set, and the bird. */
-    UT_CHECK_MSG(files == 38, "%d files", files);
+       explosion's eight stages, which joined the set, the bird and the
+       builder's empty craft. */
+    UT_CHECK_MSG(files == 39, "%d files", files);
     /* tree_1 alone, with no tree_0 and no far crown: variant 1 is the
        skin's, its far crown made from it, and variant 0 is built in; the
        file is read once and noted once, as used. */
@@ -401,10 +402,10 @@ int run_scene3d_skin_built_in(void) {
     }
     /* Every file of the set but the pillbox's stages past 0 and the
      * explosion's past 0, which are not asked for once stage 0 is found
-     * missing: of the 58 files, 38 models (the shell, the explosion's eight
-     * stages and the bird joined the set) and the 20 tree files, which a
-     * tree asks for together. */
-    UT_CHECK_MSG(fake.count == 58 - SCENE3D_PILL_DAMAGE_MAX -
+     * missing: of the 59 files, 39 models (the shell, the explosion's eight
+     * stages, the bird and the builder's empty craft joined the set) and
+     * the 20 tree files, which a tree asks for together. */
+    UT_CHECK_MSG(fake.count == 59 - SCENE3D_PILL_DAMAGE_MAX -
                                    (SCENE3D_EXPLOSION_STAGES - 1),
                  "%d files asked for", fake.count);
     UT_CHECK(fakeFind(&fake, "3d/explosion_1.glb", false) == NULL);

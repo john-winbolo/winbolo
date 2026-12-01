@@ -180,6 +180,9 @@ typedef struct Scene3dLook {
   /* Which built-in trees stand in its forests (Trees): SCENE3D_TREES_*, the
    * look's own for SCENE3D_TREES_OWN. */
   uint8_t              trees;
+  /* How a builder lands (BuilderLanding): SCENE3D_LANDING_*, which the view
+   * hands its entity builder. */
+  uint8_t              landing;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north
