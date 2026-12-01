@@ -173,17 +173,6 @@ void sdl3ImguiTabletOverlay(struct ClientSim *cs);
 *********************************************************/
 void sdl3ImguiTabletNewGame(void);
 
-/*********************************************************
-*NAME:          sdl3ImguiTabletScenarioSlotRect
-*PURPOSE:
-*  The touch layout's scenario panel square, in the game
-*  view's top right corner, as sdl3ImguiTabletOverlay laid
-*  it out this frame: its top left and its side. False
-*  when the layout has no room for one. Whether a panel is
-*  drawn in it is sdl3ImguiScnPanelShown's answer.
-*********************************************************/
-bool sdl3ImguiTabletScenarioSlotRect(float *x, float *y, float *side);
-
 #ifdef __cplusplus
 }
 #endif

@@ -2179,14 +2179,6 @@ void sdl3ImguiTabletNewGame(void) {
   s_armourInitialized = false;
 }
 
-bool sdl3ImguiTabletScenarioSlotRect(float *x, float *y, float *side) {
-  if (s_cfg.scnSlotSide <= 0.0f) return false;
-  if (x) *x = s_cfg.scnSlotX;
-  if (y) *y = s_cfg.scnSlotY;
-  if (side) *side = s_cfg.scnSlotSide;
-  return true;
-}
-
 /* A buzz when the tank's armour drops. */
 static void tabletDamageHaptic(void) {
   BYTE shells, mines, armour, trees;
