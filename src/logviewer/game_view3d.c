@@ -94,9 +94,31 @@ extern void  lv_drawView2dPutBack(const int kept[4]);
  * ground holds up with the camera close to it. */
 #define VIEW3D_SHEET_SCALE 4
 #define VIEW3D_DEFAULT_SLIDE 0.30f
+/* Until the first picture of a view, or of a log, has all its ground, the
+ * view builds ground on its builder's threads, and on this one for no more
+ * than this long a frame (scene3dViewSetBuildBudget), while the 2D map is
+ * shown in its place. */
+#define VIEW3D_FIRST_BUILD_MS 6.0f
 
 static Scene3dView *s_view = NULL;
 static bool         s_on = false;
+/* The view being made on a thread of its own (startMaker): its shaders and
+ * pipelines can take seconds to build where the driver has none of them
+ * cached, and the window would stop for that long. s_madeDone is set by the
+ * thread once s_made holds its result. */
+static SDL_Thread    *s_maker = NULL;
+static SDL_AtomicInt  s_madeDone;
+static Scene3dView   *s_made = NULL;
+static SDL_GPUDevice *s_makerDevice = NULL;
+static SDL_Renderer  *s_makerRenderer = NULL;
+static bool           s_making = false;
+static Uint64         s_makerNs = 0;
+/* The view's picture has all its ground and is shown; until then the 2D
+ * map is (lv_view3dFrame). From when it was asked for, for the log. */
+static bool           s_ready = false;
+static Uint64         s_readyAskedNs = 0;
+static int            s_readyFrames = 0;
+static float          s_readyLongestMs = 0.0f;
 static bool         s_haveTiles = false;
 static unsigned int s_tilesGen = 0;   /* lv_drawTilesGeneration when built */
 static Uint64       s_lastNs = 0;
@@ -215,9 +237,128 @@ void lv_view3dSetOn(bool on) {
   }
 }
 
+/* The next picture is shown once its ground is all built, which is built
+ * meanwhile on the builder's threads. */
+static void waitForGround(void) {
+  s_ready = false;
+  s_readyAskedNs = SDL_GetTicksNS();
+  s_readyFrames = 0;
+  s_readyLongestMs = 0.0f;
+  if (s_view != NULL) {
+    scene3dViewSetBuildBudget(s_view, VIEW3D_FIRST_BUILD_MS);
+  }
+}
+
+static int SDLCALL makerMain(void *data) {
+  (void)data;
+  s_made = scene3dViewCreate(s_makerDevice, s_makerRenderer);
+  SDL_SetAtomicInt(&s_madeDone, 1);
+  return 0;
+}
+
+/* Starts making a view on the viewer's device on a thread of its own; made
+ * here and now where no thread can be had. */
+static void startMaker(SDL_Renderer *renderer) {
+  s_makerDevice = lv_drawGetGpuDevice();
+  s_makerRenderer = renderer;
+  s_made = NULL;
+  s_makerNs = SDL_GetTicksNS();
+  SDL_SetAtomicInt(&s_madeDone, 0);
+  s_making = true;
+  s_maker = SDL_CreateThread(makerMain, "log viewer 3D", NULL);
+  if (s_maker == NULL) {
+    makerMain(NULL);
+  }
+}
+
+/* Waits for a view being made and gives it up. */
+static void dropMaker(void) {
+  if (!s_making) {
+    return;
+  }
+  if (s_maker != NULL) {
+    SDL_WaitThread(s_maker, NULL);
+    s_maker = NULL;
+  }
+  s_making = false;
+  scene3dViewDestroy(s_made);
+  s_made = NULL;
+}
+
+/* Takes the view the maker made, once it is done: true when there is one,
+ * made for this renderer on the viewer's device as it is now. */
+static bool takeMade(SDL_Renderer *renderer) {
+  if (SDL_GetAtomicInt(&s_madeDone) == 0) {
+    return false;
+  }
+  if (s_maker != NULL) {
+    SDL_WaitThread(s_maker, NULL);
+    s_maker = NULL;
+  }
+  s_making = false;
+  Scene3dView *view = s_made;
+  s_made = NULL;
+  if (view == NULL) {
+    s_failedDevice = s_makerDevice;
+    s_on = false;
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "log viewer: the 3D view could not be made on this device");
+    return false;
+  }
+  if (s_makerRenderer != renderer || s_makerDevice != lv_drawGetGpuDevice()) {
+    /* Made for a renderer that has since gone. */
+    scene3dViewDestroy(view);
+    return false;
+  }
+  s_view = view;
+  SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+               "log viewer 3D: view made on its own thread in %.1f ms",
+               (double)(SDL_GetTicksNS() - s_makerNs) / 1.0e6);
+  return true;
+}
+
+/* The view, made on a thread of its own the first time it is asked for and
+ * set up here once it is there. False while it is being made, and where it
+ * cannot be. */
+static bool makeView(SDL_Renderer *renderer) {
+  if (s_view != NULL) {
+    return true;
+  }
+  if (!s_making) {
+    if (!lv_view3dAvailable()) {
+      s_on = false;
+      return false;
+    }
+    startMaker(renderer);
+  }
+  if (!takeMade(renderer)) {
+    return false;
+  }
+  s_haveTiles = false;
+  scene3dSkinHostForget(&s_skin);
+  s_lastNs = 0;
+  scene3dViewSetFocusFirst(s_view, true);
+  scene3dViewSetLabelSelf(s_view, true);
+  scene3dViewSetShake(s_view, false);
+  waitForGround();
+  return true;
+}
+
+void lv_view3dPrepare(void) {
+  SDL_Renderer *renderer = lv_drawGetSDLRenderer();
+  if (s_view == NULL && !s_making && renderer != NULL && lv_view3dAvailable()) {
+    startMaker(renderer);
+  }
+}
+
+bool lv_view3dReady(void) {
+  return s_on && s_ready;
+}
+
 void lv_view3dReset(void) {
   /* The view picks against the heights and ground of its last render. */
   scene3dViewReset(s_view);
+  waitForGround();
   s_feedWhole = true;
   s_haveFocus = false;
   s_lastNs = 0;
@@ -229,8 +370,10 @@ static void dropCapture(void);
 void lv_view3dShutdown(void) {
   handoverForget();
   dropCapture();
+  dropMaker();
   scene3dViewDestroy(s_view);
   s_view = NULL;
+  s_ready = false;
   s_haveTiles = false;
   scene3dSkinHostRelease(&s_skin);
   s_on = false;
@@ -805,19 +948,8 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   if (!s_on || renderer == NULL || width < 1 || height < 1) {
     return NULL;
   }
-  if (s_view == NULL) {
-    s_view = scene3dViewCreate(lv_drawGetGpuDevice(), renderer);
-    s_haveTiles = false;
-    scene3dSkinHostForget(&s_skin);
-    s_lastNs = 0;
-    if (s_view == NULL) {
-      s_failedDevice = lv_drawGetGpuDevice();
-      s_on = false;
-      return NULL;
-    }
-    scene3dViewSetFocusFirst(s_view, true);
-    scene3dViewSetLabelSelf(s_view, true);
-    scene3dViewSetShake(s_view, false);
+  if (!makeView(renderer)) {
+    return NULL;
   }
   {
     /* A jump to another moment of the recording: the marks and wrecks the
@@ -899,7 +1031,26 @@ static SDL_Texture *renderScene(int width, int height, float dt) {
   parts.lgms = &lgms;
   parts.bullets = &bullets;
   parts.heights = lv_blocksGetHeights();
-  return scene3dViewRenderParts(s_view, &parts, width, height, dt);
+  Uint64 began = SDL_GetTicksNS();
+  SDL_Texture *tex = scene3dViewRenderParts(s_view, &parts, width, height, dt);
+  if (tex != NULL && !s_ready) {
+    float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
+    if (frameMs > s_readyLongestMs) s_readyLongestMs = frameMs;
+    s_readyFrames++;
+    if (scene3dViewChunksWaiting(s_view) == 0) {
+      /* All there: from here on ground is built in the frame that first
+         draws it, as the camera moves on to it. */
+      s_ready = true;
+      scene3dViewSetBuildBudget(s_view, 0.0f);
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "log viewer 3D: first picture %d x %d after %.1f ms over "
+                   "%d frames, longest frame %.1f ms",
+                   width, height,
+                   (double)(SDL_GetTicksNS() - s_readyAskedNs) / 1.0e6,
+                   s_readyFrames, (double)s_readyLongestMs);
+    }
+  }
+  return tex;
 }
 
 bool lv_view3dFrame(float x, float y, float w, float h) {
@@ -913,7 +1064,8 @@ bool lv_view3dFrame(float x, float y, float w, float h) {
   s_lastNs = now;
 
   SDL_Texture *tex = renderScene((int)w, (int)h, dt);
-  if (tex == NULL) {
+  if (tex == NULL || !s_ready) {
+    /* The host draws the 2D map in its place meanwhile. */
     return false;
   }
   SDL_FRect dest = { x, y, (float)(int)w, (float)(int)h };
@@ -1000,7 +1152,8 @@ float lv_view3dMapShare(void) {
 }
 
 bool lv_view3dHasInput(void) {
-  return s_on && !s_handShow.mapHasInput;
+  /* Not before its first picture: the 2D map is shown until then. */
+  return s_on && s_ready && !s_handShow.mapHasInput;
 }
 
 bool lv_view3dHandoverBack(void) {
@@ -1021,7 +1174,8 @@ SDL_Texture *lv_view3dReelFrame(int width, int height) {
   s_lastNs = now;
 
   SDL_Texture *tex = renderScene(width, height, dt);
-  if (tex == NULL) {
+  if (tex == NULL || !s_ready) {
+    /* The host shows its 2D reel meanwhile. */
     return NULL;
   }
   SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);

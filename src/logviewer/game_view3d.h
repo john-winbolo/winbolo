@@ -81,6 +81,18 @@ void lv_view3dSetOn(bool on);
 void lv_view3dShutdown(void);
 void lv_view3dReset(void);
 
+/* Starts making the view on a thread of its own, if it is not made and can
+ * be: called when a log is opened in the 3D view, so that the view's shaders
+ * and pipelines are built while the log loads rather than in the frame that
+ * first draws it. The view is made on such a thread whenever it is first
+ * asked for. Until it is made, and until its first picture (and the first of
+ * each log) has all its ground, lv_view3dFrame and lv_view3dReelFrame draw
+ * nothing and the host shows its 2D map or reel. */
+void lv_view3dPrepare(void);
+/* On, and its first picture has been drawn: what lv_view3dFrame shows is the
+ * scene rather than nothing. */
+bool lv_view3dReady(void);
+
 /* Draws the scene of the present moment over the rectangle (x, y, w, h) of
  * the window, in pixels. Takes the client mutex itself while it reads the
  * replayed world. false when nothing was drawn, and the caller draws the 2D
@@ -223,6 +235,8 @@ static inline bool lv_view3dIsOn(void) { return false; }
 static inline void lv_view3dSetOn(bool on) { (void)on; }
 static inline void lv_view3dShutdown(void) {}
 static inline void lv_view3dReset(void) {}
+static inline void lv_view3dPrepare(void) {}
+static inline bool lv_view3dReady(void) { return false; }
 static inline bool lv_view3dFrame(float x, float y, float w, float h) {
   (void)x; (void)y; (void)w; (void)h;
   return false;

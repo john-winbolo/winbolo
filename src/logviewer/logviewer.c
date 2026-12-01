@@ -795,8 +795,15 @@ static void lvHostLoadBegin(void) {
     g_lv->isLoaded = FALSE;
     s_loading = begun;
     s_loadStartMs = SDL_GetTicks();
-    /* The 3D view starts over with the new log's map. */
+    /* The 3D view starts over with the new log's map, and where the log
+       will open in it, is made now if it has not been, while the log
+       loads. */
     lv_view3dReset();
+#if defined(LV_SCENE3D)
+    if (view3dSettingOn()) {
+        lv_view3dPrepare();
+    }
+#endif
 }
 
 /* Give the load in progress this frame's share of work. The log is loaded
@@ -2302,6 +2309,10 @@ static void lvHostDebugShots(void) {
             lv_windowPause();
         }
     }
+    /* The 3D view's pictures are counted from its first, which a driver with
+     * no shaders cached can take seconds to make: the 2D map is shown till
+     * then. */
+    if (steps[step].view3d && lv_view3dIsOn() && !lv_view3dReady()) return;
     /* Long enough for the view to come up and its camera to settle. */
     if (framesIn == 6) {
         /* WINBOLO_DEBUG_LV_FLASH=x,y starts the ring of an event at that
