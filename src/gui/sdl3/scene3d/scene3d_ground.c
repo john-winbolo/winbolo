@@ -7119,13 +7119,26 @@ static bool ultraBreachQuad(Scene3dMesh *out, const float p[4][3],
 
 #define U_BREACH_NODES 9 /* points along a breached wall's broken top */
 
+/* Whether the square at an end of a breached wall running `way` goes on
+ * with the wall: a building, or a half building that is itself a breach in
+ * a wall running the same way. A half building that is a wreck, or a breach
+ * in a wall across this one, builds nothing to meet this wall's end, which
+ * then stands free. */
+static bool ultraBreachJoins(const OverviewMap *om, const GroundSquare *n,
+                             int way) {
+  if (n->kind == SCENE3D_GROUND_BUILDING) return true;
+  return n->kind == SCENE3D_GROUND_HALF_BUILDING &&
+         ultraIsWall(om, n->mx, n->my) && ultraWallWay(om, n->mx, n->my) == way;
+}
+
 /* How high a breached wall square stands at its two ends (endSq, its
  * neighbours there, west or north first), over its own height: a standing
- * neighbour's full height, a breached one's from the line between them
- * (ultraBreachMeet), and anything else low. standing says which ends meet
+ * neighbour's full height, one breached in the same wall's from the line
+ * between them (ultraBreachMeet), and anything else low. standing says which ends meet
  * a standing wall, and flat how far along from such an end the top stays
  * whole. h is the square's hash (salt 1543). */
-static void ultraBreachEnds(const GroundSquare *const endSq[2], int mx, int my,
+static void ultraBreachEnds(const OverviewMap *om,
+                            const GroundSquare *const endSq[2], int mx, int my,
                             int way, uint32_t h, bool standing[2],
                             float endY[2], float flat[2]) {
   int e;
@@ -7136,7 +7149,7 @@ static void ultraBreachEnds(const GroundSquare *const endSq[2], int mx, int my,
     if (standing[e]) {
       endY[e] = SCENE3D_WALL_HEIGHT;
       flat[e] = 0.04f + 0.08f * hashUnit(h >> (16 + e * 4));
-    } else if (n->kind == SCENE3D_GROUND_HALF_BUILDING) {
+    } else if (ultraBreachJoins(om, n, way)) {
       endY[e] = ultraBreachMeet(gx, gy, way);
       flat[e] = 0.0f;
     } else {
@@ -7149,12 +7162,12 @@ static void ultraBreachEnds(const GroundSquare *const endSq[2], int mx, int my,
 /* A breach's choices for its pieces: an end whose neighbour stands whole,
  * and an end that stands free, where the wall goes on as rubble or stops;
  * endSq west or north first, which is the piece's west. */
-static void breachChoices(PieceLot *lot, const GroundSquare *const endSq[2],
+static void breachChoices(PieceLot *lot, const OverviewMap *om,
+                          const GroundSquare *const endSq[2], int way,
                           const bool standing[2]) {
   int e;
   for (e = 0; e < 2; e++) {
-    bool loose = endSq[e]->kind != SCENE3D_GROUND_BUILDING &&
-                 endSq[e]->kind != SCENE3D_GROUND_HALF_BUILDING;
+    bool loose = !ultraBreachJoins(om, endSq[e], way);
     if (standing[e]) {
       lot->choices |= e == 0 ? SCENE3D_PIECE_CHOICE(WEST_WHOLE)
                              : SCENE3D_PIECE_CHOICE(EAST_WHOLE);
@@ -7216,9 +7229,9 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
   endSq[1] = way == 0 ? &next[2] : &next[1];
   faceSq[0] = way == 0 ? &next[0] : &next[3];
   faceSq[1] = way == 0 ? &next[1] : &next[2];
-  ultraBreachEnds(endSq, mx, my, way, h, standing, endY, flat);
+  ultraBreachEnds(om, endSq, mx, my, way, h, standing, endY, flat);
   ultraPieceLot(&lot, &look, 0.0f);
-  breachChoices(&lot, endSq, standing);
+  breachChoices(&lot, om, endSq, way, standing);
   /* A skin's breached wall, its ends meeting its neighbours'. */
   {
     PiecePlace pl;
@@ -7437,10 +7450,7 @@ static bool ultraBreach(Scene3dMesh *out, GroundScratch *scratch,
     const GroundSquare *n = endSq[e];
     float p[4][3], along[3], at = (float)e;
     uint8_t coreTop[4];
-    if (n->kind == SCENE3D_GROUND_BUILDING ||
-        n->kind == SCENE3D_GROUND_HALF_BUILDING) {
-      continue;
-    }
+    if (ultraBreachJoins(om, n, way)) continue;
     along[0] = way == 0 ? (e == 0 ? -1.0f : 1.0f) : 0.0f;
     along[1] = 0.0f;
     along[2] = way == 0 ? 0.0f : (e == 0 ? -1.0f : 1.0f);
@@ -7642,9 +7652,9 @@ static bool plainHalfBuilding(Scene3dMesh *out, GroundScratch *scratch,
     float endY[2], flat[2];
     endSq[0] = way == 0 ? &next[3] : &next[0];
     endSq[1] = way == 0 ? &next[2] : &next[1];
-    ultraBreachEnds(endSq, mx, my, way, hashSquare(mx, my, 1543u), standing,
-                    endY, flat);
-    breachChoices(&lot, endSq, standing);
+    ultraBreachEnds(om, endSq, mx, my, way, hashSquare(mx, my, 1543u),
+                    standing, endY, flat);
+    breachChoices(&lot, om, endSq, way, standing);
     pieceAt(&pl, way == 0 ? 0 : 1, baseY, lowY, &lot, tint);
     pl.rims = true;
     pl.rimWest = endY[0];
