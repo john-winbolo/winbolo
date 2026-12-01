@@ -55,9 +55,9 @@
 #define PREVIEW3D_SETTLED     3
 /* The view builds a chunk of ground in the frame that first draws it, and
  * a whole map is every chunk at once: far too much for one frame. So the
- * preview's view builds new ground for no more than this long a frame
- * (scene3dViewSetBuildBudget) and the rest in the frames after, while the
- * host shows its flat picture. */
+ * preview's view builds new ground on its builder's threads, and on this
+ * one for no more than this long a frame (scene3dViewSetBuildBudget), and
+ * the rest in the frames after, while the host shows its flat picture. */
 #define PREVIEW3D_BUILD_MS    6.0f
 /* A still picture is drawn again only this often: the camera has not moved
  * for PREVIEW3D_STILL_MS (the view eases it for a moment after each move)

@@ -1237,10 +1237,16 @@ static void viewFeed3d(MapPreviewView *v) {
             } else {
                 tile = viewCalcGround(v, bx, by);
             }
+            /* The mines the map was laid with, as the map editor's 3D view
+               shows them; not the ring the game mines round the edge, which
+               would put a mine on every one of some nineteen thousand
+               squares of open sea and take seconds to build. */
+            BYTE raw = clientMapPreviewGetTerrain(v->preview, bx, by);
+            bool mined = raw >= MINE_START && raw <= MINE_END;
             om->tile[x][y] = tile;
             om->under[x][y] = under;
             om->flags[x][y] = (BYTE)(OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT |
-                (clientMapPreviewIsMine(v->preview, bx, by) ? OVERVIEW_F_MINE : 0));
+                (mined ? OVERVIEW_F_MINE : 0));
         }
     }
     int box[4];

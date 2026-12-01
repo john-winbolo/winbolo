@@ -208,11 +208,14 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
  * nothing built yet, which is otherwise built in the frame that first draws
  * it, however much of it there is: past that, the rest of it is left out of
  * the picture and built in the frames after, at least one chunk a frame.
- * 0, the default, is no limit. For a host that does not show a picture
- * until its ground is all there (a map preview). */
+ * With a limit, such ground is also handed to the ground builder's threads
+ * while they have room, and what they finish is uploaded for as long as the
+ * limit allows. 0, the default, is no limit. For a host that does not show
+ * a picture until its ground is all there (a map preview). */
 void scene3dViewSetBuildBudget(Scene3dView *v, float ms);
 /* How many chunks in reach the last frame left to a later one by that
- * budget: 0 once the ground in the picture is all built. */
+ * budget, or still being built on the builder's threads: 0 once the ground
+ * in the picture is all built. */
 int scene3dViewChunksWaiting(const Scene3dView *v);
 
 /* How far the eye stands from what it looks at, as a multiple of the rig's

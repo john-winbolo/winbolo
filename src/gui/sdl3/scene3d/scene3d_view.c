@@ -1657,21 +1657,40 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
 
 /* Builds the chunk if it has nothing built yet, here and now, or, when it
  * is one to build again in this frame, starts it being built on the ground
- * builder's threads; and says whether there is anything of it to draw. */
+ * builder's threads; and says whether there is anything of it to draw.
+ * With a build budget (scene3dViewSetBuildBudget), a chunk with nothing
+ * built yet is handed to the builder's threads while they have room, and
+ * built here only while this frame's budget lasts. */
 static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
                            const uint8_t *heights, int cx, int cy,
                            bool mayRebuild) {
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   Scene3dGroundStyle style = v->groundTiles ? SCENE3D_GROUND_STYLE_TILES
                                             : SCENE3D_GROUND_STYLE_PAINTED;
-  if (v->dirty[index] && v->chunk[index] == NULL && !v->building[index] &&
-      v->buildBudgetNs > 0 && v->buildsThisFrame > 0 &&
+  bool first = v->dirty[index] && v->chunk[index] == NULL &&
+               !v->building[index];
+  if (v->chunk[index] == NULL && v->building[index]) {
+    /* Its first build is on the builder's threads. */
+    v->statWaiting++;
+    return false;
+  }
+  if (first && v->buildBudgetNs > 0 &&
+      scene3dGroundBuilderThreads(v->builder) > 0 &&
+      scene3dGroundBuilderStart(v->builder, v->seen, om,
+                                v->haveAtlas ? &v->atlas : NULL, heights, cx,
+                                cy, style, true)) {
+    v->building[index] = 1;
+    v->dirty[index] = 0;
+    v->statWaiting++;
+    return false;
+  }
+  if (first && v->buildBudgetNs > 0 && v->buildsThisFrame > 0 &&
       SDL_GetTicksNS() - v->buildFrameNs > v->buildBudgetNs) {
     /* Over this frame's budget: built in a later frame. */
     v->statWaiting++;
     return false;
   }
-  if (v->dirty[index] && v->chunk[index] == NULL && !v->building[index]) {
+  if (first) {
     v->buildsThisFrame++;
     scene3dMeshClear(&v->scratch);
     if (scene3dGroundBuilderBuildNow(v->builder, v->seen, &v->scratch,
@@ -1706,17 +1725,36 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
 }
 
 /* Uploads the chunks the ground builder has finished, in the order they
- * were started, until VIEW_TAKE_NS has gone; a mesh that came out the same
- * as the one it replaces is left as it is. A build that wanted a model the
- * builder lacked, or ran out of memory, leaves its chunk to be built
- * again. */
+ * were started, until VIEW_TAKE_NS has gone, or with a build budget until
+ * that much of the frame has; a mesh that came out the same as the one it
+ * replaces is left as it is, and a chunk with nothing built yet gets its
+ * first. A build that wanted a model the builder lacked, or ran out of
+ * memory, leaves its chunk to be built again. */
 static void viewTakeChunks(Scene3dView *v) {
   Uint64 began = SDL_GetTicksNS();
   Scene3dGroundBuilt *built;
   while ((built = scene3dGroundBuilderTake(v->builder)) != NULL) {
     int index = SCENE3D_CHUNK_INDEX(built->chunkX, built->chunkY);
     v->building[index] = 0;
-    if (!built->ok || v->chunk[index] == NULL) {
+    if (built->ok && v->chunk[index] == NULL) {
+      v->chunk[index] = scene3dGpuMeshCreateOrdered(
+          v->gpu, &built->mesh, (Scene3dGpuMeshOrder *)built->meshPrepared);
+      built->meshPrepared = NULL;
+      v->chunkHash[index] = built->meshHash;
+      v->chunkHashKnown[index] = v->chunk[index] != NULL;
+      if (v->chunk[index] == NULL) {
+        v->dirty[index] = 1;
+      } else {
+        viewSetChunkImages(v, &v->chunkImages[index], &built->images,
+                           built->imageHash, built->imagePrepared);
+        v->chunkBuilds++;
+        scene3dChimneySmokeSetChunk(&v->chimneys, index,
+                                    (const float (*)[3])built->images.smoke,
+                                    built->images.smokeCount);
+        scene3dOverlayGroundChanged(&v->overlay, index);
+      }
+      v->buildsThisFrame++;
+    } else if (!built->ok || v->chunk[index] == NULL) {
       v->dirty[index] = 1;
     } else {
       if (!v->chunkHashKnown[index] ||
@@ -1736,7 +1774,9 @@ static void viewTakeChunks(Scene3dView *v) {
       scene3dOverlayGroundChanged(&v->overlay, index);
     }
     scene3dGroundBuilderGive(v->builder, built);
-    if (SDL_GetTicksNS() - began > VIEW_TAKE_NS) {
+    Uint64 now = SDL_GetTicksNS();
+    if (v->buildBudgetNs > 0 ? now - v->buildFrameNs > v->buildBudgetNs
+                             : now - began > VIEW_TAKE_NS) {
       break;
     }
   }
