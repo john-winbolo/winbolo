@@ -71,10 +71,12 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_MIN_ZOOM 1
 #define ME_MAX_ZOOM 16
 #define ME_SCROLL_SPEED 4
-/* Ceiling on how large the tile atlas is rasterized. At 4 the sheet is
-   1984x704 (5.6MB) and one rebuild rasterizes 307 SVGs; past that the extra
-   detail is beyond what the eye gets back out of a magnified tile. */
-#define ME_ATLAS_MAX_SCALE 4
+/* Ceiling on how large the tile atlas is rasterized. At 8 the sheet is
+   3968x1408 (about 22MB as RGBA) and one rebuild rasterizes 307 SVGs. With
+   the cap at 8 every zoom step from 1 to 8 gets an atlas at its own size, so
+   none of them falls back to a coarse atlas magnified. 8 is also the largest
+   image size a skin may supply (SKIN_DENSITY_MAX in tileloader.h). */
+#define ME_ATLAS_MAX_SCALE 8
 #define ME_MAX_RECENT_FILES 10
 #define ME_FILL_LIMIT 65536
 
@@ -1225,7 +1227,7 @@ static float meScreenTilePixels(const MapEditorState *ed) {
 /* Atlas scale to rasterize at for a given render zoom. Capped, and reduced to
    a divisor of the render zoom: whatever the atlas does not supply is made up
    by magnifying it, and only a whole-number ratio magnifies evenly. A render
-   zoom of 6 takes a 3x atlas doubled, not a 4x atlas at 1.5:1. */
+   zoom of 9 takes a 3x atlas tripled, not an 8x atlas at 1.125:1. */
 static int meAtlasScaleFor(int renderZoom) {
     int s = (renderZoom > ME_ATLAS_MAX_SCALE) ? ME_ATLAS_MAX_SCALE : renderZoom;
     while (s > 1 && (renderZoom % s) != 0) s--;
