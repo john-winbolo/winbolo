@@ -1583,31 +1583,16 @@ BYTE lv_drawSetup(void) {
     }
 
     /* The same choice the game client makes at its own start-up: SDL's GPU
-       2D renderer with WINBOLO_GPU_RENDERER=1, which is what the 3D view
-       needs, and the default renderer otherwise or where no GPU device can
-       be made. */
+       2D renderer, which is what the 3D view draws through, in a build that
+       has the 3D view or when WINBOLO_GPU_RENDERER=1 asks for it, and the
+       default renderer when WINBOLO_GPU_RENDERER=0 refuses it or where no
+       GPU device can be made. Making it at every start lets F3 turn the 3D
+       view on at any time. */
     {
         bool fellBack = false;
         bool wanted = gpuRendererEnvWanted();
 #if defined(LV_SCENE3D)
-        /* The 3D view draws with the GPU renderer's device, so a viewer
-           asked to start with it (the Options menu) and one whose 3D View
-           setting is on, the game's, which the viewer opens in, get that
-           renderer without the variable. */
-        {
-            static const char *const where[][2] = {
-                { "LOGVIEWER", "3D View Renderer" },
-                { "WINDOW", "3D View" },
-            };
-            size_t i;
-            for (i = 0; i < sizeof(where) / sizeof(where[0]); i++) {
-                char value[16];
-                value[0] = '\0';
-                lv_platform_config_get_string(where[i][0], where[i][1], "No", value,
-                                              sizeof(value));
-                if (value[0] == 'Y' || value[0] == 'y') wanted = true;
-            }
-        }
+        if (!gpuRendererEnvRefused()) wanted = true;
 #endif
         sdlRenderer = gpuRendererCreate(sdlWindow, wanted, NULL, &fellBack);
         if (fellBack) {

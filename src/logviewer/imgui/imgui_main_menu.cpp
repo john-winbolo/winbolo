@@ -858,23 +858,6 @@ int lv_imgui_main_menu_bar(void) {
                 clicked = 1;
             }
             sep.end();
-#if defined(LV_SCENE3D)
-            if (!lv_view3dAvailable() && s_lv->ownsWindow) {
-                /* The viewer is on the plain renderer, which cannot draw the
-                   3D view: the item asks for the other one at the next
-                   start. */
-                const bool asked = lv_platform_config_get_bool("LOGVIEWER", "3D View Renderer", 0) != 0;
-                sep.item();
-                if (ImGui::MenuItem("3D View (from the next start)", nullptr, asked)) {
-                    lv_platform_config_set_bool("LOGVIEWER", "3D View Renderer", asked ? 0 : 1);
-                    /* The game's own 3D View setting, which the viewer opens
-                       in (view3d_setting.h). */
-                    view3dSettingSet(!asked);
-                    lv_platform_config_save();
-                    clicked = 1;
-                }
-            }
-#endif
             if (lv_view3dAvailable()) {
                 sep.item();
 #if defined(LV_SCENE3D)
