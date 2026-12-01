@@ -352,6 +352,7 @@ static void gameFrontSetDefaultKeys(keyItems *keys) {
   keys->kiQuickMine    = DEFAULT_QUICKMINE;
   keys->kiPushToTalk   = DEFAULT_PUSHTOTALK;
   keys->kiMuteMic      = DEFAULT_MUTEMIC;
+  keys->kiPause        = DEFAULT_PAUSE;
   /* Smart-ping chord slots. The web client runs the same pie menu as the
      desktop (ping_overlay.cpp is in the wasm build and shared sdl3imgui.cpp
      drives it), so it starts on the same chords: Ctrl and Alt with the right
@@ -1636,6 +1637,7 @@ void gameFrontPutPrefs(keyItems *keys) {
   wasmPrefsSetInt("KEYS", "Quick Wall",     keys->kiQuickWall);
   wasmPrefsSetInt("KEYS", "Quick Pillbox",  keys->kiQuickPillbox);
   wasmPrefsSetInt("KEYS", "Quick Mine",     keys->kiQuickMine);
+  wasmPrefsSetInt("KEYS", "Pause",          keys->kiPause);
   wasmPrefsSetInt("KEYS", "Ping 1",         keys->kiPing[0]);
   wasmPrefsSetInt("KEYS", "Ping 2",         keys->kiPing[1]);
   wasmPrefsSetInt("KEYS", "Ping 3",         keys->kiPing[2]);

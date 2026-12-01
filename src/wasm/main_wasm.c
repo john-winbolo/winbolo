@@ -1299,6 +1299,7 @@ void wasmApplyJoinPrefs(const char *prefsJson, int len) {
     keys.kiQuickWall    = prefInt(k, "Quick Wall",     keys.kiQuickWall);
     keys.kiQuickPillbox = prefInt(k, "Quick Pillbox",  keys.kiQuickPillbox);
     keys.kiQuickMine    = prefInt(k, "Quick Mine",     keys.kiQuickMine);
+    keys.kiPause        = prefInt(k, "Pause",          keys.kiPause);
     keys.kiPing[0]      = prefInt(k, "Ping 1",         keys.kiPing[0]);
     keys.kiPing[1]      = prefInt(k, "Ping 2",         keys.kiPing[1]);
     keys.kiPing[2]      = prefInt(k, "Ping 3",         keys.kiPing[2]);

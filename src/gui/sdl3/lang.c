@@ -2365,6 +2365,9 @@ static const LangEntry langTable[] = {
     /* Key setup — self-mute binding */
     {2059, "Mute microphone"},
 
+    /* Key setup — pause game binding */
+    {4007, "Pause Game"},
+
     /* Voice settings — which microphone and which speakers voice uses */
     {2060, "Microphone"},
     {2061, "Playback device"},

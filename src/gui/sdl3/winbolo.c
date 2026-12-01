@@ -247,6 +247,7 @@ static void windowRunGameTick(ClientSim *cs);
 static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
+void windowUserPause(ClientSim *cs, bool active);
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
 
@@ -943,6 +944,9 @@ int main(int argc, char *argv[]) {
     }
 
     finishedLoop = TRUE;
+
+    /* The player's own pause left on would stop the next game's ticks. */
+    windowUserPause(NULL, false);
 
     /* Release the remote talkers with the game they belong to — player
      * numbers are handed out afresh next time, so a stale decoder would be
