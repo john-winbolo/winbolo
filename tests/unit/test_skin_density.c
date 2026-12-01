@@ -490,3 +490,25 @@ int run_skin_density_scan(void) {
     if (rc != 0) return rc;
     return checkSheetOnlySkin(iBare);
 }
+
+/* The scale a view builds its tile sheet at for a draw zoom: the zoom itself
+   up to TILE_ATLAS_MAX_SCALE, then the largest divisor of the zoom no greater
+   than that, and never below 1. */
+int run_tile_atlas_scale_for(void) {
+    static const struct { int zoom, scale; } kCases[] = {
+        { 1, 1 }, { 2, 2 }, { 3, 3 }, { 4, 4 }, { 5, 5 },
+        { 6, 6 }, { 7, 7 }, { 8, 8 }, { 9, 3 }, { 10, 5 },
+        { 12, 6 }, { 14, 7 }, { 16, 8 }, { 18, 6 }, { 20, 5 },
+        { 0, 1 }, { -1, 1 }, { -16, 1 }
+    };
+    UT_ASSERT_MSG(TILE_ATLAS_MAX_SCALE == 8,
+                  "TILE_ATLAS_MAX_SCALE is %d; the cases below assume 8",
+                  TILE_ATLAS_MAX_SCALE);
+    for (int i = 0; i < (int)(sizeof(kCases) / sizeof(kCases[0])); i++) {
+        int got = tileLoaderAtlasScaleFor(kCases[i].zoom);
+        UT_ASSERT_MSG(got == kCases[i].scale,
+                      "draw zoom %d gave sheet scale %d, expected %d",
+                      kCases[i].zoom, got, kCases[i].scale);
+    }
+    return 0;
+}

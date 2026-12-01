@@ -46,6 +46,16 @@
 BOLO_STATIC_ASSERT(TILE_MAP_COUNT <= SKIN_DENSITY_MAX_SPRITES,
                    tile_map_fits_skin_density_info);
 
+/* The sheet scale cap is the largest skin density (see tileloader.h). */
+BOLO_STATIC_ASSERT(TILE_ATLAS_MAX_SCALE == SKIN_DENSITY_MAX,
+                   tile_atlas_cap_is_skin_density_max);
+
+int tileLoaderAtlasScaleFor(int drawZoom) {
+    int s = (drawZoom > TILE_ATLAS_MAX_SCALE) ? TILE_ATLAS_MAX_SCALE : drawZoom;
+    while (s > 1 && (drawZoom % s) != 0) s--;
+    return (s < 1) ? 1 : s;
+}
+
 /* HUD art: the menu indents, the status pane items, the gunsight, the
  * mouse square, the status tank icon, the transparent tank and the static
  * screen.  These are left out of the per-density coverage count, so a skin
