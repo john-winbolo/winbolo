@@ -40,12 +40,15 @@
  *  but for scene3dViewCreate, which a host may call on a
  *  thread of its own.
  *
- *  What the views in a process share: one Scene3dSkin for
- *  each skin (scene3dViewSetSkinModels), and for each
- *  skin, look and device one table of uploaded models and
- *  the textures of the skin's images. Each view holds what
- *  it uses and the last to let go of a thing destroys it,
- *  so a second view reads and uploads none of them again.
+ *  What the views in a process share: one set of the
+ *  drawer's shaders and pipelines for each GPU device
+ *  (scene3dGpuCreate), one Scene3dSkin for each skin
+ *  (scene3dViewSetSkinModels), and for each skin, look and
+ *  device one table of uploaded models and the textures of
+ *  the skin's images. Each view holds what it uses and the
+ *  last to let go of a thing destroys it, so a second view
+ *  is quick to make and costs little more memory than its
+ *  own ground and pictures.
  *********************************************************/
 
 #ifndef SCENE3D_VIEW_H
@@ -151,6 +154,12 @@ void scene3dViewSetSkinModels(Scene3dView *v,
                               const struct Scene3dSkinProvider *provider,
                               uint64_t share);
 
+/* While keep is set, what the views made on device share that takes long to
+ * make (the drawer's shaders and pipelines, scene3dGpuKeepShared) stays made
+ * after the last view on it is destroyed, so that the next view made there
+ * is quick. A host that owns the device and makes views on it now and then
+ * sets it, and clears it before it destroys the device. */
+void scene3dViewKeepDevice(struct SDL_GPUDevice *device, bool keep);
 
 /* The colours of the world (scene3d_look.h): the sky, the light, the haze,
  * the water and the ground. Copied. NULL, or a look that gives nothing, is

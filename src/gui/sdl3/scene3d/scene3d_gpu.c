@@ -439,6 +439,11 @@ static const Uint32 kShadowSize[SCENE3D_SHADOW_SIZES] = {1024, 2048, 4096};
 
 struct Scene3dGpu {
   SDL_GPUDevice           *device;
+  /* The device's shaders' pipelines, samplers, white texture and formats
+   * below are this one's (Scene3dGpuShared): every drawer on the device for
+   * the same sample count reads the same ones, and none owns them. NULL in
+   * the one that does, which is that record's own. */
+  struct Scene3dGpuShared *shared;
   /* [0] draws straight into the picture, [1] into the bright image a
    * finished frame starts as. */
   SDL_GPUGraphicsPipeline *pipelines[2][SCENE3D_PIPELINE_COUNT];
@@ -1104,11 +1109,9 @@ static SDL_GPUGraphicsPipeline *scene3dCreatePipeline(
   return pipeline;
 }
 
-Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
-  if (device == NULL) {
-    return NULL;
-  }
-
+/* Makes a drawer with shaders, pipelines and samplers of its own: what a
+ * Scene3dGpuShared holds for every drawer on its device. */
+static Scene3dGpu *scene3dGpuBuild(SDL_GPUDevice *device, int msaaSamples) {
   SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
   SDL_GPUShaderFormat format;
   if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
@@ -1330,9 +1333,6 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
                         1, 1, 0, NULL) &&
           scene3dUpload(gpu, whitePixel, sizeof whitePixel, NULL,
                         gpu->groundNone, 1, 1, 0, NULL));
-    for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
-      gpu->groundLayer[i / 4][i % 4] = -1.0f;
-    }
     if (!ok) {
       SDL_LogError(SDL_LOG_CATEGORY_RENDER, "scene3d: samplers: %s",
                    SDL_GetError());
@@ -1346,10 +1346,28 @@ Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
   return gpu;
 }
 
-void scene3dGpuDestroy(Scene3dGpu *gpu) {
-  if (gpu == NULL) {
-    return;
+/* What a drawer made for itself: its frames' images, buffers and lists. */
+static void scene3dGpuReleaseOwn(Scene3dGpu *gpu) {
+  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
+  scene3dGpuTextureDestroy(gpu, gpu->litMap);
+  scene3dGpuTextureDestroy(gpu, gpu->skyImages[0]);
+  scene3dGpuTextureDestroy(gpu, gpu->skyImages[1]);
+  for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
+    SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
   }
+  scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
+  SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
+  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
+  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
+  SDL_free(gpu->batchVerts);
+  SDL_free(gpu->kept);
+  SDL_free(gpu->groups);
+  SDL_free(gpu->thinned);
+}
+
+/* What scene3dGpuBuild made, which a Scene3dGpuShared lends to the drawers
+ * on its device. */
+static void scene3dGpuReleaseBuilt(Scene3dGpu *gpu) {
   for (int i = 0; i < SCENE3D_PIPELINE_COUNT; i++) {
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[0][i]);
     SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->pipelines[1][i]);
@@ -1364,28 +1382,274 @@ void scene3dGpuDestroy(Scene3dGpu *gpu) {
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->finalPipeline);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->softPipeline);
   SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->contactPipeline);
+  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerNearest);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerLinear);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerAtlas);
   SDL_ReleaseGPUSampler(gpu->device, gpu->samplerModel);
   SDL_ReleaseGPUTexture(gpu->device, gpu->white);
   SDL_ReleaseGPUTexture(gpu->device, gpu->groundNone);
-  SDL_ReleaseGPUTexture(gpu->device, gpu->groundImages);
-  scene3dGpuTextureDestroy(gpu, gpu->litMap);
-  scene3dGpuTextureDestroy(gpu, gpu->skyImages[0]);
-  scene3dGpuTextureDestroy(gpu, gpu->skyImages[1]);
-  SDL_ReleaseGPUGraphicsPipeline(gpu->device, gpu->shadowPipeline);
-  for (int i = 0; i < SCENE3D_SHADOW_SIZES; i++) {
-    SDL_ReleaseGPUTexture(gpu->device, gpu->shadowMaps[i]);
+}
+
+/* ---- what the drawers on one device share ---- */
+
+/* The shaders' pipelines, samplers and white textures of one device for one
+ * sample count, made by the first drawer on it and lent to every other: they
+ * take seconds to make on some drivers and are the same for all. Each list
+ * entry is held by its drawers and goes with the last of them, unless its
+ * device is kept (scene3dGpuKeepShared), when it stays for the next. */
+typedef struct Scene3dGpuShared {
+  SDL_GPUDevice           *device;
+  int                      asked;    /* the msaaSamples it was made for */
+  int                      holders;
+  bool                     building; /* the first holder is making them,
+                                        with no lock held */
+  Scene3dGpu              *built;    /* scene3dGpuBuild's, which owns them;
+                                        NULL while building, or where they
+                                        could not be made */
+  struct Scene3dGpuShared *next;
+} Scene3dGpuShared;
+
+/* The most devices kept at once: a process has a window or two. */
+#define SCENE3D_GPU_KEPT_MAX 8
+
+static Scene3dGpuShared *gShared = NULL;
+static SDL_GPUDevice    *gSharedKept[SCENE3D_GPU_KEPT_MAX];
+/* Signalled when an entry has been built, or could not be. */
+static SDL_Condition    *gSharedBuilt = NULL;
+
+/* The lock over gShared and gSharedKept, made the first time it is wanted:
+ * a drawer may be made on a thread other than the one that draws
+ * (map_preview_3d.c makes its view on a thread of its own). */
+static SDL_Mutex *scene3dSharedLock(void) {
+  static SDL_Mutex   *lock = NULL;
+  static SDL_SpinLock making = 0;
+  SDL_LockSpinlock(&making);
+  if (lock == NULL) {
+    lock = SDL_CreateMutex();
+    gSharedBuilt = SDL_CreateCondition();
   }
-  scene3dGpuMeshDestroy(gpu, gpu->marksMesh);
-  SDL_ReleaseGPUBuffer(gpu->device, gpu->batchBuffer);
-  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->transfer);
-  SDL_ReleaseGPUTransferBuffer(gpu->device, gpu->batchTransfer);
-  SDL_free(gpu->batchVerts);
-  SDL_free(gpu->kept);
-  SDL_free(gpu->groups);
-  SDL_free(gpu->thinned);
+  SDL_UnlockSpinlock(&making);
+  return lock;
+}
+
+/* Whether device is kept. The caller holds the lock. */
+static bool scene3dSharedKept(const SDL_GPUDevice *device) {
+  for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
+    if (gSharedKept[i] == device) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Takes s out of the list. The caller holds the lock. */
+static void scene3dSharedUnlink(Scene3dGpuShared *s) {
+  for (Scene3dGpuShared **at = &gShared; *at != NULL; at = &(*at)->next) {
+    if (*at == s) {
+      *at = s->next;
+      return;
+    }
+  }
+}
+
+/* Takes s out of the list where nothing holds it and its device is not
+ * kept, and hands it back to be freed once the lock is let go of; NULL
+ * otherwise. The caller holds the lock. */
+static Scene3dGpuShared *scene3dSharedUnlinkIdle(Scene3dGpuShared *s) {
+  if (s->holders > 0 || scene3dSharedKept(s->device)) {
+    return NULL;
+  }
+  scene3dSharedUnlink(s);
+  return s;
+}
+
+static void scene3dSharedFree(Scene3dGpuShared *s) {
+  if (s == NULL) {
+    return;
+  }
+  if (s->built != NULL) {
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: the device's shared pipelines let go of");
+    scene3dGpuReleaseOwn(s->built);
+    scene3dGpuReleaseBuilt(s->built);
+    SDL_free(s->built);
+  }
+  SDL_free(s);
+}
+
+/* The entry for device and msaaSamples, made now where there is none, with
+ * one more holder. NULL where it cannot be made. The making is done with no
+ * lock held, so that a drawer let go of on another thread meanwhile is not
+ * kept waiting; a second drawer made for the same entry meanwhile waits for
+ * it and does not make its own. */
+static Scene3dGpuShared *scene3dSharedHold(SDL_GPUDevice *device,
+                                           int msaaSamples) {
+  SDL_Mutex *lock = scene3dSharedLock();
+  Scene3dGpuShared *s, *gone = NULL;
+  SDL_LockMutex(lock);
+  for (s = gShared; s != NULL; s = s->next) {
+    if (s->device == device && s->asked == msaaSamples) {
+      break;
+    }
+  }
+  if (s != NULL) {
+    s->holders++;
+    while (s->building) {
+      SDL_WaitCondition(gSharedBuilt, lock);
+    }
+    if (s->built == NULL) {
+      /* The first could not make them; it took the entry out of the
+       * list, and the last to let go of it frees it. */
+      if (--s->holders <= 0) {
+        gone = s;
+      }
+      s = NULL;
+    }
+    SDL_UnlockMutex(lock);
+    scene3dSharedFree(gone);
+    return s;
+  }
+  s = SDL_calloc(1, sizeof *s);
+  if (s == NULL) {
+    SDL_UnlockMutex(lock);
+    return NULL;
+  }
+  s->device = device;
+  s->asked = msaaSamples;
+  s->holders = 1;
+  s->building = true;
+  s->next = gShared;
+  gShared = s;
+  SDL_UnlockMutex(lock);
+
+  Uint64 began = SDL_GetTicksNS();
+  Scene3dGpu *built = scene3dGpuBuild(device, msaaSamples);
+  if (built != NULL) {
+    SDL_LogDebug(SDL_LOG_CATEGORY_RENDER,
+                 "scene3d: the device's pipelines made in %.1f ms",
+                 (double)(SDL_GetTicksNS() - began) / 1.0e6);
+  }
+
+  SDL_LockMutex(lock);
+  s->built = built;
+  s->building = false;
+  if (built == NULL) {
+    scene3dSharedUnlink(s);
+    if (--s->holders <= 0) {
+      gone = s;
+    }
+  }
+  SDL_BroadcastCondition(gSharedBuilt);
+  SDL_UnlockMutex(lock);
+  if (built == NULL) {
+    scene3dSharedFree(gone);
+    return NULL;
+  }
+  return s;
+}
+
+static void scene3dSharedLetGo(Scene3dGpuShared *s) {
+  SDL_Mutex *lock = scene3dSharedLock();
+  Scene3dGpuShared *idle;
+  SDL_LockMutex(lock);
+  s->holders--;
+  idle = scene3dSharedUnlinkIdle(s);
+  SDL_UnlockMutex(lock);
+  scene3dSharedFree(idle);
+}
+
+void scene3dGpuKeepShared(SDL_GPUDevice *device, bool keep) {
+  SDL_Mutex *lock;
+  Scene3dGpuShared *idle[SCENE3D_GPU_KEPT_MAX];
+  int idleCount = 0;
+  if (device == NULL) {
+    return;
+  }
+  lock = scene3dSharedLock();
+  SDL_LockMutex(lock);
+  for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
+    if (gSharedKept[i] == device) {
+      gSharedKept[i] = NULL;
+    }
+  }
+  if (keep) {
+    for (int i = 0; i < SCENE3D_GPU_KEPT_MAX; i++) {
+      if (gSharedKept[i] == NULL) {
+        gSharedKept[i] = device;
+        break;
+      }
+    }
+  } else {
+    Scene3dGpuShared *s = gShared;
+    while (s != NULL && idleCount < SCENE3D_GPU_KEPT_MAX) {
+      Scene3dGpuShared *next = s->next;
+      if (s->device == device) {
+        Scene3dGpuShared *gone = scene3dSharedUnlinkIdle(s);
+        if (gone != NULL) {
+          idle[idleCount++] = gone;
+        }
+      }
+      s = next;
+    }
+  }
+  SDL_UnlockMutex(lock);
+  for (int i = 0; i < idleCount; i++) {
+    scene3dSharedFree(idle[i]);
+  }
+}
+
+Scene3dGpu *scene3dGpuCreate(SDL_GPUDevice *device, int msaaSamples) {
+  if (device == NULL) {
+    return NULL;
+  }
+  Scene3dGpuShared *s = scene3dSharedHold(device, msaaSamples);
+  if (s == NULL) {
+    return NULL;
+  }
+  Scene3dGpu *gpu = SDL_calloc(1, sizeof *gpu);
+  if (gpu == NULL) {
+    scene3dSharedLetGo(s);
+    return NULL;
+  }
+  const Scene3dGpu *built = s->built;
+  gpu->device = device;
+  gpu->shared = s;
+  SDL_memcpy(gpu->pipelines, built->pipelines, sizeof gpu->pipelines);
+  SDL_memcpy(gpu->skyPipelines, built->skyPipelines, sizeof gpu->skyPipelines);
+  gpu->bloomPipeline = built->bloomPipeline;
+  gpu->finalPipeline = built->finalPipeline;
+  gpu->softPipeline = built->softPipeline;
+  gpu->contactPipeline = built->contactPipeline;
+  SDL_memcpy(gpu->thinPipelines, built->thinPipelines,
+             sizeof gpu->thinPipelines);
+  gpu->shadowPipeline = built->shadowPipeline;
+  gpu->samplerNearest = built->samplerNearest;
+  gpu->samplerLinear = built->samplerLinear;
+  gpu->samplerAtlas = built->samplerAtlas;
+  gpu->samplerModel = built->samplerModel;
+  gpu->white = built->white;
+  gpu->groundNone = built->groundNone;
+  gpu->shadowFormat = built->shadowFormat;
+  gpu->depthFormat = built->depthFormat;
+  gpu->sampleCount = built->sampleCount;
+  gpu->forcedQuality = built->forcedQuality;
+  for (int i = 0; i < SCENE3D_GPU_SURFACE_ROWS * 4; i++) {
+    gpu->groundLayer[i / 4][i % 4] = -1.0f;
+  }
+  return gpu;
+}
+
+void scene3dGpuDestroy(Scene3dGpu *gpu) {
+  if (gpu == NULL) {
+    return;
+  }
+  scene3dGpuReleaseOwn(gpu);
+  if (gpu->shared != NULL) {
+    scene3dSharedLetGo(gpu->shared);
+  } else {
+    scene3dGpuReleaseBuilt(gpu);
+  }
   SDL_free(gpu);
 }
 

@@ -771,6 +771,10 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
 static void viewDropBeams(Scene3dView *v);
 static void viewDropModels(Scene3dView *v);
 
+void scene3dViewKeepDevice(SDL_GPUDevice *device, bool keep) {
+  scene3dGpuKeepShared(device, keep);
+}
+
 void scene3dViewDestroy(Scene3dView *v) {
   if (v == NULL) {
     return;

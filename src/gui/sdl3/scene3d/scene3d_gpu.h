@@ -51,7 +51,8 @@
  *  quality.
  *
  *  Every call here belongs on the thread that created the
- *  device. Failures are logged through SDL_LogError.
+ *  device, but for scene3dGpuCreate and scene3dGpuDestroy.
+ *  Failures are logged through SDL_LogError.
  *********************************************************/
 
 #ifndef SCENE3D_GPU_H
@@ -436,12 +437,26 @@ typedef struct Scene3dGpuDraw {
  * placed by the same (scene3d_swell.h). */
 float scene3dGpuClock(float frameTime);
 
-/* Builds the shaders, pipelines and samplers on a device the caller owns and
- * keeps alive until scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is
- * lowered to what the device supports. NULL when the device takes none of
- * the shader formats this module carries (SPIR-V, DXIL and MSL). */
+/* A drawer on a device the caller owns and keeps alive until
+ * scene3dGpuDestroy. msaaSamples is 1, 2, 4 or 8 and is lowered to what the
+ * device supports. NULL when the device takes none of the shader formats
+ * this module carries (SPIR-V, DXIL and MSL).
+ *
+ * The shaders, pipelines and samplers are the device's, not the drawer's:
+ * the first drawer made on a device for a sample count builds them, which
+ * takes seconds on some drivers, and every other drawer made on it for that
+ * count while one is alive uses the same ones. They go with the last of
+ * those drawers, unless the device is kept (scene3dGpuKeepShared). Drawers
+ * may be made and destroyed on any thread; a second made while the first is
+ * still building them waits for it. */
 Scene3dGpu *scene3dGpuCreate(struct SDL_GPUDevice *device, int msaaSamples);
 void scene3dGpuDestroy(Scene3dGpu *gpu);
+
+/* While keep is set, a device's shaders, pipelines and samplers stay made
+ * after its last drawer is destroyed, so that the next drawer made on it is
+ * quick. Cleared, they go with its last drawer, at once where it has none.
+ * A caller that keeps a device clears it before it destroys the device. */
+void scene3dGpuKeepShared(struct SDL_GPUDevice *device, bool keep);
 
 /* The sample count in use after the device's limits were applied. */
 int scene3dGpuSamples(const Scene3dGpu *gpu);

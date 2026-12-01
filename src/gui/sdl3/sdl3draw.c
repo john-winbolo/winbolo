@@ -2174,6 +2174,13 @@ static SDL_Renderer *sdl3DrawCreateRenderer(SDL_Window *window) {
                 "sdl3DrawSetup: GPU renderer on the %s driver",
                 SDL_GetGPUDeviceDriver(gGpuDevice));
   }
+#if defined(WINBOLO_SCENE3D)
+  /* The window's 3D views come and go (the menu's background game, the map
+     previews, the game's own), so what they share on the device is kept
+     between them: a view made after the last has gone is quick. Let go of
+     in sdl3DrawCleanup, before the renderer and its device go. */
+  if (gGpuDevice != NULL) scene3dViewKeepDevice(gGpuDevice, true);
+#endif
   return renderer;
 }
 
@@ -3131,7 +3138,8 @@ void sdl3DrawCleanup(void) {
   gOverviewSnapshot    = NULL;
   gOverviewPrepPending = FALSE;
 #if defined(WINBOLO_SCENE3D)
-  /* No view is left to share a skin's models. */
+  /* No view is left to share the device's pipelines or a skin's models. */
+  if (gGpuDevice != NULL) scene3dViewKeepDevice(gGpuDevice, false);
   scene3dSkinShareForgetKept();
 #endif
   if (gRenderer) {

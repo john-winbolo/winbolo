@@ -2075,6 +2075,9 @@ typedef struct Options {
                              it had a builder */
   int         groundThreads; /* the builder's threads, or -1 for as many as
                                 the game's view has */
+  int         drawers;    /* how many drawers are made on the device before
+                             the picture, each timed: the later ones share
+                             the first's pipelines */
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
   bool        playSmokeRun; /* in place of the play: the player's tank
@@ -2239,6 +2242,9 @@ static int usage(void) {
           "       frame's thread, as the view did before its builder;\n"
           "       --ground-threads N gives the builder N threads (0:\n"
           "       on the frame's thread, one a frame)\n"
+          "       --drawers N makes N drawers on the device, one after\n"
+          "       another, and prints how long each took: the first makes\n"
+          "       the device's pipelines and the rest share them\n"
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it\n"
@@ -2333,6 +2339,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playHits = false;
   o->syncChunks = false;
   o->groundThreads = -1;
+  o->drawers = 1;
   o->playAim = false;
   o->playSmokeRun = false;
   o->holdFire = false;
@@ -2682,6 +2689,9 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->frames = atoi(value);
     } else if (strcmp(arg, "--ground-threads") == 0) {
       o->groundThreads = atoi(value);
+    } else if (strcmp(arg, "--drawers") == 0) {
+      o->drawers = atoi(value);
+      if (o->drawers < 1 || o->drawers > 16) return false;
     } else if (strcmp(arg, "--worst") == 0) {
       o->worst = atoi(value) > 0 ? atoi(value) : 0;
     } else if (strcmp(arg, "--focus") == 0) {
@@ -5778,7 +5788,25 @@ int main(int argc, char **argv) {
          SDL_GetStringProperty(SDL_GetGPUDeviceProperties(device),
                                SDL_PROP_GPU_DEVICE_NAME_STRING, "?"));
 
-  Scene3dGpu *gpu = scene3dGpuCreate(device, o.msaa);
+  /* Each drawer made is timed. The first made on the device makes its
+   * pipelines; the others made while it lives share them, as the game's
+   * views do (--drawers). */
+  Scene3dGpu *gpu = NULL;
+  Scene3dGpu *more[16] = {NULL};
+  for (int i = 0; i < o.drawers; i++) {
+    Uint64 began = SDL_GetTicksNS();
+    Scene3dGpu *made = scene3dGpuCreate(device, o.msaa);
+    printf("drawer %d made in %.1f ms\n", i + 1,
+           (double)(SDL_GetTicksNS() - began) / 1.0e6);
+    if (i == 0) {
+      gpu = made;
+    } else {
+      more[i] = made;
+    }
+  }
+  for (int i = 1; i < o.drawers; i++) {
+    scene3dGpuDestroy(more[i]);
+  }
   Scene3dGpuTarget *target =
       gpu != NULL ? scene3dGpuTargetCreate(gpu, o.width, o.height) : NULL;
 
