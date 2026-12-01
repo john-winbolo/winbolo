@@ -32,7 +32,9 @@
  *  A skin change is noticed by the active source's serial
  *  (skinSourceSerial), as map_colours.c notices one, so a
  *  host calls scene3dSkinHostSync once a frame and is told
- *  nothing.
+ *  nothing. The serial is also the share every host's view
+ *  is given (scene3dViewSetSkinModels), so all the views of
+ *  the active skin read its files through one skin.
  *
  *  WINBOLO_DEBUG_SKIN3D set to a skin folder or archive
  *  takes the models and the colours from there in place of

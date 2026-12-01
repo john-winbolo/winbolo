@@ -66,6 +66,7 @@
 #include "scene3d/scene3d_handover.h"
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
+#include "scene3d/scene3d_skin_share.h"
 #endif
 #include "gpu_renderer.h"
 #include "../clientmutex.h"
@@ -3129,6 +3130,10 @@ void sdl3DrawCleanup(void) {
   overviewSnapshotDestroy(gOverviewSnapshot);
   gOverviewSnapshot    = NULL;
   gOverviewPrepPending = FALSE;
+#if defined(WINBOLO_SCENE3D)
+  /* No view is left to share a skin's models. */
+  scene3dSkinShareForgetKept();
+#endif
   if (gRenderer) {
     SDL_DestroyRenderer(gRenderer);
     gRenderer = NULL;

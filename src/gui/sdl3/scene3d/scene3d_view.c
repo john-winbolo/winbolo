@@ -50,6 +50,7 @@
 #include "scene3d_models.h"
 #include "scene3d_look.h"
 #include "scene3d_skin.h"
+#include "scene3d_skin_share.h"
 #include "scene3d_types.h"
 
 #define VIEW_MSAA            4
@@ -181,6 +182,27 @@ typedef struct ViewChunkImages {
                                                               with its maps,
                                                               or NULL */
 } ViewChunkImages;
+
+/* The models built from one skin share in one look, and the textures of
+ * the skin's images, on one GPU device: made by whichever view on the device
+ * wants one first and drawn by every view there that holds this, so that a
+ * second view of the same skin uploads nothing again. Held by each such view
+ * and let go of with the last of them, which destroys it all through its
+ * own drawer. The look is in `stamp`: the palette the built-in models are
+ * coloured from and the deck the skin's tank stands on its boat at. */
+typedef struct ViewShared {
+  Scene3dSkinShare  *share;
+  SDL_GPUDevice     *device;
+  uint32_t           stamp;
+  int                holders;
+  ViewModel          models[VIEW_MAX_MODELS];
+  int                modelCount;
+  /* models[slot[h] - 1] for a hash h of a model's key, 0 for none. */
+  uint16_t           modelSlot[VIEW_MODEL_SLOTS];
+  ViewTexture        textures[VIEW_MAX_TEXTURES];
+  int                textureCount;
+  struct ViewShared *next;
+} ViewShared;
 
 /* How many places round its owner a label may be given, and how many
  * rectangles of the picture a host may keep labels out of. */
@@ -316,10 +338,10 @@ struct Scene3dView {
    * (scene3d_chimney.h): the chimneys of the chunks as last built. */
   Scene3dChimneySmoke chimneys;
 
-  ViewModel models[VIEW_MAX_MODELS];
-  int       modelCount;
-  /* models[slot[h] - 1] for a hash h of a model's key, 0 for none. */
-  uint16_t  modelSlot[VIEW_MODEL_SLOTS];
+  /* The models and textures it draws with: the ones every view of its skin
+   * and look on its device shares (ViewShared), held from the first time
+   * one is wanted until the skin or the look changes. NULL until then. */
+  struct ViewShared *shared;
   /* The effects' models to build ahead of their first use
    * (scene3dEntitiesEffectModelsIn), for the quality and skin bursts they
    * were listed for, and how many of them have been built. */
@@ -328,17 +350,17 @@ struct Scene3dView {
   uint32_t        aheadQuality;
   bool            aheadBursts;
   /* Where the models come from: a skin's files, or the built-in ones while
-   * it has no provider (scene3dViewSetSkinModels). modelsGen counts the
-   * providers and the looks given, so a picture made with another one is
-   * known to be out of date. */
-  Scene3dSkin *skin;
-  unsigned     modelsGen;
+   * it has no provider (scene3dViewSetSkinModels). The skin is the share's,
+   * which every view given the same skin holds (scene3d_skin_share.h).
+   * modelsGen counts the providers and the looks given, so a picture made
+   * with another one is known to be out of date. */
+  Scene3dSkinShare *share;
+  Scene3dSkin      *skin;
+  unsigned          modelsGen;
   /* The colours of the world: a skin's, or the built-in ones
    * (scene3dViewSetLook). A new look counts in modelsGen as well, since a
    * picture of a square is drawn in them. */
   Scene3dLook  look;
-  ViewTexture  textures[VIEW_MAX_TEXTURES];
-  int          textureCount;
   /* The skin's images for painted ground are to be read again and handed to
    * the drawer before the next chunk is built: the skin has changed. */
   bool         groundImagesStale;
@@ -720,7 +742,9 @@ Scene3dView *scene3dViewCreate(SDL_GPUDevice *device, SDL_Renderer *renderer) {
    * process do not pick against each other's walls. */
   v->camera.ground = v->seen;
   v->entities = scene3dEntityStateCreate();
-  v->skin = scene3dSkinCreate();
+  /* The built-in models, shared with every view not yet told of a skin. */
+  v->share = scene3dSkinShareHold(0, NULL);
+  v->skin = scene3dSkinShareSkin(v->share);
   scene3dLookBuiltIn(&v->look);
   if (v->entities == NULL || v->skin == NULL) {
     scene3dViewDestroy(v);
@@ -772,7 +796,7 @@ void scene3dViewDestroy(Scene3dView *v) {
   /* Its threads stop before anything they read goes. */
   scene3dGroundBuilderDestroy(v->builder);
   scene3dEntityStateDestroy(v->entities);
-  scene3dSkinDestroy(v->skin);
+  scene3dSkinShareLetGo(v->share);
   scene3dMeshFree(&v->scratch);
   scene3dGroundImagesFree(&v->scratchImages);
   scene3dOverlayFree(&v->overlay);
@@ -955,20 +979,138 @@ static bool viewEnsureTarget(Scene3dView *v, int width, int height) {
 
 /* ---- models ---- */
 
-/* The GPU texture of a skin file's image, made the first time a model from
- * that file is built and kept for every other. NULL where it cannot be made,
- * and the model is then drawn in its vertex colours. */
-static const ViewTexture *viewTexture(Scene3dView *v,
-                                      const Scene3dSkinImage *image) {
-  for (int i = 0; i < v->textureCount; i++) {
-    if (v->textures[i].id == image->id) {
-      return &v->textures[i];
+/* Every ViewShared in the process, and the lock over the list, which is
+ * the process's whatever window or thread a view draws on. What is in one
+ * is used on the thread that draws, as every view that holds it is. */
+static ViewShared *gViewShared = NULL;
+
+static SDL_Mutex *viewSharedLock(void) {
+  static SDL_Mutex   *lock = NULL;
+  static SDL_SpinLock making = 0;
+  SDL_LockSpinlock(&making);
+  if (lock == NULL) {
+    lock = SDL_CreateMutex();
+  }
+  SDL_UnlockSpinlock(&making);
+  return lock;
+}
+
+/* The look a view's models are built in, as a number: the palette and the
+ * boat's deck (see ViewShared). */
+static uint32_t viewLookStamp(const Scene3dView *v) {
+  const Scene3dPalette *palette = scene3dLookPalette(&v->look);
+  const float deck = v->look.points.boatDeck;
+  uint32_t h = 2166136261u;
+  const uint8_t *bytes = (const uint8_t *)&deck;
+  for (size_t i = 0; i < sizeof deck; i++) {
+    h = (h ^ bytes[i]) * 16777619u;
+  }
+  h = (h ^ (palette != NULL ? 1u : 0u)) * 16777619u;
+  if (palette != NULL) {
+    bytes = (const uint8_t *)palette;
+    for (size_t i = 0; i < sizeof *palette; i++) {
+      h = (h ^ bytes[i]) * 16777619u;
     }
   }
-  if (v->textureCount >= VIEW_MAX_TEXTURES) {
+  return h;
+}
+
+/* The models and textures the view draws with, held now where they are not:
+ * those of its skin and look on its device, made empty where no other view
+ * has them. NULL with no memory. */
+static ViewShared *viewShared(Scene3dView *v) {
+  if (v->shared != NULL) {
+    return v->shared;
+  }
+  uint32_t stamp = viewLookStamp(v);
+  SDL_Mutex *lock = viewSharedLock();
+  ViewShared *s;
+  SDL_LockMutex(lock);
+  for (s = gViewShared; s != NULL; s = s->next) {
+    if (s->share == v->share && s->device == v->device && s->stamp == stamp) {
+      break;
+    }
+  }
+  if (s == NULL) {
+    s = calloc(1, sizeof *s);
+    if (s != NULL) {
+      s->share = v->share;
+      s->device = v->device;
+      s->stamp = stamp;
+      s->next = gViewShared;
+      gViewShared = s;
+    }
+  }
+  if (s != NULL) {
+    s->holders++;
+  }
+  SDL_UnlockMutex(lock);
+  v->shared = s;
+  return s;
+}
+
+/* Lets go of the models and textures the view holds, destroying them where
+ * it was the last view to hold them. Its chunks drawn with their textures
+ * are built again, since those may go with another view. A view lets go of
+ * these before its skin's share. */
+static void viewLetGoShared(Scene3dView *v) {
+  ViewShared *s = v->shared;
+  if (s == NULL) {
+    return;
+  }
+  v->shared = NULL;
+  for (int i = 0; i < SCENE3D_CHUNK_COUNT; i++) {
+    if (v->chunkImages[i] != NULL || v->subImages[i] != NULL) {
+      viewDropChunks(v);
+      break;
+    }
+  }
+  SDL_Mutex *lock = viewSharedLock();
+  bool last;
+  SDL_LockMutex(lock);
+  last = --s->holders <= 0;
+  if (last) {
+    for (ViewShared **at = &gViewShared; *at != NULL; at = &(*at)->next) {
+      if (*at == s) {
+        *at = s->next;
+        break;
+      }
+    }
+  }
+  SDL_UnlockMutex(lock);
+  if (!last) {
+    return;
+  }
+  for (int i = 0; i < s->modelCount; i++) {
+    scene3dGpuMeshDestroy(v->gpu, s->models[i].mesh);
+  }
+  for (int i = 0; i < s->textureCount; i++) {
+    scene3dGpuTextureDestroy(v->gpu, s->textures[i].texture);
+    scene3dGpuTextureDestroy(v->gpu, s->textures[i].normal);
+    scene3dGpuTextureDestroy(v->gpu, s->textures[i].finish);
+  }
+  free(s);
+}
+
+/* The GPU texture of a skin file's image, made the first time a model from
+ * that file is built and kept for every other, and for every view that
+ * shares the models. NULL where it cannot be made, and the model is then
+ * drawn in its vertex colours. */
+static const ViewTexture *viewTexture(Scene3dView *v,
+                                      const Scene3dSkinImage *image) {
+  ViewShared *s = viewShared(v);
+  if (s == NULL) {
     return NULL;
   }
-  ViewTexture *t = &v->textures[v->textureCount++];
+  for (int i = 0; i < s->textureCount; i++) {
+    if (s->textures[i].id == image->id) {
+      return &s->textures[i];
+    }
+  }
+  if (s->textureCount >= VIEW_MAX_TEXTURES) {
+    return NULL;
+  }
+  ViewTexture *t = &s->textures[s->textureCount++];
   /* Remembered even where it could not be made, so it is not tried for
    * every colour. A map that cannot be made leaves the model drawn without
    * it. */
@@ -1087,25 +1229,29 @@ static uint32_t viewModelHash(uint8_t kind, uint8_t param,
   return h;
 }
 
-/* The model of a kind, param and colour from the table, built and uploaded
- * the first time it is asked for. NULL where it cannot be built or the table
- * is full. */
+/* The model of a kind, param and colour from the table the view shares,
+ * built and uploaded the first time any view that shares it asks for it.
+ * NULL where it cannot be built or the table is full. */
 static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
                                   const uint8_t rgba[4]) {
   /* In the miniature look every model that has a fuller one is that. */
   param = (uint8_t)scene3dModelFullParam(
       (Scene3dModelKind)kind, param,
       v->look.style == SCENE3D_STYLE_MINIATURE);
+  ViewShared *s = viewShared(v);
+  if (s == NULL) {
+    return NULL;
+  }
   uint32_t at = viewModelHash(kind, param, rgba) % VIEW_MODEL_SLOTS;
-  while (v->modelSlot[at] != 0) {
-    const ViewModel *m = &v->models[v->modelSlot[at] - 1];
+  while (s->modelSlot[at] != 0) {
+    const ViewModel *m = &s->models[s->modelSlot[at] - 1];
     if (m->kind == kind && m->param == param &&
         memcmp(m->rgba, rgba, 4) == 0) {
       return m;
     }
     at = (at + 1) % VIEW_MODEL_SLOTS;
   }
-  if (v->modelCount >= VIEW_MAX_MODELS) {
+  if (s->modelCount >= VIEW_MAX_MODELS) {
     return NULL;
   }
   Scene3dSkinImage image;
@@ -1120,8 +1266,8 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
   if (mesh == NULL) {
     return NULL;
   }
-  ViewModel *m = &v->models[v->modelCount++];
-  v->modelSlot[at] = (uint16_t)v->modelCount;
+  ViewModel *m = &s->models[s->modelCount++];
+  s->modelSlot[at] = (uint16_t)s->modelCount;
   memset(m, 0, sizeof *m);
   m->kind = kind;
   m->param = param;
@@ -1133,6 +1279,12 @@ static const ViewModel *viewModel(Scene3dView *v, uint8_t kind, uint8_t param,
     scene3dGltfTrackAdvance(&v->scratch, m->advance);
   }
   return m;
+}
+
+/* How many models the table the view shares holds: one more after a model
+ * was built and not found there. */
+static int viewModelCount(const Scene3dView *v) {
+  return v->shared != NULL ? v->shared->modelCount : 0;
 }
 
 /* Builds the effects' models a game at this quality may place, before it
@@ -1172,26 +1324,27 @@ static void viewBuildAhead(Scene3dView *v) {
     static const uint8_t kinds[2] = {SCENE3D_MODEL_TANK,
                                      SCENE3D_MODEL_TANK_BOAT};
     int colours = v->havePlayerRgba ? MAX_TANKS : 3;
-    int had = v->modelCount;
-    for (int c = 0; c < colours && v->modelCount == had; c++) {
+    int had = viewModelCount(v);
+    for (int c = 0; c < colours && viewModelCount(v) == had; c++) {
       const uint8_t *rgba = v->havePlayerRgba ? v->playerRgba[c]
                             : c == 0          ? kViewOwnColour
                             : c == 1          ? kScene3dColourAlly
                                               : kScene3dColourEnemy;
-      for (int k = 0; k < 2 && v->modelCount == had; k++) {
+      for (int k = 0; k < 2 && viewModelCount(v) == had; k++) {
         viewModel(v, kinds[k], 0, rgba);
       }
     }
     /* Then the builder in each pose and under his parachute, and the empty
      * boat a tank's sinks on, which are drawn in the plain colour. */
-    for (int k = 0; k <= SCENE3D_BUILDER_POSES && v->modelCount == had; k++) {
+    for (int k = 0; k <= SCENE3D_BUILDER_POSES && viewModelCount(v) == had;
+         k++) {
       viewModel(v,
                 k < SCENE3D_BUILDER_POSES ? SCENE3D_MODEL_BUILDER
                                           : SCENE3D_MODEL_BUILDER_CHUTE,
                 (uint8_t)(k < SCENE3D_BUILDER_POSES ? k : 0),
                 kScene3dColourPlain);
     }
-    if (v->modelCount == had) {
+    if (viewModelCount(v) == had) {
       viewModel(v, SCENE3D_MODEL_BOAT, 0, kScene3dColourPlain);
     }
   }
@@ -1211,36 +1364,47 @@ static void viewSupplyChunkModels(Scene3dView *v) {
                              v->skin);
 }
 
-/* Every model in the table and every texture they are drawn with. */
+/* Lets go of the table of models and the textures they are drawn with, for
+ * a new skin or look: the next model wanted takes those of the skin and look
+ * then. */
 static void viewDropModels(Scene3dView *v) {
-  for (int i = 0; i < v->modelCount; i++) {
-    scene3dGpuMeshDestroy(v->gpu, v->models[i].mesh);
-  }
-  v->modelCount = 0;
-  memset(v->modelSlot, 0, sizeof v->modelSlot);
-  /* What was built ahead went with them. */
+  viewLetGoShared(v);
+  /* What was built ahead may not be there for the next. */
   v->aheadDone = 0;
-  for (int i = 0; i < v->textureCount; i++) {
-    scene3dGpuTextureDestroy(v->gpu, v->textures[i].texture);
-    scene3dGpuTextureDestroy(v->gpu, v->textures[i].normal);
-    scene3dGpuTextureDestroy(v->gpu, v->textures[i].finish);
-  }
-  v->textureCount = 0;
 }
 
 void scene3dViewSetSkinModels(Scene3dView *v,
-                              const Scene3dSkinProvider *provider) {
+                              const Scene3dSkinProvider *provider,
+                              uint64_t share) {
   if (v == NULL) {
+    if (provider != NULL && provider->drop != NULL) {
+      provider->drop(provider->ctx);
+    }
     return;
   }
-  scene3dSkinSetProvider(v->skin, provider);
+  Scene3dSkinShare *now = scene3dSkinShareHold(share, provider);
+  if (now == NULL) {
+    return;
+  }
+  /* The models and textures go first, and the chunks, which the ground's
+   * builder may still be building through the skin before. */
+  viewDropModels(v);
+  viewDropChunks(v);
+  scene3dSkinShareLetGo(v->share);
+  v->share = now;
+  v->skin = scene3dSkinShareSkin(now);
+  /* A skin this view alone holds takes its look as it is, as the view's own
+   * skin did; one other views hold already has theirs, which is the same
+   * skin's look and comes to this view with its next scene3dViewSetLook. */
+  if (scene3dSkinShareHolders(now) == 1) {
+    scene3dSkinSetPalette(v->skin, scene3dLookPalette(&v->look));
+    scene3dSkinSetBoatDeck(v->skin, v->look.points.boatDeck);
+  }
   /* The pillboxes, bases, boats and mines are built into the ground's
    * chunks, and through the skin only while it has a provider or in the
    * miniature look, so a view with neither builds them as it always has. */
   viewSupplyChunkModels(v);
-  viewDropModels(v);
   v->modelsGen++;
-  viewDropChunks(v);
   /* Its images for the ground come through the same provider, read before
    * the next chunk is built. */
   v->groundImagesStale = true;

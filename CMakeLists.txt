@@ -3470,6 +3470,7 @@ set(WINBOLO_SCENE3D_SOURCES
     src/gui/sdl3/scene3d/scene3d_overlay.c
     src/gui/sdl3/scene3d/scene3d_gltf.c
     src/gui/sdl3/scene3d/scene3d_skin.c
+    src/gui/sdl3/scene3d/scene3d_skin_share.c
     src/gui/sdl3/scene3d/scene3d_look.c
     src/gui/sdl3/scene3d/scene3d_pieces.c
     src/gui/sdl3/scene3d/scene3d_chimney.c
@@ -5710,6 +5711,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_gltf.c
     tests/unit/test_scene3d_skin.c
     tests/unit/test_scene3d_skin_trees.c
+    tests/unit/test_scene3d_skin_share.c
     tests/unit/test_scene3d_look.c
     tests/unit/test_scene3d_surfaces.c
     tests/unit/test_scene3d_sky.c
@@ -8808,6 +8810,9 @@ set(_unit_test_names
     scene3d_skin_trees_image_alpha
     scene3d_skin_trees_classes
     scene3d_ground_tree_fill
+    scene3d_skin_share_keys
+    scene3d_skin_share_kept
+    scene3d_skin_provider_drop
     skin_scene3d_buildings
     scene3d_pieces_skin
     scene3d_ground_pieces

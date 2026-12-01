@@ -277,6 +277,10 @@ typedef struct Scene3dSkinProvider {
                                 each time the images are read
                                 (scene3dSkinGround), used (reason NULL) or
                                 refused with why */
+  void (*drop)(void *ctx);   /* may be NULL: ctx is the skin's, and this is
+                                called once with it when the skin is done
+                                with it (another provider is set, or the skin
+                                is destroyed) */
 } Scene3dSkinProvider;
 
 /* The most triangles a skin's whole tree (tree_<n>.glb) may have. A forest
@@ -317,7 +321,8 @@ Scene3dSkin *scene3dSkinCreate(void);
 void scene3dSkinDestroy(Scene3dSkin *s);
 
 /* Takes the provider (copied), or none for NULL or a NULL fetch, and drops
- * everything held. */
+ * everything held. The provider before it, and one given with a NULL fetch,
+ * have their ctx dropped where they say how (Scene3dSkinProvider.drop). */
 void scene3dSkinSetProvider(Scene3dSkin *s, const Scene3dSkinProvider *p);
 bool scene3dSkinHasProvider(const Scene3dSkin *s);
 

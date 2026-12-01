@@ -5599,6 +5599,11 @@ int run_scene3d_skin_trees_image_alpha(void);
  * firs filling the variants a skin does not give (test_scene3d_skin_trees.c). */
 int run_scene3d_skin_trees_classes(void);
 int run_scene3d_ground_tree_fill(void);
+/* One skin for every view of it, and a provider's context handed back
+ * (test_scene3d_skin_share.c). */
+int run_scene3d_skin_share_keys(void);
+int run_scene3d_skin_share_kept(void);
+int run_scene3d_skin_provider_drop(void);
 /* A skin's buildings: its [Scene3dBuildings] rules and its building pieces,
  * read by the skin and taken by the ground (test_scene3d_pieces.c). */
 int run_skin_scene3d_buildings(void);

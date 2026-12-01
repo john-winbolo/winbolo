@@ -36,7 +36,16 @@
  *    SDL_RenderTexture(renderer, tex, NULL, &dest);
  *    draw scene3dViewLabels() as text at their positions
  *
- *  Every call belongs on the thread that owns the renderer.
+ *  Every call belongs on the thread that owns the renderer,
+ *  but for scene3dViewCreate, which a host may call on a
+ *  thread of its own.
+ *
+ *  What the views in a process share: one Scene3dSkin for
+ *  each skin (scene3dViewSetSkinModels), and for each
+ *  skin, look and device one table of uploaded models and
+ *  the textures of the skin's images. Each view holds what
+ *  it uses and the last to let go of a thing destroys it,
+ *  so a second view reads and uploads none of them again.
  *********************************************************/
 
 #ifndef SCENE3D_VIEW_H
@@ -122,15 +131,26 @@ bool scene3dViewSetTileSheet(Scene3dView *v, const uint8_t *rgba, int width,
                              const int posY[256], int scale);
 
 /* Where the models come from (scene3d_skin.h): a skin's files through the
- * provider, which is copied and whose ctx the caller keeps alive while it is
- * set, each model falling back to the built-in one; or NULL (or a NULL
+ * provider, each model falling back to the built-in one; or NULL (or a NULL
  * fetch) for the built-in models alone, which a new view has. Every model and
  * chunk is then built again, so a host calls it again when its skin changes.
  * The skin's images for painted ground (Ground images in scene3d_skin.h)
  * come through the same provider: they are read and handed to the drawer
- * before the next frame or picture of a square is drawn. */
+ * before the next frame or picture of a square is drawn.
+ *
+ * share names the skin (scene3d_skin_share.h): every view in the process
+ * given the same share reads the skin's files through one Scene3dSkin, made
+ * with the provider the first of them gave, and every view on the same GPU
+ * device in the same look draws the same uploaded models and textures. Views
+ * given the same share must be given the same skin and the same look. 0 is
+ * a skin of this view's own. The provider is copied, and its ctx handed over
+ * where it says how (Scene3dSkinProvider.drop): kept by the skin it makes, or
+ * dropped at once where the skin is already there. A ctx with no drop the
+ * caller keeps alive for as long as any view holds the skin. */
 void scene3dViewSetSkinModels(Scene3dView *v,
-                              const struct Scene3dSkinProvider *provider);
+                              const struct Scene3dSkinProvider *provider,
+                              uint64_t share);
+
 
 /* The colours of the world (scene3d_look.h): the sky, the light, the haze,
  * the water and the ground. Copied. NULL, or a look that gives nothing, is

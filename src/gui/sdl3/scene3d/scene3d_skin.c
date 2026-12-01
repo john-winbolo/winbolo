@@ -1584,10 +1584,20 @@ Scene3dSkin *scene3dSkinCreate(void) {
   return s;
 }
 
+/* Lets go of the provider, handing its ctx back where the skin owns it. */
+static void providerRelease(Scene3dSkin *s) {
+  if (s->haveProvider && s->provider.drop != NULL) {
+    s->provider.drop(s->provider.ctx);
+  }
+  memset(&s->provider, 0, sizeof(s->provider));
+  s->haveProvider = false;
+}
+
 void scene3dSkinDestroy(Scene3dSkin *s) {
   int i;
   if (s == NULL) return;
   scene3dSkinDrop(s);
+  providerRelease(s);
   scene3dMeshFree(&s->read);
   scene3dMeshFree(&s->part);
   for (i = 0; i < SCENE3D_TREE_VARIANTS; i++) {
@@ -1600,12 +1610,13 @@ void scene3dSkinDestroy(Scene3dSkin *s) {
 void scene3dSkinSetProvider(Scene3dSkin *s, const Scene3dSkinProvider *p) {
   if (s == NULL) return;
   scene3dSkinDrop(s);
+  providerRelease(s);
   if (p != NULL && p->fetch != NULL) {
     s->provider = *p;
     s->haveProvider = true;
-  } else {
-    memset(&s->provider, 0, sizeof(s->provider));
-    s->haveProvider = false;
+  } else if (p != NULL && p->drop != NULL) {
+    /* Nothing to read from: its ctx is handed back at once. */
+    p->drop(p->ctx);
   }
 }
 

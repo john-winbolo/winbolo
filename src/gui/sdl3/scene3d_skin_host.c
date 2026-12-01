@@ -38,22 +38,51 @@
 
 #define DEBUG_ENV "WINBOLO_DEBUG_SKIN3D"
 
-/* The skin's file `name`, copied into a malloc'd block for the view's skin,
+/* What the skin every view of the same skin shares (scene3d_skin_share.h)
+ * reads its files through: the active skin's while it is still the one of
+ * `serial`, or WINBOLO_DEBUG_SKIN3D's, opened for it. Made by the sync that
+ * tells a view of a skin and owned from then on by that skin, which drops it
+ * when it goes (hostFilesDrop), or dropped at once where the views already
+ * share a skin for it. */
+typedef struct HostFiles {
+  uint64_t    serial;
+  SkinSource *debug;
+} HostFiles;
+
+/* The share of WINBOLO_DEBUG_SKIN3D's skin, which stands in for every skin;
+ * a serial is never this. */
+#define DEBUG_SHARE UINT64_MAX
+
+/* The log names the views together, since the files are read for all of
+ * them by whichever wants a model first. */
+#define FILES_WHO "3D views"
+
+static void hostFilesDrop(void *ctx) {
+  HostFiles *files = (HostFiles *)ctx;
+  if (files == NULL) {
+    return;
+  }
+  skinSourceClose(files->debug);
+  free(files);
+}
+
+/* The skin's file `name`, copied into a malloc'd block for the shared skin,
  * read under skin_source's lock so the source cannot be closed under it. The
- * active skin's only while it is still the one the view was told of: a skin
- * changed since gives nothing until the next sync tells the view. */
+ * active skin's only while it is still the one the views were told of: a
+ * skin changed since gives nothing, and the next sync of each view tells it
+ * of the new one. */
 static bool hostFetch(void *ctx, const char *name, uint8_t **data,
                       size_t *size) {
-  Scene3dSkinHost *h = (Scene3dSkinHost *)ctx;
+  const HostFiles *files = (const HostFiles *)ctx;
   SkinSource *src;
   void *buf = NULL;
   size_t len = 0;
   bool ok = false;
 
   skinSourceLock();
-  src = h->debug != NULL ? h->debug : skinGetActiveSource();
+  src = files->debug != NULL ? files->debug : skinGetActiveSource();
   if (src != NULL &&
-      (h->debug != NULL || skinSourceSerial(src) == h->serial)) {
+      (files->debug != NULL || skinSourceSerial(src) == files->serial)) {
     ok = skinSourceRead(src, name, &buf, &len);
   }
   skinSourceUnlock();
@@ -63,9 +92,9 @@ static bool hostFetch(void *ctx, const char *name, uint8_t **data,
   if (len > SCENE3D_GLTF_READ_FILE_MAX) {
     /* The reader would refuse it by its length; it is not copied to be. */
     WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "3D view (%s): skin file %s refused: the file is over the "
+                FILES_WHO ": skin file %s refused: the file is over the "
                 "size limit",
-                h->who != NULL ? h->who : "?", name);
+                name);
     SDL_free(buf);
     return false;
   }
@@ -81,21 +110,20 @@ static bool hostFetch(void *ctx, const char *name, uint8_t **data,
 }
 
 static void hostNote(void *ctx, const char *name, const char *reason) {
-  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
-  const char *who = h->who != NULL ? h->who : "?";
+  (void)ctx;
   if (reason == NULL) {
-    WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin model %s used", who, name);
+    WB_LOG_INFO(WB_LOG_CAT_GUI, FILES_WHO ": skin model %s used", name);
   } else {
-    WB_LOG_WARN(WB_LOG_CAT_GUI, "3D view (%s): skin model %s refused: %s",
-                who, name, reason);
+    WB_LOG_WARN(WB_LOG_CAT_GUI, FILES_WHO ": skin model %s refused: %s",
+                name, reason);
   }
 }
 
 static void hostUnused(void *ctx, const char *name, const char *reason) {
-  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
+  (void)ctx;
   WB_LOG_INFO(WB_LOG_CAT_GUI,
-              "3D view (%s): skin model %s: its texture is not drawn: %s",
-              h->who != NULL ? h->who : "?", name, reason);
+              FILES_WHO ": skin model %s: its texture is not drawn: %s", name,
+              reason);
 }
 
 /* Whether a file is one of the sky's images and not the ground's. */
@@ -105,38 +133,34 @@ static bool hostIsSky(const char *name) {
 }
 
 static void hostImage(void *ctx, const char *name, const char *reason) {
-  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
-  const char *who = h->who != NULL ? h->who : "?";
+  (void)ctx;
   if (hostIsSky(name)) {
     if (reason == NULL) {
-      WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin sky image %s used",
-                  who, name);
+      WB_LOG_INFO(WB_LOG_CAT_GUI, FILES_WHO ": skin sky image %s used", name);
     } else {
       WB_LOG_WARN(WB_LOG_CAT_GUI,
-                  "3D view (%s): skin sky image %s refused: %s; the "
-                  "built-in mark is drawn",
-                  who, name, reason);
+                  FILES_WHO ": skin sky image %s refused: %s; the built-in "
+                  "mark is drawn",
+                  name, reason);
     }
     return;
   }
   if (reason == NULL) {
-    WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin ground image %s used",
-                who, name);
+    WB_LOG_INFO(WB_LOG_CAT_GUI, FILES_WHO ": skin ground image %s used", name);
   } else {
     WB_LOG_WARN(WB_LOG_CAT_GUI,
-                "3D view (%s): skin ground image %s refused: %s; that "
-                "surface keeps the built-in look",
-                who, name, reason);
+                FILES_WHO ": skin ground image %s refused: %s; that surface "
+                "keeps the built-in look",
+                name, reason);
   }
 }
 
 static void hostRemark(void *ctx, const char *name, const char *what) {
-  const Scene3dSkinHost *h = (const Scene3dSkinHost *)ctx;
+  (void)ctx;
   /* The ground's images are remarked on as well as the models. */
   bool ground = SDL_strncmp(name, SCENE3D_SKIN_FOLDER "ground_",
                             SDL_strlen(SCENE3D_SKIN_FOLDER "ground_")) == 0;
-  WB_LOG_INFO(WB_LOG_CAT_GUI, "3D view (%s): skin %s %s: %s",
-              h->who != NULL ? h->who : "?",
+  WB_LOG_INFO(WB_LOG_CAT_GUI, FILES_WHO ": skin %s %s: %s",
               ground ? "ground image" : hostIsSky(name) ? "sky image" : "model",
               name, what);
 }
@@ -207,6 +231,7 @@ static void hostSetLook(Scene3dSkinHost *h, struct Scene3dView *view) {
 void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
                          const char *who) {
   Scene3dSkinProvider provider;
+  HostFiles *files;
   uint64_t serial;
 
   if (h == NULL || view == NULL) {
@@ -229,15 +254,37 @@ void scene3dSkinHostSync(Scene3dSkinHost *h, struct Scene3dView *view,
   h->told = true;
   h->view = view;
   h->serial = serial;
+  files = NULL;
+  if (h->debug != NULL || serial != 0) {
+    files = (HostFiles *)calloc(1, sizeof(*files));
+  }
+  if (files != NULL) {
+    files->serial = serial;
+    if (h->debug != NULL) {
+      /* Its own copy of the folder, for as long as the shared skin is. */
+      files->debug = skinSourceOpen(SDL_getenv(DEBUG_ENV));
+      if (files->debug == NULL) {
+        free(files);
+        files = NULL;
+      }
+    }
+  }
+  if (files == NULL) {
+    /* No skin, or no memory for one: the built-in models. */
+    scene3dViewSetSkinModels(view, NULL, 0);
+    hostSetLook(h, view);
+    return;
+  }
   memset(&provider, 0, sizeof provider);
   provider.fetch = hostFetch;
   provider.note = hostNote;
   provider.unused = hostUnused;
   provider.remark = hostRemark;
   provider.image = hostImage;
-  provider.ctx = h;
-  scene3dViewSetSkinModels(view, h->debug != NULL || serial != 0 ? &provider
-                                                                 : NULL);
+  provider.drop = hostFilesDrop;
+  provider.ctx = files;
+  scene3dViewSetSkinModels(view, &provider,
+                           h->debug != NULL ? DEBUG_SHARE : serial);
   hostSetLook(h, view);
 }
 
