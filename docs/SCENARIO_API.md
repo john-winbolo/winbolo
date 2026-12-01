@@ -1295,7 +1295,7 @@ there is nothing for a return to reach. See [Triggers](#triggers).
 
 | Hook | When |
 |---|---|
-| `on_setup()` | Once, after the scenario's rules are applied and before the round's first tick. Every write is available except the six roster ops — `spawn_bot`, `remove_bot`, `set_team` and the three `lobby_*` calls — which answer `SCN_OP_WRONG_STATE` here. This is where the map gets ready. |
+| `on_setup()` | Once, after the scenario's rules are applied and before the round's first tick. Every write is available except the six roster ops — `spawn_bot`, `remove_bot`, `set_team` and the three `lobby_*` calls — which answer `SCN_OP_WRONG_STATE` here. This is where the map gets ready. Every pillbox the map starts faster than `pill_attack_ticks` has already been put back at it by this point, unless the rule `pill_start_from_map` or the lobby option Pillboxes start heated keeps the map's speeds, so a speed written here is the one the game starts with. |
 | `on_start()` | The round's first running tick. The tanks exist and the roster has settled, so this is the first moment a scenario can ask who is playing. |
 | `on_tick(tick)` | Once per frame, fifty times a second. The `tick` it is handed goes up by **2** each time, not by 1 — see [Three clocks](#three-clocks). With more than one script on the list, the scripts' `on_tick` run bottom to top, so the top script writes last and its `set_modifiers`, `set_rule` and other writes stand (see [The script list](#the-script-list)). A tick that spends the shared per-tick budget drops the rest of its calls, and for `on_tick` those are the top scripts. **Prefer not to declare this.** Timers and the hooks below cover nearly everything, and a handler that runs fifty times a second is a handler that has to be cheap. |
 | `on_end()` | The round has just ended, for any reason. |
@@ -1817,7 +1817,7 @@ refused with `SCN_OP_BAD_SQUARE`, the same answer as a square off the map.
 |---|---|
 | `game.set_pill_owner(n[, p])` | Hands a pillbox to a seat, or to nobody with `game.NEUTRAL` or with no seat named. A pillbox in a tank answers to whoever is carrying it, so this is refused with `SCN_OP_CARRIED` until it is dropped. |
 | `game.set_pill_armour(n, a)` | How much a pillbox has left. 0 is a dead pillbox on the ground. |
-| `game.set_pill_speed(n, s)` | The ticks between a pillbox's shots, counted the way a `_ticks` rule is — about fifty to the second, so 50 is a shot a second. Kept between the rules `pill_attack_min_ticks` and `pill_attack_ticks`; outside them it is refused with `SCN_OP_RANGE`. |
+| `game.set_pill_speed(n, s)` | The ticks between a pillbox's shots, counted the way a `_ticks` rule is — about fifty to the second, so 50 is a shot a second. Kept between the rules `pill_attack_min_ticks` and `pill_attack_ticks`; outside them it is refused with `SCN_OP_RANGE`. A speed under `pill_attack_ticks` cools back to it a tick at a time, as an angry pillbox does; a speed written at `pill_attack_ticks` stops the cooldown. To keep the speeds the map file holds at the start of a game, set the rule `pill_start_from_map` instead of writing them here. |
 | `game.move_pill(n, x, y)` | Puts a pillbox on another square. |
 | `game.set_base_owner(n[, p[, keep_stock]])` | Hands a base to a seat, or to nobody with `game.NEUTRAL` or with no seat named. `keep_stock` leaves what it holds; without it a base changing hands is emptied, as it is in play. |
 | `game.set_base_stock(n[, armour[, shells[, mines]]])` | What a base holds. A stock left out is left alone, and one past the cap is held there. |
