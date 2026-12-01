@@ -25,6 +25,10 @@
  *                           raises the camera to straight down and
  *                           then hands over to the 2D canvas, and a
  *                           step in lowers it before it comes nearer
+ *   - mapedit_cam3d_keys:   the view's keys reach it whichever panel
+ *                           has the keyboard, but not while a text
+ *                           field or a popup has them or the pointer
+ *                           is over a panel
  *********************************************************/
 
 #include <math.h>
@@ -296,5 +300,18 @@ int run_mapedit_cam3d_zoom(void) {
             }
         }
     }
+    return 0;
+}
+
+int run_mapedit_cam3d_keys(void) {
+    /* A panel focused by keyboard navigation, pointer over the view: the
+       arrows, + and - and the tilt keys reach the view. */
+    UT_ASSERT(meCam3dKeysFree(true, false, false));
+    /* A text field being typed in, or a popup or modal open: they do not. */
+    UT_ASSERT(!meCam3dKeysFree(true, true, false));
+    /* The pointer over a panel: they are the panel's. */
+    UT_ASSERT(!meCam3dKeysFree(true, false, true));
+    /* The 3D view not showing, or past the change to the canvas. */
+    UT_ASSERT(!meCam3dKeysFree(false, false, false));
     return 0;
 }

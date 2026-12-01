@@ -66,6 +66,7 @@
 #include "mapeditor_brush.h"
 #ifdef MAPEDITOR_VIEW3D
 #include "mapeditor_view3d.h"
+#include "mapeditor_cam3d.h" /* meCam3dKeysFree */
 #ifdef MAPEDITOR_VIEW3D
 #include "../gui/sdl3/scene3d/scene3d_handover.h"
 #include "../gui/sdl3/scene3d/scene3d_freecam.h" /* SCENE3D_FREECAM_ZOOM_PAST */
@@ -2115,13 +2116,14 @@ static bool meEditIn3d(const MapEditorState *ed) {
     return ed->showView3d && !scene3dHandoverMapHasInput(&s_meHand.h);
 }
 
-/* Page Up and Page Down tilt the 3D preview with the pointer over it,
-   whichever panel keyboard navigation has focused, as a panel has from the
-   moment the editor opens until the canvas is clicked; over a panel, or
-   while a text field or a popup has the keys, they are the panel's. */
-static bool meTiltKeysFree(const MapEditorState *ed) {
-    return meEditIn3d(ed) && !mapEditorImguiTypingOrPopup() &&
-           !mapEditorImguiWantMouse();
+/* The arrows, + and -, and Page Up and Page Down work the 3D preview with
+   the pointer over it, whichever panel keyboard navigation has focused, as
+   a panel has from the moment the editor opens until the canvas is clicked;
+   over a panel, or while a text field or a popup has the keys, they are the
+   panel's. */
+static bool meView3dKeysFree(const MapEditorState *ed) {
+    return meCam3dKeysFree(meEditIn3d(ed), mapEditorImguiTypingOrPopup(),
+                           mapEditorImguiWantMouse());
 }
 #endif
 
@@ -4760,7 +4762,7 @@ static void meHandHands(MapEditorState *ed, float pxScale, const bool *keystate)
     s_meHand.tiltUpPress = s_meHand.tiltDownPress = false;
     if (!meEditIn3d(ed)) return;
     float tilt = 0.0f;
-    if (meTiltKeysFree(ed) && keystate != NULL) {
+    if (meView3dKeysFree(ed) && keystate != NULL) {
         if (keystate[SDL_SCANCODE_PAGEUP])   tilt += 1.0f;
         if (keystate[SDL_SCANCODE_PAGEDOWN]) tilt -= 1.0f;
     }
@@ -5006,13 +5008,27 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                ahead of the keyboard test below for the same reason. */
             if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
                 (ev.key.key == SDLK_PAGEUP || ev.key.key == SDLK_PAGEDOWN) &&
-                meTiltKeysFree(ed)) {
+                meView3dKeysFree(ed)) {
                 if (ev.key.key == SDLK_PAGEUP) {
                     s_meHand.tiltUpPress = true;
                 } else {
                     s_meHand.tiltDownPress = true;
                 }
                 continue;
+            }
+            /* And + and - stepping its zoom; with Ctrl held they are left
+               to the shortcuts below, as before. */
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                !(ev.key.mod & SDL_KMOD_CTRL) && meView3dKeysFree(ed)) {
+                SDL_Keycode k = ev.key.key;
+                if (k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
+                    s_meHand.zoomKeys++;
+                    continue;
+                }
+                if (k == SDLK_MINUS || k == SDLK_KP_MINUS) {
+                    s_meHand.zoomKeys--;
+                    continue;
+                }
             }
 #endif
 
@@ -5147,7 +5163,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
 #ifdef MAPEDITOR_VIEW3D
                 /* Over the 3D preview + and - step its zoom, as the game's
-                   keys do its 3D view; Page Up and Page Down are taken
+                   keys do its 3D view, here with the pointer over a panel
+                   that does not have the keys; Page Up and Page Down, and
+                   + and - with the pointer over the preview, are taken
                    above. */
                 if (meEditIn3d(ed)) {
                     SDL_Keycode k = ev.key.key;
@@ -5842,7 +5860,8 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
         /* Arrow key scrolling (continuous while held). Over the 3D preview
            they move its camera instead, at the canvas's pace in squares a
-           second, up being the way the camera faces. */
+           second, up being the way the camera faces, with the pointer over
+           it whichever panel has the keys (meView3dKeysFree). */
 #ifdef MAPEDITOR_VIEW3D
         {
             static Uint64 arrowsLastNs = 0;
@@ -5853,7 +5872,7 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             arrowsLastNs = now;
             if (meEditIn3d(ed)) {
                 float across = 0.0f, ahead = 0.0f;
-                if (!mapEditorImguiWantKeyboard()) {
+                if (!mapEditorImguiWantKeyboard() || meView3dKeysFree(ed)) {
                     if (keystate[SDL_SCANCODE_LEFT])  across -= 1.0f;
                     if (keystate[SDL_SCANCODE_RIGHT]) across += 1.0f;
                     if (keystate[SDL_SCANCODE_UP])    ahead  += 1.0f;

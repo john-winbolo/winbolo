@@ -8906,6 +8906,7 @@ set(_unit_test_names
     map_preview_cam_reset
     mapedit_cam3d_tilt
     mapedit_cam3d_zoom
+    mapedit_cam3d_keys
     map_preview_mode_prefs
     map_preview_start_tanks
     map_preview_loading_spinner

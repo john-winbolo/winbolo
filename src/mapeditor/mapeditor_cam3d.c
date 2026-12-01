@@ -215,3 +215,7 @@ unsigned meCam3dHands(MeCam3d *c, const Scene3dFreeCamRules *r, int zoomSteps,
   in.zoomSteps = zoomSteps;
   return changed | scene3dFreeCamApply(&c->cam, r, &in);
 }
+
+bool meCam3dKeysFree(bool in3d, bool typingOrPopup, bool pointerOnPanel) {
+  return in3d && !typingOrPopup && !pointerOnPanel;
+}

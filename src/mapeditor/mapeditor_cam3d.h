@@ -89,6 +89,12 @@ unsigned meCam3dTurn(MeCam3d *c, const Scene3dFreeCamRules *r, float dx,
 unsigned meCam3dHands(MeCam3d *c, const Scene3dFreeCamRules *r, int zoomSteps,
                       float tiltKeys, bool tiltUpPress, float dt);
 
+/* Whether the view's keys (the arrows, + and -, Page Up and Page Down) go
+ * to the 3D view whichever panel keyboard navigation has focused: with the
+ * view showing (in3d), no text field being typed in and no popup or modal
+ * open (typingOrPopup), and the pointer not over a panel (pointerOnPanel). */
+bool meCam3dKeysFree(bool in3d, bool typingOrPopup, bool pointerOnPanel);
+
 #ifdef __cplusplus
 }
 #endif

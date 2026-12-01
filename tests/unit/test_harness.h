@@ -5715,6 +5715,7 @@ int run_map_preview_cam_reset(void);
  * steps go on from where it left it (test_mapeditor_cam3d.c). */
 int run_mapedit_cam3d_tilt(void);
 int run_mapedit_cam3d_zoom(void);
+int run_mapedit_cam3d_keys(void);
 int run_map_preview_mode_prefs(void);
 /* The tanks a map preview stands on the starts, when its switch shows
  * the 3D picture being made, the ring the game mines round the edge it
