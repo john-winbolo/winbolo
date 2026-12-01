@@ -3465,20 +3465,29 @@ float4 main(FragmentInput input) : SV_Target0 {
     }
     float4 water = float4(rgb, a);
 
-    /* Whitecaps: a few streaks of white water on the crests of open sea,
-     * drawn out across the wind and drifting with it. */
+    /* Whitecaps: a few short broken flecks of white water on the crests of
+     * open sea, drawn out across the wind and drifting with it, fading out
+     * a little way off. The palette's WaterCaps says how strong they are,
+     * and a dark sea takes less of them, so that white on it does not
+     * glare. */
     float open = sea * (told ? smoothstep(0.35, 1.0, offShore)
                              : smoothstep(0.12, 0.24, wet));
-    if (open > 0.0) {
-      float2 streak = float2(p.x * 0.45 + p.y * 0.25, p.y * 2.8 - p.x * 1.5);
+    float capsStrength = PALN(SCENE3D_PALN_WATER_CAPS) *
+                         lerp(0.45, 1.0, smoothstep(0.03, 0.30,
+                                                    lumaOf(PAL(SCENE3D_PALI_SEA))));
+    if (open > 0.0 && capsStrength > 0.0) {
+      float2 streak = float2(p.x * 0.70 + p.y * 0.39, p.y * 3.4 - p.x * 1.8);
       float crest = valueNoise(streak * 1.1 + float2(time * 0.12, time * 0.05)) *
                     valueNoise(p * 0.29 - float2(time * 0.03, time * 0.05));
-      float caps = smoothstep(0.56, 0.76, crest) * open *
-                   (1.0 - smoothstep(8.0, 20.0, distance));
+      /* Each streak broken up into ragged patches along its length. */
+      float dashes = valueNoise(p * 1.9 + float2(time * 0.15, 5.0)) * 0.6 +
+                     valueNoise(p * 4.7 - float2(time * 0.10, time * 0.08)) * 0.4;
+      float caps = smoothstep(0.58, 0.80, crest) * smoothstep(0.32, 0.62, dashes) *
+                   open * (1.0 - smoothstep(6.0, 15.0, distance));
       if (caps > 0.0) {
-        float fleck = lerp(0.55, valueNoise(p * 9.0 + float2(time * 0.4, 0.0)),
+        float fleck = lerp(0.50, valueNoise(p * 9.0 + float2(time * 0.4, 0.0)),
                            saturate(1.0 - pixel * 6.0));
-        float cover = saturate(caps * (0.3 + 0.9 * fleck)) * 0.55;
+        float cover = saturate(caps * (0.15 + 1.0 * fleck)) * 0.55 * capsStrength;
         water = waterOver(water, foamLit(uFoam.rgb, n, sun, cover), cover);
       }
     }

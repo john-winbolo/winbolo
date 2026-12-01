@@ -164,6 +164,9 @@
 #define SCENE3D_PAL_WATER_SKY_COLOUR 0.60
 /* What multiplies the sun's glint on water: it shines, softly. */
 #define SCENE3D_PAL_WATER_GLINT   0.60
+/* What multiplies the whitecaps on open sea; a dark sea (Sea) takes fewer
+ * of them as well, so that they do not glare on it. */
+#define SCENE3D_PAL_WATER_CAPS    1.0
 
 /* ---- models ---- */
 

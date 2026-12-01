@@ -407,7 +407,8 @@
 #define SCENE3D_PALN_GRADE_COLOUR       19
 #define SCENE3D_PALN_LIGHT_KEY          20
 #define SCENE3D_PALN_LIGHT_FILL         23
-#define SCENE3D_PAL_NUMBERS 26
+#define SCENE3D_PALN_WATER_CAPS         26
+#define SCENE3D_PAL_NUMBERS 27
 
 /* Each number with its name in a skin file, how many numbers it is, and
  * its built-in value. */
@@ -433,7 +434,8 @@
   X(SKY_COLOUR, "SkyColour", 1, SCENE3D_PAL_SKY_COLOUR) \
   X(GRADE_COLOUR, "GradeColour", 1, SCENE3D_GRADE_COLOUR) \
   X(LIGHT_KEY, "LightKey", 3, SCENE3D_LIGHT_KEY) \
-  X(LIGHT_FILL, "LightFill", 3, SCENE3D_LIGHT_FILL)
+  X(LIGHT_FILL, "LightFill", 3, SCENE3D_LIGHT_FILL) \
+  X(WATER_CAPS, "WaterCaps", 1, SCENE3D_PAL_WATER_CAPS)
 
 /* ---- palette colours times fixed numbers ----
  * The shaders' palette colours scaled by a fixed number (PALS), each worked
