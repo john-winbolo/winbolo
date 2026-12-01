@@ -49,6 +49,12 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
  * ground holds up with the camera close to it. */
 #define ME3D_SHEET_SCALE    4
 #define ME3D_DEFAULT_SLIDE  0.30f
+/* Ground coming into sight is built on the view's builder threads, and on
+ * this one for no more than this long a frame (scene3dViewSetBuildBudget):
+ * built all here, the ground a camera moving under the arrow keys brings
+ * into sight took long enough to miss the display's refresh, and the next
+ * move jumped. */
+#define ME3D_BUILD_MS       4.0f
 
 static Scene3dView   *s_view = NULL;
 static SDL_Renderer  *s_viewRenderer = NULL;
@@ -669,6 +675,7 @@ static bool makeView(SDL_Renderer *renderer) {
   /* Squares are placed by this grid, so it is drawn far stronger than the
      game's. */
   scene3dViewSetGridStrength(s_view, 4.0f);
+  scene3dViewSetBuildBudget(s_view, ME3D_BUILD_MS);
   return true;
 }
 
