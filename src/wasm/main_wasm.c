@@ -161,12 +161,14 @@ static time_t ticks = 0;
 static double gameTickAccum = 0.0;
 static double lastFrameTime = 0.0;
 
-/* On while a tutorial message or scenario popup is open in the tutorial,
- * whose server runs in the page: the page loop then runs no game ticks and
- * owes none, as for a hidden page. Set by windowTutorialPause, only when
- * clientFrontPopupPausesGame says the game is a shipped tutorial; a joined
- * network game never sets it. */
-static bool s_tutorialDialogPause = FALSE;
+/* Turn off the pause reasons this driver sets (windowTutorialPause,
+ * windowUserPause, windowSettingsPause). Run as a game ends and again before
+ * the next one starts: a pause left on would stop the next game's ticks. */
+static void wasmClearPauses(void) {
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_TUTORIAL, false);
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_USER, false);
+  (void)clientFrontPauseSet(CLIENT_FRONT_PAUSE_SETTINGS, false);
+}
 
 /* Flips on each 10 ms client step; the page ticks a practice game's server
  * on every second one (see wasmTickLocalServer). */
@@ -368,10 +370,14 @@ static void main_loop_iteration(void) {
    *
    * A single-player game (practice or the tutorial, whose server runs in the
    * page) pauses while the page is hidden: it runs no ticks and owes none, so
-   * it resumes where it stopped. The tutorial pauses the same way while its
-   * dialog is open (s_tutorialDialogPause), so there is no burst of ticks
-   * when the dialog closes. A network game keeps ticking while hidden to
-   * stay in step with its server. */
+   * it resumes where it stopped. It pauses the same way while any reason in
+   * the pause table is on (clientFrontAnyPause): the player's own pause, the
+   * Settings panel, or the tutorial's dialog. The hooks below that set those
+   * reasons turn one on only for a game whose server runs in the page. Since
+   * each paused frame drops the owed time and still moves lastFrameTime on,
+   * the first frame after a pause ends owes only its own gap, so there is no
+   * burst of ticks. A network game keeps ticking while hidden to stay in step
+   * with its server. */
   if (!s_connFailed && clientSimHasTransport(cs)) {
     const double MAX_ELAPSED_MS  = 200.0;  /* per-frame catch-up bound (ordinary jank) */
     const double STALL_RESET_MS  = 500.0;  /* gap above this = background/suspend → drop */
@@ -380,7 +386,7 @@ static void main_loop_iteration(void) {
     double gap = now - lastFrameTime;
     lastFrameTime = now;
     if (gameFrontGetServerSim() != NULL &&
-        (wasmPageHidden() || s_tutorialDialogPause)) {
+        (wasmPageHidden() || clientFrontAnyPause())) {
       gameTickAccum = 0.0;
     } else if (gap > STALL_RESET_MS) {
       gameTickAccum = 0.0;
@@ -847,7 +853,8 @@ static void wasmUseFinderJoin(WasmLaunch *next) {
  * desktop's game end runs them (winbolo.c): the voice talkers go with their
  * game, then the game's ImGui context, then the sims, and with the client
  * sim a network game's transport and its socket. The lobby and tutorial
- * overlay state is per-game too and is dropped last. */
+ * overlay state and the pause reasons are per-game too and are dropped
+ * last. */
 static void wasmEndGame(void) {
   voiceReset();
   sdl3ImguiCleanup();
@@ -857,7 +864,7 @@ static void wasmEndGame(void) {
   }
   imguiLobbyFrameReset();
   tutorialOverlayReset();
-  s_tutorialDialogPause = FALSE;
+  wasmClearPauses();
 
   /* The in-game menu's toggles change only the live settings, as on the
    * desktop, which writes them when its game ends; do the same here, after
@@ -1164,7 +1171,7 @@ void windowSetQuitting(void) { quitRequested = TRUE; winboloQuit = TRUE; finishe
 bool windowIsQuitting(void)   { return quitRequested; }
 
 /* Runs before each game: put back the per-game state the last game may have
- * left behind — the tutorial pause, the connection-failure latch, the loop
+ * left behind — the pause reasons, the connection-failure latch, the loop
  * and quit flags, the tick accumulator and clocks, and the timing totals. */
 static void wasmGameStateReset(void) {
   s_connFailed = FALSE;
@@ -1176,7 +1183,7 @@ static void wasmGameStateReset(void) {
   s_leaveRequested = FALSE;
   isInMenu = FALSE;
   gameTickAccum = 0.0;
-  s_tutorialDialogPause = FALSE;
+  wasmClearPauses();
   s_serverTickDue = FALSE;
   lastFrameTime = emscripten_get_now();
   oldTick = SDL_GetTicks();
@@ -1562,20 +1569,35 @@ void windowAllowPlayerNameChange(bool allow) { (void)allow; }
  * (and solo-server) sim and mutes audio while backgrounded, while a
  * controller is lost, or while the Deck/tutorial pause menus are up.  The
  * browser build has no OS-level background/foreground or controller hot-plug
- * lifecycle to drive these, so they are no-ops, except the tutorial's: its
- * dialog stops the page loop's game ticks (s_tutorialDialogPause). */
+ * lifecycle to drive these, so those are no-ops. The player's pause, the
+ * Settings panel's and the tutorial dialog's set their reason in the pause
+ * table, and the page loop runs no game ticks while any reason is on. The
+ * sound is not muted for any of them. */
 void windowSuspendBackground(ClientSim *cs) { (void)cs; }
 void windowResumeForeground(ClientSim *cs) { (void)cs; }
 void windowControllerLostPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
 void windowDeckPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
-/* The browser build has no player pause. */
-void windowUserPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
-/* The browser build does not pause for the Settings panel. */
-void windowSettingsPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
+
+/* Turn one pause reason on or off. Turning on is accepted only for a game
+ * whose server runs in the page (practice or the tutorial); a joined network
+ * game is never paused. Turning off always clears, so a pause can never
+ * outlive what turned it on. */
+static void wasmSetPause(ClientSim *cs, ClientFrontPause which, bool active) {
+  (void)clientFrontPauseSet(which,
+                            active && cs != NULL && gameFrontGetServerSim() != NULL);
+}
+
+void windowUserPause(ClientSim *cs, bool active) {
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_USER, active);
+}
+void windowSettingsPause(ClientSim *cs, bool active) {
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active);
+}
 void windowTutorialPause(ClientSim *cs, bool active) {
   /* Opening pauses only the tutorial with its server in the page; closing
      always clears, so a pause can never outlive its dialog. */
-  s_tutorialDialogPause = active && clientFrontPopupPausesGame(cs);
+  wasmSetPause(cs, CLIENT_FRONT_PAUSE_TUTORIAL,
+               active && clientFrontPopupPausesGame(cs));
 }
 
 /* -------------------------------------------------------

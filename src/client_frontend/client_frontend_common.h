@@ -42,9 +42,10 @@ void clientFrontSaveMapAutoNamed(struct ClientSim *cs, const char *dir);
  * the last one ends, in whatever order they end. A multiplayer game
  * keeps running. The suspend is the one that also engages outside a solo
  * game: the app going to the background. One body for the desktop and iOS;
- * the web client's pause hooks are no-ops and do not use these. The table of
- * pause reasons (ClientFrontPause) and which of them are on is in
- * client_frontend_pause.h. */
+ * the web client does not use these: its own pause hooks set reasons in the
+ * table directly, and its page loop runs no game ticks while
+ * clientFrontAnyPause is true. The table of pause reasons (ClientFrontPause)
+ * and which of them are on is in client_frontend_pause.h. */
 
 /* A solo session: a single-player game. */
 bool clientFrontIsSoloSession(struct ClientSim *cs);

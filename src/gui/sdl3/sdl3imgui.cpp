@@ -11467,8 +11467,7 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        a change made later in the frame or between frames is picked up on the
        next one. Compared with the reason's own state rather than a copy, so
        the driver turning it off when it leaves the game cannot leave the two
-       out of step. The web's hook does nothing, so there the reason stays
-       off and the call repeats each frame while the panel is open. */
+       out of step. */
     {
         bool wantSettingsPause = s_showSettings && userPauseAllowed(cs);
         if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {

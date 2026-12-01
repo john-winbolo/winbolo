@@ -285,8 +285,9 @@ bool clientFrontPopupPausesGame(ClientSim *cs) {
 /* -------------------------------------------------------
  * Solo-game freezes and the background suspend
  *
- * Not in the web build: its pause hooks are no-ops, and it has no
- * hosted-server pause gate (gameFrontSetServerPaused is gamefront.c's).
+ * Not in the web build: its pause hooks set reasons in the table directly
+ * and do not mute, and it has no hosted-server pause gate
+ * (gameFrontSetServerPaused is gamefront.c's).
  * Which pause reasons are on is kept in client_frontend_pause.c, which every
  * build compiles; this section adds the sound and the hosted-server pause.
  * ------------------------------------------------------- */
