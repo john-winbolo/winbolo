@@ -1208,6 +1208,19 @@ end
 -- The breakdown text for M.capture_base_extra's answer (pool_render.lua).
 M.capture_base_extra_text = PR.capture_base_extra_text
 
+-- Is a dead pill near enough to the tank for the imminent-capture floor?
+-- Returns ok, d, max: d is the Manhattan tile distance (U.mdist, the same
+-- measure as CAPTURE_ROUTE_MAX_TILES) and max is IMMINENT_CAPTURE_MAX_TILES.
+-- A max of 0, nil or false means no distance limit (the old rule); then ok is
+-- true and d is nil. Used for dead pills only, never for bases.
+-- Kept on M, not as a local, because the main chunk is at Lua's local cap.
+function M.imminent_pill_in_range(tmx, tmy, pmx, pmy)
+  local max = C.IMMINENT_CAPTURE_MAX_TILES
+  if not max or max == 0 then return true, nil, nil end
+  local d = U.mdist(tmx, tmy, pmx, pmy)
+  return d <= max, d, max
+end
+
 local function eval_capture_base(state, world, info, tmx, tmy, boat, ammo)
   local has_capturable = not state.perc
         or (state.perc.neutral_base_count > 0)
@@ -1302,17 +1315,25 @@ local function eval_capture_pill(state, world, info, tmx, tmy, boat, ammo)
 
   local raw_cost = pcost
   local imminent = false
+  local near_ok, near_d, near_max = M.imminent_pill_in_range(tmx, tmy, pill.mx, pill.my)
   if pill.health == 0
      and raw_cost <= C.IMMINENT_CAPTURE_PATH_COST
      and info.armour >= C.IMMINENT_CAPTURE_MIN_ARMOUR then
-    raw_cost = math.min(raw_cost, C.IMMINENT_CAPTURE_FLOOR)
-    imminent = true
+    if near_ok then
+      raw_cost = math.min(raw_cost, C.IMMINENT_CAPTURE_FLOOR)
+      imminent = true
+    end
+  else
+    near_ok = true  -- the floor did not apply for another reason; no "too far" note
   end
 
   local desc = ""  -- pool viz string; populated only when BRAIN_POOL_VIZ
   if BRAIN_POOL_VIZ then
     desc = string.format("capture_pill#%d@(%d,%d) cost=%.0f", pid, pill.mx, pill.my, raw_cost)
     if imminent then desc = desc .. " IMMINENT" end
+    if not near_ok then
+      desc = desc .. string.format(" NOT-IMMINENT(%d tiles > %d)", near_d, near_max)
+    end
   end
   -- TODO: Phase 6 race-loss should clear race_mode on captures we've decided not to win.
   -- race_mode is currently a single bool. The "or imminent" branch
@@ -16308,16 +16329,24 @@ function M.finalize_pools(state, world, info)
     local pid = pr4.best_id
     local raw_cost4 = pr4.best_cost
     local imminent4 = false
+    local near4_ok, near4_d, near4_max = M.imminent_pill_in_range(tmx, tmy, pill.mx, pill.my)
     if pill.health == 0
        and raw_cost4 <= C.IMMINENT_CAPTURE_PATH_COST
        and info.armour >= C.IMMINENT_CAPTURE_MIN_ARMOUR then
-      raw_cost4 = math.min(raw_cost4, C.IMMINENT_CAPTURE_FLOOR)
-      imminent4 = true
+      if near4_ok then
+        raw_cost4 = math.min(raw_cost4, C.IMMINENT_CAPTURE_FLOOR)
+        imminent4 = true
+      end
+    else
+      near4_ok = true  -- the floor did not apply for another reason; no "too far" note
     end
     local desc4 = ""  -- pool viz string; populated only when BRAIN_POOL_VIZ
     if BRAIN_POOL_VIZ then
       desc4 = string.format("capture_pill#%d@(%d,%d) cost=%.0f", pid, pill.mx, pill.my, raw_cost4)
       if imminent4 then desc4 = desc4 .. " IMMINENT" end
+      if not near4_ok then
+        desc4 = desc4 .. string.format(" NOT-IMMINENT(%d tiles > %d)", near4_d, near4_max)
+      end
       -- Which route the DIRECT-ROUTE probe settled on for this body, and why.
       -- NOT-PROBED is called out separately from SAFE-ROUTE: one means the
       -- direct run lost, the other means we never asked.
