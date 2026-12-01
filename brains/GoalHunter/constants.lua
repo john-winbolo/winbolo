@@ -5300,6 +5300,16 @@ M.BRAIN_CAPACITY_LEVELS = {
   [1]  = { dij_short=400, dij_long=25,  scan_step=45, pp_spread=50, ttl_mult=4.0, eval_iv=5, wsim=false, place_r=2, tank_step=45, sb_positions=28, sb_step=0.5, dbl_cache=250, dbl_evals=1, dbl_spread=25, dbl_split=50, pt2_eval="old", pt2_angle_step=2 },
 }
 
+-- BENCH_ROW_OVERRIDE: TEST ONLY. A bench changes single fields of the tier
+-- row above for chosen players only (bench_row.lua has the rules). "" = off.
+-- Format, no ',' ';' or spaces: p<N>[+<N>...]:<field>=<value>[:...], e.g.
+--   p2+3:pp_spread=50:eval_iv=5      p2+3:capture_route=off
+-- <N> = 0-based player number. wsim takes nil / false / a number, pt2_eval
+-- "old" / "v2". capture_route=off turns the capture route probe off as if the
+-- bot were below CAPTURE_ROUTE_MIN_TIER. The row is a copy; the table above
+-- is never written. Pass it per bot: -bot-init "0-7=<path>[cfg=BENCH_ROW_OVERRIDE=...]".
+M.BENCH_ROW_OVERRIDE = ""
+
 -- Hard ceiling on the angles ONE advance_pill_eval_chunk call may sweep,
 -- regardless of what pp_spread asks for. The chunk cursor only advances AFTER
 -- evaluate_pill_difficulty returns, so a chunk too big to fit the per-tick

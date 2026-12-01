@@ -1045,6 +1045,22 @@ function Brain.open(info)
   state.player_name   = (info.player_names and info.player_names[info.player_number + 1]) or ""
   state.debug_log     = (state.player_name == "Bot 1" or info.player_number == 0)
   state.send_open_msg = true
+  -- BENCH_ROW_OVERRIDE (TEST ONLY, bench_row.lua): this bot's own copy of its
+  -- tier row with the bench's fields replaced, when the knob names this player.
+  -- Off ("") leaves state._bench_row nil and the tier rule unchanged.
+  do
+    local _br, _br_line, _br_warn = require("bench_row").setup(state, C, info.player_number)
+    if _br_line then
+      _INIT_CFG_LOG[#_INIT_CFG_LOG + 1] = _br_line
+      local e = io and io.stderr
+      if e then e:write(_br_line .. "\n") end
+    end
+    if _br_warn then
+      _cfg_warn_add("%s", _br_warn)
+      local e = io and io.stderr
+      if e then e:write(_br_warn .. "\n") end
+    end
+  end
 
   -- One line per life, naming the tick this brain starts counting from and
   -- the engine tick it was created at. This is the row that tells you which
@@ -2267,6 +2283,9 @@ function Brain.think(info)
 
     state._capacity_tier = cur
     state._capacity = C.BRAIN_CAPACITY_LEVELS[cur]
+    -- BENCH_ROW_OVERRIDE (TEST ONLY): this bot's copy of the row, set up in
+    -- Brain.open. Every row reader reads state._capacity.
+    if state._bench_row then state._capacity = state._bench_row.row(cur) end
 
     -- PROFILING LITE: stash the budget this tick was tiered against so the
     -- end-of-tick TICK_COST / NEAR_BUDGET lines can report ms-vs-target
