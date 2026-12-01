@@ -393,6 +393,19 @@ static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
   scene3dViewSetMarkedPlayer(p->view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(p->view, -1, -1);
   scene3dViewSetBuildBudget(p->view, PREVIEW3D_BUILD_MS);
+  /* The ring of sea the game mines round the map's edge, as the flat
+     preview darkens it: marked on the squares, which the drawer shows in
+     the picture at no cost but a copy of the marks, where a mine on each of
+     its nineteen thousand squares would take seconds to build. */
+  {
+    static uint8_t ring[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+    static bool haveRing = false;
+    if (!haveRing) {
+      mapPreviewEdgeMineMarks(ring, (uint8_t)SCENE3D_VIEW_SQUARE_MINED);
+      haveRing = true;
+    }
+    scene3dViewSetSquareMarks(p->view, ring);
+  }
   /* The tanks on the starts belong to nobody, so every one is drawn in the
      same plain colour rather than an ally's. */
   {

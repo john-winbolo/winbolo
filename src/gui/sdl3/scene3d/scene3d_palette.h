@@ -363,6 +363,16 @@
 #define SCENE3D_PAL_SHORE_ROCK           162, 157, 146 /* rocks along a shore */
 #define SCENE3D_PAL_SHORE_ROCK_COOL      125, 122, 114 /* their cooler side */
 
+/* The ring of sea the game mines round the map's edge, as a map preview
+ * marks it (SCENE3D_VIEW_SQUARE_MINED): the sea there darkened towards
+ * MineRing, a mine's yellow cross on each block of three squares by three
+ * close up, and the yellow along the ring's inner edge. The cross is the
+ * plain mine's (scene3dModelMine). Built in for both looks and named in no skin: like
+ * the mines themselves, it is not scenery. */
+#define SCENE3D_PAL_MINE_RING           16, 20, 28
+#define SCENE3D_PAL_MINE_CROSS          255, 226, 40
+#define SCENE3D_PAL_MINE_CROSS_EDGE     34, 28, 8
+
 /* The plain look's colours of the ground, the water and the buildings,
  * built in (kBuiltIn in scene3d_ground.c), which a skin's [Scene3d] section
  * replaces one by one. The miniature look's drawer measures what a skin

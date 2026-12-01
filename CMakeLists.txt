@@ -8891,6 +8891,8 @@ set(_unit_test_names
     map_preview_mode_prefs
     map_preview_start_tanks
     map_preview_loading_spinner
+    map_preview_edge_mines
+    map_preview_label_place
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread

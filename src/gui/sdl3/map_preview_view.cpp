@@ -27,6 +27,7 @@
  *                popup).
  *********************************************************/
 
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -56,7 +57,8 @@ extern "C" {
 #include "overview_types.h"  /* OverviewMap: the squares the 3D picture reads */
 #include "map_preview_3d.h"
 #include "map_preview_mode.h"
-#include "map_preview_starts.h"  /* the tanks on the starts, the spinner's when */
+#include "map_preview_starts.h"  /* the tanks on the starts, the spinner's when,
+                                    the rings' labels */
 #include "scene3d/scene3d_camera.h"  /* scene3dCameraGroundMove: arrow keys in 3D */
 #include "sdl3draw.h"        /* sdl3DrawScene3dWhyNot: why there is no 3D */
 #endif
@@ -271,6 +273,12 @@ struct MapPreviewView {
      * clicking it (mapPreviewViewSetStartRings); otherwise a tank on its
      * boat at each, as a player arrives there in a game. */
     bool startRings;
+    /* The rings in focus and the labels beside them
+     * (mapPreviewViewSetStartsInFocus, mapPreviewViewSetStartLabels). */
+    int  ringPointer;
+    int  ringFocus;
+    MapPreviewStartLabel ringLabels[16];   /* MAX_STARTS */
+    int  ringLabelCount;
 
 #if defined(WINBOLO_SCENE3D)
     /* The 3D picture (map_preview_3d.h), made the first time the preview is
@@ -1240,7 +1248,8 @@ static void viewFeed3d(MapPreviewView *v) {
             /* The mines the map was laid with, as the map editor's 3D view
                shows them; not the ring the game mines round the edge, which
                would put a mine on every one of some nineteen thousand
-               squares of open sea and take seconds to build. */
+               squares of open sea and take seconds to build; the 3D
+               picture marks that ring on its squares instead. */
             BYTE raw = clientMapPreviewGetTerrain(v->preview, bx, by);
             bool mined = raw >= MINE_START && raw <= MINE_END;
             om->tile[x][y] = tile;
@@ -1320,6 +1329,8 @@ extern "C" MapPreviewView *mapPreviewViewCreate(void) {
     v->centerY   = 128 << 8;
     v->startsTransformValid = false;
     v->drawFlat  = true;
+    v->ringPointer = -1;
+    v->ringFocus   = -1;
     return v;
 }
 
@@ -2021,6 +2032,27 @@ extern "C" void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings) {
     if (v != NULL) v->startRings = rings;
 }
 
+extern "C" void mapPreviewViewSetStartsInFocus(MapPreviewView *v, int pointer,
+                                               int focus) {
+    if (v == NULL) return;
+    v->ringPointer = pointer;
+    v->ringFocus = focus;
+}
+
+extern "C" void mapPreviewViewSetStartLabels(MapPreviewView *v,
+                                             const MapPreviewStartLabel *labels,
+                                             int count) {
+    if (v == NULL) return;
+    int most = (int)(sizeof(v->ringLabels) / sizeof(v->ringLabels[0]));
+    if (labels == NULL || count < 0) count = 0;
+    if (count > most) count = most;
+    if (count > 0) memcpy(v->ringLabels, labels, (size_t)count * sizeof(*labels));
+    for (int i = 0; i < count; i++) {
+        v->ringLabels[i].text[sizeof(v->ringLabels[i].text) - 1] = '\0';
+    }
+    v->ringLabelCount = count;
+}
+
 #if defined(WINBOLO_SCENE3D)
 /* Pixels a second a full push of the right stick across turns the 3D
  * camera by, as if dragged that far, and wheel notches a second a full pull
@@ -2061,13 +2093,21 @@ static void viewPad3d(MapPreviewView *v) {
 /* The start markers over a 3D picture shown at (x, y, w, h): a ring on
  * each start, in the colours the lobby's start labels use for its holders
  * (yours white, an ally's green, an enemy's red), faint for an open one
- * and half again for one the viewer's team side rejects. The flat picture
- * has its boats drawn into it. */
+ * and half again for one the viewer's team side rejects; a white outline
+ * round a ring in focus (mapPreviewViewSetStartsInFocus); and over them the
+ * host's labels (mapPreviewViewSetStartLabels), each beside its ring
+ * towards the map's edge and out of avoid (left, top, right, bottom on
+ * screen: the buttons), as the lobby's flat picture places them. The flat
+ * picture has its boats drawn into it. */
 static void viewDrawStarts3d(MapPreviewView *v, ImDrawList *dl, float x,
-                             float y, float w, float h) {
+                             float y, float w, float h,
+                             const float avoid[4]) {
     if (!v->preview || v->tex3dW < 1 || v->tex3dH < 1) return;
     float kx = w / (float)v->tex3dW, ky = h / (float)v->tex3dH;
     BYTE n = clientMapPreviewGetStartCount(v->preview);
+    /* Where each ring was drawn, for its label. */
+    bool  drawn[17] = { false };
+    float ringX[17], ringY[17], ringR[17];
     for (BYTE i = 1; i <= n && i <= 16; i++) {
         BYTE sx, sy, dir;
         if (!clientMapPreviewGetStart(v->preview, i, &sx, &sy, &dir)) continue;
@@ -2102,6 +2142,50 @@ static void viewDrawStarts3d(MapPreviewView *v, ImDrawList *dl, float x,
         }
         dl->AddCircleFilled(c, r + 1.5f, IM_COL32(0, 0, 0, 140));
         dl->AddCircle(c, r, fg, 0, 2.5f);
+        if ((int)i == v->ringPointer || (int)i == v->ringFocus) {
+            /* In focus: outlined in white, as the flat picture's dot. */
+            dl->AddCircle(c, r + 3.0f, IM_COL32(255, 255, 255, 255), 0, 1.5f);
+        }
+        drawn[i] = true;
+        ringX[i] = c.x;
+        ringY[i] = c.y;
+        ringR[i] = r + 3.0f;
+    }
+    if (v->ringLabelCount <= 0) return;
+    ImFont *font = ImGui::GetFont();
+    float fsz = ImGui::GetFontSize() * 0.85f;
+    /* The buttons, from the picture's top left. */
+    float avoidHere[4];
+    if (avoid != NULL) {
+        avoidHere[0] = avoid[0] - x;
+        avoidHere[1] = avoid[1] - y;
+        avoidHere[2] = avoid[2] - x;
+        avoidHere[3] = avoid[3] - y;
+    }
+    for (int i = 1; i <= v->ringLabelCount && i <= 16; i++) {
+        const MapPreviewStartLabel *label = &v->ringLabels[i - 1];
+        if (!drawn[i] || label->text[0] == '\0') continue;
+        BYTE sx, sy, dir;
+        if (!clientMapPreviewGetStart(v->preview, (BYTE)i, &sx, &sy, &dir)) continue;
+        /* One square further towards the map's edge, on screen. */
+        float tx = ringX[i] - x, ty = ringY[i] - y;
+        float ox, oy;
+        if ((label->dirX != 0 || label->dirY != 0) &&
+            mapPreview3dProject(v->view3d, (float)sx + 0.5f + (float)label->dirX,
+                                (float)sy + 0.5f + (float)label->dirY, 0.0f,
+                                &ox, &oy)) {
+            tx = ox * kx;
+            ty = oy * ky;
+        }
+        ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, label->text);
+        float lx = 0.0f, ly = 0.0f;
+        mapPreviewStartLabelPlace(ringX[i] - x, ringY[i] - y, tx, ty, ringR[i],
+                                  ts.x, ts.y, w, h,
+                                  avoid != NULL ? avoidHere : NULL, &lx, &ly);
+        ImVec2 tp(x + lx, y + ly);
+        dl->AddText(font, fsz, ImVec2(tp.x + 1.0f, tp.y + 1.0f),
+                    (ImU32)label->shadow, label->text);
+        dl->AddText(font, fsz, tp, (ImU32)label->colour, label->text);
     }
 }
 
@@ -2155,9 +2239,6 @@ extern "C" bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x,
     if (w < 1.0f || h < 1.0f) return false;
     bool is3d = v != NULL && v->showing3d;
     if (is3d) {
-        if (v->startRings) {
-            viewDrawStarts3d(v, ImGui::GetWindowDrawList(), x, y, w, h);
-        }
         viewPad3d(v);
     }
     bool chosen3d = mapPreviewModeIs3d();
@@ -2189,6 +2270,21 @@ extern "C" bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x,
     float spinR = btnH * 0.30f;
     if (loading) btnW += spinR * 2.0f + ImGui::GetStyle().ItemInnerSpacing.x;
     ImVec2 pos(topRight ? x + w - pad - btnW : x + pad, y + pad);
+    /* Reset only once there is something to put back. */
+    bool showReset = is3d && mapPreview3dCamera(v->view3d)->moved;
+    const char *reset = langGetText(STR_MAPPREVIEW_RESET);
+    float resetW = ImGui::CalcTextSize(reset).x +
+                   ImGui::GetStyle().FramePadding.x * 2.0f;
+    float resetX = topRight ? pos.x - 4.0f - resetW : pos.x + btnW + 4.0f;
+    if (is3d && v->startRings) {
+        /* Under the buttons: the start labels keep out of them. */
+        float avoid[4] = { pos.x, pos.y, pos.x + btnW, pos.y + btnH };
+        if (showReset) {
+            if (resetX < avoid[0]) avoid[0] = resetX;
+            if (resetX + resetW > avoid[2]) avoid[2] = resetX + resetW;
+        }
+        viewDrawStarts3d(v, ImGui::GetWindowDrawList(), x, y, w, h, avoid);
+    }
     /* One ID whatever the caption says and whether it spins, so the
      * controller's focus stays on the button as it changes. */
     if (viewCornerButton(chosen3d && can3d ? "2D###previewMode" : "3D###previewMode",
@@ -2199,12 +2295,7 @@ extern "C" bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x,
     }
     used |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) ||
             ImGui::IsItemActive();
-    /* Reset only once there is something to put back. */
-    if (is3d && mapPreview3dCamera(v->view3d)->moved) {
-        const char *reset = langGetText(STR_MAPPREVIEW_RESET);
-        float resetW = ImGui::CalcTextSize(reset).x +
-                       ImGui::GetStyle().FramePadding.x * 2.0f;
-        float resetX = topRight ? pos.x - 4.0f - resetW : pos.x + btnW + 4.0f;
+    if (showReset) {
         if (viewCornerButton(reset, ImVec2(resetX, pos.y),
                              ImVec2(resetW, btnH),
                              langGetText(STR_MAPPREVIEW_RESET_TIP), true)) {

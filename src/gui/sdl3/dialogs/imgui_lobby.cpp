@@ -1390,8 +1390,8 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                         ImVec2 imgScreen = ImGui::GetCursorScreenPos();
                         /* In 3D the whole box is the picture, its own sea
                          * round the land; starts are picked on it as on the
-                         * flat one, and the flat labels and compass are left
-                         * to the flat view and the popup. */
+                         * flat one and wear its labels, and the compass is
+                         * left to the flat view and the popup. */
                         ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
                         bool clicked3d = false;
                         bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,
@@ -2326,9 +2326,9 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 ImGui::SetCursorPosY(boxTopY + gapPx);
                 ImVec2 imgScreen = ImGui::GetCursorScreenPos();
                 /* In 3D the whole box is the picture, its own sea round the
-                 * land; starts are picked on it as on the flat one, and the
-                 * flat labels and compass are left to the flat view and the
-                 * popup. */
+                 * land; starts are picked on it as on the flat one and wear
+                 * its labels, and the compass is left to the flat view and
+                 * the popup. */
                 ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
                 bool clicked3d = false;
                 bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,

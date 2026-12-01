@@ -411,12 +411,17 @@ void scene3dViewSetOutlinedSquares(Scene3dView *v, const uint8_t *squares,
 /* Marks on squares, shown on whatever is drawn there (the ground, the roof
  * and walls of a building, trees) with a band along the edge of each kind's
  * squares: selected squares tinted blue and hatched, ground waiting to be
- * placed tinted amber. marks holds a byte of SCENE3D_VIEW_SQUARE_* bits for
+ * placed tinted amber, and the ring of sea the game mines round the map's
+ * edge darkened, with a mine's cross on each block of three squares by
+ * three where they are big enough to show one and the mines' yellow along
+ * its inner edge
+ * (SCENE3D_PAL_MINE_*). marks holds a byte of SCENE3D_VIEW_SQUARE_* bits for
  * each square, marks[mx * 256 + my]; copied, and NULL clears them. Marks
  * cost nothing to draw but the copy, which is compared with the last one
  * and sent to the drawer only when it differs. None unless set. */
 #define SCENE3D_VIEW_SQUARE_SELECTED 0x1u
 #define SCENE3D_VIEW_SQUARE_PENDING  0x2u
+#define SCENE3D_VIEW_SQUARE_MINED    0x4u
 void scene3dViewSetSquareMarks(Scene3dView *v, const uint8_t *marks);
 
 /* Squares drawn in place of the map memory's: tile, flags and, when the

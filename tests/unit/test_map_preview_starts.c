@@ -30,6 +30,18 @@
  *   - map_preview_loading_spinner: the spinner shows only with
  *                                  3D chosen and drawable, a map
  *                                  to draw and no 3D picture yet
+ *   - map_preview_edge_mines:      the ring the game mines round
+ *                                  the edge is marked on exactly
+ *                                  the squares mapIsMine counts
+ *                                  as it, and reaches the
+ *                                  drawer's lit map as the mined
+ *                                  mark
+ *   - map_preview_label_place:     a start's label over the 3D
+ *                                  picture goes past its ring
+ *                                  towards the map's edge, above
+ *                                  it with no way to go, inside
+ *                                  the picture, and round the
+ *                                  buttons
  *********************************************************/
 
 #include <math.h>
@@ -41,6 +53,8 @@
 #include "gui/sdl3/map_preview_starts.h"
 #include "scene3d/scene3d_entities.h"
 #include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_overlay.h"
+#include "scene3d/scene3d_view.h"
 
 int run_map_preview_start_tanks(void) {
     static const MapPreviewStart starts[3] = {
@@ -105,5 +119,114 @@ int run_map_preview_loading_spinner(void) {
     UT_ASSERT(!mapPreviewShows3dLoading(true, false, true, false));
     /* Not with no map to make it of. */
     UT_ASSERT(!mapPreviewShows3dLoading(true, true, false, false));
+    return 0;
+}
+
+int run_map_preview_edge_mines(void) {
+    static uint8_t marks[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE];
+    const uint8_t bit = (uint8_t)SCENE3D_VIEW_SQUARE_MINED;
+    memset(marks, 0xAA, sizeof(marks));
+    int count = mapPreviewEdgeMineMarks(marks, bit);
+    /* Every square but the 215 by 215 inside the ring. */
+    int inside = MAP_MINE_EDGE_RIGHT - MAP_MINE_EDGE_LEFT - 1;
+    UT_ASSERT_MSG(count == MAP_ARRAY_SIZE * MAP_ARRAY_SIZE - inside * inside,
+                  "count %d", count);
+    int marked = 0;
+    for (int x = 0; x < MAP_ARRAY_SIZE; x++) {
+        for (int y = 0; y < MAP_ARRAY_SIZE; y++) {
+            bool ring = x <= MAP_MINE_EDGE_LEFT || x >= MAP_MINE_EDGE_RIGHT ||
+                        y <= MAP_MINE_EDGE_TOP || y >= MAP_MINE_EDGE_BOTTOM;
+            uint8_t m = marks[x * MAP_ARRAY_SIZE + y];
+            UT_ASSERT_MSG(m == (ring ? bit : 0), "square %d, %d is %u", x, y, m);
+            marked += m != 0;
+        }
+    }
+    UT_ASSERT(marked == count);
+    /* The ring's inner edge, on each side, and the corners. */
+    UT_ASSERT(marks[MAP_MINE_EDGE_LEFT * MAP_ARRAY_SIZE + 128] == bit);
+    UT_ASSERT(marks[(MAP_MINE_EDGE_LEFT + 1) * MAP_ARRAY_SIZE + 128] == 0);
+    UT_ASSERT(marks[(MAP_MINE_EDGE_RIGHT - 1) * MAP_ARRAY_SIZE + 128] == 0);
+    UT_ASSERT(marks[MAP_MINE_EDGE_RIGHT * MAP_ARRAY_SIZE + 128] == bit);
+    UT_ASSERT(marks[128 * MAP_ARRAY_SIZE + MAP_MINE_EDGE_TOP] == bit);
+    UT_ASSERT(marks[128 * MAP_ARRAY_SIZE + MAP_MINE_EDGE_TOP + 1] == 0);
+    UT_ASSERT(marks[128 * MAP_ARRAY_SIZE + MAP_MINE_EDGE_BOTTOM - 1] == 0);
+    UT_ASSERT(marks[128 * MAP_ARRAY_SIZE + MAP_MINE_EDGE_BOTTOM] == bit);
+    UT_ASSERT(marks[0] == bit && marks[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE - 1] == bit);
+
+    /* The drawer reads them from the lit map's blue, 255 less the marks:
+     * row y holds squares (0, y) onwards. */
+    static uint8_t rgba[MAP_ARRAY_SIZE * MAP_ARRAY_SIZE * 4];
+    memset(rgba, 0, sizeof(rgba));
+    scene3dOverlayMarkTexels(marks, rgba);
+    UT_ASSERT(rgba[(128 * MAP_ARRAY_SIZE + 5) * 4 + 2] == 255 - bit);
+    UT_ASSERT(rgba[(128 * MAP_ARRAY_SIZE + 128) * 4 + 2] == 255);
+    UT_ASSERT(rgba[(5 * MAP_ARRAY_SIZE + 128) * 4 + 2] == 255 - bit);
+
+    /* No marks to write to. */
+    UT_ASSERT(mapPreviewEdgeMineMarks(NULL, bit) == 0);
+    return 0;
+}
+
+/* Whether a label at (x, y), w by h, overlaps the circle at (cx, cy). */
+static bool labelMeetsRing(float x, float y, float w, float h, float cx,
+                           float cy, float r) {
+    float px = cx < x ? x : (cx > x + w ? x + w : cx);
+    float py = cy < y ? y : (cy > y + h ? y + h : cy);
+    return (px - cx) * (px - cx) + (py - cy) * (py - cy) < r * r;
+}
+
+int run_map_preview_label_place(void) {
+    const float gap = MAP_PREVIEW_LABEL_GAP;
+    float x = 0.0f, y = 0.0f;
+
+    /* Towards an edge to the east: the label's near side just past the
+     * ring, level with it, as the flat picture anchors an east label. */
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 110.0f, 100.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT_MSG(fabsf(x - (100.0f + 8.0f + gap)) < 1e-3f, "x %f", x);
+    UT_ASSERT_MSG(fabsf(y - 94.0f) < 1e-3f, "y %f", y);
+
+    /* West: the far side ends just short of the ring. */
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 90.0f, 100.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT_MSG(fabsf(x + 40.0f - (100.0f - 8.0f - gap)) < 1e-3f, "x %f", x);
+
+    /* South, the camera turned so that south shows up the picture: the
+     * label follows the picture, not the map. */
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 100.0f, 90.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT_MSG(fabsf(y + 12.0f - (100.0f - 8.0f - gap)) < 1e-3f, "y %f", y);
+    UT_ASSERT(fabsf(x - 80.0f) < 1e-3f);
+
+    /* A diagonal: clear of the ring all the same. */
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 107.0f, 107.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT(!labelMeetsRing(x, y, 40.0f, 12.0f, 100.0f, 100.0f, 8.0f + gap));
+    UT_ASSERT(x > 100.0f && y > 100.0f);
+
+    /* No way to go: above the ring, centred. */
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 100.0f, 100.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT(fabsf(x - 80.0f) < 1e-3f);
+    UT_ASSERT_MSG(fabsf(y + 12.0f - (100.0f - 8.0f - gap)) < 1e-3f, "y %f", y);
+
+    /* Kept inside the picture at its edge. */
+    mapPreviewStartLabelPlace(295.0f, 5.0f, 305.0f, 5.0f, 8.0f, 40.0f, 12.0f,
+                              300.0f, 300.0f, NULL, &x, &y);
+    UT_ASSERT(x + 40.0f <= 300.0f + 1e-3f && x >= 0.0f && y >= 0.0f);
+
+    /* A button where the label would go: the ring's other side. */
+    const float button[4] = { 110.0f, 80.0f, 200.0f, 120.0f };
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 110.0f, 100.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, button, &x, &y);
+    UT_ASSERT_MSG(fabsf(x + 40.0f - (100.0f - 8.0f - gap)) < 1e-3f, "x %f", x);
+    UT_ASSERT(!(x < button[2] && x + 40.0f > button[0] &&
+                y < button[3] && y + 12.0f > button[1]));
+
+    /* Buttons on both sides: under them. */
+    const float wide[4] = { 20.0f, 80.0f, 200.0f, 120.0f };
+    mapPreviewStartLabelPlace(100.0f, 100.0f, 110.0f, 100.0f, 8.0f, 40.0f,
+                              12.0f, 300.0f, 300.0f, wide, &x, &y);
+    UT_ASSERT_MSG(fabsf(y - (120.0f + gap)) < 1e-3f, "y %f", y);
     return 0;
 }

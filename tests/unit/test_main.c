@@ -3342,6 +3342,8 @@ static const UnitTestEntry s_tests[] = {
     { "map_preview_mode_prefs",                run_map_preview_mode_prefs                  },
     { "map_preview_start_tanks",               run_map_preview_start_tanks                 },
     { "map_preview_loading_spinner",           run_map_preview_loading_spinner             },
+    { "map_preview_edge_mines",                run_map_preview_edge_mines                  },
+    { "map_preview_label_place",               run_map_preview_label_place                 },
     { "scene3d_reveal_settles",                run_scene3d_reveal_settles                  },
     { "scene3d_reveal_rates",                  run_scene3d_reveal_rates                    },
     { "scene3d_reveal_spread",                 run_scene3d_reveal_spread                   },

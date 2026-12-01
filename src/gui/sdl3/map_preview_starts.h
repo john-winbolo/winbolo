@@ -26,13 +26,16 @@
  *  tanks on screen, for the 3D view to draw.
  *
  *  And when a preview's 2D/3D switch shows that the 3D
- *  picture is being made.
+ *  picture is being made, the ring of sea the game mines
+ *  round the map's edge for the 3D picture to mark, and
+ *  where a start's label goes over the 3D picture.
  *********************************************************/
 
 #ifndef MAP_PREVIEW_STARTS_H
 #define MAP_PREVIEW_STARTS_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "global.h"
 #include "screentank.h"
@@ -60,6 +63,33 @@ void mapPreviewStartTanks(const MapPreviewStart *starts, int count,
  * and able to be drawn, a map to draw, and no 3D picture shown yet. */
 bool mapPreviewShows3dLoading(bool chosen3d, bool can3d, bool haveMap,
                               bool showing3d);
+
+/* Writes the ring of sea the game mines round the map's edge into marks, a
+ * byte for each square, marks[x * MAP_ARRAY_SIZE + y]: bit on every square
+ * whose x or y is at or past MAP_MINE_EDGE_*, as mapIsMine has the ring,
+ * and 0 on the rest. Returns how many squares it marked. */
+int mapPreviewEdgeMineMarks(uint8_t *marks, uint8_t bit);
+
+/* How many pixels a start's label keeps clear of its ring and of the
+ * picture's buttons, and how far, in pixels, the point towards the map's
+ * edge must be from the start for there to be a way to go. */
+#define MAP_PREVIEW_LABEL_GAP           3.0f
+#define MAP_PREVIEW_LABEL_TOWARD_LEAST  0.5f
+
+/* Where a start's label goes over a 3D picture pictureW by pictureH pixels,
+ * as the lobby's flat panel puts it beside the start towards the map's
+ * edge: (cx, cy) is the start's middle on the picture and (towardX,
+ * towardY) where a point one square further that way shows, the same point
+ * for a start with no way to go (the label then goes above it). The label,
+ * textW by textH, clears the start's ring, radius ringR, and stays in the
+ * picture; where it would cover avoid (left, top, right, bottom: the
+ * picture's buttons; NULL for none) it goes to the ring's other side, and
+ * failing that under the buttons. Writes its top left to outX, outY. */
+void mapPreviewStartLabelPlace(float cx, float cy, float towardX,
+                               float towardY, float ringR, float textW,
+                               float textH, float pictureW, float pictureH,
+                               const float avoid[4], float *outX,
+                               float *outY);
 
 #ifdef __cplusplus
 }

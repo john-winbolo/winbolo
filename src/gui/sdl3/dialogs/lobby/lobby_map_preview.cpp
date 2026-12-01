@@ -490,21 +490,12 @@ bool lobbyDrawPreviewCompass(ClientSim *cs, bool effHostMap,
     return true;
 }
 
-/* Draw reserved-start ownership markers over the inline map preview Image.
- * Maps each cached start map-square into the displayed (cropped) image rect,
- * colours it by who claimed it (self/ally/enemy/unclaimed), and labels
- * claimed starts with the minimal unique prefix of the holder's name placed
- * toward the map edge (per the start's compass octant) so labels avoid the
- * playable centre. (imgMin, previewSize) is the on-screen Image rect; the
- * b* ints are the source-pixel crop the Image's UVs map from. */
-void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
-                                         ImVec2 imgMin, float previewSize,
-                                         int bx0, int by0, int bx1, int by1) {
+/* Each start's label as the panel draws it, labels[i - 1] start i's, in
+ * either view: its text, its colours and which way from the start it goes.
+ * A start not on the map gets no text. Returns how many starts there are. */
+static int lobbyStartLabels(ClientSim *cs, int myPlayerNum,
+                            MapPreviewStartLabel *labels) {
     const bool spectator = clientSimIsSpectator(cs);
-    if (s_mapPreview.startCount == 0) return;
-    float spanX = (float)((bx1 + 1) - bx0);
-    float spanY = (float)((by1 + 1) - by0);
-    if (spanX <= 0.0f || spanY <= 0.0f) return;
     /* The viewer's team, whose side decides which starts draw dimmed. A
      * spectator has none, so nothing is off-side for it. */
     const int myTeam = spectator ? 0 : lobbySlotTeam(cs, myPlayerNum);
@@ -531,59 +522,36 @@ void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
         }
     }
 
-    ImDrawList *dl = ImGui::GetWindowDrawList();
-    ImFont *font   = ImGui::GetFont();
-    float fsz      = ImGui::GetFontSize() * 0.85f;
-    float tilePx   = (spanX > 0.0f) ? (previewSize / spanX) : 1.0f;
-
-    for (int i = 1; i <= (int)s_mapPreview.startCount; i++) {
+    int count = (int)s_mapPreview.startCount;
+    if (count > MAX_STARTS) count = MAX_STARTS;
+    for (int i = 1; i <= count; i++) {
+        MapPreviewStartLabel *label = &labels[i - 1];
+        SDL_memset(label, 0, sizeof(*label));
         if (s_mapPreview.startCompassId[i] == 0) continue;  /* not on the map */
-        /* Start map-square centre -> displayed image pixel. */
-        float fx = imgMin.x + (((float)s_mapPreview.startMapX[i] + 0.5f - bx0) / spanX) * previewSize;
-        float fy = imgMin.y + (((float)s_mapPreview.startMapY[i] + 0.5f - by0) / spanY) * previewSize;
-        if (fx < imgMin.x || fx > imgMin.x + previewSize ||
-            fy < imgMin.y || fy > imgMin.y + previewSize) continue;
 
         /* Label: "#<n>" alone, or "#<n> <initials>" when claimed (the
          * disambiguating prefixes to the right of the number). Several
          * holders are joined with a comma — "#3 C, M". */
-        char buf[96];
         if (nNames[i] > 0) {
             char who[64];
             lobbyStartHolderPrefixLabel(holderNames, nHolders,
                                         nameIdx[i], nNames[i], who, sizeof(who));
-            SDL_snprintf(buf, sizeof(buf), "#%d %s", i, who);
+            SDL_snprintf(label->text, sizeof(label->text), "#%d %s", i, who);
         } else {
-            SDL_snprintf(buf, sizeof(buf), "#%d", i);
+            SDL_snprintf(label->text, sizeof(label->text), "#%d", i);
         }
 
-        /* Centre the whole field one tile toward the map edge per active
-         * compass axis (e.g. a SW start -> one tile down & one tile west),
-         * so the centre point is the same whether or not an initial is
-         * present. */
+        /* One tile toward the map edge per active compass axis (e.g. a SW
+         * start -> one tile down & one tile west). */
         LobbyCompassDir dir = lobbyStartCompassDir(
             s_mapPreview.startMapX[i], s_mapPreview.startMapY[i],
             s_mapPreview.startBboxMinX, s_mapPreview.startBboxMinY,
             s_mapPreview.startBboxMaxX, s_mapPreview.startBboxMaxY);
         float ox, oy;
         lobbyCompassOffset(dir, &ox, &oy);
-        int dirX = (ox > 0.3f) ? 1 : (ox < -0.3f ? -1 : 0);
-        int dirY = (oy > 0.3f) ? 1 : (oy < -0.3f ? -1 : 0);
-        float offPx = tilePx;            /* one tile, but at least 10 px */
-        if (offPx < 10.0f) offPx = 10.0f;
-        float cxp = fx + (float)dirX * offPx;
-        float cyp = fy + (float)dirY * offPx;
-        ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, buf);
-        /* For a purely E/W label, anchor the near text edge at the offset
-         * point so the field grows away from the start (centring would let
-         * it grow back over the start); otherwise centre on the point. */
-        ImVec2 tp;
-        if (dirY == 0 && dirX > 0)        /* East: left edge anchored right */
-            tp = ImVec2(fx + offPx, fy - ts.y * 0.5f);
-        else if (dirY == 0 && dirX < 0)   /* West: right edge anchored left */
-            tp = ImVec2(fx - offPx - ts.x, fy - ts.y * 0.5f);
-        else                              /* N/S/diagonal/centre: centred */
-            tp = ImVec2(cxp - ts.x * 0.5f, cyp - ts.y * 0.5f);
+        label->dirX = (ox > 0.3f) ? 1 : (ox < -0.3f ? -1 : 0);
+        label->dirY = (oy > 0.3f) ? 1 : (oy < -0.3f ? -1 : 0);
+
         /* Colour the whole label by ownership: you/allies a bright mint green
          * (distinct from the grass/forest greens so it stands out), enemies
          * red, unclaimed white. A start the viewer's own team side rejects
@@ -600,6 +568,66 @@ void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
             txtCol = lobbyStartDimColor(txtCol);
             shadow = lobbyStartDimColor(shadow);
         }
+        label->colour = txtCol;
+        label->shadow = shadow;
+    }
+    return count;
+}
+
+/* Draw reserved-start ownership markers over the inline map preview Image.
+ * Maps each cached start map-square into the displayed (cropped) image rect,
+ * colours it by who claimed it (self/ally/enemy/unclaimed), and labels
+ * claimed starts with the minimal unique prefix of the holder's name placed
+ * toward the map edge (per the start's compass octant) so labels avoid the
+ * playable centre. (imgMin, previewSize) is the on-screen Image rect; the
+ * b* ints are the source-pixel crop the Image's UVs map from. */
+void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
+                                         ImVec2 imgMin, float previewSize,
+                                         int bx0, int by0, int bx1, int by1) {
+    if (s_mapPreview.startCount == 0) return;
+    float spanX = (float)((bx1 + 1) - bx0);
+    float spanY = (float)((by1 + 1) - by0);
+    if (spanX <= 0.0f || spanY <= 0.0f) return;
+    MapPreviewStartLabel labels[MAX_STARTS];
+    int count = lobbyStartLabels(cs, myPlayerNum, labels);
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImFont *font   = ImGui::GetFont();
+    float fsz      = ImGui::GetFontSize() * 0.85f;
+    float tilePx   = (spanX > 0.0f) ? (previewSize / spanX) : 1.0f;
+
+    for (int i = 1; i <= count; i++) {
+        const MapPreviewStartLabel *label = &labels[i - 1];
+        if (label->text[0] == '\0') continue;  /* not on the map */
+        /* Start map-square centre -> displayed image pixel. */
+        float fx = imgMin.x + (((float)s_mapPreview.startMapX[i] + 0.5f - bx0) / spanX) * previewSize;
+        float fy = imgMin.y + (((float)s_mapPreview.startMapY[i] + 0.5f - by0) / spanY) * previewSize;
+        if (fx < imgMin.x || fx > imgMin.x + previewSize ||
+            fy < imgMin.y || fy > imgMin.y + previewSize) continue;
+        const char *buf = label->text;
+
+        /* Centre the whole field one tile toward the map edge per active
+         * compass axis, so the centre point is the same whether or not an
+         * initial is present. */
+        int dirX = label->dirX;
+        int dirY = label->dirY;
+        float offPx = tilePx;            /* one tile, but at least 10 px */
+        if (offPx < 10.0f) offPx = 10.0f;
+        float cxp = fx + (float)dirX * offPx;
+        float cyp = fy + (float)dirY * offPx;
+        ImVec2 ts = font->CalcTextSizeA(fsz, FLT_MAX, 0.0f, buf);
+        /* For a purely E/W label, anchor the near text edge at the offset
+         * point so the field grows away from the start (centring would let
+         * it grow back over the start); otherwise centre on the point. */
+        ImVec2 tp;
+        if (dirY == 0 && dirX > 0)        /* East: left edge anchored right */
+            tp = ImVec2(fx + offPx, fy - ts.y * 0.5f);
+        else if (dirY == 0 && dirX < 0)   /* West: right edge anchored left */
+            tp = ImVec2(fx - offPx - ts.x, fy - ts.y * 0.5f);
+        else                              /* N/S/diagonal/centre: centred */
+            tp = ImVec2(cxp - ts.x * 0.5f, cyp - ts.y * 0.5f);
+        ImU32 txtCol = (ImU32)label->colour;
+        ImU32 shadow = (ImU32)label->shadow;
         dl->AddText(font, fsz, ImVec2(tp.x + 1.0f, tp.y + 1.0f), shadow, buf);
         dl->AddText(font, fsz, tp, txtCol, buf);
     }
@@ -846,9 +874,11 @@ static int lobbyPreviewStartAt3d(ImVec2 boxMin, float boxSize, ImVec2 pt,
  * the player has chosen 3D and its first frames are built: the picture, the
  * starts picked on it as on the flat picture (lobbyPreviewInteract: a click
  * on a ring takes the start, a press on a held one drags its holder, a
- * right click opens its menu), the press elsewhere that turns, moves and
- * zooms the camera, and in *clicked a click that did none of those. False,
- * with nothing drawn, while the flat picture is the one to show. */
+ * right click opens its menu) and labelled as on the flat picture, the ring
+ * under the pointer or chosen in the player panel's start list outlined,
+ * the press elsewhere that turns, moves and zooms the camera, and in
+ * *clicked a click that did none of those. False, with nothing drawn, while
+ * the flat picture is the one to show. */
 bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
                         SDL_Renderer *renderer, ImVec2 boxMin, float boxSize,
                         bool *clicked) {
@@ -894,6 +924,25 @@ bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
     int st = hovered ? lobbyPreviewStartAt3d(boxMin, boxSize,
                                              ImGui::GetMousePos(), 25.0f)
                      : -1;
+    /* The flat picture's labels and focus, over the rings (drawn by
+     * lobbyPreview3dSwitch): the start under the pointer, and the one the
+     * player panel's start list has under the pointer or the controller. */
+    MapPreviewStartLabel labels[MAX_STARTS];
+    int nLabels = lobbyStartLabels(cs, myPlayerNum, labels);
+    mapPreviewViewSetStartLabels(s_preview3d, labels, nLabels);
+    /* The outline goes by where the pointer is over the panel, as the flat
+     * picture's does, so it shows while another item (the chat line) still
+     * has the keys, but not through a window over the panel. */
+    ImVec2 boxMax(boxMin.x + boxSize, boxMin.y + boxSize);
+    int pointed = ImGui::IsWindowHovered(
+                      ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                          ImGui::IsMouseHoveringRect(boxMin, boxMax)
+                      ? lobbyPreviewStartAt3d(boxMin, boxSize,
+                                              ImGui::GetMousePos(), 25.0f)
+                      : -1;
+    mapPreviewViewSetStartsInFocus(s_preview3d, pointed,
+                                   s_mapPreview.hoveredStartChoice);
+    s_mapPreview.hoveredStartChoice = -1;   /* consume, as the flat overlay */
     bool rightClick = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
     bool taken = lobbyPreviewInteractAt(cs, myPlayerNum, effHostMap, st,
                                         hovered);
@@ -915,8 +964,9 @@ bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
     return true;
 }
 
-/* The 2D/3D switch over the same box, in either view. True when the pointer
- * is on it, so a click there opens nothing else. */
+/* The 2D/3D switch over the same box, in either view, and in 3D the rings
+ * and their labels under it. True when the pointer is on it, so a click
+ * there opens nothing else. */
 bool lobbyPreview3dSwitch(ImVec2 boxMin, float boxSize) {
     /* Top right: the compass rose has the top-left corner. */
     return mapPreviewViewDrawControlsAt(s_preview3d, boxMin.x, boxMin.y,

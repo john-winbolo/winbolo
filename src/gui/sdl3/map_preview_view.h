@@ -248,6 +248,36 @@ void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat);
  * keeps its boats either way. */
 void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings);
 
+/* The starts whose rings the 3D picture shows in focus, each a start's
+ * number from 1, or -1 for none: the one under the pointer and the one a
+ * list or the controller has in focus. Each ring in focus gets a white
+ * outline, as the lobby's flat picture outlines its dot. Kept until set
+ * again; none unless set. */
+void mapPreviewViewSetStartsInFocus(MapPreviewView *v, int pointer,
+                                    int focus);
+
+/* A start's label over the 3D picture's ring: its text, its colour and its
+ * shadow's (ImGui's packed colours, the shadow drawn a pixel down and
+ * right), and which way the map's edge is from the start, -1, 0 or 1 across
+ * and down the map, as the lobby's flat picture puts its label that way. */
+typedef struct MapPreviewStartLabel {
+  char     text[96];
+  uint32_t colour;
+  uint32_t shadow;
+  int      dirX;
+  int      dirY;
+} MapPreviewStartLabel;
+
+/* Labels for the rings, labels[i] start i + 1's, at most MAX_STARTS; one
+ * with no text is left out. Drawn by mapPreviewViewDrawControls over the
+ * rings, in the font the lobby's labels use, beside each ring towards the
+ * map's edge and clear of the switch and Reset buttons
+ * (mapPreviewStartLabelPlace). Copied; a count of 0 clears them. None
+ * unless set. */
+void mapPreviewViewSetStartLabels(MapPreviewView *v,
+                                  const MapPreviewStartLabel *labels,
+                                  int count);
+
 #ifdef __cplusplus
 }
 #endif

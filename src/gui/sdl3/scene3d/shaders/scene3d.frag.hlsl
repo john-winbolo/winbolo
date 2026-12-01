@@ -358,10 +358,10 @@ uint marksAt(int2 sq) {
  * the edge to 0 more than a band's width inside: a side of its square whose
  * neighbour lacks the mark, or the corner of one whose two neighbours there
  * have it and whose corner neighbour does not. f is the point within its
- * square, soft how far the band's edge is softened. */
+ * square, soft how far the band's edge is softened and width how wide the
+ * band is, in squares. */
 float markEdge(uint bit, uint w, uint e, uint n, uint s, uint nw, uint ne,
-               uint sw, uint se, float2 f, float2 soft) {
-  const float width = 0.075;
+               uint sw, uint se, float2 f, float2 soft, float width) {
   float2 nearLow = 1.0 - smoothstep(width, width + soft, f);
   float2 nearHigh = 1.0 - smoothstep(width, width + soft, 1.0 - f);
   float edge = 0.0;
@@ -376,12 +376,40 @@ float markEdge(uint bit, uint w, uint e, uint n, uint s, uint nw, uint ne,
   return edge;
 }
 
+/* How much of a mine's cross covers the point f within its square, or its
+ * block of squares, the plain mine's sign (scene3dModelMine): two bars
+ * corner to corner, each a bright one on a dark one. x is the bright bar's share, y the dark one's
+ * outside it; soft how far their edges are softened. */
+float2 mineCross(float2 f, float2 soft) {
+  float2 p = f - 0.5;
+  float along1 = abs(p.x + p.y) * 0.70711, off1 = abs(p.x - p.y) * 0.70711;
+  float along2 = abs(p.x - p.y) * 0.70711, off2 = abs(p.x + p.y) * 0.70711;
+  float blur = max(soft.x, soft.y);
+  float bright = max(
+      (1.0 - smoothstep(0.42 - blur, 0.42, along1)) *
+          (1.0 - smoothstep(0.052 - blur, 0.052, off1)),
+      (1.0 - smoothstep(0.42 - blur, 0.42, along2)) *
+          (1.0 - smoothstep(0.052 - blur, 0.052, off2)));
+  float dark = max(
+      (1.0 - smoothstep(0.45 - blur, 0.45, along1)) *
+          (1.0 - smoothstep(0.085 - blur, 0.085, off1)),
+      (1.0 - smoothstep(0.45 - blur, 0.45, along2)) *
+          (1.0 - smoothstep(0.085 - blur, 0.085, off2)));
+  return float2(bright, max(dark - bright, 0.0));
+}
+
 /* A marked square's colour: a selected one tinted blue with a diagonal
  * hatch, ground waiting to be placed tinted amber, and each with a bright
- * band along the edge of its kind's squares. at is the point a little way
- * back along the surface's normal, so a wall's face counts as its own
- * square's; hatch is how much of the hatch shows there. */
-float3 markSquares(float3 rgb, float3 at, float2 across, float hatch) {
+ * band along the edge of its kind's squares; and a square of the ring the
+ * game mines round the map's edge darkened, with a mine's cross on each
+ * block of three squares by three where it is big enough on screen to
+ * show, and the mines' yellow along the ring's inner edge, at least a
+ * couple of pixels wide. at is the point a little way back along the
+ * surface's normal, so a wall's face counts as its own square's; hatch is
+ * how much of the hatch shows there, pixel how many squares across a pixel
+ * is there. */
+float3 markSquares(float3 rgb, float3 at, float2 across, float hatch,
+                   float pixel) {
   int2 sq = int2(floor(at.xz));
   uint own = marksAt(sq);
   if (own == 0u) {
@@ -394,14 +422,27 @@ float3 markSquares(float3 rgb, float3 at, float2 across, float hatch) {
   uint nw = marksAt(sq + int2(-1, -1)), ne = marksAt(sq + int2(1, -1));
   uint sw = marksAt(sq + int2(-1, 1)), se = marksAt(sq + int2(1, 1));
   if ((own & 1u) != 0u) {
-    float edge = markEdge(1u, w, e, n, s, nw, ne, sw, se, f, soft);
+    float edge = markEdge(1u, w, e, n, s, nw, ne, sw, se, f, soft, 0.075);
     rgb = lerp(rgb, float3(0.30, 0.55, 1.00), 0.30 + 0.20 * hatch);
     rgb = lerp(rgb, float3(0.70, 0.88, 1.00), 0.85 * edge);
   }
   if ((own & 2u) != 0u) {
-    float edge = markEdge(2u, w, e, n, s, nw, ne, sw, se, f, soft);
+    float edge = markEdge(2u, w, e, n, s, nw, ne, sw, se, f, soft, 0.075);
     rgb = lerp(rgb, float3(1.00, 0.74, 0.25), 0.36);
     rgb = lerp(rgb, float3(1.00, 0.92, 0.25), 0.90 * edge);
+  }
+  if ((own & 4u) != 0u) {
+    float edge = markEdge(4u, w, e, n, s, nw, ne, sw, se, f, soft,
+                          clamp(pixel * 2.0, 0.075, 0.9));
+    rgb = lerp(rgb, float3(SCENE3D_PAL_MINE_RING) / 255.0, 0.5);
+    /* One cross to each block of three squares by three, so that it shows
+     * from further off than a square's own would. */
+    float2 block = at.xz / 3.0;
+    float2 crossShare = mineCross(block - floor(block), soft / 3.0) *
+                        (1.0 - smoothstep(0.15, 0.3, pixel));
+    rgb = lerp(rgb, float3(SCENE3D_PAL_MINE_CROSS_EDGE) / 255.0, 0.8 * crossShare.y);
+    rgb = lerp(rgb, float3(SCENE3D_PAL_MINE_CROSS) / 255.0, 0.9 * crossShare.x);
+    rgb = lerp(rgb, float3(SCENE3D_PAL_MINE_CROSS) / 255.0, 0.85 * edge);
   }
   return rgb;
 }
@@ -3917,7 +3958,7 @@ float4 main(FragmentInput input) : SV_Target0 {
                              abs(frac(stripe) - 0.5) * 2.0) *
                   (1.0 - smoothstep(0.05, 0.15, pixel));
     colour.rgb = markSquares(colour.rgb, input.worldPos - normal * 0.02,
-                             across, hatch);
+                             across, hatch, pixel);
   }
 
   float haze = uParams.w;

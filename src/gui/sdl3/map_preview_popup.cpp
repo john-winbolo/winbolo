@@ -826,6 +826,8 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
                 ImGui::Image((ImTextureID)tex, mapSize);
                 if (nearest) imguiPopNearestSampling();
                 highlightStartOnMap(imgMin, mapSize, focusedStart);
+                /* In 3D the focused start's ring is outlined too. */
+                mapPreviewViewSetStartsInFocus(g_popupView, -1, focusedStart);
                 mapPreviewViewDrawControls(g_popupView, imgMin.x, imgMin.y,
                                            mapSize.x, mapSize.y);
             } else if (tex) {
@@ -858,6 +860,14 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
                 mapPreviewViewHandleInput(g_popupView, imgHovered && !menuClick,
                                           &opts);
                 renderStartPickerOverlay(imgMin, contentSize, imgHovered);
+                /* In 3D the ring under the pointer is outlined. */
+                mapPreviewViewSetStartsInFocus(g_popupView,
+                    g_startPickerCs != NULL &&
+                            ImGui::IsMouseHoveringRect(
+                                imgMin, ImVec2(imgMin.x + contentSize.x,
+                                               imgMin.y + contentSize.y))
+                        ? startPickerHoverStart(imgMin, contentSize) : -1,
+                    -1);
                 /* The 2D/3D switch, top-left. */
                 mapPreviewViewDrawControls(g_popupView, imgMin.x, imgMin.y,
                                            contentSize.x, contentSize.y);
