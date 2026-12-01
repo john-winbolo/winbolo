@@ -1,0 +1,67 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ * Name:          gfx_prefs.c
+ * Purpose:
+ *   Reads the skin and Tile Detail choices out of the
+ *   preferences document for the game and the standalone
+ *   Log Viewer.
+ *********************************************************/
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "gfx_prefs.h"
+#include "skin_source.h"   /* SKIN_ID_MAX */
+#include "../../common/prefs.h"
+
+void gfxPrefsReadSkinId(char *out, size_t outLen) {
+    char buff[SKIN_ID_MAX];
+
+    if (out == NULL || outLen == 0) {
+        return;
+    }
+    prefsGetString(GFX_PREFS_SECTION, GFX_PREFS_SKIN_KEY, "", buff,
+                   sizeof(buff));
+    buff[sizeof(buff) - 1] = '\0';
+    strncpy(out, buff, outLen - 1);
+    out[outLen - 1] = '\0';
+}
+
+GfxTileDetail gfxPrefsParseTileDetail(const char *text) {
+    int v;
+
+    if (text == NULL) {
+        return GFX_TILE_DETAIL_CLASSIC;
+    }
+    /* atoi, as the game always read it: text that is no number reads 0. */
+    v = atoi(text);
+    if (v < (int)GFX_TILE_DETAIL_CLASSIC || v > (int)GFX_TILE_DETAIL_HIGH) {
+        return GFX_TILE_DETAIL_CLASSIC;
+    }
+    return (GfxTileDetail)v;
+}
+
+void gfxPrefsReadTileDetail(void) {
+    char buff[32];
+
+    prefsGetString(GFX_PREFS_SECTION, GFX_PREFS_TILE_DETAIL_KEY, "0", buff,
+                   sizeof(buff));
+    buff[sizeof(buff) - 1] = '\0';
+    gfxSetTileDetail(gfxPrefsParseTileDetail(buff));
+}

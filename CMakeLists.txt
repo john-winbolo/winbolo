@@ -1135,6 +1135,7 @@ set(IOS_GUI_SOURCES
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    src/gui/sdl3/gfx_prefs.c
     src/gui/sdl3/sdl_bmp.c
     src/gui/sdl3/sound.c
     src/gui/sdl3/sound_variants.c
@@ -2167,7 +2168,7 @@ set(CLIENT_SOURCES
     src/gui/sdl3/ping_marker.c
     src/gui/sdl3/ring_band.c
     src/gui/sdl3/minimap_render.c
-    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
+    src/gui/sdl3/bg_game.c src/gui/sdl3/mapview.c src/gui/sdl3/mapview_overlay.c src/gui/sdl3/map_colours.c src/gui/sdl3/map_markers.c src/gui/sdl3/sprite_positions.c src/gui/sdl3/tileloader.c src/gui/sdl3/skin_source.c src/gui/sdl3/skin_preview.c src/gui/sdl3/gfx_settings.c src/gui/sdl3/gfx_prefs.c src/gui/sdl3/sdl3draw.c src/gui/sdl3/newswire_slide.c src/gui/sdl3/sdl3draw_status.c src/gui/sdl3/tank_label.c src/gui/sdl3/sdl_bmp.c src/gui/sdl3/input.c src/gui/sdl3/input_touch.c src/gui/sdl3/input_joystick.c src/gui/sdl3/input_gamepad.c src/gui/sdl3/glyphs.c src/gui/sdl3/build_cursor.c src/gui/sdl3/input_source.c
     # Real bodies for the spectator_input.h seam: the embedded LogViewer's
     # spectatorRun reads the controller through it for overview pan/zoom. Reads
     # the singleton gamepad input_gamepad.c owns. The standalone LogViewer links
@@ -3071,6 +3072,8 @@ add_executable(LogViewer
     src/gui/sdl3/tileloader.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    # The skin and Tile Detail the game chose, which main.c reads.
+    src/gui/sdl3/gfx_prefs.c
     # The zoomed-out ground colours, which draw.c fills a square with below
     # 1x, and the shapes it draws on top of them. Plain SDL, the tile numbers
     # and ring_band.c, all of which this target already has.
@@ -5113,6 +5116,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_skin_source.c
     src/gui/sdl3/skin_source.c
     src/gui/sdl3/gfx_settings.c
+    # The skin and Tile Detail read out of WinBolo.json.
+    tests/unit/test_gfx_prefs.c
+    src/gui/sdl3/gfx_prefs.c
     # Which densities a skin serves and what each Tile Detail mode picks.
     # Needs the tile loader itself, which no other unit test pulls in.
     tests/unit/test_skin_density.c
@@ -7383,6 +7389,7 @@ set(_unit_test_names
     active_sim_cleared_on_cross_thread_destroy
     skin_source_dir_and_zip
     skin_active_vs_requested
+    gfx_prefs_skin_and_tile_detail
     skin_workshop_id_roundtrip
     skin_map_palette
     skin_density_scan
