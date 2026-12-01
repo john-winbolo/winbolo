@@ -447,13 +447,20 @@ local function mark_kill_pickup(state, id, mx, my, now)
     -- Re-stamp (e.g. swerve done): keep the LARGEST size seen. By now the
     -- other members may already be on capture_pill, so a fresh count is low.
     if sz and sz > (kp.squad_n or 1) then kp.squad_n = sz end
+    if C.KILL_PICKUP_CLAIM_CHAIN and not kp.chain then
+      kp.chain = require("pt2_claim").chain_partners(state, id)
+    end
     return
   end
   -- created_tick = first time we claimed THIS pill (absolute commitment cap,
   -- since the grabber refreshes kill_tick while driving in). kill_tick is the
   -- rolling TTL anchor. squad_n = blitz size at kill time (1 = solo / rule off).
+  -- chain (KILL_PICKUP_CLAIM_CHAIN) = the other pills of the double take we
+  -- sent on "/info pch"; the claim covers them too while they are dead.
+  local chain = nil
+  if C.KILL_PICKUP_CLAIM_CHAIN then chain = require("pt2_claim").chain_partners(state, id) end
   state.kill_pickup = { id = id, mx = mx, my = my, kill_tick = now, created_tick = now,
-                        squad_n = sz or 1 }
+                        squad_n = sz or 1, chain = chain }
 end
 M.mark_kill_pickup = mark_kill_pickup
 
