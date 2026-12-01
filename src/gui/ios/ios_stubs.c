@@ -46,6 +46,13 @@ typedef struct { long left, top, right, bottom; } RECT;
  * run on iOS, so it cannot have asked. */
 bool logViewerAppQuitRequested(void) { return false; }
 
+/* gamefront.c gives the viewer the game's Settings window before it runs.
+   The mobile screens that stand in for the viewer have no Settings item. */
+void logViewerSetSettingsHandler(void (*fn)(struct SDL_Texture *backdrop,
+                                            struct SDL_Texture *(*redraw)(void))) {
+    (void)fn;
+}
+
 /* logViewerRunFromMemory, which the WinBolo.net log browser's downloads come
  * to, is in src/gui/mobile/mobile_log_player.cpp: it plays the game in the
  * lobby's reel. */

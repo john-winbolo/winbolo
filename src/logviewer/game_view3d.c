@@ -64,6 +64,8 @@
 
 extern SDL_Renderer  *lv_drawGetSDLRenderer(void);
 extern SDL_GPUDevice *lv_drawGetGpuDevice(void);
+/* draw.c: moves on each time the 2D map's tile atlas is built (draw.h). */
+extern unsigned int lv_drawTilesGeneration(void);
 extern void lv_clientMutexWaitFor(void);
 extern void lv_clientMutexRelease(void);
 /* blocks.c: the open recording's ground heights, laid out as the view reads
@@ -96,6 +98,7 @@ extern void  lv_drawView2dPutBack(const int kept[4]);
 static Scene3dView *s_view = NULL;
 static bool         s_on = false;
 static bool         s_haveTiles = false;
+static unsigned int s_tilesGen = 0;   /* lv_drawTilesGeneration when built */
 static Uint64       s_lastNs = 0;
 /* Where the view's models come from: the active skin's model files, which
  * the standalone viewer, having no skin of its own, takes only from
@@ -508,14 +511,17 @@ int lv_view3dTankAt(float px, float py) {
   return best;
 }
 
-/* Hands the view the tile sheet the 2D map is drawn from, built larger, and
- * the skin's models. */
+/* Hands the view the tile sheet the 2D map is drawn from, built larger,
+ * whenever the view is new or the 2D map's has been built again (a change
+ * of skin or Tile Detail), and the skin's models. */
 static void syncTiles(void) {
+  unsigned int gen = lv_drawTilesGeneration();
   scene3dSkinHostSync(&s_skin, s_view, "log viewer");
-  if (s_haveTiles) {
+  if (s_haveTiles && s_tilesGen == gen) {
     return;
   }
   s_haveTiles = true;
+  s_tilesGen = gen;
   int scale = VIEW3D_SHEET_SCALE;
   SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X * scale);
   if (sheet == NULL) {

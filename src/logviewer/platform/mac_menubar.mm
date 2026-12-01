@@ -42,6 +42,17 @@ static LogViewerState     *s_lv_state           = NULL;
  * Both pointers are non-nil iff a detach occurred. */
 static NSMenuItem         *s_lv_hostAppItem     = nil;
 static NSMenu             *s_lv_hostAppSubmenu  = nil;
+/* The app menu's Preferences item while the viewer is up inside WinBolo
+ * (lv_imgui_main_menu_has_settings). Taken over from the host: the item plus
+ * the target, action and key to hand back. Added by the viewer: the item
+ * alone, removed again by uninstall. */
+static NSMenuItem         *s_lv_prefsItem       = nil;
+static id                  s_lv_prefsHostTarget = nil;
+static SEL                 s_lv_prefsHostAction = NULL;
+/* As UTF-8, so no NSString is kept past the item's own copy of it. */
+static char                s_lv_prefsHostKey[16] = "";
+static NSEventModifierFlags s_lv_prefsHostMods  = 0;
+static BOOL                s_lv_prefsAdded      = NO;
 
 /* Cached references walked by lv_mac_menubar_refresh(). Submenus cache
  * the NSMenu so refresh can iterate items by tag. */
@@ -145,6 +156,7 @@ static void lv_push_sdl_quit(void) {
 - (void)onSetSoundVolume:(id)sender;
 - (void)onToggleDnsLookups:(id)sender;
 - (void)onTeamColoursDialog:(id)sender;
+- (void)onSettings:(id)sender;
 - (void)onToggleControls:(id)sender;
 - (void)onToggleEvents:(id)sender;
 - (void)onToggleGameInfo:(id)sender;
@@ -309,6 +321,8 @@ static void lv_push_sdl_quit(void) {
 }
 - (void)onToggleDnsLookups:(id)sender { (void)sender; lv_imgui_toggle_dns_lookups(); }
 - (void)onTeamColoursDialog:(id)sender { (void)sender; lv_imgui_show_team_colours_dialog(); }
+/* Noted only; the viewer's loop opens the window between frames. */
+- (void)onSettings:(id)sender { (void)sender; lv_imgui_main_menu_request_settings(); }
 - (void)onToggleControls:(id)sender { (void)sender; lv_g_show_controls_window = !lv_g_show_controls_window; }
 - (void)onToggleEvents:(id)sender { (void)sender; lv_g_show_events_window = !lv_g_show_events_window; }
 - (void)onToggleGameInfo:(id)sender { (void)sender; lv_g_show_game_info_window = !lv_g_show_game_info_window; }
@@ -423,6 +437,61 @@ static void lv_reuseHostAppMenu(NSMenu *mainMenu, NSMenu *hostMain) {
     }
 }
 
+/* Point the app menu's Preferences item at the viewer, as the map editor
+ * does (me_attachSettingsItem). WinBolo's own item (onPreferences:) opens the
+ * in-game settings overlay, which the viewer does not draw, so it is taken
+ * over for the viewer's run. Before a game has started WinBolo's menu bar is
+ * not installed yet and the app menu is SDL's, which has no such item, so one
+ * is added. No key either way, as in the in-window menus; the host's Cmd+,
+ * goes back on its item with the rest. */
+static void lv_attachSettingsItem(NSMenu *appMenu) {
+    if (appMenu == nil) return;
+    for (NSMenuItem *it in [appMenu itemArray]) {
+        if ([it action] == NSSelectorFromString(@"onPreferences:")) {
+            s_lv_prefsItem       = it;
+            s_lv_prefsHostTarget = [it target];
+            s_lv_prefsHostAction = [it action];
+            SDL_strlcpy(s_lv_prefsHostKey,
+                        [[it keyEquivalent] UTF8String] ? [[it keyEquivalent] UTF8String] : "",
+                        sizeof(s_lv_prefsHostKey));
+            s_lv_prefsHostMods   = [it keyEquivalentModifierMask];
+            s_lv_prefsAdded      = NO;
+            [it setTarget:s_lv_bridge];
+            [it setAction:@selector(onSettings:)];
+            [it setKeyEquivalent:@""];
+            return;
+        }
+    }
+    NSMenuItem *prefsItem = [[NSMenuItem alloc]
+        initWithTitle:LANG_STR(STR_MENU_PREFERENCES)
+        action:@selector(onSettings:)
+        keyEquivalent:@""];
+    [prefsItem setTarget:s_lv_bridge];
+    /* After About when there is one, as in WinBolo's own app menu. */
+    NSInteger at = ([appMenu numberOfItems] > 0) ? 1 : 0;
+    [appMenu insertItem:prefsItem atIndex:at];
+    s_lv_prefsItem  = prefsItem;
+    s_lv_prefsAdded = YES;
+}
+
+static void lv_detachSettingsItem(void) {
+    if (s_lv_prefsItem == nil) return;
+    if (s_lv_prefsAdded) {
+        [[s_lv_prefsItem menu] removeItem:s_lv_prefsItem];
+    } else {
+        [s_lv_prefsItem setTarget:s_lv_prefsHostTarget];
+        [s_lv_prefsItem setAction:s_lv_prefsHostAction];
+        [s_lv_prefsItem setKeyEquivalent:[NSString stringWithUTF8String:s_lv_prefsHostKey]];
+        [s_lv_prefsItem setKeyEquivalentModifierMask:s_lv_prefsHostMods];
+    }
+    s_lv_prefsItem       = nil;
+    s_lv_prefsHostTarget = nil;
+    s_lv_prefsHostAction = NULL;
+    s_lv_prefsHostKey[0] = '\0';
+    s_lv_prefsHostMods   = 0;
+    s_lv_prefsAdded      = NO;
+}
+
 void lv_mac_menubar_install(struct SDL_Window *win, struct LogViewerState *lvState) {
     (void)win;
     s_lv_state = lvState;
@@ -444,6 +513,10 @@ void lv_mac_menubar_install(struct SDL_Window *win, struct LogViewerState *lvSta
         lv_reuseHostAppMenu(mainMenu, previousMain);
     } else {
         lv_buildStandaloneAppMenu(mainMenu);
+    }
+    /* Inside WinBolo only: the standalone viewer has no settings window. */
+    if (lv_imgui_main_menu_has_settings()) {
+        lv_attachSettingsItem([[mainMenu itemAtIndex:0] submenu]);
     }
 
     /* File menu */
@@ -1043,6 +1116,10 @@ void lv_mac_menubar_install(struct SDL_Window *win, struct LogViewerState *lvSta
 }
 
 void lv_mac_menubar_uninstall(void) {
+    /* Before the app menu goes back to the host, while the item is still
+     * where it was found or put. */
+    lv_detachSettingsItem();
+
     /* Return the host's app submenu to its original NSMenuItem before we
      * tear down our mainMenu — AppKit needs the binding back to a single
      * owner. The detach-from-our-side happens implicitly when NSApp's

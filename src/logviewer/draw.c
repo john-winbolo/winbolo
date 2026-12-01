@@ -109,9 +109,14 @@ static SDL_Texture *textureItems = NULL;
 static SDL_Surface *s_skinTankCells = NULL;
 /* What the tank sheets were last made for: the skin (skinSourceSerial, 0
  * for none) and the palette (mapColourPaletteKey). Either changing makes
- * them again (lvDrawCheckTankSheets). */
+ * them again (lvDrawCheckTankSheets). The skin is also what the tile atlas
+ * was built from, with the Tile Detail in s_atlasTileDetail; a change of
+ * either builds the atlas again, and s_atlasGeneration counts the builds
+ * for the 3D view's copy of the sheet (lv_drawTilesGeneration). */
 static uint64_t s_tankSheetSkinSerial = 0;
 static uint64_t s_tankSheetPaletteKey = 0;
+static GfxTileDetail s_atlasTileDetail = GFX_TILE_DETAIL_CLASSIC;
+static unsigned int  s_atlasGeneration = 0;
 
 /* Render Target (back buffer equivalent) */
 static SDL_Texture *textureTarget = NULL;
@@ -1244,6 +1249,8 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
     /* Read before the build: a skin changed part way through is then made
        again on the next check rather than taken for this one. */
     s_tankSheetSkinSerial = lvActiveSkinSerial();
+    s_atlasTileDetail = gfxGetTileDetail();
+    s_atlasGeneration++;
     SDL_Surface *sheet = tileLoaderBuildSheetWithOrigin(TILE_SIZE_X, &origin);
     if (!sheet) return NULL;
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
@@ -1258,6 +1265,42 @@ static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     return tex;
+}
+
+/* Whether the active skin or the Tile Detail is not what the tile atlas was
+   built for. */
+static bool lvAtlasStale(void) {
+    return lvActiveSkinSerial() != s_tankSheetSkinSerial ||
+           gfxGetTileDetail() != s_atlasTileDetail;
+}
+
+unsigned int lv_drawTilesGeneration(void) {
+    return s_atlasGeneration;
+}
+
+/*********************************************************
+*NAME:          lv_drawReloadSkinTiles
+*PURPOSE:
+*  Rebuild the tile atlas, the HUD shapes made from it and
+*  the tank and boat sheets (a skin may draw its own tanks)
+*  when the active skin or the Tile Detail is not what they
+*  were made for: the game's Settings window, opened over the
+*  viewer inside WinBolo, can change either. Keeps the old
+*  atlas when the new one cannot be built.
+*RETURNS:
+*  TRUE when the atlas was rebuilt
+*********************************************************/
+BYTE lv_drawReloadSkinTiles(void) {
+    SDL_Texture *tex;
+    if (sdlRenderer == NULL || textureTiles == NULL) return FALSE;
+    if (!lvAtlasStale()) return FALSE;
+    tex = buildTileAtlas(sdlRenderer);
+    if (tex == NULL) return FALSE;
+    SDL_DestroyTexture(textureTiles);
+    textureTiles = tex;
+    lvLoadTankSheets(sdlRenderer);
+    lv_drawDirtyScreen();
+    return TRUE;
 }
 
 /*********************************************************
@@ -2244,14 +2287,15 @@ static int lv_drawTankAllyRow(BYTE frame) {
 }
 
 /* Make the tank sheets again when what they were made from has changed:
-   the active skin (the tile atlas with them, as the skin's tanks come out
-   of it) or the palette the team rows are painted in. */
+   the active skin or the Tile Detail (the tile atlas with them, as the
+   skin's tanks come out of it) or the palette the team rows are painted
+   in. */
 static void lvDrawCheckTankSheets(void) {
     if (sdlRenderer == NULL) return;
     /* The map is drawn before the frame's ImGui pass starts (lv_screenUpdate
        in lvHostRenderFrame), so nothing still holds the atlas replaced
        here. */
-    if (lvActiveSkinSerial() != s_tankSheetSkinSerial) {
+    if (lvAtlasStale()) {
         SDL_Texture *tiles = buildTileAtlas(sdlRenderer);
         if (tiles) {
             if (textureTiles) SDL_DestroyTexture(textureTiles);

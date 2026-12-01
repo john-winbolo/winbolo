@@ -105,7 +105,7 @@
 #include "../../common/prefs_doc.h"
 #include "../../steam/steam_wrapper.h"
 #include "../../mapeditor/mapeditor.h"
-#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInEditor */
+#include "dialogs/imgui_settings.h"  /* imguiSettingsShowInTool */
 #include "mapgen.h"
 /* Forward declaration only — don't include logviewer.h to avoid type conflicts
    between src/logviewer/ and src/bolo/ headers (both define map, bases, etc.) */
@@ -114,6 +114,9 @@ void logViewerRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
 void logViewerRunFromMemory(struct SDL_Window *window, struct SDL_Renderer *renderer,
                             uint8_t *zipData, size_t zipLen, bool fromMainMenu);
 bool logViewerAppQuitRequested(void);
+/* The same signature as LogViewerSettingsFn in logviewer.h. */
+void logViewerSetSettingsHandler(void (*fn)(struct SDL_Texture *backdrop,
+                                            struct SDL_Texture *(*redraw)(void)));
 bool spectatorRun(struct SDL_Window *window, struct SDL_Renderer *renderer,
                   void *cs, const char *serverHost, uint16_t serverPort);
 
@@ -1460,6 +1463,7 @@ static bool gameFrontDialogs(void) {
         if (watch != NULL && watch[0] != '\0') {
           char watchPath[FILENAME_MAX];
           SDL_strlcpy(watchPath, watch, sizeof(watchPath));
+          logViewerSetSettingsHandler(imguiSettingsShowInTool);
           logViewerRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), watchPath, true);
           done = TRUE;
           userQuit = TRUE;
@@ -1473,7 +1477,7 @@ static bool gameFrontDialogs(void) {
       {
         const char *editor = SDL_getenv("WINBOLO_DEBUG_EDITOR");
         if (!done && editor != NULL && SDL_strcmp(editor, "1") == 0) {
-          mapEditorSetSettingsHandler(imguiSettingsShowInEditor);
+          mapEditorSetSettingsHandler(imguiSettingsShowInTool);
           mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
           done = TRUE;
           userQuit = TRUE;
@@ -1632,7 +1636,7 @@ static bool gameFrontDialogs(void) {
    welcome screen offers it; Android links stubs and offers none of these. */
 #if !defined(__EMSCRIPTEN__)
     case openMapEditor:
-      mapEditorSetSettingsHandler(imguiSettingsShowInEditor);
+      mapEditorSetSettingsHandler(imguiSettingsShowInTool);
       mapEditorRun(sdl3DrawGetWindow(), sdl3DrawGetRenderer(), NULL, true);
       /* The editor runs its own loop in WinBolo's window, so a quit taken
        * there stops with it.  Leaving the editor comes back to the welcome
@@ -1641,6 +1645,9 @@ static bool gameFrontDialogs(void) {
       dlgState = openWelcome;
       break;
     case openLogViewer: {
+      /* Settings in the viewer's menu opens the game's Settings window over
+       * the viewer, as it does over the map editor. */
+      logViewerSetSettingsHandler(imguiSettingsShowInTool);
       /* The browser opens again after the local viewer closes, so Open File
        * is a step inside the browser. Only iOS and Android return OPEN_LOCAL:
        * their logViewerRun with no path is the list of recordings on the
