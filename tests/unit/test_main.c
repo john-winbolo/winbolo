@@ -3342,6 +3342,8 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_freecam",                       run_scene3d_freecam                         },
     { "map_preview_cam_fit",                   run_map_preview_cam_fit                     },
     { "map_preview_cam_reset",                 run_map_preview_cam_reset                   },
+    { "mapedit_cam3d_tilt",                    run_mapedit_cam3d_tilt                      },
+    { "mapedit_cam3d_zoom",                    run_mapedit_cam3d_zoom                      },
     { "map_preview_mode_prefs",                run_map_preview_mode_prefs                  },
     { "map_preview_start_tanks",               run_map_preview_start_tanks                 },
     { "map_preview_loading_spinner",           run_map_preview_loading_spinner             },

@@ -2114,6 +2114,15 @@ static struct {
 static bool meEditIn3d(const MapEditorState *ed) {
     return ed->showView3d && !scene3dHandoverMapHasInput(&s_meHand.h);
 }
+
+/* Page Up and Page Down tilt the 3D preview with the pointer over it,
+   whichever panel keyboard navigation has focused, as a panel has from the
+   moment the editor opens until the canvas is clicked; over a panel, or
+   while a text field or a popup has the keys, they are the panel's. */
+static bool meTiltKeysFree(const MapEditorState *ed) {
+    return meEditIn3d(ed) && !mapEditorImguiTypingOrPopup() &&
+           !mapEditorImguiWantMouse();
+}
 #endif
 
 /* The point of the map, in squares, at a point of the 2D canvas, as
@@ -4751,7 +4760,7 @@ static void meHandHands(MapEditorState *ed, float pxScale, const bool *keystate)
     s_meHand.tiltUpPress = s_meHand.tiltDownPress = false;
     if (!meEditIn3d(ed)) return;
     float tilt = 0.0f;
-    if (!mapEditorImguiWantKeyboard() && keystate != NULL) {
+    if (meTiltKeysFree(ed) && keystate != NULL) {
         if (keystate[SDL_SCANCODE_PAGEUP])   tilt += 1.0f;
         if (keystate[SDL_SCANCODE_PAGEDOWN]) tilt -= 1.0f;
     }
@@ -4993,6 +5002,18 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 meSwitchView3d(ed);
                 continue;
             }
+            /* A fresh press of Page Up or Page Down over the 3D preview,
+               ahead of the keyboard test below for the same reason. */
+            if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+                (ev.key.key == SDLK_PAGEUP || ev.key.key == SDLK_PAGEDOWN) &&
+                meTiltKeysFree(ed)) {
+                if (ev.key.key == SDLK_PAGEUP) {
+                    s_meHand.tiltUpPress = true;
+                } else {
+                    s_meHand.tiltDownPress = true;
+                }
+                continue;
+            }
 #endif
 
             switch (ev.type) {
@@ -5125,8 +5146,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 }
 
 #ifdef MAPEDITOR_VIEW3D
-                /* Over the 3D preview + and - step its zoom and Page Up and
-                   Page Down tilt it, as the game's keys do its 3D view. */
+                /* Over the 3D preview + and - step its zoom, as the game's
+                   keys do its 3D view; Page Up and Page Down are taken
+                   above. */
                 if (meEditIn3d(ed)) {
                     SDL_Keycode k = ev.key.key;
                     if (k == SDLK_EQUALS || k == SDLK_KP_PLUS) {
@@ -5135,14 +5157,6 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                     }
                     if (k == SDLK_MINUS || k == SDLK_KP_MINUS) {
                         s_meHand.zoomKeys--;
-                        break;
-                    }
-                    if (k == SDLK_PAGEUP && !ev.key.repeat) {
-                        s_meHand.tiltUpPress = true;
-                        break;
-                    }
-                    if (k == SDLK_PAGEDOWN && !ev.key.repeat) {
-                        s_meHand.tiltDownPress = true;
                         break;
                     }
                 }

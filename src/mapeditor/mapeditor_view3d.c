@@ -32,6 +32,7 @@
 #include "bases.h"
 #include "screencalc.h"
 #include "tilenum.h"
+#include "mapeditor_cam3d.h"
 #include "../gui/tiles.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
@@ -48,7 +49,6 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 /* The tile sheet is built this many times the game's 16 pixel tile, so the
  * ground holds up with the camera close to it. */
 #define ME3D_SHEET_SCALE    4
-#define ME3D_DEFAULT_SLIDE  0.30f
 /* Ground coming into sight is built on the view's builder threads, and on
  * this one for no more than this long a frame (scene3dViewSetBuildBudget):
  * built all here, the ground a camera moving under the arrow keys brings
@@ -114,21 +114,22 @@ static screenTanks   s_startTanks;
 
 /* SCENE3D_VIEW_QUALITY_*, set on the view as each picture is drawn. */
 static int   s_quality = SCENE3D_VIEW_QUALITY_MEDIUM;
-/* The camera: where it looks, the way it faces, its slide and its zoom. */
-static Scene3dFreeCam s_cam = {(float)MAP_ARRAY_SIZE * 0.5f,
-                               (float)MAP_ARRAY_SIZE * 0.5f, 0.0f,
-                               ME3D_DEFAULT_SLIDE, 1.0f};
+/* The camera: where it looks, the way it faces, its slide and its zoom, and
+ * whether a tilt has taken the zoom off the rungs (mapeditor_cam3d.h). */
+static MeCam3d s_camera = {{(float)MAP_ARRAY_SIZE * 0.5f,
+                            (float)MAP_ARRAY_SIZE * 0.5f, 0.0f,
+                            ME_CAM3D_DEFAULT_SLIDE, 1.0f},
+                           false, 1.0f, 1.0f};
 
-/* What the mouse and the keys may do to it, as in the Log Viewer: a right
- * drag only turns, and the arrow keys move the camera over the ground by
- * squares a second (meView3dKeys) rather than drag the picture. The rest of
- * its camera's numbers are the 3D view's free camera's (scene3d_freecam.h). */
+/* What the mouse and the keys may do to it (meCam3dRules): a right drag
+ * across turns it and up and down tilts it, as a map preview's does, and the
+ * arrow keys move the camera over the ground by squares a second
+ * (meView3dKeys) rather than drag the picture. */
 static const Scene3dFreeCamRules *editorRules(void) {
   static Scene3dFreeCamRules r;
   static bool made = false;
   if (!made) {
-    scene3dFreeCamRulesInit(&r);
-    r.keyPanPx = 0.0f;
+    meCam3dRules(&r);
     made = true;
   }
   return &r;
@@ -225,7 +226,7 @@ void meView3dSetStarts(const MeView3dStart *starts, int count) {
 }
 
 void meView3dFocusSquare(int *tileX, int *tileY) {
-  int x = (int)s_cam.x, y = (int)s_cam.y;
+  int x = (int)s_camera.cam.x, y = (int)s_camera.cam.y;
   if (x > MAP_ARRAY_SIZE - 1) x = MAP_ARRAY_SIZE - 1;
   if (y > MAP_ARRAY_SIZE - 1) y = MAP_ARRAY_SIZE - 1;
   if (tileX != NULL) *tileX = x;
@@ -237,11 +238,9 @@ void meView3dResetCamera(int tileX, int tileY) {
   if (tileY < 0) tileY = 0;
   if (tileX > MAP_ARRAY_SIZE - 1) tileX = MAP_ARRAY_SIZE - 1;
   if (tileY > MAP_ARRAY_SIZE - 1) tileY = MAP_ARRAY_SIZE - 1;
-  s_cam.x = (float)tileX + 0.5f;
-  s_cam.y = (float)tileY + 0.5f;
-  s_cam.heading = 0.0f;
-  s_cam.slide = ME3D_DEFAULT_SLIDE;
-  s_cam.zoom = 1.0f;
+  const float w = s_camera.pictureW, h = s_camera.pictureH;
+  meCam3dInit(&s_camera, (float)tileX + 0.5f, (float)tileY + 0.5f);
+  meCam3dSetPicture(&s_camera, w, h);
 }
 
 void meView3dShutdown(void) {
@@ -266,12 +265,9 @@ void meView3dShutdown(void) {
 void meView3dPointer(float dx, float dy, bool slide, bool turn) {
   if (turn) {
     /* The ground goes the way the pointer does, and a drag up looks more
-       nearly straight down. */
-    Scene3dFreeCamInput in;
-    memset(&in, 0, sizeof in);
-    in.turnDx = dx;
-    in.turnDy = dy;
-    scene3dFreeCamApply(&s_cam, editorRules(), &in);
+       nearly straight down with the eye kept as far from what it looks
+       at. */
+    meCam3dTurn(&s_camera, editorRules(), dx, dy);
     return;
   }
   if (!slide || s_view == NULL || !s_havePicture) {
@@ -285,18 +281,13 @@ void meView3dPointer(float dx, float dy, bool slide, bool turn) {
       !scene3dViewPickPoint(s_view, cx + dx, cy + dy, &bx, &by)) {
     return;
   }
-  scene3dFreeCamMoveBy(&s_cam, editorRules(), ax, ay, bx, by);
+  scene3dFreeCamMoveBy(&s_camera.cam, editorRules(), ax, ay, bx, by);
 }
 
 unsigned meView3dHands(int zoomSteps, float tiltKeys, bool tiltUpPress,
                        float dt) {
-  Scene3dFreeCamInput in;
-  memset(&in, 0, sizeof in);
-  in.dt = dt;
-  in.zoomSteps = zoomSteps;
-  in.tiltKeys = tiltKeys;
-  in.tiltUpPress = tiltUpPress;
-  return scene3dFreeCamApply(&s_cam, editorRules(), &in);
+  return meCam3dHands(&s_camera, editorRules(), zoomSteps, tiltKeys,
+                      tiltUpPress, dt);
 }
 
 void meView3dKeys(float across, float ahead, float squaresPerSecond, float dt) {
@@ -313,11 +304,11 @@ void meView3dKeys(float across, float ahead, float squaresPerSecond, float dt) {
   in.panAhead = ahead;
   /* The way the picture faces as drawn, so up is up the picture even while
      the camera is still coming round to a new heading. */
-  float yaw = s_cam.heading;
+  float yaw = s_camera.cam.heading;
   if (s_view != NULL && s_havePicture) {
     yaw = scene3dViewCamera(s_view)->yaw;
   }
-  scene3dFreeCamKeyMove(&s_cam, &r, &in, yaw, 0.0f);
+  scene3dFreeCamKeyMove(&s_camera.cam, &r, &in, yaw, 0.0f);
 }
 
 void meView3dLookAt(float mapX, float mapY) {
@@ -331,7 +322,8 @@ void meView3dLookAt(float mapX, float mapY) {
     aheadX = at[0] - cam->focus[0];
     aheadY = at[2] - cam->focus[2];
   }
-  scene3dFreeCamLookTo(&s_cam, editorRules(), mapX, mapY, aheadX, aheadY);
+  scene3dFreeCamLookTo(&s_camera.cam, editorRules(), mapX, mapY, aheadX,
+                       aheadY);
 }
 
 bool meView3dGroundSeen(float corners[4][2]) {
@@ -356,7 +348,7 @@ bool meView3dGroundSeen(float corners[4][2]) {
 }
 
 void meView3dLookedAt(float *mapX, float *mapY) {
-  float at[3] = {s_cam.x, 0.0f, s_cam.y};
+  float at[3] = {s_camera.cam.x, 0.0f, s_camera.cam.y};
   if (s_view != NULL && s_havePicture) {
     scene3dCameraLookedAt(scene3dViewCamera(s_view), at);
   }
@@ -365,12 +357,16 @@ void meView3dLookedAt(float *mapX, float *mapY) {
 }
 
 void meView3dSetLook(float mapX, float mapY) {
-  s_cam.x = mapX;
-  s_cam.y = mapY;
-  if (s_cam.x < 0.0f) s_cam.x = 0.0f;
-  if (s_cam.y < 0.0f) s_cam.y = 0.0f;
-  if (s_cam.x > (float)MAP_ARRAY_SIZE) s_cam.x = (float)MAP_ARRAY_SIZE;
-  if (s_cam.y > (float)MAP_ARRAY_SIZE) s_cam.y = (float)MAP_ARRAY_SIZE;
+  s_camera.cam.x = mapX;
+  s_camera.cam.y = mapY;
+  if (s_camera.cam.x < 0.0f) s_camera.cam.x = 0.0f;
+  if (s_camera.cam.y < 0.0f) s_camera.cam.y = 0.0f;
+  if (s_camera.cam.x > (float)MAP_ARRAY_SIZE) {
+    s_camera.cam.x = (float)MAP_ARRAY_SIZE;
+  }
+  if (s_camera.cam.y > (float)MAP_ARRAY_SIZE) {
+    s_camera.cam.y = (float)MAP_ARRAY_SIZE;
+  }
 }
 
 void meView3dHandover(const Scene3dHandoverShow *show,
@@ -749,9 +745,10 @@ void meView3dDraw(SDL_Renderer *renderer, map *mp, pillboxes *pb, bases *bs,
   s_lastNs = now;
 
   scene3dViewSetQuality(s_view, s_quality);
-  scene3dViewSetSlide(s_view, s_cam.slide);
-  scene3dViewSetZoom(s_view, scene3dFreeCamDrawnZoom(&s_cam));
-  scene3dViewSetFocus(s_view, s_cam.x, s_cam.y, s_cam.heading);
+  meCam3dSetPicture(&s_camera, (float)w, (float)h);
+  scene3dViewSetSlide(s_view, s_camera.cam.slide);
+  scene3dViewSetZoom(s_view, meCam3dDrawnZoom(&s_camera));
+  scene3dViewSetFocus(s_view, s_camera.cam.x, s_camera.cam.y, s_camera.cam.heading);
   scene3dViewHandover(s_view, &s_handShow, &s_handMap);
 
   Scene3dViewParts parts;

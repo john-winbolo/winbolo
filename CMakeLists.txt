@@ -3521,7 +3521,8 @@ if(TARGET WinBolo)
     # editor's 3D preview (src/mapeditor/mapeditor_view3d.c), drawn on the
     # game's own renderer. It reads the map through bolo's map headers, as
     # mapeditor.c does.
-    target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c)
+    target_sources(WinBolo PRIVATE src/mapeditor/mapeditor_view3d.c
+                   src/mapeditor/mapeditor_cam3d.c)
     target_compile_definitions(WinBolo PRIVATE MAPEDITOR_VIEW3D=1)
     bolo_grant_internal_source_access(WinBolo src/mapeditor/mapeditor_view3d.c)
 endif()
@@ -3781,6 +3782,7 @@ if(TARGET scene3d)
     # view3d_setting_prefs.c: the game's 3D View setting and its key, as
     # for the LogViewer above.
     target_sources(MapEditor PRIVATE src/mapeditor/mapeditor_view3d.c
+                   src/mapeditor/mapeditor_cam3d.c
                    src/gui/sdl3/scene3d_skin_host.c
                    src/gui/sdl3/view3d_setting_prefs.c)
     target_link_libraries(MapEditor PRIVATE scene3d)
@@ -5711,6 +5713,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # test.
     tests/unit/test_map_preview_cam.c
     src/gui/sdl3/map_preview_cam.c
+    # The map editor's 3D view's camera, with the file it tests.
+    tests/unit/test_mapeditor_cam3d.c
+    src/mapeditor/mapeditor_cam3d.c
     src/gui/sdl3/map_preview_mode.c
     # The tanks a map preview stands on the starts, and when its switch
     # shows the 3D picture being made.
@@ -8899,6 +8904,8 @@ set(_unit_test_names
     scene3d_freecam
     map_preview_cam_fit
     map_preview_cam_reset
+    mapedit_cam3d_tilt
+    mapedit_cam3d_zoom
     map_preview_mode_prefs
     map_preview_start_tanks
     map_preview_loading_spinner

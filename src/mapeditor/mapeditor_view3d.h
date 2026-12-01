@@ -107,8 +107,9 @@ void meView3dPointer(float dx, float dy, bool slide, bool turn);
 /* This frame's wheel, zoom keys and tilt keys on the camera, as the game's
  * 3D view takes them (scene3dFreeCamApply): zoomSteps along the zoom rungs
  * (+ nearer), raising the camera past the furthest; tiltKeys held (+ away
- * from the ground) for dt seconds; tiltUpPress a fresh press away from the
- * ground. What changed, as scene3d_freecam.h's SCENE3D_FREECAM_* bits,
+ * from the ground) for dt seconds, which tilt it about the point it looks
+ * at with the eye kept as far from it (mapeditor_cam3d.h); tiltUpPress a
+ * fresh press away from the ground. What changed, as scene3d_freecam.h's SCENE3D_FREECAM_* bits,
  * SCENE3D_FREECAM_ZOOM_PAST being the change to the 2D canvas. */
 unsigned meView3dHands(int zoomSteps, float tiltKeys, bool tiltUpPress,
                        float dt);
