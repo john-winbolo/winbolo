@@ -10311,23 +10311,54 @@ static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                        &scratch->one, mx, my, corner, centreY, heading, tint);
 }
 
+/* The water a boat or a mine moored on the square mine rides at ultra
+ * quality, as the drawer shows it at the square's middle: how far out into
+ * open sea it is, water[0], and how much of it is the sea's, water[1]
+ * (scene3dSwellSeaOf, scene3dSwellOpenOf). depth is how far the bed lies
+ * under the surface there. A boat rides the water round it. */
+static void swellWater(const GroundSquare *mine, const GroundSquare next[8],
+                       float depth, float water[2]) {
+  int seaBeside = 0, waterBeside = 0, i;
+  for (i = 0; i < 8; i++) {
+    if (next[i].kind == SCENE3D_GROUND_UNSEEN || !isWater(next[i].kind)) {
+      continue;
+    }
+    waterBeside++;
+    if (next[i].kind == SCENE3D_GROUND_DEEP_SEA) seaBeside++;
+  }
+  water[1] = scene3dSwellSeaOf(mine->kind == SCENE3D_GROUND_DEEP_SEA,
+                               mine->kind == SCENE3D_GROUND_BOAT, seaBeside,
+                               waterBeside);
+  /* A boat's square is drawn as river; the sea round it lies deeper. */
+  if (mine->kind == SCENE3D_GROUND_BOAT) {
+    depth += (SCENE3D_SEA_DEPTH - SCENE3D_RIVER_DEPTH) * water[1];
+  }
+  water[0] = scene3dSwellOpenOf(
+      water[1],
+      gShore ? shoreDistance((float)mine->mx + 0.5f, (float)mine->my + 0.5f)
+             : -1.0f,
+      depth);
+}
+
 /* Marks the vertices of dest from first on for the vertex shader to ride
- * the swell at ultra quality, turning about the middle of the square
- * (mx, my) (scene3dSwellMark). */
-static void swellMarkFrom(Scene3dMesh *dest, uint32_t first, int mx, int my) {
+ * the swell of water (swellWater) at ultra quality, turning about the
+ * middle of the square (mx, my) (scene3dSwellMark). */
+static void swellMarkFrom(Scene3dMesh *dest, uint32_t first, int mx, int my,
+                          const float water[2]) {
   uint32_t i;
   for (i = first; i < dest->vertCount; i++) {
     Scene3dVertex *v = &dest->verts[i];
-    v->tag[0] = scene3dSwellMark(v->tag[0], v->pos[0], v->pos[2], mx, my);
+    v->tag[0] = scene3dSwellMark(v->tag[0], v->pos[0], v->pos[2], mx, my,
+                                 water[0], water[1]);
   }
 }
 
 /* A boat moored on its square, as addModel puts it there, with its vertices
- * marked for the vertex shader to ride the swell at ultra quality, turning
- * about the square's middle (scene3dSwellMark). */
+ * marked for the vertex shader to ride the swell of water (swellWater) at
+ * ultra quality, turning about the square's middle (scene3dSwellMark). */
 static bool addBoat(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                     const float corner[4], float centreY, float heading,
-                    const uint8_t tint[4]) {
+                    const float water[2], const uint8_t tint[4]) {
   unsigned image = 0;
   Scene3dMesh *dest;
   uint32_t first;
@@ -10342,7 +10373,7 @@ static bool addBoat(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                      tint)) {
     return false;
   }
-  swellMarkFrom(dest, first, mx, my);
+  swellMarkFrom(dest, first, mx, my, water);
   return true;
 }
 
@@ -10419,11 +10450,12 @@ static bool addPillOver(Scene3dMesh *out, GroundScratch *scratch, int mx,
 }
 
 /* Places the chunk's mine on the square, built the first time the chunk
- * has one. One lying in a river or the sea (afloat) rides the swell at ultra
- * quality as a moored boat does, turning about the square's middle. */
+ * has one. One lying in a river or the sea (afloat) rides the swell of
+ * water (swellWater) at ultra quality as a moored boat does, turning about
+ * the square's middle. */
 static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                     const float corner[4], float centreY, bool afloat,
-                    const uint8_t tint[4]) {
+                    const float water[2], const uint8_t tint[4]) {
   Scene3dMesh *dest;
   uint32_t first;
   if (!scratch->haveMine) {
@@ -10441,7 +10473,7 @@ static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                      tint)) {
     return false;
   }
-  if (afloat) swellMarkFrom(dest, first, mx, my);
+  if (afloat) swellMarkFrom(dest, first, mx, my, water);
   return true;
 }
 
@@ -12623,6 +12655,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   bool plain, paved = false, ok = true, firs;
   bool north, south, east, west;
   Scene3dGroundKind wetKind;
+  float rides[2];
   int i, j, k;
 
   readSquare(&mine, om, heights, true, mx, my);
@@ -12657,6 +12690,15 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   corner[NE] = softHeightIn(&ctx, mx, my, 1.0f, 0.0f);
   centreY = own.bed;
   for (i = 0; i < 4; i++) level[i] = own.level;
+  rides[0] = rides[1] = 0.0f;
+  if (mine.kind == SCENE3D_GROUND_BOAT || (flags & OVERVIEW_F_MINE) != 0) {
+    /* The water a boat or a mine moored here rides, by how deep it is drawn
+       at the middle. */
+    SoftSample middle;
+    softEval(&ctx, (float)mx + 0.5f, (float)my + 0.5f, &middle);
+    swellWater(&mine, next,
+               middle.wet > 0.0f ? middle.water - middle.y : 0.0f, rides);
+  }
 
   if (mine.kind == SCENE3D_GROUND_BUILDING ||
       mine.kind == SCENE3D_GROUND_HALF_BUILDING) {
@@ -12897,7 +12939,7 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
       break;
     case SCENE3D_GROUND_BOAT:
       ok = ok && addBoat(out, scratch, mx, my, level, own.level,
-                         boatHeading(tile), tint);
+                         boatHeading(tile), rides, tint);
       break;
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
@@ -12934,7 +12976,8 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
   if (ok && (flags & OVERVIEW_F_MINE) != 0) {
     ok = addMine(out, scratch, mx, my, own.water ? level : corner,
                  own.water ? own.level : centreY,
-                 own.water && mine.kind != SCENE3D_GROUND_BRIDGE, tint);
+                 own.water && mine.kind != SCENE3D_GROUND_BRIDGE, rides,
+                 tint);
   }
   return ok;
 }
@@ -12971,6 +13014,9 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
   GroundSquare mine, next[8];
   uint8_t cornerCol[4][4], midCol[4];
   CliffFoot foot[4];
+  /* The water a boat or a mine moored here rides: a tile sheet's water is
+     drawn as deep all over, and painted water as deep as its kind. */
+  float rides[2];
   bool ok = true;
   int i;
 
@@ -12983,6 +13029,10 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                my + kDiagonal[i][1]);
   }
   groundColours(&mine, next, tint, cornerCol, midCol);
+  rides[0] = rides[1] = 0.0f;
+  if (mine.kind == SCENE3D_GROUND_BOAT || (flags & OVERVIEW_F_MINE) != 0) {
+    swellWater(&mine, next, painted ? depthOfKind(mine.kind) : 1.0f, rides);
+  }
 
   /* A pillbox with nothing known under it stands on grass and a boat floats
      on plain river; everything else, the ground under a pillbox among it, is
@@ -13059,7 +13109,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                                   (const uint8_t (*)[4])cornerCol)) &&
            addBoat(out, scratch, mx, my, mine.water,
                    withinSquare(mine.water, 0.5f, 0.5f), boatHeading(tile),
-                   tint);
+                   rides, tint);
       break;
     case SCENE3D_GROUND_PILL: {
       int armour = 15;
@@ -13136,7 +13186,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                  withinSquare(isWater(mine.kind) ? mine.water : mine.corner,
                               0.5f, 0.5f),
                  isWater(mine.kind) && mine.kind != SCENE3D_GROUND_BRIDGE,
-                 tint);
+                 rides, tint);
   }
   return ok;
 }

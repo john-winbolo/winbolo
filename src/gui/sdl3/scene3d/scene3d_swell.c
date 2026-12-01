@@ -113,8 +113,43 @@ void scene3dSwellPose(float x, float z, float time, float heading, float open,
   pose[2] = -atanf(t[1] * c + t[2] * s);
 }
 
-float scene3dSwellMark(float tag0, float x, float z, int mx, int my) {
+float scene3dSwellSeaOf(int deep, int boat, int seaBeside, int waterBeside) {
+  if (deep) return 1.0f;
+  if (!boat || waterBeside <= 0) return 0.0f;
+  return (float)seaBeside / (float)waterBeside;
+}
+
+/* smoothstep in the shaders. */
+static float swellStep(float from, float to, float v) {
+  float t = (v - from) / (to - from);
+  t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+  return t * t * (3.0f - 2.0f * t);
+}
+
+float scene3dSwellOpenOf(float sea, float shore, float depth) {
+  /* The water at ultra quality in scene3d.frag.hlsl: open water is
+   * sea * openWater there, from how far the shallows reach out (further
+   * over the sea) where the water is told how far land is, and from how
+   * deep it is where it is not. */
+  float offShore, reach;
+  if (shore < 0.0f) return sea * swellStep(0.10f, 0.24f, depth);
+  reach = 1.4f + (3.4f - 1.4f) * sea;
+  offShore = shore / reach;
+  offShore = offShore > 1.0f ? 1.0f : offShore;
+  return sea * swellStep(0.25f, 0.9f, offShore);
+}
+
+/* A share 0..1 to the nearest SCENE3D_SWELL_SHARE_STEPS-th, as a step. */
+static int swellShareStep(float share) {
+  int step = (int)floorf(share * (float)SCENE3D_SWELL_SHARE_STEPS + 0.5f);
+  return step < 0 ? 0 : step > SCENE3D_SWELL_SHARE_STEPS
+                             ? SCENE3D_SWELL_SHARE_STEPS : step;
+}
+
+float scene3dSwellMark(float tag0, float x, float z, int mx, int my,
+                       float open, float sea) {
   int dx = mx - (int)floorf(x), dz = my - (int)floorf(z);
+  int code;
   float material = floorf(tag0 + 0.5f);
   if (dx < -1 || dx > 1 || dz < -1 || dz > 1 || tag0 != material) {
     return tag0;
@@ -131,15 +166,24 @@ float scene3dSwellMark(float tag0, float x, float z, int mx, int my) {
       return tag0;
     }
   }
-  return tag0 + (float)((dx + 1) * 3 + (dz + 1) + 1) /
-                    SCENE3D_SWELL_MARK_STEPS;
+  code = (swellShareStep(sea) * (SCENE3D_SWELL_SHARE_STEPS + 1) +
+          swellShareStep(open)) * 9 +
+         (dx + 1) * 3 + (dz + 1);
+  return tag0 + (float)(code + 1) / SCENE3D_SWELL_MARK_STEPS;
 }
 
-int scene3dSwellMarked(float tag0, float x, float z, int *mx, int *my) {
+int scene3dSwellMarked(float tag0, float x, float z, int *mx, int *my,
+                       float *open, float *sea) {
+  const int shares = SCENE3D_SWELL_SHARE_STEPS + 1;
   float part = tag0 - floorf(tag0 + 0.5f);
   int code = (int)floorf(part * SCENE3D_SWELL_MARK_STEPS + 0.5f) - 1;
-  if (code < 0 || code > 8) return 0;
-  *mx = (int)floorf(x) + code / 3 - 1;
-  *my = (int)floorf(z) + code % 3 - 1;
+  int place, water;
+  if (code < 0 || code >= shares * shares * 9) return 0;
+  place = code % 9;
+  water = code / 9;
+  *mx = (int)floorf(x) + place / 3 - 1;
+  *my = (int)floorf(z) + place % 3 - 1;
+  *open = (float)(water % shares) / (float)SCENE3D_SWELL_SHARE_STEPS;
+  *sea = (float)(water / shares) / (float)SCENE3D_SWELL_SHARE_STEPS;
   return 1;
 }

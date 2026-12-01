@@ -38,9 +38,10 @@
  *  it would not have.
  *
  *  A tank on its boat gets its motion here (the entity
- *  builder, scene3d_entities.c); a boat moored on its
- *  square is moved by the vertex shader, which works the
- *  same out for the river it lies on (boatSwell in
+ *  builder, scene3d_entities.c); a boat or a mine moored
+ *  on its square is moved by the vertex shader, which
+ *  works the same out for the water its vertices are
+ *  marked with, a river's or the open sea's (boatSwell in
  *  scene3d.vert.hlsl). The two must stay the same.
  *
  *  Plain C over the C library, with no GPU, so the unit
@@ -86,21 +87,46 @@ void scene3dSwellPose(float x, float z, float time, float heading, float open,
 /* A boat moored on a square is part of the ground's mesh, in world space.
  * Each vertex of it the vertex shader is to move is marked in its tag[0]:
  * a fraction, (code + 1) / SCENE3D_SWELL_MARK_STEPS, added to the material
- * or to SCENE3D_TAG_NONE, where code = (dx + 1) * 3 + (dz + 1) says which
- * square's middle the boat turns about, dx and dz (-1..1) from the square
- * the vertex lies over. Rounded to the nearest whole number, as everything
- * that reads a material does, the tag is what it was. A vertex whose
- * material is compared as it is (ground, swamp, white water, leaves, tufts,
- * a facing shape, a soft lobe) is left unmarked and does not move. */
-#define SCENE3D_SWELL_MARK_STEPS 32.0f
+ * or to SCENE3D_TAG_NONE. The code says which square's middle the boat
+ * turns about, dx and dz (-1..1) from the square the vertex lies over, as
+ * place = (dx + 1) * 3 + (dz + 1); and the water it rides, open and sea as
+ * the fragment shader works them out for the water there, each to the
+ * nearest SCENE3D_SWELL_SHARE_STEPS-th:
+ *   code = (seaStep * (SCENE3D_SWELL_SHARE_STEPS + 1) + openStep) * 9 + place
+ * The largest fraction, 225 / 512, is under a half, so rounded to the nearest whole
+ * number, as everything that reads a material does, the tag is what it
+ * was. A vertex whose material is compared as it is (ground, swamp, white
+ * water, leaves, tufts, a facing shape, a soft lobe) is left unmarked and
+ * does not move. The vertex shader reads it back with these numbers
+ * written out (scene3d.vert.hlsl), and must change with them. */
+#define SCENE3D_SWELL_MARK_STEPS  512.0f
+#define SCENE3D_SWELL_SHARE_STEPS 4
+
+/* How much of the water a boat or a mine moored on a square rides is the
+ * sea's, 0..1: all of it on deep sea and none on a river; a boat's own
+ * square counts as river, so a boat takes the water round it, the share of
+ * its water neighbours (waterBeside of them, seaBeside deep sea) that is
+ * sea. */
+float scene3dSwellSeaOf(int deep, int boat, int seaBeside, int waterBeside);
+
+/* How far out into open sea that water is, 0..1, as the fragment shader
+ * works it out for the water at the square's middle: sea times how far it
+ * is from the shallows. In the miniature look, where the water is told how
+ * far it lies from land, shore is that, in squares; elsewhere shore is
+ * below 0 and depth, how far the bed lies under the surface there, says. */
+float scene3dSwellOpenOf(float sea, float shore, float depth);
 
 /* tag[0] marked for a vertex at world (x, z) of a boat whose middle is in
- * the square (mx, my); tag0 as it is where the vertex is not to be marked. */
-float scene3dSwellMark(float tag0, float x, float z, int mx, int my);
+ * the square (mx, my), riding water open and sea out (both 0 on a river);
+ * tag0 as it is where the vertex is not to be marked. */
+float scene3dSwellMark(float tag0, float x, float z, int mx, int my,
+                       float open, float sea);
 
 /* Whether a vertex tag[0] is marked, and if so the square whose middle it
- * turns about, from the vertex's world (x, z). */
-int scene3dSwellMarked(float tag0, float x, float z, int *mx, int *my);
+ * turns about, from the vertex's world (x, z), and the open and sea of the
+ * water it rides, to the steps they were marked with. */
+int scene3dSwellMarked(float tag0, float x, float z, int *mx, int *my,
+                       float *open, float *sea);
 
 #ifdef __cplusplus
 }

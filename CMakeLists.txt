@@ -8923,6 +8923,9 @@ set(_unit_test_names
     scene3d_swell_mark
     scene3d_swell_ultra_only
     scene3d_swell_mine
+    scene3d_swell_mark_sea
+    scene3d_swell_sea_of
+    scene3d_swell_sea_marks
     scene3d_ground_lit_by_drawer
     scene3d_ground_images_place
     scene3d_ground_images_none

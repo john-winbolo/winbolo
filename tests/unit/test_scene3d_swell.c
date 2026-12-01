@@ -24,7 +24,9 @@
  * their tags name, and a tank on its boat rides only at
  * ultra quality; a mine lying in a river or the sea is
  * marked to ride as a moored boat is, and one on land or
- * on a bridge is not.
+ * on a bridge is not; a boat or a mine out at sea is
+ * marked to ride the open sea's swell, and one on a river
+ * the river's.
  *********************************************************/
 
 #include <math.h>
@@ -163,31 +165,120 @@ int run_scene3d_swell_mark(void) {
                 /* A vertex over the square (40 + dx, 60 + dz) of a boat on
                  * (40, 60). */
                 float x = 40.5f + (float)dx * 0.7f, z = 60.5f + (float)dz * 0.7f;
-                float tag = scene3dSwellMark(kMoved[i], x, z, 40, 60);
+                float tag = scene3dSwellMark(kMoved[i], x, z, 40, 60, 0.0f,
+                                             0.0f);
                 int mx = -1, my = -1;
+                float open = -1.0f, sea = -1.0f;
                 UT_ASSERT(tag != kMoved[i]);
                 /* Rounded, it names what it did. */
                 UT_ASSERT(floorf(tag + 0.5f) == kMoved[i]);
                 UT_ASSERT((tag >= 0.0f) == (kMoved[i] >= 0.0f));
                 UT_ASSERT(SCENE3D_TAG_NONE != kMoved[i] || tag < -0.5f);
-                UT_ASSERT(scene3dSwellMarked(tag, x, z, &mx, &my));
+                UT_ASSERT(scene3dSwellMarked(tag, x, z, &mx, &my, &open,
+                                             &sea));
                 UT_ASSERT(mx == 40 && my == 60);
+                UT_ASSERT(open == 0.0f && sea == 0.0f);
             }
         }
-        UT_ASSERT(!scene3dSwellMarked(kMoved[i], 40.5f, 60.5f, &dx, &dz));
+        {
+            float open, sea;
+            UT_ASSERT(!scene3dSwellMarked(kMoved[i], 40.5f, 60.5f, &dx, &dz,
+                                          &open, &sea));
+        }
     }
     for (i = 0; i < sizeof(kKept) / sizeof(kKept[0]); i++) {
-        UT_ASSERT(scene3dSwellMark(kKept[i], 40.5f, 60.5f, 40, 60) ==
-                  kKept[i]);
+        UT_ASSERT(scene3dSwellMark(kKept[i], 40.5f, 60.5f, 40, 60, 1.0f,
+                                   1.0f) == kKept[i]);
     }
     /* A material with its tree's trunk beside it is not marked either, nor
      * a vertex further than a square from the boat's. */
     UT_ASSERT(scene3dSwellMark(SCENE3D_LEAF_ANCHOR(0.2f, 0.1f) +
                                    SCENE3D_MATERIAL_LEAVES,
-                               40.5f, 60.5f, 40, 60) ==
+                               40.5f, 60.5f, 40, 60, 0.0f, 0.0f) ==
               SCENE3D_LEAF_ANCHOR(0.2f, 0.1f) + SCENE3D_MATERIAL_LEAVES);
-    UT_ASSERT(scene3dSwellMark(SCENE3D_MATERIAL_PLAIN, 42.5f, 60.5f, 40, 60) ==
-              SCENE3D_MATERIAL_PLAIN);
+    UT_ASSERT(scene3dSwellMark(SCENE3D_MATERIAL_PLAIN, 42.5f, 60.5f, 40, 60,
+                               0.0f, 0.0f) == SCENE3D_MATERIAL_PLAIN);
+    return 0;
+}
+
+int run_scene3d_swell_mark_sea(void) {
+    static const float kNamed[] = { SCENE3D_TAG_NONE, SCENE3D_MATERIAL_PLAIN,
+                                    SCENE3D_MATERIAL_GUN,
+                                    SCENE3D_MATERIAL_PAVING };
+    const int steps = SCENE3D_SWELL_SHARE_STEPS;
+    size_t i;
+    int a, b, dx, dz;
+    for (i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); i++) {
+        for (a = 0; a <= steps; a++) {
+            for (b = 0; b <= steps; b++) {
+                float wantOpen = (float)a / (float)steps;
+                float wantSea = (float)b / (float)steps;
+                for (dz = -1; dz <= 1; dz++) {
+                    for (dx = -1; dx <= 1; dx++) {
+                        float x = 40.5f + (float)dx * 0.7f;
+                        float z = 60.5f + (float)dz * 0.7f;
+                        float tag = scene3dSwellMark(kNamed[i], x, z, 40, 60,
+                                                     wantOpen, wantSea);
+                        float open = -1.0f, sea = -1.0f;
+                        int mx = -1, my = -1;
+                        /* Every kind of water is marked, and rounded the tag
+                         * still names what it did: the largest mark is
+                         * under a half. */
+                        UT_ASSERT(tag != kNamed[i]);
+                        UT_ASSERT(floorf(tag + 0.5f) == kNamed[i]);
+                        UT_ASSERT(tag - kNamed[i] < 0.45f);
+                        UT_ASSERT(scene3dSwellMarked(tag, x, z, &mx, &my,
+                                                     &open, &sea));
+                        UT_ASSERT(mx == 40 && my == 60);
+                        UT_ASSERT(open == wantOpen && sea == wantSea);
+                    }
+                }
+            }
+        }
+    }
+    /* Shares between the steps go to the nearest, and out of range are held
+     * to it. */
+    {
+        float open, sea;
+        int mx, my;
+        float tag = scene3dSwellMark(SCENE3D_MATERIAL_PLAIN, 40.5f, 60.5f, 40,
+                                     60, 0.6f, 0.9f);
+        UT_ASSERT(scene3dSwellMarked(tag, 40.5f, 60.5f, &mx, &my, &open,
+                                     &sea));
+        UT_ASSERT(open == 0.5f && sea == 1.0f);
+        tag = scene3dSwellMark(SCENE3D_MATERIAL_PLAIN, 40.5f, 60.5f, 40, 60,
+                               -0.3f, 1.7f);
+        UT_ASSERT(scene3dSwellMarked(tag, 40.5f, 60.5f, &mx, &my, &open,
+                                     &sea));
+        UT_ASSERT(open == 0.0f && sea == 1.0f);
+    }
+    return 0;
+}
+
+int run_scene3d_swell_sea_of(void) {
+    /* Deep sea is all sea, a river none; a boat takes its water
+     * neighbours'. */
+    UT_ASSERT(scene3dSwellSeaOf(1, 0, 0, 0) == 1.0f);
+    UT_ASSERT(scene3dSwellSeaOf(0, 0, 8, 8) == 0.0f);
+    UT_ASSERT(scene3dSwellSeaOf(0, 1, 8, 8) == 1.0f);
+    UT_ASSERT(scene3dSwellSeaOf(0, 1, 3, 6) == 0.5f);
+    UT_ASSERT(scene3dSwellSeaOf(0, 1, 0, 5) == 0.0f);
+    UT_ASSERT(scene3dSwellSeaOf(0, 1, 0, 0) == 0.0f);
+    /* Not told how far land is: deep water is open, the shallows less, and
+     * a river never. */
+    UT_ASSERT(fabsf(scene3dSwellOpenOf(1.0f, -1.0f, SCENE3D_SEA_DEPTH) -
+                    1.0f) < 1e-6f);
+    UT_ASSERT(scene3dSwellOpenOf(1.0f, -1.0f, 0.05f) == 0.0f);
+    UT_ASSERT(scene3dSwellOpenOf(1.0f, -1.0f, 0.17f) > 0.2f &&
+              scene3dSwellOpenOf(1.0f, -1.0f, 0.17f) < 0.8f);
+    UT_ASSERT(scene3dSwellOpenOf(0.0f, -1.0f, SCENE3D_SEA_DEPTH) == 0.0f);
+    /* Told: open only well out from land, the sea's shallows reaching
+     * further than a river's. */
+    UT_ASSERT(scene3dSwellOpenOf(1.0f, 0.5f, 1.0f) == 0.0f);
+    UT_ASSERT(scene3dSwellOpenOf(1.0f, 4.0f, 1.0f) == 1.0f);
+    UT_ASSERT(scene3dSwellOpenOf(1.0f, 1.5f, 1.0f) <
+              scene3dSwellOpenOf(1.0f, 2.5f, 1.0f));
+    UT_ASSERT(scene3dSwellOpenOf(0.5f, 4.0f, 1.0f) == 0.5f);
     return 0;
 }
 
@@ -288,21 +379,40 @@ static OverviewMap *mineMap(void) {
 }
 
 /* How many of the mesh's vertices are marked to turn about the square
- * (mx, my), and how many are marked at all. */
-static uint32_t markedAbout(const Scene3dMesh *m, int mx, int my,
-                            uint32_t *all) {
+ * (mx, my), and how many are marked at all; water[0] and water[1] the open
+ * and sea they are marked with, -1 where those about (mx, my) do not all
+ * agree, or where there are none. */
+static uint32_t markedRiding(const Scene3dMesh *m, int mx, int my,
+                             uint32_t *all, float water[2]) {
     uint32_t i, count = 0;
     *all = 0;
+    water[0] = water[1] = -1.0f;
     for (i = 0; i < m->vertCount; i++) {
         const Scene3dVertex *v = &m->verts[i];
         int sx, sy;
-        if (!scene3dSwellMarked(v->tag[0], v->pos[0], v->pos[2], &sx, &sy)) {
+        float open, sea;
+        if (!scene3dSwellMarked(v->tag[0], v->pos[0], v->pos[2], &sx, &sy,
+                                &open, &sea)) {
             continue;
         }
         (*all)++;
-        if (sx == mx && sy == my) count++;
+        if (sx != mx || sy != my) continue;
+        if (count == 0) {
+            water[0] = open;
+            water[1] = sea;
+        } else if (water[0] != open || water[1] != sea) {
+            water[0] = water[1] = -2.0f;
+        }
+        count++;
     }
+    if (water[0] < -1.5f) water[0] = water[1] = -1.0f;
     return count;
+}
+
+static uint32_t markedAbout(const Scene3dMesh *m, int mx, int my,
+                            uint32_t *all) {
+    float water[2];
+    return markedRiding(m, mx, my, all, water);
 }
 
 int run_scene3d_swell_mine(void) {
@@ -371,6 +481,75 @@ int run_scene3d_swell_mine(void) {
         river = markedAbout(&m, kRiver[0], kRiver[1], &all);
         UT_ASSERT(sea == alone && river == alone);
         UT_ASSERT(all == sea + river);
+    }
+    scene3dMeshFree(&m);
+    free(om);
+    return 0;
+}
+
+/* A chunk of the mine map's water with mines and boats on it, painted and
+ * from a tile sheet: what is out at sea rides the open sea's swell and what
+ * is on the river the river's. */
+int run_scene3d_swell_sea_marks(void) {
+    /* Two squares from the sea's east edge and five from it, a boat beside
+     * the shore, a boat out at sea, and a boat and a mine on the river. */
+    static const int kSeaMine[2] = { MINE_X0 + 2, MINE_Y0 + 4 };
+    static const int kShoreMine[2] = { MINE_X0 + 5, MINE_Y0 + 6 };
+    static const int kSeaBoat[2] = { MINE_X0 + 1, MINE_Y0 + 9 };
+    static const int kShoreBoat[2] = { MINE_X0 + 5, MINE_Y0 + 11 };
+    static const int kRiverBoat[2] = { MINE_X0 + 8, MINE_Y0 + 9 };
+    static const int kRiverMine[2] = { MINE_X0 + 9, MINE_Y0 + 4 };
+    OverviewMap *om = mineMap();
+    Scene3dMesh m;
+    Scene3dAtlas atlas;
+    int style;
+
+    UT_ASSERT(om != NULL);
+    om->tile[kSeaBoat[0]][kSeaBoat[1]] = BOAT_0;
+    om->tile[kShoreBoat[0]][kShoreBoat[1]] = BOAT_0;
+    om->tile[kRiverBoat[0]][kRiverBoat[1]] = BOAT_0;
+    om->flags[kSeaMine[0]][kSeaMine[1]] |= OVERVIEW_F_MINE;
+    om->flags[kShoreMine[0]][kShoreMine[1]] |= OVERVIEW_F_MINE;
+    om->flags[kRiverMine[0]][kRiverMine[1]] |= OVERVIEW_F_MINE;
+    scene3dMeshInit(&m);
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+    atlas.tile[RIVER_SOLID] = atlas.tile[GRASS];
+    atlas.tile[DEEP_SEA_SOLID] = atlas.tile[GRASS];
+    atlas.tile[ROAD_WATER1] = atlas.tile[GRASS];
+
+    for (style = 0; style < 2; style++) {
+        Scene3dGroundStyle gs = style == 0 ? SCENE3D_GROUND_STYLE_PAINTED
+                                           : SCENE3D_GROUND_STYLE_TILES;
+        const Scene3dAtlas *sheet = style == 0 ? NULL : &atlas;
+        float water[2];
+        uint32_t all;
+
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, sheet, NULL, MINE_CX,
+                                                MINE_CY, gs));
+        /* Out at sea: all sea, and open, deep water. */
+        UT_ASSERT(markedRiding(&m, kSeaMine[0], kSeaMine[1], &all, water) > 0);
+        UT_ASSERT(water[1] == 1.0f && water[0] == 1.0f);
+        UT_ASSERT(markedRiding(&m, kSeaBoat[0], kSeaBoat[1], &all, water) > 0);
+        UT_ASSERT(water[1] == 1.0f && water[0] == 1.0f);
+        /* Beside the shore: still sea, its own water as deep as the drawer
+         * shows it there. */
+        UT_ASSERT(markedRiding(&m, kShoreMine[0], kShoreMine[1], &all,
+                               water) > 0);
+        UT_ASSERT(water[1] == 1.0f && water[0] >= 0.0f);
+        UT_ASSERT(markedRiding(&m, kShoreBoat[0], kShoreBoat[1], &all,
+                               water) > 0);
+        UT_ASSERT(water[1] == 1.0f && water[0] >= 0.0f);
+        /* On the river: the river's swell, as before. */
+        UT_ASSERT(markedRiding(&m, kRiverBoat[0], kRiverBoat[1], &all,
+                               water) > 0);
+        UT_ASSERT(water[0] == 0.0f && water[1] == 0.0f);
+        UT_ASSERT(markedRiding(&m, kRiverMine[0], kRiverMine[1], &all,
+                               water) > 0);
+        UT_ASSERT(water[0] == 0.0f && water[1] == 0.0f);
     }
     scene3dMeshFree(&m);
     free(om);

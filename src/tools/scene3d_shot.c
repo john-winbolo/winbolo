@@ -2024,6 +2024,7 @@ typedef struct Options {
   const char *terrainOut; /* where to write the map's terrain as text */
   const char *wreck;      /* squares turned to half buildings: x,y,x,y... */
   const char *rubble;     /* squares turned to rubble, the same way */
+  const char *boats;      /* squares turned to moored boats, the same way */
   const char *mines;      /* squares a mine is laid on, the same way */
   bool        eyeGiven;   /* --eye replaces the rig's camera */
   bool        allLive;    /* no remembered ground */
@@ -2182,7 +2183,8 @@ static int usage(void) {
           "       nobody has seen; --terrain file.txt writes the map's\n"
           "       terrain, a hex digit to a square; --wreck x,y[,x,y...]\n"
           "       and --rubble x,y[,x,y...] make those squares half\n"
-          "       buildings or rubble; --mines x,y[,x,y...] lays a\n"
+          "       buildings or rubble; --boats x,y[,x,y...] moors a boat\n"
+          "       on each; --mines x,y[,x,y...] lays a\n"
           "       mine on each, on land or in water\n"
           "       --hills puts made-up hills under the sample map\n"
           "       --pill-ground draws the ground under each pillbox as\n"
@@ -2321,6 +2323,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->terrainOut = NULL;
   o->wreck = NULL;
   o->rubble = NULL;
+  o->boats = NULL;
   o->mines = NULL;
   o->eyeGiven = false;
   o->allLive = false;
@@ -2742,6 +2745,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->wreck = value;
     } else if (strcmp(arg, "--rubble") == 0) {
       o->rubble = value;
+    } else if (strcmp(arg, "--boats") == 0) {
+      o->boats = value;
     } else if (strcmp(arg, "--mines") == 0) {
       o->mines = value;
     } else if (strcmp(arg, "--eye") == 0) {
@@ -5423,6 +5428,7 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok) {
       shotSetSquares(&map, o->wreck, HALFBUILDING);
       shotSetSquares(&map, o->rubble, RUBBLE);
+      shotSetSquares(&map, o->boats, BOAT);
       shotSetMines(&map, o->mines);
     }
     if (ok && o->playPickup) {

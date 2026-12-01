@@ -145,7 +145,7 @@ float3 swellLayer(float2 p, float time, float f, float2 turn, float2 drift,
 /* How a boat with its middle at p rides the swell: how far it is lifted,
  * and the slope of its deck east and south, each held under its limit
  * (SCENE3D_SWELL_* in scene3d_swell.h). open and sea as waterSlope has
- * them; a moored boat lies on a river, where both are 0. */
+ * them: both 0 on a river, both 1 out on open sea. */
 float3 boatSwell(float2 p, float time, float open, float sea) {
   float3 s = swellLayer(p, time, 0.31, float2(0.80, 0.60), float2(0.12, 0.20),
                         0.075 * open) +
@@ -478,20 +478,35 @@ VertexOutput main(VertexInput input) {
     world.z += wave * carried * 0.32 * uClock.y;
     world.y += cos(t * 5.0 - carried * 17.0) * carried * 0.10 * uClock.y;
   }
-  /* A boat moored in the ground rides the swell at ultra quality: its
-   * vertices are marked by a fraction added to their tag (scene3dSwellMark
-   * in scene3d_swell.h), which says the square whose middle it turns about
-   * from the square the vertex was placed over. It is lifted, and leaned
-   * by moving each point up or down by the slope times how far it lies
-   * from that middle; its normal is leaned to match and keeps its length. */
+  /* A boat or a mine moored in the ground rides the swell at ultra quality:
+   * its vertices are marked by a fraction added to their tag
+   * (scene3dSwellMark in scene3d_swell.h), which says the square whose
+   * middle it turns about from the square the vertex was placed over, and
+   * how far out into open sea and how much the sea's the water it rides is,
+   * in quarters: a river's short waves or the open sea's long swell, as the
+   * water there is drawn. It is lifted, and leaned by moving each point up
+   * or down by the slope times how far it lies from that middle; its normal
+   * is leaned to match and keeps its length. */
   float mark = input.tag.x - floor(input.tag.x + 0.5);
-  if (uMore.z > 0.5 && mark > 0.5 / 32.0) {
-    float code = floor(mark * 32.0 + 0.5) - 1.0;
-    float east = floor(code / 3.0);
+  if (uMore.z > 0.5 && mark > 0.5 / 512.0) {
+    float code = floor(mark * 512.0 + 0.5) - 1.0;
+    float water = floor(code / 9.0);
+    float place = code - water * 9.0;
+    float seaStep = floor(water / 5.0);
+    float openStep = water - seaStep * 5.0;
+    float east = floor(place / 3.0);
     float2 middle = floor(placed) +
-                    float2(east - 1.0, code - east * 3.0 - 1.0) + 0.5;
-    float3 ride = boatSwell(middle, uClock.z, 0.0, 0.0);
-    world.y += ride.x + dot(ride.yz, world.xz - middle);
+                    float2(east - 1.0, place - east * 3.0 - 1.0) + 0.5;
+    float3 ride = boatSwell(middle, uClock.z, openStep * 0.25,
+                            seaStep * 0.25);
+    float rise = ride.x + dot(ride.yz, world.xz - middle);
+    world.y += rise;
+    /* What is built into the ground has the world's space for its own, which
+     * the fragment shader takes for scenery built where it lies (held to
+     * the palette in the miniature look, with the ground's finish); it rides
+     * as that, or a band of it, where the two parted, would be drawn as a
+     * placed model's. */
+    output.local.y += rise;
     float was = length(normal);
     float3 leaned = float3(normal.x - ride.y * normal.y, normal.y,
                            normal.z - ride.z * normal.y);
