@@ -33,12 +33,15 @@ extern "C" {
 void imguiSettingsShow(void);
 
 /* The same dialog opened from the map editor inside WinBolo.  The editor's
- * window keeps its size and title, no background game is drawn, and the
- * tutorial button and the Controls tab (key setup) are left out.  The caller
- * owns the ImGui context it returns to: this makes and destroys its own.  A
+ * window keeps its size and title, and the tutorial button and the Controls
+ * tab (key setup) are left out.  In place of the background game it draws
+ * backdrop, the editor's last frame, dimmed as the game is; with a NULL
+ * backdrop the background is plain.  The caller owns the backdrop and the
+ * ImGui context it returns to: this makes and destroys its own context.  A
  * quit taken while it is up is not acted on here; it is pushed back as
  * SDL_EVENT_QUIT for the editor to handle. */
-void imguiSettingsShowInEditor(void);
+struct SDL_Texture;
+void imguiSettingsShowInEditor(struct SDL_Texture *backdrop);
 
 typedef struct SettingsRenderCtx {
     struct ClientSim *cs;       /* NULL pre-game; live sim in-game */

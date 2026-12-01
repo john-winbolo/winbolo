@@ -52,6 +52,11 @@ bool mapEditorImguiWantKeyboard(void);
 /* Whether a text field has the keyboard. */
 bool mapEditorImguiWantTextInput(void);
 
+/* True while a text box has the caret or a popup (a modal, a menu) is open:
+ * the times the Settings key does nothing. Unlike WantKeyboard it is not
+ * left on by a panel that keyboard navigation has focused. */
+bool mapEditorImguiTypingOrPopup(void);
+
 /* Returns true if ImGui wants to capture mouse input this frame. */
 bool mapEditorImguiWantMouse(void);
 

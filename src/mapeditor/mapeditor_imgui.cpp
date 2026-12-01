@@ -46,6 +46,7 @@
 #include "../gui/sdl3/minimap_render.h"
 #include "../gui/sdl3/dialogs/dialog_footer.h"
 #include "../gui/sdl3/dialogs/imgui_touch.h"
+#include "../gui/sdl3/settings_shortcut.h"  /* SETTINGS_SHORTCUT_LABEL */
 
 static SDL_Renderer *s_meRenderer = nullptr;
 
@@ -192,6 +193,11 @@ bool mapEditorImguiWantKeyboard(void) {
 
 bool mapEditorImguiWantTextInput(void) {
     return ImGui::GetIO().WantTextInput;
+}
+
+bool mapEditorImguiTypingOrPopup(void) {
+    return ImGui::GetIO().WantTextInput ||
+           ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
 }
 
 bool mapEditorImguiWantMouse(void) {
@@ -458,7 +464,8 @@ void mapEditorImguiMenuBar(MapEditorMenuAction *action,
             }
             if (hasSettings) {
                 ImGui::Separator();
-                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS))) {
+                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),
+                                    SETTINGS_SHORTCUT_LABEL)) {
                     action->wantSettings = true;
                 }
             }
