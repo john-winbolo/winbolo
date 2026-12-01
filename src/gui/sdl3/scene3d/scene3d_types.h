@@ -429,8 +429,8 @@ typedef struct Scene3dAtlas {
  * whenever the mesh does. scene3dEntitiesTakeBuilt is true once after each
  * scene3dEntitiesBuild: a frame drawn with no build before it (a blacked-out
  * picture) shows no marks. scene3dEntitiesSetQuality takes a
- * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust and no
- * camera shake; at ultra explosions, gunfire, fire and smoke are fuller
+ * SCENE3D_QUALITY_* of scene3d_gpu.h: at low there is no exhaust, no
+ * smoke from a damaged tank or pillbox and no camera shake; at ultra explosions, gunfire, fire and smoke are fuller
  * (see "ultra quality" in scene3d_entities.c) and otherwise all is as at
  * high. scene3dEntitiesSetStyle takes a SCENE3D_STYLE_* of scene3d_gpu.h:
  * in the miniature look a forest's trees fall as the miniature look's own

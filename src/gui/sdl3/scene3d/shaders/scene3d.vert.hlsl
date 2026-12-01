@@ -29,7 +29,10 @@ cbuffer VertexUniforms : register(b0, space1) {
                       right tracks have run (see SCENE3D_ANIM_* in
                       scene3d_gpu.h), z the gun's recoil 0..1, w how hard a
                       boat is pushing through the water 0..1 */
-  float4   uClock; /* x: the time in seconds; y: how hard the wind blows;
+  float4   uClock; /* x: the time in seconds; y: a scale on how far the wind
+                      sways trees, ground cover and flags, always 1 (nothing
+                      sets the wind's strength; smoke drifts on the CPU and
+                      does not read it);
                       z: the water's own time, as the fragment shader's
                       uShadow.z; w: 1 leaves out the spare trees */
   float4   uEye;   /* xyz: the eye, in world space; w: how far from it a

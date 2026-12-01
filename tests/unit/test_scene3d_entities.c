@@ -516,6 +516,14 @@ static int entitiesEffects(void) {
     om->flags[120][130] = OVERVIEW_F_LIVE;
     om->flags[121][130] = OVERVIEW_F_LIVE;
     om->generation++;
+    /* At low quality it gives off no smoke, as a damaged tank does not; it
+     * still burns. */
+    count = scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL);
+    UT_ASSERT(count == 2);
+    for (i = 0; i < count; i++) {
+        UT_ASSERT(out[i].kind == SCENE3D_MODEL_FLAME);
+    }
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_MEDIUM);
     count = scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL);
     /* With this little armour it burns as well: two tongues of fire. */
     UT_ASSERT(count == 6);
@@ -534,6 +542,9 @@ static int entitiesEffects(void) {
     for (i = 0; i < count; i++) {
         UT_ASSERT(out[i].kind == SCENE3D_MODEL_PUFF);
     }
+    /* And at low quality it has nothing to show at all. */
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_LOW);
+    UT_ASSERT(scene3dEntitiesBuild(out, 32, NULL, NULL, NULL, om, NULL) == 0);
     om->tile[120][130] = PILL_EVIL_0 - 2;
     om->generation++;
 
@@ -2952,6 +2963,24 @@ int run_scene3d_entities_birds(void) {
         UT_ASSERT_MSG(found >= 4 && empty >= 4, "%d areas with birds, %d without",
                       found, empty);
     }
+
+    /* Ultra has all that High has: the same areas put up flocks. */
+    scene3dEntitiesSetQualityIn(es[1], SCENE3D_QUALITY_ULTRA);
+    scene3dEntitiesSetQualityIn(es[2], SCENE3D_QUALITY_HIGH);
+    birdsReset(es, om, out, 256);
+    found = 0;
+    for (area = 0; area < 24; area++) {
+        birdsBang(es, 3u, AREA_X(area), 130, 1.2f, om, out, 256, most);
+        UT_ASSERT_MSG((most[1] > 0) == (most[0] > 0),
+                      "area %d: %d birds at Ultra, %d at High", area, most[1],
+                      most[0]);
+        if (most[1] > 0) {
+            UT_ASSERT_MSG(most[1] >= 4 && most[1] <= 6, "%d birds", most[1]);
+            found++;
+        }
+        birdsWait(es, 3.0f, om, out, 256);
+    }
+    UT_ASSERT_MSG(found >= 4, "%d areas with birds at Ultra", found);
     scene3dEntitiesSetQualityIn(es[1], SCENE3D_QUALITY_HIGH);
     scene3dEntitiesSetQualityIn(es[2], SCENE3D_QUALITY_HIGH);
 

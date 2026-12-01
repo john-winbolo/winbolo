@@ -950,8 +950,8 @@ textured or not. The explosion casts no shadow.
 
 When something bursts in a forest, a flock of birds may fly up out of it:
 four to six birds, climbing away, wings beating seven times a second, and
-fading out after three and a half seconds. It happens at the high quality
-setting only. `bird.glb` is the bird, all of them.
+fading out after three and a half seconds. It happens at the high and ultra
+quality settings only. `bird.glb` is the bird, all of them.
 
 - **One file, wings level.** Draw the bird flying north (-z), centred on the
   origin, with its wings spread out level to each side. Name the wings' parts

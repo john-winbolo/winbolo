@@ -116,9 +116,10 @@ typedef struct Scene3dVertexUniforms {
   float viewProj[16];
   float model[16];
   float anim[4];  /* the draw's own motion: SCENE3D_ANIM_* */
-  float clock[4]; /* the time, how hard the wind blows, the water's own
-                     time (the fragment shader's shadow[2], unwrapped), 1 to
-                     leave out the spare trees */
+  float clock[4]; /* the time, how far the wind sways trees, ground cover
+                     and flags (always 1: see where it is set), the water's
+                     own time (the fragment shader's shadow[2], unwrapped), 1
+                     to leave out the spare trees */
   float eye[4];   /* the eye, and the distance at which a whole tree has
                      shrunk away into what stands in for it; 0 for none */
   float more[4];  /* x: the distance at which the small things on the ground
@@ -3366,6 +3367,11 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
    * wrap. */
   gpu->vertexUniforms.clock[0] =
       (float)SDL_fmod((double)fu->shadow[2], SCENE3D_SWAY_PERIOD);
+  /* The sway's scale. Nothing sets how hard the wind blows (no skin key,
+   * setting or weather), so it is always the shader's own amount. Smoke,
+   * dust and leaves drift by FX_WIND_X and FX_WIND_Z of scene3d_entities.c
+   * and chimney smoke by SCENE3D_CHIMNEY_WIND_* of scene3d_chimney.h, on the
+   * CPU, and none of them reads this. */
   gpu->vertexUniforms.clock[1] = 1.0f;
   gpu->vertexUniforms.clock[2] = fu->shadow[2];
   gpu->vertexUniforms.clock[3] = gpu->fewerTrees ? 1.0f : 0.0f;

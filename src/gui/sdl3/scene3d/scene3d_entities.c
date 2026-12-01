@@ -6990,7 +6990,8 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       float ground = fxHeightAt(es, heights, cx, cz);
       float base = ground + 0.30f;
       bool dead = es->pill[i].armour == 0;
-      int puffs = dead ? 7 : 4;
+      /* No smoke at low quality, as a damaged tank has none there. */
+      int puffs = fxLowQuality(es) ? 0 : dead ? 7 : 4;
       int unlike = es->pill[i].mx * 7 + es->pill[i].my * 13;
       int k;
       if (es->ultra) {

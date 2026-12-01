@@ -211,7 +211,7 @@
  *             changes. Missed: a change that comes before
  *             the man is listed on the square, and one
  *             across a pause.
- *    Birds    At high quality only. Some areas of forest
+ *    Birds    At high and ultra quality. Some areas of forest
  *             hold birds at a time, picked from where the
  *             area is and the clock. A flock of four to six
  *             bursts up from one, climbs away and fades in
@@ -257,7 +257,8 @@
  *  a boat, a splash where an explosion is over water, smoke
  *  that hangs after an explosion, smoke from a pillbox
  *  with little armour left and from a tank the host says is
- *  damaged. The first, the splash and the
+ *  damaged, those two not at low quality. The first, the
+ *  splash and the
  *  pillbox smoke are worked out from the one snapshot; dust
  *  and hanging smoke come from a short memory this module
  *  keeps between builds, so there is one such memory for the
