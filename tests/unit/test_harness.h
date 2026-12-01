@@ -5664,6 +5664,7 @@ int run_scene3d_entities_hover_landing(void);
 int run_scene3d_entities_pill_knock(void);
 int run_scene3d_entities_mine_laid(void);
 int run_scene3d_entities_pill_pickup(void);
+int run_scene3d_entities_pill_pickup_colour(void);
 int run_scene3d_entities_trees_grow(void);
 /* A pillbox firing and a tank hit (test_scene3d_pill_fire.c). */
 int run_scene3d_pill_fire_pairing(void);

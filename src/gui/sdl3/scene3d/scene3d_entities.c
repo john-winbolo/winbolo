@@ -1006,6 +1006,12 @@ struct Scene3dEntityState {
   uint8_t  kind[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
   /* The tile each square had at the last look, read with kind. */
   uint8_t  lookTile[MAP_ARRAY_SIZE][MAP_ARRAY_SIZE];
+  /* The colour the host gave (its record's itemColour) to each square with
+     a pillbox on it at the last look, kept while the pillbox stands there:
+     the host's list may drop the square before the look that finds the
+     pillbox gone, and the pillbox picked up is drawn in this colour. */
+  Scene3dGroundItemColour pillHost[SCENE3D_GROUND_ITEM_COLOURS];
+  int      pillHostCount;
   const OverviewMap *kindMap;
   unsigned kindGeneration;
   bool     haveKinds;
@@ -4144,12 +4150,61 @@ int scene3dEntitiesGrowingIn(const Scene3dEntityState *state,
   return count;
 }
 
-/* A dead pillbox in view, `tile`, has gone from square (mx, my) as a tank
- * whose middle is (tx, tz) drove over it: it folds down into the tank,
- * sinking as it goes, with dust off the square. */
+/* The colour the pillbox `tile` on (mx, my) was drawn in at the last look:
+ * the one the host gave for its square, else its tile's own. */
+static void fxPillDrawnColour(const Scene3dEntityState *es, int mx, int my,
+                              uint8_t tile, uint8_t rgba[4]) {
+  int i;
+  if (scene3dGroundItemColourIn(es->ground, mx, my, rgba)) return;
+  for (i = 0; i < es->pillHostCount; i++) {
+    if (es->pillHost[i].mx == mx && es->pillHost[i].my == my) {
+      memcpy(rgba, es->pillHost[i].rgba, 4);
+      return;
+    }
+  }
+  if (!scene3dGroundPillColour(tile, rgba)) {
+    memcpy(rgba, kScene3dColourPlain, 4);
+  }
+}
+
+/* Keeps the host's colour for each square with a pillbox on it now: the
+ * ones its list gives, and those it gave before for a pillbox still
+ * standing, unless the map is new. None when the host gives no colours. */
+static void fxNotePillColours(Scene3dEntityState *es, const OverviewMap *om,
+                              bool first) {
+  const Scene3dGroundItemColour *list;
+  int count = scene3dGroundItemColoursIn(es->ground, &list);
+  int i, k, n = 0;
+  if (first || count <= 0) es->pillHostCount = 0;
+  for (i = 0; i < es->pillHostCount; i++) {
+    const Scene3dGroundItemColour *c = &es->pillHost[i];
+    if (scene3dGroundPillOfTile(om->tile[c->mx][c->my], NULL, NULL)) {
+      es->pillHost[n++] = *c;
+    }
+  }
+  es->pillHostCount = n;
+  for (i = 0; i < count && i < SCENE3D_GROUND_ITEM_COLOURS; i++) {
+    const Scene3dGroundItemColour *c = &list[i];
+    if (!scene3dGroundPillOfTile(om->tile[c->mx][c->my], NULL, NULL)) {
+      continue;
+    }
+    for (k = 0; k < es->pillHostCount; k++) {
+      if (es->pillHost[k].mx == c->mx && es->pillHost[k].my == c->my) break;
+    }
+    if (k == es->pillHostCount) {
+      if (k >= SCENE3D_GROUND_ITEM_COLOURS) continue;
+      es->pillHostCount++;
+    }
+    es->pillHost[k] = *c;
+  }
+}
+
+/* A dead pillbox in view has gone from square (mx, my) as a tank whose
+ * middle is (tx, tz) drove over it: it folds down into the tank, sinking as
+ * it goes, with dust off the square, in rgba, the colour it was drawn in. */
 static void fxPickUpPill(Scene3dEntityState *es, const OverviewMap *om,
-                         int mx, int my, const uint8_t *heights, uint8_t tile,
-                         float tx, float tz) {
+                         int mx, int my, const uint8_t *heights,
+                         const uint8_t rgba[4], float tx, float tz) {
   float cx = (float)mx + 0.5f, cz = (float)my + 0.5f;
   int i, slot = 0;
   for (i = 0; i < FX_PICKUPS; i++) {
@@ -4166,9 +4221,7 @@ static void fxPickUpPill(Scene3dEntityState *es, const OverviewMap *om,
   es->pickup[slot].tx = tx;
   es->pickup[slot].tz = tz;
   es->pickup[slot].born = es->clock;
-  if (!scene3dGroundPillColour(tile, es->pickup[slot].rgba)) {
-    memcpy(es->pickup[slot].rgba, kScene3dColourPlain, 4);
-  }
+  memcpy(es->pickup[slot].rgba, rgba, 4);
   fxGroundPuffs(es, cx, es->pickup[slot].y, cz,
                 kindAt(om, cx, cz), 3, 0.30f);
 }
@@ -4185,8 +4238,8 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
     uint8_t x, y, what; /* 1 trees fall, 2 a wall falls, 3 a stump falls,
                            4 a pillbox's wall is knocked down, 5 a dead
                            pillbox is picked up, 6 trees grow */
-    uint8_t from, to;   /* 4: the pillbox's armour before and after;
-                           5: from is the pillbox's tile */
+    uint8_t from, to;   /* 4: the pillbox's armour before and after */
+    uint8_t rgba[4];    /* 5: the colour the pillbox was drawn in */
     float   tx, tz;     /* 5: the middle of the tank that picked it up */
   } event[13];
   int x, y, events = 0, i;
@@ -4272,7 +4325,7 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
           event[i].x = (uint8_t)x;
           event[i].y = (uint8_t)y;
           event[i].what = 5;
-          event[i].from = tileWas;
+          fxPillDrawnColour(es, x, y, tileWas, event[i].rgba);
           event[i].tx = tx;
           event[i].tz = tz;
           events++;
@@ -4299,12 +4352,13 @@ static void fxWatchGround(Scene3dEntityState *es, const OverviewMap *om,
       events++;
     }
   }
+  fxNotePillColours(es, om, first);
   if (events > 12) return;
   for (i = 0; i < events; i++) {
     if (event[i].what == 6) {
       fxGrowTrees(es, event[i].x, event[i].y, heights);
     } else if (event[i].what == 5) {
-      fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].from,
+      fxPickUpPill(es, om, event[i].x, event[i].y, heights, event[i].rgba,
                    event[i].tx, event[i].tz);
     } else if (event[i].what == 4) {
       fxKnockPill(es, event[i].x, event[i].y, heights, event[i].from,

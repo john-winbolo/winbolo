@@ -615,10 +615,23 @@ int scene3dGroundSeenSetItemColours(Scene3dGroundSeen *seen,
                                     int count,
                                     uint8_t dirty[SCENE3D_CHUNK_COUNT]);
 
-/* The colour the record was given for the pillbox or base on (mx, my).
- * False, with rgba untouched, for none, and for a NULL record. */
+/* The same for chunks built with no record: the list is copied. True when
+ * it is not what it was, and the chunks built with no record holding a
+ * square whose colour changed are then out of date; the caller builds them
+ * again. */
+bool scene3dGroundSetItemColours(const Scene3dGroundItemColour *items,
+                                 int count);
+
+/* The colour the record was given for the pillbox or base on (mx, my), or,
+ * for a NULL record, the one given for chunks built with no record. False,
+ * with rgba untouched, for none. */
 bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
                                uint8_t rgba[4]);
+
+/* Every colour the record was given, or for a NULL record those given for
+ * chunks built with no record, into *items; returns how many. */
+int scene3dGroundItemColoursIn(const Scene3dGroundSeen *seen,
+                               const Scene3dGroundItemColour **items);
 
 /* How far a tile's wall stands above its square, in height units: a
  * building, a half building, and 0 for everything else. */

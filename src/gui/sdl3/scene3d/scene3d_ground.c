@@ -336,12 +336,41 @@ static bool builtDimmed(uint8_t flags) {
 /* What the chunk being built is built by; NULL outside a build. */
 static GROUND_THREAD const GroundBuild *gBuild = NULL;
 
+/* The colours given for the pillboxes and bases of chunks built with no
+ * record: scene3dGroundSetItemColours. */
+static Scene3dGroundItemColour gProcessItems[SCENE3D_GROUND_ITEM_COLOURS];
+static int gProcessItemCount = 0;
+
+bool scene3dGroundSetItemColours(const Scene3dGroundItemColour *items,
+                                 int count) {
+  if (items == NULL || count < 0) count = 0;
+  if (count > SCENE3D_GROUND_ITEM_COLOURS) count = SCENE3D_GROUND_ITEM_COLOURS;
+  if (count == gProcessItemCount &&
+      (count == 0 ||
+       memcmp(items, gProcessItems, sizeof(*items) * (size_t)count) == 0)) {
+    return false;
+  }
+  if (count > 0) memcpy(gProcessItems, items, sizeof(*items) * (size_t)count);
+  gProcessItemCount = count;
+  return true;
+}
+
+int scene3dGroundItemColoursIn(const Scene3dGroundSeen *seen,
+                               const Scene3dGroundItemColour **items) {
+  if (seen == NULL) {
+    *items = gProcessItems;
+    return gProcessItemCount;
+  }
+  *items = seen->itemColour;
+  return seen->itemColourCount;
+}
+
 bool scene3dGroundItemColourIn(const Scene3dGroundSeen *seen, int mx, int my,
                                uint8_t rgba[4]) {
-  int i;
-  if (seen == NULL) return false;
-  for (i = 0; i < seen->itemColourCount; i++) {
-    const Scene3dGroundItemColour *c = &seen->itemColour[i];
+  const Scene3dGroundItemColour *list;
+  int i, count = scene3dGroundItemColoursIn(seen, &list);
+  for (i = 0; i < count; i++) {
+    const Scene3dGroundItemColour *c = &list[i];
     if (c->mx == mx && c->my == my) {
       memcpy(rgba, c->rgba, 4);
       return true;
@@ -13267,6 +13296,8 @@ static void buildOf(const Scene3dGroundSeen *seen, GroundBuild *build) {
     build->fn = seen->modelFn;
     build->ctx = seen->modelCtx;
   } else {
+    build->itemColour = gProcessItems;
+    build->itemColourCount = gProcessItemCount;
     build->fn = gModelFn;
     build->ctx = gModelCtx;
   }

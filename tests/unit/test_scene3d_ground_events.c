@@ -594,6 +594,143 @@ int run_scene3d_entities_pill_pickup(void) {
     return 0;
 }
 
+/* The colour of the first pillbox being picked up among `count`, into
+ * rgba; false when there is none. */
+static bool eventsPickupColour(const Scene3dPlacement *out, int count,
+                               uint8_t rgba[4]) {
+    int i;
+    for (i = 0; i < count; i++) {
+        if (out[i].kind == SCENE3D_MODEL_PILL &&
+            (out[i].flags & SCENE3D_ENT_EFFECT)) {
+            memcpy(rgba, out[i].rgba, 4);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Hands the ground's record the host's colour for square (60, 60), or no
+ * colour for it when rgba is NULL; (90, 90) always has one, so the host is
+ * one that gives colours. */
+static void eventsHostColours(Scene3dGroundSeen *seen, const uint8_t *rgba) {
+    static const uint8_t kOther[4] = { SCENE3D_PAL_BRICK, 255 };
+    static uint8_t dirty[SCENE3D_CHUNK_COUNT];
+    Scene3dGroundItemColour items[2];
+    int n = 0;
+    items[n].mx = 90;
+    items[n].my = 90;
+    memcpy(items[n].rgba, kOther, 4);
+    n++;
+    if (rgba != NULL) {
+        items[n].mx = 60;
+        items[n].my = 60;
+        memcpy(items[n].rgba, rgba, 4);
+        n++;
+    }
+    scene3dGroundSeenSetItemColours(seen, items, n, dirty);
+}
+
+/* Drives a tank over the dead pillbox `tile` on (60, 60), coloured by the
+ * host with `host` (NULL for none), the host dropping its square as the
+ * pillbox goes when `drop` is set, and gives the colour the pillbox being
+ * picked up is drawn in. */
+static bool eventsPickupIn(Scene3dGroundSeen *seen, OverviewMap *om,
+                           Scene3dPlacement *out, screenTanks *tanks,
+                           uint8_t tile, const uint8_t *host, bool drop,
+                           uint8_t rgba[4]) {
+    int i, count;
+    bool found = false;
+    scene3dEntitiesReset();
+    eventsHostColours(seen, host);
+    om->tile[60][60] = tile;
+    om->generation++;
+    for (i = 0; i < 8; i++) eventsBuildTank(out, tanks, om, 60.5f, 62.5f, 0.2f);
+    if (drop) eventsHostColours(seen, NULL);
+    om->tile[60][60] = GRASS;
+    om->generation++;
+    for (i = 0; i < 4 && !found; i++) {
+        count = eventsBuildTank(out, tanks, om, 60.5f, 60.4f, 0.05f);
+        found = eventsPickupColour(out, count, rgba);
+    }
+    return found;
+}
+
+/* A pillbox picked up is drawn in the colour it stood in: the host's for its
+ * square, even when the host drops the square as the pillbox goes, and its
+ * tile's own, friend or enemy, where the host gives its square none or the
+ * host gives no colours at all. */
+int run_scene3d_entities_pill_pickup_colour(void) {
+    static const uint8_t kTeam[4] = { SCENE3D_PAL_DOOR_BLUE, 255 };
+    static const uint8_t kNobody[4] = { SCENE3D_PAL_PLAIN_PETAL_YELLOW, 255 };
+    OverviewMap *om = eventsMap();
+    Scene3dGroundSeen *seen = calloc(1, sizeof(*seen));
+    static Scene3dPlacement out[EVENTS_OUT];
+    static screenTanks tanks;
+    uint8_t rgba[4], own[4];
+
+    UT_ASSERT(om != NULL && seen != NULL);
+    scene3dEntitiesSetWallClock(false);
+    scene3dEntitiesSetEffects(true);
+    scene3dEntitiesSetQuality(SCENE3D_QUALITY_DEFAULT);
+    scene3dEntityStateSetGround(NULL, seen);
+
+    /* A team's pillbox, its square dropped by the host as it goes, as the
+       Log Viewer does: the team's colour, not the tile's red. */
+    UT_ASSERT(eventsPickupIn(seen, om, out, &tanks, PILL_EVIL_0, kTeam, true,
+                             rgba));
+    UT_ASSERT(memcmp(rgba, kTeam, 4) == 0);
+
+    /* The same with the host still listing the square. */
+    UT_ASSERT(eventsPickupIn(seen, om, out, &tanks, PILL_EVIL_0, kTeam, false,
+                             rgba));
+    UT_ASSERT(memcmp(rgba, kTeam, 4) == 0);
+
+    /* A pillbox nobody holds, in the host's colour for nobody. */
+    UT_ASSERT(eventsPickupIn(seen, om, out, &tanks, PILL_EVIL_0, kNobody, true,
+                             rgba));
+    UT_ASSERT(memcmp(rgba, kNobody, 4) == 0);
+
+    /* No host colour for its square: the tile's own, green for one of ours
+       and red for anyone else's. */
+    UT_ASSERT(eventsPickupIn(seen, om, out, &tanks, PILL_GOOD_0, NULL, false,
+                             rgba));
+    UT_ASSERT(scene3dGroundPillColour(PILL_GOOD_0, own));
+    UT_ASSERT(memcmp(rgba, own, 4) == 0);
+    UT_ASSERT(eventsPickupIn(seen, om, out, &tanks, PILL_EVIL_0, NULL, false,
+                             rgba));
+    UT_ASSERT(scene3dGroundPillColour(PILL_EVIL_0, own));
+    UT_ASSERT(memcmp(rgba, own, 4) == 0);
+
+    /* A host that gives no colours at all, as the game: the tile's own. */
+    scene3dEntitiesReset();
+    {
+        static uint8_t dirty[SCENE3D_CHUNK_COUNT];
+        int i, count;
+        bool found = false;
+        scene3dGroundSeenSetItemColours(seen, NULL, 0, dirty);
+        om->tile[60][60] = PILL_GOOD_0;
+        om->generation++;
+        for (i = 0; i < 8; i++) {
+            eventsBuildTank(out, &tanks, om, 60.5f, 62.5f, 0.2f);
+        }
+        om->tile[60][60] = GRASS;
+        om->generation++;
+        for (i = 0; i < 4 && !found; i++) {
+            count = eventsBuildTank(out, &tanks, om, 60.5f, 60.4f, 0.05f);
+            found = eventsPickupColour(out, count, rgba);
+        }
+        UT_ASSERT(found);
+        UT_ASSERT(scene3dGroundPillColour(PILL_GOOD_0, own));
+        UT_ASSERT(memcmp(rgba, own, 4) == 0);
+    }
+
+    scene3dEntityStateSetGround(NULL, NULL);
+    scene3dEntitiesReset();
+    free(seen);
+    free(om);
+    return 0;
+}
+
 /* A square in sight that becomes forest has its trees grown up out of the
  * ground over a second, from small to whole; one that was forest when first
  * seen, one out of sight and one that becomes forest just after a reset grow

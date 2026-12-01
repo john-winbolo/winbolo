@@ -2052,6 +2052,11 @@ typedef struct Options {
                              player's tank becoming forest */
   bool        playPickup; /* in place of the play: the player's tank driving
                              over a dead pillbox and picking it up */
+  bool        pickupOwn;  /* --pickup's pillbox is the player's own */
+  bool        pickupHostGiven; /* --pickup's pillbox has a host colour for
+                                  its square, pickupHost, as the Log Viewer
+                                  gives one, dropped as the pillbox goes */
+  uint8_t     pickupHost[4];
   bool        playPillKnock; /* in place of the play: the player's tank
                                 firing three times at a pillbox, its wall
                                 knocked down at each hit */
@@ -2217,7 +2222,10 @@ static int usage(void) {
           "       --grow a square of grass by the player's tank becoming\n"
           "       forest, its trees growing\n"
           "       --pickup the player's tank driving north over the dead\n"
-          "       pillbox ahead of it and picking it up\n"
+          "       pillbox ahead of it and picking it up; --pickup-own makes\n"
+          "       it the player's own pillbox, and --pickup-host R,G,B gives\n"
+          "       its square that colour as the Log Viewer gives its\n"
+          "       pillboxes their teams', the square dropped as it goes\n"
           "       --pill-knock the player's tank firing three times at\n"
           "       the pillbox south of it, its armour going down 3 at\n"
           "       each hit\n"
@@ -2299,6 +2307,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->blackout = false;
   o->playPillKnock = false;
   o->playPickup = false;
+  o->pickupOwn = false;
+  o->pickupHostGiven = false;
   o->playGrow = false;
   o->playWade = false;
   o->playBirds = false;
@@ -2424,6 +2434,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--pickup") == 0) {
       o->playPickup = true;
+      continue;
+    }
+    if (strcmp(arg, "--pickup-own") == 0) {
+      o->pickupOwn = true;
       continue;
     }
     if (strcmp(arg, "--pill-knock") == 0) {
@@ -2575,6 +2589,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->heroBig = (float)atof(value);
     } else if (strcmp(arg, "--hero-sun") == 0) {
       o->heroSun = (float)atof(value);
+    } else if (strcmp(arg, "--pickup-host") == 0) {
+      int r = 0, g = 0, b = 0;
+      if (sscanf(value, "%d,%d,%d", &r, &g, &b) != 3) return false;
+      o->pickupHost[0] = (uint8_t)(r & 255);
+      o->pickupHost[1] = (uint8_t)(g & 255);
+      o->pickupHost[2] = (uint8_t)(b & 255);
+      o->pickupHost[3] = 255;
+      o->pickupHostGiven = true;
     } else if (strcmp(arg, "--own-colour") == 0) {
       int r = 0, g = 0, b = 0;
       if (sscanf(value, "%d,%d,%d", &r, &g, &b) != 3) return false;
@@ -3926,18 +3948,27 @@ static bool pillKnockLists(float t, float step, ShotMap *map,
 }
 
 /* The --pickup play: the player's tank drives north at 1.4 squares a second
- * over the dead enemy pillbox at (PICKUP_X, PICKUP_Y) and picks it up as its
- * middle comes within the game's built-in reach (tank_pill_pickup_inset, 16
- * world units) of the square: the pillbox goes from the map. Returns true
- * when the map changed at this step. */
+ * over the dead pillbox at (PICKUP_X, PICKUP_Y), an enemy's or with own the
+ * player's, and picks it up as its middle comes within the game's built-in
+ * reach (tank_pill_pickup_inset, 16 world units) of the square: the pillbox
+ * goes from the map. With host, the square has that colour while the
+ * pillbox stands on it, as a host that colours its pillboxes gives it, and
+ * none once it has gone. Returns true when the map changed at this step. */
 #define PICKUP_X    43
 #define PICKUP_Y    45
 #define PICKUP_FROM 48.3f
 static bool pickupLists(float t, ShotMap *map, screenTanks *tanks,
-                        float self[3]) {
+                        float self[3], bool own, const uint8_t *host) {
   float z = PICKUP_FROM - 1.4f * t;
   bool taken = z <= (float)PICKUP_Y + 1.0f + 16.0f / 256.0f;
-  uint8_t want = taken ? 0 : PILL_EVIL_0;
+  uint8_t want = taken ? 0 : own ? PILL_GOOD_0 : PILL_EVIL_0;
+  if (host != NULL) {
+    Scene3dGroundItemColour item;
+    item.mx = PICKUP_X;
+    item.my = PICKUP_Y;
+    memcpy(item.rgba, host, 4);
+    scene3dGroundSetItemColours(&item, taken ? 0 : 1);
+  }
   memset(tanks, 0, sizeof *tanks);
   self[0] = (float)PICKUP_X + 0.5f;
   self[1] = z;
@@ -4479,7 +4510,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       changed = growLists(t, o->playStep, map, &tanks, self);
       lgms = NULL;
     } else if (o->playPickup) {
-      changed = pickupLists(t, map, &tanks, self);
+      changed = pickupLists(t, map, &tanks, self, o->pickupOwn,
+                            o->pickupHostGiven ? o->pickupHost : NULL);
       lgms = NULL;
     } else if (o->playPillKnock) {
       changed = pillKnockLists(t, o->playStep, map, &tanks, shot, &bullets,
@@ -5168,6 +5200,14 @@ static bool runMapScene(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     if (ok) {
       shotSetSquares(&map, o->wreck, HALFBUILDING);
       shotSetSquares(&map, o->rubble, RUBBLE);
+    }
+    if (ok && o->playPickup) {
+      /* --pickup's pillbox and its square's colour as they are when the
+         play starts, before the first chunk is built. */
+      static screenTanks unused;
+      float at[3];
+      pickupLists(0.0f, &map, &unused, at, o->pickupOwn,
+                  o->pickupHostGiven ? o->pickupHost : NULL);
     }
     if (ok && o->hills && o->heights == NULL) {
       /* Rolling ground, level along the river, with a block of high ground
