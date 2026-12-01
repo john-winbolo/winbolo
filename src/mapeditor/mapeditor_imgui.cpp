@@ -1468,6 +1468,7 @@ void mapEditorImguiObjectList(void *basesPtr, void *pillsPtr,
 void mapEditorImguiOverview(void *minimapTex,
                              int viewCenterX, int viewCenterY,
                              float tilePixels, int screenW, int screenH,
+                             const float *seen,
                              int *navX, int *navY,
                              bool *p_open) {
     *navX = -1;
@@ -1488,10 +1489,19 @@ void mapEditorImguiOverview(void *minimapTex,
     float displaySize = avail.x < avail.y ? avail.x : avail.y;
     if (displaySize < 64) displaySize = 64;
 
+    ImVec2 imgMin = ImGui::GetCursorScreenPos();
     ImGui::Image((ImTextureID)minimapTex, ImVec2(displaySize, displaySize));
 
-    /* Click/drag to navigate */
-    ImVec2 imgMin = ImGui::GetItemRectMin();
+    /* Click/drag to navigate. An image is no item a press can hold, so a
+       button the image's size lies over it: without it a press there drags
+       the window and IsItemActive never says so. */
+    ImGui::SetCursorScreenPos(imgMin);
+    ImGui::InvisibleButton("##overview_nav", ImVec2(displaySize, displaySize));
+    /* The press left the overview with the keyboard, which would keep the
+       arrow keys from the map until a click on it: it goes back. */
+    if (ImGui::IsItemDeactivated()) {
+        ImGui::SetWindowFocus(nullptr);
+    }
     float scale = 256.0f / displaySize;
 
     if (ImGui::IsItemActive() && ImGui::IsMouseDown(0)) {
@@ -1508,6 +1518,23 @@ void mapEditorImguiOverview(void *minimapTex,
 
     /* Draw viewport rectangle */
     ImDrawList *drawList = ImGui::GetWindowDrawList();
+    const ImU32 outline = IM_COL32(255, 255, 255, 255);
+    if (seen != nullptr) {
+        /* The ground the 3D preview shows, which a turned or tilted camera
+           makes no rectangle; held to the map's picture. */
+        float invScale = displaySize / 256.0f;
+        ImVec2 pts[4];
+        for (int i = 0; i < 4; i++) {
+            pts[i] = ImVec2(imgMin.x + seen[i * 2] * invScale,
+                            imgMin.y + seen[i * 2 + 1] * invScale);
+        }
+        drawList->PushClipRect(imgMin, ImVec2(imgMin.x + displaySize,
+                                              imgMin.y + displaySize), true);
+        drawList->AddPolyline(pts, 4, outline, ImDrawFlags_Closed, 2.0f);
+        drawList->PopClipRect();
+        ImGui::End();
+        return;
+    }
     float tilePixelsF = (tilePixels > 0.0f) ? tilePixels : (float)TILE_SIZE_X;
     float tilesW = (float)screenW / tilePixelsF;
     float tilesH = (float)screenH / tilePixelsF;
@@ -1521,7 +1548,7 @@ void mapEditorImguiOverview(void *minimapTex,
     float rectH = tilesH * invScale;
 
     drawList->AddRect(ImVec2(rectX, rectY), ImVec2(rectX + rectW, rectY + rectH),
-                      IM_COL32(255, 255, 255, 255), 0.0f, 0, 2.0f);
+                      outline, 0.0f, 0, 2.0f);
 
     ImGui::End();
 }

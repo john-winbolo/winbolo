@@ -113,6 +113,25 @@ void meView3dPointer(float dx, float dy, bool slide, bool turn);
 unsigned meView3dHands(int zoomSteps, float tiltKeys, bool tiltUpPress,
                        float dt);
 
+/* The arrow keys held, for dt seconds, as a move of the camera over the
+ * ground: across + right, ahead + up, which is away from the camera along
+ * the way it faces, so the keys go the same way on the picture however the
+ * camera is turned. squaresPerSecond squares a second at any height, tilt
+ * or zoom. Kept on the map. */
+void meView3dKeys(float across, float ahead, float squaresPerSecond, float dt);
+
+/* Moves the camera so it looks at the point (mapX, mapY) of the map, in
+ * squares, keeping its heading, tilt and zoom: the overview's click. */
+void meView3dLookAt(float mapX, float mapY);
+
+/* The ground under the last picture's four corners, top left, top right,
+ * bottom right and bottom left, as map x and y in squares, for the
+ * overview's outline of what the camera sees. A corner over the horizon, or
+ * far off, is cut to ME_VIEW3D_SEEN_REACH squares across the ground from
+ * the camera. False before the first picture. */
+#define ME_VIEW3D_SEEN_REACH 64.0f
+bool meView3dGroundSeen(float corners[4][2]);
+
 /* The map square under (px, py), measured from the pane's top left corner,
  * in the last picture drawn. False for sky, ground off the map, or before
  * the first picture. */

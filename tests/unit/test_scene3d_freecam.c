@@ -414,8 +414,110 @@ static int freecamWindow(void) {
     return 0;
 }
 
+/* The map editor's arrow keys over its 3D preview (meView3dKeys): squares a
+ * second whatever the picture, up the way the camera faces and right across
+ * the picture, so a turned camera still moves up the screen. */
+static int freecamSquaresKeys(void) {
+    Scene3dFreeCamRules r;
+    scene3dFreeCamRulesInit(&r);
+    r.keyPanPx = 0.0f;
+    r.keyPanSquares = 80.0f;
+    Scene3dFreeCamInput in = noInput();
+    in.dt = 0.05f;
+
+    /* Facing north, up goes up the map and right goes east, 4 squares in a
+     * twentieth of a second, with no picture size given. */
+    Scene3dFreeCam c = camAt(0.3f, 1.0f);
+    in.panAhead = 1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 0.0f));
+    UT_ASSERT(closeTo(c.x, 100.0f, 1e-4f) && closeTo(c.y, 116.0f, 1e-4f));
+    c = camAt(0.3f, 1.0f);
+    in.panAhead = 0.0f;
+    in.panAcross = 1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 0.0f));
+    UT_ASSERT(closeTo(c.x, 104.0f, 1e-4f) && closeTo(c.y, 120.0f, 1e-4f));
+
+    /* Turned to face east, up goes east and right goes south; facing south,
+     * down goes north. */
+    const float east = TWO_PI_F * 0.25f;
+    c = camAt(0.3f, 1.0f);
+    in.panAcross = 0.0f;
+    in.panAhead = 1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, east, 0.0f));
+    UT_ASSERT(closeTo(c.x, 104.0f, 1e-4f) && closeTo(c.y, 120.0f, 1e-4f));
+    c = camAt(0.3f, 1.0f);
+    in.panAhead = 0.0f;
+    in.panAcross = 1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, east, 0.0f));
+    UT_ASSERT(closeTo(c.x, 100.0f, 1e-4f) && closeTo(c.y, 124.0f, 1e-4f));
+    c = camAt(0.3f, 1.0f);
+    in.panAcross = 0.0f;
+    in.panAhead = -1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, TWO_PI_F * 0.5f, 0.0f));
+    UT_ASSERT(closeTo(c.x, 100.0f, 1e-4f) && closeTo(c.y, 116.0f, 1e-4f));
+
+    /* The same at any zoom or slide, and the map's edge holds it. */
+    c = camAt(1.0f, 3.0f);
+    in.panAhead = 1.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 0.0f));
+    UT_ASSERT(closeTo(c.y, 116.0f, 1e-4f));
+    c.y = 2.0f;
+    UT_ASSERT(scene3dFreeCamKeyMove(&c, &r, &in, 0.0f, 0.0f));
+    UT_ASSERT(c.y == 0.0f);
+    return 0;
+}
+
+/* The overview's click: the point looked at goes there, the camera's place
+ * the look ahead short of it, nothing else changed, kept on the map. */
+static int freecamLookTo(void) {
+    Scene3dFreeCamRules r;
+    scene3dFreeCamRulesInit(&r);
+    Scene3dFreeCam c = camAt(0.3f, 2.0f);
+    scene3dFreeCamLookTo(&c, &r, 40.5f, 60.5f, 0.0f, -3.0f);
+    UT_ASSERT(closeTo(c.x, 40.5f, 1e-5f) && closeTo(c.y, 63.5f, 1e-5f));
+    UT_ASSERT(c.heading == 1.0f && c.slide == 0.3f && c.zoom == 2.0f);
+    scene3dFreeCamLookTo(&c, &r, 40.5f, 60.5f, 0.0f, 0.0f);
+    UT_ASSERT(closeTo(c.x, 40.5f, 1e-5f) && closeTo(c.y, 60.5f, 1e-5f));
+    scene3dFreeCamLookTo(&c, &r, 255.5f, 0.5f, -2.0f, 2.0f);
+    UT_ASSERT(c.x == 256.0f && c.y == 0.0f);
+    /* Nothing for a point that is no number. */
+    scene3dFreeCamLookTo(&c, &r, NAN, 10.0f, 0.0f, 0.0f);
+    UT_ASSERT(c.x == 256.0f && c.y == 0.0f);
+    return 0;
+}
+
+/* The ground under a picture's corner, for the overview's outline. */
+static int freecamGroundSeen(void) {
+    float out[2];
+    /* Straight down from 10 up: the square under the eye. */
+    const float eye[3] = {50.0f, 10.0f, 70.0f};
+    const float down[3] = {0.0f, -1.0f, 0.0f};
+    UT_ASSERT(scene3dFreeCamGroundSeen(eye, down, 64.0f, out));
+    UT_ASSERT(closeTo(out[0], 50.0f, 1e-4f) && closeTo(out[1], 70.0f, 1e-4f));
+    /* At 45 degrees north it meets the ground 10 squares off. */
+    const float slant = 0.70710678f;
+    const float north[3] = {0.0f, -slant, -slant};
+    UT_ASSERT(scene3dFreeCamGroundSeen(eye, north, 64.0f, out));
+    UT_ASSERT(closeTo(out[0], 50.0f, 1e-3f) && closeTo(out[1], 60.0f, 1e-3f));
+    /* Held to the reach: 5 squares that way. */
+    UT_ASSERT(scene3dFreeCamGroundSeen(eye, north, 5.0f, out));
+    UT_ASSERT(closeTo(out[0], 50.0f, 1e-3f) && closeTo(out[1], 65.0f, 1e-3f));
+    /* Over the horizon, east and a little up: the reach along it. */
+    const float up[3] = {0.8f, 0.6f, 0.0f};
+    UT_ASSERT(scene3dFreeCamGroundSeen(eye, up, 64.0f, out));
+    UT_ASSERT(closeTo(out[0], 114.0f, 1e-3f) && closeTo(out[1], 70.0f, 1e-3f));
+    /* Straight up, or no reach, gives nothing. */
+    const float sky[3] = {0.0f, 1.0f, 0.0f};
+    UT_ASSERT(!scene3dFreeCamGroundSeen(eye, sky, 64.0f, out));
+    UT_ASSERT(!scene3dFreeCamGroundSeen(eye, north, 0.0f, out));
+    return 0;
+}
+
 int run_scene3d_freecam(void) {
     int failed = 0;
+    failed |= freecamSquaresKeys();
+    failed |= freecamLookTo();
+    failed |= freecamGroundSeen();
     failed |= freecamShared();
     failed |= freecamRungs();
     failed |= freecamHostRules();

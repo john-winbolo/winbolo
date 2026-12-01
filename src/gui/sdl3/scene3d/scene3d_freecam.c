@@ -227,6 +227,35 @@ void scene3dFreeCamWindowSquare(const Scene3dFreeCam *cam, int *mapX,
   *mapY = (int)floorf(cam->y);
 }
 
+void scene3dFreeCamLookTo(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
+                          float atX, float atY, float aheadX, float aheadY) {
+  if (!isfinite(atX) || !isfinite(atY)) return;
+  if (!isfinite(aheadX)) aheadX = 0.0f;
+  if (!isfinite(aheadY)) aheadY = 0.0f;
+  cam->x = atX - aheadX;
+  cam->y = atY - aheadY;
+  keepOnMap(cam, r);
+}
+
+bool scene3dFreeCamGroundSeen(const float origin[3], const float dir[3],
+                              float reach, float out[2]) {
+  if (!(reach > 0.0f)) return false;
+  const float across = sqrtf(dir[0] * dir[0] + dir[2] * dir[2]);
+  if (dir[1] < 0.0f && origin[1] > 0.0f) {
+    const float t = -origin[1] / dir[1];
+    const float gx = dir[0] * t, gz = dir[2] * t;
+    if (gx * gx + gz * gz <= reach * reach) {
+      out[0] = origin[0] + gx;
+      out[1] = origin[2] + gz;
+      return true;
+    }
+  }
+  if (!(across > 1.0e-6f)) return false;
+  out[0] = origin[0] + dir[0] / across * reach;
+  out[1] = origin[2] + dir[2] / across * reach;
+  return true;
+}
+
 void scene3dFreeCamLook(const Scene3dFreeCamRules *r, float dx, float dy,
                         float *yaw, float *pitch) {
   *yaw = dx * r->lookPerPx;

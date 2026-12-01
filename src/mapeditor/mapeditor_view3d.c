@@ -114,9 +114,9 @@ static Scene3dFreeCam s_cam = {(float)MAP_ARRAY_SIZE * 0.5f,
                                ME3D_DEFAULT_SLIDE, 1.0f};
 
 /* What the mouse and the keys may do to it, as in the Log Viewer: a right
- * drag only turns, and the arrow keys move the 2D canvas, not the camera.
- * The rest of its camera's numbers are the 3D view's free camera's
- * (scene3d_freecam.h). */
+ * drag only turns, and the arrow keys move the camera over the ground by
+ * squares a second (meView3dKeys) rather than drag the picture. The rest of
+ * its camera's numbers are the 3D view's free camera's (scene3d_freecam.h). */
 static const Scene3dFreeCamRules *editorRules(void) {
   static Scene3dFreeCamRules r;
   static bool made = false;
@@ -291,6 +291,62 @@ unsigned meView3dHands(int zoomSteps, float tiltKeys, bool tiltUpPress,
   in.tiltKeys = tiltKeys;
   in.tiltUpPress = tiltUpPress;
   return scene3dFreeCamApply(&s_cam, editorRules(), &in);
+}
+
+void meView3dKeys(float across, float ahead, float squaresPerSecond, float dt) {
+  if ((across == 0.0f && ahead == 0.0f) || !(dt > 0.0f) ||
+      !(squaresPerSecond > 0.0f)) {
+    return;
+  }
+  Scene3dFreeCamRules r = *editorRules();
+  r.keyPanSquares = squaresPerSecond;
+  Scene3dFreeCamInput in;
+  memset(&in, 0, sizeof in);
+  in.dt = dt;
+  in.panAcross = across;
+  in.panAhead = ahead;
+  /* The way the picture faces as drawn, so up is up the picture even while
+     the camera is still coming round to a new heading. */
+  float yaw = s_cam.heading;
+  if (s_view != NULL && s_havePicture) {
+    yaw = scene3dViewCamera(s_view)->yaw;
+  }
+  scene3dFreeCamKeyMove(&s_cam, &r, &in, yaw, 0.0f);
+}
+
+void meView3dLookAt(float mapX, float mapY) {
+  /* The point looked at is ahead of the camera's place by the slide's look
+     ahead; the picture as last drawn says how far. */
+  float aheadX = 0.0f, aheadY = 0.0f;
+  if (s_view != NULL && s_havePicture) {
+    const Scene3dCamera *cam = scene3dViewCamera(s_view);
+    float at[3];
+    scene3dCameraLookedAt(cam, at);
+    aheadX = at[0] - cam->focus[0];
+    aheadY = at[2] - cam->focus[2];
+  }
+  scene3dFreeCamLookTo(&s_cam, editorRules(), mapX, mapY, aheadX, aheadY);
+}
+
+bool meView3dGroundSeen(float corners[4][2]) {
+  if (s_view == NULL || !s_havePicture) {
+    return false;
+  }
+  const Scene3dCamera *cam = scene3dViewCamera(s_view);
+  if (!cam->placed) {
+    return false;
+  }
+  const float px[4] = {0.0f, s_pictureW, s_pictureW, 0.0f};
+  const float py[4] = {0.0f, 0.0f, s_pictureH, s_pictureH};
+  for (int i = 0; i < 4; i++) {
+    float origin[3], dir[3];
+    scene3dCameraRay(cam, px[i], py[i], origin, dir);
+    if (!scene3dFreeCamGroundSeen(origin, dir, ME_VIEW3D_SEEN_REACH,
+                                  corners[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void meView3dLookedAt(float *mapX, float *mapY) {

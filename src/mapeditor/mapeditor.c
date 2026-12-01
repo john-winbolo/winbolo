@@ -81,6 +81,10 @@ extern unsigned int sdl3DrawGetTilesGeneration(void);
 #define ME_MIN_ZOOM 1
 #define ME_MAX_ZOOM 16
 #define ME_SCROLL_SPEED 4
+/* The canvas's arrow keys move it ME_SCROLL_SPEED / 3 squares a frame, which
+   at the editor's vsync of a 60 Hz display is this many squares a second;
+   the 3D preview's camera goes at this pace under the same keys. */
+#define ME_SCROLL_SQUARES_PER_SECOND ((float)ME_SCROLL_SPEED / 3.0f * 60.0f)
 /* Ceiling on how large the tile atlas is rasterized. At 4 the sheet is
    1984x704 (5.6MB) and one rebuild rasterizes 307 SVGs; past that the extra
    detail is beyond what the eye gets back out of a magnified tile. */
@@ -5792,8 +5796,32 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
             }
         }
 
-        /* Arrow key scrolling (continuous while held) */
+        /* Arrow key scrolling (continuous while held). Over the 3D preview
+           they move its camera instead, at the canvas's pace in squares a
+           second, up being the way the camera faces. */
+#ifdef MAPEDITOR_VIEW3D
+        {
+            static Uint64 arrowsLastNs = 0;
+            Uint64 now = SDL_GetTicksNS();
+            float dt = arrowsLastNs == 0 ? 0.0f
+                                         : (float)(now - arrowsLastNs) / 1.0e9f;
+            if (dt > 0.25f) dt = 0.25f;
+            arrowsLastNs = now;
+            if (meEditIn3d(ed)) {
+                float across = 0.0f, ahead = 0.0f;
+                if (!mapEditorImguiWantKeyboard()) {
+                    if (keystate[SDL_SCANCODE_LEFT])  across -= 1.0f;
+                    if (keystate[SDL_SCANCODE_RIGHT]) across += 1.0f;
+                    if (keystate[SDL_SCANCODE_UP])    ahead  += 1.0f;
+                    if (keystate[SDL_SCANCODE_DOWN])  ahead  -= 1.0f;
+                }
+                meView3dKeys(across, ahead, ME_SCROLL_SQUARES_PER_SECOND, dt);
+            }
+        }
+        if (!mapEditorImguiWantKeyboard() && !meEditIn3d(ed)) {
+#else
         if (!mapEditorImguiWantKeyboard()) {
+#endif
             if (keystate[SDL_SCANCODE_LEFT] || keystate[SDL_SCANCODE_RIGHT] ||
                 keystate[SDL_SCANCODE_UP] || keystate[SDL_SCANCODE_DOWN]) {
                 int scrollAmount = ME_SCROLL_SPEED * 256 / 3;
@@ -6434,11 +6462,27 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
         /* Overview minimap window */
         if (ed->showOverview) {
             int navX = -1, navY = -1;
+            const float *seen = NULL;
+            bool overview3d = false;
+#ifdef MAPEDITOR_VIEW3D
+            /* Over the 3D preview the overview shows the ground the camera
+               sees, and a click or drag on it moves the camera there. */
+            float seenCorners[4][2];
+            overview3d = meEditIn3d(ed);
+            if (overview3d && meView3dGroundSeen(seenCorners)) {
+                seen = &seenCorners[0][0];
+            }
+#endif
             mapEditorImguiOverview(ed->minimapTex, ed->viewCenterX, ed->viewCenterY,
                                     meScreenTilePixels(ed), screenW, screenH,
-                                    &navX, &navY,
+                                    seen, &navX, &navY,
                                     &ed->showOverview);
-            if (navX >= 0 && navY >= 0) {
+#ifdef MAPEDITOR_VIEW3D
+            if (overview3d && navX >= 0 && navY >= 0) {
+                meView3dLookAt((float)navX + 0.5f, (float)navY + 0.5f);
+            }
+#endif
+            if (!overview3d && navX >= 0 && navY >= 0) {
                 ed->viewCenterX = (WORLD)(navX << 8);
                 ed->viewCenterY = (WORLD)(navY << 8);
             }

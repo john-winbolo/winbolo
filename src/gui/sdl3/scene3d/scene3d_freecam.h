@@ -189,6 +189,22 @@ bool scene3dFreeCamHoldToWindow(Scene3dFreeCam *cam,
 void scene3dFreeCamWindowSquare(const Scene3dFreeCam *cam, int *mapX,
                                 int *mapY);
 
+/* The camera moved so it looks at (atX, atY), for a camera whose point
+ * looked at is (aheadX, aheadY) from its place (scene3dCameraLookedAt less
+ * the camera's focus, which the slide sets). Its heading, slide and zoom
+ * stay. Kept on the map. */
+void scene3dFreeCamLookTo(Scene3dFreeCam *cam, const Scene3dFreeCamRules *r,
+                          float atX, float atY, float aheadX, float aheadY);
+
+/* Where a ray from origin along dir (scene3dCameraRay) meets the ground, the
+ * plane y = 0, as map x and y in out, at most reach squares across the
+ * ground from origin: a ray that meets it further off, or runs level or up
+ * and never meets it, gives the point reach squares off along its way
+ * across the ground. false for a ray with no way across that never meets
+ * the ground, or a reach that is not above 0. */
+bool scene3dFreeCamGroundSeen(const float origin[3], const float dir[3],
+                              float reach, float out[2]);
+
 /* A look round's drag as how far the eye turns, radians across and down. */
 void scene3dFreeCamLook(const Scene3dFreeCamRules *r, float dx, float dy,
                         float *yaw, float *pitch);

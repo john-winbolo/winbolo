@@ -271,10 +271,14 @@ void mapEditorImguiObjectList(void *bases, void *pills,
  * viewCenterX/Y: camera center in world coords (tile << 8)
  * tilePixels: on-screen size of one map tile, in the same units as screenW/H
  * screenW/H: canvas dimensions in renderer pixels
+ * seen: NULL for the canvas's rectangle, or the ground the 3D preview shows,
+ *   its picture's four corners as map x, y pairs in squares (8 floats),
+ *   outlined in place of the rectangle
  * navX/navY: output tile coords if the user clicked to navigate (-1 if none) */
 void mapEditorImguiOverview(void *minimapTex,
                              int viewCenterX, int viewCenterY,
                              float tilePixels, int screenW, int screenH,
+                             const float *seen,
                              int *navX, int *navY,
                              bool *p_open);
 
