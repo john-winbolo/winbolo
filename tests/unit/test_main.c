@@ -62,6 +62,7 @@ static const UnitTestEntry s_tests[] = {
     { "sp_local_map_repair",             run_sp_local_map_repair             },
     { "sp_frame_queue_repairs_after_drop", run_sp_frame_queue_repairs_after_drop },
     { "sp_frame_queue_resets_on_lobby", run_sp_frame_queue_resets_on_lobby },
+    { "sp_lobby_first_start_matches_second", run_sp_lobby_first_start_matches_second },
     { "sp_frame_queue_resets_on_map_change", run_sp_frame_queue_resets_on_map_change },
     { "sp_frame_queue_keeps_departed_player_gone", run_sp_frame_queue_keeps_departed_player_gone },
     { "prefs_document_roundtrip",        run_prefs_document_roundtrip        },

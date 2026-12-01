@@ -937,8 +937,8 @@ bool gameFrontWasmStart(const char *cmdLine, keyItems *keys,
 
     /* acceptRemoteClients, WinBolo.net, the tracker and NAT stay zero-init
      * off, so the network bring-up is skipped. The Tutorial skips the lobby
-     * and runs immediately (skipLobby drives the StartGameInPlace
-     * transition, and the startup seats the script's lobby on the way in);
+     * and runs immediately (skipLobby starts the round inside the startup,
+     * and the startup seats the script's lobby on the way in);
      * practice opens the lobby as desktop single player does. Both use the
      * desktop's no-prefs AI policy, Full Advantage. viewPlayer 0 is the SP
      * convention. */

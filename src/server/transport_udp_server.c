@@ -433,15 +433,6 @@ uint32_t transportUdpServerGetTickCount(void) {
     return udpServer.tickCount;
 }
 
-bool transportUdpServerHasAnyClient(void) {
-    int i;
-    if (!udpServer.running) return false;
-    for (i = 0; i < MAX_TANKS; i++) {
-        if (udpServer.clients[i].connected) return true;
-    }
-    return false;
-}
-
 void transportUdpServerOnGameStart(ServerSim *sim) {
     int i;
     mpDiagLog("[srv] GAME_START BEGIN (rebasing game/map channel send baselines)");

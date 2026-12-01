@@ -123,6 +123,14 @@ typedef enum {
 /* Lobby countdown: 5 seconds at 50Hz */
 #define LOBBY_COUNTDOWN_TICKS 250
 
+/* Lobby countdown of a server that takes no remote clients (single player,
+ * the browser game, a headless fast run): 0.4 seconds at 50Hz. Nobody else
+ * is there to be warned the game is starting, and the single player lobby
+ * shows and plays nothing for it. The start is the same one, with the same
+ * countdown state; only its length differs. It is long enough for every held
+ * bot seat (MAX_TANKS at most) to be built, one a tick. */
+#define LOBBY_COUNTDOWN_TICKS_LOCAL 20
+
 /* Game-over hold: 3 seconds at 50Hz */
 #define GAMEOVER_HOLD_TICKS 150
 

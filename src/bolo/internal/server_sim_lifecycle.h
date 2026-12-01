@@ -9,9 +9,14 @@
 #include "server_sim.h"
 #include "../../server/server_lifecycle.h"  /* ServerInstanceConfig */
 
-/* Lobby/round lifecycle transitions. Callers: the UDP server's
- * countdown / all-ready paths, dedicated server admin /start,
- * headless --cmd-stdin scripted ops, gamefront SP host. */
+/* Lobby/round lifecycle transitions. Callers: the all-ready
+ * detector and the countdown, dedicated server admin /start,
+ * headless --cmd-stdin scripted ops, gamefront SP host.
+ *
+ * serverSimStartGameInPlace starts a round on the world as it stands,
+ * with no countdown and no world reset. No game path calls it; unit
+ * tests use it to start a round on a world they have set up by hand,
+ * which serverSimStartGame's reset would reload. */
 void serverSimStartGameInPlace(ServerSim *sim);
 void serverSimStartGame(ServerSim *sim);
 void serverSimEnterLobby(ServerSim *sim);

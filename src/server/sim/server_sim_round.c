@@ -1225,41 +1225,29 @@ void serverSimLobbyCheckAllReady(ServerSim *sim) {
      * driven by a human readying up. */
     if (numHumans == 0) return;
 
-    /* In-place is the no-countdown optimisation for fresh-sim SP where
-     * everything stays in-process and the UI's lobby→running flip can
-     * land in the same packet as the tank-bearing snapshot.  Over UDP
-     * (including the host's own loopback client in acceptRemoteClients
-     * mode), there's a multi-tick gap between CTRL_GAME_PHASE_RUNNING
-     * (which flips inLobby on the client and therefore the UI's render
-     * mode) and the first snapshot that actually populates client-side
-     * tanks.  windowRunGameTick running in that gap dereferences a
-     * still-NULL MY_TANK and crashes.  Countdown closes the gap by
-     * giving the wire path a settling window where the UI stays in
-     * lobby mode and the snapshot stream warms up before the flip. */
-    if (sim->worldPreLoaded && !transportUdpServerHasAnyClient()) {
-        /* Pure in-process SP — fresh sim, no wire clients.  Skip the
-         * countdown overhead.  Used by SP host first round. */
-        serverSimStartGameInPlace(sim);
-    } else {
-        /* Anything fanning over the wire, or a subsequent round (full
-         * reset via countdown + StartGame). */
-        /* Force a final WBN lobby snapshot before the countdown so the
-         * tracker reflects the exact map/settings/roster the game
-         * starts with, regardless of the 30s batch window. */
-        serverSimWbnLobbyUpdate(sim, TRUE);
-        sim->state = serverStateCountdown;
-        sim->countdownTicks = LOBBY_COUNTDOWN_TICKS;
-        /* The countdown is the window the held seats' runners are built in
-           (serverSimWarmOneHeldSeat). A seat it refuses is named once per
-           countdown, so the record of what it refused starts empty here. */
-        sim->warmSkippedSlots = 0;
-        serverSimConsoleMessage("All players ready! Starting countdown...");
-        {
-            ControlEvent evt;
-            memset(&evt, 0, sizeof(evt));
-            serverSimFillGamePhaseEvent(sim, &evt);
-            serverSimPublishControl(sim, &evt);
-        }
+    /* Every lobby start, single player or networked, first round or later,
+     * runs the countdown and then serverSimStartGame's full reset. Over
+     * the wire the countdown also covers the gap between
+     * CTRL_GAME_PHASE_RUNNING (which flips the client's UI out of the
+     * lobby) and the first snapshot that carries its tank: the UI stays
+     * in lobby mode until the snapshot stream has caught up. */
+
+    /* Force a final WBN lobby snapshot before the countdown so the
+     * tracker reflects the exact map/settings/roster the game
+     * starts with, regardless of the 30s batch window. */
+    serverSimWbnLobbyUpdate(sim, TRUE);
+    sim->state = serverStateCountdown;
+    sim->countdownTicks = sim->lobbyCountdownTicks;
+    /* The countdown is the window the held seats' runners are built in
+       (serverSimWarmOneHeldSeat). A seat it refuses is named once per
+       countdown, so the record of what it refused starts empty here. */
+    sim->warmSkippedSlots = 0;
+    serverSimConsoleMessage("All players ready! Starting countdown...");
+    {
+        ControlEvent evt;
+        memset(&evt, 0, sizeof(evt));
+        serverSimFillGamePhaseEvent(sim, &evt);
+        serverSimPublishControl(sim, &evt);
     }
 }
 
@@ -1461,12 +1449,6 @@ void serverSimResetGameWorld(ServerSim *sim) {
         playersResetRoundState(&sim->sim.plyrs, i);
     }
     sim->hadPlayersEver = FALSE;
-
-    /* The world is no longer the pristine one set up by
-     * serverSimCreate* — subsequent lobby→running transitions
-     * must go through countdown + serverSimStartGame (full reset),
-     * not StartGameInPlace. */
-    sim->worldPreLoaded = FALSE;
 }
 
 void serverSimReapplyTeamAlliances(ServerSim *sim) {
@@ -1734,7 +1716,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * per-tick drain never runs and discrete events accumulate — most
      * visibly EVENT_PLAYER_LEAVE from removing a bot. The full-reset start
      * path (serverSimStartGame -> serverSimResetGameWorld) already clears
-     * these; this in-place SP path bypasses the reset, so without this the
+     * these; this in-place path bypasses the reset, so without this the
      * stale deltas flush at game start and a slot-only EVENT_PLAYER_LEAVE
      * lands on whatever slot has since been reused. World state rides the
      * snapshot's own arrays, not these queues, so flushing loses nothing. */
@@ -1755,9 +1737,7 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * catches up on. The full-reset path clears this via serverSimStartGame; this
      * in-place path bypasses that reset, so it must clear the buffer itself —
      * otherwise pre-game chat survives in lobbyChatBuffer and the drain-flip
-     * replay (serverSendSpectatorBacklog) re-delivers it on return. A spectator
-     * connects over the wire while the only player sits directly in the sim, so
-     * transportUdpServerHasAnyClient() is false and the ready check routes here. */
+     * replay (serverSendSpectatorBacklog) re-delivers it on return. */
     sim->lobbyChatCount = 0;
 
     /* Wire any bots in the roster into the running game (idempotent on
@@ -1818,14 +1798,14 @@ void serverSimStartGameInPlace(ServerSim *sim) {
      * leaves stale seqs on any remote-client queue and the per-client
      * control event ack reset on the client side then desyncs against
      * the server's still-advancing nextSeq.  The countdown→running
-     * path in server_lifecycle.c does the same pair; this is its
-     * in-place (worldPreLoaded) counterpart. */
+     * path in server_sim_lifecycle_local.c does the same pair; this is
+     * its in-place counterpart. */
     transportUdpServerOnGameStart(sim);
 
     /* Announce the RUNNING phase to subscribers. The countdown→running
-     * transition in server_lifecycle.c publishes the same event for
-     * the full-reset path; this is the analogue for the in-place
-     * (worldPreLoaded) path which bypasses countdown. */
+     * transition in server_sim_lifecycle_local.c publishes the same event
+     * for the full-reset path; this is the analogue for the in-place
+     * path, which has no countdown. */
     {
         ControlEvent phaseEvt;
         memset(&phaseEvt, 0, sizeof(phaseEvt));
@@ -1896,7 +1876,7 @@ void serverSimStartGame(ServerSim *sim) {
      * lobby's chat, which must not leak into the next session a returning
      * spectator catches up on. This countdown->running transition is one of the
      * two authoritative game starts (serverSimStartGameInPlace, the no-countdown
-     * SP/no-wire-client path, clears it too); the game-over->lobby reset path
+     * start the unit tests use, clears it too); the game-over->lobby reset path
      * (serverSimResetGameWorld's other caller) deliberately keeps the buffer
      * so post-game lobby chat survives for the drain-flip replay. */
     sim->lobbyChatCount = 0;

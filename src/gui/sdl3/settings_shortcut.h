@@ -40,8 +40,11 @@
  *   caret, or while key setup is waiting for a key to bind.
  *
  *   On macOS the game's and the map editor's menu bars carry
- *   the key as the Preferences item's Cmd+comma, and AppKit
- *   answers it before SDL sees the key press.
+ *   the key as the Preferences item's Cmd+comma. SDL hands the
+ *   key press to the program first and to the menu bar second,
+ *   so both get it: the game window leaves its Cmd shortcuts to
+ *   the menu bar, and the welcome screen, which reads the key
+ *   itself, takes back the request the Preferences item made.
  *********************************************************/
 
 #ifndef SETTINGS_SHORTCUT_H

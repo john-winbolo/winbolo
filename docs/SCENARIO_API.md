@@ -1128,9 +1128,9 @@ Those runners are built before the round is played: one a frame across the
 countdown, for every seat the template is holding. So a round holds one runner
 per held seat from the moment it begins, rather than from the first wave that
 needs one, and `max_bots` bounds that. They are built ahead only for a round
-that starts from the lobby's countdown: a first single-player round, a server
-started without a lobby, and a map rotation each build a seat's runner at the
-first wave that fields it instead. A seat whose team gives it an `init` here is
+that starts from the lobby's countdown: a server started without a lobby and a
+map rotation each build a seat's runner at the first wave that fields it
+instead. A seat whose team gives it an `init` here is
 warmed with that table, so a spawn naming the seat with no table of its own, or
 with the same one, is a resume from the first wave on. A spawn carrying a
 different table builds its runner then, because the table is read when the VM is
