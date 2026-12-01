@@ -241,11 +241,11 @@ the lines you care about.
   it to blue is allowed, if confusing for anyone reading your file.
 
   Their built-in values are read off `tanks.bmp`, one per row, so a marker
-  drawn in one of them is the colour of the tank it stands for. **If you
-  repaint the tanks, set these to match**, or a player's marker and their tank
-  will be different colours. If you leave the tank art alone, leave these
-  alone. `TeamGrey` is the one to watch: grey is also the structural colour
-  every tank shares, so that row has no colour of its own to read.
+  drawn in one of them is the colour of the tank it stands for. A skin that
+  draws its own tanks gets its team tanks painted in these colours (see
+  [Tanks](#tanks)), so the markers and the tanks match whatever you set.
+  `TeamGrey` is the one to watch: grey is also the structural colour every
+  built-in tank shares, so that row has no colour of its own to read.
 - A pillbox draws the same whatever its health, and a square carrying a mine
   draws as the ground under it.
 
@@ -328,6 +328,16 @@ turning clockwise:
 
 `tank_self_00`–`15`, `tank_good_00`–`15`, `tank_evil_00`–`15`,
 `tank_selfboat_00`–`15`, `tank_goodboat_00`–`15`, `tank_evilboat_00`–`15`
+
+The log viewer can show every team in its own colour, from the `Team*` colours
+below. With your tanks drawn, it makes each team's tank from yours: it takes
+`tank_good` and `tank_evil` at the same facing, treats the pixels where the two
+differ as the side colour, and paints those in the team's colour, keeping how
+light or dark each one is. Everything the two share stays as you drew it. So
+draw the ally and the enemy tank as the same tank with only the side colour
+changed: anything else that differs between them (a scratch on one, a
+different shadow) is painted in the team colour too. The boats are made the
+same way from `tank_goodboat` and `tank_evilboat`.
 
 ### Bases and pillboxes
 

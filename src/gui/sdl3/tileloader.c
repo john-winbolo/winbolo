@@ -1000,8 +1000,14 @@ static SDL_Surface *loadSkinSheet(struct SkinSource *skin, int *outDensity) {
     return NULL;
 }
 
-SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
-                                     int mode) {
+/* TileLoaderOrigin spells its size out, as the header declares it before
+   SKIN_DENSITY_MAX_SPRITES. */
+SDL_COMPILE_TIME_ASSERT(tile_loader_origin_size,
+                        sizeof(((TileLoaderOrigin *)0)->fromSkin) ==
+                            SKIN_DENSITY_MAX_SPRITES);
+
+static SDL_Surface *buildSheet(struct SkinSource *skin, int tileSize, int mode,
+                               TileLoaderOrigin *origin) {
 #if WB_SKIN_DRAWTIME_ROTATION
     /* The fill pass at the end records the slots it turns.  Drop whatever a
        previous build left first: this one may be for a different skin, a
@@ -1197,6 +1203,7 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
         /* Everything above this point is the skin's own art; everything below
            is the built-in chain. */
         skinSupplied[i] = loaded;
+        if (origin && i < SKIN_DENSITY_MAX_SPRITES) origin->fromSkin[i] = loaded;
 
         /* Try SVG first — rasterized at scaled size. */
         SDL_snprintf(pathBuf, sizeof(pathBuf), "%sdata/svg/%s.svg", basePath, e->name);
@@ -1298,6 +1305,7 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
 #if WB_SKIN_DRAWTIME_ROTATION
                 noteRotatedSlot(m, base);
 #endif
+                if (origin) origin->fromSkin[idx] = true;
                 rotatedCount++;
             }
         }
@@ -1343,9 +1351,27 @@ SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
     return sheet;
 }
 
+SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
+                                     int mode) {
+    return buildSheet(skin, tileSize, mode, NULL);
+}
+
 SDL_Surface *tileLoaderBuildSheet(int tileSize) {
     return tileLoaderBuildSheetFor(skinGetActiveSource(), tileSize,
                                    (int)gfxGetTileDetail());
+}
+
+SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize, TileLoaderOrigin *origin) {
+    if (origin) SDL_memset(origin, 0, sizeof(*origin));
+    return buildSheet(skinGetActiveSource(), tileSize, (int)gfxGetTileDetail(),
+                      origin);
+}
+
+bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin, const char *name) {
+    int i;
+    if (origin == NULL) return false;
+    i = tileMapIndexOf(name);
+    return i >= 0 && i < SKIN_DENSITY_MAX_SPRITES && origin->fromSkin[i];
 }
 
 /* ------------------------------------------------------------------ */

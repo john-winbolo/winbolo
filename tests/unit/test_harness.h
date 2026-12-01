@@ -5121,6 +5121,10 @@ int run_lv_team_colour_lookup(void);
  * dialog's Neutral colour, whatever the team colours are (test_lv_hud.c,
  * lv_team_sprite.h). */
 int run_lv_neutral_pill_grey(void);
+/* The log viewer's tanks in a skin's own art (test_lv_tank_recolour.c,
+ * lv_tank_recolour.h): which pixels take a team's colour, how the paint
+ * keeps the art's shading, and the rows the ally reading draws from. */
+int run_lv_tank_recolour_sums(void);
 /* The table of the log viewer's Overview panel (test_lv_overview.c): the
  * rows of the teams, which row a pillbox or a base is counted in, and the
  * share a count is of the whole. */

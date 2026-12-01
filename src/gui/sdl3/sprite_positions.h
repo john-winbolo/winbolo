@@ -48,6 +48,12 @@ extern int mapViewPosY[256];
  * subsystems' setup paths. */
 void mapViewInit(void);
 
+/* Where a tank frame (TANK_SELF_0 to TANK_EVILBOAT_0 + 15, tilenum.h) is on
+   the 1x sheet: the top left of its 16x16 cell. False for any other frame,
+   leaving srcX / srcY alone. The game's tank drawers and the log viewer's
+   tank sheets both read the sheet through this. */
+bool spritePositionTankFrame(int frame, int *srcX, int *srcY);
+
 /* Offset of a sprite from the map origin, in screen pixels. `square` is the
    map square on this axis, `pixelOff` its 0..15 game-pixel offset and
    `worldOff` its 0..255 world offset inside the square. `scale` is screen

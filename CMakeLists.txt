@@ -5500,6 +5500,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # Which icon a slot of the viewer's HUD panel shows, how its three grids
     # are laid out, and its colour sums (lv_hud.h, header only).
     tests/unit/test_lv_hud.c
+    # The viewer's tanks in a skin's own art: which pixels take a team's
+    # colour (lv_tank_recolour.h, header only).
+    tests/unit/test_lv_tank_recolour.c
     # The table of the viewer's Overview panel: which team's row a pillbox
     # or a base is counted in (lv_overview.h, header only).
     tests/unit/test_lv_overview.c
@@ -8584,6 +8587,7 @@ set(_unit_test_names
     lv_team_sprite_sums
     lv_team_colour_lookup
     lv_neutral_pill_grey
+    lv_tank_recolour_sums
     lv_overview_sums
     lv_overview_bots
     lv_overview_row_layout

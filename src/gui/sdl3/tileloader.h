@@ -78,6 +78,33 @@ SDL_Surface *tileLoaderBuildSheet(int tileSize);
 SDL_Surface *tileLoaderBuildSheetFor(struct SkinSource *skin, int tileSize,
                                      int mode);
 
+/* Which slots of a built sheet hold the skin's own art: what the skin
+   drew, and the facings a rotating skin's north sprite was turned into.
+   Indexed like gTileMap[]; ask by name with tileLoaderOriginFromSkin. */
+typedef struct TileLoaderOrigin {
+    bool fromSkin[512];
+} TileLoaderOrigin;
+
+/*********************************************************
+ * NAME:          tileLoaderBuildSheetWithOrigin
+ * PURPOSE:
+ *   tileLoaderBuildSheet, also filling origin (when not
+ *   NULL) with which slots came out of the active skin
+ *   rather than the built-in art.
+ *********************************************************/
+SDL_Surface *tileLoaderBuildSheetWithOrigin(int tileSize,
+                                            TileLoaderOrigin *origin);
+
+/*********************************************************
+ * NAME:          tileLoaderOriginFromSkin
+ * PURPOSE:
+ *   True when the sprite called name (a gTileMap name,
+ *   "tank_good_03") was the skin's in the build that
+ *   filled origin. False for an unknown name.
+ *********************************************************/
+bool tileLoaderOriginFromSkin(const TileLoaderOrigin *origin,
+                              const char *name);
+
 /*********************************************************
  * NAME:          tileLoaderCleanup
  * PURPOSE:

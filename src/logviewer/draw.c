@@ -47,6 +47,7 @@
 #include "lv_hud.h"
 #include "lv_team_sprite.h"
 #include "lv_team_colour.h"
+#include "lv_tank_recolour.h"
 #include "lv_tank_bars.h"
 #include "lv_tank_pick.h"
 #include "lv_event_flash.h"
@@ -63,6 +64,7 @@
 #include "../gui/sdl3/sdl_bmp.h"
 #include "../gui/sdl3/sprite_positions.h"
 #include "../gui/sdl3/tileloader.h"
+#include "../gui/sdl3/skin_source.h"   /* which skin the tank sheets were made from */
 #include "../gui/sdl3/map_colours.h"   /* the zoomed-out ground colours */
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
 #include "../gui/sdl3/map_markers.h"   /* the shapes a thing becomes when small */
@@ -98,6 +100,18 @@ static bool statusBackgroundTried = false;
 static SDL_Texture *textureTanks = NULL;
 static SDL_Texture *textureBoats = NULL;
 static SDL_Texture *textureItems = NULL;
+
+/* The skin's own tanks, when the active skin draws them: the self, ally and
+ * enemy groups and the same on a boat, 16 facings each, cut from the tile
+ * sheet (lvKeepSkinTankCells). NULL when the skin draws none, and then
+ * textureTanks / textureBoats are data/tanks.bmp and data/boats.bmp. The
+ * team rows are made from these (lv_tank_recolour.h). */
+static SDL_Surface *s_skinTankCells = NULL;
+/* What the tank sheets were last made for: the skin (skinSourceSerial, 0
+ * for none) and the palette (mapColourPaletteKey). Either changing makes
+ * them again (lvDrawCheckTankSheets). */
+static uint64_t s_tankSheetSkinSerial = 0;
+static uint64_t s_tankSheetPaletteKey = 0;
 
 /* Render Target (back buffer equivalent) */
 static SDL_Texture *textureTarget = NULL;
@@ -1012,17 +1026,187 @@ static void buildHudShapes(SDL_Renderer *renderer, SDL_Surface *sheet) {
     }
 }
 
-/* Load tanks.bmp, boats.bmp and items.bmp out of the data directory: the
-   sheets with a row for each entry of the team palette. */
+/* The groups of s_skinTankCells, a row of 16 facings each: the tanks, then
+ * the tanks on a boat, each as self, ally, enemy. */
+#define LV_SKIN_TANK_GROUPS 6
+static const int kSkinTankGroupFirst[LV_SKIN_TANK_GROUPS] = {
+    TANK_SELF_0, TANK_GOOD_0, TANK_EVIL_0,
+    TANK_SELFBOAT_0, TANK_GOODBOAT_0, TANK_EVILBOAT_0,
+};
+static const char *const kSkinTankGroupName[LV_SKIN_TANK_GROUPS] = {
+    "tank_self", "tank_good", "tank_evil",
+    "tank_selfboat", "tank_goodboat", "tank_evilboat",
+};
+
+/* Keep the skin's tanks out of the tile sheet just built, when the skin
+ * drew any of them (origin). The sheet holds them as the game's own 2D view
+ * has them: the size the skin's art was picked at for the Tile Detail
+ * setting, made down to the viewer's 1x, and the facings a rotating skin
+ * leaves out already turned. A group the skin does not draw is the
+ * built-in art there, which is what the game draws for it too. */
+static void lvKeepSkinTankCells(SDL_Surface *sheet, const TileLoaderOrigin *origin) {
+    bool any = false;
+    int g, f;
+
+    if (s_skinTankCells) {
+        SDL_DestroySurface(s_skinTankCells);
+        s_skinTankCells = NULL;
+    }
+    for (g = 0; g < LV_SKIN_TANK_GROUPS && !any; g++) {
+        for (f = 0; f < 16 && !any; f++) {
+            char name[32];
+            SDL_snprintf(name, sizeof(name), "%s_%02d", kSkinTankGroupName[g], f);
+            any = tileLoaderOriginFromSkin(origin, name);
+        }
+    }
+    if (!any || sheet == NULL) return;
+
+    s_skinTankCells = SDL_CreateSurface(16 * TILE_SIZE_X, LV_SKIN_TANK_GROUPS * TILE_SIZE_Y,
+                                        SDL_PIXELFORMAT_RGBA32);
+    if (!s_skinTankCells) return;
+    SDL_SetSurfaceBlendMode(sheet, SDL_BLENDMODE_NONE);
+    for (g = 0; g < LV_SKIN_TANK_GROUPS; g++) {
+        for (f = 0; f < 16; f++) {
+            int sx = 0, sy = 0;
+            SDL_Rect src, dst;
+            if (!spritePositionTankFrame(kSkinTankGroupFirst[g] + f, &sx, &sy)) continue;
+            src.x = sx; src.y = sy; src.w = TILE_SIZE_X; src.h = TILE_SIZE_Y;
+            dst.x = f * TILE_SIZE_X; dst.y = g * TILE_SIZE_Y; dst.w = TILE_SIZE_X; dst.h = TILE_SIZE_Y;
+            SDL_BlitSurface(sheet, &src, s_skinTankCells, &dst);
+        }
+    }
+}
+
+/* A tank or boat sheet made from s_skinTankCells: the team rows, then the
+ * skin's self, ally and enemy tanks (lv_tank_recolour.h). firstGroup is 0
+ * for the tanks and 3 for the tanks on a boat. */
+static SDL_Texture *lvMakeSkinTankSheet(SDL_Renderer *renderer, int firstGroup) {
+    const int cell = TILE_SIZE_X * TILE_SIZE_Y;
+    unsigned char good[16 * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    unsigned char evil[16 * TILE_SIZE_X * TILE_SIZE_Y * 4];
+    unsigned char out[TILE_SIZE_X * TILE_SIZE_Y * 4];
+    SDL_Surface *sheet;
+    SDL_Texture *tex;
+    float brightness;
+    int row, f, y;
+
+    sheet = SDL_CreateSurface(16 * TILE_SIZE_X, LV_TANK_SKIN_SHEET_ROWS * TILE_SIZE_Y,
+                              SDL_PIXELFORMAT_RGBA32);
+    if (!sheet) return NULL;
+    SDL_FillSurfaceRect(sheet, NULL, 0);
+
+    /* The ally and enemy cells one after another, a facing at a time, so the
+       marking's brightness is taken over the whole group: every facing is
+       then shaded alike. */
+    for (f = 0; f < 16; f++) {
+        for (y = 0; y < TILE_SIZE_Y; y++) {
+            const unsigned char *rowGood = (const unsigned char *)s_skinTankCells->pixels +
+                (size_t)((firstGroup + 1) * TILE_SIZE_Y + y) * (size_t)s_skinTankCells->pitch +
+                (size_t)f * TILE_SIZE_X * 4;
+            const unsigned char *rowEvil = (const unsigned char *)s_skinTankCells->pixels +
+                (size_t)((firstGroup + 2) * TILE_SIZE_Y + y) * (size_t)s_skinTankCells->pitch +
+                (size_t)f * TILE_SIZE_X * 4;
+            SDL_memcpy(good + ((size_t)f * cell + (size_t)y * TILE_SIZE_X) * 4, rowGood, TILE_SIZE_X * 4);
+            SDL_memcpy(evil + ((size_t)f * cell + (size_t)y * TILE_SIZE_X) * 4, rowEvil, TILE_SIZE_X * 4);
+        }
+    }
+    brightness = lvTankSideBrightness(good, evil, 16 * cell);
+
+    for (row = 0; row < LV_TEAM_SHEET_ROWS; row++) {
+        SDL_FColor c = mapColourTeam(row);
+        Uint8 r = (Uint8)SDL_clamp(c.r * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 g = (Uint8)SDL_clamp(c.g * 255.0f + 0.5f, 0.0f, 255.0f);
+        Uint8 b = (Uint8)SDL_clamp(c.b * 255.0f + 0.5f, 0.0f, 255.0f);
+        for (f = 0; f < 16; f++) {
+            lvTankRecolourCell(good + (size_t)f * cell * 4, evil + (size_t)f * cell * 4, cell,
+                               brightness, r, g, b, out);
+            for (y = 0; y < TILE_SIZE_Y; y++) {
+                unsigned char *dst = (unsigned char *)sheet->pixels +
+                    (size_t)(row * TILE_SIZE_Y + y) * (size_t)sheet->pitch +
+                    (size_t)f * TILE_SIZE_X * 4;
+                SDL_memcpy(dst, out + (size_t)y * TILE_SIZE_X * 4, TILE_SIZE_X * 4);
+            }
+        }
+    }
+
+    /* The skin's own three, for the reading by alliance. */
+    {
+        static const int sideRow[3] = {
+            LV_TANK_SKIN_ROW_SELF, LV_TANK_SKIN_ROW_GOOD, LV_TANK_SKIN_ROW_EVIL
+        };
+        int side;
+        SDL_SetSurfaceBlendMode(s_skinTankCells, SDL_BLENDMODE_NONE);
+        for (side = 0; side < 3; side++) {
+            SDL_Rect src = { 0, (firstGroup + side) * TILE_SIZE_Y, 16 * TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_Rect dst = { 0, sideRow[side] * TILE_SIZE_Y, 16 * TILE_SIZE_X, TILE_SIZE_Y };
+            SDL_BlitSurface(s_skinTankCells, &src, sheet, &dst);
+        }
+    }
+
+    /* The same edge treatment as a sheet loaded from a BMP. */
+    for (row = 0; row < LV_TANK_SKIN_SHEET_ROWS; row++) {
+        for (f = 0; f < 16; f++) {
+            SDL_Rect slot = { f * TILE_SIZE_X, row * TILE_SIZE_Y, TILE_SIZE_X, TILE_SIZE_Y };
+            tileLoaderBleedEdges(sheet, &slot);
+        }
+    }
+
+    tex = SDL_CreateTextureFromSurface(renderer, sheet);
+    SDL_DestroySurface(sheet);
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    }
+    return tex;
+}
+
+/* The skin's serial, read under its lock: skinSetActive frees the source it
+   replaces. */
+static uint64_t lvActiveSkinSerial(void) {
+    uint64_t serial;
+    skinSourceLock();
+    serial = skinSourceSerial(skinGetActiveSource());
+    skinSourceUnlock();
+    return serial;
+}
+
+/* Make textureTanks and textureBoats: from the skin's own tanks when the
+ * skin draws them (s_skinTankCells), and otherwise data/tanks.bmp and
+ * data/boats.bmp, the sheets with a row for each entry of the team
+ * palette. */
+static void lvLoadTankSheets(SDL_Renderer *renderer) {
+    if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
+    if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+
+    if (s_skinTankCells) {
+        textureTanks = lvMakeSkinTankSheet(renderer, 0);
+        textureBoats = lvMakeSkinTankSheet(renderer, 3);
+    }
+    if (!textureTanks || !textureBoats) {
+        const char *basePath = SDL_GetBasePath();
+        char bmpPath[1024];
+
+        if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
+        if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+        if (s_skinTankCells) { SDL_DestroySurface(s_skinTankCells); s_skinTankCells = NULL; }
+        if (!basePath) basePath = "./";
+        SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/tanks.bmp", basePath);
+        textureTanks = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+        SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/boats.bmp", basePath);
+        textureBoats = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
+    }
+    s_tankSheetPaletteKey = mapColourPaletteKey();
+}
+
+/* Load the tank and boat sheets (lvLoadTankSheets) and items.bmp out of
+   the data directory, the pillboxes and bases with a row for each entry of
+   the team palette. */
 static void lvLoadTeamSheets(SDL_Renderer *renderer) {
     const char *basePath = SDL_GetBasePath();
     char bmpPath[1024];
 
+    lvLoadTankSheets(renderer);
     if (!basePath) basePath = "./";
-    SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/tanks.bmp", basePath);
-    textureTanks = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
-    SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/boats.bmp", basePath);
-    textureBoats = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
     SDL_snprintf(bmpPath, sizeof(bmpPath), "%sdata/items.bmp", basePath);
     textureItems = sdlLoadBmpSheetAsTexture(renderer, bmpPath, TILE_SIZE_X, TILE_SIZE_Y);
 }
@@ -1056,13 +1240,19 @@ void lv_drawTeamPanelColour(int palette, float *r, float *g, float *b) {
  * Returns NULL on failure. The log viewer always uses scale 1 — the
  * blit-time scaling is in the texture target, not the source atlas. */
 static SDL_Texture *buildTileAtlas(SDL_Renderer *renderer) {
-    SDL_Surface *sheet = tileLoaderBuildSheet(TILE_SIZE_X);
+    TileLoaderOrigin origin;
+    /* Read before the build: a skin changed part way through is then made
+       again on the next check rather than taken for this one. */
+    s_tankSheetSkinSerial = lvActiveSkinSerial();
+    SDL_Surface *sheet = tileLoaderBuildSheetWithOrigin(TILE_SIZE_X, &origin);
     if (!sheet) return NULL;
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer, sheet);
     /* While the sheet's pixels are still in hand. Without the strip the HUD
        panel draws its grids with no owned icons, so a failure here is not a
-       failure of the setup. */
+       failure of the setup. The skin's tanks are kept for the tank sheets
+       (lvLoadTankSheets), which are made after this. */
     buildHudShapes(renderer, sheet);
+    lvKeepSkinTankCells(sheet, &origin);
     SDL_DestroySurface(sheet);
     if (!tex) return NULL;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
@@ -1099,9 +1289,11 @@ BYTE lv_drawSetupWithHandles(SDL_Window *window, SDL_Renderer *renderer) {
     }
     /* Tile background uses the unified atlas (SVG/PNG with skin.bmp
      * fallback) shared with the game and map editor. Tank, boat, and
-     * pill/base sprites stay on their own BMPs because they use the
-     * 17-row team-colour palette (lv_team_colour.h), which the unified
-     * atlas does not provide. */
+     * pill/base sprites are drawn from sheets of their own because they
+     * use the 17-row team-colour palette (lv_team_colour.h), which the
+     * unified atlas does not provide: the BMPs, or for the tanks and boats
+     * of a skin that draws its own, sheets made from the atlas's
+     * (lvLoadTankSheets). */
     textureTiles = buildTileAtlas(sdlRenderer);
     lvLoadTeamSheets(sdlRenderer);
 
@@ -1282,6 +1474,7 @@ void lv_drawCleanup(void) {
     statusBackgroundTried = false;
     if (textureTanks) { SDL_DestroyTexture(textureTanks); textureTanks = NULL; }
     if (textureBoats) { SDL_DestroyTexture(textureBoats); textureBoats = NULL; }
+    if (s_skinTankCells) { SDL_DestroySurface(s_skinTankCells); s_skinTankCells = NULL; }
     if (textureItems) { SDL_DestroyTexture(textureItems); textureItems = NULL; }
     if (textureTarget) { SDL_DestroyTexture(textureTarget); textureTarget = NULL; }
     if (labelFont) { TTF_CloseFont(labelFont); labelFont = NULL; }
@@ -2028,27 +2221,48 @@ void lv_drawShells(screenBullets *sBullets) {
     }
 }
 
-/* Rows of tanks.bmp / boats.bmp the ally colouring draws from. The sheets carry
-   17 rows of team colours; row 2 is the same green and row 11 the same red the
-   game's own good and evil tank sprites use, and row 0 is the uncoloured tank
-   an unloaded tc[] already lands every team on. With team colours a team is
-   drawn from the row of its own colour (lvDrawTeamRow), row 11 for a team
-   the Team Colours dialog has red for. */
-#define TANK_ROW_SELF 0
-#define TANK_ROW_GOOD 2
-#define TANK_ROW_EVIL 11
-
-/* lv_playersMakeScreenTanks adds TANK_GOOD_ADD / TANK_EVIL_ADD on top of the
+/* The side the ally colouring draws a tank as (LV_TANK_SIDE_*).
+   lv_playersMakeScreenTanks adds TANK_GOOD_ADD / TANK_EVIL_ADD on top of the
    direction and boat frames, so the alliance to whoever was "self" when the
    screen was built is the top of the frame number. */
-static BYTE lv_drawTankAllyRow(BYTE frame) {
+static int lv_drawTankAllySide(BYTE frame) {
     if (frame >= TANK_EVIL_ADD) {
-        return TANK_ROW_EVIL;
+        return LV_TANK_SIDE_EVIL;
     }
     if (frame >= TANK_GOOD_ADD) {
-        return TANK_ROW_GOOD;
+        return LV_TANK_SIDE_GOOD;
     }
-    return TANK_ROW_SELF;
+    return LV_TANK_SIDE_SELF;
+}
+
+/* The row of the tank sheets the ally colouring draws a side from: the
+   built-in sheets' green, red and uncoloured rows, or a skin's own three
+   tanks (lv_tank_recolour.h). With team colours a team is drawn from the
+   row of its own colour (lvDrawTeamRow) on either. */
+static int lv_drawTankAllyRow(BYTE frame) {
+    return lvTankAllyRow(lv_drawTankAllySide(frame), s_skinTankCells != NULL);
+}
+
+/* Make the tank sheets again when what they were made from has changed:
+   the active skin (the tile atlas with them, as the skin's tanks come out
+   of it) or the palette the team rows are painted in. */
+static void lvDrawCheckTankSheets(void) {
+    if (sdlRenderer == NULL) return;
+    /* The map is drawn before the frame's ImGui pass starts (lv_screenUpdate
+       in lvHostRenderFrame), so nothing still holds the atlas replaced
+       here. */
+    if (lvActiveSkinSerial() != s_tankSheetSkinSerial) {
+        SDL_Texture *tiles = buildTileAtlas(sdlRenderer);
+        if (tiles) {
+            if (textureTiles) SDL_DestroyTexture(textureTiles);
+            textureTiles = tiles;
+        }
+        lvLoadTankSheets(sdlRenderer);
+        lv_drawDirtyScreen();
+    } else if (mapColourPaletteKey() != s_tankSheetPaletteKey) {
+        lvLoadTankSheets(sdlRenderer);
+        lv_drawDirtyScreen();
+    }
 }
 
 static void lvDrawRecordTankLabel(const char *str, int mx, int my, BYTE px, BYTE py);
@@ -2061,6 +2275,7 @@ void lv_drawTanks(screenTanks *tks) {
     SDL_BlendMode oldBlend = SDL_BLENDMODE_NONE;
     LogViewerState *lv = lv_screenGetState();
 
+    lvDrawCheckTankSheets();
     total = lv_screenTanksGetNumEntries(tks);
     zoomFactor = lv_windowGetZoomFactor();
     s_tankLabelCount = 0;
@@ -2104,10 +2319,10 @@ void lv_drawTanks(screenTanks *tks) {
                a boat is still a tank. */
             SDL_FColor colour;
             if (allyRead) {
-                BYTE row = lv_drawTankAllyRow(frame);
-                colour = (row == TANK_ROW_SELF) ? mapColourMarkerSelf()
-                       : (row == TANK_ROW_GOOD) ? mapColourMarkerGood()
-                                                : mapColourMarkerEvil();
+                int side = lv_drawTankAllySide(frame);
+                colour = (side == LV_TANK_SIDE_SELF) ? mapColourMarkerSelf()
+                       : (side == LV_TANK_SIDE_GOOD) ? mapColourMarkerGood()
+                                                     : mapColourMarkerEvil();
             } else {
                 colour = lvDrawTeamColour(team);
             }
