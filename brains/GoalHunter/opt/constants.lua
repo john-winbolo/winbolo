@@ -3738,6 +3738,17 @@ M.CAPTURE_ROUTE_MAX_TILES    = 10    -- tank???pill Manhattan tiles; farther pil
 M.IMMINENT_CAPTURE_PATH_COST  = 30   -- path cost below which capture is "imminent"
 M.IMMINENT_CAPTURE_FLOOR      = 5    -- cost floor applied to imminent captures
 M.IMMINENT_CAPTURE_MIN_ARMOUR = 8    -- suppress override if armour below this (let flee win)
+-- Distance limit on the imminent floor for DEAD PILLS (Andrew, 2026-12-01).
+-- Road tiles are cheap, so a dead pill 20 or more tiles away can have a path
+-- cost under IMMINENT_CAPTURE_PATH_COST and get the floor of 5. Then a bot
+-- drops its own pill take for a far body, or a far bot wins the ally capture
+-- race against a near one. With this knob, the floor applies only when the
+-- pill is at most this many tiles from the tank. The tile distance is
+-- Manhattan (U.mdist), the same measure as CAPTURE_ROUTE_MAX_TILES, so the
+-- "NOT-PROBED(21 tiles > 10)" text and this limit count tiles the same way.
+-- Bases do not use this limit (capture_base keeps the old rule).
+-- 0, nil or false = no distance limit (the old rule). PRESETS.mast uses 0.
+M.IMMINENT_CAPTURE_MAX_TILES  = 5
 
 -- Fresh-kill pickup. The moment WE (or our blitz) drop a pill to 0 armour,
 -- commit HARD to grabbing the body ??? overriding refuel / flee / survival
@@ -9616,6 +9627,7 @@ M.PRESETS.mast = {
   PT2_C_EVAL                        = false,  -- 2.2.1 had no pill take v2
   PT2_C_STANDABLE                   = false,  -- 2.2.1 had no pill take v2
   PT2_AFTER_SCAN_SPLIT              = false,  -- 2.2.1 had no pill take v2
+  IMMINENT_CAPTURE_MAX_TILES        = 0,      -- 2.2.1: no distance limit on the imminent pill floor
   PT2_SPLIT_ONE_PART_PER_TICK       = false,  -- 2.2.1 had no pill take v2
   PT2_V2_SPLIT                      = false,  -- 2.2.1 had no pill take v2
   PT2_V2_C                          = false,  -- 2.2.1 had no pill take v2
