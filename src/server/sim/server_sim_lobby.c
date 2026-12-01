@@ -138,6 +138,7 @@ void serverSimApplyInstanceConfig(ServerSim *sim, const ServerInstanceConfig *cf
   sim->originalLobbySettings.lineOfSight         = sim->lineOfSight;
   sim->originalLobbySettings.smartPingsOff       = sim->smartPingsOff;
   sim->originalLobbySettings.modsOff             = sim->modsOff;
+  sim->originalLobbySettings.pillsStartHeated    = sim->pillsStartHeated;
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -1404,6 +1405,14 @@ static bool serverSimApplyLobbySettingInner(ServerSim *sim,
              * lobby block may fix it. */
             if (lobbySettingScenarioFixes(sim, lst, value, len)) return false;
             serverSimSetSmartPingsOff(sim, value[0] != 0);
+            return true;
+        }
+        case LST_PILLS_START_HEATED: {
+            if (len != 1) return false;
+            /* A plain bool, so any non-zero byte counts. No scenario fixes
+             * it: a script that wants the map's speeds sets the rule
+             * pill_start_from_map, which keeps them whatever this says. */
+            serverSimSetPillsStartHeated(sim, value[0] != 0);
             return true;
         }
         case LST_MODS_OFF: {

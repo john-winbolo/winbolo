@@ -180,13 +180,21 @@ typedef enum {
                                  * back on brings the same scripts back in
                                  * the same order. A server built before the
                                  * scenario half skips the mods alone. */
-    LST_POSITIONAL_SOUND  = 17  /* 1 byte bool, carried the plain way
+    LST_POSITIONAL_SOUND  = 17, /* 1 byte bool, carried the plain way
                                  * round: non-zero means on. When on,
                                  * sound events tell a human which side a
                                  * sound is on and roughly how far. Off is
                                  * the classic behaviour, and classic mode
                                  * forces it off and refuses an edit while
                                  * it stays on. */
+    LST_PILLS_START_HEATED = 18 /* 1 byte bool, carried the plain way
+                                 * round: non-zero means the game starts
+                                 * each pillbox at the speed the map file
+                                 * gives it. Zero, the default, starts
+                                 * every pillbox at the normal interval.
+                                 * The server puts it back to its own
+                                 * default on every map change. It has no
+                                 * lock bit. */
 } LobbySettingType;
 
 #endif /* WIRE_LIMITS_H */

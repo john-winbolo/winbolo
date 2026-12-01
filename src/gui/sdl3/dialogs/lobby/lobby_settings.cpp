@@ -1798,6 +1798,24 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
         if (minesDisabled) ImGui::EndDisabled();
         if (minesLocked) lobbyRenderLockBadge();
 
+        /* Pillboxes start heated. Offered only on a map that has a pillbox
+         * faster than the normal rate, since on any other map the box
+         * changes nothing. Unticked is the default and the server puts it
+         * back to that on every map change. No lock covers it. */
+        if (clientSimGetLobbyHeatedPillCount(cs) > 0) {
+            bool heatedV = clientSimIsLobbyPillsStartHeated(cs);
+            bool heatedDisabled = !effectiveHost;
+            if (heatedDisabled) ImGui::BeginDisabled();
+            if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_PILLS_HEATED_CB), &heatedV)) {
+                uint8_t v = heatedV ? 1 : 0;
+                lobbySendSetting(cs, LST_PILLS_START_HEATED, &v, 1);
+            }
+            if (heatedDisabled) ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PILLS_HEATED_TIP));
+            }
+        }
+
         /* Smart pings. The checkbox is the positive question ("allow"),
          * which is why it reads through clientSimIsLobbyAllowSmartPings;
          * the wire field it sends is the negative one, so the byte is the

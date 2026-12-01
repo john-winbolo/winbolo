@@ -2009,6 +2009,8 @@ STR_DLGLOBBY_ALLIES_TREES_CB=顯示樹林中的友軍
 STR_DLGLOBBY_ALLIES_TREES_TIP=站在樹林中的友軍坦克會顯示在你的畫面上，而不是被隱藏。\n戰爭迷霧仍然有效，所以你只能在原本看得到的地方看到他們。\n關閉是經典規則，經典模式會強制關閉此項。
 STR_DLGLOBBY_POSITIONAL_SOUND_CB=位置音效
 STR_DLGLOBBY_POSITIONAL_SOUND_TIP=聲音從畫面上發生的那一側傳來。
+STR_DLGLOBBY_PILLS_HEATED_CB=碉堡以激怒狀態開始
+STR_DLGLOBBY_PILLS_HEATED_TIP=這張地圖上有以激怒狀態開始的碉堡：它們的射擊速度比正常快，直到平息為止。勾選後，遊戲開始時它們保持激怒狀態。不勾選時，每個碉堡都以正常射速開始。
 # Map overview live block, and what blocks sight inside it
 STR_DLGLOBBY_OVERVIEW_WINDOW=總覽範圍
 STR_DLGLOBBY_OVERVIEW_WINDOW_TIP=地圖總覽在你坦克周圍持續保持即時的圖格範圍。\n展開是主視角能捲動到的全部範圍；經典則縮小為該畫面\n正在顯示的範圍。經典模式會將其設為經典並保持不變。\n無論哪種情況伺服器送出的地圖資料都相同。
@@ -2605,6 +2607,7 @@ STR_RULE_DESC_tank_slide_mac=砲彈命中時是否按 Mac Bolo 的方式推動�
 STR_RULE_DESC_tank_deep_sea_safe=沒有船的坦克是否可以在深海中行駛而不沉沒。關閉是經典遊戲：深海會使沒有船的坦克沉沒。此項重新關閉時，正處於深海且沒有船的坦克會在下一刻沉沒。
 STR_RULE_DESC_tank_hit_sets_off_mines=擊中坦克的砲彈是否會引爆其爆炸所在格上的地雷。關閉為預設值：命中不會觸動該格上的地雷。開啟時，與 WinBolo 2.1 相同，命中會引爆該處的地雷，因此向坦克開火可能會引爆它剛剛布設在自己下方或身後的地雷。擊中碉堡、基地或地面的砲彈，或飛完射程的砲彈，兩種情況下都會引爆地雷。
 STR_RULE_DESC_man_dead_pill_terrain_speed=建造者在已摧毀碉堡的方格上是否以其下方地形的速度行走。關閉為預設值，與 Mac Bolo 相同：無論碉堡下方是什麼，已摧毀碉堡的方格都和道路一樣快，即使在水上建造者也能走上去。開啟時與 WinBolo 2.1 相同，他以碉堡下方地形的速度行走，因此到達沼澤、彈坑、瓦礫或森林上的已摧毀碉堡較慢，而水上的碉堡會擋住他，除非那正是他要去的方格。
+STR_RULE_DESC_pill_start_from_map=碉堡是否以地圖檔案給定的射速開始遊戲。關閉為預設值：每個碉堡都以正常射速 pill_attack_ticks 開始。開啟時，地圖設為激怒狀態的碉堡在遊戲開始時射擊比正常快，並從那時起逐步平息。大廳中的「碉堡以激怒狀態開始」選項對一局遊戲起同樣的作用。
 STR_RULE_DESC_lgm_blast_shape=爆炸周圍會炸死建造者的空曠地面範圍。0「半格圓形」為 WinBolo 規則：半徑 128（半個方格）的圓形，包含邊界。1「Mac Bolo 方形」為 Mac Bolo 規則：從爆炸點沿每個座標軸延伸不到 128 的方形，因此在對角方向上延伸得更遠。2「Mac Bolo 等面積圓形」為預設值：半徑 144 的圓形，面積與該方形大致相同。在建築、半建築、碉堡或基地上的爆炸仍然只會炸死該方格上的建造者。每種形狀也止於 pill_range：距爆炸超過 pill_range 的建造者是安全的。
 STR_RULE_DESC_pill_aim_iterations=碉堡為預判移動目標所進行的計算強度。
 STR_RULE_DESC_pill_massage_range=坦克需要多接近，碉堡才會使用原始的前向預測而非求解器來瞄準；求解器對繞圈的坦克命中率較差。0（經典設定）表示碉堡總能正確預判目標；384 相當於 1.5 格，是舊版編譯期開關所用的距離。

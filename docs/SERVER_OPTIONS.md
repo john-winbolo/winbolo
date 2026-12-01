@@ -164,6 +164,7 @@ lobby settings; the options set the value the lobby starts with.
 | `-lineofsight` | none | off | Buildings and stands of trees block sight inside the overview's live block. |
 | `-positionalsound` | none | off | Sounds tell each player which side they came from and roughly how far away they are. Off means every sound is centred. |
 | `-smartpingsoff` | none | off | The server refuses smart pings. Not changed by `-classicmode`. |
+| `-pillsheated` | none | off | Every game starts each pillbox at the fire rate its map gives it. Off means every pillbox starts at the normal rate, whatever the map says. A host can still change it in the lobby for one map; a map change puts it back to this. |
 | `-classicmode` | none | off | Classic Bolo view: `-pillview key`, `-baseview off`, `-allyview off`, allies in trees off, overview window `classic`, line of sight off and positional sound off, in place of whatever those options say. The lobby cannot change them while classic mode is on. |
 
 An unknown mode word prints a warning and uses that option's default. A

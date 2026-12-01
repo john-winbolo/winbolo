@@ -472,6 +472,12 @@ struct ServerSim {
                                     * sound is on and roughly how far; off
                                     * sends every sound centred, which is the
                                     * classic behaviour. */
+    bool     pillsStartHeated;     /* the game starts each pillbox at the
+                                    * speed the map file gives it. Off, the
+                                    * default, starts every pillbox at the
+                                    * normal interval. Put back to the
+                                    * operator's value on every map change,
+                                    * because it is a choice about one map. */
     uint8_t  overviewWindow;      /* OverviewWindow — which block of squares
                                     * the map overview keeps live round the
                                     * player's own tank. Expanded (0) is
@@ -574,6 +580,7 @@ struct ServerSim {
         uint8_t    lineOfSight;
         bool       smartPingsOff;
         bool       modsOff;
+        bool       pillsStartHeated;
     } originalLobbySettings;
     bool         hadPlayersEver;     /* For auto-close detection */
     bool         roundHadHuman;      /* A human was present during this running

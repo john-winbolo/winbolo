@@ -4523,6 +4523,9 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The positional-sound setting: apply, classic mode, lock and the
     # lobby-settings byte.
     tests/unit/test_positional_sound_settings.c
+    # Pillboxes start at the normal fire rate unless the game keeps the
+    # map's speeds.
+    tests/unit/test_pills_start_calm.c
     tests/unit/test_lobby_mods_enabled.c
     # The dedicated server's -mod, -mod-required and -mod-locked: name
     # matching, the CMD_SET_SCRIPT_LIST refusals, the re-apply at each new
@@ -5897,6 +5900,12 @@ set(_unit_test_names
     positional_sound_defaults
     positional_sound_classic_mode
     positional_sound_lobby_event
+    pills_start_calm_default
+    pills_start_heated_lobby_option
+    pills_start_heated_rule
+    pills_start_heated_lobby_event
+    pills_start_heated_map_change_resets
+    pills_set_normal_speed_stops_cooldown
     lobby_mods_enabled_defaults
     lobby_mods_enabled_dispatch
     lobby_mods_enabled_codec

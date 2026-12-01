@@ -762,6 +762,8 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_DLGLOBBY_PASSWORD_CB", STR_DLGLOBBY_PASSWORD_CB },
     { "STR_DLGLOBBY_PASSWORD_TOOLTIP", STR_DLGLOBBY_PASSWORD_TOOLTIP },
     { "STR_DLGLOBBY_PILLBOXES", STR_DLGLOBBY_PILLBOXES },
+    { "STR_DLGLOBBY_PILLS_HEATED_CB", STR_DLGLOBBY_PILLS_HEATED_CB },
+    { "STR_DLGLOBBY_PILLS_HEATED_TIP", STR_DLGLOBBY_PILLS_HEATED_TIP },
     { "STR_DLGLOBBY_PILL_NOTREADY", STR_DLGLOBBY_PILL_NOTREADY },
     { "STR_DLGLOBBY_PILL_READY", STR_DLGLOBBY_PILL_READY },
     { "STR_DLGLOBBY_PING_COL", STR_DLGLOBBY_PING_COL },
@@ -2522,6 +2524,7 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_RULE_DESC_pill_repair_amount", STR_RULE_DESC_pill_repair_amount },
     { "STR_RULE_DESC_pill_shell_cap", STR_RULE_DESC_pill_shell_cap },
     { "STR_RULE_DESC_pill_shell_damage", STR_RULE_DESC_pill_shell_damage },
+    { "STR_RULE_DESC_pill_start_from_map", STR_RULE_DESC_pill_start_from_map },
     { "STR_RULE_DESC_rubble_life", STR_RULE_DESC_rubble_life },
     { "STR_RULE_DESC_shell_damage", STR_RULE_DESC_shell_damage },
     { "STR_RULE_DESC_shell_life", STR_RULE_DESC_shell_life },
@@ -2742,4 +2745,4 @@ static const LangNameEntry kLangNameTable[] = {
     { "STR_YES", STR_YES },
 };
 
-#define K_LANG_NAME_TABLE_SIZE  2729
+#define K_LANG_NAME_TABLE_SIZE  2732

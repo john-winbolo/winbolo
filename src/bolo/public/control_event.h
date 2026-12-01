@@ -897,6 +897,18 @@ typedef struct ControlEvent {
                                             * byte follows modsOff in the fixed
                                             * part; a body without it reads as
                                             * off, every sound centred. */
+            bool     lobbyPillsStartHeated; /* the game starts each pillbox at
+                                            * the speed the map file gives
+                                            * it. Its byte follows
+                                            * positionalSound in the fixed
+                                            * part; a body without it reads
+                                            * as off. */
+            uint8_t  lobbyHeatedPillCount; /* how many of the lobby map's
+                                            * pillboxes fire faster than the
+                                            * normal interval. The lobby
+                                            * offers the option above only
+                                            * when this is not zero. Its
+                                            * byte follows that one. */
             /* The scenario this lobby is running, if any. scenarioSource
              * none means there is none and the five fields below are empty:
              * a lobby with no scenario writes none of these bytes, so a

@@ -417,6 +417,15 @@ int run_allies_in_trees_classic_mode(void);
 int run_positional_sound_defaults(void);
 int run_positional_sound_classic_mode(void);
 int run_positional_sound_lobby_event(void);
+/* Pillboxes start at the normal fire rate unless the lobby option or the
+ * rule pill_start_from_map keeps the map's speeds
+ * (test_pills_start_calm.c). */
+int run_pills_start_calm_default(void);
+int run_pills_start_heated_lobby_option(void);
+int run_pills_start_heated_rule(void);
+int run_pills_start_heated_lobby_event(void);
+int run_pills_start_heated_map_change_resets(void);
+int run_pills_set_normal_speed_stops_cooldown(void);
 int run_lobby_mods_enabled_defaults(void);
 int run_lobby_mods_enabled_dispatch(void);
 int run_lobby_mods_enabled_codec(void);

@@ -814,6 +814,8 @@ void printArgs() {
   fprintf(stderr, "                and off under -classicmode.\n");
   fprintf(stderr, "-smartpingsoff- Refuse smart pings for the whole server. Off by default,\n");
   fprintf(stderr, "                i.e. pings are allowed. Not part of -classicmode.\n");
+  fprintf(stderr, "-pillsheated  - Start each pillbox at the fire rate its map gives it. Off by\n");
+  fprintf(stderr, "                default: every pillbox starts at the normal rate.\n");
   fprintf(stderr, "-classicmode  - Classic Bolo view: sets pillview key, baseview off and\n");
   fprintf(stderr, "                allyview off, overriding those three switches, turns\n");
   fprintf(stderr, "                allies in trees off, sets the overview window to classic\n");
@@ -2674,6 +2676,14 @@ int main(int argc, char **argv) {
    * pings are not one of the seven settings it writes. */
   if (argExist(argc, argv, "smartpingsoff") == TRUE) {
     serverSimSetSmartPingsOff(serverSim, true);
+  }
+
+  /* -pillsheated: every game starts each pillbox at the speed its map file
+   * gives it. Set here for the same reason as -smartpingsoff above: the
+   * lobby snapshot has to capture it, because every map change puts the
+   * setting back to the snapshot's value. */
+  if (argExist(argc, argv, "pillsheated") == TRUE) {
+    serverSimSetPillsStartHeated(serverSim, true);
   }
 
   /* -classicmode: the classic Bolo view. Applied after the three view

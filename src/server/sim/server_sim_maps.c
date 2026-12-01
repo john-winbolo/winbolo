@@ -2444,6 +2444,13 @@ static void serverSimApplyMapChange(ServerSim *sim, bool mapIsNewer) {
        commit to reach it through. */
     serverSimScenarioApplyLobbyRules(sim);
 
+    /* Pillboxes start heated is a choice about one map's pillboxes, so it
+       does not carry over to the next map: back to what the operator
+       started the server with, which is off unless -pillsheated was given. */
+    if (sim->originalLobbySettings.valid) {
+        sim->pillsStartHeated = sim->originalLobbySettings.pillsStartHeated;
+    }
+
     transportUdpServerOnLobbyMapChange(sim);
     {
         ControlEvent evt;
