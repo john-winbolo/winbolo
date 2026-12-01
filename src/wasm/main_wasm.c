@@ -1570,6 +1570,8 @@ void windowControllerLostPause(ClientSim *cs, bool active) { (void)cs; (void)act
 void windowDeckPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
 /* The browser build has no player pause. */
 void windowUserPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
+/* The browser build does not pause for the Settings panel. */
+void windowSettingsPause(ClientSim *cs, bool active) { (void)cs; (void)active; }
 void windowTutorialPause(ClientSim *cs, bool active) {
   /* Opening pauses only the tutorial with its server in the page; closing
      always clears, so a pause can never outlive its dialog. */

@@ -5,8 +5,8 @@
  * any of them is on. These tests pin the three rules the callers rely on:
  *
  *   client_front_pause_reasons_independent - turning one reason on or off
- *       leaves every other reason as it was, so closing the pause menu does
- *       not end the player's own pause.
+ *       leaves every other reason as it was, so closing the pause menu or
+ *       the Settings panel does not end the player's own pause.
  *   client_front_pause_repeat_reports_no_edge - clientFrontPauseSet returns
  *       true only when the reason changed state; the caller mutes, unmutes
  *       and rebases its tick clock on that return, so a repeated call must
@@ -49,6 +49,17 @@ int run_client_front_pause_reasons_independent(void) {
                   "closing the pause menu ended the player pause");
     UT_ASSERT(clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER));
     UT_ASSERT(!clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_DECK));
+
+    UT_ASSERT(clientFrontPauseSet(CLIENT_FRONT_PAUSE_USER, false));
+    UT_ASSERT(!clientFrontAnyPause());
+
+    /* Settings opened and closed over the player's pause. */
+    UT_ASSERT(clientFrontPauseSet(CLIENT_FRONT_PAUSE_USER, true));
+    UT_ASSERT(clientFrontPauseSet(CLIENT_FRONT_PAUSE_SETTINGS, true));
+    UT_ASSERT(clientFrontPauseSet(CLIENT_FRONT_PAUSE_SETTINGS, false));
+    UT_ASSERT_MSG(clientFrontAnyPause(),
+                  "closing Settings ended the player pause");
+    UT_ASSERT(clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_USER));
 
     UT_ASSERT(clientFrontPauseSet(CLIENT_FRONT_PAUSE_USER, false));
     UT_ASSERT(!clientFrontAnyPause());

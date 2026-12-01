@@ -21,6 +21,7 @@ typedef enum {
     CLIENT_FRONT_PAUSE_TUTORIAL,        /* a popup in a shipped tutorial */
     CLIENT_FRONT_PAUSE_SAVE_DIALOG,     /* the native save-map dialog */
     CLIENT_FRONT_PAUSE_USER,            /* the player's own pause of a single player game */
+    CLIENT_FRONT_PAUSE_SETTINGS,        /* the Settings panel open in a single player game */
     CLIENT_FRONT_PAUSE_COUNT
 } ClientFrontPause;
 

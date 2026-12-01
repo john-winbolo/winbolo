@@ -235,6 +235,7 @@ extern "C" void windowControllerLostPause(struct ClientSim *cs, bool active);
 extern "C" void windowDeckPause(struct ClientSim *cs, bool active);
 extern "C" void windowTutorialPause(struct ClientSim *cs, bool active);
 extern "C" void windowUserPause(struct ClientSim *cs, bool active);
+extern "C" void windowSettingsPause(struct ClientSim *cs, bool active);
 /* The tutorial overlay's open state as windowTutorialPause last heard it:
    the render path's edge-detect, and the round-end close, which lifts the
    pause itself. */
@@ -11266,6 +11267,21 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
        or the player leaves it must not freeze the next game. */
     if (userGamePaused() && !userPauseAllowed(cs)) {
         windowUserPause(cs, false);
+    }
+    /* The in-game Settings panel pauses the game while it is open, where the
+       player could pause it themselves, and the pause ends on the first frame
+       in which the panel is closed or pausing is no longer allowed. Checked
+       here, after every place in this frame that opens or closes the panel;
+       a change made later in the frame or between frames is picked up on the
+       next one. Compared with the reason's own state rather than a copy, so
+       the driver turning it off when it leaves the game cannot leave the two
+       out of step. The web's hook does nothing, so there the reason stays
+       off and the call repeats each frame while the panel is open. */
+    {
+        bool wantSettingsPause = s_showSettings && userPauseAllowed(cs);
+        if (wantSettingsPause != clientFrontPauseIsOn(CLIENT_FRONT_PAUSE_SETTINGS)) {
+            windowSettingsPause(cs, wantSettingsPause);
+        }
     }
     /* Per-frame tick that emits the 3/2/1 newswire lines while a
      * vote-driven back-to-lobby is in-flight. Counts off the local

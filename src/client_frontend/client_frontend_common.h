@@ -38,7 +38,8 @@ void clientFrontSaveMapAutoNamed(struct ClientSim *cs, const char *dir);
 
 /* The solo-game freezes. Each pauses the game ticks, the hosted server and
  * the sound while its overlay or state is up in a solo game (single player or
- * the tutorial), and hands the sound back as it found it. A multiplayer game
+ * the tutorial). The sound is handed back as the first of them found it when
+ * the last one ends, in whatever order they end. A multiplayer game
  * keeps running. The suspend is the one that also engages outside a solo
  * game: the app going to the background. One body for the desktop and iOS;
  * the web client's pause hooks are no-ops and do not use these. The table of
@@ -65,8 +66,8 @@ bool clientFrontSoloPause(struct ClientSim *cs, ClientFrontPause which, bool act
  * returns true when it newly suspended. A resume is two calls around the
  * driver's own handling of the network game it comes back to:
  * clientFrontResumeBegin clears the suspend and returns whether there was
- * one, clientFrontResumeEnd recomputes the server pause and puts the sound
- * back as the suspend found it. */
+ * one, clientFrontResumeEnd recomputes the server pause and, when no other
+ * pause reason is still on, puts the sound back as it was found. */
 bool clientFrontSuspend(struct ClientSim *cs);
 bool clientFrontResumeBegin(void);
 void clientFrontResumeEnd(struct ClientSim *cs);

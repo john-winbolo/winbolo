@@ -208,6 +208,7 @@ void windowTutorialPause(ClientSim *cs, bool active);
 void windowDeckPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
+void windowSettingsPause(ClientSim *cs, bool active);
 void windowSuspendBackground(ClientSim *cs);
 void windowResumeForeground(ClientSim *cs);
 static void androidTouchSpace(int *tw, int *th);
@@ -318,6 +319,10 @@ void windowTutorialPause(ClientSim *cs, bool active) {
 /* The player's own pause of a single player game. Solo games only. */
 void windowUserPause(ClientSim *cs, bool active) {
   androidSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active);
+}
+/* The in-game Settings panel open in a single player game. Solo games only. */
+void windowSettingsPause(ClientSim *cs, bool active) {
+  androidSoloPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active);
 }
 
 /* The move to and from the background. The shared suspend pauses a solo
@@ -1172,6 +1177,7 @@ android_game_start:
   windowDeckPause(NULL, false);
   windowControllerLostPause(NULL, false);
   windowUserPause(NULL, false);
+  windowSettingsPause(NULL, false);
 
   if (!winboloQuit) {
     WB_LOG_INFO(WB_LOG_CAT_PLATFORM, "[Android] Returning to menu (windowNewGame)");

@@ -232,6 +232,7 @@ void windowTutorialPause(ClientSim *cs, bool active);
 void windowDeckPause(ClientSim *cs, bool active);
 void windowControllerLostPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
+void windowSettingsPause(ClientSim *cs, bool active);
 
 /* -------------------------------------------------------
  * SDL message handler
@@ -724,6 +725,7 @@ ios_game_start:
     windowDeckPause(NULL, false);
     windowControllerLostPause(NULL, false);
     windowUserPause(NULL, false);
+    windowSettingsPause(NULL, false);
 
     if (!winboloQuit) {
         WB_LOG_INFO(WB_LOG_CAT_PLATFORM, "[iOS] Returning to menu (windowNewGame)");
@@ -1193,6 +1195,10 @@ void windowTutorialPause(ClientSim *cs, bool active) {
 /* The player's own pause of a single player game. Solo games only. */
 void windowUserPause(ClientSim *cs, bool active) {
     iosSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active);
+}
+/* The in-game Settings panel open in a single player game. Solo games only. */
+void windowSettingsPause(ClientSim *cs, bool active) {
+    iosSoloPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active);
 }
 
 /* -------------------------------------------------------

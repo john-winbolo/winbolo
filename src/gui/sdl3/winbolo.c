@@ -248,6 +248,7 @@ static void windowSteamOverlayActivated(ClientSim *cs, bool active);
 static void windowSaveDialogPause(ClientSim *cs, bool active);
 void windowTutorialPause(ClientSim *cs, bool active);
 void windowUserPause(ClientSim *cs, bool active);
+void windowSettingsPause(ClientSim *cs, bool active);
 static void windowSaveMapPoll(ClientSim *cs);
 int winboloCC(void);
 
@@ -945,8 +946,10 @@ int main(int argc, char *argv[]) {
 
     finishedLoop = TRUE;
 
-    /* The player's own pause left on would stop the next game's ticks. */
+    /* The player's own pause or the Settings pause left on would stop the
+       next game's ticks. */
     windowUserPause(NULL, false);
+    windowSettingsPause(NULL, false);
 
     /* Release the remote talkers with the game they belong to — player
      * numbers are handed out afresh next time, so a stale decoder would be
@@ -1298,6 +1301,18 @@ static void windowSaveDialogPause(ClientSim *cs, bool active) {
    windowDeckPause does.  Multiplayer is a no-op. */
 void windowUserPause(ClientSim *cs, bool active) {
   if (clientFrontSoloPause(cs, CLIENT_FRONT_PAUSE_USER, active)) {
+    oldTick = SDL_GetTicks();
+    ttick = oldTick;
+  }
+}
+
+/* The in-game Settings panel opened or closed in a single player game.  Solo
+   sessions only: freeze the client and server sim while the panel is open
+   and rebase the catch-up wallclock when it closes, as windowUserPause does.
+   A reason of its own, so closing Settings does not end the player's own
+   pause.  Multiplayer is a no-op. */
+void windowSettingsPause(ClientSim *cs, bool active) {
+  if (clientFrontSoloPause(cs, CLIENT_FRONT_PAUSE_SETTINGS, active)) {
     oldTick = SDL_GetTicks();
     ttick = oldTick;
   }
