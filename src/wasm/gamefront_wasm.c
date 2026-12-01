@@ -1542,6 +1542,12 @@ bool gameFrontConsumeRequestedTransition(openingStates *out) {
   return TRUE;
 }
 
+/* The desktop asks this when its menu bar's Settings item is chosen with no
+ * game running, to open the welcome screen's Settings. The browser has no
+ * menu bar outside a game, and its menu page opens Settings from its own
+ * row, so nothing here has to be told the menu is showing. */
+bool gameFrontIsAtWelcome(void) { return FALSE; }
+
 
 ServerSim *gameFrontGetServerSim(void) {
   return wasmServerSim;
