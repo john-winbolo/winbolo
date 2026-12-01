@@ -5410,6 +5410,8 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_lv_shell_owner.c
     # The lag view's early blast toggle (test_lv_early_blast.c).
     tests/unit/test_lv_early_blast.c
+    # The 3D view's tanks turning between recorded directions (test_lv_turn_track.c).
+    tests/unit/test_lv_turn_track.c
     # The Server Check of the hit boxes (test_lv_server_check.c).
     tests/unit/test_lv_server_check.c
     # Log viewer snapshot index: time lookups and a ten-day log's worth of
@@ -6417,6 +6419,14 @@ set(_unit_test_names
     lv_early_blast_same_place
     lv_early_blast_many_players
     lv_early_blast_watch_miss
+    lv_turn_track_add
+    lv_turn_track_crossings
+    lv_turn_track_settle
+    lv_turn_track_wrap
+    lv_turn_track_turn_back
+    lv_turn_track_respawn
+    lv_turn_track_seek
+    lv_turn_track_chase
     lv_lag_view_rename
     lv_overrun_read
     log_roundtrip_slow_tick

@@ -79,6 +79,7 @@
 #include "lv_first_view.h"       /* the box round everything that is not deep sea */
 #include "lv_pill_numbers.h"     /* the number of each pillbox on the map */
 #include "lv_lag.h"              /* each player's lag and the lag view's history */
+#include "lv_turn_track.h"       /* tanks turning steadily in the 3D view */
 #include "lv_scene_feed.h"       /* the whole world as plain bytes, for the 3D view */
 #include "lv_shell_owner.h"      /* which player fired each shell, for the lag view */
 #include "lv_early_blast.h"      /* own shells explode at once, for the lag view */
@@ -1188,6 +1189,81 @@ static int lv_lagJoinAt(int slot) {
     return -1;
   }
   return lv_lagTrackIndexAt(&s_lagJoins[slot], g_lv->timeRunning);
+}
+
+/* --- Tanks turning in the 3D view -------------------------------------------
+ * Each tank's direction changes (lv_turn_track.h), from the load walk for a
+ * file and from playback for a feed, which has no walk. s_turnWalked says the
+ * walk read the whole file. On a feed, s_turnKnownMs is how far playback has
+ * read: the track is not used nearer that than LV_TURN_AHEAD_MS, where a
+ * change still to come would alter the answer, and the chase draws those
+ * tanks instead. */
+#define LV_TURN_AHEAD_MS (LV_TURN_STEADY_MS + 200u)
+
+static LvTurnTrack s_turnTracks[LV_TURN_SLOTS];
+static LvTurnChase s_turnChase[LV_TURN_SLOTS];
+static bool        s_turnWalked  = FALSE;
+static uint32_t    s_turnKnownMs = 0;
+
+static void lv_turnReset(void) {
+  int i;
+  for (i = 0; i < LV_TURN_SLOTS; i++) {
+    lv_turnTrackClear(&s_turnTracks[i]);
+  }
+  memset(s_turnChase, 0, sizeof(s_turnChase));
+  s_turnWalked  = FALSE;
+  s_turnKnownMs = 0;
+}
+
+/* A log_PlayerLocation at ms. A tank on the map's edge is dead and waiting
+   to come back, and one at row 0 is not on the map (lv_screenSceneFeed
+   leaves both out). */
+static void lv_turnReadLocation(uint32_t ms, BYTE slot, BYTE mx, BYTE my,
+                                BYTE frame) {
+  if (slot >= LV_TURN_SLOTS) {
+    return;
+  }
+  if (mx == 0 || my == 0 || mx == 255 || my == 255) {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, LV_TURN_GONE);
+  } else {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, (uint8_t)(frame & 0x0F));
+  }
+}
+
+/* A player joined or left the slot at ms: the next direction is not a
+   turn from the last one. */
+static void lv_turnReadGone(uint32_t ms, BYTE slot) {
+  if (slot < LV_TURN_SLOTS) {
+    (void) lv_turnTrackAdd(&s_turnTracks[slot], ms, LV_TURN_GONE);
+  }
+}
+
+/* The angle to draw slot's tank at, recorded as dir, at the playhead. */
+static BYTE lv_turnDrawnAngle(BYTE slot, BYTE dir) {
+  const uint32_t now = g_lv->timeRunning;
+  LvTurnTrack *track;
+  LvTurnChase *chase;
+  float angle;
+  if (slot >= LV_TURN_SLOTS) {
+    return (BYTE)((dir & 0x0F) << 4);
+  }
+  track = &s_turnTracks[slot];
+  chase = &s_turnChase[slot];
+  if (!s_turnWalked && now > s_turnKnownMs) {
+    s_turnKnownMs = now;
+  }
+  /* The track is used where every change that bears on the answer is in it
+     and it agrees with the direction the tank is drawn at; with the lag view
+     on, the tank is drawn where it was a round trip back, and the chase
+     follows that. */
+  if ((s_turnWalked || (uint64_t)now + LV_TURN_AHEAD_MS <= s_turnKnownMs) &&
+      lv_turnTrackAngle(track, now, &angle) &&
+      track->marks[lv_turnTrackIndexAt(track, now)].dir == (dir & 0x0F)) {
+    lv_turnChaseSet(chase, now, angle);
+  } else {
+    angle = lv_turnChaseStep(chase, now, dir, lv_turnTrackRateAt(track, now));
+  }
+  return (BYTE)((int)lrintf(angle) & 0xFF);
 }
 
 static bool lv_lagViewPlayerHere(void) {
@@ -2805,6 +2881,9 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
     }
     lv_screenTanksGetSubPixel(&st, (BYTE) i, &t->wx, &t->wy, &t->angle);
     t->slot = lv_screenTanksGetSlot(&st, (BYTE) i);
+    /* The recording holds 16 directions; the view is given one that turns
+       steadily between them. */
+    t->angle = lv_turnDrawnAngle(t->slot, (BYTE)(t->angle >> 4));
     t->colour = lv_screenTeamColour(team);
     /* The bare name: the screen name carries the player's address too. */
     name[0] = '\0';
@@ -4250,6 +4329,9 @@ void lv_screenProcessLog(unsigned short numEvents) {
         lv_playersSetPlayer(opt1, name, mem, 0, 0, 0, 0, 0, FALSE, 0, NULL, TRUE, FALSE, accountFlags);
       }
       lv_lagJoinRead(g_lv->timeRunning, opt1);
+      if (!s_turnWalked) {
+        lv_turnReadGone(g_lv->timeRunning, opt1);
+      }
       if (s_scanGathers) {
         /* The join record's own flag, the one the panels' chip is from. */
         lvRosterJoin(&s_roster, opt1, name);
@@ -4267,6 +4349,9 @@ void lv_screenProcessLog(unsigned short numEvents) {
       break;
     case log_PlayerQuit:
       logReadBytes(&opt1, 1);
+      if (!s_turnWalked) {
+        lv_turnReadGone(g_lv->timeRunning, opt1);
+      }
       lv_playersGetPlayerName(opt1, str, sizeof(str));
       lv_playersLeaveGame(opt1, TRUE);
       if (s_eventScan || s_scanGathers) {
@@ -4422,6 +4507,10 @@ void lv_screenProcessLog(unsigned short numEvents) {
       logReadBytes(&opt5, 1);
       lv_utilGetNibbles(opt4, &px, &py);
       lv_utilGetNibbles(opt5, &frame, &onBoat);
+      if (!s_turnWalked) {
+        /* A feed has no walk: its tracks are filled as it plays. */
+        lv_turnReadLocation(g_lv->timeRunning, opt1, opt2, opt3, frame);
+      }
       if (opt2 != 0) {
         lv_playersUpdateTank(opt1, opt2, opt3, px, py, frame, onBoat);
         if (opt1 < MAX_TANKS && !g_lv->gameViewHud[opt1].alive) {
@@ -6360,6 +6449,20 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
       if (w->rules && code == log_RuleSet && !walkReadRuleSet(ms)) {
         w->rules = FALSE;
       }
+      if (code == log_PlayerLocation && evLen >= 5) {
+        BYTE b[5];
+        lv_logSetPosition(payloadPos);
+        if (logReadBytes(b, 5) == 5) {
+          lv_turnReadLocation(ms, b[0], b[1], b[2], (BYTE)(b[4] >> 4));
+        }
+      }
+      if ((code == log_PlayerJoined || code == log_PlayerQuit) && evLen >= 1) {
+        BYTE slot;
+        lv_logSetPosition(payloadPos);
+        if (logReadBytes(&slot, 1) == 1) {
+          lv_turnReadGone(ms, slot);
+        }
+      }
       if (w->lag && code == log_PlayerJoined && evLen >= 1) {
         /* The names collector may have read this payload already. */
         BYTE slot;
@@ -6426,6 +6529,10 @@ static bool walkScanEvents(LvLoadWalk *w, unsigned short numEvents, uint32_t ms)
         if (!walkReadSlotName(code)) return FALSE;
       } else if (code == log_RuleSet) {
         if (!walkReadRuleSet(ms)) return FALSE;
+      } else if (code == log_PlayerLocation) {
+        BYTE b[5];
+        if (logReadBytes(b, 5) != 5) return FALSE;
+        lv_turnReadLocation(ms, b[0], b[1], b[2], (BYTE)(b[4] >> 4));
       } else if (walkSkipEventBody(code) < 0) {
         return FALSE;
       }
@@ -6490,6 +6597,7 @@ static void lv_walkLoadBegin(void) {
 
   lv_ruleChangesClear();
   lv_presReset();
+  lv_turnReset();
   s_presWalked = TRUE;
   lv_serverTickReset();
   s_wtWalked = TRUE;
@@ -6584,6 +6692,7 @@ static void lv_walkLoadEnd(void) {
   if (s_walk.w.framed) {
     lv_presIndexByKey();
   }
+  s_turnWalked = TRUE;
   lv_logSetPosition(s_walk.savedPos);
   lv_blocksSetKey(s_walk.savedKey);
   /* The whole stream has been read: whatever settings the store holds now are
@@ -7009,6 +7118,7 @@ bool lv_logLoad(char *fileName, int memoryBufferSize) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lvRosterClear(&s_roster);
   lvLobbyMapClear(&s_lobbyMap);
   memset(g_lv->kills,        0, sizeof(g_lv->kills));
@@ -7348,6 +7458,7 @@ static bool lv_logLoadCommon(void) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lvRosterClear(&s_roster);
   lvLobbyMapClear(&s_lobbyMap);
   memset(g_lv->kills,        0, sizeof(g_lv->kills));
@@ -7434,6 +7545,7 @@ static bool lv_logLoadFromMemory(uint8_t *zipData, size_t zipLen) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   if (created != TRUE) {
     g_lv->logLoaded = FALSE;
     return FALSE;
@@ -7477,6 +7589,7 @@ bool lv_screenLoadFromStream(const uint8_t *bytes, size_t len) {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   if (lv_blocksAppendBytes(bytes, len) != TRUE) {
     g_lv->logLoaded = FALSE;
     lv_rulesRefresh();
@@ -7647,6 +7760,7 @@ bool lv_screenCloseLog() {
   lv_ruleChangesClear();
   lv_serverTickReset();
   lv_presReset();
+  lv_turnReset();
   lv_screenStoreGameSettings(NULL, 0);
   s_gameSettingsWalked = FALSE;
 
@@ -9503,8 +9617,9 @@ void lv_screenSpecResetSegment(void) {
   }
   lv_snapshotDestroy(&g_lv->snap);
   g_lv->snap        = lv_snapshotCreate();
-  /* The old round's pings are not the new round's. */
+  /* The old round's pings are not the new round's, nor its tanks' turns. */
   lv_pingReset();
+  lv_turnReset();
   s_firstWorldSnapKnown = FALSE;
   /* An animation of Rewind or Fast Forward that was running is a seek into
      the old segment: moving the serial drops it on its next frame, and the

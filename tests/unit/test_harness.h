@@ -1518,6 +1518,15 @@ int run_lv_early_blast_hide(void);
 int run_lv_early_blast_same_place(void);
 int run_lv_early_blast_many_players(void);
 int run_lv_early_blast_watch_miss(void);
+/* The 3D view's tanks turning between recorded directions (test_lv_turn_track.c). */
+int run_lv_turn_track_add(void);
+int run_lv_turn_track_crossings(void);
+int run_lv_turn_track_settle(void);
+int run_lv_turn_track_wrap(void);
+int run_lv_turn_track_turn_back(void);
+int run_lv_turn_track_respawn(void);
+int run_lv_turn_track_seek(void);
+int run_lv_turn_track_chase(void);
 int run_lv_lag_view_rename(void);
 /* The viewer reads log_OverrunStats records and gives the one at the playhead. */
 int run_lv_overrun_read(void);
