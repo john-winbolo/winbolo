@@ -2077,6 +2077,10 @@ typedef struct Options {
                                 the game's view has */
   bool        playAim;    /* in place of the play: the player's tank on the
                              road facing --heading, firing along it */
+  bool        playSmokeRun; /* in place of the play: the player's tank
+                               standing, driving, turning west and stopping,
+                               firing all the while at enemies ahead */
+  bool        holdFire;   /* and with it not firing */
   bool        enemyGiven; /* an enemy tank stands at enemyX, enemyZ */
   bool        enemyBoat;  /* on a boat */
   float       enemyX, enemyZ;
@@ -2238,6 +2242,13 @@ static int usage(void) {
           "       --aim the player's tank on the road facing --heading,\n"
           "       which need not be one of the sixteen frames, firing\n"
           "       twice along it\n"
+          "       --smoke-run the player's tank on open grass standing,\n"
+          "       driving north, turning west on the move, driving on and\n"
+          "       stopping, firing all the while at an enemy standing\n"
+          "       ahead; each frame written prints where the band of\n"
+          "       ground the gun points along falls in the picture (with\n"
+          "       --damage 0=D, the play for the player's own smoke);\n"
+          "       --hold-fire plays it with no shots\n"
           "       --enemy x,z,angle stands one more enemy tank there,\n"
           "       and with --enemy-boat on its boat\n"
           "       --damage N=D[,N=D...] says player N's tank is damaged\n"
@@ -2323,6 +2334,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->syncChunks = false;
   o->groundThreads = -1;
   o->playAim = false;
+  o->playSmokeRun = false;
+  o->holdFire = false;
   o->enemyGiven = false;
   o->enemyBoat = false;
   o->enemyX = o->enemyZ = 0.0f;
@@ -2506,6 +2519,14 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--aim") == 0) {
       o->playAim = true;
+      continue;
+    }
+    if (strcmp(arg, "--smoke-run") == 0) {
+      o->playSmokeRun = true;
+      continue;
+    }
+    if (strcmp(arg, "--hold-fire") == 0) {
+      o->holdFire = true;
       continue;
     }
     if (strcmp(arg, "--chunks") == 0) {
@@ -3390,6 +3411,140 @@ static void curvesLists(float t, screenTanks *tanks, float self[3]) {
   tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
   tanks->pos[0].playerNum = 0;
   tanks->numTanksScreen = 1;
+}
+
+/* Where the --smoke-run play's tank is `t` seconds in and which way it
+ * faces: standing facing north for a second, then north at a tank's speed on
+ * grass, turning left on the move until it faces west, the way the wind
+ * blows the smoke at ultra quality, on west for a second and stopped there.
+ * Its place moves once a game tick, as the lists do. */
+#define SMOKE_RUN_REST  1.0f
+#define SMOKE_RUN_EVERY 0.9f /* seconds between its shots, the first at 0.5 */
+static void smokeRunPose(float t, float pose[3]) {
+  const float speed = 1.4f, straight = 2.0f, turnRate = 1.05f;
+  const float turnTime = 1.5f, after = 1.0f, slice = 0.002f;
+  float x = 47.5f, z = 58.0f, heading = 0.0f;
+  float k = floorf(t / DRIVE_TICK) * DRIVE_TICK;
+  for (float u = 0.0f; u < k; u += slice) {
+    float s = u - SMOKE_RUN_REST, v = 0.0f, turn = 0.0f;
+    if (s > 0.0f && s < straight + turnTime + after) v = speed;
+    if (s >= straight && s < straight + turnTime) turn = -turnRate;
+    heading += turn * slice;
+    x += sinf(heading) * v * slice;
+    z -= cosf(heading) * v * slice;
+  }
+  pose[0] = x;
+  pose[1] = z;
+  pose[2] = heading;
+}
+
+/* A heading in radians as a list's angle, 0..255 clockwise from north. */
+static int smokeRunAngle(float heading) {
+  return (int)floorf(heading * 256.0f / 6.2831853f + 0.5f) & 255;
+}
+
+/* The --smoke-run play: the player's tank on the open grass south of the
+ * road moves as smokeRunPose says and fires along the way it faces every
+ * SMOKE_RUN_EVERY seconds, each shell flying half a second and bursting
+ * where it stops. Two enemy tanks stand still: one north of where it sets
+ * off and one west of where it stops, each a little over four squares ahead
+ * of it; with holdFire it does not fire. self is the player's tank. */
+static void smokeRunLists(float t, bool holdFire, screenTanks *tanks,
+                          struct screenBulletsObj shot[6],
+                          screenBullets *bullets, float self[3]) {
+  static const float kEnemy[2][3] = {{47.5f, 52.5f, 128.0f},
+                                     {40.5f, 53.9f, 64.0f}};
+  int angle, b = 0;
+
+  memset(tanks, 0, sizeof *tanks);
+  memset(shot, 0, 6 * sizeof shot[0]);
+  *bullets = NULL;
+  smokeRunPose(t, self);
+  angle = smokeRunAngle(self[2]);
+  playPlace(&tanks->pos[0].mx, &tanks->pos[0].my, &tanks->pos[0].wx,
+            &tanks->pos[0].wy, self[0] - 0.5f, self[1] - 0.5f);
+  tanks->pos[0].angle = (BYTE)angle;
+  tanks->pos[0].frame = (BYTE)(TANK_SELF_0 + (((angle + 8) / 16) & 15));
+  tanks->pos[0].playerNum = 0;
+  for (int i = 0; i < 2; i++) {
+    int a = (int)kEnemy[i][2];
+    playPlace(&tanks->pos[i + 1].mx, &tanks->pos[i + 1].my,
+              &tanks->pos[i + 1].wx, &tanks->pos[i + 1].wy,
+              kEnemy[i][0] - 0.5f, kEnemy[i][1] - 0.5f);
+    tanks->pos[i + 1].angle = (BYTE)a;
+    tanks->pos[i + 1].frame = (BYTE)(TANK_EVIL_0 + (((a + 8) / 16) & 15));
+    tanks->pos[i + 1].playerNum = (BYTE)(1 + 2 * i);
+  }
+  tanks->numTanksScreen = 3;
+  for (float fired = 0.5f; fired <= t && b < 6 && !holdFire;
+       fired += SMOKE_RUN_EVERY) {
+    float from[3], fx, fz, since = t - fired;
+    int a;
+    BYTE frame;
+    if (since >= 0.5f + 0.4f) continue;
+    smokeRunPose(fired, from);
+    a = smokeRunAngle(from[2]);
+    fx = sinf(from[2]);
+    fz = -cosf(from[2]);
+    if (since < 0.5f) {
+      float run = 0.55f + 7.0f * since;
+      playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+                from[0] + fx * run, from[1] + fz * run);
+      shot[b].frame = (BYTE)(SHELL_DIR0 + (((a + 7) / 16) & 15));
+      shot[b].angle = (BYTE)a;
+      b++;
+      continue;
+    }
+    frame = playBangFrame(since - 0.5f);
+    if (frame == 0) continue;
+    /* Listed by the game pixel at a square's corner, half a square before
+       its middle. */
+    playPlace(&shot[b].mx, &shot[b].my, &shot[b].wx, &shot[b].wy,
+              floorf((from[0] + fx * 4.05f - 0.5f) * 16.0f) / 16.0f,
+              floorf((from[1] + fz * 4.05f - 0.5f) * 16.0f) / 16.0f);
+    shot[b].frame = frame;
+    b++;
+  }
+  for (int i = 0; i < b; i++) {
+    shot[i].next = i + 1 < b ? &shot[i + 1] : NULL;
+  }
+  if (b > 0) *bullets = &shot[0];
+}
+
+static void projectToPixel(const float viewProj[16], Vec3 p, int width,
+                           int height, int *px, int *py);
+
+/* Prints where, in frame k of the --smoke-run play, the band of ground the
+ * gun of the tank at self points along falls in the picture: the corners of
+ * SMOKE_BAND_FROM to SMOKE_BAND_TO squares ahead and SMOKE_BAND_HALF to
+ * each side, a tank's height over the ground, and the line along its middle
+ * a square at a time. A picture with and one without the tank's smoke can
+ * then be compared over the part of the picture a player aims through. */
+#define SMOKE_BAND_FROM 1.0f
+#define SMOKE_BAND_TO   8.0f
+#define SMOKE_BAND_HALF 0.75f
+#define SMOKE_BAND_UP   0.25f
+static void smokeRunBand(int k, const float self[3], const float viewProj[16],
+                         int width, int height) {
+  static const float kCorner[4][2] = {{SMOKE_BAND_FROM, -SMOKE_BAND_HALF},
+                                      {SMOKE_BAND_TO, -SMOKE_BAND_HALF},
+                                      {SMOKE_BAND_TO, SMOKE_BAND_HALF},
+                                      {SMOKE_BAND_FROM, SMOKE_BAND_HALF}};
+  float fx = sinf(self[2]), fz = -cosf(self[2]);
+  printf("band %03d heading %.3f:", k, self[2]);
+  for (int i = 0; i < 4 + 8; i++) {
+    float ahead = i < 4 ? kCorner[i][0] : (float)(i - 3);
+    float side = i < 4 ? kCorner[i][1] : 0.0f;
+    float x = self[0] + fx * ahead - fz * side;
+    float z = self[1] + fz * ahead + fx * side;
+    int px = 0, py = 0;
+    projectToPixel(viewProj,
+                   v3(x, scene3dGroundHeightAt(gHeights, x, z) + SMOKE_BAND_UP,
+                      z),
+                   width, height, &px, &py);
+    printf("%s%d,%d", i == 4 ? " | " : " ", px, py);
+  }
+  printf("\n");
 }
 
 /* The --swamp play: the player's tank sets off on the grass east of the
@@ -4503,6 +4658,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
     } else if (o->playAim) {
       aimLists(t, o->heading, &tanks, shot, &bullets, self);
       lgms = NULL;
+    } else if (o->playSmokeRun) {
+      smokeRunLists(t, o->holdFire, &tanks, shot, &bullets, self);
+      lgms = NULL;
     } else if (o->playPillFire) {
       pillFireLists(t, &tanks, shot, &bullets, self, pillDamage);
       lgms = NULL;
@@ -4617,6 +4775,9 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       ok = (times != NULL || scene3dGpuTargetReadPixels(gpu, target, rgbaOut)) &&
            stbi_write_png(path, o->width, o->height, 4, rgbaOut,
                           o->width * 4) != 0;
+      if (o->playSmokeRun) {
+        smokeRunBand(k, self, frame.viewProj, o->width, o->height);
+      }
     }
     if (times != NULL) {
       Scene3dGpuStats after;

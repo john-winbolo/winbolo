@@ -3718,3 +3718,149 @@ int run_scene3d_entities_own_smoke(void) {
     UT_ASSERT(scene3dOwnSmokeCut(2.0f, 3.0f) == scene3dOwnSmokeCut(2.0f, 1.0f));
     return 0;
 }
+
+/* A point given from a tank at `tank` facing `heading`: `ahead` squares the
+ * way it faces, `side` to its right and `up` over it. */
+static float *ownSmokeAt(float p[3], const float tank[3], float heading,
+                         float ahead, float side, float up) {
+    float fx = sinf(heading), fz = -cosf(heading);
+    p[0] = tank[0] + fx * ahead - fz * side;
+    p[1] = tank[1] + up;
+    p[2] = tank[2] + fz * ahead + fx * side;
+    return p;
+}
+
+/* How the player's own damage smoke is cleared from where the gun points
+ * (scene3dOwnSmokeAimCut), with the eye where the chase camera has it,
+ * behind and over a tank facing each of several ways: smoke on the engine
+ * deck, beside the tank, trailing behind it, high against the sky or behind
+ * the eye is left; smoke risen over the tank or lying on the ground ahead of
+ * the gun is cleared; the band's edges ease, and a bigger puff is cleared
+ * from further off the line. Then a hurt tank's smoke in builds: none of the
+ * player's own is drawn over the band, some of it is still drawn, and
+ * another tank's smoke seen the same way is not cleared. */
+int run_scene3d_entities_own_smoke_aim(void) {
+    static const float kHeadings[4] = { 0.0f, 1.2f, PI_F, -2.0f };
+    float p[3];
+    int h, i;
+
+    for (h = 0; h < 4; h++) {
+        float hd = kHeadings[h];
+        float tank[3] = { 20.5f, 0.3f, 40.5f }, eye[3];
+        float a;
+        ownSmokeAt(eye, tank, hd, -3.4f, 0.0f, 2.85f);
+#define AIM_CUT(ahead, side, up, r) \
+    scene3dOwnSmokeAimCut(eye, tank, hd, ownSmokeAt(p, tank, hd, ahead, side, up), r)
+        UT_ASSERT_MSG(AIM_CUT(-0.3f, 0.0f, 0.35f, 0.3f) == 0.0f,
+                      "heading %.2f: deck smoke cleared", hd);
+        UT_ASSERT_MSG(AIM_CUT(-0.3f, 0.0f, 1.5f, 0.3f) > 0.99f,
+                      "heading %.2f: smoke risen over the tank left", hd);
+        UT_ASSERT(AIM_CUT(-0.3f, 0.2f, 1.1f, 0.3f) > 0.99f);
+        UT_ASSERT(AIM_CUT(4.0f, 0.0f, 0.3f, 0.0f) > 0.99f);
+        UT_ASSERT(AIM_CUT(7.5f, 0.5f, 0.3f, 0.0f) > 0.99f);
+        /* Beside, behind, against the sky, past the band, behind the eye. */
+        UT_ASSERT(AIM_CUT(0.0f, 2.5f, 0.6f, 0.3f) == 0.0f);
+        UT_ASSERT(AIM_CUT(3.0f, -3.0f, 0.3f, 0.3f) == 0.0f);
+        UT_ASSERT(AIM_CUT(-1.5f, 0.0f, 0.6f, 0.3f) == 0.0f);
+        UT_ASSERT(AIM_CUT(-0.3f, 0.0f, 3.5f, 0.3f) == 0.0f);
+        UT_ASSERT(AIM_CUT(14.0f, 0.0f, 0.3f, 0.3f) == 0.0f);
+        UT_ASSERT(AIM_CUT(-5.0f, 0.0f, 1.0f, 0.3f) == 0.0f);
+        /* Halfway across the soft edge, partly cleared. */
+        a = AIM_CUT(4.0f, SCENE3D_OWN_AIM_HALF + 0.5f * SCENE3D_OWN_AIM_SOFT,
+                    SCENE3D_OWN_AIM_UP, 0.0f);
+        UT_ASSERT_MSG(a > 0.3f && a < 0.7f, "heading %.2f: edge %.3f", hd, a);
+        /* A bigger puff reaches the band from further off the line. */
+        UT_ASSERT(AIM_CUT(4.0f, SCENE3D_OWN_AIM_HALF + SCENE3D_OWN_AIM_SOFT + 0.2f,
+                          SCENE3D_OWN_AIM_UP, 0.0f) == 0.0f);
+        UT_ASSERT(AIM_CUT(4.0f, SCENE3D_OWN_AIM_HALF + SCENE3D_OWN_AIM_SOFT + 0.2f,
+                          SCENE3D_OWN_AIM_UP, 0.5f) > 0.2f);
+        /* Never outside 0..1 anywhere round the tank. */
+        for (i = 0; i < 400; i++) {
+            float c = AIM_CUT(-6.0f + 0.05f * (float)i, 0.37f * (float)(i % 9) - 1.5f,
+                              0.02f * (float)(i % 170), 0.4f);
+            UT_ASSERT(c >= 0.0f && c <= 1.0f);
+        }
+        /* An eye no higher than a tank, or a point not a number. */
+        eye[1] = tank[1] + SCENE3D_OWN_AIM_UP;
+        UT_ASSERT(AIM_CUT(4.0f, 0.0f, 0.0f, 0.3f) == 0.0f);
+#undef AIM_CUT
+        ownSmokeAt(eye, tank, hd, -3.4f, 0.0f, 2.85f);
+        ownSmokeAt(p, tank, hd, 4.0f, 0.0f, 0.3f);
+        p[0] = NAN;
+        UT_ASSERT(scene3dOwnSmokeAimCut(eye, tank, hd, p, 0.3f) == 0.0f);
+        p[0] = tank[0];
+        UT_ASSERT(scene3dOwnSmokeAimCut(eye, tank, NAN, p, 0.3f) == 0.0f);
+        UT_ASSERT(scene3dOwnSmokeAimCut(NULL, tank, hd, p, 0.3f) == 0.0f);
+    }
+
+    {
+        /* Builds: the player's own tank, then an enemy, standing at the same
+           place facing north with no armour left, the eye behind and over
+           it as the chase camera has it, a quarter of a turn of the
+           camera's distance further out than the rig's own so the smoke is
+           not thinned for the eye's nearness, at medium and ultra quality. */
+        static const float kAt[1][2] = { { 20.5f, 40.5f } };
+        static const uint8_t kExhaust[3] = { 62, 60, 60 };
+        Scene3dEntityState *es = scene3dEntityStateCreate();
+        OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+        Scene3dPlacement *out = (Scene3dPlacement *)calloc(600, sizeof(*out));
+        float damage[MAX_TANKS];
+        screenTanks tanks;
+        int q, who, k;
+
+        UT_ASSERT(es != NULL && om != NULL && out != NULL);
+        memset(om->tile, GRASS, sizeof(om->tile));
+        scene3dEntitiesSetWallClockIn(es, false);
+        for (i = 0; i < MAX_TANKS; i++) damage[i] = SCENE3D_DAMAGE_UNKNOWN;
+        for (q = 0; q < 2; q++) {
+            for (who = 0; who < 2; who++) {
+                const uint8_t frame = who == 0 ? TANK_SELF_0 : TANK_EVIL_0;
+                const uint8_t player = who == 0 ? 2 : 3;
+                float tank[3] = { kAt[0][0], 0.0f, kAt[0][1] }, eye[3];
+                int count = 0, drawn = 0, over = 0;
+                scene3dEntitiesResetIn(es);
+                scene3dEntitiesSetQualityIn(es, q == 0 ? SCENE3D_QUALITY_MEDIUM
+                                                       : SCENE3D_QUALITY_ULTRA);
+                damage[2] = damage[3] = SCENE3D_DAMAGE_UNKNOWN;
+                damage[player] = 1.0f;
+                scene3dEntitiesSetDamageIn(es, damage, MAX_TANKS);
+                smokeTanks(&tanks, 1, kAt, &frame, &player);
+                for (k = 0; k < 4 * 60; k++) {
+                    int j;
+                    for (j = 0; j < count && j < 600; j++) {
+                        if (out[j].kind == SCENE3D_MODEL_TANK) tank[1] = out[j].pos[1];
+                    }
+                    ownSmokeAt(eye, tank, 0.0f, -3.4f * 1.5f, 0.0f, 2.85f * 1.5f);
+                    scene3dEntitiesSetEyeIn(es, eye);
+                    scene3dEntitiesAdvanceIn(es, 1.0f / 60.0f);
+                    count = scene3dEntitiesBuildIn(es, out, 600, &tanks, NULL,
+                                                   NULL, om, NULL);
+                }
+                for (k = 0; k < count && k < 600; k++) {
+                    if (out[k].kind != SCENE3D_MODEL_PUFF ||
+                        memcmp(out[k].rgba, kExhaust, 3) == 0) {
+                        continue;
+                    }
+                    drawn++;
+                    if (scene3dOwnSmokeAimCut(eye, tank, 0.0f, out[k].pos, 0.0f) >=
+                        0.97f) {
+                        over++;
+                    }
+                }
+                UT_ASSERT_MSG(drawn > 0, "quality %d, %s: no smoke", q,
+                              who == 0 ? "own" : "enemy");
+                if (who == 0) {
+                    UT_ASSERT_MSG(over == 0, "quality %d: %d of %d own puffs over "
+                                  "the band", q, over, drawn);
+                } else {
+                    UT_ASSERT_MSG(over > 0, "quality %d: none of %d enemy puffs "
+                                  "over the band", q, drawn);
+                }
+            }
+        }
+        free(out);
+        free(om);
+        scene3dEntityStateDestroy(es);
+    }
+    return 0;
+}

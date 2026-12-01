@@ -480,6 +480,29 @@ void scene3dEntitiesSetEyeIn(Scene3dEntityState *state, const float eye[3]);
 #define SCENE3D_OWN_SMOKE_CUT_MOST   0.65f /* for a tank with no armour left */
 float scene3dOwnSmokeCut(float distance, float share);
 
+/* How much a puff of the player's own smoke at `puff`, from its damage or,
+ * at ultra quality, out of its gun, is cleared, 0 (not at all) to 1 (gone),
+ * because seen from `eye` it lies over the ground the gun of the tank at
+ * `tank` facing `heading` points along: where the line from the eye through
+ * the puff comes down to a tank's height over the tank's ground,
+ * SCENE3D_OWN_AIM_UP up, from SCENE3D_OWN_AIM_FROM to
+ * SCENE3D_OWN_AIM_TO squares ahead of the tank and SCENE3D_OWN_AIM_HALF
+ * either side of its line, both widened by the puff's `radius` as seen
+ * there, cleared fully inside and eased out over SCENE3D_OWN_AIM_SOFT
+ * squares round it. Smoke on the engine deck, beside the tank, behind it and
+ * high against the sky is left, so a hurt tank still shows it; smoke rising
+ * or drifting into the picture where the player aims, and the gun's smoke
+ * rolled out ahead of it, is cleared, at any distance of the eye. Another
+ * tank's smoke is not. 0 for an eye no higher than that height, a puff at or
+ * above the eye, or any of it not a number. */
+#define SCENE3D_OWN_AIM_FROM 1.0f
+#define SCENE3D_OWN_AIM_TO   9.0f
+#define SCENE3D_OWN_AIM_HALF 0.9f
+#define SCENE3D_OWN_AIM_SOFT 0.6f
+#define SCENE3D_OWN_AIM_UP   0.25f
+float scene3dOwnSmokeAimCut(const float eye[3], const float tank[3],
+                            float heading, const float puff[3], float radius);
+
 /* The damage list for a game, where a player may know of no tank's armour
  * but their own: every entry SCENE3D_DAMAGE_UNKNOWN but player's, which is
  * how much of fullArmour its armour is short of. A player out of range (-1

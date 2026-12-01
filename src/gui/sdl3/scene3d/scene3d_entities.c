@@ -451,6 +451,10 @@ static float tankOnGround(const Scene3dEntityState *es,
 #define FX_HURT_THIN_1   0.22f
 #define FX_HURT_TRAIL    0.30f /* squares a second it is pushed back off the
                                   hull, so it streams behind a moving tank */
+#define FX_PUFF_RADIUS   0.4f  /* about how far a puff of scale 1 reaches
+                                  from its middle; a billow, 1 */
+#define FX_CLEARED       0.97f /* a puff cleared this much from where the
+                                  player aims is not drawn */
 #define FX_OWN_SMOKE_SHRINK 0.45f /* the player's own smoke, thinned by c
                                      with the eye close, is drawn this
                                      times c smaller (scene3dOwnSmokeCut) */
@@ -746,6 +750,7 @@ typedef struct FxPuff {
   bool    hurt;     /* smoke from a damaged tank */
   bool    dust;     /* dust from tracks at ultra quality (SCENE3D_PUFF_DUST) */
   bool    own;      /* and that tank the player's own */
+  bool    ownGun;   /* smoke out of the player's own gun at ultra quality */
   float   share;    /* how hurt that tank was, as fxHurtShare */
   float   thin;     /* 0..1, how far into its fading it was born */
   /* At ultra quality: drawn as a billow of smoke (SCENE3D_PUFF_BILLOW), how
@@ -1431,6 +1436,41 @@ float scene3dOwnSmokeCut(float distance, float share) {
   return close * most;
 }
 
+/* 0 below 0, 1 above 1, eased between. */
+static float fxEase01(float v) {
+  if (!(v > 0.0f)) return 0.0f;
+  if (v > 1.0f) return 1.0f;
+  return v * v * (3.0f - 2.0f * v);
+}
+
+float scene3dOwnSmokeAimCut(const float eye[3], const float tank[3],
+                            float heading, const float puff[3], float radius) {
+  float level, up, at, t, hx, hz, fx, fz, ahead, side, widen, along, across;
+  if (eye == NULL || tank == NULL || puff == NULL) return 0.0f;
+  level = tank[1] + SCENE3D_OWN_AIM_UP;
+  up = eye[1] - level;
+  at = puff[1] - level;
+  /* Seen against the sky, or from no higher than a tank: nothing it hides
+     is ground ahead. */
+  if (!(up > 0.05f) || !(at < up * 0.98f)) return 0.0f;
+  t = up / (up - at);
+  hx = eye[0] + (puff[0] - eye[0]) * t - tank[0];
+  hz = eye[2] + (puff[2] - eye[2]) * t - tank[2];
+  fx = sinf(heading);
+  fz = -cosf(heading);
+  ahead = hx * fx + hz * fz;
+  side = fabsf(hz * fx - hx * fz);
+  widen = radius > 0.0f ? radius * t : 0.0f;
+  along = fxEase01((ahead - (SCENE3D_OWN_AIM_FROM - widen - SCENE3D_OWN_AIM_SOFT)) /
+                   SCENE3D_OWN_AIM_SOFT) *
+          fxEase01((SCENE3D_OWN_AIM_TO + widen + SCENE3D_OWN_AIM_SOFT - ahead) /
+                   SCENE3D_OWN_AIM_SOFT);
+  across = fxEase01((SCENE3D_OWN_AIM_HALF + widen + SCENE3D_OWN_AIM_SOFT - side) /
+                    SCENE3D_OWN_AIM_SOFT);
+  if (!isfinite(along) || !isfinite(across)) return 0.0f;
+  return along * across;
+}
+
 /* Takes the smoke of damaged tanks out of the air: after a pause it would
  * hang where the tanks were, not where they are. */
 static void fxClearHurtSmoke(Scene3dEntityState *es) {
@@ -1875,6 +1915,7 @@ static FxPuff *fxAddPuff(Scene3dEntityState *es,
   p->hurt = false;
   p->dust = false;
   p->own = false;
+  p->ownGun = false;
   p->share = 0.0f;
   p->thin = 0.0f;
   p->billow = false;
@@ -5392,9 +5433,11 @@ static void fxSmokeColumn(Scene3dEntityState *es, const float base[3],
  * muzzle facing the way the gun does: the flash tipped with the barrel, a
  * flash on the ground under it while it is bright and, the moment it fires,
  * dust kicked off the ground and pale smoke rolled forward out of the muzzle
- * and to both sides, slowing and left hanging for two or three seconds. */
+ * and to both sides, slowing and left hanging for two or three seconds.
+ * own is the player's own gun, whose smoke is cleared from where the player
+ * aims as the own tank's damage smoke is. */
 static void fxUltraGun(Scene3dEntityState *es, Scene3dPlacement *p,
-                       float pitch, int stage, bool fired,
+                       float pitch, int stage, bool fired, bool own,
                        const OverviewMap *om, const uint8_t *heights,
                        Scene3dPlacement *out, int maxOut, int *count,
                        Scene3dPlacement *spare) {
@@ -5433,6 +5476,7 @@ static void fxUltraGun(Scene3dEntityState *es, Scene3dPlacement *p,
                           muzzle[2] + fz * along + fx * aside, 0.12f, 0.10f,
                           FX_GUN_SMOKE_LIFE, kGunSmoke);
     f->billow = true;
+    f->ownGun = own;
     f->drift[0] += fx * speed - fz * spread;
     f->drift[2] += fz * speed + fx * spread;
     f->drag = 1.9f;
@@ -6506,8 +6550,10 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
                 sinf(gun[i].pitch) * reach;
     p->pos[2] = gun[i].pos[2] - cosf(gun[i].heading) * reach;
     if (es->ultra) {
-      fxUltraGun(es, p, gun[i].pitch, gun[i].flash, fired, om, heights, out,
-                 maxOut, &count, &spare);
+      fxUltraGun(es, p, gun[i].pitch, gun[i].flash, fired,
+                 gun[i].slot >= 0 &&
+                     (out[gun[i].slot].flags & SCENE3D_ENT_SELF) != 0,
+                 om, heights, out, maxOut, &count, &spare);
     }
   }
   fxDrawPillShots(es, heights, out, maxOut, &count, &spare);
@@ -6855,7 +6901,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
   for (i = 0; i < FX_PUFFS + FX_TRACK_PUFFS; i++) {
     FxPuff *f = &es->puff[i];
     Scene3dPlacement *p;
-    float part, scale;
+    float part, scale, clearing;
     if (!f->used) continue;
     f->age += dt;
     /* A damaged tank's smoke is not had at low quality, even what was in
@@ -6871,6 +6917,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
     f->pos[2] += f->drift[2] * dt;
     part = f->thin + (1.0f - f->thin) * (f->age / f->life);
     scale = f->scale;
+    clearing = 0.0f;
     if (f->own && es->eyeKnown) {
       /* The player's own smoke, with the eye pulled in close behind the
          tank, is drawn further into its fading and smaller, so the view
@@ -6888,12 +6935,23 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
         scale *= 1.0f - FX_OWN_SMOKE_SHRINK * cut;
       }
     }
+    if ((f->own || f->ownGun) && es->eyeKnown && es->selfSeen) {
+      /* Whatever of the player's own smoke, from damage or from the gun,
+         lies over the ground the gun points along is cleared, at any
+         distance of the eye (scene3dOwnSmokeAimCut). */
+      float grown = f->billow ? 1.0f + f->grow * (1.0f - expf(-f->age / 0.7f))
+                              : FX_PUFF_RADIUS;
+      clearing = scene3dOwnSmokeAimCut(es->eye, es->selfPos, es->selfHeading,
+                                       f->pos, scale * grown);
+      part += (1.0f - part) * clearing;
+    }
     if (f->billow) {
       /* Slowing to the wind's pace along the ground, growing quickly at
          first. */
       float keep = expf(-f->drag * dt), stage;
       f->drift[0] = FX_WIND_X * 0.12f + (f->drift[0] - FX_WIND_X * 0.12f) * keep;
       f->drift[2] = FX_WIND_Z * 0.12f + (f->drift[2] - FX_WIND_Z * 0.12f) * keep;
+      if (clearing >= FX_CLEARED) continue;
       stage = part * (float)SCENE3D_BILLOW_STAGES;
       p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
                   SCENE3D_PUFF_BILLOW +
@@ -6906,6 +6964,7 @@ int scene3dEntitiesBuildIn(Scene3dEntityState *state, Scene3dPlacement *out,
       p->scale = scale * (1.0f + f->grow * (1.0f - expf(-f->age / 0.7f)));
       continue;
     }
+    if (clearing >= FX_CLEARED) continue;
     p = fxPlace(out, maxOut, &count, &spare, SCENE3D_MODEL_PUFF,
                 puffStage(part) +
                     (f->dust    ? SCENE3D_PUFF_DUST
