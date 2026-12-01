@@ -49,11 +49,32 @@ extern "C" {
 #include "client_sim.h"  /* ClientSim + lobby getters; ClientLobbySlot */
 #include "client_net.h"  /* clientSimGetConnectState, clientSimNetSendLobbyClaimStart */
 #include "../../minimap_render.h"  /* minimapFromCompressedOwned / MinimapBounds / MINIMAP_OWNER_OFFSIDE */
+#include "../../map_preview_view.h"  /* the preview's 3D picture and its 2D/3D switch */
+#include "../../map_preview_popup.h"  /* mapPreviewPopupStartMenuItems — the menu on a start */
 #include "../../../../bolo/public/client_mappreview.h"  /* MapPreview + start accessors */
 #include "../../../lang.h"  /* langGetText / STR_COMPASS_* / STR_DLGLOBBY_* */
 }
 
 static LobbyMapPreviewState s_mapPreview = {};
+
+/* The preview's 3D picture: a map preview widget kept only for that, its
+ * flat drawing off, since the lobby draws its own flat picture with the
+ * start labels and the claim and drag over it. Made when the preview is
+ * first shown in 3D, given up when it goes back to flat or the lobby
+ * closes. Loaded with the stashed map bytes, again whenever they change,
+ * which their length and CRC tell. */
+static MapPreviewView *s_preview3d = nullptr;
+static Uint32          s_preview3dCrc = 0;
+static int             s_preview3dLen = 0;
+
+static void lobbyPreview3dDrop(void) {
+    if (s_preview3d) {
+        mapPreviewViewDestroy(s_preview3d);
+        s_preview3d = nullptr;
+    }
+    s_preview3dCrc = 0;
+    s_preview3dLen = 0;
+}
 
 /* Lobby slot being dragged across the inline preview, or -1. File scope
  * rather than a local static inside lobbyPreviewInteract because the
@@ -76,6 +97,7 @@ LobbyMapPreviewState *lobbyMapPreview(void) {
 /* The compressed map buffer is owned here, so it has to be released before
  * the struct is overwritten. */
 void lobbyMapPreviewReset(void) {
+    lobbyPreview3dDrop();
     if (s_mapPreview.popupCompressedData) {
         SDL_free(s_mapPreview.popupCompressedData);
     }
@@ -614,22 +636,38 @@ void lobbyDrawPreviewStartOverlay(ClientSim *cs, int myPlayerNum,
  * and shows the arrow cursor and a tooltip saying so; the host keeps every
  * action and is told which team the start is off-side for.
  * Returns true if it consumed the click so the caller skips the zoom popup. */
+static bool lobbyPreviewInteractAt(ClientSim *cs, int myPlayerNum,
+                                   bool effHostMap, int st, bool hov);
+
 bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
                                  ImVec2 imgMin, float innerSize,
                                  int bx0, int by0, int bx1, int by1) {
+    /* The start under the cursor — the click target and the drop target
+     * alike. */
+    int st = lobbyPreviewStartAtScreen(imgMin, innerSize, bx0, by0, bx1, by1,
+                                       ImGui::GetMousePos(), 25.0f);
+    return lobbyPreviewInteractAt(cs, myPlayerNum, effHostMap, st,
+                                  ImGui::IsItemHovered() /* the map Image */);
+}
+
+/* The start whose menu the panel last opened (lobbyPreviewStartMenu). */
+static int s_menuStart = -1;
+#define LOBBY_START_MENU_ID "##lobbyStartMenu"
+
+/* lobbyPreviewInteract's work for start st under the pointer (-1 for
+ * none), hov being whether the pointer is over the picture, in whichever
+ * view the panel shows. */
+static bool lobbyPreviewInteractAt(ClientSim *cs, int myPlayerNum,
+                                   bool effHostMap, int st, bool hov) {
     bool consumed = false;
     /* A spectator owns no slot: it can neither claim a free start nor drag a
      * claimed one. Bail before any click is interpreted as an action. */
     if (clientSimIsSpectator(cs)) return consumed;
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 mp = ImGui::GetMousePos();
-    bool hov = ImGui::IsItemHovered();   /* the map Image (last item) */
-    /* The start under the cursor — the click target and the drop target
-     * alike — and whether the team side of the player being placed rejects
-     * it: the dragged player during a drag, the viewer otherwise. Only the
-     * host may put anyone on such a start. */
-    int  st          = lobbyPreviewStartAtScreen(imgMin, innerSize, bx0, by0, bx1, by1,
-                                                 mp, 25.0f);
+    /* Whether the team side of the player being placed rejects the start:
+     * the dragged player during a drag, the viewer otherwise. Only the host
+     * may put anyone on such a start. */
     int  subject     = (s_miniDragHolder >= 0) ? s_miniDragHolder : myPlayerNum;
     bool offSide     = st >= 1 && lobbyStartOffSide(cs, lobbySlotTeam(cs, subject),
                                                     lobbyStartSideMask(st));
@@ -702,6 +740,14 @@ bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
     bool blocked = dropBlocked && !iHold;
     ImGui::SetMouseCursor(blocked ? ImGuiMouseCursor_Arrow : ImGuiMouseCursor_Hand);
     if (offSide) offSideTooltip();
+    /* A right click opens the start's menu, as on the zoomed popup's map:
+     * the host on any start, a holder on a start they hold. */
+    if (st >= 1 && (effHostMap || iHold) &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        s_menuStart = st;
+        ImGui::OpenPopup(LOBBY_START_MENU_ID);
+        consumed = true;
+    }
     /* On press: a free start under the cursor → claim it for yourself; a
      * start you hold → begin a manual drag-to-move. With shared starts on,
      * a start somebody else holds is one you may join: a non-host joins on
@@ -710,7 +756,7 @@ bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
      * Every one of those consumes the click so the zoom popup doesn't open,
      * as does a press on a start you cannot take, so that it does nothing
      * at all. */
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (st >= 1 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (blocked) {
             consumed = true;
         } else if (st >= 1 && holder < 0 && myPlayerNum >= 0) {
@@ -732,6 +778,18 @@ bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
     return consumed;
 }
 
+
+
+void lobbyPreviewStartMenu(ClientSim *cs, int myPlayerNum, bool effHostMap) {
+    if (!ImGui::BeginPopup(LOBBY_START_MENU_ID)) return;
+    int st = s_menuStart;
+    bool known = st >= 1 && st <= (int)s_mapPreview.startCount;
+    mapPreviewPopupStartMenuItems(cs, st, clientSimIsSpectator(cs) ? -1 : myPlayerNum,
+                                  effHostMap, known,
+                                  known ? lobbyStartSideMask(st) : 0);
+    ImGui::EndPopup();
+}
+
 /* Build a 256x256 RGBA minimap from compressed map data.
  * Returns an SDL_Texture* or NULL on failure.
  * bounds is filled with the bounding box of non-sea terrain. */
@@ -750,4 +808,115 @@ SDL_Texture *lobbyBuildMapPreview(SDL_Renderer *renderer,
         bounds->maxY = mb.maxY;
     }
     return tex;
+}
+
+/* 1-based start whose square's middle, as the last 3D picture shows it at
+ * (boxMin, boxSize), is within radiusPx of pt, or -1: the 3D picture's
+ * lobbyPreviewStartAtScreen. */
+static int lobbyPreviewStartAt3d(ImVec2 boxMin, float boxSize, ImVec2 pt,
+                                 float radiusPx) {
+    if (s_preview3d == nullptr || s_mapPreview.startCount == 0) return -1;
+    int texW = 0, texH = 0;
+    mapPreviewViewGetTextureSize(s_preview3d, &texW, &texH);
+    if (texW <= 0 || texH <= 0) return -1;
+    float kx = boxSize / (float)texW, ky = boxSize / (float)texH;
+    int best = -1;
+    float bestD2 = 0.0f;
+    float r2 = radiusPx * radiusPx;
+    for (int i = 1; i <= (int)s_mapPreview.startCount; i++) {
+        if (s_mapPreview.startCompassId[i] == 0) continue;  /* not on the map */
+        float tx, ty;
+        if (!mapPreviewViewWorldToScreen(s_preview3d, s_mapPreview.startMapX[i],
+                                         s_mapPreview.startMapY[i], &tx, &ty)) {
+            continue;
+        }
+        float fx = boxMin.x + tx * kx, fy = boxMin.y + ty * ky;
+        if (fx < boxMin.x || fy < boxMin.y || fx > boxMin.x + boxSize ||
+            fy > boxMin.y + boxSize) {
+            continue;
+        }
+        float ex = fx - pt.x, ey = fy - pt.y, d2 = ex * ex + ey * ey;
+        if (d2 > r2) continue;
+        if (best < 0 || d2 < bestD2) { best = i; bestD2 = d2; }
+    }
+    return best;
+}
+
+/* The preview in 3D over the square box at boxMin, boxSize on a side, when
+ * the player has chosen 3D and its first frames are built: the picture, the
+ * starts picked on it as on the flat picture (lobbyPreviewInteract: a click
+ * on a ring takes the start, a press on a held one drags its holder, a
+ * right click opens its menu), the press elsewhere that turns, moves and
+ * zooms the camera, and in *clicked a click that did none of those. False,
+ * with nothing drawn, while the flat picture is the one to show. */
+bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
+                        SDL_Renderer *renderer, ImVec2 boxMin, float boxSize,
+                        bool *clicked) {
+    /* A press the start picking took, so its release opens no popup. */
+    static bool s_pressTaken = false;
+    *clicked = false;
+    const BYTE *data = s_mapPreview.popupCompressedData;
+    int len = s_mapPreview.popupCompressedLen;
+    if (!mapPreviewViewWants3d() || data == nullptr || len <= 0 ||
+        renderer == nullptr || boxSize < 16.0f) {
+        if (!mapPreviewViewWants3d()) lobbyPreview3dDrop();
+        return false;
+    }
+    if (!s_preview3d) {
+        s_preview3d = mapPreviewViewCreate();
+        if (!s_preview3d) return false;
+        mapPreviewViewSetDrawFlat(s_preview3d, false);
+    }
+    Uint32 crc = SDL_crc32(0, data, (size_t)len);
+    if (crc != s_preview3dCrc || len != s_preview3dLen) {
+        mapPreviewViewLoadCompressed(s_preview3d, data, len);
+        s_preview3dCrc = crc;
+        s_preview3dLen = len;
+    }
+    uint8_t owners[MAX_STARTS];
+    int nOwn = lobbyComputeStartOwners(cs, myPlayerNum, owners, MAX_STARTS, NULL);
+    mapPreviewViewSetStartOwners(s_preview3d, nOwn > 0 ? owners : NULL, nOwn);
+    mapPreviewViewRenderOffscreen(s_preview3d, renderer, (int)boxSize,
+                                  (int)boxSize);
+    SDL_Texture *tex = mapPreviewViewGetTexture(s_preview3d);
+    if (!mapPreviewViewIs3d(s_preview3d) || tex == nullptr) return false;
+    ImVec2 size(boxSize, boxSize);
+    ImGui::SetCursorScreenPos(boxMin);
+    ImGui::Image((ImTextureID)tex, size);
+    ImGui::SetCursorScreenPos(boxMin);
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::InvisibleButton("##lobbyPreview3d", size);
+    bool hovered = ImGui::IsItemHovered();
+    /* The start under the pointer, by the same catch as the flat picture's:
+     * a press there is the start's, never the camera's. */
+    int st = hovered ? lobbyPreviewStartAt3d(boxMin, boxSize,
+                                             ImGui::GetMousePos(), 25.0f)
+                     : -1;
+    bool rightClick = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
+    bool taken = lobbyPreviewInteractAt(cs, myPlayerNum, effHostMap, st,
+                                        hovered);
+    if (taken) s_pressTaken = true;
+    /* The camera takes the press only off a start: a left press on a ring
+     * is no drag of the ground, and a right click that opened a start's
+     * menu starts no turn. */
+    MapPreviewInputOpts opts = { st < 1, true, true, false };
+    bool cameraHovered = hovered && !(taken && rightClick);
+    /* HandleInput reads the InvisibleButton as the last item; the picking
+     * above adds none. */
+    mapPreviewViewHandleInput(s_preview3d, cameraHovered, &opts);
+    *clicked = mapPreviewViewTakeClick(s_preview3d) && !s_pressTaken;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        s_pressTaken = false;
+    }
+    lobbyPreviewStartMenu(cs, myPlayerNum, effHostMap);
+    return true;
+}
+
+/* The 2D/3D switch over the same box, in either view. True when the pointer
+ * is on it, so a click there opens nothing else. */
+bool lobbyPreview3dSwitch(ImVec2 boxMin, float boxSize) {
+    /* Top right: the compass rose has the top-left corner. */
+    return mapPreviewViewDrawControlsAt(s_preview3d, boxMin.x, boxMin.y,
+                                        boxSize, boxSize, true);
 }

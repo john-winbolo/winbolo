@@ -106,6 +106,17 @@ struct ClientSim;
 void mapPreviewPopupSetStartPicker(struct ClientSim *cs, int myPlayerNum,
                                    bool effectiveHost);
 
+/* The menu on a start (1-based) the popup's map opens on a right click,
+ * for a caller to draw inside its own ImGui::BeginPopup: for each holder
+ * the viewer may act for (the host for anyone, a player for themselves)
+ * Team side and Unassign, then for the host the list of connected players
+ * to put on it, each one whose team side rejects the start marked so.
+ * sideMask is the start's side mask (startSideMaskFor) and haveMask
+ * whether it is known. Closes the popup after a choice. The lobby's own
+ * map panel opens the same menu. */
+void mapPreviewPopupStartMenuItems(struct ClientSim *cs, int start, int mySlot,
+                                   bool host, bool haveMask, BYTE sideMask);
+
 /* Call on dialog exit to free all resources. */
 void mapPreviewPopupDestroy(void);
 

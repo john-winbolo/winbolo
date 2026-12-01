@@ -658,6 +658,18 @@ bool lobbyDrawPreviewCompass(ClientSim *cs, bool effHostMap,
 bool lobbyPreviewInteract(ClientSim *cs, int myPlayerNum, bool effHostMap,
                           ImVec2 imgMin, float innerSize,
                           int bx0, int by0, int bx1, int by1);
+/* The menu a right click on a start opens in lobbyPreviewInteract, as the
+ * zoomed popup's map has (mapPreviewPopupStartMenuItems). Call it once a
+ * frame after the flat picture's items, in the same window. */
+void lobbyPreviewStartMenu(ClientSim *cs, int myPlayerNum, bool effHostMap);
+/* The preview in 3D (the player's choice, where it can be drawn) over the
+ * square box at boxMin, with the starts picked on it as on the flat
+ * picture, and the 2D/3D switch over it in either view; see
+ * lobby_map_preview.cpp. */
+bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
+                        SDL_Renderer *renderer, ImVec2 boxMin, float boxSize,
+                        bool *clicked);
+bool lobbyPreview3dSwitch(ImVec2 boxMin, float boxSize);
 SDL_Texture *lobbyBuildMapPreview(SDL_Renderer *renderer,
                                   const BYTE *compressedData, int dataLen,
                                   LobbyMapBounds *bounds,

@@ -1,0 +1,519 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Map Preview 3D
+ *Filename:      map_preview_3d.c
+ *Purpose:
+ *  See map_preview_3d.h. Hosted as the map editor's 3D
+ *  view and the menu's background game are: the map as
+ *  overview memory handed to scene3dViewRenderParts, the
+ *  tile sheet and the skin's models synced each frame, the
+ *  camera set from a free camera of its own.
+ *********************************************************/
+
+#include "map_preview_3d.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "global.h"
+#include "overview_types.h"
+
+#include "../gamefront.h"
+#include "mapview.h"
+#include "sdl3draw.h"
+#include "tileloader.h"
+#include "scene3d/scene3d_view.h"
+#include "scene3d/scene3d_view_parts.h"
+#include "scene3d_skin_host.h"
+
+/* The tile sheet is built this many times the game's 16 pixel tile, as the
+ * menu's background game builds it. */
+#define PREVIEW3D_SHEET_SCALE 2
+/* The most frames a new map's first picture waits for the ground and the
+ * models to stop changing, once all of its ground is built, before it is
+ * handed out anyway; and how many frames running they must have stayed the
+ * same. */
+#define PREVIEW3D_SETTLE_MAX  60
+#define PREVIEW3D_SETTLED     3
+/* The view builds a chunk of ground in the frame that first draws it, and
+ * a whole map is every chunk at once: far too much for one frame. So the
+ * preview's view builds new ground for no more than this long a frame
+ * (scene3dViewSetBuildBudget) and the rest in the frames after, while the
+ * host shows its flat picture. */
+#define PREVIEW3D_BUILD_MS    6.0f
+/* A still picture is drawn again only this often: the camera has not moved
+ * for PREVIEW3D_STILL_MS (the view eases it for a moment after each move)
+ * and the size, tiles, skin and quality are what they were. A preview sits
+ * in a dialog for as long as the player reads it, and a whole map is far
+ * more to draw than the game's own view ever is. */
+#define PREVIEW3D_STILL_MS         1500u
+#define PREVIEW3D_STILL_REDRAW_MS  500u
+
+struct MapPreview3d {
+  Scene3dView    *view;
+  SDL_Renderer   *viewRenderer;
+  /* The view being made on a thread of its own (makeView): its shaders and
+   * pipelines take long enough to build that the whole window would stop
+   * for them. madeDone is set by the thread once made holds its result. */
+  SDL_Thread     *maker;
+  SDL_AtomicInt   madeDone;
+  Scene3dView    *made;
+  SDL_GPUDevice  *makerDevice;
+  SDL_Renderer   *makerRenderer;
+  bool            making;
+  Uint64          makerNs;
+  Scene3dSkinHost skin;
+  bool            haveTiles;
+  unsigned int    tilesGen;
+  Uint64          lastNs;
+
+  OverviewMap    *map;
+  uint8_t        *heights;
+  bool            haveHeights;
+  bool            haveMap;
+  bool            mapNew;      /* the view has not drawn this map yet */
+  int             box[4];
+
+  MapPreviewCam   cam;
+  int             framedW, framedH;
+
+  /* The first picture of a map: frames drawn so far while ground was still
+   * being built and once it was all built, the counts of the last one to
+   * tell when the ground and models have stopped coming in, and whether it
+   * has been handed out. */
+  int             buildFrames;
+  int             settleFrames;
+  int             lastChunks, lastModels, sameFrames;
+  bool            ready;
+  Uint64          mapGivenNs;
+  float           firstMs, longestMs;
+
+  bool            havePicture;
+  /* The last picture and what it was drawn from, to tell a still one. */
+  SDL_Texture    *lastTex;
+  int             lastW, lastH;
+  Scene3dFreeCam  lastCam;
+  int             lastQuality;
+  bool            lastTiles;
+  unsigned int    lastTilesGen;
+  uint64_t        lastSkinSerial;
+  Uint64          movedNs, drawnNs;
+};
+
+/* A device the preview's view could not be made on, so it is not tried on
+ * every frame. */
+static SDL_GPUDevice *s_failedDevice = NULL;
+
+bool mapPreview3dCanDraw(void) {
+  if (!sdl3DrawScene3dMayBeAvailable()) {
+    return false;
+  }
+  SDL_GPUDevice *device = sdl3DrawGetGpuDevice();
+  return device != NULL && device != s_failedDevice;
+}
+
+MapPreview3d *mapPreview3dCreate(void) {
+  MapPreview3d *p = calloc(1, sizeof *p);
+  if (p == NULL) {
+    return NULL;
+  }
+  mapPreviewCamInit(&p->cam);
+  return p;
+}
+
+/* Waits for a view being made and gives it up. */
+static void dropMaker(MapPreview3d *p) {
+  if (!p->making) {
+    return;
+  }
+  if (p->maker != NULL) {
+    SDL_WaitThread(p->maker, NULL);
+    p->maker = NULL;
+  }
+  p->making = false;
+  scene3dViewDestroy(p->made);
+  p->made = NULL;
+}
+
+void mapPreview3dRelease(MapPreview3d *p) {
+  if (p == NULL) {
+    return;
+  }
+  /* A view still being made is left to finish, for the next picture to
+     take or mapPreview3dDestroy to give up: waiting here would stop the
+     window for as long as the making would have. One already made goes. */
+  if (p->making && SDL_GetAtomicInt(&p->madeDone) != 0) {
+    dropMaker(p);
+  }
+  scene3dViewDestroy(p->view);
+  p->view = NULL;
+  p->viewRenderer = NULL;
+  scene3dSkinHostRelease(&p->skin);
+  p->haveTiles = false;
+  p->lastNs = 0;
+  p->havePicture = false;
+  p->lastTex = NULL;
+  /* The next view draws the map from the start. */
+  p->mapNew = p->haveMap;
+  p->ready = false;
+  p->settleFrames = 0;
+  p->buildFrames = 0;
+  p->sameFrames = 0;
+}
+
+void mapPreview3dDestroy(MapPreview3d *p) {
+  if (p == NULL) {
+    return;
+  }
+  mapPreview3dRelease(p);
+  dropMaker(p);
+  free(p->map);
+  free(p->heights);
+  free(p);
+}
+
+void mapPreview3dSetMap(MapPreview3d *p, const OverviewMap *map,
+                        const uint8_t *heights, const int box[4]) {
+  if (p == NULL || map == NULL) {
+    return;
+  }
+  if (p->map == NULL) {
+    p->map = malloc(sizeof *p->map);
+  }
+  if (p->heights == NULL) {
+    p->heights = malloc(MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+  }
+  if (p->map == NULL || p->heights == NULL) {
+    p->haveMap = false;
+    return;
+  }
+  unsigned generation = p->haveMap ? p->map->generation : 0;
+  memcpy(p->map, map, sizeof *p->map);
+  /* A new generation makes the view look at every square again. */
+  p->map->generation = generation + 1;
+  p->map->seenCount = MAP_ARRAY_SIZE * MAP_ARRAY_SIZE;
+  p->haveHeights = heights != NULL;
+  if (heights != NULL) {
+    memcpy(p->heights, heights, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+  } else {
+    memset(p->heights, 0, MAP_ARRAY_SIZE * MAP_ARRAY_SIZE);
+  }
+  for (int i = 0; i < 4; i++) {
+    p->box[i] = box != NULL ? box[i] : (i < 2 ? 0 : MAP_ARRAY_SIZE - 1);
+  }
+  p->haveMap = true;
+  p->mapNew = true;
+  p->ready = false;
+  p->settleFrames = 0;
+  p->buildFrames = 0;
+  p->sameFrames = 0;
+  p->firstMs = p->longestMs = 0.0f;
+  p->mapGivenNs = SDL_GetTicksNS();
+  /* A new map is seen whole, from the south, whatever was done to the last
+     one's camera. */
+  p->cam.moved = false;
+  p->framedW = p->framedH = 0;
+}
+
+bool mapPreview3dHasMap(const MapPreview3d *p) {
+  return p != NULL && p->haveMap;
+}
+
+MapPreviewCam *mapPreview3dCamera(MapPreview3d *p) {
+  return p != NULL ? &p->cam : NULL;
+}
+
+/* Hands the view the tile sheet, for the classic-tiles ground setting, and
+ * the active skin's models and colours. */
+static void syncTiles(MapPreview3d *p) {
+  unsigned int gen = sdl3DrawGetTilesGeneration();
+  scene3dSkinHostSync(&p->skin, p->view, "map preview");
+  if (p->haveTiles && p->tilesGen == gen) {
+    return;
+  }
+  p->haveTiles = true;
+  p->tilesGen = gen;
+  SDL_Surface *sheet = tileLoaderBuildSheet(16 * PREVIEW3D_SHEET_SCALE);
+  if (sheet == NULL) {
+    return;
+  }
+  SDL_Surface *rgba = SDL_ConvertSurface(sheet, SDL_PIXELFORMAT_RGBA32);
+  SDL_DestroySurface(sheet);
+  if (rgba == NULL) {
+    return;
+  }
+  uint8_t *pixels = SDL_malloc((size_t)rgba->w * (size_t)rgba->h * 4);
+  if (pixels != NULL) {
+    for (int y = 0; y < rgba->h; y++) {
+      SDL_memcpy(pixels + (size_t)y * (size_t)rgba->w * 4,
+                 (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+                 (size_t)rgba->w * 4);
+    }
+    mapViewInit();
+    scene3dViewSetTileSheet(p->view, pixels, rgba->w, rgba->h, mapViewPosX,
+                            mapViewPosY, PREVIEW3D_SHEET_SCALE);
+    SDL_free(pixels);
+  }
+  SDL_DestroySurface(rgba);
+}
+
+static int SDLCALL makerMain(void *data) {
+  MapPreview3d *p = (MapPreview3d *)data;
+  p->made = scene3dViewCreate(p->makerDevice, p->makerRenderer);
+  SDL_SetAtomicInt(&p->madeDone, 1);
+  return 0;
+}
+
+/* Starts making a view for renderer on a thread of its own; made here and
+ * now where no thread can be had. */
+static void startMaker(MapPreview3d *p, SDL_Renderer *renderer) {
+  p->makerDevice = sdl3DrawGetGpuDevice();
+  p->makerRenderer = renderer;
+  p->made = NULL;
+  p->makerNs = SDL_GetTicksNS();
+  SDL_SetAtomicInt(&p->madeDone, 0);
+  p->making = true;
+  p->maker = SDL_CreateThread(makerMain, "map preview 3D", p);
+  if (p->maker == NULL) {
+    makerMain(p);
+  }
+}
+
+/* Takes the view the maker made, once it is done: true when there is one,
+ * made for this renderer on the window's device as it is now. */
+static bool takeMade(MapPreview3d *p, SDL_Renderer *renderer) {
+  if (SDL_GetAtomicInt(&p->madeDone) == 0) {
+    return false;
+  }
+  if (p->maker != NULL) {
+    SDL_WaitThread(p->maker, NULL);
+    p->maker = NULL;
+  }
+  p->making = false;
+  Scene3dView *view = p->made;
+  p->made = NULL;
+  if (view == NULL) {
+    s_failedDevice = p->makerDevice;
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "map preview: the 3D view could not be made on this device");
+    return false;
+  }
+  if (p->makerRenderer != renderer || p->makerDevice != sdl3DrawGetGpuDevice()) {
+    /* Made for a window that has since gone. */
+    scene3dViewDestroy(view);
+    return false;
+  }
+  mapPreview3dRelease(p);
+  p->view = view;
+  p->viewRenderer = renderer;
+  SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+               "map preview 3D: view made on its own thread in %.1f ms",
+               (double)(SDL_GetTicksNS() - p->makerNs) / 1.0e6);
+  return true;
+}
+
+/* Makes the view on the window's GPU device, once per renderer. Its shaders
+ * and pipelines take long enough to build that the whole window would stop
+ * for them, so it is made on a thread of its own, as SDL's GPU device
+ * allows, and until it is there no picture is drawn: the host shows its
+ * flat one. True once there is a view to draw with. */
+static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
+  if (p->view != NULL && p->viewRenderer == renderer) {
+    return true;
+  }
+  if (!p->making) {
+    if (!mapPreview3dCanDraw()) {
+      return false;
+    }
+    startMaker(p, renderer);
+  }
+  if (!takeMade(p, renderer)) {
+    return false;
+  }
+  scene3dSkinHostForget(&p->skin);
+  scene3dViewSetFocusFirst(p->view, true);
+  scene3dViewSetOffTank(p->view, true);
+  scene3dViewSetShake(p->view, false);
+  /* Clouds and birds would only hide the map a preview is for. */
+  scene3dViewSetClouds(p->view, false);
+  scene3dViewSetBirds(p->view, false);
+  scene3dViewSetHurtSmoke(p->view, false);
+  scene3dViewSetBaseBeams(p->view, false);
+  scene3dViewSetMarkedPlayer(p->view, SCENE3D_VIEW_MARK_NONE);
+  scene3dViewSetHoverSquare(p->view, -1, -1);
+  scene3dViewSetBuildBudget(p->view, PREVIEW3D_BUILD_MS);
+  p->mapNew = p->haveMap;
+  return true;
+}
+
+/* The player's quality, held to high: ultra's chimney smoke and lights from
+   blasts are for a game, and a preview may sit beside one. */
+static int previewQuality(void) {
+  int q = gameFrontView3dQuality;
+  if (q < SCENE3D_VIEW_QUALITY_LOW) q = SCENE3D_VIEW_QUALITY_LOW;
+  if (q > SCENE3D_VIEW_QUALITY_HIGH) q = SCENE3D_VIEW_QUALITY_HIGH;
+  return q;
+}
+
+SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
+                                int w, int h) {
+  if (p == NULL || renderer == NULL || !p->haveMap || w < 1 || h < 1 ||
+      !makeView(p, renderer)) {
+    return NULL;
+  }
+  if (p->mapNew) {
+    /* Nothing built for another map is kept. */
+    scene3dViewReset(p->view);
+    scene3dViewSetOffTank(p->view, true);
+    p->mapNew = false;
+    p->lastNs = 0;
+  }
+  if (w != p->framedW || h != p->framedH) {
+    mapPreviewCamFrame(&p->cam, p->box[0], p->box[1], p->box[2], p->box[3],
+                       (float)w, (float)h);
+    p->framedW = w;
+    p->framedH = h;
+  }
+  syncTiles(p);
+
+  Uint64 now = SDL_GetTicksNS();
+  if (p->ready && p->lastTex != NULL) {
+    bool same = w == p->lastW && h == p->lastH &&
+                memcmp(&p->cam.cam, &p->lastCam, sizeof p->lastCam) == 0 &&
+                previewQuality() == p->lastQuality &&
+                gameFrontView3dTiles == p->lastTiles &&
+                p->tilesGen == p->lastTilesGen &&
+                p->skin.serial == p->lastSkinSerial;
+    if (!same) {
+      p->movedNs = now;
+    } else if (now - p->movedNs > (Uint64)PREVIEW3D_STILL_MS * 1000000u &&
+               now - p->drawnNs < (Uint64)PREVIEW3D_STILL_REDRAW_MS * 1000000u) {
+      return p->lastTex;
+    }
+  }
+  float dt = (p->lastNs == 0) ? 0.0f : (float)(now - p->lastNs) / 1.0e9f;
+  if (dt > 0.25f) dt = 0.25f;
+  p->lastNs = now;
+
+  scene3dViewSetGroundTiles(p->view, gameFrontView3dTiles);
+  scene3dViewSetQuality(p->view, previewQuality());
+  scene3dViewSetSlide(p->view, p->cam.cam.slide);
+  scene3dViewSetZoom(p->view, p->cam.cam.zoom);
+  scene3dViewSetFocus(p->view, p->cam.cam.x, p->cam.cam.y, p->cam.cam.heading);
+
+  Scene3dViewParts parts;
+  memset(&parts, 0, sizeof parts);
+  parts.map = p->map;
+  parts.heights = p->haveHeights ? p->heights : NULL;
+  Uint64 began = SDL_GetTicksNS();
+  SDL_Texture *tex = scene3dViewRenderParts(p->view, &parts, w, h, dt);
+  float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
+  if (tex == NULL) {
+    return NULL;
+  }
+  p->havePicture = true;
+  if (!p->ready) {
+    /* Handed out once the ground in the picture is all built and some
+       frames running drew the same ground and models: what the frames
+       before built is all there. */
+    int chunks = 0, models = 0;
+    scene3dViewStats(p->view, NULL, &chunks, &models);
+    if (frameMs > p->longestMs) p->longestMs = frameMs;
+    if (scene3dViewChunksWaiting(p->view) > 0) {
+      p->buildFrames++;
+      p->sameFrames = 0;
+      p->lastChunks = chunks;
+      p->lastModels = models;
+      return NULL;
+    }
+    p->settleFrames++;
+    if (p->settleFrames > 1 && chunks == p->lastChunks &&
+        models == p->lastModels) {
+      p->sameFrames++;
+    } else {
+      p->sameFrames = 0;
+    }
+    p->lastChunks = chunks;
+    p->lastModels = models;
+    if (p->sameFrames >= PREVIEW3D_SETTLED ||
+        p->settleFrames >= PREVIEW3D_SETTLE_MAX) {
+      p->ready = true;
+      p->movedNs = now;
+      p->firstMs = (float)(SDL_GetTicksNS() - p->mapGivenNs) / 1.0e6f;
+      SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION,
+                   "map preview 3D: first picture %d x %d after %.1f ms over "
+                   "%d frames, longest frame %.1f ms, %d chunks, %d models",
+                   w, h, (double)p->firstMs, p->buildFrames + p->settleFrames,
+                   (double)p->longestMs, chunks, models);
+    } else {
+      return NULL;
+    }
+  }
+  SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+  p->lastTex = tex;
+  p->lastW = w;
+  p->lastH = h;
+  p->lastCam = p->cam.cam;
+  p->lastQuality = previewQuality();
+  p->lastTiles = gameFrontView3dTiles;
+  p->lastTilesGen = p->tilesGen;
+  p->lastSkinSerial = p->skin.serial;
+  p->drawnNs = now;
+  return tex;
+}
+
+bool mapPreview3dDragGround(MapPreview3d *p, float ax, float ay, float bx,
+                            float by) {
+  if (p == NULL || p->view == NULL || !p->havePicture) {
+    return false;
+  }
+  float fx = 0.0f, fy = 0.0f, tx = 0.0f, ty = 0.0f;
+  if (!scene3dViewPickPoint(p->view, ax, ay, &fx, &fy) ||
+      !scene3dViewPickPoint(p->view, bx, by, &tx, &ty)) {
+    return false;
+  }
+  Scene3dFreeCamRules rules;
+  mapPreviewCamRules(&rules);
+  scene3dFreeCamMoveBy(&p->cam.cam, &rules, fx, fy, tx, ty);
+  p->cam.moved = true;
+  return true;
+}
+
+bool mapPreview3dProject(const MapPreview3d *p, float mapX, float mapY,
+                         float lift, float *sx, float *sy) {
+  if (p == NULL || p->view == NULL || !p->havePicture) {
+    return false;
+  }
+  return scene3dViewProject(p->view, mapX, mapY, lift, sx, sy);
+}
+
+bool mapPreview3dPick(const MapPreview3d *p, float px, float py, int *mapX,
+                      int *mapY) {
+  if (p == NULL || p->view == NULL || !p->havePicture) {
+    return false;
+  }
+  return scene3dViewPickSquare(p->view, px, py, mapX, mapY);
+}
+
+void mapPreview3dFirstPictureMs(const MapPreview3d *p, float *totalMs,
+                                float *longestFrameMs) {
+  if (totalMs != NULL) *totalMs = p != NULL ? p->firstMs : 0.0f;
+  if (longestFrameMs != NULL) *longestFrameMs = p != NULL ? p->longestMs : 0.0f;
+}

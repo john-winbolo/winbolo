@@ -3016,6 +3016,9 @@ bool mapChooserRender(MapChooserState *state, SDL_Renderer *renderer,
             bool hovered = ImGui::IsItemHovered();
             MapPreviewInputOpts opts = { true, true, true, false };
             mapPreviewViewHandleInput(state->previewView, hovered, &opts);
+            /* The 2D/3D switch, top-left, clear of the maximise button. */
+            mapPreviewViewDrawControls(state->previewView, imgPos.x, imgPos.y,
+                                       availW, availH);
 
             /* Zoom-level indicator — bottom-right corner of the
              * preview image. Drawn as an overlay so it doesn't

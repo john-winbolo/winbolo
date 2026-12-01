@@ -119,6 +119,12 @@ SDL_Texture *sdl3DrawWrapGpuTexture(SDL_GPUTexture *colour, int width,
    the first 3D frame has been drawn. */
 struct Scene3dView;
 bool sdl3DrawScene3dAvailable(void);
+/* The same answer without making the view to find out: false where there is
+   no GPU renderer or the view has been tried and could not be made, true
+   otherwise. For a host that makes a view of its own and learns from that
+   whether it can be made (a map preview), so the game's own view is not
+   made, and the window held up for its shaders, just to ask. */
+bool sdl3DrawScene3dMayBeAvailable(void);
 /* Why the 3D view is not available. NEXT_START: the window has the plain
    renderer and the GPU one was not asked for, so a start with the 3D setting
    on can bring it. NEVER: the GPU renderer was tried at this start and could

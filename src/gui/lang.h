@@ -3789,6 +3789,15 @@
  * of parts. */
 #define STR_LV_SLOW_TICK_PART_SEP                4002
 #define STR_LV_SLOW_TICK_PARTS_END               4003
+/* The switch in the corner of a map preview between the flat map and the
+ * map in 3D, its tooltips, the reset button shown in 3D, and why the switch
+ * cannot be used. */
+#define STR_MAPPREVIEW_TO_3D_TIP                 4004
+#define STR_MAPPREVIEW_TO_2D_TIP                 4005
+#define STR_MAPPREVIEW_RESET                     4006
+#define STR_MAPPREVIEW_RESET_TIP                 4007
+#define STR_MAPPREVIEW_3D_NEXT_START             4008
+#define STR_MAPPREVIEW_3D_NEVER                  4009
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

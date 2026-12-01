@@ -5681,6 +5681,11 @@ int run_scene3d_handover(void);
 /* What the mouse and the keys do to the 3D view's free camera, by each
  * host's rules (test_scene3d_freecam.c). */
 int run_scene3d_freecam(void);
+/* A map preview's 3D camera and the 2D/3D choice every preview shares
+ * (test_map_preview_cam.c). */
+int run_map_preview_cam_fit(void);
+int run_map_preview_cam_reset(void);
+int run_map_preview_mode_prefs(void);
 /* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */

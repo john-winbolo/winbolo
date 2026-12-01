@@ -1202,6 +1202,8 @@ static void lobbyChooseMapRenderMaximizedWindow(ClientSim *cs,
             MapPreviewInputOpts opts = { true, true, true, false };
             mapPreviewViewHandleInput(activeChooser->previewView,
                                        hovered, &opts);
+            mapPreviewViewDrawControls(activeChooser->previewView, imgPos.x,
+                                       imgPos.y, availW, availH);
 
             /* Zoom indicator — bottom-right corner. */
             char zoomText[16];

@@ -175,11 +175,24 @@ void scene3dViewClearFocus(Scene3dView *v);
  * view too: a host that moves the camera itself, as the Log Viewer does. */
 void scene3dViewSetFocusFirst(Scene3dView *v, bool first);
 
+/* How many milliseconds into a frame it may go on building ground that has
+ * nothing built yet, which is otherwise built in the frame that first draws
+ * it, however much of it there is: past that, the rest of it is left out of
+ * the picture and built in the frames after, at least one chunk a frame.
+ * 0, the default, is no limit. For a host that does not show a picture
+ * until its ground is all there (a map preview). */
+void scene3dViewSetBuildBudget(Scene3dView *v, float ms);
+/* How many chunks in reach the last frame left to a later one by that
+ * budget: 0 once the ground in the picture is all built. */
+int scene3dViewChunksWaiting(const Scene3dView *v);
+
 /* How far the eye stands from what it looks at, as a multiple of the rig's
  * own distance at the present slide: below 1 is nearer, above 1 further and
- * showing more of the map. 1 unless set. Held to the two limits. */
+ * showing more of the map. 1 unless set. Held to the two limits; the
+ * furthest is far enough for a map preview to show a whole map from part of
+ * the way up the slide. */
 #define SCENE3D_VIEW_ZOOM_MIN 0.4f
-#define SCENE3D_VIEW_ZOOM_MAX 6.0f
+#define SCENE3D_VIEW_ZOOM_MAX 24.0f
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
 

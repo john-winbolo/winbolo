@@ -1,0 +1,122 @@
+/*
+ * Copyright (c) 1998-2026 John Morrison.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*********************************************************
+ *Name:          Map Preview 3D
+ *Filename:      map_preview_3d.h
+ *Purpose:
+ *  A whole map drawn through the 3D view for a map preview
+ *  (map_preview_view.h), with no game: every square live
+ *  and in sight, no tanks, in the player's skin and at the
+ *  player's 3D quality held to high. The view is made on
+ *  the window's GPU device the first time a picture is
+ *  asked for, on a thread of its own since its shaders and
+ *  pipelines take long enough to stop the window, and
+ *  given up by mapPreview3dRelease or mapPreview3dDestroy;
+ *  a new map keeps the view and drops everything built for
+ *  the last one.
+ *
+ *  A new map's ground is built a few milliseconds' worth a
+ *  frame (scene3dViewSetBuildBudget), with no frame
+ *  building the whole map. None of those frames is handed
+ *  out: a host shows its flat picture until the 3D one is
+ *  whole. A still picture is drawn again only twice a
+ *  second.
+ *
+ *  Built into the desktop game only (WINBOLO_SCENE3D).
+ *********************************************************/
+
+#ifndef MAP_PREVIEW_3D_H
+#define MAP_PREVIEW_3D_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <SDL3/SDL.h>
+
+#include "map_preview_cam.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct OverviewMap;
+
+typedef struct MapPreview3d MapPreview3d;
+
+/* Whether a 3D picture can be drawn in this window: a GPU renderer whose
+ * device the game's own view has not failed on (sdl3DrawScene3dMayBeAvailable,
+ * which does not make that view to find out), and no preview view having
+ * failed to be made on it. */
+bool mapPreview3dCanDraw(void);
+
+MapPreview3d *mapPreview3dCreate(void);
+void mapPreview3dDestroy(MapPreview3d *p);
+
+/* The map to draw: its squares as the overview memory the view reads (tile,
+ * under and flags of each square) and its heights, 256 x 256 bytes indexed
+ * x * 256 + y, NULL for flat. Both are copied. box is the land's bounding
+ * box (minX, minY, maxX, maxY) the camera frames. A camera the player has
+ * moved is put back. */
+void mapPreview3dSetMap(MapPreview3d *p, const struct OverviewMap *map,
+                        const uint8_t *heights, const int box[4]);
+
+/* Whether a map has been given. */
+bool mapPreview3dHasMap(const MapPreview3d *p);
+
+/* Gives up the view and everything on the GPU, keeping the map and the
+ * camera: for a preview switched back to flat. */
+void mapPreview3dRelease(MapPreview3d *p);
+
+/* Draws the map at w x h pixels and returns the picture, a texture of
+ * renderer that stays valid until the next call; NULL while the view is
+ * being made or the first frames are being built, or when nothing could be
+ * drawn. Every call belongs on the
+ * thread that owns the renderer, and one call a frame. */
+SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
+                                int w, int h);
+
+/* The camera, for input. */
+MapPreviewCam *mapPreview3dCamera(MapPreview3d *p);
+
+/* A drag of the ground from picture pixel (ax, ay) to (bx, by) of the last
+ * picture: the camera moves so the ground under the first comes under the
+ * second. False when either is sky. */
+bool mapPreview3dDragGround(MapPreview3d *p, float ax, float ay, float bx,
+                            float by);
+
+/* Where the point `lift` squares above the ground at (mapX, mapY) was in the
+ * last picture, in its pixels. False before a picture, or for a point behind
+ * the camera. */
+bool mapPreview3dProject(const MapPreview3d *p, float mapX, float mapY,
+                         float lift, float *sx, float *sy);
+
+/* The square under pixel (px, py) of the last picture. */
+bool mapPreview3dPick(const MapPreview3d *p, float px, float py, int *mapX,
+                      int *mapY);
+
+/* How long the last map took from being given to its first picture handed
+ * out, in milliseconds of wall clock, and how long the longest frame of
+ * that took; 0 until then. */
+void mapPreview3dFirstPictureMs(const MapPreview3d *p, float *totalMs,
+                                float *longestFrameMs);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MAP_PREVIEW_3D_H */

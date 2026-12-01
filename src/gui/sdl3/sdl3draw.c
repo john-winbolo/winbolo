@@ -2198,6 +2198,15 @@ bool sdl3DrawScene3dAvailable(void) {
 #endif
 }
 
+bool sdl3DrawScene3dMayBeAvailable(void) {
+#if defined(WINBOLO_SCENE3D)
+  if (gGpuDevice == NULL || gRenderer == NULL) return false;
+  return gScene3dTried ? gScene3dWorks : true;
+#else
+  return false;
+#endif
+}
+
 int sdl3DrawScene3dWhyNot(void) {
 #if defined(WINBOLO_SCENE3D)
   if (sdl3DrawScene3dAvailable()) return SDL3DRAW_SCENE3D_OK;

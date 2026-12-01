@@ -1388,56 +1388,81 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                         if (offsetX > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
                         ImGui::SetCursorPosY(boxTopY + gapPx);
                         ImVec2 imgScreen = ImGui::GetCursorScreenPos();
-                        /* Fill the inset gap with deep-water blue. */
-                        ImGui::GetWindowDrawList()->AddRectFilled(
-                            ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
-                            ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
-                            IM_COL32(0, 0, 80, 255));
-                        /* Same magnified 1-px-per-square art as the
-                         * two-column path — point-sample it. */
-                        imguiPushNearestSampling();
-                        ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
-                        imguiPopNearestSampling();
-                        ImVec2 miniMin = ImGui::GetItemRectMin();
-                        /* The two-team compass sits over the image, so it
-                         * gets the mouse first; when it has it, the start
-                         * claim/drag layer and the zoom popup stay out. */
-                        bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
-                                                miniMin, innerSize, gapPx, s);
-                        bool miniConsumed = compassHot ||
-                                            lobbyPreviewInteract(cs, (int)myPlayerNum,
-                                                effHostMap, miniMin, innerSize,
-                                                bx0, by0, bx1, by1);
-                        lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
-                                                     bx0, by0, bx1, by1);
-                        /* Painted last so the rose sits over any start label in its corner. */
-                        lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
-                        /* Controller-reachable entry to the start picker: a
-                         * focusable activation over the preview that opens the
-                         * popup (which in controller mode shows the start list).
-                         * The pad has no click, so the mouse onClick path below
-                         * can't reach it; Space/A on this item does. */
-                        if (uiShouldUseControllerMode() && lobbyMapPreview()->popupCompressedData) {
-                            ImGui::SetCursorScreenPos(miniMin);
-                            ImGui::SetNextItemAllowOverlap();
-                            if (ImGui::InvisibleButton("##openStartPicker",
-                                                       ImVec2(innerSize, innerSize))) {
-                                mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
-                                                              lobbyMapPreview()->popupCompressedLen,
-                                                              mapBounds.minX, mapBounds.minY,
-                                                              mapBounds.maxX, mapBounds.maxY);
+                        /* In 3D the whole box is the picture, its own sea
+                         * round the land; starts are picked on it as on the
+                         * flat one, and the flat labels and compass are left
+                         * to the flat view and the popup. */
+                        ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
+                        bool clicked3d = false;
+                        bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,
+                                                         box3dMin, previewSize, &clicked3d);
+                        bool miniConsumed = false;
+                        bool flatClicked = false;
+                        if (!drew3d) {
+                            ImGui::SetCursorScreenPos(imgScreen);
+                            /* Fill the inset gap with deep-water blue. */
+                            ImGui::GetWindowDrawList()->AddRectFilled(
+                                ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
+                                ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
+                                IM_COL32(0, 0, 80, 255));
+                            /* Same magnified 1-px-per-square art as the
+                             * two-column path — point-sample it. */
+                            imguiPushNearestSampling();
+                            ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
+                            imguiPopNearestSampling();
+                            ImVec2 miniMin = ImGui::GetItemRectMin();
+                            /* The two-team compass sits over the image, so it
+                             * gets the mouse first; when it has it, the start
+                             * claim/drag layer and the zoom popup stay out. */
+                            bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
+                                                    miniMin, innerSize, gapPx, s);
+                            miniConsumed = compassHot ||
+                                           lobbyPreviewInteract(cs, (int)myPlayerNum,
+                                               effHostMap, miniMin, innerSize,
+                                               bx0, by0, bx1, by1);
+                            lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
+                                                         bx0, by0, bx1, by1);
+                            /* Painted last so the rose sits over any start label in its corner. */
+                            lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                            /* Controller-reachable entry to the start picker: a
+                             * focusable activation over the preview that opens the
+                             * popup (which in controller mode shows the start list).
+                             * The pad has no click, so the mouse onClick path below
+                             * can't reach it; Space/A on this item does. */
+                            if (uiShouldUseControllerMode() && lobbyMapPreview()->popupCompressedData) {
+                                ImGui::SetCursorScreenPos(miniMin);
+                                ImGui::SetNextItemAllowOverlap();
+                                if (ImGui::InvisibleButton("##openStartPicker",
+                                                           ImVec2(innerSize, innerSize))) {
+                                    mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                                  lobbyMapPreview()->popupCompressedLen,
+                                                                  mapBounds.minX, mapBounds.minY,
+                                                                  mapBounds.maxX, mapBounds.maxY);
+                                }
                             }
+                            /* Read here, while the last item is still the one
+                             * the click check has always read. */
+                            flatClicked = ImGui::IsItemClicked();
+                            /* A right click on a start opens its menu. */
+                            lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);
                         }
+                        bool onSwitch = lobbyPreview3dSwitch(box3dMin, previewSize);
                         /* Reserve the full box so the gap also sits below. */
                         ImGui::SetCursorPosY(boxTopY + previewSize);
                         tabMapBelowTopY = ImGui::GetCursorPosY();
                         /* A click that didn't land on a start opens the zoomed
-                         * popup (clicking a free start moves you there). */
-                        if (lobbyMapPreview()->popupCompressedData && !miniConsumed &&
-                            !uiShouldUseControllerMode()) {
-                            mapPreviewPopupOnClick(lobbyMapPreview()->popupCompressedData, lobbyMapPreview()->popupCompressedLen,
-                                                   mapBounds.minX, mapBounds.minY,
-                                                   mapBounds.maxX, mapBounds.maxY);
+                         * popup (clicking a free start moves you there); in
+                         * 3D, a click that neither moved the map nor took a
+                         * start, from the pad too, since the popup lists the
+                         * starts. */
+                        if (lobbyMapPreview()->popupCompressedData && !onSwitch &&
+                            (drew3d ? clicked3d
+                                    : (flatClicked && !miniConsumed &&
+                                       !uiShouldUseControllerMode()))) {
+                            mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                          lobbyMapPreview()->popupCompressedLen,
+                                                          mapBounds.minX, mapBounds.minY,
+                                                          mapBounds.maxX, mapBounds.maxY);
                         }
                         /* The reserve above only moved the cursor; ImGui wants
                            an item after such a move when it is the last thing
@@ -2300,44 +2325,67 @@ extern "C" LobbyFrameStatus imguiLobbyRenderFrame(ClientSim *cs) {
                 if (offsetX > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
                 ImGui::SetCursorPosY(boxTopY + gapPx);
                 ImVec2 imgScreen = ImGui::GetCursorScreenPos();
-                /* Fill the inset gap with deep-water blue (matches the minimap
-                 * DEEP_SEA colour) so the surround reads as sea, not panel. */
-                ImGui::GetWindowDrawList()->AddRectFilled(
-                    ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
-                    ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
-                    IM_COL32(0, 0, 80, 255));
-                /* 1 px per map square cropped to the bounding box and blown
-                 * up over the panel — a 5-7x magnification that bilinear
-                 * turns to mush. Point-sample it; the surrounding UI goes
-                 * back to LINEAR straight after. */
-                imguiPushNearestSampling();
-                ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
-                imguiPopNearestSampling();
-                ImVec2 miniMin = ImGui::GetItemRectMin();
-                /* The two-team compass sits over the image, so it gets the
-                 * mouse first; when it has it, the start claim/drag layer
-                 * and the zoom popup stay out. */
-                bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
-                                        miniMin, innerSize, gapPx, s);
-                bool miniConsumed = compassHot ||
-                                    lobbyPreviewInteract(cs, (int)myPlayerNum,
-                                        effHostMap, miniMin, innerSize,
-                                        bx0, by0, bx1, by1);
-                lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
-                                             bx0, by0, bx1, by1);
-                /* Painted last so the rose sits over any start label in its corner. */
-                lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                /* In 3D the whole box is the picture, its own sea round the
+                 * land; starts are picked on it as on the flat one, and the
+                 * flat labels and compass are left to the flat view and the
+                 * popup. */
+                ImVec2 box3dMin(imgScreen.x - gapPx, imgScreen.y - gapPx);
+                bool clicked3d = false;
+                bool drew3d = lobbyPreview3dDraw(cs, (int)myPlayerNum, effHostMap, renderer,
+                                                 box3dMin, previewSize, &clicked3d);
+                bool miniConsumed = false;
+                bool flatClicked = false;
+                if (!drew3d) {
+                    ImGui::SetCursorScreenPos(imgScreen);
+                    /* Fill the inset gap with deep-water blue (matches the minimap
+                     * DEEP_SEA colour) so the surround reads as sea, not panel. */
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2(imgScreen.x - gapPx, imgScreen.y - gapPx),
+                        ImVec2(imgScreen.x + innerSize + gapPx, imgScreen.y + innerSize + gapPx),
+                        IM_COL32(0, 0, 80, 255));
+                    /* 1 px per map square cropped to the bounding box and blown
+                     * up over the panel — a 5-7x magnification that bilinear
+                     * turns to mush. Point-sample it; the surrounding UI goes
+                     * back to LINEAR straight after. */
+                    imguiPushNearestSampling();
+                    ImGui::Image((ImTextureID)mapPreviewTex, ImVec2(innerSize, innerSize), uv0, uv1);
+                    imguiPopNearestSampling();
+                    ImVec2 miniMin = ImGui::GetItemRectMin();
+                    /* The two-team compass sits over the image, so it gets the
+                     * mouse first; when it has it, the start claim/drag layer
+                     * and the zoom popup stay out. */
+                    bool compassHot = lobbyPreviewCompassHot(cs, effHostMap,
+                                            miniMin, innerSize, gapPx, s);
+                    miniConsumed = compassHot ||
+                                   lobbyPreviewInteract(cs, (int)myPlayerNum,
+                                       effHostMap, miniMin, innerSize,
+                                       bx0, by0, bx1, by1);
+                    lobbyDrawPreviewStartOverlay(cs, myPlayerNum, miniMin, innerSize,
+                                                 bx0, by0, bx1, by1);
+                    /* Painted last so the rose sits over any start label in its corner. */
+                    lobbyDrawPreviewCompass(cs, effHostMap, miniMin, innerSize, gapPx, s);
+                    /* Read here, while the last item is still the one the click
+                     * check has always read. */
+                    flatClicked = ImGui::IsItemClicked();
+                    /* A right click on a start opens its menu. */
+                    lobbyPreviewStartMenu(cs, (int)myPlayerNum, effHostMap);
+                }
+                bool onSwitch = lobbyPreview3dSwitch(box3dMin, previewSize);
                 /* Reserve the full box so the gap also sits below the map. */
                 ImGui::SetCursorPosY(boxTopY + previewSize);
                 mapPanelBelowTopY = ImGui::GetCursorPosY();
                 /* A click that didn't land on a start opens the zoomed popup
-                 * (clicking a free start moves you there instead). Mouse only;
-                 * this two-column layout is never used in controller mode. */
-                if (lobbyMapPreview()->popupCompressedData && !miniConsumed &&
-                    !uiShouldUseControllerMode()) {
-                    mapPreviewPopupOnClick(lobbyMapPreview()->popupCompressedData, lobbyMapPreview()->popupCompressedLen,
-                                           mapBounds.minX, mapBounds.minY,
-                                           mapBounds.maxX, mapBounds.maxY);
+                 * (clicking a free start moves you there instead); in 3D, a
+                 * click that neither moved the map nor took a start. Mouse
+                 * only; this
+                 * two-column layout is never used in controller mode. */
+                if (lobbyMapPreview()->popupCompressedData && !onSwitch &&
+                    !uiShouldUseControllerMode() &&
+                    (drew3d ? clicked3d : (flatClicked && !miniConsumed))) {
+                    mapPreviewPopupOpenCompressed(lobbyMapPreview()->popupCompressedData,
+                                                  lobbyMapPreview()->popupCompressedLen,
+                                                  mapBounds.minX, mapBounds.minY,
+                                                  mapBounds.maxX, mapBounds.maxY);
                 }
 
                 /* Choose Map button — sits directly under the preview so

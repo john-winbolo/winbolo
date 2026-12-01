@@ -3500,6 +3500,11 @@ if(TARGET WinBolo)
     target_compile_definitions(WinBolo PRIVATE WINBOLO_SCENE3D=1)
     # The menu's background game drawn through the same view.
     target_sources(WinBolo PRIVATE src/gui/sdl3/bg_game3d.c)
+    # A map preview's 3D picture (map_preview_view.cpp), its camera and the
+    # one 2D/3D choice every preview shares.
+    target_sources(WinBolo PRIVATE src/gui/sdl3/map_preview_3d.c
+                   src/gui/sdl3/map_preview_cam.c
+                   src/gui/sdl3/map_preview_mode.c)
     # Each host's view takes its models from the active skin's model files.
     target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
@@ -5684,6 +5689,11 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_camera.c
     tests/unit/test_scene3d_handover.c
     tests/unit/test_scene3d_freecam.c
+    # A map preview's 3D camera and its 2D/3D choice, with the files they
+    # test.
+    tests/unit/test_map_preview_cam.c
+    src/gui/sdl3/map_preview_cam.c
+    src/gui/sdl3/map_preview_mode.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_ground_events.c
@@ -8853,6 +8863,9 @@ set(_unit_test_names
     scene3d_compass
     scene3d_handover
     scene3d_freecam
+    map_preview_cam_fit
+    map_preview_cam_reset
+    map_preview_mode_prefs
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread

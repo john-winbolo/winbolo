@@ -393,6 +393,13 @@ struct Scene3dView {
   float topDownX, topDownZ, topDownDistance;
   /* Whether a focus the host set comes before the snapshot's own tank. */
   bool  focusFirst;
+  /* How far into a frame chunks that have nothing built yet may still be
+   * built, 0 for no limit (scene3dViewSetBuildBudget); when this frame
+   * started, how many it built, and how many in reach it left. */
+  Uint64 buildBudgetNs;
+  Uint64 buildFrameNs;
+  int    buildsThisFrame;
+  int    statWaiting;
   /* Whether clouds drift under the eye when it is above their sheet, and
    * whether they are also drawn overhead when it is below. */
   bool  clouds;
@@ -1489,7 +1496,15 @@ static bool viewChunkReady(Scene3dView *v, const OverviewMap *om,
   int index = SCENE3D_CHUNK_INDEX(cx, cy);
   Scene3dGroundStyle style = v->groundTiles ? SCENE3D_GROUND_STYLE_TILES
                                             : SCENE3D_GROUND_STYLE_PAINTED;
+  if (v->dirty[index] && v->chunk[index] == NULL && !v->building[index] &&
+      v->buildBudgetNs > 0 && v->buildsThisFrame > 0 &&
+      SDL_GetTicksNS() - v->buildFrameNs > v->buildBudgetNs) {
+    /* Over this frame's budget: built in a later frame. */
+    v->statWaiting++;
+    return false;
+  }
   if (v->dirty[index] && v->chunk[index] == NULL && !v->building[index]) {
+    v->buildsThisFrame++;
     scene3dMeshClear(&v->scratch);
     if (scene3dGroundBuilderBuildNow(v->builder, v->seen, &v->scratch,
                                      &v->scratchImages, om,
@@ -2630,6 +2645,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
   v->builderCount = 0;
   v->pillCount = 0;
   v->statChunks = 0;
+  v->statWaiting = 0;
+  v->buildsThisFrame = 0;
+  v->buildFrameNs = SDL_GetTicksNS();
   v->statModels = 0;
 
   int total = 0;
@@ -3446,6 +3464,16 @@ void scene3dViewSetFocusFirst(Scene3dView *v, bool first) {
   if (v != NULL) {
     v->focusFirst = first;
   }
+}
+
+void scene3dViewSetBuildBudget(Scene3dView *v, float ms) {
+  if (v != NULL) {
+    v->buildBudgetNs = ms > 0.0f ? (Uint64)(ms * 1.0e6f) : 0u;
+  }
+}
+
+int scene3dViewChunksWaiting(const Scene3dView *v) {
+  return v != NULL ? v->statWaiting : 0;
 }
 
 void scene3dViewSetZoom(Scene3dView *v, float zoom) {

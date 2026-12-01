@@ -2176,15 +2176,36 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
                             SDL_Texture *tex = mapPreviewViewGetTexture(previewView);
                             if (tex != nullptr) {
                                 previewEnlargeReady = !loadedPreviewComp.empty();
+                                ImVec2 imgPos = ImGui::GetCursorScreenPos();
                                 ImGui::Image((ImTextureID)tex,
                                              ImVec2((float)boxW, (float)boxH));
                                 /* Click the thumbnail to open the zoomable
                                  * read-only popup. The popup self-frames from
                                  * the map data on its first offscreen frame,
-                                 * so full-map bounds are fine here. */
-                                if (ImGui::IsItemHovered())
-                                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                                if (ImGui::IsItemClicked() && loadedPreviewOk &&
+                                 * so full-map bounds are fine here. In 3D a
+                                 * drag moves the map and the wheel zooms it,
+                                 * so the click is a press let go in place;
+                                 * flat, the thumbnail stays a still picture
+                                 * and any press opens the popup. */
+                                bool clicked;
+                                ImGui::SetCursorScreenPos(imgPos);
+                                ImGui::SetNextItemAllowOverlap();
+                                ImGui::InvisibleButton("##gbPreview",
+                                                       ImVec2((float)boxW, (float)boxH));
+                                bool hovered = ImGui::IsItemHovered();
+                                if (mapPreviewViewIs3d(previewView)) {
+                                    MapPreviewInputOpts opts = { true, true, true, false };
+                                    mapPreviewViewHandleInput(previewView, hovered, &opts);
+                                    clicked = mapPreviewViewTakeClick(previewView);
+                                } else {
+                                    if (hovered)
+                                        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                                    clicked = ImGui::IsItemClicked();
+                                }
+                                if (mapPreviewViewDrawControls(previewView, imgPos.x, imgPos.y,
+                                                               (float)boxW, (float)boxH))
+                                    clicked = false;
+                                if (clicked && loadedPreviewOk &&
                                     !loadedPreviewComp.empty()) {
                                     mapPreviewPopupOpenCompressed(
                                         loadedPreviewComp.data(),
@@ -2936,6 +2957,7 @@ extern "C" int imguiGameBrowserShow(const char *title, int useTracker) {
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        sdl3DrawDebugFrameDump(); /* the WINBOLO_DEBUG_UI script; nothing without it */
         SDL_RenderPresent(renderer);
         gameFrontPumpDirty(); /* sync cloud prefs from menus (login join + debounced upload) */
         dialogFrameCapEnd(frameCapStart);
