@@ -48,6 +48,7 @@
 #include "lv_players.h"   /* the selected player, for the single-player map */
 #include "lv_spmap.h"
 #include "../gui/sdl3/gfx_settings.h"  /* the simplified view setting */
+#include "../gui/sdl3/frame_readback.h" /* the backdrop of the Settings window */
 
 #include <SDL3/SDL.h>
 
@@ -165,6 +166,19 @@ static bool s_pendingOpen = FALSE;
 #define LV_LOAD_FRAME_MS          30
 static bool   s_loading      = FALSE;
 static Uint64 s_loadStartMs  = 0;
+
+/* The game's Settings window, inside WinBolo (logViewerSetSettingsHandler).
+ * The menus' Settings item only notes the pick; the loop of logViewerRun
+ * takes it once that frame is drawn, sets s_settingsCapture so the next frame
+ * (which no longer has the menu open in it) is read back as the window's
+ * backdrop, and runs the window after that frame is presented. */
+static LogViewerSettingsFn s_settingsFn = NULL;
+static bool         s_settingsCapture = FALSE;
+static SDL_Texture *s_settingsBackdrop = NULL;
+/* A frame drawn from inside the Settings window (lvHostRedrawBackdrop): read
+ * back as its new backdrop and not presented, as the window presents its
+ * own frame over it. */
+static bool         s_settingsRedraw = FALSE;
 
 /* --------------------------------------------------------------------------
  * Helper: default team colour value for index
@@ -1309,6 +1323,23 @@ void lv_windowSaveLog(void) {
 /* --------------------------------------------------------------------------
  * Preferences
  * -------------------------------------------------------------------------- */
+/* The settings the viewer takes from the game's own [SETTINGS] section rather
+ * than keys of its own. Read when the viewer opens, and again when the game's
+ * Settings window, opened over the viewer inside WinBolo, closes. */
+static void lvHostReadGameSettings(void) {
+    char line[16];
+
+    /* The simplified view. Both read the same preferences document, and a
+       player who has asked for a readable zoomed-out map has asked once.
+
+       The game's sub-option, SimplifiedOverviewOnly, is not read: it chooses
+       between the Map Overview window and the full screen map, and this
+       viewer is neither. */
+    lv_platform_config_get_string("SETTINGS", "SimplifiedZoomOut", "Yes",
+                                  line, sizeof(line));
+    gfxSetSimplifiedZoomOut(tolower((unsigned char)line[0]) != 'n');
+}
+
 static void loadPreferences(void) {
     char line[FILENAME_MAX];
     char def[FILENAME_MAX];
@@ -1365,16 +1396,7 @@ static void loadPreferences(void) {
         g_lv->tc[16] = lvTeamColourStoredPref(LV_TEAM_COLOUR_NEUTRAL, atoi(val), marked);
     }
 
-    /* The simplified view, from the game's own [SETTINGS] section rather than
-       a key of this viewer's. Both read the same preferences document, and a
-       player who has asked for a readable zoomed-out map has asked once.
-
-       The game's sub-option, SimplifiedOverviewOnly, is not read: it chooses
-       between the Map Overview window and the full screen map, and this
-       viewer is neither. */
-    lv_platform_config_get_string("SETTINGS", "SimplifiedZoomOut", "Yes",
-                                  line, sizeof(line));
-    gfxSetSimplifiedZoomOut(tolower((unsigned char)line[0]) != 'n');
+    lvHostReadGameSettings();
 
     /* Playback Speed */
     lv_platform_config_get_string("LOGVIEWER", "Playback Speed", "1", val, sizeof(val));
@@ -2443,6 +2465,19 @@ static void lvHostRenderFrame(const char *overlay) {
         lv_imgui_game_viewport_process_input();
     }
 
+    /* The frame the game's Settings window is drawn over (lvHostRunSettings),
+     * read back before it is presented. */
+    if (s_settingsCapture) {
+        s_settingsBackdrop = frameReadBack(g_lv->renderer);
+    } else if (s_settingsRedraw) {
+        SDL_Texture *frame = frameReadBack(g_lv->renderer);
+        if (frame != NULL) {
+            if (s_settingsBackdrop != NULL) SDL_DestroyTexture(s_settingsBackdrop);
+            s_settingsBackdrop = frame;
+        }
+        return;
+    }
+
     SDL_RenderPresent(g_lv->renderer);
 }
 
@@ -2519,14 +2554,106 @@ bool logViewerAppQuitRequested(void) {
     return s_appQuitRequested;
 }
 
+void logViewerSetSettingsHandler(LogViewerSettingsFn fn) {
+    s_settingsFn = fn;
+}
+
+/* Take up what the game's Settings window may have changed that the viewer
+ * draws with: the skin and the Tile Detail (the tile atlas) and the
+ * simplified view, with the whole map drawn again. The language and the
+ * font come back with the viewer's ImGui context. */
+static void lvHostTakeUpSettings(void) {
+    lv_clientMutexWaitFor();
+    lv_drawReloadSkinTiles();
+    lvHostReadGameSettings();
+    lv_drawDirtyScreen();
+    lv_clientMutexRelease();
+    g_lv->wantScreenUpdate = TRUE;
+    lv_windowNeedRedraw();
+}
+
+/* What lv_imgui_context_run_inside runs for lvHostRedrawBackdrop. */
+static void lvHostDrawBackdropFrame(void) {
+    s_settingsRedraw = TRUE;
+    lvHostRenderFrame(NULL);
+    s_settingsRedraw = FALSE;
+}
+
+/* The Settings window's redraw (imguiSettingsShowInTool): after a change of
+ * skin or Tile Detail there, the viewer's frame drawn again in the new look,
+ * so the map behind the window changes as the pick is made. */
+static SDL_Texture *lvHostRedrawBackdrop(void) {
+    lvHostTakeUpSettings();
+    lv_imgui_context_run_inside(lvHostDrawBackdropFrame);
+    return s_settingsBackdrop;
+}
+
+/* What lv_imgui_context_run_outside runs: the host's settings window, with
+ * the viewer's frame behind it. */
+static void lvHostCallSettings(void) {
+    s_settingsFn(s_settingsBackdrop, lvHostRedrawBackdrop);
+}
+
+/* Run the game's Settings window over the viewer, then take up what it may
+ * have changed that the viewer draws with. Playback is paused while it is up
+ * and goes on afterwards: the viewer's frame is not drawn meanwhile. */
+static void lvHostRunSettings(void) {
+    bool wasPlaying = (g_lv->playIsPlaying == TRUE);
+    int  oldW = 0, oldH = 0, newW = 0, newH = 0;
+
+    if (wasPlaying) lv_windowPause();
+    SDL_GetWindowSize(g_lv->window, &oldW, &oldH);
+
+    lv_imgui_context_run_outside(lvHostCallSettings);
+    if (s_settingsBackdrop != NULL) {
+        SDL_DestroyTexture(s_settingsBackdrop);
+        s_settingsBackdrop = NULL;
+    }
+
+    /* A quit taken while the window was up comes back as SDL_EVENT_QUIT; it
+     * meant the application (the window was closed), not Return to main
+     * menu, which is all a bare quit event means to this loop. */
+    if (SDL_HasEvent(SDL_EVENT_QUIT)) {
+        s_appQuitRequested = TRUE;
+    }
+
+    lvHostTakeUpSettings();
+
+    /* The window's size can change while the window is up (full screen on the
+     * Display tab, or the window resized by hand), and its events went to the
+     * Settings window. Hand the viewer one for the size it is now. */
+    SDL_GetWindowSize(g_lv->window, &newW, &newH);
+    if (newW != oldW || newH != oldH) {
+        SDL_Event resized;
+        SDL_zero(resized);
+        resized.type = SDL_EVENT_WINDOW_RESIZED;
+        resized.window.windowID = SDL_GetWindowID(g_lv->window);
+        resized.window.data1 = newW;
+        resized.window.data2 = newH;
+        SDL_PushEvent(&resized);
+    }
+
+    if (wasPlaying) lv_windowPlay();
+
+    /* A second pick made while the window was up (the macOS menu bar stays
+     * live) would open it again at once. */
+    (void)lv_imgui_main_menu_take_settings_request();
+}
+
 void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
                   const char *logPath, bool fromMainMenu) {
     /* A quit belongs to the run that saw it — never to the next one. */
     s_appQuitRequested = FALSE;
 
+    /* Settings... in the menus while the host has a settings window. Before
+     * the setup, which builds the macOS menu bar. */
+    s_settingsCapture = FALSE;
+    lv_imgui_main_menu_set_has_settings(s_settingsFn != NULL);
+
     /* Bring up the decoder, platform layer, draw/ImGui/sound and preferences,
      * and size the screen to the window (shared with spectatorRun). */
     if (lvHostSetup(window, renderer, fromMainMenu) == FALSE) {
+        lv_imgui_main_menu_set_has_settings(FALSE);
         return;
     }
     /* The sidebars, and the defaults of the options a new user has not set.
@@ -2646,6 +2773,21 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
         /* Render the current mode (block-grid / game view) and present. */
         lvHostRenderFrame(NULL);
 
+        /* Settings: picked in a frame now drawn, so the next frame is read
+         * back as the window's backdrop; read back, so the window runs,
+         * unless the viewer is closing. */
+        if (s_settingsCapture) {
+            s_settingsCapture = FALSE;
+            if (!g_lv->quit) {
+                lvHostRunSettings();
+            } else if (s_settingsBackdrop != NULL) {
+                SDL_DestroyTexture(s_settingsBackdrop);
+                s_settingsBackdrop = NULL;
+            }
+        } else if (lv_imgui_main_menu_take_settings_request() && s_settingsFn != NULL) {
+            s_settingsCapture = TRUE;
+        }
+
         /* Keep the saved layout no more than a moment behind the screen. */
         lvHostAutosave();
 
@@ -2672,6 +2814,7 @@ void logViewerRun(SDL_Window *window, SDL_Renderer *renderer,
     }
     savePreferences();
     lvHostTeardown();
+    lv_imgui_main_menu_set_has_settings(FALSE);
 }
 
 /* --------------------------------------------------------------------------
@@ -2765,6 +2908,11 @@ bool spectatorRun(SDL_Window *window, SDL_Renderer *renderer, void *cs,
      * reset logViewerRun does: this loop can raise the flag too, and the
      * caller reads it once we return. */
     s_appQuitRequested = FALSE;
+
+    /* No Settings item here: the feed is not paused for a window, and only
+     * the viewer's own loop opens one. */
+    s_settingsCapture = FALSE;
+    lv_imgui_main_menu_set_has_settings(FALSE);
 
     if (lvHostSetup(window, renderer, /* fromMainMenu */ TRUE) == FALSE) {
         return false;

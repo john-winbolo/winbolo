@@ -27,6 +27,7 @@
 #include "mapeditor_wbn_open.h"  /* meWbnOpen* — empty unless MAPEDITOR_WBN_OPEN (WinBolo client build) */
 #include "macos_pinch.h"
 #include "../gui/sdl3/settings_shortcut.h"  /* the Settings key */
+#include "../gui/sdl3/frame_readback.h"     /* frameReadBack */
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
 #include "platform/mac_menubar.h"
 #endif
@@ -383,27 +384,7 @@ static SDL_Texture *s_settingsBackdrop = NULL;
 /* What mapEditorImguiRunOutside runs: the host's settings window, with the
  * editor's frame behind it. */
 static void meRunSettings(void) {
-    s_settingsFn(s_settingsBackdrop);
-}
-
-/* The frame drawn so far, as a texture, or NULL when it cannot be read back
- * (the settings window then draws its plain background). Called before the
- * frame is presented: after a present the back buffer's contents are
- * undefined. The whole render target is read, whatever viewport was left
- * set. */
-static SDL_Texture *meCaptureFrame(SDL_Renderer *renderer) {
-    SDL_Surface *surf;
-    SDL_Texture *tex;
-    SDL_SetRenderViewport(renderer, NULL);
-    SDL_SetRenderClipRect(renderer, NULL);
-    surf = SDL_RenderReadPixels(renderer, NULL);
-    if (surf == NULL) return NULL;
-    tex = SDL_CreateTextureFromSurface(renderer, surf);
-    SDL_DestroySurface(surf);
-    /* Whatever alpha the back buffer was left holding is not a picture's;
-     * the frame is copied over opaque. */
-    if (tex != NULL) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-    return tex;
+    s_settingsFn(s_settingsBackdrop, NULL);
 }
 
 /* Read a neighbour tile for adjacency calculation, treating bases as ROAD
@@ -5858,7 +5839,9 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
                 ed->wantSettings = false;
             } else if (ed->settingsFrameReady) {
                 runSettings = true;
-                s_settingsBackdrop = meCaptureFrame(renderer);
+                /* NULL when it cannot be read back: the settings window
+                 * then draws its plain background. */
+                s_settingsBackdrop = frameReadBack(renderer);
             } else {
                 ed->settingsFrameReady = true;
             }

@@ -279,6 +279,23 @@ void logViewerRequestAppQuit(void);
  * embedded caller asks; it hands the answer to windowSetQuitting(). */
 bool logViewerAppQuitRequested(void);
 
+/* The host's settings window, run from the viewer's Settings item (the
+ * Options menu, the compact menu, and Preferences in the macOS app menu).
+ * WinBolo sets this before logViewerRun; the standalone Log Viewer has no
+ * settings window, leaves it NULL, and so shows no item. The live spectator
+ * (spectatorRun) shows none either. The function runs its own loop and must
+ * return with no ImGui context current. backdrop is the viewer's last frame,
+ * to be drawn behind the window so the map stays in sight; NULL when it
+ * could not be read back. The viewer owns it and destroys it when the
+ * function returns. redraw draws the viewer's frame again, after the skin or
+ * the Tile Detail is changed in the window, and returns it as the new
+ * backdrop (imguiSettingsShowInTool). gamefront.c declares the same
+ * signature by hand. */
+struct SDL_Texture;
+typedef void (*LogViewerSettingsFn)(struct SDL_Texture *backdrop,
+                                    struct SDL_Texture *(*redraw)(void));
+void logViewerSetSettingsHandler(LogViewerSettingsFn fn);
+
 /* Full screen for the viewer's window: can it be turned on and off here
  * (not on a Steam Deck or a tablet), is it on, and the command itself, which
  * Alt+Enter and the Full Screen item of the Windows menu both give. */

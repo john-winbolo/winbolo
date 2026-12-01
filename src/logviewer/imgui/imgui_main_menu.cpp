@@ -411,6 +411,28 @@ int lv_imgui_get_seek_anim(void) { return s_seek_anim ? 1 : 0; }
 
 void lv_imgui_toggle_seek_anim(void) { s_seek_anim = !s_seek_anim; }
 
+/* Settings...: whether the host has a settings window, and a pick of the
+ * item not yet taken by the host (lv_imgui_main_menu.h). */
+static bool s_has_settings = false;
+static bool s_settings_requested = false;
+
+void lv_imgui_main_menu_set_has_settings(bool on) {
+    s_has_settings = on;
+    s_settings_requested = false;
+}
+
+bool lv_imgui_main_menu_has_settings(void) { return s_has_settings; }
+
+void lv_imgui_main_menu_request_settings(void) {
+    if (s_has_settings) s_settings_requested = true;
+}
+
+bool lv_imgui_main_menu_take_settings_request(void) {
+    bool requested = s_settings_requested;
+    s_settings_requested = false;
+    return requested;
+}
+
 /* Sets it, so the menu's tick and the screen's flag stay the same thing. */
 void lv_imgui_set_tank_centred(int on) {
     s_tank_centred = on ? true : false;
@@ -977,6 +999,16 @@ int lv_imgui_main_menu_bar(void) {
             if (ImGui::MenuItem(langGetText(STR_LV_TEAM_COLOURS))) {
                 show_team_colours_dialog();
                 clicked = 1;
+            }
+            /* The game's Settings window, inside WinBolo only. No key: Ctrl+,
+             * steps the replay back. */
+            if (s_has_settings) {
+                sep.end();
+                sep.item();
+                if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS))) {
+                    lv_imgui_main_menu_request_settings();
+                    clicked = 1;
+                }
             }
 
             ImGui::EndMenu();

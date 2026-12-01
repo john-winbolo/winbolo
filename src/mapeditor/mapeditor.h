@@ -39,8 +39,11 @@ bool mapEditorAppQuitRequested(void);
  * runs its own loop and must return with no ImGui context current.
  * backdrop is the editor's last frame, to be drawn behind the window so the
  * map stays in sight; NULL when it could not be read back. The editor owns
- * it and destroys it when the function returns. */
-typedef void (*MapEditorSettingsFn)(SDL_Texture *backdrop);
+ * it and destroys it when the function returns. redraw draws that frame
+ * again (imguiSettingsShowInTool); the editor passes NULL and its frame
+ * stays as it was read. */
+typedef void (*MapEditorSettingsFn)(SDL_Texture *backdrop,
+                                    SDL_Texture *(*redraw)(void));
 void mapEditorSetSettingsHandler(MapEditorSettingsFn fn);
 
 #ifdef __cplusplus

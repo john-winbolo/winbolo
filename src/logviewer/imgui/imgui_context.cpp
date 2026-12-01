@@ -111,6 +111,29 @@ void lv_imgui_context_shutdown(void) {
     g_renderer = nullptr;
 }
 
+void lv_imgui_context_run_outside(void (*fn)(void)) {
+    ImGui::SetCurrentContext(nullptr);
+    fn();
+    if (!g_context) return;
+    ImGui::SetCurrentContext(g_context);
+
+    /* As the map editor does (mapEditorImguiRunOutside): the keys and
+     * buttons held when the window opened were let go inside it. */
+    ImGuiIO &io = ImGui::GetIO();
+    io.ClearInputKeys();
+    io.ClearInputMouse();
+    io.Fonts->Clear();
+    imguiLoadBoloFont(18.0f);
+}
+
+void lv_imgui_context_run_inside(void (*fn)(void)) {
+    ImGuiContext *outer = ImGui::GetCurrentContext();
+    if (!g_context) return;
+    ImGui::SetCurrentContext(g_context);
+    fn();
+    ImGui::SetCurrentContext(outer);
+}
+
 void lv_imgui_context_newframe(void) {
     if (!g_context) return;
 
