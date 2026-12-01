@@ -9707,6 +9707,94 @@ function M.kill_pickup_score(state, world, info, pill)
   return c or 1e30
 end
 
+-- Fresh-kill claim wire form (kg on /info state): one pill id ("3"), or with
+-- KILL_PICKUP_CLAIM_CHAIN a comma list ("3,5"): the pill we are grabbing
+-- first, then the other dead pills of our double take. kc is the score for
+-- the first pill only.
+-- kg string -> list of pill ids (empty list for nil or junk).
+function M.kg_ids(kg)
+  local out = {}
+  if not kg then return out end
+  for w in tostring(kg):gmatch("[^,]+") do
+    local v = tonumber(w)
+    if v then out[#out + 1] = v end
+  end
+  return out
+end
+
+-- kg string -> the first pill id (the one kc is for), or nil.
+function M.kg_first(kg)
+  if not kg then return nil end
+  return tonumber(tostring(kg):match("^[^,]*"))
+end
+
+-- A chain pill still counts for the claim: on the map, dead, not picked up.
+function M.kp_chain_pill_open(world, id)
+  local p = world and world.pills and world.pills[id]
+  return p and (p.health or 0) == 0 and not p.in_tank and not p.carrier
+         and not p._synth_carry and p or nil
+end
+
+-- Sender: the kg string for our claim kp (KILL_PICKUP_CLAIM_CHAIN adds each
+-- chain pill that is still dead and not picked up).
+function M.kill_pickup_kg(world, kp)
+  local s = tostring(kp.id)
+  if C.KILL_PICKUP_CLAIM_CHAIN and kp.chain then
+    for _, id in ipairs(kp.chain) do
+      if id ~= kp.id and M.kp_chain_pill_open(world, id) then s = s .. "," .. id end
+    end
+  end
+  return s
+end
+
+-- KILL_PICKUP_CLAIM_CHAIN: the first pill of the claim is done (picked up,
+-- ours again, or gone). Move the claim to the next chain pill that is still
+-- dead and not picked up; the claim keeps its created_tick (same cap) and
+-- gets a fresh TTL anchor, as a new kill would. Returns that pill, or nil
+-- (no chain pill left: the caller ends the claim as before).
+function M.kill_pickup_advance(world, kp, now)
+  if not C.KILL_PICKUP_CLAIM_CHAIN or not kp.chain then return nil end
+  while #kp.chain > 0 do
+    local id = table.remove(kp.chain, 1)
+    local p = id ~= kp.id and M.kp_chain_pill_open(world, id)
+    if p then
+      kp.id, kp.mx, kp.my = id, p.mx, p.my
+      kp.kill_tick = now
+      kp._grabbing = nil
+      kp._yield_to = nil
+      return p
+    end
+  end
+  return nil
+end
+
+-- Receiver: fill state._kill_claimed (tile key -> pill id) from every live
+-- ally's kg. Each listed pill that is dead and not picked up is claimed.
+function M.collect_kill_claimed(state, world, info, now)
+  state._kill_claimed = state._kill_claimed or {}
+  for k in pairs(state._kill_claimed) do state._kill_claimed[k] = nil end
+  if C.KILL_PICKUP_ENABLED and ally_state.iter_active and info.player_number then
+    local tdead = state.tank_dead_at
+    for apn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
+      -- Skip a DEAD claimer: its kg broadcast lingers in the slate for up to
+      -- SQUAD_ALLY_MAX_AGE, but a dead bot can't grab anything until it
+      -- respawns. Honoring it would leave the pill kill_claimed (rejected by
+      -- everyone) even though the killer got shot — a wasted kill nobody picks
+      -- up. Once the slot is dead-flagged, the pill drops back to a normal
+      -- capture_pill candidate for whoever's still alive.
+      local is_dead = tdead and tdead[apn] and tdead[apn] > (slot.last_tick or 0)
+      if apn ~= info.player_number and not is_dead and slot.info and slot.info.kg then
+        for _, pid in ipairs(M.kg_ids(slot.info.kg)) do
+          local pp = world.pills[pid]
+          if pp and (pp.health or 0) == 0 and not pp.in_tank then
+            state._kill_claimed[U.mkey(pp.mx, pp.my)] = pid
+          end
+        end
+      end
+    end
+  end
+end
+
 -- Public: our rank among the live claimers of fresh-kill pill kp.id (Override
 -- 3b handoff). An ally BEATS us when it broadcasts kg = this pill and its kc is
 -- lower than our cost, or equal and its player number is lower. rank = 1 +
@@ -9733,7 +9821,8 @@ function M.kill_pickup_rank(state, kp, mc, my_pn, now)
     local is_dead = tdead and tdead[apn] and tdead[apn] > (slot.last_tick or 0)
     if apn ~= my_pn and not is_dead then
       local si = slot.info
-      if si and si.kg and tonumber(si.kg) == kp.id then
+      -- kc is the score for the FIRST pill of kg only (kg may be a list).
+      if si and si.kg and M.kg_first(si.kg) == kp.id then
         local a_cost = tonumber(si.kc) or 1e9
         claimers[#claimers + 1] = { pn = apn, kc = a_cost }
         if a_cost < mc_cmp or (a_cost == mc_cmp and apn < my_pn) then
@@ -12039,27 +12128,8 @@ function M.build_eval_queue(state, world, info)
   -- not contest. Keyed by tile so filter_capture_pill can reject it. Our OWN
   -- claim (if any) is handled by Override 3b, which sets the goal as a direct
   -- result and bypasses the pool entirely — so excluding self here is right.
-  state._kill_claimed = state._kill_claimed or {}
-  for k in pairs(state._kill_claimed) do state._kill_claimed[k] = nil end
-  if C.KILL_PICKUP_ENABLED and ally_state.iter_active and info.player_number then
-    local tdead = state.tank_dead_at
-    for apn, slot in ally_state.iter_active(now, C.SQUAD_ALLY_MAX_AGE or 1750) do
-      -- Skip a DEAD claimer: its kg broadcast lingers in the slate for up to
-      -- SQUAD_ALLY_MAX_AGE, but a dead bot can't grab anything until it
-      -- respawns. Honoring it would leave the pill kill_claimed (rejected by
-      -- everyone) even though the killer got shot — a wasted kill nobody picks
-      -- up. Once the slot is dead-flagged, the pill drops back to a normal
-      -- capture_pill candidate for whoever's still alive.
-      local is_dead = tdead and tdead[apn] and tdead[apn] > (slot.last_tick or 0)
-      if apn ~= info.player_number and not is_dead and slot.info and slot.info.kg then
-        local pid = tonumber(slot.info.kg)
-        local pp = pid and world.pills[pid]
-        if pp and (pp.health or 0) == 0 and not pp.in_tank then
-          state._kill_claimed[U.mkey(pp.mx, pp.my)] = pid
-        end
-      end
-    end
-  end
+  -- (KILL_PICKUP_CLAIM_CHAIN: kg may list every dead pill of a double take.)
+  M.collect_kill_claimed(state, world, info, now)
 
   -- Check preconditions that would skip entire pools.
   -- needs_resupply is the REFUEL CANDIDACY test (see refuel_need): the low
@@ -18018,6 +18088,17 @@ local function goal_selection(state, world, info, quiet)
     local kp  = state.kill_pickup
     local now = state.tick or 0
     local p   = world.pills[kp.id]
+    -- KILL_PICKUP_CLAIM_CHAIN: the first pill is done (picked up, ours again,
+    -- or gone) but our double take left another dead pill: the claim moves to
+    -- it. The TTL and cap checks below then run on the moved claim.
+    -- Not when the TTL or the cap has already run out: then the whole claim
+    -- ends, as before.
+    if kp.chain and (not p or p.in_tank or (p.owner == "friendly" and (p.health or 0) > 0))
+       and (now - (kp.kill_tick or now)) <= (C.KILL_PICKUP_TTL or 250)
+       and (now - (kp.created_tick or kp.kill_tick or now)) <= (C.KILL_PICKUP_MAX_TICKS or 1000) then
+      local np = M.kill_pickup_advance(world, kp, now)
+      if np then p = np end
+    end
     -- Rolling TTL (since last kill/refresh) OR the absolute commitment cap
     -- (since first claim) — the cap stops a walled-in grabber refreshing forever.
     local ttl_lapsed = (now - (kp.kill_tick or now)) > (C.KILL_PICKUP_TTL or 250)

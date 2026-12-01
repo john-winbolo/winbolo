@@ -9031,7 +9031,10 @@ function Brain.think(info)
     if state.kill_pickup and state.kill_pickup._grabbing then
       local kp = state.kill_pickup
       local p  = world.pills[kp.id]
-      bsi.kg = tostring(kp.id)
+      -- KILL_PICKUP_CLAIM_CHAIN: kg also lists the other dead pills of our
+      -- double take ("3,5"), about 2-3 bytes each against the 128-byte cap;
+      -- kc stays the score for the first pill.
+      bsi.kg = goals.kill_pickup_kg(world, kp)
       local kc = goals.kill_pickup_score(state, world, info, p)
       if not kc or kc >= 1e29 then kc = 1e9 end
       bsi.kc = string.format("%.0f", kc)

@@ -243,9 +243,60 @@ function M.drop_lost(state, world, now, self_pn)
   return lost, lost_by
 end
 
+-- KILL_PICKUP_CLAIM_CHAIN: keep the last chain we sent (target first, then
+-- the other pills) in state._pch_chain, so the fresh-kill claim made when
+-- the take ends (attack.mark_kill_pickup) can claim every pill of it. The
+-- payload goes empty as soon as a chain pill dies, so the list is kept
+-- while our goal is still attack_pill on a pill of it, and dropped when the
+-- goal moves on.
+function M.note_chain(state, pl)
+  if not C.KILL_PICKUP_CLAIM_CHAIN then
+    state._pch_chain = nil
+    return
+  end
+  if pl then
+    local cur = state._pch_chain
+    if cur and cur.pl == pl then return end
+    local t, set = M.decode(pl)
+    if not t then return end
+    -- set is decode's memo table: read it, never change it.
+    local ids, seen = { t }, { [t] = true }
+    for w in pl:gmatch("%S+") do
+      local v = tonumber(w)
+      if v and set[v] and not seen[v] then ids[#ids + 1] = v; seen[v] = true end
+    end
+    state._pch_chain = { pl = pl, ids = ids }
+    return
+  end
+  local cur = state._pch_chain
+  if not cur then return end
+  local g = state.goal
+  local keep = false
+  if g and g.kind == "attack_pill" and g.target_id then
+    for _, id in ipairs(cur.ids) do
+      if id == g.target_id then keep = true; break end
+    end
+  end
+  if not keep then state._pch_chain = nil end
+end
+
+-- The other pills of the chain we last sent that holds pill id, or nil.
+function M.chain_partners(state, id)
+  local cur = state and state._pch_chain
+  if not cur or not id then return nil end
+  local found, out = false, nil
+  for _, v in ipairs(cur.ids) do
+    if v == id then found = true
+    else out = out or {}; out[#out + 1] = v end
+  end
+  if not found then return nil end
+  return out
+end
+
 -- Sender: change-detect, 300-tick heartbeat (the pblk / bwl shape).
 function M.tx(state, world, now, try_send)
   local pl = M.payload(state, world)
+  M.note_chain(state, pl)
   if pl ~= state._last_pch_sent
      or (pl and (now - (state._last_pch_tick or -100000)) >= 300) then
     local msg = pl and ("/info pch " .. pl) or (state._last_pch_sent and "/info pch")

@@ -3797,6 +3797,17 @@ M.KILL_PICKUP_LETHAL_REPLAN = true
 -- the compare, so both claimers compare the same numbers.
 -- 0 = OFF (single grabber, unrounded compare, exactly the KEEL behaviour).
 M.KILL_PICKUP_PAIR_MIN_SQUAD = 3   -- default 3; KEEL 0 (off)
+-- Chain pickup claim (2026-12-01, bug fix). A double take kills two pills,
+-- but the fresh-kill claim (kg) named only the pill the take was aimed at,
+-- so an ally saw the other dead pill as free and drove a long way to it
+-- while the killer, near both, picked up both (recorded game, from t=4204).
+-- true => the claim also covers the other pills of the chain we sent on
+-- "/info pch" (pt2_claim.lua), while each one is dead and not picked up:
+-- kg is sent as a list ("kg=3,5"), every ally rejects each listed pill
+-- (kill_claimed), and when the first pill is picked up the claim moves on
+-- to the next dead chain pill, with the same TTL and cap as before.
+-- false = the claim names one pill only. MAST false.
+M.KILL_PICKUP_CLAIM_CHAIN = true
 -- Strategic-center bias: the placement scan is tank-centric, but spots near the
 -- chosen strategic center (war zone / base-vs-threat / contested pill) score
 -- higher. Bonus = max(0, CAP - dist_to_center) * WEIGHT. Optional (0 if no center).
@@ -9517,6 +9528,7 @@ M.PRESETS.mast = {
   FOCUS_SPIKE_ENABLED               = false,
   GC_MODE                           = "auto",
   KILL_PICKUP_LETHAL_EXIT           = false,
+  KILL_PICKUP_CLAIM_CHAIN           = false,  -- 2.2.1 claimed one pill only
   KILL_HARDLINE_RECHECK             = false,
   KILL_PICKUP_LETHAL_REPLAN         = false,
   LGM_DEST_AIM                      = false,
