@@ -341,6 +341,14 @@ void scene3dCameraRefresh(Scene3dCamera *cam);
  * a zoom of 1 changes nothing. */
 void scene3dCameraZoom(Scene3dCamera *cam, float zoom);
 
+/* How far the rig puts the eye from what it looks at, before any zoom, at
+ * this slide (held to 0..1) for a view of this size in pixels: item is 0 for
+ * a tank's framing and 1 for a thing that stands still (itemBlend). A view's
+ * zoom is a multiple of this, so a host that keeps the eye where it is as the
+ * slide changes scales its zoom by the old distance over the new. */
+float scene3dCameraRigDistance(float slide, float item, float viewW,
+                               float viewH);
+
 /* How far the eye stands from what it looks at at slide 1 with no zoom, for
  * a view of this size in pixels: far enough that SCENE3D_CAM_TOP_SPAN squares
  * fit across the shorter side. */

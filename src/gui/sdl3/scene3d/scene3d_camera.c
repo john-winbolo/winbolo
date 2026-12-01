@@ -360,7 +360,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   const float s = cam->slide;
   const float aspect = cam->viewW / cam->viewH;
   float right[3], up[3], forward[3];
-  float topDistance, ahead;
+  float ahead;
 
   /* Each of these keeps near its chase value over the first half of the
      slide and does most of its moving at the end: the pull-out to the whole
@@ -390,10 +390,7 @@ void scene3dCameraRefresh(Scene3dCamera *cam) {
   cam->fovY = lerp(SCENE3D_CAM_CHASE_FOV, SCENE3D_CAM_TOP_FOV,
                    powf(s, SCENE3D_CAM_FOV_EASE)) *
               DEG_TO_RAD;
-  topDistance = scene3dCameraTopDistance(cam->viewW, cam->viewH);
-  cam->distance = lerp(lerp(SCENE3D_CAM_CHASE_DISTANCE,
-                            SCENE3D_CAM_ITEM_DISTANCE, item),
-                       topDistance, pullOut);
+  cam->distance = scene3dCameraRigDistance(s, item, cam->viewW, cam->viewH);
   cam->nearZ = lerp(SCENE3D_CAM_NEAR_CHASE, SCENE3D_CAM_NEAR_TOP, pullOut);
   cam->farZ = SCENE3D_CAM_FAR;
 
@@ -455,6 +452,17 @@ void scene3dCameraZoom(Scene3dCamera *cam, float zoom) {
   if (!scene3dMatInvert(cam->invViewProj, cam->viewProj)) {
     scene3dMatIdentity(cam->invViewProj);
   }
+}
+
+float scene3dCameraRigDistance(float slide, float item, float viewW,
+                               float viewH) {
+  if (!(slide > 0.0f)) slide = 0.0f;
+  if (slide > 1.0f) slide = 1.0f;
+  if (!(item > 0.0f)) item = 0.0f;
+  if (item > 1.0f) item = 1.0f;
+  return lerp(lerp(SCENE3D_CAM_CHASE_DISTANCE, SCENE3D_CAM_ITEM_DISTANCE, item),
+              scene3dCameraTopDistance(viewW, viewH),
+              powf(slide, SCENE3D_CAM_DISTANCE_EASE));
 }
 
 float scene3dCameraTopDistance(float viewW, float viewH) {

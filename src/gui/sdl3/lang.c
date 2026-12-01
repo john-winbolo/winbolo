@@ -3049,7 +3049,7 @@ static const LangEntry langTable[] = {
     {4004, "Show the map in 3D"},
     {4005, "Show the flat map"},
     {4006, "Reset"},
-    {4007, "Back to the whole map. Drag to turn and tilt, right-drag to move, wheel to zoom."},
+    {4007, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
     {4008, "The 3D map needs the GPU renderer, which WinBolo was started without."},
     {4009, "The 3D view cannot be drawn with this graphics driver."},
     {2810, "Whether a pillbox may pick a tank as its target."},

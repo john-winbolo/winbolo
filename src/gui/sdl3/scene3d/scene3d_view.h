@@ -224,9 +224,10 @@ int scene3dViewChunksWaiting(const Scene3dView *v);
  * own distance at the present slide: below 1 is nearer, above 1 further and
  * showing more of the map. 1 unless set. Held to the two limits; the
  * furthest is far enough for a map preview to show a whole map from part of
- * the way up the slide. */
-#define SCENE3D_VIEW_ZOOM_MIN 0.4f
-#define SCENE3D_VIEW_ZOOM_MAX 24.0f
+ * the way up the slide, and the two together let a map preview keep its eye
+ * where it is as it tilts from low behind to straight down. */
+#define SCENE3D_VIEW_ZOOM_MIN 0.15f
+#define SCENE3D_VIEW_ZOOM_MAX 64.0f
 void  scene3dViewSetZoom(Scene3dView *v, float zoom);
 float scene3dViewZoom(const Scene3dView *v);
 

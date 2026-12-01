@@ -25,12 +25,15 @@
  *                            and the zoom found is the least that
  *                            fits; the framing looks at the box's
  *                            middle from the south
- *   - map_preview_cam_reset: a drag only turns, the tilt keys tilt
- *                            no lower than the least slide, the wheel steps
- *                            nearer and back out no further than the
- *                            framing; a reset puts back the framing,
- *                            and a new framing keeps a moved camera
- *                            where it is
+ *   - map_preview_cam_reset: a drag across only turns; a drag up and
+ *                            down and the tilt keys tilt, no lower than
+ *                            the least slide, with the eye as far from
+ *                            what it looks at as before (measured on a
+ *                            real camera) and the zoom shown unchanged;
+ *                            the wheel steps the eye nearer and back out
+ *                            no further than the framing at any tilt; a
+ *                            reset puts back the framing, and a new
+ *                            framing keeps a moved camera where it is
  *   - map_preview_mode_prefs: [WINDOW] "3D Map Preview" is the
  *                            choice, flat when absent
  *********************************************************/
@@ -43,6 +46,7 @@
 #include "common/prefs.h"
 #include "gui/sdl3/map_preview_cam.h"
 #include "gui/sdl3/map_preview_mode.h"
+#include "scene3d/scene3d_camera.h"
 #include "scene3d/scene3d_view.h"
 
 static int closeTo(float a, float b, float within) {
@@ -92,6 +96,22 @@ int run_map_preview_cam_fit(void) {
     return 0;
 }
 
+/* How far a view's camera, placed from c for a w x h picture as a preview
+ * places it (map_preview_3d.c), stands from the point it looks at. */
+static float drawnEyeDistance(const MapPreviewCam *c, float w, float h) {
+    Scene3dCamera cam;
+    scene3dCameraInit(&cam);
+    cam.shakeOff = true;
+    scene3dCameraSetViewport(&cam, w, h);
+    scene3dCameraSetSlide(&cam, c->cam.slide);
+    scene3dCameraSetOffTank(&cam, true);
+    scene3dCameraUpdate(&cam, c->cam.x, 0.0f, c->cam.y, c->cam.heading, 0.0f);
+    scene3dCameraZoom(&cam, c->cam.zoom);
+    float d[3];
+    for (int i = 0; i < 3; i++) d[i] = cam.eye[i] - cam.target[i];
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
 int run_map_preview_cam_reset(void) {
     MapPreviewCam c;
     mapPreviewCamInit(&c);
@@ -100,50 +120,109 @@ int run_map_preview_cam_reset(void) {
     const float homeX = c.cam.x, homeY = c.cam.y;
     UT_ASSERT(closeTo(homeX, 70.0f, 1e-4f) && closeTo(homeY, 85.0f, 1e-4f));
 
-    /* A drag across turns it and does nothing else: no tilt, so the eye
-     * neither comes nearer nor goes further as it turns, as in the map
-     * editor's 3D view. */
+    const float framedEye = drawnEyeDistance(&c, 320.0f, 240.0f);
+    UT_ASSERT(closeTo(mapPreviewCamEyeDistance(&c), framedEye, framedEye * 1e-4f));
+
+    /* A drag across turns it and does nothing else: no tilt, and the eye
+     * neither comes nearer nor goes further as it turns. */
     const float zoomBefore = c.cam.zoom;
-    unsigned changed = mapPreviewCamInput(&c, 50.0f, 0.0f, 0.0f, 0, 0.0f);
+    unsigned changed = mapPreviewCamInput(&c, 50.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f);
     UT_ASSERT(changed == SCENE3D_FREECAM_TURNED);
     UT_ASSERT(!closeTo(c.cam.heading, MAP_PREVIEW_CAM_HEADING, 1e-3f));
     UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE, 1e-6f));
     UT_ASSERT(c.cam.zoom == zoomBefore);
     UT_ASSERT(c.moved);
-    /* The tilt keys raise it... */
-    changed = mapPreviewCamInput(&c, 0.0f, 1.0f, 0.1f, 0, 0.0f);
-    UT_ASSERT(changed & SCENE3D_FREECAM_TILTED);
-    UT_ASSERT(c.cam.slide > MAP_PREVIEW_CAM_SLIDE);
-    UT_ASSERT(c.cam.zoom == zoomBefore);
+    const float heading = c.cam.heading;
+
+    /* A drag up tilts it towards straight down and a drag down back
+     * towards the ground, turning nothing. The eye stays as far from what it
+     * looks at, as the view draws it, so the tilt does not zoom: the view's
+     * zoom changes only to take out the rig's own change of distance. */
+    changed = mapPreviewCamInput(&c, 0.0f, -40.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(changed == SCENE3D_FREECAM_TILTED);
+    UT_ASSERT_MSG(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE + 40.0f * MAP_PREVIEW_CAM_TILT_PER_PX, 1e-5f),
+                  "slide %f", c.cam.slide);
+    UT_ASSERT(c.cam.heading == heading);
+    UT_ASSERT(c.cam.zoom < zoomBefore);
+    UT_ASSERT_MSG(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f),
+                  "eye %f framed %f", drawnEyeDistance(&c, 320.0f, 240.0f), framedEye);
+    UT_ASSERT(closeTo(mapPreviewCamZoomShown(&c), 1.0f, 1e-4f));
+    changed = mapPreviewCamInput(&c, 0.0f, 80.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(changed == SCENE3D_FREECAM_TILTED);
+    UT_ASSERT(c.cam.slide < MAP_PREVIEW_CAM_SLIDE);
+    UT_ASSERT(c.cam.zoom > zoomBefore);
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
+    UT_ASSERT(closeTo(mapPreviewCamZoomShown(&c), 1.0f, 1e-4f));
+    /* A drag both ways turns and tilts at once. */
+    changed = mapPreviewCamInput(&c, 10.0f, -10.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(changed == (SCENE3D_FREECAM_TURNED | SCENE3D_FREECAM_TILTED));
+    /* All the way up to straight down and no further... */
+    mapPreviewCamInput(&c, 0.0f, -5000.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(closeTo(c.cam.slide, 1.0f, 1e-6f));
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, -10.0f, 0.0f, 0.0f, 0, 0.0f) == 0);
+    /* ...and down no lower than the least slide, the eye still where it
+     * was. */
+    mapPreviewCamInput(&c, 0.0f, 5000.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE_MIN, 1e-6f));
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 10.0f, 0.0f, 0.0f, 0, 0.0f) == 0);
+
+    /* The tilt keys raise it, the eye kept where it was... */
+    changed = mapPreviewCamInput(&c, 0.0f, 0.0f, 1.0f, 0.1f, 0, 0.0f);
+    UT_ASSERT(changed == SCENE3D_FREECAM_TILTED);
+    UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE_MIN + 0.1f * SCENE3D_FREECAM_KEY_TILT, 1e-5f));
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
     /* ...and never lower than the least slide, however long they are held
      * down. */
-    mapPreviewCamInput(&c, 0.0f, -1.0f, 5.0f, 0, 0.0f);
+    mapPreviewCamInput(&c, 0.0f, 0.0f, -1.0f, 5.0f, 0, 0.0f);
     UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE_MIN, 1e-6f));
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
     /* Keys held with no time gone are no change. */
-    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 1.0f, 0.0f, 0, 0.0f) == 0);
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 0.0f, 1.0f, 0.0f, 0, 0.0f) == 0);
 
-    /* The wheel steps nearer, to the nearest and no further... */
-    changed = mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 1, 0.0f);
+    /* At any tilt the wheel steps the eye nearer, to the nearest and no
+     * further... */
+    const float nearestEye = MAP_PREVIEW_CAM_ZOOM_NEAREST * framedEye / fit;
+    changed = mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
     UT_ASSERT(changed & SCENE3D_FREECAM_ZOOMED);
-    UT_ASSERT(closeTo(c.cam.zoom, fit / MAP_PREVIEW_CAM_ZOOM_STEP, 1e-4f));
-    UT_ASSERT(mapPreviewCamZoomShown(&c) > 1.0f);
-    for (int i = 0; i < 100; i++) mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 1, 0.0f);
-    UT_ASSERT(closeTo(c.cam.zoom, MAP_PREVIEW_CAM_ZOOM_NEAREST, 1e-5f));
+    UT_ASSERT(closeTo(mapPreviewCamEyeDistance(&c), framedEye / MAP_PREVIEW_CAM_ZOOM_STEP,
+                      framedEye * 1e-4f));
+    UT_ASSERT(closeTo(mapPreviewCamZoomShown(&c), MAP_PREVIEW_CAM_ZOOM_STEP, 1e-4f));
+    for (int i = 0; i < 100; i++) mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
+    UT_ASSERT(closeTo(mapPreviewCamEyeDistance(&c), nearestEye, nearestEye * 1e-4f));
+    /* ...where a tilt to straight down keeps it, as the view draws it... */
+    mapPreviewCamInput(&c, 0.0f, -5000.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(closeTo(c.cam.slide, 1.0f, 1e-6f));
+    UT_ASSERT(c.cam.zoom >= SCENE3D_VIEW_ZOOM_MIN);
+    UT_ASSERT_MSG(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), nearestEye, nearestEye * 1e-3f),
+                  "eye %f nearest %f", drawnEyeDistance(&c, 320.0f, 240.0f), nearestEye);
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f) == 0);
     /* ...and back out no further than the framing. */
-    for (int i = 0; i < 100; i++) mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, -1, 0.0f);
-    UT_ASSERT(closeTo(c.cam.zoom, fit, 1e-4f));
+    for (int i = 0; i < 100; i++) mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f);
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
+    UT_ASSERT(closeTo(mapPreviewCamZoomShown(&c), 1.0f, 1e-4f));
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f) == 0);
+    /* The framing's distance from the lowest tilt too. */
+    mapPreviewCamInput(&c, 0.0f, 5000.0f, 0.0f, 0.0f, 0, 0.0f);
+    UT_ASSERT(c.cam.zoom <= SCENE3D_VIEW_ZOOM_MAX);
+    UT_ASSERT(closeTo(drawnEyeDistance(&c, 320.0f, 240.0f), framedEye, framedEye * 1e-3f));
     /* A held trigger's share of a notch. */
-    mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0, 0.5f);
-    UT_ASSERT(c.cam.zoom < fit && c.cam.zoom > fit / MAP_PREVIEW_CAM_ZOOM_STEP);
+    mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0.5f);
+    UT_ASSERT(mapPreviewCamEyeDistance(&c) < framedEye &&
+              mapPreviewCamEyeDistance(&c) > framedEye / MAP_PREVIEW_CAM_ZOOM_STEP);
     /* Nothing asked for is no change. */
-    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0, 0.0f) == 0);
+    UT_ASSERT(mapPreviewCamInput(&c, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0.0f) == 0);
 
     /* A new framing (the picture was resized) keeps a moved camera where it
-     * is, only holding its zoom to the new furthest. */
+     * is, its eye as far off, held no further than the new framing's. */
     c.cam.x = 50.0f;
+    const float eyeMoved = mapPreviewCamEyeDistance(&c);
     mapPreviewCamFrame(&c, 40, 60, 99, 109, 640.0f, 480.0f);
     UT_ASSERT(closeTo(c.cam.x, 50.0f, 1e-5f));
-    UT_ASSERT(c.cam.zoom <= c.fitZoom + 1e-5f);
+    UT_ASSERT(closeTo(c.cam.slide, MAP_PREVIEW_CAM_SLIDE_MIN, 1e-6f));
+    UT_ASSERT(mapPreviewCamZoomShown(&c) >= 1.0f - 1e-4f);
+    UT_ASSERT(mapPreviewCamEyeDistance(&c) <= eyeMoved * (1.0f + 1e-4f));
     UT_ASSERT(c.moved);
 
     /* A reset is the framing again. */

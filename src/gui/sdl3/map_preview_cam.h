@@ -23,15 +23,17 @@
  *  with nothing drawn. It starts framed on the land of the
  *  map: looking at the middle of it from the south, raised
  *  part of the way to straight down, and far enough off
- *  that all of it fits the picture. A turning drag only
- *  turns it and the tilt keys tilt it, by the map editor's
- *  3D view's rules (scene3d_freecam.h): a drag that tilted
- *  as it turned also moved the eye nearer or further,
- *  since the eye's distance goes with the tilt. The wheel
- *  steps it nearer or back
- *  out to that framing, along a ladder of its own, since
- *  the free camera's rungs stop well short of a whole map.
- *  A reset puts it back where it started.
+ *  that all of it fits the picture. A turning drag across
+ *  turns it and up and down tilts it, and the tilt keys
+ *  tilt it, by the free camera's rules (scene3d_freecam.h).
+ *  A tilt turns the camera about the point it looks at and
+ *  leaves the eye as far from it as it was: the view's zoom
+ *  is a multiple of the rig's distance, which goes with the
+ *  tilt, so the zoom is changed to take that back out. The
+ *  wheel steps the eye nearer or back out to that framing,
+ *  along a ladder of its own, since the free camera's rungs
+ *  stop well short of a whole map. A reset puts it back
+ *  where it started.
  *********************************************************/
 
 #ifndef MAP_PREVIEW_CAM_H
@@ -52,10 +54,12 @@ extern "C" {
 /* The lowest a drag may tilt it: lower than this a map's far side is lost
  * in the haze. */
 #define MAP_PREVIEW_CAM_SLIDE_MIN 0.15f
+/* Slide per pixel of a turning drag up the picture (towards straight down). */
+#define MAP_PREVIEW_CAM_TILT_PER_PX 0.004f
 /* How much nearer one wheel notch brings it. */
 #define MAP_PREVIEW_CAM_ZOOM_STEP 1.25f
-/* The nearest it comes, as a view's zoom: the nearest rung of the free
- * camera. */
+/* The nearest it comes, as a view's zoom at MAP_PREVIEW_CAM_SLIDE: the
+ * nearest rung of the free camera. The eye comes no nearer at any slide. */
 #define MAP_PREVIEW_CAM_ZOOM_NEAREST 0.5f
 /* The share of the picture's half-width and half-height the land may fill
  * when framed. */
@@ -63,15 +67,16 @@ extern "C" {
 
 typedef struct MapPreviewCam {
   Scene3dFreeCam cam;   /* x, y, heading, slide; cam.zoom is the view's zoom */
-  float fitZoom;        /* the zoom the framing takes */
+  float fitZoom;        /* the zoom the framing takes, at its slide */
+  float pictureW, pictureH; /* the picture last framed, pixels */
   float homeX, homeY;   /* the middle of the land */
   bool  framed;         /* a framing has been worked out */
   bool  moved;          /* the player has moved it since the framing */
 } MapPreviewCam;
 
-/* The rules a preview's drags and keys go by: the map editor's 3D view's,
- * the free camera's with a turning drag that only turns and no arrow keys
- * (the host moves the camera on those itself). */
+/* The rules a preview's drags and keys go by: the free camera's, with a
+ * turning drag up and down that tilts and no arrow keys (the host moves the
+ * camera on those itself). */
 void mapPreviewCamRules(Scene3dFreeCamRules *r);
 
 /* A camera on the middle of the map, not yet framed. */
@@ -87,23 +92,32 @@ float mapPreviewCamFitZoom(float cx, float cy, float slide, float heading,
 
 /* Frames the camera on the box for a w x h picture and makes that the place
  * a reset goes back to. Leaves a camera the player has moved where it is,
- * other than taking the new framing's zoom as the furthest it may go. */
+ * its eye as far off as it was, other than taking the new framing's eye
+ * distance as the furthest it may go. */
 void mapPreviewCamFrame(MapPreviewCam *c, int minX, int minY, int maxX,
                         int maxY, float w, float h);
 
 /* Back to the framing. */
 void mapPreviewCamReset(MapPreviewCam *c);
 
-/* A turning drag of turnDx pixels across, the tilt keys held for dt seconds
+/* A turning drag of turnDx pixels across and tiltDy down the picture (up,
+ * negative, towards straight down), the tilt keys held for dt seconds
  * (tiltKeys + away from the ground, as Scene3dFreeCamInput's), zoomSteps
  * wheel notches (+ nearer) and zoomBy, a share of a notch from a held
  * trigger or a pinch (+ nearer). The slide stays at MAP_PREVIEW_CAM_SLIDE_MIN
- * or above. Returns the SCENE3D_FREECAM_* bits of what changed. */
-unsigned mapPreviewCamInput(MapPreviewCam *c, float turnDx, float tiltKeys,
-                            float dt, int zoomSteps, float zoomBy);
+ * or above, and a tilt leaves the eye as far from what it looks at as it
+ * was. The wheel holds the eye between the nearest and the framing's
+ * distance. Returns the SCENE3D_FREECAM_* bits of what changed. */
+unsigned mapPreviewCamInput(MapPreviewCam *c, float turnDx, float tiltDy,
+                            float tiltKeys, float dt, int zoomSteps,
+                            float zoomBy);
 
-/* How much nearer than the framing the camera is: 1 framed, more when
- * nearer. For the "1.50x" a preview shows in its corner. */
+/* How far the eye stands from the point it looks at, in squares, as a view
+ * draws it from this camera on flat ground. */
+float mapPreviewCamEyeDistance(const MapPreviewCam *c);
+
+/* How much nearer than the framing the eye is: 1 framed, more when nearer,
+ * at any tilt. For the "1.50x" a preview shows in its corner. */
 float mapPreviewCamZoomShown(const MapPreviewCam *c);
 
 #ifdef __cplusplus

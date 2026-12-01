@@ -1720,7 +1720,7 @@ extern "C" float mapPreviewViewZoomIn(MapPreviewView *v) {
     if (!v) return 1.0f;
 #if defined(WINBOLO_SCENE3D)
     if (v->showing3d) {
-        mapPreviewCamInput(mapPreview3dCamera(v->view3d), 0.0f, 0.0f, 0.0f, 1, 0.0f);
+        mapPreviewCamInput(mapPreview3dCamera(v->view3d), 0.0f, 0.0f, 0.0f, 0.0f, 1, 0.0f);
         return mapPreviewViewGetZoom(v);
     }
 #endif
@@ -1733,7 +1733,7 @@ extern "C" float mapPreviewViewZoomOut(MapPreviewView *v) {
     if (!v) return 1.0f;
 #if defined(WINBOLO_SCENE3D)
     if (v->showing3d) {
-        mapPreviewCamInput(mapPreview3dCamera(v->view3d), 0.0f, 0.0f, 0.0f, -1, 0.0f);
+        mapPreviewCamInput(mapPreview3dCamera(v->view3d), 0.0f, 0.0f, 0.0f, 0.0f, -1, 0.0f);
         return mapPreviewViewGetZoom(v);
     }
 #endif
@@ -1776,9 +1776,10 @@ static void viewMoveGround(MapPreviewView *v) {
 }
 
 /* The 3D picture's input, by the map editor's 3D view's rules
- * (mapeditor.c, mapeditor_view3d.c): a right drag only turns the camera; a
- * middle drag, or a right drag with Shift held, moves it over the ground;
- * Page Up and Page Down tilt it. As the flat preview and the Log Viewer's 3D
+ * (mapeditor.c, mapeditor_view3d.c) but for the right drag: a right drag
+ * across turns the camera and up and down tilts it, with the eye kept as far
+ * from what it looks at (mapPreviewCamInput); a middle drag, or a right drag
+ * with Shift held, moves it over the ground; Page Up and Page Down tilt it. As the flat preview and the Log Viewer's 3D
  * view do, a left drag moves it over the ground too (unless the caller
  * keeps the drag for itself), and a left press let go having hardly moved
  * is a click (mapPreviewViewTakeClick). The wheel and a pinch zoom, the
@@ -1822,9 +1823,10 @@ static void viewHandleInput3d(MapPreviewView *v, bool hovered,
     if (v->turn3d) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
             v->turn3d = false;
-        } else if (io.MouseDelta.x != 0.0f) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-            mapPreviewCamInput(cam, io.MouseDelta.x, 0.0f, 0.0f, 0, 0.0f);
+        } else if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            mapPreviewCamInput(cam, io.MouseDelta.x, io.MouseDelta.y, 0.0f,
+                               0.0f, 0, 0.0f);
         }
     }
     if (v->move3d) {
@@ -1842,7 +1844,7 @@ static void viewHandleInput3d(MapPreviewView *v, bool hovered,
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
         }
         if (opts->wheelZoom && io.MouseWheel != 0.0f) {
-            mapPreviewCamInput(cam, 0.0f, 0.0f, 0.0f,
+            mapPreviewCamInput(cam, 0.0f, 0.0f, 0.0f, 0.0f,
                                io.MouseWheel > 0.0f ? 1 : -1, 0.0f);
         }
         if (!io.WantTextInput) {
@@ -1850,7 +1852,7 @@ static void viewHandleInput3d(MapPreviewView *v, bool hovered,
             if (ImGui::IsKeyDown(ImGuiKey_PageUp))   tilt += 1.0f;
             if (ImGui::IsKeyDown(ImGuiKey_PageDown)) tilt -= 1.0f;
             if (tilt != 0.0f) {
-                mapPreviewCamInput(cam, 0.0f, tilt, io.DeltaTime, 0, 0.0f);
+                mapPreviewCamInput(cam, 0.0f, 0.0f, tilt, io.DeltaTime, 0, 0.0f);
             }
         }
     }
@@ -1858,7 +1860,7 @@ static void viewHandleInput3d(MapPreviewView *v, bool hovered,
         float pinch = macOSPinchZoomConsume() + mapPreviewViewTouchPinchConsume();
         if (pinch != 0.0f) {
             /* A notch for each 0.15 of pinch, as the flat preview steps. */
-            mapPreviewCamInput(cam, 0.0f, 0.0f, 0.0f, 0, pinch / 0.15f);
+            mapPreviewCamInput(cam, 0.0f, 0.0f, 0.0f, 0.0f, 0, pinch / 0.15f);
         }
     }
     if (opts->arrowPan) {
@@ -1868,8 +1870,8 @@ static void viewHandleInput3d(MapPreviewView *v, bool hovered,
         if (ImGui::IsKeyDown(ImGuiKey_UpArrow))    ahead  += 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_DownArrow))  ahead  -= 1.0f;
         if (across != 0.0f || ahead != 0.0f) {
-            float rate = VIEW3D_KEY_MOVE * io.DeltaTime *
-                         (cam->fitZoom > 0.0f ? cam->cam.zoom / cam->fitZoom : 1.0f);
+            float rate = VIEW3D_KEY_MOVE * io.DeltaTime /
+                         mapPreviewCamZoomShown(cam);
             float dx = 0.0f, dy = 0.0f;
             scene3dCameraGroundMove(cam->cam.heading, across * rate,
                                     ahead * rate, &dx, &dy);
@@ -2086,7 +2088,7 @@ static void viewPad3d(MapPreviewView *v) {
     /* Across turns, as a right drag; up and down tilt, as Page Up and Page
      * Down: up raises the camera towards straight down. */
     mapPreviewCamInput(mapPreview3dCamera(v->view3d),
-                       turnX * VIEW3D_PAD_TURN_PX * dt, -turnY, dt, 0,
+                       turnX * VIEW3D_PAD_TURN_PX * dt, 0.0f, -turnY, dt, 0,
                        zoom * VIEW3D_PAD_ZOOM * dt);
 }
 
