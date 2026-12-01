@@ -81,6 +81,7 @@ extern "C" {
 #include "sdl3draw.h"
 #include "overview_view.h"
 #include "fullscreen_key.h"  /* what Alt+Enter does */
+#include "settings_shortcut.h"  /* the Settings key, Ctrl+comma / Cmd+comma */
 #include "key_claims.h"     /* keyIsClaimedByGame */
 #include "tileloader.h"
 #include "luabrainshandler.h"
@@ -793,6 +794,9 @@ static void destroyIconSlot(int slot) {
 
 /* Settings panel state */
 static bool s_showSettings       = false;
+/* Set by sdl3ImguiOpenSettings when the panel was already open: the next
+   frame raises it to the front and expands it if it was collapsed. */
+static bool s_settingsRaise      = false;
 /* Set when the in-game UI-scale combo changes; the main render loop
    rebuilds the font atlas + style at a safe point (between Present and the
    next NewFrame) rather than mid-frame. */
@@ -7922,6 +7926,12 @@ static void renderSettingsPanel(ClientSim *cs) {
     }
     bool *pOpen = uiModeIsTablet() ? nullptr : &s_showSettings;
     ImGuiWindowFlags flags = uiModeIsTablet() ? (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse) : 0;
+    if (s_settingsRaise) {
+        /* The Settings key with the panel already up: bring it forward. */
+        s_settingsRaise = false;
+        ImGui::SetNextWindowCollapsed(false);
+        ImGui::SetNextWindowFocus();
+    }
     char title[128];
     snprintf(title, sizeof(title), "%s###settings", langGetText(STR_DLGSETTINGS_TITLE));
     if (!ImGui::Begin(title, pOpen, flags)) {
@@ -8435,7 +8445,7 @@ static void renderMenuBar(ClientSim *cs) {
         }
 
         ImGui::Separator();
-        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        KMOD_PRIMARY_LABEL ","))                   sdl3ImguiShowSettings();
+        if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
         ImGui::EndMenu();
     }
 
@@ -9232,6 +9242,15 @@ static bool turnTapsAccepted(ClientSim *cs) {
     return ns != netLobby && ns != netLobbyCountdown;
 }
 
+/* Does a text box in the game window hold the caret? Read from the game
+   window's own context as its last frame left it (WantTextInputNextFrame, as
+   dropStrayTextInput reads it): the events are handled before the next
+   NewFrame refreshes io.WantTextInput. */
+static bool mainWindowTyping(void) {
+    return s_mainImguiCtx != nullptr &&
+           s_mainImguiCtx->WantTextInputNextFrame == 1;
+}
+
 /* The key the last in-game Key Setup capture took, while it is still down. */
 static SDL_Scancode s_keySetupHeldKey = SDL_SCANCODE_UNKNOWN;
 
@@ -9791,8 +9810,16 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 sdl3ImguiShowKeySetup();
                 break;
             case SDL_SCANCODE_COMMA:
-                /* Ctrl+, opens Settings, the shortcut most desktop apps use. */
-                sdl3ImguiShowSettings();
+                /* Ctrl+, opens Settings, the shortcut most desktop apps use,
+                   or brings it forward. Not while a text box has the caret
+                   (key setup's capture has taken its keys before this). */
+                if (settingsShortcutMatches(true, ev.key.mod, ev.key.repeat,
+                                            mainWindowTyping(),
+                                            imguiKeySetupIsCapturingInGameKey())) {
+                    sdl3ImguiOpenSettings();
+                } else {
+                    shortcutTook = false;
+                }
                 break;
             case SDL_SCANCODE_S:
                 windowSaveMap(cs);
@@ -11707,6 +11734,22 @@ void sdl3ImguiShowSettings(void) {
         }
 #endif
     }
+}
+void sdl3ImguiOpenSettings(void) {
+    if (!s_window) {
+        /* No game: the panel is drawn only in one, so setting the flag now
+           would pop it up when the next game starts. The macOS Preferences
+           item stays in the menu bar after a game, so it gets here. On the
+           welcome screen that item opens the welcome screen's Settings. */
+        if (gameFrontIsAtWelcome()) gameFrontRequestTransition(openSettings);
+        return;
+    }
+    if (s_showSettings) {
+        s_settingsRaise = true;
+        s_closeMenuPopups = true;
+        return;
+    }
+    sdl3ImguiShowSettings();
 }
 extern "C" void sdl3ImguiShowAbout(void) {
     aboutPopupOpen();

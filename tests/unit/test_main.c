@@ -1335,6 +1335,7 @@ static const UnitTestEntry s_tests[] = {
     { "fog_road_edges",                          run_fog_road_edges                          },
     { "fog_road_edge_masks",                     run_fog_road_edge_masks                     },
     { "fullscreen_key_action",                   run_fullscreen_key_action                   },
+    { "settings_shortcut",                       run_settings_shortcut                       },
     { "status_draw_hold",                        run_status_draw_hold                        },
     { "text_cache_slot_pick",                    run_text_cache_slot_pick                    },
     { "sight",                                   run_sight                                   },

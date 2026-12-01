@@ -220,6 +220,19 @@ void sdl3ImguiShowKeySetup(void);
 *********************************************************/
 void sdl3ImguiShowSettings(void);
 
+/*********************************************************
+*NAME:          sdl3ImguiOpenSettings
+*PURPOSE:
+*  Open the Settings panel, or bring it to the front when
+*  it is already open; never closes it. The Settings key
+*  (Ctrl+comma, Cmd+comma on Apple), the WinBolo menu item
+*  that shows that key and the macOS Preferences item call
+*  this. Outside a game, on the welcome screen, it asks the
+*  welcome screen for its Settings dialog instead; on the
+*  other screens before a game it does nothing.
+*********************************************************/
+void sdl3ImguiOpenSettings(void);
+
 void sdl3ImguiShowAbout(void);
 void sdl3ImguiShowChangeName(void);
 

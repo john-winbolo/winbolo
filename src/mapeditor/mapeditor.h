@@ -36,8 +36,11 @@ bool mapEditorAppQuitRequested(void);
 /* The host's settings window, run from the editor's Settings menu item.
  * WinBolo sets this before mapEditorRun; the standalone MapEditor has no
  * settings window, leaves it NULL, and so shows no menu item. The function
- * runs its own loop and must return with no ImGui context current. */
-typedef void (*MapEditorSettingsFn)(void);
+ * runs its own loop and must return with no ImGui context current.
+ * backdrop is the editor's last frame, to be drawn behind the window so the
+ * map stays in sight; NULL when it could not be read back. The editor owns
+ * it and destroys it when the function returns. */
+typedef void (*MapEditorSettingsFn)(SDL_Texture *backdrop);
 void mapEditorSetSettingsHandler(MapEditorSettingsFn fn);
 
 #ifdef __cplusplus

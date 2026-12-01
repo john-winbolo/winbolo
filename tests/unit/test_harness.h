@@ -2353,6 +2353,11 @@ int run_fog_road_edge_masks(void);
  * does nothing where the window does not own the flag. */
 int run_fullscreen_key_action(void);
 
+/* The Settings key (test_settings_shortcut.c): Ctrl+comma, Cmd+comma on
+ * Apple, with no other modifier, and not on a repeat, while typing or while
+ * key setup waits for a key. */
+int run_settings_shortcut(void);
+
 /* The game window's held status panel draws and its text texture cache
  * (test_status_draw_hold.c): a draw asked for before the frame waits and is
  * dropped when the frame repaints the panels (status_draw_hold.h), and a
