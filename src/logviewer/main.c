@@ -36,6 +36,8 @@
 #include "lv_dump.h"
 #include "../common/wb_log.h"
 #include "../common/prefs.h"
+#include "../gui/sdl3/skin_source.h"
+#include "../gui/sdl3/gfx_prefs.h"
 #include "../winbolonet/http.h"
 #include "../winbolonet/winbolonet_core.h"
 #include "platform/platform_config.h"
@@ -114,6 +116,21 @@ int main(int argc, char *argv[]) {
             i++;
         } else if (logPath == NULL) {
             logPath = argv[i];
+        }
+    }
+
+    /* The skin and Tile Detail the player chose in the game, made current
+       before logViewerRun builds the tile sheet, so the map draws the way the
+       game does. The viewer inside WinBolo has them already. An id that no
+       longer resolves leaves the built-in assets. */
+    {
+        char skinId[SKIN_ID_MAX];
+        gfxPrefsReadSkinId(skinId, sizeof(skinId));
+        gfxPrefsReadTileDetail();
+        if (!skinSetActive(skinId) && skinId[0] != '\0') {
+            WB_LOG_INFO(WB_LOG_CAT_ASSET,
+                        "skin '%s' did not resolve; using the built-in assets",
+                        skinId);
         }
     }
 
