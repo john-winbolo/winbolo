@@ -777,7 +777,7 @@ void printArgs() {
   fprintf(stderr, "                autolock, password, ranked, openhost, map, pillview,\n");
   fprintf(stderr, "                baseview, allyview, classicmode, alliesintrees,\n");
   fprintf(stderr, "                overviewwindow, lineofsight, smartpings, mods,\n");
-  fprintf(stderr, "                positionalsound.\n");
+  fprintf(stderr, "                positionalsound, mappillheat.\n");
   fprintf(stderr, "                Locking pillview, baseview, allyview, alliesintrees,\n");
   fprintf(stderr, "                overviewwindow, lineofsight or positionalsound also\n");
   fprintf(stderr, "                locks classicmode, which writes those values.\n");
@@ -814,6 +814,9 @@ void printArgs() {
   fprintf(stderr, "                and off under -classicmode.\n");
   fprintf(stderr, "-smartpingsoff- Refuse smart pings for the whole server. Off by default,\n");
   fprintf(stderr, "                i.e. pings are allowed. Not part of -classicmode.\n");
+  fprintf(stderr, "-mappillheat  - Start each pillbox at the fire rate its map gives it. Off by\n");
+  fprintf(stderr, "                default: every pillbox starts at the normal rate. A host\n");
+  fprintf(stderr, "                can change it for one map unless -lock mappillheat.\n");
   fprintf(stderr, "-classicmode  - Classic Bolo view: sets pillview key, baseview off and\n");
   fprintf(stderr, "                allyview off, overriding those three switches, turns\n");
   fprintf(stderr, "                allies in trees off, sets the overview window to classic\n");
@@ -2516,13 +2519,15 @@ int main(int argc, char **argv) {
         else if (strcmp(lo, "smartpings") == 0) serverLocks |= LOBBY_LOCK_SMART_PINGS;
         else if (strcmp(lo, "mods") == 0)      serverLocks |= LOBBY_LOCK_MODS;
         else if (strcmp(lo, "positionalsound") == 0) serverLocks |= LOBBY_LOCK_POSITIONAL_SOUND;
+        else if (strcmp(lo, "mappillheat") == 0) serverLocks |= LOBBY_LOCK_PILLS_HEATED;
         else {
           fprintf(stderr,
                   "Warning: unknown -lock name '%s' (valid: gametype, "
                   "ai, mines, timelimit, autolock, password, ranked, "
                   "openhost, map, pillview, baseview, allyview, "
                   "classicmode, alliesintrees, overviewwindow, "
-                  "lineofsight, smartpings, mods, positionalsound)\n", lo);
+                  "lineofsight, smartpings, mods, positionalsound, "
+                  "mappillheat)\n", lo);
         }
       }
       /* Locking any visibility setting locks classicmode too, because
@@ -2674,6 +2679,14 @@ int main(int argc, char **argv) {
    * pings are not one of the seven settings it writes. */
   if (argExist(argc, argv, "smartpingsoff") == TRUE) {
     serverSimSetSmartPingsOff(serverSim, true);
+  }
+
+  /* -mappillheat: every game starts each pillbox at the speed its map file
+   * gives it. Set here for the same reason as -smartpingsoff above: the
+   * lobby snapshot has to capture it, because every map change puts the
+   * setting back to the snapshot's value. */
+  if (argExist(argc, argv, "mappillheat") == TRUE) {
+    serverSimSetPillsStartHeated(serverSim, true);
   }
 
   /* -classicmode: the classic Bolo view. Applied after the three view

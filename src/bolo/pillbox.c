@@ -187,6 +187,11 @@ void pillsSetPill(GameSim *sim, pillboxes *value, pillbox *item, BYTE pillNum) {
     }
     if (item->speed != sim->rules.pill_attack_ticks) {
       (*value)->item[pillNum].coolDown = (BYTE) sim->rules.pill_cooldown_ticks;
+    } else {
+      /* Written at the normal interval, so there is nothing left to cool.
+         A countdown still running from a faster speed would otherwise add
+         one more tick and leave the pill at one past normal for good. */
+      (*value)->item[pillNum].coolDown = 0;
     }
     (((*value)->item[pillNum]).speed) = item->speed;
     (((*value)->item[pillNum]).inTank) = item->inTank;
@@ -2288,6 +2293,69 @@ void pillsClampToRules(GameSim *sim, pillboxes *value) {
       item->coolDown = (BYTE) sim->rules.pill_cooldown_ticks;
     }
   }
+}
+
+/*********************************************************
+*NAME:          pillsCountHeated
+*AUTHOR:        John Morrison
+*CREATION DATE: 1/12/26
+*LAST MODIFIED: 1/12/26
+*PURPOSE:
+*  Returns how many pillboxes fire faster than the normal
+*  interval, pill_attack_ticks. A map can start a pillbox
+*  that way, and the lobby tells the host how many do.
+*
+*ARGUMENTS:
+*  sim   - Pointer to the game sim
+*  value - Pointer to the pillboxes structure
+*********************************************************/
+BYTE pillsCountHeated(GameSim *sim, pillboxes *value) {
+  BYTE count;
+  BYTE heated = 0;
+
+  if (sim == NULL || value == NULL || *value == NULL) {
+    return 0;
+  }
+  for (count = 0; count < (*value)->numPills; count++) {
+    if ((*value)->item[count].speed < sim->rules.pill_attack_ticks) {
+      heated++;
+    }
+  }
+  return heated;
+}
+
+/*********************************************************
+*NAME:          pillsCalmAll
+*AUTHOR:        John Morrison
+*CREATION DATE: 1/12/26
+*LAST MODIFIED: 1/12/26
+*PURPOSE:
+*  Puts every pillbox that fires faster than the normal
+*  interval back at it, pill_attack_ticks, and stops its
+*  cooldown. Called once as a game starts unless the game
+*  is keeping the speeds the map file holds. Returns how
+*  many pillboxes were changed.
+*
+*ARGUMENTS:
+*  sim   - Pointer to the game sim
+*  value - Pointer to the pillboxes structure
+*********************************************************/
+BYTE pillsCalmAll(GameSim *sim, pillboxes *value) {
+  BYTE count;
+  BYTE changed = 0;
+
+  if (sim == NULL || value == NULL || *value == NULL) {
+    return 0;
+  }
+  for (count = 0; count < (*value)->numPills; count++) {
+    pillbox *item = &((*value)->item[count]);
+    if (item->speed < sim->rules.pill_attack_ticks) {
+      item->speed = (BYTE) sim->rules.pill_attack_ticks;
+      item->coolDown = 0;
+      changed++;
+    }
+  }
+  return changed;
 }
 
 /*********************************************************

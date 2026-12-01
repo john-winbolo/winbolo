@@ -516,7 +516,7 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  *   [pillDecay 2 BE] [baseDecay 2 BE] [allyDecay 2 BE]
  *   [classicMode 1] [alliesInTrees 1] [voiceMode 1]
  *   [overviewWindow 1] [lineOfSight 1] [smartPingsOff 1] [modsOff 1]
- *   [positionalSound 1]
+ *   [positionalSound 1] [pillsStartHeated 1] [heatedPillCount 1]
  *
  * A new field goes where it belongs in the layout, and every field
  * after it moves; the sender and the receiver are built from the same
@@ -533,10 +533,11 @@ static EncodeResult encodeSpectatorChatBody(const ControlEvent *evt,
  * + hostSlot(1) + three view
  * policies(3) + three view decay seconds(6) + classicMode(1)
  * + alliesInTrees(1) + voiceMode(1) + overviewWindow(1) + lineOfSight(1)
- * + smartPingsOff(1) + modsOff(1) + positionalSound(1). */
+ * + smartPingsOff(1) + modsOff(1) + positionalSound(1)
+ * + pillsStartHeated(1) + heatedPillCount(1). */
 #define LOBBY_SETTINGS_WIRE_PAYLOAD \
     (LOBBY_SETTINGS_WIRE_PAYLOAD_BASE + 4 + 1 + 1 + 4 + 1 + 3 + 6 + 1 + 1 + 1 \
-     + 1 + 1 + 1 + 1 + 1)
+     + 1 + 1 + 1 + 1 + 1 + 1 + 1)
 
 /* The scenario tail, written only when the lobby has one. A lobby with no
  * scenario writes exactly LOBBY_SETTINGS_WIRE_PAYLOAD bytes and nothing
@@ -632,6 +633,10 @@ static EncodeResult encodeLobbySettingsBody(const ControlEvent *evt,
     buf[pos++] = evt->u.lobbySettings.lobbyModsOff ? 1 : 0;
     /* Plain sense: 1 means sounds carry a side and a banded distance. */
     buf[pos++] = evt->u.lobbySettings.lobbyPositionalSound ? 1 : 0;
+    /* Plain sense: 1 means the game keeps the map's pillbox speeds. Then
+     * how many of the lobby map's pillboxes start faster than normal. */
+    buf[pos++] = evt->u.lobbySettings.lobbyPillsStartHeated ? 1 : 0;
+    buf[pos++] = evt->u.lobbySettings.lobbyHeatedPillCount;
     /* Nothing past here for a lobby with no scenario. */
     if (hasScenario) {
         buf[pos++] = (uint8_t)evt->u.lobbySettings.scenarioSource;
@@ -2755,6 +2760,16 @@ static bool decodeLobbySettingsBody(const uint8_t *buf, size_t len,
      * A short body leaves it false, which sends every sound centred. */
     if (len >= pos + 1) {
         outEvt->u.lobbySettings.lobbyPositionalSound = buf[pos++] ? true : false;
+    }
+    /* Pillboxes start heated and the heated count, in the fixed part ahead
+     * of the scenario tail as well. A short body leaves both zero: every
+     * pillbox starts at the normal interval and the lobby offers nothing. */
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyPillsStartHeated =
+            buf[pos++] ? true : false;
+    }
+    if (len >= pos + 1) {
+        outEvt->u.lobbySettings.lobbyHeatedPillCount = buf[pos++];
     }
     /* The scenario tail. A body that stops here came from a lobby with no
      * scenario, and the memset above has already left every field of it

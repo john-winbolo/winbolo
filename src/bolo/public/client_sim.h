@@ -615,6 +615,12 @@ bool         clientSimIsMapSkipAvailable(const ClientSim *cs);
 bool         clientSimIsLobbyAvailable(const ClientSim *cs);
 bool         clientSimIsMapSkipMyVote(const ClientSim *cs);
 bool         clientSimIsLobbyHiddenMines(const ClientSim *cs);
+/* Pillboxes start heated: whether the game will start each pillbox at the
+ * speed the map file gives it, and how many of the lobby map's pillboxes
+ * start faster than normal. The lobby offers the option only when the
+ * count is not zero. Both are raw mirrors of the lobby-settings event. */
+bool         clientSimIsLobbyPillsStartHeated(const ClientSim *cs);
+uint8_t      clientSimGetLobbyHeatedPillCount(const ClientSim *cs);
 /* Whether the server accepts smart pings. Positive on purpose: the value
  * is stored and sent in the negative sense (see lobbySmartPingsOff) so a
  * server that predates the setting reads as allowed, and this accessor is

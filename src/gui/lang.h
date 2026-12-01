@@ -1824,6 +1824,8 @@
 #define STR_DLGLOBBY_ALLIES_TREES_TIP       2012
 #define STR_DLGLOBBY_POSITIONAL_SOUND_CB    2694
 #define STR_DLGLOBBY_POSITIONAL_SOUND_TIP   2695
+#define STR_DLGLOBBY_PILLS_HEATED_CB        4005
+#define STR_DLGLOBBY_PILLS_HEATED_TIP       4006
 /* Map overview live block, and what blocks sight inside it */
 #define STR_DLGLOBBY_OVERVIEW_WINDOW        2154
 #define STR_DLGLOBBY_OVERVIEW_WINDOW_TIP    2155
@@ -3116,7 +3118,8 @@
  * at the end of the file after that. lgm_blast_shape took 3478. The Log
  * Viewer's strings took 3470, 3471 and 3480 to 3484 since, and the lobby's
  * IPv6 reachability text took 3429, so 3430 to
- * 3469, 3472 to 3477 and 3479 are left free. The
+ * 3469, 3472 to 3477 and 3479 are left free. pill_start_from_map took 4004,
+ * the next free one at the end of the file. The
  * order of the block is SIM_RULE_LIST's throughout, which is the order that
  * matters, and a hole in the numbers costs nothing: langTable is searched by
  * id rather than indexed by it. */
@@ -3278,6 +3281,7 @@
 #define STR_RULE_DESC_tank_hit_sets_off_mines    3042
 #define STR_RULE_DESC_man_dead_pill_terrain_speed 3428
 #define STR_RULE_DESC_lgm_blast_shape            3478
+#define STR_RULE_DESC_pill_start_from_map        4004
 
 /* Rule range wording */
 
