@@ -347,6 +347,15 @@ same way from `tank_goodboat` and `tank_evilboat`.
 levels, not facings**, so they are never rotated. (`pillbox_evil15`, without the
 second underscore, is a legacy duplicate that also exists.)
 
+The log viewer's team colours make each team's pillboxes and bases from yours
+the way it makes the tanks: it takes `pillbox_good_NN` and `pillbox_evil_NN` at
+the same armour level (and `base_good` and `base_evil`), and paints the pixels
+where the two differ in the team's colour, keeping how light or dark each one
+is. The sixteen armour levels are shaded together, so a damaged pillbox drawn
+darker stays darker. Draw the good and the evil one as the same picture with
+only the side colour changed, as for the tanks. `base_neutral` is drawn as it
+is, and a pillbox nobody owns is painted in the viewer's Neutral colour.
+
 ### Shells, explosions and the little green man
 
 `shell_00`–`15` (sixteen directions, clockwise from north)

@@ -5512,6 +5512,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     # The viewer's tanks in a skin's own art: which pixels take a team's
     # colour (lv_tank_recolour.h, header only).
     tests/unit/test_lv_tank_recolour.c
+    # The viewer's pillboxes and bases in a skin's own art: which columns
+    # are the skin's and how a row of them is painted (lv_item_recolour.h,
+    # header only).
+    tests/unit/test_lv_item_recolour.c
     # The table of the viewer's Overview panel: which team's row a pillbox
     # or a base is counted in (lv_overview.h, header only).
     tests/unit/test_lv_overview.c
@@ -8600,6 +8604,7 @@ set(_unit_test_names
     lv_team_colour_lookup
     lv_neutral_pill_grey
     lv_tank_recolour_sums
+    lv_item_recolour_sums
     lv_overview_sums
     lv_overview_bots
     lv_overview_row_layout
