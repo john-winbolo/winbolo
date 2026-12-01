@@ -26,6 +26,7 @@
 #include "mapeditor_export.h"
 #include "mapeditor_wbn_open.h"  /* meWbnOpen* — empty unless MAPEDITOR_WBN_OPEN (WinBolo client build) */
 #include "macos_pinch.h"
+#include "../gui/sdl3/settings_shortcut.h"  /* the Settings key */
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
 #include "platform/mac_menubar.h"
 #endif
@@ -352,9 +353,13 @@ typedef struct {
      * application both set quit, and embedded they mean different things:
      * one hands the window back to WinBolo, the other ends it. */
     bool  exitIsAppQuit;
-    /* Settings was picked; the settings window runs after this frame is
+    /* Settings was picked; the settings window runs after a frame is
      * presented, since it brings its own ImGui context. */
     bool  wantSettings;
+    /* One whole frame has been drawn since Settings was picked, so the menu
+     * the pick was made from has closed, and that frame, read back before it
+     * is presented, is the picture drawn behind the settings window. */
+    bool  settingsFrameReady;
 } MapEditorState;
 
 /* Read back by mapEditorAppQuitRequested() once the run has returned — the
@@ -369,6 +374,36 @@ static MapEditorSettingsFn s_settingsFn = NULL;
 
 void mapEditorSetSettingsHandler(MapEditorSettingsFn fn) {
     s_settingsFn = fn;
+}
+
+/* The editor's last frame, handed to the settings window to draw behind
+ * itself. Set only while that window runs. */
+static SDL_Texture *s_settingsBackdrop = NULL;
+
+/* What mapEditorImguiRunOutside runs: the host's settings window, with the
+ * editor's frame behind it. */
+static void meRunSettings(void) {
+    s_settingsFn(s_settingsBackdrop);
+}
+
+/* The frame drawn so far, as a texture, or NULL when it cannot be read back
+ * (the settings window then draws its plain background). Called before the
+ * frame is presented: after a present the back buffer's contents are
+ * undefined. The whole render target is read, whatever viewport was left
+ * set. */
+static SDL_Texture *meCaptureFrame(SDL_Renderer *renderer) {
+    SDL_Surface *surf;
+    SDL_Texture *tex;
+    SDL_SetRenderViewport(renderer, NULL);
+    SDL_SetRenderClipRect(renderer, NULL);
+    surf = SDL_RenderReadPixels(renderer, NULL);
+    if (surf == NULL) return NULL;
+    tex = SDL_CreateTextureFromSurface(renderer, surf);
+    SDL_DestroySurface(surf);
+    /* Whatever alpha the back buffer was left holding is not a picture's;
+     * the frame is copied over opaque. */
+    if (tex != NULL) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+    return tex;
 }
 
 /* Read a neighbour tile for adjacency calculation, treating bases as ROAD
@@ -4185,6 +4220,20 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 
             case SDL_EVENT_KEY_DOWN: {
                 if (ev.key.repeat) break;
+                /* Ctrl+, (Cmd+, on Apple) opens the host's Settings, as the
+                 * Options menu's item does. Ahead of the keyboard test below,
+                 * which a panel that keyboard navigation has focused leaves
+                 * on; the key is still refused while a text box has the
+                 * caret or a modal is up. On macOS the menu bar's Preferences
+                 * item takes Cmd+, before it gets here. */
+                if (s_settingsFn != NULL && !ed->wantSettings &&
+                    settingsShortcutMatches(ev.key.key == SDLK_COMMA,
+                                            ev.key.mod, ev.key.repeat,
+                                            mapEditorImguiTypingOrPopup(),
+                                            false)) {
+                    ed->wantSettings = true;
+                    break;
+                }
                 if (mapEditorImguiWantKeyboard()) break;
 
                 SDL_Keymod mod = SDL_GetModState();
@@ -5800,17 +5849,37 @@ void mapEditorRun(SDL_Window *window, SDL_Renderer *renderer, const char *mapPat
 #endif
 
         mapEditorImguiRender();
+
+        /* Settings waits one frame after it is picked, so the frame read back
+         * here for its background no longer has the menu open in it. */
+        bool runSettings = false;
+        if (ed->wantSettings) {
+            if (s_settingsFn == NULL) {
+                ed->wantSettings = false;
+            } else if (ed->settingsFrameReady) {
+                runSettings = true;
+                s_settingsBackdrop = meCaptureFrame(renderer);
+            } else {
+                ed->settingsFrameReady = true;
+            }
+        }
+
         SDL_RenderPresent(renderer);
 
-        if (ed->wantSettings) {
+        if (runSettings) {
             ed->wantSettings = false;
+            ed->settingsFrameReady = false;
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
             meIosPresentationRestore(renderer);
-            mapEditorImguiRunOutside(s_settingsFn);
+            mapEditorImguiRunOutside(meRunSettings);
             meIosPresentationOff(renderer);
 #else
-            mapEditorImguiRunOutside(s_settingsFn);
+            mapEditorImguiRunOutside(meRunSettings);
 #endif
+            if (s_settingsBackdrop != NULL) {
+                SDL_DestroyTexture(s_settingsBackdrop);
+                s_settingsBackdrop = NULL;
+            }
 #if defined(__APPLE__) && !defined(__IPHONEOS__)  /* macOS menu bar; iOS draws the ImGui one */
             /* The menu bar stayed live while the settings window was up; a
              * second pick of Settings there would open it again at once. */

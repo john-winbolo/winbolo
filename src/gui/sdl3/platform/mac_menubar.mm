@@ -17,7 +17,7 @@
 /* Declared in sdl3imgui.cpp. Avoid pulling that header in here so this
  * compilation unit stays narrow. */
 extern "C" void sdl3ImguiShowAbout(void);
-extern "C" void sdl3ImguiShowSettings(void);
+extern "C" void sdl3ImguiOpenSettings(void);
 
 struct ClientSim;
 extern "C" void windowNewGame(void);
@@ -323,7 +323,9 @@ static NSImage *macMenubarTintedUiIcon(NSString *basename, NSColor *tint) {
 }
 - (void)onPreferences:(id)sender {
     (void)sender;
-    sdl3ImguiShowSettings();
+    /* Opens or brings forward, as the key does on the other platforms; on
+       the welcome screen it opens the welcome screen's Settings. */
+    sdl3ImguiOpenSettings();
 }
 - (void)onNewGame:(id)sender {
     (void)sender;

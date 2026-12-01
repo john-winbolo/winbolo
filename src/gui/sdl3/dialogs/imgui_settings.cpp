@@ -2494,12 +2494,12 @@ extern "C" void imguiSettingsRenderHostingTab(SettingsRenderCtx *ctx) {
 
 /* The blocking settings loop.  inEditor is the map editor's call: the editor
  * already has the window at the size it wants and its own title in it, so the
- * window is left alone, the background game is not drawn behind the panel, and
- * the tutorial button is left out because the editor has no way to hand over
- * to the tutorial. The Controls tab is left out too: its only control opens key
- * setup, which resizes and retitles the window, and the keys it sets are the
- * game's, not the editor's. */
-static void settingsShowLoop(bool inEditor) {
+ * window is left alone, the editor's last frame (backdrop) is drawn behind the
+ * panel in place of the background game, and the tutorial button is left out
+ * because the editor has no way to hand over to the tutorial. The Controls tab
+ * is left out too: its only control opens key setup, which resizes and
+ * retitles the window, and the keys it sets are the game's, not the editor's. */
+static void settingsShowLoop(bool inEditor, SDL_Texture *backdrop) {
     SDL_Window *window = sdl3DrawGetWindow();
     SDL_Renderer *renderer = sdl3DrawGetRenderer();
     if (!window || !renderer) return;
@@ -2923,6 +2923,14 @@ static void settingsShowLoop(bool inEditor) {
             SDL_SetRenderDrawColor(renderer, 0, 0, 0, 140);
             SDL_FRect overlayRect = { 0, 0, (float)winW, (float)winH };
             SDL_RenderFillRect(renderer, &overlayRect);
+        } else if (backdrop) {
+            /* The map editor's frame from before the window opened, dimmed
+             * the same way. Stretched over the whole target, which is the
+             * size it was read at unless the window is resized meanwhile. */
+            SDL_RenderTexture(renderer, backdrop, nullptr, nullptr);
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 140);
+            SDL_RenderFillRect(renderer, nullptr);
         }
 
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
@@ -3081,9 +3089,9 @@ static void settingsShowLoop(bool inEditor) {
 }
 
 extern "C" void imguiSettingsShow(void) {
-    settingsShowLoop(false);
+    settingsShowLoop(false, nullptr);
 }
 
-extern "C" void imguiSettingsShowInEditor(void) {
-    settingsShowLoop(true);
+extern "C" void imguiSettingsShowInEditor(SDL_Texture *backdrop) {
+    settingsShowLoop(true, backdrop);
 }

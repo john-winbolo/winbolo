@@ -43,6 +43,7 @@ extern "C" {
 #include "../../gamefront.h"
 #include "../../ui_mode.h"
 #include "../input_gamepad.h"
+#include "../settings_shortcut.h"  /* the Settings key */
 #include "../../lang.h"
 #include "imgui_winbolonet.h"
 }
@@ -286,6 +287,20 @@ extern "C" int imguiWelcomeShow(void) {
             }
 #endif
             ImGui_ImplSDL3_ProcessEvent(&ev);
+            /* Ctrl+, (Cmd+, on Apple) opens Settings, as the Settings button
+               does and as the same key does in a game. Not while one of this
+               screen's popups is up (the news, About, the WinBolo.net login),
+               which leaving the screen would close under the player. */
+            if (ev.type == SDL_EVENT_KEY_DOWN &&
+                ev.key.windowID == SDL_GetWindowID(window) &&
+                !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) &&
+                settingsShortcutMatches(ev.key.scancode == SDL_SCANCODE_COMMA,
+                                        ev.key.mod, ev.key.repeat,
+                                        ImGui::GetIO().WantTextInput, false)) {
+                result = RESULT_SETTINGS;
+                running = false;
+                continue;
+            }
 #if defined(__ANDROID__)
             /* The system Back key reaches this loop as Escape (main_android.c's
                event filter). With none of this screen's popups up (the news
