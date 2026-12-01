@@ -3542,7 +3542,7 @@ endif()
 add_executable(Scene3dShot
     src/tools/scene3d_shot.c
     src/third_party/stb/stb_image_write_impl.c)
-target_link_libraries(Scene3dShot PRIVATE scene3d ${MATH_LIB})
+target_link_libraries(Scene3dShot PRIVATE scene3d nanosvg ${MATH_LIB})
 add_custom_command(TARGET Scene3dShot POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/data/tile.bmp
@@ -5723,6 +5723,7 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_scene3d_label_reach.c
     tests/unit/test_scene3d_reveal.c
     tests/unit/test_scene3d_flags.c
+    tests/unit/test_scene3d_tank_flag.c
     tests/unit/test_scene3d_swell.c
     tests/unit/test_scene3d_overlay.c
     tests/unit/test_scene3d_gltf.c
@@ -8917,6 +8918,9 @@ set(_unit_test_names
     scene3d_flags_drop
     scene3d_flags_dead
     scene3d_flags_kept
+    scene3d_models_tank_flag
+    scene3d_entities_tank_flag
+    scene3d_models_tank_picture
     scene3d_swell_water
     scene3d_swell_limits
     scene3d_swell_pose

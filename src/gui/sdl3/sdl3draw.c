@@ -67,6 +67,9 @@
 #include "scene3d/scene3d_compass.h"
 #include "scene3d_skin_host.h"
 #include "scene3d/scene3d_skin_share.h"
+#include "scene3d/scene3d_models.h"  /* scene3dTankPictureCompose */
+#include "scene3d/scene3d_palette.h" /* SCENE3D_PAL_TANK_FLAG_BACKING */
+#include "flags.h"                   /* flagsRasterize */
 #endif
 #include "gpu_renderer.h"
 #include "../clientmutex.h"
@@ -2391,6 +2394,61 @@ static void scene3dFeedDeadBases(void) {
   scene3dViewSetDeadBases(gScene3dView, (const uint8_t (*)[2])squares, n);
 }
 
+/* What each player's tank flies on its aerial in the 3D view, as last given
+   to the view it was given to: "" nothing (the pennant), "+" a bot's chip
+   as an ally's, "-" as an enemy's, or a country's two letters. */
+static Scene3dView *gScene3dPicturesView = NULL;
+static char gScene3dPicture[MAX_TANKS][3];
+
+/* The picture each player's tank flies: the bot chip for a bot, in the
+   colour the tank label shows it in, and the country's flag for a player
+   whose country is known. A player whose country is not known keeps the
+   pennant in their tank's colour, as every tank does with the Flags on
+   tanks setting off. Made only when what a player flies
+   changes; one that cannot be made leaves the pennant until it changes
+   again. */
+static void scene3dFeedTankPictures(void) {
+  static uint8_t picture[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
+  static uint8_t drawn[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
+  static const uint8_t backing[3] = {SCENE3D_PAL_TANK_FLAG_BACKING};
+  if (gScene3dPicturesView != gScene3dView) {
+    /* A new view has none. */
+    SDL_memset(gScene3dPicture, 0, sizeof gScene3dPicture);
+    gScene3dPicturesView = gScene3dView;
+  }
+  for (int i = 0; i < MAX_TANKS; i++) {
+    char want[3] = "";
+    if (!gameFrontView3dTankFlags) {
+      /* The setting is off: every tank flies its pennant. */
+    } else if (sdl3ImguiPlayerIsBot((unsigned char)i)) {
+      want[0] = sdl3ImguiPlayerIsAlly((unsigned char)i) ? '+' : '-';
+      want[1] = '\0';
+    } else {
+      sdl3ImguiPlayerCountry((unsigned char)i, want);
+    }
+    if (SDL_strcmp(want, gScene3dPicture[i]) == 0) continue;
+    SDL_memcpy(gScene3dPicture[i], want, sizeof want);
+    bool made = false;
+    if (want[0] == '+' || want[0] == '-') {
+      /* The tank label's chip, drawn as tall as the flag. */
+      SDL_Surface *chip = sdl3ImguiCreateBotIconSurface(
+          want[0] == '+', SCENE3D_TANK_PICTURE_H);
+      made = chip != NULL && chip->format == SDL_PIXELFORMAT_RGBA32 &&
+             scene3dTankPictureCompose((const uint8_t *)chip->pixels, chip->w,
+                                       chip->h, chip->pitch, backing, picture);
+      SDL_DestroySurface(chip);
+    } else if (want[0] != '\0') {
+      made = flagsRasterize(want, SCENE3D_TANK_PICTURE_W,
+                            SCENE3D_TANK_PICTURE_H, drawn) &&
+             scene3dTankPictureCompose(drawn, SCENE3D_TANK_PICTURE_W,
+                                       SCENE3D_TANK_PICTURE_H,
+                                       SCENE3D_TANK_PICTURE_W * 4, backing,
+                                       picture);
+    }
+    scene3dViewSetTankPicture(gScene3dView, i, made ? picture : NULL);
+  }
+}
+
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
    NULL when the view cannot be made. */
 static SDL_Texture *scene3dFrame(int w, int h) {
@@ -2458,6 +2516,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
   }
   scene3dFeedDamage();
   scene3dFeedDeadBases();
+  scene3dFeedTankPictures();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }
@@ -2576,6 +2635,8 @@ static void scene3dDrawDeathBlackout(const SDL_FRect *dest) {
 static void scene3dDestroyView(void) {
   scene3dViewDestroy(gScene3dView);
   gScene3dView = NULL;
+  /* Its tanks' pictures went with it. */
+  gScene3dPicturesView = NULL;
   gScene3dHaveTiles = FALSE;
   scene3dSkinHostRelease(&gScene3dSkin);
   /* The build strip's pictures were the view's. */

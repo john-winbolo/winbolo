@@ -5737,6 +5737,11 @@ int run_scene3d_flags_drop(void);
  * base comes back, and the BaseFlagDeadLowered skin key. */
 int run_scene3d_flags_dead(void);
 int run_scene3d_flags_kept(void);
+/* The flag a tank flies its player's picture on in place of its pennant
+ * (test_scene3d_tank_flag.c). */
+int run_scene3d_models_tank_flag(void);
+int run_scene3d_entities_tank_flag(void);
+int run_scene3d_models_tank_picture(void);
 /* A boat riding the water's swell at ultra quality (test_scene3d_swell.c). */
 int run_scene3d_swell_water(void);
 int run_scene3d_swell_limits(void);

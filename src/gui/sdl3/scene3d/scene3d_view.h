@@ -292,6 +292,20 @@ void scene3dViewSetHurtSmoke(Scene3dView *v, bool on);
 void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
                                  int count);
 
+/* The picture player playerNum's tank flies on a flag on its aerial in
+ * place of its pennant: SCENE3D_TANK_PICTURE_W by _H pixels of R, G, B, A,
+ * top row first (scene3dTankPictureCompose in scene3d_models.h makes one),
+ * which the view copies to the GPU at once and keeps until it is given
+ * again. NULL, which is how every player starts, takes it away, and the tank
+ * has its pennant in its colour again. The flag is drawn wherever the tank
+ * is, in every look and at every quality, with its aerial
+ * (scene3dEntityAerialFlag in scene3d_entities.h). A host gives each player
+ * the picture it knows them by: their country's flag, or the bot chip for a
+ * bot, and none for a player whose country it does not know. False where the
+ * picture could not be put on the GPU, which leaves the pennant. */
+bool scene3dViewSetTankPicture(Scene3dView *v, int playerNum,
+                               const uint8_t *rgba);
+
 /* How damaged each player's tank is, by player number: damage[i] for player
  * i, 0 for a tank with all its armour up to 1 for one with none left, or
  * SCENE3D_DAMAGE_UNKNOWN (scene3d_entities.h). count is how many entries

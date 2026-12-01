@@ -942,6 +942,7 @@ static const struct {
     { "TankSmokeHeight",   offsetof(SkinScene3d, tankSmokeHeight),   0.3f },
     { "BoatDeckHeight",    offsetof(SkinScene3d, boatDeckHeight),    0.2f },
     { "BaseBeamFoot",      offsetof(SkinScene3d, baseBeamFoot),      0.125f },
+    { "TankFlagScale",     offsetof(SkinScene3d, tankFlagScale),     1.5f },
 };
 #define SCENE3D_POINT_KEYS \
     (int)(sizeof(kScene3dPointKeys) / sizeof(kScene3dPointKeys[0]))

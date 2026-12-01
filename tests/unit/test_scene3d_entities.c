@@ -3672,6 +3672,7 @@ int run_scene3d_entities_points(void) {
     UT_ASSERT(builtIn.aerialFoot == SCENE3D_AERIAL_FOOT);
     UT_ASSERT(builtIn.boatDeck == SCENE3D_BOAT_DECK_HEIGHT);
     UT_ASSERT(builtIn.beamFoot == SCENE3D_BEAM_FOOT);
+    UT_ASSERT(builtIn.flagScale == 1.0f);
     UT_ASSERT(builtIn.aerial && builtIn.exhaust);
 
     rc = pointsFlash(es, om);

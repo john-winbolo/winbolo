@@ -459,6 +459,7 @@ float gameFrontView3dTurnTime = VIEW3D_TURN_TIME_DEFAULT;
 bool  gameFrontView3dClouds = TRUE;
 bool  gameFrontView3dCloudsOverhead = TRUE;
 bool  gameFrontView3dTankSmoke = TRUE;
+bool  gameFrontView3dTankFlags = TRUE;
 int   gameFrontView3dSightDim = VIEW3D_SIGHT_DIM_DEFAULT;
 int   gameFrontView3dSightBlur = 0;
 bool  gameFrontView3dSightLine = FALSE;
@@ -5628,6 +5629,9 @@ bool gameFrontGetPrefs(keyItems *keys, bool *pUseAutoslow, bool *pUseAutohide) {
   prefsGetString("WINDOW", "3D View Smoke From Own Tank", "Yes", buff,
                  FILENAME_MAX);
   gameFrontView3dTankSmoke = YESNO_TO_TRUEFALSE(buff[0]);
+  prefsGetString("WINDOW", "3D View Flags On Tanks", "Yes", buff,
+                 FILENAME_MAX);
+  gameFrontView3dTankFlags = YESNO_TO_TRUEFALSE(buff[0]);
   prefsGetString("WINDOW", "3D View Dim Out Of Sight", "100", buff,
                  FILENAME_MAX);
   gameFrontView3dSightDim = atoi(buff);
@@ -6299,6 +6303,8 @@ void gameFrontFlushWindowSettings(void) {
                  TRUEFALSE_TO_STR(gameFrontView3dCloudsOverhead));
   prefsSetString("WINDOW", "3D View Smoke From Own Tank",
                  TRUEFALSE_TO_STR(gameFrontView3dTankSmoke));
+  prefsSetString("WINDOW", "3D View Flags On Tanks",
+                 TRUEFALSE_TO_STR(gameFrontView3dTankFlags));
   intToStr(gameFrontView3dSightDim, buff, sizeof(buff));
   prefsSetString("WINDOW", "3D View Dim Out Of Sight", buff);
   intToStr(gameFrontView3dSightBlur, buff, sizeof(buff));

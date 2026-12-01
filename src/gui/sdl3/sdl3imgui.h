@@ -373,6 +373,18 @@ SDL_Texture *sdl3ImguiSpeakerIconTexture(void);
 SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly);
 
 /*********************************************************
+*NAME:          sdl3ImguiCreateBotIconSurface
+*PURPOSE:
+*  The same chip as sdl3ImguiGetBotIconSurface, rasterized
+*  afresh at size by size pixels (RGBA32), for a picture
+*  bigger than the tank label's, such as the flag a bot's
+*  tank flies in the 3D view. The caller owns what comes
+*  back and destroys it. NULL if the SVG could not be
+*  loaded.
+*********************************************************/
+SDL_Surface *sdl3ImguiCreateBotIconSurface(bool isAlly, int size);
+
+/*********************************************************
 *NAME:          sdl3ImguiPlayerIsAlly
 *AUTHOR:        Andrew Roth
 *CREATION DATE: 12/9/26
@@ -458,6 +470,17 @@ bool sdl3ImguiPlayerIsSelf(unsigned char playerNum);
 *  bot (PLAYER_FLAG_BOT) in the cached player list.
 *********************************************************/
 bool sdl3ImguiPlayerIsBot(unsigned char playerNum);
+
+/*********************************************************
+*NAME:          sdl3ImguiPlayerCountry
+*PURPOSE:
+*  The two-letter country the given player slot is known
+*  by in the cached player list (the same the players
+*  panel draws a flag for), lower case, into out. False,
+*  with out empty, for an empty slot or a country not
+*  known: none given, or the unknown "XX".
+*********************************************************/
+bool sdl3ImguiPlayerCountry(unsigned char playerNum, char out[3]);
 
 /* Whether tank labels are the long kind, name and location. The bot chip
  * beside a name rides with the location: a short label is the bare name

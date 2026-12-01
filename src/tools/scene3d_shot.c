@@ -126,12 +126,15 @@
 #include "../gui/sdl3/scene3d/scene3d_reveal.h"
 #include "../gui/sdl3/scene3d/scene3d_mesh.h"
 #include "../gui/sdl3/scene3d/scene3d_models.h"
+#include "../gui/sdl3/scene3d/scene3d_palette.h"
 #include "../gui/sdl3/scene3d/scene3d_gltf.h"
 #include "../gui/sdl3/scene3d/scene3d_look.h"
 #include "../gui/sdl3/scene3d/scene3d_skin.h"
 #include "../gui/sdl3/scene3d/scene3d_view.h"
 #include "../gui/sdl3/skin_scene3d.h"
 #include "../third_party/stb/stb_image_write.h"
+#include "nanosvg.h"
+#include "nanosvgrast.h"
 
 #define BOARD_SIZE 8
 
@@ -1276,6 +1279,115 @@ static const uint8_t *shotOwnColour(Scene3dModelKind kind,
   return rgba;
 }
 
+/* --tank-pictures: what each player's tank flies on its aerial, by player
+ * number, as the game gives its view (scene3dViewSetTankPicture): a
+ * country's two letters for its flag, bot+ or bot- for the bot chip as an
+ * ally's or an enemy's, and - for none, the pennant. Each picture is made the
+ * game's way: the flag rasterized from data/flags, the chip from data/ui at
+ * the size the game's tank label has it, laid on the flag's backing
+ * (scene3dTankPictureCompose). */
+static char gTankPictureCode[MAX_TANKS][8];
+static Scene3dGpuTexture *gTankPicture[MAX_TANKS];
+static bool gTankPictureTried[MAX_TANKS];
+
+static bool shotTankPicturesParse(const char *list) {
+  int n = 0;
+  memset(gTankPictureCode, 0, sizeof gTankPictureCode);
+  while (*list != '\0' && n < MAX_TANKS) {
+    size_t len = strcspn(list, ",");
+    if (len >= sizeof gTankPictureCode[0]) return false;
+    if (!(len == 1 && list[0] == '-')) {
+      memcpy(gTankPictureCode[n], list, len);
+    }
+    n++;
+    list += len;
+    if (*list == ',') list++;
+  }
+  return true;
+}
+
+/* An SVG under data/, beside the program or under the current directory,
+ * rasterized as big as fits in the middle of w by h pixels. */
+static bool shotRasterizeSvg(const char *name, int w, int h, uint8_t *rgba) {
+  char path[1024];
+  const char *base = SDL_GetBasePath();
+  snprintf(path, sizeof path, "%sdata/%s", base != NULL ? base : "", name);
+  NSVGimage *image = nsvgParseFromFile(path, "px", 96.0f);
+  if (image == NULL) {
+    snprintf(path, sizeof path, "data/%s", name);
+    image = nsvgParseFromFile(path, "px", 96.0f);
+  }
+  if (image == NULL || image->width < 1.0f || image->height < 1.0f) {
+    if (image != NULL) nsvgDelete(image);
+    return false;
+  }
+  float scale = (float)w / image->width;
+  if ((float)h / image->height < scale) scale = (float)h / image->height;
+  NSVGrasterizer *rast = nsvgCreateRasterizer();
+  memset(rgba, 0, (size_t)w * (size_t)h * 4);
+  if (rast != NULL) {
+    nsvgRasterize(rast, image, ((float)w - image->width * scale) * 0.5f,
+                  ((float)h - image->height * scale) * 0.5f, scale, rgba, w, h,
+                  w * 4);
+    nsvgDeleteRasterizer(rast);
+  }
+  nsvgDelete(image);
+  return rast != NULL;
+}
+
+/* The picture player playerNum's tank flies, on the GPU, or NULL for the
+ * pennant. */
+static Scene3dGpuTexture *shotTankPicture(Scene3dGpu *gpu, int playerNum) {
+  static uint8_t drawn[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
+  static uint8_t picture[SCENE3D_TANK_PICTURE_W * SCENE3D_TANK_PICTURE_H * 4];
+  static const uint8_t backing[3] = {SCENE3D_PAL_TANK_FLAG_BACKING};
+  /* The chip as tall as the flag, as the game rasterizes it for one
+     (sdl3ImguiCreateBotIconSurface). */
+  enum { CHIP = SCENE3D_TANK_PICTURE_H };
+  if (playerNum < 0 || playerNum >= MAX_TANKS ||
+      gTankPictureCode[playerNum][0] == '\0') {
+    return NULL;
+  }
+  if (gTankPictureTried[playerNum]) return gTankPicture[playerNum];
+  gTankPictureTried[playerNum] = true;
+  const char *code = gTankPictureCode[playerNum];
+  bool made = false;
+  if (strcmp(code, "bot+") == 0 || strcmp(code, "bot-") == 0) {
+    static uint8_t chip[CHIP * CHIP * 4];
+    made = shotRasterizeSvg(code[3] == '+' ? "ui/bot-cpu-green.svg"
+                                           : "ui/bot-cpu-red.svg",
+                            CHIP, CHIP, chip) &&
+           scene3dTankPictureCompose(chip, CHIP, CHIP, CHIP * 4, backing,
+                                     picture);
+  } else if (strlen(code) == 2) {
+    char name[32];
+    snprintf(name, sizeof name, "flags/%c%c.svg", code[0] | 0x20,
+             code[1] | 0x20);
+    made = shotRasterizeSvg(name, SCENE3D_TANK_PICTURE_W,
+                            SCENE3D_TANK_PICTURE_H, drawn) &&
+           scene3dTankPictureCompose(drawn, SCENE3D_TANK_PICTURE_W,
+                                     SCENE3D_TANK_PICTURE_H,
+                                     SCENE3D_TANK_PICTURE_W * 4, backing,
+                                     picture);
+  }
+  if (!made) {
+    printf("tank pictures: player %d's \"%s\" could not be made; it keeps "
+           "the pennant\n", playerNum, code);
+    return NULL;
+  }
+  gTankPicture[playerNum] = scene3dGpuTextureCreateModel(
+      gpu, picture, SCENE3D_TANK_PICTURE_W, SCENE3D_TANK_PICTURE_H);
+  return gTankPicture[playerNum];
+}
+
+static void shotTankPicturesFree(Scene3dGpu *gpu) {
+  for (int i = 0; i < MAX_TANKS; i++) {
+    scene3dGpuTextureDestroy(gpu, gTankPicture[i]);
+    gTankPicture[i] = NULL;
+    gTankPictureTried[i] = false;
+  }
+}
+
 /* Builds and uploads one model, placed by a model matrix. trackLinks is a
  * tank's Scene3dPlacement.trackLinks, or NULL. */
 static bool mapSceneAddModelAt(Scene3dGpu *gpu, MapScene *scene,
@@ -1337,8 +1449,14 @@ static bool mapSceneAddModel(Scene3dGpu *gpu, MapScene *scene,
 static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
                                  const Scene3dPlacement *p) {
   float mat[16];
-  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES + 1];
   int pieces = scene3dEntityAerial(p, aerial);
+  Scene3dGpuTexture *picture =
+      pieces > 0 ? shotTankPicture(gpu, p->playerNum) : NULL;
+  if (picture != NULL) {
+    scene3dEntityAerialFlag(aerial, &aerial[pieces]);
+    pieces++;
+  }
   scene3dEntityModelMatrix(p, mat);
   if (!mapSceneAddModelAt(gpu, scene, (Scene3dModelKind)p->kind, p->param,
                           p->rgba, mat, p->trackLinks)) {
@@ -1349,6 +1467,10 @@ static bool mapSceneAddPlacement(Scene3dGpu *gpu, MapScene *scene,
     if (!mapSceneAddModelAt(gpu, scene, SCENE3D_MODEL_AERIAL, aerial[k].param,
                             aerial[k].rgba, aerial[k].model, NULL)) {
       return false;
+    }
+    if (k == SCENE3D_AERIAL_PIECES) {
+      scene->modelTex[scene->modelCount - 1] = picture;
+      scene->modelMaps[scene->modelCount - 1] = NULL;
     }
   }
   return true;
@@ -1481,8 +1603,14 @@ static bool mapSceneAddKept(MapScene *scene, const PlayModel *pm,
 static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
                                      const Scene3dPlacement *p) {
   float mat[16];
-  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+  Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES + 1];
   int pieces = scene3dEntityAerial(p, aerial);
+  Scene3dGpuTexture *picture =
+      pieces > 0 ? shotTankPicture(gpu, p->playerNum) : NULL;
+  if (picture != NULL) {
+    scene3dEntityAerialFlag(aerial, &aerial[pieces]);
+    pieces++;
+  }
   const PlayModel *pm = playModel(gpu, p->kind, p->param, p->rgba);
   scene3dEntityModelMatrix(p, mat);
   if (pm != NULL) {
@@ -1497,6 +1625,10 @@ static bool mapSceneAddPlacementKept(Scene3dGpu *gpu, MapScene *scene,
                    aerial[k].rgba);
     if (pm != NULL && !mapSceneAddKept(scene, pm, aerial[k].model, NULL)) {
       return false;
+    }
+    if (pm != NULL && k == SCENE3D_AERIAL_PIECES) {
+      scene->modelTex[scene->modelCount - 1] = picture;
+      scene->modelMaps[scene->modelCount - 1] = NULL;
     }
   }
   return true;
@@ -2199,6 +2331,10 @@ static int usage(void) {
           "       the tank and remembered past it, and the player's own\n"
           "       tank in the game's colour; --game-own-colour that colour\n"
           "       alone, --own-colour r,g,b another in its place;\n"
+          "       --tank-pictures a,b,.. gives the tanks, by player\n"
+          "       number, the picture each flies on its aerial: a\n"
+          "       country's two letters, bot+ or bot- for the bot chip\n"
+          "       as an ally's or an enemy's, - for none (the pennant);\n"
           "       --sight-dim 0..100 dims ground out of sight that many\n"
           "       percent of the game's look (100), --sight-blur 0..200\n"
           "       blurs it that many percent of a little out of focus\n"
@@ -2657,6 +2793,8 @@ static bool parseOptions(int argc, char **argv, Options *o) {
       o->pickupHost[2] = (uint8_t)(b & 255);
       o->pickupHost[3] = 255;
       o->pickupHostGiven = true;
+    } else if (strcmp(arg, "--tank-pictures") == 0) {
+      if (!shotTankPicturesParse(value)) return false;
     } else if (strcmp(arg, "--own-colour") == 0) {
       int r = 0, g = 0, b = 0;
       if (sscanf(value, "%d,%d,%d", &r, &g, &b) != 3) return false;
@@ -6013,6 +6151,7 @@ done:
       scene3dGpuTextureDestroy(gpu, gShotTextures[i].finish);
     }
     gShotTextureCount = 0;
+    shotTankPicturesFree(gpu);
     scene3dGpuDestroy(gpu);
   }
   SDL_DestroyGPUDevice(device);

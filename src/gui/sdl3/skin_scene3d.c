@@ -185,6 +185,8 @@ static const Scene3dKey kScene3dKeys[] = {
                SKIN_SCENE3D_BOAT_DECK_MIN, SKIN_SCENE3D_BOAT_DECK_MAX),
     NUMBER_KEY("BaseBeamFoot",      baseBeamFoot,
                SKIN_SCENE3D_BEAM_FOOT_MIN, SKIN_SCENE3D_BEAM_FOOT_MAX),
+    NUMBER_KEY("TankFlagScale",     tankFlagScale,
+               SKIN_SCENE3D_FLAG_SCALE_MIN, SKIN_SCENE3D_FLAG_SCALE_MAX),
 #define MARK_SIZE_KEY(name, field) \
     NUMBER_KEY(name, field, SKIN_SCENE3D_MARK_SIZE_MIN, \
                SKIN_SCENE3D_MARK_SIZE_MAX)

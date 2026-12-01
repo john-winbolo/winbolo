@@ -3052,6 +3052,8 @@ static const LangEntry langTable[] = {
     {4007, "Back to the whole map. Right-drag to turn and tilt, drag to move, wheel to zoom."},
     {4008, "The 3D map needs the GPU renderer, which WinBolo was started without."},
     {4009, "The 3D view cannot be drawn with this graphics driver."},
+    {4010, "Flags on tanks"},
+    {4011, "Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour."},
     {2810, "Whether a pillbox may pick a tank as its target."},
     {2860, "+ {number} others"},
     {2861, "+ 1 other"},

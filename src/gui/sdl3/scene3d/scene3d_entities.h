@@ -405,6 +405,22 @@ typedef struct Scene3dAerialPiece {
 int scene3dEntityAerial(const Scene3dPlacement *tank,
                         Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
 
+/* A tank whose player has a picture to fly (a country's flag or a bot's
+ * chip) flies it on a flag in place of its pennant. Given the pieces
+ * scene3dEntityAerial gave for it, this makes its top piece the bare one
+ * (SCENE3D_AERIAL_BARE added to its param) in kScene3dColourPlain, so the
+ * flag is the only thing on the aerial and no team colour is left on it, and
+ * gives in `flag` the flag (SCENE3D_AERIAL_FLAG, kScene3dColourPlain) and
+ * its model matrix: hung from the whip where the pennant was, bent and
+ * leaned with the top piece, turned SCENE3D_AERIAL_FLAG_TURN out to the
+ * tank's left, and the points' flagScale
+ * (scene3dEntitiesSetPoints) times its own size about the corner where its
+ * top meets the whip. The drawer draws the flag with the picture as its
+ * texture. A tank shows the same flag in every look and at every quality;
+ * whether it is in sight is the tank's. */
+void scene3dEntityAerialFlag(Scene3dAerialPiece pieces[SCENE3D_AERIAL_PIECES],
+                             Scene3dAerialPiece *flag);
+
 /* On: a tank's lean is left to scene3dEntityModelMatrix and its param is 0,
  * so one model serves every slope and the lean is smooth. Off, which is how
  * it starts: the param names a model built leaning, in steps. */
@@ -649,6 +665,9 @@ void scene3dEntityPlaceMatrixIn(const Scene3dEntityState *state,
 int scene3dEntityAerialIn(const Scene3dEntityState *state,
                           const Scene3dPlacement *tank,
                           Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]);
+void scene3dEntityAerialFlagIn(const Scene3dEntityState *state,
+                               Scene3dAerialPiece pieces[SCENE3D_AERIAL_PIECES],
+                               Scene3dAerialPiece *flag);
 void scene3dEntitiesLeanInMatrixIn(Scene3dEntityState *state, bool on);
 void scene3dEntitiesSetEffectsIn(Scene3dEntityState *state, bool on);
 /* Whether the explosion drawn is a skin's (scene3dSkinBursts): at ultra

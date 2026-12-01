@@ -3134,3 +3134,7 @@ STR_MAPPREVIEW_RESET_TIP=Back to the whole map. Right-drag to turn and tilt, dra
 STR_MAPPREVIEW_3D_NEXT_START=The 3D map needs the GPU renderer, which WinBolo was started without.
 STR_MAPPREVIEW_3D_NEVER=The 3D view cannot be drawn with this graphics driver.
 
+# Settings, 3D view
+STR_DLGSETTINGS_3D_TANK_FLAGS=Flags on tanks
+STR_DLGSETTINGS_3D_TANK_FLAGS_TIP=Each tank flies its player's country flag on its aerial, or the bot chip for a bot. Off, or for a player whose country is not known, the tank flies a pennant in its team colour.
+

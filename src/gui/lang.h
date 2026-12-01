@@ -3798,6 +3798,8 @@
 #define STR_MAPPREVIEW_RESET_TIP                 4007
 #define STR_MAPPREVIEW_3D_NEXT_START             4008
 #define STR_MAPPREVIEW_3D_NEVER                  4009
+#define STR_DLGSETTINGS_3D_TANK_FLAGS            4010
+#define STR_DLGSETTINGS_3D_TANK_FLAGS_TIP        4011
 
 /* -------------------------------------------------------
  * C declarations — not processed by the RC compiler

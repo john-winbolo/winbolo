@@ -14759,6 +14759,13 @@ SDL_Surface *sdl3ImguiGetBotIconSurface(bool isAlly) {
     return isAlly ? s_iconBotChipSurfGreen : s_iconBotChipSurfRed;
 }
 
+SDL_Surface *sdl3ImguiCreateBotIconSurface(bool isAlly, int size) {
+    if (size < 1) return nullptr;
+    return imguiLoadSvgIconSurface(isAlly ? "data/ui/bot-cpu-green.svg"
+                                          : "data/ui/bot-cpu-red.svg",
+                                   size);
+}
+
 #if defined(WINBOLO_VOICE)
 SDL_Surface *sdl3ImguiCreateMicIconSurface(MicIconGlyph glyph, int size) {
     /* Rasterized to order rather than cached: the game view's mute indicator
@@ -14807,6 +14814,19 @@ bool sdl3ImguiTankLabelsLong(void) {
 bool sdl3ImguiPlayerIsBot(unsigned char playerNum) {
     if (playerNum >= MAX_PLAYERS) return false;
     return (s_playerFlags[playerNum] & PLAYER_FLAG_BOT) != 0;
+}
+
+bool sdl3ImguiPlayerCountry(unsigned char playerNum, char out[3]) {
+    out[0] = '\0';
+    if (playerNum >= MAX_PLAYERS || !s_playerEnabled[playerNum]) return false;
+    char c0 = (char)tolower((unsigned char)s_playerCountry[playerNum][0]);
+    char c1 = (char)tolower((unsigned char)s_playerCountry[playerNum][1]);
+    if (c0 < 'a' || c0 > 'z' || c1 < 'a' || c1 > 'z') return false;
+    if (c0 == 'x' && c1 == 'x') return false;
+    out[0] = c0;
+    out[1] = c1;
+    out[2] = '\0';
+    return true;
 }
 
 SDL_Texture *sdl3ImguiGetPlatformIcon(uint8_t clientType) {

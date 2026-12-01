@@ -373,6 +373,14 @@
 #define SCENE3D_PAL_MINE_CROSS          255, 226, 40
 #define SCENE3D_PAL_MINE_CROSS_EDGE     34, 28, 8
 
+/* A tank's flag on its aerial (SCENE3D_AERIAL_FLAG in scene3d_models.h): its
+ * cloth, white, which the player's picture multiplies, and the cloth a bot's
+ * chip is laid on where the chip does not cover it
+ * (scene3dTankPictureCompose). Built in for both looks and named in no skin:
+ * the picture is the player's, not scenery. */
+#define SCENE3D_PAL_TANK_FLAG_CLOTH     255, 255, 255
+#define SCENE3D_PAL_TANK_FLAG_BACKING   226, 222, 208
+
 /* The plain look's colours of the ground, the water and the buildings,
  * built in (kBuiltIn in scene3d_ground.c), which a skin's [Scene3d] section
  * replaces one by one. The miniature look's drawer measures what a skin

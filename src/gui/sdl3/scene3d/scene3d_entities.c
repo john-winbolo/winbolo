@@ -1081,7 +1081,7 @@ static const Scene3dFixedPoints kBuiltInPoints = {
   SCENE3D_AERIAL_X, SCENE3D_AERIAL_Z, SCENE3D_AERIAL_FOOT,
   SCENE3D_EXHAUST_X, SCENE3D_EXHAUST_Z, SCENE3D_EXHAUST_HEIGHT,
   SCENE3D_HURT_SMOKE_Z, SCENE3D_HURT_SMOKE_HEIGHT,
-  SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT,
+  SCENE3D_BOAT_DECK_HEIGHT, SCENE3D_BEAM_FOOT, 1.0f,
   true, true
 };
 
@@ -1826,6 +1826,34 @@ int scene3dEntityAerialIn(const Scene3dEntityState *state,
 int scene3dEntityAerial(const Scene3dPlacement *tank,
                         Scene3dAerialPiece out[SCENE3D_AERIAL_PIECES]) {
   return scene3dEntityAerialIn(NULL, tank, out);
+}
+
+void scene3dEntityAerialFlagIn(const Scene3dEntityState *state,
+                               Scene3dAerialPiece pieces[SCENE3D_AERIAL_PIECES],
+                               Scene3dAerialPiece *flag) {
+  const Scene3dEntityState *es = state != NULL ? state : &gDefault;
+  Scene3dAerialPiece *tip = &pieces[SCENE3D_AERIAL_PIECES - 1];
+  bool own = tip->param >= SCENE3D_AERIAL_PIECES;
+  float scale = fxPoints(es)->flagScale > 0.0f ? fxPoints(es)->flagScale : 1.0f;
+  float at[16];
+  /* Hung where the pennant's top meets the whip; the miniature look's flag
+     starts under the tip's ball by itself. */
+  float hang = scene3dModelAerialPieceLength(own) - SCENE3D_AERIAL_PENNANT_DROP;
+  if (tip->param < SCENE3D_AERIAL_BARE) {
+    tip->param = (uint8_t)(tip->param + SCENE3D_AERIAL_BARE);
+  }
+  memcpy(tip->rgba, kScene3dColourPlain, 4);
+  flag->param = SCENE3D_AERIAL_FLAG;
+  memcpy(flag->rgba, kScene3dColourPlain, 4);
+  /* Turned clockwise seen from above, which swings its end, south of the
+     whip, out to the west: the tank's left. */
+  scene3dMatModel(at, 0.0f, hang, 0.0f, SCENE3D_AERIAL_FLAG_TURN, scale);
+  scene3dMatMul(flag->model, tip->model, at);
+}
+
+void scene3dEntityAerialFlag(Scene3dAerialPiece pieces[SCENE3D_AERIAL_PIECES],
+                             Scene3dAerialPiece *flag) {
+  scene3dEntityAerialFlagIn(NULL, pieces, flag);
 }
 
 /* The calls with no state work on the one the process keeps. */

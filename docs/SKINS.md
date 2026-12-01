@@ -1422,6 +1422,27 @@ BoatDeckHeight=0.17
   says your `tank.glb` was refused, the built-in tank is drawn with your
   points.
 
+#### The flag on a tank's aerial
+
+Every tank whose player's country is known flies that country's flag on its
+aerial, in place of the pennant in the team colour, and a bot's tank flies
+the bot chip. The tank's own colours show whose side it is on; the flag only
+says who is driving it. A tank whose player's country is not known keeps the
+pennant. The flag hangs from the aerial's tip, so it moves with
+`TankAerialRight`, `TankAerialAhead` and `TankAerialFoot`, and a tank with
+`TankAerial=0` has none. A player who turns off **Flags on tanks** in the 3D
+view's settings sees the pennant on every tank.
+
+| Key | Built in | Range | What it does |
+| --- | --- | --- | --- |
+| `TankFlagScale` | 1 | 0.25 to 3 | How big the flag is drawn, times its built-in size: 0.17 squares long in the plain look, as tall as the pennant it replaces, and 0.092 in the miniature look, half as tall again as its pennant; each 3 high for every 4 long. |
+
+```ini
+[Scene3d]
+; a flag a little smaller, for a skin whose tanks are small
+TankFlagScale=0.8
+```
+
 #### The sky's way round
 
 The sky tells a player which way they are facing. Two marks stand low over

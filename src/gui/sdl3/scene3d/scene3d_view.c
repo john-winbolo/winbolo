@@ -433,6 +433,9 @@ struct Scene3dView {
    * (scene3dViewSetPlayerDamage), handed to the entity builder before each
    * build. */
   float   playerDamage[MAX_TANKS];
+  /* The picture each player's tank flies on its aerial in place of its
+   * pennant (scene3dViewSetTankPicture), on the GPU; NULL for none. */
+  Scene3dGpuTexture *tankPicture[MAX_TANKS];
   bool    labelSelf;
   /* Pillboxes' and bases' numbers are left out (scene3dViewSetNumberLabels). */
   bool    hidePillNumbers;
@@ -793,6 +796,9 @@ void scene3dViewDestroy(Scene3dView *v) {
     if (v->selfMesh != NULL) scene3dGpuMeshDestroy(v->gpu, v->selfMesh);
     viewDropBeams(v);
     if (v->atlasTex != NULL) scene3dGpuTextureDestroy(v->gpu, v->atlasTex);
+    for (int i = 0; i < MAX_TANKS; i++) {
+      scene3dGpuTextureDestroy(v->gpu, v->tankPicture[i]);
+    }
     scene3dGpuSetEntities(v->gpu, NULL);
     scene3dGpuDestroy(v->gpu);
   }
@@ -3162,9 +3168,18 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
       }
       scene3dGpuFrameDraw(v->gpu, &draw);
       v->statModels++;
-      /* A tank's aerial, which shows where it is over a wall. */
-      Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES];
+      /* A tank's aerial, which shows where it is over a wall, flying its
+       * player's picture where the host gave one and the pennant
+       * otherwise. */
+      Scene3dAerialPiece aerial[SCENE3D_AERIAL_PIECES + 1];
       int pieces = scene3dEntityAerialIn(v->entities, p, aerial);
+      const Scene3dGpuTexture *picture =
+          pieces > 0 && p->playerNum < MAX_TANKS ? v->tankPicture[p->playerNum]
+                                                 : NULL;
+      if (picture != NULL) {
+        scene3dEntityAerialFlagIn(v->entities, aerial, &aerial[pieces]);
+        pieces++;
+      }
       for (int k = 0; k < pieces; k++) {
         const ViewModel *piece =
             viewModel(v, SCENE3D_MODEL_AERIAL, aerial[k].param, aerial[k].rgba);
@@ -3173,6 +3188,9 @@ SDL_Texture *scene3dViewRenderInput(Scene3dView *v, const Scene3dViewInput *in,
         }
         memset(&draw, 0, sizeof draw);
         draw.mesh = piece->mesh;
+        if (k == SCENE3D_AERIAL_PIECES) {
+          draw.texture = picture;
+        }
         memcpy(draw.model, aerial[k].model, sizeof draw.model);
         scene3dGpuFrameDraw(v->gpu, &draw);
         v->statModels++;
@@ -3795,6 +3813,23 @@ void scene3dViewSetPlayerColours(Scene3dView *v, const uint8_t (*rgba)[4],
     static const uint8_t grey[4] = {160, 160, 160, 255};
     memcpy(v->playerRgba[i], i < count ? rgba[i] : grey, 4);
   }
+}
+
+bool scene3dViewSetTankPicture(Scene3dView *v, int playerNum,
+                               const uint8_t *rgba) {
+  if (v == NULL || playerNum < 0 || playerNum >= MAX_TANKS) {
+    return false;
+  }
+  if (v->tankPicture[playerNum] != NULL) {
+    scene3dGpuTextureDestroy(v->gpu, v->tankPicture[playerNum]);
+    v->tankPicture[playerNum] = NULL;
+  }
+  if (rgba == NULL || v->gpu == NULL) {
+    return rgba == NULL;
+  }
+  v->tankPicture[playerNum] = scene3dGpuTextureCreateModel(
+      v->gpu, rgba, SCENE3D_TANK_PICTURE_W, SCENE3D_TANK_PICTURE_H);
+  return v->tankPicture[playerNum] != NULL;
 }
 
 void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,

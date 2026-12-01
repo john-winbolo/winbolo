@@ -112,6 +112,11 @@ extern "C" {
 #define SKIN_SCENE3D_BOAT_DECK_MAX      0.3f
 #define SKIN_SCENE3D_BEAM_FOOT_MIN      0.0f
 #define SKIN_SCENE3D_BEAM_FOOT_MAX      1.0f
+/* How big a tank's flag is drawn (TankFlagScale), times the size the look
+   gives it: from a quarter, still a flag on the whip, to three times, a
+   flag about a square long. */
+#define SKIN_SCENE3D_FLAG_SCALE_MIN     0.25f
+#define SKIN_SCENE3D_FLAG_SCALE_MAX     3.0f
 /* The marks in the sky due north and due south (NorthMarkSize and the rest).
    A size is how wide the mark looks, in degrees; a glow is how strong the
    glow round it is, 1 being the built-in sun's; the height is how far above
@@ -234,6 +239,7 @@ typedef struct SkinScene3d {
     float   tankSmokeHeight;
     float   boatDeckHeight;    /* where a tank stands on a boat */
     float   baseBeamFoot;      /* where a base's beam of light starts */
+    float   tankFlagScale;     /* how big a tank's flag is, times the look's */
     /* The sky's marks and the way round: the mark due north (built in, the
        sun) and the mark due south (built in, a pale moon), how the sky
        brightens from south to north, and how the clouds gather in the

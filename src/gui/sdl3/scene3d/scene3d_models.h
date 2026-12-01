@@ -561,8 +561,49 @@ bool scene3dModelSparks(Scene3dMesh *out, int stage);
  * a thinner whip with a small ball at its tip and a smaller pennant, in the
  * same colour and waved the same way, its pieces as long. */
 #define SCENE3D_AERIAL_PARAMS    (2 * SCENE3D_AERIAL_PIECES)
+/* A tank that flies its player's picture (a country's flag, or a bot's chip)
+ * has the flag in place of the pennant: its top piece is built with
+ * SCENE3D_AERIAL_BARE added to its param, without the pennant, and the flag
+ * is a model of its own, SCENE3D_AERIAL_FLAG, which the drawer draws with
+ * the player's picture as its texture (scene3dEntityAerialFlag in
+ * scene3d_entities.h places it). The flag is a rectangle of cloth in the
+ * pictures' shape, SCENE3D_TANK_PICTURE_W by _H, the edge it hangs from on
+ * z = 0 and its top edge on y = 0, to be hung SCENE3D_AERIAL_PENNANT_DROP
+ * under the tip, streaming back (south) in strips that the drawer waves as
+ * cloth; SCENE3D_AERIAL_FLAG_LONG long, or SCENE3D_AERIAL_FLAG_FULL_LONG with
+ * SCENE3D_MODEL_FULL added, whose top is a little lower, under the tip's
+ * ball as the miniature pennant's is. Its vertices are white
+ * and carry the picture's coordinates: u from 0 where it meets the whip to 1
+ * at its end, v from 0 at its top to 1 at its foot, each kept half a pixel in
+ * from the picture's edge. Seen from the tank's left the picture reads the
+ * right way round, as a flag does from the side its staff is on the left. */
+#define SCENE3D_AERIAL_BARE      8
+#define SCENE3D_AERIAL_FLAG      16
+/* The flag is hung turned SCENE3D_AERIAL_FLAG_TURN radians off straight
+ * back, its end out to the tank's left, so that a camera behind the tank
+ * sees its face and not its edge. */
+#define SCENE3D_AERIAL_FLAG_TURN      0.6f
+#define SCENE3D_AERIAL_FLAG_LONG      0.17f /* as tall as the pennant at the whip */
+#define SCENE3D_AERIAL_FLAG_FULL_LONG 0.092f /* 1.5 times as tall as the miniature pennant */
+/* The picture a flag is made for: 4 by 3, as the country flags are, and a
+ * size that halves evenly down to 4 by 3 pixels, so that it is drawn steady
+ * from far off (scene3dGpuTextureCreateModel). */
+#define SCENE3D_TANK_PICTURE_W   128
+#define SCENE3D_TANK_PICTURE_H   96
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param);
 float scene3dModelAerialPieceLength(bool own);
+
+/* A picture for a tank's flag, SCENE3D_TANK_PICTURE_W by _H pixels of R, G,
+ * B, A into out: src (srcW by srcH pixels of R, G, B, A, srcPitch bytes a
+ * row, top row first) made as big as fits and laid in the middle over
+ * backing, with what it leaves uncovered backing and every pixel solid. A
+ * country's flag, which is the picture's shape, covers it all; a bot's chip,
+ * which is square, leaves backing either side. Smooth: each pixel of out is
+ * read from src between its four nearest pixels. False, out untouched, for
+ * no src or a size under 1. */
+bool scene3dTankPictureCompose(const uint8_t *src, int srcW, int srcH,
+                               int srcPitch, const uint8_t backing[3],
+                               uint8_t *out);
 
 /* The points of a tank, a boat and a base that the view puts things at: the
  * built-in models' (scene3dFixedPointsBuiltIn), or a skin's where its
@@ -585,6 +626,8 @@ typedef struct Scene3dFixedPoints {
   float smokeHeight;
   float boatDeck;     /* how far over a boat's waterline a tank on it stands */
   float beamFoot;     /* how far over the middle of a base its beam starts */
+  float flagScale;    /* how big a tank's flag is drawn, times the look's own
+                         (SCENE3D_AERIAL_FLAG): 1 built in; 0 or less is 1 */
   bool  aerial;       /* the tank has an aerial */
   bool  exhaust;      /* the tank puffs exhaust */
 } Scene3dFixedPoints;

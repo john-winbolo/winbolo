@@ -33,6 +33,7 @@
 #include "scene3d_camera.h"
 #include "scene3d_ground.h"
 #include "scene3d_mesh.h"
+#include "scene3d_palette.h"
 
 #define PI_F 3.14159265359f
 
@@ -4732,6 +4733,7 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
   out->smokeHeight = SCENE3D_HURT_SMOKE_HEIGHT;
   out->boatDeck = SCENE3D_BOAT_DECK_HEIGHT;
   out->beamFoot = SCENE3D_BEAM_FOOT;
+  out->flagScale = 1.0f;
   out->aerial = true;
   out->exhaust = true;
 }
@@ -4748,7 +4750,8 @@ void scene3dFixedPointsBuiltIn(Scene3dFixedPoints *out) {
 #define AERIAL_FULL_TALL      0.046f
 #define AERIAL_FULL_CLOTH     0.0025f
 
-static bool aerialFull(Scene3dMesh *out, const uint8_t team[4], int param) {
+static bool aerialFull(Scene3dMesh *out, const uint8_t team[4], int param,
+                       bool bare) {
   uint8_t whipCol[4], mountCol[4], tipCol[4];
   bool own = param >= SCENE3D_AERIAL_PIECES;
   int piece = param % SCENE3D_AERIAL_PIECES;
@@ -4782,6 +4785,7 @@ static bool aerialFull(Scene3dMesh *out, const uint8_t team[4], int param) {
   if (!ok || piece != SCENE3D_AERIAL_PIECES - 1) return ok;
   /* A small ball at the tip. */
   ok = addGem(out, 0.0f, length, 0.0f, r1 * 1.8f, r1 * 1.8f, 4, 0.0f, tipCol);
+  if (bare) return ok;
   /* The pennant streams back from the whip in strips the drawer waves as
      cloth: its top level, its lower edge slanting up to a point. */
   for (i = 0; i < AERIAL_FULL_STRIPS && ok; i++) {
@@ -4811,18 +4815,84 @@ static bool aerialFull(Scene3dMesh *out, const uint8_t team[4], int param) {
   return ok;
 }
 
+/* The flag a tank flies its player's picture on (SCENE3D_AERIAL_FLAG): a
+ * rectangle of cloth in the picture's shape, in strips that the drawer waves
+ * as it waves the pennant, white, with the picture's coordinates on every
+ * vertex. In the miniature look (full) it is the size of that look's flag,
+ * thinner and in more strips, and starts under the tip's ball. */
+#define AERIAL_FLAG_STRIPS      4
+#define AERIAL_FLAG_FULL_STRIPS 6
+
+static bool aerialFlag(Scene3dMesh *out, bool full) {
+  static const uint8_t cloth[4] = { SCENE3D_PAL_TANK_FLAG_CLOTH, 255 };
+  const float longest = full ? SCENE3D_AERIAL_FLAG_FULL_LONG
+                             : SCENE3D_AERIAL_FLAG_LONG;
+  const float tall = longest * (float)SCENE3D_TANK_PICTURE_H /
+                     (float)SCENE3D_TANK_PICTURE_W;
+  const float half = full ? AERIAL_FULL_CLOTH : AERIAL_CLOTH_HALF;
+  const int strips = full ? AERIAL_FLAG_FULL_STRIPS : AERIAL_FLAG_STRIPS;
+  /* Half a pixel in from each edge, so that the picture's smooth sampling
+     never reaches round to the far edge. */
+  const float inU = 0.5f / (float)SCENE3D_TANK_PICTURE_W;
+  const float inV = 0.5f / (float)SCENE3D_TANK_PICTURE_H;
+  bool ok = true;
+  int i;
+  for (i = 0; i < strips && ok; i++) {
+    float z0 = longest * (float)i / (float)strips;
+    float z1 = longest * (float)(i + 1) / (float)strips;
+    float zy[4][2];
+    uint32_t first = out->vertCount, k;
+    zy[0][0] = z0;
+    zy[0][1] = -tall;
+    zy[1][0] = z1;
+    zy[1][1] = -tall;
+    zy[2][0] = z1;
+    zy[2][1] = 0.0f;
+    zy[3][0] = z0;
+    zy[3][1] = 0.0f;
+    ok = addProfileX(out, (const float (*)[2])zy, 4, -half, half, cloth);
+    for (k = first; ok && k < out->vertCount; k++) {
+      Scene3dVertex *v = &out->verts[k];
+      float along = v->pos[2] > 0.0f ? v->pos[2] : 0.0f;
+      float down = -v->pos[1];
+      v->uv[0] = inU + (1.0f - 2.0f * inU) * (along / longest);
+      v->uv[1] = inV + (1.0f - 2.0f * inV) * (down / tall);
+      v->tag[0] = SCENE3D_MATERIAL_CLOTH;
+      v->tag[1] = along;
+    }
+  }
+  /* The miniature whip's ball stands over the tip, so its flag starts under
+     the ball, as its pennant does. */
+  if (ok && full) {
+    uint32_t k;
+    for (k = 0; k < out->vertCount; k++) {
+      out->verts[k].pos[1] -= AERIAL_FULL_TIP_R * 2.0f;
+    }
+  }
+  return ok;
+}
+
 bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
   uint8_t whipCol[4], mountCol[4];
-  bool own, full = param >= SCENE3D_MODEL_FULL;
+  bool own, bare = false, full = param >= SCENE3D_MODEL_FULL;
   int piece;
   float length, r0, r1;
   bool ok;
   int i;
 
   if (full) param -= SCENE3D_MODEL_FULL;
+  if (param == SCENE3D_AERIAL_FLAG) return aerialFlag(out, full);
+  if (param >= SCENE3D_AERIAL_BARE &&
+      param < SCENE3D_AERIAL_BARE + SCENE3D_AERIAL_PARAMS &&
+      (param - SCENE3D_AERIAL_BARE) % SCENE3D_AERIAL_PIECES ==
+          SCENE3D_AERIAL_PIECES - 1) {
+    /* Only the top piece carries a pennant to leave off. */
+    bare = true;
+    param -= SCENE3D_AERIAL_BARE;
+  }
   if (param < 0 || param >= SCENE3D_AERIAL_PARAMS) return false;
   if (team == NULL) team = kGrey;
-  if (full) return aerialFull(out, team, param);
+  if (full) return aerialFull(out, team, param, bare);
   own = param >= SCENE3D_AERIAL_PIECES;
   piece = param % SCENE3D_AERIAL_PIECES;
   length = scene3dModelAerialPieceLength(own);
@@ -4844,7 +4914,7 @@ bool scene3dModelAerial(Scene3dMesh *out, const uint8_t team[4], int param) {
                 AERIAL_MOUNT * 0.5f, AERIAL_MOUNT, AERIAL_MOUNT * 0.5f,
                 mountCol);
   }
-  if (!ok || piece != SCENE3D_AERIAL_PIECES - 1) return ok;
+  if (!ok || piece != SCENE3D_AERIAL_PIECES - 1 || bare) return ok;
   /* The pennant streams back (south) from the whip, in strips that the
      drawer waves as cloth, each further from the whip than the last and
      narrower, to a point. */
@@ -6918,4 +6988,65 @@ bool scene3dModelBuild(Scene3dMesh *out, Scene3dModelKind kind, int param,
     default:
       return false;
   }
+}
+
+bool scene3dTankPictureCompose(const uint8_t *src, int srcW, int srcH,
+                               int srcPitch, const uint8_t backing[3],
+                               uint8_t *out) {
+  const int w = SCENE3D_TANK_PICTURE_W, h = SCENE3D_TANK_PICTURE_H;
+  float fit, drawnW, drawnH, left, top;
+  int x, y, c;
+  if (src == NULL || out == NULL || backing == NULL || srcW < 1 ||
+      srcH < 1 || srcPitch < srcW * 4) {
+    return false;
+  }
+  /* As big as fits, in the middle. */
+  fit = (float)w / (float)srcW;
+  if ((float)h / (float)srcH < fit) fit = (float)h / (float)srcH;
+  drawnW = (float)srcW * fit;
+  drawnH = (float)srcH * fit;
+  left = ((float)w - drawnW) * 0.5f;
+  top = ((float)h - drawnH) * 0.5f;
+  for (y = 0; y < h; y++) {
+    for (x = 0; x < w; x++) {
+      uint8_t *o = out + ((size_t)y * (size_t)w + (size_t)x) * 4;
+      float mx = (float)x + 0.5f, my = (float)y + 0.5f;
+      /* src's colour times its alpha, and its alpha, read between the four
+         pixels nearest this pixel's middle, the edge held past the edge. */
+      float sum[3] = { 0.0f, 0.0f, 0.0f }, a = 0.0f;
+      if (mx >= left && mx < left + drawnW && my >= top && my < top + drawnH) {
+        float sx = (mx - left) / fit - 0.5f, sy = (my - top) / fit - 0.5f;
+        int x0, y0, dx, dy;
+        float fx, fy;
+        if (sx < 0.0f) sx = 0.0f;
+        if (sy < 0.0f) sy = 0.0f;
+        if (sx > (float)(srcW - 1)) sx = (float)(srcW - 1);
+        if (sy > (float)(srcH - 1)) sy = (float)(srcH - 1);
+        x0 = (int)sx;
+        y0 = (int)sy;
+        fx = sx - (float)x0;
+        fy = sy - (float)y0;
+        for (dy = 0; dy < 2; dy++) {
+          for (dx = 0; dx < 2; dx++) {
+            int px = x0 + dx < srcW ? x0 + dx : x0;
+            int py = y0 + dy < srcH ? y0 + dy : y0;
+            float share = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy);
+            const uint8_t *p =
+                src + (size_t)py * (size_t)srcPitch + (size_t)px * 4;
+            float pa = (float)p[3] / 255.0f * share;
+            for (c = 0; c < 3; c++) sum[c] += (float)p[c] * pa;
+            a += pa;
+          }
+        }
+      }
+      if (a > 1.0f) a = 1.0f;
+      for (c = 0; c < 3; c++) {
+        float value = sum[c] + (float)backing[c] * (1.0f - a);
+        if (value > 255.0f) value = 255.0f;
+        o[c] = (uint8_t)(value + 0.5f);
+      }
+      o[3] = 255;
+    }
+  }
+  return true;
 }

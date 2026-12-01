@@ -316,6 +316,8 @@ static void pointsFromSkin(Scene3dFixedPoints *p, const SkinScene3d *skin) {
             SKIN_SCENE3D_BOAT_DECK_MAX, 1.0f, &p->boatDeck);
   pointFrom(skin->baseBeamFoot, SKIN_SCENE3D_BEAM_FOOT_MIN,
             SKIN_SCENE3D_BEAM_FOOT_MAX, 1.0f, &p->beamFoot);
+  pointFrom(skin->tankFlagScale, SKIN_SCENE3D_FLAG_SCALE_MIN,
+            SKIN_SCENE3D_FLAG_SCALE_MAX, 1.0f, &p->flagScale);
 }
 
 /* A number of the sky's the skin names, held to its range again for a

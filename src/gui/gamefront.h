@@ -1230,6 +1230,10 @@ extern bool  gameFrontView3dCloudsOverhead;
 /* Smoke from the player's own tank in the 3D view when it is damaged. Only
    ever the player's own: no other tank smokes in a game. */
 extern bool  gameFrontView3dTankSmoke;
+/* Each tank in the 3D view flies its player's country flag, or the bot chip
+   for a bot, on its aerial; off, every tank flies the pennant in its team
+   colour. */
+extern bool  gameFrontView3dTankFlags;
 /* Ground out of sight in the 3D view: how much it is dimmed, greyed and
    cooled, 0 to 100 percent of the look as ever; how much it is blurred, 0
    for not at all to 200 percent of a little out of focus (medium quality and

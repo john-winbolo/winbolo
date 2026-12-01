@@ -1382,6 +1382,13 @@ extern "C" void imguiSettingsRenderDisplayTab(SettingsRenderCtx *ctx) {
                              "the less it has left. Only your own tank: "
                              "other tanks never smoke in a game. Not at low "
                              "quality.");
+            bool tankFlags = (bool)gameFrontView3dTankFlags;
+            if (ImGui::Checkbox(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS),
+                                &tankFlags)) {
+                gameFrontView3dTankFlags = tankFlags;
+                gameFrontSaveCurrentPrefs();
+            }
+            view3dHelpTooltip(langGetText(STR_DLGSETTINGS_3D_TANK_FLAGS_TIP));
             /* The same size the grip on the corner map's top right corner
                sets, shown as whichever of the three it is nearest. */
             const char *sizes[] = { "Small", "Medium", "Large" };

@@ -442,6 +442,7 @@ int run_scene3d_look_points(void) {
     UT_ASSERT(look.points.smokeHeight == builtIn.smokeHeight);
     UT_ASSERT(look.points.boatDeck == SCENE3D_BOAT_DECK_HEIGHT);
     UT_ASSERT(look.points.beamFoot == SCENE3D_BEAM_FOOT);
+    UT_ASSERT(look.points.flagScale == 1.0f);
     UT_ASSERT(look.points.aerial && look.points.exhaust);
 
     /* One key changes its point alone, and makes the look the skin's. */
@@ -470,6 +471,7 @@ int run_scene3d_look_points(void) {
     skin.tankSmokeHeight = 0.4f;
     skin.boatDeckHeight = 0.0f;       /* 0 is a height, not "absent" */
     skin.baseBeamFoot = 0.5f;
+    skin.tankFlagScale = 2.0f;
     scene3dLookFromSkin(&look, &skin);
     UT_ASSERT(look.points.muzzleHeight == 0.2f);
     UT_ASSERT(look.points.muzzleAhead == 0.6f);
@@ -485,6 +487,15 @@ int run_scene3d_look_points(void) {
     UT_ASSERT(look.points.smokeHeight == 0.4f);
     UT_ASSERT(look.points.boatDeck == 0.0f);
     UT_ASSERT(look.points.beamFoot == 0.5f);
+    UT_ASSERT(look.points.flagScale == 2.0f);
+    /* A flag's size filled in by hand past its range is held to it. */
+    skin.tankFlagScale = 9.0f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.points.flagScale == SKIN_SCENE3D_FLAG_SCALE_MAX);
+    skin.tankFlagScale = 0.0f;
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT(look.points.flagScale == SKIN_SCENE3D_FLAG_SCALE_MIN);
+    skin.tankFlagScale = 2.0f;
 
     /* The switches: off under a half, on from a half. */
     skin.tankAerial = 0.0f;

@@ -68,6 +68,9 @@
  *                smoke of a tank on a boat
  *    BaseBeamFoot
  *                where the beam of light over a base starts
+ *    TankFlagScale
+ *                how big the flag on a tank's aerial is,
+ *                times the look's own
  *  Ahead is minus the model's z. And the sky's way round
  *  (Scene3dGpuFrame.skyFlags), each in place of the
  *  drawer's SCENE3D_SKY_* built-in:
