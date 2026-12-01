@@ -250,8 +250,17 @@ extern "C" int imguiWelcomeShow(void) {
         {
             openingStates pending;
             if (gameFrontConsumeRequestedTransition(&pending)) {
-                result = (int)pending;
-                running = false;
+                /* The macOS Preferences item asks for Settings this way. It
+                   is refused where the Settings key is: while one of this
+                   screen's popups is up or a text box has the caret. */
+                if (pending == openSettings &&
+                    (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) ||
+                     ImGui::GetIO().WantTextInput)) {
+                    /* dropped */
+                } else {
+                    result = (int)pending;
+                    running = false;
+                }
             }
         }
 #if defined(__IPHONEOS__) || defined(__ANDROID__)
@@ -297,6 +306,17 @@ extern "C" int imguiWelcomeShow(void) {
                 settingsShortcutMatches(ev.key.scancode == SDL_SCANCODE_COMMA,
                                         ev.key.mod, ev.key.repeat,
                                         ImGui::GetIO().WantTextInput, false)) {
+                /* On macOS, once a game has put WinBolo's menu bar up, the
+                   Preferences item answers the same key press and has
+                   already asked for Settings through gamefront. That request
+                   is this one: take it back, or Settings would open a second
+                   time when it is closed. A request for another screen is
+                   put back. */
+                openingStates pending;
+                if (gameFrontConsumeRequestedTransition(&pending) &&
+                    pending != openSettings) {
+                    gameFrontRequestTransition(pending);
+                }
                 result = RESULT_SETTINGS;
                 running = false;
                 continue;
