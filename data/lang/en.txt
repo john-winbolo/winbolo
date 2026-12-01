@@ -1879,6 +1879,10 @@ STR_DLGKEYSETUP_MUTEMIC=Mute microphone
 # Key setup — pause game binding
 STR_DLGKEYSETUP_PAUSE=Pause Game
 
+# WinBolo menu — pause and resume a single player game
+STR_MENU_PAUSE_GAME=Pause Game
+STR_MENU_RESUME_GAME=Resume Game
+
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Talking — click to mute
 STR_PLAYER_TIP_VOICE_IDLE=Has a microphone — click to mute

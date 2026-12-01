@@ -91,6 +91,8 @@ struct MacMenuState {
     bool aiMessages;
     bool networkStatusMessages;
     bool networkDebugMessages;
+    bool pauseGameShown;   /* a running single player game: the item is in the menu */
+    bool pauseGamePaused;  /* the player's pause is on: the item reads Resume Game */
     /* File menu popouts */
     bool sysInfoOpen;
     bool netInfoOpen;

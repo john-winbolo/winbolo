@@ -2032,6 +2032,10 @@
 /* Key setup — pause game binding */
 #define STR_DLGKEYSETUP_PAUSE                   4007
 
+/* WinBolo menu — pause and resume a single player game */
+#define STR_MENU_PAUSE_GAME                     4008
+#define STR_MENU_RESUME_GAME                    4009
+
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
 #define STR_PLAYER_TIP_VOICE_IDLE               2045

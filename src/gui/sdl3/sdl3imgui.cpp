@@ -8475,6 +8475,16 @@ static void renderMenuBar(ClientSim *cs) {
 
         ImGui::Separator();
         if (ImGui::MenuItem(langGetText(STR_MENU_SETTINGS),        SETTINGS_SHORTCUT_LABEL))                  sdl3ImguiOpenSettings();
+        /* Pause Game, or Resume Game while the player's pause is on. Only in
+           a running single player game; elsewhere neither the item nor its
+           separator is drawn. The macOS native bar reads the same two
+           functions through populateMacMenuState. */
+        if (userPauseAllowed(cs)) {
+            ImGui::Separator();
+            if (ImGui::MenuItem(langGetText(userGamePaused() ? STR_MENU_RESUME_GAME : STR_MENU_PAUSE_GAME),
+                                KMOD_PRIMARY_LABEL "Shift+G"))
+                toggleUserPause(cs);
+        }
         ImGui::EndMenu();
     }
 
@@ -9854,7 +9864,13 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                 windowSaveMap(cs);
                 break;
             case SDL_SCANCODE_G:
-                windowShowGunsight_toggle(cs);
+                /* Shift+G pauses or resumes a single player game, the WinBolo
+                   menu's Pause Game item. Where pausing is not allowed it
+                   stays the gunsight toggle, as it was before. This switch
+                   runs whether or not the game is paused, so the same keys
+                   resume it. */
+                if ((ev.key.mod & SDL_KMOD_SHIFT) && userPauseAllowed(cs)) toggleUserPause(cs);
+                else                                                       windowShowGunsight_toggle(cs);
                 break;
             case SDL_SCANCODE_A:
                 windowAutomaticScrolling_toggle(cs);
@@ -10294,10 +10310,21 @@ void sdl3ImguiProcessEvents(ClientSim *cs) {
                same key has to resume it. Reached only when ImGui does not
                want the keyboard (no text box has the caret and no modal is
                open) and key setup is not waiting for a key, both tested
-               above. */
+               above.
+
+               Ctrl/Cmd+Shift+G is the Pause Game menu item's shortcut, which
+               toggles the pause itself: the shortcut switch above takes it
+               before here, and on macOS, where that switch is not built, SDL
+               passes the key press here first and then to the native menu
+               bar's item. So a pause key bound to G leaves that press alone,
+               or the one press would pause and resume. */
             keyItems ki;
             windowGetKeys(&ki);
-            if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause) {
+            const bool pauseGameShortcut = ev.key.scancode == SDL_SCANCODE_G &&
+                                           (ev.key.mod & KMOD_PRIMARY) != 0 &&
+                                           (ev.key.mod & SDL_KMOD_SHIFT) != 0;
+            if (ki.kiPause != 0 && (int)ev.key.scancode == ki.kiPause &&
+                !pauseGameShortcut) {
                 toggleUserPause(cs);
             }
         }
@@ -10470,6 +10497,9 @@ static void populateMacMenuState(MacMenuState *s, ClientSim *cs) {
     s->aiMessages            = showAIMessages;
     s->networkStatusMessages = showNetworkStatusMessages;
     s->networkDebugMessages  = showNetworkDebugMessages;
+    /* The same two answers the in-window WinBolo menu's Pause Game item reads. */
+    s->pauseGameShown        = userPauseAllowed(cs);
+    s->pauseGamePaused       = userGamePaused();
 
     s->sysInfoOpen     = sdl3ImguiIsSysInfoOpen();
     s->netInfoOpen     = sdl3ImguiIsNetInfoOpen();
@@ -11929,6 +11959,10 @@ void sdl3ImguiShowPlayersPanel(bool open) {
 
 void sdl3ImguiTogglePlayersPanel(void) {
     sdl3ImguiShowPlayersPanel(!playersPanelShown());
+}
+
+void sdl3ImguiTogglePauseGame(ClientSim *cs) {
+    toggleUserPause(cs);
 }
 
 bool sdl3ImguiGameInputWindowHasFocus(void) {
