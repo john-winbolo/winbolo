@@ -1882,6 +1882,8 @@ STR_DLGKEYSETUP_PAUSE=Pause Game
 # WinBolo menu — pause and resume a single player game
 STR_MENU_PAUSE_GAME=Pause Game
 STR_MENU_RESUME_GAME=Resume Game
+STR_PAUSE_NOTE=Paused
+STR_PAUSE_RESUME=Resume
 
 # Players panel — microphone state icon
 STR_PLAYER_TIP_VOICE_TALKING=Talking — click to mute

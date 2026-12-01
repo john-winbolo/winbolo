@@ -2036,6 +2036,11 @@
 #define STR_MENU_PAUSE_GAME                     4008
 #define STR_MENU_RESUME_GAME                    4009
 
+/* Game view — the note shown while the player has paused a single player
+   game, and its button that resumes it */
+#define STR_PAUSE_NOTE                          4010
+#define STR_PAUSE_RESUME                        4011
+
 /* Players panel — microphone state icon */
 #define STR_PLAYER_TIP_VOICE_TALKING            2044
 #define STR_PLAYER_TIP_VOICE_IDLE               2045

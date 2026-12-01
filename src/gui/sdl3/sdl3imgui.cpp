@@ -7926,6 +7926,198 @@ static void toggleUserPause(ClientSim *cs) {
     windowUserPause(cs, !userGamePaused());
 }
 
+/* Where the Paused note goes: the point its top middle is placed on, centred
+   at the top of the main viewport's work area, which starts below the
+   in-window menu bar where there is one. The same in every layout. The one
+   place the note's position is decided. */
+static ImVec2 pauseNotePos(void) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    return ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f,
+                  vp->WorkPos.y + ImGui::GetStyle().ItemSpacing.y);
+}
+
+/* The note shown while the player's own pause is on, with a button that
+   resumes the game. Not shown for any other reason the game is paused: each
+   of those has its own window already.
+
+   NoFocusOnAppearing and NoNav keep it from taking the keyboard: it is not
+   focused when it appears, and clicking it cannot make it the nav window, so
+   io.WantCaptureKeyboard stays false and the pause key and the Pause Game
+   shortcut still reach the game. It is put in front of every other window
+   each frame, the scenario windows among them, so it is not hidden under one
+   placed at the top of the view; not while a popup is open, which has to
+   stay in front of it. */
+static void renderPauseNote(ClientSim *cs) {
+    if (!userGamePaused()) return;
+
+    ImGui::SetNextWindowPos(pauseNotePos(), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##pausenote", nullptr, flags)) {
+        if (ImGui::GetCurrentContext()->OpenPopupStack.Size == 0) {
+            ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(1.0f, 0.9f, 0.47f, 1.0f), "%s",
+                           langGetText(STR_PAUSE_NOTE));
+        ImGui::SameLine();
+        if (ImGui::Button(langGetText(STR_PAUSE_RESUME),
+                          ImVec2(dialogFontW(80.0f), 0))) {
+            toggleUserPause(cs);
+        }
+        imguiHandOnHover();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+/* The pause button's side and the gap kept between it and the edges it is
+   placed against. The touch layout uses the size and inset of its map button
+   (overviewButtonRect in sdl3imgui_tablet.cpp), which are sized for a finger
+   from the screen's height; the other layouts use the size of the scenario
+   panel's gear and close buttons (scnPanelButtonSide) at the player's UI
+   scale. */
+static void pauseButtonMetrics(float *side, float *margin) {
+    if (uiModeIsTablet()) {
+        float ps = ImGui::GetIO().DisplaySize.y / 480.0f;
+        if (ps < 0.7f) ps = 0.7f;
+        *side   = 28.0f * ps;
+        *margin = 6.0f * ps;
+        return;
+    }
+    *side   = ImMax(SCN_PANEL_BTN_MIN_PX, SCN_PANEL_BAR_PX * s_uiScale);
+    *margin = 6.0f * s_uiScale;
+}
+
+/* Where the pause button goes: the top left of its window, for a button of
+   `side`, `margin` in from the edges it is placed against. The one place the
+   button's position is decided.
+   - The touch layout: the game view's top right corner. When the scenario
+     panel is shown in its square there, just below that square instead.
+   - The full screen map in the window (the desktop layout, and the iPad's
+     classic screen): the map's top right, just left of the HUD column down
+     its right edge, or the map's own top right corner with no HUD drawn.
+   - The desktop layout otherwise: the 15x15 main view's top right corner. A
+     scenario window the player has over that corner covers the button (see
+     renderPauseButton); the button does not move around it.
+   - With none of those to go by: the top right of the main viewport's work
+     area. */
+static ImVec2 pauseButtonPos(ClientSim *cs, float side, float margin) {
+    if (uiModeIsTablet()) {
+        int vpX = 0, vpY = 0, vpW = 0, vpH = 0, vpZoom = 0;
+        sdl3DrawGetTabletViewport(&vpX, &vpY, &vpW, &vpH, &vpZoom);
+        if (vpW > 0 && vpH > 0) {
+            float x = (float)(vpX + vpW) - margin - side;
+            float y = (float)vpY + margin;
+            float slotX = 0.0f, slotY = 0.0f, slotSide = 0.0f;
+            if (sdl3ImguiScnPanelShown(cs) &&
+                sdl3ImguiTabletScenarioSlotRect(&slotX, &slotY, &slotSide)) {
+                y = slotY + slotSide + margin;
+            }
+            return ImVec2(x, y);
+        }
+    } else if (sdl3DrawIsOverviewInWindow()) {
+        float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
+        if (sdl3DrawGetOverviewInWindowRect(&rx, &ry, &rw, &rh)) {
+            float right = rx + rw;
+            OverviewHudLayout hud;
+            if (sdl3DrawGetOverviewHudLayout(&hud)) right = rx + hud.columnX;
+            return ImVec2(right - margin - side, ry + margin);
+        }
+    } else {
+        float gx, gy, gw, gh, gtw, gth;
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+        if (sdl3DrawGetMainViewGameRect(&gx, &gy, &gw, &gh, &gtw, &gth) &&
+            sdl3DrawGameToRenderCoords(gx, gy, &x0, &y0) &&
+            sdl3DrawGameToRenderCoords(gx + gw, gy + gh, &x1, &y1)) {
+            return ImVec2(x1 - margin - side, y0 + margin);
+        }
+    }
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    return ImVec2(vp->WorkPos.x + vp->WorkSize.x - margin - side,
+                  vp->WorkPos.y + margin);
+}
+
+/* A button over the map that pauses the game, for a player with a mouse or
+   a touch screen. Shown only where the player may pause and the game is not
+   paused by them: while it is, the note's Resume button is the control. Not
+   under the controller-driven UI, whose Start button opens the pause menu,
+   which pauses a single player game itself.
+
+   The window takes no keyboard focus, for the reasons given at
+   renderPauseNote. NoBringToFrontOnFocus keeps it behind the ordinary
+   windows: ImGui files a window carrying it at the back when it is created
+   and never brings it forward when it is clicked, so a scenario panel or
+   Scenario Text window over the same corner stays over it, with its gear and
+   close buttons usable. A click on it is kept from the game as every ImGui
+   window's is: io.WantCaptureMouse in sdl3ImguiProcessEvents, the full
+   screen map's own hover test, and in the touch layout the window's rect
+   handed to the touch input as one a finger on is a dialog's
+   (tabletBlockDialogTouches). */
+static void renderPauseButton(ClientSim *cs) {
+    if (!userPauseAllowed(cs) || userGamePaused()) return;
+    if (uiShouldUseControllerMode()) return;
+
+    float side = 0.0f, margin = 0.0f;
+    pauseButtonMetrics(&side, &margin);
+    ImGui::SetNextWindowPos(pauseButtonPos(cs, side, margin), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1.0f, 1.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                                   ImGuiWindowFlags_NoResize |
+                                   ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
+                                   ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_NoBackground |
+                                   ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (ImGui::Begin("##pausebutton", nullptr, flags)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.45f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.65f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.25f, 0.25f, 0.25f, 0.8f));
+        const bool clicked = ImGui::Button("##pausegame", ImVec2(side, side));
+        ImGui::PopStyleColor(3);
+        ImGui::PopStyleVar();
+        imguiHelpTooltip(langGetText(STR_MENU_PAUSE_GAME));
+        imguiHandOnHover();
+
+        /* The pause symbol: two upright bars, centred in the button. */
+        const ImVec2 mn = ImGui::GetItemRectMin();
+        const ImVec2 mx = ImGui::GetItemRectMax();
+        const float cx   = 0.5f * (mn.x + mx.x);
+        const float cy   = 0.5f * (mn.y + mx.y);
+        const float barW = side * 0.16f;
+        const float barH = side * 0.5f;
+        const float gap  = side * 0.14f;
+        const ImU32 col  = IM_COL32(240, 240, 240, 255);
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(ImVec2(cx - gap * 0.5f - barW, cy - barH * 0.5f),
+                          ImVec2(cx - gap * 0.5f,        cy + barH * 0.5f), col);
+        dl->AddRectFilled(ImVec2(cx + gap * 0.5f,        cy - barH * 0.5f),
+                          ImVec2(cx + gap * 0.5f + barW, cy + barH * 0.5f), col);
+
+        if (clicked) toggleUserPause(cs);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(3);
+}
+
 /* -------------------------------------------------------
  * Settings panel — collects Edit + WinBolo menu options
  * into a single window for in-game use and mobile.
@@ -11283,6 +11475,11 @@ void sdl3ImguiPumpAndRender(ClientSim *cs) {
             windowSettingsPause(cs, wantSettingsPause);
         }
     }
+    /* The Paused note and the pause button over the map, after the two checks
+       above so they show the player's pause as it stands from here on: the
+       note in the frame the pause turns on, and gone in the frame it ends. */
+    renderPauseNote(cs);
+    renderPauseButton(cs);
     /* Per-frame tick that emits the 3/2/1 newswire lines while a
      * vote-driven back-to-lobby is in-flight. Counts off the local
      * clock; no per-second server broadcast involved. */
