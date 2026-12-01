@@ -105,6 +105,10 @@
  * it and offers the chooser as before; the server refuses the list it
  * sends with CMD_REJECT_LOCKED. */
 #define LOBBY_LOCK_SCRIPT_LIST       (1u << 19)
+/* The lobby's Pillboxes start heated checkbox (LST_PILLS_START_HEATED). Set
+ * by the dedicated server's -lock pillsheated. The value it holds in place
+ * is the operator's: off, or on with -pillsheated. */
+#define LOBBY_LOCK_PILLS_HEATED      (1u << 20)
 
 /* LST_TIME_MINUTES accepted range. Surfaced publicly so the lobby
  * UI can validate the user's value before sending. Authoritative
@@ -193,8 +197,7 @@ typedef enum {
                                  * gives it. Zero, the default, starts
                                  * every pillbox at the normal interval.
                                  * The server puts it back to its own
-                                 * default on every map change. It has no
-                                 * lock bit. */
+                                 * default on every map change. */
 } LobbySettingType;
 
 #endif /* WIRE_LIMITS_H */

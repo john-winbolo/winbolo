@@ -10,8 +10,8 @@
  *      was already at the normal interval is not changed.
  *
  *   2. The lobby option, LST_PILLS_START_HEATED, keeps the map's speeds. It
- *      takes exactly one byte, reads any non-zero value as on, and has no
- *      lock bit.
+ *      takes exactly one byte, reads any non-zero value as on, and has its
+ *      own lock bit, which adds no other lock.
  *
  *   3. The rule pill_start_from_map set to 1 by the game's own script keeps
  *      the map's speeds with the lobby option off.
@@ -156,11 +156,19 @@ int run_pills_start_heated_lobby_option(void) {
     UT_ASSERT(serverSimApplyLobbySetting(sim, LST_PILLS_START_HEATED, value, 1));
     UT_ASSERT(serverSimGetPillsStartHeated(sim));
 
-    /* Known to the server, and no operator lock covers it. */
-    UT_ASSERT_MSG(serverSimGetSettingLockBit(LST_PILLS_START_HEATED) == 0u,
-                  "LST_PILLS_START_HEATED lock bit = 0x%08X, want 0",
-                  (unsigned)serverSimGetSettingLockBit(LST_PILLS_START_HEATED));
+    /* The lock bit is the setting's own, and locking it locks nothing
+     * else: no other setting writes this value. */
+    UT_ASSERT_MSG(serverSimGetSettingLockBit(LST_PILLS_START_HEATED)
+                      == LOBBY_LOCK_PILLS_HEATED,
+                  "LST_PILLS_START_HEATED lock bit = 0x%08X, want 0x%08X",
+                  (unsigned)serverSimGetSettingLockBit(LST_PILLS_START_HEATED),
+                  (unsigned)LOBBY_LOCK_PILLS_HEATED);
+    UT_ASSERT(serverSimAddImpliedLocks(LOBBY_LOCK_PILLS_HEATED)
+                  == LOBBY_LOCK_PILLS_HEATED);
     UT_ASSERT(!serverSimIsSettingLocked(sim, LST_PILLS_START_HEATED));
+    serverSimSetServerLocks(sim, LOBBY_LOCK_PILLS_HEATED);
+    UT_ASSERT(serverSimIsSettingLocked(sim, LST_PILLS_START_HEATED));
+    serverSimSetServerLocks(sim, 0u);
 
     serverSimStartGameInPlace(sim);
     UT_ASSERT(sim->state == serverStateRunning);

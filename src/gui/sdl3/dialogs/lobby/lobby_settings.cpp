@@ -1801,10 +1801,12 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
         /* Pillboxes start heated. Offered only on a map that has a pillbox
          * faster than the normal rate, since on any other map the box
          * changes nothing. Unticked is the default and the server puts it
-         * back to that on every map change. No lock covers it. */
+         * back to that on every map change. Same host and lock rules as
+         * Hidden Mines above. */
         if (clientSimGetLobbyHeatedPillCount(cs) > 0) {
+            bool heatedLocked = (clientSimGetLobbyServerLocks(cs) & LOBBY_LOCK_PILLS_HEATED) != 0;
             bool heatedV = clientSimIsLobbyPillsStartHeated(cs);
-            bool heatedDisabled = !effectiveHost;
+            bool heatedDisabled = !effectiveHost || heatedLocked;
             if (heatedDisabled) ImGui::BeginDisabled();
             if (ImGui::Checkbox(langGetText(STR_DLGLOBBY_PILLS_HEATED_CB), &heatedV)) {
                 uint8_t v = heatedV ? 1 : 0;
@@ -1814,6 +1816,7 @@ void lobbyRenderGameSettingsBody(ClientSim *cs, int myPlayerNum, float s) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
                 ImGui::SetTooltip("%s", langGetText(STR_DLGLOBBY_PILLS_HEATED_TIP));
             }
+            if (heatedLocked) lobbyRenderLockBadge();
         }
 
         /* Smart pings. The checkbox is the positive question ("allow"),
