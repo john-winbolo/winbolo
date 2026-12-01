@@ -20,8 +20,10 @@
  * when the base changes hands in sight (scene3d_flags.c):
  * how far down it is over time, which changes start it and
  * which do not, the colour its base is held in while it
- * comes down, a base taken again while its flag moves, and
- * how far a base model's flag comes down.
+ * comes down, a base taken again while its flag moves, how
+ * far a base model's flag comes down, and a dead base's
+ * flag kept at the foot of its pole until the base comes
+ * back.
  *********************************************************/
 
 #include <math.h>
@@ -35,6 +37,8 @@
 #include "scene3d/scene3d_ground.h"
 #include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
+#include "scene3d/scene3d_look.h"
+#include "skin_scene3d.h"
 
 #define FRAME (1.0f / 60.0f)
 
@@ -290,5 +294,208 @@ int run_scene3d_flags_drop(void) {
                 "cloth with no pole comes down to the ground");
     scene3dMeshFree(&m);
     UT_ASSERT_MSG(about(scene3dFlagDropOf(NULL), 0.0f), "nothing: no drop");
+    return 0;
+}
+
+static Scene3dFlagBase deadBase(int mx, int my, uint8_t tile, bool live,
+                                bool dead) {
+    Scene3dFlagBase b = flagBase(mx, my, tile, live);
+    b.dead = dead;
+    return b;
+}
+
+/* How far down the one flag on (mx, my) is, for a drop of 1; 0 for none. */
+static float loweredAt(const Scene3dFlags *f, int mx, int my) {
+    float down[SCENE3D_FLAGS_DOWN][4];
+    int n = scene3dFlagsDownIn(f, 1.0f, down, SCENE3D_FLAGS_DOWN);
+    for (int i = 0; i < n; i++) {
+        if (about(down[i][0], (float)mx) && about(down[i][1], (float)my)) {
+            return down[i][2];
+        }
+    }
+    return 0.0f;
+}
+
+/* A dead base keeps its flag at the foot of its pole, in its own colour,
+ * for as long as it is dead, and raises it when it comes back: in sight it
+ * comes down and goes up, otherwise it is down or up at once. A dead base
+ * taken stays down in its new owner's colour. */
+int run_scene3d_flags_dead(void) {
+    Scene3dFlags f;
+    Scene3dFlagBase b;
+    uint8_t sq[SCENE3D_FLAGS_DOWN][2], rgba[SCENE3D_FLAGS_DOWN][4];
+    uint8_t own[4], enemy[4];
+    scene3dGroundBaseColour(BASE_GOOD, own);
+    scene3dGroundBaseColour(BASE_EVIL, enemy);
+
+    /* Dead in the first list: down at once, and nothing started. */
+    scene3dFlagsReset(&f);
+    b = deadBase(5, 6, BASE_GOOD, true, true);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 0,
+                  "a base dead in the first list starts nothing");
+    UT_ASSERT_MSG(scene3dFlagsMoving(&f) && about(loweredAt(&f, 5, 6), 1.0f),
+                  "but its flag is at the foot of its pole");
+    UT_ASSERT_MSG(scene3dFlagsHeldIn(&f, sq, rgba, SCENE3D_FLAGS_DOWN) == 0,
+                  "and the base is drawn in its own colour");
+    run(&f, SCENE3D_FLAG_SECONDS * 3.0f);
+    UT_ASSERT_MSG(about(loweredAt(&f, 5, 6), 1.0f),
+                  "it stays there while the base is dead");
+
+    /* Comes back in sight: straight back up. */
+    b = deadBase(5, 6, BASE_GOOD, true, false);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 0, "coming back starts none");
+    run(&f, SCENE3D_FLAG_RAISE_SECONDS * 0.5f);
+    {
+        float half = loweredAt(&f, 5, 6);
+        UT_ASSERT_MSG(half > 0.3f && half < 0.7f,
+                      "half way through going up, half way up (%.3f)", half);
+    }
+    run(&f, SCENE3D_FLAG_RAISE_SECONDS * 0.6f);
+    UT_ASSERT_MSG(!scene3dFlagsMoving(&f), "back up, it stops");
+
+    /* Dies in sight: down, and kept there. */
+    b = deadBase(5, 6, BASE_GOOD, true, true);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 1,
+                  "a base in sight dying starts its flag down");
+    UT_ASSERT_MSG(scene3dFlagsHeldIn(&f, sq, rgba, SCENE3D_FLAGS_DOWN) == 1 &&
+                      memcmp(rgba[0], own, 4) == 0,
+                  "in the owner's colour");
+    run(&f, SCENE3D_FLAG_LOWER_SECONDS * 0.5f);
+    {
+        float half = loweredAt(&f, 5, 6);
+        UT_ASSERT_MSG(half > 0.3f && half < 0.7f,
+                      "half way through coming down, half way down (%.3f)",
+                      half);
+    }
+    run(&f, SCENE3D_FLAG_SECONDS * 3.0f);
+    UT_ASSERT_MSG(about(loweredAt(&f, 5, 6), 1.0f),
+                  "and it waits at the foot, not going back up");
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 0, "the same list: nothing");
+
+    /* Taken while dead: still down, now in the new owner's colour. */
+    b = deadBase(5, 6, BASE_EVIL, true, true);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 0,
+                  "a dead base taken starts nothing");
+    UT_ASSERT_MSG(about(loweredAt(&f, 5, 6), 1.0f) &&
+                      scene3dFlagsHeldIn(&f, sq, rgba, SCENE3D_FLAGS_DOWN) == 0,
+                  "its flag stays down and the base takes the new colour");
+
+    /* Out of sight while dead: still down. Back while out of sight: up at
+       once. */
+    b = deadBase(5, 6, BASE_EVIL, false, true);
+    scene3dFlagsSee(&f, &b, 1);
+    UT_ASSERT_MSG(about(loweredAt(&f, 5, 6), 1.0f),
+                  "a dead base out of sight keeps its flag down");
+    b = deadBase(5, 6, BASE_EVIL, false, false);
+    scene3dFlagsSee(&f, &b, 1);
+    UT_ASSERT_MSG(!scene3dFlagsMoving(&f),
+                  "come back out of sight: its flag is up at once");
+    b = deadBase(5, 6, BASE_EVIL, false, true);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 0 &&
+                      about(loweredAt(&f, 5, 6), 1.0f),
+                  "dying out of sight: down at once, nothing started");
+    b = deadBase(5, 6, BASE_EVIL, true, true);
+    scene3dFlagsSee(&f, &b, 1);
+    UT_ASSERT_MSG(about(loweredAt(&f, 5, 6), 1.0f),
+                  "coming into sight dead: still down");
+
+    /* Back while still coming down: up again from where it is. */
+    b = deadBase(5, 6, BASE_EVIL, true, false);
+    scene3dFlagsSee(&f, &b, 1);
+    run(&f, SCENE3D_FLAG_SECONDS);
+    b = deadBase(5, 6, BASE_EVIL, true, true);
+    scene3dFlagsSee(&f, &b, 1);
+    run(&f, SCENE3D_FLAG_LOWER_SECONDS * 0.4f);
+    {
+        float was = loweredAt(&f, 5, 6);
+        b = deadBase(5, 6, BASE_EVIL, true, false);
+        scene3dFlagsSee(&f, &b, 1);
+        UT_ASSERT_MSG(fabsf(loweredAt(&f, 5, 6) - was) < 1e-3f,
+                      "back while coming down: from where it is");
+        scene3dFlagsStep(&f, FRAME);
+        UT_ASSERT_MSG(loweredAt(&f, 5, 6) < was, "and going up");
+    }
+
+    /* Taken while its flag came down for a capture, then dead: it stays
+       down, and in the old colour only while still coming down. */
+    scene3dFlagsReset(&f);
+    b = deadBase(7, 7, BASE_EVIL, true, false);
+    scene3dFlagsSee(&f, &b, 1);
+    b = deadBase(7, 7, BASE_GOOD, true, false);
+    UT_ASSERT_MSG(scene3dFlagsSee(&f, &b, 1) == 1, "taken: down it comes");
+    run(&f, SCENE3D_FLAG_LOWER_SECONDS * 0.3f);
+    b = deadBase(7, 7, BASE_GOOD, true, true);
+    scene3dFlagsSee(&f, &b, 1);
+    UT_ASSERT_MSG(scene3dFlagsHeldIn(&f, sq, rgba, SCENE3D_FLAGS_DOWN) == 1 &&
+                      memcmp(rgba[0], enemy, 4) == 0,
+                  "dead as it comes down: still held in the colour it had");
+    run(&f, SCENE3D_FLAG_SECONDS * 2.0f);
+    UT_ASSERT_MSG(about(loweredAt(&f, 7, 7), 1.0f) &&
+                      scene3dFlagsHeldIn(&f, sq, rgba, SCENE3D_FLAGS_DOWN) == 0,
+                  "then kept at the foot in its new colour");
+
+    /* No more kept than the drawer lowers. */
+    {
+        Scene3dFlagBase many[SCENE3D_FLAGS_KEPT + 2];
+        scene3dFlagsReset(&f);
+        for (int i = 0; i < SCENE3D_FLAGS_KEPT + 2; i++) {
+            many[i] = deadBase(i, 1, BASE_GOOD, true, true);
+        }
+        scene3dFlagsSee(&f, many, SCENE3D_FLAGS_KEPT + 2);
+        UT_ASSERT_MSG(f.moveCount == SCENE3D_FLAGS_KEPT,
+                      "%d flags kept for %d dead bases", f.moveCount,
+                      SCENE3D_FLAGS_KEPT + 2);
+        scene3dFlagsReset(&f);
+        UT_ASSERT_MSG(!scene3dFlagsMoving(&f), "a reset puts them all up");
+    }
+    return 0;
+}
+
+/* The flags of dead bases at a quality that does not move them: each dead
+ * base's all the way down, nothing for a live one or for a model with no
+ * cloth. And BaseFlagDeadLowered in a skin's [Scene3d]. */
+int run_scene3d_flags_kept(void) {
+    Scene3dFlagBase b[3];
+    float down[SCENE3D_FLAGS_DOWN][4];
+    SkinScene3d skin;
+    Scene3dLook look;
+    static const char kOff[] = "[Scene3d]\nBaseFlagDeadLowered=Off\n";
+    static const char kOn[] = "[Scene3d]\nBaseFlagDeadLowered=on\n";
+
+    b[0] = deadBase(1, 2, BASE_GOOD, true, false);
+    b[1] = deadBase(3, 4, BASE_EVIL, false, true);
+    b[2] = deadBase(5, 6, BASE_GOOD, true, true);
+    UT_ASSERT_MSG(scene3dFlagsKeptIn(b, 3, 0.4f, down, SCENE3D_FLAGS_DOWN) == 2,
+                  "the two dead bases' flags");
+    UT_ASSERT_MSG(about(down[0][0], 3.0f) && about(down[0][1], 4.0f) &&
+                      about(down[0][2], 0.4f) && about(down[1][0], 5.0f) &&
+                      about(down[1][2], 0.4f),
+                  "each on its square, all the way down");
+    UT_ASSERT_MSG(scene3dFlagsKeptIn(b, 3, 0.4f, down, 1) == 1,
+                  "no more than asked for");
+    UT_ASSERT_MSG(scene3dFlagsKeptIn(b, 3, 0.0f, down, SCENE3D_FLAGS_DOWN) == 0,
+                  "a model with no cloth lowers nothing");
+    UT_ASSERT_MSG(scene3dFlagsKeptIn(NULL, 3, 0.4f, down, SCENE3D_FLAGS_DOWN) ==
+                      0,
+                  "no bases, nothing");
+
+    scene3dLookBuiltIn(&look);
+    UT_ASSERT_MSG(!look.deadFlagsUp, "the built-in look lowers them");
+    skinScene3dParseIni(kOff, sizeof(kOff) - 1, &skin);
+    UT_ASSERT_MSG(skin.baseFlagDeadLowered == SKIN_SWITCH_OFF, "Off reads");
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT_MSG(look.deadFlagsUp, "and leaves dead bases' flags up");
+    skinScene3dParseIni(kOn, sizeof(kOn) - 1, &skin);
+    UT_ASSERT_MSG(skin.baseFlagDeadLowered == SKIN_SWITCH_ON, "on reads");
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT_MSG(!look.deadFlagsUp, "and lowers them");
+    skinScene3dClear(&skin);
+    UT_ASSERT_MSG(skin.baseFlagDeadLowered == SKIN_CHOICE_NONE,
+                  "absent is no choice");
+    scene3dLookFromSkin(&look, &skin);
+    UT_ASSERT_MSG(!look.deadFlagsUp, "which lowers them");
+    UT_ASSERT_MSG(skinScene3dApplyKey(&skin, "BaseFlagDeadLowered", "Half") &&
+                      skin.baseFlagDeadLowered == SKIN_CHOICE_NONE,
+                  "a word that is neither leaves it as it was");
     return 0;
 }

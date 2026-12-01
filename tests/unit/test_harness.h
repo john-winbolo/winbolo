@@ -5723,6 +5723,10 @@ int run_scene3d_flags_timing(void);
 int run_scene3d_flags_changes(void);
 int run_scene3d_flags_again(void);
 int run_scene3d_flags_drop(void);
+/* A dead base's flag kept at the foot of its pole and raised again when the
+ * base comes back, and the BaseFlagDeadLowered skin key. */
+int run_scene3d_flags_dead(void);
+int run_scene3d_flags_kept(void);
 /* A boat riding the water's swell at ultra quality (test_scene3d_swell.c). */
 int run_scene3d_swell_water(void);
 int run_scene3d_swell_limits(void);

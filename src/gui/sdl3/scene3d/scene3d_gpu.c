@@ -135,11 +135,12 @@ typedef struct Scene3dVertexUniforms {
    * of the end of its trail, and how hard it pushes, not used. */
   float push[SCENE3D_GPU_PUSHES][4];
   float pushTail[SCENE3D_GPU_PUSHES][4];
-  /* The bases' flags on their way down their poles or back up, at ultra
-   * quality (scene3dGpuSetFlagsDown): x and y the base's square, z how far
-   * its cloth is lowered. more[1] says how many there are, in a draw of the
-   * ground, and is 0 in any other. */
-  float flags[SCENE3D_FLAGS_MOVING][4];
+  /* The bases' flags on their way down their poles or back up at ultra
+   * quality, and those kept down for dead bases at high and ultra
+   * (scene3dGpuSetFlagsDown): x and y the base's square, z how far its cloth
+   * is lowered. more[1] says how many there are, in a draw of the ground,
+   * and is 0 in any other. */
+  float flags[SCENE3D_FLAGS_DOWN][4];
   /* The draw's own ride on the swell (Scene3dGpuDraw.swell): how far it is
    * lifted, its nose up and its right side down, and not used. */
   float swell[4];
@@ -4174,11 +4175,11 @@ void scene3dGpuSetFlagsDown(Scene3dGpu *gpu, const float (*down)[4],
   if (gpu == NULL || gpu->cmd == NULL) {
     return;
   }
-  if (!gpu->ultra || down == NULL || count < 0) {
+  if (down == NULL || count < 0) {
     count = 0;
   }
-  if (count > SCENE3D_FLAGS_MOVING) {
-    count = SCENE3D_FLAGS_MOVING;
+  if (count > SCENE3D_FLAGS_DOWN) {
+    count = SCENE3D_FLAGS_DOWN;
   }
   SDL_zeroa(gpu->vertexUniforms.flags);
   for (int i = 0; i < count; i++) {

@@ -2776,6 +2776,7 @@ void lv_screenUpdate(updateType value) {
 }
 
 static void lvSceneItems(LvSceneFeed *out);
+static void lvSceneDeadBases(LvSceneFeed *out);
 
 /* The 3D view's feed (lv_scene_feed.h): the lists lv_screenUpdate builds for
  * the part of the map the 2D view shows, built for the whole map, and every
@@ -2835,6 +2836,7 @@ bool lv_screenSceneFeed(LvSceneFeed *out, bool whole) {
 
   out->teamColours = g_lv->useTeamColours && lv_playersHasPerspective() == FALSE;
   lvSceneItems(out);
+  lvSceneDeadBases(out);
   s_viewPb = NULL;
   s_viewMp = NULL;
 
@@ -9809,6 +9811,22 @@ BYTE lv_screenGetBaseTeam(BYTE x, BYTE y) {
   b.owner = NEUTRAL;
   lv_basesGetBase(&g_lv->bs, &b, (BYTE) (itemNum+1));
   return lvItemTeam(b.owner);
+}
+
+/* The dead bases someone holds (LvSceneFeed.deadBases): those with no
+   armour left, which the base status crosses out. */
+static void lvSceneDeadBases(LvSceneFeed *out) {
+  BYTE i, total = lv_basesGetNumBases(&g_lv->bs);
+  out->deadBaseCount = 0;
+  for (i = 1; i <= total && out->deadBaseCount < LV_SCENE_MAX_ITEMS; i++) {
+    base b;
+    if (!lv_basesIsActive(&g_lv->bs, i)) continue;
+    lv_basesGetBase(&g_lv->bs, &b, i);
+    if (b.owner == NEUTRAL || b.armour != 0) continue;
+    out->deadBases[out->deadBaseCount][0] = b.x;
+    out->deadBases[out->deadBaseCount][1] = b.y;
+    out->deadBaseCount++;
+  }
 }
 
 /* The 3D view's pillboxes and bases (LvSceneFeed.items) in the colours the

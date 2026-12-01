@@ -1936,7 +1936,7 @@ static Uint64 gFrameEndNs = 0;
 
 /* The bases' flags the next frame drawn lowers (scene3dGpuSetFlagsDown):
  * set by the --capture play. */
-static float gFlagsDown[SCENE3D_FLAGS_MOVING][4];
+static float gFlagsDown[SCENE3D_FLAGS_DOWN][4];
 static int gFlagsDownCount = 0;
 
 /* --blackout: mapSceneDraw draws nothing of the world. */
@@ -2062,6 +2062,9 @@ typedef struct Options {
   bool        playFell;   /* in place of the play: the player's tank firing
                              twice into the big forest's edge, each shell
                              felling the trees of the square it bursts on */
+  bool        playBaseDies; /* in place of the play: the player's own base
+                               ahead of the player's tank dying and coming
+                               back, its flag lowered while it is dead */
   bool        playCapture; /* in place of the play: the base ahead of the
                               player's tank taken from the enemy */
   bool        playGrow;   /* in place of the play: a square of grass by the
@@ -2239,7 +2242,10 @@ static int usage(void) {
           "       sample map or, with --map, round --focus; --capture\n"
           "       the enemy base ahead of the player's tank taken by the\n"
           "       player, its flag coming down and going back up green\n"
-          "       at ultra quality; --pill-fire the pillbox south of the\n"
+          "       at ultra quality; --base-dies the player's own base\n"
+          "       there dying and coming back, its flag coming down and\n"
+          "       going back up at ultra quality and simply down at high;\n"
+          "       --pill-fire the pillbox south of the\n"
           "       player's tank firing at it three times, each shell\n"
           "       hitting its right side and its armour going down\n"
           "       unless --damage holds it\n"
@@ -2338,6 +2344,7 @@ static bool parseOptions(int argc, char **argv, Options *o) {
   o->playSink = false;
   o->playDrive = false;
   o->playCapture = false;
+  o->playBaseDies = false;
   o->playPillFire = false;
   o->blackout = false;
   o->playPillKnock = false;
@@ -2464,6 +2471,10 @@ static bool parseOptions(int argc, char **argv, Options *o) {
     }
     if (strcmp(arg, "--capture") == 0) {
       o->playCapture = true;
+      continue;
+    }
+    if (strcmp(arg, "--base-dies") == 0) {
+      o->playBaseDies = true;
       continue;
     }
     if (strcmp(arg, "--grow") == 0) {
@@ -3968,14 +3979,22 @@ static bool buildLists(float t, float step, const char *what, ShotMap *map,
 
 /* The --capture play: the player's tank stands south of the neutral base on
  * the sample map, made the enemy's, and takes it CAPTURE_AT seconds in.
+ * The --base-dies play (`dies`): the base is the player's own all through,
+ * and is dead from BASE_DIES_AT to BASE_LIVES_AT seconds in (captureDead).
  * Returns true when the map changed at this step. */
 #define CAPTURE_SQUARE_X 44
 #define CAPTURE_SQUARE_Y 41
 #define CAPTURE_AT       0.5f
+#define BASE_DIES_AT     0.5f
+#define BASE_LIVES_AT    2.5f
+static bool captureDead(float t) {
+  return t >= BASE_DIES_AT && t < BASE_LIVES_AT;
+}
+
 static bool captureLists(float t, float step, ShotMap *map,
-                         screenTanks *tanks, float self[3]) {
+                         screenTanks *tanks, float self[3], bool dies) {
   uint8_t *item = &map->item[CAPTURE_SQUARE_X][CAPTURE_SQUARE_Y];
-  uint8_t want = t < CAPTURE_AT ? BASE_EVIL : BASE_GOOD;
+  uint8_t want = dies || t >= CAPTURE_AT ? BASE_GOOD : BASE_EVIL;
   memset(tanks, 0, sizeof *tanks);
   self[0] = (float)CAPTURE_SQUARE_X + 0.5f;
   self[1] = (float)CAPTURE_SQUARE_Y + 3.0f;
@@ -4221,13 +4240,15 @@ static float captureFlagDrop(void) {
 }
 
 /* The bases of the map memory, in sight or not, as the game's view hands
- * them to the flags; those whose flags are coming down are then put back in
- * the map memory in the colour they had, which is how the view holds them
- * (with the ground's colours for pillboxes and bases). */
+ * them to the flags, the one on the play's square dead when `dead` says;
+ * those whose flags are coming down are then put back in the map memory in
+ * the colour they had, which is how the view holds them (with the ground's
+ * colours for pillboxes and bases). Below ultra quality nothing moves: a
+ * dead base's flag is simply down, as the view draws it at high. */
 static void captureFlags(Scene3dFlags *flags, OverviewMap *om, float dt,
-                         float drop) {
+                         float drop, bool dead, bool ultra) {
   Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
-  uint8_t squares[SCENE3D_FLAGS_MOVING][2], rgba[SCENE3D_FLAGS_MOVING][4];
+  uint8_t squares[SCENE3D_FLAGS_DOWN][2], rgba[SCENE3D_FLAGS_DOWN][4];
   int n = 0;
   for (int x = 0; x < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; x++) {
     for (int y = 0; y < MAP_ARRAY_SIZE && n < SCENE3D_FLAGS_BASES; y++) {
@@ -4235,12 +4256,18 @@ static void captureFlags(Scene3dFlags *flags, OverviewMap *om, float dt,
       now[n].mx = (uint8_t)x;
       now[n].my = (uint8_t)y;
       now[n].live = !scene3dGroundIsRemembered(om->flags[x][y]);
+      now[n].dead = dead && x == CAPTURE_SQUARE_X && y == CAPTURE_SQUARE_Y;
       n++;
     }
   }
+  if (!ultra) {
+    gFlagsDownCount = scene3dFlagsKeptIn(now, n, drop, gFlagsDown,
+                                         SCENE3D_FLAGS_DOWN);
+    return;
+  }
   scene3dFlagsStep(flags, dt);
   scene3dFlagsSee(flags, now, n);
-  int held = scene3dFlagsHeldIn(flags, squares, rgba, SCENE3D_FLAGS_MOVING);
+  int held = scene3dFlagsHeldIn(flags, squares, rgba, SCENE3D_FLAGS_DOWN);
   for (int h = 0; h < held; h++) {
     static const uint8_t kTiles[3] = {BASE_GOOD, BASE_NEUTRAL, BASE_EVIL};
     for (int k = 0; k < 3; k++) {
@@ -4252,7 +4279,7 @@ static void captureFlags(Scene3dFlags *flags, OverviewMap *om, float dt,
     }
   }
   gFlagsDownCount = scene3dFlagsDownIn(flags, drop, gFlagsDown,
-                                       SCENE3D_FLAGS_MOVING);
+                                       SCENE3D_FLAGS_DOWN);
 }
 
 /* What one frame of a play cost, for --worst. */
@@ -4574,10 +4601,11 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
   scene3dGroundImagesInit(&images);
   PlayGround *ground = &gPlayGround;
   static Scene3dFlags flags;
-  float flagDrop = o->playCapture ? captureFlagDrop() : 0.0f;
+  float flagDrop =
+      o->playCapture || o->playBaseDies ? captureFlagDrop() : 0.0f;
   scene3dFlagsReset(&flags);
   gFlagsDownCount = 0;
-  if (o->playCapture) {
+  if (o->playCapture || o->playBaseDies) {
     printf("capture: the base's flag comes down %.3f squares\n", flagDrop);
   }
   memset(ground, 0, sizeof *ground);
@@ -4705,8 +4733,8 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       changed = pillKnockLists(t, o->playStep, map, &tanks, shot, &bullets,
                                self);
       lgms = NULL;
-    } else if (o->playCapture) {
-      captureLists(t, o->playStep, map, &tanks, self);
+    } else if (o->playCapture || o->playBaseDies) {
+      captureLists(t, o->playStep, map, &tanks, self, o->playBaseDies);
       /* The map memory filled again every frame: the flags may hold the
          base in the colour it had. */
       changed = true;
@@ -4723,8 +4751,12 @@ static bool playRun(Scene3dGpu *gpu, Scene3dGpuTarget *target,
       shotFillOverview(om, map, o->allLive, o->liveHalf, o->pillGround);
       om->generation = generation;
     }
-    if (o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) {
-      captureFlags(&flags, om, k == 0 ? 0.0f : o->playStep, flagDrop);
+    if ((o->playCapture && o->quality == SCENE3D_QUALITY_ULTRA) ||
+        (o->playBaseDies && (o->quality == SCENE3D_QUALITY_ULTRA ||
+                             o->quality == SCENE3D_QUALITY_HIGH))) {
+      captureFlags(&flags, om, k == 0 ? 0.0f : o->playStep, flagDrop,
+                   o->playBaseDies && captureDead(t),
+                   o->quality == SCENE3D_QUALITY_ULTRA);
     }
     ok = ok && playGroundStep(ground, gpu, scene, o, om, atlas, cam, k,
                               changed, k % o->playEvery == 0);

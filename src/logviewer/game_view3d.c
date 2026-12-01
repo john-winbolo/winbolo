@@ -636,6 +636,8 @@ static void feedToLists(screenLgm *lgms, screenBullets *bullets) {
     itemCount++;
   }
   scene3dViewSetItemColours(s_view, itemSquares, itemColours, itemCount);
+  scene3dViewSetDeadBases(s_view, (const uint8_t (*)[2])s_feed->deadBases,
+                          s_feed->deadBaseCount);
 
   *lgms = NULL;
   for (int i = s_feed->lgmCount - 1; i >= 0; i--) {

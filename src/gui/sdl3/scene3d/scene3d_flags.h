@@ -24,6 +24,13 @@
  *  The flag comes down in the colour the base had, waits at
  *  the foot of the pole, and goes up in the new one.
  *
+ *  A base someone holds that is dead (its armour gone, the
+ *  cross in the base status) keeps its flag at the foot of
+ *  its pole, still in its owner's colour, until it comes
+ *  back: at ultra quality the flag comes down and goes back
+ *  up as it does for a base taken, at high it is simply
+ *  down (scene3dFlagsKeptIn).
+ *
  *  This file keeps the time and the colours: which bases
  *  are lowering their flags, how far down each is, and the
  *  colour each base is still to be built in while its flag
@@ -58,27 +65,40 @@ extern "C" {
   (SCENE3D_FLAG_LOWER_SECONDS + SCENE3D_FLAG_WAIT_SECONDS +        \
    SCENE3D_FLAG_RAISE_SECONDS)
 
-/* The most flags on their way down or up at once; scene3d.vert.hlsl has as
- * many. A base that changes hands while that many are moving changes colour
- * at once. */
+/* The most flags on their way down or up at once for bases changing hands.
+ * A base that changes hands while that many are moving changes colour at
+ * once. */
 #define SCENE3D_FLAGS_MOVING 8
+/* The most flags kept down for dead bases at once: one for each base a map
+ * may have (MAX_BASES). */
+#define SCENE3D_FLAGS_KEPT   16
+/* The most flags off the top of their poles at once, moving or kept down;
+ * scene3d.vert.hlsl has as many. */
+#define SCENE3D_FLAGS_DOWN   (SCENE3D_FLAGS_MOVING + SCENE3D_FLAGS_KEPT)
 /* The most bases followed. */
 #define SCENE3D_FLAGS_BASES 32
 
-/* A base as the view shows it: its square, the colour it is drawn in, and
- * whether its square is in sight (not remembered). */
+/* A base as the view shows it: its square, the colour it is drawn in,
+ * whether its square is in sight (not remembered), and whether its flag is
+ * kept down because the base is dead. The caller leaves dead false for a
+ * base nobody holds, and for every base when dead bases' flags are to stay
+ * up. */
 typedef struct Scene3dFlagBase {
   uint8_t mx, my;
   uint8_t rgba[4];
   bool    live;
+  bool    dead;
 } Scene3dFlagBase;
 
 /* A flag on its way down or up: its base's square, the colour it is coming
- * down in, and how long ago it started. */
+ * down in, and how long ago it started. One that is kept (its base is dead)
+ * stops at the foot of its pole, SCENE3D_FLAG_LOWER_SECONDS old, until its
+ * base comes back. */
 typedef struct Scene3dFlagMove {
   uint8_t mx, my;
   uint8_t was[4];
   float   age;
+  bool    kept;
 } Scene3dFlagMove;
 
 /* The bases seen last and the flags moving. One that is all zeroes is ready,
@@ -87,7 +107,7 @@ typedef struct Scene3dFlags {
   Scene3dFlagBase base[SCENE3D_FLAGS_BASES];
   int             baseCount;
   bool            primed; /* a list of bases has been seen since the reset */
-  Scene3dFlagMove move[SCENE3D_FLAGS_MOVING];
+  Scene3dFlagMove move[SCENE3D_FLAGS_DOWN];
   int             moveCount;
 } Scene3dFlags;
 
@@ -96,7 +116,8 @@ typedef struct Scene3dFlags {
  * seen starts nothing. */
 void scene3dFlagsReset(Scene3dFlags *f);
 
-/* Stops every flag where it is, leaving it up, and keeps the bases seen. */
+/* Puts every flag back up at once and keeps the bases seen. The next list
+ * puts a dead base's flag back at the foot of its pole. */
 void scene3dFlagsStop(Scene3dFlags *f);
 
 /* The bases the view shows now, count of them (any past SCENE3D_FLAGS_BASES
@@ -108,14 +129,23 @@ void scene3dFlagsStop(Scene3dFlags *f);
  * up to SCENE3D_FLAGS_MOVING moving at once. A base that changes hands again while its flag is coming
  * down goes on down and comes up in the latest colour; one whose flag is
  * waiting or going up starts down again from where the flag is. A flag whose
- * base is gone from the list, or out of sight, stops. Returns how many flags
- * started. */
+ * base is gone from the list, or out of sight, stops.
+ *
+ * A base marked dead keeps its flag down. One in sight now and before that
+ * was not dead starts its flag down, or turns a flag going up back down from
+ * where it is; any other (the first list, one coming into sight or out of
+ * sight) has its flag at the foot at once. While kept, the base is drawn in
+ * its own colour, a new owner's when a dead base is taken. A base no longer
+ * dead and in sight sends its flag back up straight away, from where it is;
+ * one out of sight has it up at once. Up to SCENE3D_FLAGS_KEPT are kept; past
+ * that a dead base's flag stays up. Returns how many flags started down. */
 int scene3dFlagsSee(Scene3dFlags *f, const Scene3dFlagBase *bases, int count);
 
-/* Moves the flags on by dt seconds; one that is back up stops. */
+/* Moves the flags on by dt seconds; one that is back up stops, and a kept
+ * one waits at the foot of its pole. */
 void scene3dFlagsStep(Scene3dFlags *f, float dt);
 
-/* Whether any flag is moving. */
+/* Whether any flag is off the top of its pole: moving, or kept down. */
 bool scene3dFlagsMoving(const Scene3dFlags *f);
 
 /* How far down its pole a flag is `age` seconds after it started, 0 at the
@@ -129,10 +159,10 @@ float scene3dFlagLowered(float age);
 int scene3dFlagsHeldIn(const Scene3dFlags *f, uint8_t (*squares)[2],
                        uint8_t (*rgba)[4], int max);
 
-/* What the drawer lowers the flags by: for each one moving, x and y its
- * base's square, z how far its cloth is lowered, `drop` times how far down
- * the pole it is (scene3dFlagLowered), and w 0; up to max of them. Returns
- * how many. */
+/* What the drawer lowers the flags by: for each one moving or kept, x and y
+ * its base's square, z how far its cloth is lowered, `drop` times how far
+ * down the pole it is (scene3dFlagLowered), and w 0; up to max of them.
+ * Returns how many. */
 int scene3dFlagsDownIn(const Scene3dFlags *f, float drop, float (*out)[4],
                        int max);
 
@@ -143,6 +173,13 @@ int scene3dFlagsDownIn(const Scene3dFlags *f, float drop, float (*out)[4],
  * end at the pole); with none, the flag comes down to the ground. 0 for a
  * model with no cloth, whose base only changes colour. */
 float scene3dFlagDropOf(const Scene3dMesh *m);
+
+/* The flags of the dead bases among count bases, each all the way down and
+ * nothing moving, for a quality that draws the flags without their motion:
+ * as scene3dFlagsDownIn gives them, z `drop`, for each base marked dead, up
+ * to max of them. Returns how many. */
+int scene3dFlagsKeptIn(const Scene3dFlagBase *bases, int count, float drop,
+                       float (*out)[4], int max);
 
 #ifdef __cplusplus
 }

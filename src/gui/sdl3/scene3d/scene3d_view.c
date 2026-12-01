@@ -308,14 +308,18 @@ struct Scene3dView {
   bool               litSent;  /* the drawer has litTexels as they are */
   bool               litTiles; /* the style it was told with them */
   /* The bases' flags that come down their poles and go back up when a base
-   * in sight changes hands, at ultra quality (scene3d_flags.h). flagSquares
-   * are the squares with a base's tile, found whenever the ground is
-   * synced. flagDrop is how far the flag of the base model the chunks are
-   * built with comes down, measured for flagDropGen of modelsGen and the
-   * model builder flagDropFn. */
+   * in sight changes hands, at ultra quality, and stay down while a base is
+   * dead, at high and ultra (scene3d_flags.h). flagSquares are the squares
+   * with a base's tile, found whenever the ground is synced. deadSquares are
+   * the dead bases someone holds, as the host gave them
+   * (scene3dViewSetDeadBases). flagDrop is how far the flag of the base
+   * model the chunks are built with comes down, measured for flagDropGen of
+   * modelsGen and the model builder flagDropFn. */
   Scene3dFlags        flags;
   uint8_t             flagSquares[SCENE3D_FLAGS_BASES][2];
   int                 flagSquareCount;
+  uint8_t             deadSquares[SCENE3D_FLAGS_BASES][2];
+  int                 deadCount;
   float               flagDrop;
   bool                flagDropKnown;
   unsigned            flagDropGen;
@@ -326,8 +330,8 @@ struct Scene3dView {
    * them. */
   Scene3dGroundItemColour hostItems[SCENE3D_GROUND_ITEM_COLOURS];
   int                 hostItemCount;
-  uint8_t             heldSquares[SCENE3D_FLAGS_MOVING][2];
-  uint8_t             heldRgba[SCENE3D_FLAGS_MOVING][4];
+  uint8_t             heldSquares[SCENE3D_FLAGS_DOWN][2];
+  uint8_t             heldRgba[SCENE3D_FLAGS_DOWN][4];
   int                 heldCount;
   /* The smoke from some of the chimneys at ultra quality
    * (scene3d_chimney.h): the chimneys of the chunks as last built. */
@@ -1568,39 +1572,69 @@ static float viewFlagDrop(Scene3dView *v) {
   return v->flagDrop;
 }
 
+/* Whether the host listed the base on (x, y) as dead. */
+static bool viewBaseDead(const Scene3dView *v, int x, int y) {
+  for (int i = 0; i < v->deadCount; i++) {
+    if (v->deadSquares[i][0] == x && v->deadSquares[i][1] == y) return true;
+  }
+  return false;
+}
+
+/* The bases on the ground as the flags take them: each base's square, its
+ * colour (the host's where it gave one), whether it is in sight, and
+ * whether its flag is kept down: a dead base someone holds, while the look
+ * lowers dead bases' flags. Returns how many. */
+static int viewFlagBases(const Scene3dView *v, const OverviewMap *om,
+                         Scene3dFlagBase *now) {
+  int n = 0;
+  for (int i = 0; i < v->flagSquareCount; i++) {
+    int x = v->flagSquares[i][0], y = v->flagSquares[i][1];
+    uint8_t tile = om->tile[x][y];
+    Scene3dFlagBase *b = &now[n];
+    if (!scene3dGroundBaseColour(tile, b->rgba)) {
+      continue;
+    }
+    /* The host's colour for it where it gave one. */
+    for (int k = 0; k < v->hostItemCount; k++) {
+      if (v->hostItems[k].mx == x && v->hostItems[k].my == y) {
+        memcpy(b->rgba, v->hostItems[k].rgba, 4);
+      }
+    }
+    b->mx = (uint8_t)x;
+    b->my = (uint8_t)y;
+    b->live = !scene3dGroundIsRemembered(om->flags[x][y]);
+    b->dead = !v->look.deadFlagsUp && tile != BASE_NEUTRAL &&
+              viewBaseDead(v, x, y);
+    n++;
+  }
+  return n;
+}
+
 /* Moves the bases' flags on by dt, starts those of bases that changed hands
- * in sight, holds the bases whose flags are coming down in the colour they
- * had, and tells the frame how far each flag is lowered. At any quality but
- * ultra no flag moves and a base changes colour at once. */
+ * or died in sight, holds the bases whose flags are coming down in the
+ * colour they had, and tells the frame how far each flag is lowered. At high
+ * quality no flag moves: a base changes colour at once, and a dead base's
+ * flag is simply down. Below high every flag is up. */
 static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
-  uint8_t squares[SCENE3D_FLAGS_MOVING][2];
-  uint8_t rgba[SCENE3D_FLAGS_MOVING][4];
+  uint8_t squares[SCENE3D_FLAGS_DOWN][2];
+  uint8_t rgba[SCENE3D_FLAGS_DOWN][4];
+  Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
   int held = 0;
   if (v->quality == SCENE3D_QUALITY_ULTRA) {
-    Scene3dFlagBase now[SCENE3D_FLAGS_BASES];
-    int n = 0;
-    for (int i = 0; i < v->flagSquareCount; i++) {
-      int x = v->flagSquares[i][0], y = v->flagSquares[i][1];
-      Scene3dFlagBase *b = &now[n];
-      if (!scene3dGroundBaseColour(om->tile[x][y], b->rgba)) {
-        continue;
-      }
-      /* The host's colour for it where it gave one. */
-      for (int k = 0; k < v->hostItemCount; k++) {
-        if (v->hostItems[k].mx == x && v->hostItems[k].my == y) {
-          memcpy(b->rgba, v->hostItems[k].rgba, 4);
-        }
-      }
-      b->mx = (uint8_t)x;
-      b->my = (uint8_t)y;
-      b->live = !scene3dGroundIsRemembered(om->flags[x][y]);
-      n++;
-    }
+    int n = viewFlagBases(v, om, now);
     scene3dFlagsStep(&v->flags, dt);
     scene3dFlagsSee(&v->flags, now, n);
-    held = scene3dFlagsHeldIn(&v->flags, squares, rgba, SCENE3D_FLAGS_MOVING);
+    held = scene3dFlagsHeldIn(&v->flags, squares, rgba, SCENE3D_FLAGS_DOWN);
   } else if (v->flags.primed) {
     scene3dFlagsReset(&v->flags);
+  }
+  if (v->quality == SCENE3D_QUALITY_HIGH && v->deadCount > 0 &&
+      !v->look.deadFlagsUp) {
+    float down[SCENE3D_FLAGS_DOWN][4];
+    int n = viewFlagBases(v, om, now);
+    int count = scene3dFlagsKeptIn(now, n, viewFlagDrop(v), down,
+                                   SCENE3D_FLAGS_KEPT);
+    scene3dGpuSetFlagsDown(v->gpu, (const float (*)[4])down, count);
   }
   if (held != v->heldCount ||
       memcmp(squares, v->heldSquares, sizeof(squares[0]) * (size_t)held) !=
@@ -1612,9 +1646,9 @@ static void viewFlagsStep(Scene3dView *v, const OverviewMap *om, float dt) {
     viewApplyItemColours(v);
   }
   if (scene3dFlagsMoving(&v->flags)) {
-    float down[SCENE3D_FLAGS_MOVING][4];
+    float down[SCENE3D_FLAGS_DOWN][4];
     int count = scene3dFlagsDownIn(&v->flags, viewFlagDrop(v), down,
-                                   SCENE3D_FLAGS_MOVING);
+                                   SCENE3D_FLAGS_DOWN);
     scene3dGpuSetFlagsDown(v->gpu, (const float (*)[4])down, count);
   }
 }
@@ -1641,7 +1675,7 @@ static void viewSyncGround(Scene3dView *v, const OverviewMap *om,
   v->heightsSum = sum;
   v->hadHeights = heights != NULL;
   scene3dGroundSync(v->seen, om, v->dirty);
-  if (v->quality == SCENE3D_QUALITY_ULTRA) {
+  if (v->quality >= SCENE3D_QUALITY_HIGH) {
     viewFlagsFindBases(v, om);
   }
   scene3dRevealAim(v->reveal, om);
@@ -3790,6 +3824,21 @@ void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
   }
   v->hostItemCount = n;
   viewApplyItemColours(v);
+}
+
+void scene3dViewSetDeadBases(Scene3dView *v, const uint8_t (*squares)[2],
+                             int count) {
+  int n = 0;
+  if (v == NULL) {
+    return;
+  }
+  for (int i = 0; squares != NULL && i < count && n < SCENE3D_FLAGS_BASES;
+       i++) {
+    v->deadSquares[n][0] = squares[i][0];
+    v->deadSquares[n][1] = squares[i][1];
+    n++;
+  }
+  v->deadCount = n;
 }
 
 void scene3dViewSetGroundTiles(Scene3dView *v, bool tiles) {

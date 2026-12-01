@@ -62,20 +62,31 @@ float scene3dFlagLowered(float age) {
   return 1.0f - ease(age / SCENE3D_FLAG_RAISE_SECONDS);
 }
 
-/* The age at which a flag coming down is `lowered` down its pole. */
-static float ageLowered(float lowered) {
+/* Where, 0..1, ease is `v`. */
+static float easeTo(float v) {
   float lo = 0.0f, hi = 1.0f;
-  if (lowered <= 0.0f) return 0.0f;
-  if (lowered >= 1.0f) return SCENE3D_FLAG_LOWER_SECONDS;
+  if (v <= 0.0f) return 0.0f;
+  if (v >= 1.0f) return 1.0f;
   for (int i = 0; i < 24; i++) {
     float mid = 0.5f * (lo + hi);
-    if (ease(mid) < lowered) {
+    if (ease(mid) < v) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
-  return 0.5f * (lo + hi) * SCENE3D_FLAG_LOWER_SECONDS;
+  return 0.5f * (lo + hi);
+}
+
+/* The age at which a flag coming down is `lowered` down its pole. */
+static float ageLowered(float lowered) {
+  return easeTo(lowered) * SCENE3D_FLAG_LOWER_SECONDS;
+}
+
+/* The age at which a flag going up is `lowered` down its pole. */
+static float ageRaised(float lowered) {
+  return SCENE3D_FLAG_LOWER_SECONDS + SCENE3D_FLAG_WAIT_SECONDS +
+         easeTo(1.0f - lowered) * SCENE3D_FLAG_RAISE_SECONDS;
 }
 
 static int findBase(const Scene3dFlagBase *list, int count, int mx, int my) {
@@ -96,6 +107,15 @@ static void dropMove(Scene3dFlags *f, int i) {
   f->move[i] = f->move[--f->moveCount];
 }
 
+/* How many flags are kept, or are not. */
+static int countKept(const Scene3dFlags *f, bool kept) {
+  int n = 0;
+  for (int i = 0; i < f->moveCount; i++) {
+    if (f->move[i].kept == kept) n++;
+  }
+  return n;
+}
+
 /* Starts the flag of the base on (mx, my) down, drawn in `was` until it is
  * at the foot of its pole. */
 static bool startMove(Scene3dFlags *f, int mx, int my, const uint8_t was[4]) {
@@ -113,13 +133,61 @@ static bool startMove(Scene3dFlags *f, int mx, int my, const uint8_t was[4]) {
     m->age = ageLowered(scene3dFlagLowered(m->age));
     return true;
   }
-  if (f->moveCount >= SCENE3D_FLAGS_MOVING) return false;
+  if (countKept(f, false) >= SCENE3D_FLAGS_MOVING) return false;
   Scene3dFlagMove *m = &f->move[f->moveCount++];
+  memset(m, 0, sizeof *m);
   m->mx = (uint8_t)mx;
   m->my = (uint8_t)my;
   memcpy(m->was, was, 4);
   m->age = 0.0f;
   return true;
+}
+
+/* Keeps the flag of the dead base on (mx, my) down: from where it is, drawn
+ * in `was` while it comes down, when `seen` (the base was in sight before
+ * and is now), else at the foot at once. Returns whether a flag started
+ * down. */
+static bool keepMove(Scene3dFlags *f, int mx, int my, const uint8_t was[4],
+                     bool seen) {
+  int i = findMove(f, mx, my);
+  Scene3dFlagMove *m;
+  if (i >= 0) {
+    m = &f->move[i];
+    if (m->kept) return false;
+    m->kept = true;
+    if (!seen) {
+      m->age = SCENE3D_FLAG_LOWER_SECONDS;
+      return false;
+    }
+    if (m->age >= SCENE3D_FLAG_LOWER_SECONDS) {
+      /* Waiting or going up: down again from where it is, in the colour the
+         base is drawn in now. */
+      memcpy(m->was, was, 4);
+      m->age = ageLowered(scene3dFlagLowered(m->age));
+    }
+    return true;
+  }
+  if (countKept(f, true) >= SCENE3D_FLAGS_KEPT) return false;
+  m = &f->move[f->moveCount++];
+  memset(m, 0, sizeof *m);
+  m->mx = (uint8_t)mx;
+  m->my = (uint8_t)my;
+  memcpy(m->was, was, 4);
+  m->kept = true;
+  m->age = seen ? 0.0f : SCENE3D_FLAG_LOWER_SECONDS;
+  return seen;
+}
+
+/* Lets the kept flag move i go: back up from where it is when its base is
+ * in sight (`seen`) and a moving flag is free, else up at once. */
+static void releaseMove(Scene3dFlags *f, int i, bool seen) {
+  Scene3dFlagMove *m = &f->move[i];
+  if (!seen || countKept(f, false) >= SCENE3D_FLAGS_MOVING) {
+    dropMove(f, i);
+    return;
+  }
+  m->kept = false;
+  m->age = ageRaised(scene3dFlagLowered(m->age));
 }
 
 int scene3dFlagsSee(Scene3dFlags *f, const Scene3dFlagBase *bases, int count) {
@@ -128,19 +196,37 @@ int scene3dFlagsSee(Scene3dFlags *f, const Scene3dFlagBase *bases, int count) {
   if (bases == NULL || count < 0) count = 0;
   if (count > SCENE3D_FLAGS_BASES) count = SCENE3D_FLAGS_BASES;
 
-  if (f->primed) {
-    /* A flag whose base is gone or out of sight stops. */
-    for (int i = f->moveCount - 1; i >= 0; i--) {
-      int at = findBase(bases, count, f->move[i].mx, f->move[i].my);
-      if (at < 0 || !bases[at].live) dropMove(f, i);
+  /* A flag whose base is gone stops; one whose base is out of sight stops
+     too, unless the base is dead, when it is at the foot at once. */
+  for (int i = f->moveCount - 1; i >= 0; i--) {
+    int at = findBase(bases, count, f->move[i].mx, f->move[i].my);
+    if (at < 0 || (!bases[at].live && !bases[at].dead)) {
+      dropMove(f, i);
+    } else if (!bases[at].live && f->move[i].kept) {
+      f->move[i].age = SCENE3D_FLAG_LOWER_SECONDS;
     }
-    for (int i = 0; i < count; i++) {
-      int was = findBase(f->base, f->baseCount, bases[i].mx, bases[i].my);
-      if (was < 0 || !f->base[was].live || !bases[i].live) continue;
-      if (memcmp(f->base[was].rgba, bases[i].rgba, 4) == 0) continue;
-      if (startMove(f, bases[i].mx, bases[i].my, f->base[was].rgba)) {
+  }
+  for (int i = 0; i < count; i++) {
+    const Scene3dFlagBase *b = &bases[i];
+    int was = f->primed ? findBase(f->base, f->baseCount, b->mx, b->my) : -1;
+    bool seen = was >= 0 && f->base[was].live && b->live;
+    int moving = findMove(f, b->mx, b->my);
+    if (b->dead) {
+      /* The colour it is drawn in as its flag comes down: the one it had. */
+      const uint8_t *in = seen ? f->base[was].rgba : b->rgba;
+      if (keepMove(f, b->mx, b->my, in, seen && !f->base[was].dead)) {
         started++;
       }
+      continue;
+    }
+    if (moving >= 0 && f->move[moving].kept) {
+      releaseMove(f, moving, seen);
+      continue;
+    }
+    if (!seen) continue;
+    if (memcmp(f->base[was].rgba, b->rgba, 4) == 0) continue;
+    if (startMove(f, b->mx, b->my, f->base[was].rgba)) {
+      started++;
     }
   }
   if (count > 0) memcpy(f->base, bases, sizeof(*bases) * (size_t)count);
@@ -153,7 +239,13 @@ void scene3dFlagsStep(Scene3dFlags *f, float dt) {
   if (f == NULL || !(dt > 0.0f)) return;
   for (int i = f->moveCount - 1; i >= 0; i--) {
     f->move[i].age += dt;
-    if (f->move[i].age >= SCENE3D_FLAG_SECONDS) dropMove(f, i);
+    if (f->move[i].kept) {
+      if (f->move[i].age > SCENE3D_FLAG_LOWER_SECONDS) {
+        f->move[i].age = SCENE3D_FLAG_LOWER_SECONDS;
+      }
+    } else if (f->move[i].age >= SCENE3D_FLAG_SECONDS) {
+      dropMove(f, i);
+    }
   }
 }
 
@@ -185,6 +277,21 @@ int scene3dFlagsDownIn(const Scene3dFlags *f, float drop, float (*out)[4],
     out[n][0] = (float)m->mx;
     out[n][1] = (float)m->my;
     out[n][2] = drop * scene3dFlagLowered(m->age);
+    out[n][3] = 0.0f;
+    n++;
+  }
+  return n;
+}
+
+int scene3dFlagsKeptIn(const Scene3dFlagBase *bases, int count, float drop,
+                       float (*out)[4], int max) {
+  int n = 0;
+  if (bases == NULL || !(drop > 0.0f)) return 0;
+  for (int i = 0; i < count && n < max; i++) {
+    if (!bases[i].dead) continue;
+    out[n][0] = (float)bases[i].mx;
+    out[n][1] = (float)bases[i].my;
+    out[n][2] = drop;
     out[n][3] = 0.0f;
     n++;
   }

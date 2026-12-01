@@ -3354,6 +3354,8 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_flags_changes",                 run_scene3d_flags_changes                   },
     { "scene3d_flags_again",                   run_scene3d_flags_again                     },
     { "scene3d_flags_drop",                    run_scene3d_flags_drop                      },
+    { "scene3d_flags_dead",                    run_scene3d_flags_dead                      },
+    { "scene3d_flags_kept",                    run_scene3d_flags_kept                      },
     { "scene3d_swell_water",                   run_scene3d_swell_water                     },
     { "scene3d_swell_limits",                  run_scene3d_swell_limits                    },
     { "scene3d_swell_pose",                    run_scene3d_swell_pose                      },

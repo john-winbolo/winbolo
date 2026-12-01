@@ -92,6 +92,11 @@ typedef struct LvSceneFeed {
   /* With teamColours, every pillbox and base on the map. None without. */
   int          itemCount;
   LvSceneItem  items[LV_SCENE_MAX_ITEMS];
+  /* The squares of the dead bases someone holds (no armour left, the cross
+   * in the base status), whose flags the 3D view lowers; with or without
+   * team colours. */
+  int          deadBaseCount;
+  uint8_t      deadBases[LV_SCENE_MAX_ITEMS][2];
   int          tankCount;
   LvSceneTank  tanks[LV_SCENE_MAX_TANKS];
   int          lgmCount;

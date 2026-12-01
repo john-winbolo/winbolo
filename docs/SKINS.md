@@ -1519,6 +1519,27 @@ The builder's feet are at the model's origin in both files, so the craft
 stands over him as it would over his head (a parachute's canopy stands
 there too).
 
+### A dead base's flag
+
+While a base someone holds is dead (its armour gone, the cross in the base
+status), the 3D view draws its flag at the foot of its pole, still in the
+owner's colour, and raises it again when the base comes back. At ultra
+quality the flag comes down and goes back up as it does when a base is
+taken; at high it is simply down; below high it stays up. A base nobody
+holds keeps its flag up. `BaseFlagDeadLowered` in `[Scene3d]`, `On` or
+`Off`, turns this on or off:
+
+```ini
+[Scene3d]
+BaseFlagDeadLowered=Off
+```
+
+- `On`, the one with no `BaseFlagDeadLowered`: a dead base's flag is lowered.
+- `Off`: a dead base's flag stays up, as a live one's does.
+
+Your `base.glb` gets this the way it gets the flag coming down for a base
+taken: by naming its flag as cloth (`flag` in [Part names](#part-names)).
+
 ### Chimney smoke
 
 At ultra quality some of the chimneys on the miniature look's pitched roofs

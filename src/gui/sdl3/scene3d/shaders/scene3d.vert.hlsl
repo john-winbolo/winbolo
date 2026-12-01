@@ -55,9 +55,10 @@ cbuffer VertexUniforms : register(b0, space1) {
   /* For a tank: xy the world x and z where its trail ends, z how hard it
      pushes; for an explosion z alone, falling as it ages. */
   float4   uPushTail[8];
-  /* A base's flag on its way down its pole or back up, at ultra quality:
-     x and y the base's square, z how far its cloth is lowered. */
-  float4   uFlag[8];
+  /* A base's flag on its way down its pole or back up at ultra quality, or
+     kept down for a dead base at high and ultra: x and y the base's square,
+     z how far its cloth is lowered (SCENE3D_FLAGS_DOWN of them). */
+  float4   uFlag[24];
   /* This draw's ride on the swell, a boat's at ultra quality: x how far it
      is lifted, y its nose up and z its right side down, radians. */
   float4   uSwell;
@@ -461,9 +462,9 @@ VertexOutput main(VertexInput input) {
     }
     world.xyz += swayBy * (1.0 - gone);
   } else if (material > 9.5 && material < 10.5) {
-    /* Cloth on a base's square whose flag is on its way down or up: lowered
-     * down the pole, whatever model the base is. */
-    for (int f = 0; f < 8; f++) {
+    /* Cloth on a base's square whose flag is on its way down or up, or kept
+     * down: lowered down the pole, whatever model the base is. */
+    for (int f = 0; f < 24; f++) {
       if (float(f) < uMore.y) {
         float2 into = world.xz - uFlag[f].xy;
         if (into.x >= 0.0 && into.x < 1.0 && into.y >= 0.0 && into.y < 1.0) {

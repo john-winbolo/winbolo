@@ -220,6 +220,7 @@ static const Scene3dKey kScene3dKeys[] = {
     WORD_KEY("PaletteSky",          paletteSky, kSwitchWords),
     WORD_KEY("Trees",               trees, kTreeWords),
     WORD_KEY("BuilderLanding",      builderLanding, kLandingWords),
+    WORD_KEY("BaseFlagDeadLowered", baseFlagDeadLowered, kSwitchWords),
 #undef MARK_SIZE_KEY
 #undef MARK_GLOW_KEY
 #undef HEIGHT_KEY

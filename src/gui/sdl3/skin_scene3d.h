@@ -67,8 +67,8 @@ extern "C" {
                                    models and colours */
 #define SKIN_LOOK_MINIATURE 1   /* "Miniature": a painted tabletop model */
 
-/* A switch in [Scene3d] (PaletteSky), and the built-in trees a skin picks
-   (Trees). */
+/* A switch in [Scene3d] (PaletteSky, BaseFlagDeadLowered), and the built-in
+   trees a skin picks (Trees). */
 #define SKIN_SWITCH_OFF     0
 #define SKIN_SWITCH_ON      1
 #define SKIN_TREES_PLAIN    0   /* "Plain": the plain look's round trees */
@@ -269,6 +269,9 @@ typedef struct SkinScene3d {
     /* How the builder lands (BuilderLanding Canopy or Hover,
        SKIN_LANDING_*), or SKIN_CHOICE_NONE for the parachute. */
     int32_t builderLanding;
+    /* Whether a dead base's flag is lowered (BaseFlagDeadLowered On or Off,
+       SKIN_SWITCH_*), or SKIN_CHOICE_NONE for lowered. */
+    int32_t baseFlagDeadLowered;
 } SkinScene3d;
 
 /* How many of those repeats there are, one for each ground image. */
@@ -359,8 +362,9 @@ void skinScene3dClear(SkinScene3d *out);
  *   one of its entry's names (Look's are Plain and
  *   Miniature, FocusBlur's TopAndBottom, Off, Depth, Band
  *   and Close, each material's as scene3d_types.h lists
- *   them, PaletteSky's Off and On, Trees' Plain and Firs
- *   and BuilderLanding's Canopy and Hover, matched without
+ *   them, PaletteSky's and BaseFlagDeadLowered's Off and
+ *   On, Trees' Plain and Firs and BuilderLanding's Canopy
+ *   and Hover, matched without
  *   regard to case), leaves its
  *   entry as it was; a number outside its range is held to
  *   it. True

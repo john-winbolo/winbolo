@@ -316,6 +316,16 @@ void scene3dViewSetPlayerDamage(Scene3dView *v, const float *damage,
 void scene3dViewSetItemColours(Scene3dView *v, const uint8_t (*squares)[2],
                                const uint8_t (*rgba)[4], int count);
 
+/* The bases someone holds that are dead (the cross in the base status), by
+ * square, count of them. At high and ultra quality each one's flag is drawn
+ * at the foot of its pole, still in the base's colour, until it comes back:
+ * at ultra it comes down and goes back up, at high it is simply down. A skin
+ * whose [Scene3d] says BaseFlagDeadLowered=Off leaves them up. A base nobody
+ * holds is left out by the host. NULL or a count of 0, which is how the view
+ * starts, is none; the host gives them again whenever they change. */
+void scene3dViewSetDeadBases(Scene3dView *v, const uint8_t (*squares)[2],
+                             int count);
+
 /* The ground's style: painted, which is how it starts, or with each square
  * wearing its classic tile from the tile sheet. Every chunk is rebuilt on a
  * change. */

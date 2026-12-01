@@ -95,6 +95,9 @@
  *    Trees       Plain, the plain look's round trees, or Firs,
  *                the miniature look's (SCENE3D_TREES_* in
  *                scene3d_ground.h)
+ *  And BaseFlagDeadLowered: On, the built-in, lowers a dead
+ *  base's flag in its owner's colour until the base comes
+ *  back (scene3d_flags.h); Off leaves it up.
  *
  *  No GPU in it, so the unit tests and the tools build it.
  *********************************************************/
@@ -183,6 +186,9 @@ typedef struct Scene3dLook {
   /* How a builder lands (BuilderLanding): SCENE3D_LANDING_*, which the view
    * hands its entity builder. */
   uint8_t              landing;
+  /* A dead base's flag stays up (BaseFlagDeadLowered Off); false, the
+   * built-in, lowers it while the base is dead (scene3d_flags.h). */
+  bool                 deadFlagsUp;
 } Scene3dLook;
 
 /* The bearing the light comes from, in degrees clockwise from north: north

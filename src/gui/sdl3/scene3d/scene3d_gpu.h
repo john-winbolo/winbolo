@@ -602,12 +602,13 @@ bool scene3dGpuFrameBegin(Scene3dGpu *gpu, Scene3dGpuTarget *target,
 void scene3dGpuFrameDraw(Scene3dGpu *gpu, const Scene3dGpuDraw *draw);
 
 /* The bases' flags the frame in progress draws on their way down their poles
- * or back up (scene3d_flags.h): for each, down[i][0] and [1] its base's
- * square and down[i][2] how far its cloth is lowered, as scene3dFlagsDownIn
- * gives them, up to SCENE3D_FLAGS_MOVING. The cloth (SCENE3D_MATERIAL_CLOTH)
- * on those squares of every draw marked SCENE3D_DRAW_GROUND from then on is
- * drawn that much lower, in the picture and in the shadows. A frame starts
- * with none, and one not drawn at ultra quality keeps none. */
+ * or back up, or kept down (scene3d_flags.h): for each, down[i][0] and [1]
+ * its base's square and down[i][2] how far its cloth is lowered, as
+ * scene3dFlagsDownIn and scene3dFlagsKeptIn give them, up to
+ * SCENE3D_FLAGS_DOWN. The cloth (SCENE3D_MATERIAL_CLOTH) on those squares of
+ * every draw marked SCENE3D_DRAW_GROUND from then on is drawn that much
+ * lower, in the picture and in the shadows. A frame starts with none; the
+ * caller gives them only at the qualities that draw them. */
 void scene3dGpuSetFlagsDown(Scene3dGpu *gpu, const float (*down)[4],
                             int count);
 /* Ends the frame and hands it to the GPU. The target's colour image holds

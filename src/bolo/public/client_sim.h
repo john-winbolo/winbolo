@@ -1811,6 +1811,9 @@ typedef struct OverviewItemLabel {
   BYTE mapY;
   BYTE number;   /* the value drawn, already decremented as the views do */
   bool isBase;
+  bool dead;     /* a base someone holds whose armour is down to the level
+                    it can be taken at: the cross the base status shows.
+                    False for a pillbox and for a base nobody holds */
 } OverviewItemLabel;
 
 OverviewSnapshot *overviewSnapshotCreate(void);

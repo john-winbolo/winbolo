@@ -2374,6 +2374,23 @@ static void scene3dFeedDamage(void) {
   scene3dViewSetHurtSmoke(gScene3dView, gameFrontView3dTankSmoke);
 }
 
+/* The dead bases someone holds, whose flags the 3D view lowers: what the
+   base status already shows every player with its cross. */
+static void scene3dFeedDeadBases(void) {
+  uint8_t squares[MAX_BASES][2];
+  int n = 0;
+  int count = overviewSnapshotItemLabelCount(gOverviewSnapshot);
+  const OverviewItemLabel *labels =
+      overviewSnapshotItemLabels(gOverviewSnapshot);
+  for (int i = 0; labels != NULL && i < count && n < MAX_BASES; i++) {
+    if (!labels[i].isBase || !labels[i].dead) continue;
+    squares[n][0] = labels[i].mapX;
+    squares[n][1] = labels[i].mapY;
+    n++;
+  }
+  scene3dViewSetDeadBases(gScene3dView, (const uint8_t (*)[2])squares, n);
+}
+
 /* Draws the 3D scene for the prepared snapshot and returns the picture, or
    NULL when the view cannot be made. */
 static SDL_Texture *scene3dFrame(int w, int h) {
@@ -2440,6 +2457,7 @@ static SDL_Texture *scene3dFrame(int w, int h) {
     scene3dViewSetBlurs(gScene3dView, &blurs);
   }
   scene3dFeedDamage();
+  scene3dFeedDeadBases();
   scene3dViewSetHoverSquare(gScene3dView, gScene3dHoverX, gScene3dHoverY);
   return scene3dViewRender(gScene3dView, gOverviewSnapshot, w, h, dt);
 }

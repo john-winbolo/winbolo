@@ -4741,6 +4741,7 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       l->number = (BYTE)(pillsGetViewPillNum(&gs->pb, item.x, item.y,
                                              FALSE, FALSE) - 1);
       l->isBase = false;
+      l->dead   = false;
     }
     n = basesGetNumBases(&gs->bs);
     for (i = 1; i <= n && s->itemLabelCount < MAX_PILLS + MAX_BASES; i++) {
@@ -4756,6 +4757,8 @@ void clientSimFillOverviewSnapshot(ClientSim *cs, OverviewSnapshot *s) {
       l->mapY   = item.y;
       l->number = (BYTE)(basesGetBaseNum(&gs->bs, item.x, item.y) - 1);
       l->isBase = true;
+      l->dead   = item.owner != NEUTRAL &&
+                  basesGetStatusNum(gs, i) == baseDead;
     }
   }
 
