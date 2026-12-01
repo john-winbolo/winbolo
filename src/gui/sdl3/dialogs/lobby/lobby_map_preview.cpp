@@ -866,6 +866,8 @@ bool lobbyPreview3dDraw(ClientSim *cs, int myPlayerNum, bool effHostMap,
         s_preview3d = mapPreviewViewCreate();
         if (!s_preview3d) return false;
         mapPreviewViewSetDrawFlat(s_preview3d, false);
+        /* A start is picked here by clicking its ring. */
+        mapPreviewViewSetStartRings(s_preview3d, true);
     }
     Uint32 crc = SDL_crc32(0, data, (size_t)len);
     if (crc != s_preview3dCrc || len != s_preview3dLen) {

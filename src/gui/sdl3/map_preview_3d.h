@@ -21,7 +21,8 @@
  *Purpose:
  *  A whole map drawn through the 3D view for a map preview
  *  (map_preview_view.h), with no game: every square live
- *  and in sight, no tanks, in the player's skin and at the
+ *  and in sight, no tanks but those a host stands on the
+ *  starts, in the player's skin and at the
  *  player's 3D quality held to high. The view is made on
  *  the window's GPU device the first time a picture is
  *  asked for, on a thread of its own since its shaders and
@@ -49,6 +50,7 @@
 #include <SDL3/SDL.h>
 
 #include "map_preview_cam.h"
+#include "map_preview_starts.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,6 +76,16 @@ void mapPreview3dDestroy(MapPreview3d *p);
  * moved is put back. */
 void mapPreview3dSetMap(MapPreview3d *p, const struct OverviewMap *map,
                         const uint8_t *heights, const int box[4]);
+
+/* The map's starts, for the tanks drawn on them (mapPreview3dShowStartTanks).
+ * Copied; a new map keeps the last map's until it is given its own. */
+void mapPreview3dSetStarts(MapPreview3d *p, const MapPreviewStart *starts,
+                           int count);
+
+/* Whether a tank on its boat is drawn at each start, in one plain colour
+ * for all of them (SCENE3D_PAL_TANK_OLIVE): for a preview nobody picks a
+ * start on. Off unless set. */
+void mapPreview3dShowStartTanks(MapPreview3d *p, bool on);
 
 /* Whether a map has been given. */
 bool mapPreview3dHasMap(const MapPreview3d *p);

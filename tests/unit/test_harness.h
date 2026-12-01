@@ -5686,6 +5686,10 @@ int run_scene3d_freecam(void);
 int run_map_preview_cam_fit(void);
 int run_map_preview_cam_reset(void);
 int run_map_preview_mode_prefs(void);
+/* The tanks a map preview stands on the starts, and when its switch shows
+ * the 3D picture being made (test_map_preview_starts.c). */
+int run_map_preview_start_tanks(void);
+int run_map_preview_loading_spinner(void);
 /* How lit the 3D view draws each square over time (test_scene3d_reveal.c),
  * and ground built for a drawer that colours remembered ground itself
  * (test_scene3d_ground.c). */

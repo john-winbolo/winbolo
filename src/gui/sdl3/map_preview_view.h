@@ -213,9 +213,12 @@ bool mapPreviewViewIs3d(const MapPreviewView *v);
 /* Draws the switch over the shown preview, whose rect on screen is
  * (x, y, w, h): a button in its top-left corner captioned with the
  * view it goes to, disabled with the reason in its tooltip where 3D
- * cannot be drawn, and in 3D a ring on each start and, once the
+ * cannot be drawn, and in 3D a ring on each start where the host
+ * asked for rings (mapPreviewViewSetStartRings) and, once the
  * camera has been moved, a Reset button beside the switch that puts
- * it back on the whole map. In 3D the controller's right stick turns and tilts and
+ * it back on the whole map. While 3D is chosen and its first picture
+ * is still being made the switch carries a turning spinner after its
+ * caption. In 3D the controller's right stick turns and tilts and
  * its triggers zoom, while the preview's window has focus. Call it
  * after the picture and HandleInput. Returns true when the pointer is
  * on one of its buttons or one was pressed, so a click there is not
@@ -235,6 +238,15 @@ bool mapPreviewViewTakeClick(MapPreviewView *v);
  * one from this view: RenderOffscreen then builds nothing flat. On by
  * default. */
 void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat);
+
+/* How the 3D picture shows the map's starts. Off, the default: a tank on
+ * its boat at each start, facing the start's way, in one plain colour, as
+ * a player arrives there in a game; for a preview that only shows a map.
+ * On: a ring on each start, in the colours of who holds it
+ * (mapPreviewViewSetStartOwners), drawn by mapPreviewViewDrawControls, for
+ * a host where a start is picked by clicking its ring. The flat picture
+ * keeps its boats either way. */
+void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings);
 
 #ifdef __cplusplus
 }

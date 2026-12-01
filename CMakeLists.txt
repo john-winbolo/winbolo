@@ -3504,7 +3504,8 @@ if(TARGET WinBolo)
     # one 2D/3D choice every preview shares.
     target_sources(WinBolo PRIVATE src/gui/sdl3/map_preview_3d.c
                    src/gui/sdl3/map_preview_cam.c
-                   src/gui/sdl3/map_preview_mode.c)
+                   src/gui/sdl3/map_preview_mode.c
+                   src/gui/sdl3/map_preview_starts.c)
     # Each host's view takes its models from the active skin's model files.
     target_sources(WinBolo PRIVATE src/gui/sdl3/scene3d_skin_host.c)
     # "Watch a Log" is the viewer's own host (logviewer.c) run in the game's
@@ -5694,6 +5695,10 @@ set(WINBOLO_UNITTESTS_SOURCES
     tests/unit/test_map_preview_cam.c
     src/gui/sdl3/map_preview_cam.c
     src/gui/sdl3/map_preview_mode.c
+    # The tanks a map preview stands on the starts, and when its switch
+    # shows the 3D picture being made.
+    tests/unit/test_map_preview_starts.c
+    src/gui/sdl3/map_preview_starts.c
     tests/unit/test_scene3d_pill_fire.c
     tests/unit/test_scene3d_entities.c
     tests/unit/test_scene3d_ground_events.c
@@ -8866,6 +8871,8 @@ set(_unit_test_names
     map_preview_cam_fit
     map_preview_cam_reset
     map_preview_mode_prefs
+    map_preview_start_tanks
+    map_preview_loading_spinner
     scene3d_reveal_settles
     scene3d_reveal_rates
     scene3d_reveal_spread

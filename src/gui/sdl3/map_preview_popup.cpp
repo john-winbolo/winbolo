@@ -787,6 +787,10 @@ void mapPreviewPopupRenderModal(SDL_Renderer *renderer) {
             uint8_t owners[MAX_STARTS];
             int nOwn = startPickerComputeOwners(owners, MAX_STARTS);
             mapPreviewViewSetStartOwners(g_popupView, nOwn ? owners : NULL, nOwn);
+            /* Opened from the lobby, a start is claimed by clicking it, so
+             * its 3D picture rings the starts as the lobby's panel does;
+             * opened from anywhere else it shows a tank at each. */
+            mapPreviewViewSetStartRings(g_popupView, g_startPickerCs != NULL);
             mapPreviewViewRenderOffscreen(g_popupView, renderer,
                                            (int)mapSize.x,
                                            (int)mapSize.y);

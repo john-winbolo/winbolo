@@ -41,6 +41,7 @@
 #include "tileloader.h"
 #include "scene3d/scene3d_view.h"
 #include "scene3d/scene3d_view_parts.h"
+#include "scene3d/scene3d_palette.h"
 #include "scene3d_skin_host.h"
 
 /* The tile sheet is built this many times the game's 16 pixel tile, as the
@@ -94,6 +95,14 @@ struct MapPreview3d {
   MapPreviewCam   cam;
   int             framedW, framedH;
 
+  /* A tank on its boat at each start (mapPreview3dShowStartTanks), listed
+   * as the view reads tanks; kept here because the view reads the list
+   * until the next picture. */
+  MapPreviewStart starts[MAX_TANKS];
+  int             startCount;
+  bool            startTanks;
+  screenTanks     tanks;
+
   /* The first picture of a map: frames drawn so far while ground was still
    * being built and once it was all built, the counts of the last one to
    * tell when the ground and models have stopped coming in, and whether it
@@ -114,6 +123,7 @@ struct MapPreview3d {
   bool            lastTiles;
   unsigned int    lastTilesGen;
   uint64_t        lastSkinSerial;
+  bool            lastStartTanks;
   Uint64          movedNs, drawnNs;
 };
 
@@ -230,6 +240,30 @@ void mapPreview3dSetMap(MapPreview3d *p, const OverviewMap *map,
      one's camera. */
   p->cam.moved = false;
   p->framedW = p->framedH = 0;
+}
+
+void mapPreview3dSetStarts(MapPreview3d *p, const MapPreviewStart *starts,
+                           int count) {
+  if (p == NULL) {
+    return;
+  }
+  if (starts == NULL || count < 0) {
+    count = 0;
+  }
+  if (count > MAX_TANKS) {
+    count = MAX_TANKS;
+  }
+  if (count > 0) {
+    memcpy(p->starts, starts, (size_t)count * sizeof(*starts));
+  }
+  p->startCount = count;
+  mapPreviewStartTanks(p->starts, p->startCount, &p->tanks);
+}
+
+void mapPreview3dShowStartTanks(MapPreview3d *p, bool on) {
+  if (p != NULL) {
+    p->startTanks = on;
+  }
 }
 
 bool mapPreview3dHasMap(const MapPreview3d *p) {
@@ -359,6 +393,17 @@ static bool makeView(MapPreview3d *p, SDL_Renderer *renderer) {
   scene3dViewSetMarkedPlayer(p->view, SCENE3D_VIEW_MARK_NONE);
   scene3dViewSetHoverSquare(p->view, -1, -1);
   scene3dViewSetBuildBudget(p->view, PREVIEW3D_BUILD_MS);
+  /* The tanks on the starts belong to nobody, so every one is drawn in the
+     same plain colour rather than an ally's. */
+  {
+    static const uint8_t olive[4] = {SCENE3D_PAL_TANK_OLIVE, 255};
+    uint8_t colours[MAX_TANKS][4];
+    for (int i = 0; i < MAX_TANKS; i++) {
+      memcpy(colours[i], olive, 4);
+    }
+    scene3dViewSetPlayerColours(p->view, (const uint8_t(*)[4])colours,
+                                MAX_TANKS);
+  }
   p->mapNew = p->haveMap;
   return true;
 }
@@ -400,7 +445,8 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
                 previewQuality() == p->lastQuality &&
                 gameFrontView3dTiles == p->lastTiles &&
                 p->tilesGen == p->lastTilesGen &&
-                p->skin.serial == p->lastSkinSerial;
+                p->skin.serial == p->lastSkinSerial &&
+                p->startTanks == p->lastStartTanks;
     if (!same) {
       p->movedNs = now;
     } else if (now - p->movedNs > (Uint64)PREVIEW3D_STILL_MS * 1000000u &&
@@ -422,6 +468,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   memset(&parts, 0, sizeof parts);
   parts.map = p->map;
   parts.heights = p->haveHeights ? p->heights : NULL;
+  parts.tanks = p->startTanks && p->startCount > 0 ? &p->tanks : NULL;
   Uint64 began = SDL_GetTicksNS();
   SDL_Texture *tex = scene3dViewRenderParts(p->view, &parts, w, h, dt);
   float frameMs = (float)(SDL_GetTicksNS() - began) / 1.0e6f;
@@ -475,6 +522,7 @@ SDL_Texture *mapPreview3dRender(MapPreview3d *p, SDL_Renderer *renderer,
   p->lastTiles = gameFrontView3dTiles;
   p->lastTilesGen = p->tilesGen;
   p->lastSkinSerial = p->skin.serial;
+  p->lastStartTanks = p->startTanks;
   p->drawnNs = now;
   return tex;
 }

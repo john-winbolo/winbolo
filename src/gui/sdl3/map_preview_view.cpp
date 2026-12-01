@@ -35,6 +35,7 @@
 #include <SDL3/SDL.h>
 
 #include "imgui.h"
+#include "dialogs/imgui_dialog_utils.h"  /* imguiDrawSpinningShield */
 
 extern "C" {
 #include "global.h"
@@ -55,6 +56,7 @@ extern "C" {
 #include "overview_types.h"  /* OverviewMap: the squares the 3D picture reads */
 #include "map_preview_3d.h"
 #include "map_preview_mode.h"
+#include "map_preview_starts.h"  /* the tanks on the starts, the spinner's when */
 #include "scene3d/scene3d_camera.h"  /* scene3dCameraGroundMove: arrow keys in 3D */
 #include "sdl3draw.h"        /* sdl3DrawScene3dWhyNot: why there is no 3D */
 #endif
@@ -264,6 +266,11 @@ struct MapPreviewView {
      * 3D one from here (the lobby's inline preview): RenderOffscreen then
      * builds nothing flat. */
     bool drawFlat;
+
+    /* In 3D, a ring on each start for a host where a start is picked by
+     * clicking it (mapPreviewViewSetStartRings); otherwise a tank on its
+     * boat at each, as a player arrives there in a game. */
+    bool startRings;
 
 #if defined(WINBOLO_SCENE3D)
     /* The 3D picture (map_preview_3d.h), made the first time the preview is
@@ -1247,6 +1254,18 @@ static void viewFeed3d(MapPreviewView *v) {
         box[0] = box[1] = 0;
         box[2] = box[3] = 255;
     }
+    MapPreviewStart starts[MAX_TANKS];
+    int startCount = 0;
+    BYTE n = clientMapPreviewGetStartCount(v->preview);
+    for (BYTE i = 1; i <= n && startCount < MAX_TANKS; i++) {
+        BYTE sx, sy, dir;
+        if (!clientMapPreviewGetStart(v->preview, i, &sx, &sy, &dir)) continue;
+        starts[startCount].x = sx;
+        starts[startCount].y = sy;
+        starts[startCount].dir = dir;
+        startCount++;
+    }
+    mapPreview3dSetStarts(v->view3d, starts, startCount);
     const struct mapObj *mo = clientMapPreviewMap(v->preview);
     MapPreviewCam kept = *mapPreview3dCamera(v->view3d);
     mapPreview3dSetMap(v->view3d, om, mo ? &mo->height[0][0] : NULL, box);
@@ -1274,6 +1293,7 @@ static void viewRender3d(MapPreviewView *v, SDL_Renderer *renderer,
     }
     viewFeed3d(v);
     if (!v->view3d) return;
+    mapPreview3dShowStartTanks(v->view3d, !v->startRings);
     SDL_Texture *tex = mapPreview3dRender(v->view3d, renderer, viewW, viewH);
     if (!tex) return;
     v->showing3d = true;
@@ -1991,6 +2011,10 @@ extern "C" void mapPreviewViewSetDrawFlat(MapPreviewView *v, bool drawFlat) {
     if (v != NULL) v->drawFlat = drawFlat;
 }
 
+extern "C" void mapPreviewViewSetStartRings(MapPreviewView *v, bool rings) {
+    if (v != NULL) v->startRings = rings;
+}
+
 #if defined(WINBOLO_SCENE3D)
 /* Pixels a second a full push of the right stick across turns the 3D
  * camera by, as if dragged that far, and wheel notches a second a full pull
@@ -2076,16 +2100,32 @@ static void viewDrawStarts3d(MapPreviewView *v, ImDrawList *dl, float x,
 }
 
 /* One of the switch's buttons, in the style of the chooser's maximise
- * button: translucent black over the map so it reads on any ground. */
+ * button: translucent black over the map so it reads on any ground. With
+ * spinR above 0 its caption sits at its left and a spinner that size turns
+ * at its right, in the caption's colour. */
 static bool viewCornerButton(const char *label, ImVec2 pos, ImVec2 size,
-                             const char *tip, bool enabled) {
+                             const char *tip, bool enabled,
+                             float spinR = 0.0f) {
     ImGui::SetCursorScreenPos(pos);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.2f, 0.2f, 0.2f, 0.80f));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 0.9f));
+    if (spinR > 0.0f) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    }
     if (!enabled) ImGui::BeginDisabled();
     ImGui::SetNextItemAllowOverlap();
     bool pressed = ImGui::Button(label, size);
+    if (spinR > 0.0f) {
+        ImGui::PopStyleVar();
+        ImVec2 bmax = ImGui::GetItemRectMax();
+        ImVec2 centre(bmax.x - ImGui::GetStyle().FramePadding.x - spinR,
+                      pos.y + size.y * 0.5f);
+        imguiDrawSpinningShield(ImGui::GetWindowDrawList(), centre,
+                                spinR * 0.80f, spinR,
+                                (float)SDL_GetTicks() * 0.004f,
+                                ImGui::GetColorU32(ImGuiCol_Text), true);
+    }
     if (!enabled) ImGui::EndDisabled();
     if (tip != NULL &&
         ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip |
@@ -2109,7 +2149,9 @@ extern "C" bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x,
     if (w < 1.0f || h < 1.0f) return false;
     bool is3d = v != NULL && v->showing3d;
     if (is3d) {
-        viewDrawStarts3d(v, ImGui::GetWindowDrawList(), x, y, w, h);
+        if (v->startRings) {
+            viewDrawStarts3d(v, ImGui::GetWindowDrawList(), x, y, w, h);
+        }
         viewPad3d(v);
     }
     bool chosen3d = mapPreviewModeIs3d();
@@ -2132,9 +2174,20 @@ extern "C" bool mapPreviewViewDrawControlsAt(MapPreviewView *v, float x,
      * in every language the game has. */
     float btnW = ImGui::CalcTextSize("3D").x + ImGui::GetStyle().FramePadding.x * 2.0f;
     if (btnW < btnH) btnW = btnH;
+    /* While the 3D picture is being made, and its ground built, the flat
+     * one stays up: the button turns a spinner after its caption, the one
+     * the WinBolo.net sign-in shows, so it reads as getting ready. It is
+     * still the switch, back to flat. */
+    bool haveMap = v != NULL && (v->compressedData != NULL || v->filePath != NULL);
+    bool loading = mapPreviewShows3dLoading(chosen3d, can3d, haveMap, is3d);
+    float spinR = btnH * 0.30f;
+    if (loading) btnW += spinR * 2.0f + ImGui::GetStyle().ItemInnerSpacing.x;
     ImVec2 pos(topRight ? x + w - pad - btnW : x + pad, y + pad);
-    if (viewCornerButton(chosen3d && can3d ? "2D##previewMode" : "3D##previewMode",
-                         pos, ImVec2(btnW, btnH), tip, can3d)) {
+    /* One ID whatever the caption says and whether it spins, so the
+     * controller's focus stays on the button as it changes. */
+    if (viewCornerButton(chosen3d && can3d ? "2D###previewMode" : "3D###previewMode",
+                         pos, ImVec2(btnW, btnH), tip, can3d,
+                         loading ? spinR : 0.0f)) {
         mapPreviewModeSet3d(!chosen3d);
         used = true;
     }
