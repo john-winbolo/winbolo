@@ -10311,6 +10311,17 @@ static bool addModel(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                        &scratch->one, mx, my, corner, centreY, heading, tint);
 }
 
+/* Marks the vertices of dest from first on for the vertex shader to ride
+ * the swell at ultra quality, turning about the middle of the square
+ * (mx, my) (scene3dSwellMark). */
+static void swellMarkFrom(Scene3dMesh *dest, uint32_t first, int mx, int my) {
+  uint32_t i;
+  for (i = first; i < dest->vertCount; i++) {
+    Scene3dVertex *v = &dest->verts[i];
+    v->tag[0] = scene3dSwellMark(v->tag[0], v->pos[0], v->pos[2], mx, my);
+  }
+}
+
 /* A boat moored on its square, as addModel puts it there, with its vertices
  * marked for the vertex shader to ride the swell at ultra quality, turning
  * about the square's middle (scene3dSwellMark). */
@@ -10319,7 +10330,7 @@ static bool addBoat(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                     const uint8_t tint[4]) {
   unsigned image = 0;
   Scene3dMesh *dest;
-  uint32_t first, i;
+  uint32_t first;
   scene3dMeshClear(&scratch->one);
   if (!buildItemModel(&scratch->one, SCENE3D_MODEL_BOAT, 0, NULL,
                       scratch->images != NULL ? &image : NULL)) {
@@ -10331,10 +10342,7 @@ static bool addBoat(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
                      tint)) {
     return false;
   }
-  for (i = first; i < dest->vertCount; i++) {
-    Scene3dVertex *v = &dest->verts[i];
-    v->tag[0] = scene3dSwellMark(v->tag[0], v->pos[0], v->pos[2], mx, my);
-  }
+  swellMarkFrom(dest, first, mx, my);
   return true;
 }
 
@@ -10411,10 +10419,13 @@ static bool addPillOver(Scene3dMesh *out, GroundScratch *scratch, int mx,
 }
 
 /* Places the chunk's mine on the square, built the first time the chunk
- * has one. */
+ * has one. One lying in a river or the sea (afloat) rides the swell at ultra
+ * quality as a moored boat does, turning about the square's middle. */
 static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
-                    const float corner[4], float centreY,
+                    const float corner[4], float centreY, bool afloat,
                     const uint8_t tint[4]) {
+  Scene3dMesh *dest;
+  uint32_t first;
   if (!scratch->haveMine) {
     scratch->mineImage = 0;
     if (!buildItemModel(&scratch->mine, SCENE3D_MODEL_MINE, 0, NULL,
@@ -10424,9 +10435,14 @@ static bool addMine(Scene3dMesh *out, GroundScratch *scratch, int mx, int my,
     }
     scratch->haveMine = true;
   }
-  return appendOnSlope(itemDest(out, scratch, &scratch->mine,
-                                &scratch->mineImage),
-                       &scratch->mine, mx, my, corner, centreY, 0.0f, tint);
+  dest = itemDest(out, scratch, &scratch->mine, &scratch->mineImage);
+  first = dest->vertCount;
+  if (!appendOnSlope(dest, &scratch->mine, mx, my, corner, centreY, 0.0f,
+                     tint)) {
+    return false;
+  }
+  if (afloat) swellMarkFrom(dest, first, mx, my);
+  return true;
 }
 
 /* A painted road's centre line: two thin strips lying just over the
@@ -12917,7 +12933,8 @@ static bool buildSquareSoftOwn(Scene3dMesh *out, GroundScratch *scratch,
 
   if (ok && (flags & OVERVIEW_F_MINE) != 0) {
     ok = addMine(out, scratch, mx, my, own.water ? level : corner,
-                 own.water ? own.level : centreY, tint);
+                 own.water ? own.level : centreY,
+                 own.water && mine.kind != SCENE3D_GROUND_BRIDGE, tint);
   }
   return ok;
 }
@@ -13118,6 +13135,7 @@ static bool buildSquare(Scene3dMesh *out, GroundScratch *scratch,
                  isWater(mine.kind) ? mine.water : mine.corner,
                  withinSquare(isWater(mine.kind) ? mine.water : mine.corner,
                               0.5f, 0.5f),
+                 isWater(mine.kind) && mine.kind != SCENE3D_GROUND_BRIDGE,
                  tint);
   }
   return ok;

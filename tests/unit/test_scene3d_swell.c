@@ -22,7 +22,9 @@
  * limits and follow the slope the right way round, a
  * moored boat's vertices are marked without changing what
  * their tags name, and a tank on its boat rides only at
- * ultra quality.
+ * ultra quality; a mine lying in a river or the sea is
+ * marked to ride as a moored boat is, and one on land or
+ * on a bridge is not.
  *********************************************************/
 
 #include <math.h>
@@ -33,7 +35,10 @@
 #include "global.h"
 #include "tilenum.h"
 #include "scene3d/scene3d_entities.h"
+#include "overview_types.h"
 #include "scene3d/scene3d_gpu.h"
+#include "scene3d/scene3d_ground.h"
+#include "scene3d/scene3d_mesh.h"
 #include "scene3d/scene3d_models.h"
 #include "scene3d/scene3d_swell.h"
 #include "scene3d/scene3d_types.h"
@@ -250,6 +255,124 @@ int run_scene3d_swell_ultra_only(void) {
     }
     UT_ASSERT(moved > 0);
     scene3dEntityStateDestroy(es);
+    free(om);
+    return 0;
+}
+
+/* The chunk the mines are laid in, and its first square. */
+#define MINE_CX 2
+#define MINE_CY 3
+#define MINE_X0 (MINE_CX * SCENE3D_CHUNK_SQUARES)
+#define MINE_Y0 (MINE_CY * SCENE3D_CHUNK_SQUARES)
+
+/* Sea in the chunk's west, a river two squares wide down its middle with a
+ * bridge over it, grass in its east; all of it seen. */
+static OverviewMap *mineMap(void) {
+    OverviewMap *om = (OverviewMap *)calloc(1, sizeof(*om));
+    int x, y;
+    if (om == NULL) return NULL;
+    scene3dGroundSetDetail(false);
+    memset(om->tile, OVERVIEW_UNSEEN, sizeof(om->tile));
+    for (x = MINE_X0; x < MINE_X0 + SCENE3D_CHUNK_SQUARES; x++) {
+        for (y = MINE_Y0; y < MINE_Y0 + SCENE3D_CHUNK_SQUARES; y++) {
+            int across = x - MINE_X0;
+            om->tile[x][y] = across < 6                    ? DEEP_SEA_SOLID
+                             : across == 8 || across == 9 ? RIVER_SOLID
+                                                          : GRASS;
+            om->flags[x][y] = OVERVIEW_F_LIVE | OVERVIEW_F_SIGHT;
+        }
+    }
+    om->tile[MINE_X0 + 8][MINE_Y0 + 12] = ROAD_WATER1;
+    om->tile[MINE_X0 + 9][MINE_Y0 + 12] = ROAD_WATER1;
+    return om;
+}
+
+/* How many of the mesh's vertices are marked to turn about the square
+ * (mx, my), and how many are marked at all. */
+static uint32_t markedAbout(const Scene3dMesh *m, int mx, int my,
+                            uint32_t *all) {
+    uint32_t i, count = 0;
+    *all = 0;
+    for (i = 0; i < m->vertCount; i++) {
+        const Scene3dVertex *v = &m->verts[i];
+        int sx, sy;
+        if (!scene3dSwellMarked(v->tag[0], v->pos[0], v->pos[2], &sx, &sy)) {
+            continue;
+        }
+        (*all)++;
+        if (sx == mx && sy == my) count++;
+    }
+    return count;
+}
+
+int run_scene3d_swell_mine(void) {
+    static const int kSea[2] = { MINE_X0 + 2, MINE_Y0 + 4 };
+    static const int kRiver[2] = { MINE_X0 + 8, MINE_Y0 + 4 };
+    static const int kLand[2] = { MINE_X0 + 13, MINE_Y0 + 4 };
+    static const int kBridge[2] = { MINE_X0 + 9, MINE_Y0 + 12 };
+    OverviewMap *om = mineMap();
+    Scene3dMesh m;
+    Scene3dAtlas atlas;
+    int style;
+
+    UT_ASSERT(om != NULL);
+    scene3dMeshInit(&m);
+    memset(&atlas, 0, sizeof(atlas));
+    atlas.tile[GRASS].u0 = 0.125f;
+    atlas.tile[GRASS].v0 = 0.25f;
+    atlas.tile[GRASS].u1 = 0.1875f;
+    atlas.tile[GRASS].v1 = 0.3125f;
+    atlas.tile[RIVER_SOLID] = atlas.tile[GRASS];
+    atlas.tile[DEEP_SEA_SOLID] = atlas.tile[GRASS];
+    atlas.tile[ROAD_WATER1] = atlas.tile[GRASS];
+
+    /* Painted ground, then ground from a tile sheet. */
+    for (style = 0; style < 2; style++) {
+        Scene3dGroundStyle gs = style == 0 ? SCENE3D_GROUND_STYLE_PAINTED
+                                           : SCENE3D_GROUND_STYLE_TILES;
+        const Scene3dAtlas *sheet = style == 0 ? NULL : &atlas;
+        uint32_t bare, all, sea, river, alone;
+
+        om->flags[kSea[0]][kSea[1]] &= (uint8_t)~OVERVIEW_F_MINE;
+        om->flags[kRiver[0]][kRiver[1]] &= (uint8_t)~OVERVIEW_F_MINE;
+        om->flags[kLand[0]][kLand[1]] &= (uint8_t)~OVERVIEW_F_MINE;
+        om->flags[kBridge[0]][kBridge[1]] &= (uint8_t)~OVERVIEW_F_MINE;
+
+        /* No mine and no boat: nothing is marked. */
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, sheet, NULL, MINE_CX,
+                                                MINE_CY, gs));
+        bare = m.vertCount;
+        UT_ASSERT(markedAbout(&m, kSea[0], kSea[1], &all) == 0 && all == 0);
+
+        /* A mine at sea: every vertex it adds is marked to turn about its
+         * square, and nothing else is. */
+        om->flags[kSea[0]][kSea[1]] |= OVERVIEW_F_MINE;
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, sheet, NULL, MINE_CX,
+                                                MINE_CY, gs));
+        UT_ASSERT(m.vertCount > bare);
+        alone = markedAbout(&m, kSea[0], kSea[1], &all);
+        UT_ASSERT(alone == m.vertCount - bare && all == alone);
+
+        /* Mines on grass and on the bridge add vertices but none marked. */
+        om->flags[kLand[0]][kLand[1]] |= OVERVIEW_F_MINE;
+        om->flags[kBridge[0]][kBridge[1]] |= OVERVIEW_F_MINE;
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, sheet, NULL, MINE_CX,
+                                                MINE_CY, gs));
+        UT_ASSERT(m.vertCount > bare + 2 * alone);
+        UT_ASSERT(markedAbout(&m, kLand[0], kLand[1], &all) == 0);
+        UT_ASSERT(markedAbout(&m, kBridge[0], kBridge[1], &all) == 0);
+        UT_ASSERT(all == alone);
+
+        /* A mine in the river rides as well, as much of it as at sea. */
+        om->flags[kRiver[0]][kRiver[1]] |= OVERVIEW_F_MINE;
+        UT_ASSERT(scene3dGroundBuildChunkStyled(&m, om, sheet, NULL, MINE_CX,
+                                                MINE_CY, gs));
+        sea = markedAbout(&m, kSea[0], kSea[1], &all);
+        river = markedAbout(&m, kRiver[0], kRiver[1], &all);
+        UT_ASSERT(sea == alone && river == alone);
+        UT_ASSERT(all == sea + river);
+    }
+    scene3dMeshFree(&m);
     free(om);
     return 0;
 }

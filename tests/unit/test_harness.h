@@ -5726,6 +5726,7 @@ int run_scene3d_swell_limits(void);
 int run_scene3d_swell_pose(void);
 int run_scene3d_swell_mark(void);
 int run_scene3d_swell_ultra_only(void);
+int run_scene3d_swell_mine(void);
 int run_scene3d_ground_lit_by_drawer(void);
 int run_scene3d_ground_images_place(void);
 int run_scene3d_ground_images_none(void);

@@ -3357,6 +3357,7 @@ static const UnitTestEntry s_tests[] = {
     { "scene3d_swell_pose",                    run_scene3d_swell_pose                      },
     { "scene3d_swell_mark",                    run_scene3d_swell_mark                      },
     { "scene3d_swell_ultra_only",              run_scene3d_swell_ultra_only                },
+    { "scene3d_swell_mine",                    run_scene3d_swell_mine                      },
     { "scene3d_ground_lit_by_drawer",          run_scene3d_ground_lit_by_drawer            },
     { "scene3d_ground_images_place",           run_scene3d_ground_images_place             },
     { "scene3d_ground_images_none",            run_scene3d_ground_images_none              },
