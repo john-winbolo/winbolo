@@ -9534,6 +9534,9 @@ end
 local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
   if not C.CAPTURE_ROUTE_DIRECT then return end
   if (state._capacity_tier or 10) < (C.CAPTURE_ROUTE_MIN_TIER or 6) then return end
+  -- BENCH_ROW_OVERRIDE capture_route=off (TEST ONLY): as if below the min tier
+  local _cap = state._capacity
+  if _cap and _cap.capture_route == "off" then return end
   local now = state.tick or 0
   if not state.capture_route then state.capture_route = {} end
   local key = pill.my * 256 + pill.mx
@@ -9649,6 +9652,7 @@ local function capture_route_probe(state, world, info, pill, pid, tmx, tmy)
       now, tostring(pid), pill.mx, pill.my, exit_n, exit_ticks, exit_dmg))
   end
 end
+M._capture_route_probe = capture_route_probe   -- test hook (test_bench_row_override)
 
 -- Public: the probe's LETHAL verdict for the fresh-kill claim (Override 3b,
 -- KILL_PICKUP_LETHAL_EXIT). Returns the capture_route entry when the probe's
