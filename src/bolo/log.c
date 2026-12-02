@@ -160,6 +160,121 @@ static ServerSim *logSsim = NULL;
 static BYTE logSpectatorAcc[LOG_MEMORY_BUFFER_SIZE]; /* this tick's plaintext events */
 static int logSpectatorAccLen = 0;
 
+/* Records that wait behind a full logMem. A paused game runs no tick, so no
+ * logWriteTick writes logMem while it is paused, and a long pause with many
+ * chat lines, votes, joins and leaves can add more than logMem holds. Those
+ * records are kept here, in the order they were added, in place of being
+ * dropped. While any record waits here, every new record goes behind it, so
+ * the order in the file is the order the records were added.
+ *
+ * Nothing is written for them on their own: each time logWriteEvents writes
+ * logMem as an entry, logBacklogRefill moves as many whole records from the
+ * front of this store into logMem as one entry takes, and the next
+ * logWriteTick writes them as its entry. So the file has the same entries,
+ * one a tick, and a record from here is written up to a few ticks after the
+ * one it was added in. logStop writes all of it before the file closes.
+ *
+ * The records are plaintext, framed [type][u16 big-endian length][payload]
+ * as in logMem. The store grows to LOG_BACKLOG_MAX bytes; a record that
+ * would take it past that is dropped, as a record that did not fit in logMem
+ * was dropped before, and the first such drop of a recording is reported
+ * once. It is written only by the thread that writes logMem. */
+#define LOG_BACKLOG_MAX (4u * 1024u * 1024u)
+static BYTE  *logBacklog = NULL;
+static size_t logBacklogHead = 0;  /* offset of the first waiting byte */
+static size_t logBacklogLen = 0;   /* bytes waiting, from logBacklogHead */
+static size_t logBacklogCap = 0;   /* bytes allocated */
+static bool   logBacklogDropReported = FALSE;
+
+/* Frees the store. The records in it, if any, are lost. */
+static void logBacklogRelease(void) {
+  if (logBacklog != NULL) {
+    free(logBacklog);
+  }
+  logBacklog = NULL;
+  logBacklogHead = 0;
+  logBacklogLen = 0;
+  logBacklogCap = 0;
+}
+
+/* Makes room for need more bytes behind the waiting ones. FALSE when that
+ * would take the store past LOG_BACKLOG_MAX or the memory cannot be had. */
+static bool logBacklogReserve(size_t need) {
+  size_t newCap;
+  BYTE *grown;
+
+  if (logBacklogLen + need > LOG_BACKLOG_MAX) {
+    return FALSE;
+  }
+  if (logBacklogHead + logBacklogLen + need <= logBacklogCap) {
+    return TRUE;
+  }
+  /* Move the waiting bytes to the front before growing. */
+  if (logBacklogHead > 0) {
+    memmove(logBacklog, logBacklog + logBacklogHead, logBacklogLen);
+    logBacklogHead = 0;
+    if (logBacklogLen + need <= logBacklogCap) {
+      return TRUE;
+    }
+  }
+  newCap = (logBacklogCap > 0) ? logBacklogCap * 2 : LOG_MEMORY_BUFFER_SIZE;
+  while (newCap < logBacklogLen + need) {
+    newCap *= 2;
+  }
+  if (newCap > LOG_BACKLOG_MAX) {
+    newCap = LOG_BACKLOG_MAX;
+  }
+  grown = (BYTE *) realloc(logBacklog, newCap);
+  if (grown == NULL) {
+    return FALSE;
+  }
+  logBacklog = grown;
+  logBacklogCap = newCap;
+  return TRUE;
+}
+
+/* A record was dropped because the store is full. Reported once a
+ * recording, through the server's log. */
+static void logBacklogNoteDrop(void) {
+  if (logBacklogDropReported == FALSE) {
+    logBacklogDropReported = TRUE;
+    WB_LOG_WARN(WB_LOG_CAT_SERVER,
+                "recording: no room to keep more records waiting to be "
+                "written (%u bytes wait); records are being dropped from "
+                "the recording",
+                (unsigned) logBacklogLen);
+  }
+}
+
+/* Moves whole records from the front of the store into logMem, as many as
+ * logAppendEvent would take into it, so the next entry written holds them.
+ * Frees the store once it is empty. */
+static void logBacklogRefill(void) {
+  while (logBacklogLen >= 3 &&
+         logMemSize + LOG_EVENT_MAX_BYTES < LOG_MEMORY_BUFFER_SIZE &&
+         logNumEvents < 0xFFFF) {
+    const BYTE *rec = logBacklog + logBacklogHead;
+    size_t recLen = 3 + (((size_t) rec[1] << 8) | rec[2]);
+    if (recLen > logBacklogLen || recLen > LOG_EVENT_MAX_BYTES) {
+      /* Not a record this file wrote: drop the rest rather than write it. */
+      logBacklogLen = 0;
+      break;
+    }
+    memcpy(logMem + logMemSize, rec, recLen);
+    logMemSize = (unsigned short) (logMemSize + recLen);
+    logNumEvents++;
+    logBacklogHead += recLen;
+    logBacklogLen -= recLen;
+  }
+  if (logBacklogLen == 0) {
+    logBacklogRelease();
+  }
+}
+
+bool logHasBacklog(void) {
+  return logBacklogLen > 0;
+}
+
 void logSetSpectatorRing(SpectatorRing *ring, ServerSim *sim) {
   logSpectatorRing = ring;
   logSpectatorSim = sim;
@@ -230,6 +345,8 @@ void logCreate() {
   logNumEvents = 0;
   logMem = malloc(LOG_MEMORY_BUFFER_SIZE);
   logMemSize = 0;
+  logBacklogRelease();
+  logBacklogDropReported = FALSE;
   logKey = 0;
   logOldKey = 0;
   logLobbyMode = FALSE;
@@ -409,6 +526,10 @@ void logWriteEvents(BYTE key) {
     zipWriteInFileInZip(logFile, logMem, logMemSize);
     logMemSize = 0;
     logNumEvents = 0;
+    /* Records that waited behind logMem are the next entry's. */
+    if (logBacklog != NULL) {
+      logBacklogRefill();
+    }
   }
 }
 
@@ -432,8 +553,11 @@ void logStop() {
        The waiting ones are events added after the last tick: a record the
        server adds between frames, or the log_Pause of a game that is paused
        as its log closes, since a paused game runs no tick. With none of
-       either no entry is written, and the file ends as it did before. */
-    int keptNum = logNumEvents;
+       either no entry is written, and the file ends as it did before.
+       Records still waiting behind logMem after a long pause are written too,
+       in as many more entries as they take: the recording is ending, so the
+       extra 20 ms steps a reader plays for them come after the last tick. */
+    size_t keptBytes = (size_t) logMemSize + logBacklogLen;
     if (logStopHook != NULL && logSsim != NULL) {
       /* logAddEvent takes events from the owner thread only, and logStop can
          run on another one, so this thread is the owner for the call. */
@@ -442,13 +566,14 @@ void logStop() {
       logStopHook(logSsim);
       logOwnerThread = savedOwner;
     }
-    if (logNumEvents > keptNum) {
+    if ((size_t) logMemSize + logBacklogLen > keptBytes) {
       /* logAddEvent also put the hook's events in the spectator buffer.
        * The tick write empties that buffer when it gives it to the ring;
        * this entry has no tick write, so empty it here. */
       logSpectatorAccLen = 0;
     }
-    if (logNumEvents > 0) {
+    /* Each logWriteEvents moves the next waiting records into logMem. */
+    while (logNumEvents > 0) {
       logWriteEmpty();
       logWriteEvents(logOldKey);
       logOldKey = logKey;
@@ -545,6 +670,9 @@ void logStop() {
     zipClose(logFile, "WinBolo Log File");
   }
   logIsRunning = FALSE;
+  /* Written above when a log was open; nothing waits for a closed one. */
+  logBacklogRelease();
+  logBacklogDropReported = FALSE;
   /* Intentionally do NOT touch logLobbyMode here. logStart calls
    * logStop at its top, so resetting the flag would wipe out an
    * immediately-preceding logSetLobbyMode(TRUE) before the opening
@@ -1239,6 +1367,7 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
   int eventLen; /* Bytes the serializer produced */
   int count;
   bool wbvActive; /* Is a .wbv log buffer the destination this call */
+  bool toBacklog = FALSE; /* Does the record wait behind a full logMem */
 
   if (logLobbyMode == TRUE && logitemMutatesWorld(itemNum) == TRUE) {
     return;
@@ -1254,10 +1383,19 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
     return;
   }
   /* Bounds check applies only to the .wbv buffer (the ring has its own bound
-     below). Preserves the original drop-the-event-with-no-side-effect semantics
-     when the .wbv buffer is full. Max single event is LOG_EVENT_MAX_BYTES. */
-  if (wbvActive == TRUE && logMemSize + LOG_EVENT_MAX_BYTES >= LOG_MEMORY_BUFFER_SIZE) {
-    return;
+     below). When logMem is full, or records already wait behind it, the
+     record goes behind them in logBacklog (see there). Room is made before
+     anything else happens, so a record the store has no room for is dropped
+     with no side effect, as a record that did not fit logMem was dropped
+     before. Max single event is LOG_EVENT_MAX_BYTES. */
+  if (wbvActive == TRUE &&
+      (logMemSize + LOG_EVENT_MAX_BYTES >= LOG_MEMORY_BUFFER_SIZE ||
+       logBacklogLen > 0)) {
+    if (logBacklogReserve(LOG_EVENT_MAX_BYTES) == FALSE) {
+      logBacklogNoteDrop();
+      return;
+    }
+    toBacklog = TRUE;
   }
   /* log_PlayerLocation only emits when the tank state changed; logCheckTankSame
      updates its cached state as a side effect. When unchanged, emit nothing:
@@ -1278,12 +1416,19 @@ static void logAppendEvent(logitem itemNum, BYTE opt1, BYTE opt2, BYTE opt3, BYT
     return;
   }
   if (wbvActive == TRUE) {
-    /* Append the event's plaintext bytes to logMem. */
-    for (count = 0; count < eventLen; count++) {
-      *(logMem+logMemSize) = event[count];
-      logMemSize++;
+    if (toBacklog == TRUE) {
+      /* Behind the records already waiting; logBacklogRefill counts it into
+         an entry when it moves it into logMem. */
+      memcpy(logBacklog + logBacklogHead + logBacklogLen, event, (size_t) eventLen);
+      logBacklogLen += (size_t) eventLen;
+    } else {
+      /* Append the event's plaintext bytes to logMem. */
+      for (count = 0; count < eventLen; count++) {
+        *(logMem+logMemSize) = event[count];
+        logMemSize++;
+      }
+      logNumEvents++;
     }
-    logNumEvents++;
     logKey = itemNum;
   }
   /* Feed the same plaintext to the spectator ring's per-tick accumulator, so the
@@ -1546,6 +1691,19 @@ bool logWriteSnapshot(ServerSim *ssim, bool check) {
 
   
 //  printf("snapshotting %d - ", logOldKey);
+
+  /* A snapshot is the world as it is now, so every record added before it
+     has to be in the file ahead of it. Records still waiting behind logMem
+     after a long pause are written here in entries of their own; the last of
+     them is written by the flush below. serverSimLogTick does not ask for its
+     periodic snapshot while records wait (logHasBacklog), so this is only
+     for the other callers, the snapshot that starts a game among them, and
+     costs those entries' 20 ms steps in a reader only then. */
+  while (logBacklogLen > 0 && logNumEvents > 0) {
+    logWriteEmpty();
+    logWriteEvents(logOldKey);
+    logOldKey = logKey;
+  }
 
   if (logNumEvents > 0) {
     logWriteEvents(logOldKey);

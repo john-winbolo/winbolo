@@ -130,7 +130,9 @@ recording made by an older writer dropped the events still waiting, so its
 last entry, when it has one, holds the stop hook's events alone. One of the
 waiting events is the `log_Pause` of a game that is paused when its log
 closes: a paused game writes no entry, so the record would otherwise not be
-in the file.
+in the file. When the waiting events are more than one entry holds, as after
+a long pause (see "`log_Pause` and `log_Resume` payloads"), they are written as
+several such entries, in order, each one more 20 ms step.
 
 ## Events
 
@@ -599,6 +601,10 @@ is written at the round's first entry, at every entry where a snapshot was
 written (`logSnapshotWrittenThisTick`), and at every entry whose tick is a
 multiple of `FULL_SYNC_INTERVAL` (250) whether or not a snapshot was written
 there. A tick that meets more than one of these still carries one record.
+While the records of a long pause still wait to be written (`logHasBacklog`)
+neither the periodic snapshot nor the interval's record is written: the
+snapshot would come ahead of records older than it, and the record would be
+written ticks after the tick it names.
 
 The interval is for a live spectator of a server that is not recording to a
 file. Such a server writes no snapshot into the stream it feeds spectators:
@@ -955,7 +961,11 @@ frames and when it starts them again; the server's pause state does not
 change for it.
 
 A paused game writes no entry, so a game pause's two records are written in
-the same entry: the first entry after the resume. A pause of the AI players
+the same entry: the first entry after the resume. When a pause adds more
+records than one entry holds, the rest wait in the order they were added and
+are written in the entries of the first ticks after the resume, with no entry
+added for them, so they play up to a few 20 ms ticks late, and no periodic
+snapshot is written until they all are. A pause of the AI players
 does not stop the game, so its two records are in entries apart in time, as
 far apart as the pause was long. The length is wall time, measured with
 `SDL_GetTicks`, not game time: a game pause stops the game clock, so the

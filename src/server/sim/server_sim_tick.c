@@ -159,8 +159,14 @@ static void serverSimLogTick(ServerSim *sim) {
         screenBulletsDestroy(&sb);
     }
 
-    /* Periodic snapshot */
-    if ((sim->tick % FULL_SYNC_INTERVAL) == 0) {
+    /* Periodic snapshot. Not while records of a long pause still wait to be
+     * written (logHasBacklog): they were added before this tick, and the
+     * snapshot would be followed by records older than it. This one is
+     * skipped and the next interval's is written. The interval's log_ServerTick
+     * below waits too, since it would be written ticks after the tick it
+     * names. */
+    bool recordsWaiting = logHasBacklog();
+    if ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting) {
         logWriteSnapshot(sim, TRUE);
     }
 
@@ -193,7 +199,7 @@ static void serverSimLogTick(ServerSim *sim) {
     if (sim->state == serverStateRunning &&
         (sim->roundLogStartTick == sim->tick ||
          logSnapshotWrittenThisTick() ||
-         (sim->tick % FULL_SYNC_INTERVAL) == 0)) {
+         ((sim->tick % FULL_SYNC_INTERVAL) == 0 && !recordsWaiting))) {
         logAddEvent(log_ServerTick,
                     (BYTE)((sim->tick >> 24) & 0xFF),
                     (BYTE)((sim->tick >> 16) & 0xFF),

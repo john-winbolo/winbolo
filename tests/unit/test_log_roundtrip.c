@@ -3033,3 +3033,374 @@ int run_sim_pause_recording_round_trip(void) {
                   ib.ticks, (unsigned)ib.totalTimeMs);
     return 0;
 }
+
+/* -------- Records of a long pause, past the 64 KB buffer -------- */
+
+/* The longest chat text, 255 bytes, with the record's place in the test in
+ * its first two bytes so the order can be read back. 260 bytes a record. */
+static void addBacklogChat(uint16_t id) {
+    char pstr[256];
+    pstr[0] = (char)255;
+    memset(pstr + 1, 'x', 255);
+    pstr[1] = (char)(id >> 8);
+    pstr[2] = (char)(id & 0xFF);
+    logAddEvent(log_MessageAll, 1, 0, 0, 0, 0, pstr);
+}
+
+/* A log_Pause, or a log_Resume, of the game from the console. */
+static void addBacklogPauseRecord(bool resume) {
+    PauseRecord r;
+    uint8_t     b[RESUME_RECORD_BYTES];
+    int         n;
+    memset(&r, 0, sizeof(r));
+    r.target   = PAUSE_RECORD_TARGET_GAME;
+    r.who      = SIM_PAUSE_WHO_CONSOLE;
+    r.reason   = SIM_PAUSE_REASON_MANUAL;
+    r.lengthMs = resume ? 1234u : 0u;
+    n = resume ? pauseRecordEncodeResume(&r, b, (int)sizeof(b))
+               : pauseRecordEncodePause(&r, b, (int)sizeof(b));
+    logAddEvent(resume ? log_Resume : log_Pause, 0, 0, 0, 0,
+                (unsigned short)n, (char *)b);
+}
+
+/* One record read back: its code and, for a chat record, the place in its
+ * first two text bytes. */
+typedef struct {
+    uint8_t  code;
+    uint16_t id;
+} backlogRecord;
+
+/* Every record of a log.dat from pos, in order, and the count of event
+ * entries. Returns 0 at a clean LOG_QUIT, -1 when the stream does not walk
+ * or holds more than max records. */
+static int collectBacklogRecords(const uint8_t *buf, size_t len, size_t pos,
+                                 backlogRecord *out, int max, int *n,
+                                 int *entries) {
+    *n = 0;
+    *entries = 0;
+    while (pos < len) {
+        int code = buf[pos++];
+        if (code == LOG_QUIT) {
+            return 0;
+        } else if (code == LOG_NOEVENTS) {
+            pos += 1;
+        } else if (code == LOG_NOEVENTS_LONG) {
+            pos += 2;
+        } else if (code == LOG_EVENT_SNAPSHOT) {
+            if (!skipSnapshot(buf, len, &pos)) return -1;
+        } else if (code == LOG_EVENT || code == LOG_EVENT_LONG) {
+            int count;
+            (*entries)++;
+            if (code == LOG_EVENT) {
+                if (pos + 1 > len) return -1;
+                count = buf[pos];
+                pos += 1;
+            } else {
+                if (pos + 2 > len) return -1;
+                count = (buf[pos + 1] << 8) | buf[pos];
+                pos += 2;
+            }
+            for (int i = 0; i < count; i++) {
+                if (pos + 3 > len) return -1;
+                int ev = buf[pos];
+                int plen = (buf[pos + 1] << 8) | buf[pos + 2];
+                pos += 3;
+                if (pos + (size_t)plen > len) return -1;
+                if (*n >= max) return -1;
+                out[*n].code = (uint8_t)ev;
+                out[*n].id = 0;
+                if (ev == log_MessageAll && plen >= 4) {
+                    out[*n].id = (uint16_t)((buf[pos + 2] << 8) | buf[pos + 3]);
+                }
+                (*n)++;
+                pos += (size_t)plen;
+            }
+        } else {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* The records and event entries of the .wbv at path. False when it does not
+ * read. */
+static bool readBacklogRecords(const char *path, backlogRecord *out, int max,
+                               int *n, int *entries) {
+    uint8_t *buf = NULL;
+    size_t   blen = 0;
+    size_t   start = 0;
+    uint8_t  version = 0;
+    bool ok = extractLogDat(path, &buf, &blen) &&
+              locateSnapshotMarker(buf, blen, &start, &version) &&
+              collectBacklogRecords(buf, blen, start, out, max, n, entries) == 0;
+    free(buf);
+    return ok;
+}
+
+#define BACKLOG_CHATS 400   /* 104,000 bytes of chat, past the 64 KB buffer */
+
+/* A pause with more records than the 64 KB buffer holds: a log_Pause, 400
+ * chat records of the longest text and a log_Resume, with no tick between
+ * them, as in a paused game. Ticks after it write them all, in order. */
+int run_pause_records_many_fit(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    int            ticks = 0;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "pausemanyfit");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < BACKLOG_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    addBacklogPauseRecord(true);
+    waited = logHasBacklog();
+    /* Until nothing waits, then the tick that writes the last of them. */
+    while (logHasBacklog() && ticks < 100) {
+        logWriteTick();
+        ticks++;
+    }
+    logWriteTick();
+    ticks++;
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc(BACKLOG_CHATS + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, BACKLOG_CHATS + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == BACKLOG_CHATS + 2) {
+        inOrder = recs[0].code == log_Pause &&
+                  recs[BACKLOG_CHATS + 1].code == log_Resume;
+        for (int i = 0; i < BACKLOG_CHATS && inOrder; i++) {
+            inOrder = recs[i + 1].code == log_MessageAll && recs[i + 1].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == BACKLOG_CHATS + 2, "%d records (want %d)", n,
+                  BACKLOG_CHATS + 2);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries == ticks, "%d entries for %d ticks", entries, ticks);
+    return 0;
+}
+
+#define BACKLOG_ORDER_CHATS 800   /* 208,000 bytes: written off over several ticks */
+
+/* Records added while a backlog is written off go behind it: the file holds
+ * them in the order they were added, and each tick writes one entry, no
+ * more. */
+int run_pause_records_backlog_keeps_order(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    int            ticks = 0;
+    int            added = BACKLOG_ORDER_CHATS;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "backlogorder");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    for (int i = 0; i < BACKLOG_ORDER_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    waited = logHasBacklog();
+    /* A record or two each tick while the backlog is written off. */
+    while (logHasBacklog() && ticks < 100) {
+        addBacklogChat((uint16_t)added++);
+        if ((ticks & 1) == 0) {
+            addBacklogChat((uint16_t)added++);
+        }
+        logWriteTick();
+        ticks++;
+    }
+    addBacklogChat((uint16_t)added++);
+    logWriteTick();
+    ticks++;
+
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc((size_t)added + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, added + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == added) {
+        for (int i = 0; i < added && inOrder; i++) {
+            inOrder = recs[i].code == log_MessageAll && recs[i].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(ticks >= 4, "the backlog was written in %d ticks", ticks);
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == added, "%d records (want %d)", n, added);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries == ticks,
+                  "%d entries for %d ticks: the backlog added an entry",
+                  entries, ticks);
+    return 0;
+}
+
+#define FIT_CHATS 245   /* 63,700 bytes of chat: the pause still fits */
+
+/* A pause whose records fit the buffer is written as it always was: one
+ * LOG_EVENT entry holding the records as they were added, framed
+ * [type][u16 big-endian length][payload], then LOG_QUIT. The bytes expected
+ * are built here, record by record, and must be the file's last bytes. */
+int run_pause_records_small_unchanged(void) {
+    char     fname[64];
+    uint8_t *buf = NULL;
+    uint8_t *want = NULL;
+    size_t   blen = 0;
+    size_t   wlen = 0;
+    bool     waited;
+    bool     extracted;
+    bool     same = false;
+    PauseRecord r;
+    uint8_t  pb[RESUME_RECORD_BYTES];
+    int      pn;
+
+    mkTempPath(fname, sizeof(fname), "pausesmall");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < FIT_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    addBacklogPauseRecord(true);
+    waited = logHasBacklog();
+    logWriteTick();
+    logStop();
+    logDestroy();
+    serverSimDestroy(sim);
+    extracted = extractLogDat(fname, &buf, &blen);
+    remove(fname);
+
+    /* The entry the single-entry path writes, then LOG_QUIT. */
+    want = (uint8_t *)malloc(LOG_MEMORY_BUFFER_SIZE + 8);
+    UT_ASSERT_MSG(want != NULL, "malloc failed");
+    want[wlen++] = LOG_EVENT;
+    want[wlen++] = (uint8_t)(FIT_CHATS + 2);
+    memset(&r, 0, sizeof(r));
+    r.target = PAUSE_RECORD_TARGET_GAME;
+    r.who    = SIM_PAUSE_WHO_CONSOLE;
+    r.reason = SIM_PAUSE_REASON_MANUAL;
+    pn = pauseRecordEncodePause(&r, pb, (int)sizeof(pb));
+    want[wlen++] = log_Pause;
+    want[wlen++] = 0;
+    want[wlen++] = (uint8_t)pn;
+    memcpy(want + wlen, pb, (size_t)pn);
+    wlen += (size_t)pn;
+    for (int i = 0; i < FIT_CHATS; i++) {
+        want[wlen++] = log_MessageAll;
+        want[wlen++] = 0x01;               /* payload length 257, big-endian: */
+        want[wlen++] = 0x01;               /* sender, length byte, 255 of text */
+        want[wlen++] = 1;                  /* sender */
+        want[wlen++] = 255;                /* text length */
+        want[wlen++] = (uint8_t)(i >> 8);
+        want[wlen++] = (uint8_t)(i & 0xFF);
+        memset(want + wlen, 'x', 253);
+        wlen += 253;
+    }
+    r.lengthMs = 1234u;
+    pn = pauseRecordEncodeResume(&r, pb, (int)sizeof(pb));
+    want[wlen++] = log_Resume;
+    want[wlen++] = 0;
+    want[wlen++] = (uint8_t)pn;
+    memcpy(want + wlen, pb, (size_t)pn);
+    wlen += (size_t)pn;
+    want[wlen++] = LOG_QUIT;
+    want[wlen++] = LOG_QUIT;
+
+    if (extracted && blen >= wlen) {
+        same = memcmp(buf + blen - wlen, want, wlen) == 0;
+    }
+    free(buf);
+    free(want);
+
+    UT_ASSERT_MSG(!waited, "a pause that fits the buffer left records waiting");
+    UT_ASSERT_MSG(extracted, "the recording could not be read");
+    UT_ASSERT_MSG(same,
+                  "the recording does not end with the one entry the pause "
+                  "has always been written as (%u bytes expected, file %u)",
+                  (unsigned)wlen, (unsigned)blen);
+    return 0;
+}
+
+/* logStop with a backlog waiting writes every record of it before LOG_QUIT,
+ * in order. */
+int run_pause_records_stop_writes_backlog(void) {
+    char           fname[64];
+    backlogRecord *recs;
+    int            n = 0;
+    int            entries = 0;
+    bool           waited;
+    bool           read;
+    bool           inOrder = true;
+
+    mkTempPath(fname, sizeof(fname), "pausestop");
+    remove(fname);
+    logSetStopHook(NULL);
+    logSetLobbyMode(FALSE);
+    ServerSim *sim = startTestLog(fname);
+    UT_ASSERT_MSG(sim != NULL, "startTestLog failed");
+
+    addBacklogPauseRecord(false);
+    for (int i = 0; i < BACKLOG_CHATS; i++) {
+        addBacklogChat((uint16_t)i);
+    }
+    waited = logHasBacklog();
+    logStop();
+    bool clearedAtStop = !logHasBacklog();
+    logDestroy();
+    serverSimDestroy(sim);
+    recs = (backlogRecord *)calloc(BACKLOG_CHATS + 16, sizeof(*recs));
+    UT_ASSERT_MSG(recs != NULL, "calloc failed");
+    read = readBacklogRecords(fname, recs, BACKLOG_CHATS + 16, &n, &entries);
+    remove(fname);
+
+    if (read && n == BACKLOG_CHATS + 1) {
+        inOrder = recs[0].code == log_Pause;
+        for (int i = 0; i < BACKLOG_CHATS && inOrder; i++) {
+            inOrder = recs[i + 1].code == log_MessageAll && recs[i + 1].id == i;
+        }
+    }
+    free(recs);
+
+    UT_ASSERT_MSG(waited, "the records fitted the buffer: nothing waited behind it");
+    UT_ASSERT_MSG(clearedAtStop, "records still wait after logStop");
+    UT_ASSERT_MSG(read, "the recording does not walk");
+    UT_ASSERT_MSG(n == BACKLOG_CHATS + 1, "%d records (want %d)", n,
+                  BACKLOG_CHATS + 1);
+    UT_ASSERT_MSG(inOrder, "the records are not in the order they were added");
+    UT_ASSERT_MSG(entries >= 2, "the records were written in %d entries", entries);
+    return 0;
+}

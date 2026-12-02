@@ -7491,6 +7491,10 @@ set(_unit_test_names
     player_pause_manual_holds
     player_pause_console_resume
     player_pause_records
+    pause_records_many_fit
+    pause_records_backlog_keeps_order
+    pause_records_small_unchanged
+    pause_records_stop_writes_backlog
     player_pause_command_codec
     player_pause_command_dispatch
     player_pause_vote_passes_in_pause

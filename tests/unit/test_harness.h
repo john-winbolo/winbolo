@@ -3750,6 +3750,13 @@ int run_player_pause_not_in_game(void);
 int run_player_pause_manual_holds(void);
 int run_player_pause_console_resume(void);
 int run_player_pause_records(void);
+/* The records of a long pause past the 64 KB buffer wait in order and are
+ * written over the ticks after it, one entry a tick, and by logStop; a pause
+ * that fits is written as before (test_log_roundtrip.c). */
+int run_pause_records_many_fit(void);
+int run_pause_records_backlog_keeps_order(void);
+int run_pause_records_small_unchanged(void);
+int run_pause_records_stop_writes_backlog(void);
 int run_player_pause_command_codec(void);
 int run_player_pause_command_dispatch(void);
 /* A vote in a player's pause: one that passes ends the game from the pause,
