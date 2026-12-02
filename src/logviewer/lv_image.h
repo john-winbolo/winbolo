@@ -12,6 +12,9 @@
  *                    [-zoom Z] [-size WxH] [-teamcolours on|off]
  *                    [-player SLOT] [-simple on|off] [-centre X,Y]
  *                    [-nosprites] [-sheetscale 1|2|3|4]
+ *   "Log Viewer.exe" -image <prefix> <log.wbv> (-ms M | -tick N) [-round R]
+ *                    -player SLOT -gameview [-zoom 1|2|3|4]
+ *                    [-teamcolours on|off] [-sheetscale 1|2|3|4]
  *
  * Plays the log from its start to the time asked, as -dump does (lv_dump.h:
  * -ms, -tick and -round mean the same), then draws one frame the way the
@@ -34,6 +37,12 @@
  *               The render target is drawn at the zoom rounded up (the
  *               window's pixel density is 1), at most this: at 1 it is
  *               16 pixels a square at every zoom
+ *   -gameview   the viewer's game view (the grave key) following -player,
+ *               which it needs, for one frame, written to <prefix>-window.png
+ *               only. The window is the game view's: 515x325 times the zoom.
+ *               -zoom is the game view's zoom, 1 to 4; 3, as the grave key
+ *               starts it. Team colours are off, as the game view turns them
+ *               off. -size, -centre, -simple and -nosprites are refused
  *
  * Only plain C types here.
  */

@@ -20,6 +20,12 @@
  *
  * Nothing here reads the preferences document: main.c calls this before it
  * loads it, and every setting the drawing reads from it is set here.
+ *
+ * With -gameview the picture is the game view instead (game_view.c), entered
+ * and drawn for one frame as the viewer's grave key and frame do it
+ * (imageGameView). The window is made at the game view's size, and the
+ * scenario markers' breathing is held still by lv_drawSetImageClock, so two
+ * runs draw the same pixels.
  */
 
 #include <math.h>
@@ -40,6 +46,8 @@
 #include "lv_team_colour.h"   /* lvTeamColourDefault */
 #include "lv_window_size.h"   /* lvWindowSizeParse */
 #include "lv_image.h"
+#include "game_view.h"        /* lv_drawGameViewSetup, lv_drawGameViewTeardown */
+#include "imgui/imgui_game_view.h"  /* lv_imgui_game_view_init_camera */
 #include "../gui/sdl3/gfx_settings.h"  /* Tile Detail and the simplified view */
 
 #include <SDL3/SDL.h>
@@ -63,6 +71,12 @@ void lv_screenUpdateView(updateType value);
 #define IMAGE_DEFAULT_W   1024
 #define IMAGE_DEFAULT_H   768
 
+/* The game view's window before its zoom (GV_SCREEN_W and GV_SCREEN_H in
+   game_view.c), and the zoom the grave key starts it at. */
+#define IMAGE_GAMEVIEW_W     515
+#define IMAGE_GAMEVIEW_H     325
+#define IMAGE_GAMEVIEW_ZOOM  3
+
 typedef struct {
   const char *prefix;
   const char *logPath;
@@ -80,6 +94,10 @@ typedef struct {
   int         centreX, centreY;
   bool        noSprites;
   int         sheetScale;   /* 1 to 4: the tile sheet's scale (lv_drawSetImageSheetScale) */
+  bool        gameView;     /* -gameview: the game view instead of the map */
+  int         gameZoom;     /* the game view's zoom, 1 to 4; 0 until -zoom sets it */
+  bool        haveSize;     /* -size was given */
+  bool        haveSimple;   /* -simple was given */
 } ImageOptions;
 
 typedef struct {
@@ -242,6 +260,63 @@ static void imageDrawFrame(SDL_Renderer *renderer, bool noSprites) {
   lv_clientMutexRelease();
 }
 
+/* The game view (game_view.c) for one frame, written to <prefix>-window.png.
+   It is entered as the grave key enters it (lvHostHandleGameViewKey in
+   logviewer.c): team colours off, the view set up at the zoom, the camera
+   centred on the followed tank. The frame is lvHostRenderFrame's for the game
+   view: the camera moved after the tank, the perspective checked, "self" set
+   to the followed player around lv_screenUpdate, which reaches
+   lv_drawMainScreen and from there lv_drawGameViewFrame. No ImGui window or
+   menu bar is drawn over it. Then the view is left as the grave key leaves
+   it, which puts the window's size and the team colours back. */
+static int imageGameView(SDL_Renderer *renderer, const ImageOptions *o) {
+  LogViewerState *lv = g_lv;
+  BYTE savedSelf;
+  int  result = LV_IMAGE_OK;
+
+  lv->cameraSlot = (BYTE)o->player;
+  lv->savedUseTeamColours = lv->useTeamColours;
+  lv->useTeamColours = FALSE;
+  lv_drawGameViewSetup(o->gameZoom);
+  lv_imgui_game_view_init_camera(lv);
+  lv->gameView = TRUE;
+
+  if (lv_drawGameViewGetZoom() != o->gameZoom) {
+    fprintf(stderr, "-image: the game view did not start at zoom %d\n", o->gameZoom);
+    result = LV_IMAGE_ERR_VIDEO;
+  } else {
+    /* The window was made by SDL with no picture in it; the game view
+       fills it, but nothing is left to what the memory held. */
+    SDL_SetRenderTarget(renderer, NULL);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+
+    lv_imgui_game_view_update_camera(lv);
+    if (lv_playersHasPerspective() == TRUE) {
+      lv_clientMutexWaitFor();
+      lv_screenCheckPerspective();
+      lv_clientMutexRelease();
+    }
+    savedSelf = lv_playersGetSelf();
+    lv_playersSetSelf(lv->cameraSlot);
+    lv_clientMutexWaitFor();
+    lv_screenUpdate(redraw);
+    lv_clientMutexRelease();
+    lv_playersSetSelf(savedSelf);
+
+    /* The game view draws to the window and leaves it the target. */
+    SDL_SetRenderTarget(renderer, NULL);
+    if (!imageSave(renderer, o->prefix, "-window.png")) {
+      result = LV_IMAGE_ERR_WRITE;
+    }
+  }
+
+  lv_drawGameViewTeardown();
+  lv->useTeamColours = lv->savedUseTeamColours;
+  lv->gameView = FALSE;
+  return result;
+}
+
 /* Open the log, play it to the time asked, draw and write the pictures. */
 static int imageRun(const ImageOptions *o) {
   static const LvDecodeObserver quiet = { NULL, NULL, NULL };
@@ -300,6 +375,12 @@ static int imageRun(const ImageOptions *o) {
      as asked. */
   gfxSetTileDetail(GFX_TILE_DETAIL_CLASSIC);
   gfxSetSimplifiedZoomOut(o->simple);
+  if (o->gameView) {
+    /* The game view's shells, tanks and builders (mapview.c) also read the
+       animation settings: their defaults, Classic and no smooth shells. */
+    gfxSetAnimSmoothness(GFX_ANIM_CLASSIC);
+    gfxSetSmoothShells(FALSE);
+  }
 
   lv = lv_decoderCreate(FALSE);
   if (lv == NULL) {
@@ -429,6 +510,11 @@ static int imageRun(const ImageOptions *o) {
     lv_screenFirstViewCancel();
   }
   lv_clientMutexRelease();
+
+  if (o->gameView) {
+    result = imageGameView(renderer, o);
+    goto done;
+  }
 
   imageDrawFrame(renderer, o->noSprites);
 
@@ -570,9 +656,17 @@ static void imageUsage(void) {
           "              [-size WxH] [-teamcolours on|off] [-player SLOT]\n"
           "              [-simple on|off] [-centre X,Y] [-nosprites]\n"
           "              [-sheetscale 1|2|3|4]\n"
+          "       -image <prefix> <log.wbv> (-ms M | -tick N) [-round R]\n"
+          "              -player SLOT -gameview [-zoom 1|2|3|4]\n"
+          "              [-teamcolours on|off] [-sheetscale 1|2|3|4]\n"
           "  -sheetscale: the scale the tile sheet is built at (default 4, the\n"
           "              viewer's); the map is drawn at the zoom rounded up, at\n"
-          "              most this, so at 1 it is drawn at 16 pixels a square\n");
+          "              most this, so at 1 it is drawn at 16 pixels a square\n"
+          "  -gameview:  the game view following SLOT, written to\n"
+          "              <prefix>-window.png only; -zoom is its zoom (default 3,\n"
+          "              as the grave key starts it); -teamcolours has no effect,\n"
+          "              as the game view turns team colours off; -size, -centre,\n"
+          "              -simple and -nosprites cannot be used with it\n");
 }
 
 int lvImageMain(int argc, char **argv) {
@@ -594,6 +688,12 @@ int lvImageMain(int argc, char **argv) {
   }
   o.prefix  = argv[2];
   o.logPath = argv[3];
+  /* -gameview first, as it changes what -zoom means wherever it comes. */
+  for (i = 4; i < argc; i++) {
+    if (strcmp(argv[i], "-gameview") == 0) {
+      o.gameView = TRUE;
+    }
+  }
   for (i = 4; i < argc; i++) {
     const char *arg  = argv[i];
     const char *next = (i + 1 < argc) ? argv[i + 1] : NULL;
@@ -601,6 +701,9 @@ int lvImageMain(int argc, char **argv) {
 
     if (strcmp(arg, "-nosprites") == 0) {
       o.noSprites = TRUE;
+      continue;
+    }
+    if (strcmp(arg, "-gameview") == 0) {
       continue;
     }
     if (strcmp(arg, "-tick") == 0) {
@@ -614,10 +717,18 @@ int lvImageMain(int argc, char **argv) {
     } else if (strcmp(arg, "-round") == 0) {
       ok = imageParseU32(next, &value) && value <= 0x7FFFFFFFu;
       o.round = (int)value;
+    } else if (strcmp(arg, "-zoom") == 0 && o.gameView) {
+      /* The game view's zooms: the 1 to 4 of its number keys. */
+      ok = imageParseU32(next, &value) && value >= 1 && value <= 4;
+      o.gameZoom = (int)value;
+      if (!ok) {
+        fprintf(stderr, "-image: with -gameview, -zoom is 1, 2, 3 or 4\n");
+      }
     } else if (strcmp(arg, "-zoom") == 0) {
       ok = imageParseZoom(next, &o.zoomStep);
     } else if (strcmp(arg, "-size") == 0) {
       ok = lvWindowSizeParse(next, &o.width, &o.height);
+      o.haveSize = TRUE;
     } else if (strcmp(arg, "-teamcolours") == 0) {
       ok = imageParseOnOff(next, &o.teamColours);
     } else if (strcmp(arg, "-player") == 0) {
@@ -625,6 +736,7 @@ int lvImageMain(int argc, char **argv) {
       o.player = (int)value;
     } else if (strcmp(arg, "-simple") == 0) {
       ok = imageParseOnOff(next, &o.simple);
+      o.haveSimple = TRUE;
     } else if (strcmp(arg, "-centre") == 0) {
       ok = imageParseCentre(next, &o.centreX, &o.centreY);
       o.haveCentre = TRUE;
@@ -646,6 +758,35 @@ int lvImageMain(int argc, char **argv) {
     fprintf(stderr, "-image: -ms or -tick is needed\n");
     imageUsage();
     return LV_IMAGE_ERR_ARGS;
+  }
+  if (o.gameView) {
+    const char *refused = NULL;
+    if (o.player < 0) {
+      fprintf(stderr, "-image: -gameview needs -player SLOT, the player the game view follows\n");
+      imageUsage();
+      return LV_IMAGE_ERR_ARGS;
+    }
+    if (o.haveSize) {
+      refused = "-size";
+    } else if (o.haveCentre) {
+      refused = "-centre";
+    } else if (o.haveSimple) {
+      refused = "-simple";
+    } else if (o.noSprites) {
+      refused = "-nosprites";
+    }
+    if (refused != NULL) {
+      fprintf(stderr, "-image: %s cannot be used with -gameview\n", refused);
+      imageUsage();
+      return LV_IMAGE_ERR_ARGS;
+    }
+    if (o.gameZoom == 0) {
+      o.gameZoom = IMAGE_GAMEVIEW_ZOOM;
+    }
+    /* The window is made at the size the game view gives it, so entering
+       the view does not resize it. */
+    o.width  = IMAGE_GAMEVIEW_W * o.gameZoom;
+    o.height = IMAGE_GAMEVIEW_H * o.gameZoom;
   }
   if (o.zoomStep < 0) {
     if (!imageParseZoom("1", &o.zoomStep)) {

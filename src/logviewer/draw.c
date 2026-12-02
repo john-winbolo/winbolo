@@ -277,6 +277,9 @@ bool scnPanelColourRGBA(uint8_t index, uint8_t *r, uint8_t *g, uint8_t *b,
 #define LV_SCN_MARKER_POINT_W   0.30f
 #define LV_SCN_MARKER_POINT_GAP 0.12f
 
+/* lv_drawSetImageClock (draw.h): the -image tool's fixed time. */
+static bool s_imageClock = FALSE;
+
 void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
                       float cx, float cy, float tileW, float tileH,
                       uint32_t nowMs) {
@@ -288,6 +291,7 @@ void lv_drawScnMarker(SDL_Renderer *renderer, BYTE colour,
 
     if (renderer == NULL || tileW <= 0.0f || tileH <= 0.0f) return;
     if (!scnPanelColourRGBA(colour, &r, &g, &b, &a)) return;
+    if (s_imageClock) nowMs = 0u;  /* the -image tool's game view (temporary) */
 
     /* A cosine, so the turn at each end breathes rather than ticks. */
     phase  = fmodf((float)nowMs, LV_SCN_MARKER_BREATH_MS) /
@@ -1270,9 +1274,6 @@ void lv_drawResizeRenderTarget(void) {
 
 int lv_drawGetTargetWidth(void) { return targetWidth; }
 int lv_drawGetTargetHeight(void) { return targetHeight; }
-
-/* lv_drawSetImageClock (draw.h): the -image tool's fixed time. */
-static bool s_imageClock = FALSE;
 
 void lv_drawSetImageClock(BYTE fixed) {
     s_imageClock = fixed ? TRUE : FALSE;
